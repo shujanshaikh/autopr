@@ -16,7 +16,7 @@ const projects = [
 
 vi.mock("@tanstack/react-router", () => ({
   useNavigate: () => navigate,
-  useCanGoBack: () => false,
+  useSearch: () => undefined,
 }));
 
 vi.mock("convex/react", () => ({
