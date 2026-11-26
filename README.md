@@ -12,6 +12,7 @@ This project was created with [Better-T-Stack](https://github.com/AmanVarshney01
 - **Authentication** - WorkOS AuthKit
 - **Vite+** - Vite, Vitest, Oxlint, and Oxfmt through the `vp` CLI
 - **Turborepo** - Optimized monorepo build system
+- **[Sandbox SDK](https://github.com/opencoredev/sandbox-sdk)** - Commands, files, and git in Daytona and E2B sandboxes, by [OpenCore](https://github.com/opencoredev) (MIT)
 
 ## Getting Started
 
