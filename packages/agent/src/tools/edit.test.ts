@@ -63,7 +63,7 @@ async function executeEdit(input: {
 }) {
   const edit = createDaytonaEditTool({ cacheKey: "edit-test" });
   if (!edit.execute) throw new Error("Edit tool is not executable");
-  return await edit.execute(input, { toolCallId: "edit-1", messages: [] }) as {
+  return await edit.execute(input, { toolCallId: "edit-1", messages: [], context: {} }) as {
     content: string;
     details: { replacements: number; diff: { patch: string; patchOmitted?: boolean } };
   };

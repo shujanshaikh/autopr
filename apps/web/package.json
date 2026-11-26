@@ -16,8 +16,8 @@
     "trigger:deploy": "trigger deploy --config trigger.config.ts"
   },
   "dependencies": {
-    "@ai-sdk/openai": "^3.0.53",
-    "@ai-sdk/react": "^3.0.170",
+    "@ai-sdk/openai": "^4.0.125",
+    "@ai-sdk/react": "^4.0.188",
     "@autopr/agent": "workspace:*",
     "@autopr/backend": "workspace:*",
     "@autopr/chatgpt": "workspace:*",
@@ -46,7 +46,7 @@
     "@workos/authkit-tanstack-react-start": "^0.8.2",
     "@xterm/addon-fit": "^0.11.0",
     "@xterm/xterm": "^6.0.0",
-    "ai": "^6.0.168",
+    "ai": "^7.0.183",
     "babel-plugin-react-compiler": "^1.0.0",
     "busboy": "^1.6.0",
     "convex": "catalog:",

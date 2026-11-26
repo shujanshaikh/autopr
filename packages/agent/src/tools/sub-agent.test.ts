@@ -5,6 +5,7 @@ import { createSubAgentTool } from "./sub-agent";
 const executionOptions = {
   toolCallId: "sub-agent-1",
   messages: [],
+  context: {},
 };
 
 describe("sub-agent tool", () => {

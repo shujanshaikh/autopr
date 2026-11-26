@@ -15,7 +15,7 @@ export interface AgentToolLoopDetection {
 }
 
 export interface AgentStepControllerOptions {
-  prepareStep?: PrepareStepFunction;
+  prepareStep?: PrepareStepFunction<ToolSet>;
   repeatedFailureLimit?: number;
   repeatedResultLimit?: number;
   onToolLoopDetected?: (detection: AgentToolLoopDetection) => void | Promise<void>;
@@ -23,7 +23,7 @@ export interface AgentStepControllerOptions {
 
 export function createAgentStepController(
   options: AgentStepControllerOptions = {},
-): PrepareStepFunction {
+): PrepareStepFunction<ToolSet> {
   let intervened = false;
 
   return async (input) => {
@@ -38,7 +38,9 @@ export function createAgentStepController(
 
     intervened = true;
     await reportToolLoopDetection(options.onToolLoopDetected, detection);
-    const messages = prepared?.messages ?? input.messages;
+    // AI SDK 7 carries a messages override into later steps, so rebuild this
+    // step's history instead of extending an earlier override.
+    const messages = prepared?.messages ?? [...input.initialMessages, ...input.responseMessages];
 
     return {
       ...prepared,

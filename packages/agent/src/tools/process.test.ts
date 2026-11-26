@@ -29,7 +29,7 @@ async function executeProcess(input: ProcessInput) {
     backgroundProcesses,
   );
   if (!processTool.execute) throw new Error("Process tool is not executable");
-  return await processTool.execute(input, { toolCallId: "process-call-1", messages: [] }) as {
+  return await processTool.execute(input, { toolCallId: "process-call-1", messages: [], context: {} }) as {
     content: string;
     details: Record<string, unknown>;
   };

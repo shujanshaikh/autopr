@@ -819,7 +819,7 @@ export function createCuaComputerTool(
   const recordingDescription = computerOptions.recordingEnabled === true
     ? "Sandbox recording actions are enabled."
     : "Starting a screen recording is disabled for this thread.";
-  return tool<ComputerAction, Awaited<ReturnType<typeof executeCuaComputer>>>({
+  return tool<ComputerAction, Awaited<ReturnType<typeof executeCuaComputer>>, Record<string, never>>({
     title: "computer",
     description: `Operate the selected sandbox's Linux desktop through CUA only. ${recordingDescription} `
       + "Use one action per call and use open_url directly for browser navigation. Capture a screenshot before "

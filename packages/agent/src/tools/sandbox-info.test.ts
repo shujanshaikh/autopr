@@ -24,7 +24,7 @@ describe("Daytona sandboxInfo tool", () => {
     const info = createDaytonaSandboxInfoTool({ cacheKey: "info-test" });
     if (!info.execute) throw new Error("sandboxInfo tool is not executable");
 
-    const result = await info.execute({}, { toolCallId: "info-1", messages: [] }) as {
+    const result = await info.execute({}, { toolCallId: "info-1", messages: [], context: {} }) as {
       content: string;
       details: Record<string, unknown>;
     };

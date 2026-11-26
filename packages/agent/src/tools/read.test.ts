@@ -106,7 +106,7 @@ async function executeRead(
     throw new Error("Read tool is not executable");
   }
 
-  return await readTool.execute(input, { toolCallId: "read-call-1", messages: [] }) as ReadResult;
+  return await readTool.execute(input, { toolCallId: "read-call-1", messages: [], context: {} }) as ReadResult;
 }
 describe("Daytona read tool", () => {
   beforeEach(() => {
