@@ -83,10 +83,15 @@ describe("agent step controller", () => {
 
     const result = await prepare({
       messages: [{ role: "user", content: "fix it" }],
+      initialMessages: [{ role: "user", content: "fix it" }],
+      responseMessages: [],
       model: "test-model" as never,
       steps,
       stepNumber: 3,
-      experimental_context: undefined,
+      instructions: undefined,
+      initialInstructions: undefined,
+      toolsContext: {},
+      runtimeContext: {},
     });
 
     expect(basePrepare).toHaveBeenCalledOnce();

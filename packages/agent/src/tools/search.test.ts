@@ -50,7 +50,7 @@ async function execute(toolName: "find" | "grep", input: Record<string, unknown>
     ? createSandboxFindTool({ cacheKey: "search-test" })
     : createSandboxGrepTool({ cacheKey: "search-test" });
   if (!instance.execute) throw new Error(`${toolName} tool is not executable`);
-  return await instance.execute(input, { toolCallId: `${toolName}-1`, messages: [] }) as {
+  return await instance.execute(input, { toolCallId: `${toolName}-1`, messages: [], context: {} }) as {
     content: string;
     details: Record<string, unknown>;
   };

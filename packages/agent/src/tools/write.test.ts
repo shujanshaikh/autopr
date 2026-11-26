@@ -89,7 +89,7 @@ async function executeWrite(input: { path: string; content: string }): Promise<W
     throw new Error("Write tool is not executable");
   }
 
-  return await writeTool.execute(input, { toolCallId: "write-call-1", messages: [] }) as WriteResult;
+  return await writeTool.execute(input, { toolCallId: "write-call-1", messages: [], context: {} }) as WriteResult;
 }
 
 describe("Daytona write tool", () => {

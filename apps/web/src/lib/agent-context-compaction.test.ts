@@ -24,10 +24,15 @@ describe("agent context compaction", () => {
 
     const result = await prepareStep({
       messages,
+      initialMessages: messages,
+      responseMessages: [],
       model: "test-model" as LanguageModel,
       steps: [],
       stepNumber: 0,
-      experimental_context: undefined,
+      instructions: undefined,
+      initialInstructions: undefined,
+      toolsContext: {},
+      runtimeContext: {},
     });
 
     expect(result?.messages?.[0]).toMatchObject({ role: "user" });
@@ -46,10 +51,15 @@ describe("agent context compaction", () => {
     ];
     const nextResult = await prepareStep({
       messages: nextMessages,
+      initialMessages: nextMessages,
+      responseMessages: [],
       model: "test-model" as LanguageModel,
       steps: [],
       stepNumber: 1,
-      experimental_context: undefined,
+      instructions: undefined,
+      initialInstructions: undefined,
+      toolsContext: {},
+      runtimeContext: {},
     });
 
     expect(String(nextResult?.messages?.[0]?.content)).toContain("Finish the implementation");
@@ -73,10 +83,15 @@ describe("agent context compaction", () => {
     });
     const step = (stepMessages: ModelMessage[], stepNumber: number) => prepareStep({
       messages: stepMessages,
+      initialMessages: stepMessages,
+      responseMessages: [],
       model: "test-model" as LanguageModel,
       steps: [],
       stepNumber,
-      experimental_context: undefined,
+      instructions: undefined,
+      initialInstructions: undefined,
+      toolsContext: {},
+      runtimeContext: {},
     });
 
     const result = await step(messages, 0);
@@ -88,6 +103,33 @@ describe("agent context compaction", () => {
     const nextResult = await step(nextMessages, 1);
     expect(nextResult?.messages?.[0]).toEqual(setup);
     expect(nextResult?.messages?.at(-1)).toEqual(nextMessages.at(-1));
+  });
+
+  it("compacts the full history instead of an override AI SDK carried forward", async () => {
+    const messages: ModelMessage[] = [
+      { role: "user", content: `Initial request\n${"a".repeat(70_000)}` },
+      { role: "assistant", content: `Earlier progress\n${"b".repeat(50_000)}` },
+    ];
+    const response: ModelMessage = { role: "assistant", content: "Running the focused tests." };
+    const summarize = vi.fn(async () => "## Goal\nFinish the implementation.");
+    const prepareStep = createAgentContextCompactor({ contextWindow: 32_000, summarize });
+
+    const result = await prepareStep({
+      messages: [{ role: "user", content: "stale override from an earlier step" }],
+      initialMessages: messages,
+      responseMessages: [response],
+      model: "test-model" as LanguageModel,
+      steps: [],
+      stepNumber: 1,
+      instructions: undefined,
+      initialInstructions: undefined,
+      toolsContext: {},
+      runtimeContext: {},
+    });
+
+    expect(summarize).toHaveBeenCalled();
+    expect(JSON.stringify(result?.messages)).not.toContain("stale override");
+    expect(result?.messages?.at(-1)).toEqual(response);
   });
 
   it("keeps pinned setup context out of emergency compaction", () => {
@@ -135,10 +177,15 @@ describe("agent context compaction", () => {
 
     const result = await prepareStep({
       messages,
+      initialMessages: messages,
+      responseMessages: [],
       model: "test-model" as LanguageModel,
       steps: [],
       stepNumber: 0,
-      experimental_context: undefined,
+      instructions: undefined,
+      initialInstructions: undefined,
+      toolsContext: {},
+      runtimeContext: {},
     });
 
     expect(JSON.stringify(result?.messages?.[0])).toContain("Recovery Note");

@@ -15,7 +15,7 @@ import { chat } from "@trigger.dev/sdk/ai";
 import { fetchAction } from "convex/nextjs";
 import {
   smoothStream,
-  stepCountIs,
+  isStepCount,
   streamText,
   type UIMessage,
   wrapLanguageModel,
@@ -353,13 +353,13 @@ export const agentChatTask = chat.agent({
     return streamText({
       ...chat.toStreamTextOptions({ tools }),
       model,
-      system: agentSystemPrompt(selectedModel, instructions),
+      instructions: agentSystemPrompt(selectedModel, instructions),
       messages: applyAgenticCache(
         withSandboxAgentSetupContext(messages, setupContext),
       ),
       tools,
       toolChoice: "auto",
-      stopWhen: stepCountIs(MAX_AGENT_STEPS),
+      stopWhen: isStepCount(MAX_AGENT_STEPS),
       maxRetries: 2,
       experimental_transform: smoothStream({
         chunking: "word",
@@ -374,7 +374,7 @@ export const agentChatTask = chat.agent({
           abortSignal: signal,
         }),
       }),
-      onFinish: ({ steps }) => {
+      onEnd: ({ steps }) => {
         turnState.usageMetadata = createAssistantUsageMetadata(
           steps,
           selectedModel.modelId,

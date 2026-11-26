@@ -165,8 +165,8 @@ describe("CUA computer execution", () => {
     const computer = createCuaComputerTool({ cacheKey: "persistent-client" });
     if (!computer.execute) throw new Error("computer tool is not executable");
 
-    const first = await computer.execute({ type: "screenshot" }, { toolCallId: "one", messages: [] });
-    const second = await computer.execute({ type: "screenshot" }, { toolCallId: "two", messages: [] });
+    const first = await computer.execute({ type: "screenshot" }, { toolCallId: "one", messages: [], context: {} });
+    const second = await computer.execute({ type: "screenshot" }, { toolCallId: "two", messages: [], context: {} });
 
     expect(mocks.clientConstructions).toBe(1);
     expect(mocks.command.mock.calls.filter(([command]) => command === "get_desktop_state")).toHaveLength(2);
@@ -188,14 +188,14 @@ describe("CUA computer execution", () => {
 
     const shot = await computer.execute(
       { type: "screenshot" },
-      { toolCallId: "shot", messages: [] },
+      { toolCallId: "shot", messages: [], context: {} },
     );
     await computer.execute({
       type: "click",
       observationId: observationId(shot),
       x: 10,
       y: 20,
-    }, { toolCallId: "click", messages: [] });
+    }, { toolCallId: "click", messages: [], context: {} });
 
     expect(mocks.clientConstructions).toBe(1);
     expect(mocks.updateSandbox).toHaveBeenCalledWith(secondWrapper);
@@ -207,18 +207,18 @@ describe("CUA computer execution", () => {
     if (!computer.execute) throw new Error("computer tool is not executable");
     const cropped = await computer.execute(
       { type: "screenshot", region: { x: 10, y: 20, width: 40, height: 30 } },
-      { toolCallId: "crop", messages: [] },
+      { toolCallId: "crop", messages: [], context: {} },
     );
     const id = observationId(cropped);
 
     await expect(computer.execute(
       { type: "click", observationId: "obs-0-stale000000", x: 5, y: 6 },
-      { toolCallId: "stale", messages: [] },
+      { toolCallId: "stale", messages: [], context: {} },
     )).rejects.toThrow("Stale CUA observation");
 
     await computer.execute(
       { type: "click", observationId: id, x: 5, y: 6 },
-      { toolCallId: "click", messages: [] },
+      { toolCallId: "click", messages: [], context: {} },
     );
     expect(mocks.command).toHaveBeenCalledWith("left_click", { x: 15, y: 26 });
   });
@@ -240,13 +240,13 @@ describe("CUA computer execution", () => {
     });
     const computer = createCuaComputerTool({ cacheKey: "drag-scale" });
     if (!computer.execute) throw new Error("computer tool is not executable");
-    const shot = await computer.execute({ type: "screenshot" }, { toolCallId: "shot", messages: [] });
+    const shot = await computer.execute({ type: "screenshot" }, { toolCallId: "shot", messages: [], context: {} });
     await computer.execute({
       type: "drag",
       observationId: observationId(shot),
       path: [{ x: 1, y: 2 }, { x: 10, y: 20 }, { x: 30, y: 40 }],
       durationMs: 900,
-    }, { toolCallId: "drag", messages: [] });
+    }, { toolCallId: "drag", messages: [], context: {} });
     expect(mocks.command).toHaveBeenCalledWith("drag", {
       path: [[2, 4], [20, 40], [60, 80]],
       button: "left",
@@ -257,14 +257,14 @@ describe("CUA computer execution", () => {
   it("captures exactly one CUA frame after an action", async () => {
     const computer = createCuaComputerTool({ cacheKey: "single-frame" });
     if (!computer.execute) throw new Error("computer tool is not executable");
-    const shot = await computer.execute({ type: "screenshot" }, { toolCallId: "shot", messages: [] });
+    const shot = await computer.execute({ type: "screenshot" }, { toolCallId: "shot", messages: [], context: {} });
     mocks.command.mockClear();
     const result = await computer.execute({
       type: "click",
       observationId: observationId(shot),
       x: 10,
       y: 10,
-    }, { toolCallId: "click", messages: [] });
+    }, { toolCallId: "click", messages: [], context: {} });
     expect(mocks.command.mock.calls.filter(([command]) => command === "get_desktop_state")).toHaveLength(1);
     expect(mocks.command).not.toHaveBeenCalledWith("get_cursor_position");
     expect(metadata(result)).toMatchObject({ screenshot: { captureKind: "desktop_state" } });
@@ -292,21 +292,21 @@ describe("CUA computer execution", () => {
     });
     const computer = createCuaComputerTool({ cacheKey: "expanded-cua" });
     if (!computer.execute) throw new Error("computer tool is not executable");
-    const windows = await computer.execute({ type: "windows", app: "Chrome" }, { toolCallId: "windows", messages: [] });
+    const windows = await computer.execute({ type: "windows", app: "Chrome" }, { toolCallId: "windows", messages: [], context: {} });
     expect(metadata(windows)).toMatchObject({ windows: [{ id: 7, name: "Chrome" }] });
-    const zoomed = await computer.execute({ type: "screenshot", windowId: 7 }, { toolCallId: "zoom", messages: [] });
+    const zoomed = await computer.execute({ type: "screenshot", windowId: 7 }, { toolCallId: "zoom", messages: [], context: {} });
     expect(metadata(zoomed)).toMatchObject({
       screenshot: { origin: { x: 10, y: 20 }, width: 60, height: 50 },
     });
-    const clipboard = await computer.execute({ type: "clipboard_read" }, { toolCallId: "clipboard", messages: [] });
+    const clipboard = await computer.execute({ type: "clipboard_read" }, { toolCallId: "clipboard", messages: [], context: {} });
     expect(metadata(clipboard)).toMatchObject({ clipboard: "copied" });
     await computer.execute(
       { type: "clipboard_write", text: "replacement" },
-      { toolCallId: "clipboard-write", messages: [] },
+      { toolCallId: "clipboard-write", messages: [], context: {} },
     );
     expect(mocks.command).toHaveBeenCalledWith("set_clipboard", { text: "replacement" });
 
-    await computer.execute({ type: "type", text: "hello" }, { toolCallId: "type", messages: [] });
+    await computer.execute({ type: "type", text: "hello" }, { toolCallId: "type", messages: [], context: {} });
     expect(mocks.command.mock.calls.filter(([command]) => command === "type_text")).toEqual([
       ["type_text", { text: "hello" }],
     ]);
@@ -315,7 +315,7 @@ describe("CUA computer execution", () => {
   it("returns per-action CUA trajectory diagnostics", async () => {
     const computer = createCuaComputerTool({ cacheKey: "trajectory" });
     if (!computer.execute) throw new Error("computer tool is not executable");
-    const shot = await computer.execute({ type: "screenshot" }, { toolCallId: "shot", messages: [] });
+    const shot = await computer.execute({ type: "screenshot" }, { toolCallId: "shot", messages: [], context: {} });
     mocks.command.mockImplementation(async (command: string) => {
       if (command === "get_desktop_state") {
         return {
@@ -338,7 +338,7 @@ describe("CUA computer execution", () => {
       observationId: observationId(shot),
       x: 10,
       y: 10,
-    }, { toolCallId: "click", messages: [] });
+    }, { toolCallId: "click", messages: [], context: {} });
     expect(metadata(result)).toMatchObject({
       trajectory: { status: "completed", effect: "confirmed", transportRetries: 1 },
       recentTrajectory: expect.arrayContaining([
@@ -353,7 +353,7 @@ describe("CUA computer execution", () => {
     if (!computer.execute) throw new Error("computer tool is not executable");
     await expect(computer.execute(
       { type: "start_recording", title: "Unapproved demo" },
-      { toolCallId: "recording", messages: [] },
+      { toolCallId: "recording", messages: [], context: {} },
     )).rejects.toThrow("Demo recording is disabled for this thread");
     expect(mocks.getSandboxContext).not.toHaveBeenCalled();
   });
@@ -372,12 +372,12 @@ describe("CUA computer execution", () => {
       });
       const computer = createCuaComputerTool({ cacheKey: "timeout-quarantine" });
       if (!computer.execute) throw new Error("computer tool is not executable");
-      const timedOut = computer.execute({ type: "type", text: "x" }, { toolCallId: "type", messages: [] });
+      const timedOut = computer.execute({ type: "type", text: "x" }, { toolCallId: "type", messages: [], context: {} });
       const assertion = expect(timedOut).rejects.toThrow("Timed out running CUA computer action type");
       await vi.advanceTimersByTimeAsync(120_000);
       await assertion;
 
-      const retry = computer.execute({ type: "status" }, { toolCallId: "status", messages: [] });
+      const retry = computer.execute({ type: "status" }, { toolCallId: "status", messages: [], context: {} });
       await vi.advanceTimersByTimeAsync(1_000);
       expect(getStatus).toHaveBeenCalledTimes(1);
       finishType?.();

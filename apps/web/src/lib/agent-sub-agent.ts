@@ -7,7 +7,7 @@ import {
   type SandboxSessionOptions,
   withSandboxAgentSetupContext,
 } from "@autopr/agent";
-import { stepCountIs, streamText, type LanguageModel } from "ai";
+import { isStepCount, streamText, type LanguageModel } from "ai";
 
 import {
   createAgentContextCompactor,
@@ -74,7 +74,7 @@ export function createAgentSubAgentRunner(options: AgentSubAgentRunnerOptions): 
       let stepCount = 0;
       const result = streamText({
         model: options.model,
-        system: agentSystemPrompt(options.selectedModel, instructions),
+        instructions: agentSystemPrompt(options.selectedModel, instructions),
         messages: applyAgenticCache(
           withSandboxAgentSetupContext(
             [{ role: "user", content: prompt }],
@@ -83,7 +83,7 @@ export function createAgentSubAgentRunner(options: AgentSubAgentRunnerOptions): 
         ),
         tools,
         toolChoice: "auto",
-        stopWhen: stepCountIs(MAX_SUB_AGENT_STEPS),
+        stopWhen: isStepCount(MAX_SUB_AGENT_STEPS),
         maxRetries: 2,
         abortSignal: signal,
         prepareStep: createAgentStepController({
@@ -94,7 +94,7 @@ export function createAgentSubAgentRunner(options: AgentSubAgentRunnerOptions): 
             abortSignal: signal,
           }),
         }),
-        onStepFinish: (step) => {
+        onStepEnd: (step) => {
           stepCount += 1;
           options.onUsageStep?.(step);
         },

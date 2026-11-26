@@ -29,7 +29,7 @@ vi.mock("@autopr/agent", () => ({
 
 vi.mock("ai", () => ({
   streamText: mocks.streamText,
-  stepCountIs: (count: number) => ({ count }),
+  isStepCount: (count: number) => ({ count }),
 }));
 
 vi.mock("#/lib/agent-context-compaction", () => ({
@@ -75,11 +75,11 @@ describe("agent sub-agent runtime", () => {
       usage: { inputTokens: 10, outputTokens: 2, totalTokens: 12 },
     };
     mocks.streamText.mockImplementation((options: {
-      onStepFinish?: (step: typeof usageStep) => void;
+      onStepEnd?: (step: typeof usageStep) => void;
     }) => {
       return {
         text: Promise.resolve().then(() => {
-          options.onStepFinish?.(usageStep);
+          options.onStepEnd?.(usageStep);
           return "  Child result  ";
         }),
       };

@@ -31,7 +31,7 @@ async function executeBash(input: {
     options,
   );
   if (!bash.execute) throw new Error("bash tool is not executable");
-  return await bash.execute(input, { toolCallId: "bash-1", messages: [] }) as {
+  return await bash.execute(input, { toolCallId: "bash-1", messages: [], context: {} }) as {
     content: string;
     details: Record<string, unknown>;
   };
@@ -125,7 +125,7 @@ describe("Daytona bash tool", () => {
       command: "node script.js",
       env: { API_TOKEN: "top-secret-value" },
       isBackground: true,
-    }, { toolCallId: "bash-secret", messages: [] });
+    }, { toolCallId: "bash-secret", messages: [], context: {} });
 
     expect(backgroundProcesses.getCommand(
       "autopr-shared-test-owner-session",

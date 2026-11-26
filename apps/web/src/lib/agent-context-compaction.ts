@@ -4,6 +4,7 @@ import {
   type LanguageModelMiddleware,
   type ModelMessage,
   type PrepareStepFunction,
+  type ToolSet,
 } from "ai";
 
 import { compactPromptMessagesForModel } from "./agent-message-compaction";
@@ -279,7 +280,7 @@ async function generateCheckpoint({
   // so checkpoints stream and collect their text instead of using `generateText`.
   const result = streamText({
     model,
-    system: SUMMARY_SYSTEM_PROMPT,
+    instructions: SUMMARY_SYSTEM_PROMPT,
     prompt: [
       previousSummary ? `<previous-checkpoint>\n${previousSummary}\n</previous-checkpoint>` : undefined,
       `<conversation>\n${conversation}\n</conversation>`,
@@ -336,7 +337,7 @@ async function summarizeMessages(
  */
 export function createAgentContextCompactor(
   options: AgentContextCompactorOptions,
-): PrepareStepFunction {
+): PrepareStepFunction<ToolSet> {
   const contextWindow = Math.max(32_000, options.contextWindow ?? DEFAULT_CONTEXT_WINDOW);
   const reserveTokens = Math.min(COMPACTION_RESERVE_TOKENS, Math.floor(contextWindow * 0.25));
   const usableTokens = contextWindow - reserveTokens;
@@ -344,7 +345,10 @@ export function createAgentContextCompactor(
   const pinnedCount = Math.max(0, options.pinnedLeadingMessages ?? 0);
   let state: CompactionState | undefined;
 
-  return async ({ messages, model, steps }) => {
+  return async ({ initialMessages, responseMessages, model, steps }) => {
+    // AI SDK 7 carries a returned `messages` override into later steps. Compact the
+    // full history every step so `summarizedThrough` keeps indexing the same list.
+    const messages = [...initialMessages, ...responseMessages];
     const compacted = capLargeToolOutputs(compactPromptMessagesForModel(messages));
     const pinned = compacted.slice(0, pinnedCount);
     const stateMatches = state

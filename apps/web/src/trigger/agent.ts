@@ -12,7 +12,7 @@ import { createGrantLifecycle } from "@autopr/agent/grant-lifecycle";
 import { api } from "@autopr/backend/convex/_generated/api";
 import { logger, task } from "@trigger.dev/sdk";
 import { fetchAction } from "convex/nextjs";
-import { smoothStream, stepCountIs, streamText, wrapLanguageModel } from "ai";
+import { smoothStream, isStepCount, streamText, wrapLanguageModel } from "ai";
 
 import {
   createAgentContextCompactor,
@@ -295,13 +295,13 @@ async function runAgentTask(
       }));
       const result = streamText({
         model,
-        system: agentSystemPrompt(selectedModel, instructions),
+        instructions: agentSystemPrompt(selectedModel, instructions),
         messages: applyAgenticCache(
           withSandboxAgentSetupContext(inputMessages, setupContext),
         ),
         tools,
         toolChoice: "auto",
-        stopWhen: stepCountIs(MAX_AGENT_STEPS),
+        stopWhen: isStepCount(MAX_AGENT_STEPS),
         maxRetries: 2,
         experimental_transform: smoothStream({
           chunking: "word",
@@ -344,10 +344,9 @@ async function runAgentTask(
             return;
           }
 
-          const response = await result.response;
           await patchAssistantMessage({
             ...persistence,
-            parts: responseMessagesToAssistantParts(response.messages),
+            parts: responseMessagesToAssistantParts(await result.responseMessages),
             metadata,
           });
         },

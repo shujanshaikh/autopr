@@ -13,7 +13,7 @@ import { createDaytonaLsTool } from "./ls";
 async function executeLs(input: { path?: string; offset?: number; limit?: number }) {
   const ls = createDaytonaLsTool({ cacheKey: "ls-test" });
   if (!ls.execute) throw new Error("ls tool is not executable");
-  return await ls.execute(input, { toolCallId: "ls-1", messages: [] }) as {
+  return await ls.execute(input, { toolCallId: "ls-1", messages: [], context: {} }) as {
     content: string;
     details: Record<string, unknown>;
   };

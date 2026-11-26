@@ -17,7 +17,7 @@
     "@autopr/config": "workspace:*",
     "@daytona/sdk": "0.205.0",
     "@opencoredev/sandbox-sdk": "1.4.0",
-    "ai": "^6.0.168",
+    "ai": "^7.0.183",
     "diff": "^8.0.2",
     "e2b": "2.45.0",
     "sharp": "^0.35.3",

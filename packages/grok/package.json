@@ -14,7 +14,7 @@
     "test": "vp test run"
   },
   "dependencies": {
-    "@ai-sdk/xai": "^3.0.102"
+    "@ai-sdk/xai": "^5.0.52"
   },
   "devDependencies": {
     "@autopr/config": "workspace:*",
