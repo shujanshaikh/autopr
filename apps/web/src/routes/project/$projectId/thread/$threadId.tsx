@@ -473,8 +473,10 @@ function ProjectThreadPageContent() {
 }
 
 function ProjectThreadPage() {
+  const { threadId } = Route.useParams();
+  // A new thread starts from fresh page state (diff panel, message cache).
   return (
-    <Suspense fallback={<Loader />}>
+    <Suspense key={threadId} fallback={<Loader />}>
       <ProjectThreadPageContent />
     </Suspense>
   );

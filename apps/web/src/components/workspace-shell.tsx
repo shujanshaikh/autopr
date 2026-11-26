@@ -13,7 +13,7 @@ import {
   SidebarTrigger,
 } from "@autopr/ui/components/sidebar";
 import { TooltipProvider } from "@autopr/ui/components/tooltip";
-import { useCanGoBack, useNavigate, useRouter } from "@tanstack/react-router";
+import { useCanGoBack, useNavigate } from "@tanstack/react-router";
 import {
   useMutation as useReactMutation,
   useQuery as useReactQuery,
@@ -40,7 +40,6 @@ import {
   type GithubBranch,
   type GithubRepository,
 } from "#/components/dashboard/types";
-import { RouteTransition } from "#/components/route-transition";
 import {
   SettingsPage,
   SettingsSidebar,
@@ -254,6 +253,17 @@ function WorkspaceCreateSandboxDialog({
   );
 }
 
+/** The project /dashboard would open: last opened, else last updated. */
+function mostRecentProject(projects: WorkspaceProject[] | undefined) {
+  return projects?.reduce<WorkspaceProject | undefined>(
+    (latest, project) =>
+      !latest || (project.lastOpenedAt ?? project.updatedAt) > (latest.lastOpenedAt ?? latest.updatedAt)
+        ? project
+        : latest,
+    undefined,
+  );
+}
+
 export function WorkspaceShell({
   activeProjectId,
   activeThreadId,
@@ -266,7 +276,6 @@ export function WorkspaceShell({
   children?: ReactNode | ((props: { openCreateProject: () => void }) => ReactNode);
 }) {
   const navigate = useNavigate();
-  const router = useRouter();
   const canGoBack = useCanGoBack();
   const { isAuthenticated } = useConvexAuth();
   const projects = useQuery(
@@ -319,9 +328,17 @@ export function WorkspaceShell({
       await removeProjectWithSandbox({ projectId: projectToDelete.projectId });
       setProjectIdToDelete(undefined);
       if (projectToDelete.projectId === activeProjectId) {
-        navigate({ to: "/dashboard" });
+        // Stay inside the mounted workspace. Going through /dashboard tears the
+        // shell down and blanks the page while it looks up the latest project.
+        const nextProject = mostRecentProject(
+          projects?.filter((p) => p.projectId !== projectToDelete.projectId),
+        );
+        void navigate(
+          nextProject
+            ? { to: "/project/$projectId", params: { projectId: nextProject.projectId }, replace: true }
+            : { to: "/dashboard", replace: true },
+        );
       }
-      router.invalidate();
     } catch (err) {
       setDeleteError(err instanceof Error ? err.message : "Could not delete the project.");
     } finally {
@@ -408,11 +425,11 @@ export function WorkspaceShell({
           />
         ) : (
           <SidebarInset className="min-w-0 overflow-hidden">
-            <RouteTransition>
+            <div className="flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden">
               {typeof children === "function"
                 ? children({ openCreateProject })
                 : children}
-            </RouteTransition>
+            </div>
           </SidebarInset>
         )}
 
