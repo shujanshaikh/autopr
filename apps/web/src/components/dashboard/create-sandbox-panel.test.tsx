@@ -98,4 +98,40 @@ describe("CreateSandboxPanel", () => {
 
     expect(onBranchChange).toHaveBeenCalledWith("fix/delete");
   });
+
+  it("says when a selected repository has no branches", () => {
+    const repository = {
+      id: 1, name: "empty", owner: "acme", fullName: "acme/empty", private: false,
+      htmlUrl: "", cloneUrl: "", defaultBranch: "main",
+    };
+    render(
+      <CreateSandboxPanel
+        isGithubConnected
+        isConnectingGithub={false}
+        isLoadingRepos={false}
+        isRefreshingRepos={false}
+        isLoadingBranches={false}
+        isCheckingGithubAppInstallation={false}
+        isCreating={false}
+        repositories={[repository]}
+        filteredRepositories={[repository]}
+        branches={[]}
+        selectedRepoFullName="acme/empty"
+        selectedBranch=""
+        selectedSandboxProvider="daytona"
+        repoSearch=""
+        selectedRepo={repository}
+        githubAppInstallation={undefined}
+        onConnectGithub={vi.fn()}
+        onRefreshRepos={vi.fn()}
+        onRepoSearchChange={vi.fn()}
+        onRepoChange={vi.fn()}
+        onBranchChange={vi.fn()}
+        onSandboxProviderChange={vi.fn()}
+        onCreate={vi.fn()}
+      />,
+    );
+
+    expect(screen.getByRole("button", { name: "Choose a branch" }).textContent).toContain("No branches available");
+  });
 });

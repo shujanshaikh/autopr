@@ -86,6 +86,7 @@ export function CreateSandboxPanel(props: CreateSandboxPanelProps) {
           branches={props.branches}
           selectedBranch={props.selectedBranch}
           defaultBranch={selectedRepo?.defaultBranch}
+          hasRepository={Boolean(selectedRepo)}
           isLoading={Boolean(selectedRepo) && props.isLoadingBranches}
           disabled={!selectedRepo || props.isLoadingBranches || isCreating}
           onBranchChange={props.onBranchChange}
@@ -181,6 +182,7 @@ function BranchPicker({
   branches,
   selectedBranch,
   defaultBranch,
+  hasRepository,
   isLoading,
   disabled,
   onBranchChange,
@@ -188,6 +190,7 @@ function BranchPicker({
   branches: GithubBranch[];
   selectedBranch: string;
   defaultBranch: string | undefined;
+  hasRepository: boolean;
   isLoading: boolean;
   disabled: boolean;
   onBranchChange: (value: string) => void;
@@ -206,13 +209,11 @@ function BranchPicker({
         aria-label={selectedBranch ? `Branch, currently ${selectedBranch}` : "Choose a branch"}
         className="group/branch-trigger flex h-10 w-full items-center gap-2 rounded-md border border-border bg-background px-3 text-left text-sm text-foreground outline-none transition hover:border-foreground/30 focus-visible:ring-2 focus-visible:ring-ring disabled:cursor-not-allowed disabled:opacity-50 aria-expanded:border-foreground/30"
       >
-        {isLoading ? (
-          <Loader2 className="size-4 shrink-0 animate-spin text-muted-foreground" aria-hidden="true" />
-        ) : (
-          <GitBranch className="size-4 shrink-0 text-muted-foreground" aria-hidden="true" />
-        )}
+        <GitBranch className="size-4 shrink-0 text-muted-foreground" aria-hidden="true" />
         <span className={cn("min-w-0 flex-1 truncate", selectedBranch ? "font-mono text-[13px]" : "text-muted-foreground")}>
-          {isLoading ? "Loading branches…" : selectedBranch || "Choose a repository first"}
+          {isLoading
+            ? "Loading branches…"
+            : selectedBranch || (hasRepository ? "No branches available" : "Choose a repository first")}
         </span>
         {!isLoading && selectedBranch && selectedBranch === defaultBranch ? <DefaultBadge /> : null}
         <ChevronsUpDown className="size-3.5 shrink-0 text-muted-foreground" aria-hidden="true" />
