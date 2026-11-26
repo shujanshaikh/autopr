@@ -1,11 +1,29 @@
 import { SandboxProviderLabel } from "#/components/sandbox-provider-label";
+import {
+  Command,
+  CommandEmpty,
+  CommandInput,
+  CommandItem,
+  CommandList,
+} from "@autopr/ui/components/command";
+import { Popover, PopoverContent, PopoverTrigger } from "@autopr/ui/components/popover";
 import { cn } from "@autopr/ui/lib/utils";
 import {
   isNativeSandboxProvider,
   sandboxProviders,
   type SandboxProvider,
 } from "@autopr/backend/convex/lib/sandboxProvider";
-import { Check, ExternalLink, Loader2, Lock, RefreshCw, Search } from "lucide-react";
+import {
+  Check,
+  ChevronsUpDown,
+  ExternalLink,
+  GitBranch,
+  Loader2,
+  Lock,
+  RefreshCw,
+  Search,
+} from "lucide-react";
+import { useMemo, useState } from "react";
 
 import { GitHubLogo } from "#/components/icons/github-logo";
 
@@ -64,20 +82,14 @@ export function CreateSandboxPanel(props: CreateSandboxPanelProps) {
       </Field>
 
       <Field label="Branch">
-        <select
-          value={props.selectedBranch}
-          onChange={(event) => props.onBranchChange(event.target.value)}
+        <BranchPicker
+          branches={props.branches}
+          selectedBranch={props.selectedBranch}
+          defaultBranch={selectedRepo?.defaultBranch}
+          isLoading={Boolean(selectedRepo) && props.isLoadingBranches}
           disabled={!selectedRepo || props.isLoadingBranches || isCreating}
-          className="h-10 w-full rounded-md border border-border bg-background px-3 text-sm text-foreground outline-none transition focus-visible:ring-2 focus-visible:ring-ring disabled:opacity-50"
-        >
-          {!selectedRepo ? <option value="">Choose a repository first</option> : null}
-          {selectedRepo && props.isLoadingBranches ? <option value="">Loading branches…</option> : null}
-          {props.branches.map((branch) => (
-            <option key={branch.name} value={branch.name}>
-              {branch.name === selectedRepo?.defaultBranch ? `${branch.name} (default)` : branch.name}
-            </option>
-          ))}
-        </select>
+          onBranchChange={props.onBranchChange}
+        />
       </Field>
 
       <Field label="Runtime" hint={runtimeSummary(props.selectedSandboxProvider)}>
@@ -161,6 +173,93 @@ function Field({ label, hint, children }: { label: string; hint?: string; childr
       {children}
       {hint ? <p className="text-xs text-muted-foreground">{hint}</p> : null}
     </div>
+  );
+}
+
+/** Searchable branch list; the default branch is pinned first. */
+function BranchPicker({
+  branches,
+  selectedBranch,
+  defaultBranch,
+  isLoading,
+  disabled,
+  onBranchChange,
+}: {
+  branches: GithubBranch[];
+  selectedBranch: string;
+  defaultBranch: string | undefined;
+  isLoading: boolean;
+  disabled: boolean;
+  onBranchChange: (value: string) => void;
+}) {
+  const [open, setOpen] = useState(false);
+  const sortedBranches = useMemo(
+    () => [...branches].sort((left, right) => Number(right.name === defaultBranch) - Number(left.name === defaultBranch)),
+    [branches, defaultBranch],
+  );
+
+  return (
+    <Popover open={open} onOpenChange={setOpen}>
+      <PopoverTrigger
+        type="button"
+        disabled={disabled}
+        aria-label={selectedBranch ? `Branch, currently ${selectedBranch}` : "Choose a branch"}
+        className="group/branch-trigger flex h-10 w-full items-center gap-2 rounded-md border border-border bg-background px-3 text-left text-sm text-foreground outline-none transition hover:border-foreground/30 focus-visible:ring-2 focus-visible:ring-ring disabled:cursor-not-allowed disabled:opacity-50 aria-expanded:border-foreground/30"
+      >
+        {isLoading ? (
+          <Loader2 className="size-4 shrink-0 animate-spin text-muted-foreground" aria-hidden="true" />
+        ) : (
+          <GitBranch className="size-4 shrink-0 text-muted-foreground" aria-hidden="true" />
+        )}
+        <span className={cn("min-w-0 flex-1 truncate", selectedBranch ? "font-mono text-[13px]" : "text-muted-foreground")}>
+          {isLoading ? "Loading branches…" : selectedBranch || "Choose a repository first"}
+        </span>
+        {!isLoading && selectedBranch && selectedBranch === defaultBranch ? <DefaultBadge /> : null}
+        <ChevronsUpDown className="size-3.5 shrink-0 text-muted-foreground" aria-hidden="true" />
+      </PopoverTrigger>
+      <PopoverContent
+        side="bottom"
+        align="start"
+        sideOffset={6}
+        className="w-(--anchor-width) overflow-hidden p-0"
+      >
+        <Command>
+          <div className="p-1.5 pb-0">
+            <CommandInput placeholder="Search branches" className="h-8 text-sm" />
+          </div>
+          <CommandList className="minimal-scrollbar max-h-64 p-1.5">
+            <CommandEmpty className="py-8 text-sm text-muted-foreground">No matching branches</CommandEmpty>
+            {sortedBranches.map((branch) => (
+              <CommandItem
+                key={branch.name}
+                value={branch.name}
+                data-checked={branch.name === selectedBranch ? "true" : "false"}
+                onSelect={() => {
+                  onBranchChange(branch.name);
+                  setOpen(false);
+                }}
+                className="rounded-md px-2.5"
+              >
+                <GitBranch className="size-3.5 text-muted-foreground" aria-hidden="true" />
+                <span className="min-w-0 flex-1 truncate font-mono text-[13px]">{branch.name}</span>
+                {branch.name === defaultBranch ? <DefaultBadge /> : null}
+                {branch.protected ? (
+                  <Lock className="size-3.5 text-muted-foreground" aria-label="Protected" />
+                ) : null}
+              </CommandItem>
+            ))}
+          </CommandList>
+        </Command>
+      </PopoverContent>
+    </Popover>
+  );
+}
+
+function DefaultBadge() {
+  return (
+    <span className="shrink-0 rounded-sm border border-border px-1.5 py-0.5 text-[10px] font-medium uppercase leading-none tracking-wide text-muted-foreground">
+      default
+    </span>
   );
 }
 
