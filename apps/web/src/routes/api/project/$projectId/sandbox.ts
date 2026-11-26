@@ -1,10 +1,12 @@
 import { createFileRoute } from "@tanstack/react-router";
 import { api } from "@autopr/backend/convex/_generated/api";
+import { getGithubRepository } from "@autopr/backend/convex/lib/github_oauth";
 import { resolvedSandboxProvider, sandboxProviderKeepsDiskWhenStopped } from "@autopr/backend/convex/lib/sandboxProvider";
 
 import { convexAction, convexQuery } from "#/lib/convex-server";
-import { createProjectSandbox } from "#/lib/daytona-project-sandbox";
+import { createProjectSandbox, deleteProjectSandbox } from "#/lib/daytona-project-sandbox";
 import {
+  getGithubOAuthToken,
   getGithubRepositoryToken,
   GithubConnectionError,
   requireWorkOSAuth,
@@ -19,7 +21,7 @@ async function POST(_req: Request, { params }: { params: Promise<{ projectId: st
   const { projectId } = await params;
 
   try {
-    await requireWorkOSAuth();
+    const authState = await requireWorkOSAuth();
     const project = await convexQuery(api.projects.get, { projectId });
     if (!project) {
       return Response.json({ error: "Project not found." }, { status: 404 });
@@ -28,17 +30,25 @@ async function POST(_req: Request, { params }: { params: Promise<{ projectId: st
       return Response.json({ error: "This project's sandbox is started from Convex." }, { status: 400 });
     }
 
-    if (project.sandboxId) {
-      const runtime = await convexAction(api.projectActions.getSandboxRuntimeStatus, {
-        projectId,
-        forceRefresh: true,
-      });
-      if (runtime.status === "started") return Response.json({ status: "started" });
+    if (project.sandboxStatus !== "ready" || !project.sandboxId) {
+      return Response.json({ error: "Project sandbox is not ready yet." }, { status: 409 });
     }
+
+    const runtime = await convexAction(api.projectActions.getSandboxRuntimeStatus, {
+      projectId,
+      forceRefresh: true,
+    });
+    if (runtime.status === "started") return Response.json({ status: "started" });
 
     const branch = project.currentBranch ?? project.repoBranch ?? project.defaultBranch;
     if (!branch) {
       return Response.json({ error: "Select a branch for this project first." }, { status: 409 });
+    }
+    // The app's installation token can read any installed repository: check that this user can too.
+    const userToken = await getGithubOAuthToken(authState.user.id, authState.organizationId);
+    const repository = await getGithubRepository(userToken, project.repoOwner, project.repoName);
+    if (repository.id !== project.githubRepositoryId) {
+      return Response.json({ error: "GitHub repository mismatch. Recreate the project." }, { status: 409 });
     }
     const repositoryToken = await getGithubRepositoryToken(project.repoOwner, project.repoName);
     const sandbox = await createProjectSandbox({
@@ -49,10 +59,15 @@ async function POST(_req: Request, { params }: { params: Promise<{ projectId: st
       repoName: project.repoName,
       sandboxProvider: resolvedSandboxProvider(project.sandboxProvider),
     });
-    await convexAction(api.projectActions.bindProvisionedSandbox, {
-      projectId,
-      sandboxId: sandbox.sandboxId,
-    });
+    try {
+      await convexAction(api.projectActions.bindProvisionedSandbox, {
+        projectId,
+        sandboxId: sandbox.sandboxId,
+      });
+    } catch (error) {
+      await deleteProjectSandbox(sandbox.sandboxId, sandbox.sandboxProvider).catch(() => undefined);
+      throw error;
+    }
     return Response.json({ status: "started" });
   } catch (error) {
     if (error instanceof GithubConnectionError) {

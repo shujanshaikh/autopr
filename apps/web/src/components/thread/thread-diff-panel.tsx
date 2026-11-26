@@ -176,9 +176,13 @@ export function ThreadDiffPanel({
   const refreshDesktopActivity = useAction(api.projectActions.refreshDesktopActivity);
   const project = useQuery(api.projects.get, { projectId });
   // Sandbox SDK providers have no desktop, terminal previews, or project env vars.
-  const surfacePickerItems = project && !isNativeSandboxProvider(project.sandboxProvider)
+  const sdkProject = project !== undefined && project !== null && !isNativeSandboxProvider(project.sandboxProvider);
+  const surfacePickerItems = sdkProject
     ? SURFACE_PICKER_ITEMS.filter((item) => item.kind === "diff" || item.kind === "pull-request")
     : SURFACE_PICKER_ITEMS;
+  const menuTabs = sdkProject
+    ? THREAD_DIFF_PANEL_TABS.filter((tab) => tab.kind === "diff" || tab.kind === "pull-request")
+    : THREAD_DIFF_PANEL_TABS;
   const getSandboxRuntimeStatus = useAction(api.projectActions.getSandboxRuntimeStatus);
   const desktopSession = useMemo(() => getDaytonaDesktopSession(projectId), [projectId]);
   const desktop = useSyncExternalStore(
@@ -531,7 +535,7 @@ export function ThreadDiffPanel({
                   <Plus className="size-4" aria-hidden="true" />
                 </DropdownMenuTrigger>
                 <DropdownMenuContent align="end" className="w-48">
-                  {THREAD_DIFF_PANEL_TABS.map((tab) => {
+                  {menuTabs.map((tab) => {
                     const Icon = tab.icon;
                     return (
                       <DropdownMenuItem key={tab.kind} onClick={() => openPanelTab(tab.kind)}>

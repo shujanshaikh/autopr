@@ -32,7 +32,8 @@ const factories: Record<SdkSandboxProvider, () => Provider> = {
   maritime: () => maritime(),
   sandboxer: () => sandboxer(),
   styne: () => styne(),
-  superserve: () => superserve(),
+  // Superserve's default template has no Python, which its SDK adapter needs.
+  superserve: () => superserve({ installPython: true }),
 };
 
 /** Providers that auto-stop an idle sandbox. Boat and Superserve have no idle timeout. */
@@ -120,15 +121,6 @@ export class SdkSandboxRuntime {
     if (!this.box.pause) throw new Error(`${sandboxProviderLabel(this.provider)} sandboxes cannot pause.`);
     await this.box.pause();
     this.state = "stopped";
-  }
-
-  async refreshActivity(): Promise<void> {}
-
-  async updateNetworkSettings(): Promise<void> {}
-
-  async makeDirectory(path: string): Promise<void> {
-    const result = await this.box.run(`mkdir -p '${path.replace(/'/g, "'\\''")}'`, { cwd: "/" });
-    if (!result.ok) throw new Error(result.output || `Could not create ${path}.`);
   }
 
   readonly fs = {
@@ -270,7 +262,12 @@ export async function getSdkSandboxStatus(
   sandboxId: string,
 ): Promise<"running" | "paused" | "stopped" | "deleted"> {
   try {
-    return (await factories[provider]().connect(sandboxId)).state;
+    const base = factories[provider]();
+    // Superserve's connect resumes a paused VM; its list reads state without waking it.
+    if (provider === "superserve") {
+      return (await base.list({})).find((sandbox) => sandbox.id === sandboxId)?.state ?? "deleted";
+    }
+    return (await base.connect(sandboxId)).state;
   } catch (error) {
     if (isNotFound(error)) return "deleted";
     throw error;

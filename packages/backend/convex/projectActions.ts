@@ -696,7 +696,7 @@ async function getProviderDesktopPreview(
 async function refreshProviderDesktopActivity(provider: SandboxProvider, sandboxId: string) {
   requireNativeProvider(provider, "the desktop");
   if (provider === "daytona") return await refreshDaytonaDesktopActivity(sandboxId);
-  const sandbox = await ensureProviderSandboxStarted(provider, sandboxId);
+  const sandbox = requireNativeSandboxRuntime(await ensureProviderSandboxStarted(provider, sandboxId));
   await sandbox.refreshActivity();
 }
 
@@ -1561,6 +1561,8 @@ export const getTerminalPreview = action({
         projectId: args.projectId,
       },
     );
+    // Reject before resolving the worktree, which would resume the sandbox.
+    requireNativeProvider(project.sandboxProvider, "terminal previews");
 
     try {
       const workDir = args.threadId
