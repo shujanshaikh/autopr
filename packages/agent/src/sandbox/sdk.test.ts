@@ -1,12 +1,16 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vite-plus/test";
 import { spawnSync } from "node:child_process";
-import type { ExecInput } from "@opencoredev/sandbox-sdk/provider";
+import type { ExecInput, Provider } from "@opencoredev/sandbox-sdk/provider";
 
 const mocks = vi.hoisted(() => ({
   createRuntime: vi.fn(),
   deleteRuntime: vi.fn(),
   exec: vi.fn(),
   connect: vi.fn(),
+  destroy: vi.fn(),
+  startProcess: vi.fn(),
+  provider: undefined as undefined | { destroy(id: string): Promise<void> },
+  connected: undefined as undefined | Provider,
 }));
 
 vi.mock("./e2b", async (original) => ({
@@ -15,15 +19,30 @@ vi.mock("./e2b", async (original) => ({
   deleteE2BSandbox: mocks.deleteRuntime,
 }));
 vi.mock("@opencoredev/sandbox-sdk/e2b", () => ({
-  e2b: () => ({
-    name: "e2b",
-    capabilities: new Set(),
-    connect: mocks.connect,
-    native: () => ({}),
-    exec: mocks.exec,
-    files: { writeCreatesParents: true },
-  }),
+  e2b: () => {
+    mocks.provider = {
+      name: "e2b",
+      capabilities: new Set(),
+      connect: mocks.connect,
+      destroy: mocks.destroy,
+      native: () => ({}),
+      exec: mocks.exec,
+      startProcess: mocks.startProcess,
+      files: { writeCreatesParents: true },
+    } as never;
+    return mocks.provider;
+  },
 }));
+vi.mock("@opencoredev/sandbox-sdk", async (original) => {
+  const sdk = await original<typeof import("@opencoredev/sandbox-sdk")>();
+  return {
+    ...sdk,
+    connectSandbox: (provider: Provider, ...rest: [string, { recoverSecrets: false }]) => {
+      mocks.connected = provider;
+      return sdk.connectSandbox(provider, ...rest);
+    },
+  };
+});
 
 import { createSandbox } from "./index";
 import { E2BSandboxRuntime } from "./e2b";
@@ -77,6 +96,23 @@ describe("Sandbox SDK integration", () => {
     sdk.files.read.mockResolvedValue('{"TOKEN":"rotated-token"}');
     await sandbox.run("echo ok", { cwd: "/home/autopr/repo" });
     expect(mocks.exec.mock.calls[1]![1].env.TOKEN).toBe("${e2b.secrets.rotated-token}");
+  });
+
+  it("starts background processes like commands and never lets the SDK destroy the sandbox", async () => {
+    sandbox = await createSandbox({ provider: "e2b", sandboxId: sdk.sandboxId });
+    await mocks.connected!.startProcess!(sdk.sandboxId, {
+      command: "pnpm dev",
+      cwd: "/workspace",
+      env: { PORT: "3000" },
+      onChunk() {},
+    });
+    const input = mocks.startProcess.mock.calls[0]![1] as ExecInput;
+    expect(input.command).toBe("runuser -u e2b -- bash -lc 'pnpm dev'");
+    expect(input.env).toEqual({ TOKEN: "${e2b.secrets.project-token}", PORT: "3000" });
+
+    // The SDK's E2B transport calls destroy when it cannot kill a cancelled command.
+    await mocks.provider!.destroy(sdk.sandboxId);
+    expect(mocks.destroy).not.toHaveBeenCalled();
   });
 
   it("cleans up a newly provisioned sandbox when SDK attachment fails", async () => {

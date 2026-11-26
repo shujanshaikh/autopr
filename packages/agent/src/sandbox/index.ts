@@ -310,21 +310,25 @@ export async function createSandbox(options: SandboxSessionOptions = {}): Promis
   if (existing) return existing;
 
   const pending = (async () => {
-    const provider = {
-      ...(runtime instanceof E2BSandboxRuntime ? e2b() : daytona()),
-      commandShell: "bash" as const,
-    };
-    const exec = provider.exec.bind(provider);
-    provider.exec = async (id, input) => exec(id, {
+    const base = runtime instanceof E2BSandboxRuntime ? e2b() : daytona();
+    // Autopr owns the sandbox's lifecycle. The SDK's E2B transport destroys a
+    // sandbox when it cannot kill a cancelled command; keep the project's disk.
+    base.destroy = async () => {};
+    const provider = { ...base, commandShell: "bash" as const };
+    // Commands and background processes run the same way: in a login Bash, and
+    // on E2B as the e2b user (the transport runs as root, but Autopr's
+    // repositories and desktop belong to e2b) with the current secret manifest.
+    const prepare = async <T extends { command: string; env: Record<string, string> }>(input: T): Promise<T> => ({
       ...input,
-      // Preserve Bash syntax and login setup. The upstream E2B transport runs
-      // as root, but Autopr's repositories and desktop belong to e2b.
       command: `${runtime instanceof E2BSandboxRuntime ? "runuser -u e2b -- " : ""}bash -lc '${input.command.replace(/'/g, "'\\''")}'`,
-      // Secret references can change between commands, so read the current manifest.
       env: runtime instanceof E2BSandboxRuntime
         ? { ...await runtime.commandEnvironment(), ...input.env }
         : input.env,
     });
+    const exec = base.exec.bind(base);
+    provider.exec = async (id, input) => exec(id, await prepare(input));
+    const startProcess = base.startProcess?.bind(base);
+    if (startProcess) provider.startProcess = async (id, input) => startProcess(id, await prepare(input));
     if (runtime instanceof E2BSandboxRuntime) {
       provider.files.write = async (_id, path, data) => {
         await runtime.fs.uploadFile(data, path);
