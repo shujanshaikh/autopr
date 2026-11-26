@@ -1,30 +1,56 @@
 import type { ToolSet } from "ai";
+import { sandboxTools, type SandboxToolsOptions } from "@opencoredev/sandbox-sdk/ai";
 import { isNativeSandboxProvider } from "@autopr/config/sandbox-providers";
 
-import type { SandboxSessionOptions } from "../sandbox";
-import {
-  createDaytonaTools,
-  type DaytonaToolsOptions,
-} from "./providers/daytona";
-import {
-  createE2BTools,
-  type E2BToolsOptions,
-} from "./providers/e2b";
-import { createSdkTools } from "./providers/sdk";
+import { getSandboxContext, type SandboxSessionOptions } from "../sandbox";
+import { createCuaComputerTool, type CuaComputerToolOptions } from "./computer";
+import { createSubAgentTool, type SubAgentToolOptions } from "./sub-agent";
 
-export function createSandboxTools(
+export interface SandboxToolsSettings {
+  /** The desktop tool. Only Daytona and E2B sandboxes have a desktop. */
+  computer?: false | CuaComputerToolOptions;
+  subAgent?: false | SubAgentToolOptions;
+}
+
+const OUTPUT_BYTES = 50 * 1_024;
+
+/**
+ * Sandbox SDK's limits default to 30 s commands and 16 KiB of output. Builds and
+ * test suites need longer, and long-running servers belong in start_process.
+ */
+export const SANDBOX_TOOL_LIMITS: SandboxToolsOptions["limits"] = {
+  run: { timeoutMs: 10 * 60_000, maxOutputBytes: OUTPUT_BYTES },
+  read_file: { maxOutputBytes: OUTPUT_BYTES },
+  process_logs: { maxOutputBytes: OUTPUT_BYTES },
+};
+
+/**
+ * Builds the agent's tools for one sandbox. Every provider gets Sandbox SDK's
+ * tools (run, read_file, write_file, edit_file, start_process, process_logs,
+ * stop_process) rooted at the working directory; Daytona and E2B add the desktop.
+ * Resolving the tools starts the sandbox when it is stopped.
+ */
+export async function createSandboxTools(
   sandboxOptions: SandboxSessionOptions,
-  options: DaytonaToolsOptions | E2BToolsOptions = {},
-): SandboxTools {
-  if (sandboxOptions.provider === "e2b") return createE2BTools(sandboxOptions, options);
-  if (isNativeSandboxProvider(sandboxOptions.provider)) return createDaytonaTools(sandboxOptions, options);
-  return createSdkTools(sandboxOptions, options);
+  settings: SandboxToolsSettings = {},
+): Promise<ToolSet> {
+  const context = await getSandboxContext(sandboxOptions);
+  const tools: ToolSet = sandboxTools(context.sandbox, {
+    root: context.workDir,
+    limits: SANDBOX_TOOL_LIMITS,
+  });
+
+  if (settings.subAgent) tools["sub-agent"] = createSubAgentTool(settings.subAgent);
+  if (settings.computer && isNativeSandboxProvider(context.provider)) {
+    tools.computer = createCuaComputerTool(
+      { ...sandboxOptions, provider: context.provider, workDir: context.workDir },
+      settings.computer,
+    );
+  }
+  return tools;
 }
 
 export type SandboxTools = ToolSet;
-export type DaytonaTools = SandboxTools;
-export { createDaytonaTools, createE2BTools };
-export type { DaytonaToolsOptions, E2BToolsOptions };
 export type { CuaComputerToolOptions } from "./computer";
 export type {
   RunSubAgent,

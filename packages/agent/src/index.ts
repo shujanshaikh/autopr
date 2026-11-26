@@ -38,11 +38,10 @@ export {
 } from "./sandbox";
 export { prepareDaytonaSandbox, prepareSandbox, type PreparedSandbox } from "./steps";
 export {
-  createDaytonaTools,
-  createE2BTools,
   createSandboxTools,
+  SANDBOX_TOOL_LIMITS,
   type CuaComputerToolOptions,
-  type DaytonaTools,
+  type SandboxToolsSettings,
   type SandboxTools,
   type RunSubAgent,
   type SubAgentInput,

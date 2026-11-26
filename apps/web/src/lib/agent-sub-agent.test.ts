@@ -119,7 +119,7 @@ describe("agent sub-agent runtime", () => {
       sandboxId: "sandbox-1",
       workDir: "/workspace/repo",
       computer: false,
-      selectedTools: ["sandboxInfo", "read", "ls", "find", "grep", "bash", "process"],
+      selectedTools: ["run", "read_file", "start_process", "process_logs", "stop_process"],
       modelId: "gpt-5.6-sol",
       runContext: "Assigned task: Inspect parser",
     });

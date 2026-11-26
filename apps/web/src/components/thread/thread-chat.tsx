@@ -120,6 +120,7 @@ import {
   type TokenUsage,
 } from "#/lib/assistant-message-metadata";
 import { mergePersistedAssistantParts } from "#/lib/chat-messages";
+import { toLegacyToolPart } from "#/lib/sandbox-sdk-tool-parts";
 import { fetchThreadGitFileDiff } from "#/lib/thread-git-diff";
 import {
   resolveThreadBranchLabel,
@@ -278,7 +279,8 @@ function extractThreadDiffEntries(messages: UIMessage[]): ThreadDiffEntry[] {
 
   for (const message of messages) {
     for (let index = 0; index < message.parts.length; index += 1) {
-      const part = message.parts[index];
+      const rawPart = message.parts[index];
+      const part = rawPart ? toLegacyToolPart(rawPart) : undefined;
       if (!part || !isToolUIPart(part)) {
         continue;
       }

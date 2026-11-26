@@ -13,11 +13,8 @@ vi.mock("./index", () => ({
 import {
   downloadRemoteFileChunk,
   executeSandboxCommand,
-  isPathWithinRoot,
   RemoteFileNotFoundError,
-  resolveJailedSandboxPath,
   resolveSandboxPath,
-  SandboxPathBoundaryError,
 } from "./execute";
 
 const WORK_DIR = "/work/repo";
@@ -166,104 +163,6 @@ describe("executeSandboxCommand lifecycle", () => {
     mocks.executeSessionCommand.mockRejectedValueOnce(new Error("startup failed"));
     await expect(executeSandboxCommand("pnpm dev", { isBackground: true })).rejects.toThrow("startup failed");
     expect(fakeSandbox.runtime.process.deleteSession).toHaveBeenCalledOnce();
-  });
-});
-
-describe("isPathWithinRoot", () => {
-  it("accepts the root itself and nested paths", () => {
-    expect(isPathWithinRoot("/work/repo", "/work/repo")).toBe(true);
-    expect(isPathWithinRoot("/work/repo/src/a.ts", "/work/repo")).toBe(true);
-  });
-
-  it("rejects siblings, parents, and prefix lookalikes", () => {
-    expect(isPathWithinRoot("/work/repo2", "/work/repo")).toBe(false);
-    expect(isPathWithinRoot("/work", "/work/repo")).toBe(false);
-    expect(isPathWithinRoot("/etc/passwd", "/work/repo")).toBe(false);
-  });
-
-  it("treats a root of / as containing every absolute path", () => {
-    expect(isPathWithinRoot("/etc/passwd", "/")).toBe(true);
-    expect(isPathWithinRoot("relative/path", "/")).toBe(false);
-  });
-});
-
-describe("resolveJailedSandboxPath", () => {
-  it("resolves in-workspace relative paths after canonicalization", async () => {
-    mocks.run.mockImplementation(emulateRemote());
-
-    await expect(
-      resolveJailedSandboxPath("src/a.ts", { workDir: WORK_DIR, sandboxOptions: {} }),
-    ).resolves.toBe(`${WORK_DIR}/src/a.ts`);
-
-    const commands = mocks.run.mock.calls.map((call) => call[0] as string);
-    expect(commands).toHaveLength(2);
-    expect(commands.every((command) => command.includes("realpath -m"))).toBe(true);
-    expect(commands.some((command) => command.includes(WORK_DIR))).toBe(true);
-  });
-
-  it("rejects absolute escapes without a sandbox round trip", async () => {
-    await expect(
-      resolveJailedSandboxPath("/etc/passwd", { workDir: WORK_DIR, sandboxOptions: {} }),
-    ).rejects.toBeInstanceOf(SandboxPathBoundaryError);
-    expect(mocks.run).not.toHaveBeenCalled();
-  });
-
-  it("rejects ../ traversal that collapses outside the workspace", async () => {
-    await expect(
-      resolveJailedSandboxPath("../../../etc/passwd", { workDir: WORK_DIR, sandboxOptions: {} }),
-    ).rejects.toBeInstanceOf(SandboxPathBoundaryError);
-    expect(mocks.run).not.toHaveBeenCalled();
-  });
-
-  it("rejects symlink escapes that pass the lexical check", async () => {
-    mocks.run.mockImplementation(
-      emulateRemote({ symlinks: { [`${WORK_DIR}/link`]: "/etc" } }),
-    );
-
-    await expect(
-      resolveJailedSandboxPath("link/passwd", { workDir: WORK_DIR, sandboxOptions: {} }),
-    ).rejects.toBeInstanceOf(SandboxPathBoundaryError);
-  });
-
-  it("allows paths under explicitly added roots", async () => {
-    mocks.run.mockImplementation(emulateRemote());
-
-    await expect(
-      resolveJailedSandboxPath("/data/cache/blob", {
-        workDir: WORK_DIR,
-        sandboxOptions: {},
-        extraAllowedRoots: ["/data"],
-      }),
-    ).resolves.toBe("/data/cache/blob");
-  });
-
-  it("returns the canonical in-workspace target for symlink aliases", async () => {
-    mocks.run.mockImplementation(
-      emulateRemote({ symlinks: { [`${WORK_DIR}/alias.ts`]: `${WORK_DIR}/src/target.ts` } }),
-    );
-
-    await expect(
-      resolveJailedSandboxPath("alias.ts", { workDir: WORK_DIR, sandboxOptions: {} }),
-    ).resolves.toBe(`${WORK_DIR}/src/target.ts`);
-  });
-
-  it("caches canonical roots per sandbox while rechecking each candidate", async () => {
-    mocks.getSandboxContext.mockResolvedValue({
-      sandbox: { ...fakeSandbox, id: "sandbox-cache-test" },
-      workDir: WORK_DIR,
-    });
-    mocks.run.mockImplementation(emulateRemote());
-
-    await resolveJailedSandboxPath("src/a.ts", { workDir: WORK_DIR, sandboxOptions: {} });
-    await resolveJailedSandboxPath("src/b.ts", { workDir: WORK_DIR, sandboxOptions: {} });
-
-    expect(mocks.run).toHaveBeenCalledTimes(3);
-  });
-
-  it("rejects paths containing newlines", async () => {
-    await expect(
-      resolveJailedSandboxPath("src/a.ts\n/etc/passwd", { workDir: WORK_DIR, sandboxOptions: {} }),
-    ).rejects.toBeInstanceOf(SandboxPathBoundaryError);
   });
 });
 

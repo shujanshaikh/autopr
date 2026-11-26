@@ -110,10 +110,9 @@ export class CodingHarness {
         workDir: sandbox.workDir,
       } satisfies SandboxSessionOptions;
       const experiments = new Set(this.options.experiments);
-      const tools = createSandboxTools(resolvedSandboxOptions, {
+      const tools = await createSandboxTools(resolvedSandboxOptions, {
         computer: this.options.computer,
         subAgent: this.options.subAgent,
-        compactOutput: experiments.has("compact-tool-output"),
       });
       const toolSelection = selectTools(tools, this.options.selectedTools);
       const instructionFiles = this.options.includeProjectInstructions === false

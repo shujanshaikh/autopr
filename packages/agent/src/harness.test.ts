@@ -30,10 +30,10 @@ describe("CodingHarness", () => {
       snapshot: "autopr-cua",
       workDir: "/workspace/repo",
     });
-    mocks.createSandboxTools.mockReturnValue({
-      read: { description: "read" },
-      bash: { description: "bash" },
-      process: { description: "process" },
+    mocks.createSandboxTools.mockResolvedValue({
+      read_file: { description: "read_file" },
+      run: { description: "run" },
+      process_logs: { description: "process_logs" },
     });
     mocks.loadSandboxProjectInstructions.mockResolvedValue([
       { path: "/workspace/repo/AGENTS.md", content: "Use pnpm." },
@@ -75,14 +75,14 @@ describe("CodingHarness", () => {
   it("deduplicates selected tools and reports unavailable names", async () => {
     const harness = new CodingHarness({
       cacheKey: "harness-tools",
-      selectedTools: [" read ", "missing", "read", "process", ""],
+      selectedTools: [" read_file ", "missing", "read_file", "process_logs", ""],
     });
 
     const context = await harness.prepare();
 
-    expect(context.toolNames).toEqual(["read", "process"]);
+    expect(context.toolNames).toEqual(["read_file", "process_logs"]);
     expect(context.unavailableSelectedTools).toEqual(["missing"]);
-    expect(Object.keys(context.tools)).toEqual(["read", "process"]);
+    expect(Object.keys(context.tools)).toEqual(["read_file", "process_logs"]);
   });
 
   it("constructs tools with the provider resolved during sandbox preparation", async () => {

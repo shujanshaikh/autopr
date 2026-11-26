@@ -1,54 +1,45 @@
 import { sandboxProviderLabel, type SandboxProvider } from "@autopr/config/sandbox-providers";
 
 const DEFAULT_TOOL_SNIPPETS: Record<string, string> = {
-  sandboxInfo: "Inspect the current sandbox provider, id, template, and working directory",
-  read: "Read file contents with line offsets",
-  ls: "List directory contents",
-  find: "Find files by name or glob",
-  grep: "Search file contents with grep",
-  edit: "Make precise file edits with exact text replacement, including multiple disjoint edits in one call",
-  write: "Create or overwrite files with complete content",
-  bash: "Execute shell commands inside the selected sandbox",
-  process: "Poll, interact with, and terminate background shell commands",
+  run: "Run a shell command inside the selected sandbox and wait for it to exit",
+  read_file: "Read a file's numbered lines, a page at a time",
+  write_file: "Create or replace a whole file",
+  edit_file: "Replace one exact snippet in a file",
+  start_process: "Start a named background process such as a dev server",
+  process_logs: "Read a background process's logs, or the rest of a long run output",
+  stop_process: "Stop a named background process",
   "sub-agent": "Delegate one independent, bounded task to an isolated coding agent",
   computer: "Use CUA inside the selected Linux desktop for browser testing, screenshots, and mouse/keyboard interaction; demo-enabled turns can also use recording actions",
 };
 
 const TOOL_PROMPT_GUIDELINES: Record<string, string[]> = {
-  sandboxInfo: [
-    "Use sandboxInfo when sandbox identity, snapshot, or working directory details are unclear.",
-  ],
-  read: [
-    "Use read to examine file contents before editing; use offset and limit to continue large files.",
-  ],
-  ls: ["Use ls for quick directory inspection before broader searches."],
-  find: [
-    "Use find for filename, directory, and glob discovery. It should be the first choice for path discovery.",
-  ],
-  grep: [
-    "Use grep for code and text search before making assumptions about existing behavior. A pattern without capitals matches any case.",
-    "Give grep a concrete substring, identifier, or intentional regex and constrain path/glob when useful. Never use wildcard-only patterns such as .* to read a whole file; use read for that.",
-  ],
-  edit: [
-    "Use edit for precise changes. Each edits[].oldText must match exactly once.",
-    "When changing multiple separate locations in one file, use one edit call with multiple entries.",
-    "Each edits[].oldText is matched against the original file. Do not emit overlapping or nested edits.",
-  ],
-  write: [
-    "Use write only for new files, generated content, or complete rewrites where exact replacement is impractical.",
-    "Pass the complete file content in one write call. Write always replaces the target file; it does not append chunks.",
-    "When the format allows it, prefer creating multiple smaller files over one very large generated file.",
-    "For existing files, prefer edit for localized changes, especially after reading only part of a large file. Do not fully rewrite a large existing file just because the full content is available.",
-  ],
-  bash: [
-    "Use bash for package installs, scripts, tests, and commands that require a shell.",
-    "For long-running commands such as dev servers, preview servers, watchers, and tail -f, set isBackground: true so the command runs in sandbox background mode instead of being killed by foreground execution cleanup.",
+  run: [
+    "Use run for package installs, scripts, tests, Git, and searches. Search contents with git grep -n and list files with git ls-files, which skip ignored files such as node_modules; use grep -rn or find outside a Git repository.",
+    "run waits for the command to exit, for up to 10 minutes. Never use it for dev servers, watchers, or tail -f; use start_process.",
     "Prefer the package manager and scripts already present in the repository.",
     "When a command fails, read the error, adjust based on evidence, and avoid repeating the same command unchanged.",
   ],
-  process: [
-    "Use process to poll logs or exit status after bash starts a background command, and terminate background sessions when they are no longer needed.",
-    "Do not repeatedly poll an unchanged process. Do other useful work between polls or report that the process is still running.",
+  read_file: [
+    "Use read_file to examine a file before editing it. Continue a long file by passing the returned nextOffset as offset.",
+  ],
+  edit_file: [
+    "Use edit_file for localized changes. find must match exactly one place in the file; include surrounding lines when the snippet repeats.",
+    "Make one edit_file call per change, and read the file again if an edit fails.",
+  ],
+  write_file: [
+    "Use write_file only for new files, generated content, or complete rewrites where exact replacement is impractical.",
+    "Pass the complete file content in one write_file call. It always replaces the target file; it does not append.",
+    "When the format allows it, prefer creating multiple smaller files over one very large generated file.",
+    "For existing files, prefer edit_file for localized changes. Do not fully rewrite a large existing file just because its full content is available.",
+  ],
+  start_process: [
+    "Use start_process for dev servers, preview servers, and watchers. Pass port to wait until the server accepts connections.",
+  ],
+  process_logs: [
+    "Use process_logs to read a background process's output, passing the returned cursor to continue. Do not repeatedly poll an unchanged process; do other useful work between polls.",
+  ],
+  stop_process: [
+    "Stop background processes you started once they are no longer needed.",
   ],
   "sub-agent": [
     "Use sub-agent only for a concrete, bounded task that can run independently while you do useful non-overlapping work.",
@@ -166,7 +157,7 @@ Working method:
 
 Validation:
 - Run targeted tests for changed behavior, then type or lint checks when applicable. Use the repository's package manager and scripts.
-- Do not start long-lived processes unless a preview or demo needs them. Run them in background mode, inspect their status, and clean them up when finished.
+- Do not start long-lived processes unless a preview or demo needs them. Start them with start_process, inspect their logs, and stop them when finished.
 - If you cannot validate something, say exactly what was not run and why.
 
 Output:
@@ -181,15 +172,15 @@ ${append}`;
 
 /** Builds the per-run environment block and untrusted project instructions. */
 const COMPACT_TOOL_GUIDANCE: Record<string, string[]> = {
-  find: [
-    "Repository search goes through find, grep, ls, and read rather than rg, grep, or find in bash.",
-  ],
-  edit: [
-    "edit makes targeted changes to existing files, including large files you have read in full. write replaces a whole file in one call; it is for new files and intentional rewrites, and several smaller files beat one very large generated file.",
-  ],
-  bash: [
-    "bash runs foreground commands with a 120-second default timeout. Servers, watchers, and tail -f need isBackground: true; process polls and terminates them. Stop background processes you start once they are no longer needed.",
+  run: [
+    "run waits for a command to exit, for up to 10 minutes. Search with git grep -n and list files with git ls-files; they skip ignored files such as node_modules.",
     "Use the repository's package manager and scripts.",
+  ],
+  edit_file: [
+    "edit_file replaces one exact snippet. write_file replaces a whole file in one call; it is for new files and intentional rewrites, and several smaller files beat one very large generated file.",
+  ],
+  start_process: [
+    "Servers, watchers, and tail -f go through start_process; process_logs reads their output and stop_process ends them once they are no longer needed.",
   ],
   "sub-agent": [
     "sub-agent runs an independent, bounded task in a fresh context while you do non-overlapping work. Give it all the context it needs and a disjoint file scope for edits, run independent sub-agents in parallel, and review results before relying on them.",
@@ -293,23 +284,6 @@ function formatGuidelines(selectedTools: string[], promptGuidelines: string[]): 
     seen.add(normalized);
     guidelines.push(normalized);
   };
-
-  const hasBash = selectedTools.includes("bash");
-  const fileTools = ["ls", "find", "grep", "read"].filter((toolName) => selectedTools.includes(toolName));
-
-  if (fileTools.length > 0) {
-    addGuideline(`Prefer ${fileTools.join("/")} tools over bash for file exploration.`);
-    addGuideline(
-      `Call independent ${fileTools.join("/")} tools in parallel when gathering context from unrelated files, directories, or search queries.`,
-    );
-    if (selectedTools.includes("find") || selectedTools.includes("grep")) {
-      addGuideline(
-        "Do not use bash search commands such as rg, grep, find, fd, or ag for file or content search while find/grep tools are available; those searches must go through the find and grep tools.",
-      );
-    }
-  } else if (hasBash) {
-    addGuideline("Use bash for file operations like ls, rg, find, cat, and sed.");
-  }
 
   addGuideline(
     "Parallelize independent tool calls when their inputs do not depend on each other and they will not mutate the same files, commands, or sandbox state.",

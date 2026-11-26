@@ -64,4 +64,33 @@ describe("messageParts", () => {
 
     expect(failed).toMatchObject({ failed: true, summary: "Command exited with 1" });
   });
+
+  it("renders sandbox SDK tools like the legacy tools they replace", () => {
+    const [run, failedRun, running] = messageParts([
+      {
+        type: "tool-run",
+        state: "output-available",
+        input: { command: "pnpm test" },
+        output: { text: "OK exit=0 1.2s cwd=/repo\noutput:\nall passed\n" },
+      },
+      {
+        type: "tool-run",
+        state: "output-available",
+        input: { command: "pnpm lint" },
+        output: { text: "FAILED exit=1 0.4s\noutput:\nCommand exited with status 1." },
+      },
+      {
+        type: "tool-edit_file",
+        state: "output-available",
+        preliminary: true,
+        input: { path: "src/a.ts", find: "a", replace: "b" },
+        output: { text: "chunk" },
+      },
+    ]);
+
+    expect(run).toMatchObject({ slug: "bash", label: "Run tests", failed: false, explore: false });
+    expect(run?.kind === "tool" ? run.details : undefined).toContain("### Output\n\nall passed");
+    expect(failedRun).toMatchObject({ slug: "bash", failed: true, summary: "Command exited with status 1." });
+    expect(running).toMatchObject({ slug: "edit", label: "Editing", streaming: true, path: "src/a.ts" });
+  });
 });

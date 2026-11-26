@@ -347,6 +347,34 @@ describe("chat message persistence helpers", () => {
     expect(toolResult.output.value.details.diff.patchChars).toBe(5_000);
   });
 
+  it("compacts long sandbox SDK file tool inputs", () => {
+    const longText = "z".repeat(5_000);
+    const compacted = compactPromptMessagesForModel([
+      {
+        role: "assistant",
+        content: [
+          {
+            type: "tool-call",
+            toolName: "write_file",
+            toolCallId: "tool-1",
+            input: { path: "src/index.ts", content: longText },
+          },
+          {
+            type: "tool-call",
+            toolName: "edit_file",
+            toolCallId: "tool-2",
+            input: { path: "src/index.ts", find: longText, replace: "short" },
+          },
+        ],
+      },
+    ]);
+    const [writeCall, editCall] = compacted[0]!.content as { input: Record<string, unknown> }[];
+
+    expect(writeCall!.input.content).toContain("write_file.content omitted from model prompt");
+    expect(editCall!.input.find).toContain("edit_file.find omitted from model prompt");
+    expect(editCall!.input.replace).toBe("short");
+  });
+
   it("keeps reasoning provider metadata so the next turn can replay it", async () => {
     const reasoningOptions = {
       openai: { itemId: "rs_1", reasoningEncryptedContent: "encrypted" },

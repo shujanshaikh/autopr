@@ -1,3 +1,4 @@
+import { toLegacyToolPart } from "./sandboxSdkToolParts";
 import { toolHeader } from "./toolPresentation";
 
 export type MessagePartView =
@@ -100,8 +101,9 @@ function recordingsFromValue(value: unknown, seen = new Set<string>()): Recordin
 }
 
 export function messageParts(parts: readonly unknown[]): MessagePartView[] {
-  return parts.flatMap((value): MessagePartView[] => {
-    if (!isRecord(value) || typeof value.type !== "string") return [];
+  return parts.flatMap((raw): MessagePartView[] => {
+    if (!isRecord(raw) || typeof raw.type !== "string") return [];
+    const value = toLegacyToolPart({ ...raw, type: raw.type });
     if (value.type === "text" && typeof value.text === "string" && value.text.trim()) {
       return [{ kind: "text", text: value.text }];
     }

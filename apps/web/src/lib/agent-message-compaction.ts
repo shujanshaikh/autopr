@@ -4,7 +4,7 @@ const MAX_MODEL_TOOL_TEXT_CHARS = 2_000;
 const MAX_MODEL_DIFF_PATCH_CHARS = 60_000;
 const MODEL_TOOL_TEXT_PREVIEW_CHARS = 400;
 
-const FILE_MUTATION_TOOLS = new Set(["write", "edit"]);
+const FILE_MUTATION_TOOLS = new Set(["write", "edit", "write_file", "edit_file"]);
 const DETAIL_KEYS_FOR_MODEL = [
   "path",
   "bytesWritten",
@@ -41,14 +41,14 @@ function compactLongText(value: unknown, fieldName: string): unknown {
   return `${preview}\n\n[${fieldName} omitted from model prompt: ${value.length} characters]`;
 }
 
-function compactWriteInput(input: unknown): unknown {
+function compactWriteInput(toolName: string, input: unknown): unknown {
   if (!isRecord(input)) {
     return input;
   }
 
   return {
     ...input,
-    content: compactLongText(input.content, "write.content"),
+    content: compactLongText(input.content, `${toolName}.content`),
   };
 }
 
@@ -73,9 +73,25 @@ function compactEditInput(input: unknown): unknown {
   };
 }
 
+function compactEditFileInput(input: unknown): unknown {
+  if (!isRecord(input)) {
+    return input;
+  }
+
+  return {
+    ...input,
+    find: compactLongText(input.find, "edit_file.find"),
+    replace: compactLongText(input.replace, "edit_file.replace"),
+  };
+}
+
 function compactToolInputForModel(toolName: string, input: unknown): unknown {
-  if (toolName === "write") {
-    return compactWriteInput(input);
+  if (toolName === "write" || toolName === "write_file") {
+    return compactWriteInput(toolName, input);
+  }
+
+  if (toolName === "edit_file") {
+    return compactEditFileInput(input);
   }
 
   if (toolName === "edit") {

@@ -19,7 +19,7 @@ import type { AssistantUsageStep } from "#/lib/agent-usage";
 import type { AgentModelOptions } from "#/lib/trigger-agent-contract";
 
 const MAX_SUB_AGENT_STEPS = 50;
-const SUB_AGENT_TOOLS = ["sandboxInfo", "read", "ls", "find", "grep", "bash", "process"];
+const SUB_AGENT_TOOLS = ["run", "read_file", "start_process", "process_logs", "stop_process"];
 
 interface AgentSubAgentRunnerOptions {
   sandboxOptions: SandboxSessionOptions;
