@@ -212,14 +212,14 @@ function WorkspaceCreateSandboxDialog({
 
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
-      <DialogContent className="flex h-[calc(100svh-2rem)] max-h-[46rem] flex-col gap-0 overflow-hidden p-0 sm:h-auto sm:max-w-5xl">
+      <DialogContent className="flex h-[calc(100svh-2rem)] max-h-[46rem] flex-col gap-0 overflow-hidden p-0 sm:h-auto sm:max-w-lg">
         <DialogHeader className="shrink-0 border-b border-border px-4 py-3">
           <DialogTitle>Create a sandbox</DialogTitle>
           <DialogDescription>
-            GitHub repository, branch, sandbox.
+            Choose a repository, a branch, and where it runs.
           </DialogDescription>
         </DialogHeader>
-        <div className="minimal-scrollbar min-h-0 flex-1 overflow-hidden p-3 sm:overflow-y-auto sm:p-4">
+        <div className="minimal-scrollbar min-h-0 flex-1 overflow-y-auto p-4">
           <CreateSandboxPanel
             isGithubConnected={isGithubConnected}
             isConnectingGithub={isConnectingGithub}
