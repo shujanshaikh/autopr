@@ -30,9 +30,9 @@ describe("createSandboxTools", () => {
     box = await createSandbox(memory({
       handlers: {
         // A long-running server: prints once, then runs until it is stopped.
-        serve: async ({ stdout, signal }) => {
-          stdout("up\n");
-          await new Promise((resolve) => signal.addEventListener("abort", resolve));
+        serve: async (command) => {
+          command.stdout("up\n");
+          await new Promise((resolve) => command.signal.addEventListener("abort", resolve));
           return 0;
         },
       },
