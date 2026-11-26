@@ -6,6 +6,12 @@ import { resolveSandboxPath, type SandboxCommandResult } from "../sandbox/execut
 export const SEARCH_COMMAND_TIMEOUT_SECONDS = 60;
 export const SKIPPED_DIRECTORIES = [".git", "node_modules"] as const;
 
+/** The skipped directories, minus any the scope deliberately points into. */
+export function skippedDirectories(scope: string): string[] {
+  const components = scope.split("/");
+  return SKIPPED_DIRECTORIES.filter((name) => !components.includes(name));
+}
+
 export function hasGlobSyntax(pattern: string): boolean {
   return /[*?[]/.test(pattern);
 }

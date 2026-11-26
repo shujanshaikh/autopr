@@ -9,7 +9,7 @@ import {
   hasGlobSyntax,
   relativeSearchScope,
   SEARCH_COMMAND_TIMEOUT_SECONDS,
-  SKIPPED_DIRECTORIES,
+  skippedDirectories,
   searchFailure,
 } from "./search";
 import { requireString } from "./validation";
@@ -48,7 +48,7 @@ export function buildFindCommand(options: {
   limit: number;
 }): string {
   const prunes = [
-    ...SKIPPED_DIRECTORIES.map((name) => `-name ${shellQuote(name)}`),
+    ...skippedDirectories(options.scope).map((name) => `-name ${shellQuote(name)}`),
     ...options.exclude.map((entry) => entry.includes("/")
       ? `-path ${shellQuote(`./${entry}`)}`
       : `-name ${shellQuote(entry)}`),

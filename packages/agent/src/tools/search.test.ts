@@ -142,6 +142,11 @@ describe("sandbox search tools", () => {
     expect((await execute("grep", { pattern: "gitdir" })).content).toContain("No matches found.");
   });
 
+  it("searches node_modules when the scope points at it", async () => {
+    expect((await execute("grep", { pattern: "createAgent", path: "node_modules" })).content).toContain("node_modules/pkg/index.js");
+    expect((await execute("find", { pattern: "*.js", path: "node_modules/pkg" })).content).toContain("node_modules/pkg/index.js");
+  });
+
   it("searches through a symlinked scope and accepts backslash paths", async () => {
     expect((await execute("find", { pattern: "*.tsx", path: "alias" })).content).toContain("alias/thread-view.tsx");
     expect((await execute("find", { pattern: "*", path: "src\\nested" })).content).toContain("src/nested/thread-view.tsx");

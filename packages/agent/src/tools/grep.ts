@@ -8,7 +8,7 @@ import {
   excludeList,
   relativeSearchScope,
   SEARCH_COMMAND_TIMEOUT_SECONDS,
-  SKIPPED_DIRECTORIES,
+  skippedDirectories,
   searchFailure,
 } from "./search";
 import { requireString } from "./validation";
@@ -69,9 +69,11 @@ export function buildGrepCommand(options: {
     options.context ? `-C ${options.context}` : "",
     // --include must come first: grep keeps files no filter matches unless the first filter is --include.
     options.glob ? `--include=${shellQuote(options.glob)}` : "",
-    ...SKIPPED_DIRECTORIES.map((name) => `--exclude-dir=${shellQuote(name)}`),
-    // A linked worktree's .git is a file.
-    "--exclude=.git",
+    ...skippedDirectories(options.scope).flatMap((name) => [
+      `--exclude-dir=${shellQuote(name)}`,
+      // A linked worktree's .git is a file.
+      ...(name === ".git" ? ["--exclude=.git"] : []),
+    ]),
     ...options.exclude.flatMap((entry) => {
       const name = entry.split("/").pop()!;
       return [`--exclude-dir=${shellQuote(name)}`, `--exclude=${shellQuote(name)}`];
