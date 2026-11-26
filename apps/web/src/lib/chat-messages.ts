@@ -1,5 +1,6 @@
 import { isToolUIPart, type ModelMessage, type UIMessage } from "ai";
 import { compactAssistantPartsForModel } from "./agent-message-compaction";
+import { isSandboxSdkToolName } from "./sandbox-sdk-tool-parts";
 
 export type StoredMessageRow = {
   messageId: string;
@@ -496,9 +497,13 @@ function applyToolResultToParts(
           input,
           state: "output-available",
           output:
-            toolOutput?.type === "text" || toolOutput?.type === "json" || toolOutput?.type === "content"
-              ? toolOutput.value
-              : result.output,
+            // A Sandbox SDK tool's output is `{ text }`, and its toModelOutput reads
+            // `text` when a later turn rebuilds this message for the model.
+            toolOutput?.type === "text" && isSandboxSdkToolName(result.toolName)
+              ? { text: toolOutput.value }
+              : toolOutput?.type === "text" || toolOutput?.type === "json" || toolOutput?.type === "content"
+                ? toolOutput.value
+                : result.output,
         };
 
   if (existingIndex === undefined) {

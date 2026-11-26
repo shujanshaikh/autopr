@@ -1,4 +1,5 @@
-import { convertToModelMessages } from "ai";
+import { convertToModelMessages, tool } from "ai";
+import { z } from "zod";
 import { describe, expect, it } from "vite-plus/test";
 
 import {
@@ -388,6 +389,34 @@ describe("chat message persistence helpers", () => {
     expect(writeCall!.input.content).toContain("write_file.content omitted from model prompt");
     expect(editCall!.input.find).toContain("edit_file.find omitted from model prompt");
     expect(editCall!.input.replace).toBe("short");
+  });
+
+  it("saves Sandbox SDK results in the shape their toModelOutput reads", async () => {
+    const parts = responseMessagesToAssistantParts([
+      {
+        role: "assistant",
+        content: [{ type: "tool-call", toolCallId: "run-1", toolName: "run", input: { command: "pwd" } }],
+      },
+      {
+        role: "tool",
+        content: [{
+          type: "tool-result",
+          toolCallId: "run-1",
+          toolName: "run",
+          output: { type: "text", value: "OK exit=0 0.1s\noutput:\n/repo" },
+        }],
+      },
+    ]);
+
+    expect(parts[0]).toMatchObject({ toolName: "run", output: { text: "OK exit=0 0.1s\noutput:\n/repo" } });
+
+    // The SDK's tools turn their `{ text }` output into the model's text, as here.
+    const run = tool({
+      inputSchema: z.object({ command: z.string() }),
+      toModelOutput: ({ output }: { output: { text: string } }) => ({ type: "text" as const, value: output.text }),
+    });
+    const messages = await convertToModelMessages([{ role: "assistant", parts }], { tools: { run } });
+    expect(JSON.stringify(messages)).toContain("OK exit=0 0.1s\\noutput:\\n/repo");
   });
 
   it("keeps reasoning provider metadata so the next turn can replay it", async () => {

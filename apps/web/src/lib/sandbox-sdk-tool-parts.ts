@@ -18,6 +18,11 @@ const LEGACY_TOOL_SLUGS: Record<string, "bash" | "read" | "write" | "edit" | "pr
   stop_process: "process",
 };
 
+/** Names of the Sandbox SDK's agent tools. */
+export function isSandboxSdkToolName(name: string): boolean {
+  return name in LEGACY_TOOL_SLUGS;
+}
+
 const PROCESS_ACTIONS: Record<string, string> = {
   start_process: "start",
   process_logs: "logs",

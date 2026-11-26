@@ -44,11 +44,12 @@ const shortHash = (value: string, length: number) =>
 
 /**
  * Process names are global to a sandbox, and threads share their project's
- * sandbox. Prefixing names with the working directory keeps one thread's `dev`
- * from colliding with, or being stopped by, another worktree's.
+ * sandbox, sometimes in one checkout. Prefixing names with the working
+ * directory and the thread's sandbox cache key keeps one thread's `dev` from
+ * colliding with, or being stopped by, another thread's.
  */
-function scopeProcessNames(tools: Record<string, SdkTool>, workDir: string) {
-  const scope = `w${shortHash(workDir, 8)}`;
+function scopeProcessNames(tools: Record<string, SdkTool>, owner: string) {
+  const scope = `w${shortHash(owner, 8)}`;
   // Names the prefix would push past the schema's limit are hashed. The two forms
   // use different separators, so a hashed name never equals a literal one.
   const literal = `${scope}-`;
@@ -137,7 +138,7 @@ export async function createSandboxTools(
     root: context.workDir,
     limits: SANDBOX_TOOL_LIMITS,
   });
-  scopeProcessNames(sdkTools, context.workDir);
+  scopeProcessNames(sdkTools, `${context.workDir}\n${sandboxOptions.cacheKey ?? ""}`);
   serializeFileWrites(sdkTools, context.sandbox.id, context.workDir);
   const tools: ToolSet = { ...sdkTools };
 

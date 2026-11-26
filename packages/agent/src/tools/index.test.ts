@@ -104,6 +104,18 @@ describe("createSandboxTools", () => {
     }
   });
 
+  it("keeps background process names apart between threads in one checkout", async () => {
+    useProvider("boat");
+    const first = await createSandboxTools({ provider: "boat", cacheKey: "thread-a" });
+    const second = await createSandboxTools({ provider: "boat", cacheKey: "thread-b" });
+
+    expect(await call(first, "start_process", { name: "dev", command: "serve" })).toMatch(/^OK /);
+    expect(await call(second, "start_process", { name: "dev", command: "serve" })).toMatch(/^OK /);
+    expect(await call(second, "stop_process", { name: "dev" })).toMatch(/^OK /);
+    expect((await box!.processes()).filter((process) => process.status === "running")).toHaveLength(1);
+    expect(await call(first, "stop_process", { name: "dev" })).toMatch(/^OK /);
+  });
+
   it("reads a background process whose name looks like an output replay", async () => {
     useProvider("boat");
     const tools = await createSandboxTools({ provider: "boat" });
