@@ -65,7 +65,7 @@ export function detectRepeatedToolLoop(
       // Tool-call ids are unique per step, so compare only the semantic result.
       results: stableStringify(step.content.map((part) => {
         if (part.type === "tool-result") {
-          return { type: part.type, toolName: part.toolName, output: comparableOutput(part.output) };
+          return { type: part.type, toolName: part.toolName, output: comparableOutput(part.toolName, part.output) };
         }
         if (part.type === "tool-error") {
           return { type: part.type, toolName: part.toolName, error: part.error };
@@ -114,19 +114,22 @@ function normalizeLimit(value: number | undefined, fallback: number) {
   return Number.isFinite(value) ? Math.max(2, Math.floor(value!)) : fallback;
 }
 
+// Sandbox SDK metadata that names a one-off output replay: after `output:` for a
+// truncated run, and after the sha line for a long read_file page.
+const RUN_REPLAY = /^((?:OK|FAILED)[^\n]*\noutput:\nname=)run_[0-9a-f]{32}( cursor=0 use=process_logs\n)/;
+const READ_REPLAY = /^(OK[^\n]*\noutput:\nsha=[0-9a-f]+ lines=\d+ nextOffset=\S+\nname=)read_[0-9a-f]{32}( cursor=0 use=process_logs\n)/;
+
 /**
  * Sandbox SDK results start with "OK|FAILED <detail> <seconds>s", and a long
- * result's first metadata line names a one-off output replay. Drop both before
- * comparing two results.
+ * result names a one-off output replay. Drop both before comparing two results.
  */
-function comparableOutput(output: unknown): unknown {
+function comparableOutput(toolName: string, output: unknown): unknown {
   if (!isRecord(output) || typeof output.text !== "string") return output;
-  return {
-    ...output,
-    text: output.text
-      .replace(/^((?:OK|FAILED)\b[^\n]*?) \d+(?:\.\d+)?s\b/, "$1")
-      .replace(/^([^\n]*\noutput:\nname=)(?:run|read)_[0-9a-f]{32} /, "$1replay "),
-  };
+  let text = output.text.replace(/^((?:OK|FAILED)\b[^\n]*?) \d+(?:\.\d+)?s\b/, "$1");
+  // A run only names a replay when its output was cut.
+  if (toolName === "run" && text.includes(" bytes cut, use process_logs]")) text = text.replace(RUN_REPLAY, "$1replay$2");
+  if (toolName === "read_file") text = text.replace(READ_REPLAY, "$1replay$2");
+  return { ...output, text };
 }
 
 function isFailedToolOutput(output: unknown): boolean {

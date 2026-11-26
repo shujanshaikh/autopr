@@ -48,22 +48,44 @@ const shortHash = (value: string, length: number) =>
  * from colliding with, or being stopped by, another worktree's.
  */
 function scopeProcessNames(tools: Record<string, SdkTool>, workDir: string) {
-  const prefix = `w${shortHash(workDir, 8)}-`;
-  const scope = (name: string) => {
-    if (name.startsWith(prefix)) return name;
-    const scoped = `${prefix}${name}`;
-    // Keep every name the schema accepts valid: hash the ones the prefix would overflow.
-    return scoped.length <= MAX_PROCESS_NAME ? scoped : `${prefix}h${shortHash(name, 32)}`;
+  const scope = `w${shortHash(workDir, 8)}`;
+  // Names the prefix would push past the schema's limit are hashed. The two forms
+  // use different separators, so a hashed name never equals a literal one.
+  const literal = `${scope}-`;
+  const hashed = `${scope}_`;
+  const scoped = (name: string) => {
+    if (name.startsWith(literal) || name.startsWith(hashed)) return name;
+    return literal.length + name.length <= MAX_PROCESS_NAME ? `${literal}${name}` : `${hashed}${shortHash(name, 32)}`;
   };
-  for (const name of ["start_process", "process_logs", "stop_process"]) {
+  const withScopedName = (input: ToolParameters) => "name" in input ? { ...input, name: scoped(input.name) } : input;
+
+  for (const name of ["start_process", "stop_process"]) {
     const tool = tools[name];
-    if (!tool) continue;
-    tools[name] = withInput(tool, (input) => {
-      if (!("name" in input)) return input;
-      if (name === "process_logs" && REPLAY_NAME.test(input.name)) return input;
-      return { ...input, name: scope(input.name) };
-    });
+    if (tool) tools[name] = withInput(tool, withScopedName);
   }
+
+  const logs = tools.process_logs;
+  const readLogs = logs?.execute;
+  if (!logs || !readLogs) return;
+  tools.process_logs = {
+    ...logs,
+    async *execute(input, options) {
+      const read = (next: ToolParameters) => readLogs(next, options) as AsyncIterable<ToolResult>;
+      if (!("name" in input) || !REPLAY_NAME.test(input.name)) {
+        yield* read(withScopedName(input));
+        return;
+      }
+      // A replay-shaped name is usually this tool set's output replay, but it can
+      // also be a background process the agent named that way. Try the process first.
+      let last: ToolResult | undefined;
+      for await (const output of read(withScopedName(input))) last = output;
+      if (last && !/^FAILED[\s\S]*\ncode=(?:not_found|file_not_found)\b/.test(last.text)) {
+        yield last;
+        return;
+      }
+      yield* read(input);
+    },
+  };
 }
 
 const fileTurns = new Map<string, Promise<void>>();

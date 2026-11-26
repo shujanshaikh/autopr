@@ -2,6 +2,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vite-plus/test"
 import { createSandbox, type Sandbox } from "@opencoredev/sandbox-sdk";
 import { memory } from "@opencoredev/sandbox-sdk/memory";
 import type { ToolExecutionOptions, ToolSet } from "ai";
+import { createHash } from "node:crypto";
 
 const mocks = vi.hoisted(() => ({ getSandboxContext: vi.fn() }));
 
@@ -101,6 +102,28 @@ describe("createSandboxTools", () => {
       expect((await box!.processes()).filter((process) => process.status === "running")).toHaveLength(1);
       expect(await call(first, "stop_process", { name })).toMatch(/^OK /);
     }
+  });
+
+  it("reads a background process whose name looks like an output replay", async () => {
+    useProvider("boat");
+    const tools = await createSandboxTools({ provider: "boat" });
+    const name = `run_${"b".repeat(32)}`;
+
+    expect(await call(tools, "start_process", { name, command: "serve" })).toMatch(/^OK /);
+    expect(await call(tools, "process_logs", { name })).toContain("up");
+    expect(await call(tools, "stop_process", { name })).toMatch(/^OK /);
+  });
+
+  it("never maps a short name onto a hashed long one", async () => {
+    useProvider("boat");
+    const tools = await createSandboxTools({ provider: "boat" });
+    const long = "x".repeat(128);
+    const lookalike = `h${createHash("sha256").update(long).digest("hex").slice(0, 32)}`;
+
+    expect(await call(tools, "start_process", { name: long, command: "serve" })).toMatch(/^OK /);
+    await call(tools, "stop_process", { name: lookalike });
+    expect((await box!.processes()).filter((process) => process.status === "running")).toHaveLength(1);
+    expect(await call(tools, "stop_process", { name: long })).toMatch(/^OK /);
   });
 
   it("applies parallel edits to one file in turn", async () => {
