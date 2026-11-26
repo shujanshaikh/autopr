@@ -139,6 +139,7 @@ export function SettingsDialog({
   // Keep the last tab while the dialog animates out.
   const [shownTab, setShownTab] = useState<SettingsTab>(activeTab ?? "overview");
   if (activeTab && activeTab !== shownTab) setShownTab(activeTab);
+  if (!activeTab && search) setSearch("");
   const tab = SETTINGS_TABS.find((item) => item.id === shownTab) ?? SETTINGS_TABS[0];
   const query = search.trim().toLowerCase();
   const visibleTabs = SETTINGS_TABS.filter(
