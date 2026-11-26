@@ -145,6 +145,10 @@ describe("sandbox search tools", () => {
   it("searches node_modules when the scope points at it", async () => {
     expect((await execute("grep", { pattern: "createAgent", path: "node_modules" })).content).toContain("node_modules/pkg/index.js");
     expect((await execute("find", { pattern: "*.js", path: "node_modules/pkg" })).content).toContain("node_modules/pkg/index.js");
+    mkdirSync(join(root, "node_modules/pkg/.git/refs"), { recursive: true });
+    writeFileSync(join(root, "node_modules/pkg/.git/refs/head"), "ref\n");
+    expect((await execute("find", { pattern: "head", path: "node_modules/pkg/.git/refs" })).content)
+      .toContain("node_modules/pkg/.git/refs/head");
   });
 
   it("searches through a symlinked scope and accepts backslash paths", async () => {

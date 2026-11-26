@@ -66,7 +66,7 @@ export function buildFindCommand(options: {
   // find exits 141 when head closes the pipe at the limit.
   return [
     [
-      `find -H ${shellQuote(options.scope)} -mindepth 1 \\( ${prunes.join(" -o ")} \\) -prune -o ${typeTest} ${nameTest} -print`,
+      `find -H ${shellQuote(options.scope)} -mindepth 1 ${prunes.length ? `\\( ${prunes.join(" -o ")} \\) -prune -o ` : ""}${typeTest} ${nameTest} -print`,
       `sed 's|^\\./||'`,
       `head -n ${options.limit + 1}`,
     ].join(" | "),
