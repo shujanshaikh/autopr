@@ -82,6 +82,12 @@ describe("agent step controller", () => {
       output: { text: `OK exit=0 ${seconds}s cwd=/repo\noutput:\nname=run_${String(index).repeat(32)} cursor=0 use=process_logs\nsame` },
     }));
     expect(detectRepeatedToolLoop(unchanged)).toMatchObject({ kind: "repeated_result", repetitions: 5 });
+    const distinct = [0, 1, 2, 3, 4].map((index) => toolStep({
+      toolName: "run",
+      input: { command: "./queue next" },
+      output: { text: `OK exit=0 0.1s cwd=/repo\noutput:\njob run_${String(index).repeat(32)}` },
+    }));
+    expect(detectRepeatedToolLoop(distinct)).toBeUndefined();
   });
 
   it("preserves compaction output and forces one tool-free recovery step", async () => {

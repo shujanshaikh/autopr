@@ -37,6 +37,10 @@ function withInput(tool: SdkTool, map: (input: ToolParameters) => ToolParameters
 
 // Foreground output replays that process_logs reads by name; they belong to one tool set.
 const REPLAY_NAME = /^(?:run|read)_[0-9a-f]{32}$/;
+const MAX_PROCESS_NAME = 128;
+
+const shortHash = (value: string, length: number) =>
+  createHash("sha256").update(value).digest("hex").slice(0, length);
 
 /**
  * Process names are global to a sandbox, and threads share their project's
@@ -44,14 +48,21 @@ const REPLAY_NAME = /^(?:run|read)_[0-9a-f]{32}$/;
  * from colliding with, or being stopped by, another worktree's.
  */
 function scopeProcessNames(tools: Record<string, SdkTool>, workDir: string) {
-  const prefix = `w${createHash("sha256").update(workDir).digest("hex").slice(0, 8)}-`;
-  const scoped = (input: ToolParameters) => {
-    if (!("name" in input) || REPLAY_NAME.test(input.name) || input.name.startsWith(prefix)) return input;
-    return { ...input, name: `${prefix}${input.name}` };
+  const prefix = `w${shortHash(workDir, 8)}-`;
+  const scope = (name: string) => {
+    if (name.startsWith(prefix)) return name;
+    const scoped = `${prefix}${name}`;
+    // Keep every name the schema accepts valid: hash the ones the prefix would overflow.
+    return scoped.length <= MAX_PROCESS_NAME ? scoped : `${prefix}h${shortHash(name, 32)}`;
   };
   for (const name of ["start_process", "process_logs", "stop_process"]) {
     const tool = tools[name];
-    if (tool) tools[name] = withInput(tool, scoped);
+    if (!tool) continue;
+    tools[name] = withInput(tool, (input) => {
+      if (!("name" in input)) return input;
+      if (name === "process_logs" && REPLAY_NAME.test(input.name)) return input;
+      return { ...input, name: scope(input.name) };
+    });
   }
 }
 
@@ -70,7 +81,9 @@ function serializeFileWrites(tools: Record<string, SdkTool>, sandboxId: string, 
     tools[name] = {
       ...tool,
       async *execute(input, options) {
-        const key = `${sandboxId}:${posix.resolve(workDir, "path" in input && input.path ? input.path : ".")}`;
+        // The SDK resolves the root, and then the path, against /workspace.
+        const path = "path" in input && input.path ? input.path : ".";
+        const key = `${sandboxId}:${posix.resolve("/workspace", workDir, path)}`;
         const previous = fileTurns.get(key) ?? Promise.resolve();
         let release = () => {};
         const turn = previous.then(() => new Promise<void>((resolve) => { release = resolve; }));

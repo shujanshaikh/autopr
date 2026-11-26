@@ -115,8 +115,9 @@ function normalizeLimit(value: number | undefined, fallback: number) {
 }
 
 /**
- * Sandbox SDK results start with "OK|FAILED <detail> <seconds>s" and may name a
- * one-off output replay, so drop both before comparing two results.
+ * Sandbox SDK results start with "OK|FAILED <detail> <seconds>s", and a long
+ * result's first metadata line names a one-off output replay. Drop both before
+ * comparing two results.
  */
 function comparableOutput(output: unknown): unknown {
   if (!isRecord(output) || typeof output.text !== "string") return output;
@@ -124,7 +125,7 @@ function comparableOutput(output: unknown): unknown {
     ...output,
     text: output.text
       .replace(/^((?:OK|FAILED)\b[^\n]*?) \d+(?:\.\d+)?s\b/, "$1")
-      .replace(/\b(?:run|read)_[0-9a-f]{32}\b/g, "replay"),
+      .replace(/^([^\n]*\noutput:\nname=)(?:run|read)_[0-9a-f]{32} /, "$1replay "),
   };
 }
 

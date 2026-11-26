@@ -93,10 +93,19 @@ describe("createSandboxTools", () => {
     expect(running).toHaveLength(1);
     expect(await call(first, "process_logs", { name: "dev" })).toContain("up");
     expect(await call(first, "stop_process", { name: "dev" })).toMatch(/^OK /);
+
+    // Names shaped like the SDK's output replays and names at the schema's length limit are scoped too.
+    for (const name of [`run_${"a".repeat(32)}`, "x".repeat(128)]) {
+      expect(await call(first, "start_process", { name, command: "serve" })).toMatch(/^OK /);
+      await call(second, "stop_process", { name });
+      expect((await box!.processes()).filter((process) => process.status === "running")).toHaveLength(1);
+      expect(await call(first, "stop_process", { name })).toMatch(/^OK /);
+    }
   });
 
   it("applies parallel edits to one file in turn", async () => {
-    useProvider("boat");
+    // A relative root resolves against /workspace, as the SDK resolves it.
+    useProvider("boat", "repo");
     await box!.files.write("/workspace/repo/a.ts", "one\ntwo\n");
     const tools = await createSandboxTools({ provider: "boat" });
 
