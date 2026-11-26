@@ -2,7 +2,6 @@ import { SandboxProviderLabel } from "#/components/sandbox-provider-label";
 import { cn } from "@autopr/ui/lib/utils";
 import {
   isNativeSandboxProvider,
-  sandboxProviderKeepsDiskWhenStopped,
   sandboxProviders,
   type SandboxProvider,
 } from "@autopr/backend/convex/lib/sandboxProvider";
@@ -42,7 +41,9 @@ interface CreateSandboxPanelProps {
 /** Repository, branch, and runtime for a new sandbox, in one column. */
 export function CreateSandboxPanel(props: CreateSandboxPanelProps) {
   if (!props.isGithubConnected) {
-    return <ConnectGithub isConnecting={props.isConnectingGithub} onConnect={props.onConnectGithub} />;
+    return (
+      <ConnectGithub isConnecting={props.isConnectingGithub} onConnect={props.onConnectGithub} error={props.error} />
+    );
   }
 
   const { selectedRepo, isCreating } = props;
@@ -148,10 +149,9 @@ export function CreateSandboxPanel(props: CreateSandboxPanelProps) {
 }
 
 function runtimeSummary(provider: SandboxProvider) {
-  if (isNativeSandboxProvider(provider)) return "Desktop, previews, and env vars. Stop pauses it.";
-  return sandboxProviderKeepsDiskWhenStopped(provider)
-    ? "Commands, files, and git. Stop pauses it."
-    : "Commands, files, and git. Stop deletes it, and Start clones the repository again.";
+  return isNativeSandboxProvider(provider)
+    ? "Desktop, previews, and env vars. Stop pauses it."
+    : "Commands, files, and git. Stop pauses it.";
 }
 
 function Field({ label, hint, children }: { label: string; hint?: string; children: React.ReactNode }) {
@@ -235,7 +235,7 @@ function RepositoryPicker(props: CreateSandboxPanelProps) {
   );
 }
 
-function ConnectGithub({ isConnecting, onConnect }: { isConnecting: boolean; onConnect: () => void }) {
+function ConnectGithub({ isConnecting, onConnect, error }: { isConnecting: boolean; onConnect: () => void; error?: string }) {
   return (
     <div className="flex flex-col items-center gap-4 px-6 py-12 text-center">
       <span className="inline-flex size-10 items-center justify-center rounded-full border border-border">
@@ -254,6 +254,7 @@ function ConnectGithub({ isConnecting, onConnect }: { isConnecting: boolean; onC
         {isConnecting ? <Loader2 className="size-4 animate-spin" aria-hidden="true" /> : null}
         Connect GitHub
       </button>
+      {error ? <p role="alert" className="text-sm text-destructive">{error}</p> : null}
     </div>
   );
 }
