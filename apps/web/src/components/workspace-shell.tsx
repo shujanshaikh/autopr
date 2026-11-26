@@ -13,7 +13,7 @@ import {
   SidebarTrigger,
 } from "@autopr/ui/components/sidebar";
 import { TooltipProvider } from "@autopr/ui/components/tooltip";
-import { useCanGoBack, useNavigate } from "@tanstack/react-router";
+import { useNavigate, useSearch } from "@tanstack/react-router";
 import {
   useMutation as useReactMutation,
   useQuery as useReactQuery,
@@ -41,8 +41,8 @@ import {
   type GithubRepository,
 } from "#/components/dashboard/types";
 import {
-  SettingsPage,
-  SettingsSidebar,
+  isSettingsTab,
+  SettingsDialog,
   type SettingsTab,
   type WorkspaceSandboxCost,
   type WorkspaceUserSettings,
@@ -267,24 +267,23 @@ function mostRecentProject(projects: WorkspaceProject[] | undefined) {
 export function WorkspaceShell({
   activeProjectId,
   activeThreadId,
-  settingsTab,
   children,
 }: {
   activeProjectId?: string;
   activeThreadId?: string;
-  settingsTab?: SettingsTab;
   children?: ReactNode | ((props: { openCreateProject: () => void }) => ReactNode);
 }) {
   const navigate = useNavigate();
-  const canGoBack = useCanGoBack();
+  const settingsParam = useSearch({ strict: false, select: (search): unknown => Reflect.get(search, "settings") });
+  const settingsTab = isSettingsTab(settingsParam) ? settingsParam : undefined;
   const { isAuthenticated } = useConvexAuth();
   const projects = useQuery(
     api.projects.list,
-    isAuthenticated && (!settingsTab || settingsTab === "overview") ? {} : "skip",
+    isAuthenticated ? {} : "skip",
   ) as WorkspaceProject[] | undefined;
   const threads = useQuery(
     api.threads.listForSidebar,
-    isAuthenticated && !settingsTab ? {} : "skip",
+    isAuthenticated ? {} : "skip",
   ) as WorkspaceThread[] | undefined;
   const sandboxCosts = useQuery(
     api.sandboxCosts.listForCurrentUser,
@@ -359,29 +358,16 @@ export function WorkspaceShell({
     }
   }, [setDemoRecordingExperimentEnabled]);
 
-  const openSettings = useCallback(() => {
+  // Settings is a modal over the current page, kept in `?settings=<tab>`.
+  const selectSettingsTab = useCallback((tab: SettingsTab | undefined) => {
     void navigate({
-      to: "/settings/$section",
-      params: { section: "overview" },
-    });
-  }, [navigate]);
-
-  const selectSettingsTab = useCallback((tab: SettingsTab) => {
-    void navigate({
-      to: "/settings/$section",
-      params: { section: tab },
+      to: ".",
+      search: (prev) => ({ ...prev, settings: tab }),
       replace: true,
     });
   }, [navigate]);
-
-  const closeSettings = useCallback(() => {
-    if (canGoBack) {
-      window.history.back();
-      return;
-    }
-
-    void navigate({ to: "/dashboard", replace: true });
-  }, [canGoBack, navigate]);
+  const openSettings = useCallback(() => selectSettingsTab("overview"), [selectSettingsTab]);
+  const closeSettings = useCallback(() => selectSettingsTab(undefined), [selectSettingsTab]);
 
   return (
     <TooltipProvider>
@@ -389,49 +375,41 @@ export function WorkspaceShell({
         className="project-shell h-dvh max-h-dvh overflow-hidden"
         style={{ "--sidebar-width": "18rem" } as CSSProperties}
       >
-        {settingsTab ? (
-          <SettingsSidebar
-            activeTab={settingsTab}
-            onSelect={selectSettingsTab}
-            onBack={closeSettings}
-          />
-        ) : (
-          <WorkspaceSidebar
-            projects={projects}
-            threads={threads}
-            activeProjectId={activeProjectId}
-            activeThreadId={activeThreadId}
-            onCreateProject={openCreateProject}
-            onDeleteProject={(projectId) => setProjectIdToDelete(projectId)}
-            onOpenSettings={openSettings}
-          />
-        )}
+        <WorkspaceSidebar
+          projects={projects}
+          threads={threads}
+          activeProjectId={activeProjectId}
+          activeThreadId={activeThreadId}
+          onCreateProject={openCreateProject}
+          onDeleteProject={(projectId) => setProjectIdToDelete(projectId)}
+          onOpenSettings={openSettings}
+        />
         <div className="fixed left-3 top-[calc(env(safe-area-inset-top)+0.5rem)] z-40 md:hidden">
           <SidebarTrigger className="border border-border bg-background" />
         </div>
-        {settingsTab ? (
-          <SettingsPage
-            activeTab={settingsTab}
-            projects={projects}
-            sandboxCosts={sandboxCosts}
-            userSettings={userSettings}
-            userSettingsSaving={userSettingsSaving}
-            userSettingsError={userSettingsError}
-            onDemoRecordingExperimentEnabledChange={updateDemoRecordingExperimentEnabled}
-            codexStatus={codexStatusQuery.data}
-            onCodexStatusChange={() => void codexStatusQuery.refetch()}
-            grokStatus={grokStatusQuery.data}
-            onGrokStatusChange={() => void grokStatusQuery.refetch()}
-          />
-        ) : (
-          <SidebarInset className="min-w-0 overflow-hidden">
-            <div className="flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden">
-              {typeof children === "function"
-                ? children({ openCreateProject })
-                : children}
-            </div>
-          </SidebarInset>
-        )}
+        <SidebarInset className="min-w-0 overflow-hidden">
+          <div className="flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden">
+            {typeof children === "function"
+              ? children({ openCreateProject })
+              : children}
+          </div>
+        </SidebarInset>
+
+        <SettingsDialog
+          activeTab={settingsTab}
+          onSelect={selectSettingsTab}
+          onClose={closeSettings}
+          projects={projects}
+          sandboxCosts={sandboxCosts}
+          userSettings={userSettings}
+          userSettingsSaving={userSettingsSaving}
+          userSettingsError={userSettingsError}
+          onDemoRecordingExperimentEnabledChange={updateDemoRecordingExperimentEnabled}
+          codexStatus={codexStatusQuery.data}
+          onCodexStatusChange={() => void codexStatusQuery.refetch()}
+          grokStatus={grokStatusQuery.data}
+          onGrokStatusChange={() => void grokStatusQuery.refetch()}
+        />
 
         <WorkspaceCreateSandboxDialog
           open={isCreateDialogOpen}

@@ -1,24 +1,15 @@
 import type { SandboxProvider } from "@autopr/backend/convex/lib/sandboxProvider";
-import {
-  Sidebar,
-  SidebarContent,
-  SidebarFooter,
-  SidebarHeader,
-  SidebarInset,
-  SidebarMenu,
-  SidebarMenuButton,
-  SidebarMenuItem,
-  SidebarTrigger,
-  useSidebar,
-} from "@autopr/ui/components/sidebar";
+import { Dialog, DialogContent, DialogDescription, DialogTitle } from "@autopr/ui/components/dialog";
 import { cn } from "@autopr/ui/lib/utils";
 import {
-  ArrowLeft,
   FlaskConical,
   LayoutDashboard,
   Receipt,
+  Search,
+  X,
   type LucideIcon,
 } from "lucide-react";
+import { useState } from "react";
 
 import { WorkOSUserButton } from "#/components/auth/workos-user-button";
 import { CodexConnectPanel } from "#/components/dashboard/codex-connect-dialog";
@@ -77,6 +68,7 @@ export type SettingsTab = "overview" | "models" | "labs" | "billing";
 interface SettingsTabDefinition {
   id: SettingsTab;
   label: string;
+  group: string;
   description: string;
   icon: LucideIcon | typeof CodexLogo;
 }
@@ -85,124 +77,40 @@ export const SETTINGS_TABS = [
   {
     id: "overview",
     label: "Overview",
+    group: "Workspace",
     description: "Projects and workspace activity.",
     icon: LayoutDashboard,
   },
   {
     id: "models",
     label: "Models",
+    group: "Agents",
     description: "Connect the providers Autopr can use.",
     icon: CodexLogo,
   },
   {
     id: "labs",
     label: "Labs",
+    group: "Agents",
     description: "Opt in to experimental features.",
     icon: FlaskConical,
   },
   {
     id: "billing",
     label: "Billing",
+    group: "Workspace",
     description: "Review sandbox usage and costs.",
     icon: Receipt,
   },
 ] as const satisfies readonly SettingsTabDefinition[];
 
-export function isSettingsTab(value: string): value is SettingsTab {
+const SETTINGS_GROUPS = ["Workspace", "Agents"] as const;
+
+export function isSettingsTab(value: unknown): value is SettingsTab {
   return SETTINGS_TABS.some((tab) => tab.id === value);
 }
 
-export function SettingsSidebar({
-  activeTab,
-  onSelect,
-  onBack,
-}: {
-  activeTab: SettingsTab;
-  onSelect: (tab: SettingsTab) => void;
-  onBack: () => void;
-}) {
-  const { isMobile, setOpenMobile } = useSidebar();
-
-  function selectTab(tab: SettingsTab) {
-    if (isMobile) setOpenMobile(false);
-    onSelect(tab);
-  }
-
-  function backToWorkspace() {
-    if (isMobile) setOpenMobile(false);
-    onBack();
-  }
-
-  return (
-    <Sidebar collapsible="offcanvas" variant="inset">
-      <SidebarHeader className="h-12 shrink-0 justify-center gap-0 border-b border-sidebar-border/80 px-3 py-0">
-        <div className="flex min-w-0 items-center justify-between gap-3">
-          <div className="flex min-w-0 items-center gap-2.5">
-            <img
-              src="/images/landing/autopr-icon.png"
-              alt=""
-              className="size-6 shrink-0 rounded-[5px]"
-            />
-            <span className="truncate text-[13px] font-semibold text-sidebar-foreground">
-              Settings
-            </span>
-          </div>
-          <SidebarTrigger className="text-sidebar-foreground/70 hover:text-sidebar-foreground" />
-        </div>
-      </SidebarHeader>
-
-      <SidebarContent className="px-2 py-3">
-        <nav aria-label="Settings sections">
-          <SidebarMenu>
-            {SETTINGS_TABS.map((tab) => {
-              const Icon = tab.icon;
-              const isActive = tab.id === activeTab;
-
-              return (
-                <SidebarMenuItem key={tab.id}>
-                  <SidebarMenuButton
-                    type="button"
-                    isActive={isActive}
-                    aria-current={isActive ? "page" : undefined}
-                    onClick={() => selectTab(tab.id)}
-                    className={cn(
-                      "h-9 rounded-[6px] px-2.5 text-[13px] text-sidebar-foreground/65",
-                      "hover:bg-sidebar-accent hover:text-sidebar-foreground",
-                      isActive &&
-                        "bg-sidebar-accent text-sidebar-foreground before:absolute before:inset-y-2 before:left-0 before:w-[2px] before:bg-[color:var(--project-selected-strong)]",
-                    )}
-                  >
-                    <Icon className="text-sidebar-foreground/50" aria-hidden="true" />
-                    <span>{tab.label}</span>
-                  </SidebarMenuButton>
-                </SidebarMenuItem>
-              );
-            })}
-          </SidebarMenu>
-        </nav>
-      </SidebarContent>
-
-      <SidebarFooter className="border-t border-sidebar-border/70 p-2">
-        <SidebarMenu>
-          <SidebarMenuItem className="flex h-9 items-center gap-1">
-            <SidebarMenuButton
-              type="button"
-              onClick={backToWorkspace}
-              className="min-w-0 flex-1 rounded-[6px] text-sidebar-foreground/65 hover:text-sidebar-foreground"
-            >
-              <ArrowLeft aria-hidden="true" />
-              <span>Back to workspace</span>
-            </SidebarMenuButton>
-            <ModeToggle className="size-8 shrink-0 text-sidebar-foreground/70 hover:bg-sidebar-accent hover:text-sidebar-foreground" />
-            <WorkOSUserButton className="size-8 shrink-0" />
-          </SidebarMenuItem>
-        </SidebarMenu>
-      </SidebarFooter>
-    </Sidebar>
-  );
-}
-
-interface SettingsPageProps {
+interface SettingsPanelProps {
   activeTab: SettingsTab;
   projects: WorkspaceProject[] | undefined;
   sandboxCosts: WorkspaceSandboxCost[] | undefined;
@@ -216,60 +124,120 @@ interface SettingsPageProps {
   onGrokStatusChange: () => void;
 }
 
-export function SettingsPage({
+/** Settings as a modal over the workspace. `activeTab` undefined means closed. */
+export function SettingsDialog({
   activeTab,
-  projects,
-  sandboxCosts,
-  userSettings,
-  userSettingsSaving,
-  userSettingsError,
-  onDemoRecordingExperimentEnabledChange,
-  codexStatus,
-  onCodexStatusChange,
-  grokStatus,
-  onGrokStatusChange,
-}: SettingsPageProps) {
-  const { state: sidebarState } = useSidebar();
-  const tab = SETTINGS_TABS.find((item) => item.id === activeTab) ?? SETTINGS_TABS[0];
+  onSelect,
+  onClose,
+  ...panelProps
+}: Omit<SettingsPanelProps, "activeTab"> & {
+  activeTab: SettingsTab | undefined;
+  onSelect: (tab: SettingsTab) => void;
+  onClose: () => void;
+}) {
+  const [search, setSearch] = useState("");
+  // Keep the last tab while the dialog animates out.
+  const [shownTab, setShownTab] = useState<SettingsTab>(activeTab ?? "overview");
+  if (activeTab && activeTab !== shownTab) setShownTab(activeTab);
+  if (!activeTab && search) setSearch("");
+  const tab = SETTINGS_TABS.find((item) => item.id === shownTab) ?? SETTINGS_TABS[0];
+  const query = search.trim().toLowerCase();
+  const visibleTabs = SETTINGS_TABS.filter(
+    (item) => !query || `${item.label} ${item.description}`.toLowerCase().includes(query),
+  );
 
   return (
-    <SidebarInset className="min-w-0 overflow-hidden">
-      <header className="flex h-12 shrink-0 items-center border-b border-border px-4 pl-12 md:px-6">
-        {sidebarState === "collapsed" ? (
-          <SidebarTrigger className="mr-3 hidden text-muted-foreground hover:text-foreground md:flex" />
-        ) : null}
-        <p className="truncate text-[13px] font-medium text-foreground">
-          <span className="text-muted-foreground">Settings</span>
-          <span className="px-2 text-border" aria-hidden="true">/</span>
-          {tab.label}
-        </p>
-      </header>
+    <Dialog open={Boolean(activeTab)} onOpenChange={(open) => (!open ? onClose() : null)}>
+      <DialogContent
+        showCloseButton={false}
+        className="flex h-[min(46rem,calc(100dvh-2rem))] flex-col gap-0 overflow-hidden rounded-xl p-0 sm:max-w-[min(68rem,calc(100%-2rem))] md:flex-row"
+      >
+        <nav
+          aria-label="Settings sections"
+          className="flex shrink-0 flex-col gap-3 border-b border-border bg-sidebar p-2 md:w-60 md:border-r md:border-b-0"
+        >
+          <label className="flex h-8 items-center gap-2 rounded-md border border-border bg-background/60 px-2.5 text-muted-foreground focus-within:border-foreground/30">
+            <Search className="size-3.5 shrink-0" aria-hidden="true" />
+            <input
+              value={search}
+              onChange={(event) => setSearch(event.target.value)}
+              placeholder="Search"
+              aria-label="Search settings"
+              className="min-w-0 flex-1 bg-transparent text-[13px] text-foreground outline-none placeholder:text-muted-foreground"
+            />
+          </label>
 
-      <main className="minimal-scrollbar min-h-0 flex-1 overflow-y-auto">
-        <div className="mx-auto flex w-full max-w-6xl flex-col gap-7 px-4 py-6 sm:px-6 sm:py-8 lg:px-10 lg:py-10">
-          <div className="space-y-1">
-            <h1 className="text-xl font-semibold tracking-[-0.025em] text-foreground sm:text-2xl">
-              {tab.label}
-            </h1>
-            <p className="text-sm text-muted-foreground">{tab.description}</p>
+          <div className="flex gap-1 overflow-x-auto md:flex-col md:gap-3 md:overflow-visible">
+            {SETTINGS_GROUPS.map((group) => {
+              const items = visibleTabs.filter((item) => item.group === group);
+              if (items.length === 0) return null;
+              return (
+                <div key={group} className="flex gap-1 md:flex-col md:gap-0.5">
+                  <p className="hidden px-2 pb-1 text-[11px] font-medium text-muted-foreground md:block">
+                    {group}
+                  </p>
+                  {items.map((item) => {
+                    const Icon = item.icon;
+                    const isActive = item.id === tab.id;
+                    return (
+                      <button
+                        key={item.id}
+                        type="button"
+                        aria-current={isActive ? "page" : undefined}
+                        onClick={() => onSelect(item.id)}
+                        className={cn(
+                          "flex h-8 shrink-0 items-center gap-2 rounded-md px-2 text-[13px] text-muted-foreground outline-none transition-colors hover:bg-accent/60 hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring/50",
+                          isActive && "bg-accent text-foreground",
+                        )}
+                      >
+                        <Icon className="size-4 shrink-0" aria-hidden="true" />
+                        {item.label}
+                      </button>
+                    );
+                  })}
+                </div>
+              );
+            })}
+            {visibleTabs.length === 0 ? (
+              <p className="px-2 py-1.5 text-[13px] text-muted-foreground">No matching settings</p>
+            ) : null}
           </div>
 
-          <SettingsPanel
-            activeTab={activeTab}
-            projects={projects}
-            sandboxCosts={sandboxCosts}
-            userSettings={userSettings}
-            userSettingsSaving={userSettingsSaving}
-            userSettingsError={userSettingsError}
-            onDemoRecordingExperimentEnabledChange={onDemoRecordingExperimentEnabledChange}
-            codexStatus={codexStatus}
-            onCodexStatusChange={onCodexStatusChange}
-            grokStatus={grokStatus}
-            onGrokStatusChange={onGrokStatusChange}
-          />
+          <div className="mt-auto hidden items-center gap-1 md:flex">
+            <WorkOSUserButton className="size-8 shrink-0" />
+            <ModeToggle className="ml-auto size-8 shrink-0 text-muted-foreground hover:text-foreground" />
+          </div>
+        </nav>
+
+        <div className="flex min-h-0 min-w-0 flex-1 flex-col">
+          <header className="flex h-11 shrink-0 items-center gap-3 border-b border-border pr-2 pl-5">
+            <DialogTitle className="min-w-0 flex-1 truncate text-[13px] font-normal">
+              <span className="text-muted-foreground">Settings</span>
+              <span className="px-2 text-muted-foreground/60" aria-hidden="true">/</span>
+              <span className="text-foreground">{tab.label}</span>
+            </DialogTitle>
+            <button
+              type="button"
+              onClick={onClose}
+              aria-label="Close settings"
+              className="inline-flex size-8 items-center justify-center rounded-md text-muted-foreground outline-none transition-colors hover:bg-accent hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring/50"
+            >
+              <X className="size-4" aria-hidden="true" />
+            </button>
+          </header>
+
+          <div className="minimal-scrollbar min-h-0 flex-1 overflow-y-auto">
+            <div className="mx-auto flex w-full max-w-3xl flex-col gap-4 px-4 py-6 sm:px-8 sm:py-8">
+              <div>
+                <h2 className="text-[15px] font-semibold text-foreground">{tab.label}</h2>
+                <DialogDescription className="mt-1 text-[13px]">{tab.description}</DialogDescription>
+              </div>
+              <SettingsPanel activeTab={tab.id} {...panelProps} />
+            </div>
+          </div>
         </div>
-      </main>
-    </SidebarInset>
+      </DialogContent>
+    </Dialog>
   );
 }
 
@@ -285,7 +253,7 @@ function SettingsPanel({
   onCodexStatusChange,
   grokStatus,
   onGrokStatusChange,
-}: SettingsPageProps) {
+}: SettingsPanelProps) {
   if (activeTab === "overview") {
     return (
       <section aria-label="Workspace overview" className="flex flex-col gap-4">
@@ -297,8 +265,8 @@ function SettingsPanel({
 
   if (activeTab === "models") {
     return (
-      <section aria-label="Model providers" className="grid gap-4 lg:grid-cols-2">
-        <div className="overflow-hidden rounded-sm border border-border bg-card">
+      <section aria-label="Model providers" className="flex flex-col gap-4">
+        <div className="overflow-hidden rounded-lg border border-border bg-card">
           <CodexConnectPanel
             active
             autoStart={false}
@@ -306,7 +274,7 @@ function SettingsPanel({
             onStatusChange={onCodexStatusChange}
           />
         </div>
-        <div className="overflow-hidden rounded-sm border border-border bg-card">
+        <div className="overflow-hidden rounded-lg border border-border bg-card">
           <GrokConnectPanel
             active
             status={grokStatus}
