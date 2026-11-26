@@ -15,7 +15,6 @@ import { requireString } from "./validation";
 
 const DEFAULT_GREP_LIMIT = 100;
 const MAX_GREP_LIMIT = 500;
-const MAX_MATCHES_PER_FILE = 50;
 const MAX_LINE_CHARS = 800;
 const searchFilterSchema = z.string().max(4_096);
 
@@ -68,9 +67,11 @@ export function buildGrepCommand(options: {
     options.regex ? "-E" : "-F",
     options.ignoreCase ? "-i" : "",
     options.context ? `-C ${options.context}` : "",
-    `-m ${MAX_MATCHES_PER_FILE}`,
-    ...SKIPPED_DIRECTORIES.map((name) => `--exclude-dir=${shellQuote(name)}`),
+    // --include must come first: grep keeps files no filter matches unless the first filter is --include.
     options.glob ? `--include=${shellQuote(options.glob)}` : "",
+    ...SKIPPED_DIRECTORIES.map((name) => `--exclude-dir=${shellQuote(name)}`),
+    // A linked worktree's .git is a file.
+    "--exclude=.git",
     ...options.exclude.flatMap((entry) => {
       const name = entry.split("/").pop()!;
       return [`--exclude-dir=${shellQuote(name)}`, `--exclude=${shellQuote(name)}`];
@@ -117,13 +118,12 @@ async function executeSandboxGrep(input: GrepInput, sandboxOptions: SandboxSessi
   const limit = clampLimit(input.limit, DEFAULT_GREP_LIMIT, MAX_GREP_LIMIT);
   const contextLines = Math.max(0, input.context ?? 0);
   const mode = input.mode ?? (input.literal ? "plain" : "auto");
-  const regex = mode === "regex" || (mode === "auto" && /[.*+?^${}()|[\]\\]/.test(pattern));
   const ignoreCase = input.ignoreCase || (!input.caseSensitive && pattern === pattern.toLowerCase());
   // Each match brings its context and a group separator; one extra match reveals that more exist.
   const maxLines = (limit + 1) * (2 * contextLines + 2);
-  const result = await executeSandboxCommand(buildGrepCommand({
+  const search = (regex: boolean) => executeSandboxCommand(buildGrepCommand({
     pattern,
-    scope: relativeSearchScope(workDir, scopePath),
+    scope: relativeSearchScope(workDir, input.path),
     regex,
     ignoreCase,
     context: contextLines,
@@ -135,6 +135,13 @@ async function executeSandboxGrep(input: GrepInput, sandboxOptions: SandboxSessi
     timeout: SEARCH_COMMAND_TIMEOUT_SECONDS,
     sandboxOptions,
   });
+  let regex = mode === "regex" || (mode === "auto" && /[.*+?^${}()|[\]\\]/.test(pattern));
+  let result = await search(regex);
+  // In auto mode, a fragment such as `createAgent(` is not a valid regex: match it literally.
+  if (result.exitCode !== 0 && regex && mode === "auto") {
+    regex = false;
+    result = await search(false);
+  }
   if (result.exitCode !== 0) throw searchFailure("grep", result);
 
   const parsed = parseGrepOutput(result.stdout ?? "");

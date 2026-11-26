@@ -18,12 +18,17 @@ export function excludeList(exclude: string | string[] | undefined): string[] {
     .filter(Boolean);
 }
 
-/** The search root as `.` or `./relative`, so output paths stay workdir-relative. */
-export function relativeSearchScope(workDir: string, scopePath: string | undefined): string {
-  if (!scopePath) return ".";
-  const relative = posix.relative(workDir, scopePath);
+/**
+ * The search root as `.` or `./relative`, so output paths stay workdir-relative.
+ * Uses the lexical path: the jail's canonical path differs when the workdir is a
+ * symlink, as Instabox's /workspace is.
+ */
+export function relativeSearchScope(workDir: string, inputPath: string | undefined): string {
+  if (!inputPath) return ".";
+  const scope = posix.resolve(workDir, inputPath);
+  const relative = posix.relative(workDir, scope);
   if (!relative) return ".";
-  return relative.startsWith("..") ? scopePath : `./${relative}`;
+  return relative.startsWith("..") ? scope : `./${relative}`;
 }
 
 export function searchFailure(toolName: string, result: SandboxCommandResult): Error {

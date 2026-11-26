@@ -54,17 +54,25 @@ export function buildFindCommand(options: {
       : `-name ${shellQuote(entry)}`),
   ];
   const typeTest = options.type === "file" ? "-type f" : options.type === "directory" ? "-type d" : "";
-  const nameTest = !hasGlobSyntax(options.pattern)
-    ? `-iname ${shellQuote(`*${options.pattern}*`)}`
-    : options.pattern.includes("/")
-      ? `-path ${shellQuote(`./${options.pattern.replace(/^\.?\//, "").replace(/\*\*\//g, "*")}`)}`
-      : `-name ${shellQuote(options.pattern)}`;
+  const path = options.pattern.replace(/^\.?\//, "");
+  const nameTest = options.pattern.includes("/")
+    ? hasGlobSyntax(path)
+      ? `-path ${shellQuote(`./${path.replace(/\*\*\//g, "*")}`)}`
+      : `-ipath ${shellQuote(`*${path}*`)}`
+    : hasGlobSyntax(options.pattern)
+      ? `-name ${shellQuote(options.pattern)}`
+      : `-iname ${shellQuote(`*${options.pattern}*`)}`;
 
+  // find exits 141 when head closes the pipe at the limit.
   return [
-    `find ${shellQuote(options.scope)} -mindepth 1 \\( ${prunes.join(" -o ")} \\) -prune -o ${typeTest} ${nameTest} -print 2>/dev/null`,
-    `sed 's|^\\./||'`,
-    `head -n ${options.limit + 1}`,
-  ].join(" | ");
+    [
+      `find ${shellQuote(options.scope)} -mindepth 1 \\( ${prunes.join(" -o ")} \\) -prune -o ${typeTest} ${nameTest} -print`,
+      `sed 's|^\\./||'`,
+      `head -n ${options.limit + 1}`,
+    ].join(" | "),
+    `status=\${PIPESTATUS[0]}`,
+    `if [ "$status" -ne 0 ] && [ "$status" -ne 141 ]; then exit "$status"; fi`,
+  ].join("; ");
 }
 
 async function executeSandboxFind(input: FindInput, sandboxOptions: SandboxSessionOptions) {
@@ -77,7 +85,7 @@ async function executeSandboxFind(input: FindInput, sandboxOptions: SandboxSessi
   const limit = clampLimit(input.limit, DEFAULT_FIND_LIMIT, MAX_FIND_LIMIT);
   const command = buildFindCommand({
     pattern,
-    scope: relativeSearchScope(workDir, scopePath),
+    scope: relativeSearchScope(workDir, input.path),
     exclude: excludeList(input.exclude),
     type: input.type ?? "file",
     limit,
@@ -87,9 +95,9 @@ async function executeSandboxFind(input: FindInput, sandboxOptions: SandboxSessi
     timeout: SEARCH_COMMAND_TIMEOUT_SECONDS,
     sandboxOptions,
   });
-  if (result.exitCode !== 0) throw searchFailure("find", result);
-
   const found = (result.stdout ?? "").split("\n").filter((line) => line.trim());
+  // Unreadable subdirectories make find fail after printing matches; report only empty failures.
+  if (result.exitCode !== 0 && found.length === 0) throw searchFailure("find", result);
   const hasMore = found.length > limit;
   const matches = found.slice(0, limit).sort();
   const header =

@@ -1,6 +1,6 @@
 import { afterAll, beforeEach, describe, expect, it, vi } from "vite-plus/test";
 import { spawnSync } from "node:child_process";
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
@@ -19,6 +19,12 @@ for (const [path, content] of Object.entries(files)) {
   mkdirSync(join(root, path, ".."), { recursive: true });
   writeFileSync(join(root, path), content);
 }
+writeFileSync(join(root, "src/many.ts"), "hit\n".repeat(60));
+mkdirSync(join(root, "worktree"));
+writeFileSync(join(root, "worktree/.git"), "gitdir: createAgent\n");
+// Instabox-style workdir: a symlink whose canonical path differs.
+const linkedWorkDir = `${root}-link`;
+symlinkSync(root, linkedWorkDir);
 writeFileSync(join(root, "src/binary.bin"), Buffer.from([0, 1, 2, 99, 114, 101, 97, 116, 101, 65, 103, 101, 110, 116]));
 
 const mocks = vi.hoisted(() => ({
@@ -50,7 +56,10 @@ async function execute(toolName: "find" | "grep", input: Record<string, unknown>
 }
 
 describe("sandbox search tools", () => {
-  afterAll(() => rmSync(root, { recursive: true, force: true }));
+  afterAll(() => {
+    rmSync(root, { recursive: true, force: true });
+    rmSync(linkedWorkDir, { force: true });
+  });
 
   beforeEach(() => {
     vi.clearAllMocks();
@@ -111,6 +120,25 @@ describe("sandbox search tools", () => {
     expect(context.content).toContain("1: // thread view\n2- export const Thread = 1;");
     const limited = await execute("grep", { pattern: "createAgent", limit: 1 });
     expect(limited.details).toMatchObject({ matches: 1, hasMore: true });
+  });
+
+  it("matches plain paths, reports missing scopes, and keeps workdir-relative paths under a symlinked workdir", async () => {
+    expect((await execute("find", { pattern: "src/nested/thread-view.tsx" })).content).toContain("src/nested/thread-view.tsx");
+    await expect(execute("find", { pattern: "*", path: "missing" })).rejects.toThrow("find failed inside the sandbox");
+
+    mocks.getSandboxContext.mockResolvedValue({ sandbox: { id: "sandbox-search" }, workDir: linkedWorkDir });
+    const scoped = await execute("find", { pattern: "*.tsx", path: "src", exclude: "src/agent.ts" });
+    expect(scoped.content).toContain("\nsrc/nested/thread-view.tsx");
+    const grepped = await execute("grep", { pattern: "thread view", path: "src" });
+    expect(grepped.content).toContain("\nsrc/nested/thread-view.tsx\n");
+  });
+
+  it("matches invalid auto regex literally, counts every match in a file, and skips .git files", async () => {
+    const literal = await execute("grep", { pattern: "createAgent(" });
+    expect(literal.details).toMatchObject({ mode: "plain" });
+    expect(literal.content).toContain("src/agent.ts");
+    expect((await execute("grep", { pattern: "hit", limit: 100 })).details).toMatchObject({ matches: 60, hasMore: false });
+    expect((await execute("grep", { pattern: "gitdir" })).content).toContain("No matches found.");
   });
 
   it("surfaces grep errors as failed tool calls and rejects match-everything patterns", async () => {
