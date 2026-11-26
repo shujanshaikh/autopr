@@ -35,8 +35,6 @@ import {
 } from "react-native";
 import { SafeAreaView } from "react-native-safe-area-context";
 
-import { webRequest } from "../api/web";
-import { useAuth } from "../auth/AuthProvider";
 import { Composer } from "../components/Composer";
 import type { MenuAnchor } from "../components/MenuSheet";
 import { ModelMenu, ReasoningMenu } from "../components/ModelMenu";
@@ -50,7 +48,7 @@ import {
   type CodexReasoningEffort,
 } from "../lib/codexModels";
 import type { PromptFilePart, RootStackParamList } from "../types";
-import { sandboxProviderKeepsDiskWhenStopped, sandboxProviderLabel } from "@autopr/backend/convex/lib/sandboxProvider";
+import { sandboxProviderLabel } from "@autopr/backend/convex/lib/sandboxProvider";
 
 type Props = NativeStackScreenProps<RootStackParamList, "Project">;
 
@@ -115,7 +113,6 @@ export function ProjectScreen({ navigation, route }: Props) {
   const setSettlement = useMutation(api.threads.setSettlement);
   const markOpened = useMutation(api.projects.markOpened);
   const startSandbox = useAction(api.projectActions.startSandbox);
-  const { getAccessToken } = useAuth();
   const stopSandbox = useAction(api.projectActions.stopSandbox);
   const removeProject = useAction(api.projectActions.removeWithSandbox);
   const removeThread = useAction(api.projectActions.removeThreadWithWorktree);
@@ -263,13 +260,8 @@ export function ProjectScreen({ navigation, route }: Props) {
     try {
       if (project.sandboxRuntimeStatus === "started") {
         await stopSandbox({ projectId });
-      } else if (sandboxProviderKeepsDiskWhenStopped(project.sandboxProvider)) {
-        await startSandbox({ projectId });
       } else {
-        // The provider deleted the sandbox on Stop; the web app recreates it with GitHub access.
-        const token = await getAccessToken();
-        if (!token) throw new Error("Sign in to start this workspace.");
-        await webRequest(`/api/project/${encodeURIComponent(projectId)}/sandbox`, token, { method: "POST" }, 5 * 60_000);
+        await startSandbox({ projectId });
       }
     } catch (nextError) {
       setError(nextError instanceof Error ? nextError.message : "Could not update the workspace.");

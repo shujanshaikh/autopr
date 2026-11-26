@@ -7,15 +7,22 @@ export const DAYTONA_SANDBOX_HOME = "/home/daytona";
 export const E2B_SANDBOX_WORKDIR = "/home/autopr";
 /** Sandbox SDK providers start commands in /workspace. */
 export const SDK_SANDBOX_WORKDIR = "/workspace";
+/**
+ * Instabox links /workspace to its persistent disk. Git records the real path
+ * of a worktree, and the SDK's file tools reject paths through a symlink, so
+ * Instabox projects live at the link's target.
+ */
+export const INSTABOX_SANDBOX_WORKDIR = "/data/workspace";
 
 export function sandboxDefaultWorkDir(provider: SandboxProvider): string {
   if (provider === "daytona") return DEFAULT_SANDBOX_WORKDIR;
-  return provider === "e2b" ? E2B_SANDBOX_WORKDIR : SDK_SANDBOX_WORKDIR;
+  return sandboxUserHome(provider);
 }
 
 export function sandboxUserHome(provider: SandboxProvider): string {
   if (provider === "daytona") return DAYTONA_SANDBOX_HOME;
-  return provider === "e2b" ? E2B_SANDBOX_WORKDIR : SDK_SANDBOX_WORKDIR;
+  if (provider === "e2b") return E2B_SANDBOX_WORKDIR;
+  return provider === "instabox" ? INSTABOX_SANDBOX_WORKDIR : SDK_SANDBOX_WORKDIR;
 }
 
 function repoNameFromUrl(repoUrl?: string): string | undefined {

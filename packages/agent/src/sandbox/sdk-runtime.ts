@@ -10,7 +10,6 @@ import { boat } from "@opencoredev/sandbox-sdk/boat";
 import { freestyle } from "@opencoredev/sandbox-sdk/freestyle";
 import { instabox } from "@opencoredev/sandbox-sdk/instabox";
 import {
-  sandboxProviderKeepsDiskWhenStopped,
   sandboxProviderLabel,
   type SdkSandboxProvider,
 } from "@autopr/config/sandbox-providers";
@@ -21,17 +20,28 @@ const IDLE_TIMEOUT_MS = 15 * 60_000;
 const MAX_LOG_TAIL_CHARS = 64 * 1_024;
 const MAX_LOG_PAGES = 200;
 
+const RESUME_TIMEOUT_MS = 3 * 60_000;
+const RESUME_POLL_MS = 2_000;
+
 const factories: Record<SdkSandboxProvider, () => Provider> = {
-  boat: () => boat(),
+  // Boat's default one-hour lifetime counts from creation, not activity; the
+  // idle timeout below stops an unused sandbox instead.
+  boat: () => boat({ ttlSeconds: null }),
   freestyle: () => freestyle(),
   instabox: () => instabox(),
 };
 
-/** Providers that auto-stop an idle sandbox. Boat has no idle timeout. */
-const supportsIdleTimeout: Record<SdkSandboxProvider, boolean> = {
-  boat: false,
-  freestyle: true,
-  instabox: true,
+interface NativeRequests {
+  request(method: "POST", path: string): Promise<unknown>;
+}
+
+/**
+ * Sandbox SDK has no pause for Boat, but Boat's API stops a sandbox after saving
+ * its disk and resumes it from that snapshot, so Stop and Start keep work like
+ * every other provider.
+ */
+const nativeLifecycle: Partial<Record<SdkSandboxProvider, { stop: string; resume: string }>> = {
+  boat: { stop: "/sandboxes/{sandboxId}/stop", resume: "/sandboxes/{sandboxId}/resume" },
 };
 
 // The SDK runs `sh`. Autopr's tools use Bash syntax, so commands get a login Bash
@@ -92,7 +102,7 @@ export class SdkSandboxRuntime {
   ) {
     this.labels = box.labels;
     this.state = runtimeState(state);
-    this.autoStopInterval = supportsIdleTimeout[provider] ? IDLE_TIMEOUT_MS / 60_000 : undefined;
+    this.autoStopInterval = IDLE_TIMEOUT_MS / 60_000;
   }
 
   get id(): string {
@@ -100,13 +110,26 @@ export class SdkSandboxRuntime {
   }
 
   async start(): Promise<void> {
-    if (this.state !== "started" && this.box.resume) await this.box.resume();
+    if (this.state === "started") return;
+    const lifecycle = nativeLifecycle[this.provider];
+    if (this.box.resume) {
+      await this.box.resume();
+    } else if (lifecycle) {
+      await (this.box.native as NativeRequests).request("POST", lifecycle.resume);
+      await waitUntilRunning(this.provider, this.id);
+    }
     this.state = "started";
   }
 
   async stop(): Promise<void> {
-    if (!this.box.pause) throw new Error(`${sandboxProviderLabel(this.provider)} sandboxes cannot pause.`);
-    await this.box.pause();
+    const lifecycle = nativeLifecycle[this.provider];
+    if (this.box.pause) {
+      await this.box.pause();
+    } else if (lifecycle) {
+      await (this.box.native as NativeRequests).request("POST", lifecycle.stop);
+    } else {
+      throw new Error(`${sandboxProviderLabel(this.provider)} sandboxes cannot stop.`);
+    }
     this.state = "stopped";
   }
 
@@ -209,12 +232,7 @@ export async function createSdkSandboxRuntime(
 ): Promise<SdkSandboxRuntime> {
   const base = factories[provider]();
   if (options.sandboxId) {
-    const info = await base.connect(options.sandboxId).catch((error: unknown) => {
-      if (isNotFound(error) && !sandboxProviderKeepsDiskWhenStopped(provider)) {
-        throw new SandboxRuntimeNotStartedError("deleted");
-      }
-      throw error;
-    });
+    const info = await base.connect(options.sandboxId);
     const runtime = new SdkSandboxRuntime(provider, await connect(provider, options.sandboxId, base), info.state);
     await runtime.start();
     return runtime;
@@ -222,7 +240,7 @@ export async function createSdkSandboxRuntime(
 
   const created = await createSdkSandbox(base, {
     labels: options.labels,
-    ...(supportsIdleTimeout[provider] ? { idleTimeoutMs: IDLE_TIMEOUT_MS } : {}),
+    idleTimeoutMs: IDLE_TIMEOUT_MS,
   });
   try {
     const bootstrap = await created.run(BOOTSTRAP_COMMAND, { cwd: "/", timeoutMs: 5 * 60_000 });
@@ -256,12 +274,18 @@ export async function getSdkSandboxStatus(
   }
 }
 
-/** Pauses the sandbox, or deletes it on providers that cannot pause. */
-export async function stopSdkSandbox(provider: SdkSandboxProvider, sandboxId: string): Promise<void> {
-  if (!sandboxProviderKeepsDiskWhenStopped(provider)) {
-    await deleteSdkSandbox(provider, sandboxId);
-    return;
+async function waitUntilRunning(provider: SdkSandboxProvider, sandboxId: string): Promise<void> {
+  const deadline = Date.now() + RESUME_TIMEOUT_MS;
+  while (await getSdkSandboxStatus(provider, sandboxId) !== "running") {
+    if (Date.now() > deadline) {
+      throw new Error(`${sandboxProviderLabel(provider)} did not resume the sandbox within ${RESUME_TIMEOUT_MS / 60_000} minutes.`);
+    }
+    await new Promise((resolve) => setTimeout(resolve, RESUME_POLL_MS));
   }
+}
+
+/** Stops the sandbox. Every provider keeps its disk, and Start resumes it. */
+export async function stopSdkSandbox(provider: SdkSandboxProvider, sandboxId: string): Promise<void> {
   if (await getSdkSandboxStatus(provider, sandboxId) !== "running") return;
   const runtime = new SdkSandboxRuntime(provider, await connect(provider, sandboxId));
   await runtime.stop();

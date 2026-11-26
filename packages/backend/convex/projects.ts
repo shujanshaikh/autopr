@@ -215,8 +215,6 @@ export const markSandboxReadyInternal = internalMutation({
     sandboxWorkDir: v.optional(v.string()),
     e2bCpuCount: v.optional(v.number()),
     e2bMemoryMB: v.optional(v.number()),
-    /** Bind only if the project still uses this sandbox, so two concurrent replacements cannot both win. */
-    expectedSandboxId: v.optional(v.string()),
   },
   returns: v.null(),
   handler: async (ctx, args) => {
@@ -227,29 +225,6 @@ export const markSandboxReadyInternal = internalMutation({
 
     if (!project || project.authorId !== args.authorId) {
       throw new ConvexError({ code: "UNAUTHORIZED" });
-    }
-    if (args.expectedSandboxId !== undefined && project.sandboxId !== args.expectedSandboxId) {
-      throw new ConvexError({ code: "SANDBOX_REPLACED", message: "Another request already replaced this sandbox." });
-    }
-
-    // A replacement sandbox (Boat recreates one on Start) has none of the old
-    // worktrees: the next turn must provision each thread's worktree again.
-    if (project.sandboxId && project.sandboxId !== args.sandboxId) {
-      const threads = await ctx.db
-        .query("threads")
-        .withIndex("by_author_project", (q) => q.eq("authorId", args.authorId).eq("projectId", args.projectId))
-        .collect();
-      const now = Date.now();
-      await Promise.all(threads.map((thread) => ctx.db.patch(thread._id, {
-        ...(thread.worktreeStatus !== "ready" && thread.worktreeStatus !== "provisioning" ? {} : {
-          worktreeStatus: "pending" as const,
-          worktreeProvisionAttemptId: undefined,
-          worktreeUpdatedAt: now,
-        }),
-        gitStatusInvalidatedAt: now,
-        gitStatusInvalidationReason: "sandbox_reconnect" as const,
-        updatedAt: now,
-      })));
     }
 
     await ctx.db.patch(project._id, {

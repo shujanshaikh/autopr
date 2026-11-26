@@ -8,6 +8,11 @@ describe("sandbox provider paths", () => {
     expect(sandboxDefaultWorkDir("e2b")).toBe("/home/autopr");
   });
 
+  it("puts Instabox projects at the target of its /workspace link", () => {
+    expect(sandboxDefaultWorkDir("instabox")).toBe("/data/workspace");
+    expect(sandboxDefaultWorkDir("boat")).toBe("/workspace");
+  });
+
   it("keeps Daytona's existing home and workspace root", () => {
     expect(sandboxUserHome("daytona")).toBe("/home/daytona");
     expect(sandboxDefaultWorkDir("daytona")).toBe("/home");

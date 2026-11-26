@@ -41,7 +41,6 @@ import {
 import {
   isNativeSandboxProvider,
   resolvedSandboxProvider,
-  sandboxProviderKeepsDiskWhenStopped,
   sandboxProviderLabel,
   type SandboxProvider,
 } from "./lib/sandboxProvider";
@@ -540,10 +539,7 @@ async function getProviderSandboxRuntimeStatus(
   if (provider !== "e2b") {
     const state = await getSdkSandboxStatus(provider, sandboxId);
     return {
-      // A deleted sandbox on a provider that cannot pause was stopped; Start recreates it.
-      status: state === "running"
-        ? "started"
-        : state === "deleted" && sandboxProviderKeepsDiskWhenStopped(provider) ? "unknown" : "stopped",
+      status: state === "running" ? "started" : state === "deleted" ? "unknown" : "stopped",
       rawState: state,
       checkedAt: Date.now(),
     };
@@ -559,12 +555,6 @@ async function getProviderSandboxRuntimeStatus(
 async function startProviderSandbox(provider: SandboxProvider, sandboxId: string) {
   if (provider === "daytona") return await startDaytonaSandbox(sandboxId);
   if (provider !== "e2b") {
-    if (!sandboxProviderKeepsDiskWhenStopped(provider) && await getSdkSandboxStatus(provider, sandboxId) !== "running") {
-      throw new ConvexError({
-        code: "SANDBOX_RECREATE_REQUIRED",
-        message: `${sandboxProviderLabel(provider)} deleted this sandbox when it stopped. Start it from the project page to create a new one.`,
-      });
-    }
     await createProviderSandbox({ provider, sandboxId });
     return "started" as const;
   }
@@ -1399,6 +1389,7 @@ export const startSandbox = action({
       });
       return { status };
     } catch (error) {
+      if (error instanceof ConvexError) throw error;
       throw new ConvexError({
         code: "DAYTONA_SANDBOX_START_FAILED",
         message: errorMessage(error),
@@ -1490,6 +1481,7 @@ export const getDesktopPreview = action({
       });
       return preview;
     } catch (error) {
+      if (error instanceof ConvexError) throw error;
       throw new ConvexError({
         code: "DAYTONA_DESKTOP_FAILED",
         message: errorMessage(error),
@@ -1524,6 +1516,7 @@ export const refreshDesktopActivity = action({
       }
       return null;
     } catch (error) {
+      if (error instanceof ConvexError) throw error;
       throw new ConvexError({
         code: "DAYTONA_DESKTOP_ACTIVITY_FAILED",
         message: errorMessage(error),
@@ -2003,8 +1996,6 @@ export const bindProvisionedSandbox = action({
   args: {
     projectId: v.string(),
     sandboxId: v.string(),
-    /** For a replacement: bind only if the project still uses this sandbox. */
-    replacesSandboxId: v.optional(v.string()),
   },
   returns: v.null(),
   handler: async (ctx, args) => {
@@ -2074,7 +2065,6 @@ export const bindProvisionedSandbox = action({
       sandboxWorkDir,
       e2bCpuCount: e2bInfo?.cpuCount,
       e2bMemoryMB: e2bInfo?.memoryMB,
-      expectedSandboxId: args.replacesSandboxId,
     });
     return null;
   },

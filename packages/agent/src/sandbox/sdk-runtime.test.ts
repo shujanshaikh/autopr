@@ -1,6 +1,13 @@
-import { afterEach, describe, expect, it } from "vite-plus/test";
-import { createSandbox } from "@opencoredev/sandbox-sdk";
+import { afterEach, describe, expect, it, vi } from "vite-plus/test";
+import { createSandbox, type Capability, type Sandbox } from "@opencoredev/sandbox-sdk";
 import { memory } from "@opencoredev/sandbox-sdk/memory";
+
+const boatStates = vi.hoisted(() => [] as string[]);
+vi.mock("@opencoredev/sandbox-sdk/boat", () => ({
+  boat: () => ({
+    connect: async (id: string) => ({ id, labels: {}, createdAt: 0, state: boatStates.shift() ?? "running" }),
+  }),
+}));
 
 import { SdkSandboxRuntime } from "./sdk-runtime";
 
@@ -23,7 +30,7 @@ describe("SdkSandboxRuntime", () => {
     expect(sandbox.name).toBe("autopr-project");
     expect(sandbox.labels["autopr-project-id"]).toBe("project");
     expect(sandbox.state).toBe("started");
-    expect(sandbox.autoStopInterval).toBeUndefined();
+    expect(sandbox.autoStopInterval).toBe(15);
   });
 
   it("runs commands with Daytona-shaped results", async () => {
@@ -66,10 +73,26 @@ describe("SdkSandboxRuntime", () => {
     await expect(sandbox.process.deleteSession("autopr-run-1")).resolves.toEqual({ sessionId: "autopr-run-1" });
   });
 
-  it("refuses stdin, pausing without pause support, and ignores unknown sessions on delete", async () => {
+  it("refuses stdin and ignores unknown sessions on delete", async () => {
     const sandbox = await create();
     await expect(sandbox.process.sendSessionCommandInput()).rejects.toThrow("Boat background commands do not accept input.");
-    await expect(sandbox.stop()).rejects.toThrow("Boat sandboxes cannot pause.");
     await expect(sandbox.process.deleteSession("missing")).resolves.toEqual({ sessionId: "missing" });
+  });
+
+  it("stops and resumes Boat through its API, keeping the sandbox", async () => {
+    const request = vi.fn(async () => ({}));
+    const box = { id: "boat-1", labels: {}, native: { request } } as unknown as Sandbox<unknown, Capability>;
+    const boat = new SdkSandboxRuntime("boat", box, "running");
+
+    await boat.stop();
+    expect(request).toHaveBeenLastCalledWith("POST", "/sandboxes/{sandboxId}/stop");
+    expect(boat.state).toBe("stopped");
+
+    // Resume returns before the VM is ready; Start waits until Boat reports it running.
+    boatStates.push("stopped");
+    await boat.start();
+    expect(request).toHaveBeenLastCalledWith("POST", "/sandboxes/{sandboxId}/resume");
+    expect(boat.state).toBe("started");
+    expect(boatStates).toEqual([]);
   });
 });

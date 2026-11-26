@@ -4,7 +4,6 @@ import { v } from "convex/values";
 export {
   isNativeSandboxProvider,
   resolvedSandboxProvider,
-  sandboxProviderKeepsDiskWhenStopped,
   sandboxProviderLabel,
   sandboxProviders,
   type SandboxProvider,

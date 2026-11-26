@@ -38,11 +38,3 @@ export function isNativeSandboxProvider(provider?: SandboxProvider): provider is
   const resolved = resolvedSandboxProvider(provider);
   return resolved === "daytona" || resolved === "e2b";
 }
-
-/**
- * Whether Stop keeps the sandbox's disk. Boat cannot pause, so Stop deletes its
- * sandbox and Start creates a new one and clones the repository again.
- */
-export function sandboxProviderKeepsDiskWhenStopped(provider?: SandboxProvider): boolean {
-  return resolvedSandboxProvider(provider) !== "boat";
-}
