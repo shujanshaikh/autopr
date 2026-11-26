@@ -2014,22 +2014,21 @@ export const bindProvisionedSandbox = action({
       throw new ConvexError({ code: "UNAUTHORIZED" });
     }
 
-    const project: {
-      projectId: string;
-      repoName: string;
-      cloneUrl: string;
-      sandboxProvider: SandboxProvider;
-    } = await ctx.runQuery(
-      internal.projects.getSandboxBindingTargetInternal,
-      {
-        authorId: identity.subject,
-        projectId: args.projectId,
-      },
-    );
-
     // Every failure before the binding mutation is a ConvexError, so a caller
     // can tell a rejected candidate (safe to delete) from a lost response.
-    const { sandbox, e2bInfo, sandboxWorkDir } = await (async () => {
+    const { project, sandbox, e2bInfo, sandboxWorkDir } = await (async () => {
+      const project: {
+        projectId: string;
+        repoName: string;
+        cloneUrl: string;
+        sandboxProvider: SandboxProvider;
+      } = await ctx.runQuery(
+        internal.projects.getSandboxBindingTargetInternal,
+        {
+          authorId: identity.subject,
+          projectId: args.projectId,
+        },
+      );
       const sandbox = await createProviderSandbox({
         provider: project.sandboxProvider,
         sandboxId: args.sandboxId,
@@ -2059,7 +2058,7 @@ export const bindProvisionedSandbox = action({
       const sandboxWorkDir = sandboxRepositoryPath(providerWorkDir(project.sandboxProvider), repoDirectory);
       const status = await sandbox.git.status(sandboxWorkDir);
       if (!status.ok) throw new Error(status.output || "The sandbox repository is unavailable.");
-      return { sandbox, e2bInfo, sandboxWorkDir };
+      return { project, sandbox, e2bInfo, sandboxWorkDir };
     })().catch((error: unknown) => {
       if (error instanceof ConvexError) throw error;
       throw new ConvexError({ code: "SANDBOX_BIND_FAILED", message: errorMessage(error) });
