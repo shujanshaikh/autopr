@@ -14,9 +14,17 @@ export function responseErrorMessage(body: unknown): string | undefined {
   return undefined;
 }
 
+/** Thrown by fetchJson for a non-2xx response. */
+export class FetchJsonError extends Error {
+  constructor(message: string, readonly status: number) {
+    super(message);
+    this.name = "FetchJsonError";
+  }
+}
+
 /**
- * Fetches a JSON route. A non-2xx response throws the server's error message,
- * or `errorMessage` when the body has none.
+ * Fetches a JSON route. A non-2xx response throws a FetchJsonError with the
+ * server's error message, or `errorMessage` when the body has none.
  */
 export async function fetchJson<T>(
   input: string,
@@ -25,7 +33,7 @@ export async function fetchJson<T>(
   const response = await fetch(input, init);
   const body: unknown = await response.json().catch(() => ({}));
   if (!response.ok) {
-    throw new Error(responseErrorMessage(body) ?? errorMessage);
+    throw new FetchJsonError(responseErrorMessage(body) ?? errorMessage, response.status);
   }
   return body as T;
 }

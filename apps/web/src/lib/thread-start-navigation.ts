@@ -1,4 +1,4 @@
-import type { CodexReasoningEffort } from "#/lib/codex-models";
+import type { CodexReasoningEffort } from "@autopr/backend/convex/lib/codexModels";
 import type { AgentProvider } from "#/lib/agent-models";
 
 type ThreadStartNavigationOptions = {

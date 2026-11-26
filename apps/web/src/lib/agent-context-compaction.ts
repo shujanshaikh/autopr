@@ -1,5 +1,4 @@
 import {
-  streamText,
   type LanguageModel,
   type LanguageModelMiddleware,
   type ModelMessage,
@@ -7,7 +6,9 @@ import {
   type ToolSet,
 } from "ai";
 
-import { compactPromptMessagesForModel } from "./agent-message-compaction";
+import { compactPromptMessagesForModel } from "#/lib/agent-message-compaction";
+import { generateCodexText } from "#/lib/generate-codex-text";
+import { isRecord } from "#/lib/is-record";
 
 const DEFAULT_CONTEXT_WINDOW = 128_000;
 const COMPACTION_RESERVE_TOKENS = 24_000;
@@ -60,10 +61,6 @@ type MiddlewareWrapStream = NonNullable<LanguageModelMiddleware["wrapStream"]>;
 type MiddlewareStreamOptions = Parameters<MiddlewareWrapStream>[0];
 type ProviderPrompt = MiddlewareStreamOptions["params"]["prompt"];
 type ProviderStreamResult = Awaited<ReturnType<MiddlewareStreamOptions["model"]["doStream"]>>;
-
-function isRecord(value: unknown): value is Record<string, unknown> {
-  return typeof value === "object" && value !== null && !Array.isArray(value);
-}
 
 function safeJsonStringify(value: unknown) {
   try {
@@ -273,9 +270,7 @@ async function generateCheckpoint({
   model,
   abortSignal,
 }: SummaryInput) {
-  // The ChatGPT-backed Codex responses endpoint rejects non-streaming requests,
-  // so checkpoints stream and collect their text instead of using `generateText`.
-  const result = streamText({
+  return generateCodexText({
     model,
     instructions: SUMMARY_SYSTEM_PROMPT,
     prompt: [
@@ -294,8 +289,6 @@ async function generateCheckpoint({
       },
     },
   });
-
-  return await result.text;
 }
 
 async function summarizeMessages(

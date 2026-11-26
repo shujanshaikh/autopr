@@ -17,17 +17,6 @@ export function createAgentResponsesModel(options: AgentModelOptions) {
     : createCodexResponsesModel(options);
 }
 
-/** Reuses one authenticated model instance for the parent and its sub-agents. */
-export async function createAgentResponseModels(options: AgentModelOptions) {
-  const model = await createAgentResponsesModel(options);
-
-  return {
-    parent: model,
-    subAgent: model,
-    subAgentOptions: options,
-  };
-}
-
 export function revokeAgentModelGrant(options: AgentModelOptions) {
   return options.provider === "xai"
     ? revokeGrokAgentGrant(options.credentialsGrantId)

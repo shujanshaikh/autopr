@@ -9,7 +9,7 @@ import { cjk } from "@streamdown/cjk";
 import { code } from "@streamdown/code";
 import { math } from "@streamdown/math";
 import { mermaid } from "@streamdown/mermaid";
-import type { ComponentProps, ReactNode } from "react";
+import type { ComponentProps } from "react";
 import {
   createContext,
   memo,
@@ -141,13 +141,9 @@ export const Reasoning = memo(
   }
 );
 
-export type ReasoningTriggerProps = ComponentProps<
-  typeof CollapsibleTrigger
-> & {
-  getThinkingMessage?: (isStreaming: boolean, duration?: number) => ReactNode;
-};
+export type ReasoningTriggerProps = ComponentProps<typeof CollapsibleTrigger>;
 
-const defaultGetThinkingMessage = (isStreaming: boolean, duration?: number) => {
+const thinkingMessage = (isStreaming: boolean, duration?: number) => {
   if (isStreaming || duration === 0) {
     return (
       <Shimmer as="span" duration={1.4}>
@@ -170,7 +166,6 @@ export const ReasoningTrigger = memo(
   ({
     className,
     children,
-    getThinkingMessage = defaultGetThinkingMessage,
     ...props
   }: ReasoningTriggerProps) => {
     const { isStreaming, isOpen, duration } = useReasoning();
@@ -191,7 +186,7 @@ export const ReasoningTrigger = memo(
       >
         {children ?? (
           <>
-            <span>{getThinkingMessage(isStreaming, duration)}</span>
+            <span>{thinkingMessage(isStreaming, duration)}</span>
 
             <svg
               viewBox="0 0 12 12"

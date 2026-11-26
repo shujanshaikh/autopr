@@ -36,13 +36,13 @@ import { useMemo, useState } from "react";
 
 import { GitHubLogo } from "#/components/icons/github-logo";
 import { ThreadGitOperationProgress } from "#/components/thread/thread-git-operation-progress";
-
+import { fetchJson } from "#/lib/fetch-json";
 import {
   resolveThreadGitActions,
   threadGitActionLabels,
   threadGitActions,
   type ThreadGitAction,
-} from "#/lib/thread-git-actions";
+} from "@autopr/backend/convex/lib/threadGitActions";
 import {
   threadGitStatusQueryKey,
   useThreadGitStatus,
@@ -69,7 +69,6 @@ type GitActionResponse = {
   commitMessage?: string;
   url?: string;
   number?: number;
-  error?: string | { code?: string; message?: string };
 };
 
 type ThreadCommitState = {
@@ -143,24 +142,15 @@ export function ThreadCommitButton({
   const mutation = useMutation<GitActionResponse, Error, GitActionVariables>({
     mutationKey: ["thread", projectId, threadId, "git-mutation"],
     mutationFn: async ({ action, commitMessage, operationId }) => {
-      const response = await fetch(
+      return fetchJson<GitActionResponse>(
         `/api/project/${encodeURIComponent(projectId)}/thread/${encodeURIComponent(threadId)}`,
         {
           method: "POST",
           headers: { "Content-Type": "application/json" },
           body: JSON.stringify({ action, commitMessage, operationId }),
+          errorMessage: "Could not complete the Git operation.",
         },
       );
-      if (!response.ok) {
-        const body = (await response.json().catch(() => ({}))) as GitActionResponse;
-        throw new Error(
-          typeof body.error === "string"
-            ? body.error
-            : body.error?.message || "Could not complete the Git operation.",
-        );
-      }
-      const body = await response.json();
-      return body as GitActionResponse;
     },
     onSuccess: () => {
       setCommitMessageDraft("");

@@ -12,7 +12,7 @@ import {
   isNativeSandboxProvider,
   sandboxProviders,
   type SandboxProvider,
-} from "@autopr/backend/convex/lib/sandboxProvider";
+} from "@autopr/config/sandbox-providers";
 import {
   Check,
   ChevronsUpDown,

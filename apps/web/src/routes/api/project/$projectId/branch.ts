@@ -1,4 +1,5 @@
 import { createFileRoute } from "@tanstack/react-router";
+import { projectRepositoryPath } from "@autopr/agent/sandbox";
 import { api } from "@autopr/backend/convex/_generated/api";
 import { z } from "zod";
 
@@ -10,10 +11,10 @@ import {
   getGithubRepositoryToken,
   requireWorkOSAuth,
 } from "#/lib/github-oauth-server";
+import type { ProjectSandboxBranchState } from "#/lib/project-sandbox-branch-query";
 import {
   inspectRepo,
   openSandboxRepo,
-  projectRepoPath,
   SandboxGitConflictError,
   switchProjectBranch,
 } from "#/lib/sandbox-git-server";
@@ -44,9 +45,9 @@ async function GET(_request: Request, { projectId }: { projectId: string }) {
         commitSha: "",
         hasChanges: false,
         checkedAt: runtime.checkedAt,
-      }, { headers: { "Cache-Control": "private, no-store" } });
+      } satisfies ProjectSandboxBranchState, { headers: { "Cache-Control": "private, no-store" } });
     }
-    const repo = await openSandboxRepo({ ...sandbox, path: projectRepoPath({ ...project, ...sandbox }) });
+    const repo = await openSandboxRepo({ ...sandbox, path: projectRepositoryPath({ ...project, ...sandbox }) });
     const inspected = await inspectRepo(repo);
     return Response.json({
       available: true,
@@ -55,7 +56,7 @@ async function GET(_request: Request, { projectId }: { projectId: string }) {
       commitSha: inspected.commitSha,
       hasChanges: inspected.hasChanges,
       checkedAt: Date.now(),
-    }, { headers: { "Cache-Control": "private, no-store" } });
+    } satisfies ProjectSandboxBranchState, { headers: { "Cache-Control": "private, no-store" } });
   } catch (error) {
     return flatErrorResponse(toApiError(error, {
       status: 502,

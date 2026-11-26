@@ -1,6 +1,7 @@
 import { useChat } from "@ai-sdk/react";
 import { api } from "@autopr/backend/convex/_generated/api";
 import type { Doc } from "@autopr/backend/convex/_generated/dataModel";
+import { threadUsesWorktree } from "@autopr/backend/convex/lib/threadWorktree";
 import {
   DropdownMenu,
   DropdownMenuCheckboxItem,
@@ -60,7 +61,7 @@ import {
   PromptInputSubmit,
   PromptInputTextarea,
   PromptInputTools,
-} from "@/components/ai-elements/prompt-input";
+} from "#/components/ai-elements/prompt-input";
 import {
   PromptImageAttachments,
   PromptImageUploadButton,
@@ -78,10 +79,8 @@ import {
   latestSubAgentActivity,
   ThreadSubAgentActivityPanel,
 } from "#/components/thread/thread-sub-agent-activity";
-import {
-  type CodexModelId,
-  type CodexReasoningEffort,
-} from "#/lib/codex-models";
+import type { CodexReasoningEffort } from "@autopr/backend/convex/lib/codexModels";
+import type { CodexModelId } from "#/lib/codex-models";
 import {
   agentModelKey,
   getAgentContextLimit,
@@ -92,14 +91,18 @@ import {
 } from "#/lib/agent-models";
 import {
   appendDiffPromptContexts,
-  extractThreadDiffEntries,
   formatDiffPromptContextLabel,
   type DiffPromptContext,
   type ThreadChangedFile,
   type ThreadChangedFileSummary,
   type ThreadDiffDeepLink,
-  type ThreadDiffEntry,
 } from "#/lib/thread-diff";
+import {
+  firstUserMessageForTitle,
+  MAX_THREAD_TITLE_ATTEMPTS,
+  threadTitleRetryDelayMs,
+} from "@autopr/shared/thread-title";
+import { extractThreadDiffEntries, type ThreadDiffEntry } from "@autopr/shared/thread-diff";
 import {
   contextTokensFromUsage,
   formatTokens,
@@ -109,7 +112,7 @@ import {
   type TokenUsage,
 } from "#/lib/assistant-message-metadata";
 import { displayAgentError } from "#/lib/agent-run-issue";
-import { mergePersistedAssistantParts } from "#/lib/chat-messages";
+import { mergePersistedAssistantParts } from "@autopr/shared/assistant-parts";
 import { fetchJson } from "#/lib/fetch-json";
 import { isRecord } from "#/lib/is-record";
 import { useModelProviders, type ModelConnectionIssue } from "#/lib/model-providers";
@@ -119,11 +122,8 @@ import {
   useThreadGitStatus,
 } from "#/lib/thread-git-status-query";
 import {
-  firstUserMessageForTitle,
-  MAX_THREAD_TITLE_REQUEST_ATTEMPTS,
   requestGeneratedThreadTitle,
   shouldRequestThreadMetadata,
-  threadTitleRetryDelayMs,
   ThreadTitleRequestError,
 } from "#/lib/thread-title-generation";
 
@@ -923,7 +923,7 @@ function ThreadChatRuntime({
         worktreeStatus: thread?.worktreeStatus,
       })
       || !firstUserTitleMessage
-      || titleGenerationAttempt >= MAX_THREAD_TITLE_REQUEST_ATTEMPTS
+      || titleGenerationAttempt >= MAX_THREAD_TITLE_ATTEMPTS
     ) {
       return;
     }
@@ -945,7 +945,7 @@ function ThreadChatRuntime({
         setTitleGenerationRetry({
           threadId,
           attempt: titleError instanceof ThreadTitleRequestError && !titleError.retryable
-            ? MAX_THREAD_TITLE_REQUEST_ATTEMPTS
+            ? MAX_THREAD_TITLE_ATTEMPTS
             : titleGenerationAttempt + 1,
         });
       });
@@ -1549,9 +1549,7 @@ function ThreadChatRuntime({
 
   const optimisticDemoEnabled = pendingDemoEnabled ?? Boolean(thread?.demoEnabled);
   const showMaximizedDiffPanel = diffPanelOpen && diffPanelMaximized;
-  const usesWorktree = thread?.workspaceMode === "worktree" || (
-    thread?.workspaceMode === undefined && Boolean(thread?.featureBranch || thread?.worktreePath)
-  );
+  const usesWorktree = thread ? threadUsesWorktree(thread) : false;
   const composerGitStatus = composerGitStatusQuery.data ?? thread?.gitStatus;
   const checkedOutBranch = resolveThreadBranchLabel({
     status: composerGitStatus,

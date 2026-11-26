@@ -2,7 +2,7 @@ import "@tanstack/react-start/server-only";
 
 import { api } from "@autopr/backend/convex/_generated/api";
 import type { Doc } from "@autopr/backend/convex/_generated/dataModel";
-import { resolvedSandboxProvider } from "@autopr/backend/convex/lib/sandboxProvider";
+import { resolvedSandboxProvider } from "@autopr/config/sandbox-providers";
 
 import { convexAction, convexQuery } from "#/lib/convex-server";
 import {

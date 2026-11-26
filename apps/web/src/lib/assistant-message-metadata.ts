@@ -1,3 +1,5 @@
+import { isRecord } from "#/lib/is-record";
+
 export type TokenUsage = {
   inputTokens: number;
   outputTokens: number;
@@ -46,10 +48,6 @@ export type AssistantRunMetadata = {
   completedAt?: number;
   durationSeconds?: number;
 };
-
-function isRecord(value: unknown): value is Record<string, unknown> {
-  return typeof value === "object" && value !== null && !Array.isArray(value);
-}
 
 function asFiniteNumber(value: unknown) {
   return typeof value === "number" && Number.isFinite(value) ? value : undefined;

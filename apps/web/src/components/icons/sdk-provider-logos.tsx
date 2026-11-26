@@ -1,6 +1,6 @@
 import type { SVGProps } from "react";
 
-import type { SdkSandboxProvider } from "@autopr/backend/convex/lib/sandboxProvider";
+import type { SdkSandboxProvider } from "@autopr/config/sandbox-providers";
 
 // Provider marks from the Sandbox SDK docs (github.com/opencoredev/sandbox-sdk,
 // apps/docs/public/integrations), redrawn in currentColor like the Daytona and E2B logos.

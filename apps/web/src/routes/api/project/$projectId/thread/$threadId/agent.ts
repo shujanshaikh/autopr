@@ -7,6 +7,7 @@ import { nanoid } from "nanoid";
 import { z } from "zod";
 
 import { createAgentPersistenceGrant } from "#/lib/agent-persistence";
+import { isRecord } from "#/lib/is-record";
 import {
   ApiError,
   flatErrorResponse,
@@ -51,10 +52,6 @@ const agentRequestSchema = z.object({
     metadata: z.any().optional(),
   }),
 });
-
-function isRecord(value: unknown): value is Record<string, unknown> {
-  return typeof value === "object" && value !== null && !Array.isArray(value);
-}
 
 function getR2Key(part: UIMessage["parts"][number]) {
   if (part.type !== "file" || !isRecord(part.providerMetadata)) {

@@ -72,7 +72,7 @@ vi.mock("./prompt-image-uploads", () => ({
   PromptImageAttachments: () => null,
   PromptImageUploadButton: () => null,
 }));
-vi.mock("@/components/ai-elements/prompt-input", () => {
+vi.mock("#/components/ai-elements/prompt-input", () => {
   const Container = ({ children }: PropsWithChildren) => <div>{children}</div>;
   return {
     PromptInput: Container,

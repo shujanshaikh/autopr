@@ -1,18 +1,19 @@
 import { createFileRoute } from "@tanstack/react-router";
 import { api } from "@autopr/backend/convex/_generated/api";
+import { threadUsesWorktree } from "@autopr/backend/convex/lib/threadWorktree";
 import { cn } from "@autopr/ui/lib/utils";
 import { useSidebar } from "@autopr/ui/components/sidebar";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@autopr/ui/components/tooltip";
 import { useAction, useConvexAuth, useQuery } from "convex/react";
 import { Suspense, useCallback, useEffect, useMemo, useReducer, useRef, useState } from "react";
 
-import { PierreDiffWorkerPoolProvider } from "@/components/ai-elements/pierre-diff-view";
-import Loader from "@/components/loader";
-import { toUIMessage, type StoredMessageRow } from "@/lib/chat-messages";
+import { PierreDiffWorkerPoolProvider } from "#/components/ai-elements/pierre-diff-view";
+import Loader from "#/components/loader";
+import { toUIMessage, type StoredMessageRow } from "#/lib/chat-messages";
 import { ThreadChat } from "#/components/thread/thread-chat";
 import { ThreadCommitButton } from "#/components/thread/thread-commit-button";
 import { ThreadGitStatusIndicator } from "#/components/thread/thread-git-status-indicator";
-import { isCodexReasoningEffortForModel, type CodexReasoningEffort } from "#/lib/codex-models";
+import { isCodexReasoningEffortForModel, type CodexReasoningEffort } from "@autopr/backend/convex/lib/codexModels";
 import { getAgentReasoningEfforts, isAgentProvider, type AgentProvider } from "#/lib/agent-models";
 import { useModelProviders } from "#/lib/model-providers";
 import { parseThreadDiffSearch, type ThreadDiffSearch } from "#/lib/thread-diff";
@@ -289,12 +290,7 @@ function ProjectThreadPageContent() {
               projectId={projectId}
               threadId={threadId}
               thread={thread}
-              expectedBranch={
-                thread.workspaceMode === "worktree"
-                || (thread.workspaceMode === undefined && Boolean(thread.featureBranch || thread.worktreePath))
-                  ? thread.featureBranch
-                  : undefined
-              }
+              expectedBranch={threadUsesWorktree(thread) ? thread.featureBranch : undefined}
               enabled={gitStatusEnabled}
             />
           ) : null}

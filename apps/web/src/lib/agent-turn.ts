@@ -9,7 +9,7 @@ import {
   type RunSubAgent,
   type SandboxSessionOptions,
 } from "@autopr/agent";
-import { sandboxProviderLabel } from "@autopr/agent/sandbox";
+import { sandboxProviderLabel } from "@autopr/config/sandbox-providers";
 import { logger } from "@trigger.dev/sdk";
 import {
   isStepCount,
@@ -28,7 +28,7 @@ import {
 import {
   agentProviderOptions,
   agentSystemPrompt,
-  createAgentResponseModels,
+  createAgentResponsesModel,
 } from "#/lib/agent-auth-runtime-server";
 import { getAgentContextLimit } from "#/lib/agent-models";
 import {
@@ -82,7 +82,7 @@ function turnComputerUsePolicy(context: AgentTurnContext) {
   return computerUsePolicy({
     provider: context.sandboxProvider,
     computerUseEnabled: context.computerUseEnabled,
-    demoEnabled: Boolean(context.demoEnabled && context.projectId && context.threadId),
+    demoEnabled: Boolean(context.demoEnabled),
   });
 }
 
@@ -114,7 +114,7 @@ export async function createAgentTurnTools(context: AgentTurnContext): Promise<A
 }
 
 /**
- * Prepares a turn: the sandbox prompt, both models, and the sub-agent runner.
+ * Prepares a turn: the sandbox prompt, the model, and the sub-agent runner.
  * Returns the streamText options both Trigger tasks share, and `usage`, which
  * logs and returns the turn's usage metadata once its steps are known.
  */
@@ -136,9 +136,9 @@ export async function startAgentTurn({
   const sandboxLabel = sandboxProviderLabel(context.sandboxProvider);
   const model = {
     ...context.model,
-    promptCacheKey: context.model.promptCacheKey ?? promptCacheKey(context.threadId ?? context.sandboxCacheKey),
+    promptCacheKey: context.model.promptCacheKey ?? promptCacheKey(context.threadId),
   };
-  const [run, responseModels] = await Promise.all([
+  const [run, responseModel] = await Promise.all([
     prepareAgentRun(sandboxOptions(context), turnTools.tools, {
       modelId: model.modelId,
       modelProviderName: modelProviderName(model),
@@ -151,28 +151,28 @@ export async function startAgentTurn({
       runContext: [
         context.repoUrl ? `Repository: ${context.repoUrl}` : undefined,
         context.repoBranch ? `Repository branch: ${context.repoBranch}` : undefined,
-        context.projectId ? `Project ID: ${context.projectId}` : undefined,
-        context.threadId ? `Thread ID: ${context.threadId}` : undefined,
+        `Project ID: ${context.projectId}`,
+        `Thread ID: ${context.threadId}`,
       ].filter(Boolean).join("\n"),
     }),
-    createAgentResponseModels(model),
+    createAgentResponsesModel(model),
   ]);
 
   const subAgentUsage: AssistantUsageSource[] = [];
   turnTools.bindSubAgent(createSubAgentRunner({
     sandbox: run.sandbox,
-    model: withContextOverflowRecovery(responseModels.subAgent),
-    selectedModel: responseModels.subAgentOptions,
+    model: withContextOverflowRecovery(responseModel),
+    selectedModel: model,
     parentAbortSignal: signal,
     onUsageStep: (step) => {
-      subAgentUsage.push({ modelId: responseModels.subAgentOptions.modelId, step });
+      subAgentUsage.push({ modelId: model.modelId, step });
     },
   }));
 
   return {
     options: {
       ...agentStreamOptions({
-        model: withContextOverflowRecovery(responseModels.parent),
+        model: withContextOverflowRecovery(responseModel),
         selectedModel: model,
         instructions: run.instructions,
         messages: withSandboxAgentSetupContext(messages, run.setupContext),

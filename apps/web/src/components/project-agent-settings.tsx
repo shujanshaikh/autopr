@@ -1,6 +1,6 @@
 import { api } from "@autopr/backend/convex/_generated/api";
 import {
-  resolveProjectSettings,
+  DEFAULT_PROJECT_SETTINGS,
   type ProjectSettings,
 } from "@autopr/backend/convex/lib/projectSettings";
 import { Button } from "@autopr/ui/components/button";
@@ -64,7 +64,7 @@ export function ProjectAgentSettingsForm({ settings, models, demoAvailable, onSa
   demoAvailable: boolean;
   onSave: (settings: ProjectSettings | null) => Promise<void>;
 }) {
-  const [draft, setDraft] = useState(() => resolveProjectSettings(settings));
+  const [draft, setDraft] = useState(settings ?? DEFAULT_PROJECT_SETTINGS);
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string>();
 

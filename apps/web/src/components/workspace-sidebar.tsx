@@ -1,6 +1,6 @@
 import { SandboxProviderLabel } from "#/components/sandbox-provider-label";
 import { api } from "@autopr/backend/convex/_generated/api";
-import { sandboxProviderLabel } from "@autopr/backend/convex/lib/sandboxProvider";
+import { sandboxProviderLabel } from "@autopr/config/sandbox-providers";
 import { Button } from "@autopr/ui/components/button";
 import {
   Dialog,

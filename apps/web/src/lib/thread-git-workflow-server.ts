@@ -8,6 +8,7 @@ import {
   type GitWorkflowPhase,
 } from "@autopr/backend/convex/lib/gitWorkflow";
 import { resolveGithubPullRequestHead } from "@autopr/backend/convex/lib/githubPullRequest";
+import { DEFAULT_THREAD_TITLE } from "@autopr/backend/convex/lib/threadWorktree";
 
 import {
   ApiError,
@@ -280,7 +281,7 @@ export async function runThreadGitWorkflow(options: {
   }
   const expectedBranch = workspace.featureBranch;
   const baseBranch = workspace.baseBranch;
-  const fallbackTitle = thread.title && thread.title !== "New thread" ? thread.title : "Update project changes";
+  const fallbackTitle = thread.title && thread.title !== DEFAULT_THREAD_TITLE ? thread.title : "Update project changes";
   const phases = phasesForGitWorkflowAction(input.action);
   const metadataContext = { request: options.request, projectId, threadId };
 

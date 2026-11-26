@@ -1,5 +1,5 @@
 import { api } from "@autopr/backend/convex/_generated/api";
-import type { SandboxProvider } from "@autopr/backend/convex/lib/sandboxProvider";
+import type { SandboxProvider } from "@autopr/config/sandbox-providers";
 import {
   Dialog,
   DialogContent,

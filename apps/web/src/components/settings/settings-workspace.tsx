@@ -39,7 +39,7 @@ interface SettingsTabDefinition {
   icon: LucideIcon | typeof CodexLogo;
 }
 
-export const SETTINGS_TABS = [
+const SETTINGS_TABS = [
   {
     id: "overview",
     label: "Overview",

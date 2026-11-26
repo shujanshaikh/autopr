@@ -38,4 +38,16 @@ describe("GrokConnectPanel", () => {
     await waitFor(() => expect(screen.getByText("Finish in Grok")).toBeTruthy());
     expect(screen.getByText("ABCD-EFGH")).toBeTruthy();
   });
+
+  it("drops a stored authorization the server no longer knows", async () => {
+    window.localStorage.setItem("autopr:grok-device-flow", JSON.stringify({ ...flow, intervalMs: 1 }));
+    vi.stubGlobal("fetch", vi.fn(async () => Response.json({ error: "Unknown flow." }, { status: 404 })));
+    const onStatusChange = vi.fn();
+
+    render(<GrokConnectPanel status={{ connected: false }} onStatusChange={onStatusChange} />);
+
+    await waitFor(() => expect(onStatusChange).toHaveBeenCalled());
+    expect(screen.getByRole("button", { name: "Connect Grok" })).toBeTruthy();
+    expect(screen.queryByRole("alert")).toBeNull();
+  });
 });

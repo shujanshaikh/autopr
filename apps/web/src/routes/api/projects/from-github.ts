@@ -4,7 +4,7 @@ import {
   resolvedSandboxProvider,
   sandboxProviderLabel,
   sandboxProviders,
-} from "@autopr/backend/convex/lib/sandboxProvider";
+} from "@autopr/config/sandbox-providers";
 import { z } from "zod";
 
 import { ApiError, flatErrorResponse, toApiError } from "#/lib/api-route-server";

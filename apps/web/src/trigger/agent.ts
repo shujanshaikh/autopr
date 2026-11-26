@@ -20,11 +20,7 @@ import {
 import { convexOptions } from "#/trigger/convex";
 import { agentUIStream } from "#/trigger/streams";
 
-interface AssistantPersistenceOptions {
-  persistenceToken: string;
-  threadId: string;
-  assistantMessageId: string;
-}
+type AssistantPersistenceOptions = Pick<AgentTaskOptions, "persistenceToken" | "threadId" | "assistantMessageId">;
 
 function isPersistenceUnauthenticatedError(error: unknown) {
   return error instanceof Error && /unauthorized/i.test(error.message);
@@ -98,32 +94,15 @@ async function recordAgentRunIssue({
   );
 }
 
-function getAssistantPersistenceOptions(options: AgentTaskOptions): AssistantPersistenceOptions | null {
-  if (!options.persistenceToken || !options.threadId || !options.assistantMessageId) {
-    return null;
-  }
-
-  return {
-    persistenceToken: options.persistenceToken,
-    threadId: options.threadId,
-    assistantMessageId: options.assistantMessageId,
-  };
-}
-
 async function reportAgentFailure(
   options: AgentTaskOptions,
   error: unknown,
   runId: string,
   attempt: number,
 ) {
-  const persistence = getAssistantPersistenceOptions(options);
-  if (!persistence) {
-    return false;
-  }
-
   try {
     await recordAgentRunIssue({
-      ...persistence,
+      ...options,
       issue: agentRunIssueFromError(error, runId, attempt),
     });
     return true;
@@ -136,15 +115,9 @@ async function reportAgentFailure(
 }
 
 async function finishCancelledAgentRun(options: AgentTaskOptions, runId: string) {
-  const persistence = getAssistantPersistenceOptions(options);
   const [streamResult, persistenceResult] = await Promise.allSettled([
     agentUIStream.append({ type: "finish" }),
-    persistence
-      ? markAgentRunFinished({
-          ...persistence,
-          runId,
-        })
-      : Promise.resolve(),
+    markAgentRunFinished({ ...options, runId }),
   ]);
 
   if (streamResult.status === "rejected") {
@@ -165,16 +138,13 @@ async function runAgentTask(
   attempt: number,
   signal: AbortSignal,
 ) {
-  const persistence = getAssistantPersistenceOptions(options);
   let persistenceFinished = false;
   let streamFinished = false;
 
-  if (options.assistantMessageId) {
-    await agentUIStream.append({
-      type: "start",
-      messageId: options.assistantMessageId,
-    });
-  }
+  await agentUIStream.append({
+    type: "start",
+    messageId: options.assistantMessageId,
+  });
 
   try {
     const turnTools = await createAgentTurnTools(options);
@@ -188,17 +158,13 @@ async function runAgentTask(
     const result = streamText(turn.options);
     const uiStream = finalizeAgentUIMessageStream(
       result.toUIMessageStream({
-        sendStart: !options.assistantMessageId,
+        sendStart: false,
         sendFinish: false,
       }),
       async () => turn.usage(await result.steps),
       async (metadata) => {
-        if (!persistence) {
-          return;
-        }
-
         await patchAssistantMessage({
-          ...persistence,
+          ...options,
           parts: responseMessagesToAssistantParts(await result.responseMessages),
           metadata,
         });
@@ -212,15 +178,8 @@ async function runAgentTask(
     await streamed.waitUntilComplete();
 
     streamFinished = true;
-    if (!persistence) {
-      return;
-    }
-
     try {
-      await markAgentRunFinished({
-        ...persistence,
-        runId,
-      });
+      await markAgentRunFinished({ ...options, runId });
       persistenceFinished = true;
     } catch (error) {
       if (!isPersistenceUnauthenticatedError(error)) {
@@ -228,7 +187,7 @@ async function runAgentTask(
       }
     }
   } catch (error) {
-    if (persistence && !isCancellation(error, signal)) {
+    if (!isCancellation(error, signal)) {
       persistenceFinished = await reportAgentFailure(options, error, runId, attempt);
     }
 
@@ -243,12 +202,9 @@ async function runAgentTask(
       }
     }
 
-    if (persistence && !persistenceFinished) {
+    if (!persistenceFinished) {
       try {
-        await markAgentRunFinished({
-          ...persistence,
-          runId,
-        });
+        await markAgentRunFinished({ ...options, runId });
       } catch (error) {
         if (!isPersistenceUnauthenticatedError(error) && !signal.aborted) {
           throw error;

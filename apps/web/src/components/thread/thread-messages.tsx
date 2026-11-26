@@ -22,7 +22,7 @@ import {
   ConversationMessage,
   ConversationMessageNavigation,
   ConversationScrollButton,
-} from "@/components/ai-elements/conversation";
+} from "#/components/ai-elements/conversation";
 import {
   Message,
   MessageAction,
@@ -32,8 +32,8 @@ import {
   MessageGroup,
   MessageHeader,
   MessageResponse,
-} from "@/components/ai-elements/message";
-import { Reasoning, ReasoningContent, ReasoningTrigger } from "@/components/ai-elements/reasoning";
+} from "#/components/ai-elements/message";
+import { Reasoning, ReasoningContent, ReasoningTrigger } from "#/components/ai-elements/reasoning";
 import {
   contextTokensFromUsage,
   formatRunCost,
@@ -44,7 +44,7 @@ import {
   readAssistantRunMetadata,
 } from "#/lib/assistant-message-metadata";
 import { calculateCodexUsageCost } from "#/lib/codex-models";
-import { toLegacyToolPart } from "#/lib/sandbox-sdk-tool-parts";
+import { toLegacyToolPart } from "@autopr/shared/sandbox-tool-parts";
 import {
   Tool,
   ToolContent,
@@ -53,20 +53,16 @@ import {
   ToolOutput,
   ToolRecordingOutput,
   ExploreToolRow,
-} from "@/components/ai-elements/tool";
-import {
-  isComputerRecordingTool,
-  isExploreTool,
-  toolSlugFromPart,
-  type ToolPart,
-} from "#/lib/tool-parts";
+} from "#/components/ai-elements/tool";
+import { isComputerRecordingTool, type ToolPart } from "#/lib/tool-parts";
+import { isExploreTool, toolSlugFromPart } from "@autopr/shared/tool-parts";
 import { ThreadChangedFiles } from "./thread-changed-files";
 import {
   changedFilesForMessage,
   mergeChangedFilesWithWorkspace,
   type ThreadChangedFileSummary,
-  type ThreadDiffEntry,
 } from "#/lib/thread-diff";
+import type { ThreadDiffEntry } from "@autopr/shared/thread-diff";
 
 function getPartState(part: object) {
   return "state" in part ? part.state : undefined;

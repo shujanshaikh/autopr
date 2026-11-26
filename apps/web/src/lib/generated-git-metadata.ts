@@ -2,9 +2,9 @@ import "@tanstack/react-start/server-only";
 
 import { z } from "zod";
 
-import { createSemanticFeatureBranch } from "@autopr/backend/convex/lib/threadWorktree";
+import { createSemanticFeatureBranch, DEFAULT_THREAD_TITLE } from "@autopr/backend/convex/lib/threadWorktree";
 import { createAuthenticatedCodexResponsesModel } from "#/lib/codex-auth-server";
-import { DEFAULT_CODEX_REASONING_EFFORT } from "#/lib/codex-models";
+import { DEFAULT_CODEX_REASONING_EFFORT } from "@autopr/backend/convex/lib/codexModels";
 import { generateCodexText } from "#/lib/generate-codex-text";
 
 const MAX_PROMPT_PATCH_CHARS = 40_000;
@@ -68,7 +68,7 @@ export function normalizeGeneratedThreadTitle(value: string, fallbackMessage: st
     .replace(/\s+/g, " ")
     .trim();
 
-  return (title || fallback || "New thread").slice(0, 50).trim();
+  return (title || fallback || DEFAULT_THREAD_TITLE).slice(0, 50).trim();
 }
 
 export function normalizeGeneratedCommitMessage(value: string) {

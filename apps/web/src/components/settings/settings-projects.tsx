@@ -1,4 +1,5 @@
 import { SandboxProviderLabel } from "#/components/sandbox-provider-label";
+import { projectCheckedOutBranch } from "@autopr/backend/convex/lib/threadWorktree";
 import { Link } from "@tanstack/react-router";
 import { GitBranch, Loader2 } from "lucide-react";
 import { cn } from "@autopr/ui/lib/utils";
@@ -65,8 +66,7 @@ export function SettingsProjects({ projects }: SettingsProjectsProps) {
 
 function ProjectRow({ project }: { project: WorkspaceProject }) {
   const { owner, name } = projectParts(project.repoFullName);
-  const branch =
-    project.currentBranch ?? project.repoBranch ?? project.defaultBranch ?? "main";
+  const branch = projectCheckedOutBranch(project) ?? "main";
   const styles = statusStyles(project.sandboxStatus);
 
   return (

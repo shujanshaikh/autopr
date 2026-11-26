@@ -1,8 +1,10 @@
+import { MAX_THREAD_TITLE_MESSAGE_LENGTH } from "@autopr/shared/thread-title";
 import { createFileRoute } from "@tanstack/react-router";
 import { SandboxRuntimeNotStartedError } from "@autopr/agent/sandbox";
 import { api } from "@autopr/backend/convex/_generated/api";
 import type { GithubPullRequestSummary } from "@autopr/backend/convex/lib/gitStatus";
-import { resolvedSandboxProvider } from "@autopr/backend/convex/lib/sandboxProvider";
+import { DEFAULT_THREAD_TITLE } from "@autopr/backend/convex/lib/threadWorktree";
+import { resolvedSandboxProvider } from "@autopr/config/sandbox-providers";
 import { APICallError } from "ai";
 import { z } from "zod";
 
@@ -32,7 +34,7 @@ import {
   openStartedSandboxRepo,
   renameBranch,
 } from "#/lib/sandbox-git-server";
-import { threadGitActions, type ThreadGitAction } from "#/lib/thread-git-actions";
+import { threadGitActions, type ThreadGitAction } from "@autopr/backend/convex/lib/threadGitActions";
 import {
   readThreadGitFileDiff,
   readThreadGitStatus,
@@ -51,7 +53,7 @@ type ThreadParams = { projectId: string; threadId: string };
 const postRequestSchema = z.discriminatedUnion("action", [
   z.object({
     action: z.literal("generate_title"),
-    message: z.string().trim().min(1).max(8_000),
+    message: z.string().trim().min(1).max(MAX_THREAD_TITLE_MESSAGE_LENGTH),
   }),
   z.object({
     action: z.literal("regenerate_title"),
@@ -239,14 +241,14 @@ async function generateTitle(
     throw new ApiError(409, "THREAD_HAS_NO_MESSAGE", "Add a message before regenerating the thread title.");
   }
 
-  const shouldGenerateTitle = regenerating || thread.title === "New thread";
+  const shouldGenerateTitle = regenerating || thread.title === DEFAULT_THREAD_TITLE;
   // Codex auth only needs cookies/headers. Recreate the request from
   // primitives so framework-owned Fetch objects never cross into the
   // Node/Undici auth provider after their JSON body has been consumed.
   const metadataRequest = () => new Request(request.url, { headers: new Headers(request.headers) });
   const metadataContext = { projectId: project.projectId, threadId };
   const title = shouldGenerateTitle
-    ? await generateThreadTitle({ ...metadataContext, request: metadataRequest(), message: message.slice(0, 8_000) })
+    ? await generateThreadTitle({ ...metadataContext, request: metadataRequest(), message: message.slice(0, MAX_THREAD_TITLE_MESSAGE_LENGTH) })
     : thread.title;
   const updated = regenerating
     ? await convexMutation(api.threads.updateRegeneratedTitle, { threadId, title, expectedTitle: thread.title })

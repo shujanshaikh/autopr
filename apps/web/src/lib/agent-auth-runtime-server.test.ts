@@ -1,17 +1,8 @@
-import { beforeEach, describe, expect, it, vi } from "vite-plus/test";
-
-const mocks = vi.hoisted(() => {
-  const createCodexResponsesModel = vi.fn((options: { modelId: string }) => ({
-    modelId: options.modelId,
-  }));
-  return {
-    createCodexResponsesModel,
-  };
-});
+import { describe, expect, it, vi } from "vite-plus/test";
 
 vi.mock("@tanstack/react-start/server-only", () => ({}));
 vi.mock("#/lib/codex-auth-runtime-server", () => ({
-  createCodexResponsesModel: mocks.createCodexResponsesModel,
+  createCodexResponsesModel: vi.fn(),
   revokeCodexAgentGrant: vi.fn(),
 }));
 vi.mock("#/lib/grok-auth-runtime-server", () => ({
@@ -19,11 +10,7 @@ vi.mock("#/lib/grok-auth-runtime-server", () => ({
   revokeGrokAgentGrant: vi.fn(),
 }));
 
-import {
-  agentProviderOptions,
-  agentSystemPrompt,
-  createAgentResponseModels,
-} from "./agent-auth-runtime-server";
+import { agentProviderOptions, agentSystemPrompt } from "./agent-auth-runtime-server";
 import type { AgentModelOptions } from "./trigger-agent-contract";
 
 const grantContext = {
@@ -33,28 +20,6 @@ const grantContext = {
 };
 
 describe("agent provider prompt routing", () => {
-  beforeEach(() => {
-    vi.clearAllMocks();
-  });
-
-  it("reuses the parent's authenticated ChatGPT model for sub-agents", async () => {
-    const model: AgentModelOptions = {
-      provider: "openai-codex",
-      modelId: "gpt-5.6-sol",
-      reasoningEffort: "high",
-      promptCacheKey: "thread-1",
-      credentialsGrantId: "grant-1",
-      credentialsGrantContext: grantContext,
-    };
-
-    const models = await createAgentResponseModels(model);
-
-    expect(mocks.createCodexResponsesModel).toHaveBeenCalledOnce();
-    expect(mocks.createCodexResponsesModel).toHaveBeenCalledWith(model);
-    expect(models.parent).toBe(models.subAgent);
-    expect(models.subAgentOptions).toBe(model);
-  });
-
   it("sends OpenAI instructions exactly once through the Responses request", () => {
     const model: AgentModelOptions = {
       provider: "openai-codex",

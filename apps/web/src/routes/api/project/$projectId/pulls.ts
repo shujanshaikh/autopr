@@ -1,6 +1,6 @@
 import { createFileRoute } from "@tanstack/react-router";
 import { api } from "@autopr/backend/convex/_generated/api";
-import { resolvedSandboxProvider } from "@autopr/backend/convex/lib/sandboxProvider";
+import { resolvedSandboxProvider } from "@autopr/config/sandbox-providers";
 import {
   fetchGithubPullRequestDetail,
   fetchGithubPullRequestChecks,

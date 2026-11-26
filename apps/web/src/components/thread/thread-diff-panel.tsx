@@ -7,12 +7,12 @@ import { Tooltip, TooltipContent, TooltipTrigger } from "@autopr/ui/components/t
 import { useMediaQuery } from "@autopr/ui/hooks/use-media-query";
 import { cn } from "@autopr/ui/lib/utils";
 import { useAction, useQuery } from "convex/react";
-import { isNativeSandboxProvider } from "@autopr/backend/convex/lib/sandboxProvider";
+import { isNativeSandboxProvider } from "@autopr/config/sandbox-providers";
 import { ChevronRight, CheckCheck, Columns2, GitCompareArrows, SquareTerminal, FileDiff, GitBranch, GitPullRequest, KeyRound, List, Loader2, Maximize2, Minimize2, Monitor, Plus, Terminal, TextSearch, TextWrap, X } from "lucide-react";
 import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore, type CSSProperties, type PointerEvent as ReactPointerEvent } from "react";
 
-import { usePierreDiffPreferences, type PierreDiffStyle } from "@/components/ai-elements/pierre-diff-view";
-import { PullRequestWorkspace } from "@/components/pull-request/pull-request-workspace";
+import { usePierreDiffPreferences, type PierreDiffStyle } from "#/components/ai-elements/pierre-diff-view";
+import { PullRequestWorkspace } from "#/components/pull-request/pull-request-workspace";
 import { useViewedSet } from "#/lib/use-viewed-set";
 import {
   getDaytonaDesktopSession,
@@ -23,7 +23,8 @@ import { DaytonaEnvironmentView } from "./daytona-environment-view";
 import { DaytonaTerminalView } from "./daytona-terminal-view";
 import { ThreadDiffCodeView } from "./thread-diff-code-view";
 import { ThreadDiffEmptyState, ThreadDiffLoadingList } from "./thread-diff-panel-states";
-import type { DiffPromptContext, ThreadDiffDeepLink, ThreadDiffEntry } from "#/lib/thread-diff";
+import type { DiffPromptContext, ThreadDiffDeepLink } from "#/lib/thread-diff";
+import type { ThreadDiffEntry } from "@autopr/shared/thread-diff";
 
 export type ThreadDiffPanelProps = {
   entries: ThreadDiffEntry[];

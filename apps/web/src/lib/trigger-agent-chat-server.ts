@@ -6,6 +6,7 @@ import { chat } from "@trigger.dev/sdk/ai";
 import { z } from "zod";
 
 import { createAgentPersistenceGrant } from "#/lib/agent-persistence";
+import { isRecord } from "#/lib/is-record";
 import {
   ApiError,
   flatErrorResponse,
@@ -85,10 +86,6 @@ const startAgentChatSession = chat.createStartSessionAction<typeof agentChatTask
     },
   },
 );
-
-function isRecord(value: unknown): value is Record<string, unknown> {
-  return typeof value === "object" && value !== null && !Array.isArray(value);
-}
 
 function requestedClientData(metadata: Record<string, unknown> | undefined): AgentChatClientInput {
   return {

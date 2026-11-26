@@ -11,24 +11,33 @@ import type { ComponentProps, ReactNode } from "react";
 import { Fragment, isValidElement, useCallback, useEffect, useState } from "react";
 import type { BundledLanguage } from "shiki";
 
+import type { DemoRecordingMetadata } from "@autopr/shared/agent-contract";
 import {
-  computerContentOutputToContentDetails,
-  type DemoRecordingMetadata,
-} from "@/lib/chat-messages";
-import { FileTypeIcon, pathParts } from "@/lib/file-type-icon";
-import { isRecord } from "@/lib/is-record";
+  bashCommandFromInput,
+  bashHeaderLabel,
+  displayToolLabel,
+  fileOperationLabel,
+  formatPrimitive,
+  formatToolSummaryLine,
+  isContentDetailsOutput,
+  isShallowDisplayable,
+  isToolDiffPayload,
+  shallowEntries,
+  shortDirectory,
+  toolSlugFromPart,
+  type ToolDiffPayload,
+} from "@autopr/shared/tool-parts";
+
+import { computerContentOutputToContentDetails } from "#/lib/chat-messages";
+import { FileTypeIcon, pathParts } from "#/lib/file-type-icon";
+import { isRecord } from "#/lib/is-record";
 import {
   computerRecordingLabel,
   demoRecordingsFromDetails,
-  isContentDetailsOutput,
-  isToolDiffPayload,
   languageFromPathOrCode,
-  pathBasename,
   PLAIN_TEXT_LANG,
-  toolSlugFromPart,
-  type ToolDiffPayload,
   type ToolPart,
-} from "@/lib/tool-parts";
+} from "#/lib/tool-parts";
 import { CodeBlock } from "./code-block";
 import { PierreDiffView, usePierreDiffPreferences } from "./pierre-diff-view";
 import { Shimmer } from "./shimmer";
@@ -72,151 +81,6 @@ export const Tool = ({
 
 function isToolStreamingState(state: ToolPart["state"]): boolean {
   return state === "input-streaming" || state === "input-available";
-}
-
-function displayToolLabel(slug: string): string {
-  if (slug === "find") {
-    return "Glob";
-  }
-  if (!slug) {
-    return "Tool";
-  }
-  return slug.charAt(0).toUpperCase() + slug.slice(1);
-}
-
-function formatPrimitive(v: unknown): string {
-  if (v === null) {
-    return "null";
-  }
-  if (v === undefined) {
-    return "";
-  }
-  if (typeof v === "object") {
-    return JSON.stringify(v);
-  }
-  return String(v);
-}
-
-function shallowEntries(data: Record<string, unknown>): [string, unknown][] {
-  return Object.entries(data).filter(([, v]) => v !== undefined);
-}
-
-function isShallowDisplayable(data: Record<string, unknown>): boolean {
-  return shallowEntries(data).every(([, v]) => {
-    if (v === null) {
-      return true;
-    }
-    const t = typeof v;
-    return t === "string" || t === "number" || t === "boolean";
-  });
-}
-
-function formatToolSummaryLine(slug: string, input: unknown): string {
-  if (!isRecord(input)) {
-    return "";
-  }
-  const o = input;
-
-  switch (slug) {
-    case "read": {
-      const p = o.path;
-      return typeof p === "string" ? pathBasename(p) : "";
-    }
-    case "write":
-    case "edit": {
-      const p = o.path;
-      return typeof p === "string" ? pathBasename(p) : "";
-    }
-    case "ls": {
-      const p = o.path;
-      if (typeof p !== "string" || p === "" || p === ".") {
-        return ".";
-      }
-      return pathBasename(p) || p;
-    }
-    case "grep": {
-      const bits: string[] = [];
-      if (typeof o.path === "string") {
-        bits.push(o.path);
-      }
-      if (typeof o.pattern === "string") {
-        bits.push(`pattern=${o.pattern}`);
-      }
-      if (typeof o.glob === "string") {
-        bits.push(`include=${o.glob}`);
-      }
-      return bits.join(" ");
-    }
-    case "find": {
-      const bits: string[] = [];
-      if (typeof o.path === "string") {
-        bits.push(o.path);
-      }
-      if (typeof o.pattern === "string") {
-        bits.push(`pattern=${o.pattern}`);
-      }
-      return bits.join(" ");
-    }
-    case "bash": {
-      const c = o.command;
-      return typeof c === "string" ? c.replace(/\s+/g, " ").trim() : "";
-    }
-    case "sandboxInfo":
-      return "";
-    case "computer": {
-      return "";
-    }
-    default:
-      if (isShallowDisplayable(o)) {
-        return shallowEntries(o)
-          .map(([k, v]) => `${k}=${formatPrimitive(v)}`)
-          .join(" ");
-      }
-      return "";
-  }
-}
-
-function bashCommandFromInput(input: unknown): string {
-  if (!isRecord(input)) {
-    return "";
-  }
-
-  return typeof input.command === "string" ? input.command.trim() : "";
-}
-
-function bashHeaderLabel(input: unknown): string {
-  const command = bashCommandFromInput(input);
-  const normalized = command.replace(/\s+/g, " ").trim();
-
-  if (!normalized) {
-    return "Run shell command";
-  }
-
-  if (/\b(vite|dev)\b/.test(normalized) && /\b(run|npm|pnpm|bun|yarn)\b/.test(normalized)) {
-    return "Start dev server";
-  }
-
-  if (/\bcheck-types\b/.test(normalized)) {
-    return "Run typecheck";
-  }
-
-  if (/\b(test|vitest|jest|playwright)\b/.test(normalized)) {
-    return "Run tests";
-  }
-
-  if (/^(cat|sed|nl|tail|head)\b/.test(normalized)) {
-    return "Read file";
-  }
-
-  if (/^(rg|grep|find)\b/.test(normalized)) {
-    return "Search files";
-  }
-
-  if (/^(ls|pwd|git status)\b/.test(normalized)) {
-    return "Inspect workspace";
-  }
-
-  return "Run shell command";
 }
 
 function formatReadDetailsMeta(d: Record<string, unknown>): string | null {
@@ -275,7 +139,7 @@ function ToolDiffPartialNotice() {
   );
 }
 
-export function ToolDiffView({
+function ToolDiffView({
   diff,
   pathLine,
   onAddLineContext,
@@ -780,8 +644,8 @@ export const ToolHeader = ({
   if (slug === "edit" || slug === "write") {
     const filePath = pathFromToolInput(input) ?? "";
     const { name, dir } = pathParts(filePath || "file");
-    const displayDir = shortDir(dir);
-    const action = fileOpActionLabel(slug, state);
+    const displayDir = shortDirectory(dir);
+    const action = fileOperationLabel(slug, isToolStreamingState(state), state === "output-error");
     const failed = state === "output-error";
 
     return (
@@ -1037,25 +901,6 @@ function pathFromToolInput(input: unknown): string | undefined {
   }
 
   return input.path;
-}
-
-/** Keep long absolute paths readable: last 2 segments only. */
-function shortDir(dir: string) {
-  if (!dir) return "";
-  const parts = dir.replace(/\\/g, "/").split("/").filter(Boolean);
-  if (parts.length <= 2) return parts.join("/");
-  return parts.slice(-2).join("/");
-}
-
-function fileOpActionLabel(slug: "edit" | "write", state: ToolPart["state"]): string {
-  if (slug === "write") {
-    if (isToolStreamingState(state)) return "Writing";
-    if (state === "output-error") return "Write failed";
-    return "Created";
-  }
-  if (isToolStreamingState(state)) return "Editing";
-  if (state === "output-error") return "Edit failed";
-  return "Edited";
 }
 
 function editPreviewsFromInput(input: unknown) {

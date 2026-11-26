@@ -11,15 +11,15 @@ import { Check, ChevronDown, ChevronRight, Copy, Link2 } from "lucide-react";
 import { useTheme } from "next-themes";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 
-import { usePierreDiffPreferences } from "@/components/ai-elements/pierre-diff-view";
+import { usePierreDiffPreferences } from "#/components/ai-elements/pierre-diff-view";
 import { pathParts } from "#/lib/file-type-icon";
 import {
   createDiffPromptContext,
   createThreadDiffCodeViewItem,
   type DiffPromptContext,
   type ThreadDiffDeepLink,
-  type ThreadDiffEntry,
 } from "#/lib/thread-diff";
+import type { ThreadDiffEntry } from "@autopr/shared/thread-diff";
 
 const CODE_VIEW_CSS = `
 [data-diffs-header] {

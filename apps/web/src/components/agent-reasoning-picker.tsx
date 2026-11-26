@@ -8,9 +8,9 @@ import {
 import { Brain } from "lucide-react";
 
 import {
-  getCodexReasoningEffortLabel,
+  formatReasoningEffort as getCodexReasoningEffortLabel,
   type CodexReasoningEffort,
-} from "#/lib/codex-models";
+} from "@autopr/backend/convex/lib/codexModels";
 
 export function AgentReasoningPicker({
   efforts,

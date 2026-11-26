@@ -4,6 +4,7 @@ import { Check, Copy, ExternalLink, Loader2, Unplug } from "lucide-react";
 import { useCallback, useEffect, useState } from "react";
 
 import { GrokLogo } from "#/components/icons/grok-logo";
+import { FetchJsonError, fetchJson } from "#/lib/fetch-json";
 import type { GrokStatus } from "#/lib/grok-status";
 
 type DeviceFlow = {
@@ -15,13 +16,6 @@ type DeviceFlow = {
 };
 
 const GROK_DEVICE_FLOW_STORAGE_KEY = "autopr:grok-device-flow";
-
-class GrokRequestError extends Error {
-  constructor(message: string, readonly status: number) {
-    super(message);
-    this.name = "GrokRequestError";
-  }
-}
 
 export function GrokConnectPanel({
   status,
@@ -54,12 +48,14 @@ export function GrokConnectPanel({
   }, [connected, flow]);
 
   const poll = useCallback(async (current: DeviceFlow) => {
-    const response = await fetch("/api/grok/device/poll", {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ flowId: current.flowId }),
-    });
-    const result = await readJson<{ status: "pending" | "connected" | "denied" | "expired"; intervalMs?: number }>(response);
+    const result = await fetchJson<{ status: "pending" | "connected" | "denied" | "expired"; intervalMs?: number }>(
+      "/api/grok/device/poll",
+      {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ flowId: current.flowId }),
+      },
+    );
     if (result.status === "connected") {
       clearFlow();
       setOptimisticConnected(true);
@@ -86,7 +82,7 @@ export function GrokConnectPanel({
     }
     const timer = window.setTimeout(() => {
       void poll(flow).catch((pollError) => {
-        if (pollError instanceof GrokRequestError && pollError.status === 404) {
+        if (pollError instanceof FetchJsonError && pollError.status === 404) {
           clearFlow();
           onStatusChange();
           return;
@@ -104,7 +100,7 @@ export function GrokConnectPanel({
     setCopied(false);
     setOptimisticConnected(false);
     try {
-      const next = await readJson<DeviceFlow>(await fetch("/api/grok/device/start", { method: "POST" }));
+      const next = await fetchJson<DeviceFlow>("/api/grok/device/start", { method: "POST" });
       storeDeviceFlow(next);
       setFlow(next);
       window.open(next.verificationUrl, "connect-supergrok", "noopener,noreferrer");
@@ -125,7 +121,7 @@ export function GrokConnectPanel({
     setBusy(true);
     setError(undefined);
     try {
-      await readJson(await fetch("/api/grok/disconnect", { method: "POST" }));
+      await fetchJson("/api/grok/disconnect", { method: "POST" });
       clearFlow();
       setOptimisticConnected(false);
       onStatusChange();
@@ -191,17 +187,6 @@ export function GrokConnectPanel({
       {error ? <p role="alert" className="mt-3 text-xs leading-relaxed text-destructive">{error}</p> : null}
     </div>
   );
-}
-
-async function readJson<T = unknown>(response: Response): Promise<T> {
-  const data = await response.json().catch(() => ({}));
-  if (!response.ok) {
-    throw new GrokRequestError(
-      data && typeof data === "object" && "error" in data ? String(data.error) : "Request failed.",
-      response.status,
-    );
-  }
-  return data as T;
 }
 
 function storeDeviceFlow(flow: DeviceFlow) {

@@ -6,9 +6,8 @@ import {
   createSandbox,
   deleteSandbox,
   getSandboxWithoutStarting,
+  projectRepositoryPath,
   sandboxDefaultWorkDir,
-  sandboxRepositoryDirectoryName,
-  sandboxRepositoryPath,
   SandboxRuntimeNotStartedError,
   shellQuote,
   type SandboxAdapter,
@@ -27,6 +26,7 @@ import {
   decideWorktreeProvision,
   parseGitRemoteHeadNames,
   parseGitWorktreeList,
+  projectCheckedOutBranch,
   resolveAvailableThreadFeatureBranch,
 } from "@autopr/backend/convex/lib/threadWorktree";
 
@@ -171,19 +171,6 @@ export async function openStartedSandboxRepo(options: {
   });
 }
 
-/** The project's main checkout: its recorded path, or where createProjectSandbox cloned it. */
-export function projectRepoPath(project: {
-  sandboxWorkDir?: string;
-  repoName: string;
-  sandboxProvider: SandboxProvider;
-}) {
-  return project.sandboxWorkDir?.trim()
-    || sandboxRepositoryPath(
-      sandboxDefaultWorkDir(project.sandboxProvider),
-      sandboxRepositoryDirectoryName({ repoName: project.repoName }),
-    );
-}
-
 /**
  * Runs `operation` with a short-lived askpass helper for `githubToken`. The
  * token is never written to Git config or the Git process environment.
@@ -275,10 +262,7 @@ export async function createProjectSandbox(options: {
     labels: autoprSandboxLabels(options.projectId),
   });
   const workDir = sandboxDefaultWorkDir(options.sandboxProvider);
-  const repoPath = sandboxRepositoryPath(
-    workDir,
-    sandboxRepositoryDirectoryName({ repoName: options.repoName, repoUrl: options.cloneUrl }),
-  );
+  const repoPath = projectRepositoryPath(options);
   const repo = adapterRepo(sandbox, repoPath);
 
   try {
@@ -343,10 +327,10 @@ export async function switchProjectBranch(options: {
   githubToken: string;
 }) {
   const { project, branch } = options;
-  const previousBranch = project.currentBranch ?? project.repoBranch ?? project.defaultBranch;
+  const previousBranch = projectCheckedOutBranch(project);
   await convexMutation(api.projects.markBranchSwitching, { projectId: project.projectId, repoBranch: branch });
   try {
-    const repo = await openSandboxRepo({ ...project, path: projectRepoPath(project) });
+    const repo = await openSandboxRepo({ ...project, path: projectRepositoryPath(project) });
     await repo.withGitAuth(options.githubToken, (env) => repo.git("fetch origin --prune", { env }));
     await repo.git(`checkout ${shellQuote(branch)}`);
     await repo.git(`merge --ff-only ${shellQuote(`origin/${branch}`)}`);

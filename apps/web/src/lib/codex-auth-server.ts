@@ -15,7 +15,7 @@ import {
   normalizeCodexModelId,
   normalizeCodexModelList,
   selectCodexModel,
-} from "#/lib/codex-models";
+} from "@autopr/backend/convex/lib/codexModels";
 import {
   createStoredCodexSessionLink,
   getCodexSessionCookieHeaders,
@@ -257,7 +257,7 @@ export async function createAuthenticatedCodexResponsesModel(options: {
   }
 }
 
-export async function getCodexAgentModelConfig(request: Request, model?: string, reasoningEffort?: string) {
+async function getCodexAgentModelConfig(request: Request, model?: string, reasoningEffort?: string) {
   const { authState, resolved } = await resolveAccountCodexSession(request);
 
   if (!resolved || resolved.session.status !== "authenticated") {

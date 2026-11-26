@@ -2,7 +2,7 @@ import {
   isNativeSandboxProvider,
   sandboxProviderLabel,
   type SandboxProvider,
-} from "@autopr/backend/convex/lib/sandboxProvider";
+} from "@autopr/config/sandbox-providers";
 import { cn } from "@autopr/ui/lib/utils";
 
 import { DaytonaLogo } from "#/components/icons/daytona-logo";

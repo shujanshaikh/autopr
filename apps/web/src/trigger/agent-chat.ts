@@ -1,4 +1,4 @@
-import { sandboxProviders } from "@autopr/agent/sandbox";
+import { sandboxProviders } from "@autopr/config/sandbox-providers";
 import { api } from "@autopr/backend/convex/_generated/api";
 import { chat } from "@trigger.dev/sdk/ai";
 import { fetchAction } from "convex/nextjs";

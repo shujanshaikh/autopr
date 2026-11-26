@@ -9,11 +9,8 @@ import {
   PromptInputButton,
   type PromptInputMessage,
   usePromptInputAttachments,
-} from "@/components/ai-elements/prompt-input";
-
-function isRecord(v: unknown): v is Record<string, unknown> {
-  return typeof v === "object" && v !== null && !Array.isArray(v);
-}
+} from "#/components/ai-elements/prompt-input";
+import { isRecord } from "#/lib/is-record";
 
 export type PromptAttachmentFile = PromptInputMessage["files"][number];
 

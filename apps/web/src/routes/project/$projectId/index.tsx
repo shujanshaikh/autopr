@@ -2,6 +2,11 @@ import { SandboxProviderLabel } from "#/components/sandbox-provider-label";
 import { createFileRoute } from "@tanstack/react-router";
 import { api } from "@autopr/backend/convex/_generated/api";
 import type { Doc } from "@autopr/backend/convex/_generated/dataModel";
+import {
+  DEFAULT_THREAD_TITLE,
+  projectCheckedOutBranch,
+  threadUsesWorktree,
+} from "@autopr/backend/convex/lib/threadWorktree";
 import { Button } from "@autopr/ui/components/button";
 import {
   Dialog,
@@ -59,9 +64,7 @@ import {
 } from "#/components/thread/prompt-image-uploads";
 import { ModelConnectionNotice } from "#/components/model-connection-notice";
 import { DaytonaEnvironmentDialog } from "#/components/thread/daytona-environment-view";
-import {
-  type CodexReasoningEffort,
-} from "#/lib/codex-models";
+import type { CodexReasoningEffort } from "@autopr/backend/convex/lib/codexModels";
 import {
   agentModelKey,
   getAgentReasoningEfforts,
@@ -79,7 +82,7 @@ import { OpenGithubPullRequestDialog } from "#/components/github/open-pull-reque
 import { AgentReasoningPicker } from "#/components/agent-reasoning-picker";
 import { ProjectAgentSettings } from "#/components/project-agent-settings";
 import { AgentModelPicker } from "#/components/agent-model-picker";
-import { sandboxProviderLabel } from "@autopr/backend/convex/lib/sandboxProvider";
+import { sandboxProviderLabel } from "@autopr/config/sandbox-providers";
 
 const quickActions = ["Summarize latest changes", "Review my latest PR", "Suggest a new feature", "Create a task for…"];
 
@@ -308,15 +311,12 @@ function ProjectOverviewPage() {
   }, []);
 
   const openThreads = threads?.filter((t) => t.isLive) ?? [];
-  const checkoutOpenThreads = openThreads.filter((thread) =>
-    thread.workspaceMode === "checkout" ||
-    (thread.workspaceMode === undefined && !thread.featureBranch && !thread.worktreePath),
-  );
+  const checkoutOpenThreads = openThreads.filter((thread) => !threadUsesWorktree(thread));
   const sandboxBranchQuery = useProjectSandboxBranchQuery({
     projectId,
     enabled: Boolean(project && project.sandboxStatus === "ready"),
   });
-  const metadataBranch = project?.currentBranch ?? project?.repoBranch ?? project?.defaultBranch ?? "main";
+  const metadataBranch = (project && projectCheckedOutBranch(project)) ?? "main";
   const currentBranch = sandboxBranchQuery.data?.branch
     ?? (sandboxBranchQuery.data?.detachedHead
       ? `detached@${sandboxBranchQuery.data.commitSha.slice(0, 7)}`
@@ -585,7 +585,7 @@ function ProjectOverviewPage() {
       const uploadedImages = await resolvePromptImages();
       const threadId = await createThread({
         projectId,
-        title: "New thread",
+        title: DEFAULT_THREAD_TITLE,
         demoEnabled: effectiveDemoEnabled,
         workspaceMode,
         agentProvider: selectedModel?.provider,

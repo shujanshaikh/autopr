@@ -3,7 +3,7 @@ import type { Doc } from "@autopr/backend/convex/_generated/dataModel";
 import {
   resolvedSandboxProvider,
   type SandboxProvider,
-} from "@autopr/backend/convex/lib/sandboxProvider";
+} from "@autopr/config/sandbox-providers";
 
 export const AGENT_TASK_ID = "autopr-agent";
 export const AGENT_CHAT_TASK_ID = "autopr-chat-agent";

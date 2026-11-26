@@ -11,7 +11,6 @@ import type {
 
 import { fetchJson } from "#/lib/fetch-json";
 
-export type ProjectPullRequestState = GithubOAuthPullRequest["state"];
 export type ProjectPullRequest = GithubOAuthPullRequest;
 export type ProjectPullRequestActor = GithubPullRequestActor;
 export type ProjectPullRequestDetail = GithubPullRequestDetail;

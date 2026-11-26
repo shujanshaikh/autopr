@@ -10,7 +10,7 @@ import {
 } from "lucide-react";
 import { useState } from "react";
 
-import { toolSlugFromPart } from "#/lib/tool-parts";
+import { toolSlugFromPart } from "@autopr/shared/tool-parts";
 
 export type ThreadSubAgentTask = {
   id: string;

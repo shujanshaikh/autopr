@@ -28,7 +28,7 @@ const checkpointFields = [
 ] as const satisfies readonly (keyof GitWorkflowCheckpoint)[];
 
 /** The checkpoint fields `source` defines, such as a persisted operation or a phase's output. */
-export function gitWorkflowCheckpoint(source: GitWorkflowCheckpoint): GitWorkflowCheckpoint {
+function gitWorkflowCheckpoint(source: GitWorkflowCheckpoint): GitWorkflowCheckpoint {
   return Object.fromEntries(
     checkpointFields.flatMap((field) => source[field] === undefined ? [] : [[field, source[field]]]),
   ) as GitWorkflowCheckpoint;
