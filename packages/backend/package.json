@@ -24,6 +24,7 @@
   },
   "devDependencies": {
     "@types/node": "^24.3.0",
-    "typescript": "catalog:"
+    "typescript": "catalog:",
+    "vite-plus": "catalog:"
   }
 }

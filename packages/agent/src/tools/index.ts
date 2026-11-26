@@ -5,7 +5,7 @@ import { sandboxTools, type SandboxToolsOptions } from "@opencoredev/sandbox-sdk
 import type { ToolParameters, ToolResult } from "@opencoredev/sandbox-sdk/tools";
 import { isNativeSandboxProvider } from "@autopr/config/sandbox-providers";
 
-import type { AgentToolName } from "../contract";
+import type { AgentToolName } from "@autopr/shared/agent-contract";
 import { getSandboxContext, type SandboxSessionOptions } from "../sandbox";
 import { createCuaComputerTool, type CuaComputerToolOptions } from "./computer";
 import { createSubAgentTool, type SubAgentToolOptions } from "./sub-agent";
@@ -158,7 +158,7 @@ function pickTools(tools: ToolSet, names: readonly AgentToolName[]): ToolSet {
   }));
 }
 
-export { AGENT_TOOL_NAMES, type AgentToolName } from "../contract";
+export { AGENT_TOOL_NAMES, type AgentToolName } from "@autopr/shared/agent-contract";
 export type { CuaComputerToolOptions } from "./computer";
 export type {
   RunSubAgent,

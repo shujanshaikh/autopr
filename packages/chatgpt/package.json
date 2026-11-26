@@ -5,7 +5,6 @@
   "type": "module",
   "sideEffects": false,
   "exports": {
-    "./codex-model-limits": "./src/core/codex-model-limits.ts",
     "./server": "./src/server/index.ts",
     "./react": "./src/react/index.ts",
     "./ai": "./src/ai/proxy.ts"
@@ -16,8 +15,7 @@
   },
   "dependencies": {
     "@ai-sdk/openai": "^4.0.125",
-    "react": "catalog:",
-    "zod": "catalog:"
+    "react": "catalog:"
   },
   "devDependencies": {
     "@autopr/config": "workspace:*",

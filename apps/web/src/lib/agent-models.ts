@@ -1,4 +1,3 @@
-import { getProjectReasoningEfforts } from "@autopr/backend/convex/lib/projectSettings";
 import {
   DEFAULT_CODEX_REASONING_EFFORT,
   formatCodexModelLabel,
@@ -6,7 +5,8 @@ import {
   normalizeCodexModelList,
   selectCodexModel,
   type CodexReasoningEffort,
-} from "#/lib/codex-models";
+} from "@autopr/backend/convex/lib/codexModels";
+import { getProjectReasoningEfforts } from "@autopr/backend/convex/lib/projectSettings";
 
 export const AGENT_PROVIDERS = ["openai-codex", "xai"] as const;
 

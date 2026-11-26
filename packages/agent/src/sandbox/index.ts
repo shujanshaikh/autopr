@@ -34,23 +34,21 @@ export {
   SdkSandboxRuntime,
   stopSdkSandbox,
 } from "./sdk-runtime";
-export { E2B_ENV_MANIFEST } from "./e2b";
+export {
+  E2B_ENV_MANIFEST,
+  E2B_REQUEST_TIMEOUT_MS,
+  E2B_TIMEOUT_MS,
+  e2bRecordingFiles,
+} from "./e2b";
 export { SandboxRuntimeNotStartedError } from "./errors";
 export {
   ensureComputerUseReady,
   recoverComputerUseStream,
 } from "./computer-use-lifecycle";
 export { shellQuote } from "./shell";
-export { sandboxProviderLabel, sandboxProviders } from "@autopr/config/sandbox-providers";
-
 export {
-  DEFAULT_SANDBOX_WORKDIR,
-  E2B_SANDBOX_WORKDIR,
-  SANDBOX_IDLE_MINUTES,
+  projectRepositoryPath,
   sandboxDefaultWorkDir,
-  sandboxUserHome,
-  sandboxRepositoryDirectoryName,
-  sandboxRepositoryPath,
   type SandboxProvider,
 } from "./repo-path";
 
@@ -75,7 +73,6 @@ export function requireNativeSandboxRuntime(runtime: SandboxRuntime): NativeSand
 
 /** The SDK owns commands, files and git; runtime holds Autopr's provider extensions. */
 export type SandboxAdapter = Sandbox & { runtime: SandboxRuntime };
-export type DaytonaSandbox = SandboxAdapter;
 
 export interface SandboxSessionOptions {
   provider?: SandboxProvider;
@@ -94,6 +91,7 @@ const DEFAULT_DAYTONA_SNAPSHOT = "autopr-cua";
 const DEFAULT_E2B_TEMPLATE = "autopr";
 const SANDBOX_AUTO_ARCHIVE_INTERVAL_MINUTES = 2 * 60;
 const SANDBOX_START_TIMEOUT_SECONDS = 120;
+const SANDBOX_START_POLL_MS = 1_000;
 const SANDBOX_DELETE_TIMEOUT_SECONDS = 120;
 const SANDBOX_DELETE_POLL_MS = 2_000;
 const DAYTONA_RATE_LIMIT_RETRY_DELAYS_MS = [1_000, 2_000, 4_000, 8_000, 10_000] as const;
@@ -102,8 +100,8 @@ const sandboxContextPromises = new Map<string, {
   promise: Promise<SandboxContext>;
   expiresAt: number;
 }>();
-const sandboxLookupPromises = new Map<string, Promise<SandboxRuntime>>();
-const recentSandboxes = new Map<string, { sandbox: SandboxRuntime; expiresAt: number }>();
+const sandboxLookupPromises = new Map<string, Promise<NativeDaytonaSandbox>>();
+const recentSandboxes = new Map<string, { sandbox: NativeDaytonaSandbox; expiresAt: number }>();
 
 function errorMessage(error: unknown) {
   return error instanceof Error ? error.message : String(error);
@@ -123,12 +121,12 @@ function isDaytonaRateLimitError(error: unknown) {
     || record.code === "429";
 }
 
-function isSandboxNotFoundError(error: unknown) {
+export function isSandboxNotFoundError(error: unknown) {
   const message = errorMessage(error).toLowerCase();
   return message.includes("not found") || message.includes("404");
 }
 
-function isSandboxStateChangeInProgressError(error: unknown) {
+export function isSandboxStateChangeInProgressError(error: unknown) {
   return errorMessage(error).toLowerCase().includes("state change in progress");
 }
 
@@ -191,7 +189,7 @@ async function ensureSandboxAutoArchiveInterval(sandbox: NativeDaytonaSandbox): 
 }
 
 async function ensureRepoCloned(
-  sandbox: DaytonaSandbox,
+  sandbox: SandboxAdapter,
   provider: SandboxProvider,
   repoUrl: string | undefined,
   repoBranch: string | undefined,
@@ -220,7 +218,8 @@ let daytonaClientCache: {
   client: Daytona;
 } | undefined;
 
-function createDaytonaClient() {
+/** The Daytona API client for the configured key and URL. */
+export function daytonaClient() {
   const apiKey = process.env.DAYTONA_API_KEY;
   const apiUrl = process.env.DAYTONA_API_URL;
   if (
@@ -252,6 +251,66 @@ async function ensureSandboxNetworkPolicy(sandbox: NativeDaytonaSandbox) {
   return sandbox;
 }
 
+/**
+ * Starts a Daytona sandbox under its network policy, or returns it when it is
+ * already running. Concurrent calls share one start, and a started sandbox is
+ * reused for a few seconds.
+ */
+export async function ensureDaytonaSandboxStarted(sandboxId: string): Promise<NativeDaytonaSandbox> {
+  const cached = recentSandboxes.get(sandboxId);
+  if (cached && cached.expiresAt > Date.now()) return cached.sandbox;
+  if (cached) recentSandboxes.delete(sandboxId);
+
+  const existing = sandboxLookupPromises.get(sandboxId);
+  if (existing) return await existing;
+
+  const pending = startDaytonaSandbox(sandboxId);
+  sandboxLookupPromises.set(sandboxId, pending);
+  try {
+    const sandbox = await pending;
+    recentSandboxes.set(sandboxId, {
+      sandbox,
+      expiresAt: Date.now() + SANDBOX_LOOKUP_CACHE_MS,
+    });
+    return sandbox;
+  } finally {
+    if (sandboxLookupPromises.get(sandboxId) === pending) {
+      sandboxLookupPromises.delete(sandboxId);
+    }
+  }
+}
+
+/** Retries rate limits and in-progress state changes until the start deadline. */
+async function startDaytonaSandbox(sandboxId: string): Promise<NativeDaytonaSandbox> {
+  const daytona = daytonaClient();
+  const deadline = Date.now() + SANDBOX_START_TIMEOUT_SECONDS * 1_000;
+  for (;;) {
+    try {
+      return await retryDaytonaRateLimit(async () => {
+        const sandbox = await ensureSandboxAutoArchiveInterval(await daytona.get(sandboxId));
+        await ensureSandboxNetworkPolicy(sandbox);
+        if (sandbox.state && sandbox.state !== "started") {
+          await sandbox.start(Math.max(1, Math.ceil((deadline - Date.now()) / 1_000)));
+        }
+        return await ensureSandboxNetworkPolicy(sandbox);
+      }, deadline);
+    } catch (error) {
+      if (!isSandboxStateChangeInProgressError(error) || Date.now() >= deadline) throw error;
+      await sleep(SANDBOX_START_POLL_MS);
+    }
+  }
+}
+
+/** Stops a Daytona sandbox after any start in flight, and drops it from the started cache. */
+export async function stopDaytonaSandbox(sandboxId: string): Promise<void> {
+  await sandboxLookupPromises.get(sandboxId)?.catch(() => undefined);
+  const sandbox = await daytonaClient().get(sandboxId);
+  if (sandbox.state && sandbox.state !== "stopped" && sandbox.state !== "stopping") {
+    await sandbox.stop();
+  }
+  recentSandboxes.delete(sandboxId);
+}
+
 async function createSandboxRuntime(options: SandboxSessionOptions = {}): Promise<SandboxRuntime> {
   const resolved = resolveSessionOptions(options);
   if (resolved.provider === "e2b") {
@@ -260,40 +319,10 @@ async function createSandboxRuntime(options: SandboxSessionOptions = {}): Promis
   if (!isNativeSandboxProvider(resolved.provider)) {
     return await createSdkSandboxRuntime(resolved.provider, resolved);
   }
-  const daytona = createDaytonaClient();
-
-  if (resolved.sandboxId) {
-    const sandboxId = resolved.sandboxId;
-    const cached = recentSandboxes.get(sandboxId);
-    if (cached && cached.expiresAt > Date.now()) return cached.sandbox;
-    if (cached) recentSandboxes.delete(sandboxId);
-
-    const existing = sandboxLookupPromises.get(sandboxId);
-    if (existing) return await existing;
-
-    const pending = retryDaytonaRateLimit(async () => {
-      const sandbox = await ensureSandboxAutoArchiveInterval(await daytona.get(sandboxId));
-      await ensureSandboxNetworkPolicy(sandbox);
-      await ensureSandboxStarted(sandbox);
-      return ensureSandboxNetworkPolicy(sandbox);
-    });
-    sandboxLookupPromises.set(sandboxId, pending);
-    try {
-      const sandbox = await pending;
-      recentSandboxes.set(sandboxId, {
-        sandbox,
-        expiresAt: Date.now() + SANDBOX_LOOKUP_CACHE_MS,
-      });
-      return sandbox;
-    } finally {
-      if (sandboxLookupPromises.get(sandboxId) === pending) {
-        sandboxLookupPromises.delete(sandboxId);
-      }
-    }
-  }
+  if (resolved.sandboxId) return await ensureDaytonaSandboxStarted(resolved.sandboxId);
 
   return ensureSandboxStarted(
-    await daytona.create({
+    await daytonaClient().create({
       snapshot: resolved.snapshot,
       name: resolved.name,
       labels: resolved.labels,
@@ -371,7 +400,7 @@ export async function getSandboxWithoutStarting(
 ): Promise<SandboxRuntime> {
   if (provider === "e2b") return await getE2BSandboxWithoutStarting(sandboxId);
   if (!isNativeSandboxProvider(provider)) return await getSdkSandboxWithoutStarting(provider, sandboxId);
-  const daytona = createDaytonaClient();
+  const daytona = daytonaClient();
   const sandbox = await daytona.get(sandboxId);
   return ensureSandboxNetworkPolicy(sandbox);
 }
@@ -382,7 +411,7 @@ export async function deleteSandbox(
 ): Promise<void> {
   if (provider === "e2b") return await deleteE2BSandbox(sandboxId);
   if (!isNativeSandboxProvider(provider)) return await deleteSdkSandbox(provider, sandboxId);
-  const daytona = createDaytonaClient();
+  const daytona = daytonaClient();
   const pendingLookup = sandboxLookupPromises.get(sandboxId);
   if (pendingLookup) await pendingLookup.catch(() => undefined);
   sandboxLookupPromises.delete(sandboxId);

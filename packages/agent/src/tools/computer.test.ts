@@ -30,7 +30,7 @@ vi.mock("./cua-client", () => ({
   },
 }));
 
-import { COMPUTER_METADATA_PREFIX } from "../contract";
+import { COMPUTER_METADATA_PREFIX } from "@autopr/shared/agent-contract";
 import { createCuaComputerTool } from "./computer";
 import { safeParse } from "../test/schema";
 

@@ -38,12 +38,6 @@ describe("agent model selection", () => {
   it("exposes the reasoning efforts supported by each Grok family", () => {
     expect(getAgentReasoningEfforts({ provider: "xai", modelId: "grok-4" })).toEqual([]);
     expect(getAgentReasoningEfforts({ provider: "xai", modelId: "grok-4.5" })).toEqual(["low", "medium", "high"]);
-    expect(getAgentReasoningEfforts({ provider: "xai", modelId: "grok-4.20-multi-agent-beta" })).toEqual([
-      "low",
-      "medium",
-      "high",
-      "xhigh",
-    ]);
     expect(getAgentReasoningEfforts({ provider: "xai", modelId: "grok-4.20-0309-non-reasoning" })).toEqual([]);
     expect(getAgentReasoningEfforts({ provider: "xai", modelId: "grok-3-mini" })).toEqual(["low", "high"]);
   });

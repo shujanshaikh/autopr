@@ -1,7 +1,7 @@
 import { sandboxProviderLabel, type SandboxProvider } from "@autopr/config/sandbox-providers";
 import type { ModelMessage } from "ai";
 
-import type { AgentToolName } from "./contract";
+import type { AgentToolName } from "@autopr/shared/agent-contract";
 
 const TOOL_SNIPPETS: Record<AgentToolName, string> = {
   run: "Run a shell command inside the selected sandbox and wait for it to exit",

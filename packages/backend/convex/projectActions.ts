@@ -1,24 +1,28 @@
 "use node";
 
-import * as daytonaSdk from "@daytona/sdk";
-import type { Sandbox as DaytonaSandbox } from "@daytona/sdk";
 import {
   createSandbox as createProviderSandbox,
+  daytonaClient,
   deleteSandbox as deleteProviderSandbox,
   E2B_ENV_MANIFEST,
+  E2B_REQUEST_TIMEOUT_MS,
+  E2B_TIMEOUT_MS,
   ensureComputerUseReady,
+  ensureDaytonaSandboxStarted,
   getSdkSandboxStatus,
+  isSandboxNotFoundError,
+  isSandboxStateChangeInProgressError,
+  projectRepositoryPath,
   recoverComputerUseStream,
   requireNativeSandboxRuntime,
   sandboxDefaultWorkDir,
-  sandboxRepositoryDirectoryName,
-  sandboxRepositoryPath,
   SdkSandboxRuntime,
+  shellQuote,
+  stopDaytonaSandbox,
   stopSdkSandbox,
   type NativeSandboxRuntime,
   type SandboxRuntime as ProviderSandbox,
 } from "@autopr/agent/sandbox";
-import { sandboxDomainAllowList } from "@autopr/config/sandbox-network-policy";
 import {
   isNativeSandboxProvider,
   resolvedSandboxProvider,
@@ -32,6 +36,7 @@ import { internal } from "./_generated/api";
 import type { Doc } from "./_generated/dataModel";
 import { action, type ActionCtx } from "./_generated/server";
 import type { SandboxEnvironment } from "./projects";
+import { ENV_NAME_PATTERN, MAX_ENV_IMPORT_COUNT } from "./lib/sandboxEnvironment";
 import { requireUserId } from "./lib/auth";
 import {
   previewWebsocketUrl,
@@ -43,7 +48,6 @@ import {
 } from "./lib/sandboxCommandOutput";
 import {
   AUTOPR_PROJECT_LABEL,
-  autoprSandboxName,
   isExpectedAutoprSandbox,
 } from "./lib/sandboxIdentity";
 import { sandboxRuntimeStatusValidator, type SandboxRuntimeStatus } from "./lib/sandboxProvider";
@@ -75,18 +79,11 @@ const TTYD_SHA256 = {
   aarch64: "b38acadd89d1d396a0f5649aa52c539edbad07f4bc7348b27b4f4b7219dd4165",
   x86_64: "8a217c968aba172e0dbf3f34447218dc015bc4d5e59bf51db2f2cd12b7be4f55",
 } as const;
-const SANDBOX_START_TIMEOUT_SECONDS = 120;
-const SANDBOX_START_POLL_MS = 1_000;
 const DAYTONA_OPERATION_READY_TIMEOUT_MS = 30_000;
 const DAYTONA_OPERATION_READY_POLL_MS = 2_000;
-const DAYTONA_RATE_LIMIT_RETRY_BASE_MS = 1_000;
-const DAYTONA_RATE_LIMIT_RETRY_MAX_MS = 10_000;
-const SANDBOX_STARTED_CACHE_MS = 5_000;
 const SANDBOX_RUNTIME_STATUS_CACHE_MS = 60_000;
 const MAX_ENV_VALUE_LENGTH = 64 * 1024;
-const MAX_BULK_ENV_COUNT = 50;
 const MAX_BULK_ENV_VALUE_LENGTH = 512 * 1024;
-const ENV_NAME_PATTERN = /^[A-Za-z_][A-Za-z0-9_]*$/;
 
 const previewValidator = v.object({
   url: v.string(),
@@ -131,24 +128,13 @@ interface SandboxRuntimeStatusResult {
 type SandboxTarget = { sandboxId: string; sandboxProvider: SandboxProvider };
 type EnvironmentEntry = { envName: string; value: string };
 
-const sandboxStartPromises = new Map<string, Promise<DaytonaSandbox>>();
 const desktopPreviewPromises = new Map<string, {
   promise: Promise<PreviewResult>;
   recoverStream: boolean;
 }>();
-const recentlyStartedSandboxes = new Map<string, { sandbox: DaytonaSandbox; expiresAt: number }>();
-let daytonaClientCache: {
-  apiKey?: string;
-  apiUrl?: string;
-  client: InstanceType<typeof daytonaSdk.Daytona>;
-} | undefined;
 
 function errorMessage(error: unknown) {
   return error instanceof Error ? error.message : "Something went wrong.";
-}
-
-function shellQuote(value: string) {
-  return `'${value.replace(/'/g, "'\\''")}'`;
 }
 
 async function runSandboxShell(sandbox: ProviderSandbox, command: string, allowFailure = false) {
@@ -170,28 +156,6 @@ async function runSandboxShell(sandbox: ProviderSandbox, command: string, allowF
   }
 }
 
-function isRecord(value: unknown): value is Record<string, unknown> {
-  return value !== null && typeof value === "object" && !Array.isArray(value);
-}
-
-function providerWorkDir(provider?: SandboxProvider): string {
-  return sandboxDefaultWorkDir(resolvedSandboxProvider(provider));
-}
-
-type RepositoryLocation = Pick<Doc<"projects">, "sandboxProvider" | "repoName" | "cloneUrl">;
-
-function defaultRepositoryPath(project: RepositoryLocation) {
-  return sandboxRepositoryPath(
-    providerWorkDir(project.sandboxProvider),
-    sandboxRepositoryDirectoryName({ repoName: project.repoName, repoUrl: project.cloneUrl }),
-  );
-}
-
-/** The project checkout: the path recorded at provisioning, else the provider's default. */
-function projectRepositoryPath(project: RepositoryLocation & Pick<Doc<"projects">, "sandboxWorkDir">) {
-  return project.sandboxWorkDir ?? defaultRepositoryPath(project);
-}
-
 /** Desktop, previews, and project env vars exist only on Daytona and E2B. */
 function requireNativeProvider(provider: SandboxProvider, feature: string) {
   if (!isNativeSandboxProvider(provider)) {
@@ -209,12 +173,6 @@ function requireReadySandbox(project: Doc<"projects">): SandboxTarget {
   return { sandboxId: project.sandboxId, sandboxProvider: resolvedSandboxProvider(project.sandboxProvider) };
 }
 
-function isSandboxNotFoundError(error: unknown) {
-  const message = errorMessage(error).toLowerCase();
-
-  return message.includes("not found") || message.includes("404");
-}
-
 function isSandboxNetworkNotReadyError(error: unknown) {
   const message = errorMessage(error).toLowerCase();
 
@@ -223,55 +181,6 @@ function isSandboxNetworkNotReadyError(error: unknown) {
     message.includes("no ip address found") ||
     message.includes("is the sandbox started")
   );
-}
-
-function isSandboxStateChangeInProgressError(error: unknown) {
-  return errorMessage(error).toLowerCase().includes("state change in progress");
-}
-
-function isDaytonaRateLimitError(error: unknown) {
-  if (error instanceof Error && error.name === "DaytonaRateLimitError") return true;
-  const message = errorMessage(error).toLowerCase();
-  if (message.includes("too many requests") || message.includes("throttlerexception")) return true;
-  if (!isRecord(error)) return false;
-  return error.status === 429
-    || error.status === "429"
-    || error.statusCode === 429
-    || error.statusCode === "429"
-    || error.code === 429
-    || error.code === "429";
-}
-
-function daytonaRateLimitRetryDelay(attempt: number) {
-  return Math.min(
-    DAYTONA_RATE_LIMIT_RETRY_BASE_MS * 2 ** Math.max(0, attempt),
-    DAYTONA_RATE_LIMIT_RETRY_MAX_MS,
-  );
-}
-
-function createDaytonaClient() {
-  const { Daytona } = daytonaSdk;
-  const apiKey = process.env.DAYTONA_API_KEY;
-  const apiUrl = process.env.DAYTONA_API_URL;
-  if (
-    daytonaClientCache
-    && daytonaClientCache.apiKey === apiKey
-    && daytonaClientCache.apiUrl === apiUrl
-  ) {
-    return daytonaClientCache.client;
-  }
-
-  const client = new Daytona({ apiKey, apiUrl });
-  daytonaClientCache = { apiKey, apiUrl, client };
-  return client;
-}
-
-async function secureSandboxNetwork(sandbox: DaytonaSandbox) {
-  const domainAllowList = sandboxDomainAllowList(process.env.DAYTONA_DOMAIN_ALLOW_LIST);
-  if (sandboxDomainAllowList(sandbox.domainAllowList) === domainAllowList) return sandbox;
-  await sandbox.updateNetworkSettings({ domainAllowList });
-  sandbox.domainAllowList = domainAllowList;
-  return sandbox;
 }
 
 function validateSandboxEnvironmentInput(envName: string, value: string) {
@@ -327,81 +236,11 @@ function normalizeSandboxRuntimeStatus(state: unknown): SandboxRuntimeStatus {
   return "unknown";
 }
 
-async function ensureSandboxStartedUncoalesced(sandboxId: string) {
-  const daytona = createDaytonaClient();
-  const deadline = Date.now() + SANDBOX_START_TIMEOUT_SECONDS * 1000;
-  let lastError: unknown;
-  let rateLimitAttempt = 0;
-
-  while (Date.now() <= deadline) {
-    try {
-      const sandbox = await daytona.get(sandboxId);
-
-      if (!sandbox.state || normalizeSandboxRuntimeStatus(sandbox.state) === "started") {
-        return secureSandboxNetwork(sandbox);
-      }
-
-      const domainAllowList = sandboxDomainAllowList(process.env.DAYTONA_DOMAIN_ALLOW_LIST);
-      if (
-        domainAllowList
-        && sandboxDomainAllowList(sandbox.domainAllowList) !== domainAllowList
-      ) {
-        throw new Error(
-          "Refusing to start a sandbox whose network policy is missing or outdated. Recreate the sandbox to apply the configured domain allow-list before startup.",
-        );
-      }
-
-      const timeoutSeconds = Math.max(1, Math.ceil((deadline - Date.now()) / 1000));
-      await sandbox.start(timeoutSeconds);
-      return secureSandboxNetwork(sandbox);
-    } catch (error) {
-      lastError = error;
-      if (isSandboxStateChangeInProgressError(error)) {
-        await sleep(SANDBOX_START_POLL_MS);
-        continue;
-      }
-      if (isDaytonaRateLimitError(error) && Date.now() < deadline) {
-        await sleep(daytonaRateLimitRetryDelay(rateLimitAttempt));
-        rateLimitAttempt += 1;
-        continue;
-      }
-      throw error;
-    }
-  }
-
-  throw lastError instanceof Error ? lastError : new Error("Sandbox did not become ready before the timeout.");
-}
-
-async function ensureSandboxStarted(sandboxId: string): Promise<DaytonaSandbox> {
-  const cached = recentlyStartedSandboxes.get(sandboxId);
-  if (cached && cached.expiresAt > Date.now()) return cached.sandbox;
-  if (cached) recentlyStartedSandboxes.delete(sandboxId);
-
-  const existing = sandboxStartPromises.get(sandboxId);
-  if (existing) return await existing;
-
-  const pending = ensureSandboxStartedUncoalesced(sandboxId);
-  sandboxStartPromises.set(sandboxId, pending);
-
-  try {
-    const sandbox = await pending;
-    recentlyStartedSandboxes.set(sandboxId, {
-      sandbox,
-      expiresAt: Date.now() + SANDBOX_STARTED_CACHE_MS,
-    });
-    return sandbox;
-  } finally {
-    if (sandboxStartPromises.get(sandboxId) === pending) {
-      sandboxStartPromises.delete(sandboxId);
-    }
-  }
-}
-
 async function runWithStartedSandboxRetry<T>(
   sandboxId: string,
-  operation: (sandbox: DaytonaSandbox) => Promise<T>,
+  operation: (sandbox: NativeSandboxRuntime) => Promise<T>,
 ): Promise<T> {
-  let sandbox = await ensureSandboxStarted(sandboxId);
+  let sandbox = await ensureDaytonaSandboxStarted(sandboxId);
   const deadline = Date.now() + DAYTONA_OPERATION_READY_TIMEOUT_MS;
   let lastError: unknown;
 
@@ -414,24 +253,11 @@ async function runWithStartedSandboxRetry<T>(
       }
       lastError = error;
       await sleep(DAYTONA_OPERATION_READY_POLL_MS);
-      sandbox = await ensureSandboxStarted(sandboxId);
+      sandbox = await ensureDaytonaSandboxStarted(sandboxId);
     }
   }
 
   throw lastError instanceof Error ? lastError : new Error("Sandbox did not become ready for this operation.");
-}
-
-async function stopDaytonaSandbox(sandboxId: string) {
-  const pendingStart = sandboxStartPromises.get(sandboxId);
-  if (pendingStart) await pendingStart.catch(() => undefined);
-  const daytona = createDaytonaClient();
-  const sandbox = await daytona.get(sandboxId);
-
-  if (sandbox.state && normalizeSandboxRuntimeStatus(sandbox.state) !== "stopped") {
-    await sandbox.stop();
-  }
-
-  recentlyStartedSandboxes.delete(sandboxId);
 }
 
 /** Every E2B resume or pause has to refresh its usage; E2B bills from its own lifecycle events. */
@@ -447,7 +273,7 @@ async function syncE2BUsage(ctx: ActionCtx, project: SandboxTarget, running: boo
 async function startedSandbox(ctx: ActionCtx, project: SandboxTarget): Promise<ProviderSandbox> {
   const { sandboxId, sandboxProvider: provider } = project;
   const sandbox = provider === "daytona"
-    ? await ensureSandboxStarted(sandboxId)
+    ? await ensureDaytonaSandboxStarted(sandboxId)
     : (await createProviderSandbox({ provider, sandboxId })).runtime;
   await syncE2BUsage(ctx, project, true);
   return sandbox;
@@ -471,7 +297,7 @@ async function withNativeSandbox<T>(
 async function getProviderSandboxRuntimeStatus(project: SandboxTarget): Promise<SandboxRuntimeStatusResult> {
   const { sandboxId, sandboxProvider: provider } = project;
   if (provider === "daytona") {
-    const sandbox = await createDaytonaClient().get(sandboxId);
+    const sandbox = await daytonaClient().get(sandboxId);
     const rawState = typeof sandbox.state === "string" ? sandbox.state : undefined;
     return { status: normalizeSandboxRuntimeStatus(rawState), rawState, checkedAt: Date.now() };
   }
@@ -483,7 +309,7 @@ async function getProviderSandboxRuntimeStatus(project: SandboxTarget): Promise<
       checkedAt: Date.now(),
     };
   }
-  const info = await E2BSdkSandbox.getInfo(sandboxId, { requestTimeoutMs: 120_000 });
+  const info = await E2BSdkSandbox.getInfo(sandboxId, { requestTimeoutMs: E2B_REQUEST_TIMEOUT_MS });
   return {
     status: info.state === "running" ? "started" : info.state === "paused" ? "stopped" : "unknown",
     rawState: info.state,
@@ -494,9 +320,9 @@ async function getProviderSandboxRuntimeStatus(project: SandboxTarget): Promise<
 async function startProviderSandbox(project: SandboxTarget) {
   const { sandboxId, sandboxProvider: provider } = project;
   if (provider === "daytona") {
-    await ensureSandboxStarted(sandboxId);
+    await ensureDaytonaSandboxStarted(sandboxId);
   } else if (provider === "e2b") {
-    await E2BSdkSandbox.connect(sandboxId, { timeoutMs: 15 * 60_000, requestTimeoutMs: 120_000 });
+    await E2BSdkSandbox.connect(sandboxId, { timeoutMs: E2B_TIMEOUT_MS, requestTimeoutMs: E2B_REQUEST_TIMEOUT_MS });
   } else {
     await createProviderSandbox({ provider, sandboxId });
   }
@@ -507,7 +333,7 @@ async function stopProviderSandbox(project: SandboxTarget) {
   if (provider === "daytona") {
     await stopDaytonaSandbox(sandboxId);
   } else if (provider === "e2b") {
-    await E2BSdkSandbox.pause(sandboxId, { keepMemory: true, requestTimeoutMs: 120_000 });
+    await E2BSdkSandbox.pause(sandboxId, { keepMemory: true, requestTimeoutMs: E2B_REQUEST_TIMEOUT_MS });
   } else {
     await stopSdkSandbox(provider, sandboxId);
   }
@@ -1186,7 +1012,7 @@ export const getTerminalPreview = action({
       const preview = await openTerminalPreview(
         ctx,
         project,
-        workDir ?? providerWorkDir(project.sandboxProvider),
+        workDir ?? sandboxDefaultWorkDir(resolvedSandboxProvider(project.sandboxProvider)),
       );
       await ctx.runMutation(internal.projects.updateSandboxRuntimeStatusInternal, {
         authorId,
@@ -1384,7 +1210,7 @@ async function importDaytonaEnvironment(
   let environmentUpdated = false;
 
   try {
-    const sandbox = await ensureSandboxStarted(project.sandboxId);
+    const sandbox = await ensureDaytonaSandboxStarted(project.sandboxId);
     if (legacySecretsToReplace.length > 0) {
       await sandbox.updateSecrets(Object.fromEntries(
         project.sandboxSecrets
@@ -1406,7 +1232,7 @@ async function importDaytonaEnvironment(
       })),
     });
 
-    const daytona = createDaytonaClient();
+    const daytona = daytonaClient();
     for (const secret of legacySecretsToReplace) {
       await daytona.secret.delete(secret.secretId).catch((error: unknown) => {
         console.warn("Failed to delete a replaced Daytona secret", error);
@@ -1416,7 +1242,7 @@ async function importDaytonaEnvironment(
   } catch (error) {
     if (!environmentUpdated && legacySecretsToReplace.length > 0) {
       try {
-        const sandbox = await createDaytonaClient().get(project.sandboxId);
+        const sandbox = await daytonaClient().get(project.sandboxId);
         await sandbox.updateSecrets(Object.fromEntries(
           project.sandboxSecrets.map((secret) => [secret.envName, secret.secretName]),
         ));
@@ -1446,10 +1272,10 @@ export const importSandboxEnvironmentVariables = action({
   }),
   handler: async (ctx, args): Promise<{ importedCount: number; restarted: boolean }> => {
     const authorId = await requireUserId(ctx);
-    if (args.entries.length === 0 || args.entries.length > MAX_BULK_ENV_COUNT) {
+    if (args.entries.length === 0 || args.entries.length > MAX_ENV_IMPORT_COUNT) {
       throw new ConvexError({
         code: "INVALID_BULK_SECRET_COUNT",
-        message: `Import between 1 and ${MAX_BULK_ENV_COUNT} variables at a time.`,
+        message: `Import between 1 and ${MAX_ENV_IMPORT_COUNT} variables at a time.`,
       });
     }
     if (args.entries.reduce((length, entry) => length + entry.value.length, 0) > MAX_BULK_ENV_VALUE_LENGTH) {
@@ -1544,8 +1370,8 @@ async function removeDaytonaEnvironmentVariable(
   envName: string,
 ) {
   const existingSecret = project.sandboxSecrets.find((secret) => secret.envName === envName);
-  const daytona = createDaytonaClient();
-  const sandbox = await ensureSandboxStarted(project.sandboxId);
+  const daytona = daytonaClient();
+  const sandbox = await ensureDaytonaSandboxStarted(project.sandboxId);
   const remaining = project.sandboxSecrets.filter((secret) => secret.envName !== envName);
   const remainingMap = Object.fromEntries(remaining.map((secret) => [secret.envName, secret.secretName]));
 
@@ -1639,7 +1465,7 @@ export const removeWithSandbox = action({
         if (project.sandboxProvider === "e2b") {
           await E2BSecret.destroy(secret.secretId);
         } else {
-          await createDaytonaClient().secret.delete(secret.secretId);
+          await daytonaClient().secret.delete(secret.secretId);
         }
       } catch (error) {
         if (!isSandboxNotFoundError(error)) {
@@ -1682,15 +1508,12 @@ export const bindProvisionedSandbox = action({
         cacheKey: `bind:${project.projectId}`,
       });
       const e2bInfo = project.sandboxProvider === "e2b"
-        ? await E2BSdkSandbox.getInfo(args.sandboxId, { requestTimeoutMs: 120_000 })
+        ? await E2BSdkSandbox.getInfo(args.sandboxId, { requestTimeoutMs: E2B_REQUEST_TIMEOUT_MS })
         : undefined;
-      const identityMatches = project.sandboxProvider === "e2b"
-        ? sandbox.runtime.name === autoprSandboxName(project.projectId)
-          && e2bInfo?.metadata?.[AUTOPR_PROJECT_LABEL] === project.projectId
-        : sandbox.runtime instanceof SdkSandboxRuntime
-          // SDK sandboxes carry only the project label; see SdkSandboxRuntime.
-          ? sandbox.runtime.labels[AUTOPR_PROJECT_LABEL] === project.projectId
-          : isExpectedAutoprSandbox(sandbox.runtime, project.projectId);
+      const identityMatches = sandbox.runtime instanceof SdkSandboxRuntime
+        // SDK sandboxes carry only the project label; see SdkSandboxRuntime.
+        ? sandbox.runtime.labels[AUTOPR_PROJECT_LABEL] === project.projectId
+        : isExpectedAutoprSandbox(sandbox.runtime, project.projectId);
       if (!identityMatches) {
         throw new ConvexError({
           code: "INVALID_SANDBOX_BINDING",
@@ -1698,7 +1521,11 @@ export const bindProvisionedSandbox = action({
         });
       }
 
-      const sandboxWorkDir = defaultRepositoryPath(project);
+      // The new sandbox's clone, not any checkout recorded for an earlier sandbox.
+      const sandboxWorkDir = projectRepositoryPath({
+        repoName: project.repoName,
+        sandboxProvider: project.sandboxProvider,
+      });
       const status = await sandbox.git.status(sandboxWorkDir);
       if (!status.ok) throw new Error(status.output || "The sandbox repository is unavailable.");
       return { project, sandbox, e2bInfo, sandboxWorkDir };

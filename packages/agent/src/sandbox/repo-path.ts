@@ -1,4 +1,4 @@
-import type { SandboxProvider } from "@autopr/config/sandbox-providers";
+import { resolvedSandboxProvider, type SandboxProvider } from "@autopr/config/sandbox-providers";
 
 export type { SandboxProvider } from "@autopr/config/sandbox-providers";
 
@@ -74,4 +74,20 @@ export function sandboxRepositoryDirectoryName(options: {
 
 export function sandboxRepositoryPath(sandboxWorkDir: string, repoDirectoryName: string): string {
   return `${sandboxWorkDir.replace(/\/+$/, "")}/${repoDirectoryName}`;
+}
+
+/**
+ * A project's main checkout: the path recorded when its sandbox was
+ * provisioned, else where provisioning clones it.
+ */
+export function projectRepositoryPath(project: {
+  sandboxWorkDir?: string;
+  sandboxProvider?: SandboxProvider;
+  repoName: string;
+}): string {
+  return project.sandboxWorkDir?.trim()
+    || sandboxRepositoryPath(
+      sandboxDefaultWorkDir(resolvedSandboxProvider(project.sandboxProvider)),
+      sandboxRepositoryDirectoryName({ repoName: project.repoName }),
+    );
 }

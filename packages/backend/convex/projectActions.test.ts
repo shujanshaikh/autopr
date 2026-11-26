@@ -11,7 +11,6 @@ vi.mock("@autopr/agent/sandbox", () => ({
   createSandbox: mocks.createSandbox,
   deleteSandbox: vi.fn(),
   E2B_ENV_MANIFEST: "/home/autopr/.autopr/environment.json",
-  E2B_SANDBOX_WORKDIR: "/home/autopr",
 }));
 vi.mock("e2b", () => ({
   Sandbox: {},

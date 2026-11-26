@@ -139,6 +139,33 @@ describe("sandbox lookup coalescing", () => {
     expect(sandbox.updateNetworkSettings).not.toHaveBeenCalled();
   });
 
+  it("waits through a Daytona state transition before starting", async () => {
+    vi.useFakeTimers();
+    const sandbox = {
+      id: "sandbox-stopping",
+      state: "stopping",
+      autoArchiveInterval: 120,
+      domainAllowList: "",
+      start: vi.fn(async () => {
+        if (sandbox.state === "stopping") throw new Error("Sandbox state change in progress");
+        sandbox.state = "started";
+      }),
+      setAutoArchiveInterval: vi.fn(),
+      updateNetworkSettings: vi.fn(),
+    };
+    mocks.get.mockResolvedValue(sandbox);
+    const { ensureDaytonaSandboxStarted } = await import("./index");
+
+    const started = ensureDaytonaSandboxStarted(sandbox.id);
+    await vi.advanceTimersByTimeAsync(0);
+    sandbox.state = "stopped";
+    await vi.advanceTimersByTimeAsync(1_000);
+    await expect(started).resolves.toBe(sandbox);
+
+    expect(sandbox.start).toHaveBeenCalledTimes(2);
+    vi.useRealTimers();
+  });
+
   it("waits through a Daytona state transition before deleting", async () => {
     vi.useFakeTimers();
     const sandbox = { id: "sandbox-deleting" };

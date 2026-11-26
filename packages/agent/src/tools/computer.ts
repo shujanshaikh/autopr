@@ -2,7 +2,7 @@ import { tool } from "ai";
 import { z } from "zod";
 
 import { sleep, withTimeout } from "../async";
-import { COMPUTER_METADATA_PREFIX, DEMO_RECORDING_TYPE, type DemoRecordingMetadata } from "../contract";
+import { COMPUTER_METADATA_PREFIX, DEMO_RECORDING_TYPE, type DemoRecordingMetadata } from "@autopr/shared/agent-contract";
 import { getSandboxContext, requireNativeSandboxRuntime, type SandboxSessionOptions } from "../sandbox";
 import {
   ensureComputerUseReady,

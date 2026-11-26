@@ -11,8 +11,9 @@ import { SandboxRuntimeNotStartedError } from "./errors";
 import { E2B_SANDBOX_WORKDIR, SANDBOX_IDLE_MINUTES } from "./repo-path";
 import { shellQuote } from "./shell";
 
-const E2B_TIMEOUT_MS = SANDBOX_IDLE_MINUTES * 60_000;
-const E2B_REQUEST_TIMEOUT_MS = 120_000;
+/** How long an E2B sandbox stays running without activity before it pauses. */
+export const E2B_TIMEOUT_MS = SANDBOX_IDLE_MINUTES * 60_000;
+export const E2B_REQUEST_TIMEOUT_MS = 120_000;
 const E2B_DESKTOP_COMMAND = "/opt/autopr/bin/autopr-desktop";
 const E2B_RECORDINGS_DIR = `${E2B_SANDBOX_WORKDIR}/.autopr/recordings`;
 const E2B_PREVIEW_GATEWAY_PORT = 6_090;
@@ -99,19 +100,12 @@ async function runCommand(
   }
 }
 
-function recordingPath(id: string): string {
-  return `${E2B_RECORDINGS_DIR}/${id}.mp4`;
-}
-
-function recordingMetadataPath(id: string): string {
-  return `${E2B_RECORDINGS_DIR}/${id}.json`;
-}
-
-function assertRecordingId(id: string): string {
+/** Where the E2B recorder writes recording `id`: its video and its metadata JSON. */
+export function e2bRecordingFiles(id: string) {
   if (!/^[A-Za-z0-9_-]{1,128}$/.test(id)) {
     throw new Error("Invalid E2B recording ID.");
   }
-  return id;
+  return { video: `${E2B_RECORDINGS_DIR}/${id}.mp4`, metadata: `${E2B_RECORDINGS_DIR}/${id}.json` };
 }
 
 async function e2bPreviewSignature(secret: string, value: string): Promise<string> {
@@ -129,6 +123,8 @@ export class E2BSandboxRuntime {
   readonly snapshot?: string;
   readonly autoStopInterval = SANDBOX_IDLE_MINUTES;
   readonly domainAllowList?: string;
+  /** The sandbox's E2B metadata, which holds the labels it was created with. */
+  readonly labels: Record<string, string>;
   name?: string;
   state?: string;
 
@@ -145,7 +141,8 @@ export class E2BSandboxRuntime {
   ) {
     this.sdk = sdk;
     this.id = sdk.sandboxId;
-    this.name = metadataName(info.metadata ?? {}) ?? info.name;
+    this.labels = info.metadata ?? {};
+    this.name = metadataName(this.labels) ?? info.name;
     this.snapshot = info.templateId;
     this.state = info.state === "running" ? "started" : info.state === "paused" ? "stopped" : info.state;
   }
@@ -261,7 +258,7 @@ export class E2BSandboxRuntime {
     recording: {
       start: async (label?: string): Promise<unknown> => {
         const id = crypto.randomUUID();
-        const filePath = recordingPath(id);
+        const { video: filePath, metadata: metadataPath } = e2bRecordingFiles(id);
         const metadata: E2BRecording = {
           id,
           title: label,
@@ -280,7 +277,7 @@ export class E2BSandboxRuntime {
           this.sdk,
           [
             `mkdir -p '${E2B_RECORDINGS_DIR}'`,
-            `printf '%s' \"$AUTOPR_RECORDING_METADATA\" > '${recordingMetadataPath(id)}'`,
+            `printf '%s' "$AUTOPR_RECORDING_METADATA" > '${metadataPath}'`,
             "{ nohup ffmpeg -y -f x11grab -framerate 30 -video_size 1920x1080 -i :1 -c:v libx264 -preset veryfast -pix_fmt yuv420p \"$AUTOPR_RECORDING_PATH\" >\"$AUTOPR_RECORDING_PATH.log\" 2>&1 & printf '%s' \"$!\" > \"$AUTOPR_RECORDING_PATH.pid\"; }",
           ].join(" && "),
           { envs, timeoutMs: 30_000 },
@@ -289,8 +286,7 @@ export class E2BSandboxRuntime {
         return metadata;
       },
       stop: async (recordingId: string): Promise<unknown> => {
-        const id = assertRecordingId(recordingId);
-        const filePath = recordingPath(id);
+        const { video: filePath, metadata: metadataPath } = e2bRecordingFiles(recordingId);
         const result = await runCommand(
           this.sdk,
           [
@@ -304,7 +300,7 @@ export class E2BSandboxRuntime {
           { timeoutMs: 30_000 },
         );
         if (result.exitCode !== 0) throw new Error(result.stderr || "Could not stop the E2B recording.");
-        const existing = await this.readRecording(id);
+        const existing = await this.readRecording(recordingId);
         const now = new Date();
         const startTime = existing.startTime ? new Date(existing.startTime) : now;
         const stopped: E2BRecording = {
@@ -314,7 +310,7 @@ export class E2BSandboxRuntime {
           durationSeconds: Math.max(0, (now.getTime() - startTime.getTime()) / 1_000),
           sizeBytes: Number.parseInt((await runCommand(this.sdk, `stat -c %s '${filePath}'`)).stdout.trim(), 10) || undefined,
         };
-        await this.sdk.files.write(recordingMetadataPath(id), JSON.stringify(stopped));
+        await this.sdk.files.write(metadataPath, JSON.stringify(stopped));
         return stopped;
       },
       list: async (): Promise<unknown> => {
@@ -324,7 +320,7 @@ export class E2BSandboxRuntime {
           .filter((value): value is string => Boolean(value));
         return { recordings: await Promise.all(ids.map((id) => this.readRecording(id))) };
       },
-      get: async (recordingId: string): Promise<unknown> => this.readRecording(assertRecordingId(recordingId)),
+      get: async (recordingId: string): Promise<unknown> => this.readRecording(recordingId),
     },
   };
 
@@ -399,7 +395,7 @@ export class E2BSandboxRuntime {
   }
 
   private async readRecording(id: string): Promise<E2BRecording> {
-    const raw = await this.sdk.files.read(recordingMetadataPath(id));
+    const raw = await this.sdk.files.read(e2bRecordingFiles(id).metadata);
     const parsed: unknown = JSON.parse(raw);
     if (!parsed || typeof parsed !== "object") throw new Error(`Invalid E2B recording metadata for ${id}.`);
     return parsed as E2BRecording;

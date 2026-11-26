@@ -1,7 +1,11 @@
 "use node";
 
-import { Daytona } from "@daytona/sdk";
-import { E2B_SANDBOX_WORKDIR } from "@autopr/agent/sandbox";
+import {
+  daytonaClient,
+  E2B_REQUEST_TIMEOUT_MS,
+  E2B_TIMEOUT_MS,
+  e2bRecordingFiles,
+} from "@autopr/agent/sandbox";
 import { ConvexError, v } from "convex/values";
 import { Sandbox as E2BSandbox } from "e2b";
 
@@ -28,8 +32,6 @@ const RECORDING_PREVIEW_EXPIRES_SECONDS = 5 * 60;
 const RECORDING_READY_ATTEMPTS = 10;
 const RECORDING_READY_RETRY_MS = 1_000;
 const MAX_RECORDING_BYTES = 250 * 1024 * 1024;
-// Where the E2B template's recorder writes; mirrors the agent's E2B runtime.
-const E2B_RECORDINGS_DIR = `${E2B_SANDBOX_WORKDIR}/.autopr/recordings`;
 
 type DaytonaRecording = {
   fileName?: string;
@@ -106,13 +108,6 @@ async function pollPlayableRecording(read: () => Promise<unknown>) {
   throw new Error(`Recording is not ready for playback yet.${latest.status ? ` Current status: ${latest.status}.` : ""}`);
 }
 
-function assertE2BRecordingId(recordingId: string) {
-  if (!/^[A-Za-z0-9_-]{1,128}$/.test(recordingId)) {
-    throw new Error("Invalid E2B recording ID.");
-  }
-  return recordingId;
-}
-
 function recordingDashboardVideoUrl(baseUrl: string, fileName: string) {
   const url = new URL(baseUrl);
   const basePath = url.pathname.replace(/\/+$/, "");
@@ -183,8 +178,7 @@ async function fetchRecordingSource(sourceUrl: string) {
   }
 }
 
-async function readE2BRecordingSource(sandbox: E2BSandbox, recordingId: string) {
-  const path = `${E2B_RECORDINGS_DIR}/${assertE2BRecordingId(recordingId)}.mp4`;
+async function readE2BRecordingSource(sandbox: E2BSandbox, path: string) {
   const info = await sandbox.files.getInfo(path);
   if (info.size > MAX_RECORDING_BYTES) throw new Error("Recording exceeds the maximum upload size.");
   const stream = await sandbox.files.read(path, {
@@ -231,23 +225,18 @@ export const ensureUploaded = action({
     if (project.sandboxProvider === "e2b") {
       // Connecting resumes a paused sandbox, so its usage has to be re-synced.
       const sandbox = await E2BSandbox.connect(project.sandboxId, {
-        timeoutMs: 15 * 60_000,
-        requestTimeoutMs: 120_000,
+        timeoutMs: E2B_TIMEOUT_MS,
+        requestTimeoutMs: E2B_REQUEST_TIMEOUT_MS,
       });
       await ctx.runMutation(internal.sandboxCosts.requestE2BUsageSyncInternal, {
         sandboxId: project.sandboxId,
         running: true,
       });
-      const id = assertE2BRecordingId(args.recordingId);
-      recording = await pollPlayableRecording(async () =>
-        JSON.parse(await sandbox.files.read(`${E2B_RECORDINGS_DIR}/${id}.json`)));
-      readSource = () => readE2BRecordingSource(sandbox, args.recordingId);
+      const files = e2bRecordingFiles(args.recordingId);
+      recording = await pollPlayableRecording(async () => JSON.parse(await sandbox.files.read(files.metadata)));
+      readSource = () => readE2BRecordingSource(sandbox, files.video);
     } else {
-      const daytona = new Daytona({
-        apiKey: process.env.DAYTONA_API_KEY,
-        apiUrl: process.env.DAYTONA_API_URL,
-      });
-      const sandbox = await daytona.get(project.sandboxId);
+      const sandbox = await daytonaClient().get(project.sandboxId);
       recording = await pollPlayableRecording(() => sandbox.computerUse.recording.get(args.recordingId));
       const preview = await sandbox.getSignedPreviewUrl(
         RECORDING_DASHBOARD_PORT,

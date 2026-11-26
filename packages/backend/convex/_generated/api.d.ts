@@ -8,27 +8,30 @@
  * @module
  */
 
-import type * as codexAuth from "../codexAuth.js";
 import type * as crons from "../crons.js";
-import type * as healthCheck from "../healthCheck.js";
 import type * as imageUploads from "../imageUploads.js";
 import type * as lib_agentPersistence from "../lib/agentPersistence.js";
-import type * as lib_assistantPartsBlobs from "../lib/assistantPartsBlobs.js";
+import type * as lib_agentRun from "../lib/agentRun.js";
 import type * as lib_auth from "../lib/auth.js";
+import type * as lib_cascadeDelete from "../lib/cascadeDelete.js";
+import type * as lib_codexModels from "../lib/codexModels.js";
 import type * as lib_daytonaPreview from "../lib/daytonaPreview.js";
 import type * as lib_e2bPricing from "../lib/e2bPricing.js";
+import type * as lib_e2bUsage from "../lib/e2bUsage.js";
+import type * as lib_errors from "../lib/errors.js";
 import type * as lib_gitStatus from "../lib/gitStatus.js";
 import type * as lib_gitWorkflow from "../lib/gitWorkflow.js";
-import type * as lib_github from "../lib/github.js";
 import type * as lib_githubPullRequest from "../lib/githubPullRequest.js";
+import type * as lib_projectSettings from "../lib/projectSettings.js";
+import type * as lib_r2 from "../lib/r2.js";
 import type * as lib_sandboxCommandOutput from "../lib/sandboxCommandOutput.js";
+import type * as lib_sandboxEnvironment from "../lib/sandboxEnvironment.js";
 import type * as lib_sandboxIdentity from "../lib/sandboxIdentity.js";
 import type * as lib_sandboxProvider from "../lib/sandboxProvider.js";
+import type * as lib_threadGitActions from "../lib/threadGitActions.js";
 import type * as lib_threadWorktree from "../lib/threadWorktree.js";
 import type * as lib_userSettings from "../lib/userSettings.js";
-import type * as lib_uuid from "../lib/uuid.js";
 import type * as messages from "../messages.js";
-import type * as privateData from "../privateData.js";
 import type * as projectActions from "../projectActions.js";
 import type * as projects from "../projects.js";
 import type * as recordingArtifactActions from "../recordingArtifactActions.js";
@@ -45,27 +48,30 @@ import type {
 } from "convex/server";
 
 declare const fullApi: ApiFromModules<{
-  codexAuth: typeof codexAuth;
   crons: typeof crons;
-  healthCheck: typeof healthCheck;
   imageUploads: typeof imageUploads;
   "lib/agentPersistence": typeof lib_agentPersistence;
-  "lib/assistantPartsBlobs": typeof lib_assistantPartsBlobs;
+  "lib/agentRun": typeof lib_agentRun;
   "lib/auth": typeof lib_auth;
+  "lib/cascadeDelete": typeof lib_cascadeDelete;
+  "lib/codexModels": typeof lib_codexModels;
   "lib/daytonaPreview": typeof lib_daytonaPreview;
   "lib/e2bPricing": typeof lib_e2bPricing;
+  "lib/e2bUsage": typeof lib_e2bUsage;
+  "lib/errors": typeof lib_errors;
   "lib/gitStatus": typeof lib_gitStatus;
   "lib/gitWorkflow": typeof lib_gitWorkflow;
-  "lib/github": typeof lib_github;
   "lib/githubPullRequest": typeof lib_githubPullRequest;
+  "lib/projectSettings": typeof lib_projectSettings;
+  "lib/r2": typeof lib_r2;
   "lib/sandboxCommandOutput": typeof lib_sandboxCommandOutput;
+  "lib/sandboxEnvironment": typeof lib_sandboxEnvironment;
   "lib/sandboxIdentity": typeof lib_sandboxIdentity;
   "lib/sandboxProvider": typeof lib_sandboxProvider;
+  "lib/threadGitActions": typeof lib_threadGitActions;
   "lib/threadWorktree": typeof lib_threadWorktree;
   "lib/userSettings": typeof lib_userSettings;
-  "lib/uuid": typeof lib_uuid;
   messages: typeof messages;
-  privateData: typeof privateData;
   projectActions: typeof projectActions;
   projects: typeof projects;
   recordingArtifactActions: typeof recordingArtifactActions;

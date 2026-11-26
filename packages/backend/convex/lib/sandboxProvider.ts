@@ -1,16 +1,6 @@
 import { sandboxProviders } from "@autopr/config/sandbox-providers";
 import { type Infer, v } from "convex/values";
 
-// Apps still import these through the backend; new code should use @autopr/config directly.
-export {
-  isNativeSandboxProvider,
-  resolvedSandboxProvider,
-  sandboxProviderLabel,
-  sandboxProviders,
-  type SandboxProvider,
-  type SdkSandboxProvider,
-} from "@autopr/config/sandbox-providers";
-
 export const sandboxProviderValidator = v.union(...sandboxProviders.map((provider) => v.literal(provider)));
 
 export const sandboxStatusValidator = v.union(v.literal("creating"), v.literal("ready"), v.literal("failed"));
