@@ -2003,6 +2003,8 @@ export const bindProvisionedSandbox = action({
   args: {
     projectId: v.string(),
     sandboxId: v.string(),
+    /** For a replacement: bind only if the project still uses this sandbox. */
+    replacesSandboxId: v.optional(v.string()),
   },
   returns: v.null(),
   handler: async (ctx, args) => {
@@ -2065,6 +2067,7 @@ export const bindProvisionedSandbox = action({
       sandboxWorkDir,
       e2bCpuCount: e2bInfo?.cpuCount,
       e2bMemoryMB: e2bInfo?.memoryMB,
+      expectedSandboxId: args.replacesSandboxId,
     });
     return null;
   },

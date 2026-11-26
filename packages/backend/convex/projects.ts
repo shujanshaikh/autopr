@@ -215,6 +215,8 @@ export const markSandboxReadyInternal = internalMutation({
     sandboxWorkDir: v.optional(v.string()),
     e2bCpuCount: v.optional(v.number()),
     e2bMemoryMB: v.optional(v.number()),
+    /** Bind only if the project still uses this sandbox, so two concurrent replacements cannot both win. */
+    expectedSandboxId: v.optional(v.string()),
   },
   returns: v.null(),
   handler: async (ctx, args) => {
@@ -225,6 +227,9 @@ export const markSandboxReadyInternal = internalMutation({
 
     if (!project || project.authorId !== args.authorId) {
       throw new ConvexError({ code: "UNAUTHORIZED" });
+    }
+    if (args.expectedSandboxId !== undefined && project.sandboxId !== args.expectedSandboxId) {
+      throw new ConvexError({ code: "SANDBOX_REPLACED", message: "Another request already replaced this sandbox." });
     }
 
     // A replacement sandbox (Boat recreates one on Start) has none of the old

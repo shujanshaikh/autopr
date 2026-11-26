@@ -1,4 +1,5 @@
 import { createFileRoute } from "@tanstack/react-router";
+import { ConvexError } from "convex/values";
 import { api } from "@autopr/backend/convex/_generated/api";
 import { getGithubRepository } from "@autopr/backend/convex/lib/github_oauth";
 import { resolvedSandboxProvider, sandboxProviderKeepsDiskWhenStopped } from "@autopr/backend/convex/lib/sandboxProvider";
@@ -63,9 +64,13 @@ async function POST(_req: Request, { params }: { params: Promise<{ projectId: st
       await convexAction(api.projectActions.bindProvisionedSandbox, {
         projectId,
         sandboxId: sandbox.sandboxId,
+        replacesSandboxId: project.sandboxId,
       });
     } catch (error) {
+      // Only a rejection proves the candidate is unbound; a lost response may have bound it.
+      if (!(error instanceof ConvexError)) throw error;
       await deleteProjectSandbox(sandbox.sandboxId, sandbox.sandboxProvider).catch(() => undefined);
+      if (error.data?.code === "SANDBOX_REPLACED") return Response.json({ status: "started" });
       throw error;
     }
     return Response.json({ status: "started" });
