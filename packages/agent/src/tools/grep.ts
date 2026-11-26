@@ -2,14 +2,19 @@ import { tool } from "ai";
 import { z } from "zod";
 
 import { getSandboxContext, type SandboxSessionOptions } from "../sandbox";
-import { resolveJailedSandboxPath } from "../sandbox/execute";
-import { executeAutoprFff } from "./fff";
+import { executeSandboxCommand, resolveJailedSandboxPath, shellQuote } from "../sandbox/execute";
 import { clampLimit, MAX_FILE_OUTPUT_CHARS, toTextModelOutput, truncateText } from "./format";
+import {
+  excludeList,
+  relativeSearchScope,
+  SEARCH_COMMAND_TIMEOUT_SECONDS,
+  skippedDirectories,
+  searchFailure,
+} from "./search";
 import { requireString } from "./validation";
 
 const DEFAULT_GREP_LIMIT = 100;
 const MAX_GREP_LIMIT = 500;
-const FFF_GREP_TIME_BUDGET_MS = 10_000;
 const MAX_LINE_CHARS = 800;
 const searchFilterSchema = z.string().max(4_096);
 
@@ -19,19 +24,18 @@ const grepInputSchema = z.object({
     .string()
     .max(4_096)
     .optional()
-    .describe("Optional file, directory, or glob constraint. Relative paths resolve from the sandbox workdir."),
-  glob: searchFilterSchema.optional().describe("Optional glob filter for files, such as '*.ts'."),
+    .describe("Optional file or directory to search. Relative paths resolve from the sandbox workdir."),
+  glob: searchFilterSchema.optional().describe("Optional file name glob, such as '*.ts'."),
   exclude: z
     .union([searchFilterSchema, z.array(searchFilterSchema).max(100)])
     .optional()
-    .describe("Optional path exclusions, such as 'test/,*.min.js' or ['test/', '*.min.js']."),
-  mode: z.enum(["auto", "plain", "regex", "fuzzy"]).optional().describe("FFF grep mode. auto uses regex only when the pattern contains valid regex syntax."),
+    .describe("Optional file or directory names to skip, such as 'test/,*.min.js' or ['test/', '*.min.js']."),
+  mode: z.enum(["auto", "plain", "regex"]).optional().describe("auto uses an extended regex only when the pattern contains regex syntax."),
   ignoreCase: z.boolean().optional().describe("Force case-insensitive matching."),
-  caseSensitive: z.boolean().optional().describe("Force case-sensitive matching. By default FFF smart-case is used."),
+  caseSensitive: z.boolean().optional().describe("Force case-sensitive matching. By default, a pattern without capitals matches any case."),
   literal: z.boolean().optional().describe("Deprecated alias for mode='plain'."),
   context: z.number().int().min(0).max(10).optional().describe("Number of context lines to include around each match, up to 10."),
   limit: z.number().int().min(1).max(MAX_GREP_LIMIT).optional().describe("Maximum number of matches to return."),
-  cursor: z.string().max(16_384).optional().describe("Opaque pagination cursor returned by a previous grep result."),
 }).refine(
   (input) => !(input.ignoreCase && input.caseSensitive),
   { message: "ignoreCase and caseSensitive cannot both be true." },
@@ -39,37 +43,69 @@ const grepInputSchema = z.object({
 
 type GrepInput = z.infer<typeof grepInputSchema>;
 
-interface FffGrepMatch {
-  relativePath: string;
-  gitStatus?: string;
+export interface GrepLine {
+  file: string;
   lineNumber: number;
-  lineContent: string;
-  contextBefore?: string[];
-  contextAfter?: string[];
-  isDefinition?: boolean;
+  text: string;
+  isMatch: boolean;
 }
 
-interface FffGrepResult {
-  pattern?: string;
-  query?: string;
+/** Builds a recursive GNU grep whose lines are `file\0N:text` (match) or `file\0N-text` (context). */
+export function buildGrepCommand(options: {
+  pattern: string;
+  scope: string;
+  regex: boolean;
+  ignoreCase: boolean;
+  context: number;
   glob?: string;
-  mode?: string;
-  ignoreCase?: boolean;
-  items?: FffGrepMatch[];
-  totalMatched?: number;
-  totalFiles?: number;
-  totalFilesSearched?: number;
-  filteredFileCount?: number;
-  regexFallbackError?: string;
-  nextCursor?: string | null;
-  fallback?: {
-    type?: "auto-broaden" | "fuzzy";
-    from?: string;
-    to?: string;
-  };
+  exclude: string[];
+  maxLines: number;
+}): string {
+  const flags = [
+    "-rnHIZ",
+    "--color=never",
+    options.regex ? "-E" : "-F",
+    options.ignoreCase ? "-i" : "",
+    options.context ? `-C ${options.context}` : "",
+    // --include must come first: grep keeps files no filter matches unless the first filter is --include.
+    options.glob ? `--include=${shellQuote(options.glob)}` : "",
+    ...skippedDirectories(options.scope).flatMap((name) => [
+      `--exclude-dir=${shellQuote(name)}`,
+      // A linked worktree's .git is a file.
+      ...(name === ".git" ? ["--exclude=.git"] : []),
+    ]),
+    ...options.exclude.flatMap((entry) => {
+      const name = entry.split("/").pop()!;
+      return [`--exclude-dir=${shellQuote(name)}`, `--exclude=${shellQuote(name)}`];
+    }),
+  ].filter(Boolean);
+
+  // grep exits 1 for no matches and 141 when head closes the pipe early; only 2+ is a failure.
+  return [
+    `grep ${flags.join(" ")} -e ${shellQuote(options.pattern)} -- ${shellQuote(options.scope)} | head -n ${options.maxLines}`,
+    `status=\${PIPESTATUS[0]}`,
+    `if [ "$status" -gt 1 ] && [ "$status" -ne 141 ]; then exit "$status"; fi`,
+  ].join("; ");
 }
 
-async function executeDaytonaGrep(input: GrepInput, sandboxOptions: SandboxSessionOptions) {
+export function parseGrepOutput(stdout: string): GrepLine[] {
+  const lines: GrepLine[] = [];
+  for (const raw of stdout.split("\n")) {
+    const separator = raw.indexOf("\0");
+    if (separator === -1) continue;
+    const rest = /^(\d+)([:-])(.*)$/s.exec(raw.slice(separator + 1));
+    if (!rest) continue;
+    lines.push({
+      file: raw.slice(0, separator).replace(/^\.\//, ""),
+      lineNumber: Number(rest[1]),
+      text: rest[3]!,
+      isMatch: rest[2] === ":",
+    });
+  }
+  return lines;
+}
+
+async function executeSandboxGrep(input: GrepInput, sandboxOptions: SandboxSessionOptions) {
   const pattern = requireString(input.pattern, "pattern", "grep");
   if (isWildcardOnlyPattern(pattern)) {
     throw new Error(
@@ -77,69 +113,79 @@ async function executeDaytonaGrep(input: GrepInput, sandboxOptions: SandboxSessi
     );
   }
   const context = await getSandboxContext(sandboxOptions);
-  const remotePath = context.workDir;
+  const workDir = context.workDir;
   const scopePath = input.path
-    ? await resolveJailedSandboxPath(input.path, { workDir: context.workDir, sandboxOptions })
+    ? await resolveJailedSandboxPath(input.path, { workDir, sandboxOptions })
     : undefined;
   const limit = clampLimit(input.limit, DEFAULT_GREP_LIMIT, MAX_GREP_LIMIT);
   const contextLines = Math.max(0, input.context ?? 0);
   const mode = input.mode ?? (input.literal ? "plain" : "auto");
-  const result = await executeAutoprFff<FffGrepResult>("grep", {
-    cwd: remotePath,
+  const ignoreCase = input.ignoreCase || (!input.caseSensitive && pattern === pattern.toLowerCase());
+  // Each match brings its context and a group separator; one extra match reveals that more exist.
+  const maxLines = (limit + 1) * (2 * contextLines + 2);
+  const search = (regex: boolean) => executeSandboxCommand(buildGrepCommand({
     pattern,
-    path: scopePath,
-    glob: input.glob,
-    exclude: formatExcludeFlag(input.exclude),
-    mode,
-    "ignore-case": input.ignoreCase,
-    "case-sensitive": input.caseSensitive,
+    scope: relativeSearchScope(workDir, input.path),
+    regex,
+    ignoreCase,
     context: contextLines,
-    limit,
-    cursor: input.cursor,
-    "max-matches-per-file": Math.min(limit, 50),
-    "time-budget-ms": FFF_GREP_TIME_BUDGET_MS,
-  }, sandboxOptions);
-
-  if (!result.ok) {
-    throw new Error(`${result.error}\nExit code: ${result.exitCode ?? "unknown"}`);
+    glob: input.glob,
+    exclude: excludeList(input.exclude),
+    maxLines,
+  }), {
+    cwd: workDir,
+    timeout: SEARCH_COMMAND_TIMEOUT_SECONDS,
+    sandboxOptions,
+  });
+  let regex = mode === "regex" || (mode === "auto" && /[.*+?^${}()|[\]\\]/.test(pattern));
+  let result = await search(regex);
+  // In auto mode, a fragment such as `createAgent(` is not a valid regex: match it literally.
+  // A timeout is an operational failure, so it is reported rather than retried.
+  if (result.exitCode !== 0 && !result.timedOut && regex && mode === "auto") {
+    regex = false;
+    result = await search(false);
   }
+  if (result.exitCode !== 0) throw searchFailure("grep", result);
 
-  const output = formatFffGrepOutput(result.value);
-  const body = truncateText(output || "No matches found.", MAX_FILE_OUTPUT_CHARS);
-  const notices = formatGrepNotices(result.value, body.truncated);
-  const cursorWithheld = body.truncated && Boolean(result.value.nextCursor);
+  const parsed = parseGrepOutput(result.stdout ?? "");
+  const { lines, matches, hasMore } = keepFirstMatches(parsed, limit);
+  const body = truncateText(formatGrepOutput(lines), MAX_FILE_OUTPUT_CHARS);
+  const notice = hasMore || body.truncated
+    ? "\n\n[More matches exist than were shown. Narrow the pattern, path, or glob.]"
+    : "";
 
   return {
     content:
-      `Search engine: fff\n` +
-      `Search root: ${remotePath}\n` +
+      `Search root: ${workDir}\n` +
       (scopePath ? `Scope: ${scopePath}\n` : "") +
       `Pattern: ${pattern}\n` +
-      `Mode: ${result.value.mode ?? mode}${input.glob ? `\nGlob: ${input.glob}` : ""}\n` +
-      `Matches shown: ${result.value.items?.length ?? 0}\n\n` +
+      `Mode: ${regex ? "regex" : "plain"}${ignoreCase ? ", ignore case" : ""}${input.glob ? `\nGlob: ${input.glob}` : ""}\n` +
+      `Matches shown: ${matches}\n\n` +
       body.text +
-      notices,
+      notice,
     details: {
-      engine: "fff",
-      path: remotePath,
+      path: workDir,
       scope: scopePath,
       pattern,
-      query: result.value.query,
       glob: input.glob,
-      mode: result.value.mode ?? mode,
-      matches: result.value.items?.length ?? 0,
-      totalMatched: result.value.totalMatched ?? result.value.items?.length ?? 0,
-      totalFiles: result.value.totalFiles,
-      totalFilesSearched: result.value.totalFilesSearched,
-      filteredFileCount: result.value.filteredFileCount,
-      hasMore: body.truncated || Boolean(result.value.nextCursor),
-      nextCursor: cursorWithheld ? null : result.value.nextCursor,
-      fallback: result.value.fallback,
-      regexFallbackError: result.value.regexFallbackError,
-      exitCode: result.exitCode,
+      mode: regex ? "regex" : "plain",
+      ignoreCase,
+      matches,
+      hasMore: hasMore || body.truncated,
       truncated: body.truncated,
     },
   };
+}
+
+/** Keeps the first `limit` matches and the context lines before the next one. */
+function keepFirstMatches(lines: GrepLine[], limit: number) {
+  let matches = 0;
+  for (const [index, line] of lines.entries()) {
+    if (!line.isMatch) continue;
+    if (matches === limit) return { lines: lines.slice(0, index), matches, hasMore: true };
+    matches += 1;
+  }
+  return { lines, matches, hasMore: false };
 }
 
 function isWildcardOnlyPattern(pattern: string): boolean {
@@ -154,46 +200,24 @@ function isWildcardOnlyPattern(pattern: string): boolean {
   );
 }
 
-function formatFffGrepOutput(result: FffGrepResult): string {
-  const matches = result.items ?? [];
-  if (matches.length === 0) {
-    return "No matches found.";
-  }
+function formatGrepOutput(lines: GrepLine[]): string {
+  if (lines.length === 0) return "No matches found.";
 
-  const lines: string[] = [];
+  const output: string[] = [];
   let currentFile = "";
-
-  for (const match of matches) {
-    if (match.relativePath !== currentFile) {
-      if (lines.length > 0) {
-        lines.push("");
-      }
-
-      currentFile = match.relativePath;
-      lines.push(`${currentFile}${formatGitStatus(match.gitStatus)}`);
+  let previousLine = 0;
+  for (const line of lines) {
+    if (line.file !== currentFile) {
+      if (output.length > 0) output.push("");
+      currentFile = line.file;
+      output.push(currentFile);
+    } else if (line.lineNumber > previousLine + 1) {
+      output.push("--");
     }
-
-    for (const [index, line] of (match.contextBefore ?? []).entries()) {
-      const lineNumber = match.lineNumber - (match.contextBefore?.length ?? 0) + index;
-      lines.push(`${lineNumber}- ${truncateLine(line)}`);
-    }
-
-    lines.push(`${match.lineNumber}: ${truncateLine(match.lineContent)}${match.isDefinition ? " [definition]" : ""}`);
-
-    for (const [index, line] of (match.contextAfter ?? []).entries()) {
-      lines.push(`${match.lineNumber + index + 1}- ${truncateLine(line)}`);
-    }
+    previousLine = line.lineNumber;
+    output.push(`${line.lineNumber}${line.isMatch ? ":" : "-"} ${truncateLine(line.text)}`);
   }
-
-  return lines.join("\n");
-}
-
-function formatGitStatus(status: string | undefined): string {
-  if (!status || status === "clean" || status === "unknown") {
-    return "";
-  }
-
-  return ` [${status}]`;
+  return output.join("\n");
 }
 
 function truncateLine(line: string): string {
@@ -204,54 +228,14 @@ function truncateLine(line: string): string {
   return `${line.slice(0, MAX_LINE_CHARS)} ...`;
 }
 
-function formatGrepNotices(result: FffGrepResult, outputTruncated: boolean): string {
-  const notices: string[] = [];
-
-  if (result.regexFallbackError) {
-    notices.push(`Invalid regex: ${result.regexFallbackError}; fff used literal matching.`);
-  }
-
-  if (result.fallback?.type === "auto-broaden" && result.fallback.from && result.fallback.to) {
-    notices.push(`0 matches for "${result.fallback.from}"; fff broadened to "${result.fallback.to}".`);
-  }
-
-  if (result.fallback?.type === "fuzzy" && result.fallback.from && result.fallback.to) {
-    notices.push(`0 exact matches for "${result.fallback.from}"; fff returned fuzzy matches for "${result.fallback.to}".`);
-  }
-
-  if (outputTruncated) {
-    notices.push("Output was truncated before every fetched match was visible. Refine pattern/path; the cursor was withheld to avoid skipping unseen matches.");
-  } else if (result.nextCursor) {
-    notices.push(`More matches are available. Continue with cursor="${result.nextCursor}".`);
-  }
-
-  if (notices.length === 0) {
-    return "";
-  }
-
-  return `\n\n[${notices.join(" ")}]`;
-}
-
-function formatExcludeFlag(exclude: GrepInput["exclude"]): string | undefined {
-  if (!exclude) {
-    return undefined;
-  }
-
-  if (Array.isArray(exclude)) {
-    return exclude.join(",");
-  }
-
-  return exclude;
-}
-
 export function createSandboxGrepTool(sandboxOptions: SandboxSessionOptions) {
   return tool({
     title: "grep",
     description:
-      "Search workspace file contents using FFF indexed grep with bounded line/context output. Use a concrete substring, identifier, or intentional regex to locate behavior before editing; use read instead of wildcard-only patterns to inspect a known file. Scoped paths are canonicalized through the workspace jail. Continue with nextCursor when returned; refine the query when output truncation withholds it. Read-only and safe to retry.",
+      "Search workspace file contents with grep, with bounded line/context output. Use a concrete substring, identifier, or intentional regex to locate behavior before editing; use read instead of wildcard-only patterns to inspect a known file. Skips binary files, and .git and node_modules unless the path points into them. Scoped paths are canonicalized through the workspace jail. Read-only and safe to retry.",
     inputSchema: grepInputSchema,
     toModelOutput: ({ output }) => toTextModelOutput(output),
-    execute: (input) => executeDaytonaGrep(input, sandboxOptions),
+    execute: (input) => executeSandboxGrep(input, sandboxOptions),
   });
 }
 

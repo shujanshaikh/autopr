@@ -9,7 +9,7 @@ const repositoryRoot = resolve(templateDirectory, "../../..");
 const daytonaSource = "infra/daytona/autopr";
 
 // Daytona's Dockerfile remains the source of truth for system packages, CUA,
-// FFF, Chrome, terminal tooling, and desktop configuration. The E2B SDK's
+// Chrome, terminal tooling, and desktop configuration. The E2B SDK's
 // Dockerfile parser normalizes shell escapes, so translate this file's small
 // instruction subset into builder calls while preserving each RUN body.
 const daytonaDockerfile = readFileSync(
@@ -142,8 +142,6 @@ export const autoprE2BTemplate = template
   )
   .setEnvs({
     AUTOPR_SANDBOX_PROVIDER: "e2b",
-    FFF_FRECENCY_DB: "/home/autopr/.cache/autopr/fff/frecency.mdb",
-    FFF_HISTORY_DB: "/home/autopr/.cache/autopr/fff/history.mdb",
     HOME: "/home/autopr",
     LOGNAME: "e2b",
     USER: "e2b",

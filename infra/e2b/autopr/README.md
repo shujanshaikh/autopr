@@ -2,7 +2,7 @@
 
 This template uses E2B's current TypeScript `Template` builder and layers E2B
 lifecycle scripts over the existing `infra/daytona/autopr` image definition.
-That keeps Chrome, XFCE, noVNC, FFF, ttyd, and the CUA Driver gateway identical
+That keeps Chrome, XFCE, noVNC, ttyd, and the CUA Driver gateway identical
 across providers. It does not use E2B Desktop or E2B computer-use APIs.
 
 The template renames the inherited login user to `e2b`, so desktop terminal

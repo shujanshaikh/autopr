@@ -1,6 +1,6 @@
 # AutoPR Daytona Snapshot
 
-This snapshot builds a self-contained AutoPR workstation on Ubuntu 24.04. It includes the FFF runtime used by AutoPR search tools, Bash terminals, Daytona's required VNC/Computer Use packages, a small gateway to the official CUA Driver SDK, and the desktop customization used by AutoPR's Daytona preview.
+This snapshot builds a self-contained AutoPR workstation on Ubuntu 24.04. It includes Bash terminals, Daytona's required VNC/Computer Use packages, a small gateway to the official CUA Driver SDK, and the desktop customization used by AutoPR's Daytona preview.
 
 Create a Daytona snapshot named `autopr-cua` from this Dockerfile, then AutoPR will use it by default. The application still honors `DAYTONA_SNAPSHOT` when you need to override the default.
 
@@ -160,19 +160,11 @@ test -f /home/daytona/.config/xfce4/panel/launcher-2/xfce4-terminal.desktop
 grep -F 'Icon=org.xfce.terminal' /home/daytona/.config/xfce4/panel/launcher-2/xfce4-terminal.desktop
 grep -F -- '--start-maximized' /opt/autopr/desktop/browser-launcher
 htop --version
-autopr-fff health --cwd "$REPO_DIR"
-autopr-fff find --cwd "$REPO_DIR" --query thread --limit 10
-autopr-fff find --cwd "$REPO_DIR" --path "src/**/*.ts" --query thread --exclude "test/,node_modules/" --limit 10
-autopr-fff grep --cwd "$REPO_DIR" --path src/ --pattern createDaytonaTools --limit 10
+grep --version | head -n 1
+find --version | head -n 1
 ```
 
-The CLI is both the smoke-test surface and the harness boundary. AutoPR's `find` and `grep` tools call `autopr-fff` inside Daytona and parse its JSON output, which keeps fff indexing the sandbox checkout instead of the host app checkout. File discovery and content search stay on this FFF path: do not add ripgrep, grep, or shell-search fallback behavior to the agent tools.
-
-`autopr-fff` starts a private, per-workspace daemon on demand. The daemon owns one long-lived FFF finder, so the initial scan is reused across agent tool calls and the native watcher keeps results current. It exits after five idle minutes, isolates frecency/history databases by canonical workspace path, serializes native searches, and falls back to a one-shot finder if its local socket cannot start. Set `AUTOPR_FFF_DAEMON=0` or pass `--no-daemon` for diagnostics.
-
-Content searches have a native 10-second search budget even when the surrounding tool call allows more time. Wildcard-only grep patterns are rejected with guidance to use `read` or `find`; this prevents expensive match-everything retries. FFF `0.10.3` is pinned intentionally as the current stable release.
-
-When a response includes `nextCursor`, pass that value back with the same command to continue pagination. Cursors are encoded in the token itself, so they work across separate `autopr-fff` processes.
+AutoPR's `find` and `grep` tools run the image's GNU `find` and `grep` in the workspace. Wildcard-only grep patterns are rejected with guidance to use `read` or `find`, which prevents expensive match-everything retries.
 
 ## Agent command lifecycle
 
@@ -193,7 +185,7 @@ The coding tools follow the same bounded, resumable conventions used by mature c
 
 - Every file and search scope is resolved to its canonical Daytona workspace path before use. Paths that escape through `..` or symlinks are rejected, and mutations targeting the same canonical file are serialized.
 - `read` returns at most 2,000 numbered lines and 64 KiB per call. Its continuation includes both a line offset and an exact byte offset, including when a UTF-8 character crosses the byte boundary.
-- `ls` is deterministically sorted and uses 1-based offset pagination. `find` and `grep` retain FFF cursors only when every result in the fetched page was returned, so output clipping cannot silently skip matches.
+- `ls` is deterministically sorted and uses 1-based offset pagination. `find` and `grep` say when more matches exist than were shown, so output clipping cannot silently skip matches.
 - `edit` is exact and atomic: ambiguous, missing, overlapping, binary, and no-op edits fail before a write. UTF-8 BOM and CRLF style are preserved. `edit` and `write` keep UI diffs bounded so a large generated file cannot overload model or persistence payloads.
 - Foreground `bash` commands default to a 120-second timeout. Command and process output keep the diagnostic tail within 2,000 lines and 50 KiB; output stored in tool details is bounded by the same policy. Environment override names are reported, but their values are never echoed by the harness.
 - Computer actions have a bounded execution time, browser navigation accepts only absolute HTTP(S) URLs, and large desktop metadata or recording lists are summarized before they enter the model context.

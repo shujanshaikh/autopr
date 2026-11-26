@@ -2,8 +2,8 @@ const DEFAULT_TOOL_SNIPPETS: Record<string, string> = {
   sandboxInfo: "Inspect the current sandbox provider, id, template, and working directory",
   read: "Read file contents with line offsets",
   ls: "List directory contents",
-  find: "Find files using fff fuzzy search or glob filtering",
-  grep: "Search file contents using fff indexed grep",
+  find: "Find files by name or glob",
+  grep: "Search file contents with grep",
   edit: "Make precise file edits with exact text replacement, including multiple disjoint edits in one call",
   write: "Create or overwrite files with complete content",
   bash: "Execute shell commands inside the selected sandbox",
@@ -21,10 +21,10 @@ const TOOL_PROMPT_GUIDELINES: Record<string, string[]> = {
   ],
   ls: ["Use ls for quick directory inspection before broader searches."],
   find: [
-    "Use find for fuzzy filename, directory, and glob discovery. It is backed by FFF and should be the first choice for path discovery.",
+    "Use find for filename, directory, and glob discovery. It should be the first choice for path discovery.",
   ],
   grep: [
-    "Use grep for code and text search before making assumptions about existing behavior. It is backed by FFF indexed grep with smart-case search.",
+    "Use grep for code and text search before making assumptions about existing behavior. A pattern without capitals matches any case.",
     "Give grep a concrete substring, identifier, or intentional regex and constrain path/glob when useful. Never use wildcard-only patterns such as .* to read a whole file; use read for that.",
   ],
   edit: [
@@ -180,7 +180,7 @@ ${append}`;
 /** Builds the per-run environment block and untrusted project instructions. */
 const COMPACT_TOOL_GUIDANCE: Record<string, string[]> = {
   find: [
-    "find, grep, ls, and read are backed by the FFF index. Repository search goes through them rather than rg, grep, or find in bash.",
+    "Repository search goes through find, grep, ls, and read rather than rg, grep, or find in bash.",
   ],
   edit: [
     "edit makes targeted changes to existing files, including large files you have read in full. write replaces a whole file in one call; it is for new files and intentional rewrites, and several smaller files beat one very large generated file.",
@@ -302,7 +302,7 @@ function formatGuidelines(selectedTools: string[], promptGuidelines: string[]): 
     );
     if (selectedTools.includes("find") || selectedTools.includes("grep")) {
       addGuideline(
-        "Do not use bash search commands such as rg, grep, find, fd, or ag for file or content search while find/grep tools are available; those searches must go through the FFF-backed tools.",
+        "Do not use bash search commands such as rg, grep, find, fd, or ag for file or content search while find/grep tools are available; those searches must go through the find and grep tools.",
       );
     }
   } else if (hasBash) {
