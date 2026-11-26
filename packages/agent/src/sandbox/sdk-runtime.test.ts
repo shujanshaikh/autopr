@@ -8,8 +8,12 @@ vi.mock("@opencoredev/sandbox-sdk/boat", () => ({
     connect: async (id: string) => ({ id, labels: {}, createdAt: 0, state: boatStates.shift() ?? "running" }),
   }),
 }));
+const freestyleApi = vi.hoisted(() => ({ request: vi.fn(), connect: vi.fn() }));
+vi.mock("@opencoredev/sandbox-sdk/freestyle", () => ({
+  freestyle: () => ({ api: { request: freestyleApi.request }, connect: freestyleApi.connect }),
+}));
 
-import { SdkSandboxRuntime } from "./sdk-runtime";
+import { getSdkSandboxStatus, SdkSandboxRuntime } from "./sdk-runtime";
 
 describe("SdkSandboxRuntime", () => {
   let runtime: SdkSandboxRuntime | undefined;
@@ -80,23 +84,51 @@ describe("SdkSandboxRuntime", () => {
   });
 
   it("stops and resumes Boat through its API, keeping the sandbox", async () => {
-    // Boat archives the sandbox after accepting the stop: saving the disk takes a while.
-    const archiveStates = ["archiving", "archived"];
-    const request = vi.fn(async (method: string) =>
-      method === "GET" ? { sandbox: { state: archiveStates.shift() } } : {});
+    vi.useFakeTimers();
+    try {
+      // Boat archives the sandbox after accepting the stop: saving the disk takes a while.
+      const archiveStates = ["archiving", "archived"];
+      const request = vi.fn(async (method: string, _path: string) =>
+        method === "GET" ? { sandbox: { state: archiveStates.shift() ?? "archived" } } : {});
+      const box = { id: "boat-1", labels: {}, native: { request } } as unknown as Sandbox<unknown, Capability>;
+      const boat = new SdkSandboxRuntime("boat", box, "running");
+
+      const stopping = boat.stop();
+      await vi.advanceTimersByTimeAsync(2_000);
+      await stopping;
+      expect(request).toHaveBeenCalledWith("POST", "/sandboxes/{sandboxId}/stop");
+      expect(archiveStates).toEqual([]);
+      expect(boat.state).toBe("stopped");
+
+      // A Start while Boat is still archiving waits for the stop before resuming,
+      // and returns once Boat reports the resumed sandbox running.
+      archiveStates.push("archiving", "archived");
+      boatStates.push("stopped");
+      const starting = boat.start();
+      await vi.advanceTimersByTimeAsync(4_000);
+      await starting;
+      const calls = request.mock.calls.map(([method, path]) => `${method} ${path}`);
+      const resumeAt = calls.lastIndexOf("POST /sandboxes/{sandboxId}/resume");
+      expect(calls.slice(resumeAt - 2, resumeAt)).toEqual(["GET /sandboxes/{sandboxId}", "GET /sandboxes/{sandboxId}"]);
+      expect(archiveStates).toEqual([]);
+      expect(boat.state).toBe("started");
+      expect(boatStates).toEqual([]);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("reports a failed Boat stop instead of waiting it out", async () => {
+    const request = vi.fn(async (method: string) => method === "GET" ? { sandbox: { state: "error", stop: { status: "failed" } } } : {});
     const box = { id: "boat-1", labels: {}, native: { request } } as unknown as Sandbox<unknown, Capability>;
-    const boat = new SdkSandboxRuntime("boat", box, "running");
+    await expect(new SdkSandboxRuntime("boat", box, "running").stop()).rejects.toThrow("could not save the sandbox's disk");
+  });
 
-    await boat.stop();
-    expect(request).toHaveBeenCalledWith("POST", "/sandboxes/{sandboxId}/stop");
-    expect(archiveStates).toEqual([]);
-    expect(boat.state).toBe("stopped");
-
-    // Resume returns before the VM is ready; Start waits until Boat reports it running.
-    boatStates.push("stopped");
-    await boat.start();
-    expect(request).toHaveBeenLastCalledWith("POST", "/sandboxes/{sandboxId}/resume");
-    expect(boat.state).toBe("started");
-    expect(boatStates).toEqual([]);
+  it("reads Freestyle's state without waking a paused VM", async () => {
+    freestyleApi.request.mockResolvedValue({ id: "vm-1", state: "paused" });
+    await expect(getSdkSandboxStatus("freestyle", "vm-1")).resolves.toBe("paused");
+    expect(freestyleApi.request).toHaveBeenCalledWith("GET", "/v5/vms/{vmId}", { params: { vmId: "vm-1" } });
+    // Freestyle's connect reads a file inside the VM, which would wake it.
+    expect(freestyleApi.connect).not.toHaveBeenCalled();
   });
 });
