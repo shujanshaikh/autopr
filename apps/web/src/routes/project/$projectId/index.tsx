@@ -186,7 +186,7 @@ function ThreadWorkspaceSelect({
   );
 }
 
-async function ThreadRow({
+function ThreadRow({
   thread,
   projectId,
   onDelete,
