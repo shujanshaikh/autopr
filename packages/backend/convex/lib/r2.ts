@@ -1,4 +1,5 @@
 import { R2 } from "@convex-dev/r2";
+import { isRecord } from "@autopr/shared/is-record";
 
 import { components } from "../_generated/api";
 import type { ActionCtx } from "../_generated/server";
@@ -27,10 +28,6 @@ export function isExistingR2ObjectError(error: unknown, key: string) {
 export async function deleteR2Objects(ctx: Parameters<typeof r2.deleteObject>[0], keys: string[]) {
   const uniqueKeys = Array.from(new Set(keys.filter(Boolean)));
   await Promise.all(uniqueKeys.map((key) => r2.deleteObject(ctx, key)));
-}
-
-function isRecord(value: unknown): value is Record<string, unknown> {
-  return typeof value === "object" && value !== null && !Array.isArray(value);
 }
 
 /** The R2 key clients attach to an uploaded image's file part, at `providerMetadata.autopr.r2Key`. */

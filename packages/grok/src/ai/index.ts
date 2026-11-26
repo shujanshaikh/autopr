@@ -1,5 +1,7 @@
 import { createXai } from "@ai-sdk/xai";
 
+import { GROK_USER_AGENT } from "../core/index";
+
 /** Placeholder for the SDK; the OAuth fetch replaces it with the subscription bearer. */
 const GROK_OAUTH_DUMMY_API_KEY = "xai-oauth-managed-by-autopr";
 
@@ -26,7 +28,7 @@ function createGrokOAuthFetch(options: {
   return async (input: Parameters<typeof fetch>[0], init?: RequestInit) => {
     const headers = new Headers(init?.headers);
     headers.set("Authorization", `Bearer ${await options.accessToken()}`);
-    headers.set("User-Agent", "autopr/0.0.0");
+    headers.set("User-Agent", GROK_USER_AGENT);
     return requestFetch(input, {
       ...init,
       headers,

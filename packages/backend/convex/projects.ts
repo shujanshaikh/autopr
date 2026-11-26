@@ -7,6 +7,7 @@ import { internalMutation, internalQuery, mutation, query } from "./_generated/s
 import { findOwnedProject, requireOwnedProject, requireUserId } from "./lib/auth";
 import { deleteProjectData } from "./lib/cascadeDelete";
 import { boundedError } from "./lib/errors";
+import { mostRecentProject } from "./lib/projectRecency";
 import { getProjectReasoningEfforts, isValidModelId, projectSettingsValidator } from "./lib/projectSettings";
 import {
   sandboxEnvironmentVariableValidator,
@@ -37,7 +38,7 @@ const sandboxEnvironmentValidator = v.object({
 });
 export type SandboxEnvironment = Infer<typeof sandboxEnvironmentValidator>;
 
-function readySandboxId(project: Doc<"projects">) {
+export function readySandboxId(project: Doc<"projects">) {
   if (project.sandboxStatus !== "ready" || !project.sandboxId) {
     throw new ConvexError({ code: "PROJECT_SANDBOX_NOT_READY" });
   }
@@ -52,10 +53,6 @@ function sandboxEnvironment(project: Doc<"projects">): SandboxEnvironment {
     sandboxSecrets: project.sandboxSecrets ?? [],
     sandboxEnvironmentVariables: project.sandboxEnvironmentVariables ?? [],
   };
-}
-
-function projectRecency(project: { lastOpenedAt?: number; updatedAt: number; createdAt: number }) {
-  return project.lastOpenedAt ?? project.updatedAt ?? project.createdAt;
 }
 
 export const ensureForGithubSelection = mutation({
@@ -259,13 +256,7 @@ export const latest = query({
       .withIndex("by_author", (q) => q.eq("authorId", identity.subject))
       .collect();
 
-    return projects.reduce((latestProject, project) => {
-      if (!latestProject) {
-        return project;
-      }
-
-      return projectRecency(project) > projectRecency(latestProject) ? project : latestProject;
-    }, null as (typeof projects)[number] | null);
+    return mostRecentProject(projects) ?? null;
   },
 });
 

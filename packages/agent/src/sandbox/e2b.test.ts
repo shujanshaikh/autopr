@@ -27,10 +27,12 @@ vi.mock("e2b", () => ({
   },
 }));
 
+import { SandboxNotFoundError } from "e2b";
 import {
   createE2BSandbox,
   E2B_ENV_MANIFEST,
   E2BSandboxRuntime,
+  getE2BSandboxInfo,
   getE2BSandboxWithoutStarting,
 } from "./e2b";
 import { SandboxRuntimeNotStartedError } from "./errors";
@@ -64,11 +66,9 @@ describe("E2B sandbox adapter", () => {
     mocks.create.mockResolvedValue(sdk);
 
     const sandbox = await createE2BSandbox({
-      cacheKey: "project-1",
       labels: { "autopr-project-id": "project-1" },
       name: "autopr-project-1",
-      provider: "e2b",
-      snapshot: "autopr",
+      template: "autopr",
     });
 
     expect(sandbox.id).toBe("created-e2b");
@@ -200,6 +200,14 @@ describe("E2B sandbox adapter", () => {
       timeoutMs: 0,
       requestTimeoutMs: 120_000,
     });
+  });
+
+  it("treats only a confirmed missing sandbox as gone when reading its info", async () => {
+    mocks.getInfo.mockRejectedValueOnce(new SandboxNotFoundError("gone"));
+    await expect(getE2BSandboxInfo("deleted-e2b")).resolves.toBeNull();
+
+    mocks.getInfo.mockRejectedValueOnce(new Error("E2B request failed (500)"));
+    await expect(getE2BSandboxInfo("flaky-e2b")).rejects.toThrow("500");
   });
 
   it("does not silently drop environment variables when the manifest cannot be read", async () => {

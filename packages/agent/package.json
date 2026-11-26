@@ -5,8 +5,7 @@
   "type": "module",
   "exports": {
     ".": "./src/index.ts",
-    "./sandbox": "./src/sandbox/index.ts",
-    "./tools": "./src/tools/index.ts"
+    "./sandbox": "./src/sandbox/index.ts"
   },
   "scripts": {
     "check-types": "tsc --noEmit",

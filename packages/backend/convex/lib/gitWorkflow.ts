@@ -92,3 +92,33 @@ export function nextGitWorkflowPhase(
   );
   return phasesForGitWorkflowAction(action).find((phase) => !completed.has(phase));
 }
+
+const gitWorkflowPhaseLabels: Record<GitWorkflowPhase, string> = {
+  branch: "Created branch",
+  validate: "Running validation/hooks",
+  commit: "Committed files",
+  push: "Pushed to GitHub",
+  pull_request: "Created pull request",
+};
+
+/** One row per phase of a git operation, in run order, for the web and mobile progress checklists. */
+export function gitWorkflowProgress(operation: {
+  requestedAction: GitWorkflowAction;
+  status: "running" | "succeeded" | "failed";
+  currentPhase?: GitWorkflowPhase;
+  phaseResults: readonly GitWorkflowPhaseResult[];
+}) {
+  const results = new Map(operation.phaseResults.map((result) => [result.phase, result]));
+  return phasesForGitWorkflowAction(operation.requestedAction).map((phase) => {
+    const result = results.get(phase);
+    const failed = result?.status === "failed";
+    return {
+      phase,
+      label: result?.summary ?? gitWorkflowPhaseLabels[phase],
+      running: operation.status === "running" && operation.currentPhase === phase,
+      failed,
+      complete: result?.status === "succeeded" || result?.status === "skipped",
+      diagnostics: failed ? result.failure?.diagnostics : undefined,
+    };
+  });
+}

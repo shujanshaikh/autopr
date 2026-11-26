@@ -3,7 +3,9 @@ import { z } from "zod";
 
 import { sleep, withTimeout } from "../async";
 import { COMPUTER_METADATA_PREFIX, DEMO_RECORDING_TYPE, type DemoRecordingMetadata } from "@autopr/shared/agent-contract";
+import { isRecord } from "@autopr/shared/is-record";
 import { getSandboxContext, requireNativeSandboxRuntime, type SandboxSessionOptions } from "../sandbox";
+import { compactDiagnostic } from "../sandbox/errors";
 import {
   ensureComputerUseReady,
   invalidateComputerUseReadiness,
@@ -13,7 +15,6 @@ import {
   CuaComputerClient,
   type CuaAgentCursorStatus,
   type CuaCommandResponse,
-  type CuaComputerOptions,
 } from "./cua-client";
 import {
   captureCuaObservation,
@@ -30,7 +31,6 @@ import {
   type CuaTrajectoryEvent,
 } from "./computer-session";
 
-const MAX_COMPUTER_DIAGNOSTIC_LENGTH = 400;
 const MAX_COMPUTER_METADATA_CHARS = 8_000;
 const MAX_RECORDINGS_RETURNED = 25;
 const MAX_TRAJECTORY_RETURNED = 10;
@@ -170,7 +170,7 @@ const computerActionSchema = z.discriminatedUnion("type", [
 
 type ComputerAction = z.infer<typeof computerActionSchema>;
 
-export interface CuaComputerToolOptions extends CuaComputerOptions {
+export interface CuaComputerToolOptions {
   /** Allows starting new sandbox recordings. Keep disabled outside demo-enabled turns. */
   recordingEnabled?: boolean;
 }
@@ -212,10 +212,6 @@ type ComputerOutputDetails = {
   recentTrajectory?: CuaTrajectoryEvent[];
 };
 
-function isRecord(value: unknown): value is Record<string, unknown> {
-  return typeof value === "object" && value !== null && !Array.isArray(value);
-}
-
 function numberField(value: Record<string, unknown>, key: string): number | undefined {
   return typeof value[key] === "number" ? value[key] : undefined;
 }
@@ -223,20 +219,6 @@ function numberField(value: Record<string, unknown>, key: string): number | unde
 function statusValue(value: unknown): string | undefined {
   if (!isRecord(value)) return undefined;
   return typeof value.status === "string" ? value.status.toLowerCase() : undefined;
-}
-
-function compactDiagnostic(value: unknown): string | undefined {
-  if (value === undefined || value === null) return undefined;
-  let raw: string;
-  try {
-    raw = typeof value === "string" ? value : JSON.stringify(value) ?? String(value);
-  } catch {
-    raw = String(value);
-  }
-  const normalized = raw.trim().replace(/\s+/g, " ");
-  return normalized.length > MAX_COMPUTER_DIAGNOSTIC_LENGTH
-    ? `${normalized.slice(0, MAX_COMPUTER_DIAGNOSTIC_LENGTH)}...`
-    : normalized;
 }
 
 function compactMetadataValue(value: unknown): unknown {
@@ -679,7 +661,7 @@ async function executeCuaComputer(
     throw new Error("Demo recording is disabled for this thread. Enable demo mode before starting a screen recording.");
   }
   const context = await getSandboxContext(sandboxOptions);
-  const session = getCuaToolSession(requireNativeSandboxRuntime(context.sandbox.runtime), sandboxOptions, computerOptions);
+  const session = getCuaToolSession(requireNativeSandboxRuntime(context.sandbox.runtime), sandboxOptions);
   return serializeComputerOperations(session, (track) => executeCuaComputerAction(
     action,
     context,

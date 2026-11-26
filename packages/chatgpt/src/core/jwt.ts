@@ -1,6 +1,6 @@
+import { isRecord } from "@autopr/shared/is-record";
 import { AUTH_CLAIM } from "./constants.ts";
 import { base64UrlDecodeToString } from "./internal/base64.ts";
-import { isRecord } from "./internal/is-record.ts";
 import type { ChatGPTUser } from "./types.ts";
 
 /**

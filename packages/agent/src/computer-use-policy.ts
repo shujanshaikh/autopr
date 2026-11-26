@@ -17,7 +17,7 @@ export interface ComputerUsePolicy {
 
 /** Decides whether a turn gets the desktop and recording, and the prompt that says so. */
 export function computerUsePolicy(settings: {
-  provider?: SandboxProvider;
+  provider: SandboxProvider;
   computerUseEnabled?: boolean;
   demoEnabled?: boolean;
 }): ComputerUsePolicy {

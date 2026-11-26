@@ -1,13 +1,9 @@
 "use node";
 
-import {
-  daytonaClient,
-  E2B_REQUEST_TIMEOUT_MS,
-  E2B_TIMEOUT_MS,
-  e2bRecordingFiles,
-} from "@autopr/agent/sandbox";
+import { connectE2BSandbox, daytonaClient } from "@autopr/agent/sandbox";
+import { isRecord } from "@autopr/shared/is-record";
 import { ConvexError, v } from "convex/values";
-import { Sandbox as E2BSandbox } from "e2b";
+import { sleep } from "./lib/sleep";
 
 import { internal } from "./_generated/api";
 import { action } from "./_generated/server";
@@ -60,10 +56,6 @@ function recordingObjectKey(authorId: string, threadId: string, recordingId: str
   ].join("/");
 }
 
-function isRecord(value: unknown): value is Record<string, unknown> {
-  return typeof value === "object" && value !== null && !Array.isArray(value);
-}
-
 function normalizeRecording(value: unknown): DaytonaRecording {
   if (!isRecord(value)) return {};
 
@@ -78,14 +70,9 @@ function normalizeRecording(value: unknown): DaytonaRecording {
 
 function isPlayableRecording(recording: DaytonaRecording) {
   return Boolean(
-    recording.fileName?.trim()
-      && (!recording.status || recording.status === "completed" || recording.status === "stopped")
+    (!recording.status || recording.status === "completed" || recording.status === "stopped")
       && (recording.endTime || typeof recording.durationSeconds === "number" || typeof recording.sizeBytes === "number"),
   );
-}
-
-function delay(ms: number) {
-  return new Promise((resolve) => setTimeout(resolve, ms));
 }
 
 /** Polls a provider's recording metadata until the recorder has finished the file. */
@@ -96,12 +83,13 @@ async function pollPlayableRecording(read: () => Promise<unknown>) {
   for (let attempt = 1; attempt <= RECORDING_READY_ATTEMPTS; attempt += 1) {
     try {
       latest = normalizeRecording(await read());
-      if (isPlayableRecording(latest)) return latest;
+      const fileName = latest.fileName?.trim();
+      if (fileName && isPlayableRecording(latest)) return { ...latest, fileName };
     } catch (error) {
       lastError = error;
     }
 
-    if (attempt < RECORDING_READY_ATTEMPTS) await delay(RECORDING_READY_RETRY_MS);
+    if (attempt < RECORDING_READY_ATTEMPTS) await sleep(RECORDING_READY_RETRY_MS);
   }
 
   if (lastError && !latest.fileName) throw lastError;
@@ -178,16 +166,6 @@ async function fetchRecordingSource(sourceUrl: string) {
   }
 }
 
-async function readE2BRecordingSource(sandbox: E2BSandbox, path: string) {
-  const info = await sandbox.files.getInfo(path);
-  if (info.size > MAX_RECORDING_BYTES) throw new Error("Recording exceeds the maximum upload size.");
-  const stream = await sandbox.files.read(path, {
-    format: "stream",
-    streamIdleTimeoutMs: RECORDING_SOURCE_FETCH_TIMEOUT_MS,
-  });
-  return await readLimitedStream(stream, info.size);
-}
-
 export const ensureUploaded = action({
   args: {
     projectId: v.string(),
@@ -220,21 +198,23 @@ export const ensureUploaded = action({
       };
     }
 
-    let recording: DaytonaRecording;
+    let recording: Awaited<ReturnType<typeof pollPlayableRecording>>;
     let readSource: () => Promise<{ blob: Blob; sizeBytes: number }>;
     if (project.sandboxProvider === "e2b") {
-      // Connecting resumes a paused sandbox, so its usage has to be re-synced.
-      const sandbox = await E2BSandbox.connect(project.sandboxId, {
-        timeoutMs: E2B_TIMEOUT_MS,
-        requestTimeoutMs: E2B_REQUEST_TIMEOUT_MS,
-      });
+      // Connecting resumes a paused sandbox, so its usage is re-synced.
+      const sandbox = await connectE2BSandbox(project.sandboxId);
       await ctx.runMutation(internal.sandboxCosts.requestE2BUsageSyncInternal, {
         sandboxId: project.sandboxId,
         running: true,
       });
-      const files = e2bRecordingFiles(args.recordingId);
-      recording = await pollPlayableRecording(async () => JSON.parse(await sandbox.files.read(files.metadata)));
-      readSource = () => readE2BRecordingSource(sandbox, files.video);
+      recording = await pollPlayableRecording(() => sandbox.computerUse.recording.get(args.recordingId));
+      readSource = async () => {
+        const { stream, size } = await sandbox.readRecordingVideo(args.recordingId, {
+          maxBytes: MAX_RECORDING_BYTES,
+          idleTimeoutMs: RECORDING_SOURCE_FETCH_TIMEOUT_MS,
+        });
+        return await readLimitedStream(stream, size);
+      };
     } else {
       const sandbox = await daytonaClient().get(project.sandboxId);
       recording = await pollPlayableRecording(() => sandbox.computerUse.recording.get(args.recordingId));
@@ -242,18 +222,14 @@ export const ensureUploaded = action({
         RECORDING_DASHBOARD_PORT,
         RECORDING_PREVIEW_EXPIRES_SECONDS,
       );
-      const sourceFileName = recording.fileName?.trim();
-      if (!sourceFileName) throw new Error("Recording file name is not available yet.");
-      const sourceUrl = recordingDashboardVideoUrl(preview.url, sourceFileName);
+      const sourceUrl = recordingDashboardVideoUrl(preview.url, recording.fileName);
       readSource = () => fetchRecordingSource(sourceUrl);
     }
-    const sourceFileName = recording.fileName?.trim();
-    if (!sourceFileName) throw new Error("Recording file name is not available yet.");
     if (typeof recording.sizeBytes === "number" && recording.sizeBytes > MAX_RECORDING_BYTES) {
       throw new Error("Recording exceeds the maximum upload size.");
     }
     const r2Key = existing?.r2Key ?? recordingObjectKey(authorId, args.threadId, args.recordingId);
-    const fileName = safeFileName(args.recordingId, sourceFileName);
+    const fileName = safeFileName(args.recordingId, recording.fileName);
     const contentType = "video/mp4";
     const uploadAttemptId = crypto.randomUUID();
     const uploadState = await ctx.runMutation(internal.recordingArtifacts.markUploadingInternal, {

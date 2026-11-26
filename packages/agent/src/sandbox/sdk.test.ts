@@ -15,6 +15,7 @@ const mocks = vi.hoisted(() => ({
 
 vi.mock("./e2b", async (original) => ({
   ...await original<typeof import("./e2b")>(),
+  connectE2BSandbox: mocks.createRuntime,
   createE2BSandbox: mocks.createRuntime,
   deleteE2BSandbox: mocks.deleteRuntime,
 }));

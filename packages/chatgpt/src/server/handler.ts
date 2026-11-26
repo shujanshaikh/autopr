@@ -1,8 +1,7 @@
+import { isRecord } from "@autopr/shared/is-record";
 import { type ChatGPTConfig, resolveConfig } from "../core/config.ts";
-import { DEFAULT_MODEL } from "../core/constants.ts";
 import { type ReasoningEffort, createCodexFetch, listCodexModels } from "../core/codex-transport.ts";
 import { ChatGPTAuthError } from "../core/errors.ts";
-import { isRecord } from "../core/internal/is-record.ts";
 import { randomToken } from "../core/pkce.ts";
 import type { KeyValueStore } from "../core/store.ts";
 import type { ChatGPTUser, LoginStatus } from "../core/types.ts";
@@ -18,7 +17,8 @@ const SESSION_TTL_MS = 30 * 24 * 60 * 60 * 1000;
 const DEFAULT_MAX_RESPONSES_BODY_BYTES = 40 * 1024 * 1024;
 const DEFAULT_RESPONSES_RATE_LIMIT = 30;
 const RESPONSES_RATE_WINDOW_MS = 60 * 1000;
-const REASONING_EFFORT_HEADER = "x-login-with-chatgpt-reasoning-effort";
+/** Callers set this to override the reasoning effort of a proxied Responses request. */
+export const REASONING_EFFORT_HEADER = "x-login-with-chatgpt-reasoning-effort";
 const REASONING_EFFORTS = new Set<ReasoningEffort>(["none", "low", "medium", "high", "xhigh", "max", "ultra"]);
 
 export interface ResponsesProxyPolicy {
@@ -406,7 +406,6 @@ async function prepareResponsesPayload(
     if (!isRecord(parsed)) {
       return json({ error: "invalid_responses_request", message: "Expected a JSON object body." }, { status: 400 });
     }
-    if (parsed.model === undefined) parsed.model = DEFAULT_MODEL;
     if (typeof parsed.model !== "string" || parsed.model.length === 0) {
       return json({ error: "invalid_responses_request", message: "`model` must be a string." }, { status: 400 });
     }

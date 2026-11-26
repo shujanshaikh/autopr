@@ -1,11 +1,16 @@
 import { v, type Infer } from "convex/values";
 
 import { getCodexReasoningEfforts, REASONING_EFFORTS, type CodexReasoningEffort } from "./codexModels";
+import { getGrokReasoningEfforts } from "./grokModels";
 import { workspaceModeValidator } from "./threadWorktree";
 
 export const reasoningEffortValidator = v.union(...REASONING_EFFORTS.map((effort) => v.literal(effort)));
 
-export const agentProviderValidator = v.union(v.literal("openai-codex"), v.literal("xai"));
+export const AGENT_PROVIDERS = ["openai-codex", "xai"] as const;
+
+export type AgentProvider = (typeof AGENT_PROVIDERS)[number];
+
+export const agentProviderValidator = v.union(...AGENT_PROVIDERS.map((provider) => v.literal(provider)));
 
 export const MAX_MODEL_ID_LENGTH = 200;
 
@@ -37,9 +42,7 @@ export const DEFAULT_PROJECT_SETTINGS: ProjectSettings = {
 /** The reasoning efforts a model accepts; project settings and both clients validate against it. */
 export function getProjectReasoningEfforts(model: ProjectSettings["model"]): readonly CodexReasoningEffort[] {
   if (!model) return [];
-  const id = model.modelId.toLowerCase();
-  if (model.provider === "openai-codex") return getCodexReasoningEfforts(id);
-  if (id.includes("non-reasoning")) return [];
-  if (id.includes("grok-4.5") || id.includes("grok-4.3") || id.includes("grok-4.20")) return ["low", "medium", "high"];
-  return id.includes("grok-3-mini") ? ["low", "high"] : [];
+  return model.provider === "openai-codex"
+    ? getCodexReasoningEfforts(model.modelId.toLowerCase())
+    : getGrokReasoningEfforts(model.modelId);
 }

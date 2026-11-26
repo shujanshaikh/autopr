@@ -1,4 +1,6 @@
+import { isRecord } from "@autopr/shared/is-record";
 import { sleep, withTimeout } from "../async";
+import { compactDiagnostic, errorMessage } from "./errors";
 
 export const COMPUTER_USE_PROCESS_NAMES = ["xvfb", "xfce4", "x11vnc", "novnc"] as const;
 
@@ -24,7 +26,7 @@ export type RecoverComputerUseStreamOptions = Pick<
   EnsureComputerUseReadyOptions,
   "pollIntervalMs" | "timeoutMs"
 > & {
-  probePort?: (port: number) => Promise<boolean>;
+  probePort: (port: number) => Promise<boolean>;
 };
 
 type ProcessSnapshot = {
@@ -44,42 +46,19 @@ const DEFAULT_CACHE_MS = 10_000;
 const DEFAULT_POLL_INTERVAL_MS = 1_000;
 const DEFAULT_TIMEOUT_MS = 30_000;
 const DIAGNOSTIC_TIMEOUT_MS = 1_000;
-const MAX_DIAGNOSTIC_LENGTH = 400;
 const VNC_SERVER_PORT = 5_901;
-const NOVNC_SERVER_PORT = 6_080;
+export const NOVNC_SERVER_PORT = 6_080;
 const readyUntil = new WeakMap<object, number>();
 const readinessPromises = new WeakMap<object, Promise<void>>();
 const streamRecoveryPromises = new WeakMap<object, Promise<void>>();
-
-function isRecord(value: unknown): value is Record<string, unknown> {
-  return typeof value === "object" && value !== null && !Array.isArray(value);
-}
 
 function responseField(value: unknown, field: string): unknown {
   return isRecord(value) ? value[field] : undefined;
 }
 
-function errorMessage(error: unknown): string {
-  return error instanceof Error ? error.message : String(error);
-}
-
 function normalizedStatus(value: unknown): string | undefined {
   const raw = typeof value === "string" ? value : responseField(value, "status");
   return typeof raw === "string" ? raw.trim().toLowerCase() : undefined;
-}
-
-function compactDiagnostic(value: unknown): string | undefined {
-  if (value === undefined || value === null) return undefined;
-  let raw: string;
-  try {
-    raw = typeof value === "string" ? value : JSON.stringify(value) ?? String(value);
-  } catch {
-    raw = String(value);
-  }
-  const normalized = raw.trim().replace(/\s+/g, " ");
-  return normalized.length > MAX_DIAGNOSTIC_LENGTH
-    ? `${normalized.slice(0, MAX_DIAGNOSTIC_LENGTH)}...`
-    : normalized;
 }
 
 function beforeDeadline<T>(operation: () => T | Promise<T>, deadline: number, message: string): Promise<T> {
@@ -365,7 +344,7 @@ export async function ensureComputerUseReady(
  */
 async function recoverComputerUseStreamUncoalesced(
   computerUse: ComputerUseLifecycle,
-  options: RecoverComputerUseStreamOptions = {},
+  options: RecoverComputerUseStreamOptions,
 ): Promise<void> {
   invalidateComputerUseReadiness(computerUse);
   if (!computerUse.restartProcess) {
@@ -377,14 +356,12 @@ async function recoverComputerUseStreamUncoalesced(
   const pollIntervalMs = Math.max(0, options.pollIntervalMs ?? DEFAULT_POLL_INTERVAL_MS);
   const deadline = Date.now() + timeoutMs;
 
-  const x11vncWasReady = options.probePort
-    ? await probePortOnce(options.probePort, VNC_SERVER_PORT, deadline)
-    : false;
+  const x11vncWasReady = await probePortOnce(options.probePort, VNC_SERVER_PORT, deadline);
   if (!x11vncWasReady) {
     await restartFailedProcesses(computerUse, ["x11vnc"], errors, deadline);
   }
 
-  const x11vncReady = x11vncWasReady || !options.probePort || await waitForPort(
+  const x11vncReady = x11vncWasReady || await waitForPort(
     options.probePort,
     VNC_SERVER_PORT,
     deadline,
@@ -396,10 +373,7 @@ async function recoverComputerUseStreamUncoalesced(
     // noVNC must start after x11vnc is accepting downstream connections. A
     // running process flag alone can arrive before either socket is bound.
     await restartFailedProcesses(computerUse, ["novnc"], errors, deadline);
-    if (
-      options.probePort
-      && !await waitForPort(options.probePort, NOVNC_SERVER_PORT, deadline, pollIntervalMs)
-    ) {
+    if (!await waitForPort(options.probePort, NOVNC_SERVER_PORT, deadline, pollIntervalMs)) {
       errors.push(new Error(`noVNC did not accept connections on port ${NOVNC_SERVER_PORT}.`));
     }
   }
@@ -417,7 +391,7 @@ async function recoverComputerUseStreamUncoalesced(
 
 export async function recoverComputerUseStream(
   computerUse: ComputerUseLifecycle,
-  options: RecoverComputerUseStreamOptions = {},
+  options: RecoverComputerUseStreamOptions,
 ): Promise<void> {
   const existing = streamRecoveryPromises.get(computerUse);
   if (existing) return await existing;

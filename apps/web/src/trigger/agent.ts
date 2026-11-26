@@ -1,6 +1,9 @@
 import { api } from "@autopr/backend/convex/_generated/api";
+import { AGENT_PERSISTENCE_GRANT_INVALID } from "@autopr/backend/convex/lib/agentPersistence";
+import { isRecord } from "@autopr/shared/is-record";
 import { task } from "@trigger.dev/sdk";
 import { fetchAction } from "convex/nextjs";
+import { ConvexError } from "convex/values";
 import { streamText } from "ai";
 
 import { createAgentTurnTools, startAgentTurn } from "#/lib/agent-turn";
@@ -22,8 +25,11 @@ import { agentUIStream } from "#/trigger/streams";
 
 type AssistantPersistenceOptions = Pick<AgentTaskOptions, "persistenceToken" | "threadId" | "assistantMessageId">;
 
-function isPersistenceUnauthenticatedError(error: unknown) {
-  return error instanceof Error && /unauthorized/i.test(error.message);
+/** The run already ended and consumed its persistence grant, so there is nothing left to record. */
+function isPersistenceGrantInvalid(error: unknown) {
+  return error instanceof ConvexError
+    && isRecord(error.data)
+    && error.data.code === AGENT_PERSISTENCE_GRANT_INVALID;
 }
 
 function isCancellation(error: unknown, signal: AbortSignal) {
@@ -107,7 +113,7 @@ async function reportAgentFailure(
     });
     return true;
   } catch (recordError) {
-    if (!isPersistenceUnauthenticatedError(recordError)) {
+    if (!isPersistenceGrantInvalid(recordError)) {
       console.error("Failed to record agent run issue", recordError);
     }
     return false;
@@ -126,7 +132,7 @@ async function finishCancelledAgentRun(options: AgentTaskOptions, runId: string)
 
   if (
     persistenceResult.status === "rejected" &&
-    !isPersistenceUnauthenticatedError(persistenceResult.reason)
+    !isPersistenceGrantInvalid(persistenceResult.reason)
   ) {
     console.error("Failed to mark cancelled agent run as finished", persistenceResult.reason);
   }
@@ -182,7 +188,7 @@ async function runAgentTask(
       await markAgentRunFinished({ ...options, runId });
       persistenceFinished = true;
     } catch (error) {
-      if (!isPersistenceUnauthenticatedError(error)) {
+      if (!isPersistenceGrantInvalid(error)) {
         throw error;
       }
     }
@@ -206,7 +212,7 @@ async function runAgentTask(
       try {
         await markAgentRunFinished({ ...options, runId });
       } catch (error) {
-        if (!isPersistenceUnauthenticatedError(error) && !signal.aborted) {
+        if (!isPersistenceGrantInvalid(error) && !signal.aborted) {
           throw error;
         }
       }

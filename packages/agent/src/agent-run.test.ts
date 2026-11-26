@@ -52,7 +52,7 @@ describe("prepareAgentRun", () => {
   it("puts project instructions and per-run facts in the setup context, not the system prompt", async () => {
     mocks.getSandboxContext.mockResolvedValue(sandboxWith({ [`${WORK_DIR}/AGENTS.md`]: "Use pnpm." }));
 
-    const run = await prepareAgentRun({ cacheKey: "thread-1" }, tools, prompt);
+    const run = await prepareAgentRun({ provider: "daytona", cacheKey: "thread-1", workDir: WORK_DIR }, tools, prompt);
 
     expect(run.sandbox).toEqual({ cacheKey: "thread-1", provider: "daytona", sandboxId: "sandbox-1", workDir: WORK_DIR });
     expect(run.setupContext).toContain("Use pnpm.");
@@ -70,7 +70,7 @@ describe("prepareAgentRun", () => {
       [`${WORK_DIR}/AGENTS.md`]: "Base.",
     }));
 
-    const run = await prepareAgentRun({}, tools, prompt);
+    const run = await prepareAgentRun({ provider: "daytona", workDir: WORK_DIR }, tools, prompt);
 
     expect(run.setupContext).toContain('path="AGENTS.override.md"');
     expect(run.setupContext).not.toContain("Base.");
@@ -80,7 +80,7 @@ describe("prepareAgentRun", () => {
   it("runs without project context when the repository has no instructions", async () => {
     mocks.getSandboxContext.mockResolvedValue(sandboxWith({}));
 
-    const run = await prepareAgentRun({}, tools, prompt);
+    const run = await prepareAgentRun({ provider: "daytona", workDir: WORK_DIR }, tools, prompt);
 
     expect(run.setupContext).not.toContain("<project_context");
   });
@@ -90,6 +90,6 @@ describe("prepareAgentRun", () => {
       exitCode: 1, stdout: "", stderr: "sandbox unavailable", output: "", timedOut: false,
     })));
 
-    await expect(prepareAgentRun({}, tools, prompt)).rejects.toThrow("sandbox unavailable");
+    await expect(prepareAgentRun({ provider: "daytona", workDir: WORK_DIR }, tools, prompt)).rejects.toThrow("sandbox unavailable");
   });
 });

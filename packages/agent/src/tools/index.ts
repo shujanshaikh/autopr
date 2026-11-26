@@ -6,6 +6,7 @@ import type { ToolParameters, ToolResult } from "@opencoredev/sandbox-sdk/tools"
 import { isNativeSandboxProvider } from "@autopr/config/sandbox-providers";
 
 import type { AgentToolName } from "@autopr/shared/agent-contract";
+import { isNotFoundToolText, isOutputReplayName } from "@autopr/shared/sandbox-tool-parts";
 import { getSandboxContext, type SandboxSessionOptions } from "../sandbox";
 import { createCuaComputerTool, type CuaComputerToolOptions } from "./computer";
 import { createSubAgentTool, type SubAgentToolOptions } from "./sub-agent";
@@ -19,21 +20,20 @@ export interface SandboxToolsSettings {
 }
 
 const OUTPUT_BYTES = 50 * 1_024;
+export const RUN_TIMEOUT_MINUTES = 10;
 
 /**
  * Sandbox SDK's limits default to 30 s commands and 16 KiB of output. Builds and
  * test suites need longer, and long-running servers belong in start_process.
  */
 const SANDBOX_TOOL_LIMITS: SandboxToolsOptions["limits"] = {
-  run: { timeoutMs: 10 * 60_000, maxOutputBytes: OUTPUT_BYTES },
+  run: { timeoutMs: RUN_TIMEOUT_MINUTES * 60_000, maxOutputBytes: OUTPUT_BYTES },
   read_file: { maxOutputBytes: OUTPUT_BYTES },
   process_logs: { maxOutputBytes: OUTPUT_BYTES },
 };
 
 type SdkTool = Tool<ToolParameters, ToolResult, Record<string, never>>;
 
-// Foreground output replays that process_logs reads by name; they belong to one tool set.
-const REPLAY_NAME = /^(?:run|read)_[0-9a-f]{32}$/;
 const MAX_PROCESS_NAME = 128;
 
 const shortHash = (value: string, length: number) =>
@@ -70,7 +70,8 @@ function scopeProcessNames(tools: Record<string, SdkTool>, owner: string) {
     ...logs,
     async *execute(input, options) {
       const read = (next: ToolParameters) => readLogs(next, options) as AsyncIterable<ToolResult>;
-      if (!("name" in input) || !REPLAY_NAME.test(input.name)) {
+      // Foreground output replays belong to the tool set that produced them, so they are not scoped.
+      if (!("name" in input) || !isOutputReplayName(input.name)) {
         yield* read(withScopedName(input));
         return;
       }
@@ -78,7 +79,7 @@ function scopeProcessNames(tools: Record<string, SdkTool>, owner: string) {
       // also be a background process the agent named that way. Try the process first.
       let last: ToolResult | undefined;
       for await (const output of read(withScopedName(input))) last = output;
-      if (last && !/^FAILED[\s\S]*\ncode=(?:not_found|file_not_found)\b/.test(last.text)) {
+      if (last && !isNotFoundToolText(last.text)) {
         yield last;
         return;
       }
@@ -158,12 +159,5 @@ function pickTools(tools: ToolSet, names: readonly AgentToolName[]): ToolSet {
   }));
 }
 
-export { AGENT_TOOL_NAMES, type AgentToolName } from "@autopr/shared/agent-contract";
-export type { CuaComputerToolOptions } from "./computer";
-export type {
-  RunSubAgent,
-  SubAgentInput,
-  SubAgentRunResult,
-  SubAgentTask,
-  SubAgentToolOptions,
-} from "./sub-agent";
+export type { AgentToolName } from "@autopr/shared/agent-contract";
+export type { RunSubAgent } from "./sub-agent";

@@ -4,27 +4,12 @@ const GROK_DEVICE_AUTHORIZATION_URL = "https://auth.x.ai/oauth2/device/code";
 const GROK_API_BASE_URL = "https://api.x.ai/v1";
 const GROK_OAUTH_SCOPE = "openid profile email offline_access grok-cli:access api:access";
 const GROK_DEVICE_CODE_GRANT_TYPE = "urn:ietf:params:oauth:grant-type:device_code";
-const USER_AGENT = "autopr/0.0.0";
+export const GROK_USER_AGENT = "autopr/0.0.0";
 const AUTH_HEADERS = {
   Accept: "application/json",
   "Content-Type": "application/x-www-form-urlencoded",
-  "User-Agent": USER_AGENT,
+  "User-Agent": GROK_USER_AGENT,
 };
-
-// OpenCode keeps provider availability separate from OAuth and sources its
-// xAI catalog from models.opencode.ai. Keep a local, harness-compatible
-// snapshot so a successful login never appears disconnected merely because
-// xAI's API-key-oriented /models endpoint rejects a subscription token.
-export const GROK_FALLBACK_MODELS = [
-  "grok-4.5",
-  "grok-build-0.1",
-  "grok-4.20-0309-reasoning",
-  "grok-4.20-0309-non-reasoning",
-  "grok-4.3",
-  "grok-4",
-  "grok-code-fast-1",
-  "grok-3-mini",
-] as const;
 
 export type GrokOAuthTokens = {
   accessToken: string;
@@ -146,7 +131,7 @@ export async function fetchGrokModels(
     headers: {
       Accept: "application/json",
       Authorization: `Bearer ${accessToken}`,
-      "User-Agent": USER_AGENT,
+      "User-Agent": GROK_USER_AGENT,
     },
   });
   const body = await readJsonRecord(response);
@@ -173,37 +158,35 @@ function normalizeGrokHarnessModels(models: readonly string[]) {
     ))];
 }
 
-export function grokAccessTokenIsExpiring(
-  token: string | undefined,
-  skewMs = 120_000,
-): boolean {
-  if (!token) return false;
-  const payload = token.split(".")[1];
-  if (!payload) return false;
-
+/** The claims of a JWT, or undefined when the token is not one. */
+function jwtClaims(token: string | undefined): Record<string, unknown> | undefined {
+  const payload = token?.split(".")[1];
+  if (!payload) return undefined;
   try {
-    const claims = JSON.parse(Buffer.from(payload, "base64url").toString("utf8")) as Record<string, unknown>;
-    return typeof claims.exp === "number" && claims.exp * 1000 <= Date.now() + Math.max(0, skewMs);
+    const claims: unknown = JSON.parse(Buffer.from(payload, "base64url").toString("utf8"));
+    return typeof claims === "object" && claims !== null ? claims as Record<string, unknown> : undefined;
   } catch {
-    return false;
+    return undefined;
   }
 }
 
-export function decodeGrokIdentity(token: string | undefined) {
-  if (!token) return {};
-  const payload = token.split(".")[1];
-  if (!payload) return {};
+/** Whether a JWT access token expires within two minutes. Tokens that are not JWTs never do. */
+/** How long before expiry a Grok access token counts as expired. */
+export const GROK_TOKEN_REFRESH_SKEW_MS = 120_000;
 
-  try {
-    const claims = JSON.parse(Buffer.from(payload, "base64url").toString("utf8")) as Record<string, unknown>;
-    return {
-      email: optionalString(claims.email),
-      name: optionalString(claims.name),
-      subject: optionalString(claims.sub),
-    };
-  } catch {
-    return {};
-  }
+export function grokAccessTokenIsExpiring(token: string | undefined): boolean {
+  const claims = jwtClaims(token);
+  return typeof claims?.exp === "number" && claims.exp * 1000 <= Date.now() + GROK_TOKEN_REFRESH_SKEW_MS;
+}
+
+export function decodeGrokIdentity(token: string | undefined) {
+  const claims = jwtClaims(token);
+  if (!claims) return {};
+  return {
+    email: optionalString(claims.email),
+    name: optionalString(claims.name),
+    subject: optionalString(claims.sub),
+  };
 }
 
 async function readJsonRecord(response: Response): Promise<Record<string, unknown>> {

@@ -53,7 +53,7 @@ function observationId(result: unknown): string {
 }
 
 describe("CUA computer tool input", () => {
-  const computer = createCuaComputerTool({ cacheKey: "computer-schema" });
+  const computer = createCuaComputerTool({ provider: "daytona", cacheKey: "computer-schema", workDir: "/home/daytona" });
 
   it("exposes one strict CUA action instead of legacy batches", () => {
     expect(safeParse(computer.inputSchema, { type: "screenshot" }).success).toBe(true);
@@ -164,7 +164,7 @@ describe("CUA computer execution", () => {
   });
 
   it("reuses one CUA client and captures atomic desktop state", async () => {
-    const computer = createCuaComputerTool({ cacheKey: "persistent-client" });
+    const computer = createCuaComputerTool({ provider: "daytona", cacheKey: "persistent-client", workDir: "/home/daytona" });
     if (!computer.execute) throw new Error("computer tool is not executable");
 
     const first = await computer.execute({ type: "screenshot" }, { toolCallId: "one", messages: [], context: {} });
@@ -185,7 +185,7 @@ describe("CUA computer execution", () => {
     mocks.getSandboxContext
       .mockResolvedValueOnce({ sandbox: { id: firstWrapper.id, runtime: firstWrapper }, workDir: "/workspace/repo" })
       .mockResolvedValueOnce({ sandbox: { id: secondWrapper.id, runtime: secondWrapper }, workDir: "/workspace/repo" });
-    const computer = createCuaComputerTool({ cacheKey: "refreshed-wrapper" });
+    const computer = createCuaComputerTool({ provider: "daytona", cacheKey: "refreshed-wrapper", workDir: "/home/daytona" });
     if (!computer.execute) throw new Error("computer tool is not executable");
 
     const shot = await computer.execute(
@@ -205,7 +205,7 @@ describe("CUA computer execution", () => {
   });
 
   it("rejects stale coordinates and translates cropped coordinates back to the screen", async () => {
-    const computer = createCuaComputerTool({ cacheKey: "observation-coordinates" });
+    const computer = createCuaComputerTool({ provider: "daytona", cacheKey: "observation-coordinates", workDir: "/home/daytona" });
     if (!computer.execute) throw new Error("computer tool is not executable");
     const cropped = await computer.execute(
       { type: "screenshot", region: { x: 10, y: 20, width: 40, height: 30 } },
@@ -240,7 +240,7 @@ describe("CUA computer execution", () => {
       if (command === "get_cursor_position") return { success: true, position: { x: 0, y: 0 } };
       return { success: true, effect: "confirmed" };
     });
-    const computer = createCuaComputerTool({ cacheKey: "drag-scale" });
+    const computer = createCuaComputerTool({ provider: "daytona", cacheKey: "drag-scale", workDir: "/home/daytona" });
     if (!computer.execute) throw new Error("computer tool is not executable");
     const shot = await computer.execute({ type: "screenshot" }, { toolCallId: "shot", messages: [], context: {} });
     await computer.execute({
@@ -257,7 +257,7 @@ describe("CUA computer execution", () => {
   });
 
   it("captures exactly one CUA frame after an action", async () => {
-    const computer = createCuaComputerTool({ cacheKey: "single-frame" });
+    const computer = createCuaComputerTool({ provider: "daytona", cacheKey: "single-frame", workDir: "/home/daytona" });
     if (!computer.execute) throw new Error("computer tool is not executable");
     const shot = await computer.execute({ type: "screenshot" }, { toolCallId: "shot", messages: [], context: {} });
     mocks.command.mockClear();
@@ -292,7 +292,7 @@ describe("CUA computer execution", () => {
       if (command === "copy_to_clipboard") return { success: true, content: "copied" };
       return { success: true, effect: "confirmed" };
     });
-    const computer = createCuaComputerTool({ cacheKey: "expanded-cua" });
+    const computer = createCuaComputerTool({ provider: "daytona", cacheKey: "expanded-cua", workDir: "/home/daytona" });
     if (!computer.execute) throw new Error("computer tool is not executable");
     const windows = await computer.execute({ type: "windows", app: "Chrome" }, { toolCallId: "windows", messages: [], context: {} });
     expect(metadata(windows)).toMatchObject({ windows: [{ id: 7, name: "Chrome" }] });
@@ -315,7 +315,7 @@ describe("CUA computer execution", () => {
   });
 
   it("returns per-action CUA trajectory diagnostics", async () => {
-    const computer = createCuaComputerTool({ cacheKey: "trajectory" });
+    const computer = createCuaComputerTool({ provider: "daytona", cacheKey: "trajectory", workDir: "/home/daytona" });
     if (!computer.execute) throw new Error("computer tool is not executable");
     const shot = await computer.execute({ type: "screenshot" }, { toolCallId: "shot", messages: [], context: {} });
     mocks.command.mockImplementation(async (command: string) => {
@@ -351,7 +351,7 @@ describe("CUA computer execution", () => {
   });
 
   it("keeps recording permission checks outside the sandbox", async () => {
-    const computer = createCuaComputerTool({ cacheKey: "recording-disabled" }, { recordingEnabled: false });
+    const computer = createCuaComputerTool({ provider: "daytona", cacheKey: "recording-disabled", workDir: "/home/daytona" }, { recordingEnabled: false });
     if (!computer.execute) throw new Error("computer tool is not executable");
     await expect(computer.execute(
       { type: "start_recording", title: "Unapproved demo" },
@@ -372,7 +372,7 @@ describe("CUA computer execution", () => {
         }
         return Promise.resolve({ success: true });
       });
-      const computer = createCuaComputerTool({ cacheKey: "timeout-quarantine" });
+      const computer = createCuaComputerTool({ provider: "daytona", cacheKey: "timeout-quarantine", workDir: "/home/daytona" });
       if (!computer.execute) throw new Error("computer tool is not executable");
       const timedOut = computer.execute({ type: "type", text: "x" }, { toolCallId: "type", messages: [], context: {} });
       const assertion = expect(timedOut).rejects.toThrow("Timed out running CUA computer action type");

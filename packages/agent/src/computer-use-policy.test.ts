@@ -13,8 +13,8 @@ describe("computerUsePolicy", () => {
     expect(computerUsePolicy({ provider: "e2b", computerUseEnabled: false, demoEnabled: true }).computer).toBe(false);
   });
 
-  it("allows recording only in demo mode, and treats legacy Daytona threads as desktop threads", () => {
-    expect(computerUsePolicy({}).computer).toEqual({ recordingEnabled: false });
+  it("allows recording only in demo mode", () => {
+    expect(computerUsePolicy({ provider: "daytona" }).computer).toEqual({ recordingEnabled: false });
     expect(computerUsePolicy({ provider: "daytona", demoEnabled: true }).computer).toEqual({ recordingEnabled: true });
   });
 });

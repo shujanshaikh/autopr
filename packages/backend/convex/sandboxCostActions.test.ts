@@ -1,25 +1,22 @@
 import { getFunctionName } from "convex/server";
-import { Sandbox, SandboxNotFoundError } from "e2b";
+import { getE2BSandboxInfo } from "@autopr/agent/sandbox";
 import { afterEach, describe, expect, it, vi } from "vite-plus/test";
 
 import { handlerOf } from "./lib/fakeDb.test-helper";
 import { syncOneSandboxCost } from "./sandboxCostActions";
 
-vi.mock("e2b", () => ({
-  Sandbox: { getInfo: vi.fn() },
-  SandboxNotFoundError: class extends Error {},
-}));
+vi.mock("@autopr/agent/sandbox", () => ({ getE2BSandboxInfo: vi.fn() }));
 
 const sync = handlerOf(syncOneSandboxCost);
 
 describe("E2B cost sync provider failures", () => {
   afterEach(() => { vi.unstubAllGlobals(); vi.unstubAllEnvs(); vi.clearAllMocks(); });
 
-  it.each([true, false])("treats only a confirmed sandbox 404 as deletion: %s", async (notFound) => {
+  it.each([true, false])("records a deleted sandbox as usage history, not a sync failure: %s", async (notFound) => {
     vi.stubEnv("E2B_API_KEY", "test-key");
     vi.stubGlobal("fetch", vi.fn().mockResolvedValue(Response.json([])));
-    vi.mocked(Sandbox).getInfo.mockRejectedValue(notFound
-      ? new SandboxNotFoundError("gone") : new Error("E2B request failed (500)"));
+    if (notFound) vi.mocked(getE2BSandboxInfo).mockResolvedValue(null);
+    else vi.mocked(getE2BSandboxInfo).mockRejectedValue(new Error("E2B request failed (500)"));
     const ctx = {
       runQuery: vi.fn().mockResolvedValue({ sandboxId: "sandbox-1", sandboxProvider: "e2b", status: "active" }),
       runMutation: vi.fn(),

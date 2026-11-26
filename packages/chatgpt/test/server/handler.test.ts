@@ -65,7 +65,7 @@ describe("createChatGPTHandler", () => {
       new Request(`${BASE}/responses`, {
         method: "POST",
         headers: { cookie, "content-type": "application/json" },
-        body: JSON.stringify({ input: "Tell me a joke?" }),
+        body: JSON.stringify({ model: "gpt-5.5", input: "Tell me a joke?" }),
       }),
     );
     expect(responses.status).toBe(200);
@@ -292,7 +292,7 @@ describe("createChatGPTHandler", () => {
         new Request(`${BASE}/responses`, {
           method: "POST",
           headers: { cookie, "content-type": "application/json" },
-          body: JSON.stringify({ input: "hi" }),
+          body: JSON.stringify({ model: "gpt-5.5", input: "hi" }),
         }),
       );
 
@@ -327,7 +327,7 @@ describe("createChatGPTHandler", () => {
           new Request(`${BASE}/responses`, {
             method: "POST",
             headers: { cookie, "content-type": "application/json" },
-            body: JSON.stringify({ input: "hi" }),
+            body: JSON.stringify({ model: "gpt-5.5", input: "hi" }),
           }),
         ).then((response) => response.status),
       ),

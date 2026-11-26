@@ -10,6 +10,7 @@
 
 import type * as crons from "../crons.js";
 import type * as imageUploads from "../imageUploads.js";
+import type * as lib_agentModels from "../lib/agentModels.js";
 import type * as lib_agentPersistence from "../lib/agentPersistence.js";
 import type * as lib_agentRun from "../lib/agentRun.js";
 import type * as lib_auth from "../lib/auth.js";
@@ -22,12 +23,15 @@ import type * as lib_errors from "../lib/errors.js";
 import type * as lib_gitStatus from "../lib/gitStatus.js";
 import type * as lib_gitWorkflow from "../lib/gitWorkflow.js";
 import type * as lib_githubPullRequest from "../lib/githubPullRequest.js";
+import type * as lib_grokModels from "../lib/grokModels.js";
+import type * as lib_projectRecency from "../lib/projectRecency.js";
 import type * as lib_projectSettings from "../lib/projectSettings.js";
 import type * as lib_r2 from "../lib/r2.js";
 import type * as lib_sandboxCommandOutput from "../lib/sandboxCommandOutput.js";
 import type * as lib_sandboxEnvironment from "../lib/sandboxEnvironment.js";
 import type * as lib_sandboxIdentity from "../lib/sandboxIdentity.js";
 import type * as lib_sandboxProvider from "../lib/sandboxProvider.js";
+import type * as lib_sleep from "../lib/sleep.js";
 import type * as lib_threadGitActions from "../lib/threadGitActions.js";
 import type * as lib_threadWorktree from "../lib/threadWorktree.js";
 import type * as lib_userSettings from "../lib/userSettings.js";
@@ -50,6 +54,7 @@ import type {
 declare const fullApi: ApiFromModules<{
   crons: typeof crons;
   imageUploads: typeof imageUploads;
+  "lib/agentModels": typeof lib_agentModels;
   "lib/agentPersistence": typeof lib_agentPersistence;
   "lib/agentRun": typeof lib_agentRun;
   "lib/auth": typeof lib_auth;
@@ -62,12 +67,15 @@ declare const fullApi: ApiFromModules<{
   "lib/gitStatus": typeof lib_gitStatus;
   "lib/gitWorkflow": typeof lib_gitWorkflow;
   "lib/githubPullRequest": typeof lib_githubPullRequest;
+  "lib/grokModels": typeof lib_grokModels;
+  "lib/projectRecency": typeof lib_projectRecency;
   "lib/projectSettings": typeof lib_projectSettings;
   "lib/r2": typeof lib_r2;
   "lib/sandboxCommandOutput": typeof lib_sandboxCommandOutput;
   "lib/sandboxEnvironment": typeof lib_sandboxEnvironment;
   "lib/sandboxIdentity": typeof lib_sandboxIdentity;
   "lib/sandboxProvider": typeof lib_sandboxProvider;
+  "lib/sleep": typeof lib_sleep;
   "lib/threadGitActions": typeof lib_threadGitActions;
   "lib/threadWorktree": typeof lib_threadWorktree;
   "lib/userSettings": typeof lib_userSettings;

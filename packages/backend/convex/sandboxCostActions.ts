@@ -1,5 +1,6 @@
 "use node";
 
+import { getE2BSandboxInfo } from "@autopr/agent/sandbox";
 import { resolvedSandboxProvider } from "@autopr/config/sandbox-providers";
 import { ConvexError, v } from "convex/values";
 
@@ -55,11 +56,7 @@ async function fetchAuthoritativeTotal(sandboxId: string, from: number, to: numb
 }
 
 async function fetchE2BMeteringSnapshot(sandboxId: string) {
-  const { Sandbox, SandboxNotFoundError } = await import("e2b");
-  const info = await Sandbox.getInfo(sandboxId, { requestTimeoutMs: 120_000 }).catch((error) => {
-    if (error instanceof SandboxNotFoundError) return null;
-    throw error;
-  });
+  const info = await getE2BSandboxInfo(sandboxId);
   if (!info) return null;
   return {
     cpuCount: info.cpuCount,

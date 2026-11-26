@@ -52,28 +52,28 @@ describe("createSandboxTools", () => {
 
   it.each(["daytona", "e2b", "boat"] as const)("gives %s the same Sandbox SDK tools", async (provider) => {
     useProvider(provider);
-    const tools = await createSandboxTools({ provider, cacheKey: "test" }, { subAgent: { run: vi.fn() } });
+    const tools = await createSandboxTools({ provider, cacheKey: "test", workDir: "/workspace/repo" }, { subAgent: { run: vi.fn() } });
     expect(Object.keys(tools)).toEqual([...SDK_TOOLS, "sub-agent"]);
   });
 
   it("keeps only the requested tools and refuses one it did not build", async () => {
     useProvider("boat");
-    const tools = await createSandboxTools({ provider: "boat" }, { only: ["read_file", "run"] });
+    const tools = await createSandboxTools({ provider: "boat", workDir: "/workspace/repo" }, { only: ["read_file", "run"] });
     expect(Object.keys(tools)).toEqual(["read_file", "run"]);
-    await expect(createSandboxTools({ provider: "boat" }, { only: ["run", "computer"] }))
+    await expect(createSandboxTools({ provider: "boat", workDir: "/workspace/repo" }, { only: ["run", "computer"] }))
       .rejects.toThrow("The computer tool is not available");
   });
 
   it("adds the desktop only where the sandbox has one", async () => {
     useProvider("daytona");
-    expect(Object.keys(await createSandboxTools({ provider: "daytona" }, { computer: {} }))).toContain("computer");
+    expect(Object.keys(await createSandboxTools({ provider: "daytona", workDir: "/workspace/repo" }, { computer: {} }))).toContain("computer");
     useProvider("boat");
-    expect(Object.keys(await createSandboxTools({ provider: "boat" }, { computer: {} }))).not.toContain("computer");
+    expect(Object.keys(await createSandboxTools({ provider: "boat", workDir: "/workspace/repo" }, { computer: {} }))).not.toContain("computer");
   });
 
   it("resolves paths from the working directory and keeps the agent inside it", async () => {
     useProvider("boat");
-    const tools = await createSandboxTools({ provider: "boat" });
+    const tools = await createSandboxTools({ provider: "boat", workDir: "/workspace/repo" });
 
     expect(await call(tools, "read_file", { path: "README.md" })).toContain("2: old line");
     expect(await call(tools, "edit_file", { path: "README.md", find: "old line", replace: "new line" }))
@@ -90,9 +90,9 @@ describe("createSandboxTools", () => {
     await box!.files.write("/workspace/a/.keep", "");
     await box!.files.write("/workspace/b/.keep", "");
     useProvider("boat", "/workspace/a");
-    const first = await createSandboxTools({ provider: "boat" });
+    const first = await createSandboxTools({ provider: "boat", workDir: "/workspace/repo" });
     useProvider("boat", "/workspace/b");
-    const second = await createSandboxTools({ provider: "boat" });
+    const second = await createSandboxTools({ provider: "boat", workDir: "/workspace/repo" });
 
     expect(await call(first, "start_process", { name: "dev", command: "serve" })).toMatch(/^OK /);
     expect(await call(second, "start_process", { name: "dev", command: "serve" })).toMatch(/^OK /);
@@ -114,8 +114,8 @@ describe("createSandboxTools", () => {
 
   it("keeps background process names apart between threads in one checkout", async () => {
     useProvider("boat");
-    const first = await createSandboxTools({ provider: "boat", cacheKey: "thread-a" });
-    const second = await createSandboxTools({ provider: "boat", cacheKey: "thread-b" });
+    const first = await createSandboxTools({ provider: "boat", cacheKey: "thread-a", workDir: "/workspace/repo" });
+    const second = await createSandboxTools({ provider: "boat", cacheKey: "thread-b", workDir: "/workspace/repo" });
 
     expect(await call(first, "start_process", { name: "dev", command: "serve" })).toMatch(/^OK /);
     expect(await call(second, "start_process", { name: "dev", command: "serve" })).toMatch(/^OK /);
@@ -126,7 +126,7 @@ describe("createSandboxTools", () => {
 
   it("reads a background process whose name looks like an output replay", async () => {
     useProvider("boat");
-    const tools = await createSandboxTools({ provider: "boat" });
+    const tools = await createSandboxTools({ provider: "boat", workDir: "/workspace/repo" });
     const name = `run_${"b".repeat(32)}`;
 
     expect(await call(tools, "start_process", { name, command: "serve" })).toMatch(/^OK /);
@@ -136,7 +136,7 @@ describe("createSandboxTools", () => {
 
   it("never maps a short name onto a hashed long one", async () => {
     useProvider("boat");
-    const tools = await createSandboxTools({ provider: "boat" });
+    const tools = await createSandboxTools({ provider: "boat", workDir: "/workspace/repo" });
     const long = "x".repeat(128);
     const lookalike = `h${createHash("sha256").update(long).digest("hex").slice(0, 32)}`;
 
@@ -150,7 +150,7 @@ describe("createSandboxTools", () => {
     // A relative root resolves against /workspace, as the SDK resolves it.
     useProvider("boat", "repo");
     await box!.files.write("/workspace/repo/a.ts", "one\ntwo\n");
-    const tools = await createSandboxTools({ provider: "boat" });
+    const tools = await createSandboxTools({ provider: "boat", workDir: "/workspace/repo" });
 
     const results = await Promise.all([
       call(tools, "edit_file", { path: "a.ts", find: "one", replace: "ONE" }),

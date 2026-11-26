@@ -1,5 +1,6 @@
 export {
   createChatGPTHandler,
+  REASONING_EFFORT_HEADER,
   type ChatGPTHandler,
   type RateLimitBucket,
 } from "./handler.ts";

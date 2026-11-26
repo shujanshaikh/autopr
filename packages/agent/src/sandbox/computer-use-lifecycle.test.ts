@@ -16,6 +16,16 @@ function processStatuses(initial: Partial<Record<ComputerUseProcessName, boolean
   );
 }
 
+/** A port probe that finds each port down once, as when its process needs a restart. */
+function downOncePerPort() {
+  const probed = new Set<number>();
+  return async (port: number) => {
+    const up = probed.has(port);
+    probed.add(port);
+    return up;
+  };
+}
+
 describe("Daytona computer-use lifecycle", () => {
   it("accepts partial aggregate status when every core desktop process is running", async () => {
     const statuses = processStatuses();
@@ -226,7 +236,7 @@ describe("Daytona computer-use lifecycle", () => {
       start: vi.fn(async () => undefined),
     };
 
-    await recoverComputerUseStream(computerUse, { pollIntervalMs: 0, timeoutMs: 10 });
+    await recoverComputerUseStream(computerUse, { pollIntervalMs: 0, timeoutMs: 10, probePort: downOncePerPort() });
 
     expect(computerUse.restartProcess.mock.calls).toEqual([["x11vnc"], ["novnc"]]);
     expect(computerUse.start).not.toHaveBeenCalled();
@@ -250,8 +260,9 @@ describe("Daytona computer-use lifecycle", () => {
       start: vi.fn(async () => undefined),
     };
 
-    const first = recoverComputerUseStream(computerUse, { pollIntervalMs: 0 });
-    const second = recoverComputerUseStream(computerUse, { pollIntervalMs: 0 });
+    const probePort = downOncePerPort();
+    const first = recoverComputerUseStream(computerUse, { pollIntervalMs: 0, probePort });
+    const second = recoverComputerUseStream(computerUse, { pollIntervalMs: 0, probePort });
     releaseRestart?.();
     await Promise.all([first, second]);
 
@@ -353,6 +364,7 @@ describe("Daytona computer-use lifecycle", () => {
     await expect(recoverComputerUseStream(computerUse, {
       pollIntervalMs: 0,
       timeoutMs: 0,
+      probePort: async () => true,
     })).rejects.toThrow(/x11vnc.*status=starting.*novnc.*status=starting/);
   });
 });

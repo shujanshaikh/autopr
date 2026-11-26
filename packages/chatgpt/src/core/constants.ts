@@ -25,12 +25,6 @@ export const AUTH_CLAIM = "https://api.openai.com/auth";
 export const DEVICE_CODE_TTL_MS = 15 * 60 * 1000;
 
 /**
- * Model used when a `/responses` request omits one. Supported models depend on
- * the user's plan and the `client_version` sent.
- */
-export const DEFAULT_MODEL = "gpt-6-sol";
-
-/**
  * Codex client version sent as the `client_version` query parameter. The
  * ChatGPT backend gates the available model set on this — omitting it (or
  * sending a stale value) makes every model report as "not supported". Bump

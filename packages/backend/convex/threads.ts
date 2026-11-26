@@ -69,7 +69,7 @@ export const create = mutation({
     const authorId = await requireUserId(ctx);
     const project = await requireOwnedProject(ctx, args.projectId, authorId);
     if (project.sandboxStatus !== "ready") {
-      throw new ConvexError({ code: "PROJECT_NOT_READY" });
+      throw new ConvexError({ code: "PROJECT_SANDBOX_NOT_READY" });
     }
 
     const agentSettings = project.agentSettings ?? DEFAULT_PROJECT_SETTINGS;
@@ -185,7 +185,7 @@ export const createFromGithubPullRequest = mutation({
   handler: async (ctx, args) => {
     const authorId = await requireUserId(ctx);
     const project = await requireOwnedProject(ctx, args.projectId, authorId);
-    if (project.sandboxStatus !== "ready") throw new ConvexError({ code: "PROJECT_NOT_READY" });
+    if (project.sandboxStatus !== "ready") throw new ConvexError({ code: "PROJECT_SANDBOX_NOT_READY" });
 
     const existing = (await ctx.db.query("threads")
       .withIndex("by_author_project", (q) => q.eq("authorId", authorId).eq("projectId", args.projectId))
@@ -873,31 +873,6 @@ export const recordAgentRunIssue = mutation({
     const thread = await requireOwnedThread(ctx, args.threadId);
 
     return await applyRunIssue(ctx, thread, args.issue);
-  },
-});
-
-/** Compatibility endpoint for runs started before the Trigger.dev deployment. */
-export const recordWorkflowIssue = mutation({
-  args: {
-    threadId: v.string(),
-    issue: v.object({
-      workflowRunId: v.string(),
-      stepName: v.optional(v.string()),
-      attempt: v.optional(v.number()),
-      retryCount: v.optional(v.number()),
-      message: v.string(),
-      errorStack: v.optional(v.string()),
-      occurredAt: v.number(),
-    }),
-  },
-  handler: async (ctx, args) => {
-    const { workflowRunId, ...issue } = args.issue;
-    const thread = await requireOwnedThread(ctx, args.threadId);
-
-    return await applyRunIssue(ctx, thread, {
-      ...issue,
-      runId: workflowRunId,
-    });
   },
 });
 

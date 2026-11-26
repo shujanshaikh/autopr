@@ -2,6 +2,7 @@ import { sandboxProviderLabel, type SandboxProvider } from "@autopr/config/sandb
 import type { ModelMessage } from "ai";
 
 import type { AgentToolName } from "@autopr/shared/agent-contract";
+import { RUN_TIMEOUT_MINUTES } from "./tools";
 
 const TOOL_SNIPPETS: Record<AgentToolName, string> = {
   run: "Run a shell command inside the selected sandbox and wait for it to exit",
@@ -18,7 +19,7 @@ const TOOL_SNIPPETS: Record<AgentToolName, string> = {
 const TOOL_PROMPT_GUIDELINES: Partial<Record<AgentToolName, string[]>> = {
   run: [
     "Use run for package installs, scripts, tests, Git, and searches. Search contents with git grep -n and list files with git ls-files, which skip ignored files such as node_modules; use grep -rn or find outside a Git repository.",
-    "run waits for the command to exit, for up to 10 minutes. Never use it for dev servers, watchers, or tail -f; use start_process.",
+    `run waits for the command to exit, for up to ${RUN_TIMEOUT_MINUTES} minutes. Never use it for dev servers, watchers, or tail -f; use start_process.`,
     "Prefer the package manager and scripts already present in the repository.",
     "When a command fails, read the error, adjust based on evidence, and avoid repeating the same command unchanged.",
   ],

@@ -5,7 +5,6 @@
   "type": "module",
   "exports": {
     "./tsconfig.base.json": "./tsconfig.base.json",
-    "./sandbox-network-policy": "./sandbox-network-policy.ts",
     "./sandbox-providers": "./sandbox-providers.ts"
   }
 }

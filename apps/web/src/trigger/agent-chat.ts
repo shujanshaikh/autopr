@@ -19,7 +19,9 @@ import {
   type StoredMessageRow,
 } from "#/lib/chat-messages";
 import { revokeAgentModelGrant } from "#/lib/agent-auth-runtime-server";
-import { isAgentReasoningEffortSupported } from "#/lib/agent-models";
+import { isAgentReasoningEffortSupported } from "@autopr/backend/convex/lib/agentModels";
+import { REASONING_EFFORTS } from "@autopr/backend/convex/lib/codexModels";
+import { GROK_REASONING_EFFORTS } from "@autopr/backend/convex/lib/grokModels";
 import {
   AGENT_CHAT_TASK_ID,
   type AgentChatClientData,
@@ -34,11 +36,10 @@ const agentChatClientDataSchema = z.object({
   threadId: z.string().min(1),
   sandboxCacheKey: z.string().min(1),
   sandboxId: z.string().min(1).optional(),
-  sandboxProvider: z.enum(sandboxProviders).default("daytona"),
-  sandboxWorkDir: z.string().min(1).optional(),
+  sandboxProvider: z.enum(sandboxProviders),
+  sandboxWorkDir: z.string().min(1),
   repoUrl: z.string().min(1).optional(),
   repoBranch: z.string().min(1).optional(),
-  repoName: z.string().min(1).optional(),
   persistenceToken: z.string().min(1),
   demoEnabled: z.boolean().optional(),
   computerUseEnabled: z.boolean().optional(),
@@ -47,7 +48,7 @@ const agentChatClientDataSchema = z.object({
     z.object({
       provider: z.literal("openai-codex"),
       modelId: z.string().min(1),
-      reasoningEffort: z.string().min(1),
+      reasoningEffort: z.enum(REASONING_EFFORTS),
       promptCacheKey: z.string().min(1).optional(),
       credentialsGrantId: z.string().min(1),
       credentialsGrantContext: z.object({
@@ -59,7 +60,7 @@ const agentChatClientDataSchema = z.object({
     z.object({
       provider: z.literal("xai"),
       modelId: z.string().min(1),
-      reasoningEffort: z.enum(["low", "medium", "high", "xhigh"]).optional(),
+      reasoningEffort: z.enum(GROK_REASONING_EFFORTS).optional(),
       promptCacheKey: z.string().min(1).optional(),
       credentialsGrantId: z.string().min(1),
       credentialsGrantContext: z.object({

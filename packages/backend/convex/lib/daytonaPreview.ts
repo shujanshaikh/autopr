@@ -1,12 +1,10 @@
+import { sleep } from "./sleep";
+
 const PREVIEW_PROBE_TIMEOUT_MS = 3_000;
 const PREVIEW_ROUTE_TIMEOUT_MS = 15_000;
 const PREVIEW_ROUTE_RETRY_DELAYS_MS = [0, 250, 500, 1_000, 2_000, 3_000, 4_000] as const;
 
 type PreviewRouteProbe = (url: string) => Promise<number>;
-
-function delay(ms: number): Promise<void> {
-  return ms > 0 ? new Promise((resolve) => setTimeout(resolve, ms)) : Promise.resolve();
-}
 
 async function probePreviewRoute(url: string): Promise<number> {
   const controller = new AbortController();
@@ -57,7 +55,7 @@ export async function waitForPreviewRoute(
 
   for (const retryDelayMs of retryDelaysMs) {
     if (Date.now() + retryDelayMs > deadline) break;
-    await delay(retryDelayMs);
+    await sleep(retryDelayMs);
     try {
       const status = await probe(url);
       lastStatus = status;

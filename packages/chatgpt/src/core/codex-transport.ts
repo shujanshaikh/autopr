@@ -1,7 +1,7 @@
+import { isRecord } from "@autopr/shared/is-record";
 import type { ResolvedConfig } from "./config.ts";
 import { requestHeaderSignal } from "./internal/request-signal.ts";
 import { safeText } from "./internal/http.ts";
-import { isRecord } from "./internal/is-record.ts";
 import { DEFAULT_CODEX_INSTRUCTIONS, REASONING_ENCRYPTED_CONTENT } from "./constants.ts";
 import { ChatGPTAuthError } from "./errors.ts";
 import type { FetchLike } from "./types.ts";

@@ -1,3 +1,4 @@
+import { firstUserMessageForTitle } from "@autopr/shared/thread-title";
 import { ConvexError, v } from "convex/values";
 import type { UIMessage } from "ai";
 
@@ -53,28 +54,6 @@ const agentUIMessageValidator = v.object({
   parts: v.array(v.any()),
   metadata: v.optional(v.any()),
 });
-
-function isRecord(value: unknown): value is Record<string, unknown> {
-  return typeof value === "object" && value !== null && !Array.isArray(value);
-}
-
-function messageTextForTitle(parts: readonly unknown[]) {
-  const textParts: string[] = [];
-  let hasFile = false;
-
-  for (const part of parts) {
-    if (!isRecord(part) || typeof part.type !== "string") continue;
-
-    if (part.type === "text" && typeof part.text === "string" && part.text.trim()) {
-      textParts.push(part.text.trim());
-    } else if (part.type === "file") {
-      hasFile = true;
-    }
-  }
-
-  if (textParts.length > 0) return textParts.join("\n");
-  return hasFile ? "Review the attached image" : null;
-}
 
 function assistantPartsObjectKey(authorId: string, threadId: string, messageId: string, sha256: string) {
   return [
@@ -234,7 +213,7 @@ export const getFirstUserMessageForTitle = query({
       .filter((q) => q.eq(q.field("role"), "user"));
 
     for await (const message of messages) {
-      const text = messageTextForTitle(message.parts);
+      const text = firstUserMessageForTitle([message]);
       if (text) return text;
     }
 

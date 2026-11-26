@@ -31,34 +31,8 @@ export function sandboxUserHome(provider: SandboxProvider): string {
   return provider === "instabox" ? INSTABOX_SANDBOX_WORKDIR : SDK_SANDBOX_WORKDIR;
 }
 
-function repoNameFromUrl(repoUrl?: string): string | undefined {
-  if (!repoUrl) {
-    return undefined;
-  }
-
-  try {
-    const url = new URL(repoUrl);
-    const segments = url.pathname.split("/").filter(Boolean);
-    const segment = segments[segments.length - 1];
-    return segment?.replace(/\.git$/i, "");
-  } catch {
-    const segments = repoUrl.split(/[/:]/).filter(Boolean);
-    const segment = segments[segments.length - 1];
-    return segment?.replace(/\.git$/i, "");
-  }
-}
-
-export function sandboxRepositoryDirectoryName(options: {
-  repoName?: string;
-  repoUrl?: string;
-}): string {
-  const candidate = options.repoName ?? repoNameFromUrl(options.repoUrl);
-
-  if (!candidate?.trim()) {
-    throw new Error("Repository name or URL is required to resolve the sandbox repository path.");
-  }
-
-  const cleaned = candidate
+function repositoryDirectoryName(repoName: string): string {
+  const cleaned = repoName
     .trim()
     .replace(/\.git$/i, "")
     .replace(/[^A-Za-z0-9._-]+/g, "-")
@@ -72,10 +46,6 @@ export function sandboxRepositoryDirectoryName(options: {
   return cleaned;
 }
 
-export function sandboxRepositoryPath(sandboxWorkDir: string, repoDirectoryName: string): string {
-  return `${sandboxWorkDir.replace(/\/+$/, "")}/${repoDirectoryName}`;
-}
-
 /**
  * A project's main checkout: the path recorded when its sandbox was
  * provisioned, else where provisioning clones it.
@@ -85,9 +55,6 @@ export function projectRepositoryPath(project: {
   sandboxProvider?: SandboxProvider;
   repoName: string;
 }): string {
-  return project.sandboxWorkDir?.trim()
-    || sandboxRepositoryPath(
-      sandboxDefaultWorkDir(resolvedSandboxProvider(project.sandboxProvider)),
-      sandboxRepositoryDirectoryName({ repoName: project.repoName }),
-    );
+  const workDir = sandboxDefaultWorkDir(resolvedSandboxProvider(project.sandboxProvider)).replace(/\/+$/, "");
+  return project.sandboxWorkDir?.trim() || `${workDir}/${repositoryDirectoryName(project.repoName)}`;
 }

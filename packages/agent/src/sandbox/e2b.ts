@@ -6,14 +6,13 @@ import {
   Secret,
 } from "e2b";
 
-import type { SandboxSessionOptions } from "./index";
 import { SandboxRuntimeNotStartedError } from "./errors";
 import { E2B_SANDBOX_WORKDIR, SANDBOX_IDLE_MINUTES } from "./repo-path";
 import { shellQuote } from "./shell";
 
 /** How long an E2B sandbox stays running without activity before it pauses. */
-export const E2B_TIMEOUT_MS = SANDBOX_IDLE_MINUTES * 60_000;
-export const E2B_REQUEST_TIMEOUT_MS = 120_000;
+const E2B_TIMEOUT_MS = SANDBOX_IDLE_MINUTES * 60_000;
+const E2B_REQUEST_TIMEOUT_MS = 120_000;
 const E2B_DESKTOP_COMMAND = "/opt/autopr/bin/autopr-desktop";
 const E2B_RECORDINGS_DIR = `${E2B_SANDBOX_WORKDIR}/.autopr/recordings`;
 const E2B_PREVIEW_GATEWAY_PORT = 6_090;
@@ -57,7 +56,7 @@ function metadataName(metadata: Record<string, string>): string | undefined {
   return value?.trim() || undefined;
 }
 
-function e2bMetadata(options: SandboxSessionOptions): Record<string, string> {
+function e2bMetadata(options: { name?: string; labels?: Record<string, string> }): Record<string, string> {
   return {
     ...options.labels,
     ...(options.name ? { autoprSandboxName: options.name } : {}),
@@ -377,6 +376,15 @@ export class E2BSandboxRuntime {
     deleteSession: async (sessionId: string): Promise<unknown> => ({ sessionId }),
   };
 
+  /** Opens a finished recording's video, refusing one larger than `maxBytes` before reading it. */
+  async readRecordingVideo(recordingId: string, options: { maxBytes: number; idleTimeoutMs: number }) {
+    const path = e2bRecordingFiles(recordingId).video;
+    const { size } = await this.sdk.files.getInfo(path);
+    if (size > options.maxBytes) throw new Error("Recording exceeds the maximum upload size.");
+    const stream = await this.sdk.files.read(path, { format: "stream", streamIdleTimeoutMs: options.idleTimeoutMs });
+    return { stream, size };
+  }
+
   async commandEnvironment(overrides?: Record<string, string>): Promise<Record<string, string> | undefined> {
     const inherited = await this.sdk.files.read(E2B_ENV_MANIFEST).then((raw) => {
       const parsed: unknown = JSON.parse(raw);
@@ -416,28 +424,31 @@ function pruneAdapters(now = Date.now()): void {
   }
 }
 
-export async function createE2BSandbox(
-  options: SandboxSessionOptions & { snapshot: string },
-): Promise<E2BSandboxRuntime> {
+/** Connects to an E2B sandbox, resuming it when it is paused. */
+export async function connectE2BSandbox(sandboxId: string): Promise<E2BSandboxRuntime> {
   pruneAdapters();
-  if (options.sandboxId) {
-    const cached = adapters.get(options.sandboxId);
-    if (cached && cached.expiresAt > Date.now()) return cached.adapter;
-    const [sdk, info] = await Promise.all([
-      E2BSdkSandbox.connect(options.sandboxId, {
-        timeoutMs: E2B_TIMEOUT_MS,
-        requestTimeoutMs: E2B_REQUEST_TIMEOUT_MS,
-      }),
-      E2BSdkSandbox.getInfo(options.sandboxId, { requestTimeoutMs: E2B_REQUEST_TIMEOUT_MS }),
-    ]);
-    const adapter = new E2BSandboxRuntime(sdk, info);
-    adapters.set(options.sandboxId, { adapter, expiresAt: Date.now() + ADAPTER_CACHE_MS });
-    pruneAdapters();
-    return adapter;
-  }
+  const cached = adapters.get(sandboxId);
+  if (cached && cached.expiresAt > Date.now()) return cached.adapter;
+  const [sdk, info] = await Promise.all([
+    E2BSdkSandbox.connect(sandboxId, {
+      timeoutMs: E2B_TIMEOUT_MS,
+      requestTimeoutMs: E2B_REQUEST_TIMEOUT_MS,
+    }),
+    E2BSdkSandbox.getInfo(sandboxId, { requestTimeoutMs: E2B_REQUEST_TIMEOUT_MS }),
+  ]);
+  const adapter = new E2BSandboxRuntime(sdk, info);
+  adapters.set(sandboxId, { adapter, expiresAt: Date.now() + ADAPTER_CACHE_MS });
+  pruneAdapters();
+  return adapter;
+}
 
-  const template = options.snapshot;
-  const sdk = await E2BSdkSandbox.create(template, {
+export async function createE2BSandbox(options: {
+  template: string;
+  name?: string;
+  labels?: Record<string, string>;
+}): Promise<E2BSandboxRuntime> {
+  pruneAdapters();
+  const sdk = await E2BSdkSandbox.create(options.template, {
     timeoutMs: E2B_TIMEOUT_MS,
     requestTimeoutMs: E2B_REQUEST_TIMEOUT_MS,
     metadata: e2bMetadata(options),
@@ -449,13 +460,37 @@ export async function createE2BSandbox(
   });
   const adapter = new E2BSandboxRuntime(sdk, {
     name: options.name,
-    templateId: template,
+    templateId: options.template,
     state: "running",
     metadata: e2bMetadata(options),
   });
   adapters.set(adapter.id, { adapter, expiresAt: Date.now() + ADAPTER_CACHE_MS });
   pruneAdapters();
   return adapter;
+}
+
+/** E2B's view of a sandbox, including its size and run window, or null once it no longer exists. */
+export async function getE2BSandboxInfo(sandboxId: string) {
+  try {
+    return await E2BSdkSandbox.getInfo(sandboxId, { requestTimeoutMs: E2B_REQUEST_TIMEOUT_MS });
+  } catch (error) {
+    if (error instanceof SandboxNotFoundError) return null;
+    throw error;
+  }
+}
+
+export async function getE2BSandboxStatus(sandboxId: string) {
+  const { state } = await E2BSdkSandbox.getInfo(sandboxId, { requestTimeoutMs: E2B_REQUEST_TIMEOUT_MS });
+  return {
+    status: state === "running" ? "started" as const : state === "paused" ? "stopped" as const : "unknown" as const,
+    rawState: state,
+  };
+}
+
+/** Pauses an E2B sandbox with its memory, so the next connection resumes it. */
+export async function pauseE2BSandbox(sandboxId: string): Promise<void> {
+  adapters.delete(sandboxId);
+  await E2BSdkSandbox.pause(sandboxId, { keepMemory: true, requestTimeoutMs: E2B_REQUEST_TIMEOUT_MS });
 }
 
 export async function getE2BSandboxWithoutStarting(sandboxId: string): Promise<E2BSandboxRuntime> {

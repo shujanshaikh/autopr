@@ -48,8 +48,8 @@ export async function executeSandboxCommand(
     cwd?: string;
     timeout?: number;
     env?: Record<string, string>;
-    sandboxOptions?: SandboxSessionOptions;
-  } = {},
+    sandboxOptions: SandboxSessionOptions;
+  },
 ): Promise<SandboxCommandResult> {
   const { sandbox, workDir } = await getSandboxContext(options.sandboxOptions);
   const requestedTimeout = normalizeCommandTimeout(options.timeout);

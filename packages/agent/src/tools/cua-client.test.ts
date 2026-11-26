@@ -85,8 +85,9 @@ describe("CUA gateway response parsing", () => {
   });
 });
 
+const sandboxOptions = { provider: "daytona" as const, workDir: "/home/daytona" };
+
 describe("CUA client configuration", () => {
-  const sandbox = {} as NativeSandboxRuntime;
   const requiredCommandNames = [
     "version", "open", "get_current_window_id", "get_application_windows", "get_window_name", "get_window_size",
     "get_window_position", "activate_window", "maximize_window", "move_cursor", "left_click", "middle_click", "right_click",
@@ -96,20 +97,6 @@ describe("CUA client configuration", () => {
   const cursorCommandNames = [
     "get_agent_cursor_state",
   ];
-
-  it("rejects privileged and invalid gateway ports", () => {
-    expect(() => new CuaComputerClient(sandbox, {}, { serverPort: 80 }))
-      .toThrow("Invalid CUA gateway port: 80");
-    expect(() => new CuaComputerClient(sandbox, {}, { serverPort: 65_536 }))
-      .toThrow("Invalid CUA gateway port: 65536");
-  });
-
-  it("rejects unsafe request timeouts", () => {
-    expect(() => new CuaComputerClient(sandbox, {}, { requestTimeoutMs: 500 }))
-      .toThrow("Invalid CUA gateway request timeout: 500");
-    expect(() => new CuaComputerClient(sandbox, {}, { requestTimeoutMs: 120_001 }))
-      .toThrow("Invalid CUA gateway request timeout: 120001");
-  });
 
   it("fails closed on Driver refusals while preserving suspected no-op evidence", async () => {
     const getSignedPreviewUrl = vi.fn(async () => ({ url: "https://cua.test/token/" }));
@@ -123,7 +110,7 @@ describe("CUA client configuration", () => {
     vi.stubGlobal("fetch", fetchMock);
     const client = new CuaComputerClient(
       { getSignedPreviewUrl } as unknown as NativeSandboxRuntime,
-      {},
+      sandboxOptions,
     );
 
     await expect(client.command("left_click", { x: 1, y: 2 }))
@@ -146,7 +133,7 @@ describe("CUA client configuration", () => {
     vi.stubGlobal("fetch", fetchMock);
     const client = new CuaComputerClient(
       { getSignedPreviewUrl } as unknown as NativeSandboxRuntime,
-      {},
+      sandboxOptions,
     );
 
     await expect(client.command("get_screen_size")).resolves.toMatchObject({
@@ -164,7 +151,7 @@ describe("CUA client configuration", () => {
     vi.stubGlobal("fetch", fetchMock);
     const client = new CuaComputerClient(
       { getSignedPreviewUrl } as unknown as NativeSandboxRuntime,
-      {},
+      sandboxOptions,
     );
 
     await expect(client.command("left_click", { x: 1, y: 2 }))
@@ -188,15 +175,14 @@ describe("CUA client configuration", () => {
     vi.stubGlobal("fetch", fetchMock);
     const client = new CuaComputerClient(
       { getSignedPreviewUrl } as unknown as NativeSandboxRuntime,
-      {},
-      { requestTimeoutMs: 1_000 },
+      sandboxOptions,
     );
 
     const command = client.command("left_click", { x: 1, y: 2 });
     const rejected = expect(command).rejects.toThrow(
-      "CUA gateway request timed out after 1000ms",
+      "CUA gateway request timed out after 55000ms",
     );
-    await vi.advanceTimersByTimeAsync(1_000);
+    await vi.advanceTimersByTimeAsync(55_000);
 
     await rejected;
     expect(fetchMock).toHaveBeenCalledOnce();
@@ -232,7 +218,7 @@ describe("CUA client configuration", () => {
       });
     }));
 
-    const client = new CuaComputerClient({ getSignedPreviewUrl } as unknown as NativeSandboxRuntime, {});
+    const client = new CuaComputerClient({ getSignedPreviewUrl } as unknown as NativeSandboxRuntime, sandboxOptions);
     await expect(client.inspect()).resolves.toEqual({
       status: "ok",
       os_type: "linux",
@@ -293,7 +279,7 @@ describe("CUA client configuration", () => {
       return new Response('data: {"success":true}\n\n');
     }));
 
-    const client = new CuaComputerClient({ getSignedPreviewUrl } as unknown as NativeSandboxRuntime, {});
+    const client = new CuaComputerClient({ getSignedPreviewUrl } as unknown as NativeSandboxRuntime, sandboxOptions);
     await expect(client.ensureReady()).resolves.toMatchObject({
       backend: "cua-driver",
       cursor: {
@@ -358,7 +344,7 @@ describe("CUA client configuration", () => {
     const client = new CuaComputerClient({
       id: "embedded-cursorless-sandbox",
       getSignedPreviewUrl,
-    } as unknown as NativeSandboxRuntime, {});
+    } as unknown as NativeSandboxRuntime, sandboxOptions);
 
     await expect(client.ensureReady()).resolves.toMatchObject({
       backend: "cua-driver",
@@ -429,7 +415,7 @@ describe("CUA client configuration", () => {
       return new Response('data: {"success":true}\n\n');
     }));
 
-    const client = new CuaComputerClient({ getSignedPreviewUrl } as unknown as NativeSandboxRuntime, {});
+    const client = new CuaComputerClient({ getSignedPreviewUrl } as unknown as NativeSandboxRuntime, sandboxOptions);
     await expect(client.ensureReady()).resolves.toMatchObject({
       cursor: {
         enabled: false,
@@ -494,7 +480,7 @@ describe("CUA client configuration", () => {
     const client = new CuaComputerClient({
       id: "legacy-cursor-disable-failure",
       getSignedPreviewUrl,
-    } as unknown as NativeSandboxRuntime, {});
+    } as unknown as NativeSandboxRuntime, sandboxOptions);
     await expect(client.ensureReady()).rejects.toThrow(
       "Could not disable the labeled legacy cursor: CUA gateway command failed: overlay did not stop",
     );
@@ -541,7 +527,7 @@ describe("CUA client configuration", () => {
     const client = new CuaComputerClient({
       id: "capture-miss-sandbox",
       getSignedPreviewUrl,
-    } as unknown as NativeSandboxRuntime, {});
+    } as unknown as NativeSandboxRuntime, sandboxOptions);
     await expect(client.ensureReady()).resolves.toMatchObject({
       backend: "cua-driver",
       cursor: {
@@ -584,7 +570,7 @@ describe("CUA client configuration", () => {
     const client = new CuaComputerClient({
       id: "native-fallback-sandbox",
       getSignedPreviewUrl,
-    } as unknown as NativeSandboxRuntime, {});
+    } as unknown as NativeSandboxRuntime, sandboxOptions);
     await expect(client.ensureReady()).resolves.toMatchObject({
       backend: "native",
       cursor: {
@@ -633,7 +619,7 @@ describe("CUA client configuration", () => {
     const client = new CuaComputerClient({
       id: "concurrent-recovery-sandbox",
       getSignedPreviewUrl,
-    } as unknown as NativeSandboxRuntime, {});
+    } as unknown as NativeSandboxRuntime, sandboxOptions);
     const first = client.ensureReady();
     const second = client.ensureReady();
     let secondSettled = false;
@@ -661,7 +647,7 @@ describe("CUA client configuration", () => {
     const client = new CuaComputerClient({
       id: "failed-recovery-retry-sandbox",
       getSignedPreviewUrl,
-    } as unknown as NativeSandboxRuntime, {});
+    } as unknown as NativeSandboxRuntime, sandboxOptions);
 
     await expect(client.ensureReady()).rejects.toThrow("transient startup failure");
     await expect(client.ensureReady()).rejects.toThrow("transient startup failure");

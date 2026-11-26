@@ -1,3 +1,5 @@
+import { isRecord } from "@autopr/shared/is-record";
+import { comparableSandboxToolText } from "@autopr/shared/sandbox-tool-parts";
 import type {
   ModelMessage,
   PrepareStepFunction,
@@ -96,22 +98,9 @@ export function detectRepeatedToolLoop(steps: Array<StepResult<ToolSet>>): Agent
   return undefined;
 }
 
-// Sandbox SDK metadata that names a one-off output replay: after `output:` for a
-// truncated run, and after the sha line for a long read_file page.
-const RUN_REPLAY = /^((?:OK|FAILED)[^\n]*\noutput:\nname=)run_[0-9a-f]{32}( cursor=0 use=process_logs\n)/;
-const READ_REPLAY = /^(OK[^\n]*\noutput:\nsha=[0-9a-f]+ lines=\d+ nextOffset=\S+\nname=)read_[0-9a-f]{32}( cursor=0 use=process_logs\n)/;
-
-/**
- * Sandbox SDK results start with "OK|FAILED <detail> <seconds>s", and a long
- * result names a one-off output replay. Drop both before comparing two results.
- */
 function comparableOutput(toolName: string, output: unknown): unknown {
   if (!isRecord(output) || typeof output.text !== "string") return output;
-  let text = output.text.replace(/^((?:OK|FAILED)\b[^\n]*?) \d+(?:\.\d+)?s\b/, "$1");
-  // A run only names a replay when its output was cut.
-  if (toolName === "run" && text.includes(" bytes cut, use process_logs]")) text = text.replace(RUN_REPLAY, "$1replay$2");
-  if (toolName === "read_file") text = text.replace(READ_REPLAY, "$1replay$2");
-  return { ...output, text };
+  return { ...output, text: comparableSandboxToolText(toolName, output.text) };
 }
 
 function isFailedToolOutput(output: unknown): boolean {
@@ -141,10 +130,6 @@ function normalizeJson(value: unknown, seen: WeakSet<object>): unknown {
       .sort(([left], [right]) => left.localeCompare(right))
       .map(([key, item]) => [key, normalizeJson(item, seen)]),
   );
-}
-
-function isRecord(value: unknown): value is Record<string, unknown> {
-  return typeof value === "object" && value !== null && !Array.isArray(value);
 }
 
 function toolLoopNotice(detection: AgentToolLoopDetection): ModelMessage {

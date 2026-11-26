@@ -13,7 +13,6 @@ vi.mock("@autopr/agent/sandbox", () => ({
   E2B_ENV_MANIFEST: "/home/autopr/.autopr/environment.json",
 }));
 vi.mock("e2b", () => ({
-  Sandbox: {},
   Secret: { create: mocks.createSecret, destroy: mocks.destroySecret },
 }));
 
