@@ -1,5 +1,5 @@
 import { createFileRoute } from "@tanstack/react-router";
-import { createGrantLifecycle } from "@autopr/agent/grant-lifecycle";
+
 import { api } from "@autopr/backend/convex/_generated/api";
 import { idempotencyKeys, tasks } from "@trigger.dev/sdk";
 import { convertToModelMessages, type UIMessage } from "ai";
@@ -7,6 +7,7 @@ import { nanoid } from "nanoid";
 import { z } from "zod";
 
 import { createAgentPersistenceGrant } from "#/lib/agent-persistence";
+import { createGrantLifecycle } from "#/lib/grant-lifecycle";
 import { isRecord } from "#/lib/is-record";
 import {
   ApiError,
