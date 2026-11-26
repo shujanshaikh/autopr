@@ -1,5 +1,6 @@
 import { createFileRoute } from "@tanstack/react-router";
 import { api } from "@autopr/backend/convex/_generated/api";
+import { resolvedSandboxProvider } from "@autopr/backend/convex/lib/sandboxProvider";
 import {
   fetchGithubPullRequestDetail,
   fetchGithubPullRequestChecks,
@@ -8,29 +9,48 @@ import {
   fetchGithubPullRequests,
   GithubApiError,
   resolveGithubPullRequest,
-} from "@autopr/backend/convex/lib/github_oauth";
+} from "#/lib/github-api";
 import {
   githubRepositoriesMatch,
   parseGithubPullRequestReference,
 } from "@autopr/backend/convex/lib/githubPullRequest";
 import { z } from "zod";
 
+import { ApiError, flatErrorResponse, toApiError } from "#/lib/api-route-server";
 import { convexMutation, convexQuery } from "#/lib/convex-server";
-import { materializeGithubPullRequestWorktree } from "#/lib/daytona-project-sandbox";
 import {
   getGithubOAuthToken,
   getGithubRepositoryTokenForFullName,
-  GithubConnectionError,
   requireWorkOSAuth,
   safeErrorMessage,
 } from "#/lib/github-oauth-server";
+import { checkoutPullRequestWorktree, openSandboxRepo } from "#/lib/sandbox-git-server";
 
-async function GET(_req: Request, { params }: { params: Promise<{ projectId: string }> }) {
-  const { projectId } = await params;
+/** Maps GitHub API failures to what the caller may see; anything else uses `fallback`. */
+function pullRequestErrorResponse(
+  error: unknown,
+  fallback: { status: number; code: string; message: string },
+  conflictStatuses: readonly number[] = [],
+) {
+  if (error instanceof GithubApiError) {
+    const status = error.status === 404 || error.status === 403 || conflictStatuses.includes(error.status)
+      ? error.status
+      : 502;
+    const message = error.status === 404
+      ? "The pull request was not found or your GitHub account cannot access it."
+      : error.status === 403
+        ? "Your GitHub account does not have permission to read this pull request."
+        : error.message;
+    return flatErrorResponse(new ApiError(status, "GITHUB_PULL_REQUEST_UNAVAILABLE", message));
+  }
+  return flatErrorResponse(toApiError(error, fallback));
+}
+
+async function GET(_req: Request, { projectId }: { projectId: string }) {
   const project = await convexQuery(api.projects.get, { projectId });
 
   if (!project) {
-    return Response.json({ error: "Project not found." }, { status: 404 });
+    return flatErrorResponse(new ApiError(404, "PROJECT_NOT_FOUND", "Project not found."));
   }
 
   try {
@@ -41,14 +61,14 @@ async function GET(_req: Request, { params }: { params: Promise<{ projectId: str
     if (rawNumber !== null) {
       const number = Number.parseInt(rawNumber, 10);
       if (!Number.isSafeInteger(number) || number < 1 || String(number) !== rawNumber) {
-        return Response.json({ error: "Enter a valid pull request number." }, { status: 400 });
+        return flatErrorResponse(new ApiError(400, "INVALID_PULL_REQUEST_NUMBER", "Enter a valid pull request number."));
       }
 
       const view = url.searchParams.get("view") ?? "detail";
       if (view === "checks" || view === "files") {
         const headSha = url.searchParams.get("headSha");
         if (!headSha || !/^[a-f0-9]{40}$/i.test(headSha)) {
-          return Response.json({ error: "Enter a valid pull request head SHA." }, { status: 400 });
+          return flatErrorResponse(new ApiError(400, "INVALID_HEAD_SHA", "Enter a valid pull request head SHA."));
         }
         if (view === "checks") {
           return Response.json(await fetchGithubPullRequestChecks(token, project.repoOwner, project.repoName, headSha.toLowerCase()));
@@ -61,7 +81,7 @@ async function GET(_req: Request, { params }: { params: Promise<{ projectId: str
         return Response.json({ timeline });
       }
       if (view !== "detail") {
-        return Response.json({ error: "Unknown pull request view." }, { status: 400 });
+        return flatErrorResponse(new ApiError(400, "UNKNOWN_PULL_REQUEST_VIEW", "Unknown pull request view."));
       }
 
       const pullRequest = await fetchGithubPullRequestDetail(token, project.repoOwner, project.repoName, number);
@@ -79,21 +99,11 @@ async function GET(_req: Request, { params }: { params: Promise<{ projectId: str
       pulls,
     });
   } catch (error) {
-    if (error instanceof GithubConnectionError) {
-      return Response.json({ code: "GITHUB_NOT_CONNECTED", error: error.message }, { status: 401 });
-    }
-
-    if (error instanceof GithubApiError) {
-      const status = error.status === 404 ? 404 : error.status === 403 ? 403 : error.status === 409 ? 409 : 502;
-      const message = error.status === 404
-        ? "The pull request was not found or your GitHub account cannot access it."
-        : error.status === 403
-          ? "Your GitHub account does not have permission to read this pull request."
-          : error.message;
-      return Response.json({ code: "GITHUB_PULL_REQUEST_UNAVAILABLE", error: message }, { status });
-    }
-
-    return Response.json({ error: safeErrorMessage(error, "Could not load pull requests.") }, { status: 502 });
+    return pullRequestErrorResponse(
+      error,
+      { status: 502, code: "PULL_REQUESTS_UNAVAILABLE", message: "Could not load pull requests." },
+      [409],
+    );
   }
 }
 
@@ -103,12 +113,14 @@ const requestSchema = z.object({
   threadId: z.string().optional(),
 });
 
-async function POST(req: Request, { params }: { params: Promise<{ projectId: string }> }) {
-  const { projectId } = await params;
+/** Resolves a pull request reference, or opens it as a thread (`create`) or on an existing one (`attach`). */
+async function POST(req: Request, { projectId }: { projectId: string }) {
   const parsedBody = requestSchema.safeParse(await req.json().catch(() => null));
-  if (!parsedBody.success) return Response.json({ error: "Enter a pull request reference." }, { status: 400 });
+  if (!parsedBody.success) {
+    return flatErrorResponse(new ApiError(400, "INVALID_PULL_REQUEST_REFERENCE", "Enter a pull request reference."));
+  }
   const project = await convexQuery(api.projects.get, { projectId });
-  if (!project) return Response.json({ error: "Project not found." }, { status: 404 });
+  if (!project) return flatErrorResponse(new ApiError(404, "PROJECT_NOT_FOUND", "Project not found."));
 
   try {
     const reference = parseGithubPullRequestReference(parsedBody.data.reference);
@@ -151,8 +163,9 @@ async function POST(req: Request, { params }: { params: Promise<{ projectId: str
         pullRequest,
       }, { status: 410 });
     }
-    if (!project.sandboxId || !project.sandboxWorkDir) {
-      return Response.json({ error: "The project sandbox is not ready." }, { status: 409 });
+    const { sandboxId, sandboxWorkDir } = project;
+    if (!sandboxId || !sandboxWorkDir) {
+      return flatErrorResponse(new ApiError(409, "PROJECT_SANDBOX_NOT_READY", "The project sandbox is not ready."));
     }
 
     const threadResult = parsedBody.data.action === "attach"
@@ -169,10 +182,12 @@ async function POST(req: Request, { params }: { params: Promise<{ projectId: str
       const repositoryToken = await getGithubRepositoryTokenForFullName(
         pullRequest.head.repositoryFullName,
       );
-      const checkout = await materializeGithubPullRequestWorktree({
-        sandboxId: project.sandboxId,
-        sandboxProvider: project.sandboxProvider ?? "daytona",
-        repositoryPath: project.sandboxWorkDir,
+      const repo = await openSandboxRepo({
+        sandboxId,
+        sandboxProvider: resolvedSandboxProvider(project.sandboxProvider),
+        path: sandboxWorkDir,
+      });
+      const checkout = await checkoutPullRequestWorktree(repo, {
         worktreePath: thread.worktreePath,
         localBranch: thread.featureBranch,
         pullRequestNumber: pullRequest.number,
@@ -194,27 +209,19 @@ async function POST(req: Request, { params }: { params: Promise<{ projectId: str
 
     return Response.json({ threadId: thread.threadId, reused: threadResult.reused, pullRequest });
   } catch (error) {
-    if (error instanceof GithubConnectionError) {
-      return Response.json({ code: "GITHUB_NOT_CONNECTED", error: error.message }, { status: 401 });
-    }
-    if (error instanceof GithubApiError) {
-      const status = error.status === 404 ? 404 : error.status === 403 ? 403 : 502;
-      const message = error.status === 404
-        ? "The pull request was not found or your GitHub account cannot access it."
-        : error.status === 403
-          ? "Your GitHub account does not have permission to read this pull request."
-          : error.message;
-      return Response.json({ code: "GITHUB_PULL_REQUEST_UNAVAILABLE", error: message }, { status });
-    }
-    return Response.json({ error: safeErrorMessage(error, "Could not open the pull request.") }, { status: 400 });
+    return pullRequestErrorResponse(error, {
+      status: 400,
+      code: "PULL_REQUEST_OPEN_FAILED",
+      message: "Could not open the pull request.",
+    });
   }
 }
 
 export const Route = createFileRoute("/api/project/$projectId/pulls")({
   server: {
     handlers: {
-      GET: async ({ request, params }: { request: Request; params: any }) => GET(request, { params: Promise.resolve(params) } as any),
-      POST: async ({ request, params }: { request: Request; params: any }) => POST(request, { params: Promise.resolve(params) } as any),
+      GET: ({ request, params }) => GET(request, params),
+      POST: ({ request, params }) => POST(request, params),
     },
   },
 });

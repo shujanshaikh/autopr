@@ -1,8 +1,7 @@
 import { createFileRoute } from "@tanstack/react-router";
-import { api } from "@autopr/backend/convex/_generated/api";
 import { createUIMessageStreamResponse } from "ai";
 
-import { convexQuery } from "#/lib/convex-server";
+import { ApiError, flatErrorResponse, loadThread } from "#/lib/api-route-server";
 import {
   isTriggerNotFoundError,
   lookupTriggerAgentRun,
@@ -26,27 +25,20 @@ function parseStartIndex(request: Request) {
   return Number.isSafeInteger(startIndex) && startIndex >= 0 ? startIndex : null;
 }
 
-async function GET(
-  request: Request,
-  {
-    params,
-  }: {
-    params: Promise<{ projectId: string; threadId: string; runId: string }>;
-  },
-) {
+/** Streams a run's UI message chunks from `startIndex`, so a client can reconnect mid-run. */
+async function GET(request: Request, params: { projectId: string; threadId: string; runId: string }) {
   const startIndex = parseStartIndex(request);
   if (startIndex === null) {
-    return Response.json({ error: "Invalid startIndex." }, { status: 400 });
+    return flatErrorResponse(new ApiError(400, "INVALID_START_INDEX", "Invalid startIndex."));
   }
 
-  const { projectId, threadId, runId } = await params;
-  const [project, thread] = await Promise.all([
-    convexQuery(api.projects.get, { projectId }),
-    convexQuery(api.threads.get, { threadId }),
-  ]);
-
-  if (!project || !thread || thread.projectId !== projectId) {
-    return Response.json({ error: "Project or thread not found." }, { status: 404 });
+  const { projectId, threadId, runId } = params;
+  let thread;
+  try {
+    ({ thread } = await loadThread(params));
+  } catch (error) {
+    if (error instanceof ApiError) return flatErrorResponse(error);
+    throw error;
   }
 
   const requiredTags = [agentProjectTag(projectId), agentThreadTag(threadId)];
@@ -54,7 +46,7 @@ async function GET(
 
   if (lookup.status === "mismatch") {
     await reconcileThreadWithTriggerRun(threadId, runId, null);
-    return Response.json({ error: "Agent run not found." }, { status: 404 });
+    return flatErrorResponse(new ApiError(404, "AGENT_RUN_NOT_FOUND", "Agent run not found."));
   }
 
   if (lookup.status === "not-found") {
@@ -104,7 +96,7 @@ async function GET(
     );
 
     if (latestLookup.status === "mismatch") {
-      return Response.json({ error: "Agent run not found." }, { status: 404 });
+      return flatErrorResponse(new ApiError(404, "AGENT_RUN_NOT_FOUND", "Agent run not found."));
     }
 
     return createUIMessageStreamResponse({
@@ -115,6 +107,6 @@ async function GET(
 
 export const Route = createFileRoute("/api/project/$projectId/thread/$threadId/agent/$runId/stream")({
   server: {
-    handlers: { GET: async ({ request, params }: { request: Request; params: any }) => GET(request, { params: Promise.resolve(params) } as any) },
+    handlers: { GET: ({ request, params }) => GET(request, params) },
   },
 });

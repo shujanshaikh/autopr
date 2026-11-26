@@ -1,7 +1,7 @@
 import { createTwoFilesPatch } from "diff";
 import { isToolUIPart, type ToolUIPart, type UIMessage } from "ai";
 
-import type { ToolDiffPayload } from "@/components/ai-elements/tool";
+import type { ToolDiffPayload } from "#/lib/tool-parts";
 
 /**
  * The Autopr tool each `@opencoredev/sandbox-sdk` tool renders as. Threads keep
@@ -18,7 +18,6 @@ const LEGACY_TOOL_SLUGS: Record<string, "bash" | "read" | "write" | "edit" | "pr
   stop_process: "process",
 };
 
-/** Names of the Sandbox SDK's agent tools. */
 export function isSandboxSdkToolName(name: string): boolean {
   return name in LEGACY_TOOL_SLUGS;
 }

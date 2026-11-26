@@ -3,7 +3,8 @@ import { api } from "@autopr/backend/convex/_generated/api";
 import { runs } from "@trigger.dev/sdk";
 import { z } from "zod";
 
-import { convexAction, convexQuery } from "#/lib/convex-server";
+import { ApiError, flatErrorResponse, loadThread } from "#/lib/api-route-server";
+import { convexAction } from "#/lib/convex-server";
 import { sanitizeStoppedAssistantParts } from "#/lib/chat-messages";
 import {
   isTriggerNotFoundError,
@@ -22,31 +23,20 @@ const cancelRunRequestSchema = z.object({
     .optional(),
 });
 
-async function POST(
-  req: Request,
-  {
-    params,
-  }: {
-    params: Promise<{ projectId: string; threadId: string; runId: string }>;
-  },
-) {
+/** Stops a run and saves the assistant parts the client had streamed before it stopped. */
+async function POST(req: Request, params: { projectId: string; threadId: string; runId: string }) {
   const parsed = cancelRunRequestSchema.safeParse(await req.json().catch(() => ({})));
 
   if (!parsed.success) {
-    return Response.json({ error: "Invalid cancel request." }, { status: 400 });
+    return flatErrorResponse(new ApiError(400, "INVALID_CANCEL_REQUEST", "Invalid cancel request."));
   }
 
-  const { projectId: projectIdParam, threadId: threadIdParam, runId } = await params;
-  const projectId = projectIdParam;
-  const threadId = threadIdParam;
-
-  const [project, thread] = await Promise.all([
-    convexQuery(api.projects.get, { projectId }),
-    convexQuery(api.threads.get, { threadId }),
-  ]);
-
-  if (!project || !thread || thread.projectId !== projectId) {
-    return Response.json({ error: "Project or thread not found." }, { status: 404 });
+  const { projectId, threadId, runId } = params;
+  try {
+    await loadThread(params);
+  } catch (error) {
+    if (error instanceof ApiError) return flatErrorResponse(error);
+    throw error;
   }
 
   const requiredTags = [agentProjectTag(projectId), agentThreadTag(threadId)];
@@ -54,7 +44,7 @@ async function POST(
 
   if (lookup.status === "mismatch") {
     await reconcileThreadWithTriggerRun(threadId, runId, null);
-    return Response.json({ error: "Agent run not found." }, { status: 404 });
+    return flatErrorResponse(new ApiError(404, "AGENT_RUN_NOT_FOUND", "Agent run not found."));
   }
 
   if (lookup.status === "not-found") {
@@ -102,6 +92,6 @@ async function POST(
 
 export const Route = createFileRoute("/api/project/$projectId/thread/$threadId/agent/$runId")({
   server: {
-    handlers: { POST: async ({ request, params }: { request: Request; params: any }) => POST(request, { params: Promise.resolve(params) } as any) },
+    handlers: { POST: ({ request, params }) => POST(request, params) },
   },
 });

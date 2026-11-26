@@ -6,14 +6,21 @@ import { chat } from "@trigger.dev/sdk/ai";
 import { z } from "zod";
 
 import { createAgentPersistenceGrant } from "#/lib/agent-persistence";
-import { convexAction, convexMutation, convexQuery } from "#/lib/convex-server";
+import {
+  ApiError,
+  flatErrorResponse,
+  loadThread,
+  resolveThreadWorkspace,
+  type ThreadDoc,
+  type ThreadProject,
+} from "#/lib/api-route-server";
+import { convexMutation, convexQuery } from "#/lib/convex-server";
 import {
   agentAuthErrorResponse,
   createAgentModelOptions,
   revokeAgentModelOptions,
 } from "#/lib/agent-auth-server";
 import { isAgentProvider } from "#/lib/agent-models";
-import { persistedThreadWorkspace } from "#/lib/thread-workspace-server";
 import { appendToTriggerSession } from "#/lib/trigger-session-append";
 import {
   AGENT_CHAT_TASK_ID,
@@ -21,12 +28,11 @@ import {
   agentProjectTag,
   agentThreadTag,
   agentUserTag,
-  threadSandboxCacheKey,
+  buildThreadRunContext,
   type AgentChatClientData,
   type AgentChatClientInput,
 } from "#/lib/trigger-agent-contract";
 import type { agentChatTask } from "#/trigger/agent-chat";
-import type { Doc } from "@autopr/backend/convex/_generated/dataModel";
 import { resolveThreadModelRequest } from "#/lib/thread-agent-settings";
 
 const APPEND_OPERATION = "append";
@@ -64,9 +70,6 @@ const chatInputChunkSchema = z.union([
   messageInputChunkSchema,
   stopInputChunkSchema,
 ]);
-
-type AgentProject = Doc<"projects">;
-type AgentThread = Doc<"threads">;
 
 type AgentUserSettings = {
   demoRecordingExperimentEnabled?: boolean;
@@ -114,39 +117,28 @@ function triggerApiBaseUrl() {
 }
 
 async function loadAgentContext(projectId: string, threadId: string) {
-  const [project, thread, userSettings] = await Promise.all([
-    convexQuery(api.projects.get, { projectId }),
-    convexQuery(api.threads.get, { threadId }),
-    convexQuery(api.userSettings.get, {}),
-  ]);
-
-  if (!project || !thread || thread.projectId !== projectId) {
-    return { response: Response.json({ error: "Project or thread not found." }, { status: 404 }) } as const;
+  try {
+    const [{ project, thread }, userSettings] = await Promise.all([
+      loadThread({ projectId, threadId }),
+      convexQuery(api.userSettings.get, {}),
+    ]);
+    return { project, thread, userSettings } as const;
+  } catch (error) {
+    if (error instanceof ApiError) return { response: flatErrorResponse(error) } as const;
+    throw error;
   }
-
-  return {
-    project: project as AgentProject,
-    thread: thread as AgentThread,
-    userSettings: userSettings as AgentUserSettings,
-  } as const;
 }
 
 async function createTrustedClientData(options: {
   request: Request;
-  project: AgentProject;
-  thread: AgentThread;
+  project: ThreadProject;
+  thread: ThreadDoc;
   userSettings: AgentUserSettings;
   requested: AgentChatClientInput;
 }) {
-  const persistedWorkspace = persistedThreadWorkspace(options.project, options.thread);
   const requestedModel = resolveThreadModelRequest(options.thread, options.requested);
-  const [worktree, model, persistenceGrant] = await Promise.all([
-    persistedWorkspace
-      ? Promise.resolve(persistedWorkspace)
-      : convexAction(api.projectActions.resolveThreadWorkspace, {
-          projectId: options.project.projectId,
-          threadId: options.thread.threadId,
-        }),
+  const [workspace, model, persistenceGrant] = await Promise.all([
+    resolveThreadWorkspace(options.project.projectId, options.thread),
     createAgentModelOptions(
       options.request,
       requestedModel.provider,
@@ -165,31 +157,11 @@ async function createTrustedClientData(options: {
     tokenHash: persistenceGrant.tokenHash,
   });
 
-  const clientData: AgentChatClientData = {
-    projectId: options.project.projectId,
-    threadId: options.thread.threadId,
-    sandboxCacheKey: threadSandboxCacheKey(
-      options.project.sandboxCacheKey,
-      options.thread.threadId,
-    ),
-    sandboxId: options.project.sandboxId,
-    sandboxProvider: options.project.sandboxProvider ?? "daytona",
-    sandboxWorkDir: worktree.worktreePath,
-    repoUrl: options.project.cloneUrl,
-    repoBranch: worktree.featureBranch,
-    repoName: options.project.repoName,
+  return {
+    ...buildThreadRunContext({ ...options, workspace }),
     persistenceToken: persistenceGrant.token,
-    computerUseEnabled: options.thread.agentSettings?.computerUseEnabled ?? true,
-    subAgentsEnabled: options.thread.agentSettings?.subAgentsEnabled ?? true,
-    demoEnabled: Boolean(
-      options.thread.agentSettings?.computerUseEnabled !== false &&
-      options.thread.demoEnabled &&
-        options.userSettings?.demoRecordingExperimentEnabled,
-    ),
     model,
-  };
-
-  return clientData;
+  } satisfies AgentChatClientData;
 }
 
 async function mintSessionToken(chatId: string) {
@@ -224,8 +196,8 @@ function forwardedInputHeaders(request: Request) {
 async function proxyInputChunk(options: {
   request: Request;
   body: unknown;
-  project: AgentProject;
-  thread: AgentThread;
+  project: ThreadProject;
+  thread: ThreadDoc;
   userSettings: AgentUserSettings;
 }) {
   const parsed = chatInputChunkSchema.safeParse(options.body);

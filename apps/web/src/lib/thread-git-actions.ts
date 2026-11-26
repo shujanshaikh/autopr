@@ -1,17 +1,7 @@
 import type { ThreadGitStatus } from "@autopr/backend/convex/lib/gitStatus";
+import type { GitWorkflowAction } from "@autopr/backend/convex/lib/gitWorkflow";
 
-export const threadGitActions = [
-  "commit",
-  "push",
-  "create_pr",
-  "commit_push",
-  "push_create_pr",
-  "commit_push_create_pr",
-  "pull",
-  "view_pr",
-] as const;
-
-export type ThreadGitAction = (typeof threadGitActions)[number];
+export type ThreadGitAction = GitWorkflowAction | "pull" | "view_pr";
 
 export interface ThreadGitActionAvailability {
   enabled: boolean;
@@ -25,16 +15,19 @@ export interface ThreadGitActionResolution {
   actions: Record<ThreadGitAction, ThreadGitActionAvailability>;
 }
 
+/** Every thread Git action, in menu order. */
 export const threadGitActionLabels: Record<ThreadGitAction, string> = {
   commit: "Commit",
-  commit_push: "Commit & push",
   push: "Push",
   create_pr: "Create PR",
+  commit_push: "Commit & push",
   push_create_pr: "Push & create PR",
   commit_push_create_pr: "Commit, push & create PR",
   pull: "Update branch",
   view_pr: "View PR",
 };
+
+export const threadGitActions = Object.keys(threadGitActionLabels) as ThreadGitAction[];
 
 const disabled = (reason: string): ThreadGitActionAvailability => ({ enabled: false, reason });
 const enabled = (): ThreadGitActionAvailability => ({ enabled: true });
@@ -71,6 +64,9 @@ export function resolveThreadGitActions(status?: ThreadGitStatus | null): Thread
   const aheadOfBase = status.aheadOfBaseCount ?? 0;
   const hasLocalCommits = ahead > 0 || (!status.hasUpstream && aheadOfBase > 0);
   const differsFromBase = status.hasWorkingTreeChanges || aheadOfBase > 0;
+  const pullRequestExists = disabled(
+    `Pull request ${pullRequest?.number ? `#${pullRequest.number} ` : ""}already exists for this branch.`,
+  );
   const remoteUnavailable = !status.hasRemote || status.remoteStatus === "unavailable";
   const remoteReason = !status.hasRemote
     ? "No Git remote is configured for this branch."
@@ -126,7 +122,7 @@ export function resolveThreadGitActions(status?: ThreadGitStatus | null): Thread
     : disabled("There are no working-tree changes to commit.");
 
   actions.commit_push_create_pr = hasPullRequest
-    ? disabled(`Pull request #${pullRequest?.number ?? ""} already exists for this branch.`.replace("# ", ""))
+    ? pullRequestExists
     : status.hasWorkingTreeChanges
       ? behind > 0
         ? disabled("Update the branch before committing, pushing, and creating a pull request.")
@@ -144,7 +140,7 @@ export function resolveThreadGitActions(status?: ThreadGitStatus | null): Thread
     : disabled("There are no local commits to push.");
 
   actions.push_create_pr = hasPullRequest
-    ? disabled(`Pull request #${pullRequest?.number ?? ""} already exists for this branch.`.replace("# ", ""))
+    ? pullRequestExists
     : hasLocalCommits
       ? behind > 0
         ? disabled("Update the branch before pushing and creating a pull request.")
@@ -165,7 +161,7 @@ export function resolveThreadGitActions(status?: ThreadGitStatus | null): Thread
 
   const branchIsPushed = Boolean(status.remoteHeadSha && status.remoteHeadSha === status.localHeadSha);
   actions.create_pr = hasPullRequest
-    ? disabled(`Pull request #${pullRequest?.number ?? ""} already exists for this branch.`.replace("# ", ""))
+    ? pullRequestExists
     : status.hasWorkingTreeChanges
       ? disabled("Commit and push the working-tree changes before creating a pull request.")
       : hasLocalCommits || !branchIsPushed

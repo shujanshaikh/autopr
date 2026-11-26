@@ -1,6 +1,8 @@
 import type { UIMessage } from "ai";
 import { isTemporaryThreadFeatureBranch } from "@autopr/backend/convex/lib/threadWorktree";
 
+import { responseErrorMessage } from "#/lib/fetch-json";
+
 export const DEFAULT_THREAD_TITLE = "New thread";
 export const MAX_THREAD_TITLE_REQUEST_ATTEMPTS = 3;
 
@@ -72,9 +74,9 @@ export async function requestGeneratedThreadTitle(options: {
     },
   );
   if (!response.ok) {
-    const payload = await response.json().catch(() => null) as { error?: string } | null;
+    const payload: unknown = await response.json().catch(() => null);
     throw new ThreadTitleRequestError(
-      payload?.error || `Thread title generation failed with status ${response.status}.`,
+      responseErrorMessage(payload) ?? `Thread title generation failed with status ${response.status}.`,
       response.status,
     );
   }

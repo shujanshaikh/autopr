@@ -6,6 +6,7 @@ import {
   GithubConnectionError,
   requireWorkOSAuth,
   safeErrorMessage,
+  UnauthorizedError,
 } from "#/lib/github-oauth-server";
 
 async function GET() {
@@ -30,7 +31,7 @@ async function GET() {
 
     return Response.json({ token, githubAppInstallUrl });
   } catch (error) {
-    const status = error instanceof GithubConnectionError ? 401 : 500;
+    const status = error instanceof GithubConnectionError || error instanceof UnauthorizedError ? 401 : 500;
     return Response.json(
       { error: safeErrorMessage(error, "Could not create a WorkOS widget token.") },
       { status },

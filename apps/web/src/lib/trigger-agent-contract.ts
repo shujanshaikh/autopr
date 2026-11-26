@@ -1,5 +1,9 @@
 import type { ModelMessage } from "ai";
-import type { SandboxProvider } from "@autopr/backend/convex/lib/sandboxProvider";
+import type { Doc } from "@autopr/backend/convex/_generated/dataModel";
+import {
+  resolvedSandboxProvider,
+  type SandboxProvider,
+} from "@autopr/backend/convex/lib/sandboxProvider";
 
 export const AGENT_TASK_ID = "autopr-agent";
 export const AGENT_CHAT_TASK_ID = "autopr-chat-agent";
@@ -25,7 +29,7 @@ export function threadSandboxCacheKey(projectCacheKey: string, threadId: string)
   return `${projectCacheKey}:thread:${threadId}`;
 }
 
-type AgentTaskId = typeof AGENT_TASK_ID | typeof AGENT_CHAT_TASK_ID;
+export type AgentTaskId = typeof AGENT_TASK_ID | typeof AGENT_CHAT_TASK_ID;
 
 export interface CodexAgentModelOptions<TTaskId extends AgentTaskId = AgentTaskId> {
   provider: "openai-codex";
@@ -63,21 +67,51 @@ export type AgentModelOptions<TTaskId extends AgentTaskId = AgentTaskId> =
   | CodexAgentModelOptions<TTaskId>
   | GrokAgentModelOptions<TTaskId>;
 
-export interface AgentTaskOptions {
-  projectId?: string;
-  threadId?: string;
+/** Server-trusted thread context both agent tasks run with. */
+export interface ThreadRunContext {
+  projectId: string;
+  threadId: string;
   sandboxCacheKey: string;
   sandboxId?: string;
-  sandboxProvider?: SandboxProvider;
+  sandboxProvider: SandboxProvider;
   sandboxWorkDir?: string;
   repoUrl?: string;
   repoBranch?: string;
   repoName?: string;
-  assistantMessageId?: string;
-  persistenceToken?: string;
   demoEnabled?: boolean;
   computerUseEnabled?: boolean;
   subAgentsEnabled?: boolean;
+}
+
+export function buildThreadRunContext(options: {
+  project: Doc<"projects">;
+  thread: Doc<"threads">;
+  userSettings: { demoRecordingExperimentEnabled?: boolean } | null;
+  workspace: { worktreePath: string; featureBranch: string };
+}): ThreadRunContext {
+  const { project, thread } = options;
+  const computerUseEnabled = thread.agentSettings?.computerUseEnabled ?? true;
+  return {
+    projectId: project.projectId,
+    threadId: thread.threadId,
+    sandboxCacheKey: threadSandboxCacheKey(project.sandboxCacheKey, thread.threadId),
+    sandboxId: project.sandboxId,
+    sandboxProvider: resolvedSandboxProvider(project.sandboxProvider),
+    sandboxWorkDir: options.workspace.worktreePath,
+    repoUrl: project.cloneUrl,
+    repoBranch: options.workspace.featureBranch,
+    repoName: project.repoName,
+    computerUseEnabled,
+    subAgentsEnabled: thread.agentSettings?.subAgentsEnabled ?? true,
+    demoEnabled: Boolean(
+      computerUseEnabled && thread.demoEnabled && options.userSettings?.demoRecordingExperimentEnabled,
+    ),
+  };
+}
+
+export interface AgentTaskOptions extends ThreadRunContext {
+  assistantMessageId: string;
+  persistenceToken: string;
   model: AgentModelOptions<typeof AGENT_TASK_ID>;
 }
 
@@ -101,19 +135,7 @@ export interface AgentChatClientInput extends Record<string, unknown> {
  * Secrets in this shape must only be populated by the authenticated input
  * proxy; browser clientData is intentionally never trusted as this type.
  */
-export interface AgentChatClientData extends Record<string, unknown> {
-  projectId: string;
-  threadId: string;
-  sandboxCacheKey: string;
-  sandboxId?: string;
-  sandboxProvider: SandboxProvider;
-  sandboxWorkDir?: string;
-  repoUrl?: string;
-  repoBranch?: string;
-  repoName?: string;
+export interface AgentChatClientData extends ThreadRunContext, Record<string, unknown> {
   persistenceToken: string;
-  demoEnabled?: boolean;
-  computerUseEnabled?: boolean;
-  subAgentsEnabled?: boolean;
   model: AgentModelOptions<typeof AGENT_CHAT_TASK_ID>;
 }

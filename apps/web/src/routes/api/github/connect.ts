@@ -1,6 +1,12 @@
 import { createFileRoute, redirect } from "@tanstack/react-router";
 
-import { getGithubAuthorizationUrl, GithubConnectionError, requireWorkOSAuth, safeErrorMessage } from "#/lib/github-oauth-server";
+import {
+  getGithubAuthorizationUrl,
+  GithubConnectionError,
+  requireWorkOSAuth,
+  safeErrorMessage,
+  UnauthorizedError,
+} from "#/lib/github-oauth-server";
 import { getSafeAbsoluteRedirectUrl } from "#/lib/safe-redirect";
 
 async function GET({ request }: { request: Request }) {
@@ -18,7 +24,7 @@ async function GET({ request }: { request: Request }) {
 
     return Response.json(
       { error: safeErrorMessage(error, "Could not start GitHub authorization.") },
-      { status: error instanceof GithubConnectionError ? 400 : 500 },
+      { status: error instanceof UnauthorizedError ? 401 : 500 },
     );
   }
 

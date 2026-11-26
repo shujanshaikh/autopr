@@ -7,6 +7,14 @@ import { nanoid } from "nanoid";
 import { z } from "zod";
 
 import { createAgentPersistenceGrant } from "#/lib/agent-persistence";
+import {
+  ApiError,
+  flatErrorResponse,
+  loadThread,
+  readySandbox,
+  resolveThreadWorkspace,
+  toApiError,
+} from "#/lib/api-route-server";
 import { convexAction, convexMutation, convexQuery } from "#/lib/convex-server";
 import { sanitizeMessageForModelConversion, toUIMessage, type StoredMessageRow } from "#/lib/chat-messages";
 import {
@@ -19,7 +27,7 @@ import {
   AGENT_TASK_ID,
   agentProjectTag,
   agentThreadTag,
-  threadSandboxCacheKey,
+  buildThreadRunContext,
 } from "#/lib/trigger-agent-contract";
 import {
   lookupTriggerAgentRun,
@@ -30,7 +38,6 @@ import {
   isAgentChatRequest,
 } from "#/lib/trigger-agent-chat-server";
 import { resolveThreadModelRequest } from "#/lib/thread-agent-settings";
-import { persistedThreadWorkspace } from "#/lib/thread-workspace-server";
 import type { agentTask } from "#/trigger/agent";
 
 const agentRequestSchema = z.object({
@@ -105,14 +112,9 @@ async function refreshR2FileUrlsForModel(message: UIMessage): Promise<UIMessage>
   };
 }
 
-async function POST(
-  req: Request,
-  { params }: { params: Promise<{ projectId: string; threadId: string }> },
-) {
+async function POST(req: Request, params: { projectId: string; threadId: string }) {
   const body = await req.json().catch(() => null);
-  const { projectId: projectIdParam, threadId: threadIdParam } = await params;
-  const projectId = projectIdParam;
-  const threadId = threadIdParam;
+  const { projectId, threadId } = params;
 
   if (isAgentChatRequest(req, body)) {
     return await handleAgentChatRequest({
@@ -126,180 +128,164 @@ async function POST(
   const parsed = agentRequestSchema.safeParse(body);
 
   if (!parsed.success) {
-    return Response.json({ error: "Send the latest UI message." }, { status: 400 });
+    return flatErrorResponse(new ApiError(400, "INVALID_AGENT_REQUEST", "Send the latest UI message."));
   }
 
-  return Promise.all([
-    convexQuery(api.projects.get, { projectId }),
-    convexQuery(api.threads.get, { threadId }),
-    convexQuery(api.userSettings.get, {}),
-  ]).then(async ([project, thread, userSettings]) => {
-    if (!project || !thread || thread.projectId !== projectId) {
-      return Response.json({ error: "Project or thread not found." }, { status: 404 });
-    }
+  let context;
+  try {
+    const [loaded, userSettings] = await Promise.all([
+      loadThread(params),
+      convexQuery(api.userSettings.get, {}),
+    ]);
+    readySandbox(loaded.project);
+    context = { ...loaded, userSettings };
+  } catch (error) {
+    if (error instanceof ApiError) return flatErrorResponse(error);
+    throw error;
+  }
+  const { project, thread, userSettings } = context;
 
-    if (project.sandboxStatus !== "ready" || !project.sandboxId) {
-      return Response.json({ error: "Project sandbox is not ready yet." }, { status: 409 });
-    }
+  const requiredRunTags = [agentProjectTag(projectId), agentThreadTag(threadId)];
+  if (thread.currentRunId) {
+    const currentRunLookup = await lookupTriggerAgentRun(thread.currentRunId, requiredRunTags);
 
-    const requiredRunTags = [agentProjectTag(projectId), agentThreadTag(threadId)];
-    if (thread.currentRunId) {
-      const currentRunLookup = await lookupTriggerAgentRun(thread.currentRunId, requiredRunTags);
-
-      if (currentRunLookup.status === "found" && !currentRunLookup.run.isCompleted) {
-        if (currentRunLookup.run.metadata?.userMessageId === parsed.data.message.id) {
-          const assistantMessageId = currentRunLookup.run.metadata?.assistantMessageId;
-          return acceptedAgentRunResponse(
-            thread.currentRunId,
-            typeof assistantMessageId === "string" ? assistantMessageId : undefined,
-          );
-        }
-
-        return Response.json(
-          { error: "An agent run is already active for this thread." },
-          { status: 409 },
+    if (currentRunLookup.status === "found" && !currentRunLookup.run.isCompleted) {
+      if (currentRunLookup.run.metadata?.userMessageId === parsed.data.message.id) {
+        const assistantMessageId = currentRunLookup.run.metadata?.assistantMessageId;
+        return acceptedAgentRunResponse(
+          thread.currentRunId,
+          typeof assistantMessageId === "string" ? assistantMessageId : undefined,
         );
       }
 
-      await reconcileThreadWithTriggerRun(
-        threadId,
-        thread.currentRunId,
-        currentRunLookup.status === "found" ? currentRunLookup.run : null,
-      );
+      return flatErrorResponse(new ApiError(409, "AGENT_RUN_ACTIVE", "An agent run is already active for this thread."));
     }
 
-    let worktree: { worktreePath: string; featureBranch: string };
-    try {
-      worktree = persistedThreadWorkspace(project, thread)
-        ?? await resolveThreadWorkspaceForRun(projectId, threadId);
-    } catch (error) {
-      return Response.json(
-        { error: error instanceof Error ? error.message : "Could not prepare the thread worktree." },
-        { status: 409 },
-      );
-    }
-
-    const requestedAssistantMessageId = nanoid();
-    const requestedModel = resolveThreadModelRequest(thread, parsed.data);
-    const model = await createAgentModelOptions(
-      req,
-      requestedModel.provider,
-      requestedModel.model,
-      requestedModel.reasoningEffort,
-      {
-        taskId: AGENT_TASK_ID,
-        contextId: `${projectId}:${threadId}:${requestedAssistantMessageId}`,
-      },
-    ).catch((error) =>
-      error instanceof Error ? error : new Error("Could not load model credentials."),
+    await reconcileThreadWithTriggerRun(
+      threadId,
+      thread.currentRunId,
+      currentRunLookup.status === "found" ? currentRunLookup.run : null,
     );
+  }
 
-    if (model instanceof Error) {
-      return agentAuthErrorResponse(model, "Could not load model credentials.");
+  let workspace: Awaited<ReturnType<typeof resolveThreadWorkspace>>;
+  try {
+    workspace = await resolveThreadWorkspace(projectId, thread);
+  } catch (error) {
+    return flatErrorResponse(toApiError(error, {
+      status: 409,
+      code: "THREAD_WORKSPACE_NOT_READY",
+      message: "Could not prepare the thread worktree.",
+    }));
+  }
+
+  const requestedAssistantMessageId = nanoid();
+  const requestedModel = resolveThreadModelRequest(thread, parsed.data);
+  const model = await createAgentModelOptions(
+    req,
+    requestedModel.provider,
+    requestedModel.model,
+    requestedModel.reasoningEffort,
+    {
+      taskId: AGENT_TASK_ID,
+      contextId: `${projectId}:${threadId}:${requestedAssistantMessageId}`,
+    },
+  ).catch((error) =>
+    error instanceof Error ? error : new Error("Could not load model credentials."),
+  );
+
+  if (model instanceof Error) {
+    return agentAuthErrorResponse(model, "Could not load model credentials.");
+  }
+
+  const grantLifecycle = createGrantLifecycle(model, revokeAgentModelOptions);
+  try {
+    const userMessage = parsed.data.message as UIMessage;
+    const persistenceGrant = await createAgentPersistenceGrant();
+    const [assistantMessageId, dbMessages] = await Promise.all([
+      convexMutation(api.messages.createTurn, {
+        projectId,
+        threadId,
+        userMessage: {
+          messageId: userMessage.id,
+          parts: userMessage.parts,
+          metadata: userMessage.metadata,
+        },
+        assistantMessageId: requestedAssistantMessageId,
+        agentPersistenceTokenHash: persistenceGrant.tokenHash,
+      }),
+      convexAction(api.messages.listByThreadHydrated, { threadId }),
+    ]);
+    const uiMessages: UIMessage[] = dbMessages.flatMap((message: StoredMessageRow) => {
+      const uiMessage = toUIMessage(message);
+      return uiMessage.role !== "assistant" || uiMessage.parts.length > 0 || uiMessage.id === assistantMessageId
+        ? [uiMessage]
+        : [];
+    });
+    const modelInputMessages = [
+      ...uiMessages,
+      ...(uiMessages.some((message) => message.id === userMessage.id) ? [] : [userMessage]),
+      ...(uiMessages.some((message) => message.id === assistantMessageId)
+        ? []
+        : [{ id: assistantMessageId, role: "assistant" as const, parts: [] }]),
+    ];
+    const messagesForModel = await Promise.all(modelInputMessages.map(refreshR2FileUrlsForModel));
+    const sanitizedMessagesForModel = [];
+    for (const message of messagesForModel) {
+      const sanitizedMessage = sanitizeMessageForModelConversion(message);
+      if (sanitizedMessage.id !== assistantMessageId || sanitizedMessage.parts.length > 0) {
+        sanitizedMessagesForModel.push(sanitizedMessage);
+      }
     }
-
-    const grantLifecycle = createGrantLifecycle(model, revokeAgentModelOptions);
-    try {
-      const userMessage = parsed.data.message as UIMessage;
-      const persistenceGrant = await createAgentPersistenceGrant();
-      const [assistantMessageId, dbMessages] = await Promise.all([
-        convexMutation(api.messages.createTurn, {
+    const [modelMessages, idempotencyKey] = await Promise.all([
+      convertToModelMessages(sanitizedMessagesForModel),
+      idempotencyKeys.create(
+        ["agent", threadId, assistantMessageId],
+        { scope: "global" },
+      ),
+    ]);
+    const run = await tasks.trigger<typeof agentTask>(
+      AGENT_TASK_ID,
+      {
+        messages: modelMessages,
+        options: {
+          ...buildThreadRunContext({ project, thread, userSettings, workspace }),
+          assistantMessageId,
+          persistenceToken: persistenceGrant.token,
+          model,
+        },
+      },
+      {
+        idempotencyKey,
+        idempotencyKeyTTL: AGENT_IDEMPOTENCY_KEY_TTL,
+        tags: requiredRunTags,
+        metadata: {
           projectId,
           threadId,
-          userMessage: {
-            messageId: userMessage.id,
-            parts: userMessage.parts,
-            metadata: userMessage.metadata,
-          },
-          assistantMessageId: requestedAssistantMessageId,
-          agentPersistenceTokenHash: persistenceGrant.tokenHash,
-        }),
-        convexAction(api.messages.listByThreadHydrated, { threadId }),
-      ]);
-      const uiMessages: UIMessage[] = dbMessages.flatMap((message: StoredMessageRow) => {
-        const uiMessage = toUIMessage(message);
-        return uiMessage.role !== "assistant" || uiMessage.parts.length > 0 || uiMessage.id === assistantMessageId
-          ? [uiMessage]
-          : [];
-      });
-      const modelInputMessages = [
-        ...uiMessages,
-        ...(uiMessages.some((message) => message.id === userMessage.id) ? [] : [userMessage]),
-        ...(uiMessages.some((message) => message.id === assistantMessageId)
-          ? []
-          : [{ id: assistantMessageId, role: "assistant" as const, parts: [] }]),
-      ];
-      const messagesForModel = await Promise.all(modelInputMessages.map(refreshR2FileUrlsForModel));
-      const sanitizedMessagesForModel = [];
-      for (const message of messagesForModel) {
-        const sanitizedMessage = sanitizeMessageForModelConversion(message);
-        if (sanitizedMessage.id !== assistantMessageId || sanitizedMessage.parts.length > 0) {
-          sanitizedMessagesForModel.push(sanitizedMessage);
-        }
-      }
-      const [modelMessages, idempotencyKey] = await Promise.all([
-        convertToModelMessages(sanitizedMessagesForModel),
-        idempotencyKeys.create(
-          ["agent", threadId, assistantMessageId],
-          { scope: "global" },
-        ),
-      ]);
-      const run = await tasks.trigger<typeof agentTask>(
-        AGENT_TASK_ID,
-        {
-          messages: modelMessages,
-          options: {
-            projectId,
-            threadId,
-            sandboxCacheKey: threadSandboxCacheKey(project.sandboxCacheKey, threadId),
-            sandboxId: project.sandboxId,
-            sandboxProvider: project.sandboxProvider ?? "daytona",
-            sandboxWorkDir: worktree.worktreePath,
-            repoUrl: project.cloneUrl,
-            repoBranch: worktree.featureBranch,
-            repoName: project.repoName,
-            assistantMessageId,
-            persistenceToken: persistenceGrant.token,
-            computerUseEnabled: thread.agentSettings?.computerUseEnabled ?? true,
-            subAgentsEnabled: thread.agentSettings?.subAgentsEnabled ?? true,
-            demoEnabled: Boolean(thread.agentSettings?.computerUseEnabled !== false && thread.demoEnabled && userSettings.demoRecordingExperimentEnabled),
-            model,
-          },
+          userMessageId: userMessage.id,
+          assistantMessageId,
         },
-        {
-          idempotencyKey,
-          idempotencyKeyTTL: AGENT_IDEMPOTENCY_KEY_TTL,
-          tags: requiredRunTags,
-          metadata: {
-            projectId,
-            threadId,
-            userMessageId: userMessage.id,
-            assistantMessageId,
-          },
-        },
-      );
+      },
+    );
 
-      grantLifecycle.transfer();
+    grantLifecycle.transfer();
 
-      await convexMutation(api.threads.markRunStarted, {
-        threadId,
-        runId: run.id,
-      });
+    await convexMutation(api.threads.markRunStarted, {
+      threadId,
+      runId: run.id,
+    });
 
-      return acceptedAgentRunResponse(run.id, assistantMessageId);
-    } catch (error) {
-      await grantLifecycle.release().catch(() => undefined);
-      throw error;
-    }
-  });
+    return acceptedAgentRunResponse(run.id, assistantMessageId);
+  } catch (error) {
+    await grantLifecycle.release().catch((releaseError: unknown) => {
+      console.error("Could not revoke the agent model grant", releaseError);
+    });
+    throw error;
+  }
 }
 
 export const Route = createFileRoute("/api/project/$projectId/thread/$threadId/agent")({
   server: {
-    handlers: { POST: async ({ request, params }: { request: Request; params: any }) => POST(request, { params: Promise.resolve(params) } as any) },
+    handlers: { POST: ({ request, params }) => POST(request, params) },
   },
 });
-
-function resolveThreadWorkspaceForRun(projectId: string, threadId: string) {
-  return convexAction(api.projectActions.resolveThreadWorkspace, { projectId, threadId });
-}

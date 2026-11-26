@@ -23,7 +23,7 @@ describe("fetchThreadGitFileDiff", () => {
       threadId: "thread",
       file: "src/file name.ts",
     })).resolves.toMatchObject({ file: "src/file name.ts", patch: "patch" });
-    expect(fetchMock).toHaveBeenCalledWith(
+    expect(fetchMock.mock.calls[0]?.[0]).toBe(
       "/api/project/project/thread/thread?gitDiff=src%2Ffile%20name.ts",
     );
   });

@@ -12,15 +12,6 @@ export type PersistedThreadWorkspace = {
   upstreamBranch?: string;
 };
 
-export type WorkspaceProject = {
-  cloneUrl: string;
-  repoName: string;
-  sandboxWorkDir?: string;
-  currentBranch?: string;
-  repoBranch?: string;
-  defaultBranch?: string;
-};
-
 export type WorkspaceThread = {
   workspaceMode?: "checkout" | "worktree";
   baseBranch?: string;
@@ -38,10 +29,7 @@ export type WorkspaceThread = {
  * calling the provisioning action again. A null result means that a worktree
  * still needs the explicit resolve/provision path.
  */
-export function persistedThreadWorkspace(
-  _project: WorkspaceProject,
-  thread: WorkspaceThread,
-): PersistedThreadWorkspace | null {
+export function persistedThreadWorkspace(thread: WorkspaceThread): PersistedThreadWorkspace | null {
   const workspaceMode = resolveThreadWorkspaceMode(thread);
 
   if (workspaceMode === "worktree") {
@@ -75,24 +63,7 @@ export function persistedThreadWorkspace(
  * finished provisioning it. A null result means the caller should try later,
  * never start or join worktree provisioning itself.
  */
-export function persistedTemporaryThreadWorkspace(
-  project: WorkspaceProject,
-  thread: WorkspaceThread,
-  threadId: string,
-) {
+export function persistedTemporaryThreadWorkspace(thread: WorkspaceThread, threadId: string) {
   if (!isTemporaryThreadFeatureBranch(thread.featureBranch, threadId)) return null;
-  return persistedThreadWorkspace(project, thread);
-}
-
-/**
- * Uses durable coordinates when they are authoritative and otherwise performs
- * the explicit live resolution required by checkout and pending-worktree modes.
- */
-export function resolveThreadWorkspaceCoordinates(
-  project: WorkspaceProject,
-  thread: WorkspaceThread,
-  resolveLive: () => Promise<PersistedThreadWorkspace>,
-) {
-  const persisted = persistedThreadWorkspace(project, thread);
-  return persisted ? Promise.resolve(persisted) : resolveLive();
+  return persistedThreadWorkspace(thread);
 }
