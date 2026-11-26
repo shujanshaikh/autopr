@@ -108,11 +108,7 @@ describe("agent step controller", () => {
   it("preserves compaction output and forces one tool-free recovery step", async () => {
     const compactedMessages = [{ role: "user" as const, content: "checkpoint" }];
     const basePrepare = vi.fn(async () => ({ messages: compactedMessages }));
-    const onToolLoopDetected = vi.fn();
-    const prepare = createAgentStepController({
-      prepareStep: basePrepare,
-      onToolLoopDetected,
-    });
+    const prepare = createAgentStepController(basePrepare);
     const steps = Array.from({ length: 3 }, () => toolStep({
       input: { command: "pnpm test" },
       error: "command failed",
@@ -136,6 +132,5 @@ describe("agent step controller", () => {
     expect(result?.activeTools).toEqual([]);
     expect(result?.messages?.[0]).toEqual(compactedMessages[0]);
     expect(String(result?.messages?.at(-1)?.content)).toContain("repeated_tool_loop");
-    expect(onToolLoopDetected).toHaveBeenCalledWith(expect.objectContaining({ kind: "repeated_failure" }));
   });
 });

@@ -6,15 +6,17 @@ import { sandboxDomainAllowList } from "@autopr/config/sandbox-network-policy";
 import {
   isNativeSandboxProvider,
   sandboxProviderLabel,
-  sandboxProviders,
 } from "@autopr/config/sandbox-providers";
 
+import { sleep } from "../async";
 import {
+  SANDBOX_IDLE_MINUTES,
   sandboxDefaultWorkDir,
   sandboxRepositoryDirectoryName,
   sandboxRepositoryPath,
   type SandboxProvider,
 } from "./repo-path";
+import { bashCommand } from "./shell";
 import {
   createE2BSandbox,
   E2BSandboxRuntime,
@@ -34,22 +36,23 @@ export {
 } from "./sdk-runtime";
 export { E2B_ENV_MANIFEST } from "./e2b";
 export { SandboxRuntimeNotStartedError } from "./errors";
+export {
+  ensureComputerUseReady,
+  recoverComputerUseStream,
+} from "./computer-use-lifecycle";
+export { shellQuote } from "./shell";
+export { sandboxProviderLabel, sandboxProviders } from "@autopr/config/sandbox-providers";
 
 export {
   DEFAULT_SANDBOX_WORKDIR,
-  DAYTONA_SANDBOX_HOME,
   E2B_SANDBOX_WORKDIR,
+  SANDBOX_IDLE_MINUTES,
   sandboxDefaultWorkDir,
   sandboxUserHome,
-  sandboxRelativeRepositoryPath,
   sandboxRepositoryDirectoryName,
   sandboxRepositoryPath,
   type SandboxProvider,
 } from "./repo-path";
-export {
-  DEFAULT_SANDBOX_DOMAIN_ALLOW_LIST,
-  sandboxDomainAllowList,
-} from "@autopr/config/sandbox-network-policy";
 
 export interface SandboxContext {
   sandbox: SandboxAdapter;
@@ -87,10 +90,8 @@ export interface SandboxSessionOptions {
   workDir?: string;
 }
 
-// Default Daytona snapshot to use when DAYTONA_SNAPSHOT is not configured.
 const DEFAULT_DAYTONA_SNAPSHOT = "autopr-cua";
 const DEFAULT_E2B_TEMPLATE = "autopr";
-const SANDBOX_AUTO_STOP_INTERVAL_MINUTES = 15;
 const SANDBOX_AUTO_ARCHIVE_INTERVAL_MINUTES = 2 * 60;
 const SANDBOX_START_TIMEOUT_SECONDS = 120;
 const SANDBOX_DELETE_TIMEOUT_SECONDS = 120;
@@ -131,72 +132,43 @@ function isSandboxStateChangeInProgressError(error: unknown) {
   return errorMessage(error).toLowerCase().includes("state change in progress");
 }
 
-async function retryDaytonaRateLimit<T>(operation: () => Promise<T>): Promise<T> {
+/**
+ * Retries Daytona rate-limit errors with backoff: five times, or with a
+ * deadline, for as long as the next delay still ends before it.
+ */
+async function retryDaytonaRateLimit<T>(operation: () => Promise<T>, deadline?: number): Promise<T> {
+  const delays = DAYTONA_RATE_LIMIT_RETRY_DELAYS_MS;
   for (let attempt = 0; ; attempt += 1) {
     try {
       return await operation();
     } catch (error) {
-      const delay = DAYTONA_RATE_LIMIT_RETRY_DELAYS_MS[attempt];
-      if (!isDaytonaRateLimitError(error) || delay === undefined) throw error;
-      await new Promise((resolve) => setTimeout(resolve, delay));
+      const delay = deadline === undefined ? delays[attempt] : delays[Math.min(attempt, delays.length - 1)];
+      if (
+        !isDaytonaRateLimitError(error)
+        || delay === undefined
+        || (deadline !== undefined && Date.now() + delay > deadline)
+      ) throw error;
+      await sleep(delay);
     }
   }
 }
 
-interface ResolvedSandboxSessionOptions {
+type ResolvedSandboxSessionOptions = SandboxSessionOptions & {
   provider: SandboxProvider;
   cacheKey: string;
-  sandboxId?: string;
   snapshot: string;
-  name?: string;
-  labels?: Record<string, string>;
-  repoUrl?: string;
-  repoBranch?: string;
-  repoName?: string;
-  workDir?: string;
-}
+};
 
 function resolveSessionOptions(options: SandboxSessionOptions = {}): ResolvedSandboxSessionOptions {
-  const provider = options.provider
-    ?? sandboxProviders.find((candidate) => candidate === process.env.SANDBOX_PROVIDER)
-    ?? "daytona";
-  const sandboxId = options.sandboxId
-    ?? (provider === "e2b" ? process.env.E2B_SANDBOX_ID : provider === "daytona" ? process.env.DAYTONA_SANDBOX_ID : undefined);
+  const provider = options.provider ?? "daytona";
   const snapshot = options.snapshot
     ?? (provider === "e2b"
       ? process.env.E2B_TEMPLATE ?? DEFAULT_E2B_TEMPLATE
       : process.env.DAYTONA_SNAPSHOT ?? DEFAULT_DAYTONA_SNAPSHOT);
-  const repoUrl = options.repoUrl ?? process.env.SANDBOX_REPO_URL ?? process.env.DAYTONA_REPO_URL;
-  const repoBranch = options.repoBranch ?? process.env.SANDBOX_REPO_BRANCH ?? process.env.DAYTONA_REPO_BRANCH;
-  const repoName = options.repoName ?? process.env.SANDBOX_REPO_NAME ?? process.env.DAYTONA_REPO_NAME;
-  const workDir = options.workDir
-    ?? process.env.SANDBOX_WORKDIR
-    ?? (provider === "e2b" ? process.env.E2B_WORKDIR : process.env.DAYTONA_WORKDIR);
   const cacheKey = options.cacheKey
-    ?? (sandboxId ? `${provider}:sandbox:${sandboxId}` : `${provider}:snapshot:${snapshot}`);
+    ?? (options.sandboxId ? `${provider}:sandbox:${options.sandboxId}` : `${provider}:snapshot:${snapshot}`);
 
-  return {
-    provider,
-    cacheKey,
-    sandboxId,
-    snapshot,
-    name: options.name,
-    labels: options.labels,
-    repoUrl,
-    repoBranch,
-    repoName,
-    workDir,
-  };
-}
-
-async function resolveSandboxRepoPath(
-  _sandbox: DaytonaSandbox,
-  options: { provider: SandboxProvider; repoName?: string; repoUrl?: string },
-): Promise<{ repoPath: string }> {
-  const repoDir = sandboxRepositoryDirectoryName(options);
-  return {
-    repoPath: sandboxRepositoryPath(sandboxDefaultWorkDir(options.provider), repoDir),
-  };
+  return { ...options, provider, cacheKey, snapshot };
 }
 
 async function ensureSandboxStarted(sandbox: NativeDaytonaSandbox): Promise<NativeDaytonaSandbox> {
@@ -229,7 +201,10 @@ async function ensureRepoCloned(
     return undefined;
   }
 
-  const { repoPath } = await resolveSandboxRepoPath(sandbox, { provider, repoName, repoUrl });
+  const repoPath = sandboxRepositoryPath(
+    sandboxDefaultWorkDir(provider),
+    sandboxRepositoryDirectoryName({ repoName, repoUrl }),
+  );
 
   const status = await sandbox.git.status(repoPath);
   if (!status.ok) {
@@ -237,10 +212,6 @@ async function ensureRepoCloned(
     if (!cloned.ok) throw new Error(cloned.output || "Could not clone the repository.");
   }
   return repoPath;
-}
-
-export function createSandboxCacheKey(prefix = "sandbox"): string {
-  return `${prefix}:${Date.now().toString(36)}:${Math.random().toString(36).slice(2, 10)}`;
 }
 
 let daytonaClientCache: {
@@ -326,7 +297,7 @@ async function createSandboxRuntime(options: SandboxSessionOptions = {}): Promis
       snapshot: resolved.snapshot,
       name: resolved.name,
       labels: resolved.labels,
-      autoStopInterval: SANDBOX_AUTO_STOP_INTERVAL_MINUTES,
+      autoStopInterval: SANDBOX_IDLE_MINUTES,
       autoArchiveInterval: SANDBOX_AUTO_ARCHIVE_INTERVAL_MINUTES,
       domainAllowList: sandboxDomainAllowList(process.env.DAYTONA_DOMAIN_ALLOW_LIST),
     }),
@@ -356,7 +327,7 @@ export async function createSandbox(options: SandboxSessionOptions = {}): Promis
     // repositories and desktop belong to e2b) with the current secret manifest.
     const prepare = async <T extends { command: string; env: Record<string, string> }>(input: T): Promise<T> => ({
       ...input,
-      command: `${runtime instanceof E2BSandboxRuntime ? "runuser -u e2b -- " : ""}bash -lc '${input.command.replace(/'/g, "'\\''")}'`,
+      command: bashCommand(input.command, runtime instanceof E2BSandboxRuntime ? "e2b" : undefined),
       env: runtime instanceof E2BSandboxRuntime
         ? { ...await runtime.commandEnvironment(), ...input.env }
         : input.env,
@@ -383,7 +354,7 @@ export async function createSandbox(options: SandboxSessionOptions = {}): Promis
     return await pending;
   } catch (error) {
     sdkHandles.delete(runtime);
-    if (!resolveSessionOptions(options).sandboxId) {
+    if (!options.sandboxId) {
       try {
         await deleteSandbox(runtime.id, runtime instanceof E2BSandboxRuntime ? "e2b" : "daytona");
       } catch (cleanupError) {
@@ -394,7 +365,6 @@ export async function createSandbox(options: SandboxSessionOptions = {}): Promis
   }
 }
 
-/** Fetches an existing sandbox without changing its runtime state. */
 export async function getSandboxWithoutStarting(
   sandboxId: string,
   provider: SandboxProvider = "daytona",
@@ -418,41 +388,20 @@ export async function deleteSandbox(
   sandboxLookupPromises.delete(sandboxId);
   recentSandboxes.delete(sandboxId);
   const deadline = Date.now() + SANDBOX_DELETE_TIMEOUT_SECONDS * 1_000;
-  let lastError: unknown;
-  let rateLimitAttempt = 0;
 
-  while (Date.now() <= deadline) {
+  for (;;) {
     try {
-      const sandbox = await daytona.get(sandboxId);
-      const timeoutSeconds = Math.max(1, Math.ceil((deadline - Date.now()) / 1_000));
-      await daytona.delete(sandbox, timeoutSeconds, true);
-      return;
+      return await retryDaytonaRateLimit(async () => {
+        const sandbox = await daytona.get(sandboxId);
+        const timeoutSeconds = Math.max(1, Math.ceil((deadline - Date.now()) / 1_000));
+        await daytona.delete(sandbox, timeoutSeconds, true);
+      }, deadline);
     } catch (error) {
       if (isSandboxNotFoundError(error)) return;
-      lastError = error;
-      if (isSandboxStateChangeInProgressError(error) && Date.now() < deadline) {
-        await new Promise((resolve) => setTimeout(resolve, SANDBOX_DELETE_POLL_MS));
-        continue;
-      }
-      const rateLimitDelay = DAYTONA_RATE_LIMIT_RETRY_DELAYS_MS[
-        Math.min(rateLimitAttempt, DAYTONA_RATE_LIMIT_RETRY_DELAYS_MS.length - 1)
-      ];
-      if (
-        isDaytonaRateLimitError(error)
-        && rateLimitDelay !== undefined
-        && Date.now() + rateLimitDelay <= deadline
-      ) {
-        rateLimitAttempt += 1;
-        await new Promise((resolve) => setTimeout(resolve, rateLimitDelay));
-        continue;
-      }
-      throw error;
+      if (!isSandboxStateChangeInProgressError(error) || Date.now() >= deadline) throw error;
+      await sleep(SANDBOX_DELETE_POLL_MS);
     }
   }
-
-  throw lastError instanceof Error
-    ? lastError
-    : new Error("Sandbox deletion did not become available before the timeout.");
 }
 
 export async function getSandboxContext(options: SandboxSessionOptions = {}): Promise<SandboxContext> {
@@ -515,42 +464,4 @@ export async function getSandboxContext(options: SandboxSessionOptions = {}): Pr
   entry.promise = recoverableContext;
   sandboxContextPromises.set(resolved.cacheKey, entry);
   return await recoverableContext;
-}
-
-export interface BootstrapRepositorySandboxOptions {
-  provider?: SandboxProvider;
-  cacheKey: string;
-  repoUrl: string;
-  repoBranch?: string;
-  repoName?: string;
-  snapshot?: string;
-}
-
-export interface BootstrappedRepositorySandbox {
-  provider: SandboxProvider;
-  sandboxId: string;
-  sandboxName?: string;
-  snapshot?: string;
-  workDir: string;
-}
-
-export async function bootstrapRepositorySandbox(
-  options: BootstrapRepositorySandboxOptions,
-): Promise<BootstrappedRepositorySandbox> {
-  const context = await getSandboxContext({
-    provider: options.provider,
-    cacheKey: options.cacheKey,
-    repoUrl: options.repoUrl,
-    repoBranch: options.repoBranch,
-    repoName: options.repoName,
-    snapshot: options.snapshot,
-  });
-
-  return {
-    provider: context.provider,
-    sandboxId: context.sandbox.id,
-    sandboxName: context.sandbox.runtime.name,
-    snapshot: context.sandbox.runtime.snapshot,
-    workDir: context.workDir,
-  };
 }

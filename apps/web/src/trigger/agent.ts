@@ -1,69 +1,29 @@
-import { agentHarnessExperiments, agentToolSettings } from "#/lib/agent-tool-settings";
-import {
-  applyAgenticCache,
-  CodingHarness,
-  COMPUTER_USE_WITHOUT_RECORDING_INSTRUCTIONS,
-  createAgentStepController,
-  DEMO_RECORDING_INSTRUCTIONS,
-  type SandboxSessionOptions,
-  withSandboxAgentSetupContext,
-} from "@autopr/agent";
-import { createGrantLifecycle } from "@autopr/agent/grant-lifecycle";
 import { api } from "@autopr/backend/convex/_generated/api";
-import { logger, task } from "@trigger.dev/sdk";
+import { task } from "@trigger.dev/sdk";
 import { fetchAction } from "convex/nextjs";
-import { smoothStream, isStepCount, streamText, wrapLanguageModel } from "ai";
+import { streamText } from "ai";
 
-import {
-  createAgentContextCompactor,
-  createContextOverflowRecoveryMiddleware,
-  SETUP_CONTEXT_MESSAGES,
-} from "#/lib/agent-context-compaction";
-import {
-  createAssistantUsageMetadata,
-  type AssistantUsageSource,
-  type AssistantUsageMetadata,
-  usageLogAttributes,
-} from "#/lib/agent-usage";
+import { createAgentTurnTools, startAgentTurn } from "#/lib/agent-turn";
+import type { AssistantUsageMetadata } from "#/lib/agent-usage";
 import { finalizeAgentUIMessageStream } from "#/lib/agent-ui-stream";
-import {
-  createAgentSubAgentRunner,
-  createSubAgentBinding,
-} from "#/lib/agent-sub-agent";
 import {
   agentRunIssueFromError,
   type AgentRunIssue,
 } from "#/lib/agent-run-issue";
 import { responseMessagesToAssistantParts } from "#/lib/chat-messages";
-import {
-  agentProviderOptions,
-  agentSystemPrompt,
-  createAgentResponseModels,
-  revokeAgentModelGrant,
-} from "#/lib/agent-auth-runtime-server";
-import { getAgentContextLimit } from "#/lib/agent-models";
+import { revokeAgentModelGrant } from "#/lib/agent-auth-runtime-server";
 import {
   AGENT_TASK_ID,
   type AgentTaskOptions,
   type AgentTaskPayload,
 } from "#/lib/trigger-agent-contract";
+import { convexOptions } from "#/trigger/convex";
 import { agentUIStream } from "#/trigger/streams";
-import { isNativeSandboxProvider, sandboxProviderLabel } from "@autopr/backend/convex/lib/sandboxProvider";
 
 interface AssistantPersistenceOptions {
   persistenceToken: string;
   threadId: string;
   assistantMessageId: string;
-}
-
-const MAX_AGENT_STEPS = 100;
-
-function getConvexUrl() {
-  const url = process.env.VITE_CONVEX_URL;
-  if (!url) {
-    throw new Error("Missing VITE_CONVEX_URL in the Trigger.dev environment");
-  }
-  return url;
 }
 
 function isPersistenceUnauthenticatedError(error: unknown) {
@@ -87,7 +47,7 @@ async function patchAssistantMessage({
   await fetchAction(
     api.messages.patchAssistantFromAgent,
     { threadId, assistantMessageId, persistenceToken, parts, metadata },
-    { url: getConvexUrl() },
+    convexOptions(),
   );
 }
 
@@ -102,18 +62,25 @@ async function markAgentRunFinished({
   await fetchAction(
     api.threads.markRunFinishedFromAgent,
     { threadId, assistantMessageId, persistenceToken, runId },
-    { url: getConvexUrl() },
+    convexOptions(),
   );
 }
 
-async function releaseAgentModelGrant(options: AgentTaskOptions) {
-  const lifecycle = createGrantLifecycle(
-    options.model,
-    revokeAgentModelGrant,
-  );
-  await lifecycle.release().catch((error) => {
-    console.error("Failed to revoke the model credential grant", error);
-  });
+const releasedGrants = new WeakMap<AgentTaskPayload, Promise<void>>();
+
+/**
+ * run, onFailure, and onCancel each receive the same payload object and each
+ * must leave the grant revoked, so the grant is revoked once per payload.
+ */
+function releaseAgentModelGrant(payload: AgentTaskPayload) {
+  let released = releasedGrants.get(payload);
+  if (!released) {
+    released = revokeAgentModelGrant(payload.options.model).catch((error) => {
+      console.error("Failed to revoke the model credential grant", error);
+    });
+    releasedGrants.set(payload, released);
+  }
+  return released;
 }
 
 async function recordAgentRunIssue({
@@ -127,7 +94,7 @@ async function recordAgentRunIssue({
   await fetchAction(
     api.threads.recordAgentRunIssueFromAgent,
     { threadId, assistantMessageId, persistenceToken, issue },
-    { url: getConvexUrl() },
+    convexOptions(),
   );
 }
 
@@ -141,13 +108,6 @@ function getAssistantPersistenceOptions(options: AgentTaskOptions): AssistantPer
     threadId: options.threadId,
     assistantMessageId: options.assistantMessageId,
   };
-}
-
-function modelPromptCacheKey(options: AgentTaskOptions) {
-  const source = options.threadId ?? options.sandboxCacheKey;
-  const stableSegment = source.replace(/[^a-zA-Z0-9_-]/g, "-").slice(0, 120);
-
-  return `autopr-${stableSegment}`;
 }
 
 async function reportAgentFailure(
@@ -206,57 +166,8 @@ async function runAgentTask(
   signal: AbortSignal,
 ) {
   const persistence = getAssistantPersistenceOptions(options);
-  const sandboxOptions: SandboxSessionOptions = {
-    provider: options.sandboxProvider,
-    cacheKey: options.sandboxCacheKey,
-    sandboxId: options.sandboxId,
-    workDir: options.sandboxWorkDir,
-    repoUrl: options.repoUrl,
-    repoBranch: options.repoBranch,
-    repoName: options.repoName,
-  };
-  // Sandbox SDK providers have no desktop, so they never get the computer tool.
-  const hasDesktop = isNativeSandboxProvider(options.sandboxProvider);
-  const computerUseEnabled = options.computerUseEnabled !== false && hasDesktop;
-  const demoRecordingEnabled = Boolean(computerUseEnabled && options.demoEnabled && options.projectId && options.threadId);
-  const sandboxProviderName = sandboxProviderLabel(options.sandboxProvider);
-  const subAgentBinding = createSubAgentBinding();
-  const experiments = agentHarnessExperiments();
-  const harness = new CodingHarness({
-    ...sandboxOptions,
-    ...agentToolSettings({ ...options, computerUseEnabled, demoEnabled: demoRecordingEnabled }, subAgentBinding.run),
-    experiments,
-    modelId: options.model.modelId,
-    modelProviderName: options.model.provider === "xai" ? "SuperGrok subscription" : "ChatGPT / Codex subscription",
-    runContext: [
-      options.repoUrl ? `Repository: ${options.repoUrl}` : undefined,
-      options.repoBranch ? `Repository branch: ${options.repoBranch}` : undefined,
-      options.projectId ? `Project ID: ${options.projectId}` : undefined,
-      options.threadId ? `Thread ID: ${options.threadId}` : undefined,
-    ]
-      .filter(Boolean)
-      .join("\n"),
-    appendSystemPrompt: [
-      `This chat is streamed through a durable Trigger.dev task. The ${sandboxProviderName} sandbox is created before you answer and all tools operate inside that sandbox.`,
-      !hasDesktop
-        ? `The ${sandboxProviderName} sandbox has no desktop or browser. Do not try to control one.`
-        : !computerUseEnabled
-        ? "Computer use is disabled for this thread. Do not control a browser or desktop, including through shell commands."
-        : demoRecordingEnabled
-        ? DEMO_RECORDING_INSTRUCTIONS
-        : COMPUTER_USE_WITHOUT_RECORDING_INSTRUCTIONS,
-    ]
-      .filter(Boolean)
-      .join("\n"),
-  });
-  const selectedModel = {
-    ...options.model,
-    promptCacheKey: options.model.promptCacheKey ?? modelPromptCacheKey(options),
-  };
   let persistenceFinished = false;
   let streamFinished = false;
-  const runStartedAt = Date.now();
-  const subAgentUsageSteps: AssistantUsageSource[] = [];
 
   if (options.assistantMessageId) {
     await agentUIStream.append({
@@ -266,115 +177,56 @@ async function runAgentTask(
   }
 
   try {
-    await harness.run(async ({ instructions, setupContext, sandbox, tools }) => {
-      const responseModels = await createAgentResponseModels(selectedModel);
-      const model = wrapLanguageModel({
-        model: responseModels.parent,
-        middleware: createContextOverflowRecoveryMiddleware({ pinnedLeadingMessages: SETUP_CONTEXT_MESSAGES }),
-      });
-      const subAgentModel = wrapLanguageModel({
-        model: responseModels.subAgent,
-        middleware: createContextOverflowRecoveryMiddleware({ pinnedLeadingMessages: SETUP_CONTEXT_MESSAGES }),
-      });
-      subAgentBinding.bind(createAgentSubAgentRunner({
-        sandboxOptions: {
-          ...sandboxOptions,
-          sandboxId: sandbox.sandboxId,
-          workDir: sandbox.workDir,
-        },
-        model: subAgentModel,
-        selectedModel: responseModels.subAgentOptions,
-        experiments,
-        parentAbortSignal: signal,
-        onUsageStep: (step) => {
-          subAgentUsageSteps.push({
-            modelId: responseModels.subAgentOptions.modelId,
-            step,
-          });
-        },
-      }));
-      const result = streamText({
-        model,
-        instructions: agentSystemPrompt(selectedModel, instructions),
-        messages: applyAgenticCache(
-          withSandboxAgentSetupContext(inputMessages, setupContext),
-        ),
-        tools,
-        toolChoice: "auto",
-        stopWhen: isStepCount(MAX_AGENT_STEPS),
-        maxRetries: 2,
-        experimental_transform: smoothStream({
-          chunking: "word",
-          delayInMs: null,
-        }),
-        abortSignal: signal,
-        prepareStep: createAgentStepController({
-          prepareStep: createAgentContextCompactor({
-            pinnedLeadingMessages: SETUP_CONTEXT_MESSAGES,
-            contextWindow: getAgentContextLimit(selectedModel),
-            systemPrompt: instructions,
-            abortSignal: signal,
-          }),
-        }),
-        providerOptions: agentProviderOptions(selectedModel, instructions),
-      });
-      const uiStream = finalizeAgentUIMessageStream(
-        result.toUIMessageStream({
-          sendStart: !options.assistantMessageId,
-          sendFinish: false,
-        }),
-        async () => {
-          const metadata = createAssistantUsageMetadata(
-            await result.steps,
-            selectedModel.modelId,
-            runStartedAt,
-            Date.now(),
-            subAgentUsageSteps,
-          );
-          logger.info("agent run usage", {
-            threadId: options.threadId,
-            modelId: selectedModel.modelId,
-            experiments: experiments.join(","),
-            ...usageLogAttributes(metadata),
-          });
-          return metadata;
-        },
-        async (metadata) => {
-          if (!persistence) {
-            return;
-          }
-
-          await patchAssistantMessage({
-            ...persistence,
-            parts: responseMessagesToAssistantParts(await result.responseMessages),
-            metadata,
-          });
-        },
-      );
-      const streamed = agentUIStream.pipe(
-        uiStream,
-        { signal },
-      );
-
-      await streamed.waitUntilComplete();
-
-      streamFinished = true;
-      if (!persistence) {
-        return;
-      }
-
-      try {
-        await markAgentRunFinished({
-          ...persistence,
-          runId,
-        });
-        persistenceFinished = true;
-      } catch (error) {
-        if (!isPersistenceUnauthenticatedError(error)) {
-          throw error;
-        }
-      }
+    const turnTools = await createAgentTurnTools(options);
+    const turn = await startAgentTurn({
+      context: options,
+      turnTools,
+      transport: "task",
+      messages: inputMessages,
+      signal,
     });
+    const result = streamText(turn.options);
+    const uiStream = finalizeAgentUIMessageStream(
+      result.toUIMessageStream({
+        sendStart: !options.assistantMessageId,
+        sendFinish: false,
+      }),
+      async () => turn.usage(await result.steps),
+      async (metadata) => {
+        if (!persistence) {
+          return;
+        }
+
+        await patchAssistantMessage({
+          ...persistence,
+          parts: responseMessagesToAssistantParts(await result.responseMessages),
+          metadata,
+        });
+      },
+    );
+    const streamed = agentUIStream.pipe(
+      uiStream,
+      { signal },
+    );
+
+    await streamed.waitUntilComplete();
+
+    streamFinished = true;
+    if (!persistence) {
+      return;
+    }
+
+    try {
+      await markAgentRunFinished({
+        ...persistence,
+        runId,
+      });
+      persistenceFinished = true;
+    } catch (error) {
+      if (!isPersistenceUnauthenticatedError(error)) {
+        throw error;
+      }
+    }
   } catch (error) {
     if (persistence && !isCancellation(error, signal)) {
       persistenceFinished = await reportAgentFailure(options, error, runId, attempt);
@@ -424,7 +276,7 @@ export const agentTask = task<typeof AGENT_TASK_ID, AgentTaskPayload, { ok: true
 
       await reportAgentFailure(payload.options, error, ctx.run.id, ctx.attempt.number);
     } finally {
-      await releaseAgentModelGrant(payload.options);
+      await releaseAgentModelGrant(payload);
     }
   },
   onCancel: async ({ payload, ctx }) => {
@@ -434,7 +286,7 @@ export const agentTask = task<typeof AGENT_TASK_ID, AgentTaskPayload, { ok: true
     try {
       await finishCancelledAgentRun(payload.options, ctx.run.id);
     } finally {
-      await releaseAgentModelGrant(payload.options);
+      await releaseAgentModelGrant(payload);
     }
   },
   run: async (payload: AgentTaskPayload, { ctx, signal }) => {
@@ -442,7 +294,7 @@ export const agentTask = task<typeof AGENT_TASK_ID, AgentTaskPayload, { ok: true
       await runAgentTask(payload, ctx.run.id, ctx.attempt.number, signal);
       return { ok: true as const };
     } finally {
-      await releaseAgentModelGrant(payload.options);
+      await releaseAgentModelGrant(payload);
     }
   },
 });

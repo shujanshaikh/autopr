@@ -2,8 +2,11 @@ import type { SandboxProvider } from "@autopr/config/sandbox-providers";
 
 export type { SandboxProvider } from "@autopr/config/sandbox-providers";
 
+/** Daytona, E2B, Freestyle, and Instabox stop a sandbox after this long without activity. */
+export const SANDBOX_IDLE_MINUTES = 15;
+
 export const DEFAULT_SANDBOX_WORKDIR = "/home";
-export const DAYTONA_SANDBOX_HOME = "/home/daytona";
+const DAYTONA_SANDBOX_HOME = "/home/daytona";
 export const E2B_SANDBOX_WORKDIR = "/home/autopr";
 /** Sandbox SDK providers start commands in /workspace. */
 export const SDK_SANDBOX_WORKDIR = "/workspace";
@@ -71,19 +74,4 @@ export function sandboxRepositoryDirectoryName(options: {
 
 export function sandboxRepositoryPath(sandboxWorkDir: string, repoDirectoryName: string): string {
   return `${sandboxWorkDir.replace(/\/+$/, "")}/${repoDirectoryName}`;
-}
-
-export function sandboxRelativeRepositoryPath(sandboxWorkDir: string, sandboxRepoPath: string): string {
-  const root = sandboxWorkDir.replace(/\/+$/, "");
-  const repoPath = sandboxRepoPath.replace(/\/+$/, "");
-
-  if (repoPath === root) {
-    return ".";
-  }
-
-  if (repoPath.startsWith(`${root}/`)) {
-    return repoPath.slice(root.length + 1);
-  }
-
-  return repoPath;
 }

@@ -1,3 +1,5 @@
+import { sleep, withTimeout } from "../async";
+
 export const COMPUTER_USE_PROCESS_NAMES = ["xvfb", "xfce4", "x11vnc", "novnc"] as const;
 
 export type ComputerUseProcessName = (typeof COMPUTER_USE_PROCESS_NAMES)[number];
@@ -34,6 +36,7 @@ type ProcessSnapshot = {
 
 type ComputerUseSnapshot = {
   status?: string;
+  statusError?: string;
   processes: ProcessSnapshot[];
 };
 
@@ -79,20 +82,11 @@ function compactDiagnostic(value: unknown): string | undefined {
     : normalized;
 }
 
-async function beforeDeadline<T>(operation: Promise<T>, deadline: number, message: string): Promise<T> {
-  let timer: ReturnType<typeof setTimeout> | undefined;
-  const timeout = new Promise<never>((_, reject) => {
-    timer = setTimeout(() => reject(new Error(message)), Math.max(0, deadline - Date.now()));
-  });
-
-  try {
-    return await Promise.race([operation, timeout]);
-  } finally {
-    if (timer) clearTimeout(timer);
-  }
+function beforeDeadline<T>(operation: () => T | Promise<T>, deadline: number, message: string): Promise<T> {
+  return withTimeout(async () => await operation(), deadline - Date.now(), () => new Error(message));
 }
 
-function diagnosticBeforeTimeout<T>(operation: Promise<T>, message: string): Promise<T> {
+function diagnosticBeforeTimeout<T>(operation: () => T | Promise<T>, message: string): Promise<T> {
   return beforeDeadline(operation, Date.now() + DIAGNOSTIC_TIMEOUT_MS, message);
 }
 
@@ -105,7 +99,7 @@ async function inspectProcesses(
   return Promise.all(COMPUTER_USE_PROCESS_NAMES.map(async (processName): Promise<ProcessSnapshot> => {
     try {
       const response = await beforeDeadline(
-        Promise.resolve().then(() => computerUse.getProcessStatus!(processName)),
+        () => computerUse.getProcessStatus!(processName),
         deadline,
         `Timed out reading ${processName} status.`,
       );
@@ -126,15 +120,19 @@ async function inspectComputerUse(
   computerUse: ComputerUseLifecycle,
   deadline: number,
 ): Promise<ComputerUseSnapshot> {
+  let statusError: string | undefined;
   const [status, processes] = await Promise.all([
     beforeDeadline(
-      Promise.resolve().then(() => computerUse.getStatus()),
+      () => computerUse.getStatus(),
       deadline,
       "Timed out reading sandbox desktop status.",
-    ).then(normalizedStatus).catch(() => undefined),
+    ).then(normalizedStatus).catch((error: unknown) => {
+      statusError = errorMessage(error);
+      return undefined;
+    }),
     inspectProcesses(computerUse, deadline),
   ]);
-  return { status, processes };
+  return { status, statusError, processes };
 }
 
 function coreProcessesReady(snapshot: ComputerUseSnapshot): boolean {
@@ -162,10 +160,6 @@ function failedProcesses(snapshot: ComputerUseSnapshot): ComputerUseProcessName[
     .map((process) => process.processName);
 }
 
-function delay(ms: number): Promise<void> {
-  return ms > 0 ? new Promise((resolve) => setTimeout(resolve, ms)) : Promise.resolve();
-}
-
 async function waitForReady(
   computerUse: ComputerUseLifecycle,
   deadline: number,
@@ -175,7 +169,7 @@ async function waitForReady(
   let snapshot = await inspectComputerUse(computerUse, deadline);
 
   while (!ready(snapshot) && Date.now() < deadline) {
-    await delay(Math.min(pollIntervalMs, Math.max(0, deadline - Date.now())));
+    await sleep(Math.min(pollIntervalMs, Math.max(0, deadline - Date.now())));
     snapshot = await inspectComputerUse(computerUse, deadline);
   }
 
@@ -191,7 +185,7 @@ async function waitForPort(
   while (true) {
     try {
       if (await beforeDeadline(
-        Promise.resolve().then(() => probePort(port)),
+        () => probePort(port),
         deadline,
         `Timed out probing desktop port ${port}.`,
       )) return true;
@@ -200,7 +194,7 @@ async function waitForPort(
     }
 
     if (Date.now() >= deadline) return false;
-    await delay(Math.min(pollIntervalMs, Math.max(0, deadline - Date.now())));
+    await sleep(Math.min(pollIntervalMs, Math.max(0, deadline - Date.now())));
   }
 }
 
@@ -211,7 +205,7 @@ async function probePortOnce(
 ): Promise<boolean> {
   try {
     return await beforeDeadline(
-      Promise.resolve().then(() => probePort(port)),
+      () => probePort(port),
       deadline,
       `Timed out probing desktop port ${port}.`,
     );
@@ -231,7 +225,7 @@ async function processDiagnostic(computerUse: ComputerUseLifecycle, process: Pro
   try {
     const errors = compactDiagnostic(responseField(
       await diagnosticBeforeTimeout(
-        Promise.resolve().then(() => computerUse.getProcessErrors?.(process.processName)),
+        () => computerUse.getProcessErrors?.(process.processName),
         `Timed out reading ${process.processName} errors.`,
       ),
       "errors",
@@ -245,7 +239,7 @@ async function processDiagnostic(computerUse: ComputerUseLifecycle, process: Pro
     try {
       const logs = compactDiagnostic(responseField(
         await diagnosticBeforeTimeout(
-          Promise.resolve().then(() => computerUse.getProcessLogs?.(process.processName)),
+          () => computerUse.getProcessLogs?.(process.processName),
           `Timed out reading ${process.processName} logs.`,
         ),
         "logs",
@@ -269,6 +263,7 @@ async function readinessError(
   return new Error([
     "Sandbox desktop did not become ready without disrupting the active session.",
     snapshot.status ? `status=${snapshot.status}` : "status=unknown",
+    snapshot.statusError ? `status_error=${compactDiagnostic(snapshot.statusError)}` : undefined,
     attempts.length > 0 ? `attempts: ${attempts.join(" | ")}` : undefined,
     processes.length > 0 ? `processes: ${processes.join("; ")}` : undefined,
   ].filter(Boolean).join(" "));
@@ -289,7 +284,7 @@ async function restartFailedProcesses(
   for (const processName of processNames) {
     try {
       await beforeDeadline(
-        Promise.resolve().then(() => computerUse.restartProcess!(processName)),
+        () => computerUse.restartProcess!(processName),
         deadline,
         `Timed out restarting ${processName}.`,
       );
@@ -327,7 +322,7 @@ async function ensureComputerUseReadyUncoalesced(
         // Provider start is idempotent for services that are already running.
         // Unlike stop/start, it does not intentionally drop healthy VNC clients.
         await beforeDeadline(
-          Promise.resolve().then(() => computerUse.start()),
+          () => computerUse.start(),
           deadline,
           "Timed out starting the sandbox desktop.",
         );

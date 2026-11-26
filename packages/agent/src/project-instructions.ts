@@ -1,132 +1,54 @@
-import { getSandboxContext, type SandboxSessionOptions } from "./sandbox";
-import { downloadRemoteFileChunk, resolveSandboxPath } from "./sandbox/execute";
-import type { BuildSystemPromptContextFile } from "./system-prompt";
+import type { SandboxContext } from "./sandbox";
+import { shellQuote } from "./sandbox/shell";
+import type { ProjectInstructionFile } from "./system-prompt";
 
-const DEFAULT_PROJECT_INSTRUCTION_FILENAMES = ["AGENTS.override.md", "AGENTS.md"];
-const DEFAULT_PROJECT_INSTRUCTION_MAX_BYTES = 32 * 1024;
+const INSTRUCTION_FILENAMES = ["AGENTS.override.md", "AGENTS.md"];
+const MAX_INSTRUCTION_BYTES = 32 * 1024;
+const MISSING_FILE_EXIT_CODE = 43;
 
-export interface LoadProjectInstructionsOptions {
-  cwd: string;
-  projectRoot?: string;
-  filenames?: string[];
-  maxBytes?: number;
-}
+/**
+ * Reads the first non-empty instruction file in the working directory. A
+ * missing file is skipped; any other failure throws rather than silently
+ * dropping the repository's instructions.
+ */
+export async function loadProjectInstructions(context: SandboxContext): Promise<ProjectInstructionFile[]> {
+  const directory = context.workDir.replace(/\/+$/, "");
+  for (const filename of INSTRUCTION_FILENAMES) {
+    const file = await readFilePrefix(context, `${directory}/${filename}`, MAX_INSTRUCTION_BYTES);
+    const content = file?.content.toString("utf8").trim();
+    if (!file || !content) continue;
 
-interface LoadedInstructionFile {
-  path: string;
-  bytes: number;
-  content: string;
-  truncated: boolean;
-}
-
-export async function loadSandboxProjectInstructions(
-  sandboxOptions: SandboxSessionOptions,
-  options: LoadProjectInstructionsOptions,
-): Promise<BuildSystemPromptContextFile[]> {
-  const context = await getSandboxContext(sandboxOptions);
-  const projectRoot = normalizeRemotePath(resolveSandboxPath(options.projectRoot, context.workDir));
-  const cwd = normalizeRemotePath(resolveSandboxPath(options.cwd, projectRoot));
-  const maxBytes = Math.max(0, options.maxBytes ?? DEFAULT_PROJECT_INSTRUCTION_MAX_BYTES);
-  const filenames = options.filenames?.length ? options.filenames : DEFAULT_PROJECT_INSTRUCTION_FILENAMES;
-
-  if (maxBytes === 0) {
-    return [];
+    return [{
+      path: filename,
+      content: file.totalBytes > MAX_INSTRUCTION_BYTES
+        ? `${content}\n\n[Instruction file truncated by harness byte limit.]`
+        : content,
+    }];
   }
 
-  const loadedFiles: LoadedInstructionFile[] = [];
-  let bytesUsed = 0;
-
-  for (const directory of instructionDirectories(projectRoot, cwd)) {
-    if (bytesUsed >= maxBytes) {
-      break;
-    }
-
-    const loadedFile = await readFirstInstructionFile(sandboxOptions, directory, filenames, maxBytes - bytesUsed);
-    if (!loadedFile) {
-      continue;
-    }
-
-    bytesUsed += loadedFile.bytes;
-    loadedFiles.push(loadedFile);
-  }
-
-  return loadedFiles.map(({ path, content, truncated }) => ({
-    path: relativeInstructionPath(projectRoot, path),
-    content: truncated ? `${content}\n\n[Instruction file truncated by harness byte limit.]` : content,
-  }));
+  return [];
 }
 
-async function readFirstInstructionFile(
-  sandboxOptions: SandboxSessionOptions,
-  directory: string,
-  filenames: string[],
-  maxBytes: number,
-): Promise<LoadedInstructionFile | undefined> {
-  for (const filename of filenames) {
-    const path = `${directory.replace(/\/+$/, "")}/${filename}`;
-
-    try {
-      // The byte budget is enforced on the sandbox host, so an oversized
-      // instruction file is never buffered whole into harness memory.
-      const chunk = await downloadRemoteFileChunk({
-        remotePath: path,
-        maxBytes,
-        timeout: 30,
-        sandboxOptions,
-      });
-      if (chunk.content.length === 0) {
-        continue;
-      }
-
-      const content = chunk.content.toString("utf8").trim();
-      if (!content) {
-        continue;
-      }
-
-      return {
-        path,
-        bytes: chunk.content.length,
-        content,
-        truncated: chunk.totalBytes > maxBytes,
-      };
-    } catch {
-      continue;
-    }
+/**
+ * `head -c` caps the bytes on the sandbox host, so an oversized file is never
+ * transferred or buffered whole. Returns undefined when the file is missing.
+ */
+async function readFilePrefix(context: SandboxContext, path: string, maxBytes: number) {
+  const quoted = shellQuote(path);
+  const result = await context.sandbox.run(
+    `if [ ! -e ${quoted} ]; then exit ${MISSING_FILE_EXIT_CODE}; fi; wc -c < ${quoted}; head -c ${maxBytes} -- ${quoted} | base64 | tr -d '\\n'`,
+    { cwd: "/", timeoutMs: 30_000, maxOutputBytes: 16 * 1024 * 1024 },
+  );
+  if (result.exitCode === MISSING_FILE_EXIT_CODE) return undefined;
+  if (result.timedOut || result.exitCode !== 0) {
+    throw new Error(`Could not read ${path}: ${result.stderr || result.output || "unknown error"}`);
   }
 
-  return undefined;
-}
-
-function instructionDirectories(projectRoot: string, cwd: string): string[] {
-  if (cwd === projectRoot) {
-    return [projectRoot];
+  const separator = result.stdout.indexOf("\n");
+  const totalBytes = Number.parseInt(separator === -1 ? result.stdout : result.stdout.slice(0, separator), 10);
+  if (!Number.isFinite(totalBytes)) {
+    throw new Error(`Could not read the size of ${path}.`);
   }
-
-  const root = projectRoot.replace(/\/+$/, "");
-  const current = cwd.replace(/\/+$/, "");
-  if (!current.startsWith(`${root}/`)) {
-    return [projectRoot];
-  }
-
-  const relativeParts = current.slice(root.length + 1).split("/").filter(Boolean);
-  const directories = [root];
-  let cursor = root;
-
-  for (const part of relativeParts) {
-    cursor = `${cursor}/${part}`;
-    directories.push(cursor);
-  }
-
-  return directories;
-}
-
-function normalizeRemotePath(path: string): string {
-  const normalized = path.replace(/\\/g, "/").replace(/\/+/g, "/");
-  return normalized.length > 1 ? normalized.replace(/\/+$/, "") : normalized;
-}
-
-function relativeInstructionPath(projectRoot: string, path: string): string {
-  const root = projectRoot.replace(/\/+$/, "");
-  const normalized = normalizeRemotePath(path);
-  return normalized.startsWith(`${root}/`) ? normalized.slice(root.length + 1) : normalized;
+  const payload = separator === -1 ? "" : result.stdout.slice(separator + 1);
+  return { content: Buffer.from(payload, "base64"), totalBytes };
 }

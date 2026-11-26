@@ -1,14 +1,8 @@
 import "dotenv/config";
 import { defineConfig } from "@trigger.dev/sdk";
 
-const project = process.env.TRIGGER_PROJECT_REF ?? "proj_utowwgzauraxgrxhwxie";
-
-if (!project) {
-  throw new Error("Set TRIGGER_PROJECT_REF before running or deploying Trigger.dev tasks.");
-}
-
 export default defineConfig({
-  project,
+  project: process.env.TRIGGER_PROJECT_REF ?? "proj_utowwgzauraxgrxhwxie",
   // Node 24 has crashed inside its native AES worker during long agent turns.
   // Keep Trigger tasks on Node 22 until that native failure is resolved upstream.
   runtime: "node-22",

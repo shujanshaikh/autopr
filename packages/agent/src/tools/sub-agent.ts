@@ -3,7 +3,7 @@ import { z } from "zod";
 
 import { toTextModelOutput, truncateToolOutput } from "./format";
 
-const DEFAULT_MAX_CONCURRENT_SUB_AGENTS = 4;
+const MAX_CONCURRENT_SUB_AGENTS = 4;
 
 const subAgentInputSchema = z.object({
   description: z
@@ -37,14 +37,10 @@ export type RunSubAgent = (task: SubAgentTask) => Promise<SubAgentRunResult>;
 
 export interface SubAgentToolOptions {
   run: RunSubAgent;
-  maxConcurrent?: number;
 }
 
 export function createSubAgentTool(options: SubAgentToolOptions) {
-  const requestedMaxConcurrent = options.maxConcurrent ?? DEFAULT_MAX_CONCURRENT_SUB_AGENTS;
-  const maxConcurrent = Number.isFinite(requestedMaxConcurrent)
-    ? Math.max(1, Math.floor(requestedMaxConcurrent))
-    : DEFAULT_MAX_CONCURRENT_SUB_AGENTS;
+  const maxConcurrent = MAX_CONCURRENT_SUB_AGENTS;
   let activeCount = 0;
 
   return tool({
@@ -66,12 +62,13 @@ export function createSubAgentTool(options: SubAgentToolOptions) {
       activeCount += 1;
       try {
         const result = await options.run({ ...input, abortSignal });
-        const output = truncateToolOutput(result.output, { direction: "tail" });
+        const output = truncateToolOutput(
+          result.output.trim() || "The sub-agent completed without a text response.",
+          { direction: "tail" },
+        );
 
         return {
-          content:
-            `Sub-agent completed: ${input.description}\n\n` +
-            (output.text || "The sub-agent completed without a text response."),
+          content: `Sub-agent completed: ${input.description}\n\n${output.text}`,
           details: {
             description: input.description,
             status: "completed" as const,

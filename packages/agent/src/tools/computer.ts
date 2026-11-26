@@ -1,12 +1,15 @@
 import { tool } from "ai";
 import { z } from "zod";
+
+import { sleep, withTimeout } from "../async";
+import { COMPUTER_METADATA_PREFIX, DEMO_RECORDING_TYPE, type DemoRecordingMetadata } from "../contract";
+import { getSandboxContext, requireNativeSandboxRuntime, type SandboxSessionOptions } from "../sandbox";
 import {
   ensureComputerUseReady,
   invalidateComputerUseReadiness,
-} from "@autopr/config/computer-use-lifecycle";
-
-import { getSandboxContext, requireNativeSandboxRuntime, type SandboxSessionOptions } from "../sandbox";
+} from "../sandbox/computer-use-lifecycle";
 import {
+  COMPUTER_ACTION_TIMEOUT_MS,
   CuaComputerClient,
   type CuaAgentCursorStatus,
   type CuaCommandResponse,
@@ -26,15 +29,11 @@ import {
   type CuaToolSession,
   type CuaTrajectoryEvent,
 } from "./computer-session";
-import { raceWithTimeout } from "./timeout";
-
-export const COMPUTER_METADATA_PREFIX = "AUTOPR_COMPUTER_METADATA ";
 
 const MAX_COMPUTER_DIAGNOSTIC_LENGTH = 400;
 const MAX_COMPUTER_METADATA_CHARS = 8_000;
 const MAX_RECORDINGS_RETURNED = 25;
 const MAX_TRAJECTORY_RETURNED = 10;
-const COMPUTER_ACTION_TIMEOUT_MS = 120_000;
 const COMPUTER_START_TIMEOUT_MS = 8 * 60_000;
 const COMPUTER_DESKTOP_READY_CACHE_MS = 60_000;
 const computerOperationTails = new WeakMap<object, Promise<void>>();
@@ -70,7 +69,7 @@ function runBoundedComputerOperation<T>(
 ): Promise<T> {
   const pending = Promise.resolve().then(operation);
   track(pending);
-  return raceWithTimeout(() => pending, timeoutMs, timeoutError);
+  return withTimeout(() => pending, timeoutMs, timeoutError);
 }
 
 const mouseButtonSchema = z.enum(["left", "right", "middle"]);
@@ -213,10 +212,6 @@ type ComputerOutputDetails = {
   recentTrajectory?: CuaTrajectoryEvent[];
 };
 
-function sleep(ms: number): Promise<void> {
-  return new Promise((resolve) => setTimeout(resolve, ms));
-}
-
 function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === "object" && value !== null && !Array.isArray(value);
 }
@@ -282,7 +277,7 @@ function compactRecording(recording: SandboxRecording, titleHint?: string) {
   const id = typeof recording.id === "string" ? recording.id : "";
   const fileName = typeof recording.fileName === "string" ? recording.fileName : undefined;
   return {
-    type: "daytona_recording",
+    type: DEMO_RECORDING_TYPE,
     id,
     title: recordingTitle(recording, fileName, titleHint),
     fileName,
@@ -293,7 +288,7 @@ function compactRecording(recording: SandboxRecording, titleHint?: string) {
     durationSeconds: typeof recording.durationSeconds === "number" ? recording.durationSeconds : undefined,
     sizeBytes: typeof recording.sizeBytes === "number" ? recording.sizeBytes : undefined,
     contentType: "video/mp4",
-  };
+  } satisfies DemoRecordingMetadata;
 }
 
 function recordingSummary(recording: ReturnType<typeof compactRecording>) {
@@ -336,15 +331,7 @@ function requireCurrentObservation(action: ComputerAction, session: CuaToolSessi
   return current;
 }
 
-function mapPoint(observation: CuaObservation, point: { x: number; y: number }) {
-  return observationPointToScreen(observation, point);
-}
-
-function requiresSandboxDesktop(action: ComputerAction) {
-  return !["status", "stop_recording", "get_recording", "list_recordings"].includes(action.type);
-}
-
-function requiresCua(action: ComputerAction) {
+function requiresDesktop(action: ComputerAction) {
   return !["status", "stop_recording", "get_recording", "list_recordings"].includes(action.type);
 }
 
@@ -493,8 +480,8 @@ async function runOneAction(
       const windows = await Promise.all(ids.map(async (id) => {
         try {
           return await windowDetails(cua, id);
-        } catch {
-          return { id };
+        } catch (error) {
+          return { id, error: compactDiagnostic(error instanceof Error ? error.message : error) };
         }
       }));
       return { windows };
@@ -514,18 +501,18 @@ async function runOneAction(
       await sleep(action.ms ?? 1000);
       return {};
     case "move": {
-      const point = mapPoint(observation!, action);
+      const point = observationPointToScreen(observation!, action);
       return commandDetails(await cua.command("move_cursor", point));
     }
     case "click": {
-      const point = mapPoint(observation!, action);
+      const point = observationPointToScreen(observation!, action);
       if (action.button === "middle") {
         return commandDetails(await cua.command("middle_click", point));
       }
       return commandDetails(await cua.command(action.button === "right" ? "right_click" : "left_click", point));
     }
     case "double_click": {
-      const point = mapPoint(observation!, action);
+      const point = observationPointToScreen(observation!, action);
       if (action.button === "middle") {
         let result: CuaCommandResponse = { success: true };
         for (let index = 0; index < 2; index += 1) {
@@ -541,7 +528,7 @@ async function runOneAction(
     }
     case "drag": {
       const path = action.path.map((point) => {
-        const mapped = mapPoint(observation!, point);
+        const mapped = observationPointToScreen(observation!, point);
         return [mapped.x, mapped.y] as [number, number];
       });
       return commandDetails(await cua.command("drag", {
@@ -551,7 +538,7 @@ async function runOneAction(
       }));
     }
     case "scroll": {
-      const point = mapPoint(observation!, action);
+      const point = observationPointToScreen(observation!, action);
       await cua.command("move_cursor", point);
       return commandDetails(await cua.command("scroll_direction", {
         direction: action.direction,
@@ -716,7 +703,7 @@ async function executeCuaComputerAction(
   let outputObservation: CuaObservation | undefined;
 
   try {
-    if (requiresSandboxDesktop(action)) {
+    if (requiresDesktop(action)) {
       await runBoundedComputerOperation(
         track,
         async () => {
@@ -724,7 +711,7 @@ async function executeCuaComputerAction(
             cacheMs: COMPUTER_DESKTOP_READY_CACHE_MS,
             coordinationKey: session,
           });
-          if (requiresCua(action)) details.cursor = (await session.client.ensureReady()).cursor;
+          details.cursor = (await session.client.ensureReady()).cursor;
         },
         () => new Error("Timed out waiting for the sandbox desktop and CUA gateway to become ready."),
         COMPUTER_START_TIMEOUT_MS,

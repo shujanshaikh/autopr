@@ -46,29 +46,12 @@ describe("SdkSandboxRuntime", () => {
     });
   });
 
-  it("writes, reads, lists, and removes files", async () => {
+  it("writes and removes files", async () => {
     const sandbox = await create();
     await sandbox.fs.uploadFile(new TextEncoder().encode("token"), "/tmp/auth/credential");
-    expect(new TextDecoder().decode(await sandbox.fs.downloadFile("/tmp/auth/credential"))).toBe("token");
-    expect(await sandbox.fs.listFiles("/tmp/auth")).toEqual([
-      expect.objectContaining({ name: "credential", isDir: false }),
-    ]);
+    expect(await sandbox.box.files.read("/tmp/auth/credential")).toBe("token");
     await sandbox.fs.deleteFile("/tmp/auth", true);
     expect(await sandbox.box.files.exists("/tmp/auth")).toBe(false);
-  });
-
-  it("runs background commands as named SDK processes", async () => {
-    const sandbox = await create();
-    await expect(sandbox.process.executeSessionCommand("autopr-run-1", { command: "printf started", runAsync: true }))
-      .resolves.toMatchObject({ cmdId: "autopr-run-1" });
-    await sandbox.box.process("autopr-run-1").wait({ timeoutMs: 5_000 });
-    expect((await sandbox.box.process("autopr-run-1").logs()).text).toContain("started");
-    await expect(sandbox.process.deleteSession("autopr-run-1")).resolves.toEqual({ sessionId: "autopr-run-1" });
-  });
-
-  it("ignores unknown sessions on delete", async () => {
-    const sandbox = await create();
-    await expect(sandbox.process.deleteSession("missing")).resolves.toEqual({ sessionId: "missing" });
   });
 
   /** A Boat sandbox whose API reports `states` in order, one per GET. */

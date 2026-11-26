@@ -2,6 +2,7 @@ import { createHash } from "node:crypto";
 
 import sharp from "sharp";
 
+import { sleep } from "../async";
 import { CuaComputerClient } from "./cua-client";
 
 export type ScreenshotRegion = {
@@ -258,9 +259,6 @@ async function processCapture(
   };
 }
 
-function sleep(ms: number): Promise<void> {
-  return new Promise((resolve) => setTimeout(resolve, ms));
-}
 
 export async function captureCuaObservation(
   cua: CuaComputerClient,

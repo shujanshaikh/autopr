@@ -16,6 +16,7 @@ vi.mock("../sandbox", () => ({
   requireNativeSandboxRuntime: <T>(runtime: T) => runtime,
 }));
 vi.mock("./cua-client", () => ({
+  COMPUTER_ACTION_TIMEOUT_MS: 120_000,
   CuaComputerClient: class {
     constructor() {
       mocks.clientConstructions += 1;
@@ -29,7 +30,8 @@ vi.mock("./cua-client", () => ({
   },
 }));
 
-import { createCuaComputerTool, COMPUTER_METADATA_PREFIX } from "./computer";
+import { COMPUTER_METADATA_PREFIX } from "../contract";
+import { createCuaComputerTool } from "./computer";
 import { safeParse } from "../test/schema";
 
 type ToolResult = {

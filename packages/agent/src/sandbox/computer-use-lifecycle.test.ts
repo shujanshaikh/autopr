@@ -3,7 +3,7 @@ import {
   ensureComputerUseReady,
   recoverComputerUseStream,
   type ComputerUseProcessName,
-} from "@autopr/config/computer-use-lifecycle";
+} from "./computer-use-lifecycle";
 import { afterEach, describe, expect, it, vi } from "vite-plus/test";
 
 afterEach(() => {

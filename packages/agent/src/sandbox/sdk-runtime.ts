@@ -14,9 +14,10 @@ import {
   type SdkSandboxProvider,
 } from "@autopr/config/sandbox-providers";
 
+import { sleep } from "../async";
 import { SandboxRuntimeNotStartedError } from "./errors";
-
-const IDLE_TIMEOUT_MS = 15 * 60_000;
+import { SANDBOX_IDLE_MINUTES } from "./repo-path";
+import { bashCommand, COMMAND_TIMEOUT_EXIT_CODE } from "./shell";
 
 const LIFECYCLE_TIMEOUT_MS = 3 * 60_000;
 const LIFECYCLE_POLL_MS = 2_000;
@@ -34,8 +35,8 @@ const factories: Record<SdkSandboxProvider, () => Provider> = {
  */
 const autoStopMinutes: Record<SdkSandboxProvider, number> = {
   boat: 60,
-  freestyle: IDLE_TIMEOUT_MS / 60_000,
-  instabox: IDLE_TIMEOUT_MS / 60_000,
+  freestyle: SANDBOX_IDLE_MINUTES,
+  instabox: SANDBOX_IDLE_MINUTES,
 };
 
 interface NativeRequests {
@@ -57,15 +58,11 @@ interface BoatSandbox {
 const BOAT_RUNNING = new Set(["ready", "idle", "running"]);
 const BOAT_STARTING = new Set(["init", "provisioning", "provisioned", "cloning"]);
 
-// The SDK runs `sh`. Autopr's commands use Bash syntax, so they run in a login Bash
-// like Daytona's. Boat, Freestyle, and Instabox images ship Bash and Git.
+// Boat, Freestyle, and Instabox images ship Bash and Git.
 function bashProvider(base: Provider): Provider {
   const provider: Provider = { ...base, commandShell: "bash" };
   const exec = base.exec.bind(base);
-  provider.exec = (id, input) => exec(id, {
-    ...input,
-    command: `bash -lc '${input.command.replace(/'/g, "'\\''")}'`,
-  });
+  provider.exec = (id, input) => exec(id, { ...input, command: bashCommand(input.command) });
   return provider;
 }
 
@@ -77,14 +74,9 @@ function isNotFound(error: unknown) {
   return error instanceof SandboxError && error.code === "not_found";
 }
 
-function isMissingProcess(error: unknown) {
-  return error instanceof SandboxError && (error.code === "not_found" || error.code === "file_not_found");
-}
-
 /**
  * A Sandbox SDK sandbox behind the runtime surface Autopr's tools use. It has no
- * desktop or previews. Background commands run as SDK processes, which keep their
- * logs in the sandbox.
+ * desktop or previews.
  */
 export class SdkSandboxRuntime {
   readonly snapshot = undefined;
@@ -152,7 +144,6 @@ export class SdkSandboxRuntime {
     return this.box.native as NativeRequests;
   }
 
-  /** Polls Boat until `done`, and returns the sandbox as Boat last reported it. */
   private async waitForBoat(action: "stop" | "resume", done: (sandbox: BoatSandbox) => boolean): Promise<BoatSandbox> {
     const deadline = Date.now() + LIFECYCLE_TIMEOUT_MS;
     for (;;) {
@@ -166,24 +157,17 @@ export class SdkSandboxRuntime {
         const retrying = sandbox.stop?.status === "failing" ? " Boat is still retrying the disk save." : "";
         throw new Error(`Boat did not ${action} the sandbox within ${LIFECYCLE_TIMEOUT_MS / 60_000} minutes.${retrying}`);
       }
-      await new Promise((resolve) => setTimeout(resolve, LIFECYCLE_POLL_MS));
+      await sleep(LIFECYCLE_POLL_MS);
     }
   }
 
   readonly fs = {
-    downloadFile: async (path: string): Promise<Uint8Array> => await this.box.files.read(path, { as: "bytes" }),
     uploadFile: async (file: Uint8Array, path: string): Promise<void> => {
       await this.box.files.write(path, file);
     },
     deleteFile: async (path: string, recursive?: boolean): Promise<void> => {
       await this.box.files.remove(path, { recursive });
     },
-    listFiles: async (path: string) =>
-      (await this.box.files.list(path)).map((entry) => ({
-        ...entry,
-        name: entry.path.split("/").pop() ?? entry.path,
-        isDir: entry.type === "directory",
-      })),
   };
 
   readonly process = {
@@ -194,32 +178,23 @@ export class SdkSandboxRuntime {
         timeoutMs: timeout ? timeout * 1_000 : undefined,
       });
       return {
-        exitCode: result.exitCode ?? 124,
+        exitCode: result.exitCode ?? COMMAND_TIMEOUT_EXIT_CODE,
         result: result.output,
         stdout: result.stdout,
         stderr: result.stderr,
       };
     },
-    // One background command per session: the session ID names the SDK process.
+    // Autopr runs one command per session, so a session needs no state.
     createSession: async (sessionId: string) => ({ sessionId }),
     executeSessionCommand: async (
       sessionId: string,
-      command: { command: string; runAsync?: boolean },
+      command: { command: string },
       timeout?: number,
     ): Promise<{ cmdId: string; exitCode?: number; stdout: string; stderr: string; output: string }> => {
-      if (!command.runAsync) {
-        const result = await this.process.executeCommand(command.command, undefined, undefined, timeout);
-        return { cmdId: sessionId, ...result, output: result.result };
-      }
-      await this.box.start(command.command, { name: sessionId });
-      return { cmdId: sessionId, stdout: "", stderr: "", output: "" };
+      const result = await this.process.executeCommand(command.command, undefined, undefined, timeout);
+      return { cmdId: sessionId, ...result, output: result.result };
     },
-    deleteSession: async (sessionId: string) => {
-      await this.box.process(sessionId).stop().catch((error: unknown) => {
-        if (!isMissingProcess(error)) throw error;
-      });
-      return { sessionId };
-    },
+    deleteSession: async (sessionId: string) => ({ sessionId }),
   };
 }
 
@@ -227,7 +202,6 @@ async function connect(provider: SdkSandboxProvider, sandboxId: string, base = f
   return await connectSandbox(bashProvider(base), sandboxId, { recoverSecrets: false });
 }
 
-/** Creates a sandbox, or connects to `sandboxId` and resumes it when it is paused. */
 export async function createSdkSandboxRuntime(
   provider: SdkSandboxProvider,
   options: { sandboxId?: string; name?: string; labels?: Record<string, string> },
@@ -242,7 +216,7 @@ export async function createSdkSandboxRuntime(
 
   const created = await createSdkSandbox(bashProvider(base), {
     labels: options.labels,
-    ...(provider === "boat" ? {} : { idleTimeoutMs: IDLE_TIMEOUT_MS }),
+    ...(provider === "boat" ? {} : { idleTimeoutMs: SANDBOX_IDLE_MINUTES * 60_000 }),
   });
   return new SdkSandboxRuntime(provider, created, "running", options.name);
 }

@@ -1,9 +1,12 @@
+import { sleep } from "../async";
 import type { NativeSandboxRuntime, SandboxSessionOptions } from "../sandbox";
 import { executeSandboxCommand } from "../sandbox/execute";
 import { sandboxUserHome } from "../sandbox/repo-path";
 
+/** How long one computer tool action may take, CUA gateway requests included. */
+export const COMPUTER_ACTION_TIMEOUT_MS = 120_000;
 const DEFAULT_CUA_SERVER_PORT = 8_765;
-// Two idempotent attempts fit inside the computer tool's 120-second boundary.
+// Two idempotent attempts fit inside COMPUTER_ACTION_TIMEOUT_MS.
 const DEFAULT_CUA_REQUEST_TIMEOUT_MS = 55_000;
 const CUA_SERVER_READY_TIMEOUT_MS = 45_000;
 const CUA_SERVER_READY_POLL_MS = 500;
@@ -153,7 +156,7 @@ function validateServerPort(port: number): number {
 }
 
 function validateRequestTimeout(timeoutMs: number): number {
-  if (!Number.isFinite(timeoutMs) || timeoutMs < 1_000 || timeoutMs > 120_000) {
+  if (!Number.isFinite(timeoutMs) || timeoutMs < 1_000 || timeoutMs > COMPUTER_ACTION_TIMEOUT_MS) {
     throw new Error(`Invalid CUA gateway request timeout: ${timeoutMs}`);
   }
   return Math.ceil(timeoutMs);
@@ -331,7 +334,7 @@ export class CuaComputerClient {
     options: CuaComputerOptions = {},
   ) {
     this.sandbox = sandbox;
-    this.display = options.display ?? process.env.DAYTONA_DISPLAY ?? ":1";
+    this.display = options.display ?? ":1";
     this.serverPort = validateServerPort(options.serverPort ?? DEFAULT_CUA_SERVER_PORT);
     this.requestTimeoutMs = validateRequestTimeout(
       options.requestTimeoutMs ?? DEFAULT_CUA_REQUEST_TIMEOUT_MS,
@@ -654,12 +657,14 @@ export class CuaComputerClient {
     }
 
     let initialStatus: CuaServerStatus | undefined;
+    let initialError: unknown;
     try {
       initialStatus = await this.inspect();
       if (this.isLabelSafeCursor(initialStatus)) {
         return this.rememberReady(await this.useSafePointer(initialStatus));
       }
-    } catch {
+    } catch (error) {
+      initialError = error;
       // The server is installed in the AutoPR snapshot and started lazily. The
       // fallback bootstrap keeps existing sandboxes usable until that snapshot
       // has been rebuilt and rolled out.
@@ -738,12 +743,13 @@ export class CuaComputerClient {
         });
       } catch (error) {
         lastError = error;
-        await new Promise((resolve) => setTimeout(resolve, CUA_SERVER_READY_POLL_MS));
+        await sleep(CUA_SERVER_READY_POLL_MS);
       }
     }
 
+    const initial = initialError === undefined ? "" : ` (initial inspection: ${errorMessage(initialError)})`;
     throw new Error(
-      `CUA gateway did not become ready: ${errorMessage(lastError ?? "readiness timeout")}`,
+      `CUA gateway did not become ready: ${errorMessage(lastError ?? "readiness timeout")}${initial}`,
     );
   }
 }

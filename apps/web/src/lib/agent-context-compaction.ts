@@ -18,9 +18,6 @@ const TOOL_OUTPUT_MAX_CHARS = 60_000;
 const TOOL_OUTPUT_PREVIEW_CHARS = 4_000;
 const EMERGENCY_TAIL_CHARS = [80_000, 32_000] as const;
 
-/** withSandboxAgentSetupContext opens every run with one setup message that compaction must keep. */
-export const SETUP_CONTEXT_MESSAGES = 1;
-
 const SUMMARY_SYSTEM_PROMPT = `You create context checkpoints for a coding agent.
 
 Summarize the supplied conversation so another agent can continue the work without repeating completed actions. Do not continue the task and do not answer the conversation. Preserve exact file paths, commands, errors, constraints, decisions, unfinished work, and important tool results.`;
