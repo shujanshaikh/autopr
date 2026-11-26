@@ -2027,35 +2027,43 @@ export const bindProvisionedSandbox = action({
       },
     );
 
-    const sandbox = await createProviderSandbox({
-      provider: project.sandboxProvider,
-      sandboxId: args.sandboxId,
-      cacheKey: `bind:${project.projectId}`,
-    });
-    const e2bInfo = project.sandboxProvider === "e2b"
-      ? await E2BSdkSandbox.getInfo(args.sandboxId, { requestTimeoutMs: 120_000 })
-      : undefined;
-    const identityMatches = project.sandboxProvider === "e2b"
-      ? sandbox.runtime.name === autoprSandboxName(project.projectId)
-        && e2bInfo?.metadata?.["autopr-project-id"] === project.projectId
-      : sandbox.runtime instanceof SdkSandboxRuntime
-        // SDK sandboxes carry only the project label; see SdkSandboxRuntime.
-        ? sandbox.runtime.labels[AUTOPR_PROJECT_LABEL] === project.projectId
-        : isExpectedAutoprSandbox(sandbox.runtime, project.projectId);
-    if (!identityMatches) {
-      throw new ConvexError({
-        code: "INVALID_SANDBOX_BINDING",
-        message: "The provisioned sandbox belongs to a different project.",
+    // Every failure before the binding mutation is a ConvexError, so a caller
+    // can tell a rejected candidate (safe to delete) from a lost response.
+    const { sandbox, e2bInfo, sandboxWorkDir } = await (async () => {
+      const sandbox = await createProviderSandbox({
+        provider: project.sandboxProvider,
+        sandboxId: args.sandboxId,
+        cacheKey: `bind:${project.projectId}`,
       });
-    }
+      const e2bInfo = project.sandboxProvider === "e2b"
+        ? await E2BSdkSandbox.getInfo(args.sandboxId, { requestTimeoutMs: 120_000 })
+        : undefined;
+      const identityMatches = project.sandboxProvider === "e2b"
+        ? sandbox.runtime.name === autoprSandboxName(project.projectId)
+          && e2bInfo?.metadata?.["autopr-project-id"] === project.projectId
+        : sandbox.runtime instanceof SdkSandboxRuntime
+          // SDK sandboxes carry only the project label; see SdkSandboxRuntime.
+          ? sandbox.runtime.labels[AUTOPR_PROJECT_LABEL] === project.projectId
+          : isExpectedAutoprSandbox(sandbox.runtime, project.projectId);
+      if (!identityMatches) {
+        throw new ConvexError({
+          code: "INVALID_SANDBOX_BINDING",
+          message: "The provisioned sandbox belongs to a different project.",
+        });
+      }
 
-    const repoDirectory = sandboxRepositoryDirectoryName({
-      repoName: project.repoName,
-      repoUrl: project.cloneUrl,
+      const repoDirectory = sandboxRepositoryDirectoryName({
+        repoName: project.repoName,
+        repoUrl: project.cloneUrl,
+      });
+      const sandboxWorkDir = sandboxRepositoryPath(providerWorkDir(project.sandboxProvider), repoDirectory);
+      const status = await sandbox.git.status(sandboxWorkDir);
+      if (!status.ok) throw new Error(status.output || "The sandbox repository is unavailable.");
+      return { sandbox, e2bInfo, sandboxWorkDir };
+    })().catch((error: unknown) => {
+      if (error instanceof ConvexError) throw error;
+      throw new ConvexError({ code: "SANDBOX_BIND_FAILED", message: errorMessage(error) });
     });
-    const sandboxWorkDir = sandboxRepositoryPath(providerWorkDir(project.sandboxProvider), repoDirectory);
-    const status = await sandbox.git.status(sandboxWorkDir);
-    if (!status.ok) throw new Error(status.output || "The sandbox repository is unavailable.");
 
     await ctx.runMutation(internal.projects.markSandboxReadyInternal, {
       authorId: identity.subject,
