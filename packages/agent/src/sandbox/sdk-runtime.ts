@@ -240,16 +240,11 @@ export async function createSdkSandboxRuntime(
     return runtime;
   }
 
-  const created = await createSdkSandbox(base, {
+  const created = await createSdkSandbox(bashProvider(base), {
     labels: options.labels,
     ...(provider === "boat" ? {} : { idleTimeoutMs: IDLE_TIMEOUT_MS }),
   });
-  try {
-    return new SdkSandboxRuntime(provider, await connect(provider, created.id, base), "running", options.name);
-  } catch (error) {
-    await created.destroy().catch(() => undefined);
-    throw error;
-  }
+  return new SdkSandboxRuntime(provider, created, "running", options.name);
 }
 
 /** Reads state without resuming. Throws SandboxRuntimeNotStartedError unless it is running. */
