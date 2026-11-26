@@ -48,6 +48,7 @@ import {
   type AgentTaskPayload,
 } from "#/lib/trigger-agent-contract";
 import { agentUIStream } from "#/trigger/streams";
+import { isNativeSandboxProvider, sandboxProviderLabel } from "@autopr/backend/convex/lib/sandboxProvider";
 
 interface AssistantPersistenceOptions {
   persistenceToken: string;
@@ -214,13 +215,16 @@ async function runAgentTask(
     repoBranch: options.repoBranch,
     repoName: options.repoName,
   };
-  const demoRecordingEnabled = Boolean(options.computerUseEnabled !== false && options.demoEnabled && options.projectId && options.threadId);
-  const sandboxProviderName = options.sandboxProvider === "e2b" ? "E2B" : "Daytona";
+  // Sandbox SDK providers have no desktop, so they never get the computer tool.
+  const hasDesktop = isNativeSandboxProvider(options.sandboxProvider);
+  const computerUseEnabled = options.computerUseEnabled !== false && hasDesktop;
+  const demoRecordingEnabled = Boolean(computerUseEnabled && options.demoEnabled && options.projectId && options.threadId);
+  const sandboxProviderName = sandboxProviderLabel(options.sandboxProvider);
   const subAgentBinding = createSubAgentBinding();
   const experiments = agentHarnessExperiments();
   const harness = new CodingHarness({
     ...sandboxOptions,
-    ...agentToolSettings({ ...options, demoEnabled: demoRecordingEnabled }, subAgentBinding.run, experiments),
+    ...agentToolSettings({ ...options, computerUseEnabled, demoEnabled: demoRecordingEnabled }, subAgentBinding.run, experiments),
     experiments,
     modelId: options.model.modelId,
     modelProviderName: options.model.provider === "xai" ? "SuperGrok subscription" : "ChatGPT / Codex subscription",
@@ -234,7 +238,9 @@ async function runAgentTask(
       .join("\n"),
     appendSystemPrompt: [
       `This chat is streamed through a durable Trigger.dev task. The ${sandboxProviderName} sandbox is created before you answer and all tools operate inside that sandbox.`,
-      options.computerUseEnabled === false
+      !hasDesktop
+        ? `The ${sandboxProviderName} sandbox has no desktop or browser. Do not try to control one.`
+        : !computerUseEnabled
         ? "Computer use is disabled for this thread. Do not control a browser or desktop, including through shell commands."
         : demoRecordingEnabled
         ? DEMO_RECORDING_INSTRUCTIONS

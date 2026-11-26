@@ -1,3 +1,5 @@
+import { sandboxProviderLabel, type SandboxProvider } from "@autopr/config/sandbox-providers";
+
 const DEFAULT_TOOL_SNIPPETS: Record<string, string> = {
   sandboxInfo: "Inspect the current sandbox provider, id, template, and working directory",
   read: "Read file contents with line offsets",
@@ -85,7 +87,7 @@ export interface BuildSystemPromptContextFile {
  * across runs. Per-run values belong in the setup context instead.
  */
 export interface BuildSystemPromptOptions {
-  sandboxProvider?: "daytona" | "e2b";
+  sandboxProvider?: SandboxProvider;
   modelId?: string;
   modelProviderName?: string;
   selectedTools?: string[];
@@ -100,7 +102,7 @@ export interface BuildSystemPromptOptions {
 /** Inputs for the setup message that opens every run, after the cached system prompt. */
 export interface BuildSetupContextOptions {
   cwd: string;
-  sandboxProvider?: "daytona" | "e2b";
+  sandboxProvider?: SandboxProvider;
   sandboxId: string;
   sandboxName?: string;
   snapshot?: string;
@@ -120,7 +122,7 @@ export function buildSandboxAgentSystemPrompt(options: BuildSystemPromptOptions)
   const append = formatAdditionalInstructions(options.appendSystemPrompt);
   const modelDescriptor = formatModelDescriptor(options.modelId);
   const providerName = options.modelProviderName?.trim() || "connected AI subscription";
-  const sandboxProviderName = options.sandboxProvider === "e2b" ? "E2B" : "Daytona";
+  const sandboxProviderName = sandboxProviderLabel(options.sandboxProvider);
 
   if (options.customPrompt) {
     return `${options.customPrompt}\n\n${REPOSITORY_SAFETY_POLICY}${append}`;

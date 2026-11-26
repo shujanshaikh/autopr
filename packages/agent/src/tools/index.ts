@@ -1,4 +1,5 @@
 import type { ToolSet } from "ai";
+import { isNativeSandboxProvider } from "@autopr/config/sandbox-providers";
 
 import type { SandboxSessionOptions } from "../sandbox";
 import {
@@ -9,14 +10,15 @@ import {
   createE2BTools,
   type E2BToolsOptions,
 } from "./providers/e2b";
+import { createSdkTools } from "./providers/sdk";
 
 export function createSandboxTools(
   sandboxOptions: SandboxSessionOptions,
   options: DaytonaToolsOptions | E2BToolsOptions = {},
 ): SandboxTools {
-  return sandboxOptions.provider === "e2b"
-    ? createE2BTools(sandboxOptions, options)
-    : createDaytonaTools(sandboxOptions, options);
+  if (sandboxOptions.provider === "e2b") return createE2BTools(sandboxOptions, options);
+  if (isNativeSandboxProvider(sandboxOptions.provider)) return createDaytonaTools(sandboxOptions, options);
+  return createSdkTools(sandboxOptions, options);
 }
 
 export type SandboxTools = ToolSet;

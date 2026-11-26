@@ -48,6 +48,7 @@ import {
   type CodexReasoningEffort,
 } from "../lib/codexModels";
 import type { PromptFilePart, RootStackParamList } from "../types";
+import { sandboxProviderLabel } from "@autopr/backend/convex/lib/sandboxProvider";
 
 type Props = NativeStackScreenProps<RootStackParamList, "Project">;
 
@@ -106,7 +107,7 @@ export function ProjectScreen({ navigation, route }: Props) {
   const { projectId } = route.params;
   const theme = useAppTheme();
   const project = useQuery(api.projects.get, { projectId });
-  const sandboxProviderName = project?.sandboxProvider === "e2b" ? "E2B" : "Daytona";
+  const sandboxProviderName = sandboxProviderLabel(project?.sandboxProvider);
   const threads = useQuery(api.threads.listByProject, { projectId });
   const createThread = useMutation(api.threads.create);
   const setSettlement = useMutation(api.threads.setSettlement);

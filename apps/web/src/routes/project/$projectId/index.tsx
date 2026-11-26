@@ -80,6 +80,7 @@ import { OpenGithubPullRequestDialog } from "#/components/github/open-pull-reque
 import { AgentReasoningPicker } from "#/components/agent-reasoning-picker";
 import { ProjectAgentSettings } from "#/components/project-agent-settings";
 import { AgentModelPicker } from "#/components/agent-model-picker";
+import { sandboxProviderLabel } from "@autopr/backend/convex/lib/sandboxProvider";
 
 const quickActions = ["Summarize latest changes", "Review my latest PR", "Suggest a new feature", "Create a task for…"];
 
@@ -1042,7 +1043,7 @@ function ProjectOverviewPage() {
                             branchReadFailed={sandboxBranchReadFailed}
                             branchUnavailable={sandboxBranchUnavailable}
                             disabled={promptControlsDisabled}
-                            sandboxProviderName={project.sandboxProvider === "e2b" ? "E2B" : "Daytona"}
+                            sandboxProviderName={sandboxProviderLabel(project.sandboxProvider)}
                             onChange={setWorkspaceMode}
                           />
                         </div>

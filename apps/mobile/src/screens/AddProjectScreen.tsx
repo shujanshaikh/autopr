@@ -1,5 +1,9 @@
 import type { NativeStackScreenProps } from "@react-navigation/native-stack";
-import type { SandboxProvider } from "@autopr/backend/convex/lib/sandboxProvider";
+import {
+  sandboxProviderLabel,
+  sandboxProviders,
+  type SandboxProvider,
+} from "@autopr/backend/convex/lib/sandboxProvider";
 import * as WebBrowser from "expo-web-browser";
 import { Check, GitBranch, GitFork, Lock, Search, X } from "lucide-react-native";
 import { memo, useCallback, useMemo, useState } from "react";
@@ -273,8 +277,8 @@ export function AddProjectScreen({ navigation }: Props) {
 
           <View style={styles.runtimeField}>
             <Text style={[styles.runtimeLabel, { color: theme.muted }]}>RUNTIME</Text>
-            <View style={[styles.runtimeOptions, { borderColor: theme.line }]}>
-              {(["daytona", "e2b"] as const).map((provider) => {
+            <View style={[styles.runtimeOptions, { borderColor: theme.line, backgroundColor: theme.line }]}>
+              {sandboxProviders.map((provider) => {
                 const active = sandboxProvider === provider;
                 return (
                   <Pressable
@@ -284,12 +288,11 @@ export function AddProjectScreen({ navigation }: Props) {
                     onPress={() => setSandboxProvider(provider)}
                     style={[
                       styles.runtimeOption,
-                      provider === "daytona" ? { borderRightColor: theme.line, borderRightWidth: 1 } : null,
                       { backgroundColor: active ? theme.accent : theme.screen },
                     ]}
                   >
                     <Text style={[styles.runtimeText, { color: active ? theme.accentInk : theme.muted }]}>
-                      {provider === "e2b" ? "E2B" : "Daytona"}
+                      {sandboxProviderLabel(provider)}
                     </Text>
                   </Pressable>
                 );
@@ -379,7 +382,7 @@ const styles = StyleSheet.create({
   branchText: { fontFamily: "DMSans_500Medium", fontSize: 12 },
   runtimeField: { gap: 6 },
   runtimeLabel: { fontFamily: "monospace", fontSize: 10, letterSpacing: 1.4 },
-  runtimeOptions: { height: 36, borderWidth: 1, flexDirection: "row" },
-  runtimeOption: { flex: 1, alignItems: "center", justifyContent: "center" },
+  runtimeOptions: { borderWidth: 1, flexDirection: "row", flexWrap: "wrap", gap: 1 },
+  runtimeOption: { width: "30%", flexGrow: 1, height: 36, alignItems: "center", justifyContent: "center" },
   runtimeText: { fontFamily: "monospace", fontSize: 11, letterSpacing: 1 },
 });

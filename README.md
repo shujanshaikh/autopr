@@ -12,7 +12,7 @@ This project was created with [Better-T-Stack](https://github.com/AmanVarshney01
 - **Authentication** - WorkOS AuthKit
 - **Vite+** - Vite, Vitest, Oxlint, and Oxfmt through the `vp` CLI
 - **Turborepo** - Optimized monorepo build system
-- **[Sandbox SDK](https://github.com/opencoredev/sandbox-sdk)** - Commands, files, and git in Daytona and E2B sandboxes, by [OpenCore](https://github.com/opencoredev) (MIT)
+- **[Sandbox SDK](https://github.com/opencoredev/sandbox-sdk)** - Commands, files, git, and the Boat, Freestyle, and Instabox sandboxes, by [OpenCore](https://github.com/opencoredev) (MIT)
 
 ## Getting Started
 
@@ -107,6 +107,12 @@ Set `TRIGGER_PROJECT_REF` while running the Trigger.dev CLI. Configure the follo
 - `DAYTONA_API_KEY`, plus `DAYTONA_API_URL` and `DAYTONA_SNAPSHOT` when customized
 - `E2B_API_KEY`, plus `E2B_TEMPLATE` when customized
 - Optionally, `E2B_DOMAIN_ALLOW_LIST`: a comma-separated E2B egress domain allow-list. Set it in Trigger.dev, Convex, and every other process that creates E2B sandboxes. If omitted, E2B sandboxes have normal outbound access.
+
+#### Other sandbox providers
+
+Projects can also run on Boat, Freestyle, or Instabox through [Sandbox SDK](https://github.com/opencoredev/sandbox-sdk). Set the provider's API key (`BOAT_API_KEY`, `FREESTYLE_API_KEY`, or `INSTABOX_API_KEY`) in Trigger.dev, Convex, and the web app.
+
+These providers start from the provider's base image; Autopr installs Bash and Git on first boot when they are missing, and the repository lives under `/workspace` (`/home/user` on Boat, which snapshots it on stop, and `/data/workspace` on Instabox). They run the agent's file, search, Bash, and background-process tools. Background commands do not accept input. They have no desktop, computer use, previews, project environment variables, or cost tracking. Stop keeps the sandbox's disk and Start resumes it. Boat has no pause, so Stop saves the disk through Boat's API and Start resumes from it.
 
 Desktop interaction uses the same CUA gateway inside both providers and never uses E2B's computer-use tool. Build or update the Daytona `autopr-cua` snapshot with [`infra/daytona/autopr/README.md`](infra/daytona/autopr/README.md), and build the E2B `autopr` template with [`infra/e2b/autopr/README.md`](infra/e2b/autopr/README.md). Both images include the pinned browser, desktop, CUA, and terminal runtimes.
 

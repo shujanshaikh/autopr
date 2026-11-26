@@ -1,4 +1,5 @@
 import {
+  isNativeSandboxProvider,
   sandboxProviderLabel,
   type SandboxProvider,
 } from "@autopr/backend/convex/lib/sandboxProvider";
@@ -6,6 +7,7 @@ import { cn } from "@autopr/ui/lib/utils";
 
 import { DaytonaLogo } from "#/components/icons/daytona-logo";
 import { E2BLogo } from "#/components/icons/e2b-logo";
+import { SdkProviderLogo } from "#/components/icons/sdk-provider-logos";
 
 export function SandboxProviderLabel({
   provider,
@@ -27,7 +29,9 @@ export function SandboxProviderLabel({
     >
       {provider === "e2b"
         ? <E2BLogo className="h-3.5 w-6 shrink-0" />
-        : <DaytonaLogo className="size-3.5 shrink-0" />}
+        : isNativeSandboxProvider(provider)
+          ? <DaytonaLogo className="size-3.5 shrink-0" />
+          : <SdkProviderLogo provider={provider} className="size-3.5 shrink-0" />}
       {!iconOnly ? <span>{label}</span> : null}
     </span>
   );
