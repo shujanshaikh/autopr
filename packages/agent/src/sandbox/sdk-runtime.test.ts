@@ -2,12 +2,6 @@ import { afterEach, describe, expect, it, vi } from "vite-plus/test";
 import { createSandbox, type Capability, type Sandbox } from "@opencoredev/sandbox-sdk";
 import { memory } from "@opencoredev/sandbox-sdk/memory";
 
-const boatStates = vi.hoisted(() => [] as string[]);
-vi.mock("@opencoredev/sandbox-sdk/boat", () => ({
-  boat: () => ({
-    connect: async (id: string) => ({ id, labels: {}, createdAt: 0, state: boatStates.shift() ?? "running" }),
-  }),
-}));
 const freestyleApi = vi.hoisted(() => ({ request: vi.fn(), connect: vi.fn() }));
 vi.mock("@opencoredev/sandbox-sdk/freestyle", () => ({
   freestyle: () => ({ api: { request: freestyleApi.request }, connect: freestyleApi.connect }),
@@ -83,45 +77,77 @@ describe("SdkSandboxRuntime", () => {
     await expect(sandbox.process.deleteSession("missing")).resolves.toEqual({ sessionId: "missing" });
   });
 
-  it("stops and resumes Boat through its API, keeping the sandbox", async () => {
+  /** A Boat sandbox whose API reports `states` in order, one per GET. */
+  function boatWith(states: Array<string | { state?: string; stop?: { status: string } }>, status: "running" | "stopped" = "running") {
+    const calls: string[] = [];
+    const request = vi.fn(async (method: string, path: string) => {
+      calls.push(`${method} ${path.replace("/sandboxes/{sandboxId}", "")}`.trim());
+      if (method !== "GET") return {};
+      const next = states.shift() ?? "ready";
+      return { sandbox: typeof next === "string" ? { state: next } : next };
+    });
+    const box = { id: "boat-1", labels: {}, native: { request } } as unknown as Sandbox<unknown, Capability>;
+    return { runtime: new SdkSandboxRuntime("boat", box, status), calls, states };
+  }
+
+  async function settle<T>(work: Promise<T>): Promise<T> {
+    await vi.advanceTimersByTimeAsync(20_000);
+    return await work;
+  }
+
+  it("stops and resumes Boat through its API, waiting for each to finish", async () => {
     vi.useFakeTimers();
     try {
-      // Boat archives the sandbox after accepting the stop: saving the disk takes a while.
-      const archiveStates = ["archiving", "archived"];
-      const request = vi.fn(async (method: string, _path: string) =>
-        method === "GET" ? { sandbox: { state: archiveStates.shift() ?? "archived" } } : {});
-      const box = { id: "boat-1", labels: {}, native: { request } } as unknown as Sandbox<unknown, Capability>;
-      const boat = new SdkSandboxRuntime("boat", box, "running");
+      const boat = boatWith(["ready", "archiving", "archived"]);
+      await settle(boat.runtime.stop());
+      expect(boat.calls).toEqual(["GET", "POST /stop", "GET", "GET"]);
+      expect(boat.runtime.state).toBe("stopped");
 
-      const stopping = boat.stop();
-      await vi.advanceTimersByTimeAsync(2_000);
-      await stopping;
-      expect(request).toHaveBeenCalledWith("POST", "/sandboxes/{sandboxId}/stop");
-      expect(archiveStates).toEqual([]);
-      expect(boat.state).toBe("stopped");
+      // Boat refuses a resume before the stop finishes, and resumes take a while.
+      boat.calls.length = 0;
+      boat.states.push("archiving", "archived", "provisioning", "ready");
+      await settle(boat.runtime.start());
+      expect(boat.calls).toEqual(["GET", "GET", "POST /resume", "GET", "GET"]);
+      expect(boat.runtime.state).toBe("started");
+    } finally {
+      vi.useRealTimers();
+    }
+  });
 
-      // A Start while Boat is still archiving waits for the stop before resuming,
-      // and returns once Boat reports the resumed sandbox running.
-      archiveStates.push("archiving", "archived");
-      boatStates.push("stopped");
-      const starting = boat.start();
-      await vi.advanceTimersByTimeAsync(4_000);
-      await starting;
-      const calls = request.mock.calls.map(([method, path]) => `${method} ${path}`);
-      const resumeAt = calls.lastIndexOf("POST /sandboxes/{sandboxId}/resume");
-      expect(calls.slice(resumeAt - 2, resumeAt)).toEqual(["GET /sandboxes/{sandboxId}", "GET /sandboxes/{sandboxId}"]);
-      expect(archiveStates).toEqual([]);
-      expect(boat.state).toBe("started");
-      expect(boatStates).toEqual([]);
+  it("does not resume a Boat sandbox that is already running or starting", async () => {
+    vi.useFakeTimers();
+    try {
+      const running = boatWith(["ready", "ready"], "stopped");
+      await settle(running.runtime.start());
+      expect(running.calls).not.toContain("POST /resume");
+
+      const starting = boatWith(["provisioning", "provisioning", "ready"], "stopped");
+      await settle(starting.runtime.start());
+      expect(starting.calls).not.toContain("POST /resume");
+      expect(starting.runtime.state).toBe("started");
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("waits out a Boat stop already in progress without stopping again", async () => {
+    vi.useFakeTimers();
+    try {
+      const boat = boatWith(["archiving", "archiving", "archived"], "stopped");
+      await settle(boat.runtime.stop());
+      expect(boat.calls).toEqual(["GET", "GET", "GET"]);
+
+      const stopped = boatWith(["archived"], "stopped");
+      await settle(stopped.runtime.stop());
+      expect(stopped.calls).toEqual(["GET"]);
     } finally {
       vi.useRealTimers();
     }
   });
 
   it("reports a failed Boat stop instead of waiting it out", async () => {
-    const request = vi.fn(async (method: string) => method === "GET" ? { sandbox: { state: "error", stop: { status: "failed" } } } : {});
-    const box = { id: "boat-1", labels: {}, native: { request } } as unknown as Sandbox<unknown, Capability>;
-    await expect(new SdkSandboxRuntime("boat", box, "running").stop()).rejects.toThrow("could not save the sandbox's disk");
+    const boat = boatWith(["ready", { state: "error", stop: { status: "failed" } }]);
+    await expect(boat.runtime.stop()).rejects.toThrow("could not save the sandbox's disk");
   });
 
   it("reads Freestyle's state without waking a paused VM", async () => {

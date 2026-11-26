@@ -44,27 +44,20 @@ interface NativeRequests {
   request(method: "GET" | "POST", path: string): Promise<unknown>;
 }
 
+/** A Boat sandbox as Boat's API reports it. */
+interface BoatSandbox {
+  state?: string;
+  stop?: { status?: string };
+}
+
 /**
- * Sandbox SDK has no pause for Boat, but Boat's API stops a sandbox after saving
- * its disk and resumes it from that snapshot, so Stop and Start keep work like
- * every other provider.
+ * Sandbox SDK has no pause for Boat, and it reports every Boat state but
+ * ready, idle, and running as stopped. Boat's own API stops a sandbox after
+ * saving its disk and resumes it from that snapshot, so Autopr drives Boat's
+ * lifecycle from Boat's raw state.
  */
-const nativeLifecycle: Partial<Record<SdkSandboxProvider, {
-  stop: string;
-  resume: string;
-  info: string;
-  /** Whether a sandbox body from `info` shows the stop finished: Boat saves the disk first. */
-  stopped(sandbox: { state?: unknown; stop?: { status?: unknown } }): boolean;
-  failed(sandbox: { stop?: { status?: unknown } }): boolean;
-}>> = {
-  boat: {
-    stop: "/sandboxes/{sandboxId}/stop",
-    resume: "/sandboxes/{sandboxId}/resume",
-    info: "/sandboxes/{sandboxId}",
-    stopped: (sandbox) => sandbox.state === "archived" || sandbox.stop?.status === "completed",
-    failed: (sandbox) => sandbox.stop?.status === "failed",
-  },
-};
+const BOAT_RUNNING = new Set(["ready", "idle", "running"]);
+const BOAT_STARTING = new Set(["provisioning", "provisioned", "cloning"]);
 
 // The SDK runs `sh`. Autopr's tools use Bash syntax, so commands get a login Bash
 // like Daytona's, and images without git or Bash get them before first use.
@@ -133,48 +126,64 @@ export class SdkSandboxRuntime {
 
   async start(): Promise<void> {
     if (this.state === "started") return;
-    const lifecycle = nativeLifecycle[this.provider];
     if (this.box.resume) {
       await this.box.resume();
-    } else if (lifecycle) {
-      // The SDK reports a sandbox that is still archiving as stopped, and Boat
-      // refuses to resume one before its stop finishes.
-      await this.waitUntilStopped();
-      await (this.box.native as NativeRequests).request("POST", lifecycle.resume);
-      await waitFor(this.provider, "resume", async () => {
-        const status = await getSdkSandboxStatus(this.provider, this.id);
-        if (status === "deleted") throw new SandboxRuntimeNotStartedError("deleted");
-        return status === "running";
-      });
+    } else if (this.provider === "boat") {
+      // Boat refuses to resume a sandbox before its stop finishes.
+      const sandbox = await this.waitForBoat("stop", (current) => current.state !== "archiving");
+      if (!BOAT_RUNNING.has(sandbox.state ?? "") && !BOAT_STARTING.has(sandbox.state ?? "")) {
+        await this.boatApi().request("POST", "/sandboxes/{sandboxId}/resume");
+      }
+      await this.waitForBoat("resume", (current) => BOAT_RUNNING.has(current.state ?? ""));
     }
     this.state = "started";
   }
 
   async stop(): Promise<void> {
-    const lifecycle = nativeLifecycle[this.provider];
     if (this.box.pause) {
       await this.box.pause();
-    } else if (lifecycle) {
-      await (this.box.native as NativeRequests).request("POST", lifecycle.stop);
-      await this.waitUntilStopped();
+    } else if (this.provider === "boat") {
+      // A Stop during a resume waits for the sandbox to run, and a repeated Stop
+      // waits for the first one to finish saving the disk.
+      let sandbox = await this.waitForBoat("resume", (current) => !BOAT_STARTING.has(current.state ?? ""));
+      if (BOAT_RUNNING.has(sandbox.state ?? "")) {
+        await this.boatApi().request("POST", "/sandboxes/{sandboxId}/stop");
+        sandbox = { state: "archiving" };
+      }
+      if (sandbox.state === "archiving" || BOAT_RUNNING.has(sandbox.state ?? "")) {
+        await this.waitForBoat("stop", (current) => {
+          if (current.stop?.status === "failed") {
+            throw new Error("Boat could not save the sandbox's disk on stop.");
+          }
+          return current.state === "archived" || current.state === "error" || current.stop?.status === "completed";
+        });
+      }
     } else {
       throw new Error(`${sandboxProviderLabel(this.provider)} sandboxes cannot stop.`);
     }
     this.state = "stopped";
   }
 
-  /** Waits until a provider that stops through its own API has saved the disk. */
-  async waitUntilStopped(): Promise<void> {
-    const lifecycle = nativeLifecycle[this.provider];
-    if (!lifecycle) return;
-    const native = this.box.native as NativeRequests;
-    await waitFor(this.provider, "stop", async () => {
-      const { sandbox } = await native.request("GET", lifecycle.info) as { sandbox?: Parameters<typeof lifecycle.stopped>[0] };
-      if (sandbox && lifecycle.failed(sandbox)) {
-        throw new Error(`${sandboxProviderLabel(this.provider)} could not save the sandbox's disk on stop.`);
+  private boatApi(): NativeRequests {
+    return this.box.native as NativeRequests;
+  }
+
+  /** Polls Boat until `done`, and returns the sandbox as Boat last reported it. */
+  private async waitForBoat(action: "stop" | "resume", done: (sandbox: BoatSandbox) => boolean): Promise<BoatSandbox> {
+    const deadline = Date.now() + LIFECYCLE_TIMEOUT_MS;
+    for (;;) {
+      const { sandbox = {} } = await this.boatApi().request("GET", "/sandboxes/{sandboxId}")
+        .catch((error: unknown) => {
+          if (isNotFound(error)) throw new SandboxRuntimeNotStartedError("deleted");
+          throw error;
+        }) as { sandbox?: BoatSandbox };
+      if (done(sandbox)) return sandbox;
+      if (Date.now() > deadline) {
+        const retrying = sandbox.stop?.status === "failing" ? " Boat is still retrying the disk save." : "";
+        throw new Error(`Boat did not ${action} the sandbox within ${LIFECYCLE_TIMEOUT_MS / 60_000} minutes.${retrying}`);
       }
-      return Boolean(sandbox && lifecycle.stopped(sandbox));
-    });
+      await new Promise((resolve) => setTimeout(resolve, LIFECYCLE_POLL_MS));
+    }
   }
 
   readonly fs = {
@@ -324,24 +333,12 @@ export async function getSdkSandboxStatus(
   }
 }
 
-async function waitFor(provider: SdkSandboxProvider, action: "stop" | "resume", done: () => Promise<boolean>) {
-  const deadline = Date.now() + LIFECYCLE_TIMEOUT_MS;
-  while (!await done()) {
-    if (Date.now() > deadline) {
-      throw new Error(`${sandboxProviderLabel(provider)} did not ${action} the sandbox within ${LIFECYCLE_TIMEOUT_MS / 60_000} minutes.`);
-    }
-    await new Promise((resolve) => setTimeout(resolve, LIFECYCLE_POLL_MS));
-  }
-}
-
 /** Stops the sandbox. Every provider keeps its disk, and Start resumes it. */
 export async function stopSdkSandbox(provider: SdkSandboxProvider, sandboxId: string): Promise<void> {
   const status = await getSdkSandboxStatus(provider, sandboxId);
-  if (status === "running") {
-    await new SdkSandboxRuntime(provider, await connect(provider, sandboxId)).stop();
-  } else if (status !== "deleted" && nativeLifecycle[provider]) {
-    // A repeated Stop while Boat is still saving the disk returns once it finishes.
-    await new SdkSandboxRuntime(provider, await connect(provider, sandboxId), status).waitUntilStopped();
+  // Boat's stopped status also covers a stop or resume in progress, which its stop() waits out.
+  if (status === "running" || (provider === "boat" && status !== "deleted")) {
+    await new SdkSandboxRuntime(provider, await connect(provider, sandboxId), status).stop();
   }
 }
 
