@@ -2,7 +2,7 @@ import { describe, expect, it, vi } from "vite-plus/test";
 
 import { fakeDb, handlerOf } from "./lib/fakeDb.test-helper";
 import { settleAgentSessionTurnInternal } from "./messages";
-import { markUploadedInternal, markUploadingInternal } from "./recordingArtifacts";
+import { markFailedInternal, markUploadedInternal, markUploadingInternal } from "./recordingArtifacts";
 import { removeInternal as removeProject } from "./projects";
 import { removeInternal as removeThread } from "./threads";
 
@@ -106,5 +106,7 @@ describe("uploading a recording while its thread is deleted", () => {
     await handlerOf(removeThread)(ctx, { authorId: "author-1", threadId: "thread-1" });
 
     await expect(handlerOf(markUploadedInternal)(ctx, upload)).resolves.toEqual({ applied: false, deleted: true });
+    await expect(handlerOf(markFailedInternal)(ctx, { ...upload, error: "metadata sync failed" }))
+      .resolves.toEqual({ deleted: true });
   });
 });

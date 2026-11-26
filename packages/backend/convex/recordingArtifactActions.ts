@@ -282,7 +282,7 @@ export const ensureUploaded = action({
       });
 
       if (completion.deleted) {
-        await r2.deleteObject(r2ActionCtx(ctx), r2Key);
+        // The failure path below removes the object.
         throw new ConvexError({ code: "THREAD_NOT_FOUND", message: "The thread was deleted." });
       }
       if (!completion.applied) {
@@ -310,7 +310,7 @@ export const ensureUploaded = action({
         url: await r2.getUrl(r2Key, { expiresIn: SIGNED_URL_TTL_SECONDS }),
       };
     } catch (error) {
-      await ctx.runMutation(internal.recordingArtifacts.markFailedInternal, {
+      const failure = await ctx.runMutation(internal.recordingArtifacts.markFailedInternal, {
         authorId,
         projectId: args.projectId,
         threadId: args.threadId,
@@ -319,6 +319,11 @@ export const ensureUploaded = action({
         error: errorMessage(error),
       });
 
+      if (failure.deleted) {
+        await r2.deleteObject(r2ActionCtx(ctx), r2Key).catch((cleanupError: unknown) => {
+          console.error("Could not delete a recording uploaded for a deleted thread", cleanupError);
+        });
+      }
       throw error;
     }
   },

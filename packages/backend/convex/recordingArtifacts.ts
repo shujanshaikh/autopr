@@ -183,19 +183,20 @@ export const markFailedInternal = internalMutation({
     uploadAttemptId: v.string(),
     error: v.string(),
   },
-  returns: v.null(),
+  returns: v.object({ deleted: v.boolean() }),
   handler: async (ctx, args) => {
     const artifact = await ctx.db
       .query("recordingArtifacts")
       .withIndex("by_thread_recording", (q) => q.eq("threadId", args.threadId).eq("recordingId", args.recordingId))
       .first();
 
-    if (!artifact) return null;
+    // Deleting the thread removed the reservation while the upload ran.
+    if (!artifact) return { deleted: true };
     if (artifact.authorId !== args.authorId || artifact.projectId !== args.projectId) {
       throw new ConvexError({ code: "UNAUTHORIZED" });
     }
     if (artifact.status !== "uploading" || artifact.uploadAttemptId !== args.uploadAttemptId) {
-      return null;
+      return { deleted: false };
     }
 
     await ctx.db.patch(artifact._id, {
@@ -205,6 +206,6 @@ export const markFailedInternal = internalMutation({
       uploadAttemptId: undefined,
     });
 
-    return null;
+    return { deleted: false };
   },
 });
