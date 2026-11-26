@@ -3,7 +3,8 @@ import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { createMemoryHistory, createRootRoute, createRouter, RouterProvider } from "@tanstack/react-router";
 import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vite-plus/test";
-import { useProjectPullRequest, type ProjectPullRequest } from "#/lib/project-pull-requests";
+import { useProjectPullRequest } from "#/lib/project-pull-requests";
+import type { GithubOAuthPullRequest } from "#/lib/github-api";
 import { PullRequestWorkspace } from "./pull-request-workspace";
 import { Route as PullsRoute } from "#/routes/project/$projectId/pulls";
 
@@ -20,9 +21,9 @@ const openPull = {
   htmlUrl: "https://github.com/acme/widget/pull/1", user: "reviewer",
   createdAt: "2026-01-01T00:00:00Z", updatedAt: "2026-01-01T00:00:00Z",
   headRef: "fix", baseRef: "main",
-} satisfies ProjectPullRequest;
-const mergedPull = { ...openPull, id: 2, number: 2, title: "Merged change", state: "closed", mergedAt: "2026-01-02T00:00:00Z" } satisfies ProjectPullRequest;
-const closedPull = { ...openPull, id: 3, number: 3, title: "Closed change", state: "closed" } satisfies ProjectPullRequest;
+} satisfies GithubOAuthPullRequest;
+const mergedPull = { ...openPull, id: 2, number: 2, title: "Merged change", state: "closed", mergedAt: "2026-01-02T00:00:00Z" } satisfies GithubOAuthPullRequest;
+const closedPull = { ...openPull, id: 3, number: 3, title: "Closed change", state: "closed" } satisfies GithubOAuthPullRequest;
 const list = { project: { projectId: "project", repoFullName: "acme/widget", githubUrl: "https://github.com/acme/widget" }, pulls: [openPull, mergedPull, closedPull] };
 
 function renderWorkspace(number?: number) {

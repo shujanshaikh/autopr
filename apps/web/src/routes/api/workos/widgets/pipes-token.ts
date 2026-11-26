@@ -1,12 +1,10 @@
 import { createFileRoute } from "@tanstack/react-router";
 
+import { flatErrorResponse, toApiError } from "#/lib/api-route-server";
 import {
   getGithubAppInstallUrl,
   getGithubWidgetToken,
-  GithubConnectionError,
   requireWorkOSAuth,
-  safeErrorMessage,
-  UnauthorizedError,
 } from "#/lib/github-oauth-server";
 
 async function GET() {
@@ -31,11 +29,11 @@ async function GET() {
 
     return Response.json({ token, githubAppInstallUrl });
   } catch (error) {
-    const status = error instanceof GithubConnectionError || error instanceof UnauthorizedError ? 401 : 500;
-    return Response.json(
-      { error: safeErrorMessage(error, "Could not create a WorkOS widget token.") },
-      { status },
-    );
+    return flatErrorResponse(toApiError(error, {
+      status: 500,
+      code: "WORKOS_WIDGET_TOKEN_FAILED",
+      message: "Could not create a WorkOS widget token.",
+    }));
   }
 }
 

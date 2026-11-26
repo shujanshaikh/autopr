@@ -2,7 +2,7 @@ import { cn } from "@autopr/ui/lib/utils";
 import { Monitor } from "lucide-react";
 import { useEffect, useReducer, useRef, useState } from "react";
 
-import { DESKTOP_PREVIEW_REFRESH_MARGIN_MS } from "./daytona-desktop-connection";
+import { desktopPreviewExpiring } from "./daytona-desktop-connection";
 import {
   createDesktopRecoveryMachine,
   type DesktopConnectionState,
@@ -24,7 +24,7 @@ type DaytonaDesktopViewProps = {
   interactive?: boolean;
   connectionRevision?: number;
   websocketUrlExpiresAt?: number;
-  onReconnectRequired?: (
+  onReconnectRequired: (
     reason: DesktopRecoveryReason,
     failedRevision: number,
   ) => DesktopRecoveryResult | Promise<DesktopRecoveryResult>;
@@ -144,15 +144,12 @@ export function DaytonaDesktopView({
     container.replaceChildren();
 
     const recovery = createDesktopRecoveryMachine({
-      recover: (reason) => reconnectRequiredRef.current?.(reason, connectionRevision),
+      recover: (reason) => reconnectRequiredRef.current(reason, connectionRevision),
       onStateChange: updateConnection,
       onOpeningTimeout: () => disconnectActiveRfb?.(),
     });
 
-    if (
-      websocketUrlExpiresAt !== undefined
-      && Date.now() >= websocketUrlExpiresAt - DESKTOP_PREVIEW_REFRESH_MARGIN_MS
-    ) {
+    if (websocketUrlExpiresAt !== undefined && desktopPreviewExpiring(websocketUrlExpiresAt)) {
       recovery.recover("credentials");
     } else {
       void import("@novnc/novnc")

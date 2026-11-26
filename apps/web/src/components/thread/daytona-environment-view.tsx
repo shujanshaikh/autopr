@@ -14,7 +14,7 @@ import { useAction, useQuery } from "convex/react";
 import { Check, ClipboardPaste, Eye, EyeOff, KeyRound, Loader2, Pencil, Plus, ShieldCheck, Trash2 } from "lucide-react";
 import { useMemo, useState, type ClipboardEvent, type FormEvent } from "react";
 
-import { hasEnvAssignmentLine, parseEnvFile } from "@autopr/shared/env-file";
+import { hasEnvAssignmentLine, validateEnvImport } from "@autopr/shared/env-file";
 import { isNativeSandboxProvider, sandboxProviderLabel } from "@autopr/config/sandbox-providers";
 
 type DaytonaEnvironmentViewProps = {
@@ -105,17 +105,9 @@ export function DaytonaEnvironmentView({ projectId }: DaytonaEnvironmentViewProp
   };
 
   const replaceDraftsFromEnv = (pastedText: string) => {
-    const parsed = parseEnvFile(pastedText);
-    if (parsed.errors.length > 0) {
-      setError(parsed.errors.slice(0, 4).join(" "));
-      return false;
-    }
-    if (parsed.entries.length === 0) {
-      setError("No environment variables were detected in the pasted text.");
-      return false;
-    }
-    if (parsed.entries.length > MAX_ENV_IMPORT_COUNT) {
-      setError(`Paste at most ${MAX_ENV_IMPORT_COUNT} variables at a time.`);
+    const parsed = validateEnvImport(pastedText, MAX_ENV_IMPORT_COUNT);
+    if ("error" in parsed) {
+      setError(parsed.error);
       return false;
     }
 
@@ -127,7 +119,7 @@ export function DaytonaEnvironmentView({ projectId }: DaytonaEnvironmentViewProp
     setVisibleValueIds(new Set());
     setError(undefined);
     setNotice(
-      `${parsed.entries.length} ${parsed.entries.length === 1 ? "variable" : "variables"} detected${parsed.duplicateNames.length > 0 ? "; the last duplicate value was kept" : ""}. Review and save below.`,
+      `${parsed.entries.length} ${parsed.entries.length === 1 ? "variable" : "variables"} detected${parsed.duplicateNote}. Review and save below.`,
     );
     return true;
   };

@@ -3,7 +3,7 @@
 import { cleanup, render, screen } from "@testing-library/react";
 import { afterEach, describe, expect, it } from "vite-plus/test";
 import { SettingsBilling } from "./settings-billing";
-import type { WorkspaceSandboxCost } from "./settings-workspace";
+import type { WorkspaceSandboxCost } from "./settings-billing";
 
 function cost(overrides: Record<string, unknown> = {}) {
   return {

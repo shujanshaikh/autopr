@@ -16,17 +16,14 @@ import { useState } from "react";
 
 import {
   PierreDiffView,
-  PierreDiffWorkerPoolProvider,
   usePierreDiffPreferences,
 } from "#/components/ai-elements/pierre-diff-view";
 import { FileTypeIcon, pathParts } from "#/lib/file-type-icon";
-import {
-  type ProjectPullRequestFile,
-  useProjectPullRequestFiles,
-} from "#/lib/project-pull-requests";
+import { useProjectPullRequestFiles } from "#/lib/project-pull-requests";
+import type { GithubPullRequestFile } from "#/lib/github-api";
 import { useViewedSet } from "#/lib/use-viewed-set";
 
-function filePatch(file: ProjectPullRequestFile) {
+function filePatch(file: GithubPullRequestFile) {
   if (!file.patch) return undefined;
   const before = file.status === "added" ? "/dev/null" : `a/${file.previousFilename ?? file.filename}`;
   const after = file.status === "removed" ? "/dev/null" : `b/${file.filename}`;
@@ -42,7 +39,7 @@ function CodeGhost() {
   );
 }
 
-function CodeTabContent({ projectId, number, headSha }: { projectId: string; number: number; headSha: string }) {
+export function PullRequestCodeTab({ projectId, number, headSha }: { projectId: string; number: number; headSha: string }) {
   const query = useProjectPullRequestFiles(projectId, number, headSha);
   const { diffStyle, wordWrap, setDiffStyle, setWordWrap } = usePierreDiffPreferences();
   const [activeFile, setActiveFile] = useState<string>();
@@ -130,8 +127,4 @@ function CodeTabContent({ projectId, number, headSha }: { projectId: string; num
       </section>
     </div>
   );
-}
-
-export function PullRequestCodeTab(props: { projectId: string; number: number; headSha: string }) {
-  return <PierreDiffWorkerPoolProvider><CodeTabContent {...props} /></PierreDiffWorkerPoolProvider>;
 }

@@ -72,11 +72,11 @@ import {
 import { WorkOSUserButton } from "#/components/auth/workos-user-button";
 import { ModeToggle } from "#/components/mode-toggle";
 import { deleteThreadWithCleanup } from "#/lib/delete-thread";
-import { formatRelativeTime } from "#/lib/format-relative-time";
+import { formatRelativeTime } from "@autopr/shared/relative-time";
+import { isThreadSettled } from "@autopr/shared/thread-settled";
 import { requestGeneratedThreadTitle } from "#/lib/thread-title-generation";
 import {
   partitionSidebarThreads,
-  isSidebarThreadSettled,
   resolveSnoozePresets,
   resolveNewThreadProjectId,
   SETTLED_INITIAL_COUNT,
@@ -1029,7 +1029,7 @@ export function WorkspaceSidebar({
                   {visibleSnoozed.map((thread, index) => {
                     const shortcutIndex = pinned.length + active.length + index;
                     return renderThreadRow(thread, {
-                      settled: isSidebarThreadSettled(thread, nowTimestamp),
+                      settled: isThreadSettled(thread, nowTimestamp),
                       snoozed: true,
                       shortcut: showJumpHints && shortcutIndex < 9
                         ? `⌘${shortcutIndex + 1}`

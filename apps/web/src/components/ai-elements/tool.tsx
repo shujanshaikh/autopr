@@ -5,13 +5,13 @@ import {
 } from "@autopr/ui/components/collapsible";
 import { cn } from "@autopr/ui/lib/utils";
 import { useControllableState } from "@radix-ui/react-use-controllable-state";
-import type { DynamicToolUIPart, ToolUIPart } from "ai";
 import { ChevronRight } from "lucide-react";
 import type { ComponentProps, ReactNode } from "react";
 import { Fragment, isValidElement, useCallback, useEffect, useState } from "react";
 import type { BundledLanguage } from "shiki";
 
-import type { DemoRecordingMetadata } from "@autopr/shared/agent-contract";
+import { collectDemoRecordings, type DemoRecordingMetadata } from "@autopr/shared/agent-contract";
+import { formatRecordingDuration, recordingDisplayTitle } from "@autopr/shared/assistant-message-metadata";
 import {
   bashCommandFromInput,
   bashHeaderLabel,
@@ -24,16 +24,15 @@ import {
   isToolDiffPayload,
   shallowEntries,
   shortDirectory,
-  toolSlugFromPart,
   type ToolDiffPayload,
 } from "@autopr/shared/tool-parts";
 
 import { computerContentOutputToContentDetails } from "#/lib/chat-messages";
+import { fetchJson } from "#/lib/fetch-json";
 import { FileTypeIcon, pathParts } from "#/lib/file-type-icon";
-import { isRecord } from "#/lib/is-record";
+import { isRecord } from "@autopr/shared/is-record";
 import {
   computerRecordingLabel,
-  demoRecordingsFromDetails,
   languageFromPathOrCode,
   PLAIN_TEXT_LANG,
   type ToolPart,
@@ -231,37 +230,6 @@ function cleanRecordingText(value: string | undefined): string | undefined {
   return text ? text : undefined;
 }
 
-function titleFromRecordingFileName(fileName: string | undefined): string | undefined {
-  const baseName = fileName?.split(/[\\/]/).pop()?.replace(/\.[^.]+$/, "") ?? "";
-  const words = baseName.replace(/[_-]+/g, " ").replace(/\s+/g, " ").trim();
-
-  if (!words || /^[a-f0-9]{8,}$/i.test(words.replace(/\s+/g, ""))) {
-    return undefined;
-  }
-
-  return words.replace(/\b([a-z])/g, (letter) => letter.toUpperCase());
-}
-
-function recordingDisplayTitle(recording: DemoRecordingMetadata) {
-  return (
-    cleanRecordingText(recording.title) ??
-    titleFromRecordingFileName(recording.fileName) ??
-    "Demo Walkthrough"
-  );
-}
-
-function formatRecordingDuration(seconds: number) {
-  const roundedSeconds = Math.max(1, Math.round(seconds));
-  const minutes = Math.floor(roundedSeconds / 60);
-  const remainingSeconds = roundedSeconds % 60;
-
-  if (minutes === 0) {
-    return `${remainingSeconds}s`;
-  }
-
-  return `${minutes}:${String(remainingSeconds).padStart(2, "0")}`;
-}
-
 function recordingMetaLine(recording: DemoRecordingMetadata) {
   const details: string[] = [];
 
@@ -322,28 +290,13 @@ function DemoRecordingCard({
       setPrepareFailed(false);
 
       try {
-        const response = await fetch(
-          appendSearchParams(previewEndpoint, {
-            prepare: "1",
-            retry: String(prepareAttempt),
-            attempt: String(attempt),
-          }),
-          {
-            cache: "no-store",
-            credentials: "same-origin",
-            signal: controller.signal,
-          },
+        const data = await fetchJson<{ url?: unknown }>(
+          appendSearchParams(previewEndpoint, { prepare: "1" }),
+          { cache: "no-store", credentials: "same-origin", signal: controller.signal },
         );
-        const data = await response.json().catch(() => null);
-        const error = isRecord(data) && typeof data.error === "string"
-          ? data.error
-          : "Recording is still preparing.";
-        const nextPlaybackUrl = isRecord(data) && typeof data.url === "string"
-          ? data.url.trim()
-          : "";
-
-        if (!response.ok || !nextPlaybackUrl) {
-          throw new Error(error);
+        const nextPlaybackUrl = typeof data.url === "string" ? data.url.trim() : "";
+        if (!nextPlaybackUrl) {
+          throw new Error("Recording is still preparing.");
         }
 
         if (!cancelled) {
@@ -508,7 +461,7 @@ export const ToolRecordingOutput = ({
     return null;
   }
 
-  const demoRecordings = demoRecordingsFromDetails(details);
+  const demoRecordings = collectDemoRecordings(details);
 
   if (demoRecordings.length === 0) {
     return null;
@@ -562,38 +515,27 @@ function ToolStatusText({ state }: { state: ToolPart["state"] }) {
 }
 
 export type ToolHeaderProps = {
-  title?: string;
+  /** The tool's name, from the AI SDK getToolName. */
+  slug: string;
+  state: ToolPart["state"];
   className?: string;
   input?: unknown;
   output?: unknown;
-} & (
-  | { type: ToolUIPart["type"]; state: ToolUIPart["state"]; toolName?: never }
-  | {
-      type: DynamicToolUIPart["type"];
-      state: DynamicToolUIPart["state"];
-      toolName: string;
-    }
-);
+};
 
 export const ToolHeader = ({
   className,
-  title,
-  type,
+  slug,
   state,
-  toolName,
   input,
   output,
   ...props
 }: ToolHeaderProps) => {
-  const slug = toolSlugFromPart(type, type === "dynamic-tool" ? toolName : undefined);
-  const derivedName =
-    type === "dynamic-tool" ? toolName : type.split("-").slice(1).join("-");
-  const fallbackName = title ?? derivedName;
   const label = slug === "computer"
     ? computerRecordingLabel(input, output, state)
     : slug === "bash"
       ? bashHeaderLabel(input)
-    : title ? fallbackName : displayToolLabel(slug);
+    : displayToolLabel(slug);
   const summary = slug === "bash" || slug === "edit" || slug === "write"
     ? ""
     : formatToolSummaryLine(slug, input);
@@ -635,7 +577,7 @@ export const ToolHeader = ({
         </span>
         {status}
         <span className="sr-only">
-          {fallbackName}, {statusLabel[state]}. Toggle for arguments and result.
+          {slug}, {statusLabel[state]}. Toggle for arguments and result.
         </span>
       </CollapsibleTrigger>
     );
@@ -720,7 +662,7 @@ export const ToolHeader = ({
           ? status
           : null}
         <span className="sr-only">
-          {action} {filePath || fallbackName}, {statusLabel[state]}. Toggle for arguments and result.
+          {action} {filePath || slug}, {statusLabel[state]}. Toggle for arguments and result.
         </span>
       </CollapsibleTrigger>
     );
@@ -775,7 +717,7 @@ export const ToolHeader = ({
       </span>
       {status}
       <span className="sr-only">
-        {fallbackName}, {statusLabel[state]}. Toggle for arguments and result.
+        {slug}, {statusLabel[state]}. Toggle for arguments and result.
       </span>
     </CollapsibleTrigger>
   );
@@ -929,20 +871,17 @@ function editPreviewsFromInput(input: unknown) {
 
 export type ToolInputProps = ComponentProps<"div"> & {
   input: ToolPart["input"];
-  state?: ToolPart["state"];
-  toolType?: string;
-  toolName?: string;
+  state: ToolPart["state"];
+  slug: string;
 };
 
 export const ToolInput = ({
   className,
   input,
   state,
-  toolType = "",
-  toolName,
+  slug,
   ...props
 }: ToolInputProps) => {
-  const slug = toolSlugFromPart(toolType, toolName);
   if ((slug === "write" || slug === "edit") && state !== "output-available") {
     const path = pathFromToolInput(input);
     if (slug === "write") {
@@ -1026,8 +965,7 @@ export const ToolInput = ({
 export type ToolOutputProps = ComponentProps<"div"> & {
   output: ToolPart["output"];
   errorText: ToolPart["errorText"];
-  toolType?: string;
-  toolName?: string;
+  slug: string;
   recordingPlaybackBasePath?: string;
 };
 
@@ -1035,19 +973,14 @@ export const ToolOutput = ({
   className,
   output,
   errorText,
-  toolType = "",
-  toolName,
+  slug,
   recordingPlaybackBasePath,
   ...props
 }: ToolOutputProps) => {
-  if (!(output || errorText)) {
-    const slug = toolSlugFromPart(toolType, toolName);
-    if (slug !== "bash") {
-      return null;
-    }
+  if (!(output || errorText) && slug !== "bash") {
+    return null;
   }
 
-  const slug = toolSlugFromPart(toolType, toolName);
   const computerContentDetails = slug === "computer" ? computerContentOutputToContentDetails(output) : null;
 
   if (!errorText && computerContentDetails) {
@@ -1131,15 +1064,13 @@ export const ToolOutput = ({
 /* ─── Explore tool: lightweight non-expandable row ──────────────────── */
 
 export type ExploreToolRowProps = {
-  type: string;
-  toolName?: string;
+  slug: string;
   input?: unknown;
   state: ToolPart["state"];
 };
 
 /** A single flat line for an explore tool — not expandable, just shows label + summary. */
-export const ExploreToolRow = ({ type, toolName, input, state }: ExploreToolRowProps) => {
-  const slug = toolSlugFromPart(type, type === "dynamic-tool" ? toolName : undefined);
+export const ExploreToolRow = ({ slug, input, state }: ExploreToolRowProps) => {
   const label = displayToolLabel(slug);
   const summary = formatToolSummaryLine(slug, input);
   const streaming = isToolStreamingState(state);

@@ -5,7 +5,7 @@ import { useCallback, useEffect, useState } from "react";
 
 import { GrokLogo } from "#/components/icons/grok-logo";
 import { FetchJsonError, fetchJson } from "#/lib/fetch-json";
-import type { GrokStatus } from "#/lib/grok-status";
+import type { GrokStatus } from "#/lib/model-providers";
 
 type DeviceFlow = {
   flowId: string;
@@ -132,7 +132,8 @@ export function GrokConnectPanel({
     }
   }
 
-  const identity = status?.email ?? status?.name ?? status?.subject;
+  const account = status?.connected ? status : undefined;
+  const identity = account?.email ?? account?.name ?? account?.subject;
 
   return (
     <div className="p-5 min-[420px]:p-6">
@@ -154,8 +155,8 @@ export function GrokConnectPanel({
         {connected ? (
           <>
             {identity ? <p className="truncate text-sm text-foreground">{identity}</p> : null}
-            {status?.models?.length ? (
-              <p className="text-xs text-muted-foreground">{status.models.length} Grok models available</p>
+            {account?.models.length ? (
+              <p className="text-xs text-muted-foreground">{account.models.length} Grok models available</p>
             ) : null}
             <Button type="button" variant="outline" className="w-full" disabled={busy} onClick={() => void disconnect()}>
               {busy ? <Loader2 className="size-3.5 animate-spin" /> : <Unplug className="size-3.5" />}

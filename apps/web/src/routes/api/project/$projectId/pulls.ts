@@ -1,6 +1,5 @@
 import { createFileRoute } from "@tanstack/react-router";
 import { api } from "@autopr/backend/convex/_generated/api";
-import { resolvedSandboxProvider } from "@autopr/config/sandbox-providers";
 import {
   fetchGithubPullRequestDetail,
   fetchGithubPullRequestChecks,
@@ -16,12 +15,11 @@ import {
 } from "@autopr/backend/convex/lib/githubPullRequest";
 import { z } from "zod";
 
-import { ApiError, flatErrorResponse, toApiError } from "#/lib/api-route-server";
+import { ApiError, flatErrorResponse, loadProject, readySandbox, toApiError } from "#/lib/api-route-server";
 import { convexMutation, convexQuery } from "#/lib/convex-server";
 import {
-  getGithubOAuthToken,
+  currentUserGithubToken,
   getGithubRepositoryTokenForFullName,
-  requireWorkOSAuth,
   safeErrorMessage,
 } from "#/lib/github-oauth-server";
 import { checkoutPullRequestWorktree, openSandboxRepo } from "#/lib/sandbox-git-server";
@@ -46,17 +44,11 @@ function pullRequestErrorResponse(
   return flatErrorResponse(toApiError(error, fallback));
 }
 
-async function GET(_req: Request, { projectId }: { projectId: string }) {
-  const project = await convexQuery(api.projects.get, { projectId });
-
-  if (!project) {
-    return flatErrorResponse(new ApiError(404, "PROJECT_NOT_FOUND", "Project not found."));
-  }
-
+async function GET(request: Request, { projectId }: { projectId: string }) {
   try {
-    const authState = await requireWorkOSAuth();
-    const token = await getGithubOAuthToken(authState.user.id, authState.organizationId);
-    const url = new URL(_req.url);
+    const project = await loadProject(projectId);
+    const token = await currentUserGithubToken();
+    const url = new URL(request.url);
     const rawNumber = url.searchParams.get("number");
     if (rawNumber !== null) {
       const number = Number.parseInt(rawNumber, 10);
@@ -119,10 +111,8 @@ async function POST(req: Request, { projectId }: { projectId: string }) {
   if (!parsedBody.success) {
     return flatErrorResponse(new ApiError(400, "INVALID_PULL_REQUEST_REFERENCE", "Enter a pull request reference."));
   }
-  const project = await convexQuery(api.projects.get, { projectId });
-  if (!project) return flatErrorResponse(new ApiError(404, "PROJECT_NOT_FOUND", "Project not found."));
-
   try {
+    const project = await loadProject(projectId);
     const reference = parseGithubPullRequestReference(parsedBody.data.reference);
     const requestedRepository = reference.owner && reference.repo
       ? `${reference.owner}/${reference.repo}`.toLowerCase()
@@ -134,8 +124,7 @@ async function POST(req: Request, { projectId }: { projectId: string }) {
       }, { status: 409 });
     }
 
-    const authState = await requireWorkOSAuth();
-    const token = await getGithubOAuthToken(authState.user.id, authState.organizationId);
+    const token = await currentUserGithubToken();
     const pullRequest = await resolveGithubPullRequest(
       token,
       reference.owner ?? project.repoOwner,
@@ -163,10 +152,9 @@ async function POST(req: Request, { projectId }: { projectId: string }) {
         pullRequest,
       }, { status: 410 });
     }
-    const { sandboxId, sandboxWorkDir } = project;
-    if (!sandboxId || !sandboxWorkDir) {
-      return flatErrorResponse(new ApiError(409, "PROJECT_SANDBOX_NOT_READY", "The project sandbox is not ready."));
-    }
+    const sandbox = readySandbox(project);
+    const { sandboxWorkDir } = project;
+    if (!sandboxWorkDir) throw new ApiError(409, "PROJECT_SANDBOX_NOT_READY", "Project sandbox is not ready.");
 
     const threadResult = parsedBody.data.action === "attach"
       ? await convexMutation(api.threads.attachGithubPullRequest, {
@@ -182,11 +170,7 @@ async function POST(req: Request, { projectId }: { projectId: string }) {
       const repositoryToken = await getGithubRepositoryTokenForFullName(
         pullRequest.head.repositoryFullName,
       );
-      const repo = await openSandboxRepo({
-        sandboxId,
-        sandboxProvider: resolvedSandboxProvider(project.sandboxProvider),
-        path: sandboxWorkDir,
-      });
+      const repo = await openSandboxRepo({ ...sandbox, path: sandboxWorkDir });
       const checkout = await checkoutPullRequestWorktree(repo, {
         worktreePath: thread.worktreePath,
         localBranch: thread.featureBranch,

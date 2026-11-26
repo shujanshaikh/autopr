@@ -1,20 +1,14 @@
-import { isDemoRecordingMetadata, type DemoRecordingMetadata } from "@autopr/shared/agent-contract";
+import { collectDemoRecordings } from "@autopr/shared/agent-contract";
 import { isContentDetailsOutput, pathBasename } from "@autopr/shared/tool-parts";
 import type { DynamicToolUIPart, ToolUIPart } from "ai";
 import type { BundledLanguage } from "shiki";
 
 import { computerContentOutputToContentDetails } from "#/lib/chat-messages";
-import { isRecord } from "#/lib/is-record";
+import { isRecord } from "@autopr/shared/is-record";
 
 export type ToolPart = ToolUIPart | DynamicToolUIPart;
 
 export const PLAIN_TEXT_LANG = "text" as BundledLanguage;
-
-const LANGUAGE_BY_BASENAME: Record<string, BundledLanguage> = {
-  ".env": "dotenv",
-  "dockerfile": "dockerfile",
-  "makefile": "makefile",
-};
 
 const LANGUAGE_BY_EXTENSION: Record<string, BundledLanguage> = {
   bash: "bash",
@@ -73,9 +67,8 @@ function languageFromPath(path: unknown): BundledLanguage {
     return "dockerfile";
   }
 
-  const basenameLanguage = LANGUAGE_BY_BASENAME[basename];
-  if (basenameLanguage) {
-    return basenameLanguage;
+  if (basename === "makefile") {
+    return "makefile";
   }
 
   const extension = basename.includes(".") ? basename.slice(basename.lastIndexOf(".") + 1) : "";
@@ -150,7 +143,7 @@ function outputHasDemoRecording(output: unknown): boolean {
     return false;
   }
 
-  return demoRecordingsFromDetails(details).length > 0;
+  return collectDemoRecordings(details).length > 0;
 }
 
 export function isComputerRecordingTool(
@@ -185,32 +178,4 @@ export function computerRecordingLabel(input: unknown, output: unknown, state: T
   }
 
   return "Screen recording";
-}
-
-export function demoRecordingsFromDetails(details: Record<string, unknown>) {
-  const recordings: DemoRecordingMetadata[] = [];
-  const seenRecordingIds = new Set<string>();
-
-  const addRecording = (recording: DemoRecordingMetadata) => {
-    if (seenRecordingIds.has(recording.id)) {
-      return;
-    }
-
-    seenRecordingIds.add(recording.id);
-    recordings.push(recording);
-  };
-
-  if (isDemoRecordingMetadata(details.recording)) {
-    addRecording(details.recording);
-  }
-
-  if (Array.isArray(details.recordings)) {
-    for (const recording of details.recordings) {
-      if (isDemoRecordingMetadata(recording)) {
-        addRecording(recording);
-      }
-    }
-  }
-
-  return recordings;
 }

@@ -4,10 +4,9 @@ vi.mock("@workos-inc/node", async () => (await import("./workos-vault-store.fake
 
 import {
   chatGPTAuth,
+  codexAgentGrants,
   CodexConnectionError,
-  createCodexAgentGrant,
   createCodexResponsesModel,
-  resolveCodexAgentGrant,
 } from "./codex-auth-runtime-server";
 import { resetFakeVault, vaultObjectsByName } from "./workos-vault-store.fake";
 
@@ -29,27 +28,27 @@ afterEach(() => {
 
 describe("Codex agent grants", () => {
   it("atomically consumes and deletes a grant so it cannot be replayed", async () => {
-    const grantId = await createCodexAgentGrant({
+    const grantId = await codexAgentGrants.create({
       ...expectedContext,
       sessionCookieHeader: "session=secret",
     });
 
-    await expect(resolveCodexAgentGrant(grantId, expectedContext)).resolves.toMatchObject({
+    await expect(codexAgentGrants.take(grantId, expectedContext)).resolves.toMatchObject({
       sessionCookieHeader: "session=secret",
     });
     expect(vaultObjectsByName.size).toBe(0);
-    await expect(resolveCodexAgentGrant(grantId, expectedContext)).rejects.toMatchObject({
+    await expect(codexAgentGrants.take(grantId, expectedContext)).rejects.toMatchObject({
       status: 401,
     });
   });
 
   it("rejects a grant outside its bound user, task, and run context", async () => {
-    const grantId = await createCodexAgentGrant({
+    const grantId = await codexAgentGrants.create({
       ...expectedContext,
       sessionCookieHeader: "session=secret",
     });
 
-    await expect(resolveCodexAgentGrant(grantId, {
+    await expect(codexAgentGrants.take(grantId, {
       ...expectedContext,
       contextId: "project-2:thread-9",
     })).rejects.toBeInstanceOf(CodexConnectionError);
@@ -65,7 +64,7 @@ describe("createCodexResponsesModel", () => {
       return Response.json({ error: "stop" }, { status: 500 });
     });
     const proxyFetch = vi.spyOn(chatGPTAuth, "proxyFetch").mockReturnValue(sessionFetch as unknown as typeof fetch);
-    const grantId = await createCodexAgentGrant({
+    const grantId = await codexAgentGrants.create({
       ...expectedContext,
       sessionCookieHeader: "lwc_session=signed-session",
     });

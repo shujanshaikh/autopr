@@ -53,7 +53,7 @@ Each thread owns a feature branch and, when needed, a git worktree in the sandbo
 - `packages/chatgpt` - Login with ChatGPT, Codex transport, and the AI SDK provider. Keep tokens on the server.
 - `packages/grok` - xAI device/OAuth and the Grok AI SDK provider.
 - `packages/ui` - Shared shadcn primitives and tokens. App-specific UI stays in `apps/web`.
-- `packages/config` - Shared tsconfig, sandbox providers, and sandbox network policy.
+- `packages/config` - Shared tsconfig and the sandbox provider list.
 - `packages/shared` - Pure code web and mobile both run: the agent's output contract, tool-part mapping, message merging, diff entries, `.env` parsing. No Node, React, or Convex imports. Domain rules Convex also enforces live in `packages/backend/convex/lib` instead.
 - `infra/daytona/autopr` - The `autopr-cua` snapshot: Ubuntu desktop, CUA computer-server, ttyd. Rebuild the snapshot when this directory changes. Do not mutate it at runtime.
 

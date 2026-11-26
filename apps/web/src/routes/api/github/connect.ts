@@ -5,8 +5,8 @@ import {
   GithubConnectionError,
   requireWorkOSAuth,
   safeErrorMessage,
-  UnauthorizedError,
 } from "#/lib/github-oauth-server";
+import { UnauthorizedError } from "#/lib/workos-access-token";
 import { getSafeAbsoluteRedirectUrl } from "#/lib/safe-redirect";
 
 async function GET({ request }: { request: Request }) {

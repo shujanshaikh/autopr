@@ -4,8 +4,7 @@ import { api } from "@autopr/backend/convex/_generated/api";
 import { runs, type AnyRetrieveRunResult } from "@trigger.dev/sdk";
 
 import { convexMutation } from "#/lib/convex-server";
-import { AGENT_TASK_ID } from "#/lib/trigger-agent-contract";
-import { triggerRunFailureMessage } from "#/lib/trigger-run-error";
+import { AGENT_TASK_ID, agentRunTags } from "#/lib/trigger-agent-contract";
 
 export type TriggerAgentRun = AnyRetrieveRunResult;
 
@@ -35,9 +34,10 @@ export async function retrieveTriggerAgentRun(runId: string) {
   return run;
 }
 
+/** Finds an agent run of this thread; a run of another task or thread is a `mismatch`. */
 export async function lookupTriggerAgentRun(
   runId: string,
-  requiredTags: readonly string[],
+  thread: { projectId: string; threadId: string },
 ): Promise<TriggerAgentRunLookup> {
   const run = await retrieveTriggerAgentRun(runId);
 
@@ -47,7 +47,7 @@ export async function lookupTriggerAgentRun(
 
   if (
     run.taskIdentifier !== AGENT_TASK_ID ||
-    requiredTags.some((tag) => !run.tags.includes(tag))
+    agentRunTags(thread).some((tag) => !run.tags.includes(tag))
   ) {
     return { status: "mismatch" };
   }
@@ -81,4 +81,35 @@ export async function reconcileThreadWithTriggerRun(
     threadId,
     runId,
   });
+}
+
+type TriggerRunError = {
+  message?: string;
+  stackTrace?: string;
+};
+
+const EXCEPTION_HEADER = /^[\w$.]*(?:Error|Exception)\b.*/;
+
+function stackSummary(stackTrace: string | undefined): string | undefined {
+  return stackTrace
+    ?.split("\n")
+    .map((line) => line.trim())
+    .find((line) => EXCEPTION_HEADER.test(line));
+}
+
+/** Prefer the task's root exception over Trigger.dev's generic wrapper text. */
+export function triggerRunFailureMessage(error: TriggerRunError | undefined): string {
+  const message = error?.message?.trim();
+  const generic =
+    !message ||
+    /trigger\.dev internal error/i.test(message) ||
+    /TASK_RUN_[A-Z_]+/.test(message);
+
+  if (generic) {
+    const summary = stackSummary(error?.stackTrace);
+    if (summary) return summary;
+    return "Trigger.dev reported that the agent run failed.";
+  }
+
+  return message;
 }

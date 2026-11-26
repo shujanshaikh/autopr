@@ -185,12 +185,14 @@ describe("DaytonaDesktopView", () => {
     const { rerender } = render(createElement(DaytonaDesktopView, {
       websocketUrl: "wss://desktop.test/websockify",
       connectionRevision: 1,
+      onReconnectRequired: () => true,
     }));
     await flushDesktopImport();
 
     rerender(createElement(DaytonaDesktopView, {
       websocketUrl: "wss://desktop.test/websockify",
       connectionRevision: 2,
+      onReconnectRequired: () => true,
     }));
     await flushDesktopImport();
 

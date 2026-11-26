@@ -1,5 +1,9 @@
 import type { ModelMessage } from "ai";
+import { z } from "zod";
+import { AGENT_PROVIDERS } from "@autopr/backend/convex/lib/projectSettings";
 import type { Doc } from "@autopr/backend/convex/_generated/dataModel";
+import type { CodexReasoningEffort } from "@autopr/backend/convex/lib/codexModels";
+import type { GrokReasoningEffort } from "@autopr/backend/convex/lib/grokModels";
 import {
   resolvedSandboxProvider,
   type SandboxProvider,
@@ -12,13 +16,12 @@ export const AGENT_STREAM_ID = "assistant-ui";
 // Trigger runs can execute for one hour; keep duplicate start requests bound
 // to the original run for long enough to cover that entire lifecycle.
 export const AGENT_IDEMPOTENCY_KEY_TTL = "2h";
+/** Model credential grants live as long as the run they were issued for can. */
+export const AGENT_GRANT_TTL_MS = 2 * 60 * 60 * 1000;
 
-export function agentProjectTag(projectId: string) {
-  return `project:${projectId}`;
-}
-
-export function agentThreadTag(threadId: string) {
-  return `thread:${threadId}`;
+/** Tags every agent run carries; run lookups require them to match the thread. */
+export function agentRunTags(thread: { projectId: string; threadId: string }) {
+  return [`project:${thread.projectId}`, `thread:${thread.threadId}`];
 }
 
 export function agentUserTag(userId: string) {
@@ -31,10 +34,17 @@ export function threadSandboxCacheKey(projectCacheKey: string, threadId: string)
 
 export type AgentTaskId = typeof AGENT_TASK_ID | typeof AGENT_CHAT_TASK_ID;
 
+/** The run a model credential grant is bound to; redeeming it elsewhere fails. */
+export interface AgentGrantContext<TTaskId extends AgentTaskId = AgentTaskId> {
+  userId: string;
+  taskId: TTaskId;
+  contextId: string;
+}
+
 export interface CodexAgentModelOptions<TTaskId extends AgentTaskId = AgentTaskId> {
   provider: "openai-codex";
   modelId: string;
-  reasoningEffort: string;
+  reasoningEffort: CodexReasoningEffort;
   promptCacheKey?: string;
   /**
    * Opaque reference to the ChatGPT session credentials stored in WorkOS
@@ -43,24 +53,16 @@ export interface CodexAgentModelOptions<TTaskId extends AgentTaskId = AgentTaskI
    * redeems this short-lived grant inside the run instead.
    */
   credentialsGrantId: string;
-  credentialsGrantContext: {
-    userId: string;
-    taskId: TTaskId;
-    contextId: string;
-  };
+  credentialsGrantContext: AgentGrantContext<TTaskId>;
 }
 
 export interface GrokAgentModelOptions<TTaskId extends AgentTaskId = AgentTaskId> {
   provider: "xai";
   modelId: string;
-  reasoningEffort?: "low" | "medium" | "high" | "xhigh";
+  reasoningEffort?: GrokReasoningEffort;
   promptCacheKey?: string;
   credentialsGrantId: string;
-  credentialsGrantContext: {
-    userId: string;
-    taskId: TTaskId;
-    contextId: string;
-  };
+  credentialsGrantContext: AgentGrantContext<TTaskId>;
 }
 
 export type AgentModelOptions<TTaskId extends AgentTaskId = AgentTaskId> =
@@ -74,10 +76,9 @@ export interface ThreadRunContext {
   sandboxCacheKey: string;
   sandboxId?: string;
   sandboxProvider: SandboxProvider;
-  sandboxWorkDir?: string;
+  sandboxWorkDir: string;
   repoUrl?: string;
   repoBranch?: string;
-  repoName?: string;
   demoEnabled?: boolean;
   computerUseEnabled?: boolean;
   subAgentsEnabled?: boolean;
@@ -100,7 +101,6 @@ export function buildThreadRunContext(options: {
     sandboxWorkDir: options.workspace.worktreePath,
     repoUrl: project.cloneUrl,
     repoBranch: options.workspace.featureBranch,
-    repoName: project.repoName,
     computerUseEnabled,
     subAgentsEnabled: thread.agentSettings?.subAgentsEnabled ?? true,
     demoEnabled: Boolean(
@@ -121,14 +121,16 @@ export interface AgentTaskPayload {
 }
 
 /**
- * Browser-controlled preferences. The server validates these and replaces the
- * chat wire metadata with AgentChatClientData before it reaches Trigger.dev.
+ * Browser-controlled model preferences. The server validates these and replaces
+ * the chat wire metadata with AgentChatClientData before it reaches Trigger.dev.
  */
-export interface AgentChatClientInput extends Record<string, unknown> {
-  provider?: "openai-codex" | "xai";
-  model?: string;
-  reasoningEffort?: string;
-}
+export const agentModelRequestSchema = z.object({
+  provider: z.enum(AGENT_PROVIDERS).optional(),
+  model: z.string().optional(),
+  reasoningEffort: z.string().optional(),
+});
+
+export type AgentChatClientInput = z.infer<typeof agentModelRequestSchema>;
 
 /**
  * Server-trusted, per-turn context consumed by the durable chat agent.

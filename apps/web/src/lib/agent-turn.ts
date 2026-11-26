@@ -30,35 +30,21 @@ import {
   agentSystemPrompt,
   createAgentResponsesModel,
 } from "#/lib/agent-auth-runtime-server";
-import { getAgentContextLimit } from "#/lib/agent-models";
+import { getAgentContextLimit } from "@autopr/backend/convex/lib/agentModels";
 import {
   createAssistantUsageMetadata,
   usageLogAttributes,
   type AssistantUsageSource,
   type AssistantUsageStep,
 } from "#/lib/agent-usage";
-import type { AgentModelOptions, AgentTaskOptions } from "#/lib/trigger-agent-contract";
+import type { AgentModelOptions, ThreadRunContext } from "#/lib/trigger-agent-contract";
 
 const MAX_AGENT_STEPS = 100;
 const MAX_SUB_AGENT_STEPS = 50;
 const SUB_AGENT_TOOLS = ["run", "read_file", "start_process", "process_logs", "stop_process"] satisfies AgentToolName[];
 
 /** What a turn needs from either Trigger task's payload: the thread, its sandbox, its settings, and its model. */
-export type AgentTurnContext = Pick<
-  AgentTaskOptions,
-  | "projectId"
-  | "threadId"
-  | "sandboxCacheKey"
-  | "sandboxId"
-  | "sandboxProvider"
-  | "sandboxWorkDir"
-  | "repoUrl"
-  | "repoBranch"
-  | "repoName"
-  | "demoEnabled"
-  | "computerUseEnabled"
-  | "subAgentsEnabled"
-> & { model: AgentModelOptions };
+export type AgentTurnContext = ThreadRunContext & { model: AgentModelOptions };
 
 export interface AgentTurnTools {
   tools: ToolSet;
@@ -72,9 +58,6 @@ function sandboxOptions(context: AgentTurnContext): SandboxSessionOptions {
     cacheKey: context.sandboxCacheKey,
     sandboxId: context.sandboxId,
     workDir: context.sandboxWorkDir,
-    repoUrl: context.repoUrl,
-    repoBranch: context.repoBranch,
-    repoName: context.repoName,
   };
 }
 

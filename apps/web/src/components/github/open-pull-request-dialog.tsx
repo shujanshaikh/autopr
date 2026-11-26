@@ -1,3 +1,4 @@
+import { projectApi } from "@autopr/shared/web-api";
 import { api } from "@autopr/backend/convex/_generated/api";
 import { isThreadCompatibleWithGithubPullRequest } from "@autopr/backend/convex/lib/githubPullRequest";
 import { Button } from "@autopr/ui/components/button";
@@ -76,7 +77,7 @@ export function OpenGithubPullRequestDialog({
     setError(undefined);
     try {
       const result = await fetchJson<{ pullRequest: PullRequestPreview }>(
-        `/api/project/${encodeURIComponent(projectId)}/pulls`,
+        projectApi(projectId, "/pulls"),
         {
           method: "POST",
           headers: { "Content-Type": "application/json" },
@@ -98,7 +99,7 @@ export function OpenGithubPullRequestDialog({
     setError(undefined);
     try {
       const result = await fetchJson<{ threadId: string }>(
-        `/api/project/${encodeURIComponent(projectId)}/pulls`,
+        projectApi(projectId, "/pulls"),
         {
           method: "POST",
           headers: { "Content-Type": "application/json" },

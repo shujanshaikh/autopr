@@ -1,11 +1,33 @@
+import type { Doc } from "@autopr/backend/convex/_generated/dataModel";
 import { SandboxProviderLabel } from "#/components/sandbox-provider-label";
 import { projectCheckedOutBranch } from "@autopr/backend/convex/lib/threadWorktree";
 import { Link } from "@tanstack/react-router";
 import { GitBranch, Loader2 } from "lucide-react";
 import { cn } from "@autopr/ui/lib/utils";
-import { statusStyles } from "#/components/dashboard/types";
-import { formatRelativeTime } from "#/lib/format-relative-time";
-import type { WorkspaceProject } from "./settings-workspace";
+import { formatRelativeTime } from "@autopr/shared/relative-time";
+import type { WorkspaceProject } from "#/components/workspace-sidebar";
+
+function statusStyles(status: Doc<"projects">["sandboxStatus"]) {
+  if (status === "ready") {
+    return {
+      label: "text-primary",
+      dot: "bg-primary",
+      border: "border-l-primary/40",
+    };
+  }
+  if (status === "failed") {
+    return {
+      label: "text-destructive",
+      dot: "bg-destructive",
+      border: "border-l-destructive/40",
+    };
+  }
+  return {
+    label: "text-muted-foreground",
+    dot: "bg-muted-foreground/60",
+    border: "border-l-border",
+  };
+}
 
 interface SettingsProjectsProps {
   projects: WorkspaceProject[] | undefined;

@@ -13,7 +13,7 @@ import {
 import { cn } from "@autopr/ui/lib/utils";
 import { getToolName, isFileUIPart, isReasoningUIPart, isTextUIPart, isToolUIPart, type UIMessage } from "ai";
 import { Bot, Check, ChevronDown, Copy } from "lucide-react";
-import { type ReactNode, useCallback, useEffect, useRef, useState } from "react";
+import { type ReactNode, useCallback, useEffect, useMemo, useRef, useState } from "react";
 
 import {
   Conversation,
@@ -42,8 +42,7 @@ import {
   getAssistantRunCost,
   getAssistantRunUsage,
   readAssistantRunMetadata,
-} from "#/lib/assistant-message-metadata";
-import { calculateCodexUsageCost } from "#/lib/codex-models";
+} from "@autopr/shared/assistant-message-metadata";
 import { toLegacyToolPart } from "@autopr/shared/sandbox-tool-parts";
 import {
   Tool,
@@ -55,7 +54,7 @@ import {
   ExploreToolRow,
 } from "#/components/ai-elements/tool";
 import { isComputerRecordingTool, type ToolPart } from "#/lib/tool-parts";
-import { isExploreTool, toolSlugFromPart } from "@autopr/shared/tool-parts";
+import { isExploreTool } from "@autopr/shared/tool-parts";
 import { ThreadChangedFiles } from "./thread-changed-files";
 import {
   changedFilesForMessage,
@@ -118,36 +117,6 @@ function useElapsedSeconds(startedAt: number | undefined) {
     : Math.max(0, Math.floor((now - startedAt) / 1000));
 }
 
-async function writeClipboardText(text: string) {
-  if (typeof window === "undefined") {
-    return false;
-  }
-
-  try {
-    if (navigator.clipboard?.writeText) {
-      await navigator.clipboard.writeText(text);
-      return true;
-    }
-  } catch {
-    // Fall back to the selection API below for browsers that reject async clipboard writes.
-  }
-
-  const textarea = document.createElement("textarea");
-  textarea.value = text;
-  textarea.setAttribute("readonly", "");
-  textarea.style.position = "fixed";
-  textarea.style.top = "0";
-  textarea.style.left = "-9999px";
-  document.body.appendChild(textarea);
-  textarea.select();
-
-  try {
-    return document.execCommand("copy");
-  } finally {
-    document.body.removeChild(textarea);
-  }
-}
-
 function UserMessageCopyButton({ text }: { text: string }) {
   const [copied, setCopied] = useState(false);
   const timeoutRef = useRef<number>(0);
@@ -157,8 +126,9 @@ function UserMessageCopyButton({ text }: { text: string }) {
       return;
     }
 
-    const didCopy = await writeClipboardText(text);
-    if (!didCopy) {
+    try {
+      await navigator.clipboard.writeText(text);
+    } catch {
       return;
     }
 
@@ -246,7 +216,7 @@ function ExploreToolGroup({
 }: {
   defaultOpen?: boolean;
   messageId: string;
-  tools: { part: any; stableKey: string }[];
+  tools: { part: ToolPart; stableKey: string }[];
   summaryParts: string[];
   anyStreaming: boolean;
 }) {
@@ -270,15 +240,12 @@ function ExploreToolGroup({
       {isOpen ? (
         <div className="ml-4 border-l border-border/20 pl-2.5">
           {tools.map((t) => {
-            const partState = getToolState(t.part);
-            const input = "input" in t.part ? t.part.input : undefined;
             return (
               <ExploreToolRow
                 key={`${messageId}-explore-row-${t.stableKey}`}
-                type={t.part.type}
-                toolName={t.part.type === "dynamic-tool" ? getToolName(t.part) : undefined}
-                input={input}
-                state={partState}
+                slug={getToolName(t.part)}
+                input={t.part.input}
+                state={getToolState(t.part)}
               />
             );
           })}
@@ -331,14 +298,12 @@ function AssistantRunTimerRow({
   children,
   detailsCount,
   metadata,
-  modelId,
   startedAt,
 }: {
   active: boolean;
   children?: ReactNode;
   detailsCount?: number;
   metadata: unknown;
-  modelId?: string;
   startedAt?: number;
 }) {
   const elapsedSeconds = useElapsedSeconds(active ? startedAt : undefined);
@@ -364,7 +329,7 @@ function AssistantRunTimerRow({
   const durationSeconds = active ? elapsedSeconds : persistedRun?.durationSeconds ?? clientDurationSecondsRef.current;
   const tokenUsage = getAssistantRunUsage(metadata);
   const tokenCount = tokenUsage ? contextTokensFromUsage(tokenUsage) : undefined;
-  const runCost = getAssistantRunCost(metadata) ?? (tokenUsage ? calculateCodexUsageCost(modelId, tokenUsage) : null);
+  const runCost = getAssistantRunCost(metadata);
   const hasDetails = (detailsCount ?? 0) > 0;
 
   if (durationSeconds === undefined && !hasDetails) {
@@ -420,18 +385,14 @@ function AssistantRunTimerRow({
   );
 }
 
-type KeyedMessage = { message: UIMessage; messageKey: string };
-
 export function ThreadMessages({
-  keyedMessages,
+  messages,
   ready,
   error,
-  showingInitialPromptHandoff,
   initialPrompt,
   awaitingAgentResponse,
   activeAssistantMessageId,
   activeRunStartedAt,
-  modelId,
   recordingPlaybackBasePath,
   onSubmitMessage,
   diffEntries,
@@ -439,15 +400,13 @@ export function ThreadMessages({
   workspaceDiffLoadingFile,
   onSelectChangedFile,
 }: {
-  keyedMessages: KeyedMessage[];
+  messages: UIMessage[];
   ready: boolean;
   error?: Error;
-  showingInitialPromptHandoff: boolean;
   initialPrompt?: string;
   awaitingAgentResponse: boolean;
   activeAssistantMessageId?: string;
   activeRunStartedAt?: number;
-  modelId?: string;
   recordingPlaybackBasePath?: string;
   onSubmitMessage: (text: string) => void;
   diffEntries: ThreadDiffEntry[];
@@ -455,8 +414,17 @@ export function ThreadMessages({
   workspaceDiffLoadingFile?: string;
   onSelectChangedFile: (file: ThreadChangedFileSummary) => void;
 }) {
+  const keyedMessages = useMemo(() => {
+    const keyCounts = new Map<string, number>();
+    return messages.map((message) => {
+      const count = keyCounts.get(message.id) ?? 0;
+      keyCounts.set(message.id, count + 1);
+      return { message, messageKey: count === 0 ? message.id : `${message.id}-${count}` };
+    });
+  }, [messages]);
+  const handoffPrompt = messages.length === 0 ? initialPrompt : undefined;
   const userMessageNavigation: Array<{ id: string; preview: string }> = [];
-  for (const { message } of keyedMessages) {
+  for (const message of messages) {
     if (message.role === "user") {
       const text = getTextParts(message.parts).replace(/\s+/g, " ").trim();
       userMessageNavigation.push({
@@ -466,15 +434,13 @@ export function ThreadMessages({
     }
   }
 
-  const latestAssistantMessageId = [...keyedMessages]
-    .reverse()
-    .find(({ message }) => message.role === "assistant")?.message.id;
+  const latestAssistantMessageId = messages.findLast((message) => message.role === "assistant")?.id;
 
   return (
   <Conversation className="minimal-scrollbar h-full min-h-0">
     <ConversationContent className="pb-[10.5rem]">
     {keyedMessages.length > 0 ? <div aria-hidden="true" className="min-h-0 flex-1" /> : null}
-    {keyedMessages.length === 0 && !showingInitialPromptHandoff ? (
+    {keyedMessages.length === 0 && !handoffPrompt ? (
       <ConversationEmptyState className="mx-auto max-w-[680px] items-start px-6 py-10 text-left sm:px-8" icon={<Bot className="size-6 text-muted-foreground" />}>
         <div className="max-w-xl">
           <p className="text-[11px] font-medium uppercase tracking-[0.16em] text-muted-foreground">
@@ -508,13 +474,13 @@ export function ThreadMessages({
       const filteredParts = message.parts.filter(Boolean).map(toLegacyToolPart);
       type GroupedItem =
         | { kind: "single"; part: (typeof filteredParts)[number]; stableKey: string }
-        | { kind: "explore-group"; tools: { part: (typeof filteredParts)[number]; stableKey: string }[] };
+        | { kind: "explore-group"; tools: { part: ToolPart; stableKey: string }[] };
   
       const grouped: GroupedItem[] = [];
       const partKeyCounts = new Map<string, number>();
       for (const part of filteredParts) {
         const keyBase = isToolUIPart(part)
-          ? `${part.type}-${part.type === "dynamic-tool" ? getToolName(part) : "tool"}-${"toolCallId" in part ? part.toolCallId : "pending"}`
+          ? `${part.type}-${part.type === "dynamic-tool" ? part.toolName : "tool"}-${"toolCallId" in part ? part.toolCallId : "pending"}`
           : isTextUIPart(part)
             ? `text-${part.text.slice(0, 32)}`
             : isReasoningUIPart(part)
@@ -523,13 +489,7 @@ export function ThreadMessages({
         const keyCount = partKeyCounts.get(keyBase) ?? 0;
         partKeyCounts.set(keyBase, keyCount + 1);
         const stableKey = `${keyBase}-${keyCount}`;
-        if (
-          isToolUIPart(part) &&
-          isExploreTool(
-            part.type,
-            part.type === "dynamic-tool" ? getToolName(part) : undefined
-          )
-        ) {
+        if (isToolUIPart(part) && isExploreTool(part.type, getToolName(part))) {
           const last = grouped[grouped.length - 1];
           if (last && last.kind === "explore-group") {
             last.tools.push({ part, stableKey });
@@ -559,13 +519,8 @@ export function ThreadMessages({
           return false;
         }
 
-        const partState = getToolState(item.part);
-        const input = "input" in item.part ? item.part.input : undefined;
-        const output = "output" in item.part ? item.part.output : undefined;
-        const toolName = item.part.type === "dynamic-tool" ? getToolName(item.part) : undefined;
-        const toolSlug = toolSlugFromPart(item.part.type, toolName);
-
-        return toolSlug === "computer" && isComputerRecordingTool(input, output, partState);
+        return getToolName(item.part) === "computer"
+          && isComputerRecordingTool(item.part.input, item.part.output, getToolState(item.part));
       };
       const imageFileItems = isUser ? grouped.filter(isImageFileItem) : [];
       const displayGrouped = isUser
@@ -589,13 +544,8 @@ export function ThreadMessages({
           return false;
         }
 
-        const partState = getToolState(part);
-        const input = "input" in part ? part.input : undefined;
-        const output = "output" in part ? part.output : undefined;
-        const toolName = part.type === "dynamic-tool" ? getToolName(part) : undefined;
-        const toolSlug = toolSlugFromPart(part.type, toolName);
-
-        return toolSlug !== "computer" || isComputerRecordingTool(input, output, partState);
+        return getToolName(part) !== "computer"
+          || isComputerRecordingTool(part.input, part.output, getToolState(part));
       };
       const runDetailItems = !isUser ? displayGrouped.filter(isVisibleRunDetailItem) : [];
       const mainDisplayGrouped =
@@ -627,10 +577,7 @@ export function ThreadMessages({
           const { tools } = item;
           const counts: Record<string, number> = {};
           for (const t of tools) {
-            const slug = toolSlugFromPart(
-              t.part.type,
-              t.part.type === "dynamic-tool" ? getToolName(t.part) : undefined
-            );
+            const slug = getToolName(t.part);
             const label = slug === "find" ? "glob" : slug;
             counts[label] = (counts[label] ?? 0) + 1;
           }
@@ -706,11 +653,8 @@ export function ThreadMessages({
 
         if (isToolUIPart(part)) {
           const partState = getToolState(part);
-          const input = "input" in part ? part.input : undefined;
-          const output = "output" in part ? part.output : undefined;
-          const errorText = "errorText" in part ? part.errorText : undefined;
-          const toolName = part.type === "dynamic-tool" ? getToolName(part) : undefined;
-          const toolSlug = toolSlugFromPart(part.type, toolName);
+          const { input, output, errorText } = part;
+          const toolSlug = getToolName(part);
 
           if (
             toolSlug === "computer" &&
@@ -730,32 +674,20 @@ export function ThreadMessages({
               data-tool={toolSlug}
               defaultOpen={defaultToolOpen}
             >
-              {part.type === "dynamic-tool" ? (
-                <ToolHeader
-                  input={input}
-                  output={output}
-                  state={partState}
-                  toolName={toolName!}
-                  type={part.type}
-                />
-              ) : (
-                <ToolHeader input={input} output={output} state={partState} type={part.type} />
-              )}
+              <ToolHeader input={input} output={output} state={partState} slug={toolSlug} />
               <ToolContent>
                 {input !== undefined ? (
                   <ToolInput
                     input={input}
                     state={partState}
-                    toolName={part.type === "dynamic-tool" ? getToolName(part) : undefined}
-                    toolType={part.type}
+                    slug={toolSlug}
                   />
                 ) : null}
                 <ToolOutput
                   errorText={errorText}
                   output={output}
                   recordingPlaybackBasePath={recordingPlaybackBasePath}
-                  toolName={part.type === "dynamic-tool" ? getToolName(part) : undefined}
-                  toolType={part.type}
+                  slug={toolSlug}
                 />
               </ToolContent>
             </Tool>
@@ -829,7 +761,6 @@ export function ThreadMessages({
                           active={message.id === activeAssistantMessageId}
                           detailsCount={runDetailItems.length}
                           metadata={message.metadata}
-                          modelId={modelId}
                           startedAt={activeRunStartedAt}
                         >
                           {runDetailItems.map((item) => renderGroupedItem(item, "run-details"))}
@@ -865,7 +796,7 @@ export function ThreadMessages({
       </div>
     ) : null}
   
-    {showingInitialPromptHandoff ? <ThreadHandoffPreview prompt={initialPrompt!} /> : null}
+    {handoffPrompt ? <ThreadHandoffPreview prompt={handoffPrompt} /> : null}
     {awaitingAgentResponse ? <AwaitingAgentIndicator startedAt={activeRunStartedAt} /> : null}
     <div className="h-8 shrink-0" />
     </ConversationContent>

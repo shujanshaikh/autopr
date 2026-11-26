@@ -4,7 +4,7 @@ import { ChatGPTMark, useLoginWithChatGPT } from "@autopr/chatgpt/react";
 import { Check, Copy, Loader2, Unplug } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
 
-import type { CodexStatus } from "#/lib/codex-status";
+import type { CodexStatus } from "#/lib/model-providers";
 
 export function CodexConnectPanel({
   status,

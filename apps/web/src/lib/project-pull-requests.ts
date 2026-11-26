@@ -1,8 +1,8 @@
+import { projectApi } from "@autopr/shared/web-api";
 import { useQuery } from "@tanstack/react-query";
 
 import type {
   GithubOAuthPullRequest,
-  GithubPullRequestActor,
   GithubPullRequestDetail,
   GithubPullRequestFile,
   GithubPullRequestTimelineItem,
@@ -11,26 +11,20 @@ import type {
 
 import { fetchJson } from "#/lib/fetch-json";
 
-export type ProjectPullRequest = GithubOAuthPullRequest;
-export type ProjectPullRequestActor = GithubPullRequestActor;
-export type ProjectPullRequestDetail = GithubPullRequestDetail;
-export type ProjectPullRequestFile = GithubPullRequestFile;
-export type ProjectPullRequestTimelineItem = GithubPullRequestTimelineItem;
-
 export type ProjectPullRequestsResponse = {
   project: {
     projectId: string;
     repoFullName: string;
     githubUrl: string;
   };
-  pulls: ProjectPullRequest[];
+  pulls: GithubOAuthPullRequest[];
 };
 
 export function useProjectPullRequests(projectId: string) {
   return useQuery({
     queryKey: ["project", projectId, "pulls"],
     staleTime: 30_000,
-    queryFn: () => fetchJson<ProjectPullRequestsResponse>(`/api/project/${encodeURIComponent(projectId)}/pulls`),
+    queryFn: () => fetchJson<ProjectPullRequestsResponse>(projectApi(projectId, "/pulls")),
   });
 }
 
@@ -38,21 +32,21 @@ function pullRequestUrl(projectId: string, number: number, view?: "files" | "tim
   const query = new URLSearchParams({ number: String(number) });
   if (view) query.set("view", view);
   if (headSha) query.set("headSha", headSha);
-  return `/api/project/${encodeURIComponent(projectId)}/pulls?${query}`;
+  return projectApi(projectId, `/pulls?${query}`);
 }
 
 export function useProjectPullRequest(projectId: string, number?: number) {
   return useQuery({
     queryKey: ["project", projectId, "pull", number, "detail"],
     enabled: number !== undefined,
-    queryFn: () => fetchJson<{ pullRequest: ProjectPullRequestDetail }>(pullRequestUrl(projectId, number!)),
+    queryFn: () => fetchJson<{ pullRequest: GithubPullRequestDetail }>(pullRequestUrl(projectId, number!)),
   });
 }
 
 export function useProjectPullRequestFiles(projectId: string, number: number, headSha: string) {
   return useQuery({
     queryKey: ["project", projectId, "pull", number, "files", headSha],
-    queryFn: () => fetchJson<{ files: ProjectPullRequestFile[] }>(pullRequestUrl(projectId, number, "files", headSha)),
+    queryFn: () => fetchJson<{ files: GithubPullRequestFile[] }>(pullRequestUrl(projectId, number, "files", headSha)),
   });
 }
 
@@ -60,7 +54,7 @@ export function useProjectPullRequestTimeline(projectId: string, number?: number
   return useQuery({
     queryKey: ["project", projectId, "pull", number, "timeline"],
     enabled: number !== undefined && enabled,
-    queryFn: () => fetchJson<{ timeline: ProjectPullRequestTimelineItem[] }>(pullRequestUrl(projectId, number!, "timeline")),
+    queryFn: () => fetchJson<{ timeline: GithubPullRequestTimelineItem[] }>(pullRequestUrl(projectId, number!, "timeline")),
   });
 }
 

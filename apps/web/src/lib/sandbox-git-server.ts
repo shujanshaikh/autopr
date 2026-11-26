@@ -257,7 +257,6 @@ export async function createProjectSandbox(options: {
 }) {
   const sandbox = await createSandbox({
     provider: options.sandboxProvider,
-    cacheKey: options.projectId,
     name: autoprSandboxName(options.projectId),
     labels: autoprSandboxLabels(options.projectId),
   });

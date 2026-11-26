@@ -2,7 +2,6 @@ import { api } from "@autopr/backend/convex/_generated/api";
 import { Dialog, DialogContent, DialogDescription, DialogTitle } from "@autopr/ui/components/dialog";
 import { cn } from "@autopr/ui/lib/utils";
 import { useMutation, useQuery } from "convex/react";
-import type { FunctionReturnType } from "convex/server";
 import {
   FlaskConical,
   LayoutDashboard,
@@ -18,16 +17,12 @@ import { CodexConnectPanel } from "#/components/dashboard/codex-connect-panel";
 import { GrokConnectPanel } from "#/components/dashboard/grok-connect-panel";
 import { CodexLogo } from "#/components/icons/codex-logo";
 import { ModeToggle } from "#/components/mode-toggle";
-import { useCodexStatus } from "#/lib/codex-status";
-import { useGrokStatus } from "#/lib/grok-status";
+import { useCodexStatus, useGrokStatus } from "#/lib/model-providers";
 
 import { SettingsBilling } from "./settings-billing";
 import { SettingsLabs } from "./settings-labs";
 import { SettingsProjects } from "./settings-projects";
 import { SettingsStats } from "./settings-stats";
-
-export type WorkspaceProject = FunctionReturnType<typeof api.projects.list>[number];
-export type WorkspaceSandboxCost = FunctionReturnType<typeof api.sandboxCosts.listForCurrentUser>[number];
 
 export type SettingsTab = "overview" | "models" | "labs" | "billing";
 

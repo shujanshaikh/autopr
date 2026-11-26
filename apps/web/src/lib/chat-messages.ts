@@ -1,27 +1,21 @@
 import {
   COMPUTER_METADATA_PREFIX,
-  isDemoRecordingMetadata,
+  collectDemoRecordings,
   type DemoRecordingMetadata,
 } from "@autopr/shared/agent-contract";
 import { hasFinalToolState } from "@autopr/shared/assistant-parts";
 import { isSandboxSdkToolName } from "@autopr/shared/sandbox-tool-parts";
 import { isContentDetailsOutput } from "@autopr/shared/tool-parts";
+import type { Doc } from "@autopr/backend/convex/_generated/dataModel";
 import { getToolName, isToolUIPart, type ModelMessage, type UIMessage } from "ai";
 
-import { isRecord } from "#/lib/is-record";
+import { isRecord } from "@autopr/shared/is-record";
 import { compactAssistantPartsForModel } from "./agent-message-compaction";
 
-export type StoredMessageRow = {
-  messageId: string;
-  role: "system" | "user" | "assistant";
-  parts: UIMessage["parts"];
-  partsR2Key?: string;
-  partsBlobContentType?: string;
-  partsBlobSizeBytes?: number;
-  partsBlobSha256?: string;
-  metadata?: unknown;
-  updatedAt?: number;
-};
+export type StoredMessageRow = Pick<
+  Doc<"messages">,
+  "messageId" | "role" | "partsR2Key" | "partsBlobContentType" | "partsBlobSizeBytes" | "partsBlobSha256" | "metadata" | "updatedAt"
+> & { parts: UIMessage["parts"] };
 
 export function toUIMessage(row: StoredMessageRow): UIMessage {
   return {
@@ -171,35 +165,6 @@ function normalizeComputerOutput(output: unknown): unknown {
   return computerContentOutputToContentDetails(output) ?? output;
 }
 
-function collectDemoRecordings(
-  value: unknown,
-  recordings: DemoRecordingMetadata[],
-  seenRecordingIds = new Set<string>(),
-) {
-  if (isDemoRecordingMetadata(value)) {
-    if (!seenRecordingIds.has(value.id)) {
-      seenRecordingIds.add(value.id);
-      recordings.push(value);
-    }
-    return;
-  }
-
-  if (Array.isArray(value)) {
-    for (const item of value) {
-      collectDemoRecordings(item, recordings, seenRecordingIds);
-    }
-    return;
-  }
-
-  if (!isRecord(value)) {
-    return;
-  }
-
-  for (const child of Object.values(value)) {
-    collectDemoRecordings(child, recordings, seenRecordingIds);
-  }
-}
-
 export function findDemoRecordingMetadataInParts(
   parts: UIMessage["parts"],
   recordingId: string,
@@ -209,13 +174,10 @@ export function findDemoRecordingMetadataInParts(
       continue;
     }
 
-    const recordings: DemoRecordingMetadata[] = [];
-    collectDemoRecordings(normalizeComputerOutput(part.output), recordings);
-
-    for (const recording of recordings) {
-      if (recording.id === recordingId) {
-        return recording;
-      }
+    const recording = collectDemoRecordings(normalizeComputerOutput(part.output))
+      .find((candidate) => candidate.id === recordingId);
+    if (recording) {
+      return recording;
     }
   }
 

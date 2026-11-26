@@ -8,9 +8,8 @@ import {
 
 import { compactPromptMessagesForModel } from "#/lib/agent-message-compaction";
 import { generateCodexText } from "#/lib/generate-codex-text";
-import { isRecord } from "#/lib/is-record";
+import { isRecord } from "@autopr/shared/is-record";
 
-const DEFAULT_CONTEXT_WINDOW = 128_000;
 const COMPACTION_RESERVE_TOKENS = 24_000;
 const KEEP_RECENT_TOKENS = 16_000;
 const SUMMARY_CHUNK_CHARS = 80_000;
@@ -43,7 +42,7 @@ type SummaryInput = {
 };
 
 export type AgentContextCompactorOptions = {
-  contextWindow?: number;
+  contextWindow: number;
   /** Leading messages kept verbatim and never summarized, such as the run's setup context. */
   pinnedLeadingMessages?: number;
   systemPrompt?: string;
@@ -328,7 +327,7 @@ async function summarizeMessages(
 export function createAgentContextCompactor(
   options: AgentContextCompactorOptions,
 ): PrepareStepFunction<ToolSet> {
-  const contextWindow = Math.max(32_000, options.contextWindow ?? DEFAULT_CONTEXT_WINDOW);
+  const contextWindow = Math.max(32_000, options.contextWindow);
   const reserveTokens = Math.min(COMPACTION_RESERVE_TOKENS, Math.floor(contextWindow * 0.25));
   const usableTokens = contextWindow - reserveTokens;
   const systemTokens = Math.ceil((options.systemPrompt?.length ?? 0) / 4);
@@ -546,6 +545,22 @@ function streamContainsModelOutput(type: string) {
   ].includes(type);
 }
 
+/** Opens the stream at `attempt`, retrying a context overflow with harder compaction until attempts run out. */
+async function openWithOverflowRetries(
+  attempt: number,
+  open: (attempt: number) => PromiseLike<ProviderStreamResult>,
+): Promise<{ result: ProviderStreamResult; attempt: number }> {
+  while (true) {
+    try {
+      return { result: await open(attempt), attempt };
+    } catch (error) {
+      if (attempt >= EMERGENCY_TAIL_CHARS.length || !isContextOverflowError(error)) throw error;
+      attempt += 1;
+      console.warn(`Provider context overflow detected; retrying with emergency compaction (attempt ${attempt})`);
+    }
+  }
+}
+
 function withStreamOverflowRecovery(
   initial: ProviderStreamResult,
   initialAttempt: number,
@@ -562,7 +577,6 @@ function withStreamOverflowRecovery(
           const reader = current.stream.getReader();
           const buffered = [];
           let emittedOutput = false;
-          let shouldRetry = false;
 
           try {
             while (true) {
@@ -574,7 +588,6 @@ function withStreamOverflowRecovery(
               }
 
               if (value.type === "error" && !emittedOutput && attempt < EMERGENCY_TAIL_CHARS.length && isContextOverflowError(value.error)) {
-                shouldRetry = true;
                 break;
               }
 
@@ -589,9 +602,7 @@ function withStreamOverflowRecovery(
               }
             }
           } catch (error) {
-            if (!emittedOutput && attempt < EMERGENCY_TAIL_CHARS.length && isContextOverflowError(error)) {
-              shouldRetry = true;
-            } else {
+            if (emittedOutput || attempt >= EMERGENCY_TAIL_CHARS.length || !isContextOverflowError(error)) {
               controller.error(error);
               return;
             }
@@ -599,23 +610,13 @@ function withStreamOverflowRecovery(
             reader.releaseLock();
           }
 
-          if (!shouldRetry) {
-            controller.close();
+          attempt += 1;
+          console.warn(`Provider context overflow detected; retrying with emergency compaction (attempt ${attempt})`);
+          try {
+            ({ result: current, attempt } = await openWithOverflowRetries(attempt, retry));
+          } catch (error) {
+            controller.error(error);
             return;
-          }
-
-          while (true) {
-            attempt += 1;
-            console.warn(`Provider context overflow detected; retrying with emergency compaction (attempt ${attempt})`);
-            try {
-              current = await retry(attempt);
-              break;
-            } catch (error) {
-              if (attempt >= EMERGENCY_TAIL_CHARS.length || !isContextOverflowError(error)) {
-                controller.error(error);
-                return;
-              }
-            }
           }
         }
       },
@@ -637,22 +638,7 @@ export function createContextOverflowRecoveryMiddleware(
         ...params,
         prompt: emergencyCompactProviderPrompt(params.prompt, attempt, options.pinnedLeadingMessages),
       });
-      let attempt = 0;
-      let result: ProviderStreamResult;
-
-      while (true) {
-        try {
-          result = attempt === 0 ? await doStream() : await retry(attempt);
-          break;
-        } catch (error) {
-          if (attempt >= EMERGENCY_TAIL_CHARS.length || !isContextOverflowError(error)) {
-            throw error;
-          }
-          attempt += 1;
-          console.warn(`Provider context overflow detected; retrying with emergency compaction (attempt ${attempt})`);
-        }
-      }
-
+      const { result, attempt } = await openWithOverflowRetries(0, (attempt) => attempt === 0 ? doStream() : retry(attempt));
       return withStreamOverflowRecovery(result, attempt, retry);
     },
   };

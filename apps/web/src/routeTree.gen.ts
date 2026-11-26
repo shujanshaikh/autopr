@@ -38,7 +38,6 @@ import { Route as ProjectProjectIdThreadThreadIdRouteImport } from './routes/pro
 import { Route as ApiProjectProjectIdThreadThreadIdRouteImport } from './routes/api/project/$projectId/thread/$threadId'
 import { Route as ApiGithubRepositoriesOwnerRepoBranchesRouteImport } from './routes/api/github/repositories/$owner/$repo/branches'
 import { Route as ApiProjectProjectIdThreadThreadIdAgentRouteImport } from './routes/api/project/$projectId/thread/$threadId/agent'
-import { Route as ApiProjectProjectIdThreadThreadIdPullRequestRouteImport } from './routes/api/project/$projectId/thread/$threadId/pull-request'
 import { Route as ApiProjectProjectIdThreadThreadIdAgentRunIdRouteImport } from './routes/api/project/$projectId/thread/$threadId/agent/$runId'
 import { Route as ApiProjectProjectIdThreadThreadIdAgentRunIdStreamRouteImport } from './routes/api/project/$projectId/thread/$threadId/agent/$runId/stream'
 
@@ -194,12 +193,6 @@ const ApiProjectProjectIdThreadThreadIdAgentRoute =
     path: '/agent',
     getParentRoute: () => ApiProjectProjectIdThreadThreadIdRoute,
   } as any)
-const ApiProjectProjectIdThreadThreadIdPullRequestRoute =
-  ApiProjectProjectIdThreadThreadIdPullRequestRouteImport.update({
-    id: '/pull-request',
-    path: '/pull-request',
-    getParentRoute: () => ApiProjectProjectIdThreadThreadIdRoute,
-  } as any)
 const ApiProjectProjectIdThreadThreadIdAgentRunIdRoute =
   ApiProjectProjectIdThreadThreadIdAgentRunIdRouteImport.update({
     id: '/$runId',
@@ -243,7 +236,6 @@ export interface FileRoutesByFullPath {
   '/api/project/$projectId/thread/$threadId': typeof ApiProjectProjectIdThreadThreadIdRouteWithChildren
   '/api/github/repositories/$owner/$repo/branches': typeof ApiGithubRepositoriesOwnerRepoBranchesRoute
   '/api/project/$projectId/thread/$threadId/agent': typeof ApiProjectProjectIdThreadThreadIdAgentRouteWithChildren
-  '/api/project/$projectId/thread/$threadId/pull-request': typeof ApiProjectProjectIdThreadThreadIdPullRequestRoute
   '/api/project/$projectId/thread/$threadId/agent/$runId': typeof ApiProjectProjectIdThreadThreadIdAgentRunIdRouteWithChildren
   '/api/project/$projectId/thread/$threadId/agent/$runId/stream': typeof ApiProjectProjectIdThreadThreadIdAgentRunIdStreamRoute
 }
@@ -276,7 +268,6 @@ export interface FileRoutesByTo {
   '/api/project/$projectId/thread/$threadId': typeof ApiProjectProjectIdThreadThreadIdRouteWithChildren
   '/api/github/repositories/$owner/$repo/branches': typeof ApiGithubRepositoriesOwnerRepoBranchesRoute
   '/api/project/$projectId/thread/$threadId/agent': typeof ApiProjectProjectIdThreadThreadIdAgentRouteWithChildren
-  '/api/project/$projectId/thread/$threadId/pull-request': typeof ApiProjectProjectIdThreadThreadIdPullRequestRoute
   '/api/project/$projectId/thread/$threadId/agent/$runId': typeof ApiProjectProjectIdThreadThreadIdAgentRunIdRouteWithChildren
   '/api/project/$projectId/thread/$threadId/agent/$runId/stream': typeof ApiProjectProjectIdThreadThreadIdAgentRunIdStreamRoute
 }
@@ -311,7 +302,6 @@ export interface FileRoutesById {
   '/api/project/$projectId/thread/$threadId': typeof ApiProjectProjectIdThreadThreadIdRouteWithChildren
   '/api/github/repositories/$owner/$repo/branches': typeof ApiGithubRepositoriesOwnerRepoBranchesRoute
   '/api/project/$projectId/thread/$threadId/agent': typeof ApiProjectProjectIdThreadThreadIdAgentRouteWithChildren
-  '/api/project/$projectId/thread/$threadId/pull-request': typeof ApiProjectProjectIdThreadThreadIdPullRequestRoute
   '/api/project/$projectId/thread/$threadId/agent/$runId': typeof ApiProjectProjectIdThreadThreadIdAgentRunIdRouteWithChildren
   '/api/project/$projectId/thread/$threadId/agent/$runId/stream': typeof ApiProjectProjectIdThreadThreadIdAgentRunIdStreamRoute
 }
@@ -347,7 +337,6 @@ export interface FileRouteTypes {
     | '/api/project/$projectId/thread/$threadId'
     | '/api/github/repositories/$owner/$repo/branches'
     | '/api/project/$projectId/thread/$threadId/agent'
-    | '/api/project/$projectId/thread/$threadId/pull-request'
     | '/api/project/$projectId/thread/$threadId/agent/$runId'
     | '/api/project/$projectId/thread/$threadId/agent/$runId/stream'
   fileRoutesByTo: FileRoutesByTo
@@ -380,7 +369,6 @@ export interface FileRouteTypes {
     | '/api/project/$projectId/thread/$threadId'
     | '/api/github/repositories/$owner/$repo/branches'
     | '/api/project/$projectId/thread/$threadId/agent'
-    | '/api/project/$projectId/thread/$threadId/pull-request'
     | '/api/project/$projectId/thread/$threadId/agent/$runId'
     | '/api/project/$projectId/thread/$threadId/agent/$runId/stream'
   id:
@@ -414,7 +402,6 @@ export interface FileRouteTypes {
     | '/api/project/$projectId/thread/$threadId'
     | '/api/github/repositories/$owner/$repo/branches'
     | '/api/project/$projectId/thread/$threadId/agent'
-    | '/api/project/$projectId/thread/$threadId/pull-request'
     | '/api/project/$projectId/thread/$threadId/agent/$runId'
     | '/api/project/$projectId/thread/$threadId/agent/$runId/stream'
   fileRoutesById: FileRoutesById
@@ -650,13 +637,6 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof ApiProjectProjectIdThreadThreadIdAgentRouteImport
       parentRoute: typeof ApiProjectProjectIdThreadThreadIdRoute
     }
-    '/api/project/$projectId/thread/$threadId/pull-request': {
-      id: '/api/project/$projectId/thread/$threadId/pull-request'
-      path: '/pull-request'
-      fullPath: '/api/project/$projectId/thread/$threadId/pull-request'
-      preLoaderRoute: typeof ApiProjectProjectIdThreadThreadIdPullRequestRouteImport
-      parentRoute: typeof ApiProjectProjectIdThreadThreadIdRoute
-    }
     '/api/project/$projectId/thread/$threadId/agent/$runId': {
       id: '/api/project/$projectId/thread/$threadId/agent/$runId'
       path: '/$runId'
@@ -749,15 +729,12 @@ const ApiProjectProjectIdThreadThreadIdAgentRouteWithChildren =
 
 interface ApiProjectProjectIdThreadThreadIdRouteChildren {
   ApiProjectProjectIdThreadThreadIdAgentRoute: typeof ApiProjectProjectIdThreadThreadIdAgentRouteWithChildren
-  ApiProjectProjectIdThreadThreadIdPullRequestRoute: typeof ApiProjectProjectIdThreadThreadIdPullRequestRoute
 }
 
 const ApiProjectProjectIdThreadThreadIdRouteChildren: ApiProjectProjectIdThreadThreadIdRouteChildren =
   {
     ApiProjectProjectIdThreadThreadIdAgentRoute:
       ApiProjectProjectIdThreadThreadIdAgentRouteWithChildren,
-    ApiProjectProjectIdThreadThreadIdPullRequestRoute:
-      ApiProjectProjectIdThreadThreadIdPullRequestRoute,
   }
 
 const ApiProjectProjectIdThreadThreadIdRouteWithChildren =

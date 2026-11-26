@@ -1,4 +1,5 @@
 import { api } from "@autopr/backend/convex/_generated/api";
+import { mostRecentProject } from "@autopr/backend/convex/lib/projectRecency";
 import type { SandboxProvider } from "@autopr/config/sandbox-providers";
 import {
   Dialog,
@@ -23,27 +24,23 @@ import {
   useCallback,
   useMemo,
   useState,
-  type CSSProperties,
   type ReactNode,
 } from "react";
 
 import { CreateSandboxPanel } from "#/components/dashboard/create-sandbox-panel";
 import { DeleteDialog } from "#/components/dashboard/delete-dialog";
-import type { GithubRepository } from "#/components/dashboard/types";
 import {
   isSettingsTab,
   SettingsDialog,
   type SettingsTab,
 } from "#/components/settings/settings-workspace";
-import {
-  WorkspaceSidebar,
-  type WorkspaceProject,
-} from "#/components/workspace-sidebar";
+import { WorkspaceSidebar } from "#/components/workspace-sidebar";
 import { fetchJson } from "#/lib/fetch-json";
-import { useGithubBranches, type GithubBranch } from "#/lib/github-branches";
+import type { GithubOAuthBranch, GithubOAuthRepository } from "#/lib/github-api";
+import { useGithubBranches } from "#/lib/github-branches";
 
-const EMPTY_REPOSITORIES: GithubRepository[] = [];
-const EMPTY_BRANCHES: GithubBranch[] = [];
+const EMPTY_REPOSITORIES: GithubOAuthRepository[] = [];
+const EMPTY_BRANCHES: GithubOAuthBranch[] = [];
 
 function WorkspaceCreateSandboxDialog({
   open,
@@ -67,7 +64,7 @@ function WorkspaceCreateSandboxDialog({
     queryKey: ["github", "repositories"],
     enabled: isAuthenticated && open,
     retry: false,
-    queryFn: () => fetchJson<{ repositories: GithubRepository[] }>("/api/github/repositories"),
+    queryFn: () => fetchJson<{ repositories: GithubOAuthRepository[] }>("/api/github/repositories"),
   });
 
   const repositories = repositoriesQuery.data?.repositories ?? EMPTY_REPOSITORIES;
@@ -187,9 +184,7 @@ function WorkspaceCreateSandboxDialog({
             isLoadingRepos={isLoadingRepos}
             isRefreshingRepos={isRefreshingRepos}
             isLoadingBranches={isLoadingBranches}
-            isCheckingGithubAppInstallation={isLoadingBranches}
             isCreating={isCreating}
-            repositories={repositories}
             filteredRepositories={filteredRepositories}
             branches={branches}
             selectedRepoFullName={selectedRepoFullName}
@@ -216,16 +211,6 @@ function WorkspaceCreateSandboxDialog({
 }
 
 /** The project /dashboard would open: last opened, else last updated. */
-function mostRecentProject(projects: WorkspaceProject[] | undefined) {
-  return projects?.reduce<WorkspaceProject | undefined>(
-    (latest, project) =>
-      !latest || (project.lastOpenedAt ?? project.updatedAt) > (latest.lastOpenedAt ?? latest.updatedAt)
-        ? project
-        : latest,
-    undefined,
-  );
-}
-
 export function WorkspaceShell({
   activeProjectId,
   activeThreadId,
@@ -268,7 +253,7 @@ export function WorkspaceShell({
         // Stay inside the mounted workspace. Going through /dashboard tears the
         // shell down and blanks the page while it looks up the latest project.
         const nextProject = mostRecentProject(
-          projects?.filter((p) => p.projectId !== projectToDelete.projectId),
+          projects?.filter((p) => p.projectId !== projectToDelete.projectId) ?? [],
         );
         void navigate(
           nextProject
@@ -296,10 +281,7 @@ export function WorkspaceShell({
 
   return (
     <TooltipProvider>
-      <SidebarProvider
-        className="project-shell h-dvh max-h-dvh overflow-hidden"
-        style={{ "--sidebar-width": "18rem" } as CSSProperties}
-      >
+      <SidebarProvider className="project-shell h-dvh max-h-dvh overflow-hidden">
         <WorkspaceSidebar
           projects={projects}
           threads={threads}

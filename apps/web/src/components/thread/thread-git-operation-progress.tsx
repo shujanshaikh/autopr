@@ -1,6 +1,5 @@
 import type { Doc } from "@autopr/backend/convex/_generated/dataModel";
-import type { GitWorkflowPhase } from "@autopr/backend/convex/lib/gitWorkflow";
-import { phasesForGitWorkflowAction } from "@autopr/backend/convex/lib/gitWorkflow";
+import { gitWorkflowProgress } from "@autopr/backend/convex/lib/gitWorkflow";
 import { Button } from "@autopr/ui/components/button";
 import { cn } from "@autopr/ui/lib/utils";
 import { AlertTriangle, Check, Circle, Loader2, RotateCcw } from "lucide-react";
@@ -8,14 +7,6 @@ import { AlertTriangle, Check, Circle, Loader2, RotateCcw } from "lucide-react";
 import { GitHubLogo } from "#/components/icons/github-logo";
 
 type GitOperation = Doc<"gitOperations">;
-
-const phaseLabels: Record<GitWorkflowPhase, string> = {
-  branch: "Created branch",
-  validate: "Running validation/hooks",
-  commit: "Committed files",
-  push: "Pushed to GitHub",
-  pull_request: "Created pull request",
-};
 
 export function ThreadGitOperationProgress({
   operation,
@@ -26,17 +17,12 @@ export function ThreadGitOperationProgress({
   retrying?: boolean;
   onRetry?: () => void;
 }) {
-  const results = new Map(operation.phaseResults.map((result) => [result.phase, result]));
-  const phases = phasesForGitWorkflowAction(operation.requestedAction);
+  const phases = gitWorkflowProgress(operation);
 
   return (
     <div className="space-y-3" aria-live="polite">
       <ol className="space-y-2" aria-label="Git operation progress">
-        {phases.map((phase) => {
-          const result = results.get(phase);
-          const running = operation.status === "running" && operation.currentPhase === phase;
-          const failed = result?.status === "failed";
-          const complete = result?.status === "succeeded" || result?.status === "skipped";
+        {phases.map(({ phase, label, running, failed, complete, diagnostics }) => {
           const Icon = phase === "push" && complete
             ? GitHubLogo
             : running
@@ -63,11 +49,11 @@ export function ThreadGitOperationProgress({
                   "leading-4",
                   failed ? "text-destructive" : complete || running ? "text-foreground" : "text-muted-foreground/60",
                 )}>
-                  {result?.summary ?? phaseLabels[phase]}
+                  {label}
                 </p>
-                {failed && result.failure?.diagnostics ? (
+                {diagnostics ? (
                   <pre className="mt-1 max-h-28 overflow-auto whitespace-pre-wrap break-words border border-destructive/20 bg-destructive/[0.04] p-2 font-mono text-[10px] leading-relaxed text-destructive/90">
-                    {result.failure.diagnostics}
+                    {diagnostics}
                   </pre>
                 ) : null}
               </div>

@@ -1,3 +1,4 @@
+import { projectApi } from "@autopr/shared/web-api";
 import { SandboxProviderLabel } from "#/components/sandbox-provider-label";
 import { createFileRoute } from "@tanstack/react-router";
 import { api } from "@autopr/backend/convex/_generated/api";
@@ -6,6 +7,7 @@ import {
   DEFAULT_THREAD_TITLE,
   projectCheckedOutBranch,
   threadUsesWorktree,
+  type ThreadWorkspaceMode,
 } from "@autopr/backend/convex/lib/threadWorktree";
 import { Button } from "@autopr/ui/components/button";
 import {
@@ -67,17 +69,18 @@ import { DaytonaEnvironmentDialog } from "#/components/thread/daytona-environmen
 import type { CodexReasoningEffort } from "@autopr/backend/convex/lib/codexModels";
 import {
   agentModelKey,
-  getAgentReasoningEfforts,
   selectAgentModel,
   selectAgentReasoningEffort,
-} from "#/lib/agent-models";
+} from "@autopr/backend/convex/lib/agentModels";
+import { getProjectReasoningEfforts } from "@autopr/backend/convex/lib/projectSettings";
 import { deleteThreadWithCleanup } from "#/lib/delete-thread";
 import { fetchJson } from "#/lib/fetch-json";
-import { formatRelativeTime } from "#/lib/format-relative-time";
-import { useGithubBranches, type GithubBranch } from "#/lib/github-branches";
+import { formatRelativeTime } from "@autopr/shared/relative-time";
+import type { GithubOAuthBranch } from "#/lib/github-api";
+import { useGithubBranches } from "#/lib/github-branches";
 import { useModelProviders } from "#/lib/model-providers";
 import { useProjectSandboxBranchQuery } from "#/lib/project-sandbox-branch-query";
-import { buildThreadStartNavigation } from "#/lib/thread-start-navigation";
+import { buildThreadStartNavigation, writeThreadPromptHandoff } from "#/lib/thread-start-navigation";
 import { OpenGithubPullRequestDialog } from "#/components/github/open-pull-request-dialog";
 import { AgentReasoningPicker } from "#/components/agent-reasoning-picker";
 import { ProjectAgentSettings } from "#/components/project-agent-settings";
@@ -89,7 +92,6 @@ const quickActions = ["Summarize latest changes", "Review my latest PR", "Sugges
 const OPEN_PULL_REQUEST_VALUE = "__open_github_pull_request__";
 
 type SandboxRuntimeStatus = NonNullable<Doc<"projects">["sandboxRuntimeStatus"]>;
-type ThreadWorkspaceMode = "checkout" | "worktree";
 
 type ProjectPromptImage = {
   id: string;
@@ -99,9 +101,7 @@ type ProjectPromptImage = {
   uploadState: PromptImageUploadState;
 };
 
-const EMPTY_BRANCHES: GithubBranch[] = [];
-
-const threadPromptHandoffKey = (threadId: string) => `thread-prompt-handoff:${threadId}`;
+const EMPTY_BRANCHES: GithubOAuthBranch[] = [];
 
 const revokeObjectUrl = (url: string | undefined) => {
   if (url?.startsWith("blob:")) {
@@ -283,7 +283,7 @@ function ProjectOverviewPage() {
   const [selectedReasoningEffortChoice, setSelectedReasoningEffortChoice] = useState<CodexReasoningEffort>();
   const [demoEnabled, setDemoEnabled] = useState<boolean>();
   const demoRecordingExperimentEnabled = Boolean(userSettings?.demoRecordingExperimentEnabled && project?.agentSettings?.computerUseEnabled !== false);
-  const selectedReasoningEfforts = useMemo(() => getAgentReasoningEfforts(selectedModel), [selectedModel]);
+  const selectedReasoningEfforts = useMemo(() => getProjectReasoningEfforts(selectedModel), [selectedModel]);
   const projectModel = project?.agentSettings?.model;
   const inheritedReasoning = projectModel && selectedModel && agentModelKey(projectModel) === agentModelKey(selectedModel)
     ? projectModel.reasoningEffort : undefined;
@@ -340,7 +340,7 @@ function ProjectOverviewPage() {
   );
 
   const branches = branchesQuery.data?.branches ?? EMPTY_BRANCHES;
-  const displayedBranches: Array<GithubBranch & { localOnly?: boolean }> = branches.some((branch) => branch.name === currentBranch)
+  const displayedBranches: Array<GithubOAuthBranch & { localOnly?: boolean }> = branches.some((branch) => branch.name === currentBranch)
     ? branches
     : [{
         name: currentBranch,
@@ -367,7 +367,7 @@ function ProjectOverviewPage() {
 
   const switchBranchMutation = useReactMutation({
     mutationFn: (branch: string) =>
-      fetchJson<{ status: "ready" }>(`/api/project/${projectId}/branch`, {
+      fetchJson<{ status: "ready" }>(projectApi(projectId, "/branch"), {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ branch }),
@@ -593,10 +593,7 @@ function ProjectOverviewPage() {
         agentReasoningEffort: selectedReasoningEffort,
       });
       if (uploadedImages.length > 0) {
-        window.sessionStorage.setItem(
-          threadPromptHandoffKey(threadId),
-          JSON.stringify({ text: prompt, files: uploadedImages }),
-        );
+        writeThreadPromptHandoff(threadId, { text: prompt, files: uploadedImages });
       }
       const navigation = buildThreadStartNavigation({
         projectId,

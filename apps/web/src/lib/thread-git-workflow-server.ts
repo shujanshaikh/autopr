@@ -12,12 +12,10 @@ import { DEFAULT_THREAD_TITLE } from "@autopr/backend/convex/lib/threadWorktree"
 
 import {
   ApiError,
-  nestedErrorResponse,
+  flatErrorResponse,
   resolveThreadWorkspace,
   toApiError,
   type readySandbox,
-  type ThreadDoc,
-  type ThreadProject,
 } from "#/lib/api-route-server";
 import { convexMutation, convexQuery } from "#/lib/convex-server";
 import {
@@ -35,6 +33,7 @@ import {
 } from "#/lib/git-workflow-runner";
 import { createGithubPullRequest, fetchGithubPullRequestForBranch } from "#/lib/github-api";
 import {
+  currentUserGithubToken,
   getGithubOAuthToken,
   getGithubRepositoryTokenForFullName,
   getGithubUserIdentity,
@@ -42,8 +41,8 @@ import {
   requireGithubRepositoryWriteAccess,
   requireWorkOSAuth,
   safeErrorMessage,
-  UnauthorizedError,
 } from "#/lib/github-oauth-server";
+import { UnauthorizedError } from "#/lib/workos-access-token";
 import {
   commitStagedChanges,
   createFeatureBranch,
@@ -63,9 +62,6 @@ export type GitWorkflowRequest = {
   operationId: string;
   action: GitWorkflowAction;
   commitMessage?: string;
-  title?: string;
-  body?: string;
-  draft?: boolean;
 };
 
 type ReadySandbox = ReturnType<typeof readySandbox>;
@@ -149,14 +145,14 @@ function failedOperationResponse(
 }
 
 export function gitConflictResponse(error: ThreadGitMutationConflictError) {
-  return nestedErrorResponse(new ApiError(409, "GIT_OPERATION_CONFLICT", error.message));
+  return flatErrorResponse(new ApiError(409, "GIT_OPERATION_CONFLICT", error.message));
 }
 
 /**
  * Where the thread pushes and pulls: an imported pull request's head branch,
  * or the project's repository. Tokens are minted for `repository`.
  */
-function threadRemote(project: ThreadProject, thread: ThreadDoc) {
+function threadRemote(project: Doc<"projects">, thread: Doc<"threads">) {
   return {
     repository: thread.githubPullRequestHeadRepository ?? `${project.repoOwner}/${project.repoName}`,
     target: thread.githubPullRequestHeadCloneUrl && thread.githubPullRequestHeadBranch
@@ -166,7 +162,7 @@ function threadRemote(project: ThreadProject, thread: ThreadDoc) {
 }
 
 /** Commit author and GitHub credentials. Pushing requires a GitHub identity with write access. */
-async function resolveGitAccess(project: ThreadProject, thread: ThreadDoc, action: GitWorkflowAction) {
+async function resolveGitAccess(project: Doc<"projects">, thread: Doc<"threads">, action: GitWorkflowAction) {
   const authState = await requireWorkOSAuth();
   const email = authState.user.email?.trim();
   if (!email) throw new Error("Could not determine your commit author email.");
@@ -212,8 +208,8 @@ async function resolveGitAccess(project: ThreadProject, thread: ThreadDoc, actio
  */
 export async function runThreadGitWorkflow(options: {
   request: Request;
-  project: ThreadProject;
-  thread: ThreadDoc;
+  project: Doc<"projects">;
+  thread: Doc<"threads">;
   sandbox: ReadySandbox;
   input: GitWorkflowRequest;
 }): Promise<Response> {
@@ -225,7 +221,7 @@ export async function runThreadGitWorkflow(options: {
   try {
     begin = await beginOperation(threadId, projectId, input);
   } catch (error) {
-    return nestedErrorResponse(toApiError(error, {
+    return flatErrorResponse(toApiError(error, {
       status: 500,
       code: "GIT_OPERATION_FAILED",
       message: "Could not start the Git operation.",
@@ -238,7 +234,7 @@ export async function runThreadGitWorkflow(options: {
   }
   const operation = begin.operation;
   if (!operation) {
-    return nestedErrorResponse(
+    return flatErrorResponse(
       new ApiError(500, "GIT_OPERATION_FAILED", "Could not create the Git operation checkpoint."),
     );
   }
@@ -557,16 +553,13 @@ function beginOperation(threadId: string, projectId: string, input: GitWorkflowR
     operationId: input.operationId,
     action: input.action,
     commitMessage: input.commitMessage,
-    pullRequestTitle: input.title,
-    pullRequestBody: input.body,
-    pullRequestDraft: input.draft,
   });
 }
 
 /** Fast-forwards the thread branch from its remote while holding the thread's Git lock. */
 export async function pullThreadBranch(options: {
-  project: ThreadProject;
-  thread: ThreadDoc;
+  project: Doc<"projects">;
+  thread: Doc<"threads">;
   sandbox: ReadySandbox;
 }) {
   const { project, thread } = options;
@@ -574,11 +567,10 @@ export async function pullThreadBranch(options: {
     threadId: thread.threadId,
     action: "pull",
     run: async () => {
-      const [workspace, authState] = await Promise.all([
+      const [workspace] = await Promise.all([
         resolveThreadWorkspace(project.projectId, thread),
-        requireWorkOSAuth(),
+        currentUserGithubToken(),
       ]);
-      await getGithubOAuthToken(authState.user.id, authState.organizationId);
       const remote = threadRemote(project, thread);
       const githubToken = await getGithubRepositoryTokenForFullName(remote.repository);
       const repo = await openSandboxRepo({ ...options.sandbox, path: workspace.worktreePath });

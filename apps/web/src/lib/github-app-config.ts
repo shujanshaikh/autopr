@@ -1,5 +1,3 @@
-export const GITHUB_APP_DISPLAY_NAME = "Autopr";
-
 export function decodeGithubAppPrivateKey(value: string) {
   const normalized = value.trim().replace(/\\n/g, "\n");
   return normalized.includes("-----BEGIN")

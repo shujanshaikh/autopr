@@ -1,7 +1,7 @@
+import { responseErrorMessage, threadApi } from "@autopr/shared/web-api";
 import { isRetryableStatus } from "@autopr/shared/retryable-status";
 import { DEFAULT_THREAD_TITLE, isTemporaryThreadFeatureBranch } from "@autopr/backend/convex/lib/threadWorktree";
 
-import { responseErrorMessage } from "#/lib/fetch-json";
 
 export class ThreadTitleRequestError extends Error {
   readonly retryable: boolean;
@@ -33,7 +33,7 @@ export async function requestGeneratedThreadTitle(options: {
   | { regenerate: true }
 )) {
   const response = await fetch(
-    `/api/project/${encodeURIComponent(options.projectId)}/thread/${encodeURIComponent(options.threadId)}`,
+    threadApi(options.projectId, options.threadId),
     {
       method: "POST",
       headers: { "content-type": "application/json" },

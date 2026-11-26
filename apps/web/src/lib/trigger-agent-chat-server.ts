@@ -1,33 +1,29 @@
 import "@tanstack/react-start/server-only";
 
 import { api } from "@autopr/backend/convex/_generated/api";
+import type { Doc } from "@autopr/backend/convex/_generated/dataModel";
+import { isAgentProvider } from "@autopr/backend/convex/lib/agentModels";
 import { auth } from "@trigger.dev/sdk";
 import { chat } from "@trigger.dev/sdk/ai";
 import { z } from "zod";
 
 import { createAgentPersistenceGrant } from "#/lib/agent-persistence";
-import { isRecord } from "#/lib/is-record";
+import { isRecord } from "@autopr/shared/is-record";
 import {
-  ApiError,
   flatErrorResponse,
   loadThread,
   resolveThreadWorkspace,
-  type ThreadDoc,
-  type ThreadProject,
+  toApiError,
 } from "#/lib/api-route-server";
 import { convexMutation, convexQuery } from "#/lib/convex-server";
-import {
-  agentAuthErrorResponse,
-  createAgentModelOptions,
-  revokeAgentModelOptions,
-} from "#/lib/agent-auth-server";
-import { isAgentProvider } from "#/lib/agent-models";
+import { createAgentModelOptions } from "#/lib/agent-auth-server";
+import { revokeAgentModelGrant } from "#/lib/agent-auth-runtime-server";
 import { appendToTriggerSession } from "#/lib/trigger-session-append";
 import {
   AGENT_CHAT_TASK_ID,
   AGENT_CHAT_OPERATION_HEADER,
-  agentProjectTag,
-  agentThreadTag,
+  agentModelRequestSchema,
+  agentRunTags,
   agentUserTag,
   buildThreadRunContext,
   type AgentChatClientData,
@@ -38,16 +34,10 @@ import { resolveThreadModelRequest } from "#/lib/thread-agent-settings";
 
 const APPEND_OPERATION = "append";
 
-const browserClientDataSchema = z.object({
-  provider: z.enum(["openai-codex", "xai"]).optional(),
-  model: z.string().optional(),
-  reasoningEffort: z.string().optional(),
-});
-
 const sessionOperationSchema = z.discriminatedUnion("operation", [
   z.object({
     operation: z.literal("start-session"),
-    clientData: browserClientDataSchema.optional(),
+    clientData: agentModelRequestSchema.optional(),
   }),
   z.object({
     operation: z.literal("access-token"),
@@ -113,23 +103,10 @@ function triggerApiBaseUrl() {
   return url;
 }
 
-async function loadAgentContext(projectId: string, threadId: string) {
-  try {
-    const [{ project, thread }, userSettings] = await Promise.all([
-      loadThread({ projectId, threadId }),
-      convexQuery(api.userSettings.get, {}),
-    ]);
-    return { project, thread, userSettings } as const;
-  } catch (error) {
-    if (error instanceof ApiError) return { response: flatErrorResponse(error) } as const;
-    throw error;
-  }
-}
-
 async function createTrustedClientData(options: {
   request: Request;
-  project: ThreadProject;
-  thread: ThreadDoc;
+  project: Doc<"projects">;
+  thread: Doc<"threads">;
   userSettings: AgentUserSettings;
   requested: AgentChatClientInput;
 }) {
@@ -193,8 +170,8 @@ function forwardedInputHeaders(request: Request) {
 async function proxyInputChunk(options: {
   request: Request;
   body: unknown;
-  project: ThreadProject;
-  thread: ThreadDoc;
+  project: Doc<"projects">;
+  thread: Doc<"threads">;
   userSettings: AgentUserSettings;
 }) {
   const parsed = chatInputChunkSchema.safeParse(options.body);
@@ -227,7 +204,7 @@ async function proxyInputChunk(options: {
         requested: requestedClientData(inputChunk.payload.metadata),
       });
     } catch (error) {
-      return agentAuthErrorResponse(error, "Could not load model credentials.");
+      return modelCredentialsErrorResponse(error);
     }
     issuedModel = trustedClientData.model;
 
@@ -256,15 +233,24 @@ async function proxyInputChunk(options: {
       signal: options.request.signal,
     });
     if (!response.ok && issuedModel) {
-      await revokeAgentModelOptions(issuedModel).catch(() => undefined);
+      await revokeAgentModelGrant(issuedModel).catch(() => undefined);
     }
     return response;
   } catch (error) {
     if (issuedModel) {
-      await revokeAgentModelOptions(issuedModel).catch(() => undefined);
+      await revokeAgentModelGrant(issuedModel).catch(() => undefined);
     }
     throw error;
   }
+}
+
+/** Model credential failures keep their own status, so a disconnected provider is a 401. */
+export function modelCredentialsErrorResponse(error: unknown) {
+  return flatErrorResponse(toApiError(error, {
+    status: 500,
+    code: "MODEL_CREDENTIALS_FAILED",
+    message: "Could not load model credentials.",
+  }));
 }
 
 export function isAgentChatRequest(request: Request, body: unknown) {
@@ -281,18 +267,18 @@ export async function handleAgentChatRequest(options: {
   projectId: string;
   threadId: string;
 }) {
-  const context = await loadAgentContext(options.projectId, options.threadId);
-  if ("response" in context) {
-    return context.response;
-  }
+  const [{ project, thread }, userSettings] = await Promise.all([
+    loadThread(options),
+    convexQuery(api.userSettings.get, {}),
+  ]);
 
   if (options.request.headers.get(AGENT_CHAT_OPERATION_HEADER) === APPEND_OPERATION) {
     return await proxyInputChunk({
       request: options.request,
       body: options.body,
-      project: context.project,
-      thread: context.thread,
-      userSettings: context.userSettings,
+      project,
+      thread,
+      userSettings,
     });
   }
 
@@ -314,7 +300,7 @@ export async function handleAgentChatRequest(options: {
     }
   }
 
-  if (context.project.sandboxStatus !== "ready" || !context.project.sandboxId) {
+  if (project.sandboxStatus !== "ready" || !project.sandboxId) {
     return Response.json({ error: "Project sandbox is not ready yet." }, { status: 409 });
   }
 
@@ -322,13 +308,13 @@ export async function handleAgentChatRequest(options: {
   try {
     clientData = await createTrustedClientData({
       request: options.request,
-      project: context.project,
-      thread: context.thread,
-      userSettings: context.userSettings,
+      project,
+      thread,
+      userSettings,
       requested: operation.data.clientData ?? {},
     });
   } catch (error) {
-    return agentAuthErrorResponse(error, "Could not load model credentials.");
+    return modelCredentialsErrorResponse(error);
   }
 
   try {
@@ -336,16 +322,12 @@ export async function handleAgentChatRequest(options: {
       chatId: options.threadId,
       clientData,
       triggerConfig: {
-        tags: [
-          agentProjectTag(options.projectId),
-          agentThreadTag(options.threadId),
-          agentUserTag(context.thread.authorId),
-        ],
+        tags: [...agentRunTags(options), agentUserTag(thread.authorId)],
       },
       metadata: {
         projectId: options.projectId,
         threadId: options.threadId,
-        authorId: context.thread.authorId,
+        authorId: thread.authorId,
       },
     });
 
@@ -357,7 +339,7 @@ export async function handleAgentChatRequest(options: {
       publicAccessToken: session.publicAccessToken,
     });
   } catch (error) {
-    await revokeAgentModelOptions(clientData.model).catch(() => undefined);
+    await revokeAgentModelGrant(clientData.model).catch(() => undefined);
     return Response.json(
       { error: error instanceof Error ? error.message : "Could not start agent chat." },
       { status: 500 },

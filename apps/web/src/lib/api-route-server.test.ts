@@ -1,0 +1,54 @@
+import { describe, expect, it, vi } from "vite-plus/test";
+
+vi.mock("@tanstack/react-start/server", () => ({ getRequestHeader: () => undefined }));
+vi.mock("@workos/authkit-tanstack-react-start", () => ({ getAuth: async () => ({ user: null }) }));
+
+import { Route as GrokStatusRoute } from "#/routes/api/grok/status";
+import { loadThread, persistedThreadWorkspace, respondWithApiErrors } from "./api-route-server";
+
+describe("signed-out requests", () => {
+  it("answer 401 when a route reaches Convex without a session", async () => {
+    const response = await respondWithApiErrors(async () => {
+      await loadThread({ projectId: "project-1", threadId: "thread-1" });
+      return Response.json({});
+    });
+    expect(response.status).toBe(401);
+  });
+
+  it("answer 401 from the model provider routes", async () => {
+    const handlers = GrokStatusRoute.options.server?.handlers;
+    if (!handlers || typeof handlers === "function") throw new Error("Expected GET handlers.");
+    expect(await handlers.GET?.({} as never)).toMatchObject({ status: 401 });
+  });
+});
+
+describe("persistedThreadWorkspace", () => {
+  it("requires live branch inspection for checkout-mode workspaces", () => {
+    expect(persistedThreadWorkspace({ workspaceMode: "checkout" })).toBeNull();
+  });
+
+  it("reuses a ready worktree", () => {
+    expect(persistedThreadWorkspace({
+      workspaceMode: "worktree",
+      worktreeStatus: "ready",
+      baseBranch: "main",
+      featureBranch: "autopr/fix-rate-limit",
+      worktreePath: "/home/.autopr/worktrees/widget/fix-rate-limit",
+      headSha: "abc123",
+    })).toMatchObject({
+      workspaceMode: "worktree",
+      featureBranch: "autopr/fix-rate-limit",
+      worktreePath: "/home/.autopr/worktrees/widget/fix-rate-limit",
+    });
+  });
+
+  it("requires explicit provisioning for a pending worktree", () => {
+    expect(persistedThreadWorkspace({
+      workspaceMode: "worktree",
+      worktreeStatus: "pending",
+      baseBranch: "main",
+      featureBranch: "autopr/new-thread",
+      worktreePath: "/home/.autopr/worktrees/widget/new-thread",
+    })).toBeNull();
+  });
+});

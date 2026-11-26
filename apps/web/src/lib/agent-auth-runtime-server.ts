@@ -1,11 +1,8 @@
 import "@tanstack/react-start/server-only";
 
-import {
-  createCodexResponsesModel,
-  revokeCodexAgentGrant,
-} from "#/lib/codex-auth-runtime-server";
-import { createGrokResponsesModel, revokeGrokAgentGrant } from "#/lib/grok-auth-runtime-server";
-import { isAgentReasoningEffortSupported } from "#/lib/agent-models";
+import { codexAgentGrants, createCodexResponsesModel } from "#/lib/codex-auth-runtime-server";
+import { createGrokResponsesModel, grokAgentGrants } from "#/lib/grok-auth-runtime-server";
+import { isAgentReasoningEffortSupported } from "@autopr/backend/convex/lib/agentModels";
 import type { AgentModelOptions } from "#/lib/trigger-agent-contract";
 
 type JsonValue = null | boolean | number | string | JsonValue[] | { [key: string]: JsonValue | undefined };
@@ -19,8 +16,8 @@ export function createAgentResponsesModel(options: AgentModelOptions) {
 
 export function revokeAgentModelGrant(options: AgentModelOptions) {
   return options.provider === "xai"
-    ? revokeGrokAgentGrant(options.credentialsGrantId)
-    : revokeCodexAgentGrant(options.credentialsGrantId);
+    ? grokAgentGrants.revoke(options.credentialsGrantId)
+    : codexAgentGrants.revoke(options.credentialsGrantId);
 }
 
 export function agentProviderOptions(

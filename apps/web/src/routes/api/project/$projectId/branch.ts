@@ -3,14 +3,17 @@ import { projectRepositoryPath } from "@autopr/agent/sandbox";
 import { api } from "@autopr/backend/convex/_generated/api";
 import { z } from "zod";
 
-import { ApiError, flatErrorResponse, readySandbox, toApiError } from "#/lib/api-route-server";
-import { convexAction, convexQuery } from "#/lib/convex-server";
-import { fetchGithubBranches } from "#/lib/github-api";
 import {
-  getGithubOAuthToken,
-  getGithubRepositoryToken,
-  requireWorkOSAuth,
-} from "#/lib/github-oauth-server";
+  ApiError,
+  flatErrorResponse,
+  loadProject,
+  NO_STORE_HEADERS,
+  readySandbox,
+  toApiError,
+} from "#/lib/api-route-server";
+import { convexAction } from "#/lib/convex-server";
+import { fetchGithubBranches } from "#/lib/github-api";
+import { currentUserGithubToken, getGithubRepositoryToken } from "#/lib/github-oauth-server";
 import type { ProjectSandboxBranchState } from "#/lib/project-sandbox-branch-query";
 import {
   inspectRepo,
@@ -23,16 +26,11 @@ const requestSchema = z.object({
   branch: z.string().min(1),
 });
 
-async function loadProject(projectId: string) {
-  const project = await convexQuery(api.projects.get, { projectId });
-  if (!project) throw new ApiError(404, "PROJECT_NOT_FOUND", "Project not found.");
-  return { project, sandbox: readySandbox(project) };
-}
-
 /** The branch the project's main checkout is on, read live from the sandbox. */
 async function GET(_request: Request, { projectId }: { projectId: string }) {
   try {
-    const { project, sandbox } = await loadProject(projectId);
+    const project = await loadProject(projectId);
+    const sandbox = readySandbox(project);
     const runtime = await convexAction(api.projectActions.getSandboxRuntimeStatus, {
       projectId,
       forceRefresh: true,
@@ -45,7 +43,7 @@ async function GET(_request: Request, { projectId }: { projectId: string }) {
         commitSha: "",
         hasChanges: false,
         checkedAt: runtime.checkedAt,
-      } satisfies ProjectSandboxBranchState, { headers: { "Cache-Control": "private, no-store" } });
+      } satisfies ProjectSandboxBranchState, { headers: NO_STORE_HEADERS });
     }
     const repo = await openSandboxRepo({ ...sandbox, path: projectRepositoryPath({ ...project, ...sandbox }) });
     const inspected = await inspectRepo(repo);
@@ -56,7 +54,7 @@ async function GET(_request: Request, { projectId }: { projectId: string }) {
       commitSha: inspected.commitSha,
       hasChanges: inspected.hasChanges,
       checkedAt: Date.now(),
-    } satisfies ProjectSandboxBranchState, { headers: { "Cache-Control": "private, no-store" } });
+    } satisfies ProjectSandboxBranchState, { headers: NO_STORE_HEADERS });
   } catch (error) {
     return flatErrorResponse(toApiError(error, {
       status: 502,
@@ -75,9 +73,9 @@ async function POST(request: Request, { projectId }: { projectId: string }) {
   const { branch } = parsed.data;
 
   try {
-    const { project, sandbox } = await loadProject(projectId);
-    const authState = await requireWorkOSAuth();
-    const token = await getGithubOAuthToken(authState.user.id, authState.organizationId);
+    const project = await loadProject(projectId);
+    const sandbox = readySandbox(project);
+    const token = await currentUserGithubToken();
     const branches = await fetchGithubBranches(token, project.repoOwner, project.repoName);
     if (!branches.some((entry) => entry.name === branch)) {
       throw new ApiError(404, "BRANCH_NOT_FOUND", "That branch no longer exists on GitHub.");

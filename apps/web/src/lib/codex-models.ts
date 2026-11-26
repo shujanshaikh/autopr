@@ -1,7 +1,5 @@
 import { getCodexModel } from "@autopr/backend/convex/lib/codexModels";
 
-export type CodexModelId = string;
-
 type CodexTokenUsage = {
   inputTokens: number;
   outputTokens: number;

@@ -1,8 +1,10 @@
 import { createFileRoute } from "@tanstack/react-router";
-import { WorkOS } from "@workos-inc/node";
+import type { WorkOS } from "@workos-inc/node";
 import { z } from "zod";
 
-import { invalidateBearerAuth, requireWorkOSAuth } from "#/lib/github-oauth-server";
+import { NO_STORE_HEADERS } from "#/lib/api-route-server";
+import { getWorkOSClientId, invalidateBearerAuth, requireWorkOSAuth } from "#/lib/github-oauth-server";
+import { getWorkOS } from "#/lib/workos-vault-store";
 
 const redirectUriSchema = z
   .url()
@@ -35,17 +37,6 @@ const requestSchema = z.discriminatedUnion("action", [
   }),
 ]);
 
-function mobileWorkOS() {
-  const clientId = process.env.WORKOS_CLIENT_ID;
-  if (!clientId) throw new Error("WORKOS_CLIENT_ID is not configured.");
-  const apiKey = process.env.WORKOS_API_KEY;
-  if (!apiKey) throw new Error("WORKOS_API_KEY is not configured.");
-  return {
-    clientId,
-    workos: new WorkOS(apiKey),
-  };
-}
-
 function sessionResponse(session: Awaited<ReturnType<WorkOS["userManagement"]["authenticateWithCode"]>>) {
   return {
     accessToken: session.accessToken,
@@ -67,8 +58,16 @@ async function POST({ request }: { request: Request }) {
     return Response.json({ error: "Invalid mobile authentication request." }, { status: 400 });
   }
 
+  let workos: WorkOS;
+  let clientId: string;
   try {
-    const { clientId, workos } = mobileWorkOS();
+    workos = getWorkOS();
+    clientId = getWorkOSClientId();
+  } catch (error) {
+    return Response.json({ error: error instanceof Error ? error.message : "Authentication is not configured." }, { status: 500 });
+  }
+
+  try {
     if (parsed.data.action === "start") {
       const authorization = await workos.userManagement.getAuthorizationUrlWithPKCE({
         clientId,
@@ -78,9 +77,7 @@ async function POST({ request }: { request: Request }) {
           ? {}
           : { screenHint: parsed.data.screenHint }),
       });
-      return Response.json(authorization, {
-        headers: { "Cache-Control": "private, no-store" },
-      });
+      return Response.json(authorization, { headers: NO_STORE_HEADERS });
     }
 
     if (parsed.data.action === "exchange") {
@@ -89,9 +86,7 @@ async function POST({ request }: { request: Request }) {
         code: parsed.data.code,
         codeVerifier: parsed.data.codeVerifier,
       });
-      return Response.json(sessionResponse(session), {
-        headers: { "Cache-Control": "private, no-store" },
-      });
+      return Response.json(sessionResponse(session), { headers: NO_STORE_HEADERS });
     }
 
     if (parsed.data.action === "logout") {
@@ -100,18 +95,14 @@ async function POST({ request }: { request: Request }) {
         await workos.userManagement.revokeSession({ sessionId: auth.sessionId });
       }
       invalidateBearerAuth(auth.accessToken);
-      return Response.json({ success: true }, {
-        headers: { "Cache-Control": "private, no-store" },
-      });
+      return Response.json({ success: true }, { headers: NO_STORE_HEADERS });
     }
 
     const session = await workos.userManagement.authenticateWithRefreshToken({
       clientId,
       refreshToken: parsed.data.refreshToken,
     });
-    return Response.json(sessionResponse(session), {
-      headers: { "Cache-Control": "private, no-store" },
-    });
+    return Response.json(sessionResponse(session), { headers: NO_STORE_HEADERS });
   } catch (error) {
     const message = error instanceof Error ? error.message : "Authentication failed.";
     return Response.json({ error: message }, { status: 401 });

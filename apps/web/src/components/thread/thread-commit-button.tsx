@@ -1,5 +1,7 @@
+import { threadApi } from "@autopr/shared/web-api";
 import type { ThreadGitStatus } from "@autopr/backend/convex/lib/gitStatus";
 import { api } from "@autopr/backend/convex/_generated/api";
+import type { Doc } from "@autopr/backend/convex/_generated/dataModel";
 import { Button } from "@autopr/ui/components/button";
 import { ButtonGroup } from "@autopr/ui/components/button-group";
 import {
@@ -52,7 +54,7 @@ interface ThreadCommitButtonProps {
   projectId: string;
   threadId: string;
   disabled?: boolean;
-  gitStatusEnabled?: boolean;
+  gitStatusEnabled: boolean;
 }
 
 type GitActionVariables = {
@@ -61,9 +63,10 @@ type GitActionVariables = {
   commitMessage?: string;
 };
 
+// The thread route answers a git workflow with its gitOperations row and a pull with "updated".
 type GitActionResponse = {
   operationId?: string;
-  status?: "committed" | "pushed" | "updated" | "created" | "running" | "succeeded" | "failed";
+  status?: Doc<"gitOperations">["status"] | "updated";
   branch?: string;
   commitSha?: string;
   commitMessage?: string;
@@ -98,10 +101,7 @@ const pendingLabels: Record<GitActionVariables["action"], string> = {
 };
 
 const successLabels: Record<NonNullable<GitActionResponse["status"]>, string> = {
-  committed: "Changes committed",
-  pushed: "Branch pushed",
   updated: "Branch updated",
-  created: "Pull request created",
   running: "Git operation running",
   succeeded: "Git operation completed",
   failed: "Git operation failed",
@@ -115,7 +115,7 @@ export function ThreadCommitButton({
   projectId,
   threadId,
   disabled = false,
-  gitStatusEnabled = true,
+  gitStatusEnabled,
   thread,
 }: ThreadCommitButtonProps & { thread?: ThreadCommitState | null }) {
   const [dialogOpen, setDialogOpen] = useState(false);
@@ -143,7 +143,7 @@ export function ThreadCommitButton({
     mutationKey: ["thread", projectId, threadId, "git-mutation"],
     mutationFn: async ({ action, commitMessage, operationId }) => {
       return fetchJson<GitActionResponse>(
-        `/api/project/${encodeURIComponent(projectId)}/thread/${encodeURIComponent(threadId)}`,
+        threadApi(projectId, threadId),
         {
           method: "POST",
           headers: { "Content-Type": "application/json" },

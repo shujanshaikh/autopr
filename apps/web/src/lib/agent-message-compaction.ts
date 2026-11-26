@@ -1,6 +1,6 @@
 import type { UIMessage } from "ai";
 
-import { isRecord } from "#/lib/is-record";
+import { isRecord } from "@autopr/shared/is-record";
 
 const MAX_MODEL_TOOL_TEXT_CHARS = 2_000;
 const MAX_MODEL_DIFF_PATCH_CHARS = 60_000;

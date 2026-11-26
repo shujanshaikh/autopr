@@ -3,8 +3,8 @@ import { createFileRoute } from "@tanstack/react-router";
 import { SandboxRuntimeNotStartedError } from "@autopr/agent/sandbox";
 import { api } from "@autopr/backend/convex/_generated/api";
 import type { GithubPullRequestSummary } from "@autopr/backend/convex/lib/gitStatus";
-import { DEFAULT_THREAD_TITLE } from "@autopr/backend/convex/lib/threadWorktree";
-import { resolvedSandboxProvider } from "@autopr/config/sandbox-providers";
+import type { Doc } from "@autopr/backend/convex/_generated/dataModel";
+import { DEFAULT_THREAD_TITLE, isTemporaryThreadFeatureBranch } from "@autopr/backend/convex/lib/threadWorktree";
 import { APICallError } from "ai";
 import { z } from "zod";
 
@@ -12,7 +12,8 @@ import {
   ApiError,
   flatErrorResponse,
   loadThread,
-  nestedErrorResponse,
+  NO_STORE_HEADERS,
+  persistedThreadWorkspace,
   readySandbox,
   resolveThreadWorkspace,
   toApiError,
@@ -22,13 +23,12 @@ import { findDemoRecordingMetadataInParts, type StoredMessageRow } from "#/lib/c
 import { generateBranchName, generateThreadTitle } from "#/lib/generated-git-metadata";
 import { fetchGithubPullRequestForBranch } from "#/lib/github-api";
 import {
-  getGithubOAuthToken,
+  currentUserGithubToken,
   getGithubRepositoryToken,
   GithubConnectionError,
-  requireWorkOSAuth,
   safeErrorMessage,
-  UnauthorizedError,
 } from "#/lib/github-oauth-server";
+import { UnauthorizedError } from "#/lib/workos-access-token";
 import {
   openSandboxRepo,
   openStartedSandboxRepo,
@@ -46,7 +46,6 @@ import {
   runThreadGitWorkflow,
 } from "#/lib/thread-git-workflow-server";
 import { ThreadGitMutationConflictError, withThreadGitMutation } from "#/lib/thread-git-mutation-server";
-import { persistedTemporaryThreadWorkspace } from "#/lib/thread-workspace-server";
 
 type ThreadParams = { projectId: string; threadId: string };
 
@@ -66,8 +65,6 @@ const postRequestSchema = z.discriminatedUnion("action", [
     commitMessage: z.string().trim().min(1).max(500).optional(),
   }),
 ]);
-
-const noStore = { "Cache-Control": "private, no-store" };
 
 /** `?gitStatus=1` refreshes and persists the thread's Git status; `?gitDiff=<file>` reads one changed file. */
 async function readThreadGit(params: ThreadParams, searchParams: URLSearchParams) {
@@ -99,7 +96,7 @@ async function readThreadGit(params: ThreadParams, searchParams: URLSearchParams
   try {
     const repo = await openStartedSandboxRepo({ ...sandbox, path: workspace.worktreePath });
     if (diffFile) {
-      return Response.json({ diff: await readThreadGitFileDiff(repo, diffFile) }, { headers: noStore });
+      return Response.json({ diff: await readThreadGitFileDiff(repo, diffFile) }, { headers: NO_STORE_HEADERS });
     }
 
     let githubToken: string | undefined;
@@ -114,8 +111,7 @@ async function readThreadGit(params: ThreadParams, searchParams: URLSearchParams
       : undefined;
 
     try {
-      const authState = await requireWorkOSAuth();
-      const oauthToken = await getGithubOAuthToken(authState.user.id, authState.organizationId);
+      const oauthToken = await currentUserGithubToken();
       const existing = await fetchGithubPullRequestForBranch(
         oauthToken,
         project.repoOwner,
@@ -147,7 +143,7 @@ async function readThreadGit(params: ThreadParams, searchParams: URLSearchParams
       pullRequest,
     });
     await convexMutation(api.threads.updateGitStatus, { threadId: params.threadId, status });
-    return Response.json({ status }, { headers: noStore });
+    return Response.json({ status }, { headers: NO_STORE_HEADERS });
   } catch (error) {
     if (error instanceof SandboxRuntimeNotStartedError) {
       throw new ApiError(409, error.code, notStartedMessage);
@@ -184,12 +180,12 @@ async function readRecording(params: ThreadParams, searchParams: URLSearchParams
   try {
     const upload = await convexAction(api.recordingArtifactActions.ensureUploaded, { ...params, recordingId });
     return shouldPrepare
-      ? Response.json({ status: upload.status, url: upload.url }, { headers: noStore })
-      : new Response(null, { status: 307, headers: { Location: upload.url, ...noStore } });
+      ? Response.json({ status: upload.status, url: upload.url }, { headers: NO_STORE_HEADERS })
+      : new Response(null, { status: 307, headers: { Location: upload.url, ...NO_STORE_HEADERS } });
   } catch (error) {
     const message = safeErrorMessage(error, "Could not load recording.");
     return shouldPrepare
-      ? Response.json({ status: "preparing", error: message }, { status: 202, headers: noStore })
+      ? Response.json({ status: "preparing", error: message }, { status: 202, headers: NO_STORE_HEADERS })
       : flatErrorResponse(new ApiError(502, "RECORDING_UNAVAILABLE", message));
   }
 }
@@ -198,7 +194,7 @@ async function GET(request: Request, params: ThreadParams) {
   const searchParams = new URL(request.url).searchParams;
   if (searchParams.get("gitStatus") === "1" || searchParams.get("gitDiff")) {
     return readThreadGit(params, searchParams).catch((error: unknown) =>
-      nestedErrorResponse(toApiError(error, { status: 500, code: "GIT_STATUS_REFRESH_FAILED", message: "Could not refresh thread Git status." })));
+      flatErrorResponse(toApiError(error, { status: 500, code: "GIT_STATUS_REFRESH_FAILED", message: "Could not refresh thread Git status." })));
   }
   return readRecording(params, searchParams).catch((error: unknown) =>
     flatErrorResponse(toApiError(error, { status: 502, code: "RECORDING_UNAVAILABLE", message: "Could not load recording." })));
@@ -220,6 +216,16 @@ async function DELETE(_request: Request, params: ThreadParams) {
     }));
   }
   return Response.json(params);
+}
+
+/**
+ * A worktree that startup finished provisioning on the thread's provisional
+ * branch. Null means try later; metadata jobs never provision or join a worktree.
+ */
+function provisionalThreadWorkspace(thread: Doc<"threads">) {
+  return isTemporaryThreadFeatureBranch(thread.featureBranch, thread.threadId)
+    ? persistedThreadWorkspace(thread)
+    : null;
 }
 
 /**
@@ -261,14 +267,15 @@ async function generateTitle(
   }
 
   const latestThread = await convexQuery(api.threads.get, { threadId });
-  const readyWorkspace = latestThread ? persistedTemporaryThreadWorkspace(latestThread, threadId) : null;
-  if (!readyWorkspace || !project.sandboxId) {
+  if (!latestThread || !provisionalThreadWorkspace(latestThread)) {
     return Response.json({ title, updated });
   }
-  const sandbox = {
-    sandboxId: project.sandboxId,
-    sandboxProvider: resolvedSandboxProvider(project.sandboxProvider),
-  };
+  let sandbox;
+  try {
+    sandbox = readySandbox(project);
+  } catch {
+    return Response.json({ title, updated });
+  }
 
   const preferredBranch = await generateBranchName({ ...metadataContext, request: metadataRequest(), message });
   const branch = await withThreadGitMutation({
@@ -276,7 +283,7 @@ async function generateTitle(
     action: "rename_branch",
     run: async () => {
       const currentThread = await convexQuery(api.threads.get, { threadId });
-      const workspace = currentThread ? persistedTemporaryThreadWorkspace(currentThread, threadId) : null;
+      const workspace = currentThread ? provisionalThreadWorkspace(currentThread) : null;
       if (
         !currentThread
         || !workspace
@@ -343,7 +350,7 @@ async function POST(request: Request, params: ThreadParams) {
     const loaded = await loadThread(params);
     context = { ...loaded, sandbox: readySandbox(loaded.project) };
   } catch (error) {
-    return nestedErrorResponse(toApiError(error, { status: 500, code: "GIT_OPERATION_FAILED", message: "Could not load the thread." }));
+    return flatErrorResponse(toApiError(error, { status: 500, code: "GIT_OPERATION_FAILED", message: "Could not load the thread." }));
   }
 
   if (input.action !== "pull") {
@@ -362,7 +369,7 @@ async function POST(request: Request, params: ThreadParams) {
     return Response.json({ status: "updated", ...await pullThreadBranch(context) });
   } catch (error) {
     if (error instanceof ThreadGitMutationConflictError) return gitConflictResponse(error);
-    return nestedErrorResponse(toApiError(error, {
+    return flatErrorResponse(toApiError(error, {
       status: 500,
       code: "GIT_PULL_FAILED",
       message: "Could not update the thread branch.",

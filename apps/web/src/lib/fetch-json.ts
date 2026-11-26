@@ -1,18 +1,4 @@
-import { isRecord } from "#/lib/is-record";
-
-/**
- * Reads the message from any error body our routes return:
- * `{ error: string }`, `{ error: { code, message } }`, `{ code, error }` or `{ message }`.
- */
-export function responseErrorMessage(body: unknown): string | undefined {
-  if (!isRecord(body)) return undefined;
-  if (typeof body.error === "string" && body.error) return body.error;
-  if (isRecord(body.error) && typeof body.error.message === "string" && body.error.message) {
-    return body.error.message;
-  }
-  if (typeof body.message === "string" && body.message) return body.message;
-  return undefined;
-}
+import { responseErrorMessage } from "@autopr/shared/web-api";
 
 /** Thrown by fetchJson for a non-2xx response. */
 export class FetchJsonError extends Error {

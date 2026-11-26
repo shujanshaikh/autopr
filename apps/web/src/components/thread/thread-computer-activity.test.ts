@@ -1,17 +1,14 @@
 import { describe, expect, it } from "vite-plus/test";
 import type { UIMessage } from "ai";
 
-import {
-  activeThreadComputerActivityKey,
-  latestComputerToolCallId,
-} from "./thread-computer-activity";
+import { activeThreadComputerActivityKey } from "./thread-computer-activity";
 
 function assistantMessage(parts: UIMessage["parts"]): UIMessage {
   return { id: "assistant-1", role: "assistant", parts };
 }
 
 describe("computer tool activity", () => {
-  it("finds the latest computer tool and ignores other tools", () => {
+  it("counts a computer call even when a later tool is still running", () => {
     const message = assistantMessage([
       {
         type: "dynamic-tool",
@@ -30,7 +27,8 @@ describe("computer tool activity", () => {
       },
     ]);
 
-    expect(latestComputerToolCallId(message)).toBe("computer-complete");
+    expect(activeThreadComputerActivityKey([message], message.id)).toBe(message.id);
+    expect(activeThreadComputerActivityKey([assistantMessage([message.parts[1]!])], message.id)).toBeUndefined();
   });
 
   it("ignores computer parts in user messages", () => {
@@ -46,7 +44,7 @@ describe("computer tool activity", () => {
       }],
     } as UIMessage;
 
-    expect(latestComputerToolCallId(message)).toBeUndefined();
+    expect(activeThreadComputerActivityKey([message], message.id)).toBeUndefined();
   });
 
   it("does not revive a completed computer call when a thread is reopened", () => {

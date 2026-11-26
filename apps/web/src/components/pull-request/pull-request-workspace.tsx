@@ -13,18 +13,16 @@ import { pullRequestState } from "#/lib/pull-request-review";
 import { PullRequestStatus } from "./pull-request-status";
 
 import { OpenGithubPullRequestDialog } from "#/components/github/open-pull-request-dialog";
-import {
-  type ProjectPullRequest,
-  useProjectPullRequests,
-} from "#/lib/project-pull-requests";
-import { formatRelativeTime } from "#/lib/format-relative-time";
+import { useProjectPullRequests } from "#/lib/project-pull-requests";
+import type { GithubOAuthPullRequest } from "#/lib/github-api";
+import { formatRelativeTime } from "@autopr/shared/relative-time";
 import { PullRequestDetail } from "./pull-request-detail";
 
 type Filter = "all" | "open" | "draft" | "merged" | "closed";
 
-const EMPTY_PULLS: ProjectPullRequest[] = [];
+const EMPTY_PULLS: GithubOAuthPullRequest[] = [];
 
-function PullRow({ pull, selected, onSelect }: { pull: ProjectPullRequest; selected: boolean; onSelect: () => void }) {
+function PullRow({ pull, selected, onSelect }: { pull: GithubOAuthPullRequest; selected: boolean; onSelect: () => void }) {
   return (
     <button
       type="button"
@@ -85,13 +83,13 @@ function PullList({
   onQuery,
   onSelect,
 }: {
-  pulls: ProjectPullRequest[];
+  pulls: GithubOAuthPullRequest[];
   selectedNumber?: number;
   filter: Filter;
   query: string;
   onFilter: (filter: Filter) => void;
   onQuery: (query: string) => void;
-  onSelect: (pull: ProjectPullRequest) => void;
+  onSelect: (pull: GithubOAuthPullRequest) => void;
 }) {
   const counts = useMemo(() => {
     const tally: Record<Filter, number> = {

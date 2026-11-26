@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vite-plus/test";
 
-import { triggerRunFailureMessage } from "./trigger-run-error";
+import { triggerRunFailureMessage } from "./trigger-agent-run-server";
 
 describe("Trigger run error display", () => {
   it("uses the root stack exception instead of Trigger's generic wrapper", () => {

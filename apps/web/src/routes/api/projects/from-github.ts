@@ -1,19 +1,14 @@
 import { createFileRoute } from "@tanstack/react-router";
 import { api } from "@autopr/backend/convex/_generated/api";
-import {
-  resolvedSandboxProvider,
-  sandboxProviderLabel,
-  sandboxProviders,
-} from "@autopr/config/sandbox-providers";
+import { sandboxProviderLabel, sandboxProviders } from "@autopr/config/sandbox-providers";
 import { z } from "zod";
 
-import { ApiError, flatErrorResponse, toApiError } from "#/lib/api-route-server";
+import { ApiError, flatErrorResponse, readySandbox, toApiError } from "#/lib/api-route-server";
 import { convexAction, convexMutation, convexQuery } from "#/lib/convex-server";
 import { fetchGithubBranches, getGithubRepository } from "#/lib/github-api";
 import {
-  getGithubOAuthToken,
+  currentUserGithubToken,
   getGithubRepositoryToken,
-  requireWorkOSAuth,
   safeErrorMessage,
 } from "#/lib/github-oauth-server";
 import { createProjectSandbox, switchProjectBranch } from "#/lib/sandbox-git-server";
@@ -41,8 +36,7 @@ async function POST(req: Request) {
   const { repository, branch, sandboxProvider } = parsed.data;
 
   try {
-    const authState = await requireWorkOSAuth();
-    const token = await getGithubOAuthToken(authState.user.id, authState.organizationId);
+    const token = await currentUserGithubToken();
     const [verifiedRepo, branches] = await Promise.all([
       getGithubRepository(token, repository.owner, repository.name),
       fetchGithubBranches(token, repository.owner, repository.name),
@@ -84,14 +78,10 @@ async function POST(req: Request) {
       const existing = project.sandboxStatus === "ready" && project.sandboxId
         ? await convexQuery(api.projects.get, { projectId: project.projectId })
         : null;
-      if (existing?.sandboxId) {
+      if (existing) {
         try {
           await switchProjectBranch({
-            project: {
-              ...existing,
-              sandboxId: existing.sandboxId,
-              sandboxProvider: resolvedSandboxProvider(existing.sandboxProvider),
-            },
+            project: { ...existing, ...readySandbox(existing) },
             branch,
             githubToken: repositoryToken,
           });

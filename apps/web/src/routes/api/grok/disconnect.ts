@@ -1,13 +1,18 @@
 import { createFileRoute } from "@tanstack/react-router";
 
-import { disconnectAuthenticatedGrok, grokErrorResponse } from "#/lib/grok-auth-server";
+import { flatErrorResponse, toApiError } from "#/lib/api-route-server";
+import { disconnectAuthenticatedGrok } from "#/lib/grok-auth-server";
 
 async function POST() {
   try {
     await disconnectAuthenticatedGrok();
     return Response.json({ disconnected: true });
   } catch (error) {
-    return grokErrorResponse(error, "Could not disconnect Grok.");
+    return flatErrorResponse(toApiError(error, {
+      status: 500,
+      code: "GROK_DISCONNECT_FAILED",
+      message: "Could not disconnect Grok.",
+    }));
   }
 }
 

@@ -1,20 +1,8 @@
-import { api } from "@autopr/backend/convex/_generated/api";
-import { useAction } from "convex/react";
 import { Monitor, RotateCw, X } from "lucide-react";
-import {
-  useCallback,
-  useEffect,
-  useMemo,
-  useRef,
-  useState,
-  useSyncExternalStore,
-} from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 
+import { useDaytonaDesktop } from "./daytona-desktop-connection";
 import { DaytonaDesktopView } from "./daytona-desktop-view";
-import {
-  getDaytonaDesktopSession,
-  subscribeDesktopActivity,
-} from "./daytona-desktop-connection";
 
 type ThreadComputerPreviewProps = {
   projectId: string;
@@ -28,14 +16,7 @@ export function ThreadComputerPreview({
   const initialActivityKeyRef = useRef(activityKey);
   const [previewActivityKey, setPreviewActivityKey] = useState<string>();
   const [dismissedActivityKey, setDismissedActivityKey] = useState<string>();
-  const getDesktopPreview = useAction(api.projectActions.getDesktopPreview);
-  const refreshDesktopActivity = useAction(api.projectActions.refreshDesktopActivity);
-  const desktopSession = useMemo(() => getDaytonaDesktopSession(projectId), [projectId]);
-  const desktop = useSyncExternalStore(
-    desktopSession.subscribe,
-    desktopSession.getSnapshot,
-    desktopSession.getServerSnapshot,
-  );
+  const { desktop, load: loadDesktop, keepAlive } = useDaytonaDesktop(projectId);
 
   const open = Boolean(
     previewActivityKey
@@ -44,15 +25,6 @@ export function ThreadComputerPreview({
   const currentConnection = desktop.connection;
   const websocketUrl = currentConnection?.websocketUrl;
   const { loading, error } = desktop;
-
-  const loadDesktop = useCallback((
-    recoverStream = false,
-    preserveConnection = false,
-    failedRevision?: number,
-  ) => desktopSession.request(
-    () => getDesktopPreview(recoverStream ? { projectId, recoverStream: true } : { projectId }),
-    { recoverStream, preserveConnection, failedRevision },
-  ), [desktopSession, getDesktopPreview, projectId]);
 
   const retryDesktop = useCallback(() => {
     void loadDesktop(true);
@@ -70,11 +42,8 @@ export function ThreadComputerPreview({
     }
 
     void loadDesktop();
-    return subscribeDesktopActivity(
-      projectId,
-      () => refreshDesktopActivity({ projectId }),
-    );
-  }, [currentConnection?.revision, error, loadDesktop, open, projectId, refreshDesktopActivity]);
+    return keepAlive();
+  }, [currentConnection?.revision, error, keepAlive, loadDesktop, open]);
 
   const closePreview = useCallback(() => {
     if (previewActivityKey) {

@@ -3,7 +3,7 @@ import { api } from "@autopr/backend/convex/_generated/api";
 import { runs } from "@trigger.dev/sdk";
 import { z } from "zod";
 
-import { ApiError, flatErrorResponse, loadThread } from "#/lib/api-route-server";
+import { ApiError, loadThread, respondWithApiErrors } from "#/lib/api-route-server";
 import { convexAction } from "#/lib/convex-server";
 import { sanitizeStoppedAssistantParts } from "#/lib/chat-messages";
 import {
@@ -11,7 +11,6 @@ import {
   lookupTriggerAgentRun,
   reconcileThreadWithTriggerRun,
 } from "#/lib/trigger-agent-run-server";
-import { agentProjectTag, agentThreadTag } from "#/lib/trigger-agent-contract";
 
 const cancelRunRequestSchema = z.object({
   assistantMessage: z
@@ -28,23 +27,16 @@ async function POST(req: Request, params: { projectId: string; threadId: string;
   const parsed = cancelRunRequestSchema.safeParse(await req.json().catch(() => ({})));
 
   if (!parsed.success) {
-    return flatErrorResponse(new ApiError(400, "INVALID_CANCEL_REQUEST", "Invalid cancel request."));
+    throw new ApiError(400, "INVALID_CANCEL_REQUEST", "Invalid cancel request.");
   }
 
-  const { projectId, threadId, runId } = params;
-  try {
-    await loadThread(params);
-  } catch (error) {
-    if (error instanceof ApiError) return flatErrorResponse(error);
-    throw error;
-  }
-
-  const requiredTags = [agentProjectTag(projectId), agentThreadTag(threadId)];
-  const lookup = await lookupTriggerAgentRun(runId, requiredTags);
+  const { threadId, runId } = params;
+  await loadThread(params);
+  const lookup = await lookupTriggerAgentRun(runId, params);
 
   if (lookup.status === "mismatch") {
     await reconcileThreadWithTriggerRun(threadId, runId, null);
-    return flatErrorResponse(new ApiError(404, "AGENT_RUN_NOT_FOUND", "Agent run not found."));
+    throw new ApiError(404, "AGENT_RUN_NOT_FOUND", "Agent run not found.");
   }
 
   if (lookup.status === "not-found") {
@@ -65,7 +57,7 @@ async function POST(req: Request, params: { projectId: string; threadId: string;
     }
   }
 
-  const latestLookup = await lookupTriggerAgentRun(runId, requiredTags);
+  const latestLookup = await lookupTriggerAgentRun(runId, params);
   const latestRun = latestLookup.status === "found" ? latestLookup.run : null;
   const { assistantMessage } = parsed.data;
 
@@ -92,6 +84,6 @@ async function POST(req: Request, params: { projectId: string; threadId: string;
 
 export const Route = createFileRoute("/api/project/$projectId/thread/$threadId/agent/$runId")({
   server: {
-    handlers: { POST: ({ request, params }) => POST(request, params) },
+    handlers: { POST: ({ request, params }) => respondWithApiErrors(() => POST(request, params)) },
   },
 });

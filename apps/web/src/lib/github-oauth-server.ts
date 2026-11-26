@@ -2,7 +2,6 @@ import "@tanstack/react-start/server-only";
 
 import { createPrivateKey } from "node:crypto";
 import { getRequestHeader } from "@tanstack/react-start/server";
-import { WorkOS } from "@workos-inc/node";
 import { getAuth } from "@workos/authkit-tanstack-react-start";
 import { createRemoteJWKSet, jwtVerify, SignJWT } from "jose";
 
@@ -12,9 +11,11 @@ import {
   decodeGithubAppPrivateKey,
   getTrustedGithubInstallationUrl,
 } from "#/lib/github-app-config";
+import { getWorkOS } from "#/lib/workos-vault-store";
 import {
   getWorkOSAccessTokenVerificationOptions,
   resolveWorkOSRequestAccessToken,
+  UnauthorizedError,
   WORKOS_ACCESS_TOKEN_HEADER,
 } from "#/lib/workos-access-token";
 
@@ -22,14 +23,6 @@ export class GithubConnectionError extends Error {
   constructor(message = "Connect GitHub to continue.") {
     super(message);
     this.name = "GithubConnectionError";
-  }
-}
-
-/** The request has no valid WorkOS session or bearer token. */
-export class UnauthorizedError extends Error {
-  constructor(message = "Unauthorized") {
-    super(message);
-    this.name = "UnauthorizedError";
   }
 }
 
@@ -60,7 +53,7 @@ export function invalidateBearerAuth(accessToken: string) {
   mobileAuthCache.delete(accessToken);
 }
 
-function getWorkOSClientId() {
+export function getWorkOSClientId() {
   const clientId = process.env.WORKOS_CLIENT_ID;
   if (!clientId) {
     throw new Error("Set WORKOS_CLIENT_ID before authenticating.");
@@ -134,19 +127,6 @@ function normalizeWorkOSErrorMessage(error: unknown) {
   return error.message;
 }
 
-function getWorkOSApiKey() {
-  const apiKey = process.env.WORKOS_API_KEY;
-  if (!apiKey) {
-    throw new Error("Set WORKOS_API_KEY before connecting GitHub.");
-  }
-
-  return apiKey;
-}
-
-function getWorkOS() {
-  return new WorkOS(getWorkOSApiKey());
-}
-
 export async function requireWorkOSAuth(): Promise<AuthenticatedWorkOSAuth> {
   const accessToken = resolveWorkOSRequestAccessToken({
     dedicatedHeader: getRequestHeader(WORKOS_ACCESS_TOKEN_HEADER),
@@ -201,6 +181,12 @@ export async function getGithubOAuthToken(userId: string, organizationId?: strin
   }
 
   return token;
+}
+
+/** The signed-in user's GitHub OAuth token; a missing connection is a GithubConnectionError. */
+export async function currentUserGithubToken() {
+  const authState = await requireWorkOSAuth();
+  return getGithubOAuthToken(authState.user.id, authState.organizationId);
 }
 
 function getGithubAppConfiguration() {
@@ -420,7 +406,7 @@ export async function getGithubAuthorizationUrl(options: {
   const response = await fetch("https://api.workos.com/data-integrations/github/authorize", {
     method: "POST",
     headers: {
-      Authorization: `Bearer ${getWorkOSApiKey()}`,
+      Authorization: `Bearer ${getWorkOS().key}`,
       "Content-Type": "application/json",
     },
     body: JSON.stringify(requestBody),

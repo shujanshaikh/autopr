@@ -1,5 +1,8 @@
 import type { KeyValueStore, KeyValueStoreUpdate } from "@autopr/chatgpt/server";
 import { WorkOS } from "@workos-inc/node";
+import { nanoid } from "nanoid";
+
+import { AGENT_GRANT_TTL_MS, type AgentGrantContext } from "#/lib/trigger-agent-contract";
 
 export type WorkOSVaultObject = {
   id: string;
@@ -34,13 +37,16 @@ type VaultStoreEnvelope<T> = {
 /** Attempts per store operation when another writer wins a version check. */
 const VAULT_CONFLICT_ATTEMPTS = 4;
 
-export function getWorkOSVault() {
+export function getWorkOS() {
   const apiKey = process.env.WORKOS_API_KEY;
   if (!apiKey) {
-    throw new Error("WorkOS Vault is not configured. Set WORKOS_API_KEY.");
+    throw new Error("WorkOS is not configured. Set WORKOS_API_KEY.");
   }
+  return new WorkOS(apiKey);
+}
 
-  return new WorkOS(apiKey).vault as WorkOSVault;
+export function getWorkOSVault() {
+  return getWorkOS().vault as WorkOSVault;
 }
 
 function isResponseStatus(error: unknown, status: number) {
@@ -210,5 +216,39 @@ export function onceUntilRejected<T>(load: () => Promise<T>): () => Promise<T> {
       });
     }
     return pending;
+  };
+}
+
+/**
+ * One-time model credential grants. Trigger.dev retains run payloads, so only
+ * the opaque grant id travels to Trigger; the worker takes the grant inside the
+ * run, which deletes it. Grants are also revoked after the run or a failed start.
+ */
+export function agentGrantStore<T extends AgentGrantContext>(
+  scope: string,
+  options: { label: string; rejected: (message: string) => Error },
+) {
+  const store = new WorkOSVaultStore<T>(scope);
+  return {
+    async create(grant: T) {
+      const grantId = nanoid(32);
+      await store.set(grantId, grant, { ttlMs: AGENT_GRANT_TTL_MS });
+      return grantId;
+    },
+    revoke: (grantId: string) => store.delete(grantId),
+    async take(grantId: string, expected: AgentGrantContext): Promise<T> {
+      const grant = await store.take(grantId);
+      if (!grant) {
+        throw options.rejected(
+          `${options.label} credentials for this run are missing or expired. Send the message again to start a fresh run.`,
+        );
+      }
+      if (grant.userId !== expected.userId || grant.taskId !== expected.taskId || grant.contextId !== expected.contextId) {
+        throw options.rejected(
+          `${options.label} credentials do not match this agent run. Send the message again to start a fresh run.`,
+        );
+      }
+      return grant;
+    },
   };
 }

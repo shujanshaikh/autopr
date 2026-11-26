@@ -2,12 +2,11 @@ import { createFileRoute } from "@tanstack/react-router";
 
 import { flatErrorResponse, toApiError } from "#/lib/api-route-server";
 import { fetchGithubRepositories } from "#/lib/github-api";
-import { getGithubOAuthToken, requireWorkOSAuth } from "#/lib/github-oauth-server";
+import { currentUserGithubToken } from "#/lib/github-oauth-server";
 
 async function GET() {
   try {
-    const authState = await requireWorkOSAuth();
-    const token = await getGithubOAuthToken(authState.user.id, authState.organizationId);
+    const token = await currentUserGithubToken();
     const repositories = await fetchGithubRepositories(token);
 
     return Response.json({ repositories });

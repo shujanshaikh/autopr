@@ -12,11 +12,11 @@ export type DesktopConnectionState =
   | { state: "error"; error: string };
 
 type DesktopRecoveryMachineOptions = {
-  recover?: (
+  recover: (
     reason: DesktopRecoveryReason,
   ) => DesktopRecoveryResult | Promise<DesktopRecoveryResult>;
   onStateChange: (state: DesktopConnectionState) => void;
-  onOpeningTimeout?: () => void;
+  onOpeningTimeout: () => void;
 };
 
 /** Owns desktop recovery timing so the RFB adapter only translates transport events. */
@@ -48,15 +48,6 @@ export function createDesktopRecoveryMachine({
   const requestRecovery = (reason: DesktopRecoveryReason) => {
     if (disposed || recoveryPending) return;
     clearTimer();
-
-    if (!recover) {
-      transition({
-        state: "error",
-        error: "The desktop stream ended and no recovery handler is available.",
-      });
-      return;
-    }
-
     recoveryPending = true;
     const requestOperation = ++operation;
     transition({ state: "connecting", phase: "reconnecting" });
@@ -101,7 +92,7 @@ export function createDesktopRecoveryMachine({
       clearTimer();
       transition({ state: "connecting", phase });
       timer = setTimeout(() => {
-        onOpeningTimeout?.();
+        onOpeningTimeout();
         requestRecovery("stream");
       }, OPENING_TIMEOUT_MS);
     },

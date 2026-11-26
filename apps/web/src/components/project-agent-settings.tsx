@@ -1,8 +1,5 @@
 import { api } from "@autopr/backend/convex/_generated/api";
-import {
-  DEFAULT_PROJECT_SETTINGS,
-  type ProjectSettings,
-} from "@autopr/backend/convex/lib/projectSettings";
+import { DEFAULT_PROJECT_SETTINGS, type ProjectSettings, getProjectReasoningEfforts } from "@autopr/backend/convex/lib/projectSettings";
 import { Button } from "@autopr/ui/components/button";
 import { Checkbox } from "@autopr/ui/components/checkbox";
 import { Dialog, DialogContent, DialogDescription, DialogTitle } from "@autopr/ui/components/dialog";
@@ -14,10 +11,9 @@ import { AgentModelPicker } from "#/components/agent-model-picker";
 import { AgentReasoningPicker } from "#/components/agent-reasoning-picker";
 import {
   agentModelKey,
-  getAgentReasoningEfforts,
   selectAgentReasoningEffort,
   type AgentModelOption,
-} from "#/lib/agent-models";
+} from "@autopr/backend/convex/lib/agentModels";
 
 export function ProjectAgentSettings({ projectId, repoFullName, settings, models, demoAvailable }: {
   projectId: string;
@@ -142,7 +138,7 @@ function ProjectModelSettings({ model, models, disabled, onChange }: {
 }) {
   const selectedKey = model ? agentModelKey(model) : "";
   const available = !selectedKey || models.some((option) => option.key === selectedKey);
-  const efforts = getAgentReasoningEfforts(model);
+  const efforts = getProjectReasoningEfforts(model);
   return <>
     <div className="flex min-h-14 flex-wrap items-center justify-between gap-2 py-3">
       <span className="text-sm font-medium">Model</span>

@@ -1,3 +1,4 @@
+import { projectApi } from "@autopr/shared/web-api";
 import { useQuery } from "@tanstack/react-query";
 
 import { fetchJson } from "#/lib/fetch-json";
@@ -20,7 +21,7 @@ export function useProjectSandboxBranchQuery(options: {
     queryKey: ["project", options.projectId, "sandbox-branch"],
     enabled: options.enabled,
     queryFn: () => fetchJson<ProjectSandboxBranchState>(
-      `/api/project/${encodeURIComponent(options.projectId)}/branch`,
+      projectApi(options.projectId, "/branch"),
       { errorMessage: "Could not read the sandbox branch." },
     ),
     staleTime: 5_000,

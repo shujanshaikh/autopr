@@ -1,3 +1,5 @@
+import { threadApi } from "@autopr/shared/web-api";
+import { TRIGGER_RUN_ID_HEADER } from "@autopr/shared/run-stream";
 import { useChat } from "@ai-sdk/react";
 import { api } from "@autopr/backend/convex/_generated/api";
 import type { Doc } from "@autopr/backend/convex/_generated/dataModel";
@@ -27,7 +29,6 @@ import {
 import { useAccessToken } from "@workos/authkit-tanstack-react-start/client";
 import { useMutation } from "convex/react";
 import {
-  type FileUIPart,
   type PrepareReconnectToStreamRequest,
   type UIMessage,
 } from "ai";
@@ -80,15 +81,13 @@ import {
   ThreadSubAgentActivityPanel,
 } from "#/components/thread/thread-sub-agent-activity";
 import type { CodexReasoningEffort } from "@autopr/backend/convex/lib/codexModels";
-import type { CodexModelId } from "#/lib/codex-models";
 import {
   agentModelKey,
   getAgentContextLimit,
-  getAgentReasoningEfforts,
   selectAgentModel,
   selectAgentReasoningEffort,
-  type AgentProvider,
-} from "#/lib/agent-models";
+} from "@autopr/backend/convex/lib/agentModels";
+import { getProjectReasoningEfforts, type AgentProvider } from "@autopr/backend/convex/lib/projectSettings";
 import {
   appendDiffPromptContexts,
   formatDiffPromptContextLabel,
@@ -110,11 +109,11 @@ import {
   getAssistantRunUsage,
   withAssistantRunMetadata,
   type TokenUsage,
-} from "#/lib/assistant-message-metadata";
+} from "@autopr/shared/assistant-message-metadata";
 import { displayAgentError } from "#/lib/agent-run-issue";
 import { mergePersistedAssistantParts } from "@autopr/shared/assistant-parts";
 import { fetchJson } from "#/lib/fetch-json";
-import { isRecord } from "#/lib/is-record";
+import { consumeThreadPromptHandoff, readThreadPromptHandoff } from "#/lib/thread-start-navigation";
 import { useModelProviders, type ModelConnectionIssue } from "#/lib/model-providers";
 import { fetchThreadGitFileDiff } from "#/lib/thread-git-diff";
 import {
@@ -134,7 +133,7 @@ type ThreadChatProps = {
   initialMessages: UIMessage[];
   initialPrompt?: string;
   initialProvider?: AgentProvider;
-  initialModel?: CodexModelId;
+  initialModel?: string;
   initialReasoningEffort?: CodexReasoningEffort;
   disabled: boolean;
   modelConnectionIssue?: ModelConnectionIssue;
@@ -144,7 +143,7 @@ type ThreadChatProps = {
   onDiffPanelOpenChange: (open: boolean) => void;
   onDiffCountChange: (count: number) => void;
   thread?: Doc<"threads"> | null;
-  gitStatusEnabled?: boolean;
+  gitStatusEnabled: boolean;
 };
 
 function isExpectedStreamAbort(error: unknown) {
@@ -154,59 +153,6 @@ function isExpectedStreamAbort(error: unknown) {
     error instanceof Error &&
     (error.name === "AbortError" || error.message.includes("BodyStreamBuffer was aborted"))
   );
-}
-
-type ThreadPromptHandoff = {
-  text: string;
-  files: FileUIPart[];
-};
-
-const threadPromptHandoffKey = (threadId: string) => `thread-prompt-handoff:${threadId}`;
-
-function isHandoffFilePart(value: unknown): value is FileUIPart {
-  return (
-    isRecord(value) &&
-    value.type === "file" &&
-    typeof value.url === "string" &&
-    typeof value.mediaType === "string" &&
-    (value.filename === undefined || typeof value.filename === "string")
-  );
-}
-
-function readThreadPromptHandoff(threadId: string): ThreadPromptHandoff | null {
-  if (typeof window === "undefined") {
-    return null;
-  }
-
-  const raw = window.sessionStorage.getItem(threadPromptHandoffKey(threadId));
-  if (!raw) {
-    return null;
-  }
-
-  try {
-    const parsed = JSON.parse(raw);
-    if (!isRecord(parsed)) {
-      return null;
-    }
-
-    const text = typeof parsed.text === "string" ? parsed.text : "";
-    const files = Array.isArray(parsed.files) ? parsed.files.filter(isHandoffFilePart) : [];
-
-    return text.trim() || files.length > 0 ? { text, files } : null;
-  } catch {
-    return null;
-  }
-}
-
-function findLastBy<T>(items: readonly T[], predicate: (item: T) => boolean): T | undefined {
-  for (let index = items.length - 1; index >= 0; index -= 1) {
-    const item = items[index];
-    if (item !== undefined && predicate(item)) {
-      return item;
-    }
-  }
-
-  return undefined;
 }
 
 const promptControlTriggerClassName =
@@ -511,7 +457,7 @@ function useAgentSessionTokenRequest(agentApi: string) {
 }
 
 function ExistingSessionThreadChat(props: ThreadChatProps) {
-  const agentApi = `/api/project/${encodeURIComponent(props.projectId)}/thread/${encodeURIComponent(props.threadId)}/agent`;
+  const agentApi = threadApi(props.projectId, props.threadId, "/agent");
   const requestAgentSessionToken = useAgentSessionTokenRequest(agentApi);
   const [publicAccessToken, setPublicAccessToken] = useState<string>();
   const retryAttemptRef = useRef(0);
@@ -615,7 +561,7 @@ function ThreadChatRuntime({
   onDiffPanelOpenChange,
   onDiffCountChange,
   thread,
-  gitStatusEnabled = true,
+  gitStatusEnabled,
   usingSessionTransport,
   initialSessionToken,
   resumeSession = false,
@@ -690,7 +636,7 @@ function ThreadChatRuntime({
   const [pendingDemoEnabled, setPendingDemoEnabled] = useState<boolean | undefined>();
   const [demoSaving, setDemoSaving] = useState(false);
   const imageUploads = usePromptImageUploadManager();
-  const selectedReasoningEfforts = useMemo(() => getAgentReasoningEfforts(selectedModel), [selectedModel]);
+  const selectedReasoningEfforts = useMemo(() => getProjectReasoningEfforts(selectedModel), [selectedModel]);
   const selectedReasoningEffort = selectAgentReasoningEffort(selectedModel, selectedReasoningEffortChoice);
   const setDemoEnabled = useMutation(api.threads.setDemoEnabled);
   const { getAccessToken: getWorkOSAccessToken } = useAccessToken();
@@ -715,7 +661,7 @@ function ThreadChatRuntime({
     activeRunIdRef.current = currentRunId;
   }
 
-  const agentApi = `/api/project/${encodeURIComponent(projectId)}/thread/${encodeURIComponent(threadId)}/agent`;
+  const agentApi = threadApi(projectId, threadId, "/agent");
 
   const getRunStreamApi = useCallback(
     (runId: string) => `${agentApi}/${encodeURIComponent(runId)}/stream`,
@@ -812,7 +758,7 @@ function ThreadChatRuntime({
   const [sessionReconnectTick, setSessionReconnectTick] = useState(0);
 
   const handleChatSendMessage = useCallback((response: Response) => {
-    const triggerRunId = response.headers.get("x-trigger-run-id");
+    const triggerRunId = response.headers.get(TRIGGER_RUN_ID_HEADER);
     if (triggerRunId) {
       activeRunIdRef.current = triggerRunId;
       resumedRunIdsRef.current.add(triggerRunId);
@@ -856,8 +802,7 @@ function ThreadChatRuntime({
             api: options.api,
             body: {
               message: options.messages[options.messages.length - 1],
-              ...(selectedModel ? { provider: selectedModel.provider, model: selectedModel.modelId } : {}),
-              ...(selectedReasoningEffort ? { reasoningEffort: selectedReasoningEffort } : {}),
+              ...sessionClientData,
             },
             headers: options.headers,
             credentials: options.credentials,
@@ -871,8 +816,7 @@ function ThreadChatRuntime({
       handleChatSendMessage,
       prepareReconnectToStreamRequest,
       getWorkOSAccessToken,
-      selectedModel,
-      selectedReasoningEffort,
+      sessionClientData,
       usingSessionTransport,
     ],
   );
@@ -1056,9 +1000,7 @@ function ThreadChatRuntime({
       const diff = await fetchThreadGitFileDiff({ projectId, threadId, file: file.file });
       if (workspaceDiffRequestRef.current !== requestId) return;
 
-      const latestAssistantMessage = [...messages]
-        .reverse()
-        .find((message) => message.role === "assistant");
+      const latestAssistantMessage = messages.findLast((message) => message.role === "assistant");
       const entry: ThreadDiffEntry = {
         id: `workspace:${diff.file}`,
         messageId: latestAssistantMessage?.id ?? "workspace",
@@ -1268,7 +1210,7 @@ function ThreadChatRuntime({
 
   const stopGeneration = useCallback(() => {
     const runId = activeRunIdRef.current;
-    const assistantMessage = findLastBy(messages, (message) => message.role === "assistant");
+    const assistantMessage = messages.findLast((message) => message.role === "assistant");
     const runStartedAt = activeRunStartedAtRef.current;
     const runCompletedAt = Date.now();
     const assistantMetadata =
@@ -1400,7 +1342,6 @@ function ThreadChatRuntime({
       setDemoSaving(false);
     }
   }, [demoRecordingExperimentEnabled, pendingDemoEnabled, setDemoEnabled, thread?.demoEnabled, threadId]);
-  const showingInitialPromptHandoff = Boolean(initialPrompt && messages.length === 0);
   const activeAssistantMessageId = (busy || serverStreaming) && lastMessage?.role === "assistant"
     ? lastMessage.id
     : undefined;
@@ -1409,25 +1350,12 @@ function ThreadChatRuntime({
     [activeAssistantMessageId, messages],
   );
   const awaitingAgentResponse = status === "submitted" && !activeAssistantMessageId;
-  const keyedMessages = useMemo(() => {
-    const keyCounts = new Map<string, number>();
-
-    return messages.map((message) => {
-      const count = keyCounts.get(message.id) ?? 0;
-      keyCounts.set(message.id, count + 1);
-
-      return {
-        message,
-        messageKey: count === 0 ? message.id : `${message.id}-${count}`,
-      };
-    });
-  }, [messages]);
   const subAgentActivity = useMemo(
     () => latestSubAgentActivity(messages),
     [messages],
   );
   const currentContextUsage = useMemo(() => {
-    const latestAssistantWithUsage = findLastBy(messages, (message) =>
+    const latestAssistantWithUsage = messages.findLast((message) =>
       message.role === "assistant" && getAssistantContextUsage(message.metadata) !== null
     );
 
@@ -1524,20 +1452,11 @@ function ThreadChatRuntime({
       return;
     }
 
-    const submittedKey = handoff
-      ? `${threadPromptHandoffKey(threadId)}:submitted`
-      : `${threadPromptHandoffKey(threadId)}:${fallbackPrompt}`;
-
-    if (window.sessionStorage.getItem(submittedKey) === "submitted") {
-      hasAutoSubmittedInitialPromptRef.current = true;
+    hasAutoSubmittedInitialPromptRef.current = true;
+    if (!consumeThreadPromptHandoff(threadId, handoff, fallbackPrompt)) {
       return;
     }
 
-    hasAutoSubmittedInitialPromptRef.current = true;
-    window.sessionStorage.setItem(submittedKey, "submitted");
-    if (handoff) {
-      window.sessionStorage.removeItem(threadPromptHandoffKey(threadId));
-    }
     void submitMessage(
       handoff
         ? handoff.files.length > 0
@@ -1557,9 +1476,7 @@ function ThreadChatRuntime({
     invalidatedAt: thread?.gitStatusInvalidatedAt,
     readFailed: composerGitStatusQuery.isError,
   });
-  const recordingPlaybackBasePath =
-    `/api/project/${encodeURIComponent(projectId)}` +
-    `/thread/${encodeURIComponent(threadId)}`;
+  const recordingPlaybackBasePath = threadApi(projectId, threadId);
 
   return (
     <section
@@ -1576,15 +1493,13 @@ function ThreadChatRuntime({
       >
         <div className="relative min-h-0 min-w-0 flex-1 overflow-hidden">
           <ThreadMessages
-            keyedMessages={keyedMessages}
+            messages={messages}
             ready={ready}
             error={error ?? workspaceDiffError}
-            showingInitialPromptHandoff={showingInitialPromptHandoff}
             initialPrompt={initialPrompt}
             awaitingAgentResponse={awaitingAgentResponse}
             activeAssistantMessageId={activeAssistantMessageId}
             activeRunStartedAt={activeRunStartedAt}
-            modelId={selectedModel?.modelId}
             recordingPlaybackBasePath={recordingPlaybackBasePath}
             onSubmitMessage={submitMessage}
             diffEntries={diffEntries}
@@ -1614,7 +1529,6 @@ function ThreadChatRuntime({
               <PromptInput
                 className="autopr-chat-composer relative z-10 min-w-0 max-w-full"
                 accept="image/*"
-                clearOnSubmit="submit"
                 multiple
                 onSubmit={(message) => submitMessage(message)}
               >
@@ -1716,7 +1630,7 @@ function ThreadChatRuntime({
         entries={diffEntries}
         open={diffPanelOpen}
         onOpenChange={onDiffPanelOpenChange}
-        isLoading={status === "submitted" || status === "streaming"}
+        isLoading={busy}
         projectId={projectId}
         threadId={threadId}
         pullRequestNumber={thread?.pullRequestNumber}

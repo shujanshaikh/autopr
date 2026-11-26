@@ -142,29 +142,14 @@ const TokenSpan = ({
   </span>
 );
 
-const LINE_NUMBER_CLASSES = cn(
-  "block",
-  "before:content-[counter(line)]",
-  "before:inline-block",
-  "before:[counter-increment:line]",
-  "before:w-8",
-  "before:mr-4",
-  "before:text-right",
-  "before:text-muted-foreground/50",
-  "before:font-mono",
-  "before:select-none"
-);
-
 const LineSpan = ({
   colorPalette,
   keyedLine,
-  showLineNumbers,
 }: {
   colorPalette: CodeBlockColorPalette;
   keyedLine: KeyedLine;
-  showLineNumbers: boolean;
 }) => (
-  <span className={showLineNumbers ? LINE_NUMBER_CLASSES : "block"}>
+  <span className="block">
     {keyedLine.tokens.length === 0
       ? "\n"
       : keyedLine.tokens.map(({ token, key }) => (
@@ -179,7 +164,6 @@ type CodeBlockProps = HTMLAttributes<HTMLDivElement> & {
   language: BundledLanguage;
   codeClassName?: string;
   preClassName?: string;
-  showLineNumbers?: boolean;
   useShikiBackground?: boolean;
 };
 
@@ -389,14 +373,12 @@ const CodeBlockBody = memo(
     colorPalette,
     preClassName,
     tokenized,
-    showLineNumbers,
     useShikiBackground,
   }: {
     codeClassName?: string;
     colorPalette: CodeBlockColorPalette;
     preClassName?: string;
     tokenized: TokenizedCode;
-    showLineNumbers: boolean;
     useShikiBackground: boolean;
   }) => {
     const preStyle = useMemo(
@@ -424,7 +406,6 @@ const CodeBlockBody = memo(
         <code
           className={cn(
             "font-mono text-sm",
-            showLineNumbers && "[counter-increment:line_0] [counter-reset:line]",
             codeClassName
           )}
         >
@@ -433,7 +414,6 @@ const CodeBlockBody = memo(
               colorPalette={colorPalette}
               key={keyedLine.key}
               keyedLine={keyedLine}
-              showLineNumbers={showLineNumbers}
             />
           ))}
         </code>
@@ -445,7 +425,6 @@ const CodeBlockBody = memo(
     prevProps.colorPalette === nextProps.colorPalette &&
     prevProps.preClassName === nextProps.preClassName &&
     prevProps.tokenized === nextProps.tokenized &&
-    prevProps.showLineNumbers === nextProps.showLineNumbers &&
     prevProps.useShikiBackground === nextProps.useShikiBackground
 );
 
@@ -478,7 +457,6 @@ const CodeBlockContent = ({
   colorPalette = "shiki",
   language,
   preClassName,
-  showLineNumbers = false,
   useShikiBackground = true,
 }: {
   code: string;
@@ -486,7 +464,6 @@ const CodeBlockContent = ({
   colorPalette?: CodeBlockColorPalette;
   language: BundledLanguage;
   preClassName?: string;
-  showLineNumbers?: boolean;
   useShikiBackground?: boolean;
 }) => {
   const rawTokens = useMemo(() => createRawTokens(code), [code]);
@@ -529,7 +506,6 @@ const CodeBlockContent = ({
         codeClassName={codeClassName}
         colorPalette={colorPalette}
         preClassName={preClassName}
-        showLineNumbers={showLineNumbers}
         tokenized={tokenized}
         useShikiBackground={useShikiBackground}
       />
@@ -543,7 +519,6 @@ export const CodeBlock = ({
   colorPalette = "shiki",
   language,
   preClassName,
-  showLineNumbers = false,
   useShikiBackground = true,
   className,
   children,
@@ -558,7 +533,6 @@ export const CodeBlock = ({
         colorPalette={colorPalette}
         language={language}
         preClassName={preClassName}
-        showLineNumbers={showLineNumbers}
         useShikiBackground={useShikiBackground}
       />
     </CodeBlockContainer>

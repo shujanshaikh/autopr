@@ -15,6 +15,7 @@ const context: AgentTurnContext = {
   threadId: "thread-1",
   sandboxCacheKey: "project-1:thread:thread-1",
   sandboxProvider: "daytona",
+  sandboxWorkDir: "/home/daytona/repo",
   demoEnabled: true,
   model: {
     provider: "openai-codex",

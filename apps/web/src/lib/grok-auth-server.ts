@@ -1,19 +1,15 @@
 import "@tanstack/react-start/server-only";
 
-import { GrokOAuthError } from "@autopr/grok/core";
 import {
-  createGrokAgentGrant,
   disconnectGrok,
   getGrokConnectionStatus,
+  grokAgentGrants,
   GrokConnectionError,
   pollGrokDeviceAuthorization,
-  revokeGrokAgentGrant,
   startGrokDeviceAuthorization,
 } from "#/lib/grok-auth-runtime-server";
 import { requireWorkOSAuth } from "#/lib/github-oauth-server";
 import type { AgentTaskId, GrokAgentModelOptions } from "#/lib/trigger-agent-contract";
-
-export { GrokConnectionError };
 
 export async function startAuthenticatedGrokDeviceAuthorization() {
   const authState = await requireWorkOSAuth();
@@ -47,25 +43,11 @@ export async function createGrokAgentModelOptions<TTaskId extends AgentTaskId>(
     throw new GrokConnectionError("Selected Grok model is not available for this subscription.", 400);
   }
   const credentialsGrantContext = { userId: authState.user.id, ...grantContext };
-  const credentialsGrantId = await createGrokAgentGrant(credentialsGrantContext);
+  const credentialsGrantId = await grokAgentGrants.create(credentialsGrantContext);
   return {
     provider: "xai",
     modelId: selectedModel,
     credentialsGrantId,
     credentialsGrantContext,
   };
-}
-
-export function revokeGrokAgentModelOptions(options: GrokAgentModelOptions) {
-  return revokeGrokAgentGrant(options.credentialsGrantId);
-}
-
-export function grokErrorResponse(error: unknown, fallback: string) {
-  if (error instanceof GrokConnectionError) {
-    return Response.json({ error: error.message }, { status: error.status });
-  }
-  if (error instanceof GrokOAuthError) {
-    return Response.json({ error: error.message }, { status: error.status });
-  }
-  return Response.json({ error: error instanceof Error ? error.message : fallback }, { status: 500 });
 }

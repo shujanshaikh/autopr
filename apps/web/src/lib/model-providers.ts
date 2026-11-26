@@ -1,8 +1,33 @@
+import { getAgentModelOptions } from "@autopr/backend/convex/lib/agentModels";
+import { useQuery } from "@tanstack/react-query";
 import { useMemo } from "react";
 
-import { getAgentModelOptions } from "#/lib/agent-models";
-import { useCodexStatus } from "#/lib/codex-status";
-import { useGrokStatus } from "#/lib/grok-status";
+import type { getCodexConnectionStatus } from "#/lib/codex-auth-server";
+import { fetchJson } from "#/lib/fetch-json";
+import type { getAuthenticatedGrokConnectionStatus } from "#/lib/grok-auth-server";
+
+/** GET /api/codex/status */
+export type CodexStatus = Awaited<ReturnType<typeof getCodexConnectionStatus>>;
+/** GET /api/grok/status */
+export type GrokStatus = Awaited<ReturnType<typeof getAuthenticatedGrokConnectionStatus>>;
+
+export function useCodexStatus(enabled: boolean) {
+  return useQuery({
+    queryKey: ["codex", "status"],
+    enabled,
+    retry: false,
+    queryFn: () => fetchJson<CodexStatus>("/api/codex/status"),
+  });
+}
+
+export function useGrokStatus(enabled: boolean) {
+  return useQuery({
+    queryKey: ["grok", "status"],
+    enabled,
+    retry: false,
+    queryFn: () => fetchJson<GrokStatus>("/api/grok/status"),
+  });
+}
 
 export type ModelConnectionIssue = "disconnected" | "unavailable";
 
@@ -13,8 +38,8 @@ export type ModelConnectionIssue = "disconnected" | "unavailable";
 export function useModelProviders(enabled: boolean) {
   const codexStatusQuery = useCodexStatus(enabled);
   const grokStatusQuery = useGrokStatus(enabled);
-  const codexModels = codexStatusQuery.data?.models;
-  const grokModels = grokStatusQuery.data?.models;
+  const codexModels = codexStatusQuery.data?.connected ? codexStatusQuery.data.models : undefined;
+  const grokModels = grokStatusQuery.data?.connected ? grokStatusQuery.data.models : undefined;
   const modelOptions = useMemo(
     () => getAgentModelOptions({ codexModels, grokModels }),
     [codexModels, grokModels],

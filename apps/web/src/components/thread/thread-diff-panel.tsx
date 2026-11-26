@@ -9,15 +9,12 @@ import { cn } from "@autopr/ui/lib/utils";
 import { useAction, useQuery } from "convex/react";
 import { isNativeSandboxProvider } from "@autopr/config/sandbox-providers";
 import { ChevronRight, CheckCheck, Columns2, GitCompareArrows, SquareTerminal, FileDiff, GitBranch, GitPullRequest, KeyRound, List, Loader2, Maximize2, Minimize2, Monitor, Plus, Terminal, TextSearch, TextWrap, X } from "lucide-react";
-import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore, type CSSProperties, type PointerEvent as ReactPointerEvent } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState, type CSSProperties, type PointerEvent as ReactPointerEvent } from "react";
 
 import { usePierreDiffPreferences, type PierreDiffStyle } from "#/components/ai-elements/pierre-diff-view";
 import { PullRequestWorkspace } from "#/components/pull-request/pull-request-workspace";
 import { useViewedSet } from "#/lib/use-viewed-set";
-import {
-  getDaytonaDesktopSession,
-  subscribeDesktopActivity,
-} from "./daytona-desktop-connection";
+import { useDaytonaDesktop } from "./daytona-desktop-connection";
 import { DaytonaDesktopView } from "./daytona-desktop-view";
 import { DaytonaEnvironmentView } from "./daytona-environment-view";
 import { DaytonaTerminalView } from "./daytona-terminal-view";
@@ -133,8 +130,6 @@ export function ThreadDiffPanel({
   const panelWidthRef = useRef(panelWidth);
   const resizeCleanupRef = useRef<(() => void) | undefined>(undefined);
   const panelResizeObserverRef = useRef<ResizeObserver | undefined>(undefined);
-  const getDesktopPreview = useAction(api.projectActions.getDesktopPreview);
-  const refreshDesktopActivity = useAction(api.projectActions.refreshDesktopActivity);
   const project = useQuery(api.projects.get, { projectId });
   // Sandbox SDK providers have no desktop, terminal previews, or project env vars.
   const sdkProject = project !== undefined && project !== null && !isNativeSandboxProvider(project.sandboxProvider);
@@ -145,12 +140,7 @@ export function ThreadDiffPanel({
     .map((kind) => surfacePickerItems.find((item) => item.kind === kind))
     .filter((item) => item !== undefined);
   const getSandboxRuntimeStatus = useAction(api.projectActions.getSandboxRuntimeStatus);
-  const desktopSession = useMemo(() => getDaytonaDesktopSession(projectId), [projectId]);
-  const desktop = useSyncExternalStore(
-    desktopSession.subscribe,
-    desktopSession.getSnapshot,
-    desktopSession.getServerSnapshot,
-  );
+  const { desktop, load: requestDesktop, keepAlive: keepDesktopAlive } = useDaytonaDesktop(projectId);
   const desktopWebsocketUrl = desktop.connection?.websocketUrl;
   const desktopWebsocketUrlExpiresAt = desktop.connection?.expiresAt;
   const desktopConnectionRevision = desktop.connection?.revision;
@@ -367,10 +357,7 @@ export function ThreadDiffPanel({
     failedRevision?: number,
   ) => {
     setDesktopStatusError(undefined);
-    const recovered = await desktopSession.request(
-      () => getDesktopPreview(recoverStream ? { projectId, recoverStream: true } : { projectId }),
-      { recoverStream, preserveConnection, failedRevision },
-    );
+    const recovered = await requestDesktop(recoverStream, preserveConnection, failedRevision);
 
     if (recovered) {
       setDesktopRuntimeStatus("started");
@@ -379,7 +366,7 @@ export function ThreadDiffPanel({
     }
 
     return recovered;
-  }, [desktopSession, getDesktopPreview, projectId, refreshDesktopStatus]);
+  }, [refreshDesktopStatus, requestDesktop]);
 
   const openDesktop = useCallback(() => {
     const recoverStream = desktopError !== undefined;
@@ -389,11 +376,8 @@ export function ThreadDiffPanel({
   useEffect(() => {
     if (!open || !desktopWebsocketUrl || renderedActiveTab !== "desktop") return;
 
-    return subscribeDesktopActivity(
-      projectId,
-      () => refreshDesktopActivity({ projectId }),
-    );
-  }, [desktopWebsocketUrl, open, projectId, refreshDesktopActivity, renderedActiveTab]);
+    return keepDesktopAlive();
+  }, [desktopWebsocketUrl, keepDesktopAlive, open, renderedActiveTab]);
 
   return (
     <aside

@@ -1,6 +1,9 @@
 import { SandboxProviderLabel } from "#/components/sandbox-provider-label";
 import { cn } from "@autopr/ui/lib/utils";
-import type { WorkspaceSandboxCost } from "./settings-workspace";
+import type { api } from "@autopr/backend/convex/_generated/api";
+import type { FunctionReturnType } from "convex/server";
+
+export type WorkspaceSandboxCost = FunctionReturnType<typeof api.sandboxCosts.listForCurrentUser>[number];
 
 interface SettingsBillingProps {
   sandboxCosts: WorkspaceSandboxCost[] | undefined;

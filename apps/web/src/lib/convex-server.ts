@@ -11,6 +11,7 @@ import type {
 
 import {
   resolveWorkOSRequestAccessToken,
+  UnauthorizedError,
   WORKOS_ACCESS_TOKEN_HEADER,
 } from "#/lib/workos-access-token";
 
@@ -21,13 +22,6 @@ class ConvexAuthConfigurationError extends Error {
   constructor(message = missingConvexAuthMessage) {
     super(message);
     this.name = "ConvexAuthConfigurationError";
-  }
-}
-
-class ConvexUnauthorizedError extends Error {
-  constructor(message = "Unauthorized") {
-    super(message);
-    this.name = "ConvexUnauthorizedError";
   }
 }
 
@@ -49,11 +43,9 @@ async function getConvexAuthToken() {
   }
 
   const authState = await getAuth();
-
-  if (!authState.user) {
-    throw new ConvexUnauthorizedError();
+  if (!authState.user || !authState.accessToken) {
+    throw new UnauthorizedError();
   }
-
   return authState.accessToken;
 }
 
@@ -62,11 +54,6 @@ export async function convexQuery<Query extends FunctionReference<"query">>(
   args: FunctionArgs<Query>,
 ): Promise<FunctionReturnType<Query>> {
   const token = await getConvexAuthToken();
-
-  if (!token) {
-    throw new ConvexUnauthorizedError();
-  }
-
   return fetchQuery(query, args, { token, url: getConvexUrl() });
 }
 
@@ -75,11 +62,6 @@ export async function convexMutation<Mutation extends FunctionReference<"mutatio
   args: FunctionArgs<Mutation>,
 ): Promise<FunctionReturnType<Mutation>> {
   const token = await getConvexAuthToken();
-
-  if (!token) {
-    throw new ConvexUnauthorizedError();
-  }
-
   return fetchMutation(mutation, args, { token, url: getConvexUrl() });
 }
 
@@ -88,10 +70,5 @@ export async function convexAction<Action extends FunctionReference<"action">>(
   args: FunctionArgs<Action>,
 ): Promise<FunctionReturnType<Action>> {
   const token = await getConvexAuthToken();
-
-  if (!token) {
-    throw new ConvexUnauthorizedError();
-  }
-
   return fetchAction(action, args, { token, url: getConvexUrl() });
 }

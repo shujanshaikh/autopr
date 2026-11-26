@@ -134,14 +134,11 @@ export function PierreDiffWorkerPoolProvider({ children }: { children: ReactNode
   );
 }
 
+/** Reads diff preferences; requires PierreDiffWorkerPoolProvider, mounted once by the project layout. */
 export function usePierreDiffPreferences(): PierreDiffPreferences {
-  return use(PierreDiffPreferencesContext) ?? {
-    ...DEFAULT_DIFF_PREFERENCES,
-    similarChanges: false,
-    setDiffStyle: () => undefined,
-    setSimilarChanges: () => undefined,
-    setWordWrap: () => undefined,
-  };
+  const preferences = use(PierreDiffPreferencesContext);
+  if (!preferences) throw new Error("usePierreDiffPreferences requires PierreDiffWorkerPoolProvider.");
+  return preferences;
 }
 
 function changedLineCount(patch?: string): number {

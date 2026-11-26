@@ -3,11 +3,11 @@ import { describe, expect, it, vi } from "vite-plus/test";
 vi.mock("@tanstack/react-start/server-only", () => ({}));
 vi.mock("#/lib/codex-auth-runtime-server", () => ({
   createCodexResponsesModel: vi.fn(),
-  revokeCodexAgentGrant: vi.fn(),
+  codexAgentGrants: {},
 }));
 vi.mock("#/lib/grok-auth-runtime-server", () => ({
   createGrokResponsesModel: vi.fn(),
-  revokeGrokAgentGrant: vi.fn(),
+  grokAgentGrants: {},
 }));
 
 import { agentProviderOptions, agentSystemPrompt } from "./agent-auth-runtime-server";
@@ -59,8 +59,8 @@ describe("agent provider prompt routing", () => {
   it("drops a reasoning effort the Grok model does not support", () => {
     const model: AgentModelOptions = {
       provider: "xai",
-      modelId: "grok-4.5",
-      reasoningEffort: "xhigh",
+      modelId: "grok-4",
+      reasoningEffort: "high",
       credentialsGrantId: "grant-1",
       credentialsGrantContext: grantContext,
     };

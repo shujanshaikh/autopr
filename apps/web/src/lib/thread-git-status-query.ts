@@ -1,3 +1,4 @@
+import { threadApi } from "@autopr/shared/web-api";
 import type { ThreadGitStatus } from "@autopr/backend/convex/lib/gitStatus";
 import { useQuery } from "@tanstack/react-query";
 
@@ -44,7 +45,7 @@ export function useThreadGitStatus(options: {
     enabled: options.enabled,
     queryFn: async () => {
       const body = await fetchJson<{ status?: ThreadGitStatus }>(
-        `/api/project/${encodeURIComponent(options.projectId)}/thread/${encodeURIComponent(options.threadId)}?gitStatus=1&refresh=1`,
+        threadApi(options.projectId, options.threadId, "?gitStatus=1"),
         { errorMessage: "Could not refresh Git status." },
       );
       if (!body.status) throw new Error("Could not refresh Git status.");

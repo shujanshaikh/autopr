@@ -3,7 +3,7 @@ import "@tanstack/react-start/server-only";
 import {
   decodeGrokIdentity,
   fetchGrokModels,
-  GROK_FALLBACK_MODELS,
+  GROK_TOKEN_REFRESH_SKEW_MS,
   grokAccessTokenIsExpiring,
   pollGrokDeviceToken,
   refreshGrokTokens,
@@ -11,15 +11,14 @@ import {
   type GrokOAuthTokens,
 } from "@autopr/grok/core";
 import { createGrokOAuthProvider, type GrokResponsesModel } from "@autopr/grok/ai";
+import { GROK_FALLBACK_MODELS } from "@autopr/backend/convex/lib/grokModels";
 import { nanoid } from "nanoid";
 
-import type { AgentTaskId } from "#/lib/trigger-agent-contract";
-import { onceUntilRejected, WorkOSVaultStore } from "#/lib/workos-vault-store";
+import type { AgentGrantContext } from "#/lib/trigger-agent-contract";
+import { agentGrantStore, onceUntilRejected, WorkOSVaultStore } from "#/lib/workos-vault-store";
 
-const TOKEN_REFRESH_SKEW_MS = 120_000;
 const REFRESH_LEASE_MS = 30_000;
 const DEVICE_FLOW_TTL_LIMIT_MS = 15 * 60 * 1000;
-const GROK_AGENT_GRANT_TTL_MS = 2 * 60 * 60 * 1000;
 const GROK_MODEL_CACHE_TTL_MS = 60 * 60 * 1000;
 
 type GrokStoredCredentials = GrokOAuthTokens & {
@@ -37,15 +36,8 @@ type GrokDeviceFlow = {
   nextPollAt: number;
 };
 
-type GrokAgentGrant = {
-  userId: string;
-  taskId: AgentTaskId;
-  contextId: string;
-};
-
 const credentialsStore = new WorkOSVaultStore<GrokStoredCredentials>("grok-account");
 const deviceFlowStore = new WorkOSVaultStore<GrokDeviceFlow>("grok-device-flow");
-const agentGrantStore = new WorkOSVaultStore<GrokAgentGrant>("agent-grok-grant");
 const refreshPromises = new Map<string, Promise<GrokStoredCredentials>>();
 
 export class GrokConnectionError extends Error {
@@ -54,6 +46,11 @@ export class GrokConnectionError extends Error {
     this.name = "GrokConnectionError";
   }
 }
+
+export const grokAgentGrants = agentGrantStore<AgentGrantContext>(
+  "agent-grok-grant",
+  { label: "Grok", rejected: (message) => new GrokConnectionError(message, 401) },
+);
 
 export async function startGrokDeviceAuthorization(userId: string) {
   const device = await requestGrokDeviceCode();
@@ -143,39 +140,15 @@ export async function disconnectGrok(userId: string) {
   await credentialsStore.delete(userId);
 }
 
-export async function createGrokAgentGrant(grant: GrokAgentGrant) {
-  const grantId = nanoid(32);
-  await agentGrantStore.set(grantId, grant, { ttlMs: GROK_AGENT_GRANT_TTL_MS });
-  return grantId;
-}
-
-export function revokeGrokAgentGrant(grantId: string) {
-  return agentGrantStore.delete(grantId);
-}
-
-async function resolveGrokAgentGrant(grantId: string, expected: GrokAgentGrant) {
-  const grant = await agentGrantStore.take(grantId);
-  if (!grant) {
-    throw new GrokConnectionError(
-      "Grok credentials for this run are missing or expired. Send the message again to start a fresh run.",
-      401,
-    );
-  }
-  if (grant.userId !== expected.userId || grant.taskId !== expected.taskId || grant.contextId !== expected.contextId) {
-    throw new GrokConnectionError("Grok credentials do not match this agent run.", 401);
-  }
-  return grant;
-}
-
 /** Creates a model that redeems the run's grant lazily, once, and refreshes the subscription token per request. */
 export async function createGrokResponsesModel(options: {
   modelId: string;
   promptCacheKey?: string;
   credentialsGrantId: string;
-  credentialsGrantContext: GrokAgentGrant;
+  credentialsGrantContext: AgentGrantContext;
 }): Promise<GrokResponsesModel> {
   const resolveUserId = onceUntilRejected(async () =>
-    (await resolveGrokAgentGrant(options.credentialsGrantId, options.credentialsGrantContext)).userId);
+    (await grokAgentGrants.take(options.credentialsGrantId, options.credentialsGrantContext)).userId);
   const provider = createGrokOAuthProvider({
     accessToken: async () => (await getFreshGrokCredentials(await resolveUserId())).accessToken,
     promptCacheKey: options.promptCacheKey,
@@ -184,8 +157,8 @@ export async function createGrokResponsesModel(options: {
 }
 
 function isFresh(credentials: GrokStoredCredentials) {
-  return credentials.expiresAt > Date.now() + TOKEN_REFRESH_SKEW_MS
-    && !grokAccessTokenIsExpiring(credentials.accessToken, TOKEN_REFRESH_SKEW_MS);
+  return credentials.expiresAt > Date.now() + GROK_TOKEN_REFRESH_SKEW_MS
+    && !grokAccessTokenIsExpiring(credentials.accessToken);
 }
 
 async function getFreshGrokCredentials(userId: string, loaded?: GrokStoredCredentials): Promise<GrokStoredCredentials> {

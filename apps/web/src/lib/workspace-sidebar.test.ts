@@ -4,8 +4,8 @@ import {
   partitionSidebarThreads,
   resolveSnoozePresets,
   resolveNewThreadProjectId,
-  SIDEBAR_AUTO_SETTLE_DAYS,
 } from "./workspace-sidebar";
+import { THREAD_AUTO_SETTLE_DAYS } from "@autopr/shared/thread-settled";
 
 const DAY_MS = 24 * 60 * 60 * 1_000;
 const NOW = 2_000_000_000_000;
@@ -31,7 +31,7 @@ describe("workspace sidebar thread partition", () => {
         thread({
           threadId: "old",
           createdAt: NOW - 8 * DAY_MS,
-          updatedAt: NOW - (SIDEBAR_AUTO_SETTLE_DAYS + 1) * DAY_MS,
+          updatedAt: NOW - (THREAD_AUTO_SETTLE_DAYS + 1) * DAY_MS,
         }),
       ],
       { projectId: null, search: "", now: NOW },

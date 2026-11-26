@@ -3,6 +3,7 @@ import { createFileRoute, Outlet, useParams } from "@tanstack/react-router";
 import { useConvexAuth, useMutation, useQuery } from "convex/react";
 import { useEffect } from "react";
 
+import { PierreDiffWorkerPoolProvider } from "#/components/ai-elements/pierre-diff-view";
 import { AuthGate } from "#/components/auth-gate";
 import { WorkspaceShell } from "#/components/workspace-shell";
 
@@ -23,7 +24,9 @@ function ProjectLayout() {
   return (
     <AuthGate>
       <WorkspaceShell activeProjectId={project?.projectId ?? projectId} activeThreadId={activeThreadId}>
-        <Outlet />
+        <PierreDiffWorkerPoolProvider>
+          <Outlet />
+        </PierreDiffWorkerPoolProvider>
       </WorkspaceShell>
     </AuthGate>
   );

@@ -2,11 +2,10 @@ import "@tanstack/react-start/server-only";
 
 import {
   chatGPTAuth,
+  codexAgentGrants,
   CodexConnectionError,
-  createCodexAgentGrant,
   createCodexResponsesModel,
   type CodexResponsesModel,
-  revokeCodexAgentGrant,
 } from "#/lib/codex-auth-runtime-server";
 import {
   DEFAULT_CODEX_MODEL,
@@ -31,8 +30,6 @@ import {
   isVaultConflict,
   vaultObjectName,
 } from "#/lib/workos-vault-store";
-
-export { CodexConnectionError };
 
 async function loadAccountCodexSessionLink() {
   const authState = await requireWorkOSAuth();
@@ -297,7 +294,7 @@ export async function createCodexAgentModelOptions<TTaskId extends AgentTaskId>(
     userId: config.userId,
     ...grantContext,
   };
-  const credentialsGrantId = await createCodexAgentGrant({
+  const credentialsGrantId = await codexAgentGrants.create({
     ...credentialsGrantContext,
     sessionCookieHeader: config.chatgptCookieHeader,
   });
@@ -309,16 +306,4 @@ export async function createCodexAgentModelOptions<TTaskId extends AgentTaskId>(
     credentialsGrantId,
     credentialsGrantContext,
   };
-}
-
-export function revokeCodexAgentModelOptions(options: CodexAgentModelOptions) {
-  return revokeCodexAgentGrant(options.credentialsGrantId);
-}
-
-export function codexErrorResponse(error: unknown, fallback: string) {
-  if (error instanceof CodexConnectionError) {
-    return Response.json({ error: error.message }, { status: error.status });
-  }
-
-  return Response.json({ error: error instanceof Error ? error.message : fallback }, { status: 500 });
 }

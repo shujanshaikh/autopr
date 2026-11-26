@@ -44,27 +44,13 @@ describe("Daytona desktop recovery machine", () => {
     recovery.dispose();
   });
 
-  it("enters a terminal error when recovery has no owner", () => {
-    const states: DesktopConnectionState[] = [];
-    const recovery = createDesktopRecoveryMachine({
-      onStateChange: (state) => states.push(state),
-    });
-
-    recovery.recover("stream");
-
-    expect(recovery.getState()).toEqual({
-      state: "error",
-      error: "The desktop stream ended and no recovery handler is available.",
-    });
-    expect(states.at(-1)).toEqual(recovery.getState());
-  });
-
   it("does not retry when another viewer already published the current route", async () => {
     vi.useFakeTimers();
     const recover = vi.fn(async () => "current" as const);
     const recovery = createDesktopRecoveryMachine({
       recover,
       onStateChange: () => undefined,
+      onOpeningTimeout: () => undefined,
     });
 
     recovery.recover("stream");

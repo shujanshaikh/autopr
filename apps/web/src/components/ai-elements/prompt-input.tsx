@@ -232,7 +232,6 @@ export type PromptInputProps = Omit<
     message: PromptInputMessage,
     event: FormEvent<HTMLFormElement>
   ) => void | Promise<void>;
-  clearOnSubmit?: "success" | "submit";
 };
 
 export const PromptInput = ({
@@ -240,7 +239,6 @@ export const PromptInput = ({
   accept,
   multiple,
   onSubmit,
-  clearOnSubmit = "success",
   children,
   ...props
 }: PromptInputProps) => {
@@ -354,21 +352,13 @@ export const PromptInput = ({
         );
 
         const result = onSubmit({ files: convertedFiles, text }, event);
-        const clearsImmediately = clearOnSubmit === "submit";
-
-        if (clearsImmediately) {
-          clearInputs();
-        }
-
+        clearInputs();
         await result;
-        if (!clearsImmediately) {
-          clearInputs();
-        }
       } catch {
         // Keep the inputs so the user can retry.
       }
     },
-    [controller, files, onSubmit, clearAttachments, clearOnSubmit]
+    [controller, files, onSubmit, clearAttachments]
   );
 
   return (

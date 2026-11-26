@@ -4,108 +4,18 @@ import { threadUsesWorktree } from "@autopr/backend/convex/lib/threadWorktree";
 import { cn } from "@autopr/ui/lib/utils";
 import { useSidebar } from "@autopr/ui/components/sidebar";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@autopr/ui/components/tooltip";
-import { useAction, useConvexAuth, useQuery } from "convex/react";
-import { Suspense, useCallback, useEffect, useMemo, useReducer, useRef, useState } from "react";
+import { useConvexAuth, useQuery } from "convex/react";
+import { Suspense, useCallback, useEffect, useMemo, useState } from "react";
 
-import { PierreDiffWorkerPoolProvider } from "#/components/ai-elements/pierre-diff-view";
 import Loader from "#/components/loader";
-import { toUIMessage, type StoredMessageRow } from "#/lib/chat-messages";
 import { ThreadChat } from "#/components/thread/thread-chat";
 import { ThreadCommitButton } from "#/components/thread/thread-commit-button";
 import { ThreadGitStatusIndicator } from "#/components/thread/thread-git-status-indicator";
-import { isCodexReasoningEffortForModel, type CodexReasoningEffort } from "@autopr/backend/convex/lib/codexModels";
-import { getAgentReasoningEfforts, isAgentProvider, type AgentProvider } from "#/lib/agent-models";
+import type { AgentProvider } from "@autopr/backend/convex/lib/projectSettings";
+import { isAgentProvider, isAgentReasoningEffortSupported } from "@autopr/backend/convex/lib/agentModels";
 import { useModelProviders } from "#/lib/model-providers";
 import { parseThreadDiffSearch, type ThreadDiffSearch } from "#/lib/thread-diff";
-
-const EMPTY_STORED_MESSAGES: StoredMessageRow[] = [];
-const EMPTY_PARTS_CACHE: Record<string, StoredMessageRow["parts"]> = {};
-
-type AssistantBlobDescriptor = {
-  messageId: string;
-  partsR2Key: string;
-  partsBlobSizeBytes?: number;
-  partsBlobSha256?: string;
-  cacheKey: string;
-};
-
-type HydratedAssistantParts = Omit<AssistantBlobDescriptor, "cacheKey"> & {
-  parts: StoredMessageRow["parts"];
-};
-
-type MessageLoadState = {
-  partsByCacheKey: Record<string, StoredMessageRow["parts"]>;
-  messageLoadError: Error | null;
-};
-
-type MessageLoadAction =
-  | { type: "reset" }
-  | { type: "clearError" }
-  | { type: "loaded"; parts: HydratedAssistantParts[] }
-  | { type: "failed"; error: Error };
-
-const INITIAL_MESSAGE_LOAD_STATE: MessageLoadState = {
-  partsByCacheKey: EMPTY_PARTS_CACHE,
-  messageLoadError: null,
-};
-
-function messageLoadReducer(state: MessageLoadState, action: MessageLoadAction): MessageLoadState {
-  switch (action.type) {
-    case "reset":
-      if (
-        state.partsByCacheKey === EMPTY_PARTS_CACHE &&
-        state.messageLoadError === null
-      ) {
-        return state;
-      }
-      return INITIAL_MESSAGE_LOAD_STATE;
-    case "clearError":
-      if (state.messageLoadError === null) {
-        return state;
-      }
-      return { ...state, messageLoadError: null };
-    case "loaded":
-      return {
-        partsByCacheKey: action.parts.reduce<Record<string, StoredMessageRow["parts"]>>((cache, result) => {
-          cache[assistantBlobCacheKey(result)] = result.parts;
-          return cache;
-        }, { ...state.partsByCacheKey }),
-        messageLoadError: null,
-      };
-    case "failed":
-      return { ...state, messageLoadError: action.error };
-  }
-}
-
-function assistantBlobCacheKey(blob: {
-  partsR2Key: string;
-  partsBlobSizeBytes?: number;
-  partsBlobSha256?: string;
-}) {
-  return JSON.stringify([
-    blob.partsR2Key,
-    blob.partsBlobSizeBytes ?? null,
-    blob.partsBlobSha256 ?? null,
-  ]);
-}
-
-function assistantBlobDescriptor(message: StoredMessageRow): AssistantBlobDescriptor | null {
-  if (message.role !== "assistant" || !message.partsR2Key) {
-    return null;
-  }
-
-  return {
-    messageId: message.messageId,
-    partsR2Key: message.partsR2Key,
-    partsBlobSizeBytes: message.partsBlobSizeBytes,
-    partsBlobSha256: message.partsBlobSha256,
-    cacheKey: assistantBlobCacheKey({
-      partsR2Key: message.partsR2Key,
-      partsBlobSizeBytes: message.partsBlobSizeBytes,
-      partsBlobSha256: message.partsBlobSha256,
-    }),
-  };
-}
+import { useThreadMessages } from "#/lib/thread-messages-query";
 
 function ProjectThreadPageContent() {
   const { projectId, threadId } = Route.useParams();
@@ -115,12 +25,10 @@ function ProjectThreadPageContent() {
   const initialPrompt = search.prompt?.trim() || undefined;
   const initialProvider = search.provider;
   const initialModel = search.model?.trim() || undefined;
-  const initialReasoningEffort = initialProvider === "xai"
-    ? getAgentReasoningEfforts({ provider: "xai", modelId: initialModel ?? "" })
-        .includes(search.reasoningEffort as CodexReasoningEffort)
-      ? search.reasoningEffort as CodexReasoningEffort
-      : undefined
-    : isCodexReasoningEffortForModel(initialModel, search.reasoningEffort) ? search.reasoningEffort : undefined;
+  const initialReasoningEffort = isAgentReasoningEffortSupported(
+    { provider: initialProvider ?? "openai-codex", modelId: initialModel ?? "" },
+    search.reasoningEffort,
+  ) ? search.reasoningEffort : undefined;
   const diffDeepLink = useMemo(
     () => search.diff
       ? {
@@ -136,59 +44,11 @@ function ProjectThreadPageContent() {
   );
   const project = useQuery(api.projects.get, isAuthenticated ? { projectId } : "skip");
   const thread = useQuery(api.threads.get, isAuthenticated ? { threadId } : "skip");
-  const dbMessages = useQuery(api.messages.listByThread, isAuthenticated ? { threadId } : "skip");
-  const hydrateAssistantParts = useAction(api.messages.hydrateAssistantParts);
   const userSettings = useQuery(api.userSettings.get, isAuthenticated ? {} : "skip");
   const modelProviders = useModelProviders(isAuthenticated);
   const [diffPanelOpen, setDiffPanelOpen] = useState(() => Boolean(diffDeepLink));
   const [diffCount, setDiffCount] = useState(0);
-  const [{ partsByCacheKey: activePartsCache, messageLoadError }, dispatchMessageLoad] = useReducer(
-    messageLoadReducer,
-    INITIAL_MESSAGE_LOAD_STATE,
-  );
-  const lastEffectiveDbMessagesRef = useRef<StoredMessageRow[]>(undefined);
-  const assistantBlobDescriptors = useMemo(
-    () => dbMessages?.map(assistantBlobDescriptor).filter((descriptor): descriptor is AssistantBlobDescriptor =>
-      descriptor !== null,
-    ) ?? [],
-    [dbMessages],
-  );
-  const missingAssistantBlobDescriptors = useMemo(
-    () => assistantBlobDescriptors.filter((descriptor) => activePartsCache[descriptor.cacheKey] === undefined),
-    [activePartsCache, assistantBlobDescriptors],
-  );
-  const effectiveDbMessages = useMemo(() => {
-    if (dbMessages === undefined) {
-      return undefined;
-    }
-
-    if (dbMessages.length === 0) {
-      return EMPTY_STORED_MESSAGES;
-    }
-
-    if (missingAssistantBlobDescriptors.length > 0) {
-      return undefined;
-    }
-
-    return dbMessages.map((message: StoredMessageRow) => {
-      const descriptor = assistantBlobDescriptor(message);
-
-      if (!descriptor) {
-        return message;
-      }
-
-      return {
-        ...message,
-        parts: activePartsCache[descriptor.cacheKey] ?? message.parts,
-      };
-    });
-  }, [activePartsCache, dbMessages, missingAssistantBlobDescriptors.length]);
-  if (effectiveDbMessages !== undefined) {
-    lastEffectiveDbMessagesRef.current = effectiveDbMessages;
-  }
-
-  const displayDbMessages = effectiveDbMessages ?? lastEffectiveDbMessagesRef.current;
-  const initialMessages = useMemo(() => displayDbMessages?.map(toUIMessage) ?? [], [displayDbMessages]);
+  const { dbMessages, initialMessages, messageLoadError } = useThreadMessages(threadId, isAuthenticated);
   const shouldAutoSubmitInitialPrompt = Boolean(
     initialPrompt &&
     dbMessages &&
@@ -198,8 +58,8 @@ function ProjectThreadPageContent() {
     project === undefined ||
     thread === undefined ||
     dbMessages === undefined ||
-    (displayDbMessages === undefined && !messageLoadError);
-  const messageLoadFailed = Boolean(messageLoadError && displayDbMessages === undefined);
+    (initialMessages === undefined && !messageLoadError);
+  const messageLoadFailed = Boolean(messageLoadError && initialMessages === undefined);
   const notFound = !loading && (!project || !thread || thread.projectId !== projectId);
   const projectDisabled = !project || project.sandboxStatus !== "ready";
   const chatDisabled = projectDisabled || !modelProviders.connected;
@@ -208,54 +68,6 @@ function ProjectThreadPageContent() {
   const gitStatusEnabled = project?.sandboxRuntimeStatus === "started"
     && !shouldAutoSubmitInitialPrompt
     && !thread?.isLive;
-
-  useEffect(() => {
-    if (!isAuthenticated || dbMessages === undefined) {
-      dispatchMessageLoad({ type: "reset" });
-      return;
-    }
-
-    if (dbMessages.length === 0 || missingAssistantBlobDescriptors.length === 0) {
-      dispatchMessageLoad({ type: "clearError" });
-      return;
-    }
-
-    let cancelled = false;
-    dispatchMessageLoad({ type: "clearError" });
-
-    void hydrateAssistantParts({
-      threadId,
-      blobs: missingAssistantBlobDescriptors.map(({ cacheKey, ...descriptor }) => descriptor),
-    })
-      .then((parts) => {
-        if (cancelled) {
-          return;
-        }
-
-        dispatchMessageLoad({ type: "loaded", parts });
-      })
-      .catch((error) => {
-        if (cancelled) {
-          return;
-        }
-
-        console.error("Failed to load thread messages", error);
-        dispatchMessageLoad({
-          type: "failed",
-          error: error instanceof Error ? error : new Error("Could not load thread messages."),
-        });
-      });
-
-    return () => {
-      cancelled = true;
-    };
-  }, [
-    dbMessages,
-    hydrateAssistantParts,
-    isAuthenticated,
-    missingAssistantBlobDescriptors,
-    threadId,
-  ]);
 
   useEffect(() => {
     setDiffPanelOpen(Boolean(diffDeepLink));
@@ -405,39 +217,37 @@ function ProjectThreadPageContent() {
       </nav>
 
       <main className="relative flex min-h-0 flex-1 flex-col overflow-hidden">
-        <PierreDiffWorkerPoolProvider>
-          {notFound ? (
-            <div className="border border-border p-5 text-sm text-muted-foreground">Thread not found.</div>
-          ) : loading ? (
-            <section className="min-h-0 w-full min-w-0 flex-1">
-              <Loader />
-            </section>
-          ) : messageLoadFailed ? (
-            <div className="border border-border p-5 text-sm text-muted-foreground">
-              Could not load thread messages.
-            </div>
-          ) : (
-            <ThreadChat
-              projectId={projectId}
-              threadId={threadId}
-              currentRunId={thread?.currentRunId}
-              initialMessages={initialMessages}
-              initialPrompt={shouldAutoSubmitInitialPrompt ? initialPrompt : undefined}
-              initialProvider={initialModel ? initialProvider : thread?.agentProvider}
-              initialModel={initialModel ?? thread?.agentModel}
-              initialReasoningEffort={initialReasoningEffort ?? thread?.agentReasoningEffort}
-              disabled={chatDisabled}
-              modelConnectionIssue={modelConnectionIssue}
-              diffPanelOpen={diffPanelOpen}
-              diffDeepLink={diffDeepLink}
-              demoRecordingExperimentEnabled={demoRecordingExperimentEnabled}
-              onDiffPanelOpenChange={handleDiffPanelOpenChange}
-              onDiffCountChange={handleDiffCountChange}
-              thread={thread}
-              gitStatusEnabled={gitStatusEnabled}
-            />
-          )}
-        </PierreDiffWorkerPoolProvider>
+        {notFound ? (
+          <div className="border border-border p-5 text-sm text-muted-foreground">Thread not found.</div>
+        ) : loading ? (
+          <section className="min-h-0 w-full min-w-0 flex-1">
+            <Loader />
+          </section>
+        ) : messageLoadFailed ? (
+          <div className="border border-border p-5 text-sm text-muted-foreground">
+            Could not load thread messages.
+          </div>
+        ) : (
+          <ThreadChat
+            projectId={projectId}
+            threadId={threadId}
+            currentRunId={thread?.currentRunId}
+            initialMessages={initialMessages ?? []}
+            initialPrompt={shouldAutoSubmitInitialPrompt ? initialPrompt : undefined}
+            initialProvider={initialModel ? initialProvider : thread?.agentProvider}
+            initialModel={initialModel ?? thread?.agentModel}
+            initialReasoningEffort={initialReasoningEffort ?? thread?.agentReasoningEffort}
+            disabled={chatDisabled}
+            modelConnectionIssue={modelConnectionIssue}
+            diffPanelOpen={diffPanelOpen}
+            diffDeepLink={diffDeepLink}
+            demoRecordingExperimentEnabled={demoRecordingExperimentEnabled}
+            onDiffPanelOpenChange={handleDiffPanelOpenChange}
+            onDiffCountChange={handleDiffCountChange}
+            thread={thread}
+            gitStatusEnabled={gitStatusEnabled}
+          />
+        )}
       </main>
     </div>
   );
