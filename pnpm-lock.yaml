@@ -274,14 +274,14 @@ importers:
         specifier: 4.5.11
         version: 4.5.11(ai@7.0.183(zod@4.6.7))(react@19.2.5)(zod@4.6.7)
       '@workos-inc/node':
-        specifier: ^9.3.0
-        version: 9.3.0
+        specifier: ^12.4.0
+        version: 12.4.0
       '@workos-inc/widgets':
         specifier: ^1.12.0
         version: 1.12.0(@radix-ui/themes@3.3.0(@types/react-dom@19.2.3(@types/react@19.2.14))(@types/react@19.2.14)(react-dom@19.2.5(react@19.2.5))(react@19.2.5))(@tanstack/react-query@5.100.8(react@19.2.5))(@types/react-dom@19.2.3(@types/react@19.2.14))(@types/react@19.2.14)(react-dom@19.2.5(react@19.2.5))(react@19.2.5)(swr@2.4.1(react@19.2.5))
       '@workos/authkit-tanstack-react-start':
-        specifier: ^0.8.2
-        version: 0.8.2(@tanstack/react-router@1.170.44(react-dom@19.2.5(react@19.2.5))(react@19.2.5))(@tanstack/react-start@1.169.1(@voidzero-dev/vite-plus-core@1.1.0(@types/node@22.19.19)(esbuild@0.28.2)(jiti@2.7.0)(terser@5.49.0)(tsx@4.23.12)(typescript@7.0.2)(yaml@2.9.0))(esbuild@0.28.2)(react-dom@19.2.5(react@19.2.5))(react@19.2.5)(rolldown@1.0.3))(react-dom@19.2.5(react@19.2.5))(react@19.2.5)(typescript@7.0.2)
+        specifier: ^0.12.1
+        version: 0.12.1(@tanstack/react-router@1.170.44(react-dom@19.2.5(react@19.2.5))(react@19.2.5))(@tanstack/react-start@1.169.1(@voidzero-dev/vite-plus-core@1.1.0(@types/node@22.19.19)(esbuild@0.28.2)(jiti@2.7.0)(terser@5.49.0)(tsx@4.23.12)(typescript@7.0.2)(yaml@2.9.0))(esbuild@0.28.2)(react-dom@19.2.5(react@19.2.5))(react@19.2.5)(rolldown@1.0.3))(@workos-inc/node@12.4.0)(react-dom@19.2.5(react@19.2.5))(react@19.2.5)(typescript@7.0.2)
       '@xterm/addon-fit':
         specifier: ^0.11.0
         version: 0.11.0
@@ -5658,12 +5658,8 @@ packages:
   '@workflow/serde@4.1.0':
     resolution: {integrity: sha512-pav4F2BoirECWR7Nf1TKt+2eETcBj7jj4cBefQ8VXQCA6NPkaKeLfj/zMgi+3zYV5ZIBT4GuUiphsj0/b9hPQQ==}
 
-  '@workos-inc/node@8.13.0':
-    resolution: {integrity: sha512-NgQKHpwh8AbT4KvAsW91Y+4f4jja2IvFPQ5atcy5NUxUMVRgXzRFEee3erawfXrTmiCVqJjd9PljHySKBXmHKQ==}
-    engines: {node: '>=20.15.0'}
-
-  '@workos-inc/node@9.3.0':
-    resolution: {integrity: sha512-QFNl3ixF59L+vlTWPE5ix2EKhxJTVb5aALcA14PqB1zHpnGi4wC5i+YTyUJ08u4xw8e36MpZsvkDRoqsDpt+5w==}
+  '@workos-inc/node@12.4.0':
+    resolution: {integrity: sha512-bFpXWRTc4HR3uRaaB1mZiq5tl7aR4MVaao45b4GxEfgK8aLEjHI01oPStn7AjW7iQt8S6vSO2igFBF/MkPhyRg==}
     engines: {node: '>=22.11.0'}
 
   '@workos-inc/widgets@1.12.0':
@@ -5678,16 +5674,19 @@ packages:
       swr:
         optional: true
 
-  '@workos/authkit-session@0.5.1':
-    resolution: {integrity: sha512-4nyHhxEfztJmmruMhefmxu/b2ElzswjlUZH/fub1GFXtLN1RNmT552L/VbV0by5ailiJYJ3gk7LJQ61obKHZLw==}
-    engines: {node: '>=20.0.0'}
-
-  '@workos/authkit-tanstack-react-start@0.8.2':
-    resolution: {integrity: sha512-WXow2hqmfeHPbEUvXT1LDe+LDqX+fiAtHcpMujhGoXR/TK7FhnPvPUcEMkihfknCJKBxnyOi4zkk1xtgkqRFUA==}
+  '@workos/authkit-session@0.9.1':
+    resolution: {integrity: sha512-kBAUC2/3aMDnPVmJjIG/DR5StG+U8NHNFp16KvJH+o7leS8fPFD4e7uINtuacYUk0N92EUrKf+po++rv0iu9Sg==}
     engines: {node: '>=20.0.0'}
     peerDependencies:
+      '@workos-inc/node': ^8.0.0 || ^9.0.0 || ^10.0.0 || ^11.0.0 || ^12.0.0
+
+  '@workos/authkit-tanstack-react-start@0.12.1':
+    resolution: {integrity: sha512-mFWj1gO/+IKGyiB+h1Md0Jx3J2UH8bAWpoRTnyscA2P/8HLh/coSGZG81Y2mg1QCydqr3dH5ofzU7ZF/qoFOuw==}
+    engines: {node: '>=22.12.0'}
+    peerDependencies:
       '@tanstack/react-router': '>=1.0.0'
-      '@tanstack/react-start': '>=1.0.0'
+      '@tanstack/react-start': '>=1.168.25'
+      '@workos-inc/node': ^10.7.0 || ^11.0.0 || ^12.0.0
       react: ^18.0 || ^19.0
       react-dom: ^18.0 || ^19.0
 
@@ -7066,9 +7065,6 @@ packages:
   event-target-shim@5.0.1:
     resolution: {integrity: sha512-i/2XbnSz/uxRCU6+NdVJgKWDTM427+MqYbkQzD321DuCQJUqOuJKIA0IM2+W2xtYHdKOmZ4dR6fExsd4SXL+WQ==}
     engines: {node: '>=6'}
-
-  eventemitter3@5.0.4:
-    resolution: {integrity: sha512-mlsTRyGaPBjPedk6Bvw+aqbsXDtoAyAzm5MO7JgU+yVRyMQ5O8bD4Kcci7BS85f93veegeCPkL8R4GLClnjLFw==}
 
   events@3.3.0:
     resolution: {integrity: sha512-mQw+2fkQbALzQ7V0MY0IqdnXNOeTtP4r0lN9z7AAawCXgqea7bDii20AYrIBrFd/Hx0M2Ocz6S111CaFkUcb0Q==}
@@ -13522,7 +13518,7 @@ snapshots:
   '@opencoredev/sandbox-sdk@1.4.0(ai@7.0.183(zod@4.6.7))(vitest@5.0.3)(zod@4.6.7)':
     optionalDependencies:
       ai: 7.0.183(zod@4.6.7)
-      vitest: 5.0.3(@opentelemetry/api@1.9.1)(@types/node@20.19.39)(@vitest/browser-preview@5.0.3)(@vitest/ui@5.0.3(vitest@5.0.3))(jsdom@28.1.0(@noble/hashes@1.8.0))(msw@2.13.4(@types/node@20.19.39)(typescript@7.0.2))(vite@8.0.12(@types/node@20.19.39)(esbuild@0.28.2)(jiti@2.7.0)(terser@5.49.0)(tsx@4.23.12)(yaml@2.9.0))
+      vitest: 5.0.3(@opentelemetry/api@1.9.1)(@types/node@20.19.39)(@vitest/browser-preview@5.0.3)(@vitest/ui@5.0.3)(jsdom@28.1.0(@noble/hashes@1.8.0))(msw@2.13.4(@types/node@20.19.39)(typescript@7.0.2))(vite@8.0.12(@types/node@20.19.39)(esbuild@0.28.2)(jiti@2.7.0)(terser@5.49.0)(tsx@4.23.12)(yaml@2.9.0))
       zod: 4.6.7
 
   '@opentelemetry/api-logs@0.218.0':
@@ -16514,7 +16510,7 @@ snapshots:
       '@testing-library/dom': 10.4.1
       '@testing-library/user-event': 14.6.7(@testing-library/dom@10.4.1)
       '@vitest/browser': 5.0.3(@voidzero-dev/vite-plus-core@1.1.0(@types/node@20.19.39)(esbuild@0.28.2)(jiti@2.7.0)(terser@5.49.0)(tsx@4.23.12)(typescript@7.0.2)(yaml@2.9.0))(msw@2.13.4(@types/node@20.19.39)(typescript@7.0.2))(vitest@5.0.3)
-      vitest: 5.0.3(@opentelemetry/api@1.9.1)(@types/node@20.19.39)(@vitest/browser-preview@5.0.3)(@vitest/ui@5.0.3(vitest@5.0.3))(@voidzero-dev/vite-plus-core@1.1.0(@types/node@20.19.39)(esbuild@0.28.2)(jiti@2.7.0)(terser@5.49.0)(tsx@4.23.12)(typescript@7.0.2)(yaml@2.9.0))(jsdom@28.1.0(@noble/hashes@1.8.0))(msw@2.13.4(@types/node@20.19.39)(typescript@7.0.2))
+      vitest: 5.0.3(@opentelemetry/api@1.9.1)(@types/node@20.19.39)(@vitest/browser-preview@5.0.3)(@vitest/ui@5.0.3)(jsdom@28.1.0(@noble/hashes@1.8.0))(msw@2.13.4(@types/node@20.19.39)(typescript@7.0.2))(vite@8.0.12(@types/node@20.19.39)(esbuild@0.28.2)(jiti@2.7.0)(terser@5.49.0)(tsx@4.23.12)(yaml@2.9.0))
     transitivePeerDependencies:
       - bufferutil
       - msw
@@ -16550,7 +16546,7 @@ snapshots:
       '@testing-library/dom': 10.4.1
       '@testing-library/user-event': 14.6.7(@testing-library/dom@10.4.1)
       '@vitest/browser': 5.0.3(msw@2.13.4(@types/node@20.19.39)(typescript@7.0.2))(vite@8.0.12(@types/node@20.19.39)(esbuild@0.28.2)(jiti@2.7.0)(terser@5.49.0)(tsx@4.23.12)(yaml@2.9.0))(vitest@5.0.3)
-      vitest: 5.0.3(@opentelemetry/api@1.9.1)(@types/node@20.19.39)(@vitest/browser-preview@5.0.3)(@vitest/ui@5.0.3(vitest@5.0.3))(jsdom@28.1.0(@noble/hashes@1.8.0))(msw@2.13.4(@types/node@20.19.39)(typescript@7.0.2))(vite@8.0.12(@types/node@20.19.39)(esbuild@0.28.2)(jiti@2.7.0)(terser@5.49.0)(tsx@4.23.12)(yaml@2.9.0))
+      vitest: 5.0.3(@opentelemetry/api@1.9.1)(@types/node@20.19.39)(@vitest/browser-preview@5.0.3)(@vitest/ui@5.0.3)(jsdom@28.1.0(@noble/hashes@1.8.0))(msw@2.13.4(@types/node@20.19.39)(typescript@7.0.2))(vite@8.0.12(@types/node@20.19.39)(esbuild@0.28.2)(jiti@2.7.0)(terser@5.49.0)(tsx@4.23.12)(yaml@2.9.0))
     transitivePeerDependencies:
       - bufferutil
       - msw
@@ -16581,7 +16577,7 @@ snapshots:
       pngjs: 7.0.0
       sirv: 3.0.2
       tinyrainbow: 3.2.0
-      vitest: 5.0.3(@opentelemetry/api@1.9.1)(@types/node@20.19.39)(@vitest/browser-preview@5.0.3)(@vitest/ui@5.0.3(vitest@5.0.3))(@voidzero-dev/vite-plus-core@1.1.0(@types/node@20.19.39)(esbuild@0.28.2)(jiti@2.7.0)(terser@5.49.0)(tsx@4.23.12)(typescript@7.0.2)(yaml@2.9.0))(jsdom@28.1.0(@noble/hashes@1.8.0))(msw@2.13.4(@types/node@20.19.39)(typescript@7.0.2))
+      vitest: 5.0.3(@opentelemetry/api@1.9.1)(@types/node@20.19.39)(@vitest/browser-preview@5.0.3)(@vitest/ui@5.0.3)(jsdom@28.1.0(@noble/hashes@1.8.0))(msw@2.13.4(@types/node@20.19.39)(typescript@7.0.2))(vite@8.0.12(@types/node@20.19.39)(esbuild@0.28.2)(jiti@2.7.0)(terser@5.49.0)(tsx@4.23.12)(yaml@2.9.0))
       ws: 8.21.3
     transitivePeerDependencies:
       - bufferutil
@@ -16635,7 +16631,7 @@ snapshots:
       pngjs: 7.0.0
       sirv: 3.0.2
       tinyrainbow: 3.2.0
-      vitest: 5.0.3(@opentelemetry/api@1.9.1)(@types/node@20.19.39)(@vitest/browser-preview@5.0.3)(@vitest/ui@5.0.3(vitest@5.0.3))(jsdom@28.1.0(@noble/hashes@1.8.0))(msw@2.13.4(@types/node@20.19.39)(typescript@7.0.2))(vite@8.0.12(@types/node@20.19.39)(esbuild@0.28.2)(jiti@2.7.0)(terser@5.49.0)(tsx@4.23.12)(yaml@2.9.0))
+      vitest: 5.0.3(@opentelemetry/api@1.9.1)(@types/node@20.19.39)(@vitest/browser-preview@5.0.3)(@vitest/ui@5.0.3)(jsdom@28.1.0(@noble/hashes@1.8.0))(msw@2.13.4(@types/node@20.19.39)(typescript@7.0.2))(vite@8.0.12(@types/node@20.19.39)(esbuild@0.28.2)(jiti@2.7.0)(terser@5.49.0)(tsx@4.23.12)(yaml@2.9.0))
       ws: 8.21.3
     transitivePeerDependencies:
       - bufferutil
@@ -16702,7 +16698,6 @@ snapshots:
     optionalDependencies:
       msw: 2.13.4(@types/node@20.19.39)(typescript@7.0.2)
       vite: 8.0.12(@types/node@20.19.39)(esbuild@0.28.2)(jiti@2.7.0)(terser@5.49.0)(tsx@4.23.12)(yaml@2.9.0)
-    optional: true
 
   '@vitest/mocker@5.0.3(msw@2.13.4(@types/node@24.12.2)(typescript@7.0.2))(vite@8.0.12(@types/node@24.12.2)(esbuild@0.28.2)(jiti@2.7.0)(terser@5.49.0)(tsx@4.23.12)(yaml@2.9.0))':
     dependencies:
@@ -16735,7 +16730,7 @@ snapshots:
       pathe: 2.0.3
       sirv: 3.0.2
       tinyrainbow: 3.2.0
-      vitest: 5.0.3(@opentelemetry/api@1.9.1)(@types/node@20.19.39)(@vitest/browser-preview@5.0.3)(@vitest/ui@5.0.3(vitest@5.0.3))(@voidzero-dev/vite-plus-core@1.1.0(@types/node@20.19.39)(esbuild@0.28.2)(jiti@2.7.0)(terser@5.49.0)(tsx@4.23.12)(typescript@7.0.2)(yaml@2.9.0))(jsdom@28.1.0(@noble/hashes@1.8.0))(msw@2.13.4(@types/node@20.19.39)(typescript@7.0.2))
+      vitest: 5.0.3(@opentelemetry/api@1.9.1)(@types/node@22.19.19)(@vitest/browser-preview@5.0.3)(@vitest/ui@5.0.3(vitest@5.0.3))(@voidzero-dev/vite-plus-core@1.1.0(@types/node@22.19.19)(esbuild@0.28.2)(jiti@2.7.0)(terser@5.49.0)(tsx@4.23.12)(typescript@7.0.2)(yaml@2.9.0))(jsdom@28.1.0(@noble/hashes@1.8.0))(msw@2.13.4(@types/node@22.19.19)(typescript@7.0.2))
 
   '@vitest/utils@5.0.3':
     dependencies:
@@ -16847,13 +16842,7 @@ snapshots:
 
   '@workflow/serde@4.1.0': {}
 
-  '@workos-inc/node@8.13.0':
-    dependencies:
-      eventemitter3: 5.0.4
-
-  '@workos-inc/node@9.3.0':
-    dependencies:
-      eventemitter3: 5.0.4
+  '@workos-inc/node@12.4.0': {}
 
   '@workos-inc/widgets@1.12.0(@radix-ui/themes@3.3.0(@types/react-dom@19.2.3(@types/react@19.2.14))(@types/react@19.2.14)(react-dom@19.2.5(react@19.2.5))(react@19.2.5))(@tanstack/react-query@5.100.8(react@19.2.5))(@types/react-dom@19.2.3(@types/react@19.2.14))(@types/react@19.2.14)(react-dom@19.2.5(react@19.2.5))(react@19.2.5)(swr@2.4.1(react@19.2.5))':
     dependencies:
@@ -16872,20 +16861,21 @@ snapshots:
       - '@types/react'
       - '@types/react-dom'
 
-  '@workos/authkit-session@0.5.1(typescript@7.0.2)':
+  '@workos/authkit-session@0.9.1(@workos-inc/node@12.4.0)(typescript@7.0.2)':
     dependencies:
-      '@workos-inc/node': 8.13.0
+      '@workos-inc/node': 12.4.0
       iron-webcrypto: 2.0.0
       jose: 6.2.5
       valibot: 1.4.0(typescript@7.0.2)
     transitivePeerDependencies:
       - typescript
 
-  '@workos/authkit-tanstack-react-start@0.8.2(@tanstack/react-router@1.170.44(react-dom@19.2.5(react@19.2.5))(react@19.2.5))(@tanstack/react-start@1.169.1(@voidzero-dev/vite-plus-core@1.1.0(@types/node@22.19.19)(esbuild@0.28.2)(jiti@2.7.0)(terser@5.49.0)(tsx@4.23.12)(typescript@7.0.2)(yaml@2.9.0))(esbuild@0.28.2)(react-dom@19.2.5(react@19.2.5))(react@19.2.5)(rolldown@1.0.3))(react-dom@19.2.5(react@19.2.5))(react@19.2.5)(typescript@7.0.2)':
+  '@workos/authkit-tanstack-react-start@0.12.1(@tanstack/react-router@1.170.44(react-dom@19.2.5(react@19.2.5))(react@19.2.5))(@tanstack/react-start@1.169.1(@voidzero-dev/vite-plus-core@1.1.0(@types/node@22.19.19)(esbuild@0.28.2)(jiti@2.7.0)(terser@5.49.0)(tsx@4.23.12)(typescript@7.0.2)(yaml@2.9.0))(esbuild@0.28.2)(react-dom@19.2.5(react@19.2.5))(react@19.2.5)(rolldown@1.0.3))(@workos-inc/node@12.4.0)(react-dom@19.2.5(react@19.2.5))(react@19.2.5)(typescript@7.0.2)':
     dependencies:
       '@tanstack/react-router': 1.170.44(react-dom@19.2.5(react@19.2.5))(react@19.2.5)
       '@tanstack/react-start': 1.169.1(@voidzero-dev/vite-plus-core@1.1.0(@types/node@22.19.19)(esbuild@0.28.2)(jiti@2.7.0)(terser@5.49.0)(tsx@4.23.12)(typescript@7.0.2)(yaml@2.9.0))(esbuild@0.28.2)(react-dom@19.2.5(react@19.2.5))(react@19.2.5)(rolldown@1.0.3)
-      '@workos/authkit-session': 0.5.1(typescript@7.0.2)
+      '@workos-inc/node': 12.4.0
+      '@workos/authkit-session': 0.9.1(@workos-inc/node@12.4.0)(typescript@7.0.2)
       react: 19.2.5
       react-dom: 19.2.5(react@19.2.5)
     transitivePeerDependencies:
@@ -18273,8 +18263,6 @@ snapshots:
   event-target-polyfill@0.0.4: {}
 
   event-target-shim@5.0.1: {}
-
-  eventemitter3@5.0.4: {}
 
   events@3.3.0: {}
 
@@ -22675,7 +22663,6 @@ snapshots:
       terser: 5.49.0
       tsx: 4.23.12
       yaml: 2.9.0
-    optional: true
 
   vite@8.0.12(@types/node@24.12.2)(esbuild@0.28.2)(jiti@2.7.0)(terser@5.49.0)(tsx@4.23.12)(yaml@2.9.0):
     dependencies:
@@ -22716,13 +22703,13 @@ snapshots:
     optionalDependencies:
       '@opentelemetry/api': 1.9.1
       '@types/node': 20.19.39
-      '@vitest/browser-preview': 5.0.3(@voidzero-dev/vite-plus-core@1.1.0(@types/node@20.19.39)(esbuild@0.28.2)(jiti@2.7.0)(terser@5.49.0)(tsx@4.23.12)(typescript@7.0.2)(yaml@2.9.0))(msw@2.13.4(@types/node@20.19.39)(typescript@7.0.2))(vitest@5.0.3)
+      '@vitest/browser-preview': 5.0.3(msw@2.13.4(@types/node@20.19.39)(typescript@7.0.2))(vite@8.0.12(@types/node@20.19.39)(esbuild@0.28.2)(jiti@2.7.0)(terser@5.49.0)(tsx@4.23.12)(yaml@2.9.0))(vitest@5.0.3)
       '@vitest/ui': 5.0.3(vitest@5.0.3)
       jsdom: 28.1.0(@noble/hashes@1.8.0)
     transitivePeerDependencies:
       - msw
 
-  vitest@5.0.3(@opentelemetry/api@1.9.1)(@types/node@20.19.39)(@vitest/browser-preview@5.0.3)(@vitest/ui@5.0.3(vitest@5.0.3))(jsdom@28.1.0(@noble/hashes@1.8.0))(msw@2.13.4(@types/node@20.19.39)(typescript@7.0.2))(vite@8.0.12(@types/node@20.19.39)(esbuild@0.28.2)(jiti@2.7.0)(terser@5.49.0)(tsx@4.23.12)(yaml@2.9.0)):
+  vitest@5.0.3(@opentelemetry/api@1.9.1)(@types/node@20.19.39)(@vitest/browser-preview@5.0.3)(@vitest/ui@5.0.3)(jsdom@28.1.0(@noble/hashes@1.8.0))(msw@2.13.4(@types/node@20.19.39)(typescript@7.0.2))(vite@8.0.12(@types/node@20.19.39)(esbuild@0.28.2)(jiti@2.7.0)(terser@5.49.0)(tsx@4.23.12)(yaml@2.9.0)):
     dependencies:
       '@types/chai': 5.2.3
       '@vitest/mocker': 5.0.3(msw@2.13.4(@types/node@20.19.39)(typescript@7.0.2))(vite@8.0.12(@types/node@20.19.39)(esbuild@0.28.2)(jiti@2.7.0)(terser@5.49.0)(tsx@4.23.12)(yaml@2.9.0))
@@ -22746,7 +22733,6 @@ snapshots:
       jsdom: 28.1.0(@noble/hashes@1.8.0)
     transitivePeerDependencies:
       - msw
-    optional: true
 
   vitest@5.0.3(@opentelemetry/api@1.9.1)(@types/node@22.19.19)(@vitest/browser-preview@5.0.3)(@vitest/ui@5.0.3(vitest@5.0.3))(@voidzero-dev/vite-plus-core@1.1.0(@types/node@22.19.19)(esbuild@0.28.2)(jiti@2.7.0)(terser@5.49.0)(tsx@4.23.12)(typescript@7.0.2)(yaml@2.9.0))(jsdom@28.1.0(@noble/hashes@1.8.0))(msw@2.13.4(@types/node@22.19.19)(typescript@7.0.2)):
     dependencies:
