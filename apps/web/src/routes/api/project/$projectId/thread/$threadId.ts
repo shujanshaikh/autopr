@@ -15,6 +15,7 @@ import {
   NO_STORE_HEADERS,
   persistedThreadWorkspace,
   readySandbox,
+  respondWithApiErrors,
   resolveThreadWorkspace,
   toApiError,
 } from "#/lib/api-route-server";
@@ -339,9 +340,11 @@ async function POST(request: Request, params: ThreadParams) {
       const status = APICallError.isInstance(error) && error.statusCode && error.statusCode >= 400 && error.statusCode <= 599
         ? error.statusCode
         : 500;
-      return flatErrorResponse(error instanceof ApiError
-        ? error
-        : new ApiError(status, "TITLE_GENERATION_FAILED", safeErrorMessage(error, "Could not generate the thread title.")));
+      return flatErrorResponse(toApiError(error, {
+        status,
+        code: "TITLE_GENERATION_FAILED",
+        message: "Could not generate the thread title.",
+      }));
     }
   }
 
@@ -380,9 +383,9 @@ async function POST(request: Request, params: ThreadParams) {
 export const Route = createFileRoute("/api/project/$projectId/thread/$threadId")({
   server: {
     handlers: {
-      GET: ({ request, params }) => GET(request, params),
-      POST: ({ request, params }) => POST(request, params),
-      DELETE: ({ request, params }) => DELETE(request, params),
+      GET: ({ request, params }) => respondWithApiErrors(() => GET(request, params)),
+      POST: ({ request, params }) => respondWithApiErrors(() => POST(request, params)),
+      DELETE: ({ request, params }) => respondWithApiErrors(() => DELETE(request, params)),
     },
   },
 });

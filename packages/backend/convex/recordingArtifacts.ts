@@ -70,6 +70,9 @@ export const markUploadingInternal = internalMutation({
     uploadAttemptId: v.optional(v.string()),
   }),
   handler: async (ctx, args) => {
+    // The thread may have been deleted while the recording was being read.
+    const thread = await requireOwnedThread(ctx, args.threadId, args.authorId);
+    if (thread.projectId !== args.projectId) throw new ConvexError({ code: "UNAUTHORIZED" });
     const now = Date.now();
     const existing = await ctx.db
       .query("recordingArtifacts")
@@ -137,14 +140,16 @@ export const markUploadedInternal = internalMutation({
     durationSeconds: v.optional(v.number()),
     uploadAttemptId: v.string(),
   },
-  returns: v.object({ applied: v.boolean() }),
+  returns: v.object({ applied: v.boolean(), deleted: v.optional(v.boolean()) }),
   handler: async (ctx, args) => {
     const artifact = await ctx.db
       .query("recordingArtifacts")
       .withIndex("by_thread_recording", (q) => q.eq("threadId", args.threadId).eq("recordingId", args.recordingId))
       .first();
 
-    if (!artifact || artifact.authorId !== args.authorId || artifact.projectId !== args.projectId) {
+    // Deleting the thread removed the reservation while the upload ran.
+    if (!artifact) return { applied: false, deleted: true };
+    if (artifact.authorId !== args.authorId || artifact.projectId !== args.projectId) {
       throw new ConvexError({ code: "UNAUTHORIZED" });
     }
     if (artifact.status !== "uploading" || artifact.uploadAttemptId !== args.uploadAttemptId) {
@@ -185,7 +190,8 @@ export const markFailedInternal = internalMutation({
       .withIndex("by_thread_recording", (q) => q.eq("threadId", args.threadId).eq("recordingId", args.recordingId))
       .first();
 
-    if (!artifact || artifact.authorId !== args.authorId || artifact.projectId !== args.projectId) {
+    if (!artifact) return null;
+    if (artifact.authorId !== args.authorId || artifact.projectId !== args.projectId) {
       throw new ConvexError({ code: "UNAUTHORIZED" });
     }
     if (artifact.status !== "uploading" || artifact.uploadAttemptId !== args.uploadAttemptId) {

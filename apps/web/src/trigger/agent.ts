@@ -78,6 +78,8 @@ function releaseAgentModelGrant(payload: AgentTaskPayload) {
   let released = releasedGrants.get(payload);
   if (!released) {
     released = revokeAgentModelGrant(payload.options.model).catch((error) => {
+      // A later hook retries a failed revocation.
+      releasedGrants.delete(payload);
       console.error("Failed to revoke the model credential grant", error);
     });
     releasedGrants.set(payload, released);

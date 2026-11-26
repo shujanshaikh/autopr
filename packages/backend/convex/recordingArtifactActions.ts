@@ -281,6 +281,10 @@ export const ensureUploaded = action({
         uploadAttemptId,
       });
 
+      if (completion.deleted) {
+        await r2.deleteObject(r2ActionCtx(ctx), r2Key);
+        throw new ConvexError({ code: "THREAD_NOT_FOUND", message: "The thread was deleted." });
+      }
       if (!completion.applied) {
         const latest = await ctx.runQuery(internal.recordingArtifacts.getForUploadInternal, {
           authorId,

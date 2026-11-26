@@ -2,6 +2,7 @@ import { describe, expect, it, vi } from "vite-plus/test";
 
 import { fakeDb, handlerOf } from "./lib/fakeDb.test-helper";
 import { settleAgentSessionTurnInternal } from "./messages";
+import { markUploadedInternal, markUploadingInternal } from "./recordingArtifacts";
 import { removeInternal as removeProject } from "./projects";
 import { removeInternal as removeThread } from "./threads";
 
@@ -33,7 +34,7 @@ function seededContext() {
 }
 
 describe("removing a thread", () => {
-  it("deletes everything the thread owns, including recordings, images, and their R2 objects", async () => {
+  it("deletes everything the thread owns, including recordings and their R2 objects, but keeps uploads", async () => {
     const { ctx, rows, deletedObjects } = seededContext();
 
     await handlerOf(removeThread)(ctx, { authorId: "author-1", threadId: "thread-1" });
@@ -42,8 +43,8 @@ describe("removing a thread", () => {
     expect(rows("messages").map((message) => message.messageId)).toEqual(["user-2"]);
     expect(rows("gitOperations").map((operation) => operation.operationId)).toEqual(["operation-2"]);
     expect(rows("recordingArtifacts")).toEqual([]);
-    expect(rows("uploadedImages").map((image) => image.key)).toEqual(["image-unrelated"]);
-    expect(deletedObjects()).toEqual(["image-1", "parts-1", "video-1"]);
+    expect(rows("uploadedImages").map((image) => image.key)).toEqual(["image-1", "image-unrelated"]);
+    expect(deletedObjects()).toEqual(["parts-1", "video-1"]);
   });
 
   it("refuses another author's thread", async () => {
@@ -63,8 +64,8 @@ describe("removing a project", () => {
     for (const table of ["projects", "threads", "messages", "gitOperations", "recordingArtifacts"]) {
       expect(rows(table)).toEqual([]);
     }
-    expect(rows("uploadedImages").map((image) => image.key)).toEqual(["image-unrelated"]);
-    expect(deletedObjects()).toEqual(["image-1", "parts-1", "video-1"]);
+    expect(rows("uploadedImages").map((image) => image.key)).toEqual(["image-1", "image-unrelated"]);
+    expect(deletedObjects()).toEqual(["parts-1", "video-1"]);
   });
 });
 
@@ -85,5 +86,25 @@ describe("ending a session-transport turn", () => {
       gitStatusInvalidationReason: "agent_changes",
       agentSessionPersistenceTokenHashes: undefined,
     });
+  });
+});
+
+describe("uploading a recording while its thread is deleted", () => {
+  const upload = { ...owner, threadId: "thread-1", recordingId: "recording-2", r2Key: "video-2", uploadAttemptId: "attempt-1" };
+
+  it("refuses to reserve an upload for a deleted thread", async () => {
+    const { ctx, rows } = seededContext();
+    await handlerOf(removeThread)(ctx, { authorId: "author-1", threadId: "thread-1" });
+
+    await expect(handlerOf(markUploadingInternal)(ctx, upload)).rejects.toThrow("UNAUTHORIZED");
+    expect(rows("recordingArtifacts")).toEqual([]);
+  });
+
+  it("reports the deletion when the thread goes away mid-upload", async () => {
+    const { ctx } = seededContext();
+    await handlerOf(markUploadingInternal)(ctx, upload);
+    await handlerOf(removeThread)(ctx, { authorId: "author-1", threadId: "thread-1" });
+
+    await expect(handlerOf(markUploadedInternal)(ctx, upload)).resolves.toEqual({ applied: false, deleted: true });
   });
 });

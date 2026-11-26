@@ -4,6 +4,7 @@ vi.mock("@tanstack/react-start/server", () => ({ getRequestHeader: () => undefin
 vi.mock("@workos/authkit-tanstack-react-start", () => ({ getAuth: async () => ({ user: null }) }));
 
 import { Route as GrokStatusRoute } from "#/routes/api/grok/status";
+import { Route as ThreadRoute } from "#/routes/api/project/$projectId/thread/$threadId";
 import { loadThread, persistedThreadWorkspace, respondWithApiErrors } from "./api-route-server";
 
 describe("signed-out requests", () => {
@@ -19,6 +20,21 @@ describe("signed-out requests", () => {
     const handlers = GrokStatusRoute.options.server?.handlers;
     if (!handlers || typeof handlers === "function") throw new Error("Expected GET handlers.");
     expect(await handlers.GET?.({} as never)).toMatchObject({ status: 401 });
+  });
+
+  it("answer 401 when deleting or titling a thread", async () => {
+    const handlers = ThreadRoute.options.server?.handlers;
+    if (!handlers || typeof handlers === "function") throw new Error("Expected thread handlers.");
+    const params = { projectId: "project-1", threadId: "thread-1" };
+    const request = (body?: unknown) => new Request("http://autopr.test/api/project/project-1/thread/thread-1", {
+      method: body ? "POST" : "DELETE",
+      body: body ? JSON.stringify(body) : undefined,
+    });
+    expect(await handlers.DELETE?.({ request: request(), params } as never)).toMatchObject({ status: 401 });
+    expect(await handlers.POST?.({
+      request: request({ action: "generate_title", message: "Fix the login flow" }),
+      params,
+    } as never)).toMatchObject({ status: 401 });
   });
 });
 
