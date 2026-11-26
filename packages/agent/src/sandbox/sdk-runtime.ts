@@ -24,11 +24,19 @@ const RESUME_TIMEOUT_MS = 3 * 60_000;
 const RESUME_POLL_MS = 2_000;
 
 const factories: Record<SdkSandboxProvider, () => Provider> = {
-  // Boat's default one-hour lifetime counts from creation, not activity; the
-  // idle timeout below stops an unused sandbox instead.
-  boat: () => boat({ ttlSeconds: null }),
+  boat: () => boat(),
   freestyle: () => freestyle(),
   instabox: () => instabox(),
+};
+
+/**
+ * Minutes until an unused sandbox stops. Boat has no idle timer: it stops a
+ * sandbox one hour after it starts or resumes, and the next turn resumes it.
+ */
+const autoStopMinutes: Record<SdkSandboxProvider, number> = {
+  boat: 60,
+  freestyle: IDLE_TIMEOUT_MS / 60_000,
+  instabox: IDLE_TIMEOUT_MS / 60_000,
 };
 
 interface NativeRequests {
@@ -102,7 +110,7 @@ export class SdkSandboxRuntime {
   ) {
     this.labels = box.labels;
     this.state = runtimeState(state);
-    this.autoStopInterval = IDLE_TIMEOUT_MS / 60_000;
+    this.autoStopInterval = autoStopMinutes[provider];
   }
 
   get id(): string {
@@ -240,7 +248,7 @@ export async function createSdkSandboxRuntime(
 
   const created = await createSdkSandbox(base, {
     labels: options.labels,
-    idleTimeoutMs: IDLE_TIMEOUT_MS,
+    ...(provider === "boat" ? {} : { idleTimeoutMs: IDLE_TIMEOUT_MS }),
   });
   try {
     const bootstrap = await created.run(BOOTSTRAP_COMMAND, { cwd: "/", timeoutMs: 5 * 60_000 });
@@ -276,7 +284,10 @@ export async function getSdkSandboxStatus(
 
 async function waitUntilRunning(provider: SdkSandboxProvider, sandboxId: string): Promise<void> {
   const deadline = Date.now() + RESUME_TIMEOUT_MS;
-  while (await getSdkSandboxStatus(provider, sandboxId) !== "running") {
+  for (;;) {
+    const status = await getSdkSandboxStatus(provider, sandboxId);
+    if (status === "running") return;
+    if (status === "deleted") throw new SandboxRuntimeNotStartedError("deleted");
     if (Date.now() > deadline) {
       throw new Error(`${sandboxProviderLabel(provider)} did not resume the sandbox within ${RESUME_TIMEOUT_MS / 60_000} minutes.`);
     }

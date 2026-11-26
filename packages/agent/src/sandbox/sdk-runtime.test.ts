@@ -30,7 +30,7 @@ describe("SdkSandboxRuntime", () => {
     expect(sandbox.name).toBe("autopr-project");
     expect(sandbox.labels["autopr-project-id"]).toBe("project");
     expect(sandbox.state).toBe("started");
-    expect(sandbox.autoStopInterval).toBe(15);
+    expect(sandbox.autoStopInterval).toBe(60);
   });
 
   it("runs commands with Daytona-shaped results", async () => {
