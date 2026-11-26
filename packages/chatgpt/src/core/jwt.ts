@@ -1,5 +1,6 @@
 import { AUTH_CLAIM } from "./constants.ts";
 import { base64UrlDecodeToString } from "./internal/base64.ts";
+import { isRecord } from "./internal/is-record.ts";
 import type { ChatGPTUser } from "./types.ts";
 
 /**
@@ -51,10 +52,6 @@ export function parseUser(idToken: string | undefined): ChatGPTUser | undefined 
     name: asString(claims["name"]),
     plan: asString(auth["chatgpt_plan_type"]),
   };
-}
-
-function isRecord(value: unknown): value is Record<string, unknown> {
-  return typeof value === "object" && value !== null && !Array.isArray(value);
 }
 
 function asString(value: unknown): string | undefined {

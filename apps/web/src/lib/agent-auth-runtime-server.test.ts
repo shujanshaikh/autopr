@@ -19,12 +19,10 @@ vi.mock("#/lib/grok-auth-runtime-server", () => ({
   revokeGrokAgentGrant: vi.fn(),
 }));
 
-import { createGrokResponsesModel } from "#/lib/grok-auth-runtime-server";
 import {
   agentProviderOptions,
   agentSystemPrompt,
   createAgentResponseModels,
-  createAgentResponsesModel,
 } from "./agent-auth-runtime-server";
 import type { AgentModelOptions } from "./trigger-agent-contract";
 
@@ -77,20 +75,6 @@ describe("agent provider prompt routing", () => {
     });
   });
 
-  it("leaves max reasoning to the authenticated Codex transport", () => {
-    const model: AgentModelOptions = {
-      provider: "openai-codex",
-      modelId: "gpt-5.6-luna",
-      reasoningEffort: "max",
-      credentialsGrantId: "grant-1",
-      credentialsGrantContext: grantContext,
-    };
-
-    expect(agentProviderOptions(model, "system instructions")).toMatchObject({
-      openai: { reasoningEffort: undefined },
-    });
-  });
-
   it("uses a system message for xAI and leaves cache injection to the OAuth transport", () => {
     const model: AgentModelOptions = {
       provider: "xai",
@@ -107,23 +91,7 @@ describe("agent provider prompt routing", () => {
     });
   });
 
-  it("leaves xhigh for the transport shim because the AI SDK schema does not expose it", () => {
-    const model: AgentModelOptions = {
-      provider: "xai",
-      modelId: "grok-4.20-multi-agent-0309",
-      reasoningEffort: "xhigh",
-      credentialsGrantId: "grant-1",
-      credentialsGrantContext: grantContext,
-    };
-
-    expect(agentProviderOptions(model, "system instructions")).toEqual({
-      xai: { reasoningEffort: undefined, store: false },
-    });
-    void createAgentResponsesModel(model);
-    expect(createGrokResponsesModel).toHaveBeenCalledWith(expect.objectContaining({ reasoningEffort: "xhigh" }));
-  });
-
-  it("removes xhigh from Grok models that do not support it", () => {
+  it("drops a reasoning effort the Grok model does not support", () => {
     const model: AgentModelOptions = {
       provider: "xai",
       modelId: "grok-4.5",
@@ -132,7 +100,8 @@ describe("agent provider prompt routing", () => {
       credentialsGrantContext: grantContext,
     };
 
-    void createAgentResponsesModel(model);
-    expect(createGrokResponsesModel).toHaveBeenCalledWith(expect.objectContaining({ reasoningEffort: undefined }));
+    expect(agentProviderOptions(model, "system instructions")).toEqual({
+      xai: { reasoningEffort: undefined, store: false },
+    });
   });
 });

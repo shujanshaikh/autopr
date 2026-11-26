@@ -7,16 +7,12 @@ import { exchangeAuthorizationCode } from "./oauth.ts";
 import type { ChatGPTTokens, DeviceCode, DevicePollResult } from "./types.ts";
 
 /**
- * The device-authorization flow (the cloud-friendly path shown in the demo).
- *
- * Unlike the loopback PKCE flow it needs no redirect listener, so it works on
- * servers, containers, and serverless functions:
+ * The device-authorization flow:
  *
  * 1. {@link requestDeviceCode} — get a short `userCode` + a verification URL.
  * 2. Show them to the user; they open the URL and enter the code.
  * 3. {@link pollDeviceCode} — poll until OpenAI returns an authorization code.
- * 4. That poll's success is exchanged for tokens automatically by
- *    {@link waitForDeviceTokens}, or manually via {@link exchangeAuthorizationCode}.
+ * 4. {@link exchangeDeviceAuthorization} — exchange that code for tokens.
  */
 
 interface RawUserCodeResponse {
@@ -52,7 +48,7 @@ export async function requestDeviceCode(
   }
 
   if (response.status === 404) {
-    throw new ChatGPTAuthError("device_code_disabled", "Device-code login is not enabled for this server. Verify the issuer URL or use the redirect flow.", { status: 404 });
+    throw new ChatGPTAuthError("device_code_disabled", "Device-code login is not enabled for this server. Verify the issuer URL.", { status: 404 });
   }
   if (!response.ok) {
     throw new ChatGPTAuthError("device_code_request_failed", `Device code request failed (${response.status}).`, {
@@ -148,48 +144,6 @@ export function exchangeDeviceAuthorization(
   });
 }
 
-export interface WaitForDeviceTokensOptions {
-  /** Abort the wait (e.g. on request cancellation). */
-  signal?: AbortSignal;
-  /** Called before each poll attempt — useful for logging/telemetry. */
-  onPoll?: (attempt: number) => void;
-  /** Overrides the poll cadence; defaults to the device code's interval. */
-  intervalMs?: number;
-  /** Injectable clock/sleep for testing. */
-  now?: () => number;
-  sleep?: (ms: number, signal?: AbortSignal) => Promise<void>;
-}
-
-/**
- * Blocks until the user authorizes the device or the code expires. Intended for
- * long-lived servers/CLIs; serverless handlers should drive {@link pollDeviceCode}
- * across separate requests instead.
- */
-export async function waitForDeviceTokens(
-  config: ResolvedConfig,
-  device: DeviceCode,
-  options: WaitForDeviceTokensOptions = {},
-): Promise<ChatGPTTokens> {
-  const now = options.now ?? Date.now;
-  const sleep = options.sleep ?? defaultSleep;
-  const intervalMs = options.intervalMs ?? device.interval * 1000;
-  let attempt = 0;
-
-  while (now() < device.expiresAt) {
-    if (options.signal?.aborted) {
-      throw new ChatGPTAuthError("authorization_expired", "Device authorization was aborted.");
-    }
-    options.onPoll?.(++attempt);
-    const result = await pollDeviceCode(config, device, options.signal);
-    if (result.status === "authorized") {
-      return exchangeDeviceAuthorization(config, result, options.signal);
-    }
-    await sleep(intervalMs, options.signal);
-  }
-
-  throw new ChatGPTAuthError("authorization_expired", "Device authorization expired before the user completed sign-in.");
-}
-
 function normalizeInterval(value: string | number | undefined): number {
   if (typeof value === "number" && Number.isFinite(value) && value > 0) return value;
   if (typeof value === "string") {
@@ -197,22 +151,4 @@ function normalizeInterval(value: string | number | undefined): number {
     if (Number.isFinite(parsed) && parsed > 0) return parsed;
   }
   return 5;
-}
-
-function defaultSleep(ms: number, signal?: AbortSignal): Promise<void> {
-  return new Promise((resolve, reject) => {
-    if (signal?.aborted) {
-      reject(new ChatGPTAuthError("authorization_expired", "Device authorization was aborted."));
-      return;
-    }
-    const timer = setTimeout(() => {
-      signal?.removeEventListener("abort", onAbort);
-      resolve();
-    }, ms);
-    const onAbort = () => {
-      clearTimeout(timer);
-      reject(new ChatGPTAuthError("authorization_expired", "Device authorization was aborted."));
-    };
-    signal?.addEventListener("abort", onAbort, { once: true });
-  });
 }

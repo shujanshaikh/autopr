@@ -1,14 +1,11 @@
 import { describe, expect, it } from "vite-plus/test";
 
 import {
-  CODEX_MODELS,
   addCodexUsageCosts,
   calculateCodexUsageCost,
   formatCodexModelLabel,
   getCodexContextLimit,
-  getCodexModelOptions,
   getCodexReasoningEfforts,
-  isCodexModelId,
   normalizeCodexModelList,
   selectCodexModel,
 } from "./codex-models";
@@ -23,21 +20,6 @@ describe("Codex model cost helpers", () => {
     expect(getCodexContextLimit(modelId)).toBe(272_000);
     expect(getCodexReasoningEfforts(modelId)).toEqual([
       "low", "medium", "high", "xhigh", "max", ...(ultra ? ["ultra"] : []),
-    ]);
-  });
-
-  it("matches the current user-selectable Codex model catalog", () => {
-    expect(CODEX_MODELS.map(({ id, label, contextLimit }) => ({ id, label, contextLimit }))).toEqual([
-      { id: "gpt-6-sol", label: "GPT-6-Sol", contextLimit: 272_000 },
-      { id: "gpt-6-astra", label: "GPT-6-Astra", contextLimit: 272_000 },
-      { id: "gpt-6-luna", label: "GPT-6-Luna", contextLimit: 272_000 },
-      { id: "gpt-5.6-sol", label: "GPT-5.6-Sol", contextLimit: 272_000 },
-      { id: "gpt-5.6-terra", label: "GPT-5.6-Terra", contextLimit: 272_000 },
-      { id: "gpt-5.6-luna", label: "GPT-5.6-Luna", contextLimit: 272_000 },
-      { id: "gpt-5.5", label: "GPT-5.5", contextLimit: 272_000 },
-      { id: "gpt-5.4", label: "GPT-5.4", contextLimit: 272_000 },
-      { id: "gpt-5.4-mini", label: "GPT-5.4-Mini", contextLimit: 272_000 },
-      { id: "gpt-5.3-codex-spark", label: "GPT-5.3-Codex-Spark", contextLimit: 128_000 },
     ]);
   });
 
@@ -121,12 +103,6 @@ describe("Codex model cost helpers", () => {
     });
   });
 
-  it("accepts discovered ChatGPT model slugs instead of only static metadata ids", () => {
-    expect(isCodexModelId("gpt-account-only")).toBe(true);
-    expect(isCodexModelId("  gpt-account-only  ")).toBe(true);
-    expect(isCodexModelId("")).toBe(false);
-  });
-
   it("normalizes model lists returned by discovery", () => {
     expect(normalizeCodexModelList([" gpt-a ", "", "codex-auto-review", "gpt-b", "gpt-a"])).toEqual([
       "gpt-a",
@@ -141,10 +117,5 @@ describe("Codex model cost helpers", () => {
     expect(selectCodexModel(["gpt-a", "gpt-b"], "gpt-b")).toBe("gpt-b");
     expect(selectCodexModel(["gpt-a", "gpt-b"], "gpt-missing")).toBe("gpt-a");
     expect(selectCodexModel(undefined, "gpt-deep-link")).toBe("gpt-deep-link");
-  });
-
-  it("keeps the selected model available as a dropdown option", () => {
-    expect(getCodexModelOptions(["gpt-a", "gpt-b"], "gpt-b")).toEqual(["gpt-a", "gpt-b"]);
-    expect(getCodexModelOptions(["gpt-a", "gpt-b"], "gpt-current")).toEqual(["gpt-current", "gpt-a", "gpt-b"]);
   });
 });

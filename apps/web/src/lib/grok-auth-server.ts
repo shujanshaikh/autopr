@@ -11,7 +11,7 @@ import {
   startGrokDeviceAuthorization,
 } from "#/lib/grok-auth-runtime-server";
 import { requireWorkOSAuth } from "#/lib/github-oauth-server";
-import type { GrokAgentModelOptions } from "#/lib/trigger-agent-contract";
+import type { AgentTaskId, GrokAgentModelOptions } from "#/lib/trigger-agent-contract";
 
 export { GrokConnectionError };
 
@@ -35,7 +35,7 @@ export async function disconnectAuthenticatedGrok() {
   await disconnectGrok(authState.user.id);
 }
 
-export async function createGrokAgentModelOptions<TTaskId extends "autopr-agent" | "autopr-chat-agent">(
+export async function createGrokAgentModelOptions<TTaskId extends AgentTaskId>(
   modelId: string | undefined,
   grantContext: { taskId: TTaskId; contextId: string },
 ): Promise<GrokAgentModelOptions<TTaskId>> {

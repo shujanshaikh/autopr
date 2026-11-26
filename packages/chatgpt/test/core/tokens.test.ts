@@ -1,5 +1,6 @@
 import { describe, expect, test } from "vite-plus/test";
-import { ensureFreshTokens, isAccessTokenExpired, resolveConfig } from "../../src/core/index.ts";
+import { resolveConfig } from "../../src/core/config.ts";
+import { ensureFreshTokens, isAccessTokenExpired } from "../../src/core/tokens.ts";
 import { createMockFetch, jsonResponse, makeAccessToken, makeIdToken } from "./helpers.ts";
 
 describe("token freshness", () => {

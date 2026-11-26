@@ -10,7 +10,6 @@ type DeviceFlow = {
   flowId: string;
   userCode: string;
   verificationUrl: string;
-  verificationUri: string;
   expiresAt: number;
   intervalMs: number;
 };
@@ -25,11 +24,9 @@ class GrokRequestError extends Error {
 }
 
 export function GrokConnectPanel({
-  active,
   status,
   onStatusChange,
 }: {
-  active: boolean;
   status?: GrokStatus;
   onStatusChange: () => void;
 }) {
@@ -46,7 +43,7 @@ export function GrokConnectPanel({
   }, []);
 
   useEffect(() => {
-    if (!active || connected || flow) return;
+    if (connected || flow) return;
     const stored = readStoredDeviceFlow();
     if (!stored) return;
     if (stored.expiresAt <= Date.now()) {
@@ -54,7 +51,7 @@ export function GrokConnectPanel({
       return;
     }
     setFlow(stored);
-  }, [active, connected, flow]);
+  }, [connected, flow]);
 
   const poll = useCallback(async (current: DeviceFlow) => {
     const response = await fetch("/api/grok/device/poll", {
@@ -80,7 +77,7 @@ export function GrokConnectPanel({
   }, [clearFlow, onStatusChange]);
 
   useEffect(() => {
-    if (!active || connected || !flow) return;
+    if (connected || !flow) return;
     const remaining = flow.expiresAt - Date.now();
     if (remaining <= 0) {
       clearFlow();
@@ -99,7 +96,7 @@ export function GrokConnectPanel({
       });
     }, Math.min(flow.intervalMs, remaining));
     return () => window.clearTimeout(timer);
-  }, [active, clearFlow, connected, flow, onStatusChange, poll]);
+  }, [clearFlow, connected, flow, onStatusChange, poll]);
 
   async function startConnection() {
     setBusy(true);
@@ -232,7 +229,6 @@ function readStoredDeviceFlow(): DeviceFlow | undefined {
       typeof parsed.flowId !== "string"
       || typeof parsed.userCode !== "string"
       || typeof parsed.verificationUrl !== "string"
-      || typeof parsed.verificationUri !== "string"
       || typeof parsed.expiresAt !== "number"
       || typeof parsed.intervalMs !== "number"
     ) {

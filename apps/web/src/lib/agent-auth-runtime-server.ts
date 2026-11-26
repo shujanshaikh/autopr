@@ -12,14 +12,9 @@ type JsonValue = null | boolean | number | string | JsonValue[] | { [key: string
 type ProviderOptions = Record<string, { [key: string]: JsonValue | undefined }>;
 
 export function createAgentResponsesModel(options: AgentModelOptions) {
-  if (options.provider !== "xai") {
-    return createCodexResponsesModel(options);
-  }
-
-  const reasoningEffort = isAgentReasoningEffortSupported(options, options.reasoningEffort)
-    ? options.reasoningEffort
-    : undefined;
-  return createGrokResponsesModel({ ...options, reasoningEffort });
+  return options.provider === "xai"
+    ? createGrokResponsesModel(options)
+    : createCodexResponsesModel(options);
 }
 
 /** Reuses one authenticated model instance for the parent and its sub-agents. */
@@ -49,9 +44,7 @@ export function agentProviderOptions(
       : undefined;
     return {
       xai: {
-        // The current AI SDK schema stops at `high`; the OAuth transport
-        // injects xAI's multi-agent-only `xhigh` value directly.
-        reasoningEffort: reasoningEffort === "xhigh" ? undefined : reasoningEffort,
+        reasoningEffort,
         store: false,
       },
     };
@@ -62,11 +55,7 @@ export function agentProviderOptions(
       instructions,
       parallelToolCalls: true,
       promptCacheKey: options.promptCacheKey,
-      // The installed AI SDK schema stops at xhigh. The authenticated proxy
-      // injects max from the per-model transport header instead.
-      reasoningEffort: options.reasoningEffort === "max"
-        ? undefined
-        : options.reasoningEffort,
+      reasoningEffort: options.reasoningEffort,
       reasoningSummary: "auto",
       include: ["reasoning.encrypted_content"],
     },

@@ -1,5 +1,7 @@
 import type { ResolvedConfig } from "./config.ts";
 import { requestHeaderSignal } from "./internal/request-signal.ts";
+import { safeText } from "./internal/http.ts";
+import { isRecord } from "./internal/is-record.ts";
 import { DEFAULT_CODEX_INSTRUCTIONS, REASONING_ENCRYPTED_CONTENT } from "./constants.ts";
 import { ChatGPTAuthError } from "./errors.ts";
 import type { FetchLike } from "./types.ts";
@@ -13,50 +15,11 @@ export interface CodexAuth {
 /** Reasoning effort levels accepted by the Codex backend. */
 export type ReasoningEffort = "none" | "low" | "medium" | "high" | "xhigh" | "max" | "ultra";
 
-/** Service tiers accepted by Codex-style responses requests. */
-export type CodexServiceTier = "auto" | "default" | "flex" | "priority" | "fast";
-
-export interface CodexResponsesOptions {
-  /** System instructions sent with every `/responses` call. */
-  instructions?: string;
-  /** Reasoning effort. Defaults to `medium`. */
-  reasoningEffort?: ReasoningEffort;
-  /** Reasoning summary mode. Defaults to `auto`. */
-  reasoningSummary?: string;
-  /** Text verbosity. Defaults to `medium`. */
-  textVerbosity?: "low" | "medium" | "high";
-  /**
-   * Default service tier for `/responses`. Codex's ChatGPT path supports
-   * `fast` for eligible GPT-5.5/GPT-5.4 sessions; API-key OpenAI provider
-   * types usually expose only `auto`, `default`, `flex`, and `priority`.
-   */
-  serviceTier?: CodexServiceTier;
-}
-
-export interface CodexFetchOptions extends CodexResponsesOptions {
+export interface CodexFetchOptions {
   config: ResolvedConfig;
-  /**
-   * Supplies fresh auth for each request. Wire this to your session/token store
-   * plus `ensureFreshTokens` so tokens are refreshed transparently.
-   */
+  /** Supplies fresh auth for each request. */
   getAuth: () => Promise<CodexAuth> | CodexAuth;
-  /** Extra headers merged into every request. */
-  headers?: Record<string, string>;
 }
-
-export interface ListCodexModelsOptions {
-  config: ResolvedConfig;
-  /**
-   * Supplies fresh auth for the models request. Wire this to the same session
-   * token refresh path used for responses.
-   */
-  getAuth: () => Promise<CodexAuth> | CodexAuth;
-  /** Extra headers merged into the request. */
-  headers?: Record<string, string>;
-}
-
-const isRecord = (value: unknown): value is Record<string, unknown> =>
-  typeof value === "object" && value !== null && !Array.isArray(value);
 
 /**
  * Adapts a standard OpenAI responses payload for the ChatGPT-backed Codex
@@ -73,36 +36,26 @@ const isRecord = (value: unknown): value is Record<string, unknown> =>
  *
  * Caller-provided values win over the defaults.
  */
-export function normalizeResponsesBody(
-  body: Record<string, unknown>,
-  options: CodexResponsesOptions = {},
-): Record<string, unknown> {
+export function normalizeResponsesBody(body: Record<string, unknown>): Record<string, unknown> {
   const out: Record<string, unknown> = { ...body };
 
   if (typeof out["instructions"] !== "string") {
-    out["instructions"] = options.instructions ?? DEFAULT_CODEX_INSTRUCTIONS;
+    out["instructions"] = DEFAULT_CODEX_INSTRUCTIONS;
   }
 
-  // The ChatGPT backend requires stateless operation.
   out["store"] = false;
 
-  // Reasoning is required; keep any caller-provided fields on top of defaults.
   out["reasoning"] = {
-    effort: options.reasoningEffort ?? "medium",
-    summary: options.reasoningSummary ?? "auto",
+    effort: "medium",
+    summary: "auto",
     ...(isRecord(out["reasoning"]) ? out["reasoning"] : {}),
   };
 
   out["text"] = {
-    verbosity: options.textVerbosity ?? "medium",
+    verbosity: "medium",
     ...(isRecord(out["text"]) ? out["text"] : {}),
   };
 
-  if (typeof out["service_tier"] !== "string" && options.serviceTier) {
-    out["service_tier"] = options.serviceTier;
-  }
-
-  // Ensure encrypted reasoning content is included.
   const include = new Set<string>(
     Array.isArray(out["include"]) ? out["include"].filter((v): v is string => typeof v === "string") : [],
   );
@@ -150,14 +103,14 @@ export function createCodexFetch(options: CodexFetchOptions): FetchLike {
     const targetUrl = withClientVersion(resolveTargetUrl(request.url, config.codexBaseUrl), config.clientVersion);
 
     const auth = await options.getAuth();
-    const headers = new Headers(options.headers);
+    const headers = new Headers();
     request.headers.forEach((value, key) => headers.set(key, value));
     headers.set("Authorization", `Bearer ${auth.accessToken}`);
     headers.set("chatgpt-account-id", auth.accountId);
     headers.set("OpenAI-Beta", "responses=experimental");
     headers.set("originator", config.originator);
 
-    const body = await maybeNormalizeBody(targetUrl, headers, request.body, options);
+    const body = await maybeNormalizeBody(targetUrl, headers, request.body);
 
     const requestDeadline = requestHeaderSignal(config, request.signal);
     try {
@@ -178,12 +131,8 @@ export function createCodexFetch(options: CodexFetchOptions): FetchLike {
 }
 
 /** Fetches the signed-in ChatGPT account's currently available Codex model slugs. */
-export async function listCodexModels(options: ListCodexModelsOptions): Promise<string[]> {
-  const codexFetch = createCodexFetch({
-    config: options.config,
-    getAuth: options.getAuth,
-    headers: options.headers,
-  });
+export async function listCodexModels(options: CodexFetchOptions): Promise<string[]> {
+  const codexFetch = createCodexFetch(options);
 
   const response = await codexFetch(`${options.config.codexBaseUrl}/models`, {
     method: "GET",
@@ -300,7 +249,6 @@ async function maybeNormalizeBody(
   targetUrl: string,
   headers: Headers,
   body: BodyInit | null | undefined,
-  options: CodexResponsesOptions,
 ): Promise<BodyInit | null | undefined> {
   if (!new URL(targetUrl).pathname.endsWith("/responses")) return body;
   const contentType = headers.get("content-type");
@@ -312,7 +260,7 @@ async function maybeNormalizeBody(
   try {
     const parsed = JSON.parse(text);
     if (typeof parsed !== "object" || parsed === null || Array.isArray(parsed)) return body;
-    return JSON.stringify(normalizeResponsesBody(parsed as Record<string, unknown>, options));
+    return JSON.stringify(normalizeResponsesBody(parsed as Record<string, unknown>));
   } catch {
     return body;
   }
@@ -326,12 +274,4 @@ async function decodeBody(body: BodyInit | null | undefined): Promise<string | u
   if (body instanceof ArrayBuffer) return new TextDecoder().decode(body);
   if (ArrayBuffer.isView(body)) return new TextDecoder().decode(body as ArrayBufferView);
   return undefined;
-}
-
-async function safeText(response: Response): Promise<string> {
-  try {
-    return await response.text();
-  } catch {
-    return "";
-  }
 }

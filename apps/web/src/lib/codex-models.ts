@@ -21,9 +21,9 @@ type CodexModel = {
   };
 };
 
-export const PREFERRED_CODEX_MODEL: CodexModelId = "gpt-6-sol";
+const PREFERRED_CODEX_MODEL: CodexModelId = "gpt-6-sol";
 
-export const CODEX_MODELS: readonly CodexModel[] = [
+const CODEX_MODELS: readonly CodexModel[] = [
   {
     id: PREFERRED_CODEX_MODEL,
     label: "GPT-6-Sol",
@@ -119,10 +119,6 @@ export type CodexUsageCost = {
   total: number;
 };
 
-export function isCodexModelId(value: unknown): value is CodexModelId {
-  return normalizeCodexModelId(value) !== undefined;
-}
-
 export function normalizeCodexModelId(value: unknown): CodexModelId | undefined {
   if (typeof value !== "string") {
     return undefined;
@@ -177,20 +173,6 @@ export function selectCodexModel(
   }
 
   return models[0];
-}
-
-export function getCodexModelOptions(
-  availableModels: readonly string[] | undefined,
-  selectedModel?: string,
-): CodexModelId[] {
-  const models = normalizeCodexModelList(availableModels);
-  const selected = normalizeCodexModelId(selectedModel);
-
-  if (selected && !models.includes(selected)) {
-    return [selected, ...models];
-  }
-
-  return models;
 }
 
 export function formatCodexModelLabel(modelId: string | undefined) {

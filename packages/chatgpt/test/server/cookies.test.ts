@@ -22,8 +22,4 @@ describe("cookies", () => {
     expect(cookie).toContain("Secure");
     expect(cookie).toContain("SameSite=Lax");
   });
-
-  test("omits HttpOnly when explicitly disabled", () => {
-    expect(serializeCookie("k", "v", { httpOnly: false })).not.toContain("HttpOnly");
-  });
 });

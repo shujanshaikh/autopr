@@ -1,3 +1,6 @@
+import type { KeyValueStore, KeyValueStoreUpdate } from "../../src/core/store.ts";
+import { createChatGPTHandler, type CreateChatGPTHandlerOptions } from "../../src/server/handler.ts";
+import type { StoredSession } from "../../src/server/session.ts";
 import {
   createMockFetch,
   jsonResponse,
@@ -42,12 +45,37 @@ export function createOpenAIMock(
         headers: { "content-type": "text/event-stream" },
       });
     }
-    if (["/realtime/wm", "/realtime/vp", "/realtime/vps"].includes(new URL(url).pathname)) {
-      return new Response("v=0\r\no=- mock-answer", {
-        status: 201,
-        headers: { "content-type": "application/sdp" },
-      });
-    }
     throw new Error(`unexpected request: ${url}`);
   });
+}
+
+/** Process-local {@link KeyValueStore} with TTL, for tests. */
+export class MemoryStore<T> implements KeyValueStore<T> {
+  private readonly map = new Map<string, { value: T; expiresAt?: number }>();
+
+  constructor(private readonly now: () => number = Date.now) {}
+
+  get(key: string): T | undefined {
+    const entry = this.map.get(key);
+    if (!entry || (entry.expiresAt !== undefined && entry.expiresAt <= this.now())) return undefined;
+    return entry.value;
+  }
+
+  set(key: string, value: T, options: { ttlMs?: number } = {}): void {
+    this.map.set(key, { value, expiresAt: options.ttlMs === undefined ? undefined : this.now() + options.ttlMs });
+  }
+
+  delete(key: string): void {
+    this.map.delete(key);
+  }
+
+  update(key: string, updater: (current: T | undefined) => KeyValueStoreUpdate<T>): T {
+    const next = updater(this.get(key));
+    this.set(key, next.value, { ttlMs: next.ttlMs });
+    return next.value;
+  }
+}
+
+export function createTestHandler(options: Omit<CreateChatGPTHandlerOptions, "sessionStore">) {
+  return createChatGPTHandler({ ...options, sessionStore: new MemoryStore<StoredSession>(options.now) });
 }

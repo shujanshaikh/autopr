@@ -1,82 +1,28 @@
 import { Button, buttonVariants } from "@autopr/ui/components/button";
-import {
-  Dialog,
-  DialogContent,
-  DialogDescription,
-  DialogHeader,
-  DialogTitle,
-} from "@autopr/ui/components/dialog";
 import { cn } from "@autopr/ui/lib/utils";
-import {
-  ChatGPTMark,
-  useLoginWithChatGPT,
-  type ChatGPTUser,
-} from "@autopr/chatgpt/react";
+import { ChatGPTMark, useLoginWithChatGPT } from "@autopr/chatgpt/react";
 import { Check, Copy, Loader2, Unplug } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
 
 import type { CodexStatus } from "#/lib/codex-status";
 
-interface CodexConnectDialogProps {
-  open: boolean;
-  status?: CodexStatus;
-  onOpenChange: (open: boolean) => void;
-  onStatusChange: () => void;
-}
-
-export function CodexConnectDialog({
-  open,
-  status,
-  onOpenChange,
-  onStatusChange,
-}: CodexConnectDialogProps) {
-  return (
-    <Dialog open={open} onOpenChange={onOpenChange}>
-      <DialogContent className="gap-0 border-border bg-background p-0 sm:max-w-sm">
-        <CodexConnectPanel
-          active={open}
-          asDialogHeader
-          status={status}
-          onStatusChange={onStatusChange}
-        />
-      </DialogContent>
-    </Dialog>
-  );
-}
-
 export function CodexConnectPanel({
-  active,
-  autoStart = true,
-  asDialogHeader = false,
   status,
   onStatusChange,
 }: {
-  active: boolean;
-  autoStart?: boolean;
-  asDialogHeader?: boolean;
   status?: CodexStatus;
   onStatusChange: () => void;
 }) {
   const [isDisconnecting, setIsDisconnecting] = useState(false);
   const [flowError, setFlowError] = useState<string>();
-  const loginStartedRef = useRef(false);
   const lastReportedStatusRef = useRef<string | undefined>(undefined);
   const auth = useLoginWithChatGPT({
-    basePath: "/api/chatgpt",
-    openPopup: false,
-    autoCopyCode: false,
     onAuthenticated: onStatusChange,
     onError: (error) => setFlowError(error.message),
   });
 
   useEffect(() => {
-    if (!active || !autoStart || auth.status !== "unauthenticated" || loginStartedRef.current) return;
-    loginStartedRef.current = true;
-    void auth.login();
-  }, [active, auth.login, auth.status, autoStart]);
-
-  useEffect(() => {
-    if (!active || lastReportedStatusRef.current === auth.status) return;
+    if (lastReportedStatusRef.current === auth.status) return;
     lastReportedStatusRef.current = auth.status;
 
     if (
@@ -86,7 +32,7 @@ export function CodexConnectPanel({
     ) {
       onStatusChange();
     }
-  }, [active, auth.status, onStatusChange]);
+  }, [auth.status, onStatusChange]);
 
   function retryLogin() {
     setFlowError(undefined);
@@ -98,7 +44,6 @@ export function CodexConnectPanel({
     setFlowError(undefined);
     try {
       await auth.logout();
-      loginStartedRef.current = false;
       onStatusChange();
     } catch (error) {
       setFlowError(error instanceof Error ? error.message : "Could not disconnect ChatGPT.");
@@ -129,23 +74,12 @@ export function CodexConnectPanel({
 
   return (
     <div className="p-5 pr-12 min-[420px]:p-6 min-[420px]:pr-12">
-      {asDialogHeader ? (
-        <DialogHeader className="gap-1.5 text-left">
-          <DialogTitle className="text-lg font-medium tracking-tight text-foreground">
-            <ConnectTitle connected={connected}>{title}</ConnectTitle>
-          </DialogTitle>
-          <DialogDescription className="text-sm leading-relaxed text-muted-foreground">
-            {description}
-          </DialogDescription>
-        </DialogHeader>
-      ) : (
-        <div className="space-y-1.5">
-          <h2 className="text-lg font-medium tracking-tight text-foreground">
-            <ConnectTitle connected={connected}>{title}</ConnectTitle>
-          </h2>
-          <p className="text-sm leading-relaxed text-muted-foreground">{description}</p>
-        </div>
-      )}
+      <div className="space-y-1.5">
+        <h2 className="text-lg font-medium tracking-tight text-foreground">
+          <ConnectTitle connected={connected}>{title}</ConnectTitle>
+        </h2>
+        <p className="text-sm leading-relaxed text-muted-foreground">{description}</p>
+      </div>
 
       <div className="mt-5">
         {connected ? (
@@ -281,7 +215,7 @@ function ConnectedBody({
   isDisconnecting,
   onDisconnect,
 }: {
-  user?: ChatGPTUser | Pick<CodexStatus, "email" | "accountId" | "name" | "plan">;
+  user?: Pick<CodexStatus, "email" | "accountId" | "name" | "plan">;
   isDisconnecting: boolean;
   onDisconnect: () => void;
 }) {

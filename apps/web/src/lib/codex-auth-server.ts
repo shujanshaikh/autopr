@@ -6,11 +6,7 @@ import {
   createCodexAgentGrant,
   createCodexResponsesModel,
   type CodexResponsesModel,
-  getWorkOSVault,
-  isMissingVaultObject,
-  isVaultConflict,
   revokeCodexAgentGrant,
-  vaultObjectName,
 } from "#/lib/codex-auth-runtime-server";
 import {
   DEFAULT_CODEX_MODEL,
@@ -28,11 +24,15 @@ import {
   resolveCodexSession,
 } from "#/lib/codex-session";
 import { requireWorkOSAuth } from "#/lib/github-oauth-server";
-import type { CodexAgentModelOptions } from "#/lib/trigger-agent-contract";
+import type { AgentTaskId, CodexAgentModelOptions } from "#/lib/trigger-agent-contract";
+import {
+  getWorkOSVault,
+  isMissingVaultObject,
+  isVaultConflict,
+  vaultObjectName,
+} from "#/lib/workos-vault-store";
 
-export const CHATGPT_AUTH_BASE_PATH = "/api/chatgpt";
-
-export { CodexConnectionError, createCodexResponsesModel };
+export { CodexConnectionError };
 
 async function loadAccountCodexSessionLink() {
   const authState = await requireWorkOSAuth();
@@ -125,7 +125,7 @@ async function removeAccountCodexSessionLink() {
 }
 
 export async function handleChatGPTAuthRequest(request: Request) {
-  const route = new URL(request.url).pathname.slice(CHATGPT_AUTH_BASE_PATH.length);
+  const route = new URL(request.url).pathname.slice(chatGPTAuth.basePath.length);
   if (route === "/logout") {
     return disconnectCodex(request);
   }
@@ -147,7 +147,7 @@ export async function handleChatGPTAuthRequest(request: Request) {
 
 function rewriteToChatGPTPath(request: Request, path: string, method = request.method) {
   const url = new URL(request.url);
-  url.pathname = `${CHATGPT_AUTH_BASE_PATH}${path}`;
+  url.pathname = `${chatGPTAuth.basePath}${path}`;
   url.search = "";
 
   return new Request(url, {
@@ -203,7 +203,10 @@ export async function getCodexConnectionStatus(request: Request) {
   const session = resolved.session;
   const models = await chatGPTAuth.getModels(resolved.request)
     .then((availableModels) => normalizeCodexModelList(availableModels))
-    .catch(() => undefined);
+    .catch((error: unknown) => {
+      console.warn("Could not load ChatGPT models for the Codex connection status", error);
+      return undefined;
+    });
 
   return {
     connected: true as const,
@@ -280,20 +283,15 @@ export async function getCodexAgentModelConfig(request: Request, model?: string,
  * opaque grant id is placed on the retained run payload; the worker redeems
  * it inside the run.
  */
-export async function createCodexAgentModelOptions<
-  TTaskId extends "autopr-agent" | "autopr-chat-agent",
->(
+export async function createCodexAgentModelOptions<TTaskId extends AgentTaskId>(
   request: Request,
-  model?: string,
-  reasoningEffort?: string,
-  grantContext?: {
+  model: string | undefined,
+  reasoningEffort: string | undefined,
+  grantContext: {
     taskId: TTaskId;
     contextId: string;
   },
 ): Promise<CodexAgentModelOptions<TTaskId>> {
-  if (!grantContext) {
-    throw new CodexConnectionError("Codex agent grant context is required.", 500);
-  }
   const config = await getCodexAgentModelConfig(request, model, reasoningEffort);
   const credentialsGrantContext = {
     userId: config.userId,

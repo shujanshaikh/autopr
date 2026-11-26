@@ -1,5 +1,7 @@
 import "@tanstack/react-start/server-only";
 
+import { GrokOAuthError } from "@autopr/grok/core";
+
 import { isAgentReasoningEffortSupported, type AgentProvider } from "#/lib/agent-models";
 import {
   codexErrorResponse,
@@ -8,12 +10,13 @@ import {
 } from "#/lib/codex-auth-server";
 import {
   createGrokAgentModelOptions,
+  GrokConnectionError,
   grokErrorResponse,
   revokeGrokAgentModelOptions,
 } from "#/lib/grok-auth-server";
-import type { AgentModelOptions } from "#/lib/trigger-agent-contract";
+import type { AgentModelOptions, AgentTaskId } from "#/lib/trigger-agent-contract";
 
-export async function createAgentModelOptions<TTaskId extends "autopr-agent" | "autopr-chat-agent">(
+export async function createAgentModelOptions<TTaskId extends AgentTaskId>(
   request: Request,
   provider: AgentProvider | undefined,
   modelId: string | undefined,
@@ -36,8 +39,7 @@ export function revokeAgentModelOptions(options: AgentModelOptions) {
 }
 
 export function agentAuthErrorResponse(error: unknown, fallback: string) {
-  if (error instanceof Error && (error.name === "GrokConnectionError" || error.name === "GrokOAuthError")) {
-    return grokErrorResponse(error, fallback);
-  }
-  return codexErrorResponse(error, fallback);
+  return error instanceof GrokConnectionError || error instanceof GrokOAuthError
+    ? grokErrorResponse(error, fallback)
+    : codexErrorResponse(error, fallback);
 }

@@ -1,67 +1,23 @@
 import { createChatGPTProxyProvider } from "@autopr/chatgpt/ai";
 import {
   createChatGPTHandler,
-  type KeyValueStore,
-  type KeyValueStoreUpdate,
   type RateLimitBucket,
   type StoredSession,
 } from "@autopr/chatgpt/server";
-import { WorkOS } from "@workos-inc/node";
 import { nanoid } from "nanoid";
 
-export const CODEX_SESSION_TTL_MS = 30 * 24 * 60 * 60 * 1000;
-
-const DEFAULT_RESPONSES_RATE_LIMIT = 30;
-const DEFAULT_RESPONSES_RATE_WINDOW_MS = 60 * 1000;
+import type { AgentTaskId } from "#/lib/trigger-agent-contract";
+import { onceUntilRejected, WorkOSVaultStore } from "#/lib/workos-vault-store";
 
 export type CodexResponsesModel = ReturnType<
   ReturnType<typeof createChatGPTProxyProvider>["responses"]
 >;
-
-export type WorkOSVaultObject = {
-  id: string;
-  value?: string;
-  metadata?: {
-    versionId?: string;
-  };
-};
-
-type WorkOSVault = {
-  createObject(input: {
-    name: string;
-    value: string;
-    context: Record<string, string>;
-  }): Promise<WorkOSVaultObject>;
-  readObject(input: { id: string }): Promise<WorkOSVaultObject>;
-  readObjectByName(name: string): Promise<WorkOSVaultObject>;
-  updateObject(input: {
-    id: string;
-    value: string;
-    versionCheck?: string;
-  }): Promise<WorkOSVaultObject>;
-  deleteObject(input: { id: string; versionCheck?: string }): Promise<void>;
-};
-
-type VaultStoreEnvelope<T> = {
-  value?: T;
-  expiresAt?: number;
-  consumedAt?: number;
-};
 
 export class CodexConnectionError extends Error {
   constructor(message: string, readonly status = 400) {
     super(message);
     this.name = "CodexConnectionError";
   }
-}
-
-export function getWorkOSVault() {
-  const apiKey = process.env.WORKOS_API_KEY;
-  if (!apiKey) {
-    throw new CodexConnectionError("WorkOS Vault is not configured. Set WORKOS_API_KEY.", 500);
-  }
-
-  return new WorkOS(apiKey).vault as WorkOSVault;
 }
 
 function getChatGPTSecret() {
@@ -73,205 +29,31 @@ function getChatGPTSecret() {
   return secret;
 }
 
-function getAllowedOrigins() {
-  return (process.env.LWC_ALLOWED_ORIGINS ?? "")
+function envList(value: string | undefined) {
+  return (value ?? "")
     .split(",")
-    .map((origin) => origin.trim())
+    .map((item) => item.trim())
     .filter(Boolean);
 }
 
-function getAllowedModels() {
-  const models = (process.env.LWC_ALLOWED_MODELS ?? "")
-    .split(",")
-    .map((model) => model.trim())
-    .filter(Boolean);
-
-  return models.length > 0 ? models : undefined;
-}
-
-function isResponseStatus(error: unknown, status: number) {
-  return (
-    typeof error === "object" &&
-    error !== null &&
-    "status" in error &&
-    (error as { status?: unknown }).status === status
-  );
-}
-
-export function isMissingVaultObject(error: unknown) {
-  return isResponseStatus(error, 404);
-}
-
-export function isVaultConflict(error: unknown) {
-  return isResponseStatus(error, 409);
-}
-
-export function vaultObjectName(scope: string, key: string) {
-  const encodedKey = Buffer.from(key).toString("base64url");
-  return `autopr-lwc-${scope}-${encodedKey}`;
-}
-
-export class WorkOSVaultStore<T> implements KeyValueStore<T> {
-  constructor(private readonly scope: string) {}
-
-  async get(key: string): Promise<T | undefined> {
-    const name = vaultObjectName(this.scope, key);
-    let object: WorkOSVaultObject;
-
-    try {
-      object = await getWorkOSVault().readObjectByName(name);
-    } catch (error) {
-      if (isMissingVaultObject(error)) {
-        return undefined;
-      }
-      throw error;
-    }
-
-    if (!object.value) {
-      return undefined;
-    }
-
-    const envelope = JSON.parse(object.value) as VaultStoreEnvelope<T>;
-    if (envelope.expiresAt !== undefined && envelope.expiresAt <= Date.now()) {
-      try {
-        await getWorkOSVault().deleteObject({
-          id: object.id,
-          versionCheck: object.metadata?.versionId,
-        });
-        return undefined;
-      } catch (error) {
-        if (isMissingVaultObject(error)) return undefined;
-        if (isVaultConflict(error)) return this.get(key);
-        throw error;
-      }
-    }
-
-    return envelope.value;
-  }
-
-  async set(key: string, value: T, options: { ttlMs?: number } = {}): Promise<void> {
-    await this.update(key, () => ({ value, ttlMs: options.ttlMs }));
-  }
-
-  async update(
-    key: string,
-    updater: (current: T | undefined) => KeyValueStoreUpdate<T>,
-  ): Promise<T> {
-    const name = vaultObjectName(this.scope, key);
-    const vault = getWorkOSVault();
-
-    for (let attempt = 0; attempt < 4; attempt += 1) {
-      const existing = await vault.readObjectByName(name).catch((error: unknown) => {
-        if (isMissingVaultObject(error)) return undefined;
-        throw error;
-      });
-      const currentEnvelope = existing?.value
-        ? JSON.parse(existing.value) as VaultStoreEnvelope<T>
-        : undefined;
-      const current = currentEnvelope?.expiresAt !== undefined && currentEnvelope.expiresAt <= Date.now()
-        ? undefined
-        : currentEnvelope?.value;
-      const next = updater(current);
-      const serialized = JSON.stringify({
-        value: next.value,
-        expiresAt: next.ttlMs === undefined ? undefined : Date.now() + next.ttlMs,
-      } satisfies VaultStoreEnvelope<T>);
-
-      try {
-        if (existing) {
-          await vault.updateObject({
-            id: existing.id,
-            value: serialized,
-            versionCheck: existing.metadata?.versionId,
-          });
-        } else {
-          await vault.createObject({
-            name,
-            value: serialized,
-            context: {
-              app: "autopr",
-              purpose: "login-with-chatgpt",
-              scope: this.scope,
-            },
-          });
-        }
-        return next.value;
-      } catch (error) {
-        const retryable = isVaultConflict(error) || isMissingVaultObject(error);
-        if (!retryable || attempt === 3) throw error;
-      }
-    }
-
-    throw new Error("WorkOS Vault atomic update exhausted its retry budget.");
-  }
-
-  async delete(key: string): Promise<void> {
-    const name = vaultObjectName(this.scope, key);
-    const existing = await getWorkOSVault().readObjectByName(name).catch((error: unknown) => {
-      if (isMissingVaultObject(error)) {
-        return undefined;
-      }
-      throw error;
-    });
-
-    if (existing) {
-      await getWorkOSVault().deleteObject({ id: existing.id });
-    }
-  }
-
-  async take(key: string): Promise<T | undefined> {
-    const name = vaultObjectName(this.scope, key);
-    const vault = getWorkOSVault();
-
-    for (let attempt = 0; attempt < 3; attempt += 1) {
-      const object = await vault.readObjectByName(name).catch((error: unknown) => {
-        if (isMissingVaultObject(error)) return undefined;
-        throw error;
-      });
-      if (!object?.value) return undefined;
-      const envelope = JSON.parse(object.value) as VaultStoreEnvelope<T>;
-      if (envelope.value === undefined || envelope.expiresAt !== undefined && envelope.expiresAt <= Date.now()) {
-        await vault.deleteObject({ id: object.id }).catch(() => undefined);
-        return undefined;
-      }
-
-      try {
-        await vault.updateObject({
-          id: object.id,
-          value: JSON.stringify({ consumedAt: Date.now() } satisfies VaultStoreEnvelope<T>),
-          versionCheck: object.metadata?.versionId,
-        });
-        await vault.deleteObject({ id: object.id }).catch(() => undefined);
-        return envelope.value;
-      } catch (error) {
-        if (isMissingVaultObject(error)) return undefined;
-        if (!isVaultConflict(error) || attempt === 2) throw error;
-      }
-    }
-
-    return undefined;
-  }
-}
+const allowedModels = envList(process.env.LWC_ALLOWED_MODELS);
 
 export const chatGPTAuth = createChatGPTHandler({
-  basePath: "/api/chatgpt",
   clientVersion: process.env.LWC_CLIENT_VERSION?.trim() || undefined,
   secret: getChatGPTSecret(),
   sessionStore: new WorkOSVaultStore<StoredSession>("session"),
-  sessionTtlMs: CODEX_SESSION_TTL_MS,
-  allowedOrigins: getAllowedOrigins(),
+  allowedOrigins: envList(process.env.LWC_ALLOWED_ORIGINS),
   responsesProxy: {
-    allowedModels: getAllowedModels(),
+    allowedModels: allowedModels.length > 0 ? allowedModels : undefined,
     rateLimit: {
-      limit: Number.parseInt(process.env.LWC_RATE_LIMIT_PER_MINUTE ?? "", 10) || DEFAULT_RESPONSES_RATE_LIMIT,
-      windowMs: DEFAULT_RESPONSES_RATE_WINDOW_MS,
+      limit: Number.parseInt(process.env.LWC_RATE_LIMIT_PER_MINUTE ?? "", 10) || undefined,
       store: new WorkOSVaultStore<RateLimitBucket>("responses-rate"),
     },
   },
 });
 
 function authRequestFromCookieHeader(cookieHeader: string) {
-  return new Request("http://autopr.local/api/chatgpt/session", {
+  return new Request(`http://autopr.local${chatGPTAuth.basePath}/session`, {
     headers: { cookie: cookieHeader },
   });
 }
@@ -285,11 +67,11 @@ function authRequestFromCookieHeader(cookieHeader: string) {
  * Grants are atomically consumed and deleted on redemption, explicitly revoked
  * after task completion or failed startup, and stale grants are deleted if read.
  */
-export const CODEX_AGENT_GRANT_TTL_MS = 2 * 60 * 60 * 1000;
+const CODEX_AGENT_GRANT_TTL_MS = 2 * 60 * 60 * 1000;
 
-export type CodexAgentGrant = {
+type CodexAgentGrant = {
   userId: string;
-  taskId: "autopr-agent" | "autopr-chat-agent";
+  taskId: AgentTaskId;
   contextId: string;
   sessionCookieHeader: string;
 };
@@ -340,77 +122,22 @@ export type CodexResponsesModelCredentials =
       chatgptCookieHeader?: never;
     };
 
-export type CodexResponsesModelOptions = {
-  modelId: string;
-  reasoningEffort: string;
-};
-
-/** Creates models that share one lazy redemption of the per-turn credential grant. */
-export function createCodexResponsesModelFactory(
-  credentials: CodexResponsesModelCredentials,
-) {
-  let cookieHeaderPromise: Promise<string> | undefined;
-  const resolveCookieHeader = () => {
-    if (!cookieHeaderPromise) {
-      const pending = (async () => {
-        if (typeof credentials.chatgptCookieHeader === "string") {
-          return credentials.chatgptCookieHeader;
-        }
-
-        return (await resolveCodexAgentGrant(
-          credentials.credentialsGrantId,
-          credentials.credentialsGrantContext,
-        )).sessionCookieHeader;
-      })();
-      cookieHeaderPromise = pending;
-      // Do not cache failures: a transient Vault error should not poison the
-      // whole model instance.
-      pending.catch(() => {
-        if (cookieHeaderPromise === pending) {
-          cookieHeaderPromise = undefined;
-        }
-      });
-    }
-
-    return cookieHeaderPromise;
-  };
-
-  let sessionProxyFetchPromise: Promise<typeof fetch> | undefined;
-  const resolveSessionProxyFetch = () => {
-    if (!sessionProxyFetchPromise) {
-      const pending = resolveCookieHeader().then((cookieHeader) =>
-        chatGPTAuth.proxyFetch(authRequestFromCookieHeader(cookieHeader)),
-      );
-      sessionProxyFetchPromise = pending;
-      pending.catch(() => {
-        if (sessionProxyFetchPromise === pending) {
-          sessionProxyFetchPromise = undefined;
-        }
-      });
-    }
-
-    return sessionProxyFetchPromise;
-  };
-
-  const proxyFetch = (async (input, init) =>
-    (await resolveSessionProxyFetch())(input, init)) as typeof fetch;
-
-  return (options: CodexResponsesModelOptions): CodexResponsesModel => {
-    const chatgpt = createChatGPTProxyProvider({
-      basePath: chatGPTAuth.basePath,
-      defaultModel: options.modelId,
-      fetch: proxyFetch,
-      headers: {
-        "x-login-with-chatgpt-reasoning-effort": options.reasoningEffort,
-      },
-    });
-
-    return chatgpt.responses(options.modelId);
-  };
-}
-
+/** Creates a model whose requests run through the ChatGPT handler as the credential's session; a grant is redeemed lazily, once. */
 export async function createCodexResponsesModel(
-  options: CodexResponsesModelOptions & CodexResponsesModelCredentials,
+  options: { modelId: string; reasoningEffort: string } & CodexResponsesModelCredentials,
 ): Promise<CodexResponsesModel> {
-  return createCodexResponsesModelFactory(options)(options);
+  const sessionFetch = onceUntilRejected(async () => {
+    const cookieHeader = typeof options.chatgptCookieHeader === "string"
+      ? options.chatgptCookieHeader
+      : (await resolveCodexAgentGrant(options.credentialsGrantId, options.credentialsGrantContext)).sessionCookieHeader;
+    return chatGPTAuth.proxyFetch(authRequestFromCookieHeader(cookieHeader));
+  });
+
+  return createChatGPTProxyProvider({
+    basePath: chatGPTAuth.basePath,
+    fetch: (async (input, init) => (await sessionFetch())(input, init)) as typeof fetch,
+    headers: {
+      "x-login-with-chatgpt-reasoning-effort": options.reasoningEffort,
+    },
+  }).responses(options.modelId);
 }

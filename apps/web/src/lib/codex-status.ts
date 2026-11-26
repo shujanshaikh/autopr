@@ -1,5 +1,7 @@
 import { useQuery } from "@tanstack/react-query";
 
+import { fetchJson } from "#/lib/fetch-json";
+
 export type CodexStatus = {
   connected: boolean;
   email?: string;
@@ -11,27 +13,11 @@ export type CodexStatus = {
 
 const codexStatusQueryKey = ["codex", "status"] as const;
 
-async function readJson<T>(response: Response): Promise<T> {
-  const data = await response.json().catch(() => ({}));
-  if (!response.ok) {
-    const error =
-      data && typeof data === "object" && "error" in data
-        ? String(data.error)
-        : "Request failed.";
-    throw new Error(error);
-  }
-  return data as T;
-}
-
-async function fetchCodexStatus(): Promise<CodexStatus> {
-  return readJson<CodexStatus>(await fetch("/api/codex/status"));
-}
-
 export function useCodexStatus(enabled: boolean) {
   return useQuery({
     queryKey: codexStatusQueryKey,
     enabled,
     retry: false,
-    queryFn: fetchCodexStatus,
+    queryFn: () => fetchJson<CodexStatus>("/api/codex/status"),
   });
 }

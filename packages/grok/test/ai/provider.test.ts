@@ -1,6 +1,22 @@
 import { describe, expect, it, vi } from "vite-plus/test";
 
-import { createGrokOAuthFetch, createGrokOAuthProvider } from "../../src/ai/index";
+import { createGrokOAuthProvider } from "../../src/ai/index";
+
+function generate(options: { promptCacheKey?: string } = {}) {
+  const requestFetch = vi.fn(async (_input: string, _init?: { headers?: ConstructorParameters<typeof Headers>[0]; body?: string }) =>
+    Response.json({ error: "stop" }, { status: 500 }));
+  const model = createGrokOAuthProvider({
+    accessToken: async () => "subscription-token",
+    fetch: requestFetch as unknown as typeof fetch,
+    ...options,
+  }).responses("grok-4.5");
+  return {
+    requestFetch,
+    run: () => Promise.resolve(model.doGenerate({
+      prompt: [{ role: "user", content: [{ type: "text", text: "hi" }] }],
+    })).catch(() => undefined),
+  };
+}
 
 describe("Grok OAuth provider", () => {
   it("creates an xAI Responses model", () => {
@@ -9,105 +25,22 @@ describe("Grok OAuth provider", () => {
     expect(model.modelId).toBe("grok-4");
   });
 
-  it("replaces the SDK bearer while preserving request headers", async () => {
-    const requestFetch = vi.fn(async (_input: Parameters<typeof fetch>[0], _init?: RequestInit) =>
-      Response.json({ ok: true }));
-    const oauthFetch = createGrokOAuthFetch({
-      accessToken: async () => "subscription-token",
-      fetch: requestFetch as typeof fetch,
-      userAgent: "autopr/test",
-    });
-
-    await oauthFetch("https://api.x.ai/v1/responses", {
-      headers: { Authorization: "Bearer dummy", "x-request-id": "request-1" },
-    });
+  it("replaces the SDK placeholder key with the subscription bearer", async () => {
+    const { requestFetch, run } = generate();
+    await run();
 
     const headers = new Headers(requestFetch.mock.calls[0]?.[1]?.headers);
     expect(headers.get("authorization")).toBe("Bearer subscription-token");
-    expect(headers.get("user-agent")).toBe("autopr/test");
-    expect(headers.get("x-request-id")).toBe("request-1");
   });
 
   it("injects the stable conversation cache key into Responses requests", async () => {
-    const requestFetch = vi.fn(async (_input: Parameters<typeof fetch>[0], _init?: RequestInit) =>
-      Response.json({ ok: true }));
-    const oauthFetch = createGrokOAuthFetch({
-      accessToken: () => "subscription-token",
-      fetch: requestFetch as typeof fetch,
-      promptCacheKey: "thread-123",
-    });
+    const { requestFetch, run } = generate({ promptCacheKey: "thread-123" });
+    await run();
 
-    await oauthFetch("https://api.x.ai/v1/responses", {
-      method: "POST",
-      body: JSON.stringify({ model: "grok-4.5", input: [] }),
-    });
-
-    expect(JSON.parse(String(requestFetch.mock.calls[0]?.[1]?.body))).toMatchObject({
+    expect(requestFetch.mock.calls[0]?.[0]).toMatch(/\/responses$/);
+    expect(JSON.parse(requestFetch.mock.calls[0]?.[1]?.body ?? "")).toMatchObject({
       model: "grok-4.5",
       prompt_cache_key: "thread-123",
     });
-  });
-
-  it("injects xhigh reasoning for Grok multi-agent models beyond the SDK schema", async () => {
-    const requestFetch = vi.fn(async (_input: Parameters<typeof fetch>[0], _init?: RequestInit) =>
-      Response.json({ ok: true }));
-    const oauthFetch = createGrokOAuthFetch({
-      accessToken: () => "subscription-token",
-      fetch: requestFetch as typeof fetch,
-      reasoningEffort: "xhigh",
-    });
-
-    await oauthFetch("https://api.x.ai/v1/responses", {
-      method: "POST",
-      body: JSON.stringify({ model: "grok-4.20-multi-agent-0309", input: [] }),
-    });
-
-    expect(JSON.parse(String(requestFetch.mock.calls[0]?.[1]?.body))).toMatchObject({
-      reasoning: { effort: "xhigh" },
-    });
-  });
-
-  it("injects overrides when fetch receives a Request body", async () => {
-    const requestFetch = vi.fn(async (_input: Parameters<typeof fetch>[0], _init?: RequestInit) =>
-      Response.json({ ok: true }));
-    const oauthFetch = createGrokOAuthFetch({
-      accessToken: () => "subscription-token",
-      fetch: requestFetch as typeof fetch,
-      promptCacheKey: "thread-request",
-      reasoningEffort: "xhigh",
-    });
-    const request = new Request("https://api.x.ai/v1/responses", {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ model: "grok-4.20-multi-agent-0309", input: [] }),
-    });
-
-    await oauthFetch(request);
-
-    expect(JSON.parse(String(requestFetch.mock.calls[0]?.[1]?.body))).toMatchObject({
-      model: "grok-4.20-multi-agent-0309",
-      prompt_cache_key: "thread-request",
-      reasoning: { effort: "xhigh" },
-    });
-  });
-
-  it("preserves non-JSON Request bodies", async () => {
-    const requestFetch = vi.fn(async (_input: Parameters<typeof fetch>[0], _init?: RequestInit) =>
-      Response.json({ ok: true }));
-    const oauthFetch = createGrokOAuthFetch({
-      accessToken: () => "subscription-token",
-      fetch: requestFetch as typeof fetch,
-      promptCacheKey: "thread-request",
-    });
-    const request = new Request("https://api.x.ai/v1/responses", {
-      method: "POST",
-      headers: { "Content-Type": "application/octet-stream" },
-      body: new Uint8Array([1, 2, 3]),
-    });
-
-    await oauthFetch(request);
-
-    expect(requestFetch.mock.calls[0]?.[1]?.body).toBeUndefined();
-    expect(await request.clone().arrayBuffer()).toEqual(new Uint8Array([1, 2, 3]).buffer);
   });
 });

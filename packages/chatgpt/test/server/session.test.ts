@@ -1,12 +1,12 @@
 import { describe, expect, test } from "vite-plus/test";
-import { MemoryStore, resolveConfig } from "../../src/core/index.ts";
+import { resolveConfig } from "../../src/core/config.ts";
 import { SessionManager, type StoredSession } from "../../src/server/session.ts";
-import { createOpenAIMock, makeAccessToken } from "./helpers.ts";
+import { MemoryStore, createOpenAIMock, makeAccessToken } from "./helpers.ts";
 
 function makeManager(now: () => number, fetch: ReturnType<typeof createOpenAIMock>) {
   return new SessionManager({
     config: resolveConfig({ fetch }),
-    store: new MemoryStore<StoredSession>({ now }),
+    store: new MemoryStore<StoredSession>(now),
     sessionTtlMs: 60_000,
     secret: "s",
     now,
@@ -69,7 +69,7 @@ describe("SessionManager", () => {
   test("expires pending sessions on a short TTL but keeps authenticated ones", async () => {
     let clock = 1000;
     const THIRTY_DAYS = 30 * 24 * 60 * 60 * 1000;
-    const store = new MemoryStore<StoredSession>({ now: () => clock });
+    const store = new MemoryStore<StoredSession>(() => clock);
     const fetch = createOpenAIMock({ pollsUntilAuthorized: 1 });
     const manager = new SessionManager({
       config: resolveConfig({ fetch }),
@@ -113,7 +113,7 @@ describe("SessionManager", () => {
 
   test("keeps the authenticated session while starting a replacement login", async () => {
     const now = () => 1_000;
-    const store = new MemoryStore<StoredSession>({ now });
+    const store = new MemoryStore<StoredSession>(now);
     const manager = new SessionManager({
       config: resolveConfig({ fetch: createOpenAIMock() }),
       store,
