@@ -83,23 +83,6 @@
   width: 6px !important;
 }
 
-@keyframes project-route-enter {
-  0% {
-    opacity: 0.82;
-    transform: translateY(3px);
-  }
-
-  100% {
-    opacity: 1;
-    transform: translateY(0);
-  }
-}
-
-.project-route-enter {
-  animation: project-route-enter 160ms var(--ease-ui-snappy) both;
-  will-change: opacity, transform;
-}
-
 /* ─── Message entrance ─── */
 
 @keyframes message-enter {
@@ -290,10 +273,6 @@
 }
 
 @media (prefers-reduced-motion: reduce) {
-  .project-route-enter {
-    animation: none;
-  }
-
   .project-shell :is(a, button, [role="button"], input, textarea) {
     transition-duration: 0ms;
   }
