@@ -1,6 +1,5 @@
 import type { Doc } from "@autopr/backend/convex/_generated/dataModel";
-import type { GitWorkflowPhase } from "@autopr/backend/convex/lib/gitWorkflow";
-import { phasesForGitWorkflowAction } from "@autopr/backend/convex/lib/gitWorkflow";
+import { gitWorkflowProgress } from "@autopr/backend/convex/lib/gitWorkflow";
 import { AlertTriangle, Check, Circle, RotateCcw } from "lucide-react-native";
 import { ActivityIndicator, ScrollView, StyleSheet, Text, View } from "react-native";
 
@@ -8,14 +7,6 @@ import { useAppTheme } from "../../hooks/useAppTheme";
 import { SheetActionButton } from "../SheetList";
 
 type GitOperation = Doc<"gitOperations">;
-
-const phaseLabels: Record<GitWorkflowPhase, string> = {
-  branch: "Created branch",
-  validate: "Running validation/hooks",
-  commit: "Committed files",
-  push: "Pushed to GitHub",
-  pull_request: "Created pull request",
-};
 
 /**
  * The per-phase checklist the web thread shows while a Git workflow runs,
@@ -31,16 +22,11 @@ export function GitOperationProgress({
   onRetry?: () => void;
 }) {
   const theme = useAppTheme();
-  const results = new Map(operation.phaseResults.map((result) => [result.phase, result]));
-  const phases = phasesForGitWorkflowAction(operation.requestedAction);
+  const phases = gitWorkflowProgress(operation);
 
   return (
     <View accessibilityLiveRegion="polite" style={styles.progress}>
-      {phases.map((phase) => {
-        const result = results.get(phase);
-        const running = operation.status === "running" && operation.currentPhase === phase;
-        const failed = result?.status === "failed";
-        const complete = result?.status === "succeeded" || result?.status === "skipped";
+      {phases.map(({ phase, label, running, failed, complete, diagnostics }) => {
         const color = failed
           ? theme.danger
           : complete || running ? theme.ink : theme.faint;
@@ -60,15 +46,15 @@ export function GitOperationProgress({
             </View>
             <View style={styles.phaseCopy}>
               <Text style={[styles.phaseLabel, { color }]}>
-                {result?.summary ?? phaseLabels[phase]}
+                {label}
               </Text>
-              {failed && result.failure?.diagnostics ? (
+              {diagnostics ? (
                 <ScrollView
                   nestedScrollEnabled
                   style={[styles.diagnostics, { backgroundColor: theme.dangerSoft }]}
                 >
                   <Text style={[styles.diagnosticsText, { color: theme.danger }]}>
-                    {result.failure.diagnostics}
+                    {diagnostics}
                   </Text>
                 </ScrollView>
               ) : null}

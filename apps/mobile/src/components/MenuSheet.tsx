@@ -1,6 +1,5 @@
 import { Check, ChevronDown } from "lucide-react-native";
-import { memo, useCallback, useEffect, useState } from "react";
-import { useRef } from "react";
+import { memo, useCallback, useEffect, useRef, useState } from "react";
 import { Keyboard, Pressable, ScrollView, StyleSheet, Text, View } from "react-native";
 
 import { useAppTheme } from "../hooks/useAppTheme";

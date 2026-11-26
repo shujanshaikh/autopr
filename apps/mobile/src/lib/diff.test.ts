@@ -76,10 +76,10 @@ describe("extractDiffEntries", () => {
   const editFile = (find: string, replace: string) => ({
     messageId: "assistant-1",
     parts: [{
-      type: "dynamic-tool",
+      type: "dynamic-tool" as const,
       toolName: "edit_file",
       toolCallId: "call-1",
-      state: "output-available",
+      state: "output-available" as const,
       input: { path: "src/a.ts", find, replace },
       output: "OK 0.1s\noutput:\nOne exact match replaced.",
     }],

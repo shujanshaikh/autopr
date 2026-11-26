@@ -1,6 +1,10 @@
 import { describe, expect, it } from "vite-plus/test";
 
-import { reconcileThreadMessages, type ThreadDisplayMessage } from "./threadStreamState";
+import {
+  reconcileThreadMessages,
+  shouldReconnectAfterStreamError,
+  type ThreadDisplayMessage,
+} from "./threadStreamState";
 
 const user = (messageId: string): ThreadDisplayMessage => ({
   messageId,
@@ -8,7 +12,7 @@ const user = (messageId: string): ThreadDisplayMessage => ({
   parts: [{ type: "text", text: messageId }],
 });
 
-const assistant = (parts: unknown[]): ThreadDisplayMessage => ({
+const assistant = (parts: ThreadDisplayMessage["parts"]): ThreadDisplayMessage => ({
   messageId: "assistant-1",
   role: "assistant",
   parts,
@@ -43,7 +47,7 @@ describe("reconcileThreadMessages", () => {
   });
 
   it("shows a sandbox command's final result over its streamed preview", () => {
-    const tool = { type: "dynamic-tool", toolName: "run", toolCallId: "tool-1", input: { command: "pnpm test" } };
+    const tool = { type: "dynamic-tool" as const, toolName: "run", toolCallId: "tool-1", input: { command: "pnpm test" } };
     const persistedAssistant = assistant([{ ...tool, state: "output-available", output: "OK exit=0 1.0s\noutput:\ndone" }]);
     const result = reconcileThreadMessages({
       persistedMessages: [persistedAssistant],
@@ -55,5 +59,17 @@ describe("reconcileThreadMessages", () => {
     });
 
     expect(result[0]?.parts).toBe(persistedAssistant.parts);
+  });
+});
+
+describe("shouldReconnectAfterStreamError", () => {
+  it("gives up on a response status the reader will not retry", () => {
+    expect(shouldReconnectAfterStreamError(Object.assign(new Error("gone"), { status: 404 }))).toBe(false);
+    expect(shouldReconnectAfterStreamError(Object.assign(new Error("denied"), { status: 403 }))).toBe(false);
+  });
+
+  it("reconnects after transient statuses and errors without a status", () => {
+    expect(shouldReconnectAfterStreamError(Object.assign(new Error("busy"), { status: 503 }))).toBe(true);
+    expect(shouldReconnectAfterStreamError(new TypeError("Network request failed"))).toBe(true);
   });
 });

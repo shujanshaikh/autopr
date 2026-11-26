@@ -1,6 +1,6 @@
 import AsyncStorage from "@react-native-async-storage/async-storage";
 
-const submitKey = (threadId: string) => `autopr.mobile.initial-submit:${threadId}`;
+import { initialSubmitKey } from "./threadStorage";
 
 /**
  * Claims the one-time initial prompt handoff and invokes the callback only
@@ -8,10 +8,10 @@ const submitKey = (threadId: string) => `autopr.mobile.initial-submit:${threadId
  */
 export function consumeInitialThreadSubmit(threadId: string, onConsume: () => void) {
   let active = true;
-  void AsyncStorage.getItem(submitKey(threadId))
+  void AsyncStorage.getItem(initialSubmitKey(threadId))
     .then(async (submitted) => {
       if (!active || submitted === "submitted") return false;
-      await AsyncStorage.setItem(submitKey(threadId), "submitted");
+      await AsyncStorage.setItem(initialSubmitKey(threadId), "submitted");
       return true;
     })
     .catch(() => {

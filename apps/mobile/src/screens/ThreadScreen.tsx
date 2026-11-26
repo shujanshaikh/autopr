@@ -1,8 +1,9 @@
-import { resolveAgentDefaults } from "../lib/agentDefaults";
 import { api } from "@autopr/backend/convex/_generated/api";
 import { DEFAULT_THREAD_TITLE } from "@autopr/backend/convex/lib/threadWorktree";
 import { isNativeSandboxProvider } from "@autopr/config/sandbox-providers";
+import { promptFilePart, type PromptFilePart } from "@autopr/shared/prompt-file-part";
 import { isRetryableStatus } from "@autopr/shared/retryable-status";
+import { ASSISTANT_MESSAGE_ID_HEADER, TRIGGER_RUN_ID_HEADER } from "@autopr/shared/run-stream";
 import { useUploadFile } from "@convex-dev/r2/react";
 import AsyncStorage from "@react-native-async-storage/async-storage";
 import type { NativeStackScreenProps } from "@react-navigation/native-stack";
@@ -36,7 +37,8 @@ import {
   View,
 } from "react-native";
 
-import { responseError, threadApi, WebRequestError } from "../api/web";
+import { threadApi } from "@autopr/shared/web-api";
+import { responseError, WebRequestError } from "../api/web";
 import { useAuth } from "../auth/AuthProvider";
 import { ErrorNotice, LoadingState } from "../components/ui";
 import { Composer } from "../components/Composer";
@@ -51,11 +53,12 @@ import { AgentWorkingIndicator, ThreadMessage } from "../components/thread/Threa
 import { useAppTheme } from "../hooks/useAppTheme";
 import { useThreadData } from "../hooks/useThreadData";
 import { useThreadGitStatus } from "../hooks/useThreadGit";
-import { useWebQuery } from "../hooks/useWebQuery";
+import { useAgentModelChoice } from "../hooks/useAgentModelChoice";
 import { extractDiffEntries } from "../lib/diff";
 import { consumeAgentRunStream } from "../lib/agentStream";
-import { reconcileThreadMessages } from "../lib/threadStreamState";
+import { reconcileThreadMessages, shouldReconnectAfterStreamError } from "../lib/threadStreamState";
 import { consumeInitialThreadSubmit } from "../lib/initialThreadSubmit";
+import { composerDraftKey } from "../lib/threadStorage";
 import {
   firstUserMessageForTitle,
   MAX_THREAD_TITLE_ATTEMPTS,
@@ -65,11 +68,9 @@ import {
   DEFAULT_CODEX_REASONING_EFFORT,
   formatCodexModelLabel,
   formatReasoningEffort,
-  type CodexReasoningEffort,
 } from "@autopr/backend/convex/lib/codexModels";
-import { diffDraftKey } from "../lib/diffDraft";
 import { newId } from "../lib/newId";
-import type { PromptFilePart, ProviderStatus, RootStackParamList } from "../types";
+import type { RootStackParamList } from "../types";
 
 type Props = NativeStackScreenProps<RootStackParamList, "Thread">;
 
@@ -83,14 +84,14 @@ type PendingImage = {
 type OptimisticMessage = {
   messageId: string;
   role: "user";
-  parts: unknown[];
+  parts: UIMessage["parts"];
   createdAt: number;
 };
 
 type StreamingAssistantMessage = {
   messageId: string;
   role: "assistant";
-  parts: unknown[];
+  parts: UIMessage["parts"];
   createdAt: number;
 };
 
@@ -140,10 +141,6 @@ export function ThreadScreen({ navigation, route }: Props) {
   const initialSubmitPending = messages.length === 0 && Boolean(
     route.params.initialPrompt || route.params.initialFiles?.length,
   );
-  const codex = useWebQuery<ProviderStatus>(["codex", "status"], "/api/codex/status", {
-    staleTime: 60_000,
-    retry: false,
-  });
   const git = useThreadGitStatus(projectId, threadId, {
     enabled: Boolean(
       project?.sandboxStatus === "ready"
@@ -161,8 +158,6 @@ export function ThreadScreen({ navigation, route }: Props) {
   const uploadImage = useUploadFile(api.imageUploads);
   const convex = useConvex();
   const [prompt, setPrompt] = useState(route.params.initialPrompt ?? "");
-  const [selectedModelChoice, setSelectedModelChoice] = useState<string>();
-  const [reasoningChoice, setReasoningEffort] = useState<CodexReasoningEffort>();
   const [pendingImages, setPendingImages] = useState<PendingImage[]>([]);
   const [handoffFiles, setHandoffFiles] = useState<PromptFilePart[]>(route.params.initialFiles ?? []);
   const [optimisticMessage, setOptimisticMessage] = useState<OptimisticMessage | null>(null);
@@ -191,6 +186,8 @@ export function ThreadScreen({ navigation, route }: Props) {
   const streamAbortRef = useRef<AbortController | null>(null);
   const activeStreamRunIdRef = useRef<string | null>(null);
   const completedStreamRunIdRef = useRef<string | null>(null);
+  /** A run whose stream failed permanently; it is retried only when the app returns to the foreground. */
+  const failedStreamRunIdRef = useRef<string | null>(null);
   const timedRunIdRef = useRef<string | null>(null);
   const pendingRunStartedAtRef = useRef<number | null>(null);
   const assistantMessageIdsByRunRef = useRef<Map<string, string> | null>(null);
@@ -205,20 +202,20 @@ export function ThreadScreen({ navigation, route }: Props) {
     currentRunId: thread?.currentRunId,
     isLive: Boolean(thread?.isLive),
   });
-  const { provider: selectedProvider, model: selectedModel, modelOptions, reasoningOptions, reasoningEffort } = resolveAgentDefaults({
-    savedModel: thread?.agentModel ? {
-      modelId: thread.agentModel,
-      provider: thread.agentProvider ?? "openai-codex",
-      reasoningEffort: thread.agentReasoningEffort,
-    } : undefined,
-    modelChoice: selectedModelChoice,
-    reasoningChoice,
-    codexModels: codex.data?.models,
-  });
-  const grok = useWebQuery<ProviderStatus>(["grok", "status"], "/api/grok/status", {
-    enabled: selectedProvider === "xai", staleTime: 60_000, retry: false,
-  });
-  const modelConnected = selectedProvider === "xai" ? grok.data?.connected : codex.data?.connected;
+  const {
+    provider: selectedProvider,
+    model: selectedModel,
+    modelOptions,
+    reasoningOptions,
+    reasoningEffort,
+    connected: modelConnected,
+    setModelChoice: setSelectedModelChoice,
+    setReasoningChoice: setReasoningEffort,
+  } = useAgentModelChoice(thread?.agentModel ? {
+    modelId: thread.agentModel,
+    provider: thread.agentProvider ?? "openai-codex",
+    reasoningEffort: thread.agentReasoningEffort,
+  } : undefined);
   const displayMessages = useMemo(() => {
     return reconcileThreadMessages({
       persistedMessages: messages,
@@ -254,7 +251,7 @@ export function ThreadScreen({ navigation, route }: Props) {
   const canStop = Boolean(activeRunId && agentWorking);
   const lastDisplayMessage = displayMessages.at(-1);
   const awaitingAssistant = agentWorking && lastDisplayMessage?.role !== "assistant";
-  const composerDraftKey = `autopr.mobile.composer-draft:${threadId}`;
+  const draftKey = composerDraftKey(threadId);
   const composerAttachments = useMemo<ComposerAttachment[]>(() => [
     ...pendingImages.map((image) => ({
       key: `pending:${image.id}`,
@@ -350,33 +347,34 @@ export function ThreadScreen({ navigation, route }: Props) {
 
   useEffect(() => {
     let active = true;
-    void Promise.all([
-      AsyncStorage.getItem(composerDraftKey),
-      AsyncStorage.getItem(diffDraftKey(threadId)),
-    ]).then(([draft, diffDraft]) => {
-      if (!active) return;
-      if (diffDraft) void AsyncStorage.removeItem(diffDraftKey(threadId));
+    void AsyncStorage.getItem(draftKey).then((draft) => {
       // A restored draft must never win over a prompt this screen is already
       // carrying (a handoff prompt, or one the user has started typing) and
       // must never reappear after a message has been sent.
-      if (sentAnyMessageRef.current) return;
-      const combined = [draft, diffDraft].filter(Boolean).join("\n\n");
-      if (combined) setPrompt((current) => current.trim() ? current : combined);
+      if (!active || sentAnyMessageRef.current || !draft) return;
+      setPrompt((current) => current.trim() ? current : draft);
     }).catch(() => {
       if (active) setSendError("The saved message draft could not be restored.");
     });
     return () => {
       active = false;
     };
-  }, [composerDraftKey, threadId]);
+  }, [draftKey]);
+
+  const reviewDraft = route.params.reviewDraft;
+  useEffect(() => {
+    if (!reviewDraft) return;
+    setPrompt((current) => current.trim() ? `${current}\n\n${reviewDraft}` : reviewDraft);
+    navigation.setParams({ reviewDraft: undefined });
+  }, [navigation, reviewDraft]);
 
   useEffect(() => {
     const timer = setTimeout(() => {
-      if (prompt.trim()) void AsyncStorage.setItem(composerDraftKey, prompt);
-      else void AsyncStorage.removeItem(composerDraftKey);
+      if (prompt.trim()) void AsyncStorage.setItem(draftKey, prompt);
+      else void AsyncStorage.removeItem(draftKey);
     }, 250);
     return () => clearTimeout(timer);
-  }, [composerDraftKey, prompt]);
+  }, [draftKey, prompt]);
 
   useEffect(() => {
     if (displayMessages.length > 0) {
@@ -460,6 +458,7 @@ export function ThreadScreen({ navigation, route }: Props) {
     if (
       activeStreamRunIdRef.current === runId
       || completedStreamRunIdRef.current === runId
+      || failedStreamRunIdRef.current === runId
       || stoppedRunIdsRef.current?.has(runId)
     ) {
       return;
@@ -501,7 +500,6 @@ export function ThreadScreen({ navigation, route }: Props) {
       : undefined;
 
     void consumeAgentRunStream({
-      runId,
       streamPath: threadApi(projectId, threadId, `/agent/${encodeURIComponent(runId)}/stream`),
       fetchAuthenticated: authedFetch,
       signal: controller.signal,
@@ -533,6 +531,7 @@ export function ThreadScreen({ navigation, route }: Props) {
         completedStreamRunIdRef.current = runId;
       })
       .catch((error) => {
+        if (!shouldReconnectAfterStreamError(error)) failedStreamRunIdRef.current = runId;
         if (streamAbortRef.current === controller && !controller.signal.aborted) {
           setSendError(error instanceof Error ? error.message : "The live response disconnected.");
         }
@@ -542,6 +541,7 @@ export function ThreadScreen({ navigation, route }: Props) {
           const shouldReconnect = (
             !controller.signal.aborted
             && completedStreamRunIdRef.current !== runId
+            && failedStreamRunIdRef.current !== runId
             && !stoppedRunIdsRef.current?.has(runId)
             && appIsActiveRef.current
             && threadRunStateRef.current.isLive
@@ -641,6 +641,7 @@ export function ThreadScreen({ navigation, route }: Props) {
       const isActive = state === "active";
       appIsActiveRef.current = isActive;
       if (isActive && thread?.isLive && thread.currentRunId) {
+        failedStreamRunIdRef.current = null;
         setStreamReconnectTick((value) => value + 1);
         return;
       }
@@ -707,10 +708,10 @@ export function ThreadScreen({ navigation, route }: Props) {
     setPrompt("");
     setPendingImages([]);
     setHandoffFiles([]);
-    void AsyncStorage.removeItem(composerDraftKey);
+    void AsyncStorage.removeItem(draftKey);
     try {
-      const parts: unknown[] = [
-        ...(text ? [{ type: "text", text }] : []),
+      const parts: UIMessage["parts"] = [
+        ...(text ? [{ type: "text" as const, text }] : []),
         ...initialFiles,
       ];
       const uploadedImages = await Promise.all(attachedImages.map(async (image) => {
@@ -723,13 +724,7 @@ export function ThreadScreen({ navigation, route }: Props) {
         }) as File;
         const key = await uploadImage(file);
         const url = await convex.query(api.imageUploads.getUrl, { key });
-        return {
-          type: "file",
-          filename: image.fileName,
-          mediaType: image.mediaType,
-          url,
-          providerMetadata: { autopr: { r2Key: key } },
-        };
+        return promptFilePart({ filename: image.fileName, mediaType: image.mediaType, url, r2Key: key });
       }));
       parts.push(...uploadedImages);
 
@@ -749,9 +744,9 @@ export function ThreadScreen({ navigation, route }: Props) {
         }),
       });
       if (!response.ok) throw await responseError(response);
-      const runId = response.headers.get("x-trigger-run-id");
+      const runId = response.headers.get(TRIGGER_RUN_ID_HEADER);
       if (!runId) throw new Error("The agent started without a live response ID.");
-      const assistantMessageId = response.headers.get("x-assistant-message-id") ?? undefined;
+      const assistantMessageId = response.headers.get(ASSISTANT_MESSAGE_ID_HEADER) ?? undefined;
       beginAgentStream(runId, runStartedAt, assistantMessageId);
     } catch (error) {
       pendingRunStartedAtRef.current = null;

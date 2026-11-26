@@ -1,4 +1,6 @@
-export type MobileUser = {
+import type { PromptFilePart } from "@autopr/shared/prompt-file-part";
+
+type MobileUser = {
   id: string;
   email: string;
   firstName: string | null;
@@ -21,14 +23,6 @@ export type ProviderStatus = {
   models?: string[];
 };
 
-export type PromptFilePart = {
-  type: "file";
-  filename: string;
-  mediaType: string;
-  url: string;
-  providerMetadata: { autopr: { r2Key: string } };
-};
-
 export type RootStackParamList = {
   Projects: undefined;
   Project: { projectId: string; title?: string; focusComposer?: boolean };
@@ -39,6 +33,8 @@ export type RootStackParamList = {
     title?: string;
     initialPrompt?: string;
     initialFiles?: PromptFilePart[];
+    /** Review context from ChangesScreen, appended to the composer once. */
+    reviewDraft?: string;
   };
   Changes: { projectId: string; threadId: string; title?: string };
   GitActions: { projectId: string; threadId: string; title?: string };

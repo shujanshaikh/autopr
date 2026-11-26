@@ -5,15 +5,14 @@ import { useQueryClient } from "@tanstack/react-query";
 import { useQuery } from "convex/react";
 import { useCallback, useMemo } from "react";
 
-import { threadApi } from "../api/web";
+import { threadApi } from "@autopr/shared/web-api";
 import { useAuth } from "../auth/AuthProvider";
-import { createsPullRequest } from "../lib/gitActions";
 import { newId } from "../lib/newId";
 import { useWebQuery } from "./useWebQuery";
 
 type GitStatusResponse = { status: ThreadGitStatus };
 
-export type GitActionResult = {
+type GitActionResult = {
   operationId?: string;
   status?: string;
   branch?: string;
@@ -23,13 +22,10 @@ export type GitActionResult = {
   number?: number;
 };
 
-export type GitActionInput = {
+type GitActionInput = {
   action: Exclude<ThreadGitAction, "view_pr">;
   operationId?: string;
   commitMessage?: string;
-  pullRequestTitle?: string;
-  pullRequestBody?: string;
-  pullRequestDraft?: boolean;
 };
 
 /** Prefix of every thread's Git status query in the project. */
@@ -44,12 +40,10 @@ export function threadGitStatusKey(projectId: string, threadId: string) {
 export function useThreadGitStatus(projectId: string, threadId: string, { enabled = true } = {}) {
   return useWebQuery<GitStatusResponse>(
     threadGitStatusKey(projectId, threadId),
-    threadApi(projectId, threadId, "?gitStatus=1&refresh=1"),
+    threadApi(projectId, threadId, "?gitStatus=1"),
     {
       enabled,
       staleTime: 5_000,
-      refetchInterval: false,
-      retry: false,
     },
   );
 }
@@ -68,7 +62,6 @@ export function useThreadGit(projectId: string, threadId: string) {
   const thread = useQuery(api.threads.get, { threadId });
   const latestOperation = useQuery(api.threads.getLatestGitOperation, { threadId });
   const operationRunning = latestOperation?.status === "running";
-  const statusKey = threadGitStatusKey(projectId, threadId);
   const statusQuery = useThreadGitStatus(projectId, threadId);
 
   const status = statusQuery.data?.status;
@@ -82,20 +75,11 @@ export function useThreadGit(projectId: string, threadId: string) {
       : undefined;
 
   const run = useCallback(async (input: GitActionInput): Promise<GitActionResult> => {
-    const operationId = input.operationId ?? newId();
-    const usesPullRequestEndpoint = createsPullRequest(input.action)
-      && (input.pullRequestTitle || input.pullRequestBody || input.pullRequestDraft !== undefined);
-    const path = threadApi(projectId, threadId, usesPullRequestEndpoint ? "/pull-request" : "");
+    const path = threadApi(projectId, threadId);
     const body = JSON.stringify({
       action: input.action,
-      operationId,
-      ...(usesPullRequestEndpoint
-        ? {
-            ...(input.pullRequestTitle ? { title: input.pullRequestTitle } : {}),
-            ...(input.pullRequestBody ? { body: input.pullRequestBody } : {}),
-            ...(input.pullRequestDraft === undefined ? {} : { draft: input.pullRequestDraft }),
-          }
-        : input.commitMessage ? { commitMessage: input.commitMessage } : {}),
+      operationId: input.operationId ?? newId(),
+      ...(input.commitMessage ? { commitMessage: input.commitMessage } : {}),
     });
 
     try {
@@ -103,14 +87,9 @@ export function useThreadGit(projectId: string, threadId: string) {
     } finally {
       // Invalidate through the app-scoped client so the refresh still happens
       // when the screen that started the action has already been dismissed.
-      await queryClient.invalidateQueries({ queryKey: statusKey }).catch(() => undefined);
+      await queryClient.invalidateQueries({ queryKey: threadGitStatusKey(projectId, threadId) });
     }
-  }, [authedRequest, projectId, queryClient, statusKey, threadId]);
-
-  const { refetch: refetchStatus } = statusQuery;
-  const refresh = useCallback(async () => {
-    await refetchStatus();
-  }, [refetchStatus]);
+  }, [authedRequest, projectId, queryClient, threadId]);
 
   return {
     status,
@@ -123,6 +102,6 @@ export function useThreadGit(projectId: string, threadId: string) {
     isLoading: statusQuery.isLoading,
     error: statusQuery.error,
     run,
-    refresh,
+    refresh: statusQuery.refetch,
   };
 }

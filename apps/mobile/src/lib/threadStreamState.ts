@@ -1,10 +1,11 @@
 import { mergePersistedAssistantParts } from "@autopr/shared/assistant-parts";
+import { isRetryableStatus } from "@autopr/shared/retryable-status";
 import type { UIMessage } from "ai";
 
 export type ThreadDisplayMessage = {
   messageId: string;
   role: string;
-  parts: unknown[];
+  parts: UIMessage["parts"];
   metadata?: unknown;
   createdAt?: number;
   updatedAt?: number;
@@ -48,14 +49,23 @@ export function reconcileThreadMessages({
   next[persistedIndex] = {
     ...streamingAssistantMessage,
     ...persistedMessage,
-    // Convex stores parts untyped; they are the UIMessage parts the agent task wrote.
     parts: mergePersistedAssistantParts(
-      streamingAssistantMessage.parts as UIMessage["parts"],
-      persistedMessage.parts as UIMessage["parts"],
+      streamingAssistantMessage.parts,
+      persistedMessage.parts,
       { allowPersistedRemoval: allowPersistedPartRemoval },
     ),
     metadata: persistedMessage.metadata ?? streamingAssistantMessage.metadata,
   };
 
   return next;
+}
+
+/**
+ * Whether a live run's stream that ended with `error` should be reopened.
+ * The stream reader already retries transient failures, so a response status
+ * it gave up on (403, 404, ...) is final.
+ */
+export function shouldReconnectAfterStreamError(error: unknown) {
+  if (typeof error !== "object" || error === null || !("status" in error)) return true;
+  return typeof error.status !== "number" || isRetryableStatus(error.status);
 }

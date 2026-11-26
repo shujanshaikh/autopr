@@ -1,4 +1,6 @@
-import { isDemoRecordingMetadata } from "@autopr/shared/agent-contract";
+import { collectDemoRecordings, type DemoRecordingMetadata } from "@autopr/shared/agent-contract";
+import { recordingDisplayTitle } from "@autopr/shared/assistant-message-metadata";
+import { isRecord } from "@autopr/shared/is-record";
 import { toLegacyToolPart } from "@autopr/shared/sandbox-tool-parts";
 import type { UIMessage } from "ai";
 
@@ -11,7 +13,7 @@ export type MessagePartView =
   | {
       kind: "recording";
       id: string;
-      title?: string;
+      title: string;
       url?: string;
       durationSeconds?: number;
       status?: string;
@@ -19,7 +21,6 @@ export type MessagePartView =
   | {
       kind: "tool";
       name: string;
-      slug: string;
       label: string;
       state?: string;
       summary?: string;
@@ -30,10 +31,6 @@ export type MessagePartView =
       details?: string;
       failed: boolean;
     };
-
-function isRecord(value: unknown): value is Record<string, unknown> {
-  return typeof value === "object" && value !== null && !Array.isArray(value);
-}
 
 function contentFromOutput(output: unknown) {
   if (typeof output === "string") return output;
@@ -76,33 +73,20 @@ function readableToolDetails(input: unknown, output: unknown, errorText: unknown
 
 type RecordingPart = Extract<MessagePartView, { kind: "recording" }>;
 
-function recordingsFromValue(value: unknown, seen = new Set<string>()): RecordingPart[] {
-  if (Array.isArray(value)) {
-    return value.flatMap((item) => recordingsFromValue(item, seen));
-  }
-  if (isDemoRecordingMetadata(value)) {
-    if (seen.has(value.id)) return [];
-    seen.add(value.id);
-    return [{
-      kind: "recording",
-      id: value.id,
-      title: typeof value.title === "string"
-        ? value.title
-        : typeof value.fileName === "string" ? value.fileName : undefined,
-      url: typeof value.url === "string" ? value.url : undefined,
-      durationSeconds: typeof value.durationSeconds === "number" ? value.durationSeconds : undefined,
-      status: typeof value.status === "string" ? value.status : undefined,
-    }];
-  }
-  if (!isRecord(value)) return [];
-  return Object.values(value).flatMap((child) => recordingsFromValue(child, seen));
+function recordingPart(recording: DemoRecordingMetadata): RecordingPart {
+  return {
+    kind: "recording",
+    id: recording.id,
+    title: recordingDisplayTitle(recording),
+    url: recording.url,
+    durationSeconds: recording.durationSeconds,
+    status: recording.status,
+  };
 }
 
-export function messageParts(parts: readonly unknown[]): MessagePartView[] {
-  return parts.flatMap((raw): MessagePartView[] => {
-    if (!isRecord(raw) || typeof raw.type !== "string") return [];
-    // Convex stores parts untyped; they are the UIMessage parts the agent task wrote.
-    const value: Record<string, unknown> & { type: string } = toLegacyToolPart(raw as UIMessage["parts"][number]);
+export function messageParts(parts: UIMessage["parts"]): MessagePartView[] {
+  return parts.flatMap((part): MessagePartView[] => {
+    const value: Record<string, unknown> & { type: string } = toLegacyToolPart(part);
     if (value.type === "text" && typeof value.text === "string" && value.text.trim()) {
       return [{ kind: "text", text: value.text }];
     }
@@ -138,7 +122,6 @@ export function messageParts(parts: readonly unknown[]): MessagePartView[] {
         {
           kind: "tool",
           name: header.slug,
-          slug: header.slug,
           label: header.label,
           state,
           summary: errorText ?? header.summary,
@@ -148,7 +131,7 @@ export function messageParts(parts: readonly unknown[]): MessagePartView[] {
           details: readableToolDetails(value.input, value.output, errorText),
           failed,
         },
-        ...recordingsFromValue(value.output),
+        ...collectDemoRecordings(value.output).map(recordingPart),
       ];
     }
     return [];

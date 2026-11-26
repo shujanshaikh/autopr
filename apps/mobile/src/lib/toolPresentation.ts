@@ -5,7 +5,7 @@ import {
   formatToolSummaryLine,
   isExploreTool,
   pathBasename,
-  shortDirectory as shortDirectoryOf,
+  shortDirectory,
   toolSlugFromPart,
 } from "@autopr/shared/tool-parts";
 
@@ -22,9 +22,9 @@ export type ToolHeader = {
   explore: boolean;
 };
 
-/** The last two directories above a file; takes the file path, not its directory. */
-export function shortDirectory(filePath: string) {
-  return shortDirectoryOf(filePath.replace(/\\/g, "/").split("/").filter(Boolean).slice(0, -1).join("/"));
+/** The last two directories above a file. */
+export function fileDirectoryLabel(filePath: string) {
+  return shortDirectory(filePath.replace(/\\/g, "/").split("/").filter(Boolean).slice(0, -1).join("/"));
 }
 
 /** Unlike the web header, a shell command keeps the command as its summary line. */

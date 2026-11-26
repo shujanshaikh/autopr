@@ -10,12 +10,6 @@ import { MenuSheet, type MenuAnchor, type MenuOption } from "./MenuSheet";
 
 const AUTO_MODEL_ID = "auto";
 
-/**
- * The composer's two control pills each open their own menu, as they do in
- * T3 Code — one list of models, one list of reasoning levels — rather than a
- * single panel trying to present both at once.
- */
-
 export function ModelMenu({
   visible,
   models,

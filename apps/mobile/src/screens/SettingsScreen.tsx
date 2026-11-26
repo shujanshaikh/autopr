@@ -37,11 +37,21 @@ type Props = NativeStackScreenProps<RootStackParamList, "Settings">;
 /** Keeps the page short enough that sign out stays within easy reach. */
 const BILLING_ROW_LIMIT = 5;
 
-function costFor(row: {
+type CostRow = {
   finalTotalPrice?: number;
   latestTotalPrice?: number;
-}) {
-  return row.finalTotalPrice ?? row.latestTotalPrice ?? 0;
+  e2bUsageHistoryComplete?: boolean;
+};
+
+function costFor(row: CostRow) {
+  return row.finalTotalPrice ?? row.latestTotalPrice;
+}
+
+/** Same rule as the web billing table: unknown stays unknown, and incomplete E2B history is a lower bound. */
+function costLabel(row: CostRow) {
+  const cost = costFor(row);
+  if (cost === undefined) return "Unknown";
+  return `${row.e2bUsageHistoryComplete === false ? "≥ " : ""}$${cost.toFixed(4)}`;
 }
 
 export function SettingsScreen({ navigation }: Props) {
@@ -54,9 +64,7 @@ export function SettingsScreen({ navigation }: Props) {
   const projects = useQuery(api.projects.list, {});
   const costs = useQuery(api.sandboxCosts.listForCurrentUser, {});
   const setLabs = useMutation(api.userSettings.setDemoRecordingExperimentEnabled);
-  const codex = useWebQuery<ProviderStatus>(["codex", "status"], "/api/codex/status", {
-    retry: false,
-  });
+  const codex = useWebQuery<ProviderStatus>(["codex", "status"], "/api/codex/status");
   const disconnectCodex = useWebMutation(
     async (_: void, request) => await request<{ connected: boolean }>(
       "/api/codex/disconnect",
@@ -77,7 +85,7 @@ export function SettingsScreen({ navigation }: Props) {
   const showProfilePicture = Boolean(
     profilePictureUrl && failedProfilePictureUrl !== profilePictureUrl,
   );
-  const totalSpend = (costs ?? []).reduce((sum, row) => sum + costFor(row), 0);
+  const totalSpend = (costs ?? []).reduce((sum, row) => sum + (costFor(row) ?? 0), 0);
   const readyProjects = (projects ?? []).filter((project) => project.sandboxStatus === "ready").length;
   const runningProjects = (projects ?? []).filter((project) => project.sandboxRuntimeStatus === "started").length;
 
@@ -251,9 +259,10 @@ export function SettingsScreen({ navigation }: Props) {
                   <Text style={[styles.rowBody, { color: theme.muted }]}>
                     {sandboxProviderLabel(row.sandboxProvider)} · {row.status.replace(/_/g, " ")}
                     {row.costSource === "estimated" ? " · estimated" : ""}
+                    {row.e2bUsageHistoryComplete === false ? " · incomplete" : ""}
                   </Text>
                 </View>
-                <Text style={[styles.billingValue, { color: theme.ink }]}>${costFor(row).toFixed(4)}</Text>
+                <Text style={[styles.billingValue, { color: theme.ink }]}>{costLabel(row)}</Text>
               </View>
             ))}
             {costs.length > BILLING_ROW_LIMIT ? (

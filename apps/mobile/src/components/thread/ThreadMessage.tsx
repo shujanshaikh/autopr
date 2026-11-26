@@ -1,3 +1,13 @@
+import {
+  contextTokensFromUsage,
+  formatRecordingDuration,
+  formatRunCost,
+  formatRunDuration,
+  formatTokens,
+  getAssistantRunCost,
+  getAssistantRunUsage,
+  readAssistantRunMetadata,
+} from "@autopr/shared/assistant-message-metadata";
 import * as Clipboard from "expo-clipboard";
 import {
   ChevronDown,
@@ -18,25 +28,16 @@ import {
   View,
 } from "react-native";
 
-import { threadApi } from "../../api/web";
+import { threadApi } from "@autopr/shared/web-api";
 import { useAuth } from "../../auth/AuthProvider";
 import { useAppTheme } from "../../hooks/useAppTheme";
-import { formatRecordingDuration, formatRunDuration } from "../../lib/format";
 import { messageParts, type MessagePartView } from "../../lib/messages";
+import type { ThreadDisplayMessage } from "../../lib/threadStreamState";
 import { confirmOpenExternalUrl, openExternalUrl } from "../../lib/openUrl";
-import { exploreGroupSummary, shortDirectory } from "../../lib/toolPresentation";
+import { exploreGroupSummary, fileDirectoryLabel } from "../../lib/toolPresentation";
 import { trustedAttachmentImageUrl } from "../../lib/urls";
 import { RemoteImage } from "../RemoteImage";
 import { PulsingDots, Shimmer } from "../Shimmer";
-
-export type ThreadMessageValue = {
-  messageId: string;
-  role: string;
-  parts: unknown[];
-  metadata?: unknown;
-  createdAt?: number;
-  updatedAt?: number;
-};
 
 const messageTimeFormatter = new Intl.DateTimeFormat(undefined, { hour: "numeric", minute: "2-digit" });
 
@@ -68,33 +69,12 @@ function timeLabel(timestamp?: number) {
 type RunPresentation = { durationSeconds?: number; metrics: string[] };
 
 function runPresentation(metadata: unknown): RunPresentation {
-  if (typeof metadata !== "object" || metadata === null || Array.isArray(metadata)) {
-    return { metrics: [] };
-  }
-  const value = metadata as Record<string, unknown>;
-  const usage = typeof value.usage === "object" && value.usage !== null && !Array.isArray(value.usage)
-    ? value.usage as Record<string, unknown>
-    : null;
-  const run = typeof value.run === "object" && value.run !== null && !Array.isArray(value.run)
-    ? value.run as Record<string, unknown>
-    : null;
-  const cost = usage && typeof usage.cost === "object" && usage.cost !== null && !Array.isArray(usage.cost)
-    ? usage.cost as Record<string, unknown>
-    : null;
-  const totalTokens = typeof usage?.totalTokens === "number" ? usage.totalTokens : undefined;
-  const duration = typeof run?.durationSeconds === "number" ? run.durationSeconds : undefined;
-  const totalCost = typeof cost?.total === "number" ? cost.total : undefined;
+  const usage = getAssistantRunUsage(metadata);
+  const cost = getAssistantRunCost(metadata);
   const metrics: string[] = [];
-  if (totalTokens !== undefined) {
-    metrics.push(totalTokens >= 1_000 ? `${(totalTokens / 1_000).toFixed(totalTokens >= 100_000 ? 0 : 1)}k tokens` : `${totalTokens} tokens`);
-  }
-  if (totalCost !== undefined && totalCost > 0) {
-    metrics.push(totalCost < 0.0001 ? "<$0.0001" : `$${totalCost.toFixed(totalCost < 1 ? 4 : 2)}`);
-  }
-  return {
-    durationSeconds: duration,
-    metrics,
-  };
+  if (usage) metrics.push(`${formatTokens(contextTokensFromUsage(usage))} tokens`);
+  if (cost && cost.total > 0) metrics.push(formatRunCost(cost.total));
+  return { durationSeconds: readAssistantRunMetadata(metadata)?.durationSeconds, metrics };
 }
 
 function useElapsedSeconds(startedAt: number | undefined) {
@@ -367,7 +347,7 @@ function ToolRow({ part }: { part: ToolPartView }) {
   const theme = useAppTheme();
   const [open, setOpen] = useState(false);
   const canExpand = Boolean(part.details);
-  const directory = part.path ? shortDirectory(part.path) : "";
+  const directory = part.path ? fileDirectoryLabel(part.path) : "";
   const status = part.failed
     ? "failed"
     : part.state === "approval-requested"
@@ -557,9 +537,10 @@ function RecordingCard({
         if (await openExternalUrl(recording.url)) return;
         throw new Error("The recording link could not be opened.");
       }
-      const result = await authedRequest<{ url: string }>(
+      const result = await authedRequest<{ url?: string; error?: string }>(
         threadApi(projectId, threadId, `?recordingId=${encodeURIComponent(recording.id)}&prepare=1`),
       );
+      if (!result.url) throw new Error(result.error ?? "The recording is still being prepared. Try again shortly.");
       if (!(await openExternalUrl(result.url))) {
         throw new Error("The recording link could not be opened.");
       }
@@ -570,7 +551,7 @@ function RecordingCard({
     }
   };
 
-  const duration = formatRecordingDuration(recording.durationSeconds);
+  const duration = recording.durationSeconds === undefined ? null : formatRecordingDuration(recording.durationSeconds);
 
   return (
     <Pressable
@@ -592,7 +573,7 @@ function RecordingCard({
       </View>
       <View style={styles.recordingCopy}>
         <Text numberOfLines={1} style={[styles.recordingTitle, { color: theme.ink }]}>
-          {recording.title ?? "Demo walkthrough"}
+          {recording.title}
         </Text>
         <Text numberOfLines={2} style={[styles.recordingMeta, { color: error ? theme.danger : theme.muted }]}>
           {(error ?? [duration, recording.status].filter(Boolean).join(" · ")) || "Screen recording"}
@@ -611,7 +592,7 @@ function ThreadMessageView({
   projectId,
   threadId,
 }: {
-  message: ThreadMessageValue;
+  message: ThreadDisplayMessage;
   isLast: boolean;
   isLive: boolean;
   runStartedAt?: number;

@@ -1,5 +1,4 @@
 import { extractThreadDiffEntries, type ThreadDiffEntry } from "@autopr/shared/thread-diff";
-import type { UIMessage } from "ai";
 
 import type { ThreadDisplayMessage } from "./threadStreamState";
 import { computeWordDiffRanges, toSegments, type DiffSegment } from "./wordDiff";
@@ -20,8 +19,6 @@ export type ParsedDiffFile = {
   newPath: string | null;
   lines: DiffLine[];
 };
-
-export type DiffEntry = ThreadDiffEntry;
 
 function hunkStart(line: string) {
   const match = line.match(/^@@ -(\d+)(?:,\d+)? \+(\d+)(?:,\d+)? @@/);
@@ -189,10 +186,9 @@ export function hunkRange(content: string) {
 
 export function extractDiffEntries(
   messages: readonly Pick<ThreadDisplayMessage, "messageId" | "parts">[],
-): DiffEntry[] {
+): ThreadDiffEntry[] {
   return extractThreadDiffEntries(messages.map((message) => ({
     id: message.messageId,
-    // Convex stores parts untyped; they are the UIMessage parts the agent task wrote.
-    parts: message.parts as UIMessage["parts"],
+    parts: message.parts,
   })));
 }

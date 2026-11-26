@@ -15,7 +15,7 @@ import {
 import { WebRequestError, webRequest, type WebRequestInit } from "../api/web";
 import { mobileConfig } from "../config";
 import type { MobileSession } from "../types";
-import { commitRefreshedSession, createSessionPersister } from "./sessionGeneration";
+import { createSessionPersister } from "./sessionGeneration";
 
 WebBrowser.maybeCompleteAuthSession();
 
@@ -28,10 +28,7 @@ type AuthContextValue = {
   session: MobileSession | null;
   isLoading: boolean;
   authError: string | null;
-  signIn: (options?: {
-    screenHint?: "sign-in" | "sign-up";
-    provider?: "authkit" | "google";
-  }) => Promise<void>;
+  signIn: () => Promise<void>;
   signOut: () => Promise<void>;
   getAccessToken: (forceRefresh?: boolean) => Promise<string | null>;
   /** JSON request to the web app as the signed-in user; retried once with a fresh token on 401. */
@@ -115,21 +112,18 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     const generation = authGenerationRef.current;
 
     let request: Promise<string | null>;
-    request = webRequest<MobileSession>("/api/mobile/auth", null, {
+    request = webRequest<MobileSession>("/api/mobile/auth", {
       method: "POST",
       body: JSON.stringify({ action: "refresh", refreshToken }),
     })
-      .then(async (next) => await commitRefreshedSession({
-        session: next,
-        generation,
-        currentGeneration: () => authGenerationRef.current,
-        applySession: (accepted) => {
-          sessionRef.current = accepted;
-          setSession(accepted);
-          setAuthError(null);
-        },
-        persistSession,
-      }))
+      .then(async (next) => {
+        if (generation !== authGenerationRef.current) return null;
+        sessionRef.current = next;
+        setSession(next);
+        setAuthError(null);
+        await persistSession(next, generation);
+        return generation === authGenerationRef.current ? next.accessToken : null;
+      })
       .catch(async (cause: unknown) => {
         if (generation !== authGenerationRef.current) return null;
         const isAuthFailure = cause instanceof WebRequestError
@@ -164,19 +158,6 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     return current.accessToken;
   }, [refresh]);
 
-  const authedRequest = useCallback(async <T,>(path: string, init?: WebRequestInit) => {
-    const token = await getAccessToken();
-    if (!token) throw new Error("Sign in to continue.");
-    try {
-      return await webRequest<T>(path, token, init);
-    } catch (error) {
-      if (!(error instanceof WebRequestError) || error.status !== 401) throw error;
-      const refreshed = await getAccessToken(true);
-      if (!refreshed) throw error;
-      return await webRequest<T>(path, refreshed, init);
-    }
-  }, [getAccessToken]);
-
   const authedFetch = useCallback(async (path: string, init: RequestInit = {}) => {
     const send = async (token: string) => {
       const headers = new Headers(init.headers);
@@ -191,26 +172,25 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     return refreshed ? await send(refreshed) : response;
   }, [getAccessToken]);
 
-  const signIn = useCallback(async ({
-    screenHint = "sign-in",
-    provider = "authkit",
-  }: {
-    screenHint?: "sign-in" | "sign-up";
-    provider?: "authkit" | "google";
-  } = {}) => {
+  const authedRequest = useCallback(
+    async <T,>(path: string, init?: WebRequestInit) => await webRequest<T>(path, init, authedFetch),
+    [authedFetch],
+  );
+
+  const signIn = useCallback(async () => {
     setAuthError(null);
     try {
       const flow = await webRequest<{
         url: string;
         state: string;
         codeVerifier: string;
-      }>("/api/mobile/auth", null, {
+      }>("/api/mobile/auth", {
         method: "POST",
         body: JSON.stringify({
           action: "start",
           redirectUri: REDIRECT_URI,
-          screenHint,
-          provider,
+          screenHint: "sign-in",
+          provider: "authkit",
         }),
       });
       await SecureStore.setItemAsync(VERIFIER_KEY, flow.codeVerifier);
@@ -229,7 +209,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
         throw new Error("The sign-in response could not be verified.");
       }
 
-      const next = await webRequest<MobileSession>("/api/mobile/auth", null, {
+      const next = await webRequest<MobileSession>("/api/mobile/auth", {
         method: "POST",
         body: JSON.stringify({ action: "exchange", code, codeVerifier: verifier }),
       });
@@ -256,8 +236,9 @@ export function AuthProvider({ children }: { children: ReactNode }) {
 
     let revokeError: string | null = null;
     try {
-      await webRequest<{ success: boolean }>("/api/mobile/auth", accessToken, {
+      await webRequest<{ success: boolean }>("/api/mobile/auth", {
         method: "POST",
+        headers: { Authorization: `Bearer ${accessToken}` },
         body: JSON.stringify({ action: "logout" }),
         timeoutMs: 5_000,
       });

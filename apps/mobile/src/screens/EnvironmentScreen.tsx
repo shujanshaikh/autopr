@@ -8,7 +8,7 @@ import { Alert, Platform, Pressable, ScrollView, StyleSheet, Text, TextInput, Vi
 
 import { EmptyState, ErrorNotice, PrimaryButton, SectionLabel } from "../components/ui";
 import { useAppTheme } from "../hooks/useAppTheme";
-import { parseEnvFile } from "@autopr/shared/env-file";
+import { validateEnvImport } from "@autopr/shared/env-file";
 import type { RootStackParamList } from "../types";
 import { isNativeSandboxProvider, sandboxProviderLabel } from "@autopr/config/sandbox-providers";
 
@@ -50,17 +50,9 @@ export function EnvironmentScreen({ route }: Props) {
   };
 
   const importEnvFile = async () => {
-    const parsed = parseEnvFile(envFile);
-    if (parsed.errors.length > 0) {
-      setError(parsed.errors.slice(0, 4).join(" "));
-      return;
-    }
-    if (parsed.entries.length === 0) {
-      setError("No environment variables were found. Paste NAME=value lines first.");
-      return;
-    }
-    if (parsed.entries.length > MAX_ENV_IMPORT_COUNT) {
-      setError(`Import at most ${MAX_ENV_IMPORT_COUNT} variables at a time.`);
+    const parsed = validateEnvImport(envFile, MAX_ENV_IMPORT_COUNT);
+    if ("error" in parsed) {
+      setError(parsed.error);
       return;
     }
     setSaving(true);
@@ -71,7 +63,7 @@ export function EnvironmentScreen({ route }: Props) {
       setEnvFile("");
       setNotice(
         `${result.importedCount} ${result.importedCount === 1 ? "variable" : "variables"} saved`
-        + `${parsed.duplicateNames.length > 0 ? "; the last duplicate value was kept" : ""}.`,
+        + `${parsed.duplicateNote}.`,
       );
     } catch (cause) {
       setError(cause instanceof Error ? cause.message : "Could not import the environment file.");

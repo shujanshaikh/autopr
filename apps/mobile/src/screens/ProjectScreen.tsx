@@ -1,4 +1,3 @@
-import { resolveAgentDefaults } from "../lib/agentDefaults";
 import { api } from "@autopr/backend/convex/_generated/api";
 import { useUploadFile } from "@convex-dev/r2/react";
 import type { NativeStackScreenProps } from "@react-navigation/native-stack";
@@ -40,15 +39,18 @@ import type { MenuAnchor } from "../components/MenuSheet";
 import { ModelMenu, ReasoningMenu } from "../components/ModelMenu";
 import { EmptyState, ErrorNotice, LoadingState, SecondaryButton, StatusPill } from "../components/ui";
 import { useAppTheme } from "../hooks/useAppTheme";
-import { useWebQuery } from "../hooks/useWebQuery";
+import { useAgentModelChoice } from "../hooks/useAgentModelChoice";
+import { clearThreadStorage } from "../lib/threadStorage";
 import {
   DEFAULT_CODEX_REASONING_EFFORT,
   formatCodexModelLabel,
   formatReasoningEffort,
-  type CodexReasoningEffort,
 } from "@autopr/backend/convex/lib/codexModels";
-import type { PromptFilePart, ProviderStatus, RootStackParamList } from "../types";
+import type { RootStackParamList } from "../types";
 import { sandboxProviderLabel } from "@autopr/config/sandbox-providers";
+import { promptFilePart, type PromptFilePart } from "@autopr/shared/prompt-file-part";
+import { formatRelativeTime } from "@autopr/shared/relative-time";
+import { isThreadSettled } from "@autopr/shared/thread-settled";
 import { DEFAULT_THREAD_TITLE, projectCheckedOutBranch } from "@autopr/backend/convex/lib/threadWorktree";
 
 type Props = NativeStackScreenProps<RootStackParamList, "Project">;
@@ -90,15 +92,6 @@ const PromptImageItem = memo(function PromptImageItem({
   );
 });
 
-function relativeTime(timestamp: number) {
-  const minutes = Math.max(0, Math.floor((Date.now() - timestamp) / 60_000));
-  if (minutes < 1) return "just now";
-  if (minutes < 60) return `${minutes}m ago`;
-  const hours = Math.floor(minutes / 60);
-  if (hours < 24) return `${hours}h ago`;
-  return `${Math.floor(hours / 24)}d ago`;
-}
-
 export function ProjectScreen({ navigation, route }: Props) {
   const { projectId } = route.params;
   const theme = useAppTheme();
@@ -115,10 +108,6 @@ export function ProjectScreen({ navigation, route }: Props) {
   const userSettings = useQuery(api.userSettings.get, {});
   const uploadImage = useUploadFile(api.imageUploads);
   const convex = useConvex();
-  const codex = useWebQuery<ProviderStatus>(["codex", "status"], "/api/codex/status", {
-    staleTime: 60_000,
-    retry: false,
-  });
   const [creating, setCreating] = useState(false);
   const [runtimeBusy, setRuntimeBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -126,8 +115,6 @@ export function ProjectScreen({ navigation, route }: Props) {
   const [threadFilter, setThreadFilter] = useState<"active" | "archived" | "all">("active");
   const [prompt, setPrompt] = useState("");
   const [pendingImages, setPendingImages] = useState<PendingImage[]>([]);
-  const [selectedModelChoice, setSelectedModelChoice] = useState<string>();
-  const [reasoningChoice, setReasoningEffort] = useState<CodexReasoningEffort>();
   const [workspaceChoice, setWorkspaceMode] = useState<"checkout" | "worktree">();
   const workspaceMode = workspaceChoice ?? project?.agentSettings?.workspaceMode ?? "checkout";
   const [demoChoice, setDemoEnabled] = useState<boolean>();
@@ -140,16 +127,16 @@ export function ProjectScreen({ navigation, route }: Props) {
     archived: boolean;
   } | null>(null);
 
-  const { provider: selectedProvider, model: selectedModel, modelOptions, reasoningOptions, reasoningEffort } = resolveAgentDefaults({
-    savedModel: project?.agentSettings?.model,
-    modelChoice: selectedModelChoice,
-    reasoningChoice: reasoningChoice,
-    codexModels: codex.data?.models,
-  });
-  const grok = useWebQuery<ProviderStatus>(["grok", "status"], "/api/grok/status", {
-    enabled: selectedProvider === "xai", staleTime: 60_000, retry: false,
-  });
-  const modelConnected = selectedProvider === "xai" ? grok.data?.connected : codex.data?.connected;
+  const {
+    provider: selectedProvider,
+    model: selectedModel,
+    modelOptions,
+    reasoningOptions,
+    reasoningEffort,
+    connected: modelConnected,
+    setModelChoice: setSelectedModelChoice,
+    setReasoningChoice: setReasoningEffort,
+  } = useAgentModelChoice(project?.agentSettings?.model);
   const removePromptImage = useCallback((imageId: string) => {
     setPendingImages((current) => current.filter((image) => image.id !== imageId));
   }, []);
@@ -165,7 +152,7 @@ export function ProjectScreen({ navigation, route }: Props) {
   const filteredThreads = useMemo(() => {
     const query = search.trim().toLowerCase();
     return (threads ?? []).filter((thread) => {
-      const archived = thread.settledOverride === "settled";
+      const archived = isThreadSettled(thread);
       const matchesFilter = threadFilter === "all"
         || (threadFilter === "archived" ? archived : !archived);
       const matchesSearch = !query || [
@@ -208,13 +195,7 @@ export function ProjectScreen({ navigation, route }: Props) {
     const file = Object.assign(blob, { name: image.fileName, lastModified: Date.now() }) as File;
     const key = await uploadImage(file);
     const url = await convex.query(api.imageUploads.getUrl, { key });
-    return {
-      type: "file" as const,
-      filename: image.fileName,
-      mediaType: image.mediaType,
-      url,
-      providerMetadata: { autopr: { r2Key: key } },
-    };
+    return promptFilePart({ filename: image.fileName, mediaType: image.mediaType, url, r2Key: key });
   }));
 
   const newThread = async (initialPrompt?: string) => {
@@ -273,7 +254,9 @@ export function ProjectScreen({ navigation, route }: Props) {
         {
           text: "Delete",
           style: "destructive",
-          onPress: () => void removeThread({ projectId, threadId }).catch((cause) => {
+          onPress: () => void removeThread({ projectId, threadId }).then(() => {
+            void clearThreadStorage(threadId).catch(() => undefined);
+          }, (cause: unknown) => {
             setError(cause instanceof Error ? cause.message : "Could not delete the conversation.");
           }),
         },
@@ -536,10 +519,10 @@ export function ProjectScreen({ navigation, route }: Props) {
                   <View style={styles.threadTitleLine}>
                     {thread.isLive ? <View style={[styles.liveDot, { backgroundColor: theme.success }]} /> : null}
                     <Text numberOfLines={1} style={[styles.threadTitle, { color: theme.ink }]}>{thread.title}</Text>
-                    {thread.settledOverride === "settled" ? <Archive color={theme.faint} size={13} /> : null}
+                    {isThreadSettled(thread) ? <Archive color={theme.faint} size={13} /> : null}
                   </View>
                   <Text numberOfLines={1} style={[styles.threadMeta, { color: theme.muted }]}>
-                    {thread.featureBranch ?? thread.baseBranch ?? branch} · {relativeTime(thread.updatedAt)}
+                    {thread.featureBranch ?? thread.baseBranch ?? branch} · {formatRelativeTime(thread.updatedAt, { suffix: true })}
                   </Text>
                 </View>
                 {thread.pullRequestNumber ? (
@@ -554,7 +537,7 @@ export function ProjectScreen({ navigation, route }: Props) {
                     setThreadMenuTarget({
                       threadId: thread.threadId,
                       title: thread.title,
-                      archived: thread.settledOverride === "settled",
+                      archived: isThreadSettled(thread),
                     });
                   }}
                   style={styles.threadMenu}

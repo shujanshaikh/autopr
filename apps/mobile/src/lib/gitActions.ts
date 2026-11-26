@@ -5,12 +5,6 @@ import {
   type ThreadGitActionResolution,
 } from "@autopr/backend/convex/lib/threadGitActions";
 
-export function createsPullRequest(action: ThreadGitAction) {
-  return action === "create_pr"
-    || action === "push_create_pr"
-    || action === "commit_push_create_pr";
-}
-
 export type GitOverviewRow = "commit" | "push" | "pr" | "pull";
 
 /**

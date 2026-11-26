@@ -1,3 +1,4 @@
+import type { ThreadDiffEntry } from "@autopr/shared/thread-diff";
 import { pathBasename } from "@autopr/shared/tool-parts";
 import AsyncStorage from "@react-native-async-storage/async-storage";
 import type { NativeStackScreenProps } from "@react-navigation/native-stack";
@@ -25,18 +26,17 @@ import {
   parseUnifiedDiff,
   visibleWhitespace,
   wordDiffSegments,
-  type DiffEntry,
   type DiffLine,
 } from "../lib/diff";
-import { diffDraftKey } from "../lib/diffDraft";
-import { shortDirectory } from "../lib/toolPresentation";
+import { viewedDiffsKey } from "../lib/threadStorage";
+import { fileDirectoryLabel } from "../lib/toolPresentation";
 import type { DiffSegment } from "../lib/wordDiff";
 import type { RootStackParamList } from "../types";
 
 type Props = NativeStackScreenProps<RootStackParamList, "Changes">;
 
 type Selection = {
-  entry: DiffEntry;
+  entry: ThreadDiffEntry;
   line: DiffLine;
 };
 
@@ -45,7 +45,7 @@ const MONO_FONT = Platform.select({ ios: "Menlo", android: "monospace", default:
 /** Deletion bars are dashed so the two sides read apart without relying on hue. */
 const DELETION_BAR_DASHES = 5;
 
-function fallbackPatch(entry: DiffEntry) {
+function fallbackPatch(entry: ThreadDiffEntry) {
   if (entry.patch) return entry.patch;
   const oldLines = (entry.oldContent ?? "").split("\n");
   const newLines = (entry.newContent ?? "").split("\n");
@@ -150,7 +150,7 @@ const DiffRow = memo(function DiffRow({
   );
 });
 
-function statusTone(status: DiffEntry["status"], theme: ReturnType<typeof useAppTheme>) {
+function statusTone(status: ThreadDiffEntry["status"], theme: ReturnType<typeof useAppTheme>) {
   if (status === "added") return theme.add;
   if (status === "deleted") return theme.delete;
   return theme.warning;
@@ -166,7 +166,7 @@ function FileReview({
   onCollapsed,
   onSelect,
 }: {
-  entry: DiffEntry;
+  entry: ThreadDiffEntry;
   viewed: boolean;
   collapsed: boolean;
   selection: Selection | null;
@@ -188,7 +188,7 @@ function FileReview({
   );
   const hiddenLineCount = Math.max(0, lines.length - visibleLines.length);
   const name = pathBasename(entry.file);
-  const directory = shortDirectory(entry.file);
+  const directory = fileDirectoryLabel(entry.file);
 
   return (
     <View style={[styles.file, { borderColor: theme.line, backgroundColor: theme.surface }]}>
@@ -287,7 +287,7 @@ export function ChangesScreen({ navigation, route }: Props) {
   const theme = useAppTheme();
   const { project, thread, messages, loading, hydrationError } = useThreadData(projectId, threadId);
   const entries = useMemo(() => extractDiffEntries(messages), [messages]);
-  const viewedKey = `autopr.mobile.viewed-diffs:${threadId}`;
+  const viewedKey = viewedDiffsKey(threadId);
   const wrapKey = "autopr.mobile.diff-wrap";
   const [viewed, setViewed] = useState<Set<string>>(new Set());
   const [collapsed, setCollapsed] = useState<Set<string>>(new Set());
@@ -297,6 +297,7 @@ export function ChangesScreen({ navigation, route }: Props) {
   useLayoutEffect(() => {
     const additions = entries.reduce((sum, entry) => sum + entry.additions, 0);
     const deletions = entries.reduce((sum, entry) => sum + entry.deletions, 0);
+    const fileCount = new Set(entries.map((entry) => entry.file)).size;
     navigation.setOptions({
       title: "Changes",
       headerTitle: () => (
@@ -304,7 +305,7 @@ export function ChangesScreen({ navigation, route }: Props) {
           <Text style={[styles.headerTitleText, { color: theme.ink }]}>Changes</Text>
           {entries.length > 0 ? (
             <Text numberOfLines={1} style={[styles.headerSubtitle, { color: theme.muted }]}>
-              {entries.length} file{entries.length === 1 ? "" : "s"}
+              {fileCount} file{fileCount === 1 ? "" : "s"}
               {"  "}
               <Text style={{ color: theme.add }}>+{additions}</Text>
               {"  "}
@@ -343,7 +344,7 @@ export function ChangesScreen({ navigation, route }: Props) {
     void AsyncStorage.setItem(viewedKey, JSON.stringify([...next]));
   }, [viewed, viewedKey]);
 
-  const renderFileReview = useCallback(({ item: entry }: { item: DiffEntry }) => (
+  const renderFileReview = useCallback(({ item: entry }: { item: ThreadDiffEntry }) => (
     <FileReview
       entry={entry}
       viewed={viewed.has(entry.id)}
@@ -362,7 +363,7 @@ export function ChangesScreen({ navigation, route }: Props) {
     />
   ), [collapsed, selection, updateViewed, viewed, wrapped]);
 
-  const askAboutSelection = async () => {
+  const askAboutSelection = () => {
     if (!selection) return;
     const lineNumber = selection.line.newLine ?? selection.line.oldLine ?? 1;
     const side = selection.line.type === "delete" ? "before" : "after";
@@ -372,8 +373,7 @@ export function ChangesScreen({ navigation, route }: Props) {
       `${lineNumber}: ${selection.line.content}`,
       "```",
     ].join("\n");
-    await AsyncStorage.setItem(diffDraftKey(threadId), context);
-    navigation.goBack();
+    navigation.popTo("Thread", { projectId, threadId, reviewDraft: context }, { merge: true });
   };
 
   if (loading) return <LoadingState label="Preparing review…" />;
@@ -488,7 +488,7 @@ export function ChangesScreen({ navigation, route }: Props) {
             compact
             icon={MessageSquarePlus}
             label="Ask agent"
-            onPress={() => void askAboutSelection()}
+            onPress={askAboutSelection}
           />
         </View>
       ) : null}

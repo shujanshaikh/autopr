@@ -6,7 +6,7 @@ import { Check, ChevronRight, GitFork, GitPullRequest, Search } from "lucide-rea
 import { useMemo, useState } from "react";
 import { Pressable, ScrollView, StyleSheet, Text, TextInput, View } from "react-native";
 
-import { projectApi } from "../api/web";
+import { projectApi } from "@autopr/shared/web-api";
 import { EmptyState, ErrorNotice, LoadingState, PrimaryButton, StatusPill } from "../components/ui";
 import { useAppTheme } from "../hooks/useAppTheme";
 import { useWebMutation, useWebQuery } from "../hooks/useWebQuery";
@@ -66,7 +66,6 @@ export function PullRequestsScreen({ navigation, route }: Props) {
   const pulls = useWebQuery<PullsResponse>(
     ["pulls", projectId],
     projectApi(projectId, "/pulls"),
-    { retry: false },
   );
   const openListedPull = useWebMutation(
     async (pull: PullRequest, request) => await request<{ threadId: string }>(

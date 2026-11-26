@@ -95,14 +95,12 @@ export function AddProjectScreen({ navigation }: Props) {
   const repositories = useWebQuery<{ repositories: GitHubRepository[] }>(
     ["github", "repositories"],
     "/api/github/repositories",
-    { retry: false },
   );
   const branches = useWebQuery<{ branches: GitHubBranch[] }>(
     ["github", "branches", repository?.owner, repository?.name],
     repository
       ? `/api/github/repositories/${encodeURIComponent(repository.owner)}/${encodeURIComponent(repository.name)}/branches`
-      : "/api/github/repositories/_/_/branches",
-    { enabled: Boolean(repository), retry: false },
+      : null,
   );
   const create = useWebMutation(
     async (_: void, request) => {
