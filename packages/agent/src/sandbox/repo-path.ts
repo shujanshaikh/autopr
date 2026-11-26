@@ -13,6 +13,8 @@ export const SDK_SANDBOX_WORKDIR = "/workspace";
  * Instabox projects live at the link's target.
  */
 export const INSTABOX_SANDBOX_WORKDIR = "/data/workspace";
+/** Boat snapshots /home/user on stop; /workspace may not survive one. */
+export const BOAT_SANDBOX_WORKDIR = "/home/user";
 
 export function sandboxDefaultWorkDir(provider: SandboxProvider): string {
   if (provider === "daytona") return DEFAULT_SANDBOX_WORKDIR;
@@ -22,6 +24,7 @@ export function sandboxDefaultWorkDir(provider: SandboxProvider): string {
 export function sandboxUserHome(provider: SandboxProvider): string {
   if (provider === "daytona") return DAYTONA_SANDBOX_HOME;
   if (provider === "e2b") return E2B_SANDBOX_WORKDIR;
+  if (provider === "boat") return BOAT_SANDBOX_WORKDIR;
   return provider === "instabox" ? INSTABOX_SANDBOX_WORKDIR : SDK_SANDBOX_WORKDIR;
 }
 

@@ -20,11 +20,12 @@ const IDLE_TIMEOUT_MS = 15 * 60_000;
 const MAX_LOG_TAIL_CHARS = 64 * 1_024;
 const MAX_LOG_PAGES = 200;
 
-const RESUME_TIMEOUT_MS = 3 * 60_000;
-const RESUME_POLL_MS = 2_000;
+const LIFECYCLE_TIMEOUT_MS = 3 * 60_000;
+const LIFECYCLE_POLL_MS = 2_000;
 
 const factories: Record<SdkSandboxProvider, () => Provider> = {
-  boat: () => boat(),
+  // Without snapshots a Boat stop erases the disk, so ask for them explicitly.
+  boat: () => boat({ snapshots: true }),
   freestyle: () => freestyle(),
   instabox: () => instabox(),
 };
@@ -40,7 +41,7 @@ const autoStopMinutes: Record<SdkSandboxProvider, number> = {
 };
 
 interface NativeRequests {
-  request(method: "POST", path: string): Promise<unknown>;
+  request(method: "GET" | "POST", path: string): Promise<unknown>;
 }
 
 /**
@@ -48,8 +49,19 @@ interface NativeRequests {
  * its disk and resumes it from that snapshot, so Stop and Start keep work like
  * every other provider.
  */
-const nativeLifecycle: Partial<Record<SdkSandboxProvider, { stop: string; resume: string }>> = {
-  boat: { stop: "/sandboxes/{sandboxId}/stop", resume: "/sandboxes/{sandboxId}/resume" },
+const nativeLifecycle: Partial<Record<SdkSandboxProvider, {
+  stop: string;
+  resume: string;
+  info: string;
+  /** Whether a sandbox body from `info` shows the stop finished: Boat saves the disk first. */
+  stopped(sandbox: { state?: unknown; stop?: { status?: unknown } }): boolean;
+}>> = {
+  boat: {
+    stop: "/sandboxes/{sandboxId}/stop",
+    resume: "/sandboxes/{sandboxId}/resume",
+    info: "/sandboxes/{sandboxId}",
+    stopped: (sandbox) => sandbox.state === "archived" || sandbox.stop?.status === "completed",
+  },
 };
 
 // The SDK runs `sh`. Autopr's tools use Bash syntax, so commands get a login Bash
@@ -124,7 +136,11 @@ export class SdkSandboxRuntime {
       await this.box.resume();
     } else if (lifecycle) {
       await (this.box.native as NativeRequests).request("POST", lifecycle.resume);
-      await waitUntilRunning(this.provider, this.id);
+      await waitFor(this.provider, "resume", async () => {
+        const status = await getSdkSandboxStatus(this.provider, this.id);
+        if (status === "deleted") throw new SandboxRuntimeNotStartedError("deleted");
+        return status === "running";
+      });
     }
     this.state = "started";
   }
@@ -134,7 +150,13 @@ export class SdkSandboxRuntime {
     if (this.box.pause) {
       await this.box.pause();
     } else if (lifecycle) {
-      await (this.box.native as NativeRequests).request("POST", lifecycle.stop);
+      const native = this.box.native as NativeRequests;
+      await native.request("POST", lifecycle.stop);
+      // A Start while Boat is still saving the disk is refused, so wait for the stop to finish.
+      await waitFor(this.provider, "stop", async () => {
+        const body = await native.request("GET", lifecycle.info) as { sandbox?: Parameters<typeof lifecycle.stopped>[0] };
+        return Boolean(body.sandbox && lifecycle.stopped(body.sandbox));
+      });
     } else {
       throw new Error(`${sandboxProviderLabel(this.provider)} sandboxes cannot stop.`);
     }
@@ -282,16 +304,13 @@ export async function getSdkSandboxStatus(
   }
 }
 
-async function waitUntilRunning(provider: SdkSandboxProvider, sandboxId: string): Promise<void> {
-  const deadline = Date.now() + RESUME_TIMEOUT_MS;
-  for (;;) {
-    const status = await getSdkSandboxStatus(provider, sandboxId);
-    if (status === "running") return;
-    if (status === "deleted") throw new SandboxRuntimeNotStartedError("deleted");
+async function waitFor(provider: SdkSandboxProvider, action: "stop" | "resume", done: () => Promise<boolean>) {
+  const deadline = Date.now() + LIFECYCLE_TIMEOUT_MS;
+  while (!await done()) {
     if (Date.now() > deadline) {
-      throw new Error(`${sandboxProviderLabel(provider)} did not resume the sandbox within ${RESUME_TIMEOUT_MS / 60_000} minutes.`);
+      throw new Error(`${sandboxProviderLabel(provider)} did not ${action} the sandbox within ${LIFECYCLE_TIMEOUT_MS / 60_000} minutes.`);
     }
-    await new Promise((resolve) => setTimeout(resolve, RESUME_POLL_MS));
+    await new Promise((resolve) => setTimeout(resolve, LIFECYCLE_POLL_MS));
   }
 }
 

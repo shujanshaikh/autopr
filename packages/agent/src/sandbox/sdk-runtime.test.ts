@@ -80,12 +80,16 @@ describe("SdkSandboxRuntime", () => {
   });
 
   it("stops and resumes Boat through its API, keeping the sandbox", async () => {
-    const request = vi.fn(async () => ({}));
+    // Boat archives the sandbox after accepting the stop: saving the disk takes a while.
+    const archiveStates = ["archiving", "archived"];
+    const request = vi.fn(async (method: string) =>
+      method === "GET" ? { sandbox: { state: archiveStates.shift() } } : {});
     const box = { id: "boat-1", labels: {}, native: { request } } as unknown as Sandbox<unknown, Capability>;
     const boat = new SdkSandboxRuntime("boat", box, "running");
 
     await boat.stop();
-    expect(request).toHaveBeenLastCalledWith("POST", "/sandboxes/{sandboxId}/stop");
+    expect(request).toHaveBeenCalledWith("POST", "/sandboxes/{sandboxId}/stop");
+    expect(archiveStates).toEqual([]);
     expect(boat.state).toBe("stopped");
 
     // Resume returns before the VM is ready; Start waits until Boat reports it running.
