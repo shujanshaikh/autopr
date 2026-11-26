@@ -8,7 +8,7 @@ import {
   PaginationPrevious,
 } from "@autopr/ui/components/pagination";
 import { cn } from "@autopr/ui/lib/utils";
-import type { SandboxProvider } from "@autopr/backend/convex/lib/sandboxProvider";
+import { sandboxProviders, type SandboxProvider } from "@autopr/backend/convex/lib/sandboxProvider";
 import {
   ArrowRight,
   Check,
@@ -720,8 +720,8 @@ function LaunchColumn({
           <legend className="text-[10px] uppercase tracking-[0.18em] text-muted-foreground">
             runtime
           </legend>
-          <div className="grid grid-cols-2 border border-border">
-            {(["daytona", "e2b"] as const).map((provider) => {
+          <div className="grid grid-cols-3 gap-px border border-border bg-border">
+            {sandboxProviders.map((provider) => {
               const active = provider === selectedSandboxProvider;
               return (
                 <button
@@ -731,7 +731,7 @@ function LaunchColumn({
                   aria-pressed={active}
                   onClick={() => onSandboxProviderChange(provider)}
                   className={cn(
-                    "flex h-8 items-center justify-center font-mono text-[10px] uppercase tracking-[0.16em] transition first:border-r first:border-border disabled:opacity-50",
+                    "flex h-8 items-center justify-center font-mono text-[10px] uppercase tracking-[0.16em] transition disabled:opacity-50",
                     active
                       ? "bg-foreground text-background"
                       : "bg-background text-muted-foreground hover:text-foreground",

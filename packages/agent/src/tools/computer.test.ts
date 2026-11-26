@@ -11,7 +11,10 @@ const mocks = vi.hoisted(() => ({
   clientConstructions: 0,
 }));
 
-vi.mock("../sandbox", () => ({ getSandboxContext: mocks.getSandboxContext }));
+vi.mock("../sandbox", () => ({
+  getSandboxContext: mocks.getSandboxContext,
+  requireNativeSandboxRuntime: <T>(runtime: T) => runtime,
+}));
 vi.mock("./cua-client", () => ({
   CuaComputerClient: class {
     constructor() {

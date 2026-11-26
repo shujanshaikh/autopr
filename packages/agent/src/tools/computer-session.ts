@@ -1,4 +1,4 @@
-import type { SandboxRuntime, SandboxSessionOptions } from "../sandbox";
+import type { NativeSandboxRuntime, SandboxSessionOptions } from "../sandbox";
 import { CuaComputerClient, type CuaComputerOptions } from "./cua-client";
 import type { CuaObservation, ScreenshotRequest } from "./computer-observation";
 
@@ -38,7 +38,7 @@ function clientKey(sandboxId: string, options: CuaComputerOptions): string {
 }
 
 export function getCuaToolSession(
-  sandbox: SandboxRuntime,
+  sandbox: NativeSandboxRuntime,
   sandboxOptions: SandboxSessionOptions,
   options: CuaComputerOptions,
 ): CuaToolSession {

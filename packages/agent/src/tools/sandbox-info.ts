@@ -3,6 +3,7 @@ import { z } from "zod";
 
 import { getSandboxContext, type SandboxSessionOptions } from "../sandbox";
 import { toTextModelOutput } from "./format";
+import { sandboxProviderLabel } from "@autopr/config/sandbox-providers";
 
 const sandboxInfoInputSchema = z.object({});
 
@@ -13,7 +14,7 @@ async function executeDaytonaSandboxInfo(sandboxOptions: SandboxSessionOptions) 
 
   return {
     content:
-      `Provider: ${context.provider === "e2b" ? "E2B" : "Daytona"}\n` +
+      `Provider: ${sandboxProviderLabel(context.provider)}\n` +
       `Sandbox ID: ${context.sandbox.id}\n` +
       `Sandbox name: ${runtime.name ?? "(unnamed)"}\n` +
       `Snapshot: ${runtime.snapshot ?? "(unknown)"}\n` +

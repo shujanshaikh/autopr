@@ -9,6 +9,7 @@ import { EmptyState, ErrorNotice, PrimaryButton, SectionLabel } from "../compone
 import { useAppTheme } from "../hooks/useAppTheme";
 import { parseEnvFile } from "../lib/envFile";
 import type { RootStackParamList } from "../types";
+import { isNativeSandboxProvider, sandboxProviderLabel } from "@autopr/backend/convex/lib/sandboxProvider";
 
 type Props = NativeStackScreenProps<RootStackParamList, "Environment">;
 
@@ -16,7 +17,7 @@ export function EnvironmentScreen({ route }: Props) {
   const { projectId } = route.params;
   const theme = useAppTheme();
   const project = useQuery(api.projects.get, { projectId });
-  const sandboxProviderName = project?.sandboxProvider === "e2b" ? "E2B" : "Daytona";
+  const sandboxProviderName = sandboxProviderLabel(project?.sandboxProvider);
   const importVariables = useAction(api.projectActions.importSandboxEnvironmentVariables);
   const removeVariable = useAction(api.projectActions.removeSandboxEnvironmentVariable);
   const [envName, setEnvName] = useState("");
@@ -77,6 +78,18 @@ export function EnvironmentScreen({ route }: Props) {
       setSaving(false);
     }
   };
+
+  if (project && !isNativeSandboxProvider(project.sandboxProvider)) {
+    return (
+      <View style={[styles.content, { backgroundColor: theme.screen }]}>
+        <EmptyState
+          icon={KeyRound}
+          title="Not available"
+          body={`${sandboxProviderName} sandboxes do not support project environment variables yet.`}
+        />
+      </View>
+    );
+  }
 
   return (
     <ScrollView keyboardShouldPersistTaps="handled" contentContainerStyle={[styles.content, { backgroundColor: theme.screen }]}>

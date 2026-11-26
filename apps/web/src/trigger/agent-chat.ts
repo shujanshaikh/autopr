@@ -59,6 +59,7 @@ import {
   AGENT_CHAT_TASK_ID,
   type AgentChatClientData,
 } from "#/lib/trigger-agent-contract";
+import { isNativeSandboxProvider, sandboxProviderLabel, sandboxProviders } from "@autopr/backend/convex/lib/sandboxProvider";
 
 const MAX_AGENT_STEPS = 100;
 const subAgentBindings = new WeakMap<
@@ -71,7 +72,7 @@ const agentChatClientDataSchema = z.object({
   threadId: z.string().min(1),
   sandboxCacheKey: z.string().min(1),
   sandboxId: z.string().min(1).optional(),
-  sandboxProvider: z.enum(["daytona", "e2b"]).default("daytona"),
+  sandboxProvider: z.enum(sandboxProviders).default("daytona"),
   sandboxWorkDir: z.string().min(1).optional(),
   repoUrl: z.string().min(1).optional(),
   repoBranch: z.string().min(1).optional(),
@@ -159,6 +160,10 @@ function modelPromptCacheKey(clientData: AgentChatClientData) {
 }
 
 function demoInstructions(clientData: AgentChatClientData) {
+  // Sandbox SDK providers have no desktop, so createSandboxTools gives them no computer tool.
+  if (!isNativeSandboxProvider(clientData.sandboxProvider)) {
+    return `The ${sandboxProviderLabel(clientData.sandboxProvider)} sandbox has no desktop or browser. Do not try to control one.`;
+  }
   if (clientData.computerUseEnabled === false) return "Computer use is disabled for this thread. Do not control a browser or desktop, including through shell commands.";
   return clientData.demoEnabled
     ? DEMO_RECORDING_INSTRUCTIONS
@@ -166,7 +171,7 @@ function demoInstructions(clientData: AgentChatClientData) {
 }
 
 function modelInstructions(clientData: AgentChatClientData) {
-  const provider = clientData.sandboxProvider === "e2b" ? "E2B" : "Daytona";
+  const provider = sandboxProviderLabel(clientData.sandboxProvider);
   return [
     `This chat is streamed through a durable Trigger.dev Session. The ${provider} sandbox is prepared before you answer and all tools operate inside that sandbox.`,
     demoInstructions(clientData),

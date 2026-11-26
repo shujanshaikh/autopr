@@ -9,6 +9,7 @@ import {
 } from "./lib/assistantPartsBlobs";
 import { requireUserId } from "./lib/auth";
 import {
+  isNativeSandboxProvider,
   resolvedSandboxProvider,
   sandboxProviderValidator,
 } from "./lib/sandboxProvider";
@@ -239,17 +240,20 @@ export const markSandboxReadyInternal = internalMutation({
       sandboxError: undefined,
       updatedAt: Date.now(),
     });
-    await ctx.runMutation(internal.sandboxCosts.upsertWhenSandboxReadyInternal, {
-      authorId: args.authorId,
-      projectId: args.projectId,
-      sandboxId: args.sandboxId,
-      sandboxName: args.sandboxName,
-      repoFullName: project.repoFullName,
-      sandboxProvider: args.sandboxProvider,
-      e2bCpuCount: args.e2bCpuCount,
-      e2bMemoryMB: args.e2bMemoryMB,
-      sandboxCreatedAt: project.createdAt,
-    });
+    // Cost tracking covers only Daytona and E2B.
+    if (isNativeSandboxProvider(args.sandboxProvider)) {
+      await ctx.runMutation(internal.sandboxCosts.upsertWhenSandboxReadyInternal, {
+        authorId: args.authorId,
+        projectId: args.projectId,
+        sandboxId: args.sandboxId,
+        sandboxName: args.sandboxName,
+        repoFullName: project.repoFullName,
+        sandboxProvider: args.sandboxProvider,
+        e2bCpuCount: args.e2bCpuCount,
+        e2bMemoryMB: args.e2bMemoryMB,
+        sandboxCreatedAt: project.createdAt,
+      });
+    }
 
     return null;
   },

@@ -30,6 +30,7 @@ import { useAppTheme, useAppThemePreference } from "../hooks/useAppTheme";
 import { useWebMutation, useWebQuery } from "../hooks/useWebQuery";
 import type { ThemePreference } from "../theme";
 import type { RootStackParamList } from "../types";
+import { sandboxProviderLabel } from "@autopr/backend/convex/lib/sandboxProvider";
 
 type CodexStatus = {
   connected: boolean;
@@ -256,7 +257,7 @@ export function SettingsScreen({ navigation }: Props) {
                     {row.repoFullName ?? row.sandboxName ?? "Sandbox"}
                   </Text>
                   <Text style={[styles.rowBody, { color: theme.muted }]}>
-                    {row.sandboxProvider === "e2b" ? "E2B" : "Daytona"} · {row.status.replace(/_/g, " ")}
+                    {sandboxProviderLabel(row.sandboxProvider)} · {row.status.replace(/_/g, " ")}
                     {row.costSource === "estimated" ? " · estimated" : ""}
                   </Text>
                 </View>

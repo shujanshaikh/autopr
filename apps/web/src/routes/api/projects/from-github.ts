@@ -12,6 +12,7 @@ import {
   requireWorkOSAuth,
   safeErrorMessage,
 } from "#/lib/github-oauth-server";
+import { sandboxProviderLabel, sandboxProviders } from "@autopr/backend/convex/lib/sandboxProvider";
 
 const requestSchema = z.object({
   repository: z.object({
@@ -24,7 +25,7 @@ const requestSchema = z.object({
     defaultBranch: z.string(),
   }),
   branch: z.string().min(1),
-  sandboxProvider: z.enum(["daytona", "e2b"]).default("daytona"),
+  sandboxProvider: z.enum(sandboxProviders).default("daytona"),
 });
 
 async function POST(req: Request) {
@@ -68,8 +69,8 @@ async function POST(req: Request) {
     if (!project.created) {
       const existingBranch = branch;
       if (project.sandboxProvider !== sandboxProvider) {
-        const existingProvider = project.sandboxProvider === "e2b" ? "E2B" : "Daytona";
-        const selectedProvider = sandboxProvider === "e2b" ? "E2B" : "Daytona";
+        const existingProvider = sandboxProviderLabel(project.sandboxProvider);
+        const selectedProvider = sandboxProviderLabel(sandboxProvider);
         return Response.json({
           projectId: project.projectId,
           reused: true,

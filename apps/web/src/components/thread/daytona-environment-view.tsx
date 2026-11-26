@@ -14,6 +14,7 @@ import { Check, ClipboardPaste, Eye, EyeOff, KeyRound, Loader2, Pencil, Plus, Sh
 import { useMemo, useState, type ClipboardEvent, type FormEvent } from "react";
 
 import { hasEnvAssignmentLine, parseEnvFile } from "#/lib/env-file";
+import { isNativeSandboxProvider, sandboxProviderLabel } from "@autopr/backend/convex/lib/sandboxProvider";
 
 type DaytonaEnvironmentViewProps = {
   projectId: string;
@@ -42,7 +43,7 @@ function actionError(error: unknown, fallback: string): string {
 
 export function DaytonaEnvironmentView({ projectId }: DaytonaEnvironmentViewProps) {
   const project = useQuery(api.projects.get, { projectId });
-  const sandboxProviderName = project?.sandboxProvider === "e2b" ? "E2B" : "Daytona";
+  const sandboxProviderName = sandboxProviderLabel(project?.sandboxProvider);
   const importEnvironmentVariables = useAction(api.projectActions.importSandboxEnvironmentVariables);
   const removeEnvironmentVariable = useAction(api.projectActions.removeSandboxEnvironmentVariable);
   const variables = useMemo(() => {
@@ -208,6 +209,16 @@ export function DaytonaEnvironmentView({ projectId }: DaytonaEnvironmentViewProp
       setRemovingName(undefined);
     }
   };
+
+  if (project && !isNativeSandboxProvider(project.sandboxProvider)) {
+    return (
+      <div className="grid min-h-0 flex-1 place-items-center bg-background px-6 text-center">
+        <p className="max-w-[420px] text-[13px] leading-relaxed text-muted-foreground">
+          {sandboxProviderName} sandboxes do not support project environment variables yet.
+        </p>
+      </div>
+    );
+  }
 
   return (
     <div className="minimal-scrollbar min-h-0 flex-1 overflow-auto bg-background">

@@ -26,6 +26,7 @@ export async function webRequest<T>(
   path: string,
   accessToken: string | null,
   init: RequestInit = {},
+  timeoutMs = 30_000,
 ): Promise<T> {
   const headers = new Headers(init.headers);
   headers.set("Accept", "application/json");
@@ -34,7 +35,7 @@ export async function webRequest<T>(
   }
   if (accessToken) headers.set("Authorization", `Bearer ${accessToken}`);
 
-  const timeoutSignal = AbortSignal.timeout(30_000);
+  const timeoutSignal = AbortSignal.timeout(timeoutMs);
   const signal = init.signal
     ? AbortSignal.any([init.signal, timeoutSignal])
     : timeoutSignal;

@@ -1,5 +1,6 @@
 import { resolveAgentDefaults } from "../lib/agentDefaults";
 import { api } from "@autopr/backend/convex/_generated/api";
+import { isNativeSandboxProvider } from "@autopr/backend/convex/lib/sandboxProvider";
 import { useUploadFile } from "@convex-dev/r2/react";
 import AsyncStorage from "@react-native-async-storage/async-storage";
 import type { NativeStackScreenProps } from "@react-navigation/native-stack";
@@ -1098,7 +1099,8 @@ export function ThreadScreen({ navigation, route }: Props) {
                     void toggleDemo();
                   },
                 }] : []),
-                {
+                // Sandbox SDK providers have no terminal previews or project env vars.
+                ...(isNativeSandboxProvider(project?.sandboxProvider) ? [{
                   key: "environment",
                   title: "Environment variables",
                   subtitle: "Review and rotate the values mounted in this sandbox",
@@ -1107,8 +1109,7 @@ export function ThreadScreen({ navigation, route }: Props) {
                     setToolsVisible(false);
                     navigation.navigate("Environment", { projectId, title: project?.repoName });
                   },
-                },
-                {
+                }, {
                   key: "terminal",
                   title: "Open terminal",
                   subtitle: "Run commands directly against the workspace",
@@ -1117,7 +1118,7 @@ export function ThreadScreen({ navigation, route }: Props) {
                     setToolsVisible(false);
                     navigation.navigate("Terminal", { projectId, threadId, title: thread?.title });
                   },
-                },
+                }] : []),
                 {
                   key: "refresh",
                   title: "Refresh Git status",

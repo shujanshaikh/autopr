@@ -1,15 +1,21 @@
+import type { SandboxProvider } from "@autopr/config/sandbox-providers";
+
+export type { SandboxProvider } from "@autopr/config/sandbox-providers";
+
 export const DEFAULT_SANDBOX_WORKDIR = "/home";
 export const DAYTONA_SANDBOX_HOME = "/home/daytona";
 export const E2B_SANDBOX_WORKDIR = "/home/autopr";
-
-export type SandboxProvider = "daytona" | "e2b";
+/** Sandbox SDK providers start commands in /workspace. */
+export const SDK_SANDBOX_WORKDIR = "/workspace";
 
 export function sandboxDefaultWorkDir(provider: SandboxProvider): string {
-  return provider === "e2b" ? E2B_SANDBOX_WORKDIR : DEFAULT_SANDBOX_WORKDIR;
+  if (provider === "daytona") return DEFAULT_SANDBOX_WORKDIR;
+  return provider === "e2b" ? E2B_SANDBOX_WORKDIR : SDK_SANDBOX_WORKDIR;
 }
 
 export function sandboxUserHome(provider: SandboxProvider): string {
-  return provider === "e2b" ? E2B_SANDBOX_WORKDIR : DAYTONA_SANDBOX_HOME;
+  if (provider === "daytona") return DAYTONA_SANDBOX_HOME;
+  return provider === "e2b" ? E2B_SANDBOX_WORKDIR : SDK_SANDBOX_WORKDIR;
 }
 
 function repoNameFromUrl(repoUrl?: string): string | undefined {

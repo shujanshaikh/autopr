@@ -4,7 +4,8 @@ import { Button } from "@autopr/ui/components/button";
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from "@autopr/ui/components/dropdown-menu";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@autopr/ui/components/tooltip";
 import { cn } from "@autopr/ui/lib/utils";
-import { useAction } from "convex/react";
+import { useAction, useQuery } from "convex/react";
+import { isNativeSandboxProvider } from "@autopr/backend/convex/lib/sandboxProvider";
 import { ChevronRight, CheckCheck, Columns2, GitCompareArrows, SquareTerminal, FileDiff, GitBranch, GitPullRequest, KeyRound, List, Loader2, Maximize2, Minimize2, Monitor, Plus, Terminal, TextSearch, TextWrap, X } from "lucide-react";
 import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore, type CSSProperties, type PointerEvent as ReactPointerEvent } from "react";
 
@@ -173,6 +174,11 @@ export function ThreadDiffPanel({
   const panelResizeObserverRef = useRef<ResizeObserver | undefined>(undefined);
   const getDesktopPreview = useAction(api.projectActions.getDesktopPreview);
   const refreshDesktopActivity = useAction(api.projectActions.refreshDesktopActivity);
+  const project = useQuery(api.projects.get, { projectId });
+  // Sandbox SDK providers have no desktop, terminal previews, or project env vars.
+  const surfacePickerItems = project && !isNativeSandboxProvider(project.sandboxProvider)
+    ? SURFACE_PICKER_ITEMS.filter((item) => item.kind === "diff" || item.kind === "pull-request")
+    : SURFACE_PICKER_ITEMS;
   const getSandboxRuntimeStatus = useAction(api.projectActions.getSandboxRuntimeStatus);
   const desktopSession = useMemo(() => getDaytonaDesktopSession(projectId), [projectId]);
   const desktop = useSyncExternalStore(
@@ -702,7 +708,7 @@ export function ThreadDiffPanel({
               <h2 className="mb-5 px-3 text-base font-medium tracking-tight text-foreground">Open in workspace</h2>
 
               <div className="flex flex-col divide-y divide-border/50">
-                {SURFACE_PICKER_ITEMS.map((item) => {
+                {surfacePickerItems.map((item) => {
                   const Icon = item.icon;
                   return (
                     <button

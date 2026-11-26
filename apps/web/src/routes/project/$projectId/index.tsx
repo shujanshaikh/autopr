@@ -80,6 +80,7 @@ import { OpenGithubPullRequestDialog } from "#/components/github/open-pull-reque
 import { AgentReasoningPicker } from "#/components/agent-reasoning-picker";
 import { ProjectAgentSettings } from "#/components/project-agent-settings";
 import { AgentModelPicker } from "#/components/agent-model-picker";
+import { sandboxProviderKeepsDiskWhenStopped, sandboxProviderLabel } from "@autopr/backend/convex/lib/sandboxProvider";
 
 const quickActions = ["Summarize latest changes", "Review my latest PR", "Suggest a new feature", "Create a task for…"];
 
@@ -707,7 +708,12 @@ function ProjectOverviewPage() {
     try {
       const result = isSandboxStarted
         ? await stopSandbox({ projectId })
-        : await startSandbox({ projectId });
+        : sandboxProviderKeepsDiskWhenStopped(project.sandboxProvider)
+          ? await startSandbox({ projectId })
+          // The provider deleted the sandbox on Stop; the web app recreates it with GitHub access.
+          : await readJson<{ status: "started" }>(
+              await fetch(`/api/project/${projectId}/sandbox`, { method: "POST" }),
+            );
       setSandboxRuntimeStatusOverride({ projectId, status: result.status });
       if (result.status === "started") {
         await sandboxBranchQuery.refetch();
@@ -1042,7 +1048,7 @@ function ProjectOverviewPage() {
                             branchReadFailed={sandboxBranchReadFailed}
                             branchUnavailable={sandboxBranchUnavailable}
                             disabled={promptControlsDisabled}
-                            sandboxProviderName={project.sandboxProvider === "e2b" ? "E2B" : "Daytona"}
+                            sandboxProviderName={sandboxProviderLabel(project.sandboxProvider)}
                             onChange={setWorkspaceMode}
                           />
                         </div>

@@ -3,6 +3,11 @@ import { connectSandbox, type Sandbox } from "@opencoredev/sandbox-sdk";
 import { daytona } from "@opencoredev/sandbox-sdk/daytona";
 import { e2b } from "@opencoredev/sandbox-sdk/e2b";
 import { sandboxDomainAllowList } from "@autopr/config/sandbox-network-policy";
+import {
+  isNativeSandboxProvider,
+  sandboxProviderLabel,
+  sandboxProviders,
+} from "@autopr/config/sandbox-providers";
 
 import {
   sandboxDefaultWorkDir,
@@ -16,6 +21,17 @@ import {
   deleteE2BSandbox,
   getE2BSandboxWithoutStarting,
 } from "./e2b";
+import {
+  createSdkSandboxRuntime,
+  deleteSdkSandbox,
+  getSdkSandboxWithoutStarting,
+  SdkSandboxRuntime,
+} from "./sdk-runtime";
+export {
+  getSdkSandboxStatus,
+  SdkSandboxRuntime,
+  stopSdkSandbox,
+} from "./sdk-runtime";
 export { E2B_ENV_MANIFEST } from "./e2b";
 export { SandboxRuntimeNotStartedError } from "./errors";
 
@@ -42,7 +58,17 @@ export interface SandboxContext {
 }
 
 /** Provider-only lifecycle, desktop, and interactive session operations. */
-export type SandboxRuntime = NativeDaytonaSandbox | E2BSandboxRuntime;
+export type SandboxRuntime = NativeDaytonaSandbox | E2BSandboxRuntime | SdkSandboxRuntime;
+/** Runtimes with a desktop, previews, and recordings. */
+export type NativeSandboxRuntime = NativeDaytonaSandbox | E2BSandboxRuntime;
+
+/** Narrows to a runtime with a desktop and previews, for the computer tool and CUA client. */
+export function requireNativeSandboxRuntime(runtime: SandboxRuntime): NativeSandboxRuntime {
+  if (runtime instanceof SdkSandboxRuntime) {
+    throw new Error(`${sandboxProviderLabel(runtime.provider)} sandboxes have no desktop.`);
+  }
+  return runtime;
+}
 
 /** The SDK owns commands, files and git; runtime holds Autopr's provider extensions. */
 export type SandboxAdapter = Sandbox & { runtime: SandboxRuntime };
@@ -131,9 +157,11 @@ interface ResolvedSandboxSessionOptions {
 }
 
 function resolveSessionOptions(options: SandboxSessionOptions = {}): ResolvedSandboxSessionOptions {
-  const provider = options.provider ?? (process.env.SANDBOX_PROVIDER === "e2b" ? "e2b" : "daytona");
+  const provider = options.provider
+    ?? sandboxProviders.find((candidate) => candidate === process.env.SANDBOX_PROVIDER)
+    ?? "daytona";
   const sandboxId = options.sandboxId
-    ?? (provider === "e2b" ? process.env.E2B_SANDBOX_ID : process.env.DAYTONA_SANDBOX_ID);
+    ?? (provider === "e2b" ? process.env.E2B_SANDBOX_ID : provider === "daytona" ? process.env.DAYTONA_SANDBOX_ID : undefined);
   const snapshot = options.snapshot
     ?? (provider === "e2b"
       ? process.env.E2B_TEMPLATE ?? DEFAULT_E2B_TEMPLATE
@@ -258,6 +286,9 @@ async function createSandboxRuntime(options: SandboxSessionOptions = {}): Promis
   if (resolved.provider === "e2b") {
     return await createE2BSandbox(resolved);
   }
+  if (!isNativeSandboxProvider(resolved.provider)) {
+    return await createSdkSandboxRuntime(resolved.provider, resolved);
+  }
   const daytona = createDaytonaClient();
 
   if (resolved.sandboxId) {
@@ -308,6 +339,11 @@ export async function createSandbox(options: SandboxSessionOptions = {}): Promis
   const runtime = await createSandboxRuntime(options);
   const existing = sdkHandles.get(runtime);
   if (existing) return existing;
+
+  if (runtime instanceof SdkSandboxRuntime) {
+    // The runtime's handle already runs commands in Bash.
+    return Object.assign(runtime.box, { runtime });
+  }
 
   const pending = (async () => {
     const base = runtime instanceof E2BSandboxRuntime ? e2b() : daytona();
@@ -364,6 +400,7 @@ export async function getSandboxWithoutStarting(
   provider: SandboxProvider = "daytona",
 ): Promise<SandboxRuntime> {
   if (provider === "e2b") return await getE2BSandboxWithoutStarting(sandboxId);
+  if (!isNativeSandboxProvider(provider)) return await getSdkSandboxWithoutStarting(provider, sandboxId);
   const daytona = createDaytonaClient();
   const sandbox = await daytona.get(sandboxId);
   return ensureSandboxNetworkPolicy(sandbox);
@@ -374,6 +411,7 @@ export async function deleteSandbox(
   provider: SandboxProvider = "daytona",
 ): Promise<void> {
   if (provider === "e2b") return await deleteE2BSandbox(sandboxId);
+  if (!isNativeSandboxProvider(provider)) return await deleteSdkSandbox(provider, sandboxId);
   const daytona = createDaytonaClient();
   const pendingLookup = sandboxLookupPromises.get(sandboxId);
   if (pendingLookup) await pendingLookup.catch(() => undefined);
