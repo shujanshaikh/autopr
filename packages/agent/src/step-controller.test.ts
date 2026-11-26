@@ -45,7 +45,7 @@ describe("agent step controller", () => {
     const repeated = Array.from({ length: 3 }, () => toolStep({
       toolName: "find",
       input: { pattern: "agent" },
-      output: { content: "search failed", details: { error: "fff unavailable" } },
+      output: { content: "search failed", details: { error: "grep failed" } },
     }));
 
     expect(detectRepeatedToolLoop(repeated)).toMatchObject({

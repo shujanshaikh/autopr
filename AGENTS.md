@@ -40,7 +40,7 @@ Channel both "measure twice, cut once" and "yagni". Fight scope creep. Try to ho
 
 Web and mobile subscribe to Convex for the live read model: projects, threads, messages, sandbox state, and git status. Starting a turn hits a TanStack Start API route. That route persists the messages, issues a short-lived _persistence grant_, and triggers a Trigger.dev _task_. The client then consumes the task's indexed stream and can reconnect from the last chunk.
 
-The task runs `CodingHarness` from `@autopr/agent`. The harness prepares a Daytona sandbox, tools, and the system prompt, then leaves the model loop to Vercel AI SDK `streamText`. Codex and Grok credentials come from `@autopr/chatgpt` and `@autopr/grok`. Tools execute inside the VM: file edits, bash, FFF search, and CUA computer use. The worker patches assistant parts back to Convex through the grant.
+The task runs `CodingHarness` from `@autopr/agent`. The harness prepares a Daytona sandbox, tools, and the system prompt, then leaves the model loop to Vercel AI SDK `streamText`. Codex and Grok credentials come from `@autopr/chatgpt` and `@autopr/grok`. Tools execute inside the VM: file edits, bash, grep/find search, and CUA computer use. The worker patches assistant parts back to Convex through the grant.
 
 Each thread owns a feature branch and, when needed, a git worktree in the sandbox. Commit, push, and pull request are a phased git workflow. Long threads compact with a conversation checkpoint so the model keeps a tail plus a summary.
 
@@ -54,7 +54,7 @@ Each thread owns a feature branch and, when needed, a git worktree in the sandbo
 - `packages/grok` - xAI device/OAuth and the Grok AI SDK provider.
 - `packages/ui` - Shared shadcn primitives and tokens. App-specific UI stays in `apps/web`.
 - `packages/config` - Shared tsconfig and sandbox network policy.
-- `infra/daytona/autopr` - The `autopr-cua` snapshot: Ubuntu desktop, CUA computer-server, FFF, ttyd. Rebuild the snapshot when this directory changes. Do not mutate it at runtime.
+- `infra/daytona/autopr` - The `autopr-cua` snapshot: Ubuntu desktop, CUA computer-server, ttyd. Rebuild the snapshot when this directory changes. Do not mutate it at runtime.
 
 ## Taste
 

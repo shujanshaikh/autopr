@@ -1,5 +1,4 @@
 ARG DAYTONA_BASE_IMAGE=ubuntu:24.04
-ARG FFF_NODE_VERSION=0.10.3
 ARG DELTA_VERSION=0.19.2
 ARG GH_VERSION=2.94.0
 ARG TTYD_VERSION=1.7.7
@@ -7,7 +6,6 @@ ARG UV_VERSION=0.9.26
 
 FROM ${DAYTONA_BASE_IMAGE}
 
-ARG FFF_NODE_VERSION=0.10.3
 ARG DELTA_VERSION=0.19.2
 ARG GH_VERSION=2.94.0
 ARG TTYD_VERSION=1.7.7
@@ -19,11 +17,7 @@ SHELL ["/bin/bash", "-lc"]
 
 ENV DEBIAN_FRONTEND=noninteractive \
     LANG=C.UTF-8 \
-    LC_ALL=C.UTF-8 \
-    AUTOPR_FFF_HOME=/opt/autopr/fff \
-    AUTOPR_FFF_BIN=/opt/autopr/bin \
-    FFF_FRECENCY_DB=/home/daytona/.cache/autopr/fff/frecency.mdb \
-    FFF_HISTORY_DB=/home/daytona/.cache/autopr/fff/history.mdb
+    LC_ALL=C.UTF-8
 
 RUN apt-get update \
     && apt-get install -y --no-install-recommends \
@@ -168,21 +162,11 @@ RUN set -euxo pipefail \
     && CUA_EXPECTED_DRIVER_VERSION="$CUA_DRIVER_VERSION" /opt/autopr/cua/bin/python -c 'import os; from importlib.metadata import version; from cua_driver import CuaDriver, get_binary_path; from cua_driver._native_contract import ActionTarget, CaptureScope, ClipboardReadInput, GetSessionInput, StartSessionInput; assert version("cua-driver") == os.environ["CUA_EXPECTED_DRIVER_VERSION"]; assert get_binary_path().is_file(); assert hasattr(CuaDriver, "get_desktop_state"); assert hasattr(CuaDriver, "clipboard_read"); assert hasattr(CuaDriver, "start_session"); assert ActionTarget.DESKTOP(display_id="primary").display_id == "primary"; assert ClipboardReadInput(include_text=True, session=None).session is None; assert GetSessionInput(session=None).session is None; assert StartSessionInput(session=None, capture_scope=CaptureScope.DESKTOP, cursor_theme=None).session is None' \
     && rm -f /tmp/autopr-build-hidden-xcursor.py
 
-RUN mkdir -p "$AUTOPR_FFF_HOME" "$AUTOPR_FFF_BIN" /home/daytona/.cache/autopr/fff /opt/autopr/terminal /opt/autopr/cua-gateway
-
-RUN set -euxo pipefail \
-    && node --version \
-    && npm --version \
-    && cd "$AUTOPR_FFF_HOME" \
-    && npm init -y >/dev/null \
-    && npm install --omit=dev --no-audit --no-fund --loglevel=info "@ff-labs/fff-node@${FFF_NODE_VERSION}" \
-    && node --input-type=module -e 'import { accessSync } from "node:fs"; import { FileFinder, findBinary } from "@ff-labs/fff-node"; if (typeof FileFinder !== "function") throw new Error("FFF FileFinder export is unavailable"); accessSync(findBinary())'
+RUN mkdir -p /opt/autopr/bin /opt/autopr/terminal /opt/autopr/cua-gateway
 
 COPY . /opt/autopr/source/
 
 RUN set -euxo pipefail \
-    && install -m 0644 /opt/autopr/source/fff-cli.mjs /opt/autopr/fff/cli.mjs \
-    && install -m 0755 /opt/autopr/source/autopr-fff /opt/autopr/bin/autopr-fff \
     && install -m 0644 /opt/autopr/source/cua_gateway.py /opt/autopr/cua-gateway/cua_gateway.py \
     && install -m 0755 /opt/autopr/source/autopr-cua-gateway /opt/autopr/bin/autopr-cua-gateway \
     && /opt/autopr/cua/bin/python -m py_compile /opt/autopr/cua-gateway/cua_gateway.py \
@@ -192,7 +176,7 @@ RUN set -euxo pipefail \
     && install -m 0644 /opt/autopr/source/tmux.conf /opt/autopr/terminal/tmux.conf \
     && rm -rf /opt/autopr/desktop \
     && cp -R /opt/autopr/source/desktop /opt/autopr/desktop \
-    && chmod +x /opt/autopr/bin/autopr-fff /opt/autopr/bin/autopr-cua-gateway \
+    && chmod +x /opt/autopr/bin/autopr-cua-gateway \
     && chmod +x /opt/autopr/desktop/autopr-desktop-session \
     && chmod +x /opt/autopr/desktop/startxfce4-autopr \
     && if [ -x /usr/bin/startxfce4 ] && [ ! -e /usr/bin/startxfce4.autopr-original ]; then mv /usr/bin/startxfce4 /usr/bin/startxfce4.autopr-original; fi \
@@ -269,8 +253,7 @@ EXPOSE 5901 6080 8765
 
 USER daytona
 
-RUN mkdir -p /home/daytona/.cache/autopr/fff \
-    && test "$SHELL" = /bin/bash \
+RUN test "$SHELL" = /bin/bash \
     && test -x /bin/bash \
     && ! command -v zsh >/dev/null
 
