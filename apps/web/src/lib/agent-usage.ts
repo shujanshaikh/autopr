@@ -4,6 +4,7 @@ import {
   emptyCodexUsageCost,
   type CodexUsageCost,
 } from "#/lib/codex-models";
+import { parseSandboxToolText } from "#/lib/sandbox-sdk-tool-parts";
 
 export type AssistantTokenUsageMetadata = {
   inputTokens: number;
@@ -43,7 +44,7 @@ export type AssistantUsageStep = {
       reasoningTokens?: number;
     };
   };
-  content?: ReadonlyArray<{ type: string; toolName?: string }>;
+  content?: ReadonlyArray<{ type: string; toolName?: string; output?: unknown }>;
 };
 
 export type AssistantUsageSource = {
@@ -101,7 +102,10 @@ function addTokenUsage(
 function countToolUsage(steps: readonly AssistantUsageStep[]): AssistantToolUsageMetadata {
   const tools: AssistantToolUsageMetadata = {};
   for (const part of steps.flatMap((step) => step.content ?? [])) {
-    if (!part.toolName || (part.type !== "tool-call" && part.type !== "tool-error")) continue;
+    // Sandbox SDK tools report a failure as a FAILED result, not a tool error.
+    const failed = part.type === "tool-error"
+      || part.type === "tool-result" && parseSandboxToolText(part.output)?.ok === false;
+    if (!part.toolName || (part.type !== "tool-call" && !failed)) continue;
     const counts = tools[part.toolName] ??= { calls: 0, errors: 0 };
     if (part.type === "tool-call") counts.calls += 1;
     else counts.errors += 1;
