@@ -1,0 +1,93 @@
+import type {
+  DefaultFunctionArgs,
+  RegisteredAction,
+  RegisteredMutation,
+  RegisteredQuery,
+} from "convex/server";
+
+type Row = Record<string, unknown> & { _id: string };
+type Range = { eq: (field: string, value: unknown) => Range };
+
+/**
+ * In-memory stand-in for a Convex `ctx.db`, for handler tests. Rows live per
+ * table, index lookups match the fields a handler passes to `eq` (so a wrong
+ * field or value finds nothing), and writes address rows by `_id`.
+ */
+export function fakeDb(seed: Record<string, Array<Record<string, unknown>>> = {}) {
+  const tables = new Map<string, Row[]>();
+  let nextId = 0;
+
+  const rowsOf = (table: string) => {
+    let rows = tables.get(table);
+    if (!rows) tables.set(table, rows = []);
+    return rows;
+  };
+  const insert = (table: string, value: Record<string, unknown>) => {
+    const _id = `${table}:${nextId++}`;
+    rowsOf(table).push({ ...structuredClone(value), _id, _creationTime: nextId });
+    return _id;
+  };
+  const find = (id: string) => {
+    for (const rows of tables.values()) {
+      const row = rows.find((candidate) => candidate._id === id);
+      if (row) return row;
+    }
+    return null;
+  };
+  const results = (rows: Row[]) => ({
+    order: (direction: "asc" | "desc") => results(direction === "desc" ? [...rows].reverse() : rows),
+    collect: async () => rows,
+    first: async () => rows[0] ?? null,
+    unique: async () => {
+      if (rows.length > 1) throw new Error("unique() matched more than one row");
+      return rows[0] ?? null;
+    },
+  });
+
+  for (const [table, rows] of Object.entries(seed)) {
+    for (const row of rows) insert(table, row);
+  }
+
+  const db = {
+    query: (table: string) => ({
+      withIndex: (_index: string, range?: (q: Range) => Range) => {
+        const conditions: Array<[string, unknown]> = [];
+        const builder: Range = {
+          eq: (field, value) => {
+            conditions.push([field, value]);
+            return builder;
+          },
+        };
+        range?.(builder);
+        return results(rowsOf(table).filter((row) => conditions.every(([field, value]) => row[field] === value)));
+      },
+    }),
+    get: async (id: string) => find(id),
+    insert: async (table: string, value: Record<string, unknown>) => insert(table, value),
+    patch: async (id: string, value: Record<string, unknown>) => {
+      const row = find(id);
+      if (!row) throw new Error(`No row ${id}`);
+      Object.assign(row, value);
+    },
+    delete: async (id: string) => {
+      for (const rows of tables.values()) {
+        const index = rows.findIndex((row) => row._id === id);
+        if (index >= 0) rows.splice(index, 1);
+      }
+    },
+  };
+
+  return { db, rows: rowsOf };
+}
+
+type Visibility = "public" | "internal";
+type Registered<Args extends DefaultFunctionArgs, Result> =
+  | RegisteredQuery<Visibility, Args, Result>
+  | RegisteredMutation<Visibility, Args, Result>
+  | RegisteredAction<Visibility, Args, Result>;
+
+/** A registered Convex function's handler, for calling it with a fake ctx. */
+export function handlerOf<Args extends DefaultFunctionArgs, Result>(registered: Registered<Args, Result>) {
+  // Convex keeps the handler on the registered function but leaves it out of the public type.
+  return (registered as unknown as { _handler: (ctx: unknown, args: Args) => Result })._handler;
+}

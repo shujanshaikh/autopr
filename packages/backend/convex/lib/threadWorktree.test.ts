@@ -11,10 +11,8 @@ import {
   parseGitWorktreeList,
   resolveAvailableThreadFeatureBranch,
   resolveThreadBaseBranch,
-  resolveThreadExecutionPath,
   resolveThreadWorkspaceMode,
-} from "@autopr/backend/convex/lib/threadWorktree";
-import { threadSandboxCacheKey } from "./trigger-agent-contract";
+} from "./threadWorktree";
 
 describe("thread worktree metadata", () => {
   it("generates safe, deterministic, unique feature branch names", () => {
@@ -83,16 +81,6 @@ describe("thread worktree metadata", () => {
     expect(createThreadWorktreePath("/home/autopr", "AutoPR", "Thread 123")).toBe(
       "/home/.autopr/worktrees/autopr/thread-123",
     );
-    expect(resolveThreadExecutionPath({ worktreePath: "/home/.autopr/worktrees/autopr/one" }, "/home/autopr"))
-      .toBe("/home/.autopr/worktrees/autopr/one");
-    expect(resolveThreadExecutionPath({
-      workspaceMode: "checkout",
-      worktreePath: "/home/.autopr/worktrees/autopr/stale",
-    }, "/home/autopr")).toBe("/home/autopr");
-    expect(threadSandboxCacheKey("project-cache", "thread-1")).toBe("project-cache:thread:thread-1");
-    expect(threadSandboxCacheKey("project-cache", "thread-2")).not.toBe(
-      threadSandboxCacheKey("project-cache", "thread-1"),
-    );
   });
 
   it("provides safe lazy-migration fallbacks for existing thread metadata", () => {
@@ -105,7 +93,6 @@ describe("thread worktree metadata", () => {
       currentBranch: "release",
       repoBranch: "release",
     })).toBe("main");
-    expect(resolveThreadExecutionPath({}, "/home/autopr")).toBe("/home/autopr");
   });
 
   it("defaults new and metadata-less legacy threads to the shared checkout", () => {

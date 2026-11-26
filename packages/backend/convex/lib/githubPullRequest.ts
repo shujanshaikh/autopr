@@ -1,3 +1,5 @@
+import type { WorktreeStatus } from "./threadWorktree";
+
 export interface ParsedGithubPullRequestReference {
   number: number;
   owner?: string;
@@ -117,7 +119,7 @@ export function isThreadCompatibleWithGithubPullRequest(thread: {
   currentRunId?: string;
   triggerSessionCreatedAt?: number;
   hasMessages?: boolean;
-  worktreeStatus?: "pending" | "provisioning" | "ready" | "failed" | "cleaned";
+  worktreeStatus?: WorktreeStatus;
 }) {
   return !thread.pullRequestNumber &&
     !thread.isLive &&

@@ -1,7 +1,7 @@
 import {
   previewWebsocketUrl,
   waitForPreviewRoute,
-} from "@autopr/backend/convex/lib/daytonaPreview";
+} from "./daytonaPreview";
 import { describe, expect, it, vi } from "vite-plus/test";
 
 describe("Daytona preview routing", () => {

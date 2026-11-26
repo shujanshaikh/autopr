@@ -1,17 +1,27 @@
 import { v, type Infer } from "convex/values";
 
+import { workspaceModeValidator } from "./threadWorktree";
+
 export const reasoningEffortValidator = v.union(
   v.literal("low"), v.literal("medium"), v.literal("high"),
   v.literal("xhigh"), v.literal("max"), v.literal("ultra"),
 );
 
+export const agentProviderValidator = v.union(v.literal("openai-codex"), v.literal("xai"));
+
+export const MAX_MODEL_ID_LENGTH = 200;
+
+export function isValidModelId(modelId: string) {
+  return modelId.trim().length > 0 && modelId.length <= MAX_MODEL_ID_LENGTH;
+}
+
 export const projectSettingsValidator = v.object({
   model: v.optional(v.object({
-    provider: v.union(v.literal("openai-codex"), v.literal("xai")),
+    provider: agentProviderValidator,
     modelId: v.string(),
     reasoningEffort: v.optional(reasoningEffortValidator),
   })),
-  workspaceMode: v.union(v.literal("checkout"), v.literal("worktree")),
+  workspaceMode: workspaceModeValidator,
   computerUseEnabled: v.boolean(),
   subAgentsEnabled: v.boolean(),
   demoEnabled: v.boolean(),
@@ -26,7 +36,6 @@ export const DEFAULT_PROJECT_SETTINGS: ProjectSettings = {
   demoEnabled: false,
 };
 
-/** Snapshot defaults when creating a thread so later project edits do not change it. */
 export function resolveProjectSettings(settings?: ProjectSettings): ProjectSettings {
   return settings ?? DEFAULT_PROJECT_SETTINGS;
 }

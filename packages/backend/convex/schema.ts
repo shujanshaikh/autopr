@@ -1,17 +1,25 @@
 import { defineSchema, defineTable } from "convex/server";
 import { v } from "convex/values";
 
-import { threadGitStatusValidator } from "./lib/gitStatus";
+import { messageRoleValidator, runIssueValidator } from "./lib/agentRun";
+import { gitStatusInvalidationReasonValidator, threadGitStatusValidator } from "./lib/gitStatus";
 import {
+  gitMutationActionValidator,
   gitWorkflowActionValidator,
   gitWorkflowFailureValidator,
   gitWorkflowPhaseResultValidator,
   gitWorkflowPhaseValidator,
   gitWorkflowPushResultValidator,
 } from "./lib/gitWorkflow";
-import { sandboxProviderValidator } from "./lib/sandboxProvider";
-
-import { projectSettingsValidator, reasoningEffortValidator } from "./lib/projectSettings";
+import { agentProviderValidator, projectSettingsValidator, reasoningEffortValidator } from "./lib/projectSettings";
+import {
+  sandboxEnvironmentVariableValidator,
+  sandboxProviderValidator,
+  sandboxRuntimeStatusValidator,
+  sandboxSecretValidator,
+  sandboxStatusValidator,
+} from "./lib/sandboxProvider";
+import { workspaceModeValidator, worktreeStatusValidator } from "./lib/threadWorktree";
 
 export default defineSchema({
   projects: defineTable({
@@ -37,21 +45,12 @@ export default defineSchema({
     sandboxName: v.optional(v.string()),
     sandboxSnapshot: v.optional(v.string()),
     sandboxWorkDir: v.optional(v.string()),
-    sandboxStatus: v.union(v.literal("creating"), v.literal("ready"), v.literal("failed")),
-    sandboxRuntimeStatus: v.optional(v.union(v.literal("started"), v.literal("stopped"), v.literal("archived"), v.literal("unknown"))),
+    sandboxStatus: sandboxStatusValidator,
+    sandboxRuntimeStatus: v.optional(sandboxRuntimeStatusValidator),
     sandboxRuntimeCheckedAt: v.optional(v.number()),
     sandboxError: v.optional(v.string()),
-    sandboxSecrets: v.optional(v.array(v.object({
-      envName: v.string(),
-      secretId: v.string(),
-      secretName: v.string(),
-      hosts: v.array(v.string()),
-      updatedAt: v.number(),
-    }))),
-    sandboxEnvironmentVariables: v.optional(v.array(v.object({
-      envName: v.string(),
-      updatedAt: v.number(),
-    }))),
+    sandboxSecrets: v.optional(v.array(sandboxSecretValidator)),
+    sandboxEnvironmentVariables: v.optional(v.array(sandboxEnvironmentVariableValidator)),
     sandboxEnvironmentUpdateLock: v.optional(v.object({
       operationId: v.string(),
       expiresAt: v.number(),
@@ -143,7 +142,7 @@ export default defineSchema({
     settledAt: v.optional(v.number()),
     currentRunId: v.optional(v.string()),
     currentRunTransport: v.optional(v.union(v.literal("task"), v.literal("session"))),
-    agentProvider: v.optional(v.union(v.literal("openai-codex"), v.literal("xai"))),
+    agentProvider: v.optional(agentProviderValidator),
     agentModel: v.optional(v.string()),
     agentReasoningEffort: v.optional(reasoningEffortValidator),
     agentSettings: v.optional(projectSettingsValidator),
@@ -151,15 +150,7 @@ export default defineSchema({
     triggerSessionCreatedAt: v.optional(v.number()),
     triggerSessionLastEventId: v.optional(v.string()),
     agentSessionPersistenceTokenHashes: v.optional(v.array(v.string())),
-    agentRunIssue: v.optional(v.object({
-      runId: v.string(),
-      stepName: v.optional(v.string()),
-      attempt: v.optional(v.number()),
-      retryCount: v.optional(v.number()),
-      message: v.string(),
-      errorStack: v.optional(v.string()),
-      occurredAt: v.number(),
-    })),
+    agentRunIssue: v.optional(runIssueValidator),
     // Kept during the Trigger.dev rollout so threads written by in-flight
     // Vercel Workflow runs remain readable.
     workflowIssue: v.optional(v.object({
@@ -172,19 +163,13 @@ export default defineSchema({
       occurredAt: v.number(),
     })),
     demoEnabled: v.optional(v.boolean()),
-    workspaceMode: v.optional(v.union(v.literal("checkout"), v.literal("worktree"))),
+    workspaceMode: v.optional(workspaceModeValidator),
     baseBranch: v.optional(v.string()),
     featureBranch: v.optional(v.string()),
     worktreePath: v.optional(v.string()),
     headSha: v.optional(v.string()),
     upstreamBranch: v.optional(v.string()),
-    worktreeStatus: v.optional(v.union(
-      v.literal("pending"),
-      v.literal("provisioning"),
-      v.literal("ready"),
-      v.literal("failed"),
-      v.literal("cleaned"),
-    )),
+    worktreeStatus: v.optional(worktreeStatusValidator),
     worktreeError: v.optional(v.string()),
     worktreeUpdatedAt: v.optional(v.number()),
     worktreeProvisionAttemptId: v.optional(v.string()),
@@ -215,29 +200,11 @@ export default defineSchema({
     commitMessage: v.optional(v.string()),
     committedAt: v.optional(v.number()),
     gitMutationId: v.optional(v.string()),
-    gitMutationAction: v.optional(v.union(
-      v.literal("commit"),
-      v.literal("commit_push"),
-      v.literal("push_create_pr"),
-      v.literal("commit_push_create_pr"),
-      v.literal("push"),
-      v.literal("pull"),
-      v.literal("create_pr"),
-      v.literal("rename_branch"),
-    )),
+    gitMutationAction: v.optional(gitMutationActionValidator),
     gitMutationStartedAt: v.optional(v.number()),
     gitStatus: v.optional(threadGitStatusValidator),
     gitStatusInvalidatedAt: v.optional(v.number()),
-    gitStatusInvalidationReason: v.optional(v.union(
-      v.literal("agent_changes"),
-      v.literal("worktree_created"),
-      v.literal("commit"),
-      v.literal("pull_rebase"),
-      v.literal("push"),
-      v.literal("pull_request"),
-      v.literal("sandbox_reconnect"),
-      v.literal("manual"),
-    )),
+    gitStatusInvalidationReason: v.optional(gitStatusInvalidationReasonValidator),
   })
     .index("by_thread_id", ["threadId"])
     .index("by_project", ["projectId"])
@@ -278,7 +245,7 @@ export default defineSchema({
     projectId: v.string(),
     authorId: v.string(),
     messageId: v.string(),
-    role: v.union(v.literal("system"), v.literal("user"), v.literal("assistant")),
+    role: messageRoleValidator,
     parts: v.array(v.any()),
     partsR2Key: v.optional(v.string()),
     partsBlobContentType: v.optional(v.string()),

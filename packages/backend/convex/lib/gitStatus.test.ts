@@ -4,7 +4,7 @@ import {
   parseGitNumstat,
   parseGitStatusPorcelainV2,
   type ThreadGitStatus,
-} from "@autopr/backend/convex/lib/gitStatus";
+} from "./gitStatus";
 import { describe, expect, it } from "vite-plus/test";
 
 const oid = "1234567890abcdef1234567890abcdef12345678";

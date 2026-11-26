@@ -1,32 +1,16 @@
-import { R2 } from "@convex-dev/r2";
 import { ConvexError, v } from "convex/values";
 
-import { components } from "./_generated/api";
 import type { DataModel } from "./_generated/dataModel";
 import { query } from "./_generated/server";
-import type { MutationCtx, QueryCtx } from "./_generated/server";
 import { requireUserId } from "./lib/auth";
-
-export const IMAGE_URL_EXPIRES_IN_SECONDS = 60 * 60;
-
-export const r2 = new R2(components.r2);
-
-async function requireCallbackUserId(ctx: Pick<QueryCtx | MutationCtx, "auth">) {
-  const identity = await ctx.auth.getUserIdentity();
-
-  if (!identity) {
-    throw new ConvexError({ code: "UNAUTHORIZED" });
-  }
-
-  return identity.subject;
-}
+import { r2, SIGNED_URL_TTL_SECONDS } from "./lib/r2";
 
 export const { generateUploadUrl, syncMetadata } = r2.clientApi<DataModel>({
   checkUpload: async (ctx) => {
-    await requireCallbackUserId(ctx);
+    await requireUserId(ctx);
   },
   onUpload: async (ctx, bucket, key) => {
-    const authorId = await requireCallbackUserId(ctx);
+    const authorId = await requireUserId(ctx);
     const now = Date.now();
     const existing = await ctx.db
       .query("uploadedImages")
@@ -72,7 +56,7 @@ export const getUrl = query({
     }
 
     return await r2.getUrl(args.key, {
-      expiresIn: IMAGE_URL_EXPIRES_IN_SECONDS,
+      expiresIn: SIGNED_URL_TTL_SECONDS,
     });
   },
 });

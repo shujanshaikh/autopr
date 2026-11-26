@@ -1,12 +1,12 @@
 "use node";
 
+import { resolvedSandboxProvider } from "@autopr/config/sandbox-providers";
 import { ConvexError, v } from "convex/values";
 
 import { internal } from "./_generated/api";
 import type { Doc } from "./_generated/dataModel";
 import { internalAction } from "./_generated/server";
 import { fetchE2BUsageEvents } from "./lib/e2bUsage";
-import { resolvedSandboxProvider } from "./lib/sandboxProvider";
 
 function analyticsConfig() {
   const apiUrl = process.env.DAYTONA_ANALYTICS_API_URL;

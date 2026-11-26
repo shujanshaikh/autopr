@@ -5,11 +5,14 @@ import type { MutationCtx, QueryCtx } from "../_generated/server";
 
 type PersistenceGrantLookupCtx = Pick<QueryCtx | MutationCtx, "db">;
 
-export async function hashAgentPersistenceToken(token: string) {
-  const bytes = new TextEncoder().encode(token);
-  const digest = await crypto.subtle.digest("SHA-256", bytes);
-
+export async function sha256Hex(bytes: Uint8Array) {
+  const buffer = bytes.buffer.slice(bytes.byteOffset, bytes.byteOffset + bytes.byteLength) as ArrayBuffer;
+  const digest = await crypto.subtle.digest("SHA-256", buffer);
   return Array.from(new Uint8Array(digest), (byte) => byte.toString(16).padStart(2, "0")).join("");
+}
+
+export async function hashAgentPersistenceToken(token: string) {
+  return await sha256Hex(new TextEncoder().encode(token));
 }
 
 export async function requireAgentPersistenceGrant(

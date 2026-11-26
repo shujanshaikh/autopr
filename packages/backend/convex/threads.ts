@@ -1,24 +1,26 @@
-import { ConvexError, v } from "convex/values";
+import { ConvexError, v, type Infer } from "convex/values";
 
 import { internal } from "./_generated/api";
 import type { Doc } from "./_generated/dataModel";
-import { action, internalMutation, internalQuery, mutation, query, type MutationCtx } from "./_generated/server";
-import {
-  collectAssistantPartsBlobKeys,
-  deleteAssistantPartsBlobKeys,
-  type AssistantPartsBlobDeleteCtx,
-} from "./lib/assistantPartsBlobs";
+import { action, internalMutation, internalQuery, mutation, query, type MutationCtx, type QueryCtx } from "./_generated/server";
 import {
   hashAgentPersistenceToken,
   requireAgentPersistenceGrant,
   requireAgentSessionPersistenceGrant,
 } from "./lib/agentPersistence";
-import { requireUserId } from "./lib/auth";
-import { getProjectReasoningEfforts, resolveProjectSettings, reasoningEffortValidator } from "./lib/projectSettings";
-import { getUserSettingsForAuthor, requireDemoRecordingExperimentEnabled } from "./lib/userSettings";
-import { randomUuid } from "./lib/uuid";
-import { threadGitStatusValidator } from "./lib/gitStatus";
+import { boundedRunIssue, endRun, runIssueValidator, type RunIssue } from "./lib/agentRun";
 import {
+  findOwnedProject,
+  findOwnedThread,
+  requireOwnedProject,
+  requireOwnedThread,
+  requireUserId,
+} from "./lib/auth";
+import { deleteThreadData } from "./lib/cascadeDelete";
+import { boundedError } from "./lib/errors";
+import { gitStatusInvalidationReasonValidator, threadGitStatusValidator } from "./lib/gitStatus";
+import {
+  gitMutationActionValidator,
   gitWorkflowActionValidator,
   gitWorkflowFailureValidator,
   gitWorkflowPhaseResultValidator,
@@ -27,56 +29,57 @@ import {
   nextGitWorkflowPhase,
 } from "./lib/gitWorkflow";
 import {
-  createThreadFeatureBranch,
-  createThreadWorktreePath,
-  resolveThreadBaseBranch,
-  resolveThreadWorkspaceMode,
-} from "./lib/threadWorktree";
-import {
   githubPullRequestLocalBranch,
   isThreadCompatibleWithGithubPullRequest,
 } from "./lib/githubPullRequest";
+import {
+  agentProviderValidator,
+  DEFAULT_PROJECT_SETTINGS,
+  getProjectReasoningEfforts,
+  isValidModelId,
+  MAX_MODEL_ID_LENGTH,
+  reasoningEffortValidator,
+} from "./lib/projectSettings";
+import {
+  createThreadFeatureBranch,
+  createThreadWorktreePath,
+  DEFAULT_THREAD_TITLE,
+  MAX_BRANCH_LENGTH,
+  resolveThreadBaseBranch,
+  threadUsesWorktree,
+  workspaceModeValidator,
+} from "./lib/threadWorktree";
+import { getUserSettingsForAuthor, projectDemoDefault, requireDemoAllowed } from "./lib/userSettings";
 
-const shortError = (message: string) => message.slice(0, 700);
-const longError = (message: string) => message.slice(0, 8_000);
 const MAX_AGENT_SESSION_PERSISTENCE_GRANTS = 16;
+const MAX_THREAD_TITLE_LENGTH = 200;
+const GIT_MUTATION_LEASE_MS = 30 * 60 * 1_000;
 
 export const create = mutation({
   args: {
     projectId: v.string(),
     title: v.optional(v.string()),
     demoEnabled: v.optional(v.boolean()),
-    workspaceMode: v.optional(v.union(v.literal("checkout"), v.literal("worktree"))),
-    agentProvider: v.optional(v.union(v.literal("openai-codex"), v.literal("xai"))),
+    workspaceMode: v.optional(workspaceModeValidator),
+    agentProvider: v.optional(agentProviderValidator),
     agentModel: v.optional(v.string()),
     agentReasoningEffort: v.optional(reasoningEffortValidator),
   },
   handler: async (ctx, args) => {
     const authorId = await requireUserId(ctx);
-    const project = await ctx.db
-      .query("projects")
-      .withIndex("by_project_id", (q) => q.eq("projectId", args.projectId))
-      .unique();
-
-    if (!project || project.authorId !== authorId) {
-      throw new ConvexError({ code: "UNAUTHORIZED" });
-    }
-
+    const project = await requireOwnedProject(ctx, args.projectId, authorId);
     if (project.sandboxStatus !== "ready") {
       throw new ConvexError({ code: "PROJECT_NOT_READY" });
     }
 
-    const agentSettings = resolveProjectSettings(project.agentSettings);
-    const userSettings = await getUserSettingsForAuthor(ctx, authorId);
-    const demoEnabled = args.demoEnabled ?? (agentSettings.demoEnabled && userSettings.demoRecordingExperimentEnabled);
-    if (demoEnabled) {
-      if (!agentSettings.computerUseEnabled) throw new ConvexError({ code: "COMPUTER_USE_DISABLED" });
-      await requireDemoRecordingExperimentEnabled(ctx, authorId);
-    }
+    const agentSettings = project.agentSettings ?? DEFAULT_PROJECT_SETTINGS;
+    const demoEnabled = args.demoEnabled
+      ?? projectDemoDefault(agentSettings, await getUserSettingsForAuthor(ctx, authorId));
+    if (demoEnabled) await requireDemoAllowed(ctx, authorId, agentSettings.computerUseEnabled);
 
     const now = Date.now();
-    const threadId = randomUuid();
-    const title = args.title?.trim() || "New thread";
+    const threadId = crypto.randomUUID();
+    const title = args.title?.trim() || DEFAULT_THREAD_TITLE;
     const hasModelOverride = args.agentProvider !== undefined || args.agentModel !== undefined;
     const agentProvider = hasModelOverride ? args.agentProvider : agentSettings.model?.provider;
     const agentModel = hasModelOverride ? args.agentModel?.trim() : agentSettings.model?.modelId;
@@ -85,7 +88,7 @@ export const create = mutation({
     if (
       (agentProvider && !agentModel) ||
       (!agentProvider && agentModel) ||
-      (agentModel?.length ?? 0) > 200
+      (agentModel?.length ?? 0) > MAX_MODEL_ID_LENGTH
     ) {
       throw new ConvexError({ code: "INVALID_AGENT_MODEL_SELECTION" });
     }
@@ -153,33 +156,7 @@ const githubPullRequestInputValidator = v.object({
   isFork: v.boolean(),
 });
 
-type GithubPullRequestInput = {
-  number: number;
-  title: string;
-  author: string;
-  state: "open" | "closed" | "merged";
-  draft: boolean;
-  htmlUrl: string;
-  head: {
-    repositoryId: number;
-    repositoryFullName: string;
-    cloneUrl: string;
-    branch: string;
-    sha: string;
-    branchAvailable: boolean;
-    canPush: boolean;
-  };
-  base: {
-    repositoryId: number;
-    repositoryFullName: string;
-    cloneUrl: string;
-    branch: string;
-    sha: string;
-  };
-  isFork: boolean;
-};
-
-function githubPullRequestPatch(pullRequest: GithubPullRequestInput) {
+function githubPullRequestPatch(pullRequest: Infer<typeof githubPullRequestInputValidator>) {
   return {
     pullRequestStatus: "created" as const,
     pullRequestUrl: pullRequest.htmlUrl,
@@ -207,8 +184,7 @@ export const createFromGithubPullRequest = mutation({
   args: { projectId: v.string(), pullRequest: githubPullRequestInputValidator },
   handler: async (ctx, args) => {
     const authorId = await requireUserId(ctx);
-    const project = await ctx.db.query("projects").withIndex("by_project_id", (q) => q.eq("projectId", args.projectId)).unique();
-    if (!project || project.authorId !== authorId) throw new ConvexError({ code: "UNAUTHORIZED" });
+    const project = await requireOwnedProject(ctx, args.projectId, authorId);
     if (project.sandboxStatus !== "ready") throw new ConvexError({ code: "PROJECT_NOT_READY" });
 
     const existing = (await ctx.db.query("threads")
@@ -217,11 +193,11 @@ export const createFromGithubPullRequest = mutation({
       .find((thread) => thread.pullRequestNumber === args.pullRequest.number);
     if (existing) return { threadId: existing.threadId, reused: true };
 
-    const agentSettings = resolveProjectSettings(project.agentSettings);
+    const agentSettings = project.agentSettings ?? DEFAULT_PROJECT_SETTINGS;
     const userSettings = await getUserSettingsForAuthor(ctx, authorId);
 
     const now = Date.now();
-    const threadId = randomUuid();
+    const threadId = crypto.randomUUID();
     await ctx.db.insert("threads", {
       threadId,
       projectId: args.projectId,
@@ -234,7 +210,8 @@ export const createFromGithubPullRequest = mutation({
       agentProvider: agentSettings.model?.provider,
       agentModel: agentSettings.model?.modelId,
       agentReasoningEffort: agentSettings.model?.reasoningEffort,
-      demoEnabled: agentSettings.computerUseEnabled && agentSettings.demoEnabled && userSettings.demoRecordingExperimentEnabled,
+      // Unlike `create`, an imported PR never fails on demo settings: without computer use it just skips recording.
+      demoEnabled: agentSettings.computerUseEnabled && projectDemoDefault(agentSettings, userSettings),
       workspaceMode: "worktree",
       baseBranch: args.pullRequest.base.branch,
       featureBranch: githubPullRequestLocalBranch(args.pullRequest.number, args.pullRequest.head.sha),
@@ -254,14 +231,9 @@ export const createFromGithubPullRequest = mutation({
 export const attachGithubPullRequest = mutation({
   args: { projectId: v.string(), threadId: v.string(), pullRequest: githubPullRequestInputValidator },
   handler: async (ctx, args) => {
-    const authorId = await requireUserId(ctx);
-    const [project, thread] = await Promise.all([
-      ctx.db.query("projects").withIndex("by_project_id", (q) => q.eq("projectId", args.projectId)).unique(),
-      ctx.db.query("threads").withIndex("by_thread_id", (q) => q.eq("threadId", args.threadId)).unique(),
-    ]);
-    if (!project || !thread || project.authorId !== authorId || thread.authorId !== authorId || thread.projectId !== args.projectId) {
-      throw new ConvexError({ code: "UNAUTHORIZED" });
-    }
+    const { project, thread } = await requireOwnedThreadInProject(
+      ctx, args.projectId, args.threadId, await requireUserId(ctx),
+    );
     if (thread.pullRequestNumber === args.pullRequest.number) {
       return { threadId: thread.threadId, reused: true };
     }
@@ -284,7 +256,7 @@ export const attachGithubPullRequest = mutation({
 
     const now = Date.now();
     await ctx.db.patch(thread._id, {
-      title: thread.title === "New thread" ? args.pullRequest.title : thread.title,
+      title: thread.title === DEFAULT_THREAD_TITLE ? args.pullRequest.title : thread.title,
       workspaceMode: "worktree",
       baseBranch: args.pullRequest.base.branch,
       featureBranch: githubPullRequestLocalBranch(args.pullRequest.number, args.pullRequest.head.sha),
@@ -310,24 +282,23 @@ export const getWorktreeContextInternal = internalQuery({
     threadId: v.string(),
   },
   handler: async (ctx, args) => {
-    const [project, thread] = await Promise.all([
-      ctx.db.query("projects").withIndex("by_project_id", (q) => q.eq("projectId", args.projectId)).unique(),
-      ctx.db.query("threads").withIndex("by_thread_id", (q) => q.eq("threadId", args.threadId)).unique(),
-    ]);
-
-    if (
-      !project ||
-      !thread ||
-      project.authorId !== args.authorId ||
-      thread.authorId !== args.authorId ||
-      thread.projectId !== args.projectId
-    ) {
-      throw new ConvexError({ code: "UNAUTHORIZED" });
-    }
-
-    return { project, thread };
+    return await requireOwnedThreadInProject(ctx, args.projectId, args.threadId, args.authorId);
   },
 });
+
+async function requireOwnedThreadInProject(
+  ctx: QueryCtx,
+  projectId: string,
+  threadId: string,
+  authorId: string,
+) {
+  const [project, thread] = await Promise.all([
+    requireOwnedProject(ctx, projectId, authorId),
+    requireOwnedThread(ctx, threadId, authorId),
+  ]);
+  if (thread.projectId !== projectId) throw new ConvexError({ code: "UNAUTHORIZED" });
+  return { project, thread };
+}
 
 export const reserveWorktreeInternal = internalMutation({
   args: {
@@ -340,11 +311,8 @@ export const reserveWorktreeInternal = internalMutation({
   },
   returns: v.object({ acquired: v.boolean() }),
   handler: async (ctx, args) => {
-    const thread = await ctx.db.query("threads").withIndex("by_thread_id", (q) => q.eq("threadId", args.threadId)).unique();
-    if (!thread || thread.authorId !== args.authorId) {
-      throw new ConvexError({ code: "UNAUTHORIZED" });
-    }
-    if (resolveThreadWorkspaceMode(thread) !== "worktree") {
+    const thread = await requireOwnedThread(ctx, args.threadId, args.authorId);
+    if (!threadUsesWorktree(thread)) {
       throw new ConvexError({ code: "THREAD_WORKTREE_NOT_ENABLED" });
     }
     if (
@@ -393,8 +361,7 @@ export const markWorktreeReadyInternal = internalMutation({
     upstreamBranch: v.optional(v.string()),
   },
   handler: async (ctx, args) => {
-    const thread = await ctx.db.query("threads").withIndex("by_thread_id", (q) => q.eq("threadId", args.threadId)).unique();
-    if (!thread || thread.authorId !== args.authorId) throw new ConvexError({ code: "UNAUTHORIZED" });
+    const thread = await requireOwnedThread(ctx, args.threadId, args.authorId);
     if (
       thread.worktreeStatus !== "provisioning"
       || thread.worktreeProvisionAttemptId !== args.attemptId
@@ -424,8 +391,7 @@ export const markWorktreeFailedInternal = internalMutation({
     error: v.string(),
   },
   handler: async (ctx, args) => {
-    const thread = await ctx.db.query("threads").withIndex("by_thread_id", (q) => q.eq("threadId", args.threadId)).unique();
-    if (!thread || thread.authorId !== args.authorId) throw new ConvexError({ code: "UNAUTHORIZED" });
+    const thread = await requireOwnedThread(ctx, args.threadId, args.authorId);
     if (
       thread.worktreeStatus !== "provisioning"
       || thread.worktreeProvisionAttemptId !== args.attemptId
@@ -436,7 +402,7 @@ export const markWorktreeFailedInternal = internalMutation({
     await ctx.db.patch(thread._id, {
       worktreeStatus: "failed",
       worktreeProvisionAttemptId: undefined,
-      worktreeError: shortError(args.error),
+      worktreeError: boundedError(args.error),
       worktreeUpdatedAt: now,
       updatedAt: now,
     });
@@ -452,7 +418,7 @@ export const completeGithubPullRequestCheckout = mutation({
     upstreamBranch: v.optional(v.string()),
   },
   handler: async (ctx, args) => {
-    const thread = await requireThreadForAuthor(ctx, args.threadId);
+    const thread = await requireOwnedThread(ctx, args.threadId);
     if (!thread.githubPullRequestHeadSha || thread.worktreePath !== args.worktreePath) {
       throw new ConvexError({ code: "PULL_REQUEST_CHECKOUT_MISMATCH" });
     }
@@ -473,12 +439,12 @@ export const completeGithubPullRequestCheckout = mutation({
 export const failGithubPullRequestCheckout = mutation({
   args: { threadId: v.string(), error: v.string() },
   handler: async (ctx, args) => {
-    const thread = await requireThreadForAuthor(ctx, args.threadId);
+    const thread = await requireOwnedThread(ctx, args.threadId);
     const now = Date.now();
     await ctx.db.patch(thread._id, {
       worktreeStatus: "failed",
       worktreeProvisionAttemptId: undefined,
-      worktreeError: shortError(args.error),
+      worktreeError: boundedError(args.error),
       worktreeUpdatedAt: now,
       updatedAt: now,
     });
@@ -489,8 +455,7 @@ export const failGithubPullRequestCheckout = mutation({
 export const markWorktreeCleanedInternal = internalMutation({
   args: { authorId: v.string(), threadId: v.string() },
   handler: async (ctx, args) => {
-    const thread = await ctx.db.query("threads").withIndex("by_thread_id", (q) => q.eq("threadId", args.threadId)).unique();
-    if (!thread || thread.authorId !== args.authorId) throw new ConvexError({ code: "UNAUTHORIZED" });
+    const thread = await requireOwnedThread(ctx, args.threadId, args.authorId);
     const now = Date.now();
     await ctx.db.patch(thread._id, {
       worktreeStatus: "cleaned",
@@ -509,16 +474,7 @@ export const listByProject = query({
   },
   handler: async (ctx, args) => {
     const identity = await ctx.auth.getUserIdentity();
-    if (!identity) {
-      return [];
-    }
-
-    const project = await ctx.db
-      .query("projects")
-      .withIndex("by_project_id", (q) => q.eq("projectId", args.projectId))
-      .unique();
-
-    if (!project || project.authorId !== identity.subject) {
+    if (!identity || !await findOwnedProject(ctx, args.projectId, identity.subject)) {
       return [];
     }
 
@@ -554,6 +510,25 @@ export const listForSidebar = query({
   },
 });
 
+/**
+ * Renames a thread. With `expectedTitle`, renames only while the title is
+ * still that value, so a generated title never overwrites a user's rename.
+ */
+async function setThreadTitle(
+  ctx: MutationCtx,
+  args: { threadId: string; title: string; expectedTitle?: string },
+) {
+  const thread = await requireOwnedThread(ctx, args.threadId);
+  const title = args.title.trim();
+  if (!title || title.length > MAX_THREAD_TITLE_LENGTH) {
+    throw new ConvexError({ code: "INVALID_THREAD_TITLE" });
+  }
+  if (args.expectedTitle !== undefined && thread.title !== args.expectedTitle) return false;
+
+  await ctx.db.patch(thread._id, { title, updatedAt: Date.now() });
+  return true;
+}
+
 export const updateTitle = mutation({
   args: {
     threadId: v.string(),
@@ -561,22 +536,7 @@ export const updateTitle = mutation({
   },
   returns: v.null(),
   handler: async (ctx, args) => {
-    const authorId = await requireUserId(ctx);
-    const thread = await ctx.db
-      .query("threads")
-      .withIndex("by_thread_id", (q) => q.eq("threadId", args.threadId))
-      .unique();
-
-    if (!thread || thread.authorId !== authorId) {
-      throw new ConvexError({ code: "UNAUTHORIZED" });
-    }
-
-    const title = args.title.trim();
-    if (!title || title.length > 200) {
-      throw new ConvexError({ code: "INVALID_THREAD_TITLE" });
-    }
-
-    await ctx.db.patch(thread._id, { title, updatedAt: Date.now() });
+    await setThreadTitle(ctx, args);
     return null;
   },
 });
@@ -587,27 +547,7 @@ export const updateGeneratedTitle = mutation({
     title: v.string(),
   },
   returns: v.boolean(),
-  handler: async (ctx, args) => {
-    const authorId = await requireUserId(ctx);
-    const thread = await ctx.db
-      .query("threads")
-      .withIndex("by_thread_id", (q) => q.eq("threadId", args.threadId))
-      .unique();
-
-    if (!thread || thread.authorId !== authorId) {
-      throw new ConvexError({ code: "UNAUTHORIZED" });
-    }
-
-    const title = args.title.trim();
-    if (!title || title.length > 200) {
-      throw new ConvexError({ code: "INVALID_THREAD_TITLE" });
-    }
-
-    if (thread.title !== "New thread") return false;
-
-    await ctx.db.patch(thread._id, { title, updatedAt: Date.now() });
-    return true;
-  },
+  handler: async (ctx, args) => await setThreadTitle(ctx, { ...args, expectedTitle: DEFAULT_THREAD_TITLE }),
 });
 
 export const updateGeneratedFeatureBranch = mutation({
@@ -618,18 +558,10 @@ export const updateGeneratedFeatureBranch = mutation({
   },
   returns: v.boolean(),
   handler: async (ctx, args) => {
-    const authorId = await requireUserId(ctx);
-    const thread = await ctx.db
-      .query("threads")
-      .withIndex("by_thread_id", (q) => q.eq("threadId", args.threadId))
-      .unique();
-
-    if (!thread || thread.authorId !== authorId) {
-      throw new ConvexError({ code: "UNAUTHORIZED" });
-    }
+    const thread = await requireOwnedThread(ctx, args.threadId);
 
     if (
-      resolveThreadWorkspaceMode(thread) !== "worktree"
+      !threadUsesWorktree(thread)
       || thread.worktreeStatus !== "ready"
       || thread.featureBranch !== args.expectedBranch
       || thread.commitStatus !== undefined
@@ -639,7 +571,7 @@ export const updateGeneratedFeatureBranch = mutation({
     }
 
     const featureBranch = args.featureBranch.trim();
-    if (!featureBranch || featureBranch.length > 120) {
+    if (!featureBranch || featureBranch.length > MAX_BRANCH_LENGTH) {
       throw new ConvexError({ code: "INVALID_FEATURE_BRANCH" });
     }
     const now = Date.now();
@@ -660,27 +592,7 @@ export const updateRegeneratedTitle = mutation({
     expectedTitle: v.string(),
   },
   returns: v.boolean(),
-  handler: async (ctx, args) => {
-    const authorId = await requireUserId(ctx);
-    const thread = await ctx.db
-      .query("threads")
-      .withIndex("by_thread_id", (q) => q.eq("threadId", args.threadId))
-      .unique();
-
-    if (!thread || thread.authorId !== authorId) {
-      throw new ConvexError({ code: "UNAUTHORIZED" });
-    }
-
-    const title = args.title.trim();
-    if (!title || title.length > 200) {
-      throw new ConvexError({ code: "INVALID_THREAD_TITLE" });
-    }
-
-    if (thread.title !== args.expectedTitle) return false;
-
-    await ctx.db.patch(thread._id, { title, updatedAt: Date.now() });
-    return true;
-  },
+  handler: async (ctx, args) => await setThreadTitle(ctx, args),
 });
 
 export const setPinned = mutation({
@@ -690,15 +602,7 @@ export const setPinned = mutation({
   },
   returns: v.null(),
   handler: async (ctx, args) => {
-    const authorId = await requireUserId(ctx);
-    const thread = await ctx.db
-      .query("threads")
-      .withIndex("by_thread_id", (q) => q.eq("threadId", args.threadId))
-      .unique();
-
-    if (!thread || thread.authorId !== authorId) {
-      throw new ConvexError({ code: "UNAUTHORIZED" });
-    }
+    const thread = await requireOwnedThread(ctx, args.threadId);
 
     const now = Date.now();
     await ctx.db.patch(thread._id, {
@@ -721,15 +625,7 @@ export const setUnread = mutation({
   },
   returns: v.null(),
   handler: async (ctx, args) => {
-    const authorId = await requireUserId(ctx);
-    const thread = await ctx.db
-      .query("threads")
-      .withIndex("by_thread_id", (q) => q.eq("threadId", args.threadId))
-      .unique();
-
-    if (!thread || thread.authorId !== authorId) {
-      throw new ConvexError({ code: "UNAUTHORIZED" });
-    }
+    const thread = await requireOwnedThread(ctx, args.threadId);
 
     await ctx.db.patch(thread._id, {
       unreadAt: args.unread ? Date.now() : undefined,
@@ -745,15 +641,7 @@ export const setSnoozedUntil = mutation({
   },
   returns: v.null(),
   handler: async (ctx, args) => {
-    const authorId = await requireUserId(ctx);
-    const thread = await ctx.db
-      .query("threads")
-      .withIndex("by_thread_id", (q) => q.eq("threadId", args.threadId))
-      .unique();
-
-    if (!thread || thread.authorId !== authorId) {
-      throw new ConvexError({ code: "UNAUTHORIZED" });
-    }
+    const thread = await requireOwnedThread(ctx, args.threadId);
 
     if (args.snoozedUntil !== null && thread.isLive) {
       throw new ConvexError({
@@ -781,15 +669,7 @@ export const setSettlement = mutation({
   },
   returns: v.null(),
   handler: async (ctx, args) => {
-    const authorId = await requireUserId(ctx);
-    const thread = await ctx.db
-      .query("threads")
-      .withIndex("by_thread_id", (q) => q.eq("threadId", args.threadId))
-      .unique();
-
-    if (!thread || thread.authorId !== authorId) {
-      throw new ConvexError({ code: "UNAUTHORIZED" });
-    }
+    const thread = await requireOwnedThread(ctx, args.threadId);
 
     if (args.settled && thread.isLive) {
       throw new ConvexError({
@@ -813,23 +693,15 @@ export const setSettlement = mutation({
 export const setAgentModelSelection = mutation({
   args: {
     threadId: v.string(),
-    provider: v.union(v.literal("openai-codex"), v.literal("xai")),
+    provider: agentProviderValidator,
     model: v.string(),
   },
   returns: v.null(),
   handler: async (ctx, args) => {
-    const authorId = await requireUserId(ctx);
-    const thread = await ctx.db
-      .query("threads")
-      .withIndex("by_thread_id", (q) => q.eq("threadId", args.threadId))
-      .unique();
-
-    if (!thread || thread.authorId !== authorId) {
-      throw new ConvexError({ code: "UNAUTHORIZED" });
-    }
+    const thread = await requireOwnedThread(ctx, args.threadId);
 
     const model = args.model.trim();
-    if (!model || model.length > 200) {
+    if (!isValidModelId(model)) {
       throw new ConvexError({ code: "INVALID_AGENT_MODEL_SELECTION" });
     }
 
@@ -849,20 +721,7 @@ export const get = query({
   },
   handler: async (ctx, args) => {
     const identity = await ctx.auth.getUserIdentity();
-    if (!identity) {
-      return null;
-    }
-
-    const thread = await ctx.db
-      .query("threads")
-      .withIndex("by_thread_id", (q) => q.eq("threadId", args.threadId))
-      .unique();
-
-    if (!thread || thread.authorId !== identity.subject) {
-      return null;
-    }
-
-    return thread;
+    return identity ? await findOwnedThread(ctx, args.threadId, identity.subject) : null;
   },
 });
 
@@ -872,15 +731,7 @@ export const addAgentSessionPersistenceGrant = mutation({
     tokenHash: v.string(),
   },
   handler: async (ctx, args) => {
-    const authorId = await requireUserId(ctx);
-    const thread = await ctx.db
-      .query("threads")
-      .withIndex("by_thread_id", (q) => q.eq("threadId", args.threadId))
-      .unique();
-
-    if (!thread || thread.authorId !== authorId) {
-      throw new ConvexError({ code: "UNAUTHORIZED" });
-    }
+    const thread = await requireOwnedThread(ctx, args.threadId);
 
     const tokenHashes = [
       ...(thread.agentSessionPersistenceTokenHashes ?? []).filter(
@@ -903,15 +754,7 @@ export const markAgentSessionCreated = mutation({
     threadId: v.string(),
   },
   handler: async (ctx, args) => {
-    const authorId = await requireUserId(ctx);
-    const thread = await ctx.db
-      .query("threads")
-      .withIndex("by_thread_id", (q) => q.eq("threadId", args.threadId))
-      .unique();
-
-    if (!thread || thread.authorId !== authorId) {
-      throw new ConvexError({ code: "UNAUTHORIZED" });
-    }
+    const thread = await requireOwnedThread(ctx, args.threadId);
 
     const now = Date.now();
     await ctx.db.patch(thread._id, {
@@ -971,15 +814,7 @@ export const markRunStarted = mutation({
     runId: v.string(),
   },
   handler: async (ctx, args) => {
-    const authorId = await requireUserId(ctx);
-    const thread = await ctx.db
-      .query("threads")
-      .withIndex("by_thread_id", (q) => q.eq("threadId", args.threadId))
-      .unique();
-
-    if (!thread || thread.authorId !== authorId) {
-      throw new ConvexError({ code: "UNAUTHORIZED" });
-    }
+    const thread = await requireOwnedThread(ctx, args.threadId);
 
     const now = Date.now();
 
@@ -1011,26 +846,6 @@ export const markRunStarted = mutation({
   },
 });
 
-const runIssueValidator = v.object({
-  runId: v.string(),
-  stepName: v.optional(v.string()),
-  attempt: v.optional(v.number()),
-  retryCount: v.optional(v.number()),
-  message: v.string(),
-  errorStack: v.optional(v.string()),
-  occurredAt: v.number(),
-});
-
-type RunIssue = {
-  runId: string;
-  stepName?: string;
-  attempt?: number;
-  retryCount?: number;
-  message: string;
-  errorStack?: string;
-  occurredAt: number;
-};
-
 async function applyRunIssue(
   ctx: MutationCtx,
   thread: Doc<"threads">,
@@ -1045,21 +860,7 @@ async function applyRunIssue(
     return null;
   }
 
-  await ctx.db.patch(thread._id, {
-    currentRunId: undefined,
-    currentRunTransport: undefined,
-    isLive: false,
-    agentRunIssue: {
-      ...issue,
-      message: shortError(issue.message),
-      errorStack: issue.errorStack ? longError(issue.errorStack) : undefined,
-    },
-    workflowIssue: undefined,
-    gitStatusInvalidatedAt: Date.now(),
-    gitStatusInvalidationReason: "agent_changes",
-    updatedAt: Date.now(),
-  });
-
+  await endRun(ctx, thread, { agentRunIssue: boundedRunIssue(issue), workflowIssue: undefined });
   return null;
 }
 
@@ -1069,15 +870,7 @@ export const recordAgentRunIssue = mutation({
     issue: runIssueValidator,
   },
   handler: async (ctx, args) => {
-    const authorId = await requireUserId(ctx);
-    const thread = await ctx.db
-      .query("threads")
-      .withIndex("by_thread_id", (q) => q.eq("threadId", args.threadId))
-      .unique();
-
-    if (!thread || thread.authorId !== authorId) {
-      throw new ConvexError({ code: "UNAUTHORIZED" });
-    }
+    const thread = await requireOwnedThread(ctx, args.threadId);
 
     return await applyRunIssue(ctx, thread, args.issue);
   },
@@ -1099,15 +892,7 @@ export const recordWorkflowIssue = mutation({
   },
   handler: async (ctx, args) => {
     const { workflowRunId, ...issue } = args.issue;
-    const authorId = await requireUserId(ctx);
-    const thread = await ctx.db
-      .query("threads")
-      .withIndex("by_thread_id", (q) => q.eq("threadId", args.threadId))
-      .unique();
-
-    if (!thread || thread.authorId !== authorId) {
-      throw new ConvexError({ code: "UNAUTHORIZED" });
-    }
+    const thread = await requireOwnedThread(ctx, args.threadId);
 
     return await applyRunIssue(ctx, thread, {
       ...issue,
@@ -1163,15 +948,7 @@ async function applyRunFinished(
     return null;
   }
 
-  await ctx.db.patch(thread._id, {
-    currentRunId: undefined,
-    currentRunTransport: undefined,
-    isLive: false,
-    gitStatusInvalidatedAt: Date.now(),
-    gitStatusInvalidationReason: "agent_changes",
-    updatedAt: Date.now(),
-  });
-
+  await endRun(ctx, thread);
   return null;
 }
 
@@ -1181,15 +958,7 @@ export const markRunFinished = mutation({
     runId: v.optional(v.string()),
   },
   handler: async (ctx, args) => {
-    const authorId = await requireUserId(ctx);
-    const thread = await ctx.db
-      .query("threads")
-      .withIndex("by_thread_id", (q) => q.eq("threadId", args.threadId))
-      .unique();
-
-    if (!thread || thread.authorId !== authorId) {
-      throw new ConvexError({ code: "UNAUTHORIZED" });
-    }
+    const thread = await requireOwnedThread(ctx, args.threadId);
 
     return await applyRunFinished(ctx, thread, args.runId);
   },
@@ -1227,32 +996,15 @@ export const markRunFinishedFromAgent = action({
   },
 });
 
-async function requireThreadForAuthor(ctx: any, threadId: string) {
-  const authorId = await requireUserId(ctx);
-  const thread = await ctx.db
-    .query("threads")
-    .withIndex("by_thread_id", (q: any) => q.eq("threadId", threadId))
-    .unique();
-
-  if (!thread || thread.authorId !== authorId) {
-    throw new ConvexError({ code: "UNAUTHORIZED" });
-  }
-
-  return thread;
-}
-
 export const setDemoEnabled = mutation({
   args: {
     threadId: v.string(),
     demoEnabled: v.boolean(),
   },
   handler: async (ctx, args) => {
-    const thread = await requireThreadForAuthor(ctx, args.threadId);
+    const thread = await requireOwnedThread(ctx, args.threadId);
 
-    if (args.demoEnabled) {
-      if (thread.agentSettings?.computerUseEnabled === false) throw new ConvexError({ code: "COMPUTER_USE_DISABLED" });
-      await requireDemoRecordingExperimentEnabled(ctx, thread.authorId);
-    }
+    if (args.demoEnabled) await requireDemoAllowed(ctx, thread.authorId, thread.agentSettings?.computerUseEnabled);
 
     await ctx.db.patch(thread._id, {
       demoEnabled: args.demoEnabled,
@@ -1263,28 +1015,6 @@ export const setDemoEnabled = mutation({
   },
 });
 
-const gitStatusInvalidationReasonValidator = v.union(
-  v.literal("agent_changes"),
-  v.literal("worktree_created"),
-  v.literal("commit"),
-  v.literal("pull_rebase"),
-  v.literal("push"),
-  v.literal("pull_request"),
-  v.literal("sandbox_reconnect"),
-  v.literal("manual"),
-);
-
-const gitMutationActionValidator = v.union(
-  v.literal("commit"),
-  v.literal("commit_push"),
-  v.literal("push_create_pr"),
-  v.literal("commit_push_create_pr"),
-  v.literal("push"),
-  v.literal("pull"),
-  v.literal("create_pr"),
-  v.literal("rename_branch"),
-);
-
 const gitOperationInputValidator = {
   commitMessage: v.optional(v.string()),
   pullRequestTitle: v.optional(v.string()),
@@ -1292,7 +1022,31 @@ const gitOperationInputValidator = {
   pullRequestDraft: v.optional(v.boolean()),
 };
 
-const GIT_MUTATION_LEASE_MS = 30 * 60 * 1_000;
+/** A git lease expires after 30 minutes so a crashed workflow cannot block the thread forever. */
+function isGitLeaseActive(thread: Doc<"threads">, now: number) {
+  return Boolean(
+    thread.gitMutationId &&
+    thread.gitMutationStartedAt &&
+    thread.gitMutationStartedAt > now - GIT_MUTATION_LEASE_MS,
+  );
+}
+
+async function releaseGitLease(ctx: MutationCtx, thread: Doc<"threads">, operationId: string, now = Date.now()) {
+  if (thread.gitMutationId !== operationId) return;
+  await ctx.db.patch(thread._id, {
+    gitMutationId: undefined,
+    gitMutationAction: undefined,
+    gitMutationStartedAt: undefined,
+    updatedAt: now,
+  });
+}
+
+async function requireGitOperation(ctx: MutationCtx, threadId: string, operationId: string) {
+  const operation = await ctx.db.query("gitOperations")
+    .withIndex("by_operation_id", (q) => q.eq("operationId", operationId)).unique();
+  if (!operation || operation.threadId !== threadId) throw new ConvexError({ code: "OPERATION_NOT_FOUND" });
+  return operation;
+}
 
 export const beginGitMutation = mutation({
   args: {
@@ -1301,15 +1055,9 @@ export const beginGitMutation = mutation({
     action: gitMutationActionValidator,
   },
   handler: async (ctx, args) => {
-    const thread = await requireThreadForAuthor(ctx, args.threadId);
+    const thread = await requireOwnedThread(ctx, args.threadId);
     const now = Date.now();
-    const hasActiveMutation = Boolean(
-      thread.gitMutationId &&
-      thread.gitMutationStartedAt &&
-      thread.gitMutationStartedAt > now - GIT_MUTATION_LEASE_MS,
-    );
-
-    if (hasActiveMutation) {
+    if (isGitLeaseActive(thread, now)) {
       return {
         acquired: false as const,
         activeAction: thread.gitMutationAction,
@@ -1334,15 +1082,7 @@ export const endGitMutation = mutation({
   },
   returns: v.null(),
   handler: async (ctx, args) => {
-    const thread = await requireThreadForAuthor(ctx, args.threadId);
-    if (thread.gitMutationId === args.mutationId) {
-      await ctx.db.patch(thread._id, {
-        gitMutationId: undefined,
-        gitMutationAction: undefined,
-        gitMutationStartedAt: undefined,
-        updatedAt: Date.now(),
-      });
-    }
+    await releaseGitLease(ctx, await requireOwnedThread(ctx, args.threadId), args.mutationId);
     return null;
   },
 });
@@ -1350,7 +1090,7 @@ export const endGitMutation = mutation({
 export const getGitOperation = query({
   args: { threadId: v.string(), operationId: v.string() },
   handler: async (ctx, args) => {
-    const thread = await requireThreadForAuthor(ctx, args.threadId);
+    const thread = await requireOwnedThread(ctx, args.threadId);
     const operation = await ctx.db
       .query("gitOperations")
       .withIndex("by_operation_id", (q) => q.eq("operationId", args.operationId))
@@ -1362,7 +1102,7 @@ export const getGitOperation = query({
 export const getLatestGitOperation = query({
   args: { threadId: v.string() },
   handler: async (ctx, args) => {
-    await requireThreadForAuthor(ctx, args.threadId);
+    await requireOwnedThread(ctx, args.threadId);
     return ctx.db
       .query("gitOperations")
       .withIndex("by_thread_created", (q) => q.eq("threadId", args.threadId))
@@ -1380,7 +1120,7 @@ export const beginGitOperation = mutation({
     ...gitOperationInputValidator,
   },
   handler: async (ctx, args) => {
-    const thread = await requireThreadForAuthor(ctx, args.threadId);
+    const thread = await requireOwnedThread(ctx, args.threadId);
     if (thread.projectId !== args.projectId) {
       throw new ConvexError({ code: "THREAD_NOT_FOUND" });
     }
@@ -1403,12 +1143,7 @@ export const beginGitOperation = mutation({
       return { acquired: false as const, reason: "completed" as const, operation: existing };
     }
 
-    const leaseActive = Boolean(
-      thread.gitMutationId &&
-      thread.gitMutationStartedAt &&
-      thread.gitMutationStartedAt > now - GIT_MUTATION_LEASE_MS,
-    );
-    if (leaseActive) {
+    if (isGitLeaseActive(thread, now)) {
       return {
         acquired: false as const,
         reason: thread.gitMutationId === args.operationId ? "running" as const : "conflict" as const,
@@ -1475,10 +1210,8 @@ export const startGitOperationPhase = mutation({
     phase: gitWorkflowPhaseValidator,
   },
   handler: async (ctx, args) => {
-    await requireThreadForAuthor(ctx, args.threadId);
-    const operation = await ctx.db.query("gitOperations")
-      .withIndex("by_operation_id", (q) => q.eq("operationId", args.operationId)).unique();
-    if (!operation || operation.threadId !== args.threadId) throw new ConvexError({ code: "OPERATION_NOT_FOUND" });
+    await requireOwnedThread(ctx, args.threadId);
+    const operation = await requireGitOperation(ctx, args.threadId, args.operationId);
     const now = Date.now();
     const result = { phase: args.phase, status: "running" as const, startedAt: now };
     await ctx.db.patch(operation._id, {
@@ -1505,10 +1238,8 @@ export const completeGitOperationPhase = mutation({
     pullRequestUrl: v.optional(v.string()),
   },
   handler: async (ctx, args) => {
-    await requireThreadForAuthor(ctx, args.threadId);
-    const operation = await ctx.db.query("gitOperations")
-      .withIndex("by_operation_id", (q) => q.eq("operationId", args.operationId)).unique();
-    if (!operation || operation.threadId !== args.threadId) throw new ConvexError({ code: "OPERATION_NOT_FOUND" });
+    await requireOwnedThread(ctx, args.threadId);
+    const operation = await requireGitOperation(ctx, args.threadId, args.operationId);
     const phaseResults = replacePhaseResult(operation.phaseResults, args.result);
     await ctx.db.patch(operation._id, {
       phaseResults,
@@ -1535,10 +1266,8 @@ export const failGitOperation = mutation({
     failure: gitWorkflowFailureValidator,
   },
   handler: async (ctx, args) => {
-    const thread = await requireThreadForAuthor(ctx, args.threadId);
-    const operation = await ctx.db.query("gitOperations")
-      .withIndex("by_operation_id", (q) => q.eq("operationId", args.operationId)).unique();
-    if (!operation || operation.threadId !== args.threadId) throw new ConvexError({ code: "OPERATION_NOT_FOUND" });
+    const thread = await requireOwnedThread(ctx, args.threadId);
+    const operation = await requireGitOperation(ctx, args.threadId, args.operationId);
     const now = Date.now();
     await ctx.db.patch(operation._id, {
       status: "failed",
@@ -1548,14 +1277,7 @@ export const failGitOperation = mutation({
       updatedAt: now,
       completedAt: now,
     });
-    if (thread.gitMutationId === args.operationId) {
-      await ctx.db.patch(thread._id, {
-        gitMutationId: undefined,
-        gitMutationAction: undefined,
-        gitMutationStartedAt: undefined,
-        updatedAt: now,
-      });
-    }
+    await releaseGitLease(ctx, thread, args.operationId, now);
     return null;
   },
 });
@@ -1563,10 +1285,8 @@ export const failGitOperation = mutation({
 export const completeGitOperation = mutation({
   args: { threadId: v.string(), operationId: v.string() },
   handler: async (ctx, args) => {
-    const thread = await requireThreadForAuthor(ctx, args.threadId);
-    const operation = await ctx.db.query("gitOperations")
-      .withIndex("by_operation_id", (q) => q.eq("operationId", args.operationId)).unique();
-    if (!operation || operation.threadId !== args.threadId) throw new ConvexError({ code: "OPERATION_NOT_FOUND" });
+    const thread = await requireOwnedThread(ctx, args.threadId);
+    const operation = await requireGitOperation(ctx, args.threadId, args.operationId);
     const now = Date.now();
     await ctx.db.patch(operation._id, {
       status: "succeeded",
@@ -1575,14 +1295,7 @@ export const completeGitOperation = mutation({
       updatedAt: now,
       completedAt: now,
     });
-    if (thread.gitMutationId === args.operationId) {
-      await ctx.db.patch(thread._id, {
-        gitMutationId: undefined,
-        gitMutationAction: undefined,
-        gitMutationStartedAt: undefined,
-        updatedAt: now,
-      });
-    }
+    await releaseGitLease(ctx, thread, args.operationId, now);
     return null;
   },
 });
@@ -1590,15 +1303,7 @@ export const completeGitOperation = mutation({
 export const releaseGitOperationLease = mutation({
   args: { threadId: v.string(), operationId: v.string() },
   handler: async (ctx, args) => {
-    const thread = await requireThreadForAuthor(ctx, args.threadId);
-    if (thread.gitMutationId !== args.operationId) return null;
-
-    await ctx.db.patch(thread._id, {
-      gitMutationId: undefined,
-      gitMutationAction: undefined,
-      gitMutationStartedAt: undefined,
-      updatedAt: Date.now(),
-    });
+    await releaseGitLease(ctx, await requireOwnedThread(ctx, args.threadId), args.operationId);
     return null;
   },
 });
@@ -1610,7 +1315,7 @@ export const updateGitStatus = mutation({
   },
   returns: v.null(),
   handler: async (ctx, args) => {
-    const thread = await requireThreadForAuthor(ctx, args.threadId);
+    const thread = await requireOwnedThread(ctx, args.threadId);
     await ctx.db.patch(thread._id, {
       gitStatus: args.status,
       updatedAt: Date.now(),
@@ -1626,7 +1331,7 @@ export const invalidateGitStatus = mutation({
   },
   returns: v.null(),
   handler: async (ctx, args) => {
-    const thread = await requireThreadForAuthor(ctx, args.threadId);
+    const thread = await requireOwnedThread(ctx, args.threadId);
     const now = Date.now();
     await ctx.db.patch(thread._id, {
       gitStatusInvalidatedAt: now,
@@ -1665,7 +1370,7 @@ export const markPullRequestCreating = mutation({
     branch: v.string(),
   },
   handler: async (ctx, args) => {
-    const thread = await requireThreadForAuthor(ctx, args.threadId);
+    const thread = await requireOwnedThread(ctx, args.threadId);
 
     await ctx.db.patch(thread._id, {
       pullRequestStatus: "creating",
@@ -1686,7 +1391,7 @@ export const markPullRequestCreated = mutation({
     number: v.number(),
   },
   handler: async (ctx, args) => {
-    const thread = await requireThreadForAuthor(ctx, args.threadId);
+    const thread = await requireOwnedThread(ctx, args.threadId);
     const now = Date.now();
 
     await ctx.db.patch(thread._id, {
@@ -1711,11 +1416,11 @@ export const markPullRequestFailed = mutation({
     error: v.string(),
   },
   handler: async (ctx, args) => {
-    const thread = await requireThreadForAuthor(ctx, args.threadId);
+    const thread = await requireOwnedThread(ctx, args.threadId);
 
     await ctx.db.patch(thread._id, {
       pullRequestStatus: "failed",
-      pullRequestError: shortError(args.error),
+      pullRequestError: boundedError(args.error),
       updatedAt: Date.now(),
     });
 
@@ -1732,7 +1437,7 @@ export const markChangesCommitted = mutation({
     commitMessage: v.string(),
   },
   handler: async (ctx, args) => {
-    const thread = await requireThreadForAuthor(ctx, args.threadId);
+    const thread = await requireOwnedThread(ctx, args.threadId);
     const now = Date.now();
 
     await ctx.db.patch(thread._id, {
@@ -1758,32 +1463,8 @@ export const removeInternal = internalMutation({
     threadId: v.string(),
   },
   handler: async (ctx, args) => {
-    const thread = await ctx.db
-      .query("threads")
-      .withIndex("by_thread_id", (q) => q.eq("threadId", args.threadId))
-      .unique();
-
-    if (!thread || thread.authorId !== args.authorId) {
-      throw new ConvexError({ code: "UNAUTHORIZED" });
-    }
-
-    const messages = await ctx.db
-      .query("messages")
-      .withIndex("by_thread", (q) => q.eq("threadId", args.threadId))
-      .collect();
-    const gitOperations = await ctx.db
-      .query("gitOperations")
-      .withIndex("by_thread_created", (q) => q.eq("threadId", args.threadId))
-      .collect();
-
-    await deleteAssistantPartsBlobKeys(
-      ctx as unknown as AssistantPartsBlobDeleteCtx,
-      collectAssistantPartsBlobKeys(messages),
-    );
-    await Promise.all(messages.map((message) => ctx.db.delete(message._id)));
-    await Promise.all(gitOperations.map((operation) => ctx.db.delete(operation._id)));
-    await ctx.db.delete(thread._id);
-
+    const thread = await requireOwnedThread(ctx, args.threadId, args.authorId);
+    await deleteThreadData(ctx, thread);
     return { projectId: thread.projectId };
   },
 });

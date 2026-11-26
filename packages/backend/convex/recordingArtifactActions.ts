@@ -7,14 +7,20 @@ import { Sandbox as E2BSandbox } from "e2b";
 
 import { internal } from "./_generated/api";
 import { action } from "./_generated/server";
-import { IMAGE_URL_EXPIRES_IN_SECONDS, r2 } from "./imageUploads";
+import { requireUserId } from "./lib/auth";
+import { errorMessage } from "./lib/errors";
+import {
+  isExistingR2ObjectError,
+  r2,
+  r2ActionCtx,
+  safeObjectKeySegment,
+  SIGNED_URL_TTL_SECONDS,
+} from "./lib/r2";
 
 type EnsureUploadedResult = {
   status: "uploaded";
   url: string;
 };
-
-type R2StoreCtx = Parameters<typeof r2.store>[0];
 
 const RECORDING_SOURCE_FETCH_TIMEOUT_MS = 60_000;
 const RECORDING_DASHBOARD_PORT = 33333;
@@ -22,6 +28,7 @@ const RECORDING_PREVIEW_EXPIRES_SECONDS = 5 * 60;
 const RECORDING_READY_ATTEMPTS = 10;
 const RECORDING_READY_RETRY_MS = 1_000;
 const MAX_RECORDING_BYTES = 250 * 1024 * 1024;
+// Where the E2B template's recorder writes; mirrors the agent's E2B runtime.
 const E2B_RECORDINGS_DIR = `${E2B_SANDBOX_WORKDIR}/.autopr/recordings`;
 
 type DaytonaRecording = {
@@ -31,10 +38,6 @@ type DaytonaRecording = {
   durationSeconds?: number;
   sizeBytes?: number;
 };
-
-function safeSegment(value: string) {
-  return value.replace(/[^a-zA-Z0-9._-]/g, "_").slice(0, 160) || "unknown";
-}
 
 function safeFileName(recordingId: string, fileName?: string) {
   const candidate = fileName?.trim() || `${recordingId}.mp4`;
@@ -49,19 +52,10 @@ function contentDisposition(fileName: string) {
 function recordingObjectKey(authorId: string, threadId: string, recordingId: string) {
   return [
     "recordings",
-    safeSegment(authorId),
-    safeSegment(threadId),
-    `${safeSegment(recordingId)}.mp4`,
+    safeObjectKeySegment(authorId),
+    safeObjectKeySegment(threadId),
+    `${safeObjectKeySegment(recordingId)}.mp4`,
   ].join("/");
-}
-
-function errorMessage(error: unknown) {
-  return error instanceof Error ? error.message : String(error);
-}
-
-function isExistingR2ObjectError(error: unknown, key: string) {
-  const message = errorMessage(error);
-  return message.includes("Metadata already exists") && message.includes(key);
 }
 
 function isRecord(value: unknown): value is Record<string, unknown> {
@@ -92,13 +86,14 @@ function delay(ms: number) {
   return new Promise((resolve) => setTimeout(resolve, ms));
 }
 
-async function getPlayableRecording(sandbox: Awaited<ReturnType<Daytona["get"]>>, recordingId: string) {
+/** Polls a provider's recording metadata until the recorder has finished the file. */
+async function pollPlayableRecording(read: () => Promise<unknown>) {
   let latest: DaytonaRecording = {};
   let lastError: unknown;
 
   for (let attempt = 1; attempt <= RECORDING_READY_ATTEMPTS; attempt += 1) {
     try {
-      latest = normalizeRecording(await sandbox.computerUse.recording.get(recordingId));
+      latest = normalizeRecording(await read());
       if (isPlayableRecording(latest)) return latest;
     } catch (error) {
       lastError = error;
@@ -116,28 +111,6 @@ function assertE2BRecordingId(recordingId: string) {
     throw new Error("Invalid E2B recording ID.");
   }
   return recordingId;
-}
-
-async function getPlayableE2BRecording(sandbox: E2BSandbox, recordingId: string) {
-  const id = assertE2BRecordingId(recordingId);
-  let latest: DaytonaRecording = {};
-  let lastError: unknown;
-
-  for (let attempt = 1; attempt <= RECORDING_READY_ATTEMPTS; attempt += 1) {
-    try {
-      latest = normalizeRecording(JSON.parse(
-        await sandbox.files.read(`${E2B_RECORDINGS_DIR}/${id}.json`),
-      ));
-      if (isPlayableRecording(latest)) return latest;
-    } catch (error) {
-      lastError = error;
-    }
-
-    if (attempt < RECORDING_READY_ATTEMPTS) await delay(RECORDING_READY_RETRY_MS);
-  }
-
-  if (lastError && !latest.fileName) throw lastError;
-  throw new Error(`Recording is not ready for playback yet.${latest.status ? ` Current status: ${latest.status}.` : ""}`);
 }
 
 function recordingDashboardVideoUrl(baseUrl: string, fileName: string) {
@@ -232,13 +205,7 @@ export const ensureUploaded = action({
     url: v.string(),
   }),
   handler: async (ctx, args): Promise<EnsureUploadedResult> => {
-    const identity = await ctx.auth.getUserIdentity();
-
-    if (!identity) {
-      throw new ConvexError({ code: "UNAUTHORIZED" });
-    }
-
-    const authorId = identity.subject;
+    const authorId = await requireUserId(ctx);
     const [existing, project] = await Promise.all([
       ctx.runQuery(internal.recordingArtifacts.getForUploadInternal, {
         authorId,
@@ -255,18 +222,25 @@ export const ensureUploaded = action({
     if (existing?.status === "uploaded" && existing.r2Key) {
       return {
         status: "uploaded",
-        url: await r2.getUrl(existing.r2Key, { expiresIn: IMAGE_URL_EXPIRES_IN_SECONDS }),
+        url: await r2.getUrl(existing.r2Key, { expiresIn: SIGNED_URL_TTL_SECONDS }),
       };
     }
 
     let recording: DaytonaRecording;
     let readSource: () => Promise<{ blob: Blob; sizeBytes: number }>;
     if (project.sandboxProvider === "e2b") {
+      // Connecting resumes a paused sandbox, so its usage has to be re-synced.
       const sandbox = await E2BSandbox.connect(project.sandboxId, {
         timeoutMs: 15 * 60_000,
         requestTimeoutMs: 120_000,
       });
-      recording = await getPlayableE2BRecording(sandbox, args.recordingId);
+      await ctx.runMutation(internal.sandboxCosts.requestE2BUsageSyncInternal, {
+        sandboxId: project.sandboxId,
+        running: true,
+      });
+      const id = assertE2BRecordingId(args.recordingId);
+      recording = await pollPlayableRecording(async () =>
+        JSON.parse(await sandbox.files.read(`${E2B_RECORDINGS_DIR}/${id}.json`)));
       readSource = () => readE2BRecordingSource(sandbox, args.recordingId);
     } else {
       const daytona = new Daytona({
@@ -274,7 +248,7 @@ export const ensureUploaded = action({
         apiUrl: process.env.DAYTONA_API_URL,
       });
       const sandbox = await daytona.get(project.sandboxId);
-      recording = await getPlayableRecording(sandbox, args.recordingId);
+      recording = await pollPlayableRecording(() => sandbox.computerUse.recording.get(args.recordingId));
       const preview = await sandbox.getSignedPreviewUrl(
         RECORDING_DASHBOARD_PORT,
         RECORDING_PREVIEW_EXPIRES_SECONDS,
@@ -309,7 +283,7 @@ export const ensureUploaded = action({
     if (uploadState.status === "uploaded") {
       return {
         status: "uploaded",
-        url: await r2.getUrl(uploadState.r2Key, { expiresIn: IMAGE_URL_EXPIRES_IN_SECONDS }),
+        url: await r2.getUrl(uploadState.r2Key, { expiresIn: SIGNED_URL_TTL_SECONDS }),
       };
     }
 
@@ -317,7 +291,7 @@ export const ensureUploaded = action({
       const { blob, sizeBytes } = await readSource();
 
       try {
-        await r2.store(ctx as unknown as R2StoreCtx, blob, {
+        await r2.store(r2ActionCtx(ctx), blob, {
           key: r2Key,
           type: contentType,
           disposition: contentDisposition(fileName),
@@ -352,7 +326,7 @@ export const ensureUploaded = action({
         if (latest?.status === "uploaded" && latest.r2Key) {
           return {
             status: "uploaded",
-            url: await r2.getUrl(latest.r2Key, { expiresIn: IMAGE_URL_EXPIRES_IN_SECONDS }),
+            url: await r2.getUrl(latest.r2Key, { expiresIn: SIGNED_URL_TTL_SECONDS }),
           };
         }
 
@@ -364,7 +338,7 @@ export const ensureUploaded = action({
 
       return {
         status: "uploaded",
-        url: await r2.getUrl(r2Key, { expiresIn: IMAGE_URL_EXPIRES_IN_SECONDS }),
+        url: await r2.getUrl(r2Key, { expiresIn: SIGNED_URL_TTL_SECONDS }),
       };
     } catch (error) {
       await ctx.runMutation(internal.recordingArtifacts.markFailedInternal, {

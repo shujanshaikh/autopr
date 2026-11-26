@@ -21,7 +21,6 @@ import type * as lib_gitStatus from "../lib/gitStatus.js";
 import type * as lib_gitWorkflow from "../lib/gitWorkflow.js";
 import type * as lib_github from "../lib/github.js";
 import type * as lib_githubPullRequest from "../lib/githubPullRequest.js";
-import type * as lib_github_oauth from "../lib/github_oauth.js";
 import type * as lib_sandboxCommandOutput from "../lib/sandboxCommandOutput.js";
 import type * as lib_sandboxIdentity from "../lib/sandboxIdentity.js";
 import type * as lib_sandboxProvider from "../lib/sandboxProvider.js";
@@ -59,7 +58,6 @@ declare const fullApi: ApiFromModules<{
   "lib/gitWorkflow": typeof lib_gitWorkflow;
   "lib/github": typeof lib_github;
   "lib/githubPullRequest": typeof lib_githubPullRequest;
-  "lib/github_oauth": typeof lib_github_oauth;
   "lib/sandboxCommandOutput": typeof lib_sandboxCommandOutput;
   "lib/sandboxIdentity": typeof lib_sandboxIdentity;
   "lib/sandboxProvider": typeof lib_sandboxProvider;

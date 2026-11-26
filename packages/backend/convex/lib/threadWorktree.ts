@@ -1,11 +1,26 @@
+import { type Infer, v } from "convex/values";
+
+export const workspaceModeValidator = v.union(v.literal("checkout"), v.literal("worktree"));
+export const worktreeStatusValidator = v.union(
+  v.literal("pending"),
+  v.literal("provisioning"),
+  v.literal("ready"),
+  v.literal("failed"),
+  v.literal("cleaned"),
+);
+
+export type ThreadWorkspaceMode = Infer<typeof workspaceModeValidator>;
+export type WorktreeStatus = Infer<typeof worktreeStatusValidator>;
+
+/** Title of a thread that has not been named yet; title generation replaces only this. */
+export const DEFAULT_THREAD_TITLE = "New thread";
+
 export interface ThreadBranchMetadata {
   workspaceMode?: ThreadWorkspaceMode;
   baseBranch?: string;
   featureBranch?: string;
   worktreePath?: string;
 }
-
-export type ThreadWorkspaceMode = "checkout" | "worktree";
 
 export interface ProjectBranchMetadata {
   currentBranch?: string;
@@ -19,7 +34,7 @@ export interface GitWorktreeEntry {
   headSha?: string;
 }
 
-const MAX_BRANCH_LENGTH = 120;
+export const MAX_BRANCH_LENGTH = 120;
 const MAX_SLUG_LENGTH = 72;
 
 function safeIdentifier(value: string, fallback: string) {
@@ -45,7 +60,7 @@ export function createThreadFeatureBranch(title: string, threadId: string) {
 
 /** Temporary worktree branches are replaced with a semantic name after the first message. */
 export function isTemporaryThreadFeatureBranch(branch: string | undefined, threadId: string) {
-  return branch === createThreadFeatureBranch("New thread", threadId);
+  return branch === createThreadFeatureBranch(DEFAULT_THREAD_TITLE, threadId);
 }
 
 /** Create a short, valid branch from model- or user-supplied semantic text. */
@@ -89,11 +104,16 @@ export function parseGitRemoteHeadNames(output: string) {
   });
 }
 
+/** The branch the project checkout is on, as far as Convex knows. */
+export function projectCheckedOutBranch(project: ProjectBranchMetadata) {
+  return project.currentBranch ?? project.repoBranch ?? project.defaultBranch;
+}
+
 export function resolveThreadBaseBranch(
   thread: Pick<ThreadBranchMetadata, "baseBranch">,
   project: ProjectBranchMetadata,
 ) {
-  return thread.baseBranch ?? project.currentBranch ?? project.repoBranch ?? project.defaultBranch;
+  return thread.baseBranch ?? projectCheckedOutBranch(project);
 }
 
 function pathSegment(value: string, fallback: string) {
@@ -111,15 +131,6 @@ export function createThreadWorktreePath(
   return `${sandboxDirectory}/.autopr/worktrees/${pathSegment(repoName, "repository")}/${pathSegment(threadId, "thread")}`;
 }
 
-export function resolveThreadExecutionPath(
-  thread: Pick<ThreadBranchMetadata, "workspaceMode" | "featureBranch" | "worktreePath">,
-  projectRepositoryPath: string,
-) {
-  return resolveThreadWorkspaceMode(thread) === "worktree"
-    ? thread.worktreePath?.trim() || projectRepositoryPath
-    : projectRepositoryPath;
-}
-
 export function resolveThreadWorkspaceMode(
   thread: Pick<ThreadBranchMetadata, "workspaceMode" | "featureBranch" | "worktreePath">,
 ): ThreadWorkspaceMode {
@@ -131,6 +142,27 @@ export function resolveThreadWorkspaceMode(
   return thread.featureBranch?.trim() || thread.worktreePath?.trim()
     ? "worktree"
     : "checkout";
+}
+
+export function threadUsesWorktree(
+  thread: Pick<ThreadBranchMetadata, "workspaceMode" | "featureBranch" | "worktreePath">,
+) {
+  return resolveThreadWorkspaceMode(thread) === "worktree";
+}
+
+/**
+ * A worktree that finished provisioning, with every coordinate the agent needs.
+ * The web's persisted-workspace read also accepts legacy threads without a
+ * status or head SHA; this stricter form is what provisioning returns as-is.
+ */
+export function readyThreadWorktree(thread: ThreadBranchMetadata & {
+  worktreeStatus?: WorktreeStatus;
+  headSha?: string;
+  upstreamBranch?: string;
+}) {
+  const { baseBranch, featureBranch, worktreePath, headSha } = thread;
+  if (thread.worktreeStatus !== "ready" || !baseBranch || !featureBranch || !worktreePath || !headSha) return null;
+  return { baseBranch, featureBranch, worktreePath, headSha, upstreamBranch: thread.upstreamBranch };
 }
 
 export function parseGitWorktreeList(output: string): GitWorktreeEntry[] {

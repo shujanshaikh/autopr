@@ -6,58 +6,60 @@ import {
   createSandbox as createProviderSandbox,
   deleteSandbox as deleteProviderSandbox,
   E2B_ENV_MANIFEST,
+  ensureComputerUseReady,
   getSdkSandboxStatus,
+  recoverComputerUseStream,
   requireNativeSandboxRuntime,
   sandboxDefaultWorkDir,
+  sandboxRepositoryDirectoryName,
+  sandboxRepositoryPath,
   SdkSandboxRuntime,
   stopSdkSandbox,
+  type NativeSandboxRuntime,
   type SandboxRuntime as ProviderSandbox,
 } from "@autopr/agent/sandbox";
-import {
-  ensureComputerUseReady,
-  recoverComputerUseStream,
-} from "@autopr/config/computer-use-lifecycle";
 import { sandboxDomainAllowList } from "@autopr/config/sandbox-network-policy";
+import {
+  isNativeSandboxProvider,
+  resolvedSandboxProvider,
+  sandboxProviderLabel,
+  type SandboxProvider,
+} from "@autopr/config/sandbox-providers";
 import { ConvexError, v } from "convex/values";
 import { Sandbox as E2BSdkSandbox, Secret as E2BSecret } from "e2b";
 
 import { internal } from "./_generated/api";
+import type { Doc } from "./_generated/dataModel";
 import { action, type ActionCtx } from "./_generated/server";
+import type { SandboxEnvironment } from "./projects";
+import { requireUserId } from "./lib/auth";
 import {
   previewWebsocketUrl,
   waitForPreviewRoute,
 } from "./lib/daytonaPreview";
-import { normalizeGithubUrl } from "./lib/github";
 import {
   readyTerminalPort,
   sandboxCommandText,
 } from "./lib/sandboxCommandOutput";
 import {
   AUTOPR_PROJECT_LABEL,
-  autoprSandboxLabels,
   autoprSandboxName,
   isExpectedAutoprSandbox,
 } from "./lib/sandboxIdentity";
-import {
-  isNativeSandboxProvider,
-  resolvedSandboxProvider,
-  sandboxProviderLabel,
-  type SandboxProvider,
-} from "./lib/sandboxProvider";
+import { sandboxRuntimeStatusValidator, type SandboxRuntimeStatus } from "./lib/sandboxProvider";
 import {
   assessWorktreeCleanup,
   createThreadFeatureBranch,
   createThreadWorktreePath,
   decideWorktreeProvision,
   parseGitWorktreeList,
+  readyThreadWorktree,
   resolveThreadBaseBranch,
   resolveThreadWorkspaceMode,
+  threadUsesWorktree,
+  workspaceModeValidator,
   type ThreadWorkspaceMode,
 } from "./lib/threadWorktree";
-
-const sandboxStatusValidator = v.union(v.literal("creating"), v.literal("ready"), v.literal("failed"));
-
-type SandboxStatus = "creating" | "ready" | "failed";
 
 const DAYTONA_NOVNC_PORT = 6080;
 const DESKTOP_PREVIEW_EXPIRES_SECONDS = 60 * 60;
@@ -66,6 +68,8 @@ const TERMINAL_PROCESS_TIMEOUT_MINUTES = 10;
 const TERMINAL_PORT_MIN = 30_000;
 const TERMINAL_PORT_SPAN = 10_000;
 const TERMINAL_PORT_ATTEMPTS = 5;
+// Fallback download for sandboxes whose snapshot lacks ttyd. Keep in sync with
+// TTYD_VERSION and the checksums in infra/daytona/autopr/Dockerfile.
 const TTYD_VERSION = "1.7.7";
 const TTYD_SHA256 = {
   aarch64: "b38acadd89d1d396a0f5649aa52c539edbad07f4bc7348b27b4f4b7219dd4165",
@@ -84,48 +88,18 @@ const MAX_BULK_ENV_COUNT = 50;
 const MAX_BULK_ENV_VALUE_LENGTH = 512 * 1024;
 const ENV_NAME_PATTERN = /^[A-Za-z_][A-Za-z0-9_]*$/;
 
-interface EnsureProjectResult {
-  projectId: string;
-  reused: boolean;
-  sandboxStatus: SandboxStatus;
-  error?: string;
-}
+const previewValidator = v.object({
+  url: v.string(),
+  websocketUrl: v.string(),
+  port: v.number(),
+  expiresInSeconds: v.number(),
+});
 
-interface EnsuredProject {
-  projectId: string;
-  created: boolean;
-  sandboxStatus: SandboxStatus;
-}
-
-interface DesktopPreviewResult {
+interface PreviewResult {
   url: string;
   websocketUrl: string;
   port: number;
   expiresInSeconds: number;
-}
-
-interface TerminalPreviewResult {
-  url: string;
-  websocketUrl: string;
-  port: number;
-  expiresInSeconds: number;
-}
-
-interface SandboxEnvironmentContext {
-  sandboxId: string;
-  sandboxProvider: SandboxProvider;
-  repoFullName: string;
-  sandboxSecrets: Array<{
-    envName: string;
-    secretId: string;
-    secretName: string;
-    hosts: string[];
-    updatedAt: number;
-  }>;
-  sandboxEnvironmentVariables: Array<{
-    envName: string;
-    updatedAt: number;
-  }>;
 }
 
 interface ThreadWorktreeResult {
@@ -147,17 +121,19 @@ interface ThreadWorktreeProvisioningResult {
   worktreePath: string;
 }
 
-type SandboxRuntimeStatus = "started" | "stopped" | "archived" | "unknown";
-
 interface SandboxRuntimeStatusResult {
   status: SandboxRuntimeStatus;
   rawState?: string;
   checkedAt: number;
 }
 
+/** A project sandbox that has finished provisioning. */
+type SandboxTarget = { sandboxId: string; sandboxProvider: SandboxProvider };
+type EnvironmentEntry = { envName: string; value: string };
+
 const sandboxStartPromises = new Map<string, Promise<DaytonaSandbox>>();
 const desktopPreviewPromises = new Map<string, {
-  promise: Promise<DesktopPreviewResult>;
+  promise: Promise<PreviewResult>;
   recoverStream: boolean;
 }>();
 const recentlyStartedSandboxes = new Map<string, { sandbox: DaytonaSandbox; expiresAt: number }>();
@@ -198,53 +174,22 @@ function isRecord(value: unknown): value is Record<string, unknown> {
   return value !== null && typeof value === "object" && !Array.isArray(value);
 }
 
-function repoNameFromUrl(repoUrl?: string): string | undefined {
-  if (!repoUrl) {
-    return undefined;
-  }
-
-  try {
-    const url = new URL(repoUrl);
-    const segments = url.pathname.split("/").filter(Boolean);
-    const segment = segments[segments.length - 1];
-    return segment?.replace(/\.git$/i, "");
-  } catch {
-    const segments = repoUrl.split(/[/:]/).filter(Boolean);
-    const segment = segments[segments.length - 1];
-    return segment?.replace(/\.git$/i, "");
-  }
-}
-
-function sandboxRepositoryDirectoryName(options: {
-  repoName?: string;
-  repoUrl?: string;
-}): string {
-  const candidate = options.repoName ?? repoNameFromUrl(options.repoUrl);
-
-  if (!candidate?.trim()) {
-    throw new Error("Repository name or URL is required to resolve the sandbox repository path.");
-  }
-
-  const cleaned = candidate
-    .trim()
-    .replace(/\.git$/i, "")
-    .replace(/[^A-Za-z0-9._-]+/g, "-")
-    .replace(/^[.-]+|[.-]+$/g, "")
-    .slice(0, 120);
-
-  if (!cleaned) {
-    throw new Error("Repository name resolved to an empty sandbox directory.");
-  }
-
-  return cleaned;
-}
-
-function sandboxRepositoryPath(sandboxWorkDir: string, repoDirectoryName: string): string {
-  return `${sandboxWorkDir.replace(/\/+$/, "")}/${repoDirectoryName}`;
-}
-
 function providerWorkDir(provider?: SandboxProvider): string {
   return sandboxDefaultWorkDir(resolvedSandboxProvider(provider));
+}
+
+type RepositoryLocation = Pick<Doc<"projects">, "sandboxProvider" | "repoName" | "cloneUrl">;
+
+function defaultRepositoryPath(project: RepositoryLocation) {
+  return sandboxRepositoryPath(
+    providerWorkDir(project.sandboxProvider),
+    sandboxRepositoryDirectoryName({ repoName: project.repoName, repoUrl: project.cloneUrl }),
+  );
+}
+
+/** The project checkout: the path recorded at provisioning, else the provider's default. */
+function projectRepositoryPath(project: RepositoryLocation & Pick<Doc<"projects">, "sandboxWorkDir">) {
+  return project.sandboxWorkDir ?? defaultRepositoryPath(project);
 }
 
 /** Desktop, previews, and project env vars exist only on Daytona and E2B. */
@@ -255,6 +200,13 @@ function requireNativeProvider(provider: SandboxProvider, feature: string) {
       message: `${sandboxProviderLabel(provider)} sandboxes do not support ${feature}.`,
     });
   }
+}
+
+function requireReadySandbox(project: Doc<"projects">): SandboxTarget {
+  if (project.sandboxStatus !== "ready" || !project.sandboxId) {
+    throw new ConvexError({ code: "PROJECT_NOT_READY" });
+  }
+  return { sandboxId: project.sandboxId, sandboxProvider: resolvedSandboxProvider(project.sandboxProvider) };
 }
 
 function isSandboxNotFoundError(error: unknown) {
@@ -347,44 +299,23 @@ function sleep(ms: number): Promise<void> {
   return new Promise((resolve) => setTimeout(resolve, ms));
 }
 
-async function renewSandboxEnvironmentUpdate(
-  ctx: ActionCtx,
-  authorId: string,
-  projectId: string,
-  operationId: string,
-): Promise<boolean> {
-  return await ctx.runMutation(internal.projects.renewSandboxEnvironmentUpdateInternal, {
-    authorId,
-    projectId,
-    operationId,
-  });
-}
-
-async function requireSandboxEnvironmentUpdate(
-  ctx: ActionCtx,
-  authorId: string,
-  projectId: string,
-  operationId: string,
-): Promise<void> {
-  if (!await renewSandboxEnvironmentUpdate(ctx, authorId, projectId, operationId)) {
-    throw new ConvexError({ code: "SANDBOX_ENVIRONMENT_UPDATE_LOCK_LOST" });
-  }
-}
-
-function desktopWebsocketUrl(value: string): string {
-  return previewWebsocketUrl(value, "/websockify");
-}
-
-function terminalWebsocketUrl(value: string): string {
-  return previewWebsocketUrl(value, "/ws");
-}
-
 function normalizePreviewUrl(value: string): string {
   const url = new URL(value);
   if (url.protocol === "http:") {
     url.protocol = "https:";
   }
   return url.toString().replace(/\/$/, "");
+}
+
+async function signedPreview(
+  sandbox: NativeSandboxRuntime,
+  port: number,
+  expiresInSeconds: number,
+  websocketRoute: string,
+): Promise<PreviewResult> {
+  const preview = await sandbox.getSignedPreviewUrl(port, expiresInSeconds);
+  const url = normalizePreviewUrl(preview.url);
+  return { url, websocketUrl: previewWebsocketUrl(url, websocketRoute), port, expiresInSeconds };
 }
 
 function normalizeSandboxRuntimeStatus(state: unknown): SandboxRuntimeStatus {
@@ -394,18 +325,6 @@ function normalizeSandboxRuntimeStatus(state: unknown): SandboxRuntimeStatus {
   if (normalized === "archived") return "archived";
   if (normalized === "stopped" || normalized === "stopping") return "stopped";
   return "unknown";
-}
-
-async function getDaytonaSandboxRuntimeStatus(sandboxId: string): Promise<SandboxRuntimeStatusResult> {
-  const daytona = createDaytonaClient();
-  const sandbox = await daytona.get(sandboxId);
-  const rawState = typeof sandbox.state === "string" ? sandbox.state : undefined;
-
-  return {
-    status: normalizeSandboxRuntimeStatus(rawState),
-    rawState,
-    checkedAt: Date.now(),
-  };
 }
 
 async function ensureSandboxStartedUncoalesced(sandboxId: string) {
@@ -478,11 +397,6 @@ async function ensureSandboxStarted(sandboxId: string): Promise<DaytonaSandbox> 
   }
 }
 
-async function startDaytonaSandbox(sandboxId: string) {
-  await ensureSandboxStarted(sandboxId);
-  return "started" as const;
-}
-
 async function runWithStartedSandboxRetry<T>(
   sandboxId: string,
   operation: (sandbox: DaytonaSandbox) => Promise<T>,
@@ -518,24 +432,49 @@ async function stopDaytonaSandbox(sandboxId: string) {
   }
 
   recentlyStartedSandboxes.delete(sandboxId);
-
-  return "stopped" as const;
 }
 
-async function ensureProviderSandboxStarted(
-  provider: SandboxProvider,
-  sandboxId: string,
-): Promise<ProviderSandbox> {
-  return provider === "daytona"
+/** Every E2B resume or pause has to refresh its usage; E2B bills from its own lifecycle events. */
+async function syncE2BUsage(ctx: ActionCtx, project: SandboxTarget, running: boolean) {
+  if (project.sandboxProvider !== "e2b") return;
+  await ctx.runMutation(internal.sandboxCosts.requestE2BUsageSyncInternal, {
+    sandboxId: project.sandboxId,
+    running,
+  });
+}
+
+/** Starts (or resumes) the project sandbox for git and terminal work. */
+async function startedSandbox(ctx: ActionCtx, project: SandboxTarget): Promise<ProviderSandbox> {
+  const { sandboxId, sandboxProvider: provider } = project;
+  const sandbox = provider === "daytona"
     ? await ensureSandboxStarted(sandboxId)
     : (await createProviderSandbox({ provider, sandboxId })).runtime;
+  await syncE2BUsage(ctx, project, true);
+  return sandbox;
 }
 
-async function getProviderSandboxRuntimeStatus(
-  provider: SandboxProvider,
-  sandboxId: string,
-): Promise<SandboxRuntimeStatusResult> {
-  if (provider === "daytona") return await getDaytonaSandboxRuntimeStatus(sandboxId);
+/**
+ * Runs a desktop or preview operation on a started Daytona or E2B sandbox.
+ * Daytona retries while the sandbox's network finishes coming up.
+ */
+async function withNativeSandbox<T>(
+  ctx: ActionCtx,
+  project: SandboxTarget,
+  feature: string,
+  operation: (sandbox: NativeSandboxRuntime) => Promise<T>,
+): Promise<T> {
+  requireNativeProvider(project.sandboxProvider, feature);
+  if (project.sandboxProvider === "daytona") return await runWithStartedSandboxRetry(project.sandboxId, operation);
+  return await operation(requireNativeSandboxRuntime(await startedSandbox(ctx, project)));
+}
+
+async function getProviderSandboxRuntimeStatus(project: SandboxTarget): Promise<SandboxRuntimeStatusResult> {
+  const { sandboxId, sandboxProvider: provider } = project;
+  if (provider === "daytona") {
+    const sandbox = await createDaytonaClient().get(sandboxId);
+    const rawState = typeof sandbox.state === "string" ? sandbox.state : undefined;
+    return { status: normalizeSandboxRuntimeStatus(rawState), rawState, checkedAt: Date.now() };
+  }
   if (provider !== "e2b") {
     const state = await getSdkSandboxStatus(provider, sandboxId);
     return {
@@ -552,36 +491,39 @@ async function getProviderSandboxRuntimeStatus(
   };
 }
 
-async function startProviderSandbox(provider: SandboxProvider, sandboxId: string) {
-  if (provider === "daytona") return await startDaytonaSandbox(sandboxId);
-  if (provider !== "e2b") {
+async function startProviderSandbox(project: SandboxTarget) {
+  const { sandboxId, sandboxProvider: provider } = project;
+  if (provider === "daytona") {
+    await ensureSandboxStarted(sandboxId);
+  } else if (provider === "e2b") {
+    await E2BSdkSandbox.connect(sandboxId, { timeoutMs: 15 * 60_000, requestTimeoutMs: 120_000 });
+  } else {
     await createProviderSandbox({ provider, sandboxId });
-    return "started" as const;
   }
-  await E2BSdkSandbox.connect(sandboxId, { timeoutMs: 15 * 60_000, requestTimeoutMs: 120_000 });
-  return "started" as const;
 }
 
-async function stopProviderSandbox(provider: SandboxProvider, sandboxId: string) {
-  if (provider === "daytona") return await stopDaytonaSandbox(sandboxId);
-  if (provider !== "e2b") {
+async function stopProviderSandbox(project: SandboxTarget) {
+  const { sandboxId, sandboxProvider: provider } = project;
+  if (provider === "daytona") {
+    await stopDaytonaSandbox(sandboxId);
+  } else if (provider === "e2b") {
+    await E2BSdkSandbox.pause(sandboxId, { keepMemory: true, requestTimeoutMs: 120_000 });
+  } else {
     await stopSdkSandbox(provider, sandboxId);
-    return "stopped" as const;
   }
-  await E2BSdkSandbox.pause(sandboxId, { keepMemory: true, requestTimeoutMs: 120_000 });
-  return "stopped" as const;
 }
 
-async function getDaytonaDesktopPreviewUncoalesced(
-  sandboxId: string,
+async function openDesktopPreview(
+  ctx: ActionCtx,
+  project: SandboxTarget,
   recoverStream: boolean,
-): Promise<DesktopPreviewResult> {
-  return runWithStartedSandboxRetry(sandboxId, async (sandbox) => {
+): Promise<PreviewResult> {
+  return await withNativeSandbox(ctx, project, "the desktop", async (sandbox) => {
     await sandbox.refreshActivity();
     if (recoverStream) {
       await recoverComputerUseStream(sandbox.computerUse, {
         timeoutMs: 20_000,
-        probePort: async (port) => {
+        probePort: async (port: number) => {
           const result = await sandbox.process.executeCommand(
             `nc -z -w 1 127.0.0.1 ${port}`,
             undefined,
@@ -595,99 +537,36 @@ async function getDaytonaDesktopPreviewUncoalesced(
       await ensureComputerUseReady(sandbox.computerUse, { cacheMs: 0, timeoutMs: 20_000 });
     }
 
-    const preview = await sandbox.getSignedPreviewUrl(DAYTONA_NOVNC_PORT, DESKTOP_PREVIEW_EXPIRES_SECONDS);
-    const url = normalizePreviewUrl(preview.url);
-    await waitForPreviewRoute(url);
-
-    return {
-      url,
-      websocketUrl: desktopWebsocketUrl(url),
-      port: DAYTONA_NOVNC_PORT,
-      expiresInSeconds: DESKTOP_PREVIEW_EXPIRES_SECONDS,
-    };
+    const preview = await signedPreview(sandbox, DAYTONA_NOVNC_PORT, DESKTOP_PREVIEW_EXPIRES_SECONDS, "/websockify");
+    await waitForPreviewRoute(preview.url);
+    return preview;
   });
 }
 
-async function getDaytonaDesktopPreview(
-  sandboxId: string,
+async function getDesktopPreviewCoalesced(
+  ctx: ActionCtx,
+  project: SandboxTarget,
   recoverStream: boolean,
-): Promise<DesktopPreviewResult> {
-  const existing = desktopPreviewPromises.get(sandboxId);
+): Promise<PreviewResult> {
+  const existing = desktopPreviewPromises.get(project.sandboxId);
   if (existing) {
     if (existing.recoverStream || !recoverStream) return await existing.promise;
 
     // A recovery must run after an in-flight open rather than racing it. All
     // callers waiting here will coalesce onto the first recovery that starts.
     await existing.promise.catch(() => undefined);
-    return getDaytonaDesktopPreview(sandboxId, true);
+    return getDesktopPreviewCoalesced(ctx, project, true);
   }
 
-  const pending = getDaytonaDesktopPreviewUncoalesced(sandboxId, recoverStream);
-  desktopPreviewPromises.set(sandboxId, { promise: pending, recoverStream });
+  const pending = openDesktopPreview(ctx, project, recoverStream);
+  desktopPreviewPromises.set(project.sandboxId, { promise: pending, recoverStream });
   try {
     return await pending;
   } finally {
-    if (desktopPreviewPromises.get(sandboxId)?.promise === pending) {
-      desktopPreviewPromises.delete(sandboxId);
+    if (desktopPreviewPromises.get(project.sandboxId)?.promise === pending) {
+      desktopPreviewPromises.delete(project.sandboxId);
     }
   }
-}
-
-async function refreshDaytonaDesktopActivity(sandboxId: string): Promise<void> {
-  await runWithStartedSandboxRetry(sandboxId, async (sandbox) => {
-    await sandbox.refreshActivity();
-  });
-}
-
-async function getE2BDesktopPreview(
-  sandboxId: string,
-  recoverStream: boolean,
-): Promise<DesktopPreviewResult> {
-  const sandbox = requireNativeSandboxRuntime(await ensureProviderSandboxStarted("e2b", sandboxId));
-  await sandbox.refreshActivity();
-  if (recoverStream) {
-    await recoverComputerUseStream(sandbox.computerUse, {
-      timeoutMs: 20_000,
-      probePort: async (port) => {
-        const result = await sandbox.process.executeCommand(
-          `nc -z -w 1 127.0.0.1 ${port}`,
-          undefined,
-          undefined,
-          5,
-        );
-        return result.exitCode === 0;
-      },
-    });
-  } else {
-    await ensureComputerUseReady(sandbox.computerUse, { cacheMs: 0, timeoutMs: 20_000 });
-  }
-  const preview = await sandbox.getSignedPreviewUrl(DAYTONA_NOVNC_PORT, DESKTOP_PREVIEW_EXPIRES_SECONDS);
-  const url = normalizePreviewUrl(preview.url);
-  await waitForPreviewRoute(url);
-  return {
-    url,
-    websocketUrl: desktopWebsocketUrl(url),
-    port: DAYTONA_NOVNC_PORT,
-    expiresInSeconds: DESKTOP_PREVIEW_EXPIRES_SECONDS,
-  };
-}
-
-async function getProviderDesktopPreview(
-  provider: SandboxProvider,
-  sandboxId: string,
-  recoverStream: boolean,
-) {
-  requireNativeProvider(provider, "the desktop");
-  return provider === "e2b"
-    ? await getE2BDesktopPreview(sandboxId, recoverStream)
-    : await getDaytonaDesktopPreview(sandboxId, recoverStream);
-}
-
-async function refreshProviderDesktopActivity(provider: SandboxProvider, sandboxId: string) {
-  requireNativeProvider(provider, "the desktop");
-  if (provider === "daytona") return await refreshDaytonaDesktopActivity(sandboxId);
-  const sandbox = requireNativeSandboxRuntime(await ensureProviderSandboxStarted(provider, sandboxId));
-  await sandbox.refreshActivity();
 }
 
 async function startIsolatedTerminalPreview(
@@ -775,119 +654,15 @@ exit 1`,
     : new Error("Could not allocate an isolated terminal port.");
 }
 
-async function resolveThreadTerminalWorkingDirectory(
+async function openTerminalPreview(
   ctx: ActionCtx,
-  authorId: string,
-  projectId: string,
-  threadId: string,
-) {
-  const { project, thread } = await ctx.runQuery(internal.threads.getWorktreeContextInternal, {
-    authorId,
-    projectId,
-    threadId,
-  });
-
-  if (resolveThreadWorkspaceMode(thread) === "checkout") {
-    return project.sandboxWorkDir ?? sandboxRepositoryPath(
-      providerWorkDir(project.sandboxProvider),
-      sandboxRepositoryDirectoryName({ repoName: project.repoName, repoUrl: project.cloneUrl }),
-    );
-  }
-
-  const provisioned = await provisionThreadWorktree(ctx, authorId, projectId, threadId);
-  if ("status" in provisioned) {
-    throw new ConvexError({
-      code: "THREAD_WORKTREE_PROVISIONING",
-      message: "The thread workspace is still being prepared. Try again shortly.",
-    });
-  }
-  return provisioned.worktreePath;
-}
-
-async function getDaytonaTerminalPreview(
-  sandboxId: string,
+  project: SandboxTarget,
   workDir: string,
-): Promise<TerminalPreviewResult> {
-  return runWithStartedSandboxRetry(sandboxId, async (sandbox) => {
-    const port = await startIsolatedTerminalPreview(sandbox, workDir);
-    const preview = await sandbox.getSignedPreviewUrl(
-      port,
-      TERMINAL_PREVIEW_EXPIRES_SECONDS,
-    );
-    const url = normalizePreviewUrl(preview.url);
-
-    return {
-      url,
-      websocketUrl: terminalWebsocketUrl(url),
-      port,
-      expiresInSeconds: TERMINAL_PREVIEW_EXPIRES_SECONDS,
-    };
+): Promise<PreviewResult> {
+  return await withNativeSandbox(ctx, project, "terminal previews", async (sandbox) => {
+    const port = await startIsolatedTerminalPreview(sandbox, workDir, project.sandboxProvider === "e2b");
+    return await signedPreview(sandbox, port, TERMINAL_PREVIEW_EXPIRES_SECONDS, "/ws");
   });
-}
-
-async function getProviderTerminalPreview(
-  provider: SandboxProvider,
-  sandboxId: string,
-  workDir: string,
-  onE2BStarted?: () => Promise<void>,
-): Promise<TerminalPreviewResult> {
-  requireNativeProvider(provider, "terminal previews");
-  if (provider === "daytona") return await getDaytonaTerminalPreview(sandboxId, workDir);
-  const sandbox = requireNativeSandboxRuntime(await ensureProviderSandboxStarted(provider, sandboxId));
-  await onE2BStarted?.();
-  const port = await startIsolatedTerminalPreview(sandbox, workDir, true);
-  const preview = await sandbox.getSignedPreviewUrl(port, TERMINAL_PREVIEW_EXPIRES_SECONDS);
-  const url = normalizePreviewUrl(preview.url);
-  return {
-    url,
-    websocketUrl: terminalWebsocketUrl(url),
-    port,
-    expiresInSeconds: TERMINAL_PREVIEW_EXPIRES_SECONDS,
-  };
-}
-
-async function bootstrapRepositorySandbox(options: {
-  provider?: SandboxProvider;
-  cacheKey: string;
-  repoUrl: string;
-  repoBranch?: string;
-  repoName?: string;
-  snapshot?: string;
-}) {
-  const provider = options.provider ?? "daytona";
-  const sandbox = await createProviderSandbox({
-    provider,
-    name: autoprSandboxName(options.cacheKey),
-    labels: autoprSandboxLabels(options.cacheKey),
-    snapshot: options.snapshot,
-  });
-  try {
-    const repoDir = sandboxRepositoryDirectoryName({ repoName: options.repoName, repoUrl: options.repoUrl });
-    const repoPath = sandboxRepositoryPath(providerWorkDir(provider), repoDir);
-    if (!(await sandbox.git.status(repoPath)).ok) {
-      const cloned = await sandbox.git.clone(options.repoUrl, { dir: repoPath, branch: options.repoBranch });
-      if (!cloned.ok) throw new Error(cloned.output || "Could not clone the repository.");
-    }
-    const info = provider === "e2b"
-      ? await E2BSdkSandbox.getInfo(sandbox.id, { requestTimeoutMs: 120_000 })
-      : undefined;
-    return {
-      sandboxId: sandbox.id,
-      sandboxName: sandbox.runtime.name,
-      sandboxSnapshot: sandbox.runtime.snapshot,
-      sandboxWorkDir: repoPath,
-      sandboxProvider: provider,
-      e2bCpuCount: info?.cpuCount,
-      e2bMemoryMB: info?.memoryMB,
-    };
-  } catch (error) {
-    try {
-      await deleteProviderSandbox(sandbox.id, provider);
-    } catch (cleanupError) {
-      throw new AggregateError([error, cleanupError], `Sandbox ${sandbox.id} initialization failed and cleanup did not complete.`);
-    }
-    throw error;
-  }
 }
 
 async function readThreadWorktreeState(
@@ -912,6 +687,17 @@ async function readThreadWorktreeState(
   };
 }
 
+async function readUpstreamBranch(sandbox: ProviderSandbox, quotedPath: string) {
+  const upstreamResult = await runSandboxShell(
+    sandbox,
+    `git -C ${quotedPath} rev-parse --abbrev-ref --symbolic-full-name '@{upstream}'`,
+    true,
+  );
+  return upstreamResult.exitCode === 0
+    ? sandboxCommandText(upstreamResult) || undefined
+    : undefined;
+}
+
 async function provisionThreadWorktree(
   ctx: ActionCtx,
   authorId: string,
@@ -924,35 +710,15 @@ async function provisionThreadWorktree(
     threadId,
   });
 
-  if (resolveThreadWorkspaceMode(thread) !== "worktree") {
+  if (!threadUsesWorktree(thread)) {
     throw new ConvexError({ code: "THREAD_WORKTREE_NOT_ENABLED" });
   }
 
-  if (project.sandboxStatus !== "ready" || !project.sandboxId) {
-    throw new ConvexError({ code: "PROJECT_NOT_READY" });
-  }
+  const target = requireReadySandbox(project);
+  const ready = readyThreadWorktree(thread);
+  if (ready) return ready;
 
-  if (
-    thread.worktreeStatus === "ready"
-    && thread.baseBranch
-    && thread.featureBranch
-    && thread.worktreePath
-    && thread.headSha
-  ) {
-    return {
-      baseBranch: thread.baseBranch,
-      featureBranch: thread.featureBranch,
-      worktreePath: thread.worktreePath,
-      headSha: thread.headSha,
-      upstreamBranch: thread.upstreamBranch,
-    };
-  }
-
-  const provider = resolvedSandboxProvider(project.sandboxProvider);
-  const repositoryPath = project.sandboxWorkDir ?? sandboxRepositoryPath(
-    providerWorkDir(provider),
-    sandboxRepositoryDirectoryName({ repoName: project.repoName, repoUrl: project.cloneUrl }),
-  );
+  const repositoryPath = projectRepositoryPath(project);
   const baseBranch = resolveThreadBaseBranch(thread, project);
   if (!baseBranch) {
     throw new ConvexError({ code: "THREAD_BASE_BRANCH_UNKNOWN" });
@@ -983,7 +749,7 @@ async function provisionThreadWorktree(
   }
 
   try {
-    const sandbox = await ensureProviderSandboxStarted(provider, project.sandboxId);
+    const sandbox = await startedSandbox(ctx, target);
     let state = await readThreadWorktreeState(sandbox, repositoryPath, featureBranch);
     let decision = decideWorktreeProvision({
       entries: state.entries,
@@ -1039,14 +805,7 @@ async function provisionThreadWorktree(
     const headSha = sandboxCommandText(
       await runSandboxShell(sandbox, `git -C ${quotedWorktreePath} rev-parse HEAD`),
     );
-    const upstreamResult = await runSandboxShell(
-      sandbox,
-      `git -C ${quotedWorktreePath} rev-parse --abbrev-ref --symbolic-full-name '@{upstream}'`,
-      true,
-    );
-    const upstreamBranch = upstreamResult.exitCode === 0
-      ? sandboxCommandText(upstreamResult) || undefined
-      : undefined;
+    const upstreamBranch = await readUpstreamBranch(sandbox, quotedWorktreePath);
 
     const markedReady = await ctx.runMutation(internal.threads.markWorktreeReadyInternal, {
       authorId,
@@ -1067,7 +826,10 @@ async function provisionThreadWorktree(
       threadId,
       attemptId,
       error: errorMessage(error),
-    }).catch(() => undefined);
+    }).catch((markError: unknown) => {
+      // The reservation expires on its own; report the provisioning failure instead.
+      console.warn("Failed to mark the thread worktree as failed", markError);
+    });
     throw new ConvexError({
       code: "THREAD_WORKTREE_PROVISION_FAILED",
       message: errorMessage(error),
@@ -1075,29 +837,22 @@ async function provisionThreadWorktree(
   }
 }
 
-export const ensureThreadWorktree = action({
-  args: { projectId: v.string(), threadId: v.string() },
-  returns: v.union(
-    v.object({
-      baseBranch: v.string(),
-      featureBranch: v.string(),
-      worktreePath: v.string(),
-      headSha: v.string(),
-      upstreamBranch: v.optional(v.string()),
-    }),
-    v.object({
-      status: v.literal("provisioning"),
-      baseBranch: v.string(),
-      featureBranch: v.string(),
-      worktreePath: v.string(),
-    }),
-  ),
-  handler: async (ctx, args): Promise<ThreadWorktreeResult | ThreadWorktreeProvisioningResult> => {
-    const identity = await ctx.auth.getUserIdentity();
-    if (!identity) throw new ConvexError({ code: "UNAUTHORIZED" });
-    return await provisionThreadWorktree(ctx, identity.subject, args.projectId, args.threadId);
-  },
-});
+/** Provisions the thread's worktree, or fails while another attempt is still provisioning it. */
+async function requireProvisionedWorktree(
+  ctx: ActionCtx,
+  authorId: string,
+  projectId: string,
+  threadId: string,
+) {
+  const provisioned = await provisionThreadWorktree(ctx, authorId, projectId, threadId);
+  if ("status" in provisioned) {
+    throw new ConvexError({
+      code: "THREAD_WORKTREE_PROVISIONING",
+      message: "The thread workspace is still being prepared. Try again shortly.",
+    });
+  }
+  return provisioned;
+}
 
 async function resolveThreadWorkspaceForAuthor(
   ctx: ActionCtx,
@@ -1113,29 +868,15 @@ async function resolveThreadWorkspaceForAuthor(
   const workspaceMode = resolveThreadWorkspaceMode(thread);
 
   if (workspaceMode === "worktree") {
-    const provisioned = await provisionThreadWorktree(ctx, authorId, projectId, threadId);
-    if ("status" in provisioned) {
-      throw new ConvexError({
-        code: "THREAD_WORKTREE_PROVISIONING",
-        message: "The thread workspace is still being prepared. Try again shortly.",
-      });
-    }
     return {
       workspaceMode,
-      ...provisioned,
+      ...await requireProvisionedWorktree(ctx, authorId, projectId, threadId),
     };
   }
 
-  if (project.sandboxStatus !== "ready" || !project.sandboxId) {
-    throw new ConvexError({ code: "PROJECT_NOT_READY" });
-  }
-
-  const provider = resolvedSandboxProvider(project.sandboxProvider);
-  const repositoryPath = project.sandboxWorkDir ?? sandboxRepositoryPath(
-    providerWorkDir(provider),
-    sandboxRepositoryDirectoryName({ repoName: project.repoName, repoUrl: project.cloneUrl }),
-  );
-  const sandbox = await ensureProviderSandboxStarted(provider, project.sandboxId);
+  const target = requireReadySandbox(project);
+  const repositoryPath = projectRepositoryPath(project);
+  const sandbox = await startedSandbox(ctx, target);
   const quotedRepositoryPath = shellQuote(repositoryPath);
   const featureBranch = sandboxCommandText(
     await runSandboxShell(sandbox, `git -C ${quotedRepositoryPath} branch --show-current`),
@@ -1150,17 +891,12 @@ async function resolveThreadWorkspaceForAuthor(
   const headSha = sandboxCommandText(
     await runSandboxShell(sandbox, `git -C ${quotedRepositoryPath} rev-parse HEAD`),
   );
-  const upstreamResult = await runSandboxShell(
-    sandbox,
-    `git -C ${quotedRepositoryPath} rev-parse --abbrev-ref --symbolic-full-name '@{upstream}'`,
-    true,
-  );
-  const upstreamBranch = upstreamResult.exitCode === 0
-    ? sandboxCommandText(upstreamResult) || undefined
-    : undefined;
+  const upstreamBranch = await readUpstreamBranch(sandbox, quotedRepositoryPath);
 
   return {
     workspaceMode,
+    // A checkout thread works on whatever branch the shared checkout is on, so
+    // it targets the repository default rather than the branch it started from.
     baseBranch: project.defaultBranch ?? thread.baseBranch ?? featureBranch,
     featureBranch,
     worktreePath: repositoryPath,
@@ -1172,7 +908,7 @@ async function resolveThreadWorkspaceForAuthor(
 export const resolveThreadWorkspace = action({
   args: { projectId: v.string(), threadId: v.string() },
   returns: v.object({
-    workspaceMode: v.union(v.literal("checkout"), v.literal("worktree")),
+    workspaceMode: workspaceModeValidator,
     baseBranch: v.string(),
     featureBranch: v.string(),
     worktreePath: v.string(),
@@ -1180,17 +916,16 @@ export const resolveThreadWorkspace = action({
     upstreamBranch: v.optional(v.string()),
   }),
   handler: async (ctx, args): Promise<ThreadWorkspaceResult> => {
-    const identity = await ctx.auth.getUserIdentity();
-    if (!identity) throw new ConvexError({ code: "UNAUTHORIZED" });
     return await resolveThreadWorkspaceForAuthor(
       ctx,
-      identity.subject,
+      await requireUserId(ctx),
       args.projectId,
       args.threadId,
     );
   },
 });
 
+/** Removes a clean thread worktree. The feature branch stays: it can hold commits never pushed. */
 async function cleanupThreadWorktreeForAuthor(
   ctx: ActionCtx,
   authorId: string,
@@ -1201,25 +936,25 @@ async function cleanupThreadWorktreeForAuthor(
     projectId: args.projectId,
     threadId: args.threadId,
   });
+  const markCleaned = () => ctx.runMutation(internal.threads.markWorktreeCleanedInternal, {
+    authorId,
+    threadId: args.threadId,
+  });
 
-  if (resolveThreadWorkspaceMode(thread) === "checkout") {
+  if (!threadUsesWorktree(thread)) {
     return { removed: false, branchPreserved: true };
   }
 
   if (!thread.worktreePath || !project.sandboxId) {
-    await ctx.runMutation(internal.threads.markWorktreeCleanedInternal, {
-      authorId,
-      threadId: args.threadId,
-    });
+    await markCleaned();
     return { removed: false, branchPreserved: true };
   }
 
-  const provider = resolvedSandboxProvider(project.sandboxProvider);
-  const sandbox = await ensureProviderSandboxStarted(provider, project.sandboxId);
-  const repositoryPath = project.sandboxWorkDir ?? sandboxRepositoryPath(
-    providerWorkDir(provider),
-    sandboxRepositoryDirectoryName({ repoName: project.repoName, repoUrl: project.cloneUrl }),
-  );
+  const sandbox = await startedSandbox(ctx, {
+    sandboxId: project.sandboxId,
+    sandboxProvider: resolvedSandboxProvider(project.sandboxProvider),
+  });
+  const repositoryPath = projectRepositoryPath(project);
   const expectedWorktreePath = createThreadWorktreePath(
     repositoryPath,
     project.repoName,
@@ -1236,10 +971,7 @@ async function cleanupThreadWorktreeForAuthor(
   const registered = state.entries.find((entry) => entry.path === thread.worktreePath);
 
   if (!registered) {
-    await ctx.runMutation(internal.threads.markWorktreeCleanedInternal, {
-      authorId,
-      threadId: args.threadId,
-    });
+    await markCleaned();
     return { removed: false, branchPreserved: true };
   }
 
@@ -1255,34 +987,18 @@ async function cleanupThreadWorktreeForAuthor(
     sandbox,
     `git -C ${shellQuote(repositoryPath)} worktree remove ${shellQuote(thread.worktreePath)}`,
   );
-  // Deliberately retain the feature branch. A clean worktree can still contain
-  // local commits that have not reached an upstream remote.
-  await ctx.runMutation(internal.threads.markWorktreeCleanedInternal, {
-    authorId,
-    threadId: args.threadId,
-  });
+  await markCleaned();
   return { removed: true, branchPreserved: true };
 }
-
-export const cleanupThreadWorktree = action({
-  args: { projectId: v.string(), threadId: v.string() },
-  returns: v.object({ removed: v.boolean(), branchPreserved: v.literal(true) }),
-  handler: async (ctx, args): Promise<{ removed: boolean; branchPreserved: true }> => {
-    const identity = await ctx.auth.getUserIdentity();
-    if (!identity) throw new ConvexError({ code: "UNAUTHORIZED" });
-    return await cleanupThreadWorktreeForAuthor(ctx, identity.subject, args);
-  },
-});
 
 export const removeThreadWithWorktree = action({
   args: { projectId: v.string(), threadId: v.string() },
   returns: v.object({ projectId: v.string(), threadId: v.string(), branchPreserved: v.literal(true) }),
   handler: async (ctx, args) => {
-    const identity = await ctx.auth.getUserIdentity();
-    if (!identity) throw new ConvexError({ code: "UNAUTHORIZED" });
-    const cleanup = await cleanupThreadWorktreeForAuthor(ctx, identity.subject, args);
+    const authorId = await requireUserId(ctx);
+    const cleanup = await cleanupThreadWorktreeForAuthor(ctx, authorId, args);
     await ctx.runMutation(internal.threads.removeInternal, {
-      authorId: identity.subject,
+      authorId,
       threadId: args.threadId,
     });
     return {
@@ -1293,33 +1009,24 @@ export const removeThreadWithWorktree = action({
   },
 });
 
+async function getDesktopSandbox(ctx: ActionCtx, projectId: string) {
+  const authorId = await requireUserId(ctx);
+  const project = await ctx.runQuery(internal.projects.getDesktopSandboxInternal, { authorId, projectId });
+  return { authorId, project };
+}
+
 export const getSandboxRuntimeStatus = action({
   args: {
     projectId: v.string(),
     forceRefresh: v.optional(v.boolean()),
   },
   returns: v.object({
-    status: v.union(v.literal("started"), v.literal("stopped"), v.literal("archived"), v.literal("unknown")),
+    status: sandboxRuntimeStatusValidator,
     rawState: v.optional(v.string()),
     checkedAt: v.number(),
   }),
   handler: async (ctx, args): Promise<SandboxRuntimeStatusResult> => {
-    const identity = await ctx.auth.getUserIdentity();
-
-    if (!identity) {
-      throw new ConvexError({ code: "UNAUTHORIZED" });
-    }
-
-    const project: {
-      sandboxId: string;
-      sandboxProvider: SandboxProvider;
-      sandboxRuntimeStatus?: SandboxRuntimeStatus;
-      sandboxRuntimeCheckedAt?: number;
-    } =
-      await ctx.runQuery(internal.projects.getDesktopSandboxInternal, {
-        authorId: identity.subject,
-        projectId: args.projectId,
-      });
+    const { authorId, project } = await getDesktopSandbox(ctx, args.projectId);
 
     const now = Date.now();
     if (
@@ -1335,16 +1042,16 @@ export const getSandboxRuntimeStatus = action({
     }
 
     try {
-      const status = await getProviderSandboxRuntimeStatus(project.sandboxProvider, project.sandboxId);
+      const status = await getProviderSandboxRuntimeStatus(project);
       await ctx.runMutation(internal.projects.updateSandboxRuntimeStatusInternal, {
-        authorId: identity.subject,
+        authorId,
         projectId: args.projectId,
         sandboxRuntimeStatus: status.status,
       });
       return status;
     } catch (error) {
       throw new ConvexError({
-        code: "DAYTONA_SANDBOX_STATUS_FAILED",
+        code: "SANDBOX_STATUS_FAILED",
         message: errorMessage(error),
       });
     }
@@ -1356,42 +1063,29 @@ export const startSandbox = action({
     projectId: v.string(),
   },
   returns: v.object({
-    status: v.union(v.literal("started"), v.literal("stopped"), v.literal("archived"), v.literal("unknown")),
+    status: sandboxRuntimeStatusValidator,
   }),
   handler: async (ctx, args): Promise<{ status: SandboxRuntimeStatus }> => {
-    const identity = await ctx.auth.getUserIdentity();
-
-    if (!identity) {
-      throw new ConvexError({ code: "UNAUTHORIZED" });
-    }
-
-    const project: { sandboxId: string; sandboxProvider: SandboxProvider } = await ctx.runQuery(internal.projects.getDesktopSandboxInternal, {
-      authorId: identity.subject,
-      projectId: args.projectId,
-    });
+    const { authorId, project } = await getDesktopSandbox(ctx, args.projectId);
 
     try {
-      const status = await startProviderSandbox(project.sandboxProvider, project.sandboxId);
-      if (project.sandboxProvider === "e2b") {
-        await ctx.runMutation(internal.sandboxCosts.startE2BMeteringInternal, {
-          sandboxId: project.sandboxId,
-        });
-      }
+      await startProviderSandbox(project);
+      await syncE2BUsage(ctx, project, true);
       await ctx.runMutation(internal.projects.updateSandboxRuntimeStatusInternal, {
-        authorId: identity.subject,
+        authorId,
         projectId: args.projectId,
-        sandboxRuntimeStatus: status,
+        sandboxRuntimeStatus: "started",
       });
       await ctx.runMutation(internal.threads.invalidateProjectGitStatusesInternal, {
-        authorId: identity.subject,
+        authorId,
         projectId: args.projectId,
         reason: "sandbox_reconnect",
       });
-      return { status };
+      return { status: "started" };
     } catch (error) {
       if (error instanceof ConvexError) throw error;
       throw new ConvexError({
-        code: "DAYTONA_SANDBOX_START_FAILED",
+        code: "SANDBOX_START_FAILED",
         message: errorMessage(error),
       });
     }
@@ -1406,34 +1100,20 @@ export const stopSandbox = action({
     status: v.literal("stopped"),
   }),
   handler: async (ctx, args): Promise<{ status: "stopped" }> => {
-    const identity = await ctx.auth.getUserIdentity();
-
-    if (!identity) {
-      throw new ConvexError({ code: "UNAUTHORIZED" });
-    }
-
-    const project: { sandboxId: string; sandboxProvider: SandboxProvider } = await ctx.runQuery(internal.projects.getDesktopSandboxInternal, {
-      authorId: identity.subject,
-      projectId: args.projectId,
-    });
+    const { authorId, project } = await getDesktopSandbox(ctx, args.projectId);
 
     try {
-      const status = await stopProviderSandbox(project.sandboxProvider, project.sandboxId);
-      if (project.sandboxProvider === "e2b") {
-        await ctx.runMutation(internal.sandboxCosts.stopE2BMeteringInternal, {
-          sandboxId: project.sandboxId,
-          stoppedAt: Date.now(),
-        });
-      }
+      await stopProviderSandbox(project);
+      await syncE2BUsage(ctx, project, false);
       await ctx.runMutation(internal.projects.updateSandboxRuntimeStatusInternal, {
-        authorId: identity.subject,
+        authorId,
         projectId: args.projectId,
-        sandboxRuntimeStatus: status,
+        sandboxRuntimeStatus: "stopped",
       });
-      return { status };
+      return { status: "stopped" };
     } catch (error) {
       throw new ConvexError({
-        code: "DAYTONA_SANDBOX_STOP_FAILED",
+        code: "SANDBOX_STOP_FAILED",
         message: errorMessage(error),
       });
     }
@@ -1445,37 +1125,14 @@ export const getDesktopPreview = action({
     projectId: v.string(),
     recoverStream: v.optional(v.boolean()),
   },
-  returns: v.object({
-    url: v.string(),
-    websocketUrl: v.string(),
-    port: v.number(),
-    expiresInSeconds: v.number(),
-  }),
-  handler: async (ctx, args): Promise<DesktopPreviewResult> => {
-    const identity = await ctx.auth.getUserIdentity();
-
-    if (!identity) {
-      throw new ConvexError({ code: "UNAUTHORIZED" });
-    }
-
-    const project: { sandboxId: string; sandboxProvider: SandboxProvider } = await ctx.runQuery(internal.projects.getDesktopSandboxInternal, {
-      authorId: identity.subject,
-      projectId: args.projectId,
-    });
+  returns: previewValidator,
+  handler: async (ctx, args): Promise<PreviewResult> => {
+    const { authorId, project } = await getDesktopSandbox(ctx, args.projectId);
 
     try {
-      const preview = await getProviderDesktopPreview(
-        project.sandboxProvider,
-        project.sandboxId,
-        args.recoverStream === true,
-      );
-      if (project.sandboxProvider === "e2b") {
-        await ctx.runMutation(internal.sandboxCosts.startE2BMeteringInternal, {
-          sandboxId: project.sandboxId,
-        });
-      }
+      const preview = await getDesktopPreviewCoalesced(ctx, project, args.recoverStream === true);
       await ctx.runMutation(internal.projects.updateSandboxRuntimeStatusInternal, {
-        authorId: identity.subject,
+        authorId,
         projectId: args.projectId,
         sandboxRuntimeStatus: "started",
       });
@@ -1483,7 +1140,7 @@ export const getDesktopPreview = action({
     } catch (error) {
       if (error instanceof ConvexError) throw error;
       throw new ConvexError({
-        code: "DAYTONA_DESKTOP_FAILED",
+        code: "SANDBOX_DESKTOP_FAILED",
         message: errorMessage(error),
       });
     }
@@ -1496,29 +1153,15 @@ export const refreshDesktopActivity = action({
   },
   returns: v.null(),
   handler: async (ctx, args): Promise<null> => {
-    const identity = await ctx.auth.getUserIdentity();
-
-    if (!identity) {
-      throw new ConvexError({ code: "UNAUTHORIZED" });
-    }
-
-    const project: { sandboxId: string; sandboxProvider: SandboxProvider } = await ctx.runQuery(internal.projects.getDesktopSandboxInternal, {
-      authorId: identity.subject,
-      projectId: args.projectId,
-    });
+    const { project } = await getDesktopSandbox(ctx, args.projectId);
 
     try {
-      await refreshProviderDesktopActivity(project.sandboxProvider, project.sandboxId);
-      if (project.sandboxProvider === "e2b") {
-        await ctx.runMutation(internal.sandboxCosts.startE2BMeteringInternal, {
-          sandboxId: project.sandboxId,
-        });
-      }
+      await withNativeSandbox(ctx, project, "the desktop", (sandbox) => sandbox.refreshActivity());
       return null;
     } catch (error) {
       if (error instanceof ConvexError) throw error;
       throw new ConvexError({
-        code: "DAYTONA_DESKTOP_ACTIVITY_FAILED",
+        code: "SANDBOX_DESKTOP_ACTIVITY_FAILED",
         message: errorMessage(error),
       });
     }
@@ -1530,70 +1173,264 @@ export const getTerminalPreview = action({
     projectId: v.string(),
     threadId: v.optional(v.string()),
   },
-  returns: v.object({
-    url: v.string(),
-    websocketUrl: v.string(),
-    port: v.number(),
-    expiresInSeconds: v.number(),
-  }),
-  handler: async (ctx, args): Promise<TerminalPreviewResult> => {
-    const identity = await ctx.auth.getUserIdentity();
-
-    if (!identity) {
-      throw new ConvexError({ code: "UNAUTHORIZED" });
-    }
-
-    const project: {
-      sandboxId: string;
-      sandboxProvider: SandboxProvider;
-      sandboxWorkDir?: string;
-    } = await ctx.runQuery(
-      internal.projects.getDesktopSandboxInternal,
-      {
-        authorId: identity.subject,
-        projectId: args.projectId,
-      },
-    );
+  returns: previewValidator,
+  handler: async (ctx, args): Promise<PreviewResult> => {
+    const { authorId, project } = await getDesktopSandbox(ctx, args.projectId);
     // Reject before resolving the worktree, which would resume the sandbox.
     requireNativeProvider(project.sandboxProvider, "terminal previews");
 
     try {
       const workDir = args.threadId
-        ? await resolveThreadTerminalWorkingDirectory(
-            ctx,
-            identity.subject,
-            args.projectId,
-            args.threadId,
-          )
+        ? await resolveThreadTerminalWorkingDirectory(ctx, authorId, args.projectId, args.threadId)
         : project.sandboxWorkDir;
-      const preview = await getProviderTerminalPreview(
-        project.sandboxProvider,
-        project.sandboxId,
+      const preview = await openTerminalPreview(
+        ctx,
+        project,
         workDir ?? providerWorkDir(project.sandboxProvider),
-        project.sandboxProvider === "e2b"
-          ? async () => {
-              await ctx.runMutation(internal.sandboxCosts.startE2BMeteringInternal, {
-                sandboxId: project.sandboxId,
-              });
-            }
-          : undefined,
       );
       await ctx.runMutation(internal.projects.updateSandboxRuntimeStatusInternal, {
-        authorId: identity.subject,
+        authorId,
         projectId: args.projectId,
         sandboxRuntimeStatus: "started",
       });
       return preview;
     } catch (error) {
       throw new ConvexError({
-        code: project.sandboxProvider === "e2b"
-          ? "E2B_TERMINAL_FAILED"
-          : "DAYTONA_TERMINAL_FAILED",
+        code: "SANDBOX_TERMINAL_FAILED",
         message: errorMessage(error),
       });
     }
   },
 });
+
+/** A thread's terminal opens in its worktree, or in the shared checkout for checkout threads. */
+async function resolveThreadTerminalWorkingDirectory(
+  ctx: ActionCtx,
+  authorId: string,
+  projectId: string,
+  threadId: string,
+) {
+  const { project, thread } = await ctx.runQuery(internal.threads.getWorktreeContextInternal, {
+    authorId,
+    projectId,
+    threadId,
+  });
+
+  if (!threadUsesWorktree(thread)) return projectRepositoryPath(project);
+  return (await requireProvisionedWorktree(ctx, authorId, projectId, threadId)).worktreePath;
+}
+
+/**
+ * Runs an E2B environment update under the project's environment lock. E2B
+ * reads secrets through a manifest file inside the sandbox, so concurrent
+ * updates would overwrite each other's manifest.
+ */
+async function withE2BEnvironmentLock<T>(
+  ctx: ActionCtx,
+  authorId: string,
+  projectId: string,
+  update: (lock: EnvironmentLock) => Promise<T>,
+): Promise<T> {
+  const lockArgs = { authorId, projectId, operationId: crypto.randomUUID() };
+  const project = await ctx.runMutation(internal.projects.acquireSandboxEnvironmentUpdateInternal, lockArgs);
+  try {
+    return await update({
+      project,
+      operationId: lockArgs.operationId,
+      renew: () => ctx.runMutation(internal.projects.renewSandboxEnvironmentUpdateInternal, lockArgs),
+    });
+  } finally {
+    await ctx.runMutation(internal.projects.releaseSandboxEnvironmentUpdateInternal, lockArgs)
+      .catch((error: unknown) => {
+        // The lock expires on its own after ten minutes.
+        console.warn("Failed to release the sandbox environment lock", error);
+      });
+  }
+}
+
+type EnvironmentLock = {
+  /** The project's environment as of acquiring the lock. */
+  project: SandboxEnvironment;
+  operationId: string;
+  /** Extends the lock; false once a newer update has replaced it. */
+  renew: () => Promise<boolean>;
+};
+
+async function requireEnvironmentLock(lock: EnvironmentLock) {
+  if (!await lock.renew()) {
+    throw new ConvexError({ code: "SANDBOX_ENVIRONMENT_UPDATE_LOCK_LOST" });
+  }
+}
+
+/**
+ * Rewrites the E2B secret manifest. The lock is renewed after the sandbox
+ * resumes and right before the write, because a resume can outlast it.
+ * Returns false, without writing, once the lock is lost.
+ */
+async function writeE2BManifest(
+  lock: EnvironmentLock,
+  secrets: Array<{ envName: string; secretName: string }>,
+  beforeWrite?: () => Promise<unknown>,
+) {
+  const sandbox = await createProviderSandbox({ provider: "e2b", sandboxId: lock.project.sandboxId });
+  if (!await lock.renew()) return false;
+  await beforeWrite?.();
+  await sandbox.files.write(
+    E2B_ENV_MANIFEST,
+    JSON.stringify(Object.fromEntries(secrets.map((secret) => [secret.envName, secret.secretName]))),
+  );
+  return true;
+}
+
+function rejectionReasons(results: PromiseSettledResult<unknown>[]) {
+  return results
+    .filter((result): result is PromiseRejectedResult => result.status === "rejected")
+    .map((result) => result.reason);
+}
+
+async function importE2BEnvironment(
+  ctx: ActionCtx,
+  authorId: string,
+  projectId: string,
+  entries: EnvironmentEntry[],
+) {
+  const importedNames = new Set(entries.map((entry) => entry.envName));
+  return await withE2BEnvironmentLock(ctx, authorId, projectId, async (lock) => {
+    type CreatedSecret = Awaited<ReturnType<typeof E2BSecret.create>>;
+    const createdSecrets: CreatedSecret[] = [];
+    let manifestUpdated = false;
+    let committed = false;
+    try {
+      const now = Date.now();
+      const created = await Promise.allSettled(entries.map(async (entry) => {
+        const secret = await E2BSecret.create(
+          e2bEnvironmentSecretName(projectId, entry.envName, lock.operationId),
+          entry.value,
+          { metadata: { autoprProjectId: projectId, envName: entry.envName } },
+        );
+        createdSecrets.push(secret);
+        return {
+          envName: entry.envName,
+          secretId: secret.secretId,
+          secretName: secret.name,
+          hosts: [] as string[],
+          updatedAt: now,
+        };
+      }));
+      // Wait for every create before rolling back, including successes that arrive after a failure.
+      const failedCreation = created.find((result) => result.status === "rejected");
+      if (failedCreation) throw failedCreation.reason;
+      const updatedSecrets = created.flatMap((result) => result.status === "fulfilled" ? [result.value] : []);
+      const allSecrets = [
+        ...lock.project.sandboxSecrets.filter((secret) => !importedNames.has(secret.envName)),
+        ...updatedSecrets,
+      ];
+      if (!await writeE2BManifest(lock, allSecrets)) {
+        throw new ConvexError({ code: "SANDBOX_ENVIRONMENT_UPDATE_LOCK_LOST" });
+      }
+      manifestUpdated = true;
+      await requireEnvironmentLock(lock);
+      await ctx.runMutation(internal.projects.upsertSandboxSecretsInternal, {
+        authorId,
+        projectId,
+        operationId: lock.operationId,
+        secrets: updatedSecrets,
+      });
+      committed = true;
+      const replaced = await Promise.allSettled(
+        lock.project.sandboxSecrets
+          .filter((secret) => importedNames.has(secret.envName))
+          .map((secret) => E2BSecret.destroy(secret.secretId)),
+      );
+      for (const reason of rejectionReasons(replaced)) {
+        console.warn("Failed to delete a replaced E2B secret", reason);
+      }
+      return { importedCount: entries.length, restarted: false };
+    } catch (error) {
+      const rollbackErrors: unknown[] = [];
+      if (!committed) {
+        if (manifestUpdated) {
+          try {
+            await writeE2BManifest(lock, lock.project.sandboxSecrets);
+          } catch (rollbackError) {
+            rollbackErrors.push(rollbackError);
+          }
+        }
+        rollbackErrors.push(...rejectionReasons(await Promise.allSettled(
+          createdSecrets.map((secret) => E2BSecret.destroy(secret.secretId)),
+        )));
+      }
+      const failure = rollbackErrors.length > 0
+        ? new AggregateError([error, ...rollbackErrors], "E2B environment import and rollback failed.")
+        : error;
+      throw new ConvexError({
+        code: "SANDBOX_ENV_UPDATE_FAILED",
+        message: errorMessage(failure),
+      });
+    }
+  });
+}
+
+async function importDaytonaEnvironment(
+  ctx: ActionCtx,
+  authorId: string,
+  projectId: string,
+  project: SandboxEnvironment,
+  entries: EnvironmentEntry[],
+) {
+  const importedNames = new Set(entries.map((entry) => entry.envName));
+  // Variables used to be stored as Daytona secrets; an import replaces them.
+  const legacySecretsToReplace = project.sandboxSecrets.filter((secret) => importedNames.has(secret.envName));
+  let environmentUpdated = false;
+
+  try {
+    const sandbox = await ensureSandboxStarted(project.sandboxId);
+    if (legacySecretsToReplace.length > 0) {
+      await sandbox.updateSecrets(Object.fromEntries(
+        project.sandboxSecrets
+          .filter((secret) => !importedNames.has(secret.envName))
+          .map((secret) => [secret.envName, secret.secretName]),
+      ));
+    }
+    await sandbox.updateEnv(Object.fromEntries(
+      entries.map((entry) => [entry.envName, entry.value]),
+    ));
+    environmentUpdated = true;
+
+    await ctx.runMutation(internal.projects.upsertSandboxEnvironmentVariablesInternal, {
+      authorId,
+      projectId,
+      variables: entries.map((entry) => ({
+        envName: entry.envName,
+        updatedAt: Date.now(),
+      })),
+    });
+
+    const daytona = createDaytonaClient();
+    for (const secret of legacySecretsToReplace) {
+      await daytona.secret.delete(secret.secretId).catch((error: unknown) => {
+        console.warn("Failed to delete a replaced Daytona secret", error);
+      });
+    }
+    return { importedCount: entries.length, restarted: false };
+  } catch (error) {
+    if (!environmentUpdated && legacySecretsToReplace.length > 0) {
+      try {
+        const sandbox = await createDaytonaClient().get(project.sandboxId);
+        await sandbox.updateSecrets(Object.fromEntries(
+          project.sandboxSecrets.map((secret) => [secret.envName, secret.secretName]),
+        ));
+      } catch (rollbackError) {
+        console.warn("Failed to restore Daytona secrets after a failed import", rollbackError);
+      }
+    }
+    if (error instanceof ConvexError) throw error;
+    throw new ConvexError({
+      code: "SANDBOX_ENV_UPDATE_FAILED",
+      message: errorMessage(error),
+    });
+  }
+}
 
 export const importSandboxEnvironmentVariables = action({
   args: {
@@ -1608,10 +1445,7 @@ export const importSandboxEnvironmentVariables = action({
     restarted: v.boolean(),
   }),
   handler: async (ctx, args): Promise<{ importedCount: number; restarted: boolean }> => {
-    const identity = await ctx.auth.getUserIdentity();
-    if (!identity) {
-      throw new ConvexError({ code: "UNAUTHORIZED" });
-    }
+    const authorId = await requireUserId(ctx);
     if (args.entries.length === 0 || args.entries.length > MAX_BULK_ENV_COUNT) {
       throw new ConvexError({
         code: "INVALID_BULK_SECRET_COUNT",
@@ -1625,167 +1459,117 @@ export const importSandboxEnvironmentVariables = action({
       });
     }
 
-    const normalizedEntries = args.entries.map((entry) => {
-      const validated = validateSandboxEnvironmentInput(entry.envName, entry.value);
-      return { envName: validated.envName, value: entry.value };
-    });
-    if (new Set(normalizedEntries.map((entry) => entry.envName)).size !== normalizedEntries.length) {
+    const entries = args.entries.map((entry) => ({
+      envName: validateSandboxEnvironmentInput(entry.envName, entry.value).envName,
+      value: entry.value,
+    }));
+    if (new Set(entries.map((entry) => entry.envName)).size !== entries.length) {
       throw new ConvexError({ code: "DUPLICATE_ENV_NAMES", message: "Each imported variable name must be unique." });
     }
 
-    const project: SandboxEnvironmentContext = await ctx.runQuery(internal.projects.getSandboxEnvironmentInternal, {
-      authorId: identity.subject,
+    const project = await ctx.runQuery(internal.projects.getSandboxEnvironmentInternal, {
+      authorId,
       projectId: args.projectId,
     });
     requireNativeProvider(project.sandboxProvider, "project environment variables");
-    const importedNames = new Set(normalizedEntries.map((entry) => entry.envName));
-    const legacySecretsToReplace = project.sandboxSecrets.filter((secret) => importedNames.has(secret.envName));
-    let environmentUpdated = false;
-
-    if (project.sandboxProvider === "e2b") {
-      const operationId = crypto.randomUUID();
-      const lockedProject: SandboxEnvironmentContext = await ctx.runMutation(
-        internal.projects.acquireSandboxEnvironmentUpdateInternal,
-        {
-          authorId: identity.subject,
-          projectId: args.projectId,
-          operationId,
-        },
-      );
-      const previousManifest = JSON.stringify(Object.fromEntries(
-        lockedProject.sandboxSecrets.map((secret) => [secret.envName, secret.secretName]),
-      ));
-      type CreatedSecret = Awaited<ReturnType<typeof E2BSecret.create>>;
-      const createdSecrets: CreatedSecret[] = [];
-      let manifestUpdated = false;
-      let committed = false;
-      try {
-        const now = Date.now();
-        const created = await Promise.allSettled(normalizedEntries.map(async (entry) => {
-          const secret = await E2BSecret.create(
-            e2bEnvironmentSecretName(args.projectId, entry.envName, operationId),
-            entry.value,
-            { metadata: { autoprProjectId: args.projectId, envName: entry.envName } },
-          );
-          createdSecrets.push(secret);
-          return {
-            envName: entry.envName,
-            secretId: secret.secretId,
-            secretName: secret.name,
-            hosts: [] as string[],
-            updatedAt: now,
-          };
-        }));
-        // Wait for every create before rolling back, including successes that arrive after a failure.
-        const failedCreation = created.find((result) => result.status === "rejected");
-        if (failedCreation) throw failedCreation.reason;
-        const updatedSecrets = created.flatMap((result) => result.status === "fulfilled" ? [result.value] : []);
-        const allSecrets = [
-          ...lockedProject.sandboxSecrets.filter((secret) => !importedNames.has(secret.envName)),
-          ...updatedSecrets,
-        ];
-        const sandbox = await createProviderSandbox({ provider: "e2b", sandboxId: lockedProject.sandboxId });
-        await requireSandboxEnvironmentUpdate(ctx, identity.subject, args.projectId, operationId);
-        await sandbox.files.write(
-          E2B_ENV_MANIFEST,
-          JSON.stringify(Object.fromEntries(
-            allSecrets.map((secret) => [secret.envName, secret.secretName]),
-          )),
-        );
-        manifestUpdated = true;
-        await requireSandboxEnvironmentUpdate(ctx, identity.subject, args.projectId, operationId);
-        await ctx.runMutation(internal.projects.upsertSandboxSecretsInternal, {
-          authorId: identity.subject,
-          projectId: args.projectId,
-          operationId,
-          secrets: updatedSecrets,
-        });
-        committed = true;
-        await Promise.allSettled(
-          lockedProject.sandboxSecrets
-            .filter((secret) => importedNames.has(secret.envName))
-            .map((secret) => E2BSecret.destroy(secret.secretId)),
-        );
-        return { importedCount: normalizedEntries.length, restarted: false };
-      } catch (error) {
-        const rollbackErrors: unknown[] = [];
-        if (!committed) {
-          if (manifestUpdated) {
-            try {
-              const sandbox = await createProviderSandbox({ provider: "e2b", sandboxId: lockedProject.sandboxId });
-              if (await renewSandboxEnvironmentUpdate(ctx, identity.subject, args.projectId, operationId)) {
-                await sandbox.files.write(E2B_ENV_MANIFEST, previousManifest);
-              }
-            } catch (rollbackError) {
-              rollbackErrors.push(rollbackError);
-            }
-          }
-          const secretCleanup = await Promise.allSettled(
-            createdSecrets.map((secret) => E2BSecret.destroy(secret.secretId)),
-          );
-          rollbackErrors.push(...secretCleanup
-            .filter((result): result is PromiseRejectedResult => result.status === "rejected")
-            .map((result) => result.reason));
-        }
-        const failure = rollbackErrors.length > 0
-          ? new AggregateError([error, ...rollbackErrors], "E2B environment import and rollback failed.")
-          : error;
-        throw new ConvexError({
-          code: "E2B_ENV_UPDATE_FAILED",
-          message: errorMessage(failure),
-        });
-      } finally {
-        await ctx.runMutation(internal.projects.releaseSandboxEnvironmentUpdateInternal, {
-          authorId: identity.subject,
-          projectId: args.projectId,
-          operationId,
-        }).catch(() => undefined);
-      }
-    }
-
-    try {
-      const sandbox = await ensureSandboxStarted(project.sandboxId);
-      if (legacySecretsToReplace.length > 0) {
-        await sandbox.updateSecrets(Object.fromEntries(
-          project.sandboxSecrets
-            .filter((secret) => !importedNames.has(secret.envName))
-            .map((secret) => [secret.envName, secret.secretName]),
-        ));
-      }
-      await sandbox.updateEnv(Object.fromEntries(
-        normalizedEntries.map((entry) => [entry.envName, entry.value]),
-      ));
-      environmentUpdated = true;
-
-      await ctx.runMutation(internal.projects.upsertSandboxEnvironmentVariablesInternal, {
-        authorId: identity.subject,
-        projectId: args.projectId,
-        variables: normalizedEntries.map((entry) => ({
-          envName: entry.envName,
-          updatedAt: Date.now(),
-        })),
-      });
-
-      const daytona = createDaytonaClient();
-      for (const secret of legacySecretsToReplace) {
-        await daytona.secret.delete(secret.secretId).catch(() => undefined);
-      }
-      return { importedCount: normalizedEntries.length, restarted: false };
-    } catch (error) {
-      if (!environmentUpdated && legacySecretsToReplace.length > 0) {
-        const sandbox = await createDaytonaClient().get(project.sandboxId).catch(() => undefined);
-        await sandbox?.updateSecrets(Object.fromEntries(
-          project.sandboxSecrets.map((secret) => [secret.envName, secret.secretName]),
-        )).catch(() => undefined);
-      }
-      if (error instanceof ConvexError) throw error;
-      throw new ConvexError({
-        code: "DAYTONA_ENV_UPDATE_FAILED",
-        message: errorMessage(error),
-      });
-    }
+    return project.sandboxProvider === "e2b"
+      ? await importE2BEnvironment(ctx, authorId, args.projectId, entries)
+      : await importDaytonaEnvironment(ctx, authorId, args.projectId, project, entries);
   },
 });
+
+async function removeE2BEnvironmentVariable(
+  ctx: ActionCtx,
+  authorId: string,
+  projectId: string,
+  envName: string,
+) {
+  return await withE2BEnvironmentLock(ctx, authorId, projectId, async (lock) => {
+    const lockedSecret = lock.project.sandboxSecrets.find((secret) => secret.envName === envName);
+    const lockedVariable = lock.project.sandboxEnvironmentVariables.find((variable) => variable.envName === envName);
+    if (!lockedSecret && !lockedVariable) return null;
+    let manifestUpdated = false;
+    let committed = false;
+    try {
+      const remaining = lock.project.sandboxSecrets.filter((secret) => secret.envName !== envName);
+      if (!await writeE2BManifest(lock, remaining)) {
+        throw new ConvexError({ code: "SANDBOX_ENVIRONMENT_UPDATE_LOCK_LOST" });
+      }
+      manifestUpdated = true;
+      await requireEnvironmentLock(lock);
+      await ctx.runMutation(internal.projects.removeSandboxEnvironmentVariableInternal, {
+        authorId,
+        projectId,
+        envName,
+        operationId: lock.operationId,
+      });
+      committed = true;
+      if (lockedSecret) await E2BSecret.destroy(lockedSecret.secretId);
+      return null;
+    } catch (error) {
+      const rollbackErrors: unknown[] = [];
+      if (manifestUpdated) {
+        try {
+          await writeE2BManifest(lock, lock.project.sandboxSecrets, async () => {
+            // Keep the secret reference so a failed provider deletion can be retried.
+            if (committed && lockedSecret) {
+              await ctx.runMutation(internal.projects.upsertSandboxSecretsInternal, {
+                authorId,
+                projectId,
+                operationId: lock.operationId,
+                secrets: [lockedSecret],
+              });
+            }
+          });
+        } catch (rollbackError) {
+          rollbackErrors.push(rollbackError);
+        }
+      }
+      const failure = rollbackErrors.length > 0
+        ? new AggregateError([error, ...rollbackErrors], "E2B environment deletion and rollback failed.")
+        : error;
+      throw new ConvexError({
+        code: "SANDBOX_ENV_DELETE_FAILED",
+        message: errorMessage(failure),
+      });
+    }
+  });
+}
+
+async function removeDaytonaEnvironmentVariable(
+  ctx: ActionCtx,
+  authorId: string,
+  projectId: string,
+  project: SandboxEnvironment,
+  envName: string,
+) {
+  const existingSecret = project.sandboxSecrets.find((secret) => secret.envName === envName);
+  const daytona = createDaytonaClient();
+  const sandbox = await ensureSandboxStarted(project.sandboxId);
+  const remaining = project.sandboxSecrets.filter((secret) => secret.envName !== envName);
+  const remainingMap = Object.fromEntries(remaining.map((secret) => [secret.envName, secret.secretName]));
+
+  try {
+    await sandbox.updateEnv({}, { unset: [envName] });
+    if (existingSecret) {
+      await sandbox.updateSecrets(remainingMap);
+      await daytona.secret.delete(existingSecret.secretId).catch((error: unknown) => {
+        if (!isSandboxNotFoundError(error)) throw error;
+      });
+    }
+    await ctx.runMutation(internal.projects.removeSandboxEnvironmentVariableInternal, {
+      authorId,
+      projectId,
+      envName,
+    });
+    return null;
+  } catch (error) {
+    throw new ConvexError({
+      code: "SANDBOX_ENV_DELETE_FAILED",
+      message: errorMessage(error),
+    });
+  }
+}
 
 export const removeSandboxEnvironmentVariable = action({
   args: {
@@ -1793,122 +1577,20 @@ export const removeSandboxEnvironmentVariable = action({
     envName: v.string(),
   },
   returns: v.null(),
-  handler: async (ctx, args) => {
-    const identity = await ctx.auth.getUserIdentity();
-    if (!identity) {
-      throw new ConvexError({ code: "UNAUTHORIZED" });
-    }
-
-    const project: SandboxEnvironmentContext = await ctx.runQuery(internal.projects.getSandboxEnvironmentInternal, {
-      authorId: identity.subject,
+  handler: async (ctx, args): Promise<null> => {
+    const authorId = await requireUserId(ctx);
+    const project = await ctx.runQuery(internal.projects.getSandboxEnvironmentInternal, {
+      authorId,
       projectId: args.projectId,
     });
     requireNativeProvider(project.sandboxProvider, "project environment variables");
-    const existingSecret = project.sandboxSecrets.find((secret) => secret.envName === args.envName);
-    const existingVariable = project.sandboxEnvironmentVariables.find((variable) => variable.envName === args.envName);
-    if (!existingSecret && !existingVariable) return null;
+    const exists = project.sandboxSecrets.some((secret) => secret.envName === args.envName)
+      || project.sandboxEnvironmentVariables.some((variable) => variable.envName === args.envName);
+    if (!exists) return null;
 
-    if (project.sandboxProvider === "e2b") {
-      const operationId = crypto.randomUUID();
-      const lockedProject: SandboxEnvironmentContext = await ctx.runMutation(
-        internal.projects.acquireSandboxEnvironmentUpdateInternal,
-        {
-          authorId: identity.subject,
-          projectId: args.projectId,
-          operationId,
-        },
-      );
-      const lockedSecret = lockedProject.sandboxSecrets.find((secret) => secret.envName === args.envName);
-      const lockedVariable = lockedProject.sandboxEnvironmentVariables.find((variable) => variable.envName === args.envName);
-      const remaining = lockedProject.sandboxSecrets.filter((secret) => secret.envName !== args.envName);
-      const previousManifest = JSON.stringify(Object.fromEntries(
-        lockedProject.sandboxSecrets.map((secret) => [secret.envName, secret.secretName]),
-      ));
-      let manifestUpdated = false;
-      let committed = false;
-      try {
-        if (!lockedSecret && !lockedVariable) return null;
-        const sandbox = await createProviderSandbox({ provider: "e2b", sandboxId: lockedProject.sandboxId });
-        await requireSandboxEnvironmentUpdate(ctx, identity.subject, args.projectId, operationId);
-        await sandbox.files.write(
-          E2B_ENV_MANIFEST,
-          JSON.stringify(Object.fromEntries(
-            remaining.map((secret) => [secret.envName, secret.secretName]),
-          )),
-        );
-        manifestUpdated = true;
-        await requireSandboxEnvironmentUpdate(ctx, identity.subject, args.projectId, operationId);
-        await ctx.runMutation(internal.projects.removeSandboxEnvironmentVariableInternal, {
-          authorId: identity.subject,
-          projectId: args.projectId,
-          envName: args.envName,
-          operationId,
-        });
-        committed = true;
-        if (lockedSecret) await E2BSecret.destroy(lockedSecret.secretId);
-        return null;
-      } catch (error) {
-        const rollbackErrors: unknown[] = [];
-        if (manifestUpdated) {
-          try {
-            const sandbox = await createProviderSandbox({ provider: "e2b", sandboxId: lockedProject.sandboxId });
-            if (await renewSandboxEnvironmentUpdate(ctx, identity.subject, args.projectId, operationId)) {
-              // Retain the secret reference for retry if provider deletion failed after the commit.
-              if (committed && lockedSecret) {
-                await ctx.runMutation(internal.projects.upsertSandboxSecretsInternal, {
-                  authorId: identity.subject,
-                  projectId: args.projectId,
-                  operationId,
-                  secrets: [lockedSecret],
-                });
-              }
-              await sandbox.files.write(E2B_ENV_MANIFEST, previousManifest);
-            }
-          } catch (rollbackError) {
-            rollbackErrors.push(rollbackError);
-          }
-        }
-        const failure = rollbackErrors.length > 0
-          ? new AggregateError([error, ...rollbackErrors], "E2B environment deletion and rollback failed.")
-          : error;
-        throw new ConvexError({
-          code: "E2B_ENV_DELETE_FAILED",
-          message: errorMessage(failure),
-        });
-      } finally {
-        await ctx.runMutation(internal.projects.releaseSandboxEnvironmentUpdateInternal, {
-          authorId: identity.subject,
-          projectId: args.projectId,
-          operationId,
-        }).catch(() => undefined);
-      }
-    }
-
-    const daytona = createDaytonaClient();
-    const sandbox = await ensureSandboxStarted(project.sandboxId);
-    const remaining = project.sandboxSecrets.filter((secret) => secret.envName !== args.envName);
-    const remainingMap = Object.fromEntries(remaining.map((secret) => [secret.envName, secret.secretName]));
-
-    try {
-      await sandbox.updateEnv({}, { unset: [args.envName] });
-      if (existingSecret) {
-        await sandbox.updateSecrets(remainingMap);
-        await daytona.secret.delete(existingSecret.secretId).catch((error: unknown) => {
-          if (!isSandboxNotFoundError(error)) throw error;
-        });
-      }
-      await ctx.runMutation(internal.projects.removeSandboxEnvironmentVariableInternal, {
-        authorId: identity.subject,
-        projectId: args.projectId,
-        envName: args.envName,
-      });
-      return null;
-    } catch (error) {
-      throw new ConvexError({
-        code: "DAYTONA_ENV_DELETE_FAILED",
-        message: errorMessage(error),
-      });
-    }
+    return project.sandboxProvider === "e2b"
+      ? await removeE2BEnvironmentVariable(ctx, authorId, args.projectId, args.envName)
+      : await removeDaytonaEnvironmentVariable(ctx, authorId, args.projectId, project, args.envName);
   },
 });
 
@@ -1918,38 +1600,28 @@ export const removeWithSandbox = action({
   },
   returns: v.null(),
   handler: async (ctx, args) => {
-    const identity = await ctx.auth.getUserIdentity();
-
-    if (!identity) {
-      throw new ConvexError({ code: "UNAUTHORIZED" });
-    }
-
+    const authorId = await requireUserId(ctx);
     const project = await ctx.runQuery(internal.projects.getForRemovalInternal, {
-      authorId: identity.subject,
+      authorId,
       projectId: args.projectId,
     });
 
     if (project.sandboxId) {
-      // Cost tracking covers only Daytona and E2B.
-      if (isNativeSandboxProvider(project.sandboxProvider)) {
-        await ctx.runMutation(internal.sandboxCosts.markPendingFinalizationInternal, {
-          authorId: identity.subject,
-          projectId: project.projectId,
-          sandboxId: project.sandboxId,
-          sandboxName: project.sandboxName,
-          repoFullName: project.repoFullName,
-          sandboxProvider: project.sandboxProvider,
-          sandboxCreatedAt: project.createdAt,
-        });
-      }
+      await ctx.runMutation(internal.sandboxCosts.markPendingFinalizationInternal, {
+        authorId,
+        projectId: project.projectId,
+        sandboxId: project.sandboxId,
+        sandboxName: project.sandboxName,
+        repoFullName: project.repoFullName,
+        sandboxProvider: project.sandboxProvider,
+        sandboxCreatedAt: project.createdAt,
+      });
       try {
         await deleteProviderSandbox(project.sandboxId, project.sandboxProvider);
       } catch (error) {
         if (!isSandboxNotFoundError(error)) {
           throw new ConvexError({
-            code: project.sandboxProvider === "e2b"
-              ? "E2B_SANDBOX_DELETE_FAILED"
-              : "DAYTONA_SANDBOX_DELETE_FAILED",
+            code: "SANDBOX_DELETE_FAILED",
             message: errorMessage(error),
           });
         }
@@ -1962,29 +1634,25 @@ export const removeWithSandbox = action({
       }
     }
 
-    if (project.sandboxSecrets.length > 0) {
-      for (const secret of project.sandboxSecrets) {
-        try {
-          if (project.sandboxProvider === "e2b") {
-            await E2BSecret.destroy(secret.secretId);
-          } else {
-            await createDaytonaClient().secret.delete(secret.secretId);
-          }
-        } catch (error) {
-          if (!isSandboxNotFoundError(error)) {
-            throw new ConvexError({
-              code: project.sandboxProvider === "e2b"
-                ? "E2B_SECRET_DELETE_FAILED"
-                : "DAYTONA_SECRET_DELETE_FAILED",
-              message: errorMessage(error),
-            });
-          }
+    for (const secret of project.sandboxSecrets) {
+      try {
+        if (project.sandboxProvider === "e2b") {
+          await E2BSecret.destroy(secret.secretId);
+        } else {
+          await createDaytonaClient().secret.delete(secret.secretId);
+        }
+      } catch (error) {
+        if (!isSandboxNotFoundError(error)) {
+          throw new ConvexError({
+            code: "SANDBOX_SECRET_DELETE_FAILED",
+            message: errorMessage(error),
+          });
         }
       }
     }
 
     await ctx.runMutation(internal.projects.removeInternal, {
-      authorId: identity.subject,
+      authorId,
       projectId: args.projectId,
     });
 
@@ -1999,27 +1667,15 @@ export const bindProvisionedSandbox = action({
   },
   returns: v.null(),
   handler: async (ctx, args) => {
-    const identity = await ctx.auth.getUserIdentity();
-
-    if (!identity) {
-      throw new ConvexError({ code: "UNAUTHORIZED" });
-    }
+    const authorId = await requireUserId(ctx);
 
     // Every failure before the binding mutation is a ConvexError, so a caller
     // can tell a rejected candidate (safe to delete) from a lost response.
     const { project, sandbox, e2bInfo, sandboxWorkDir } = await (async () => {
-      const project: {
-        projectId: string;
-        repoName: string;
-        cloneUrl: string;
-        sandboxProvider: SandboxProvider;
-      } = await ctx.runQuery(
-        internal.projects.getSandboxBindingTargetInternal,
-        {
-          authorId: identity.subject,
-          projectId: args.projectId,
-        },
-      );
+      const project = await ctx.runQuery(internal.projects.getSandboxBindingTargetInternal, {
+        authorId,
+        projectId: args.projectId,
+      });
       const sandbox = await createProviderSandbox({
         provider: project.sandboxProvider,
         sandboxId: args.sandboxId,
@@ -2030,7 +1686,7 @@ export const bindProvisionedSandbox = action({
         : undefined;
       const identityMatches = project.sandboxProvider === "e2b"
         ? sandbox.runtime.name === autoprSandboxName(project.projectId)
-          && e2bInfo?.metadata?.["autopr-project-id"] === project.projectId
+          && e2bInfo?.metadata?.[AUTOPR_PROJECT_LABEL] === project.projectId
         : sandbox.runtime instanceof SdkSandboxRuntime
           // SDK sandboxes carry only the project label; see SdkSandboxRuntime.
           ? sandbox.runtime.labels[AUTOPR_PROJECT_LABEL] === project.projectId
@@ -2042,11 +1698,7 @@ export const bindProvisionedSandbox = action({
         });
       }
 
-      const repoDirectory = sandboxRepositoryDirectoryName({
-        repoName: project.repoName,
-        repoUrl: project.cloneUrl,
-      });
-      const sandboxWorkDir = sandboxRepositoryPath(providerWorkDir(project.sandboxProvider), repoDirectory);
+      const sandboxWorkDir = defaultRepositoryPath(project);
       const status = await sandbox.git.status(sandboxWorkDir);
       if (!status.ok) throw new Error(status.output || "The sandbox repository is unavailable.");
       return { project, sandbox, e2bInfo, sandboxWorkDir };
@@ -2055,8 +1707,9 @@ export const bindProvisionedSandbox = action({
       throw new ConvexError({ code: "SANDBOX_BIND_FAILED", message: errorMessage(error) });
     });
 
+    // Readiness also starts cost tracking, which syncs E2B usage right away.
     await ctx.runMutation(internal.projects.markSandboxReadyInternal, {
-      authorId: identity.subject,
+      authorId,
       projectId: project.projectId,
       sandboxId: sandbox.id,
       sandboxProvider: project.sandboxProvider,
@@ -2067,88 +1720,5 @@ export const bindProvisionedSandbox = action({
       e2bMemoryMB: e2bInfo?.memoryMB,
     });
     return null;
-  },
-});
-
-export const ensureForGithubRepo = action({
-  args: {
-    githubUrl: v.string(),
-  },
-  returns: v.object({
-    projectId: v.string(),
-    reused: v.boolean(),
-    sandboxStatus: sandboxStatusValidator,
-    error: v.optional(v.string()),
-  }),
-  handler: async (ctx, args): Promise<EnsureProjectResult> => {
-    const identity = await ctx.auth.getUserIdentity();
-
-    if (!identity) {
-      throw new ConvexError({ code: "UNAUTHORIZED" });
-    }
-
-    let repo;
-    try {
-      repo = normalizeGithubUrl(args.githubUrl);
-    } catch (error) {
-      throw new ConvexError({
-        code: "INVALID_GITHUB_URL",
-        message: errorMessage(error),
-      });
-    }
-
-    const project: EnsuredProject = await ctx.runMutation(internal.projects.ensureForGithubRepoInternal, {
-      authorId: identity.subject,
-      ...repo,
-    });
-
-    if (!project.created) {
-      return {
-        projectId: project.projectId,
-        reused: true,
-        sandboxStatus: project.sandboxStatus,
-      };
-    }
-
-    try {
-      const sandbox = await bootstrapRepositorySandbox({
-        cacheKey: project.projectId,
-        repoUrl: repo.cloneUrl,
-        repoBranch: repo.repoBranch,
-        repoName: repo.repoName,
-      });
-
-      await ctx.runMutation(internal.projects.markSandboxReadyInternal, {
-        authorId: identity.subject,
-        projectId: project.projectId,
-        sandboxId: sandbox.sandboxId,
-        sandboxProvider: "daytona",
-        sandboxName: sandbox.sandboxName,
-        sandboxSnapshot: sandbox.sandboxSnapshot,
-        sandboxWorkDir: sandbox.sandboxWorkDir,
-      });
-
-      return {
-        projectId: project.projectId,
-        reused: false,
-        sandboxStatus: "ready",
-      };
-    } catch (error) {
-      const message = errorMessage(error);
-      const userMessage = `Could not create or clone the sandbox: ${message}`;
-
-      await ctx.runMutation(internal.projects.markSandboxFailedInternal, {
-        authorId: identity.subject,
-        projectId: project.projectId,
-        sandboxError: message,
-      });
-
-      return {
-        projectId: project.projectId,
-        reused: false,
-        sandboxStatus: "failed",
-        error: userMessage,
-      };
-    }
   },
 });

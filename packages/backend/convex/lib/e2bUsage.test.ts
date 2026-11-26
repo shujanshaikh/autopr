@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from "vite-plus/test";
-import { fetchE2BUsageEvents, mergeE2BExecutions } from "@autopr/backend/convex/lib/e2bUsage";
+import { fetchE2BUsageEvents, mergeE2BExecutions } from "./e2bUsage";
 
 const rawEvent = {
   id: "event-1", type: "sandbox.lifecycle.paused", timestamp: "2026-09-06T00:01:00Z",

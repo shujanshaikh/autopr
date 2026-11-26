@@ -1,17 +1,17 @@
+import { isNativeSandboxProvider, type SandboxProvider } from "@autopr/config/sandbox-providers";
 import { ConvexError, v } from "convex/values";
 
 import { internal } from "./_generated/api";
 import { internalMutation, internalQuery, query } from "./_generated/server";
-import type { MutationCtx } from "./_generated/server";
 import { requireUserId } from "./lib/auth";
 import { E2B_DEFAULT_CPU_COUNT, E2B_DEFAULT_MEMORY_MB, estimatedE2BPrice } from "./lib/e2bPricing";
 import { mergeE2BExecutions } from "./lib/e2bUsage";
+import { boundedError } from "./lib/errors";
 import { sandboxProviderValidator } from "./lib/sandboxProvider";
 
 const ACTIVE_SYNC_INTERVAL_MS = 5 * 60_000;
 const FINALIZATION_DELAYS_MS = [60_000, 5 * 60_000, 15 * 60_000, 60 * 60_000];
 const FINALIZATION_WINDOW_MS = 24 * 60 * 60_000;
-const shortError = (message: string) => message.slice(0, 700);
 
 function requireDaytonaOrganizationId() {
   const value = process.env.DAYTONA_ORGANIZATION_ID;
@@ -22,6 +22,17 @@ function requireDaytonaOrganizationId() {
     });
   }
   return value;
+}
+
+/**
+ * Costs are tracked only for Daytona (authoritative, from its analytics API)
+ * and E2B (estimated from lifecycle events). Other providers get no row.
+ */
+function costTrackingFields(provider: SandboxProvider) {
+  return {
+    daytonaOrganizationId: provider === "daytona" ? requireDaytonaOrganizationId() : undefined,
+    costSource: provider === "e2b" ? "estimated" as const : "authoritative" as const,
+  };
 }
 
 function nextFinalizationDelay(attempts: number) {
@@ -42,10 +53,9 @@ export const upsertWhenSandboxReadyInternal = internalMutation({
   },
   returns: v.null(),
   handler: async (ctx, args) => {
+    if (!isNativeSandboxProvider(args.sandboxProvider)) return null;
     const now = Date.now();
-    const daytonaOrganizationId = args.sandboxProvider === "daytona"
-      ? requireDaytonaOrganizationId()
-      : undefined;
+    const tracking = costTrackingFields(args.sandboxProvider);
     const existing = await ctx.db
       .query("sandboxCosts")
       .withIndex("by_sandbox_id", (q) => q.eq("sandboxId", args.sandboxId))
@@ -58,8 +68,7 @@ export const upsertWhenSandboxReadyInternal = internalMutation({
         sandboxName: args.sandboxName,
         repoFullName: args.repoFullName,
         sandboxProvider: args.sandboxProvider,
-        daytonaOrganizationId,
-        costSource: args.sandboxProvider === "e2b" ? "estimated" : "authoritative",
+        ...tracking,
         e2bCpuCount: args.e2bCpuCount ?? existing.e2bCpuCount,
         e2bMemoryMB: args.e2bMemoryMB ?? existing.e2bMemoryMB,
         status: "active",
@@ -77,8 +86,7 @@ export const upsertWhenSandboxReadyInternal = internalMutation({
         sandboxName: args.sandboxName,
         repoFullName: args.repoFullName,
         sandboxProvider: args.sandboxProvider,
-        daytonaOrganizationId,
-        costSource: args.sandboxProvider === "e2b" ? "estimated" : "authoritative",
+        ...tracking,
         e2bCpuCount: args.e2bCpuCount,
         e2bMemoryMB: args.e2bMemoryMB,
         e2bRunningMs: args.sandboxProvider === "e2b" ? 0 : undefined,
@@ -279,37 +287,28 @@ export const recordE2BUsageInternal = internalMutation({
   },
 });
 
-// Local controls only refresh provider usage. They must never accumulate wall-clock time.
-async function scheduleE2BUsageSync(ctx: MutationCtx, sandboxId: string, running: boolean) {
-  const row = await ctx.db.query("sandboxCosts")
-    .withIndex("by_sandbox_id", (q) => q.eq("sandboxId", sandboxId)).unique();
-  if (!row || row.sandboxProvider !== "e2b" || row.status !== "active") return;
-  const now = Date.now();
-  await ctx.db.patch(row._id, {
-    e2bState: running ? "running" : "paused",
-    lastSyncedAt: now,
-    nextSyncAt: now,
-    updatedAt: now,
-  });
-  await ctx.scheduler.runAfter(0, internal.sandboxCostActions.syncOneSandboxCost, {
-    sandboxId, finalize: false,
-  });
-}
-
-export const startE2BMeteringInternal = internalMutation({
-  args: { sandboxId: v.string() },
+/**
+ * Called whenever Autopr resumes or pauses an E2B sandbox. Local controls only
+ * refresh provider usage; they must never accumulate wall-clock time. Setting
+ * `lastSyncedAt` also rejects provider snapshots taken before this change.
+ */
+export const requestE2BUsageSyncInternal = internalMutation({
+  args: { sandboxId: v.string(), running: v.boolean() },
   returns: v.null(),
   handler: async (ctx, args) => {
-    await scheduleE2BUsageSync(ctx, args.sandboxId, true);
-    return null;
-  },
-});
-
-export const stopE2BMeteringInternal = internalMutation({
-  args: { sandboxId: v.string(), stoppedAt: v.number() },
-  returns: v.null(),
-  handler: async (ctx, args) => {
-    await scheduleE2BUsageSync(ctx, args.sandboxId, false);
+    const row = await ctx.db.query("sandboxCosts")
+      .withIndex("by_sandbox_id", (q) => q.eq("sandboxId", args.sandboxId)).unique();
+    if (!row || row.sandboxProvider !== "e2b" || row.status !== "active") return null;
+    const now = Date.now();
+    await ctx.db.patch(row._id, {
+      e2bState: args.running ? "running" : "paused",
+      lastSyncedAt: now,
+      nextSyncAt: now,
+      updatedAt: now,
+    });
+    await ctx.scheduler.runAfter(0, internal.sandboxCostActions.syncOneSandboxCost, {
+      sandboxId: args.sandboxId, finalize: false,
+    });
     return null;
   },
 });
@@ -339,7 +338,7 @@ export const recordSyncFailureInternal = internalMutation({
         : undefined
       : now + ACTIVE_SYNC_INTERVAL_MS;
     await ctx.db.patch(row._id, {
-      syncError: shortError(args.error),
+      syncError: boundedError(args.error),
       finalizationAttempts: attempts,
       nextSyncAt,
       updatedAt: now,
@@ -360,6 +359,7 @@ export const markPendingFinalizationInternal = internalMutation({
   },
   returns: v.null(),
   handler: async (ctx, args) => {
+    if (!isNativeSandboxProvider(args.sandboxProvider)) return null;
     const row = await ctx.db
       .query("sandboxCosts")
       .withIndex("by_sandbox_id", (q) => q.eq("sandboxId", args.sandboxId))
@@ -373,8 +373,7 @@ export const markPendingFinalizationInternal = internalMutation({
         sandboxName: args.sandboxName,
         repoFullName: args.repoFullName,
         sandboxProvider: args.sandboxProvider,
-        daytonaOrganizationId: args.sandboxProvider === "daytona" ? requireDaytonaOrganizationId() : undefined,
-        costSource: args.sandboxProvider === "e2b" ? "estimated" : "authoritative",
+        ...costTrackingFields(args.sandboxProvider),
         status: "pending_finalization",
         sandboxCreatedAt: args.sandboxCreatedAt,
         deletedAt: now,
@@ -405,24 +404,5 @@ export const listForCurrentUser = query({
       .withIndex("by_author", (q) => q.eq("authorId", authorId))
       .order("desc")
       .collect();
-  },
-});
-
-export const summaryForCurrentUser = query({
-  args: {},
-  handler: async (ctx) => {
-    const authorId = await requireUserId(ctx);
-    const rows = await ctx.db
-      .query("sandboxCosts")
-      .withIndex("by_author", (q) => q.eq("authorId", authorId))
-      .collect();
-    return {
-      totalKnownCost: rows.reduce((sum, row) => sum + (row.finalTotalPrice ?? row.latestTotalPrice ?? 0), 0),
-      activeKnownCost: rows
-        .filter((row) => row.status === "active")
-        .reduce((sum, row) => sum + (row.latestTotalPrice ?? 0), 0),
-      pendingCount: rows.filter((row) => row.status === "pending_finalization").length,
-      finalizedCount: rows.filter((row) => row.status === "finalized").length,
-    };
   },
 });

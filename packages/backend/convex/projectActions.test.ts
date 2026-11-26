@@ -1,4 +1,4 @@
-import { getFunctionName, type FunctionArgs } from "convex/server";
+import { getFunctionName } from "convex/server";
 import { beforeEach, describe, expect, it, vi } from "vite-plus/test";
 
 const mocks = vi.hoisted(() => ({
@@ -18,20 +18,15 @@ vi.mock("e2b", () => ({
   Secret: { create: mocks.createSecret, destroy: mocks.destroySecret },
 }));
 
+import { handlerOf } from "./lib/fakeDb.test-helper";
 import {
   importSandboxEnvironmentVariables as importAction,
   removeSandboxEnvironmentVariable as removeAction,
-} from "@autopr/backend/convex/projectActions";
-
-import type { api } from "@autopr/backend/convex/_generated/api";
+} from "./projectActions";
 
 // Exercise the registered actions with mocked provider and persistence boundaries.
-const importSandboxEnvironmentVariables = importAction as unknown as {
-  _handler: (ctx: unknown, args: FunctionArgs<typeof api.projectActions.importSandboxEnvironmentVariables>) => Promise<unknown>;
-};
-const removeSandboxEnvironmentVariable = removeAction as unknown as {
-  _handler: (ctx: unknown, args: FunctionArgs<typeof api.projectActions.removeSandboxEnvironmentVariable>) => Promise<unknown>;
-};
+const importSandboxEnvironmentVariables = handlerOf(importAction);
+const removeSandboxEnvironmentVariable = handlerOf(removeAction);
 
 function environmentContext() {
   const project = {
@@ -65,7 +60,7 @@ describe("E2B environment updates", () => {
       .mockRejectedValueOnce(new Error("provider rejected first secret"))
       .mockReturnValueOnce(lateSecret);
 
-    const imported = importSandboxEnvironmentVariables._handler(ctx, {
+    const imported = importSandboxEnvironmentVariables(ctx, {
       projectId: "project-1",
       entries: [{ envName: "FIRST", value: "first-value" }, { envName: "SECOND", value: "second-value" }],
     });
@@ -91,7 +86,7 @@ describe("E2B environment updates", () => {
     const write = vi.fn(async (_path: string, _data: string) => undefined);
     mocks.createSandbox.mockResolvedValue({ files: { write } });
 
-    await expect(removeSandboxEnvironmentVariable._handler(ctx, {
+    await expect(removeSandboxEnvironmentVariable(ctx, {
       projectId: "project-1", envName: "TOKEN",
     })).rejects.toThrow("database unavailable");
 
@@ -107,7 +102,7 @@ describe("E2B environment updates", () => {
     mocks.createSandbox.mockResolvedValue({ files: { write } });
     mocks.destroySecret.mockRejectedValueOnce(new Error("provider unavailable"));
 
-    await expect(removeSandboxEnvironmentVariable._handler(ctx, {
+    await expect(removeSandboxEnvironmentVariable(ctx, {
       projectId: "project-1", envName: "TOKEN",
     })).rejects.toThrow("provider unavailable");
 

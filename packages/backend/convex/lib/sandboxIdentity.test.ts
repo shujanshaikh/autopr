@@ -4,7 +4,7 @@ import {
   autoprSandboxLabels,
   autoprSandboxName,
   isExpectedAutoprSandbox,
-} from "@autopr/backend/convex/lib/sandboxIdentity";
+} from "./sandboxIdentity";
 
 describe("AutoPR sandbox identity", () => {
   const projectId = "c113125b-938c-409a-9d32-03b410f44330";

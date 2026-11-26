@@ -1,60 +1,14 @@
 import { ConvexError, v } from "convex/values";
 
-import { internalMutation, internalQuery, query } from "./_generated/server";
-import { IMAGE_URL_EXPIRES_IN_SECONDS, r2 } from "./imageUploads";
-import { requireUserId } from "./lib/auth";
-
-const MAX_ERROR_LENGTH = 700;
+import { internalMutation, internalQuery } from "./_generated/server";
+import { requireOwnedProject, requireOwnedThread } from "./lib/auth";
+import { boundedError } from "./lib/errors";
 
 const uploadStatusValidator = v.union(
   v.literal("uploading"),
   v.literal("uploaded"),
   v.literal("failed"),
 );
-
-export const getPlaybackUrl = query({
-  args: {
-    projectId: v.string(),
-    threadId: v.string(),
-    recordingId: v.string(),
-  },
-  returns: v.union(
-    v.object({
-      status: uploadStatusValidator,
-      url: v.optional(v.string()),
-      error: v.optional(v.string()),
-    }),
-    v.null(),
-  ),
-  handler: async (ctx, args) => {
-    const authorId = await requireUserId(ctx);
-    const thread = await ctx.db
-      .query("threads")
-      .withIndex("by_thread_id", (q) => q.eq("threadId", args.threadId))
-      .unique();
-
-    if (!thread || thread.authorId !== authorId || thread.projectId !== args.projectId) {
-      throw new ConvexError({ code: "UNAUTHORIZED" });
-    }
-
-    const artifact = await ctx.db
-      .query("recordingArtifacts")
-      .withIndex("by_thread_recording", (q) => q.eq("threadId", args.threadId).eq("recordingId", args.recordingId))
-      .first();
-
-    if (!artifact || artifact.authorId !== authorId || artifact.projectId !== args.projectId) {
-      return null;
-    }
-
-    return {
-      status: artifact.status,
-      url: artifact.status === "uploaded" && artifact.r2Key
-        ? await r2.getUrl(artifact.r2Key, { expiresIn: IMAGE_URL_EXPIRES_IN_SECONDS })
-        : undefined,
-      error: artifact.error,
-    };
-  },
-});
 
 export const getForUploadInternal = internalQuery({
   args: {
@@ -72,23 +26,9 @@ export const getForUploadInternal = internalQuery({
     v.null(),
   ),
   handler: async (ctx, args) => {
-    const thread = await ctx.db
-      .query("threads")
-      .withIndex("by_thread_id", (q) => q.eq("threadId", args.threadId))
-      .unique();
-
-    if (!thread || thread.authorId !== args.authorId || thread.projectId !== args.projectId) {
-      throw new ConvexError({ code: "UNAUTHORIZED" });
-    }
-
-    const project = await ctx.db
-      .query("projects")
-      .withIndex("by_project_id", (q) => q.eq("projectId", args.projectId))
-      .unique();
-
-    if (!project || project.authorId !== args.authorId) {
-      throw new ConvexError({ code: "UNAUTHORIZED" });
-    }
+    const thread = await requireOwnedThread(ctx, args.threadId, args.authorId);
+    if (thread.projectId !== args.projectId) throw new ConvexError({ code: "UNAUTHORIZED" });
+    await requireOwnedProject(ctx, args.projectId, args.authorId);
 
     const artifact = await ctx.db
       .query("recordingArtifacts")
@@ -254,7 +194,7 @@ export const markFailedInternal = internalMutation({
 
     await ctx.db.patch(artifact._id, {
       status: "failed",
-      error: args.error.slice(0, MAX_ERROR_LENGTH),
+      error: boundedError(args.error),
       updatedAt: Date.now(),
       uploadAttemptId: undefined,
     });

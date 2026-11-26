@@ -9,6 +9,18 @@ export const gitWorkflowActionValidator = v.union(
   v.literal("commit_push_create_pr"),
 );
 
+/** Every action that holds a thread's git lease: the phased workflow plus pull and branch rename. */
+export const gitMutationActionValidator = v.union(
+  v.literal("commit"),
+  v.literal("commit_push"),
+  v.literal("push_create_pr"),
+  v.literal("commit_push_create_pr"),
+  v.literal("push"),
+  v.literal("pull"),
+  v.literal("create_pr"),
+  v.literal("rename_branch"),
+);
+
 export const gitWorkflowPhaseValidator = v.union(
   v.literal("branch"),
   v.literal("validate"),
@@ -17,7 +29,7 @@ export const gitWorkflowPhaseValidator = v.union(
   v.literal("pull_request"),
 );
 
-export const gitWorkflowPhaseStatusValidator = v.union(
+const gitWorkflowPhaseStatusValidator = v.union(
   v.literal("running"),
   v.literal("succeeded"),
   v.literal("skipped"),
@@ -52,18 +64,9 @@ export const gitWorkflowPushResultValidator = v.object({
 
 export type GitWorkflowAction = Infer<typeof gitWorkflowActionValidator>;
 export type GitWorkflowPhase = Infer<typeof gitWorkflowPhaseValidator>;
-export type GitWorkflowPhaseStatus = Infer<typeof gitWorkflowPhaseStatusValidator>;
 export type GitWorkflowFailure = Infer<typeof gitWorkflowFailureValidator>;
 export type GitWorkflowPhaseResult = Infer<typeof gitWorkflowPhaseResultValidator>;
 export type GitWorkflowPushResult = Infer<typeof gitWorkflowPushResultValidator>;
-
-export const gitWorkflowPhases: GitWorkflowPhase[] = [
-  "branch",
-  "validate",
-  "commit",
-  "push",
-  "pull_request",
-];
 
 const actionPhases: Record<GitWorkflowAction, GitWorkflowPhase[]> = {
   commit: ["branch", "validate", "commit"],
