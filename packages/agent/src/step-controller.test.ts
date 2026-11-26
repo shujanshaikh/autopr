@@ -68,6 +68,43 @@ describe("agent step controller", () => {
     });
   });
 
+  it("reads Sandbox SDK failures and ignores their timings and replay names", () => {
+    const failing = [1.2, 0.8, 3.1].map((seconds) => toolStep({
+      toolName: "run",
+      input: { command: "pnpm test" },
+      output: { text: `FAILED exit=1 ${seconds}s cwd=/repo\noutput:\nboom` },
+    }));
+    expect(detectRepeatedToolLoop(failing)).toMatchObject({ kind: "repeated_failure", toolNames: ["run"] });
+
+    const unchanged = [0.1, 0.2, 0.3, 0.4, 0.5].map((seconds, index) => toolStep({
+      toolName: "run",
+      input: { command: "cat big.log" },
+      output: { text: `OK exit=0 ${seconds}s cwd=/repo\noutput:\nname=run_${String(index).repeat(32)} cursor=0 use=process_logs\nsame\n[900 bytes cut, use process_logs]` },
+    }));
+    expect(detectRepeatedToolLoop(unchanged)).toMatchObject({ kind: "repeated_result", repetitions: 5 });
+    const distinct = [0, 1, 2, 3, 4].map((index) => toolStep({
+      toolName: "run",
+      input: { command: "./queue next" },
+      output: { text: `OK exit=0 0.1s cwd=/repo\noutput:\njob run_${String(index).repeat(32)}` },
+    }));
+    expect(detectRepeatedToolLoop(distinct)).toBeUndefined();
+
+    // Output that only looks like replay metadata is the command's own output.
+    const lookalikes = [0, 1, 2, 3, 4].map((index) => toolStep({
+      toolName: "run",
+      input: { command: "./queue next" },
+      output: { text: `OK exit=0 0.1s cwd=/repo\noutput:\nname=run_${String(index).repeat(32)} cursor=0 use=process_logs\nqueued` },
+    }));
+    expect(detectRepeatedToolLoop(lookalikes)).toBeUndefined();
+
+    const pages = [0, 1, 2, 3, 4].map((index) => toolStep({
+      toolName: "read_file",
+      input: { path: "big.log" },
+      output: { text: `OK 0.1s\noutput:\nsha=ab lines=9000 nextOffset=200\nname=read_${String(index).repeat(32)} cursor=0 use=process_logs\n1: same` },
+    }));
+    expect(detectRepeatedToolLoop(pages)).toMatchObject({ kind: "repeated_result" });
+  });
+
   it("preserves compaction output and forces one tool-free recovery step", async () => {
     const compactedMessages = [{ role: "user" as const, content: "checkpoint" }];
     const basePrepare = vi.fn(async () => ({ messages: compactedMessages }));

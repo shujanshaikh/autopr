@@ -3,9 +3,8 @@
  * default request shape stays unchanged until an experiment proves itself.
  *
  * - compact-prompt: shorter system prompt that describes tools instead of restating their descriptions.
- * - compact-tool-output: read numbers every 10th line; bash drops headers the model already knows.
  */
-export const HARNESS_EXPERIMENTS = ["compact-prompt", "compact-tool-output"] as const;
+export const HARNESS_EXPERIMENTS = ["compact-prompt"] as const;
 
 export type HarnessExperiment = (typeof HARNESS_EXPERIMENTS)[number];
 

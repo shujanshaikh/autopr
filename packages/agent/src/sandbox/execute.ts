@@ -1,6 +1,5 @@
 import {
   getSandboxContext,
-  type DaytonaSandbox,
   type SandboxSessionOptions,
 } from "./index";
 
@@ -46,25 +45,6 @@ function joinPosix(base: string, relativePath: string): string {
   return normalizePosixPath(`${cleanBase}/${cleanRelative}`);
 }
 
-function posixDirname(path: string): string {
-  const normalized = normalizePosixPath(toPosixPath(path)).replace(/\/+$/, "");
-
-  if (normalized === "" || normalized === ".") {
-    return ".";
-  }
-
-  const slashIndex = normalized.lastIndexOf("/");
-  if (slashIndex === -1) {
-    return ".";
-  }
-
-  if (slashIndex === 0) {
-    return "/";
-  }
-
-  return normalized.slice(0, slashIndex) || "/";
-}
-
 function createCommandSessionId(ownerId?: string): string {
   const ownerSegment = ownerId ? `${ownerId}-` : "";
   return `autopr-${ownerSegment}${crypto.randomUUID()}`;
@@ -106,158 +86,6 @@ export function resolveSandboxPath(inputPath: string | undefined, sandboxWorkDir
 
   const path = toPosixPath(inputPath);
   return path.startsWith("/") ? normalizePosixPath(path) : joinPosix(workDir, path);
-}
-
-/**
- * Thrown when an agent-facing file tool targets a path outside the sandbox
- * workspace. File tools are jailed to the workspace so prompt-injected paths
- * like `/etc/passwd` or `../../home/...` cannot read or overwrite host files.
- */
-export class SandboxPathBoundaryError extends Error {
-  readonly code = "sandbox_path_boundary";
-
-  constructor(
-    readonly resolvedPath: string,
-    readonly allowedRoot: string,
-  ) {
-    super(
-      `Path ${resolvedPath} is outside the sandbox workspace (${allowedRoot}). ` +
-        "File tools are restricted to the workspace directory; stay inside it.",
-    );
-    this.name = "SandboxPathBoundaryError";
-  }
-}
-
-/** Lexical containment check: candidate must equal root or live under it. */
-export function isPathWithinRoot(candidatePath: string, root: string): boolean {
-  const candidate = normalizePosixPath(toPosixPath(candidatePath));
-  const normalizedRoot = normalizePosixPath(toPosixPath(root)).replace(/\/+$/, "") || "/";
-
-  if (normalizedRoot === "/") {
-    return candidate.startsWith("/");
-  }
-
-  return candidate === normalizedRoot || candidate.startsWith(`${normalizedRoot}/`);
-}
-
-/**
- * Canonicalizes paths on the sandbox host (symlinks resolved) without
- * requiring the paths to exist. A sandbox without a canonicalization utility
- * fails closed because lexical checks cannot detect a symlink escape.
- */
-async function canonicalizeRemotePaths(
-  paths: string[],
-  sandboxOptions?: SandboxSessionOptions,
-): Promise<string[]> {
-  const quotedPaths = paths.map((path) => shellQuote(path)).join(" ");
-  const command =
-    `for p in ${quotedPaths}; do ` +
-    `if command -v realpath >/dev/null 2>&1; then realpath -m -- "$p"; ` +
-    `elif command -v readlink >/dev/null 2>&1; then readlink -m -- "$p"; ` +
-    `else printf '%s\\n' 'realpath/readlink is required for workspace path safety' >&2; exit 127; fi; done`;
-  const result = await executeSandboxCommand(command, {
-    cwd: "/",
-    timeout: 30,
-    sandboxOptions,
-  });
-
-  if (result.timedOut || result.exitCode !== 0) {
-    throw new Error(
-      `Could not canonicalize sandbox paths: ${result.stderr ?? result.output ?? "unknown error"}`,
-    );
-  }
-
-  const output = result.stdout ?? result.output ?? "";
-  const lines = output.split("\n");
-  if (lines.at(-1) === "") {
-    lines.pop();
-  }
-
-  if (lines.length !== paths.length) {
-    throw new Error("Could not canonicalize sandbox paths: unexpected sandbox output.");
-  }
-
-  return lines;
-}
-
-const canonicalRootCache = new WeakMap<
-  DaytonaSandbox,
-  Map<string, Promise<string[]>>
->();
-
-async function canonicalizeRemoteRoots(
-  roots: string[],
-  sandboxOptions?: SandboxSessionOptions,
-) {
-  const { sandbox } = await getSandboxContext(sandboxOptions);
-  let sandboxCache = canonicalRootCache.get(sandbox);
-  if (!sandboxCache) {
-    sandboxCache = new Map();
-    canonicalRootCache.set(sandbox, sandboxCache);
-  }
-  const key = JSON.stringify(roots);
-  const cached = sandboxCache.get(key);
-  if (cached) return cached;
-
-  const pending = canonicalizeRemotePaths(roots, sandboxOptions);
-  sandboxCache.set(key, pending);
-  try {
-    return await pending;
-  } catch (error) {
-    if (sandboxCache.get(key) === pending) sandboxCache.delete(key);
-    throw error;
-  }
-}
-
-export interface ResolveJailedSandboxPathOptions {
-  workDir: string;
-  sandboxOptions?: SandboxSessionOptions;
-  /** Extra absolute roots (beyond workDir) that file tools may touch. */
-  extraAllowedRoots?: string[];
-}
-
-/**
- * Resolves an agent-supplied path and enforces the workspace jail: the
- * resolved path must be the workspace root (or an explicit extra root) or
- * live beneath it. The candidate and the roots are canonicalized on the
- * sandbox host first, so symlinks inside the workspace cannot be used to
- * escape it.
- */
-export async function resolveJailedSandboxPath(
-  inputPath: string | undefined,
-  options: ResolveJailedSandboxPathOptions,
-): Promise<string> {
-  const candidate = resolveSandboxPath(inputPath, options.workDir);
-
-  if (candidate.includes("\n") || candidate.includes("\r")) {
-    throw new SandboxPathBoundaryError(candidate, options.workDir);
-  }
-
-  const roots = [options.workDir, ...(options.extraAllowedRoots ?? [])].map((root) =>
-    resolveSandboxPath(root, options.workDir),
-  );
-
-  // Lexical fast path: reject obvious escapes without a sandbox round trip.
-  if (!roots.some((root) => isPathWithinRoot(candidate, root))) {
-    throw new SandboxPathBoundaryError(candidate, options.workDir);
-  }
-
-  // Canonical check: a symlink inside the workspace can still point outside
-  // it, so compare realpath output before trusting the candidate.
-  const [canonicalRoots, canonicalCandidates] = await Promise.all([
-    canonicalizeRemoteRoots(roots, options.sandboxOptions),
-    canonicalizeRemotePaths([candidate], options.sandboxOptions),
-  ]);
-  const canonicalCandidate = canonicalCandidates[0]!;
-
-  if (!canonicalRoots.some((root) => isPathWithinRoot(canonicalCandidate, root))) {
-    throw new SandboxPathBoundaryError(candidate, options.workDir);
-  }
-
-  // Operate on the canonical target, not the user-supplied symlink alias. This
-  // closes the check/use gap for existing symlinks and gives mutation queues a
-  // stable key when multiple workspace paths point at the same file.
-  return canonicalCandidate;
 }
 
 export function shellQuote(value: string): string {
@@ -331,17 +159,6 @@ export async function executeSandboxCommand(
     timedOut: result.timedOut,
     timeout: requestedTimeout,
   };
-}
-
-export async function ensureRemoteParentDirectory(
-  remotePath: string,
-  sandboxOptions?: SandboxSessionOptions,
-): Promise<void> {
-  await executeSandboxCommand(`mkdir -p ${shellQuote(posixDirname(remotePath))}`, {
-    cwd: "/",
-    timeout: 60,
-    sandboxOptions,
-  });
 }
 
 const REMOTE_FILE_MISSING_EXIT_CODE = 43;

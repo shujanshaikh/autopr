@@ -1,46 +1,155 @@
-import { beforeEach, describe, expect, it, vi } from "vite-plus/test";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vite-plus/test";
+import { createSandbox, type Sandbox } from "@opencoredev/sandbox-sdk";
+import { memory } from "@opencoredev/sandbox-sdk/memory";
+import type { ToolExecutionOptions, ToolSet } from "ai";
+import { createHash } from "node:crypto";
 
-const mocks = vi.hoisted(() => ({
-  daytona: vi.fn(() => ({ bash: { title: "daytona-bash" } })),
-  e2b: vi.fn(() => ({ bash: { title: "e2b-bash" } })),
-}));
+const mocks = vi.hoisted(() => ({ getSandboxContext: vi.fn() }));
 
-vi.mock("./providers/daytona", () => ({
-  createDaytonaTools: mocks.daytona,
-}));
-
-vi.mock("./providers/e2b", () => ({
-  createE2BTools: mocks.e2b,
+vi.mock("../sandbox", async (original) => ({
+  ...await original<typeof import("../sandbox")>(),
+  getSandboxContext: mocks.getSandboxContext,
 }));
 
 import { createSandboxTools } from "./index";
 
-describe("sandbox tool provider selection", () => {
-  beforeEach(() => {
-    vi.clearAllMocks();
+const SDK_TOOLS = ["run", "read_file", "write_file", "edit_file", "start_process", "process_logs", "stop_process"];
+const options: ToolExecutionOptions<Record<string, never>> = { toolCallId: "call", messages: [], context: {} };
+
+/** Runs an AI SDK tool to completion and returns its final text output. */
+async function call(tools: ToolSet, name: string, input: unknown): Promise<string> {
+  const result = tools[name]!.execute!(input, options) as AsyncIterable<{ text: string }>;
+  let text = "";
+  for await (const output of result) text = output.text;
+  return text;
+}
+
+describe("createSandboxTools", () => {
+  let box: Sandbox | undefined;
+
+  beforeEach(async () => {
+    box = await createSandbox(memory({
+      handlers: {
+        // A long-running server: prints once, then runs until it is stopped.
+        serve: async (command) => {
+          command.stdout("up\n");
+          await new Promise((resolve) => command.signal.addEventListener("abort", resolve));
+          return 0;
+        },
+      },
+    }));
+    await box.files.write("/workspace/repo/README.md", "# Repo\nold line\n");
   });
 
-  it("uses E2B tools only when the project selected E2B", () => {
-    const run = vi.fn();
-    const options = { subAgent: { run } };
-    const tools = createSandboxTools(
-      { provider: "e2b", sandboxId: "sandbox-1" },
-      options,
-    );
-
-    expect(tools).toEqual({ bash: { title: "e2b-bash" } });
-    expect(mocks.e2b).toHaveBeenCalledWith(
-      { provider: "e2b", sandboxId: "sandbox-1" },
-      options,
-    );
-    expect(mocks.daytona).not.toHaveBeenCalled();
+  afterEach(async () => {
+    await box?.destroy();
+    box = undefined;
   });
 
-  it("keeps Daytona as the backward-compatible default", () => {
-    const tools = createSandboxTools({ sandboxId: "sandbox-1" });
+  function useProvider(provider: "daytona" | "e2b" | "boat", workDir = "/workspace/repo") {
+    mocks.getSandboxContext.mockResolvedValue({ sandbox: box, provider, workDir });
+  }
 
-    expect(tools).toEqual({ bash: { title: "daytona-bash" } });
-    expect(mocks.daytona).toHaveBeenCalledOnce();
-    expect(mocks.e2b).not.toHaveBeenCalled();
+  it.each(["daytona", "e2b", "boat"] as const)("gives %s the same Sandbox SDK tools", async (provider) => {
+    useProvider(provider);
+    const tools = await createSandboxTools({ provider, cacheKey: "test" }, { subAgent: { run: vi.fn() } });
+    expect(Object.keys(tools)).toEqual([...SDK_TOOLS, "sub-agent"]);
+  });
+
+  it("adds the desktop only where the sandbox has one", async () => {
+    useProvider("daytona");
+    expect(Object.keys(await createSandboxTools({ provider: "daytona" }, { computer: {} }))).toContain("computer");
+    useProvider("boat");
+    expect(Object.keys(await createSandboxTools({ provider: "boat" }, { computer: {} }))).not.toContain("computer");
+  });
+
+  it("resolves paths from the working directory and keeps the agent inside it", async () => {
+    useProvider("boat");
+    const tools = await createSandboxTools({ provider: "boat" });
+
+    expect(await call(tools, "read_file", { path: "README.md" })).toContain("2: old line");
+    expect(await call(tools, "edit_file", { path: "README.md", find: "old line", replace: "new line" }))
+      .toMatch(/^OK /);
+    expect(await call(tools, "write_file", { path: "src/new.ts", content: "export {};\n" })).toMatch(/^OK /);
+    expect(await box!.files.read("/workspace/repo/README.md")).toBe("# Repo\nnew line\n");
+    expect(await box!.files.read("/workspace/repo/src/new.ts")).toBe("export {};\n");
+
+    expect(await call(tools, "read_file", { path: "../outside" })).toMatch(/^FAILED[\s\S]*escapes tool root/);
+    expect(await call(tools, "run", { command: "pwd" })).toContain("/workspace/repo");
+  });
+
+  it("keeps background process names apart between worktrees of one sandbox", async () => {
+    await box!.files.write("/workspace/a/.keep", "");
+    await box!.files.write("/workspace/b/.keep", "");
+    useProvider("boat", "/workspace/a");
+    const first = await createSandboxTools({ provider: "boat" });
+    useProvider("boat", "/workspace/b");
+    const second = await createSandboxTools({ provider: "boat" });
+
+    expect(await call(first, "start_process", { name: "dev", command: "serve" })).toMatch(/^OK /);
+    expect(await call(second, "start_process", { name: "dev", command: "serve" })).toMatch(/^OK /);
+    expect(await call(second, "stop_process", { name: "dev" })).toMatch(/^OK /);
+
+    const running = (await box!.processes()).filter((process) => process.status === "running");
+    expect(running).toHaveLength(1);
+    expect(await call(first, "process_logs", { name: "dev" })).toContain("up");
+    expect(await call(first, "stop_process", { name: "dev" })).toMatch(/^OK /);
+
+    // Names shaped like the SDK's output replays and names at the schema's length limit are scoped too.
+    for (const name of [`run_${"a".repeat(32)}`, "x".repeat(128)]) {
+      expect(await call(first, "start_process", { name, command: "serve" })).toMatch(/^OK /);
+      await call(second, "stop_process", { name });
+      expect((await box!.processes()).filter((process) => process.status === "running")).toHaveLength(1);
+      expect(await call(first, "stop_process", { name })).toMatch(/^OK /);
+    }
+  });
+
+  it("keeps background process names apart between threads in one checkout", async () => {
+    useProvider("boat");
+    const first = await createSandboxTools({ provider: "boat", cacheKey: "thread-a" });
+    const second = await createSandboxTools({ provider: "boat", cacheKey: "thread-b" });
+
+    expect(await call(first, "start_process", { name: "dev", command: "serve" })).toMatch(/^OK /);
+    expect(await call(second, "start_process", { name: "dev", command: "serve" })).toMatch(/^OK /);
+    expect(await call(second, "stop_process", { name: "dev" })).toMatch(/^OK /);
+    expect((await box!.processes()).filter((process) => process.status === "running")).toHaveLength(1);
+    expect(await call(first, "stop_process", { name: "dev" })).toMatch(/^OK /);
+  });
+
+  it("reads a background process whose name looks like an output replay", async () => {
+    useProvider("boat");
+    const tools = await createSandboxTools({ provider: "boat" });
+    const name = `run_${"b".repeat(32)}`;
+
+    expect(await call(tools, "start_process", { name, command: "serve" })).toMatch(/^OK /);
+    expect(await call(tools, "process_logs", { name })).toContain("up");
+    expect(await call(tools, "stop_process", { name })).toMatch(/^OK /);
+  });
+
+  it("never maps a short name onto a hashed long one", async () => {
+    useProvider("boat");
+    const tools = await createSandboxTools({ provider: "boat" });
+    const long = "x".repeat(128);
+    const lookalike = `h${createHash("sha256").update(long).digest("hex").slice(0, 32)}`;
+
+    expect(await call(tools, "start_process", { name: long, command: "serve" })).toMatch(/^OK /);
+    await call(tools, "stop_process", { name: lookalike });
+    expect((await box!.processes()).filter((process) => process.status === "running")).toHaveLength(1);
+    expect(await call(tools, "stop_process", { name: long })).toMatch(/^OK /);
+  });
+
+  it("applies parallel edits to one file in turn", async () => {
+    // A relative root resolves against /workspace, as the SDK resolves it.
+    useProvider("boat", "repo");
+    await box!.files.write("/workspace/repo/a.ts", "one\ntwo\n");
+    const tools = await createSandboxTools({ provider: "boat" });
+
+    const results = await Promise.all([
+      call(tools, "edit_file", { path: "a.ts", find: "one", replace: "ONE" }),
+      call(tools, "edit_file", { path: "/workspace/repo/a.ts", find: "two", replace: "TWO" }),
+    ]);
+
+    expect(results.every((result) => result.startsWith("OK "))).toBe(true);
+    expect(await box!.files.read("/workspace/repo/a.ts")).toBe("ONE\nTWO\n");
   });
 });

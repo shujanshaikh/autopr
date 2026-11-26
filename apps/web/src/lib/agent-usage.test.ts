@@ -60,6 +60,10 @@ describe("createAssistantUsageMetadata", () => {
             { type: "tool-call", toolName: "bash" },
             { type: "tool-result", toolName: "read" },
             { type: "tool-error", toolName: "bash" },
+            { type: "tool-call", toolName: "run" },
+            { type: "tool-result", toolName: "run", output: { text: "FAILED exit=1 0.2s\noutput:\nboom" } },
+            { type: "tool-call", toolName: "run" },
+            { type: "tool-result", toolName: "run", output: { text: "OK exit=0 0.1s\noutput:\nok" } },
           ],
         },
         { usage: { inputTokens: 20, outputTokens: 4 }, content: [{ type: "text" }] },
@@ -81,6 +85,7 @@ describe("createAssistantUsageMetadata", () => {
     expect(metadata.tools).toEqual({
       read: { calls: 2, errors: 0 },
       bash: { calls: 1, errors: 1 },
+      run: { calls: 2, errors: 1 },
     });
   });
 });

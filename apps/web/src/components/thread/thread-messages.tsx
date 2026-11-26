@@ -44,6 +44,7 @@ import {
   readAssistantRunMetadata,
 } from "#/lib/assistant-message-metadata";
 import { calculateCodexUsageCost } from "#/lib/codex-models";
+import { toLegacyToolPart } from "#/lib/sandbox-sdk-tool-parts";
 import {
   Tool,
   ToolContent,
@@ -540,7 +541,7 @@ export function ThreadMessages({
     ) : null}
   
     {keyedMessages.map(({ message, messageKey }) => {
-      const filteredParts = message.parts.filter(Boolean);
+      const filteredParts = message.parts.filter(Boolean).map(toLegacyToolPart);
       type GroupedItem =
         | { kind: "single"; part: (typeof filteredParts)[number]; stableKey: string }
         | { kind: "explore-group"; tools: { part: (typeof filteredParts)[number]; stableKey: string }[] };

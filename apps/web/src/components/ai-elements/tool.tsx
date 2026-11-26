@@ -1502,7 +1502,11 @@ export const ToolOutput = ({
   let body: ReactNode;
 
   if (errorText) {
-    body = <div className="py-0.5 text-[12px] leading-relaxed text-destructive">{errorText}</div>;
+    body = (
+      <div className="max-h-[min(40vh,320px)] overflow-auto whitespace-pre-wrap break-words py-0.5 text-[12px] leading-relaxed text-destructive">
+        {errorText}
+      </div>
+    );
   } else if (slug === "bash" && !output) {
     body = <div className="font-sans text-[12px] leading-relaxed text-muted-foreground/60">No output</div>;
   } else if (computerContentDetails) {

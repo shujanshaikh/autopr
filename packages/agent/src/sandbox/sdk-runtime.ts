@@ -17,8 +17,6 @@ import {
 import { SandboxRuntimeNotStartedError } from "./errors";
 
 const IDLE_TIMEOUT_MS = 15 * 60_000;
-const MAX_LOG_TAIL_CHARS = 64 * 1_024;
-const MAX_LOG_PAGES = 200;
 
 const LIFECYCLE_TIMEOUT_MS = 3 * 60_000;
 const LIFECYCLE_POLL_MS = 2_000;
@@ -98,7 +96,7 @@ function isMissingProcess(error: unknown) {
 /**
  * A Sandbox SDK sandbox behind the runtime surface Autopr's tools use. It has no
  * desktop or previews. Background commands run as SDK processes, which keep their
- * logs in the sandbox and accept no stdin.
+ * logs in the sandbox.
  */
 export class SdkSandboxRuntime {
   readonly snapshot = undefined;
@@ -228,41 +226,6 @@ export class SdkSandboxRuntime {
       await this.box.start(command.command, { name: sessionId });
       return { cmdId: sessionId, stdout: "", stderr: "", output: "" };
     },
-    getSessionCommand: async (sessionId: string, commandId: string) => {
-      const info = (await this.box.processes()).find((process) => process.name === sessionId);
-      if (!info || commandId !== sessionId) {
-        throw new Error(`Command ${commandId} was not found in session ${sessionId}.`);
-      }
-      return {
-        id: commandId,
-        command: info.command,
-        exitCode: info.status === "running" || info.status === "starting" ? undefined : info.exitCode ?? 1,
-      };
-    },
-    getSessionCommandLogs: async (sessionId: string) => {
-      const process = this.box.process(sessionId);
-      let output = "";
-      let after: string | undefined;
-      for (let page = 0; page < MAX_LOG_PAGES; page += 1) {
-        const logs = await process.logs({ after });
-        output = (output + logs.text).slice(-MAX_LOG_TAIL_CHARS);
-        after = logs.nextCursor;
-        if (!logs.truncated) break;
-      }
-      return { output, stdout: output, stderr: "" };
-    },
-    sendSessionCommandInput: async (): Promise<void> => {
-      throw new Error(`${sandboxProviderLabel(this.provider)} background commands do not accept input.`);
-    },
-    listSessions: async () =>
-      (await this.box.processes()).map((process) => ({
-        sessionId: process.name,
-        commands: [{
-          id: process.name,
-          command: process.command,
-          exitCode: process.status === "running" || process.status === "starting" ? undefined : process.exitCode ?? 1,
-        }],
-      })),
     deleteSession: async (sessionId: string) => {
       await this.box.process(sessionId).stop().catch((error: unknown) => {
         if (!isMissingProcess(error)) throw error;

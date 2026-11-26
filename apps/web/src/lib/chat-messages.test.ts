@@ -1,4 +1,5 @@
-import { convertToModelMessages } from "ai";
+import { convertToModelMessages, tool } from "ai";
+import { z } from "zod";
 import { describe, expect, it } from "vite-plus/test";
 
 import {
@@ -252,6 +253,21 @@ describe("chat message persistence helpers", () => {
     expect(sanitizeStoppedAssistantParts(parts)).toEqual([parts[1]]);
   });
 
+  it("removes a tool that was still streaming output when the run stopped", () => {
+    const parts = [
+      {
+        type: "tool-run",
+        toolCallId: "run-streaming",
+        state: "output-available",
+        preliminary: true,
+        input: { command: "pnpm test" },
+        output: { text: "partial chunk" },
+      },
+    ] as Parameters<typeof sanitizeStoppedAssistantParts>[0];
+
+    expect(sanitizeStoppedAssistantParts(parts)).toEqual([]);
+  });
+
   it("compacts long file mutation payloads before model conversion", () => {
     const longContent = "x".repeat(5_000);
     const message = {
@@ -345,6 +361,62 @@ describe("chat message persistence helpers", () => {
     expect(toolCall.input.edits[0].newText).toContain("edit.edits[0].newText omitted from model prompt");
     expect(toolResult.output.value.details.diff.patch).toBe(longText);
     expect(toolResult.output.value.details.diff.patchChars).toBe(5_000);
+  });
+
+  it("compacts long sandbox SDK file tool inputs", () => {
+    const longText = "z".repeat(5_000);
+    const compacted = compactPromptMessagesForModel([
+      {
+        role: "assistant",
+        content: [
+          {
+            type: "tool-call",
+            toolName: "write_file",
+            toolCallId: "tool-1",
+            input: { path: "src/index.ts", content: longText },
+          },
+          {
+            type: "tool-call",
+            toolName: "edit_file",
+            toolCallId: "tool-2",
+            input: { path: "src/index.ts", find: longText, replace: "short" },
+          },
+        ],
+      },
+    ]);
+    const [writeCall, editCall] = compacted[0]!.content as { input: Record<string, unknown> }[];
+
+    expect(writeCall!.input.content).toContain("write_file.content omitted from model prompt");
+    expect(editCall!.input.find).toContain("edit_file.find omitted from model prompt");
+    expect(editCall!.input.replace).toBe("short");
+  });
+
+  it("saves Sandbox SDK results in the shape their toModelOutput reads", async () => {
+    const parts = responseMessagesToAssistantParts([
+      {
+        role: "assistant",
+        content: [{ type: "tool-call", toolCallId: "run-1", toolName: "run", input: { command: "pwd" } }],
+      },
+      {
+        role: "tool",
+        content: [{
+          type: "tool-result",
+          toolCallId: "run-1",
+          toolName: "run",
+          output: { type: "text", value: "OK exit=0 0.1s\noutput:\n/repo" },
+        }],
+      },
+    ]);
+
+    expect(parts[0]).toMatchObject({ toolName: "run", output: { text: "OK exit=0 0.1s\noutput:\n/repo" } });
+
+    // The SDK's tools turn their `{ text }` output into the model's text, as here.
+    const run = tool({
+      inputSchema: z.object({ command: z.string() }),
+      toModelOutput: ({ output }: { output: { text: string } }) => ({ type: "text" as const, value: output.text }),
+    });
+    const messages = await convertToModelMessages([{ role: "assistant", parts }], { tools: { run } });
+    expect(JSON.stringify(messages)).toContain("OK exit=0 0.1s\\noutput:\\n/repo");
   });
 
   it("keeps reasoning provider metadata so the next turn can replay it", async () => {

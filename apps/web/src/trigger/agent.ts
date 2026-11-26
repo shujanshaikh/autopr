@@ -224,7 +224,7 @@ async function runAgentTask(
   const experiments = agentHarnessExperiments();
   const harness = new CodingHarness({
     ...sandboxOptions,
-    ...agentToolSettings({ ...options, computerUseEnabled, demoEnabled: demoRecordingEnabled }, subAgentBinding.run, experiments),
+    ...agentToolSettings({ ...options, computerUseEnabled, demoEnabled: demoRecordingEnabled }, subAgentBinding.run),
     experiments,
     modelId: options.model.modelId,
     modelProviderName: options.model.provider === "xai" ? "SuperGrok subscription" : "ChatGPT / Codex subscription",

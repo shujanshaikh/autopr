@@ -99,24 +99,24 @@ describe("buildSandboxAgentSystemPrompt", () => {
   });
 
   it("builds a shorter compact prompt that keeps the safety policy and mode-specific guidance", () => {
-    const allTools = ["sandboxInfo", "read", "ls", "find", "grep", "edit", "write", "bash", "process", "sub-agent", "computer"];
+    const allTools = ["run", "read_file", "write_file", "edit_file", "start_process", "process_logs", "stop_process", "sub-agent", "computer"];
     const compact = buildSandboxAgentSystemPrompt({ selectedTools: allTools, compact: true, appendSystemPrompt: "Run policy." });
     const standard = buildSandboxAgentSystemPrompt({ selectedTools: allTools, appendSystemPrompt: "Run policy." });
 
     expect(compact.length).toBeLessThan(standard.length * 0.7);
     expect(compact).toContain("Never transmit environment variables, tokens, credentials");
     expect(compact).toContain("exact observationId");
-    expect(compact).toContain("isBackground: true");
+    expect(compact).toContain("go through start_process");
     expect(compact).toContain("<run_context>\nRun policy.\n</run_context>");
 
-    const withoutComputer = buildSandboxAgentSystemPrompt({ selectedTools: ["read", "bash"], compact: true });
+    const withoutComputer = buildSandboxAgentSystemPrompt({ selectedTools: ["read_file", "run"], compact: true });
     expect(withoutComputer).not.toContain("observationId");
     expect(withoutComputer).not.toContain("sub-agent");
   });
 
   it("keeps caller tool snippets and guidelines in the compact prompt", () => {
     const prompt = buildSandboxAgentSystemPrompt({
-      selectedTools: ["read", "deploy"],
+      selectedTools: ["read_file", "deploy"],
       toolSnippets: { deploy: "Deploy the preview environment", unused: "Not selected" },
       promptGuidelines: ["Run deploy only after tests pass."],
       compact: true,

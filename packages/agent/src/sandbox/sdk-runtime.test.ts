@@ -62,18 +62,12 @@ describe("SdkSandboxRuntime", () => {
     await expect(sandbox.process.executeSessionCommand("autopr-run-1", { command: "printf started", runAsync: true }))
       .resolves.toMatchObject({ cmdId: "autopr-run-1" });
     await sandbox.box.process("autopr-run-1").wait({ timeoutMs: 5_000 });
-    expect(await sandbox.process.listSessions()).toEqual([{
-      sessionId: "autopr-run-1",
-      commands: [{ id: "autopr-run-1", command: "printf started", exitCode: 0 }],
-    }]);
-    await expect(sandbox.process.getSessionCommand("autopr-run-1", "autopr-run-1")).resolves.toMatchObject({ exitCode: 0 });
-    expect((await sandbox.process.getSessionCommandLogs("autopr-run-1")).output).toContain("started");
+    expect((await sandbox.box.process("autopr-run-1").logs()).text).toContain("started");
     await expect(sandbox.process.deleteSession("autopr-run-1")).resolves.toEqual({ sessionId: "autopr-run-1" });
   });
 
-  it("refuses stdin and ignores unknown sessions on delete", async () => {
+  it("ignores unknown sessions on delete", async () => {
     const sandbox = await create();
-    await expect(sandbox.process.sendSessionCommandInput()).rejects.toThrow("Boat background commands do not accept input.");
     await expect(sandbox.process.deleteSession("missing")).resolves.toEqual({ sessionId: "missing" });
   });
 

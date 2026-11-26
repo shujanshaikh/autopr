@@ -1,3 +1,4 @@
+import { toLegacyToolPart } from "./sandboxSdkToolParts";
 import { computeWordDiffRanges, toSegments, type DiffSegment } from "./wordDiff";
 
 export type DiffLineType = "context" | "add" | "delete" | "meta" | "hunk";
@@ -209,8 +210,11 @@ export function extractDiffEntries(messages: readonly unknown[]): DiffEntry[] {
       continue;
     }
     for (let index = 0; index < messageValue.parts.length; index += 1) {
-      const part = messageValue.parts[index];
-      if (!isRecord(part) || !["edit", "write"].includes(toolSlug(part))) continue;
+      const rawPart = messageValue.parts[index];
+      const part = isRecord(rawPart) && typeof rawPart.type === "string"
+        ? toLegacyToolPart({ ...rawPart, type: rawPart.type })
+        : null;
+      if (!part || !["edit", "write"].includes(toolSlug(part))) continue;
       const output = isRecord(part.output) ? part.output : null;
       const details = output && isRecord(output.details) ? output.details : null;
       const diff = details && isRecord(details.diff) ? details.diff : null;

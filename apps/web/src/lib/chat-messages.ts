@@ -1,5 +1,6 @@
 import { isToolUIPart, type ModelMessage, type UIMessage } from "ai";
 import { compactAssistantPartsForModel } from "./agent-message-compaction";
+import { isSandboxSdkToolName } from "./sandbox-sdk-tool-parts";
 
 export type StoredMessageRow = {
   messageId: string;
@@ -267,11 +268,7 @@ export function sanitizeAssistantPartsForPersistence(parts: UIMessage["parts"]):
 }
 
 function isCompleteToolPart(part: UIMessage["parts"][number]) {
-  return (
-    isToolUIPart(part) &&
-    "state" in part &&
-    TERMINAL_TOOL_STATES.has(part.state)
-  );
+  return isToolUIPart(part) && hasFinalToolState(part);
 }
 
 function normalizeStoppedAssistantPart(part: UIMessage["parts"][number]): UIMessage["parts"][number] | null {
@@ -325,6 +322,11 @@ const TERMINAL_TOOL_STATES = new Set([
   "output-error",
 ]);
 
+/** A streamed (preliminary) result is still running, so it is not final. */
+function hasFinalToolState(part: UIMessage["parts"][number]) {
+  return TERMINAL_TOOL_STATES.has(partState(part) ?? "") && !("preliminary" in part && part.preliminary === true);
+}
+
 function partState(part: UIMessage["parts"][number]): string | undefined {
   return "state" in part && typeof part.state === "string" ? part.state : undefined;
 }
@@ -340,7 +342,7 @@ function isToolPartLike(part: UIMessage["parts"][number]) {
 }
 
 function isIncompleteToolPart(part: UIMessage["parts"][number]) {
-  return isToolPartLike(part) && !TERMINAL_TOOL_STATES.has(partState(part) ?? "");
+  return isToolPartLike(part) && !hasFinalToolState(part);
 }
 
 function textPartValue(part: UIMessage["parts"][number] | undefined) {
@@ -363,8 +365,8 @@ function isPersistedPartMoreComplete(
   const persistedState = partState(persistedPart);
   if (
     isToolPartLike(persistedPart) &&
-    TERMINAL_TOOL_STATES.has(persistedState ?? "") &&
-    !TERMINAL_TOOL_STATES.has(currentState ?? "")
+    hasFinalToolState(persistedPart) &&
+    !hasFinalToolState(currentPart)
   ) {
     return true;
   }
@@ -495,9 +497,13 @@ function applyToolResultToParts(
           input,
           state: "output-available",
           output:
-            toolOutput?.type === "text" || toolOutput?.type === "json" || toolOutput?.type === "content"
-              ? toolOutput.value
-              : result.output,
+            // A Sandbox SDK tool's output is `{ text }`, and its toModelOutput reads
+            // `text` when a later turn rebuilds this message for the model.
+            toolOutput?.type === "text" && isSandboxSdkToolName(result.toolName)
+              ? { text: toolOutput.value }
+              : toolOutput?.type === "text" || toolOutput?.type === "json" || toolOutput?.type === "content"
+                ? toolOutput.value
+                : result.output,
         };
 
   if (existingIndex === undefined) {

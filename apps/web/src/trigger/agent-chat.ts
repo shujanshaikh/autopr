@@ -200,12 +200,12 @@ export const agentChatTask = chat.agent({
   onBoot: () => {
     turnState.init({});
   },
-  tools: ({ chatId, clientData }) => {
+  tools: async ({ chatId, clientData }) => {
     const trusted = requireClientData(clientData, chatId);
     const binding = createSubAgentBinding();
-    const tools = createSandboxTools(
+    const tools = await createSandboxTools(
       sandboxOptions(trusted),
-      agentToolSettings(trusted, binding.run, agentHarnessExperiments()),
+      agentToolSettings(trusted, binding.run),
     );
     subAgentBindings.set(tools, binding);
     return tools;
@@ -306,7 +306,7 @@ export const agentChatTask = chat.agent({
     const experiments = agentHarnessExperiments();
     const harness = new CodingHarness({
       ...sandboxOptions(trusted),
-      ...agentToolSettings(trusted, subAgentBinding.run, experiments),
+      ...agentToolSettings(trusted, subAgentBinding.run),
       experiments,
       modelId: trusted.model.modelId,
       modelProviderName: trusted.model.provider === "xai" ? "SuperGrok subscription" : "ChatGPT / Codex subscription",

@@ -1,5 +1,5 @@
-import { parseHarnessExperiments, type HarnessExperiment } from "@autopr/agent";
-import type { DaytonaToolsOptions, RunSubAgent } from "@autopr/agent/tools";
+import { parseHarnessExperiments } from "@autopr/agent";
+import type { RunSubAgent, SandboxToolsSettings } from "@autopr/agent/tools";
 
 /** Reads the opt-in harness experiments enabled for this worker. */
 export function agentHarnessExperiments() {
@@ -11,10 +11,9 @@ export function agentToolSettings(settings: {
   computerUseEnabled?: boolean;
   subAgentsEnabled?: boolean;
   demoEnabled?: boolean;
-}, runSubAgent: RunSubAgent, experiments: readonly HarnessExperiment[] = []): DaytonaToolsOptions {
+}, runSubAgent: RunSubAgent): SandboxToolsSettings {
   return {
     computer: settings.computerUseEnabled === false ? false : { recordingEnabled: Boolean(settings.demoEnabled) },
     subAgent: settings.subAgentsEnabled === false ? false : { run: runSubAgent },
-    compactOutput: experiments.includes("compact-tool-output"),
   };
 }
