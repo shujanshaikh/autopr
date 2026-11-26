@@ -1,5 +1,5 @@
-import type { ThreadGitStatus } from "@autopr/backend/convex/lib/gitStatus";
-import type { GitWorkflowAction } from "@autopr/backend/convex/lib/gitWorkflow";
+import type { ThreadGitStatus } from "./gitStatus";
+import type { GitWorkflowAction } from "./gitWorkflow";
 
 export type ThreadGitAction = GitWorkflowAction | "pull" | "view_pr";
 

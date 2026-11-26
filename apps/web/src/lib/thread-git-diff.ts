@@ -1,11 +1,5 @@
 import { fetchJson } from "#/lib/fetch-json";
-
-export type ThreadGitFileDiff = {
-  file: string;
-  patch: string;
-  patchOmitted: boolean;
-  status: "added" | "deleted" | "modified";
-};
+import type { ThreadGitFileDiff } from "#/lib/thread-git-status-server";
 
 export async function fetchThreadGitFileDiff(options: {
   projectId: string;

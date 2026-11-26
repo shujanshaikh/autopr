@@ -1,6 +1,15 @@
-import { isToolUIPart, type ModelMessage, type UIMessage } from "ai";
+import {
+  COMPUTER_METADATA_PREFIX,
+  isDemoRecordingMetadata,
+  type DemoRecordingMetadata,
+} from "@autopr/shared/agent-contract";
+import { hasFinalToolState } from "@autopr/shared/assistant-parts";
+import { isSandboxSdkToolName } from "@autopr/shared/sandbox-tool-parts";
+import { isContentDetailsOutput } from "@autopr/shared/tool-parts";
+import { getToolName, isToolUIPart, type ModelMessage, type UIMessage } from "ai";
+
+import { isRecord } from "#/lib/is-record";
 import { compactAssistantPartsForModel } from "./agent-message-compaction";
-import { isSandboxSdkToolName } from "./sandbox-sdk-tool-parts";
 
 export type StoredMessageRow = {
   messageId: string;
@@ -23,21 +32,9 @@ export function toUIMessage(row: StoredMessageRow): UIMessage {
   };
 }
 
-function isRecord(value: unknown): value is Record<string, unknown> {
-  return typeof value === "object" && value !== null && !Array.isArray(value);
+function isComputerToolPart(part: UIMessage["parts"][number]) {
+  return isToolUIPart(part) && getToolName(part) === "computer";
 }
-
-function toolNameFromPart(part: UIMessage["parts"][number]): string | undefined {
-  if (part.type === "dynamic-tool" && "toolName" in part) {
-    return typeof part.toolName === "string" ? part.toolName : undefined;
-  }
-
-  return part.type.startsWith("tool-")
-    ? part.type.slice("tool-".length)
-    : undefined;
-}
-
-export const COMPUTER_METADATA_PREFIX = "AUTOPR_COMPUTER_METADATA ";
 
 const SCREENSHOT_PAYLOAD_KEYS = new Set(["base64", "data", "image", "screenshot"]);
 const MIN_SCREENSHOT_PAYLOAD_CHARS = 1024;
@@ -82,35 +79,6 @@ function sanitizeScreenshotPayloads(value: unknown, isScreenshotContext = false)
   }
 
   return next;
-}
-
-export interface DemoRecordingMetadata {
-  type: "daytona_recording";
-  id: string;
-  title?: string;
-  fileName?: string;
-  filePath?: string;
-  status?: string;
-  startTime?: string;
-  endTime?: string;
-  durationSeconds?: number;
-  sizeBytes?: number;
-  url?: string;
-  contentType?: string;
-}
-
-export function isDemoRecordingMetadata(value: unknown): value is DemoRecordingMetadata {
-  return (
-    isRecord(value) &&
-    value.type === "daytona_recording" &&
-    typeof value.id === "string"
-  );
-}
-
-function isContentDetailsOutput(
-  value: unknown,
-): value is { content: string; details: Record<string, unknown> } {
-  return isRecord(value) && typeof value.content === "string" && isRecord(value.details);
 }
 
 function parseComputerMetadata(text: string): Record<string, unknown> | null {
@@ -237,7 +205,7 @@ export function findDemoRecordingMetadataInParts(
   recordingId: string,
 ): DemoRecordingMetadata | null {
   for (const part of parts) {
-    if (toolNameFromPart(part) !== "computer" || !("output" in part)) {
+    if (!isComputerToolPart(part) || !("output" in part)) {
       continue;
     }
 
@@ -256,7 +224,7 @@ export function findDemoRecordingMetadataInParts(
 
 export function sanitizeAssistantPartsForPersistence(parts: UIMessage["parts"]): UIMessage["parts"] {
   return parts.map((part) => {
-    if (toolNameFromPart(part) !== "computer" || !("output" in part)) {
+    if (!isComputerToolPart(part) || !("output" in part)) {
       return part;
     }
 
@@ -314,132 +282,6 @@ export function sanitizeMessageForModelConversion(message: UIMessage): UIMessage
     ...message,
     parts: compactAssistantPartsForModel(sanitizeStoppedAssistantParts(message.parts)),
   };
-}
-
-const TERMINAL_TOOL_STATES = new Set([
-  "output-available",
-  "output-denied",
-  "output-error",
-]);
-
-/** A streamed (preliminary) result is still running, so it is not final. */
-function hasFinalToolState(part: UIMessage["parts"][number]) {
-  return TERMINAL_TOOL_STATES.has(partState(part) ?? "") && !("preliminary" in part && part.preliminary === true);
-}
-
-function partState(part: UIMessage["parts"][number]): string | undefined {
-  return "state" in part && typeof part.state === "string" ? part.state : undefined;
-}
-
-function toolCallId(part: UIMessage["parts"][number]): string | undefined {
-  return "toolCallId" in part && typeof part.toolCallId === "string"
-    ? part.toolCallId
-    : undefined;
-}
-
-function isToolPartLike(part: UIMessage["parts"][number]) {
-  return part.type === "dynamic-tool" || part.type.startsWith("tool-");
-}
-
-function isIncompleteToolPart(part: UIMessage["parts"][number]) {
-  return isToolPartLike(part) && !hasFinalToolState(part);
-}
-
-function textPartValue(part: UIMessage["parts"][number] | undefined) {
-  if (!part || (part.type !== "text" && part.type !== "reasoning")) {
-    return undefined;
-  }
-
-  return part.text;
-}
-
-function isPersistedPartMoreComplete(
-  currentPart: UIMessage["parts"][number] | undefined,
-  persistedPart: UIMessage["parts"][number],
-) {
-  if (!currentPart) {
-    return false;
-  }
-
-  const currentState = partState(currentPart);
-  const persistedState = partState(persistedPart);
-  if (
-    isToolPartLike(persistedPart) &&
-    hasFinalToolState(persistedPart) &&
-    !hasFinalToolState(currentPart)
-  ) {
-    return true;
-  }
-
-  if (
-    (persistedPart.type === "text" || persistedPart.type === "reasoning") &&
-    persistedState === "done" &&
-    currentState === "streaming"
-  ) {
-    return true;
-  }
-
-  const currentText = textPartValue(currentPart);
-  const persistedText = textPartValue(persistedPart);
-  if (
-    currentText !== undefined &&
-    persistedText !== undefined &&
-    persistedText !== currentText &&
-    persistedText.length >= currentText.length &&
-    persistedState !== "streaming"
-  ) {
-    return true;
-  }
-
-  return (
-    isToolPartLike(persistedPart) &&
-    (("output" in persistedPart && !("output" in currentPart)) ||
-      ("errorText" in persistedPart && !("errorText" in currentPart)))
-  );
-}
-
-export function mergePersistedAssistantParts(
-  currentParts: UIMessage["parts"],
-  persistedParts: UIMessage["parts"],
-  options: { allowPersistedRemoval?: boolean } = {},
-): UIMessage["parts"] {
-  if (persistedParts.length === 0) {
-    return currentParts;
-  }
-
-  if (persistedParts.length > currentParts.length) {
-    return persistedParts;
-  }
-
-  const currentPartsByToolCallId = new Map<string, UIMessage["parts"][number]>();
-  for (const part of currentParts) {
-    const id = toolCallId(part);
-    if (id) {
-      currentPartsByToolCallId.set(id, part);
-    }
-  }
-
-  const persistedIsMoreComplete = persistedParts.some((persistedPart, index) => {
-    const id = toolCallId(persistedPart);
-    const currentPart = id ? currentPartsByToolCallId.get(id) : currentParts[index];
-
-    return isPersistedPartMoreComplete(currentPart, persistedPart);
-  });
-
-  if (persistedIsMoreComplete) {
-    return persistedParts;
-  }
-
-  if (
-    options.allowPersistedRemoval &&
-    persistedParts.length < currentParts.length &&
-    currentParts.some(isIncompleteToolPart) &&
-    !persistedParts.some(isIncompleteToolPart)
-  ) {
-    return persistedParts;
-  }
-
-  return currentParts;
 }
 
 function getFilePartUrl(data: unknown) {

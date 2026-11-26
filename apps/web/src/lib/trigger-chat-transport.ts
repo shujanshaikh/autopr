@@ -1,3 +1,4 @@
+import { isRetryableStatus } from "@autopr/shared/retryable-status";
 import {
   parseJsonEventStream,
   uiMessageChunkSchema,
@@ -80,10 +81,6 @@ function iterableToReadableStream<T>(
 
 function errorMessage(error: unknown) {
   return error instanceof Error ? error.message : String(error);
-}
-
-function isRetryableStreamResponseStatus(status: number) {
-  return status === 408 || status === 425 || status === 429 || status >= 500;
 }
 
 async function waitForReconnect(delayInMs: number, signal: AbortSignal | undefined) {
@@ -271,7 +268,7 @@ export class TriggerChatTransport<UI_MESSAGE extends UIMessage>
 
         if (
           error instanceof AgentStreamResponseError &&
-          !isRetryableStreamResponseStatus(error.status)
+          !isRetryableStatus(error.status)
         ) {
           throw error;
         }

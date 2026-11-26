@@ -1,7 +1,7 @@
-import type { ThreadGitStatus } from "@autopr/backend/convex/lib/gitStatus";
+import type { ThreadGitStatus } from "./gitStatus";
 import { describe, expect, it } from "vite-plus/test";
 
-import { resolveThreadGitActions } from "./thread-git-actions";
+import { resolveThreadGitActions } from "./threadGitActions";
 
 function status(overrides: Partial<ThreadGitStatus> = {}): ThreadGitStatus {
   return {
@@ -103,6 +103,14 @@ describe("resolveThreadGitActions", () => {
     expect(result.primaryReason).toContain("Merge or rebase");
     expect(result.actions.push.enabled).toBe(false);
     expect(result.actions.view_pr.enabled).toBe(true);
+  });
+
+  it("treats a branch both ahead and behind as diverged without the flag", () => {
+    const result = resolveThreadGitActions(status({ aheadCount: 1, behindCount: 1 }));
+
+    expect(result.primaryAction).toBeNull();
+    expect(result.actions.commit.enabled).toBe(false);
+    expect(result.actions.create_pr.enabled).toBe(false);
   });
 
   it("views an existing synchronized PR", () => {

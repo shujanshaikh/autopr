@@ -1,14 +1,18 @@
 import { createTwoFilesPatch } from "diff";
 import { isToolUIPart, type ToolUIPart, type UIMessage } from "ai";
 
-import type { ToolDiffPayload } from "#/lib/tool-parts";
+import type { AgentToolName } from "./agent-contract";
+import { isRecord } from "./is-record";
+import type { ToolDiffPayload } from "./tool-parts";
 
 /**
  * The Autopr tool each `@opencoredev/sandbox-sdk` tool renders as. Threads keep
  * both generations of parts, so the UI only knows the legacy shapes and new
  * parts are mapped onto them here.
  */
-const LEGACY_TOOL_SLUGS: Record<string, "bash" | "read" | "write" | "edit" | "process"> = {
+type LegacyToolSlug = "bash" | "read" | "write" | "edit" | "process";
+
+const LEGACY_TOOL_SLUGS: Record<string, LegacyToolSlug> = {
   run: "bash",
   read_file: "read",
   write_file: "write",
@@ -16,7 +20,7 @@ const LEGACY_TOOL_SLUGS: Record<string, "bash" | "read" | "write" | "edit" | "pr
   start_process: "process",
   process_logs: "process",
   stop_process: "process",
-};
+} satisfies Partial<Record<AgentToolName, LegacyToolSlug>>;
 
 export function isSandboxSdkToolName(name: string): boolean {
   return name in LEGACY_TOOL_SLUGS;
@@ -26,7 +30,7 @@ const PROCESS_ACTIONS: Record<string, string> = {
   start_process: "start",
   process_logs: "logs",
   stop_process: "stop",
-};
+} satisfies Partial<Record<AgentToolName, string>>;
 
 const MAX_DIFF_SOURCE_CHARS = 2 * 1024 * 1024;
 
@@ -47,10 +51,6 @@ export type SandboxToolFileChange = {
   oldContent: string;
   newContent: string;
 };
-
-function isRecord(value: unknown): value is Record<string, unknown> {
-  return typeof value === "object" && value !== null && !Array.isArray(value);
-}
 
 /**
  * Parses a sandbox SDK tool output: `{ text }` from a live stream, or the bare

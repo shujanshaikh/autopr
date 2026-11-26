@@ -1,5 +1,4 @@
-// What the agent writes and web/mobile read. Keep this module free of runtime
-// dependencies so every client can import it.
+// What the agent writes into tool results and web/mobile read back.
 
 /** Tools an agent can be given. Sandbox SDK names the first seven. */
 export const AGENT_TOOL_NAMES = [

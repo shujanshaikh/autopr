@@ -1,3 +1,4 @@
+import { isRetryableStatus } from "@autopr/shared/retryable-status";
 import {
   parseJsonEventStream,
   readUIMessageStream,
@@ -26,10 +27,6 @@ class AgentStreamResponseError extends Error {
     super(message);
     this.name = "AgentStreamResponseError";
   }
-}
-
-function isRetryableStatus(status: number) {
-  return status === 408 || status === 425 || status === 429 || status >= 500;
 }
 
 async function wait(delay: number, signal: AbortSignal) {

@@ -1,10 +1,6 @@
 import { describe, expect, it } from "vite-plus/test";
 
-import {
-  mergePersistedAssistantParts,
-  reconcileThreadMessages,
-  type ThreadDisplayMessage,
-} from "./threadStreamState";
+import { reconcileThreadMessages, type ThreadDisplayMessage } from "./threadStreamState";
 
 const user = (messageId: string): ThreadDisplayMessage => ({
   messageId,
@@ -16,52 +12,6 @@ const assistant = (parts: unknown[]): ThreadDisplayMessage => ({
   messageId: "assistant-1",
   role: "assistant",
   parts,
-});
-
-describe("mergePersistedAssistantParts", () => {
-  it("keeps live output while the persisted assistant is still empty", () => {
-    const streaming = [{ type: "text", text: "Still working", state: "streaming" }];
-    expect(mergePersistedAssistantParts(streaming, [])).toBe(streaming);
-  });
-
-  it("adopts a completed persisted text part", () => {
-    const persisted = [{ type: "text", text: "Finished response", state: "done" }];
-    expect(mergePersistedAssistantParts(
-      [{ type: "text", text: "Finished", state: "streaming" }],
-      persisted,
-    )).toBe(persisted);
-  });
-
-  it("adopts terminal persisted tool output by tool-call ID", () => {
-    const persisted = [{
-      type: "dynamic-tool",
-      toolName: "bash",
-      toolCallId: "tool-1",
-      state: "output-available",
-      output: "done",
-    }];
-    expect(mergePersistedAssistantParts(
-      [{
-        type: "dynamic-tool",
-        toolName: "bash",
-        toolCallId: "tool-1",
-        state: "input-available",
-      }],
-      persisted,
-    )).toBe(persisted);
-  });
-
-  it("removes dangling streamed tools after a run settles", () => {
-    const persisted = [{ type: "text", text: "Stopped", state: "done" }];
-    expect(mergePersistedAssistantParts(
-      [
-        ...persisted,
-        { type: "dynamic-tool", toolCallId: "tool-1", state: "input-available" },
-      ],
-      persisted,
-      { allowPersistedRemoval: true },
-    )).toBe(persisted);
-  });
 });
 
 describe("reconcileThreadMessages", () => {
@@ -90,5 +40,20 @@ describe("reconcileThreadMessages", () => {
     expect(result).toHaveLength(2);
     expect(result[1]?.parts).toEqual(streamingAssistant.parts);
     expect(result[1]?.metadata).toEqual({ saved: true });
+  });
+
+  it("shows a sandbox command's final result over its streamed preview", () => {
+    const tool = { type: "dynamic-tool", toolName: "run", toolCallId: "tool-1", input: { command: "pnpm test" } };
+    const persistedAssistant = assistant([{ ...tool, state: "output-available", output: "OK exit=0 1.0s\noutput:\ndone" }]);
+    const result = reconcileThreadMessages({
+      persistedMessages: [persistedAssistant],
+      optimisticUserMessage: null,
+      streamingAssistantMessage: assistant([
+        { ...tool, state: "output-available", preliminary: true, output: { text: "partial" } },
+      ]),
+      allowPersistedPartRemoval: false,
+    });
+
+    expect(result[0]?.parts).toBe(persistedAssistant.parts);
   });
 });

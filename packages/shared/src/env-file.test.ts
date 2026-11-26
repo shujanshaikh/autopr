@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vite-plus/test";
 
-import { parseEnvFile } from "./envFile";
+import { hasEnvAssignmentLine, parseEnvFile } from "./env-file";
 
 describe("parseEnvFile", () => {
   it("parses exports, quoted values, escapes, and comments", () => {
@@ -31,5 +31,10 @@ describe("parseEnvFile", () => {
     expect(result.entries).toEqual([{ envName: "VALID", value: "two" }]);
     expect(result.duplicateNames).toEqual(["VALID"]);
     expect(result.errors).toHaveLength(3);
+  });
+
+  it("detects pasted text that holds at least one assignment", () => {
+    expect(hasEnvAssignmentLine("# comment\r\nexport TOKEN=abc")).toBe(true);
+    expect(hasEnvAssignmentLine("just a value")).toBe(false);
   });
 });

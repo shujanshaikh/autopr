@@ -1,13 +1,8 @@
 import type { ThreadGitStatus } from "@autopr/backend/convex/lib/gitStatus";
+import { resolveThreadGitActions } from "@autopr/backend/convex/lib/threadGitActions";
 import { describe, expect, it } from "vite-plus/test";
 
-import {
-  gitStatusSummary,
-  resolveThreadGitActions,
-  rowAction,
-  rowDetail,
-  rowLabel,
-} from "./gitActions";
+import { gitStatusSummary, rowAction, rowDetail, rowLabel } from "./gitActions";
 
 function status(overrides: Partial<ThreadGitStatus> = {}): ThreadGitStatus {
   return {
@@ -37,81 +32,6 @@ const changedFile = (path: string) => ({
   workingTreeStatus: "M",
   additions: 3,
   deletions: 1,
-});
-
-describe("resolveThreadGitActions", () => {
-  it("leads with the full ship action when a dirty branch has no pull request", () => {
-    const resolution = resolveThreadGitActions(status({
-      hasWorkingTreeChanges: true,
-      changedFiles: [changedFile("src/a.ts")],
-      aheadOfBaseCount: 1,
-    }));
-
-    expect(resolution.primaryAction).toBe("commit_push_create_pr");
-    expect(resolution.actions.commit.enabled).toBe(true);
-    expect(resolution.actions.push.enabled).toBe(false);
-    expect(resolution.actions.push.reason).toBe("There are no local commits to push.");
-  });
-
-  it("drops the pull request step once one is already open", () => {
-    const resolution = resolveThreadGitActions(status({
-      hasWorkingTreeChanges: true,
-      changedFiles: [changedFile("src/a.ts")],
-      pullRequest: {
-        number: 12,
-        title: "Improve mobile",
-        url: "https://github.com/o/r/pull/12",
-        state: "open",
-        draft: false,
-      },
-    }));
-
-    expect(resolution.primaryAction).toBe("commit_push");
-    expect(resolution.actions.commit_push_create_pr.enabled).toBe(false);
-    expect(resolution.actions.view_pr.enabled).toBe(true);
-  });
-
-  it("prefers updating a branch that is behind its upstream", () => {
-    const resolution = resolveThreadGitActions(status({ behindCount: 2 }));
-
-    expect(resolution.primaryAction).toBe("pull");
-    expect(resolution.actions.pull.enabled).toBe(true);
-  });
-
-  it("blocks every write action on a diverged branch", () => {
-    const resolution = resolveThreadGitActions(status({ aheadCount: 1, behindCount: 1 }));
-
-    expect(resolution.primaryAction).toBeNull();
-    expect(resolution.actions.commit.enabled).toBe(false);
-    expect(resolution.actions.push.enabled).toBe(false);
-    expect(resolution.actions.create_pr.enabled).toBe(false);
-  });
-
-  it("requires a named branch before anything can be shipped", () => {
-    const resolution = resolveThreadGitActions(status({
-      detachedHead: true,
-      currentBranch: undefined,
-    }));
-
-    expect(resolution.primaryLabel).toBe("Branch required");
-    expect(resolution.actions.commit.reason).toContain("named branch is required");
-  });
-
-  it("reports an unavailable remote rather than offering a doomed push", () => {
-    const resolution = resolveThreadGitActions(status({
-      aheadCount: 1,
-      remoteStatus: "unavailable",
-      remoteError: { code: "NETWORK", message: "GitHub is unreachable." },
-    }));
-
-    expect(resolution.actions.push.enabled).toBe(false);
-    expect(resolution.actions.push.reason).toBe("GitHub is unreachable.");
-  });
-
-  it("treats a missing status as still loading", () => {
-    expect(resolveThreadGitActions(undefined).primaryLabel).toBe("Checking Git…");
-    expect(resolveThreadGitActions(status({ isRepo: false })).primaryLabel).toBe("Git unavailable");
-  });
 });
 
 describe("overview rows", () => {

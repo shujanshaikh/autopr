@@ -1,3 +1,4 @@
+import type { ThreadDiffEntry } from "@autopr/shared/thread-diff";
 import { describe, expect, it } from "vite-plus/test";
 
 import {
@@ -7,7 +8,6 @@ import {
   createThreadDiffCodeViewItem,
   mergeChangedFilesWithWorkspace,
   parseThreadDiffSearch,
-  type ThreadDiffEntry,
 } from "./thread-diff";
 
 const entry: ThreadDiffEntry = {

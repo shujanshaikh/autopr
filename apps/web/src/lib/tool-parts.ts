@@ -1,11 +1,9 @@
+import { isDemoRecordingMetadata, type DemoRecordingMetadata } from "@autopr/shared/agent-contract";
+import { isContentDetailsOutput, pathBasename } from "@autopr/shared/tool-parts";
 import type { DynamicToolUIPart, ToolUIPart } from "ai";
 import type { BundledLanguage } from "shiki";
 
-import {
-  computerContentOutputToContentDetails,
-  isDemoRecordingMetadata,
-  type DemoRecordingMetadata,
-} from "#/lib/chat-messages";
+import { computerContentOutputToContentDetails } from "#/lib/chat-messages";
 import { isRecord } from "#/lib/is-record";
 
 export type ToolPart = ToolUIPart | DynamicToolUIPart;
@@ -62,34 +60,6 @@ const LANGUAGE_BY_EXTENSION: Record<string, BundledLanguage> = {
   zsh: "zsh",
 };
 
-/** e.g. tool-read → read; dynamic-tool + name → name */
-export function toolSlugFromPart(type: string, toolName?: string): string {
-  if (type === "dynamic-tool" && toolName) {
-    return toolName;
-  }
-  const parts = type.split("-");
-  if (parts[0] === "tool" && parts.length > 1) {
-    return parts.slice(1).join("-");
-  }
-  return parts.slice(1).join("-") || type;
-}
-
-/** Primary tools that get full expandable rendering */
-const PRIMARY_TOOL_SLUGS = new Set(["edit", "write", "bash", "computer"]);
-
-/** Returns true if the tool is an "explore" tool (read-only, search, etc.) */
-export function isExploreTool(type: string, toolName?: string): boolean {
-  const slug = toolSlugFromPart(type, toolName);
-  return !PRIMARY_TOOL_SLUGS.has(slug);
-}
-
-export function pathBasename(path: string): string {
-  const t = path.replace(/\/+$/, "") || path;
-  const i = t.lastIndexOf("/");
-  const n = i === -1 ? t : t.slice(i + 1);
-  return n || "/";
-}
-
 function languageFromPath(path: unknown): BundledLanguage {
   if (typeof path !== "string") {
     return PLAIN_TEXT_LANG;
@@ -144,12 +114,6 @@ function languageFromCode(code: string): BundledLanguage {
 export function languageFromPathOrCode(path: unknown, code: string): BundledLanguage {
   const pathLanguage = languageFromPath(path);
   return pathLanguage === PLAIN_TEXT_LANG ? languageFromCode(code) : pathLanguage;
-}
-
-export function isContentDetailsOutput(
-  v: unknown
-): v is { content: string; details: Record<string, unknown> } {
-  return isRecord(v) && typeof v.content === "string" && isRecord(v.details);
 }
 
 function computerActionTypes(input: unknown): string[] {
@@ -249,60 +213,4 @@ export function demoRecordingsFromDetails(details: Record<string, unknown>) {
   }
 
   return recordings;
-}
-
-export type ToolDiffPayload = {
-  renderer: "pierre";
-  patch?: string;
-  patchOmitted?: boolean;
-  fileName?: string;
-  status?: "added" | "deleted" | "modified";
-  oldContent?: string | null;
-  newContent?: string;
-  /** True when the patch shows only the changed chunk, not the whole file. */
-  truncated?: boolean;
-};
-
-export function isToolDiffPayload(v: unknown): v is ToolDiffPayload {
-  if (!isRecord(v)) {
-    return false;
-  }
-
-  if (v.renderer !== "pierre") {
-    return false;
-  }
-
-  if ("patch" in v && typeof v.patch !== "string") {
-    return false;
-  }
-
-  if ("patchOmitted" in v && typeof v.patchOmitted !== "boolean") {
-    return false;
-  }
-
-  if (!("patch" in v) && typeof v.newContent !== "string") {
-    return false;
-  }
-
-  if ("newContent" in v && typeof v.newContent !== "string") {
-    return false;
-  }
-
-  if ("oldContent" in v && v.oldContent !== null && typeof v.oldContent !== "string") {
-    return false;
-  }
-
-  if ("status" in v && v.status !== "added" && v.status !== "deleted" && v.status !== "modified") {
-    return false;
-  }
-
-  if ("fileName" in v && typeof v.fileName !== "string") {
-    return false;
-  }
-
-  if ("truncated" in v && typeof v.truncated !== "boolean") {
-    return false;
-  }
-
-  return true;
 }

@@ -5,7 +5,7 @@ import {
   parseSandboxToolText,
   sandboxToolFileChange,
   toLegacyToolPart,
-} from "./sandbox-sdk-tool-parts";
+} from "./sandbox-tool-parts";
 
 type Part = UIMessage["parts"][number];
 
@@ -127,6 +127,26 @@ describe("toLegacyToolPart", () => {
     const patch = (legacy as { output: { details: { diff: { patch: string } } } }).output.details.diff.patch;
     expect(patch).toContain("-const a = 1;");
     expect(patch).toContain("+const a = 2;");
+  });
+
+  it("omits the patch when the sources are too large to diff", () => {
+    const big = "x".repeat(2 * 1024 * 1024);
+    const legacy = toLegacyToolPart({
+      type: "tool-edit_file",
+      toolCallId: "call-big",
+      state: "output-available",
+      input: { path: "big.txt", find: big, replace: `${big}y` },
+      output: { text: "OK 0.1s\noutput:\nOne exact match replaced." },
+    } as Part);
+
+    expect(legacy).toMatchObject({
+      output: { details: { diff: { patch: "", patchOmitted: true, oldContent: big, newContent: `${big}y` } } },
+    });
+  });
+
+  it("returns the same mapped part for the same input part", () => {
+    const part = runPart({ text: "OK exit=0 0.4s\noutput:\nok" });
+    expect(toLegacyToolPart(part)).toBe(toLegacyToolPart(part));
   });
 
   it("maps the dynamic-tool parts the task persists", () => {

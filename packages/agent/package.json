@@ -5,7 +5,6 @@
   "type": "module",
   "exports": {
     ".": "./src/index.ts",
-    "./contract": "./src/contract.ts",
     "./grant-lifecycle": "./src/grant-lifecycle.ts",
     "./sandbox": "./src/sandbox/index.ts",
     "./tools": "./src/tools/index.ts"
@@ -22,7 +21,8 @@
     "diff": "^8.0.2",
     "e2b": "2.45.0",
     "sharp": "^0.35.3",
-    "zod": "catalog:"
+    "zod": "catalog:",
+    "@autopr/shared": "workspace:*"
   },
   "devDependencies": {
     "@types/node": "^20",

@@ -1,11 +1,10 @@
+import { COMPUTER_METADATA_PREFIX } from "@autopr/shared/agent-contract";
 import { convertToModelMessages, tool } from "ai";
 import { z } from "zod";
 import { describe, expect, it } from "vite-plus/test";
 
 import {
-  COMPUTER_METADATA_PREFIX,
   findDemoRecordingMetadataInParts,
-  mergePersistedAssistantParts,
   responseMessagesToAssistantParts,
   sanitizeAssistantPartsForPersistence,
   sanitizeMessageForModelConversion,
@@ -76,71 +75,6 @@ describe("chat message persistence helpers", () => {
     ] as any;
 
     expect(sanitizeAssistantPartsForPersistence(parts)).toEqual(parts);
-  });
-
-  it("uses completed persisted assistant parts over stale live parts", () => {
-    const currentParts = [
-      {
-        type: "text",
-        text: "I'll inspect the repository status.",
-      },
-    ] as any;
-    const persistedParts = [
-      {
-        type: "text",
-        text: "I'll inspect the repository status.\n\nLatest changes on main: fixed the UI.",
-      },
-    ] as any;
-
-    expect(
-      mergePersistedAssistantParts(currentParts, persistedParts, {
-        allowPersistedRemoval: true,
-      }),
-    ).toBe(persistedParts);
-  });
-
-  it("keeps newer streaming assistant text over shorter persisted parts", () => {
-    const currentParts = [
-      {
-        type: "text",
-        state: "streaming",
-        text: "I'll inspect the repository status and keep streaming details.",
-      },
-    ] as any;
-    const persistedParts = [
-      {
-        type: "text",
-        text: "I'll inspect the repository status.",
-      },
-    ] as any;
-
-    expect(
-      mergePersistedAssistantParts(currentParts, persistedParts, {
-        allowPersistedRemoval: true,
-      }),
-    ).toBe(currentParts);
-  });
-
-  it("uses longer persisted assistant text even when live text is still marked streaming", () => {
-    const currentParts = [
-      {
-        type: "text",
-        state: "streaming",
-        text: "I'll inspect the repository status.",
-      },
-    ] as any;
-    const persistedParts = [
-      {
-        type: "text",
-        text: "I'll inspect the repository status.\n\nLatest changes on main: fixed the UI.",
-      },
-    ] as any;
-
-    expect(
-      mergePersistedAssistantParts(currentParts, persistedParts, {
-        allowPersistedRemoval: true,
-      }),
-    ).toBe(persistedParts);
   });
 
   it("normalizes multimodal computer content before persistence", () => {

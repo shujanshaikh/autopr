@@ -1,4 +1,7 @@
-import { toLegacyToolPart } from "./sandboxSdkToolParts";
+import { isDemoRecordingMetadata } from "@autopr/shared/agent-contract";
+import { toLegacyToolPart } from "@autopr/shared/sandbox-tool-parts";
+import type { UIMessage } from "ai";
+
 import { toolHeader } from "./toolPresentation";
 
 export type MessagePartView =
@@ -16,18 +19,13 @@ export type MessagePartView =
   | {
       kind: "tool";
       name: string;
-      /** Bare tool slug, e.g. "edit". */
       slug: string;
-      /** Leading header label — an action verb for file edits. */
       label: string;
       state?: string;
-      /** Header line derived from the tool input. */
       summary?: string;
-      /** File the tool acted on, when it names one. */
       path?: string;
       /** True until the tool reports a result. */
       streaming: boolean;
-      /** Read-only tools collapse into one "Explored" group. */
       explore: boolean;
       details?: string;
       failed: boolean;
@@ -82,8 +80,7 @@ function recordingsFromValue(value: unknown, seen = new Set<string>()): Recordin
   if (Array.isArray(value)) {
     return value.flatMap((item) => recordingsFromValue(item, seen));
   }
-  if (!isRecord(value)) return [];
-  if (value.type === "daytona_recording" && typeof value.id === "string") {
+  if (isDemoRecordingMetadata(value)) {
     if (seen.has(value.id)) return [];
     seen.add(value.id);
     return [{
@@ -97,13 +94,15 @@ function recordingsFromValue(value: unknown, seen = new Set<string>()): Recordin
       status: typeof value.status === "string" ? value.status : undefined,
     }];
   }
+  if (!isRecord(value)) return [];
   return Object.values(value).flatMap((child) => recordingsFromValue(child, seen));
 }
 
 export function messageParts(parts: readonly unknown[]): MessagePartView[] {
   return parts.flatMap((raw): MessagePartView[] => {
     if (!isRecord(raw) || typeof raw.type !== "string") return [];
-    const value = toLegacyToolPart({ ...raw, type: raw.type });
+    // Convex stores parts untyped; they are the UIMessage parts the agent task wrote.
+    const value: Record<string, unknown> & { type: string } = toLegacyToolPart(raw as UIMessage["parts"][number]);
     if (value.type === "text" && typeof value.text === "string" && value.text.trim()) {
       return [{ kind: "text", text: value.text }];
     }
@@ -124,9 +123,6 @@ export function messageParts(parts: readonly unknown[]): MessagePartView[] {
     }
     if (value.type === "dynamic-tool" || value.type.startsWith("tool-")) {
       const toolName = typeof value.toolName === "string" ? value.toolName : undefined;
-      const name = value.type === "dynamic-tool" && toolName
-        ? toolName
-        : value.type.slice("tool-".length);
       const errorText = typeof value.errorText === "string" ? value.errorText : undefined;
       const state = typeof value.state === "string" ? value.state : undefined;
       const failed = Boolean(errorText) || state === "output-error";
@@ -141,7 +137,7 @@ export function messageParts(parts: readonly unknown[]): MessagePartView[] {
       return [
         {
           kind: "tool",
-          name,
+          name: header.slug,
           slug: header.slug,
           label: header.label,
           state,
