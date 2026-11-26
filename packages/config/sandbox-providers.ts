@@ -10,10 +10,6 @@ export const sandboxProviders = [
   "boat",
   "freestyle",
   "instabox",
-  "maritime",
-  "sandboxer",
-  "styne",
-  "superserve",
 ] as const;
 
 export type SandboxProvider = (typeof sandboxProviders)[number];
@@ -26,10 +22,6 @@ const labels: Record<SandboxProvider, string> = {
   boat: "Boat",
   freestyle: "Freestyle",
   instabox: "Instabox",
-  maritime: "Maritime",
-  sandboxer: "Sandboxer",
-  styne: "Styne",
-  superserve: "Superserve",
 };
 
 /** Projects created before provider selection shipped are Daytona projects. */

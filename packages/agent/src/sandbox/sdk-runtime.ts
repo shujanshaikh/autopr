@@ -9,10 +9,6 @@ import type { Provider } from "@opencoredev/sandbox-sdk/provider";
 import { boat } from "@opencoredev/sandbox-sdk/boat";
 import { freestyle } from "@opencoredev/sandbox-sdk/freestyle";
 import { instabox } from "@opencoredev/sandbox-sdk/instabox";
-import { maritime } from "@opencoredev/sandbox-sdk/maritime";
-import { sandboxer } from "@opencoredev/sandbox-sdk/sandboxer";
-import { styne } from "@opencoredev/sandbox-sdk/styne";
-import { superserve } from "@opencoredev/sandbox-sdk/superserve";
 import {
   sandboxProviderKeepsDiskWhenStopped,
   sandboxProviderLabel,
@@ -29,22 +25,13 @@ const factories: Record<SdkSandboxProvider, () => Provider> = {
   boat: () => boat(),
   freestyle: () => freestyle(),
   instabox: () => instabox(),
-  maritime: () => maritime(),
-  sandboxer: () => sandboxer(),
-  styne: () => styne(),
-  // Superserve's default template has no Python, which its SDK adapter needs.
-  superserve: () => superserve({ installPython: true }),
 };
 
-/** Providers that auto-stop an idle sandbox. Boat and Superserve have no idle timeout. */
+/** Providers that auto-stop an idle sandbox. Boat has no idle timeout. */
 const supportsIdleTimeout: Record<SdkSandboxProvider, boolean> = {
   boat: false,
   freestyle: true,
   instabox: true,
-  maritime: true,
-  sandboxer: true,
-  styne: true,
-  superserve: false,
 };
 
 // The SDK runs `sh`. Autopr's tools use Bash syntax, so commands get a login Bash
@@ -262,12 +249,7 @@ export async function getSdkSandboxStatus(
   sandboxId: string,
 ): Promise<"running" | "paused" | "stopped" | "deleted"> {
   try {
-    const base = factories[provider]();
-    // Superserve's connect resumes a paused VM; its list reads state without waking it.
-    if (provider === "superserve") {
-      return (await base.list({})).find((sandbox) => sandbox.id === sandboxId)?.state ?? "deleted";
-    }
-    return (await base.connect(sandboxId)).state;
+    return (await factories[provider]().connect(sandboxId)).state;
   } catch (error) {
     if (isNotFound(error)) return "deleted";
     throw error;

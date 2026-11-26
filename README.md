@@ -12,7 +12,7 @@ This project was created with [Better-T-Stack](https://github.com/AmanVarshney01
 - **Authentication** - WorkOS AuthKit
 - **Vite+** - Vite, Vitest, Oxlint, and Oxfmt through the `vp` CLI
 - **Turborepo** - Optimized monorepo build system
-- **[Sandbox SDK](https://github.com/opencoredev/sandbox-sdk)** - Commands, files, git, and the Boat, Freestyle, Instabox, Maritime, Sandboxer, Styne, and Superserve sandboxes, by [OpenCore](https://github.com/opencoredev) (MIT)
+- **[Sandbox SDK](https://github.com/opencoredev/sandbox-sdk)** - Commands, files, git, and the Boat, Freestyle, and Instabox sandboxes, by [OpenCore](https://github.com/opencoredev) (MIT)
 
 ## Getting Started
 
@@ -110,7 +110,7 @@ Set `TRIGGER_PROJECT_REF` while running the Trigger.dev CLI. Configure the follo
 
 #### Other sandbox providers
 
-Projects can also run on Boat, Freestyle, Instabox, Maritime, Sandboxer, Styne, or Superserve through [Sandbox SDK](https://github.com/opencoredev/sandbox-sdk). Set the provider's API key (`BOAT_API_KEY`, `FREESTYLE_API_KEY`, `INSTABOX_API_KEY`, `MARITIME_API_KEY`, `SANDBOXER_API_KEY`, `STYNE_API_KEY`, or `SUPERSERVE_API_KEY`) in Trigger.dev, Convex, and the web app.
+Projects can also run on Boat, Freestyle, or Instabox through [Sandbox SDK](https://github.com/opencoredev/sandbox-sdk). Set the provider's API key (`BOAT_API_KEY`, `FREESTYLE_API_KEY`, or `INSTABOX_API_KEY`) in Trigger.dev, Convex, and the web app.
 
 These providers start from the provider's base image; Autopr installs Bash and Git on first boot when they are missing, and the repository lives under `/workspace`. They run the agent's file, search, Bash, and background-process tools. Background commands do not accept input. They have no desktop, computer use, previews, project environment variables, or cost tracking. Stop pauses the sandbox, except on Boat, which cannot pause: Stop deletes a Boat sandbox and Start creates a new one and clones the project's current branch again.
 
