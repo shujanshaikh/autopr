@@ -34,10 +34,8 @@ export type SandboxToolResult = {
 
 export type SandboxToolFileChange = {
   path: string;
-  /** Null when the previous file content is unknown. */
-  oldContent: string | null;
+  oldContent: string;
   newContent: string;
-  status: "added" | "modified";
 };
 
 type MessagePart = Record<string, unknown> & { type: string };
@@ -46,11 +44,15 @@ function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === "object" && value !== null && !Array.isArray(value);
 }
 
-/** Parses a sandbox SDK tool output (`{ text }`); null for any other output. */
+/**
+ * Parses a sandbox SDK tool output: `{ text }` from a live stream, or the bare
+ * model text the task persists. Null for any other output.
+ */
 export function parseSandboxToolText(output: unknown): SandboxToolResult | null {
-  if (!isRecord(output) || typeof output.text !== "string") return null;
+  const text = typeof output === "string" ? output : isRecord(output) ? output.text : undefined;
+  if (typeof text !== "string") return null;
 
-  const lines = output.text.split("\n");
+  const lines = text.split("\n");
   const header = lines[0] ?? "";
   const status = /^(OK|FAILED)\b/.exec(header)?.[1];
   if (!status || lines[1] !== "output:") return null;
@@ -69,14 +71,14 @@ export function parseSandboxToolText(output: unknown): SandboxToolResult | null 
   };
 }
 
-/** The file change a write_file or edit_file call describes, from its input alone. */
+/**
+ * The snippet an edit_file call replaced, from its input alone. write_file has
+ * none: its input cannot tell a new file from an overwrite.
+ */
 export function sandboxToolFileChange(slug: string, input: unknown): SandboxToolFileChange | null {
   if (!isRecord(input) || typeof input.path !== "string") return null;
-  if (slug === "write_file" && typeof input.content === "string") {
-    return { path: input.path, oldContent: null, newContent: input.content, status: "added" };
-  }
   if (slug === "edit_file" && typeof input.find === "string" && typeof input.replace === "string") {
-    return { path: input.path, oldContent: input.find, newContent: input.replace, status: "modified" };
+    return { path: input.path, oldContent: input.find, newContent: input.replace };
   }
   return null;
 }
@@ -90,10 +92,10 @@ function patchLines(content: string) {
 
 /** A single-hunk patch replacing the old snippet with the new one. */
 function replacementPatch(change: SandboxToolFileChange) {
-  const oldLines = patchLines(change.oldContent ?? "");
+  const oldLines = patchLines(change.oldContent);
   const newLines = patchLines(change.newContent);
   return [
-    `--- ${change.oldContent === null ? "/dev/null" : `a/${change.path}`}`,
+    `--- a/${change.path}`,
     `+++ b/${change.path}`,
     `@@ -${oldLines.length ? 1 : 0},${oldLines.length} +1,${newLines.length} @@`,
     ...oldLines.map((line) => `-${line}`),
@@ -125,7 +127,7 @@ function legacyOutput(slug: string, input: unknown, result: SandboxToolResult) {
             diff: {
               renderer: "pierre",
               fileName: change.path,
-              status: change.status,
+              status: "modified",
               oldContent: change.oldContent,
               newContent: change.newContent,
               patch: replacementPatch(change),
@@ -141,10 +143,14 @@ function legacyOutput(slug: string, input: unknown, result: SandboxToolResult) {
  * pass through. A preliminary (still streaming) result reads as running, and a
  * FAILED result reads as a tool error.
  */
-export function toLegacyToolPart(part: MessagePart): MessagePart {
-  const slug = part.type.startsWith("tool-") ? part.type.slice("tool-".length) : "";
+export function toLegacyToolPart(raw: MessagePart): MessagePart {
+  // The task persists tool calls as dynamic-tool parts named by toolName.
+  const slug = raw.type === "dynamic-tool" && typeof raw.toolName === "string"
+    ? raw.toolName
+    : raw.type.startsWith("tool-") ? raw.type.slice("tool-".length) : "";
   const legacySlug = LEGACY_TOOL_SLUGS[slug];
-  if (!legacySlug) return part;
+  if (!legacySlug) return raw;
+  const { toolName: _toolName, ...part } = raw;
 
   const type = `tool-${legacySlug}`;
   const input = legacyInput(slug, part.input);

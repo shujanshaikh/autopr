@@ -40,23 +40,25 @@ export type SandboxToolResult = {
 
 export type SandboxToolFileChange = {
   path: string;
-  /** Null when the previous file content is unknown. */
-  oldContent: string | null;
+  oldContent: string;
   newContent: string;
-  status: "added" | "modified";
 };
 
 function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === "object" && value !== null && !Array.isArray(value);
 }
 
-/** Parses a sandbox SDK tool output (`{ text }`); null for any other output. */
+/**
+ * Parses a sandbox SDK tool output: `{ text }` from a live stream, or the bare
+ * model text the task persists. Null for any other output.
+ */
 export function parseSandboxToolText(output: unknown): SandboxToolResult | null {
-  if (!isRecord(output) || typeof output.text !== "string") {
+  const text = typeof output === "string" ? output : isRecord(output) ? output.text : undefined;
+  if (typeof text !== "string") {
     return null;
   }
 
-  const lines = output.text.split("\n");
+  const lines = text.split("\n");
   const header = lines[0] ?? "";
   const status = /^(OK|FAILED)\b/.exec(header)?.[1];
   if (!status || lines[1] !== "output:") {
@@ -79,18 +81,18 @@ export function parseSandboxToolText(output: unknown): SandboxToolResult | null 
   };
 }
 
-/** The file change a write_file or edit_file call describes, from its input alone. */
+/**
+ * The snippet an edit_file call replaced, from its input alone. write_file has
+ * none: its input cannot tell a new file from an overwrite, so the Git diff
+ * stays the record of what it changed.
+ */
 export function sandboxToolFileChange(slug: string, input: unknown): SandboxToolFileChange | null {
   if (!isRecord(input) || typeof input.path !== "string") {
     return null;
   }
 
-  if (slug === "write_file" && typeof input.content === "string") {
-    return { path: input.path, oldContent: null, newContent: input.content, status: "added" };
-  }
-
   if (slug === "edit_file" && typeof input.find === "string" && typeof input.replace === "string") {
-    return { path: input.path, oldContent: input.find, newContent: input.replace, status: "modified" };
+    return { path: input.path, oldContent: input.find, newContent: input.replace };
   }
 
   return null;
@@ -100,12 +102,12 @@ function toolDiffPayload(change: SandboxToolFileChange): ToolDiffPayload {
   const base = {
     renderer: "pierre" as const,
     fileName: change.path,
-    status: change.status,
+    status: "modified" as const,
     oldContent: change.oldContent,
     newContent: change.newContent,
   };
 
-  if ((change.oldContent?.length ?? 0) + change.newContent.length > MAX_DIFF_SOURCE_CHARS) {
+  if (change.oldContent.length + change.newContent.length > MAX_DIFF_SOURCE_CHARS) {
     return { ...base, patch: "", patchOmitted: true };
   }
 
@@ -114,7 +116,7 @@ function toolDiffPayload(change: SandboxToolFileChange): ToolDiffPayload {
     patch: createTwoFilesPatch(
       change.path,
       change.path,
-      change.oldContent ?? "",
+      change.oldContent,
       change.newContent,
       "before",
       "after",
@@ -153,17 +155,23 @@ function legacyOutput(slug: string, input: unknown, result: SandboxToolResult) {
 
 const legacyPartCache = new WeakMap<object, ToolUIPart>();
 
+function withoutToolName<T extends object>(part: T): Omit<T, "toolName"> {
+  const { toolName: _toolName, ...rest } = part as T & { toolName?: unknown };
+  return rest;
+}
+
 /**
  * Maps a sandbox SDK tool part onto the legacy tool it renders as; other parts
  * pass through. A preliminary (still streaming) result reads as running, and a
  * FAILED result reads as a tool error.
  */
 export function toLegacyToolPart(part: UIMessage["parts"][number]): UIMessage["parts"][number] {
-  if (!isToolUIPart(part) || part.type === "dynamic-tool") {
+  if (!isToolUIPart(part)) {
     return part;
   }
 
-  const slug = part.type.slice("tool-".length);
+  // The task persists tool calls as dynamic-tool parts named by toolName.
+  const slug = part.type === "dynamic-tool" ? part.toolName : part.type.slice("tool-".length);
   const legacySlug = LEGACY_TOOL_SLUGS[slug];
   if (!legacySlug) {
     return part;
@@ -179,13 +187,13 @@ export function toLegacyToolPart(part: UIMessage["parts"][number]): UIMessage["p
   let legacyPart: ToolUIPart;
 
   if (part.state !== "output-available") {
-    legacyPart = { ...part, type, input };
+    legacyPart = { ...withoutToolName(part), type, input } as ToolUIPart;
   } else if (part.preliminary) {
     legacyPart = { type, toolCallId: part.toolCallId, state: "input-available", input };
   } else {
     const result = parseSandboxToolText(part.output);
     legacyPart = !result
-      ? { ...part, type, input }
+      ? { ...withoutToolName(part), type, input } as ToolUIPart
       : result.ok
         ? {
             type,

@@ -27,7 +27,16 @@ describe("createSandboxTools", () => {
   let box: Sandbox | undefined;
 
   beforeEach(async () => {
-    box = await createSandbox(memory());
+    box = await createSandbox(memory({
+      handlers: {
+        // A long-running server: prints once, then runs until it is stopped.
+        serve: async ({ stdout, signal }) => {
+          stdout("up\n");
+          await new Promise((resolve) => signal.addEventListener("abort", resolve));
+          return 0;
+        },
+      },
+    }));
     await box.files.write("/workspace/repo/README.md", "# Repo\nold line\n");
   });
 
@@ -36,8 +45,8 @@ describe("createSandboxTools", () => {
     box = undefined;
   });
 
-  function useProvider(provider: "daytona" | "e2b" | "boat") {
-    mocks.getSandboxContext.mockResolvedValue({ sandbox: box, provider, workDir: "/workspace/repo" });
+  function useProvider(provider: "daytona" | "e2b" | "boat", workDir = "/workspace/repo") {
+    mocks.getSandboxContext.mockResolvedValue({ sandbox: box, provider, workDir });
   }
 
   it.each(["daytona", "e2b", "boat"] as const)("gives %s the same Sandbox SDK tools", async (provider) => {
@@ -66,5 +75,37 @@ describe("createSandboxTools", () => {
 
     expect(await call(tools, "read_file", { path: "../outside" })).toMatch(/^FAILED[\s\S]*escapes tool root/);
     expect(await call(tools, "run", { command: "pwd" })).toContain("/workspace/repo");
+  });
+
+  it("keeps background process names apart between worktrees of one sandbox", async () => {
+    await box!.files.write("/workspace/a/.keep", "");
+    await box!.files.write("/workspace/b/.keep", "");
+    useProvider("boat", "/workspace/a");
+    const first = await createSandboxTools({ provider: "boat" });
+    useProvider("boat", "/workspace/b");
+    const second = await createSandboxTools({ provider: "boat" });
+
+    expect(await call(first, "start_process", { name: "dev", command: "serve" })).toMatch(/^OK /);
+    expect(await call(second, "start_process", { name: "dev", command: "serve" })).toMatch(/^OK /);
+    expect(await call(second, "stop_process", { name: "dev" })).toMatch(/^OK /);
+
+    const running = (await box!.processes()).filter((process) => process.status === "running");
+    expect(running).toHaveLength(1);
+    expect(await call(first, "process_logs", { name: "dev" })).toContain("up");
+    expect(await call(first, "stop_process", { name: "dev" })).toMatch(/^OK /);
+  });
+
+  it("applies parallel edits to one file in turn", async () => {
+    useProvider("boat");
+    await box!.files.write("/workspace/repo/a.ts", "one\ntwo\n");
+    const tools = await createSandboxTools({ provider: "boat" });
+
+    const results = await Promise.all([
+      call(tools, "edit_file", { path: "a.ts", find: "one", replace: "ONE" }),
+      call(tools, "edit_file", { path: "/workspace/repo/a.ts", find: "two", replace: "TWO" }),
+    ]);
+
+    expect(results.every((result) => result.startsWith("OK "))).toBe(true);
+    expect(await box!.files.read("/workspace/repo/a.ts")).toBe("ONE\nTWO\n");
   });
 });

@@ -49,23 +49,20 @@ describe("parseSandboxToolText", () => {
   it("ignores outputs that are not sandbox SDK text", () => {
     expect(parseSandboxToolText({ content: "x", details: {} })).toBeNull();
     expect(parseSandboxToolText({ text: "hello" })).toBeNull();
-    expect(parseSandboxToolText("OK 0.1s\noutput:\n")).toBeNull();
+  });
+
+  it("reads the bare model text the task persists", () => {
+    expect(parseSandboxToolText("OK 0.1s\noutput:\nFile written.")).toEqual({ ok: true, body: "File written." });
   });
 });
 
 describe("sandboxToolFileChange", () => {
-  it("derives a diff from write_file and edit_file inputs", () => {
-    expect(sandboxToolFileChange("write_file", { path: "a.ts", content: "x" })).toEqual({
-      path: "a.ts",
-      oldContent: null,
-      newContent: "x",
-      status: "added",
-    });
+  it("derives a diff from edit_file inputs only", () => {
+    expect(sandboxToolFileChange("write_file", { path: "a.ts", content: "x" })).toBeNull();
     expect(sandboxToolFileChange("edit_file", { path: "a.ts", find: "x", replace: "y" })).toEqual({
       path: "a.ts",
       oldContent: "x",
       newContent: "y",
-      status: "modified",
     });
     expect(sandboxToolFileChange("edit_file", { path: "a.ts", find: "x" })).toBeNull();
   });
@@ -130,6 +127,25 @@ describe("toLegacyToolPart", () => {
     const patch = (legacy as { output: { details: { diff: { patch: string } } } }).output.details.diff.patch;
     expect(patch).toContain("-const a = 1;");
     expect(patch).toContain("+const a = 2;");
+  });
+
+  it("maps the dynamic-tool parts the task persists", () => {
+    const legacy = toLegacyToolPart({
+      type: "dynamic-tool",
+      toolName: "run",
+      toolCallId: "call-3",
+      state: "output-available",
+      input: { command: "pnpm test" },
+      output: "FAILED exit=1 2.0s cwd=/repo\noutput:\nboom",
+    } as Part);
+
+    expect(legacy).toEqual({
+      type: "tool-bash",
+      toolCallId: "call-3",
+      state: "output-error",
+      input: { command: "pnpm test" },
+      errorText: "boom",
+    });
   });
 
   it("renders process tools as process with their action", () => {

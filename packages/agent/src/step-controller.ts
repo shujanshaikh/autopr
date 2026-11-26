@@ -65,7 +65,7 @@ export function detectRepeatedToolLoop(
       // Tool-call ids are unique per step, so compare only the semantic result.
       results: stableStringify(step.content.map((part) => {
         if (part.type === "tool-result") {
-          return { type: part.type, toolName: part.toolName, output: part.output };
+          return { type: part.type, toolName: part.toolName, output: comparableOutput(part.output) };
         }
         if (part.type === "tool-error") {
           return { type: part.type, toolName: part.toolName, error: part.error };
@@ -114,8 +114,23 @@ function normalizeLimit(value: number | undefined, fallback: number) {
   return Number.isFinite(value) ? Math.max(2, Math.floor(value!)) : fallback;
 }
 
+/**
+ * Sandbox SDK results start with "OK|FAILED <detail> <seconds>s" and may name a
+ * one-off output replay, so drop both before comparing two results.
+ */
+function comparableOutput(output: unknown): unknown {
+  if (!isRecord(output) || typeof output.text !== "string") return output;
+  return {
+    ...output,
+    text: output.text
+      .replace(/^((?:OK|FAILED)\b[^\n]*?) \d+(?:\.\d+)?s\b/, "$1")
+      .replace(/\b(?:run|read)_[0-9a-f]{32}\b/g, "replay"),
+  };
+}
+
 function isFailedToolOutput(output: unknown): boolean {
   if (!isRecord(output)) return false;
+  if (typeof output.text === "string" && output.text.startsWith("FAILED")) return true;
   if (typeof output.error === "string" && output.error.trim()) return true;
 
   const details = isRecord(output.details) ? output.details : output;

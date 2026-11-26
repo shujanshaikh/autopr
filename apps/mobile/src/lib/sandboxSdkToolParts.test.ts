@@ -19,11 +19,10 @@ describe("parseSandboxToolText", () => {
 });
 
 describe("sandboxToolFileChange", () => {
-  it("derives a diff from write_file and edit_file inputs", () => {
-    expect(sandboxToolFileChange("write_file", { path: "a.ts", content: "x" }))
-      .toEqual({ path: "a.ts", oldContent: null, newContent: "x", status: "added" });
+  it("derives a diff from edit_file inputs only", () => {
+    expect(sandboxToolFileChange("write_file", { path: "a.ts", content: "x" })).toBeNull();
     expect(sandboxToolFileChange("edit_file", { path: "a.ts", find: "x", replace: "y" }))
-      .toEqual({ path: "a.ts", oldContent: "x", newContent: "y", status: "modified" });
+      .toEqual({ path: "a.ts", oldContent: "x", newContent: "y" });
     expect(sandboxToolFileChange("read_file", { path: "a.ts" })).toBeNull();
   });
 });

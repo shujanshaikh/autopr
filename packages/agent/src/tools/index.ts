@@ -1,5 +1,8 @@
-import type { ToolSet } from "ai";
+import { createHash } from "node:crypto";
+import { posix } from "node:path";
+import type { Tool, ToolSet } from "ai";
 import { sandboxTools, type SandboxToolsOptions } from "@opencoredev/sandbox-sdk/ai";
+import type { ToolParameters, ToolResult } from "@opencoredev/sandbox-sdk/tools";
 import { isNativeSandboxProvider } from "@autopr/config/sandbox-providers";
 
 import { getSandboxContext, type SandboxSessionOptions } from "../sandbox";
@@ -24,6 +27,66 @@ export const SANDBOX_TOOL_LIMITS: SandboxToolsOptions["limits"] = {
   process_logs: { maxOutputBytes: OUTPUT_BYTES },
 };
 
+type SdkTool = Tool<ToolParameters, ToolResult, Record<string, never>>;
+
+/** Runs `execute` with a different input. */
+function withInput(tool: SdkTool, map: (input: ToolParameters) => ToolParameters): SdkTool {
+  const execute = tool.execute!;
+  return { ...tool, execute: (input, options) => execute(map(input), options) };
+}
+
+// Foreground output replays that process_logs reads by name; they belong to one tool set.
+const REPLAY_NAME = /^(?:run|read)_[0-9a-f]{32}$/;
+
+/**
+ * Process names are global to a sandbox, and threads share their project's
+ * sandbox. Prefixing names with the working directory keeps one thread's `dev`
+ * from colliding with, or being stopped by, another worktree's.
+ */
+function scopeProcessNames(tools: Record<string, SdkTool>, workDir: string) {
+  const prefix = `w${createHash("sha256").update(workDir).digest("hex").slice(0, 8)}-`;
+  const scoped = (input: ToolParameters) => {
+    if (!("name" in input) || REPLAY_NAME.test(input.name) || input.name.startsWith(prefix)) return input;
+    return { ...input, name: `${prefix}${input.name}` };
+  };
+  for (const name of ["start_process", "process_logs", "stop_process"]) {
+    const tool = tools[name];
+    if (tool) tools[name] = withInput(tool, scoped);
+  }
+}
+
+const fileTurns = new Map<string, Promise<void>>();
+
+/**
+ * The SDK edits by reading and rewriting the whole file, so parallel edits to
+ * one file would drop all but the last. Writes and edits to a file take turns,
+ * across every tool set in this process.
+ */
+function serializeFileWrites(tools: Record<string, SdkTool>, sandboxId: string, workDir: string) {
+  for (const name of ["write_file", "edit_file"]) {
+    const tool = tools[name];
+    const execute = tool?.execute;
+    if (!tool || !execute) continue;
+    tools[name] = {
+      ...tool,
+      async *execute(input, options) {
+        const key = `${sandboxId}:${posix.resolve(workDir, "path" in input && input.path ? input.path : ".")}`;
+        const previous = fileTurns.get(key) ?? Promise.resolve();
+        let release = () => {};
+        const turn = previous.then(() => new Promise<void>((resolve) => { release = resolve; }));
+        fileTurns.set(key, turn);
+        try {
+          await previous;
+          yield* execute(input, options) as AsyncIterable<ToolResult>;
+        } finally {
+          release();
+          if (fileTurns.get(key) === turn) fileTurns.delete(key);
+        }
+      },
+    };
+  }
+}
+
 /**
  * Builds the agent's tools for one sandbox. Every provider gets Sandbox SDK's
  * tools (run, read_file, write_file, edit_file, start_process, process_logs,
@@ -35,10 +98,13 @@ export async function createSandboxTools(
   settings: SandboxToolsSettings = {},
 ): Promise<ToolSet> {
   const context = await getSandboxContext(sandboxOptions);
-  const tools: ToolSet = sandboxTools(context.sandbox, {
+  const sdkTools = sandboxTools(context.sandbox, {
     root: context.workDir,
     limits: SANDBOX_TOOL_LIMITS,
   });
+  scopeProcessNames(sdkTools, context.workDir);
+  serializeFileWrites(sdkTools, context.sandbox.id, context.workDir);
+  const tools: ToolSet = { ...sdkTools };
 
   if (settings.subAgent) tools["sub-agent"] = createSubAgentTool(settings.subAgent);
   if (settings.computer && isNativeSandboxProvider(context.provider)) {

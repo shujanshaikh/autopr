@@ -98,7 +98,7 @@ describe("extractDiffEntries", () => {
       }),
     ]);
   });
-  it("derives edit_file and write_file diffs from their inputs, skipping failed and running calls", () => {
+  it("derives edit_file diffs from their inputs, including persisted task parts, and skips writes, failures, and running calls", () => {
     const tool = (type: string, input: unknown, output: unknown, extra = {}) => ({
       type,
       state: "output-available",
@@ -114,10 +114,11 @@ describe("extractDiffEntries", () => {
         tool("tool-write_file", { path: "src/b.ts", content: "b\n" }, { text: "OK 0.1s\noutput:\nFile written." }),
         tool("tool-edit_file", { path: "src/c.ts", find: "x", replace: "y" }, { text: "FAILED 0.1s\noutput:\nno match" }),
         tool("tool-write_file", { path: "src/d.ts", content: "d" }, { text: "chunk" }, { preliminary: true }),
+        tool("dynamic-tool", { path: "src/e.ts", find: "e", replace: "f" }, ok.text, { toolName: "edit_file" }),
       ],
     }])).toEqual([
       expect.objectContaining({ file: "src/a.ts", additions: 2, deletions: 1, status: "modified" }),
-      expect.objectContaining({ file: "src/b.ts", additions: 1, deletions: 0, status: "added" }),
+      expect.objectContaining({ file: "src/e.ts", additions: 1, deletions: 1, status: "modified" }),
     ]);
   });
 });
