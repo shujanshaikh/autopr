@@ -57,20 +57,8 @@ interface BoatSandbox {
 const BOAT_RUNNING = new Set(["ready", "idle", "running"]);
 const BOAT_STARTING = new Set(["init", "provisioning", "provisioned", "cloning"]);
 
-// The SDK runs `sh`. Autopr's tools use Bash syntax, so commands get a login Bash
-// like Daytona's, and images without git or Bash get them before first use.
-const BOOTSTRAP_COMMAND = [
-  "missing=''",
-  "command -v bash >/dev/null 2>&1 || missing=\"$missing bash\"",
-  "command -v git >/dev/null 2>&1 || missing=\"$missing git\"",
-  "[ -z \"$missing\" ] && exit 0",
-  "sudo=''; [ \"$(id -u)\" = 0 ] || sudo='sudo'",
-  "if command -v apt-get >/dev/null 2>&1; then $sudo apt-get update -qq && $sudo env DEBIAN_FRONTEND=noninteractive apt-get install -y -qq $missing ca-certificates",
-  "elif command -v apk >/dev/null 2>&1; then $sudo apk add --no-cache $missing",
-  "elif command -v dnf >/dev/null 2>&1; then $sudo dnf install -y $missing",
-  "else echo \"Install$missing in this sandbox image.\" >&2; exit 1; fi",
-].join("\n");
-
+// The SDK runs `sh`. Autopr's commands use Bash syntax, so they run in a login Bash
+// like Daytona's. Boat, Freestyle, and Instabox images ship Bash and Git.
 function bashProvider(base: Provider): Provider {
   const provider: Provider = { ...base, commandShell: "bash" };
   const exec = base.exec.bind(base);
@@ -257,8 +245,6 @@ export async function createSdkSandboxRuntime(
     ...(provider === "boat" ? {} : { idleTimeoutMs: IDLE_TIMEOUT_MS }),
   });
   try {
-    const bootstrap = await created.run(BOOTSTRAP_COMMAND, { cwd: "/", timeoutMs: 5 * 60_000 });
-    if (!bootstrap.ok) throw new Error(`Sandbox setup failed: ${bootstrap.output.trim().slice(-2_000)}`);
     return new SdkSandboxRuntime(provider, await connect(provider, created.id, base), "running", options.name);
   } catch (error) {
     await created.destroy().catch(() => undefined);
