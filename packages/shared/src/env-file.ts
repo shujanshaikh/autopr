@@ -1,9 +1,9 @@
-export type ParsedEnvEntry = {
+type ParsedEnvEntry = {
   envName: string;
   value: string;
 };
 
-export type EnvFileParseResult = {
+type EnvFileParseResult = {
   entries: ParsedEnvEntry[];
   errors: string[];
   duplicateNames: string[];
@@ -118,5 +118,27 @@ export function parseEnvFile(input: string): EnvFileParseResult {
     entries: [...entriesByName.values()],
     errors,
     duplicateNames: [...duplicateNames],
+  };
+}
+
+/**
+ * Parses pasted .env text for import: the entries to save, or the error to show.
+ * `duplicateNote` is empty or a clause to append to the caller's summary.
+ */
+export function validateEnvImport(
+  input: string,
+  maxCount: number,
+): { error: string } | { entries: ParsedEnvEntry[]; duplicateNote: string } {
+  const parsed = parseEnvFile(input);
+  if (parsed.errors.length > 0) return { error: parsed.errors.slice(0, 4).join(" ") };
+  if (parsed.entries.length === 0) {
+    return { error: "No environment variables were found. Paste NAME=value lines first." };
+  }
+  if (parsed.entries.length > maxCount) {
+    return { error: `Import at most ${maxCount} variables at a time.` };
+  }
+  return {
+    entries: parsed.entries,
+    duplicateNote: parsed.duplicateNames.length > 0 ? "; the last duplicate value was kept" : "",
   };
 }

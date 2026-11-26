@@ -38,6 +38,36 @@ const MAX_DIFF_SOURCE_CHARS = 2 * 1024 * 1024;
 const METADATA_LINE =
   /^(?:sha=\S+ lines=\d+ nextOffset=\S+|name=\S+ cursor=\d+ use=process_logs|cursor=\d+ more=(?:true|false))$/;
 
+/** One-off output replays the SDK names for process_logs to read. */
+const OUTPUT_REPLAY_NAME = /^(?:run|read)_[0-9a-f]{32}$/;
+// The replay's metadata line: after `output:` for a truncated run, and after the
+// sha line for a long read_file page.
+const RUN_REPLAY = /^((?:OK|FAILED)[^\n]*\noutput:\nname=)run_[0-9a-f]{32}( cursor=0 use=process_logs\n)/;
+const READ_REPLAY = /^(OK[^\n]*\noutput:\nsha=[0-9a-f]+ lines=\d+ nextOffset=\S+\nname=)read_[0-9a-f]{32}( cursor=0 use=process_logs\n)/;
+
+export function isOutputReplayName(name: string): boolean {
+  return OUTPUT_REPLAY_NAME.test(name);
+}
+
+/** A failed result for a file or process that does not exist. */
+export function isNotFoundToolText(text: string): boolean {
+  return /^FAILED[\s\S]*\ncode=(?:not_found|file_not_found)\b/.test(text);
+}
+
+/**
+ * Sandbox SDK results start with "OK|FAILED <detail> <seconds>s", and a long
+ * result names a one-off output replay. Drops both, so two results of one call compare equal.
+ */
+export function comparableSandboxToolText(toolName: string, text: string): string {
+  let comparable = text.replace(/^((?:OK|FAILED)\b[^\n]*?) \d+(?:\.\d+)?s\b/, "$1");
+  // A run only names a replay when its output was cut.
+  if (toolName === "run" && comparable.includes(" bytes cut, use process_logs]")) {
+    comparable = comparable.replace(RUN_REPLAY, "$1replay$2");
+  }
+  if (toolName === "read_file") comparable = comparable.replace(READ_REPLAY, "$1replay$2");
+  return comparable;
+}
+
 export type SandboxToolResult = {
   ok: boolean;
   exitCode?: number;

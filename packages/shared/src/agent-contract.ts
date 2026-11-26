@@ -1,4 +1,5 @@
 // What the agent writes into tool results and web/mobile read back.
+import { isRecord } from "./is-record";
 
 /** Tools an agent can be given. Sandbox SDK names the first seven. */
 export const AGENT_TOOL_NAMES = [
@@ -43,4 +44,20 @@ export function isDemoRecordingMetadata(value: unknown): value is DemoRecordingM
     && value.type === DEMO_RECORDING_TYPE
     && "id" in value
     && typeof value.id === "string";
+}
+
+/** Every recording found anywhere inside a tool output, once per id, in order. */
+export function collectDemoRecordings(value: unknown): DemoRecordingMetadata[] {
+  const recordings = new Map<string, DemoRecordingMetadata>();
+  const visit = (node: unknown) => {
+    if (isDemoRecordingMetadata(node)) {
+      if (!recordings.has(node.id)) recordings.set(node.id, node);
+    } else if (Array.isArray(node)) {
+      node.forEach(visit);
+    } else if (isRecord(node)) {
+      Object.values(node).forEach(visit);
+    }
+  };
+  visit(value);
+  return [...recordings.values()];
 }
