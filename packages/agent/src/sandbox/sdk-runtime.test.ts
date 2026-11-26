@@ -78,13 +78,12 @@ describe("SdkSandboxRuntime", () => {
   });
 
   /** A Boat sandbox whose API reports `states` in order, one per GET. */
-  function boatWith(states: Array<string | { state?: string; stop?: { status: string } }>, status: "running" | "stopped" = "running") {
+  function boatWith(states: string[], status: "running" | "stopped" = "running") {
     const calls: string[] = [];
     const request = vi.fn(async (method: string, path: string) => {
       calls.push(`${method} ${path.replace("/sandboxes/{sandboxId}", "")}`.trim());
       if (method !== "GET") return {};
-      const next = states.shift() ?? "ready";
-      return { sandbox: typeof next === "string" ? { state: next } : next };
+      return { sandbox: { state: states.shift() ?? "ready" } };
     });
     const box = { id: "boat-1", labels: {}, native: { request } } as unknown as Sandbox<unknown, Capability>;
     return { runtime: new SdkSandboxRuntime("boat", box, status), calls, states };
@@ -117,11 +116,11 @@ describe("SdkSandboxRuntime", () => {
   it("does not resume a Boat sandbox that is already running or starting", async () => {
     vi.useFakeTimers();
     try {
-      const running = boatWith(["ready", "ready"], "stopped");
+      const running = boatWith(["ready"], "stopped");
       await settle(running.runtime.start());
-      expect(running.calls).not.toContain("POST /resume");
+      expect(running.calls).toEqual(["GET"]);
 
-      const starting = boatWith(["provisioning", "provisioning", "ready"], "stopped");
+      const starting = boatWith(["init", "provisioning", "ready"], "stopped");
       await settle(starting.runtime.start());
       expect(starting.calls).not.toContain("POST /resume");
       expect(starting.runtime.state).toBe("started");
@@ -145,9 +144,11 @@ describe("SdkSandboxRuntime", () => {
     }
   });
 
-  it("reports a failed Boat stop instead of waiting it out", async () => {
-    const boat = boatWith(["ready", { state: "error", stop: { status: "failed" } }]);
-    await expect(boat.runtime.stop()).rejects.toThrow("could not save the sandbox's disk");
+  it("treats a Boat sandbox that errors during a stop as stopped", async () => {
+    const boat = boatWith(["ready", "error"]);
+    await boat.runtime.stop();
+    expect(boat.calls).toEqual(["GET", "POST /stop", "GET"]);
+    expect(boat.runtime.state).toBe("stopped");
   });
 
   it("reads Freestyle's state without waking a paused VM", async () => {

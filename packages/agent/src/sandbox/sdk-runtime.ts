@@ -57,7 +57,7 @@ interface BoatSandbox {
  * lifecycle from Boat's raw state.
  */
 const BOAT_RUNNING = new Set(["ready", "idle", "running"]);
-const BOAT_STARTING = new Set(["provisioning", "provisioned", "cloning"]);
+const BOAT_STARTING = new Set(["init", "provisioning", "provisioned", "cloning"]);
 
 // The SDK runs `sh`. Autopr's tools use Bash syntax, so commands get a login Bash
 // like Daytona's, and images without git or Bash get them before first use.
@@ -131,10 +131,12 @@ export class SdkSandboxRuntime {
     } else if (this.provider === "boat") {
       // Boat refuses to resume a sandbox before its stop finishes.
       const sandbox = await this.waitForBoat("stop", (current) => current.state !== "archiving");
-      if (!BOAT_RUNNING.has(sandbox.state ?? "") && !BOAT_STARTING.has(sandbox.state ?? "")) {
-        await this.boatApi().request("POST", "/sandboxes/{sandboxId}/resume");
+      if (!BOAT_RUNNING.has(sandbox.state ?? "")) {
+        if (!BOAT_STARTING.has(sandbox.state ?? "")) {
+          await this.boatApi().request("POST", "/sandboxes/{sandboxId}/resume");
+        }
+        await this.waitForBoat("resume", (current) => BOAT_RUNNING.has(current.state ?? ""));
       }
-      await this.waitForBoat("resume", (current) => BOAT_RUNNING.has(current.state ?? ""));
     }
     this.state = "started";
   }
@@ -150,13 +152,9 @@ export class SdkSandboxRuntime {
         await this.boatApi().request("POST", "/sandboxes/{sandboxId}/stop");
         sandbox = { state: "archiving" };
       }
-      if (sandbox.state === "archiving" || BOAT_RUNNING.has(sandbox.state ?? "")) {
-        await this.waitForBoat("stop", (current) => {
-          if (current.stop?.status === "failed") {
-            throw new Error("Boat could not save the sandbox's disk on stop.");
-          }
-          return current.state === "archived" || current.state === "error" || current.stop?.status === "completed";
-        });
+      if (sandbox.state === "archiving") {
+        await this.waitForBoat("stop", (current) =>
+          current.state === "archived" || current.state === "error" || current.stop?.status === "completed");
       }
     } else {
       throw new Error(`${sandboxProviderLabel(this.provider)} sandboxes cannot stop.`);
