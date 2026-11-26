@@ -19,7 +19,6 @@ import { useState } from "react";
 import { Alert, Pressable, ScrollView, StyleSheet, Switch, Text, View } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 
-import { webRequest } from "../api/web";
 import { useAuth } from "../auth/AuthProvider";
 import { GitHubIcon } from "../components/GitHubIcon";
 import { OpenAIIcon } from "../components/OpenAIIcon";
@@ -29,15 +28,9 @@ import { mobileConfig } from "../config";
 import { useAppTheme, useAppThemePreference } from "../hooks/useAppTheme";
 import { useWebMutation, useWebQuery } from "../hooks/useWebQuery";
 import type { ThemePreference } from "../theme";
-import type { RootStackParamList } from "../types";
-import { sandboxProviderLabel } from "@autopr/backend/convex/lib/sandboxProvider";
-
-type CodexStatus = {
-  connected: boolean;
-  email?: string;
-  plan?: string;
-  models?: string[];
-};
+import type { ProviderStatus, RootStackParamList } from "../types";
+import { sandboxProviderLabel } from "@autopr/config/sandbox-providers";
+import { projectCheckedOutBranch } from "@autopr/backend/convex/lib/threadWorktree";
 
 type Props = NativeStackScreenProps<RootStackParamList, "Settings">;
 
@@ -61,13 +54,12 @@ export function SettingsScreen({ navigation }: Props) {
   const projects = useQuery(api.projects.list, {});
   const costs = useQuery(api.sandboxCosts.listForCurrentUser, {});
   const setLabs = useMutation(api.userSettings.setDemoRecordingExperimentEnabled);
-  const codex = useWebQuery<CodexStatus>(["codex", "status"], "/api/codex/status", {
+  const codex = useWebQuery<ProviderStatus>(["codex", "status"], "/api/codex/status", {
     retry: false,
   });
   const disconnectCodex = useWebMutation(
-    async (_: void, token) => await webRequest<{ connected: boolean }>(
+    async (_: void, request) => await request<{ connected: boolean }>(
       "/api/codex/disconnect",
-      token,
       { method: "POST" },
     ),
     { invalidateQueryKeys: [["codex", "status"]] },
@@ -123,7 +115,7 @@ export function SettingsScreen({ navigation }: Props) {
         <Pressable
           onPress={() => {
             if (!codex.data?.connected) {
-              void openWebFlow("/api/chatgpt/login");
+              void openWebFlow("/dashboard?settings=models");
               return;
             }
             Alert.alert(
@@ -214,7 +206,7 @@ export function SettingsScreen({ navigation }: Props) {
             <View style={styles.rowCopy}>
               <Text numberOfLines={1} style={[styles.rowTitle, { color: theme.ink }]}>{project.repoFullName}</Text>
               <Text numberOfLines={1} style={[styles.rowBody, { color: theme.muted }]}>
-                {project.currentBranch ?? project.repoBranch ?? project.defaultBranch ?? "branch"}
+                {projectCheckedOutBranch(project) ?? "branch"}
               </Text>
             </View>
             <StatusPill

@@ -14,7 +14,6 @@
   },
   "dependencies": {
     "@autopr/backend": "workspace:*",
-    "@autopr/chatgpt": "workspace:*",
     "@convex-dev/r2": "^0.10.1",
     "@expo-google-fonts/dm-sans": "^0.4.2",
     "@react-native-async-storage/async-storage": "^2.2.0",
@@ -40,7 +39,9 @@
     "react-native-safe-area-context": "~5.7.0",
     "react-native-screens": "~4.26.2",
     "react-native-svg": "^15.15.4",
-    "react-native-webview": "13.16.1"
+    "react-native-webview": "13.16.1",
+    "@autopr/shared": "workspace:*",
+    "@autopr/config": "workspace:*"
   },
   "devDependencies": {
     "@testing-library/dom": "^10.4.1",

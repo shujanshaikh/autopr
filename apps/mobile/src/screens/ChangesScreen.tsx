@@ -1,3 +1,4 @@
+import { pathBasename } from "@autopr/shared/tool-parts";
 import AsyncStorage from "@react-native-async-storage/async-storage";
 import type { NativeStackScreenProps } from "@react-navigation/native-stack";
 import * as Clipboard from "expo-clipboard";
@@ -27,7 +28,8 @@ import {
   type DiffEntry,
   type DiffLine,
 } from "../lib/diff";
-import { pathBasename, shortDirectory } from "../lib/toolPresentation";
+import { diffDraftKey } from "../lib/diffDraft";
+import { shortDirectory } from "../lib/toolPresentation";
 import type { DiffSegment } from "../lib/wordDiff";
 import type { RootStackParamList } from "../types";
 
@@ -286,7 +288,6 @@ export function ChangesScreen({ navigation, route }: Props) {
   const { project, thread, messages, loading, hydrationError } = useThreadData(projectId, threadId);
   const entries = useMemo(() => extractDiffEntries(messages), [messages]);
   const viewedKey = `autopr.mobile.viewed-diffs:${threadId}`;
-  const draftKey = `autopr.mobile.diff-draft:${threadId}`;
   const wrapKey = "autopr.mobile.diff-wrap";
   const [viewed, setViewed] = useState<Set<string>>(new Set());
   const [collapsed, setCollapsed] = useState<Set<string>>(new Set());
@@ -371,7 +372,7 @@ export function ChangesScreen({ navigation, route }: Props) {
       `${lineNumber}: ${selection.line.content}`,
       "```",
     ].join("\n");
-    await AsyncStorage.setItem(draftKey, context);
+    await AsyncStorage.setItem(diffDraftKey(threadId), context);
     navigation.goBack();
   };
 

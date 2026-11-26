@@ -13,6 +13,14 @@ export type MobileSession = {
   user: MobileUser;
 };
 
+/** `/api/codex/status` and `/api/grok/status` response. */
+export type ProviderStatus = {
+  connected: boolean;
+  email?: string;
+  plan?: string;
+  models?: string[];
+};
+
 export type PromptFilePart = {
   type: "file";
   filename: string;
@@ -31,8 +39,6 @@ export type RootStackParamList = {
     title?: string;
     initialPrompt?: string;
     initialFiles?: PromptFilePart[];
-    initialModel?: string;
-    initialReasoningEffort?: string;
   };
   Changes: { projectId: string; threadId: string; title?: string };
   GitActions: { projectId: string; threadId: string; title?: string };

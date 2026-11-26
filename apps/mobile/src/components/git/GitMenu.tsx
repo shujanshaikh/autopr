@@ -1,3 +1,4 @@
+import type { ThreadGitAction } from "@autopr/backend/convex/lib/threadGitActions";
 import {
   CircleArrowDown,
   CircleArrowOutUpRight,
@@ -14,7 +15,7 @@ import { useSafeAreaInsets } from "react-native-safe-area-context";
 
 import { useAppTheme } from "../../hooks/useAppTheme";
 import { useThreadGit } from "../../hooks/useThreadGit";
-import { gitStatusSummary, type ThreadGitAction } from "../../lib/gitActions";
+import { gitStatusSummary } from "../../lib/gitActions";
 import { openExternalUrl } from "../../lib/openUrl";
 
 const actionIcons: Record<ThreadGitAction, LucideIcon> = {

@@ -3,8 +3,8 @@ import { mobileConfig } from "../config";
 /**
  * Schemes the app will hand to the OS. Everything else — intent:, tel:,
  * javascript:, data:, arbitrary app schemes — is refused before Linking
- * sees it. Links rendered in chat are agent-influenceable (finding #11),
- * so this is the single gate every external open goes through.
+ * sees it. Links rendered in chat are agent-influenceable, so this is the
+ * single gate every external open goes through.
  */
 const OPENABLE_SCHEMES = new Set(["https:", "mailto:"]);
 
@@ -42,14 +42,6 @@ function convexSiteHost(convexHost: string | null): string | null {
   return `${convexHost.slice(0, -suffix.length)}.convex.site`;
 }
 
-function extraTrustedHosts(): string[] {
-  const raw: string = process.env.EXPO_PUBLIC_TRUSTED_FILE_HOSTS ?? "";
-  return raw
-    .split(",")
-    .map((entry) => entry.trim().toLowerCase())
-    .filter((entry) => entry.length > 0);
-}
-
 function hostMatches(hostname: string, entry: string): boolean {
   if (entry.startsWith(".")) {
     // Leading dot = suffix match; the dot itself blocks lookalikes such as
@@ -74,7 +66,7 @@ export function trustedImageHosts(): string[] {
     convexHost,
     convexSiteHost(convexHost),
     R2_HOST_SUFFIX,
-    ...extraTrustedHosts(),
+    ...mobileConfig.trustedFileHosts,
   ].filter((host): host is string => host !== null);
 }
 
@@ -97,4 +89,24 @@ export function imageHostLabel(raw: string): string {
   const trimmed = raw.trim();
   if (trimmed.toLowerCase().startsWith("data:")) return "embedded data";
   return parseUrl(trimmed)?.hostname ?? "";
+}
+
+/** The attachment URL when it is HTTPS on the configured attachment origin, else null. */
+export function trustedAttachmentImageUrl(
+  value: string,
+  trustedOrigin = mobileConfig.attachmentOrigin,
+) {
+  if (!trustedOrigin) return null;
+
+  try {
+    const url = new URL(value);
+    const allowed = new URL(trustedOrigin);
+    return url.protocol === "https:"
+      && allowed.protocol === "https:"
+      && url.origin === allowed.origin
+      ? value
+      : null;
+  } catch {
+    return null;
+  }
 }

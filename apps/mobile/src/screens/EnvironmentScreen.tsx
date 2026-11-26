@@ -1,3 +1,4 @@
+import { MAX_ENV_IMPORT_COUNT } from "@autopr/backend/convex/lib/sandboxEnvironment";
 import { api } from "@autopr/backend/convex/_generated/api";
 import type { NativeStackScreenProps } from "@react-navigation/native-stack";
 import { useAction, useQuery } from "convex/react";
@@ -7,9 +8,9 @@ import { Alert, Platform, Pressable, ScrollView, StyleSheet, Text, TextInput, Vi
 
 import { EmptyState, ErrorNotice, PrimaryButton, SectionLabel } from "../components/ui";
 import { useAppTheme } from "../hooks/useAppTheme";
-import { parseEnvFile } from "../lib/envFile";
+import { parseEnvFile } from "@autopr/shared/env-file";
 import type { RootStackParamList } from "../types";
-import { isNativeSandboxProvider, sandboxProviderLabel } from "@autopr/backend/convex/lib/sandboxProvider";
+import { isNativeSandboxProvider, sandboxProviderLabel } from "@autopr/config/sandbox-providers";
 
 type Props = NativeStackScreenProps<RootStackParamList, "Environment">;
 
@@ -58,8 +59,8 @@ export function EnvironmentScreen({ route }: Props) {
       setError("No environment variables were found. Paste NAME=value lines first.");
       return;
     }
-    if (parsed.entries.length > 50) {
-      setError("Import at most 50 variables at a time.");
+    if (parsed.entries.length > MAX_ENV_IMPORT_COUNT) {
+      setError(`Import at most ${MAX_ENV_IMPORT_COUNT} variables at a time.`);
       return;
     }
     setSaving(true);

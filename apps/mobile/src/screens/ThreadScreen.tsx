@@ -1,11 +1,12 @@
 import { resolveAgentDefaults } from "../lib/agentDefaults";
 import { api } from "@autopr/backend/convex/_generated/api";
-import { isNativeSandboxProvider } from "@autopr/backend/convex/lib/sandboxProvider";
+import { DEFAULT_THREAD_TITLE } from "@autopr/backend/convex/lib/threadWorktree";
+import { isNativeSandboxProvider } from "@autopr/config/sandbox-providers";
+import { isRetryableStatus } from "@autopr/shared/retryable-status";
 import { useUploadFile } from "@convex-dev/r2/react";
 import AsyncStorage from "@react-native-async-storage/async-storage";
 import type { NativeStackScreenProps } from "@react-navigation/native-stack";
 import type { UIMessage } from "ai";
-import { fetch as expoFetch } from "expo/fetch";
 import { Image } from "expo-image";
 import * as ImagePicker from "expo-image-picker";
 import { useConvex, useMutation, useQuery } from "convex/react";
@@ -35,6 +36,7 @@ import {
   View,
 } from "react-native";
 
+import { responseError, threadApi, WebRequestError } from "../api/web";
 import { useAuth } from "../auth/AuthProvider";
 import { ErrorNotice, LoadingState } from "../components/ui";
 import { Composer } from "../components/Composer";
@@ -46,35 +48,30 @@ import { SheetCard, SheetRow } from "../components/SheetList";
 import type { MenuAnchor } from "../components/MenuSheet";
 import { ModelMenu, ReasoningMenu } from "../components/ModelMenu";
 import { AgentWorkingIndicator, ThreadMessage } from "../components/thread/ThreadMessage";
-import { mobileConfig } from "../config";
 import { useAppTheme } from "../hooks/useAppTheme";
 import { useThreadData } from "../hooks/useThreadData";
+import { useThreadGitStatus } from "../hooks/useThreadGit";
 import { useWebQuery } from "../hooks/useWebQuery";
 import { extractDiffEntries } from "../lib/diff";
 import { consumeAgentRunStream } from "../lib/agentStream";
 import { reconcileThreadMessages } from "../lib/threadStreamState";
 import { consumeInitialThreadSubmit } from "../lib/initialThreadSubmit";
 import {
-  DEFAULT_THREAD_TITLE,
-  firstUserMessageText,
+  firstUserMessageForTitle,
   MAX_THREAD_TITLE_ATTEMPTS,
-  shouldRetryThreadTitleError,
   threadTitleRetryDelayMs,
-} from "../lib/threadTitle";
+} from "@autopr/shared/thread-title";
 import {
   DEFAULT_CODEX_REASONING_EFFORT,
   formatCodexModelLabel,
   formatReasoningEffort,
   type CodexReasoningEffort,
-} from "../lib/codexModels";
-import type { PromptFilePart, RootStackParamList } from "../types";
+} from "@autopr/backend/convex/lib/codexModels";
+import { diffDraftKey } from "../lib/diffDraft";
+import { newId } from "../lib/newId";
+import type { PromptFilePart, ProviderStatus, RootStackParamList } from "../types";
 
 type Props = NativeStackScreenProps<RootStackParamList, "Thread">;
-
-type CodexStatus = {
-  connected: boolean;
-  models?: string[];
-};
 
 type PendingImage = {
   id: string;
@@ -135,40 +132,27 @@ const ComposerAttachmentItem = memo(function ComposerAttachmentItem({
   );
 });
 
-function id() {
-  return `${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 10)}`;
-}
-
-const streamingFetch = expoFetch as unknown as typeof globalThis.fetch;
-
 export function ThreadScreen({ navigation, route }: Props) {
   const { projectId, threadId } = route.params;
   const theme = useAppTheme();
-  const { getAccessToken } = useAuth();
+  const { authedFetch, authedRequest } = useAuth();
   const { project, thread, messages, loading, hydrationError } = useThreadData(projectId, threadId);
   const initialSubmitPending = messages.length === 0 && Boolean(
     route.params.initialPrompt || route.params.initialFiles?.length,
   );
-  const codex = useWebQuery<CodexStatus>(["codex", "status"], "/api/codex/status", {
+  const codex = useWebQuery<ProviderStatus>(["codex", "status"], "/api/codex/status", {
     staleTime: 60_000,
     retry: false,
   });
-  const git = useWebQuery(
-    ["git-status", projectId, threadId],
-    `/api/project/${encodeURIComponent(projectId)}/thread/${encodeURIComponent(threadId)}?gitStatus=1&refresh=1`,
-    {
-      enabled: Boolean(
-        project?.sandboxStatus === "ready"
-        && project.sandboxRuntimeStatus === "started"
-        && thread
-        && !thread.isLive
-        && !initialSubmitPending
-      ),
-      staleTime: 20_000,
-      refetchInterval: false,
-      retry: false,
-    },
-  );
+  const git = useThreadGitStatus(projectId, threadId, {
+    enabled: Boolean(
+      project?.sandboxStatus === "ready"
+      && project.sandboxRuntimeStatus === "started"
+      && thread
+      && !thread.isLive
+      && !initialSubmitPending
+    ),
+  });
   const refetchGit = git.refetch;
   const updateTitle = useMutation(api.threads.updateTitle);
   const setDemoEnabled = useMutation(api.threads.setDemoEnabled);
@@ -177,7 +161,7 @@ export function ThreadScreen({ navigation, route }: Props) {
   const uploadImage = useUploadFile(api.imageUploads);
   const convex = useConvex();
   const [prompt, setPrompt] = useState(route.params.initialPrompt ?? "");
-  const [selectedModelChoice, setSelectedModelChoice] = useState<string | undefined>(route.params.initialModel);
+  const [selectedModelChoice, setSelectedModelChoice] = useState<string>();
   const [reasoningChoice, setReasoningEffort] = useState<CodexReasoningEffort>();
   const [pendingImages, setPendingImages] = useState<PendingImage[]>([]);
   const [handoffFiles, setHandoffFiles] = useState<PromptFilePart[]>(route.params.initialFiles ?? []);
@@ -228,10 +212,10 @@ export function ThreadScreen({ navigation, route }: Props) {
       reasoningEffort: thread.agentReasoningEffort,
     } : undefined,
     modelChoice: selectedModelChoice,
-    reasoningChoice: reasoningChoice ?? route.params.initialReasoningEffort,
+    reasoningChoice,
     codexModels: codex.data?.models,
   });
-  const grok = useWebQuery<CodexStatus>(["grok", "status"], "/api/grok/status", {
+  const grok = useWebQuery<ProviderStatus>(["grok", "status"], "/api/grok/status", {
     enabled: selectedProvider === "xai", staleTime: 60_000, retry: false,
   });
   const modelConnected = selectedProvider === "xai" ? grok.data?.connected : codex.data?.connected;
@@ -243,7 +227,7 @@ export function ThreadScreen({ navigation, route }: Props) {
       allowPersistedPartRemoval: !thread?.isLive,
     });
   }, [messages, optimisticMessage, streamingAssistant, thread?.isLive]);
-  const firstTitleMessage = useMemo(() => firstUserMessageText(messages), [messages]);
+  const firstTitleMessage = useMemo(() => firstUserMessageForTitle(messages), [messages]);
   const [titleGeneration, setTitleGeneration] = useState({ threadId, attempt: 0 });
   const titleGenerationAttempt = titleGeneration.threadId === threadId
     ? titleGeneration.attempt
@@ -270,7 +254,6 @@ export function ThreadScreen({ navigation, route }: Props) {
   const canStop = Boolean(activeRunId && agentWorking);
   const lastDisplayMessage = displayMessages.at(-1);
   const awaitingAssistant = agentWorking && lastDisplayMessage?.role !== "assistant";
-  const diffDraftKey = `autopr.mobile.diff-draft:${threadId}`;
   const composerDraftKey = `autopr.mobile.composer-draft:${threadId}`;
   const composerAttachments = useMemo<ComposerAttachment[]>(() => [
     ...pendingImages.map((image) => ({
@@ -369,10 +352,10 @@ export function ThreadScreen({ navigation, route }: Props) {
     let active = true;
     void Promise.all([
       AsyncStorage.getItem(composerDraftKey),
-      AsyncStorage.getItem(diffDraftKey),
+      AsyncStorage.getItem(diffDraftKey(threadId)),
     ]).then(([draft, diffDraft]) => {
       if (!active) return;
-      if (diffDraft) void AsyncStorage.removeItem(diffDraftKey);
+      if (diffDraft) void AsyncStorage.removeItem(diffDraftKey(threadId));
       // A restored draft must never win over a prompt this screen is already
       // carrying (a handoff prompt, or one the user has started typing) and
       // must never reappear after a message has been sent.
@@ -385,7 +368,7 @@ export function ThreadScreen({ navigation, route }: Props) {
     return () => {
       active = false;
     };
-  }, [composerDraftKey, diffDraftKey]);
+  }, [composerDraftKey, threadId]);
 
   useEffect(() => {
     const timer = setTimeout(() => {
@@ -453,28 +436,11 @@ export function ThreadScreen({ navigation, route }: Props) {
     navigation,
     project?.repoName,
     projectId,
-    refetchGit,
     route.params.title,
     theme,
     thread,
     threadId,
-    toggleDemo,
-    userSettings?.demoRecordingExperimentEnabled,
   ]);
-
-  const authenticatedWebFetch = useCallback(async (path: string, init: RequestInit) => {
-    const execute = async (token: string) => {
-      const headers = new Headers(init.headers);
-      headers.set("Authorization", `Bearer ${token}`);
-      return await streamingFetch(`${mobileConfig.webUrl}${path}`, { ...init, headers });
-    };
-    const token = await getAccessToken();
-    if (!token) throw new Error("Sign in to continue.");
-    const response = await execute(token);
-    if (response.status !== 401) return response;
-    const refreshed = await getAccessToken(true);
-    return refreshed ? await execute(refreshed) : response;
-  }, [getAccessToken]);
 
   const publishStreamingMessage = useCallback((message: StreamingAssistantMessage) => {
     pendingStreamMessageRef.current = message;
@@ -536,8 +502,8 @@ export function ThreadScreen({ navigation, route }: Props) {
 
     void consumeAgentRunStream({
       runId,
-      streamPath: `/api/project/${encodeURIComponent(projectId)}/thread/${encodeURIComponent(threadId)}/agent/${encodeURIComponent(runId)}/stream`,
-      fetchAuthenticated: authenticatedWebFetch,
+      streamPath: threadApi(projectId, threadId, `/agent/${encodeURIComponent(runId)}/stream`),
+      fetchAuthenticated: authedFetch,
       signal: controller.signal,
       initialMessage,
       onStatus: (status) => {
@@ -592,7 +558,7 @@ export function ThreadScreen({ navigation, route }: Props) {
           }
         }
       });
-  }, [authenticatedWebFetch, projectId, publishStreamingMessage, threadId]);
+  }, [authedFetch, projectId, publishStreamingMessage, threadId]);
 
   useEffect(() => {
     if (thread?.isLive && thread.currentRunId) {
@@ -637,36 +603,17 @@ export function ThreadScreen({ navigation, route }: Props) {
 
     const controller = new AbortController();
     const timer = setTimeout(() => {
-      void authenticatedWebFetch(
-        `/api/project/${encodeURIComponent(projectId)}/thread/${encodeURIComponent(threadId)}`,
-        {
-          method: "POST",
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ action: "generate_title", message: firstTitleMessage }),
-          signal: controller.signal,
-        },
-      ).then(async (response) => {
+      void authedRequest<{ title?: string }>(threadApi(projectId, threadId), {
+        method: "POST",
+        body: JSON.stringify({ action: "generate_title", message: firstTitleMessage }),
+        signal: controller.signal,
+        timeoutMs: null,
+      }).then((body) => {
         if (controller.signal.aborted) return;
-        const body = await response.json().catch(() => null) as {
-          error?: string;
-          title?: string;
-        } | null;
-        if (response.ok) {
-          if (!body?.title) throw new Error("Thread title generation returned no title.");
-          return;
-        }
-        const retryable =
-          response.status === 408
-          || response.status === 425
-          || response.status === 429
-          || response.status >= 500;
-        throw Object.assign(
-          new Error(body?.error ?? `Could not generate the title (${response.status}).`),
-          { retryable },
-        );
+        if (!body?.title) throw new Error("Thread title generation returned no title.");
       }).catch((cause: unknown) => {
         if (controller.signal.aborted) return;
-        const retryable = shouldRetryThreadTitleError(cause);
+        const retryable = !(cause instanceof WebRequestError) || isRetryableStatus(cause.status);
         setTitleGeneration({
           threadId,
           attempt: retryable
@@ -681,7 +628,7 @@ export function ThreadScreen({ navigation, route }: Props) {
       controller.abort();
     };
   }, [
-    authenticatedWebFetch,
+    authedRequest,
     firstTitleMessage,
     projectId,
     thread?.title,
@@ -754,9 +701,8 @@ export function ThreadScreen({ navigation, route }: Props) {
       clearTimeout(streamRenderTimerRef.current);
       streamRenderTimerRef.current = null;
     }
-    // Empty the composer the moment the message is committed. Clearing after
-    // the request resolves left the prompt (and its saved draft) sitting in the
-    // box while the agent was already running with that exact text.
+    // Empty the composer before the request resolves so the prompt and its saved
+    // draft never sit in the box while the agent already runs with that text.
     sentAnyMessageRef.current = true;
     setPrompt("");
     setPendingImages([]);
@@ -787,30 +733,22 @@ export function ThreadScreen({ navigation, route }: Props) {
       }));
       parts.push(...uploadedImages);
 
-      const messageId = id();
+      const messageId = newId();
       const runStartedAt = Date.now();
       pendingRunStartedAtRef.current = runStartedAt;
       setActiveRunStartedAt(runStartedAt);
       setOptimisticMessage({ messageId, role: "user", parts, createdAt: Date.now() });
-      const response = await authenticatedWebFetch(
-        `/api/project/${encodeURIComponent(projectId)}/thread/${encodeURIComponent(threadId)}/agent`,
-        {
-          method: "POST",
-          headers: {
-            "Content-Type": "application/json",
-          },
-          body: JSON.stringify({
-            message: { id: messageId, role: "user", parts },
-            provider: selectedProvider,
-            ...(selectedModel ? { model: selectedModel } : {}),
-            reasoningEffort,
-          }),
-        },
-      );
-      if (!response.ok) {
-        const body = await response.json().catch(() => null) as { error?: string } | null;
-        throw new Error(body?.error ?? `Could not start the agent (${response.status}).`);
-      }
+      const response = await authedFetch(threadApi(projectId, threadId, "/agent"), {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          message: { id: messageId, role: "user", parts },
+          provider: selectedProvider,
+          ...(selectedModel ? { model: selectedModel } : {}),
+          reasoningEffort,
+        }),
+      });
+      if (!response.ok) throw await responseError(response);
       const runId = response.headers.get("x-trigger-run-id");
       if (!runId) throw new Error("The agent started without a live response ID.");
       const assistantMessageId = response.headers.get("x-assistant-message-id") ?? undefined;
@@ -854,22 +792,16 @@ export function ThreadScreen({ navigation, route }: Props) {
     const finalAssistant = pendingStreamMessageRef.current ?? streamingAssistant;
     if (finalAssistant) setStreamingAssistant(finalAssistant);
     try {
-      const response = await authenticatedWebFetch(
-        `/api/project/${encodeURIComponent(projectId)}/thread/${encodeURIComponent(threadId)}/agent/${encodeURIComponent(runId)}`,
-        {
-          method: "POST",
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({
-            ...(finalAssistant ? {
-              assistantMessage: {
-                id: finalAssistant.messageId,
-                parts: finalAssistant.parts,
-              },
-            } : {}),
-          }),
-        },
-      );
-      if (!response.ok) throw new Error("The active run could not be stopped.");
+      await authedRequest(threadApi(projectId, threadId, `/agent/${encodeURIComponent(runId)}`), {
+        method: "POST",
+        body: JSON.stringify(finalAssistant ? {
+          assistantMessage: {
+            id: finalAssistant.messageId,
+            parts: finalAssistant.parts,
+          },
+        } : {}),
+        timeoutMs: null,
+      });
     } catch (error) {
       stoppedRunIdsRef.current?.delete(runId);
       if (thread?.isLive) {

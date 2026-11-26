@@ -5,7 +5,7 @@ import {
   formatCodexModelLabel,
   formatReasoningEffort,
   type CodexReasoningEffort,
-} from "../lib/codexModels";
+} from "@autopr/backend/convex/lib/codexModels";
 import { MenuSheet, type MenuAnchor, type MenuOption } from "./MenuSheet";
 
 const AUTO_MODEL_ID = "auto";

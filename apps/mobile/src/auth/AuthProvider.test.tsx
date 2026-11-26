@@ -5,9 +5,7 @@ import { afterEach, describe, expect, it, vi } from "vite-plus/test";
 
 import { WebRequestError } from "../api/web";
 import type { MobileSession } from "../types";
-import { AuthProvider, useAuth } from "./AuthProvider";
-
-const SESSION_KEY = "autopr.mobile.session.v1";
+import { AuthProvider, SESSION_KEY, useAuth } from "./AuthProvider";
 
 const { webRequestMock, secureStore } = vi.hoisted(() => ({
   webRequestMock: vi.fn<
@@ -36,6 +34,8 @@ vi.mock("expo-secure-store", () => ({
     secureStore.store.delete(key);
   }),
 }));
+
+vi.mock("expo/fetch", () => ({ fetch: vi.fn() }));
 
 vi.mock("expo-web-browser", () => ({
   maybeCompleteAuthSession: vi.fn(),
@@ -133,7 +133,7 @@ describe("AuthProvider", () => {
 
     let refreshPromise: Promise<string | null> | null = null;
     act(() => {
-      refreshPromise = auth!.refresh();
+      refreshPromise = auth!.getAccessToken(true);
     });
 
     await act(async () => {
@@ -190,7 +190,7 @@ describe("AuthProvider", () => {
     // sign-out and a fresh sign-in interleave while it is being persisted.
     let refreshPromise: Promise<string | null> | null = null;
     act(() => {
-      refreshPromise = auth!.refresh();
+      refreshPromise = auth!.getAccessToken(true);
     });
     const writeGate = createDeferred<void>();
     secureStore.deferredWrite = { promise: writeGate.promise };

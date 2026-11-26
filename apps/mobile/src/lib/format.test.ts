@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vite-plus/test";
 
-import { formatRecordingDuration } from "./recordingDuration";
+import { formatRecordingDuration } from "./format";
 
 describe("formatRecordingDuration", () => {
   it("carries rounded seconds into the next minute", () => {

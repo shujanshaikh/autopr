@@ -1,15 +1,21 @@
-import { afterEach, describe, expect, it } from "vite-plus/test";
+import { describe, expect, it, vi } from "vite-plus/test";
 
 import {
   externalUrlForOpen,
   imageHostLabel,
   isFirstPartyImageUrl,
+  trustedAttachmentImageUrl,
   trustedImageHosts,
 } from "./urls";
 
-afterEach(() => {
-  delete process.env.EXPO_PUBLIC_TRUSTED_FILE_HOSTS;
-});
+vi.mock("../config", () => ({
+  mobileConfig: {
+    convexUrl: "",
+    webUrl: "",
+    attachmentOrigin: "",
+    trustedFileHosts: ["files.example.com", ".proxy.daytona.example.com"],
+  },
+}));
 
 describe("externalUrlForOpen", () => {
   it("allows https URLs", () => {
@@ -46,8 +52,7 @@ describe("trustedImageHosts", () => {
     expect(trustedImageHosts()).toContain(".r2.cloudflarestorage.com");
   });
 
-  it("includes hosts from EXPO_PUBLIC_TRUSTED_FILE_HOSTS", () => {
-    process.env.EXPO_PUBLIC_TRUSTED_FILE_HOSTS = "files.example.com, .proxy.daytona.example.com ,";
+  it("includes the configured trusted file hosts", () => {
     expect(trustedImageHosts()).toContain("files.example.com");
     expect(trustedImageHosts()).toContain(".proxy.daytona.example.com");
   });
@@ -66,8 +71,7 @@ describe("isFirstPartyImageUrl", () => {
     ).toBe(true);
   });
 
-  it("allows exact and suffix hosts from EXPO_PUBLIC_TRUSTED_FILE_HOSTS", () => {
-    process.env.EXPO_PUBLIC_TRUSTED_FILE_HOSTS = "files.example.com,.proxy.daytona.example.com";
+  it("allows exact and suffix matches of the configured trusted file hosts", () => {
     expect(isFirstPartyImageUrl("https://files.example.com/image.png")).toBe(true);
     expect(isFirstPartyImageUrl("https://3000-sandbox.proxy.daytona.example.com/shot.png")).toBe(
       true,
@@ -106,5 +110,26 @@ describe("imageHostLabel", () => {
 
   it("is empty for malformed URLs", () => {
     expect(imageHostLabel("not a url")).toBe("");
+  });
+});
+
+describe("trustedAttachmentImageUrl", () => {
+  const trustedOrigin = "https://assets.example.com";
+
+  it("accepts HTTPS images from the configured origin", () => {
+    const url = "https://assets.example.com/images/photo.png?signature=abc";
+    expect(trustedAttachmentImageUrl(url, trustedOrigin)).toBe(url);
+  });
+
+  it.each([
+    "http://assets.example.com/images/photo.png",
+    "https://other.example.com/images/photo.png",
+    "https://assets.example.com.evil.test/images/photo.png",
+    "http://127.0.0.1/internal.png",
+    "file:///private/image.png",
+    "data:image/png;base64,AAAA",
+    "not a url",
+  ])("rejects an untrusted image URL: %s", (url) => {
+    expect(trustedAttachmentImageUrl(url, trustedOrigin)).toBeNull();
   });
 });

@@ -3,9 +3,10 @@ import { Check, GitBranch, LockKeyhole, Search } from "lucide-react-native";
 import { useMemo, useState } from "react";
 import { Pressable, ScrollView, StyleSheet, Text, TextInput, View } from "react-native";
 
-import { webRequest } from "../api/web";
+import { projectApi } from "../api/web";
 import { EmptyState, ErrorNotice, LoadingState } from "../components/ui";
 import { useAppTheme } from "../hooks/useAppTheme";
+import { projectGitStatusKey } from "../hooks/useThreadGit";
 import { useWebMutation, useWebQuery } from "../hooks/useWebQuery";
 import type { GitHubBranch, RootStackParamList } from "../types";
 
@@ -22,16 +23,15 @@ export function BranchesScreen({ navigation, route }: Props) {
     { retry: false },
   );
   const switchBranch = useWebMutation(
-    async (branch: string, token) => await webRequest<{ branch: string; status: "ready" }>(
-      `/api/project/${encodeURIComponent(projectId)}/branch`,
-      token,
+    async (branch: string, request) => await request<{ branch: string; status: "ready" }>(
+      projectApi(projectId, "/branch"),
       {
         method: "POST",
         body: JSON.stringify({ branch }),
       },
     ),
     {
-      invalidateQueryKeys: [["git-status", projectId]],
+      invalidateQueryKeys: [projectGitStatusKey(projectId)],
       onSuccess: () => navigation.goBack(),
     },
   );

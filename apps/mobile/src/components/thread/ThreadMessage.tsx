@@ -18,14 +18,14 @@ import {
   View,
 } from "react-native";
 
-import { webRequest } from "../../api/web";
+import { threadApi } from "../../api/web";
 import { useAuth } from "../../auth/AuthProvider";
 import { useAppTheme } from "../../hooks/useAppTheme";
-import { trustedAttachmentImageUrl } from "../../lib/attachmentUrls";
+import { formatRecordingDuration, formatRunDuration } from "../../lib/format";
 import { messageParts, type MessagePartView } from "../../lib/messages";
 import { confirmOpenExternalUrl, openExternalUrl } from "../../lib/openUrl";
-import { formatRecordingDuration } from "../../lib/recordingDuration";
 import { exploreGroupSummary, shortDirectory } from "../../lib/toolPresentation";
+import { trustedAttachmentImageUrl } from "../../lib/urls";
 import { RemoteImage } from "../RemoteImage";
 import { PulsingDots, Shimmer } from "../Shimmer";
 
@@ -95,13 +95,6 @@ function runPresentation(metadata: unknown): RunPresentation {
     durationSeconds: duration,
     metrics,
   };
-}
-
-function formatRunDuration(durationSeconds: number) {
-  const rounded = Math.max(0, Math.round(durationSeconds));
-  return rounded < 60
-    ? `${rounded}s`
-    : `${Math.floor(rounded / 60)}m ${rounded % 60}s`;
 }
 
 function useElapsedSeconds(startedAt: number | undefined) {
@@ -551,7 +544,7 @@ function RecordingCard({
   threadId: string;
 }) {
   const theme = useAppTheme();
-  const { getAccessToken } = useAuth();
+  const { authedRequest } = useAuth();
   const [opening, setOpening] = useState(false);
   const [error, setError] = useState<string>();
 
@@ -564,20 +557,9 @@ function RecordingCard({
         if (await openExternalUrl(recording.url)) return;
         throw new Error("The recording link could not be opened.");
       }
-      const request = async (forceRefresh = false) => {
-        const token = await getAccessToken(forceRefresh);
-        if (!token) throw new Error("Sign in to open this recording.");
-        return await webRequest<{ url: string }>(
-          `/api/project/${encodeURIComponent(projectId)}/thread/${encodeURIComponent(threadId)}?recordingId=${encodeURIComponent(recording.id)}&prepare=1`,
-          token,
-        );
-      };
-      let result: { url: string };
-      try {
-        result = await request();
-      } catch {
-        result = await request(true);
-      }
+      const result = await authedRequest<{ url: string }>(
+        threadApi(projectId, threadId, `?recordingId=${encodeURIComponent(recording.id)}&prepare=1`),
+      );
       if (!(await openExternalUrl(result.url))) {
         throw new Error("The recording link could not be opened.");
       }

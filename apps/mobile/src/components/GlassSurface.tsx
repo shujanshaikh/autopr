@@ -37,9 +37,7 @@ export function GlassSurface({
   };
 
   if (supportsNativeGlass) {
-    // No fill: the whole point of the glass layer is that the content behind it
-    // shows through. Painting a background here — as this did — turned every
-    // glass surface into a flat panel.
+    // No fill: a background would hide the content the glass layer shows through.
     return (
       <GlassView
         {...props}

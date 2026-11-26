@@ -1,5 +1,6 @@
 import { api } from "@autopr/backend/convex/_generated/api";
 import type { Doc } from "@autopr/backend/convex/_generated/dataModel";
+import { projectCheckedOutBranch } from "@autopr/backend/convex/lib/threadWorktree";
 import type { NativeStackScreenProps } from "@react-navigation/native-stack";
 import { useQuery } from "convex/react";
 import { ChevronRight, Folder, Plus, Search } from "lucide-react-native";
@@ -87,7 +88,7 @@ const ProjectRow = memo(function ProjectRow({
 }) {
   const theme = useAppTheme();
   const ready = project.sandboxStatus === "ready";
-  const branch = project.currentBranch ?? project.repoBranch ?? project.defaultBranch;
+  const branch = projectCheckedOutBranch(project);
   const open = useCallback(
     () => onOpen(project.projectId, project.repoName),
     [onOpen, project.projectId, project.repoName],

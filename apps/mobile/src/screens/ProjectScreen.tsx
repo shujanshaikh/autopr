@@ -46,16 +46,12 @@ import {
   formatCodexModelLabel,
   formatReasoningEffort,
   type CodexReasoningEffort,
-} from "../lib/codexModels";
-import type { PromptFilePart, RootStackParamList } from "../types";
-import { sandboxProviderLabel } from "@autopr/backend/convex/lib/sandboxProvider";
+} from "@autopr/backend/convex/lib/codexModels";
+import type { PromptFilePart, ProviderStatus, RootStackParamList } from "../types";
+import { sandboxProviderLabel } from "@autopr/config/sandbox-providers";
+import { DEFAULT_THREAD_TITLE, projectCheckedOutBranch } from "@autopr/backend/convex/lib/threadWorktree";
 
 type Props = NativeStackScreenProps<RootStackParamList, "Project">;
-
-type CodexStatus = {
-  connected: boolean;
-  models?: string[];
-};
 
 type PendingImage = {
   id: string;
@@ -119,7 +115,7 @@ export function ProjectScreen({ navigation, route }: Props) {
   const userSettings = useQuery(api.userSettings.get, {});
   const uploadImage = useUploadFile(api.imageUploads);
   const convex = useConvex();
-  const codex = useWebQuery<CodexStatus>(["codex", "status"], "/api/codex/status", {
+  const codex = useWebQuery<ProviderStatus>(["codex", "status"], "/api/codex/status", {
     staleTime: 60_000,
     retry: false,
   });
@@ -150,7 +146,7 @@ export function ProjectScreen({ navigation, route }: Props) {
     reasoningChoice: reasoningChoice,
     codexModels: codex.data?.models,
   });
-  const grok = useWebQuery<CodexStatus>(["grok", "status"], "/api/grok/status", {
+  const grok = useWebQuery<ProviderStatus>(["grok", "status"], "/api/grok/status", {
     enabled: selectedProvider === "xai", staleTime: 60_000, retry: false,
   });
   const modelConnected = selectedProvider === "xai" ? grok.data?.connected : codex.data?.connected;
@@ -229,7 +225,7 @@ export function ProjectScreen({ navigation, route }: Props) {
       const initialFiles = await uploadPendingImages();
       const threadId = await createThread({
         projectId,
-        title: "New thread",
+        title: DEFAULT_THREAD_TITLE,
         workspaceMode,
         agentProvider: selectedProvider,
         agentModel: selectedModel,
@@ -239,11 +235,9 @@ export function ProjectScreen({ navigation, route }: Props) {
       navigation.navigate("Thread", {
         projectId,
         threadId,
-        title: "New thread",
+        title: DEFAULT_THREAD_TITLE,
         ...(text ? { initialPrompt: text } : {}),
         ...(initialFiles.length > 0 ? { initialFiles } : {}),
-        ...(selectedModel ? { initialModel: selectedModel } : {}),
-        initialReasoningEffort: reasoningEffort,
       });
       setPrompt("");
       setPendingImages([]);
@@ -287,7 +281,7 @@ export function ProjectScreen({ navigation, route }: Props) {
     );
   };
 
-  const branch = project.currentBranch ?? project.repoBranch ?? project.defaultBranch ?? "Unknown branch";
+  const branch = projectCheckedOutBranch(project) ?? "Unknown branch";
   const ready = project.sandboxStatus === "ready";
   const running = ready && project.sandboxRuntimeStatus === "started";
   const promptReady = ready && modelConnected === true;
