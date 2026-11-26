@@ -3,6 +3,7 @@ import { Link } from "@tanstack/react-router";
 import { GitBranch, Loader2 } from "lucide-react";
 import { cn } from "@autopr/ui/lib/utils";
 import { statusStyles } from "#/components/dashboard/types";
+import { formatRelativeTime } from "#/lib/format-relative-time";
 import type { WorkspaceProject } from "./settings-workspace";
 
 interface SettingsProjectsProps {
@@ -15,19 +16,6 @@ function projectParts(repoFullName: string) {
     owner: rest.length > 0 ? owner : undefined,
     name: rest.length > 0 ? rest.join("/") : repoFullName,
   };
-}
-
-function formatAge(timestamp?: number) {
-  if (!timestamp) return "";
-  const minutes = Math.max(0, Math.floor((Date.now() - timestamp) / 60_000));
-  if (minutes < 1) return "now";
-  if (minutes < 60) return `${minutes}m`;
-  const hours = Math.floor(minutes / 60);
-  if (hours < 24) return `${hours}h`;
-  const days = Math.floor(hours / 24);
-  if (days < 30) return `${days}d`;
-  const months = Math.floor(days / 30);
-  return `${months}mo`;
 }
 
 export function SettingsProjects({ projects }: SettingsProjectsProps) {
@@ -121,7 +109,7 @@ function ProjectRow({ project }: { project: WorkspaceProject }) {
           {project.sandboxStatus}
         </span>
         <span className="hidden font-mono text-[10px] tabular-nums text-muted-foreground/55 sm:inline">
-          {formatAge(project.lastOpenedAt ?? project.updatedAt)}
+          {formatRelativeTime(project.lastOpenedAt ?? project.updatedAt)}
         </span>
       </div>
     </Link>

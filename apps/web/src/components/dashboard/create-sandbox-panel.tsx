@@ -26,8 +26,9 @@ import {
 import { useMemo, useState } from "react";
 
 import { GitHubLogo } from "#/components/icons/github-logo";
+import type { GithubAppInstallation, GithubBranch } from "#/lib/github-branches";
 
-import type { GithubAppInstallation, GithubBranch, GithubRepository } from "./types";
+import type { GithubRepository } from "./types";
 
 interface CreateSandboxPanelProps {
   isGithubConnected: boolean;

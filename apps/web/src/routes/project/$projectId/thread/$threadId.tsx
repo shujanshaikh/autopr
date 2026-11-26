@@ -1,4 +1,4 @@
-import { createFileRoute, useSearch } from "@tanstack/react-router";
+import { createFileRoute } from "@tanstack/react-router";
 import { api } from "@autopr/backend/convex/_generated/api";
 import { cn } from "@autopr/ui/lib/utils";
 import { useSidebar } from "@autopr/ui/components/sidebar";
@@ -9,15 +9,13 @@ import { Suspense, useCallback, useEffect, useMemo, useReducer, useRef, useState
 import { PierreDiffWorkerPoolProvider } from "@/components/ai-elements/pierre-diff-view";
 import Loader from "@/components/loader";
 import { toUIMessage, type StoredMessageRow } from "@/lib/chat-messages";
-import type { CodexPromptConnectionIssue } from "#/components/codex-prompt-connection-line";
 import { ThreadChat } from "#/components/thread/thread-chat";
-import { parseThreadDiffDeepLink } from "#/components/thread/thread-diff-panel-utils";
 import { ThreadCommitButton } from "#/components/thread/thread-commit-button";
 import { ThreadGitStatusIndicator } from "#/components/thread/thread-git-status-indicator";
 import { isCodexReasoningEffortForModel, type CodexReasoningEffort } from "#/lib/codex-models";
-import { getAgentReasoningEfforts, isAgentProvider } from "#/lib/agent-models";
-import { useCodexStatus } from "#/lib/codex-status";
-import { useGrokStatus } from "#/lib/grok-status";
+import { getAgentReasoningEfforts, isAgentProvider, type AgentProvider } from "#/lib/agent-models";
+import { useModelProviders } from "#/lib/model-providers";
+import { parseThreadDiffSearch, type ThreadDiffSearch } from "#/lib/thread-diff";
 
 const EMPTY_STORED_MESSAGES: StoredMessageRow[] = [];
 const EMPTY_PARTS_CACHE: Record<string, StoredMessageRow["parts"]> = {};
@@ -35,7 +33,6 @@ type HydratedAssistantParts = Omit<AssistantBlobDescriptor, "cacheKey"> & {
 };
 
 type MessageLoadState = {
-  threadId?: string;
   partsByCacheKey: Record<string, StoredMessageRow["parts"]>;
   messageLoadError: Error | null;
 };
@@ -43,11 +40,10 @@ type MessageLoadState = {
 type MessageLoadAction =
   | { type: "reset" }
   | { type: "clearError" }
-  | { type: "loaded"; threadId: string; parts: HydratedAssistantParts[] }
+  | { type: "loaded"; parts: HydratedAssistantParts[] }
   | { type: "failed"; error: Error };
 
 const INITIAL_MESSAGE_LOAD_STATE: MessageLoadState = {
-  threadId: undefined,
   partsByCacheKey: EMPTY_PARTS_CACHE,
   messageLoadError: null,
 };
@@ -56,7 +52,6 @@ function messageLoadReducer(state: MessageLoadState, action: MessageLoadAction):
   switch (action.type) {
     case "reset":
       if (
-        state.threadId === undefined &&
         state.partsByCacheKey === EMPTY_PARTS_CACHE &&
         state.messageLoadError === null
       ) {
@@ -70,11 +65,10 @@ function messageLoadReducer(state: MessageLoadState, action: MessageLoadAction):
       return { ...state, messageLoadError: null };
     case "loaded":
       return {
-        threadId: action.threadId,
         partsByCacheKey: action.parts.reduce<Record<string, StoredMessageRow["parts"]>>((cache, result) => {
           cache[assistantBlobCacheKey(result)] = result.parts;
           return cache;
-        }, state.threadId === action.threadId ? { ...state.partsByCacheKey } : {}),
+        }, { ...state.partsByCacheKey }),
         messageLoadError: null,
       };
     case "failed":
@@ -114,12 +108,12 @@ function assistantBlobDescriptor(message: StoredMessageRow): AssistantBlobDescri
 
 function ProjectThreadPageContent() {
   const { projectId, threadId } = Route.useParams();
-  const search = useSearch({ strict: false }) as Record<string, unknown> & { prompt?: string; provider?: string; model?: string; reasoningEffort?: string };
+  const search = Route.useSearch();
   const { isAuthenticated } = useConvexAuth();
   const { openMobile: sidebarOpen, setOpenMobile: setSidebarOpen } = useSidebar();
   const initialPrompt = search.prompt?.trim() || undefined;
-  const initialProvider = isAgentProvider(search.provider) ? search.provider : undefined;
-  const initialModel = typeof search.model === "string" && search.model.trim() ? search.model.trim() : undefined;
+  const initialProvider = search.provider;
+  const initialModel = search.model?.trim() || undefined;
   const initialReasoningEffort = initialProvider === "xai"
     ? getAgentReasoningEfforts({ provider: "xai", modelId: initialModel ?? "" })
         .includes(search.reasoningEffort as CodexReasoningEffort)
@@ -127,7 +121,16 @@ function ProjectThreadPageContent() {
       : undefined
     : isCodexReasoningEffortForModel(initialModel, search.reasoningEffort) ? search.reasoningEffort : undefined;
   const diffDeepLink = useMemo(
-    () => parseThreadDiffDeepLink(search),
+    () => search.diff
+      ? {
+          entryId: search.diff,
+          file: search.diffFile,
+          start: search.line,
+          end: search.lineEnd,
+          side: search.side,
+          endSide: search.endSide,
+        }
+      : undefined,
     [search.diff, search.diffFile, search.endSide, search.line, search.lineEnd, search.side],
   );
   const project = useQuery(api.projects.get, isAuthenticated ? { projectId } : "skip");
@@ -135,20 +138,14 @@ function ProjectThreadPageContent() {
   const dbMessages = useQuery(api.messages.listByThread, isAuthenticated ? { threadId } : "skip");
   const hydrateAssistantParts = useAction(api.messages.hydrateAssistantParts);
   const userSettings = useQuery(api.userSettings.get, isAuthenticated ? {} : "skip");
-  const codexStatusQuery = useCodexStatus(isAuthenticated);
-  const grokStatusQuery = useGrokStatus(isAuthenticated);
+  const modelProviders = useModelProviders(isAuthenticated);
   const [diffPanelOpen, setDiffPanelOpen] = useState(() => Boolean(diffDeepLink));
   const [diffCount, setDiffCount] = useState(0);
-  const [{ threadId: hydratedThreadId, partsByCacheKey, messageLoadError }, dispatchMessageLoad] = useReducer(
+  const [{ partsByCacheKey: activePartsCache, messageLoadError }, dispatchMessageLoad] = useReducer(
     messageLoadReducer,
     INITIAL_MESSAGE_LOAD_STATE,
   );
-  const lastEffectiveDbMessagesRef = useRef<{
-    threadId: string;
-    messages: StoredMessageRow[];
-  } | null>(null);
-
-  const activePartsCache = hydratedThreadId === threadId ? partsByCacheKey : EMPTY_PARTS_CACHE;
+  const lastEffectiveDbMessagesRef = useRef<StoredMessageRow[]>(undefined);
   const assistantBlobDescriptors = useMemo(
     () => dbMessages?.map(assistantBlobDescriptor).filter((descriptor): descriptor is AssistantBlobDescriptor =>
       descriptor !== null,
@@ -186,15 +183,10 @@ function ProjectThreadPageContent() {
     });
   }, [activePartsCache, dbMessages, missingAssistantBlobDescriptors.length]);
   if (effectiveDbMessages !== undefined) {
-    lastEffectiveDbMessagesRef.current = {
-      threadId,
-      messages: effectiveDbMessages,
-    };
-  } else if (lastEffectiveDbMessagesRef.current?.threadId !== threadId) {
-    lastEffectiveDbMessagesRef.current = null;
+    lastEffectiveDbMessagesRef.current = effectiveDbMessages;
   }
 
-  const displayDbMessages = effectiveDbMessages ?? lastEffectiveDbMessagesRef.current?.messages;
+  const displayDbMessages = effectiveDbMessages ?? lastEffectiveDbMessagesRef.current;
   const initialMessages = useMemo(() => displayDbMessages?.map(toUIMessage) ?? [], [displayDbMessages]);
   const shouldAutoSubmitInitialPrompt = Boolean(
     initialPrompt &&
@@ -209,14 +201,8 @@ function ProjectThreadPageContent() {
   const messageLoadFailed = Boolean(messageLoadError && displayDbMessages === undefined);
   const notFound = !loading && (!project || !thread || thread.projectId !== projectId);
   const projectDisabled = !project || project.sandboxStatus !== "ready";
-  const modelConnected = codexStatusQuery.data?.connected === true || grokStatusQuery.data?.connected === true;
-  const chatDisabled = projectDisabled || !modelConnected;
-  const codexPromptIssue: CodexPromptConnectionIssue | undefined =
-    project?.sandboxStatus === "ready" && !modelConnected && (codexStatusQuery.isError || grokStatusQuery.isError)
-      ? "unavailable"
-      : project?.sandboxStatus === "ready" && codexStatusQuery.data?.connected === false && grokStatusQuery.data?.connected === false
-        ? "disconnected"
-        : undefined;
+  const chatDisabled = projectDisabled || !modelProviders.connected;
+  const modelConnectionIssue = project?.sandboxStatus === "ready" ? modelProviders.issue : undefined;
   const demoRecordingExperimentEnabled = Boolean(userSettings?.demoRecordingExperimentEnabled && thread?.agentSettings?.computerUseEnabled !== false);
   const gitStatusEnabled = project?.sandboxRuntimeStatus === "started"
     && !shouldAutoSubmitInitialPrompt
@@ -245,11 +231,7 @@ function ProjectThreadPageContent() {
           return;
         }
 
-        dispatchMessageLoad({
-          type: "loaded",
-          threadId,
-          parts,
-        });
+        dispatchMessageLoad({ type: "loaded", parts });
       })
       .catch((error) => {
         if (cancelled) {
@@ -275,9 +257,8 @@ function ProjectThreadPageContent() {
   ]);
 
   useEffect(() => {
-    setDiffCount(0);
     setDiffPanelOpen(Boolean(diffDeepLink));
-  }, [diffDeepLink, threadId]);
+  }, [diffDeepLink]);
 
   useEffect(() => {
     if (sidebarOpen) {
@@ -307,21 +288,19 @@ function ProjectThreadPageContent() {
             <ThreadGitStatusIndicator
               projectId={projectId}
               threadId={threadId}
-              persistedStatus={thread.gitStatus}
+              thread={thread}
               expectedBranch={
                 thread.workspaceMode === "worktree"
                 || (thread.workspaceMode === undefined && Boolean(thread.featureBranch || thread.worktreePath))
                   ? thread.featureBranch
                   : undefined
               }
-              invalidatedAt={thread.gitStatusInvalidatedAt}
               enabled={gitStatusEnabled}
             />
           ) : null}
         </div>
 
         <ThreadCommitButton
-          key={`${projectId}:${threadId}`}
           projectId={projectId}
           threadId={threadId}
           disabled={projectDisabled || loading || notFound}
@@ -443,7 +422,6 @@ function ProjectThreadPageContent() {
             </div>
           ) : (
             <ThreadChat
-              key={threadId}
               projectId={projectId}
               threadId={threadId}
               currentRunId={thread?.currentRunId}
@@ -452,16 +430,13 @@ function ProjectThreadPageContent() {
               initialProvider={initialModel ? initialProvider : thread?.agentProvider}
               initialModel={initialModel ?? thread?.agentModel}
               initialReasoningEffort={initialReasoningEffort ?? thread?.agentReasoningEffort}
-              availableCodexModels={codexStatusQuery.data?.models}
-              availableGrokModels={grokStatusQuery.data?.models}
               disabled={chatDisabled}
-              codexPromptIssue={codexPromptIssue}
+              modelConnectionIssue={modelConnectionIssue}
               diffPanelOpen={diffPanelOpen}
               diffDeepLink={diffDeepLink}
               demoRecordingExperimentEnabled={demoRecordingExperimentEnabled}
               onDiffPanelOpenChange={handleDiffPanelOpenChange}
               onDiffCountChange={handleDiffCountChange}
-              project={project}
               thread={thread}
               gitStatusEnabled={gitStatusEnabled}
             />
@@ -482,4 +457,21 @@ function ProjectThreadPage() {
   );
 }
 
-export const Route = createFileRoute("/project/$projectId/thread/$threadId")({ component: ProjectThreadPage });
+type ThreadSearch = ThreadDiffSearch & {
+  // One-time first-prompt handoff from the project page (masked out of the URL).
+  prompt?: string;
+  provider?: AgentProvider;
+  model?: string;
+  reasoningEffort?: string;
+};
+
+export const Route = createFileRoute("/project/$projectId/thread/$threadId")({
+  validateSearch: (search: Record<string, unknown>): ThreadSearch => ({
+    ...parseThreadDiffSearch(search),
+    ...(typeof search.prompt === "string" ? { prompt: search.prompt } : {}),
+    ...(isAgentProvider(search.provider) ? { provider: search.provider } : {}),
+    ...(typeof search.model === "string" ? { model: search.model } : {}),
+    ...(typeof search.reasoningEffort === "string" ? { reasoningEffort: search.reasoningEffort } : {}),
+  }),
+  component: ProjectThreadPage,
+});

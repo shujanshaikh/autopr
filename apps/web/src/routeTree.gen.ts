@@ -15,7 +15,6 @@ import { Route as DashboardRouteImport } from './routes/dashboard'
 import { Route as GithubConnectRouteImport } from './routes/github-connect'
 import { Route as SettingsRouteImport } from './routes/settings'
 import { Route as SignUpRouteImport } from './routes/sign-up'
-import { Route as ApiAgentRouteImport } from './routes/api/agent'
 import { Route as ProjectProjectIdRouteRouteImport } from './routes/project/$projectId/route'
 import { Route as SettingsSectionRouteImport } from './routes/settings.$section'
 import { Route as ApiAuthSignInRouteImport } from './routes/api/auth/sign-in'
@@ -30,10 +29,6 @@ import { Route as ApiMobileAuthRouteImport } from './routes/api/mobile/auth'
 import { Route as ApiProjectsFromGithubRouteImport } from './routes/api/projects/from-github'
 import { Route as ProjectProjectIdIndexRouteImport } from './routes/project/$projectId/index'
 import { Route as ProjectProjectIdPullsRouteImport } from './routes/project/$projectId/pulls'
-import { Route as ProjectProjectIdThreadRouteRouteImport } from './routes/project/$projectId/thread/route'
-import { Route as ApiAgentIdStreamRouteImport } from './routes/api/agent/$id/stream'
-import { Route as ApiCodexDevicePollRouteImport } from './routes/api/codex/device/poll'
-import { Route as ApiCodexDeviceStartRouteImport } from './routes/api/codex/device/start'
 import { Route as ApiGrokDevicePollRouteImport } from './routes/api/grok/device/poll'
 import { Route as ApiGrokDeviceStartRouteImport } from './routes/api/grok/device/start'
 import { Route as ApiProjectProjectIdBranchRouteImport } from './routes/api/project/$projectId/branch'
@@ -75,11 +70,6 @@ const SettingsRoute = SettingsRouteImport.update({
 const SignUpRoute = SignUpRouteImport.update({
   id: '/sign-up',
   path: '/sign-up',
-  getParentRoute: () => rootRouteImport,
-} as any)
-const ApiAgentRoute = ApiAgentRouteImport.update({
-  id: '/api/agent',
-  path: '/api/agent',
   getParentRoute: () => rootRouteImport,
 } as any)
 const ProjectProjectIdRouteRoute = ProjectProjectIdRouteRouteImport.update({
@@ -152,27 +142,6 @@ const ProjectProjectIdPullsRoute = ProjectProjectIdPullsRouteImport.update({
   path: '/pulls',
   getParentRoute: () => ProjectProjectIdRouteRoute,
 } as any)
-const ProjectProjectIdThreadRouteRoute =
-  ProjectProjectIdThreadRouteRouteImport.update({
-    id: '/thread',
-    path: '/thread',
-    getParentRoute: () => ProjectProjectIdRouteRoute,
-  } as any)
-const ApiAgentIdStreamRoute = ApiAgentIdStreamRouteImport.update({
-  id: '/$id/stream',
-  path: '/$id/stream',
-  getParentRoute: () => ApiAgentRoute,
-} as any)
-const ApiCodexDevicePollRoute = ApiCodexDevicePollRouteImport.update({
-  id: '/api/codex/device/poll',
-  path: '/api/codex/device/poll',
-  getParentRoute: () => rootRouteImport,
-} as any)
-const ApiCodexDeviceStartRoute = ApiCodexDeviceStartRouteImport.update({
-  id: '/api/codex/device/start',
-  path: '/api/codex/device/start',
-  getParentRoute: () => rootRouteImport,
-} as any)
 const ApiGrokDevicePollRoute = ApiGrokDevicePollRouteImport.update({
   id: '/api/grok/device/poll',
   path: '/api/grok/device/poll',
@@ -203,9 +172,9 @@ const ApiWorkosWidgetsPipesTokenRoute =
   } as any)
 const ProjectProjectIdThreadThreadIdRoute =
   ProjectProjectIdThreadThreadIdRouteImport.update({
-    id: '/$threadId',
-    path: '/$threadId',
-    getParentRoute: () => ProjectProjectIdThreadRouteRoute,
+    id: '/thread/$threadId',
+    path: '/thread/$threadId',
+    getParentRoute: () => ProjectProjectIdRouteRoute,
   } as any)
 const ApiProjectProjectIdThreadThreadIdRoute =
   ApiProjectProjectIdThreadThreadIdRouteImport.update({
@@ -252,9 +221,7 @@ export interface FileRoutesByFullPath {
   '/settings': typeof SettingsRouteWithChildren
   '/sign-up': typeof SignUpRoute
   '/project/$projectId': typeof ProjectProjectIdRouteRouteWithChildren
-  '/api/agent': typeof ApiAgentRouteWithChildren
   '/settings/$section': typeof SettingsSectionRoute
-  '/project/$projectId/thread': typeof ProjectProjectIdThreadRouteRouteWithChildren
   '/api/auth/sign-in': typeof ApiAuthSignInRoute
   '/api/chatgpt/$lwc': typeof ApiChatgptLwcRoute
   '/api/codex/disconnect': typeof ApiCodexDisconnectRoute
@@ -267,9 +234,6 @@ export interface FileRoutesByFullPath {
   '/api/projects/from-github': typeof ApiProjectsFromGithubRoute
   '/project/$projectId/pulls': typeof ProjectProjectIdPullsRoute
   '/project/$projectId/': typeof ProjectProjectIdIndexRoute
-  '/api/agent/$id/stream': typeof ApiAgentIdStreamRoute
-  '/api/codex/device/poll': typeof ApiCodexDevicePollRoute
-  '/api/codex/device/start': typeof ApiCodexDeviceStartRoute
   '/api/grok/device/poll': typeof ApiGrokDevicePollRoute
   '/api/grok/device/start': typeof ApiGrokDeviceStartRoute
   '/api/project/$projectId/branch': typeof ApiProjectProjectIdBranchRoute
@@ -290,9 +254,7 @@ export interface FileRoutesByTo {
   '/github-connect': typeof GithubConnectRoute
   '/settings': typeof SettingsRouteWithChildren
   '/sign-up': typeof SignUpRoute
-  '/api/agent': typeof ApiAgentRouteWithChildren
   '/settings/$section': typeof SettingsSectionRoute
-  '/project/$projectId/thread': typeof ProjectProjectIdThreadRouteRouteWithChildren
   '/api/auth/sign-in': typeof ApiAuthSignInRoute
   '/api/chatgpt/$lwc': typeof ApiChatgptLwcRoute
   '/api/codex/disconnect': typeof ApiCodexDisconnectRoute
@@ -305,9 +267,6 @@ export interface FileRoutesByTo {
   '/api/projects/from-github': typeof ApiProjectsFromGithubRoute
   '/project/$projectId/pulls': typeof ProjectProjectIdPullsRoute
   '/project/$projectId': typeof ProjectProjectIdIndexRoute
-  '/api/agent/$id/stream': typeof ApiAgentIdStreamRoute
-  '/api/codex/device/poll': typeof ApiCodexDevicePollRoute
-  '/api/codex/device/start': typeof ApiCodexDeviceStartRoute
   '/api/grok/device/poll': typeof ApiGrokDevicePollRoute
   '/api/grok/device/start': typeof ApiGrokDeviceStartRoute
   '/api/project/$projectId/branch': typeof ApiProjectProjectIdBranchRoute
@@ -330,9 +289,7 @@ export interface FileRoutesById {
   '/settings': typeof SettingsRouteWithChildren
   '/sign-up': typeof SignUpRoute
   '/project/$projectId': typeof ProjectProjectIdRouteRouteWithChildren
-  '/api/agent': typeof ApiAgentRouteWithChildren
   '/settings/$section': typeof SettingsSectionRoute
-  '/project/$projectId/thread': typeof ProjectProjectIdThreadRouteRouteWithChildren
   '/api/auth/sign-in': typeof ApiAuthSignInRoute
   '/api/chatgpt/$lwc': typeof ApiChatgptLwcRoute
   '/api/codex/disconnect': typeof ApiCodexDisconnectRoute
@@ -345,9 +302,6 @@ export interface FileRoutesById {
   '/api/projects/from-github': typeof ApiProjectsFromGithubRoute
   '/project/$projectId/pulls': typeof ProjectProjectIdPullsRoute
   '/project/$projectId/': typeof ProjectProjectIdIndexRoute
-  '/api/agent/$id/stream': typeof ApiAgentIdStreamRoute
-  '/api/codex/device/poll': typeof ApiCodexDevicePollRoute
-  '/api/codex/device/start': typeof ApiCodexDeviceStartRoute
   '/api/grok/device/poll': typeof ApiGrokDevicePollRoute
   '/api/grok/device/start': typeof ApiGrokDeviceStartRoute
   '/api/project/$projectId/branch': typeof ApiProjectProjectIdBranchRoute
@@ -371,9 +325,7 @@ export interface FileRouteTypes {
     | '/settings'
     | '/sign-up'
     | '/project/$projectId'
-    | '/api/agent'
     | '/settings/$section'
-    | '/project/$projectId/thread'
     | '/api/auth/sign-in'
     | '/api/chatgpt/$lwc'
     | '/api/codex/disconnect'
@@ -386,9 +338,6 @@ export interface FileRouteTypes {
     | '/api/projects/from-github'
     | '/project/$projectId/pulls'
     | '/project/$projectId/'
-    | '/api/agent/$id/stream'
-    | '/api/codex/device/poll'
-    | '/api/codex/device/start'
     | '/api/grok/device/poll'
     | '/api/grok/device/start'
     | '/api/project/$projectId/branch'
@@ -409,9 +358,7 @@ export interface FileRouteTypes {
     | '/github-connect'
     | '/settings'
     | '/sign-up'
-    | '/api/agent'
     | '/settings/$section'
-    | '/project/$projectId/thread'
     | '/api/auth/sign-in'
     | '/api/chatgpt/$lwc'
     | '/api/codex/disconnect'
@@ -424,9 +371,6 @@ export interface FileRouteTypes {
     | '/api/projects/from-github'
     | '/project/$projectId/pulls'
     | '/project/$projectId'
-    | '/api/agent/$id/stream'
-    | '/api/codex/device/poll'
-    | '/api/codex/device/start'
     | '/api/grok/device/poll'
     | '/api/grok/device/start'
     | '/api/project/$projectId/branch'
@@ -448,9 +392,7 @@ export interface FileRouteTypes {
     | '/settings'
     | '/sign-up'
     | '/project/$projectId'
-    | '/api/agent'
     | '/settings/$section'
-    | '/project/$projectId/thread'
     | '/api/auth/sign-in'
     | '/api/chatgpt/$lwc'
     | '/api/codex/disconnect'
@@ -463,9 +405,6 @@ export interface FileRouteTypes {
     | '/api/projects/from-github'
     | '/project/$projectId/pulls'
     | '/project/$projectId/'
-    | '/api/agent/$id/stream'
-    | '/api/codex/device/poll'
-    | '/api/codex/device/start'
     | '/api/grok/device/poll'
     | '/api/grok/device/start'
     | '/api/project/$projectId/branch'
@@ -488,7 +427,6 @@ export interface RootRouteChildren {
   SettingsRoute: typeof SettingsRouteWithChildren
   SignUpRoute: typeof SignUpRoute
   ProjectProjectIdRouteRoute: typeof ProjectProjectIdRouteRouteWithChildren
-  ApiAgentRoute: typeof ApiAgentRouteWithChildren
   ApiAuthSignInRoute: typeof ApiAuthSignInRoute
   ApiChatgptLwcRoute: typeof ApiChatgptLwcRoute
   ApiCodexDisconnectRoute: typeof ApiCodexDisconnectRoute
@@ -499,8 +437,6 @@ export interface RootRouteChildren {
   ApiGrokStatusRoute: typeof ApiGrokStatusRoute
   ApiMobileAuthRoute: typeof ApiMobileAuthRoute
   ApiProjectsFromGithubRoute: typeof ApiProjectsFromGithubRoute
-  ApiCodexDevicePollRoute: typeof ApiCodexDevicePollRoute
-  ApiCodexDeviceStartRoute: typeof ApiCodexDeviceStartRoute
   ApiGrokDevicePollRoute: typeof ApiGrokDevicePollRoute
   ApiGrokDeviceStartRoute: typeof ApiGrokDeviceStartRoute
   ApiProjectProjectIdBranchRoute: typeof ApiProjectProjectIdBranchRoute
@@ -551,13 +487,6 @@ declare module '@tanstack/react-router' {
       path: '/sign-up'
       fullPath: '/sign-up'
       preLoaderRoute: typeof SignUpRouteImport
-      parentRoute: typeof rootRouteImport
-    }
-    '/api/agent': {
-      id: '/api/agent'
-      path: '/api/agent'
-      fullPath: '/api/agent'
-      preLoaderRoute: typeof ApiAgentRouteImport
       parentRoute: typeof rootRouteImport
     }
     '/project/$projectId': {
@@ -658,34 +587,6 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof ProjectProjectIdPullsRouteImport
       parentRoute: typeof ProjectProjectIdRouteRoute
     }
-    '/project/$projectId/thread': {
-      id: '/project/$projectId/thread'
-      path: '/thread'
-      fullPath: '/project/$projectId/thread'
-      preLoaderRoute: typeof ProjectProjectIdThreadRouteRouteImport
-      parentRoute: typeof ProjectProjectIdRouteRoute
-    }
-    '/api/agent/$id/stream': {
-      id: '/api/agent/$id/stream'
-      path: '/$id/stream'
-      fullPath: '/api/agent/$id/stream'
-      preLoaderRoute: typeof ApiAgentIdStreamRouteImport
-      parentRoute: typeof ApiAgentRoute
-    }
-    '/api/codex/device/poll': {
-      id: '/api/codex/device/poll'
-      path: '/api/codex/device/poll'
-      fullPath: '/api/codex/device/poll'
-      preLoaderRoute: typeof ApiCodexDevicePollRouteImport
-      parentRoute: typeof rootRouteImport
-    }
-    '/api/codex/device/start': {
-      id: '/api/codex/device/start'
-      path: '/api/codex/device/start'
-      fullPath: '/api/codex/device/start'
-      preLoaderRoute: typeof ApiCodexDeviceStartRouteImport
-      parentRoute: typeof rootRouteImport
-    }
     '/api/grok/device/poll': {
       id: '/api/grok/device/poll'
       path: '/api/grok/device/poll'
@@ -723,10 +624,10 @@ declare module '@tanstack/react-router' {
     }
     '/project/$projectId/thread/$threadId': {
       id: '/project/$projectId/thread/$threadId'
-      path: '/$threadId'
+      path: '/thread/$threadId'
       fullPath: '/project/$projectId/thread/$threadId'
       preLoaderRoute: typeof ProjectProjectIdThreadThreadIdRouteImport
-      parentRoute: typeof ProjectProjectIdThreadRouteRoute
+      parentRoute: typeof ProjectProjectIdRouteRoute
     }
     '/api/project/$projectId/thread/$threadId': {
       id: '/api/project/$projectId/thread/$threadId'
@@ -785,49 +686,22 @@ const SettingsRouteWithChildren = SettingsRoute._addFileChildren(
   SettingsRouteChildren,
 )
 
-interface ProjectProjectIdThreadRouteRouteChildren {
+interface ProjectProjectIdRouteRouteChildren {
+  ProjectProjectIdPullsRoute: typeof ProjectProjectIdPullsRoute
+  ProjectProjectIdIndexRoute: typeof ProjectProjectIdIndexRoute
   ProjectProjectIdThreadThreadIdRoute: typeof ProjectProjectIdThreadThreadIdRoute
 }
 
-const ProjectProjectIdThreadRouteRouteChildren: ProjectProjectIdThreadRouteRouteChildren =
-  {
-    ProjectProjectIdThreadThreadIdRoute: ProjectProjectIdThreadThreadIdRoute,
-  }
-
-const ProjectProjectIdThreadRouteRouteWithChildren =
-  ProjectProjectIdThreadRouteRoute._addFileChildren(
-    ProjectProjectIdThreadRouteRouteChildren,
-  )
-
-interface ProjectProjectIdRouteRouteChildren {
-  ProjectProjectIdThreadRouteRoute: typeof ProjectProjectIdThreadRouteRouteWithChildren
-  ProjectProjectIdPullsRoute: typeof ProjectProjectIdPullsRoute
-  ProjectProjectIdIndexRoute: typeof ProjectProjectIdIndexRoute
-}
-
 const ProjectProjectIdRouteRouteChildren: ProjectProjectIdRouteRouteChildren = {
-  ProjectProjectIdThreadRouteRoute:
-    ProjectProjectIdThreadRouteRouteWithChildren,
   ProjectProjectIdPullsRoute: ProjectProjectIdPullsRoute,
   ProjectProjectIdIndexRoute: ProjectProjectIdIndexRoute,
+  ProjectProjectIdThreadThreadIdRoute: ProjectProjectIdThreadThreadIdRoute,
 }
 
 const ProjectProjectIdRouteRouteWithChildren =
   ProjectProjectIdRouteRoute._addFileChildren(
     ProjectProjectIdRouteRouteChildren,
   )
-
-interface ApiAgentRouteChildren {
-  ApiAgentIdStreamRoute: typeof ApiAgentIdStreamRoute
-}
-
-const ApiAgentRouteChildren: ApiAgentRouteChildren = {
-  ApiAgentIdStreamRoute: ApiAgentIdStreamRoute,
-}
-
-const ApiAgentRouteWithChildren = ApiAgentRoute._addFileChildren(
-  ApiAgentRouteChildren,
-)
 
 interface ApiGithubRepositoriesRouteChildren {
   ApiGithubRepositoriesOwnerRepoBranchesRoute: typeof ApiGithubRepositoriesOwnerRepoBranchesRoute
@@ -899,7 +773,6 @@ const rootRouteChildren: RootRouteChildren = {
   SettingsRoute: SettingsRouteWithChildren,
   SignUpRoute: SignUpRoute,
   ProjectProjectIdRouteRoute: ProjectProjectIdRouteRouteWithChildren,
-  ApiAgentRoute: ApiAgentRouteWithChildren,
   ApiAuthSignInRoute: ApiAuthSignInRoute,
   ApiChatgptLwcRoute: ApiChatgptLwcRoute,
   ApiCodexDisconnectRoute: ApiCodexDisconnectRoute,
@@ -910,8 +783,6 @@ const rootRouteChildren: RootRouteChildren = {
   ApiGrokStatusRoute: ApiGrokStatusRoute,
   ApiMobileAuthRoute: ApiMobileAuthRoute,
   ApiProjectsFromGithubRoute: ApiProjectsFromGithubRoute,
-  ApiCodexDevicePollRoute: ApiCodexDevicePollRoute,
-  ApiCodexDeviceStartRoute: ApiCodexDeviceStartRoute,
   ApiGrokDevicePollRoute: ApiGrokDevicePollRoute,
   ApiGrokDeviceStartRoute: ApiGrokDeviceStartRoute,
   ApiProjectProjectIdBranchRoute: ApiProjectProjectIdBranchRoute,

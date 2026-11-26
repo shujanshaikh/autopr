@@ -2,6 +2,7 @@
 
 import { act, cleanup, fireEvent, render, screen } from "@testing-library/react";
 import type { ChatTransportEvent, useTriggerChatTransport } from "@trigger.dev/sdk/chat/react";
+import type { Doc } from "@autopr/backend/convex/_generated/dataModel";
 import type { ChatStatus, UIMessage } from "ai";
 import type { ComponentProps, PropsWithChildren } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vite-plus/test";
@@ -45,8 +46,11 @@ vi.mock("@workos/authkit-tanstack-react-start/client", () => ({
 }));
 vi.mock("convex/react", () => ({ useMutation: () => mocks.mutation }));
 vi.mock("#/lib/thread-git-status-query", () => ({
-  useThreadGitStatusQuery: () => ({}),
+  useThreadGitStatus: () => ({}),
   resolveThreadBranchLabel: () => undefined,
+}));
+vi.mock("#/lib/model-providers", () => ({
+  useModelProviders: () => ({ modelOptions: [], modelsLoaded: true, connected: true }),
 }));
 vi.mock("./thread-messages", () => ({
   ThreadMessages: ({ activeRunStartedAt, onSubmitMessage }: ComponentProps<typeof ThreadMessages>) => (
@@ -63,11 +67,6 @@ vi.mock("./thread-sub-agent-activity", () => ({
   ThreadSubAgentActivityPanel: () => null,
 }));
 vi.mock("#/components/agent-model-picker", () => ({ AgentModelPicker: () => null }));
-vi.mock("#/components/codex-prompt-connection-line", () => ({ CodexPromptConnectionLine: () => null }));
-vi.mock("@/components/ai-elements/tool", () => ({
-  isToolDiffPayload: () => false,
-  toolSlugFromPart: () => undefined,
-}));
 vi.mock("./prompt-image-uploads", () => ({
   usePromptImageUploadManager: () => ({}),
   PromptImageAttachments: () => null,
@@ -174,7 +173,7 @@ describe("ThreadChat run timer lifecycle", () => {
   it("resets session turns, preserves reconnects, and clears completion and stop", async () => {
     mocks.chat.status = "streaming";
     await act(async () => {
-      render(<ThreadChat {...props} currentRunId="session-run" thread={{ currentRunTransport: "session", isLive: true }} />);
+      render(<ThreadChat {...props} currentRunId="session-run" thread={{ currentRunTransport: "session", isLive: true } as Doc<"threads">} />);
     });
     emitSessionEvent({ type: "message-sent", chatId: props.threadId, source: "submit-message", timestamp: 12_000, durationMs: 0 });
     expectRunStart(12_000);

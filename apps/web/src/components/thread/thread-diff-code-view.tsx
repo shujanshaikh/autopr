@@ -19,7 +19,7 @@ import {
   type DiffPromptContext,
   type ThreadDiffDeepLink,
   type ThreadDiffEntry,
-} from "./thread-diff-panel-utils";
+} from "#/lib/thread-diff";
 
 const CODE_VIEW_CSS = `
 [data-diffs-header] {

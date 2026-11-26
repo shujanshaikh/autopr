@@ -45,7 +45,7 @@ import {
 } from "#/lib/thread-git-actions";
 import {
   threadGitStatusQueryKey,
-  useThreadGitStatusQuery,
+  useThreadGitStatus,
 } from "#/lib/thread-git-status-query";
 
 interface ThreadCommitButtonProps {
@@ -125,13 +125,11 @@ export function ThreadCommitButton({
   const [commitMessageDraft, setCommitMessageDraft] = useState("");
   const [activeOperationId, setActiveOperationId] = useState<string>();
   const queryClient = useQueryClient();
-  const gitStatusQuery = useThreadGitStatusQuery({
+  const gitStatusQuery = useThreadGitStatus({
     projectId,
     threadId,
-    persistedStatus: thread?.gitStatus,
-    invalidatedAt: thread?.gitStatusInvalidatedAt,
+    thread,
     enabled: gitStatusEnabled,
-    refetchInterval: false,
   });
   const status = gitStatusQuery.data ?? thread?.gitStatus;
   const resolution = useMemo(() => resolveThreadGitActions(status), [status]);

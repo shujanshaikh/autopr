@@ -1,9 +1,7 @@
 import { Switch } from "@autopr/ui/components/switch";
 import { AlertTriangle, Loader2 } from "lucide-react";
-import type { WorkspaceUserSettings } from "./settings-workspace";
-
 interface SettingsLabsProps {
-  userSettings: WorkspaceUserSettings | undefined;
+  userSettings: { demoRecordingExperimentEnabled: boolean } | undefined;
   saving: boolean;
   error?: string;
   onDemoRecordingExperimentEnabledChange: (enabled: boolean) => void | Promise<void>;

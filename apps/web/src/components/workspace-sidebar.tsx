@@ -1,6 +1,6 @@
 import { SandboxProviderLabel } from "#/components/sandbox-provider-label";
 import { api } from "@autopr/backend/convex/_generated/api";
-import { sandboxProviderLabel, type SandboxProvider } from "@autopr/backend/convex/lib/sandboxProvider";
+import { sandboxProviderLabel } from "@autopr/backend/convex/lib/sandboxProvider";
 import { Button } from "@autopr/ui/components/button";
 import {
   Dialog,
@@ -33,6 +33,7 @@ import {
 import { cn } from "@autopr/ui/lib/utils";
 import { Link, useNavigate, useRouter } from "@tanstack/react-router";
 import { useMutation } from "convex/react";
+import type { FunctionReturnType } from "convex/server";
 import {
   Check,
   ChevronDown,
@@ -71,6 +72,7 @@ import {
 import { WorkOSUserButton } from "#/components/auth/workos-user-button";
 import { ModeToggle } from "#/components/mode-toggle";
 import { deleteThreadWithCleanup } from "#/lib/delete-thread";
+import { formatRelativeTime } from "#/lib/format-relative-time";
 import { requestGeneratedThreadTitle } from "#/lib/thread-title-generation";
 import {
   partitionSidebarThreads,
@@ -79,34 +81,13 @@ import {
   resolveNewThreadProjectId,
   SETTLED_INITIAL_COUNT,
   SETTLED_PAGE_COUNT,
-  type SidebarThreadRecord,
   type SnoozePreset,
 } from "#/lib/workspace-sidebar";
 
 import { PullRequestStatus } from "#/components/pull-request/pull-request-status";
 
-export interface WorkspaceThread extends SidebarThreadRecord {
-  isLive?: boolean;
-  featureBranch?: string;
-  pullRequestNumber?: number;
-  githubPullRequestDraft?: boolean;
-  agentRunIssue?: { message: string };
-  workflowIssue?: { message: string };
-}
-
-export interface WorkspaceProject {
-  projectId: string;
-  repoFullName: string;
-  sandboxStatus: "creating" | "ready" | "failed";
-  sandboxProvider?: SandboxProvider;
-  sandboxRuntimeStatus?: "started" | "stopped" | "archived" | "unknown" | null;
-  currentBranch?: string | null;
-  repoBranch?: string | null;
-  defaultBranch?: string | null;
-  lastOpenedAt?: number;
-  createdAt: number;
-  updatedAt: number;
-}
+export type WorkspaceThread = FunctionReturnType<typeof api.threads.listForSidebar>[number];
+export type WorkspaceProject = FunctionReturnType<typeof api.projects.list>[number];
 
 function projectName(repoFullName: string) {
   const parts = repoFullName.split("/");
@@ -132,18 +113,6 @@ function ProjectMarker({ index, repoFullName }: { index: number; repoFullName: s
       {projectName(repoFullName).slice(0, 2)}
     </span>
   );
-}
-
-function formatAge(timestamp?: number) {
-  if (!timestamp) return "";
-  const minutes = Math.max(0, Math.floor((Date.now() - timestamp) / 60_000));
-  if (minutes < 1) return "now";
-  if (minutes < 60) return `${minutes}m`;
-  const hours = Math.floor(minutes / 60);
-  if (hours < 24) return `${hours}h`;
-  const days = Math.floor(hours / 24);
-  if (days < 30) return `${days}d`;
-  return `${Math.floor(days / 30)}mo`;
 }
 
 function formatSnoozeWake(timestamp?: number) {
@@ -390,7 +359,7 @@ function ThreadRow({
             <span className="ml-auto shrink-0 font-mono text-[9px] tabular-nums text-sidebar-foreground/30 group-hover/thread:hidden">
               {shortcut ?? (snoozed
                 ? formatSnoozeWake(thread.snoozedUntil)
-                : formatAge(thread.updatedAt))}
+                : formatRelativeTime(thread.updatedAt))}
             </span>
             {actions}
           </div>
@@ -446,7 +415,7 @@ function ThreadRow({
             </span>
           ) : (
             <span className="shrink-0 font-mono text-[9px] tabular-nums text-sidebar-foreground/30">
-              {formatAge(thread.updatedAt)}
+              {formatRelativeTime(thread.updatedAt)}
             </span>
           )}
         </div>
@@ -639,82 +608,60 @@ export function WorkspaceSidebar({
     navigate({ to: "/project/$projectId", params: { projectId: resolvedProjectId } });
   };
 
-  const commitRename = async (thread: WorkspaceThread) => {
+  const runThreadAction = async (action: () => Promise<unknown>, failMessage: string) => {
+    setActionError(null);
+    try {
+      await action();
+    } catch (error) {
+      setActionError(error instanceof Error ? error.message : failMessage);
+    }
+  };
+
+  // A thread hidden from the active list hands focus to the next visible one.
+  const leaveIfActive = (thread: WorkspaceThread) => {
+    if (thread.threadId !== activeThreadId) return;
+    const next = [...pinned, ...active].find((candidate) => candidate.threadId !== thread.threadId);
+    if (next) {
+      activateThread(next);
+    } else {
+      navigate({ to: "/project/$projectId", params: { projectId: thread.projectId } });
+    }
+  };
+
+  const commitRename = (thread: WorkspaceThread) => {
     const title = renamingTitle.trim();
     setRenamingThreadId(null);
     if (!title || title === thread.title) return;
-    setActionError(null);
-    try {
-      await updateTitle({ threadId: thread.threadId, title });
-    } catch (error) {
-      setActionError(error instanceof Error ? error.message : "Could not rename the thread.");
-    }
+    return runThreadAction(
+      () => updateTitle({ threadId: thread.threadId, title }),
+      "Could not rename the thread.",
+    );
   };
 
-  const updateSettlement = async (thread: WorkspaceThread, settledValue: boolean) => {
-    setActionError(null);
-    try {
-      await setSettlement({ threadId: thread.threadId, settled: settledValue });
-      if (settledValue && thread.threadId === activeThreadId) {
-        const next = [...pinned, ...active].find(
-          (candidate) => candidate.threadId !== thread.threadId,
-        );
-        if (next) {
-          activateThread(next);
-        } else {
-          navigate({ to: "/project/$projectId", params: { projectId: thread.projectId } });
-        }
-      }
-    } catch (error) {
-      setActionError(error instanceof Error ? error.message : "Could not update the thread.");
-    }
-  };
+  const updateSettlement = (thread: WorkspaceThread, settledValue: boolean) => runThreadAction(async () => {
+    await setSettlement({ threadId: thread.threadId, settled: settledValue });
+    if (settledValue) leaveIfActive(thread);
+  }, "Could not update the thread.");
 
-  const updatePinned = async (thread: WorkspaceThread, pinnedValue: boolean) => {
-    setActionError(null);
-    try {
-      await setPinned({ threadId: thread.threadId, pinned: pinnedValue });
-    } catch (error) {
-      setActionError(error instanceof Error ? error.message : "Could not update the thread pin.");
-    }
-  };
+  const updatePinned = (thread: WorkspaceThread, pinnedValue: boolean) => runThreadAction(
+    () => setPinned({ threadId: thread.threadId, pinned: pinnedValue }),
+    "Could not update the thread pin.",
+  );
 
-  const markUnread = async (thread: WorkspaceThread) => {
-    setActionError(null);
-    try {
-      await setUnread({ threadId: thread.threadId, unread: true });
-    } catch (error) {
-      setActionError(error instanceof Error ? error.message : "Could not mark the thread unread.");
-    }
-  };
+  const markUnread = (thread: WorkspaceThread) => runThreadAction(
+    () => setUnread({ threadId: thread.threadId, unread: true }),
+    "Could not mark the thread unread.",
+  );
 
-  const snoozeThread = async (thread: WorkspaceThread, until: number) => {
-    setActionError(null);
-    try {
-      await setSnoozedUntil({ threadId: thread.threadId, snoozedUntil: until });
-      if (thread.threadId === activeThreadId) {
-        const next = [...pinned, ...active].find(
-          (candidate) => candidate.threadId !== thread.threadId,
-        );
-        if (next) {
-          activateThread(next);
-        } else {
-          navigate({ to: "/project/$projectId", params: { projectId: thread.projectId } });
-        }
-      }
-    } catch (error) {
-      setActionError(error instanceof Error ? error.message : "Could not snooze the thread.");
-    }
-  };
+  const snoozeThread = (thread: WorkspaceThread, until: number) => runThreadAction(async () => {
+    await setSnoozedUntil({ threadId: thread.threadId, snoozedUntil: until });
+    leaveIfActive(thread);
+  }, "Could not snooze the thread.");
 
-  const wakeThread = async (thread: WorkspaceThread) => {
-    setActionError(null);
-    try {
-      await setSnoozedUntil({ threadId: thread.threadId, snoozedUntil: null });
-    } catch (error) {
-      setActionError(error instanceof Error ? error.message : "Could not wake the thread.");
-    }
-  };
+  const wakeThread = (thread: WorkspaceThread) => runThreadAction(
+    () => setSnoozedUntil({ threadId: thread.threadId, snoozedUntil: null }),
+    "Could not wake the thread.",
+  );
 
   const regenerateTitle = async (thread: WorkspaceThread) => {
     if (regeneratingThreadIds.has(thread.threadId)) return;
@@ -756,10 +703,12 @@ export function WorkspaceSidebar({
     }
   };
 
+  const onlyProjectId = orderedProjects?.length === 1 ? orderedProjects[0]?.projectId : undefined;
+  // With several projects this button is the trigger of the project menu below.
   const newThreadButton = (
     <button
       type="button"
-      onClick={orderedProjects?.length === 1 ? () => openNewThread(orderedProjects[0]?.projectId) : undefined}
+      onClick={onlyProjectId ? () => openNewThread(onlyProjectId) : undefined}
       disabled={!orderedProjects?.length}
       className="flex h-9 w-full items-center gap-2.5 rounded-[6px] px-2.5 text-left text-[13px] font-medium text-sidebar-foreground/75 transition hover:bg-sidebar-accent hover:text-sidebar-foreground focus-visible:ring-1 focus-visible:ring-sidebar-ring/50 disabled:cursor-not-allowed disabled:opacity-35"
     >

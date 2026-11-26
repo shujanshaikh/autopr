@@ -1,17 +1,17 @@
 import { cn } from "@autopr/ui/lib/utils";
 
-export type CodexPromptConnectionIssue = "disconnected" | "unavailable";
+import type { ModelConnectionIssue } from "#/lib/model-providers";
 
-const labels: Record<CodexPromptConnectionIssue, string> = {
+const labels: Record<ModelConnectionIssue, string> = {
   disconnected: "Connect ChatGPT or Grok before sending a prompt.",
   unavailable: "Could not verify a model connection.",
 };
 
-export function CodexPromptConnectionLine({
+export function ModelConnectionNotice({
   issue,
   className,
 }: {
-  issue?: CodexPromptConnectionIssue;
+  issue?: ModelConnectionIssue;
   className?: string;
 }) {
   if (!issue) {

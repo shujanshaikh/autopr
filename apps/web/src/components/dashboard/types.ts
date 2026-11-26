@@ -1,3 +1,5 @@
+import type { Doc } from "@autopr/backend/convex/_generated/dataModel";
+
 export type GithubRepository = {
   id: number;
   name: string;
@@ -10,20 +12,7 @@ export type GithubRepository = {
   updatedAt?: string;
 };
 
-export type GithubBranch = {
-  name: string;
-  sha: string;
-  protected: boolean;
-};
-
-export type GithubAppInstallation =
-  | { installed: false; installUrl: string; action: "install" | "configure" }
-  | { installed: true; installUrl: string; action: "installed" };
-
-export type SandboxStatus = "creating" | "ready" | "failed";
-export type SandboxRuntimeStatus = "started" | "stopped" | "archived" | "unknown";
-
-export function statusStyles(status: SandboxStatus) {
+export function statusStyles(status: Doc<"projects">["sandboxStatus"]) {
   if (status === "ready") {
     return {
       label: "text-primary",
@@ -43,16 +32,4 @@ export function statusStyles(status: SandboxStatus) {
     dot: "bg-muted-foreground/60",
     border: "border-l-border",
   };
-}
-
-export async function readJson<T>(response: Response): Promise<T> {
-  const data = await response.json().catch(() => ({}));
-  if (!response.ok) {
-    const error =
-      data && typeof data === "object" && "error" in data
-        ? String(data.error)
-        : "Request failed.";
-    throw new Error(error);
-  }
-  return data as T;
 }

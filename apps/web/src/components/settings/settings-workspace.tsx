@@ -1,6 +1,8 @@
-import type { SandboxProvider } from "@autopr/backend/convex/lib/sandboxProvider";
+import { api } from "@autopr/backend/convex/_generated/api";
 import { Dialog, DialogContent, DialogDescription, DialogTitle } from "@autopr/ui/components/dialog";
 import { cn } from "@autopr/ui/lib/utils";
+import { useMutation, useQuery } from "convex/react";
+import type { FunctionReturnType } from "convex/server";
 import {
   FlaskConical,
   LayoutDashboard,
@@ -12,56 +14,20 @@ import {
 import { useState } from "react";
 
 import { WorkOSUserButton } from "#/components/auth/workos-user-button";
-import { CodexConnectPanel } from "#/components/dashboard/codex-connect-dialog";
-import type {
-  SandboxRuntimeStatus,
-  SandboxStatus,
-} from "#/components/dashboard/types";
+import { CodexConnectPanel } from "#/components/dashboard/codex-connect-panel";
 import { GrokConnectPanel } from "#/components/dashboard/grok-connect-panel";
 import { CodexLogo } from "#/components/icons/codex-logo";
 import { ModeToggle } from "#/components/mode-toggle";
-import type { CodexStatus } from "#/lib/codex-status";
-import type { GrokStatus } from "#/lib/grok-status";
+import { useCodexStatus } from "#/lib/codex-status";
+import { useGrokStatus } from "#/lib/grok-status";
 
 import { SettingsBilling } from "./settings-billing";
 import { SettingsLabs } from "./settings-labs";
 import { SettingsProjects } from "./settings-projects";
 import { SettingsStats } from "./settings-stats";
 
-export interface WorkspaceProject {
-  projectId: string;
-  repoFullName: string;
-  sandboxProvider?: SandboxProvider;
-  sandboxStatus: SandboxStatus;
-  sandboxRuntimeStatus?: SandboxRuntimeStatus | null;
-  currentBranch?: string | null;
-  repoBranch?: string | null;
-  defaultBranch?: string | null;
-  lastOpenedAt?: number;
-  updatedAt: number;
-}
-
-export interface WorkspaceSandboxCost {
-  _id: string;
-  projectId: string;
-  sandboxId: string;
-  sandboxName?: string;
-  repoFullName?: string;
-  status: "active" | "pending_finalization" | "finalized";
-  sandboxProvider?: SandboxProvider;
-  costSource?: "authoritative" | "estimated";
-  e2bState?: "running" | "paused" | "killed";
-  e2bUsageHistoryComplete?: boolean;
-  syncError?: string;
-  latestTotalPrice?: number;
-  finalTotalPrice?: number;
-  sandboxCreatedAt: number;
-  deletedAt?: number;
-}
-
-export interface WorkspaceUserSettings {
-  demoRecordingExperimentEnabled: boolean;
-}
+export type WorkspaceProject = FunctionReturnType<typeof api.projects.list>[number];
+export type WorkspaceSandboxCost = FunctionReturnType<typeof api.sandboxCosts.listForCurrentUser>[number];
 
 export type SettingsTab = "overview" | "models" | "labs" | "billing";
 
@@ -110,27 +76,12 @@ export function isSettingsTab(value: unknown): value is SettingsTab {
   return SETTINGS_TABS.some((tab) => tab.id === value);
 }
 
-interface SettingsPanelProps {
-  activeTab: SettingsTab;
-  projects: WorkspaceProject[] | undefined;
-  sandboxCosts: WorkspaceSandboxCost[] | undefined;
-  userSettings: WorkspaceUserSettings | undefined;
-  userSettingsSaving: boolean;
-  userSettingsError?: string;
-  onDemoRecordingExperimentEnabledChange: (enabled: boolean) => void | Promise<void>;
-  codexStatus?: CodexStatus;
-  onCodexStatusChange: () => void;
-  grokStatus?: GrokStatus;
-  onGrokStatusChange: () => void;
-}
-
 /** Settings as a modal over the workspace. `activeTab` undefined means closed. */
 export function SettingsDialog({
   activeTab,
   onSelect,
   onClose,
-  ...panelProps
-}: Omit<SettingsPanelProps, "activeTab"> & {
+}: {
   activeTab: SettingsTab | undefined;
   onSelect: (tab: SettingsTab) => void;
   onClose: () => void;
@@ -232,7 +183,7 @@ export function SettingsDialog({
                 <h2 className="text-[15px] font-semibold text-foreground">{tab.label}</h2>
                 <DialogDescription className="mt-1 text-[13px]">{tab.description}</DialogDescription>
               </div>
-              <SettingsPanel activeTab={tab.id} {...panelProps} />
+              <SettingsPanel activeTab={tab.id} />
             </div>
           </div>
         </div>
@@ -241,63 +192,77 @@ export function SettingsDialog({
   );
 }
 
-function SettingsPanel({
-  activeTab,
-  projects,
-  sandboxCosts,
-  userSettings,
-  userSettingsSaving,
-  userSettingsError,
-  onDemoRecordingExperimentEnabledChange,
-  codexStatus,
-  onCodexStatusChange,
-  grokStatus,
-  onGrokStatusChange,
-}: SettingsPanelProps) {
-  if (activeTab === "overview") {
-    return (
-      <section aria-label="Workspace overview" className="flex flex-col gap-4">
-        <SettingsStats projects={projects} sandboxCosts={sandboxCosts} />
-        <SettingsProjects projects={projects} />
-      </section>
-    );
-  }
+function SettingsPanel({ activeTab }: { activeTab: SettingsTab }) {
+  if (activeTab === "overview") return <OverviewSettings />;
+  if (activeTab === "models") return <ModelSettings />;
+  if (activeTab === "labs") return <LabsSettings />;
+  return <BillingSettings />;
+}
 
-  if (activeTab === "models") {
-    return (
-      <section aria-label="Model providers" className="flex flex-col gap-4">
-        <div className="overflow-hidden rounded-lg border border-border bg-card">
-          <CodexConnectPanel
-            active
-            autoStart={false}
-            status={codexStatus}
-            onStatusChange={onCodexStatusChange}
-          />
-        </div>
-        <div className="overflow-hidden rounded-lg border border-border bg-card">
-          <GrokConnectPanel
-            active
-            status={grokStatus}
-            onStatusChange={onGrokStatusChange}
-          />
-        </div>
-      </section>
-    );
-  }
+function OverviewSettings() {
+  const projects = useQuery(api.projects.list, {});
+  const sandboxCosts = useQuery(api.sandboxCosts.listForCurrentUser, {});
+  return (
+    <section aria-label="Workspace overview" className="flex flex-col gap-4">
+      <SettingsStats projects={projects} sandboxCosts={sandboxCosts} />
+      <SettingsProjects projects={projects} />
+    </section>
+  );
+}
 
-  if (activeTab === "labs") {
-    return (
-      <section aria-label="Labs settings">
-        <SettingsLabs
-          userSettings={userSettings}
-          saving={userSettingsSaving}
-          error={userSettingsError}
-          onDemoRecordingExperimentEnabledChange={onDemoRecordingExperimentEnabledChange}
+function ModelSettings() {
+  const codexStatusQuery = useCodexStatus(true);
+  const grokStatusQuery = useGrokStatus(true);
+  return (
+    <section aria-label="Model providers" className="flex flex-col gap-4">
+      <div className="overflow-hidden rounded-lg border border-border bg-card">
+        <CodexConnectPanel
+          status={codexStatusQuery.data}
+          onStatusChange={() => void codexStatusQuery.refetch()}
         />
-      </section>
-    );
-  }
+      </div>
+      <div className="overflow-hidden rounded-lg border border-border bg-card">
+        <GrokConnectPanel
+          status={grokStatusQuery.data}
+          onStatusChange={() => void grokStatusQuery.refetch()}
+        />
+      </div>
+    </section>
+  );
+}
 
+function LabsSettings() {
+  const userSettings = useQuery(api.userSettings.get, {});
+  const setDemoRecordingExperimentEnabled = useMutation(api.userSettings.setDemoRecordingExperimentEnabled);
+  const [saving, setSaving] = useState(false);
+  const [error, setError] = useState<string>();
+
+  const updateDemoRecordingExperimentEnabled = async (enabled: boolean) => {
+    setSaving(true);
+    setError(undefined);
+    try {
+      await setDemoRecordingExperimentEnabled({ enabled });
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Could not update settings.");
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  return (
+    <section aria-label="Labs settings">
+      <SettingsLabs
+        userSettings={userSettings}
+        saving={saving}
+        error={error}
+        onDemoRecordingExperimentEnabledChange={updateDemoRecordingExperimentEnabled}
+      />
+    </section>
+  );
+}
+
+function BillingSettings() {
+  const sandboxCosts = useQuery(api.sandboxCosts.listForCurrentUser, {});
   return (
     <section aria-label="Billing settings">
       <SettingsBilling sandboxCosts={sandboxCosts} />

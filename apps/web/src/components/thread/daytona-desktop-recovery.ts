@@ -1,6 +1,6 @@
-export const DESKTOP_CONNECTION_OPEN_TIMEOUT_MS = 15_000;
-export const DESKTOP_RECOVERY_CONFIRMATION_TIMEOUT_MS = 5_000;
-export const DESKTOP_CONNECTION_RETRY_DELAYS_MS = [500, 1_000, 2_000, 5_000, 10_000] as const;
+const OPENING_TIMEOUT_MS = 15_000;
+const CONFIRMATION_TIMEOUT_MS = 5_000;
+const RETRY_DELAYS_MS = [500, 1_000, 2_000, 5_000, 10_000] as const;
 
 export type DesktopRecoveryReason = "credentials" | "stream";
 export type DesktopRecoveryResult = boolean | "current" | void;
@@ -17,9 +17,6 @@ type DesktopRecoveryMachineOptions = {
   ) => DesktopRecoveryResult | Promise<DesktopRecoveryResult>;
   onStateChange: (state: DesktopConnectionState) => void;
   onOpeningTimeout?: () => void;
-  openingTimeoutMs?: number;
-  confirmationTimeoutMs?: number;
-  retryDelaysMs?: readonly number[];
 };
 
 /** Owns desktop recovery timing so the RFB adapter only translates transport events. */
@@ -27,9 +24,6 @@ export function createDesktopRecoveryMachine({
   recover,
   onStateChange,
   onOpeningTimeout,
-  openingTimeoutMs = DESKTOP_CONNECTION_OPEN_TIMEOUT_MS,
-  confirmationTimeoutMs = DESKTOP_RECOVERY_CONFIRMATION_TIMEOUT_MS,
-  retryDelaysMs = DESKTOP_CONNECTION_RETRY_DELAYS_MS,
 }: DesktopRecoveryMachineOptions) {
   let state: DesktopConnectionState = { state: "idle" };
   let disposed = false;
@@ -47,8 +41,8 @@ export function createDesktopRecoveryMachine({
     if (timer !== undefined) clearTimeout(timer);
     timer = undefined;
   };
-  const retryDelay = (attempt: number) => retryDelaysMs[
-    Math.min(attempt, retryDelaysMs.length - 1)
+  const retryDelay = (attempt: number) => RETRY_DELAYS_MS[
+    Math.min(attempt, RETRY_DELAYS_MS.length - 1)
   ] ?? 0;
 
   const requestRecovery = (reason: DesktopRecoveryReason) => {
@@ -86,7 +80,7 @@ export function createDesktopRecoveryMachine({
 
         // The route owner disposes this machine when it publishes a new
         // revision. Ask again if that handoff never reaches the adapter.
-        timer = setTimeout(() => requestRecovery(reason), confirmationTimeoutMs);
+        timer = setTimeout(() => requestRecovery(reason), CONFIRMATION_TIMEOUT_MS);
       })
       .catch(() => {
         if (disposed || requestOperation !== operation) return;
@@ -109,7 +103,7 @@ export function createDesktopRecoveryMachine({
       timer = setTimeout(() => {
         onOpeningTimeout?.();
         requestRecovery("stream");
-      }, openingTimeoutMs);
+      }, OPENING_TIMEOUT_MS);
     },
     connected: () => {
       if (disposed) return;

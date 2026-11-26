@@ -163,7 +163,6 @@ function BillingRow({ row }: { row: WorkspaceSandboxCost }) {
         </p>
       </div>
 
-      {/* Status */}
       <div className="hidden items-center gap-2 sm:flex">
         <span
           className={cn("inline-block size-[6px] shrink-0 rounded-full", config.dot)}

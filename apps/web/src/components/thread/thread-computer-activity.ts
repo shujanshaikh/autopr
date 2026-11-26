@@ -1,6 +1,6 @@
 import { getToolName, isToolUIPart, type UIMessage } from "ai";
 
-import { toolSlugFromPart } from "@/components/ai-elements/tool";
+import { toolSlugFromPart } from "#/lib/tool-parts";
 
 function computerToolCallId(message: UIMessage, index: number) {
   const part = message.parts[index];

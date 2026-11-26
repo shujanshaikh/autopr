@@ -17,23 +17,12 @@ import {
   type ProjectPullRequest,
   useProjectPullRequests,
 } from "#/lib/project-pull-requests";
+import { formatRelativeTime } from "#/lib/format-relative-time";
 import { PullRequestDetail } from "./pull-request-detail";
 
 type Filter = "all" | "open" | "draft" | "merged" | "closed";
 
 const EMPTY_PULLS: ProjectPullRequest[] = [];
-
-function relativeTime(value: string) {
-  const elapsed = Date.now() - new Date(value).getTime();
-  const minutes = Math.max(0, Math.floor(elapsed / 60_000));
-  if (minutes < 1) return "now";
-  if (minutes < 60) return `${minutes}m`;
-  const hours = Math.floor(minutes / 60);
-  if (hours < 24) return `${hours}h`;
-  const days = Math.floor(hours / 24);
-  if (days < 7) return `${days}d`;
-  return new Date(value).toLocaleDateString("en-US", { month: "short", day: "numeric" });
-}
 
 function PullRow({ pull, selected, onSelect }: { pull: ProjectPullRequest; selected: boolean; onSelect: () => void }) {
   return (
@@ -58,7 +47,7 @@ function PullRow({ pull, selected, onSelect }: { pull: ProjectPullRequest; selec
           <span className="min-w-0 truncate" title={`${pull.headRef} to ${pull.baseRef}`}>{pull.headRef} → {pull.baseRef}</span>
         </span>
       </span>
-      <span className="font-mono text-[10px] tabular-nums text-muted-foreground">{relativeTime(pull.updatedAt)}</span>
+      <span className="font-mono text-[10px] tabular-nums text-muted-foreground">{formatRelativeTime(new Date(pull.updatedAt).getTime())}</span>
     </button>
   );
 }
