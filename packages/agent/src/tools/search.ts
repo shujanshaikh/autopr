@@ -1,6 +1,6 @@
 import { posix } from "node:path";
 
-import type { SandboxCommandResult } from "../sandbox/execute";
+import { resolveSandboxPath, type SandboxCommandResult } from "../sandbox/execute";
 
 /** Shared pieces of the grep and find tools, which run plain grep/find in any sandbox. */
 export const SEARCH_COMMAND_TIMEOUT_SECONDS = 60;
@@ -20,13 +20,13 @@ export function excludeList(exclude: string | string[] | undefined): string[] {
 
 /**
  * The search root as `.` or `./relative`, so output paths stay workdir-relative.
- * Uses the lexical path: the jail's canonical path differs when the workdir is a
- * symlink, as Instabox's /workspace is.
+ * Uses the same normalized lexical path the jail validates, not its canonical
+ * path, which differs when the workdir is a symlink, as Instabox's /workspace is.
  */
 export function relativeSearchScope(workDir: string, inputPath: string | undefined): string {
   if (!inputPath) return ".";
-  const scope = posix.resolve(workDir, inputPath);
-  const relative = posix.relative(workDir, scope);
+  const scope = resolveSandboxPath(inputPath, workDir);
+  const relative = posix.relative(resolveSandboxPath(".", workDir), scope);
   if (!relative) return ".";
   return relative.startsWith("..") ? scope : `./${relative}`;
 }

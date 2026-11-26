@@ -25,6 +25,7 @@ writeFileSync(join(root, "worktree/.git"), "gitdir: createAgent\n");
 // Instabox-style workdir: a symlink whose canonical path differs.
 const linkedWorkDir = `${root}-link`;
 symlinkSync(root, linkedWorkDir);
+symlinkSync(join(root, "src/nested"), join(root, "alias"));
 writeFileSync(join(root, "src/binary.bin"), Buffer.from([0, 1, 2, 99, 114, 101, 97, 116, 101, 65, 103, 101, 110, 116]));
 
 const mocks = vi.hoisted(() => ({
@@ -139,6 +140,26 @@ describe("sandbox search tools", () => {
     expect(literal.content).toContain("src/agent.ts");
     expect((await execute("grep", { pattern: "hit", limit: 100 })).details).toMatchObject({ matches: 60, hasMore: false });
     expect((await execute("grep", { pattern: "gitdir" })).content).toContain("No matches found.");
+  });
+
+  it("searches through a symlinked scope and accepts backslash paths", async () => {
+    expect((await execute("find", { pattern: "*.tsx", path: "alias" })).content).toContain("alias/thread-view.tsx");
+    expect((await execute("find", { pattern: "*", path: "src\\nested" })).content).toContain("src/nested/thread-view.tsx");
+  });
+
+  it("marks find results incomplete after a timeout and reports grep timeouts without a literal retry", async () => {
+    mocks.executeSandboxCommand.mockResolvedValueOnce({
+      cwd: root, sessionId: "s", exitCode: 124, timedOut: true, stdout: "src/agent.ts\n", stderr: "",
+    });
+    const partial = await execute("find", { pattern: "*.ts" });
+    expect(partial.details).toMatchObject({ matches: 1, hasMore: true });
+    expect(partial.content).toContain("results may be incomplete");
+
+    mocks.executeSandboxCommand.mockResolvedValueOnce({
+      cwd: root, sessionId: "s", exitCode: 124, timedOut: true, stdout: "", stderr: "",
+    });
+    await expect(execute("grep", { pattern: "create.*Agent" })).rejects.toThrow("exit code 124");
+    expect(mocks.executeSandboxCommand).toHaveBeenCalledTimes(2);
   });
 
   it("surfaces grep errors as failed tool calls and rejects match-everything patterns", async () => {

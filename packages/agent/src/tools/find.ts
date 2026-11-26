@@ -66,7 +66,7 @@ export function buildFindCommand(options: {
   // find exits 141 when head closes the pipe at the limit.
   return [
     [
-      `find ${shellQuote(options.scope)} -mindepth 1 \\( ${prunes.join(" -o ")} \\) -prune -o ${typeTest} ${nameTest} -print`,
+      `find -H ${shellQuote(options.scope)} -mindepth 1 \\( ${prunes.join(" -o ")} \\) -prune -o ${typeTest} ${nameTest} -print`,
       `sed 's|^\\./||'`,
       `head -n ${options.limit + 1}`,
     ].join(" | "),
@@ -96,9 +96,9 @@ async function executeSandboxFind(input: FindInput, sandboxOptions: SandboxSessi
     sandboxOptions,
   });
   const found = (result.stdout ?? "").split("\n").filter((line) => line.trim());
-  // Unreadable subdirectories make find fail after printing matches; report only empty failures.
+  // Unreadable subdirectories or a timeout end find after some matches: show them as incomplete.
   if (result.exitCode !== 0 && found.length === 0) throw searchFailure("find", result);
-  const hasMore = found.length > limit;
+  const hasMore = found.length > limit || result.exitCode !== 0;
   const matches = found.slice(0, limit).sort();
   const header =
     `Search root: ${workDir}\n` +
@@ -113,9 +113,11 @@ async function executeSandboxFind(input: FindInput, sandboxOptions: SandboxSessi
   }
 
   const body = truncateText(matches.join("\n"), MAX_FILE_OUTPUT_CHARS);
-  const notice = hasMore || body.truncated
-    ? `\n\n[More matches exist than were shown. Narrow the pattern or path.]`
-    : "";
+  const notice = result.exitCode !== 0
+    ? `\n\n[find stopped before finishing (exit code ${result.exitCode ?? "unknown"}), so results may be incomplete.]`
+    : hasMore || body.truncated
+      ? `\n\n[More matches exist than were shown. Narrow the pattern or path.]`
+      : "";
 
   return {
     content: `${header}Matches shown: ${matches.length}\n\n${body.text}${notice}`,
@@ -134,7 +136,7 @@ export function createSandboxFindTool(sandboxOptions: SandboxSessionOptions) {
   return tool({
     title: "find",
     description:
-      "Find files or directories in the selected sandbox by name or glob, using find. Use for filename discovery, locating config/docs/tests, or narrowing a work area before reading. Skips .git and node_modules. Scoped paths are canonicalized through the workspace jail. Read-only and safe to retry.",
+      "Find files or directories in the selected sandbox by name or glob, using find. Use for filename discovery, locating config/docs/tests, or narrowing a work area before reading. Skips .git and node_modules unless the path points into them. Scoped paths are canonicalized through the workspace jail. Read-only and safe to retry.",
     inputSchema: findInputSchema,
     toModelOutput: ({ output }) => toTextModelOutput(output),
     execute: (input) => executeSandboxFind(input, sandboxOptions),

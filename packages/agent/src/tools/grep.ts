@@ -138,7 +138,8 @@ async function executeSandboxGrep(input: GrepInput, sandboxOptions: SandboxSessi
   let regex = mode === "regex" || (mode === "auto" && /[.*+?^${}()|[\]\\]/.test(pattern));
   let result = await search(regex);
   // In auto mode, a fragment such as `createAgent(` is not a valid regex: match it literally.
-  if (result.exitCode !== 0 && regex && mode === "auto") {
+  // A timeout is an operational failure, so it is reported rather than retried.
+  if (result.exitCode !== 0 && !result.timedOut && regex && mode === "auto") {
     regex = false;
     result = await search(false);
   }
@@ -229,7 +230,7 @@ export function createSandboxGrepTool(sandboxOptions: SandboxSessionOptions) {
   return tool({
     title: "grep",
     description:
-      "Search workspace file contents with grep, with bounded line/context output. Use a concrete substring, identifier, or intentional regex to locate behavior before editing; use read instead of wildcard-only patterns to inspect a known file. Skips .git, node_modules, and binary files. Scoped paths are canonicalized through the workspace jail. Read-only and safe to retry.",
+      "Search workspace file contents with grep, with bounded line/context output. Use a concrete substring, identifier, or intentional regex to locate behavior before editing; use read instead of wildcard-only patterns to inspect a known file. Skips binary files, and .git and node_modules unless the path points into them. Scoped paths are canonicalized through the workspace jail. Read-only and safe to retry.",
     inputSchema: grepInputSchema,
     toModelOutput: ({ output }) => toTextModelOutput(output),
     execute: (input) => executeSandboxGrep(input, sandboxOptions),
