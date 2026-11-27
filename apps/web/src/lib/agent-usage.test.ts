@@ -107,7 +107,7 @@ describe("createAgentRunMetrics", () => {
         role: "builder",
         model,
         durationMs: 9_000,
-        ciFix: { pullRequestNumber: 7, headSha: "abc" },
+        ciFix: { pullRequestNumber: 7, headSha: "abc", startedAt: 1 },
         steps: [
           {
             usage: { inputTokens: 100, outputTokens: 10 },
@@ -132,7 +132,7 @@ describe("createAgentRunMetrics", () => {
       },
       {
         role: "builder", provider: "openai-codex", modelId: "gpt-5.5", reasoningEffort: "high", durationMs: 9_000,
-        modelCalls: 2, inputTokens: 300, outputTokens: 30, fileReads: 2, fileEdits: 2, toolErrors: 1, ciFix: { pullRequestNumber: 7, headSha: "abc" },
+        modelCalls: 2, inputTokens: 300, outputTokens: 30, fileReads: 2, fileEdits: 2, toolErrors: 1, ciFix: { pullRequestNumber: 7, headSha: "abc", startedAt: 1 },
       },
     ]);
   });

@@ -1286,16 +1286,7 @@ export const updateGitStatus = mutation({
   returns: v.null(),
   handler: async (ctx, args) => {
     const thread = await requireOwnedThread(ctx, args.threadId);
-    const now = Date.now();
-    const pullRequest = args.status.pullRequest;
-    const ciOutcome = pullRequest?.checks && pullRequest.checks.headSha === pullRequest.headSha
-      ? completedCiOutcome(pullRequest.number, pullRequest.checks, now)
-      : undefined;
-    await ctx.db.patch(thread._id, {
-      gitStatus: args.status,
-      ...(ciOutcome ? { pullRequestCiOutcome: ciOutcome } : {}),
-      updatedAt: now,
-    });
+    await ctx.db.patch(thread._id, { gitStatus: args.status, updatedAt: Date.now() });
     return null;
   },
 });

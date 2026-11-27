@@ -25,7 +25,7 @@ const metric = (overrides: Partial<AgentRunMetric> = {}): AgentRunMetric => ({
   ...overrides,
 });
 
-const failingHead = { pullRequestNumber: 7, headSha: "failing" };
+const failingHead = { pullRequestNumber: 7, headSha: "failing", startedAt: 1_500 };
 
 const owner = { authorId: "owner", projectId: "project-1", threadId: "thread-1" };
 
@@ -86,7 +86,7 @@ describe("agent run metrics", () => {
     expect(result.planner.models[0]).toMatchObject({ modelId: "grok-4.3", samples: 1, eligible: false });
   });
 
-  it("keeps the last finished CI result even when later status has no checks", async () => {
+  it("keeps the GitHub-verified CI result when git status refreshes, stale or empty", async () => {
     const { ctx, rows } = context();
     const status = (pullRequest?: object) => ({
       isRepo: true, detachedHead: false, baseBranch: "main", hasWorkingTreeChanges: false, changedFiles: [],
@@ -97,11 +97,9 @@ describe("agent run metrics", () => {
     const pullRequest = (state: "open" | "merged", prChecks?: object) => ({
       number: 7, title: "t", url: "u", state, draft: false, headSha: "abc", ...(prChecks ? { checks: prChecks } : {}),
     });
-    await updateStatus(ctx, { threadId: "thread-1", status: status(pullRequest("open", checks(1))) });
-    expect(rows("threads")[0]?.pullRequestCiOutcome).toMatchObject({ number: 7, green: false });
-    await updateStatus(ctx, { threadId: "thread-1", status: status(pullRequest("open", checks(0, 1))) });
-    expect(rows("threads")[0]?.pullRequestCiOutcome).toMatchObject({ green: false });
     await recordCi(ctx, { projectId: "project-1", number: 7, checks: checks(0) });
+    await updateStatus(ctx, { threadId: "thread-1", status: status(pullRequest("open", checks(1))) });
+    expect(rows("threads")[0]?.pullRequestCiOutcome).toMatchObject({ number: 7, green: true });
     await updateStatus(ctx, { threadId: "thread-1", status: status(pullRequest("merged")) });
     expect(rows("threads")[0]?.pullRequestCiOutcome).toMatchObject({ number: 7, green: true });
   });
@@ -113,6 +111,16 @@ describe("agent run metrics", () => {
     for (let index = 0; index < 5; index += 1) await persist(index, [metric({ ciFix: failingHead })]);
     const result = await load(ctx, {}) as { builder: RoleScorecard };
     expect(result.builder.models[0]).toMatchObject({ fixLoops: 0, convergedFixLoops: 0 });
+  });
+
+  it("credits a fix whose new head went green before the turn was persisted", async () => {
+    const { ctx, persist } = context();
+    vi.setSystemTime(2_000);
+    await recordCi(ctx, { projectId: "project-1", number: 7, checks: checks(0, 0, "fixed") });
+    vi.setSystemTime(3_000);
+    for (let index = 0; index < 5; index += 1) await persist(index, [metric(index < 2 ? { ciFix: failingHead } : {})]);
+    const result = await load(ctx, {}) as { builder: RoleScorecard };
+    expect(result.builder.models[0]).toMatchObject({ fixLoops: 1, convergedFixLoops: 1 });
   });
 
   it("finds the PR through git status", async () => {

@@ -29,13 +29,13 @@ export async function recordAgentRunMetrics(
   }
 }
 
-type LastFix = { createdAt: number; pullRequestNumber: number; headSha: string };
+type LastFix = { createdAt: number; pullRequestNumber: number; headSha: string; startedAt: number };
 
 function ciOutcome(thread: Doc<"threads"> | null, lastFix: LastFix): ThreadCiOutcome | undefined {
   const outcome = thread?.pullRequestCiOutcome;
   if (
     !outcome
-    || outcome.observedAt <= lastFix.createdAt
+    || outcome.observedAt <= lastFix.startedAt
     || outcome.number !== lastFix.pullRequestNumber
     || outcome.headSha === lastFix.headSha
   ) return undefined;

@@ -20,7 +20,7 @@ export const agentRunMetricValidator = v.object({
   fileReads: v.number(),
   fileEdits: v.number(),
   toolErrors: v.number(),
-  ciFix: v.optional(v.object({ pullRequestNumber: v.number(), headSha: v.string() })),
+  ciFix: v.optional(v.object({ pullRequestNumber: v.number(), headSha: v.string(), startedAt: v.number() })),
 });
 
 export type AgentRunMetric = Infer<typeof agentRunMetricValidator>;
