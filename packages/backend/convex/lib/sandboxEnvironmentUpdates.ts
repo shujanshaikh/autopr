@@ -1,7 +1,7 @@
 "use node";
 
 import { DaytonaClient, E2B_ENV_MANIFEST, Sandboxes, type SandboxError } from "@autopr/agent/sandbox";
-import { DaytonaNotFoundError, Sandbox as DaytonaSandbox } from "@daytona/sdk";
+import { DaytonaNotFoundError } from "@daytona/sdk";
 import { Clock, Context, Effect, Layer, Predicate, Schema } from "effect";
 import { Secret } from "e2b";
 
@@ -125,9 +125,9 @@ export class SandboxEnvironmentUpdates extends Context.Service<SandboxEnvironmen
 
     /** The started Daytona sandbox's own SDK object, which sets its env and secrets. */
     const daytonaSandbox = Effect.fnUntraced(function* (sandboxId: string) {
-      const { runtime } = yield* sandboxes.start({ provider: "daytona", sandboxId });
-      if (!(runtime instanceof DaytonaSandbox)) return yield* Effect.die(new Error("Not a Daytona sandbox."));
-      return runtime;
+      yield* sandboxes.start({ provider: "daytona", sandboxId });
+      const client = yield* daytonaClient;
+      return yield* providerCall(() => client.get(sandboxId));
     });
 
     /**

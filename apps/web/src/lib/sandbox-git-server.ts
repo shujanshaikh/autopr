@@ -93,15 +93,12 @@ function connectedShell({ sandbox, sdk }: SandboxConnection): SandboxShell {
  * An inspected sandbox, through its provider's own API. Attaching Sandbox SDK
  * would start a sandbox that stopped meanwhile and renew E2B's idle timer.
  */
-function inspectedShell(sandbox: SandboxHandle): SandboxShell {
-  const { runtime } = sandbox;
+function inspectedShell({ nativeShell }: SandboxHandle): SandboxShell {
   return {
-    exec: (command, { cwd, env, timeoutSeconds }) =>
-      providerCall(sandbox, () => runtime.process.executeCommand(command, cwd, env, timeoutSeconds)).pipe(
-        Effect.map((result) => ({ ...result, exitCode: typeof result.exitCode === "number" ? result.exitCode : 0 })),
-      ),
-    writeFile: (path, contents) => providerCall(sandbox, () => runtime.fs.uploadFile(Buffer.from(contents), path)),
-    removeDirectory: (path) => providerCall(sandbox, () => runtime.fs.deleteFile(path, true)),
+    exec: (command, options) =>
+      nativeShell.exec(command, options).pipe(Effect.map((result) => ({ ...result, exitCode: result.exitCode ?? 0 }))),
+    writeFile: (path, contents) => nativeShell.writeFile(path, contents),
+    removeDirectory: (path) => nativeShell.removeDirectory(path),
   };
 }
 

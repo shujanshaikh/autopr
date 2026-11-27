@@ -21,7 +21,7 @@ import {
   errorMessage,
   type SandboxErrorReason,
 } from "./errors";
-import type { SandboxDesktop, SandboxDriver, SandboxHandle, SandboxRuntimeStatus, SandboxTarget } from "./handle";
+import type { NativeShell, SandboxDesktop, SandboxDriver, SandboxHandle, SandboxRuntimeStatus, SandboxTarget } from "./handle";
 import { SANDBOX_IDLE_MINUTES } from "./repo-path";
 import { attachNativeSandbox } from "./sdk-attach";
 
@@ -126,14 +126,33 @@ function daytonaDesktop(sandbox: NativeDaytonaSandbox): SandboxDesktop {
   };
 }
 
+function daytonaShell(sandbox: NativeDaytonaSandbox): NativeShell {
+  const call = <A>(operation: () => PromiseLike<A>) => daytonaCall(sandbox.id, operation);
+  return {
+    // Daytona reports stdout as `result`, or under `artifacts` when `result` is empty.
+    exec: (command, options = {}) =>
+      call(() => sandbox.process.executeCommand(command, options.cwd, options.env, options.timeoutSeconds)).pipe(
+        Effect.map((response) => ({
+          exitCode: response.exitCode,
+          stdout: response.result || response.artifacts?.stdout || "",
+          output: response.result,
+        })),
+      ),
+    writeFile: (path, contents) => call(() => sandbox.fs.uploadFile(Buffer.from(contents), path)),
+    removeDirectory: (path) => call(() => sandbox.fs.deleteFile(path, true)),
+  };
+}
+
 function daytonaHandle(sandbox: NativeDaytonaSandbox): SandboxHandle {
   return {
     provider: "daytona",
     id: sandbox.id,
     name: sandbox.name,
     snapshot: sandbox.snapshot,
+    labels: sandbox.labels ?? {},
     desktop: daytonaDesktop(sandbox),
-    runtime: sandbox,
+    nativeShell: daytonaShell(sandbox),
+    attach: Effect.suspend(() => attachNativeSandbox("daytona", daytona(), sandbox.id)),
   };
 }
 
@@ -285,7 +304,6 @@ export class DaytonaSandboxes extends Context.Service<DaytonaSandboxes, SandboxD
       status,
       inspect,
       delete: remove,
-      attach: (handle) => attachNativeSandbox("daytona", daytona(), handle.id),
     });
   }));
 

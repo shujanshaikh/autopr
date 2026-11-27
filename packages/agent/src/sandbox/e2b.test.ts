@@ -29,7 +29,7 @@ vi.mock("e2b", () => {
 
 import { SandboxNotFoundError } from "e2b";
 import { testConfig } from "../test/sandboxes";
-import { E2B_ENV_MANIFEST, E2BApi, e2bPreviewUrl, E2BSandboxes, E2BSandboxRuntime } from "./e2b";
+import { E2B_ENV_MANIFEST, E2BApi, e2bCommandEnvironment, e2bPreviewUrl, E2BSandboxes } from "./e2b";
 import { SandboxError, SandboxNotFound, SandboxProviderFailure } from "./errors";
 
 function sdkSandbox(id = "e2b-test") {
@@ -160,83 +160,92 @@ describe("E2B sandboxes", () => {
   }));
 });
 
-describe("E2B runtime for Promise callers", () => {
+describe("E2B sandbox handles", () => {
   beforeEach(() => {
     vi.clearAllMocks();
   });
 
-  it("runs AutoPR's CUA gateway instead of an E2B computer-use API", async () => {
+  /** A created sandbox's handle on `sdk`. */
+  const created = (sdk: ReturnType<typeof sdkSandbox>) => Effect.gen(function* () {
+    api.create.mockReturnValue(Effect.succeed(sdk));
+    return yield* E2BSandboxes.use((e2b) => e2b.create({ provider: "e2b", name: "autopr-project-1" }));
+  });
+
+  it.effect("keeps the labels and name it was created with", () => Effect.gen(function* () {
+    api.create.mockReturnValue(Effect.succeed(sdkSandbox("labeled-e2b")));
+    const sandbox = yield* E2BSandboxes.use((e2b) => e2b.create({
+      provider: "e2b",
+      name: "autopr-project-1",
+      labels: { "autopr-project-id": "project-1" },
+    }));
+    assert.strictEqual(sandbox.name, "autopr-project-1");
+    assert.strictEqual(sandbox.labels["autopr-project-id"], "project-1");
+
+    api.getInfo.mockReturnValue(Effect.succeed({ state: "running", name: "ignored", metadata: { ...sandbox.labels } }));
+    api.connect.mockReturnValue(Effect.succeed(sdkSandbox("labeled-e2b")));
+    const inspected = yield* E2BSandboxes.use((e2b) => e2b.inspect({ provider: "e2b", sandboxId: "labeled-e2b" }));
+    assert.strictEqual(inspected.name, "autopr-project-1");
+    assert.strictEqual(inspected.labels["autopr-project-id"], "project-1");
+  }).pipe(Effect.provide(testLayer)));
+
+  it.effect("runs AutoPR's CUA gateway instead of an E2B computer-use API", () => Effect.gen(function* () {
     const sdk = sdkSandbox();
-    await new E2BSandboxRuntime(sdk as never).computerUse.start();
+    yield* (yield* created(sdk)).desktop!.computerUse.start;
     expect(sdk.commands.run).toHaveBeenCalledWith(
       "/opt/autopr/bin/autopr-desktop start",
       expect.objectContaining({ timeoutMs: 120_000 }),
     );
-  });
+  }).pipe(Effect.provide(testLayer)));
 
-  it("refreshes activity with the 15-minute inactivity window", async () => {
+  it.effect("refreshes activity with the 15-minute inactivity window", () => Effect.gen(function* () {
     const sdk = sdkSandbox();
-    const sandbox = new E2BSandboxRuntime(sdk as never);
-    await sandbox.refreshActivity();
-    expect(sandbox.autoStopInterval).toBe(15);
-    expect(sandbox).not.toHaveProperty("autoArchiveInterval");
+    yield* (yield* created(sdk)).desktop!.refreshActivity;
     expect(sdk.setTimeout).toHaveBeenCalledWith(900_000);
-  });
+  }).pipe(Effect.provide(testLayer)));
 
-  it("applies the caller deadline when resuming an E2B sandbox", async () => {
-    mocks.connect.mockResolvedValueOnce(sdkSandbox("paused-e2b"));
-    const sandbox = new E2BSandboxRuntime(sdkSandbox("paused-e2b") as never, { state: "paused" });
-    await sandbox.start(45);
-    expect(mocks.connect).toHaveBeenCalledWith("paused-e2b", { timeoutMs: 900_000, requestTimeoutMs: 45_000 });
-    expect(sandbox.state).toBe("started");
-  });
-
-  it("groups recording startup before writing the ffmpeg pid", async () => {
+  it.effect("groups recording startup before writing the ffmpeg pid", () => Effect.gen(function* () {
     const sdk = sdkSandbox();
-    await new E2BSandboxRuntime(sdk as never).computerUse.recording.start();
+    yield* (yield* created(sdk)).desktop!.recordings.start();
     const command = sdk.commands.run.mock.calls[0]?.[0];
     expect(command).toContain("& printf '%s' \"$!\"");
     expect(command).not.toContain("& &&");
-  });
+  }).pipe(Effect.provide(testLayer)));
 
-  it("completes a recording with its duration and size", async () => {
+  it.effect("completes a recording with its duration and size", () => Effect.gen(function* () {
     const sdk = sdkSandbox();
     sdk.files.read.mockResolvedValueOnce(JSON.stringify({
       id: "recording-1",
       fileName: "recording-1.mp4",
       filePath: "/home/autopr/.autopr/recordings/recording-1.mp4",
       status: "recording",
-      startTime: new Date(Date.now() - 2_000).toISOString(),
+      startTime: "2026-08-23T12:00:00.000Z",
     }));
     sdk.commands.run.mockImplementation(async (command: string) =>
       ({ exitCode: 0, stdout: command.startsWith("stat") ? "2048\n" : "", stderr: "" }));
+    yield* TestClock.setTime(Date.parse("2026-08-23T12:00:02.000Z"));
 
-    const stopped = await new E2BSandboxRuntime(sdk as never).computerUse.recording.stop("recording-1");
+    const stopped = yield* (yield* created(sdk)).desktop!.recordings.stop("recording-1");
 
-    expect(stopped).toMatchObject({ id: "recording-1", status: "completed", sizeBytes: 2048 });
-    expect((stopped as { durationSeconds: number }).durationSeconds).toBeGreaterThanOrEqual(2);
+    expect(stopped).toMatchObject({ id: "recording-1", status: "completed", sizeBytes: 2048, durationSeconds: 2 });
     expect(sdk.files.write).toHaveBeenCalledWith(
       "/home/autopr/.autopr/recordings/recording-1.json",
       expect.stringContaining('"status":"completed"'),
     );
-  });
+  }).pipe(Effect.provide(testLayer)));
 
-  it("injects E2B secret references into SDK command environments", async () => {
+  it.effect("turns the secret manifest into E2B secret references", () => Effect.gen(function* () {
     const sdk = sdkSandbox();
     sdk.files.read.mockResolvedValueOnce(JSON.stringify({ API_TOKEN: "autopr-token", "BAD-NAME": "ignored" }));
-    await new E2BSandboxRuntime(sdk as never).process.executeCommand("printenv", "/home/autopr/repo", { LOCAL_FLAG: "yes" });
+    const environment = yield* e2bCommandEnvironment(sdk as never);
     expect(sdk.files.read).toHaveBeenCalledWith(E2B_ENV_MANIFEST);
     expect(mocks.fill).toHaveBeenCalledWith("autopr-token");
-    expect(sdk.commands.run).toHaveBeenCalledWith("printenv", expect.objectContaining({
-      cwd: "/home/autopr/repo",
-      envs: { API_TOKEN: "secret:autopr-token", LOCAL_FLAG: "yes" },
-    }));
-  });
+    assert.deepStrictEqual(environment, { API_TOKEN: "secret:autopr-token" });
+  }));
 
-  it("does not silently drop environment variables when the manifest cannot be read", async () => {
+  it.effect("fails instead of dropping environment variables when the manifest cannot be read", () => Effect.gen(function* () {
     const sdk = sdkSandbox("manifest-failure-e2b");
     sdk.files.read.mockRejectedValueOnce(new Error("connection lost"));
-    await expect(new E2BSandboxRuntime(sdk as never).process.executeCommand("pnpm build")).rejects.toThrow("connection lost");
-    expect(sdk.commands.run).not.toHaveBeenCalled();
-  });
+    const error = yield* Effect.flip(e2bCommandEnvironment(sdk as never));
+    expect(error.message).toContain("connection lost");
+  }));
 });

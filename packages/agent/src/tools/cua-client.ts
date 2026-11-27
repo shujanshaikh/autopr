@@ -21,7 +21,7 @@ import { LenientOptional } from "../internal/schema";
 import { Sandboxes } from "../sandbox/sandboxes";
 import { ComputerUseNotReadyError, errorMessage, type SandboxError } from "../sandbox/errors";
 import { runSandboxCommand } from "../sandbox/execute";
-import type { SandboxSession, SandboxSessionOptions } from "../sandbox/handle";
+import type { SandboxHandle, SandboxSession, SandboxSessionOptions } from "../sandbox/handle";
 import { sandboxUserHome } from "../sandbox/repo-path";
 
 /** How long one computer tool action may take, CUA gateway requests included. */
@@ -353,12 +353,13 @@ export class CuaGateway extends Context.Service<CuaGateway, {
       capacity: POINTER_CACHE_CAPACITY,
       timeToLive: (exit) => Exit.isSuccess(exit) ? Duration.infinity : Duration.zero,
     });
-    const runtimeIds = new WeakMap<object, string>();
-    const runtimeId = (runtime: object) => Effect.sync(() => {
-      const existing = runtimeIds.get(runtime);
+    // A new handle is a new connection, whose pointer mode is set again.
+    const handleIds = new WeakMap<SandboxHandle, string>();
+    const handleId = (handle: SandboxHandle) => Effect.sync(() => {
+      const existing = handleIds.get(handle);
       if (existing) return existing;
       const id = crypto.randomUUID();
-      runtimeIds.set(runtime, id);
+      handleIds.set(handle, id);
       return id;
     });
 
@@ -506,7 +507,7 @@ export class CuaGateway extends Context.Service<CuaGateway, {
 
       const pointer = (mode: "native" | "overlay") =>
         Effect.flatMap(session, (current) =>
-          Effect.flatMap(runtimeId(current.sandbox.runtime), (id) =>
+          Effect.flatMap(handleId(current.sandbox), (id) =>
             Cache.get(pointers, new Keyed(`${id}:${mode}`, { session: current, mode }))));
 
       const useSafePointer = Effect.fnUntraced(function* (status: CuaServerStatus) {

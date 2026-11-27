@@ -3,7 +3,7 @@ import { Cache, Context, Duration, Effect, Exit, Layer } from "effect";
 import { Keyed } from "../internal/keyed";
 import { DaytonaSandboxes } from "./daytona";
 import { E2BSandboxes } from "./e2b";
-import { legacySandboxFailure, SandboxError, SandboxProviderFailure } from "./errors";
+import { underlyingFailure, SandboxError, SandboxProviderFailure } from "./errors";
 import type {
   CreateSandboxOptions,
   SandboxDriver,
@@ -63,7 +63,7 @@ export class Sandboxes extends Context.Service<Sandboxes, {
     const attach = Effect.fnUntraced(function* (options: CreateSandboxOptions) {
       const provider = driver(options.provider);
       const sandbox = yield* create(options);
-      const attached = yield* provider.attach(sandbox).pipe(
+      const attached = yield* sandbox.attach.pipe(
         // A sandbox this call provisioned is deleted when attaching is interrupted.
         Effect.onInterrupt(() => options.sandboxId
           ? Effect.void
@@ -79,7 +79,7 @@ export class Sandboxes extends Context.Service<Sandboxes, {
                 reason: new SandboxProviderFailure({
                   message: "Sandbox SDK connection failed and cleanup did not complete.",
                   cause: new AggregateError(
-                    [legacySandboxFailure(error), legacySandboxFailure(cleanup)],
+                    [underlyingFailure(error), underlyingFailure(cleanup)],
                     "Sandbox SDK connection failed and cleanup did not complete.",
                   ),
                 }),

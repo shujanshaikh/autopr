@@ -326,9 +326,9 @@ export const bindProvisionedSandbox = action({
           })))
         : undefined;
       const identityMatches = isNativeSandboxProvider(project.sandboxProvider)
-        ? isExpectedAutoprSandbox({ name: sandbox.name, labels: sandbox.runtime.labels }, project.projectId)
-        // Sandbox SDK sandboxes carry only the project label; see SdkSandboxRuntime.
-        : sandbox.runtime.labels[AUTOPR_PROJECT_LABEL] === project.projectId;
+        ? isExpectedAutoprSandbox(sandbox, project.projectId)
+        // Sandbox SDK sandboxes carry only the project label: Boat has no room for the name.
+        : sandbox.labels[AUTOPR_PROJECT_LABEL] === project.projectId;
       if (!identityMatches) {
         return yield* new ClientError({
           code: "INVALID_SANDBOX_BINDING",

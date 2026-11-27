@@ -8,7 +8,7 @@ import { advance, fakeDriver, flush, testConfig } from "../test/sandboxes";
 import { DaytonaClient, DaytonaSandboxes } from "./daytona";
 import { E2BSandboxes } from "./e2b";
 import { SandboxError } from "./errors";
-import type { SdkSandboxHandle } from "./handle";
+import type { SandboxHandle, SdkSandboxHandle } from "./handle";
 import { Sandboxes } from "./sandboxes";
 import { SdkSandboxes } from "./sdk-runtime";
 
@@ -37,9 +37,12 @@ const client = { get: vi.fn(), delete: vi.fn(), create: vi.fn() };
 function testLayer(env: Record<string, string> = {}) {
   const daytona = Layer.effect(DaytonaSandboxes, Effect.gen(function* () {
     const driver = yield* DaytonaSandboxes;
+    const fakeAttach = (handle: SandboxHandle): SandboxHandle =>
+      ({ ...handle, attach: Effect.succeed({ id: handle.id } as SdkSandboxHandle) });
     return DaytonaSandboxes.of({
       ...driver,
-      attach: (sandbox) => Effect.succeed({ id: sandbox.id } as SdkSandboxHandle),
+      create: (options) => Effect.map(driver.create(options), fakeAttach),
+      start: (target) => Effect.map(driver.start(target), fakeAttach),
     });
   })).pipe(
     Layer.provide(DaytonaSandboxes.layerNoDeps),
@@ -96,9 +99,24 @@ describe("Sandboxes on Daytona", () => {
 
     const connection = yield* Sandboxes.use((sandboxes) => sandboxes.connect({ provider: "daytona", sandboxId: sandbox.id }));
 
-    assert.strictEqual(connection.sandbox.runtime, sandbox as never);
+    assert.strictEqual(connection.sandbox.id, sandbox.id);
     expect(sandbox.start).toHaveBeenCalledTimes(1);
     expect(sandbox.updateNetworkSettings).toHaveBeenCalledWith({ domainAllowList: "" });
+  }).pipe(Effect.provide(testLayer())));
+
+  it.effect("reads Daytona's stdout from result, or from artifacts when result is empty", () => Effect.gen(function* () {
+    vi.resetAllMocks();
+    const executeCommand = vi.fn()
+      .mockResolvedValueOnce({ exitCode: 0, result: "main\n", artifacts: { stdout: "main\n" } })
+      .mockResolvedValueOnce({ exitCode: 0, result: "", artifacts: { stdout: "abc123\n" } });
+    const sandbox = { ...daytonaSandbox("sandbox-git", { state: "started", domainAllowList: "" }), process: { executeCommand } };
+    client.get.mockResolvedValue(sandbox);
+
+    const { nativeShell } = yield* Sandboxes.use((sandboxes) => sandboxes.inspect({ provider: "daytona", sandboxId: sandbox.id }));
+
+    assert.strictEqual((yield* nativeShell.exec("git branch --show-current", { cwd: "/repo" })).stdout, "main\n");
+    assert.strictEqual((yield* nativeShell.exec("git rev-parse HEAD")).stdout, "abc123\n");
+    expect(executeCommand).toHaveBeenCalledWith("git branch --show-current", "/repo", undefined, undefined);
   }).pipe(Effect.provide(testLayer())));
 
   it.effect("refuses to start a stopped sandbox before applying a configured restriction", () => Effect.gen(function* () {
@@ -130,7 +148,7 @@ describe("Sandboxes on Daytona", () => {
     sandbox.state = "stopped";
     yield* advance(1_000);
 
-    assert.strictEqual((yield* Fiber.join(started)).runtime, sandbox as never);
+    assert.strictEqual((yield* Fiber.join(started)).id, sandbox.id);
     expect(sandbox.start).toHaveBeenCalledTimes(2);
   }).pipe(Effect.provide(testLayer())));
 

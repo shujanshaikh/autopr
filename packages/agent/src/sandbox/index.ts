@@ -7,7 +7,7 @@ export {
   type RecoverComputerUseStreamOptions,
 } from "./computer-use";
 export { DaytonaClient, DaytonaSandboxes } from "./daytona";
-export { E2B_ENV_MANIFEST, E2BApi, E2BSandboxes, E2BSandboxRuntime } from "./e2b";
+export { E2B_ENV_MANIFEST, E2BApi, E2BSandboxes } from "./e2b";
 export {
   ComputerUseNotReadyError,
   SandboxError,
@@ -23,12 +23,11 @@ export { runSandboxCommand, type SandboxCommandResult } from "./execute";
 export type {
   ComputerUseApi,
   CreateSandboxOptions,
-  NativeSandboxRuntime,
+  NativeShell,
   SandboxDesktop,
   SandboxDriver,
   SandboxHandle,
   SandboxRecordings,
-  SandboxRuntime,
   SandboxRuntimeStatus,
   SandboxSession,
   SandboxSessionOptions,
@@ -38,7 +37,7 @@ export type {
 } from "./handle";
 export { SandboxLayer } from "./layer";
 export { Sandboxes, type SandboxConnection } from "./sandboxes";
-export { SdkProviders, SdkSandboxes, SdkSandboxRuntime } from "./sdk-runtime";
+export { SdkProviders, SdkSandboxes } from "./sdk-runtime";
 export { shellQuote } from "./shell";
 export {
   projectRepositoryPath,

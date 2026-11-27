@@ -2,7 +2,7 @@ import { assert, describe, expect, it } from "@effect/vitest";
 import { Effect } from "effect";
 
 import {
-  legacySandboxFailure,
+  underlyingFailure,
   SandboxError,
   SandboxProviderFailure,
   SandboxRuntimeNotStartedError,
@@ -38,10 +38,10 @@ describe("sandbox errors", () => {
       reason: new SandboxProviderFailure({ message: providerError.message, cause: providerError }),
     });
     expect(failure.message).toBe("connection reset");
-    expect(legacySandboxFailure(failure)).toBe(providerError);
+    expect(underlyingFailure(failure)).toBe(providerError);
 
     const notStarted = new SandboxRuntimeNotStartedError("stopped");
-    expect(legacySandboxFailure(new SandboxError({ provider: "boat", reason: notStarted }))).toBe(notStarted);
-    expect(legacySandboxFailure("other")).toBe("other");
+    expect(underlyingFailure(new SandboxError({ provider: "boat", reason: notStarted }))).toBe(notStarted);
+    expect(underlyingFailure("other")).toBe("other");
   });
 });

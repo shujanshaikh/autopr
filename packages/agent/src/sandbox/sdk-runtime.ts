@@ -16,7 +16,6 @@ import {
 import { Clock, Context, Effect, Layer, Option, Schedule, Schema } from "effect";
 
 import {
-  legacySandboxFailure,
   SandboxError,
   SandboxRefused,
   SandboxRuntimeNotStartedError,
@@ -30,16 +29,6 @@ import { bashCommand, COMMAND_TIMEOUT_EXIT_CODE } from "./shell";
 
 const LIFECYCLE_TIMEOUT_MS = 3 * 60_000;
 const LIFECYCLE_POLL_MS = 2_000;
-
-/**
- * Minutes until an unused sandbox stops. Boat has no idle timer: it stops a
- * sandbox one hour after it starts or resumes, and the next turn resumes it.
- */
-const autoStopMinutes: Record<SdkSandboxProvider, number> = {
-  boat: 60,
-  freestyle: SANDBOX_IDLE_MINUTES,
-  instabox: SANDBOX_IDLE_MINUTES,
-};
 
 /**
  * Sandbox SDK has no pause for Boat, and it reports every Boat state but
@@ -89,10 +78,6 @@ function bashProvider(base: Provider): Provider {
   return provider;
 }
 
-function runtimeState(state: "running" | "paused" | "stopped"): "started" | "stopped" {
-  return state === "running" ? "started" : "stopped";
-}
-
 /** Polls Boat's raw state until `done` accepts it, for at most LIFECYCLE_TIMEOUT_MS. */
 const waitForBoat = Effect.fnUntraced(function* (
   box: Sandbox<unknown, Capability>,
@@ -130,13 +115,11 @@ const waitForBoat = Effect.fnUntraced(function* (
 const boatRequest = (box: Sandbox<unknown, Capability>, path: string) =>
   sdkCall("boat", box.id, () => (box.native as NativeRequests).request("POST", path));
 
-/** Starts or resumes the sandbox, waiting for Boat to finish restoring its disk. */
-export const startSdkRuntime = Effect.fnUntraced(function* (runtime: SdkSandboxRuntime) {
-  if (runtime.state === "started") return;
-  const box = runtime.box;
+/** Resumes a stopped sandbox, waiting for Boat to finish restoring its disk. */
+export const startSdkSandbox = Effect.fnUntraced(function* (provider: SdkSandboxProvider, box: Sandbox<unknown, Capability>) {
   if (box.resume) {
-    yield* sdkCall(runtime.provider, box.id, () => box.resume!());
-  } else if (runtime.provider === "boat") {
+    yield* sdkCall(provider, box.id, () => box.resume!());
+  } else if (provider === "boat") {
     // Boat refuses to resume a sandbox before its stop finishes.
     const sandbox = yield* waitForBoat(box, "stop", (current) => current.state !== "archiving");
     if (!BOAT_RUNNING.has(sandbox.state ?? "")) {
@@ -144,15 +127,13 @@ export const startSdkRuntime = Effect.fnUntraced(function* (runtime: SdkSandboxR
       yield* waitForBoat(box, "resume", (current) => BOAT_RUNNING.has(current.state ?? ""));
     }
   }
-  runtime.state = "started";
 });
 
 /** Stops the sandbox, keeping its disk. Boat's stop waits for the disk save to finish. */
-export const stopSdkRuntime = Effect.fnUntraced(function* (runtime: SdkSandboxRuntime) {
-  const box = runtime.box;
+export const stopSdkSandbox = Effect.fnUntraced(function* (provider: SdkSandboxProvider, box: Sandbox<unknown, Capability>) {
   if (box.pause) {
-    yield* sdkCall(runtime.provider, box.id, () => box.pause!());
-  } else if (runtime.provider === "boat") {
+    yield* sdkCall(provider, box.id, () => box.pause!());
+  } else if (provider === "boat") {
     // A Stop during a resume waits for the sandbox to run, and a repeated Stop
     // waits for the first one to finish saving the disk.
     let sandbox = yield* waitForBoat(box, "resume", (current) => !BOAT_STARTING.has(current.state ?? ""));
@@ -166,96 +147,42 @@ export const stopSdkRuntime = Effect.fnUntraced(function* (runtime: SdkSandboxRu
     }
   } else {
     return yield* new SandboxError({
-      provider: runtime.provider,
+      provider,
       sandboxId: box.id,
-      reason: new SandboxRefused({ message: `${sandboxProviderLabel(runtime.provider)} sandboxes cannot stop.` }),
+      reason: new SandboxRefused({ message: `${sandboxProviderLabel(provider)} sandboxes cannot stop.` }),
     });
   }
-  runtime.state = "stopped";
 });
 
 /**
- * A Sandbox SDK sandbox behind the runtime surface the backend uses. It has no
- * desktop or previews.
- * @deprecated Use `Sandboxes` and the session's `sdk`; the backend's PR switches over.
+ * A Sandbox SDK sandbox, which already runs commands in Bash. It has no
+ * desktop or previews. Boat keeps labels in a 120-character name, so the
+ * sandbox name is not stored as a label: only the creating call knows it.
  */
-export class SdkSandboxRuntime {
-  readonly snapshot = undefined;
-  readonly domainAllowList = undefined;
-  readonly autoStopInterval: number | undefined;
-  readonly labels: Record<string, string>;
-  state: "started" | "stopped";
-
-  // Boat keeps labels in a 120-character name, so the sandbox name is not stored
-  // as a label: it is known only to the process that created the sandbox.
-  constructor(
-    readonly provider: SdkSandboxProvider,
-    readonly box: Sandbox<unknown, Capability>,
-    state: "running" | "paused" | "stopped" = "running",
-    readonly name?: string,
-  ) {
-    this.labels = box.labels;
-    this.state = runtimeState(state);
-    this.autoStopInterval = autoStopMinutes[provider];
-  }
-
-  get id(): string {
-    return this.box.id;
-  }
-
-  async start(): Promise<void> {
-    await Effect.runPromise(startSdkRuntime(this).pipe(Effect.mapError(legacySandboxFailure)));
-  }
-
-  async stop(): Promise<void> {
-    await Effect.runPromise(stopSdkRuntime(this).pipe(Effect.mapError(legacySandboxFailure)));
-  }
-
-  readonly fs = {
-    uploadFile: async (file: Uint8Array, path: string): Promise<void> => {
-      await this.box.files.write(path, file);
-    },
-    deleteFile: async (path: string, recursive?: boolean): Promise<void> => {
-      await this.box.files.remove(path, { recursive });
-    },
-  };
-
-  readonly process = {
-    executeCommand: async (command: string, cwd?: string, env?: Record<string, string>, timeout?: number) => {
-      const result = await this.box.run(command, {
-        cwd,
-        env,
-        timeoutMs: timeout ? timeout * 1_000 : undefined,
-      });
-      return {
-        exitCode: result.exitCode ?? COMMAND_TIMEOUT_EXIT_CODE,
-        result: result.output,
-        stdout: result.stdout,
-        stderr: result.stderr,
-      };
-    },
-    // Autopr runs one command per session, so a session needs no state.
-    createSession: async (sessionId: string) => ({ sessionId }),
-    executeSessionCommand: async (
-      sessionId: string,
-      command: { command: string },
-      timeout?: number,
-    ): Promise<{ cmdId: string; exitCode?: number; stdout: string; stderr: string; output: string }> => {
-      const result = await this.process.executeCommand(command.command, undefined, undefined, timeout);
-      return { cmdId: sessionId, ...result, output: result.result };
-    },
-    deleteSession: async (sessionId: string) => ({ sessionId }),
-  };
-}
-
-function sdkHandle(runtime: SdkSandboxRuntime): SandboxHandle {
+function sdkHandle(provider: SdkSandboxProvider, box: Sandbox<unknown, Capability>, name?: string): SandboxHandle {
   return {
-    provider: runtime.provider,
-    id: runtime.id,
-    name: runtime.name,
+    provider,
+    id: box.id,
+    name,
     snapshot: undefined,
+    labels: box.labels,
     desktop: undefined,
-    runtime,
+    nativeShell: {
+      exec: (command, options = {}) =>
+        sdkCall(provider, box.id, () => box.run(command, {
+          cwd: options.cwd,
+          env: options.env,
+          timeoutMs: options.timeoutSeconds === undefined ? undefined : options.timeoutSeconds * 1_000,
+        })).pipe(Effect.map((result) => ({
+          exitCode: result.exitCode ?? COMMAND_TIMEOUT_EXIT_CODE,
+          stdout: result.stdout,
+          stderr: result.stderr,
+          output: result.output,
+        }))),
+      writeFile: (path, contents) => sdkCall(provider, box.id, () => box.files.write(path, contents)),
+      removeDirectory: (path) => sdkCall(provider, box.id, () => box.files.remove(path, { recursive: true })),
+    },
+    attach: Effect.succeed(box),
   };
 }
 
@@ -291,22 +218,22 @@ export class SdkSandboxes extends Context.Service<SdkSandboxes, SandboxDriver>()
           labels: options.labels,
           ...(provider === "boat" ? {} : { idleTimeoutMs: SANDBOX_IDLE_MINUTES * 60_000 }),
         }));
-        return sdkHandle(new SdkSandboxRuntime(provider, created, "running", options.name));
+        return sdkHandle(provider, created, options.name);
       }),
       start: Effect.fn("SdkSandboxes.start")(function* (target: SandboxTarget) {
         const provider = yield* sdkProvider(target);
         const base = providers.make(provider);
         const info = yield* sdkCall(provider, target.sandboxId, () => base.connect(target.sandboxId));
-        const runtime = new SdkSandboxRuntime(provider, yield* connect(provider, target.sandboxId, base), info.state);
-        yield* startSdkRuntime(runtime);
-        return sdkHandle(runtime);
+        const box = yield* connect(provider, target.sandboxId, base);
+        if (info.state !== "running") yield* startSdkSandbox(provider, box);
+        return sdkHandle(provider, box);
       }),
       stop: Effect.fn("SdkSandboxes.stop")(function* (target: SandboxTarget) {
         const provider = yield* sdkProvider(target);
         const status = yield* rawStatus(provider, target.sandboxId);
         // Boat's stopped status also covers a stop or resume in progress, which its stop waits out.
         if (status === "running" || (provider === "boat" && status !== "deleted")) {
-          yield* stopSdkRuntime(new SdkSandboxRuntime(provider, yield* connect(provider, target.sandboxId), status));
+          yield* stopSdkSandbox(provider, yield* connect(provider, target.sandboxId));
         }
       }),
       status: Effect.fn("SdkSandboxes.status")(function* (target: SandboxTarget) {
@@ -326,7 +253,7 @@ export class SdkSandboxes extends Context.Service<SdkSandboxes, SandboxDriver>()
             reason: new SandboxRuntimeNotStartedError(status),
           });
         }
-        return sdkHandle(new SdkSandboxRuntime(provider, yield* connect(provider, target.sandboxId)));
+        return sdkHandle(provider, yield* connect(provider, target.sandboxId));
       }),
       delete: Effect.fn("SdkSandboxes.delete")(function* (target: SandboxTarget) {
         const provider = yield* sdkProvider(target);
@@ -334,11 +261,6 @@ export class SdkSandboxes extends Context.Service<SdkSandboxes, SandboxDriver>()
           Effect.catchReason("SandboxError", "SandboxNotFound", () => Effect.void),
         );
       }),
-      // The runtime's handle already runs commands in Bash.
-      attach: (handle) =>
-        handle.runtime instanceof SdkSandboxRuntime
-          ? Effect.succeed(handle.runtime.box)
-          : Effect.die(new Error("Not a Sandbox SDK sandbox.")),
     });
   }));
 

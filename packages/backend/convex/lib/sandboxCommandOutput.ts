@@ -1,13 +1,6 @@
 import type { SandboxCommandResult } from "@autopr/agent/sandbox";
 
-/**
- * Sandbox SDK results, plus Daytona's `executeCommand` response
- * (`result`, `artifacts.stdout`), which web's passive git reads still pass in.
- */
-type CommandOutput = Partial<Pick<SandboxCommandResult, "stdout" | "stderr" | "output">> & {
-  result?: string;
-  artifacts?: { stdout?: string };
-};
+type CommandOutput = Partial<Pick<SandboxCommandResult, "stdout" | "stderr" | "output">>;
 
 const nonEmpty = (value: string | undefined) => (value ? value : undefined);
 
@@ -18,8 +11,7 @@ const nonEmpty = (value: string | undefined) => (value ? value : undefined);
  * last resort.
  */
 export function sandboxCommandStdout(result: CommandOutput) {
-  return nonEmpty(result.stdout) ?? nonEmpty(result.result) ?? nonEmpty(result.artifacts?.stdout)
-    ?? nonEmpty(result.output);
+  return nonEmpty(result.stdout) ?? nonEmpty(result.output);
 }
 
 export function sandboxCommandOutput(result: CommandOutput) {
