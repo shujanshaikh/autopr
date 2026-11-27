@@ -1,5 +1,5 @@
 import type { CodexReasoningEffort } from "@autopr/backend/convex/lib/codexModels";
-import { isRecord } from "@autopr/shared/is-record";
+import { Option, Schema } from "effect";
 import type { FileUIPart } from "ai";
 import type { AgentProvider } from "@autopr/backend/convex/lib/projectSettings";
 
@@ -55,15 +55,14 @@ export function writeThreadPromptHandoff(threadId: string, handoff: ThreadPrompt
   window.sessionStorage.setItem(threadPromptHandoffKey(threadId), JSON.stringify(handoff));
 }
 
-function isHandoffFilePart(value: unknown): value is FileUIPart {
-  return (
-    isRecord(value) &&
-    value.type === "file" &&
-    typeof value.url === "string" &&
-    typeof value.mediaType === "string" &&
-    (value.filename === undefined || typeof value.filename === "string")
-  );
-}
+const isHandoffFilePart: (value: unknown) => value is FileUIPart = Schema.is(Schema.Struct({
+  type: Schema.Literal("file"),
+  url: Schema.String,
+  mediaType: Schema.String,
+  filename: Schema.optional(Schema.String),
+}));
+
+const decodeHandoffJson = Schema.decodeUnknownOption(Schema.fromJsonString(Schema.Record(Schema.String, Schema.Unknown)));
 
 export function readThreadPromptHandoff(threadId: string): ThreadPromptHandoff | null {
   if (typeof window === "undefined") {
@@ -75,19 +74,15 @@ export function readThreadPromptHandoff(threadId: string): ThreadPromptHandoff |
     return null;
   }
 
-  try {
-    const parsed = JSON.parse(raw);
-    if (!isRecord(parsed)) {
-      return null;
-    }
-
-    const text = typeof parsed.text === "string" ? parsed.text : "";
-    const files = Array.isArray(parsed.files) ? parsed.files.filter(isHandoffFilePart) : [];
-
-    return text.trim() || files.length > 0 ? { text, files } : null;
-  } catch {
+  const parsed = Option.getOrUndefined(decodeHandoffJson(raw));
+  if (!parsed) {
     return null;
   }
+
+  const text = typeof parsed.text === "string" ? parsed.text : "";
+  const files = Array.isArray(parsed.files) ? parsed.files.filter(isHandoffFilePart) : [];
+
+  return text.trim() || files.length > 0 ? { text, files } : null;
 }
 
 /**

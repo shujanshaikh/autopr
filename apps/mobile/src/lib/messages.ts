@@ -1,6 +1,6 @@
 import { collectDemoRecordings, type DemoRecordingMetadata } from "@autopr/shared/agent-contract";
 import { recordingDisplayTitle } from "@autopr/shared/assistant-message-metadata";
-import { isRecord } from "@autopr/shared/is-record";
+import { Predicate } from "effect";
 import { toLegacyToolPart } from "@autopr/shared/sandbox-tool-parts";
 import type { UIMessage } from "ai";
 
@@ -34,7 +34,7 @@ export type MessagePartView =
 
 function contentFromOutput(output: unknown) {
   if (typeof output === "string") return output;
-  if (isRecord(output) && typeof output.content === "string") return output.content;
+  if (Predicate.isObject(output) && typeof output.content === "string") return output.content;
   return undefined;
 }
 

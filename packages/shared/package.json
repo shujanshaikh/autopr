@@ -9,7 +9,6 @@
     "./assistant-message-metadata": "./src/assistant-message-metadata.ts",
     "./assistant-parts": "./src/assistant-parts.ts",
     "./env-file": "./src/env-file.ts",
-    "./is-record": "./src/is-record.ts",
     "./prompt-file-part": "./src/prompt-file-part.ts",
     "./relative-time": "./src/relative-time.ts",
     "./retryable-status": "./src/retryable-status.ts",
