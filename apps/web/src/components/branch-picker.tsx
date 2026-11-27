@@ -23,6 +23,7 @@ export function BranchPicker({
   disabled,
   emptyLabel,
   variant = "field",
+  branchesDisabled = false,
   status,
   onBranchChange,
   onOpenPullRequest,
@@ -34,6 +35,7 @@ export function BranchPicker({
   disabled: boolean;
   emptyLabel: string;
   variant?: "field" | "ghost";
+  branchesDisabled?: boolean;
   status?: ReactNode;
   onBranchChange: (value: string) => void;
   onOpenPullRequest?: () => void;
@@ -84,6 +86,7 @@ export function BranchPicker({
                 <CommandItem
                   key={branch.name}
                   value={branch.name}
+                  disabled={branchesDisabled}
                   data-checked={branch.name === selectedBranch ? "true" : "false"}
                   onSelect={() => {
                     onBranchChange(branch.name);

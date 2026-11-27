@@ -209,7 +209,7 @@ export function AgentModelPicker({
           <div
             role="radiogroup"
             aria-label="Reasoning effort"
-            className="flex items-center gap-1 border-t border-border/70 px-2 py-1.5"
+            className="flex flex-wrap items-center gap-1 border-t border-border/70 px-2 py-1.5"
           >
             <span className="mr-auto pl-1 text-[11px] text-muted-foreground">Reasoning</span>
             {reasoning.efforts.map((effort) => (

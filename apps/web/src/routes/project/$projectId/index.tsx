@@ -41,6 +41,7 @@ import {
   CircleAlert,
   FolderGit2,
   GitFork,
+  Hourglass,
   ImagePlus,
   Loader2,
   Play,
@@ -80,7 +81,7 @@ import { NewThreadCanvas } from "#/components/new-thread/new-thread-canvas";
 import { ProjectPicker } from "#/components/new-thread/project-picker";
 import { SetupAction } from "#/components/new-thread/setup-action";
 import { useOpenCreateProject } from "#/components/workspace-shell";
-import { sandboxProviderLabel } from "@autopr/config/sandbox-providers";
+import { resolvedSandboxProvider, sandboxProviderLabel } from "@autopr/config/sandbox-providers";
 
 const quickActions = ["Summarize latest changes", "Review my latest PR", "Suggest a new feature", "Create a task for…"];
 
@@ -475,7 +476,7 @@ function ProjectOverviewPage() {
     setIsCreatingThread(true);
     setError(undefined);
     try {
-      const uploadedImages = await resolvePromptImages();
+      const uploadedImages = initialPrompt === undefined ? await resolvePromptImages() : [];
       const threadId = await createThread({
         projectId,
         title: DEFAULT_THREAD_TITLE,
@@ -498,7 +499,7 @@ function ProjectOverviewPage() {
       });
       await router.preloadRoute(navigation);
       navigate(navigation);
-      clearPromptImages();
+      if (initialPrompt === undefined) clearPromptImages();
     } catch (threadError) {
       setError(threadError instanceof Error ? threadError.message : "Could not create a thread.");
       setIsCreatingThread(false);
@@ -597,6 +598,7 @@ function ProjectOverviewPage() {
   }
 
   const sandboxReady = project.sandboxStatus === "ready";
+  const branchIsChanging = isSwitchingBranch || project.branchSwitchStatus === "switching";
   const sandboxProviderName = sandboxProviderLabel(project.sandboxProvider);
   const showSandboxStartNotice = sandboxReady
     && !isSandboxStarted
@@ -618,14 +620,14 @@ function ProjectOverviewPage() {
           <>
             <ProjectPicker projects={projects} activeProjectId={projectId} onCreateProject={openCreateProject} />
             <EnvironmentPicker
-              provider={project.sandboxProvider}
+              provider={resolvedSandboxProvider(project.sandboxProvider)}
               runtimeStatus={sandboxReady ? effectiveSandboxRuntimeStatus : undefined}
               isBusy={isTogglingSandbox || isCheckingSandboxRuntime}
               canToggle={sandboxReady}
               onToggle={sandboxReady ? () => void toggleSandboxRuntime() : undefined}
             />
             {sandboxReady ? (
-              <SetupAction disabled={promptControlsDisabled} onStart={(prompt) => void startThread(prompt)} />
+              <SetupAction disabled={promptControlsDisabled || branchIsChanging} onStart={(prompt) => void startThread(prompt)} />
             ) : null}
             <div className="ml-auto flex min-w-0 items-center">
               <BranchPicker
@@ -635,14 +637,9 @@ function ProjectOverviewPage() {
                 defaultBranch={project.defaultBranch}
                 isLoading={isLoadingBranches}
                 emptyLabel={currentBranch}
-                disabled={
-                  !sandboxReady ||
-                  project.branchSwitchStatus === "switching" ||
-                  isCreatingThread ||
-                  isLoadingBranches ||
-                  isSwitchingBranch
-                }
-                status={isSwitchingBranch || project.branchSwitchStatus === "switching" || isReadingSandboxBranch ? (
+                disabled={!sandboxReady || isCreatingThread}
+                branchesDisabled={branchIsChanging || isLoadingBranches}
+                status={branchIsChanging || isReadingSandboxBranch ? (
                   <Loader2 className="size-3 shrink-0 animate-spin text-primary" aria-hidden="true" />
                 ) : sandboxBranchReadFailed || sandboxBranchUnavailable ? (
                   <CircleAlert
@@ -886,7 +883,7 @@ function ProjectOverviewPage() {
 function StatusBanner({ tone, children }: { tone: "progress" | "error"; children: ReactNode }) {
   return tone === "progress" ? (
     <div className="rounded-[var(--radius-lg)] border border-[color:color-mix(in_srgb,var(--cohere-coral)_25%,transparent)] bg-[color:color-mix(in_srgb,var(--cohere-coral)_5%,var(--background))] px-3 py-2 text-[13px] text-[color:var(--cohere-coral)]">
-      <Loader2 className="mr-2 inline size-3.5 animate-spin" aria-hidden="true" />
+      <Hourglass className="mr-2 inline size-3.5" aria-hidden="true" />
       {children}
     </div>
   ) : (

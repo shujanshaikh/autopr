@@ -74,4 +74,29 @@ describe("BranchPicker", () => {
     expect(onOpenPullRequest).toHaveBeenCalledTimes(1);
     expect(onBranchChange).not.toHaveBeenCalled();
   });
+
+  it("keeps Open GitHub PR usable while branch choices are locked", async () => {
+    const onOpenPullRequest = vi.fn();
+    const onBranchChange = vi.fn();
+    render(
+      <BranchPicker
+        variant="ghost"
+        branches={branches}
+        selectedBranch="main"
+        isLoading={false}
+        disabled={false}
+        branchesDisabled
+        emptyLabel="main"
+        onBranchChange={onBranchChange}
+        onOpenPullRequest={onOpenPullRequest}
+      />,
+    );
+
+    fireEvent.click(screen.getByRole("button", { name: "Branch, currently main" }));
+    fireEvent.click(await screen.findByRole("option", { name: /feat\/composer/ }));
+    fireEvent.click(screen.getByRole("option", { name: "Open GitHub PR…" }));
+
+    expect(onBranchChange).not.toHaveBeenCalled();
+    expect(onOpenPullRequest).toHaveBeenCalledTimes(1);
+  });
 });

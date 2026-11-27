@@ -80,7 +80,11 @@ vi.mock("#/lib/github-branches", () => ({
   }),
 }));
 
-vi.mock("#/components/thread/prompt-image-uploads", () => ({ usePromptImageUploadManager: () => ({ uploadImageFile: vi.fn() }) }));
+vi.mock("#/components/thread/prompt-image-uploads", () => ({
+  usePromptImageUploadManager: () => ({
+    uploadImageFile: async () => ({ type: "file", url: "https://files.test/shot.png", mediaType: "image/png", filename: "shot.png" }),
+  }),
+}));
 vi.mock("#/components/workspace-shell", () => ({ useOpenCreateProject: () => vi.fn() }));
 vi.mock("#/components/project-agent-settings", () => ({ ProjectAgentSettings: () => null }));
 vi.mock("#/components/thread/daytona-environment-view", () => ({ DaytonaEnvironmentDialog: () => null }));
@@ -130,6 +134,24 @@ describe("ProjectOverviewPage", () => {
       search: expect.objectContaining({ prompt: SETUP_PROMPT }),
     }));
     expect(SETUP_PROMPT).toContain(".autopr/setup.sh");
+  });
+
+  it("starts Set up without the draft's photos and keeps them in the composer", async () => {
+    URL.createObjectURL = () => "blob:shot";
+    URL.revokeObjectURL = () => undefined;
+    renderPage();
+
+    const setUp = await screen.findByRole("button", { name: "Set up" });
+    await waitFor(() => expect(setUp.hasAttribute("disabled")).toBe(false));
+    fireEvent.change(screen.getByLabelText("Attach prompt images"), {
+      target: { files: [new File(["x"], "shot.png", { type: "image/png" })] },
+    });
+    await screen.findByRole("img", { name: "shot.png" });
+    fireEvent.click(setUp);
+
+    await waitFor(() => expect(mocks.navigate).toHaveBeenCalledTimes(1));
+    expect(window.sessionStorage.getItem("thread-prompt-handoff:thread-1")).toBeNull();
+    expect(screen.getByRole("img", { name: "shot.png" })).toBeTruthy();
   });
 
   it("explains a stopped sandbox and starts it from the notice", async () => {
