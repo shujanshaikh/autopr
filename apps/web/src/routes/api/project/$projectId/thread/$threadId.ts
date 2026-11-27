@@ -11,7 +11,6 @@ import { Effect, Option, Redacted, Schema } from "effect";
 import {
   ApiError,
   decodeBody,
-  edge,
   failureCause,
   flatErrorResponse,
   loadThread,
@@ -227,11 +226,11 @@ const generateTitle = Effect.fn("generateThreadTitle")(function* (
   const metadataRequest = () => new Request(request.url, { headers: new Headers(request.headers) });
   const metadataContext = { projectId: project.projectId, threadId };
   const title = shouldGenerateTitle
-    ? yield* edge(() => generateThreadTitle({
+    ? yield* generateThreadTitle({
         ...metadataContext,
         request: metadataRequest(),
         message: message.slice(0, MAX_THREAD_TITLE_MESSAGE_LENGTH),
-      }))
+      })
     : thread.title;
   const updated = regenerating
     ? yield* convex.mutation(api.threads.updateRegeneratedTitle, { threadId, title, expectedTitle: thread.title })
@@ -246,7 +245,7 @@ const generateTitle = Effect.fn("generateThreadTitle")(function* (
   const sandbox = yield* Effect.option(readySandbox(project));
   if (Option.isNone(sandbox)) return Response.json({ title, updated });
 
-  const preferredBranch = yield* edge(() => generateBranchName({ ...metadataContext, request: metadataRequest(), message }));
+  const preferredBranch = yield* generateBranchName({ ...metadataContext, request: metadataRequest(), message });
   const branch = yield* Effect.scoped(Effect.gen(function* () {
     yield* threadGitLock(threadId, "rename_branch");
     const currentThread = yield* convex.query(api.threads.get, { threadId });

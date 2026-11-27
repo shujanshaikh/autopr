@@ -1,8 +1,52 @@
-/** Options for convex/nextjs calls from Trigger.dev tasks, which have no Next.js environment. */
-export function convexOptions() {
-  const url = process.env.VITE_CONVEX_URL;
-  if (!url) {
-    throw new Error("Missing VITE_CONVEX_URL in the Trigger.dev environment");
+import { AGENT_PERSISTENCE_GRANT_INVALID } from "@autopr/backend/convex/lib/agentPersistence";
+import { fetchAction } from "convex/nextjs";
+import type { FunctionArgs, FunctionReference, FunctionReturnType } from "convex/server";
+import { ConvexError } from "convex/values";
+import { Context, Effect, Layer, Option, Schema } from "effect";
+
+import { optionalEnv } from "#/lib/workos-client";
+
+/** The run already ended and consumed its persistence grant, so there is nothing left to record. */
+export class PersistenceGrantInvalid extends Schema.TaggedError<PersistenceGrantInvalid>()("PersistenceGrantInvalid", {}) {
+  override get message() {
+    return "The agent run's persistence grant is no longer valid.";
   }
-  return { url };
+}
+
+/** A Convex action the worker called failed, or Convex is not configured. */
+export class AgentConvexError extends Schema.TaggedError<AgentConvexError>()("AgentConvexError", {
+  message: Schema.String,
+  cause: Schema.optional(Schema.Defect()),
+}) {}
+
+const isGrantInvalid = Schema.is(Schema.Struct({ code: Schema.Literal(AGENT_PERSISTENCE_GRANT_INVALID) }));
+
+const failure = (cause: unknown) =>
+  cause instanceof ConvexError && isGrantInvalid(cause.data)
+    ? new PersistenceGrantInvalid()
+    : new AgentConvexError({ message: cause instanceof Error ? cause.message : String(cause), cause });
+
+/**
+ * Convex actions for Trigger.dev tasks. A task holds no user session; each
+ * `*FromAgent` action authorizes itself with the run's persistence grant.
+ */
+export class AgentConvex extends Context.Service<AgentConvex, {
+  action<Ref extends FunctionReference<"action">>(
+    ref: Ref,
+    args: FunctionArgs<Ref>,
+  ): Effect.Effect<FunctionReturnType<Ref>, AgentConvexError | PersistenceGrantInvalid>;
+}>()("@autopr/web/trigger/convex/AgentConvex") {
+  static readonly layer = Layer.effect(AgentConvex, Effect.gen(function* () {
+    const url = Option.match(yield* optionalEnv("VITE_CONVEX_URL"), {
+      onNone: () => Effect.fail(new AgentConvexError({ message: "Missing VITE_CONVEX_URL in the Trigger.dev environment" })),
+      onSome: Effect.succeed,
+    });
+    return AgentConvex.of({
+      action: (ref, args) =>
+        Effect.flatMap(url, (url) =>
+          Effect.tryPromise({ try: () => fetchAction(ref, args, { url }), catch: failure })).pipe(
+          Effect.withSpan("AgentConvex.action"),
+        ),
+    });
+  }));
 }

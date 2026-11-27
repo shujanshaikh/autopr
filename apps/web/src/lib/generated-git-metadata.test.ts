@@ -1,10 +1,14 @@
+import { createSemanticFeatureBranch } from "@autopr/backend/convex/lib/threadWorktree";
+import { it } from "@effect/vitest";
 import { MockLanguageModelV3, simulateReadableStream } from "ai/test";
-import { describe, expect, it, vi } from "vite-plus/test";
-import { z } from "zod";
+import { Effect, Exit, Schema } from "effect";
+import { describe, expect, vi } from "vite-plus/test";
 
 import {
   createPullRequestFallback,
+  generateBranchName,
   generateThreadTitle,
+  InvalidGeneratedMetadata,
   normalizeGeneratedCommitMessage,
   normalizeGeneratedThreadTitle,
   parseGeneratedMetadata,
@@ -12,9 +16,12 @@ import {
 
 const { createCodexModel } = vi.hoisted(() => ({ createCodexModel: vi.fn() }));
 
-vi.mock("#/lib/legacy-server-adapters", () => ({
+vi.mock("#/lib/codex-auth-server", () => ({
   createAuthenticatedCodexResponsesModel: createCodexModel,
 }));
+
+/** The Codex model is mocked, so nothing reads the services it requires. */
+const withMockedModel = <A, E, R>(effect: Effect.Effect<A, E, R>) => effect as Effect.Effect<A, E>;
 
 describe("generated Git metadata", () => {
   it("normalizes concise generated thread titles and bounds fallback prompts", () => {
@@ -29,25 +36,25 @@ describe("generated Git metadata", () => {
     ).toBe("improve the pull request body and branch naming");
   });
 
-  it("parses JSON metadata from plain Codex text responses", () => {
-    const schema = z.object({ title: z.string() });
+  it.effect("parses JSON metadata from plain Codex text responses", () => Effect.gen(function* () {
+    const schema = Schema.Struct({ title: Schema.String });
 
-    expect(parseGeneratedMetadata('```json\n{"title":"Fix thread titles"}\n```', schema)).toEqual({
+    expect(yield* parseGeneratedMetadata('```json\n{"title":"Fix thread titles"}\n```', schema)).toEqual({
       title: "Fix thread titles",
     });
     expect(
-      parseGeneratedMetadata(
+      yield* parseGeneratedMetadata(
         'Generated metadata:\n{"title":"Improve branch naming"}\nDone.',
         schema,
       ),
     ).toEqual({ title: "Improve branch naming" });
-  });
+  }));
 
-  it("rejects malformed plain-text metadata", () => {
-    expect(() => parseGeneratedMetadata("not json", z.object({ title: z.string() }))).toThrow(
-      "Codex returned invalid generated metadata.",
-    );
-  });
+  it.effect("rejects malformed plain-text metadata", () => Effect.gen(function* () {
+    const exit = yield* Effect.exit(parseGeneratedMetadata("not json", Schema.Struct({ title: Schema.String })));
+    expect(exit).toEqual(Exit.fail(new InvalidGeneratedMetadata()));
+    expect(new InvalidGeneratedMetadata().message).toBe("Codex returned invalid generated metadata.");
+  }));
 
   it("keeps commit subjects on one safe line", () => {
     expect(
@@ -69,9 +76,9 @@ describe("generated Git metadata", () => {
     expect(pullRequest.body).not.toContain("AutoPR thread");
   });
 
-  it("streams thread titles because the Codex responses endpoint rejects non-streaming calls", async () => {
+  it.effect("streams thread titles because the Codex responses endpoint rejects non-streaming calls", () => Effect.gen(function* () {
     const doGenerate = vi.fn();
-    createCodexModel.mockResolvedValue(
+    createCodexModel.mockReturnValue(Effect.succeed(
       new MockLanguageModelV3({
         doGenerate,
         doStream: async () => ({
@@ -93,16 +100,25 @@ describe("generated Git metadata", () => {
           }),
         }),
       }),
-    );
+    ));
 
-    await expect(
-      generateThreadTitle({
-        request: new Request("http://localhost/api/project/project-1/thread/thread-1"),
-        projectId: "project-1",
-        threadId: "thread-1",
-        message: "the thread title generation keeps failing with a bad request",
-      }),
-    ).resolves.toBe("Fix thread title generation");
+    expect(yield* withMockedModel(generateThreadTitle({
+      request: new Request("http://localhost/api/project/project-1/thread/thread-1"),
+      projectId: "project-1",
+      threadId: "thread-1",
+      message: "the thread title generation keeps failing with a bad request",
+    }))).toBe("Fix thread title generation");
     expect(doGenerate).not.toHaveBeenCalled();
-  });
+  }));
+
+  it.effect("falls back to a branch from the message when Codex is not connected", () => Effect.gen(function* () {
+    createCodexModel.mockReturnValue(Effect.fail(new Error("Connect Codex before generating a branch name.")));
+
+    expect(yield* withMockedModel(generateBranchName({
+      request: new Request("http://localhost/api/project/project-1/thread/thread-1"),
+      projectId: "project-1",
+      threadId: "thread-1",
+      message: "Fix the flaky login test",
+    }))).toBe(createSemanticFeatureBranch("Fix the flaky login test"));
+  }));
 });

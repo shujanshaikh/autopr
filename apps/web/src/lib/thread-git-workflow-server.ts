@@ -14,7 +14,6 @@ import type { HttpServerRequest } from "effect/http";
 
 import {
   ApiError,
-  edge,
   failureCause,
   flatErrorResponse,
   orApiError,
@@ -52,6 +51,9 @@ import {
 } from "#/lib/sandbox-git-server";
 import { ThreadGitMutationConflictError, threadGitLock } from "#/lib/thread-git-mutation-server";
 import { Unauthorized, WorkOSSession } from "#/lib/workos-session";
+
+/** What generating commit, branch and pull request text needs from the request's services. */
+type MetadataServices = Effect.Services<ReturnType<typeof generatePullRequestContent>>;
 
 export type GitWorkflowRequest = {
   operationId: string;
@@ -290,7 +292,7 @@ export const runThreadGitWorkflow = Effect.fn("runThreadGitWorkflow")(function* 
     const metadataContext = { request: options.request, projectId, threadId };
     const github = yield* GithubApi;
 
-    const handlers: GitWorkflowPhaseHandlers<unknown, HttpServerRequest.HttpServerRequest> = {
+    const handlers: GitWorkflowPhaseHandlers<unknown, HttpServerRequest.HttpServerRequest | MetadataServices> = {
       branch: Effect.fnUntraced(function* () {
         const inspected = yield* inspectRepo(repo);
         if (!inspected.branch || inspected.branch !== expectedBranch) {
@@ -309,11 +311,11 @@ export const runThreadGitWorkflow = Effect.fn("runThreadGitWorkflow")(function* 
           let preferredBranch: string;
           if (inspected.hasChanges) {
             const prepared = yield* prepareCommit(repo);
-            const generated = yield* edge(() => generateCommitAndBranchName({ ...metadataContext, ...prepared, fallbackTitle }));
+            const generated = yield* generateCommitAndBranchName({ ...metadataContext, ...prepared, fallbackTitle });
             commitMessage ??= generated.commitMessage;
             preferredBranch = generated.branchName;
           } else {
-            preferredBranch = yield* edge(() => generateBranchName({ ...metadataContext, message: fallbackTitle }));
+            preferredBranch = yield* generateBranchName({ ...metadataContext, message: fallbackTitle });
           }
           const created = yield* createFeatureBranch(repo, {
             baseBranch,
@@ -335,7 +337,7 @@ export const runThreadGitWorkflow = Effect.fn("runThreadGitWorkflow")(function* 
           if (!inspected.hasChanges) return yield* new SandboxNoChangesError({ message: "There are no workspace changes to commit." });
           const prepared = yield* prepareCommit(repo);
           diagnostics = (yield* validateStagedChanges(repo)).diagnostics;
-          commitMessage ??= yield* edge(() => generateCommitMessage({ ...metadataContext, ...prepared }));
+          commitMessage ??= yield* generateCommitMessage({ ...metadataContext, ...prepared });
         } else if (inspected.hasChanges) {
           return yield* new GitWorkflowPhaseError({
             code: "UNCOMMITTED_CHANGES",
@@ -436,7 +438,7 @@ export const runThreadGitWorkflow = Effect.fn("runThreadGitWorkflow")(function* 
         if (!pull) {
           const content = operation.pullRequestTitle && operation.pullRequestBody
             ? { title: operation.pullRequestTitle, body: operation.pullRequestBody }
-            : yield* edge(() => generatePullRequestContent({
+            : yield* generatePullRequestContent({
                 ...metadataContext,
                 baseBranch: prBaseBranch,
                 headBranch: head.reference,
@@ -444,7 +446,7 @@ export const runThreadGitWorkflow = Effect.fn("runThreadGitWorkflow")(function* 
                 diffSummary: context.diffSummary,
                 diffPatch: context.diffPatch,
                 template: context.template,
-              }));
+              });
           const created = yield* Effect.result(github.createPullRequest(token, project.repoOwner, project.repoName, {
             title: operation.pullRequestTitle ?? content.title,
             head: head.reference,

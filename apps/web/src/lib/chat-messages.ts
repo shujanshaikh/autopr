@@ -9,7 +9,7 @@ import { isContentDetailsOutput } from "@autopr/shared/tool-parts";
 import type { Doc } from "@autopr/backend/convex/_generated/dataModel";
 import { getToolName, isToolUIPart, type ModelMessage, type UIMessage } from "ai";
 
-import { isRecord } from "@autopr/shared/is-record";
+import { Option, Predicate, Schema } from "effect";
 import { compactAssistantPartsForModel } from "./agent-message-compaction";
 
 export type StoredMessageRow = Pick<
@@ -46,7 +46,7 @@ function sanitizeScreenshotPayloads(value: unknown, isScreenshotContext = false)
     return value.map((item) => sanitizeScreenshotPayloads(item, isScreenshotContext));
   }
 
-  if (!isRecord(value)) {
+  if (!Predicate.isObject(value)) {
     return value;
   }
 
@@ -75,21 +75,18 @@ function sanitizeScreenshotPayloads(value: unknown, isScreenshotContext = false)
   return next;
 }
 
+const decodeComputerMetadata = Schema.decodeUnknownOption(Schema.fromJsonString(Schema.Record(Schema.String, Schema.Unknown)));
+
 function parseComputerMetadata(text: string): Record<string, unknown> | null {
   if (!text.startsWith(COMPUTER_METADATA_PREFIX)) {
     return null;
   }
 
-  try {
-    const parsed = JSON.parse(text.slice(COMPUTER_METADATA_PREFIX.length));
-    return isRecord(parsed) ? parsed : null;
-  } catch {
-    return null;
-  }
+  return Option.getOrNull(decodeComputerMetadata(text.slice(COMPUTER_METADATA_PREFIX.length)));
 }
 
 function imageContentPart(value: unknown): { data: string; mediaType: string } | null {
-  if (!isRecord(value) || typeof value.data !== "string") {
+  if (!Predicate.isObject(value) || typeof value.data !== "string") {
     return null;
   }
 
@@ -113,7 +110,7 @@ export function computerContentOutputToContentDetails(
 
   const contentItems = Array.isArray(output)
     ? output
-    : isRecord(output) && output.type === "content" && Array.isArray(output.value)
+    : Predicate.isObject(output) && output.type === "content" && Array.isArray(output.value)
       ? output.value
       : null;
 
@@ -126,7 +123,7 @@ export function computerContentOutputToContentDetails(
   let screenshotImage: { data: string; mediaType: string } | null = null;
 
   for (const item of contentItems) {
-    if (isRecord(item) && item.type === "text" && typeof item.text === "string") {
+    if (Predicate.isObject(item) && item.type === "text" && typeof item.text === "string") {
       const metadata = parseComputerMetadata(item.text);
       if (metadata) {
         details = metadata;
@@ -144,7 +141,7 @@ export function computerContentOutputToContentDetails(
   }
 
   if (screenshotImage) {
-    const screenshot = isRecord(details.screenshot) ? details.screenshot : {};
+    const screenshot = Predicate.isObject(details.screenshot) ? details.screenshot : {};
     details = {
       ...details,
       screenshot: {

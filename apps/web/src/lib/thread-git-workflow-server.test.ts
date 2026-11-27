@@ -2,6 +2,7 @@ import { vi } from "vite-plus/test";
 
 vi.mock("@tanstack/react-start/server-only", () => ({}));
 
+import { ChatGPTHandler } from "@autopr/chatgpt/server";
 import { Sandboxes, type SandboxHandle, type SdkSandboxHandle } from "@autopr/agent/sandbox";
 import type { Doc } from "@autopr/backend/convex/_generated/dataModel";
 import { assert, describe, it } from "@effect/vitest";
@@ -14,6 +15,7 @@ import { GithubApi } from "./github-api";
 import { GithubAccount, GithubApp } from "./github-oauth-server";
 import { threadGitLock } from "./thread-git-mutation-server";
 import { runThreadGitWorkflow } from "./thread-git-workflow-server";
+import { WorkOSClient } from "./workos-client";
 import { WorkOSSession } from "./workos-session";
 
 type Answers = Record<string, (args: Record<string, unknown>) => unknown>;
@@ -114,7 +116,14 @@ const runCommit = runThreadGitWorkflow({
   thread,
   sandbox: { sandboxId: "sandbox-1", sandboxProvider: "daytona" },
   input: { operationId: "operation-1", action: "commit" },
-}).pipe(Effect.provideService(HttpServerRequest.HttpServerRequest, request));
+}).pipe(
+  Effect.provideService(HttpServerRequest.HttpServerRequest, request),
+  // These cases fail before any commit or pull request text is generated.
+  Effect.provide(Layer.mergeAll(
+    WorkOSClient.layerTest({}),
+    Layer.succeed(ChatGPTHandler, {} as ChatGPTHandler["Service"]),
+  )),
+);
 
 describe("runThreadGitWorkflow", () => {
   it.effect("records a failure before the first phase and releases the operation lease", () => {

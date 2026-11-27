@@ -5,10 +5,10 @@ import {
   type PrepareStepFunction,
   type ToolSet,
 } from "ai";
+import { Effect, Predicate, Result, Schema, Stream } from "effect";
 
 import { compactPromptMessagesForModel } from "#/lib/agent-message-compaction";
 import { generateCodexText } from "#/lib/generate-codex-text";
-import { isRecord } from "@autopr/shared/is-record";
 
 const COMPACTION_RESERVE_TOKENS = 24_000;
 const KEEP_RECENT_TOKENS = 16_000;
@@ -38,7 +38,6 @@ type SummaryInput = {
   previousSummary?: string;
   conversation: string;
   model: LanguageModel;
-  abortSignal?: AbortSignal;
 };
 
 export type AgentContextCompactorOptions = {
@@ -46,8 +45,8 @@ export type AgentContextCompactorOptions = {
   /** Leading messages kept verbatim and never summarized, such as the run's setup context. */
   pinnedLeadingMessages?: number;
   systemPrompt?: string;
+  /** Stops a checkpoint generation in flight when the turn is stopped. */
   abortSignal?: AbortSignal;
-  summarize?: (input: SummaryInput) => Promise<string>;
 };
 
 type CompactionState = {
@@ -89,7 +88,7 @@ function compactUnknown(value: unknown, maxStringChars = TOOL_OUTPUT_PREVIEW_CHA
   if (Array.isArray(value)) {
     return value.slice(0, 100).map((item) => compactUnknown(item, maxStringChars, depth + 1));
   }
-  if (!isRecord(value)) {
+  if (!Predicate.isObject(value)) {
     return value;
   }
 
@@ -199,7 +198,7 @@ function findTailStart(messages: ModelMessage[], keepRecentTokens: number) {
 }
 
 function serializeContentPart(part: unknown) {
-  if (!isRecord(part) || typeof part.type !== "string") {
+  if (!Predicate.isObject(part) || typeof part.type !== "string") {
     return truncateText(safeJsonStringify(part), TOOL_OUTPUT_PREVIEW_CHARS);
   }
   if (part.type === "text" && typeof part.text === "string") {
@@ -263,13 +262,8 @@ function fallbackSummary(previousSummary: string | undefined, conversation: stri
   );
 }
 
-async function generateCheckpoint({
-  previousSummary,
-  conversation,
-  model,
-  abortSignal,
-}: SummaryInput) {
-  return generateCodexText({
+const generateCheckpoint = ({ previousSummary, conversation, model }: SummaryInput) =>
+  generateCodexText({
     model,
     instructions: SUMMARY_SYSTEM_PROMPT,
     prompt: [
@@ -281,52 +275,39 @@ async function generateCheckpoint({
       .join("\n\n"),
     maxOutputTokens: 6_000,
     maxRetries: 1,
-    abortSignal,
     providerOptions: {
       openai: {
         store: false,
       },
     },
   });
-}
 
-async function summarizeMessages(
+/** Folds `messages` into the checkpoint chunk by chunk; a chunk Codex cannot summarize is kept as a compact transcript. */
+const summarizeMessages = Effect.fnUntraced(function* (
   messages: ModelMessage[],
   previousSummary: string | undefined,
   model: LanguageModel,
-  options: AgentContextCompactorOptions,
 ) {
   let summary = previousSummary;
   for (const conversation of chunkSerializedMessages(messages)) {
-    try {
-      const generated = await (options.summarize ?? generateCheckpoint)({
-        previousSummary: summary,
-        conversation,
-        model,
-        abortSignal: options.abortSignal,
-      });
-      summary = generated.trim()
-        ? truncateText(generated.trim(), SUMMARY_MAX_CHARS)
-        : fallbackSummary(summary, conversation);
-    } catch (error) {
-      if (options.abortSignal?.aborted) {
-        throw error;
-      }
-      console.warn("Agent context summarization failed; using deterministic checkpoint", error);
-      summary = fallbackSummary(summary, conversation);
-    }
+    const fallback = fallbackSummary(summary, conversation);
+    summary = yield* generateCheckpoint({ previousSummary: summary, conversation, model }).pipe(
+      Effect.map((generated) => truncateText(generated, SUMMARY_MAX_CHARS)),
+      Effect.catch((error) =>
+        Effect.as(Effect.logWarning("Agent context summarization failed; using deterministic checkpoint", error), fallback)),
+    );
   }
 
   return summary ?? "No earlier context was available.";
-}
+});
 
 /**
  * Builds a stateful prepareStep hook. It follows pi's checkpoint-and-tail model,
  * with OpenCode-style output pruning and incremental checkpoint updates.
+ * Checkpoints are generated on the services this effect runs with.
  */
-export function createAgentContextCompactor(
-  options: AgentContextCompactorOptions,
-): PrepareStepFunction<ToolSet> {
+export const makeAgentContextCompactor = Effect.fnUntraced(function* (options: AgentContextCompactorOptions) {
+  const run = Effect.runPromiseWith(yield* Effect.context<never>());
   const contextWindow = Math.max(32_000, options.contextWindow);
   const reserveTokens = Math.min(COMPACTION_RESERVE_TOKENS, Math.floor(contextWindow * 0.25));
   const usableTokens = contextWindow - reserveTokens;
@@ -334,7 +315,7 @@ export function createAgentContextCompactor(
   const pinnedCount = Math.max(0, options.pinnedLeadingMessages ?? 0);
   let state: CompactionState | undefined;
 
-  return async ({ initialMessages, responseMessages, model, steps }) => {
+  const prepareStep: PrepareStepFunction<ToolSet> = async ({ initialMessages, responseMessages, model, steps }) => {
     // AI SDK 7 carries a returned `messages` override into later steps. Compact the
     // full history every step so `summarizedThrough` keeps indexing the same list.
     const messages = [...initialMessages, ...responseMessages];
@@ -369,11 +350,9 @@ export function createAgentContextCompactor(
       return { messages: activeMessages };
     }
 
-    const summary = await summarizeMessages(
-      compacted.slice(summarizedThrough, tailStart),
-      state?.summary,
-      model,
-      options,
+    const summary = await run(
+      summarizeMessages(compacted.slice(summarizedThrough, tailStart), state?.summary, model),
+      { signal: options.abortSignal },
     );
     state = {
       firstMessage: messages[0],
@@ -385,13 +364,14 @@ export function createAgentContextCompactor(
       messages: [...pinned, summaryMessage(summary), ...compacted.slice(tailStart)],
     };
   };
-}
+  return prepareStep;
+});
 
 function errorStrings(error: unknown, seen = new Set<object>()): string[] {
   if (typeof error === "string") {
     return [error];
   }
-  if (!isRecord(error) || seen.has(error)) {
+  if (!Predicate.isObject(error) || seen.has(error)) {
     return [];
   }
   seen.add(error);
@@ -545,101 +525,104 @@ function streamContainsModelOutput(type: string) {
   ].includes(type);
 }
 
-/** Opens the stream at `attempt`, retrying a context overflow with harder compaction until attempts run out. */
-async function openWithOverflowRetries(
-  attempt: number,
-  open: (attempt: number) => PromiseLike<ProviderStreamResult>,
-): Promise<{ result: ProviderStreamResult; attempt: number }> {
-  while (true) {
-    try {
-      return { result: await open(attempt), attempt };
-    } catch (error) {
-      if (attempt >= EMERGENCY_TAIL_CHARS.length || !isContextOverflowError(error)) throw error;
-      attempt += 1;
-      console.warn(`Provider context overflow detected; retrying with emergency compaction (attempt ${attempt})`);
-    }
-  }
-}
+/** The provider rejected a stream request or failed mid-stream; `cause` is what it failed with. */
+class ProviderStreamFailure extends Schema.TaggedError<ProviderStreamFailure>()("ProviderStreamFailure", {
+  cause: Schema.Defect(),
+}) {}
 
-function withStreamOverflowRecovery(
-  initial: ProviderStreamResult,
-  initialAttempt: number,
-  retry: (attempt: number) => Promise<ProviderStreamResult>,
-): ProviderStreamResult {
-  return {
-    ...initial,
-    stream: new ReadableStream({
-      async start(controller) {
-        let current = initial;
-        let attempt = initialAttempt;
+type ProviderStreamPart = ProviderStreamResult["stream"] extends ReadableStream<infer Part> ? Part : never;
 
-        while (true) {
-          const reader = current.stream.getReader();
-          const buffered = [];
-          let emittedOutput = false;
-
-          try {
-            while (true) {
-              const { done, value } = await reader.read();
-              if (done) {
-                for (const chunk of buffered) controller.enqueue(chunk);
-                controller.close();
-                return;
-              }
-
-              if (value.type === "error" && !emittedOutput && attempt < EMERGENCY_TAIL_CHARS.length && isContextOverflowError(value.error)) {
-                break;
-              }
-
-              if (!emittedOutput && streamContainsModelOutput(value.type)) {
-                emittedOutput = true;
-                for (const chunk of buffered) controller.enqueue(chunk);
-              }
-              if (emittedOutput || value.type === "error") {
-                controller.enqueue(value);
-              } else {
-                buffered.push(value);
-              }
-            }
-          } catch (error) {
-            if (emittedOutput || attempt >= EMERGENCY_TAIL_CHARS.length || !isContextOverflowError(error)) {
-              controller.error(error);
-              return;
-            }
-          } finally {
-            reader.releaseLock();
-          }
-
-          attempt += 1;
-          console.warn(`Provider context overflow detected; retrying with emergency compaction (attempt ${attempt})`);
-          try {
-            ({ result: current, attempt } = await openWithOverflowRetries(attempt, retry));
-          } catch (error) {
-            controller.error(error);
-            return;
-          }
-        }
-      },
-    }),
-  };
-}
+const providerCall = <A>(evaluate: () => PromiseLike<A>) =>
+  Effect.tryPromise({ try: evaluate, catch: (cause) => new ProviderStreamFailure({ cause }) });
 
 /**
  * Converts provider context overflows into progressively more aggressive retries.
  * Pinned leading messages, such as the run's setup context, are kept verbatim.
+ * Retries log on the services this effect runs with. The provider's own errors
+ * reach the AI SDK unchanged, so its retry policy still reads them.
  */
-export function createContextOverflowRecoveryMiddleware(
+export const makeContextOverflowRecoveryMiddleware = Effect.fnUntraced(function* (
   options: { pinnedLeadingMessages?: number } = {},
-): LanguageModelMiddleware {
-  return {
+) {
+  const run = Effect.runPromiseWith(yield* Effect.context<never>());
+
+  const middleware: LanguageModelMiddleware = {
     specificationVersion: "v3",
-    wrapStream: async ({ doStream, model, params }) => {
-      const retry = async (attempt: number) => model.doStream({
-        ...params,
-        prompt: emergencyCompactProviderPrompt(params.prompt, attempt, options.pinnedLeadingMessages),
-      });
-      const { result, attempt } = await openWithOverflowRetries(0, (attempt) => attempt === 0 ? doStream() : retry(attempt));
-      return withStreamOverflowRecovery(result, attempt, retry);
+    wrapStream: ({ doStream, model, params }) => {
+      const open = (attempt: number) => providerCall(() => attempt === 0
+        ? doStream()
+        : model.doStream({
+            ...params,
+            prompt: emergencyCompactProviderPrompt(params.prompt, attempt, options.pinnedLeadingMessages),
+          }));
+
+      /** Opens the stream at `attempt`, retrying a context overflow with harder compaction until attempts run out. */
+      const openWithOverflowRetries = (attempt: number): Effect.Effect<{ result: ProviderStreamResult; attempt: number }, ProviderStreamFailure> =>
+        open(attempt).pipe(
+          Effect.map((result) => ({ result, attempt })),
+          Effect.catchIf(
+            (failure) => attempt < EMERGENCY_TAIL_CHARS.length && isContextOverflowError(failure.cause),
+            () => retryOverflow(attempt + 1),
+          ),
+        );
+
+      const retryOverflow = (attempt: number) =>
+        Effect.logWarning(`Provider context overflow detected; retrying with emergency compaction (attempt ${attempt})`).pipe(
+          Effect.andThen(openWithOverflowRetries(attempt)),
+        );
+
+      /**
+       * Holds back the attempt's leading chunks until the model emits output. An
+       * overflow before then retries with harder compaction instead; once output
+       * has been emitted the stream passes through, failures included.
+       */
+      const recoverable = (current: ProviderStreamResult, attempt: number): Stream.Stream<ProviderStreamPart, ProviderStreamFailure> =>
+        Stream.unwrap(Effect.gen(function* () {
+          const reader = current.stream.getReader();
+          // Errors are passed on at once; other leading chunks wait for the first output.
+          const early: ProviderStreamPart[] = [];
+          const buffered: ProviderStreamPart[] = [];
+          const retry = () => Stream.fromIterable(early).pipe(
+            Stream.concat(Stream.unwrap(Effect.map(retryOverflow(attempt + 1), (next) => recoverable(next.result, next.attempt)))),
+          );
+          const canRetry = attempt < EMERGENCY_TAIL_CHARS.length;
+
+          while (true) {
+            const read = yield* Effect.result(providerCall(() => reader.read()));
+            if (Result.isFailure(read)) {
+              reader.releaseLock();
+              return canRetry && isContextOverflowError(read.failure.cause)
+                ? retry()
+                : Stream.fromIterable(early).pipe(Stream.concat(Stream.fail(read.failure)));
+            }
+            const { done, value } = read.success;
+            if (done) {
+              reader.releaseLock();
+              return Stream.fromIterable([...early, ...buffered]);
+            }
+            if (value.type === "error" && canRetry && isContextOverflowError(value.error)) {
+              reader.releaseLock();
+              return retry();
+            }
+            if (streamContainsModelOutput(value.type)) {
+              reader.releaseLock();
+              return Stream.fromIterable([...early, ...buffered, value]).pipe(Stream.concat(Stream.fromReadableStream({
+                evaluate: () => current.stream,
+                onError: (cause) => new ProviderStreamFailure({ cause }),
+              })));
+            }
+            (value.type === "error" ? early : buffered).push(value);
+          }
+        }));
+
+      return run(Effect.gen(function* () {
+        const { result, attempt } = yield* openWithOverflowRetries(0);
+        const stream = yield* Stream.toReadableStreamEffect(
+          recoverable(result, attempt).pipe(Stream.mapError((failure) => failure.cause)),
+        );
+        return { ...result, stream };
+      }).pipe(Effect.mapError((failure) => failure.cause)));
     },
   };
-}
+  return middleware;
+});

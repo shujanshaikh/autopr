@@ -16,4 +16,3 @@ export {
 export { ComputerActionError } from "./tools/computer-observation";
 export { CuaGateway, CuaGatewayError } from "./tools/cua-client";
 export { SubAgentError, type RunSubAgent, type SubAgentRunResult } from "./tools/sub-agent";
-export { createSandboxTools, prepareAgentRun, type SandboxToolsSettings } from "./legacy";

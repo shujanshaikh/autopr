@@ -1,226 +1,155 @@
 import { api } from "@autopr/backend/convex/_generated/api";
-import { AGENT_PERSISTENCE_GRANT_INVALID } from "@autopr/backend/convex/lib/agentPersistence";
-import { isRecord } from "@autopr/shared/is-record";
 import { task } from "@trigger.dev/sdk";
-import { fetchAction } from "convex/nextjs";
-import { ConvexError } from "convex/values";
 import { streamText } from "ai";
+import { Cause, Effect, Exit, Predicate, Schema, Stream } from "effect";
 
-import { createAgentTurnTools, startAgentTurn } from "#/lib/agent-turn";
-import type { AssistantUsageMetadata } from "#/lib/agent-usage";
+import { revokeAgentModelGrant } from "#/lib/agent-auth-runtime-server";
+import { agentRunIssueFromError } from "#/lib/agent-run-issue";
+import { makeAgentTurn, makeAgentTurnTools } from "#/lib/agent-turn";
 import { finalizeAgentUIMessageStream } from "#/lib/agent-ui-stream";
-import {
-  agentRunIssueFromError,
-  type AgentRunIssue,
-} from "#/lib/agent-run-issue";
 import { responseMessagesToAssistantParts } from "#/lib/chat-messages";
-import { revokeAgentModelGrant } from "#/lib/legacy-worker-adapters";
 import {
   AGENT_TASK_ID,
   type AgentTaskOptions,
   type AgentTaskPayload,
 } from "#/lib/trigger-agent-contract";
-import { convexOptions } from "#/trigger/convex";
-import { agentUIStream } from "#/trigger/streams";
+import { AgentConvex } from "#/trigger/convex";
+import { WorkerRuntime } from "#/trigger/runtime";
+import { AgentUIStream } from "#/trigger/streams";
 
-type AssistantPersistenceOptions = Pick<AgentTaskOptions, "persistenceToken" | "threadId" | "assistantMessageId">;
-
-/** The run already ended and consumed its persistence grant, so there is nothing left to record. */
-function isPersistenceGrantInvalid(error: unknown) {
-  return error instanceof ConvexError
-    && isRecord(error.data)
-    && error.data.code === AGENT_PERSISTENCE_GRANT_INVALID;
-}
-
-function isCancellation(error: unknown, signal: AbortSignal) {
-  return signal.aborted || (error instanceof Error && error.name === "AbortError");
-}
-
-async function patchAssistantMessage({
-  persistenceToken,
-  threadId,
-  assistantMessageId,
-  parts,
-  metadata,
-}: AssistantPersistenceOptions & {
-  parts: unknown[];
-  metadata?: AssistantUsageMetadata;
+/** The model stream failed, or its result could not be read; `cause` is the AI SDK's error. */
+export class ModelStreamError extends Schema.TaggedError<ModelStreamError>()("ModelStreamError", {
+  cause: Schema.Defect(),
 }) {
-  await fetchAction(
-    api.messages.patchAssistantFromAgent,
-    { threadId, assistantMessageId, persistenceToken, parts, metadata },
-    convexOptions(),
-  );
+  override get message() {
+    return this.cause instanceof Error ? this.cause.message : String(this.cause);
+  }
 }
 
-async function markAgentRunFinished({
-  persistenceToken,
-  threadId,
-  assistantMessageId,
-  runId,
-}: AssistantPersistenceOptions & {
-  runId: string;
-}) {
-  await fetchAction(
-    api.threads.markRunFinishedFromAgent,
-    { threadId, assistantMessageId, persistenceToken, runId },
-    convexOptions(),
-  );
+/** The Trigger.dev run a task hook belongs to. */
+export interface AgentRunAttempt {
+  readonly runId: string;
+  readonly attempt: number;
 }
 
-const releasedGrants = new WeakMap<AgentTaskPayload, Promise<void>>();
+const grantArgs = ({ persistenceToken, threadId, assistantMessageId }: AgentTaskOptions) =>
+  ({ persistenceToken, threadId, assistantMessageId });
+
+const isAbortError = (error: unknown, depth = 0): boolean =>
+  Predicate.isError(error) && (error.name === "AbortError" || (depth < 5 && isAbortError(error.cause, depth + 1)));
+
+/** A user-requested stop: the run was interrupted, or the turn ended with an abort. */
+const isCancellation = (cause: Cause.Cause<unknown>) => Cause.hasInterrupts(cause) || isAbortError(Cause.squash(cause));
+
+/** Marks the run finished. A consumed grant means it already settled, which is just as finished. */
+const markRunFinished = (options: AgentTaskOptions, runId: string) =>
+  AgentConvex.use((convex) => convex.action(api.threads.markRunFinishedFromAgent, { ...grantArgs(options), runId })).pipe(
+    Effect.catchTag("PersistenceGrantInvalid", () => Effect.void),
+  );
+
+/**
+ * Records the failure on the thread; whether that settled the run. A consumed
+ * grant settled it already. Never fails: a failure that cannot be described or
+ * recorded is logged.
+ */
+const recordRunIssue = Effect.fn("recordRunIssue")(function* (options: AgentTaskOptions, error: unknown, run: AgentRunAttempt) {
+  const issue = yield* agentRunIssueFromError(error, run.runId, run.attempt);
+  return yield* AgentConvex.use((convex) => convex.action(api.threads.recordAgentRunIssueFromAgent, { ...grantArgs(options), issue })).pipe(
+    Effect.as(true),
+    Effect.catchTag("PersistenceGrantInvalid", () => Effect.succeed(false)),
+  );
+}, Effect.catchCause((cause) => Cause.hasInterruptsOnly(cause)
+  ? Effect.failCause(cause)
+  : Effect.as(Effect.logError("Failed to record agent run issue", Cause.squash(cause)), false)));
+
+const closeStream = (failureMessage: string) =>
+  AgentUIStream.use((stream) => stream.append({ type: "finish" })).pipe(
+    Effect.catch((error) => Effect.logError(failureMessage, error)),
+  );
+
+/**
+ * Runs `turn` between the run's start and finish markers, then settles the
+ * run: a failure is recorded on the thread unless the run was cancelled, an
+ * unfinished stream is closed unless the run was cancelled, and the run is
+ * marked finished unless that already happened. Fails with the turn's
+ * failure, or with a failure to mark the run finished.
+ */
+export const settleAgentRun = <E, R>(options: AgentTaskOptions, run: AgentRunAttempt, turn: Effect.Effect<void, E, R>) =>
+  Effect.gen(function* () {
+    yield* AgentUIStream.use((stream) => stream.append({ type: "start", messageId: options.assistantMessageId }));
+    return yield* Effect.uninterruptibleMask((restore) => Effect.gen(function* () {
+      let streamed = false;
+      const finished = yield* Effect.exit(restore(Effect.gen(function* () {
+        yield* turn;
+        streamed = true;
+        yield* markRunFinished(options, run.runId);
+      })));
+      if (Exit.isSuccess(finished)) return;
+
+      const cancelled = isCancellation(finished.cause);
+      const settled = cancelled ? false : yield* recordRunIssue(options, Cause.squash(finished.cause), run);
+      if (!streamed && !cancelled) yield* closeStream("Failed to close assistant stream");
+      if (!settled) {
+        yield* markRunFinished(options, run.runId).pipe(Effect.catchIf(() => cancelled, () => Effect.void));
+      }
+      return yield* finished;
+    }));
+  }).pipe(Effect.withSpan("settleAgentRun"));
+
+/** Streams one turn to the run's UI stream and persists the response. Ending it aborts the model stream. */
+const streamAgentTurn = Effect.fn("streamAgentTurn")(function* ({ messages, options }: AgentTaskPayload) {
+  const abort = yield* Effect.acquireRelease(
+    Effect.sync(() => new AbortController()),
+    (controller) => Effect.sync(() => controller.abort()),
+  );
+  const turnTools = yield* makeAgentTurnTools(options);
+  const turn = yield* makeAgentTurn({ context: options, turnTools, transport: "task", messages, signal: abort.signal });
+  const result = streamText(turn.options);
+  const modelResult = <A>(evaluate: () => PromiseLike<A>) =>
+    Effect.tryPromise({ try: evaluate, catch: (cause) => new ModelStreamError({ cause }) });
+
+  const uiStream = finalizeAgentUIMessageStream(
+    Stream.fromReadableStream({
+      evaluate: () => result.toUIMessageStream({ sendStart: false, sendFinish: false }),
+      onError: (cause) => new ModelStreamError({ cause }),
+    }),
+    Effect.flatMap(modelResult(() => result.steps), turn.usage),
+    (metadata) => Effect.flatMap(modelResult(() => result.responseMessages), (responseMessages) =>
+      AgentConvex.use((convex) => convex.action(api.messages.patchAssistantFromAgent, {
+        ...grantArgs(options),
+        parts: responseMessagesToAssistantParts(responseMessages),
+        metadata,
+      }))),
+  );
+  const readable = yield* Stream.toReadableStreamEffect(uiStream);
+  yield* AgentUIStream.use((stream) => stream.pipe(readable));
+}, Effect.scoped);
+
+const revokedGrants = new WeakSet<AgentTaskPayload>();
 
 /**
  * run, onFailure, and onCancel each receive the same payload object and each
- * must leave the grant revoked, so the grant is revoked once per payload.
+ * must leave the grant revoked, so a revoked grant is not revoked again. A
+ * failed revocation is logged and retried by the next hook.
  */
-function releaseAgentModelGrant(payload: AgentTaskPayload) {
-  let released = releasedGrants.get(payload);
-  if (!released) {
-    released = revokeAgentModelGrant(payload.options.model).catch((error) => {
-      // A later hook retries a failed revocation.
-      releasedGrants.delete(payload);
-      console.error("Failed to revoke the model credential grant", error);
-    });
-    releasedGrants.set(payload, released);
-  }
-  return released;
-}
+const releaseModelGrant = (payload: AgentTaskPayload) => Effect.suspend(() => revokedGrants.has(payload)
+  ? Effect.void
+  : revokeAgentModelGrant(payload.options.model).pipe(
+    Effect.andThen(Effect.sync(() => revokedGrants.add(payload))),
+    Effect.catch((error) => Effect.logError("Failed to revoke the model credential grant", error)),
+  ));
 
-async function recordAgentRunIssue({
-  persistenceToken,
-  threadId,
-  assistantMessageId,
-  issue,
-}: AssistantPersistenceOptions & {
-  issue: AgentRunIssue;
-}) {
-  await fetchAction(
-    api.threads.recordAgentRunIssueFromAgent,
-    { threadId, assistantMessageId, persistenceToken, issue },
-    convexOptions(),
-  );
-}
+/** A cancelled run's stream is closed and the run marked finished, both tolerating failure. */
+const finishCancelledRun = (options: AgentTaskOptions, runId: string) =>
+  Effect.all([
+    closeStream("Failed to close cancelled assistant stream"),
+    markRunFinished(options, runId).pipe(
+      Effect.catch((error) => Effect.logError("Failed to mark cancelled agent run as finished", error)),
+    ),
+  ], { concurrency: "unbounded", discard: true });
 
-async function reportAgentFailure(
-  options: AgentTaskOptions,
-  error: unknown,
-  runId: string,
-  attempt: number,
-) {
-  try {
-    await recordAgentRunIssue({
-      ...options,
-      issue: agentRunIssueFromError(error, runId, attempt),
-    });
-    return true;
-  } catch (recordError) {
-    if (!isPersistenceGrantInvalid(recordError)) {
-      console.error("Failed to record agent run issue", recordError);
-    }
-    return false;
-  }
-}
-
-async function finishCancelledAgentRun(options: AgentTaskOptions, runId: string) {
-  const [streamResult, persistenceResult] = await Promise.allSettled([
-    agentUIStream.append({ type: "finish" }),
-    markAgentRunFinished({ ...options, runId }),
-  ]);
-
-  if (streamResult.status === "rejected") {
-    console.error("Failed to close cancelled assistant stream", streamResult.reason);
-  }
-
-  if (
-    persistenceResult.status === "rejected" &&
-    !isPersistenceGrantInvalid(persistenceResult.reason)
-  ) {
-    console.error("Failed to mark cancelled agent run as finished", persistenceResult.reason);
-  }
-}
-
-async function runAgentTask(
-  { messages: inputMessages, options }: AgentTaskPayload,
-  runId: string,
-  attempt: number,
-  signal: AbortSignal,
-) {
-  let persistenceFinished = false;
-  let streamFinished = false;
-
-  await agentUIStream.append({
-    type: "start",
-    messageId: options.assistantMessageId,
-  });
-
-  try {
-    const turnTools = await createAgentTurnTools(options);
-    const turn = await startAgentTurn({
-      context: options,
-      turnTools,
-      transport: "task",
-      messages: inputMessages,
-      signal,
-    });
-    const result = streamText(turn.options);
-    const uiStream = finalizeAgentUIMessageStream(
-      result.toUIMessageStream({
-        sendStart: false,
-        sendFinish: false,
-      }),
-      async () => turn.usage(await result.steps),
-      async (metadata) => {
-        await patchAssistantMessage({
-          ...options,
-          parts: responseMessagesToAssistantParts(await result.responseMessages),
-          metadata,
-        });
-      },
-    );
-    const streamed = agentUIStream.pipe(
-      uiStream,
-      { signal },
-    );
-
-    await streamed.waitUntilComplete();
-
-    streamFinished = true;
-    try {
-      await markAgentRunFinished({ ...options, runId });
-      persistenceFinished = true;
-    } catch (error) {
-      if (!isPersistenceGrantInvalid(error)) {
-        throw error;
-      }
-    }
-  } catch (error) {
-    if (!isCancellation(error, signal)) {
-      persistenceFinished = await reportAgentFailure(options, error, runId, attempt);
-    }
-
-    throw error;
-  } finally {
-    if (!streamFinished && !signal.aborted) {
-      try {
-        await agentUIStream.append({ type: "finish" });
-        streamFinished = true;
-      } catch (error) {
-        console.error("Failed to close assistant stream", error);
-      }
-    }
-
-    if (!persistenceFinished) {
-      try {
-        await markAgentRunFinished({ ...options, runId });
-      } catch (error) {
-        if (!isPersistenceGrantInvalid(error) && !signal.aborted) {
-          throw error;
-        }
-      }
-    }
-  }
-}
+const attemptOf = (ctx: { run: { id: string }; attempt: { number: number } }): AgentRunAttempt =>
+  ({ runId: ctx.run.id, attempt: ctx.attempt.number });
 
 export const agentTask = task<typeof AGENT_TASK_ID, AgentTaskPayload, { ok: true }>({
   id: AGENT_TASK_ID,
@@ -230,35 +159,24 @@ export const agentTask = task<typeof AGENT_TASK_ID, AgentTaskPayload, { ok: true
     // The AI provider still retries transient model requests within this run.
     maxAttempts: 1,
   },
-  onFailure: async ({ payload, error, ctx, signal }) => {
-    try {
-      // Trigger.dev can reach onFailure after its cancellation signal aborts
-      // task code. A user-requested stop must not become a run issue.
-      if (isCancellation(error, signal)) {
-        return;
-      }
-
-      await reportAgentFailure(payload.options, error, ctx.run.id, ctx.attempt.number);
-    } finally {
-      await releaseAgentModelGrant(payload);
-    }
-  },
-  onCancel: async ({ payload, ctx }) => {
-    // Trigger waits for onCancel hooks (within its cancellation timeout),
-    // making this more reliable than depending on task finally blocks while
-    // the managed worker is being torn down.
-    try {
-      await finishCancelledAgentRun(payload.options, ctx.run.id);
-    } finally {
-      await releaseAgentModelGrant(payload);
-    }
-  },
-  run: async (payload: AgentTaskPayload, { ctx, signal }) => {
-    try {
-      await runAgentTask(payload, ctx.run.id, ctx.attempt.number, signal);
-      return { ok: true as const };
-    } finally {
-      await releaseAgentModelGrant(payload);
-    }
-  },
+  onFailure: ({ payload, error, ctx, signal }) => WorkerRuntime.runPromise(Effect.gen(function* () {
+    // Trigger.dev can reach onFailure after its cancellation signal aborts
+    // task code. A user-requested stop must not become a run issue.
+    if (signal.aborted || isAbortError(error)) return;
+    yield* recordRunIssue(payload.options, error, attemptOf(ctx));
+  }).pipe(Effect.ensuring(releaseModelGrant(payload)))),
+  // Trigger waits for onCancel hooks (within its cancellation timeout),
+  // making this more reliable than depending on the run's own settling while
+  // the managed worker is being torn down.
+  onCancel: ({ payload, ctx }) => WorkerRuntime.runPromise(
+    finishCancelledRun(payload.options, ctx.run.id).pipe(Effect.ensuring(releaseModelGrant(payload))),
+  ),
+  // Trigger's cancellation signal interrupts the run.
+  run: (payload: AgentTaskPayload, { ctx, signal }) => WorkerRuntime.runPromise(
+    settleAgentRun(payload.options, attemptOf(ctx), streamAgentTurn(payload)).pipe(
+      Effect.as({ ok: true as const }),
+      Effect.ensuring(releaseModelGrant(payload)),
+    ),
+    { signal },
+  ),
 });
