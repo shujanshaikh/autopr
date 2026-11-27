@@ -23,10 +23,12 @@ function sessionWith(files: Record<string, string>, run?: () => Promise<unknown>
     mkdirSync(join(root, path, ".."), { recursive: true });
     writeFileSync(join(root, path), text);
   }
+  mkdirSync(join(root, WORK_DIR), { recursive: true });
   prepare?.(root);
   const sdk = {
-    run: vi.fn(run ?? (async (command: string) => {
-      const result = spawnSync("bash", ["-c", command.replaceAll(WORK_DIR, join(root, WORK_DIR))], { encoding: "utf8", timeout: 5_000 });
+    run: vi.fn(run ?? (async (command: string, options?: { cwd?: string }) => {
+      const cwd = join(root, options?.cwd ?? "/");
+      const result = spawnSync("bash", ["-c", command.replaceAll(WORK_DIR, join(root, WORK_DIR))], { cwd, encoding: "utf8", timeout: 5_000 });
       return { exitCode: result.status, stdout: result.stdout, stderr: result.stderr, output: "", timedOut: false };
     })),
   };
@@ -38,6 +40,10 @@ function sessionWith(files: Record<string, string>, run?: () => Promise<unknown>
     })),
   };
 }
+
+const gitInit = (root: string) => {
+  spawnSync("git", ["init", "-q"], { cwd: join(root, WORK_DIR) });
+};
 
 const tools = ["run", "read_file"];
 const prompt = {
@@ -59,7 +65,7 @@ describe("makeAgentRun", () => {
     expect(run.setupContext).toContain("Thread ID: thread-1");
     expect(run.instructions).not.toMatch(/sandbox-1|thread-1|Use pnpm/);
     expect(run.instructions).toContain("- read_file: ");
-    expect(withAgents.sdk.run).toHaveBeenCalledTimes(1);
+    expect(withAgents.sdk.run).toHaveBeenCalledTimes(2);
   }).pipe(Effect.provide(withAgents.layer)));
 
   it.effect("prefers AGENTS.override.md and marks a file cut at the byte limit", () => Effect.gen(function* () {
@@ -86,6 +92,7 @@ describe("makeAgentRun", () => {
   it.effect("runs without project context when the repository has no instructions", () => Effect.gen(function* () {
     const run = yield* makeAgentRun({ provider: "daytona", workDir: WORK_DIR }, tools, prompt);
     expect(run.setupContext).not.toContain("<project_context");
+    expect(run.setupContext).not.toContain("<workspace_setup");
   }).pipe(Effect.provide(sessionWith({}).layer)));
 
   it.effect("fails when an instruction path cannot be read", () => Effect.gen(function* () {
@@ -107,6 +114,21 @@ describe("makeAgentRun", () => {
   }).pipe(Effect.provide(sessionWith({ [`${WORK_DIR}/AGENTS.override.md`]: "Override." }, undefined, (root) => {
     spawnSync("mkfifo", [join(root, WORK_DIR, "AGENTS.md")]);
   }).layer)), 10_000);
+
+  it.effect("tells the agent the workspace setup already ran", () => Effect.gen(function* () {
+    const run = yield* makeAgentRun({ provider: "daytona", workDir: WORK_DIR }, tools, prompt);
+    expect(run.setupContext).toContain('<workspace_setup status="ready">');
+    expect(run.setupContext).toContain("Do not reinstall dependencies");
+  }).pipe(Effect.provide(sessionWith({ [`${WORK_DIR}/.autopr/setup.sh`]: "true\n" }, undefined, gitInit).layer)));
+
+  it.effect("shows the agent why the workspace setup failed", () => Effect.gen(function* () {
+    const run = yield* makeAgentRun({ provider: "daytona", workDir: WORK_DIR }, tools, prompt);
+    expect(run.setupContext).toContain('<workspace_setup status="failed">');
+    expect(run.setupContext).toMatch(/exit code 1\. Full log: \S+\/\.git\/autopr-setup\.log\./);
+    expect(run.setupContext).toContain("ERR_PNPM_OUTDATED_LOCKFILE &lt;x&gt;");
+  }).pipe(Effect.provide(sessionWith({
+    [`${WORK_DIR}/.autopr/setup.sh`]: "echo 'ERR_PNPM_OUTDATED_LOCKFILE <x>' >&2\nexit 1\n",
+  }, undefined, gitInit).layer)));
 
   it.effect("fails instead of dropping instructions it could not read", () => Effect.gen(function* () {
     const error = yield* Effect.flip(makeAgentRun({ provider: "daytona", workDir: WORK_DIR }, tools, prompt));
