@@ -11,7 +11,7 @@ import { Effect, Exit, Layer, Option, Redacted } from "effect";
 import { HttpServerRequest } from "effect/http";
 
 import { ConvexServer } from "./convex-server";
-import { GithubApi } from "./github-api";
+import { type CreatedGithubPullRequest, GithubApi } from "./github-api";
 import { GithubAccount, GithubApp } from "./github-oauth-server";
 import { threadGitLock } from "./thread-git-mutation-server";
 import { runThreadGitWorkflow } from "./thread-git-workflow-server";
@@ -178,5 +178,79 @@ describe("runThreadGitWorkflow", () => {
       assert.strictEqual((yield* Effect.promise(() => response.json())).code, "GIT_OPERATION_CONFLICT");
       assert.deepStrictEqual(convex.names(), ["threads:beginGitOperation"]);
     }).pipe(Effect.provide(workflowLayer(convex.layer, Option.none(), Layer.mock(Sandboxes)({}))));
+  });
+
+  it.effect("attaches the workspace screenshots to a new pull request", () => {
+    const completed = (phase: string) => ({ phase, status: "succeeded", startedAt: 1, completedAt: 2 });
+    const createPr = {
+      ...operation,
+      requestedAction: "create_pr",
+      phaseResults: ["branch", "validate", "push"].map(completed),
+      branch: "autopr/fix-widget",
+      pullRequestTitle: "fix(widget): stop the flicker",
+      pullRequestBody: "Stops the flicker.\n",
+    } as unknown as Doc<"gitOperations">;
+    const convex = fakeConvex({
+      "threads:beginGitOperation": () => ({ acquired: true, operation: createPr }),
+      "threads:startGitOperationPhase": () => null,
+      "threads:markPullRequestCreating": () => null,
+      "recordingArtifactActions:uploadScreenshots": () => [
+        { fileName: "after.png", url: "https://convex.site/pr-screenshots/thread-1/abc" },
+      ],
+      "threads:markPullRequestCreated": () => null,
+      "threads:completeGitOperationPhase": () => null,
+      "threads:completeGitOperation": () => null,
+      "threads:getGitOperation": () => ({ ...createPr, status: "succeeded" }),
+    });
+    const bodies: string[] = [];
+    const token = Redacted.make("token");
+    const sdk = {
+      run: async (command: string) => ({ exitCode: 0, stdout: command.startsWith("git rev-list --count") ? "1\n" : "" }),
+      files: { write: async () => undefined, remove: async () => undefined },
+    } as unknown as SdkSandboxHandle;
+    const sandbox = { provider: "daytona", id: "sandbox-1" } as SandboxHandle;
+    const layer = Layer.mergeAll(
+      convex.layer,
+      Layer.mock(Sandboxes)({ connect: () => Effect.succeed({ sandbox, sdk }) }),
+      WorkOSSession.layerTest(Option.some({
+        user: { id: "user-1", firstName: "Ada", lastName: "Lovelace", email: "ada@example.com" } as never,
+        accessToken: Redacted.make("access-token"),
+        sessionId: "session-1",
+      })),
+      Layer.mock(GithubApi)({
+        userIdentity: () => Effect.succeed({ name: "Ada", email: "ada@example.com", username: "ada" }),
+        pullRequestForBranch: () => Effect.succeed(undefined),
+        createPullRequest: (_token, _owner, _repo, input) => Effect.sync(() => {
+          bodies.push(input.body ?? "");
+          return { number: 7, htmlUrl: "https://github.com/acme/widget/pull/7" } as CreatedGithubPullRequest;
+        }),
+      }),
+      Layer.mock(GithubApp)({ repositoryTokenForFullName: () => Effect.succeed(token) }),
+      Layer.mock(GithubAccount)({ oauthToken: () => Effect.succeed(token) }),
+    );
+    return Effect.gen(function* () {
+      const response = yield* runThreadGitWorkflow({
+        request: new Request("http://autopr.test/api/project/project-1/thread/thread-1", { method: "POST" }),
+        project,
+        thread,
+        sandbox: { sandboxId: "sandbox-1", sandboxProvider: "daytona" },
+        input: { operationId: "operation-1", action: "create_pr" },
+      });
+      assert.strictEqual(response.status, 200);
+      assert.deepStrictEqual(bodies, [
+        "Stops the flicker.\n\n## Screenshots\n\n![after.png](https://convex.site/pr-screenshots/thread-1/abc)",
+      ]);
+      assert.deepInclude(convex.calls, {
+        name: "recordingArtifactActions:uploadScreenshots",
+        args: { projectId: "project-1", threadId: "thread-1" },
+      });
+    }).pipe(
+      Effect.provideService(HttpServerRequest.HttpServerRequest, request),
+      Effect.provide(Layer.mergeAll(
+        layer,
+        WorkOSClient.layerTest({}),
+        Layer.succeed(ChatGPTHandler, {} as ChatGPTHandler["Service"]),
+      )),
+    );
   });
 });

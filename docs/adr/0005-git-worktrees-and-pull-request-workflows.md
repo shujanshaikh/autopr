@@ -17,6 +17,7 @@ Each thread operates either in an isolated Git worktree on a feature branch or i
 ### 2. Sandbox Git execution and credential isolation
 - **Ephemeral `GIT_ASKPASS`:** GitHub tokens are delivered via a short-lived `GIT_ASKPASS` helper inside a `chmod 700` temp directory—never written to `.git/config` or Git's environment—and cleanup failure fails the operation (`apps/web/src/lib/sandbox-git-server.ts`).
 - **Daytona linked-worktree CLI staging:** Linked-worktree staging uses Git CLI (`git add --all -- .`) rather than Daytona's high-level Git API, because Daytona's API can stage blob objects invisible to subsequent CLI commits (`invalid object 100644`).
+- **Workspace artifacts never commit:** Commit-phase staging adds `:(exclude).autopr/artifacts` to its pathspec and then resets that path in the index, so agent screenshots stay out of commits even when the directory's own `.gitignore` is missing or an agent force-added them (`apps/web/src/lib/sandbox-git-server.ts`).
 - **PR worktree retry tracking refs:** When retrying with an existing local branch whose remote-tracking ref was pruned, fetch the PR head ref before setting upstream so local commits are preserved.
 
 ### 3. Concurrency leases, auto-titling, and retry contracts
@@ -32,6 +33,11 @@ Each thread operates either in an isolated Git worktree on a feature branch or i
   - Legacy commit statuses keep the first entry per `context` because GitHub returns newest statuses first.
   - Subsequent `commented` reviews never overwrite an existing `approved`, `changes_requested`, or `dismissed` review state.
   - Collaborator permission checks disable HTTP redirects (`redirect: "error"`) so OAuth tokens never follow redirects off the repository permission endpoint.
+
+### 5. Screenshots in pull requests
+- **Uploaded when the PR is created:** When the `pull_request` phase opens a new PR, it calls `recordingArtifactActions.uploadScreenshots`, which reads the 6 newest image files (PNG, JPEG, GIF, WebP, up to 5 MiB each) from the thread workspace's `.autopr/artifacts/` and appends them to the body in capture order under `## Screenshots`. A failed upload is logged and the PR opens without the section. An existing PR is never edited.
+- **Same path as demo recordings:** Demo recordings never reached PRs; they play in the app through signed URLs. Screenshots reuse that machinery instead of a parallel one: `RecordingUploads.uploadScreenshots` stores them through the same `recordingArtifacts` attempt protocol and R2 storage, as rows with `recordingId = screenshot-<sha256>`, so retries are idempotent and thread deletion cascades to the objects (`packages/backend/convex/lib/recordingUploads.ts`).
+- **Stable public links:** R2 URLs are signed for an hour, too short for a PR body. The PR links to the Convex HTTP route `GET /pr-screenshots/<threadId>/<sha256>` (`packages/backend/convex/http.ts`), which redirects to a fresh signed URL only for an uploaded screenshot row. The content hash is the capability: anyone who can see the PR can see its screenshots, and deleting the thread breaks the links.
 
 ## Consequences
 

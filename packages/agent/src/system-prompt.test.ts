@@ -101,4 +101,17 @@ describe("buildSandboxAgentSystemPrompt", () => {
     expect(withComputer).toContain("- computer: ");
     expect(withComputer).toContain("observationId");
   });
+
+  it("makes verification part of the instructions", () => {
+    const prompt = buildSandboxAgentSystemPrompt(promptOptions);
+    expect(prompt).toContain("For a bug, reproduce it before changing code and show the failing output.");
+    expect(prompt).toContain("add or update a focused test that fails before your change and passes after it");
+    expect(prompt).toContain("run the repository's own checks");
+    expect(prompt).toContain("save browser screenshots of the result as PNG files in .autopr/artifacts/");
+    expect(prompt).toContain("google-chrome --headless=new");
+    expect(prompt).not.toContain("Inspect the UI with computer");
+
+    const withComputer = buildSandboxAgentSystemPrompt({ ...promptOptions, selectedTools: ["run", "computer"] });
+    expect(withComputer).toContain("Inspect the UI with computer, which does not write files.");
+  });
 });
