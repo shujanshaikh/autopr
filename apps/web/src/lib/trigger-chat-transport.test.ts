@@ -356,4 +356,27 @@ describe("TriggerChatTransport", () => {
     );
     expect(fetchMock).toHaveBeenCalledTimes(2);
   });
+
+  it("starts a run on a relative app route with the caller's content type", async () => {
+    const fetchMock = vi
+      .fn<typeof fetch>()
+      .mockResolvedValueOnce(new Response(null, { status: 202, headers: { "x-trigger-run-id": "run_relative" } }))
+      .mockResolvedValueOnce(chunkResponse({ type: "finish" }));
+    const transport = new TriggerChatTransport({
+      api: "/api/project/p1/thread/t1/agent",
+      fetch: fetchMock,
+      prepareSendMessagesRequest: () => ({ body: { hello: true }, headers: { "content-type": "application/json" } }),
+    });
+
+    const stream = await transport.sendMessages({
+      chatId: "chat_relative",
+      messages: [{ id: "message_relative", role: "user", parts: [{ type: "text", text: "hi" }] }],
+      trigger: "submit-message",
+    });
+
+    await expect(collect(stream)).resolves.toEqual([{ type: "finish" }]);
+    expect(urlOf(fetchMock.mock.calls[0]?.[0])).toBe("http://localhost/api/project/p1/thread/t1/agent");
+    expect(new Headers(fetchMock.mock.calls[0]?.[1]?.headers).get("content-type")).toBe("application/json");
+    expect(urlOf(fetchMock.mock.calls[1]?.[0])).toBe("http://localhost/api/project/p1/thread/t1/agent/run_relative/stream?startIndex=0");
+  });
 });

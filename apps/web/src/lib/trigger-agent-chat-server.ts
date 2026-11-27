@@ -193,9 +193,10 @@ const proxyInputChunk = Effect.fnUntraced(function* (options: {
     trustedOrigin: triggerBaseUrl.origin,
     headers,
     body: JSON.stringify(inputChunk),
+    signal: options.request.signal,
   }).pipe(
     Effect.flatMap(toWebResponse),
-    Effect.tapError(() => revokeQuietly(issuedModel)),
+    Effect.onError(() => revokeQuietly(issuedModel)),
   );
   if (!response.ok) yield* revokeQuietly(issuedModel);
   return response;

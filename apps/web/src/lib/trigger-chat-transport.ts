@@ -43,6 +43,9 @@ export class AgentStartFailed extends Schema.TaggedError<AgentStartFailed>()("Ag
   message: Schema.String,
 }) {}
 
+/** `path` resolved against the page, so relative app routes work like they do with `fetch`. */
+const appUrl = (path: string) => new URL(path, globalThis.location?.origin ?? "http://localhost");
+
 /** Calls a callback the app passed in; its failure fails the stream. */
 const callback = <A>(evaluate: () => A | PromiseLike<A>) => Effect.promise(async () => await evaluate());
 
@@ -109,10 +112,14 @@ export class TriggerChatTransport<UI_MESSAGE extends UIMessage>
             messageId: options.messageId,
           }))
         : undefined;
+      const headers = new Headers(requestConfig?.headers);
       const response = yield* HttpClient.execute(
-        HttpClientRequest.post(requestConfig?.api ?? api).pipe(
-          HttpClientRequest.setHeaders(new Headers(requestConfig?.headers)),
-          HttpClientRequest.bodyText(JSON.stringify(requestConfig?.body ?? { messages: options.messages, ...options.body })),
+        HttpClientRequest.post(appUrl(requestConfig?.api ?? api)).pipe(
+          HttpClientRequest.setHeaders(headers),
+          HttpClientRequest.bodyText(
+            JSON.stringify(requestConfig?.body ?? { messages: options.messages, ...options.body }),
+            headers.get("content-type") ?? undefined,
+          ),
         ),
       ).pipe(Effect.provideService(FetchHttpClient.RequestInit, { credentials: requestConfig?.credentials }));
 
@@ -155,7 +162,7 @@ export class TriggerChatTransport<UI_MESSAGE extends UIMessage>
 
       const chunks = runChunks({
         request: (startIndex) => {
-          const url = new URL(baseUrl, globalThis.location?.origin ?? "http://localhost");
+          const url = appUrl(baseUrl);
           url.searchParams.set("startIndex", String(startIndex));
           return HttpClient.execute(HttpClientRequest.get(url).pipe(HttpClientRequest.setHeaders(new Headers(requestConfig?.headers)))).pipe(
             Effect.provideService(FetchHttpClient.RequestInit, { credentials: requestConfig?.credentials }),

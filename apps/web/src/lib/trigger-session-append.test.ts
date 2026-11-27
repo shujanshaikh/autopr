@@ -1,5 +1,5 @@
 import { assert, describe, it } from "@effect/vitest";
-import { Duration, Effect, Fiber, Layer } from "effect";
+import { Duration, Effect, Exit, Fiber, Layer } from "effect";
 import { FetchHttpClient } from "effect/http";
 import { TestClock } from "effect/testing";
 import { expect, vi } from "vite-plus/test";
@@ -109,5 +109,18 @@ describe("Trigger session append", () => {
 
     assert.strictEqual(response.status, 200);
     assert.strictEqual(fetcher.mock.calls.length, 2);
+  }));
+
+  it.effect("stops retrying once the browser request that proxies it disconnects", () => Effect.gen(function* () {
+    const controller = new AbortController();
+    const fetcher = vi.fn<typeof fetch>(async () => {
+      controller.abort();
+      return new Response(null, { status: 500 });
+    });
+
+    const exit = yield* Effect.exit(append(fetcher, { signal: controller.signal }));
+
+    assert.isTrue(Exit.hasInterrupts(exit));
+    assert.strictEqual(fetcher.mock.calls.length, 1);
   }));
 });

@@ -200,7 +200,7 @@ export class GrokAccounts extends Context.Service<GrokAccounts, {
       })));
 
     /** Refreshes under a lease so one instance rotates the token; the others wait for its result. */
-    const refreshWithLease = (userId: string): Effect.Effect<GrokCredentials, GrokFailure> => Effect.gen(function* () {
+    const refreshWithLease = Effect.fnUntraced(function* (userId: string): Effect.fn.Return<GrokCredentials, GrokFailure> {
       const leaseId = nanoid(16);
       const leased = yield* provide(credentialsStore.update(userId, (latest) => Effect.gen(function* () {
         if (Option.isNone(latest)) return yield* notConnected();
@@ -226,8 +226,8 @@ export class GrokAccounts extends Context.Service<GrokAccounts, {
     });
 
     /** Waits for another instance's refresh until its lease expires, then refreshes itself if still needed. */
-    const waitForRefresh = (userId: string, leaseExpiresAt: number): Effect.Effect<GrokCredentials, GrokFailure> =>
-      Effect.gen(function* () {
+    const waitForRefresh = Effect.fnUntraced(
+      function* (userId: string, leaseExpiresAt: number): Effect.fn.Return<GrokCredentials, GrokFailure> {
         if ((yield* Clock.currentTimeMillis) >= leaseExpiresAt) return yield* refreshWithLease(userId);
         yield* Effect.sleep(REFRESH_LEASE_POLL);
         const current = yield* provide(credentialsStore.get(userId));

@@ -245,7 +245,7 @@ const AuthorizeBody = Schema.Struct({ url: Schema.optionalKey(Schema.String), me
 /** A user's GitHub connection through WorkOS Pipes. */
 export class GithubAccount extends Context.Service<GithubAccount, {
   /** The user's GitHub OAuth token; a missing, lapsed, or under-scoped connection is a `GithubConnectionError`. */
-  oauthToken(userId: string, organizationId?: string | null): Effect.Effect<Redacted.Redacted<string>, GithubConnectionError>;
+  oauthToken(userId: string, organizationId?: string | null): Effect.Effect<Redacted.Redacted<string>, GithubConnectionError | WorkOSError>;
   /** Where the user authorizes GitHub, returning to `returnTo`. */
   authorizationUrl(options: { userId: string; organizationId?: string | null; returnTo?: string }): Effect.Effect<
     string,
@@ -260,6 +260,8 @@ export class GithubAccount extends Context.Service<GithubAccount, {
     const client = yield* HttpClient.HttpClient;
 
     const oauthToken = Effect.fn("GithubAccount.oauthToken")(function* (userId: string, organizationId?: string | null) {
+      // A WorkOS without credentials is a server misconfiguration, not a missing GitHub connection.
+      yield* workos.apiKey;
       const response = yield* workos.use((sdk) => sdk.pipes.getAccessToken({ provider: "github", userId, organizationId })).pipe(
         Effect.mapError((error) => new GithubConnectionError({
           message: error.cause instanceof Error ? workOSMessage(error.message) : "Could not load the connected GitHub token.",

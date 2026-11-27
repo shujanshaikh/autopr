@@ -29,12 +29,21 @@ function trustedHttpsUrl(raw: string, expectedOrigin?: string) {
   return Effect.succeed(url);
 }
 
+/** Interrupts once `signal` aborts. */
+const interruptOnAbort = (signal: AbortSignal) =>
+  Effect.callback<never>((resume) => {
+    const onAbort = () => resume(Effect.interrupt);
+    if (signal.aborted) return onAbort();
+    signal.addEventListener("abort", onAbort, { once: true });
+    return Effect.sync(() => signal.removeEventListener("abort", onAbort));
+  });
+
 /**
  * Appends one chunk to a Trigger.dev session input. Trigger.dev documents
  * session-input 500s as transient and append retries as idempotent when
  * `X-Part-Id` is reused, so a failed, timed-out or 500 attempt is retried with
  * one part id, up to four attempts. The last attempt's answer is returned
- * whatever its status. Interrupt to stop.
+ * whatever its status. Interrupt, or abort `signal`, to stop.
  */
 export const appendToTriggerSession = Effect.fn("appendToTriggerSession")(function* (options: {
   url: string;
@@ -42,9 +51,12 @@ export const appendToTriggerSession = Effect.fn("appendToTriggerSession")(functi
   headers: Headers;
   trustedOrigin?: string;
   attemptTimeout?: Duration.Input;
+  /** The browser request this append proxies; its disconnect stops the append and its retries. */
+  signal?: AbortSignal;
 }) {
   const client = yield* HttpClient.HttpClient;
   const url = yield* trustedHttpsUrl(options.url, options.trustedOrigin);
+  if (options.signal?.aborted) return yield* Effect.interrupt;
   const headers = new Headers(options.headers);
   if (!headers.has("X-Part-Id")) headers.set("X-Part-Id", crypto.randomUUID());
   const request = HttpClientRequest.post(url).pipe(
@@ -68,7 +80,8 @@ export const appendToTriggerSession = Effect.fn("appendToTriggerSession")(functi
   };
 
   // Credentials must never follow a redirect off the trusted origin.
-  return yield* send(0).pipe(Effect.provideService(FetchHttpClient.RequestInit, { redirect: "error" }));
+  const appended = send(0).pipe(Effect.provideService(FetchHttpClient.RequestInit, { redirect: "error" }));
+  return yield* (options.signal ? Effect.raceFirst(appended, interruptOnAbort(options.signal)) : appended);
 });
 
 /** A Trigger.dev answer as the web response the browser transport reads. */

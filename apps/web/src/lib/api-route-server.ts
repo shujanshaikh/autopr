@@ -39,7 +39,9 @@ export class EdgeCallFailed extends Schema.TaggedError<EdgeCallFailed>()("EdgeCa
 }
 
 /** What a failure stands for: the rejection an `EdgeCallFailed` carries, or the failure itself. */
-export const failureCause = (failure: unknown) => failure instanceof EdgeCallFailed ? failure.cause : failure;
+export const failureCause = (failure: unknown): unknown =>
+  // An edge call can run route code that awaits another edge call, so causes can nest.
+  failure instanceof EdgeCallFailed ? failureCause(failure.cause) : failure;
 
 /** Awaits a Promise API at the route's edge; see `EdgeCallFailed`. */
 export const edge = <A>(evaluate: () => PromiseLike<A>) =>
@@ -95,6 +97,14 @@ export function flatErrorResponse(error: ApiError, extra?: Record<string, unknow
 /** The request's JSON body decoded with `schema`; a missing, unreadable or invalid body fails with `invalid`. */
 export const decodeBody = <A, RD>(schema: Schema.ConstraintDecoder<A, RD>, invalid: ApiError) =>
   HttpServerRequest.schemaBodyJson(schema).pipe(Effect.mapError(() => invalid));
+
+/** The request's query values for `names`, read like `URLSearchParams.get`: a repeated key yields its first value. */
+export const searchParams = <const Names extends ReadonlyArray<string>>(...names: Names) =>
+  HttpServerRequest.ParsedSearchParams.use((params) => Effect.succeed(
+    Object.fromEntries(names.map((name) => {
+      const value = params[name];
+      return [name, Array.isArray(value) ? value[0] : value];
+    })) as { readonly [Name in Names[number]]: string | undefined }));
 
 /** What a route program may use: the server services and the request it answers. */
 export type RouteServices = ServerServices | HttpServerRequest.HttpServerRequest | HttpServerRequest.ParsedSearchParams;

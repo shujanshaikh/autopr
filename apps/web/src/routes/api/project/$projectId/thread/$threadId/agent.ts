@@ -177,8 +177,8 @@ const startAgentRun = Effect.fn("startAgentRun")(function* (request: Request, pa
     ));
     return { id: started.id, assistantMessageId };
   }).pipe(
-    // Until the run starts, the model grant is this request's to revoke; the run owns it after.
-    Effect.tapError(() => revokeAgentModelGrant(model.success).pipe(
+    // Until the run starts, the model grant is this request's to revoke, whatever stopped it; the run owns it after.
+    Effect.onError(() => revokeAgentModelGrant(model.success).pipe(
       Effect.catch((error) => Effect.logError("Could not revoke the agent model grant", error)),
     )),
   );

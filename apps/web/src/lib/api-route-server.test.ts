@@ -6,7 +6,8 @@ import { Effect } from "effect";
 
 import { Route as GrokStatusRoute } from "#/routes/api/grok/status";
 import { Route as ThreadRoute } from "#/routes/api/project/$projectId/thread/$threadId";
-import { loadThread, persistedThreadWorkspace, runRoute } from "./api-route-server";
+import { EdgeCallFailed, loadThread, persistedThreadWorkspace, runRoute, searchParams, toApiError } from "./api-route-server";
+import { Unauthorized } from "./workos-session";
 
 describe("signed-out requests", () => {
   it("answer 401 when a route reaches Convex without a session", async () => {
@@ -37,6 +38,24 @@ describe("signed-out requests", () => {
       request: request({ action: "generate_title", message: "Fix the login flow" }),
       params,
     } as never)).toMatchObject({ status: 401 });
+  });
+});
+
+describe("route plumbing", () => {
+  it("classifies a failure nested in edge calls by what it is", () => {
+    const nested = new EdgeCallFailed({ cause: new EdgeCallFailed({ cause: new Unauthorized() }) });
+    expect(toApiError(nested, { status: 500, code: "FALLBACK", message: "Fallback." })).toMatchObject({
+      status: 401,
+      code: "UNAUTHORIZED",
+    });
+  });
+
+  it("reads a repeated query key as its first value", async () => {
+    const response = await runRoute(
+      new Request("http://autopr.test/api/stream?startIndex=2&startIndex=9"),
+      Effect.map(searchParams("startIndex", "missing"), (query) => Response.json(query)),
+    );
+    expect(await response.json()).toEqual({ startIndex: "2" });
   });
 });
 

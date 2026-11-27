@@ -8,7 +8,6 @@ import { threadGitActions, type ThreadGitAction } from "@autopr/backend/convex/l
 import { DEFAULT_THREAD_TITLE, isTemporaryThreadFeatureBranch } from "@autopr/backend/convex/lib/threadWorktree";
 import { APICallError } from "ai";
 import { Effect, Option, Redacted, Schema } from "effect";
-import { HttpServerRequest } from "effect/http";
 
 import {
   ApiError,
@@ -24,12 +23,13 @@ import {
   resolveThreadWorkspace,
   type RouteServices,
   runRoute,
+  searchParams,
   toApiError,
 } from "#/lib/api-route-server";
 import { findDemoRecordingMetadataInParts, type StoredMessageRow } from "#/lib/chat-messages";
 import { ConvexServer } from "#/lib/convex-server";
 import { generateBranchName, generateThreadTitle } from "#/lib/generated-git-metadata";
-import { GithubApi } from "#/lib/github-api";
+import { GithubApi, type GithubOAuthPullRequest } from "#/lib/github-api";
 import { currentUserGithubToken, GithubApp, safeErrorMessage } from "#/lib/github-oauth-server";
 import { openSandboxRepo, openStartedSandboxRepo, renameBranch } from "#/lib/sandbox-git-server";
 import { ThreadGitMutationConflictError, withThreadGitMutation } from "#/lib/thread-git-mutation-server";
@@ -53,14 +53,8 @@ const ThreadAction = Schema.Union([
   }),
 ]);
 
-const ThreadQuery = Schema.Struct({
-  gitStatus: Schema.optional(Schema.String),
-  gitDiff: Schema.optional(Schema.String),
-  refresh: Schema.optional(Schema.String),
-  recordingId: Schema.optional(Schema.String),
-  prepare: Schema.optional(Schema.String),
-});
-type ThreadQuery = typeof ThreadQuery.Type;
+const readThreadQuery = searchParams("gitStatus", "gitDiff", "refresh", "recordingId", "prepare");
+type ThreadQuery = Effect.Success<typeof readThreadQuery>;
 
 /** The thread's pull request as Convex last saw it. */
 function storedPullRequest(thread: Doc<"threads">): GithubPullRequestSummary | undefined {
@@ -106,33 +100,27 @@ const readThreadGit = Effect.fn("readThreadGit")(function* (params: ThreadParams
       return Response.json({ diff: yield* edge(() => readThreadGitFileDiff(repo, diffFile)) }, { headers: NO_STORE_HEADERS });
     }
 
-    // PR discovery is best-effort and must not hide local Git status.
+    // PR discovery is best-effort and must not hide local Git status; what it found before failing is kept.
+    let existing: GithubOAuthPullRequest | undefined;
+    let githubToken: Redacted.Redacted<string> | undefined;
     const discovery = yield* Effect.result(Effect.gen(function* () {
       const oauthToken = yield* currentUserGithubToken;
-      const existing = yield* GithubApi.use((github) =>
+      existing = yield* GithubApi.use((github) =>
         github.pullRequestForBranch(oauthToken, project.repoOwner, project.repoName, workspace.featureBranch));
-      const githubToken = yield* GithubApp.use((app) => app.repositoryToken(project.repoOwner, project.repoName));
-      return { existing, githubToken };
+      githubToken = yield* GithubApp.use((app) => app.repositoryToken(project.repoOwner, project.repoName));
     }));
     if (discovery._tag === "Failure" && discovery.failure._tag !== "GithubConnectionError" && discovery.failure._tag !== "Unauthorized") {
       yield* Effect.logWarning("Could not discover the thread pull request", safeErrorMessage(discovery.failure, "GitHub unavailable."));
     }
-    const discovered = discovery._tag === "Success" ? discovery.success : undefined;
-    const pullRequest: GithubPullRequestSummary | undefined = discovered?.existing
-      ? {
-          number: discovered.existing.number,
-          title: discovered.existing.title,
-          url: discovered.existing.htmlUrl,
-          state: discovered.existing.state,
-          draft: discovered.existing.draft,
-        }
+    const pullRequest: GithubPullRequestSummary | undefined = existing
+      ? { number: existing.number, title: existing.title, url: existing.htmlUrl, state: existing.state, draft: existing.draft }
       : storedPullRequest(thread);
 
     const status = yield* edge(() => readThreadGitStatus(repo, {
       baseBranch: workspace.baseBranch,
       repositoryUrl: project.cloneUrl,
       refreshRemote: query.refresh !== "0",
-      githubToken: discovered ? Redacted.value(discovered.githubToken) : undefined,
+      githubToken: githubToken && Redacted.value(githubToken),
       pullRequest,
     }));
     yield* ConvexServer.use((convex) => convex.mutation(api.threads.updateGitStatus, { threadId: params.threadId, status }));
@@ -177,7 +165,7 @@ const readRecording = Effect.fn("readRecording")(function* (params: ThreadParams
 });
 
 const read = Effect.fn("readThread")(function* (params: ThreadParams) {
-  const query = yield* HttpServerRequest.schemaSearchParams(ThreadQuery).pipe(Effect.orDie);
+  const query = yield* readThreadQuery;
   if (query.gitStatus === "1" || query.gitDiff) {
     return yield* readThreadGit(params, query).pipe(orApiError({
       status: 500,

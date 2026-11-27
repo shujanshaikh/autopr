@@ -183,7 +183,7 @@ const RepositoryBody = Schema.Struct({
   html_url: Schema.String,
   clone_url: Schema.String,
   default_branch: Schema.String,
-  updated_at: Schema.optionalKey(Schema.String),
+  updated_at: Schema.optionalKey(Schema.NullOr(Schema.String)),
   owner: Schema.Struct({ login: Schema.String }),
 });
 
@@ -382,7 +382,7 @@ function normalizeRepository(repo: typeof RepositoryBody.Type): GithubOAuthRepos
     htmlUrl: repo.html_url,
     cloneUrl: repo.clone_url,
     defaultBranch: repo.default_branch,
-    updatedAt: repo.updated_at,
+    updatedAt: repo.updated_at ?? undefined,
   };
 }
 
@@ -482,16 +482,17 @@ export class GithubApi extends Context.Service<GithubApi, {
     const get = <S extends Schema.Decoder<unknown>>(token: Token, url: string, schema: S) =>
       Effect.map(json(token, HttpClientRequest.get(url), schema), ({ data }) => data);
 
-    /** Every item of a paginated list, following `Link` headers for at most `maxPages`. */
+    /** Every item of a paginated list, following `Link` headers for at most `maxPages`, empty pages included. */
     const paginated = <S extends Schema.Decoder<unknown>>(token: Token, url: string, item: S, maxPages = Infinity) =>
-      Stream.paginate(url, (pageUrl) =>
+      Stream.paginate({ url, page: 1 }, ({ url: pageUrl, page }) =>
         json(token, HttpClientRequest.get(pageUrl), Schema.Array(item)).pipe(
-          Effect.map(({ data, next }) => [data, Option.fromUndefinedOr(next)] as const),
+          Effect.map(({ data, next }) => [
+            data,
+            Option.filter(Option.map(Option.fromUndefinedOr(next), (nextUrl) => ({ url: nextUrl, page: page + 1 })), () => page < maxPages),
+          ] as const),
         )).pipe(
-        Stream.chunks,
-        Stream.take(maxPages),
-        Stream.runFoldEffect((): Array<S["Type"]> => [], (items, page) => {
-          items.push(...page);
+        Stream.runFoldEffect((): Array<S["Type"]> => [], (items, entry) => {
+          items.push(entry);
           return items.length > MAX_ITEMS
             ? Effect.fail(new GithubRequestError({
                 message: `GitHub returned more than ${MAX_ITEMS} items. Narrow the selection and try again.`,

@@ -5,7 +5,6 @@ import {
   parseGithubPullRequestReference,
 } from "@autopr/backend/convex/lib/githubPullRequest";
 import { Effect, Redacted, Schema } from "effect";
-import { HttpServerRequest } from "effect/http";
 
 import {
   ApiError,
@@ -16,6 +15,7 @@ import {
   loadProject,
   readySandbox,
   runRoute,
+  searchParams,
   toApiError,
 } from "#/lib/api-route-server";
 import { ConvexServer } from "#/lib/convex-server";
@@ -35,12 +35,6 @@ function pullRequestError(error: unknown, fallback: ApiFallback, conflictStatuse
   return new ApiError({ status, code: "GITHUB_PULL_REQUEST_UNAVAILABLE", message });
 }
 
-const PullRequestQuery = Schema.Struct({
-  number: Schema.optional(Schema.String),
-  view: Schema.optional(Schema.String),
-  headSha: Schema.optional(Schema.String),
-});
-
 const readFailed = { status: 502, code: "PULL_REQUESTS_UNAVAILABLE", message: "Could not load pull requests." };
 const openFailed = { status: 400, code: "PULL_REQUEST_OPEN_FAILED", message: "Could not open the pull request." };
 
@@ -51,7 +45,7 @@ const readPullRequests = Effect.fn("readPullRequests")(function* (projectId: str
   const project = yield* loadProject(projectId);
   const token = yield* currentUserGithubToken;
   const github = yield* GithubApi;
-  const query = yield* HttpServerRequest.schemaSearchParams(PullRequestQuery).pipe(Effect.orDie);
+  const query = yield* searchParams("number", "view", "headSha");
   const { repoOwner: owner, repoName: repo } = project;
 
   if (query.number === undefined) {
