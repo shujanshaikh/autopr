@@ -1,5 +1,6 @@
 import "@tanstack/react-start/server-only";
 
+import { SandboxLayer } from "@autopr/agent/sandbox";
 import { Layer, ManagedRuntime } from "effect";
 
 import { ConvexServer } from "#/lib/convex-server";
@@ -9,8 +10,9 @@ import { appMemoMap, ModelCredentialsLayer } from "#/lib/runtime-layers";
 import { TriggerRuns } from "#/lib/trigger-agent-run-server";
 import { WorkOSSession } from "#/lib/workos-session";
 
-/** Every service API routes use: the signed-in session, Convex, GitHub, Trigger.dev runs, and model credentials. */
+/** Every service API routes use: the signed-in session, Convex, GitHub, sandboxes, Trigger.dev runs, and model credentials. */
 export const ServerLayer = Layer.mergeAll(
+  SandboxLayer,
   ConvexServer.layer,
   GithubAccount.layer,
   GithubApp.layer,

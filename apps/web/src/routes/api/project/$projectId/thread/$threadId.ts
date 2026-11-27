@@ -1,6 +1,5 @@
 import { MAX_THREAD_TITLE_MESSAGE_LENGTH } from "@autopr/shared/thread-title";
 import { createFileRoute } from "@tanstack/react-router";
-import { SandboxRuntimeNotStartedError } from "@autopr/agent/sandbox";
 import { api } from "@autopr/backend/convex/_generated/api";
 import type { Doc } from "@autopr/backend/convex/_generated/dataModel";
 import type { GithubPullRequestSummary } from "@autopr/backend/convex/lib/gitStatus";
@@ -21,7 +20,6 @@ import {
   persistedThreadWorkspace,
   readySandbox,
   resolveThreadWorkspace,
-  type RouteServices,
   runRoute,
   searchParams,
   toApiError,
@@ -32,8 +30,8 @@ import { generateBranchName, generateThreadTitle } from "#/lib/generated-git-met
 import { GithubApi, type GithubOAuthPullRequest } from "#/lib/github-api";
 import { currentUserGithubToken, GithubApp, safeErrorMessage } from "#/lib/github-oauth-server";
 import { openSandboxRepo, openStartedSandboxRepo, renameBranch } from "#/lib/sandbox-git-server";
-import { ThreadGitMutationConflictError, withThreadGitMutation } from "#/lib/thread-git-mutation-server";
-import { readThreadGitFileDiff, readThreadGitStatus, ThreadGitFileNotChangedError } from "#/lib/thread-git-status-server";
+import { ThreadGitMutationConflictError, threadGitLock } from "#/lib/thread-git-mutation-server";
+import { readThreadGitFileDiff, readThreadGitStatus } from "#/lib/thread-git-status-server";
 import { gitConflictResponse, pullThreadBranch, runThreadGitWorkflow } from "#/lib/thread-git-workflow-server";
 
 type ThreadParams = { projectId: string; threadId: string };
@@ -95,9 +93,9 @@ const readThreadGit = Effect.fn("readThreadGit")(function* (params: ThreadParams
   }
 
   return yield* Effect.gen(function* () {
-    const repo = yield* edge(() => openStartedSandboxRepo({ ...sandbox, path: workspace.worktreePath }));
+    const repo = yield* openStartedSandboxRepo({ ...sandbox, path: workspace.worktreePath });
     if (diffFile) {
-      return Response.json({ diff: yield* edge(() => readThreadGitFileDiff(repo, diffFile)) }, { headers: NO_STORE_HEADERS });
+      return Response.json({ diff: yield* readThreadGitFileDiff(repo, diffFile) }, { headers: NO_STORE_HEADERS });
     }
 
     // PR discovery is best-effort and must not hide local Git status; what it found before failing is kept.
@@ -116,23 +114,24 @@ const readThreadGit = Effect.fn("readThreadGit")(function* (params: ThreadParams
       ? { number: existing.number, title: existing.title, url: existing.htmlUrl, state: existing.state, draft: existing.draft }
       : storedPullRequest(thread);
 
-    const status = yield* edge(() => readThreadGitStatus(repo, {
+    const status = yield* readThreadGitStatus(repo, {
       baseBranch: workspace.baseBranch,
       repositoryUrl: project.cloneUrl,
       refreshRemote: query.refresh !== "0",
-      githubToken: githubToken && Redacted.value(githubToken),
+      githubToken,
       pullRequest,
-    }));
+    });
     yield* ConvexServer.use((convex) => convex.mutation(api.threads.updateGitStatus, { threadId: params.threadId, status }));
     return Response.json({ status }, { headers: NO_STORE_HEADERS });
-  }).pipe(Effect.mapError((error) => {
-    const cause = failureCause(error);
-    if (cause instanceof SandboxRuntimeNotStartedError) return new ApiError({ status: 409, code: cause.code, message: notStartedMessage });
-    if (cause instanceof ThreadGitFileNotChangedError) return new ApiError({ status: 404, code: cause.code, message: cause.message });
-    return toApiError(error, diffFile
+  }).pipe(
+    Effect.catchReason("SandboxError", "SandboxRuntimeNotStartedError", (reason) =>
+      Effect.fail(new ApiError({ status: 409, code: reason.code, message: notStartedMessage }))),
+    Effect.catchTag("ThreadGitFileNotChangedError", (error) =>
+      Effect.fail(new ApiError({ status: 404, code: error.code, message: error.message }))),
+    Effect.mapError((error) => toApiError(error, diffFile
       ? { status: 502, code: "GIT_DIFF_READ_FAILED", message: "Could not open the file diff." }
-      : { status: 502, code: "GIT_STATUS_REFRESH_FAILED", message: "Could not refresh thread Git status." });
-  }));
+      : { status: 502, code: "GIT_STATUS_REFRESH_FAILED", message: "Could not refresh thread Git status." })),
+  );
 });
 
 /** Redirects to a demo recording, or with `?prepare=1` reports whether it is uploaded yet. */
@@ -248,18 +247,17 @@ const generateTitle = Effect.fn("generateThreadTitle")(function* (
   if (Option.isNone(sandbox)) return Response.json({ title, updated });
 
   const preferredBranch = yield* edge(() => generateBranchName({ ...metadataContext, request: metadataRequest(), message }));
-  // The thread Git lock runs its body as a Promise; the body runs on this route's services.
-  const run = Effect.runPromiseWith(yield* Effect.context<RouteServices>());
-  const renameUnderLock = Effect.gen(function* () {
+  const branch = yield* Effect.scoped(Effect.gen(function* () {
+    yield* threadGitLock(threadId, "rename_branch");
     const currentThread = yield* convex.query(api.threads.get, { threadId });
     const workspace = currentThread ? provisionalThreadWorkspace(currentThread) : null;
     if (!currentThread || !workspace || currentThread.commitStatus !== undefined || currentThread.pullRequestNumber !== undefined) {
       return currentThread?.featureBranch;
     }
 
-    const githubToken = Redacted.value(yield* GithubApp.use((app) => app.repositoryToken(project.repoOwner, project.repoName)));
-    const repo = yield* edge(() => openSandboxRepo({ ...sandbox.value, path: workspace.worktreePath }));
-    const renamed = yield* edge(() => renameBranch(repo, { expectedBranch: workspace.featureBranch, preferredBranch, githubToken }));
+    const githubToken = yield* GithubApp.use((app) => app.repositoryToken(project.repoOwner, project.repoName));
+    const repo = yield* openSandboxRepo({ ...sandbox.value, path: workspace.worktreePath });
+    const renamed = yield* renameBranch(repo, { expectedBranch: workspace.featureBranch, preferredBranch, githubToken });
     const persisted = yield* convex.mutation(api.threads.updateGeneratedFeatureBranch, {
       threadId,
       expectedBranch: workspace.featureBranch,
@@ -267,19 +265,18 @@ const generateTitle = Effect.fn("generateThreadTitle")(function* (
     });
     if (persisted) return renamed.branch;
 
-    yield* edge(() => renameBranch(repo, {
+    yield* renameBranch(repo, {
       expectedBranch: renamed.branch,
       preferredBranch: workspace.featureBranch,
       githubToken,
       resolveCollisions: false,
-    }));
+    });
     return yield* new ApiError({
       status: 500,
       code: "TITLE_GENERATION_FAILED",
       message: "The thread changed while its generated branch name was being saved.",
     });
-  });
-  const branch = yield* edge(() => withThreadGitMutation({ threadId, action: "rename_branch", run: () => run(renameUnderLock) }));
+  }));
   return Response.json({ title, updated, branch });
 });
 
@@ -312,21 +309,18 @@ const act = Effect.fn("threadAction")(function* (request: Request, params: Threa
 
   const { action } = input;
   if (action !== "pull") {
-    return yield* edge(() => runThreadGitWorkflow({
+    const operationId = input.operationId ?? (yield* Effect.sync(() => crypto.randomUUID()));
+    return yield* runThreadGitWorkflow({
       request,
       ...context,
-      input: { operationId: input.operationId ?? crypto.randomUUID(), action, commitMessage: input.commitMessage },
-    }));
+      input: { operationId, action, commitMessage: input.commitMessage },
+    });
   }
 
-  return yield* edge(() => pullThreadBranch(context)).pipe(
+  return yield* pullThreadBranch(context).pipe(
     Effect.map((pulled) => Response.json({ status: "updated", ...pulled })),
-    Effect.catch((error) => {
-      const cause = failureCause(error);
-      return cause instanceof ThreadGitMutationConflictError
-        ? Effect.succeed(gitConflictResponse(cause))
-        : Effect.fail(toApiError(error, { status: 500, code: "GIT_PULL_FAILED", message: "Could not update the thread branch." }));
-    }),
+    Effect.catchTag("ThreadGitMutationConflictError", (error) => Effect.succeed(gitConflictResponse(error))),
+    orApiError({ status: 500, code: "GIT_PULL_FAILED", message: "Could not update the thread branch." }),
   );
 });
 

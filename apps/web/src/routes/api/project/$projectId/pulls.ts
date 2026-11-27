@@ -4,14 +4,12 @@ import {
   githubRepositoriesMatch,
   parseGithubPullRequestReference,
 } from "@autopr/backend/convex/lib/githubPullRequest";
-import { Effect, Redacted, Schema } from "effect";
+import { Effect, Schema } from "effect";
 
 import {
   ApiError,
   type ApiFallback,
   decodeBody,
-  edge,
-  failureCause,
   loadProject,
   readySandbox,
   runRoute,
@@ -149,19 +147,20 @@ const openPullRequest = Effect.fn("openPullRequest")(function* (projectId: strin
 
   const checkedOut = yield* Effect.result(Effect.gen(function* () {
     const repositoryToken = yield* GithubApp.use((app) => app.repositoryTokenForFullName(pullRequest.head.repositoryFullName));
-    const checkout = yield* edge(async () => checkoutPullRequestWorktree(await openSandboxRepo({ ...sandbox, path: sandboxWorkDir }), {
+    const repo = yield* openSandboxRepo({ ...sandbox, path: sandboxWorkDir });
+    const checkout = yield* checkoutPullRequestWorktree(repo, {
       worktreePath,
       localBranch: featureBranch,
       pullRequestNumber: pullRequest.number,
       headCloneUrl: pullRequest.head.cloneUrl,
       headBranch: pullRequest.head.branch,
       expectedHeadSha: pullRequest.head.sha,
-      githubToken: Redacted.value(repositoryToken),
-    }));
+      githubToken: repositoryToken,
+    });
     yield* convex.mutation(api.threads.completeGithubPullRequestCheckout, { threadId: thread.threadId, worktreePath, ...checkout });
   }));
   if (checkedOut._tag === "Failure") {
-    const message = safeErrorMessage(failureCause(checkedOut.failure), "Could not check out the pull request branch.");
+    const message = safeErrorMessage(checkedOut.failure, "Could not check out the pull request branch.");
     yield* convex.mutation(api.threads.failGithubPullRequestCheckout, { threadId: thread.threadId, error: message });
     return Response.json({ code: "PULL_REQUEST_CHECKOUT_FAILED", error: message, threadId: thread.threadId }, { status: 409 });
   }

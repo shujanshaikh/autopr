@@ -45,9 +45,3 @@ export {
   sandboxDefaultWorkDir,
   type SandboxProvider,
 } from "./repo-path";
-export {
-  createSandbox,
-  deleteSandbox,
-  getSandboxWithoutStarting,
-  type SandboxAdapter,
-} from "./legacy";

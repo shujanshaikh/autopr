@@ -1,13 +1,10 @@
 import { createFileRoute } from "@tanstack/react-router";
-import { projectRepositoryPath } from "@autopr/agent/sandbox";
 import { api } from "@autopr/backend/convex/_generated/api";
-import { Clock, Effect, Redacted, Schema } from "effect";
+import { Clock, Effect, Schema } from "effect";
 
 import {
   ApiError,
   decodeBody,
-  edge,
-  failureCause,
   loadProject,
   NO_STORE_HEADERS,
   readySandbox,
@@ -18,12 +15,7 @@ import { ConvexServer } from "#/lib/convex-server";
 import { GithubApi } from "#/lib/github-api";
 import { currentUserGithubToken, GithubApp } from "#/lib/github-oauth-server";
 import type { ProjectSandboxBranchState } from "#/lib/project-sandbox-branch-query";
-import {
-  inspectRepo,
-  openSandboxRepo,
-  SandboxGitConflictError,
-  switchProjectBranch,
-} from "#/lib/sandbox-git-server";
+import { inspectRepo, openSandboxRepo, projectRepoPath, switchProjectBranch } from "#/lib/sandbox-git-server";
 
 const SwitchBranchRequest = Schema.Struct({ branch: Schema.NonEmptyString });
 
@@ -43,8 +35,8 @@ const readBranch = Effect.fn("readProjectBranch")(function* (projectId: string) 
       checkedAt: runtime.checkedAt,
     } satisfies ProjectSandboxBranchState, { headers: NO_STORE_HEADERS });
   }
-  const inspected = yield* edge(async () =>
-    inspectRepo(await openSandboxRepo({ ...sandbox, path: projectRepositoryPath({ ...project, ...sandbox }) })));
+  const repo = yield* openSandboxRepo({ ...sandbox, path: yield* projectRepoPath({ ...project, ...sandbox }) });
+  const inspected = yield* inspectRepo(repo);
   return Response.json({
     available: true,
     branch: inspected.branch || null,
@@ -68,10 +60,10 @@ const switchBranch = Effect.fn("switchProjectBranch")(function* (projectId: stri
     return yield* new ApiError({ status: 404, code: "BRANCH_NOT_FOUND", message: "That branch no longer exists on GitHub." });
   }
   const githubToken = yield* GithubApp.use((app) => app.repositoryToken(project.repoOwner, project.repoName));
-  yield* edge(() => switchProjectBranch({ project: { ...project, ...sandbox }, branch, githubToken: Redacted.value(githubToken) })).pipe(
+  yield* switchProjectBranch({ project: { ...project, ...sandbox }, branch, githubToken }).pipe(
     Effect.mapError((error) => toApiError(error, {
       ...switchFailed,
-      status: failureCause(error) instanceof SandboxGitConflictError ? 409 : 500,
+      status: error._tag === "SandboxGitConflictError" ? 409 : 500,
     })),
   );
   return Response.json({ projectId, branch, status: "ready" });

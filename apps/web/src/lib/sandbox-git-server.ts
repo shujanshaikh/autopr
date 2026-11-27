@@ -3,25 +3,19 @@ import "@tanstack/react-start/server-only";
 import { api } from "@autopr/backend/convex/_generated/api";
 import type { Doc } from "@autopr/backend/convex/_generated/dataModel";
 import {
-  createSandbox,
-  deleteSandbox,
-  getSandboxWithoutStarting,
   projectRepositoryPath,
+  runSandboxCommand,
   sandboxDefaultWorkDir,
-  SandboxRuntimeNotStartedError,
+  SandboxError,
+  Sandboxes,
+  SandboxProviderFailure,
   shellQuote,
-  type SandboxAdapter,
+  type SandboxConnection,
+  type SandboxHandle,
   type SandboxProvider,
-  type SandboxRuntime,
 } from "@autopr/agent/sandbox";
-import {
-  autoprSandboxLabels,
-  autoprSandboxName,
-} from "@autopr/backend/convex/lib/sandboxIdentity";
-import {
-  sandboxCommandOutput,
-  sandboxCommandStdout,
-} from "@autopr/backend/convex/lib/sandboxCommandOutput";
+import { autoprSandboxLabels, autoprSandboxName } from "@autopr/backend/convex/lib/sandboxIdentity";
+import { sandboxCommandOutput, sandboxCommandStdout } from "@autopr/backend/convex/lib/sandboxCommandOutput";
 import {
   decideWorktreeProvision,
   parseGitRemoteHeadNames,
@@ -29,359 +23,373 @@ import {
   projectCheckedOutBranch,
   resolveAvailableThreadFeatureBranch,
 } from "@autopr/backend/convex/lib/threadWorktree";
+import { Effect, Redacted, Schema } from "effect";
 
-import { convexMutation } from "#/lib/legacy-server-adapters";
+import { ConvexServer } from "#/lib/convex-server";
 import { redactGitDiagnostic } from "#/lib/git-diagnostics";
 
-export class SandboxGitConflictError extends Error {
-  constructor(message = "Could not switch branches because the sandbox has uncommitted changes.") {
-    super(message);
-    this.name = "SandboxGitConflictError";
-  }
-}
+/** Git refused to switch or update a branch: local changes, divergence, or a worktree in the way. */
+export class SandboxGitConflictError extends Schema.TaggedError<SandboxGitConflictError>()("SandboxGitConflictError", {
+  message: Schema.String,
+}) {}
 
-export class SandboxGitCommandError extends Error {
-  readonly diagnostics?: string;
+/** A Git step failed with a user-facing message; `diagnostics` is Git's redacted output. */
+export class SandboxGitCommandError extends Schema.TaggedError<SandboxGitCommandError>()("SandboxGitCommandError", {
+  message: Schema.String,
+  diagnostics: Schema.optional(Schema.String),
+}) {}
 
-  constructor(message: string, diagnostics?: string) {
-    super(message);
-    this.name = "SandboxGitCommandError";
-    this.diagnostics = diagnostics;
-  }
-}
+/** There is nothing to commit or push. */
+export class SandboxNoChangesError extends Schema.TaggedError<SandboxNoChangesError>()("SandboxNoChangesError", {
+  message: Schema.String,
+}) {}
 
-export class SandboxNoChangesError extends Error {
-  constructor(message = "There are no sandbox changes to push.") {
-    super(message);
-    this.name = "SandboxNoChangesError";
-  }
-}
+/** Any other Git failure in a sandbox repository. The message is redacted. */
+export class SandboxGitError extends Schema.TaggedError<SandboxGitError>()("SandboxGitError", {
+  message: Schema.String,
+}) {}
 
-const COMMAND_TIMEOUT_MS = 120_000;
+/** What `SandboxRepo.git` fails with. */
+export type GitCommandFailure = SandboxGitConflictError | SandboxGitCommandError | SandboxGitError | SandboxError;
+
+const COMMAND_TIMEOUT_SECONDS = 120;
+const HELPER_TIMEOUT_SECONDS = 30;
 const CONFLICT_OUTPUT = /local changes|would be overwritten|Please commit your changes|Your local changes|not possible to fast-forward|non-fast-forward/i;
+const GIT_ENV = { GIT_TERMINAL_PROMPT: "0" };
 
-type RunCommand = (
-  command: string,
-  options: { cwd: string; env?: Record<string, string>; timeoutMs: number },
-) => Promise<{ exitCode: number; stdout?: string; stderr?: string }>;
+type CommandResult = Parameters<typeof sandboxCommandOutput>[0] & { exitCode: number };
 
-export type GitResult = {
-  exitCode: number;
-  /** The authoritative stdout alias, for machine-readable values. */
-  stdout: string;
-  /** stdout and stderr together, for diagnostics and human-readable values. */
-  output: string;
-};
+/** How a repository reaches its sandbox: commands, and files for the credential helper. */
+interface SandboxShell {
+  exec(command: string, options: { cwd: string; env?: Record<string, string>; timeoutSeconds: number }): Effect.Effect<CommandResult, SandboxError>;
+  writeFile(path: string, contents: string): Effect.Effect<void, SandboxError>;
+  removeDirectory(path: string): Effect.Effect<void, SandboxError>;
+}
 
-export type GitOptions = {
-  cwd?: string;
-  env?: Record<string, string>;
-  /** Return a non-zero exit instead of throwing. */
-  allowFailure?: boolean;
-  /** Throw SandboxGitCommandError with this message and redacted diagnostics on failure. */
-  failureMessage?: string;
-};
+const providerCall = <A>(sandbox: SandboxHandle, operation: () => PromiseLike<A>) =>
+  Effect.tryPromise({
+    try: operation,
+    catch: (cause) => new SandboxError({
+      provider: sandbox.provider,
+      sandboxId: sandbox.id,
+      reason: new SandboxProviderFailure({ message: cause instanceof Error ? cause.message : String(cause), cause }),
+    }),
+  });
+
+/** A connected sandbox, through Sandbox SDK. A command without an exit code timed out. */
+function connectedShell({ sandbox, sdk }: SandboxConnection): SandboxShell {
+  const session = { provider: sandbox.provider, sandbox, sdk, workDir: "/" };
+  return {
+    exec: (command, { cwd, env, timeoutSeconds }) =>
+      runSandboxCommand(session, command, { cwd, env, timeoutSeconds }).pipe(
+        Effect.map((result) => ({ ...result, exitCode: result.exitCode ?? 124 })),
+      ),
+    writeFile: (path, contents) => providerCall(sandbox, () => sdk.files.write(path, contents)),
+    removeDirectory: (path) => providerCall(sandbox, () => sdk.files.remove(path, { recursive: true })),
+  };
+}
 
 /**
- * One Git checkout inside a sandbox. Open it once per request and pass it to
- * the operations below.
+ * An inspected sandbox, through its provider's own API. Attaching Sandbox SDK
+ * would start a sandbox that stopped meanwhile and renew E2B's idle timer.
  */
-export type SandboxRepo = ReturnType<typeof sandboxRepo>;
+function inspectedShell(sandbox: SandboxHandle): SandboxShell {
+  const { runtime } = sandbox;
+  return {
+    exec: (command, { cwd, env, timeoutSeconds }) =>
+      providerCall(sandbox, () => runtime.process.executeCommand(command, cwd, env, timeoutSeconds)).pipe(
+        Effect.map((result) => ({ ...result, exitCode: typeof result.exitCode === "number" ? result.exitCode : 0 })),
+      ),
+    writeFile: (path, contents) => providerCall(sandbox, () => runtime.fs.uploadFile(Buffer.from(contents), path)),
+    removeDirectory: (path) => providerCall(sandbox, () => runtime.fs.deleteFile(path, true)),
+  };
+}
 
-function sandboxRepo(path: string, runtime: SandboxRuntime, runCommand: RunCommand) {
+/** Runs a helper command in /tmp; a non-zero exit fails with `failureMessage`. */
+const helperCommand = Effect.fnUntraced(function* (shell: SandboxShell, command: string, failureMessage: string) {
+  const result = yield* shell.exec(command, { cwd: "/tmp", timeoutSeconds: HELPER_TIMEOUT_SECONDS });
+  if (result.exitCode !== 0) return yield* new SandboxGitError({ message: failureMessage });
+});
+
+/**
+ * Lends `use` a Git environment that authenticates to GitHub with `token`
+ * through a short-lived askpass helper. The token never reaches Git config
+ * or the Git process environment. The helper is removed afterwards, and a
+ * failed removal fails the operation.
+ */
+function withEphemeralGitAuth<A, E, R>(
+  shell: SandboxShell,
+  token: Redacted.Redacted<string> | undefined,
+  use: (env: Record<string, string>) => Effect.Effect<A, E, R>,
+) {
+  if (!token) return use(GIT_ENV);
+
+  const createDirectory = Effect.gen(function* () {
+    const directory = `/tmp/autopr-git-auth-${yield* Effect.sync(() => crypto.randomUUID())}`;
+    yield* helperCommand(shell, `mkdir -m 700 ${shellQuote(directory)}`, "Could not create temporary Git credentials.");
+    return directory;
+  });
+
+  return Effect.acquireUseRelease(
+    createDirectory,
+    Effect.fnUntraced(function* (directory) {
+      const credentialPath = `${directory}/credential`;
+      const askPassPath = `${directory}/askpass`;
+      const askPass = [
+        "#!/bin/sh",
+        "case \"$1\" in",
+        "  *Username*) printf '%s\\n' 'x-access-token' ;;",
+        `  *Password*) exec head -n 1 ${shellQuote(credentialPath)} ;;`,
+        "  *) exit 1 ;;",
+        "esac",
+        "",
+      ].join("\n");
+      yield* Effect.all([
+        shell.writeFile(credentialPath, Redacted.value(token)),
+        shell.writeFile(askPassPath, askPass),
+      ], { concurrency: "unbounded" });
+      yield* helperCommand(
+        shell,
+        `chmod 600 ${shellQuote(credentialPath)} && chmod 700 ${shellQuote(askPassPath)}`,
+        "Could not secure temporary Git credentials.",
+      );
+      return yield* use({ ...GIT_ENV, GIT_ASKPASS: askPassPath });
+    }),
+    (directory) => shell.removeDirectory(directory).pipe(
+      Effect.mapError(() => new SandboxGitError({ message: "Could not remove temporary Git credentials." })),
+    ),
+  );
+}
+
+export interface GitResult {
+  readonly exitCode: number;
+  /** stdout alone, for machine-readable values. */
+  readonly stdout: string;
+  /** stdout and stderr together, for diagnostics and human-readable values. */
+  readonly output: string;
+}
+
+export interface GitOptions {
+  readonly cwd?: string;
+  readonly env?: Record<string, string>;
+  /** Return a non-zero exit instead of failing. */
+  readonly allowFailure?: boolean;
+  /** Fail with a `SandboxGitCommandError` with this message and redacted diagnostics. */
+  readonly failureMessage?: string;
+}
+
+/** One Git checkout inside a sandbox. Open it once per request and pass it to the operations below. */
+export interface SandboxRepo {
+  readonly path: string;
+  /** Runs a shell command, from the checkout unless `cwd` says otherwise. */
+  run(command: string, options?: Pick<GitOptions, "cwd" | "env">): Effect.Effect<GitResult, SandboxError>;
+  /** Runs `git <args>`; a non-zero exit fails with a command, conflict, or Git error. */
+  git(args: string, options?: GitOptions): Effect.Effect<GitResult, GitCommandFailure>;
+  /** Lends `use` a Git environment that can authenticate to GitHub with `token`. */
+  withGitAuth<A, E, R>(
+    token: Redacted.Redacted<string> | undefined,
+    use: (env: Record<string, string>) => Effect.Effect<A, E, R>,
+  ): Effect.Effect<A, E | SandboxError | SandboxGitError, R>;
+  /** `output` without credentials, including every token lent so far. */
+  redact(output: string): string;
+}
+
+function sandboxRepo(path: string, shell: SandboxShell): SandboxRepo {
   const secrets: string[] = [];
   const redact = (output: string) => redactGitDiagnostic(output, secrets);
 
-  const run = async (command: string, options: Omit<GitOptions, "allowFailure" | "failureMessage"> = {}) => {
-    const result = await runCommand(command, {
-      cwd: options.cwd ?? path,
-      env: options.env,
-      timeoutMs: COMMAND_TIMEOUT_MS,
-    });
-    return {
-      exitCode: result.exitCode,
-      stdout: sandboxCommandStdout(result) ?? "",
-      output: sandboxCommandOutput(result),
-    } satisfies GitResult;
-  };
+  const run = (command: string, options: Pick<GitOptions, "cwd" | "env"> = {}) =>
+    shell.exec(command, { cwd: options.cwd ?? path, env: options.env, timeoutSeconds: COMMAND_TIMEOUT_SECONDS }).pipe(
+      Effect.map((result): GitResult => ({
+        exitCode: result.exitCode,
+        stdout: sandboxCommandStdout(result) ?? "",
+        output: sandboxCommandOutput(result),
+      })),
+    );
+
+  const git = Effect.fnUntraced(function* (args: string, options: GitOptions = {}) {
+    const result = yield* run(`git ${args}`, options);
+    if (result.exitCode === 0 || options.allowFailure) return result;
+    if (options.failureMessage) {
+      return yield* new SandboxGitCommandError({ message: options.failureMessage, diagnostics: redact(result.output) });
+    }
+    if (CONFLICT_OUTPUT.test(result.output)) {
+      return yield* new SandboxGitConflictError({
+        message: /fast-forward/i.test(result.output)
+          ? "The pull request branch has diverged. Resolve the merge conflicts or rebase manually before retrying."
+          : "Could not switch branches because the sandbox has uncommitted changes.",
+      });
+    }
+    return yield* new SandboxGitError({ message: redact(result.output) || "Sandbox Git command failed." });
+  });
 
   return {
     path,
     run,
-    /** Runs `git <args>`; a failure throws a conflict, command, or plain error. */
-    async git(args: string, options: GitOptions = {}): Promise<GitResult> {
-      const result = await run(`git ${args}`, options);
-      if (result.exitCode === 0 || options.allowFailure) return result;
-      if (options.failureMessage) {
-        throw new SandboxGitCommandError(options.failureMessage, redact(result.output));
-      }
-      if (CONFLICT_OUTPUT.test(result.output)) {
-        throw new SandboxGitConflictError(
-          /fast-forward/i.test(result.output)
-            ? "The pull request branch has diverged. Resolve the merge conflicts or rebase manually before retrying."
-            : undefined,
-        );
-      }
-      throw new Error(redact(result.output) || "Sandbox Git command failed.");
-    },
-    /** Lends `operation` a Git environment that can authenticate to GitHub with `githubToken`. */
-    withGitAuth<T>(githubToken: string | undefined, operation: (env: Record<string, string>) => Promise<T>) {
-      if (githubToken) secrets.push(githubToken);
-      return withEphemeralGitAuth(runtime, githubToken, operation);
+    git,
+    withGitAuth: (token, use) => {
+      if (token) secrets.push(Redacted.value(token));
+      return withEphemeralGitAuth(shell, token, use);
     },
     redact,
   };
 }
 
-function adapterRepo(sandbox: SandboxAdapter, path: string) {
-  return sandboxRepo(path, sandbox.runtime, async (command, options) => {
-    const result = await sandbox.run(command, options);
-    return { ...result, exitCode: result.exitCode ?? 124 };
-  });
+/** Where a sandbox repository lives. */
+export interface SandboxRepoLocation {
+  readonly sandboxId: string;
+  readonly sandboxProvider: SandboxProvider;
+  readonly path: string;
 }
 
 /** Opens a repository for changes, starting its sandbox when needed. */
-export async function openSandboxRepo(options: {
-  sandboxId: string;
-  sandboxProvider: SandboxProvider;
-  path: string;
-}) {
-  return adapterRepo(
-    await createSandbox({ provider: options.sandboxProvider, sandboxId: options.sandboxId }),
-    options.path,
-  );
-}
+export const openSandboxRepo = Effect.fn("openSandboxRepo")(function* (location: SandboxRepoLocation) {
+  const connection = yield* Sandboxes.use((sandboxes) =>
+    sandboxes.connect({ provider: location.sandboxProvider, sandboxId: location.sandboxId }));
+  return sandboxRepo(location.path, connectedShell(connection));
+});
 
 /**
- * Opens a repository for passive reads. These must not start a stopped
- * sandbox, so a stopped one throws SandboxRuntimeNotStartedError.
+ * Opens a repository for passive reads, which must not start a stopped
+ * sandbox: a stopped one fails with the `SandboxRuntimeNotStartedError` reason.
  */
-export async function openStartedSandboxRepo(options: {
-  sandboxId: string;
-  sandboxProvider: SandboxProvider;
-  path: string;
-}) {
-  const runtime = await getSandboxWithoutStarting(options.sandboxId, options.sandboxProvider);
-  if (runtime.state && runtime.state !== "started" && runtime.state !== "running") {
-    throw new SandboxRuntimeNotStartedError(runtime.state);
-  }
-  return sandboxRepo(options.path, runtime, async (command, { cwd, env, timeoutMs }) => {
-    const result = await runtime.process.executeCommand(command, cwd, env, timeoutMs / 1_000);
-    return { ...result, exitCode: typeof result.exitCode === "number" ? result.exitCode : 0 };
+export const openStartedSandboxRepo = Effect.fn("openStartedSandboxRepo")(function* (location: SandboxRepoLocation) {
+  const sandbox = yield* Sandboxes.use((sandboxes) =>
+    sandboxes.inspect({ provider: location.sandboxProvider, sandboxId: location.sandboxId }));
+  return sandboxRepo(location.path, inspectedShell(sandbox));
+});
+
+/** A project's main checkout; a repository name with no usable characters fails. */
+export const projectRepoPath = (project: Parameters<typeof projectRepositoryPath>[0]) =>
+  Effect.try({
+    try: () => projectRepositoryPath(project),
+    catch: (cause) => new SandboxGitError({ message: cause instanceof Error ? cause.message : "Invalid repository name." }),
   });
-}
 
 /**
- * Runs `operation` with a short-lived askpass helper for `githubToken`. The
- * token is never written to Git config or the Git process environment.
+ * Creates a project's sandbox and clones the repository into it. A failed
+ * clone deletes the sandbox, which nothing has bound yet.
  */
-export async function withEphemeralGitAuth<T>(
-  sandbox: SandboxRuntime,
-  githubToken: string | undefined,
-  operation: (env: Record<string, string>) => Promise<T>,
-): Promise<T> {
-  const baseEnv = { GIT_TERMINAL_PROMPT: "0" };
-  if (!githubToken) return operation(baseEnv);
-
-  const authDirectory = `/tmp/autopr-git-auth-${crypto.randomUUID()}`;
-  const credentialPath = `${authDirectory}/credential`;
-  const askPassPath = `${authDirectory}/askpass`;
-  const askPass = [
-    "#!/bin/sh",
-    "case \"$1\" in",
-    "  *Username*) printf '%s\\n' 'x-access-token' ;;",
-    `  *Password*) exec head -n 1 ${shellQuote(credentialPath)} ;;`,
-    "  *) exit 1 ;;",
-    "esac",
-    "",
-  ].join("\n");
-
-  const created = await sandbox.process.executeCommand(
-    `mkdir -m 700 ${shellQuote(authDirectory)}`,
-    "/tmp",
-    undefined,
-    30,
-  );
-  if (typeof created.exitCode === "number" && created.exitCode !== 0) {
-    throw new Error("Could not create temporary Git credentials.");
-  }
-
-  let operationError: unknown;
-  let result: T | undefined;
-  try {
-    await Promise.all([
-      sandbox.fs.uploadFile(Buffer.from(githubToken), credentialPath),
-      sandbox.fs.uploadFile(Buffer.from(askPass), askPassPath),
-    ]);
-    const secured = await sandbox.process.executeCommand(
-      `chmod 600 ${shellQuote(credentialPath)} && chmod 700 ${shellQuote(askPassPath)}`,
-      "/tmp",
-      undefined,
-      30,
-    );
-    if (typeof secured.exitCode === "number" && secured.exitCode !== 0) {
-      throw new Error("Could not secure temporary Git credentials.");
-    }
-
-    result = await operation({
-      ...baseEnv,
-      GIT_ASKPASS: askPassPath,
-    });
-  } catch (error) {
-    operationError = error;
-  }
-
-  try {
-    await sandbox.fs.deleteFile(authDirectory, true);
-  } catch (cleanupError) {
-    if (operationError !== undefined) {
-      throw new AggregateError(
-        [operationError, cleanupError],
-        "Git operation and temporary credential cleanup both failed.",
-      );
-    }
-    throw new Error("Could not remove temporary Git credentials.", { cause: cleanupError });
-  }
-
-  if (operationError !== undefined) throw operationError;
-  return result as T;
-}
-
-export async function createProjectSandbox(options: {
+export const createProjectSandbox = Effect.fn("createProjectSandbox")(function* (options: {
   projectId: string;
   cloneUrl: string;
-  githubToken: string;
+  githubToken: Redacted.Redacted<string>;
   branch: string;
   repoName: string;
   sandboxProvider: SandboxProvider;
 }) {
-  const sandbox = await createSandbox({
-    provider: options.sandboxProvider,
+  const provider = options.sandboxProvider;
+  const repoPath = yield* projectRepoPath(options);
+  const sandboxes = yield* Sandboxes;
+  const connection = yield* sandboxes.connect({
+    provider,
     name: autoprSandboxName(options.projectId),
     labels: autoprSandboxLabels(options.projectId),
   });
-  const workDir = sandboxDefaultWorkDir(options.sandboxProvider);
-  const repoPath = projectRepositoryPath(options);
-  const repo = adapterRepo(sandbox, repoPath);
+  const sandboxId = connection.sandbox.id;
+  const repo = sandboxRepo(repoPath, connectedShell(connection));
 
-  try {
-    await repo.withGitAuth(options.githubToken, (env) => repo.git(
-      `clone --branch ${shellQuote(options.branch)} --single-branch -- ${shellQuote(options.cloneUrl)} ${shellQuote(repoPath)}`,
-      { cwd: workDir, env, failureMessage: "Could not clone the selected repository." },
-    ));
-  } catch (error) {
-    try {
-      await deleteSandbox(sandbox.id, options.sandboxProvider);
-    } catch (cleanupError) {
-      throw new AggregateError(
-        [error, cleanupError],
-        `Sandbox ${sandbox.id} initialization failed and cleanup did not complete.`,
-      );
-    }
-    throw error;
-  }
+  yield* repo.withGitAuth(options.githubToken, (env) => repo.git(
+    `clone --branch ${shellQuote(options.branch)} --single-branch -- ${shellQuote(options.cloneUrl)} ${shellQuote(repoPath)}`,
+    { cwd: sandboxDefaultWorkDir(provider), env, failureMessage: "Could not clone the selected repository." },
+  )).pipe(Effect.catch((error) => sandboxes.delete({ provider, sandboxId }).pipe(Effect.matchEffect({
+    onSuccess: () => Effect.fail(error),
+    onFailure: () => Effect.fail(new SandboxGitError({
+      message: `Sandbox ${sandboxId} initialization failed and cleanup did not complete.`,
+    })),
+  }))));
 
-  return {
-    sandboxId: sandbox.id,
-    sandboxName: sandbox.runtime.name,
-    sandboxSnapshot: sandbox.runtime.snapshot,
-    sandboxWorkDir: repoPath,
-    sandboxProvider: options.sandboxProvider,
-  };
-}
+  return { sandboxId };
+});
 
-async function currentBranch(repo: SandboxRepo) {
-  return (await repo.git("branch --show-current")).output.trim();
-}
+const currentBranch = (repo: SandboxRepo) =>
+  Effect.map(repo.git("branch --show-current"), (result) => result.output.trim());
 
-async function headSha(repo: SandboxRepo) {
-  return (await repo.git("rev-parse HEAD")).output.trim();
-}
+const headSha = (repo: SandboxRepo) =>
+  Effect.map(repo.git("rev-parse HEAD"), (result) => result.output.trim());
+
+/** The checkout's branch; a detached HEAD fails. */
+const namedBranch = Effect.fnUntraced(function* (repo: SandboxRepo) {
+  const branch = yield* currentBranch(repo);
+  if (!branch) return yield* new SandboxGitError({ message: "The sandbox repository is not on a named branch." });
+  return branch;
+});
 
 /** Picks `preferred`, or a suffixed variant when a local or remote branch already uses it. */
-async function availableBranchName(
+const availableBranchName = Effect.fnUntraced(function* (
   repo: SandboxRepo,
   preferred: string,
-  githubToken: string,
+  githubToken: Redacted.Redacted<string>,
   failureMessage: string,
 ) {
-  const local = (await repo.git("for-each-ref --format='%(refname:short)' refs/heads")).output
+  const local = (yield* repo.git("for-each-ref --format='%(refname:short)' refs/heads")).output
     .split(/\r?\n/)
     .map((branch) => branch.trim())
     .filter(Boolean);
-  const remote = await repo.withGitAuth(githubToken, (env) => repo.git(
+  const remote = yield* repo.withGitAuth(githubToken, (env) => repo.git(
     `ls-remote --heads origin ${shellQuote(`refs/heads/${preferred}*`)}`,
     { env, failureMessage },
   ));
   return resolveAvailableThreadFeatureBranch(preferred, [...local, ...parseGitRemoteHeadNames(remote.stdout)]);
-}
+});
 
 /**
  * Checks out `branch` in the project's main checkout, recording the switch on
- * the project. A failure restores the previous branch on the record and rethrows.
+ * the project. A failure restores the previous branch on the record.
  */
-export async function switchProjectBranch(options: {
+export const switchProjectBranch = Effect.fn("switchProjectBranch")(function* (options: {
   project: Doc<"projects"> & { sandboxId: string; sandboxProvider: SandboxProvider };
   branch: string;
-  githubToken: string;
+  githubToken: Redacted.Redacted<string>;
 }) {
   const { project, branch } = options;
+  const { projectId } = project;
+  const convex = yield* ConvexServer;
   const previousBranch = projectCheckedOutBranch(project);
-  await convexMutation(api.projects.markBranchSwitching, { projectId: project.projectId, repoBranch: branch });
-  try {
-    const repo = await openSandboxRepo({ ...project, path: projectRepositoryPath(project) });
-    await repo.withGitAuth(options.githubToken, (env) => repo.git("fetch origin --prune", { env }));
-    await repo.git(`checkout ${shellQuote(branch)}`);
-    await repo.git(`merge --ff-only ${shellQuote(`origin/${branch}`)}`);
-    await convexMutation(api.projects.markBranchSwitchReady, { projectId: project.projectId, repoBranch: branch });
-  } catch (error) {
-    await convexMutation(api.projects.markBranchSwitchFailed, {
-      projectId: project.projectId,
-      branchSwitchError: error instanceof Error ? error.message : "Could not switch branches.",
-      previousBranch,
-    });
-    throw error;
-  }
-}
+  yield* convex.mutation(api.projects.markBranchSwitching, { projectId, repoBranch: branch });
+  yield* Effect.gen(function* () {
+    const repo = yield* openSandboxRepo({ ...project, path: yield* projectRepoPath(project) });
+    yield* repo.withGitAuth(options.githubToken, (env) => repo.git("fetch origin --prune", { env }));
+    yield* repo.git(`checkout ${shellQuote(branch)}`);
+    yield* repo.git(`merge --ff-only ${shellQuote(`origin/${branch}`)}`);
+    yield* convex.mutation(api.projects.markBranchSwitchReady, { projectId, repoBranch: branch });
+  }).pipe(Effect.tapError((error) => convex.mutation(api.projects.markBranchSwitchFailed, {
+    projectId,
+    branchSwitchError: error.message,
+    previousBranch,
+  })));
+});
 
-/**
- * Checks out a GitHub pull request's head into a thread worktree. `repo` is
- * the project's main checkout.
- */
-export async function checkoutPullRequestWorktree(repo: SandboxRepo, options: {
+/** Checks out a GitHub pull request's head into a thread worktree. `repo` is the project's main checkout. */
+export const checkoutPullRequestWorktree = Effect.fn("checkoutPullRequestWorktree")(function* (repo: SandboxRepo, options: {
   worktreePath: string;
   localBranch: string;
   pullRequestNumber: number;
   headCloneUrl: string;
   headBranch: string;
   expectedHeadSha: string;
-  githubToken: string;
-}): Promise<{ headSha: string; upstreamBranch: string }> {
-  return repo.withGitAuth(options.githubToken, async (env) => {
-    const git = (args: string, extra: { allowFailure?: boolean; cwd?: string } = {}) => repo.git(args, {
-      ...extra,
-      env,
-      failureMessage: "Could not check out the pull request.",
-    });
+  githubToken: Redacted.Redacted<string>;
+}) {
+  return yield* repo.withGitAuth(options.githubToken, Effect.fnUntraced(function* (env) {
+    const git = (args: string, extra: { allowFailure?: boolean; cwd?: string } = {}) =>
+      repo.git(args, { ...extra, env, failureMessage: "Could not check out the pull request." });
 
-    await git("worktree prune");
-    const [list, branchCheck] = await Promise.all([
+    yield* git("worktree prune");
+    const [list, branchCheck] = yield* Effect.all([
       git("worktree list --porcelain"),
       git(`show-ref --verify --quiet ${shellQuote(`refs/heads/${options.localBranch}`)}`, { allowFailure: true }),
-    ]);
+    ], { concurrency: "unbounded" });
     let decision = decideWorktreeProvision({
       entries: parseGitWorktreeList(list.output.trim()),
       desiredPath: options.worktreePath,
       featureBranch: options.localBranch,
       branchExists: branchCheck.exitCode === 0,
     });
-    if (decision.kind === "conflict") {
-      throw new SandboxGitConflictError(decision.message);
-    }
+    if (decision.kind === "conflict") return yield* new SandboxGitConflictError({ message: decision.message });
 
     const remoteName = `autopr-pr-${options.pullRequestNumber}`;
-    const remoteCheck = await git(`remote get-url ${shellQuote(remoteName)}`, { allowFailure: true });
-    await git(
+    const remoteCheck = yield* git(`remote get-url ${shellQuote(remoteName)}`, { allowFailure: true });
+    yield* git(
       remoteCheck.exitCode === 0
         ? `remote set-url ${shellQuote(remoteName)} ${shellQuote(options.headCloneUrl)}`
         : `remote add ${shellQuote(remoteName)} ${shellQuote(options.headCloneUrl)}`,
@@ -390,117 +398,102 @@ export async function checkoutPullRequestWorktree(repo: SandboxRepo, options: {
     const fetchHead = `fetch --force ${shellQuote(remoteName)} ${shellQuote(`refs/heads/${options.headBranch}:${remoteTrackingRef}`)}`;
 
     if (decision.kind === "create-branch-and-worktree") {
-      await git(fetchHead);
-      const fetched = await git(`rev-parse ${shellQuote(remoteTrackingRef)}`);
+      yield* git(fetchHead);
+      const fetched = yield* git(`rev-parse ${shellQuote(remoteTrackingRef)}`);
       if (fetched.output.trim() !== options.expectedHeadSha) {
-        throw new SandboxGitCommandError(
-          "The pull request branch moved while it was being opened. Resolve the PR again and retry.",
-        );
+        return yield* new SandboxGitCommandError({
+          message: "The pull request branch moved while it was being opened. Resolve the PR again and retry.",
+        });
       }
-      await git(`branch ${shellQuote(options.localBranch)} ${shellQuote(options.expectedHeadSha)}`);
+      yield* git(`branch ${shellQuote(options.localBranch)} ${shellQuote(options.expectedHeadSha)}`);
       decision = { kind: "create-from-existing-branch", path: options.worktreePath };
     }
 
     if (decision.kind === "create-from-existing-branch") {
       const parent = options.worktreePath.slice(0, options.worktreePath.lastIndexOf("/"));
-      const pathCheck = await repo.run(`test -e ${shellQuote(options.worktreePath)}`);
+      const pathCheck = yield* repo.run(`test -e ${shellQuote(options.worktreePath)}`);
       if (pathCheck.exitCode === 0) {
-        throw new SandboxGitConflictError(
-          `The thread worktree path already exists outside Git: ${options.worktreePath}`,
-        );
+        return yield* new SandboxGitConflictError({
+          message: `The thread worktree path already exists outside Git: ${options.worktreePath}`,
+        });
       }
-      const mkdir = await repo.run(`mkdir -p ${shellQuote(parent)}`);
+      const mkdir = yield* repo.run(`mkdir -p ${shellQuote(parent)}`);
       if (mkdir.exitCode !== 0) {
-        throw new SandboxGitCommandError("Could not create the thread worktree directory.");
+        return yield* new SandboxGitCommandError({ message: "Could not create the thread worktree directory." });
       }
-      await git(`worktree add ${shellQuote(options.worktreePath)} ${shellQuote(options.localBranch)}`);
+      yield* git(`worktree add ${shellQuote(options.worktreePath)} ${shellQuote(options.localBranch)}`);
     }
 
     // A retry may reuse a branch whose tracking ref was pruned. Refresh it before
     // restoring the upstream relationship, without resetting local work.
-    await git(fetchHead);
-    await git(
-      `branch --set-upstream-to=${shellQuote(`${remoteName}/${options.headBranch}`)} ${shellQuote(options.localBranch)}`,
-    );
-    const head = (await git("rev-parse HEAD", { cwd: options.worktreePath })).output.trim();
+    yield* git(fetchHead);
+    yield* git(`branch --set-upstream-to=${shellQuote(`${remoteName}/${options.headBranch}`)} ${shellQuote(options.localBranch)}`);
+    const head = (yield* git("rev-parse HEAD", { cwd: options.worktreePath })).output.trim();
     return { headSha: head, upstreamBranch: `${remoteName}/${options.headBranch}` };
-  });
-}
+  }));
+});
 
-async function stageChanges(repo: SandboxRepo) {
-  // Keep linked-worktree index and object writes inside the same Git CLI
-  // process used for validation and commit. Daytona's high-level Git API can
-  // stage a linked worktree into an index whose blob objects are not visible
-  // to the later CLI commit, which surfaces as `invalid object 100644`.
-  await repo.git("add --all -- .");
-}
+// Keep linked-worktree index and object writes inside the same Git CLI
+// process used for validation and commit. Daytona's high-level Git API can
+// stage a linked worktree into an index whose blob objects are not visible
+// to the later CLI commit, which surfaces as `invalid object 100644`.
+const stageChanges = (repo: SandboxRepo) => repo.git("add --all -- .");
 
 /** Stages every change and returns what a commit-message prompt needs. */
-export async function prepareCommit(repo: SandboxRepo) {
-  const status = (await repo.git("status --porcelain")).output.trim();
-  if (!status) {
-    throw new SandboxNoChangesError("There are no sandbox changes to commit.");
-  }
+export const prepareCommit = Effect.fn("prepareCommit")(function* (repo: SandboxRepo) {
+  const status = (yield* repo.git("status --porcelain")).output.trim();
+  if (!status) return yield* new SandboxNoChangesError({ message: "There are no sandbox changes to commit." });
 
-  await stageChanges(repo);
-
-  const branch = await currentBranch(repo);
-  if (!branch) {
-    throw new Error("The sandbox repository is not on a named branch.");
-  }
-
-  const stat = (await repo.git("diff --cached --stat")).output.trim();
-  const patch = (await repo.git("diff --cached --no-ext-diff --unified=80")).output.trim();
+  yield* stageChanges(repo);
+  const branch = yield* namedBranch(repo);
+  const stat = (yield* repo.git("diff --cached --stat")).output.trim();
+  const patch = (yield* repo.git("diff --cached --no-ext-diff --unified=80")).output.trim();
   return { branch, status, diff: [stat, patch].filter(Boolean).join("\n") };
-}
+});
 
-export async function renameBranch(repo: SandboxRepo, options: {
+/** Renames the checkout's branch from `expectedBranch`, to a free variant of `preferredBranch` unless `resolveCollisions` is false. */
+export const renameBranch = Effect.fn("renameBranch")(function* (repo: SandboxRepo, options: {
   expectedBranch: string;
   preferredBranch: string;
-  githubToken: string;
+  githubToken: Redacted.Redacted<string>;
   resolveCollisions?: boolean;
 }) {
-  const current = await currentBranch(repo);
+  const current = yield* currentBranch(repo);
   if (current !== options.expectedBranch) {
-    throw new SandboxGitConflictError(
-      `Expected thread branch ${options.expectedBranch}, found ${current || "detached HEAD"}.`,
-    );
+    return yield* new SandboxGitConflictError({
+      message: `Expected thread branch ${options.expectedBranch}, found ${current || "detached HEAD"}.`,
+    });
   }
 
   const branch = options.resolveCollisions === false
     ? options.preferredBranch
-    : await availableBranchName(
+    : yield* availableBranchName(
         repo,
         options.preferredBranch,
         options.githubToken,
         "Could not inspect remote branches before naming the thread branch.",
       );
-
-  await repo.git(`check-ref-format --branch ${shellQuote(branch)}`);
-  await repo.git(`branch -m -- ${shellQuote(options.expectedBranch)} ${shellQuote(branch)}`);
+  yield* repo.git(`check-ref-format --branch ${shellQuote(branch)}`);
+  yield* repo.git(`branch -m -- ${shellQuote(options.expectedBranch)} ${shellQuote(branch)}`);
   return { branch };
-}
+});
 
-export async function commitStagedChanges(repo: SandboxRepo, options: {
+/** Commits the staged changes as the given author; a hook rejection fails with its diagnostics. */
+export const commitStagedChanges = Effect.fn("commitStagedChanges")(function* (repo: SandboxRepo, options: {
   commitMessage: string;
   authorName: string;
   authorEmail: string;
-}): Promise<{ branch: string; commitSha: string; diagnostics?: string }> {
-  const branch = await currentBranch(repo);
-  if (!branch) {
-    throw new Error("The sandbox repository is not on a named branch.");
-  }
+}) {
+  const branch = yield* namedBranch(repo);
 
   // A resumed operation can enter directly at the commit phase with an index
   // written by an older deployment. Restaging repairs those missing objects.
-  await stageChanges(repo);
+  yield* stageChanges(repo);
 
-  const stagedFiles = (await repo.git("diff --cached --name-only")).output.trim();
-  if (!stagedFiles) {
-    throw new SandboxNoChangesError("There are no staged sandbox changes to commit.");
-  }
+  const stagedFiles = (yield* repo.git("diff --cached --name-only")).output.trim();
+  if (!stagedFiles) return yield* new SandboxNoChangesError({ message: "There are no staged sandbox changes to commit." });
 
-  const commit = await repo.git(
+  const commit = yield* repo.git(
     [
       "-c", `user.name=${shellQuote(options.authorName)}`,
       "-c", `user.email=${shellQuote(options.authorEmail)}`,
@@ -510,117 +503,122 @@ export async function commitStagedChanges(repo: SandboxRepo, options: {
   );
   const diagnostics = repo.redact(commit.output);
   if (commit.exitCode !== 0) {
-    throw new SandboxGitCommandError("Git validation or commit hooks rejected the commit.", diagnostics);
+    return yield* new SandboxGitCommandError({ message: "Git validation or commit hooks rejected the commit.", diagnostics });
   }
+  return { branch, commitSha: yield* headSha(repo), diagnostics: diagnostics || undefined };
+});
 
-  return { branch, commitSha: await headSha(repo), diagnostics: diagnostics || undefined };
-}
-
-export async function inspectRepo(repo: SandboxRepo) {
-  const [branch, commitSha, status] = await Promise.all([
+/** The checkout's branch, head commit, and whether it has uncommitted changes. */
+export const inspectRepo = Effect.fn("inspectRepo")(function* (repo: SandboxRepo) {
+  const [branch, commitSha, status] = yield* Effect.all([
     currentBranch(repo),
     headSha(repo),
     repo.git("status --porcelain"),
-  ]);
+  ], { concurrency: "unbounded" });
   return { branch, commitSha, hasChanges: Boolean(status.output.trim()) };
-}
+});
 
-export async function createFeatureBranch(repo: SandboxRepo, options: {
+/** Creates and switches to a free variant of `preferredBranch`, from `baseBranch`. */
+export const createFeatureBranch = Effect.fn("createFeatureBranch")(function* (repo: SandboxRepo, options: {
   baseBranch: string;
   preferredBranch: string;
-  githubToken: string;
+  githubToken: Redacted.Redacted<string>;
 }) {
-  const current = await currentBranch(repo);
+  const current = yield* currentBranch(repo);
   if (current !== options.baseBranch) {
-    throw new SandboxGitConflictError(
-      `The checkout moved from ${options.baseBranch} to ${current || "detached HEAD"} before the feature branch could be created.`,
-    );
+    return yield* new SandboxGitConflictError({
+      message: `The checkout moved from ${options.baseBranch} to ${current || "detached HEAD"} before the feature branch could be created.`,
+    });
   }
 
-  const branch = await availableBranchName(
+  const branch = yield* availableBranchName(
     repo,
     options.preferredBranch,
     options.githubToken,
     "Could not inspect remote branches before creating the feature branch.",
   );
-  await repo.git(`check-ref-format --branch ${shellQuote(branch)}`);
-  await repo.git(`switch -c ${shellQuote(branch)}`);
+  yield* repo.git(`check-ref-format --branch ${shellQuote(branch)}`);
+  yield* repo.git(`switch -c ${shellQuote(branch)}`);
   return { branch };
-}
+});
 
-export async function validateStagedChanges(repo: SandboxRepo) {
-  const result = await repo.git("diff --cached --check", { allowFailure: true });
+/** Checks the staged changes for whitespace and conflict-marker errors. */
+export const validateStagedChanges = Effect.fn("validateStagedChanges")(function* (repo: SandboxRepo) {
+  const result = yield* repo.git("diff --cached --check", { allowFailure: true });
   const diagnostics = repo.redact(result.output);
   if (result.exitCode !== 0) {
-    throw new SandboxGitCommandError("Git validation found whitespace or conflict-marker errors.", diagnostics);
+    return yield* new SandboxGitCommandError({ message: "Git validation found whitespace or conflict-marker errors.", diagnostics });
   }
   return { diagnostics: diagnostics || undefined };
-}
+});
 
 /** Where a thread pushes when it works on someone else's pull request branch. */
-export type PushTarget = { remoteUrl: string; remoteBranch: string };
+export interface PushTarget {
+  readonly remoteUrl: string;
+  readonly remoteBranch: string;
+}
 
-async function inspectRemoteBranch(repo: SandboxRepo, githubToken: string, target?: PushTarget) {
-  const branch = await currentBranch(repo);
-  const commitSha = await headSha(repo);
-  if (!branch) throw new Error("The sandbox repository is not on a named branch.");
-  const remote = await repo.withGitAuth(githubToken, (env) => repo.git(
+const inspectRemoteBranch = Effect.fnUntraced(function* (
+  repo: SandboxRepo,
+  githubToken: Redacted.Redacted<string>,
+  target?: PushTarget,
+) {
+  const branch = yield* currentBranch(repo);
+  const commitSha = yield* headSha(repo);
+  if (!branch) return yield* new SandboxGitError({ message: "The sandbox repository is not on a named branch." });
+  const remote = yield* repo.withGitAuth(githubToken, (env) => repo.git(
     `ls-remote --heads ${shellQuote(target?.remoteUrl ?? "origin")} ${shellQuote(`refs/heads/${target?.remoteBranch ?? branch}`)}`,
     { env, failureMessage: "Could not inspect the remote branch." },
   ));
-  return {
-    branch,
-    commitSha,
-    remoteSha: remote.stdout.trim().split(/\s+/)[0] || undefined,
-  };
-}
+  return { branch, commitSha, remoteSha: remote.stdout.trim().split(/\s+/)[0] || undefined };
+});
 
-export async function pushBranchIfNeeded(repo: SandboxRepo, options: {
-  githubToken: string;
+/** Pushes the checkout's commit unless the remote branch already has it, then confirms the remote moved. */
+export const pushBranchIfNeeded = Effect.fn("pushBranchIfNeeded")(function* (repo: SandboxRepo, options: {
+  githubToken: Redacted.Redacted<string>;
   target?: PushTarget & { canPush: boolean; isFork: boolean };
 }) {
   if (options.target && !options.target.canPush) {
-    throw new SandboxGitCommandError(
-      options.target.isFork
+    return yield* new SandboxGitCommandError({
+      message: options.target.isFork
         ? "Your GitHub account cannot push to this fork's pull request branch. Ask the PR author for access or work locally without pushing."
         : "Your GitHub account cannot push to this pull request branch.",
-    );
+    });
   }
-  const { branch, commitSha, remoteSha } = await inspectRemoteBranch(repo, options.githubToken, options.target);
-  if (remoteSha === commitSha) {
-    return { commitSha, remoteSha, pushed: false, alreadyPushed: true };
-  }
+  const { branch, commitSha, remoteSha } = yield* inspectRemoteBranch(repo, options.githubToken, options.target);
+  if (remoteSha === commitSha) return { commitSha, remoteSha, pushed: false, alreadyPushed: true };
 
   const remote = options.target?.remoteUrl ?? "origin";
   const remoteBranch = options.target?.remoteBranch ?? branch;
   const setUpstream = options.target ? "" : "--set-upstream ";
-  await repo.withGitAuth(options.githubToken, (env) => repo.git(
+  yield* repo.withGitAuth(options.githubToken, (env) => repo.git(
     `push ${setUpstream}${shellQuote(remote)} ${shellQuote(`HEAD:refs/heads/${remoteBranch}`)}`,
     { env, failureMessage: "Could not push the thread branch." },
   ));
 
-  const pushed = await inspectRemoteBranch(repo, options.githubToken, options.target);
+  const pushed = yield* inspectRemoteBranch(repo, options.githubToken, options.target);
   if (pushed.remoteSha !== commitSha) {
-    throw new SandboxGitCommandError(
-      "Git did not publish the expected thread commit.",
-      `Expected ${commitSha}, found ${pushed.remoteSha ?? "no remote branch"}.`,
-    );
+    return yield* new SandboxGitCommandError({
+      message: "Git did not publish the expected thread commit.",
+      diagnostics: `Expected ${commitSha}, found ${pushed.remoteSha ?? "no remote branch"}.`,
+    });
   }
   return { commitSha, remoteSha: pushed.remoteSha, pushed: true, alreadyPushed: false };
-}
+});
 
-export async function readPullRequestContext(repo: SandboxRepo, options: {
+/** The branch's commits and diff against a freshly fetched base, and the repository's PR template. */
+export const readPullRequestContext = Effect.fn("readPullRequestContext")(function* (repo: SandboxRepo, options: {
   baseBranch: string;
-  githubToken: string;
+  githubToken: Redacted.Redacted<string>;
 }) {
   const remoteBase = `refs/remotes/origin/${options.baseBranch}`;
-  await repo.withGitAuth(options.githubToken, (env) => repo.git(
+  yield* repo.withGitAuth(options.githubToken, (env) => repo.git(
     `fetch --no-tags origin ${shellQuote(`refs/heads/${options.baseBranch}:${remoteBase}`)}`,
     { env, failureMessage: `Could not refresh the base branch ${options.baseBranch}.` },
   ));
   const range = shellQuote(`${remoteBase}..HEAD`);
   const mergeRange = shellQuote(`${remoteBase}...HEAD`);
-  const [count, commits, stat, patch, template] = await Promise.all([
+  const [count, commits, stat, patch, template] = yield* Effect.all([
     repo.git(`rev-list --count ${range}`),
     repo.git(`log --format='%h %s' ${range}`),
     repo.git(`diff --stat ${mergeRange}`),
@@ -630,10 +628,10 @@ export async function readPullRequestContext(repo: SandboxRepo, options: {
       "  if [ -f \"$path\" ]; then head -c 40000 \"$path\"; break; fi",
       "done",
     ].join("\n")),
-  ]);
+  ], { concurrency: "unbounded" });
   const commitsAhead = Number(count.output.trim());
   if (!Number.isFinite(commitsAhead)) {
-    throw new Error("Could not compare the thread branch with its base branch.");
+    return yield* new SandboxGitError({ message: "Could not compare the thread branch with its base branch." });
   }
   return {
     commitsAhead,
@@ -642,26 +640,27 @@ export async function readPullRequestContext(repo: SandboxRepo, options: {
     diffPatch: patch.output.trim(),
     template: template.output.trim() || undefined,
   };
-}
+});
 
-export async function pullBranch(repo: SandboxRepo, options: {
+/** Fast-forwards `branch` from its upstream, or from `target` for an imported pull request. */
+export const pullBranch = Effect.fn("pullBranch")(function* (repo: SandboxRepo, options: {
   branch: string;
-  githubToken: string;
+  githubToken: Redacted.Redacted<string>;
   target?: PushTarget;
 }) {
-  const current = await currentBranch(repo);
+  const current = yield* currentBranch(repo);
   if (current !== options.branch) {
-    throw new Error(
-      `Thread worktree branch mismatch: expected ${options.branch}, found ${current || "detached HEAD"}.`,
-    );
+    return yield* new SandboxGitError({
+      message: `Thread worktree branch mismatch: expected ${options.branch}, found ${current || "detached HEAD"}.`,
+    });
   }
 
-  await repo.withGitAuth(options.githubToken, (env) => repo.git(
+  yield* repo.withGitAuth(options.githubToken, (env) => repo.git(
     options.target
       ? `fetch ${shellQuote(options.target.remoteUrl)} ${shellQuote(`refs/heads/${options.target.remoteBranch}`)}`
       : "fetch origin --prune",
     { env },
   ));
-  await repo.git(`merge --ff-only ${shellQuote(options.target ? "FETCH_HEAD" : "@{upstream}")}`);
-  return { branch: current, commitSha: await headSha(repo) };
-}
+  yield* repo.git(`merge --ff-only ${shellQuote(options.target ? "FETCH_HEAD" : "@{upstream}")}`);
+  return { branch: current, commitSha: yield* headSha(repo) };
+});
