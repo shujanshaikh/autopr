@@ -28,9 +28,11 @@ export const makeAgentRun = Effect.fn("makeAgentRun")(function* (
   sandboxOptions: SandboxSessionOptions,
   toolNames: ReadonlyArray<string>,
   prompt: AgentRunPrompt,
+  onSandboxReady: Effect.Effect<void> = Effect.void,
 ) {
   const session = yield* Sandboxes.use((sandboxes) => sandboxes.session(sandboxOptions));
   yield* keepAwake(session.sandbox);
+  yield* onSandboxReady;
   const [instructionFiles, workspaceSetup] = yield* Effect.all(
     [loadProjectInstructions(session), runWorkspaceSetup(session)],
     { concurrency: "unbounded" },

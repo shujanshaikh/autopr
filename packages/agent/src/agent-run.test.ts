@@ -174,4 +174,21 @@ describe("makeAgentRun", () => {
       expect(pings).toBe(2);
     }).pipe(Effect.provide(sessionWith({}, undefined, undefined, keepAlive).layer));
   });
+
+  it.effect("reports the sandbox ready before workspace setup runs, even when setup then fails", () => {
+    const order: string[] = [];
+    const { sdk, layer } = sessionWith({ [`${WORK_DIR}/.autopr/setup.sh`]: "exit 1\n" }, undefined, gitInit);
+    const run = sdk.run.getMockImplementation()!;
+    sdk.run.mockImplementation((async (command: string, options?: { cwd?: string }) => {
+      if (command.includes("autopr-setup")) order.push("setup");
+      return await (run as (command: string, options?: { cwd?: string }) => Promise<unknown>)(command, options);
+    }) as never);
+    return Effect.gen(function* () {
+      const result = yield* makeAgentRun({ provider: "daytona", workDir: WORK_DIR }, tools, prompt, Effect.sync(() => {
+        order.push("ready");
+      }));
+      expect(result.setupContext).toContain('<workspace_setup status="failed">');
+      expect(order).toEqual(["ready", "setup"]);
+    }).pipe(Effect.provide(layer));
+  });
 });

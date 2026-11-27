@@ -91,10 +91,17 @@ const streamAgentTurn = Effect.fn("streamAgentTurn")(function* ({ messages, opti
     (controller) => Effect.sync(() => controller.abort()),
   );
   const turnTools = yield* makeAgentTurnTools(options);
-  const turn = yield* makeAgentTurn({ context: options, turnTools, transport: "task", messages, signal: abort.signal });
-  yield* AgentConvex.use((convex) => convex.action(api.threads.markSandboxAwakeFromAgent, grantArgs(options))).pipe(
-    Effect.catch((error) => Effect.logWarning("Could not record that the sandbox is awake", error)),
-  );
+  const convex = yield* AgentConvex;
+  const turn = yield* makeAgentTurn({
+    context: options,
+    turnTools,
+    transport: "task",
+    messages,
+    signal: abort.signal,
+    onSandboxReady: convex.action(api.threads.markSandboxAwakeFromAgent, grantArgs(options)).pipe(
+      Effect.catch((error) => Effect.logWarning("Could not record that the sandbox is awake", error)),
+    ),
+  });
   const result = streamText(turn.options);
   const modelResult = <A>(evaluate: () => PromiseLike<A>) =>
     Effect.tryPromise({ try: evaluate, catch: (cause) => new ModelStreamError({ cause }) });
