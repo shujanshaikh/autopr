@@ -14,7 +14,7 @@ export function SignInScreen() {
   const authenticate = async () => {
     setIsOpening(true);
     try {
-      await signIn({ provider: "authkit", screenHint: "sign-in" });
+      await signIn();
     } finally {
       setIsOpening(false);
     }

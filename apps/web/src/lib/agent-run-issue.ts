@@ -1,17 +1,10 @@
-export type AgentRunIssue = {
-  runId: string;
-  stepName?: string;
-  attempt?: number;
-  retryCount?: number;
-  message: string;
-  errorStack?: string;
-  occurredAt: number;
-};
+import type { RunIssue } from "@autopr/backend/convex/lib/agentRun";
+import { isRecord } from "@autopr/shared/is-record";
+
+export type AgentRunIssue = RunIssue;
 
 function readRecordProperty(error: unknown, key: string): unknown {
-  return typeof error === "object" && error !== null
-    ? (error as Record<string, unknown>)[key]
-    : undefined;
+  return isRecord(error) ? error[key] : undefined;
 }
 
 function readStringProperty(error: unknown, key: string): string | undefined {
@@ -26,11 +19,11 @@ function readNumberProperty(error: unknown, key: string): number | undefined {
 
 function readNestedErrorMessage(value: unknown): string | undefined {
   const error = readRecordProperty(value, "error");
-  if (typeof error !== "object" || error === null) {
+  if (!isRecord(error)) {
     return undefined;
   }
 
-  const message = (error as Record<string, unknown>).message;
+  const message = error.message;
   return typeof message === "string" && message.length > 0 ? message : undefined;
 }
 

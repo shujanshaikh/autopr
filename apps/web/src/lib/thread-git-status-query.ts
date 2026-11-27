@@ -1,13 +1,8 @@
+import { threadApi } from "@autopr/shared/web-api";
 import type { ThreadGitStatus } from "@autopr/backend/convex/lib/gitStatus";
 import { useQuery } from "@tanstack/react-query";
 
-interface GitStatusResponse {
-  status?: ThreadGitStatus;
-  error?: {
-    code: string;
-    message: string;
-  };
-}
+import { fetchJson } from "#/lib/fetch-json";
 
 export function threadGitStatusQueryKey(projectId: string, threadId: string) {
   return ["thread", projectId, threadId, "git-status"] as const;
@@ -30,38 +25,36 @@ export function resolveThreadBranchLabel(options: {
     : verifiedBranch;
 }
 
-export function useThreadGitStatusQuery(options: {
+/** Live Git status for a thread, seeded from the status Convex last persisted. */
+export function useThreadGitStatus(options: {
   projectId: string;
   threadId: string;
-  persistedStatus?: ThreadGitStatus;
-  invalidatedAt?: number;
-  enabled?: boolean;
-  refetchInterval?: number | false;
+  thread?: { gitStatus?: ThreadGitStatus; gitStatusInvalidatedAt?: number } | null;
+  enabled: boolean;
 }) {
-  const persistedStatusIsOutdated = options.invalidatedAt !== undefined
-    && options.invalidatedAt > (options.persistedStatus?.checkedAt ?? 0);
+  const persistedStatus = options.thread?.gitStatus;
+  const invalidatedAt = options.thread?.gitStatusInvalidatedAt;
+  const persistedStatusIsOutdated = invalidatedAt !== undefined
+    && invalidatedAt > (persistedStatus?.checkedAt ?? 0);
 
   return useQuery({
     queryKey: [
       ...threadGitStatusQueryKey(options.projectId, options.threadId),
-      options.invalidatedAt ?? 0,
+      invalidatedAt ?? 0,
     ],
-    enabled: options.enabled ?? true,
+    enabled: options.enabled,
     queryFn: async () => {
-      const response = await fetch(
-        `/api/project/${encodeURIComponent(options.projectId)}/thread/${encodeURIComponent(options.threadId)}?gitStatus=1&refresh=1`,
+      const body = await fetchJson<{ status?: ThreadGitStatus }>(
+        threadApi(options.projectId, options.threadId, "?gitStatus=1"),
+        { errorMessage: "Could not refresh Git status." },
       );
-      const body = (await response.json().catch(() => ({}))) as GitStatusResponse;
-      if (!response.ok || !body.status) {
-        throw new Error(body.error?.message ?? "Could not refresh Git status.");
-      }
+      if (!body.status) throw new Error("Could not refresh Git status.");
       return body.status;
     },
-    initialData: options.persistedStatus,
-    initialDataUpdatedAt: persistedStatusIsOutdated ? 0 : options.persistedStatus?.checkedAt,
+    initialData: persistedStatus,
+    initialDataUpdatedAt: persistedStatusIsOutdated ? 0 : persistedStatus?.checkedAt,
     staleTime: 10_000,
     retry: false,
-    refetchInterval: options.refetchInterval,
     refetchOnWindowFocus: true,
   });
 }

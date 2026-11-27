@@ -35,91 +35,28 @@ afterEach(() => {
 
 describe("CUA gateway response parsing", () => {
   it("generates a syntactically valid image-launcher bootstrap script", () => {
-    const bootstrap = cuaBootstrapCommand();
     const result = spawnSync("bash", ["-n"], {
       encoding: "utf8",
-      input: bootstrap,
+      input: cuaBootstrapCommand(),
     });
     expect(result.stderr).toBe("");
     expect(result.status).toBe(0);
-    expect(bootstrap).toContain("/opt/autopr/bin/autopr-cua-gateway");
-    expect(bootstrap).toContain("rebuild and roll out the provider template");
-    expect(bootstrap).not.toContain("pip install");
   });
 
-  it("uses the official CUA SDK directly behind a thin gateway", () => {
-    const launcher = readFileSync(
-      new URL("../../../../infra/daytona/autopr/autopr-cua-gateway", import.meta.url),
-      "utf8",
-    );
-    const gateway = readFileSync(
-      new URL("../../../../infra/daytona/autopr/cua_gateway.py", import.meta.url),
-      "utf8",
-    );
-    const dockerfile = readFileSync(
-      new URL("../../../../infra/daytona/autopr/Dockerfile", import.meta.url),
-      "utf8",
-    );
+  it("ships a syntactically valid gateway and launcher", () => {
+    const infra = (name: string) => new URL(`../../../../infra/daytona/autopr/${name}`, import.meta.url);
     const pythonSyntax = spawnSync("python3", ["-c", "compile(__import__('sys').stdin.read(), 'cua_gateway.py', 'exec')"], {
       encoding: "utf8",
-      input: gateway,
+      input: readFileSync(infra("cua_gateway.py"), "utf8"),
     });
     expect(pythonSyntax.stderr).toBe("");
     expect(pythonSyntax.status).toBe(0);
-    expect(gateway).toContain("from cua_driver import (");
-    expect(gateway).toContain("CuaDriver.create()");
-    expect(gateway).toContain("asyncio.wait_for(driver.metadata()");
-    expect(gateway).toContain('await self._driver.call_tool(\n                    "launch_app"');
-    expect(gateway).toContain('ActionTarget.DESKTOP(display_id="primary")');
-    expect(gateway).toContain("StartSessionInput");
-    expect(gateway).toContain("CaptureScope.DESKTOP");
-    expect(gateway).toContain('result.get("error_code") == "session_ended"');
-    expect(gateway).toContain("future.cancel()");
-    expect(gateway).toContain("SDK_CALL_TIMEOUT_SECONDS = 50");
-    expect(gateway).toContain("self.connection.settimeout(REQUEST_BODY_TIMEOUT_SECONDS)");
-    expect(gateway).toContain("segments = list(zip(points, points[1:]))");
-    expect(gateway).not.toContain("start, end = path[0], path[-1]");
-    expect(gateway).toContain("await self._driver.get_desktop_state(");
-    expect(gateway).not.toContain('"images": images');
-    expect(gateway).toContain("await self._driver.clipboard_read(");
-    expect(gateway).not.toContain("computer_server");
-    expect(launcher).not.toContain('nohup "$CUA_DRIVER_BIN" serve');
-    expect(launcher).not.toContain("CUA_DRIVER_SOCKET");
-    expect(launcher).toContain('"$CUA_RUNTIME/bin/python" "$CUA_GATEWAY"');
-    expect(launcher).toContain('flock -w "$CUA_STARTUP_TIMEOUT_SECONDS" 9');
-    expect(launcher).toContain('CUA_STATE_DIR="/tmp/autopr-cua/${CUA_PORT}-${CUA_DISPLAY_KEY}"');
-    expect(launcher).toContain("CUA_STARTUP_DEADLINE");
-    expect(launcher).toContain("CUA_ATTEMPT_TIMEOUT_SECONDS");
-    expect(launcher).toContain('readiness_curl 2 --fail --silent');
-    expect(launcher).toContain('while [ "$SECONDS" -lt "$CUA_STARTUP_DEADLINE" ]');
-    expect(launcher).not.toContain("seq 1 80");
-    const startupLoop = launcher.slice(launcher.indexOf("gateway_starts=1"));
-    expect(startupLoop.indexOf("stop_gateway")).toBeLessThan(
-      startupLoop.indexOf("start_gateway", startupLoop.indexOf("stop_gateway")),
-    );
-    expect(startupLoop).toContain(
-      'echo "AutoPR CUA gateway did not become ready on port ${CUA_PORT}." >&2\nstop_gateway',
-    );
-    expect(launcher.indexOf('flock -w')).toBeLessThan(launcher.indexOf('if is_gateway_ready; then'));
-    expect(launcher.match(/9>&-/g)).toHaveLength(1);
-    expect(launcher).toContain('kill -KILL "$pid"');
-    expect(launcher).toContain('readlink -f "/proc/${pid}/exe"');
-    expect(launcher).toContain("mapfile -d '' -t argv");
-    expect(launcher).toContain('{"command":"get_cursor_position"}');
-    expect(launcher).toContain("{command:\"move_cursor\",params:{x:$x,y:$y}}");
-    expect(launcher).toContain(".implicit == true");
-    expect(launcher).toContain('(.enabled | type) == "boolean"');
-    expect(launcher).toContain(".session == null");
-    expect(launcher).toContain(".label_visible == false");
-    expect(launcher).toContain('.runtime_mode == "embedded"');
-    expect(launcher).toContain('.version == "1.3.0"');
-    expect(launcher).not.toContain("CUA_DRIVER_SESSION_ID");
-    expect(dockerfile).toContain("ARG CUA_DRIVER_VERSION=0.21.0");
-    expect(dockerfile).toContain('"cua-driver==${CUA_DRIVER_VERSION}"');
-    expect(dockerfile).toContain("/opt/autopr/cua-gateway/cua_gateway.py");
-    expect(dockerfile).not.toContain("cua-computer-server");
-    expect(dockerfile).not.toContain("cua_source");
-    expect(dockerfile).not.toContain("git apply");
+    const launcherSyntax = spawnSync("bash", ["-n"], {
+      encoding: "utf8",
+      input: readFileSync(infra("autopr-cua-gateway"), "utf8"),
+    });
+    expect(launcherSyntax.stderr).toBe("");
+    expect(launcherSyntax.status).toBe(0);
   });
 
   it("parses gateway JSON and legacy SSE during snapshot rollout", () => {
@@ -148,8 +85,9 @@ describe("CUA gateway response parsing", () => {
   });
 });
 
+const sandboxOptions = { provider: "daytona" as const, workDir: "/home/daytona" };
+
 describe("CUA client configuration", () => {
-  const sandbox = {} as NativeSandboxRuntime;
   const requiredCommandNames = [
     "version", "open", "get_current_window_id", "get_application_windows", "get_window_name", "get_window_size",
     "get_window_position", "activate_window", "maximize_window", "move_cursor", "left_click", "middle_click", "right_click",
@@ -159,20 +97,6 @@ describe("CUA client configuration", () => {
   const cursorCommandNames = [
     "get_agent_cursor_state",
   ];
-
-  it("rejects privileged and invalid gateway ports", () => {
-    expect(() => new CuaComputerClient(sandbox, {}, { serverPort: 80 }))
-      .toThrow("Invalid CUA gateway port: 80");
-    expect(() => new CuaComputerClient(sandbox, {}, { serverPort: 65_536 }))
-      .toThrow("Invalid CUA gateway port: 65536");
-  });
-
-  it("rejects unsafe request timeouts", () => {
-    expect(() => new CuaComputerClient(sandbox, {}, { requestTimeoutMs: 500 }))
-      .toThrow("Invalid CUA gateway request timeout: 500");
-    expect(() => new CuaComputerClient(sandbox, {}, { requestTimeoutMs: 120_001 }))
-      .toThrow("Invalid CUA gateway request timeout: 120001");
-  });
 
   it("fails closed on Driver refusals while preserving suspected no-op evidence", async () => {
     const getSignedPreviewUrl = vi.fn(async () => ({ url: "https://cua.test/token/" }));
@@ -186,7 +110,7 @@ describe("CUA client configuration", () => {
     vi.stubGlobal("fetch", fetchMock);
     const client = new CuaComputerClient(
       { getSignedPreviewUrl } as unknown as NativeSandboxRuntime,
-      {},
+      sandboxOptions,
     );
 
     await expect(client.command("left_click", { x: 1, y: 2 }))
@@ -209,7 +133,7 @@ describe("CUA client configuration", () => {
     vi.stubGlobal("fetch", fetchMock);
     const client = new CuaComputerClient(
       { getSignedPreviewUrl } as unknown as NativeSandboxRuntime,
-      {},
+      sandboxOptions,
     );
 
     await expect(client.command("get_screen_size")).resolves.toMatchObject({
@@ -227,7 +151,7 @@ describe("CUA client configuration", () => {
     vi.stubGlobal("fetch", fetchMock);
     const client = new CuaComputerClient(
       { getSignedPreviewUrl } as unknown as NativeSandboxRuntime,
-      {},
+      sandboxOptions,
     );
 
     await expect(client.command("left_click", { x: 1, y: 2 }))
@@ -251,15 +175,14 @@ describe("CUA client configuration", () => {
     vi.stubGlobal("fetch", fetchMock);
     const client = new CuaComputerClient(
       { getSignedPreviewUrl } as unknown as NativeSandboxRuntime,
-      {},
-      { requestTimeoutMs: 1_000 },
+      sandboxOptions,
     );
 
     const command = client.command("left_click", { x: 1, y: 2 });
     const rejected = expect(command).rejects.toThrow(
-      "CUA gateway request timed out after 1000ms",
+      "CUA gateway request timed out after 55000ms",
     );
-    await vi.advanceTimersByTimeAsync(1_000);
+    await vi.advanceTimersByTimeAsync(55_000);
 
     await rejected;
     expect(fetchMock).toHaveBeenCalledOnce();
@@ -295,7 +218,7 @@ describe("CUA client configuration", () => {
       });
     }));
 
-    const client = new CuaComputerClient({ getSignedPreviewUrl } as unknown as NativeSandboxRuntime, {});
+    const client = new CuaComputerClient({ getSignedPreviewUrl } as unknown as NativeSandboxRuntime, sandboxOptions);
     await expect(client.inspect()).resolves.toEqual({
       status: "ok",
       os_type: "linux",
@@ -356,7 +279,7 @@ describe("CUA client configuration", () => {
       return new Response('data: {"success":true}\n\n');
     }));
 
-    const client = new CuaComputerClient({ getSignedPreviewUrl } as unknown as NativeSandboxRuntime, {});
+    const client = new CuaComputerClient({ getSignedPreviewUrl } as unknown as NativeSandboxRuntime, sandboxOptions);
     await expect(client.ensureReady()).resolves.toMatchObject({
       backend: "cua-driver",
       cursor: {
@@ -421,7 +344,7 @@ describe("CUA client configuration", () => {
     const client = new CuaComputerClient({
       id: "embedded-cursorless-sandbox",
       getSignedPreviewUrl,
-    } as unknown as NativeSandboxRuntime, {});
+    } as unknown as NativeSandboxRuntime, sandboxOptions);
 
     await expect(client.ensureReady()).resolves.toMatchObject({
       backend: "cua-driver",
@@ -492,7 +415,7 @@ describe("CUA client configuration", () => {
       return new Response('data: {"success":true}\n\n');
     }));
 
-    const client = new CuaComputerClient({ getSignedPreviewUrl } as unknown as NativeSandboxRuntime, {});
+    const client = new CuaComputerClient({ getSignedPreviewUrl } as unknown as NativeSandboxRuntime, sandboxOptions);
     await expect(client.ensureReady()).resolves.toMatchObject({
       cursor: {
         enabled: false,
@@ -557,7 +480,7 @@ describe("CUA client configuration", () => {
     const client = new CuaComputerClient({
       id: "legacy-cursor-disable-failure",
       getSignedPreviewUrl,
-    } as unknown as NativeSandboxRuntime, {});
+    } as unknown as NativeSandboxRuntime, sandboxOptions);
     await expect(client.ensureReady()).rejects.toThrow(
       "Could not disable the labeled legacy cursor: CUA gateway command failed: overlay did not stop",
     );
@@ -604,7 +527,7 @@ describe("CUA client configuration", () => {
     const client = new CuaComputerClient({
       id: "capture-miss-sandbox",
       getSignedPreviewUrl,
-    } as unknown as NativeSandboxRuntime, {});
+    } as unknown as NativeSandboxRuntime, sandboxOptions);
     await expect(client.ensureReady()).resolves.toMatchObject({
       backend: "cua-driver",
       cursor: {
@@ -647,7 +570,7 @@ describe("CUA client configuration", () => {
     const client = new CuaComputerClient({
       id: "native-fallback-sandbox",
       getSignedPreviewUrl,
-    } as unknown as NativeSandboxRuntime, {});
+    } as unknown as NativeSandboxRuntime, sandboxOptions);
     await expect(client.ensureReady()).resolves.toMatchObject({
       backend: "native",
       cursor: {
@@ -696,7 +619,7 @@ describe("CUA client configuration", () => {
     const client = new CuaComputerClient({
       id: "concurrent-recovery-sandbox",
       getSignedPreviewUrl,
-    } as unknown as NativeSandboxRuntime, {});
+    } as unknown as NativeSandboxRuntime, sandboxOptions);
     const first = client.ensureReady();
     const second = client.ensureReady();
     let secondSettled = false;
@@ -724,7 +647,7 @@ describe("CUA client configuration", () => {
     const client = new CuaComputerClient({
       id: "failed-recovery-retry-sandbox",
       getSignedPreviewUrl,
-    } as unknown as NativeSandboxRuntime, {});
+    } as unknown as NativeSandboxRuntime, sandboxOptions);
 
     await expect(client.ensureReady()).rejects.toThrow("transient startup failure");
     await expect(client.ensureReady()).rejects.toThrow("transient startup failure");

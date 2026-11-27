@@ -3,7 +3,7 @@ import { ChatGPTAuthError } from "./errors.ts";
 import { parseJson, safeText } from "./internal/http.ts";
 import { requestSignal } from "./internal/request-signal.ts";
 import { deriveAccountId, getTokenExpiry } from "./jwt.ts";
-import type { ChatGPTTokens, PkcePair } from "./types.ts";
+import type { ChatGPTTokens } from "./types.ts";
 
 interface RawTokenResponse {
   access_token?: string;
@@ -28,29 +28,6 @@ function toTokens(raw: RawTokenResponse, previousRefreshToken?: string): ChatGPT
         ? Date.now() + raw.expires_in * 1000
         : getTokenExpiry(raw.access_token),
   };
-}
-
-/**
- * Builds the authorization URL for the loopback (redirect) PKCE flow. Prefer
- * the device-code flow for cloud/serverless — this one needs a loopback
- * listener and only works when the user is on the same machine.
- */
-export function createAuthorizationUrl(
-  config: ResolvedConfig,
-  params: { redirectUri: string; pkce: PkcePair; state: string },
-): string {
-  const url = new URL(config.authorizeUrl);
-  url.searchParams.set("response_type", "code");
-  url.searchParams.set("client_id", config.clientId);
-  url.searchParams.set("redirect_uri", params.redirectUri);
-  url.searchParams.set("scope", config.scope);
-  url.searchParams.set("code_challenge", params.pkce.challenge);
-  url.searchParams.set("code_challenge_method", "S256");
-  url.searchParams.set("state", params.state);
-  url.searchParams.set("id_token_add_organizations", "true");
-  url.searchParams.set("codex_cli_simplified_flow", "true");
-  url.searchParams.set("originator", config.originator);
-  return url.toString();
 }
 
 /** Exchanges an authorization code (+ PKCE verifier) for tokens. */
@@ -154,9 +131,8 @@ export async function refreshTokens(
 function extractErrorCode(body: string): string | undefined {
   try {
     const parsed = JSON.parse(body);
-    if (parsed && typeof parsed.error === "string") return parsed.error;
+    return parsed && typeof parsed.error === "string" ? parsed.error : undefined;
   } catch {
-    // not JSON — ignore
+    return undefined;
   }
-  return undefined;
 }

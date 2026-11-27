@@ -2,14 +2,13 @@ import type { ThreadGitStatus } from "@autopr/backend/convex/lib/gitStatus";
 import { cn } from "@autopr/ui/lib/utils";
 import { GitBranch, Loader2, RefreshCw } from "lucide-react";
 
-import { resolveThreadBranchLabel, useThreadGitStatusQuery } from "#/lib/thread-git-status-query";
+import { resolveThreadBranchLabel, useThreadGitStatus } from "#/lib/thread-git-status-query";
 
 interface ThreadGitStatusIndicatorProps {
   projectId: string;
   threadId: string;
-  persistedStatus?: ThreadGitStatus;
+  thread: { gitStatus?: ThreadGitStatus; gitStatusInvalidatedAt?: number };
   expectedBranch?: string;
-  invalidatedAt?: number;
   enabled: boolean;
 }
 
@@ -73,20 +72,12 @@ function Divider() {
 export function ThreadGitStatusIndicator({
   projectId,
   threadId,
-  persistedStatus,
+  thread,
   expectedBranch,
-  invalidatedAt,
   enabled,
 }: ThreadGitStatusIndicatorProps) {
-  const query = useThreadGitStatusQuery({
-    projectId,
-    threadId,
-    persistedStatus,
-    invalidatedAt,
-    enabled,
-    refetchInterval: false,
-  });
-  const status = query.data ?? persistedStatus;
+  const query = useThreadGitStatus({ projectId, threadId, thread, enabled });
+  const status = query.data ?? thread.gitStatus;
 
   if (!status) {
     return (
@@ -102,7 +93,7 @@ export function ThreadGitStatusIndicator({
   const branch = resolveThreadBranchLabel({
     status,
     expectedBranch,
-    invalidatedAt,
+    invalidatedAt: thread.gitStatusInvalidatedAt,
     readFailed: query.isError,
   }) ?? "unknown branch";
   const aheadCount = status.aheadCount ?? 0;

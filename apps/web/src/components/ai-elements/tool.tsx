@@ -5,74 +5,43 @@ import {
 } from "@autopr/ui/components/collapsible";
 import { cn } from "@autopr/ui/lib/utils";
 import { useControllableState } from "@radix-ui/react-use-controllable-state";
-import type { DynamicToolUIPart, ToolUIPart } from "ai";
 import { ChevronRight } from "lucide-react";
-import type { BundledLanguage } from "shiki";
 import type { ComponentProps, ReactNode } from "react";
 import { Fragment, isValidElement, useCallback, useEffect, useState } from "react";
+import type { BundledLanguage } from "shiki";
 
+import { collectDemoRecordings, type DemoRecordingMetadata } from "@autopr/shared/agent-contract";
+import { formatRecordingDuration, recordingDisplayTitle } from "@autopr/shared/assistant-message-metadata";
 import {
-  computerContentOutputToContentDetails,
-  isDemoRecordingMetadata,
-  type DemoRecordingMetadata,
-} from "@/lib/chat-messages";
-import { FileTypeIcon, pathParts } from "@/lib/file-type-icon";
+  bashCommandFromInput,
+  bashHeaderLabel,
+  displayToolLabel,
+  fileOperationLabel,
+  formatPrimitive,
+  formatToolSummaryLine,
+  isContentDetailsOutput,
+  isShallowDisplayable,
+  isToolDiffPayload,
+  shallowEntries,
+  shortDirectory,
+  type ToolDiffPayload,
+} from "@autopr/shared/tool-parts";
+
+import { computerContentOutputToContentDetails } from "#/lib/chat-messages";
+import { fetchJson } from "#/lib/fetch-json";
+import { FileTypeIcon, pathParts } from "#/lib/file-type-icon";
+import { isRecord } from "@autopr/shared/is-record";
+import {
+  computerRecordingLabel,
+  languageFromPathOrCode,
+  PLAIN_TEXT_LANG,
+  type ToolPart,
+} from "#/lib/tool-parts";
 import { CodeBlock } from "./code-block";
 import { PierreDiffView, usePierreDiffPreferences } from "./pierre-diff-view";
 import { Shimmer } from "./shimmer";
 
-const PLAIN_TEXT_LANG = "text" as BundledLanguage;
 const STREAMING_CODE_PREVIEW_MAX_CHARS = 80_000;
-
-const LANGUAGE_BY_BASENAME: Record<string, BundledLanguage> = {
-  ".env": "dotenv",
-  "dockerfile": "dockerfile",
-  "makefile": "makefile",
-};
-
-const LANGUAGE_BY_EXTENSION: Record<string, BundledLanguage> = {
-  bash: "bash",
-  c: "c",
-  cc: "cpp",
-  cjs: "javascript",
-  cpp: "cpp",
-  cs: "csharp",
-  css: "css",
-  cts: "typescript",
-  cxx: "cpp",
-  dockerfile: "dockerfile",
-  env: "dotenv",
-  fish: "fish",
-  go: "go",
-  h: "c",
-  hpp: "cpp",
-  html: "html",
-  java: "java",
-  js: "javascript",
-  json: "json",
-  jsonc: "jsonc",
-  jsx: "jsx",
-  kt: "kotlin",
-  kts: "kotlin",
-  md: "markdown",
-  mdx: "mdx",
-  mjs: "javascript",
-  mts: "typescript",
-  php: "php",
-  py: "python",
-  rb: "ruby",
-  rs: "rust",
-  scss: "scss",
-  sh: "bash",
-  sql: "sql",
-  swift: "swift",
-  toml: "toml",
-  ts: "typescript",
-  tsx: "tsx",
-  yaml: "yaml",
-  yml: "yaml",
-  zsh: "zsh",
-};
 
 export type ToolProps = ComponentProps<typeof Collapsible>;
 
@@ -109,243 +78,8 @@ export const Tool = ({
   );
 };
 
-export type ToolPart = ToolUIPart | DynamicToolUIPart;
-
 function isToolStreamingState(state: ToolPart["state"]): boolean {
   return state === "input-streaming" || state === "input-available";
-}
-
-function isRecord(v: unknown): v is Record<string, unknown> {
-  return typeof v === "object" && v !== null && !Array.isArray(v);
-}
-
-/** e.g. tool-read → read; dynamic-tool + name → name */
-export function toolSlugFromPart(type: string, toolName?: string): string {
-  if (type === "dynamic-tool" && toolName) {
-    return toolName;
-  }
-  const parts = type.split("-");
-  if (parts[0] === "tool" && parts.length > 1) {
-    return parts.slice(1).join("-");
-  }
-  return parts.slice(1).join("-") || type;
-}
-
-/** Primary tools that get full expandable rendering */
-const PRIMARY_TOOL_SLUGS = new Set(["edit", "write", "bash", "computer"]);
-
-/** Returns true if the tool is an "explore" tool (read-only, search, etc.) */
-export function isExploreTool(type: string, toolName?: string): boolean {
-  const slug = toolSlugFromPart(type, toolName);
-  return !PRIMARY_TOOL_SLUGS.has(slug);
-}
-
-function pathBasename(path: string): string {
-  const t = path.replace(/\/+$/, "") || path;
-  const i = t.lastIndexOf("/");
-  const n = i === -1 ? t : t.slice(i + 1);
-  return n || "/";
-}
-
-function languageFromPath(path: unknown): BundledLanguage {
-  if (typeof path !== "string") {
-    return PLAIN_TEXT_LANG;
-  }
-
-  const basename = pathBasename(path).toLowerCase();
-  if (basename === ".env" || basename.startsWith(".env.")) {
-    return "dotenv";
-  }
-  if (basename === "dockerfile" || basename.startsWith("dockerfile.")) {
-    return "dockerfile";
-  }
-
-  const basenameLanguage = LANGUAGE_BY_BASENAME[basename];
-  if (basenameLanguage) {
-    return basenameLanguage;
-  }
-
-  const extension = basename.includes(".") ? basename.slice(basename.lastIndexOf(".") + 1) : "";
-  return LANGUAGE_BY_EXTENSION[extension] ?? PLAIN_TEXT_LANG;
-}
-
-function languageFromCode(code: string): BundledLanguage {
-  const trimmed = code.trimStart();
-  if (!trimmed) {
-    return PLAIN_TEXT_LANG;
-  }
-
-  const firstLine = trimmed.split(/\r?\n/, 1)[0] ?? "";
-  if (/^#!.*\b(?:bash|sh|zsh)\b/.test(firstLine)) {
-    return "bash";
-  }
-  if (trimmed.startsWith("{") || trimmed.startsWith("[")) {
-    return "json";
-  }
-  if (/^</.test(trimmed) && /<\/?[a-z][\s>/]/i.test(trimmed)) {
-    return "html";
-  }
-  if (
-    /\b(?:export|import)\s+(?:type\s+)?[\w{*]/.test(trimmed) ||
-    /\b(?:const|let|interface|type)\s+\w/.test(trimmed)
-  ) {
-    return "typescript";
-  }
-  if (/^[\w.-]+:\s+\S/m.test(trimmed) && !/[;{}]/.test(trimmed.slice(0, 500))) {
-    return "yaml";
-  }
-
-  return PLAIN_TEXT_LANG;
-}
-
-function languageFromPathOrCode(path: unknown, code: string): BundledLanguage {
-  const pathLanguage = languageFromPath(path);
-  return pathLanguage === PLAIN_TEXT_LANG ? languageFromCode(code) : pathLanguage;
-}
-
-function displayToolLabel(slug: string): string {
-  if (slug === "find") {
-    return "Glob";
-  }
-  if (!slug) {
-    return "Tool";
-  }
-  return slug.charAt(0).toUpperCase() + slug.slice(1);
-}
-
-function formatPrimitive(v: unknown): string {
-  if (v === null) {
-    return "null";
-  }
-  if (v === undefined) {
-    return "";
-  }
-  if (typeof v === "object") {
-    return JSON.stringify(v);
-  }
-  return String(v);
-}
-
-function shallowEntries(data: Record<string, unknown>): [string, unknown][] {
-  return Object.entries(data).filter(([, v]) => v !== undefined);
-}
-
-function isShallowDisplayable(data: Record<string, unknown>): boolean {
-  return shallowEntries(data).every(([, v]) => {
-    if (v === null) {
-      return true;
-    }
-    const t = typeof v;
-    return t === "string" || t === "number" || t === "boolean";
-  });
-}
-
-function formatToolSummaryLine(slug: string, input: unknown): string {
-  if (!isRecord(input)) {
-    return "";
-  }
-  const o = input;
-
-  switch (slug) {
-    case "read": {
-      const p = o.path;
-      return typeof p === "string" ? pathBasename(p) : "";
-    }
-    case "write":
-    case "edit": {
-      const p = o.path;
-      return typeof p === "string" ? pathBasename(p) : "";
-    }
-    case "ls": {
-      const p = o.path;
-      if (typeof p !== "string" || p === "" || p === ".") {
-        return ".";
-      }
-      return pathBasename(p) || p;
-    }
-    case "grep": {
-      const bits: string[] = [];
-      if (typeof o.path === "string") {
-        bits.push(o.path);
-      }
-      if (typeof o.pattern === "string") {
-        bits.push(`pattern=${o.pattern}`);
-      }
-      if (typeof o.glob === "string") {
-        bits.push(`include=${o.glob}`);
-      }
-      return bits.join(" ");
-    }
-    case "find": {
-      const bits: string[] = [];
-      if (typeof o.path === "string") {
-        bits.push(o.path);
-      }
-      if (typeof o.pattern === "string") {
-        bits.push(`pattern=${o.pattern}`);
-      }
-      return bits.join(" ");
-    }
-    case "bash": {
-      const c = o.command;
-      return typeof c === "string" ? c.replace(/\s+/g, " ").trim() : "";
-    }
-    case "sandboxInfo":
-      return "";
-    case "computer": {
-      return "";
-    }
-    default:
-      if (isShallowDisplayable(o)) {
-        return shallowEntries(o)
-          .map(([k, v]) => `${k}=${formatPrimitive(v)}`)
-          .join(" ");
-      }
-      return "";
-  }
-}
-
-function bashCommandFromInput(input: unknown): string {
-  if (!isRecord(input)) {
-    return "";
-  }
-
-  return typeof input.command === "string" ? input.command.trim() : "";
-}
-
-function bashHeaderLabel(input: unknown): string {
-  const command = bashCommandFromInput(input);
-  const normalized = command.replace(/\s+/g, " ").trim();
-
-  if (!normalized) {
-    return "Run shell command";
-  }
-
-  if (/\b(vite|dev)\b/.test(normalized) && /\b(run|npm|pnpm|bun|yarn)\b/.test(normalized)) {
-    return "Start dev server";
-  }
-
-  if (/\bcheck-types\b/.test(normalized)) {
-    return "Run typecheck";
-  }
-
-  if (/\b(test|vitest|jest|playwright)\b/.test(normalized)) {
-    return "Run tests";
-  }
-
-  if (/^(cat|sed|nl|tail|head)\b/.test(normalized)) {
-    return "Read file";
-  }
-
-  if (/^(rg|grep|find)\b/.test(normalized)) {
-    return "Search files";
-  }
-
-  if (/^(ls|pwd|git status)\b/.test(normalized)) {
-    return "Inspect workspace";
-  }
-
-  return "Run shell command";
 }
 
 function formatReadDetailsMeta(d: Record<string, unknown>): string | null {
@@ -394,139 +128,6 @@ function formatDetailsMetaLine(slug: string, details: Record<string, unknown>): 
   return null;
 }
 
-function isContentDetailsOutput(
-  v: unknown
-): v is { content: string; details: Record<string, unknown> } {
-  return isRecord(v) && typeof v.content === "string" && isRecord(v.details);
-}
-
-function computerActionTypes(input: unknown): string[] {
-  if (!isRecord(input)) {
-    return [];
-  }
-
-  const actionTypes: string[] = [];
-
-  if (Array.isArray(input.actions)) {
-    for (const action of input.actions) {
-      if (isRecord(action) && typeof action.type === "string") {
-        actionTypes.push(action.type);
-      }
-    }
-  }
-
-  if (typeof input.action === "string") {
-    actionTypes.push(input.action);
-  }
-
-  if (typeof input.type === "string") {
-    actionTypes.push(input.type);
-  }
-
-  return actionTypes;
-}
-
-function outputHasDemoRecording(output: unknown): boolean {
-  const contentDetails = computerContentOutputToContentDetails(output);
-  const details = contentDetails?.details ?? (isContentDetailsOutput(output) ? output.details : null);
-
-  if (!details) {
-    return false;
-  }
-
-  return demoRecordingsFromDetails(details).length > 0;
-}
-
-export function isComputerRecordingTool(
-  input: unknown,
-  output: unknown,
-  state: ToolPart["state"],
-): boolean {
-  const actionTypes = computerActionTypes(input);
-  const startsRecording = actionTypes.includes("start_recording");
-  const stopsRecording = actionTypes.includes("stop_recording");
-
-  if (startsRecording && !stopsRecording) {
-    return state !== "output-available";
-  }
-
-  return (
-    stopsRecording ||
-    outputHasDemoRecording(output)
-  );
-}
-
-function computerRecordingLabel(input: unknown, output: unknown, state: ToolPart["state"]): string {
-  const actionTypes = computerActionTypes(input);
-  const startsRecording = actionTypes.includes("start_recording");
-  const stopsRecording = actionTypes.includes("stop_recording");
-
-  if (
-    state === "output-available" &&
-    (stopsRecording || (!startsRecording && outputHasDemoRecording(output)))
-  ) {
-    return "Screen recorded";
-  }
-
-  return "Screen recording";
-}
-
-export type ToolDiffPayload = {
-  renderer: "pierre";
-  patch?: string;
-  patchOmitted?: boolean;
-  fileName?: string;
-  status?: "added" | "deleted" | "modified";
-  oldContent?: string | null;
-  newContent?: string;
-  /** True when the patch shows only the changed chunk, not the whole file. */
-  truncated?: boolean;
-};
-
-export function isToolDiffPayload(v: unknown): v is ToolDiffPayload {
-  if (!isRecord(v)) {
-    return false;
-  }
-
-  if (v.renderer !== "pierre") {
-    return false;
-  }
-
-  if ("patch" in v && typeof v.patch !== "string") {
-    return false;
-  }
-
-  if ("patchOmitted" in v && typeof v.patchOmitted !== "boolean") {
-    return false;
-  }
-
-  if (!("patch" in v) && typeof v.newContent !== "string") {
-    return false;
-  }
-
-  if ("newContent" in v && typeof v.newContent !== "string") {
-    return false;
-  }
-
-  if ("oldContent" in v && v.oldContent !== null && typeof v.oldContent !== "string") {
-    return false;
-  }
-
-  if ("status" in v && v.status !== "added" && v.status !== "deleted" && v.status !== "modified") {
-    return false;
-  }
-
-  if ("fileName" in v && typeof v.fileName !== "string") {
-    return false;
-  }
-
-  if ("truncated" in v && typeof v.truncated !== "boolean") {
-    return false;
-  }
-
-  return true;
-}
-
 function ToolDiffPartialNotice() {
   return (
     <div className="border border-border/60 bg-muted/20 px-3 py-1.5">
@@ -537,7 +138,7 @@ function ToolDiffPartialNotice() {
   );
 }
 
-export function ToolDiffView({
+function ToolDiffView({
   diff,
   pathLine,
   onAddLineContext,
@@ -629,37 +230,6 @@ function cleanRecordingText(value: string | undefined): string | undefined {
   return text ? text : undefined;
 }
 
-function titleFromRecordingFileName(fileName: string | undefined): string | undefined {
-  const baseName = fileName?.split(/[\\/]/).pop()?.replace(/\.[^.]+$/, "") ?? "";
-  const words = baseName.replace(/[_-]+/g, " ").replace(/\s+/g, " ").trim();
-
-  if (!words || /^[a-f0-9]{8,}$/i.test(words.replace(/\s+/g, ""))) {
-    return undefined;
-  }
-
-  return words.replace(/\b([a-z])/g, (letter) => letter.toUpperCase());
-}
-
-function recordingDisplayTitle(recording: DemoRecordingMetadata) {
-  return (
-    cleanRecordingText(recording.title) ??
-    titleFromRecordingFileName(recording.fileName) ??
-    "Demo Walkthrough"
-  );
-}
-
-function formatRecordingDuration(seconds: number) {
-  const roundedSeconds = Math.max(1, Math.round(seconds));
-  const minutes = Math.floor(roundedSeconds / 60);
-  const remainingSeconds = roundedSeconds % 60;
-
-  if (minutes === 0) {
-    return `${remainingSeconds}s`;
-  }
-
-  return `${minutes}:${String(remainingSeconds).padStart(2, "0")}`;
-}
-
 function recordingMetaLine(recording: DemoRecordingMetadata) {
   const details: string[] = [];
 
@@ -720,28 +290,13 @@ function DemoRecordingCard({
       setPrepareFailed(false);
 
       try {
-        const response = await fetch(
-          appendSearchParams(previewEndpoint, {
-            prepare: "1",
-            retry: String(prepareAttempt),
-            attempt: String(attempt),
-          }),
-          {
-            cache: "no-store",
-            credentials: "same-origin",
-            signal: controller.signal,
-          },
+        const data = await fetchJson<{ url?: unknown }>(
+          appendSearchParams(previewEndpoint, { prepare: "1" }),
+          { cache: "no-store", credentials: "same-origin", signal: controller.signal },
         );
-        const data = await response.json().catch(() => null);
-        const error = isRecord(data) && typeof data.error === "string"
-          ? data.error
-          : "Recording is still preparing.";
-        const nextPlaybackUrl = isRecord(data) && typeof data.url === "string"
-          ? data.url.trim()
-          : "";
-
-        if (!response.ok || !nextPlaybackUrl) {
-          throw new Error(error);
+        const nextPlaybackUrl = typeof data.url === "string" ? data.url.trim() : "";
+        if (!nextPlaybackUrl) {
+          throw new Error("Recording is still preparing.");
         }
 
         if (!cancelled) {
@@ -832,34 +387,6 @@ function DemoRecordingCard({
   );
 }
 
-function demoRecordingsFromDetails(details: Record<string, unknown>) {
-  const recordings: DemoRecordingMetadata[] = [];
-  const seenRecordingIds = new Set<string>();
-
-  const addRecording = (recording: DemoRecordingMetadata) => {
-    if (seenRecordingIds.has(recording.id)) {
-      return;
-    }
-
-    seenRecordingIds.add(recording.id);
-    recordings.push(recording);
-  };
-
-  if (isDemoRecordingMetadata(details.recording)) {
-    addRecording(details.recording);
-  }
-
-  if (Array.isArray(details.recordings)) {
-    for (const recording of details.recordings) {
-      if (isDemoRecordingMetadata(recording)) {
-        addRecording(recording);
-      }
-    }
-  }
-
-  return recordings;
-}
-
 function ContentDetailsBody({
   slug,
   content,
@@ -934,7 +461,7 @@ export const ToolRecordingOutput = ({
     return null;
   }
 
-  const demoRecordings = demoRecordingsFromDetails(details);
+  const demoRecordings = collectDemoRecordings(details);
 
   if (demoRecordings.length === 0) {
     return null;
@@ -988,38 +515,27 @@ function ToolStatusText({ state }: { state: ToolPart["state"] }) {
 }
 
 export type ToolHeaderProps = {
-  title?: string;
+  /** The tool's name, from the AI SDK getToolName. */
+  slug: string;
+  state: ToolPart["state"];
   className?: string;
   input?: unknown;
   output?: unknown;
-} & (
-  | { type: ToolUIPart["type"]; state: ToolUIPart["state"]; toolName?: never }
-  | {
-      type: DynamicToolUIPart["type"];
-      state: DynamicToolUIPart["state"];
-      toolName: string;
-    }
-);
+};
 
 export const ToolHeader = ({
   className,
-  title,
-  type,
+  slug,
   state,
-  toolName,
   input,
   output,
   ...props
 }: ToolHeaderProps) => {
-  const slug = toolSlugFromPart(type, type === "dynamic-tool" ? toolName : undefined);
-  const derivedName =
-    type === "dynamic-tool" ? toolName : type.split("-").slice(1).join("-");
-  const fallbackName = title ?? derivedName;
   const label = slug === "computer"
     ? computerRecordingLabel(input, output, state)
     : slug === "bash"
       ? bashHeaderLabel(input)
-    : title ? fallbackName : displayToolLabel(slug);
+    : displayToolLabel(slug);
   const summary = slug === "bash" || slug === "edit" || slug === "write"
     ? ""
     : formatToolSummaryLine(slug, input);
@@ -1061,7 +577,7 @@ export const ToolHeader = ({
         </span>
         {status}
         <span className="sr-only">
-          {fallbackName}, {statusLabel[state]}. Toggle for arguments and result.
+          {slug}, {statusLabel[state]}. Toggle for arguments and result.
         </span>
       </CollapsibleTrigger>
     );
@@ -1070,8 +586,8 @@ export const ToolHeader = ({
   if (slug === "edit" || slug === "write") {
     const filePath = pathFromToolInput(input) ?? "";
     const { name, dir } = pathParts(filePath || "file");
-    const displayDir = shortDir(dir);
-    const action = fileOpActionLabel(slug, state);
+    const displayDir = shortDirectory(dir);
+    const action = fileOperationLabel(slug, isToolStreamingState(state), state === "output-error");
     const failed = state === "output-error";
 
     return (
@@ -1146,7 +662,7 @@ export const ToolHeader = ({
           ? status
           : null}
         <span className="sr-only">
-          {action} {filePath || fallbackName}, {statusLabel[state]}. Toggle for arguments and result.
+          {action} {filePath || slug}, {statusLabel[state]}. Toggle for arguments and result.
         </span>
       </CollapsibleTrigger>
     );
@@ -1201,7 +717,7 @@ export const ToolHeader = ({
       </span>
       {status}
       <span className="sr-only">
-        {fallbackName}, {statusLabel[state]}. Toggle for arguments and result.
+        {slug}, {statusLabel[state]}. Toggle for arguments and result.
       </span>
     </CollapsibleTrigger>
   );
@@ -1329,25 +845,6 @@ function pathFromToolInput(input: unknown): string | undefined {
   return input.path;
 }
 
-/** Keep long absolute paths readable: last 2 segments only. */
-function shortDir(dir: string) {
-  if (!dir) return "";
-  const parts = dir.replace(/\\/g, "/").split("/").filter(Boolean);
-  if (parts.length <= 2) return parts.join("/");
-  return parts.slice(-2).join("/");
-}
-
-function fileOpActionLabel(slug: "edit" | "write", state: ToolPart["state"]): string {
-  if (slug === "write") {
-    if (isToolStreamingState(state)) return "Writing";
-    if (state === "output-error") return "Write failed";
-    return "Created";
-  }
-  if (isToolStreamingState(state)) return "Editing";
-  if (state === "output-error") return "Edit failed";
-  return "Edited";
-}
-
 function editPreviewsFromInput(input: unknown) {
   if (!isRecord(input) || !Array.isArray(input.edits)) {
     return [];
@@ -1374,20 +871,17 @@ function editPreviewsFromInput(input: unknown) {
 
 export type ToolInputProps = ComponentProps<"div"> & {
   input: ToolPart["input"];
-  state?: ToolPart["state"];
-  toolType?: string;
-  toolName?: string;
+  state: ToolPart["state"];
+  slug: string;
 };
 
 export const ToolInput = ({
   className,
   input,
   state,
-  toolType = "",
-  toolName,
+  slug,
   ...props
 }: ToolInputProps) => {
-  const slug = toolSlugFromPart(toolType, toolName);
   if ((slug === "write" || slug === "edit") && state !== "output-available") {
     const path = pathFromToolInput(input);
     if (slug === "write") {
@@ -1471,8 +965,7 @@ export const ToolInput = ({
 export type ToolOutputProps = ComponentProps<"div"> & {
   output: ToolPart["output"];
   errorText: ToolPart["errorText"];
-  toolType?: string;
-  toolName?: string;
+  slug: string;
   recordingPlaybackBasePath?: string;
 };
 
@@ -1480,19 +973,14 @@ export const ToolOutput = ({
   className,
   output,
   errorText,
-  toolType = "",
-  toolName,
+  slug,
   recordingPlaybackBasePath,
   ...props
 }: ToolOutputProps) => {
-  if (!(output || errorText)) {
-    const slug = toolSlugFromPart(toolType, toolName);
-    if (slug !== "bash") {
-      return null;
-    }
+  if (!(output || errorText) && slug !== "bash") {
+    return null;
   }
 
-  const slug = toolSlugFromPart(toolType, toolName);
   const computerContentDetails = slug === "computer" ? computerContentOutputToContentDetails(output) : null;
 
   if (!errorText && computerContentDetails) {
@@ -1576,15 +1064,13 @@ export const ToolOutput = ({
 /* ─── Explore tool: lightweight non-expandable row ──────────────────── */
 
 export type ExploreToolRowProps = {
-  type: string;
-  toolName?: string;
+  slug: string;
   input?: unknown;
   state: ToolPart["state"];
 };
 
 /** A single flat line for an explore tool — not expandable, just shows label + summary. */
-export const ExploreToolRow = ({ type, toolName, input, state }: ExploreToolRowProps) => {
-  const slug = toolSlugFromPart(type, type === "dynamic-tool" ? toolName : undefined);
+export const ExploreToolRow = ({ slug, input, state }: ExploreToolRowProps) => {
   const label = displayToolLabel(slug);
   const summary = formatToolSummaryLine(slug, input);
   const streaming = isToolStreamingState(state);

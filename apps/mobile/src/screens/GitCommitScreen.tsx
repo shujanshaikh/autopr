@@ -1,4 +1,5 @@
 import type { GitChangedFile } from "@autopr/backend/convex/lib/gitStatus";
+import { threadGitActionLabels, type ThreadGitAction } from "@autopr/backend/convex/lib/threadGitActions";
 import type { NativeStackScreenProps } from "@react-navigation/native-stack";
 import { CircleCheckBig } from "lucide-react-native";
 import { useCallback, useLayoutEffect, useState } from "react";
@@ -11,7 +12,7 @@ import { KeyboardAvoidingScreen } from "../components/KeyboardAvoidingScreen";
 import { ErrorNotice, LoadingState } from "../components/ui";
 import { useAppTheme } from "../hooks/useAppTheme";
 import { useThreadGit } from "../hooks/useThreadGit";
-import { changedFileTotals, threadGitActionLabels, type ThreadGitAction } from "../lib/gitActions";
+import { changedFileTotals } from "../lib/gitActions";
 import type { RootStackParamList } from "../types";
 
 type Props = NativeStackScreenProps<RootStackParamList, "GitCommit">;
@@ -48,7 +49,7 @@ export function GitCommitScreen({ navigation, route }: Props) {
     navigation.setOptions({ title: "Commit changes" });
   }, [navigation]);
 
-  // The web pairs a plain commit with whichever combined action fits the branch:
+  // A plain commit is paired with whichever combined action fits the branch:
   // "commit & push" once a PR exists, otherwise the full commit/push/PR run.
   const shipAction: ThreadGitAction = resolution.actions.commit_push_create_pr.enabled
     ? "commit_push_create_pr"

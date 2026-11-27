@@ -3,7 +3,7 @@ import {
   sandboxProviderLabel,
   sandboxProviders,
   type SandboxProvider,
-} from "@autopr/backend/convex/lib/sandboxProvider";
+} from "@autopr/config/sandbox-providers";
 import * as WebBrowser from "expo-web-browser";
 import { Check, GitBranch, GitFork, Lock, Search, X } from "lucide-react-native";
 import { memo, useCallback, useMemo, useState } from "react";
@@ -18,7 +18,6 @@ import {
 } from "react-native";
 import { SafeAreaView } from "react-native-safe-area-context";
 
-import { webRequest } from "../api/web";
 import { ErrorNotice, LoadingState, PrimaryButton, SecondaryButton } from "../components/ui";
 import { mobileConfig } from "../config";
 import { useAppTheme } from "../hooks/useAppTheme";
@@ -96,23 +95,21 @@ export function AddProjectScreen({ navigation }: Props) {
   const repositories = useWebQuery<{ repositories: GitHubRepository[] }>(
     ["github", "repositories"],
     "/api/github/repositories",
-    { retry: false },
   );
   const branches = useWebQuery<{ branches: GitHubBranch[] }>(
     ["github", "branches", repository?.owner, repository?.name],
     repository
       ? `/api/github/repositories/${encodeURIComponent(repository.owner)}/${encodeURIComponent(repository.name)}/branches`
-      : "/api/github/repositories/_/_/branches",
-    { enabled: Boolean(repository), retry: false },
+      : null,
   );
   const create = useWebMutation(
-    async (_: void, token) => {
+    async (_: void, request) => {
       if (!repository || !branch) throw new Error("Choose a repository and branch.");
-      return await webRequest<{
+      return await request<{
         projectId: string;
         sandboxStatus: string;
         error?: string;
-      }>("/api/projects/from-github", token, {
+      }>("/api/projects/from-github", {
         method: "POST",
         body: JSON.stringify({ repository, branch, sandboxProvider }),
       });

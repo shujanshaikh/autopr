@@ -1,5 +1,9 @@
+import { api } from "@autopr/backend/convex/_generated/api";
+import { useAction } from "convex/react";
+import { useCallback, useMemo, useSyncExternalStore } from "react";
+
 export const DESKTOP_PREVIEW_HEARTBEAT_MS = 5 * 60 * 1_000;
-export const DESKTOP_PREVIEW_REFRESH_MARGIN_MS = 30_000;
+const DESKTOP_PREVIEW_REFRESH_MARGIN_MS = 30_000;
 
 const DESKTOP_PREVIEW_RETRY_DELAYS_MS = [250, 500, 1_000] as const;
 const desktopActivitySubscriptions = new Map<string, {
@@ -7,21 +11,21 @@ const desktopActivitySubscriptions = new Map<string, {
   timer: ReturnType<typeof setInterval>;
 }>();
 
-export type DaytonaDesktopPreview = {
+type DaytonaDesktopPreview = {
   url: string;
   websocketUrl: string;
   port: number;
   expiresInSeconds: number;
 };
 
-export type DaytonaDesktopConnection = {
+type DaytonaDesktopConnection = {
   projectId: string;
   websocketUrl: string;
   expiresAt: number;
   revision: number;
 };
 
-export type DaytonaDesktopSessionSnapshot = {
+type DaytonaDesktopSessionSnapshot = {
   connection?: DaytonaDesktopConnection;
   loading: boolean;
   error?: string;
@@ -34,6 +38,11 @@ type DaytonaDesktopSessionRequestOptions = {
 };
 
 type Listener = () => void;
+
+/** Whether a desktop websocket URL is too close to expiry to open or keep using. */
+export function desktopPreviewExpiring(expiresAt: number) {
+  return Date.now() >= expiresAt - DESKTOP_PREVIEW_REFRESH_MARGIN_MS;
+}
 
 function createDesktopSession(
   projectId: string,
@@ -51,7 +60,6 @@ function createDesktopSession(
   return {
     getSnapshot: () => snapshot,
     getServerSnapshot: () => snapshot,
-    getSubscriberCount: () => listeners.size,
     subscribe: (listener: Listener) => {
       listeners.add(listener);
       onListenerCountChange(listeners.size);
@@ -80,11 +88,7 @@ function createDesktopSession(
         return Promise.resolve("current" as const);
       }
 
-      if (
-        !recoverStream
-        && currentConnection
-        && Date.now() < currentConnection.expiresAt - DESKTOP_PREVIEW_REFRESH_MARGIN_MS
-      ) {
+      if (!recoverStream && currentConnection && !desktopPreviewExpiring(currentConnection.expiresAt)) {
         return Promise.resolve(true);
       }
 
@@ -140,14 +144,9 @@ function createDesktopSession(
   };
 }
 
-export type DaytonaDesktopSession = ReturnType<typeof createDesktopSession>;
+type DaytonaDesktopSession = ReturnType<typeof createDesktopSession>;
 
 const desktopSessions = new Map<string, DaytonaDesktopSession>();
-
-/** Creates an isolated session owner, primarily for deterministic lifecycle tests. */
-export function createDaytonaDesktopSession(projectId: string) {
-  return createDesktopSession(projectId, () => undefined);
-}
 
 /** Returns the browser-owned desktop session shared by every viewport for a project. */
 export function getDaytonaDesktopSession(projectId: string) {
@@ -161,20 +160,12 @@ export function getDaytonaDesktopSession(projectId: string) {
       return;
     }
 
-    if (
-      desktopSessions.get(projectId) === session
-      && session.getSubscriberCount() === 0
-    ) {
+    if (desktopSessions.get(projectId) === session) {
       desktopSessions.delete(projectId);
     }
   });
   desktopSessions.set(projectId, session);
   return session;
-}
-
-/** Clears module state between isolated browser lifecycle tests. */
-export function resetDaytonaDesktopSessionsForTests() {
-  desktopSessions.clear();
 }
 
 function errorText(error: unknown) {
@@ -190,21 +181,18 @@ function errorText(error: unknown) {
   }
 }
 
-export function isRetryableDesktopPreviewError(error: unknown) {
+function isRetryableDesktopPreviewError(error: unknown) {
   return /\bUNAUTHORIZED\b|not authenticated|connection (?:closed|lost)|failed to fetch|fetch failed|network error/i
     .test(errorText(error));
 }
 
 /** Retries the short auth/network gap that can occur while Convex rotates its token. */
-export async function requestDesktopPreviewWithRetry<T>(
-  request: () => Promise<T>,
-  retryDelaysMs: readonly number[] = DESKTOP_PREVIEW_RETRY_DELAYS_MS,
-): Promise<T> {
+async function requestDesktopPreviewWithRetry<T>(request: () => Promise<T>): Promise<T> {
   for (let attempt = 0; ; attempt += 1) {
     try {
       return await request();
     } catch (error) {
-      const delayMs = retryDelaysMs[attempt];
+      const delayMs = DESKTOP_PREVIEW_RETRY_DELAYS_MS[attempt];
       if (delayMs === undefined || !isRetryableDesktopPreviewError(error)) {
         throw error;
       }
@@ -241,4 +229,28 @@ export function subscribeDesktopActivity(
       desktopActivitySubscriptions.delete(projectId);
     }
   };
+}
+
+/**
+ * The project's shared desktop session for a component: its snapshot, `load` to
+ * request (or recover) the preview, and `keepAlive` to join the activity heartbeat.
+ */
+export function useDaytonaDesktop(projectId: string) {
+  const getDesktopPreview = useAction(api.projectActions.getDesktopPreview);
+  const refreshDesktopActivity = useAction(api.projectActions.refreshDesktopActivity);
+  const session = useMemo(() => getDaytonaDesktopSession(projectId), [projectId]);
+  const desktop = useSyncExternalStore(session.subscribe, session.getSnapshot, session.getServerSnapshot);
+  const load = useCallback((
+    recoverStream = false,
+    preserveConnection = false,
+    failedRevision?: number,
+  ) => session.request(
+    () => getDesktopPreview(recoverStream ? { projectId, recoverStream: true } : { projectId }),
+    { recoverStream, preserveConnection, failedRevision },
+  ), [getDesktopPreview, projectId, session]);
+  const keepAlive = useCallback(
+    () => subscribeDesktopActivity(projectId, () => refreshDesktopActivity({ projectId })),
+    [projectId, refreshDesktopActivity],
+  );
+  return { desktop, load, keepAlive };
 }

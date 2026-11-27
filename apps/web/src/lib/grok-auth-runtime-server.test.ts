@@ -1,72 +1,13 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vite-plus/test";
 
-type StoredVaultObject = {
-  id: string;
-  name: string;
-  value: string;
-  metadata: { versionId: string };
-};
-
-const { objectsByName, vault, oauth } = vi.hoisted(() => {
-  const stored = new Map<string, StoredVaultObject>();
-  let nextId = 1;
-  const missing = () => Object.assign(new Error("Not found"), { status: 404 });
-  const findById = (id: string) => [...stored.values()].find((object) => object.id === id);
-
-  return {
-    objectsByName: stored,
-    oauth: {
-      requestDeviceCode: vi.fn(),
-      pollDeviceToken: vi.fn(),
-      fetchModels: vi.fn(),
-      refreshTokens: vi.fn(),
-    },
-    vault: {
-      createObject: vi.fn(async (input: { name: string; value: string }) => {
-        const object: StoredVaultObject = {
-          id: `vault-${nextId++}`,
-          name: input.name,
-          value: input.value,
-          metadata: { versionId: "1" },
-        };
-        stored.set(input.name, object);
-        return object;
-      }),
-      readObject: vi.fn(async ({ id }: { id: string }) => {
-        const object = findById(id);
-        if (!object) throw missing();
-        return object;
-      }),
-      readObjectByName: vi.fn(async (name: string) => {
-        const object = stored.get(name);
-        if (!object) throw missing();
-        return object;
-      }),
-      updateObject: vi.fn(async ({ id, value }: { id: string; value: string }) => {
-        const object = findById(id);
-        if (!object) throw missing();
-        object.value = value;
-        object.metadata.versionId = String(Number(object.metadata.versionId) + 1);
-        return object;
-      }),
-      deleteObject: vi.fn(async ({ id }: { id: string }) => {
-        const object = findById(id);
-        if (!object) throw missing();
-        stored.delete(object.name);
-      }),
-      reset() {
-        stored.clear();
-        nextId = 1;
-      },
-    },
-  };
-});
-
-vi.mock("@workos-inc/node", () => ({
-  WorkOS: class {
-    vault = vault;
-  },
+const oauth = vi.hoisted(() => ({
+  requestDeviceCode: vi.fn(),
+  pollDeviceToken: vi.fn(),
+  fetchModels: vi.fn(),
+  refreshTokens: vi.fn(),
 }));
+
+vi.mock("@workos-inc/node", async () => (await import("./workos-vault-store.fake")).workOSModule);
 
 vi.mock("@autopr/grok/core", async (importOriginal) => ({
   ...await importOriginal<typeof import("@autopr/grok/core")>(),
@@ -82,18 +23,16 @@ import {
   pollGrokDeviceAuthorization,
   startGrokDeviceAuthorization,
 } from "./grok-auth-runtime-server";
-
-let previousWorkOSApiKey: string | undefined;
+import { resetFakeVault, vaultObjectsByName } from "./workos-vault-store.fake";
 
 beforeEach(() => {
-  previousWorkOSApiKey = process.env.WORKOS_API_KEY;
-  process.env.WORKOS_API_KEY = "test-workos-key";
-  vault.reset();
+  resetFakeVault();
   vi.clearAllMocks();
   oauth.requestDeviceCode.mockResolvedValue({
     deviceCode: "device-1",
     userCode: "ABCD-EFGH",
     verificationUri: "https://x.ai/device",
+    verificationUriComplete: "https://x.ai/device?code=ABCD-EFGH",
     expiresInSeconds: 600,
     intervalSeconds: 1,
   });
@@ -113,14 +52,14 @@ beforeEach(() => {
 });
 
 afterEach(() => {
-  if (previousWorkOSApiKey === undefined) delete process.env.WORKOS_API_KEY;
-  else process.env.WORKOS_API_KEY = previousWorkOSApiKey;
+  vi.unstubAllEnvs();
 });
 
 describe("Grok connection status", () => {
   it("stays connected when subscription model discovery is unavailable", async () => {
     oauth.fetchModels.mockRejectedValue(new Error("API-key-only model discovery"));
     const flow = await startGrokDeviceAuthorization("user-1");
+    expect(flow.verificationUrl).toBe("https://x.ai/device?code=ABCD-EFGH");
 
     await expect(pollGrokDeviceAuthorization("user-1", flow.flowId)).resolves.toEqual({
       status: "connected",
@@ -129,7 +68,7 @@ describe("Grok connection status", () => {
       connected: true,
       models: expect.arrayContaining(["grok-build-0.1", "grok-4.5"]),
     });
-    expect(objectsByName.size).toBe(1);
+    expect(vaultObjectsByName.size).toBe(1);
   });
 
   it("does not restore credentials when a refresh finishes after disconnect", async () => {
@@ -163,6 +102,6 @@ describe("Grok connection status", () => {
 
     await expect(status).rejects.toThrow("disconnected while refreshing");
     await expect(getGrokConnectionStatus("user-1")).resolves.toEqual({ connected: false });
-    expect(objectsByName.size).toBe(0);
+    expect(vaultObjectsByName.size).toBe(0);
   });
 });

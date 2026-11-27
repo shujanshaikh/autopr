@@ -5,6 +5,8 @@ import { sandboxTools, type SandboxToolsOptions } from "@opencoredev/sandbox-sdk
 import type { ToolParameters, ToolResult } from "@opencoredev/sandbox-sdk/tools";
 import { isNativeSandboxProvider } from "@autopr/config/sandbox-providers";
 
+import type { AgentToolName } from "@autopr/shared/agent-contract";
+import { isNotFoundToolText, isOutputReplayName } from "@autopr/shared/sandbox-tool-parts";
 import { getSandboxContext, type SandboxSessionOptions } from "../sandbox";
 import { createCuaComputerTool, type CuaComputerToolOptions } from "./computer";
 import { createSubAgentTool, type SubAgentToolOptions } from "./sub-agent";
@@ -13,30 +15,25 @@ export interface SandboxToolsSettings {
   /** The desktop tool. Only Daytona and E2B sandboxes have a desktop. */
   computer?: false | CuaComputerToolOptions;
   subAgent?: false | SubAgentToolOptions;
+  /** Keeps only these tools. Throws when one of them was not built. */
+  only?: readonly AgentToolName[];
 }
 
 const OUTPUT_BYTES = 50 * 1_024;
+export const RUN_TIMEOUT_MINUTES = 10;
 
 /**
  * Sandbox SDK's limits default to 30 s commands and 16 KiB of output. Builds and
  * test suites need longer, and long-running servers belong in start_process.
  */
-export const SANDBOX_TOOL_LIMITS: SandboxToolsOptions["limits"] = {
-  run: { timeoutMs: 10 * 60_000, maxOutputBytes: OUTPUT_BYTES },
+const SANDBOX_TOOL_LIMITS: SandboxToolsOptions["limits"] = {
+  run: { timeoutMs: RUN_TIMEOUT_MINUTES * 60_000, maxOutputBytes: OUTPUT_BYTES },
   read_file: { maxOutputBytes: OUTPUT_BYTES },
   process_logs: { maxOutputBytes: OUTPUT_BYTES },
 };
 
 type SdkTool = Tool<ToolParameters, ToolResult, Record<string, never>>;
 
-/** Runs `execute` with a different input. */
-function withInput(tool: SdkTool, map: (input: ToolParameters) => ToolParameters): SdkTool {
-  const execute = tool.execute!;
-  return { ...tool, execute: (input, options) => execute(map(input), options) };
-}
-
-// Foreground output replays that process_logs reads by name; they belong to one tool set.
-const REPLAY_NAME = /^(?:run|read)_[0-9a-f]{32}$/;
 const MAX_PROCESS_NAME = 128;
 
 const shortHash = (value: string, length: number) =>
@@ -60,9 +57,10 @@ function scopeProcessNames(tools: Record<string, SdkTool>, owner: string) {
   };
   const withScopedName = (input: ToolParameters) => "name" in input ? { ...input, name: scoped(input.name) } : input;
 
-  for (const name of ["start_process", "stop_process"]) {
+  for (const name of ["start_process", "stop_process"] satisfies AgentToolName[]) {
     const tool = tools[name];
-    if (tool) tools[name] = withInput(tool, withScopedName);
+    const execute = tool?.execute;
+    if (tool && execute) tools[name] = { ...tool, execute: (input, options) => execute(withScopedName(input), options) };
   }
 
   const logs = tools.process_logs;
@@ -72,7 +70,8 @@ function scopeProcessNames(tools: Record<string, SdkTool>, owner: string) {
     ...logs,
     async *execute(input, options) {
       const read = (next: ToolParameters) => readLogs(next, options) as AsyncIterable<ToolResult>;
-      if (!("name" in input) || !REPLAY_NAME.test(input.name)) {
+      // Foreground output replays belong to the tool set that produced them, so they are not scoped.
+      if (!("name" in input) || !isOutputReplayName(input.name)) {
         yield* read(withScopedName(input));
         return;
       }
@@ -80,7 +79,7 @@ function scopeProcessNames(tools: Record<string, SdkTool>, owner: string) {
       // also be a background process the agent named that way. Try the process first.
       let last: ToolResult | undefined;
       for await (const output of read(withScopedName(input))) last = output;
-      if (last && !/^FAILED[\s\S]*\ncode=(?:not_found|file_not_found)\b/.test(last.text)) {
+      if (last && !isNotFoundToolText(last.text)) {
         yield last;
         return;
       }
@@ -97,7 +96,7 @@ const fileTurns = new Map<string, Promise<void>>();
  * across every tool set in this process.
  */
 function serializeFileWrites(tools: Record<string, SdkTool>, sandboxId: string, workDir: string) {
-  for (const name of ["write_file", "edit_file"]) {
+  for (const name of ["write_file", "edit_file"] satisfies AgentToolName[]) {
     const tool = tools[name];
     const execute = tool?.execute;
     if (!tool || !execute) continue;
@@ -145,19 +144,20 @@ export async function createSandboxTools(
   if (settings.subAgent) tools["sub-agent"] = createSubAgentTool(settings.subAgent);
   if (settings.computer && isNativeSandboxProvider(context.provider)) {
     tools.computer = createCuaComputerTool(
-      { ...sandboxOptions, provider: context.provider, workDir: context.workDir },
+      { ...sandboxOptions, provider: context.provider, sandboxId: context.sandbox.id, workDir: context.workDir },
       settings.computer,
     );
   }
-  return tools;
+  return settings.only ? pickTools(tools, settings.only) : tools;
 }
 
-export type SandboxTools = ToolSet;
-export type { CuaComputerToolOptions } from "./computer";
-export type {
-  RunSubAgent,
-  SubAgentInput,
-  SubAgentRunResult,
-  SubAgentTask,
-  SubAgentToolOptions,
-} from "./sub-agent";
+function pickTools(tools: ToolSet, names: readonly AgentToolName[]): ToolSet {
+  return Object.fromEntries(names.map((name) => {
+    const tool = tools[name];
+    if (!tool) throw new Error(`The ${name} tool is not available in this sandbox.`);
+    return [name, tool];
+  }));
+}
+
+export type { AgentToolName } from "@autopr/shared/agent-contract";
+export type { RunSubAgent } from "./sub-agent";

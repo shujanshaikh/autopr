@@ -4,32 +4,23 @@ import { Check, Copy, ExternalLink, Loader2, Unplug } from "lucide-react";
 import { useCallback, useEffect, useState } from "react";
 
 import { GrokLogo } from "#/components/icons/grok-logo";
-import type { GrokStatus } from "#/lib/grok-status";
+import { FetchJsonError, fetchJson } from "#/lib/fetch-json";
+import type { GrokStatus } from "#/lib/model-providers";
 
 type DeviceFlow = {
   flowId: string;
   userCode: string;
   verificationUrl: string;
-  verificationUri: string;
   expiresAt: number;
   intervalMs: number;
 };
 
 const GROK_DEVICE_FLOW_STORAGE_KEY = "autopr:grok-device-flow";
 
-class GrokRequestError extends Error {
-  constructor(message: string, readonly status: number) {
-    super(message);
-    this.name = "GrokRequestError";
-  }
-}
-
 export function GrokConnectPanel({
-  active,
   status,
   onStatusChange,
 }: {
-  active: boolean;
   status?: GrokStatus;
   onStatusChange: () => void;
 }) {
@@ -46,7 +37,7 @@ export function GrokConnectPanel({
   }, []);
 
   useEffect(() => {
-    if (!active || connected || flow) return;
+    if (connected || flow) return;
     const stored = readStoredDeviceFlow();
     if (!stored) return;
     if (stored.expiresAt <= Date.now()) {
@@ -54,15 +45,17 @@ export function GrokConnectPanel({
       return;
     }
     setFlow(stored);
-  }, [active, connected, flow]);
+  }, [connected, flow]);
 
   const poll = useCallback(async (current: DeviceFlow) => {
-    const response = await fetch("/api/grok/device/poll", {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ flowId: current.flowId }),
-    });
-    const result = await readJson<{ status: "pending" | "connected" | "denied" | "expired"; intervalMs?: number }>(response);
+    const result = await fetchJson<{ status: "pending" | "connected" | "denied" | "expired"; intervalMs?: number }>(
+      "/api/grok/device/poll",
+      {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ flowId: current.flowId }),
+      },
+    );
     if (result.status === "connected") {
       clearFlow();
       setOptimisticConnected(true);
@@ -80,7 +73,7 @@ export function GrokConnectPanel({
   }, [clearFlow, onStatusChange]);
 
   useEffect(() => {
-    if (!active || connected || !flow) return;
+    if (connected || !flow) return;
     const remaining = flow.expiresAt - Date.now();
     if (remaining <= 0) {
       clearFlow();
@@ -89,7 +82,7 @@ export function GrokConnectPanel({
     }
     const timer = window.setTimeout(() => {
       void poll(flow).catch((pollError) => {
-        if (pollError instanceof GrokRequestError && pollError.status === 404) {
+        if (pollError instanceof FetchJsonError && pollError.status === 404) {
           clearFlow();
           onStatusChange();
           return;
@@ -99,7 +92,7 @@ export function GrokConnectPanel({
       });
     }, Math.min(flow.intervalMs, remaining));
     return () => window.clearTimeout(timer);
-  }, [active, clearFlow, connected, flow, onStatusChange, poll]);
+  }, [clearFlow, connected, flow, onStatusChange, poll]);
 
   async function startConnection() {
     setBusy(true);
@@ -107,7 +100,7 @@ export function GrokConnectPanel({
     setCopied(false);
     setOptimisticConnected(false);
     try {
-      const next = await readJson<DeviceFlow>(await fetch("/api/grok/device/start", { method: "POST" }));
+      const next = await fetchJson<DeviceFlow>("/api/grok/device/start", { method: "POST" });
       storeDeviceFlow(next);
       setFlow(next);
       window.open(next.verificationUrl, "connect-supergrok", "noopener,noreferrer");
@@ -128,7 +121,7 @@ export function GrokConnectPanel({
     setBusy(true);
     setError(undefined);
     try {
-      await readJson(await fetch("/api/grok/disconnect", { method: "POST" }));
+      await fetchJson("/api/grok/disconnect", { method: "POST" });
       clearFlow();
       setOptimisticConnected(false);
       onStatusChange();
@@ -139,7 +132,8 @@ export function GrokConnectPanel({
     }
   }
 
-  const identity = status?.email ?? status?.name ?? status?.subject;
+  const account = status?.connected ? status : undefined;
+  const identity = account?.email ?? account?.name ?? account?.subject;
 
   return (
     <div className="p-5 min-[420px]:p-6">
@@ -161,8 +155,8 @@ export function GrokConnectPanel({
         {connected ? (
           <>
             {identity ? <p className="truncate text-sm text-foreground">{identity}</p> : null}
-            {status?.models?.length ? (
-              <p className="text-xs text-muted-foreground">{status.models.length} Grok models available</p>
+            {account?.models.length ? (
+              <p className="text-xs text-muted-foreground">{account.models.length} Grok models available</p>
             ) : null}
             <Button type="button" variant="outline" className="w-full" disabled={busy} onClick={() => void disconnect()}>
               {busy ? <Loader2 className="size-3.5 animate-spin" /> : <Unplug className="size-3.5" />}
@@ -196,17 +190,6 @@ export function GrokConnectPanel({
   );
 }
 
-async function readJson<T = unknown>(response: Response): Promise<T> {
-  const data = await response.json().catch(() => ({}));
-  if (!response.ok) {
-    throw new GrokRequestError(
-      data && typeof data === "object" && "error" in data ? String(data.error) : "Request failed.",
-      response.status,
-    );
-  }
-  return data as T;
-}
-
 function storeDeviceFlow(flow: DeviceFlow) {
   try {
     window.localStorage.setItem(GROK_DEVICE_FLOW_STORAGE_KEY, JSON.stringify(flow));
@@ -232,7 +215,6 @@ function readStoredDeviceFlow(): DeviceFlow | undefined {
       typeof parsed.flowId !== "string"
       || typeof parsed.userCode !== "string"
       || typeof parsed.verificationUrl !== "string"
-      || typeof parsed.verificationUri !== "string"
       || typeof parsed.expiresAt !== "number"
       || typeof parsed.intervalMs !== "number"
     ) {

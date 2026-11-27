@@ -17,13 +17,12 @@ import { useState } from "react";
 
 import { CodexLogo } from "#/components/icons/codex-logo";
 import { GrokLogo } from "#/components/icons/grok-logo";
+import { AGENT_PROVIDERS, type AgentProvider } from "@autopr/backend/convex/lib/projectSettings";
 import {
-  AGENT_PROVIDERS,
   formatAgentModelLabel,
   getAgentContextLimit,
   type AgentModelOption,
-  type AgentProvider,
-} from "#/lib/agent-models";
+} from "@autopr/backend/convex/lib/agentModels";
 
 const PROVIDER_DETAILS = {
   "openai-codex": {

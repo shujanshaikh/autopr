@@ -1,4 +1,6 @@
-export type MobileUser = {
+import type { PromptFilePart } from "@autopr/shared/prompt-file-part";
+
+type MobileUser = {
   id: string;
   email: string;
   firstName: string | null;
@@ -13,12 +15,12 @@ export type MobileSession = {
   user: MobileUser;
 };
 
-export type PromptFilePart = {
-  type: "file";
-  filename: string;
-  mediaType: string;
-  url: string;
-  providerMetadata: { autopr: { r2Key: string } };
+/** `/api/codex/status` and `/api/grok/status` response. */
+export type ProviderStatus = {
+  connected: boolean;
+  email?: string;
+  plan?: string;
+  models?: string[];
 };
 
 export type RootStackParamList = {
@@ -31,8 +33,8 @@ export type RootStackParamList = {
     title?: string;
     initialPrompt?: string;
     initialFiles?: PromptFilePart[];
-    initialModel?: string;
-    initialReasoningEffort?: string;
+    /** Review context from ChangesScreen, appended to the composer once. */
+    reviewDraft?: string;
   };
   Changes: { projectId: string; threadId: string; title?: string };
   GitActions: { projectId: string; threadId: string; title?: string };

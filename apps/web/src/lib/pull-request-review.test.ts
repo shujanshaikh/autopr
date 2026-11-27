@@ -1,8 +1,8 @@
 import { describe, expect, it } from "vite-plus/test";
 import { latestReviewerDecisions, pullRequestState } from "./pull-request-review";
-import type { ProjectPullRequestTimelineItem } from "./project-pull-requests";
+import type { GithubPullRequestTimelineItem } from "#/lib/github-api";
 
-function review(state: string, day: number, login = "reviewer"): ProjectPullRequestTimelineItem {
+function review(state: string, day: number, login = "reviewer"): GithubPullRequestTimelineItem {
   return { id: `${login}:${day}`, kind: "review", actor: { login }, createdAt: `2026-01-0${day}T00:00:00Z`, body: "", url: "https://github.com/review", state };
 }
 

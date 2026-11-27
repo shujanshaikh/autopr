@@ -6,7 +6,7 @@ import { Check, ChevronRight, GitFork, GitPullRequest, Search } from "lucide-rea
 import { useMemo, useState } from "react";
 import { Pressable, ScrollView, StyleSheet, Text, TextInput, View } from "react-native";
 
-import { webRequest } from "../api/web";
+import { projectApi } from "@autopr/shared/web-api";
 import { EmptyState, ErrorNotice, LoadingState, PrimaryButton, StatusPill } from "../components/ui";
 import { useAppTheme } from "../hooks/useAppTheme";
 import { useWebMutation, useWebQuery } from "../hooks/useWebQuery";
@@ -65,13 +65,11 @@ export function PullRequestsScreen({ navigation, route }: Props) {
   const threads = useQuery(api.threads.listByProject, { projectId });
   const pulls = useWebQuery<PullsResponse>(
     ["pulls", projectId],
-    `/api/project/${encodeURIComponent(projectId)}/pulls`,
-    { retry: false },
+    projectApi(projectId, "/pulls"),
   );
   const openListedPull = useWebMutation(
-    async (pull: PullRequest, token) => await webRequest<{ threadId: string }>(
-      `/api/project/${encodeURIComponent(projectId)}/pulls`,
-      token,
+    async (pull: PullRequest, request) => await request<{ threadId: string }>(
+      projectApi(projectId, "/pulls"),
       {
         method: "POST",
         body: JSON.stringify({ action: "create", reference: String(pull.number) }),
@@ -87,9 +85,8 @@ export function PullRequestsScreen({ navigation, route }: Props) {
     },
   );
   const resolveReference = useWebMutation(
-    async (_: void, token) => await webRequest<{ pullRequest: PullRequestPreview }>(
-      `/api/project/${encodeURIComponent(projectId)}/pulls`,
-      token,
+    async (_: void, request) => await request<{ pullRequest: PullRequestPreview }>(
+      projectApi(projectId, "/pulls"),
       {
         method: "POST",
         body: JSON.stringify({ action: "resolve", reference }),
@@ -104,12 +101,11 @@ export function PullRequestsScreen({ navigation, route }: Props) {
     },
   );
   const openResolved = useWebMutation(
-    async (_: void, token) => {
+    async (_: void, request) => {
       if (!preview) throw new Error("Preview a pull request first.");
       if (mode === "attach" && !selectedThreadId) throw new Error("Choose a conversation to attach.");
-      return await webRequest<{ threadId: string }>(
-        `/api/project/${encodeURIComponent(projectId)}/pulls`,
-        token,
+      return await request<{ threadId: string }>(
+        projectApi(projectId, "/pulls"),
         {
           method: "POST",
           body: JSON.stringify({

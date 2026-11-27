@@ -1,18 +1,17 @@
 import { createFileRoute } from "@tanstack/react-router";
 import { api } from "@autopr/backend/convex/_generated/api";
-import { fetchGithubBranches, getGithubRepository } from "@autopr/backend/convex/lib/github_oauth";
+import { sandboxProviderLabel, sandboxProviders } from "@autopr/config/sandbox-providers";
 import { z } from "zod";
 
+import { ApiError, flatErrorResponse, readySandbox, toApiError } from "#/lib/api-route-server";
 import { convexAction, convexMutation, convexQuery } from "#/lib/convex-server";
-import { createProjectSandbox } from "#/lib/daytona-project-sandbox";
+import { fetchGithubBranches, getGithubRepository } from "#/lib/github-api";
 import {
-  getGithubOAuthToken,
+  currentUserGithubToken,
   getGithubRepositoryToken,
-  GithubConnectionError,
-  requireWorkOSAuth,
   safeErrorMessage,
 } from "#/lib/github-oauth-server";
-import { sandboxProviderLabel, sandboxProviders } from "@autopr/backend/convex/lib/sandboxProvider";
+import { createProjectSandbox, switchProjectBranch } from "#/lib/sandbox-git-server";
 
 const requestSchema = z.object({
   repository: z.object({
@@ -31,26 +30,24 @@ const requestSchema = z.object({
 async function POST(req: Request) {
   const parsed = requestSchema.safeParse(await req.json().catch(() => null));
   if (!parsed.success) {
-    return Response.json({ error: "Select a GitHub repository and branch." }, { status: 400 });
+    return flatErrorResponse(new ApiError(400, "INVALID_REPOSITORY", "Select a GitHub repository and branch."));
   }
-
 
   const { repository, branch, sandboxProvider } = parsed.data;
 
   try {
-    const authState = await requireWorkOSAuth();
-    const token = await getGithubOAuthToken(authState.user.id, authState.organizationId);
+    const token = await currentUserGithubToken();
     const [verifiedRepo, branches] = await Promise.all([
       getGithubRepository(token, repository.owner, repository.name),
       fetchGithubBranches(token, repository.owner, repository.name),
     ]);
 
     if (verifiedRepo.id !== repository.id) {
-      return Response.json({ error: "GitHub repository mismatch. Refresh and try again." }, { status: 400 });
+      return flatErrorResponse(new ApiError(400, "REPOSITORY_MISMATCH", "GitHub repository mismatch. Refresh and try again."));
     }
 
     if (!branches.some((entry) => entry.name === branch)) {
-      return Response.json({ error: "That branch no longer exists on GitHub." }, { status: 404 });
+      return flatErrorResponse(new ApiError(404, "BRANCH_NOT_FOUND", "That branch no longer exists on GitHub."));
     }
     const repositoryToken = await getGithubRepositoryToken(verifiedRepo.owner, verifiedRepo.name);
 
@@ -67,7 +64,6 @@ async function POST(req: Request) {
     });
 
     if (!project.created) {
-      const existingBranch = branch;
       if (project.sandboxProvider !== sandboxProvider) {
         const existingProvider = sandboxProviderLabel(project.sandboxProvider);
         const selectedProvider = sandboxProviderLabel(sandboxProvider);
@@ -79,38 +75,18 @@ async function POST(req: Request) {
         }, { status: 409 });
       }
 
-      if (project.sandboxStatus === "ready" && project.sandboxId) {
-        const projectBeforeSwitch = await convexQuery(api.projects.get, { projectId: project.projectId });
-        const previousBranch = projectBeforeSwitch?.currentBranch ?? projectBeforeSwitch?.repoBranch ?? projectBeforeSwitch?.defaultBranch;
-
-        const [{ switchProjectSandboxBranch }] = await Promise.all([
-          import("@/lib/daytona-project-sandbox"),
-          convexMutation(api.projects.markBranchSwitching, {
-            projectId: project.projectId,
-            repoBranch: existingBranch,
-          }),
-        ]);
-
+      const existing = project.sandboxStatus === "ready" && project.sandboxId
+        ? await convexQuery(api.projects.get, { projectId: project.projectId })
+        : null;
+      if (existing) {
         try {
-          await switchProjectSandboxBranch({
-            sandboxId: project.sandboxId,
-            branch: existingBranch,
-            repoName: verifiedRepo.name,
-            sandboxWorkDir: project.sandboxWorkDir,
-            sandboxProvider: project.sandboxProvider,
+          await switchProjectBranch({
+            project: { ...existing, ...readySandbox(existing) },
+            branch,
             githubToken: repositoryToken,
-          });
-          await convexMutation(api.projects.markBranchSwitchReady, {
-            projectId: project.projectId,
-            repoBranch: existingBranch,
           });
         } catch (error) {
           const message = safeErrorMessage(error, "Could not switch the existing project branch.");
-          await convexMutation(api.projects.markBranchSwitchFailed, {
-            projectId: project.projectId,
-            branchSwitchError: message,
-            previousBranch,
-          });
           return Response.json({ projectId: project.projectId, reused: true, sandboxStatus: "failed", error: message }, { status: 409 });
         }
       }
@@ -160,11 +136,11 @@ async function POST(req: Request) {
       );
     }
   } catch (error) {
-    if (error instanceof GithubConnectionError) {
-      return Response.json({ code: "GITHUB_NOT_CONNECTED", error: error.message }, { status: 401 });
-    }
-
-    return Response.json({ error: safeErrorMessage(error, "Could not create the project.") }, { status: 500 });
+    return flatErrorResponse(toApiError(error, {
+      status: 500,
+      code: "PROJECT_CREATE_FAILED",
+      message: "Could not create the project.",
+    }));
   }
 }
 

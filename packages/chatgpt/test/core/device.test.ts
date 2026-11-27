@@ -1,11 +1,7 @@
 import { describe, expect, test } from "vite-plus/test";
-import {
-  pollDeviceCode,
-  requestDeviceCode,
-  resolveConfig,
-  waitForDeviceTokens,
-} from "../../src/core/index.ts";
-import { createMockFetch, jsonResponse, makeIdToken } from "./helpers.ts";
+import { resolveConfig } from "../../src/core/config.ts";
+import { pollDeviceCode, requestDeviceCode } from "../../src/core/device.ts";
+import { createMockFetch, jsonResponse } from "./helpers.ts";
 
 describe("device flow", () => {
   test("requests a device code and normalizes the interval", async () => {
@@ -58,54 +54,5 @@ describe("device flow", () => {
       codeChallenge: "chal",
       codeVerifier: "ver",
     });
-  });
-
-  test("waitForDeviceTokens polls until authorized then exchanges", async () => {
-    let pollCount = 0;
-    const fetch = createMockFetch((url) => {
-      if (url.endsWith("/deviceauth/token")) {
-        pollCount += 1;
-        if (pollCount < 3) return new Response("", { status: 403 });
-        return jsonResponse({ authorization_code: "ac", code_challenge: "c", code_verifier: "v" });
-      }
-      if (url.endsWith("/oauth/token")) {
-        return jsonResponse({ access_token: "at", refresh_token: "rt", id_token: makeIdToken() });
-      }
-      throw new Error(`unexpected ${url}`);
-    });
-    const config = resolveConfig({ fetch });
-    const device = {
-      deviceAuthId: "dev",
-      userCode: "code",
-      verificationUrl: "https://auth.openai.com/codex/device",
-      interval: 1,
-      expiresAt: Number.MAX_SAFE_INTEGER,
-    };
-
-    const tokens = await waitForDeviceTokens(config, device, {
-      now: () => 0,
-      sleep: async () => {}, // no real waiting in tests
-    });
-    expect(pollCount).toBe(3);
-    expect(tokens.accessToken).toBe("at");
-    expect(tokens.accountId).toBe("acct_123");
-  });
-
-  test("waitForDeviceTokens throws when the code expires", async () => {
-    const fetch = createMockFetch(() => new Response("", { status: 403 }));
-    const config = resolveConfig({ fetch });
-    await expect(
-      waitForDeviceTokens(
-        config,
-        {
-          deviceAuthId: "d",
-          userCode: "c",
-          verificationUrl: "u",
-          interval: 1,
-          expiresAt: 10,
-        },
-        { now: () => 100, sleep: async () => {} },
-      ),
-    ).rejects.toMatchObject({ code: "authorization_expired" });
   });
 });

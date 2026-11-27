@@ -5,13 +5,11 @@ import { afterEach, describe, expect, it, vi } from "vite-plus/test";
 
 import { WebRequestError } from "../api/web";
 import type { MobileSession } from "../types";
-import { AuthProvider, useAuth } from "./AuthProvider";
-
-const SESSION_KEY = "autopr.mobile.session.v1";
+import { AuthProvider, SESSION_KEY, useAuth } from "./AuthProvider";
 
 const { webRequestMock, secureStore } = vi.hoisted(() => ({
   webRequestMock: vi.fn<
-    (path: string, accessToken: string | null, init?: RequestInit) => Promise<unknown>
+    (path: string, init?: RequestInit) => Promise<unknown>
   >(),
   secureStore: {
     store: new Map<string, string>(),
@@ -36,6 +34,8 @@ vi.mock("expo-secure-store", () => ({
     secureStore.store.delete(key);
   }),
 }));
+
+vi.mock("expo/fetch", () => ({ fetch: vi.fn() }));
 
 vi.mock("expo-web-browser", () => ({
   maybeCompleteAuthSession: vi.fn(),
@@ -105,8 +105,8 @@ describe("AuthProvider", () => {
     await SecureStore.setItemAsync(SESSION_KEY, JSON.stringify(sessionA));
 
     const refreshA = createDeferred<MobileSession>();
-    webRequestMock.mockImplementation((_path, _accessToken, init) => {
-      const { action } = JSON.parse(String(init?.body ?? "{}")) as { action?: string };
+    webRequestMock.mockImplementation((_path, init) => {
+      const { action } = JSON.parse(typeof init?.body === "string" ? init.body : "{}") as { action?: string };
       switch (action) {
         case "refresh":
           return refreshA.promise;
@@ -133,7 +133,7 @@ describe("AuthProvider", () => {
 
     let refreshPromise: Promise<string | null> | null = null;
     act(() => {
-      refreshPromise = auth!.refresh();
+      refreshPromise = auth!.getAccessToken(true);
     });
 
     await act(async () => {
@@ -154,12 +154,47 @@ describe("AuthProvider", () => {
     expect(stored ? JSON.parse(stored) : null).toEqual(sessionB);
   });
 
+  it("does not restore a session when a refresh succeeds after sign-out", async () => {
+    await SecureStore.setItemAsync(SESSION_KEY, JSON.stringify(sessionA));
+
+    const refreshA = createDeferred<MobileSession>();
+    webRequestMock.mockImplementation((_path, init) => {
+      const { action } = JSON.parse(typeof init?.body === "string" ? init.body : "{}") as { action?: string };
+      if (action === "refresh") return refreshA.promise;
+      if (action === "logout") return Promise.resolve({ success: true });
+      return Promise.reject(new Error(`Unexpected action: ${String(action)}`));
+    });
+
+    render(
+      <AuthProvider>
+        <AuthProbe />
+      </AuthProvider>,
+    );
+    await act(async () => {});
+
+    let refreshPromise: Promise<string | null> | null = null;
+    act(() => {
+      refreshPromise = auth!.getAccessToken(true);
+    });
+    await act(async () => {
+      await auth!.signOut();
+    });
+    await act(async () => {
+      refreshA.resolve(refreshedSessionA);
+      await refreshPromise;
+    });
+
+    await expect(refreshPromise!).resolves.toBeNull();
+    expect(auth?.session).toBeNull();
+    expect(await SecureStore.getItemAsync(SESSION_KEY)).toBeNull();
+  });
+
   it("keeps the fresh session persisted when a stale refresh, sign-out, and sign-in interleave", async () => {
     await SecureStore.setItemAsync(SESSION_KEY, JSON.stringify(sessionA));
 
     const refreshA = createDeferred<MobileSession>();
-    webRequestMock.mockImplementation((_path, _accessToken, init) => {
-      const { action } = JSON.parse(String(init?.body ?? "{}")) as { action?: string };
+    webRequestMock.mockImplementation((_path, init) => {
+      const { action } = JSON.parse(typeof init?.body === "string" ? init.body : "{}") as { action?: string };
       switch (action) {
         case "refresh":
           return refreshA.promise;
@@ -190,7 +225,7 @@ describe("AuthProvider", () => {
     // sign-out and a fresh sign-in interleave while it is being persisted.
     let refreshPromise: Promise<string | null> | null = null;
     act(() => {
-      refreshPromise = auth!.refresh();
+      refreshPromise = auth!.getAccessToken(true);
     });
     const writeGate = createDeferred<void>();
     secureStore.deferredWrite = { promise: writeGate.promise };

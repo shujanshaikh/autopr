@@ -1,111 +1,59 @@
-import { ConvexError, v } from "convex/values";
+import { resolvedSandboxProvider } from "@autopr/config/sandbox-providers";
+import { ConvexError, v, type Infer } from "convex/values";
 
 import { internal } from "./_generated/api";
+import type { Doc } from "./_generated/dataModel";
 import { internalMutation, internalQuery, mutation, query } from "./_generated/server";
+import { findOwnedProject, requireOwnedProject, requireUserId } from "./lib/auth";
+import { deleteProjectData } from "./lib/cascadeDelete";
+import { boundedError } from "./lib/errors";
+import { mostRecentProject } from "./lib/projectRecency";
+import { getProjectReasoningEfforts, isValidModelId, projectSettingsValidator } from "./lib/projectSettings";
 import {
-  collectAssistantPartsBlobKeys,
-  deleteAssistantPartsBlobKeys,
-  type AssistantPartsBlobDeleteCtx,
-} from "./lib/assistantPartsBlobs";
-import { requireUserId } from "./lib/auth";
-import {
-  isNativeSandboxProvider,
-  resolvedSandboxProvider,
+  sandboxEnvironmentVariableValidator,
   sandboxProviderValidator,
+  sandboxRuntimeStatusValidator,
+  sandboxSecretValidator,
+  sandboxStatusValidator,
 } from "./lib/sandboxProvider";
-import { getProjectReasoningEfforts, projectSettingsValidator } from "./lib/projectSettings";
-import { requireDemoRecordingExperimentEnabled } from "./lib/userSettings";
-import { randomUuid } from "./lib/uuid";
+import { requireDemoAllowed } from "./lib/userSettings";
 
-const shortError = (message: string) => message.slice(0, 700);
-const sandboxStatusValidator = v.union(v.literal("creating"), v.literal("ready"), v.literal("failed"));
-const sandboxRuntimeStatusValidator = v.union(
-  v.literal("started"),
-  v.literal("stopped"),
-  v.literal("archived"),
-  v.literal("unknown"),
-);
-const sandboxSecretValidator = v.object({
-  envName: v.string(),
-  secretId: v.string(),
-  secretName: v.string(),
-  hosts: v.array(v.string()),
-  updatedAt: v.number(),
-});
-const sandboxEnvironmentVariableValidator = v.object({
-  envName: v.string(),
-  updatedAt: v.number(),
-});
 const SANDBOX_ENVIRONMENT_LOCK_MS = 10 * 60_000;
-type SandboxStatus = "creating" | "ready" | "failed";
 
-function projectRecency(project: { lastOpenedAt?: number; updatedAt: number; createdAt: number }) {
-  return project.lastOpenedAt ?? project.updatedAt ?? project.createdAt;
+const desktopSandboxValidator = v.object({
+  sandboxId: v.string(),
+  sandboxProvider: sandboxProviderValidator,
+  repoName: v.string(),
+  sandboxWorkDir: v.optional(v.string()),
+  sandboxRuntimeStatus: v.optional(sandboxRuntimeStatusValidator),
+  sandboxRuntimeCheckedAt: v.optional(v.number()),
+});
+
+const sandboxEnvironmentValidator = v.object({
+  sandboxId: v.string(),
+  sandboxProvider: sandboxProviderValidator,
+  repoFullName: v.string(),
+  sandboxSecrets: v.array(sandboxSecretValidator),
+  sandboxEnvironmentVariables: v.array(sandboxEnvironmentVariableValidator),
+});
+export type SandboxEnvironment = Infer<typeof sandboxEnvironmentValidator>;
+
+export function readySandboxId(project: Doc<"projects">) {
+  if (project.sandboxStatus !== "ready" || !project.sandboxId) {
+    throw new ConvexError({ code: "PROJECT_SANDBOX_NOT_READY" });
+  }
+  return project.sandboxId;
 }
 
-export const ensureForGithubRepoInternal = internalMutation({
-  args: {
-    authorId: v.string(),
-    githubUrl: v.string(),
-    cloneUrl: v.string(),
-    repoFullName: v.string(),
-    repoOwner: v.string(),
-    repoName: v.string(),
-    repoBranch: v.optional(v.string()),
-  },
-  returns: v.object({
-    projectId: v.string(),
-    created: v.boolean(),
-    sandboxStatus: sandboxStatusValidator,
-    sandboxProvider: sandboxProviderValidator,
-  }),
-  handler: async (ctx, args) => {
-    const now = Date.now();
-    const existing = await ctx.db
-      .query("projects")
-      .withIndex("by_author_repo", (q) => q.eq("authorId", args.authorId).eq("repoFullName", args.repoFullName))
-      .unique();
-
-    if (existing) {
-      await ctx.db.patch(existing._id, {
-        lastOpenedAt: now,
-        updatedAt: now,
-      });
-
-      return {
-        projectId: existing.projectId,
-        created: false,
-        sandboxStatus: existing.sandboxStatus as SandboxStatus,
-        sandboxProvider: resolvedSandboxProvider(existing.sandboxProvider),
-      };
-    }
-
-    const projectId = randomUuid();
-    await ctx.db.insert("projects", {
-      projectId,
-      authorId: args.authorId,
-      githubUrl: args.githubUrl,
-      cloneUrl: args.cloneUrl,
-      repoFullName: args.repoFullName,
-      repoOwner: args.repoOwner,
-      repoName: args.repoName,
-      repoBranch: args.repoBranch,
-      sandboxCacheKey: projectId,
-      sandboxProvider: "daytona",
-      sandboxStatus: "creating",
-      createdAt: now,
-      updatedAt: now,
-      lastOpenedAt: now,
-    });
-
-    return {
-      projectId,
-      created: true,
-      sandboxStatus: "creating" as const,
-      sandboxProvider: "daytona" as const,
-    };
-  },
-});
+function sandboxEnvironment(project: Doc<"projects">): SandboxEnvironment {
+  return {
+    sandboxId: readySandboxId(project),
+    sandboxProvider: resolvedSandboxProvider(project.sandboxProvider),
+    repoFullName: project.repoFullName,
+    sandboxSecrets: project.sandboxSecrets ?? [],
+    sandboxEnvironmentVariables: project.sandboxEnvironmentVariables ?? [],
+  };
+}
 
 export const ensureForGithubSelection = mutation({
   args: {
@@ -165,14 +113,14 @@ export const ensureForGithubSelection = mutation({
       return {
         projectId: existing.projectId,
         created: false,
-        sandboxStatus: existing.sandboxStatus as SandboxStatus,
+        sandboxStatus: existing.sandboxStatus,
         sandboxId: existing.sandboxId,
         sandboxWorkDir: existing.sandboxWorkDir,
         sandboxProvider: resolvedSandboxProvider(existing.sandboxProvider),
       };
     }
 
-    const projectId = randomUuid();
+    const projectId = crypto.randomUUID();
     await ctx.db.insert("projects", {
       projectId,
       authorId,
@@ -218,14 +166,7 @@ export const markSandboxReadyInternal = internalMutation({
   },
   returns: v.null(),
   handler: async (ctx, args) => {
-    const project = await ctx.db
-      .query("projects")
-      .withIndex("by_project_id", (q) => q.eq("projectId", args.projectId))
-      .unique();
-
-    if (!project || project.authorId !== args.authorId) {
-      throw new ConvexError({ code: "UNAUTHORIZED" });
-    }
+    const project = await requireOwnedProject(ctx, args.projectId, args.authorId);
 
     await ctx.db.patch(project._id, {
       sandboxId: args.sandboxId,
@@ -240,20 +181,17 @@ export const markSandboxReadyInternal = internalMutation({
       sandboxError: undefined,
       updatedAt: Date.now(),
     });
-    // Cost tracking covers only Daytona and E2B.
-    if (isNativeSandboxProvider(args.sandboxProvider)) {
-      await ctx.runMutation(internal.sandboxCosts.upsertWhenSandboxReadyInternal, {
-        authorId: args.authorId,
-        projectId: args.projectId,
-        sandboxId: args.sandboxId,
-        sandboxName: args.sandboxName,
-        repoFullName: project.repoFullName,
-        sandboxProvider: args.sandboxProvider,
-        e2bCpuCount: args.e2bCpuCount,
-        e2bMemoryMB: args.e2bMemoryMB,
-        sandboxCreatedAt: project.createdAt,
-      });
-    }
+    await ctx.runMutation(internal.sandboxCosts.upsertWhenSandboxReadyInternal, {
+      authorId: args.authorId,
+      projectId: args.projectId,
+      sandboxId: args.sandboxId,
+      sandboxName: args.sandboxName,
+      repoFullName: project.repoFullName,
+      sandboxProvider: args.sandboxProvider,
+      e2bCpuCount: args.e2bCpuCount,
+      e2bMemoryMB: args.e2bMemoryMB,
+      sandboxCreatedAt: project.createdAt,
+    });
 
     return null;
   },
@@ -265,14 +203,7 @@ export const getSandboxBindingTargetInternal = internalQuery({
     projectId: v.string(),
   },
   handler: async (ctx, args) => {
-    const project = await ctx.db
-      .query("projects")
-      .withIndex("by_project_id", (q) => q.eq("projectId", args.projectId))
-      .unique();
-
-    if (!project || project.authorId !== args.authorId) {
-      throw new ConvexError({ code: "UNAUTHORIZED" });
-    }
+    const project = await requireOwnedProject(ctx, args.projectId, args.authorId);
 
     return {
       projectId: project.projectId,
@@ -283,32 +214,6 @@ export const getSandboxBindingTargetInternal = internalQuery({
   },
 });
 
-export const markSandboxFailedInternal = internalMutation({
-  args: {
-    authorId: v.string(),
-    projectId: v.string(),
-    sandboxError: v.string(),
-  },
-  returns: v.null(),
-  handler: async (ctx, args) => {
-    const project = await ctx.db
-      .query("projects")
-      .withIndex("by_project_id", (q) => q.eq("projectId", args.projectId))
-      .unique();
-
-    if (!project || project.authorId !== args.authorId) {
-      throw new ConvexError({ code: "UNAUTHORIZED" });
-    }
-
-    await ctx.db.patch(project._id, {
-      sandboxStatus: "failed",
-      sandboxError: shortError(args.sandboxError),
-      updatedAt: Date.now(),
-    });
-    return null;
-  },
-});
-
 export const markSandboxFailed = mutation({
   args: {
     projectId: v.string(),
@@ -316,19 +221,11 @@ export const markSandboxFailed = mutation({
   },
   returns: v.null(),
   handler: async (ctx, args) => {
-    const authorId = await requireUserId(ctx);
-    const project = await ctx.db
-      .query("projects")
-      .withIndex("by_project_id", (q) => q.eq("projectId", args.projectId))
-      .unique();
-
-    if (!project || project.authorId !== authorId) {
-      throw new ConvexError({ code: "UNAUTHORIZED" });
-    }
+    const project = await requireOwnedProject(ctx, args.projectId);
 
     await ctx.db.patch(project._id, {
       sandboxStatus: "failed",
-      sandboxError: shortError(args.sandboxError),
+      sandboxError: boundedError(args.sandboxError),
       updatedAt: Date.now(),
     });
 
@@ -342,20 +239,7 @@ export const get = query({
   },
   handler: async (ctx, args) => {
     const identity = await ctx.auth.getUserIdentity();
-    if (!identity) {
-      return null;
-    }
-
-    const project = await ctx.db
-      .query("projects")
-      .withIndex("by_project_id", (q) => q.eq("projectId", args.projectId))
-      .unique();
-
-    if (!project || project.authorId !== identity.subject) {
-      return null;
-    }
-
-    return project;
+    return identity ? await findOwnedProject(ctx, args.projectId, identity.subject) : null;
   },
 });
 
@@ -372,13 +256,7 @@ export const latest = query({
       .withIndex("by_author", (q) => q.eq("authorId", identity.subject))
       .collect();
 
-    return projects.reduce((latestProject, project) => {
-      if (!latestProject) {
-        return project;
-      }
-
-      return projectRecency(project) > projectRecency(latestProject) ? project : latestProject;
-    }, null as (typeof projects)[number] | null);
+    return mostRecentProject(projects) ?? null;
   },
 });
 
@@ -413,15 +291,7 @@ export const markOpened = mutation({
   },
   returns: v.null(),
   handler: async (ctx, args) => {
-    const authorId = await requireUserId(ctx);
-    const project = await ctx.db
-      .query("projects")
-      .withIndex("by_project_id", (q) => q.eq("projectId", args.projectId))
-      .unique();
-
-    if (!project || project.authorId !== authorId) {
-      throw new ConvexError({ code: "UNAUTHORIZED" });
-    }
+    const project = await requireOwnedProject(ctx, args.projectId);
 
     await ctx.db.patch(project._id, {
       lastOpenedAt: Date.now(),
@@ -438,15 +308,7 @@ export const markBranchSwitching = mutation({
   },
   returns: v.null(),
   handler: async (ctx, args) => {
-    const authorId = await requireUserId(ctx);
-    const project = await ctx.db
-      .query("projects")
-      .withIndex("by_project_id", (q) => q.eq("projectId", args.projectId))
-      .unique();
-
-    if (!project || project.authorId !== authorId) {
-      throw new ConvexError({ code: "UNAUTHORIZED" });
-    }
+    const project = await requireOwnedProject(ctx, args.projectId);
 
     await ctx.db.patch(project._id, {
       repoBranch: args.repoBranch,
@@ -467,15 +329,7 @@ export const markBranchSwitchReady = mutation({
   },
   returns: v.null(),
   handler: async (ctx, args) => {
-    const authorId = await requireUserId(ctx);
-    const project = await ctx.db
-      .query("projects")
-      .withIndex("by_project_id", (q) => q.eq("projectId", args.projectId))
-      .unique();
-
-    if (!project || project.authorId !== authorId) {
-      throw new ConvexError({ code: "UNAUTHORIZED" });
-    }
+    const project = await requireOwnedProject(ctx, args.projectId);
 
     await ctx.db.patch(project._id, {
       repoBranch: args.repoBranch,
@@ -498,19 +352,11 @@ export const markBranchSwitchFailed = mutation({
   },
   returns: v.null(),
   handler: async (ctx, args) => {
-    const authorId = await requireUserId(ctx);
-    const project = await ctx.db
-      .query("projects")
-      .withIndex("by_project_id", (q) => q.eq("projectId", args.projectId))
-      .unique();
-
-    if (!project || project.authorId !== authorId) {
-      throw new ConvexError({ code: "UNAUTHORIZED" });
-    }
+    const project = await requireOwnedProject(ctx, args.projectId);
 
     await ctx.db.patch(project._id, {
       branchSwitchStatus: "failed",
-      branchSwitchError: shortError(args.branchSwitchError),
+      branchSwitchError: boundedError(args.branchSwitchError),
       repoBranch: args.previousBranch ?? project.repoBranch,
       currentBranch: args.previousBranch ?? project.currentBranch,
       updatedAt: Date.now(),
@@ -528,14 +374,7 @@ export const updateSandboxRuntimeStatusInternal = internalMutation({
   },
   returns: v.null(),
   handler: async (ctx, args) => {
-    const project = await ctx.db
-      .query("projects")
-      .withIndex("by_project_id", (q) => q.eq("projectId", args.projectId))
-      .unique();
-
-    if (!project || project.authorId !== args.authorId) {
-      throw new ConvexError({ code: "UNAUTHORIZED" });
-    }
+    const project = await requireOwnedProject(ctx, args.projectId, args.authorId);
 
     await ctx.db.patch(project._id, {
       sandboxRuntimeStatus: args.sandboxRuntimeStatus,
@@ -552,30 +391,11 @@ export const getDesktopSandboxInternal = internalQuery({
     authorId: v.string(),
     projectId: v.string(),
   },
-  returns: v.object({
-    sandboxId: v.string(),
-    sandboxProvider: sandboxProviderValidator,
-    repoName: v.string(),
-    sandboxWorkDir: v.optional(v.string()),
-    sandboxRuntimeStatus: v.optional(sandboxRuntimeStatusValidator),
-    sandboxRuntimeCheckedAt: v.optional(v.number()),
-  }),
+  returns: desktopSandboxValidator,
   handler: async (ctx, args) => {
-    const project = await ctx.db
-      .query("projects")
-      .withIndex("by_project_id", (q) => q.eq("projectId", args.projectId))
-      .unique();
-
-    if (!project || project.authorId !== args.authorId) {
-      throw new ConvexError({ code: "UNAUTHORIZED" });
-    }
-
-    if (project.sandboxStatus !== "ready" || !project.sandboxId) {
-      throw new ConvexError({ code: "PROJECT_SANDBOX_NOT_READY" });
-    }
-
+    const project = await requireOwnedProject(ctx, args.projectId, args.authorId);
     return {
-      sandboxId: project.sandboxId,
+      sandboxId: readySandboxId(project),
       sandboxProvider: resolvedSandboxProvider(project.sandboxProvider),
       repoName: project.repoName,
       sandboxWorkDir: project.sandboxWorkDir,
@@ -590,34 +410,9 @@ export const getSandboxEnvironmentInternal = internalQuery({
     authorId: v.string(),
     projectId: v.string(),
   },
-  returns: v.object({
-    sandboxId: v.string(),
-    sandboxProvider: sandboxProviderValidator,
-    repoFullName: v.string(),
-    sandboxSecrets: v.array(sandboxSecretValidator),
-    sandboxEnvironmentVariables: v.array(sandboxEnvironmentVariableValidator),
-  }),
+  returns: sandboxEnvironmentValidator,
   handler: async (ctx, args) => {
-    const project = await ctx.db
-      .query("projects")
-      .withIndex("by_project_id", (q) => q.eq("projectId", args.projectId))
-      .unique();
-
-    if (!project || project.authorId !== args.authorId) {
-      throw new ConvexError({ code: "UNAUTHORIZED" });
-    }
-
-    if (project.sandboxStatus !== "ready" || !project.sandboxId) {
-      throw new ConvexError({ code: "PROJECT_SANDBOX_NOT_READY" });
-    }
-
-    return {
-      sandboxId: project.sandboxId,
-      sandboxProvider: resolvedSandboxProvider(project.sandboxProvider),
-      repoFullName: project.repoFullName,
-      sandboxSecrets: project.sandboxSecrets ?? [],
-      sandboxEnvironmentVariables: project.sandboxEnvironmentVariables ?? [],
-    };
+    return sandboxEnvironment(await requireOwnedProject(ctx, args.projectId, args.authorId));
   },
 });
 
@@ -627,25 +422,10 @@ export const acquireSandboxEnvironmentUpdateInternal = internalMutation({
     projectId: v.string(),
     operationId: v.string(),
   },
-  returns: v.object({
-    sandboxId: v.string(),
-    sandboxProvider: sandboxProviderValidator,
-    repoFullName: v.string(),
-    sandboxSecrets: v.array(sandboxSecretValidator),
-    sandboxEnvironmentVariables: v.array(sandboxEnvironmentVariableValidator),
-  }),
+  returns: sandboxEnvironmentValidator,
   handler: async (ctx, args) => {
-    const project = await ctx.db
-      .query("projects")
-      .withIndex("by_project_id", (q) => q.eq("projectId", args.projectId))
-      .unique();
-    if (!project || project.authorId !== args.authorId) {
-      throw new ConvexError({ code: "UNAUTHORIZED" });
-    }
-    if (project.sandboxStatus !== "ready" || !project.sandboxId) {
-      throw new ConvexError({ code: "PROJECT_SANDBOX_NOT_READY" });
-    }
-
+    const project = await requireOwnedProject(ctx, args.projectId, args.authorId);
+    const environment = sandboxEnvironment(project);
     const now = Date.now();
     const lock = project.sandboxEnvironmentUpdateLock;
     if (lock && lock.operationId !== args.operationId && lock.expiresAt > now) {
@@ -660,13 +440,7 @@ export const acquireSandboxEnvironmentUpdateInternal = internalMutation({
         expiresAt: now + SANDBOX_ENVIRONMENT_LOCK_MS,
       },
     });
-    return {
-      sandboxId: project.sandboxId,
-      sandboxProvider: resolvedSandboxProvider(project.sandboxProvider),
-      repoFullName: project.repoFullName,
-      sandboxSecrets: project.sandboxSecrets ?? [],
-      sandboxEnvironmentVariables: project.sandboxEnvironmentVariables ?? [],
-    };
+    return environment;
   },
 });
 
@@ -678,13 +452,7 @@ export const releaseSandboxEnvironmentUpdateInternal = internalMutation({
   },
   returns: v.null(),
   handler: async (ctx, args) => {
-    const project = await ctx.db
-      .query("projects")
-      .withIndex("by_project_id", (q) => q.eq("projectId", args.projectId))
-      .unique();
-    if (!project || project.authorId !== args.authorId) {
-      throw new ConvexError({ code: "UNAUTHORIZED" });
-    }
+    const project = await requireOwnedProject(ctx, args.projectId, args.authorId);
     if (project.sandboxEnvironmentUpdateLock?.operationId === args.operationId) {
       await ctx.db.patch(project._id, { sandboxEnvironmentUpdateLock: undefined });
     }
@@ -700,13 +468,7 @@ export const renewSandboxEnvironmentUpdateInternal = internalMutation({
   },
   returns: v.boolean(),
   handler: async (ctx, args) => {
-    const project = await ctx.db
-      .query("projects")
-      .withIndex("by_project_id", (q) => q.eq("projectId", args.projectId))
-      .unique();
-    if (!project || project.authorId !== args.authorId) {
-      throw new ConvexError({ code: "UNAUTHORIZED" });
-    }
+    const project = await requireOwnedProject(ctx, args.projectId, args.authorId);
     // An expired owner may renew only until a newer acquisition atomically
     // replaces its operation ID. That makes rollback safe without a heartbeat.
     if (project.sandboxEnvironmentUpdateLock?.operationId !== args.operationId) {
@@ -730,14 +492,7 @@ export const upsertSandboxEnvironmentVariablesInternal = internalMutation({
   },
   returns: v.null(),
   handler: async (ctx, args) => {
-    const project = await ctx.db
-      .query("projects")
-      .withIndex("by_project_id", (q) => q.eq("projectId", args.projectId))
-      .unique();
-
-    if (!project || project.authorId !== args.authorId) {
-      throw new ConvexError({ code: "UNAUTHORIZED" });
-    }
+    const project = await requireOwnedProject(ctx, args.projectId, args.authorId);
 
     const updatedNames = new Set(args.variables.map((variable) => variable.envName));
     const sandboxEnvironmentVariables = (project.sandboxEnvironmentVariables ?? []).filter(
@@ -766,13 +521,7 @@ export const upsertSandboxSecretsInternal = internalMutation({
   },
   returns: v.null(),
   handler: async (ctx, args) => {
-    const project = await ctx.db
-      .query("projects")
-      .withIndex("by_project_id", (q) => q.eq("projectId", args.projectId))
-      .unique();
-    if (!project || project.authorId !== args.authorId) {
-      throw new ConvexError({ code: "UNAUTHORIZED" });
-    }
+    const project = await requireOwnedProject(ctx, args.projectId, args.authorId);
     const lock = project.sandboxEnvironmentUpdateLock;
     if (lock?.operationId !== args.operationId || lock.expiresAt <= Date.now()) {
       throw new ConvexError({ code: "SANDBOX_ENVIRONMENT_UPDATE_LOCK_LOST" });
@@ -803,14 +552,8 @@ export const removeSandboxEnvironmentVariableInternal = internalMutation({
   },
   returns: v.null(),
   handler: async (ctx, args) => {
-    const project = await ctx.db
-      .query("projects")
-      .withIndex("by_project_id", (q) => q.eq("projectId", args.projectId))
-      .unique();
-
-    if (!project || project.authorId !== args.authorId) {
-      throw new ConvexError({ code: "UNAUTHORIZED" });
-    }
+    const project = await requireOwnedProject(ctx, args.projectId, args.authorId);
+    // Only E2B updates take the lock: its secrets live in a manifest file the update rewrites.
     const lock = project.sandboxEnvironmentUpdateLock;
     const ownsActiveLock = lock !== undefined
       && lock.operationId === args.operationId
@@ -841,14 +584,7 @@ export const getForRemovalInternal = internalQuery({
     projectId: v.string(),
   },
   handler: async (ctx, args) => {
-    const project = await ctx.db
-      .query("projects")
-      .withIndex("by_project_id", (q) => q.eq("projectId", args.projectId))
-      .unique();
-
-    if (!project || project.authorId !== args.authorId) {
-      throw new ConvexError({ code: "UNAUTHORIZED" });
-    }
+    const project = await requireOwnedProject(ctx, args.projectId, args.authorId);
 
     return {
       projectId: project.projectId,
@@ -868,99 +604,25 @@ export const removeInternal = internalMutation({
     projectId: v.string(),
   },
   handler: async (ctx, args) => {
-    const project = await ctx.db
-      .query("projects")
-      .withIndex("by_project_id", (q) => q.eq("projectId", args.projectId))
-      .unique();
-
-    if (!project || project.authorId !== args.authorId) {
-      throw new ConvexError({ code: "UNAUTHORIZED" });
-    }
-
-    const [messages, threads] = await Promise.all([
-      ctx.db
-        .query("messages")
-        .withIndex("by_project", (q) => q.eq("projectId", args.projectId))
-        .collect(),
-      ctx.db
-        .query("threads")
-        .withIndex("by_author_project", (q) => q.eq("authorId", args.authorId).eq("projectId", args.projectId))
-        .collect(),
-    ]);
-
-    await deleteAssistantPartsBlobKeys(
-      ctx as unknown as AssistantPartsBlobDeleteCtx,
-      collectAssistantPartsBlobKeys(messages),
-    );
-    await Promise.all([
-      ...messages.map((message) => ctx.db.delete(message._id)),
-      ...threads.map((thread) => ctx.db.delete(thread._id)),
-      ctx.db.delete(project._id),
-    ]);
-
+    await deleteProjectData(ctx, await requireOwnedProject(ctx, args.projectId, args.authorId));
     return null;
   },
 });
 
-export const remove = mutation({
-  args: {
-    projectId: v.string(),
-  },
-  handler: async (ctx, args) => {
-    const authorId = await requireUserId(ctx);
-    const project = await ctx.db
-      .query("projects")
-      .withIndex("by_project_id", (q) => q.eq("projectId", args.projectId))
-      .unique();
-
-    if (!project || project.authorId !== authorId) {
-      throw new ConvexError({ code: "UNAUTHORIZED" });
-    }
-
-    const [messages, threads] = await Promise.all([
-      ctx.db
-        .query("messages")
-        .withIndex("by_project", (q) => q.eq("projectId", args.projectId))
-        .collect(),
-      ctx.db
-        .query("threads")
-        .withIndex("by_author_project", (q) => q.eq("authorId", authorId).eq("projectId", args.projectId))
-        .collect(),
-    ]);
-
-    await deleteAssistantPartsBlobKeys(
-      ctx as unknown as AssistantPartsBlobDeleteCtx,
-      collectAssistantPartsBlobKeys(messages),
-    );
-    await Promise.all([
-      ...messages.map((message) => ctx.db.delete(message._id)),
-      ...threads.map((thread) => ctx.db.delete(thread._id)),
-      ctx.db.delete(project._id),
-    ]);
-
-    return null;
-  },
-});
-
-/** Saves the defaults used by new threads in this project. */
+/** New threads copy these defaults; changing them never touches existing threads. */
 export const updateAgentSettings = mutation({
   args: { projectId: v.string(), settings: v.union(projectSettingsValidator, v.null()) },
   handler: async (ctx, args) => {
     const authorId = await requireUserId(ctx);
-    const project = await ctx.db.query("projects")
-      .withIndex("by_project_id", (q) => q.eq("projectId", args.projectId)).unique();
-    if (!project || project.authorId !== authorId) throw new ConvexError({ code: "UNAUTHORIZED" });
+    const project = await requireOwnedProject(ctx, args.projectId, authorId);
     const settings = args.settings;
-    if (settings?.model && (!settings.model.modelId.trim() || settings.model.modelId.length > 200)) {
+    if (settings?.model && !isValidModelId(settings.model.modelId)) {
       throw new ConvexError({ code: "INVALID_AGENT_MODEL_SELECTION" });
     }
     if (settings?.model?.reasoningEffort && !getProjectReasoningEfforts(settings.model).includes(settings.model.reasoningEffort)) {
       throw new ConvexError({ code: "INVALID_REASONING_EFFORT" });
     }
-    if (settings?.demoEnabled) {
-      if (!settings.computerUseEnabled) throw new ConvexError({ code: "COMPUTER_USE_DISABLED" });
-      await requireDemoRecordingExperimentEnabled(ctx, authorId);
-    }
+    if (settings?.demoEnabled) await requireDemoAllowed(ctx, authorId, settings.computerUseEnabled);
     await ctx.db.patch(project._id, { agentSettings: settings ?? undefined, updatedAt: Date.now() });
     return null;
   },

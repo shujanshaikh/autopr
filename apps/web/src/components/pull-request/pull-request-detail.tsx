@@ -16,13 +16,8 @@ import {
 import { lazy, Suspense, useState } from "react";
 
 import { MessageResponse } from "#/components/ai-elements/message";
-import {
-  type ProjectPullRequestActor,
-  type ProjectPullRequestDetail,
-  type ProjectPullRequestTimelineItem,
-  useProjectPullRequest,
-  useProjectPullRequestTimeline,
-} from "#/lib/project-pull-requests";
+import { useProjectPullRequest, useProjectPullRequestTimeline } from "#/lib/project-pull-requests";
+import type { GithubPullRequestActor, GithubPullRequestDetail, GithubPullRequestTimelineItem } from "#/lib/github-api";
 
 import { latestReviewerDecisions, pullRequestState, reviewDecisionLabel } from "#/lib/pull-request-review";
 import { PullRequestChecks } from "./pull-request-checks";
@@ -50,7 +45,7 @@ function fullDate(value: string) {
   });
 }
 
-function Actor({ actor }: { actor: ProjectPullRequestActor }) {
+function Actor({ actor }: { actor: GithubPullRequestActor }) {
   return (
     <span className="inline-flex min-w-0 items-center gap-1.5" title={actor.login}>
       {actor.avatarUrl ? (
@@ -102,7 +97,7 @@ function QueryFailure({ message, onRetry }: { message: string; onRetry: () => vo
 }
 
 function Reviewers({ detail, projectId, onTimeline }: {
-  detail: ProjectPullRequestDetail;
+  detail: GithubPullRequestDetail;
   projectId: string;
   onTimeline: () => void;
 }) {
@@ -134,7 +129,7 @@ function Reviewers({ detail, projectId, onTimeline }: {
 }
 
 function SummaryTab({ detail, projectId, onTimeline, onCode }: {
-  detail: ProjectPullRequestDetail;
+  detail: GithubPullRequestDetail;
   projectId: string;
   onTimeline: () => void;
   onCode: () => void;
@@ -175,7 +170,7 @@ function SummaryTab({ detail, projectId, onTimeline, onCode }: {
   );
 }
 
-function timelineLabel(item: ProjectPullRequestTimelineItem) {
+function timelineLabel(item: GithubPullRequestTimelineItem) {
   if (item.kind === "commit") return "committed";
   if (item.kind === "comment") return "commented";
   if (item.kind === "review-comment") return "commented on code";

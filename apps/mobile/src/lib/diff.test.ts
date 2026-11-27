@@ -73,53 +73,47 @@ describe("parseUnifiedDiff", () => {
 });
 
 describe("extractDiffEntries", () => {
-  it("extracts stored edit tool patches and counts changes", () => {
-    expect(extractDiffEntries([{
-      messageId: "assistant-1",
-      parts: [{
-        type: "tool-edit",
-        output: {
-          details: {
-            path: "src/a.ts",
-            diff: {
-              patch: "--- a/src/a.ts\n+++ b/src/a.ts\n-old\n+new",
-              oldContent: "old",
-              newContent: "new",
-            },
-          },
-        },
-      }],
-    }])).toEqual([
+  const editFile = (find: string, replace: string) => ({
+    messageId: "assistant-1",
+    parts: [{
+      type: "dynamic-tool" as const,
+      toolName: "edit_file",
+      toolCallId: "call-1",
+      state: "output-available" as const,
+      input: { path: "src/a.ts", find, replace },
+      output: "OK 0.1s\noutput:\nOne exact match replaced.",
+    }],
+  });
+
+  it("keys entries by the stored message id", () => {
+    expect(extractDiffEntries([editFile("old\n", "new\n")])).toEqual([
       expect.objectContaining({
+        id: "assistant-1:0",
+        messageId: "assistant-1",
         file: "src/a.ts",
         additions: 1,
         deletions: 1,
         status: "modified",
+        oldContent: "old\n",
+        newContent: "new\n",
       }),
     ]);
   });
-  it("derives edit_file diffs from their inputs, including persisted task parts, and skips writes, failures, and running calls", () => {
-    const tool = (type: string, input: unknown, output: unknown, extra = {}) => ({
-      type,
-      state: "output-available",
-      input,
-      output,
-      ...extra,
-    });
-    const ok = { text: "OK 0.1s\noutput:\nOne exact match replaced." };
-    expect(extractDiffEntries([{
-      messageId: "assistant-1",
-      parts: [
-        tool("tool-edit_file", { path: "src/a.ts", find: "old\n", replace: "new\nmore\n" }, ok),
-        tool("tool-write_file", { path: "src/b.ts", content: "b\n" }, { text: "OK 0.1s\noutput:\nFile written." }),
-        tool("tool-edit_file", { path: "src/c.ts", find: "x", replace: "y" }, { text: "FAILED 0.1s\noutput:\nno match" }),
-        tool("tool-write_file", { path: "src/d.ts", content: "d" }, { text: "chunk" }, { preliminary: true }),
-        tool("dynamic-tool", { path: "src/e.ts", find: "e", replace: "f" }, ok.text, { toolName: "edit_file" }),
-      ],
-    }])).toEqual([
-      expect.objectContaining({ file: "src/a.ts", additions: 2, deletions: 1, status: "modified" }),
-      expect.objectContaining({ file: "src/e.ts", additions: 1, deletions: 1, status: "modified" }),
-    ]);
+
+  it("renders the patch an edit_file call produces as changed lines only", () => {
+    const linesOf = (find: string, replace: string) => {
+      const [entry] = extractDiffEntries([editFile(find, replace)]);
+      return parseUnifiedDiff(entry?.patch ?? "").flatMap((file) => file.lines)
+        .filter((line) => line.type !== "meta" && line.type !== "hunk")
+        .map((line) => [line.type, line.oldLine, line.newLine, line.content]);
+    };
+    const changed = [
+      ["delete", 1, null, "const a = 1;"],
+      ["add", null, 1, "const a = 2;"],
+    ];
+
+    expect(linesOf("const a = 1;\n", "const a = 2;\n")).toEqual(changed);
+    expect(linesOf("const a = 1;", "const a = 2;")).toEqual(changed);
   });
 });
 

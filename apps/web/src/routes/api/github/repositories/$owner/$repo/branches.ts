@@ -1,20 +1,13 @@
 import { createFileRoute } from "@tanstack/react-router";
-import { fetchGithubBranches } from "@autopr/backend/convex/lib/github_oauth";
 
-import {
-  getGithubOAuthToken,
-  getGithubRepositoryInstallationStatus,
-  GithubConnectionError,
-  requireWorkOSAuth,
-  safeErrorMessage,
-} from "#/lib/github-oauth-server";
+import { flatErrorResponse, toApiError } from "#/lib/api-route-server";
+import { fetchGithubBranches } from "#/lib/github-api";
+import { currentUserGithubToken, getGithubRepositoryInstallationStatus } from "#/lib/github-oauth-server";
 
-async function GET(_req: Request, { params }: { params: Promise<{ owner: string; repo: string }> }) {
-  const { owner, repo } = await params;
-
+/** A repository's branches and whether the Autopr GitHub App can write to it. */
+async function GET({ owner, repo }: { owner: string; repo: string }) {
   try {
-    const authState = await requireWorkOSAuth();
-    const token = await getGithubOAuthToken(authState.user.id, authState.organizationId);
+    const token = await currentUserGithubToken();
     const [branches, githubApp] = await Promise.all([
       fetchGithubBranches(token, owner, repo),
       getGithubRepositoryInstallationStatus(owner, repo),
@@ -22,16 +15,16 @@ async function GET(_req: Request, { params }: { params: Promise<{ owner: string;
 
     return Response.json({ branches, githubApp });
   } catch (error) {
-    if (error instanceof GithubConnectionError) {
-      return Response.json({ code: "GITHUB_NOT_CONNECTED", error: error.message }, { status: 401 });
-    }
-
-    return Response.json({ error: safeErrorMessage(error, "Could not load GitHub branches.") }, { status: 502 });
+    return flatErrorResponse(toApiError(error, {
+      status: 502,
+      code: "GITHUB_BRANCHES_UNAVAILABLE",
+      message: "Could not load GitHub branches.",
+    }));
   }
 }
 
 export const Route = createFileRoute("/api/github/repositories/$owner/$repo/branches")({
   server: {
-    handlers: { GET: async ({ request, params }: { request: Request; params: any }) => GET(request, { params: Promise.resolve(params) } as any) },
+    handlers: { GET: ({ params }) => GET(params) },
   },
 });

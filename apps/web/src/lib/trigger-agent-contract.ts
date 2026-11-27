@@ -1,5 +1,13 @@
 import type { ModelMessage } from "ai";
-import type { SandboxProvider } from "@autopr/backend/convex/lib/sandboxProvider";
+import { z } from "zod";
+import { AGENT_PROVIDERS } from "@autopr/backend/convex/lib/projectSettings";
+import type { Doc } from "@autopr/backend/convex/_generated/dataModel";
+import type { CodexReasoningEffort } from "@autopr/backend/convex/lib/codexModels";
+import type { GrokReasoningEffort } from "@autopr/backend/convex/lib/grokModels";
+import {
+  resolvedSandboxProvider,
+  type SandboxProvider,
+} from "@autopr/config/sandbox-providers";
 
 export const AGENT_TASK_ID = "autopr-agent";
 export const AGENT_CHAT_TASK_ID = "autopr-chat-agent";
@@ -8,13 +16,12 @@ export const AGENT_STREAM_ID = "assistant-ui";
 // Trigger runs can execute for one hour; keep duplicate start requests bound
 // to the original run for long enough to cover that entire lifecycle.
 export const AGENT_IDEMPOTENCY_KEY_TTL = "2h";
+/** Model credential grants live as long as the run they were issued for can. */
+export const AGENT_GRANT_TTL_MS = 2 * 60 * 60 * 1000;
 
-export function agentProjectTag(projectId: string) {
-  return `project:${projectId}`;
-}
-
-export function agentThreadTag(threadId: string) {
-  return `thread:${threadId}`;
+/** Tags every agent run carries; run lookups require them to match the thread. */
+export function agentRunTags(thread: { projectId: string; threadId: string }) {
+  return [`project:${thread.projectId}`, `thread:${thread.threadId}`];
 }
 
 export function agentUserTag(userId: string) {
@@ -25,12 +32,19 @@ export function threadSandboxCacheKey(projectCacheKey: string, threadId: string)
   return `${projectCacheKey}:thread:${threadId}`;
 }
 
-type AgentTaskId = typeof AGENT_TASK_ID | typeof AGENT_CHAT_TASK_ID;
+export type AgentTaskId = typeof AGENT_TASK_ID | typeof AGENT_CHAT_TASK_ID;
+
+/** The run a model credential grant is bound to; redeeming it elsewhere fails. */
+export interface AgentGrantContext<TTaskId extends AgentTaskId = AgentTaskId> {
+  userId: string;
+  taskId: TTaskId;
+  contextId: string;
+}
 
 export interface CodexAgentModelOptions<TTaskId extends AgentTaskId = AgentTaskId> {
   provider: "openai-codex";
   modelId: string;
-  reasoningEffort: string;
+  reasoningEffort: CodexReasoningEffort;
   promptCacheKey?: string;
   /**
    * Opaque reference to the ChatGPT session credentials stored in WorkOS
@@ -39,45 +53,65 @@ export interface CodexAgentModelOptions<TTaskId extends AgentTaskId = AgentTaskI
    * redeems this short-lived grant inside the run instead.
    */
   credentialsGrantId: string;
-  credentialsGrantContext: {
-    userId: string;
-    taskId: TTaskId;
-    contextId: string;
-  };
+  credentialsGrantContext: AgentGrantContext<TTaskId>;
 }
 
 export interface GrokAgentModelOptions<TTaskId extends AgentTaskId = AgentTaskId> {
   provider: "xai";
   modelId: string;
-  reasoningEffort?: "low" | "medium" | "high" | "xhigh";
+  reasoningEffort?: GrokReasoningEffort;
   promptCacheKey?: string;
   credentialsGrantId: string;
-  credentialsGrantContext: {
-    userId: string;
-    taskId: TTaskId;
-    contextId: string;
-  };
+  credentialsGrantContext: AgentGrantContext<TTaskId>;
 }
 
 export type AgentModelOptions<TTaskId extends AgentTaskId = AgentTaskId> =
   | CodexAgentModelOptions<TTaskId>
   | GrokAgentModelOptions<TTaskId>;
 
-export interface AgentTaskOptions {
-  projectId?: string;
-  threadId?: string;
+/** Server-trusted thread context both agent tasks run with. */
+export interface ThreadRunContext {
+  projectId: string;
+  threadId: string;
   sandboxCacheKey: string;
   sandboxId?: string;
-  sandboxProvider?: SandboxProvider;
-  sandboxWorkDir?: string;
+  sandboxProvider: SandboxProvider;
+  sandboxWorkDir: string;
   repoUrl?: string;
   repoBranch?: string;
-  repoName?: string;
-  assistantMessageId?: string;
-  persistenceToken?: string;
   demoEnabled?: boolean;
   computerUseEnabled?: boolean;
   subAgentsEnabled?: boolean;
+}
+
+export function buildThreadRunContext(options: {
+  project: Doc<"projects">;
+  thread: Doc<"threads">;
+  userSettings: { demoRecordingExperimentEnabled?: boolean } | null;
+  workspace: { worktreePath: string; featureBranch: string };
+}): ThreadRunContext {
+  const { project, thread } = options;
+  const computerUseEnabled = thread.agentSettings?.computerUseEnabled ?? true;
+  return {
+    projectId: project.projectId,
+    threadId: thread.threadId,
+    sandboxCacheKey: threadSandboxCacheKey(project.sandboxCacheKey, thread.threadId),
+    sandboxId: project.sandboxId,
+    sandboxProvider: resolvedSandboxProvider(project.sandboxProvider),
+    sandboxWorkDir: options.workspace.worktreePath,
+    repoUrl: project.cloneUrl,
+    repoBranch: options.workspace.featureBranch,
+    computerUseEnabled,
+    subAgentsEnabled: thread.agentSettings?.subAgentsEnabled ?? true,
+    demoEnabled: Boolean(
+      computerUseEnabled && thread.demoEnabled && options.userSettings?.demoRecordingExperimentEnabled,
+    ),
+  };
+}
+
+export interface AgentTaskOptions extends ThreadRunContext {
+  assistantMessageId: string;
+  persistenceToken: string;
   model: AgentModelOptions<typeof AGENT_TASK_ID>;
 }
 
@@ -87,33 +121,23 @@ export interface AgentTaskPayload {
 }
 
 /**
- * Browser-controlled preferences. The server validates these and replaces the
- * chat wire metadata with AgentChatClientData before it reaches Trigger.dev.
+ * Browser-controlled model preferences. The server validates these and replaces
+ * the chat wire metadata with AgentChatClientData before it reaches Trigger.dev.
  */
-export interface AgentChatClientInput extends Record<string, unknown> {
-  provider?: "openai-codex" | "xai";
-  model?: string;
-  reasoningEffort?: string;
-}
+export const agentModelRequestSchema = z.object({
+  provider: z.enum(AGENT_PROVIDERS).optional(),
+  model: z.string().optional(),
+  reasoningEffort: z.string().optional(),
+});
+
+export type AgentChatClientInput = z.infer<typeof agentModelRequestSchema>;
 
 /**
  * Server-trusted, per-turn context consumed by the durable chat agent.
  * Secrets in this shape must only be populated by the authenticated input
  * proxy; browser clientData is intentionally never trusted as this type.
  */
-export interface AgentChatClientData extends Record<string, unknown> {
-  projectId: string;
-  threadId: string;
-  sandboxCacheKey: string;
-  sandboxId?: string;
-  sandboxProvider: SandboxProvider;
-  sandboxWorkDir?: string;
-  repoUrl?: string;
-  repoBranch?: string;
-  repoName?: string;
+export interface AgentChatClientData extends ThreadRunContext, Record<string, unknown> {
   persistenceToken: string;
-  demoEnabled?: boolean;
-  computerUseEnabled?: boolean;
-  subAgentsEnabled?: boolean;
   model: AgentModelOptions<typeof AGENT_CHAT_TASK_ID>;
 }

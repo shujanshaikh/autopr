@@ -1,10 +1,8 @@
 import { describe, expect, it, vi } from "vite-plus/test";
 
 import {
-  createDaytonaDesktopSession,
   DESKTOP_PREVIEW_HEARTBEAT_MS,
-  isRetryableDesktopPreviewError,
-  requestDesktopPreviewWithRetry,
+  getDaytonaDesktopSession,
   subscribeDesktopActivity,
 } from "./daytona-desktop-connection";
 
@@ -16,34 +14,40 @@ const preview = {
 };
 
 describe("Daytona desktop connection", () => {
-  it("recognizes Convex auth refresh and network failures as transient", () => {
-    expect(isRetryableDesktopPreviewError(new Error('Uncaught ConvexError: {"code":"UNAUTHORIZED"}')))
-      .toBe(true);
-    expect(isRetryableDesktopPreviewError(new TypeError("Failed to fetch"))).toBe(true);
-    expect(isRetryableDesktopPreviewError(new Error("Project not found"))).toBe(false);
-  });
-
   it("retries a preview request while Convex rotates its auth token", async () => {
+    vi.useFakeTimers();
+    const session = getDaytonaDesktopSession("project-auth-rotation");
+    const close = session.subscribe(() => undefined);
     const request = vi.fn()
       .mockRejectedValueOnce(new Error('Uncaught ConvexError: {"code":"UNAUTHORIZED"}'))
       .mockRejectedValueOnce(new TypeError("Failed to fetch"))
-      .mockResolvedValue({ websocketUrl: "wss://desktop.test" });
+      .mockResolvedValue(preview);
 
-    await expect(requestDesktopPreviewWithRetry(request, [0, 0]))
-      .resolves.toEqual({ websocketUrl: "wss://desktop.test" });
-    expect(request).toHaveBeenCalledTimes(3);
+    try {
+      const loaded = session.request(request);
+      await vi.runAllTimersAsync();
+      await expect(loaded).resolves.toBe(true);
+      expect(request).toHaveBeenCalledTimes(3);
+      expect(session.getSnapshot().connection?.websocketUrl).toBe(preview.websocketUrl);
+    } finally {
+      close();
+      vi.useRealTimers();
+    }
   });
 
   it("does not repeat a permanent Daytona failure", async () => {
+    const session = getDaytonaDesktopSession("project-permanent-failure");
+    const close = session.subscribe(() => undefined);
     const request = vi.fn().mockRejectedValue(new Error("x11vnc did not become ready"));
 
-    await expect(requestDesktopPreviewWithRetry(request, [0, 0]))
-      .rejects.toThrow("x11vnc did not become ready");
+    await expect(session.request(request)).resolves.toBe(false);
     expect(request).toHaveBeenCalledOnce();
+    expect(session.getSnapshot().error).toBe("x11vnc did not become ready");
+    close();
   });
 
   it("absorbs a second viewer's stale failure after one route recovery", async () => {
-    const session = createDaytonaDesktopSession("project-shared");
+    const session = getDaytonaDesktopSession("project-shared");
     const compactRevisions: number[] = [];
     const fullRevisions: number[] = [];
     const closeCompact = session.subscribe(() => {

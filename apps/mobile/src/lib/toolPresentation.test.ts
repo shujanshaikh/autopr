@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vite-plus/test";
 
-import { exploreGroupSummary, shortDirectory, toolHeader } from "./toolPresentation";
+import { exploreGroupSummary, fileDirectoryLabel, toolHeader } from "./toolPresentation";
 
 describe("toolHeader", () => {
   it("labels a streaming edit by its action and file", () => {
@@ -26,22 +26,13 @@ describe("toolHeader", () => {
       .toBe("Write failed");
   });
 
-  it("describes a shell command by what it does", () => {
+  it("keeps a shell command as its summary line", () => {
     expect(toolHeader({
       type: "tool-bash",
       input: { command: "pnpm vitest run" },
       streaming: false,
       failed: false,
-    })).toMatchObject({ label: "Run tests", summary: "pnpm vitest run", explore: false });
-  });
-
-  it("marks read-only tools as exploration and summarizes their input", () => {
-    expect(toolHeader({
-      type: "tool-grep",
-      input: { path: "src", pattern: "useState" },
-      streaming: false,
-      failed: false,
-    })).toMatchObject({ label: "Grep", summary: "src pattern=useState", explore: true });
+    })).toMatchObject({ summary: "pnpm vitest run", explore: false });
   });
 
   it("uses the tool name for dynamic tools", () => {
@@ -55,13 +46,13 @@ describe("toolHeader", () => {
   });
 });
 
-describe("shortDirectory", () => {
+describe("fileDirectoryLabel", () => {
   it("keeps the last two directories of a long path", () => {
-    expect(shortDirectory("/repo/apps/mobile/src/lib/diff.ts")).toBe("src/lib");
+    expect(fileDirectoryLabel("/repo/apps/mobile/src/lib/diff.ts")).toBe("src/lib");
   });
 
   it("is empty for a bare file name", () => {
-    expect(shortDirectory("diff.ts")).toBe("");
+    expect(fileDirectoryLabel("diff.ts")).toBe("");
   });
 });
 

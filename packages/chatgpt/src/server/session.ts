@@ -11,14 +11,9 @@ import { ensureFreshTokens } from "../core/tokens.ts";
 import type { ChatGPTTokens, ChatGPTUser, DeviceCode, LoginStatus } from "../core/types.ts";
 import { decryptJson, encryptJson } from "./crypto.ts";
 
-/**
- * Store TTL for sessions that have not authenticated yet. A device code is only
- * valid for ~15 minutes, so a pending session is dead weight after that; this
- * bounds how long unauthenticated `POST /login` entries can occupy the store.
- */
+/** A device code is only valid for ~15 minutes, so pending sessions expire soon after. */
 const PENDING_SESSION_TTL_MS = 30 * 60 * 1000;
 
-/** Pending device-code state persisted between status polls. */
 export interface DeviceState {
   deviceAuthId: string;
   userCode: string;
@@ -28,7 +23,6 @@ export interface DeviceState {
   lastPolledAt: number;
 }
 
-/** In-memory shape of a login session. */
 export interface SessionData {
   status: LoginStatus;
   device?: DeviceState;
@@ -115,11 +109,6 @@ export class SessionManager {
       if (this.secret) stored.tokensCipher = await encryptJson(data.tokens, this.secret);
       else stored.tokensPlain = data.tokens;
     }
-    // A session that hasn't authenticated yet (no tokens) is only useful while
-    // its device code is alive (~15 min). `POST /login` is unauthenticated, so
-    // giving these the full session TTL would let anyone pile up long-lived
-    // junk entries in the store. Expire them quickly; authenticated sessions
-    // (with tokens) get the full TTL and each save renews it.
     const ttlMs = data.tokens ? this.ttlMs : Math.min(this.ttlMs, PENDING_SESSION_TTL_MS);
     await this.store.set(sessionId, stored, { ttlMs });
   }
@@ -197,7 +186,7 @@ export class SessionManager {
       }
       const sinceLastPoll = this.now() - data.device.lastPolledAt;
       if (sinceLastPoll < data.device.interval * 1000) {
-        return data; // rate-limit polling to the server-provided interval
+        return data;
       }
 
       data.device.lastPolledAt = this.now();

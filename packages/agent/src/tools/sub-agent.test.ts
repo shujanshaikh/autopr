@@ -41,39 +41,44 @@ describe("sub-agent tool", () => {
     });
   });
 
+  it("reports a sub-agent that ended without text", async () => {
+    const subAgent = createSubAgentTool({ run: vi.fn().mockResolvedValue({ output: "  \n", stepCount: 2 }) });
+    if (!subAgent.execute) throw new Error("sub-agent tool is not executable");
+
+    const result = await subAgent.execute(
+      { description: "Check", prompt: "Check something" },
+      executionOptions,
+    ) as { content: string; details: Record<string, unknown> };
+
+    expect(result.content).toBe("Sub-agent completed: Check\n\nThe sub-agent completed without a text response.");
+    expect(result.details.output).toBe("The sub-agent completed without a text response.");
+  });
+
   it("rejects work above the concurrency limit and releases slots on completion", async () => {
     const releases: Array<() => void> = [];
     const run = vi.fn(() => new Promise<{ output: string; stepCount: number }>((resolve) => {
       releases.push(() => resolve({ output: "done", stepCount: 1 }));
     }));
-    const subAgent = createSubAgentTool({ run, maxConcurrent: 2 });
+    const subAgent = createSubAgentTool({ run });
     if (!subAgent.execute) throw new Error("sub-agent tool is not executable");
-
-    const first = subAgent.execute(
-      { description: "First", prompt: "First task" },
-      { ...executionOptions, toolCallId: "first" },
+    const execute = subAgent.execute;
+    const start = async (index: number) => execute(
+      { description: `Task ${index}`, prompt: `Task ${index}` },
+      { ...executionOptions, toolCallId: `task-${index}` },
     );
-    const second = subAgent.execute(
-      { description: "Second", prompt: "Second task" },
-      { ...executionOptions, toolCallId: "second" },
-    );
-    await vi.waitFor(() => expect(run).toHaveBeenCalledTimes(2));
 
-    await expect(subAgent.execute(
-      { description: "Third", prompt: "Third task" },
-      { ...executionOptions, toolCallId: "third" },
-    )).rejects.toThrow("at most 2 concurrent tasks");
+    const running = [1, 2, 3, 4].map(start);
+    await vi.waitFor(() => expect(run).toHaveBeenCalledTimes(4));
+
+    await expect(start(5)).rejects.toThrow("at most 4 concurrent tasks");
 
     releases.splice(0).forEach((release) => release());
-    await Promise.all([first, second]);
+    await Promise.all(running);
 
-    const fourth = subAgent.execute(
-      { description: "Fourth", prompt: "Fourth task" },
-      { ...executionOptions, toolCallId: "fourth" },
-    );
-    await vi.waitFor(() => expect(run).toHaveBeenCalledTimes(3));
+    const next = start(6);
+    await vi.waitFor(() => expect(run).toHaveBeenCalledTimes(5));
     releases.splice(0).forEach((release) => release());
-    await expect(fourth).resolves.toMatchObject({
+    await expect(next).resolves.toMatchObject({
       details: { status: "completed" },
     });
   });

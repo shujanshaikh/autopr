@@ -1,7 +1,9 @@
 import { createHash } from "node:crypto";
 
+import { isRecord } from "@autopr/shared/is-record";
 import sharp from "sharp";
 
+import { sleep } from "../async";
 import { CuaComputerClient } from "./cua-client";
 
 export type ScreenshotRegion = {
@@ -59,10 +61,6 @@ type ProcessedCapture = Omit<
 
 const DEFAULT_FORMAT = "png";
 const DEFAULT_QUALITY = 85;
-
-function isRecord(value: unknown): value is Record<string, unknown> {
-  return typeof value === "object" && value !== null && !Array.isArray(value);
-}
 
 function numberField(value: Record<string, unknown> | undefined, key: string): number | undefined {
   const field = value?.[key];
@@ -258,9 +256,6 @@ async function processCapture(
   };
 }
 
-function sleep(ms: number): Promise<void> {
-  return new Promise((resolve) => setTimeout(resolve, ms));
-}
 
 export async function captureCuaObservation(
   cua: CuaComputerClient,

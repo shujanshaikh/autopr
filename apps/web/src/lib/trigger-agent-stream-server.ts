@@ -1,10 +1,15 @@
 import "@tanstack/react-start/server-only";
 
-import type { UIMessageChunk } from "ai";
+import { createUIMessageStreamResponse, type UIMessageChunk } from "ai";
 
+import { ApiError, flatErrorResponse } from "#/lib/api-route-server";
 import {
+  isTriggerNotFoundError,
+  lookupTriggerAgentRun,
+  reconcileThreadWithTriggerRun,
   retrieveTriggerAgentRun,
   type TriggerAgentRun,
+  type TriggerAgentRunLookup,
 } from "#/lib/trigger-agent-run-server";
 import { agentUIStream } from "#/trigger/streams";
 
@@ -20,7 +25,7 @@ export function isTriggerRunVisibilityPending(
     && now - thread.updatedAt < TRIGGER_RUN_VISIBILITY_GRACE_MS;
 }
 
-export function finishedUIMessageStream() {
+function finishedUIMessageStream() {
   return new ReadableStream<UIMessageChunk>({
     start(controller) {
       controller.enqueue({ type: "finish" });
@@ -29,7 +34,7 @@ export function finishedUIMessageStream() {
   });
 }
 
-export function emptyUIMessageStream() {
+function emptyUIMessageStream() {
   return new ReadableStream<UIMessageChunk>({
     start(controller) {
       controller.close();
@@ -84,17 +89,51 @@ export function ensureTerminalRunFinishes(
   });
 }
 
-export async function readAgentUIMessageStream(
-  runId: string,
-  startIndex: number,
-  signal: AbortSignal,
-  onTerminal?: (run: TriggerAgentRun | null) => void | Promise<void>,
-) {
-  const stream = await agentUIStream.read(runId, {
-    startIndex,
-    timeoutInSeconds: REALTIME_REQUEST_TIMEOUT_SECONDS,
-    signal,
-  });
+type StreamThread = { projectId: string; threadId: string; currentRunId?: string; updatedAt: number };
 
-  return ensureTerminalRunFinishes(stream, runId, onTerminal);
+/**
+ * Streams a thread run's UI message chunks from `startIndex`, so a client can
+ * reconnect mid-run. A run Trigger.dev cannot read yet keeps the client attached
+ * with an empty stream; a run that is gone settles the thread and finishes.
+ */
+export async function agentRunStreamResponse(options: {
+  thread: StreamThread;
+  runId: string;
+  startIndex: number;
+  signal: AbortSignal;
+}) {
+  const { thread, runId } = options;
+  const lookup = await lookupTriggerAgentRun(runId, thread);
+  if (lookup.status !== "found") return await unreadableRunResponse(thread, runId, lookup);
+
+  try {
+    const stream = await agentUIStream.read(runId, {
+      startIndex: options.startIndex,
+      timeoutInSeconds: REALTIME_REQUEST_TIMEOUT_SECONDS,
+      signal: options.signal,
+    });
+    return createUIMessageStreamResponse({
+      stream: ensureTerminalRunFinishes(stream, runId, async (terminalRun) => {
+        await reconcileThreadWithTriggerRun(thread.threadId, runId, terminalRun);
+      }),
+    });
+  } catch (error) {
+    if (!isTriggerNotFoundError(error)) throw error;
+    return await unreadableRunResponse(thread, runId, await lookupTriggerAgentRun(runId, thread));
+  }
+}
+
+async function unreadableRunResponse(thread: StreamThread, runId: string, lookup: TriggerAgentRunLookup) {
+  if (
+    (lookup.status === "found" && !lookup.run.isCompleted)
+    || (lookup.status === "not-found" && isTriggerRunVisibilityPending(thread, runId))
+  ) {
+    return createUIMessageStreamResponse({ stream: emptyUIMessageStream() });
+  }
+
+  await reconcileThreadWithTriggerRun(thread.threadId, runId, lookup.status === "found" ? lookup.run : null);
+  if (lookup.status === "mismatch") {
+    return flatErrorResponse(new ApiError(404, "AGENT_RUN_NOT_FOUND", "Agent run not found."));
+  }
+  return createUIMessageStreamResponse({ stream: finishedUIMessageStream() });
 }

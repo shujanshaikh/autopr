@@ -1,3 +1,5 @@
+import { isRecord } from "@autopr/shared/is-record";
+import { comparableSandboxToolText } from "@autopr/shared/sandbox-tool-parts";
 import type {
   ModelMessage,
   PrepareStepFunction,
@@ -5,39 +7,30 @@ import type {
   ToolSet,
 } from "ai";
 
-const DEFAULT_REPEATED_FAILURE_LIMIT = 3;
-const DEFAULT_REPEATED_RESULT_LIMIT = 5;
+const REPEATED_FAILURE_LIMIT = 3;
+const REPEATED_RESULT_LIMIT = 5;
 
-export interface AgentToolLoopDetection {
+interface AgentToolLoopDetection {
   kind: "repeated_failure" | "repeated_result";
   toolNames: string[];
   repetitions: number;
 }
 
-export interface AgentStepControllerOptions {
-  prepareStep?: PrepareStepFunction<ToolSet>;
-  repeatedFailureLimit?: number;
-  repeatedResultLimit?: number;
-  onToolLoopDetected?: (detection: AgentToolLoopDetection) => void | Promise<void>;
-}
-
-export function createAgentStepController(
-  options: AgentStepControllerOptions = {},
-): PrepareStepFunction<ToolSet> {
+/**
+ * Runs `prepareStep`, then disables tools for one step once the agent repeats
+ * the same failing call, or gets the same result, too many times in a row.
+ */
+export function createAgentStepController(prepareStep: PrepareStepFunction<ToolSet>): PrepareStepFunction<ToolSet> {
   let intervened = false;
 
   return async (input) => {
-    const prepared = await options.prepareStep?.(input);
+    const prepared = await prepareStep(input);
     if (intervened) return prepared;
 
-    const detection = detectRepeatedToolLoop(input.steps, {
-      repeatedFailureLimit: options.repeatedFailureLimit,
-      repeatedResultLimit: options.repeatedResultLimit,
-    });
+    const detection = detectRepeatedToolLoop(input.steps);
     if (!detection) return prepared;
 
     intervened = true;
-    await reportToolLoopDetection(options.onToolLoopDetected, detection);
     // AI SDK 7 carries a messages override into later steps, so rebuild this
     // step's history instead of extending an earlier override.
     const messages = prepared?.messages ?? [...input.initialMessages, ...input.responseMessages];
@@ -51,10 +44,7 @@ export function createAgentStepController(
   };
 }
 
-export function detectRepeatedToolLoop(
-  steps: Array<StepResult<ToolSet>>,
-  options: Pick<AgentStepControllerOptions, "repeatedFailureLimit" | "repeatedResultLimit"> = {},
-): AgentToolLoopDetection | undefined {
+export function detectRepeatedToolLoop(steps: Array<StepResult<ToolSet>>): AgentToolLoopDetection | undefined {
   const observations = steps.flatMap((step) => {
     if (step.toolCalls.length === 0) return [];
     return [{
@@ -80,56 +70,37 @@ export function detectRepeatedToolLoop(
   const latest = observations.at(-1);
   if (!latest) return undefined;
 
-  const failureLimit = normalizeLimit(options.repeatedFailureLimit, DEFAULT_REPEATED_FAILURE_LIMIT);
-  const failedTail = observations.slice(-failureLimit);
+  const failedTail = observations.slice(-REPEATED_FAILURE_LIMIT);
   if (
-    failedTail.length === failureLimit
+    failedTail.length === REPEATED_FAILURE_LIMIT
     && failedTail.every((observation) => observation.failed && observation.calls === latest.calls)
   ) {
     return {
       kind: "repeated_failure",
       toolNames: latest.toolNames,
-      repetitions: failureLimit,
+      repetitions: REPEATED_FAILURE_LIMIT,
     };
   }
 
-  const resultLimit = normalizeLimit(options.repeatedResultLimit, DEFAULT_REPEATED_RESULT_LIMIT);
-  const unchangedTail = observations.slice(-resultLimit);
+  const unchangedTail = observations.slice(-REPEATED_RESULT_LIMIT);
   if (
-    unchangedTail.length === resultLimit
+    unchangedTail.length === REPEATED_RESULT_LIMIT
     && unchangedTail.every((observation) =>
       observation.calls === latest.calls && observation.results === latest.results)
   ) {
     return {
       kind: "repeated_result",
       toolNames: latest.toolNames,
-      repetitions: resultLimit,
+      repetitions: REPEATED_RESULT_LIMIT,
     };
   }
 
   return undefined;
 }
 
-function normalizeLimit(value: number | undefined, fallback: number) {
-  return Number.isFinite(value) ? Math.max(2, Math.floor(value!)) : fallback;
-}
-
-// Sandbox SDK metadata that names a one-off output replay: after `output:` for a
-// truncated run, and after the sha line for a long read_file page.
-const RUN_REPLAY = /^((?:OK|FAILED)[^\n]*\noutput:\nname=)run_[0-9a-f]{32}( cursor=0 use=process_logs\n)/;
-const READ_REPLAY = /^(OK[^\n]*\noutput:\nsha=[0-9a-f]+ lines=\d+ nextOffset=\S+\nname=)read_[0-9a-f]{32}( cursor=0 use=process_logs\n)/;
-
-/**
- * Sandbox SDK results start with "OK|FAILED <detail> <seconds>s", and a long
- * result names a one-off output replay. Drop both before comparing two results.
- */
 function comparableOutput(toolName: string, output: unknown): unknown {
   if (!isRecord(output) || typeof output.text !== "string") return output;
-  let text = output.text.replace(/^((?:OK|FAILED)\b[^\n]*?) \d+(?:\.\d+)?s\b/, "$1");
-  // A run only names a replay when its output was cut.
-  if (toolName === "run" && text.includes(" bytes cut, use process_logs]")) text = text.replace(RUN_REPLAY, "$1replay$2");
-  if (toolName === "read_file") text = text.replace(READ_REPLAY, "$1replay$2");
-  return { ...output, text };
+  return { ...output, text: comparableSandboxToolText(toolName, output.text) };
 }
 
 function isFailedToolOutput(output: unknown): boolean {
@@ -161,10 +132,6 @@ function normalizeJson(value: unknown, seen: WeakSet<object>): unknown {
   );
 }
 
-function isRecord(value: unknown): value is Record<string, unknown> {
-  return typeof value === "object" && value !== null && !Array.isArray(value);
-}
-
 function toolLoopNotice(detection: AgentToolLoopDetection): ModelMessage {
   const behavior = detection.kind === "repeated_failure"
     ? "failed"
@@ -177,16 +144,4 @@ function toolLoopNotice(detection: AgentToolLoopDetection): ModelMessage {
       "Give the user a concise status, the evidence-backed blocker, and the smallest useful next action. " +
       "Do not claim the task succeeded.</harness_notice>",
   };
-}
-
-async function reportToolLoopDetection(
-  listener: AgentStepControllerOptions["onToolLoopDetected"],
-  detection: AgentToolLoopDetection,
-) {
-  if (!listener) return;
-  try {
-    await listener(detection);
-  } catch (error) {
-    console.error("Agent tool-loop listener failed.", error);
-  }
 }

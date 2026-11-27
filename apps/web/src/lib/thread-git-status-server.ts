@@ -1,11 +1,6 @@
 import "@tanstack/react-start/server-only";
 
-import {
-  getSandboxWithoutStarting,
-  SandboxRuntimeNotStartedError,
-  type SandboxRuntime as DaytonaSandbox,
-  type SandboxProvider,
-} from "@autopr/agent/sandbox";
+import { shellQuote } from "@autopr/agent/sandbox";
 import {
   attachGitNumstat,
   classifyGitStatus,
@@ -14,72 +9,20 @@ import {
   type GithubPullRequestSummary,
   type ThreadGitStatus,
 } from "@autopr/backend/convex/lib/gitStatus";
-import { sandboxCommandOutput } from "@autopr/backend/convex/lib/sandboxCommandOutput";
-import { withEphemeralGitAuth } from "#/lib/sandbox-git-auth";
 
-export { SandboxRuntimeNotStartedError } from "@autopr/agent/sandbox";
-
-type CommandResult = {
-  exitCode: number;
-  output: string;
-};
+import type { SandboxRepo } from "#/lib/sandbox-git-server";
 
 const MAX_PERSISTED_CHANGED_FILES = 500;
 const MAX_FILE_DIFF_LENGTH = 2_000_000;
 
-function shellQuote(value: string) {
-  return `'${value.replace(/'/g, "'\\''")}'`;
-}
-
-async function runGit(
-  sandbox: DaytonaSandbox,
-  worktreePath: string,
-  args: string,
-  options: { allowFailure?: boolean; env?: Record<string, string> } = {},
-): Promise<CommandResult> {
-  const result = await sandbox.process.executeCommand(
-    `git ${args}`,
-    worktreePath,
-    options.env,
-    120,
-  );
-  const exitCode = typeof result.exitCode === "number" ? result.exitCode : 0;
-  const output = sandboxCommandOutput(result);
-
-  if (exitCode !== 0 && !options.allowFailure) {
-    throw new Error(output.trim() || "Sandbox Git command failed.");
-  }
-
-  return { exitCode, output };
-}
-
-function safeRemoteError(error: unknown) {
-  const raw = error instanceof Error ? error.message : "Could not refresh the Git remote.";
-  return raw
-    .replace(/https?:\/\/[^\s/@]+:[^\s/@]+@/gi, "https://")
-    .replace(/(authorization:\s*(?:bearer|basic)\s+)[^\s]+/gi, "$1[redacted]")
-    .slice(0, 500);
-}
-
-async function readPorcelainStatus(sandbox: DaytonaSandbox, worktreePath: string) {
-  const result = await runGit(sandbox, worktreePath, "status --porcelain=v2 --branch -z --untracked-files=all");
+async function readPorcelainStatus(repo: SandboxRepo) {
+  const result = await repo.git("status --porcelain=v2 --branch -z --untracked-files=all");
   return parseGitStatusPorcelainV2(result.output);
 }
 
-async function optionalOutput(sandbox: DaytonaSandbox, worktreePath: string, args: string) {
-  const result = await runGit(sandbox, worktreePath, args, { allowFailure: true });
+async function optionalOutput(repo: SandboxRepo, args: string) {
+  const result = await repo.git(args, { allowFailure: true });
   return result.exitCode === 0 ? result.output.trim() || undefined : undefined;
-}
-
-export interface ReadThreadGitStatusOptions {
-  sandboxId: string;
-  sandboxProvider?: SandboxProvider;
-  worktreePath: string;
-  baseBranch: string;
-  repositoryUrl: string;
-  refreshRemote: boolean;
-  githubToken?: string;
-  pullRequest?: GithubPullRequestSummary;
 }
 
 export class ThreadGitFileNotChangedError extends Error {
@@ -99,21 +42,11 @@ export type ThreadGitFileDiff = {
 };
 
 /** Reads a single, currently changed file without allowing arbitrary paths. */
-export async function readThreadGitFileDiff(options: {
-  sandboxId: string;
-  sandboxProvider?: SandboxProvider;
-  worktreePath: string;
-  file: string;
-}): Promise<ThreadGitFileDiff> {
-  const sandbox = await getSandboxWithoutStarting(options.sandboxId, options.sandboxProvider);
-  if (sandbox.state && sandbox.state !== "started" && sandbox.state !== "running") {
-    throw new SandboxRuntimeNotStartedError(sandbox.state);
-  }
-
-  const parsed = await readPorcelainStatus(sandbox, options.worktreePath);
-  const changedFile = parsed.changedFiles.find((candidate) => candidate.path === options.file);
+export async function readThreadGitFileDiff(repo: SandboxRepo, file: string): Promise<ThreadGitFileDiff> {
+  const parsed = await readPorcelainStatus(repo);
+  const changedFile = parsed.changedFiles.find((candidate) => candidate.path === file);
   if (!changedFile) {
-    throw new ThreadGitFileNotChangedError(options.file);
+    throw new ThreadGitFileNotChangedError(file);
   }
 
   const isUntracked = changedFile.indexStatus === "?" && changedFile.workingTreeStatus === "?";
@@ -121,17 +54,11 @@ export async function readThreadGitFileDiff(options: {
     ? `${shellQuote(changedFile.originalPath)} ${shellQuote(changedFile.path)}`
     : shellQuote(changedFile.path);
   const result = isUntracked
-    ? await runGit(
-        sandbox,
-        options.worktreePath,
+    ? await repo.git(
         `diff --no-index --no-ext-diff --unified=40 -- /dev/null ${shellQuote(changedFile.path)}`,
         { allowFailure: true },
       )
-    : await runGit(
-        sandbox,
-        options.worktreePath,
-        `diff --no-ext-diff --unified=40 HEAD -- ${pathspec}`,
-      );
+    : await repo.git(`diff --no-ext-diff --unified=40 HEAD -- ${pathspec}`);
   const patchOmitted = result.output.length > MAX_FILE_DIFF_LENGTH;
   const deleted = changedFile.indexStatus === "D" || changedFile.workingTreeStatus === "D";
   const added = isUntracked || changedFile.indexStatus === "A" || changedFile.workingTreeStatus === "A";
@@ -144,20 +71,16 @@ export async function readThreadGitFileDiff(options: {
   };
 }
 
-/**
- * Reads one thread's authoritative worktree state. Authentication is exposed
- * through a short-lived askpass file and is never written to Git config or the
- * Git process environment.
- */
-export async function readThreadGitStatus(options: ReadThreadGitStatusOptions): Promise<ThreadGitStatus> {
+/** Reads one thread's authoritative worktree state, optionally fetching its remote first. */
+export async function readThreadGitStatus(repo: SandboxRepo, options: {
+  baseBranch: string;
+  repositoryUrl: string;
+  refreshRemote: boolean;
+  githubToken?: string;
+  pullRequest?: GithubPullRequestSummary;
+}): Promise<ThreadGitStatus> {
   const checkedAt = Date.now();
-  const sandbox = await getSandboxWithoutStarting(options.sandboxId, options.sandboxProvider);
-  if (sandbox.state && sandbox.state !== "started" && sandbox.state !== "running") {
-    throw new SandboxRuntimeNotStartedError(sandbox.state);
-  }
-  const repoCheck = await runGit(sandbox, options.worktreePath, "rev-parse --is-inside-work-tree", {
-    allowFailure: true,
-  });
+  const repoCheck = await repo.git("rev-parse --is-inside-work-tree", { allowFailure: true });
 
   if (repoCheck.exitCode !== 0 || repoCheck.output.trim() !== "true") {
     const status: ThreadGitStatus = {
@@ -181,8 +104,8 @@ export async function readThreadGitStatus(options: ReadThreadGitStatusOptions): 
   }
 
   let [parsed, remotesOutput] = await Promise.all([
-    readPorcelainStatus(sandbox, options.worktreePath),
-    optionalOutput(sandbox, options.worktreePath, "remote"),
+    readPorcelainStatus(repo),
+    optionalOutput(repo, "remote"),
   ]);
   const remotes = remotesOutput?.split(/\r?\n/).map((remote) => remote.trim()).filter(Boolean) ?? [];
   const upstreamRemote = parsed.upstream?.split("/")[0];
@@ -197,34 +120,30 @@ export async function readThreadGitStatus(options: ReadThreadGitStatusOptions): 
   if (remote && options.refreshRemote) {
     try {
       if (remote === "origin") {
-        await runGit(
-          sandbox,
-          options.worktreePath,
-          `remote set-url origin ${shellQuote(options.repositoryUrl)}`,
-        );
+        await repo.git(`remote set-url origin ${shellQuote(options.repositoryUrl)}`);
       }
-      await withEphemeralGitAuth(sandbox, options.githubToken, (env) =>
-        runGit(sandbox, options.worktreePath, `fetch --prune ${shellQuote(remote)}`, { env }));
+      await repo.withGitAuth(options.githubToken, (env) =>
+        repo.git(`fetch --prune ${shellQuote(remote)}`, { env }));
       remoteStatus = "available";
       remoteCheckedAt = Date.now();
-      parsed = await readPorcelainStatus(sandbox, options.worktreePath);
+      parsed = await readPorcelainStatus(repo);
     } catch (error) {
       remoteStatus = "unavailable";
       remoteCheckedAt = Date.now();
       remoteError = {
         code: "GIT_REMOTE_FETCH_FAILED",
-        message: safeRemoteError(error),
+        message: repo.redact(error instanceof Error ? error.message : "Could not refresh the Git remote.").slice(0, 500),
       };
     }
   }
 
-  const numstat = await optionalOutput(sandbox, options.worktreePath, "diff --numstat HEAD --");
+  const numstat = await optionalOutput(repo, "diff --numstat HEAD --");
   const allChangedFiles = attachGitNumstat(parsed.changedFiles, parseGitNumstat(numstat ?? ""));
   const changedFiles = allChangedFiles.slice(0, MAX_PERSISTED_CHANGED_FILES);
   const hasUpstream = Boolean(parsed.upstream);
   const canUseRemoteRefs = remoteStatus !== "unavailable";
   const remoteHeadSha = hasUpstream && canUseRemoteRefs
-    ? await optionalOutput(sandbox, options.worktreePath, "rev-parse --verify '@{upstream}'")
+    ? await optionalOutput(repo, "rev-parse --verify '@{upstream}'")
     : undefined;
 
   let aheadCount = parsed.aheadCount;
@@ -235,20 +154,12 @@ export async function readThreadGitStatus(options: ReadThreadGitStatusOptions): 
   }
 
   const remoteBaseRef = remote ? `refs/remotes/${remote}/${options.baseBranch}` : undefined;
-  const resolvedBaseRef = remoteBaseRef && canUseRemoteRefs && await optionalOutput(
-    sandbox,
-    options.worktreePath,
-    `rev-parse --verify ${shellQuote(remoteBaseRef)}`,
-  )
+  const resolvedBaseRef = remoteBaseRef && canUseRemoteRefs && await optionalOutput(repo, `rev-parse --verify ${shellQuote(remoteBaseRef)}`)
     ? remoteBaseRef
     : `refs/heads/${options.baseBranch}`;
   const aheadOfBaseRaw = remoteStatus === "unavailable"
     ? undefined
-    : await optionalOutput(
-        sandbox,
-        options.worktreePath,
-        `rev-list --count ${shellQuote(resolvedBaseRef)}..HEAD`,
-      );
+    : await optionalOutput(repo, `rev-list --count ${shellQuote(resolvedBaseRef)}..HEAD`);
   const aheadOfBaseCount = aheadOfBaseRaw !== undefined && /^\d+$/.test(aheadOfBaseRaw)
     ? Number(aheadOfBaseRaw)
     : null;

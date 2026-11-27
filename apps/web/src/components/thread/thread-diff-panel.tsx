@@ -1,26 +1,27 @@
 import { api } from "@autopr/backend/convex/_generated/api";
+import type { Doc } from "@autopr/backend/convex/_generated/dataModel";
 import { ButtonGroup } from "@autopr/ui/components/button-group";
 import { Button } from "@autopr/ui/components/button";
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from "@autopr/ui/components/dropdown-menu";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@autopr/ui/components/tooltip";
+import { useMediaQuery } from "@autopr/ui/hooks/use-media-query";
 import { cn } from "@autopr/ui/lib/utils";
 import { useAction, useQuery } from "convex/react";
-import { isNativeSandboxProvider } from "@autopr/backend/convex/lib/sandboxProvider";
+import { isNativeSandboxProvider } from "@autopr/config/sandbox-providers";
 import { ChevronRight, CheckCheck, Columns2, GitCompareArrows, SquareTerminal, FileDiff, GitBranch, GitPullRequest, KeyRound, List, Loader2, Maximize2, Minimize2, Monitor, Plus, Terminal, TextSearch, TextWrap, X } from "lucide-react";
-import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore, type CSSProperties, type PointerEvent as ReactPointerEvent } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState, type CSSProperties, type PointerEvent as ReactPointerEvent } from "react";
 
-import { usePierreDiffPreferences, type PierreDiffStyle } from "@/components/ai-elements/pierre-diff-view";
-import {
-  getDaytonaDesktopSession,
-  subscribeDesktopActivity,
-} from "./daytona-desktop-connection";
+import { usePierreDiffPreferences, type PierreDiffStyle } from "#/components/ai-elements/pierre-diff-view";
+import { PullRequestWorkspace } from "#/components/pull-request/pull-request-workspace";
+import { useViewedSet } from "#/lib/use-viewed-set";
+import { useDaytonaDesktop } from "./daytona-desktop-connection";
 import { DaytonaDesktopView } from "./daytona-desktop-view";
 import { DaytonaEnvironmentView } from "./daytona-environment-view";
 import { DaytonaTerminalView } from "./daytona-terminal-view";
 import { ThreadDiffCodeView } from "./thread-diff-code-view";
 import { ThreadDiffEmptyState, ThreadDiffLoadingList } from "./thread-diff-panel-states";
-import type { DiffPromptContext, ThreadDiffDeepLink, ThreadDiffEntry } from "./thread-diff-panel-utils";
-import { ThreadPullRequestList } from "./thread-pull-request-list";
+import type { DiffPromptContext, ThreadDiffDeepLink } from "#/lib/thread-diff";
+import type { ThreadDiffEntry } from "@autopr/shared/thread-diff";
 
 export type ThreadDiffPanelProps = {
   entries: ThreadDiffEntry[];
@@ -36,62 +37,17 @@ export type ThreadDiffPanelProps = {
   deepLink?: ThreadDiffDeepLink;
 };
 
+type SandboxRuntimeStatus = NonNullable<Doc<"projects">["sandboxRuntimeStatus"]>;
+
 const MIN_PANEL_WIDTH = 380;
 const DOCKED_MAIN_MIN_WIDTH = 420;
 const DEFAULT_PANEL_WIDTH = 640;
-const VIEWED_DIFFS_STORAGE_PREFIX = "autopr.viewed-diffs.v1";
-const MOBILE_THREAD_VIEW_QUERY = "(max-width: 1023px)";
-
-function subscribeToMobileThreadView(onChange: () => void) {
-  if (typeof window === "undefined") return () => undefined;
-  const query = window.matchMedia(MOBILE_THREAD_VIEW_QUERY);
-  query.addEventListener("change", onChange);
-  return () => query.removeEventListener("change", onChange);
-}
-
-function getMobileThreadViewSnapshot() {
-  return typeof window !== "undefined" && window.matchMedia(MOBILE_THREAD_VIEW_QUERY).matches;
-}
-
-function getMobileThreadViewServerSnapshot() {
-  return false;
-}
-
-function readViewedDiffs(threadId: string) {
-  if (typeof window === "undefined") return new Set<string>();
-  try {
-    const value = JSON.parse(window.localStorage.getItem(`${VIEWED_DIFFS_STORAGE_PREFIX}:${threadId}`) ?? "[]");
-    return new Set(Array.isArray(value) ? value.filter((id): id is string => typeof id === "string") : []);
-  } catch {
-    return new Set<string>();
-  }
-}
 
 type ThreadDiffPanelTabKind = "diff" | "pull-request" | "desktop" | "terminal" | "environment";
 
 type ThreadDiffPanelVisibleTab = {
   id: string;
   kind: ThreadDiffPanelTabKind;
-};
-
-const THREAD_DIFF_PANEL_TABS: Array<{
-  kind: ThreadDiffPanelTabKind;
-  label: string;
-  menuLabel: string;
-  icon: typeof GitBranch;
-}> = [
-  { kind: "diff", label: "Git", menuLabel: "Git changes", icon: GitBranch },
-  { kind: "pull-request", label: "Pull request", menuLabel: "PR", icon: GitPullRequest },
-  { kind: "desktop", label: "Desktop", menuLabel: "Desktop", icon: Monitor },
-  { kind: "terminal", label: "Terminal", menuLabel: "New terminal", icon: Terminal },
-  { kind: "environment", label: "Environment", menuLabel: "Environment", icon: KeyRound },
-];
-
-const SINGLETON_TAB_IDS: Record<Exclude<ThreadDiffPanelTabKind, "terminal">, string> = {
-  diff: "diff",
-  "pull-request": "pull-request",
-  desktop: "desktop",
-  environment: "environment",
 };
 
 const DEFAULT_VISIBLE_TABS: ThreadDiffPanelVisibleTab[] = [];
@@ -103,18 +59,25 @@ function createTerminalTab(): ThreadDiffPanelVisibleTab {
   };
 }
 
-const SURFACE_PICKER_ITEMS: Array<{
+// Listed in "Open in workspace" order. `label`/`icon` name an open tab,
+// `menuLabel` the "+" menu, and `title`/`pickerIcon`/`description` the picker.
+const PANEL_TAB_KINDS: Array<{
   kind: ThreadDiffPanelTabKind;
+  label: string;
+  menuLabel: string;
+  icon: typeof GitBranch;
   title: string;
   description: string;
-  icon: typeof GitBranch;
+  pickerIcon: typeof GitBranch;
 }> = [
-  { kind: "diff", title: "Git changes", description: "Review changes in this thread", icon: GitCompareArrows },
-  { kind: "desktop", title: "Desktop", description: "View the sandbox desktop", icon: Monitor },
-  { kind: "terminal", title: "Terminal", description: "Run commands in the sandbox", icon: SquareTerminal },
-  { kind: "environment", title: "Environment", description: "Manage variables and secrets", icon: KeyRound },
-  { kind: "pull-request", title: "Pull request", description: "Browse repository pull requests", icon: GitPullRequest },
+  { kind: "diff", label: "Git", menuLabel: "Git changes", icon: GitBranch, title: "Git changes", description: "Review changes in this thread", pickerIcon: GitCompareArrows },
+  { kind: "desktop", label: "Desktop", menuLabel: "Desktop", icon: Monitor, title: "Desktop", description: "View the sandbox desktop", pickerIcon: Monitor },
+  { kind: "terminal", label: "Terminal", menuLabel: "New terminal", icon: Terminal, title: "Terminal", description: "Run commands in the sandbox", pickerIcon: SquareTerminal },
+  { kind: "environment", label: "Environment", menuLabel: "Environment", icon: KeyRound, title: "Environment", description: "Manage variables and secrets", pickerIcon: KeyRound },
+  { kind: "pull-request", label: "Pull request", menuLabel: "PR", icon: GitPullRequest, title: "Pull request", description: "Browse repository pull requests", pickerIcon: GitPullRequest },
 ];
+
+const MENU_TAB_ORDER: ThreadDiffPanelTabKind[] = ["diff", "pull-request", "desktop", "terminal", "environment"];
 
 const DIFF_LAYOUT_OPTIONS: Array<{
   value: PierreDiffStyle;
@@ -150,68 +113,45 @@ export function ThreadDiffPanel({
 }: ThreadDiffPanelProps) {
   const [panelWidth, setPanelWidth] = useState(() => getMaxPanelWidth());
   const [isResizingPanel, setIsResizingPanel] = useState(false);
-  const [viewedEntryIds, setViewedEntryIds] = useState<Set<string>>(() => readViewedDiffs(threadId));
+  const [viewedEntryIds, setViewedEntryIds] = useViewedSet(`autopr.viewed-diffs.v1:${threadId}`);
   const [visibleTabs, setVisibleTabs] = useState<ThreadDiffPanelVisibleTab[]>(() => deepLink
-    ? [{ id: SINGLETON_TAB_IDS.diff, kind: "diff" }]
+    ? [{ id: "diff", kind: "diff" }]
     : DEFAULT_VISIBLE_TABS);
-  const [activeTabId, setActiveTabId] = useState(() => deepLink ? SINGLETON_TAB_IDS.diff : "");
+  const [activeTabId, setActiveTabId] = useState(() => deepLink ? "diff" : "");
   const [handledDeepLink, setHandledDeepLink] = useState(deepLink);
   const [desktopStatusLoading, setDesktopStatusLoading] = useState(false);
-  const [desktopRuntimeStatus, setDesktopRuntimeStatus] = useState<"started" | "stopped" | "archived" | "unknown" | undefined>();
-  const [, setDesktopRawState] = useState<string | undefined>();
+  const [desktopRuntimeStatus, setDesktopRuntimeStatus] = useState<SandboxRuntimeStatus>();
   const [desktopStatusError, setDesktopStatusError] = useState<string | undefined>();
   const [desktopFullscreen, setDesktopFullscreen] = useState(false);
   const [hasOpenedDesktop, setHasOpenedDesktop] = useState(false);
   const { diffStyle, similarChanges, wordWrap, setDiffStyle, setSimilarChanges, setWordWrap } = usePierreDiffPreferences();
-  const mobileDiffOnly = useSyncExternalStore(
-    subscribeToMobileThreadView,
-    getMobileThreadViewSnapshot,
-    getMobileThreadViewServerSnapshot,
-  );
+  const mobileDiffOnly = useMediaQuery("(max-width: 1023px)");
   const panelRef = useRef<HTMLElement | null>(null);
   const panelWidthRef = useRef(panelWidth);
   const resizeCleanupRef = useRef<(() => void) | undefined>(undefined);
   const panelResizeObserverRef = useRef<ResizeObserver | undefined>(undefined);
-  const getDesktopPreview = useAction(api.projectActions.getDesktopPreview);
-  const refreshDesktopActivity = useAction(api.projectActions.refreshDesktopActivity);
   const project = useQuery(api.projects.get, { projectId });
   // Sandbox SDK providers have no desktop, terminal previews, or project env vars.
   const sdkProject = project !== undefined && project !== null && !isNativeSandboxProvider(project.sandboxProvider);
   const surfacePickerItems = sdkProject
-    ? SURFACE_PICKER_ITEMS.filter((item) => item.kind === "diff" || item.kind === "pull-request")
-    : SURFACE_PICKER_ITEMS;
-  const menuTabs = sdkProject
-    ? THREAD_DIFF_PANEL_TABS.filter((tab) => tab.kind === "diff" || tab.kind === "pull-request")
-    : THREAD_DIFF_PANEL_TABS;
+    ? PANEL_TAB_KINDS.filter((item) => item.kind === "diff" || item.kind === "pull-request")
+    : PANEL_TAB_KINDS;
+  const menuTabs = MENU_TAB_ORDER
+    .map((kind) => surfacePickerItems.find((item) => item.kind === kind))
+    .filter((item) => item !== undefined);
   const getSandboxRuntimeStatus = useAction(api.projectActions.getSandboxRuntimeStatus);
-  const desktopSession = useMemo(() => getDaytonaDesktopSession(projectId), [projectId]);
-  const desktop = useSyncExternalStore(
-    desktopSession.subscribe,
-    desktopSession.getSnapshot,
-    desktopSession.getServerSnapshot,
-  );
+  const { desktop, load: requestDesktop, keepAlive: keepDesktopAlive } = useDaytonaDesktop(projectId);
   const desktopWebsocketUrl = desktop.connection?.websocketUrl;
   const desktopWebsocketUrlExpiresAt = desktop.connection?.expiresAt;
   const desktopConnectionRevision = desktop.connection?.revision;
   const desktopError = desktop.error ?? desktopStatusError;
 
-  useEffect(() => {
-    try {
-      window.localStorage.setItem(
-        `${VIEWED_DIFFS_STORAGE_PREFIX}:${threadId}`,
-        JSON.stringify([...viewedEntryIds]),
-      );
-    } catch {
-      // Viewed state is a local review convenience and should never block the panel.
-    }
-  }, [threadId, viewedEntryIds]);
-
   if (deepLink !== handledDeepLink) {
     setHandledDeepLink(deepLink);
     setVisibleTabs((current) => current.some((tab) => tab.kind === "diff")
       ? current
-      : [{ id: SINGLETON_TAB_IDS.diff, kind: "diff" }, ...current]);
-    setActiveTabId(SINGLETON_TAB_IDS.diff);
+      : [{ id: "diff", kind: "diff" }, ...current]);
+    setActiveTabId("diff");
   }
 
   const setEntryViewed = useCallback((entryId: string, viewed: boolean) => {
@@ -221,7 +161,7 @@ export function ThreadDiffPanel({
       else next.delete(entryId);
       return next;
     });
-  }, []);
+  }, [setViewedEntryIds]);
 
   const activeTab = visibleTabs.find((tab) => tab.id === activeTabId)?.kind ?? visibleTabs[0]?.kind;
   const terminalTabs = useMemo(() => visibleTabs.filter((tab) => tab.kind === "terminal"), [visibleTabs]);
@@ -352,7 +292,6 @@ export function ThreadDiffPanel({
     try {
       const status = await getSandboxRuntimeStatus({ projectId });
       setDesktopRuntimeStatus(status.status);
-      setDesktopRawState(status.rawState);
     } catch (error) {
       setDesktopRuntimeStatus("unknown");
       setDesktopStatusError(error instanceof Error ? error.message : "Could not read the VM state.");
@@ -370,7 +309,7 @@ export function ThreadDiffPanel({
         return;
       }
 
-      const tabId = SINGLETON_TAB_IDS[kind];
+      const tabId = kind;
       setVisibleTabs((current) => (current.some((tab) => tab.id === tabId) ? current : [...current, { id: tabId, kind }]));
       setActiveTabId(tabId);
 
@@ -418,20 +357,16 @@ export function ThreadDiffPanel({
     failedRevision?: number,
   ) => {
     setDesktopStatusError(undefined);
-    const recovered = await desktopSession.request(
-      () => getDesktopPreview(recoverStream ? { projectId, recoverStream: true } : { projectId }),
-      { recoverStream, preserveConnection, failedRevision },
-    );
+    const recovered = await requestDesktop(recoverStream, preserveConnection, failedRevision);
 
     if (recovered) {
       setDesktopRuntimeStatus("started");
-      setDesktopRawState("started");
     } else if (!preserveConnection) {
       void refreshDesktopStatus();
     }
 
     return recovered;
-  }, [desktopSession, getDesktopPreview, projectId, refreshDesktopStatus]);
+  }, [refreshDesktopStatus, requestDesktop]);
 
   const openDesktop = useCallback(() => {
     const recoverStream = desktopError !== undefined;
@@ -441,11 +376,8 @@ export function ThreadDiffPanel({
   useEffect(() => {
     if (!open || !desktopWebsocketUrl || renderedActiveTab !== "desktop") return;
 
-    return subscribeDesktopActivity(
-      projectId,
-      () => refreshDesktopActivity({ projectId }),
-    );
-  }, [desktopWebsocketUrl, open, projectId, refreshDesktopActivity, renderedActiveTab]);
+    return keepDesktopAlive();
+  }, [desktopWebsocketUrl, keepDesktopAlive, open, renderedActiveTab]);
 
   return (
     <aside
@@ -483,7 +415,7 @@ export function ThreadDiffPanel({
                   Workspace
                 </span>
               ) : visibleTabs.map((visibleTab) => {
-                const tabDefinition = THREAD_DIFF_PANEL_TABS.find((candidate) => candidate.kind === visibleTab.kind);
+                const tabDefinition = PANEL_TAB_KINDS.find((candidate) => candidate.kind === visibleTab.kind);
                 if (!tabDefinition) return null;
                 const Icon = tabDefinition.icon;
                 const selected = activeTabId === visibleTab.id;
@@ -713,7 +645,7 @@ export function ThreadDiffPanel({
 
               <div className="flex flex-col divide-y divide-border/50">
                 {surfacePickerItems.map((item) => {
-                  const Icon = item.icon;
+                  const Icon = item.pickerIcon;
                   return (
                     <button
                       key={item.kind}
@@ -847,9 +779,10 @@ export function ThreadDiffPanel({
         {renderedActiveTab === "environment" ? <DaytonaEnvironmentView projectId={projectId} /> : null}
 
         {renderedActiveTab === "pull-request" ? (
-          <ThreadPullRequestList
+          <PullRequestWorkspace
             projectId={projectId}
             currentPullRequestNumber={pullRequestNumber}
+            variant="panel"
           />
         ) : renderedActiveTab === "diff" ? (
           showEmpty ? (

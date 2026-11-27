@@ -40,15 +40,17 @@ describe("sandbox lookup coalescing", () => {
     const { createSandbox, getSandboxContext } = await import("./index");
 
     await Promise.all([
-      createSandbox({ sandboxId: sandbox.id }),
-      createSandbox({ sandboxId: sandbox.id }),
+      createSandbox({ provider: "daytona", sandboxId: sandbox.id }),
+      createSandbox({ provider: "daytona", sandboxId: sandbox.id }),
     ]);
     await getSandboxContext({
+      provider: "daytona",
       cacheKey: "project:thread:1",
       sandboxId: sandbox.id,
       workDir: "/home/widget",
     });
     await getSandboxContext({
+      provider: "daytona",
       cacheKey: "project:thread:1",
       sandboxId: sandbox.id,
       workDir: "/home/widget",
@@ -79,6 +81,7 @@ describe("sandbox lookup coalescing", () => {
 
     try {
       await getSandboxContext({
+        provider: "daytona",
         cacheKey: "project:thread:2",
         sandboxId: sandbox.id,
         workDir: "/home/widget",
@@ -86,6 +89,7 @@ describe("sandbox lookup coalescing", () => {
       sandbox.state = "stopped";
       vi.advanceTimersByTime(5_001);
       await getSandboxContext({
+        provider: "daytona",
         cacheKey: "project:thread:2",
         sandboxId: sandbox.id,
         workDir: "/home/widget",
@@ -115,7 +119,7 @@ describe("sandbox lookup coalescing", () => {
     mocks.get.mockResolvedValue(sandbox);
     const { createSandbox } = await import("./index");
 
-    await expect(createSandbox({ sandboxId: sandbox.id })).resolves.toMatchObject({ runtime: sandbox });
+    await expect(createSandbox({ provider: "daytona", sandboxId: sandbox.id })).resolves.toMatchObject({ runtime: sandbox });
     expect(sandbox.start).toHaveBeenCalledTimes(1);
     expect(sandbox.updateNetworkSettings).toHaveBeenCalledWith({ domainAllowList: "" });
   });
@@ -134,9 +138,36 @@ describe("sandbox lookup coalescing", () => {
     mocks.get.mockResolvedValue(sandbox);
     const { createSandbox } = await import("./index");
 
-    await expect(createSandbox({ sandboxId: sandbox.id })).rejects.toThrow("Refusing to start a sandbox");
+    await expect(createSandbox({ provider: "daytona", sandboxId: sandbox.id })).rejects.toThrow("Refusing to start a sandbox");
     expect(sandbox.start).not.toHaveBeenCalled();
     expect(sandbox.updateNetworkSettings).not.toHaveBeenCalled();
+  });
+
+  it("waits through a Daytona state transition before starting", async () => {
+    vi.useFakeTimers();
+    const sandbox = {
+      id: "sandbox-stopping",
+      state: "stopping",
+      autoArchiveInterval: 120,
+      domainAllowList: "",
+      start: vi.fn(async () => {
+        if (sandbox.state === "stopping") throw new Error("Sandbox state change in progress");
+        sandbox.state = "started";
+      }),
+      setAutoArchiveInterval: vi.fn(),
+      updateNetworkSettings: vi.fn(),
+    };
+    mocks.get.mockResolvedValue(sandbox);
+    const { ensureDaytonaSandboxStarted } = await import("./index");
+
+    const started = ensureDaytonaSandboxStarted(sandbox.id);
+    await vi.advanceTimersByTimeAsync(0);
+    sandbox.state = "stopped";
+    await vi.advanceTimersByTimeAsync(1_000);
+    await expect(started).resolves.toBe(sandbox);
+
+    expect(sandbox.start).toHaveBeenCalledTimes(2);
+    vi.useRealTimers();
   });
 
   it("waits through a Daytona state transition before deleting", async () => {
@@ -148,7 +179,7 @@ describe("sandbox lookup coalescing", () => {
       .mockResolvedValueOnce(undefined);
     const { deleteSandbox } = await import("./index");
 
-    const deletion = deleteSandbox(sandbox.id);
+    const deletion = deleteSandbox(sandbox.id, "daytona");
     await vi.advanceTimersByTimeAsync(2_000);
     await expect(deletion).resolves.toBeUndefined();
 
@@ -170,7 +201,7 @@ describe("sandbox lookup coalescing", () => {
       .mockResolvedValueOnce(undefined);
     const { deleteSandbox } = await import("./index");
 
-    const deletion = deleteSandbox(sandbox.id);
+    const deletion = deleteSandbox(sandbox.id, "daytona");
     await vi.advanceTimersByTimeAsync(1_000);
     await expect(deletion).resolves.toBeUndefined();
 

@@ -4,7 +4,7 @@ import {
   emptyCodexUsageCost,
   type CodexUsageCost,
 } from "#/lib/codex-models";
-import { parseSandboxToolText } from "#/lib/sandbox-sdk-tool-parts";
+import { parseSandboxToolText } from "@autopr/shared/sandbox-tool-parts";
 
 export type AssistantTokenUsageMetadata = {
   inputTokens: number;

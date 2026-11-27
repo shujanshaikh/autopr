@@ -1,5 +1,7 @@
 import { api } from "@autopr/backend/convex/_generated/api";
 import type { Doc } from "@autopr/backend/convex/_generated/dataModel";
+import { formatRelativeTime } from "@autopr/shared/relative-time";
+import { isThreadSettled } from "@autopr/shared/thread-settled";
 import type { NativeStackScreenProps } from "@react-navigation/native-stack";
 import { useQuery } from "convex/react";
 import {
@@ -28,15 +30,6 @@ import type { RootStackParamList } from "../types";
 type Props = NativeStackScreenProps<RootStackParamList, "Projects">;
 type ThreadFilter = "all" | "archived";
 
-function relativeTime(timestamp: number) {
-  const minutes = Math.max(0, Math.floor((Date.now() - timestamp) / 60_000));
-  if (minutes < 1) return "now";
-  if (minutes < 60) return `${minutes}m`;
-  const hours = Math.floor(minutes / 60);
-  if (hours < 24) return `${hours}h`;
-  return `${Math.floor(hours / 24)}d`;
-}
-
 const threadKey = (thread: Doc<"threads">) => thread.threadId;
 
 const ThreadRow = memo(function ThreadRow({
@@ -53,7 +46,7 @@ const ThreadRow = memo(function ThreadRow({
     () => onOpen(thread.projectId, thread.threadId, thread.title),
     [onOpen, thread.projectId, thread.threadId, thread.title],
   );
-  const archived = thread.settledOverride === "settled";
+  const archived = isThreadSettled(thread);
   const branch = thread.featureBranch ?? thread.baseBranch ?? project?.defaultBranch ?? "branch";
 
   return (
@@ -75,7 +68,7 @@ const ThreadRow = memo(function ThreadRow({
         {thread.isLive ? (
           <Text style={[styles.liveLabel, { color: theme.success }]}>Working</Text>
         ) : (
-          <Text style={[styles.time, { color: theme.faint }]}>{relativeTime(thread.updatedAt)}</Text>
+          <Text style={[styles.time, { color: theme.faint }]}>{formatRelativeTime(thread.updatedAt)}</Text>
         )}
       </View>
       <Text
@@ -110,7 +103,7 @@ export function ProjectsScreen({ navigation }: Props) {
   const visibleThreads = useMemo(() => {
     const query = search.trim().toLowerCase();
     return (threads ?? []).filter((thread) => {
-      const archived = thread.settledOverride === "settled";
+      const archived = isThreadSettled(thread);
       if (filter === "archived" && !archived) return false;
       if (!query) return true;
       const project = projectById.get(thread.projectId);

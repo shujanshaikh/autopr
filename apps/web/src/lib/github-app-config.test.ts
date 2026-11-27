@@ -4,14 +4,9 @@ import {
   buildGithubAppInstallUrl,
   decodeGithubAppPrivateKey,
   getTrustedGithubInstallationUrl,
-  GITHUB_APP_DISPLAY_NAME,
 } from "./github-app-config";
 
 describe("Autopr GitHub App configuration", () => {
-  it("uses the product's requested display capitalization", () => {
-    expect(GITHUB_APP_DISPLAY_NAME).toBe("Autopr");
-  });
-
   it("accepts GitHub's downloaded PKCS#1 PEM", () => {
     const pem = "-----BEGIN RSA PRIVATE KEY-----\nkey-data\n-----END RSA PRIVATE KEY-----";
     expect(decodeGithubAppPrivateKey(pem)).toBe(pem);

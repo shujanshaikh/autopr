@@ -39,7 +39,6 @@ vi.mock("./daytona-desktop-view", () => ({
 }));
 
 import { ThreadComputerPreview } from "./thread-computer-preview";
-import { resetDaytonaDesktopSessionsForTests } from "./daytona-desktop-connection";
 
 function deferred<T>() {
   let resolve!: (value: T) => void;
@@ -74,7 +73,6 @@ beforeEach(() => {
 
 afterEach(() => {
   cleanup();
-  resetDaytonaDesktopSessionsForTests();
   vi.clearAllMocks();
   vi.unstubAllGlobals();
 });

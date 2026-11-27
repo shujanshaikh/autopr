@@ -12,38 +12,22 @@ import {
   RefreshCw,
   TextWrap,
 } from "lucide-react";
-import { useEffect, useState } from "react";
+import { useState } from "react";
 
 import {
   PierreDiffView,
-  PierreDiffWorkerPoolProvider,
   usePierreDiffPreferences,
 } from "#/components/ai-elements/pierre-diff-view";
 import { FileTypeIcon, pathParts } from "#/lib/file-type-icon";
-import {
-  type ProjectPullRequestFile,
-  useProjectPullRequestFiles,
-} from "#/lib/project-pull-requests";
+import { useProjectPullRequestFiles } from "#/lib/project-pull-requests";
+import type { GithubPullRequestFile } from "#/lib/github-api";
+import { useViewedSet } from "#/lib/use-viewed-set";
 
-function filePatch(file: ProjectPullRequestFile) {
+function filePatch(file: GithubPullRequestFile) {
   if (!file.patch) return undefined;
   const before = file.status === "added" ? "/dev/null" : `a/${file.previousFilename ?? file.filename}`;
   const after = file.status === "removed" ? "/dev/null" : `b/${file.filename}`;
   return `diff --git a/${file.previousFilename ?? file.filename} b/${file.filename}\n--- ${before}\n+++ ${after}\n${file.patch}`;
-}
-
-function reviewStorageKey(projectId: string, number: number, headSha: string) {
-  return `autopr.pr-viewed-files.v2:${projectId}:${number}:${headSha}`;
-}
-
-function readReviewedFiles(projectId: string, number: number, headSha: string) {
-  if (typeof window === "undefined") return new Set<string>();
-  try {
-    const parsed: unknown = JSON.parse(window.localStorage.getItem(reviewStorageKey(projectId, number, headSha)) ?? "[]");
-    return new Set(Array.isArray(parsed) ? parsed.filter((value): value is string => typeof value === "string") : []);
-  } catch {
-    return new Set<string>();
-  }
 }
 
 function CodeGhost() {
@@ -55,21 +39,13 @@ function CodeGhost() {
   );
 }
 
-function CodeTabContent({ projectId, number, headSha }: { projectId: string; number: number; headSha: string }) {
+export function PullRequestCodeTab({ projectId, number, headSha }: { projectId: string; number: number; headSha: string }) {
   const query = useProjectPullRequestFiles(projectId, number, headSha);
   const { diffStyle, wordWrap, setDiffStyle, setWordWrap } = usePierreDiffPreferences();
   const [activeFile, setActiveFile] = useState<string>();
-  const [reviewed, setReviewed] = useState<Set<string>>(() => readReviewedFiles(projectId, number, headSha));
+  const [reviewed, setReviewed] = useViewedSet(`autopr.pr-viewed-files.v2:${projectId}:${number}:${headSha}`);
   const files = query.data?.files ?? [];
   const selected = files.find((file) => file.filename === activeFile) ?? files[0];
-
-  useEffect(() => {
-    try {
-      window.localStorage.setItem(reviewStorageKey(projectId, number, headSha), JSON.stringify([...reviewed]));
-    } catch {
-      // Review progress is a local convenience; storage failures do not block the diff.
-    }
-  }, [headSha, number, projectId, reviewed]);
 
   if (query.isPending) return <CodeGhost />;
   if (query.error) {
@@ -151,8 +127,4 @@ function CodeTabContent({ projectId, number, headSha }: { projectId: string; num
       </section>
     </div>
   );
-}
-
-export function PullRequestCodeTab(props: { projectId: string; number: number; headSha: string }) {
-  return <PierreDiffWorkerPoolProvider><CodeTabContent {...props} /></PierreDiffWorkerPoolProvider>;
 }

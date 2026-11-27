@@ -1,4 +1,3 @@
-/** A `fetch`-compatible function. Defaults to the runtime global. */
 export type FetchLike = typeof fetch;
 
 /**
@@ -32,11 +31,8 @@ export interface ChatGPTUser {
  * to {@link verificationUrl}; the backend then polls until they authorize.
  */
 export interface DeviceCode {
-  /** Opaque handle used when polling for completion. */
   deviceAuthId: string;
-  /** Short human-enterable code (e.g. `7B0J-DPK78`). */
   userCode: string;
-  /** URL the user opens to enter {@link userCode}. */
   verificationUrl: string;
   /** Minimum seconds to wait between polls. */
   interval: number;
@@ -44,7 +40,6 @@ export interface DeviceCode {
   expiresAt: number;
 }
 
-/** Result of a single device-token poll. */
 export type DevicePollResult =
   | { status: "pending" }
   | {
@@ -54,16 +49,9 @@ export type DevicePollResult =
       codeVerifier: string;
     };
 
-/** High-level status of a login session, shared between server and client. */
 export type LoginStatus =
   | "unauthenticated"
   | "pending"
   | "authenticated"
   | "expired"
   | "error";
-
-/** A PKCE verifier/challenge pair (S256). */
-export interface PkcePair {
-  verifier: string;
-  challenge: string;
-}

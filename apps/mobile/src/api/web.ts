@@ -1,8 +1,10 @@
+import { responseErrorMessage } from "@autopr/shared/web-api";
+
 import { mobileConfig } from "../config";
 
-type ErrorBody = {
-  error?: string | { message?: string };
-  message?: string;
+export type WebRequestInit = RequestInit & {
+  /** Milliseconds before the request is aborted; `null` waits for as long as the server holds it open. */
+  timeoutMs?: number | null;
 };
 
 export class WebRequestError extends Error {
@@ -15,45 +17,43 @@ export class WebRequestError extends Error {
   }
 }
 
-function errorMessage(body: ErrorBody | null, status: number) {
-  if (typeof body?.error === "string") return body.error;
-  if (body?.error && typeof body.error.message === "string") return body.error.message;
-  if (typeof body?.message === "string") return body.message;
-  return `Request failed (${status}).`;
+/** Reads a failed response's error body into one error. */
+export async function responseError(response: Response) {
+  const body: unknown = await response.json().catch(() => null);
+  return new WebRequestError(responseErrorMessage(body) ?? `Request failed (${response.status}).`, response.status);
 }
 
+type WebFetch = (path: string, init: RequestInit) => Promise<Response>;
+
+const anonymousFetch: WebFetch = async (path, init) => await fetch(`${mobileConfig.webUrl}${path}`, init);
+
+/** JSON request to the web app; `send` is the transport, e.g. AuthProvider's signed-in fetch. */
 export async function webRequest<T>(
   path: string,
-  accessToken: string | null,
-  init: RequestInit = {},
+  { timeoutMs = 30_000, ...init }: WebRequestInit = {},
+  send: WebFetch = anonymousFetch,
 ): Promise<T> {
   const headers = new Headers(init.headers);
   headers.set("Accept", "application/json");
   if (init.body !== undefined && !headers.has("Content-Type")) {
     headers.set("Content-Type", "application/json");
   }
-  if (accessToken) headers.set("Authorization", `Bearer ${accessToken}`);
 
-  const timeoutSignal = AbortSignal.timeout(30_000);
-  const signal = init.signal
-    ? AbortSignal.any([init.signal, timeoutSignal])
-    : timeoutSignal;
+  const timeoutSignal = timeoutMs === null ? undefined : AbortSignal.timeout(timeoutMs);
+  const signals = [init.signal, timeoutSignal].filter((signal) => signal != null);
   let response: Response;
   try {
-    response = await fetch(`${mobileConfig.webUrl}${path}`, {
+    response = await send(path, {
       ...init,
       headers,
-      signal,
+      signal: signals.length > 1 ? AbortSignal.any(signals) : signals[0],
     });
   } catch (error) {
-    if (timeoutSignal.aborted && !init.signal?.aborted) {
+    if (timeoutSignal?.aborted && !init.signal?.aborted) {
       throw new WebRequestError("The request timed out. Try again.", 408);
     }
     throw error;
   }
-  if (!response.ok) {
-    const body = (await response.json().catch(() => null)) as ErrorBody | null;
-    throw new WebRequestError(errorMessage(body, response.status), response.status);
-  }
+  if (!response.ok) throw await responseError(response);
   return await response.json() as T;
 }

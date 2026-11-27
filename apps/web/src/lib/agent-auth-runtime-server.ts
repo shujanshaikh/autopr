@@ -1,42 +1,23 @@
 import "@tanstack/react-start/server-only";
 
-import {
-  createCodexResponsesModel,
-  revokeCodexAgentGrant,
-} from "#/lib/codex-auth-runtime-server";
-import { createGrokResponsesModel, revokeGrokAgentGrant } from "#/lib/grok-auth-runtime-server";
-import { isAgentReasoningEffortSupported } from "#/lib/agent-models";
+import { codexAgentGrants, createCodexResponsesModel } from "#/lib/codex-auth-runtime-server";
+import { createGrokResponsesModel, grokAgentGrants } from "#/lib/grok-auth-runtime-server";
+import { isAgentReasoningEffortSupported } from "@autopr/backend/convex/lib/agentModels";
 import type { AgentModelOptions } from "#/lib/trigger-agent-contract";
 
 type JsonValue = null | boolean | number | string | JsonValue[] | { [key: string]: JsonValue | undefined };
 type ProviderOptions = Record<string, { [key: string]: JsonValue | undefined }>;
 
 export function createAgentResponsesModel(options: AgentModelOptions) {
-  if (options.provider !== "xai") {
-    return createCodexResponsesModel(options);
-  }
-
-  const reasoningEffort = isAgentReasoningEffortSupported(options, options.reasoningEffort)
-    ? options.reasoningEffort
-    : undefined;
-  return createGrokResponsesModel({ ...options, reasoningEffort });
-}
-
-/** Reuses one authenticated model instance for the parent and its sub-agents. */
-export async function createAgentResponseModels(options: AgentModelOptions) {
-  const model = await createAgentResponsesModel(options);
-
-  return {
-    parent: model,
-    subAgent: model,
-    subAgentOptions: options,
-  };
+  return options.provider === "xai"
+    ? createGrokResponsesModel(options)
+    : createCodexResponsesModel(options);
 }
 
 export function revokeAgentModelGrant(options: AgentModelOptions) {
   return options.provider === "xai"
-    ? revokeGrokAgentGrant(options.credentialsGrantId)
-    : revokeCodexAgentGrant(options.credentialsGrantId);
+    ? grokAgentGrants.revoke(options.credentialsGrantId)
+    : codexAgentGrants.revoke(options.credentialsGrantId);
 }
 
 export function agentProviderOptions(
@@ -49,9 +30,7 @@ export function agentProviderOptions(
       : undefined;
     return {
       xai: {
-        // The current AI SDK schema stops at `high`; the OAuth transport
-        // injects xAI's multi-agent-only `xhigh` value directly.
-        reasoningEffort: reasoningEffort === "xhigh" ? undefined : reasoningEffort,
+        reasoningEffort,
         store: false,
       },
     };
@@ -62,11 +41,7 @@ export function agentProviderOptions(
       instructions,
       parallelToolCalls: true,
       promptCacheKey: options.promptCacheKey,
-      // The installed AI SDK schema stops at xhigh. The authenticated proxy
-      // injects max from the per-model transport header instead.
-      reasoningEffort: options.reasoningEffort === "max"
-        ? undefined
-        : options.reasoningEffort,
+      reasoningEffort: options.reasoningEffort,
       reasoningSummary: "auto",
       include: ["reasoning.encrypted_content"],
     },

@@ -1,11 +1,11 @@
 import "@tanstack/react-start/server-only";
 
-import { streamText } from "ai";
 import { z } from "zod";
 
-import { createSemanticFeatureBranch } from "@autopr/backend/convex/lib/threadWorktree";
+import { createSemanticFeatureBranch, DEFAULT_THREAD_TITLE } from "@autopr/backend/convex/lib/threadWorktree";
 import { createAuthenticatedCodexResponsesModel } from "#/lib/codex-auth-server";
-import { DEFAULT_CODEX_REASONING_EFFORT } from "#/lib/codex-models";
+import { DEFAULT_CODEX_REASONING_EFFORT } from "@autopr/backend/convex/lib/codexModels";
+import { generateCodexText } from "#/lib/generate-codex-text";
 
 const MAX_PROMPT_PATCH_CHARS = 40_000;
 
@@ -68,7 +68,7 @@ export function normalizeGeneratedThreadTitle(value: string, fallbackMessage: st
     .replace(/\s+/g, " ")
     .trim();
 
-  return (title || fallback || "New thread").slice(0, 50).trim();
+  return (title || fallback || DEFAULT_THREAD_TITLE).slice(0, 50).trim();
 }
 
 export function normalizeGeneratedCommitMessage(value: string) {
@@ -155,35 +155,6 @@ const sharedGenerationOptions = {
   timeout: { totalMs: 60_000, chunkMs: 30_000 },
 } as const;
 
-/**
- * Runs a one-shot Codex generation and returns its text.
- *
- * The ChatGPT-backed Codex responses endpoint only accepts streaming requests,
- * so a non-streaming `generateText` call is rejected with `400 Bad Request`.
- * Streaming and collecting the text keeps the upstream failure (and its status
- * code) intact for callers that map it onto an HTTP response.
- */
-async function generateMetadataText(options: Parameters<typeof streamText>[0]) {
-  let streamError: unknown;
-  const result = streamText({
-    ...options,
-    onError: ({ error }) => {
-      streamError = error;
-    },
-  });
-
-  let text = "";
-  try {
-    text = (await result.text).trim();
-  } catch (error) {
-    throw streamError ?? error;
-  }
-
-  if (text) return text;
-
-  throw streamError ?? new Error("Codex returned no generated metadata.");
-}
-
 export async function generateThreadTitle(options: {
   request: Request;
   projectId: string;
@@ -192,7 +163,7 @@ export async function generateThreadTitle(options: {
 }) {
   const model = await metadataModel(options.request, "Connect Codex before generating a thread title.");
   const schema = z.object({ title: z.string().trim().min(1) });
-  const text = await generateMetadataText({
+  const text = await generateCodexText({
     model,
     prompt: [
       "You write concise thread titles for coding conversations.",
@@ -229,7 +200,7 @@ export async function generateBranchName(options: {
   try {
     const model = await metadataModel(options.request, "Connect Codex before generating a branch name.");
     const schema = z.object({ branch: z.string() });
-    const text = await generateMetadataText({
+    const text = await generateCodexText({
       model,
       prompt: [
         "You generate concise Git branch names.",
@@ -258,71 +229,78 @@ export async function generateBranchName(options: {
   }
 }
 
-export async function generateCommitMetadata(options: {
+type CommitPromptInput = {
   request: Request;
   projectId: string;
   threadId: string;
   branch: string;
   status: string;
   diff: string;
-  fallbackTitle?: string;
-  includeBranch?: boolean;
-}) {
-  const fallbackCommitMessage = normalizeGeneratedCommitMessage(options.fallbackTitle || "Update project changes");
-  const fallbackBranch = createSemanticFeatureBranch(options.fallbackTitle || fallbackCommitMessage);
+};
 
-  try {
-    const model = await metadataModel(options.request, "Connect Codex before generating Git metadata.");
-    const schema = options.includeBranch
-      ? z.object({ subject: z.string(), branch: z.string() })
-      : z.object({ subject: z.string(), branch: z.string().optional() });
-    const text = await generateMetadataText({
-      model,
-      prompt: [
-        "You write concise Git metadata for repository changes.",
-        options.includeBranch
-          ? "Return a JSON object with keys: subject, branch."
-          : "Return a JSON object with key: subject.",
-        "Rules:",
-        "- subject must be imperative, concise, at most 72 characters, and have no trailing period",
-        ...(options.includeBranch
-          ? [
-              "- branch must describe the primary change in 2-6 plain words",
-              "- branch must not include refs/heads, a namespace, an issue number, or a random identifier",
-            ]
-          : []),
-        "",
-        `Current branch: ${options.branch}`,
-        "",
-        "Git status:",
-        limitPromptSection(options.status, 6_000),
-        "",
-        "Staged changes:",
-        limitPromptSection(options.diff),
-      ].join("\n"),
-      maxOutputTokens: 120,
-      ...sharedGenerationOptions,
-      providerOptions: {
-        openai: {
-          store: false,
-          promptCacheKey: promptCacheKey("commit", options.projectId, options.threadId),
-          reasoningEffort: DEFAULT_CODEX_REASONING_EFFORT,
-        },
+async function generateCommitText(options: CommitPromptInput, includeBranch: boolean) {
+  const model = await metadataModel(options.request, "Connect Codex before generating Git metadata.");
+  return generateCodexText({
+    model,
+    prompt: [
+      "You write concise Git metadata for repository changes.",
+      includeBranch
+        ? "Return a JSON object with keys: subject, branch."
+        : "Return a JSON object with key: subject.",
+      "Rules:",
+      "- subject must be imperative, concise, at most 72 characters, and have no trailing period",
+      ...(includeBranch
+        ? [
+            "- branch must describe the primary change in 2-6 plain words",
+            "- branch must not include refs/heads, a namespace, an issue number, or a random identifier",
+          ]
+        : []),
+      "",
+      `Current branch: ${options.branch}`,
+      "",
+      "Git status:",
+      limitPromptSection(options.status, 6_000),
+      "",
+      "Staged changes:",
+      limitPromptSection(options.diff),
+    ].join("\n"),
+    maxOutputTokens: 120,
+    ...sharedGenerationOptions,
+    providerOptions: {
+      openai: {
+        store: false,
+        promptCacheKey: promptCacheKey("commit", options.projectId, options.threadId),
+        reasoningEffort: DEFAULT_CODEX_REASONING_EFFORT,
       },
-    });
-    const generated = parseGeneratedMetadata(text, schema);
-    const commitMessage = normalizeGeneratedCommitMessage(generated.subject);
-    return {
-      commitMessage,
-      branchName: options.includeBranch
-        ? createSemanticFeatureBranch(generated.branch || commitMessage)
-        : undefined,
-    };
+    },
+  });
+}
+
+/** A commit subject for the staged changes, or a generic one when Codex is unavailable. */
+export async function generateCommitMessage(options: CommitPromptInput) {
+  try {
+    const generated = parseGeneratedMetadata(
+      await generateCommitText(options, false),
+      z.object({ subject: z.string() }),
+    );
+    return normalizeGeneratedCommitMessage(generated.subject);
   } catch {
-    return {
-      commitMessage: fallbackCommitMessage,
-      branchName: options.includeBranch ? fallbackBranch : undefined,
-    };
+    return normalizeGeneratedCommitMessage("Update project changes");
+  }
+}
+
+/** A commit subject plus a feature branch name, falling back to `fallbackTitle`. */
+export async function generateCommitAndBranchName(options: CommitPromptInput & { fallbackTitle: string }) {
+  try {
+    const generated = parseGeneratedMetadata(
+      await generateCommitText(options, true),
+      z.object({ subject: z.string(), branch: z.string() }),
+    );
+    const commitMessage = normalizeGeneratedCommitMessage(generated.subject);
+    return { commitMessage, branchName: createSemanticFeatureBranch(generated.branch || commitMessage) };
+  } catch {
+    const commitMessage = normalizeGeneratedCommitMessage(options.fallbackTitle || "Update project changes");
+    return { commitMessage, branchName: createSemanticFeatureBranch(options.fallbackTitle || commitMessage) };
   }
 }
 
@@ -342,7 +320,7 @@ export async function generatePullRequestContent(options: {
     const model = await metadataModel(options.request, "Connect Codex before generating pull request details.");
     const hasTemplate = Boolean(options.template?.trim());
     const schema = z.object({ title: z.string(), body: z.string() });
-    const text = await generateMetadataText({
+    const text = await generateCodexText({
       model,
       prompt: [
         "You write source-control pull request content from the actual repository changes.",

@@ -1,7 +1,8 @@
 import { createFileRoute } from "@tanstack/react-router";
 import { z } from "zod";
 
-import { grokErrorResponse, pollAuthenticatedGrokDeviceAuthorization } from "#/lib/grok-auth-server";
+import { flatErrorResponse, toApiError } from "#/lib/api-route-server";
+import { pollAuthenticatedGrokDeviceAuthorization } from "#/lib/grok-auth-server";
 
 const requestSchema = z.object({ flowId: z.string().min(1) });
 
@@ -11,7 +12,11 @@ async function POST({ request }: { request: Request }) {
   try {
     return Response.json(await pollAuthenticatedGrokDeviceAuthorization(parsed.data.flowId));
   } catch (error) {
-    return grokErrorResponse(error, "Could not check Grok authorization.");
+    return flatErrorResponse(toApiError(error, {
+      status: 500,
+      code: "GROK_AUTHORIZATION_FAILED",
+      message: "Could not check Grok authorization.",
+    }));
   }
 }
 

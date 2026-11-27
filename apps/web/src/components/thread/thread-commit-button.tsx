@@ -1,5 +1,7 @@
+import { threadApi } from "@autopr/shared/web-api";
 import type { ThreadGitStatus } from "@autopr/backend/convex/lib/gitStatus";
 import { api } from "@autopr/backend/convex/_generated/api";
+import type { Doc } from "@autopr/backend/convex/_generated/dataModel";
 import { Button } from "@autopr/ui/components/button";
 import { ButtonGroup } from "@autopr/ui/components/button-group";
 import {
@@ -36,23 +38,23 @@ import { useMemo, useState } from "react";
 
 import { GitHubLogo } from "#/components/icons/github-logo";
 import { ThreadGitOperationProgress } from "#/components/thread/thread-git-operation-progress";
-
+import { fetchJson } from "#/lib/fetch-json";
 import {
   resolveThreadGitActions,
   threadGitActionLabels,
   threadGitActions,
   type ThreadGitAction,
-} from "#/lib/thread-git-actions";
+} from "@autopr/backend/convex/lib/threadGitActions";
 import {
   threadGitStatusQueryKey,
-  useThreadGitStatusQuery,
+  useThreadGitStatus,
 } from "#/lib/thread-git-status-query";
 
 interface ThreadCommitButtonProps {
   projectId: string;
   threadId: string;
   disabled?: boolean;
-  gitStatusEnabled?: boolean;
+  gitStatusEnabled: boolean;
 }
 
 type GitActionVariables = {
@@ -61,15 +63,15 @@ type GitActionVariables = {
   commitMessage?: string;
 };
 
+// The thread route answers a git workflow with its gitOperations row and a pull with "updated".
 type GitActionResponse = {
   operationId?: string;
-  status?: "committed" | "pushed" | "updated" | "created" | "running" | "succeeded" | "failed";
+  status?: Doc<"gitOperations">["status"] | "updated";
   branch?: string;
   commitSha?: string;
   commitMessage?: string;
   url?: string;
   number?: number;
-  error?: string | { code?: string; message?: string };
 };
 
 type ThreadCommitState = {
@@ -99,10 +101,7 @@ const pendingLabels: Record<GitActionVariables["action"], string> = {
 };
 
 const successLabels: Record<NonNullable<GitActionResponse["status"]>, string> = {
-  committed: "Changes committed",
-  pushed: "Branch pushed",
   updated: "Branch updated",
-  created: "Pull request created",
   running: "Git operation running",
   succeeded: "Git operation completed",
   failed: "Git operation failed",
@@ -116,7 +115,7 @@ export function ThreadCommitButton({
   projectId,
   threadId,
   disabled = false,
-  gitStatusEnabled = true,
+  gitStatusEnabled,
   thread,
 }: ThreadCommitButtonProps & { thread?: ThreadCommitState | null }) {
   const [dialogOpen, setDialogOpen] = useState(false);
@@ -125,13 +124,11 @@ export function ThreadCommitButton({
   const [commitMessageDraft, setCommitMessageDraft] = useState("");
   const [activeOperationId, setActiveOperationId] = useState<string>();
   const queryClient = useQueryClient();
-  const gitStatusQuery = useThreadGitStatusQuery({
+  const gitStatusQuery = useThreadGitStatus({
     projectId,
     threadId,
-    persistedStatus: thread?.gitStatus,
-    invalidatedAt: thread?.gitStatusInvalidatedAt,
+    thread,
     enabled: gitStatusEnabled,
-    refetchInterval: false,
   });
   const status = gitStatusQuery.data ?? thread?.gitStatus;
   const resolution = useMemo(() => resolveThreadGitActions(status), [status]);
@@ -145,24 +142,15 @@ export function ThreadCommitButton({
   const mutation = useMutation<GitActionResponse, Error, GitActionVariables>({
     mutationKey: ["thread", projectId, threadId, "git-mutation"],
     mutationFn: async ({ action, commitMessage, operationId }) => {
-      const response = await fetch(
-        `/api/project/${encodeURIComponent(projectId)}/thread/${encodeURIComponent(threadId)}`,
+      return fetchJson<GitActionResponse>(
+        threadApi(projectId, threadId),
         {
           method: "POST",
           headers: { "Content-Type": "application/json" },
           body: JSON.stringify({ action, commitMessage, operationId }),
+          errorMessage: "Could not complete the Git operation.",
         },
       );
-      if (!response.ok) {
-        const body = (await response.json().catch(() => ({}))) as GitActionResponse;
-        throw new Error(
-          typeof body.error === "string"
-            ? body.error
-            : body.error?.message || "Could not complete the Git operation.",
-        );
-      }
-      const body = await response.json();
-      return body as GitActionResponse;
     },
     onSuccess: () => {
       setCommitMessageDraft("");

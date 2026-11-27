@@ -1,5 +1,5 @@
 import type { NativeSandboxRuntime, SandboxSessionOptions } from "../sandbox";
-import { CuaComputerClient, type CuaComputerOptions } from "./cua-client";
+import { CuaComputerClient } from "./cua-client";
 import type { CuaObservation, ScreenshotRequest } from "./computer-observation";
 
 export type CuaTrajectoryEvent = {
@@ -28,39 +28,28 @@ export type CuaToolSession = {
 const MAX_TRAJECTORY_EVENTS = 100;
 const sessions = new WeakMap<object, Map<string, CuaToolSession>>();
 
-function clientKey(sandboxId: string, options: CuaComputerOptions): string {
-  return JSON.stringify([
-    sandboxId,
-    options.display ?? null,
-    options.serverPort ?? null,
-    options.requestTimeoutMs ?? null,
-  ]);
-}
-
 export function getCuaToolSession(
   sandbox: NativeSandboxRuntime,
   sandboxOptions: SandboxSessionOptions,
-  options: CuaComputerOptions,
 ): CuaToolSession {
-  // Providers refresh their SDK wrappers on a short TTL. The tool options object
-  // lives for the whole agent turn, so keying by it preserves the observation,
-  // trajectory, and operation queue when the wrapper is refreshed.
-  const key = clientKey(sandbox.id, options);
+  // Providers refresh their SDK wrappers on a short TTL. The sandbox options
+  // object lives for the whole agent turn, so keying by it preserves the
+  // observation, trajectory, and operation queue when the wrapper is refreshed.
   const sandboxSessions = sessions.get(sandboxOptions) ?? new Map<string, CuaToolSession>();
   sessions.set(sandboxOptions, sandboxSessions);
-  const existing = sandboxSessions.get(key);
+  const existing = sandboxSessions.get(sandbox.id);
   if (existing) {
     existing.client.updateSandbox(sandbox);
     return existing;
   }
 
   const session: CuaToolSession = {
-    client: new CuaComputerClient(sandbox, sandboxOptions, options),
+    client: new CuaComputerClient(sandbox, sandboxOptions),
     observationSequence: 0,
     trajectorySequence: 0,
     trajectory: [],
   };
-  sandboxSessions.set(key, session);
+  sandboxSessions.set(sandbox.id, session);
   return session;
 }
 

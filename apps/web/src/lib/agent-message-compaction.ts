@@ -1,5 +1,7 @@
 import type { UIMessage } from "ai";
 
+import { isRecord } from "@autopr/shared/is-record";
+
 const MAX_MODEL_TOOL_TEXT_CHARS = 2_000;
 const MAX_MODEL_DIFF_PATCH_CHARS = 60_000;
 const MODEL_TOOL_TEXT_PREVIEW_CHARS = 400;
@@ -27,10 +29,6 @@ const DETAIL_KEYS_FOR_MODEL = [
 type DiffCompactionOptions = {
   omitPatch: boolean;
 };
-
-function isRecord(value: unknown): value is Record<string, unknown> {
-  return typeof value === "object" && value !== null && !Array.isArray(value);
-}
 
 function compactLongText(value: unknown, fieldName: string): unknown {
   if (typeof value !== "string" || value.length <= MAX_MODEL_TOOL_TEXT_CHARS) {

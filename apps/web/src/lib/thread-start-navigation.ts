@@ -1,5 +1,7 @@
-import type { CodexReasoningEffort } from "#/lib/codex-models";
-import type { AgentProvider } from "#/lib/agent-models";
+import type { CodexReasoningEffort } from "@autopr/backend/convex/lib/codexModels";
+import { isRecord } from "@autopr/shared/is-record";
+import type { FileUIPart } from "ai";
+import type { AgentProvider } from "@autopr/backend/convex/lib/projectSettings";
 
 type ThreadStartNavigationOptions = {
   projectId: string;
@@ -38,4 +40,74 @@ export function buildThreadStartNavigation({
       search: {},
     },
   };
+}
+
+// A first prompt with images is too large for the masked search above, so the
+// project page hands it to the thread page through sessionStorage instead.
+export type ThreadPromptHandoff = {
+  text: string;
+  files: FileUIPart[];
+};
+
+const threadPromptHandoffKey = (threadId: string) => `thread-prompt-handoff:${threadId}`;
+
+export function writeThreadPromptHandoff(threadId: string, handoff: ThreadPromptHandoff) {
+  window.sessionStorage.setItem(threadPromptHandoffKey(threadId), JSON.stringify(handoff));
+}
+
+function isHandoffFilePart(value: unknown): value is FileUIPart {
+  return (
+    isRecord(value) &&
+    value.type === "file" &&
+    typeof value.url === "string" &&
+    typeof value.mediaType === "string" &&
+    (value.filename === undefined || typeof value.filename === "string")
+  );
+}
+
+export function readThreadPromptHandoff(threadId: string): ThreadPromptHandoff | null {
+  if (typeof window === "undefined") {
+    return null;
+  }
+
+  const raw = window.sessionStorage.getItem(threadPromptHandoffKey(threadId));
+  if (!raw) {
+    return null;
+  }
+
+  try {
+    const parsed = JSON.parse(raw);
+    if (!isRecord(parsed)) {
+      return null;
+    }
+
+    const text = typeof parsed.text === "string" ? parsed.text : "";
+    const files = Array.isArray(parsed.files) ? parsed.files.filter(isHandoffFilePart) : [];
+
+    return text.trim() || files.length > 0 ? { text, files } : null;
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * Claims the thread's first-prompt submission for this tab and drops the handoff.
+ * Returns false when it was already submitted, so a reload does not send it twice.
+ */
+export function consumeThreadPromptHandoff(
+  threadId: string,
+  handoff: ThreadPromptHandoff | null,
+  fallbackPrompt: string,
+): boolean {
+  const key = threadPromptHandoffKey(threadId);
+  const submittedKey = handoff ? `${key}:submitted` : `${key}:${fallbackPrompt}`;
+  if (window.sessionStorage.getItem(submittedKey) === "submitted") {
+    return false;
+  }
+
+  window.sessionStorage.setItem(submittedKey, "submitted");
+  if (handoff) {
+    window.sessionStorage.removeItem(key);
+  }
+  return true;
 }

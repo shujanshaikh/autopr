@@ -1,20 +1,15 @@
+import { projectApi } from "@autopr/shared/web-api";
 import { useQuery } from "@tanstack/react-query";
 
 import type {
   GithubOAuthPullRequest,
-  GithubPullRequestActor,
   GithubPullRequestDetail,
   GithubPullRequestFile,
   GithubPullRequestTimelineItem,
   fetchGithubPullRequestChecks,
-} from "@autopr/backend/convex/lib/github_oauth";
+} from "#/lib/github-api";
 
-export type ProjectPullRequestState = GithubOAuthPullRequest["state"];
-export type ProjectPullRequest = GithubOAuthPullRequest;
-export type ProjectPullRequestActor = GithubPullRequestActor;
-export type ProjectPullRequestDetail = GithubPullRequestDetail;
-export type ProjectPullRequestFile = GithubPullRequestFile;
-export type ProjectPullRequestTimelineItem = GithubPullRequestTimelineItem;
+import { fetchJson } from "#/lib/fetch-json";
 
 export type ProjectPullRequestsResponse = {
   project: {
@@ -22,29 +17,14 @@ export type ProjectPullRequestsResponse = {
     repoFullName: string;
     githubUrl: string;
   };
-  pulls: ProjectPullRequest[];
+  pulls: GithubOAuthPullRequest[];
 };
-
-async function readJson<T>(response: Response): Promise<T> {
-  const data: unknown = await response.json().catch(() => ({}));
-
-  if (!response.ok) {
-    const error = data && typeof data === "object" && "error" in data
-      ? String(data.error)
-      : "Request failed.";
-    throw new Error(error);
-  }
-
-  return data as T;
-}
 
 export function useProjectPullRequests(projectId: string) {
   return useQuery({
     queryKey: ["project", projectId, "pulls"],
     staleTime: 30_000,
-    queryFn: async () => readJson<ProjectPullRequestsResponse>(
-      await fetch(`/api/project/${encodeURIComponent(projectId)}/pulls`),
-    ),
+    queryFn: () => fetchJson<ProjectPullRequestsResponse>(projectApi(projectId, "/pulls")),
   });
 }
 
@@ -52,25 +32,21 @@ function pullRequestUrl(projectId: string, number: number, view?: "files" | "tim
   const query = new URLSearchParams({ number: String(number) });
   if (view) query.set("view", view);
   if (headSha) query.set("headSha", headSha);
-  return `/api/project/${encodeURIComponent(projectId)}/pulls?${query}`;
+  return projectApi(projectId, `/pulls?${query}`);
 }
 
 export function useProjectPullRequest(projectId: string, number?: number) {
   return useQuery({
     queryKey: ["project", projectId, "pull", number, "detail"],
     enabled: number !== undefined,
-    queryFn: async () => readJson<{ pullRequest: ProjectPullRequestDetail }>(
-      await fetch(pullRequestUrl(projectId, number!)),
-    ),
+    queryFn: () => fetchJson<{ pullRequest: GithubPullRequestDetail }>(pullRequestUrl(projectId, number!)),
   });
 }
 
 export function useProjectPullRequestFiles(projectId: string, number: number, headSha: string) {
   return useQuery({
     queryKey: ["project", projectId, "pull", number, "files", headSha],
-    queryFn: async () => readJson<{ files: ProjectPullRequestFile[] }>(
-      await fetch(pullRequestUrl(projectId, number, "files", headSha)),
-    ),
+    queryFn: () => fetchJson<{ files: GithubPullRequestFile[] }>(pullRequestUrl(projectId, number, "files", headSha)),
   });
 }
 
@@ -78,9 +54,7 @@ export function useProjectPullRequestTimeline(projectId: string, number?: number
   return useQuery({
     queryKey: ["project", projectId, "pull", number, "timeline"],
     enabled: number !== undefined && enabled,
-    queryFn: async () => readJson<{ timeline: ProjectPullRequestTimelineItem[] }>(
-      await fetch(pullRequestUrl(projectId, number!, "timeline")),
-    ),
+    queryFn: () => fetchJson<{ timeline: GithubPullRequestTimelineItem[] }>(pullRequestUrl(projectId, number!, "timeline")),
   });
 }
 
@@ -88,8 +62,6 @@ export function useProjectPullRequestChecks(projectId: string, number: number, h
   return useQuery({
     queryKey: ["project", projectId, "pull", number, "checks", headSha],
     staleTime: 30_000,
-    queryFn: async () => readJson<Awaited<ReturnType<typeof fetchGithubPullRequestChecks>>>(
-      await fetch(pullRequestUrl(projectId, number, "checks", headSha)),
-    ),
+    queryFn: () => fetchJson<Awaited<ReturnType<typeof fetchGithubPullRequestChecks>>>(pullRequestUrl(projectId, number, "checks", headSha)),
   });
 }

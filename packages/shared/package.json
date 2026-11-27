@@ -1,0 +1,37 @@
+{
+  "name": "@autopr/shared",
+  "version": "0.0.0",
+  "private": true,
+  "type": "module",
+  "exports": {
+    "./agent-contract": "./src/agent-contract.ts",
+    "./assistant-blob": "./src/assistant-blob.ts",
+    "./assistant-message-metadata": "./src/assistant-message-metadata.ts",
+    "./assistant-parts": "./src/assistant-parts.ts",
+    "./env-file": "./src/env-file.ts",
+    "./is-record": "./src/is-record.ts",
+    "./prompt-file-part": "./src/prompt-file-part.ts",
+    "./relative-time": "./src/relative-time.ts",
+    "./retryable-status": "./src/retryable-status.ts",
+    "./run-stream": "./src/run-stream.ts",
+    "./sandbox-tool-parts": "./src/sandbox-tool-parts.ts",
+    "./thread-diff": "./src/thread-diff.ts",
+    "./thread-settled": "./src/thread-settled.ts",
+    "./thread-title": "./src/thread-title.ts",
+    "./tool-parts": "./src/tool-parts.ts",
+    "./web-api": "./src/web-api.ts"
+  },
+  "scripts": {
+    "check-types": "tsc --noEmit",
+    "test": "vp test run"
+  },
+  "dependencies": {
+    "ai": "^7.0.183",
+    "diff": "^8.0.2"
+  },
+  "devDependencies": {
+    "@autopr/config": "workspace:*",
+    "typescript": "catalog:",
+    "vite-plus": "catalog:"
+  }
+}

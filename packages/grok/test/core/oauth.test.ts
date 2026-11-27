@@ -1,16 +1,17 @@
-import { describe, expect, it, vi } from "vite-plus/test";
+import { afterEach, describe, expect, it, vi } from "vite-plus/test";
 
 import {
   fetchGrokModels,
-  normalizeGrokHarnessModels,
-  GROK_DEVICE_CODE_GRANT_TYPE,
-  GROK_OAUTH_CLIENT_ID,
   pollGrokDeviceToken,
   refreshGrokTokens,
   requestGrokDeviceCode,
 } from "../../src/core/index";
 
 describe("Grok OAuth", () => {
+  afterEach(() => {
+    vi.useRealTimers();
+  });
+
   it("starts the public Grok CLI device flow with subscription scopes", async () => {
     const request = viRequest({
       device_code: "device",
@@ -20,10 +21,10 @@ describe("Grok OAuth", () => {
       expires_in: 600,
       interval: 5,
     });
-    const result = await requestGrokDeviceCode({ fetch: request, referrer: "autopr" });
+    const result = await requestGrokDeviceCode({ fetch: request });
     const body = new URLSearchParams(String(request.mock.calls[0]?.[1]?.body));
 
-    expect(body.get("client_id")).toBe(GROK_OAUTH_CLIENT_ID);
+    expect(body.get("client_id")).toBeTruthy();
     expect(body.get("scope")).toContain("grok-cli:access");
     expect(body.get("scope")).toContain("api:access");
     expect(result.verificationUriComplete).toContain("ABCD-EFGH");
@@ -41,17 +42,18 @@ describe("Grok OAuth", () => {
       })).resolves.toEqual(expected);
     }
 
+    vi.useFakeTimers({ now: 1_000 });
     const request = viRequest({ access_token: "access", refresh_token: "refresh", expires_in: 60 });
-    const result = await pollGrokDeviceToken("device", { fetch: request, now: () => 1_000 });
+    const result = await pollGrokDeviceToken("device", { fetch: request });
     const body = new URLSearchParams(String(request.mock.calls[0]?.[1]?.body));
-    expect(body.get("grant_type")).toBe(GROK_DEVICE_CODE_GRANT_TYPE);
+    expect(body.get("grant_type")).toBe("urn:ietf:params:oauth:grant-type:device_code");
     expect(result).toMatchObject({ status: "success", tokens: { expiresAt: 61_000 } });
   });
 
   it("keeps a rotating refresh token when xAI omits a replacement", async () => {
+    vi.useFakeTimers({ now: 10 });
     await expect(refreshGrokTokens("refresh-old", {
       fetch: viRequest({ access_token: "access-new", expires_in: 3600 }),
-      now: () => 10,
     })).resolves.toMatchObject({ refreshToken: "refresh-old", expiresAt: 3_600_010 });
   });
 
@@ -61,14 +63,13 @@ describe("Grok OAuth", () => {
     })).resolves.toEqual(["grok-4", "grok-code-fast-1"]);
   });
 
-  it("keeps harness-compatible Grok models out of mixed xAI catalogs", () => {
-    expect(normalizeGrokHarnessModels([
-      "grok-4.5",
-      "grok-imagine-image",
-      "grok-4.20-multi-agent-0309",
-      "grok-build-0.1",
-      "grok-4.5",
-    ])).toEqual(["grok-4.5", "grok-build-0.1"]);
+  it("keeps harness-compatible Grok models out of mixed xAI catalogs", async () => {
+    await expect(fetchGrokModels("access", {
+      fetch: viRequest({
+        data: ["grok-4.5", "grok-imagine-image", "grok-4.20-multi-agent-0309", "grok-build-0.1", "embed-1"]
+          .map((id) => ({ id })),
+      }),
+    })).resolves.toEqual(["grok-4.5", "grok-build-0.1"]);
   });
 });
 

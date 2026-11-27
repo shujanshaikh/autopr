@@ -1,6 +1,9 @@
 import { SandboxProviderLabel } from "#/components/sandbox-provider-label";
 import { cn } from "@autopr/ui/lib/utils";
-import type { WorkspaceSandboxCost } from "./settings-workspace";
+import type { api } from "@autopr/backend/convex/_generated/api";
+import type { FunctionReturnType } from "convex/server";
+
+export type WorkspaceSandboxCost = FunctionReturnType<typeof api.sandboxCosts.listForCurrentUser>[number];
 
 interface SettingsBillingProps {
   sandboxCosts: WorkspaceSandboxCost[] | undefined;
@@ -163,7 +166,6 @@ function BillingRow({ row }: { row: WorkspaceSandboxCost }) {
         </p>
       </div>
 
-      {/* Status */}
       <div className="hidden items-center gap-2 sm:flex">
         <span
           className={cn("inline-block size-[6px] shrink-0 rounded-full", config.dot)}

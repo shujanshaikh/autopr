@@ -1,32 +1,10 @@
 import { describe, expect, test } from "vite-plus/test";
-import {
-  ChatGPTAuthError,
-  createAuthorizationUrl,
-  exchangeAuthorizationCode,
-  refreshTokens,
-  resolveConfig,
-} from "../../src/core/index.ts";
+import { resolveConfig } from "../../src/core/config.ts";
+import { ChatGPTAuthError } from "../../src/core/errors.ts";
+import { exchangeAuthorizationCode, refreshTokens } from "../../src/core/oauth.ts";
 import { createMockFetch, jsonResponse, makeIdToken } from "./helpers.ts";
 
 describe("oauth", () => {
-  test("builds the authorization URL with PKCE and codex params", () => {
-    const config = resolveConfig();
-    const url = new URL(
-      createAuthorizationUrl(config, {
-        redirectUri: "http://localhost:1455/auth/callback",
-        pkce: { verifier: "v", challenge: "chal" },
-        state: "st",
-      }),
-    );
-    expect(url.origin + url.pathname).toBe("https://auth.openai.com/oauth/authorize");
-    expect(url.searchParams.get("response_type")).toBe("code");
-    expect(url.searchParams.get("code_challenge")).toBe("chal");
-    expect(url.searchParams.get("code_challenge_method")).toBe("S256");
-    expect(url.searchParams.get("state")).toBe("st");
-    expect(url.searchParams.get("id_token_add_organizations")).toBe("true");
-    expect(url.searchParams.get("originator")).toBe("codex_cli_rs");
-  });
-
   test("exchanges an authorization code for tokens", async () => {
     const idToken = makeIdToken({ accountId: "acct_9" });
     const fetch = createMockFetch(() =>

@@ -1,8 +1,7 @@
-export const SIDEBAR_AUTO_SETTLE_DAYS = 3;
+import { isThreadSettled } from "@autopr/shared/thread-settled";
+
 export const SETTLED_INITIAL_COUNT = 10;
 export const SETTLED_PAGE_COUNT = 25;
-
-const DAY_MS = 24 * 60 * 60 * 1_000;
 
 export interface SidebarThreadRecord {
   threadId: string;
@@ -17,23 +16,6 @@ export interface SidebarThreadRecord {
   settledOverride?: "settled" | "active";
   settledAt?: number;
   githubPullRequestState?: "open" | "closed" | "merged";
-}
-
-export function isSidebarThreadSettled(
-  thread: SidebarThreadRecord,
-  now = Date.now(),
-): boolean {
-  if (thread.isLive) return false;
-  if (thread.settledOverride === "settled") return true;
-  if (thread.settledOverride === "active") return false;
-  if (
-    thread.githubPullRequestState === "closed" ||
-    thread.githubPullRequestState === "merged"
-  ) {
-    return true;
-  }
-
-  return thread.updatedAt < now - SIDEBAR_AUTO_SETTLE_DAYS * DAY_MS;
 }
 
 export function partitionSidebarThreads<T extends SidebarThreadRecord>(
@@ -64,7 +46,7 @@ export function partitionSidebarThreads<T extends SidebarThreadRecord>(
       && thread.snoozedUntil > (options.now ?? Date.now())
     ) {
       snoozed.push(thread);
-    } else if (isSidebarThreadSettled(thread, options.now)) {
+    } else if (isThreadSettled(thread, options.now)) {
       settled.push(thread);
     } else if (thread.pinnedAt) {
       pinned.push(thread);

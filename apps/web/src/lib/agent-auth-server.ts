@@ -1,19 +1,12 @@
 import "@tanstack/react-start/server-only";
 
-import { isAgentReasoningEffortSupported, type AgentProvider } from "#/lib/agent-models";
-import {
-  codexErrorResponse,
-  createCodexAgentModelOptions,
-  revokeCodexAgentModelOptions,
-} from "#/lib/codex-auth-server";
-import {
-  createGrokAgentModelOptions,
-  grokErrorResponse,
-  revokeGrokAgentModelOptions,
-} from "#/lib/grok-auth-server";
-import type { AgentModelOptions } from "#/lib/trigger-agent-contract";
+import type { AgentProvider } from "@autopr/backend/convex/lib/projectSettings";
+import { getGrokReasoningEfforts } from "@autopr/backend/convex/lib/grokModels";
+import { createCodexAgentModelOptions } from "#/lib/codex-auth-server";
+import { createGrokAgentModelOptions } from "#/lib/grok-auth-server";
+import type { AgentModelOptions, AgentTaskId } from "#/lib/trigger-agent-contract";
 
-export async function createAgentModelOptions<TTaskId extends "autopr-agent" | "autopr-chat-agent">(
+export async function createAgentModelOptions<TTaskId extends AgentTaskId>(
   request: Request,
   provider: AgentProvider | undefined,
   modelId: string | undefined,
@@ -22,22 +15,8 @@ export async function createAgentModelOptions<TTaskId extends "autopr-agent" | "
 ): Promise<AgentModelOptions<TTaskId>> {
   if (provider === "xai") {
     const options = await createGrokAgentModelOptions(modelId, grantContext);
-    return isAgentReasoningEffortSupported({ provider: "xai", modelId: options.modelId }, reasoningEffort)
-      ? { ...options, reasoningEffort: reasoningEffort as "low" | "medium" | "high" | "xhigh" }
-      : options;
+    const supportedEffort = getGrokReasoningEfforts(options.modelId).find((effort) => effort === reasoningEffort);
+    return supportedEffort ? { ...options, reasoningEffort: supportedEffort } : options;
   }
   return createCodexAgentModelOptions(request, modelId, reasoningEffort, grantContext);
-}
-
-export function revokeAgentModelOptions(options: AgentModelOptions) {
-  return options.provider === "xai"
-    ? revokeGrokAgentModelOptions(options)
-    : revokeCodexAgentModelOptions(options);
-}
-
-export function agentAuthErrorResponse(error: unknown, fallback: string) {
-  if (error instanceof Error && (error.name === "GrokConnectionError" || error.name === "GrokOAuthError")) {
-    return grokErrorResponse(error, fallback);
-  }
-  return codexErrorResponse(error, fallback);
 }

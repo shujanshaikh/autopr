@@ -12,7 +12,7 @@ import {
   isNativeSandboxProvider,
   sandboxProviders,
   type SandboxProvider,
-} from "@autopr/backend/convex/lib/sandboxProvider";
+} from "@autopr/config/sandbox-providers";
 import {
   Check,
   ChevronsUpDown,
@@ -26,8 +26,8 @@ import {
 import { useMemo, useState } from "react";
 
 import { GitHubLogo } from "#/components/icons/github-logo";
-
-import type { GithubAppInstallation, GithubBranch, GithubRepository } from "./types";
+import type { GithubOAuthBranch, GithubOAuthRepository } from "#/lib/github-api";
+import type { GithubAppInstallation } from "#/lib/github-branches";
 
 interface CreateSandboxPanelProps {
   isGithubConnected: boolean;
@@ -35,16 +35,14 @@ interface CreateSandboxPanelProps {
   isLoadingRepos: boolean;
   isRefreshingRepos: boolean;
   isLoadingBranches: boolean;
-  isCheckingGithubAppInstallation: boolean;
   isCreating: boolean;
-  repositories: GithubRepository[];
-  filteredRepositories: GithubRepository[];
-  branches: GithubBranch[];
+  filteredRepositories: GithubOAuthRepository[];
+  branches: GithubOAuthBranch[];
   selectedRepoFullName: string;
   selectedBranch: string;
   selectedSandboxProvider: SandboxProvider;
   repoSearch: string;
-  selectedRepo: GithubRepository | undefined;
+  selectedRepo: GithubOAuthRepository | undefined;
   githubAppInstallation: GithubAppInstallation | undefined;
   error?: string;
   onConnectGithub: () => void;
@@ -71,8 +69,7 @@ export function CreateSandboxPanel(props: CreateSandboxPanelProps) {
       && props.selectedBranch
       && props.githubAppInstallation?.installed
       && !isCreating
-      && !props.isLoadingBranches
-      && !props.isCheckingGithubAppInstallation,
+      && !props.isLoadingBranches,
   );
 
   return (
@@ -120,7 +117,7 @@ export function CreateSandboxPanel(props: CreateSandboxPanelProps) {
       </Field>
 
       <div className="mt-auto space-y-3">
-        {selectedRepo && props.isCheckingGithubAppInstallation ? (
+        {selectedRepo && props.isLoadingBranches ? (
           <p className="flex items-center gap-2 text-sm text-muted-foreground">
             <Loader2 className="size-3.5 animate-spin" aria-hidden="true" />
             Checking that Autopr can access {selectedRepo.fullName}
@@ -187,7 +184,7 @@ function BranchPicker({
   disabled,
   onBranchChange,
 }: {
-  branches: GithubBranch[];
+  branches: GithubOAuthBranch[];
   selectedBranch: string;
   defaultBranch: string | undefined;
   hasRepository: boolean;

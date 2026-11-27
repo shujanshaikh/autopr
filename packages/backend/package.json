@@ -8,11 +8,13 @@
     "dev": "convex dev",
     "dev:setup": "convex dev --configure --until-success",
     "deploy": "convex deploy",
-    "deploy:vercel": "convex deploy --cmd \"pnpm --filter web build\" --cmd-url-env-var-name VITE_CONVEX_URL"
+    "deploy:vercel": "convex deploy --cmd \"pnpm --filter web build\" --cmd-url-env-var-name VITE_CONVEX_URL",
+    "test": "vp test run"
   },
   "dependencies": {
     "@autopr/agent": "workspace:*",
     "@autopr/config": "workspace:*",
+    "@autopr/shared": "workspace:*",
     "@convex-dev/r2": "^0.10.1",
     "@daytona/sdk": "0.205.0",
     "ai": "^7.0.183",
@@ -23,6 +25,7 @@
   },
   "devDependencies": {
     "@types/node": "^24.3.0",
-    "typescript": "catalog:"
+    "typescript": "catalog:",
+    "vite-plus": "catalog:"
   }
 }

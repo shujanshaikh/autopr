@@ -27,9 +27,6 @@ vi.mock("convex/react", () => ({
   useMutation: () => vi.fn(),
 }));
 
-vi.mock("#/lib/codex-status", () => ({ useCodexStatus: () => ({ data: undefined, refetch: vi.fn() }) }));
-vi.mock("#/lib/grok-status", () => ({ useGrokStatus: () => ({ data: undefined, refetch: vi.fn() }) }));
-
 vi.mock("#/components/workspace-sidebar", () => ({
   WorkspaceSidebar: ({ onDeleteProject }: { onDeleteProject: (projectId: string) => void }) => (
     <button type="button" onClick={() => onDeleteProject("deleted")}>

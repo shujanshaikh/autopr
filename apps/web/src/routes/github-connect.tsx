@@ -9,6 +9,7 @@ import { Pipes, WorkOsWidgets } from "@workos-inc/widgets";
 import { ArrowLeft, Check, ExternalLink, GitBranch, Github, Loader2, ShieldCheck } from "lucide-react";
 import type { ReactNode } from "react";
 
+import { fetchJson } from "#/lib/fetch-json";
 import { getSafeRedirectUrl } from "#/lib/safe-redirect";
 
 export const Route = createFileRoute("/github-connect")({
@@ -160,15 +161,13 @@ function GithubConnect() {
 }
 
 async function getPipesWidgetToken() {
-  const response = await fetch("/api/workos/widgets/pipes-token");
-  const body = (await response.json().catch(() => undefined)) as {
-    token?: string;
-    githubAppInstallUrl?: string;
-    error?: string;
-  } | undefined;
-
-  if (!response.ok || !body?.token || !body.githubAppInstallUrl) {
-    throw new Error(body?.error ?? "Could not create a WorkOS widget token.");
+  const errorMessage = "Could not create a WorkOS widget token.";
+  const body = await fetchJson<{ token?: string; githubAppInstallUrl?: string }>(
+    "/api/workos/widgets/pipes-token",
+    { errorMessage },
+  );
+  if (!body.token || !body.githubAppInstallUrl) {
+    throw new Error(errorMessage);
   }
 
   return {

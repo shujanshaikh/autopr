@@ -1,23 +1,15 @@
-export const GROK_OAUTH_CLIENT_ID = "b1a00492-073a-47ea-816f-4c329264a828";
-export const GROK_TOKEN_URL = "https://auth.x.ai/oauth2/token";
-export const GROK_DEVICE_AUTHORIZATION_URL = "https://auth.x.ai/oauth2/device/code";
-export const GROK_API_BASE_URL = "https://api.x.ai/v1";
-export const GROK_OAUTH_SCOPE = "openid profile email offline_access grok-cli:access api:access";
-export const GROK_DEVICE_CODE_GRANT_TYPE = "urn:ietf:params:oauth:grant-type:device_code";
-// OpenCode keeps provider availability separate from OAuth and sources its
-// xAI catalog from models.opencode.ai. Keep a local, harness-compatible
-// snapshot so a successful login never appears disconnected merely because
-// xAI's API-key-oriented /models endpoint rejects a subscription token.
-export const GROK_FALLBACK_MODELS = [
-  "grok-4.5",
-  "grok-build-0.1",
-  "grok-4.20-0309-reasoning",
-  "grok-4.20-0309-non-reasoning",
-  "grok-4.3",
-  "grok-4",
-  "grok-code-fast-1",
-  "grok-3-mini",
-] as const;
+const GROK_OAUTH_CLIENT_ID = "b1a00492-073a-47ea-816f-4c329264a828";
+const GROK_TOKEN_URL = "https://auth.x.ai/oauth2/token";
+const GROK_DEVICE_AUTHORIZATION_URL = "https://auth.x.ai/oauth2/device/code";
+const GROK_API_BASE_URL = "https://api.x.ai/v1";
+const GROK_OAUTH_SCOPE = "openid profile email offline_access grok-cli:access api:access";
+const GROK_DEVICE_CODE_GRANT_TYPE = "urn:ietf:params:oauth:grant-type:device_code";
+export const GROK_USER_AGENT = "autopr/0.0.0";
+const AUTH_HEADERS = {
+  Accept: "application/json",
+  "Content-Type": "application/x-www-form-urlencoded",
+  "User-Agent": GROK_USER_AGENT,
+};
 
 export type GrokOAuthTokens = {
   accessToken: string;
@@ -28,7 +20,7 @@ export type GrokOAuthTokens = {
   tokenType?: string;
 };
 
-export type GrokDeviceCode = {
+type GrokDeviceCode = {
   deviceCode: string;
   userCode: string;
   verificationUri: string;
@@ -37,19 +29,15 @@ export type GrokDeviceCode = {
   intervalSeconds: number;
 };
 
-export type GrokDeviceTokenResult =
+type GrokDeviceTokenResult =
   | { status: "pending"; slowDown: boolean }
   | { status: "success"; tokens: GrokOAuthTokens }
   | { status: "denied" }
   | { status: "expired" };
 
+/** `fetch` is injectable for tests. */
 type GrokOAuthOptions = {
-  tokenUrl?: string;
-  deviceAuthorizationUrl?: string;
-  apiBaseUrl?: string;
   fetch?: typeof fetch;
-  now?: () => number;
-  userAgent?: string;
 };
 
 export class GrokOAuthError extends Error {
@@ -59,21 +47,16 @@ export class GrokOAuthError extends Error {
   }
 }
 
-export async function requestGrokDeviceCode(
-  options: GrokOAuthOptions & { referrer?: string } = {},
-): Promise<GrokDeviceCode> {
-  const response = await (options.fetch ?? fetch)(
-    options.deviceAuthorizationUrl ?? GROK_DEVICE_AUTHORIZATION_URL,
-    {
-      method: "POST",
-      headers: authHeaders(options.userAgent),
-      body: new URLSearchParams({
-        client_id: GROK_OAUTH_CLIENT_ID,
-        scope: GROK_OAUTH_SCOPE,
-        referrer: options.referrer?.trim() || "autopr",
-      }),
-    },
-  );
+export async function requestGrokDeviceCode(options: GrokOAuthOptions = {}): Promise<GrokDeviceCode> {
+  const response = await (options.fetch ?? fetch)(GROK_DEVICE_AUTHORIZATION_URL, {
+    method: "POST",
+    headers: AUTH_HEADERS,
+    body: new URLSearchParams({
+      client_id: GROK_OAUTH_CLIENT_ID,
+      scope: GROK_OAUTH_SCOPE,
+      referrer: "autopr",
+    }),
+  });
   const body = await readJsonRecord(response);
   if (!response.ok) {
     throw endpointError("xAI device authorization", response.status, body);
@@ -97,9 +80,9 @@ export async function pollGrokDeviceToken(
   deviceCode: string,
   options: GrokOAuthOptions = {},
 ): Promise<GrokDeviceTokenResult> {
-  const response = await (options.fetch ?? fetch)(options.tokenUrl ?? GROK_TOKEN_URL, {
+  const response = await (options.fetch ?? fetch)(GROK_TOKEN_URL, {
     method: "POST",
-    headers: authHeaders(options.userAgent),
+    headers: AUTH_HEADERS,
     body: new URLSearchParams({
       grant_type: GROK_DEVICE_CODE_GRANT_TYPE,
       client_id: GROK_OAUTH_CLIENT_ID,
@@ -108,7 +91,7 @@ export async function pollGrokDeviceToken(
   });
   const body = await readJsonRecord(response);
   if (response.ok) {
-    return { status: "success", tokens: parseTokens(body, options.now?.() ?? Date.now()) };
+    return { status: "success", tokens: parseTokens(body, Date.now()) };
   }
 
   const code = optionalString(body.error);
@@ -123,9 +106,9 @@ export async function refreshGrokTokens(
   refreshToken: string,
   options: GrokOAuthOptions = {},
 ): Promise<GrokOAuthTokens> {
-  const response = await (options.fetch ?? fetch)(options.tokenUrl ?? GROK_TOKEN_URL, {
+  const response = await (options.fetch ?? fetch)(GROK_TOKEN_URL, {
     method: "POST",
-    headers: authHeaders(options.userAgent),
+    headers: AUTH_HEADERS,
     body: new URLSearchParams({
       grant_type: "refresh_token",
       refresh_token: refreshToken,
@@ -137,23 +120,20 @@ export async function refreshGrokTokens(
     throw endpointError("xAI token refresh", response.status, body);
   }
 
-  return parseTokens(body, options.now?.() ?? Date.now(), refreshToken);
+  return parseTokens(body, Date.now(), refreshToken);
 }
 
 export async function fetchGrokModels(
   accessToken: string,
   options: GrokOAuthOptions = {},
 ): Promise<string[]> {
-  const response = await (options.fetch ?? fetch)(
-    `${(options.apiBaseUrl ?? GROK_API_BASE_URL).replace(/\/$/, "")}/models`,
-    {
-      headers: {
-        Accept: "application/json",
-        Authorization: `Bearer ${accessToken}`,
-        "User-Agent": options.userAgent?.trim() || "autopr/0.0.0",
-      },
+  const response = await (options.fetch ?? fetch)(`${GROK_API_BASE_URL}/models`, {
+    headers: {
+      Accept: "application/json",
+      Authorization: `Bearer ${accessToken}`,
+      "User-Agent": GROK_USER_AGENT,
     },
-  );
+  });
   const body = await readJsonRecord(response);
   if (!response.ok) {
     throw endpointError("xAI model discovery", response.status, body);
@@ -167,7 +147,7 @@ export async function fetchGrokModels(
   }));
 }
 
-export function normalizeGrokHarnessModels(models: readonly string[]) {
+function normalizeGrokHarnessModels(models: readonly string[]) {
   return [...new Set(models
     .map((model) => model.trim())
     .filter((model) =>
@@ -178,44 +158,34 @@ export function normalizeGrokHarnessModels(models: readonly string[]) {
     ))];
 }
 
-export function grokAccessTokenIsExpiring(
-  token: string | undefined,
-  skewMs = 120_000,
-): boolean {
-  if (!token) return false;
-  const payload = token.split(".")[1];
-  if (!payload) return false;
-
+/** The claims of a JWT, or undefined when the token is not one. */
+function jwtClaims(token: string | undefined): Record<string, unknown> | undefined {
+  const payload = token?.split(".")[1];
+  if (!payload) return undefined;
   try {
-    const claims = JSON.parse(Buffer.from(payload, "base64url").toString("utf8")) as Record<string, unknown>;
-    return typeof claims.exp === "number" && claims.exp * 1000 <= Date.now() + Math.max(0, skewMs);
+    const claims: unknown = JSON.parse(Buffer.from(payload, "base64url").toString("utf8"));
+    return typeof claims === "object" && claims !== null ? claims as Record<string, unknown> : undefined;
   } catch {
-    return false;
+    return undefined;
   }
+}
+
+/** Whether a JWT access token expires within two minutes. Tokens that are not JWTs never do. */
+/** How long before expiry a Grok access token counts as expired. */
+export const GROK_TOKEN_REFRESH_SKEW_MS = 120_000;
+
+export function grokAccessTokenIsExpiring(token: string | undefined): boolean {
+  const claims = jwtClaims(token);
+  return typeof claims?.exp === "number" && claims.exp * 1000 <= Date.now() + GROK_TOKEN_REFRESH_SKEW_MS;
 }
 
 export function decodeGrokIdentity(token: string | undefined) {
-  if (!token) return {};
-  const payload = token.split(".")[1];
-  if (!payload) return {};
-
-  try {
-    const claims = JSON.parse(Buffer.from(payload, "base64url").toString("utf8")) as Record<string, unknown>;
-    return {
-      email: optionalString(claims.email),
-      name: optionalString(claims.name),
-      subject: optionalString(claims.sub),
-    };
-  } catch {
-    return {};
-  }
-}
-
-function authHeaders(userAgent: string | undefined) {
+  const claims = jwtClaims(token);
+  if (!claims) return {};
   return {
-    Accept: "application/json",
-    "Content-Type": "application/x-www-form-urlencoded",
-    "User-Agent": userAgent?.trim() || "autopr/0.0.0",
+    email: optionalString(claims.email),
+    name: optionalString(claims.name),
+    subject: optionalString(claims.sub),
   };
 }
 

@@ -1,6 +1,7 @@
 import { cn } from "@autopr/ui/lib/utils";
 import { Skeleton } from "@autopr/ui/components/skeleton";
-import type { WorkspaceProject, WorkspaceSandboxCost } from "./settings-workspace";
+import type { WorkspaceProject } from "#/components/workspace-sidebar";
+import type { WorkspaceSandboxCost } from "./settings-billing";
 
 interface SettingsStatsProps {
   projects: WorkspaceProject[] | undefined;

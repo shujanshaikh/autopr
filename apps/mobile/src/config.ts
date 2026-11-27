@@ -1,4 +1,5 @@
 const attachmentOriginValue = process.env.EXPO_PUBLIC_ATTACHMENT_ORIGIN?.trim() ?? "";
+const trustedFileHostsValue: string = process.env.EXPO_PUBLIC_TRUSTED_FILE_HOSTS ?? "";
 
 function normalizedHttpsOrigin(value: string) {
   try {
@@ -13,6 +14,11 @@ export const mobileConfig = {
   convexUrl: process.env.EXPO_PUBLIC_CONVEX_URL?.trim() ?? "",
   webUrl: (process.env.EXPO_PUBLIC_WEB_URL?.trim() ?? "").replace(/\/+$/, ""),
   attachmentOrigin: normalizedHttpsOrigin(attachmentOriginValue),
+  /** Extra image hosts, comma-separated; a leading dot matches any subdomain. */
+  trustedFileHosts: trustedFileHostsValue
+    .split(",")
+    .map((entry) => entry.trim().toLowerCase())
+    .filter((entry) => entry.length > 0),
 } as const;
 
 export function configError() {

@@ -1,5 +1,5 @@
 import { describe, expect, test } from "vite-plus/test";
-import { decodeJwt, deriveAccountId, getTokenExpiry, parseUser } from "../../src/core/index.ts";
+import { decodeJwt, deriveAccountId, getTokenExpiry, parseUser } from "../../src/core/jwt.ts";
 import { makeIdToken, makeJwt } from "./helpers.ts";
 
 describe("jwt", () => {

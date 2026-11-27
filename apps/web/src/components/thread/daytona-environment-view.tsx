@@ -1,3 +1,4 @@
+import { ENV_NAME_PATTERN, MAX_ENV_IMPORT_COUNT } from "@autopr/backend/convex/lib/sandboxEnvironment";
 import { api } from "@autopr/backend/convex/_generated/api";
 import { Button } from "@autopr/ui/components/button";
 import {
@@ -13,8 +14,8 @@ import { useAction, useQuery } from "convex/react";
 import { Check, ClipboardPaste, Eye, EyeOff, KeyRound, Loader2, Pencil, Plus, ShieldCheck, Trash2 } from "lucide-react";
 import { useMemo, useState, type ClipboardEvent, type FormEvent } from "react";
 
-import { hasEnvAssignmentLine, parseEnvFile } from "#/lib/env-file";
-import { isNativeSandboxProvider, sandboxProviderLabel } from "@autopr/backend/convex/lib/sandboxProvider";
+import { hasEnvAssignmentLine, validateEnvImport } from "@autopr/shared/env-file";
+import { isNativeSandboxProvider, sandboxProviderLabel } from "@autopr/config/sandbox-providers";
 
 type DaytonaEnvironmentViewProps = {
   projectId: string;
@@ -30,8 +31,6 @@ type DraftEnvironmentVariable = {
   value: string;
 };
 
-const ENV_NAME_PATTERN = /^[A-Za-z_][A-Za-z0-9_]*$/;
-const MAX_VARIABLES = 50;
 
 function emptyDraftVariable(id = "environment-variable-initial"): DraftEnvironmentVariable {
   return { id, envName: "", value: "" };
@@ -87,7 +86,7 @@ export function DaytonaEnvironmentView({ projectId }: DaytonaEnvironmentViewProp
   };
 
   const addDraftVariable = () => {
-    if (draftVariables.length >= MAX_VARIABLES) return;
+    if (draftVariables.length >= MAX_ENV_IMPORT_COUNT) return;
     setDraftVariables((current) => [
       ...current,
       emptyDraftVariable(`environment-variable-${Date.now()}-${current.length}`),
@@ -106,17 +105,9 @@ export function DaytonaEnvironmentView({ projectId }: DaytonaEnvironmentViewProp
   };
 
   const replaceDraftsFromEnv = (pastedText: string) => {
-    const parsed = parseEnvFile(pastedText);
-    if (parsed.errors.length > 0) {
-      setError(parsed.errors.slice(0, 4).join(" "));
-      return false;
-    }
-    if (parsed.entries.length === 0) {
-      setError("No environment variables were detected in the pasted text.");
-      return false;
-    }
-    if (parsed.entries.length > MAX_VARIABLES) {
-      setError(`Paste at most ${MAX_VARIABLES} variables at a time.`);
+    const parsed = validateEnvImport(pastedText, MAX_ENV_IMPORT_COUNT);
+    if ("error" in parsed) {
+      setError(parsed.error);
       return false;
     }
 
@@ -128,7 +119,7 @@ export function DaytonaEnvironmentView({ projectId }: DaytonaEnvironmentViewProp
     setVisibleValueIds(new Set());
     setError(undefined);
     setNotice(
-      `${parsed.entries.length} ${parsed.entries.length === 1 ? "variable" : "variables"} detected${parsed.duplicateNames.length > 0 ? "; the last duplicate value was kept" : ""}. Review and save below.`,
+      `${parsed.entries.length} ${parsed.entries.length === 1 ? "variable" : "variables"} detected${parsed.duplicateNote}. Review and save below.`,
     );
     return true;
   };
@@ -242,7 +233,7 @@ export function DaytonaEnvironmentView({ projectId }: DaytonaEnvironmentViewProp
               Environment variables
             </div>
             <span className="font-mono text-[10px] tabular-nums text-muted-foreground/70">
-              {draftVariables.length}/{MAX_VARIABLES}
+              {draftVariables.length}/{MAX_ENV_IMPORT_COUNT}
             </span>
           </div>
 
@@ -333,7 +324,7 @@ export function DaytonaEnvironmentView({ projectId }: DaytonaEnvironmentViewProp
               variant="ghost"
               size="sm"
               onClick={addDraftVariable}
-              disabled={saving || draftVariables.length >= MAX_VARIABLES}
+              disabled={saving || draftVariables.length >= MAX_ENV_IMPORT_COUNT}
               className="h-8 w-fit gap-1.5 px-2 text-xs text-muted-foreground"
             >
               <Plus className="size-3.5" aria-hidden="true" />

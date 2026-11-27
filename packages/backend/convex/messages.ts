@@ -1,3 +1,4 @@
+import { firstUserMessageForTitle } from "@autopr/shared/thread-title";
 import { ConvexError, v } from "convex/values";
 import type { UIMessage } from "ai";
 
@@ -5,22 +6,30 @@ import { internal } from "./_generated/api";
 import type { Doc } from "./_generated/dataModel";
 import { action, internalMutation, internalQuery, mutation, query } from "./_generated/server";
 import type { ActionCtx, MutationCtx, QueryCtx } from "./_generated/server";
-import { IMAGE_URL_EXPIRES_IN_SECONDS, r2 } from "./imageUploads";
-import { deleteAssistantPartsBlobKeysBestEffort } from "./lib/assistantPartsBlobs";
 import {
   hashAgentPersistenceToken,
   requireAgentPersistenceGrant,
   requireAgentSessionPersistenceGrant,
+  sha256Hex,
 } from "./lib/agentPersistence";
-import { requireUserId } from "./lib/auth";
+import { boundedRunIssue, endRun, messageRoleValidator, runIssueValidator, type RunIssue } from "./lib/agentRun";
+import { findOwnedProject, findOwnedThread, requireOwnedProject, requireOwnedThread, requireUserId } from "./lib/auth";
+import { errorMessage } from "./lib/errors";
+import {
+  deleteR2Objects,
+  isExistingR2ObjectError,
+  r2,
+  r2ActionCtx,
+  safeObjectKeySegment,
+  SIGNED_URL_TTL_SECONDS,
+  uploadedImageKey,
+} from "./lib/r2";
 
 const ASSISTANT_PARTS_CONTENT_TYPE = "application/json; charset=utf-8";
 const ASSISTANT_PARTS_URL_EXPIRES_IN_SECONDS = 60;
 // Keep ordinary text responses inline; only larger assistant payloads pay the R2 round trip.
 const ASSISTANT_PARTS_INLINE_MAX_BYTES = 32 * 1024;
 
-type R2StoreCtx = Parameters<typeof r2.store>[0];
-type R2DeleteCtx = Parameters<typeof r2.deleteObject>[0];
 type MessageDoc = Doc<"messages">;
 type HydratedMessageDoc = MessageDoc & {
   parts: UIMessage["parts"];
@@ -41,56 +50,10 @@ const assistantBlobRequestValidator = v.object({
 
 const agentUIMessageValidator = v.object({
   id: v.string(),
-  role: v.union(v.literal("system"), v.literal("user"), v.literal("assistant")),
+  role: messageRoleValidator,
   parts: v.array(v.any()),
   metadata: v.optional(v.any()),
 });
-
-const agentRunIssueValidator = v.object({
-  runId: v.string(),
-  stepName: v.optional(v.string()),
-  attempt: v.optional(v.number()),
-  retryCount: v.optional(v.number()),
-  message: v.string(),
-  errorStack: v.optional(v.string()),
-  occurredAt: v.number(),
-});
-
-type AgentRunIssue = {
-  runId: string;
-  stepName?: string;
-  attempt?: number;
-  retryCount?: number;
-  message: string;
-  errorStack?: string;
-  occurredAt: number;
-};
-
-function isRecord(value: unknown): value is Record<string, unknown> {
-  return typeof value === "object" && value !== null && !Array.isArray(value);
-}
-
-function messageTextForTitle(parts: readonly unknown[]) {
-  const textParts: string[] = [];
-  let hasFile = false;
-
-  for (const part of parts) {
-    if (!isRecord(part) || typeof part.type !== "string") continue;
-
-    if (part.type === "text" && typeof part.text === "string" && part.text.trim()) {
-      textParts.push(part.text.trim());
-    } else if (part.type === "file") {
-      hasFile = true;
-    }
-  }
-
-  if (textParts.length > 0) return textParts.join("\n");
-  return hasFile ? "Review the attached image" : null;
-}
-
-function safeObjectKeySegment(value: string) {
-  return value.replace(/[^a-zA-Z0-9._-]/g, "_").slice(0, 160) || "unknown";
-}
 
 function assistantPartsObjectKey(authorId: string, threadId: string, messageId: string, sha256: string) {
   return [
@@ -100,21 +63,6 @@ function assistantPartsObjectKey(authorId: string, threadId: string, messageId: 
     safeObjectKeySegment(messageId),
     `${sha256}.json`,
   ].join("/");
-}
-
-function errorMessage(error: unknown) {
-  return error instanceof Error ? error.message : String(error);
-}
-
-function isExistingR2ObjectError(error: unknown, key: string) {
-  const message = errorMessage(error);
-  return message.includes("Metadata already exists") && message.includes(key);
-}
-
-async function sha256Hex(bytes: Uint8Array) {
-  const buffer = bytes.buffer.slice(bytes.byteOffset, bytes.byteOffset + bytes.byteLength) as ArrayBuffer;
-  const digest = await crypto.subtle.digest("SHA-256", buffer);
-  return Array.from(new Uint8Array(digest), (byte) => byte.toString(16).padStart(2, "0")).join("");
 }
 
 function encodeAssistantParts(parts: UIMessage["parts"]) {
@@ -152,42 +100,16 @@ function shouldStoreAssistantPartsInline(sizeBytes: number) {
   return sizeBytes <= ASSISTANT_PARTS_INLINE_MAX_BYTES;
 }
 
-async function requireOwnedThread(
-  ctx: QueryCtx | MutationCtx,
-  threadId: string,
-  authorId: string,
-) {
-  const thread = await ctx.db
-    .query("threads")
-    .withIndex("by_thread_id", (q) => q.eq("threadId", threadId))
-    .unique();
-
-  if (!thread || thread.authorId !== authorId) {
-    throw new ConvexError({ code: "UNAUTHORIZED" });
-  }
-
-  const project = await ctx.db
-    .query("projects")
-    .withIndex("by_project_id", (q) => q.eq("projectId", thread.projectId))
-    .unique();
-
-  if (!project || project.authorId !== authorId) {
-    throw new ConvexError({ code: "UNAUTHORIZED" });
-  }
-
-  return { thread, project };
+/** Messages are readable only while both their thread and its project belong to the author. */
+async function requireMessageAccess(ctx: QueryCtx | MutationCtx, threadId: string, authorId: string) {
+  const thread = await requireOwnedThread(ctx, threadId, authorId);
+  await requireOwnedProject(ctx, thread.projectId, authorId);
+  return thread;
 }
 
-function getR2Key(part: UIMessage["parts"][number]) {
-  if (part.type !== "file" || !isRecord(part.providerMetadata)) {
-    return null;
-  }
-
-  const autoprMetadata = part.providerMetadata.autopr;
-
-  return isRecord(autoprMetadata) && typeof autoprMetadata.r2Key === "string"
-    ? autoprMetadata.r2Key
-    : null;
+async function findMessageAccess(ctx: QueryCtx, threadId: string, authorId: string) {
+  const thread = await findOwnedThread(ctx, threadId, authorId);
+  return thread && await findOwnedProject(ctx, thread.projectId, authorId) ? thread : null;
 }
 
 async function getOwnedR2Url(ctx: QueryCtx, authorId: string, key: string) {
@@ -201,7 +123,7 @@ async function getOwnedR2Url(ctx: QueryCtx, authorId: string, key: string) {
   }
 
   return await r2.getUrl(key, {
-    expiresIn: IMAGE_URL_EXPIRES_IN_SECONDS,
+    expiresIn: SIGNED_URL_TTL_SECONDS,
   });
 }
 
@@ -221,7 +143,7 @@ async function refreshR2FilePartUrls(
   parts: UIMessage["parts"],
 ): Promise<UIMessage["parts"]> {
   return await Promise.all(parts.map(async (part) => {
-    const key = getR2Key(part);
+    const key = uploadedImageKey(part);
 
     if (!key || part.type !== "file") {
       return part;
@@ -239,7 +161,7 @@ async function refreshR2FilePartUrlsFromAction(
   parts: UIMessage["parts"],
 ): Promise<UIMessage["parts"]> {
   return await Promise.all(parts.map(async (part) => {
-    const key = getR2Key(part);
+    const key = uploadedImageKey(part);
 
     if (!key || part.type !== "file") {
       return part;
@@ -257,25 +179,7 @@ export const listByThread = query({
   },
   handler: async (ctx, args) => {
     const identity = await ctx.auth.getUserIdentity();
-    if (!identity) {
-      return [];
-    }
-
-    const thread = await ctx.db
-      .query("threads")
-      .withIndex("by_thread_id", (q) => q.eq("threadId", args.threadId))
-      .unique();
-
-    if (!thread || thread.authorId !== identity.subject) {
-      return [];
-    }
-
-    const project = await ctx.db
-      .query("projects")
-      .withIndex("by_project_id", (q) => q.eq("projectId", thread.projectId))
-      .unique();
-
-    if (!project || project.authorId !== identity.subject) {
+    if (!identity || !await findMessageAccess(ctx, args.threadId, identity.subject)) {
       return [];
     }
 
@@ -300,7 +204,7 @@ export const getFirstUserMessageForTitle = query({
     const identity = await ctx.auth.getUserIdentity();
     if (!identity) return null;
 
-    await requireOwnedThread(ctx, args.threadId, identity.subject);
+    await requireMessageAccess(ctx, args.threadId, identity.subject);
 
     const messages = ctx.db
       .query("messages")
@@ -309,7 +213,7 @@ export const getFirstUserMessageForTitle = query({
       .filter((q) => q.eq(q.field("role"), "user"));
 
     for await (const message of messages) {
-      const text = messageTextForTitle(message.parts);
+      const text = firstUserMessageForTitle([message]);
       if (text) return text;
     }
 
@@ -323,21 +227,7 @@ export const listByThreadForHydrationInternal = internalQuery({
     threadId: v.string(),
   },
   handler: async (ctx, args) => {
-    const thread = await ctx.db
-      .query("threads")
-      .withIndex("by_thread_id", (q) => q.eq("threadId", args.threadId))
-      .unique();
-
-    if (!thread || thread.authorId !== args.authorId) {
-      return [];
-    }
-
-    const project = await ctx.db
-      .query("projects")
-      .withIndex("by_project_id", (q) => q.eq("projectId", thread.projectId))
-      .unique();
-
-    if (!project || project.authorId !== args.authorId) {
+    if (!await findMessageAccess(ctx, args.threadId, args.authorId)) {
       return [];
     }
 
@@ -356,21 +246,7 @@ export const listAssistantBlobMessagesForHydrationInternal = internalQuery({
     blobs: v.array(assistantBlobRequestValidator),
   },
   handler: async (ctx, args) => {
-    const thread = await ctx.db
-      .query("threads")
-      .withIndex("by_thread_id", (q) => q.eq("threadId", args.threadId))
-      .unique();
-
-    if (!thread || thread.authorId !== args.authorId) {
-      return null;
-    }
-
-    const project = await ctx.db
-      .query("projects")
-      .withIndex("by_project_id", (q) => q.eq("projectId", thread.projectId))
-      .unique();
-
-    if (!project || project.authorId !== args.authorId) {
+    if (!await findMessageAccess(ctx, args.threadId, args.authorId)) {
       return null;
     }
 
@@ -659,7 +535,7 @@ export const createTurn = mutation({
   },
   handler: async (ctx, args) => {
     const authorId = await requireUserId(ctx);
-    const { thread } = await requireOwnedThread(ctx, args.threadId, authorId);
+    const thread = await requireMessageAccess(ctx, args.threadId, authorId);
 
     if (thread.projectId !== args.projectId) {
       throw new ConvexError({ code: "UNAUTHORIZED" });
@@ -735,7 +611,7 @@ export const getAssistantPatchTargetInternal = internalQuery({
     assistantMessageId: v.string(),
   },
   handler: async (ctx, args) => {
-    await requireOwnedThread(ctx, args.threadId, args.authorId);
+    await requireMessageAccess(ctx, args.threadId, args.authorId);
     const assistant = await ctx.db
       .query("messages")
       .withIndex("by_message_id", (q) => q.eq("messageId", args.assistantMessageId))
@@ -799,13 +675,13 @@ export const patchAssistantInternal = internalMutation({
     metadata: v.optional(v.any()),
   },
   handler: async (ctx, args) => {
-    const { thread } = args.agentPersistenceTokenHash
-      ? await requireAgentPersistenceGrant(ctx, {
+    const thread = args.agentPersistenceTokenHash
+      ? (await requireAgentPersistenceGrant(ctx, {
           threadId: args.threadId,
           assistantMessageId: args.assistantMessageId,
           tokenHash: args.agentPersistenceTokenHash,
-        })
-      : await requireOwnedThread(ctx, args.threadId, args.authorId);
+        })).thread
+      : await requireMessageAccess(ctx, args.threadId, args.authorId);
     const assistant = await ctx.db
       .query("messages")
       .withIndex("by_message_id", (q) => q.eq("messageId", args.assistantMessageId))
@@ -840,24 +716,21 @@ export const patchAssistantInternal = internalMutation({
   },
 });
 
-function boundedAgentRunIssue(issue: AgentRunIssue | undefined) {
-  if (!issue) {
-    return undefined;
-  }
-
-  return {
-    ...issue,
-    message: issue.message.slice(0, 700),
-    errorStack: issue.errorStack?.slice(0, 8_000),
-  };
-}
-
-function remainingSessionPersistenceGrants(
-  tokenHashes: string[] | undefined,
-  consumedTokenHash: string,
+/** Ends a session-transport turn: consumes its persistence grant and records the session cursor. */
+async function endSessionTurn(
+  ctx: MutationCtx,
+  thread: Doc<"threads">,
+  args: { tokenHash: string; lastEventId?: string; issue?: RunIssue },
 ) {
-  const remaining = tokenHashes?.filter((tokenHash) => tokenHash !== consumedTokenHash) ?? [];
-  return remaining.length > 0 ? remaining : undefined;
+  const remainingGrants = thread.agentSessionPersistenceTokenHashes
+    ?.filter((tokenHash) => tokenHash !== args.tokenHash) ?? [];
+  await endRun(ctx, thread, {
+    triggerSessionCreatedAt: thread.triggerSessionCreatedAt ?? Date.now(),
+    triggerSessionLastEventId: args.lastEventId ?? thread.triggerSessionLastEventId,
+    agentSessionPersistenceTokenHashes: remainingGrants.length > 0 ? remainingGrants : undefined,
+    agentRunIssue: args.issue && boundedRunIssue(args.issue),
+    workflowIssue: undefined,
+  });
 }
 
 export const completeAgentSessionTurnInternal = internalMutation({
@@ -873,7 +746,7 @@ export const completeAgentSessionTurnInternal = internalMutation({
     partsBlobSizeBytes: v.optional(v.number()),
     partsBlobSha256: v.optional(v.string()),
     metadata: v.optional(v.any()),
-    issue: v.optional(agentRunIssueValidator),
+    issue: v.optional(runIssueValidator),
   },
   handler: async (ctx, args) => {
     const { thread } = await requireAgentSessionPersistenceGrant(ctx, args);
@@ -918,21 +791,7 @@ export const completeAgentSessionTurnInternal = internalMutation({
       });
     }
 
-    await ctx.db.patch(thread._id, {
-      currentRunId: undefined,
-      currentRunTransport: undefined,
-      isLive: false,
-      triggerSessionCreatedAt: thread.triggerSessionCreatedAt ?? now,
-      triggerSessionLastEventId: args.lastEventId ?? thread.triggerSessionLastEventId,
-      agentSessionPersistenceTokenHashes: remainingSessionPersistenceGrants(
-        thread.agentSessionPersistenceTokenHashes,
-        args.tokenHash,
-      ),
-      agentRunIssue: boundedAgentRunIssue(args.issue),
-      workflowIssue: undefined,
-      updatedAt: now,
-    });
-
+    await endSessionTurn(ctx, thread, args);
     return { previousPartsR2Key };
   },
 });
@@ -943,27 +802,11 @@ export const settleAgentSessionTurnInternal = internalMutation({
     tokenHash: v.string(),
     runId: v.string(),
     lastEventId: v.optional(v.string()),
-    issue: v.optional(agentRunIssueValidator),
+    issue: v.optional(runIssueValidator),
   },
   handler: async (ctx, args) => {
     const { thread } = await requireAgentSessionPersistenceGrant(ctx, args);
-    const now = Date.now();
-
-    await ctx.db.patch(thread._id, {
-      currentRunId: undefined,
-      currentRunTransport: undefined,
-      isLive: false,
-      triggerSessionCreatedAt: thread.triggerSessionCreatedAt ?? now,
-      triggerSessionLastEventId: args.lastEventId ?? thread.triggerSessionLastEventId,
-      agentSessionPersistenceTokenHashes: remainingSessionPersistenceGrants(
-        thread.agentSessionPersistenceTokenHashes,
-        args.tokenHash,
-      ),
-      agentRunIssue: boundedAgentRunIssue(args.issue),
-      workflowIssue: undefined,
-      updatedAt: now,
-    });
-
+    await endSessionTurn(ctx, thread, args);
     return null;
   },
 });
@@ -978,9 +821,18 @@ type PatchAssistantPartsArgs = {
     tokenHash: string;
     runId: string;
     lastEventId?: string;
-    issue?: AgentRunIssue;
+    issue?: RunIssue;
   };
 };
+
+/** A leaked blob only costs storage, so a failed delete must not fail the turn. */
+async function deleteAssistantPartsBlobBestEffort(ctx: ActionCtx, key: string) {
+  try {
+    await deleteR2Objects(r2ActionCtx(ctx), [key]);
+  } catch (error) {
+    console.warn("Failed to delete assistant message parts blob", error);
+  }
+}
 
 async function persistAssistantParts(
   ctx: ActionCtx,
@@ -1003,7 +855,7 @@ async function persistAssistantParts(
 
   if (partsR2Key) {
     try {
-      await r2.store(ctx as unknown as R2StoreCtx, encoded.bytes, {
+      await r2.store(r2ActionCtx(ctx), encoded.bytes, {
         key: partsR2Key,
         type: ASSISTANT_PARTS_CONTENT_TYPE,
         disposition: `attachment; filename="${safeObjectKeySegment(args.assistantMessageId)}.json"`,
@@ -1043,11 +895,11 @@ async function persistAssistantParts(
         });
 
     if (result.previousPartsR2Key && result.previousPartsR2Key !== partsR2Key) {
-      await deleteAssistantPartsBlobKeysBestEffort(ctx as unknown as R2DeleteCtx, [result.previousPartsR2Key]);
+      await deleteAssistantPartsBlobBestEffort(ctx, result.previousPartsR2Key);
     }
   } catch (error) {
     if (storedNewBlobKey) {
-      await deleteAssistantPartsBlobKeysBestEffort(ctx as unknown as R2DeleteCtx, [storedNewBlobKey]);
+      await deleteAssistantPartsBlobBestEffort(ctx, storedNewBlobKey);
     }
     throw error;
   }
@@ -1111,7 +963,7 @@ export const completeAgentSessionTurnFromAgent = action({
     runId: v.string(),
     lastEventId: v.optional(v.string()),
     responseMessage: v.optional(agentUIMessageValidator),
-    issue: v.optional(agentRunIssueValidator),
+    issue: v.optional(runIssueValidator),
   },
   handler: async (ctx, args): Promise<null> => {
     const tokenHash = await hashAgentPersistenceToken(args.persistenceToken);

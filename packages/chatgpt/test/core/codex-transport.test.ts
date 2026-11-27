@@ -1,18 +1,18 @@
 import { describe, expect, test } from "vite-plus/test";
+import { resolveConfig } from "../../src/core/config.ts";
 import {
   createCodexFetch,
   extractCodexModelSlugs,
   listCodexModels,
   normalizeResponsesBody,
-  resolveConfig,
   resolveTargetUrl,
-} from "../../src/core/index.ts";
+} from "../../src/core/codex-transport.ts";
 import { createMockFetch, jsonResponse } from "./helpers.ts";
 
 describe("codex transport", () => {
   test("normalizeResponsesBody adds all Codex stateless requirements", () => {
-    const out = normalizeResponsesBody({ input: "hi", max_output_tokens: 100 }, { instructions: "sys" });
-    expect(out.instructions).toBe("sys");
+    const out = normalizeResponsesBody({ input: "hi", max_output_tokens: 100 });
+    expect(out.instructions).toEqual(expect.any(String));
     expect(out.store).toBe(false);
     expect(out.reasoning).toEqual({ effort: "medium", summary: "auto" });
     expect(out.text).toEqual({ verbosity: "medium" });
@@ -21,29 +21,10 @@ describe("codex transport", () => {
   });
 
   test("normalizeResponsesBody keeps caller instructions and merges reasoning overrides", () => {
-    const out = normalizeResponsesBody(
-      { input: "hi", instructions: "keep", reasoning: { effort: "high" } },
-      { reasoningEffort: "low" },
-    );
+    const out = normalizeResponsesBody({ input: "hi", instructions: "keep", reasoning: { effort: "max" }, store: true });
     expect(out.instructions).toBe("keep");
-    // caller-provided reasoning.effort wins over the option default
-    expect((out.reasoning as { effort: string }).effort).toBe("high");
-    // store is always forced false for the ChatGPT backend
+    expect(out.reasoning).toEqual({ effort: "max", summary: "auto" });
     expect(out.store).toBe(false);
-  });
-
-  test("normalizeResponsesBody supports max reasoning effort", () => {
-    const out = normalizeResponsesBody({ input: "hi" }, { reasoningEffort: "max" });
-
-    expect(out.reasoning).toMatchObject({ effort: "max" });
-  });
-
-  test("normalizeResponsesBody accepts Codex service tier defaults", () => {
-    const out = normalizeResponsesBody({ input: "hi" }, { serviceTier: "fast" });
-    expect(out.service_tier).toBe("fast");
-
-    const callerTier = normalizeResponsesBody({ input: "hi", service_tier: "flex" }, { serviceTier: "fast" });
-    expect(callerTier.service_tier).toBe("flex");
   });
 
   test("normalizeResponsesBody strips input ids and drops item_reference", () => {
@@ -72,13 +53,12 @@ describe("codex transport", () => {
     const codexFetch = createCodexFetch({
       config,
       getAuth: () => ({ accessToken: "at", accountId: "acct_1" }),
-      instructions: "sys",
     });
 
     await codexFetch("https://chatgpt.com/backend-api/codex/responses", {
       method: "POST",
       headers: { "content-type": "application/json" },
-      body: JSON.stringify({ model: "m", input: "hi", max_output_tokens: 5 }),
+      body: JSON.stringify({ model: "m", instructions: "sys", input: "hi", max_output_tokens: 5 }),
     });
 
     const call = fetch.calls[0];

@@ -9,11 +9,8 @@ import {
   PromptInputButton,
   type PromptInputMessage,
   usePromptInputAttachments,
-} from "@/components/ai-elements/prompt-input";
-
-function isRecord(v: unknown): v is Record<string, unknown> {
-  return typeof v === "object" && v !== null && !Array.isArray(v);
-}
+} from "#/components/ai-elements/prompt-input";
+import { r2KeyOf, withR2Key } from "@autopr/shared/prompt-file-part";
 
 export type PromptAttachmentFile = PromptInputMessage["files"][number];
 
@@ -43,18 +40,6 @@ function filePartWithoutAttachmentId(file: PromptAttachmentFile): FileUIPart {
   return part;
 }
 
-function getR2KeyFromFilePart(part: FileUIPart) {
-  if (!isRecord(part.providerMetadata)) {
-    return null;
-  }
-
-  const autoprMetadata = part.providerMetadata.autopr;
-
-  return isRecord(autoprMetadata) && typeof autoprMetadata.r2Key === "string"
-    ? autoprMetadata.r2Key
-    : null;
-}
-
 async function filePartToFile(part: FileUIPart) {
   const response = await fetch(part.url);
 
@@ -68,23 +53,6 @@ async function filePartToFile(part: FileUIPart) {
   return new File([blob], part.filename ?? "image", {
     type: mediaType,
   });
-}
-
-function withR2ProviderMetadata(part: FileUIPart, key: string): FileUIPart {
-  const autoprMetadata = isRecord(part.providerMetadata?.autopr)
-    ? part.providerMetadata.autopr
-    : {};
-
-  return {
-    ...part,
-    providerMetadata: {
-      ...part.providerMetadata,
-      autopr: {
-        ...autoprMetadata,
-        r2Key: key,
-      },
-    },
-  };
 }
 
 export function usePromptImageUploadManager(): PromptImageUploadManager {
@@ -119,7 +87,7 @@ export function usePromptImageUploadManager(): PromptImageUploadManager {
     const key = await uploadImage(file);
     const url = await convex.query(api.imageUploads.getUrl, { key });
 
-    return withR2ProviderMetadata({
+    return withR2Key({
       type: "file",
       filename: file.name,
       mediaType: file.type || "application/octet-stream",
@@ -166,7 +134,7 @@ export function usePromptImageUploadManager(): PromptImageUploadManager {
 
       const part = filePartWithoutAttachmentId(file);
 
-      if (getR2KeyFromFilePart(part)) {
+      if (r2KeyOf(part)) {
         return part;
       }
 
@@ -244,7 +212,7 @@ export function PromptImageAttachments({
       }
 
       const part = filePartWithoutAttachmentId(file);
-      if (getR2KeyFromFilePart(part)) {
+      if (r2KeyOf(part)) {
         setImageUploadState(id, { status: "uploaded", part });
         continue;
       }

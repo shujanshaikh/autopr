@@ -1,7 +1,7 @@
 import { describe, expect, it, vi } from "vite-plus/test";
 
 import type { MobileSession } from "../types";
-import { commitRefreshedSession, createSessionPersister } from "./sessionGeneration";
+import { createSessionPersister } from "./sessionGeneration";
 
 const refreshedSession: MobileSession = {
   accessToken: "new-access-token",
@@ -26,52 +26,6 @@ const signedInSession: MobileSession = {
     profilePictureUrl: null,
   },
 };
-
-describe("commitRefreshedSession", () => {
-  it("discards a refresh response that completes after sign-out", async () => {
-    const generation = 1;
-    const applySession = vi.fn();
-    const persistSession = vi.fn(async () => undefined);
-
-    await expect(commitRefreshedSession({
-      session: refreshedSession,
-      generation: 0,
-      currentGeneration: () => generation,
-      applySession,
-      persistSession,
-    })).resolves.toBeNull();
-
-    expect(applySession).not.toHaveBeenCalled();
-    expect(persistSession).not.toHaveBeenCalled();
-  });
-
-  it("returns null without another write when the generation changes mid-persist", async () => {
-    let generation = 0;
-    let finishPersist: (() => void) | undefined;
-    const firstPersist = new Promise<void>((resolve) => {
-      finishPersist = resolve;
-    });
-    const applySession = vi.fn();
-    const persistSession = vi.fn()
-      .mockImplementationOnce(async () => await firstPersist)
-      .mockResolvedValue(undefined);
-
-    const result = commitRefreshedSession({
-      session: refreshedSession,
-      generation: 0,
-      currentGeneration: () => generation,
-      applySession,
-      persistSession,
-    });
-    generation += 1;
-    finishPersist?.();
-
-    await expect(result).resolves.toBeNull();
-    expect(applySession).toHaveBeenCalledWith(refreshedSession);
-    expect(persistSession).toHaveBeenCalledTimes(1);
-    expect(persistSession).toHaveBeenCalledWith(refreshedSession, 0);
-  });
-});
 
 describe("createSessionPersister", () => {
   it("drops a stale-generation write queued behind a blocked write", async () => {

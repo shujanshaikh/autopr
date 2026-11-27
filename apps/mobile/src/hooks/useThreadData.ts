@@ -1,44 +1,18 @@
 import { api } from "@autopr/backend/convex/_generated/api";
+import { assistantBlobKey, assistantBlobRequest, missingAssistantBlobs } from "@autopr/shared/assistant-blob";
+import type { UIMessage } from "ai";
 import { useAction, useQuery } from "convex/react";
 import { useEffect, useMemo, useState } from "react";
-
-type StoredMessage = {
-  messageId: string;
-  role: "system" | "user" | "assistant";
-  parts: unknown[];
-  metadata?: unknown;
-  createdAt?: number;
-  updatedAt?: number;
-  partsR2Key?: string;
-  partsBlobSizeBytes?: number;
-  partsBlobSha256?: string;
-};
-
-function blobKey(message: StoredMessage) {
-  return JSON.stringify([
-    message.partsR2Key,
-    message.partsBlobSizeBytes ?? null,
-    message.partsBlobSha256 ?? null,
-  ]);
-}
 
 export function useThreadData(projectId: string, threadId: string) {
   const project = useQuery(api.projects.get, { projectId });
   const thread = useQuery(api.threads.get, { threadId });
-  const stored = useQuery(api.messages.listByThread, { threadId }) as StoredMessage[] | undefined;
+  const stored = useQuery(api.messages.listByThread, { threadId });
   const hydrate = useAction(api.messages.hydrateAssistantParts);
-  const [hydrated, setHydrated] = useState<Record<string, unknown[]>>({});
+  const [hydrated, setHydrated] = useState<Record<string, UIMessage["parts"]>>({});
   const [hydrationError, setHydrationError] = useState<string | null>(null);
 
-  const missing = useMemo(() => (stored ?? []).flatMap((message) => {
-    if (message.role !== "assistant" || !message.partsR2Key || hydrated[blobKey(message)]) return [];
-    return [{
-      messageId: message.messageId,
-      partsR2Key: message.partsR2Key,
-      partsBlobSizeBytes: message.partsBlobSizeBytes,
-      partsBlobSha256: message.partsBlobSha256,
-    }];
-  }), [hydrated, stored]);
+  const missing = useMemo(() => missingAssistantBlobs(stored ?? [], hydrated), [hydrated, stored]);
 
   useEffect(() => {
     if (missing.length === 0) return;
@@ -49,11 +23,7 @@ export function useThreadData(projectId: string, threadId: string) {
         setHydrated((current) => {
           const next = { ...current };
           for (const result of results) {
-            next[JSON.stringify([
-              result.partsR2Key,
-              result.partsBlobSizeBytes ?? null,
-              result.partsBlobSha256 ?? null,
-            ])] = result.parts;
+            next[assistantBlobKey(result)] = result.parts;
           }
           return next;
         });
@@ -69,10 +39,12 @@ export function useThreadData(projectId: string, threadId: string) {
     };
   }, [hydrate, missing, threadId]);
 
-  const messages = useMemo(() => (stored ?? []).map((message) => ({
-    ...message,
-    parts: message.partsR2Key ? hydrated[blobKey(message)] ?? message.parts : message.parts,
-  })), [hydrated, stored]);
+  const messages = useMemo(() => (stored ?? []).map((message) => {
+    const blob = assistantBlobRequest(message);
+    // Convex stores parts untyped; they are the UIMessage parts the agent task wrote.
+    const parts: UIMessage["parts"] = message.parts;
+    return { ...message, parts: blob ? hydrated[assistantBlobKey(blob)] ?? parts : parts };
+  }), [hydrated, stored]);
 
   return {
     project,

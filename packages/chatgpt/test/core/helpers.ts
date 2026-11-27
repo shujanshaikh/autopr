@@ -1,4 +1,4 @@
-import { base64UrlEncode } from "../../src/core/index.ts";
+import { base64UrlEncode } from "../../src/core/internal/base64.ts";
 
 const encoder = new TextEncoder();
 

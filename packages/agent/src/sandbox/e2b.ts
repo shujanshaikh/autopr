@@ -4,53 +4,24 @@ import {
   Sandbox as E2BSdkSandbox,
   SandboxNotFoundError,
   Secret,
-  type CommandHandle,
 } from "e2b";
 
-import type { SandboxSessionOptions } from "./index";
 import { SandboxRuntimeNotStartedError } from "./errors";
-import { E2B_SANDBOX_WORKDIR } from "./repo-path";
+import { E2B_SANDBOX_WORKDIR, SANDBOX_IDLE_MINUTES } from "./repo-path";
+import { shellQuote } from "./shell";
 
-const DEFAULT_E2B_TEMPLATE = "autopr";
-const E2B_TIMEOUT_MS = 15 * 60_000;
+/** How long an E2B sandbox stays running without activity before it pauses. */
+const E2B_TIMEOUT_MS = SANDBOX_IDLE_MINUTES * 60_000;
 const E2B_REQUEST_TIMEOUT_MS = 120_000;
-const E2B_BACKGROUND_COMMAND_TIMEOUT_MS = 24 * 60 * 60_000;
 const E2B_DESKTOP_COMMAND = "/opt/autopr/bin/autopr-desktop";
 const E2B_RECORDINGS_DIR = `${E2B_SANDBOX_WORKDIR}/.autopr/recordings`;
 const E2B_PREVIEW_GATEWAY_PORT = 6_090;
 const E2B_PREVIEW_SECRET_FILE = `${E2B_SANDBOX_WORKDIR}/.autopr/preview-secret`;
 const E2B_PREVIEW_DEFAULT_TTL_SECONDS = 5 * 60;
 const E2B_PREVIEW_MAX_TTL_SECONDS = 24 * 60 * 60;
-const E2B_SESSION_CACHE_TTL_MS = 2 * 60 * 60_000;
 const E2B_MAX_CACHED_SANDBOXES = 32;
-const E2B_MAX_SESSIONS_PER_SANDBOX = 32;
-const E2B_MAX_COMMANDS_PER_SESSION = 32;
-const E2B_MAX_COMPLETED_COMMANDS_PER_SESSION = 8;
-const E2B_MAX_COMMAND_OUTPUT_CHARS = 64 * 1_024;
 export const E2B_ENV_MANIFEST = `${E2B_SANDBOX_WORKDIR}/.autopr/environment.json`;
 const ENV_NAME_PATTERN = /^[A-Za-z_][A-Za-z0-9_]*$/;
-
-type E2BCommandState = {
-  command: string;
-  handle?: CommandHandle;
-  exitCode?: number;
-  stdout: string;
-  stderr: string;
-  reconnecting?: Promise<void>;
-};
-
-type E2BSessionState = {
-  commands: Map<string, E2BCommandState>;
-};
-
-type E2BSandboxSessionCache = {
-  lastAccessedAt: number;
-  sessions: Map<string, E2BSessionState>;
-};
-
-// Adapter instances are short-lived, so completed session state is TTL/LRU
-// bounded while active command handles stay pollable across reconnects.
-const sessionsBySandbox = new Map<string, E2BSandboxSessionCache>();
 
 type E2BRecording = {
   id: string;
@@ -80,81 +51,14 @@ function commandOutput(stdout: string, stderr: string): string {
   return [stdout, stderr].filter(Boolean).join(stderr && stdout ? "\n" : "");
 }
 
-function boundedSessionOutput(value: string): string {
-  if (value.length <= E2B_MAX_COMMAND_OUTPUT_CHARS) return value;
-  return `[Earlier output truncated.]\n${value.slice(-E2B_MAX_COMMAND_OUTPUT_CHARS)}`;
-}
-
-function pruneCompletedCommands(session: E2BSessionState, reserveSlot = false): void {
-  const completed = [...session.commands].filter(([, command]) => command.exitCode !== undefined);
-  const maxCompleted = Math.min(
-    E2B_MAX_COMPLETED_COMMANDS_PER_SESSION,
-    E2B_MAX_COMMANDS_PER_SESSION - (reserveSlot ? 1 : 0),
-  );
-  while (
-    completed.length > maxCompleted
-    || session.commands.size > E2B_MAX_COMMANDS_PER_SESSION - (reserveSlot ? 1 : 0)
-  ) {
-    const oldest = completed.shift();
-    if (!oldest) break;
-    session.commands.delete(oldest[0]);
-  }
-}
-
-function hasActiveCommands(cache: E2BSandboxSessionCache): boolean {
-  return [...cache.sessions.values()].some((session) =>
-    [...session.commands.values()].some((command) => command.exitCode === undefined)
-  );
-}
-
-function oldestEvictableSandboxCache() {
-  return [...sessionsBySandbox]
-    .filter(([, cache]) => !hasActiveCommands(cache))
-    .sort((left, right) => left[1].lastAccessedAt - right[1].lastAccessedAt)[0];
-}
-
-function pruneSandboxSessionCaches(now = Date.now()): void {
-  for (const [sandboxId, cache] of sessionsBySandbox) {
-    if (
-      cache.lastAccessedAt <= now - E2B_SESSION_CACHE_TTL_MS
-      && !hasActiveCommands(cache)
-    ) {
-      sessionsBySandbox.delete(sandboxId);
-    }
-  }
-  while (sessionsBySandbox.size > E2B_MAX_CACHED_SANDBOXES) {
-    const oldest = oldestEvictableSandboxCache();
-    if (!oldest) break;
-    sessionsBySandbox.delete(oldest[0]);
-  }
-}
-
-function sandboxSessionCache(sandboxId: string): E2BSandboxSessionCache {
-  const now = Date.now();
-  pruneSandboxSessionCaches(now);
-  const existing = sessionsBySandbox.get(sandboxId);
-  if (existing) {
-    existing.lastAccessedAt = now;
-    return existing;
-  }
-  while (sessionsBySandbox.size >= E2B_MAX_CACHED_SANDBOXES) {
-    const oldest = oldestEvictableSandboxCache();
-    if (!oldest) break;
-    sessionsBySandbox.delete(oldest[0]);
-  }
-  const created = { lastAccessedAt: now, sessions: new Map<string, E2BSessionState>() };
-  sessionsBySandbox.set(sandboxId, created);
-  return created;
-}
-
 function metadataName(metadata: Record<string, string>): string | undefined {
   const value = metadata.autoprSandboxName;
   return value?.trim() || undefined;
 }
 
-function e2bMetadata(options: SandboxSessionOptions): Record<string, string> {
+function e2bMetadata(options: { name?: string; labels?: Record<string, string> }): Record<string, string> {
   return {
-    ...(options.labels ?? {}),
+    ...options.labels,
     ...(options.name ? { autoprSandboxName: options.name } : {}),
     autoprProvider: "e2b",
   };
@@ -195,19 +99,12 @@ async function runCommand(
   }
 }
 
-function recordingPath(id: string): string {
-  return `${E2B_RECORDINGS_DIR}/${id}.mp4`;
-}
-
-function recordingMetadataPath(id: string): string {
-  return `${E2B_RECORDINGS_DIR}/${id}.json`;
-}
-
-function assertRecordingId(id: string): string {
+/** Where the E2B recorder writes recording `id`: its video and its metadata JSON. */
+export function e2bRecordingFiles(id: string) {
   if (!/^[A-Za-z0-9_-]{1,128}$/.test(id)) {
     throw new Error("Invalid E2B recording ID.");
   }
-  return id;
+  return { video: `${E2B_RECORDINGS_DIR}/${id}.mp4`, metadata: `${E2B_RECORDINGS_DIR}/${id}.json` };
 }
 
 async function e2bPreviewSignature(secret: string, value: string): Promise<string> {
@@ -223,15 +120,14 @@ async function e2bPreviewSignature(secret: string, value: string): Promise<strin
 export class E2BSandboxRuntime {
   readonly id: string;
   readonly snapshot?: string;
-  readonly autoStopInterval = E2B_TIMEOUT_MS / 60_000;
-  readonly toolboxProxyUrl?: string;
+  readonly autoStopInterval = SANDBOX_IDLE_MINUTES;
   readonly domainAllowList?: string;
+  /** The sandbox's E2B metadata, which holds the labels it was created with. */
+  readonly labels: Record<string, string>;
   name?: string;
   state?: string;
 
   private sdk: E2BSdkSandbox;
-  private readonly sessionCache: E2BSandboxSessionCache;
-  private readonly sessions: Map<string, E2BSessionState>;
 
   constructor(
     sdk: E2BSdkSandbox,
@@ -244,11 +140,10 @@ export class E2BSandboxRuntime {
   ) {
     this.sdk = sdk;
     this.id = sdk.sandboxId;
-    this.name = metadataName(info.metadata ?? {}) ?? info.name;
+    this.labels = info.metadata ?? {};
+    this.name = metadataName(this.labels) ?? info.name;
     this.snapshot = info.templateId;
     this.state = info.state === "running" ? "started" : info.state === "paused" ? "stopped" : info.state;
-    this.sessionCache = sandboxSessionCache(this.id);
-    this.sessions = this.sessionCache.sessions;
   }
 
   async start(timeout?: number): Promise<void> {
@@ -261,11 +156,6 @@ export class E2BSandboxRuntime {
 
   async refreshActivity(): Promise<void> {
     await this.sdk.setTimeout(E2B_TIMEOUT_MS);
-  }
-
-  async updateNetworkSettings(): Promise<void> {
-    // E2B applies the network policy at creation. Existing E2B sandboxes keep
-    // their immutable template-era policy until they are recreated.
   }
 
   async makeDirectory(path: string): Promise<void> {
@@ -321,11 +211,6 @@ export class E2BSandboxRuntime {
       if (result.exitCode !== 0) throw new Error(result.stderr || "Could not start the E2B desktop.");
       return { status: "active" };
     },
-    stop: async (): Promise<unknown> => {
-      const result = await runCommand(this.sdk, `${E2B_DESKTOP_COMMAND} stop`, { timeoutMs: 60_000 });
-      if (result.exitCode !== 0) throw new Error(result.stderr || "Could not stop the E2B desktop.");
-      return { status: "stopped" };
-    },
     getStatus: async (): Promise<unknown> => {
       const result = await runCommand(this.sdk, `${E2B_DESKTOP_COMMAND} status`, { timeoutMs: 30_000 });
       return { status: result.exitCode === 0 ? "active" : "stopped" };
@@ -333,7 +218,7 @@ export class E2BSandboxRuntime {
     getProcessStatus: async (processName: string): Promise<unknown> => {
       const result = await runCommand(
         this.sdk,
-        `${E2B_DESKTOP_COMMAND} process-status '${processName.replace(/'/g, "'\\''")}'`,
+        `${E2B_DESKTOP_COMMAND} process-status ${shellQuote(processName)}`,
         { timeoutMs: 30_000 },
       );
       return {
@@ -345,7 +230,7 @@ export class E2BSandboxRuntime {
     restartProcess: async (processName: string): Promise<unknown> => {
       const result = await runCommand(
         this.sdk,
-        `${E2B_DESKTOP_COMMAND} restart '${processName.replace(/'/g, "'\\''")}'`,
+        `${E2B_DESKTOP_COMMAND} restart ${shellQuote(processName)}`,
         { timeoutMs: 90_000 },
       );
       if (result.exitCode !== 0) {
@@ -356,7 +241,7 @@ export class E2BSandboxRuntime {
     getProcessLogs: async (processName: string): Promise<unknown> => {
       const result = await runCommand(
         this.sdk,
-        `${E2B_DESKTOP_COMMAND} logs '${processName.replace(/'/g, "'\\''")}'`,
+        `${E2B_DESKTOP_COMMAND} logs ${shellQuote(processName)}`,
         { timeoutMs: 30_000 },
       );
       return { logs: result.stdout };
@@ -364,7 +249,7 @@ export class E2BSandboxRuntime {
     getProcessErrors: async (processName: string): Promise<unknown> => {
       const result = await runCommand(
         this.sdk,
-        `${E2B_DESKTOP_COMMAND} logs '${processName.replace(/'/g, "'\\''")}'`,
+        `${E2B_DESKTOP_COMMAND} logs ${shellQuote(processName)}`,
         { timeoutMs: 30_000 },
       );
       return { errors: result.stderr || result.stdout };
@@ -372,7 +257,7 @@ export class E2BSandboxRuntime {
     recording: {
       start: async (label?: string): Promise<unknown> => {
         const id = crypto.randomUUID();
-        const filePath = recordingPath(id);
+        const { video: filePath, metadata: metadataPath } = e2bRecordingFiles(id);
         const metadata: E2BRecording = {
           id,
           title: label,
@@ -391,7 +276,7 @@ export class E2BSandboxRuntime {
           this.sdk,
           [
             `mkdir -p '${E2B_RECORDINGS_DIR}'`,
-            `printf '%s' \"$AUTOPR_RECORDING_METADATA\" > '${recordingMetadataPath(id)}'`,
+            `printf '%s' "$AUTOPR_RECORDING_METADATA" > '${metadataPath}'`,
             "{ nohup ffmpeg -y -f x11grab -framerate 30 -video_size 1920x1080 -i :1 -c:v libx264 -preset veryfast -pix_fmt yuv420p \"$AUTOPR_RECORDING_PATH\" >\"$AUTOPR_RECORDING_PATH.log\" 2>&1 & printf '%s' \"$!\" > \"$AUTOPR_RECORDING_PATH.pid\"; }",
           ].join(" && "),
           { envs, timeoutMs: 30_000 },
@@ -400,8 +285,7 @@ export class E2BSandboxRuntime {
         return metadata;
       },
       stop: async (recordingId: string): Promise<unknown> => {
-        const id = assertRecordingId(recordingId);
-        const filePath = recordingPath(id);
+        const { video: filePath, metadata: metadataPath } = e2bRecordingFiles(recordingId);
         const result = await runCommand(
           this.sdk,
           [
@@ -415,7 +299,7 @@ export class E2BSandboxRuntime {
           { timeoutMs: 30_000 },
         );
         if (result.exitCode !== 0) throw new Error(result.stderr || "Could not stop the E2B recording.");
-        const existing = await this.readRecording(id);
+        const existing = await this.readRecording(recordingId);
         const now = new Date();
         const startTime = existing.startTime ? new Date(existing.startTime) : now;
         const stopped: E2BRecording = {
@@ -425,7 +309,7 @@ export class E2BSandboxRuntime {
           durationSeconds: Math.max(0, (now.getTime() - startTime.getTime()) / 1_000),
           sizeBytes: Number.parseInt((await runCommand(this.sdk, `stat -c %s '${filePath}'`)).stdout.trim(), 10) || undefined,
         };
-        await this.sdk.files.write(recordingMetadataPath(id), JSON.stringify(stopped));
+        await this.sdk.files.write(metadataPath, JSON.stringify(stopped));
         return stopped;
       },
       list: async (): Promise<unknown> => {
@@ -435,21 +319,11 @@ export class E2BSandboxRuntime {
           .filter((value): value is string => Boolean(value));
         return { recordings: await Promise.all(ids.map((id) => this.readRecording(id))) };
       },
-      get: async (recordingId: string): Promise<unknown> => this.readRecording(assertRecordingId(recordingId)),
-      download: async (recordingId: string, localPath: string): Promise<void> => {
-        const bytes = await this.sdk.files.read(recordingPath(assertRecordingId(recordingId)), { format: "bytes" });
-        const nodeFsPromises = "node:fs/promises";
-        const { writeFile } = await import(nodeFsPromises) as unknown as {
-          writeFile(path: string, data: Uint8Array): Promise<void>;
-        };
-        await writeFile(localPath, bytes);
-      },
+      get: async (recordingId: string): Promise<unknown> => this.readRecording(recordingId),
     },
   };
 
   readonly fs = {
-    downloadFile: async (path: string): Promise<Uint8Array> =>
-      await this.sdk.files.read(path, { format: "bytes" }),
     uploadFile: async (file: Uint8Array, path: string): Promise<unknown> => {
       const bytes = file;
       const data = new ArrayBuffer(bytes.byteLength);
@@ -459,44 +333,7 @@ export class E2BSandboxRuntime {
     deleteFile: async (path: string): Promise<void> => {
       await this.sdk.files.remove(path);
     },
-    listFiles: async (path: string): Promise<unknown[]> =>
-      (await this.sdk.files.list(path)).map((entry) => ({
-        ...entry,
-        isDir: entry.type === "dir",
-      })),
-    searchFiles: async (path: string, pattern: string): Promise<{ files: string[] }> => {
-      const result = await runCommand(
-        this.sdk,
-        `find '${path.replace(/'/g, "'\\''")}' -type f -name '${pattern.replace(/'/g, "'\\''")}' -print`,
-      );
-      if (result.exitCode !== 0) throw new Error(result.stderr || "E2B file search failed.");
-      return { files: result.stdout.split("\n").filter(Boolean) };
-    },
   };
-
-  private touchSessionCache(): void {
-    this.sessionCache.lastAccessedAt = Date.now();
-  }
-
-  private getOrCreateSession(sessionId: string): E2BSessionState {
-    this.touchSessionCache();
-    const existing = this.sessions.get(sessionId);
-    if (existing) return existing;
-
-    for (const [cachedSessionId, session] of this.sessions) {
-      if (this.sessions.size < E2B_MAX_SESSIONS_PER_SANDBOX) break;
-      if ([...session.commands.values()].every((command) => command.exitCode !== undefined)) {
-        this.sessions.delete(cachedSessionId);
-      }
-    }
-    if (this.sessions.size >= E2B_MAX_SESSIONS_PER_SANDBOX) {
-      throw new Error("The E2B sandbox has too many active command sessions.");
-    }
-
-    const created = { commands: new Map<string, E2BCommandState>() };
-    this.sessions.set(sessionId, created);
-    return created;
-  }
 
   readonly process = {
     executeCommand: async (
@@ -517,134 +354,35 @@ export class E2BSandboxRuntime {
         stderr: result.stderr,
       };
     },
-    createSession: async (sessionId: string): Promise<unknown> => {
-      this.getOrCreateSession(sessionId);
-      return { sessionId };
-    },
+    // Autopr runs one command per session, so a session needs no state.
+    createSession: async (sessionId: string): Promise<unknown> => ({ sessionId }),
     executeSessionCommand: async (
-      sessionId: string,
-      command: { command: string; runAsync?: boolean; suppressInputEcho?: boolean },
+      _sessionId: string,
+      command: { command: string; suppressInputEcho?: boolean },
       timeout?: number,
     ) => {
-      const session = this.getOrCreateSession(sessionId);
-      if (!command.runAsync) {
-        const result = await runCommand(this.sdk, command.command, {
-          envs: await this.commandEnvironment(),
-          timeoutMs: timeout ? timeout * 1_000 : undefined,
-        });
-        return {
-          cmdId: crypto.randomUUID(),
-          exitCode: result.exitCode,
-          stdout: result.stdout,
-          stderr: result.stderr,
-          output: commandOutput(result.stdout, result.stderr),
-        };
-      }
-
-      pruneCompletedCommands(session, true);
-      if (session.commands.size >= E2B_MAX_COMMANDS_PER_SESSION) {
-        throw new Error(`E2B session ${sessionId} has too many active commands.`);
-      }
-
-      const handle = await this.sdk.commands.run(command.command, {
-        background: true,
-        stdin: true,
+      const result = await runCommand(this.sdk, command.command, {
         envs: await this.commandEnvironment(),
-        // The session timeout bounds startup, not the lifetime of the process stream.
-        requestTimeoutMs: timeout === undefined ? E2B_REQUEST_TIMEOUT_MS : timeout * 1_000,
-        timeoutMs: E2B_BACKGROUND_COMMAND_TIMEOUT_MS,
+        timeoutMs: timeout ? timeout * 1_000 : undefined,
       });
-      const cmdId = String(handle.pid);
-      const state: E2BCommandState = {
-        command: command.command,
-        handle,
-        stdout: "",
-        stderr: "",
+      return {
+        cmdId: crypto.randomUUID(),
+        exitCode: result.exitCode,
+        stdout: result.stdout,
+        stderr: result.stderr,
+        output: commandOutput(result.stdout, result.stderr),
       };
-      session.commands.set(cmdId, state);
-      this.trackCommand(session, state, handle);
-      return { cmdId, stdout: "", stderr: "", output: "" };
     },
-    getSessionCommand: async (sessionId: string, commandId: string) => {
-      const command = await this.requireCommand(sessionId, commandId);
-      return { command: command.command, exitCode: command.exitCode, id: commandId };
-    },
-    getSessionCommandLogs: async (sessionId: string, commandId: string) => {
-      const command = await this.requireCommand(sessionId, commandId);
-      const stdout = command.handle?.stdout || command.stdout;
-      const stderr = command.handle?.stderr || command.stderr;
-      return { stdout, stderr, output: commandOutput(stdout, stderr) };
-    },
-    sendSessionCommandInput: async (sessionId: string, commandId: string, data: string): Promise<void> => {
-      const command = await this.requireCommand(sessionId, commandId);
-      if (!command.handle || command.exitCode !== undefined) {
-        throw new Error(`E2B command ${commandId} has already completed.`);
-      }
-      await command.handle.sendStdin(data);
-    },
-    listSessions: async () => {
-      this.touchSessionCache();
-      return [...this.sessions.entries()].map(([sessionId, session]) => ({
-        sessionId,
-        commands: [...session.commands.entries()].map(([id, command]) => ({
-          command: command.command,
-          exitCode: command.exitCode,
-          id,
-        })),
-      }));
-    },
-    deleteSession: async (sessionId: string): Promise<unknown> => {
-      this.touchSessionCache();
-      const session = this.sessions.get(sessionId);
-      if (!session) return { sessionId };
-      const results = await Promise.allSettled([...session.commands].map(async ([id, command]) => {
-        if (command.exitCode === undefined) await this.sdk.commands.kill(Number(id));
-      }));
-      const failure = results.find((result) => result.status === "rejected");
-      if (failure) throw failure.reason;
-      this.sessions.delete(sessionId);
-      return { sessionId };
-    },
+    deleteSession: async (sessionId: string): Promise<unknown> => ({ sessionId }),
   };
 
-  private trackCommand(session: E2BSessionState, state: E2BCommandState, handle: CommandHandle): void {
-    state.handle = handle;
-    void handle.wait().then((result) => {
-      state.exitCode = result.exitCode;
-      state.stdout = boundedSessionOutput(result.stdout);
-      state.stderr = boundedSessionOutput(result.stderr);
-    }).catch((error: unknown) => {
-      state.stdout = boundedSessionOutput(handle.stdout);
-      state.stderr = boundedSessionOutput(handle.stderr);
-      if (error instanceof CommandExitError) {
-        state.exitCode = error.exitCode;
-        state.stdout = boundedSessionOutput(error.stdout);
-        state.stderr = boundedSessionOutput(error.stderr);
-      }
-      // Losing the stream does not kill the remote process. Reattach on the next poll.
-    }).finally(() => {
-      state.handle = undefined;
-      pruneCompletedCommands(session);
-    });
-  }
-
-  private async requireCommand(sessionId: string, commandId: string): Promise<E2BCommandState> {
-    this.touchSessionCache();
-    const session = this.sessions.get(sessionId);
-    const command = session?.commands.get(commandId);
-    if (!session || !command) throw new Error(`E2B command ${commandId} was not found in session ${sessionId}.`);
-    if (!command.handle && command.exitCode === undefined) {
-      command.reconnecting ??= this.sdk.commands.connect(Number(commandId), {
-        requestTimeoutMs: E2B_REQUEST_TIMEOUT_MS,
-        timeoutMs: E2B_BACKGROUND_COMMAND_TIMEOUT_MS,
-      }).then((handle) => this.trackCommand(session, command, handle));
-      try {
-        await command.reconnecting;
-      } finally {
-        command.reconnecting = undefined;
-      }
-    }
-    return command;
+  /** Opens a finished recording's video, refusing one larger than `maxBytes` before reading it. */
+  async readRecordingVideo(recordingId: string, options: { maxBytes: number; idleTimeoutMs: number }) {
+    const path = e2bRecordingFiles(recordingId).video;
+    const { size } = await this.sdk.files.getInfo(path);
+    if (size > options.maxBytes) throw new Error("Recording exceeds the maximum upload size.");
+    const stream = await this.sdk.files.read(path, { format: "stream", streamIdleTimeoutMs: options.idleTimeoutMs });
+    return { stream, size };
   }
 
   async commandEnvironment(overrides?: Record<string, string>): Promise<Record<string, string> | undefined> {
@@ -665,7 +403,7 @@ export class E2BSandboxRuntime {
   }
 
   private async readRecording(id: string): Promise<E2BRecording> {
-    const raw = await this.sdk.files.read(recordingMetadataPath(id));
+    const raw = await this.sdk.files.read(e2bRecordingFiles(id).metadata);
     const parsed: unknown = JSON.parse(raw);
     if (!parsed || typeof parsed !== "object") throw new Error(`Invalid E2B recording metadata for ${id}.`);
     return parsed as E2BRecording;
@@ -686,26 +424,31 @@ function pruneAdapters(now = Date.now()): void {
   }
 }
 
-export async function createE2BSandbox(options: SandboxSessionOptions = {}): Promise<E2BSandboxRuntime> {
+/** Connects to an E2B sandbox, resuming it when it is paused. */
+export async function connectE2BSandbox(sandboxId: string): Promise<E2BSandboxRuntime> {
   pruneAdapters();
-  if (options.sandboxId) {
-    const cached = adapters.get(options.sandboxId);
-    if (cached && cached.expiresAt > Date.now()) return cached.adapter;
-    const [sdk, info] = await Promise.all([
-      E2BSdkSandbox.connect(options.sandboxId, {
-        timeoutMs: E2B_TIMEOUT_MS,
-        requestTimeoutMs: E2B_REQUEST_TIMEOUT_MS,
-      }),
-      E2BSdkSandbox.getInfo(options.sandboxId, { requestTimeoutMs: E2B_REQUEST_TIMEOUT_MS }),
-    ]);
-    const adapter = new E2BSandboxRuntime(sdk, info);
-    adapters.set(options.sandboxId, { adapter, expiresAt: Date.now() + ADAPTER_CACHE_MS });
-    pruneAdapters();
-    return adapter;
-  }
+  const cached = adapters.get(sandboxId);
+  if (cached && cached.expiresAt > Date.now()) return cached.adapter;
+  const [sdk, info] = await Promise.all([
+    E2BSdkSandbox.connect(sandboxId, {
+      timeoutMs: E2B_TIMEOUT_MS,
+      requestTimeoutMs: E2B_REQUEST_TIMEOUT_MS,
+    }),
+    E2BSdkSandbox.getInfo(sandboxId, { requestTimeoutMs: E2B_REQUEST_TIMEOUT_MS }),
+  ]);
+  const adapter = new E2BSandboxRuntime(sdk, info);
+  adapters.set(sandboxId, { adapter, expiresAt: Date.now() + ADAPTER_CACHE_MS });
+  pruneAdapters();
+  return adapter;
+}
 
-  const template = options.snapshot ?? process.env.E2B_TEMPLATE ?? DEFAULT_E2B_TEMPLATE;
-  const sdk = await E2BSdkSandbox.create(template, {
+export async function createE2BSandbox(options: {
+  template: string;
+  name?: string;
+  labels?: Record<string, string>;
+}): Promise<E2BSandboxRuntime> {
+  pruneAdapters();
+  const sdk = await E2BSdkSandbox.create(options.template, {
     timeoutMs: E2B_TIMEOUT_MS,
     requestTimeoutMs: E2B_REQUEST_TIMEOUT_MS,
     metadata: e2bMetadata(options),
@@ -717,13 +460,37 @@ export async function createE2BSandbox(options: SandboxSessionOptions = {}): Pro
   });
   const adapter = new E2BSandboxRuntime(sdk, {
     name: options.name,
-    templateId: template,
+    templateId: options.template,
     state: "running",
     metadata: e2bMetadata(options),
   });
   adapters.set(adapter.id, { adapter, expiresAt: Date.now() + ADAPTER_CACHE_MS });
   pruneAdapters();
   return adapter;
+}
+
+/** E2B's view of a sandbox, including its size and run window, or null once it no longer exists. */
+export async function getE2BSandboxInfo(sandboxId: string) {
+  try {
+    return await E2BSdkSandbox.getInfo(sandboxId, { requestTimeoutMs: E2B_REQUEST_TIMEOUT_MS });
+  } catch (error) {
+    if (error instanceof SandboxNotFoundError) return null;
+    throw error;
+  }
+}
+
+export async function getE2BSandboxStatus(sandboxId: string) {
+  const { state } = await E2BSdkSandbox.getInfo(sandboxId, { requestTimeoutMs: E2B_REQUEST_TIMEOUT_MS });
+  return {
+    status: state === "running" ? "started" as const : state === "paused" ? "stopped" as const : "unknown" as const,
+    rawState: state,
+  };
+}
+
+/** Pauses an E2B sandbox with its memory, so the next connection resumes it. */
+export async function pauseE2BSandbox(sandboxId: string): Promise<void> {
+  adapters.delete(sandboxId);
+  await E2BSdkSandbox.pause(sandboxId, { keepMemory: true, requestTimeoutMs: E2B_REQUEST_TIMEOUT_MS });
 }
 
 export async function getE2BSandboxWithoutStarting(sandboxId: string): Promise<E2BSandboxRuntime> {
@@ -746,5 +513,4 @@ export async function deleteE2BSandbox(sandboxId: string): Promise<void> {
     if (!(error instanceof SandboxNotFoundError)) throw error;
   }
   adapters.delete(sandboxId);
-  sessionsBySandbox.delete(sandboxId);
 }

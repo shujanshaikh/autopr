@@ -1,26 +1,18 @@
 import { api } from "@autopr/backend/convex/_generated/api";
-import { createFileRoute, Outlet, useLocation } from "@tanstack/react-router";
+import { createFileRoute, Outlet, useParams } from "@tanstack/react-router";
 import { useConvexAuth, useMutation, useQuery } from "convex/react";
 import { useEffect } from "react";
 
-import { AuthGate } from "#/components/project-shell";
+import { PierreDiffWorkerPoolProvider } from "#/components/ai-elements/pierre-diff-view";
+import { AuthGate } from "#/components/auth-gate";
 import { WorkspaceShell } from "#/components/workspace-shell";
-
-function safeDecodePathSegment(value: string) {
-  try {
-    return decodeURIComponent(value);
-  } catch {
-    return value;
-  }
-}
 
 function ProjectLayout() {
   const { projectId } = Route.useParams();
-  const location = useLocation();
+  const { threadId: activeThreadId } = useParams({ strict: false });
   const { isAuthenticated } = useConvexAuth();
   const project = useQuery(api.projects.get, isAuthenticated ? { projectId } : "skip");
   const markProjectOpened = useMutation(api.projects.markOpened);
-  const activeThreadId = location.pathname.match(/\/thread\/([^/?#]+)/)?.[1];
   const openedProjectId = project?.projectId;
 
   useEffect(() => {
@@ -31,11 +23,10 @@ function ProjectLayout() {
 
   return (
     <AuthGate>
-      <WorkspaceShell
-        activeProjectId={project?.projectId ?? projectId}
-        activeThreadId={activeThreadId ? safeDecodePathSegment(activeThreadId) : undefined}
-      >
-        <Outlet />
+      <WorkspaceShell activeProjectId={project?.projectId ?? projectId} activeThreadId={activeThreadId}>
+        <PierreDiffWorkerPoolProvider>
+          <Outlet />
+        </PierreDiffWorkerPoolProvider>
       </WorkspaceShell>
     </AuthGate>
   );

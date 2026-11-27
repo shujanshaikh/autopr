@@ -7,7 +7,7 @@ import { cn } from "@autopr/ui/lib/utils";
 import { ChevronRight, Loader2 } from "lucide-react";
 
 import { FileTypeIcon, pathParts } from "#/lib/file-type-icon";
-import type { ThreadChangedFileSummary } from "./thread-diff-panel-utils";
+import type { ThreadChangedFileSummary } from "#/lib/thread-diff";
 
 function ChangeCount({
   additions,

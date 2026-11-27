@@ -1,10 +1,16 @@
+import { isRecord } from "@autopr/shared/is-record";
+import { sleep } from "../async";
 import type { NativeSandboxRuntime, SandboxSessionOptions } from "../sandbox";
+import { errorMessage } from "../sandbox/errors";
 import { executeSandboxCommand } from "../sandbox/execute";
 import { sandboxUserHome } from "../sandbox/repo-path";
 
-const DEFAULT_CUA_SERVER_PORT = 8_765;
-// Two idempotent attempts fit inside the computer tool's 120-second boundary.
-const DEFAULT_CUA_REQUEST_TIMEOUT_MS = 55_000;
+/** How long one computer tool action may take, CUA gateway requests included. */
+export const COMPUTER_ACTION_TIMEOUT_MS = 120_000;
+const CUA_DISPLAY = ":1";
+const CUA_SERVER_PORT = 8_765;
+// Two idempotent attempts fit inside COMPUTER_ACTION_TIMEOUT_MS.
+const CUA_REQUEST_TIMEOUT_MS = 55_000;
 const CUA_SERVER_READY_TIMEOUT_MS = 45_000;
 const CUA_SERVER_READY_POLL_MS = 500;
 const CUA_PREVIEW_URL_TTL_SECONDS = 10 * 60;
@@ -69,12 +75,6 @@ const cuaCursorRecoveryAttemptedAt = new Map<string, number>();
 const cuaCursorRecoveryPromises = new Map<string, Promise<void>>();
 const desktopPointerSetupPromises = new WeakMap<object, Map<string, Promise<void>>>();
 
-export interface CuaComputerOptions {
-  display?: string;
-  serverPort?: number;
-  requestTimeoutMs?: number;
-}
-
 export type CuaServerStatus = {
   status: "ok";
   os_type?: string;
@@ -120,14 +120,6 @@ export type CuaCommandResponse = Record<string, unknown> & {
   success: true;
 };
 
-function isRecord(value: unknown): value is Record<string, unknown> {
-  return typeof value === "object" && value !== null && !Array.isArray(value);
-}
-
-function errorMessage(error: unknown): string {
-  return error instanceof Error ? error.message : String(error);
-}
-
 function cursorMotion(value: unknown): CuaAgentCursorMotion | undefined {
   if (!isRecord(value)) return undefined;
   const fields: Array<keyof CuaAgentCursorMotion> = [
@@ -143,20 +135,6 @@ function cursorMotion(value: unknown): CuaAgentCursorMotion | undefined {
   ];
   if (!fields.every((field) => typeof value[field] === "number")) return undefined;
   return Object.fromEntries(fields.map((field) => [field, value[field]])) as CuaAgentCursorMotion;
-}
-
-function validateServerPort(port: number): number {
-  if (!Number.isInteger(port) || port < 1_024 || port > 65_535) {
-    throw new Error(`Invalid CUA gateway port: ${port}`);
-  }
-  return port;
-}
-
-function validateRequestTimeout(timeoutMs: number): number {
-  if (!Number.isFinite(timeoutMs) || timeoutMs < 1_000 || timeoutMs > 120_000) {
-    throw new Error(`Invalid CUA gateway request timeout: ${timeoutMs}`);
-  }
-  return Math.ceil(timeoutMs);
 }
 
 function appendUrlPath(baseUrl: string, path: string): string {
@@ -225,20 +203,19 @@ export function cuaBootstrapCommand(): string {
 async function startCuaServer(
   sandbox: NativeSandboxRuntime,
   sandboxOptions: SandboxSessionOptions,
-  options: Required<Pick<CuaComputerOptions, "display" | "serverPort">>,
 ): Promise<void> {
-  const startKey = `${sandbox.id}:${options.serverPort}:${options.display}`;
+  const startKey = sandbox.id;
   const existing = cuaServerStartPromises.get(startKey);
   if (existing) return await existing;
 
   const pending = (async () => {
-    const sandboxHome = sandboxUserHome(sandboxOptions.provider ?? "daytona");
+    const sandboxHome = sandboxUserHome(sandboxOptions.provider);
     const result = await executeSandboxCommand(cuaBootstrapCommand(), {
       cwd: sandboxHome,
       timeout: 7 * 60,
       env: {
-        CUA_PORT: String(options.serverPort),
-        DISPLAY: options.display,
+        CUA_PORT: String(CUA_SERVER_PORT),
+        DISPLAY: CUA_DISPLAY,
         XDG_RUNTIME_DIR: "/tmp/autopr-cua-runtime",
       },
       sandboxOptions: {
@@ -267,17 +244,16 @@ async function startCuaServer(
 async function ensureDesktopPointer(
   sandbox: NativeSandboxRuntime,
   sandboxOptions: SandboxSessionOptions,
-  display: string,
   mode: "native" | "overlay",
 ): Promise<void> {
-  const setupKey = `${display}:${mode}`;
+  const setupKey = mode;
   const sandboxSetups = desktopPointerSetupPromises.get(sandbox) ?? new Map<string, Promise<void>>();
   desktopPointerSetupPromises.set(sandbox, sandboxSetups);
   const existing = sandboxSetups.get(setupKey);
   if (existing) return await existing;
 
   const theme = mode === "overlay" ? "AutoPRHidden" : "Adwaita";
-  const sandboxHome = sandboxUserHome(sandboxOptions.provider ?? "daytona");
+  const sandboxHome = sandboxUserHome(sandboxOptions.provider);
   const pending = executeSandboxCommand([
     "set -eu",
     `export XCURSOR_THEME="${theme}"`,
@@ -291,7 +267,7 @@ async function ensureDesktopPointer(
   ].join("\n"), {
     cwd: sandboxHome,
     timeout: 15,
-    env: { DISPLAY: display },
+    env: { DISPLAY: CUA_DISPLAY },
     sandboxOptions: {
       ...sandboxOptions,
       cacheKey: sandbox.id,
@@ -321,21 +297,12 @@ export class CuaComputerClient {
   private commandNames?: Set<string>;
   private readyStatus?: CuaServerStatus;
   private readyStatusExpiresAt = 0;
-  private readonly display: string;
-  private readonly serverPort: number;
-  private readonly requestTimeoutMs: number;
 
   constructor(
     sandbox: NativeSandboxRuntime,
     private readonly sandboxOptions: SandboxSessionOptions,
-    options: CuaComputerOptions = {},
   ) {
     this.sandbox = sandbox;
-    this.display = options.display ?? process.env.DAYTONA_DISPLAY ?? ":1";
-    this.serverPort = validateServerPort(options.serverPort ?? DEFAULT_CUA_SERVER_PORT);
-    this.requestTimeoutMs = validateRequestTimeout(
-      options.requestTimeoutMs ?? DEFAULT_CUA_REQUEST_TIMEOUT_MS,
-    );
   }
 
   /** Keeps a turn-scoped CUA session attached when the provider refreshes its SDK wrapper. */
@@ -353,7 +320,7 @@ export class CuaComputerClient {
     ) {
       if (!this.baseUrlPromise) {
         const pending = this.sandbox.getSignedPreviewUrl(
-          this.serverPort,
+          CUA_SERVER_PORT,
           CUA_PREVIEW_URL_TTL_SECONDS,
         ).then((preview) => {
           this.baseUrl = preview.url;
@@ -395,7 +362,7 @@ export class CuaComputerClient {
         const { body, response } = await fetchTextWithTimeout(
           await this.url(path),
           init,
-          this.requestTimeoutMs,
+          CUA_REQUEST_TIMEOUT_MS,
         );
         const refreshPreview = REFRESHABLE_PREVIEW_HTTP_STATUSES.has(response.status);
         const retryTransient = retryTransientFailure && RETRYABLE_HTTP_STATUSES.has(response.status);
@@ -610,7 +577,6 @@ export class CuaComputerClient {
       await ensureDesktopPointer(
         this.sandbox,
         this.sandboxOptions,
-        this.display,
         status.cursor?.enabled ? "overlay" : "native",
       );
       return status;
@@ -644,7 +610,7 @@ export class CuaComputerClient {
       );
     }
 
-    await ensureDesktopPointer(this.sandbox, this.sandboxOptions, this.display, "native");
+    await ensureDesktopPointer(this.sandbox, this.sandboxOptions, "native");
     return safeStatus;
   }
 
@@ -654,18 +620,20 @@ export class CuaComputerClient {
     }
 
     let initialStatus: CuaServerStatus | undefined;
+    let initialError: unknown;
     try {
       initialStatus = await this.inspect();
       if (this.isLabelSafeCursor(initialStatus)) {
         return this.rememberReady(await this.useSafePointer(initialStatus));
       }
-    } catch {
+    } catch (error) {
+      initialError = error;
       // The server is installed in the AutoPR snapshot and started lazily. The
       // fallback bootstrap keeps existing sandboxes usable until that snapshot
       // has been rebuilt and rolled out.
     }
 
-    const recoveryKey = `${this.sandbox.id}:${this.serverPort}:${this.display}`;
+    const recoveryKey = this.sandbox.id;
     const lastRecovery = cuaCursorRecoveryAttemptedAt.get(recoveryKey) ?? 0;
     let recovery = cuaCursorRecoveryPromises.get(recoveryKey);
     let recoveryAttempted = recovery !== undefined;
@@ -679,10 +647,7 @@ export class CuaComputerClient {
         }
       }, CUA_CURSOR_RECOVERY_COOLDOWN_MS);
       cleanup.unref?.();
-      const pending = startCuaServer(this.sandbox, this.sandboxOptions, {
-        display: this.display,
-        serverPort: this.serverPort,
-      }).catch((error: unknown) => {
+      const pending = startCuaServer(this.sandbox, this.sandboxOptions).catch((error: unknown) => {
         if (cuaCursorRecoveryAttemptedAt.get(recoveryKey) === attemptedAt) {
           cuaCursorRecoveryAttemptedAt.delete(recoveryKey);
         }
@@ -738,12 +703,13 @@ export class CuaComputerClient {
         });
       } catch (error) {
         lastError = error;
-        await new Promise((resolve) => setTimeout(resolve, CUA_SERVER_READY_POLL_MS));
+        await sleep(CUA_SERVER_READY_POLL_MS);
       }
     }
 
+    const initial = initialError === undefined ? "" : ` (initial inspection: ${errorMessage(initialError)})`;
     throw new Error(
-      `CUA gateway did not become ready: ${errorMessage(lastError ?? "readiness timeout")}`,
+      `CUA gateway did not become ready: ${errorMessage(lastError ?? "readiness timeout")}${initial}`,
     );
   }
 }

@@ -1,5 +1,6 @@
 import { api } from "@autopr/backend/convex/_generated/api";
-import type { SandboxProvider } from "@autopr/backend/convex/lib/sandboxProvider";
+import { mostRecentProject } from "@autopr/backend/convex/lib/projectRecency";
+import type { SandboxProvider } from "@autopr/config/sandbox-providers";
 import {
   Dialog,
   DialogContent,
@@ -18,45 +19,28 @@ import {
   useMutation as useReactMutation,
   useQuery as useReactQuery,
 } from "@tanstack/react-query";
-import {
-  useAction,
-  useConvexAuth,
-  useMutation as useConvexMutation,
-  useQuery,
-} from "convex/react";
+import { useAction, useConvexAuth, useQuery } from "convex/react";
 import {
   useCallback,
   useMemo,
   useState,
-  type CSSProperties,
   type ReactNode,
 } from "react";
 
 import { CreateSandboxPanel } from "#/components/dashboard/create-sandbox-panel";
 import { DeleteDialog } from "#/components/dashboard/delete-dialog";
 import {
-  readJson,
-  type GithubAppInstallation,
-  type GithubBranch,
-  type GithubRepository,
-} from "#/components/dashboard/types";
-import {
   isSettingsTab,
   SettingsDialog,
   type SettingsTab,
-  type WorkspaceSandboxCost,
-  type WorkspaceUserSettings,
 } from "#/components/settings/settings-workspace";
-import {
-  WorkspaceSidebar,
-  type WorkspaceProject,
-  type WorkspaceThread,
-} from "#/components/workspace-sidebar";
-import { useCodexStatus } from "#/lib/codex-status";
-import { useGrokStatus } from "#/lib/grok-status";
+import { WorkspaceSidebar } from "#/components/workspace-sidebar";
+import { fetchJson } from "#/lib/fetch-json";
+import type { GithubOAuthBranch, GithubOAuthRepository } from "#/lib/github-api";
+import { useGithubBranches } from "#/lib/github-branches";
 
-const EMPTY_REPOSITORIES: GithubRepository[] = [];
-const EMPTY_BRANCHES: GithubBranch[] = [];
+const EMPTY_REPOSITORIES: GithubOAuthRepository[] = [];
+const EMPTY_BRANCHES: GithubOAuthBranch[] = [];
 
 function WorkspaceCreateSandboxDialog({
   open,
@@ -80,10 +64,7 @@ function WorkspaceCreateSandboxDialog({
     queryKey: ["github", "repositories"],
     enabled: isAuthenticated && open,
     retry: false,
-    queryFn: async () =>
-      readJson<{ repositories: GithubRepository[] }>(
-        await fetch("/api/github/repositories"),
-      ),
+    queryFn: () => fetchJson<{ repositories: GithubOAuthRepository[] }>("/api/github/repositories"),
   });
 
   const repositories = repositoriesQuery.data?.repositories ?? EMPTY_REPOSITORIES;
@@ -114,27 +95,7 @@ function WorkspaceCreateSandboxDialog({
     return repositories.filter((r) => r.fullName.toLowerCase().includes(search));
   }, [repoSearch, repositories]);
 
-  const branchesQuery = useReactQuery<{
-    branches: GithubBranch[];
-    githubApp?: GithubAppInstallation;
-  }>({
-    queryKey: ["github", "branches", selectedRepo?.owner, selectedRepo?.name],
-    enabled: isAuthenticated && open && Boolean(selectedRepo),
-    queryFn: async () => {
-      if (!selectedRepo) {
-        return { branches: EMPTY_BRANCHES };
-      }
-
-      return readJson<{
-        branches: GithubBranch[];
-        githubApp: GithubAppInstallation;
-      }>(
-        await fetch(
-          `/api/github/repositories/${encodeURIComponent(selectedRepo.owner)}/${encodeURIComponent(selectedRepo.name)}/branches`,
-        ),
-      );
-    },
-  });
+  const branchesQuery = useGithubBranches(selectedRepo, isAuthenticated && open);
 
   const branches = branchesQuery.data?.branches ?? EMPTY_BRANCHES;
   const githubAppInstallation = branchesQuery.data?.githubApp;
@@ -164,25 +125,23 @@ function WorkspaceCreateSandboxDialog({
         throw new Error("Install Autopr on this repository before creating its sandbox.");
       }
 
-      return readJson<{ projectId: string; error?: string }>(
-        await fetch("/api/projects/from-github", {
-          method: "POST",
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({
-            repository: {
-              id: selectedRepo.id,
-              fullName: selectedRepo.fullName,
-              owner: selectedRepo.owner,
-              name: selectedRepo.name,
-              htmlUrl: selectedRepo.htmlUrl,
-              cloneUrl: selectedRepo.cloneUrl,
-              defaultBranch: selectedRepo.defaultBranch,
-            },
-            branch: selectedBranch,
-            sandboxProvider: selectedSandboxProvider,
-          }),
+      return fetchJson<{ projectId: string }>("/api/projects/from-github", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          repository: {
+            id: selectedRepo.id,
+            fullName: selectedRepo.fullName,
+            owner: selectedRepo.owner,
+            name: selectedRepo.name,
+            htmlUrl: selectedRepo.htmlUrl,
+            cloneUrl: selectedRepo.cloneUrl,
+            defaultBranch: selectedRepo.defaultBranch,
+          },
+          branch: selectedBranch,
+          sandboxProvider: selectedSandboxProvider,
         }),
-      );
+      });
     },
     onMutate: () => {
       setError(undefined);
@@ -225,9 +184,7 @@ function WorkspaceCreateSandboxDialog({
             isLoadingRepos={isLoadingRepos}
             isRefreshingRepos={isRefreshingRepos}
             isLoadingBranches={isLoadingBranches}
-            isCheckingGithubAppInstallation={isLoadingBranches}
             isCreating={isCreating}
-            repositories={repositories}
             filteredRepositories={filteredRepositories}
             branches={branches}
             selectedRepoFullName={selectedRepoFullName}
@@ -254,16 +211,6 @@ function WorkspaceCreateSandboxDialog({
 }
 
 /** The project /dashboard would open: last opened, else last updated. */
-function mostRecentProject(projects: WorkspaceProject[] | undefined) {
-  return projects?.reduce<WorkspaceProject | undefined>(
-    (latest, project) =>
-      !latest || (project.lastOpenedAt ?? project.updatedAt) > (latest.lastOpenedAt ?? latest.updatedAt)
-        ? project
-        : latest,
-    undefined,
-  );
-}
-
 export function WorkspaceShell({
   activeProjectId,
   activeThreadId,
@@ -277,40 +224,16 @@ export function WorkspaceShell({
   const settingsParam = useSearch({ strict: false, select: (search): unknown => Reflect.get(search, "settings") });
   const settingsTab = isSettingsTab(settingsParam) ? settingsParam : undefined;
   const { isAuthenticated } = useConvexAuth();
-  const projects = useQuery(
-    api.projects.list,
-    isAuthenticated ? {} : "skip",
-  ) as WorkspaceProject[] | undefined;
-  const threads = useQuery(
-    api.threads.listForSidebar,
-    isAuthenticated ? {} : "skip",
-  ) as WorkspaceThread[] | undefined;
-  const sandboxCosts = useQuery(
-    api.sandboxCosts.listForCurrentUser,
-    isAuthenticated && (settingsTab === "overview" || settingsTab === "billing")
-      ? {}
-      : "skip",
-  ) as WorkspaceSandboxCost[] | undefined;
-  const userSettings = useQuery(
-    api.userSettings.get,
-    isAuthenticated && settingsTab === "labs" ? {} : "skip",
-  ) as WorkspaceUserSettings | undefined;
+  const projects = useQuery(api.projects.list, isAuthenticated ? {} : "skip");
+  const threads = useQuery(api.threads.listForSidebar, isAuthenticated ? {} : "skip");
   const removeProjectWithSandbox = useAction(api.projectActions.removeWithSandbox);
-  const setDemoRecordingExperimentEnabled = useConvexMutation(
-    api.userSettings.setDemoRecordingExperimentEnabled,
-  );
   const [isCreateDialogOpen, setIsCreateDialogOpen] = useState(false);
   const [projectIdToDelete, setProjectIdToDelete] = useState<string | undefined>();
   const [isDeletingProject, setIsDeletingProject] = useState(false);
   const [deleteError, setDeleteError] = useState<string | undefined>();
-  const [userSettingsSaving, setUserSettingsSaving] = useState(false);
-  const [userSettingsError, setUserSettingsError] = useState<string | undefined>();
   const openCreateProject = useCallback(() => {
     setIsCreateDialogOpen(true);
   }, []);
-
-  const codexStatusQuery = useCodexStatus(isAuthenticated && settingsTab === "models");
-  const grokStatusQuery = useGrokStatus(isAuthenticated && settingsTab === "models");
 
   const projectToDelete = useMemo(
     () => projects?.find((p) => p.projectId === projectIdToDelete),
@@ -330,7 +253,7 @@ export function WorkspaceShell({
         // Stay inside the mounted workspace. Going through /dashboard tears the
         // shell down and blanks the page while it looks up the latest project.
         const nextProject = mostRecentProject(
-          projects?.filter((p) => p.projectId !== projectToDelete.projectId),
+          projects?.filter((p) => p.projectId !== projectToDelete.projectId) ?? [],
         );
         void navigate(
           nextProject
@@ -345,19 +268,6 @@ export function WorkspaceShell({
     }
   }
 
-  const updateDemoRecordingExperimentEnabled = useCallback(async (enabled: boolean) => {
-    setUserSettingsSaving(true);
-    setUserSettingsError(undefined);
-
-    try {
-      await setDemoRecordingExperimentEnabled({ enabled });
-    } catch (err) {
-      setUserSettingsError(err instanceof Error ? err.message : "Could not update settings.");
-    } finally {
-      setUserSettingsSaving(false);
-    }
-  }, [setDemoRecordingExperimentEnabled]);
-
   // Settings is a modal over the current page, kept in `?settings=<tab>`.
   const selectSettingsTab = useCallback((tab: SettingsTab | undefined) => {
     void navigate({
@@ -371,10 +281,7 @@ export function WorkspaceShell({
 
   return (
     <TooltipProvider>
-      <SidebarProvider
-        className="project-shell h-dvh max-h-dvh overflow-hidden"
-        style={{ "--sidebar-width": "18rem" } as CSSProperties}
-      >
+      <SidebarProvider className="project-shell h-dvh max-h-dvh overflow-hidden">
         <WorkspaceSidebar
           projects={projects}
           threads={threads}
@@ -399,16 +306,6 @@ export function WorkspaceShell({
           activeTab={settingsTab}
           onSelect={selectSettingsTab}
           onClose={closeSettings}
-          projects={projects}
-          sandboxCosts={sandboxCosts}
-          userSettings={userSettings}
-          userSettingsSaving={userSettingsSaving}
-          userSettingsError={userSettingsError}
-          onDemoRecordingExperimentEnabledChange={updateDemoRecordingExperimentEnabled}
-          codexStatus={codexStatusQuery.data}
-          onCodexStatusChange={() => void codexStatusQuery.refetch()}
-          grokStatus={grokStatusQuery.data}
-          onGrokStatusChange={() => void grokStatusQuery.refetch()}
         />
 
         <WorkspaceCreateSandboxDialog

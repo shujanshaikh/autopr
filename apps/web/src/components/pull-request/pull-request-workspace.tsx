@@ -13,29 +13,16 @@ import { pullRequestState } from "#/lib/pull-request-review";
 import { PullRequestStatus } from "./pull-request-status";
 
 import { OpenGithubPullRequestDialog } from "#/components/github/open-pull-request-dialog";
-import {
-  type ProjectPullRequest,
-  useProjectPullRequests,
-} from "#/lib/project-pull-requests";
+import { useProjectPullRequests } from "#/lib/project-pull-requests";
+import type { GithubOAuthPullRequest } from "#/lib/github-api";
+import { formatRelativeTime } from "@autopr/shared/relative-time";
 import { PullRequestDetail } from "./pull-request-detail";
 
 type Filter = "all" | "open" | "draft" | "merged" | "closed";
 
-const EMPTY_PULLS: ProjectPullRequest[] = [];
+const EMPTY_PULLS: GithubOAuthPullRequest[] = [];
 
-function relativeTime(value: string) {
-  const elapsed = Date.now() - new Date(value).getTime();
-  const minutes = Math.max(0, Math.floor(elapsed / 60_000));
-  if (minutes < 1) return "now";
-  if (minutes < 60) return `${minutes}m`;
-  const hours = Math.floor(minutes / 60);
-  if (hours < 24) return `${hours}h`;
-  const days = Math.floor(hours / 24);
-  if (days < 7) return `${days}d`;
-  return new Date(value).toLocaleDateString("en-US", { month: "short", day: "numeric" });
-}
-
-function PullRow({ pull, selected, onSelect }: { pull: ProjectPullRequest; selected: boolean; onSelect: () => void }) {
+function PullRow({ pull, selected, onSelect }: { pull: GithubOAuthPullRequest; selected: boolean; onSelect: () => void }) {
   return (
     <button
       type="button"
@@ -58,7 +45,7 @@ function PullRow({ pull, selected, onSelect }: { pull: ProjectPullRequest; selec
           <span className="min-w-0 truncate" title={`${pull.headRef} to ${pull.baseRef}`}>{pull.headRef} → {pull.baseRef}</span>
         </span>
       </span>
-      <span className="font-mono text-[10px] tabular-nums text-muted-foreground">{relativeTime(pull.updatedAt)}</span>
+      <span className="font-mono text-[10px] tabular-nums text-muted-foreground">{formatRelativeTime(new Date(pull.updatedAt).getTime())}</span>
     </button>
   );
 }
@@ -96,13 +83,13 @@ function PullList({
   onQuery,
   onSelect,
 }: {
-  pulls: ProjectPullRequest[];
+  pulls: GithubOAuthPullRequest[];
   selectedNumber?: number;
   filter: Filter;
   query: string;
   onFilter: (filter: Filter) => void;
   onQuery: (query: string) => void;
-  onSelect: (pull: ProjectPullRequest) => void;
+  onSelect: (pull: GithubOAuthPullRequest) => void;
 }) {
   const counts = useMemo(() => {
     const tally: Record<Filter, number> = {

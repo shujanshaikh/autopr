@@ -19,7 +19,6 @@ import { useState } from "react";
 import { Alert, Pressable, ScrollView, StyleSheet, Switch, Text, View } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 
-import { webRequest } from "../api/web";
 import { useAuth } from "../auth/AuthProvider";
 import { GitHubIcon } from "../components/GitHubIcon";
 import { OpenAIIcon } from "../components/OpenAIIcon";
@@ -29,26 +28,30 @@ import { mobileConfig } from "../config";
 import { useAppTheme, useAppThemePreference } from "../hooks/useAppTheme";
 import { useWebMutation, useWebQuery } from "../hooks/useWebQuery";
 import type { ThemePreference } from "../theme";
-import type { RootStackParamList } from "../types";
-import { sandboxProviderLabel } from "@autopr/backend/convex/lib/sandboxProvider";
-
-type CodexStatus = {
-  connected: boolean;
-  email?: string;
-  plan?: string;
-  models?: string[];
-};
+import type { ProviderStatus, RootStackParamList } from "../types";
+import { sandboxProviderLabel } from "@autopr/config/sandbox-providers";
+import { projectCheckedOutBranch } from "@autopr/backend/convex/lib/threadWorktree";
 
 type Props = NativeStackScreenProps<RootStackParamList, "Settings">;
 
 /** Keeps the page short enough that sign out stays within easy reach. */
 const BILLING_ROW_LIMIT = 5;
 
-function costFor(row: {
+type CostRow = {
   finalTotalPrice?: number;
   latestTotalPrice?: number;
-}) {
-  return row.finalTotalPrice ?? row.latestTotalPrice ?? 0;
+  e2bUsageHistoryComplete?: boolean;
+};
+
+function costFor(row: CostRow) {
+  return row.finalTotalPrice ?? row.latestTotalPrice;
+}
+
+/** Same rule as the web billing table: unknown stays unknown, and incomplete E2B history is a lower bound. */
+function costLabel(row: CostRow) {
+  const cost = costFor(row);
+  if (cost === undefined) return "Unknown";
+  return `${row.e2bUsageHistoryComplete === false ? "≥ " : ""}$${cost.toFixed(4)}`;
 }
 
 export function SettingsScreen({ navigation }: Props) {
@@ -61,13 +64,10 @@ export function SettingsScreen({ navigation }: Props) {
   const projects = useQuery(api.projects.list, {});
   const costs = useQuery(api.sandboxCosts.listForCurrentUser, {});
   const setLabs = useMutation(api.userSettings.setDemoRecordingExperimentEnabled);
-  const codex = useWebQuery<CodexStatus>(["codex", "status"], "/api/codex/status", {
-    retry: false,
-  });
+  const codex = useWebQuery<ProviderStatus>(["codex", "status"], "/api/codex/status");
   const disconnectCodex = useWebMutation(
-    async (_: void, token) => await webRequest<{ connected: boolean }>(
+    async (_: void, request) => await request<{ connected: boolean }>(
       "/api/codex/disconnect",
-      token,
       { method: "POST" },
     ),
     { invalidateQueryKeys: [["codex", "status"]] },
@@ -85,7 +85,7 @@ export function SettingsScreen({ navigation }: Props) {
   const showProfilePicture = Boolean(
     profilePictureUrl && failedProfilePictureUrl !== profilePictureUrl,
   );
-  const totalSpend = (costs ?? []).reduce((sum, row) => sum + costFor(row), 0);
+  const totalSpend = (costs ?? []).reduce((sum, row) => sum + (costFor(row) ?? 0), 0);
   const readyProjects = (projects ?? []).filter((project) => project.sandboxStatus === "ready").length;
   const runningProjects = (projects ?? []).filter((project) => project.sandboxRuntimeStatus === "started").length;
 
@@ -123,7 +123,7 @@ export function SettingsScreen({ navigation }: Props) {
         <Pressable
           onPress={() => {
             if (!codex.data?.connected) {
-              void openWebFlow("/api/chatgpt/login");
+              void openWebFlow("/dashboard?settings=models");
               return;
             }
             Alert.alert(
@@ -214,7 +214,7 @@ export function SettingsScreen({ navigation }: Props) {
             <View style={styles.rowCopy}>
               <Text numberOfLines={1} style={[styles.rowTitle, { color: theme.ink }]}>{project.repoFullName}</Text>
               <Text numberOfLines={1} style={[styles.rowBody, { color: theme.muted }]}>
-                {project.currentBranch ?? project.repoBranch ?? project.defaultBranch ?? "branch"}
+                {projectCheckedOutBranch(project) ?? "branch"}
               </Text>
             </View>
             <StatusPill
@@ -259,9 +259,10 @@ export function SettingsScreen({ navigation }: Props) {
                   <Text style={[styles.rowBody, { color: theme.muted }]}>
                     {sandboxProviderLabel(row.sandboxProvider)} · {row.status.replace(/_/g, " ")}
                     {row.costSource === "estimated" ? " · estimated" : ""}
+                    {row.e2bUsageHistoryComplete === false ? " · incomplete" : ""}
                   </Text>
                 </View>
-                <Text style={[styles.billingValue, { color: theme.ink }]}>${costFor(row).toFixed(4)}</Text>
+                <Text style={[styles.billingValue, { color: theme.ink }]}>{costLabel(row)}</Text>
               </View>
             ))}
             {costs.length > BILLING_ROW_LIMIT ? (

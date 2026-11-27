@@ -1,3 +1,4 @@
+import { projectApi } from "@autopr/shared/web-api";
 import { api } from "@autopr/backend/convex/_generated/api";
 import { isThreadCompatibleWithGithubPullRequest } from "@autopr/backend/convex/lib/githubPullRequest";
 import { Button } from "@autopr/ui/components/button";
@@ -14,6 +15,8 @@ import { useNavigate } from "@tanstack/react-router";
 import { useConvexAuth, useQuery } from "convex/react";
 import { ExternalLink, GitFork, GitPullRequest, Loader2 } from "lucide-react";
 import { useEffect, useMemo, useState } from "react";
+
+import { fetchJson } from "#/lib/fetch-json";
 
 type PullRequestPreview = {
   number: number;
@@ -32,15 +35,6 @@ type PullRequestPreview = {
   base: { repositoryFullName: string; branch: string };
   isFork: boolean;
 };
-
-async function readJson<T>(response: Response): Promise<T> {
-  const data = await response.json().catch(() => ({}));
-  if (!response.ok) {
-    const message = data && typeof data === "object" && "error" in data ? String(data.error) : "Request failed.";
-    throw new Error(message);
-  }
-  return data as T;
-}
 
 export function OpenGithubPullRequestDialog({
   projectId,
@@ -82,14 +76,14 @@ export function OpenGithubPullRequestDialog({
     setIsResolving(true);
     setError(undefined);
     try {
-      const result = await readJson<{ pullRequest: PullRequestPreview }>(await fetch(
-        `/api/project/${encodeURIComponent(projectId)}/pulls`,
+      const result = await fetchJson<{ pullRequest: PullRequestPreview }>(
+        projectApi(projectId, "/pulls"),
         {
           method: "POST",
           headers: { "Content-Type": "application/json" },
           body: JSON.stringify({ action: "resolve", reference }),
         },
-      ));
+      );
       setPreview(result.pullRequest);
     } catch (resolveError) {
       setPreview(undefined);
@@ -104,14 +98,14 @@ export function OpenGithubPullRequestDialog({
     setIsOpening(true);
     setError(undefined);
     try {
-      const result = await readJson<{ threadId: string }>(await fetch(
-        `/api/project/${encodeURIComponent(projectId)}/pulls`,
+      const result = await fetchJson<{ threadId: string }>(
+        projectApi(projectId, "/pulls"),
         {
           method: "POST",
           headers: { "Content-Type": "application/json" },
           body: JSON.stringify({ action: mode, reference, threadId: mode === "attach" ? threadId : undefined }),
         },
-      ));
+      );
       onOpenChange(false);
       await navigate({
         to: "/project/$projectId/thread/$threadId",

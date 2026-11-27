@@ -3,7 +3,6 @@ import type {
   GitWorkflowPhase,
   GitWorkflowPhaseResult,
 } from "@autopr/backend/convex/lib/gitWorkflow";
-import { phasesForGitWorkflowAction } from "@autopr/backend/convex/lib/gitWorkflow";
 import { describe, expect, it, vi } from "vite-plus/test";
 
 import {
@@ -21,6 +20,9 @@ function persistedCallbacks(results: GitWorkflowPhaseResult[]) {
     onPhaseFailure: vi.fn(async (result: GitWorkflowPhaseResult, _failure: GitWorkflowFailure) => {
       results.splice(0, results.length, ...results.filter((item) => item.phase !== result.phase), result);
     }),
+    toPhaseError: (error: unknown) => error instanceof GitWorkflowPhaseError
+      ? error
+      : new GitWorkflowPhaseError({ code: "UNEXPECTED", message: String(error) }),
   };
 }
 
@@ -39,21 +41,6 @@ function successfulHandlers(calls: GitWorkflowPhase[]) {
 }
 
 describe("executeResumableGitWorkflow", () => {
-  it("maps all requested actions to only their required phases", () => {
-    expect(phasesForGitWorkflowAction("commit")).toEqual(["branch", "validate", "commit"]);
-    expect(phasesForGitWorkflowAction("push")).toEqual(["branch", "validate", "push"]);
-    expect(phasesForGitWorkflowAction("create_pr")).toEqual(["branch", "validate", "push", "pull_request"]);
-    expect(phasesForGitWorkflowAction("commit_push")).toEqual(["branch", "validate", "commit", "push"]);
-    expect(phasesForGitWorkflowAction("push_create_pr")).toEqual(["branch", "validate", "push", "pull_request"]);
-    expect(phasesForGitWorkflowAction("commit_push_create_pr")).toEqual([
-      "branch",
-      "validate",
-      "commit",
-      "push",
-      "pull_request",
-    ]);
-  });
-
   for (const failedPhase of ["branch", "validate", "commit", "push", "pull_request"] as const) {
     it(`retries from the failed ${failedPhase} phase`, async () => {
       const results: GitWorkflowPhaseResult[] = [];

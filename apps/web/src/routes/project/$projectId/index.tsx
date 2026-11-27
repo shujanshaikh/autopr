@@ -1,6 +1,14 @@
+import { projectApi } from "@autopr/shared/web-api";
 import { SandboxProviderLabel } from "#/components/sandbox-provider-label";
 import { createFileRoute } from "@tanstack/react-router";
 import { api } from "@autopr/backend/convex/_generated/api";
+import type { Doc } from "@autopr/backend/convex/_generated/dataModel";
+import {
+  DEFAULT_THREAD_TITLE,
+  projectCheckedOutBranch,
+  threadUsesWorktree,
+  type ThreadWorkspaceMode,
+} from "@autopr/backend/convex/lib/threadWorktree";
 import { Button } from "@autopr/ui/components/button";
 import {
   Dialog,
@@ -56,56 +64,34 @@ import {
   usePromptImageUploadManager,
   type PromptImageUploadState,
 } from "#/components/thread/prompt-image-uploads";
-import {
-  CodexPromptConnectionLine,
-  type CodexPromptConnectionIssue,
-} from "#/components/codex-prompt-connection-line";
+import { ModelConnectionNotice } from "#/components/model-connection-notice";
 import { DaytonaEnvironmentDialog } from "#/components/thread/daytona-environment-view";
-import {
-  type CodexReasoningEffort,
-} from "#/lib/codex-models";
+import type { CodexReasoningEffort } from "@autopr/backend/convex/lib/codexModels";
 import {
   agentModelKey,
-  getAgentModelOptions,
-  getAgentReasoningEfforts,
   selectAgentModel,
   selectAgentReasoningEffort,
-} from "#/lib/agent-models";
-import { useCodexStatus } from "#/lib/codex-status";
-import { useGrokStatus } from "#/lib/grok-status";
+} from "@autopr/backend/convex/lib/agentModels";
+import { getProjectReasoningEfforts } from "@autopr/backend/convex/lib/projectSettings";
 import { deleteThreadWithCleanup } from "#/lib/delete-thread";
+import { fetchJson } from "#/lib/fetch-json";
+import { formatRelativeTime } from "@autopr/shared/relative-time";
+import type { GithubOAuthBranch } from "#/lib/github-api";
+import { useGithubBranches } from "#/lib/github-branches";
+import { useModelProviders } from "#/lib/model-providers";
 import { useProjectSandboxBranchQuery } from "#/lib/project-sandbox-branch-query";
-import { buildThreadStartNavigation } from "#/lib/thread-start-navigation";
+import { buildThreadStartNavigation, writeThreadPromptHandoff } from "#/lib/thread-start-navigation";
 import { OpenGithubPullRequestDialog } from "#/components/github/open-pull-request-dialog";
 import { AgentReasoningPicker } from "#/components/agent-reasoning-picker";
 import { ProjectAgentSettings } from "#/components/project-agent-settings";
 import { AgentModelPicker } from "#/components/agent-model-picker";
-import { sandboxProviderLabel } from "@autopr/backend/convex/lib/sandboxProvider";
+import { sandboxProviderLabel } from "@autopr/config/sandbox-providers";
 
 const quickActions = ["Summarize latest changes", "Review my latest PR", "Suggest a new feature", "Create a task for…"];
 
 const OPEN_PULL_REQUEST_VALUE = "__open_github_pull_request__";
 
-function relativeTime(date: number) {
-  const seconds = Math.floor((Date.now() - date) / 1000);
-  if (seconds < 60) return "just now";
-  const minutes = Math.floor(seconds / 60);
-  if (minutes < 60) return `${minutes}m ago`;
-  const hours = Math.floor(minutes / 60);
-  if (hours < 24) return `${hours}h ago`;
-  const days = Math.floor(hours / 24);
-  return `${days}d ago`;
-}
-
-type GithubBranch = {
-  name: string;
-  sha: string;
-  protected: boolean;
-  localOnly?: boolean;
-};
-
-type SandboxRuntimeStatus = "started" | "stopped" | "archived" | "unknown";
-type ThreadWorkspaceMode = "checkout" | "worktree";
+type SandboxRuntimeStatus = NonNullable<Doc<"projects">["sandboxRuntimeStatus"]>;
 
 type ProjectPromptImage = {
   id: string;
@@ -115,9 +101,7 @@ type ProjectPromptImage = {
   uploadState: PromptImageUploadState;
 };
 
-const EMPTY_BRANCHES: GithubBranch[] = [];
-
-const threadPromptHandoffKey = (threadId: string) => `thread-prompt-handoff:${threadId}`;
+const EMPTY_BRANCHES: GithubOAuthBranch[] = [];
 
 const revokeObjectUrl = (url: string | undefined) => {
   if (url?.startsWith("blob:")) {
@@ -202,16 +186,6 @@ function ThreadWorkspaceSelect({
   );
 }
 
-async function readJson<T>(response: Response): Promise<T> {
-  const data = await response.json().catch(() => ({}));
-  if (!response.ok) {
-    const error = data && typeof data === "object" && "error" in data ? String(data.error) : "Request failed.";
-    throw new Error(error);
-  }
-  return data as T;
-}
-
-
 function ThreadRow({
   thread,
   projectId,
@@ -252,7 +226,7 @@ function ThreadRow({
             ) : null}
           </div>
           <p className="mt-0.5 font-mono text-[11px] text-muted-foreground/70">
-            {relativeTime(thread.updatedAt)}
+            {formatRelativeTime(thread.updatedAt, { suffix: true })}
           </p>
         </div>
         <ArrowRight
@@ -287,8 +261,8 @@ function ProjectOverviewPage() {
   const project = useQuery(api.projects.get, isAuthenticated ? { projectId } : "skip");
   const threads = useQuery(api.threads.listByProject, isAuthenticated ? { projectId } : "skip");
   const userSettings = useQuery(api.userSettings.get, isAuthenticated ? {} : "skip");
-  const codexStatusQuery = useCodexStatus(isAuthenticated);
-  const grokStatusQuery = useGrokStatus(isAuthenticated);
+  const modelProviders = useModelProviders(isAuthenticated);
+  const { modelOptions } = modelProviders;
   const createThread = useMutation(api.threads.create);
   const getSandboxRuntimeStatus = useAction(api.projectActions.getSandboxRuntimeStatus);
   const startSandbox = useAction(api.projectActions.startSandbox);
@@ -298,17 +272,10 @@ function ProjectOverviewPage() {
   const [deletingThreadId, setDeletingThreadId] = useState<string | undefined>();
   const [pendingDeleteThread, setPendingDeleteThread] = useState<{ threadId: string; title: string } | undefined>();
   const [error, setError] = useState<string | undefined>();
-  const [selectedBranchOverride, setSelectedBranchOverride] = useState<{ projectId: string; branch: string } | undefined>();
+  const [selectedBranchOverride, setSelectedBranchOverride] = useState<string>();
   const [selectedModelChoice, setSelectedModelChoice] = useState<string | undefined>();
   const [workspaceModeChoice, setWorkspaceMode] = useState<ThreadWorkspaceMode>();
   const workspaceMode = workspaceModeChoice ?? project?.agentSettings?.workspaceMode ?? "checkout";
-  const modelOptions = useMemo(
-    () => getAgentModelOptions({
-      codexModels: codexStatusQuery.data?.models,
-      grokModels: grokStatusQuery.data?.models,
-    }),
-    [codexStatusQuery.data?.models, grokStatusQuery.data?.models],
-  );
   const selectedModel = useMemo(() => {
     const requested = modelOptions.find((option) => option.key === selectedModelChoice);
     return selectAgentModel(modelOptions, requested ?? project?.agentSettings?.model);
@@ -316,7 +283,7 @@ function ProjectOverviewPage() {
   const [selectedReasoningEffortChoice, setSelectedReasoningEffortChoice] = useState<CodexReasoningEffort>();
   const [demoEnabled, setDemoEnabled] = useState<boolean>();
   const demoRecordingExperimentEnabled = Boolean(userSettings?.demoRecordingExperimentEnabled && project?.agentSettings?.computerUseEnabled !== false);
-  const selectedReasoningEfforts = useMemo(() => getAgentReasoningEfforts(selectedModel), [selectedModel]);
+  const selectedReasoningEfforts = useMemo(() => getProjectReasoningEfforts(selectedModel), [selectedModel]);
   const projectModel = project?.agentSettings?.model;
   const inheritedReasoning = projectModel && selectedModel && agentModelKey(projectModel) === agentModelKey(selectedModel)
     ? projectModel.reasoningEffort : undefined;
@@ -325,10 +292,7 @@ function ProjectOverviewPage() {
   const [promptValue, setPromptValue] = useState("");
   const [searchQuery, setSearchQuery] = useState("");
   const [isFocused, setIsFocused] = useState(false);
-  const [sandboxRuntimeStatusOverride, setSandboxRuntimeStatusOverride] = useState<{
-    projectId: string;
-    status: SandboxRuntimeStatus;
-  } | undefined>();
+  const [sandboxRuntimeStatusOverride, setSandboxRuntimeStatusOverride] = useState<SandboxRuntimeStatus>();
   const [isTogglingSandbox, setIsTogglingSandbox] = useState(false);
   const textareaRef = useRef<HTMLTextAreaElement>(null);
   const promptImageInputRef = useRef<HTMLInputElement>(null);
@@ -347,15 +311,12 @@ function ProjectOverviewPage() {
   }, []);
 
   const openThreads = threads?.filter((t) => t.isLive) ?? [];
-  const checkoutOpenThreads = openThreads.filter((thread) =>
-    thread.workspaceMode === "checkout" ||
-    (thread.workspaceMode === undefined && !thread.featureBranch && !thread.worktreePath),
-  );
+  const checkoutOpenThreads = openThreads.filter((thread) => !threadUsesWorktree(thread));
   const sandboxBranchQuery = useProjectSandboxBranchQuery({
     projectId,
     enabled: Boolean(project && project.sandboxStatus === "ready"),
   });
-  const metadataBranch = project?.currentBranch ?? project?.repoBranch ?? project?.defaultBranch ?? "main";
+  const metadataBranch = (project && projectCheckedOutBranch(project)) ?? "main";
   const currentBranch = sandboxBranchQuery.data?.branch
     ?? (sandboxBranchQuery.data?.detachedHead
       ? `detached@${sandboxBranchQuery.data.commitSha.slice(0, 7)}`
@@ -366,31 +327,20 @@ function ProjectOverviewPage() {
   const sandboxBranchReadFailed = sandboxBranchQuery.isError;
   const sandboxBranchUnavailable = sandboxBranchQuery.data?.available === false;
   const selectedBranch =
-    selectedBranchOverride?.projectId === projectId && selectedBranchOverride.branch !== currentBranch
-      ? selectedBranchOverride.branch
+    selectedBranchOverride && selectedBranchOverride !== currentBranch
+      ? selectedBranchOverride
       : currentBranch;
   const filteredThreads = threads?.filter((t) =>
     searchQuery ? t.title.toLowerCase().includes(searchQuery.toLowerCase()) : true,
   );
 
-  const branchesQuery = useReactQuery({
-    queryKey: ["github", "branches", project?.repoOwner, project?.repoName],
-    enabled: isAuthenticated && Boolean(project),
-    queryFn: async () => {
-      if (!project) {
-        return { branches: EMPTY_BRANCHES };
-      }
-
-      return readJson<{ branches: GithubBranch[] }>(
-        await fetch(
-          `/api/github/repositories/${encodeURIComponent(project.repoOwner)}/${encodeURIComponent(project.repoName)}/branches`,
-        ),
-      );
-    },
-  });
+  const branchesQuery = useGithubBranches(
+    project ? { owner: project.repoOwner, name: project.repoName } : undefined,
+    isAuthenticated,
+  );
 
   const branches = branchesQuery.data?.branches ?? EMPTY_BRANCHES;
-  const displayedBranches = branches.some((branch) => branch.name === currentBranch)
+  const displayedBranches: Array<GithubOAuthBranch & { localOnly?: boolean }> = branches.some((branch) => branch.name === currentBranch)
     ? branches
     : [{
         name: currentBranch,
@@ -416,14 +366,12 @@ function ProjectOverviewPage() {
   });
 
   const switchBranchMutation = useReactMutation({
-    mutationFn: async (branch: string) =>
-      readJson<{ status: "ready" }>(
-        await fetch(`/api/project/${projectId}/branch`, {
-          method: "POST",
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ branch }),
-        }),
-      ),
+    mutationFn: (branch: string) =>
+      fetchJson<{ status: "ready" }>(projectApi(projectId, "/branch"), {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ branch }),
+      }),
     onMutate: () => {
       setError(undefined);
     },
@@ -444,19 +392,11 @@ function ProjectOverviewPage() {
     ? "unknown"
     : sandboxRuntimeStatusQuery.data?.status;
   const effectiveSandboxRuntimeStatus =
-    sandboxRuntimeStatusOverride?.projectId === projectId
-      ? sandboxRuntimeStatusOverride.status
-      : refreshedSandboxRuntimeStatus ?? project?.sandboxRuntimeStatus;
+    sandboxRuntimeStatusOverride ?? refreshedSandboxRuntimeStatus ?? project?.sandboxRuntimeStatus;
   const isCheckingSandboxRuntime = sandboxRuntimeStatusQuery.isFetching;
   const isSandboxStarted = effectiveSandboxRuntimeStatus === "started";
-  const hasConnectedModelProvider = codexStatusQuery.data?.connected === true || grokStatusQuery.data?.connected === true;
-  const codexPromptIssue: CodexPromptConnectionIssue | undefined =
-    project?.sandboxStatus === "ready" && !hasConnectedModelProvider && (codexStatusQuery.isError || grokStatusQuery.isError)
-      ? "unavailable"
-      : project?.sandboxStatus === "ready" && codexStatusQuery.data?.connected === false && grokStatusQuery.data?.connected === false
-        ? "disconnected"
-        : undefined;
-  const promptReady = Boolean(project && project.sandboxStatus === "ready" && hasConnectedModelProvider && selectedModel);
+  const modelConnectionIssue = project?.sandboxStatus === "ready" ? modelProviders.issue : undefined;
+  const promptReady = Boolean(project && project.sandboxStatus === "ready" && modelProviders.connected && selectedModel);
   const promptControlsDisabled = !promptReady
     || isCreatingThread
     || !isSandboxStarted
@@ -629,13 +569,12 @@ function ProjectOverviewPage() {
   useEffect(() => {
     if (
       selectedModelChoice &&
-      codexStatusQuery.data?.models !== undefined &&
-      grokStatusQuery.data?.models !== undefined &&
+      modelProviders.modelsLoaded &&
       !modelOptions.some((option) => option.key === selectedModelChoice)
     ) {
       setSelectedModelChoice(undefined);
     }
-  }, [codexStatusQuery.data?.models, grokStatusQuery.data?.models, modelOptions, selectedModelChoice]);
+  }, [modelProviders.modelsLoaded, modelOptions, selectedModelChoice]);
 
   const startThread = useCallback(async (initialPrompt?: string) => {
     if (!project || !promptReady) return;
@@ -646,7 +585,7 @@ function ProjectOverviewPage() {
       const uploadedImages = await resolvePromptImages();
       const threadId = await createThread({
         projectId,
-        title: "New thread",
+        title: DEFAULT_THREAD_TITLE,
         demoEnabled: effectiveDemoEnabled,
         workspaceMode,
         agentProvider: selectedModel?.provider,
@@ -654,10 +593,7 @@ function ProjectOverviewPage() {
         agentReasoningEffort: selectedReasoningEffort,
       });
       if (uploadedImages.length > 0) {
-        window.sessionStorage.setItem(
-          threadPromptHandoffKey(threadId),
-          JSON.stringify({ text: prompt, files: uploadedImages }),
-        );
+        writeThreadPromptHandoff(threadId, { text: prompt, files: uploadedImages });
       }
       const navigation = buildThreadStartNavigation({
         projectId,
@@ -709,7 +645,7 @@ function ProjectOverviewPage() {
       const result = isSandboxStarted
         ? await stopSandbox({ projectId })
         : await startSandbox({ projectId });
-      setSandboxRuntimeStatusOverride({ projectId, status: result.status });
+      setSandboxRuntimeStatusOverride(result.status);
       if (result.status === "started") {
         await sandboxBranchQuery.refetch();
       }
@@ -777,7 +713,7 @@ function ProjectOverviewPage() {
       }
     }
 
-    setSelectedBranchOverride({ projectId, branch });
+    setSelectedBranchOverride(branch);
     mutateSwitchBranch(branch);
   }, [checkoutOpenThreads.length, currentBranch, project, projectId, mutateSwitchBranch]);
 
@@ -803,7 +739,6 @@ function ProjectOverviewPage() {
                 <>
                   <div className="flex flex-1 flex-col items-center justify-center px-5 py-16 sm:px-8">
                     <div className="w-full max-w-[600px]">
-                      {/* Heading */}
                       <div className="mb-6 text-center">
                         <h1 className="type-feature-heading text-foreground">
                           What do you want to work on?
@@ -904,7 +839,7 @@ function ProjectOverviewPage() {
                             : "border-border/55 hover:border-border/70"
                             }`}
                         >
-                          <CodexPromptConnectionLine issue={codexPromptIssue} className="rounded-t-[var(--radius-xxl)] border-b-border/40 bg-transparent px-3.5" />
+                          <ModelConnectionNotice issue={modelConnectionIssue} className="rounded-t-[var(--radius-xxl)] border-b-border/40 bg-transparent px-3.5" />
                           {promptImages.length > 0 ? (
                             <div className="flex flex-wrap gap-2 px-3.5 pt-3">
                               {promptImages.map((image) => (

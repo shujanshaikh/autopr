@@ -9,7 +9,6 @@ const flow = {
   flowId: "flow-1",
   userCode: "ABCD-EFGH",
   verificationUrl: "https://x.ai/device?code=ABCD-EFGH",
-  verificationUri: "https://x.ai/device",
   expiresAt: Date.now() + 600_000,
   intervalMs: 60_000,
 };
@@ -28,16 +27,27 @@ afterEach(() => {
 describe("GrokConnectPanel", () => {
   it("resumes a pending authorization after returning to the app", async () => {
     const first = render(
-      <GrokConnectPanel active status={{ connected: false }} onStatusChange={() => undefined} />,
+      <GrokConnectPanel status={{ connected: false }} onStatusChange={() => undefined} />,
     );
     fireEvent.click(screen.getByRole("button", { name: "Connect Grok" }));
     await screen.findByText("Finish in Grok");
-    expect(window.localStorage.getItem("autopr:grok-device-flow")).toContain("flow-1");
 
     first.unmount();
-    render(<GrokConnectPanel active status={{ connected: false }} onStatusChange={() => undefined} />);
+    render(<GrokConnectPanel status={{ connected: false }} onStatusChange={() => undefined} />);
 
     await waitFor(() => expect(screen.getByText("Finish in Grok")).toBeTruthy());
     expect(screen.getByText("ABCD-EFGH")).toBeTruthy();
+  });
+
+  it("drops a stored authorization the server no longer knows", async () => {
+    window.localStorage.setItem("autopr:grok-device-flow", JSON.stringify({ ...flow, intervalMs: 1 }));
+    vi.stubGlobal("fetch", vi.fn(async () => Response.json({ error: "Unknown flow." }, { status: 404 })));
+    const onStatusChange = vi.fn();
+
+    render(<GrokConnectPanel status={{ connected: false }} onStatusChange={onStatusChange} />);
+
+    await waitFor(() => expect(onStatusChange).toHaveBeenCalled());
+    expect(screen.getByRole("button", { name: "Connect Grok" })).toBeTruthy();
+    expect(screen.queryByRole("alert")).toBeNull();
   });
 });

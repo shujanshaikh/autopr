@@ -1,22 +1,18 @@
 import { api } from "@autopr/backend/convex/_generated/api";
 import type { ThreadGitStatus } from "@autopr/backend/convex/lib/gitStatus";
+import { resolveThreadGitActions, type ThreadGitAction } from "@autopr/backend/convex/lib/threadGitActions";
 import { useQueryClient } from "@tanstack/react-query";
 import { useQuery } from "convex/react";
 import { useCallback, useMemo } from "react";
 
-import { WebRequestError, webRequest } from "../api/web";
+import { threadApi } from "@autopr/shared/web-api";
 import { useAuth } from "../auth/AuthProvider";
-import {
-  createOperationId,
-  createsPullRequest,
-  resolveThreadGitActions,
-  type ThreadGitAction,
-} from "../lib/gitActions";
+import { newId } from "../lib/newId";
 import { useWebQuery } from "./useWebQuery";
 
 type GitStatusResponse = { status: ThreadGitStatus };
 
-export type GitActionResult = {
+type GitActionResult = {
   operationId?: string;
   status?: string;
   branch?: string;
@@ -26,17 +22,30 @@ export type GitActionResult = {
   number?: number;
 };
 
-export type GitActionInput = {
+type GitActionInput = {
   action: Exclude<ThreadGitAction, "view_pr">;
   operationId?: string;
   commitMessage?: string;
-  pullRequestTitle?: string;
-  pullRequestBody?: string;
-  pullRequestDraft?: boolean;
 };
 
+/** Prefix of every thread's Git status query in the project. */
+export function projectGitStatusKey(projectId: string) {
+  return ["git-status", projectId] as const;
+}
+
 export function threadGitStatusKey(projectId: string, threadId: string) {
-  return ["git-status", projectId, threadId] as const;
+  return [...projectGitStatusKey(projectId), threadId] as const;
+}
+
+export function useThreadGitStatus(projectId: string, threadId: string, { enabled = true } = {}) {
+  return useWebQuery<GitStatusResponse>(
+    threadGitStatusKey(projectId, threadId),
+    threadApi(projectId, threadId, "?gitStatus=1"),
+    {
+      enabled,
+      staleTime: 5_000,
+    },
+  );
 }
 
 /**
@@ -48,21 +57,12 @@ export function threadGitStatusKey(projectId: string, threadId: string) {
  * `gitOperations` record, which Convex keeps live across screens.
  */
 export function useThreadGit(projectId: string, threadId: string) {
-  const { getAccessToken } = useAuth();
+  const { authedRequest } = useAuth();
   const queryClient = useQueryClient();
   const thread = useQuery(api.threads.get, { threadId });
   const latestOperation = useQuery(api.threads.getLatestGitOperation, { threadId });
   const operationRunning = latestOperation?.status === "running";
-  const statusKey = threadGitStatusKey(projectId, threadId);
-  const statusQuery = useWebQuery<GitStatusResponse>(
-    statusKey,
-    `/api/project/${encodeURIComponent(projectId)}/thread/${encodeURIComponent(threadId)}?gitStatus=1&refresh=1`,
-    {
-      staleTime: 5_000,
-      refetchInterval: false,
-      retry: false,
-    },
-  );
+  const statusQuery = useThreadGitStatus(projectId, threadId);
 
   const status = statusQuery.data?.status;
   const resolution = useMemo(() => resolveThreadGitActions(status), [status]);
@@ -75,49 +75,21 @@ export function useThreadGit(projectId: string, threadId: string) {
       : undefined;
 
   const run = useCallback(async (input: GitActionInput): Promise<GitActionResult> => {
-    const operationId = input.operationId ?? createOperationId();
-    const usesPullRequestEndpoint = createsPullRequest(input.action)
-      && (input.pullRequestTitle || input.pullRequestBody || input.pullRequestDraft !== undefined);
-    const path = `/api/project/${encodeURIComponent(projectId)}/thread/${encodeURIComponent(threadId)}${
-      usesPullRequestEndpoint ? "/pull-request" : ""
-    }`;
+    const path = threadApi(projectId, threadId);
     const body = JSON.stringify({
       action: input.action,
-      operationId,
-      ...(usesPullRequestEndpoint
-        ? {
-            ...(input.pullRequestTitle ? { title: input.pullRequestTitle } : {}),
-            ...(input.pullRequestBody ? { body: input.pullRequestBody } : {}),
-            ...(input.pullRequestDraft === undefined ? {} : { draft: input.pullRequestDraft }),
-          }
-        : input.commitMessage ? { commitMessage: input.commitMessage } : {}),
+      operationId: input.operationId ?? newId(),
+      ...(input.commitMessage ? { commitMessage: input.commitMessage } : {}),
     });
 
-    const send = async (token: string) => await webRequest<GitActionResult>(path, token, {
-      method: "POST",
-      body,
-    });
-
-    const token = await getAccessToken();
-    if (!token) throw new Error("Sign in to continue.");
     try {
-      return await send(token);
-    } catch (error) {
-      if (!(error instanceof WebRequestError) || error.status !== 401) throw error;
-      const refreshed = await getAccessToken(true);
-      if (!refreshed) throw error;
-      return await send(refreshed);
+      return await authedRequest<GitActionResult>(path, { method: "POST", body, timeoutMs: null });
     } finally {
       // Invalidate through the app-scoped client so the refresh still happens
       // when the screen that started the action has already been dismissed.
-      await queryClient.invalidateQueries({ queryKey: statusKey }).catch(() => undefined);
+      await queryClient.invalidateQueries({ queryKey: threadGitStatusKey(projectId, threadId) });
     }
-  }, [getAccessToken, projectId, queryClient, statusKey, threadId]);
-
-  const { refetch: refetchStatus } = statusQuery;
-  const refresh = useCallback(async () => {
-    await refetchStatus();
-  }, [refetchStatus]);
+  }, [authedRequest, projectId, queryClient, threadId]);
 
   return {
     status,
@@ -130,6 +102,6 @@ export function useThreadGit(projectId: string, threadId: string) {
     isLoading: statusQuery.isLoading,
     error: statusQuery.error,
     run,
-    refresh,
+    refresh: statusQuery.refetch,
   };
 }

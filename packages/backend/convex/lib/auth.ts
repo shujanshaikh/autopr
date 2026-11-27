@@ -1,10 +1,12 @@
+import type { Auth } from "convex/server";
 import { ConvexError } from "convex/values";
 
-import type { MutationCtx, QueryCtx } from "../_generated/server";
+import type { QueryCtx } from "../_generated/server";
 
-type AuthenticatedCtx = QueryCtx | MutationCtx;
+type DbCtx = { db: QueryCtx["db"] };
+type OwnerCtx = DbCtx & { auth: Auth };
 
-export async function requireUserId(ctx: AuthenticatedCtx) {
+export async function requireUserId(ctx: { auth: Auth }) {
   const identity = await ctx.auth.getUserIdentity();
 
   if (!identity) {
@@ -13,3 +15,36 @@ export async function requireUserId(ctx: AuthenticatedCtx) {
 
   return identity.subject;
 }
+
+export async function findOwnedThread(ctx: DbCtx, threadId: string, authorId: string) {
+  const thread = await ctx.db
+    .query("threads")
+    .withIndex("by_thread_id", (q) => q.eq("threadId", threadId))
+    .unique();
+  return thread?.authorId === authorId ? thread : null;
+}
+
+export async function findOwnedProject(ctx: DbCtx, projectId: string, authorId: string) {
+  const project = await ctx.db
+    .query("projects")
+    .withIndex("by_project_id", (q) => q.eq("projectId", projectId))
+    .unique();
+  return project?.authorId === authorId ? project : null;
+}
+
+/**
+ * Loads a thread the caller owns. Internal functions pass the author they
+ * already authenticated; public ones omit it to use the signed-in user.
+ */
+export async function requireOwnedThread(ctx: OwnerCtx, threadId: string, authorId?: string) {
+  const thread = await findOwnedThread(ctx, threadId, authorId ?? await requireUserId(ctx));
+  if (!thread) throw new ConvexError({ code: "UNAUTHORIZED" });
+  return thread;
+}
+
+export async function requireOwnedProject(ctx: OwnerCtx, projectId: string, authorId?: string) {
+  const project = await findOwnedProject(ctx, projectId, authorId ?? await requireUserId(ctx));
+  if (!project) throw new ConvexError({ code: "UNAUTHORIZED" });
+  return project;
+}
+

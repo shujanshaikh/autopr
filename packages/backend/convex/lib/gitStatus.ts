@@ -64,6 +64,17 @@ export const threadGitStatusValidator = v.object({
   remoteCheckedAt: v.optional(v.number()),
 });
 
+export const gitStatusInvalidationReasonValidator = v.union(
+  v.literal("agent_changes"),
+  v.literal("worktree_created"),
+  v.literal("commit"),
+  v.literal("pull_rebase"),
+  v.literal("push"),
+  v.literal("pull_request"),
+  v.literal("sandbox_reconnect"),
+  v.literal("manual"),
+);
+
 export type GitRemoteStatus = Infer<typeof gitRemoteStatusValidator>;
 export type GitStatusKind = Infer<typeof gitStatusKindValidator>;
 export type GitChangedFile = Infer<typeof gitChangedFileValidator>;
