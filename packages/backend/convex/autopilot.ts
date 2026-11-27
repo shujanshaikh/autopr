@@ -68,6 +68,7 @@ export const settleWake = mutation({
           ...state,
           handledWakeKeys: state.handledWakeKeys.filter((key) => key !== args.key),
           turns: Math.max(0, state.turns - 1),
+          automaticTurns: Math.max(0, state.automaticTurns - 1),
           pendingWake: true,
           updatedAt: now,
         }
@@ -97,6 +98,7 @@ export const setEnabled = mutation({
           pendingWake: undefined,
           handledWakeKeys: [],
           turns: 0,
+          automaticTurns: 0,
           feedbackCursor: new Date(now).toISOString(),
           updatedAt: now,
         },

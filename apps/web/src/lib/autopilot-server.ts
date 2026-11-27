@@ -11,7 +11,7 @@ import { nanoid } from "nanoid";
 
 import { startThreadAgentTurn } from "#/lib/agent-turn-start-server";
 import { ApiError, readySandbox, resolveThreadWorkspace } from "#/lib/api-route-server";
-import { triggerAutopilotRecheck } from "#/lib/autopilot-trigger";
+import { triggerAutopilotForPullRequest, triggerAutopilotRecheck } from "#/lib/autopilot-trigger";
 import { autopilotWakeText, observePullRequest, type PullRequestSnapshot } from "#/lib/autopilot-wake";
 import { ConvexServer } from "#/lib/convex-server";
 import { GithubApi } from "#/lib/github-api";
@@ -24,11 +24,13 @@ import { WorkOSSession } from "#/lib/workos-session";
 export interface AutopilotPullRequest {
   readonly repository: string;
   readonly number: number;
+  readonly mergeabilityRecheck?: number;
 }
 
 export interface AutopilotCommit {
   readonly repository: string;
   readonly sha: string;
+  readonly deliveryId: string;
 }
 
 export interface AutopilotThread {
@@ -89,7 +91,9 @@ const fetchBaseBranch = Effect.fn("autopilot.fetchBaseBranch")(function* (projec
   ));
 });
 
-const attemptWake = Effect.fn("autopilot.attemptWake")(function* (threadId: string) {
+const MAX_MERGEABILITY_RECHECKS = 3;
+
+const attemptWake = Effect.fn("autopilot.attemptWake")(function* (threadId: string, mergeabilityRecheck: number) {
   const convex = yield* ConvexServer;
   const thread = yield* convex.query(api.threads.get, { threadId });
   if (!thread?.autopilot?.enabled) return;
@@ -103,8 +107,12 @@ const attemptWake = Effect.fn("autopilot.attemptWake")(function* (threadId: stri
     readiness: observed.readiness,
     candidates: observed.candidates,
   });
-  if (observed.readiness.status === "waiting" && observed.readiness.reason === "mergeability") {
-    yield* Effect.tryPromise(() => triggerAutopilotRecheck(target, observed.headSha)).pipe(
+  if (
+    observed.readiness.status === "waiting"
+    && observed.readiness.reason === "mergeability"
+    && mergeabilityRecheck < MAX_MERGEABILITY_RECHECKS
+  ) {
+    yield* Effect.tryPromise(() => triggerAutopilotRecheck(target, observed.headSha, mergeabilityRecheck + 1)).pipe(
       Effect.catch((error) => Effect.logWarning("Autopilot could not schedule a mergeability recheck", error)),
     );
   }
@@ -142,25 +150,41 @@ const attemptWake = Effect.fn("autopilot.attemptWake")(function* (threadId: stri
   yield* settle("failed");
 });
 
-const wakeThread = (threadId: string) =>
-  Effect.flatMap(attemptWake(threadId), (result) => result === "retry" ? Effect.asVoid(attemptWake(threadId)) : Effect.void);
+const wakeThread = (threadId: string, mergeabilityRecheck: number) =>
+  Effect.flatMap(
+    attemptWake(threadId, mergeabilityRecheck),
+    (result) => result === "retry" ? Effect.asVoid(attemptWake(threadId, mergeabilityRecheck)) : Effect.void,
+  );
 
-const wakeThreadAs = (thread: AutopilotThread) =>
-  wakeThread(thread.threadId).pipe(asOwner(thread), logFailure("Autopilot could not wake the thread"));
+const wakeThreadAs = (thread: AutopilotThread, mergeabilityRecheck = 0) =>
+  wakeThread(thread.threadId, mergeabilityRecheck).pipe(asOwner(thread), logFailure("Autopilot could not wake the thread"));
 
 export const runAutopilotForPullRequest = Effect.fn("runAutopilotForPullRequest")(function* (target: AutopilotPullRequest) {
-  const threads = yield* ConvexServer.use((convex) => convex.query(api.autopilot.threadsForPullRequest, target)).pipe(
-    actingAs(WorkOSSession.layerServer),
-  );
-  yield* Effect.forEach(threads, wakeThreadAs, { discard: true });
+  const threads = yield* ConvexServer.use((convex) => convex.query(api.autopilot.threadsForPullRequest, {
+    repository: target.repository,
+    number: target.number,
+  })).pipe(actingAs(WorkOSSession.layerServer));
+  yield* Effect.forEach(threads, (thread) => wakeThreadAs(thread, target.mergeabilityRecheck), { discard: true });
 });
 
 export const runAutopilotForCommit = Effect.fn("runAutopilotForCommit")(function* (commit: AutopilotCommit) {
   const token = yield* GithubApp.use((app) => app.pullRequestReadToken(commit.repository));
   const { owner, repo } = repositoryCoordinates(commit.repository);
   const numbers = yield* GithubApi.use((github) => github.commitPullRequests(token, owner, repo, commit.sha));
-  yield* Effect.forEach(numbers, (number) => runAutopilotForPullRequest({ repository: commit.repository, number }), { discard: true });
+  yield* Effect.forEach(
+    numbers,
+    (number) => Effect.tryPromise(() => triggerAutopilotForPullRequest({ repository: commit.repository, number }, commit.deliveryId)),
+    { discard: true },
+  );
 });
+
+const releaseAutopilotPublish = (finished: AutopilotRunFinished) =>
+  ConvexServer.use((convex) => convex.mutation(api.threads.endGitMutation, {
+    threadId: finished.threadId,
+    mutationId: autopilotPublishOperationId(finished.runId),
+  })).pipe(Effect.catch((error) => Effect.logError("Autopilot could not release the publish lease", error)));
+
+export const releaseAutopilotPublishAs = (finished: AutopilotRunFinished) => releaseAutopilotPublish(finished).pipe(asOwner(finished));
 
 const publishAutomaticTurn = Effect.fn("autopilot.publishAutomaticTurn")(function* (finished: AutopilotRunFinished) {
   const convex = yield* ConvexServer;
@@ -171,13 +195,13 @@ const publishAutomaticTurn = Effect.fn("autopilot.publishAutomaticTurn")(functio
   if (!project || !thread.autopilot?.enabled || thread.autopilot.automaticAssistantMessageId !== finished.assistantMessageId) {
     return yield* convex.mutation(api.threads.endGitMutation, { threadId: finished.threadId, mutationId: operationId });
   }
-  const response = yield* runThreadGitWorkflow({
+  const response = yield* Effect.flatMap(readySandbox(project), (sandbox) => runThreadGitWorkflow({
     request: autopilotRequest(),
     project,
     thread,
-    sandbox: yield* readySandbox(project),
+    sandbox,
     input: { operationId, action: "commit_push" },
-  });
+  })).pipe(Effect.onError(() => releaseAutopilotPublish(finished)));
   if (!response.ok) yield* Effect.logWarning("Autopilot did not publish the turn", response.status, yield* Effect.promise(() => response.text()));
 });
 

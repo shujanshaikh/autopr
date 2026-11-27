@@ -5,13 +5,14 @@ import { streamText } from "ai";
 import { Cause, Effect, Exit, Predicate, Schedule, Schema, Stream } from "effect";
 
 import { revokeAgentModelGrant } from "#/lib/agent-auth-runtime-server";
-import type { AutopilotRunFinished } from "#/lib/autopilot-server";
+import { type AutopilotRunFinished, releaseAutopilotPublishAs } from "#/lib/autopilot-server";
 import { triggerAutopilotAfterRun } from "#/lib/autopilot-trigger";
 import { agentRunIssueFromError } from "#/lib/agent-run-issue";
 import { makeAgentTurn, makeAgentTurnTools } from "#/lib/agent-turn";
 import { finalizeAgentUIMessageStream } from "#/lib/agent-ui-stream";
 import { cachedUntilFailure } from "#/lib/workos-vault-store";
 import { responseMessagesToAssistantParts } from "#/lib/chat-messages";
+import { ServerRuntime } from "#/lib/server-runtime";
 import {
   AGENT_TASK_ID,
   type AgentTaskOptions,
@@ -46,7 +47,13 @@ const continueAutopilot = (followUp: AutopilotRunFinished | null) =>
   followUp
     ? Effect.tryPromise(() => triggerAutopilotAfterRun(followUp)).pipe(
         Effect.retry({ times: 3, schedule: Schedule.exponential("1 second") }),
-        Effect.catch((error) => Effect.logError("Failed to continue autopilot after the run", error)),
+        Effect.catch((error) => Effect.logError("Failed to continue autopilot after the run", error).pipe(
+          Effect.andThen(followUp.automatic
+            ? Effect.tryPromise(() => ServerRuntime.runPromise(releaseAutopilotPublishAs(followUp))).pipe(
+                Effect.catch((releaseError) => Effect.logError("Failed to release the autopilot publish lease", releaseError)),
+              )
+            : Effect.void),
+        )),
       )
     : Effect.void;
 

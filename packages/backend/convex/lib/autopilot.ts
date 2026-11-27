@@ -3,6 +3,7 @@ import { type Infer, v } from "convex/values";
 import type { Doc } from "../_generated/dataModel";
 
 export const AUTOPILOT_MAX_TURNS_PER_HEAD = 3;
+export const AUTOPILOT_MAX_AUTOMATIC_TURNS = 6;
 const MAX_HANDLED_WAKE_KEYS = 20;
 
 export const autopilotWakeKindValidator = v.union(v.literal("conflict"), v.literal("ci"), v.literal("review"));
@@ -32,6 +33,7 @@ export const autopilotStateValidator = v.object({
   feedbackCursor: v.string(),
   turns: v.number(),
   turnsHeadSha: v.optional(v.string()),
+  automaticTurns: v.number(),
   automaticAssistantMessageId: v.optional(v.string()),
   updatedAt: v.number(),
 });
@@ -72,6 +74,7 @@ export function initialAutopilotState(options: {
     handledWakeKeys: [],
     feedbackCursor: new Date(options.now).toISOString(),
     turns: 0,
+    automaticTurns: 0,
     updatedAt: options.now,
   };
 }
@@ -121,7 +124,9 @@ export function decideAutopilotWake(state: AutopilotState, observation: {
   if (!wake) return { action: "none" };
   if (observation.runActive) return { action: "queue" };
   const turnsOnHead = state.turnsHeadSha === observation.headSha ? state.turns : 0;
-  if (turnsOnHead >= AUTOPILOT_MAX_TURNS_PER_HEAD) return { action: "needs_user" };
+  if (turnsOnHead >= AUTOPILOT_MAX_TURNS_PER_HEAD || state.automaticTurns >= AUTOPILOT_MAX_AUTOMATIC_TURNS) {
+    return { action: "needs_user" };
+  }
   return { action: "start", wake };
 }
 
@@ -148,6 +153,7 @@ export function observedAutopilotState(state: AutopilotState, observation: {
     handledWakeKeys: [...state.handledWakeKeys, decision.wake.key].slice(-MAX_HANDLED_WAKE_KEYS),
     turns: turnsOnHead + 1,
     turnsHeadSha: headSha,
+    automaticTurns: state.automaticTurns + 1,
   };
 }
 
@@ -165,12 +171,11 @@ export function autopilotFollowUp(thread: Doc<"threads">, run: {
   canPublish: boolean;
 }) {
   const state = thread.autopilot;
-  if (!state?.enabled || run.outcome === "cancelled") return null;
+  if (!state?.enabled) return null;
   const { runId } = run;
-  const automatic = run.outcome === "succeeded"
-    && run.canPublish
-    && run.assistantMessageId !== undefined
-    && state.automaticAssistantMessageId === run.assistantMessageId;
+  const automaticRun = run.assistantMessageId !== undefined && state.automaticAssistantMessageId === run.assistantMessageId;
+  if (run.outcome === "cancelled" && (automaticRun || !state.pendingWake)) return null;
+  const automatic = run.outcome === "succeeded" && run.canPublish && automaticRun;
   return automatic || state.pendingWake
     ? {
         threadId: thread.threadId,

@@ -1,4 +1,5 @@
 import { task } from "@trigger.dev/sdk";
+import { Effect } from "effect";
 
 import {
   type AutopilotCommit,
@@ -16,16 +17,16 @@ export type AutopilotTaskPayload =
   | ({ type: "commit" } & AutopilotCommit)
   | ({ type: "run_finished" } & AutopilotRunFinished);
 
-const runAutopilot = (payload: AutopilotTaskPayload) => {
+const runAutopilot = Effect.fnUntraced(function* (payload: AutopilotTaskPayload) {
   switch (payload.type) {
     case "pull_request":
-      return runAutopilotForPullRequest(payload);
+      return yield* runAutopilotForPullRequest(payload);
     case "commit":
-      return runAutopilotForCommit(payload);
+      return yield* runAutopilotForCommit(payload);
     case "run_finished":
-      return runAutopilotAfterRun(payload);
+      return yield* runAutopilotAfterRun(payload);
   }
-};
+});
 
 export const autopilotTask = task<typeof AUTOPILOT_TASK_ID, AutopilotTaskPayload, { ok: true }>({
   id: AUTOPILOT_TASK_ID,

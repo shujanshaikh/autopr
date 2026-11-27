@@ -86,6 +86,7 @@ export type GithubPullRequestTimelineItem =
       kind: "comment" | "review" | "review-comment";
       createdAt: string;
       actor: GithubPullRequestActor;
+      association?: string;
       body: string;
       url: string;
       state?: string;
@@ -324,6 +325,7 @@ const IssueCommentBody = Schema.Struct({
   body: Schema.String,
   created_at: Schema.String,
   user: Actor,
+  author_association: Schema.optionalKey(Schema.String),
 });
 
 const ReviewBody = Schema.Struct({
@@ -333,6 +335,7 @@ const ReviewBody = Schema.Struct({
   state: Schema.String,
   submitted_at: Schema.NullOr(Schema.String),
   user: Actor,
+  author_association: Schema.optionalKey(Schema.String),
 });
 
 const ReviewCommentBody = Schema.Struct({
@@ -860,6 +863,7 @@ export class GithubApi extends Context.Service<GithubApi, {
           kind: "comment",
           createdAt: comment.created_at,
           actor: githubActor(comment.user),
+          association: comment.author_association,
           body: comment.body,
           url: comment.html_url,
         })),
@@ -868,6 +872,7 @@ export class GithubApi extends Context.Service<GithubApi, {
           kind: "review-comment",
           createdAt: comment.created_at,
           actor: githubActor(comment.user),
+          association: comment.author_association,
           body: comment.body,
           url: comment.html_url,
           path: comment.path,
@@ -878,6 +883,7 @@ export class GithubApi extends Context.Service<GithubApi, {
           kind: "review",
           createdAt: review.submitted_at,
           actor: githubActor(review.user),
+          association: review.author_association,
           body: review.body ?? "",
           url: review.html_url,
           state: review.state.toLowerCase(),

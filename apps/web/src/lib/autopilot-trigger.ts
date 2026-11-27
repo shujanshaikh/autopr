@@ -16,16 +16,16 @@ export async function triggerAutopilotForPullRequest(target: AutopilotPullReques
   });
 }
 
-export async function triggerAutopilotForCommit(commit: AutopilotCommit, deliveryId: string) {
-  return await tasks.trigger<typeof autopilotTask>(AUTOPILOT_TASK_ID, { type: "commit", ...commit }, {
+export async function triggerAutopilotForCommit(commit: Omit<AutopilotCommit, "deliveryId">, deliveryId: string) {
+  return await tasks.trigger<typeof autopilotTask>(AUTOPILOT_TASK_ID, { type: "commit", ...commit, deliveryId }, {
     idempotencyKey: await idempotencyKeys.create(["github-delivery", deliveryId], { scope: "global" }),
   });
 }
 
-export async function triggerAutopilotRecheck(target: AutopilotPullRequest, headSha: string) {
+export async function triggerAutopilotRecheck(target: AutopilotPullRequest, headSha: string, attempt: number) {
   const key = pullRequestKey(target.repository, target.number);
-  return await tasks.trigger<typeof autopilotTask>(AUTOPILOT_TASK_ID, { type: "pull_request", ...target }, {
-    idempotencyKey: await idempotencyKeys.create(["autopilot-mergeability", key, headSha], { scope: "global" }),
+  return await tasks.trigger<typeof autopilotTask>(AUTOPILOT_TASK_ID, { type: "pull_request", ...target, mergeabilityRecheck: attempt }, {
+    idempotencyKey: await idempotencyKeys.create(["autopilot-mergeability", key, headSha, String(attempt)], { scope: "global" }),
     concurrencyKey: key,
     delay: MERGEABILITY_RECHECK_DELAY,
   });

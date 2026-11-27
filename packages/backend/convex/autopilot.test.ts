@@ -136,6 +136,24 @@ describe("autopilot", () => {
     expect(thread().gitMutationId).toBeUndefined();
   });
 
+  it("hands back a wake queued behind a user turn the user stopped", async () => {
+    const { owner, thread } = context();
+    await created(owner, { threadId: "thread-1", branch: "feature", url: "u", number: 7 });
+    thread().currentRunId = "run-user";
+    await observed(owner, { threadId: "thread-1", feedbackCursor: cursorOf(thread), headSha: "a1", readiness: ciFailed, candidates: [ciWake] });
+    expect(await finished(owner, { ...grant, runId: "run-user", outcome: "cancelled" }))
+      .toMatchObject({ runId: "run-user", automatic: false });
+  });
+
+  it("resets the automatic-turn budget when the user sends a turn", async () => {
+    const { owner, thread } = context();
+    await created(owner, { threadId: "thread-1", branch: "feature", url: "u", number: 7 });
+    Object.assign(thread().autopilot as object, { automaticTurns: 6, needsUser: true });
+    await turn(owner, userTurn("user-1"));
+    expect(thread().autopilot).toMatchObject({ automaticTurns: 0 });
+    expect((thread().autopilot as { needsUser?: boolean }).needsUser).toBeUndefined();
+  });
+
   it("refuses a second turn while another start holds the reservation", async () => {
     const { owner } = context();
     await turn(owner, userTurn("user-1"));

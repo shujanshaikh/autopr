@@ -533,14 +533,16 @@ export const createTurn = mutation({
     });
 
     await ctx.db.patch(thread._id, {
-      ...(automatic && thread.autopilot
+      ...(thread.autopilot
         ? {
-            autopilot: {
-              ...thread.autopilot,
-              automaticAssistantMessageId: args.assistantMessageId,
-              feedbackCursor: automatic.feedbackCursor ?? thread.autopilot.feedbackCursor,
-              updatedAt: now,
-            },
+            autopilot: automatic
+              ? {
+                  ...thread.autopilot,
+                  automaticAssistantMessageId: args.assistantMessageId,
+                  feedbackCursor: automatic.feedbackCursor ?? thread.autopilot.feedbackCursor,
+                  updatedAt: now,
+                }
+              : { ...thread.autopilot, automaticTurns: 0, needsUser: undefined, updatedAt: now },
           }
         : {}),
       runReservation: { assistantMessageId: args.assistantMessageId, expiresAt: now + RUN_RESERVATION_MS },

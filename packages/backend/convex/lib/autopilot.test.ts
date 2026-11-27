@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vite-plus/test";
 
 import {
+  AUTOPILOT_MAX_AUTOMATIC_TURNS,
   AUTOPILOT_MAX_TURNS_PER_HEAD,
   autopilotStatus,
   autopilotWakeCandidates,
@@ -89,6 +90,27 @@ describe("decideAutopilotWake", () => {
       candidates: autopilotWakeCandidates({ readiness: ciFailed, headSha: "b2" }),
       runActive: false,
     })).toMatchObject({ action: "start" });
+  });
+
+  it("asks for the user after too many automatic turns even when each one pushed a new head", () => {
+    let current = state;
+    for (let turn = 0; turn < AUTOPILOT_MAX_AUTOMATIC_TURNS; turn += 1) {
+      const headSha = `h${turn}`;
+      const decision = decideAutopilotWake(current, {
+        headSha,
+        readiness: ciFailed,
+        candidates: autopilotWakeCandidates({ readiness: ciFailed, headSha }),
+        runActive: false,
+      });
+      expect(decision).toMatchObject({ action: "start" });
+      current = observedAutopilotState(current, { headSha, readiness: ciFailed, decision, now: turn });
+    }
+    expect(decideAutopilotWake(current, {
+      headSha: "next",
+      readiness: ciFailed,
+      candidates: autopilotWakeCandidates({ readiness: ciFailed, headSha: "next" }),
+      runActive: false,
+    })).toEqual({ action: "needs_user" });
   });
 
   it("lets a new head wake even if the previous head needed the user", () => {
