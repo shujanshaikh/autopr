@@ -143,7 +143,7 @@ Verification:
 - For a bug, reproduce it before changing code and show the failing output.
 - When the repository has a test setup, add or update a focused test that fails before your change and passes after it. Run it both ways.
 - Then run the repository's own checks for what you touched, such as tests, type checks, and lint, with its package manager and scripts.
-- For a UI change, save browser screenshots of the result as PNG files in ${WORKSPACE_ARTIFACTS_DIR}/. Git ignores that directory and pull requests attach its images. ${screenshotMethod(selectedTools)}
+- For a UI change, save browser screenshots of the result as PNG files in the screenshots directory named in <environment>. Git ignores everything under ${WORKSPACE_ARTIFACTS_DIR}/, and pull requests attach that directory's images. ${screenshotMethod(selectedTools)}
 - Do not start long-lived processes unless a preview, screenshot, or demo needs them. Start them with start_process, inspect their logs, and stop them when finished.
 - If you cannot verify something, say exactly what was not run and why.
 
@@ -189,7 +189,7 @@ function isAgentToolName(name: string): name is AgentToolName {
 }
 
 function screenshotMethod(selectedTools: AgentToolName[]): string {
-  const save = `Save them with a headless browser through run, for example google-chrome --headless=new --window-size=1280,800 --screenshot="$PWD/${WORKSPACE_ARTIFACTS_DIR}/<name>.png" <url>, or with the repository's own browser test setup.`;
+  const save = `Save them with a headless browser through run, for example google-chrome --headless=new --window-size=1280,800 --screenshot="$PWD/<screenshots directory>/<name>.png" <url>, or with the repository's own browser test setup.`;
   return selectedTools.includes("computer") ? `Inspect the UI with computer, which does not write files. ${save}` : save;
 }
 

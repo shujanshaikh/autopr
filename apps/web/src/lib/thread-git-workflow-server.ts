@@ -10,7 +10,7 @@ import {
 import { resolveGithubPullRequestHead } from "@autopr/backend/convex/lib/githubPullRequest";
 import { withScreenshotsSection } from "@autopr/backend/convex/lib/screenshotArtifacts";
 import { DEFAULT_THREAD_TITLE } from "@autopr/backend/convex/lib/threadWorktree";
-import { Clock, Effect, Exit, Redacted, Schema } from "effect";
+import { Clock, Duration, Effect, Exit, Redacted, Schema } from "effect";
 import type { HttpServerRequest } from "effect/http";
 
 import {
@@ -52,6 +52,8 @@ import {
 } from "#/lib/sandbox-git-server";
 import { ThreadGitMutationConflictError, threadGitLock } from "#/lib/thread-git-mutation-server";
 import { Unauthorized, WorkOSSession } from "#/lib/workos-session";
+
+const SCREENSHOT_UPLOAD_TIMEOUT = Duration.seconds(30);
 
 type MetadataServices = Effect.Services<ReturnType<typeof generatePullRequestContent>>;
 
@@ -431,6 +433,7 @@ export const runThreadGitWorkflow = Effect.fn("runThreadGitWorkflow")(function* 
                 template: context.template,
               });
           const screenshots = yield* convex.action(api.recordingArtifactActions.uploadScreenshots, { projectId, threadId }).pipe(
+            Effect.timeout(SCREENSHOT_UPLOAD_TIMEOUT),
             Effect.catch((error) =>
               Effect.logWarning("Could not attach screenshots to the pull request", error).pipe(Effect.as([]))),
           );

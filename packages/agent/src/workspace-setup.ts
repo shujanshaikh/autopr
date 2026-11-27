@@ -14,7 +14,7 @@ export type WorkspaceSetup =
   | { readonly status: "failed"; readonly exitCode: number; readonly logPath?: string; readonly output: string };
 
 const SETUP_COMMAND = [
-  `mkdir -p ${WORKSPACE_ARTIFACTS_DIR} && printf '*\\n' > ${WORKSPACE_ARTIFACTS_DIR}/.gitignore`,
+  `mkdir -p ${WORKSPACE_ARTIFACTS_DIR} && { [ -e ${WORKSPACE_ARTIFACTS_DIR}/.gitignore ] || printf '*\\n' > ${WORKSPACE_ARTIFACTS_DIR}/.gitignore; }`,
   `setup=${WORKSPACE_SETUP_PATH}`,
   `if [ ! -f "$setup" ]; then echo none; exit 0; fi`,
   `dir=$(git rev-parse --absolute-git-dir) || exit 1`,

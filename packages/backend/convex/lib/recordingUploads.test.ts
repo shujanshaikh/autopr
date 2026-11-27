@@ -128,7 +128,7 @@ describe("screenshot upload", () => {
       store: (key, _body, options) => Effect.sync(() => { stored.push({ key, type: options.type }); }),
       delete: () => Effect.void,
     }));
-    const directory = "/home/daytona/worktrees/widget/thread-1/.autopr/artifacts";
+    const directory = "/home/daytona/worktrees/widget/thread-1/.autopr/artifacts/thread-1";
     const read = vi.fn(async (path: string) => {
       if (path.endsWith("broken.png")) throw new Error("gone");
       return new Uint8Array([1, 2, 3]);

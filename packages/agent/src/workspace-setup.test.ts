@@ -46,7 +46,8 @@ describe("runWorkspaceSetup", () => {
   it.effect("keeps the artifacts directory out of Git even without a setup file", () => Effect.gen(function* () {
     const { dir } = repo();
     yield* setupIn(dir);
-    writeFileSync(join(dir, ".autopr/artifacts/after.png"), "png");
+    mkdirSync(join(dir, ".autopr/artifacts/thread-1"));
+    writeFileSync(join(dir, ".autopr/artifacts/thread-1/after.png"), "png");
 
     expect(sh("git status --porcelain --untracked-files=all", dir).stdout).toBe("");
     expect(sh("git add --all -- . && git diff --cached --name-only", dir).stdout).toBe("");

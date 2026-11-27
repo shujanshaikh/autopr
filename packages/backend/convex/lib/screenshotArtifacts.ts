@@ -1,4 +1,4 @@
-import { WORKSPACE_ARTIFACTS_DIR } from "@autopr/shared/workspace-artifacts";
+import { threadArtifactsDir } from "@autopr/shared/workspace-artifacts";
 
 export const MAX_PR_SCREENSHOTS = 6;
 export const MAX_PR_SCREENSHOT_BYTES = 5 * 1024 * 1024;
@@ -13,10 +13,10 @@ const CONTENT_TYPES = new Map([
   ["webp", "image/webp"],
 ]);
 
-export type ScreenshotFile = { fileName: string; contentType: string; sizeBytes: number };
+export type ScreenshotFile = { fileName: string; contentType: string };
 
-export function artifactsDirectory(worktreePath: string) {
-  return `${worktreePath.replace(/\/+$/, "")}/${WORKSPACE_ARTIFACTS_DIR}`;
+export function artifactsDirectory(worktreePath: string, threadId: string) {
+  return `${worktreePath.replace(/\/+$/, "")}/${threadArtifactsDir(threadId)}`;
 }
 
 export function selectScreenshots(
@@ -28,11 +28,11 @@ export function selectScreenshots(
       const extension = /\.([a-z0-9]+)$/i.exec(fileName)?.[1]?.toLowerCase();
       const contentType = extension && CONTENT_TYPES.get(extension);
       if (file.type !== "file" || !contentType || file.size <= 0 || file.size > MAX_PR_SCREENSHOT_BYTES) return [];
-      return [{ fileName, contentType, sizeBytes: file.size, modifiedAt: file.modifiedAt }];
+      return [{ fileName, contentType, modifiedAt: file.modifiedAt }];
     })
     .sort((left, right) => left.modifiedAt - right.modifiedAt || left.fileName.localeCompare(right.fileName))
     .slice(-MAX_PR_SCREENSHOTS)
-    .map(({ fileName, contentType, sizeBytes }) => ({ fileName, contentType, sizeBytes }));
+    .map(({ fileName, contentType }) => ({ fileName, contentType }));
 }
 
 export function isScreenshotId(value: string) {

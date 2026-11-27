@@ -107,7 +107,8 @@ describe("buildSandboxAgentSystemPrompt", () => {
     expect(prompt).toContain("For a bug, reproduce it before changing code and show the failing output.");
     expect(prompt).toContain("add or update a focused test that fails before your change and passes after it");
     expect(prompt).toContain("run the repository's own checks");
-    expect(prompt).toContain("save browser screenshots of the result as PNG files in .autopr/artifacts/");
+    expect(prompt).toContain("save browser screenshots of the result as PNG files in the screenshots directory named in <environment>");
+    expect(prompt).not.toContain("thread-1");
     expect(prompt).toContain("google-chrome --headless=new");
     expect(prompt).not.toContain("Inspect the UI with computer");
 

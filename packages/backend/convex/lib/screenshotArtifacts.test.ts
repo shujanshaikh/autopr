@@ -25,8 +25,8 @@ describe("selectScreenshots", () => {
       file("after.webp", 3),
     ];
     expect(selectScreenshots(files)).toEqual([
-      { fileName: "before.JPG", contentType: "image/jpeg", sizeBytes: 10 },
-      { fileName: "after.webp", contentType: "image/webp", sizeBytes: 10 },
+      { fileName: "before.JPG", contentType: "image/jpeg" },
+      { fileName: "after.webp", contentType: "image/webp" },
     ]);
   });
 
@@ -57,7 +57,8 @@ describe("screenshot links", () => {
       .toBe("Body\n\n## Screenshots\n\n![ab.png](https://x/1)\n\n![c.png](https://x/2)");
   });
 
-  it("resolves the artifacts directory inside the thread workspace", () => {
-    expect(artifactsDirectory("/home/daytona/worktrees/widget/thread-1/")).toBe("/home/daytona/worktrees/widget/thread-1/.autopr/artifacts");
+  it("gives each thread its own artifacts directory inside the workspace", () => {
+    expect(artifactsDirectory("/home/daytona/repos/widget/", "thread-1")).toBe("/home/daytona/repos/widget/.autopr/artifacts/thread-1");
+    expect(artifactsDirectory("/home/daytona/repos/widget", "../thread 2")).toBe("/home/daytona/repos/widget/.autopr/artifacts/___thread_2");
   });
 });
