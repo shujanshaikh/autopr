@@ -1,18 +1,24 @@
 import { assert, describe, expect, it } from "@effect/vitest";
 import { Effect } from "effect";
 import { spawnSync } from "node:child_process";
-import { mkdirSync, mkdtempSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { vi } from "vite-plus/test";
+import { afterAll, vi } from "vite-plus/test";
 
 import { makeAgentRun } from "./agent-run";
 import { fakeHandle, fakeSession, sandboxesWithSession } from "./test/sandboxes";
 
 const WORK_DIR = "/home/daytona/repo";
 
+const roots: string[] = [];
+afterAll(() => {
+  for (const root of roots) rmSync(root, { recursive: true, force: true });
+});
+
 function sessionWith(files: Record<string, string>, run?: () => Promise<unknown>) {
   const root = mkdtempSync(join(tmpdir(), "autopr-agent-run-"));
+  roots.push(root);
   for (const [path, text] of Object.entries(files)) {
     mkdirSync(join(root, path, ".."), { recursive: true });
     writeFileSync(join(root, path), text);

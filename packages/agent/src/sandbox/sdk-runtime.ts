@@ -4,7 +4,7 @@ import {
   type Capability,
   type Sandbox,
 } from "@opencoredev/sandbox-sdk";
-import type { Provider } from "@opencoredev/sandbox-sdk/provider";
+import type { Provider, SandboxInfo } from "@opencoredev/sandbox-sdk/provider";
 import { boat } from "@opencoredev/sandbox-sdk/boat";
 import { freestyle } from "@opencoredev/sandbox-sdk/freestyle";
 import { instabox } from "@opencoredev/sandbox-sdk/instabox";
@@ -58,6 +58,18 @@ export class SdkProviders extends Context.Service<SdkProviders, {
     freestyleVmState: (vmId) =>
       sdkCall("freestyle", vmId, () => freestyle().api.request<unknown>("GET", "/v5/vms/{vmId}", { params: { vmId } })),
   }));
+}
+
+function withKnownInfo(base: Provider, info: SandboxInfo): Provider {
+  let known: SandboxInfo | undefined = info;
+  return {
+    ...base,
+    connect: async (id) => {
+      const first = known;
+      known = undefined;
+      return first ?? base.connect(id);
+    },
+  };
 }
 
 function bashProvider(base: Provider): Provider {
@@ -200,7 +212,7 @@ export class SdkSandboxes extends Context.Service<SdkSandboxes, SandboxDriver>()
         const provider = yield* sdkProvider(target);
         const base = providers.make(provider);
         const info = yield* sdkCall(provider, target.sandboxId, () => base.connect(target.sandboxId));
-        const box = yield* connect(provider, target.sandboxId, base);
+        const box = yield* connect(provider, target.sandboxId, withKnownInfo(base, info));
         if (info.state !== "running") yield* startSdkSandbox(provider, box);
         return sdkHandle(provider, box);
       }),
