@@ -1,7 +1,8 @@
-import type { ToolSet } from "ai";
+import { Effect } from "effect";
 
 import { loadProjectInstructions } from "./project-instructions";
-import { getSandboxContext, type SandboxSessionOptions } from "./sandbox";
+import type { SandboxSessionOptions } from "./sandbox/handle";
+import { Sandboxes } from "./sandbox/sandboxes";
 import { buildSandboxAgentSetupContext, buildSandboxAgentSystemPrompt } from "./system-prompt";
 
 export interface AgentRunPrompt {
@@ -14,36 +15,40 @@ export interface AgentRunPrompt {
 }
 
 /**
- * Resolves the sandbox once, then builds the system prompt for `tools` and the
- * setup message that opens the run (see withSandboxAgentSetupContext).
+ * Resolves the sandbox once, then builds the system prompt for the run's
+ * tools and the setup message that opens the run (see withSandboxAgentSetupContext).
  * `sandbox` names the resolved sandbox, for tools built later in the run.
  */
-export async function prepareAgentRun(sandboxOptions: SandboxSessionOptions, tools: ToolSet, prompt: AgentRunPrompt) {
-  const context = await getSandboxContext(sandboxOptions);
-  const instructionFiles = await loadProjectInstructions(context);
+export const makeAgentRun = Effect.fn("makeAgentRun")(function* (
+  sandboxOptions: SandboxSessionOptions,
+  toolNames: ReadonlyArray<string>,
+  prompt: AgentRunPrompt,
+) {
+  const session = yield* Sandboxes.use((sandboxes) => sandboxes.session(sandboxOptions));
+  const instructionFiles = yield* loadProjectInstructions(session);
 
   return {
     sandbox: {
       ...sandboxOptions,
-      provider: context.provider,
-      sandboxId: context.sandbox.id,
-      workDir: context.workDir,
+      provider: session.provider,
+      sandboxId: session.sandbox.id,
+      workDir: session.workDir,
     } satisfies SandboxSessionOptions,
     instructions: buildSandboxAgentSystemPrompt({
-      sandboxProvider: context.provider,
+      sandboxProvider: session.provider,
       modelId: prompt.modelId,
       modelProviderName: prompt.modelProviderName,
-      selectedTools: Object.keys(tools),
+      selectedTools: [...toolNames],
       appendSystemPrompt: prompt.appendSystemPrompt,
     }),
     setupContext: buildSandboxAgentSetupContext({
-      cwd: context.workDir,
-      sandboxProvider: context.provider,
-      sandboxId: context.sandbox.id,
-      sandboxName: context.sandbox.runtime.name,
-      snapshot: context.sandbox.runtime.snapshot,
+      cwd: session.workDir,
+      sandboxProvider: session.provider,
+      sandboxId: session.sandbox.id,
+      sandboxName: session.sandbox.name,
+      snapshot: session.sandbox.snapshot,
       runContext: prompt.runContext,
       contextFiles: instructionFiles,
     }),
   };
-}
+});

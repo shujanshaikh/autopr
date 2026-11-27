@@ -1,10 +1,15 @@
 import { createHash } from "node:crypto";
 
-import { isRecord } from "@autopr/shared/is-record";
+import { Clock, DateTime, Effect, Option, Schema } from "effect";
 import sharp from "sharp";
 
-import { sleep } from "../async";
-import { CuaComputerClient } from "./cua-client";
+import type { CuaClient } from "./cua-client";
+
+/** A computer action the tool refused, or an image it could not process. */
+export class ComputerActionError extends Schema.TaggedError<ComputerActionError>()("ComputerActionError", {
+  message: Schema.String,
+  cause: Schema.optional(Schema.Defect()),
+}) {}
 
 export type ScreenshotRegion = {
   x: number;
@@ -54,120 +59,114 @@ type RawCapture = {
   captureKind: CuaObservation["captureKind"];
 };
 
-type ProcessedCapture = Omit<
-  CuaObservation,
-  "id" | "capturedAt" | "captureDurationMs"
->;
-
 const DEFAULT_FORMAT = "png";
 const DEFAULT_QUALITY = 85;
 
-function numberField(value: Record<string, unknown> | undefined, key: string): number | undefined {
-  const field = value?.[key];
-  return typeof field === "number" && Number.isFinite(field) ? field : undefined;
+const Point = Schema.Struct({ x: Schema.Finite, y: Schema.Finite });
+const ImageData = Schema.Struct({ image_data: Schema.String });
+const DesktopState = Schema.Struct({
+  screen_width: Schema.Finite,
+  screen_height: Schema.Finite,
+  screenshot_width: Schema.optional(Schema.Finite),
+  screenshot_height: Schema.optional(Schema.Finite),
+});
+const ScreenSize = Schema.Struct({ size: Schema.Struct({ width: Schema.Finite, height: Schema.Finite }) });
+const CursorPosition = Schema.Struct({ position: Point });
+const WindowPosition = Point;
+const WindowSize = Schema.Struct({ width: Schema.Finite, height: Schema.Finite });
+
+const decode = <S extends Schema.Top & { readonly DecodingServices: never }>(schema: S, value: unknown) =>
+  Schema.decodeUnknownOption(schema)(value);
+
+const refuse = (message: string) => new ComputerActionError({ message });
+
+function imageData(response: unknown, fallbackMimeType: string) {
+  return Option.match(decode(ImageData, response), {
+    onNone: () => Effect.fail(refuse("CUA did not return screenshot data.")),
+    onSome: ({ image_data: raw }) => {
+      const match = raw.match(/^data:(?<mediaType>[^;]+);base64,(?<data>.+)$/s);
+      return Effect.succeed({
+        data: match?.groups?.data ?? raw,
+        mimeType: match?.groups?.mediaType ?? fallbackMimeType,
+      });
+    },
+  });
 }
 
-function parseImageData(raw: string | undefined, fallbackMimeType: string) {
-  if (!raw) throw new Error("CUA did not return screenshot data.");
-  const match = raw.match(/^data:(?<mediaType>[^;]+);base64,(?<data>.+)$/s);
-  return {
-    data: match?.groups?.data ?? raw,
-    mimeType: match?.groups?.mediaType ?? fallbackMimeType,
-  };
-}
-
-function parsePoint(value: unknown): { x: number; y: number } | undefined {
-  if (!isRecord(value)) return undefined;
-  const x = numberField(value, "x");
-  const y = numberField(value, "y");
-  return x === undefined || y === undefined ? undefined : { x, y };
-}
-
-async function rawCapture(cua: CuaComputerClient): Promise<RawCapture> {
-  if (cua.supports("get_desktop_state")) {
-    const desktop = await cua.command("get_desktop_state");
-    const { data, mimeType } = parseImageData(
-      typeof desktop.image_data === "string" ? desktop.image_data : undefined,
-      "image/png",
-    );
-    const screenWidth = numberField(desktop, "screen_width");
-    const screenHeight = numberField(desktop, "screen_height");
-    const sourceWidth = numberField(desktop, "screenshot_width");
-    const sourceHeight = numberField(desktop, "screenshot_height");
-    if (!screenWidth || !screenHeight) {
-      throw new Error("CUA desktop state did not include valid screen dimensions.");
+const rawCapture = Effect.fnUntraced(function* (cua: CuaClient) {
+  if (yield* cua.supports("get_desktop_state")) {
+    const desktop = yield* cua.command("get_desktop_state");
+    const { data, mimeType } = yield* imageData(desktop, "image/png");
+    const state = Option.getOrUndefined(decode(DesktopState, desktop));
+    if (!state?.screen_width || !state.screen_height) {
+      return yield* refuse("CUA desktop state did not include valid screen dimensions.");
     }
     return {
       data,
       mimeType,
-      sourceWidth,
-      sourceHeight,
-      screenWidth,
-      screenHeight,
+      sourceWidth: state.screenshot_width,
+      sourceHeight: state.screenshot_height,
+      screenWidth: state.screen_width,
+      screenHeight: state.screen_height,
       captureKind: "desktop_state",
-    };
+    } satisfies RawCapture;
   }
 
-  const [shot, size, cursor] = await Promise.all([
+  const [shot, size, cursor] = yield* Effect.all([
     cua.command("screenshot", { format: "png", quality: 95 }),
     cua.command("get_screen_size"),
-    cua.command("get_cursor_position").catch(() => undefined),
-  ]);
-  const dimensions = isRecord(size.size) ? size.size : undefined;
-  const screenWidth = numberField(dimensions, "width");
-  const screenHeight = numberField(dimensions, "height");
-  if (!screenWidth || !screenHeight) throw new Error("CUA returned an invalid desktop size.");
-  const { data, mimeType } = parseImageData(
-    typeof shot.image_data === "string" ? shot.image_data : undefined,
-    "image/png",
-  );
+    cua.command("get_cursor_position").pipe(Effect.option),
+  ], { concurrency: "unbounded" });
+  const screen = Option.getOrUndefined(decode(ScreenSize, size))?.size;
+  if (!screen?.width || !screen.height) return yield* refuse("CUA returned an invalid desktop size.");
+  const { data, mimeType } = yield* imageData(shot, "image/png");
   return {
     data,
     mimeType,
-    screenWidth,
-    screenHeight,
-    cursorPosition: parsePoint(cursor?.position),
+    screenWidth: screen.width,
+    screenHeight: screen.height,
+    cursorPosition: Option.getOrUndefined(Option.flatMap(cursor, (response) => decode(CursorPosition, response)))?.position,
     captureKind: "legacy_screenshot",
-  };
+  } satisfies RawCapture;
+});
+
+function imageWork<A>(operation: () => Promise<A>, message: string) {
+  return Effect.tryPromise({ try: operation, catch: (cause) => new ComputerActionError({ message, cause }) });
 }
 
-async function imageDimensions(buffer: Buffer, raw: RawCapture): Promise<{ width: number; height: number }> {
-  if (raw.sourceWidth && raw.sourceHeight) {
-    return { width: raw.sourceWidth, height: raw.sourceHeight };
-  }
-  const metadata = await sharp(buffer).metadata();
-  if (!metadata.width || !metadata.height) throw new Error("CUA screenshot dimensions are unavailable.");
+const imageDimensions = Effect.fnUntraced(function* (buffer: Buffer, raw: RawCapture) {
+  if (raw.sourceWidth && raw.sourceHeight) return { width: raw.sourceWidth, height: raw.sourceHeight };
+  const metadata = yield* imageWork(() => sharp(buffer).metadata(), "CUA screenshot dimensions are unavailable.");
+  if (!metadata.width || !metadata.height) return yield* refuse("CUA screenshot dimensions are unavailable.");
   return { width: metadata.width, height: metadata.height };
-}
+});
 
-async function windowRegion(
-  cua: CuaComputerClient,
+const windowRegion = Effect.fnUntraced(function* (
+  cua: CuaClient,
   windowId: string | number,
   source: { width: number; height: number },
   screen: { width: number; height: number },
-): Promise<ScreenshotRegion> {
-  const [position, size] = await Promise.all([
+) {
+  const [position, size] = yield* Effect.all([
     cua.command("get_window_position", { window_id: windowId }),
     cua.command("get_window_size", { window_id: windowId }),
-  ]);
-  const x = numberField(position, "x");
-  const y = numberField(position, "y");
-  const width = numberField(size, "width");
-  const height = numberField(size, "height");
-  if (x === undefined || y === undefined || !width || !height) {
-    throw new Error(`CUA could not read bounds for window ${windowId}.`);
+  ], { concurrency: "unbounded" });
+  const point = Option.getOrUndefined(decode(WindowPosition, position));
+  const bounds = Option.getOrUndefined(decode(WindowSize, size));
+  if (!point || !bounds?.width || !bounds.height) {
+    return yield* refuse(`CUA could not read bounds for window ${windowId}.`);
   }
   const scaleX = source.width / screen.width;
   const scaleY = source.height / screen.height;
   return {
-    x: Math.max(0, Math.floor(x * scaleX)),
-    y: Math.max(0, Math.floor(y * scaleY)),
-    width: Math.max(1, Math.ceil(width * scaleX)),
-    height: Math.max(1, Math.ceil(height * scaleY)),
-  };
-}
+    x: Math.max(0, Math.floor(point.x * scaleX)),
+    y: Math.max(0, Math.floor(point.y * scaleY)),
+    width: Math.max(1, Math.ceil(bounds.width * scaleX)),
+    height: Math.max(1, Math.ceil(bounds.height * scaleY)),
+  } satisfies ScreenshotRegion;
+});
 
-function boundedRegion(region: ScreenshotRegion, source: { width: number; height: number }): ScreenshotRegion {
+function boundedRegion(region: ScreenshotRegion, source: { width: number; height: number }) {
   if (
     region.x < 0
     || region.y < 0
@@ -176,56 +175,44 @@ function boundedRegion(region: ScreenshotRegion, source: { width: number; height
     || region.x >= source.width
     || region.y >= source.height
   ) {
-    throw new Error(`Screenshot region is outside the ${source.width}x${source.height} CUA desktop image.`);
+    return Effect.fail(refuse(`Screenshot region is outside the ${source.width}x${source.height} CUA desktop image.`));
   }
-  return {
+  return Effect.succeed({
     x: region.x,
     y: region.y,
     width: Math.min(region.width, source.width - region.x),
     height: Math.min(region.height, source.height - region.y),
-  };
+  });
 }
 
-async function processCapture(
-  cua: CuaComputerClient,
-  raw: RawCapture,
-  request: ScreenshotRequest,
-): Promise<ProcessedCapture> {
+const processCapture = Effect.fnUntraced(function* (cua: CuaClient, raw: RawCapture, request: ScreenshotRequest) {
   const sourceBuffer = Buffer.from(raw.data, "base64");
-  const source = await imageDimensions(sourceBuffer, raw);
+  const source = yield* imageDimensions(sourceBuffer, raw);
   const requestedRegion = request.windowId !== undefined
-    ? await windowRegion(
-        cua,
-        request.windowId,
-        source,
-        { width: raw.screenWidth, height: raw.screenHeight },
-      )
+    ? yield* windowRegion(cua, request.windowId, source, { width: raw.screenWidth, height: raw.screenHeight })
     : request.region;
   const region = requestedRegion
-    ? boundedRegion(requestedRegion, source)
+    ? yield* boundedRegion(requestedRegion, source)
     : { x: 0, y: 0, width: source.width, height: source.height };
   const format = request.format ?? DEFAULT_FORMAT;
   const quality = request.quality ?? DEFAULT_QUALITY;
   const needsTransform = requestedRegion !== undefined || format !== raw.mimeType.split("/").at(-1);
-  let output = sourceBuffer;
-  if (needsTransform) {
-    let pipeline = sharp(sourceBuffer).extract({
-      left: region.x,
-      top: region.y,
-      width: region.width,
-      height: region.height,
-    });
-    pipeline = format === "jpeg" ? pipeline.jpeg({ quality }) : pipeline.png();
-    output = await pipeline.toBuffer();
-  }
+  const output = needsTransform
+    ? yield* imageWork(() => {
+        const pipeline = sharp(sourceBuffer).extract({
+          left: region.x,
+          top: region.y,
+          width: region.width,
+          height: region.height,
+        });
+        return (format === "jpeg" ? pipeline.jpeg({ quality }) : pipeline.png()).toBuffer();
+      }, "Could not crop or convert the CUA screenshot.")
+    : sourceBuffer;
 
   const scaleX = raw.screenWidth / source.width;
   const scaleY = raw.screenHeight / source.height;
   const cursorInSource = raw.cursorPosition
-    ? {
-        x: raw.cursorPosition.x / scaleX - region.x,
-        y: raw.cursorPosition.y / scaleY - region.y,
-      }
+    ? { x: raw.cursorPosition.x / scaleX - region.x, y: raw.cursorPosition.y / scaleY - region.y }
     : undefined;
   const cursorPosition = cursorInSource
     && cursorInSource.x >= 0
@@ -234,7 +221,6 @@ async function processCapture(
     && cursorInSource.y < region.height
     ? { x: Math.round(cursorInSource.x), y: Math.round(cursorInSource.y) }
     : undefined;
-  const hash = createHash("sha256").update(output).digest("hex");
   return {
     data: output.toString("base64"),
     mimeType: format === "jpeg" ? "image/jpeg" : "image/png",
@@ -251,48 +237,41 @@ async function processCapture(
     screenHeight: raw.screenHeight,
     scaleX,
     scaleY,
-    hash,
+    hash: createHash("sha256").update(output).digest("hex"),
     captureKind: raw.captureKind,
   };
-}
+});
 
-
-export async function captureCuaObservation(
-  cua: CuaComputerClient,
+/** Captures the desktop, cropped and converted as `request` asks, as observation number `sequence`. */
+export const captureCuaObservation = Effect.fn("captureCuaObservation")(function* (
+  cua: CuaClient,
   request: ScreenshotRequest,
-  options: {
-    sequence: number;
-    initialDelayMs?: number;
-  },
-): Promise<CuaObservation> {
-  if (options.initialDelayMs) await sleep(options.initialDelayMs);
-  const startedAt = Date.now();
-  const capture = await processCapture(cua, await rawCapture(cua), request);
-
+  options: { sequence: number },
+) {
+  const startedAt = yield* Clock.currentTimeMillis;
+  const capture = yield* processCapture(cua, yield* rawCapture(cua), request);
+  const finishedAt = yield* DateTime.now;
   return {
     ...capture,
     id: `obs-${options.sequence}-${capture.hash.slice(0, 12)}`,
-    capturedAt: new Date().toISOString(),
-    captureDurationMs: Date.now() - startedAt,
-  };
-}
+    capturedAt: DateTime.formatIso(finishedAt),
+    captureDurationMs: DateTime.toEpochMillis(finishedAt) - startedAt,
+  } satisfies CuaObservation;
+});
 
+/** Maps a point in `observation`'s image to screen coordinates, refusing one outside the image. */
 export function observationPointToScreen(
   observation: CuaObservation,
   point: { x: number; y: number },
-): { x: number; y: number } {
+): Effect.Effect<{ x: number; y: number }, ComputerActionError> {
   if (point.x < 0 || point.y < 0 || point.x >= observation.width || point.y >= observation.height) {
-    throw new Error(
+    return Effect.fail(refuse(
       `Coordinate (${point.x}, ${point.y}) is outside observation ${observation.id} `
       + `at ${observation.width}x${observation.height}.`,
-    );
+    ));
   }
-  return {
+  return Effect.succeed({
     x: Math.round((observation.origin.x + point.x) * observation.scaleX),
     y: Math.round((observation.origin.y + point.y) * observation.scaleY),
-  };
-}
-
-export function screenshotForModel(observation: CuaObservation) {
-  return observation;
+  });
 }

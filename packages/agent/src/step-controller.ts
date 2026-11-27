@@ -1,4 +1,3 @@
-import { isRecord } from "@autopr/shared/is-record";
 import { comparableSandboxToolText } from "@autopr/shared/sandbox-tool-parts";
 import type {
   ModelMessage,
@@ -6,6 +5,7 @@ import type {
   StepResult,
   ToolSet,
 } from "ai";
+import { Predicate } from "effect";
 
 const REPEATED_FAILURE_LIMIT = 3;
 const REPEATED_RESULT_LIMIT = 5;
@@ -99,16 +99,16 @@ export function detectRepeatedToolLoop(steps: Array<StepResult<ToolSet>>): Agent
 }
 
 function comparableOutput(toolName: string, output: unknown): unknown {
-  if (!isRecord(output) || typeof output.text !== "string") return output;
+  if (!Predicate.isObject(output) || typeof output.text !== "string") return output;
   return { ...output, text: comparableSandboxToolText(toolName, output.text) };
 }
 
 function isFailedToolOutput(output: unknown): boolean {
-  if (!isRecord(output)) return false;
+  if (!Predicate.isObject(output)) return false;
   if (typeof output.text === "string" && output.text.startsWith("FAILED")) return true;
   if (typeof output.error === "string" && output.error.trim()) return true;
 
-  const details = isRecord(output.details) ? output.details : output;
+  const details = Predicate.isObject(output.details) ? output.details : output;
   return typeof details.error === "string" && details.error.trim().length > 0
     || details.timedOut === true
     || typeof details.exitCode === "number" && details.exitCode !== 0;

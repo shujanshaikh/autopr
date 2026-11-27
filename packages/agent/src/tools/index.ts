@@ -3,20 +3,30 @@ import { posix } from "node:path";
 import type { Tool, ToolSet } from "ai";
 import { sandboxTools, type SandboxToolsOptions } from "@opencoredev/sandbox-sdk/ai";
 import type { ToolParameters, ToolResult } from "@opencoredev/sandbox-sdk/tools";
-import { isNativeSandboxProvider } from "@autopr/config/sandbox-providers";
+import { Context, Effect, Exit, Layer, RcMap, Schema, Scope, Semaphore } from "effect";
 
 import type { AgentToolName } from "@autopr/shared/agent-contract";
 import { isNotFoundToolText, isOutputReplayName } from "@autopr/shared/sandbox-tool-parts";
-import { getSandboxContext, type SandboxSessionOptions } from "../sandbox";
-import { createCuaComputerTool, type CuaComputerToolOptions } from "./computer";
-import { createSubAgentTool, type SubAgentToolOptions } from "./sub-agent";
+import type { SandboxSessionOptions } from "../sandbox/handle";
+import { Sandboxes } from "../sandbox/sandboxes";
+import { makeCuaComputerTool, type CuaComputerToolOptions } from "./computer";
+import { makeSubAgentTool, type SubAgentToolOptions } from "./sub-agent";
 
 export interface SandboxToolsSettings {
   /** The desktop tool. Only Daytona and E2B sandboxes have a desktop. */
   computer?: false | CuaComputerToolOptions;
   subAgent?: false | SubAgentToolOptions;
-  /** Keeps only these tools. Throws when one of them was not built. */
+  /** Keeps only these tools. Fails when one of them was not built. */
   only?: readonly AgentToolName[];
+}
+
+/** `only` named a tool this sandbox does not get. */
+export class ToolUnavailableError extends Schema.TaggedError<ToolUnavailableError>()("ToolUnavailableError", {
+  tool: Schema.String,
+}) {
+  override get message() {
+    return `The ${this.tool} tool is not available in this sandbox.`;
+  }
 }
 
 const OUTPUT_BYTES = 50 * 1_024;
@@ -88,14 +98,36 @@ function scopeProcessNames(tools: Record<string, SdkTool>, owner: string) {
   };
 }
 
-const fileTurns = new Map<string, Promise<void>>();
-
 /**
- * The SDK edits by reading and rewriting the whole file, so parallel edits to
- * one file would drop all but the last. Writes and edits to a file take turns,
- * across every tool set in this process.
+ * Per-file write locks shared by every tool set the runtime builds. The SDK
+ * edits by reading and rewriting the whole file, so parallel edits to one
+ * file would drop all but the last.
  */
-function serializeFileWrites(tools: Record<string, SdkTool>, sandboxId: string, workDir: string) {
+export class FileWriteLocks extends Context.Service<FileWriteLocks, {
+  /** Waits for `key`'s lock. Run the returned effect to release it. */
+  acquire(key: string): Effect.Effect<Effect.Effect<void>>;
+}>()("@autopr/agent/tools/FileWriteLocks") {
+  static readonly layer = Layer.effect(FileWriteLocks, Effect.gen(function* () {
+    const locks = yield* RcMap.make({ lookup: (_key: string) => Semaphore.make(1) });
+    return FileWriteLocks.of({
+      acquire: (key) => Effect.uninterruptibleMask((restore) => Effect.gen(function* () {
+        const scope = yield* Scope.make();
+        const close = Scope.close(scope, Exit.void);
+        const lock = yield* RcMap.get(locks, key).pipe(Scope.provide(scope));
+        yield* restore(lock.take(1)).pipe(Effect.onInterrupt(() => close));
+        return lock.release(1).pipe(Effect.andThen(close));
+      })),
+    });
+  }));
+}
+
+/** Writes and edits to one file take turns, across every tool set in the runtime. */
+function serializeFileWrites(
+  tools: Record<string, SdkTool>,
+  sandboxId: string,
+  workDir: string,
+  acquire: (key: string) => Promise<() => Promise<void>>,
+) {
   for (const name of ["write_file", "edit_file"] satisfies AgentToolName[]) {
     const tool = tools[name];
     const execute = tool?.execute;
@@ -105,17 +137,11 @@ function serializeFileWrites(tools: Record<string, SdkTool>, sandboxId: string, 
       async *execute(input, options) {
         // The SDK resolves the root, and then the path, against /workspace.
         const path = "path" in input && input.path ? input.path : ".";
-        const key = `${sandboxId}:${posix.resolve("/workspace", workDir, path)}`;
-        const previous = fileTurns.get(key) ?? Promise.resolve();
-        let release = () => {};
-        const turn = previous.then(() => new Promise<void>((resolve) => { release = resolve; }));
-        fileTurns.set(key, turn);
+        const release = await acquire(`${sandboxId}:${posix.resolve("/workspace", workDir, path)}`);
         try {
-          await previous;
           yield* execute(input, options) as AsyncIterable<ToolResult>;
         } finally {
-          release();
-          if (fileTurns.get(key) === turn) fileTurns.delete(key);
+          await release();
         }
       },
     };
@@ -126,38 +152,42 @@ function serializeFileWrites(tools: Record<string, SdkTool>, sandboxId: string, 
  * Builds the agent's tools for one sandbox. Every provider gets Sandbox SDK's
  * tools (run, read_file, write_file, edit_file, start_process, process_logs,
  * stop_process) rooted at the working directory; Daytona and E2B add the desktop.
- * Resolving the tools starts the sandbox when it is stopped.
+ * Building the tools starts the sandbox when it is stopped. Each tool's
+ * `execute` runs on the services this effect was run with.
  */
-export async function createSandboxTools(
+export const makeSandboxTools = Effect.fn("makeSandboxTools")(function* (
   sandboxOptions: SandboxSessionOptions,
   settings: SandboxToolsSettings = {},
-): Promise<ToolSet> {
-  const context = await getSandboxContext(sandboxOptions);
-  const sdkTools = sandboxTools(context.sandbox, {
-    root: context.workDir,
-    limits: SANDBOX_TOOL_LIMITS,
+) {
+  const session = yield* Sandboxes.use((sandboxes) => sandboxes.session(sandboxOptions));
+  const locks = yield* FileWriteLocks;
+  const run = Effect.runPromiseWith(yield* Effect.context<never>());
+
+  const sdkTools = sandboxTools(session.sdk, { root: session.workDir, limits: SANDBOX_TOOL_LIMITS });
+  scopeProcessNames(sdkTools, `${session.workDir}\n${sandboxOptions.cacheKey ?? ""}`);
+  serializeFileWrites(sdkTools, session.sandbox.id, session.workDir, async (key) => {
+    const release = await run(locks.acquire(key));
+    return () => run(release);
   });
-  scopeProcessNames(sdkTools, `${context.workDir}\n${sandboxOptions.cacheKey ?? ""}`);
-  serializeFileWrites(sdkTools, context.sandbox.id, context.workDir);
   const tools: ToolSet = { ...sdkTools };
 
-  if (settings.subAgent) tools["sub-agent"] = createSubAgentTool(settings.subAgent);
-  if (settings.computer && isNativeSandboxProvider(context.provider)) {
-    tools.computer = createCuaComputerTool(
-      { ...sandboxOptions, provider: context.provider, sandboxId: context.sandbox.id, workDir: context.workDir },
+  if (settings.subAgent) tools["sub-agent"] = yield* makeSubAgentTool(settings.subAgent);
+  if (settings.computer && session.sandbox.desktop) {
+    tools.computer = yield* makeCuaComputerTool(
+      { ...sandboxOptions, provider: session.provider, sandboxId: session.sandbox.id, workDir: session.workDir },
       settings.computer,
     );
   }
-  return settings.only ? pickTools(tools, settings.only) : tools;
-}
-
-function pickTools(tools: ToolSet, names: readonly AgentToolName[]): ToolSet {
-  return Object.fromEntries(names.map((name) => {
+  if (!settings.only) return tools;
+  const picked: ToolSet = {};
+  for (const name of settings.only) {
     const tool = tools[name];
-    if (!tool) throw new Error(`The ${name} tool is not available in this sandbox.`);
-    return [name, tool];
-  }));
-}
+    if (!tool) return yield* new ToolUnavailableError({ tool: name });
+    picked[name] = tool;
+  }
+  return picked;
+});
 
 export type { AgentToolName } from "@autopr/shared/agent-contract";
-export type { RunSubAgent } from "./sub-agent";
+export { subAgentRunner, type RunSubAgent, type SubAgentToolOptions } from "./sub-agent";
+export type { CuaComputerToolOptions } from "./computer";

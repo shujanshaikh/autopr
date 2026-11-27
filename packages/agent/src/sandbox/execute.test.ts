@@ -1,38 +1,36 @@
-import { beforeEach, describe, expect, it, vi } from "vite-plus/test";
+import { assert, describe, expect, it } from "@effect/vitest";
+import { Effect } from "effect";
+import { vi } from "vite-plus/test";
 
-const mocks = vi.hoisted(() => ({
-  run: vi.fn(),
-  getSandboxContext: vi.fn(),
-}));
-
-vi.mock("./index", () => ({
-  getSandboxContext: mocks.getSandboxContext,
-}));
-
-import { executeSandboxCommand } from "./execute";
+import { fakeSession } from "../test/sandboxes";
+import { runSandboxCommand } from "./execute";
 
 const WORK_DIR = "/work/repo";
 
-beforeEach(() => {
-  vi.clearAllMocks();
-  mocks.getSandboxContext.mockResolvedValue({ sandbox: { id: "sandbox-execute-test", run: mocks.run }, workDir: WORK_DIR });
-});
-
-describe("executeSandboxCommand", () => {
-  it("passes command, environment and millisecond timeout to the SDK", async () => {
-    mocks.run.mockResolvedValue({ exitCode: 0, stdout: "ok", stderr: "", output: "ok", timedOut: false });
-    await expect(executeSandboxCommand("pnpm test", {
-      timeout: 30, env: { CI: "false" }, sandboxOptions: { provider: "daytona", workDir: WORK_DIR },
-    })).resolves.toMatchObject({ exitCode: 0, output: "ok", timedOut: false });
-    expect(mocks.run).toHaveBeenCalledWith("export CI='false'; pnpm test", {
+describe("runSandboxCommand", () => {
+  it.effect("passes command, environment and millisecond timeout to the SDK", () => Effect.gen(function* () {
+    const run = vi.fn(async () => ({ exitCode: 0, stdout: "ok", stderr: "", output: "ok", timedOut: false }));
+    const result = yield* runSandboxCommand(fakeSession({ run } as never, { workDir: WORK_DIR }), "pnpm test", {
+      timeoutSeconds: 30,
+      env: { CI: "false" },
+    });
+    expect(result).toMatchObject({ exitCode: 0, output: "ok", timedOut: false });
+    expect(run).toHaveBeenCalledWith("export CI='false'; pnpm test", {
       cwd: WORK_DIR, timeoutMs: 30_000, maxOutputBytes: 16 * 1024 * 1024,
     });
-  });
+  }));
 
-  it("preserves timeout output and maps the SDK's null exit code to 124", async () => {
-    mocks.run.mockResolvedValue({ exitCode: null, stdout: "partial", stderr: "", output: "partial", timedOut: true });
-    await expect(executeSandboxCommand("sleep 60", { timeout: 1, sandboxOptions: { provider: "daytona", workDir: WORK_DIR } })).resolves.toMatchObject({
-      exitCode: 124, output: "partial", timedOut: true, timeout: 1,
-    });
-  });
+  it.effect("preserves timeout output and maps the SDK's null exit code to 124", () => Effect.gen(function* () {
+    const run = vi.fn(async () => ({ exitCode: null, stdout: "partial", stderr: "", output: "partial", timedOut: true }));
+    const result = yield* runSandboxCommand(fakeSession({ run } as never, { workDir: WORK_DIR }), "sleep 60", { timeoutSeconds: 1 });
+    expect(result).toMatchObject({ exitCode: 124, output: "partial", timedOut: true, timeout: 1 });
+  }));
+
+  it.effect("refuses an environment name the shell cannot export", () => Effect.gen(function* () {
+    const run = vi.fn();
+    const error = yield* Effect.flip(runSandboxCommand(fakeSession({ run } as never), "env", { env: { "BAD-NAME": "x" } }));
+    assert.strictEqual(error.reason._tag, "SandboxRefused");
+    expect(error.message).toBe("Invalid environment variable name: BAD-NAME");
+    expect(run).not.toHaveBeenCalled();
+  }));
 });

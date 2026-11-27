@@ -1,225 +1,159 @@
 import { tool } from "ai";
-import { z } from "zod";
+import { Cause, Clock, DateTime, Effect, Fiber, Option, Schema, Semaphore } from "effect";
 
-import { sleep, withTimeout } from "../async";
-import { COMPUTER_METADATA_PREFIX, DEMO_RECORDING_TYPE, type DemoRecordingMetadata } from "@autopr/shared/agent-contract";
-import { isRecord } from "@autopr/shared/is-record";
-import { getSandboxContext, requireNativeSandboxRuntime, type SandboxSessionOptions } from "../sandbox";
-import { compactDiagnostic } from "../sandbox/errors";
 import {
-  ensureComputerUseReady,
-  invalidateComputerUseReadiness,
-} from "../sandbox/computer-use-lifecycle";
+  COMPUTER_METADATA_PREFIX,
+  DEMO_RECORDING_TYPE,
+  type DemoRecordingMetadata,
+} from "@autopr/shared/agent-contract";
+import { TrimmedText } from "../internal/schema";
+import { ComputerUse } from "../sandbox/computer-use";
+import { compactDiagnostic, errorMessage, SandboxTimeout } from "../sandbox/errors";
+import type { SandboxDesktop, SandboxSessionOptions } from "../sandbox/handle";
+import { Sandboxes } from "../sandbox/sandboxes";
 import {
-  COMPUTER_ACTION_TIMEOUT_MS,
-  CuaComputerClient,
-  type CuaAgentCursorStatus,
-  type CuaCommandResponse,
-} from "./cua-client";
-import {
+  ComputerActionError,
   captureCuaObservation,
   observationPointToScreen,
-  screenshotForModel,
   type CuaObservation,
   type ScreenshotRequest,
 } from "./computer-observation";
 import {
-  getCuaToolSession,
-  nextObservationSequence,
-  recordTrajectory,
-  type CuaToolSession,
-  type CuaTrajectoryEvent,
-} from "./computer-session";
+  COMPUTER_ACTION_TIMEOUT_MS,
+  CuaGateway,
+  type CuaAgentCursorStatus,
+  type CuaClient,
+  type CuaCommandResponse,
+} from "./cua-client";
 
 const MAX_COMPUTER_METADATA_CHARS = 8_000;
 const MAX_RECORDINGS_RETURNED = 25;
 const MAX_TRAJECTORY_RETURNED = 10;
+const MAX_TRAJECTORY_EVENTS = 100;
 const COMPUTER_START_TIMEOUT_MS = 8 * 60_000;
 const COMPUTER_DESKTOP_READY_CACHE_MS = 60_000;
-const computerOperationTails = new WeakMap<object, Promise<void>>();
 
-type TrackComputerOperation = (operation: Promise<unknown>) => void;
-
-async function serializeComputerOperations<T>(
-  computerUse: object,
-  operation: (track: TrackComputerOperation) => Promise<T>,
-): Promise<T> {
-  const previous = computerOperationTails.get(computerUse) ?? Promise.resolve();
-  let lastSdkOperation: Promise<unknown> = Promise.resolve();
-  const execution = previous
-    .catch(() => undefined)
-    .then(() => operation((pending) => {
-      lastSdkOperation = pending;
-    }));
-  const tail = execution
-    .then(() => lastSdkOperation, () => lastSdkOperation)
-    .then(() => undefined, () => undefined);
-  computerOperationTails.set(computerUse, tail);
-  void tail.finally(() => {
-    if (computerOperationTails.get(computerUse) === tail) computerOperationTails.delete(computerUse);
-  });
-  return execution;
-}
-
-function runBoundedComputerOperation<T>(
-  track: TrackComputerOperation,
-  operation: () => Promise<T>,
-  timeoutError: () => Error,
-  timeoutMs = COMPUTER_ACTION_TIMEOUT_MS,
-): Promise<T> {
-  const pending = Promise.resolve().then(operation);
-  track(pending);
-  return withTimeout(() => pending, timeoutMs, timeoutError);
-}
-
-const mouseButtonSchema = z.enum(["left", "right", "middle"]);
-const modifierSchema = z.enum(["ctrl", "alt", "meta", "cmd", "shift"]);
-const screenCoordinateSchema = z.number().int().min(0).max(100_000).describe(
-  "Pixel coordinate from the observation named by observationId.",
-);
-const screenPointSchema = z.object({ x: screenCoordinateSchema, y: screenCoordinateSchema });
-const observationIdSchema = z.string().min(8).max(128).describe(
-  "Exact observation ID from the latest returned screenshot.",
-);
-const scrollDirectionSchema = z.enum(["up", "down", "left", "right"]);
-const windowIdSchema = z.union([z.string().min(1).max(256), z.number().int()]);
-const browserUrlSchema = z.string().min(1).max(4_096).refine((value) => {
-  try {
-    const protocol = new URL(value).protocol;
-    return protocol === "http:" || protocol === "https:";
-  } catch {
-    return false;
-  }
-}, "URL must be an absolute http:// or https:// URL.");
-const screenshotRegionSchema = z.object({
-  x: screenCoordinateSchema,
-  y: screenCoordinateSchema,
-  width: z.number().int().min(1).max(100_000),
-  height: z.number().int().min(1).max(100_000),
+const MouseButton = Schema.Literals(["left", "right", "middle"]);
+const Modifier = Schema.Literals(["ctrl", "alt", "meta", "cmd", "shift"]);
+const ScreenCoordinate = Schema.Int.check(Schema.isBetween({ minimum: 0, maximum: 100_000 })).annotate({
+  description: "Pixel coordinate from the observation named by observationId.",
 });
+const ScreenPoint = Schema.Struct({ x: ScreenCoordinate, y: ScreenCoordinate });
+const ObservationId = Schema.String.check(Schema.isBetweenLength(8, 128)).annotate({
+  description: "Exact observation ID from the latest returned screenshot.",
+});
+const ScrollDirection = Schema.Literals(["up", "down", "left", "right"]);
+const WindowId = Schema.Union([Schema.String.check(Schema.isBetweenLength(1, 256)), Schema.Int]);
+const BrowserUrl = Schema.String.check(
+  Schema.isBetweenLength(1, 4_096),
+  Schema.makeFilter((value: string) => {
+    const protocol = URL.canParse(value) ? new URL(value).protocol : undefined;
+    return protocol === "http:" || protocol === "https:" || "URL must be an absolute http:// or https:// URL.";
+  }),
+);
+const ScreenshotRegion = Schema.Struct({
+  x: ScreenCoordinate,
+  y: ScreenCoordinate,
+  width: Schema.Int.check(Schema.isBetween({ minimum: 1, maximum: 100_000 })),
+  height: Schema.Int.check(Schema.isBetween({ minimum: 1, maximum: 100_000 })),
+});
+const RecordingTitle = TrimmedText(3, 120);
+const RecordingId = Schema.String.check(Schema.isBetweenLength(1, 256));
+const Pointer = { observationId: ObservationId, x: ScreenCoordinate, y: ScreenCoordinate };
 
-const computerActionSchema = z.discriminatedUnion("type", [
-  z.object({ type: z.literal("start") }),
-  z.object({ type: z.literal("status") }),
-  z.object({ type: z.literal("display") }),
-  z.object({ type: z.literal("windows"), app: z.string().trim().min(1).max(256).optional() }),
-  z.object({ type: z.literal("focus_window"), windowId: windowIdSchema }),
-  z.object({ type: z.literal("maximize_window"), windowId: windowIdSchema }),
-  z.object({ type: z.literal("open_url"), url: browserUrlSchema }),
-  z.object({
-    type: z.literal("screenshot"),
-    format: z.enum(["jpeg", "png"]).optional(),
-    quality: z.number().int().min(1).max(95).optional(),
-    region: screenshotRegionSchema.optional().describe("Crop in full CUA screenshot coordinates."),
-    windowId: windowIdSchema.optional().describe("Crop to this CUA window and keep that zoom for later actions."),
+/** One CUA action per call. */
+export const ComputerAction = Schema.Union([
+  Schema.Struct({ type: Schema.Literal("start") }),
+  Schema.Struct({ type: Schema.Literal("status") }),
+  Schema.Struct({ type: Schema.Literal("display") }),
+  Schema.Struct({ type: Schema.Literal("windows"), app: Schema.optionalKey(TrimmedText(1, 256)) }),
+  Schema.Struct({ type: Schema.Literal("focus_window"), windowId: WindowId }),
+  Schema.Struct({ type: Schema.Literal("maximize_window"), windowId: WindowId }),
+  Schema.Struct({ type: Schema.Literal("open_url"), url: BrowserUrl }),
+  Schema.Struct({
+    type: Schema.Literal("screenshot"),
+    format: Schema.optionalKey(Schema.Literals(["jpeg", "png"])),
+    quality: Schema.optionalKey(Schema.Int.check(Schema.isBetween({ minimum: 1, maximum: 95 }))),
+    region: Schema.optionalKey(ScreenshotRegion.annotate({ description: "Crop in full CUA screenshot coordinates." })),
+    windowId: Schema.optionalKey(WindowId.annotate({ description: "Crop to this CUA window and keep that zoom for later actions." })),
   }),
-  z.object({ type: z.literal("wait"), ms: z.number().int().min(100).max(10_000).optional() }),
-  z.object({
-    type: z.literal("move"),
-    observationId: observationIdSchema,
-    x: screenCoordinateSchema,
-    y: screenCoordinateSchema,
+  Schema.Struct({ type: Schema.Literal("wait"), ms: Schema.optionalKey(Schema.Int.check(Schema.isBetween({ minimum: 100, maximum: 10_000 }))) }),
+  Schema.Struct({ type: Schema.Literal("move"), ...Pointer }),
+  Schema.Struct({ type: Schema.Literal("click"), ...Pointer, button: Schema.optionalKey(MouseButton) }),
+  Schema.Struct({ type: Schema.Literal("double_click"), ...Pointer, button: Schema.optionalKey(MouseButton) }),
+  Schema.Struct({
+    type: Schema.Literal("drag"),
+    observationId: ObservationId,
+    path: Schema.Array(ScreenPoint).check(Schema.isBetweenLength(2, 200)),
+    button: Schema.optionalKey(MouseButton),
+    durationMs: Schema.optionalKey(Schema.Int.check(Schema.isBetween({ minimum: 0, maximum: 10_000 }))),
   }),
-  z.object({
-    type: z.literal("click"),
-    observationId: observationIdSchema,
-    x: screenCoordinateSchema,
-    y: screenCoordinateSchema,
-    button: mouseButtonSchema.optional(),
+  Schema.Struct({
+    type: Schema.Literal("scroll"),
+    ...Pointer,
+    direction: ScrollDirection,
+    amount: Schema.optionalKey(Schema.Int.check(Schema.isBetween({ minimum: 1, maximum: 50 }))),
   }),
-  z.object({
-    type: z.literal("double_click"),
-    observationId: observationIdSchema,
-    x: screenCoordinateSchema,
-    y: screenCoordinateSchema,
-    button: mouseButtonSchema.optional(),
+  Schema.Struct({ type: Schema.Literal("type"), text: Schema.String.check(Schema.isBetweenLength(1, 64 * 1024)) }),
+  Schema.Struct({
+    type: Schema.Literal("keypress"),
+    key: Schema.String.check(Schema.isBetweenLength(1, 128)),
+    modifiers: Schema.optionalKey(Schema.Array(Modifier).check(Schema.isMaxLength(8))),
   }),
-  z.object({
-    type: z.literal("drag"),
-    observationId: observationIdSchema,
-    path: z.array(screenPointSchema).min(2).max(200),
-    button: mouseButtonSchema.optional(),
-    durationMs: z.number().int().min(0).max(10_000).optional(),
-  }),
-  z.object({
-    type: z.literal("scroll"),
-    observationId: observationIdSchema,
-    x: screenCoordinateSchema,
-    y: screenCoordinateSchema,
-    direction: scrollDirectionSchema,
-    amount: z.number().int().min(1).max(50).optional(),
-  }),
-  z.object({ type: z.literal("type"), text: z.string().min(1).max(64 * 1024) }),
-  z.object({
-    type: z.literal("keypress"),
-    key: z.string().min(1).max(128),
-    modifiers: z.array(modifierSchema).max(8).optional(),
-  }),
-  z.object({ type: z.literal("hotkey"), keys: z.string().min(1).max(256) }),
-  z.object({ type: z.literal("clipboard_read") }),
-  z.object({ type: z.literal("clipboard_write"), text: z.string().max(256 * 1024) }),
-  z.object({ type: z.literal("start_recording"), title: z.string().trim().min(3).max(120) }),
-  z.object({
-    type: z.literal("stop_recording"),
-    recordingId: z.string().min(1).max(256),
-    title: z.string().trim().min(3).max(120),
-  }),
-  z.object({ type: z.literal("get_recording"), recordingId: z.string().min(1).max(256) }),
-  z.object({ type: z.literal("list_recordings") }),
+  Schema.Struct({ type: Schema.Literal("hotkey"), keys: Schema.String.check(Schema.isBetweenLength(1, 256)) }),
+  Schema.Struct({ type: Schema.Literal("clipboard_read") }),
+  Schema.Struct({ type: Schema.Literal("clipboard_write"), text: Schema.String.check(Schema.isMaxLength(256 * 1024)) }),
+  Schema.Struct({ type: Schema.Literal("start_recording"), title: RecordingTitle }),
+  Schema.Struct({ type: Schema.Literal("stop_recording"), recordingId: RecordingId, title: RecordingTitle }),
+  Schema.Struct({ type: Schema.Literal("get_recording"), recordingId: RecordingId }),
+  Schema.Struct({ type: Schema.Literal("list_recordings") }),
 ]);
+export type ComputerAction = typeof ComputerAction.Type;
 
-type ComputerAction = z.infer<typeof computerActionSchema>;
+/** The computer tool's AI SDK input schema: Standard Schema with a JSON Schema for the model. */
+export const computerInputSchema = Schema.toStandardSchemaV1(Schema.toStandardJSONSchemaV1(ComputerAction));
 
 export interface CuaComputerToolOptions {
   /** Allows starting new sandbox recordings. Keep disabled outside demo-enabled turns. */
   recordingEnabled?: boolean;
 }
 
-type SandboxRecording = {
-  id?: unknown;
-  title?: unknown;
-  label?: unknown;
-  name?: unknown;
-  fileName?: unknown;
-  filePath?: unknown;
-  status?: unknown;
-  startTime?: unknown;
-  endTime?: unknown;
-  durationSeconds?: unknown;
-  sizeBytes?: unknown;
-};
-
-type ScreenshotForModel = ReturnType<typeof screenshotForModel>;
-type ScreenshotMetadata = Omit<ScreenshotForModel, "data"> & {
-  data?: string;
-  payloadLength?: number;
-  payloadStripped?: boolean;
-};
-
-type ComputerOutputDetails = {
+export type CuaTrajectoryEvent = {
+  id: string;
   action: string;
-  display?: { x?: number; y?: number; width?: number; height?: number };
-  status?: unknown;
-  cursor?: CuaAgentCursorStatus;
-  windows?: unknown;
-  clipboard?: string;
-  command?: Record<string, unknown>;
-  screenshot?: ScreenshotForModel | ScreenshotMetadata;
-  recording?: ReturnType<typeof compactRecording>;
-  recordings?: Array<ReturnType<typeof compactRecording>>;
-  recordingsTruncated?: boolean;
-  trajectory?: CuaTrajectoryEvent;
-  recentTrajectory?: CuaTrajectoryEvent[];
+  startedAt: string;
+  durationMs: number;
+  status: "completed" | "failed";
+  inputObservationId?: string;
+  outputObservationId?: string;
+  screenshotHash?: string;
+  effect?: string;
+  transportRetries?: number;
+  error?: string;
 };
 
-function numberField(value: Record<string, unknown>, key: string): number | undefined {
-  return typeof value[key] === "number" ? value[key] : undefined;
-}
+/**
+ * One turn's desktop session. Actions take turns through `queue`, so only the
+ * action holding it reads or writes the rest.
+ */
+type ComputerSession = {
+  readonly key: string;
+  readonly client: CuaClient;
+  readonly queue: Semaphore.Semaphore;
+  lastObservation?: CuaObservation;
+  observationRequest?: ScreenshotRequest;
+  observationSequence: number;
+  trajectorySequence: number;
+  trajectory: CuaTrajectoryEvent[];
+};
 
-function statusValue(value: unknown): string | undefined {
-  if (!isRecord(value)) return undefined;
-  return typeof value.status === "string" ? value.status.toLowerCase() : undefined;
-}
+const decodeField = <S extends Schema.Top & { readonly DecodingServices: never }>(schema: S) =>
+  (value: unknown) => Option.getOrUndefined(Schema.decodeUnknownOption(schema)(value));
+const optionalString = decodeField(Schema.String);
+const optionalNumber = decodeField(Schema.Number);
+const decodeRecord = decodeField(Schema.Record(Schema.String, Schema.Unknown));
+const decodeWindowIds = decodeField(Schema.Struct({ windows: Schema.Array(Schema.Unknown) }));
+const windowIdOf = decodeField(Schema.Union([Schema.String, Schema.Number]));
 
 function compactMetadataValue(value: unknown): unknown {
   if (value === undefined || value === null) return value;
@@ -233,9 +167,8 @@ function compactMetadataValue(value: unknown): unknown {
 }
 
 function cleanRecordingTitle(value: unknown): string | undefined {
-  if (typeof value !== "string") return undefined;
-  const title = value.replace(/\s+/g, " ").trim();
-  return title.length > 0 ? title : undefined;
+  const title = optionalString(value)?.replace(/\s+/g, " ").trim();
+  return title ? title : undefined;
 }
 
 function recordingTitleFromFileName(fileName: string | undefined): string | undefined {
@@ -246,41 +179,62 @@ function recordingTitleFromFileName(fileName: string | undefined): string | unde
   return words.replace(/\b([a-z])/g, (letter) => letter.toUpperCase());
 }
 
-function recordingTitle(recording: SandboxRecording, fileName: string | undefined, titleHint?: string) {
-  return cleanRecordingTitle(recording.title)
-    ?? cleanRecordingTitle(recording.label)
-    ?? cleanRecordingTitle(recording.name)
-    ?? cleanRecordingTitle(titleHint)
-    ?? recordingTitleFromFileName(fileName)
-    ?? "Demo Walkthrough";
-}
-
-function compactRecording(recording: SandboxRecording, titleHint?: string) {
-  const id = typeof recording.id === "string" ? recording.id : "";
-  const fileName = typeof recording.fileName === "string" ? recording.fileName : undefined;
+/** A provider's recording as the chat UI's demo recording metadata. */
+function compactRecording(value: unknown, titleHint?: string): DemoRecordingMetadata {
+  const recording = decodeRecord(value) ?? {};
+  const fileName = optionalString(recording.fileName);
   return {
     type: DEMO_RECORDING_TYPE,
-    id,
-    title: recordingTitle(recording, fileName, titleHint),
+    id: optionalString(recording.id) ?? "",
+    title: cleanRecordingTitle(recording.title)
+      ?? cleanRecordingTitle(recording.label)
+      ?? cleanRecordingTitle(recording.name)
+      ?? cleanRecordingTitle(titleHint)
+      ?? recordingTitleFromFileName(fileName)
+      ?? "Demo Walkthrough",
     fileName,
-    filePath: typeof recording.filePath === "string" ? recording.filePath : undefined,
-    status: typeof recording.status === "string" ? recording.status : undefined,
-    startTime: typeof recording.startTime === "string" ? recording.startTime : undefined,
-    endTime: typeof recording.endTime === "string" ? recording.endTime : undefined,
-    durationSeconds: typeof recording.durationSeconds === "number" ? recording.durationSeconds : undefined,
-    sizeBytes: typeof recording.sizeBytes === "number" ? recording.sizeBytes : undefined,
+    filePath: optionalString(recording.filePath),
+    status: optionalString(recording.status),
+    startTime: optionalString(recording.startTime),
+    endTime: optionalString(recording.endTime),
+    durationSeconds: optionalNumber(recording.durationSeconds),
+    sizeBytes: optionalNumber(recording.sizeBytes),
     contentType: "video/mp4",
-  } satisfies DemoRecordingMetadata;
+  };
 }
 
-function recordingSummary(recording: ReturnType<typeof compactRecording>) {
+function recordingSummary(recording: DemoRecordingMetadata) {
   const parts = [`Recording "${recording.title}"`];
   if (recording.status) parts.push(recording.status);
   if (typeof recording.durationSeconds === "number") parts.push(`${recording.durationSeconds.toFixed(1)}s`);
   return parts.join(" - ");
 }
 
-function coordinatePoints(action: ComputerAction): Array<{ x: number; y: number }> {
+type ScreenshotMetadata = Omit<CuaObservation, "data"> & {
+  data?: string;
+  payloadLength?: number;
+  payloadStripped?: boolean;
+};
+
+type ComputerOutputDetails = {
+  action: string;
+  display?: { x?: number; y?: number; width?: number; height?: number };
+  status?: unknown;
+  cursor?: CuaAgentCursorStatus;
+  windows?: unknown;
+  clipboard?: string;
+  command?: Record<string, unknown>;
+  screenshot?: CuaObservation | ScreenshotMetadata;
+  recording?: DemoRecordingMetadata;
+  recordings?: DemoRecordingMetadata[];
+  recordingsTruncated?: boolean;
+  trajectory?: CuaTrajectoryEvent;
+  recentTrajectory?: CuaTrajectoryEvent[];
+};
+
+type ActionResult = Partial<ComputerOutputDetails>;
+
+function coordinatePoints(action: ComputerAction): ReadonlyArray<{ x: number; y: number }> {
   switch (action.type) {
     case "move":
     case "click":
@@ -298,20 +252,22 @@ function observationIdForAction(action: ComputerAction): string | undefined {
   return "observationId" in action ? action.observationId : undefined;
 }
 
-function requireCurrentObservation(action: ComputerAction, session: CuaToolSession): CuaObservation | undefined {
-  if (coordinatePoints(action).length === 0) return undefined;
+/** The latest observation, when `action` uses coordinates from it; refuses a stale one. */
+const requireCurrentObservation = Effect.fnUntraced(function* (action: ComputerAction, session: ComputerSession) {
+  const points = coordinatePoints(action);
+  if (points.length === 0) return undefined;
   const current = session.lastObservation;
-  if (!current) throw new Error("Capture a CUA screenshot before using image coordinates.");
+  if (!current) return yield* new ComputerActionError({ message: "Capture a CUA screenshot before using image coordinates." });
   const requestedId = observationIdForAction(action);
   if (requestedId !== current.id) {
-    throw new Error(
-      `Stale CUA observation ${requestedId ?? "missing"}. `
-      + `The latest observation is ${current.id}; inspect it and retry with that exact observationId.`,
-    );
+    return yield* new ComputerActionError({
+      message: `Stale CUA observation ${requestedId ?? "missing"}. `
+        + `The latest observation is ${current.id}; inspect it and retry with that exact observationId.`,
+    });
   }
-  for (const point of coordinatePoints(action)) observationPointToScreen(current, point);
+  yield* Effect.forEach(points, (point) => observationPointToScreen(current, point), { discard: true });
   return current;
-}
+});
 
 function requiresDesktop(action: ComputerAction) {
   return !["status", "stop_recording", "get_recording", "list_recordings"].includes(action.type);
@@ -385,247 +341,175 @@ function summarizeAction(action: ComputerAction) {
   }
 }
 
-function commandDetails(result: Record<string, unknown>) {
+function commandDetails(result: Record<string, unknown>): ActionResult {
   return { command: compactMetadataValue(result) as Record<string, unknown> };
 }
 
-async function windowDetails(cua: CuaComputerClient, windowId: string | number) {
-  const [name, size, position] = await Promise.all([
+const windowDetails = Effect.fnUntraced(function* (cua: CuaClient, windowId: string | number) {
+  const [name, size, position] = yield* Effect.all([
     cua.command("get_window_name", { window_id: windowId }),
     cua.command("get_window_size", { window_id: windowId }),
     cua.command("get_window_position", { window_id: windowId }),
-  ]);
-  return {
-    id: windowId,
-    name: name.name,
-    width: size.width,
-    height: size.height,
-    x: position.x,
-    y: position.y,
-  };
-}
+  ], { concurrency: "unbounded" });
+  return { id: windowId, name: name.name, width: size.width, height: size.height, x: position.x, y: position.y };
+});
 
-type ActionResult = Partial<ComputerOutputDetails>;
-
-async function runOneAction(
+const runOneAction = Effect.fnUntraced(function* (
   action: ComputerAction,
-  context: Awaited<ReturnType<typeof getSandboxContext>>,
-  cua: CuaComputerClient,
+  desktop: SandboxDesktop,
+  cua: CuaClient,
   observation: CuaObservation | undefined,
-): Promise<ActionResult> {
-  const { computerUse } = requireNativeSandboxRuntime(context.sandbox.runtime);
+) {
+  const point = (target: { x: number; y: number }) => observationPointToScreen(observation!, target);
+  const command = (name: string, params?: Record<string, unknown>) =>
+    Effect.map(cua.command(name, params), commandDetails);
+  const desktopStatus = Effect.map(desktop.computerUse.status, (status) => ({ status }));
   switch (action.type) {
-    case "start":
-      await cua.ensureReady();
+    case "start": {
+      yield* cua.ensureReady;
+      const server = yield* cua.inspect;
       return {
-        status: compactMetadataValue({
-          status: "active",
-          provider: "cua",
-          server: await cua.inspect(),
-          daytonaDesktop: await computerUse.getStatus(),
-        }),
-      };
+        status: compactMetadataValue({ status: "active", provider: "cua", server, daytonaDesktop: yield* desktopStatus }),
+      } satisfies ActionResult;
+    }
     case "status": {
-      let server: unknown;
-      try {
-        server = await cua.inspect();
-      } catch (error) {
-        server = { status: "unavailable", error: compactDiagnostic(error instanceof Error ? error.message : error) };
-      }
+      const server = yield* cua.inspect.pipe(
+        Effect.catch((error) => Effect.succeed({ status: "unavailable", error: compactDiagnostic(error.message) })),
+      );
       return {
         status: compactMetadataValue({
-          status: isRecord(server) && server.status === "ok" ? "active" : "inactive",
+          status: server.status === "ok" ? "active" : "inactive",
           provider: "cua",
           server,
-          daytonaDesktop: await computerUse.getStatus(),
+          daytonaDesktop: yield* desktopStatus,
         }),
-      };
+      } satisfies ActionResult;
     }
     case "display": {
-      const result = await cua.command("get_screen_size");
-      const size = isRecord(result.size) ? result.size : {};
-      return { display: { width: numberField(size, "width"), height: numberField(size, "height") } };
+      const result = yield* cua.command("get_screen_size");
+      const size = decodeRecord(result.size) ?? {};
+      return { display: { width: optionalNumber(size.width), height: optionalNumber(size.height) } } satisfies ActionResult;
     }
     case "windows": {
       let ids: Array<string | number> = [];
       if (action.app) {
-        const result = await cua.command("get_application_windows", { app: action.app });
-        ids = Array.isArray(result.windows)
-          ? result.windows.filter((id): id is string | number => typeof id === "string" || typeof id === "number")
-          : [];
+        const result = yield* cua.command("get_application_windows", { app: action.app });
+        ids = (decodeWindowIds(result)?.windows ?? []).flatMap((id) => windowIdOf(id) ?? []);
       } else {
-        const current = await cua.command("get_current_window_id");
-        if (typeof current.window_id === "string" || typeof current.window_id === "number") {
-          ids = [current.window_id];
-        }
+        const current = windowIdOf((yield* cua.command("get_current_window_id")).window_id);
+        if (current !== undefined) ids = [current];
       }
-      const windows = await Promise.all(ids.map(async (id) => {
-        try {
-          return await windowDetails(cua, id);
-        } catch (error) {
-          return { id, error: compactDiagnostic(error instanceof Error ? error.message : error) };
-        }
-      }));
-      return { windows };
+      const windows = yield* Effect.forEach(ids, (id) =>
+        windowDetails(cua, id).pipe(
+          Effect.catch((error) => Effect.succeed({ id, error: compactDiagnostic(error.message) })),
+        ), { concurrency: "unbounded" });
+      return { windows } satisfies ActionResult;
     }
     case "focus_window":
-      return commandDetails(await cua.command("activate_window", { window_id: action.windowId }));
+      return yield* command("activate_window", { window_id: action.windowId });
     case "maximize_window":
-      return commandDetails(await cua.command("maximize_window", { window_id: action.windowId }));
+      return yield* command("maximize_window", { window_id: action.windowId });
     case "open_url":
-      return commandDetails(await cua.command("open", { target: action.url }));
+      return yield* command("open", { target: action.url });
     case "screenshot":
       if (action.region && action.windowId !== undefined) {
-        throw new Error("Choose either screenshot.region or screenshot.windowId, not both.");
+        return yield* new ComputerActionError({ message: "Choose either screenshot.region or screenshot.windowId, not both." });
       }
-      return {};
+      return {} satisfies ActionResult;
     case "wait":
-      await sleep(action.ms ?? 1000);
-      return {};
-    case "move": {
-      const point = observationPointToScreen(observation!, action);
-      return commandDetails(await cua.command("move_cursor", point));
-    }
+      yield* Effect.sleep(action.ms ?? 1000);
+      return {} satisfies ActionResult;
+    case "move":
+      return yield* command("move_cursor", yield* point(action));
     case "click": {
-      const point = observationPointToScreen(observation!, action);
-      if (action.button === "middle") {
-        return commandDetails(await cua.command("middle_click", point));
-      }
-      return commandDetails(await cua.command(action.button === "right" ? "right_click" : "left_click", point));
+      const target = yield* point(action);
+      if (action.button === "middle") return yield* command("middle_click", target);
+      return yield* command(action.button === "right" ? "right_click" : "left_click", target);
     }
     case "double_click": {
-      const point = observationPointToScreen(observation!, action);
+      const target = yield* point(action);
       if (action.button === "middle") {
         let result: CuaCommandResponse = { success: true };
-        for (let index = 0; index < 2; index += 1) {
-          result = await cua.command("middle_click", point);
-        }
+        for (let index = 0; index < 2; index += 1) result = yield* cua.command("middle_click", target);
         return commandDetails(result);
       }
       if (action.button === "right") {
-        await cua.command("right_click", point);
-        return commandDetails(await cua.command("right_click", point));
+        yield* cua.command("right_click", target);
+        return yield* command("right_click", target);
       }
-      return commandDetails(await cua.command("double_click", point));
+      return yield* command("double_click", target);
     }
     case "drag": {
-      const path = action.path.map((point) => {
-        const mapped = observationPointToScreen(observation!, point);
-        return [mapped.x, mapped.y] as [number, number];
-      });
-      return commandDetails(await cua.command("drag", {
-        path,
-        button: action.button ?? "left",
-        duration: (action.durationMs ?? 500) / 1000,
-      }));
+      const path = yield* Effect.forEach(action.path, (step) =>
+        Effect.map(point(step), (mapped): [number, number] => [mapped.x, mapped.y]));
+      return yield* command("drag", { path, button: action.button ?? "left", duration: (action.durationMs ?? 500) / 1000 });
     }
     case "scroll": {
-      const point = observationPointToScreen(observation!, action);
-      await cua.command("move_cursor", point);
-      return commandDetails(await cua.command("scroll_direction", {
-        direction: action.direction,
-        clicks: action.amount ?? 3,
-      }));
+      yield* cua.command("move_cursor", yield* point(action));
+      return yield* command("scroll_direction", { direction: action.direction, clicks: action.amount ?? 3 });
     }
     case "type":
-      return commandDetails(await cua.command("type_text", { text: action.text }));
+      return yield* command("type_text", { text: action.text });
     case "keypress": {
       const modifiers = action.modifiers?.map((modifier) => modifier === "cmd" ? "meta" : modifier);
-      return commandDetails(modifiers?.length
-        ? await cua.command("hotkey", { keys: [...modifiers, action.key] })
-        : await cua.command("press_key", { key: action.key }));
+      return modifiers?.length
+        ? yield* command("hotkey", { keys: [...modifiers, action.key] })
+        : yield* command("press_key", { key: action.key });
     }
     case "hotkey": {
       const keys = action.keys.split("+")
         .map((key) => key.trim().toLowerCase())
         .filter(Boolean)
         .map((key) => key === "cmd" ? "meta" : key);
-      if (keys.length === 0) throw new Error("CUA hotkey requires at least one key.");
-      return commandDetails(await cua.command("hotkey", { keys }));
+      if (keys.length === 0) return yield* new ComputerActionError({ message: "CUA hotkey requires at least one key." });
+      return yield* command("hotkey", { keys });
     }
     case "clipboard_read": {
-      const result = await cua.command("copy_to_clipboard");
+      const result = yield* cua.command("copy_to_clipboard");
       return {
         ...commandDetails(result),
-        clipboard: typeof result.content === "string"
-          ? result.content
-          : typeof result.text === "string"
-            ? result.text
-            : "",
-      };
+        clipboard: optionalString(result.content) ?? optionalString(result.text) ?? "",
+      } satisfies ActionResult;
     }
     case "clipboard_write":
-      return commandDetails(await cua.command("set_clipboard", { text: action.text }));
+      return yield* command("set_clipboard", { text: action.text });
     case "start_recording": {
-      const recording = compactRecording(
-        await computerUse.recording.start(action.title) as SandboxRecording,
-        action.title,
-      );
-      return { recording, recordings: [recording] };
+      const recording = compactRecording(yield* desktop.recordings.start(action.title), action.title);
+      return { recording, recordings: [recording] } satisfies ActionResult;
     }
     case "stop_recording": {
-      const recording = compactRecording(
-        await computerUse.recording.stop(action.recordingId) as SandboxRecording,
-        action.title,
-      );
-      return { recording, recordings: [recording] };
+      const recording = compactRecording(yield* desktop.recordings.stop(action.recordingId), action.title);
+      return { recording, recordings: [recording] } satisfies ActionResult;
     }
     case "get_recording": {
-      const recording = compactRecording(
-        await computerUse.recording.get(action.recordingId) as SandboxRecording,
-      );
-      return { recording, recordings: [recording] };
+      const recording = compactRecording(yield* desktop.recordings.get(action.recordingId));
+      return { recording, recordings: [recording] } satisfies ActionResult;
     }
     case "list_recordings": {
-      const result = await computerUse.recording.list();
-      const all = isRecord(result) && Array.isArray(result.recordings) ? result.recordings : [];
+      const all = yield* desktop.recordings.list;
       return {
-        recordings: all.slice(0, MAX_RECORDINGS_RETURNED)
-          .map((recording) => compactRecording(recording as SandboxRecording)),
+        recordings: all.slice(0, MAX_RECORDINGS_RETURNED).map((recording) => compactRecording(recording)),
         recordingsTruncated: all.length > MAX_RECORDINGS_RETURNED,
-      };
+      } satisfies ActionResult;
     }
   }
-}
+});
 
-function screenshotRequest(action: ComputerAction, session: CuaToolSession): ScreenshotRequest {
+function screenshotRequest(action: ComputerAction, session: ComputerSession): ScreenshotRequest {
   if (action.type !== "screenshot") return session.observationRequest ?? {};
-  return {
-    format: action.format,
-    quality: action.quality,
-    region: action.region,
-    windowId: action.windowId,
-  };
+  return { format: action.format, quality: action.quality, region: action.region, windowId: action.windowId };
 }
 
-function captureTiming(action: ComputerAction) {
-  if (action.type === "open_url") return { initialDelayMs: 250 };
-  if (["screenshot", "wait", "start"].includes(action.type)) return { initialDelayMs: 0 };
-  return { initialDelayMs: 100 };
-}
-
-function mergeDetails(details: ComputerOutputDetails, partial: ActionResult): void {
-  if (partial.status !== undefined) details.status = partial.status;
-  if (partial.display !== undefined) details.display = partial.display;
-  if (partial.windows !== undefined) details.windows = partial.windows;
-  if (partial.clipboard !== undefined) details.clipboard = partial.clipboard;
-  if (partial.command !== undefined) details.command = partial.command;
-  if (partial.recording !== undefined) details.recording = partial.recording;
-  if (partial.recordings !== undefined) details.recordings = partial.recordings;
-  if (partial.recordingsTruncated !== undefined) details.recordingsTruncated = partial.recordingsTruncated;
+function captureDelayMs(action: ComputerAction) {
+  if (action.type === "open_url") return 250;
+  if (["screenshot", "wait", "start"].includes(action.type)) return 0;
+  return 100;
 }
 
 function compactDetailsForMetadata(details: ComputerOutputDetails): ComputerOutputDetails {
   if (!details.screenshot?.data) return details;
-  const { data: _data, ...screenshot } = details.screenshot;
-  return {
-    ...details,
-    screenshot: {
-      ...screenshot,
-      payloadStripped: true,
-      payloadLength: details.screenshot.data.length,
-    },
-  };
+  const { data, ...screenshot } = details.screenshot;
+  return { ...details, screenshot: { ...screenshot, payloadStripped: true, payloadLength: data.length } };
 }
 
 function computerContentOutput(content: string, details: ComputerOutputDetails) {
@@ -637,10 +521,12 @@ function computerContentOutput(content: string, details: ComputerOutputDetails) 
     { type: "text", text: `${COMPUTER_METADATA_PREFIX}${JSON.stringify(compactDetailsForMetadata(details))}` },
   ];
   if (details.screenshot?.data) {
-    const image = {
-      type: "image-data",
-      mediaType: details.screenshot.mimeType,
-    } as { type: "image-data"; data: string; mediaType: string };
+    const image = { type: "image-data", mediaType: details.screenshot.mimeType } as {
+      type: "image-data";
+      data: string;
+      mediaType: string;
+    };
+    // Kept off JSON serialization so persisted tool parts never carry the screenshot payload.
     Object.defineProperty(image, "data", {
       configurable: false,
       enumerable: false,
@@ -652,112 +538,19 @@ function computerContentOutput(content: string, details: ComputerOutputDetails) 
   return { type: "content" as const, value };
 }
 
-async function executeCuaComputer(
-  action: ComputerAction,
-  sandboxOptions: SandboxSessionOptions,
-  computerOptions: CuaComputerToolOptions,
-) {
-  if (computerOptions.recordingEnabled !== true && action.type === "start_recording") {
-    throw new Error("Demo recording is disabled for this thread. Enable demo mode before starting a screen recording.");
+function recordTrajectory(session: ComputerSession, event: Omit<CuaTrajectoryEvent, "id">): CuaTrajectoryEvent {
+  session.trajectorySequence += 1;
+  const stored = { ...event, id: `cua-${session.trajectorySequence}` };
+  session.trajectory.push(stored);
+  if (session.trajectory.length > MAX_TRAJECTORY_EVENTS) {
+    session.trajectory.splice(0, session.trajectory.length - MAX_TRAJECTORY_EVENTS);
   }
-  const context = await getSandboxContext(sandboxOptions);
-  const session = getCuaToolSession(requireNativeSandboxRuntime(context.sandbox.runtime), sandboxOptions);
-  return serializeComputerOperations(session, (track) => executeCuaComputerAction(
-    action,
-    context,
-    session,
-    track,
-  ));
+  return stored;
 }
 
-async function executeCuaComputerAction(
-  action: ComputerAction,
-  context: Awaited<ReturnType<typeof getSandboxContext>>,
-  session: CuaToolSession,
-  track: TrackComputerOperation,
-) {
-  const summary = summarizeAction(action);
-  const details: ComputerOutputDetails = { action: summary };
-  const startedAt = Date.now();
-  const startedAtIso = new Date(startedAt).toISOString();
-  const inputObservationId = observationIdForAction(action);
-  let command: Record<string, unknown> | undefined;
-  let outputObservation: CuaObservation | undefined;
-
-  try {
-    if (requiresDesktop(action)) {
-      await runBoundedComputerOperation(
-        track,
-        async () => {
-          await ensureComputerUseReady(requireNativeSandboxRuntime(context.sandbox.runtime).computerUse, {
-            cacheMs: COMPUTER_DESKTOP_READY_CACHE_MS,
-            coordinationKey: session,
-          });
-          details.cursor = (await session.client.ensureReady()).cursor;
-        },
-        () => new Error("Timed out waiting for the sandbox desktop and CUA gateway to become ready."),
-        COMPUTER_START_TIMEOUT_MS,
-      );
-    }
-
-    const observation = requireCurrentObservation(action, session);
-    const partial = await runBoundedComputerOperation(
-      track,
-      () => runOneAction(action, context, session.client, observation),
-      () => new Error(`Timed out running CUA computer action ${action.type}.`),
-    );
-    mergeDetails(details, partial);
-    command = partial.command;
-
-    if (shouldCaptureAfter(action)) {
-      const request = screenshotRequest(action, session);
-      session.observationRequest = request;
-      const captured = await runBoundedComputerOperation(
-        track,
-        () => captureCuaObservation(session.client, request, {
-          sequence: nextObservationSequence(session),
-          ...captureTiming(action),
-        }),
-        () => new Error("Timed out capturing the CUA desktop observation."),
-      );
-      session.lastObservation = captured;
-      outputObservation = captured;
-      details.screenshot = screenshotForModel(captured);
-      details.display = {
-        x: captured.origin.x,
-        y: captured.origin.y,
-        width: captured.width,
-        height: captured.height,
-      };
-    }
-
-    const trajectory = recordTrajectory(session, {
-      action: summary,
-      startedAt: startedAtIso,
-      durationMs: Date.now() - startedAt,
-      status: "completed",
-      inputObservationId,
-      outputObservationId: outputObservation?.id,
-      screenshotHash: outputObservation?.hash,
-      effect: typeof command?.effect === "string" ? command.effect : undefined,
-      transportRetries: typeof command?.transport_retries === "number" ? command.transport_retries : undefined,
-    });
-    details.trajectory = trajectory;
-  } catch (error) {
-    invalidateComputerUseReadiness(session);
-    recordTrajectory(session, {
-      action: summary,
-      startedAt: startedAtIso,
-      durationMs: Date.now() - startedAt,
-      status: "failed",
-      inputObservationId,
-      error: compactDiagnostic(error instanceof Error ? error.message : String(error)),
-    });
-    throw error;
-  }
-
-  details.recentTrajectory = session.trajectory.slice(-MAX_TRAJECTORY_RETURNED);
-  const lines = [
+function outputSummary(summary: string, details: ComputerOutputDetails) {
+  const statusText = optionalString(decodeRecord(details.status)?.status)?.toLowerCase();
+  return [
     `Action: ${summary}`,
     details.screenshot
       ? `Observation: ${details.screenshot.id}, ${details.screenshot.width}x${details.screenshot.height}, `
@@ -776,27 +569,146 @@ async function executeCuaComputerAction(
       ? `CUA transport retries: ${details.command.transport_retries}`
       : undefined,
     details.cursor?.enabled ? "Agent cursor: official CUA overlay" : undefined,
-    statusValue(details.status) ? `Status: ${statusValue(details.status)}` : undefined,
-  ].filter(Boolean);
-  return computerContentOutput(lines.join("\n"), details);
+    statusText ? `Status: ${statusText}` : undefined,
+  ].filter(Boolean).join("\n");
 }
 
-export function createCuaComputerTool(
-  sandboxOptions: SandboxSessionOptions,
+/**
+ * The desktop tool for one sandbox. Actions run one at a time: an action that
+ * outlives its timeout fails, and the next waits until its work settles.
+ */
+export const makeCuaComputerTool = Effect.fn("makeCuaComputerTool")(function* (
+  sandboxOptions: SandboxSessionOptions & { sandboxId: string },
   computerOptions: CuaComputerToolOptions = {},
 ) {
+  const sandboxes = yield* Sandboxes;
+  const computerUse = yield* ComputerUse;
+  const gateway = yield* CuaGateway;
+  const services = yield* Effect.context<never>();
+  const session: ComputerSession = {
+    key: `computer:${crypto.randomUUID()}`,
+    client: yield* gateway.client(sandboxOptions),
+    queue: yield* Semaphore.make(1),
+    observationSequence: 0,
+    trajectorySequence: 0,
+    trajectory: [],
+  };
+
+  /** Holds the queue for `body` and until every operation it started has settled. */
+  const queued = <A, E, R>(
+    body: (bounded: <X, Y>(operation: Effect.Effect<X, Y>, message: string, timeoutMs?: number) => Effect.Effect<X, Y | SandboxTimeout>) => Effect.Effect<A, E, R>,
+  ) => Effect.uninterruptibleMask((restore) => Effect.gen(function* () {
+    yield* restore(session.queue.take(1));
+    const started: Array<Fiber.Fiber<unknown, unknown>> = [];
+    const bounded = <X, Y>(operation: Effect.Effect<X, Y>, message: string, timeoutMs = COMPUTER_ACTION_TIMEOUT_MS) =>
+      Effect.gen(function* () {
+        const fiber = yield* Effect.forkDetach(operation);
+        started.push(fiber);
+        return yield* Fiber.join(fiber).pipe(Effect.timeoutOrElse({
+          duration: timeoutMs,
+          orElse: () => Effect.fail(new SandboxTimeout({ message })),
+        }));
+      });
+    return yield* restore(body(bounded)).pipe(Effect.ensuring(
+      Fiber.awaitAll(started).pipe(Effect.andThen(session.queue.release(1)), Effect.forkDetach),
+    ));
+  }));
+
+  const runAction = Effect.fnUntraced(function* (action: ComputerAction, desktop: SandboxDesktop) {
+    const summary = summarizeAction(action);
+    const details: ComputerOutputDetails = { action: summary };
+    const startedAt = yield* Clock.currentTimeMillis;
+    const startedAtIso = DateTime.formatIso(DateTime.makeUnsafe(startedAt));
+    const inputObservationId = observationIdForAction(action);
+
+    yield* queued((bounded) => Effect.gen(function* () {
+      if (requiresDesktop(action)) {
+        yield* bounded(
+          Effect.gen(function* () {
+            yield* computerUse.ensureReady(session.key, desktop.computerUse, { cacheMs: COMPUTER_DESKTOP_READY_CACHE_MS });
+            details.cursor = (yield* session.client.ensureReady).cursor;
+          }),
+          "Timed out waiting for the sandbox desktop and CUA gateway to become ready.",
+          COMPUTER_START_TIMEOUT_MS,
+        );
+      }
+
+      const observation = yield* requireCurrentObservation(action, session);
+      const partial = yield* bounded(
+        runOneAction(action, desktop, session.client, observation),
+        `Timed out running CUA computer action ${action.type}.`,
+      );
+      Object.assign(details, partial);
+      let outputObservation: CuaObservation | undefined;
+
+      if (shouldCaptureAfter(action)) {
+        const request = screenshotRequest(action, session);
+        session.observationRequest = request;
+        session.observationSequence += 1;
+        const capture = captureCuaObservation(session.client, request, { sequence: session.observationSequence });
+        const delayMs = captureDelayMs(action);
+        const captured = yield* bounded(
+          delayMs > 0 ? Effect.sleep(delayMs).pipe(Effect.andThen(capture)) : capture,
+          "Timed out capturing the CUA desktop observation.",
+        );
+        session.lastObservation = captured;
+        outputObservation = captured;
+        details.screenshot = captured;
+        details.display = { x: captured.origin.x, y: captured.origin.y, width: captured.width, height: captured.height };
+      }
+
+      const finishedAt = yield* Clock.currentTimeMillis;
+      details.trajectory = recordTrajectory(session, {
+        action: summary,
+        startedAt: startedAtIso,
+        durationMs: finishedAt - startedAt,
+        status: "completed",
+        inputObservationId,
+        outputObservationId: outputObservation?.id,
+        screenshotHash: outputObservation?.hash,
+        effect: optionalString(partial.command?.effect),
+        transportRetries: optionalNumber(partial.command?.transport_retries),
+      });
+    }).pipe(Effect.onError((cause) => Effect.gen(function* () {
+      yield* computerUse.invalidate(session.key);
+      const failedAt = yield* Clock.currentTimeMillis;
+      recordTrajectory(session, {
+        action: summary,
+        startedAt: startedAtIso,
+        durationMs: failedAt - startedAt,
+        status: "failed",
+        inputObservationId,
+        error: compactDiagnostic(errorMessage(Cause.squash(cause))),
+      });
+    }))));
+
+    details.recentTrajectory = session.trajectory.slice(-MAX_TRAJECTORY_RETURNED);
+    return computerContentOutput(outputSummary(summary, details), details);
+  });
+
+  const execute = Effect.fn("computer.execute")(function* (action: ComputerAction) {
+    if (computerOptions.recordingEnabled !== true && action.type === "start_recording") {
+      return yield* new ComputerActionError({
+        message: "Demo recording is disabled for this thread. Enable demo mode before starting a screen recording.",
+      });
+    }
+    const { sandbox } = yield* sandboxes.session(sandboxOptions);
+    if (!sandbox.desktop) return yield* new ComputerActionError({ message: "This sandbox has no desktop." });
+    return yield* runAction(action, sandbox.desktop);
+  });
+
   const recordingDescription = computerOptions.recordingEnabled === true
     ? "Sandbox recording actions are enabled."
     : "Starting a screen recording is disabled for this thread.";
-  return tool<ComputerAction, Awaited<ReturnType<typeof executeCuaComputer>>, Record<string, never>>({
+  return tool<ComputerAction, ReturnType<typeof computerContentOutput>, Record<string, never>>({
     title: "computer",
     description: `Operate the selected sandbox's Linux desktop through CUA only. ${recordingDescription} `
       + "Use one action per call and use open_url directly for browser navigation. Capture a screenshot before "
       + "coordinate actions, then pass its exact observationId with every "
       + "coordinate action. Screenshot crops and window zooms persist, and all coordinates stay relative to the "
       + "latest returned image. Every visible action returns one fresh CUA observation.",
-    inputSchema: computerActionSchema,
+    inputSchema: computerInputSchema,
     toModelOutput: ({ output }) => output,
-    execute: (action) => executeCuaComputer(action, sandboxOptions, computerOptions),
+    execute: (action, { abortSignal }) => Effect.runPromiseWith(services)(execute(action), { signal: abortSignal }),
   });
-}
+});

@@ -1,7 +1,6 @@
 import {
   connectSandbox,
   createSandbox as createSdkSandbox,
-  SandboxError,
   type Capability,
   type Sandbox,
 } from "@opencoredev/sandbox-sdk";
@@ -10,24 +9,26 @@ import { boat } from "@opencoredev/sandbox-sdk/boat";
 import { freestyle } from "@opencoredev/sandbox-sdk/freestyle";
 import { instabox } from "@opencoredev/sandbox-sdk/instabox";
 import {
+  isNativeSandboxProvider,
   sandboxProviderLabel,
   type SdkSandboxProvider,
 } from "@autopr/config/sandbox-providers";
+import { Clock, Context, Effect, Layer, Option, Schedule, Schema } from "effect";
 
-import { sleep } from "../async";
-import { SandboxRuntimeNotStartedError } from "./errors";
-import { SANDBOX_IDLE_MINUTES } from "./repo-path";
+import {
+  legacySandboxFailure,
+  SandboxError,
+  SandboxRefused,
+  SandboxRuntimeNotStartedError,
+  SandboxTimeout,
+} from "./errors";
+import type { SandboxDriver, SandboxHandle, SandboxStatus, SandboxTarget } from "./handle";
+import { SANDBOX_IDLE_MINUTES, type SandboxProvider } from "./repo-path";
+import { sdkCall } from "./sdk-attach";
 import { bashCommand, COMMAND_TIMEOUT_EXIT_CODE } from "./shell";
 
 const LIFECYCLE_TIMEOUT_MS = 3 * 60_000;
 const LIFECYCLE_POLL_MS = 2_000;
-
-const factories: Record<SdkSandboxProvider, () => Provider> = {
-  // Without snapshots a Boat stop erases the disk, so ask for them explicitly.
-  boat: () => boat({ snapshots: true }),
-  freestyle: () => freestyle(),
-  instabox: () => instabox(),
-};
 
 /**
  * Minutes until an unused sandbox stops. Boat has no idle timer: it stops a
@@ -39,16 +40,6 @@ const autoStopMinutes: Record<SdkSandboxProvider, number> = {
   instabox: SANDBOX_IDLE_MINUTES,
 };
 
-interface NativeRequests {
-  request(method: "GET" | "POST", path: string): Promise<unknown>;
-}
-
-/** A Boat sandbox as Boat's API reports it. */
-interface BoatSandbox {
-  state?: string;
-  stop?: { status?: string };
-}
-
 /**
  * Sandbox SDK has no pause for Boat, and it reports every Boat state but
  * ready, idle, and running as stopped. Boat's own API stops a sandbox after
@@ -57,6 +48,37 @@ interface BoatSandbox {
  */
 const BOAT_RUNNING = new Set(["ready", "idle", "running"]);
 const BOAT_STARTING = new Set(["init", "provisioning", "provisioned", "cloning"]);
+
+/** A Boat sandbox as Boat's API reports it. */
+const BoatSandbox = Schema.Struct({
+  state: Schema.optional(Schema.String),
+  stop: Schema.optional(Schema.Struct({ status: Schema.optional(Schema.String) })),
+});
+type BoatSandbox = typeof BoatSandbox.Type;
+const decodeBoatResponse = Schema.decodeUnknownOption(Schema.Struct({ sandbox: Schema.optional(BoatSandbox) }));
+const FreestyleVm = Schema.Struct({ state: Schema.optional(Schema.String) });
+const decodeFreestyleVm = Schema.decodeUnknownOption(FreestyleVm);
+
+interface NativeRequests {
+  request(method: "GET" | "POST", path: string): Promise<unknown>;
+}
+
+/** Sandbox SDK providers by Autopr provider ID. Tests replace them with the SDK's memory provider. */
+export class SdkProviders extends Context.Service<SdkProviders, {
+  make(provider: SdkSandboxProvider): Provider;
+  /** Freestyle's VM state from its API; connecting would wake a paused VM. */
+  freestyleVmState(vmId: string): Promise<unknown>;
+}>()("@autopr/agent/sandbox/SdkProviders") {
+  static readonly layer = Layer.succeed(SdkProviders, SdkProviders.of({
+    make: (provider) => {
+      // Without snapshots a Boat stop erases the disk, so ask for them explicitly.
+      if (provider === "boat") return boat({ snapshots: true });
+      return provider === "freestyle" ? freestyle() : instabox();
+    },
+    freestyleVmState: (vmId) =>
+      freestyle().api.request<unknown>("GET", "/v5/vms/{vmId}", { params: { vmId } }),
+  }));
+}
 
 // Boat, Freestyle, and Instabox images ship Bash and Git.
 function bashProvider(base: Provider): Provider {
@@ -70,13 +92,91 @@ function runtimeState(state: "running" | "paused" | "stopped"): "started" | "sto
   return state === "running" ? "started" : "stopped";
 }
 
-function isNotFound(error: unknown) {
-  return error instanceof SandboxError && error.code === "not_found";
-}
+/** Polls Boat's raw state until `done` accepts it, for at most LIFECYCLE_TIMEOUT_MS. */
+const waitForBoat = Effect.fnUntraced(function* (
+  box: Sandbox<unknown, Capability>,
+  action: "stop" | "resume",
+  done: (sandbox: BoatSandbox) => boolean,
+) {
+  const deadline = (yield* Clock.currentTimeMillis) + LIFECYCLE_TIMEOUT_MS;
+  const read = sdkCall("boat", box.id, () => (box.native as NativeRequests).request("GET", "/sandboxes/{sandboxId}")).pipe(
+    Effect.catchReason("SandboxError", "SandboxNotFound", () =>
+      Effect.fail(new SandboxError({
+        provider: "boat",
+        sandboxId: box.id,
+        reason: new SandboxRuntimeNotStartedError("deleted"),
+      }))),
+    Effect.map((response) => Option.match(decodeBoatResponse(response), {
+      onNone: (): BoatSandbox => ({}),
+      onSome: ({ sandbox }) => sandbox ?? {},
+    })),
+  );
+  const sandbox = yield* read.pipe(Effect.repeat({
+    until: (sandbox) => done(sandbox) || Effect.map(Clock.currentTimeMillis, (now) => now > deadline),
+    schedule: Schedule.spaced(LIFECYCLE_POLL_MS),
+  }));
+  if (done(sandbox)) return sandbox;
+  const retrying = sandbox.stop?.status === "failing" ? " Boat is still retrying the disk save." : "";
+  return yield* new SandboxError({
+    provider: "boat",
+    sandboxId: box.id,
+    reason: new SandboxTimeout({
+      message: `Boat did not ${action} the sandbox within ${LIFECYCLE_TIMEOUT_MS / 60_000} minutes.${retrying}`,
+    }),
+  });
+});
+
+const boatRequest = (box: Sandbox<unknown, Capability>, path: string) =>
+  sdkCall("boat", box.id, () => (box.native as NativeRequests).request("POST", path));
+
+/** Starts or resumes the sandbox, waiting for Boat to finish restoring its disk. */
+export const startSdkRuntime = Effect.fnUntraced(function* (runtime: SdkSandboxRuntime) {
+  if (runtime.state === "started") return;
+  const box = runtime.box;
+  if (box.resume) {
+    yield* sdkCall(runtime.provider, box.id, () => box.resume!());
+  } else if (runtime.provider === "boat") {
+    // Boat refuses to resume a sandbox before its stop finishes.
+    const sandbox = yield* waitForBoat(box, "stop", (current) => current.state !== "archiving");
+    if (!BOAT_RUNNING.has(sandbox.state ?? "")) {
+      if (!BOAT_STARTING.has(sandbox.state ?? "")) yield* boatRequest(box, "/sandboxes/{sandboxId}/resume");
+      yield* waitForBoat(box, "resume", (current) => BOAT_RUNNING.has(current.state ?? ""));
+    }
+  }
+  runtime.state = "started";
+});
+
+/** Stops the sandbox, keeping its disk. Boat's stop waits for the disk save to finish. */
+export const stopSdkRuntime = Effect.fnUntraced(function* (runtime: SdkSandboxRuntime) {
+  const box = runtime.box;
+  if (box.pause) {
+    yield* sdkCall(runtime.provider, box.id, () => box.pause!());
+  } else if (runtime.provider === "boat") {
+    // A Stop during a resume waits for the sandbox to run, and a repeated Stop
+    // waits for the first one to finish saving the disk.
+    let sandbox = yield* waitForBoat(box, "resume", (current) => !BOAT_STARTING.has(current.state ?? ""));
+    if (BOAT_RUNNING.has(sandbox.state ?? "")) {
+      yield* boatRequest(box, "/sandboxes/{sandboxId}/stop");
+      sandbox = { state: "archiving" };
+    }
+    if (sandbox.state === "archiving") {
+      yield* waitForBoat(box, "stop", (current) =>
+        current.state === "archived" || current.state === "error" || current.stop?.status === "completed");
+    }
+  } else {
+    return yield* new SandboxError({
+      provider: runtime.provider,
+      sandboxId: box.id,
+      reason: new SandboxRefused({ message: `${sandboxProviderLabel(runtime.provider)} sandboxes cannot stop.` }),
+    });
+  }
+  runtime.state = "stopped";
+});
 
 /**
- * A Sandbox SDK sandbox behind the runtime surface Autopr's tools use. It has no
+ * A Sandbox SDK sandbox behind the runtime surface the backend uses. It has no
  * desktop or previews.
+ * @deprecated Use `Sandboxes` and the session's `sdk`; the backend's PR switches over.
  */
 export class SdkSandboxRuntime {
   readonly snapshot = undefined;
@@ -103,62 +203,11 @@ export class SdkSandboxRuntime {
   }
 
   async start(): Promise<void> {
-    if (this.state === "started") return;
-    if (this.box.resume) {
-      await this.box.resume();
-    } else if (this.provider === "boat") {
-      // Boat refuses to resume a sandbox before its stop finishes.
-      const sandbox = await this.waitForBoat("stop", (current) => current.state !== "archiving");
-      if (!BOAT_RUNNING.has(sandbox.state ?? "")) {
-        if (!BOAT_STARTING.has(sandbox.state ?? "")) {
-          await this.boatApi().request("POST", "/sandboxes/{sandboxId}/resume");
-        }
-        await this.waitForBoat("resume", (current) => BOAT_RUNNING.has(current.state ?? ""));
-      }
-    }
-    this.state = "started";
+    await Effect.runPromise(startSdkRuntime(this).pipe(Effect.mapError(legacySandboxFailure)));
   }
 
   async stop(): Promise<void> {
-    if (this.box.pause) {
-      await this.box.pause();
-    } else if (this.provider === "boat") {
-      // A Stop during a resume waits for the sandbox to run, and a repeated Stop
-      // waits for the first one to finish saving the disk.
-      let sandbox = await this.waitForBoat("resume", (current) => !BOAT_STARTING.has(current.state ?? ""));
-      if (BOAT_RUNNING.has(sandbox.state ?? "")) {
-        await this.boatApi().request("POST", "/sandboxes/{sandboxId}/stop");
-        sandbox = { state: "archiving" };
-      }
-      if (sandbox.state === "archiving") {
-        await this.waitForBoat("stop", (current) =>
-          current.state === "archived" || current.state === "error" || current.stop?.status === "completed");
-      }
-    } else {
-      throw new Error(`${sandboxProviderLabel(this.provider)} sandboxes cannot stop.`);
-    }
-    this.state = "stopped";
-  }
-
-  private boatApi(): NativeRequests {
-    return this.box.native as NativeRequests;
-  }
-
-  private async waitForBoat(action: "stop" | "resume", done: (sandbox: BoatSandbox) => boolean): Promise<BoatSandbox> {
-    const deadline = Date.now() + LIFECYCLE_TIMEOUT_MS;
-    for (;;) {
-      const { sandbox = {} } = await this.boatApi().request("GET", "/sandboxes/{sandboxId}")
-        .catch((error: unknown) => {
-          if (isNotFound(error)) throw new SandboxRuntimeNotStartedError("deleted");
-          throw error;
-        }) as { sandbox?: BoatSandbox };
-      if (done(sandbox)) return sandbox;
-      if (Date.now() > deadline) {
-        const retrying = sandbox.stop?.status === "failing" ? " Boat is still retrying the disk save." : "";
-        throw new Error(`Boat did not ${action} the sandbox within ${LIFECYCLE_TIMEOUT_MS / 60_000} minutes.${retrying}`);
-      }
-      await sleep(LIFECYCLE_POLL_MS);
-    }
+    await Effect.runPromise(stopSdkRuntime(this).pipe(Effect.mapError(legacySandboxFailure)));
   }
 
   readonly fs = {
@@ -198,70 +247,99 @@ export class SdkSandboxRuntime {
   };
 }
 
-async function connect(provider: SdkSandboxProvider, sandboxId: string, base = factories[provider]()) {
-  return await connectSandbox(bashProvider(base), sandboxId, { recoverSecrets: false });
+function sdkHandle(runtime: SdkSandboxRuntime): SandboxHandle {
+  return {
+    provider: runtime.provider,
+    id: runtime.id,
+    name: runtime.name,
+    snapshot: undefined,
+    desktop: undefined,
+    runtime,
+  };
 }
 
-export async function createSdkSandboxRuntime(
-  provider: SdkSandboxProvider,
-  options: { sandboxId?: string; name?: string; labels?: Record<string, string> },
-): Promise<SdkSandboxRuntime> {
-  const base = factories[provider]();
-  if (options.sandboxId) {
-    const info = await base.connect(options.sandboxId);
-    const runtime = new SdkSandboxRuntime(provider, await connect(provider, options.sandboxId, base), info.state);
-    await runtime.start();
-    return runtime;
-  }
-
-  const created = await createSdkSandbox(bashProvider(base), {
-    labels: options.labels,
-    ...(provider === "boat" ? {} : { idleTimeoutMs: SANDBOX_IDLE_MINUTES * 60_000 }),
-  });
-  return new SdkSandboxRuntime(provider, created, "running", options.name);
+/** The target's Sandbox SDK provider. `Sandboxes` routes only those here. */
+function sdkProvider(target: { provider: SandboxProvider }): Effect.Effect<SdkSandboxProvider> {
+  return isNativeSandboxProvider(target.provider)
+    ? Effect.die(new Error(`${target.provider} is not a Sandbox SDK provider.`))
+    : Effect.succeed(target.provider);
 }
 
-/** Reads state without resuming. Throws SandboxRuntimeNotStartedError unless it is running. */
-export async function getSdkSandboxWithoutStarting(
-  provider: SdkSandboxProvider,
-  sandboxId: string,
-): Promise<SdkSandboxRuntime> {
-  const status = await getSdkSandboxStatus(provider, sandboxId);
-  if (status !== "running") throw new SandboxRuntimeNotStartedError(status);
-  return new SdkSandboxRuntime(provider, await connect(provider, sandboxId));
-}
+/** Boat, Freestyle, and Instabox sandboxes through Sandbox SDK. */
+export class SdkSandboxes extends Context.Service<SdkSandboxes, SandboxDriver>()("@autopr/agent/sandbox/SdkSandboxes") {
+  static readonly layerNoDeps = Layer.effect(SdkSandboxes, Effect.gen(function* () {
+    const providers = yield* SdkProviders;
 
-export async function getSdkSandboxStatus(
-  provider: SdkSandboxProvider,
-  sandboxId: string,
-): Promise<"running" | "paused" | "stopped" | "deleted"> {
-  try {
-    if (provider === "freestyle") {
-      // Freestyle's connect reads a file inside the VM, which wakes a paused one.
-      const vm = await freestyle().api.request<{ state?: string }>("GET", "/v5/vms/{vmId}", { params: { vmId: sandboxId } });
-      if (vm.state === "running") return "running";
-      return vm.state === "paused" || vm.state === "pausing" ? "paused" : "stopped";
-    }
-    return (await factories[provider]().connect(sandboxId)).state;
-  } catch (error) {
-    if (isNotFound(error)) return "deleted";
-    throw error;
-  }
-}
+    const connect = (provider: SdkSandboxProvider, sandboxId: string, base = providers.make(provider)) =>
+      sdkCall(provider, sandboxId, () => connectSandbox(bashProvider(base), sandboxId, { recoverSecrets: false }));
 
-/** Stops the sandbox. Every provider keeps its disk, and Start resumes it. */
-export async function stopSdkSandbox(provider: SdkSandboxProvider, sandboxId: string): Promise<void> {
-  const status = await getSdkSandboxStatus(provider, sandboxId);
-  // Boat's stopped status also covers a stop or resume in progress, which its stop() waits out.
-  if (status === "running" || (provider === "boat" && status !== "deleted")) {
-    await new SdkSandboxRuntime(provider, await connect(provider, sandboxId), status).stop();
-  }
-}
+    const rawStatus = Effect.fnUntraced(function* (provider: SdkSandboxProvider, sandboxId: string) {
+      if (provider === "freestyle") {
+        const response = yield* sdkCall(provider, sandboxId, () => providers.freestyleVmState(sandboxId));
+        const state = Option.getOrUndefined(decodeFreestyleVm(response))?.state;
+        if (state === "running") return "running" as const;
+        return state === "paused" || state === "pausing" ? "paused" as const : "stopped" as const;
+      }
+      return (yield* sdkCall(provider, sandboxId, () => providers.make(provider).connect(sandboxId))).state;
+    }, (effect) => effect.pipe(Effect.catchReason("SandboxError", "SandboxNotFound", () => Effect.succeed("deleted" as const))));
 
-export async function deleteSdkSandbox(provider: SdkSandboxProvider, sandboxId: string): Promise<void> {
-  try {
-    await factories[provider]().destroy(sandboxId);
-  } catch (error) {
-    if (!isNotFound(error)) throw error;
-  }
+    return SdkSandboxes.of({
+      create: Effect.fn("SdkSandboxes.create")(function* (options) {
+        const provider = yield* sdkProvider(options);
+        const created = yield* sdkCall(provider, undefined, () => createSdkSandbox(bashProvider(providers.make(provider)), {
+          labels: options.labels,
+          ...(provider === "boat" ? {} : { idleTimeoutMs: SANDBOX_IDLE_MINUTES * 60_000 }),
+        }));
+        return sdkHandle(new SdkSandboxRuntime(provider, created, "running", options.name));
+      }),
+      start: Effect.fn("SdkSandboxes.start")(function* (target: SandboxTarget) {
+        const provider = yield* sdkProvider(target);
+        const base = providers.make(provider);
+        const info = yield* sdkCall(provider, target.sandboxId, () => base.connect(target.sandboxId));
+        const runtime = new SdkSandboxRuntime(provider, yield* connect(provider, target.sandboxId, base), info.state);
+        yield* startSdkRuntime(runtime);
+        return sdkHandle(runtime);
+      }),
+      stop: Effect.fn("SdkSandboxes.stop")(function* (target: SandboxTarget) {
+        const provider = yield* sdkProvider(target);
+        const status = yield* rawStatus(provider, target.sandboxId);
+        // Boat's stopped status also covers a stop or resume in progress, which its stop waits out.
+        if (status === "running" || (provider === "boat" && status !== "deleted")) {
+          yield* stopSdkRuntime(new SdkSandboxRuntime(provider, yield* connect(provider, target.sandboxId), status));
+        }
+      }),
+      status: Effect.fn("SdkSandboxes.status")(function* (target: SandboxTarget) {
+        const state = yield* rawStatus(yield* sdkProvider(target), target.sandboxId);
+        return {
+          status: state === "running" ? "started" : state === "deleted" ? "unknown" : "stopped",
+          rawState: state,
+        } satisfies SandboxStatus;
+      }),
+      inspect: Effect.fn("SdkSandboxes.inspect")(function* (target: SandboxTarget) {
+        const provider = yield* sdkProvider(target);
+        const status = yield* rawStatus(provider, target.sandboxId);
+        if (status !== "running") {
+          return yield* new SandboxError({
+            provider,
+            sandboxId: target.sandboxId,
+            reason: new SandboxRuntimeNotStartedError(status),
+          });
+        }
+        return sdkHandle(new SdkSandboxRuntime(provider, yield* connect(provider, target.sandboxId)));
+      }),
+      delete: Effect.fn("SdkSandboxes.delete")(function* (target: SandboxTarget) {
+        const provider = yield* sdkProvider(target);
+        yield* sdkCall(provider, target.sandboxId, () => providers.make(provider).destroy(target.sandboxId)).pipe(
+          Effect.catchReason("SandboxError", "SandboxNotFound", () => Effect.void),
+        );
+      }),
+      // The runtime's handle already runs commands in Bash.
+      attach: (handle) =>
+        handle.runtime instanceof SdkSandboxRuntime
+          ? Effect.succeed(handle.runtime.box)
+          : Effect.die(new Error("Not a Sandbox SDK sandbox.")),
+    });
+  }));
+
+  static readonly layer = this.layerNoDeps.pipe(Layer.provide(SdkProviders.layer));
 }

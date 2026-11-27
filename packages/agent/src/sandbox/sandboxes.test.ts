@@ -1,0 +1,243 @@
+import { assert, describe, expect, it } from "@effect/vitest";
+import type { Daytona } from "@daytona/sdk";
+import { Effect, Exit, Fiber, Layer } from "effect";
+import { TestClock } from "effect/testing";
+import { vi } from "vite-plus/test";
+
+import { advance, fakeDriver, flush, testConfig } from "../test/sandboxes";
+import { DaytonaClient, DaytonaSandboxes } from "./daytona";
+import { E2BSandboxes } from "./e2b";
+import { SandboxError } from "./errors";
+import type { SdkSandboxHandle } from "./handle";
+import { Sandboxes } from "./sandboxes";
+import { SdkSandboxes } from "./sdk-runtime";
+
+/** A Daytona sandbox as the SDK returns it, with the calls Autopr makes. */
+function daytonaSandbox(id: string, fields: { state: string; domainAllowList?: string }) {
+  const sandbox = {
+    id,
+    autoArchiveInterval: 120,
+    computerUse: { recording: {} },
+    ...fields,
+    start: vi.fn(async () => {
+      sandbox.state = "started";
+    }),
+    stop: vi.fn(),
+    setAutoArchiveInterval: vi.fn(),
+    updateNetworkSettings: vi.fn(async ({ domainAllowList }: { domainAllowList: string }) => {
+      sandbox.domainAllowList = domainAllowList;
+    }),
+  };
+  return sandbox;
+}
+
+const client = { get: vi.fn(), delete: vi.fn(), create: vi.fn() };
+
+/** Real Daytona lifecycle on a fake API client; attaching Sandbox SDK is faked. */
+function testLayer(env: Record<string, string> = {}) {
+  const daytona = Layer.effect(DaytonaSandboxes, Effect.gen(function* () {
+    const driver = yield* DaytonaSandboxes;
+    return DaytonaSandboxes.of({
+      ...driver,
+      attach: (sandbox) => Effect.succeed({ id: sandbox.id } as SdkSandboxHandle),
+    });
+  })).pipe(
+    Layer.provide(DaytonaSandboxes.layerNoDeps),
+    Layer.provide(Layer.succeed(DaytonaClient, Effect.succeed(client as unknown as Daytona))),
+    Layer.provide(testConfig(env)),
+  );
+  return Sandboxes.layerNoDeps.pipe(Layer.provide(Layer.mergeAll(
+    daytona,
+    Layer.succeed(E2BSandboxes, E2BSandboxes.of({ ...fakeDriver(), info: () => Effect.succeedNone })),
+    Layer.succeed(SdkSandboxes, SdkSandboxes.of(fakeDriver())),
+  )));
+}
+
+const session = (sandboxId: string, cacheKey: string) =>
+  ({ provider: "daytona" as const, cacheKey, sandboxId, workDir: "/home/widget" });
+
+describe("Sandboxes on Daytona", () => {
+  it.effect("shares one Daytona lookup across concurrent and cached reads", () => Effect.gen(function* () {
+    vi.resetAllMocks();
+    const sandbox = daytonaSandbox("sandbox-1", { state: "started" });
+    client.get.mockResolvedValue(sandbox);
+    const sandboxes = yield* Sandboxes;
+
+    yield* Effect.all([
+      sandboxes.connect({ provider: "daytona", sandboxId: sandbox.id }),
+      sandboxes.connect({ provider: "daytona", sandboxId: sandbox.id }),
+    ], { concurrency: "unbounded" });
+    yield* sandboxes.session(session(sandbox.id, "project:thread:1"));
+    yield* sandboxes.session(session(sandbox.id, "project:thread:1"));
+
+    expect(client.get).toHaveBeenCalledTimes(1);
+    expect(sandbox.updateNetworkSettings).not.toHaveBeenCalled();
+  }).pipe(Effect.provide(testLayer())));
+
+  it.effect("revalidates and restarts a cached session after its short TTL", () => Effect.gen(function* () {
+    vi.resetAllMocks();
+    const sandbox = daytonaSandbox("sandbox-2", { state: "started", domainAllowList: "" });
+    client.get.mockImplementation(async () => sandbox);
+    const sandboxes = yield* Sandboxes;
+
+    yield* sandboxes.session(session(sandbox.id, "project:thread:2"));
+    sandbox.state = "stopped";
+    yield* TestClock.adjust(5_001);
+    yield* sandboxes.session(session(sandbox.id, "project:thread:2"));
+
+    expect(client.get).toHaveBeenCalledTimes(2);
+    expect(sandbox.start).toHaveBeenCalledTimes(1);
+  }).pipe(Effect.provide(testLayer())));
+
+  it.effect("starts a stopped sandbox under its old restricted policy before clearing it", () => Effect.gen(function* () {
+    vi.resetAllMocks();
+    const sandbox = daytonaSandbox("sandbox-restricted", { state: "stopped", domainAllowList: "github.com,registry.npmjs.org" });
+    client.get.mockResolvedValue(sandbox);
+
+    const connection = yield* Sandboxes.use((sandboxes) => sandboxes.connect({ provider: "daytona", sandboxId: sandbox.id }));
+
+    assert.strictEqual(connection.sandbox.runtime, sandbox as never);
+    expect(sandbox.start).toHaveBeenCalledTimes(1);
+    expect(sandbox.updateNetworkSettings).toHaveBeenCalledWith({ domainAllowList: "" });
+  }).pipe(Effect.provide(testLayer())));
+
+  it.effect("refuses to start a stopped sandbox before applying a configured restriction", () => Effect.gen(function* () {
+    vi.resetAllMocks();
+    const sandbox = daytonaSandbox("sandbox-unsecured", { state: "stopped" });
+    client.get.mockResolvedValue(sandbox);
+
+    const error = yield* Effect.flip(Sandboxes.use((sandboxes) => sandboxes.start({ provider: "daytona", sandboxId: sandbox.id })));
+
+    assert.instanceOf(error, SandboxError);
+    assert.strictEqual(error.reason._tag, "SandboxRefused");
+    expect(error.message).toContain("Refusing to start a sandbox");
+    expect(sandbox.start).not.toHaveBeenCalled();
+    expect(sandbox.updateNetworkSettings).not.toHaveBeenCalled();
+  }).pipe(Effect.provide(testLayer({ DAYTONA_DOMAIN_ALLOW_LIST: "github.com" }))));
+
+  it.effect("waits through a Daytona state transition before starting", () => Effect.gen(function* () {
+    vi.resetAllMocks();
+    const sandbox = daytonaSandbox("sandbox-stopping", { state: "stopping", domainAllowList: "" });
+    sandbox.start.mockImplementation(async () => {
+      if (sandbox.state === "stopping") throw new Error("Sandbox state change in progress");
+      sandbox.state = "started";
+    });
+    client.get.mockResolvedValue(sandbox);
+
+    const started = yield* Effect.forkChild(Sandboxes.use((sandboxes) =>
+      sandboxes.start({ provider: "daytona", sandboxId: sandbox.id })));
+    yield* flush;
+    sandbox.state = "stopped";
+    yield* advance(1_000);
+
+    assert.strictEqual((yield* Fiber.join(started)).runtime, sandbox as never);
+    expect(sandbox.start).toHaveBeenCalledTimes(2);
+  }).pipe(Effect.provide(testLayer())));
+
+  it.effect("waits through a Daytona state transition before deleting", () => Effect.gen(function* () {
+    vi.resetAllMocks();
+    const sandbox = { id: "sandbox-deleting" };
+    client.get.mockResolvedValue(sandbox);
+    client.delete
+      .mockRejectedValueOnce(new Error("Sandbox state change in progress"))
+      .mockResolvedValueOnce(undefined);
+
+    const deletion = yield* Effect.forkChild(Sandboxes.use((sandboxes) =>
+      sandboxes.delete({ provider: "daytona", sandboxId: sandbox.id })));
+    yield* advance(2_000);
+    yield* Fiber.join(deletion);
+
+    expect(client.get).toHaveBeenCalledTimes(2);
+    expect(client.delete).toHaveBeenCalledTimes(2);
+    expect(client.delete.mock.calls[0]).toEqual([sandbox, 120, true]);
+  }).pipe(Effect.provide(testLayer())));
+
+  it.effect("backs off Daytona rate limits until the next delay would pass the deadline", () => Effect.gen(function* () {
+    vi.resetAllMocks();
+    const sandbox = { id: "sandbox-throttled" };
+    const rateLimitError = Object.assign(new Error("Too many requests"), { status: 429 });
+    client.get.mockResolvedValue(sandbox);
+    client.delete.mockRejectedValue(rateLimitError);
+
+    const deletion = yield* Effect.forkChild(Sandboxes.use((sandboxes) =>
+      sandboxes.delete({ provider: "daytona", sandboxId: sandbox.id })));
+    // Delays of 1, 2, 4, 8, then 10 seconds: retries at 1s, 3s, 7s, 15s, 25s ... 115s.
+    yield* advance(14_000);
+    expect(client.delete).toHaveBeenCalledTimes(4);
+    yield* advance(1_000);
+    expect(client.delete).toHaveBeenCalledTimes(5);
+    yield* advance(120_000);
+
+    const exit = yield* Fiber.await(deletion);
+    assert.isTrue(Exit.isFailure(exit));
+    const error = yield* Effect.flip(Fiber.join(deletion));
+    assert.strictEqual(error.reason._tag, "SandboxRateLimited");
+    assert.strictEqual("cause" in error.reason ? error.reason.cause : undefined, rateLimitError);
+    // A sixteenth attempt at 125s would end past the 120-second deletion deadline.
+    expect(client.delete).toHaveBeenCalledTimes(15);
+  }).pipe(Effect.provide(testLayer())));
+
+  it.effect("retries a rate-limited Daytona deletion", () => Effect.gen(function* () {
+    vi.resetAllMocks();
+    const sandbox = { id: "sandbox-rate-limited" };
+    client.get.mockResolvedValue(sandbox);
+    client.delete
+      .mockRejectedValueOnce(Object.assign(new Error("Too many requests"), { name: "DaytonaRateLimitError" }))
+      .mockResolvedValueOnce(undefined);
+
+    const deletion = yield* Effect.forkChild(Sandboxes.use((sandboxes) =>
+      sandboxes.delete({ provider: "daytona", sandboxId: sandbox.id })));
+    yield* advance(1_000);
+    yield* Fiber.join(deletion);
+
+    expect(client.get).toHaveBeenCalledTimes(2);
+    expect(client.delete).toHaveBeenCalledTimes(2);
+  }).pipe(Effect.provide(testLayer())));
+
+  it.effect("treats a sandbox Daytona no longer has as deleted", () => Effect.gen(function* () {
+    vi.resetAllMocks();
+    client.get.mockRejectedValue(new Error("Sandbox not found"));
+
+    yield* Sandboxes.use((sandboxes) => sandboxes.delete({ provider: "daytona", sandboxId: "gone" }));
+
+    expect(client.delete).not.toHaveBeenCalled();
+  }).pipe(Effect.provide(testLayer())));
+
+  it.effect("reports a stopped sandbox as not started without starting it", () => Effect.gen(function* () {
+    vi.resetAllMocks();
+    const sandbox = daytonaSandbox("sandbox-stopped", { state: "stopped", domainAllowList: "" });
+    client.get.mockResolvedValue(sandbox);
+
+    const error = yield* Effect.flip(Sandboxes.use((sandboxes) => sandboxes.inspect({ provider: "daytona", sandboxId: sandbox.id })));
+
+    assert.strictEqual(error.reason._tag, "SandboxRuntimeNotStartedError");
+    expect(error.reason).toMatchObject({ code: "SANDBOX_RUNTIME_NOT_STARTED", state: "stopped" });
+    expect(sandbox.start).not.toHaveBeenCalled();
+  }).pipe(Effect.provide(testLayer())));
+
+  it.effect("starts a sandbox again after a stop instead of reusing its attachment", () => Effect.gen(function* () {
+    vi.resetAllMocks();
+    const sandbox = daytonaSandbox("sandbox-restart", { state: "started", domainAllowList: "" });
+    sandbox.stop.mockImplementation(async () => {
+      sandbox.state = "stopped";
+    });
+    client.get.mockResolvedValue(sandbox);
+    const sandboxes = yield* Sandboxes;
+    const target = { provider: "daytona" as const, sandboxId: sandbox.id };
+
+    yield* sandboxes.connect(target);
+    yield* sandboxes.stop(target);
+    yield* sandboxes.connect(target);
+
+    expect(sandbox.start).toHaveBeenCalledOnce();
+    assert.strictEqual(sandbox.state, "started");
+  }).pipe(Effect.provide(testLayer())));
+
+  it.effect("keeps a provider's timeout as the reason's cause", () => Effect.gen(function* () {
+    vi.resetAllMocks();
+    const timeout = Object.assign(new Error("Sandbox start timed out"), { name: "DaytonaTimeoutError" });
+    client.get.mockRejectedValue(timeout);
+    const error = yield* Effect.flip(Sandboxes.use((sandboxes) => sandboxes.status({ provider: "daytona", sandboxId: "slow" })));
+    assert.strictEqual("cause" in error.reason ? error.reason.cause : undefined, timeout);
+  }).pipe(Effect.provide(testLayer())));
+});
