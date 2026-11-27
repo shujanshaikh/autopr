@@ -59,15 +59,21 @@ export function fakeHttpClient(
 const notFaked = (operation: string) =>
   Effect.fail(new SandboxError({ provider: "test", reason: new SandboxRefused({ message: `${operation} is not faked.` }) }));
 
-/** A started sandbox handle with `desktop` and the provider object `runtime`. */
-export function fakeHandle(options: { provider?: SandboxHandle["provider"]; desktop?: SandboxDesktop; runtime?: object } = {}) {
+/** A started sandbox handle with `desktop` and `labels`. */
+export function fakeHandle(options: { provider?: SandboxHandle["provider"]; desktop?: SandboxDesktop; labels?: Record<string, string> } = {}) {
   return {
     provider: options.provider ?? "daytona",
     id: "sandbox-1",
     name: undefined,
     snapshot: undefined,
+    labels: options.labels ?? {},
     desktop: options.desktop,
-    runtime: (options.runtime ?? { labels: {} }) as SandboxHandle["runtime"],
+    nativeShell: {
+      exec: () => notFaked("exec"),
+      writeFile: () => notFaked("writeFile"),
+      removeDirectory: () => notFaked("removeDirectory"),
+    },
+    attach: notFaked("attach"),
   } satisfies SandboxHandle;
 }
 

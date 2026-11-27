@@ -21,7 +21,7 @@ import {
   errorMessage,
   type SandboxErrorReason,
 } from "./errors";
-import type { SandboxDesktop, SandboxDriver, SandboxHandle, SandboxRuntimeStatus, SandboxTarget } from "./handle";
+import type { NativeShell, SandboxDesktop, SandboxDriver, SandboxHandle, SandboxRuntimeStatus, SandboxTarget } from "./handle";
 import { SANDBOX_IDLE_MINUTES } from "./repo-path";
 import { attachNativeSandbox } from "./sdk-attach";
 
@@ -126,14 +126,32 @@ function daytonaDesktop(sandbox: NativeDaytonaSandbox): SandboxDesktop {
   };
 }
 
+function daytonaShell(sandbox: NativeDaytonaSandbox): NativeShell {
+  const call = <A>(operation: () => PromiseLike<A>) => daytonaCall(sandbox.id, operation);
+  return {
+    // Daytona reports stdout as `result`, or under `artifacts` when `result` is empty.
+    exec: (command, options = {}) =>
+      call(() => sandbox.process.executeCommand(command, options.cwd, options.env, options.timeoutSeconds)).pipe(
+        Effect.map((response) => {
+          const stdout = response.result || response.artifacts?.stdout || "";
+          return { exitCode: response.exitCode, stdout, output: stdout };
+        }),
+      ),
+    writeFile: (path, contents) => call(() => sandbox.fs.uploadFile(Buffer.from(contents), path)),
+    removeDirectory: (path) => call(() => sandbox.fs.deleteFile(path, true)),
+  };
+}
+
 function daytonaHandle(sandbox: NativeDaytonaSandbox): SandboxHandle {
   return {
     provider: "daytona",
     id: sandbox.id,
     name: sandbox.name,
     snapshot: sandbox.snapshot,
+    labels: sandbox.labels ?? {},
     desktop: daytonaDesktop(sandbox),
-    runtime: sandbox,
+    nativeShell: daytonaShell(sandbox),
+    attach: Effect.suspend(() => attachNativeSandbox("daytona", daytona(), sandbox.id)),
   };
 }
 
@@ -162,7 +180,10 @@ export class DaytonaClient extends Context.Service<DaytonaClient, Effect.Effect<
  * allow-list. Concurrent starts of one sandbox share a call, and a started
  * sandbox is reused for a few seconds.
  */
-export class DaytonaSandboxes extends Context.Service<DaytonaSandboxes, SandboxDriver>()(
+export class DaytonaSandboxes extends Context.Service<DaytonaSandboxes, SandboxDriver & {
+  /** Starts the sandbox like `start`, and returns Daytona's own SDK object for Daytona-only settings such as env and secrets. */
+  startNative(target: SandboxTarget): Effect.Effect<NativeDaytonaSandbox, SandboxError>;
+}>()(
   "@autopr/agent/sandbox/DaytonaSandboxes",
 ) {
   static readonly layerNoDeps = Layer.effect(DaytonaSandboxes, Effect.gen(function* () {
@@ -210,7 +231,7 @@ export class DaytonaSandboxes extends Context.Service<DaytonaSandboxes, SandboxD
           yield* daytonaCall(sandboxId, () => sandbox.start(timeout));
         }
         yield* ensureNetworkPolicy(sandbox);
-        return daytonaHandle(sandbox);
+        return { sandbox, handle: daytonaHandle(sandbox) };
       }).pipe(retryUntil(deadline, SANDBOX_START_POLL));
     });
 
@@ -280,12 +301,14 @@ export class DaytonaSandboxes extends Context.Service<DaytonaSandboxes, SandboxD
 
     return DaytonaSandboxes.of({
       create,
-      start: ({ sandboxId }) => Cache.get(started, sandboxId).pipe(Effect.withSpan("DaytonaSandboxes.start")),
+      start: ({ sandboxId }) =>
+        Cache.get(started, sandboxId).pipe(Effect.map(({ handle }) => handle), Effect.withSpan("DaytonaSandboxes.start")),
+      startNative: ({ sandboxId }) =>
+        Cache.get(started, sandboxId).pipe(Effect.map(({ sandbox }) => sandbox), Effect.withSpan("DaytonaSandboxes.startNative")),
       stop,
       status,
       inspect,
       delete: remove,
-      attach: (handle) => attachNativeSandbox("daytona", daytona(), handle.id),
     });
   }));
 

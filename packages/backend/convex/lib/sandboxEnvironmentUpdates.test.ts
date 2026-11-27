@@ -1,4 +1,4 @@
-import { DaytonaClient } from "@autopr/agent/sandbox";
+import { DaytonaClient, DaytonaSandboxes } from "@autopr/agent/sandbox";
 import { assert, describe, expect, it } from "@effect/vitest";
 import { Deferred, Effect, Exit, Fiber, Layer } from "effect";
 import { vi } from "vite-plus/test";
@@ -41,6 +41,7 @@ function setup(options: {
       sandboxes.layer,
       Layer.succeed(E2BSecrets, E2BSecrets.of({ create, destroy })),
       Layer.succeed(DaytonaClient, Effect.die("Daytona is not faked.")),
+      Layer.mock(DaytonaSandboxes)({}),
     )),
     Layer.provideMerge(actionContext(options.ctx)),
   );

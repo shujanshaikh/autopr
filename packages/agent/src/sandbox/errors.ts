@@ -86,10 +86,11 @@ export class ComputerUseNotReadyError extends Schema.TaggedError<ComputerUseNotR
 ) {}
 
 /**
- * What a Promise caller sees for `error`: the provider's own error when it
- * threw one, else the reason, so `instanceof SandboxRuntimeNotStartedError` holds.
+ * The provider's own error inside `error` when it threw one, else the reason,
+ * so `instanceof SandboxRuntimeNotStartedError` holds. For Promise-shaped
+ * provider hooks and aggregate causes.
  */
-export function legacySandboxFailure(error: unknown): unknown {
+export function underlyingFailure(error: unknown): unknown {
   if (!(error instanceof SandboxError)) return error;
   const reason = error.reason;
   return "cause" in reason && reason.cause !== undefined ? reason.cause : reason;

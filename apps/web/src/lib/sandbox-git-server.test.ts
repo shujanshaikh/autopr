@@ -8,7 +8,6 @@ import {
   SandboxProviderFailure,
   SandboxRefused,
   type SandboxHandle,
-  type SandboxRuntime,
   type SdkSandboxHandle,
 } from "@autopr/agent/sandbox";
 import { assert, describe, it } from "@effect/vitest";
@@ -60,16 +59,20 @@ function fakeSandbox(reply: (command: string) => Reply = () => ({})) {
       },
     },
   } as unknown as SdkSandboxHandle;
-  const runtime = {
-    process: {
-      executeCommand: async (command: string, cwd: string) => {
-        const { exitCode, stdout } = answer(command, cwd);
-        return { exitCode, result: stdout };
-      },
+  const handle = (provider: SandboxHandle["provider"] = "daytona"): SandboxHandle => ({
+    provider,
+    id: "sandbox-1",
+    name: undefined,
+    snapshot: undefined,
+    labels: {},
+    desktop: undefined,
+    nativeShell: {
+      exec: (command, options) => Effect.sync(() => answer(command, options?.cwd ?? "/")),
+      writeFile: (path, contents) => Effect.promise(() => sdk.files.write(path, contents)),
+      removeDirectory: (path) => Effect.promise(() => sdk.files.remove(path, { recursive: true })),
     },
-  } as unknown as SandboxRuntime;
-  const handle = (provider: SandboxHandle["provider"] = "daytona"): SandboxHandle =>
-    ({ provider, id: "sandbox-1", name: undefined, snapshot: undefined, desktop: undefined, runtime });
+    attach: Effect.succeed(sdk),
+  });
 
   const layer = (options: { connect?: boolean } = {}) => Layer.succeed(Sandboxes, Sandboxes.of({
     create: () => refused("create"),

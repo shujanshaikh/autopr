@@ -1,11 +1,9 @@
-import type { Sandbox as NativeDaytonaSandbox } from "@daytona/sdk";
 import type { Capability, Sandbox as SdkSandbox } from "@opencoredev/sandbox-sdk";
 import type { Effect } from "effect";
 
 import type { SandboxError } from "./errors";
-import type { E2BSandboxRuntime } from "./e2b";
+import type { SandboxCommandResult } from "./execute";
 import type { SandboxProvider } from "./repo-path";
-import type { SdkSandboxRuntime } from "./sdk-runtime";
 
 /** One sandbox at one provider. */
 export interface SandboxTarget {
@@ -74,10 +72,19 @@ export interface SandboxDesktop {
   readonly refreshActivity: Effect.Effect<void, SandboxError>;
 }
 
-/** Provider-only lifecycle, desktop, and interactive session operations, for the Promise API. */
-export type SandboxRuntime = NativeDaytonaSandbox | E2BSandboxRuntime | SdkSandboxRuntime;
-/** Runtimes with a desktop, previews, and recordings. */
-export type NativeSandboxRuntime = NativeDaytonaSandbox | E2BSandboxRuntime;
+/**
+ * Commands and files through the provider's own API. Unlike attaching Sandbox
+ * SDK, it never starts the sandbox or renews its idle timer, so passive reads
+ * such as Git status use it.
+ */
+export interface NativeShell {
+  exec(
+    command: string,
+    options?: { cwd?: string; env?: Record<string, string>; timeoutSeconds?: number },
+  ): Effect.Effect<SandboxCommandResult, SandboxError>;
+  writeFile(path: string, contents: string): Effect.Effect<void, SandboxError>;
+  removeDirectory(path: string): Effect.Effect<void, SandboxError>;
+}
 
 /** A started or inspected sandbox. */
 export interface SandboxHandle {
@@ -85,9 +92,12 @@ export interface SandboxHandle {
   readonly id: string;
   readonly name: string | undefined;
   readonly snapshot: string | undefined;
+  /** The labels the sandbox was created with, as its provider stores them. */
+  readonly labels: Readonly<Record<string, string>>;
   readonly desktop: SandboxDesktop | undefined;
-  /** The provider object the deprecated Promise API hands out. */
-  readonly runtime: SandboxRuntime;
+  readonly nativeShell: NativeShell;
+  /** Attaches Sandbox SDK to this running sandbox. */
+  readonly attach: Effect.Effect<SdkSandboxHandle, SandboxError>;
 }
 
 /** Sandbox SDK's handle: commands, files, processes, and git, all in Bash. */
@@ -112,6 +122,4 @@ export interface SandboxDriver {
   status(target: SandboxTarget): Effect.Effect<SandboxStatus, SandboxError>;
   inspect(target: SandboxTarget): Effect.Effect<SandboxHandle, SandboxError>;
   delete(target: SandboxTarget): Effect.Effect<void, SandboxError>;
-  /** Attaches Sandbox SDK to a running sandbox. */
-  attach(sandbox: SandboxHandle): Effect.Effect<SdkSandboxHandle, SandboxError>;
 }

@@ -145,7 +145,7 @@ describe("CUA computer execution", () => {
   it("keeps the latest observation when the provider wrapper is refreshed", async () => {
     const { execute, command, clients, sessions, desktop } = await setup();
     const shot = await execute({ type: "screenshot" });
-    sessions[0] = fakeSession({}, { handle: fakeHandle({ id: "sandbox-computer", desktop, runtime: {} }) });
+    sessions[0] = fakeSession({}, { handle: fakeHandle({ id: "sandbox-computer", desktop }) });
     await execute({ type: "click", observationId: observationId(shot), x: 10, y: 20 });
 
     expect(clients).toHaveBeenCalledOnce();

@@ -1,15 +1,15 @@
 import { assert, describe, expect, it } from "@effect/vitest";
-import { createSandbox, SandboxError as SdkError, type Capability, type Sandbox } from "@opencoredev/sandbox-sdk";
+import { SandboxError as SdkError, type Capability, type Sandbox } from "@opencoredev/sandbox-sdk";
 import { memory } from "@opencoredev/sandbox-sdk/memory";
 import type { Provider } from "@opencoredev/sandbox-sdk/provider";
 import { Effect, Fiber, Layer } from "effect";
-import { afterEach, vi } from "vite-plus/test";
+import { vi } from "vite-plus/test";
 
 import { advance } from "../test/sandboxes";
-import { SdkProviders, SdkSandboxes, SdkSandboxRuntime, startSdkRuntime, stopSdkRuntime } from "./sdk-runtime";
+import { SdkProviders, SdkSandboxes, startSdkSandbox, stopSdkSandbox } from "./sdk-runtime";
 
 /** A Boat sandbox whose API reports `states` in order, one per GET, alongside `fields`. */
-function boatWith(states: string[], status: "running" | "stopped" = "running", fields: Record<string, unknown> = {}) {
+function boatWith(states: string[], fields: Record<string, unknown> = {}) {
   const calls: string[] = [];
   const request = vi.fn(async (method: string, path: string) => {
     calls.push(`${method} ${path.replace("/sandboxes/{sandboxId}", "")}`.trim());
@@ -17,7 +17,7 @@ function boatWith(states: string[], status: "running" | "stopped" = "running", f
     return { sandbox: { ...fields, state: states.shift() ?? "ready" } };
   });
   const box = { id: "boat-1", labels: {}, native: { request } } as unknown as Sandbox<unknown, Capability>;
-  return { runtime: new SdkSandboxRuntime("boat", box, status), calls, states };
+  return { box, calls, states };
 }
 
 /** Runs `effect` to completion while the test clock moves 20 seconds. */
@@ -27,103 +27,53 @@ const settle = <A, E>(effect: Effect.Effect<A, E>) => Effect.gen(function* () {
   return yield* Fiber.join(fiber);
 });
 
-describe("SdkSandboxRuntime", () => {
-  let runtime: SdkSandboxRuntime | undefined;
-
-  afterEach(async () => {
-    await runtime?.box.destroy();
-    runtime = undefined;
-  });
-
-  async function create() {
-    const box = await createSandbox(memory(), { labels: { "autopr-project-id": "project" } });
-    runtime = new SdkSandboxRuntime("boat", box, "running", "autopr-project");
-    return runtime;
-  }
-
-  it("keeps its name and labels and reports a running sandbox as started", async () => {
-    const sandbox = await create();
-    expect(sandbox.name).toBe("autopr-project");
-    expect(sandbox.labels["autopr-project-id"]).toBe("project");
-    expect(sandbox.state).toBe("started");
-    expect(sandbox.autoStopInterval).toBe(60);
-  });
-
-  it("runs commands with Daytona-shaped results", async () => {
-    const sandbox = await create();
-    await expect(sandbox.process.executeCommand("printf hello", "/workspace")).resolves.toMatchObject({
-      exitCode: 0,
-      stdout: "hello",
-      result: "hello",
-    });
-    await expect(sandbox.process.executeCommand("false")).resolves.toMatchObject({ exitCode: 1 });
-    await expect(sandbox.process.executeSessionCommand("s1", { command: "printf ok" }, 30)).resolves.toMatchObject({
-      cmdId: "s1",
-      exitCode: 0,
-      output: "ok",
-    });
-  });
-
-  it("writes and removes files", async () => {
-    const sandbox = await create();
-    await sandbox.fs.uploadFile(new TextEncoder().encode("token"), "/tmp/auth/credential");
-    expect(await sandbox.box.files.read("/tmp/auth/credential")).toBe("token");
-    await sandbox.fs.deleteFile("/tmp/auth", true);
-    expect(await sandbox.box.files.exists("/tmp/auth")).toBe(false);
-  });
-});
-
 describe("Boat lifecycle", () => {
   it.effect("stops and resumes Boat through its API, waiting for each to finish", () => Effect.gen(function* () {
     const boat = boatWith(["ready", "archiving", "archived"]);
-    yield* settle(stopSdkRuntime(boat.runtime));
+    yield* settle(stopSdkSandbox("boat", boat.box));
     expect(boat.calls).toEqual(["GET", "POST /stop", "GET", "GET"]);
-    expect(boat.runtime.state).toBe("stopped");
 
     // Boat refuses a resume before the stop finishes, and resumes take a while.
     boat.calls.length = 0;
     boat.states.push("archiving", "archived", "provisioning", "ready");
-    yield* settle(startSdkRuntime(boat.runtime));
+    yield* settle(startSdkSandbox("boat", boat.box));
     expect(boat.calls).toEqual(["GET", "GET", "POST /resume", "GET", "GET"]);
-    expect(boat.runtime.state).toBe("started");
   }));
 
   it.effect("stops a running Boat sandbox that reports null stop fields", () => Effect.gen(function* () {
-    const boat = boatWith(["ready", "archived"], "running", { stop: null, status: null });
-    yield* settle(stopSdkRuntime(boat.runtime));
+    const boat = boatWith(["ready", "archived"], { stop: null, status: null });
+    yield* settle(stopSdkSandbox("boat", boat.box));
     expect(boat.calls).toEqual(["GET", "POST /stop", "GET"]);
-    expect(boat.runtime.state).toBe("stopped");
 
-    const saving = boatWith(["ready", "archiving", "archiving"], "running", { stop: { status: null } });
+    const saving = boatWith(["ready", "archiving", "archiving"], { stop: { status: null } });
     saving.states.push("archived");
-    yield* settle(stopSdkRuntime(saving.runtime));
+    yield* settle(stopSdkSandbox("boat", saving.box));
     expect(saving.calls).toEqual(["GET", "POST /stop", "GET", "GET", "GET"]);
   }));
 
   it.effect("does not resume a Boat sandbox that is already running or starting", () => Effect.gen(function* () {
-    const running = boatWith(["ready"], "stopped");
-    yield* settle(startSdkRuntime(running.runtime));
+    const running = boatWith(["ready"]);
+    yield* settle(startSdkSandbox("boat", running.box));
     expect(running.calls).toEqual(["GET"]);
 
-    const starting = boatWith(["init", "provisioning", "ready"], "stopped");
-    yield* settle(startSdkRuntime(starting.runtime));
+    const starting = boatWith(["init", "provisioning", "ready"]);
+    yield* settle(startSdkSandbox("boat", starting.box));
     expect(starting.calls).not.toContain("POST /resume");
-    expect(starting.runtime.state).toBe("started");
   }));
 
   it.effect("waits out a Boat stop already in progress without stopping again", () => Effect.gen(function* () {
-    const boat = boatWith(["archiving", "archiving", "archived"], "stopped");
-    yield* settle(stopSdkRuntime(boat.runtime));
+    const boat = boatWith(["archiving", "archiving", "archived"]);
+    yield* settle(stopSdkSandbox("boat", boat.box));
     expect(boat.calls).toEqual(["GET", "GET", "GET"]);
 
-    const stopped = boatWith(["archived"], "stopped");
-    yield* settle(stopSdkRuntime(stopped.runtime));
+    const stopped = boatWith(["archived"]);
+    yield* settle(stopSdkSandbox("boat", stopped.box));
     expect(stopped.calls).toEqual(["GET"]);
   }));
 
   it.effect("fails with a typed timeout when Boat never finishes a stop", () => Effect.gen(function* () {
-    const boat = boatWith(Array.from({ length: 200 }, () => "archiving"), "stopped");
-    const stopping = yield* Effect.forkChild(stopSdkRuntime(boat.runtime));
+    const boat = boatWith(Array.from({ length: 200 }, () => "archiving"));
+    const stopping = yield* Effect.forkChild(stopSdkSandbox("boat", boat.box));
     yield* advance(3 * 60_000 + 2_000, 2_000);
 
     const error = yield* Effect.flip(Fiber.join(stopping));
@@ -139,16 +89,15 @@ describe("Boat lifecycle", () => {
       native: { request: vi.fn(async () => { throw new SdkError("gone", { code: "not_found" }); }) },
     } as unknown as Sandbox<unknown, Capability>;
 
-    const error = yield* Effect.flip(stopSdkRuntime(new SdkSandboxRuntime("boat", box, "stopped")));
+    const error = yield* Effect.flip(stopSdkSandbox("boat", box));
 
     expect(error.reason).toMatchObject({ _tag: "SandboxRuntimeNotStartedError", code: "SANDBOX_RUNTIME_NOT_STARTED", state: "deleted" });
   }));
 
   it.effect("treats a Boat sandbox that errors during a stop as stopped", () => Effect.gen(function* () {
     const boat = boatWith(["ready", "error"]);
-    yield* settle(stopSdkRuntime(boat.runtime));
+    yield* settle(stopSdkSandbox("boat", boat.box));
     expect(boat.calls).toEqual(["GET", "POST /stop", "GET"]);
-    expect(boat.runtime.state).toBe("stopped");
   }));
 });
 
@@ -175,7 +124,27 @@ describe("SdkSandboxes", () => {
     const target = { provider: "instabox" as const, sandboxId: created.id };
 
     assert.strictEqual(created.name, "autopr-project");
+    assert.strictEqual(created.labels.project, "p1");
     assert.isUndefined(created.desktop);
+    const box = yield* created.attach;
+    assert.strictEqual(box.id, created.id);
+
+    // Native commands and files go straight to the provider's sandbox.
+    yield* created.nativeShell.writeFile("/tmp/auth/credential", "token");
+    assert.strictEqual(yield* Effect.promise(() => box.files.read("/tmp/auth/credential")), "token");
+    yield* created.nativeShell.removeDirectory("/tmp/auth");
+    assert.isFalse(yield* Effect.promise(() => box.files.exists("/tmp/auth")));
+    const run = vi.spyOn(box, "run").mockResolvedValue({
+      exitCode: null,
+      stdout: "partial",
+      stderr: "",
+      output: "partial",
+      timedOut: true,
+    } as never);
+    const result = yield* created.nativeShell.exec("pnpm build", { cwd: "/workspace", env: { CI: "1" }, timeoutSeconds: 30 });
+    assert.deepStrictEqual(result, { exitCode: 124, stdout: "partial", stderr: "", output: "partial" });
+    expect(run).toHaveBeenCalledWith("pnpm build", { cwd: "/workspace", env: { CI: "1" }, timeoutMs: 30_000 });
+    assert.strictEqual((yield* sdk.inspect(target)).labels.project, "p1");
     assert.strictEqual((yield* sdk.inspect(target)).id, created.id);
     assert.deepStrictEqual(yield* sdk.status(target), { status: "started", rawState: "running" });
     yield* sdk.delete(target);

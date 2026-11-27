@@ -3,10 +3,10 @@ import { TestClock } from "effect/testing";
 
 import { SandboxError, SandboxRefused } from "../sandbox/errors";
 import type {
+  NativeShell,
   SandboxDesktop,
   SandboxDriver,
   SandboxHandle,
-  SandboxRuntime,
   SandboxSession,
   SdkSandboxHandle,
 } from "../sandbox/handle";
@@ -28,7 +28,6 @@ export function fakeDriver(overrides: Partial<SandboxDriver> = {}): SandboxDrive
     status: () => unsupported("status"),
     inspect: () => unsupported("inspect"),
     delete: () => unsupported("delete"),
-    attach: () => unsupported("attach"),
     ...overrides,
   };
 }
@@ -40,15 +39,23 @@ export function fakeHandle(options: {
   name?: string;
   snapshot?: string;
   desktop?: SandboxDesktop;
-  runtime?: object;
+  labels?: Record<string, string>;
+  nativeShell?: NativeShell;
+  attach?: Effect.Effect<SdkSandboxHandle, SandboxError>;
 } = {}): SandboxHandle {
   return {
     provider: options.provider ?? "daytona",
     id: options.id ?? "sandbox-1",
     name: options.name,
     snapshot: options.snapshot,
+    labels: options.labels ?? {},
     desktop: options.desktop,
-    runtime: (options.runtime ?? {}) as SandboxRuntime,
+    nativeShell: options.nativeShell ?? {
+      exec: () => unsupported("exec"),
+      writeFile: () => unsupported("writeFile"),
+      removeDirectory: () => unsupported("removeDirectory"),
+    },
+    attach: options.attach ?? unsupported("attach"),
   };
 }
 

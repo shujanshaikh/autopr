@@ -22,10 +22,10 @@ import {
   SandboxRuntimeNotStartedError,
   SandboxTimeout,
   errorMessage,
-  legacySandboxFailure,
+  underlyingFailure,
   type SandboxErrorReason,
 } from "./errors";
-import type { ComputerUseApi, SandboxDesktop, SandboxDriver, SandboxHandle, SandboxRecordings, SandboxStatus } from "./handle";
+import type { ComputerUseApi, NativeShell, SandboxDesktop, SandboxDriver, SandboxHandle, SandboxRecordings, SandboxStatus } from "./handle";
 import { attachNativeSandbox } from "./sdk-attach";
 import { E2B_SANDBOX_WORKDIR, SANDBOX_IDLE_MINUTES } from "./repo-path";
 import { shellQuote } from "./shell";
@@ -141,13 +141,10 @@ export const runE2BCommand = Effect.fnUntraced(function* (
 });
 
 /**
- * The sandbox's secret manifest as command environment entries, with
- * `overrides` on top. A missing manifest is empty; an unreadable one fails.
+ * The sandbox's secret manifest as command environment entries. A missing
+ * manifest is empty; an unreadable one fails.
  */
-export const e2bCommandEnvironment = Effect.fnUntraced(function* (
-  sdk: E2BSdkSandbox,
-  overrides?: Record<string, string>,
-) {
+export const e2bCommandEnvironment = Effect.fnUntraced(function* (sdk: E2BSdkSandbox) {
   const raw = yield* Effect.tryPromise({
     try: async () => {
       try {
@@ -165,13 +162,12 @@ export const e2bCommandEnvironment = Effect.fnUntraced(function* (
         Effect.mapError((cause) => failed(sdk.sandboxId, `The E2B environment manifest is invalid: ${cause.message}`)),
       );
   const entries = Option.getOrElse(decodeManifestEntries(parsed), () => ({}));
-  const inherited = Object.fromEntries(
+  const environment: Record<string, string> = Object.fromEntries(
     Object.entries(entries)
       .filter((entry): entry is [string, string] => ENV_NAME_PATTERN.test(entry[0]) && Predicate.isString(entry[1]))
       .map(([envName, secretName]) => [envName, Secret.fill(secretName)]),
   );
-  const merged = { ...inherited, ...overrides };
-  return Object.keys(merged).length > 0 ? merged : undefined;
+  return Object.keys(environment).length > 0 ? environment : undefined;
 });
 
 function commandOutput(stdout: string, stderr: string): string {
@@ -249,32 +245,31 @@ export const e2bPreviewUrl = Effect.fnUntraced(function* (
 });
 
 /** The autopr-desktop supervisor, driven through commands. */
-export function e2bComputerUse(sdk: () => E2BSdkSandbox): ComputerUseApi {
-  const id = () => sdk().sandboxId;
+function e2bComputerUse(sdk: E2BSdkSandbox): ComputerUseApi {
   return {
-    start: Effect.suspend(() => desktopCommand(sdk(), "start", 120_000)).pipe(
-      Effect.flatMap((result) => requireSuccess(id(), "Could not start the E2B desktop.")(result)),
+    start: desktopCommand(sdk, "start", 120_000).pipe(
+      Effect.flatMap((result) => requireSuccess(sdk.sandboxId, "Could not start the E2B desktop.")(result)),
       Effect.asVoid,
     ),
-    status: Effect.suspend(() => desktopCommand(sdk(), "status", 30_000)).pipe(
+    status: desktopCommand(sdk, "status", 30_000).pipe(
       Effect.map((result) => result.exitCode === 0 ? "active" : "stopped"),
     ),
     processStatus: (processName) =>
-      Effect.suspend(() => desktopCommand(sdk(), `process-status ${shellQuote(processName)}`, 30_000)).pipe(
+      desktopCommand(sdk, `process-status ${shellQuote(processName)}`, 30_000).pipe(
         Effect.map((result) => ({ running: result.exitCode === 0, status: result.exitCode === 0 ? "running" : "stopped" })),
       ),
     restartProcess: (processName) =>
-      Effect.suspend(() => desktopCommand(sdk(), `restart ${shellQuote(processName)}`, 90_000)).pipe(
+      desktopCommand(sdk, `restart ${shellQuote(processName)}`, 90_000).pipe(
         Effect.flatMap((result) =>
-          requireSuccess(id(), `Could not restart E2B desktop process ${processName}.`)(result)),
+          requireSuccess(sdk.sandboxId, `Could not restart E2B desktop process ${processName}.`)(result)),
         Effect.asVoid,
       ),
     processLogs: (processName) =>
-      Effect.suspend(() => desktopCommand(sdk(), `logs ${shellQuote(processName)}`, 30_000)).pipe(
+      desktopCommand(sdk, `logs ${shellQuote(processName)}`, 30_000).pipe(
         Effect.map((result) => result.stdout),
       ),
     processErrors: (processName) =>
-      Effect.suspend(() => desktopCommand(sdk(), `logs ${shellQuote(processName)}`, 30_000)).pipe(
+      desktopCommand(sdk, `logs ${shellQuote(processName)}`, 30_000).pipe(
         Effect.map((result) => result.stderr || result.stdout),
       ),
   };
@@ -289,10 +284,9 @@ const readRecording = Effect.fnUntraced(function* (sdk: E2BSdkSandbox, recording
 });
 
 /** ffmpeg recordings of the desktop, with metadata beside each video. */
-export function e2bRecordings(sdk: () => E2BSdkSandbox): SandboxRecordings {
+function e2bRecordings(box: E2BSdkSandbox): SandboxRecordings {
   return {
     start: Effect.fnUntraced(function* (label?: string) {
-      const box = sdk();
       const id = yield* Effect.sync(() => crypto.randomUUID());
       const { video: filePath, metadata: metadataPath } = yield* recordingFiles(box.sandboxId, id);
       const metadata = new E2BRecording({
@@ -319,7 +313,6 @@ export function e2bRecordings(sdk: () => E2BSdkSandbox): SandboxRecordings {
       return metadata;
     }),
     stop: Effect.fnUntraced(function* (recordingId: string) {
-      const box = sdk();
       const { video: filePath, metadata: metadataPath } = yield* recordingFiles(box.sandboxId, recordingId);
       yield* runE2BCommand(box, [
         `test -s '${filePath}.pid'`,
@@ -351,30 +344,25 @@ export function e2bRecordings(sdk: () => E2BSdkSandbox): SandboxRecordings {
       yield* e2bCall(box.sandboxId, () => box.files.write(metadataPath, encoded));
       return stopped;
     }),
-    get: (recordingId) => Effect.suspend(() => readRecording(sdk(), recordingId)),
-    list: Effect.suspend(() => {
-      const box = sdk();
-      return e2bCall(box.sandboxId, () => box.files.list(E2B_RECORDINGS_DIR)).pipe(
-        Effect.orElseSucceed(() => []),
-        Effect.flatMap((entries) =>
-          Effect.forEach(
-            entries.flatMap((entry) => entry.name.match(/^([A-Za-z0-9_-]+)\.json$/)?.[1] ?? []),
-            (id) => readRecording(box, id),
-            { concurrency: "unbounded" },
-          )),
-      );
-    }),
+    get: (recordingId) => readRecording(box, recordingId),
+    list: e2bCall(box.sandboxId, () => box.files.list(E2B_RECORDINGS_DIR)).pipe(
+      Effect.orElseSucceed(() => []),
+      Effect.flatMap((entries) =>
+        Effect.forEach(
+          entries.flatMap((entry) => entry.name.match(/^([A-Za-z0-9_-]+)\.json$/)?.[1] ?? []),
+          (id) => readRecording(box, id),
+          { concurrency: "unbounded" },
+        )),
+    ),
   };
 }
 
-function e2bDesktop(runtime: E2BSandboxRuntime): SandboxDesktop {
-  const sdk = () => runtime.sdk;
+function e2bDesktop(sdk: E2BSdkSandbox): SandboxDesktop {
   return {
     computerUse: e2bComputerUse(sdk),
     recordings: e2bRecordings(sdk),
-    previewUrl: (port, expiresInSeconds) => Effect.suspend(() => e2bPreviewUrl(sdk(), port, expiresInSeconds)),
-    refreshActivity: Effect.suspend(() =>
-      e2bCall(runtime.id, () => runtime.sdk.setTimeout(E2B_TIMEOUT_MS))),
+    previewUrl: (port, expiresInSeconds) => e2bPreviewUrl(sdk, port, expiresInSeconds),
+    refreshActivity: e2bCall(sdk.sandboxId, () => sdk.setTimeout(E2B_TIMEOUT_MS)),
   };
 }
 
@@ -395,161 +383,59 @@ function e2bNetwork(allowList: string) {
   return { allowPublicTraffic: true, ...(allowOut.length > 0 ? { allowOut } : {}) };
 }
 
-/** Runs an E2B effect for the deprecated Promise surface. */
-function legacyRun<A>(effect: Effect.Effect<A, SandboxError>): Promise<A> {
-  return Effect.runPromise(effect.pipe(Effect.mapError(legacySandboxFailure)));
+/** Commands as E2B's default user, with the secret manifest under `env`. */
+function e2bShell(sdk: E2BSdkSandbox): NativeShell {
+  return {
+    exec: Effect.fnUntraced(function* (command, options = {}) {
+      const envs = { ...yield* e2bCommandEnvironment(sdk), ...options.env };
+      const timeoutMs = options.timeoutSeconds ? options.timeoutSeconds * 1_000 : undefined;
+      const result = yield* runE2BCommand(sdk, command, { cwd: options.cwd, envs, timeoutMs });
+      return { ...result, output: commandOutput(result.stdout, result.stderr) };
+    }),
+    writeFile: (path, contents) => e2bCall(sdk.sandboxId, () => sdk.files.write(path, contents)).pipe(Effect.asVoid),
+    removeDirectory: (path) => e2bCall(sdk.sandboxId, () => sdk.files.remove(path)),
+  };
 }
 
 /**
- * An E2B sandbox behind the Daytona-shaped Promise surface the backend uses.
- * @deprecated Use `Sandboxes` and the handle's `desktop`; the backend's PR switches over.
+ * Attaches Sandbox SDK as the e2b user, who owns Autopr's repositories and
+ * desktop, with the sandbox's current secret manifest in every command's env.
  */
-export class E2BSandboxRuntime {
-  readonly id: string;
-  readonly snapshot?: string;
-  readonly autoStopInterval = SANDBOX_IDLE_MINUTES;
-  readonly domainAllowList?: string;
-  /** The sandbox's E2B metadata, which holds the labels it was created with. */
-  readonly labels: Record<string, string>;
-  name?: string;
-  state?: string;
-  sdk: E2BSdkSandbox;
-  /** This sandbox's desktop, for Effect callers. */
-  readonly desktopApi: SandboxDesktop;
-
-  constructor(
-    sdk: E2BSdkSandbox,
-    info: {
-      name?: string;
-      templateId?: string;
-      state?: string;
-      metadata?: Record<string, string>;
-    } = {},
-  ) {
-    this.sdk = sdk;
-    this.id = sdk.sandboxId;
-    this.labels = info.metadata ?? {};
-    this.name = metadataName(this.labels) ?? info.name;
-    this.snapshot = info.templateId;
-    this.state = info.state === "running" ? "started" : info.state === "paused" ? "stopped" : info.state;
-    this.desktopApi = e2bDesktop(this);
-  }
-
-  async start(timeout?: number): Promise<void> {
-    this.sdk = await E2BSdkSandbox.connect(this.id, {
-      timeoutMs: E2B_TIMEOUT_MS,
-      requestTimeoutMs: timeout === undefined ? E2B_REQUEST_TIMEOUT_MS : timeout * 1_000,
-    });
-    this.state = "started";
-  }
-
-  async refreshActivity(): Promise<void> {
-    await legacyRun(this.desktopApi.refreshActivity);
-  }
-
-  async makeDirectory(path: string): Promise<void> {
-    await this.sdk.files.makeDir(path);
-  }
-
-  async getSignedPreviewUrl(port: number, expiresInSeconds?: number): Promise<{ url: string }> {
-    return { url: await legacyRun(e2bPreviewUrl(this.sdk, port, expiresInSeconds)) };
-  }
-
-  readonly computerUse = {
-    start: async (): Promise<unknown> => {
-      await legacyRun(this.desktopApi.computerUse.start);
-      return { status: "active" };
+function e2bAttach(sdk: E2BSdkSandbox, desktop: SandboxDesktop) {
+  return Effect.suspend(() => attachNativeSandbox("e2b", e2b(), sdk.sandboxId, {
+    user: "e2b",
+    // Sandbox SDK's exec hook takes a Promise.
+    environment: () => Effect.runPromise(e2bCommandEnvironment(sdk).pipe(Effect.mapError(underlyingFailure))),
+    files: {
+      write: async (_id, path, data) => {
+        const buffer = new ArrayBuffer(data.byteLength);
+        new Uint8Array(buffer).set(data);
+        await sdk.files.write(path, buffer);
+      },
+      mkdir: async (_id, path) => {
+        await sdk.files.makeDir(path);
+      },
     },
-    getStatus: async (): Promise<unknown> => ({ status: await legacyRun(this.desktopApi.computerUse.status) }),
-    getProcessStatus: async (processName: string): Promise<unknown> => {
-      const status = await legacyRun(this.desktopApi.computerUse.processStatus!(processName));
-      return { name: processName, ...status };
-    },
-    restartProcess: async (processName: string): Promise<unknown> => {
-      await legacyRun(this.desktopApi.computerUse.restartProcess!(processName));
-      return { name: processName, status: "running", running: true };
-    },
-    getProcessLogs: async (processName: string): Promise<unknown> =>
-      ({ logs: await legacyRun(this.desktopApi.computerUse.processLogs!(processName)) }),
-    getProcessErrors: async (processName: string): Promise<unknown> =>
-      ({ errors: await legacyRun(this.desktopApi.computerUse.processErrors!(processName)) }),
-    recording: {
-      start: (label?: string): Promise<unknown> => legacyRun(this.desktopApi.recordings.start(label)),
-      stop: (recordingId: string): Promise<unknown> => legacyRun(this.desktopApi.recordings.stop(recordingId)),
-      list: async (): Promise<unknown> => ({ recordings: await legacyRun(this.desktopApi.recordings.list) }),
-      get: (recordingId: string): Promise<unknown> => legacyRun(this.desktopApi.recordings.get(recordingId)),
-    },
-  };
-
-  readonly fs = {
-    uploadFile: async (file: Uint8Array, path: string): Promise<unknown> => {
-      const data = new ArrayBuffer(file.byteLength);
-      new Uint8Array(data).set(file);
-      return await this.sdk.files.write(path, data);
-    },
-    deleteFile: async (path: string): Promise<void> => {
-      await this.sdk.files.remove(path);
-    },
-  };
-
-  readonly process = {
-    executeCommand: async (command: string, cwd?: string, env?: Record<string, string>, timeout?: number) => {
-      const result = await legacyRun(Effect.flatMap(
-        e2bCommandEnvironment(this.sdk, env),
-        (envs) => runE2BCommand(this.sdk, command, { cwd, envs, timeoutMs: timeout ? timeout * 1_000 : undefined }),
-      ));
-      return {
-        exitCode: result.exitCode,
-        result: commandOutput(result.stdout, result.stderr),
-        stdout: result.stdout,
-        stderr: result.stderr,
-      };
-    },
-    // Autopr runs one command per session, so a session needs no state.
-    createSession: async (sessionId: string): Promise<unknown> => ({ sessionId }),
-    executeSessionCommand: async (
-      _sessionId: string,
-      command: { command: string; suppressInputEcho?: boolean },
-      timeout?: number,
-    ) => {
-      const result = await legacyRun(Effect.flatMap(
-        e2bCommandEnvironment(this.sdk),
-        (envs) => runE2BCommand(this.sdk, command.command, { envs, timeoutMs: timeout ? timeout * 1_000 : undefined }),
-      ));
-      return {
-        cmdId: crypto.randomUUID(),
-        exitCode: result.exitCode,
-        stdout: result.stdout,
-        stderr: result.stderr,
-        output: commandOutput(result.stdout, result.stderr),
-      };
-    },
-    deleteSession: async (sessionId: string): Promise<unknown> => ({ sessionId }),
-  };
-
-  /** Opens a finished recording's video, refusing one larger than `maxBytes` before reading it. */
-  async readRecordingVideo(recordingId: string, options: { maxBytes: number; idleTimeoutMs: number }) {
-    const path = e2bRecordingFiles(recordingId).video;
-    const { size } = await this.sdk.files.getInfo(path);
-    if (size > options.maxBytes) throw new Error("Recording exceeds the maximum upload size.");
-    const stream = await this.sdk.files.read(path, { format: "stream", streamIdleTimeoutMs: options.idleTimeoutMs });
-    return { stream, size };
-  }
-
-  /** The secret manifest's environment with `overrides` on top. */
-  async commandEnvironment(overrides?: Record<string, string>): Promise<Record<string, string> | undefined> {
-    return await legacyRun(e2bCommandEnvironment(this.sdk, overrides));
-  }
+  })).pipe(
+    // E2B's SDK connection changes its timeout. Restore Autopr's idle window.
+    Effect.tap(desktop.refreshActivity),
+    Effect.withSpan("E2BSandboxes.attach"),
+  );
 }
 
-function e2bHandle(runtime: E2BSandboxRuntime): SandboxHandle {
+/** An E2B sandbox. Its metadata holds the labels and name it was created with. */
+function e2bHandle(sdk: E2BSdkSandbox, info: { name?: string; templateId?: string; metadata?: Record<string, string> }): SandboxHandle {
+  const labels = info.metadata ?? {};
+  const desktop = e2bDesktop(sdk);
   return {
     provider: "e2b",
-    id: runtime.id,
-    name: runtime.name,
-    snapshot: runtime.snapshot,
-    desktop: runtime.desktopApi,
-    runtime,
+    id: sdk.sandboxId,
+    name: metadataName(labels) ?? info.name,
+    snapshot: info.templateId,
+    labels,
+    desktop,
+    nativeShell: e2bShell(sdk),
+    attach: e2bAttach(sdk, desktop),
   };
 }
 
@@ -568,7 +454,7 @@ export class E2BSandboxes extends Context.Service<E2BSandboxes, SandboxDriver & 
         api.connect(sandboxId, { timeoutMs: E2B_TIMEOUT_MS, requestTimeoutMs: E2B_REQUEST_TIMEOUT_MS }),
         api.getInfo(sandboxId),
       ], { concurrency: "unbounded" });
-      return e2bHandle(new E2BSandboxRuntime(sdk, info));
+      return e2bHandle(sdk, info);
     });
     // Connecting resumes a paused sandbox; a connection is reused for a few seconds.
     const connections = yield* Cache.makeWith(connect, {
@@ -585,12 +471,7 @@ export class E2BSandboxes extends Context.Service<E2BSandboxes, SandboxDriver & 
         lifecycle: { onTimeout: { action: "pause", keepMemory: true }, autoResume: true },
         network: e2bNetwork(allowList.trim()),
       });
-      const handle = e2bHandle(new E2BSandboxRuntime(sdk, {
-        name: options.name,
-        templateId: template,
-        state: "running",
-        metadata,
-      }));
+      const handle = e2bHandle(sdk, { name: options.name, templateId: template, metadata });
       yield* Cache.set(connections, handle.id, handle);
       return handle;
     });
@@ -614,7 +495,7 @@ export class E2BSandboxes extends Context.Service<E2BSandboxes, SandboxDriver & 
       }
       // Connecting normally renews the timeout. Status polling must not keep an idle VM alive.
       const sdk = yield* api.connect(sandboxId, { timeoutMs: 0, requestTimeoutMs: E2B_REQUEST_TIMEOUT_MS });
-      return e2bHandle(new E2BSandboxRuntime(sdk, info));
+      return e2bHandle(sdk, info);
     });
 
     return E2BSandboxes.of({
@@ -630,27 +511,6 @@ export class E2BSandboxes extends Context.Service<E2BSandboxes, SandboxDriver & 
         yield* api.kill(sandboxId).pipe(Effect.catchReason("SandboxError", "SandboxNotFound", () => Effect.void));
         yield* Cache.invalidate(connections, sandboxId);
       }),
-      attach: Effect.fn("E2BSandboxes.attach")(function* (handle) {
-        const runtime = handle.runtime;
-        if (!(runtime instanceof E2BSandboxRuntime)) return yield* Effect.die(new Error("Not an E2B sandbox."));
-        // The transport runs as root, but Autopr's repositories and desktop
-        // belong to the e2b user, with the current secret manifest.
-        const sdk = yield* attachNativeSandbox("e2b", e2b(), handle.id, {
-          user: "e2b",
-          environment: () => legacyRun(e2bCommandEnvironment(runtime.sdk)),
-          files: {
-            write: async (_id, path, data) => {
-              await runtime.fs.uploadFile(data, path);
-            },
-            mkdir: async (_id, path) => {
-              await runtime.makeDirectory(path);
-            },
-          },
-        });
-        // E2B's SDK connection changes its timeout. Restore Autopr's idle window.
-        yield* runtime.desktopApi.refreshActivity;
-        return sdk;
-      }),
       info: (sandboxId) =>
         api.getInfo(sandboxId).pipe(
           Effect.map(Option.some),
@@ -660,8 +520,4 @@ export class E2BSandboxes extends Context.Service<E2BSandboxes, SandboxDriver & 
   }));
 
   static readonly layer = this.layerNoDeps.pipe(Layer.provide(E2BApi.layer));
-}
-
-export function isE2BRuntime(runtime: unknown): runtime is E2BSandboxRuntime {
-  return runtime instanceof E2BSandboxRuntime;
 }
