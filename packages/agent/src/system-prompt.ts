@@ -189,7 +189,7 @@ function isAgentToolName(name: string): name is AgentToolName {
 }
 
 function screenshotMethod(selectedTools: AgentToolName[]): string {
-  const save = `Save them with a headless browser through run, for example google-chrome --headless=new --window-size=1280,800 --screenshot="$PWD/<screenshots directory>/<name>.png" <url>, or with the repository's own browser test setup.`;
+  const save = `Save them with a headless browser through run, for example mkdir -p "<screenshots directory>" && google-chrome --headless=new --window-size=1280,800 --screenshot="$PWD/<screenshots directory>/<name>.png" <url>, or with the repository's own browser test setup.`;
   return selectedTools.includes("computer") ? `Inspect the UI with computer, which does not write files. ${save}` : save;
 }
 

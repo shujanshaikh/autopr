@@ -109,7 +109,7 @@ describe("buildSandboxAgentSystemPrompt", () => {
     expect(prompt).toContain("run the repository's own checks");
     expect(prompt).toContain("save browser screenshots of the result as PNG files in the screenshots directory named in <environment>");
     expect(prompt).not.toContain("thread-1");
-    expect(prompt).toContain("google-chrome --headless=new");
+    expect(prompt).toContain('mkdir -p "<screenshots directory>" && google-chrome --headless=new');
     expect(prompt).not.toContain("Inspect the UI with computer");
 
     const withComputer = buildSandboxAgentSystemPrompt({ ...promptOptions, selectedTools: ["run", "computer"] });
