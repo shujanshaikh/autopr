@@ -4,7 +4,7 @@ import {
   type Capability,
   type Sandbox,
 } from "@opencoredev/sandbox-sdk";
-import type { Provider } from "@opencoredev/sandbox-sdk/provider";
+import type { Provider, SandboxInfo } from "@opencoredev/sandbox-sdk/provider";
 import { boat } from "@opencoredev/sandbox-sdk/boat";
 import { freestyle } from "@opencoredev/sandbox-sdk/freestyle";
 import { instabox } from "@opencoredev/sandbox-sdk/instabox";
@@ -24,7 +24,7 @@ import {
 import type { SandboxDriver, SandboxHandle, SandboxStatus, SandboxTarget } from "./handle";
 import { SANDBOX_IDLE_MINUTES, type SandboxProvider } from "./repo-path";
 import { LenientOptional } from "../internal/schema";
-import { sdkCall } from "./sdk-attach";
+import { cacheDirectoryStats, sdkCall } from "./sdk-attach";
 import { bashCommand, COMMAND_TIMEOUT_EXIT_CODE } from "./shell";
 
 const LIFECYCLE_TIMEOUT_MS = 3 * 60_000;
@@ -60,11 +60,23 @@ export class SdkProviders extends Context.Service<SdkProviders, {
   }));
 }
 
+function withKnownInfo(base: Provider, info: SandboxInfo): Provider {
+  let known: SandboxInfo | undefined = info;
+  return {
+    ...base,
+    connect: async (id) => {
+      const first = known;
+      known = undefined;
+      return first ?? base.connect(id);
+    },
+  };
+}
+
 function bashProvider(base: Provider): Provider {
   const provider: Provider = { ...base, commandShell: "bash" };
   const exec = base.exec.bind(base);
   provider.exec = (id, input) => exec(id, { ...input, command: bashCommand(input.command) });
-  return provider;
+  return cacheDirectoryStats(provider);
 }
 
 const waitForBoat = Effect.fnUntraced(function* (
@@ -200,7 +212,7 @@ export class SdkSandboxes extends Context.Service<SdkSandboxes, SandboxDriver>()
         const provider = yield* sdkProvider(target);
         const base = providers.make(provider);
         const info = yield* sdkCall(provider, target.sandboxId, () => base.connect(target.sandboxId));
-        const box = yield* connect(provider, target.sandboxId, base);
+        const box = yield* connect(provider, target.sandboxId, withKnownInfo(base, info));
         if (info.state !== "running") yield* startSdkSandbox(provider, box);
         return sdkHandle(provider, box);
       }),

@@ -1,5 +1,5 @@
 import { connectSandbox, SandboxError as SdkError } from "@opencoredev/sandbox-sdk";
-import type { Provider } from "@opencoredev/sandbox-sdk/provider";
+import type { FileInfo, Provider } from "@opencoredev/sandbox-sdk/provider";
 import { Effect } from "effect";
 
 import {
@@ -32,6 +32,57 @@ export function sdkCall<A>(provider: SandboxProvider, sandboxId: string | undefi
   });
 }
 
+export function cacheDirectoryStats(provider: Provider): Provider {
+  const directories = new Map<string, { id: string; path: string; info: Promise<FileInfo> }>();
+  const files = provider.files;
+  const keepCommandDirectory = (id: string, cwd: string) => {
+    for (const [key, entry] of directories) {
+      const enclosesCwd = entry.path === cwd || cwd.startsWith(entry.path.endsWith("/") ? entry.path : `${entry.path}/`);
+      if (entry.id === id && !enclosesCwd) directories.delete(key);
+    }
+  };
+  const cached: Provider = {
+    ...provider,
+    exec: async (id, input) => {
+      keepCommandDirectory(id, input.cwd);
+      try {
+        return await provider.exec(id, input);
+      } finally {
+        keepCommandDirectory(id, input.cwd);
+      }
+    },
+    files: {
+      ...files,
+      stat: (id, path) => {
+        const key = `${id}\0${path}`;
+        const hit = directories.get(key);
+        if (hit) return hit.info;
+        const info = files.stat(id, path);
+        const forget = () => directories.get(key)?.info === info && directories.delete(key);
+        directories.set(key, { id, path, info });
+        info.then((result) => result.type === "directory" || forget(), forget);
+        return info;
+      },
+      remove: async (id, path, options) => {
+        directories.clear();
+        try {
+          await files.remove(id, path, options);
+        } finally {
+          directories.clear();
+        }
+      },
+    },
+  };
+  const startProcess = provider.startProcess?.bind(provider);
+  if (startProcess) {
+    cached.startProcess = (id, input) => {
+      keepCommandDirectory(id, input.cwd);
+      return startProcess(id, input);
+    };
+  }
+  return cached;
+}
+
 export function attachNativeSandbox(
   provider: SandboxProvider,
   base: Provider,
@@ -54,6 +105,6 @@ export function attachNativeSandbox(
     native.exec = async (id, input) => exec(id, await prepare(input));
     const startProcess = base.startProcess?.bind(base);
     if (startProcess) native.startProcess = async (id, input) => startProcess(id, await prepare(input));
-    return connectSandbox(native, sandboxId, { recoverSecrets: false });
+    return connectSandbox(cacheDirectoryStats(native), sandboxId, { recoverSecrets: false });
   });
 }

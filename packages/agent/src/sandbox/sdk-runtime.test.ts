@@ -152,4 +152,22 @@ describe("SdkSandboxes", () => {
     })(),
     freestyleVmState: () => Effect.succeed({}),
   })))))));
+
+  it.effect("asks the provider for a sandbox's state once when starting it", () => {
+    const shared = memory();
+    const connect = vi.spyOn(shared, "connect");
+    return Effect.gen(function* () {
+      const sdk = yield* SdkSandboxes;
+      const created = yield* sdk.create({ provider: "instabox" });
+      connect.mockClear();
+
+      const started = yield* sdk.start({ provider: "instabox", sandboxId: created.id });
+
+      assert.strictEqual(started.id, created.id);
+      expect(connect).toHaveBeenCalledTimes(1);
+    }).pipe(Effect.provide(SdkSandboxes.layerNoDeps.pipe(Layer.provide(Layer.succeed(SdkProviders, SdkProviders.of({
+      make: () => shared,
+      freestyleVmState: () => Effect.succeed({}),
+    }))))));
+  });
 });

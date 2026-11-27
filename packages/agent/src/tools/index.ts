@@ -3,27 +3,22 @@ import { posix } from "node:path";
 import type { Tool, ToolSet } from "ai";
 import { sandboxTools, type SandboxToolsOptions } from "@opencoredev/sandbox-sdk/ai";
 import type { ToolParameters, ToolResult } from "@opencoredev/sandbox-sdk/tools";
-import { Context, Effect, Exit, Layer, RcMap, Schema, Scope, Semaphore } from "effect";
+import { Context, Effect, Exit, Layer, RcMap, Scope, Semaphore } from "effect";
 
 import type { AgentToolName } from "@autopr/shared/agent-contract";
 import { isNotFoundToolText, isOutputReplayName } from "@autopr/shared/sandbox-tool-parts";
 import type { SandboxSessionOptions } from "../sandbox/handle";
 import { Sandboxes } from "../sandbox/sandboxes";
 import { makeCuaComputerTool, type CuaComputerToolOptions } from "./computer";
-import { makeSubAgentTool, type SubAgentToolOptions } from "./sub-agent";
+import { makeSubAgentTool, type SubAgentError, type SubAgentInput, type SubAgentRunResult } from "./sub-agent";
+
+export interface SandboxSubAgentOptions {
+  run: (task: SubAgentInput, tools: ToolSet) => Effect.Effect<SubAgentRunResult, SubAgentError>;
+}
 
 export interface SandboxToolsSettings {
   computer?: false | CuaComputerToolOptions;
-  subAgent?: false | SubAgentToolOptions;
-  only?: readonly AgentToolName[];
-}
-
-export class ToolUnavailableError extends Schema.TaggedError<ToolUnavailableError>()("ToolUnavailableError", {
-  tool: Schema.String,
-}) {
-  override get message() {
-    return `The ${this.tool} tool is not available in this sandbox.`;
-  }
+  subAgent?: false | SandboxSubAgentOptions;
 }
 
 const OUTPUT_BYTES = 50 * 1_024;
@@ -130,31 +125,29 @@ export const makeSandboxTools = Effect.fn("makeSandboxTools")(function* (
   const locks = yield* FileWriteLocks;
   const run = Effect.runPromiseWith(yield* Effect.context<never>());
 
-  const sdkTools = sandboxTools(session.sdk, { root: session.workDir, limits: SANDBOX_TOOL_LIMITS });
-  scopeProcessNames(sdkTools, `${session.workDir}\n${sandboxOptions.cacheKey ?? ""}`);
-  serializeFileWrites(sdkTools, session.sandbox.id, session.workDir, async (key) => {
-    const release = await run(locks.acquire(key));
-    return () => run(release);
-  });
-  const tools: ToolSet = { ...sdkTools };
+  const coreTools = (): ToolSet => {
+    const sdkTools = sandboxTools(session.sdk, { root: session.workDir, limits: SANDBOX_TOOL_LIMITS });
+    scopeProcessNames(sdkTools, `${session.workDir}\n${sandboxOptions.cacheKey ?? ""}`);
+    serializeFileWrites(sdkTools, session.sandbox.id, session.workDir, async (key) => {
+      const release = await run(locks.acquire(key));
+      return () => run(release);
+    });
+    return sdkTools;
+  };
+  const tools = coreTools();
 
-  if (settings.subAgent) tools["sub-agent"] = yield* makeSubAgentTool(settings.subAgent);
+  if (settings.subAgent) {
+    const subAgent = settings.subAgent;
+    tools["sub-agent"] = yield* makeSubAgentTool({ run: (task) => subAgent.run(task, coreTools()) });
+  }
   if (settings.computer && session.sandbox.desktop) {
     tools.computer = yield* makeCuaComputerTool(
       { ...sandboxOptions, provider: session.provider, sandboxId: session.sandbox.id, workDir: session.workDir },
       settings.computer,
     );
   }
-  if (!settings.only) return tools;
-  const picked: ToolSet = {};
-  for (const name of settings.only) {
-    const tool = tools[name];
-    if (!tool) return yield* new ToolUnavailableError({ tool: name });
-    picked[name] = tool;
-  }
-  return picked;
+  return tools;
 });
 
 export type { AgentToolName } from "@autopr/shared/agent-contract";
-export type { SubAgentToolOptions } from "./sub-agent";
 export type { CuaComputerToolOptions } from "./computer";

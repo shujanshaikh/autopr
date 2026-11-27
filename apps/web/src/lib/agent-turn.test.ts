@@ -2,7 +2,7 @@ import { it } from "@effect/vitest";
 import { Effect } from "effect";
 import { beforeEach, describe, expect, vi } from "vite-plus/test";
 
-import type { SubAgentToolOptions } from "@autopr/agent";
+import type { SandboxSubAgentOptions } from "@autopr/agent";
 
 const mocks = vi.hoisted(() => ({ makeSandboxTools: vi.fn() }));
 
@@ -31,7 +31,7 @@ const context: AgentTurnContext = {
   },
 };
 
-function builtSettings(): { computer?: unknown; subAgent?: false | SubAgentToolOptions } {
+function builtSettings(): { computer?: unknown; subAgent?: false | SandboxSubAgentOptions } {
   return mocks.makeSandboxTools.mock.calls.at(-1)?.[1];
 }
 
@@ -49,10 +49,10 @@ describe("makeAgentTurnTools", () => {
     if (!subAgent) throw new Error("expected a sub-agent tool");
     const task = { description: "Inspect parser", prompt: "Inspect parser.ts" };
 
-    expect(yield* Effect.flip(subAgent.run(task))).toBeInstanceOf(SubAgentError);
+    expect(yield* Effect.flip(subAgent.run(task, {}))).toBeInstanceOf(SubAgentError);
 
     yield* turnTools.bindSubAgent(() => Effect.succeed({ output: "done", stepCount: 1 }));
-    expect(yield* subAgent.run(task)).toEqual({ output: "done", stepCount: 1 });
+    expect(yield* subAgent.run(task, {})).toEqual({ output: "done", stepCount: 1 });
   })));
 
   it.effect("allows recording only in demo mode", () => withMockedSandbox(Effect.gen(function* () {

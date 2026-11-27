@@ -1,27 +1,42 @@
 import { assert, describe, expect, it } from "@effect/vitest";
 import { Effect } from "effect";
-import { vi } from "vite-plus/test";
+import { spawnSync } from "node:child_process";
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { afterAll, vi } from "vite-plus/test";
 
 import { makeAgentRun } from "./agent-run";
 import { fakeHandle, fakeSession, sandboxesWithSession } from "./test/sandboxes";
 
 const WORK_DIR = "/home/daytona/repo";
 
-function sessionWith(files: Record<string, string>, run?: () => Promise<unknown>) {
+const roots: string[] = [];
+afterAll(() => {
+  for (const root of roots) rmSync(root, { recursive: true, force: true });
+});
+
+function sessionWith(files: Record<string, string>, run?: () => Promise<unknown>, prepare?: (root: string) => void) {
+  const root = mkdtempSync(join(tmpdir(), "autopr-agent-run-"));
+  roots.push(root);
+  for (const [path, text] of Object.entries(files)) {
+    mkdirSync(join(root, path, ".."), { recursive: true });
+    writeFileSync(join(root, path), text);
+  }
+  prepare?.(root);
   const sdk = {
     run: vi.fn(run ?? (async (command: string) => {
-      const path = /wc -c < '(.*?)'/.exec(command)?.[1] ?? "";
-      const cap = Number(/head -c (\d+)/.exec(command)?.[1]);
-      const text = files[path];
-      if (text === undefined) return { exitCode: 43, stdout: "", stderr: "", output: "", timedOut: false };
-      const bytes = Buffer.from(text);
-      return { exitCode: 0, stdout: `${bytes.length}\n${bytes.subarray(0, cap).toString("base64")}`, stderr: "", output: "", timedOut: false };
+      const result = spawnSync("bash", ["-c", command.replaceAll(WORK_DIR, join(root, WORK_DIR))], { encoding: "utf8", timeout: 5_000 });
+      return { exitCode: result.status, stdout: result.stdout, stderr: result.stderr, output: "", timedOut: false };
     })),
   };
-  return sandboxesWithSession(fakeSession(sdk as never, {
-    workDir: WORK_DIR,
-    handle: fakeHandle({ id: "sandbox-1", name: "autopr-test", snapshot: "autopr-cua" }),
-  }));
+  return {
+    sdk,
+    layer: sandboxesWithSession(fakeSession(sdk as never, {
+      workDir: WORK_DIR,
+      handle: fakeHandle({ id: "sandbox-1", name: "autopr-test", snapshot: "autopr-cua" }),
+    })),
+  };
 }
 
 const tools = ["run", "read_file"];
@@ -33,6 +48,7 @@ const prompt = {
 };
 
 describe("makeAgentRun", () => {
+  const withAgents = sessionWith({ [`${WORK_DIR}/AGENTS.md`]: "Use pnpm." });
   it.effect("puts project instructions and per-run facts in the setup context, not the system prompt", () => Effect.gen(function* () {
     const run = yield* makeAgentRun({ provider: "daytona", cacheKey: "thread-1", workDir: WORK_DIR }, tools, prompt);
 
@@ -43,7 +59,8 @@ describe("makeAgentRun", () => {
     expect(run.setupContext).toContain("Thread ID: thread-1");
     expect(run.instructions).not.toMatch(/sandbox-1|thread-1|Use pnpm/);
     expect(run.instructions).toContain("- read_file: ");
-  }).pipe(Effect.provide(sessionWith({ [`${WORK_DIR}/AGENTS.md`]: "Use pnpm." }))));
+    expect(withAgents.sdk.run).toHaveBeenCalledTimes(1);
+  }).pipe(Effect.provide(withAgents.layer)));
 
   it.effect("prefers AGENTS.override.md and marks a file cut at the byte limit", () => Effect.gen(function* () {
     const run = yield* makeAgentRun({ provider: "daytona", workDir: WORK_DIR }, tools, prompt);
@@ -54,12 +71,42 @@ describe("makeAgentRun", () => {
   }).pipe(Effect.provide(sessionWith({
     [`${WORK_DIR}/AGENTS.override.md`]: `Override.${"x".repeat(40_000)}`,
     [`${WORK_DIR}/AGENTS.md`]: "Base.",
-  }))));
+  }).layer)));
+
+  it.effect("falls back to AGENTS.md when the override is blank", () => Effect.gen(function* () {
+    const run = yield* makeAgentRun({ provider: "daytona", workDir: WORK_DIR }, tools, prompt);
+
+    expect(run.setupContext).toContain('path="AGENTS.md"');
+    expect(run.setupContext).toContain("Base.");
+  }).pipe(Effect.provide(sessionWith({
+    [`${WORK_DIR}/AGENTS.override.md`]: " \n",
+    [`${WORK_DIR}/AGENTS.md`]: "Base.",
+  }).layer)));
 
   it.effect("runs without project context when the repository has no instructions", () => Effect.gen(function* () {
     const run = yield* makeAgentRun({ provider: "daytona", workDir: WORK_DIR }, tools, prompt);
     expect(run.setupContext).not.toContain("<project_context");
-  }).pipe(Effect.provide(sessionWith({}))));
+  }).pipe(Effect.provide(sessionWith({}).layer)));
+
+  it.effect("fails when an instruction path cannot be read", () => Effect.gen(function* () {
+    const error = yield* Effect.flip(makeAgentRun({ provider: "daytona", workDir: WORK_DIR }, tools, prompt));
+    assert.strictEqual(error._tag, "ProjectInstructionsError");
+  }).pipe(Effect.provide(sessionWith({ [`${WORK_DIR}/AGENTS.override.md/nested`]: "dir" }).layer)));
+
+  it.effect("ignores an unreadable AGENTS.md when the override is usable", () => Effect.gen(function* () {
+    const run = yield* makeAgentRun({ provider: "daytona", workDir: WORK_DIR }, tools, prompt);
+    expect(run.setupContext).toContain('path="AGENTS.override.md"');
+  }).pipe(Effect.provide(sessionWith({
+    [`${WORK_DIR}/AGENTS.override.md`]: "Override.",
+    [`${WORK_DIR}/AGENTS.md/nested`]: "dir",
+  }).layer)));
+
+  it.effect("does not open a fallback that is not a regular file", () => Effect.gen(function* () {
+    const run = yield* makeAgentRun({ provider: "daytona", workDir: WORK_DIR }, tools, prompt);
+    expect(run.setupContext).toContain('path="AGENTS.override.md"');
+  }).pipe(Effect.provide(sessionWith({ [`${WORK_DIR}/AGENTS.override.md`]: "Override." }, undefined, (root) => {
+    spawnSync("mkfifo", [join(root, WORK_DIR, "AGENTS.md")]);
+  }).layer)), 10_000);
 
   it.effect("fails instead of dropping instructions it could not read", () => Effect.gen(function* () {
     const error = yield* Effect.flip(makeAgentRun({ provider: "daytona", workDir: WORK_DIR }, tools, prompt));
@@ -67,5 +114,5 @@ describe("makeAgentRun", () => {
     expect(error.message).toContain("sandbox unavailable");
   }).pipe(Effect.provide(sessionWith({}, async () => ({
     exitCode: 1, stdout: "", stderr: "sandbox unavailable", output: "", timedOut: false,
-  })))));
+  })).layer)));
 });

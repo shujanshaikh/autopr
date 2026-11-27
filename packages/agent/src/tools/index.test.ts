@@ -67,12 +67,16 @@ describe("makeSandboxTools", () => {
     expect(Object.keys(tools)).toEqual([...SDK_TOOLS, "sub-agent"]);
   });
 
-  it("keeps only the requested tools and refuses one it did not build", async () => {
+  it("hands each sub-agent its own sandbox tools on the same connection", async () => {
     useProvider("boat");
-    const tools = await build({ provider: "boat", workDir: "/workspace/repo" }, { only: ["read_file", "run"] });
-    expect(Object.keys(tools)).toEqual(["read_file", "run"]);
-    await expect(build({ provider: "boat", workDir: "/workspace/repo" }, { only: ["run", "computer"] }))
-      .rejects.toThrow("The computer tool is not available");
+    const run = vi.fn((_task: unknown, _tools: ToolSet) => Effect.succeed({ output: "done", stepCount: 1 }));
+    const tools = await build({ provider: "boat", cacheKey: "test", workDir: "/workspace/repo" }, { subAgent: { run } });
+    await tools["sub-agent"]!.execute!({ description: "Inspect", prompt: "Inspect README.md" }, options);
+
+    const subAgentTools = run.mock.calls[0]![1];
+    expect(Object.keys(subAgentTools)).toEqual(SDK_TOOLS);
+    expect(subAgentTools.run).not.toBe(tools.run);
+    expect(await call(subAgentTools, "read_file", { path: "README.md" })).toContain("old line");
   });
 
   it("adds the desktop only where the sandbox has one", async () => {

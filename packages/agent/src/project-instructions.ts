@@ -7,42 +7,60 @@ import type { ProjectInstructionFile } from "./system-prompt";
 
 const INSTRUCTION_FILENAMES = ["AGENTS.override.md", "AGENTS.md"];
 const MAX_INSTRUCTION_BYTES = 32 * 1024;
-const MISSING_FILE_EXIT_CODE = 43;
+const MISSING_FILE = "-";
+const UNREADABLE_FILE = "!";
 
 export class ProjectInstructionsError extends Schema.TaggedError<ProjectInstructionsError>()(
   "ProjectInstructionsError",
   { path: Schema.String, message: Schema.String },
 ) {}
 
-const readFilePrefix = Effect.fnUntraced(function* (session: SandboxSession, path: string, maxBytes: number) {
-  const quoted = shellQuote(path);
+type InstructionFile =
+  | { readonly status: "missing" }
+  | { readonly status: "unreadable" }
+  | { readonly status: "read"; readonly content: Buffer; readonly totalBytes: number };
+
+const readInstructionFiles = Effect.fnUntraced(function* (session: SandboxSession, paths: ReadonlyArray<string>) {
+  const script = paths.map((path) => {
+    const quoted = shellQuote(path);
+    return [
+      `if [ ! -e ${quoted} ]; then printf '%s\\n\\n' '${MISSING_FILE}'`,
+      `elif [ -f ${quoted} ] && size=$(wc -c < ${quoted}) && data=$(head -c ${MAX_INSTRUCTION_BYTES} -- ${quoted} | base64 | tr -d '\\n'); then printf '%s\\n%s\\n' "$size" "$data"`,
+      `else printf '%s\\n\\n' '${UNREADABLE_FILE}'; fi`,
+    ].join("; ");
+  });
   const result = yield* sdkCall(session.provider, session.sandbox.id, () => session.sdk.run(
-    `if [ ! -e ${quoted} ]; then exit ${MISSING_FILE_EXIT_CODE}; fi; wc -c < ${quoted}; head -c ${maxBytes} -- ${quoted} | base64 | tr -d '\\n'`,
+    ["set -o pipefail", ...script].join("\n"),
     { cwd: "/", timeoutMs: 30_000, maxOutputBytes: 16 * 1024 * 1024 },
   ));
-  if (result.exitCode === MISSING_FILE_EXIT_CODE) return undefined;
   if (result.timedOut || result.exitCode !== 0) {
     return yield* new ProjectInstructionsError({
-      path,
-      message: `Could not read ${path}: ${result.stderr || result.output || "unknown error"}`,
+      path: paths.join(", "),
+      message: `Could not read ${paths.join(" or ")}: ${result.stderr || result.output || "unknown error"}`,
     });
   }
 
-  const separator = result.stdout.indexOf("\n");
-  const totalBytes = Number.parseInt(separator === -1 ? result.stdout : result.stdout.slice(0, separator), 10);
-  if (!Number.isFinite(totalBytes)) {
-    return yield* new ProjectInstructionsError({ path, message: `Could not read the size of ${path}.` });
-  }
-  const payload = separator === -1 ? "" : result.stdout.slice(separator + 1);
-  return { content: Buffer.from(payload, "base64"), totalBytes };
+  const lines = result.stdout.split("\n");
+  return paths.map((_, index): InstructionFile => {
+    const size = lines[index * 2]?.trim();
+    if (size === MISSING_FILE) return { status: "missing" };
+    const totalBytes = Number.parseInt(size ?? "", 10);
+    if (!Number.isFinite(totalBytes)) return { status: "unreadable" };
+    return { status: "read", content: Buffer.from(lines[index * 2 + 1] ?? "", "base64"), totalBytes };
+  });
 });
 
 export const loadProjectInstructions = Effect.fn("loadProjectInstructions")(function* (session: SandboxSession) {
   const directory = session.workDir.replace(/\/+$/, "");
-  for (const filename of INSTRUCTION_FILENAMES) {
-    const file = yield* readFilePrefix(session, `${directory}/${filename}`, MAX_INSTRUCTION_BYTES);
-    const content = file?.content.toString("utf8").trim();
-    if (!file || !content) continue;
+  const paths = INSTRUCTION_FILENAMES.map((filename) => `${directory}/${filename}`);
+  const files = yield* readInstructionFiles(session, paths);
+  for (const [index, filename] of INSTRUCTION_FILENAMES.entries()) {
+    const file = files[index];
+    if (file?.status === "unreadable") {
+      return yield* new ProjectInstructionsError({ path: paths[index]!, message: `Could not read ${paths[index]}.` });
+    }
+    const content = file?.status === "read" ? file.content.toString("utf8").trim() : undefined;
+    if (file?.status !== "read" || !content) continue;
 
     return [{
       path: filename,
