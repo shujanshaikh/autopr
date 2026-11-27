@@ -9,7 +9,7 @@ export {
   FileWriteLocks,
   makeSandboxTools,
   type AgentToolName,
-  type SubAgentToolOptions,
+  type SandboxSubAgentOptions,
 } from "./tools";
 export { ComputerActionError } from "./tools/computer-observation";
 export { CuaGateway, CuaGatewayError } from "./tools/cua-client";

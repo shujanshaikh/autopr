@@ -42,6 +42,18 @@ describe("cacheDirectoryStats", () => {
     expect((await call("read_file", { path: "src/a.ts" })).stats).toEqual(["/workspace/repo/src/a.ts", "/workspace/repo/src/a.ts"]);
   });
 
+  it("re-checks directories below a command's working directory after it runs", async () => {
+    const { call } = await setup();
+    await call("read_file", { path: "src/a.ts" });
+    await call("run", { command: "true" });
+
+    expect((await call("read_file", { path: "src/a.ts" })).stats).toEqual([
+      "/workspace/repo/src",
+      "/workspace/repo/src/a.ts",
+      "/workspace/repo/src/a.ts",
+    ]);
+  });
+
   it("re-reads file stats so sizes stay fresh", async () => {
     const { box, call } = await setup();
     await call("read_file", { path: "src/a.ts" });

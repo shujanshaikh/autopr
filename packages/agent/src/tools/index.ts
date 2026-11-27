@@ -10,11 +10,15 @@ import { isNotFoundToolText, isOutputReplayName } from "@autopr/shared/sandbox-t
 import type { SandboxSessionOptions } from "../sandbox/handle";
 import { Sandboxes } from "../sandbox/sandboxes";
 import { makeCuaComputerTool, type CuaComputerToolOptions } from "./computer";
-import { makeSubAgentTool, type SubAgentToolOptions } from "./sub-agent";
+import { makeSubAgentTool, type SubAgentError, type SubAgentInput, type SubAgentRunResult } from "./sub-agent";
+
+export interface SandboxSubAgentOptions {
+  run: (task: SubAgentInput, tools: ToolSet) => Effect.Effect<SubAgentRunResult, SubAgentError>;
+}
 
 export interface SandboxToolsSettings {
   computer?: false | CuaComputerToolOptions;
-  subAgent?: false | SubAgentToolOptions;
+  subAgent?: false | SandboxSubAgentOptions;
 }
 
 const OUTPUT_BYTES = 50 * 1_024;
@@ -121,15 +125,21 @@ export const makeSandboxTools = Effect.fn("makeSandboxTools")(function* (
   const locks = yield* FileWriteLocks;
   const run = Effect.runPromiseWith(yield* Effect.context<never>());
 
-  const sdkTools = sandboxTools(session.sdk, { root: session.workDir, limits: SANDBOX_TOOL_LIMITS });
-  scopeProcessNames(sdkTools, `${session.workDir}\n${sandboxOptions.cacheKey ?? ""}`);
-  serializeFileWrites(sdkTools, session.sandbox.id, session.workDir, async (key) => {
-    const release = await run(locks.acquire(key));
-    return () => run(release);
-  });
-  const tools: ToolSet = { ...sdkTools };
+  const coreTools = (): ToolSet => {
+    const sdkTools = sandboxTools(session.sdk, { root: session.workDir, limits: SANDBOX_TOOL_LIMITS });
+    scopeProcessNames(sdkTools, `${session.workDir}\n${sandboxOptions.cacheKey ?? ""}`);
+    serializeFileWrites(sdkTools, session.sandbox.id, session.workDir, async (key) => {
+      const release = await run(locks.acquire(key));
+      return () => run(release);
+    });
+    return sdkTools;
+  };
+  const tools = coreTools();
 
-  if (settings.subAgent) tools["sub-agent"] = yield* makeSubAgentTool(settings.subAgent);
+  if (settings.subAgent) {
+    const subAgent = settings.subAgent;
+    tools["sub-agent"] = yield* makeSubAgentTool({ run: (task) => subAgent.run(task, coreTools()) });
+  }
   if (settings.computer && session.sandbox.desktop) {
     tools.computer = yield* makeCuaComputerTool(
       { ...sandboxOptions, provider: session.provider, sandboxId: session.sandbox.id, workDir: session.workDir },
@@ -140,5 +150,4 @@ export const makeSandboxTools = Effect.fn("makeSandboxTools")(function* (
 });
 
 export type { AgentToolName } from "@autopr/shared/agent-contract";
-export type { SubAgentToolOptions } from "./sub-agent";
 export type { CuaComputerToolOptions } from "./computer";

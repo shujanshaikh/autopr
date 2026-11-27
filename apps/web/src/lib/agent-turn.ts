@@ -9,7 +9,7 @@ import {
   withSandboxAgentSetupContext,
   type AgentToolName,
   type SandboxSessionOptions,
-  type SubAgentToolOptions,
+  type SandboxSubAgentOptions,
 } from "@autopr/agent";
 import { getAgentContextLimit } from "@autopr/backend/convex/lib/agentModels";
 import { sandboxProviderLabel, type SandboxProvider } from "@autopr/config/sandbox-providers";
@@ -47,7 +47,7 @@ const SUB_AGENT_TOOLS = ["run", "read_file", "start_process", "process_logs", "s
 
 export type AgentTurnContext = ThreadRunContext & { model: AgentModelOptions };
 
-type RunSubAgent = SubAgentToolOptions["run"];
+type RunSubAgent = SandboxSubAgentOptions["run"];
 
 export interface AgentTurnTools {
   readonly tools: ToolSet;
@@ -80,11 +80,11 @@ export const makeAgentTurnTools = Effect.fn("makeAgentTurnTools")(function* (con
   const tools = yield* makeSandboxTools(sandboxOptions(context), {
     computer: turnComputerUsePolicy(context).computer,
     subAgent: context.subAgentsEnabled === false ? false : {
-      run: (task) => Effect.flatMap(Ref.get(runner), Option.match({
+      run: (task, tools) => Effect.flatMap(Ref.get(runner), Option.match({
         onNone: () => Effect.fail(new SubAgentError({
           message: "sub-agent was called before the parent agent runtime was ready.",
         })),
-        onSome: (run) => run(task),
+        onSome: (run) => run(task, tools),
       })),
     },
   });
@@ -135,8 +135,8 @@ const SUB_AGENT_PROMPT = [
 
 const runSubAgent = Effect.fn("runSubAgent")(function* (
   task: Parameters<RunSubAgent>[0],
+  sandboxTools: ToolSet,
   options: {
-    tools: ToolSet;
     sandboxProvider: SandboxProvider;
     setupContext: string;
     model: LanguageModel;
@@ -145,7 +145,7 @@ const runSubAgent = Effect.fn("runSubAgent")(function* (
   },
 ) {
   const tools: ToolSet = Object.fromEntries(SUB_AGENT_TOOLS.flatMap((name) => {
-    const tool = options.tools[name];
+    const tool = sandboxTools[name];
     return tool ? [[name, tool]] : [];
   }));
   const instructions = buildSandboxAgentSystemPrompt({
@@ -161,7 +161,10 @@ const runSubAgent = Effect.fn("runSubAgent")(function* (
     model: options.model,
     selectedModel: options.selectedModel,
     instructions,
-    messages: withSandboxAgentSetupContext([{ role: "user", content: task.prompt }], options.setupContext),
+    messages: withSandboxAgentSetupContext(
+      [{ role: "user", content: `Assigned task: ${task.description}\n\n${task.prompt}` }],
+      options.setupContext,
+    ),
     tools,
     signal: abort.signal,
   });
@@ -225,8 +228,7 @@ export const makeAgentTurn = Effect.fn("makeAgentTurn")(function* ({
 
   const subAgentUsage: AssistantUsageSource[] = [];
   const services = yield* Effect.context<Effect.Services<ReturnType<typeof runSubAgent>>>();
-  yield* turnTools.bindSubAgent((task) => runSubAgent(task, {
-    tools: turnTools.tools,
+  yield* turnTools.bindSubAgent((task, sandboxTools) => runSubAgent(task, sandboxTools, {
     sandboxProvider: run.sandbox.provider,
     setupContext: run.setupContext,
     model: languageModel,

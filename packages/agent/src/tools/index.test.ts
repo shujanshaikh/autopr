@@ -67,6 +67,18 @@ describe("makeSandboxTools", () => {
     expect(Object.keys(tools)).toEqual([...SDK_TOOLS, "sub-agent"]);
   });
 
+  it("hands each sub-agent its own sandbox tools on the same connection", async () => {
+    useProvider("boat");
+    const run = vi.fn((_task: unknown, _tools: ToolSet) => Effect.succeed({ output: "done", stepCount: 1 }));
+    const tools = await build({ provider: "boat", cacheKey: "test", workDir: "/workspace/repo" }, { subAgent: { run } });
+    await tools["sub-agent"]!.execute!({ description: "Inspect", prompt: "Inspect README.md" }, options);
+
+    const subAgentTools = run.mock.calls[0]![1];
+    expect(Object.keys(subAgentTools)).toEqual(SDK_TOOLS);
+    expect(subAgentTools.run).not.toBe(tools.run);
+    expect(await call(subAgentTools, "read_file", { path: "README.md" })).toContain("old line");
+  });
+
   it("adds the desktop only where the sandbox has one", async () => {
     useProvider("daytona");
     expect(Object.keys(await build({ provider: "daytona", workDir: "/workspace/repo" }, { computer: {} }))).toContain("computer");

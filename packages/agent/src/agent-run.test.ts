@@ -86,6 +86,14 @@ describe("makeAgentRun", () => {
     assert.strictEqual(error._tag, "ProjectInstructionsError");
   }).pipe(Effect.provide(sessionWith({ [`${WORK_DIR}/AGENTS.override.md/nested`]: "dir" }).layer)));
 
+  it.effect("ignores an unreadable AGENTS.md when the override is usable", () => Effect.gen(function* () {
+    const run = yield* makeAgentRun({ provider: "daytona", workDir: WORK_DIR }, tools, prompt);
+    expect(run.setupContext).toContain('path="AGENTS.override.md"');
+  }).pipe(Effect.provide(sessionWith({
+    [`${WORK_DIR}/AGENTS.override.md`]: "Override.",
+    [`${WORK_DIR}/AGENTS.md/nested`]: "dir",
+  }).layer)));
+
   it.effect("fails instead of dropping instructions it could not read", () => Effect.gen(function* () {
     const error = yield* Effect.flip(makeAgentRun({ provider: "daytona", workDir: WORK_DIR }, tools, prompt));
     assert.strictEqual(error._tag, "ProjectInstructionsError");

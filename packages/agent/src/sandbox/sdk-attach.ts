@@ -33,23 +33,37 @@ export function sdkCall<A>(provider: SandboxProvider, sandboxId: string | undefi
 }
 
 export function cacheDirectoryStats(provider: Provider): Provider {
-  const directories = new Map<string, Promise<FileInfo>>();
+  const directories = new Map<string, { id: string; path: string; info: Promise<FileInfo> }>();
   const files = provider.files;
-  return {
+  const keepCommandDirectory = (id: string, cwd: string) => {
+    for (const [key, entry] of directories) {
+      const enclosesCwd = entry.path === cwd || cwd.startsWith(entry.path.endsWith("/") ? entry.path : `${entry.path}/`);
+      if (entry.id === id && !enclosesCwd) directories.delete(key);
+    }
+  };
+  const cached: Provider = {
     ...provider,
+    exec: async (id, input) => {
+      keepCommandDirectory(id, input.cwd);
+      try {
+        return await provider.exec(id, input);
+      } finally {
+        keepCommandDirectory(id, input.cwd);
+      }
+    },
     files: {
       ...files,
       stat: (id, path) => {
         const key = `${id}\0${path}`;
-        const cached = directories.get(key);
-        if (cached) return cached;
-        const pending = files.stat(id, path);
-        directories.set(key, pending);
-        pending.then(
-          (info) => info.type === "directory" || directories.delete(key),
+        const hit = directories.get(key);
+        if (hit) return hit.info;
+        const info = files.stat(id, path);
+        directories.set(key, { id, path, info });
+        info.then(
+          (result) => result.type === "directory" || directories.delete(key),
           () => directories.delete(key),
         );
-        return pending;
+        return info;
       },
       remove: (id, path, options) => {
         directories.clear();
@@ -57,6 +71,14 @@ export function cacheDirectoryStats(provider: Provider): Provider {
       },
     },
   };
+  const startProcess = provider.startProcess?.bind(provider);
+  if (startProcess) {
+    cached.startProcess = (id, input) => {
+      keepCommandDirectory(id, input.cwd);
+      return startProcess(id, input);
+    };
+  }
+  return cached;
 }
 
 export function attachNativeSandbox(
