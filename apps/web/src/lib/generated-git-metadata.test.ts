@@ -12,7 +12,7 @@ import {
 
 const { createCodexModel } = vi.hoisted(() => ({ createCodexModel: vi.fn() }));
 
-vi.mock("#/lib/codex-auth-server", () => ({
+vi.mock("#/lib/legacy-server-adapters", () => ({
   createAuthenticatedCodexResponsesModel: createCodexModel,
 }));
 

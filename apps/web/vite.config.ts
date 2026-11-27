@@ -8,7 +8,11 @@ import tailwindcss from "@tailwindcss/vite";
 import { nitro } from "nitro/vite";
 
 const config = defineConfig({
-  resolve: { tsconfigPaths: true },
+  resolve: {
+    tsconfigPaths: true,
+    // `@effect/vitest` imports `vitest`; point it at the instance `vp test` runs.
+    alias: process.env.VITEST === "true" ? [{ find: /^vitest$/, replacement: "vite-plus/test" }] : [],
+  },
   server: {
     watch: {
       // Trigger.dev updates active-runs.json when a run starts and finishes.
@@ -16,6 +20,7 @@ const config = defineConfig({
       ignored: ["**/.trigger/**"],
     },
   },
+  test: { server: { deps: { inline: ["@effect/vitest"] } } },
   // Vitest needs JSX transformation and path resolution, not the application
   // server stack. Loading Nitro/TanStack Start in tests inlines React's CJS
   // entry as ESM and leaves a Vite server handle open after the suite exits.

@@ -1,3 +1,5 @@
+import { Effect, Option, Schema } from "effect";
+
 const CHATGPT_SESSION_COOKIE_NAME = "lwc_session";
 
 export type CodexPublicSession = {
@@ -91,74 +93,53 @@ export function createStoredCodexSessionLink(sessionCookieHeader: string): Store
   };
 }
 
+const StoredCodexSessionLinkJson = Schema.fromJsonString(Schema.Struct({
+  version: Schema.Literal(1),
+  provider: Schema.Literal("openai-codex"),
+  type: Schema.Literal("login-with-chatgpt-session"),
+  sessionCookieHeader: Schema.String,
+}));
+
+/** A stored link, when it is well-formed and holds exactly one normalized Codex session cookie. */
 export function parseStoredCodexSessionLink(value: string): StoredCodexSessionLink | undefined {
-  try {
-    const parsed = JSON.parse(value) as Partial<StoredCodexSessionLink>;
-    if (
-      parsed.version !== 1 ||
-      parsed.provider !== "openai-codex" ||
-      parsed.type !== "login-with-chatgpt-session" ||
-      typeof parsed.sessionCookieHeader !== "string"
-    ) {
-      return undefined;
-    }
-
-    const request = new Request("https://autopr.local", {
-      headers: { cookie: parsed.sessionCookieHeader },
-    });
-    const sessionCookieHeader = getChatGPTSessionCookieHeader(request);
-    if (!sessionCookieHeader || sessionCookieHeader !== parsed.sessionCookieHeader) {
-      return undefined;
-    }
-
-    return createStoredCodexSessionLink(sessionCookieHeader);
-  } catch {
-    return undefined;
-  }
+  return Schema.decodeUnknownOption(StoredCodexSessionLinkJson)(value).pipe(
+    Option.filter(({ sessionCookieHeader }) =>
+      getChatGPTSessionCookieHeader(new Request("https://autopr.local", { headers: { cookie: sessionCookieHeader } }))
+        === sessionCookieHeader),
+    Option.map(({ sessionCookieHeader }) => createStoredCodexSessionLink(sessionCookieHeader)),
+    Option.getOrUndefined,
+  );
 }
 
-export async function resolveCodexSession(options: {
+/**
+ * The Codex session a request acts as: the device's own cookie session while
+ * it is signed in or signing in, else the account's stored session, else the
+ * device's session as it is.
+ */
+export const resolveCodexSession = Effect.fnUntraced(function* <E1, R1, E2, R2>(options: {
   request: Request;
-  getSession: (request: Request) => Promise<CodexPublicSession>;
-  loadAccountCookieHeader: () => Promise<string | undefined>;
-}): Promise<ResolvedCodexSession | undefined> {
+  getSession: (request: Request) => Effect.Effect<CodexPublicSession, E1, R1>;
+  loadAccountCookieHeader: Effect.Effect<string | undefined, E2, R2>;
+}): Effect.fn.Return<ResolvedCodexSession | undefined, E1 | E2, R1 | R2> {
   const requestCookieHeader = getChatGPTSessionCookieHeader(options.request);
   let requestSession: CodexPublicSession | undefined;
 
   if (requestCookieHeader) {
-    requestSession = await options.getSession(options.request);
+    requestSession = yield* options.getSession(options.request);
     if (requestSession.status === "authenticated" || requestSession.status === "pending") {
-      return {
-        cookieHeader: requestCookieHeader,
-        request: options.request,
-        session: requestSession,
-        source: "request",
-      };
+      return { cookieHeader: requestCookieHeader, request: options.request, session: requestSession, source: "request" };
     }
   }
 
-  const accountCookieHeader = await options.loadAccountCookieHeader();
+  const accountCookieHeader = yield* options.loadAccountCookieHeader;
   if (accountCookieHeader && accountCookieHeader !== requestCookieHeader) {
     const accountRequest = requestWithChatGPTSession(options.request, accountCookieHeader);
-    const accountSession = await options.getSession(accountRequest);
+    const accountSession = yield* options.getSession(accountRequest);
     if (accountSession.status === "authenticated") {
-      return {
-        cookieHeader: accountCookieHeader,
-        request: accountRequest,
-        session: accountSession,
-        source: "account",
-      };
+      return { cookieHeader: accountCookieHeader, request: accountRequest, session: accountSession, source: "account" };
     }
   }
 
-  if (!requestCookieHeader || !requestSession) {
-    return undefined;
-  }
-
-  return {
-    cookieHeader: requestCookieHeader,
-    request: options.request,
-    session: requestSession,
-    source: "request",
-  };
-}
+  if (!requestCookieHeader || !requestSession) return undefined;
+  return { cookieHeader: requestCookieHeader, request: options.request, session: requestSession, source: "request" };
+});

@@ -3,10 +3,10 @@ import { useQuery } from "@tanstack/react-query";
 
 import type {
   GithubOAuthPullRequest,
+  GithubPullRequestChecks,
   GithubPullRequestDetail,
   GithubPullRequestFile,
   GithubPullRequestTimelineItem,
-  fetchGithubPullRequestChecks,
 } from "#/lib/github-api";
 
 import { fetchJson } from "#/lib/fetch-json";
@@ -62,6 +62,6 @@ export function useProjectPullRequestChecks(projectId: string, number: number, h
   return useQuery({
     queryKey: ["project", projectId, "pull", number, "checks", headSha],
     staleTime: 30_000,
-    queryFn: () => fetchJson<Awaited<ReturnType<typeof fetchGithubPullRequestChecks>>>(pullRequestUrl(projectId, number, "checks", headSha)),
+    queryFn: () => fetchJson<GithubPullRequestChecks>(pullRequestUrl(projectId, number, "checks", headSha)),
   });
 }

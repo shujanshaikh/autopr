@@ -30,7 +30,7 @@ import {
   resolveAvailableThreadFeatureBranch,
 } from "@autopr/backend/convex/lib/threadWorktree";
 
-import { convexMutation } from "#/lib/convex-server";
+import { convexMutation } from "#/lib/legacy-server-adapters";
 import { redactGitDiagnostic } from "#/lib/git-diagnostics";
 
 export class SandboxGitConflictError extends Error {

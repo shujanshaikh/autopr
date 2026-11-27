@@ -1,25 +1,27 @@
 import { describe, expect, it, vi } from "vite-plus/test";
 
-vi.mock("@tanstack/react-start/server", () => ({ getRequestHeader: () => undefined }));
 vi.mock("@workos/authkit-tanstack-react-start", () => ({ getAuth: async () => ({ user: null }) }));
+
+import { Effect } from "effect";
 
 import { Route as GrokStatusRoute } from "#/routes/api/grok/status";
 import { Route as ThreadRoute } from "#/routes/api/project/$projectId/thread/$threadId";
-import { loadThread, persistedThreadWorkspace, respondWithApiErrors } from "./api-route-server";
+import { loadThread, persistedThreadWorkspace, runRoute } from "./api-route-server";
 
 describe("signed-out requests", () => {
   it("answer 401 when a route reaches Convex without a session", async () => {
-    const response = await respondWithApiErrors(async () => {
-      await loadThread({ projectId: "project-1", threadId: "thread-1" });
-      return Response.json({});
-    });
+    const response = await runRoute(
+      new Request("http://autopr.test/api/project/project-1/thread/thread-1"),
+      Effect.as(loadThread({ projectId: "project-1", threadId: "thread-1" }), Response.json({})),
+    );
     expect(response.status).toBe(401);
   });
 
   it("answer 401 from the model provider routes", async () => {
     const handlers = GrokStatusRoute.options.server?.handlers;
     if (!handlers || typeof handlers === "function") throw new Error("Expected GET handlers.");
-    expect(await handlers.GET?.({} as never)).toMatchObject({ status: 401 });
+    expect(await handlers.GET?.({ request: new Request("http://autopr.test/api/grok/status") } as never))
+      .toMatchObject({ status: 401 });
   });
 
   it("answer 401 when deleting or titling a thread", async () => {

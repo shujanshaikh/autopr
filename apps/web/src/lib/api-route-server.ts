@@ -5,92 +5,155 @@ import type { Doc } from "@autopr/backend/convex/_generated/dataModel";
 import { threadUsesWorktree } from "@autopr/backend/convex/lib/threadWorktree";
 import { resolvedSandboxProvider } from "@autopr/config/sandbox-providers";
 import { GrokOAuthError } from "@autopr/grok/core";
+import { Cause, Effect, Schema } from "effect";
+import { HttpServerRequest } from "effect/http";
 
 import { CodexConnectionError } from "#/lib/codex-auth-runtime-server";
-import { convexAction, convexQuery } from "#/lib/convex-server";
-import { GithubConnectionError, safeErrorMessage } from "#/lib/github-oauth-server";
+import { ConvexServer } from "#/lib/convex-server";
+import { GithubConnectionError } from "#/lib/github-api";
+import { safeErrorMessage } from "#/lib/github-oauth-server";
 import { GrokConnectionError } from "#/lib/grok-auth-runtime-server";
-import { UnauthorizedError } from "#/lib/workos-access-token";
+import { type ServerServices, ServerRuntime } from "#/lib/server-runtime";
+import { Unauthorized } from "#/lib/workos-session";
 
 /** For responses that carry per-user, live state. */
 export const NO_STORE_HEADERS = { "Cache-Control": "private, no-store" };
 
 /** An expected API failure with the status and code a route responds with. */
-export class ApiError extends Error {
-  constructor(
-    readonly status: number,
-    readonly code: string,
-    message: string,
-  ) {
-    super(message);
-    this.name = "ApiError";
+export class ApiError extends Schema.TaggedError<ApiError>()("ApiError", {
+  status: Schema.Number,
+  code: Schema.String,
+  message: Schema.String,
+}) {}
+
+/**
+ * A Promise API a route awaits, from a module not on Effect yet (sandbox and
+ * thread Git, title generation), rejected. Classification reads its `cause`.
+ */
+export class EdgeCallFailed extends Schema.TaggedError<EdgeCallFailed>()("EdgeCallFailed", {
+  cause: Schema.Defect(),
+}) {
+  override get message() {
+    return safeErrorMessage(this.cause, "Something went wrong.");
   }
 }
 
-/** Sign-in, GitHub connection and model provider failures keep their own status; other errors are unclassified. */
-function classifiedApiError(error: unknown, code: string) {
-  if (error instanceof ApiError) return error;
-  if (error instanceof UnauthorizedError) return new ApiError(401, "UNAUTHORIZED", error.message);
-  if (error instanceof GithubConnectionError) return new ApiError(401, "GITHUB_NOT_CONNECTED", error.message);
-  if (error instanceof CodexConnectionError || error instanceof GrokConnectionError || error instanceof GrokOAuthError) {
-    return new ApiError(error.status, code, error.message);
+/** What a failure stands for: the rejection an `EdgeCallFailed` carries, or the failure itself. */
+export const failureCause = (failure: unknown) => failure instanceof EdgeCallFailed ? failure.cause : failure;
+
+/** Awaits a Promise API at the route's edge; see `EdgeCallFailed`. */
+export const edge = <A>(evaluate: () => PromiseLike<A>) =>
+  Effect.tryPromise({ try: evaluate, catch: (cause) => new EdgeCallFailed({ cause }) });
+
+/** The status, code and message a route answers with when a failure is not classified. */
+export type ApiFallback = { status: number; code: string; message: string };
+
+/** The status a web API answers with for an xAI OAuth failure. */
+function grokOAuthStatus(error: GrokOAuthError) {
+  switch (error.reason._tag) {
+    case "ErrorResponse":
+      return error.reason.status;
+    case "InvalidResponse":
+    case "TransportError":
+      return 502;
+    default:
+      return 400;
   }
+}
+
+/** Sign-in, GitHub connection and model provider failures keep their own status; other failures are unclassified. */
+function classifiedApiError(failure: unknown, code: string): ApiError | undefined {
+  const error = failureCause(failure);
+  if (error instanceof ApiError) return error;
+  if (error instanceof Unauthorized) return new ApiError({ status: 401, code: "UNAUTHORIZED", message: error.message });
+  if (error instanceof GithubConnectionError) {
+    return new ApiError({ status: 401, code: "GITHUB_NOT_CONNECTED", message: error.message });
+  }
+  if (error instanceof CodexConnectionError || error instanceof GrokConnectionError) {
+    return new ApiError({ status: error.status, code, message: error.message });
+  }
+  if (error instanceof GrokOAuthError) return new ApiError({ status: grokOAuthStatus(error), code, message: error.message });
   return undefined;
 }
 
-/** Classifies a failure; an unclassified one uses `fallback` with the error's message. */
-export function toApiError(
-  error: unknown,
-  fallback: { status: number; code: string; message: string },
-) {
+/** Classifies a failure; an unclassified one uses `fallback` with the failure's message. */
+export function toApiError(error: unknown, fallback: ApiFallback) {
   return classifiedApiError(error, fallback.code)
-    ?? new ApiError(fallback.status, fallback.code, safeErrorMessage(error, fallback.message));
+    ?? new ApiError({ ...fallback, message: safeErrorMessage(failureCause(error), fallback.message) });
 }
+
+/** Classifies every failure of a step now, with `fallback` for what stays unclassified. */
+export const orApiError = (fallback: ApiFallback) =>
+  <A, E, R>(self: Effect.Effect<A, E, R>): Effect.Effect<A, ApiError, R> =>
+    Effect.mapError(self, (error) => toApiError(error, fallback));
 
 /** `{ code, error }`, the shape clients that read a string `error` accept. */
 export function flatErrorResponse(error: ApiError, extra?: Record<string, unknown>) {
   return Response.json({ ...extra, code: error.code, error: error.message }, { status: error.status });
 }
 
-/** Runs a route handler; a classified failure becomes its flat error response, anything else is rethrown. */
-export async function respondWithApiErrors(handler: () => Promise<Response>) {
-  try {
-    return await handler();
-  } catch (error) {
-    const apiError = classifiedApiError(error, "REQUEST_FAILED");
-    if (apiError) return flatErrorResponse(apiError);
-    throw error;
-  }
+/** The request's JSON body decoded with `schema`; a missing, unreadable or invalid body fails with `invalid`. */
+export const decodeBody = <A, RD>(schema: Schema.ConstraintDecoder<A, RD>, invalid: ApiError) =>
+  HttpServerRequest.schemaBodyJson(schema).pipe(Effect.mapError(() => invalid));
+
+/** What a route program may use: the server services and the request it answers. */
+export type RouteServices = ServerServices | HttpServerRequest.HttpServerRequest | HttpServerRequest.ParsedSearchParams;
+
+/**
+ * Runs a route program on the server runtime: the one place failures become
+ * responses. An `ApiError`, sign-in, GitHub connection or model provider
+ * failure becomes its flat error response. With a `fallback`, any other
+ * failure or defect answers it with the failure's message; without one it is
+ * rethrown for the framework to answer.
+ */
+export function runRoute<E>(
+  request: Request,
+  program: Effect.Effect<Response, E, RouteServices>,
+  fallback?: ApiFallback,
+): Promise<Response> {
+  const respond = (failure: unknown) => {
+    const apiError = fallback ? toApiError(failure, fallback) : classifiedApiError(failure, "REQUEST_FAILED");
+    return apiError ? Effect.succeed(flatErrorResponse(apiError)) : Effect.die(failure);
+  };
+  return ServerRuntime.runPromise(program.pipe(
+    Effect.catchCause((cause) => Cause.hasInterruptsOnly(cause) ? Effect.failCause(cause) : respond(Cause.squash(cause))),
+    Effect.provideService(HttpServerRequest.HttpServerRequest, HttpServerRequest.fromWeb(request)),
+    Effect.provideService(HttpServerRequest.ParsedSearchParams, HttpServerRequest.searchParamsFromURL(new URL(request.url))),
+    Effect.withSpan(`${request.method} ${new URL(request.url).pathname}`),
+  ));
 }
 
 /** Loads a project for the signed-in user; a missing or foreign project is a 404. */
-export async function loadProject(projectId: string) {
-  const project = await convexQuery(api.projects.get, { projectId });
-  if (!project) throw new ApiError(404, "PROJECT_NOT_FOUND", "Project not found.");
+export const loadProject = Effect.fn("loadProject")(function* (projectId: string) {
+  const project = yield* ConvexServer.use((convex) => convex.query(api.projects.get, { projectId }));
+  if (!project) return yield* new ApiError({ status: 404, code: "PROJECT_NOT_FOUND", message: "Project not found." });
   return project;
-}
+});
 
 /** Loads a project's thread for the signed-in user; a missing or foreign thread is a 404. */
-export async function loadThread(params: { projectId: string; threadId: string }) {
-  const [project, thread] = await Promise.all([
-    convexQuery(api.projects.get, { projectId: params.projectId }),
-    convexQuery(api.threads.get, { threadId: params.threadId }),
-  ]);
+export const loadThread = Effect.fn("loadThread")(function* (params: { projectId: string; threadId: string }) {
+  const convex = yield* ConvexServer;
+  const [project, thread] = yield* Effect.all([
+    convex.query(api.projects.get, { projectId: params.projectId }),
+    convex.query(api.threads.get, { threadId: params.threadId }),
+  ], { concurrency: "unbounded" });
   if (!project || !thread || thread.projectId !== params.projectId) {
-    throw new ApiError(404, "THREAD_NOT_FOUND", "Thread not found.");
+    return yield* new ApiError({ status: 404, code: "THREAD_NOT_FOUND", message: "Thread not found." });
   }
   return { project, thread };
+});
+
+/** A project's provisioned sandbox. */
+export interface ReadySandbox {
+  readonly sandboxId: string;
+  readonly sandboxProvider: ReturnType<typeof resolvedSandboxProvider>;
 }
 
 /** The project's provisioned sandbox; a sandbox that is not ready is a 409. */
-export function readySandbox(project: Doc<"projects">) {
-  if (project.sandboxStatus !== "ready" || !project.sandboxId) {
-    throw new ApiError(409, "PROJECT_SANDBOX_NOT_READY", "Project sandbox is not ready.");
-  }
-  return {
-    sandboxId: project.sandboxId,
-    sandboxProvider: resolvedSandboxProvider(project.sandboxProvider),
-  };
+export function readySandbox(project: Doc<"projects">): Effect.Effect<ReadySandbox, ApiError> {
+  return project.sandboxStatus !== "ready" || !project.sandboxId
+    ? Effect.fail(new ApiError({ status: 409, code: "PROJECT_SANDBOX_NOT_READY", message: "Project sandbox is not ready." }))
+    : Effect.succeed({ sandboxId: project.sandboxId, sandboxProvider: resolvedSandboxProvider(project.sandboxProvider) });
 }
 
 /**
@@ -125,7 +188,9 @@ export function persistedThreadWorkspace(thread: Pick<
  * The thread's workspace: durable coordinates when they are authoritative,
  * otherwise the live resolution checkout and pending-worktree modes need.
  */
-export async function resolveThreadWorkspace(projectId: string, thread: Doc<"threads">) {
-  return persistedThreadWorkspace(thread)
-    ?? await convexAction(api.projectActions.resolveThreadWorkspace, { projectId, threadId: thread.threadId });
-}
+export const resolveThreadWorkspace = Effect.fn("resolveThreadWorkspace")(function* (projectId: string, thread: Doc<"threads">) {
+  const persisted = persistedThreadWorkspace(thread);
+  if (persisted) return persisted;
+  return yield* ConvexServer.use((convex) =>
+    convex.action(api.projectActions.resolveThreadWorkspace, { projectId, threadId: thread.threadId }));
+});

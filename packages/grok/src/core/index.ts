@@ -15,12 +15,3 @@ export {
   SlowDown,
   TransportError,
 } from "./oauth";
-export {
-  fetchGrokModels,
-  GROK_TOKEN_REFRESH_SKEW_MS,
-  grokAccessTokenIsExpiring,
-  type GrokOAuthTokens,
-  pollGrokDeviceToken,
-  refreshGrokTokens,
-  requestGrokDeviceCode,
-} from "./legacy";

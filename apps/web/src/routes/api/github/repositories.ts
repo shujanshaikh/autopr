@@ -1,26 +1,24 @@
 import { createFileRoute } from "@tanstack/react-router";
+import { Effect } from "effect";
 
-import { flatErrorResponse, toApiError } from "#/lib/api-route-server";
-import { fetchGithubRepositories } from "#/lib/github-api";
+import { runRoute } from "#/lib/api-route-server";
+import { GithubApi } from "#/lib/github-api";
 import { currentUserGithubToken } from "#/lib/github-oauth-server";
 
-async function GET() {
-  try {
-    const token = await currentUserGithubToken();
-    const repositories = await fetchGithubRepositories(token);
-
-    return Response.json({ repositories });
-  } catch (error) {
-    return flatErrorResponse(toApiError(error, {
-      status: 502,
-      code: "GITHUB_REPOSITORIES_UNAVAILABLE",
-      message: "Could not load GitHub repositories.",
-    }));
-  }
-}
+const listRepositories = Effect.gen(function* () {
+  const token = yield* currentUserGithubToken;
+  const repositories = yield* GithubApi.use((github) => github.repositories(token));
+  return Response.json({ repositories });
+});
 
 export const Route = createFileRoute("/api/github/repositories")({
   server: {
-    handlers: { GET },
+    handlers: {
+      GET: ({ request }) => runRoute(request, listRepositories, {
+        status: 502,
+        code: "GITHUB_REPOSITORIES_UNAVAILABLE",
+        message: "Could not load GitHub repositories.",
+      }),
+    },
   },
 });

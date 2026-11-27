@@ -1,3 +1,4 @@
+import { Effect } from "effect";
 import { describe, expect, it, vi } from "vite-plus/test";
 
 import {
@@ -24,17 +25,17 @@ function requestWithCookie(cookie?: string) {
 describe("Codex account session resolution", () => {
   it("recovers an authenticated session on a device without the original cookie", async () => {
     const request = requestWithCookie("workos_session=workos-1");
-    const getSession = vi.fn(async (candidate: Request) =>
+    const getSession = (candidate: Request) => Effect.succeed<CodexPublicSession>(
       getChatGPTSessionCookieHeader(candidate) === "lwc_session=desktop-session"
         ? authenticatedSession
-        : ({ status: "unauthenticated" } satisfies CodexPublicSession),
+        : { status: "unauthenticated" },
     );
 
-    const resolved = await resolveCodexSession({
+    const resolved = await Effect.runPromise(resolveCodexSession({
       request,
       getSession,
-      loadAccountCookieHeader: async () => "lwc_session=desktop-session",
-    });
+      loadAccountCookieHeader: Effect.succeed("lwc_session=desktop-session"),
+    }));
 
     expect(resolved?.source).toBe("account");
     expect(resolved?.session).toEqual(authenticatedSession);
@@ -44,29 +45,29 @@ describe("Codex account session resolution", () => {
   });
 
   it("keeps the current device session authoritative after it authenticates", async () => {
-    const loadAccountCookieHeader = vi.fn(async () => "lwc_session=other-device");
-    const resolved = await resolveCodexSession({
+    const loadAccount = vi.fn(() => "lwc_session=other-device");
+    const resolved = await Effect.runPromise(resolveCodexSession({
       request: requestWithCookie("lwc_session=current-device"),
-      getSession: async () => authenticatedSession,
-      loadAccountCookieHeader,
-    });
+      getSession: () => Effect.succeed(authenticatedSession),
+      loadAccountCookieHeader: Effect.sync(loadAccount),
+    }));
 
     expect(resolved?.source).toBe("request");
     expect(resolved?.cookieHeader).toBe("lwc_session=current-device");
-    expect(loadAccountCookieHeader).not.toHaveBeenCalled();
+    expect(loadAccount).not.toHaveBeenCalled();
   });
 
   it("does not replace an in-progress login with another device's session", async () => {
-    const loadAccountCookieHeader = vi.fn(async () => "lwc_session=desktop-session");
-    const resolved = await resolveCodexSession({
+    const loadAccount = vi.fn(() => "lwc_session=desktop-session");
+    const resolved = await Effect.runPromise(resolveCodexSession({
       request: requestWithCookie("lwc_session=pending-mobile"),
-      getSession: async () => ({ status: "pending" }),
-      loadAccountCookieHeader,
-    });
+      getSession: () => Effect.succeed<CodexPublicSession>({ status: "pending" }),
+      loadAccountCookieHeader: Effect.sync(loadAccount),
+    }));
 
     expect(resolved?.session.status).toBe("pending");
     expect(resolved?.cookieHeader).toBe("lwc_session=pending-mobile");
-    expect(loadAccountCookieHeader).not.toHaveBeenCalled();
+    expect(loadAccount).not.toHaveBeenCalled();
   });
 
   it("replaces only the Codex cookie when creating a server-side session request", () => {

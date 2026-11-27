@@ -1,74 +1,53 @@
 import "@tanstack/react-start/server-only";
 
-import { getAuth } from "@workos/authkit-tanstack-react-start";
-import { getRequestHeader } from "@tanstack/react-start/server";
 import { fetchAction, fetchMutation, fetchQuery } from "convex/nextjs";
-import type {
-  FunctionArgs,
-  FunctionReference,
-  FunctionReturnType,
-} from "convex/server";
+import type { FunctionArgs, FunctionReference, FunctionReturnType } from "convex/server";
+import { Context, Effect, Layer, Option, Redacted, Schema } from "effect";
+import type { HttpServerRequest } from "effect/http";
 
-import {
-  resolveWorkOSRequestAccessToken,
-  UnauthorizedError,
-  WORKOS_ACCESS_TOKEN_HEADER,
-} from "#/lib/workos-access-token";
+import { optionalEnv, type WorkOSError } from "#/lib/workos-client";
+import { type Unauthorized, WorkOSSession } from "#/lib/workos-session";
 
-const missingConvexAuthMessage =
-  "Convex auth is not configured for WorkOS AuthKit. Set WORKOS_CLIENT_ID in Convex and make sure the app uses the same WorkOS environment.";
-
-class ConvexAuthConfigurationError extends Error {
-  constructor(message = missingConvexAuthMessage) {
-    super(message);
-    this.name = "ConvexAuthConfigurationError";
+/** Convex rejected a call, or is not configured. A `ConvexError` the backend raised is the `cause`. */
+export class ConvexCallError extends Schema.TaggedError<ConvexCallError>()("ConvexCallError", {
+  message: Schema.String,
+  cause: Schema.optional(Schema.Defect()),
+}) {
+  static fromCause(cause: unknown) {
+    return new ConvexCallError({ message: cause instanceof Error ? cause.message : String(cause), cause });
   }
 }
 
-function getConvexUrl() {
-  const url = process.env.VITE_CONVEX_URL;
-  if (!url) {
-    throw new ConvexAuthConfigurationError("Missing VITE_CONVEX_URL in your web environment");
-  }
-  return url;
-}
+type ConvexCall<Kind extends "query" | "mutation" | "action"> = <Ref extends FunctionReference<Kind>>(
+  ref: Ref,
+  args: FunctionArgs<Ref>,
+) => Effect.Effect<FunctionReturnType<Ref>, ConvexCallError | Unauthorized | WorkOSError, HttpServerRequest.HttpServerRequest>;
 
-async function getConvexAuthToken() {
-  const requestToken = resolveWorkOSRequestAccessToken({
-    dedicatedHeader: getRequestHeader(WORKOS_ACCESS_TOKEN_HEADER),
-    authorization: getRequestHeader("authorization"),
-  });
-  if (requestToken) {
-    return requestToken;
-  }
+/** Calls public Convex functions as the request's signed-in user. */
+export class ConvexServer extends Context.Service<ConvexServer, {
+  readonly query: ConvexCall<"query">;
+  readonly mutation: ConvexCall<"mutation">;
+  readonly action: ConvexCall<"action">;
+}>()("@autopr/web/lib/convex-server/ConvexServer") {
+  static readonly layer = Layer.effect(ConvexServer, Effect.gen(function* () {
+    const session = yield* WorkOSSession;
+    const configuredUrl = yield* optionalEnv("VITE_CONVEX_URL");
+    const url = Option.match(configuredUrl, {
+      onNone: () => Effect.fail(new ConvexCallError({ message: "Missing VITE_CONVEX_URL in your web environment" })),
+      onSome: Effect.succeed,
+    });
 
-  const authState = await getAuth();
-  if (!authState.user || !authState.accessToken) {
-    throw new UnauthorizedError();
-  }
-  return authState.accessToken;
-}
+    const call = <A>(name: string, run: (options: { token: string; url: string }) => Promise<A>) =>
+      Effect.gen(function* () {
+        const token = Redacted.value(yield* session.accessToken);
+        const options = { token, url: yield* url };
+        return yield* Effect.tryPromise({ try: () => run(options), catch: (cause) => ConvexCallError.fromCause(cause) });
+      }).pipe(Effect.withSpan(`ConvexServer.${name}`));
 
-export async function convexQuery<Query extends FunctionReference<"query">>(
-  query: Query,
-  args: FunctionArgs<Query>,
-): Promise<FunctionReturnType<Query>> {
-  const token = await getConvexAuthToken();
-  return fetchQuery(query, args, { token, url: getConvexUrl() });
-}
-
-export async function convexMutation<Mutation extends FunctionReference<"mutation">>(
-  mutation: Mutation,
-  args: FunctionArgs<Mutation>,
-): Promise<FunctionReturnType<Mutation>> {
-  const token = await getConvexAuthToken();
-  return fetchMutation(mutation, args, { token, url: getConvexUrl() });
-}
-
-export async function convexAction<Action extends FunctionReference<"action">>(
-  action: Action,
-  args: FunctionArgs<Action>,
-): Promise<FunctionReturnType<Action>> {
-  const token = await getConvexAuthToken();
-  return fetchAction(action, args, { token, url: getConvexUrl() });
+    return ConvexServer.of({
+      query: (ref, args) => call("query", (options) => fetchQuery(ref, args, options)),
+      mutation: (ref, args) => call("mutation", (options) => fetchMutation(ref, args, options)),
+      action: (ref, args) => call("action", (options) => fetchAction(ref, args, options)),
+    });
+  }));
 }

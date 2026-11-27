@@ -18,7 +18,7 @@ import {
   toUIMessage,
   type StoredMessageRow,
 } from "#/lib/chat-messages";
-import { revokeAgentModelGrant } from "#/lib/agent-auth-runtime-server";
+import { revokeAgentModelGrant } from "#/lib/legacy-worker-adapters";
 import { isAgentReasoningEffortSupported } from "@autopr/backend/convex/lib/agentModels";
 import { REASONING_EFFORTS } from "@autopr/backend/convex/lib/codexModels";
 import { GROK_REASONING_EFFORTS } from "@autopr/backend/convex/lib/grokModels";

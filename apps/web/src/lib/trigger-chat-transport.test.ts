@@ -3,6 +3,9 @@ import { afterEach, describe, expect, it, vi } from "vite-plus/test";
 
 import { TriggerChatTransport } from "./trigger-chat-transport";
 
+/** The URL a stubbed `fetch` was called with. */
+const urlOf = (input: RequestInfo | URL | undefined) => input instanceof Request ? input.url : input?.toString();
+
 afterEach(() => {
   vi.restoreAllMocks();
 });
@@ -73,11 +76,8 @@ describe("TriggerChatTransport", () => {
 
     await expect(collect(stream)).resolves.toEqual([{ type: "finish" }]);
     expect(onChatSendMessage).toHaveBeenCalledTimes(1);
-    expect(fetchMock).toHaveBeenNthCalledWith(
-      2,
-      new URL("http://localhost/api/agent/run_123/stream?startIndex=0"),
-      expect.objectContaining({ signal: undefined }),
-    );
+    expect(urlOf(fetchMock.mock.calls[1]?.[0])).toBe("http://localhost/api/agent/run_123/stream?startIndex=0");
+    expect(fetchMock.mock.calls[1]?.[1]).toMatchObject({ method: "GET" });
   });
 
   it("completes when finish arrives before the realtime response closes", async () => {
@@ -129,7 +129,7 @@ describe("TriggerChatTransport", () => {
       { type: "start", messageId: "assistant_1" },
       { type: "finish" },
     ]);
-    expect(String(fetchMock.mock.calls[2]?.[0])).toContain("startIndex=1");
+    expect(urlOf(fetchMock.mock.calls[2]?.[0])).toContain("startIndex=1");
   });
 
   it("reads a run stream when ReadableStream is not async iterable", async () => {

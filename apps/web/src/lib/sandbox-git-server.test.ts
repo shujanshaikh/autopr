@@ -6,7 +6,7 @@ const mocks = vi.hoisted(() => ({
 }));
 
 vi.mock("@tanstack/react-start/server-only", () => ({}));
-vi.mock("#/lib/convex-server", () => ({ convexMutation: vi.fn() }));
+vi.mock("#/lib/legacy-server-adapters", () => ({ convexMutation: vi.fn() }));
 vi.mock("@autopr/agent/sandbox", async (importOriginal) => ({
   ...await importOriginal<typeof import("@autopr/agent/sandbox")>(),
   createSandbox: mocks.createSandbox,

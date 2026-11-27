@@ -3,7 +3,7 @@ import "@tanstack/react-start/server-only";
 import { z } from "zod";
 
 import { createSemanticFeatureBranch, DEFAULT_THREAD_TITLE } from "@autopr/backend/convex/lib/threadWorktree";
-import { createAuthenticatedCodexResponsesModel } from "#/lib/codex-auth-server";
+import { createAuthenticatedCodexResponsesModel } from "#/lib/legacy-server-adapters";
 import { DEFAULT_CODEX_REASONING_EFFORT } from "@autopr/backend/convex/lib/codexModels";
 import { generateCodexText } from "#/lib/generate-codex-text";
 

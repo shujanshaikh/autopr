@@ -20,7 +20,6 @@ export {
 export { ChatGPTTokens } from "../core/tokens.ts";
 export { ChatGPTUser, DeviceCode, LoginStatus } from "../core/types.ts";
 export { SessionCipher } from "./cipher.ts";
-export { createChatGPTHandler, type CreateChatGPTHandlerOptions, type LegacyChatGPTHandler } from "./create-handler.ts";
 export {
   BASE_PATH,
   ChatGPTHandler,

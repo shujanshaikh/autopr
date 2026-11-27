@@ -1,13 +1,5 @@
 export const WORKOS_ACCESS_TOKEN_HEADER = "x-autopr-workos-access-token";
 
-/** The request has no valid WorkOS session or bearer token; API routes answer 401. */
-export class UnauthorizedError extends Error {
-  constructor(message = "Unauthorized") {
-    super(message);
-    this.name = "UnauthorizedError";
-  }
-}
-
 export function getWorkOSAccessTokenVerificationOptions(clientId: string) {
   return {
     issuer: [

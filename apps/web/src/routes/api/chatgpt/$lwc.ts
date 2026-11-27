@@ -1,13 +1,12 @@
 import { createFileRoute } from "@tanstack/react-router";
 
-import { respondWithApiErrors } from "#/lib/api-route-server";
+import { runRoute } from "#/lib/api-route-server";
 import { handleChatGPTAuthRequest } from "#/lib/codex-auth-server";
+
+const handler = ({ request }: { request: Request }) => runRoute(request, handleChatGPTAuthRequest(request));
 
 export const Route = createFileRoute("/api/chatgpt/$lwc")({
   server: {
-    handlers: {
-      GET: ({ request }: { request: Request }) => respondWithApiErrors(() => handleChatGPTAuthRequest(request)),
-      POST: ({ request }: { request: Request }) => respondWithApiErrors(() => handleChatGPTAuthRequest(request)),
-    },
+    handlers: { GET: handler, POST: handler },
   },
 });
