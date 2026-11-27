@@ -21,12 +21,10 @@ type Props = {
   onChangeText: (value: string) => void;
   placeholder: string;
   editable?: boolean;
-  /** Attachment strip, rendered inside the card above the text. */
   attachments?: ReactNode;
   hasAttachments?: boolean;
   modelLabel: string;
   reasoningLabel: string;
-  /** Receives where the pill sits, so its menu can open anchored to it. */
   onPressModel: (anchor: MenuAnchor) => void;
   onPressReasoning?: (anchor: MenuAnchor) => void;
   onAddImage?: () => void;
@@ -36,20 +34,10 @@ type Props = {
   showStop?: boolean;
   stopping?: boolean;
   onStop?: () => void;
-  /** Keeps the card and toolbar open even when the composer is empty. */
   alwaysExpanded?: boolean;
   autoFocus?: boolean;
 };
 
-/**
- * The thread composer: a text card that grows into a full editing surface with
- * its own control toolbar underneath, following the T3 Code mobile layout.
- *
- * Collapsed and expanded render one tree with different styles rather than two
- * different trees. Branching on the shape would put the text field at a
- * different position on each side, so React would unmount it the instant focus
- * expanded the composer — costing the tap that opened the keyboard.
- */
 export function Composer({
   value,
   onChangeText,
@@ -125,7 +113,6 @@ export function Composer({
         ]}
       >
         {attachments}
-        {/* Tapping the padding around the field should also start typing. */}
         <Pressable
           accessible={false}
           onPress={focusInput}
@@ -199,9 +186,6 @@ const styles = StyleSheet.create({
   inputAreaCollapsed: { minHeight: 44, flexDirection: "row", alignItems: "center", gap: 8 },
   inputAreaExpanded: { minWidth: 0 },
   input: { minWidth: 0, fontFamily: "DMSans_400Regular", fontSize: 16, lineHeight: LINE_HEIGHT },
-  // A multiline field lays its text out from the top on iOS, where
-  // textAlignVertical does nothing. Sizing the collapsed field to exactly one
-  // line lets the surrounding row do the centring instead.
   inputCollapsed: { flex: 1, height: LINE_HEIGHT, paddingTop: 0, paddingBottom: 0 },
   inputExpanded: { minHeight: 84, maxHeight: 168, paddingTop: 0, paddingBottom: 0 },
 });

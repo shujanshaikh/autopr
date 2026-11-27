@@ -25,7 +25,6 @@ export function resolveThreadBranchLabel(options: {
     : verifiedBranch;
 }
 
-/** Live Git status for a thread, seeded from the status Convex last persisted. */
 export function useThreadGitStatus(options: {
   projectId: string;
   threadId: string;

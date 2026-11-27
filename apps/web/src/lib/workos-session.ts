@@ -12,7 +12,6 @@ import {
   WORKOS_ACCESS_TOKEN_HEADER,
 } from "#/lib/workos-access-token";
 
-/** The request has no valid WorkOS session or bearer token; API routes answer 401. */
 export class Unauthorized extends Schema.TaggedError<Unauthorized>()("Unauthorized", {}) {
   override get message() {
     return "Unauthorized";
@@ -21,16 +20,13 @@ export class Unauthorized extends Schema.TaggedError<Unauthorized>()("Unauthoriz
 
 type AuthKitUser = NonNullable<Awaited<ReturnType<typeof getAuth>>["user"]>;
 
-/** The signed-in WorkOS user of a request. */
 export interface WorkOSAuth {
   readonly user: AuthKitUser;
   readonly accessToken: Redacted.Redacted<string>;
-  /** Empty when the session carries no ID. */
   readonly sessionId: string;
   readonly organizationId?: string | undefined;
 }
 
-/** A bearer token stays verified this long at most, so a revoked session stops working soon after. */
 const BEARER_AUTH_TTL = Duration.minutes(1);
 
 const lenient = <S extends Schema.Constraint>(schema: S) =>
@@ -44,7 +40,6 @@ const AccessTokenClaims = Schema.Struct({
   exp: lenient(Schema.Number),
 });
 
-/** The request's WorkOS bearer token, unverified; the dedicated header wins over `Authorization`. */
 const requestBearerToken = Effect.gen(function* () {
   const { headers } = yield* HttpServerRequest.HttpServerRequest;
   return Option.fromUndefinedOr(resolveWorkOSRequestAccessToken({
@@ -55,16 +50,9 @@ const requestBearerToken = Effect.gen(function* () {
 
 const authKitSession = Effect.tryPromise({ try: () => getAuth(), catch: (cause) => WorkOSError.fromCause(cause) });
 
-/**
- * Who a request is signed in as: a WorkOS bearer token (mobile and API
- * clients) or the AuthKit cookie session. Verified bearer tokens are cached
- * for a minute, or until their expiry when sooner.
- */
 export class WorkOSSession extends Context.Service<WorkOSSession, {
   readonly requireAuth: Effect.Effect<WorkOSAuth, Unauthorized | WorkOSError, HttpServerRequest.HttpServerRequest>;
-  /** The request's access token for Convex, which verifies it. */
   readonly accessToken: Effect.Effect<Redacted.Redacted<string>, Unauthorized | WorkOSError, HttpServerRequest.HttpServerRequest>;
-  /** Forgets a verified bearer token, for example after its session was revoked. */
   invalidateBearer(accessToken: Redacted.Redacted<string>): Effect.Effect<void>;
 }>()("@autopr/web/lib/workos-session/WorkOSSession") {
   static readonly layer = Layer.effect(WorkOSSession, Effect.gen(function* () {
@@ -137,7 +125,6 @@ export class WorkOSSession extends Context.Service<WorkOSSession, {
     });
   }));
 
-  /** Every request is signed in as `auth`, or signed out when it is none. */
   static readonly layerTest = (auth: Option.Option<WorkOSAuth>) =>
     Layer.succeed(WorkOSSession, WorkOSSession.of({
       requireAuth: Option.match(auth, { onNone: () => Effect.fail(new Unauthorized()), onSome: Effect.succeed }),

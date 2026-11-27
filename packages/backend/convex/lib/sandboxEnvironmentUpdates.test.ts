@@ -15,7 +15,6 @@ const project = {
   sandboxEnvironmentVariables: [],
 };
 
-/** A project whose E2B environment lock is always held, with `failing` mutations rejecting. */
 function environmentCtx(failing: Record<string, Error> = {}) {
   return fakeActionCtx((name) => {
     if (failing[name]) throw failing[name];

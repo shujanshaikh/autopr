@@ -52,7 +52,6 @@ import {
 import { ThreadGitMutationConflictError, threadGitLock } from "#/lib/thread-git-mutation-server";
 import { Unauthorized, WorkOSSession } from "#/lib/workos-session";
 
-/** What generating commit, branch and pull request text needs from the request's services. */
 type MetadataServices = Effect.Services<ReturnType<typeof generatePullRequestContent>>;
 
 export type GitWorkflowRequest = {
@@ -61,17 +60,14 @@ export type GitWorkflowRequest = {
   commitMessage?: string;
 };
 
-/** A workflow step outside Git and GitHub failed. */
 class GitWorkflowError extends Schema.TaggedError<GitWorkflowError>()("GitWorkflowError", {
   message: Schema.String,
 }) {}
 
-/** The operation failed before its first phase ran; `failure` is already recorded. */
 class GitWorkflowNotStarted extends Schema.TaggedError<GitWorkflowNotStarted>()("GitWorkflowNotStarted", {
   failure: GitWorkflowPhaseError,
 }) {}
 
-/** The single mapping from a failure in `phase` to what the operation records and returns. */
 function toPhaseError(failure: unknown, phase: GitWorkflowPhase) {
   const error = failureCause(failure);
   if (error instanceof GitWorkflowPhaseError) return error;
@@ -154,10 +150,6 @@ export function gitConflictResponse(error: ThreadGitMutationConflictError) {
   return flatErrorResponse(new ApiError({ status: 409, code: "GIT_OPERATION_CONFLICT", message: error.message }));
 }
 
-/**
- * Where the thread pushes and pulls: an imported pull request's head branch,
- * or the project's repository. Tokens are minted for `repository`.
- */
 function threadRemote(project: Doc<"projects">, thread: Doc<"threads">) {
   return {
     repository: thread.githubPullRequestHeadRepository ?? `${project.repoOwner}/${project.repoName}`,
@@ -174,7 +166,6 @@ interface GitAccess {
   readonly pushToken?: Redacted.Redacted<string>;
 }
 
-/** Commit author and GitHub credentials. Pushing requires a GitHub identity with write access. */
 const resolveGitAccess = Effect.fn("resolveGitAccess")(function* (
   project: Doc<"projects">,
   thread: Doc<"threads">,
@@ -191,7 +182,6 @@ const resolveGitAccess = Effect.fn("resolveGitAccess")(function* (
 
   const github = yield* GithubApi;
   const app = yield* GithubApp;
-  // create_pr's push phase only confirms the branch is already on GitHub.
   const pushes = action !== "create_pr" && phasesForGitWorkflowAction(action).includes("push");
   const token = yield* GithubAccount.use((account) => account.oauthToken(auth.user.id, auth.organizationId));
   const remote = threadRemote(project, thread);
@@ -220,12 +210,6 @@ const resolveGitAccess = Effect.fn("resolveGitAccess")(function* (
   } satisfies GitAccess;
 });
 
-/**
- * Starts or resumes a thread's commit, push, and pull request workflow. The
- * operation's lease, which `beginGitOperation` takes, is released when the
- * workflow fails; completing the operation releases it otherwise. Every
- * outcome after the operation starts, a failure included, is a Response.
- */
 export const runThreadGitWorkflow = Effect.fn("runThreadGitWorkflow")(function* (options: {
   request: Request;
   project: Doc<"projects">;
@@ -258,7 +242,6 @@ export const runThreadGitWorkflow = Effect.fn("runThreadGitWorkflow")(function* 
   }
   const { operationId } = operation;
 
-  /** Records a failure before the first phase ran, then fails with `GitWorkflowNotStarted`. */
   const failBeforeExecution = (phase: GitWorkflowPhase) => (error: unknown) => Effect.gen(function* () {
     const phaseError = toPhaseError(error, phase);
     const now = yield* Clock.currentTimeMillis;
@@ -274,7 +257,6 @@ export const runThreadGitWorkflow = Effect.fn("runThreadGitWorkflow")(function* 
     yield* Effect.addFinalizer((exit) => Exit.isSuccess(exit)
       ? Effect.void
       : convex.mutation(api.threads.releaseGitOperationLease, { threadId, operationId }).pipe(
-          // The thread then stays locked until the lease expires.
           Effect.catch((error) => Effect.logError("Could not release the Git operation lease", error)),
         ));
 
@@ -458,7 +440,6 @@ export const runThreadGitWorkflow = Effect.fn("runThreadGitWorkflow")(function* 
             pull = created.success;
             status = "succeeded";
           } else {
-            // A request that failed in flight may still have opened the pull request.
             pull = yield* findOpenPullRequest;
             if (!pull) return yield* created.failure;
           }
@@ -510,7 +491,6 @@ export const runThreadGitWorkflow = Effect.fn("runThreadGitWorkflow")(function* 
   );
 });
 
-/** Fast-forwards the thread branch from its remote while holding the thread's Git lock. */
 export const pullThreadBranch = Effect.fn("pullThreadBranch")(function* (options: {
   project: Doc<"projects">;
   thread: Doc<"threads">;

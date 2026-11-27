@@ -1,8 +1,6 @@
 import { Context, Effect, Layer, Option, Redacted, Schema, Stream } from "effect";
 import { FetchHttpClient, HttpClient, HttpClientRequest, HttpClientResponse } from "effect/http";
 
-// What routes and components read. Wire schemas below decode GitHub's snake_case answers into these.
-
 export interface GithubOAuthRepository {
   id: number;
   name: string;
@@ -137,7 +135,6 @@ export interface GithubPullRequestCheck {
   url: string | null;
 }
 
-/** Checks and legacy statuses of one commit; `truncated` when GitHub had more pages. */
 export interface GithubPullRequestChecks {
   checks: GithubPullRequestCheck[];
   truncated: boolean;
@@ -150,26 +147,19 @@ export interface GithubUserIdentity {
   email: string;
 }
 
-// Errors
-
-/** GitHub answered with a non-2xx status; `message` is GitHub's own when it sent one. */
 export class GithubApiError extends Schema.TaggedError<GithubApiError>()("GithubApiError", {
   status: Schema.Number,
   message: Schema.String,
 }) {}
 
-/** GitHub could not be reached, answered with a body that does not hold what the endpoint promises, or returned too much. */
 export class GithubRequestError extends Schema.TaggedError<GithubRequestError>()("GithubRequestError", {
   message: Schema.String,
   cause: Schema.optional(Schema.Defect()),
 }) {}
 
-/** The user's GitHub connection or the Autopr GitHub App cannot do what was asked; API routes answer 401. */
 export class GithubConnectionError extends Schema.TaggedError<GithubConnectionError>()("GithubConnectionError", {
   message: Schema.String,
 }) {}
-
-// Wire formats
 
 const Actor = Schema.NullOr(Schema.Struct({ login: Schema.String, avatar_url: Schema.optionalKey(Schema.String) }));
 const RepoRef = Schema.Struct({ id: Schema.Number, full_name: Schema.String, clone_url: Schema.String });
@@ -336,14 +326,11 @@ const EmailsBody = Schema.Array(Schema.Struct({
 
 const ErrorBody = Schema.Struct({ message: Schema.String });
 
-// Helpers
-
 const GITHUB_API = "https://api.github.com";
 const GITHUB_API_VERSION = "2022-11-28";
 const MAX_ITEMS = 500;
 const MAX_PULL_REQUEST_DATA_PAGES = 5;
 
-/** The `rel="next"` URL of a `Link` header. */
 export function parseNextLink(linkHeader: string | undefined): string | undefined {
   for (const link of linkHeader?.split(",") ?? []) {
     const [urlPart, relPart] = link.split(";").map((part) => part.trim());
@@ -352,7 +339,6 @@ export function parseNextLink(linkHeader: string | undefined): string | undefine
   return undefined;
 }
 
-/** The headers GitHub's REST API expects, authenticated as `token`. */
 export function githubRequest(token: Redacted.Redacted<string> | string) {
   return (request: HttpClientRequest.HttpClientRequest) => request.pipe(
     HttpClientRequest.setHeaders({ Accept: "application/vnd.github+json", "X-GitHub-Api-Version": GITHUB_API_VERSION }),
@@ -404,12 +390,7 @@ function normalizePullSummary(pull: typeof PullSummaryBody.Type): GithubOAuthPul
 
 type Token = Redacted.Redacted<string>;
 
-/**
- * GitHub's REST API as the user (OAuth token) or the Autopr GitHub App
- * (installation or app JWT). Non-2xx answers are `GithubApiError`s.
- */
 export class GithubApi extends Context.Service<GithubApi, {
-  /** One authenticated JSON request; `next` is the `Link` header's next page. */
   json<S extends Schema.Decoder<unknown>>(
     token: Token,
     request: HttpClientRequest.HttpClientRequest,
@@ -421,9 +402,7 @@ export class GithubApi extends Context.Service<GithubApi, {
   resolvePullRequest(token: Token, owner: string, repo: string, number: number): Effect.Effect<ResolvedGithubPullRequest, GithubApiError | GithubRequestError>;
   pullRequests(token: Token, owner: string, repo: string): Effect.Effect<GithubOAuthPullRequest[], GithubApiError | GithubRequestError>;
   pullRequestDetail(token: Token, owner: string, repo: string, number: number): Effect.Effect<GithubPullRequestDetail, GithubApiError | GithubRequestError>;
-  /** Checks and legacy CI statuses for the commit displayed in the review. */
   pullRequestChecks(token: Token, owner: string, repo: string, headSha: string): Effect.Effect<GithubPullRequestChecks, GithubApiError | GithubRequestError>;
-  /** Fails with a 409 when the head moved, so paginated files are never cached for another commit. */
   pullRequestFiles(token: Token, owner: string, repo: string, number: number, headSha: string): Effect.Effect<GithubPullRequestFile[], GithubApiError | GithubRequestError>;
   pullRequestTimeline(token: Token, owner: string, repo: string, number: number): Effect.Effect<GithubPullRequestTimelineItem[], GithubApiError | GithubRequestError>;
   pullRequestForBranch(
@@ -439,19 +418,15 @@ export class GithubApi extends Context.Service<GithubApi, {
     repo: string,
     options: { title: string; head: string; base: string; body?: string; draft?: boolean },
   ): Effect.Effect<CreatedGithubPullRequest, GithubApiError | GithubRequestError>;
-  /** Fails with a `GithubConnectionError` unless `username` can push to the repository. */
   requireWriteAccess(token: Token, owner: string, repo: string, username: string): Effect.Effect<void, GithubConnectionError | GithubRequestError>;
-  /** The connected GitHub user's commit identity, falling back to the WorkOS profile. */
   userIdentity(
     user: { firstName?: string | null; lastName?: string | null; email?: string | null },
     token: Token,
   ): Effect.Effect<GithubUserIdentity, GithubConnectionError | GithubRequestError>;
 }>()("@autopr/web/lib/github-api/GithubApi") {
-  /** Requires an `HttpClient`. */
   static readonly layer = Layer.effect(GithubApi, Effect.gen(function* () {
     const client = yield* HttpClient.HttpClient;
 
-    /** Sends `request` as `token`; any answer, whatever its status. */
     const send = (token: Token, request: HttpClientRequest.HttpClientRequest) =>
       client.execute(githubRequest(token)(request)).pipe(
         Effect.mapError((cause) => new GithubRequestError({ message: cause.message, cause })),
@@ -482,7 +457,6 @@ export class GithubApi extends Context.Service<GithubApi, {
     const get = <S extends Schema.Decoder<unknown>>(token: Token, url: string, schema: S) =>
       Effect.map(json(token, HttpClientRequest.get(url), schema), ({ data }) => data);
 
-    /** Every item of a paginated list, following `Link` headers for at most `maxPages`, empty pages included. */
     const paginated = <S extends Schema.Decoder<unknown>>(token: Token, url: string, item: S, maxPages = Infinity) =>
       Stream.paginate({ url, page: 1 }, ({ url: pageUrl, page }) =>
         json(token, HttpClientRequest.get(pageUrl), Schema.Array(item)).pipe(
@@ -531,7 +505,6 @@ export class GithubApi extends Context.Service<GithubApi, {
         return yield* new GithubApiError({ status: 410, message: "The pull request's source repository is no longer available." });
       }
 
-      // A source repository or branch GitHub cannot find leaves the PR previewable but not checkout-able.
       const access = yield* Effect.gen(function* () {
         const permissions = yield* get(token, `${GITHUB_API}/repos/${headRepo.full_name}`, PushPermissionBody);
         yield* get(token, `${GITHUB_API}/repos/${headRepo.full_name}/branches/${encodeURIComponent(pull.head.ref)}`, Schema.Unknown);
@@ -638,7 +611,6 @@ export class GithubApi extends Context.Service<GithubApi, {
         description: (run.conclusion ?? run.status).replaceAll("_", " "),
         url: httpUrl(run.html_url),
       }));
-      // GitHub returns newest statuses first; a rerun replaces its context's old result.
       const contexts = new Set<string>();
       for (const status of statuses.data) {
         if (contexts.has(status.context)) continue;
@@ -808,7 +780,6 @@ export class GithubApi extends Context.Service<GithubApi, {
         `${repoPath(owner, repo)}/collaborators/${encodeURIComponent(username)}/permission`,
         CollaboratorPermissionBody,
       ).pipe(
-        // The token must never follow a redirect off the repository's permission endpoint.
         Effect.provideService(FetchHttpClient.RequestInit, { redirect: "error" }),
         Effect.catchTag("GithubApiError", (error) => Effect.fail(new GithubConnectionError({
         message: error.status === 404

@@ -23,14 +23,12 @@ const readPorcelainStatus = (repo: SandboxRepo) =>
     (result) => parseGitStatusPorcelainV2(result.output),
   );
 
-/** A Git command's trimmed output, or undefined when it fails or prints nothing. */
 const optionalOutput = (repo: SandboxRepo, args: string) =>
   Effect.map(
     repo.git(args, { allowFailure: true }),
     (result) => result.exitCode === 0 ? result.output.trim() || undefined : undefined,
   );
 
-/** The requested file is not among the worktree's changes. */
 export class ThreadGitFileNotChangedError extends Schema.TaggedError<ThreadGitFileNotChangedError>()(
   "ThreadGitFileNotChangedError",
   { file: Schema.String },
@@ -49,7 +47,6 @@ export type ThreadGitFileDiff = {
   status: "added" | "deleted" | "modified";
 };
 
-/** Reads a single, currently changed file without allowing arbitrary paths. */
 export const readThreadGitFileDiff = Effect.fn("readThreadGitFileDiff")(function* (repo: SandboxRepo, file: string) {
   const parsed = yield* readPorcelainStatus(repo);
   const changedFile = parsed.changedFiles.find((candidate) => candidate.path === file);
@@ -77,7 +74,6 @@ export const readThreadGitFileDiff = Effect.fn("readThreadGitFileDiff")(function
   } satisfies ThreadGitFileDiff;
 });
 
-/** Reads one thread's authoritative worktree state, optionally fetching its remote first. */
 export const readThreadGitStatus = Effect.fn("readThreadGitStatus")(function* (repo: SandboxRepo, options: {
   baseBranch: string;
   repositoryUrl: string;

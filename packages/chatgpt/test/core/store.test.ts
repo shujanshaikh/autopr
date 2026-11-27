@@ -48,7 +48,6 @@ describe("storeFromKeyValueStore", () => {
       yield* counts.set("a", { count: 1 }, "1 minute");
       assert.deepStrictEqual(yield* counts.get("a"), Option.some({ count: 1 }));
 
-      // A value written by an older version, or tampered with.
       map.set("a", { count: "one" } as unknown as Count);
       assert.deepStrictEqual(yield* counts.get("a"), Option.none());
       const next = yield* counts.update("a", (current) => ({ value: { count: Option.isNone(current) ? 10 : 0 } }));

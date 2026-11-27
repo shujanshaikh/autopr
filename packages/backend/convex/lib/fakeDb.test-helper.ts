@@ -8,11 +8,6 @@ import type {
 type Row = Record<string, unknown> & { _id: string };
 type Range = { eq: (field: string, value: unknown) => Range };
 
-/**
- * In-memory stand-in for a Convex `ctx.db`, for handler tests. Rows live per
- * table, index lookups match the fields a handler passes to `eq` (so a wrong
- * field or value finds nothing), and writes address rows by `_id`.
- */
 export function fakeDb(seed: Record<string, Array<Record<string, unknown>>> = {}) {
   const tables = new Map<string, Row[]>();
   let nextId = 0;
@@ -86,8 +81,6 @@ type Registered<Args extends DefaultFunctionArgs, Result> =
   | RegisteredMutation<Visibility, Args, Result>
   | RegisteredAction<Visibility, Args, Result>;
 
-/** A registered Convex function's handler, for calling it with a fake ctx. */
 export function handlerOf<Args extends DefaultFunctionArgs, Result>(registered: Registered<Args, Result>) {
-  // Convex keeps the handler on the registered function but leaves it out of the public type.
   return (registered as unknown as { _handler: (ctx: unknown, args: Args) => Result })._handler;
 }

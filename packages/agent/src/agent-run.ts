@@ -8,17 +8,10 @@ import { buildSandboxAgentSetupContext, buildSandboxAgentSystemPrompt } from "./
 export interface AgentRunPrompt {
   modelId: string;
   modelProviderName: string;
-  /** Stable instructions appended to the system prompt. */
   appendSystemPrompt: string;
-  /** Per-run facts (repository, branch, IDs) placed in the setup context, not the system prompt. */
   runContext: string;
 }
 
-/**
- * Resolves the sandbox once, then builds the system prompt for the run's
- * tools and the setup message that opens the run (see withSandboxAgentSetupContext).
- * `sandbox` names the resolved sandbox, for tools built later in the run.
- */
 export const makeAgentRun = Effect.fn("makeAgentRun")(function* (
   sandboxOptions: SandboxSessionOptions,
   toolNames: ReadonlyArray<string>,

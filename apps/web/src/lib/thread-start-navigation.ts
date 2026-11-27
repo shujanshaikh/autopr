@@ -33,8 +33,6 @@ export function buildThreadStartNavigation({
       ...(model ? { model } : {}),
       ...(reasoningEffort ? { reasoningEffort } : {}),
     },
-    // Keep one-time handoff data available to the route without exposing it
-    // in the URL or navigating again after the first prompt is consumed.
     mask: {
       ...route,
       search: {},
@@ -42,8 +40,6 @@ export function buildThreadStartNavigation({
   };
 }
 
-// A first prompt with images is too large for the masked search above, so the
-// project page hands it to the thread page through sessionStorage instead.
 export type ThreadPromptHandoff = {
   text: string;
   files: FileUIPart[];
@@ -85,10 +81,6 @@ export function readThreadPromptHandoff(threadId: string): ThreadPromptHandoff |
   return text.trim() || files.length > 0 ? { text, files } : null;
 }
 
-/**
- * Claims the thread's first-prompt submission for this tab and drops the handoff.
- * Returns false when it was already submitted, so a reload does not send it twice.
- */
 export function consumeThreadPromptHandoff(
   threadId: string,
   handoff: ThreadPromptHandoff | null,

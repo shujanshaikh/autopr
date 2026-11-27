@@ -8,7 +8,6 @@ vi.mock("@tanstack/react-start/server-only", () => ({}));
 import { type TriggerAgentRun, TriggerRuns } from "./trigger-agent-run-server";
 import { ensureTerminalRunFinishes, isTriggerRunVisibilityPending } from "./trigger-agent-stream-server";
 
-/** Trigger.dev answering run reads with `run`, or none when it is null. */
 const runsLayer = (run: Partial<TriggerAgentRun> | null, retrieved: Array<string> = []) =>
   Layer.succeed(TriggerRuns, TriggerRuns.of({
     retrieve: (runId) => Effect.sync(() => {
@@ -32,7 +31,6 @@ describe("Trigger agent stream settlement", () => {
     const upstreamClosed = yield* Deferred.make<void>();
     const release = yield* Deferred.make<void>();
     const settled: Array<TriggerAgentRun | null> = [];
-    // Trigger.dev can hold a read open after the app's finish until its own timeout.
     const finish: UIMessageChunk = { type: "finish" };
     const upstream = Stream.concat(Stream.make(finish), Stream.never).pipe(
       Stream.ensuring(Deferred.succeed(upstreamClosed, undefined)),

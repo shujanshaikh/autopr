@@ -42,10 +42,8 @@ type SummaryInput = {
 
 export type AgentContextCompactorOptions = {
   contextWindow: number;
-  /** Leading messages kept verbatim and never summarized, such as the run's setup context. */
   pinnedLeadingMessages?: number;
   systemPrompt?: string;
-  /** Stops a checkpoint generation in flight when the turn is stopped. */
   abortSignal?: AbortSignal;
 };
 
@@ -282,7 +280,6 @@ const generateCheckpoint = ({ previousSummary, conversation, model }: SummaryInp
     },
   });
 
-/** Folds `messages` into the checkpoint chunk by chunk; a chunk Codex cannot summarize is kept as a compact transcript. */
 const summarizeMessages = Effect.fnUntraced(function* (
   messages: ModelMessage[],
   previousSummary: string | undefined,
@@ -301,11 +298,6 @@ const summarizeMessages = Effect.fnUntraced(function* (
   return summary ?? "No earlier context was available.";
 });
 
-/**
- * Builds a stateful prepareStep hook. It follows pi's checkpoint-and-tail model,
- * with OpenCode-style output pruning and incremental checkpoint updates.
- * Checkpoints are generated on the services this effect runs with.
- */
 export const makeAgentContextCompactor = Effect.fnUntraced(function* (options: AgentContextCompactorOptions) {
   const run = Effect.runPromiseWith(yield* Effect.context<never>());
   const contextWindow = Math.max(32_000, options.contextWindow);
@@ -316,8 +308,6 @@ export const makeAgentContextCompactor = Effect.fnUntraced(function* (options: A
   let state: CompactionState | undefined;
 
   const prepareStep: PrepareStepFunction<ToolSet> = async ({ initialMessages, responseMessages, model, steps }) => {
-    // AI SDK 7 carries a returned `messages` override into later steps. Compact the
-    // full history every step so `summarizedThrough` keeps indexing the same list.
     const messages = [...initialMessages, ...responseMessages];
     const compacted = capLargeToolOutputs(compactPromptMessagesForModel(messages));
     const pinned = compacted.slice(0, pinnedCount);
@@ -525,7 +515,6 @@ function streamContainsModelOutput(type: string) {
   ].includes(type);
 }
 
-/** The provider rejected a stream request or failed mid-stream; `cause` is what it failed with. */
 class ProviderStreamFailure extends Schema.TaggedError<ProviderStreamFailure>()("ProviderStreamFailure", {
   cause: Schema.Defect(),
 }) {}
@@ -535,12 +524,6 @@ type ProviderStreamPart = ProviderStreamResult["stream"] extends ReadableStream<
 const providerCall = <A>(evaluate: () => PromiseLike<A>) =>
   Effect.tryPromise({ try: evaluate, catch: (cause) => new ProviderStreamFailure({ cause }) });
 
-/**
- * Converts provider context overflows into progressively more aggressive retries.
- * Pinned leading messages, such as the run's setup context, are kept verbatim.
- * Retries log on the services this effect runs with. The provider's own errors
- * reach the AI SDK unchanged, so its retry policy still reads them.
- */
 export const makeContextOverflowRecoveryMiddleware = Effect.fnUntraced(function* (
   options: { pinnedLeadingMessages?: number } = {},
 ) {
@@ -556,7 +539,6 @@ export const makeContextOverflowRecoveryMiddleware = Effect.fnUntraced(function*
             prompt: emergencyCompactProviderPrompt(params.prompt, attempt, options.pinnedLeadingMessages),
           }));
 
-      /** Opens the stream at `attempt`, retrying a context overflow with harder compaction until attempts run out. */
       const openWithOverflowRetries = (attempt: number): Effect.Effect<{ result: ProviderStreamResult; attempt: number }, ProviderStreamFailure> =>
         open(attempt).pipe(
           Effect.map((result) => ({ result, attempt })),
@@ -571,15 +553,9 @@ export const makeContextOverflowRecoveryMiddleware = Effect.fnUntraced(function*
           Effect.andThen(openWithOverflowRetries(attempt)),
         );
 
-      /**
-       * Holds back the attempt's leading chunks until the model emits output. An
-       * overflow before then retries with harder compaction instead; once output
-       * has been emitted the stream passes through, failures included.
-       */
       const recoverable = (current: ProviderStreamResult, attempt: number): Stream.Stream<ProviderStreamPart, ProviderStreamFailure> =>
         Stream.unwrap(Effect.gen(function* () {
           const reader = current.stream.getReader();
-          // Errors are passed on at once; other leading chunks wait for the first output.
           const early: ProviderStreamPart[] = [];
           const buffered: ProviderStreamPart[] = [];
           const retry = () => Stream.fromIterable(early).pipe(

@@ -20,7 +20,6 @@ import { WorkOSSession } from "./workos-session";
 
 type Answers = Record<string, (args: Record<string, unknown>) => unknown>;
 
-/** Convex answering each function by name from `answers`; every call is recorded. */
 function fakeConvex(answers: Answers) {
   const calls: Array<{ name: string; args: Record<string, unknown> }> = [];
   const call = (ref: FunctionReference<"query" | "mutation" | "action">, args: Record<string, unknown>) => Effect.suspend(() => {
@@ -83,7 +82,6 @@ const operation = {
   phaseResults: [],
 } as unknown as Doc<"gitOperations">;
 
-/** A sandbox whose worktree is on `branch`. */
 function sandboxOnBranch(branch: string) {
   const sdk = {
     run: async (command: string) => ({
@@ -95,7 +93,6 @@ function sandboxOnBranch(branch: string) {
   return Layer.mock(Sandboxes)({ connect: () => Effect.succeed({ sandbox, sdk }) });
 }
 
-/** The workflow's services, signed in as `user` (or signed out) over `convex`. */
 const workflowLayer = (convex: Layer.Layer<ConvexServer>, user: Option.Option<{ email: string }>, sandboxes: Layer.Layer<Sandboxes>) =>
   Layer.mergeAll(
     convex,
@@ -118,7 +115,6 @@ const runCommit = runThreadGitWorkflow({
   input: { operationId: "operation-1", action: "commit" },
 }).pipe(
   Effect.provideService(HttpServerRequest.HttpServerRequest, request),
-  // These cases fail before any commit or pull request text is generated.
   Effect.provide(Layer.mergeAll(
     WorkOSClient.layerTest({}),
     Layer.succeed(ChatGPTHandler, {} as ChatGPTHandler["Service"]),

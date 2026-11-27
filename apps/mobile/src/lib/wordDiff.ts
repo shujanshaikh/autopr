@@ -1,14 +1,7 @@
-/**
- * Word-level highlighting inside a changed diff line, so a one-character edit
- * reads as one character rather than a whole red/green row. Modelled on the
- * T3 Code mobile review pane.
- */
-
 export type WordDiffRange = { start: number; end: number };
 
 export type DiffSegment = { text: string; highlight: boolean };
 
-/** Long lines are almost always generated output; pairing them is not worth it. */
 const MAX_LINE_LENGTH = 1_000;
 const MAX_TOKENS = 400;
 
@@ -16,7 +9,6 @@ function tokenize(line: string): string[] {
   return line.match(/\s+|[A-Za-z0-9_$]+|[^\sA-Za-z0-9_$]/g) ?? [];
 }
 
-/** Longest common subsequence over tokens, returned as index pairs. */
 function commonTokens(left: readonly string[], right: readonly string[]) {
   const lengths: number[][] = Array.from(
     { length: left.length + 1 },
@@ -58,7 +50,6 @@ function tokenOffsets(tokens: readonly string[]) {
   return offsets;
 }
 
-/** Joins ranges separated by at most one character so highlights stay legible. */
 function mergeNearby(ranges: readonly WordDiffRange[]): WordDiffRange[] {
   const merged: WordDiffRange[] = [];
   for (const range of ranges) {
@@ -81,16 +72,12 @@ function unmatchedRanges(
   const ranges: WordDiffRange[] = [];
   for (let index = 0; index < tokens.length; index += 1) {
     if (matchedIndices.has(index)) continue;
-    // Whitespace-only differences add noise without carrying meaning.
     if (tokens[index]!.trim().length === 0) continue;
     ranges.push({ start: offsets[index]!, end: offsets[index + 1]! });
   }
   return mergeNearby(ranges);
 }
 
-/**
- * Character ranges that differ between a paired deletion and addition line.
- */
 export function computeWordDiffRanges(deletionLine: string, additionLine: string): {
   deletion: WordDiffRange[];
   addition: WordDiffRange[];
@@ -115,7 +102,6 @@ export function computeWordDiffRanges(deletionLine: string, additionLine: string
   const deletion = unmatchedRanges(deletionTokens, deletionMatched);
   const addition = unmatchedRanges(additionTokens, additionMatched);
 
-  // A rewrite that shares nothing reads better as a plain changed line.
   if (
     deletion.length > 0 && addition.length > 0
     && pairs.every(([index]) => deletionTokens[index]!.trim().length === 0)
@@ -126,7 +112,6 @@ export function computeWordDiffRanges(deletionLine: string, additionLine: string
   return { deletion, addition };
 }
 
-/** Splits a line into contiguous highlighted and plain runs. */
 export function toSegments(content: string, ranges: readonly WordDiffRange[]): DiffSegment[] {
   if (ranges.length === 0) return [{ text: content, highlight: false }];
 

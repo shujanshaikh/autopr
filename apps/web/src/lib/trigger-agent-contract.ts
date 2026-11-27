@@ -13,13 +13,9 @@ export const AGENT_TASK_ID = "autopr-agent";
 export const AGENT_CHAT_TASK_ID = "autopr-chat-agent";
 export const AGENT_CHAT_OPERATION_HEADER = "x-autopr-agent-chat-operation";
 export const AGENT_STREAM_ID = "assistant-ui";
-// Trigger runs can execute for one hour; keep duplicate start requests bound
-// to the original run for long enough to cover that entire lifecycle.
 export const AGENT_IDEMPOTENCY_KEY_TTL = "2h";
-/** Model credential grants live as long as the run they were issued for can. */
 export const AGENT_GRANT_TTL_MS = 2 * 60 * 60 * 1000;
 
-/** Tags every agent run carries; run lookups require them to match the thread. */
 export function agentRunTags(thread: { projectId: string; threadId: string }) {
   return [`project:${thread.projectId}`, `thread:${thread.threadId}`];
 }
@@ -34,7 +30,6 @@ export function threadSandboxCacheKey(projectCacheKey: string, threadId: string)
 
 export type AgentTaskId = typeof AGENT_TASK_ID | typeof AGENT_CHAT_TASK_ID;
 
-/** The run a model credential grant is bound to; redeeming it elsewhere fails. */
 export interface AgentGrantContext<TTaskId extends AgentTaskId = AgentTaskId> {
   userId: string;
   taskId: TTaskId;
@@ -46,12 +41,6 @@ export interface CodexAgentModelOptions<TTaskId extends AgentTaskId = AgentTaskI
   modelId: string;
   reasoningEffort: CodexReasoningEffort;
   promptCacheKey?: string;
-  /**
-   * Opaque reference to the ChatGPT session credentials stored in WorkOS
-   * Vault. The cookie itself must never appear on a Trigger.dev payload
-   * because Trigger retains run payloads and session metadata; the worker
-   * redeems this short-lived grant inside the run instead.
-   */
   credentialsGrantId: string;
   credentialsGrantContext: AgentGrantContext<TTaskId>;
 }
@@ -69,7 +58,6 @@ export type AgentModelOptions<TTaskId extends AgentTaskId = AgentTaskId> =
   | CodexAgentModelOptions<TTaskId>
   | GrokAgentModelOptions<TTaskId>;
 
-/** Server-trusted thread context both agent tasks run with. */
 export interface ThreadRunContext {
   projectId: string;
   threadId: string;
@@ -120,10 +108,6 @@ export interface AgentTaskPayload {
   options: AgentTaskOptions;
 }
 
-/**
- * Browser-controlled model preferences. The server validates these and replaces
- * the chat wire metadata with AgentChatClientData before it reaches Trigger.dev.
- */
 export const AgentModelRequest = Schema.Struct({
   provider: Schema.optional(Schema.Literals(AGENT_PROVIDERS)),
   model: Schema.optional(Schema.String),
@@ -132,11 +116,6 @@ export const AgentModelRequest = Schema.Struct({
 
 export type AgentChatClientInput = typeof AgentModelRequest.Type;
 
-/**
- * Server-trusted, per-turn context consumed by the durable chat agent.
- * Secrets in this shape must only be populated by the authenticated input
- * proxy; browser clientData is intentionally never trusted as this type.
- */
 export interface AgentChatClientData extends ThreadRunContext, Record<string, unknown> {
   persistenceToken: string;
   model: AgentModelOptions<typeof AGENT_CHAT_TASK_ID>;

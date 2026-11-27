@@ -9,7 +9,6 @@ import { Textarea } from "@autopr/ui/components/textarea"
 
 function InputGroup({ className, ...props }: React.ComponentProps<"div">) {
   return (
-    // react-doctor-disable-next-line react-doctor/prefer-tag-over-role -- InputGroup is a reusable grouping primitive, not an address/content landmark.
     <div
       data-slot="input-group"
       role="group"
@@ -49,7 +48,6 @@ function InputGroupAddon({
   ...props
 }: React.ComponentProps<"div"> & VariantProps<typeof inputGroupAddonVariants>) {
   return (
-    // react-doctor-disable-next-line react-doctor/prefer-tag-over-role -- InputGroupAddon is a reusable grouping primitive, not an address/content landmark.
     <div
       role="group"
       data-slot="input-group-addon"

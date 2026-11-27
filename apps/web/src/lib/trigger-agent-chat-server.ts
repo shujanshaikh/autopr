@@ -37,7 +37,6 @@ const SessionOperation = Schema.Union([
 
 const isSessionOperation = Schema.is(Schema.Struct({ operation: Schema.Literals(["start-session", "access-token"]) }));
 
-/** Trigger.dev's chat input chunks; fields Autopr does not read are forwarded as they came. */
 const passthrough = <Fields extends Schema.Struct.Fields>(fields: Fields) =>
   Schema.StructWithRest(Schema.Struct(fields), [Schema.Record(Schema.String, Schema.Unknown)]);
 
@@ -56,7 +55,6 @@ const ChatInputChunk = Schema.Union([
 const lenient = <S extends Schema.Constraint>(schema: S) =>
   Schema.optionalKey(schema).pipe(Schema.catchDecoding(() => Effect.succeedNone));
 
-/** The browser's model preferences in a message's metadata; anything malformed is ignored. */
 const RequestedModel = Schema.Struct({
   provider: lenient(Schema.Literals(AGENT_PROVIDERS)),
   model: lenient(Schema.String),
@@ -73,7 +71,6 @@ const startAgentChatSession = chat.createStartSessionAction<typeof agentChatTask
   },
 });
 
-/** `TRIGGER_API_URL`, or Trigger.dev Cloud; it must be HTTPS. */
 const triggerApiBaseUrl = Effect.gen(function* () {
   const raw = Option.getOrElse(Option.map(yield* optionalEnv("TRIGGER_API_URL"), (value) => value.trim()), () => "https://api.trigger.dev");
   if (!URL.canParse(raw)) return yield* new TriggerSessionAppendError({ message: "TRIGGER_API_URL must be a valid HTTPS URL." });
@@ -83,7 +80,6 @@ const triggerApiBaseUrl = Effect.gen(function* () {
   return url;
 });
 
-/** The server-owned run context and credential grants a chat turn runs with. */
 const createTrustedClientData = Effect.fnUntraced(function* (options: {
   request: Request;
   project: Doc<"projects">;
@@ -116,7 +112,6 @@ const createTrustedClientData = Effect.fnUntraced(function* (options: {
   } satisfies AgentChatClientData;
 });
 
-/** The headers an input chunk is forwarded with, or none when the browser sent no Trigger.dev session token. */
 function forwardedInputHeaders(request: Request) {
   const authorization = request.headers.get("authorization");
   if (!authorization?.startsWith("Bearer ")) return undefined;
@@ -131,11 +126,9 @@ function forwardedInputHeaders(request: Request) {
   return headers;
 }
 
-/** Revokes a grant issued for a turn that never reached Trigger.dev; a failed revoke expires on its own. */
 const revokeQuietly = (model: AgentChatClientData["model"] | undefined) =>
   model ? Effect.ignore(revokeAgentModelGrant(model)) : Effect.void;
 
-/** Model credential failures keep their own status, so a disconnected provider is a 401. */
 export function modelCredentialsErrorResponse(error: unknown) {
   return flatErrorResponse(toApiError(error, {
     status: 500,
@@ -144,11 +137,6 @@ export function modelCredentialsErrorResponse(error: unknown) {
   }));
 }
 
-/**
- * Forwards a browser input chunk to the thread's Trigger.dev session. A
- * message's metadata is replaced with the server-trusted run context and
- * fresh credential grants; browser claims never reach the agent.
- */
 const proxyInputChunk = Effect.fnUntraced(function* (options: {
   request: Request;
   body: unknown;
@@ -178,8 +166,6 @@ const proxyInputChunk = Effect.fnUntraced(function* (options: {
     }).pipe(Effect.result);
     if (trusted._tag === "Failure") return modelCredentialsErrorResponse(trusted.failure);
     issuedModel = trusted.success.model;
-    // Identity, project context, persistence grants, and model credential
-    // grants are server-owned. Never merge browser claims into this object.
     inputChunk = { ...inputChunk, payload: { ...inputChunk.payload, metadata: trusted.success } };
   }
 
@@ -202,12 +188,10 @@ const proxyInputChunk = Effect.fnUntraced(function* (options: {
   return response;
 });
 
-/** Whether the agent route's request is a Trigger.dev chat session operation rather than a task-run turn. */
 export function isAgentChatRequest(request: Request, body: unknown) {
   return request.headers.get(AGENT_CHAT_OPERATION_HEADER) === APPEND_OPERATION || isSessionOperation(body);
 }
 
-/** Starts the thread's Trigger.dev chat session, mints its browser token, or forwards an input chunk. */
 export const handleAgentChatRequest = Effect.fn("handleAgentChatRequest")(function* (options: {
   request: Request;
   body: unknown;

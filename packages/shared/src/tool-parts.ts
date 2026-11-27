@@ -1,6 +1,5 @@
 import { Predicate, Schema } from "effect";
 
-/** e.g. tool-read → read; dynamic-tool + name → name */
 export function toolSlugFromPart(type: string, toolName?: string): string {
   if (type === "dynamic-tool" && toolName) return toolName;
   const parts = type.split("-");
@@ -8,7 +7,6 @@ export function toolSlugFromPart(type: string, toolName?: string): string {
   return parts.slice(1).join("-") || type;
 }
 
-/** Tools that get their own expandable row; everything else is exploration. */
 const PRIMARY_TOOL_SLUGS = new Set(["edit", "write", "bash", "computer"]);
 
 export function isExploreTool(type: string, toolName?: string): boolean {
@@ -21,7 +19,6 @@ export function pathBasename(path: string): string {
   return (index === -1 ? trimmed : trimmed.slice(index + 1)) || "/";
 }
 
-/** Keeps long directories readable: the last two segments only. */
 export function shortDirectory(dir: string): string {
   const segments = dir.replace(/\\/g, "/").split("/").filter(Boolean);
   return segments.length <= 2 ? segments.join("/") : segments.slice(-2).join("/");
@@ -37,7 +34,6 @@ export function bashCommandFromInput(input: unknown): string {
   return Predicate.isObject(input) && Predicate.isString(input.command) ? input.command.trim() : "";
 }
 
-/** What a shell command does, e.g. "Run tests", for its header. */
 export function bashHeaderLabel(input: unknown): string {
   const normalized = bashCommandFromInput(input).replace(/\s+/g, " ").trim();
   if (!normalized) return "Run shell command";
@@ -80,7 +76,6 @@ export function isShallowDisplayable(data: Record<string, unknown>): boolean {
   });
 }
 
-/** The secondary header line a tool's input reads as, e.g. a file name or `pattern=…`. */
 export function formatToolSummaryLine(slug: string, input: unknown): string {
   if (!Predicate.isObject(input)) return "";
   switch (slug) {
@@ -111,7 +106,6 @@ export function formatToolSummaryLine(slug: string, input: unknown): string {
   }
 }
 
-/** The `{ content, details }` output Autopr's file and shell tools return. */
 export const ContentDetailsOutput = Schema.Struct({
   content: Schema.String,
   details: Schema.Record(Schema.String, Schema.Unknown),
@@ -119,7 +113,6 @@ export const ContentDetailsOutput = Schema.Struct({
 
 export const isContentDetailsOutput = Schema.is(ContentDetailsOutput);
 
-/** The file diff an edit/write tool result carries in `output.details.diff`. */
 export const ToolDiffPayload = Schema.Struct({
   renderer: Schema.Literal("pierre"),
   patch: Schema.optionalKey(Schema.String),
@@ -128,7 +121,6 @@ export const ToolDiffPayload = Schema.Struct({
   status: Schema.optionalKey(Schema.Literals(["added", "deleted", "modified"])),
   oldContent: Schema.optionalKey(Schema.NullOr(Schema.String)),
   newContent: Schema.optionalKey(Schema.String),
-  /** True when the patch shows only the changed chunk, not the whole file. */
   truncated: Schema.optionalKey(Schema.Boolean),
 }).check(
   Schema.makeFilter((diff) => diff.patch !== undefined || diff.newContent !== undefined, {

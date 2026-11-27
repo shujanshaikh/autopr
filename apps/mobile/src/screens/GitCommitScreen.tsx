@@ -49,8 +49,6 @@ export function GitCommitScreen({ navigation, route }: Props) {
     navigation.setOptions({ title: "Commit changes" });
   }, [navigation]);
 
-  // A plain commit is paired with whichever combined action fits the branch:
-  // "commit & push" once a PR exists, otherwise the full commit/push/PR run.
   const shipAction: ThreadGitAction = resolution.actions.commit_push_create_pr.enabled
     ? "commit_push_create_pr"
     : "commit_push";

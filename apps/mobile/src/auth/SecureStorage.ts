@@ -1,7 +1,6 @@
 import { Context, Effect, Layer, Schema } from "effect";
 import * as SecureStore from "expo-secure-store";
 
-/** The platform keychain rejected a read or write. */
 export class SecureStorageError extends Schema.TaggedError<SecureStorageError>()("SecureStorageError", {
   method: Schema.Literals(["get", "set", "remove"]),
   key: Schema.String,
@@ -12,7 +11,6 @@ export class SecureStorageError extends Schema.TaggedError<SecureStorageError>()
   }
 }
 
-/** The device keychain (iOS Keychain, Android Keystore) for credentials. */
 export class SecureStorage extends Context.Service<SecureStorage, {
   get(key: string): Effect.Effect<string | null, SecureStorageError>;
   set(key: string, value: string): Effect.Effect<void, SecureStorageError>;
@@ -33,7 +31,6 @@ export class SecureStorage extends Context.Service<SecureStorage, {
     }),
   }));
 
-  /** An in-memory keychain for tests. */
   static readonly layerMemory = Layer.sync(SecureStorage)(() => {
     const store = new Map<string, string>();
     return SecureStorage.of({

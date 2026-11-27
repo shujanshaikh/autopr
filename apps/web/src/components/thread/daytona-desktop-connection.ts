@@ -39,7 +39,6 @@ type DaytonaDesktopSessionRequestOptions = {
 
 type Listener = () => void;
 
-/** Whether a desktop websocket URL is too close to expiry to open or keep using. */
 export function desktopPreviewExpiring(expiresAt: number) {
   return Date.now() >= expiresAt - DESKTOP_PREVIEW_REFRESH_MARGIN_MS;
 }
@@ -78,8 +77,6 @@ function createDesktopSession(
     ) => {
       const currentConnection = snapshot.connection;
 
-      // A viewer may report an old RFB failure after another viewer has
-      // already recovered the route. The accepted generation wins.
       if (
         failedRevision !== undefined
         && currentConnection
@@ -148,7 +145,6 @@ type DaytonaDesktopSession = ReturnType<typeof createDesktopSession>;
 
 const desktopSessions = new Map<string, DaytonaDesktopSession>();
 
-/** Returns the browser-owned desktop session shared by every viewport for a project. */
 export function getDaytonaDesktopSession(projectId: string) {
   const existing = desktopSessions.get(projectId);
   if (existing) return existing;
@@ -186,7 +182,6 @@ function isRetryableDesktopPreviewError(error: unknown) {
     .test(errorText(error));
 }
 
-/** Retries the short auth/network gap that can occur while Convex rotates its token. */
 async function requestDesktopPreviewWithRetry<T>(request: () => Promise<T>): Promise<T> {
   for (let attempt = 0; ; attempt += 1) {
     try {
@@ -201,7 +196,6 @@ async function requestDesktopPreviewWithRetry<T>(request: () => Promise<T>): Pro
   }
 }
 
-/** Keeps one Daytona activity heartbeat per open project, regardless of viewer count. */
 export function subscribeDesktopActivity(
   projectId: string,
   refresh: () => Promise<unknown>,
@@ -231,10 +225,6 @@ export function subscribeDesktopActivity(
   };
 }
 
-/**
- * The project's shared desktop session for a component: its snapshot, `load` to
- * request (or recover) the preview, and `keepAlive` to join the activity heartbeat.
- */
 export function useDaytonaDesktop(projectId: string) {
   const getDesktopPreview = useAction(api.projectActions.getDesktopPreview);
   const refreshDesktopActivity = useAction(api.projectActions.refreshDesktopActivity);

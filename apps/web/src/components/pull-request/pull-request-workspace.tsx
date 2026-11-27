@@ -153,8 +153,6 @@ export function PullRequestWorkspace({
   const queryClient = useQueryClient();
   const [filter, setFilter] = useState<Filter>("all");
   const [search, setSearch] = useState("");
-  // `undefined` follows the thread's current PR as it arrives; `null` means the reader
-  // explicitly returned to the list and should not be pulled back into the detail.
   const [selectedOverride, setSelectedOverride] = useState<number | null>();
   const [openReference, setOpenReference] = useState<string>();
   const listQuery = useProjectPullRequests(projectId);

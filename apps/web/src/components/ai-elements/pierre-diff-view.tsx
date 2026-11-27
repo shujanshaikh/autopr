@@ -10,10 +10,7 @@ import { DEFAULT_THEMES, type FileDiffOptions, type SelectedLineRange, type Them
 import { useTheme } from "next-themes";
 import { createContext, use, useCallback, useEffect, useMemo, useState, type ReactNode } from "react";
 
-// Diffs above this size mount one idle frame after first paint so the thread
-// stays responsive while still showing the diff automatically.
 const DEFERRED_RENDER_CHANGED_LINES = 500;
-// Diffs above this size require an explicit click before rendering.
 const MAX_AUTO_RENDERED_CHANGED_LINES = 5_000;
 const DIFF_PREFERENCES_STORAGE_KEY = "autopr.diff.preferences.v1";
 
@@ -97,7 +94,6 @@ export function PierreDiffWorkerPoolProvider({ children }: { children: ReactNode
     try {
       window.localStorage.setItem(DIFF_PREFERENCES_STORAGE_KEY, JSON.stringify(preferences));
     } catch {
-      // Preferences are local-only UI state; rendering should continue if storage is unavailable.
     }
   }, [preferences]);
 
@@ -134,7 +130,6 @@ export function PierreDiffWorkerPoolProvider({ children }: { children: ReactNode
   );
 }
 
-/** Reads diff preferences; requires PierreDiffWorkerPoolProvider, mounted once by the project layout. */
 export function usePierreDiffPreferences(): PierreDiffPreferences {
   const preferences = use(PierreDiffPreferencesContext);
   if (!preferences) throw new Error("usePierreDiffPreferences requires PierreDiffWorkerPoolProvider.");
@@ -151,10 +146,6 @@ function changedLineCount(patch?: string): number {
   return count;
 }
 
-/**
- * Delay mounting heavy content until the browser is idle so large diffs render
- * automatically without blocking the first paint of the surrounding thread.
- */
 function useIdleMount(defer: boolean): boolean {
   const [ready, setReady] = useState(!defer);
 

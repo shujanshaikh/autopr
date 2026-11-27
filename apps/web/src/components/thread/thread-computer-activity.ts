@@ -1,6 +1,5 @@
 import { getToolName, isToolUIPart, type UIMessage } from "ai";
 
-/** The running assistant turn's id once it has made a computer-use call; the preview opens on it. */
 export function activeThreadComputerActivityKey(
   messages: readonly UIMessage[],
   activeAssistantMessageId: string | undefined,

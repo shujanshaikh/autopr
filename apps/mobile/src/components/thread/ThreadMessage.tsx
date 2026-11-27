@@ -159,10 +159,6 @@ function RichMessageText({
   value: string;
   inverted?: boolean;
   compact?: boolean;
-  /**
-   * Rendered text is agent output by default, so links confirm with the raw
-   * URL before opening. User-authored bubbles pass `openExternalUrl`.
-   */
   onOpenLink?: (url: string) => void;
 }) {
   const theme = useAppTheme();
@@ -281,10 +277,6 @@ type Activity =
   | { kind: "tool"; part: ToolPartView }
   | { kind: "explore"; parts: ToolPartView[] };
 
-/**
- * Consecutive read-only tools collapse into a single "Explored" row, the way
- * the web thread groups them, so a long search sweep stays one line.
- */
 function toActivities(parts: MessagePartView[]): Activity[] {
   const activities: Activity[] = [];
   for (const part of parts) {

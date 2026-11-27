@@ -23,7 +23,6 @@ const countCalls = (fetch: ReturnType<typeof createMockFetch>, suffix: string) =
 describe("ChatGPTHandler", () => {
   it.effect("runs the full login → status → session → logout lifecycle", () =>
     Effect.gen(function* () {
-      // 1. Start login.
       const login = yield* send(new Request(`${BASE}/login`, { method: "POST" }));
       assert.strictEqual(login.status, 200);
       assert.deepInclude(yield* readJson(login), {
@@ -38,13 +37,11 @@ describe("ChatGPTHandler", () => {
         assert.include(setCookie, attribute);
       }
 
-      // 2. Poll status until authenticated.
       yield* TestClock.adjust("2 seconds");
       const status = yield* readJson(yield* send(new Request(`${BASE}/status`, { headers: { cookie } })));
       assert.strictEqual(status["status"], "authenticated");
       assert.deepInclude(status["user"], { email: "savio@result.dev", plan: "pro" });
 
-      // 3. Session reflects the authenticated user without polling.
       const session = yield* readJson(yield* send(new Request(`${BASE}/session`, { headers: { cookie } })));
       assert.strictEqual(session["status"], "authenticated");
       const direct = yield* ChatGPTHandler.use((handler) =>
@@ -52,7 +49,6 @@ describe("ChatGPTHandler", () => {
       );
       assert.deepStrictEqual(JSON.parse(JSON.stringify(direct)), session);
 
-      // 4. Logout clears the session.
       const logout = yield* send(new Request(`${BASE}/logout`, { method: "POST", headers: { cookie } }));
       assert.strictEqual((yield* readJson(logout))["status"], "unauthenticated");
       assert.include(logout.headers.get("set-cookie"), "Max-Age=0");
@@ -103,7 +99,6 @@ describe("ChatGPTHandler", () => {
     const stalled = createMockFetch((url, init) => {
       if (!new URL(url).pathname.endsWith("/responses")) return fetch(url, init);
       upstreamSignal = init?.signal ?? undefined;
-      // Error headers, then a body that never finishes once the handler reads it.
       const body = new ReadableStream<Uint8Array>({ pull: () => reading() }, { highWaterMark: 0 });
       return new Response(body, { status: 503 });
     });
@@ -171,7 +166,6 @@ describe("ChatGPTHandler", () => {
       assert.strictEqual(tooLarge.status, 413);
       assert.deepStrictEqual(yield* readJson(tooLarge), { error: "responses_request_too_large", maxRequestBytes: 20 });
 
-      // A streamed body without a content-length stops once it passes the limit.
       const chunks = ["{\"model\":", "\"gpt-5.5\",", "\"input\":\"far too long\"}"];
       const streamed = yield* send(
         new Request(`${BASE}/responses`, {
@@ -315,19 +309,14 @@ describe("ChatGPTHandler", () => {
       const login = (url: string, headers: Record<string, string> = {}) =>
         Effect.map(send(new Request(url, { method: "POST", headers })), (response) => response.status);
 
-      // Same-origin browser POST passes.
       assert.strictEqual(yield* login(`${BASE}/login`, { origin: "https://app.dev" }), 200);
-      // Matching host with a different scheme is still cross-origin.
       assert.strictEqual(yield* login(`${BASE}/login`, { origin: "http://app.dev" }), 403);
-      // TLS-terminating proxies may expose an internal http URL but forward the public scheme.
       assert.strictEqual(
         yield* login("http://app.dev/api/chatgpt/login", { origin: "https://app.dev", "x-forwarded-proto": "https" }),
         200,
       );
-      // Allowlisted cross-origin POST passes.
       assert.strictEqual(yield* login(`${BASE}/login`, { origin: "https://trusted.example" }), 200);
 
-      // Anything else is rejected before reaching the route.
       const crossSite = yield* send(
         new Request(`${BASE}/login`, { method: "POST", headers: { origin: "https://evil.example" } }),
       );
@@ -335,7 +324,6 @@ describe("ChatGPTHandler", () => {
       assert.strictEqual((yield* readJson(crossSite))["error"], "origin_not_allowed");
       assert.strictEqual(yield* login(`${BASE}/logout`, { origin: "null" }), 403);
 
-      // Non-browser requests (no Origin header) are unaffected.
       assert.strictEqual(yield* login(`${BASE}/login`), 200);
     }).pipe(
       Effect.provide(handlerLayer(createOpenAIMock(), { server: { allowedOrigins: ["https://trusted.example"] } })),
@@ -350,8 +338,6 @@ describe("ChatGPTHandler", () => {
         return jsonResponse({ authorization_code: "ac", code_challenge: "c", code_verifier: "v" });
       }
       if (url.endsWith("/oauth/token")) {
-        // exp: 2s epoch. Already expired against the test clock, so every
-        // freshTokens call would refresh without single-flight dedup.
         return jsonResponse({ access_token: makeJwt({ exp: 2 }), refresh_token: "rt", id_token: makeIdToken() });
       }
       if (new URL(url).pathname.endsWith("/models")) return jsonResponse({ models: [] });
@@ -375,7 +361,6 @@ describe("ChatGPTHandler", () => {
       yield* TestClock.adjust("59 minutes");
       const status = yield* readJson(yield* send(new Request(`${BASE}/status`, { headers: { cookie } })));
       assert.strictEqual(status["status"], "authenticated");
-      // One exchange at sign-in, one refresh once the token neared expiry.
       assert.strictEqual(countCalls(fetch, "/oauth/token"), 2);
     }).pipe(Effect.provide(handlerLayer(fetch)));
   });

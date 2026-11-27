@@ -33,7 +33,6 @@ function diffPath(line: string, prefix: "--- " | "+++ ") {
   return raw === "/dev/null" ? null : raw.replace(/^[ab]\//, "");
 }
 
-// Adapted to AutoPR's stored patches from the T3 Code mobile unified-diff model.
 export function parseUnifiedDiff(diff: string): ParsedDiffFile[] {
   const files: ParsedDiffFile[] = [];
   let current: { oldPath: string | null; newPath: string | null; lines: DiffLine[] } | null = null;
@@ -97,7 +96,6 @@ export function parseUnifiedDiff(diff: string): ParsedDiffFile[] {
     }
     const marker = rawLine[0];
     const content = rawLine.slice(1);
-    // "\ No newline at end of file" annotates the line before it.
     if (marker === "\\") continue;
     if (marker === "+") {
       current.lines.push({ id: `${current.lines.length}:add:${newLine}`, type: "add", oldLine: null, newLine, content });
@@ -121,11 +119,6 @@ export function parseUnifiedDiff(diff: string): ParsedDiffFile[] {
   return files.filter((file) => file.lines.length > 0 || file.oldPath || file.newPath);
 }
 
-/**
- * Pairs each deletion with the addition that replaced it so a modified line can
- * be highlighted word by word. Only balanced runs are paired — an unbalanced
- * run is a genuine insertion or removal, not a rewrite.
- */
 export function wordDiffSegments(lines: readonly DiffLine[]): Map<string, DiffSegment[]> {
   const segments = new Map<string, DiffSegment[]>();
   let index = 0;
@@ -164,10 +157,6 @@ export function wordDiffSegments(lines: readonly DiffLine[]): Map<string, DiffSe
 const TAB_STOP = "    ";
 const NON_BREAKING_SPACE = "\u00A0";
 
-/**
- * Renders indentation the terminal would show: tabs become four columns, and
- * leading spaces become non-breaking so wrapped rows keep their indent.
- */
 export function visibleWhitespace(value: string, isLineStart: boolean) {
   const expanded = value.replace(/\t/g, TAB_STOP);
   return isLineStart
@@ -175,7 +164,6 @@ export function visibleWhitespace(value: string, isLineStart: boolean) {
     : expanded;
 }
 
-/** Trailing text after a hunk marker — usually the enclosing function. */
 export function hunkContext(content: string) {
   return content.replace(/^@@[^@]*@@\s?/, "").trim();
 }

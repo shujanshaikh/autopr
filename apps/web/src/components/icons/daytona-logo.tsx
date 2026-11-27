@@ -1,6 +1,5 @@
 import type { SVGProps } from "react";
 
-/** Official mark: https://www.daytona.io/brand */
 export function DaytonaLogo(props: SVGProps<SVGSVGElement>) {
   return (
     <svg {...props} viewBox="190 122 74 76" fill="none" aria-hidden="true">

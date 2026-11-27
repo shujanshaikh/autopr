@@ -98,7 +98,6 @@ function formatSnoozeTime(date: Date) {
   return date.toLocaleTimeString(undefined, { hour: "numeric", minute: "2-digit" });
 }
 
-/** The same practical wake-up choices used by T3 Code's thread menu. */
 export function resolveSnoozePresets(now: Date): readonly SnoozePreset[] {
   const inAnHour = new Date(now.getTime() + HOUR_MS);
   const inThreeHours = new Date(now.getTime() + 3 * HOUR_MS);

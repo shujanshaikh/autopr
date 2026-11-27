@@ -1,6 +1,5 @@
 import type { SVGProps } from "react";
 
-/** Grok mark from the SVGL catalog. */
 export function GrokLogo({ className, ...props }: SVGProps<SVGSVGElement>) {
   return (
     <svg

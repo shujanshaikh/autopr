@@ -2,10 +2,6 @@ import { Path, Svg } from "react-native-svg";
 
 import { useAppTheme } from "../hooks/useAppTheme";
 
-/**
- * The GitHub mark, matching the web thread's `GitHubLogo`. Lucide dropped brand
- * marks, and its generic Git glyphs read as ambiguous line art at header sizes.
- */
 export function GitHubIcon({ size = 18, color }: { size?: number; color?: string }) {
   const theme = useAppTheme();
   return (

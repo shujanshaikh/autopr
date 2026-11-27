@@ -4,10 +4,8 @@ import { Context, Effect, Layer, Schema } from "effect";
 
 import { AGENT_STREAM_ID } from "#/lib/trigger-agent-contract";
 
-/** The run's UI message stream definition: the task writes it, the web server reads it. */
 export const agentUIStream = streams.define<UIMessageChunk>({ id: AGENT_STREAM_ID });
 
-/** Writing to the run's realtime UI stream failed; `cause` is what the stream failed with. */
 export class AgentStreamError extends Schema.TaggedError<AgentStreamError>()("AgentStreamError", {
   cause: Schema.Defect(),
 }) {
@@ -16,10 +14,8 @@ export class AgentStreamError extends Schema.TaggedError<AgentStreamError>()("Ag
   }
 }
 
-/** The agent task's realtime UI message stream, which web and mobile read. */
 export class AgentUIStream extends Context.Service<AgentUIStream, {
   append(chunk: UIMessageChunk): Effect.Effect<void, AgentStreamError>;
-  /** Sends every chunk of `stream`, completing once the stream has been written. Interrupting it stops the pipe. */
   pipe(stream: ReadableStream<UIMessageChunk>): Effect.Effect<void, AgentStreamError>;
 }>()("@autopr/web/trigger/streams/AgentUIStream") {
   static readonly layer = Layer.succeed(AgentUIStream, AgentUIStream.of({

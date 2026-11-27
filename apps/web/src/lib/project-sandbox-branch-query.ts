@@ -3,7 +3,6 @@ import { useQuery } from "@tanstack/react-query";
 
 import { fetchJson } from "#/lib/fetch-json";
 
-/** GET /api/project/$projectId/branch: the project checkout's live branch. */
 export interface ProjectSandboxBranchState {
   available: boolean;
   branch: string | null;

@@ -1,11 +1,5 @@
 @import url("https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;500&display=swap");
 
-/* ─────────────────────────────────────────────────────────────
-   Landing — "Blueprint"
-   Warm cream paper, one ink-navy zone, marigold + periwinkle
-   accents, dashed drafting lines. Fixed palette, quiet motion.
-   ───────────────────────────────────────────────────────────── */
-
 .lp {
   --lp-paper: #f6f3ea;
   --lp-cream-2: #efece1;
@@ -44,9 +38,6 @@
   color: var(--lp-ink);
 }
 
-/* Rubber-band overscroll reveals the page canvas (the html/body background),
-   which is the app's dark theme. While the landing page is mounted, unify the
-   canvas and body with the page's paper color (mirrors --lp-paper). */
 html:has(.lp),
 body:has(.lp) {
   background: #f6f3ea;
@@ -61,8 +52,6 @@ body:has(.lp) {
   outline: 2px solid currentColor;
   outline-offset: 3px;
 }
-
-/* Frame — the dashed drafting column every section shares */
 
 .lp-frame {
   width: calc(100% - 24px);
@@ -82,8 +71,6 @@ body:has(.lp) {
 .lp-footer .lp-frame {
   border-color: var(--lp-dark-line);
 }
-
-/* Crosshair marks */
 
 .lp-cross {
   position: absolute;
@@ -124,8 +111,6 @@ body:has(.lp) {
   }
 }
 
-/* Ruler ticks */
-
 .lp-ticks {
   height: 10px;
   background-image: repeating-linear-gradient(to right, var(--lp-line) 0 1px, transparent 1px 8px);
@@ -136,8 +121,6 @@ body:has(.lp) {
 .lp-ticks-dark {
   background-image: repeating-linear-gradient(to right, rgb(240 237 226 / 0.22) 0 1px, transparent 1px 8px);
 }
-
-/* Type primitives */
 
 .lp-kicker {
   font-family: var(--lp-font-mono);
@@ -185,8 +168,6 @@ body:has(.lp) {
 .lp-h2-accent-2 {
   color: var(--lp-accent-2);
 }
-
-/* Arrow buttons — the chevron signature */
 
 .lp-arrow {
   --lp-notch: 12px;
@@ -236,8 +217,6 @@ body:has(.lp) {
   padding: 0 1.15rem;
   font-size: 11px;
 }
-
-/* Header */
 
 .lp-header {
   position: relative;
@@ -340,8 +319,6 @@ body:has(.lp) {
   }
 }
 
-/* Hero */
-
 .lp-hero {
   position: relative;
 }
@@ -416,8 +393,6 @@ body:has(.lp) {
 .lp-proof i {
   font-style: normal;
 }
-
-/* Dark zone — workflow + examples */
 
 .lp-dark-zone {
   background: var(--lp-dark);
@@ -529,8 +504,6 @@ body:has(.lp) {
   color: var(--lp-dark-muted);
 }
 
-/* Example cards */
-
 .lp-examples {
   margin-top: clamp(4rem, 7vw, 5.5rem);
   border-top: 1px dashed var(--lp-dark-line);
@@ -627,8 +600,6 @@ body:has(.lp) {
   margin-top: 2.75rem;
 }
 
-/* Light zone — features */
-
 .lp-light-inner {
   padding: clamp(4.5rem, 9vw, 7.5rem) clamp(1.25rem, 4vw, 3.5rem);
   text-align: center;
@@ -693,8 +664,6 @@ body:has(.lp) {
   color: var(--lp-muted);
 }
 
-/* CTA */
-
 .lp-cta {
   position: relative;
 }
@@ -723,8 +692,6 @@ body:has(.lp) {
 .lp-cta-inner .lp-arrow {
   margin-top: 2.5rem;
 }
-
-/* Footer */
 
 .lp-footer {
   background: var(--lp-dark-deep);
@@ -779,8 +746,6 @@ body:has(.lp) {
   text-transform: uppercase;
   color: var(--lp-dark-faint);
 }
-
-/* Entrance — one quiet rise, nothing else */
 
 @keyframes lp-rise {
   from {

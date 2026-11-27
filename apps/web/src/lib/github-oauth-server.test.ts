@@ -7,10 +7,8 @@ import { expect, vi } from "vite-plus/test";
 import { GithubApi } from "./github-api";
 import { GithubApp } from "./github-oauth-server";
 
-/** The URL a stubbed `fetch` was called with. */
 const urlOf = (input: RequestInfo | URL | undefined) => input instanceof Request ? input.url : input?.toString();
 
-/** `GithubApp` and `GithubApi` over a stubbed `fetch`, configured as the Autopr GitHub App `123456`. */
 function githubLayer(fetchMock: typeof fetch) {
   const { privateKey } = generateKeyPairSync("rsa", { modulusLength: 2048 });
   return Layer.mergeAll(GithubApp.layer, GithubApi.layer).pipe(
@@ -75,7 +73,6 @@ describe("Autopr GitHub App installation access", () => {
         action: "installed",
         installUrl: "https://github.com/apps/autopr-dev/installations/new",
       });
-      // The install URL is looked up once.
       assert.strictEqual(fetchMock.mock.calls.filter(([url]) => urlOf(url) === "https://api.github.com/app").length, 1);
     }).pipe(Effect.provide(githubLayer(fetchMock)));
   });

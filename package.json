@@ -12,6 +12,7 @@
     "deploy:vercel": "pnpm --filter @autopr/backend run deploy:vercel",
     "check-types": "turbo check-types",
     "check": "vp check",
+    "ratchet:comments": "node lint/update-comment-ratchet.mjs",
     "test": "pnpm -r --if-present test",
     "dev:web": "turbo -F web dev",
     "dev:server": "turbo -F @autopr/backend dev",

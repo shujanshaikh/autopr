@@ -39,7 +39,6 @@ export const DEFAULT_PROJECT_SETTINGS: ProjectSettings = {
   demoEnabled: false,
 };
 
-/** The reasoning efforts a model accepts; project settings and both clients validate against it. */
 export function getProjectReasoningEfforts(model: ProjectSettings["model"]): readonly CodexReasoningEffort[] {
   if (!model) return [];
   return model.provider === "openai-codex"

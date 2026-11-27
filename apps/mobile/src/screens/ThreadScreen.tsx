@@ -96,7 +96,6 @@ type StreamingAssistantMessage = {
 
 type AgentStreamStatus = "idle" | "connecting" | "reconnecting" | "streaming";
 
-/** The live stream fiber; `stopped` once this screen let go of it. */
 type AgentStreamHandle = {
   fiber?: Fiber.Fiber<void, RunStreamError>;
   stopped: boolean;
@@ -191,7 +190,6 @@ export function ThreadScreen({ navigation, route }: Props) {
   const streamRef = useRef<AgentStreamHandle | null>(null);
   const activeStreamRunIdRef = useRef<string | null>(null);
   const completedStreamRunIdRef = useRef<string | null>(null);
-  /** A run whose stream failed permanently; it is retried only when the app returns to the foreground. */
   const failedStreamRunIdRef = useRef<string | null>(null);
   const timedRunIdRef = useRef<string | null>(null);
   const pendingRunStartedAtRef = useRef<number | null>(null);
@@ -352,9 +350,6 @@ export function ThreadScreen({ navigation, route }: Props) {
   useEffect(() => {
     const fiber = runtime.runFork(ThreadStorage.use((storage) => storage.draft(threadId)).pipe(
       Effect.matchEffect({
-        // A restored draft must never win over a prompt this screen is already
-        // carrying (a handoff prompt, or one the user has started typing) and
-        // must never reappear after a message has been sent.
         onSuccess: Option.match({
           onNone: () => Effect.void,
           onSome: (draft) => Effect.sync(() => {
@@ -455,7 +450,6 @@ export function ThreadScreen({ navigation, route }: Props) {
     }, 48);
   }, []);
 
-  /** Lets go of the live stream: interrupting its fiber aborts the request. */
   const stopAgentStream = useCallback(() => {
     const handle = streamRef.current;
     streamRef.current = null;
@@ -508,8 +502,6 @@ export function ThreadScreen({ navigation, route }: Props) {
       ? {
           id: resolvedAssistantMessageId,
           role: "assistant" as const,
-          // Indexed reconnects replay from chunk zero. Seed only the stable ID
-          // so persisted partial parts are not duplicated by replayed deltas.
           parts: [] as UIMessage["parts"],
         }
       : undefined;
@@ -585,8 +577,6 @@ export function ThreadScreen({ navigation, route }: Props) {
       return;
     }
     if (!thread?.isLive) {
-      // The POST response can arrive just before the Convex subscription marks
-      // the run live. Keep that locally-started stream attached during the gap.
       if (activeStreamRunIdRef.current) return;
       stopAgentStream();
       activeStreamRunIdRef.current = null;
@@ -711,8 +701,6 @@ export function ThreadScreen({ navigation, route }: Props) {
       clearTimeout(streamRenderTimerRef.current);
       streamRenderTimerRef.current = null;
     }
-    // Empty the composer before the request resolves so the prompt and its saved
-    // draft never sit in the box while the agent already runs with that text.
     sentAnyMessageRef.current = true;
     setPrompt("");
     setPendingImages([]);
@@ -755,8 +743,6 @@ export function ThreadScreen({ navigation, route }: Props) {
       setActiveRunStartedAt(undefined);
       setOptimisticMessage(null);
       setSendError(error instanceof Error ? error.message : "Could not send the message.");
-      // Hand the message back so a failed send is never silently lost, without
-      // overwriting anything typed while the request was in flight.
       setPrompt((current) => current.trim() ? current : text);
       setPendingImages((current) => current.length > 0 ? current : attachedImages);
       setHandoffFiles((current) => current.length > 0 ? current : initialFiles);
@@ -818,9 +804,6 @@ export function ThreadScreen({ navigation, route }: Props) {
       return;
     }
     autoSubmitRef.current = true;
-    // The storage claim is the double-submit guard. This effect re-runs
-    // whenever the thread document changes, so the send itself must not be
-    // tied to the lifetime of a single effect pass.
     const fiber = runtime.runFork(ThreadStorage.use((storage) => storage.claimInitialSubmit(threadId)).pipe(
       Effect.flatMap((claimed) => claimed
         ? Effect.sync(() => void send({ text: route.params.initialPrompt, files: route.params.initialFiles }))
@@ -1022,7 +1005,6 @@ export function ThreadScreen({ navigation, route }: Props) {
                     void toggleDemo();
                   },
                 }] : []),
-                // Sandbox SDK providers have no terminal previews or project env vars.
                 ...(isNativeSandboxProvider(project?.sandboxProvider) ? [{
                   key: "environment",
                   title: "Environment variables",

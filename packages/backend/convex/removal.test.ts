@@ -27,7 +27,6 @@ function seededContext() {
       { ...owner, threadId: "thread-2", operationId: "operation-2" },
     ],
   });
-  // R2 deletions run through the component's mutation; record which keys they target.
   const runMutation = vi.fn();
   const deletedObjects = () => runMutation.mock.calls.map(([, args]) => (args as { key: string }).key).sort();
   return { ctx: { db, runMutation }, rows, deletedObjects };

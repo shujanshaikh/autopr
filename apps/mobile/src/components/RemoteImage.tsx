@@ -12,12 +12,6 @@ type RemoteImageProps = {
   style?: StyleProp<ImageStyle>;
 };
 
-/**
- * Message images are agent-influenceable: rendering a remote URL would fetch
- * it the moment the message appears (tracking, IP leak). First-party origins
- * (R2, the configured web/Convex hosts, embedded data) load immediately;
- * anything else waits behind an explicit tap.
- */
 export function RemoteImage({ url, accessibilityLabel, style }: RemoteImageProps) {
   const theme = useAppTheme();
   const [loadRequested, setLoadRequested] = useState(false);

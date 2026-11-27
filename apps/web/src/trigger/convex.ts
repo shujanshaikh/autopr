@@ -6,14 +6,12 @@ import { Context, Effect, Layer, Option, Schema } from "effect";
 
 import { optionalEnv } from "#/lib/workos-client";
 
-/** The run already ended and consumed its persistence grant, so there is nothing left to record. */
 export class PersistenceGrantInvalid extends Schema.TaggedError<PersistenceGrantInvalid>()("PersistenceGrantInvalid", {}) {
   override get message() {
     return "The agent run's persistence grant is no longer valid.";
   }
 }
 
-/** A Convex action the worker called failed, or Convex is not configured. */
 export class AgentConvexError extends Schema.TaggedError<AgentConvexError>()("AgentConvexError", {
   message: Schema.String,
   cause: Schema.optional(Schema.Defect()),
@@ -26,10 +24,6 @@ const failure = (cause: unknown) =>
     ? new PersistenceGrantInvalid()
     : new AgentConvexError({ message: cause instanceof Error ? cause.message : String(cause), cause });
 
-/**
- * Convex actions for Trigger.dev tasks. A task holds no user session; each
- * `*FromAgent` action authorizes itself with the run's persistence grant.
- */
 export class AgentConvex extends Context.Service<AgentConvex, {
   action<Ref extends FunctionReference<"action">>(
     ref: Ref,

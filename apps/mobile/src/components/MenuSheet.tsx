@@ -5,7 +5,6 @@ import { Keyboard, Pressable, ScrollView, StyleSheet, Text, View } from "react-n
 import { useAppTheme } from "../hooks/useAppTheme";
 import { GlassSurface } from "./GlassSurface";
 
-/** Where the control that opened the menu sits, in window coordinates. */
 export type MenuAnchor = { x: number; y: number; width: number; height: number };
 
 export type MenuOption = {
@@ -21,14 +20,8 @@ const MENU_RADIUS = 14;
 const SCREEN_MARGIN = 12;
 const ANCHOR_GAP = 6;
 const MAX_MENU_HEIGHT = 480;
-/** Below this, opening downward is too cramped to bother with. */
 const MIN_DOWNWARD_SPACE = 280;
 
-/**
- * The keyboard stays up while this menu is open, so the space it covers is not
- * usable. Without accounting for it the composer pills' menus open down into
- * the keyboard and cannot be tapped.
- */
 function useKeyboardHeight() {
   const [height, setHeight] = useState(0);
 
@@ -77,15 +70,6 @@ const MenuRow = memo(function MenuRow({
   );
 });
 
-/**
- * A menu of mutually exclusive options, anchored to the control that opened it
- * in the shape of a native iOS menu: a titled header, a hairline, then plain
- * rows with a checkmark against the current one.
- *
- * Rendered in-place rather than in a Modal. A modal takes focus, which dismisses
- * the keyboard and drops the composer — leaving the menu pinned to coordinates
- * that no longer describe where its pill is.
- */
 export function MenuSheet({
   visible,
   title,
@@ -119,12 +103,10 @@ export function MenuSheet({
 
   if (!visible) return null;
 
-  // Anchor in overlay-local coordinates — both were measured in window space.
   const local = anchor && overlay
     ? { x: anchor.x - overlay.x, y: anchor.y - overlay.y, width: anchor.width, height: anchor.height }
     : null;
 
-  // Hug whichever side of the anchor leaves the menu on screen.
   const preferredLeft = local && overlay
     ? local.x + local.width / 2 <= overlay.width / 2
       ? local.x
@@ -145,8 +127,6 @@ export function MenuSheet({
   const opensDown = spaceBelow >= MIN_DOWNWARD_SPACE || spaceBelow >= spaceAbove;
   const maxHeight = Math.min(opensDown ? spaceBelow : spaceAbove, MAX_MENU_HEIGHT);
 
-  // The overlay frame is needed before the menu can be placed. It stays
-  // unmounted for that first frame so it never flashes at the wrong spot.
   const placeable = local !== null && overlay !== null;
 
   return (
@@ -210,8 +190,6 @@ const styles = StyleSheet.create({
     borderRadius: MENU_RADIUS,
     boxShadow: "0 14px 32px rgba(0,0,0,0.3)",
   },
-  // Shrinkable so the list scrolls against the card's maxHeight instead of
-  // overflowing it.
   surface: { flexShrink: 1, paddingBottom: 5 },
   header: {
     minHeight: 42,

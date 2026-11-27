@@ -13,7 +13,6 @@ vi.mock("expo-web-browser", () => ({}));
 
 const Title = Schema.Struct({ title: Schema.String });
 
-/** `WebApi` signed in as user A, with `handler` answering every non-auth route. */
 const signedIn = (handler: FakeHandler, options: { signedOut?: boolean } = {}) => {
   const keychain = new TestKeychain();
   if (!options.signedOut) keychain.items.set(SESSION_KEY, JSON.stringify(sessionJson("a")));

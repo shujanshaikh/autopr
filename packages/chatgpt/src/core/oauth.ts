@@ -18,7 +18,6 @@ import { deriveAccountId, getTokenExpiry } from "./jwt.ts";
 import { type ChatGPTTokens, isAccessTokenExpired, withAccountId } from "./tokens.ts";
 import type { DeviceCode } from "./types.ts";
 
-/** What one device poll found: keep waiting, or the code + server-made PKCE verifier to exchange. */
 export type DevicePollResult =
   | { readonly status: "pending" }
   | {
@@ -34,18 +33,6 @@ export interface AuthorizationCodeGrant {
   readonly redirectUri: string;
 }
 
-/**
- * Login with ChatGPT against OpenAI's auth server. The device flow is:
- *
- * 1. `requestDeviceCode` — get a short `userCode` + a verification URL.
- * 2. Show them to the user; they open the URL and enter the code.
- * 3. `pollDeviceCode` — poll until OpenAI returns an authorization code.
- * 4. `exchangeDeviceAuthorization` — exchange that code for tokens.
- *
- * Each step is a single request, so a server can advance one poll per status
- * request without blocking. `ensureFresh` refreshes tokens near expiry.
- * Every exchange, body included, is bounded by `ChatGPTConfig.requestTimeout`.
- */
 export class ChatGPTOAuth extends Context.Service<
   ChatGPTOAuth,
   {
@@ -57,13 +44,7 @@ export class ChatGPTOAuth extends Context.Service<
     readonly exchangeDeviceAuthorization: (
       poll: Extract<DevicePollResult, { status: "authorized" }>,
     ) => Effect.Effect<ChatGPTTokens, ChatGPTAuthError>;
-    /** Exchanges a refresh token for a fresh access token (and possibly a new refresh token). */
     readonly refreshTokens: (refreshToken: Redacted.Redacted<string>) => Effect.Effect<ChatGPTTokens, ChatGPTAuthError>;
-    /**
-     * Returns tokens fresh enough for an API call, refreshing them when the
-     * access token is within a minute of expiring. Fails with
-     * `NotAuthenticated` when nothing usable is available.
-     */
     readonly ensureFresh: (
       tokens: ChatGPTTokens | undefined,
     ) => Effect.Effect<{ readonly tokens: ChatGPTTokens; readonly refreshed: boolean }, ChatGPTAuthError>;
@@ -73,7 +54,6 @@ export class ChatGPTOAuth extends Context.Service<
     ChatGPTOAuth,
     Effect.gen(function* () {
       const config = yield* ChatGPTConfig;
-      // Scoped, so an exchange that answers from the status alone still releases the body.
       const client = (yield* HttpClient.HttpClient).pipe(
         HttpClient.mapRequest(HttpClientRequest.acceptJson),
         HttpClient.withScope,
@@ -82,11 +62,6 @@ export class ChatGPTOAuth extends Context.Service<
       const fail = (reason: ChatGPTAuthErrorReason, message: string) =>
         Effect.fail(new ChatGPTAuthError({ reason, message }));
 
-      /**
-       * Sends one request and bounds the whole exchange that `use` runs on
-       * the response. An unreachable endpoint or a passed deadline fails
-       * with `NetworkError` and `unreachable`.
-       */
       const exchange = <A>(
         request: HttpClientRequest.HttpClientRequest,
         unreachable: string,
@@ -102,7 +77,6 @@ export class ChatGPTOAuth extends Context.Service<
           }),
         );
 
-      /** A body that fails to read is `""`, so it never masks the status. */
       const readBody = (response: HttpClientResponse.HttpClientResponse) =>
         response.text.pipe(Effect.orElseSucceed(() => ""));
 
@@ -118,7 +92,6 @@ export class ChatGPTOAuth extends Context.Service<
         );
 
       const toTokens = Effect.fnUntraced(function* (json: unknown, previousRefreshToken?: Redacted.Redacted<string>) {
-        // Valid JSON that is not an object reads as `{}`: a missing access_token.
         const raw = Option.getOrElse(
           Schema.decodeUnknownOption(TokenResponse)(json),
           (): typeof TokenResponse.Type => ({}),
@@ -184,8 +157,6 @@ export class ChatGPTOAuth extends Context.Service<
           ),
           "Failed to reach the device token endpoint.",
           Effect.fnUntraced(function* (response): Effect.fn.Return<DevicePollResult, ChatGPTAuthError> {
-            // 403/404 are the documented "keep waiting" responses. 429 is a
-            // transient Cloudflare rate-limit/challenge — also retryable.
             if (response.status === 403 || response.status === 404 || response.status === 429) {
               return { status: "pending" };
             }
@@ -203,7 +174,6 @@ export class ChatGPTOAuth extends Context.Service<
               "Device token endpoint returned an invalid JSON response.",
             );
             if (!raw.authorization_code || !raw.code_verifier || !raw.code_challenge) {
-              // A 200 without a code means it is still binding — treat as pending.
               return { status: "pending" };
             }
             return {
@@ -335,7 +305,6 @@ const TokenResponse = Schema.Struct({
   expires_in: lenient(Schema.Number),
 });
 
-/** Error codes OpenAI returns when a refresh token can no longer be used. */
 const DeadRefreshTokenBody = Schema.fromJsonString(
   Schema.Struct({
     error: Schema.Literals(["refresh_token_expired", "refresh_token_reused", "refresh_token_invalidated", "invalid_grant"]),

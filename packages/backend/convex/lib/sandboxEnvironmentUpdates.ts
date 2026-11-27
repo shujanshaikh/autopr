@@ -18,13 +18,11 @@ const MAX_BULK_ENV_VALUE_LENGTH = 512 * 1024;
 type EnvironmentEntry = { envName: string; value: string };
 type StoredSecret = SandboxEnvironment["sandboxSecrets"][number];
 
-/** A provider rejected an environment variable or secret operation. `cause` is what it threw. */
 export class EnvironmentProviderError extends Schema.TaggedError<EnvironmentProviderError>()("EnvironmentProviderError", {
   message: Schema.String,
   cause: Schema.Defect(),
 }) {}
 
-/** The provider has no secret with this ID, as when an earlier delete already removed it. */
 export class SecretNotFound extends Schema.TaggedError<SecretNotFound>()("SecretNotFound", {
   secretId: Schema.String,
 }) {}
@@ -35,10 +33,8 @@ const providerCall = <A>(evaluate: () => PromiseLike<A>) =>
     catch: (cause) => new EnvironmentProviderError({ message: errorMessage(cause), cause }),
   });
 
-/** E2B's secret store. Tests replace it with `Layer.succeed(E2BSecrets, ...)`. */
 export class E2BSecrets extends Context.Service<E2BSecrets, {
   create(name: string, value: string, metadata: Record<string, string>): Effect.Effect<{ secretId: string; name: string }, EnvironmentProviderError>;
-  /** Deletes a secret; one E2B no longer has is already deleted. */
   destroy(secretId: string): Effect.Effect<void, EnvironmentProviderError>;
 }>()("@autopr/backend/E2BSecrets") {
   static readonly layer = Layer.succeed(E2BSecrets, E2BSecrets.of({
@@ -50,7 +46,6 @@ export class E2BSecrets extends Context.Service<E2BSecrets, {
   }));
 }
 
-/** Deletes a Daytona secret, failing with `SecretNotFound` when Daytona no longer has it. */
 export const deleteDaytonaSecret = Effect.fnUntraced(function* (secretId: string) {
   const client = yield* yield* DaytonaClient;
   yield* Effect.tryPromise({
@@ -83,12 +78,9 @@ function e2bSecretName(projectId: string, envName: string, operationId: string) 
   return `autopr-${projectId}-${envName}-${operationId}`;
 }
 
-/** The project's E2B environment lock, held while an update rewrites the secret manifest. */
 type EnvironmentLock = {
-  /** The project's environment as of acquiring the lock. */
   project: SandboxEnvironment;
   operationId: string;
-  /** Extends the lock; false once a newer update has replaced it. */
   renew: Effect.Effect<boolean, ConvexFailure, ActionContext>;
 };
 
@@ -101,13 +93,7 @@ export type EnvironmentUpdateFailure =
   | EnvironmentProviderError
   | SecretNotFound;
 
-/**
- * Project environment variables, on Daytona and E2B sandboxes. Daytona sets
- * them on the sandbox; E2B keeps each in a secret its sandbox reads through
- * a manifest file.
- */
 export class SandboxEnvironmentUpdates extends Context.Service<SandboxEnvironmentUpdates, {
-  /** Sets every entry, replacing variables of the same name. */
   import(
     authorId: string,
     projectId: string,
@@ -124,14 +110,8 @@ export class SandboxEnvironmentUpdates extends Context.Service<SandboxEnvironmen
     const deleteDaytona = (secretId: string) =>
       deleteDaytonaSecret(secretId).pipe(Effect.provideService(DaytonaClient, daytonaClient));
 
-    /** The started Daytona sandbox's own SDK object, which sets its env and secrets. */
     const daytonaSandbox = (sandboxId: string) => daytona.startNative({ provider: "daytona", sandboxId });
 
-    /**
-     * Runs an E2B environment update under the project's environment lock. E2B
-     * reads secrets through a manifest file inside the sandbox, so concurrent
-     * updates would overwrite each other's manifest.
-     */
     const withE2BLock = <A, E>(
       authorId: string,
       projectId: string,
@@ -146,7 +126,6 @@ export class SandboxEnvironmentUpdates extends Context.Service<SandboxEnvironmen
           renew: runMutation(internal.projects.renewSandboxEnvironmentUpdateInternal, lockArgs),
         }),
         () => runMutation(internal.projects.releaseSandboxEnvironmentUpdateInternal, lockArgs).pipe(
-          // The lock expires on its own after ten minutes.
           Effect.catch((error) => Effect.logWarning("Failed to release the sandbox environment lock", error)),
         ),
       );
@@ -155,11 +134,6 @@ export class SandboxEnvironmentUpdates extends Context.Service<SandboxEnvironmen
     const requireLock = (lock: EnvironmentLock) =>
       Effect.flatMap(lock.renew, (held) => held ? Effect.void : Effect.fail(lockLost()));
 
-    /**
-     * Rewrites the E2B secret manifest. The lock is renewed after the sandbox
-     * resumes and right before the write, because a resume can outlast it.
-     * Returns false, without writing, once the lock is lost.
-     */
     const writeManifest = Effect.fnUntraced(function* (
       lock: EnvironmentLock,
       manifest: ReadonlyArray<{ envName: string; secretName: string }>,
@@ -182,7 +156,6 @@ export class SandboxEnvironmentUpdates extends Context.Service<SandboxEnvironmen
 
         const update = Effect.gen(function* () {
           const now = yield* Clock.currentTimeMillis;
-          // Every create settles before a rollback, including successes after a failure.
           const [updated, failures] = yield* Effect.partition(entries, (entry) =>
             secrets.create(e2bSecretName(projectId, entry.envName, lock.operationId), entry.value, {
               autoprProjectId: projectId,
@@ -244,7 +217,6 @@ export class SandboxEnvironmentUpdates extends Context.Service<SandboxEnvironmen
       entries: ReadonlyArray<EnvironmentEntry>,
     ) => {
       const importedNames = new Set(entries.map((entry) => entry.envName));
-      // Variables used to be stored as Daytona secrets; an import replaces them.
       const legacySecrets = project.sandboxSecrets.filter((secret) => importedNames.has(secret.envName));
       const secretMap = (kept: ReadonlyArray<StoredSecret>) =>
         Object.fromEntries(kept.map((secret) => [secret.envName, secret.secretName]));
@@ -273,7 +245,6 @@ export class SandboxEnvironmentUpdates extends Context.Service<SandboxEnvironmen
       }).pipe(
         Effect.tapError(() => environmentUpdated || legacySecrets.length === 0
           ? Effect.void
-          // Fetched without starting it: a stopped sandbox's secrets can still be restored.
           : Effect.flatMap(daytonaClient, (client) => providerCall(async () => {
               const sandbox = await client.get(project.sandboxId);
               await sandbox.updateSecrets(secretMap(project.sandboxSecrets));
@@ -311,7 +282,6 @@ export class SandboxEnvironmentUpdates extends Context.Service<SandboxEnvironmen
         return update.pipe(Effect.catch((error) => Effect.gen(function* () {
           let rollbackFailed = false;
           if (manifestUpdated) {
-            // Keep the secret reference so a failed provider deletion can be retried.
             const keepReference = committed && lockedSecret
               ? runMutation(internal.projects.upsertSandboxSecretsInternal, {
                   authorId,

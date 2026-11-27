@@ -4,17 +4,12 @@ import { FetchHttpClient, type HttpClient } from "effect/http";
 
 const encoder = new TextEncoder();
 
-/** Builds an unsigned JWT (`alg: none`) with the given claims. */
 export function makeJwt(payload: Record<string, unknown>): string {
   const header = Base64Url.encode(encoder.encode(JSON.stringify({ alg: "none", typ: "JWT" })));
   const body = Base64Url.encode(encoder.encode(JSON.stringify(payload)));
   return `${header}.${body}.sig`;
 }
 
-/**
- * Builds an id token carrying the ChatGPT account/plan claims. Expiry is in
- * seconds from `nowMs`, which defaults to `TestClock`'s epoch 0.
- */
 export function makeIdToken(
   options: {
     accountId?: string;
@@ -36,12 +31,10 @@ export function makeIdToken(
   });
 }
 
-/** Builds an access token expiring `expiresInSeconds` after `nowMs` (default `TestClock`'s epoch 0). */
 export function makeAccessToken(expiresInSeconds: number, nowMs = 0): string {
   return makeJwt({ exp: Math.floor(nowMs / 1000) + expiresInSeconds });
 }
 
-/** Convenience JSON `Response`. */
 export function jsonResponse(data: unknown, status = 200): Response {
   return new Response(JSON.stringify(data), {
     status,
@@ -54,7 +47,6 @@ export interface MockFetchCall {
   init?: RequestInit;
 }
 
-/** A recording mock fetch driven by a handler function. */
 export function createMockFetch(
   handler: (url: string, init?: RequestInit) => Response | Promise<Response>,
 ): typeof fetch & { calls: MockFetchCall[] } {
@@ -68,13 +60,10 @@ export function createMockFetch(
   return fn;
 }
 
-/** The real `FetchHttpClient`, sending through `fetch`. */
 export const httpClientLayer = (fetch: typeof globalThis.fetch): Layer.Layer<HttpClient.HttpClient> =>
   FetchHttpClient.layer.pipe(Layer.provide(Layer.succeed(FetchHttpClient.Fetch, fetch)));
 
-/** A recorded request's headers. */
 export const headersOf = (call: MockFetchCall | undefined) => new Headers(call?.init?.headers);
 
-/** A recorded request's body as text. */
 export const bodyOf = (call: MockFetchCall | undefined) =>
   Effect.promise(() => new Response(call?.init?.body ?? null).text());

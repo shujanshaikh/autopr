@@ -10,7 +10,6 @@ type AuthContextValue = {
   authError: string | null;
   signIn: () => Promise<void>;
   signOut: () => Promise<void>;
-  /** The access token for Convex; null when signed out or when the refresh failed. */
   getAccessToken: (forceRefresh?: boolean) => Promise<string | null>;
 };
 
@@ -18,7 +17,6 @@ const AuthContext = createContext<AuthContextValue | null>(null);
 
 const initialState: AuthState = { loading: true, session: null, error: null };
 
-/** Mirrors the `Session` service into React. */
 export function AuthProvider({ children }: { children: ReactNode }) {
   const runtime = useAppRuntime();
   const [state, setState] = useState(initialState);

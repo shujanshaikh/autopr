@@ -11,10 +11,6 @@ const hasNativeGlassModule =
 type Props = PropsWithChildren<ViewProps & {
   radius?: number;
   interactive?: boolean;
-  /**
-   * Floating surfaces such as menus let more of the screen through, where a
-   * composer needs to stay readable over a scrolling thread.
-   */
   translucent?: boolean;
 }>;
 
@@ -37,7 +33,6 @@ export function GlassSurface({
   };
 
   if (supportsNativeGlass) {
-    // No fill: a background would hide the content the glass layer shows through.
     return (
       <GlassView
         {...props}

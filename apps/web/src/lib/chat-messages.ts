@@ -298,8 +298,6 @@ function applyToolResultToParts(
           input,
           state: "output-available",
           output:
-            // A Sandbox SDK tool's output is `{ text }`, and its toModelOutput reads
-            // `text` when a later turn rebuilds this message for the model.
             toolOutput?.type === "text" && isSandboxSdkToolName(result.toolName)
               ? { text: toolOutput.value }
               : toolOutput?.type === "text" || toolOutput?.type === "json" || toolOutput?.type === "content"
@@ -349,8 +347,6 @@ export function responseMessagesToAssistantParts(messages: ModelMessage[], start
         }
 
         if (part.type === "reasoning") {
-          // Provider metadata carries the reasoning item id and encrypted
-          // content. Without it the next turn cannot replay this reasoning.
           parts.push({
             type: "reasoning",
             text: part.text,

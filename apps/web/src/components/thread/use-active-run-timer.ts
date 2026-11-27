@@ -1,6 +1,5 @@
 import { useCallback, useRef, useState } from "react";
 
-/** Keeps the rendered timer in sync with callbacks that need the current run start. */
 export function useActiveRunTimer() {
   const [startedAt, setStartedAtState] = useState<number>();
   const startedAtRef = useRef<number | undefined>(undefined);

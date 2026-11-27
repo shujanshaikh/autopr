@@ -1,4 +1,3 @@
-/** Threads untouched this long move to the settled list on their own. */
 export const THREAD_AUTO_SETTLE_DAYS = 3;
 
 const DAY_MS = 24 * 60 * 60 * 1_000;
@@ -10,7 +9,6 @@ type SettleableThread = {
   githubPullRequestState?: "open" | "closed" | "merged";
 };
 
-/** Whether a thread belongs in the settled (archived) list on web and mobile. */
 export function isThreadSettled(thread: SettleableThread, now = Date.now()): boolean {
   if (thread.isLive) return false;
   if (thread.settledOverride === "settled") return true;

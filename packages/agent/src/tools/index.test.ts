@@ -27,7 +27,6 @@ afterAll(() => runtime.dispose());
 const build = (sandboxOptions: { provider: "daytona" | "e2b" | "boat"; cacheKey?: string; workDir: string }, settings?: SandboxToolsSettings) =>
   runtime.runPromise(makeSandboxTools(sandboxOptions, settings));
 
-/** Runs an AI SDK tool to completion and returns its final text output. */
 async function call(tools: ToolSet, name: string, input: unknown): Promise<string> {
   const result = tools[name]!.execute!(input, options) as AsyncIterable<{ text: string }>;
   let text = "";
@@ -41,7 +40,6 @@ describe("makeSandboxTools", () => {
   beforeEach(async () => {
     box = await createSandbox(memory({
       handlers: {
-        // A long-running server: prints once, then runs until it is stopped.
         serve: async (command) => {
           command.stdout("up\n");
           await new Promise((resolve) => command.signal.addEventListener("abort", resolve));
@@ -114,7 +112,6 @@ describe("makeSandboxTools", () => {
     expect(await call(first, "process_logs", { name: "dev" })).toContain("up");
     expect(await call(first, "stop_process", { name: "dev" })).toMatch(/^OK /);
 
-    // Names shaped like the SDK's output replays and names at the schema's length limit are scoped too.
     for (const name of [`run_${"a".repeat(32)}`, "x".repeat(128)]) {
       expect(await call(first, "start_process", { name, command: "serve" })).toMatch(/^OK /);
       await call(second, "stop_process", { name });
@@ -158,7 +155,6 @@ describe("makeSandboxTools", () => {
   });
 
   it("applies parallel edits to one file in turn, across tool sets", async () => {
-    // A relative root resolves against /workspace, as the SDK resolves it.
     useProvider("boat", "repo");
     await box!.files.write("/workspace/repo/a.ts", "one\ntwo\nthree\n");
     const tools = await build({ provider: "boat", workDir: "/workspace/repo" });

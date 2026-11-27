@@ -24,10 +24,6 @@ function requireDaytonaOrganizationId() {
   return value;
 }
 
-/**
- * Costs are tracked only for Daytona (authoritative, from its analytics API)
- * and E2B (estimated from lifecycle events). Other providers get no row.
- */
 function costTrackingFields(provider: SandboxProvider) {
   return {
     daytonaOrganizationId: provider === "daytona" ? requireDaytonaOrganizationId() : undefined,
@@ -126,7 +122,6 @@ export const listDueInternal = internalQuery({
     const due = rows.filter((row) => row.status === args.status || (args.status === "active" &&
       row.status === "finalized" && row.sandboxProvider === "e2b" && row.nextSyncAt !== undefined));
     if (args.status === "active") {
-      // Reconcile old finalized estimates once, while provider history is still available.
       const legacy = await ctx.db.query("sandboxCosts")
         .withIndex("by_next_sync", (q) => q.eq("nextSyncAt", undefined))
         .filter((q) => q.and(
@@ -191,7 +186,6 @@ const e2bEventValidator = v.object({
   })),
 });
 
-/** Reconciles provider execution history without adding locally elapsed pause or deletion time. */
 export const recordE2BUsageInternal = internalMutation({
   args: {
     sandboxId: v.string(),
@@ -244,7 +238,6 @@ export const recordE2BUsageInternal = internalMutation({
     const createdEvent = args.events.find((event) => event.type === "sandbox.lifecycle.created");
     const killedAt = args.events.filter((event) => event.type === "sandbox.lifecycle.killed")
       .reduce<number | undefined>((latest, event) => Math.max(latest ?? 0, event.timestamp), undefined);
-    // Poll within the provider's default seven-day retention window to preserve continuity.
     const historyComplete = Boolean(createdEvent || (row.e2bUsageHistoryComplete &&
       row.e2bUsageSyncedAt !== undefined && args.checkedAt - row.e2bUsageSyncedAt < 7 * 24 * 60 * 60_000));
     const currentExecution = snapshot?.running ? executions.filter((execution) =>
@@ -254,7 +247,6 @@ export const recordE2BUsageInternal = internalMutation({
       (event.type === "sandbox.lifecycle.paused" || event.type === "sandbox.lifecycle.killed") &&
       !executions.some((execution) => execution.executionId === event.executionId && execution.runningMs !== undefined));
     const deletedAt = snapshot ? row.deletedAt : killedAt ?? row.deletedAt ?? args.checkedAt;
-    // Give terminal events time to arrive after a confirmed 404, including external deletion.
     const finalized = !snapshot && (killedAt !== undefined || row.status === "finalized" ||
       now - (deletedAt ?? now) >= FINALIZATION_WINDOW_MS);
     const complete = historyComplete && !missingExecution && (snapshot !== null || killedAt !== undefined);
@@ -287,11 +279,6 @@ export const recordE2BUsageInternal = internalMutation({
   },
 });
 
-/**
- * Called whenever Autopr resumes or pauses an E2B sandbox. Local controls only
- * refresh provider usage; they must never accumulate wall-clock time. Setting
- * `lastSyncedAt` also rejects provider snapshots taken before this change.
- */
 export const requestE2BUsageSyncInternal = internalMutation({
   args: { sandboxId: v.string(), running: v.boolean() },
   returns: v.null(),

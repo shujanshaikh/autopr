@@ -617,7 +617,6 @@ export function WorkspaceSidebar({
     }
   };
 
-  // A thread hidden from the active list hands focus to the next visible one.
   const leaveIfActive = (thread: WorkspaceThread) => {
     if (thread.threadId !== activeThreadId) return;
     const next = [...pinned, ...active].find((candidate) => candidate.threadId !== thread.threadId);
@@ -704,7 +703,6 @@ export function WorkspaceSidebar({
   };
 
   const onlyProjectId = orderedProjects?.length === 1 ? orderedProjects[0]?.projectId : undefined;
-  // With several projects this button is the trigger of the project menu below.
   const newThreadButton = (
     <button
       type="button"

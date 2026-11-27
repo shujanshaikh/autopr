@@ -20,7 +20,6 @@ vi.mock("#/lib/codex-auth-server", () => ({
   createAuthenticatedCodexResponsesModel: createCodexModel,
 }));
 
-/** The Codex model is mocked, so nothing reads the services it requires. */
 const withMockedModel = <A, E, R>(effect: Effect.Effect<A, E, R>) => effect as Effect.Effect<A, E>;
 
 describe("generated Git metadata", () => {

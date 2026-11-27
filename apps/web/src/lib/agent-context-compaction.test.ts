@@ -21,7 +21,6 @@ const finishChunk = {
   },
 };
 
-/** A model that answers every checkpoint request with `summary`, or fails it. */
 function summaryModel(summary: string | Error) {
   return new MockLanguageModelV3({
     doStream: async () => {
@@ -41,7 +40,6 @@ function summaryModel(summary: string | Error) {
   });
 }
 
-/** Collects warning logs, so tests can see the fallbacks the code reports. */
 function captureWarnings() {
   const warnings: unknown[] = [];
   const layer = Logger.layer([Logger.make(({ logLevel, message }) => {

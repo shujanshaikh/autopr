@@ -10,7 +10,6 @@ import { appMemoMap, ModelCredentialsLayer } from "#/lib/runtime-layers";
 import { TriggerRuns } from "#/lib/trigger-agent-run-server";
 import { WorkOSSession } from "#/lib/workos-session";
 
-/** Every service API routes use: the signed-in session, Convex, GitHub, sandboxes, Trigger.dev runs, and model credentials. */
 export const ServerLayer = Layer.mergeAll(
   SandboxLayer,
   ConvexServer.layer,
@@ -23,7 +22,6 @@ export const ServerLayer = Layer.mergeAll(
   Layer.provideMerge(ModelCredentialsLayer),
 );
 
-/** The web server's one runtime. Route handlers run their programs on it through `runRoute`. */
 export const ServerRuntime = ManagedRuntime.make(ServerLayer, { memoMap: appMemoMap });
 
 export type ServerServices = Layer.Success<typeof ServerLayer>;

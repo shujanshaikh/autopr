@@ -5,34 +5,21 @@ import { DEFAULT_CODEX_INSTRUCTIONS, REASONING_ENCRYPTED_CONTENT } from "./const
 import { ChatGPTAuthError, ModelsRequestFailed, NetworkError } from "./errors.ts";
 import { lenient } from "./internal/schema.ts";
 
-/** Auth material required to call the Codex responses API. */
 export interface CodexAuth {
   readonly accessToken: Redacted.Redacted<string>;
   readonly accountId: string;
 }
 
-/** Reasoning effort levels accepted by the Codex backend. */
 export const ReasoningEffort = Schema.Literals(["none", "low", "medium", "high", "xhigh", "max", "ultra"]);
 export type ReasoningEffort = typeof ReasoningEffort.Type;
 
-/**
- * The ChatGPT-backed Codex API, authenticated as one account. Requests carry
- * `client_version` (the backend gates models on it) and must receive response
- * headers within `ChatGPTConfig.requestTimeout`; a streaming body may outlive
- * that deadline.
- */
 export class CodexClient extends Context.Service<
   CodexClient,
   {
-    /**
-     * Sends a Responses request, adapted by {@link normalizeResponsesBody},
-     * and succeeds with the upstream response whatever its status.
-     */
     readonly responses: (
       auth: CodexAuth,
       body: Record<string, unknown>,
     ) => Effect.Effect<HttpClientResponse.HttpClientResponse, ChatGPTAuthError>;
-    /** The account's currently available model slugs. */
     readonly listModels: (auth: CodexAuth) => Effect.Effect<ReadonlyArray<string>, ChatGPTAuthError>;
   }
 >()("@autopr/chatgpt/core/codex/CodexClient") {
@@ -97,21 +84,6 @@ export class CodexClient extends Context.Service<
   );
 }
 
-/**
- * Adapts a standard OpenAI responses payload for the ChatGPT-backed Codex
- * endpoint. The backend runs **stateless** (`store: false`), which imposes
- * several non-obvious requirements — omitting any of them yields a stream with
- * no assistant text (`AI_NoOutputGeneratedError`):
- *
- * - `reasoning` must be configured (Codex models always reason).
- * - `include` must request `reasoning.encrypted_content` so reasoning can be
- *   carried across turns without server-side storage.
- * - input items must not carry server-side ids, and `item_reference` items
- *   (an AI SDK construct) must be removed.
- * - `max_output_tokens` / `max_completion_tokens` are rejected.
- *
- * Caller-provided values win over the defaults.
- */
 export function normalizeResponsesBody(body: Record<string, unknown>): Record<string, unknown> {
   const out: Record<string, unknown> = { ...body };
 
@@ -145,10 +117,6 @@ export function normalizeResponsesBody(body: Record<string, unknown>): Record<st
   return out;
 }
 
-/**
- * Strips server-side ids from input items and removes `item_reference` entries,
- * which the stateless Codex API does not accept.
- */
 export function filterCodexInput(input: ReadonlyArray<unknown>): unknown[] {
   const filtered: unknown[] = [];
   for (const item of input) {
@@ -177,13 +145,6 @@ const ModelListEnvelope = Schema.Struct({
   available_models: lenient(Schema.Array(Schema.Unknown)),
 });
 
-/**
- * Extracts model slugs from the shapes the ChatGPT backend has used for model
- * lists: an array, or an object wrapping one under `models`, `data`, `items`,
- * or `available_models`. Each entry is a slug string or an object naming it by
- * `slug`, `id`, `model`, or `name`. Unknown entries are ignored so callers get
- * a clean list while the raw endpoint remains undocumented.
- */
 export function extractCodexModelSlugs(value: unknown): string[] {
   const lists = Array.isArray(value)
     ? [value]

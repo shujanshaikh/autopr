@@ -45,14 +45,12 @@ interface SandboxRuntimeStatusResult {
   checkedAt: number;
 }
 
-/** A provisioned sandbox cannot be bound to its project. */
 class SandboxBindingError extends Schema.TaggedError<SandboxBindingError>()("SandboxBindingError", {
   message: Schema.String,
 }) {}
 
 const sandboxTarget = (project: ProjectSandbox) => ({ provider: project.sandboxProvider, sandboxId: project.sandboxId });
 
-/** The signed-in user and their project's ready sandbox. */
 const desktopSandbox = Effect.fnUntraced(function* (projectId: string) {
   const authorId = yield* currentUserId;
   const project = yield* runQuery(internal.projects.getDesktopSandboxInternal, { authorId, projectId });
@@ -211,11 +209,9 @@ export const getTerminalPreview = action({
   returns: previewValidator,
   handler: (ctx, args): Promise<PreviewResult> => runNodeAction(ctx, Effect.gen(function* () {
     const { authorId, project } = yield* desktopSandbox(args.projectId);
-    // Reject before resolving the worktree, which would resume the sandbox.
     yield* requireNativeProvider(project.sandboxProvider, "terminal previews");
 
     return yield* Effect.gen(function* () {
-      // A thread's terminal opens in its worktree, or in the shared checkout for checkout threads.
       const workDir = args.threadId
         ? yield* ThreadWorkspaces.use((workspaces) =>
             workspaces.terminalDirectory({ authorId, projectId: args.projectId, threadId: args.threadId! }))
@@ -310,8 +306,6 @@ export const bindProvisionedSandbox = action({
   handler: (ctx, args): Promise<null> => runNodeAction(ctx, Effect.gen(function* () {
     const authorId = yield* currentUserId;
 
-    // Every failure before the binding mutation is a ConvexError, so a caller
-    // can tell a rejected candidate (safe to delete) from a lost response.
     const { project, sandbox, e2bInfo, sandboxWorkDir } = yield* Effect.gen(function* () {
       const project = yield* runQuery(internal.projects.getSandboxBindingTargetInternal, {
         authorId,
@@ -327,7 +321,6 @@ export const bindProvisionedSandbox = action({
         : undefined;
       const identityMatches = isNativeSandboxProvider(project.sandboxProvider)
         ? isExpectedAutoprSandbox(sandbox, project.projectId)
-        // Sandbox SDK sandboxes carry only the project label: Boat has no room for the name.
         : sandbox.labels[AUTOPR_PROJECT_LABEL] === project.projectId;
       if (!identityMatches) {
         return yield* new ClientError({
@@ -336,7 +329,6 @@ export const bindProvisionedSandbox = action({
         });
       }
 
-      // The new sandbox's clone, not any checkout recorded for an earlier sandbox.
       const sandboxWorkDir = yield* Effect.try({
         try: () => projectRepositoryPath({ repoName: project.repoName, sandboxProvider: project.sandboxProvider }),
         catch: (cause) => new SandboxBindingError({ message: errorMessage(cause) }),
@@ -351,7 +343,6 @@ export const bindProvisionedSandbox = action({
       return { project, sandbox, e2bInfo, sandboxWorkDir };
     }).pipe(reportAs("SANDBOX_BIND_FAILED"));
 
-    // Readiness also starts cost tracking, which syncs E2B usage right away.
     yield* runMutation(internal.projects.markSandboxReadyInternal, {
       authorId,
       projectId: project.projectId,

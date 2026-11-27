@@ -1,10 +1,7 @@
-// Reads the usage and run metadata the agent task stores on assistant messages,
-// and formats it (and demo recordings) the same way on web and mobile.
 import { Effect, Option, Predicate, Schema } from "effect";
 
 import type { DemoRecordingMetadata } from "./agent-contract";
 
-/** A stored number that reads as absent unless it is finite. */
 const StoredNumber = Schema.optionalKey(Schema.Finite).pipe(Schema.catchDecoding(() => Effect.succeedNone));
 
 const StoredTokenCost = Schema.Struct({
@@ -24,11 +21,6 @@ const StoredTokenUsage = Schema.Struct({
   cost: Schema.optionalKey(StoredTokenCost).pipe(Schema.catchDecoding(() => Effect.succeedNone)),
 });
 
-/**
- * The usage and run metadata the agent task stores on an assistant message.
- * Unreadable numbers decode as absent; a `usage`, `contextUsage` or `run` that
- * is not an object makes the whole metadata unreadable.
- */
 export const AssistantMessageMetadata = Schema.Struct({
   usage: Schema.optional(StoredTokenUsage),
   contextUsage: Schema.optional(StoredTokenUsage),

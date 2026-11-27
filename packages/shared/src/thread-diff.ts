@@ -57,7 +57,6 @@ function diffStatus(diff: ToolDiffPayload): ThreadDiffEntry["status"] {
   return "modified";
 }
 
-/** Every edit/write tool diff in a thread, in order, with per-file turn numbers. */
 export function extractThreadDiffEntries(messages: readonly Pick<UIMessage, "id" | "parts">[]): ThreadDiffEntry[] {
   const entries: ThreadDiffEntry[] = [];
   const fileTurns = new Map<string, number>();

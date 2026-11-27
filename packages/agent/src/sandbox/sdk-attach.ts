@@ -15,7 +15,6 @@ import type { SdkSandboxHandle } from "./handle";
 import type { SandboxProvider } from "./repo-path";
 import { bashCommand } from "./shell";
 
-/** Classifies what Sandbox SDK threw by its `code`. */
 export function sdkReason(cause: unknown): SandboxErrorReason {
   const message = errorMessage(cause);
   if (cause instanceof SdkError) {
@@ -26,7 +25,6 @@ export function sdkReason(cause: unknown): SandboxErrorReason {
   return new SandboxProviderFailure({ message, cause });
 }
 
-/** Wraps one Sandbox SDK call, keeping what it threw as the reason's cause. */
 export function sdkCall<A>(provider: SandboxProvider, sandboxId: string | undefined, operation: () => PromiseLike<A>) {
   return Effect.tryPromise({
     try: async () => await operation(),
@@ -34,11 +32,6 @@ export function sdkCall<A>(provider: SandboxProvider, sandboxId: string | undefi
   });
 }
 
-/**
- * Attaches Sandbox SDK to a Daytona or E2B sandbox. Commands and background
- * processes run the same way: in a login Bash as `user`, with `environment`
- * under their own env. Autopr owns the lifecycle, so the SDK never destroys it.
- */
 export function attachNativeSandbox(
   provider: SandboxProvider,
   base: Provider,
@@ -50,8 +43,6 @@ export function attachNativeSandbox(
   } = {},
 ): Effect.Effect<SdkSandboxHandle, SandboxError> {
   return sdkCall(provider, sandboxId, () => {
-    // The SDK's E2B transport destroys a sandbox when it cannot kill a
-    // cancelled command; keep the project's disk.
     base.destroy = async () => {};
     const native: Provider = { ...base, commandShell: "bash", files: { ...base.files, ...options.files } };
     const prepare = async <T extends { command: string; env: Record<string, string> }>(input: T): Promise<T> => ({

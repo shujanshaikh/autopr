@@ -17,7 +17,6 @@ export function LatestProjectEntry() {
     navigate({
       to: "/project/$projectId",
       params: { projectId: latestProject.projectId },
-      // Carry ?settings= so /settings links open the dialog here.
       search: true,
       replace: true,
     });

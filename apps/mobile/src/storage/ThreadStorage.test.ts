@@ -6,7 +6,6 @@ import { ThreadStorage } from "./ThreadStorage";
 
 const layer = ThreadStorage.layer.pipe(Layer.provideMerge(KeyValueStore.layerMemory));
 
-/** A store whose every read and write fails. */
 const unavailable = ThreadStorage.layer.pipe(Layer.provide(Layer.succeed(KeyValueStore.KeyValueStore)(
   KeyValueStore.makeStringOnly({
     get: (key) => Effect.fail(new KeyValueStore.KeyValueStoreError({ method: "get", key, message: "storage unavailable" })),

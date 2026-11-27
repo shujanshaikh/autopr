@@ -9,16 +9,6 @@ import {
   type ViewStyle,
 } from "react-native";
 
-/**
- * A screen body that lifts its content clear of the keyboard.
- *
- * `KeyboardAvoidingView` compares its own parent-relative layout against the
- * keyboard's window position, so on a screen that starts below an opaque
- * navigation header it pads short by exactly the header's height. Measuring
- * where this wrapper actually sits in the window recovers that difference,
- * without hard-coding a header height or reaching for a navigation-internal
- * hook.
- */
 export function KeyboardAvoidingScreen({
   children,
   style,

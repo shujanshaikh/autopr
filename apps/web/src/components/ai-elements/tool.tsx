@@ -267,7 +267,6 @@ function DemoRecordingCard({
   recording: DemoRecordingMetadata;
   recordingPlaybackBasePath?: string;
 }) {
-  // react-doctor-disable-next-line react-doctor/rerender-state-only-in-handlers -- The retry counter intentionally re-runs the preparation effect after a user retry.
   const [prepareAttempt, setPrepareAttempt] = useState(0);
   const [playbackUrl, setPlaybackUrl] = useState<string | null>(null);
   const [prepareFailed, setPrepareFailed] = useState(false);
@@ -275,7 +274,6 @@ function DemoRecordingCard({
   const metaLine = recordingMetaLine(recording);
   const previewEndpoint = recordingPlaybackUrl(recording, recordingPlaybackBasePath);
 
-  // react-doctor-disable-next-line react-doctor/no-fetch-in-effect -- Recording preparation is a browser-only playback side effect tied to this card.
   useEffect(() => {
     if (!previewEndpoint) {
       return;
@@ -342,7 +340,6 @@ function DemoRecordingCard({
       {previewEndpoint ? (
         <div className="relative aspect-video w-full overflow-hidden bg-black">
           {playbackUrl ? (
-            // react-doctor-disable-next-line react-doctor/media-has-caption -- Daytona screen recordings do not include caption tracks.
             <video
               key={playbackUrl}
               aria-label={title}
@@ -515,7 +512,6 @@ function ToolStatusText({ state }: { state: ToolPart["state"] }) {
 }
 
 export type ToolHeaderProps = {
-  /** The tool's name, from the AI SDK getToolName. */
   slug: string;
   state: ToolPart["state"];
   className?: string;
@@ -1061,15 +1057,12 @@ export const ToolOutput = ({
   );
 };
 
-/* ─── Explore tool: lightweight non-expandable row ──────────────────── */
-
 export type ExploreToolRowProps = {
   slug: string;
   input?: unknown;
   state: ToolPart["state"];
 };
 
-/** A single flat line for an explore tool — not expandable, just shows label + summary. */
 export const ExploreToolRow = ({ slug, input, state }: ExploreToolRowProps) => {
   const label = displayToolLabel(slug);
   const summary = formatToolSummaryLine(slug, input);

@@ -65,9 +65,6 @@ function alignShortListToTop(stickyList: HTMLDivElement) {
   const top = Number.parseFloat(stickyList.style.top);
   if (!Number.isFinite(top) || top <= 0) return;
 
-  // Pierre bottom-aligns its sticky virtual window when the rendered list is
-  // shorter than the viewport. Positive offsets only occur in that short-list
-  // case; negative offsets are required for normal virtualized scrolling.
   stickyList.style.setProperty("top", "0px");
   stickyList.style.setProperty("bottom", "auto");
 }
@@ -316,7 +313,6 @@ export function ThreadDiffCodeView({
       await copyUrl(linkForSelection(entry, range));
       showCopied(range ? `selection:${entry.id}` : entry.id);
     } catch {
-      // Clipboard access can be denied; the address bar still contains the link.
     }
   }, [showCopied]);
 

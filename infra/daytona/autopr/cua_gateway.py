@@ -35,8 +35,6 @@ from cua_driver import (
     TypeTextInput,
     __version__ as CUA_DRIVER_VERSION,
 )
-# Driver 0.21 ships these generated types but omits their root-package
-# re-exports. Keeping the wheel pinned makes this SDK contract deterministic.
 from cua_driver._native_contract import (
     ActionTarget,
     ClipboardReadInput,
@@ -52,7 +50,6 @@ GATEWAY_VERSION = "1.3.0"
 PROTOCOL_VERSION = 1
 MAX_REQUEST_BYTES = 1024 * 1024
 REQUEST_BODY_TIMEOUT_SECONDS = 10
-# End native work before the 55-second HTTP attempt so cancellation is observed.
 SDK_CALL_TIMEOUT_SECONDS = 50
 WINDOW_ID_PATTERN = re.compile(r"^(?:0x)?[0-9a-fA-F]+$")
 
@@ -223,9 +220,6 @@ class CuaGatewayRuntime:
 
     async def _initialize(self) -> None:
         self._lock = asyncio.Lock()
-        # The official application boundary is an SDK-owned same-process
-        # runtime. This avoids a daemon socket, a second readiness loop, and a
-        # separate runtime generation that can wedge while the desktop is live.
         driver = CuaDriver.create()
         await asyncio.wait_for(driver.metadata(), timeout=5)
         self._driver = driver
@@ -246,8 +240,6 @@ class CuaGatewayRuntime:
         try:
             result = future.result(timeout=SDK_CALL_TIMEOUT_SECONDS)
         except FutureTimeoutError as error:
-            # Cancelling the submitted coroutine releases the serialization lock
-            # and prevents a timed-out GUI action from continuing behind the HTTP error.
             future.cancel()
             raise TimeoutError(
                 f"CUA Driver command timed out after {SDK_CALL_TIMEOUT_SECONDS} seconds"
@@ -334,8 +326,6 @@ class CuaGatewayRuntime:
                 }
             return {
                 **data,
-                # The SDK image and image_data contain the same PNG. Returning
-                # one copy avoids doubling every screenshot over the preview proxy.
                 "image_data": image.data_base64,
                 "format": image.mime_type.split("/", 1)[-1],
             }

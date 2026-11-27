@@ -30,7 +30,6 @@ import { attachNativeSandbox } from "./sdk-attach";
 import { E2B_SANDBOX_WORKDIR, SANDBOX_IDLE_MINUTES } from "./repo-path";
 import { shellQuote } from "./shell";
 
-/** How long an E2B sandbox stays running without activity before it pauses. */
 const E2B_TIMEOUT_MS = SANDBOX_IDLE_MINUTES * 60_000;
 const E2B_REQUEST_TIMEOUT_MS = 120_000;
 const E2B_DESKTOP_COMMAND = "/opt/autopr/bin/autopr-desktop";
@@ -46,7 +45,6 @@ export const E2B_ENV_MANIFEST = `${E2B_SANDBOX_WORKDIR}/.autopr/environment.json
 const ENV_NAME_PATTERN = /^[A-Za-z_][A-Za-z0-9_]*$/;
 const RECORDING_ID_PATTERN = /^[A-Za-z0-9_-]{1,128}$/;
 
-/** E2B's recording metadata, written next to each video by the start command. */
 export class E2BRecording extends Schema.Class<E2BRecording>("E2BRecording")({
   id: Schema.String,
   title: Schema.optional(Schema.String),
@@ -72,7 +70,6 @@ function e2bReason(cause: unknown, message = errorMessage(cause)): SandboxErrorR
   return new SandboxProviderFailure({ message, cause });
 }
 
-/** Wraps one E2B SDK call, keeping what it threw as the reason's cause. */
 function e2bCall<A>(sandboxId: string | undefined, operation: () => PromiseLike<A>) {
   return Effect.tryPromise({
     try: async () => await operation(),
@@ -88,7 +85,6 @@ function failed(sandboxId: string, message: string) {
   return new SandboxError({ provider: "e2b", sandboxId, reason: new SandboxProviderFailure({ message }) });
 }
 
-/** E2B's control-plane API. Tests replace it with `Layer.succeed(E2BApi, ...)`. */
 export class E2BApi extends Context.Service<E2BApi, {
   connect(sandboxId: string, options: { timeoutMs: number; requestTimeoutMs: number }): Effect.Effect<E2BSdkSandbox, SandboxError>;
   create(template: string, options: SandboxOpts): Effect.Effect<E2BSdkSandbox, SandboxError>;
@@ -115,7 +111,6 @@ export interface E2BCommandResult {
   readonly stderr: string;
 }
 
-/** Runs `command` as E2B's default user. A non-zero exit is a result, not a failure. */
 export const runE2BCommand = Effect.fnUntraced(function* (
   sdk: E2BSdkSandbox,
   command: string,
@@ -140,10 +135,6 @@ export const runE2BCommand = Effect.fnUntraced(function* (
   });
 });
 
-/**
- * The sandbox's secret manifest as command environment entries. A missing
- * manifest is empty; an unreadable one fails.
- */
 export const e2bCommandEnvironment = Effect.fnUntraced(function* (sdk: E2BSdkSandbox) {
   const raw = yield* Effect.tryPromise({
     try: async () => {
@@ -174,7 +165,6 @@ function commandOutput(stdout: string, stderr: string): string {
   return [stdout, stderr].filter(Boolean).join(stderr && stdout ? "\n" : "");
 }
 
-/** Where the E2B recorder writes recording `id`: its video and its metadata JSON. */
 export function e2bRecordingFiles(id: string) {
   if (!RECORDING_ID_PATTERN.test(id)) {
     throw new Error("Invalid E2B recording ID.");
@@ -187,7 +177,6 @@ const recordingFiles = (sandboxId: string, id: string) =>
     ? Effect.succeed(e2bRecordingFiles(id))
     : Effect.fail(refused(sandboxId, "Invalid E2B recording ID."));
 
-/** Runs an autopr-desktop subcommand, failing with its stderr or `failure`. */
 const desktopCommand = Effect.fnUntraced(function* (
   sdk: E2BSdkSandbox,
   args: string,
@@ -199,10 +188,6 @@ const desktopCommand = Effect.fnUntraced(function* (
 const requireSuccess = (sandboxId: string, failure: string) => (result: E2BCommandResult) =>
   result.exitCode === 0 ? Effect.succeed(result) : Effect.fail(failed(sandboxId, result.stderr || failure));
 
-/**
- * The gateway's base64url HMAC-SHA256 of `value`. Web Crypto keeps this module
- * free of Node imports; the mobile app type-checks it through the backend.
- */
 const previewSignature = (sandboxId: string, secret: string, value: string) =>
   Effect.tryPromise({
     try: async () => {
@@ -214,7 +199,6 @@ const previewSignature = (sandboxId: string, secret: string, value: string) =>
     catch: (cause) => new SandboxError({ provider: "e2b", sandboxId, reason: new SandboxProviderFailure({ message: errorMessage(cause), cause }) }),
   });
 
-/** A signed URL through the sandbox's preview gateway, restarting the gateway when it is down. */
 export const e2bPreviewUrl = Effect.fnUntraced(function* (
   sdk: E2BSdkSandbox,
   port: number,
@@ -244,7 +228,6 @@ export const e2bPreviewUrl = Effect.fnUntraced(function* (
   return `https://${sdk.getHost(E2B_PREVIEW_GATEWAY_PORT)}/v1/${expiresAt}/${port}/${signature}`;
 });
 
-/** The autopr-desktop supervisor, driven through commands. */
 function e2bComputerUse(sdk: E2BSdkSandbox): ComputerUseApi {
   return {
     start: desktopCommand(sdk, "start", 120_000).pipe(
@@ -283,7 +266,6 @@ const readRecording = Effect.fnUntraced(function* (sdk: E2BSdkSandbox, recording
   );
 });
 
-/** ffmpeg recordings of the desktop, with metadata beside each video. */
 function e2bRecordings(box: E2BSdkSandbox): SandboxRecordings {
   return {
     start: Effect.fnUntraced(function* (label?: string) {
@@ -383,7 +365,6 @@ function e2bNetwork(allowList: string) {
   return { allowPublicTraffic: true, ...(allowOut.length > 0 ? { allowOut } : {}) };
 }
 
-/** Commands as E2B's default user, with the secret manifest under `env`. */
 function e2bShell(sdk: E2BSdkSandbox): NativeShell {
   return {
     exec: Effect.fnUntraced(function* (command, options = {}) {
@@ -397,14 +378,9 @@ function e2bShell(sdk: E2BSdkSandbox): NativeShell {
   };
 }
 
-/**
- * Attaches Sandbox SDK as the e2b user, who owns Autopr's repositories and
- * desktop, with the sandbox's current secret manifest in every command's env.
- */
 function e2bAttach(sdk: E2BSdkSandbox, desktop: SandboxDesktop) {
   return Effect.suspend(() => attachNativeSandbox("e2b", e2b(), sdk.sandboxId, {
     user: "e2b",
-    // Sandbox SDK's exec hook takes a Promise.
     environment: () => Effect.runPromise(e2bCommandEnvironment(sdk).pipe(Effect.mapError(underlyingFailure))),
     files: {
       write: async (_id, path, data) => {
@@ -417,13 +393,11 @@ function e2bAttach(sdk: E2BSdkSandbox, desktop: SandboxDesktop) {
       },
     },
   })).pipe(
-    // E2B's SDK connection changes its timeout. Restore Autopr's idle window.
     Effect.tap(desktop.refreshActivity),
     Effect.withSpan("E2BSandboxes.attach"),
   );
 }
 
-/** An E2B sandbox. Its metadata holds the labels and name it was created with. */
 function e2bHandle(sdk: E2BSdkSandbox, info: { name?: string; templateId?: string; metadata?: Record<string, string> }): SandboxHandle {
   const labels = info.metadata ?? {};
   const desktop = e2bDesktop(sdk);
@@ -439,9 +413,7 @@ function e2bHandle(sdk: E2BSdkSandbox, info: { name?: string; templateId?: strin
   };
 }
 
-/** E2B sandboxes: created from the CUA template, paused with memory on stop, resumed on connect. */
 export class E2BSandboxes extends Context.Service<E2BSandboxes, SandboxDriver & {
-  /** E2B's view of a sandbox, including its size and run window, or none once it no longer exists. */
   info(sandboxId: string): Effect.Effect<Option.Option<E2BSandboxInfo>, SandboxError>;
 }>()("@autopr/agent/sandbox/E2BSandboxes") {
   static readonly layerNoDeps = Layer.effect(E2BSandboxes, Effect.gen(function* () {
@@ -456,7 +428,6 @@ export class E2BSandboxes extends Context.Service<E2BSandboxes, SandboxDriver & 
       ], { concurrency: "unbounded" });
       return e2bHandle(sdk, info);
     });
-    // Connecting resumes a paused sandbox; a connection is reused for a few seconds.
     const connections = yield* Cache.makeWith(connect, {
       capacity: E2B_MAX_CACHED_SANDBOXES,
       timeToLive: (exit) => Exit.isSuccess(exit) ? E2B_CONNECTION_CACHE : Duration.zero,
@@ -493,7 +464,6 @@ export class E2BSandboxes extends Context.Service<E2BSandboxes, SandboxDriver & 
           reason: new SandboxRuntimeNotStartedError(info.state),
         });
       }
-      // Connecting normally renews the timeout. Status polling must not keep an idle VM alive.
       const sdk = yield* api.connect(sandboxId, { timeoutMs: 0, requestTimeoutMs: E2B_REQUEST_TIMEOUT_MS });
       return e2bHandle(sdk, info);
     });

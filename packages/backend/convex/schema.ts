@@ -151,8 +151,6 @@ export default defineSchema({
     triggerSessionLastEventId: v.optional(v.string()),
     agentSessionPersistenceTokenHashes: v.optional(v.array(v.string())),
     agentRunIssue: v.optional(runIssueValidator),
-    // Kept during the Trigger.dev rollout so threads written by in-flight
-    // Vercel Workflow runs remain readable.
     workflowIssue: v.optional(v.object({
       workflowRunId: v.string(),
       stepName: v.optional(v.string()),

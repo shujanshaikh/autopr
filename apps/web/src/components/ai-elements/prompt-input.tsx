@@ -90,7 +90,6 @@ function usePromptInputController() {
   return ctx;
 }
 
-/** Holds the prompt text and attachments so controls outside `PromptInput` can read them. */
 export const PromptInputProvider = ({ children }: PropsWithChildren) => {
   const [textInput, setTextInput] = useState("");
   const clearInput = useCallback(() => setTextInput(""), []);
@@ -204,7 +203,6 @@ export const PromptInputProvider = ({ children }: PropsWithChildren) => {
   );
 };
 
-// Inside a PromptInput, `add` only accepts files matching its `accept`.
 const LocalAttachmentsContext = createContext<AttachmentsContext | null>(null);
 
 export const usePromptInputAttachments = () => {
@@ -319,7 +317,6 @@ export const PromptInput = ({
       if (event.currentTarget.files) {
         add(event.currentTarget.files);
       }
-      // Reset so the same file can be picked again after it was removed.
       event.currentTarget.value = "";
     },
     [add]
@@ -355,7 +352,6 @@ export const PromptInput = ({
         clearInputs();
         await result;
       } catch {
-        // Keep the inputs so the user can retry.
       }
     },
     [controller, files, onSubmit, clearAttachments]

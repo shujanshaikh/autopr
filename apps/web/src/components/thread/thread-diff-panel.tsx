@@ -59,8 +59,6 @@ function createTerminalTab(): ThreadDiffPanelVisibleTab {
   };
 }
 
-// Listed in "Open in workspace" order. `label`/`icon` name an open tab,
-// `menuLabel` the "+" menu, and `title`/`pickerIcon`/`description` the picker.
 const PANEL_TAB_KINDS: Array<{
   kind: ThreadDiffPanelTabKind;
   label: string;
@@ -131,7 +129,6 @@ export function ThreadDiffPanel({
   const resizeCleanupRef = useRef<(() => void) | undefined>(undefined);
   const panelResizeObserverRef = useRef<ResizeObserver | undefined>(undefined);
   const project = useQuery(api.projects.get, { projectId });
-  // Sandbox SDK providers have no desktop, terminal previews, or project env vars.
   const sdkProject = project !== undefined && project !== null && !isNativeSandboxProvider(project.sandboxProvider);
   const surfacePickerItems = sdkProject
     ? PANEL_TAB_KINDS.filter((item) => item.kind === "diff" || item.kind === "pull-request")
@@ -634,7 +631,6 @@ export function ThreadDiffPanel({
               </div>
             </div>
           ) : null}
-
 
         </header>
 

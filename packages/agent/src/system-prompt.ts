@@ -76,11 +76,6 @@ export interface ProjectInstructionFile {
   content: string;
 }
 
-/**
- * Inputs for the system prompt. Everything here should be stable for a thread
- * so the cached prompt prefix (tools, then instructions) stays byte-identical
- * across runs. Per-run values belong in the setup context instead.
- */
 export interface BuildSystemPromptOptions {
   sandboxProvider: SandboxProvider;
   modelId: string;
@@ -89,14 +84,12 @@ export interface BuildSystemPromptOptions {
   appendSystemPrompt: string;
 }
 
-/** Inputs for the setup message that opens every run, after the cached system prompt. */
 export interface BuildSetupContextOptions {
   cwd: string;
   sandboxProvider: SandboxProvider;
   sandboxId: string;
   sandboxName?: string;
   snapshot?: string;
-  /** Per-run facts such as repository, branch, or IDs, one per line. */
   runContext?: string;
   contextFiles: ProjectInstructionFile[];
   now?: Date;
@@ -158,14 +151,12 @@ ${formatGuidelines(selectedTools)}
 ${append}`;
 }
 
-/** Builds the per-run environment block and untrusted project instructions. */
 export function buildSandboxAgentSetupContext(options: BuildSetupContextOptions): string {
   return [formatSandboxEnvironment(options), formatProjectContext(options.contextFiles)]
     .filter(Boolean)
     .join("\n\n");
 }
 
-/** How many leading messages withSandboxAgentSetupContext adds; compaction keeps them verbatim. */
 export const SETUP_CONTEXT_MESSAGES = 1;
 
 export function withSandboxAgentSetupContext(messages: ModelMessage[], setupContext: string): ModelMessage[] {

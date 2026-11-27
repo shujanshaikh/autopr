@@ -14,7 +14,6 @@ export type TriggerAgentRunLookup =
   | { status: "not-found" }
   | { status: "mismatch" };
 
-/** A Trigger.dev SDK call failed; `status` is the HTTP status Trigger.dev answered with. */
 export class TriggerError extends Schema.TaggedError<TriggerError>()("TriggerError", {
   message: Schema.String,
   status: Schema.optional(Schema.Number),
@@ -33,14 +32,11 @@ export class TriggerError extends Schema.TaggedError<TriggerError>()("TriggerErr
   }
 }
 
-/** Calls the Trigger.dev SDK, which reads its credentials from the environment. */
 export const triggerCall = <A>(evaluate: (signal: AbortSignal) => PromiseLike<A>) =>
   Effect.tryPromise({ try: evaluate, catch: (cause) => TriggerError.fromCause(cause) });
 
-/** Trigger.dev agent runs: reads them, a missing run being none, and cancels them. */
 export class TriggerRuns extends Context.Service<TriggerRuns, {
   retrieve(runId: string): Effect.Effect<Option.Option<TriggerAgentRun>, TriggerError>;
-  /** Cancels a run; one Trigger.dev no longer knows counts as cancelled. */
   cancel(runId: string): Effect.Effect<void, TriggerError>;
 }>()("@autopr/web/lib/trigger-agent-run-server/TriggerRuns") {
   static readonly layer = Layer.succeed(TriggerRuns, TriggerRuns.of({
@@ -57,7 +53,6 @@ export class TriggerRuns extends Context.Service<TriggerRuns, {
   }));
 }
 
-/** Finds an agent run of this thread; a run of another task or thread is a `mismatch`. */
 export const lookupTriggerAgentRun = Effect.fn("lookupTriggerAgentRun")(function* (
   runId: string,
   thread: { projectId: string; threadId: string },
@@ -70,15 +65,12 @@ export const lookupTriggerAgentRun = Effect.fn("lookupTriggerAgentRun")(function
   return { status: "found", run: run.value } satisfies TriggerAgentRunLookup;
 });
 
-/** Settles the thread with how its run ended: a failure is recorded as the run's issue, anything else just finishes it. */
 export const reconcileThreadWithTriggerRun = Effect.fn("reconcileThreadWithTriggerRun")(function* (
   threadId: string,
   runId: string,
   run: TriggerAgentRun | null,
 ) {
   const convex = yield* ConvexServer;
-  // Trigger marks CANCELED as both completed and failed. Cancellation is a
-  // user-controlled terminal state, not an agent failure to surface.
   if (run?.isFailed && !run.isCancelled) {
     yield* convex.mutation(api.threads.recordAgentRunIssue, {
       threadId,
@@ -110,7 +102,6 @@ function stackSummary(stackTrace: string | undefined): string | undefined {
     .find((line) => EXCEPTION_HEADER.test(line));
 }
 
-/** Prefer the task's root exception over Trigger.dev's generic wrapper text. */
 export function triggerRunFailureMessage(error: TriggerRunError | undefined): string {
   const message = error?.message?.trim();
   const generic =

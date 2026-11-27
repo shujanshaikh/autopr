@@ -41,7 +41,6 @@ export function useThreadData(projectId: string, threadId: string) {
 
   const messages = useMemo(() => (stored ?? []).map((message) => {
     const blob = assistantBlobRequest(message);
-    // Convex stores parts untyped; they are the UIMessage parts the agent task wrote.
     const parts: UIMessage["parts"] = message.parts;
     return { ...message, parts: blob ? hydrated[assistantBlobKey(blob)] ?? parts : parts };
   }), [hydrated, stored]);

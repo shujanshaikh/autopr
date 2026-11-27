@@ -18,7 +18,6 @@ const flow = { url: "https://auth.example.com/authorize", state: "state-1", code
 
 const action = (request: FakeRequest) => (request.body as { action?: string } | undefined)?.action;
 
-/** A web app that answers each auth action; `refresh` waits for the test to answer it. */
 const authRoutes = (refresh: Deferred.Deferred<Response>, refreshRequested?: Deferred.Deferred<void>): FakeHandler =>
   (request) => {
     switch (action(request)) {
@@ -101,8 +100,6 @@ describe("Session generations", () => {
         const session = yield* Session;
         yield* restored;
 
-        // Refresh A succeeds, but its keychain write stalls before it lands,
-        // so sign-out and a fresh sign-in queue their writes behind it.
         const refreshing = yield* Effect.forkChild(session.accessToken(true));
         yield* Deferred.await(requested);
         keychain.holdNextWrite = { reached, gate };
@@ -112,7 +109,6 @@ describe("Session generations", () => {
         const signingOut = yield* Effect.forkChild(session.signOut);
         const signingIn = yield* Effect.forkChild(session.signIn);
         yield* awaitAuthState((state) => state.session?.user.id === "user-b");
-        // Give the newer writes every chance to land before the stalled one does.
         yield* Effect.repeat(Effect.yieldNow, { times: 20 });
 
         yield* Deferred.succeed(gate, undefined);
@@ -124,7 +120,6 @@ describe("Session generations", () => {
         assert.strictEqual(state.session?.user.id, "user-b");
         assert.isNull(state.error);
         assert.deepStrictEqual(keychain.storedSession(), sessionB);
-        // The sign-out write was queued behind the stalled one; by its turn a newer sign-in owned the keychain.
         assert.deepStrictEqual(keychain.sessionWrites, [refreshedA, sessionB]);
       }).pipe(Effect.provide(layerTestSession({ keychain, handler: authRoutes(refresh, requested) })));
     });
@@ -168,7 +163,6 @@ describe("Session generations", () => {
         keychain.holdNextWrite = { reached, gate };
         const signingIn = yield* Effect.forkChild(session.signIn);
         yield* Deferred.await(reached);
-        // Interrupting waits for the write in flight, so it runs alongside.
         const interrupting = yield* Effect.forkChild(Fiber.interrupt(signingIn));
 
         const signingOut = yield* Effect.forkChild(session.signOut);

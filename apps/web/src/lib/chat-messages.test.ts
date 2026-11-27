@@ -344,7 +344,6 @@ describe("chat message persistence helpers", () => {
 
     expect(parts[0]).toMatchObject({ toolName: "run", output: { text: "OK exit=0 0.1s\noutput:\n/repo" } });
 
-    // The SDK's tools turn their `{ text }` output into the model's text, as here.
     const run = tool({
       inputSchema: z.object({ command: z.string() }),
       toModelOutput: ({ output }: { output: { text: string } }) => ({ type: "text" as const, value: output.text }),

@@ -76,7 +76,6 @@ describe("CodexClient", () => {
       assert.strictEqual(headers.get("openai-beta"), "responses=experimental");
       assert.strictEqual(headers.get("originator"), "codex_cli_rs");
       assert.strictEqual(headers.get("accept"), "text/event-stream");
-      // The ChatGPT backend gates models on client_version — it must be sent.
       assert.strictEqual(call?.url, "https://chatgpt.com/backend-api/codex/responses?client_version=0.157.1");
 
       const body = JSON.parse(yield* bodyOf(call));

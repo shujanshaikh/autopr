@@ -10,7 +10,6 @@ function readStoredSet(storageKey: string) {
   }
 }
 
-/** A set of "viewed" ids kept in localStorage under `storageKey`; storage failures only lose the marks. */
 export function useViewedSet(storageKey: string) {
   const [viewed, setViewed] = useState(() => readStoredSet(storageKey));
 
@@ -18,7 +17,6 @@ export function useViewedSet(storageKey: string) {
     try {
       window.localStorage.setItem(storageKey, JSON.stringify([...viewed]));
     } catch {
-      // Private mode or a full quota: keep the marks for this session only.
     }
   }, [storageKey, viewed]);
 

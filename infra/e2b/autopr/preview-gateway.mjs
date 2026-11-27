@@ -27,8 +27,6 @@ function previewSecret() {
   }
 
   try {
-    // Hard-linking a completed candidate publishes the first secret atomically
-    // without allowing a concurrent starter to replace it.
     linkSync(temporaryFile, secretFile);
   } catch (error) {
     if (error?.code !== "EEXIST") throw error;

@@ -22,13 +22,11 @@ import { AgentGrantContextFields, agentGrants, cachedUntilFailure, vaultStore } 
 
 export type CodexResponsesModel = ReturnType<ReturnType<typeof createChatGPTProxyProvider>["responses"]>;
 
-/** Codex is not connected, not usable for the request, or not configured. `status` is what API routes answer. */
 export class CodexConnectionError extends Schema.TaggedError<CodexConnectionError>()("CodexConnectionError", {
   message: Schema.String,
   status: Schema.Number,
 }) {}
 
-/** A ChatGPT package store over WorkOS Vault. */
 const chatGPTVaultStore = <S extends Schema.Codec<unknown, unknown>>(scope: string, schema: S) =>
   Effect.map(Effect.context<WorkOSClient>(), (context): Store<S["Type"]> => {
     const store = vaultStore(scope, schema);
@@ -45,7 +43,6 @@ const chatGPTVaultStore = <S extends Schema.Codec<unknown, unknown>>(scope: stri
     };
   });
 
-/** Session cookies are signed and tokens encrypted with `LWC_SECRET`; production refuses to run without one. */
 const CipherLayer = Layer.unwrap(Effect.gen(function* () {
   const secret = yield* Config.option(
     Config.Redacted("LWC_SECRET").pipe(Config.orElse(() => Config.Redacted("LOGIN_WITH_CHATGPT_SECRET"))),
@@ -57,11 +54,6 @@ const CipherLayer = Layer.unwrap(Effect.gen(function* () {
   return Option.match(secret, { onNone: () => SessionCipher.layerEphemeral, onSome: SessionCipher.layer });
 }));
 
-/**
- * The `/api/chatgpt/*` backend: sessions and the `/responses` rate limit in
- * WorkOS Vault, origin and model policy from `LWC_*` settings. Requires
- * `WorkOSClient` and an `HttpClient`.
- */
 export const ChatGPTLayer = ChatGPTHandler.layer.pipe(
   Layer.provide([
     Layer.effect(SessionStore, chatGPTVaultStore("session", StoredSession)),
@@ -81,7 +73,6 @@ export const codexAgentGrants = agentGrants(
   { label: "Codex", rejected: (message) => new CodexConnectionError({ message, status: 401 }) },
 );
 
-/** A request carrying only `cookieHeader`, which selects the ChatGPT session. */
 function authRequestFromCookieHeader(cookieHeader: string) {
   return new Request(`http://autopr.local${BASE_PATH}/session`, { headers: { cookie: cookieHeader } });
 }
@@ -90,11 +81,6 @@ export type CodexResponsesModelCredentials =
   | { chatgptCookieHeader: string; credentialsGrantId?: never }
   | { credentialsGrantId: string; credentialsGrantContext: AgentGrantContext; chatgptCookieHeader?: never };
 
-/**
- * A model whose requests run through the ChatGPT handler as the credential's
- * session. A grant is redeemed on the first request, once; a failed redemption
- * is retried by the next request.
- */
 export const createCodexResponsesModel = Effect.fn("createCodexResponsesModel")(function* (
   options: { modelId: string; reasoningEffort: string } & CodexResponsesModelCredentials,
 ) {
@@ -109,7 +95,6 @@ export const createCodexResponsesModel = Effect.fn("createCodexResponsesModel")(
 
   return createChatGPTProxyProvider({
     basePath: BASE_PATH,
-    // The AI SDK calls this outside Effect; each call runs the handler with the session's cookie.
     fetch: (async (input, init) =>
       makeProxyFetch(authRequestFromCookieHeader(await run(sessionCookieHeader)), handle)(input, init)) as typeof fetch,
     headers: { [REASONING_EFFORT_HEADER]: options.reasoningEffort },

@@ -48,11 +48,6 @@ function refersToSameFile(toolPath: string, workspacePath: string) {
     || normalizedToolPath.endsWith(`/${normalizedWorkspacePath}`);
 }
 
-/**
- * Keeps persisted per-message diffs clickable while filling any gaps from the
- * current workspace status. Older stored messages may not retain raw tool diff
- * metadata, but Git status remains authoritative for the completed thread.
- */
 export function mergeChangedFilesWithWorkspace(
   changedFiles: ThreadChangedFile[],
   workspaceFiles: GitChangedFile[],
@@ -69,8 +64,6 @@ export function mergeChangedFilesWithWorkspace(
       refersToSameFile(summary.file, workspaceFile.path)
     );
     if (matchingSummary) {
-      // Prefer the repository-relative path and Git's final line counts. Tool
-      // counts can double-count a file that was edited more than once.
       matchingSummary.file = workspaceFile.path;
       matchingSummary.additions = workspaceFile.additions ?? matchingSummary.additions;
       matchingSummary.deletions = workspaceFile.deletions ?? matchingSummary.deletions;
@@ -118,7 +111,6 @@ export type ThreadDiffSearch = {
   endSide?: DiffSide;
 };
 
-// The router JSON-parses search values, so line numbers arrive as numbers.
 function positiveLineNumber(value: unknown) {
   const parsed = typeof value === "number"
     ? value
@@ -130,7 +122,6 @@ function diffSide(value: unknown): DiffSide | undefined {
   return value === "additions" || value === "deletions" ? value : undefined;
 }
 
-/** Reads the diff deep link that the code view writes into the thread URL. */
 export function parseThreadDiffSearch(search: Record<string, unknown>): ThreadDiffSearch {
   if (typeof search.diff !== "string" || search.diff.length === 0) return {};
   const parsed: ThreadDiffSearch = {
@@ -170,7 +161,6 @@ export function createThreadDiffCodeViewItem(
         return { id: entry.id, type: "diff", fileDiff, collapsed, version };
       }
     } catch {
-      // Fall through to full contents or a lightweight unavailable item.
     }
   }
 
@@ -242,7 +232,6 @@ function patchLines(patch: string, side: "additions" | "deletions") {
       }
     }
   } catch {
-    // The fallback below will explain that stored source content is unavailable.
   }
   return lines;
 }

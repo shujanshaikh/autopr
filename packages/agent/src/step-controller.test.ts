@@ -89,7 +89,6 @@ describe("agent step controller", () => {
     }));
     expect(detectRepeatedToolLoop(distinct)).toBeUndefined();
 
-    // Output that only looks like replay metadata is the command's own output.
     const lookalikes = [0, 1, 2, 3, 4].map((index) => toolStep({
       toolName: "run",
       input: { command: "./queue next" },

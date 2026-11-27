@@ -15,7 +15,6 @@ export interface ThreadGitActionResolution {
   actions: Record<ThreadGitAction, ThreadGitActionAvailability>;
 }
 
-/** Every thread Git action, in menu order. */
 export const threadGitActionLabels: Record<ThreadGitAction, string> = {
   commit: "Commit",
   push: "Push",

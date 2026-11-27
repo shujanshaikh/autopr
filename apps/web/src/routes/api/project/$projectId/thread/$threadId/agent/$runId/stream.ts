@@ -4,7 +4,6 @@ import { Effect } from "effect";
 import { ApiError, loadThread, runRoute, searchParams } from "#/lib/api-route-server";
 import { agentRunStreamResponse } from "#/lib/trigger-agent-stream-server";
 
-/** The chunk index a reconnect resumes from; anything but a non-negative integer is invalid. */
 function parseStartIndex(value: string | undefined) {
   if (value === undefined) return 0;
   const startIndex = Number.parseInt(value, 10);

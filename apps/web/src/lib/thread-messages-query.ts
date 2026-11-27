@@ -45,10 +45,6 @@ function messageLoadReducer(state: MessageLoadState, action: MessageLoadAction):
   }
 }
 
-/**
- * Thread messages with R2-stored assistant parts filled in. While new blobs load,
- * `initialMessages` keeps the last complete list so the chat does not flash empty.
- */
 export function useThreadMessages(threadId: string, enabled: boolean) {
   const dbMessages = useQuery(api.messages.listByThread, enabled ? { threadId } : "skip");
   const hydrateAssistantParts = useAction(api.messages.hydrateAssistantParts);

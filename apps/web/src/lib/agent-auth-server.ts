@@ -8,7 +8,6 @@ import { createCodexAgentModelOptions } from "#/lib/codex-auth-server";
 import { createGrokAgentModelOptions } from "#/lib/grok-auth-server";
 import type { AgentModelOptions, AgentTaskId } from "#/lib/trigger-agent-contract";
 
-/** The model options a run of the signed-in user starts with, holding a grant for its provider credentials. */
 export const createAgentModelOptions = Effect.fn("createAgentModelOptions")(function* <TTaskId extends AgentTaskId>(
   request: Request,
   provider: AgentProvider | undefined,

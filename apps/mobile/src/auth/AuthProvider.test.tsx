@@ -25,7 +25,6 @@ function AuthProbe() {
   return null;
 }
 
-/** The app's services on a fake device and web app, signed in as user A. */
 function testRuntime() {
   const keychain = new TestKeychain();
   keychain.items.set(SESSION_KEY, JSON.stringify(sessionJson("a")));

@@ -55,7 +55,6 @@ export function selectAgentModel(
   return codexDefault ?? selectProviderModel(options, "xai");
 }
 
-/** The requested effort when the model supports it, otherwise the provider's default. */
 export function selectAgentReasoningEffort(
   selection: AgentModelSelection | undefined,
   requested: string | undefined,

@@ -28,28 +28,23 @@ import { Effect, Redacted, Schema } from "effect";
 import { ConvexServer } from "#/lib/convex-server";
 import { redactGitDiagnostic } from "#/lib/git-diagnostics";
 
-/** Git refused to switch or update a branch: local changes, divergence, or a worktree in the way. */
 export class SandboxGitConflictError extends Schema.TaggedError<SandboxGitConflictError>()("SandboxGitConflictError", {
   message: Schema.String,
 }) {}
 
-/** A Git step failed with a user-facing message; `diagnostics` is Git's redacted output. */
 export class SandboxGitCommandError extends Schema.TaggedError<SandboxGitCommandError>()("SandboxGitCommandError", {
   message: Schema.String,
   diagnostics: Schema.optional(Schema.String),
 }) {}
 
-/** There is nothing to commit or push. */
 export class SandboxNoChangesError extends Schema.TaggedError<SandboxNoChangesError>()("SandboxNoChangesError", {
   message: Schema.String,
 }) {}
 
-/** Any other Git failure in a sandbox repository. The message is redacted. */
 export class SandboxGitError extends Schema.TaggedError<SandboxGitError>()("SandboxGitError", {
   message: Schema.String,
 }) {}
 
-/** What `SandboxRepo.git` fails with. */
 export type GitCommandFailure = SandboxGitConflictError | SandboxGitCommandError | SandboxGitError | SandboxError;
 
 const COMMAND_TIMEOUT_SECONDS = 120;
@@ -59,7 +54,6 @@ const GIT_ENV = { GIT_TERMINAL_PROMPT: "0" };
 
 type CommandResult = Parameters<typeof sandboxCommandOutput>[0] & { exitCode: number };
 
-/** How a repository reaches its sandbox: commands, and files for the credential helper. */
 interface SandboxShell {
   exec(command: string, options: { cwd: string; env?: Record<string, string>; timeoutSeconds: number }): Effect.Effect<CommandResult, SandboxError>;
   writeFile(path: string, contents: string): Effect.Effect<void, SandboxError>;
@@ -76,7 +70,6 @@ const providerCall = <A>(sandbox: SandboxHandle, operation: () => PromiseLike<A>
     }),
   });
 
-/** A connected sandbox, through Sandbox SDK. A command without an exit code timed out. */
 function connectedShell({ sandbox, sdk }: SandboxConnection): SandboxShell {
   const session = { provider: sandbox.provider, sandbox, sdk, workDir: "/" };
   return {
@@ -89,10 +82,6 @@ function connectedShell({ sandbox, sdk }: SandboxConnection): SandboxShell {
   };
 }
 
-/**
- * An inspected sandbox, through its provider's own API. Attaching Sandbox SDK
- * would start a sandbox that stopped meanwhile and renew E2B's idle timer.
- */
 function inspectedShell({ nativeShell }: SandboxHandle): SandboxShell {
   return {
     exec: (command, options) =>
@@ -102,18 +91,11 @@ function inspectedShell({ nativeShell }: SandboxHandle): SandboxShell {
   };
 }
 
-/** Runs a helper command in /tmp; a non-zero exit fails with `failureMessage`. */
 const helperCommand = Effect.fnUntraced(function* (shell: SandboxShell, command: string, failureMessage: string) {
   const result = yield* shell.exec(command, { cwd: "/tmp", timeoutSeconds: HELPER_TIMEOUT_SECONDS });
   if (result.exitCode !== 0) return yield* new SandboxGitError({ message: failureMessage });
 });
 
-/**
- * Lends `use` a Git environment that authenticates to GitHub with `token`
- * through a short-lived askpass helper. The token never reaches Git config
- * or the Git process environment. The helper is removed afterwards, and a
- * failed removal fails the operation.
- */
 function withEphemeralGitAuth<A, E, R>(
   shell: SandboxShell,
   token: Redacted.Redacted<string> | undefined,
@@ -160,34 +142,25 @@ function withEphemeralGitAuth<A, E, R>(
 
 export interface GitResult {
   readonly exitCode: number;
-  /** stdout alone, for machine-readable values. */
   readonly stdout: string;
-  /** stdout and stderr together, for diagnostics and human-readable values. */
   readonly output: string;
 }
 
 export interface GitOptions {
   readonly cwd?: string;
   readonly env?: Record<string, string>;
-  /** Return a non-zero exit instead of failing. */
   readonly allowFailure?: boolean;
-  /** Fail with a `SandboxGitCommandError` with this message and redacted diagnostics. */
   readonly failureMessage?: string;
 }
 
-/** One Git checkout inside a sandbox. Open it once per request and pass it to the operations below. */
 export interface SandboxRepo {
   readonly path: string;
-  /** Runs a shell command, from the checkout unless `cwd` says otherwise. */
   run(command: string, options?: Pick<GitOptions, "cwd" | "env">): Effect.Effect<GitResult, SandboxError>;
-  /** Runs `git <args>`; a non-zero exit fails with a command, conflict, or Git error. */
   git(args: string, options?: GitOptions): Effect.Effect<GitResult, GitCommandFailure>;
-  /** Lends `use` a Git environment that can authenticate to GitHub with `token`. */
   withGitAuth<A, E, R>(
     token: Redacted.Redacted<string> | undefined,
     use: (env: Record<string, string>) => Effect.Effect<A, E, R>,
   ): Effect.Effect<A, E | SandboxError | SandboxGitError, R>;
-  /** `output` without credentials, including every token lent so far. */
   redact(output: string): string;
 }
 
@@ -232,41 +205,30 @@ function sandboxRepo(path: string, shell: SandboxShell): SandboxRepo {
   };
 }
 
-/** Where a sandbox repository lives. */
 export interface SandboxRepoLocation {
   readonly sandboxId: string;
   readonly sandboxProvider: SandboxProvider;
   readonly path: string;
 }
 
-/** Opens a repository for changes, starting its sandbox when needed. */
 export const openSandboxRepo = Effect.fn("openSandboxRepo")(function* (location: SandboxRepoLocation) {
   const connection = yield* Sandboxes.use((sandboxes) =>
     sandboxes.connect({ provider: location.sandboxProvider, sandboxId: location.sandboxId }));
   return sandboxRepo(location.path, connectedShell(connection));
 });
 
-/**
- * Opens a repository for passive reads, which must not start a stopped
- * sandbox: a stopped one fails with the `SandboxRuntimeNotStartedError` reason.
- */
 export const openStartedSandboxRepo = Effect.fn("openStartedSandboxRepo")(function* (location: SandboxRepoLocation) {
   const sandbox = yield* Sandboxes.use((sandboxes) =>
     sandboxes.inspect({ provider: location.sandboxProvider, sandboxId: location.sandboxId }));
   return sandboxRepo(location.path, inspectedShell(sandbox));
 });
 
-/** A project's main checkout; a repository name with no usable characters fails. */
 export const projectRepoPath = (project: Parameters<typeof projectRepositoryPath>[0]) =>
   Effect.try({
     try: () => projectRepositoryPath(project),
     catch: (cause) => new SandboxGitError({ message: cause instanceof Error ? cause.message : "Invalid repository name." }),
   });
 
-/**
- * Creates a project's sandbox and clones the repository into it. A failed
- * clone deletes the sandbox, which nothing has bound yet.
- */
 export const createProjectSandbox = Effect.fn("createProjectSandbox")(function* (options: {
   projectId: string;
   cloneUrl: string;
@@ -305,14 +267,12 @@ const currentBranch = (repo: SandboxRepo) =>
 const headSha = (repo: SandboxRepo) =>
   Effect.map(repo.git("rev-parse HEAD"), (result) => result.output.trim());
 
-/** The checkout's branch; a detached HEAD fails. */
 const namedBranch = Effect.fnUntraced(function* (repo: SandboxRepo) {
   const branch = yield* currentBranch(repo);
   if (!branch) return yield* new SandboxGitError({ message: "The sandbox repository is not on a named branch." });
   return branch;
 });
 
-/** Picks `preferred`, or a suffixed variant when a local or remote branch already uses it. */
 const availableBranchName = Effect.fnUntraced(function* (
   repo: SandboxRepo,
   preferred: string,
@@ -330,10 +290,6 @@ const availableBranchName = Effect.fnUntraced(function* (
   return resolveAvailableThreadFeatureBranch(preferred, [...local, ...parseGitRemoteHeadNames(remote.stdout)]);
 });
 
-/**
- * Checks out `branch` in the project's main checkout, recording the switch on
- * the project. A failure restores the previous branch on the record.
- */
 export const switchProjectBranch = Effect.fn("switchProjectBranch")(function* (options: {
   project: Doc<"projects"> & { sandboxId: string; sandboxProvider: SandboxProvider };
   branch: string;
@@ -357,7 +313,6 @@ export const switchProjectBranch = Effect.fn("switchProjectBranch")(function* (o
   })));
 });
 
-/** Checks out a GitHub pull request's head into a thread worktree. `repo` is the project's main checkout. */
 export const checkoutPullRequestWorktree = Effect.fn("checkoutPullRequestWorktree")(function* (repo: SandboxRepo, options: {
   worktreePath: string;
   localBranch: string;
@@ -421,8 +376,6 @@ export const checkoutPullRequestWorktree = Effect.fn("checkoutPullRequestWorktre
       yield* git(`worktree add ${shellQuote(options.worktreePath)} ${shellQuote(options.localBranch)}`);
     }
 
-    // A retry may reuse a branch whose tracking ref was pruned. Refresh it before
-    // restoring the upstream relationship, without resetting local work.
     yield* git(fetchHead);
     yield* git(`branch --set-upstream-to=${shellQuote(`${remoteName}/${options.headBranch}`)} ${shellQuote(options.localBranch)}`);
     const head = (yield* git("rev-parse HEAD", { cwd: options.worktreePath })).output.trim();
@@ -430,13 +383,8 @@ export const checkoutPullRequestWorktree = Effect.fn("checkoutPullRequestWorktre
   }));
 });
 
-// Keep linked-worktree index and object writes inside the same Git CLI
-// process used for validation and commit. Daytona's high-level Git API can
-// stage a linked worktree into an index whose blob objects are not visible
-// to the later CLI commit, which surfaces as `invalid object 100644`.
 const stageChanges = (repo: SandboxRepo) => repo.git("add --all -- .");
 
-/** Stages every change and returns what a commit-message prompt needs. */
 export const prepareCommit = Effect.fn("prepareCommit")(function* (repo: SandboxRepo) {
   const status = (yield* repo.git("status --porcelain")).output.trim();
   if (!status) return yield* new SandboxNoChangesError({ message: "There are no sandbox changes to commit." });
@@ -448,7 +396,6 @@ export const prepareCommit = Effect.fn("prepareCommit")(function* (repo: Sandbox
   return { branch, status, diff: [stat, patch].filter(Boolean).join("\n") };
 });
 
-/** Renames the checkout's branch from `expectedBranch`, to a free variant of `preferredBranch` unless `resolveCollisions` is false. */
 export const renameBranch = Effect.fn("renameBranch")(function* (repo: SandboxRepo, options: {
   expectedBranch: string;
   preferredBranch: string;
@@ -475,7 +422,6 @@ export const renameBranch = Effect.fn("renameBranch")(function* (repo: SandboxRe
   return { branch };
 });
 
-/** Commits the staged changes as the given author; a hook rejection fails with its diagnostics. */
 export const commitStagedChanges = Effect.fn("commitStagedChanges")(function* (repo: SandboxRepo, options: {
   commitMessage: string;
   authorName: string;
@@ -483,8 +429,6 @@ export const commitStagedChanges = Effect.fn("commitStagedChanges")(function* (r
 }) {
   const branch = yield* namedBranch(repo);
 
-  // A resumed operation can enter directly at the commit phase with an index
-  // written by an older deployment. Restaging repairs those missing objects.
   yield* stageChanges(repo);
 
   const stagedFiles = (yield* repo.git("diff --cached --name-only")).output.trim();
@@ -505,7 +449,6 @@ export const commitStagedChanges = Effect.fn("commitStagedChanges")(function* (r
   return { branch, commitSha: yield* headSha(repo), diagnostics: diagnostics || undefined };
 });
 
-/** The checkout's branch, head commit, and whether it has uncommitted changes. */
 export const inspectRepo = Effect.fn("inspectRepo")(function* (repo: SandboxRepo) {
   const [branch, commitSha, status] = yield* Effect.all([
     currentBranch(repo),
@@ -515,7 +458,6 @@ export const inspectRepo = Effect.fn("inspectRepo")(function* (repo: SandboxRepo
   return { branch, commitSha, hasChanges: Boolean(status.output.trim()) };
 });
 
-/** Creates and switches to a free variant of `preferredBranch`, from `baseBranch`. */
 export const createFeatureBranch = Effect.fn("createFeatureBranch")(function* (repo: SandboxRepo, options: {
   baseBranch: string;
   preferredBranch: string;
@@ -539,7 +481,6 @@ export const createFeatureBranch = Effect.fn("createFeatureBranch")(function* (r
   return { branch };
 });
 
-/** Checks the staged changes for whitespace and conflict-marker errors. */
 export const validateStagedChanges = Effect.fn("validateStagedChanges")(function* (repo: SandboxRepo) {
   const result = yield* repo.git("diff --cached --check", { allowFailure: true });
   const diagnostics = repo.redact(result.output);
@@ -549,7 +490,6 @@ export const validateStagedChanges = Effect.fn("validateStagedChanges")(function
   return { diagnostics: diagnostics || undefined };
 });
 
-/** Where a thread pushes when it works on someone else's pull request branch. */
 export interface PushTarget {
   readonly remoteUrl: string;
   readonly remoteBranch: string;
@@ -570,7 +510,6 @@ const inspectRemoteBranch = Effect.fnUntraced(function* (
   return { branch, commitSha, remoteSha: remote.stdout.trim().split(/\s+/)[0] || undefined };
 });
 
-/** Pushes the checkout's commit unless the remote branch already has it, then confirms the remote moved. */
 export const pushBranchIfNeeded = Effect.fn("pushBranchIfNeeded")(function* (repo: SandboxRepo, options: {
   githubToken: Redacted.Redacted<string>;
   target?: PushTarget & { canPush: boolean; isFork: boolean };
@@ -603,7 +542,6 @@ export const pushBranchIfNeeded = Effect.fn("pushBranchIfNeeded")(function* (rep
   return { commitSha, remoteSha: pushed.remoteSha, pushed: true, alreadyPushed: false };
 });
 
-/** The branch's commits and diff against a freshly fetched base, and the repository's PR template. */
 export const readPullRequestContext = Effect.fn("readPullRequestContext")(function* (repo: SandboxRepo, options: {
   baseBranch: string;
   githubToken: Redacted.Redacted<string>;
@@ -639,7 +577,6 @@ export const readPullRequestContext = Effect.fn("readPullRequestContext")(functi
   };
 });
 
-/** Fast-forwards `branch` from its upstream, or from `target` for an imported pull request. */
 export const pullBranch = Effect.fn("pullBranch")(function* (repo: SandboxRepo, options: {
   branch: string;
   githubToken: Redacted.Redacted<string>;

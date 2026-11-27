@@ -25,7 +25,6 @@ function chunkResponse(...chunks: UIMessageChunk[]) {
   });
 }
 
-/** `WebApi` signed in, with the run's stream answered by `responses` in turn. */
 const streaming = (responses: ReadonlyArray<Effect.Effect<Response, Error>>) => {
   const keychain = new TestKeychain();
   keychain.items.set(SESSION_KEY, JSON.stringify(sessionJson("a")));
@@ -50,7 +49,6 @@ const readRun = (initialMessage?: UIMessage) => {
   return { statuses, messages };
 };
 
-/** Lets response bodies parse, then moves the test clock in small steps. */
 const advance = Effect.fnUntraced(function* (millis: number) {
   const settle = Effect.promise(() => new Promise<void>((resolve) => setTimeout(resolve, 0)));
   for (let elapsed = 0; elapsed < millis; elapsed += 50) {

@@ -16,10 +16,8 @@ export const SubAgentInput = Schema.Struct({
 });
 export type SubAgentInput = typeof SubAgentInput.Type;
 
-/** The sub-agent tool's AI SDK input schema. */
 export const subAgentInputSchema = Schema.toStandardSchemaV1(Schema.toStandardJSONSchemaV1(SubAgentInput));
 
-/** The sub-agent tool refused a task, or the sub-agent failed. */
 export class SubAgentError extends Schema.TaggedError<SubAgentError>()("SubAgentError", {
   message: Schema.String,
   cause: Schema.optional(Schema.Defect()),
@@ -31,11 +29,9 @@ export interface SubAgentRunResult {
 }
 
 export interface SubAgentToolOptions {
-  /** Runs one delegated task; interrupting it cancels the sub-agent. */
   run: (task: SubAgentInput) => Effect.Effect<SubAgentRunResult, SubAgentError>;
 }
 
-/** Delegates bounded tasks to isolated agents, at most four at a time per tool. */
 export const makeSubAgentTool = Effect.fn("makeSubAgentTool")(function* (options: SubAgentToolOptions) {
   const slots = yield* Semaphore.make(MAX_CONCURRENT_SUB_AGENTS);
   const services = yield* Effect.context<never>();

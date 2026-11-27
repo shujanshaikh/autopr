@@ -3,12 +3,10 @@ import { Clock, Effect, Option, Predicate, Schema } from "effect";
 
 export type AgentRunIssue = RunIssue;
 
-/** Provider errors that carry their readable message as `{ error: { message } }`. */
 const NestedError = Schema.Struct({ error: Schema.Struct({ message: Schema.NonEmptyString }) });
 const decodeNestedError = Schema.decodeUnknownOption(NestedError);
 const decodeEmbeddedError = Schema.decodeUnknownOption(Schema.fromJsonString(NestedError));
 
-/** The `{ error: { message } }` JSON object some providers embed in an error message. */
 function embeddedErrorMessage(message: string): Option.Option<string> {
   const jsonStart = message.indexOf("{");
   const jsonEnd = message.lastIndexOf("}");
@@ -18,7 +16,6 @@ function embeddedErrorMessage(message: string): Option.Option<string> {
 
 const property = (error: unknown, key: string) => Predicate.hasProperty(error, key) ? error[key] : undefined;
 
-/** The most readable message an agent failure carries, for the thread and the chat UI. */
 export function displayAgentError(error: unknown): string {
   const message = error instanceof Error ? error.message : String(error);
   return decodeNestedError(error).pipe(
@@ -29,7 +26,6 @@ export function displayAgentError(error: unknown): string {
   );
 }
 
-/** The issue a failed run records on its thread, stamped with the current time. */
 export const agentRunIssueFromError = Effect.fnUntraced(function* (error: unknown, runId: string, attempt: number) {
   const stepName = property(error, "stepName");
   const errorAttempt = property(error, "attempt");

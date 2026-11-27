@@ -17,9 +17,7 @@ const CancelRunRequest = Schema.Struct({
   })),
 });
 
-/** Stops a run and saves the assistant parts the client had streamed before it stopped. */
 const cancelRun = Effect.fn("cancelAgentRun")(function* (params: { projectId: string; threadId: string; runId: string }) {
-  // A missing or unreadable body cancels without saving parts.
   const body = yield* HttpServerRequest.HttpServerRequest.use((request) => request.json).pipe(Effect.orElseSucceed(() => ({})));
   const parsed = Schema.decodeUnknownOption(CancelRunRequest)(body);
   if (Option.isNone(parsed)) return yield* new ApiError({ status: 400, code: "INVALID_CANCEL_REQUEST", message: "Invalid cancel request." });
@@ -50,12 +48,10 @@ const cancelRun = Effect.fn("cancelAgentRun")(function* (params: { projectId: st
     ? ConvexServer.use((convex) => convex.action(api.messages.patchAssistant, {
         threadId,
         assistantMessageId: assistantMessage.id,
-        // Client-streamed parts: the sanitizer keeps only the parts it recognizes.
         parts: sanitizeStoppedAssistantParts(assistantMessage.parts as UIMessage["parts"]),
         metadata: assistantMessage.metadata,
       }))
     : Effect.void);
-  // The thread settles whether or not the parts were saved.
   yield* reconcileThreadWithTriggerRun(threadId, runId, latestRun);
   if (Exit.isFailure(saved)) return yield* Effect.failCause(saved.cause);
 

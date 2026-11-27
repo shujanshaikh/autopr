@@ -71,7 +71,6 @@ export function isSettingsTab(value: unknown): value is SettingsTab {
   return SETTINGS_TABS.some((tab) => tab.id === value);
 }
 
-/** Settings as a modal over the workspace. `activeTab` undefined means closed. */
 export function SettingsDialog({
   activeTab,
   onSelect,
@@ -82,7 +81,6 @@ export function SettingsDialog({
   onClose: () => void;
 }) {
   const [search, setSearch] = useState("");
-  // Keep the last tab while the dialog animates out.
   const [shownTab, setShownTab] = useState<SettingsTab>(activeTab ?? "overview");
   if (activeTab && activeTab !== shownTab) setShownTab(activeTab);
   if (!activeTab && search) setSearch("");

@@ -35,9 +35,6 @@ export function shouldUseTriggerSessionTransport(options: {
     return options.currentRunTransport === "session";
   }
 
-  // Runs started before currentRunTransport was introduced can only be
-  // identified by their durable Session history. New runs always persist an
-  // explicit transport before either client tries to reconnect.
   return Boolean(options.sessionCreatedAt);
 }
 
@@ -73,9 +70,6 @@ export async function runTriggerSessionReconnectAttempt(options: {
 
   return {
     error,
-    // AI SDK intentionally resolves resumeStream() when the transport reports
-    // that no stream is currently attachable. That can be a short race while
-    // a durable Trigger turn is still live, so the caller must try again.
     shouldRetry: options.isSessionLive() && !options.isTurnCompleted(),
   };
 }

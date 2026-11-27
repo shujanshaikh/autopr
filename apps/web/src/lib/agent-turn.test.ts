@@ -31,12 +31,10 @@ const context: AgentTurnContext = {
   },
 };
 
-/** The settings the last `makeSandboxTools` call built the tools with. */
 function builtSettings(): { computer?: unknown; subAgent?: false | SubAgentToolOptions } {
   return mocks.makeSandboxTools.mock.calls.at(-1)?.[1];
 }
 
-/** `makeSandboxTools` is mocked, so nothing reads the sandbox services it requires. */
 const withMockedSandbox = <A, E, R>(effect: Effect.Effect<A, E, R>) => effect as Effect.Effect<A, E>;
 
 describe("makeAgentTurnTools", () => {

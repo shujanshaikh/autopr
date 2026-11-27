@@ -61,7 +61,7 @@ Each thread owns a feature branch and, when needed, a git worktree in the sandbo
 
 - Complexity belongs at the adapter boundary. Orchestration stays pure, UI stays dumb.
 - Inferred types over annotations. `any` is the enemy.
-- Comments describe how a thing is used, and move when the code moves. To be used mostly to describe functions, not to annotate every line of behavior.
+- No prose or JSDoc comments in code (`autopr/no-comments` in `vp check` enforces this with a ratchet in `lint/comment-ratchet.json`). Only machine-parsed tooling directives (`@ts-*`, `oxlint-disable*`, `@vitest-environment`, `/// <reference>`) are exempt. Put non-obvious architectural decisions in `docs/adr/` and file issues instead of leaving excuse comments; use `/delete-comment` when auditing or ratcheting comments down.
 - Our users drive agents all day and notice a dropped frame, a lying spinner, and a stale label. No continuously repainting animations; they peg the GPU on high-refresh displays.
 - If a rule here fights the task in front of you, say so loudly and get a human sign-off before breaking it.
 

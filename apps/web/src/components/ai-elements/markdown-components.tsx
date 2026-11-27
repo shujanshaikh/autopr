@@ -2,10 +2,6 @@ import type { ComponentProps, ComponentType } from "react";
 
 import { cn } from "@autopr/ui/lib/utils";
 
-/**
- * Streamdown / react-markdown pass an extra `node` prop to component overrides.
- * It must be stripped before forwarding the rest to the underlying DOM element.
- */
 type WithNode<P> = P & { node?: unknown };
 
 const MarkdownTable = ({
@@ -93,10 +89,6 @@ const MarkdownTd = ({
   />
 );
 
-/**
- * Component overrides to pass to <Streamdown components={…} />. Keeps
- * generated markdown compact so chat output still feels like a coding harness.
- */
 export const markdownComponents: Record<string, ComponentType<any>> = {
   table: MarkdownTable,
   thead: MarkdownThead,

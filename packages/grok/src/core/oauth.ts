@@ -9,19 +9,14 @@ const GROK_OAUTH_SCOPE = "openid profile email offline_access grok-cli:access ap
 const GROK_DEVICE_CODE_GRANT_TYPE = "urn:ietf:params:oauth:grant-type:device_code";
 export const GROK_USER_AGENT = "autopr/0.0.0";
 
-/** How long before expiry a Grok access token counts as expired. */
 export const GROK_TOKEN_REFRESH_SKEW = Duration.minutes(2);
 
-// Errors
-
-/** The user has not approved the device code yet; poll again after the interval. */
 export class AuthorizationPending extends Schema.TaggedError<AuthorizationPending>()("AuthorizationPending", {}) {
   override get message() {
     return "Grok authorization is still pending.";
   }
 }
 
-/** Poll again, but wait five seconds longer between polls from now on (RFC 8628). */
 export class SlowDown extends Schema.TaggedError<SlowDown>()("SlowDown", {}) {
   override get message() {
     return "xAI asked to poll Grok authorization less often.";
@@ -40,7 +35,6 @@ export class DeviceCodeExpired extends Schema.TaggedError<DeviceCodeExpired>()("
   }
 }
 
-/** xAI answered with a non-2xx status that is not a device-flow state. */
 export class ErrorResponse extends Schema.TaggedError<ErrorResponse>()("ErrorResponse", {
   status: Schema.Int,
   code: Schema.optionalKey(Schema.String),
@@ -52,14 +46,12 @@ export class ErrorResponse extends Schema.TaggedError<ErrorResponse>()("ErrorRes
   }
 }
 
-/** xAI answered 2xx with a body that does not hold what the endpoint promises. Carries no cause: the body may hold credentials. */
 export class InvalidResponse extends Schema.TaggedError<InvalidResponse>()("InvalidResponse", {}) {
   override get message() {
     return "returned an unexpected response";
   }
 }
 
-/** The request never got an HTTP response. */
 export class TransportError extends Schema.TaggedError<TransportError>()("TransportError", {
   cause: Schema.Defect(),
 }) {
@@ -68,9 +60,7 @@ export class TransportError extends Schema.TaggedError<TransportError>()("Transp
   }
 }
 
-/** Every xAI OAuth failure. Recover per case with `Effect.catchReason(s)("GrokOAuthError", ...)`. */
 export class GrokOAuthError extends Schema.TaggedError<GrokOAuthError>()("GrokOAuthError", {
-  /** What was attempted, e.g. "xAI token refresh". */
   operation: Schema.String,
   reason: Schema.Union([
     AuthorizationPending,
@@ -94,9 +84,6 @@ export class GrokOAuthError extends Schema.TaggedError<GrokOAuthError>()("GrokOA
   }
 }
 
-// Domain
-
-/** A SuperGrok subscription session. The JSON-encoded form is what callers store. */
 export class GrokTokens extends Schema.Class<GrokTokens>("@autopr/grok/GrokTokens")({
   accessToken: Schema.RedactedFromValue(Schema.String),
   refreshToken: Schema.RedactedFromValue(Schema.String),
@@ -105,7 +92,6 @@ export class GrokTokens extends Schema.Class<GrokTokens>("@autopr/grok/GrokToken
   scope: Schema.optionalKey(Schema.String),
   tokenType: Schema.optionalKey(Schema.String),
 }) {
-  /** Whether the access token expires within the refresh skew of `now`, by `expiresAt` or its JWT `exp`. */
   needsRefresh(now: DateTime.Utc) {
     const deadline = DateTime.toEpochMillis(DateTime.addDuration(now, GROK_TOKEN_REFRESH_SKEW));
     const jwtExp = jwtClaims(Redacted.value(this.accessToken))?.exp;
@@ -113,13 +99,11 @@ export class GrokTokens extends Schema.Class<GrokTokens>("@autopr/grok/GrokToken
       || (jwtExp !== undefined && jwtExp * 1000 <= deadline);
   }
 
-  /** Who the session belongs to, read from the ID token (or the access token when there is none). */
   get identity(): GrokIdentity {
     return decodeGrokIdentity(Redacted.value(this.idToken ?? this.accessToken));
   }
 }
 
-/** A device authorization the user approves at `verificationUriComplete ?? verificationUri`. */
 export class GrokDeviceCode extends Schema.Class<GrokDeviceCode>("@autopr/grok/GrokDeviceCode")({
   deviceCode: Schema.RedactedFromValue(Schema.String),
   userCode: Schema.String,
@@ -136,14 +120,10 @@ export const GrokIdentity = Schema.Struct({
 });
 export type GrokIdentity = typeof GrokIdentity.Type;
 
-// Wire formats. xAI fields are best effort: an optional value that does not decode reads as absent.
-
 const lenient = <S extends Schema.Constraint>(schema: S) =>
   Schema.optionalKey(schema).pipe(Schema.catchDecoding(() => Effect.succeedNone));
 
-/** A non-blank string, trimmed. */
 const Text = Schema.Trim.check(Schema.isNonEmpty());
-/** A positive number of seconds, sent as a number or a numeric string. */
 const Seconds = Schema.Union([Schema.Finite, Schema.FiniteFromString]).check(Schema.isGreaterThan(0));
 
 const ErrorBody = Schema.Struct({ error: lenient(Text), error_description: lenient(Text), message: lenient(Text) });
@@ -175,13 +155,11 @@ const JwtPayload = Schema.StringFromBase64Url.pipe(Schema.decodeTo(Schema.fromJs
   sub: lenient(Text),
 }))));
 
-/** The claims of a JWT, or undefined when the token is not one. */
 function jwtClaims(token: string | undefined) {
   const payload = token?.split(".")[1];
   return payload ? Option.getOrUndefined(Schema.decodeUnknownOption(JwtPayload)(payload)) : undefined;
 }
 
-/** The identity claims of a JWT; empty when the token is not one. */
 export function decodeGrokIdentity(token: string | undefined): GrokIdentity {
   const claims = jwtClaims(token);
   if (!claims) return {};
@@ -192,7 +170,6 @@ export function decodeGrokIdentity(token: string | undefined): GrokIdentity {
   };
 }
 
-/** Models the Grok harness can drive: chat models, without image generation or multi-agent variants. */
 function harnessModels(models: ReadonlyArray<string>) {
   return [...new Set(models.filter((model) =>
     model.startsWith("grok-")
@@ -201,17 +178,12 @@ function harnessModels(models: ReadonlyArray<string>) {
   ))];
 }
 
-/** The xAI OAuth endpoints a SuperGrok subscription signs in with (device flow), refreshes, and lists models through. */
 export class GrokOAuth extends Context.Service<GrokOAuth, {
   readonly requestDeviceCode: Effect.Effect<GrokDeviceCode, GrokOAuthError>;
-  /** Succeeds once the user approved; pending, slow-down, denial, and expiry fail with their reason. */
   pollDeviceToken(deviceCode: Redacted.Redacted<string>): Effect.Effect<GrokTokens, GrokOAuthError>;
-  /** xAI may omit a rotated refresh token; the one sent is then kept. */
   refreshTokens(refreshToken: Redacted.Redacted<string>): Effect.Effect<GrokTokens, GrokOAuthError>;
-  /** The harness-compatible models this subscription can use, deduplicated in xAI's order. */
   listModels(accessToken: Redacted.Redacted<string>): Effect.Effect<ReadonlyArray<string>, GrokOAuthError>;
 }>()("@autopr/grok/core/GrokOAuth") {
-  /** Requires an `HttpClient`; provide `FetchHttpClient.layer` at the edge. */
   static readonly layer = Layer.effect(GrokOAuth, Effect.gen(function* () {
     const client = (yield* HttpClient.HttpClient).pipe(
       HttpClient.mapRequest((request) => request.pipe(
@@ -220,7 +192,6 @@ export class GrokOAuth extends Context.Service<GrokOAuth, {
       )),
     );
 
-    /** Sends `request` and decodes a 2xx body with `schema`; anything else becomes a `GrokOAuthError` for `operation`. */
     const send = <S extends Schema.Decoder<unknown>>(operation: string, request: HttpClientRequest.HttpClientRequest, schema: S) =>
       client.execute(request).pipe(
         Effect.catchTag("HttpClientError", (cause) => Effect.fail(new TransportError({ cause }))),
@@ -307,7 +278,6 @@ export class GrokOAuth extends Context.Service<GrokOAuth, {
   }));
 }
 
-/** Reads a non-2xx xAI answer into an `ErrorResponse`. */
 const rejection = Effect.fnUntraced(function* (response: HttpClientResponse.HttpClientResponse) {
   const body = yield* HttpClientResponse.schemaBodyJson(ErrorBody)(response).pipe(
     Effect.orElseSucceed((): typeof ErrorBody.Type => ({})),
@@ -320,7 +290,6 @@ const rejection = Effect.fnUntraced(function* (response: HttpClientResponse.Http
   });
 });
 
-/** The RFC 8628 state a device token poll was answered with, if the error code is one. */
 function deviceFlowReason(reason: GrokOAuthError["reason"]): GrokOAuthError["reason"] {
   if (reason._tag !== "ErrorResponse") return reason;
   switch (reason.code) {

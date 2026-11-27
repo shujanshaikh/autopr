@@ -1,8 +1,3 @@
-/**
- * A `fetch` bound to `sourceRequest`'s session cookie and origin that routes
- * every call through `handle` (the `/api/chatgpt/*` handler run at the app's
- * edge), so callers such as an AI SDK provider never see raw tokens.
- */
 export function makeProxyFetch(sourceRequest: Request, handle: (request: Request) => Promise<Response>): typeof fetch {
   const baseUrl = new URL(sourceRequest.url);
   const cookie = sourceRequest.headers.get("cookie");

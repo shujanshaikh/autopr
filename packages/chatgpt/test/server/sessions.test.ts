@@ -6,7 +6,6 @@ import { ChatGPTSessions, SessionStore } from "../../src/server/sessions.ts";
 import { httpClientLayer } from "../core/helpers.ts";
 import { createMockFetch, createOpenAIMock, jsonResponse, makeAccessToken, testCipherLayer } from "./helpers.ts";
 
-/** Sessions over an inspectable in-memory store, a fixed secret, and `fetch` as OpenAI. */
 const sessionsLayer = (fetch: typeof globalThis.fetch) =>
   ChatGPTSessions.layer.pipe(
     Layer.provide([ChatGPTOAuth.layer.pipe(Layer.provide(httpClientLayer(fetch))), testCipherLayer]),
@@ -25,7 +24,6 @@ describe("ChatGPTSessions", () => {
       assert.strictEqual((yield* sessions.startDeviceLogin("sid")).userCode, "ABCD-1234");
       assert.strictEqual(countCalls(fetch, "/deviceauth/usercode"), 1);
 
-      // Once the code expires, a new one is requested.
       yield* TestClock.adjust("16 minutes");
       yield* sessions.startDeviceLogin("sid");
       assert.strictEqual(countCalls(fetch, "/deviceauth/usercode"), 2);
@@ -52,8 +50,8 @@ describe("ChatGPTSessions", () => {
       const sessions = yield* ChatGPTSessions;
       yield* TestClock.setTime(1_000);
       yield* sessions.startDeviceLogin("sid");
-      yield* sessions.advance("sid"); // first poll allowed (lastPolledAt was 0)
-      yield* sessions.advance("sid"); // immediate second call — skipped
+      yield* sessions.advance("sid");
+      yield* sessions.advance("sid");
       assert.strictEqual(countCalls(fetch, "/deviceauth/token"), 1);
       yield* TestClock.adjust("1 second");
       yield* sessions.advance("sid");
@@ -77,14 +75,11 @@ describe("ChatGPTSessions", () => {
     const fetch = createOpenAIMock({ pollsUntilAuthorized: 1 });
     return Effect.gen(function* () {
       const sessions = yield* ChatGPTSessions;
-      // One session that stays pending, one that authenticates.
       yield* sessions.startDeviceLogin("pending-1");
       yield* sessions.startDeviceLogin("auth-1");
       yield* TestClock.adjust("2 seconds");
       assert.strictEqual((yield* sessions.advance("auth-1")).status, "authenticated");
 
-      // 31 minutes on: the unauthenticated entry is gone even though signed-in
-      // sessions live 30 days; the authenticated session still lives.
       yield* TestClock.adjust("31 minutes");
       assert.isTrue(Option.isNone(yield* sessions.load("pending-1")));
       assert.strictEqual(Option.getOrUndefined(yield* sessions.load("auth-1"))?.status, "authenticated");

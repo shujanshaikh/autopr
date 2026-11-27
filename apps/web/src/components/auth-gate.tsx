@@ -10,7 +10,6 @@ function SignInRedirect() {
   return null;
 }
 
-/** Renders children for signed-in users and sends everyone else to sign in, then back here. */
 export function AuthGate({ children }: { children: ReactNode }) {
   return (
     <>

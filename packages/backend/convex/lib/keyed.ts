@@ -1,9 +1,5 @@
 import { Equal, Hash } from "effect";
 
-/**
- * A `Cache` key compared by `key` alone, carrying what the lookup needs.
- * Concurrent lookups of one key share the first caller's payload.
- */
 export class Keyed<P> implements Equal.Equal {
   constructor(
     readonly key: string,

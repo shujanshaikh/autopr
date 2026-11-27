@@ -27,9 +27,6 @@ export function Providers({ children }: { children: React.ReactNode }) {
 
   return (
     <AuthKitProvider
-      // AuthKit's default focus/visibility recovery calls window.location.reload()
-      // when its session check cannot reach the server. Keep the mounted app and
-      // let token refreshes plus Convex auth surface session failures in place.
       onSessionExpired={false}
     >
       <ThemeProvider

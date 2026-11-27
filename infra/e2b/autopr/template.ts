@@ -8,10 +8,6 @@ const templateDirectory = dirname(fileURLToPath(import.meta.url));
 const repositoryRoot = resolve(templateDirectory, "../../..");
 const daytonaSource = "infra/daytona/autopr";
 
-// Daytona's Dockerfile remains the source of truth for system packages, CUA,
-// Chrome, terminal tooling, and desktop configuration. The E2B SDK's
-// Dockerfile parser normalizes shell escapes, so translate this file's small
-// instruction subset into builder calls while preserving each RUN body.
 const daytonaDockerfile = readFileSync(
   resolve(repositoryRoot, daytonaSource, "Dockerfile"),
   "utf8",
@@ -26,10 +22,6 @@ function dockerInstructions(source: string): DockerInstruction[] {
   for (const rawLine of source.split(/\r?\n/)) {
     const line = rawLine.trimEnd();
     if (!pending && (!line.trim() || line.trimStart().startsWith("#"))) continue;
-    // Docker continuations are whitespace, not literal newlines in the
-    // resulting RUN/ENV instruction. E2B's builder writes run commands
-    // directly into a Dockerfile, so raw newlines would split one layer into
-    // invalid top-level instructions.
     pending += `${pending ? " " : ""}${pending ? line.trimStart() : line}`;
     if (line.endsWith("\\")) {
       pending = pending.slice(0, -1);

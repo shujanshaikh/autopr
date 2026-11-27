@@ -20,7 +20,6 @@ function processStatuses(initial: Partial<Record<ComputerUseProcessName, boolean
   );
 }
 
-/** A port probe that finds each port down once, as when its process needs a restart. */
 function downOncePerPort() {
   const probed = new Set<number>();
   return (port: number) => Effect.sync(() => {
@@ -35,7 +34,6 @@ const call = <A>(operation: () => PromiseLike<A>) => Effect.tryPromise({
   catch: (cause) => new SandboxError({ provider: "daytona", reason: new SandboxProviderFailure({ message: errorMessage(cause), cause }) }),
 });
 
-/** Daytona's Promise supervisor, adapted the way the Daytona provider adapts it. */
 const api = (lifecycle: ComputerUseLifecycle) => fromPromiseComputerUse(lifecycle, call);
 
 const ensureReady = (lifecycle: ComputerUseLifecycle, options: EnsureComputerUseReadyOptions, key = "desktop") =>

@@ -17,7 +17,6 @@ const project = {
 const thread = { threadId: "thread-1", title: "Fix bug", workspaceMode: "worktree", baseBranch: "main" };
 const key = { authorId: "author-1", projectId: "project-1", threadId: "thread-1" };
 
-/** A sandbox whose git answers each command through `run`. */
 function setup(run: (command: string) => { exitCode: number; stdout?: string; stderr?: string }, worktree: object = {}) {
   const ctx = fakeActionCtx((name) => {
     if (name === "threads:getWorktreeContextInternal") return { project, thread: { ...thread, ...worktree } };

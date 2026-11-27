@@ -12,18 +12,11 @@ import { ChatGPTSessions, SESSION_TTL, type SessionData, SessionStore } from "./
 
 export const BASE_PATH = "/api/chatgpt";
 const COOKIE_NAME = "lwc_session";
-// Agent requests carry base64 screenshots from computer use.
 const DEFAULT_MAX_RESPONSES_BODY_BYTES = 40 * 1024 * 1024;
-/** Callers set this to override the reasoning effort of a proxied Responses request. */
 export const REASONING_EFFORT_HEADER = "x-login-with-chatgpt-reasoning-effort";
 
 export interface ChatGPTServerOptions {
-  /**
-   * Extra origins allowed to send cookie-authenticated non-GET requests.
-   * Browser requests from any other origin are rejected with 403.
-   */
   allowedOrigins?: readonly string[];
-  /** Restricts which model ids `/responses` accepts. Unset allows any model. */
   allowedModels?: readonly string[];
   maxRequestBytes?: number;
 }
@@ -34,7 +27,6 @@ export interface ServerConfig {
   readonly maxRequestBytes: number;
 }
 
-/** Normalizes server options; throws a `TypeError` naming an origin that is not a URL. */
 export function resolveServerConfig(options: ChatGPTServerOptions = {}): ServerConfig {
   const allowedOrigins = new Set<string>();
   for (const origin of options.allowedOrigins ?? []) {
@@ -50,7 +42,6 @@ export function resolveServerConfig(options: ChatGPTServerOptions = {}): ServerC
   };
 }
 
-/** Origin and `/responses` proxy policy. Defaults to same-origin only, any model, 40 MiB bodies. */
 export const ChatGPTServerConfig = Context.Reference<ServerConfig>("@autopr/chatgpt/server/handler/ChatGPTServerConfig", {
   defaultValue: () => resolveServerConfig(),
 });
@@ -64,7 +55,6 @@ const envList = (name: string) =>
     Config.map((value) => value.split(",").map((item) => item.trim()).filter(Boolean)),
   );
 
-/** Reads `LWC_ALLOWED_ORIGINS` and `LWC_ALLOWED_MODELS` (comma-separated). */
 export const layerServerConfigFromEnv: Layer.Layer<never, Config.ConfigError> = Layer.effect(
   ChatGPTServerConfig,
   Effect.gen(function* () {
@@ -77,29 +67,16 @@ export const layerServerConfigFromEnv: Layer.Layer<never, Config.ConfigError> = 
   }),
 );
 
-/** Login state safe to return to the browser. */
 export interface PublicSession {
   readonly status: LoginStatus;
   readonly user?: ChatGPTUser;
 }
 
-/**
- * The `/api/chatgpt/*` backend: cookie sessions with encrypted tokens, the
- * device login, model discovery, and the authenticated `/responses` proxy.
- */
 export class ChatGPTHandler extends Context.Service<
   ChatGPTHandler,
   {
-    /**
-     * Handles a request routed to `/api/chatgpt/*`; unknown routes are 404.
-     * It deliberately ignores `request.signal` except for the upstream
-     * `/responses` request, so a client that disconnects mid-refresh cannot
-     * drop a rotated token before it is saved. Store and auth failures that
-     * no route answers are defects.
-     */
     readonly handle: (request: Request) => Effect.Effect<Response>;
     readonly getSession: (request: Request) => Effect.Effect<PublicSession, ChatGPTStoreError>;
-    /** The signed-in account's model slugs, or `None` when the request has no signed-in session. */
     readonly getModels: (
       request: Request,
     ) => Effect.Effect<Option.Option<ReadonlyArray<string>>, ChatGPTAuthError | ChatGPTStoreError>;
@@ -115,7 +92,6 @@ export class ChatGPTHandler extends Context.Service<
   );
 }
 
-/** Runs one `/api/chatgpt/*` request through the {@link ChatGPTHandler} service. */
 export const handleChatGPTRequest = (request: Request): Effect.Effect<Response, never, ChatGPTHandler> =>
   ChatGPTHandler.use((handler) => handler.handle(request));
 
@@ -204,7 +180,6 @@ const make = Effect.gen(function* () {
     ),
   );
 
-  /** Reads at most `maxBytes`, stopping the stream before an oversized body is buffered. */
   const readTextBody = Effect.fnUntraced(function* (request: Request, maxBytes: number) {
     const contentLength = Number(request.headers.get("content-length"));
     if (Number.isFinite(contentLength) && contentLength > maxBytes) return Option.none<string>();
@@ -257,7 +232,6 @@ const make = Effect.gen(function* () {
 
   const responses = Effect.fn("ChatGPTHandler.responses")(function* (request: Request) {
     const sessionId = yield* requireSessionId(request);
-    // Rate limit before touching tokens so throttled requests are cheap.
     const retryAfter = yield* limiter.consume(sessionId);
     if (Option.isSome(retryAfter)) return yield* reject(new RateLimited({ retryAfterSeconds: retryAfter.value }));
     const tokens = Option.getOrUndefined(yield* sessions.freshTokens(sessionId));
@@ -273,7 +247,6 @@ const make = Effect.gen(function* () {
       Schema.is(ReasoningEffort)(reasoningEffort) ? reasoningEffort : undefined,
     );
 
-    // Until the body streams, a client that goes away interrupts the upstream exchange.
     const followClient = Effect.raceFirst(
       Effect.mapError(
         whenAborted(request.signal),
@@ -283,8 +256,6 @@ const make = Effect.gen(function* () {
     const upstream = yield* codex
       .responses({ accessToken: tokens.accessToken, accountId: tokens.accountId }, payload)
       .pipe(followClient);
-    // Surface upstream errors instead of forwarding an empty body, which the
-    // AI SDK reports only as a generic "No output" error.
     if (upstream.status < 200 || upstream.status >= 300) {
       const detail = (yield* upstream.text.pipe(Effect.orElseSucceed(() => ""), followClient)).slice(0, 2000);
       yield* Effect.logWarning("[login-with-chatgpt] responses_request_failed").pipe(
@@ -297,7 +268,6 @@ const make = Effect.gen(function* () {
       );
     }
     const body = yield* upstream.stream.pipe(
-      // A client that goes away mid-stream aborts the upstream body too.
       Stream.interruptWhen(whenAborted(request.signal)),
       Stream.toReadableStreamEffect(),
     );
@@ -366,7 +336,6 @@ class InvalidReasoningEffort extends Schema.TaggedError<InvalidReasoningEffort>(
   reasoningEffort: Schema.String,
 }) {}
 class OriginNotAllowed extends Schema.TaggedError<OriginNotAllowed>()("OriginNotAllowed", { origin: Schema.String }) {}
-/** The client went away while waiting for Codex. */
 class RequestAborted extends Schema.TaggedError<RequestAborted>()("RequestAborted", { cause: Schema.Defect() }) {}
 
 const RejectionReason = Schema.Union([
@@ -381,7 +350,6 @@ const RejectionReason = Schema.Union([
 ]);
 type RejectionReason = typeof RejectionReason.Type;
 
-/** A request the handler answers with a 4xx instead of running it. */
 class RequestRejected extends Schema.TaggedError<RequestRejected>()("RequestRejected", { reason: RejectionReason }) {}
 
 function rejectionResponse(reason: RejectionReason): Response {
@@ -416,7 +384,6 @@ function rejectionResponse(reason: RejectionReason): Response {
   }
 }
 
-/** The wire code for an auth failure, as `/models` reports it. */
 function errorCode(reason: ChatGPTAuthErrorReason): string {
   switch (reason._tag) {
     case "DeviceCodeDisabled":
@@ -438,7 +405,6 @@ function errorCode(reason: ChatGPTAuthErrorReason): string {
   }
 }
 
-/** Fails with `signal.reason` once `signal` aborts. */
 const whenAborted = (signal: AbortSignal) =>
   Effect.callback<never, unknown>((resume) => {
     const onAbort = () => resume(Effect.fail(signal.reason));
@@ -450,15 +416,9 @@ const whenAborted = (signal: AbortSignal) =>
     return Effect.sync(() => signal.removeEventListener("abort", onAbort));
   });
 
-/**
- * Cookie-authenticated non-GET routes only accept browser requests from the
- * handler's own origin or `allowedOrigins` (CSRF). Requests without an
- * `Origin` header are non-browser clients and cannot carry a victim's cookie.
- */
 function checkOrigin(request: Request, allowedOrigins: ReadonlySet<string>): OriginNotAllowed | undefined {
   const origin = request.headers.get("origin");
   if (!origin) return undefined;
-  // Includes the opaque "null" origin.
   if (!URL.canParse(origin)) return new OriginNotAllowed({ origin });
   const parsed = new URL(origin).origin;
   if (parsed === getRequestOrigin(request) || allowedOrigins.has(parsed)) return undefined;
@@ -475,7 +435,6 @@ function matchRoute(pathname: string): string | undefined {
   return undefined;
 }
 
-/** An HttpOnly, `SameSite=Lax` session cookie for a `Set-Cookie` header; a zero `maxAge` clears it. */
 function sessionCookie(request: Request, value: string, maxAge: Duration.Duration): string {
   return Cookies.serializeCookie(
     Cookies.makeCookieUnsafe(COOKIE_NAME, value, {
@@ -488,7 +447,6 @@ function sessionCookie(request: Request, value: string, maxAge: Duration.Duratio
   );
 }
 
-/** `true` when the client connection is HTTPS, including behind a TLS-terminating proxy. */
 function isSecureRequest(request: Request): boolean {
   return (forwardedProtocol(request) ?? new URL(request.url).protocol) === "https:";
 }

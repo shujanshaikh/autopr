@@ -8,12 +8,6 @@ type OwnedRows = {
   gitOperations: Doc<"gitOperations">[];
 };
 
-/**
- * Deletes everything a thread owns (messages, git operations, recordings, and
- * the R2 objects behind assistant parts and recordings), then the thread.
- * Uploaded images stay: they belong to the author, and another thread's
- * messages may attach the same upload.
- */
 export async function deleteThreadData(ctx: MutationCtx, thread: Doc<"threads">) {
   const [messages, gitOperations, recordings] = await Promise.all([
     ctx.db.query("messages").withIndex("by_thread", (q) => q.eq("threadId", thread.threadId)).collect(),
@@ -26,7 +20,6 @@ export async function deleteThreadData(ctx: MutationCtx, thread: Doc<"threads">)
   await ctx.db.delete(thread._id);
 }
 
-/** Deletes a project, its threads, and everything they own (see `deleteThreadData`). */
 export async function deleteProjectData(ctx: MutationCtx, project: Doc<"projects">) {
   const [messages, recordings, threads] = await Promise.all([
     ctx.db.query("messages").withIndex("by_project", (q) => q.eq("projectId", project.projectId)).collect(),

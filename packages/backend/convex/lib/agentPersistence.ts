@@ -3,7 +3,6 @@ import { ConvexError } from "convex/values";
 import type { Doc } from "../_generated/dataModel";
 import type { MutationCtx, QueryCtx } from "../_generated/server";
 
-/** A persistence token that does not match, or whose run already ended and consumed it. */
 export const AGENT_PERSISTENCE_GRANT_INVALID = "AGENT_PERSISTENCE_GRANT_INVALID";
 
 type PersistenceGrantLookupCtx = Pick<QueryCtx | MutationCtx, "db">;

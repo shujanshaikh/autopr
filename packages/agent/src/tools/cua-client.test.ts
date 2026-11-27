@@ -63,7 +63,6 @@ const urlOf = (input: string | URL | Request) => typeof input === "string" ? inp
 
 type FetchHandler = (input: string | URL | Request, init?: RequestInit) => Promise<Response>;
 
-/** A gateway client on `fetch`, for a sandbox whose commands run through `run`. */
 function gateway(fetch: FetchHandler, options: {
   sandboxId?: string;
   previewUrl?: SandboxDesktop["previewUrl"];
@@ -88,7 +87,6 @@ function gateway(fetch: FetchHandler, options: {
   };
 }
 
-/** A gateway that lists `commands` and answers each command with `reply`. */
 function gatewayServer(commands: string[], reply: (command: string, params?: Record<string, unknown>) => Response | undefined) {
   const sent: string[] = [];
   const fetch = async (input: string | URL | Request, init?: RequestInit) => {
@@ -268,7 +266,6 @@ describe("CUA client", () => {
       const status = yield* (yield* cua.client).ensureReady;
       expect(status.cursor).toMatchObject({ theme: "cua.default" });
       assert.isUndefined(status.cursor?.reducedMotion);
-      // A label-safe cursor needs only pointer setup, not a gateway restart.
       expect(cua.run).toHaveBeenCalledOnce();
       expect(cua.run.mock.calls[0]?.[0]).not.toContain("autopr-cua-gateway");
     }).pipe(Effect.provide(cua.layer));
@@ -477,7 +474,6 @@ describe("CUA client", () => {
     const cua = gateway(server.fetch, { run });
     return Effect.gen(function* () {
       expect(yield* (yield* cua.client).ensureReady).toMatchObject({ cursor: { recoveryAttempted: true } });
-      // Pointer setup, gateway restart, then pointer setup again.
       expect(run).toHaveBeenCalledTimes(3);
       expect(run.mock.calls[1]?.[0]).toContain("autopr-cua-gateway");
     }).pipe(Effect.provide(cua.layer));

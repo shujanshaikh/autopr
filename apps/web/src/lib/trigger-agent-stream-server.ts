@@ -18,7 +18,6 @@ import { agentUIStream } from "#/trigger/streams";
 const REALTIME_REQUEST_TIMEOUT_SECONDS = 55;
 const TRIGGER_RUN_VISIBILITY_GRACE_MS = 30_000;
 
-/** Whether `runId` started so recently that Trigger.dev may not serve its reads yet. */
 export function isTriggerRunVisibilityPending(
   thread: { currentRunId?: string; updatedAt: number },
   runId: string,
@@ -27,14 +26,6 @@ export function isTriggerRunVisibilityPending(
   return thread.currentRunId === runId && now - thread.updatedAt < TRIGGER_RUN_VISIBILITY_GRACE_MS;
 }
 
-/**
- * Ends a run's chunk stream at its first `finish`, then settles the run with
- * `onTerminal(null)`. The finish reaches the client first: settlement can take
- * seconds during an outage but must not keep the client streaming, and the
- * upstream read, which Trigger.dev can hold open until its timeout, is closed
- * right away. A stream that ends without `finish` settles and finishes only
- * when the run is gone or completed; an active run keeps the client attached.
- */
 export const ensureTerminalRunFinishes = <E, R, E2, R2>(
   chunks: Stream.Stream<UIMessageChunk, E, R>,
   runId: string,
@@ -63,7 +54,6 @@ const emptyUIMessageStream = () => createUIMessageStreamResponse({ stream: Strea
 
 type StreamThread = { projectId: string; threadId: string; currentRunId?: string; updatedAt: number };
 
-/** A run Trigger.dev cannot stream: still starting or running keeps the client attached; gone settles the thread. */
 const unreadableRunResponse = Effect.fnUntraced(function* (thread: StreamThread, runId: string, lookup: TriggerAgentRunLookup) {
   if (
     (lookup.status === "found" && !lookup.run.isCompleted)
@@ -79,11 +69,6 @@ const unreadableRunResponse = Effect.fnUntraced(function* (thread: StreamThread,
   return finishedUIMessageStream();
 });
 
-/**
- * Streams a thread run's UI message chunks from `startIndex`, so a client can
- * reconnect mid-run. A run Trigger.dev cannot read yet keeps the client attached
- * with an empty stream; a run that is gone settles the thread and finishes.
- */
 export const agentRunStreamResponse = Effect.fn("agentRunStreamResponse")(function* (options: {
   thread: StreamThread;
   runId: string;
@@ -107,6 +92,5 @@ export const agentRunStreamResponse = Effect.fn("agentRunStreamResponse")(functi
   return createUIMessageStreamResponse({ stream: yield* Stream.toReadableStreamEffect(settled) });
 });
 
-/** Trigger.dev answered the read with a 404: settle as an unreadable run. */
 const triggerNotFound = (thread: StreamThread, runId: string) =>
   Effect.flatMap(lookupTriggerAgentRun(runId, thread), (lookup) => unreadableRunResponse(thread, runId, lookup));

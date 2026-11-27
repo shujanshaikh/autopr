@@ -8,10 +8,6 @@ import { SheetActionButton } from "../SheetList";
 
 type GitOperation = Doc<"gitOperations">;
 
-/**
- * The per-phase checklist the web thread shows while a Git workflow runs,
- * including the retry the backend offers for a recoverable failure.
- */
 export function GitOperationProgress({
   operation,
   retrying = false,

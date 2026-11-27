@@ -5,15 +5,12 @@ import { nanoid } from "nanoid";
 import { AGENT_GRANT_TTL_MS, type AgentGrantContext } from "#/lib/trigger-agent-contract";
 import { WorkOSClient, WorkOSError, type WorkOSVaultObject } from "#/lib/workos-client";
 
-/** Attempts per store operation when another writer wins a version check. */
 const VAULT_CONFLICT_ATTEMPTS = 4;
 
-/** Stored objects (sessions, grants, Grok credentials) depend on this exact name format. */
 export function vaultObjectName(scope: string, key: string) {
   return `autopr-lwc-${scope}-${Base64Url.encode(key)}`;
 }
 
-/** What an update writes: the value and how long it lives. */
 export interface VaultUpdate<A> {
   readonly value: A;
   readonly ttl?: Duration.Input | undefined;
@@ -24,7 +21,6 @@ const isMissing = isStatus(404);
 const isConflict = isStatus(409);
 const retryConflicts = { times: VAULT_CONFLICT_ATTEMPTS - 1, while: isConflict } as const;
 
-/** How every value is stored: JSON with an optional expiry, or a tombstone once taken. */
 const Envelope = Schema.fromJsonString(Schema.Struct({
   value: Schema.optionalKey(Schema.Unknown),
   expiresAt: Schema.optionalKey(Schema.Number),
@@ -33,11 +29,6 @@ const Envelope = Schema.fromJsonString(Schema.Struct({
 const decodeEnvelope = Schema.decodeUnknownEffect(Envelope);
 const encodeEnvelope = Schema.encodeEffect(Envelope);
 
-/**
- * JSON values in WorkOS Vault, one object per `scope` + key, with optional TTL
- * and version-checked writes. Stored values are untrusted: one that no longer
- * decodes with `schema` reads as absent, and is overwritten by the next write.
- */
 export function vaultStore<S extends Schema.Codec<unknown, unknown>>(scope: string, schema: S) {
   type A = S["Type"];
   const decodeValue = Schema.decodeUnknownEffect(schema);
@@ -50,7 +41,6 @@ export function vaultStore<S extends Schema.Codec<unknown, unknown>>(scope: stri
       Effect.catchIf(isMissing, () => Effect.succeedNone),
     );
 
-  /** The stored envelope with its value decoded, or none when the object is empty or does not decode. */
   const readEnvelope = (object: WorkOSVaultObject) =>
     Effect.gen(function* () {
       if (!object.value) return Option.none();
@@ -80,7 +70,6 @@ export function vaultStore<S extends Schema.Codec<unknown, unknown>>(scope: stri
       const envelope = yield* readEnvelope(object.value);
       if (Option.isNone(envelope)) return Option.none<A>();
       if (isLive(envelope.value, yield* Clock.currentTimeMillis)) return envelope.value.value;
-      // Delete the expired value, unless it was renewed meanwhile: then read it again.
       yield* WorkOSClient.use((client) => client.vault((vault) =>
         vault.deleteObject({ id: object.value.id, versionCheck: object.value.metadata?.versionId })));
       return Option.none<A>();
@@ -88,7 +77,6 @@ export function vaultStore<S extends Schema.Codec<unknown, unknown>>(scope: stri
     return yield* Effect.retry(attempt, retryConflicts);
   });
 
-  /** Atomically derives and persists a value from the latest stored value; `f` may run once per attempt. */
   const update = Effect.fnUntraced(function* <E, R>(
     key: string,
     f: (current: Option.Option<A>) => Effect.Effect<VaultUpdate<A>, E, R>,
@@ -125,7 +113,6 @@ export function vaultStore<S extends Schema.Codec<unknown, unknown>>(scope: stri
     }
   });
 
-  /** Atomically consumes a value so it can be read at most once. */
   const take = Effect.fnUntraced(function* (key: string) {
     const name = vaultObjectName(scope, key);
     const deleteQuietly = (id: string) =>
@@ -142,7 +129,6 @@ export function vaultStore<S extends Schema.Codec<unknown, unknown>>(scope: stri
       const tombstone = yield* encode({ consumedAt: now });
       yield* WorkOSClient.use((client) => client.vault((vault) =>
         vault.updateObject({ id: object.value.id, value: tombstone, versionCheck: object.value.metadata?.versionId })));
-      // The value is already consumed; deleting the tombstone is best-effort.
       yield* deleteQuietly(object.value.id);
       return envelope.value.value;
     }).pipe(Effect.catchIf(isMissing, () => Effect.succeedNone));
@@ -152,11 +138,6 @@ export function vaultStore<S extends Schema.Codec<unknown, unknown>>(scope: stri
   return { get, set, update, delete: remove, take };
 }
 
-/**
- * Memoizes `effect` until it fails, so a transient failure (for example a
- * Vault error while redeeming a run's credential grant) is retried by the next
- * run instead of poisoning every later one. Concurrent runs share one attempt.
- */
 export const cachedUntilFailure = <A, E, R>(effect: Effect.Effect<A, E, R>) =>
   Effect.map(
     Cache.makeWith(() => effect, {
@@ -166,18 +147,12 @@ export const cachedUntilFailure = <A, E, R>(effect: Effect.Effect<A, E, R>) =>
     (cache) => Cache.get(cache, undefined),
   );
 
-/** The run a grant is bound to; grant schemas extend these fields. */
 export const AgentGrantContextFields = {
   userId: Schema.String,
   taskId: Schema.Literals(["autopr-agent", "autopr-chat-agent"]),
   contextId: Schema.String,
 };
 
-/**
- * One-time model credential grants. Trigger.dev retains run payloads, so only
- * the opaque grant id travels to Trigger; the worker takes the grant inside the
- * run, which deletes it. Grants are also revoked after the run or a failed start.
- */
 export function agentGrants<S extends Schema.Codec<unknown, unknown> & { readonly Type: AgentGrantContext }, E>(
   scope: string,
   schema: S,

@@ -3,13 +3,6 @@ import { Effect, Stream } from "effect";
 
 import type { AssistantUsageMetadata } from "#/lib/agent-usage";
 
-/**
- * Keeps metadata and finish in the same ordered realtime stream as the model output.
- * A source finish is replaced so the terminal marker follows final metadata and
- * persistence. Readers may settle the run as soon as they receive that marker.
- * `metadata` runs once the source ends; a failure of it or of `persist` ends the
- * stream with that failure and no finish.
- */
 export const finalizeAgentUIMessageStream = <E, R, EM, RM, EP, RP>(
   stream: Stream.Stream<UIMessageChunk, E, R>,
   metadata: Effect.Effect<AssistantUsageMetadata, EM, RM>,

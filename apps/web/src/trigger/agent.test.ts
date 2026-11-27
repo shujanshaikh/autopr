@@ -25,10 +25,6 @@ const run = { runId: "run-1", attempt: 1 };
 
 type ConvexAnswer = (name: string, args: Record<string, unknown>) => Effect.Effect<unknown, AgentConvexError | PersistenceGrantInvalid>;
 
-/**
- * Convex and the UI stream for one run: each Convex action is recorded by
- * name and answered by `answer`; appended chunks are recorded by type.
- */
 function runServices(answer: ConvexAnswer = () => Effect.succeed(null)) {
   const convexCalls: Array<{ name: string; args: Record<string, unknown> }> = [];
   const chunks: string[] = [];
