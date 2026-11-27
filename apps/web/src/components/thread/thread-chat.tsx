@@ -3,6 +3,7 @@ import { TRIGGER_RUN_ID_HEADER } from "@autopr/shared/run-stream";
 import { useChat } from "@ai-sdk/react";
 import { api } from "@autopr/backend/convex/_generated/api";
 import type { Doc } from "@autopr/backend/convex/_generated/dataModel";
+import type { GithubPullRequestSummary } from "@autopr/backend/convex/lib/gitStatus";
 import { threadUsesWorktree } from "@autopr/backend/convex/lib/threadWorktree";
 import {
   DropdownMenu,
@@ -111,6 +112,8 @@ import {
   type TokenUsage,
 } from "@autopr/shared/assistant-message-metadata";
 import { displayAgentError } from "#/lib/agent-run-issue";
+import { useProjectPullRequestChecks } from "#/lib/project-pull-requests";
+import { buildFixCiPrompt, summarizePullRequestChecks } from "#/lib/pull-request-ci";
 import { mergePersistedAssistantParts } from "@autopr/shared/assistant-parts";
 import { fetchJson } from "#/lib/fetch-json";
 import { consumeThreadPromptHandoff, readThreadPromptHandoff } from "#/lib/thread-start-navigation";
@@ -263,6 +266,59 @@ function AgentRunIssuePanel({ issue }: { issue: { message: string } | undefined 
   return (
     <div className="mb-4 min-w-0 max-w-full border border-destructive/35 bg-destructive/5 px-3.5 py-3 text-sm text-muted-foreground">
       <p className="break-words [overflow-wrap:anywhere]">{message}</p>
+    </div>
+  );
+}
+
+function PullRequestCiFailurePanel({
+  pullRequest,
+  disabled,
+  onFix,
+  onDismiss,
+}: {
+  pullRequest: GithubPullRequestSummary;
+  disabled: boolean;
+  onFix: () => void;
+  onDismiss: () => void;
+}) {
+  const checks = pullRequest.checks;
+  if (!checks || checks.failed <= 0) return null;
+
+  const listed = checks.failedNames.slice(0, 3).join(", ");
+  const overflow = checks.failed - Math.min(checks.failedNames.length, 3);
+  const details = listed
+    ? overflow > 0
+      ? `${listed} +${overflow} more`
+      : listed
+    : `${checks.failed} ${checks.failed === 1 ? "check" : "checks"} failed`;
+
+  return (
+    <div
+      className="mb-3 flex min-w-0 max-w-full items-center gap-2.5 border border-destructive/35 bg-destructive/5 px-3.5 py-2.5 text-xs"
+      role="status"
+    >
+      <CircleAlert className="size-3.5 shrink-0 text-destructive" aria-hidden="true" />
+      <p className="min-w-0 flex-1 truncate text-muted-foreground" title={`CI failed on PR #${pullRequest.number}: ${details}`}>
+        <span className="font-medium text-foreground">CI failed on PR #{pullRequest.number}</span>
+        {" · "}
+        <span>{details}</span>
+      </p>
+      <button
+        type="button"
+        disabled={disabled}
+        onClick={onFix}
+        className="shrink-0 border border-destructive/40 bg-destructive/10 px-2.5 py-1 text-[11px] font-medium text-foreground transition-colors hover:bg-destructive/20 disabled:cursor-not-allowed disabled:opacity-50"
+      >
+        Fix CI
+      </button>
+      <button
+        type="button"
+        onClick={onDismiss}
+        aria-label={`Dismiss CI failure notice for PR #${pullRequest.number}`}
+        className="inline-flex size-6 shrink-0 items-center justify-center text-muted-foreground transition-colors hover:text-foreground"
+      >
+        <X className="size-3.5" aria-hidden="true" />
+      </button>
     </div>
   );
 }
@@ -602,6 +658,7 @@ function ThreadChatRuntime({
   const [workspaceDiffError, setWorkspaceDiffError] = useState<Error>();
   const [diffPanelMaximized, setDiffPanelMaximized] = useState(false);
   const [selectedDiffLink, setSelectedDiffLink] = useState<ThreadDiffDeepLink | undefined>();
+  const [dismissedCiFailureKey, setDismissedCiFailureKey] = useState<string>();
   const composerGitStatusQuery = useThreadGitStatus({
     projectId,
     threadId,
@@ -1443,10 +1500,33 @@ function ThreadChatRuntime({
     );
   }, [initialPrompt, messages.length, ready, submitMessage, threadId]);
 
+  const handleFixPullRequestChecks = useCallback((pullRequestNumber: number, checkNames: string[]) => {
+    void submitMessage(buildFixCiPrompt(pullRequestNumber, checkNames));
+  }, [submitMessage]);
+
   const optimisticDemoEnabled = pendingDemoEnabled ?? Boolean(thread?.demoEnabled);
   const showMaximizedDiffPanel = diffPanelOpen && diffPanelMaximized;
   const usesWorktree = thread ? threadUsesWorktree(thread) : false;
   const composerGitStatus = composerGitStatusQuery.data ?? thread?.gitStatus;
+  const activePullRequest = composerGitStatus?.pullRequest;
+  const activePullRequestNumber = thread?.pullRequestNumber ?? activePullRequest?.number;
+  const openPullRequest = activePullRequest?.state === "open" ? activePullRequest : undefined;
+  const livePullRequestChecksQuery = useProjectPullRequestChecks(
+    projectId,
+    openPullRequest?.number,
+    openPullRequest?.headSha,
+    Boolean(openPullRequest?.headSha),
+  );
+  const resolvedPullRequestChecks = livePullRequestChecksQuery.data
+    ? summarizePullRequestChecks(livePullRequestChecksQuery.data)
+    : activePullRequest?.checks;
+  const livePullRequest = activePullRequest
+    ? { ...activePullRequest, checks: resolvedPullRequestChecks }
+    : undefined;
+  const activeCiFailureKey = livePullRequest?.state === "open" && livePullRequest.checks && livePullRequest.checks.failed > 0
+    ? `${livePullRequest.number}:${livePullRequest.checks.headSha}:${livePullRequest.checks.failedNames.join(",")}`
+    : undefined;
+  const showCiFailurePanel = Boolean(activeCiFailureKey && activeCiFailureKey !== dismissedCiFailureKey && livePullRequest);
   const checkedOutBranch = resolveThreadBranchLabel({
     status: composerGitStatus,
     expectedBranch: usesWorktree ? thread?.featureBranch : undefined,
@@ -1496,6 +1576,18 @@ function ThreadChatRuntime({
         <div className="pointer-events-none absolute inset-x-0 bottom-0 z-20 min-w-0 px-4 pb-[max(1.25rem,env(safe-area-inset-bottom))] pt-10 sm:px-8">
           <div className="pointer-events-auto mx-auto w-full min-w-0 max-w-3xl">
             <AgentRunIssuePanel issue={thread?.agentRunIssue ?? thread?.workflowIssue} />
+            {showCiFailurePanel && livePullRequest ? (
+              <PullRequestCiFailurePanel
+                pullRequest={livePullRequest}
+                disabled={!ready || busy}
+                onFix={() => {
+                  void submitMessage(buildFixCiPrompt(livePullRequest.number, livePullRequest.checks?.failedNames ?? []))
+                    .then(() => setDismissedCiFailureKey(activeCiFailureKey))
+                    .catch(() => undefined);
+                }}
+                onDismiss={() => setDismissedCiFailureKey(activeCiFailureKey)}
+              />
+            ) : null}
             <PromptInputProvider>
               {subAgentActivity ? (
                 <ThreadSubAgentActivityPanel
@@ -1610,10 +1702,12 @@ function ThreadChatRuntime({
         isLoading={busy}
         projectId={projectId}
         threadId={threadId}
-        pullRequestNumber={thread?.pullRequestNumber}
+        pullRequestNumber={activePullRequestNumber}
         maximized={showMaximizedDiffPanel}
         onMaximizedChange={setDiffPanelMaximized}
         onAddPromptContext={addDiffPromptContext}
+        onFixPullRequestChecks={handleFixPullRequestChecks}
+        fixPullRequestChecksDisabled={!ready || busy}
         deepLink={diffDeepLink ?? selectedDiffLink}
       />
     </section>

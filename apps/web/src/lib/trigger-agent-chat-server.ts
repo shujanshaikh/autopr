@@ -12,6 +12,7 @@ import { revokeAgentModelGrant } from "#/lib/agent-auth-runtime-server";
 import { createAgentPersistenceGrant } from "#/lib/agent-persistence";
 import { flatErrorResponse, loadThread, resolveThreadWorkspace, toApiError } from "#/lib/api-route-server";
 import { ConvexServer } from "#/lib/convex-server";
+import { loadThreadPullRequestCiContext } from "#/lib/pull-request-ci-server";
 import { resolveThreadModelRequest } from "#/lib/thread-agent-settings";
 import {
   AGENT_CHAT_OPERATION_HEADER,
@@ -88,7 +89,7 @@ const createTrustedClientData = Effect.fnUntraced(function* (options: {
   requested: AgentChatClientInput;
 }) {
   const requestedModel = resolveThreadModelRequest(options.thread, options.requested);
-  const [workspace, model, persistenceGrant] = yield* Effect.all([
+  const [workspace, model, persistenceGrant, pullRequestCi] = yield* Effect.all([
     resolveThreadWorkspace(options.project.projectId, options.thread),
     createAgentModelOptions(
       options.request,
@@ -98,6 +99,7 @@ const createTrustedClientData = Effect.fnUntraced(function* (options: {
       { taskId: AGENT_CHAT_TASK_ID, contextId: `${options.project.projectId}:${options.thread.threadId}` },
     ),
     createAgentPersistenceGrant,
+    loadThreadPullRequestCiContext({ project: options.project, thread: options.thread }),
   ], { concurrency: "unbounded" });
 
   yield* ConvexServer.use((convex) => convex.mutation(api.threads.addAgentSessionPersistenceGrant, {
@@ -106,7 +108,7 @@ const createTrustedClientData = Effect.fnUntraced(function* (options: {
   }));
 
   return {
-    ...buildThreadRunContext({ ...options, workspace }),
+    ...buildThreadRunContext({ ...options, workspace, pullRequestCi }),
     persistenceToken: persistenceGrant.token,
     model,
   } satisfies AgentChatClientData;

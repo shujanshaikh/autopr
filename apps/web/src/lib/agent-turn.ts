@@ -6,6 +6,7 @@ import {
   makeSandboxTools,
   SETUP_CONTEXT_MESSAGES,
   SubAgentError,
+  withLatestPullRequestContext,
   withSandboxAgentSetupContext,
   type AgentToolName,
   type SandboxSessionOptions,
@@ -39,6 +40,7 @@ import {
   type AssistantUsageSource,
   type AssistantUsageStep,
 } from "#/lib/agent-usage";
+import { formatPullRequestCiContext } from "#/lib/pull-request-ci";
 import type { AgentModelOptions, ThreadRunContext } from "#/lib/trigger-agent-contract";
 
 const MAX_AGENT_STEPS = 100;
@@ -242,7 +244,13 @@ export const makeAgentTurn = Effect.fn("makeAgentTurn")(function* ({
     model: languageModel,
     selectedModel: model,
     instructions: run.instructions,
-    messages: withSandboxAgentSetupContext(messages, run.setupContext),
+    messages: withSandboxAgentSetupContext(
+      withLatestPullRequestContext(
+        messages,
+        context.pullRequestCi ? formatPullRequestCiContext(context.pullRequestCi) : undefined,
+      ),
+      run.setupContext,
+    ),
     tools: turnTools.tools,
     signal,
   });

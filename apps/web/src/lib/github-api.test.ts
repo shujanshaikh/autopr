@@ -353,6 +353,63 @@ describe("pull request checks", () => {
     expect(result.checks.map((check) => check.url)).toEqual([expected, expected]);
   });
 
+  it("preserves bounded check run output, detects Actions jobs, fetches annotations, and tails logs", async () => {
+    vi.stubGlobal("fetch", vi.fn()
+      .mockResolvedValueOnce(response({ check_runs: [
+        {
+          id: 99,
+          name: "typecheck",
+          status: "completed",
+          conclusion: "failure",
+          html_url: "https://github.com/acme/widget/actions/runs/1/job/99",
+          app: { slug: "github-actions" },
+          output: { title: "TS failed", summary: "1 error", text: "x".repeat(3_000), annotations_count: 1 },
+        },
+        {
+          id: 100,
+          name: "vercel",
+          status: "completed",
+          conclusion: "failure",
+          html_url: "https://vercel.com/deploy/100",
+          app: { slug: "vercel" },
+        },
+      ] }))
+      .mockResolvedValueOnce(response([])));
+
+    const checks = await fetchGithubPullRequestChecks("token", "acme", "widget", basePull.head.sha);
+    expect(checks.checks[0]).toMatchObject({
+      checkRunId: 99,
+      isGithubActions: true,
+      output: { title: "TS failed", summary: "1 error", annotationsCount: 1 },
+    });
+    expect(checks.checks[0]?.output?.text?.length).toBeLessThanOrEqual(2_000);
+    expect(checks.checks[1]?.isGithubActions).toBeUndefined();
+
+    vi.stubGlobal("fetch", vi.fn().mockResolvedValueOnce(response([
+      {
+        path: "src/app.ts",
+        start_line: 10,
+        end_line: 12,
+        annotation_level: "failure",
+        message: "Cannot find name foo",
+        title: "TS2304",
+      },
+    ])));
+    const annotations = await github((api, token) => api.checkRunAnnotations(token, "acme", "widget", 99));
+    expect(annotations).toEqual([{
+      path: "src/app.ts",
+      startLine: 10,
+      endLine: 12,
+      level: "failure",
+      message: "Cannot find name foo",
+      title: "TS2304",
+    }]);
+
+    vi.stubGlobal("fetch", vi.fn().mockResolvedValueOnce(new Response("line-1\nline-2\n", { status: 200 })));
+    const logs = await github((api, token) => api.checkRunLogs(token, "acme", "widget", 99));
+    expect(logs).toBe("line-1\nline-2\n");
+  });
+
   it("preserves merged state in the repository list", async () => {
     vi.stubGlobal("fetch", vi.fn().mockResolvedValueOnce(response([
       {

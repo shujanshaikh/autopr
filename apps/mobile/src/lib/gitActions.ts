@@ -44,7 +44,9 @@ export function rowDetail(row: GitOverviewRow, status?: ThreadGitStatus | null) 
     return commitCountLabel(status.behindCount ?? 0, "behind");
   }
   if (row === "pr" && status.pullRequest) {
-    return `PR #${status.pullRequest.number} ${status.pullRequest.state}`;
+    const failed = status.pullRequest.checks?.failed ?? 0;
+    const suffix = failed > 0 ? ` · ${failed} failed` : "";
+    return `PR #${status.pullRequest.number} ${status.pullRequest.state}${suffix}`;
   }
   return undefined;
 }
@@ -58,7 +60,10 @@ export function gitStatusSummary(status?: ThreadGitStatus | null) {
   ];
   if ((status.aheadCount ?? 0) > 0) parts.push(`${status.aheadCount} ahead`);
   if ((status.behindCount ?? 0) > 0) parts.push(`${status.behindCount} behind`);
-  if (status.pullRequest?.state === "open") parts.push(`PR #${status.pullRequest.number} open`);
+  if (status.pullRequest?.state === "open") {
+    const failed = status.pullRequest.checks?.failed ?? 0;
+    parts.push(failed > 0 ? `PR #${status.pullRequest.number} · ${failed} CI failed` : `PR #${status.pullRequest.number} open`);
+  }
   return parts.join(" · ");
 }
 

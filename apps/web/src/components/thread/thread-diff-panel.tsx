@@ -34,6 +34,8 @@ export type ThreadDiffPanelProps = {
   maximized?: boolean;
   onMaximizedChange?: (maximized: boolean) => void;
   onAddPromptContext?: (context: DiffPromptContext) => void;
+  onFixPullRequestChecks?: (pullRequestNumber: number, checkNames: string[]) => void;
+  fixPullRequestChecksDisabled?: boolean;
   deepLink?: ThreadDiffDeepLink;
 };
 
@@ -107,6 +109,8 @@ export function ThreadDiffPanel({
   maximized = false,
   onMaximizedChange,
   onAddPromptContext,
+  onFixPullRequestChecks,
+  fixPullRequestChecksDisabled,
   deepLink,
 }: ThreadDiffPanelProps) {
   const [panelWidth, setPanelWidth] = useState(() => getMaxPanelWidth());
@@ -778,6 +782,8 @@ export function ThreadDiffPanel({
           <PullRequestWorkspace
             projectId={projectId}
             currentPullRequestNumber={pullRequestNumber}
+            onFixChecks={onFixPullRequestChecks}
+            fixChecksDisabled={fixPullRequestChecksDisabled}
             variant="panel"
           />
         ) : renderedActiveTab === "diff" ? (

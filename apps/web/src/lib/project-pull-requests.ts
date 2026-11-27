@@ -58,10 +58,17 @@ export function useProjectPullRequestTimeline(projectId: string, number?: number
   });
 }
 
-export function useProjectPullRequestChecks(projectId: string, number: number, headSha: string) {
+export function useProjectPullRequestChecks(
+  projectId: string,
+  number?: number,
+  headSha?: string,
+  enabled = true,
+) {
   return useQuery({
     queryKey: ["project", projectId, "pull", number, "checks", headSha],
+    enabled: enabled && number !== undefined && Boolean(headSha),
     staleTime: 30_000,
-    queryFn: () => fetchJson<GithubPullRequestChecks>(pullRequestUrl(projectId, number, "checks", headSha)),
+    refetchInterval: (query) => query.state.data?.checks.some((check) => check.status === "pending") ? 30_000 : false,
+    queryFn: () => fetchJson<GithubPullRequestChecks>(pullRequestUrl(projectId, number!, "checks", headSha!)),
   });
 }
