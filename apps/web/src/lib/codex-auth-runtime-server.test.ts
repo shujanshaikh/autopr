@@ -1,14 +1,10 @@
-import { afterEach, beforeEach, describe, expect, it, vi } from "vite-plus/test";
+import { ChatGPTHandler } from "@autopr/chatgpt/server";
+import { assert, describe, it } from "@effect/vitest";
+import { Effect, Layer, Option } from "effect";
+import { beforeEach } from "vite-plus/test";
 
-vi.mock("@workos-inc/node", async () => (await import("./workos-vault-store.fake")).workOSModule);
-
-import {
-  chatGPTAuth,
-  codexAgentGrants,
-  CodexConnectionError,
-  createCodexResponsesModel,
-} from "./codex-auth-runtime-server";
-import { resetFakeVault, vaultObjectsByName } from "./workos-vault-store.fake";
+import { codexAgentGrants, CodexConnectionError, createCodexResponsesModel } from "./codex-auth-runtime-server";
+import { fakeWorkOSLayer, resetFakeVault, vaultObjectsByName } from "./workos-vault-store.fake";
 
 const expectedContext = {
   userId: "user-1",
@@ -18,75 +14,63 @@ const expectedContext = {
 
 beforeEach(() => {
   resetFakeVault();
-  vi.clearAllMocks();
-});
-
-afterEach(() => {
-  vi.restoreAllMocks();
-  vi.unstubAllEnvs();
 });
 
 describe("Codex agent grants", () => {
-  it("atomically consumes and deletes a grant so it cannot be replayed", async () => {
-    const grantId = await codexAgentGrants.create({
-      ...expectedContext,
-      sessionCookieHeader: "session=secret",
-    });
+  it.effect("atomically consumes and deletes a grant so it cannot be replayed", () => Effect.gen(function* () {
+    const grantId = yield* codexAgentGrants.create({ ...expectedContext, sessionCookieHeader: "session=secret" });
 
-    await expect(codexAgentGrants.take(grantId, expectedContext)).resolves.toMatchObject({
-      sessionCookieHeader: "session=secret",
-    });
-    expect(vaultObjectsByName.size).toBe(0);
-    await expect(codexAgentGrants.take(grantId, expectedContext)).rejects.toMatchObject({
-      status: 401,
-    });
-  });
+    const grant = yield* codexAgentGrants.take(grantId, expectedContext);
+    assert.strictEqual(grant.sessionCookieHeader, "session=secret");
+    assert.strictEqual(vaultObjectsByName.size, 0);
+    const replay = yield* Effect.flip(codexAgentGrants.take(grantId, expectedContext));
+    assert.strictEqual(replay instanceof CodexConnectionError && replay.status, 401);
+  }).pipe(Effect.provide(fakeWorkOSLayer)));
 
-  it("rejects a grant outside its bound user, task, and run context", async () => {
-    const grantId = await codexAgentGrants.create({
-      ...expectedContext,
-      sessionCookieHeader: "session=secret",
-    });
+  it.effect("rejects a grant outside its bound user, task, and run context", () => Effect.gen(function* () {
+    const grantId = yield* codexAgentGrants.create({ ...expectedContext, sessionCookieHeader: "session=secret" });
 
-    await expect(codexAgentGrants.take(grantId, {
-      ...expectedContext,
-      contextId: "project-2:thread-9",
-    })).rejects.toBeInstanceOf(CodexConnectionError);
-    expect(vaultObjectsByName.size).toBe(0);
-  });
+    const rejected = yield* Effect.flip(codexAgentGrants.take(grantId, { ...expectedContext, contextId: "project-2:thread-9" }));
+    assert.instanceOf(rejected, CodexConnectionError);
+    assert.strictEqual(vaultObjectsByName.size, 0);
+  }).pipe(Effect.provide(fakeWorkOSLayer)));
 });
 
 describe("createCodexResponsesModel", () => {
-  it("redeems the grant once and sends every request through the session's handler proxy", async () => {
-    const proxied: Array<{ url: string; headers: Headers }> = [];
-    const sessionFetch = vi.fn(async (url: string, init?: RequestInit) => {
-      proxied.push({ url, headers: new Headers(init?.headers) });
-      return Response.json({ error: "stop" }, { status: 500 });
-    });
-    const proxyFetch = vi.spyOn(chatGPTAuth, "proxyFetch").mockReturnValue(sessionFetch as unknown as typeof fetch);
-    const grantId = await codexAgentGrants.create({
-      ...expectedContext,
-      sessionCookieHeader: "lwc_session=signed-session",
-    });
+  it.effect("redeems the grant once and sends every request through the session's handler", () => {
+    const handled: Array<Request> = [];
+    const handler = Layer.succeed(ChatGPTHandler, ChatGPTHandler.of({
+      handle: (request) => Effect.sync(() => {
+        handled.push(request);
+        return Response.json({ error: "stop" }, { status: 500 });
+      }),
+      getSession: () => Effect.succeed({ status: "unauthenticated" }),
+      getModels: () => Effect.succeedNone,
+    }));
 
-    const model = await createCodexResponsesModel({
-      modelId: "gpt-test",
-      reasoningEffort: "high",
-      credentialsGrantId: grantId,
-      credentialsGrantContext: expectedContext,
-    });
-    expect(vaultObjectsByName.size).toBe(1);
+    return Effect.gen(function* () {
+      const grantId = yield* codexAgentGrants.create({ ...expectedContext, sessionCookieHeader: "lwc_session=signed-session" });
+      const model = yield* createCodexResponsesModel({
+        modelId: "gpt-test",
+        reasoningEffort: "high",
+        credentialsGrantId: grantId,
+        credentialsGrantContext: expectedContext,
+      });
+      assert.strictEqual(vaultObjectsByName.size, 1);
 
-    const call = () => Promise.resolve(model.doGenerate({
-      prompt: [{ role: "user", content: [{ type: "text", text: "hi" }] }],
-    })).catch(() => undefined);
-    await Promise.all([call(), call()]);
+      const call = Effect.promise(() => Promise.resolve(model.doGenerate({
+        prompt: [{ role: "user", content: [{ type: "text", text: "hi" }] }],
+      })).catch(() => undefined));
+      yield* Effect.all([call, call], { concurrency: "unbounded" });
 
-    expect(vaultObjectsByName.size).toBe(0);
-    expect(proxyFetch).toHaveBeenCalledTimes(1);
-    expect(proxyFetch.mock.calls[0]?.[0].headers.get("cookie")).toBe("lwc_session=signed-session");
-    expect(proxied).toHaveLength(2);
-    expect(proxied[0]?.url).toBe("/api/chatgpt/responses");
-    expect(proxied[0]?.headers.get("x-login-with-chatgpt-reasoning-effort")).toBe("high");
+      assert.strictEqual(vaultObjectsByName.size, 0);
+      assert.strictEqual(handled.length, 2);
+      for (const request of handled) {
+        assert.strictEqual(request.headers.get("cookie"), "lwc_session=signed-session");
+        assert.strictEqual(new URL(request.url).pathname, "/api/chatgpt/responses");
+        assert.strictEqual(request.headers.get("x-login-with-chatgpt-reasoning-effort"), "high");
+      }
+      assert.isTrue(Option.isNone(yield* Effect.option(codexAgentGrants.take(grantId, expectedContext))));
+    }).pipe(Effect.provide(Layer.merge(handler, fakeWorkOSLayer)));
   });
 });

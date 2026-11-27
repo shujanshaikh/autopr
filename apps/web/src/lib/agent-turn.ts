@@ -25,11 +25,8 @@ import {
   createAgentContextCompactor,
   createContextOverflowRecoveryMiddleware,
 } from "#/lib/agent-context-compaction";
-import {
-  agentProviderOptions,
-  agentSystemPrompt,
-  createAgentResponsesModel,
-} from "#/lib/agent-auth-runtime-server";
+import { agentProviderOptions, agentSystemPrompt } from "#/lib/agent-auth-runtime-server";
+import { createAgentResponsesModel } from "#/lib/legacy-worker-adapters";
 import { getAgentContextLimit } from "@autopr/backend/convex/lib/agentModels";
 import {
   createAssistantUsageMetadata,

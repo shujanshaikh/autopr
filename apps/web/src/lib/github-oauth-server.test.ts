@@ -1,37 +1,36 @@
 import { generateKeyPairSync } from "node:crypto";
-import { afterEach, describe, expect, it, vi } from "vite-plus/test";
+import { assert, describe, it } from "@effect/vitest";
+import { ConfigProvider, Effect, Layer, Redacted } from "effect";
+import { FetchHttpClient } from "effect/http";
+import { expect, vi } from "vite-plus/test";
 
-const initialGithubAppId = process.env.GITHUB_APP_ID;
-const initialGithubAppPrivateKey = process.env.GITHUB_APP_PRIVATE_KEY;
+import { GithubApi } from "./github-api";
+import { GithubApp } from "./github-oauth-server";
 
-function restoreEnvironment(name: "GITHUB_APP_ID" | "GITHUB_APP_PRIVATE_KEY", value: string | undefined) {
-  if (value === undefined) delete process.env[name];
-  else process.env[name] = value;
+/** The URL a stubbed `fetch` was called with. */
+const urlOf = (input: RequestInfo | URL | undefined) => input instanceof Request ? input.url : input?.toString();
+
+/** `GithubApp` and `GithubApi` over a stubbed `fetch`, configured as the Autopr GitHub App `123456`. */
+function githubLayer(fetchMock: typeof fetch) {
+  const { privateKey } = generateKeyPairSync("rsa", { modulusLength: 2048 });
+  return Layer.mergeAll(GithubApp.layer, GithubApi.layer).pipe(
+    Layer.provide(FetchHttpClient.layer),
+    Layer.provide(Layer.succeed(FetchHttpClient.Fetch, fetchMock)),
+    Layer.provide(ConfigProvider.layer(ConfigProvider.fromUnknown({
+      GITHUB_APP_ID: "123456",
+      GITHUB_APP_PRIVATE_KEY: privateKey.export({ type: "pkcs1", format: "pem" }).toString(),
+    }))),
+  );
 }
 
 describe("Autopr GitHub App installation access", () => {
-  afterEach(() => {
-    vi.unstubAllGlobals();
-    restoreEnvironment("GITHUB_APP_ID", initialGithubAppId);
-    restoreEnvironment("GITHUB_APP_PRIVATE_KEY", initialGithubAppPrivateKey);
-  });
-
-  it("accepts GitHub's PKCS#1 key and returns install or configure actions", async () => {
-    const { privateKey } = generateKeyPairSync("rsa", { modulusLength: 2048 });
-    process.env.GITHUB_APP_ID = "123456";
-    process.env.GITHUB_APP_PRIVATE_KEY = privateKey.export({
-      type: "pkcs1",
-      format: "pem",
-    }).toString();
-
+  it.effect("accepts GitHub's PKCS#1 key and returns install or configure actions", () => {
     const fetchMock = vi.fn(async (input: string | URL | Request, init?: RequestInit) => {
-      const url = String(input);
+      const url = urlOf(input) ?? "";
       const authorization = new Headers(init?.headers).get("Authorization");
       expect(authorization).toMatch(/^Bearer [^.]+\.[^.]+\.[^.]+$/);
 
-      if (url === "https://api.github.com/app") {
-        return Response.json({ slug: "autopr-dev" });
-      }
+      if (url === "https://api.github.com/app") return Response.json({ slug: "autopr-dev" });
       if (url === "https://api.github.com/repos/acme/authorized/installation") {
         return Response.json({
           html_url: "https://github.com/organizations/acme/settings/installations/42",
@@ -48,63 +47,52 @@ describe("Autopr GitHub App installation access", () => {
         return Response.json({ message: "Not Found" }, { status: 404 });
       }
       if (url === "https://api.github.com/orgs/acme/installation") {
-        return Response.json({
-          html_url: "https://github.com/organizations/acme/settings/installations/42",
-        });
+        return Response.json({ html_url: "https://github.com/organizations/acme/settings/installations/42" });
       }
-      if (url.endsWith("/installation")) {
-        return Response.json({ message: "Not Found" }, { status: 404 });
-      }
+      if (url.endsWith("/installation")) return Response.json({ message: "Not Found" }, { status: 404 });
       throw new Error(`Unexpected GitHub request: ${url}`);
     });
-    vi.stubGlobal("fetch", fetchMock);
 
-    const { getGithubRepositoryInstallationStatus } = await import("./github-oauth-server");
-
-    await expect(getGithubRepositoryInstallationStatus("acme", "widget")).resolves.toEqual({
-      installed: false,
-      action: "configure",
-      installUrl: "https://github.com/organizations/acme/settings/installations/42",
-    });
-    await expect(getGithubRepositoryInstallationStatus("octocat", "hello-world")).resolves.toEqual({
-      installed: false,
-      action: "install",
-      installUrl: "https://github.com/apps/autopr-dev/installations/new",
-    });
-    await expect(getGithubRepositoryInstallationStatus("acme", "read-only")).resolves.toEqual({
-      installed: false,
-      action: "configure",
-      installUrl: "https://github.com/organizations/acme/settings/installations/42",
-    });
-    await expect(getGithubRepositoryInstallationStatus("acme", "authorized")).resolves.toEqual({
-      installed: true,
-      action: "installed",
-      installUrl: "https://github.com/apps/autopr-dev/installations/new",
-    });
+    return Effect.gen(function* () {
+      const app = yield* GithubApp;
+      assert.deepStrictEqual(yield* app.installationStatus("acme", "widget"), {
+        installed: false,
+        action: "configure",
+        installUrl: "https://github.com/organizations/acme/settings/installations/42",
+      });
+      assert.deepStrictEqual(yield* app.installationStatus("octocat", "hello-world"), {
+        installed: false,
+        action: "install",
+        installUrl: "https://github.com/apps/autopr-dev/installations/new",
+      });
+      assert.deepStrictEqual(yield* app.installationStatus("acme", "read-only"), {
+        installed: false,
+        action: "configure",
+        installUrl: "https://github.com/organizations/acme/settings/installations/42",
+      });
+      assert.deepStrictEqual(yield* app.installationStatus("acme", "authorized"), {
+        installed: true,
+        action: "installed",
+        installUrl: "https://github.com/apps/autopr-dev/installations/new",
+      });
+      // The install URL is looked up once.
+      assert.strictEqual(fetchMock.mock.calls.filter(([url]) => urlOf(url) === "https://api.github.com/app").length, 1);
+    }).pipe(Effect.provide(githubLayer(fetchMock)));
   });
 
-  it("requires the connected user to retain push permission", async () => {
-    const fetchMock = vi.fn()
+  it.effect("requires the connected user to retain push permission", () => {
+    const fetchMock = vi.fn<typeof fetch>()
       .mockResolvedValueOnce(Response.json({ permission: "write" }))
       .mockResolvedValueOnce(Response.json({ permission: "read" }));
-    vi.stubGlobal("fetch", fetchMock);
-    const { requireGithubRepositoryWriteAccess } = await import("./github-oauth-server");
 
-    await expect(requireGithubRepositoryWriteAccess(
-      "oauth-token",
-      "acme",
-      "widget",
-      "octocat",
-    )).resolves.toBeUndefined();
-    await expect(requireGithubRepositoryWriteAccess(
-      "oauth-token",
-      "acme",
-      "widget",
-      "octocat",
-    )).rejects.toThrow("cannot push");
-    expect(fetchMock).toHaveBeenCalledWith(
-      "https://api.github.com/repos/acme/widget/collaborators/octocat/permission",
-      expect.objectContaining({ redirect: "error" }),
-    );
+    return Effect.gen(function* () {
+      const github = yield* GithubApi;
+      const token = Redacted.make("oauth-token");
+      yield* github.requireWriteAccess(token, "acme", "widget", "octocat");
+      const denied = yield* Effect.flip(github.requireWriteAccess(token, "acme", "widget", "octocat"));
+      assert.include(denied.message, "cannot push");
+      assert.strictEqual(urlOf(fetchMock.mock.calls[0]?.[0]), "https://api.github.com/repos/acme/widget/collaborators/octocat/permission");
+      expect(fetchMock.mock.calls[0]?.[1]).toMatchObject({ redirect: "error" });
+    }).pipe(Effect.provide(githubLayer(fetchMock)));
   });
 });

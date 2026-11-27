@@ -14,7 +14,7 @@ import {
   type AgentRunIssue,
 } from "#/lib/agent-run-issue";
 import { responseMessagesToAssistantParts } from "#/lib/chat-messages";
-import { revokeAgentModelGrant } from "#/lib/agent-auth-runtime-server";
+import { revokeAgentModelGrant } from "#/lib/legacy-worker-adapters";
 import {
   AGENT_TASK_ID,
   type AgentTaskOptions,

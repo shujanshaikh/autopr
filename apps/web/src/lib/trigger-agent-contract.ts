@@ -1,5 +1,5 @@
 import type { ModelMessage } from "ai";
-import { z } from "zod";
+import { Schema } from "effect";
 import { AGENT_PROVIDERS } from "@autopr/backend/convex/lib/projectSettings";
 import type { Doc } from "@autopr/backend/convex/_generated/dataModel";
 import type { CodexReasoningEffort } from "@autopr/backend/convex/lib/codexModels";
@@ -124,13 +124,13 @@ export interface AgentTaskPayload {
  * Browser-controlled model preferences. The server validates these and replaces
  * the chat wire metadata with AgentChatClientData before it reaches Trigger.dev.
  */
-export const agentModelRequestSchema = z.object({
-  provider: z.enum(AGENT_PROVIDERS).optional(),
-  model: z.string().optional(),
-  reasoningEffort: z.string().optional(),
+export const AgentModelRequest = Schema.Struct({
+  provider: Schema.optional(Schema.Literals(AGENT_PROVIDERS)),
+  model: Schema.optional(Schema.String),
+  reasoningEffort: Schema.optional(Schema.String),
 });
 
-export type AgentChatClientInput = z.infer<typeof agentModelRequestSchema>;
+export type AgentChatClientInput = typeof AgentModelRequest.Type;
 
 /**
  * Server-trusted, per-turn context consumed by the durable chat agent.

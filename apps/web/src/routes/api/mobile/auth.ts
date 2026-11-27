@@ -1,41 +1,35 @@
 import { createFileRoute } from "@tanstack/react-router";
 import type { WorkOS } from "@workos-inc/node";
-import { z } from "zod";
+import { Effect, Option, Schema } from "effect";
+import { HttpServerRequest } from "effect/http";
 
-import { NO_STORE_HEADERS } from "#/lib/api-route-server";
-import { getWorkOSClientId, invalidateBearerAuth, requireWorkOSAuth } from "#/lib/github-oauth-server";
-import { getWorkOS } from "#/lib/workos-vault-store";
+import { NO_STORE_HEADERS, runRoute } from "#/lib/api-route-server";
+import { optionalEnv, WorkOSClient } from "#/lib/workos-client";
+import { WorkOSSession } from "#/lib/workos-session";
 
-const redirectUriSchema = z
-  .url()
-  .refine((value) => {
-    const url = new URL(value);
-    return url.protocol === "autopr:" || (
-      process.env.NODE_ENV === "development" &&
-      (url.hostname === "localhost" || url.hostname === "127.0.0.1")
-    );
-  }, "Use an AutoPR app redirect URI.");
-
-const requestSchema = z.discriminatedUnion("action", [
-  z.object({
-    action: z.literal("start"),
-    redirectUri: redirectUriSchema,
-    screenHint: z.enum(["sign-in", "sign-up"]).optional(),
-    provider: z.enum(["authkit", "google"]).optional(),
+const MobileAuthRequest = Schema.Union([
+  Schema.Struct({
+    action: Schema.Literal("start"),
+    redirectUri: Schema.String,
+    screenHint: Schema.optional(Schema.Literals(["sign-in", "sign-up"])),
+    provider: Schema.optional(Schema.Literals(["authkit", "google"])),
   }),
-  z.object({
-    action: z.literal("exchange"),
-    code: z.string().min(1),
-    codeVerifier: z.string().min(32),
+  Schema.Struct({
+    action: Schema.Literal("exchange"),
+    code: Schema.NonEmptyString,
+    codeVerifier: Schema.String.check(Schema.isMinLength(32)),
   }),
-  z.object({
-    action: z.literal("refresh"),
-    refreshToken: z.string().min(1),
-  }),
-  z.object({
-    action: z.literal("logout"),
-  }),
+  Schema.Struct({ action: Schema.Literal("refresh"), refreshToken: Schema.NonEmptyString }),
+  Schema.Struct({ action: Schema.Literal("logout") }),
 ]);
+
+/** The app's own scheme; development also accepts loopback redirects. */
+const isAllowedRedirectUri = Effect.fnUntraced(function* (value: string) {
+  if (!URL.canParse(value)) return false;
+  const url = new URL(value);
+  const development = Option.contains(yield* optionalEnv("NODE_ENV"), "development");
+  return url.protocol === "autopr:" || (development && (url.hostname === "localhost" || url.hostname === "127.0.0.1"));
+});
 
 function sessionResponse(session: Awaited<ReturnType<WorkOS["userManagement"]["authenticateWithCode"]>>) {
   return {
@@ -52,65 +46,57 @@ function sessionResponse(session: Awaited<ReturnType<WorkOS["userManagement"]["a
   };
 }
 
-async function POST({ request }: { request: Request }) {
-  const parsed = requestSchema.safeParse(await request.json().catch(() => null));
-  if (!parsed.success) {
-    return Response.json({ error: "Invalid mobile authentication request." }, { status: 400 });
-  }
+const invalidRequest = () => Response.json({ error: "Invalid mobile authentication request." }, { status: 400 });
+const noStore = (body: unknown) => Response.json(body, { headers: NO_STORE_HEADERS });
 
-  let workos: WorkOS;
-  let clientId: string;
-  try {
-    workos = getWorkOS();
-    clientId = getWorkOSClientId();
-  } catch (error) {
-    return Response.json({ error: error instanceof Error ? error.message : "Authentication is not configured." }, { status: 500 });
-  }
+/** The mobile app's WorkOS sign-in: PKCE start and code exchange, refresh, and sign-out. */
+const mobileAuth = Effect.gen(function* () {
+  const body = yield* Effect.option(HttpServerRequest.schemaBodyJson(MobileAuthRequest));
+  if (Option.isNone(body)) return invalidRequest();
+  const input = body.value;
+  if (input.action === "start" && !(yield* isAllowedRedirectUri(input.redirectUri))) return invalidRequest();
 
-  try {
-    if (parsed.data.action === "start") {
-      const authorization = await workos.userManagement.getAuthorizationUrlWithPKCE({
-        clientId,
-        provider: parsed.data.provider === "google" ? "GoogleOAuth" : "authkit",
-        redirectUri: parsed.data.redirectUri,
-        ...(parsed.data.provider === "google"
-          ? {}
-          : { screenHint: parsed.data.screenHint }),
-      });
-      return Response.json(authorization, { headers: NO_STORE_HEADERS });
-    }
+  const workos = yield* WorkOSClient;
+  const configured = yield* Effect.result(Effect.all([workos.apiKey, workos.clientId]));
+  if (configured._tag === "Failure") return Response.json({ error: configured.failure.message }, { status: 500 });
+  const [, clientId] = configured.success;
 
-    if (parsed.data.action === "exchange") {
-      const session = await workos.userManagement.authenticateWithCode({
-        clientId,
-        code: parsed.data.code,
-        codeVerifier: parsed.data.codeVerifier,
-      });
-      return Response.json(sessionResponse(session), { headers: NO_STORE_HEADERS });
-    }
-
-    if (parsed.data.action === "logout") {
-      const auth = await requireWorkOSAuth();
-      if (auth.sessionId) {
-        await workos.userManagement.revokeSession({ sessionId: auth.sessionId });
+  const respond = Effect.gen(function* () {
+    switch (input.action) {
+      case "start":
+        return noStore(yield* workos.use((sdk) => sdk.userManagement.getAuthorizationUrlWithPKCE({
+          clientId,
+          provider: input.provider === "google" ? "GoogleOAuth" : "authkit",
+          redirectUri: input.redirectUri,
+          ...(input.provider === "google" ? {} : { screenHint: input.screenHint }),
+        })));
+      case "exchange":
+        return noStore(sessionResponse(yield* workos.use((sdk) => sdk.userManagement.authenticateWithCode({
+          clientId,
+          code: input.code,
+          codeVerifier: input.codeVerifier,
+        }))));
+      case "logout": {
+        const session = yield* WorkOSSession;
+        const auth = yield* session.requireAuth;
+        if (auth.sessionId) yield* workos.use((sdk) => sdk.userManagement.revokeSession({ sessionId: auth.sessionId }));
+        yield* session.invalidateBearer(auth.accessToken);
+        return noStore({ success: true });
       }
-      invalidateBearerAuth(auth.accessToken);
-      return Response.json({ success: true }, { headers: NO_STORE_HEADERS });
+      case "refresh":
+        return noStore(sessionResponse(yield* workos.use((sdk) => sdk.userManagement.authenticateWithRefreshToken({
+          clientId,
+          refreshToken: input.refreshToken,
+        }))));
     }
-
-    const session = await workos.userManagement.authenticateWithRefreshToken({
-      clientId,
-      refreshToken: parsed.data.refreshToken,
-    });
-    return Response.json(sessionResponse(session), { headers: NO_STORE_HEADERS });
-  } catch (error) {
-    const message = error instanceof Error ? error.message : "Authentication failed.";
-    return Response.json({ error: message }, { status: 401 });
-  }
-}
+  });
+  return yield* respond.pipe(
+    Effect.catch((error) => Effect.succeed(Response.json({ error: error.message || "Authentication failed." }, { status: 401 }))),
+  );
+});
 
 export const Route = createFileRoute("/api/mobile/auth")({
   server: {
-    handlers: { POST },
+    handlers: { POST: ({ request }) => runRoute(request, mobileAuth) },
   },
 });

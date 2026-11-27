@@ -1,19 +1,22 @@
 import { createFileRoute } from "@tanstack/react-router";
 import { projectRepositoryPath } from "@autopr/agent/sandbox";
 import { api } from "@autopr/backend/convex/_generated/api";
-import { z } from "zod";
+import { Clock, Effect, Redacted, Schema } from "effect";
 
 import {
   ApiError,
-  flatErrorResponse,
+  decodeBody,
+  edge,
+  failureCause,
   loadProject,
   NO_STORE_HEADERS,
   readySandbox,
   toApiError,
+  runRoute,
 } from "#/lib/api-route-server";
-import { convexAction } from "#/lib/convex-server";
-import { fetchGithubBranches } from "#/lib/github-api";
-import { currentUserGithubToken, getGithubRepositoryToken } from "#/lib/github-oauth-server";
+import { ConvexServer } from "#/lib/convex-server";
+import { GithubApi } from "#/lib/github-api";
+import { currentUserGithubToken, GithubApp } from "#/lib/github-oauth-server";
 import type { ProjectSandboxBranchState } from "#/lib/project-sandbox-branch-query";
 import {
   inspectRepo,
@@ -22,87 +25,67 @@ import {
   switchProjectBranch,
 } from "#/lib/sandbox-git-server";
 
-const requestSchema = z.object({
-  branch: z.string().min(1),
-});
+const SwitchBranchRequest = Schema.Struct({ branch: Schema.NonEmptyString });
 
 /** The branch the project's main checkout is on, read live from the sandbox. */
-async function GET(_request: Request, { projectId }: { projectId: string }) {
-  try {
-    const project = await loadProject(projectId);
-    const sandbox = readySandbox(project);
-    const runtime = await convexAction(api.projectActions.getSandboxRuntimeStatus, {
-      projectId,
-      forceRefresh: true,
-    });
-    if (runtime.status !== "started") {
-      return Response.json({
-        available: false,
-        branch: null,
-        detachedHead: false,
-        commitSha: "",
-        hasChanges: false,
-        checkedAt: runtime.checkedAt,
-      } satisfies ProjectSandboxBranchState, { headers: NO_STORE_HEADERS });
-    }
-    const repo = await openSandboxRepo({ ...sandbox, path: projectRepositoryPath({ ...project, ...sandbox }) });
-    const inspected = await inspectRepo(repo);
+const readBranch = Effect.fn("readProjectBranch")(function* (projectId: string) {
+  const project = yield* loadProject(projectId);
+  const sandbox = yield* readySandbox(project);
+  const runtime = yield* ConvexServer.use((convex) =>
+    convex.action(api.projectActions.getSandboxRuntimeStatus, { projectId, forceRefresh: true }));
+  if (runtime.status !== "started") {
     return Response.json({
-      available: true,
-      branch: inspected.branch || null,
-      detachedHead: !inspected.branch,
-      commitSha: inspected.commitSha,
-      hasChanges: inspected.hasChanges,
-      checkedAt: Date.now(),
+      available: false,
+      branch: null,
+      detachedHead: false,
+      commitSha: "",
+      hasChanges: false,
+      checkedAt: runtime.checkedAt,
     } satisfies ProjectSandboxBranchState, { headers: NO_STORE_HEADERS });
-  } catch (error) {
-    return flatErrorResponse(toApiError(error, {
-      status: 502,
-      code: "SANDBOX_BRANCH_UNAVAILABLE",
-      message: "Could not read the sandbox branch.",
-    }));
   }
-}
+  const inspected = yield* edge(async () =>
+    inspectRepo(await openSandboxRepo({ ...sandbox, path: projectRepositoryPath({ ...project, ...sandbox }) })));
+  return Response.json({
+    available: true,
+    branch: inspected.branch || null,
+    detachedHead: !inspected.branch,
+    commitSha: inspected.commitSha,
+    hasChanges: inspected.hasChanges,
+    checkedAt: yield* Clock.currentTimeMillis,
+  } satisfies ProjectSandboxBranchState, { headers: NO_STORE_HEADERS });
+});
+
+const switchFailed = { status: 500, code: "BRANCH_SWITCH_FAILED", message: "Could not switch branches." };
 
 /** Switches the project's main checkout to another GitHub branch. */
-async function POST(request: Request, { projectId }: { projectId: string }) {
-  const parsed = requestSchema.safeParse(await request.json().catch(() => null));
-  if (!parsed.success) {
-    return flatErrorResponse(new ApiError(400, "INVALID_BRANCH", "Select a branch."));
+const switchBranch = Effect.fn("switchProjectBranch")(function* (projectId: string) {
+  const { branch } = yield* decodeBody(SwitchBranchRequest, new ApiError({ status: 400, code: "INVALID_BRANCH", message: "Select a branch." }));
+  const project = yield* loadProject(projectId);
+  const sandbox = yield* readySandbox(project);
+  const token = yield* currentUserGithubToken;
+  const branches = yield* GithubApi.use((github) => github.branches(token, project.repoOwner, project.repoName));
+  if (!branches.some((entry) => entry.name === branch)) {
+    return yield* new ApiError({ status: 404, code: "BRANCH_NOT_FOUND", message: "That branch no longer exists on GitHub." });
   }
-  const { branch } = parsed.data;
-
-  try {
-    const project = await loadProject(projectId);
-    const sandbox = readySandbox(project);
-    const token = await currentUserGithubToken();
-    const branches = await fetchGithubBranches(token, project.repoOwner, project.repoName);
-    if (!branches.some((entry) => entry.name === branch)) {
-      throw new ApiError(404, "BRANCH_NOT_FOUND", "That branch no longer exists on GitHub.");
-    }
-    const githubToken = await getGithubRepositoryToken(project.repoOwner, project.repoName);
-    await switchProjectBranch({ project: { ...project, ...sandbox }, branch, githubToken }).catch((error: unknown) => {
-      throw toApiError(error, {
-        status: error instanceof SandboxGitConflictError ? 409 : 500,
-        code: "BRANCH_SWITCH_FAILED",
-        message: "Could not switch branches.",
-      });
-    });
-    return Response.json({ projectId, branch, status: "ready" });
-  } catch (error) {
-    return flatErrorResponse(toApiError(error, {
-      status: 500,
-      code: "BRANCH_SWITCH_FAILED",
-      message: "Could not switch branches.",
-    }));
-  }
-}
+  const githubToken = yield* GithubApp.use((app) => app.repositoryToken(project.repoOwner, project.repoName));
+  yield* edge(() => switchProjectBranch({ project: { ...project, ...sandbox }, branch, githubToken: Redacted.value(githubToken) })).pipe(
+    Effect.mapError((error) => toApiError(error, {
+      ...switchFailed,
+      status: failureCause(error) instanceof SandboxGitConflictError ? 409 : 500,
+    })),
+  );
+  return Response.json({ projectId, branch, status: "ready" });
+});
 
 export const Route = createFileRoute("/api/project/$projectId/branch")({
   server: {
     handlers: {
-      GET: ({ request, params }) => GET(request, params),
-      POST: ({ request, params }) => POST(request, params),
+      GET: ({ request, params }) => runRoute(request, readBranch(params.projectId), {
+        status: 502,
+        code: "SANDBOX_BRANCH_UNAVAILABLE",
+        message: "Could not read the sandbox branch.",
+      }),
+      POST: ({ request, params }) => runRoute(request, switchBranch(params.projectId), switchFailed),
     },
   },
 });

@@ -1,53 +1,58 @@
 import { createFileRoute } from "@tanstack/react-router";
 
 import { api } from "@autopr/backend/convex/_generated/api";
-import { idempotencyKeys, tasks } from "@trigger.dev/sdk";
-import { convertToModelMessages, type UIMessage } from "ai";
-import { nanoid } from "nanoid";
-import { z } from "zod";
-
-import { createAgentPersistenceGrant } from "#/lib/agent-persistence";
 import { r2KeyOf, stripAutoprMetadata } from "@autopr/shared/prompt-file-part";
 import { ASSISTANT_MESSAGE_ID_HEADER, TRIGGER_RUN_ID_HEADER } from "@autopr/shared/run-stream";
-import {
-  ApiError,
-  flatErrorResponse,
-  loadThread,
-  readySandbox,
-  resolveThreadWorkspace,
-  respondWithApiErrors,
-  toApiError,
-} from "#/lib/api-route-server";
-import { convexAction, convexMutation, convexQuery } from "#/lib/convex-server";
-import { sanitizeMessageForModelConversion, toUIMessage, type StoredMessageRow } from "#/lib/chat-messages";
+import { idempotencyKeys, tasks } from "@trigger.dev/sdk";
+import { convertToModelMessages, type UIMessage } from "ai";
+import { Effect, Option, Schema } from "effect";
+import { HttpServerRequest } from "effect/http";
+import { nanoid } from "nanoid";
+
 import { createAgentModelOptions } from "#/lib/agent-auth-server";
 import { revokeAgentModelGrant } from "#/lib/agent-auth-runtime-server";
+import { createAgentPersistenceGrant } from "#/lib/agent-persistence";
+import {
+  ApiError,
+  loadThread,
+  orApiError,
+  readySandbox,
+  resolveThreadWorkspace,
+  runRoute,
+} from "#/lib/api-route-server";
+import { sanitizeMessageForModelConversion, type StoredMessageRow, toUIMessage } from "#/lib/chat-messages";
+import { ConvexServer } from "#/lib/convex-server";
+import { resolveThreadModelRequest } from "#/lib/thread-agent-settings";
 import {
   AGENT_IDEMPOTENCY_KEY_TTL,
   AGENT_TASK_ID,
-  agentModelRequestSchema,
+  AgentModelRequest,
   agentRunTags,
   buildThreadRunContext,
 } from "#/lib/trigger-agent-contract";
-import {
-  lookupTriggerAgentRun,
-  reconcileThreadWithTriggerRun,
-} from "#/lib/trigger-agent-run-server";
 import {
   handleAgentChatRequest,
   isAgentChatRequest,
   modelCredentialsErrorResponse,
 } from "#/lib/trigger-agent-chat-server";
-import { resolveThreadModelRequest } from "#/lib/thread-agent-settings";
+import { lookupTriggerAgentRun, reconcileThreadWithTriggerRun, triggerCall } from "#/lib/trigger-agent-run-server";
 import type { agentTask } from "#/trigger/agent";
 
-const agentRequestSchema = agentModelRequestSchema.extend({
-  message: z.object({
-    id: z.string(),
-    role: z.enum(["system", "user", "assistant"]),
-    parts: z.array(z.any()),
-    metadata: z.any().optional(),
+type ThreadParams = { projectId: string; threadId: string };
+
+const AgentRequest = Schema.Struct({
+  ...AgentModelRequest.fields,
+  message: Schema.Struct({
+    id: Schema.String,
+    role: Schema.Literals(["system", "user", "assistant"]),
+    parts: Schema.Array(Schema.Unknown),
+    metadata: Schema.optional(Schema.Unknown),
   }),
+});
+
+const RunMetadata = Schema.Struct({
+  userMessageId: Schema.optional(Schema.Unknown),
+  assistantMessageId: Schema.optional(Schema.Unknown),
 });
 
 function acceptedAgentRunResponse(runId: string, assistantMessageId?: string) {
@@ -60,116 +65,77 @@ function acceptedAgentRunResponse(runId: string, assistantMessageId?: string) {
   });
 }
 
-async function refreshR2FileUrlsForModel(message: UIMessage): Promise<UIMessage> {
-  const parts = await Promise.all(message.parts.map(async (part) => {
+/** The message with fresh signed URLs for its uploaded files, without Autopr's metadata. */
+const refreshR2FileUrlsForModel = Effect.fnUntraced(function* (message: UIMessage) {
+  const convex = yield* ConvexServer;
+  const parts = yield* Effect.forEach(message.parts, (part) => {
     const key = r2KeyOf(part);
+    if (!key || part.type !== "file") return Effect.succeed(stripAutoprMetadata(part));
+    return Effect.map(convex.query(api.imageUploads.getUrl, { key }), (url) => stripAutoprMetadata({ ...part, url }));
+  }, { concurrency: "unbounded" });
+  return { ...message, parts };
+});
 
-    if (!key || part.type !== "file") {
-      return stripAutoprMetadata(part);
-    }
-
-    return stripAutoprMetadata({
-      ...part,
-      url: await convexQuery(api.imageUploads.getUrl, { key }),
-    });
-  }));
-
-  return {
-    ...message,
-    parts,
-  };
-}
-
-async function POST(req: Request, params: { projectId: string; threadId: string }) {
-  const body = await req.json().catch(() => null);
+/** Starts a Trigger.dev agent run for the latest user message; the client streams it by run id. */
+const startAgentRun = Effect.fn("startAgentRun")(function* (request: Request, params: ThreadParams, body: unknown) {
+  const decoded = Schema.decodeUnknownOption(AgentRequest)(body);
+  if (Option.isNone(decoded)) {
+    return yield* new ApiError({ status: 400, code: "INVALID_AGENT_REQUEST", message: "Send the latest UI message." });
+  }
+  const input = decoded.value;
   const { projectId, threadId } = params;
+  const convex = yield* ConvexServer;
 
-  if (isAgentChatRequest(req, body)) {
-    return await handleAgentChatRequest({
-      request: req,
-      body,
-      projectId,
-      threadId,
-    });
-  }
-
-  const parsed = agentRequestSchema.safeParse(body);
-
-  if (!parsed.success) {
-    throw new ApiError(400, "INVALID_AGENT_REQUEST", "Send the latest UI message.");
-  }
-
-  const [{ project, thread }, userSettings] = await Promise.all([
+  const [{ project, thread }, userSettings] = yield* Effect.all([
     loadThread(params),
-    convexQuery(api.userSettings.get, {}),
-  ]);
-  readySandbox(project);
+    convex.query(api.userSettings.get, {}),
+  ], { concurrency: "unbounded" });
+  yield* readySandbox(project);
 
   if (thread.currentRunId) {
-    const currentRunLookup = await lookupTriggerAgentRun(thread.currentRunId, params);
-
-    if (currentRunLookup.status === "found" && !currentRunLookup.run.isCompleted) {
-      if (currentRunLookup.run.metadata?.userMessageId === parsed.data.message.id) {
-        const assistantMessageId = currentRunLookup.run.metadata?.assistantMessageId;
-        return acceptedAgentRunResponse(
-          thread.currentRunId,
-          typeof assistantMessageId === "string" ? assistantMessageId : undefined,
-        );
+    const currentRunId = thread.currentRunId;
+    const lookup = yield* lookupTriggerAgentRun(currentRunId, params);
+    if (lookup.status === "found" && !lookup.run.isCompleted) {
+      const metadata = Schema.decodeUnknownOption(RunMetadata)(lookup.run.metadata ?? {});
+      if (Option.isSome(metadata) && metadata.value.userMessageId === input.message.id) {
+        const { assistantMessageId } = metadata.value;
+        return acceptedAgentRunResponse(currentRunId, typeof assistantMessageId === "string" ? assistantMessageId : undefined);
       }
-
-      throw new ApiError(409, "AGENT_RUN_ACTIVE", "An agent run is already active for this thread.");
+      return yield* new ApiError({ status: 409, code: "AGENT_RUN_ACTIVE", message: "An agent run is already active for this thread." });
     }
-
-    await reconcileThreadWithTriggerRun(
-      threadId,
-      thread.currentRunId,
-      currentRunLookup.status === "found" ? currentRunLookup.run : null,
-    );
+    yield* reconcileThreadWithTriggerRun(threadId, currentRunId, lookup.status === "found" ? lookup.run : null);
   }
 
-  let workspace: Awaited<ReturnType<typeof resolveThreadWorkspace>>;
-  try {
-    workspace = await resolveThreadWorkspace(projectId, thread);
-  } catch (error) {
-    return flatErrorResponse(toApiError(error, {
-      status: 409,
-      code: "THREAD_WORKSPACE_NOT_READY",
-      message: "Could not prepare the thread worktree.",
-    }));
-  }
+  const workspace = yield* resolveThreadWorkspace(projectId, thread).pipe(orApiError({
+    status: 409,
+    code: "THREAD_WORKSPACE_NOT_READY",
+    message: "Could not prepare the thread worktree.",
+  }));
 
   const requestedAssistantMessageId = nanoid();
-  const requestedModel = resolveThreadModelRequest(thread, parsed.data);
-  const model = await createAgentModelOptions(
-    req,
+  const requestedModel = resolveThreadModelRequest(thread, input);
+  const model = yield* Effect.result(createAgentModelOptions(
+    request,
     requestedModel.provider,
     requestedModel.model,
     requestedModel.reasoningEffort,
-    {
-      taskId: AGENT_TASK_ID,
-      contextId: `${projectId}:${threadId}:${requestedAssistantMessageId}`,
-    },
-  ).catch((error: unknown) => modelCredentialsErrorResponse(error));
-  if (model instanceof Response) return model;
+    { taskId: AGENT_TASK_ID, contextId: `${projectId}:${threadId}:${requestedAssistantMessageId}` },
+  ));
+  if (model._tag === "Failure") return modelCredentialsErrorResponse(model.failure);
 
-  let triggered = false;
-  try {
-    const userMessage = parsed.data.message as UIMessage;
-    const persistenceGrant = await createAgentPersistenceGrant();
-    const [assistantMessageId, dbMessages] = await Promise.all([
-      convexMutation(api.messages.createTurn, {
+  const userMessage = input.message as UIMessage;
+  const run = yield* Effect.gen(function* () {
+    const persistenceGrant = yield* createAgentPersistenceGrant;
+    const [assistantMessageId, dbMessages] = yield* Effect.all([
+      convex.mutation(api.messages.createTurn, {
         projectId,
         threadId,
-        userMessage: {
-          messageId: userMessage.id,
-          parts: userMessage.parts,
-          metadata: userMessage.metadata,
-        },
+        userMessage: { messageId: userMessage.id, parts: userMessage.parts, metadata: userMessage.metadata },
         assistantMessageId: requestedAssistantMessageId,
         agentPersistenceTokenHash: persistenceGrant.tokenHash,
       }),
-      convexAction(api.messages.listByThreadHydrated, { threadId }),
-    ]);
+      convex.action(api.messages.listByThreadHydrated, { threadId }),
+    ], { concurrency: "unbounded" });
     const uiMessages: UIMessage[] = dbMessages.flatMap((message: StoredMessageRow) => {
       const uiMessage = toUIMessage(message);
       return uiMessage.role !== "assistant" || uiMessage.parts.length > 0 || uiMessage.id === assistantMessageId
@@ -183,22 +149,15 @@ async function POST(req: Request, params: { projectId: string; threadId: string 
         ? []
         : [{ id: assistantMessageId, role: "assistant" as const, parts: [] }]),
     ];
-    const messagesForModel = await Promise.all(modelInputMessages.map(refreshR2FileUrlsForModel));
-    const sanitizedMessagesForModel = [];
-    for (const message of messagesForModel) {
-      const sanitizedMessage = sanitizeMessageForModelConversion(message);
-      if (sanitizedMessage.id !== assistantMessageId || sanitizedMessage.parts.length > 0) {
-        sanitizedMessagesForModel.push(sanitizedMessage);
-      }
-    }
-    const [modelMessages, idempotencyKey] = await Promise.all([
-      convertToModelMessages(sanitizedMessagesForModel),
-      idempotencyKeys.create(
-        ["agent", threadId, assistantMessageId],
-        { scope: "global" },
-      ),
-    ]);
-    const run = await tasks.trigger<typeof agentTask>(
+    const messagesForModel = yield* Effect.forEach(modelInputMessages, refreshR2FileUrlsForModel, { concurrency: "unbounded" });
+    const sanitizedMessagesForModel = messagesForModel
+      .map(sanitizeMessageForModelConversion)
+      .filter((message) => message.id !== assistantMessageId || message.parts.length > 0);
+    const [modelMessages, idempotencyKey] = yield* Effect.all([
+      Effect.promise(() => convertToModelMessages(sanitizedMessagesForModel)),
+      triggerCall(() => idempotencyKeys.create(["agent", threadId, assistantMessageId], { scope: "global" })),
+    ], { concurrency: "unbounded" });
+    const started = yield* triggerCall(() => tasks.trigger<typeof agentTask>(
       AGENT_TASK_ID,
       {
         messages: modelMessages,
@@ -206,43 +165,40 @@ async function POST(req: Request, params: { projectId: string; threadId: string 
           ...buildThreadRunContext({ project, thread, userSettings, workspace }),
           assistantMessageId,
           persistenceToken: persistenceGrant.token,
-          model,
+          model: model.success,
         },
       },
       {
         idempotencyKey,
         idempotencyKeyTTL: AGENT_IDEMPOTENCY_KEY_TTL,
         tags: agentRunTags(params),
-        metadata: {
-          projectId,
-          threadId,
-          userMessageId: userMessage.id,
-          assistantMessageId,
-        },
+        metadata: { projectId, threadId, userMessageId: userMessage.id, assistantMessageId },
       },
-    );
+    ));
+    return { id: started.id, assistantMessageId };
+  }).pipe(
+    // Until the run starts, the model grant is this request's to revoke, whatever stopped it; the run owns it after.
+    Effect.onError(() => revokeAgentModelGrant(model.success).pipe(
+      Effect.catch((error) => Effect.logError("Could not revoke the agent model grant", error)),
+    )),
+  );
 
-    // The run owns the model grant from here and revokes it when it ends.
-    triggered = true;
+  yield* convex.mutation(api.threads.markRunStarted, { threadId, runId: run.id });
+  return acceptedAgentRunResponse(run.id, run.assistantMessageId);
+});
 
-    await convexMutation(api.threads.markRunStarted, {
-      threadId,
-      runId: run.id,
-    });
-
-    return acceptedAgentRunResponse(run.id, assistantMessageId);
-  } catch (error) {
-    if (!triggered) {
-      await revokeAgentModelGrant(model).catch((revokeError: unknown) => {
-        console.error("Could not revoke the agent model grant", revokeError);
-      });
-    }
-    throw error;
+const start = Effect.fn("agentRoute")(function* (request: Request, params: ThreadParams) {
+  const body = yield* HttpServerRequest.HttpServerRequest.use((serverRequest) => serverRequest.json).pipe(
+    Effect.orElseSucceed(() => null),
+  );
+  if (isAgentChatRequest(request, body)) {
+    return yield* handleAgentChatRequest({ request, body, projectId: params.projectId, threadId: params.threadId });
   }
-}
+  return yield* startAgentRun(request, params, body);
+});
 
 export const Route = createFileRoute("/api/project/$projectId/thread/$threadId/agent")({
   server: {
-    handlers: { POST: ({ request, params }) => respondWithApiErrors(() => POST(request, params)) },
+    handlers: { POST: ({ request, params }) => runRoute(request, start(request, params)) },
   },
 });

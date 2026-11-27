@@ -92,19 +92,6 @@ export class GrokOAuthError extends Schema.TaggedError<GrokOAuthError>()("GrokOA
         return this.reason.message;
     }
   }
-
-  /**
-   * The status a web API answers with for this failure.
-   * @deprecated Kept for web's `ApiError` mapping; map `reason` with `Effect.catchReasons` instead.
-   */
-  get status(): number {
-    switch (this.reason._tag) {
-      case "ErrorResponse": return this.reason.status;
-      case "InvalidResponse":
-      case "TransportError": return 502;
-      default: return 400;
-    }
-  }
 }
 
 // Domain
@@ -203,12 +190,6 @@ export function decodeGrokIdentity(token: string | undefined): GrokIdentity {
     ...(claims.name !== undefined && { name: claims.name }),
     ...(claims.sub !== undefined && { subject: claims.sub }),
   };
-}
-
-/** Whether a JWT expires by `deadlineMs`. Tokens that are not JWTs never do. */
-export function jwtExpiresBy(token: string | undefined, deadlineMs: number) {
-  const exp = jwtClaims(token)?.exp;
-  return exp !== undefined && exp * 1000 <= deadlineMs;
 }
 
 /** Models the Grok harness can drive: chat models, without image generation or multi-agent variants. */

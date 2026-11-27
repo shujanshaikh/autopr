@@ -13,11 +13,9 @@ import { DEFAULT_THREAD_TITLE } from "@autopr/backend/convex/lib/threadWorktree"
 import {
   ApiError,
   flatErrorResponse,
-  resolveThreadWorkspace,
+  type ReadySandbox,
   toApiError,
-  type readySandbox,
 } from "#/lib/api-route-server";
-import { convexMutation, convexQuery } from "#/lib/convex-server";
 import {
   generateBranchName,
   generateCommitAndBranchName,
@@ -31,18 +29,22 @@ import {
   GitWorkflowPhaseError,
   type GitWorkflowPhaseHandlers,
 } from "#/lib/git-workflow-runner";
-import { createGithubPullRequest, fetchGithubPullRequestForBranch } from "#/lib/github-api";
+import { GithubConnectionError } from "#/lib/github-api";
+import { safeErrorMessage } from "#/lib/github-oauth-server";
 import {
+  convexMutation,
+  convexQuery,
+  createGithubPullRequest,
   currentUserGithubToken,
+  fetchGithubPullRequestForBranch,
   getGithubOAuthToken,
   getGithubRepositoryTokenForFullName,
   getGithubUserIdentity,
-  GithubConnectionError,
   requireGithubRepositoryWriteAccess,
   requireWorkOSAuth,
-  safeErrorMessage,
-} from "#/lib/github-oauth-server";
-import { UnauthorizedError } from "#/lib/workos-access-token";
+  resolveThreadWorkspace,
+} from "#/lib/legacy-server-adapters";
+import { Unauthorized } from "#/lib/workos-session";
 import {
   commitStagedChanges,
   createFeatureBranch,
@@ -63,8 +65,6 @@ export type GitWorkflowRequest = {
   action: GitWorkflowAction;
   commitMessage?: string;
 };
-
-type ReadySandbox = ReturnType<typeof readySandbox>;
 
 /** The single mapping from a failure in `phase` to what the operation records and returns. */
 function toPhaseError(error: unknown, phase: GitWorkflowPhase) {
@@ -87,7 +87,7 @@ function toPhaseError(error: unknown, phase: GitWorkflowPhase) {
         : "Resolve the Git diagnostic, then retry this operation.",
     });
   }
-  if (error instanceof UnauthorizedError) {
+  if (error instanceof Unauthorized) {
     return new GitWorkflowPhaseError({
       code: "UNAUTHORIZED",
       message: error.message,
@@ -145,7 +145,7 @@ function failedOperationResponse(
 }
 
 export function gitConflictResponse(error: ThreadGitMutationConflictError) {
-  return flatErrorResponse(new ApiError(409, "GIT_OPERATION_CONFLICT", error.message));
+  return flatErrorResponse(new ApiError({ status: 409, code: "GIT_OPERATION_CONFLICT", message: error.message }));
 }
 
 /**
@@ -181,7 +181,7 @@ async function resolveGitAccess(project: Doc<"projects">, thread: Doc<"threads">
     const githubIdentity = await getGithubUserIdentity(authState.user, token);
     const [owner, repo, ...extra] = remote.repository.split("/");
     if (!owner || !repo || extra.length > 0) {
-      throw new GithubConnectionError("Invalid GitHub push repository.");
+      throw new GithubConnectionError({ message: "Invalid GitHub push repository." });
     }
     await requireGithubRepositoryWriteAccess(token, owner, repo, githubIdentity.username);
     author = githubIdentity;
@@ -235,7 +235,7 @@ export async function runThreadGitWorkflow(options: {
   const operation = begin.operation;
   if (!operation) {
     return flatErrorResponse(
-      new ApiError(500, "GIT_OPERATION_FAILED", "Could not create the Git operation checkpoint."),
+      new ApiError({ status: 500, code: "GIT_OPERATION_FAILED", message: "Could not create the Git operation checkpoint." }),
     );
   }
 
@@ -297,7 +297,7 @@ export async function runThreadGitWorkflow(options: {
         workspace.workspaceMode === "checkout" &&
         inspected.branch === baseBranch
       ) {
-        if (!access.repositoryToken) throw new GithubConnectionError("GitHub credentials are required to create a feature branch.");
+        if (!access.repositoryToken) throw new GithubConnectionError({ message: "GitHub credentials are required to create a feature branch." });
         let commitMessage = operation.commitMessage;
         let preferredBranch: string;
         if (inspected.hasChanges) {
@@ -378,7 +378,7 @@ export async function runThreadGitWorkflow(options: {
       };
     },
     push: async (checkpoint) => {
-      if (!access.pushToken) throw new GithubConnectionError("GitHub credentials are required to push changes.");
+      if (!access.pushToken) throw new GithubConnectionError({ message: "GitHub credentials are required to push changes." });
       const { target } = threadRemote(project, thread);
       const pushResult = await pushBranchIfNeeded(repo, {
         githubToken: access.pushToken,
@@ -406,7 +406,7 @@ export async function runThreadGitWorkflow(options: {
     },
     pull_request: async (checkpoint) => {
       const { token, repositoryToken } = access;
-      if (!token || !repositoryToken) throw new GithubConnectionError("GitHub credentials are required to create a pull request.");
+      if (!token || !repositoryToken) throw new GithubConnectionError({ message: "GitHub credentials are required to create a pull request." });
       const prBaseBranch = checkpoint.baseBranch ?? baseBranch;
       const pullRequestContext = await readPullRequestContext(repo, {
         baseBranch: prBaseBranch,

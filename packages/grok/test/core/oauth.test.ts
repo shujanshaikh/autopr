@@ -2,14 +2,8 @@ import { assert, describe, it } from "@effect/vitest";
 import { DateTime, Duration, Effect, Layer, Redacted, Schema } from "effect";
 import { HttpClient, HttpClientError, HttpClientRequest, HttpClientResponse } from "effect/http";
 import { TestClock } from "effect/testing";
-import { afterEach, expect, vi } from "vite-plus/test";
 
-import {
-  GrokOAuth,
-  GrokTokens,
-  pollGrokDeviceToken,
-  refreshGrokTokens,
-} from "../../src/core/index";
+import { GrokOAuth, GrokTokens } from "../../src/core/index";
 
 /** A `GrokOAuth` whose HTTP client answers every request with `body` and records what was sent. */
 function xai(body: unknown, status = 200) {
@@ -100,7 +94,6 @@ describe("GrokOAuth", () => {
     Effect.gen(function* () {
       const failure = yield* (yield* GrokOAuth).pollDeviceToken(Redacted.make("device")).pipe(Effect.flip);
       assert.strictEqual(failure.reason._tag, "InvalidResponse");
-      assert.strictEqual(failure.status, 502);
     }).pipe(Effect.provide(xai({ access_token: "access" }).layer)));
 
   it.effect("rejects a device authorization without a device code as an invalid response", () =>
@@ -113,7 +106,7 @@ describe("GrokOAuth", () => {
   it.effect("reports other xAI failures with their status and description", () =>
     Effect.gen(function* () {
       const failure = yield* (yield* GrokOAuth).refreshTokens(Redacted.make("refresh")).pipe(Effect.flip);
-      assert.strictEqual(failure.status, 401);
+      assert.strictEqual(failure.reason._tag === "ErrorResponse" && failure.reason.status, 401);
       assert.strictEqual(failure.message, "xAI token refresh failed (401): Refresh token revoked");
       assert.deepInclude(failure.reason, { code: "invalid_grant" });
     }).pipe(Effect.provide(xai({ error: "invalid_grant", error_description: "Refresh token revoked" }, 401).layer)));
@@ -126,7 +119,6 @@ describe("GrokOAuth", () => {
     return Effect.gen(function* () {
       const failure = yield* (yield* GrokOAuth).listModels(Redacted.make("access")).pipe(Effect.flip);
       assert.strictEqual(failure.reason._tag, "TransportError");
-      assert.strictEqual(failure.status, 502);
     }).pipe(Effect.provide(GrokOAuth.layer.pipe(Layer.provide(Layer.succeed(HttpClient.HttpClient, offline)))));
   });
 
@@ -134,7 +126,7 @@ describe("GrokOAuth", () => {
     Effect.gen(function* () {
       const failure = yield* (yield* GrokOAuth).requestDeviceCode.pipe(Effect.flip);
       assert.strictEqual(failure.reason._tag, "ErrorResponse");
-      assert.strictEqual(failure.status, 403);
+      assert.strictEqual(failure.reason._tag === "ErrorResponse" && failure.reason.status, 403);
       assert.strictEqual(failure.message, "xAI device authorization failed (403): Client blocked");
     }).pipe(Effect.provide(xai({ error: "access_denied", error_description: "Client blocked" }, 403).layer)));
 
@@ -202,39 +194,6 @@ describe("GrokTokens", () => {
       refreshToken: "refresh",
       expiresAt: 5_000,
       idToken: "id",
-    });
-  });
-});
-
-describe("deprecated Promise adapters", () => {
-  afterEach(() => {
-    vi.unstubAllGlobals();
-  });
-
-  it("maps poll reasons back to statuses", async () => {
-    for (const [error, expected] of [
-      ["authorization_pending", { status: "pending", slowDown: false }],
-      ["slow_down", { status: "pending", slowDown: true }],
-      ["access_denied", { status: "denied" }],
-      ["expired_token", { status: "expired" }],
-    ] as const) {
-      vi.stubGlobal("fetch", vi.fn(async () => Response.json({ error }, { status: 400 })));
-      await expect(pollGrokDeviceToken("device")).resolves.toEqual(expected);
-    }
-  });
-
-  it("returns plain tokens and rejects with the GrokOAuthError", async () => {
-    vi.stubGlobal("fetch", vi.fn(async () => Response.json({ access_token: "access-new", expires_in: 60 })));
-    await expect(refreshGrokTokens("refresh-old")).resolves.toMatchObject({
-      accessToken: "access-new",
-      refreshToken: "refresh-old",
-    });
-
-    vi.stubGlobal("fetch", vi.fn(async () => Response.json({ error: "invalid_grant" }, { status: 400 })));
-    await expect(refreshGrokTokens("refresh-old")).rejects.toMatchObject({
-      _tag: "GrokOAuthError",
-      status: 400,
-      message: "xAI token refresh failed (400): invalid_grant",
     });
   });
 });

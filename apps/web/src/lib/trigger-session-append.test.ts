@@ -1,102 +1,81 @@
-import { describe, expect, it, vi } from "vite-plus/test";
+import { assert, describe, it } from "@effect/vitest";
+import { Duration, Effect, Exit, Fiber, Layer } from "effect";
+import { FetchHttpClient } from "effect/http";
+import { TestClock } from "effect/testing";
+import { expect, vi } from "vite-plus/test";
 
-import {
-  appendToTriggerSession,
-  triggerSessionAppendRetryDelayMs,
-} from "./trigger-session-append";
+import { appendToTriggerSession, triggerSessionAppendRetryDelay } from "./trigger-session-append";
+
+const appendUrl = "https://api.trigger.dev/realtime/v1/sessions/thread-1/in/append";
+
+/** Appends through `fetcher`, letting the test clock run through every backoff and timeout. */
+const append = (fetcher: typeof fetch, options: Partial<Parameters<typeof appendToTriggerSession>[0]> = {}) =>
+  Effect.gen(function* () {
+    const fiber = yield* Effect.forkChild(appendToTriggerSession({
+      url: appendUrl,
+      body: JSON.stringify({ kind: "message" }),
+      headers: new Headers(),
+      ...options,
+    }));
+    for (let step = 0; step < 20; step += 1) {
+      yield* Effect.yieldNow;
+      yield* TestClock.adjust(Duration.millis(500));
+    }
+    return yield* Fiber.join(fiber);
+  }).pipe(
+    Effect.provide(FetchHttpClient.layer.pipe(Layer.provide(Layer.succeed(FetchHttpClient.Fetch, fetcher)))),
+  );
+
+const headersOf = (fetcher: ReturnType<typeof vi.fn<typeof fetch>>, call: number) =>
+  new Headers(fetcher.mock.calls[call]?.[1]?.headers);
 
 describe("Trigger session append", () => {
-  it("retries transient 500 responses with one stable idempotency key", async () => {
-    const fetcher = vi
-      .fn()
-      .mockResolvedValueOnce(
-        Response.json({ error: "HTTPError" }, { status: 500 }),
-      )
+  it.effect("retries transient 500 responses with one stable idempotency key", () => Effect.gen(function* () {
+    const fetcher = vi.fn<typeof fetch>()
+      .mockResolvedValueOnce(Response.json({ error: "HTTPError" }, { status: 500 }))
       .mockResolvedValueOnce(Response.json({ ok: true }));
-    const waitForRetry = vi.fn().mockResolvedValue(undefined);
 
-    const response = await appendToTriggerSession({
-      url: "https://api.trigger.dev/realtime/v1/sessions/thread-1/in/append",
-      body: JSON.stringify({ kind: "message" }),
-      headers: { Authorization: "Bearer token" },
-      fetcher,
-      waitForRetry,
-    });
+    const response = yield* append(fetcher, { headers: new Headers({ Authorization: "Bearer token" }) });
 
-    expect(response.ok).toBe(true);
-    expect(fetcher).toHaveBeenCalledTimes(2);
-    expect(waitForRetry).toHaveBeenCalledWith(200, undefined);
-
-    const firstHeaders = new Headers(fetcher.mock.calls[0]?.[1]?.headers);
-    const secondHeaders = new Headers(fetcher.mock.calls[1]?.[1]?.headers);
-    expect(firstHeaders.get("X-Part-Id")).toBeTruthy();
-    expect(secondHeaders.get("X-Part-Id")).toBe(
-      firstHeaders.get("X-Part-Id"),
-    );
+    assert.strictEqual(response.status, 200);
+    assert.strictEqual(fetcher.mock.calls.length, 2);
+    assert.isTrue(Boolean(headersOf(fetcher, 0).get("X-Part-Id")));
+    assert.strictEqual(headersOf(fetcher, 1).get("X-Part-Id"), headersOf(fetcher, 0).get("X-Part-Id"));
     expect(fetcher.mock.calls[0]?.[1]).toMatchObject({ redirect: "error" });
-  });
+  }));
 
-  it("preserves the transport idempotency key across retries", async () => {
-    const fetcher = vi
-      .fn()
+  it.effect("preserves the transport idempotency key across retries", () => Effect.gen(function* () {
+    const fetcher = vi.fn<typeof fetch>()
       .mockResolvedValueOnce(new Response(null, { status: 500 }))
       .mockResolvedValueOnce(new Response(null, { status: 200 }));
 
-    await appendToTriggerSession({
-      url: "https://api.trigger.dev/realtime/v1/sessions/thread-1/in/append",
-      body: JSON.stringify({ kind: "stop" }),
-      headers: { "X-Part-Id": "browser-send-id" },
-      fetcher,
-      waitForRetry: async () => undefined,
-    });
+    yield* append(fetcher, { body: JSON.stringify({ kind: "stop" }), headers: new Headers({ "X-Part-Id": "browser-send-id" }) });
 
-    for (const call of fetcher.mock.calls) {
-      expect(new Headers(call[1]?.headers).get("X-Part-Id")).toBe(
-        "browser-send-id",
-      );
+    for (let call = 0; call < fetcher.mock.calls.length; call += 1) {
+      assert.strictEqual(headersOf(fetcher, call).get("X-Part-Id"), "browser-send-id");
     }
-  });
+  }));
 
-  it("does not retry permanent client errors", async () => {
-    const fetcher = vi.fn().mockResolvedValue(
-      Response.json({ error: "Session is closed" }, { status: 409 }),
-    );
-    const waitForRetry = vi.fn().mockResolvedValue(undefined);
+  it.effect("does not retry permanent client errors", () => Effect.gen(function* () {
+    const fetcher = vi.fn<typeof fetch>().mockResolvedValue(Response.json({ error: "Session is closed" }, { status: 409 }));
 
-    const response = await appendToTriggerSession({
-      url: "https://api.trigger.dev/realtime/v1/sessions/thread-1/in/append",
-      body: JSON.stringify({ kind: "message" }),
-      headers: {},
-      fetcher,
-      waitForRetry,
-    });
+    const response = yield* append(fetcher);
 
-    expect(response.status).toBe(409);
-    expect(fetcher).toHaveBeenCalledOnce();
-    expect(waitForRetry).not.toHaveBeenCalled();
-  });
+    assert.strictEqual(response.status, 409);
+    assert.strictEqual(fetcher.mock.calls.length, 1);
+  }));
 
-  it("returns the final response after a bounded number of retries", async () => {
-    const fetcher = vi
-      .fn()
-      .mockImplementation(async () => new Response(null, { status: 500 }));
-    const waitForRetry = vi.fn().mockResolvedValue(undefined);
+  it.effect("returns the final response after a bounded number of retries", () => Effect.gen(function* () {
+    const fetcher = vi.fn<typeof fetch>().mockImplementation(async () => new Response(null, { status: 500 }));
 
-    const response = await appendToTriggerSession({
-      url: "https://api.trigger.dev/realtime/v1/sessions/thread-1/in/append",
-      body: JSON.stringify({ kind: "message" }),
-      headers: {},
-      fetcher,
-      waitForRetry,
-    });
+    const response = yield* append(fetcher);
 
-    expect(response.status).toBe(500);
-    expect(fetcher).toHaveBeenCalledTimes(4);
-    expect(waitForRetry).toHaveBeenCalledTimes(3);
-  });
+    assert.strictEqual(response.status, 500);
+    assert.strictEqual(fetcher.mock.calls.length, 4);
+  }));
 
   it("caps its exponential backoff", () => {
-    expect([0, 1, 2, 3, 10].map(triggerSessionAppendRetryDelayMs)).toEqual([
+    expect([0, 1, 2, 3, 10].map((attempt) => Duration.toMillis(triggerSessionAppendRetryDelay(attempt)))).toEqual([
       200,
       400,
       800,
@@ -105,43 +84,43 @@ describe("Trigger session append", () => {
     ]);
   });
 
-  it("rejects non-HTTPS and mismatched append origins before sending credentials", async () => {
-    const fetcher = vi.fn();
+  it.effect("rejects non-HTTPS and mismatched append origins before sending credentials", () => Effect.gen(function* () {
+    const fetcher = vi.fn<typeof fetch>();
+    const headers = new Headers({ Authorization: "Bearer token" });
 
-    await expect(appendToTriggerSession({
-      url: "http://api.trigger.dev/realtime/v1/sessions/thread-1/in/append",
-      body: "{}",
-      headers: { Authorization: "Bearer token" },
-      fetcher,
-    })).rejects.toThrow("require HTTPS");
-    await expect(appendToTriggerSession({
+    const insecure = yield* Effect.flip(append(fetcher, { url: appendUrl.replace("https:", "http:"), headers }));
+    assert.include(insecure.message, "require HTTPS");
+    const foreign = yield* Effect.flip(append(fetcher, {
       url: "https://attacker.example/realtime/v1/sessions/thread-1/in/append",
       trustedOrigin: "https://api.trigger.dev",
-      body: "{}",
-      headers: { Authorization: "Bearer token" },
-      fetcher,
-    })).rejects.toThrow("does not match");
-    expect(fetcher).not.toHaveBeenCalled();
-  });
+      headers,
+    }));
+    assert.include(foreign.message, "does not match");
+    assert.strictEqual(fetcher.mock.calls.length, 0);
+  }));
 
-  it("times out and retries a stalled append attempt", async () => {
-    const fetcher = vi.fn((_input: RequestInfo | URL, init?: RequestInit) =>
-      new Promise<Response>((resolve, reject) => {
-        init?.signal?.addEventListener("abort", () => reject(init.signal?.reason), { once: true });
-        if (fetcher.mock.calls.length === 2) resolve(new Response(null, { status: 200 }));
-      }),
-    );
+  it.effect("times out and retries a stalled append attempt", () => Effect.gen(function* () {
+    const fetcher = vi.fn<typeof fetch>((_input, init) => new Promise<Response>((resolve, reject) => {
+      init?.signal?.addEventListener("abort", () => reject(init.signal?.reason), { once: true });
+      if (fetcher.mock.calls.length === 2) resolve(new Response(null, { status: 200 }));
+    }));
 
-    const response = await appendToTriggerSession({
-      url: "https://api.trigger.dev/realtime/v1/sessions/thread-1/in/append",
-      body: "{}",
-      headers: {},
-      fetcher,
-      waitForRetry: async () => undefined,
-      attemptTimeoutMs: 5,
+    const response = yield* append(fetcher, { attemptTimeout: Duration.millis(5) });
+
+    assert.strictEqual(response.status, 200);
+    assert.strictEqual(fetcher.mock.calls.length, 2);
+  }));
+
+  it.effect("stops retrying once the browser request that proxies it disconnects", () => Effect.gen(function* () {
+    const controller = new AbortController();
+    const fetcher = vi.fn<typeof fetch>(async () => {
+      controller.abort();
+      return new Response(null, { status: 500 });
     });
 
-    expect(response.status).toBe(200);
-    expect(fetcher).toHaveBeenCalledTimes(2);
-  });
+    const exit = yield* Effect.exit(append(fetcher, { signal: controller.signal }));
+
+    assert.isTrue(Exit.hasInterrupts(exit));
+    assert.strictEqual(fetcher.mock.calls.length, 1);
+  }));
 });

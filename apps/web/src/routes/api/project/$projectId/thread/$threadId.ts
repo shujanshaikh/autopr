@@ -2,250 +2,223 @@ import { MAX_THREAD_TITLE_MESSAGE_LENGTH } from "@autopr/shared/thread-title";
 import { createFileRoute } from "@tanstack/react-router";
 import { SandboxRuntimeNotStartedError } from "@autopr/agent/sandbox";
 import { api } from "@autopr/backend/convex/_generated/api";
-import type { GithubPullRequestSummary } from "@autopr/backend/convex/lib/gitStatus";
 import type { Doc } from "@autopr/backend/convex/_generated/dataModel";
+import type { GithubPullRequestSummary } from "@autopr/backend/convex/lib/gitStatus";
+import { threadGitActions, type ThreadGitAction } from "@autopr/backend/convex/lib/threadGitActions";
 import { DEFAULT_THREAD_TITLE, isTemporaryThreadFeatureBranch } from "@autopr/backend/convex/lib/threadWorktree";
 import { APICallError } from "ai";
-import { z } from "zod";
+import { Effect, Option, Redacted, Schema } from "effect";
 
 import {
   ApiError,
+  decodeBody,
+  edge,
+  failureCause,
   flatErrorResponse,
   loadThread,
   NO_STORE_HEADERS,
+  orApiError,
   persistedThreadWorkspace,
   readySandbox,
-  respondWithApiErrors,
   resolveThreadWorkspace,
+  type RouteServices,
+  runRoute,
+  searchParams,
   toApiError,
 } from "#/lib/api-route-server";
-import { convexAction, convexMutation, convexQuery } from "#/lib/convex-server";
 import { findDemoRecordingMetadataInParts, type StoredMessageRow } from "#/lib/chat-messages";
+import { ConvexServer } from "#/lib/convex-server";
 import { generateBranchName, generateThreadTitle } from "#/lib/generated-git-metadata";
-import { fetchGithubPullRequestForBranch } from "#/lib/github-api";
-import {
-  currentUserGithubToken,
-  getGithubRepositoryToken,
-  GithubConnectionError,
-  safeErrorMessage,
-} from "#/lib/github-oauth-server";
-import { UnauthorizedError } from "#/lib/workos-access-token";
-import {
-  openSandboxRepo,
-  openStartedSandboxRepo,
-  renameBranch,
-} from "#/lib/sandbox-git-server";
-import { threadGitActions, type ThreadGitAction } from "@autopr/backend/convex/lib/threadGitActions";
-import {
-  readThreadGitFileDiff,
-  readThreadGitStatus,
-  ThreadGitFileNotChangedError,
-} from "#/lib/thread-git-status-server";
-import {
-  gitConflictResponse,
-  pullThreadBranch,
-  runThreadGitWorkflow,
-} from "#/lib/thread-git-workflow-server";
+import { GithubApi, type GithubOAuthPullRequest } from "#/lib/github-api";
+import { currentUserGithubToken, GithubApp, safeErrorMessage } from "#/lib/github-oauth-server";
+import { openSandboxRepo, openStartedSandboxRepo, renameBranch } from "#/lib/sandbox-git-server";
 import { ThreadGitMutationConflictError, withThreadGitMutation } from "#/lib/thread-git-mutation-server";
+import { readThreadGitFileDiff, readThreadGitStatus, ThreadGitFileNotChangedError } from "#/lib/thread-git-status-server";
+import { gitConflictResponse, pullThreadBranch, runThreadGitWorkflow } from "#/lib/thread-git-workflow-server";
 
 type ThreadParams = { projectId: string; threadId: string };
 
-const postRequestSchema = z.discriminatedUnion("action", [
-  z.object({
-    action: z.literal("generate_title"),
-    message: z.string().trim().min(1).max(MAX_THREAD_TITLE_MESSAGE_LENGTH),
+const ThreadAction = Schema.Union([
+  Schema.Struct({
+    action: Schema.Literal("generate_title"),
+    message: Schema.Trim.check(Schema.isNonEmpty(), Schema.isMaxLength(MAX_THREAD_TITLE_MESSAGE_LENGTH)),
   }),
-  z.object({
-    action: z.literal("regenerate_title"),
-  }),
-  z.object({
-    action: z.enum(threadGitActions.filter(
+  Schema.Struct({ action: Schema.Literal("regenerate_title") }),
+  Schema.Struct({
+    action: Schema.Literals(threadGitActions.filter(
       (action): action is Exclude<ThreadGitAction, "view_pr"> => action !== "view_pr",
     )),
-    operationId: z.uuid().optional(),
-    commitMessage: z.string().trim().min(1).max(500).optional(),
+    operationId: Schema.optional(Schema.String.check(Schema.isUUID())),
+    commitMessage: Schema.optional(Schema.Trim.check(Schema.isNonEmpty(), Schema.isMaxLength(500))),
   }),
 ]);
 
+const readThreadQuery = searchParams("gitStatus", "gitDiff", "refresh", "recordingId", "prepare");
+type ThreadQuery = Effect.Success<typeof readThreadQuery>;
+
+/** The thread's pull request as Convex last saw it. */
+function storedPullRequest(thread: Doc<"threads">): GithubPullRequestSummary | undefined {
+  return thread.pullRequestNumber && thread.pullRequestUrl
+    ? {
+        number: thread.pullRequestNumber,
+        title: thread.githubPullRequestTitle ?? thread.title,
+        url: thread.pullRequestUrl,
+        state: thread.githubPullRequestState ?? "unknown",
+        draft: thread.githubPullRequestDraft ?? false,
+      }
+    : undefined;
+}
+
 /** `?gitStatus=1` refreshes and persists the thread's Git status; `?gitDiff=<file>` reads one changed file. */
-async function readThreadGit(params: ThreadParams, searchParams: URLSearchParams) {
-  const diffFile = searchParams.get("gitDiff") || undefined;
+const readThreadGit = Effect.fn("readThreadGit")(function* (params: ThreadParams, query: ThreadQuery) {
+  const diffFile = query.gitDiff || undefined;
   const notStartedMessage = diffFile
     ? "Start the project workspace before opening this diff."
     : "Start the project workspace before refreshing Git status.";
-  const { project, thread } = await loadThread(params);
-  const sandbox = readySandbox(project);
+  const { project, thread } = yield* loadThread(params);
+  const sandbox = yield* readySandbox(project);
   if (project.sandboxRuntimeStatus !== "started") {
-    throw new ApiError(409, "SANDBOX_RUNTIME_NOT_STARTED", notStartedMessage);
+    return yield* new ApiError({ status: 409, code: "SANDBOX_RUNTIME_NOT_STARTED", message: notStartedMessage });
   }
 
   // Checkout-mode threads deliberately have no persisted workspace: the
   // branch can be changed from a terminal, so it must be inspected live.
   // Worktree-mode threads also use this path for first-time provisioning.
-  const workspace = await resolveThreadWorkspace(params.projectId, thread).catch((error: unknown) => {
-    throw toApiError(error, {
-      status: 409,
-      code: "THREAD_WORKSPACE_NOT_READY",
-      message: "Could not prepare the thread workspace.",
-    });
-  });
+  const workspace = yield* resolveThreadWorkspace(params.projectId, thread).pipe(orApiError({
+    status: 409,
+    code: "THREAD_WORKSPACE_NOT_READY",
+    message: "Could not prepare the thread workspace.",
+  }));
 
   if (diffFile && (diffFile.length > 4_000 || diffFile.includes("\0"))) {
-    throw new ApiError(400, "INVALID_GIT_DIFF_FILE", "Invalid changed file path.");
+    return yield* new ApiError({ status: 400, code: "INVALID_GIT_DIFF_FILE", message: "Invalid changed file path." });
   }
 
-  try {
-    const repo = await openStartedSandboxRepo({ ...sandbox, path: workspace.worktreePath });
+  return yield* Effect.gen(function* () {
+    const repo = yield* edge(() => openStartedSandboxRepo({ ...sandbox, path: workspace.worktreePath }));
     if (diffFile) {
-      return Response.json({ diff: await readThreadGitFileDiff(repo, diffFile) }, { headers: NO_STORE_HEADERS });
+      return Response.json({ diff: yield* edge(() => readThreadGitFileDiff(repo, diffFile)) }, { headers: NO_STORE_HEADERS });
     }
 
-    let githubToken: string | undefined;
-    let pullRequest: GithubPullRequestSummary | undefined = thread.pullRequestNumber && thread.pullRequestUrl
-      ? {
-          number: thread.pullRequestNumber,
-          title: thread.githubPullRequestTitle ?? thread.title,
-          url: thread.pullRequestUrl,
-          state: thread.githubPullRequestState ?? "unknown",
-          draft: thread.githubPullRequestDraft ?? false,
-        }
-      : undefined;
-
-    try {
-      const oauthToken = await currentUserGithubToken();
-      const existing = await fetchGithubPullRequestForBranch(
-        oauthToken,
-        project.repoOwner,
-        project.repoName,
-        workspace.featureBranch,
-      );
-      if (existing) {
-        pullRequest = {
-          number: existing.number,
-          title: existing.title,
-          url: existing.htmlUrl,
-          state: existing.state,
-          draft: existing.draft,
-        };
-      }
-      githubToken = await getGithubRepositoryToken(project.repoOwner, project.repoName);
-    } catch (error) {
-      if (!(error instanceof GithubConnectionError || error instanceof UnauthorizedError)) {
-        // PR discovery is best-effort and must not hide local Git status.
-        console.warn("Could not discover the thread pull request", safeErrorMessage(error, "GitHub unavailable."));
-      }
+    // PR discovery is best-effort and must not hide local Git status; what it found before failing is kept.
+    let existing: GithubOAuthPullRequest | undefined;
+    let githubToken: Redacted.Redacted<string> | undefined;
+    const discovery = yield* Effect.result(Effect.gen(function* () {
+      const oauthToken = yield* currentUserGithubToken;
+      existing = yield* GithubApi.use((github) =>
+        github.pullRequestForBranch(oauthToken, project.repoOwner, project.repoName, workspace.featureBranch));
+      githubToken = yield* GithubApp.use((app) => app.repositoryToken(project.repoOwner, project.repoName));
+    }));
+    if (discovery._tag === "Failure" && discovery.failure._tag !== "GithubConnectionError" && discovery.failure._tag !== "Unauthorized") {
+      yield* Effect.logWarning("Could not discover the thread pull request", safeErrorMessage(discovery.failure, "GitHub unavailable."));
     }
+    const pullRequest: GithubPullRequestSummary | undefined = existing
+      ? { number: existing.number, title: existing.title, url: existing.htmlUrl, state: existing.state, draft: existing.draft }
+      : storedPullRequest(thread);
 
-    const status = await readThreadGitStatus(repo, {
+    const status = yield* edge(() => readThreadGitStatus(repo, {
       baseBranch: workspace.baseBranch,
       repositoryUrl: project.cloneUrl,
-      refreshRemote: searchParams.get("refresh") !== "0",
-      githubToken,
+      refreshRemote: query.refresh !== "0",
+      githubToken: githubToken && Redacted.value(githubToken),
       pullRequest,
-    });
-    await convexMutation(api.threads.updateGitStatus, { threadId: params.threadId, status });
+    }));
+    yield* ConvexServer.use((convex) => convex.mutation(api.threads.updateGitStatus, { threadId: params.threadId, status }));
     return Response.json({ status }, { headers: NO_STORE_HEADERS });
-  } catch (error) {
-    if (error instanceof SandboxRuntimeNotStartedError) {
-      throw new ApiError(409, error.code, notStartedMessage);
-    }
-    if (error instanceof ThreadGitFileNotChangedError) {
-      throw new ApiError(404, error.code, error.message);
-    }
-    throw toApiError(error, diffFile
+  }).pipe(Effect.mapError((error) => {
+    const cause = failureCause(error);
+    if (cause instanceof SandboxRuntimeNotStartedError) return new ApiError({ status: 409, code: cause.code, message: notStartedMessage });
+    if (cause instanceof ThreadGitFileNotChangedError) return new ApiError({ status: 404, code: cause.code, message: cause.message });
+    return toApiError(error, diffFile
       ? { status: 502, code: "GIT_DIFF_READ_FAILED", message: "Could not open the file diff." }
       : { status: 502, code: "GIT_STATUS_REFRESH_FAILED", message: "Could not refresh thread Git status." });
-  }
-}
+  }));
+});
 
 /** Redirects to a demo recording, or with `?prepare=1` reports whether it is uploaded yet. */
-async function readRecording(params: ThreadParams, searchParams: URLSearchParams) {
-  const recordingId = searchParams.get("recordingId")?.trim();
-  const shouldPrepare = searchParams.get("prepare") === "1";
-  if (!recordingId) {
-    throw new ApiError(400, "MISSING_RECORDING_ID", "Missing recordingId.");
-  }
+const readRecording = Effect.fn("readRecording")(function* (params: ThreadParams, query: ThreadQuery) {
+  const recordingId = query.recordingId?.trim();
+  const shouldPrepare = query.prepare === "1";
+  if (!recordingId) return yield* new ApiError({ status: 400, code: "MISSING_RECORDING_ID", message: "Missing recordingId." });
 
-  const [{ project }, messages] = await Promise.all([
+  const convex = yield* ConvexServer;
+  const [{ project }, messages] = yield* Effect.all([
     loadThread(params),
-    convexAction(api.messages.listByThreadHydrated, { threadId: params.threadId }),
-  ]);
-  readySandbox(project);
+    convex.action(api.messages.listByThreadHydrated, { threadId: params.threadId }),
+  ], { concurrency: "unbounded" });
+  yield* readySandbox(project);
 
   const recorded = messages.some((message: StoredMessageRow) =>
     message.role === "assistant" && findDemoRecordingMetadataInParts(message.parts, recordingId));
-  if (!recorded) {
-    throw new ApiError(404, "RECORDING_NOT_FOUND", "Recording not found on this thread.");
-  }
+  if (!recorded) return yield* new ApiError({ status: 404, code: "RECORDING_NOT_FOUND", message: "Recording not found on this thread." });
 
-  try {
-    const upload = await convexAction(api.recordingArtifactActions.ensureUploaded, { ...params, recordingId });
+  const upload = yield* Effect.result(convex.action(api.recordingArtifactActions.ensureUploaded, { ...params, recordingId }));
+  if (upload._tag === "Success") {
     return shouldPrepare
-      ? Response.json({ status: upload.status, url: upload.url }, { headers: NO_STORE_HEADERS })
-      : new Response(null, { status: 307, headers: { Location: upload.url, ...NO_STORE_HEADERS } });
-  } catch (error) {
-    const message = safeErrorMessage(error, "Could not load recording.");
-    return shouldPrepare
-      ? Response.json({ status: "preparing", error: message }, { status: 202, headers: NO_STORE_HEADERS })
-      : flatErrorResponse(new ApiError(502, "RECORDING_UNAVAILABLE", message));
+      ? Response.json({ status: upload.success.status, url: upload.success.url }, { headers: NO_STORE_HEADERS })
+      : new Response(null, { status: 307, headers: { Location: upload.success.url, ...NO_STORE_HEADERS } });
   }
-}
+  const message = safeErrorMessage(upload.failure, "Could not load recording.");
+  return shouldPrepare
+    ? Response.json({ status: "preparing", error: message }, { status: 202, headers: NO_STORE_HEADERS })
+    : flatErrorResponse(new ApiError({ status: 502, code: "RECORDING_UNAVAILABLE", message }));
+});
 
-async function GET(request: Request, params: ThreadParams) {
-  const searchParams = new URL(request.url).searchParams;
-  if (searchParams.get("gitStatus") === "1" || searchParams.get("gitDiff")) {
-    return readThreadGit(params, searchParams).catch((error: unknown) =>
-      flatErrorResponse(toApiError(error, { status: 500, code: "GIT_STATUS_REFRESH_FAILED", message: "Could not refresh thread Git status." })));
-  }
-  return readRecording(params, searchParams).catch((error: unknown) =>
-    flatErrorResponse(toApiError(error, { status: 502, code: "RECORDING_UNAVAILABLE", message: "Could not load recording." })));
-}
-
-async function DELETE(_request: Request, params: ThreadParams) {
-  const thread = await convexQuery(api.threads.get, { threadId: params.threadId });
-  if (!thread || thread.projectId !== params.projectId) {
-    return flatErrorResponse(new ApiError(404, "THREAD_NOT_FOUND", "Thread not found."));
-  }
-
-  try {
-    await convexAction(api.projectActions.removeThreadWithWorktree, params);
-  } catch (error) {
-    return flatErrorResponse(toApiError(error, {
-      status: 409,
-      code: "THREAD_CLEANUP_FAILED",
-      message: "Could not safely clean up the thread worktree.",
+const read = Effect.fn("readThread")(function* (params: ThreadParams) {
+  const query = yield* readThreadQuery;
+  if (query.gitStatus === "1" || query.gitDiff) {
+    return yield* readThreadGit(params, query).pipe(orApiError({
+      status: 500,
+      code: "GIT_STATUS_REFRESH_FAILED",
+      message: "Could not refresh thread Git status.",
     }));
   }
+  return yield* readRecording(params, query).pipe(orApiError({
+    status: 502,
+    code: "RECORDING_UNAVAILABLE",
+    message: "Could not load recording.",
+  }));
+});
+
+/** Deletes the thread and safely removes its worktree. */
+const remove = Effect.fn("deleteThread")(function* (params: ThreadParams) {
+  const convex = yield* ConvexServer;
+  const thread = yield* convex.query(api.threads.get, { threadId: params.threadId });
+  if (!thread || thread.projectId !== params.projectId) {
+    return yield* new ApiError({ status: 404, code: "THREAD_NOT_FOUND", message: "Thread not found." });
+  }
+  yield* convex.action(api.projectActions.removeThreadWithWorktree, params).pipe(orApiError({
+    status: 409,
+    code: "THREAD_CLEANUP_FAILED",
+    message: "Could not safely clean up the thread worktree.",
+  }));
   return Response.json(params);
-}
+});
 
 /**
  * A worktree that startup finished provisioning on the thread's provisional
  * branch. Null means try later; metadata jobs never provision or join a worktree.
  */
 function provisionalThreadWorkspace(thread: Doc<"threads">) {
-  return isTemporaryThreadFeatureBranch(thread.featureBranch, thread.threadId)
-    ? persistedThreadWorkspace(thread)
-    : null;
+  return isTemporaryThreadFeatureBranch(thread.featureBranch, thread.threadId) ? persistedThreadWorkspace(thread) : null;
 }
 
 /**
  * Titles a new thread and, once its provisional branch is ready, renames the
  * branch to match. Lock conflicts answer 425 so the title clients retry them.
  */
-async function generateTitle(
+const generateTitle = Effect.fn("generateThreadTitle")(function* (
   request: Request,
-  context: Awaited<ReturnType<typeof loadThread>>,
+  context: { project: Doc<"projects">; thread: Doc<"threads"> },
   input: { message?: string },
 ) {
   const { project, thread } = context;
   const { threadId } = thread;
+  const convex = yield* ConvexServer;
   const regenerating = input.message === undefined;
-  const message = input.message
-    ?? await convexQuery(api.messages.getFirstUserMessageForTitle, { threadId })
-    ?? undefined;
+  const message = input.message ?? (yield* convex.query(api.messages.getFirstUserMessageForTitle, { threadId })) ?? undefined;
   if (!message) {
-    throw new ApiError(409, "THREAD_HAS_NO_MESSAGE", "Add a message before regenerating the thread title.");
+    return yield* new ApiError({ status: 409, code: "THREAD_HAS_NO_MESSAGE", message: "Add a message before regenerating the thread title." });
   }
 
   const shouldGenerateTitle = regenerating || thread.title === DEFAULT_THREAD_TITLE;
@@ -255,137 +228,114 @@ async function generateTitle(
   const metadataRequest = () => new Request(request.url, { headers: new Headers(request.headers) });
   const metadataContext = { projectId: project.projectId, threadId };
   const title = shouldGenerateTitle
-    ? await generateThreadTitle({ ...metadataContext, request: metadataRequest(), message: message.slice(0, MAX_THREAD_TITLE_MESSAGE_LENGTH) })
+    ? yield* edge(() => generateThreadTitle({
+        ...metadataContext,
+        request: metadataRequest(),
+        message: message.slice(0, MAX_THREAD_TITLE_MESSAGE_LENGTH),
+      }))
     : thread.title;
   const updated = regenerating
-    ? await convexMutation(api.threads.updateRegeneratedTitle, { threadId, title, expectedTitle: thread.title })
+    ? yield* convex.mutation(api.threads.updateRegeneratedTitle, { threadId, title, expectedTitle: thread.title })
     : shouldGenerateTitle
-      ? await convexMutation(api.threads.updateGeneratedTitle, { threadId, title })
+      ? yield* convex.mutation(api.threads.updateGeneratedTitle, { threadId, title })
       : false;
 
-  if (regenerating) {
-    return Response.json({ title, updated });
-  }
+  if (regenerating) return Response.json({ title, updated });
 
-  const latestThread = await convexQuery(api.threads.get, { threadId });
-  if (!latestThread || !provisionalThreadWorkspace(latestThread)) {
-    return Response.json({ title, updated });
-  }
-  let sandbox;
-  try {
-    sandbox = readySandbox(project);
-  } catch {
-    return Response.json({ title, updated });
-  }
+  const latestThread = yield* convex.query(api.threads.get, { threadId });
+  if (!latestThread || !provisionalThreadWorkspace(latestThread)) return Response.json({ title, updated });
+  const sandbox = yield* Effect.option(readySandbox(project));
+  if (Option.isNone(sandbox)) return Response.json({ title, updated });
 
-  const preferredBranch = await generateBranchName({ ...metadataContext, request: metadataRequest(), message });
-  const branch = await withThreadGitMutation({
-    threadId,
-    action: "rename_branch",
-    run: async () => {
-      const currentThread = await convexQuery(api.threads.get, { threadId });
-      const workspace = currentThread ? provisionalThreadWorkspace(currentThread) : null;
-      if (
-        !currentThread
-        || !workspace
-        || currentThread.commitStatus !== undefined
-        || currentThread.pullRequestNumber !== undefined
-      ) {
-        return currentThread?.featureBranch;
-      }
+  const preferredBranch = yield* edge(() => generateBranchName({ ...metadataContext, request: metadataRequest(), message }));
+  // The thread Git lock runs its body as a Promise; the body runs on this route's services.
+  const run = Effect.runPromiseWith(yield* Effect.context<RouteServices>());
+  const renameUnderLock = Effect.gen(function* () {
+    const currentThread = yield* convex.query(api.threads.get, { threadId });
+    const workspace = currentThread ? provisionalThreadWorkspace(currentThread) : null;
+    if (!currentThread || !workspace || currentThread.commitStatus !== undefined || currentThread.pullRequestNumber !== undefined) {
+      return currentThread?.featureBranch;
+    }
 
-      const githubToken = await getGithubRepositoryToken(project.repoOwner, project.repoName);
-      const repo = await openSandboxRepo({ ...sandbox, path: workspace.worktreePath });
-      const renamed = await renameBranch(repo, {
-        expectedBranch: workspace.featureBranch,
-        preferredBranch,
-        githubToken,
-      });
-      const persisted = await convexMutation(api.threads.updateGeneratedFeatureBranch, {
-        threadId,
-        expectedBranch: workspace.featureBranch,
-        featureBranch: renamed.branch,
-      });
-      if (persisted) return renamed.branch;
+    const githubToken = Redacted.value(yield* GithubApp.use((app) => app.repositoryToken(project.repoOwner, project.repoName)));
+    const repo = yield* edge(() => openSandboxRepo({ ...sandbox.value, path: workspace.worktreePath }));
+    const renamed = yield* edge(() => renameBranch(repo, { expectedBranch: workspace.featureBranch, preferredBranch, githubToken }));
+    const persisted = yield* convex.mutation(api.threads.updateGeneratedFeatureBranch, {
+      threadId,
+      expectedBranch: workspace.featureBranch,
+      featureBranch: renamed.branch,
+    });
+    if (persisted) return renamed.branch;
 
-      await renameBranch(repo, {
-        expectedBranch: renamed.branch,
-        preferredBranch: workspace.featureBranch,
-        githubToken,
-        resolveCollisions: false,
-      });
-      throw new Error("The thread changed while its generated branch name was being saved.");
-    },
+    yield* edge(() => renameBranch(repo, {
+      expectedBranch: renamed.branch,
+      preferredBranch: workspace.featureBranch,
+      githubToken,
+      resolveCollisions: false,
+    }));
+    return yield* new ApiError({
+      status: 500,
+      code: "TITLE_GENERATION_FAILED",
+      message: "The thread changed while its generated branch name was being saved.",
+    });
   });
-
+  const branch = yield* edge(() => withThreadGitMutation({ threadId, action: "rename_branch", run: () => run(renameUnderLock) }));
   return Response.json({ title, updated, branch });
+});
+
+/** A title failure: lock conflicts answer 425, model errors keep the provider's status. */
+function titleFailure(error: unknown) {
+  const cause = failureCause(error);
+  if (cause instanceof ThreadGitMutationConflictError) {
+    return new ApiError({ status: 425, code: "GIT_OPERATION_CONFLICT", message: cause.message });
+  }
+  const status = APICallError.isInstance(cause) && cause.statusCode && cause.statusCode >= 400 && cause.statusCode <= 599
+    ? cause.statusCode
+    : 500;
+  return toApiError(error, { status, code: "TITLE_GENERATION_FAILED", message: "Could not generate the thread title." });
 }
 
-async function POST(request: Request, params: ThreadParams) {
-  const parsed = postRequestSchema.safeParse(await request.json().catch(() => null));
-  if (!parsed.success) {
-    return flatErrorResponse(new ApiError(400, "INVALID_THREAD_ACTION", "Invalid thread action."));
-  }
-  const input = parsed.data;
+const act = Effect.fn("threadAction")(function* (request: Request, params: ThreadParams) {
+  const input = yield* decodeBody(ThreadAction, new ApiError({ status: 400, code: "INVALID_THREAD_ACTION", message: "Invalid thread action." }));
 
   if (input.action === "generate_title" || input.action === "regenerate_title") {
-    try {
-      return await generateTitle(request, await loadThread(params), {
-        message: input.action === "generate_title" ? input.message : undefined,
-      });
-    } catch (error) {
-      if (error instanceof ThreadGitMutationConflictError) {
-        return flatErrorResponse(new ApiError(425, "GIT_OPERATION_CONFLICT", error.message));
-      }
-      const status = APICallError.isInstance(error) && error.statusCode && error.statusCode >= 400 && error.statusCode <= 599
-        ? error.statusCode
-        : 500;
-      return flatErrorResponse(toApiError(error, {
-        status,
-        code: "TITLE_GENERATION_FAILED",
-        message: "Could not generate the thread title.",
-      }));
-    }
+    return yield* Effect.flatMap(loadThread(params), (context) =>
+      generateTitle(request, context, { message: input.action === "generate_title" ? input.message : undefined })).pipe(
+      Effect.mapError(titleFailure),
+    );
   }
 
-  let context: Awaited<ReturnType<typeof loadThread>> & { sandbox: ReturnType<typeof readySandbox> };
-  try {
-    const loaded = await loadThread(params);
-    context = { ...loaded, sandbox: readySandbox(loaded.project) };
-  } catch (error) {
-    return flatErrorResponse(toApiError(error, { status: 500, code: "GIT_OPERATION_FAILED", message: "Could not load the thread." }));
-  }
+  const context = yield* Effect.gen(function* () {
+    const loaded = yield* loadThread(params);
+    return { ...loaded, sandbox: yield* readySandbox(loaded.project) };
+  }).pipe(orApiError({ status: 500, code: "GIT_OPERATION_FAILED", message: "Could not load the thread." }));
 
-  if (input.action !== "pull") {
-    return runThreadGitWorkflow({
+  const { action } = input;
+  if (action !== "pull") {
+    return yield* edge(() => runThreadGitWorkflow({
       request,
       ...context,
-      input: {
-        operationId: input.operationId ?? crypto.randomUUID(),
-        action: input.action,
-        commitMessage: input.commitMessage,
-      },
-    });
-  }
-
-  try {
-    return Response.json({ status: "updated", ...await pullThreadBranch(context) });
-  } catch (error) {
-    if (error instanceof ThreadGitMutationConflictError) return gitConflictResponse(error);
-    return flatErrorResponse(toApiError(error, {
-      status: 500,
-      code: "GIT_PULL_FAILED",
-      message: "Could not update the thread branch.",
+      input: { operationId: input.operationId ?? crypto.randomUUID(), action, commitMessage: input.commitMessage },
     }));
   }
-}
+
+  return yield* edge(() => pullThreadBranch(context)).pipe(
+    Effect.map((pulled) => Response.json({ status: "updated", ...pulled })),
+    Effect.catch((error) => {
+      const cause = failureCause(error);
+      return cause instanceof ThreadGitMutationConflictError
+        ? Effect.succeed(gitConflictResponse(cause))
+        : Effect.fail(toApiError(error, { status: 500, code: "GIT_PULL_FAILED", message: "Could not update the thread branch." }));
+    }),
+  );
+});
 
 export const Route = createFileRoute("/api/project/$projectId/thread/$threadId")({
   server: {
     handlers: {
-      GET: ({ request, params }) => respondWithApiErrors(() => GET(request, params)),
-      POST: ({ request, params }) => respondWithApiErrors(() => POST(request, params)),
-      DELETE: ({ request, params }) => respondWithApiErrors(() => DELETE(request, params)),
+      GET: ({ request, params }) => runRoute(request, read(params)),
+      POST: ({ request, params }) => runRoute(request, act(request, params)),
+      DELETE: ({ request, params }) => runRoute(request, remove(params)),
     },
   },
 });

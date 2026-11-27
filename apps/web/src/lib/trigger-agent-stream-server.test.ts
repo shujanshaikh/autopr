@@ -1,118 +1,81 @@
-import { describe, expect, it, vi } from "vite-plus/test";
+import { assert, describe, it } from "@effect/vitest";
 import type { UIMessageChunk } from "ai";
+import { Deferred, Effect, Fiber, Layer, Option, Stream } from "effect";
+import { expect, vi } from "vite-plus/test";
 
-import {
-  ensureTerminalRunFinishes,
-  isTriggerRunVisibilityPending,
-} from "./trigger-agent-stream-server";
+vi.mock("@tanstack/react-start/server-only", () => ({}));
 
-function chunkStream(chunks: UIMessageChunk[]) {
-  return new ReadableStream<UIMessageChunk>({
-    start(controller) {
-      for (const chunk of chunks) controller.enqueue(chunk);
-      controller.close();
-    },
-  }) as ReadableStream<UIMessageChunk> & AsyncIterable<UIMessageChunk>;
-}
+import { type TriggerAgentRun, TriggerRuns } from "./trigger-agent-run-server";
+import { ensureTerminalRunFinishes, isTriggerRunVisibilityPending } from "./trigger-agent-stream-server";
 
-function hangingFinishStream(onCancel: () => void) {
-  return new ReadableStream<UIMessageChunk>({
-    start(controller) {
-      controller.enqueue({ type: "finish" });
-    },
-    cancel() {
-      onCancel();
-    },
-  }) as ReadableStream<UIMessageChunk> & AsyncIterable<UIMessageChunk>;
-}
-
-async function collect(stream: ReadableStream<UIMessageChunk>) {
-  const chunks: UIMessageChunk[] = [];
-  const reader = stream.getReader();
-  try {
-    while (true) {
-      const result = await reader.read();
-      if (result.done) return chunks;
-      chunks.push(result.value);
-    }
-  } finally {
-    reader.releaseLock();
-  }
-}
+/** Trigger.dev answering run reads with `run`, or none when it is null. */
+const runsLayer = (run: Partial<TriggerAgentRun> | null, retrieved: Array<string> = []) =>
+  Layer.succeed(TriggerRuns, TriggerRuns.of({
+    retrieve: (runId) => Effect.sync(() => {
+      retrieved.push(runId);
+      return Option.fromNullOr(run as TriggerAgentRun | null);
+    }),
+    cancel: () => Effect.void,
+  }));
 
 describe("Trigger agent stream settlement", () => {
   it("keeps a newly started run attached while Trigger read visibility catches up", () => {
     const now = Date.parse("2026-08-23T12:00:00Z");
 
-    expect(isTriggerRunVisibilityPending({
-      currentRunId: "run-new",
-      updatedAt: now - 5_000,
-    }, "run-new", now)).toBe(true);
-    expect(isTriggerRunVisibilityPending({
-      currentRunId: "run-new",
-      updatedAt: now - 30_000,
-    }, "run-new", now)).toBe(false);
-    expect(isTriggerRunVisibilityPending({
-      currentRunId: "run-other",
-      updatedAt: now,
-    }, "run-new", now)).toBe(false);
+    expect(isTriggerRunVisibilityPending({ currentRunId: "run-new", updatedAt: now - 5_000 }, "run-new", now)).toBe(true);
+    expect(isTriggerRunVisibilityPending({ currentRunId: "run-new", updatedAt: now - 30_000 }, "run-new", now)).toBe(false);
+    expect(isTriggerRunVisibilityPending({ currentRunId: "run-other", updatedAt: now }, "run-new", now)).toBe(false);
   });
 
-  it("settles and closes even when the upstream stays open after finish", async () => {
-    const events: string[] = [];
-    const cancelled = vi.fn();
-    const source = hangingFinishStream(cancelled);
-    let releaseSettlement: () => void = () => undefined;
-    const settlement = new Promise<void>((resolve) => {
-      releaseSettlement = resolve;
-    });
-    const settled = vi.fn(async () => {
-      await settlement;
+  it.effect("emits finish before settling and closes even when the upstream stays open", () => Effect.gen(function* () {
+    const events: Array<string> = [];
+    const upstreamClosed = yield* Deferred.make<void>();
+    const release = yield* Deferred.make<void>();
+    const settled: Array<TriggerAgentRun | null> = [];
+    // Trigger.dev can hold a read open after the app's finish until its own timeout.
+    const finish: UIMessageChunk = { type: "finish" };
+    const upstream = Stream.concat(Stream.make(finish), Stream.never).pipe(
+      Stream.ensuring(Deferred.succeed(upstreamClosed, undefined)),
+    );
+
+    const output = ensureTerminalRunFinishes(upstream, "run-1", (run) => Effect.gen(function* () {
+      settled.push(run);
+      yield* Deferred.await(release);
       events.push("settled");
-    });
-    const output = ensureTerminalRunFinishes(source, "run-1", settled);
-    const reader = output.getReader();
+    }));
+    const collecting = yield* Effect.forkChild(output.pipe(
+      Stream.tap((chunk) => Effect.sync(() => events.push(chunk.type))),
+      Stream.runCollect,
+    ));
 
-    const finish = await reader.read();
-    events.push(finish.value?.type ?? "closed");
+    yield* Deferred.await(upstreamClosed);
+    assert.deepStrictEqual(events, ["finish"]);
+    yield* Deferred.succeed(release, undefined);
+    assert.deepStrictEqual(yield* Fiber.join(collecting), [{ type: "finish" }]);
+    assert.deepStrictEqual(events, ["finish", "settled"]);
+    assert.deepStrictEqual(settled, [null]);
+  }).pipe(Effect.provide(runsLayer(null))));
 
-    expect(finish).toEqual({ done: false, value: { type: "finish" } });
-    expect(events).toEqual(["finish"]);
-    expect(settled).toHaveBeenCalledExactlyOnceWith(null);
-
-    releaseSettlement();
-    await expect(reader.read()).resolves.toEqual({ done: true, value: undefined });
-    reader.releaseLock();
-
-    expect(events).toEqual(["finish", "settled"]);
-    expect(cancelled).toHaveBeenCalledOnce();
+  it.effect("synthesizes finish and settles when a completed run omitted it", () => {
+    const terminalRun = { isCompleted: true } as TriggerAgentRun;
+    const retrieved: Array<string> = [];
+    const settled: Array<TriggerAgentRun | null> = [];
+    return Effect.gen(function* () {
+      const chunks = yield* Stream.runCollect(ensureTerminalRunFinishes(Stream.empty, "run-2", (run) =>
+        Effect.sync(() => settled.push(run))));
+      assert.deepStrictEqual(chunks, [{ type: "finish" }]);
+      assert.deepStrictEqual(retrieved, ["run-2"]);
+      assert.deepStrictEqual(settled, [terminalRun]);
+    }).pipe(Effect.provide(runsLayer(terminalRun, retrieved)));
   });
 
-  it("synthesizes finish and settles when a completed run omitted it", async () => {
-    const settled = vi.fn();
-    const terminalRun = { isCompleted: true };
-    const retrieveRun = vi.fn(async () => terminalRun as never);
-
-    await expect(collect(ensureTerminalRunFinishes(
-      chunkStream([]),
-      "run-2",
-      settled,
-      retrieveRun,
-    ))).resolves.toEqual([{ type: "finish" }]);
-    expect(retrieveRun).toHaveBeenCalledExactlyOnceWith("run-2");
-    expect(settled).toHaveBeenCalledExactlyOnceWith(terminalRun);
-  });
-
-  it("keeps a timed-out stream open when its run is still active", async () => {
-    const settled = vi.fn();
-    const retrieveRun = vi.fn(async () => ({ isCompleted: false }) as never);
-
-    await expect(collect(ensureTerminalRunFinishes(
-      chunkStream([]),
-      "run-3",
-      settled,
-      retrieveRun,
-    ))).resolves.toEqual([]);
-    expect(settled).not.toHaveBeenCalled();
+  it.effect("keeps a timed-out stream open when its run is still active", () => {
+    const settled: Array<TriggerAgentRun | null> = [];
+    return Effect.gen(function* () {
+      const chunks = yield* Stream.runCollect(ensureTerminalRunFinishes(Stream.empty, "run-3", (run) =>
+        Effect.sync(() => settled.push(run))));
+      assert.deepStrictEqual(chunks, []);
+      assert.deepStrictEqual(settled, []);
+    }).pipe(Effect.provide(runsLayer({ isCompleted: false })));
   });
 });

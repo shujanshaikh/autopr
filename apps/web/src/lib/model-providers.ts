@@ -1,5 +1,6 @@
 import { getAgentModelOptions } from "@autopr/backend/convex/lib/agentModels";
 import { useQuery } from "@tanstack/react-query";
+import type { Effect } from "effect";
 import { useMemo } from "react";
 
 import type { getCodexConnectionStatus } from "#/lib/codex-auth-server";
@@ -7,9 +8,9 @@ import { fetchJson } from "#/lib/fetch-json";
 import type { getAuthenticatedGrokConnectionStatus } from "#/lib/grok-auth-server";
 
 /** GET /api/codex/status */
-export type CodexStatus = Awaited<ReturnType<typeof getCodexConnectionStatus>>;
+export type CodexStatus = Effect.Success<ReturnType<typeof getCodexConnectionStatus>>;
 /** GET /api/grok/status */
-export type GrokStatus = Awaited<ReturnType<typeof getAuthenticatedGrokConnectionStatus>>;
+export type GrokStatus = Effect.Success<typeof getAuthenticatedGrokConnectionStatus>;
 
 export function useCodexStatus(enabled: boolean) {
   return useQuery({

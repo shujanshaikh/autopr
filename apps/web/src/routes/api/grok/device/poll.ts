@@ -1,25 +1,23 @@
 import { createFileRoute } from "@tanstack/react-router";
-import { z } from "zod";
+import { Effect, Schema } from "effect";
+import { HttpServerRequest } from "effect/http";
 
-import { flatErrorResponse, toApiError } from "#/lib/api-route-server";
+import { orApiError, runRoute } from "#/lib/api-route-server";
 import { pollAuthenticatedGrokDeviceAuthorization } from "#/lib/grok-auth-server";
 
-const requestSchema = z.object({ flowId: z.string().min(1) });
+const PollRequest = Schema.Struct({ flowId: Schema.NonEmptyString });
 
-async function POST({ request }: { request: Request }) {
-  const parsed = requestSchema.safeParse(await request.json().catch(() => null));
-  if (!parsed.success) return Response.json({ error: "Missing Grok authorization flow." }, { status: 400 });
-  try {
-    return Response.json(await pollAuthenticatedGrokDeviceAuthorization(parsed.data.flowId));
-  } catch (error) {
-    return flatErrorResponse(toApiError(error, {
-      status: 500,
-      code: "GROK_AUTHORIZATION_FAILED",
-      message: "Could not check Grok authorization.",
-    }));
-  }
-}
+const poll = Effect.gen(function* () {
+  const body = yield* HttpServerRequest.schemaBodyJson(PollRequest).pipe(Effect.option);
+  if (body._tag === "None") return Response.json({ error: "Missing Grok authorization flow." }, { status: 400 });
+  const result = yield* pollAuthenticatedGrokDeviceAuthorization(body.value.flowId).pipe(orApiError({
+    status: 500,
+    code: "GROK_AUTHORIZATION_FAILED",
+    message: "Could not check Grok authorization.",
+  }));
+  return Response.json(result);
+});
 
 export const Route = createFileRoute("/api/grok/device/poll")({
-  server: { handlers: { POST } },
+  server: { handlers: { POST: ({ request }) => runRoute(request, poll) } },
 });

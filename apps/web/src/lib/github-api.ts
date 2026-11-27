@@ -1,3 +1,8 @@
+import { Context, Effect, Layer, Option, Redacted, Schema, Stream } from "effect";
+import { FetchHttpClient, HttpClient, HttpClientRequest, HttpClientResponse } from "effect/http";
+
+// What routes and components read. Wire schemas below decode GitHub's snake_case answers into these.
+
 export interface GithubOAuthRepository {
   id: number;
   name: string;
@@ -53,10 +58,12 @@ export interface GithubPullRequestDetail extends GithubOAuthPullRequest {
   labels: Array<{ name: string; color: string }>;
 }
 
+const FileStatus = Schema.Literals(["added", "removed", "modified", "renamed", "copied", "changed", "unchanged"]);
+
 export interface GithubPullRequestFile {
   filename: string;
   previousFilename?: string;
-  status: "added" | "removed" | "modified" | "renamed" | "copied" | "changed" | "unchanged";
+  status: typeof FileStatus.Type;
   additions: number;
   deletions: number;
   changes: number;
@@ -113,13 +120,6 @@ export interface ResolvedGithubPullRequest {
   isFork: boolean;
 }
 
-export class GithubApiError extends Error {
-  constructor(message: string, readonly status: number) {
-    super(message);
-    this.name = "GithubApiError";
-  }
-}
-
 export interface CreatedGithubPullRequest {
   id: number;
   number: number;
@@ -127,356 +127,6 @@ export interface CreatedGithubPullRequest {
   htmlUrl: string;
   headRef: string;
   baseRef: string;
-}
-
-const GITHUB_API_VERSION = "2022-11-28";
-const MAX_ITEMS = 500;
-const MAX_PULL_REQUEST_DATA_PAGES = 5;
-
-function parseNextLink(linkHeader: string | null): string | undefined {
-  if (!linkHeader) return undefined;
-
-  for (const link of linkHeader.split(",")) {
-    const [urlPart, relPart] = link.split(";").map((part) => part.trim());
-    if (relPart === 'rel="next"') {
-      return urlPart?.replace(/^<|>$/g, "");
-    }
-  }
-
-  return undefined;
-}
-
-export function githubHeaders(token: string) {
-  return {
-    Accept: "application/vnd.github+json",
-    Authorization: `Bearer ${token}`,
-    "X-GitHub-Api-Version": GITHUB_API_VERSION,
-  };
-}
-
-async function githubJson<T>(token: string, url: string, init?: RequestInit): Promise<{ data: T; next?: string }> {
-  const response = await fetch(url, { ...init, headers: { ...githubHeaders(token), ...init?.headers } });
-
-  if (!response.ok) {
-    const body = await response.json().catch(() => undefined);
-    const message =
-      body && typeof body === "object" && "message" in body && typeof body.message === "string"
-        ? body.message
-        : "GitHub request failed.";
-    throw new GithubApiError(message, response.status);
-  }
-
-  return {
-    data: (await response.json()) as T,
-    next: parseNextLink(response.headers.get("link")),
-  };
-}
-
-export async function resolveGithubPullRequest(
-  token: string,
-  owner: string,
-  repo: string,
-  number: number,
-): Promise<ResolvedGithubPullRequest> {
-  const response = await githubJson<{
-    number: number;
-    title: string;
-    state: "open" | "closed";
-    merged_at: string | null;
-    draft?: boolean;
-    html_url: string;
-    user: { login: string } | null;
-    head: {
-      ref: string;
-      sha: string;
-      repo: null | { id: number; full_name: string; clone_url: string };
-    };
-    base: {
-      ref: string;
-      sha: string;
-      repo: { id: number; full_name: string; clone_url: string };
-    };
-  }>(token, `https://api.github.com/repos/${encodeURIComponent(owner)}/${encodeURIComponent(repo)}/pulls/${number}`);
-  const pull = response.data;
-  if (!pull.head.repo) {
-    throw new GithubApiError("The pull request's source repository is no longer available.", 410);
-  }
-
-  let canPush = false;
-  let branchAvailable = true;
-  try {
-    const headRepository = await githubJson<{ permissions?: { push?: boolean } }>(
-      token,
-      `https://api.github.com/repos/${pull.head.repo.full_name}`,
-    );
-    canPush = Boolean(headRepository.data.permissions?.push);
-    await githubJson<unknown>(
-      token,
-      `https://api.github.com/repos/${pull.head.repo.full_name}/branches/${encodeURIComponent(pull.head.ref)}`,
-    );
-  } catch (error) {
-    if (error instanceof GithubApiError && error.status === 404) branchAvailable = false;
-    else throw error;
-  }
-
-  const isFork = pull.head.repo.id !== pull.base.repo.id;
-  return {
-    number: pull.number,
-    title: pull.title,
-    author: pull.user?.login ?? "unknown",
-    state: pull.merged_at ? "merged" : pull.state,
-    draft: Boolean(pull.draft),
-    htmlUrl: pull.html_url,
-    head: {
-      repositoryId: pull.head.repo.id,
-      repositoryFullName: pull.head.repo.full_name.toLowerCase(),
-      cloneUrl: pull.head.repo.clone_url,
-      branch: pull.head.ref,
-      sha: pull.head.sha,
-      branchAvailable,
-      canPush,
-    },
-    base: {
-      repositoryId: pull.base.repo.id,
-      repositoryFullName: pull.base.repo.full_name.toLowerCase(),
-      cloneUrl: pull.base.repo.clone_url,
-      branch: pull.base.ref,
-      sha: pull.base.sha,
-    },
-    isFork,
-  };
-}
-
-async function paginatedGithubJson<T>(
-  token: string,
-  initialUrl: string,
-  options: { maxPages?: number } = {},
-): Promise<T[]> {
-  const items: T[] = [];
-  let next: string | undefined = initialUrl;
-  let pages = 0;
-
-  while (next && (options.maxPages === undefined || pages < options.maxPages)) {
-    const page: { data: T[]; next?: string } = await githubJson<T[]>(token, next);
-    items.push(...page.data);
-    pages += 1;
-
-    if (items.length > MAX_ITEMS) {
-      throw new Error(`GitHub returned more than ${MAX_ITEMS} items. Narrow the selection and try again.`);
-    }
-
-    next = page.next;
-  }
-
-  return items;
-}
-
-function normalizeRepository(repo: {
-  id: number;
-  name: string;
-  full_name: string;
-  private: boolean;
-  html_url: string;
-  clone_url: string;
-  default_branch: string;
-  updated_at?: string;
-  owner: { login: string };
-}): GithubOAuthRepository {
-  return {
-    id: repo.id,
-    name: repo.name,
-    fullName: repo.full_name.toLowerCase(),
-    owner: repo.owner.login,
-    private: repo.private,
-    htmlUrl: repo.html_url,
-    cloneUrl: repo.clone_url,
-    defaultBranch: repo.default_branch,
-    updatedAt: repo.updated_at,
-  };
-}
-
-export async function fetchGithubRepositories(token: string): Promise<GithubOAuthRepository[]> {
-  const repos = await paginatedGithubJson<{
-    id: number;
-    name: string;
-    full_name: string;
-    private: boolean;
-    html_url: string;
-    clone_url: string;
-    default_branch: string;
-    updated_at?: string;
-    owner: { login: string };
-  }>(
-    token,
-    "https://api.github.com/user/repos?per_page=100&sort=updated&affiliation=owner,collaborator,organization_member",
-  );
-
-  return repos.map(normalizeRepository);
-}
-
-export async function fetchGithubBranches(token: string, owner: string, repo: string): Promise<GithubOAuthBranch[]> {
-  const branches = await paginatedGithubJson<{
-    name: string;
-    protected: boolean;
-    commit: { sha: string };
-  }>(token, `https://api.github.com/repos/${encodeURIComponent(owner)}/${encodeURIComponent(repo)}/branches?per_page=100`);
-
-  return branches.map((branch) => ({
-    name: branch.name,
-    sha: branch.commit.sha,
-    protected: branch.protected,
-  }));
-}
-
-export async function createGithubPullRequest(
-  token: string,
-  owner: string,
-  repo: string,
-  options: {
-    title: string;
-    head: string;
-    base: string;
-    body?: string;
-    draft?: boolean;
-  },
-): Promise<CreatedGithubPullRequest> {
-  const response = await githubJson<{
-    id: number;
-    number: number;
-    title: string;
-    html_url: string;
-    head: { ref: string };
-    base: { ref: string };
-  }>(
-    token,
-    `https://api.github.com/repos/${encodeURIComponent(owner)}/${encodeURIComponent(repo)}/pulls`,
-    {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({
-        title: options.title,
-        head: options.head,
-        base: options.base,
-        body: options.body,
-        draft: options.draft ?? false,
-      }),
-    },
-  );
-
-  return {
-    id: response.data.id,
-    number: response.data.number,
-    title: response.data.title,
-    htmlUrl: response.data.html_url,
-    headRef: response.data.head.ref,
-    baseRef: response.data.base.ref,
-  };
-}
-
-export async function fetchGithubPullRequests(token: string, owner: string, repo: string): Promise<GithubOAuthPullRequest[]> {
-  const pulls = await paginatedGithubJson<{
-    id: number;
-    number: number;
-    title: string;
-    state: "open" | "closed";
-    html_url: string;
-    user: { login: string } | null;
-    created_at: string;
-    updated_at: string;
-    draft?: boolean;
-    merged_at?: string | null;
-    head: { ref: string };
-    base: { ref: string };
-  }>(
-    token,
-    `https://api.github.com/repos/${encodeURIComponent(owner)}/${encodeURIComponent(repo)}/pulls?state=all&per_page=100&sort=updated&direction=desc`,
-  );
-
-  return pulls.map((pull) => ({
-    id: pull.id,
-    number: pull.number,
-    title: pull.title,
-    state: pull.state,
-    htmlUrl: pull.html_url,
-    user: pull.user?.login ?? "unknown",
-    createdAt: pull.created_at,
-    updatedAt: pull.updated_at,
-    draft: Boolean(pull.draft),
-    ...(pull.merged_at ? { mergedAt: pull.merged_at } : {}),
-    headRef: pull.head.ref,
-    baseRef: pull.base.ref,
-  }));
-}
-
-function githubActor(actor: { login: string; avatar_url?: string } | null): GithubPullRequestActor {
-  return {
-    login: actor?.login ?? "ghost",
-    ...(actor?.avatar_url ? { avatarUrl: actor.avatar_url } : {}),
-  };
-}
-
-export async function fetchGithubPullRequestDetail(
-  token: string,
-  owner: string,
-  repo: string,
-  number: number,
-): Promise<GithubPullRequestDetail> {
-  const response = await githubJson<{
-    id: number;
-    number: number;
-    title: string;
-    body: string | null;
-    state: "open" | "closed";
-    html_url: string;
-    user: { login: string; avatar_url?: string } | null;
-    created_at: string;
-    updated_at: string;
-    closed_at: string | null;
-    merged_at: string | null;
-    draft?: boolean;
-    head: { ref: string; sha: string };
-    base: { ref: string };
-    additions: number;
-    deletions: number;
-    changed_files: number;
-    commits: number;
-    comments: number;
-    review_comments: number;
-    mergeable: boolean | null;
-    mergeable_state: string;
-    requested_reviewers?: Array<{ login: string; avatar_url?: string }>;
-    labels?: Array<{ name: string; color: string }>;
-  }>(token, `https://api.github.com/repos/${encodeURIComponent(owner)}/${encodeURIComponent(repo)}/pulls/${number}`);
-  const pull = response.data;
-
-  return {
-    id: pull.id,
-    number: pull.number,
-    title: pull.title,
-    body: pull.body ?? "",
-    state: pull.state,
-    htmlUrl: pull.html_url,
-    user: pull.user?.login ?? "ghost",
-    author: githubActor(pull.user),
-    createdAt: pull.created_at,
-    updatedAt: pull.updated_at,
-    ...(pull.closed_at ? { closedAt: pull.closed_at } : {}),
-    ...(pull.merged_at ? { mergedAt: pull.merged_at } : {}),
-    draft: Boolean(pull.draft),
-    headRef: pull.head.ref,
-    headSha: pull.head.sha,
-    baseRef: pull.base.ref,
-    additions: pull.additions,
-    deletions: pull.deletions,
-    changedFiles: pull.changed_files,
-    commits: pull.commits,
-    comments: pull.comments,
-    reviewComments: pull.review_comments,
-    mergeable: pull.mergeable,
-    mergeableState: pull.mergeable_state,
-    requestedReviewers: (pull.requested_reviewers ?? []).map(githubActor),
-    labels: (pull.labels ?? []).map((label) => ({ name: label.name, color: label.color })),
-  };
 }
 
 export interface GithubPullRequestCheck {
@@ -487,224 +137,256 @@ export interface GithubPullRequestCheck {
   url: string | null;
 }
 
+/** Checks and legacy statuses of one commit; `truncated` when GitHub had more pages. */
+export interface GithubPullRequestChecks {
+  checks: GithubPullRequestCheck[];
+  truncated: boolean;
+  headSha: string;
+}
+
+export interface GithubUserIdentity {
+  username: string;
+  name: string;
+  email: string;
+}
+
+// Errors
+
+/** GitHub answered with a non-2xx status; `message` is GitHub's own when it sent one. */
+export class GithubApiError extends Schema.TaggedError<GithubApiError>()("GithubApiError", {
+  status: Schema.Number,
+  message: Schema.String,
+}) {}
+
+/** GitHub could not be reached, answered with a body that does not hold what the endpoint promises, or returned too much. */
+export class GithubRequestError extends Schema.TaggedError<GithubRequestError>()("GithubRequestError", {
+  message: Schema.String,
+  cause: Schema.optional(Schema.Defect()),
+}) {}
+
+/** The user's GitHub connection or the Autopr GitHub App cannot do what was asked; API routes answer 401. */
+export class GithubConnectionError extends Schema.TaggedError<GithubConnectionError>()("GithubConnectionError", {
+  message: Schema.String,
+}) {}
+
+// Wire formats
+
+const Actor = Schema.NullOr(Schema.Struct({ login: Schema.String, avatar_url: Schema.optionalKey(Schema.String) }));
+const RepoRef = Schema.Struct({ id: Schema.Number, full_name: Schema.String, clone_url: Schema.String });
+const PullState = Schema.Literals(["open", "closed"]);
+
+const RepositoryBody = Schema.Struct({
+  id: Schema.Number,
+  name: Schema.String,
+  full_name: Schema.String,
+  private: Schema.Boolean,
+  html_url: Schema.String,
+  clone_url: Schema.String,
+  default_branch: Schema.String,
+  updated_at: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  owner: Schema.Struct({ login: Schema.String }),
+});
+
+const BranchBody = Schema.Struct({
+  name: Schema.String,
+  protected: Schema.Boolean,
+  commit: Schema.Struct({ sha: Schema.String }),
+});
+
+const PullSummaryBody = Schema.Struct({
+  id: Schema.Number,
+  number: Schema.Number,
+  title: Schema.String,
+  state: PullState,
+  html_url: Schema.String,
+  user: Actor,
+  created_at: Schema.String,
+  updated_at: Schema.String,
+  draft: Schema.optionalKey(Schema.Boolean),
+  merged_at: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  head: Schema.Struct({ ref: Schema.String }),
+  base: Schema.Struct({ ref: Schema.String }),
+});
+
+const PullBody = Schema.Struct({
+  number: Schema.Number,
+  title: Schema.String,
+  state: PullState,
+  merged_at: Schema.NullOr(Schema.String),
+  draft: Schema.optionalKey(Schema.Boolean),
+  html_url: Schema.String,
+  user: Actor,
+  head: Schema.Struct({ ref: Schema.String, sha: Schema.String, repo: Schema.NullOr(RepoRef) }),
+  base: Schema.Struct({ ref: Schema.String, sha: Schema.String, repo: RepoRef }),
+});
+
+const PullDetailBody = Schema.Struct({
+  ...PullSummaryBody.fields,
+  body: Schema.NullOr(Schema.String),
+  closed_at: Schema.NullOr(Schema.String),
+  merged_at: Schema.NullOr(Schema.String),
+  head: Schema.Struct({ ref: Schema.String, sha: Schema.String }),
+  additions: Schema.Number,
+  deletions: Schema.Number,
+  changed_files: Schema.Number,
+  commits: Schema.Number,
+  comments: Schema.Number,
+  review_comments: Schema.Number,
+  mergeable: Schema.NullOr(Schema.Boolean),
+  mergeable_state: Schema.String,
+  requested_reviewers: Schema.optionalKey(Schema.Array(Schema.Struct({ login: Schema.String, avatar_url: Schema.optionalKey(Schema.String) }))),
+  labels: Schema.optionalKey(Schema.Array(Schema.Struct({ name: Schema.String, color: Schema.String }))),
+});
+
+const PullHeadBody = Schema.Struct({ head: Schema.Struct({ sha: Schema.String }) });
+
+const CreatedPullBody = Schema.Struct({
+  id: Schema.Number,
+  number: Schema.Number,
+  title: Schema.String,
+  html_url: Schema.String,
+  head: Schema.Struct({ ref: Schema.String }),
+  base: Schema.Struct({ ref: Schema.String }),
+});
+
+const CheckRunsBody = Schema.Struct({
+  check_runs: Schema.Array(Schema.Struct({
+    id: Schema.Number,
+    name: Schema.String,
+    status: Schema.String,
+    conclusion: Schema.NullOr(Schema.String),
+    html_url: Schema.NullOr(Schema.String),
+  })),
+});
+
+const StatusesBody = Schema.Array(Schema.Struct({
+  id: Schema.Number,
+  context: Schema.String,
+  state: Schema.String,
+  description: Schema.NullOr(Schema.String),
+  target_url: Schema.NullOr(Schema.String),
+}));
+
+const FileBody = Schema.Struct({
+  filename: Schema.String,
+  previous_filename: Schema.optionalKey(Schema.String),
+  status: FileStatus,
+  additions: Schema.Number,
+  deletions: Schema.Number,
+  changes: Schema.Number,
+  patch: Schema.optionalKey(Schema.String),
+  blob_url: Schema.String,
+});
+
+const CommitBody = Schema.Struct({
+  sha: Schema.String,
+  html_url: Schema.String,
+  author: Actor,
+  commit: Schema.Struct({
+    message: Schema.String,
+    author: Schema.NullOr(Schema.Struct({ name: Schema.String, date: Schema.String })),
+  }),
+});
+
+const IssueCommentBody = Schema.Struct({
+  id: Schema.Number,
+  html_url: Schema.String,
+  body: Schema.String,
+  created_at: Schema.String,
+  user: Actor,
+});
+
+const ReviewBody = Schema.Struct({
+  id: Schema.Number,
+  html_url: Schema.String,
+  body: Schema.NullOr(Schema.String),
+  state: Schema.String,
+  submitted_at: Schema.NullOr(Schema.String),
+  user: Actor,
+});
+
+const ReviewCommentBody = Schema.Struct({
+  ...IssueCommentBody.fields,
+  path: Schema.String,
+  line: Schema.NullOr(Schema.Number),
+});
+
+const PushPermissionBody = Schema.Struct({
+  permissions: Schema.optionalKey(Schema.Struct({ push: Schema.optionalKey(Schema.Boolean) })),
+});
+
+const CollaboratorPermissionBody = Schema.Struct({
+  permission: Schema.optionalKey(Schema.String),
+  user: Schema.optionalKey(Schema.NullOr(Schema.Struct({
+    permissions: Schema.optionalKey(Schema.Struct({ push: Schema.optionalKey(Schema.Boolean) })),
+  }))),
+});
+
+const UserBody = Schema.Struct({
+  login: Schema.optionalKey(Schema.String),
+  name: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  email: Schema.optionalKey(Schema.NullOr(Schema.String)),
+});
+
+const EmailsBody = Schema.Array(Schema.Struct({
+  email: Schema.String,
+  primary: Schema.optionalKey(Schema.Boolean),
+  verified: Schema.optionalKey(Schema.Boolean),
+}));
+
+const ErrorBody = Schema.Struct({ message: Schema.String });
+
+// Helpers
+
+const GITHUB_API = "https://api.github.com";
+const GITHUB_API_VERSION = "2022-11-28";
+const MAX_ITEMS = 500;
+const MAX_PULL_REQUEST_DATA_PAGES = 5;
+
+/** The `rel="next"` URL of a `Link` header. */
+export function parseNextLink(linkHeader: string | undefined): string | undefined {
+  for (const link of linkHeader?.split(",") ?? []) {
+    const [urlPart, relPart] = link.split(";").map((part) => part.trim());
+    if (relPart === 'rel="next"') return urlPart?.replace(/^<|>$/g, "");
+  }
+  return undefined;
+}
+
+/** The headers GitHub's REST API expects, authenticated as `token`. */
+export function githubRequest(token: Redacted.Redacted<string> | string) {
+  return (request: HttpClientRequest.HttpClientRequest) => request.pipe(
+    HttpClientRequest.setHeaders({ Accept: "application/vnd.github+json", "X-GitHub-Api-Version": GITHUB_API_VERSION }),
+    HttpClientRequest.bearerToken(token),
+  );
+}
+
+const repoPath = (owner: string, repo: string) => `${GITHUB_API}/repos/${encodeURIComponent(owner)}/${encodeURIComponent(repo)}`;
+
 function httpUrl(value: string | null) {
-  if (!value) return null;
-  try {
-    const url = new URL(value);
-    return url.protocol === "http:" || url.protocol === "https:" ? url.href : null;
-  } catch {
-    return null;
-  }
+  if (!value || !URL.canParse(value)) return null;
+  const url = new URL(value);
+  return url.protocol === "http:" || url.protocol === "https:" ? url.href : null;
 }
 
-/** Read checks and legacy CI statuses for the commit displayed in the review. */
-export async function fetchGithubPullRequestChecks(token: string, owner: string, repo: string, headSha: string) {
-  const baseUrl = `https://api.github.com/repos/${encodeURIComponent(owner)}/${encodeURIComponent(repo)}/commits/${encodeURIComponent(headSha)}`;
-  const [runs, statuses] = await Promise.all([
-    githubJson<{ check_runs: Array<{
-      id: number;
-      name: string;
-      status: string;
-      conclusion: string | null;
-      html_url: string | null;
-    }> }>(token, `${baseUrl}/check-runs?per_page=100&filter=latest`),
-    githubJson<Array<{
-      id: number;
-      context: string;
-      state: string;
-      description: string | null;
-      target_url: string | null;
-    }>>(token, `${baseUrl}/statuses?per_page=100`),
-  ]);
-  const checks: GithubPullRequestCheck[] = runs.data.check_runs.map((run) => ({
-    id: `check:${run.id}`,
-    name: run.name,
-    status: run.status !== "completed" ? "pending"
-      : run.conclusion === "success" ? "success"
-      : run.conclusion === "neutral" || run.conclusion === "skipped" ? "neutral"
-      : "failure",
-    description: (run.conclusion ?? run.status).replaceAll("_", " "),
-    url: httpUrl(run.html_url),
-  }));
-  // GitHub returns newest statuses first; a rerun replaces its context's old result.
-  const contexts = new Set<string>();
-  for (const status of statuses.data) {
-    if (contexts.has(status.context)) continue;
-    contexts.add(status.context);
-    checks.push({
-      id: `status:${status.id}`,
-      name: status.context,
-      status: status.state === "success" ? "success" : status.state === "pending" ? "pending" : "failure",
-      description: status.description ?? status.state,
-      url: httpUrl(status.target_url),
-    });
-  }
-  return { checks, truncated: Boolean(runs.next || statuses.next), headSha };
+function githubActor(actor: typeof Actor.Type): GithubPullRequestActor {
+  return { login: actor?.login ?? "ghost", ...(actor?.avatar_url ? { avatarUrl: actor.avatar_url } : {}) };
 }
 
-/** Reject a moving PR head so paginated files cannot be cached for another commit. */
-export async function fetchGithubPullRequestFiles(
-  token: string,
-  owner: string,
-  repo: string,
-  number: number,
-  headSha: string,
-): Promise<GithubPullRequestFile[]> {
-  const validateHead = async () => {
-    const detail = await fetchGithubPullRequestDetail(token, owner, repo, number);
-    if (detail.headSha !== headSha) {
-      throw new GithubApiError("The pull request changed. Refresh pull requests to review the latest commit.", 409);
-    }
+function normalizeRepository(repo: typeof RepositoryBody.Type): GithubOAuthRepository {
+  return {
+    id: repo.id,
+    name: repo.name,
+    fullName: repo.full_name.toLowerCase(),
+    owner: repo.owner.login,
+    private: repo.private,
+    htmlUrl: repo.html_url,
+    cloneUrl: repo.clone_url,
+    defaultBranch: repo.default_branch,
+    updatedAt: repo.updated_at ?? undefined,
   };
-  await validateHead();
-  const files = await paginatedGithubJson<{
-    filename: string;
-    previous_filename?: string;
-    status: GithubPullRequestFile["status"];
-    additions: number;
-    deletions: number;
-    changes: number;
-    patch?: string;
-    blob_url: string;
-  }>(
-    token,
-    `https://api.github.com/repos/${encodeURIComponent(owner)}/${encodeURIComponent(repo)}/pulls/${number}/files?per_page=100`,
-    { maxPages: MAX_PULL_REQUEST_DATA_PAGES },
-  );
-  await validateHead();
-
-  return files.map((file) => ({
-    filename: file.filename,
-    ...(file.previous_filename ? { previousFilename: file.previous_filename } : {}),
-    status: file.status,
-    additions: file.additions,
-    deletions: file.deletions,
-    changes: file.changes,
-    ...(file.patch ? { patch: file.patch } : {}),
-    blobUrl: file.blob_url,
-  }));
 }
 
-export async function fetchGithubPullRequestTimeline(
-  token: string,
-  owner: string,
-  repo: string,
-  number: number,
-): Promise<GithubPullRequestTimelineItem[]> {
-  const baseUrl = `https://api.github.com/repos/${encodeURIComponent(owner)}/${encodeURIComponent(repo)}`;
-  const [commits, comments, reviews, reviewComments] = await Promise.all([
-    paginatedGithubJson<{
-      sha: string;
-      html_url: string;
-      author: { login: string; avatar_url?: string } | null;
-      commit: {
-        message: string;
-        author: { name: string; date: string } | null;
-      };
-    }>(token, `${baseUrl}/pulls/${number}/commits?per_page=100`, { maxPages: MAX_PULL_REQUEST_DATA_PAGES }),
-    paginatedGithubJson<{
-      id: number;
-      html_url: string;
-      body: string;
-      created_at: string;
-      user: { login: string; avatar_url?: string } | null;
-    }>(token, `${baseUrl}/issues/${number}/comments?per_page=100`, { maxPages: MAX_PULL_REQUEST_DATA_PAGES }),
-    paginatedGithubJson<{
-      id: number;
-      html_url: string;
-      body: string | null;
-      state: string;
-      submitted_at: string | null;
-      user: { login: string; avatar_url?: string } | null;
-    }>(token, `${baseUrl}/pulls/${number}/reviews?per_page=100`, { maxPages: MAX_PULL_REQUEST_DATA_PAGES }),
-    paginatedGithubJson<{
-      id: number;
-      html_url: string;
-      body: string;
-      created_at: string;
-      user: { login: string; avatar_url?: string } | null;
-      path: string;
-      line: number | null;
-    }>(token, `${baseUrl}/pulls/${number}/comments?per_page=100`, { maxPages: MAX_PULL_REQUEST_DATA_PAGES }),
-  ]);
-
-  return [
-    ...commits.map((commit): GithubPullRequestTimelineItem => {
-      const [title = "Commit", ...bodyLines] = commit.commit.message.split("\n");
-      return {
-        id: `commit:${commit.sha}`,
-        kind: "commit",
-        createdAt: commit.commit.author?.date ?? "",
-        actor: commit.author ? githubActor(commit.author) : { login: commit.commit.author?.name ?? "ghost" },
-        title,
-        message: bodyLines.join("\n").trim(),
-        sha: commit.sha,
-        url: commit.html_url,
-      };
-    }),
-    ...comments.map((comment): GithubPullRequestTimelineItem => ({
-      id: `comment:${comment.id}`,
-      kind: "comment",
-      createdAt: comment.created_at,
-      actor: githubActor(comment.user),
-      body: comment.body,
-      url: comment.html_url,
-    })),
-    ...reviewComments.map((comment): GithubPullRequestTimelineItem => ({
-      id: `review-comment:${comment.id}`,
-      kind: "review-comment",
-      createdAt: comment.created_at,
-      actor: githubActor(comment.user),
-      body: comment.body,
-      url: comment.html_url,
-      path: comment.path,
-      ...(comment.line !== null ? { line: comment.line } : {}),
-    })),
-    ...reviews.filter((review) => review.submitted_at !== null).map((review): GithubPullRequestTimelineItem => ({
-      id: `review:${review.id}`,
-      kind: "review",
-      createdAt: review.submitted_at!,
-      actor: githubActor(review.user),
-      body: review.body ?? "",
-      url: review.html_url,
-      state: review.state.toLowerCase(),
-    })),
-  ].sort((left, right) => left.createdAt.localeCompare(right.createdAt));
-}
-
-export async function fetchGithubPullRequestForBranch(
-  token: string,
-  owner: string,
-  repo: string,
-  branch: string,
-  options: {
-    base?: string;
-    state?: "open" | "closed" | "all";
-    headOwner?: string;
-  } = {},
-): Promise<GithubOAuthPullRequest | undefined> {
-  const state = options.state ?? "all";
-  const base = options.base ? `&base=${encodeURIComponent(options.base)}` : "";
-  const headOwner = options.headOwner ?? owner;
-  const response = await githubJson<Array<{
-    id: number;
-    number: number;
-    title: string;
-    state: "open" | "closed";
-    html_url: string;
-    user: { login: string } | null;
-    created_at: string;
-    updated_at: string;
-    draft?: boolean;
-    head: { ref: string };
-    base: { ref: string };
-  }>>(
-    token,
-    `https://api.github.com/repos/${encodeURIComponent(owner)}/${encodeURIComponent(repo)}/pulls?state=${state}&head=${encodeURIComponent(`${headOwner}:${branch}`)}${base}&per_page=1`,
-  );
-  const pull = response.data[0];
-  if (!pull) return undefined;
-
+function normalizePullSummary(pull: typeof PullSummaryBody.Type): GithubOAuthPullRequest {
   return {
     id: pull.id,
     number: pull.number,
@@ -720,18 +402,466 @@ export async function fetchGithubPullRequestForBranch(
   };
 }
 
-export async function getGithubRepository(token: string, owner: string, repo: string): Promise<GithubOAuthRepository> {
-  const response = await githubJson<{
-    id: number;
-    name: string;
-    full_name: string;
-    private: boolean;
-    html_url: string;
-    clone_url: string;
-    default_branch: string;
-    updated_at?: string;
-    owner: { login: string };
-  }>(token, `https://api.github.com/repos/${encodeURIComponent(owner)}/${encodeURIComponent(repo)}`);
+type Token = Redacted.Redacted<string>;
 
-  return normalizeRepository(response.data);
+/**
+ * GitHub's REST API as the user (OAuth token) or the Autopr GitHub App
+ * (installation or app JWT). Non-2xx answers are `GithubApiError`s.
+ */
+export class GithubApi extends Context.Service<GithubApi, {
+  /** One authenticated JSON request; `next` is the `Link` header's next page. */
+  json<S extends Schema.Decoder<unknown>>(
+    token: Token,
+    request: HttpClientRequest.HttpClientRequest,
+    schema: S,
+  ): Effect.Effect<{ readonly data: S["Type"]; readonly next: string | undefined }, GithubApiError | GithubRequestError>;
+  repositories(token: Token): Effect.Effect<GithubOAuthRepository[], GithubApiError | GithubRequestError>;
+  repository(token: Token, owner: string, repo: string): Effect.Effect<GithubOAuthRepository, GithubApiError | GithubRequestError>;
+  branches(token: Token, owner: string, repo: string): Effect.Effect<GithubOAuthBranch[], GithubApiError | GithubRequestError>;
+  resolvePullRequest(token: Token, owner: string, repo: string, number: number): Effect.Effect<ResolvedGithubPullRequest, GithubApiError | GithubRequestError>;
+  pullRequests(token: Token, owner: string, repo: string): Effect.Effect<GithubOAuthPullRequest[], GithubApiError | GithubRequestError>;
+  pullRequestDetail(token: Token, owner: string, repo: string, number: number): Effect.Effect<GithubPullRequestDetail, GithubApiError | GithubRequestError>;
+  /** Checks and legacy CI statuses for the commit displayed in the review. */
+  pullRequestChecks(token: Token, owner: string, repo: string, headSha: string): Effect.Effect<GithubPullRequestChecks, GithubApiError | GithubRequestError>;
+  /** Fails with a 409 when the head moved, so paginated files are never cached for another commit. */
+  pullRequestFiles(token: Token, owner: string, repo: string, number: number, headSha: string): Effect.Effect<GithubPullRequestFile[], GithubApiError | GithubRequestError>;
+  pullRequestTimeline(token: Token, owner: string, repo: string, number: number): Effect.Effect<GithubPullRequestTimelineItem[], GithubApiError | GithubRequestError>;
+  pullRequestForBranch(
+    token: Token,
+    owner: string,
+    repo: string,
+    branch: string,
+    options?: { base?: string; state?: "open" | "closed" | "all"; headOwner?: string },
+  ): Effect.Effect<GithubOAuthPullRequest | undefined, GithubApiError | GithubRequestError>;
+  createPullRequest(
+    token: Token,
+    owner: string,
+    repo: string,
+    options: { title: string; head: string; base: string; body?: string; draft?: boolean },
+  ): Effect.Effect<CreatedGithubPullRequest, GithubApiError | GithubRequestError>;
+  /** Fails with a `GithubConnectionError` unless `username` can push to the repository. */
+  requireWriteAccess(token: Token, owner: string, repo: string, username: string): Effect.Effect<void, GithubConnectionError | GithubRequestError>;
+  /** The connected GitHub user's commit identity, falling back to the WorkOS profile. */
+  userIdentity(
+    user: { firstName?: string | null; lastName?: string | null; email?: string | null },
+    token: Token,
+  ): Effect.Effect<GithubUserIdentity, GithubConnectionError | GithubRequestError>;
+}>()("@autopr/web/lib/github-api/GithubApi") {
+  /** Requires an `HttpClient`. */
+  static readonly layer = Layer.effect(GithubApi, Effect.gen(function* () {
+    const client = yield* HttpClient.HttpClient;
+
+    /** Sends `request` as `token`; any answer, whatever its status. */
+    const send = (token: Token, request: HttpClientRequest.HttpClientRequest) =>
+      client.execute(githubRequest(token)(request)).pipe(
+        Effect.mapError((cause) => new GithubRequestError({ message: cause.message, cause })),
+      );
+
+    const decode = <S extends Schema.Decoder<unknown>>(schema: S) => (response: HttpClientResponse.HttpClientResponse) =>
+      HttpClientResponse.schemaBodyJson(schema)(response).pipe(
+        Effect.mapError((cause) => new GithubRequestError({ message: "GitHub returned an unexpected response.", cause })),
+      );
+
+    const json = Effect.fnUntraced(function* <S extends Schema.Decoder<unknown>>(
+      token: Token,
+      request: HttpClientRequest.HttpClientRequest,
+      schema: S,
+    ) {
+      const response = yield* send(token, request);
+      if (response.status < 200 || response.status >= 300) {
+        const body = yield* HttpClientResponse.schemaBodyJson(ErrorBody)(response).pipe(Effect.option);
+        return yield* new GithubApiError({
+          status: response.status,
+          message: Option.match(body, { onNone: () => "GitHub request failed.", onSome: ({ message }) => message }),
+        });
+      }
+      const data: S["Type"] = yield* decode(schema)(response);
+      return { data, next: parseNextLink(response.headers.link) };
+    });
+
+    const get = <S extends Schema.Decoder<unknown>>(token: Token, url: string, schema: S) =>
+      Effect.map(json(token, HttpClientRequest.get(url), schema), ({ data }) => data);
+
+    /** Every item of a paginated list, following `Link` headers for at most `maxPages`, empty pages included. */
+    const paginated = <S extends Schema.Decoder<unknown>>(token: Token, url: string, item: S, maxPages = Infinity) =>
+      Stream.paginate({ url, page: 1 }, ({ url: pageUrl, page }) =>
+        json(token, HttpClientRequest.get(pageUrl), Schema.Array(item)).pipe(
+          Effect.map(({ data, next }) => [
+            data,
+            Option.filter(Option.map(Option.fromUndefinedOr(next), (nextUrl) => ({ url: nextUrl, page: page + 1 })), () => page < maxPages),
+          ] as const),
+        )).pipe(
+        Stream.runFoldEffect((): Array<S["Type"]> => [], (items, entry) => {
+          items.push(entry);
+          return items.length > MAX_ITEMS
+            ? Effect.fail(new GithubRequestError({
+                message: `GitHub returned more than ${MAX_ITEMS} items. Narrow the selection and try again.`,
+              }))
+            : Effect.succeed(items);
+        }),
+      );
+
+    const repositories = Effect.fn("GithubApi.repositories")(function* (token: Token) {
+      const repos = yield* paginated(
+        token,
+        `${GITHUB_API}/user/repos?per_page=100&sort=updated&affiliation=owner,collaborator,organization_member`,
+        RepositoryBody,
+      );
+      return repos.map(normalizeRepository);
+    });
+
+    const repository = Effect.fn("GithubApi.repository")(function* (token: Token, owner: string, repo: string) {
+      return normalizeRepository(yield* get(token, repoPath(owner, repo), RepositoryBody));
+    });
+
+    const branches = Effect.fn("GithubApi.branches")(function* (token: Token, owner: string, repo: string) {
+      const list = yield* paginated(token, `${repoPath(owner, repo)}/branches?per_page=100`, BranchBody);
+      return list.map((branch) => ({ name: branch.name, sha: branch.commit.sha, protected: branch.protected }));
+    });
+
+    const resolvePullRequest = Effect.fn("GithubApi.resolvePullRequest")(function* (
+      token: Token,
+      owner: string,
+      repo: string,
+      number: number,
+    ) {
+      const pull = yield* get(token, `${repoPath(owner, repo)}/pulls/${number}`, PullBody);
+      const headRepo = pull.head.repo;
+      if (!headRepo) {
+        return yield* new GithubApiError({ status: 410, message: "The pull request's source repository is no longer available." });
+      }
+
+      // A source repository or branch GitHub cannot find leaves the PR previewable but not checkout-able.
+      const access = yield* Effect.gen(function* () {
+        const permissions = yield* get(token, `${GITHUB_API}/repos/${headRepo.full_name}`, PushPermissionBody);
+        yield* get(token, `${GITHUB_API}/repos/${headRepo.full_name}/branches/${encodeURIComponent(pull.head.ref)}`, Schema.Unknown);
+        return { canPush: Boolean(permissions.permissions?.push), branchAvailable: true };
+      }).pipe(Effect.catchIf(
+        (error) => error._tag === "GithubApiError" && error.status === 404,
+        () => Effect.succeed({ canPush: false, branchAvailable: false }),
+      ));
+
+      return {
+        number: pull.number,
+        title: pull.title,
+        author: pull.user?.login ?? "unknown",
+        state: pull.merged_at ? "merged" : pull.state,
+        draft: Boolean(pull.draft),
+        htmlUrl: pull.html_url,
+        head: {
+          repositoryId: headRepo.id,
+          repositoryFullName: headRepo.full_name.toLowerCase(),
+          cloneUrl: headRepo.clone_url,
+          branch: pull.head.ref,
+          sha: pull.head.sha,
+          branchAvailable: access.branchAvailable,
+          canPush: access.canPush,
+        },
+        base: {
+          repositoryId: pull.base.repo.id,
+          repositoryFullName: pull.base.repo.full_name.toLowerCase(),
+          cloneUrl: pull.base.repo.clone_url,
+          branch: pull.base.ref,
+          sha: pull.base.sha,
+        },
+        isFork: headRepo.id !== pull.base.repo.id,
+      } satisfies ResolvedGithubPullRequest;
+    });
+
+    const pullRequests = Effect.fn("GithubApi.pullRequests")(function* (token: Token, owner: string, repo: string) {
+      const pulls = yield* paginated(
+        token,
+        `${repoPath(owner, repo)}/pulls?state=all&per_page=100&sort=updated&direction=desc`,
+        PullSummaryBody,
+      );
+      return pulls.map((pull) => ({
+        ...normalizePullSummary(pull),
+        ...(pull.merged_at ? { mergedAt: pull.merged_at } : {}),
+      }));
+    });
+
+    const pullRequestDetail = Effect.fn("GithubApi.pullRequestDetail")(function* (
+      token: Token,
+      owner: string,
+      repo: string,
+      number: number,
+    ) {
+      const pull = yield* get(token, `${repoPath(owner, repo)}/pulls/${number}`, PullDetailBody);
+      return {
+        id: pull.id,
+        number: pull.number,
+        title: pull.title,
+        body: pull.body ?? "",
+        state: pull.state,
+        htmlUrl: pull.html_url,
+        user: pull.user?.login ?? "ghost",
+        author: githubActor(pull.user),
+        createdAt: pull.created_at,
+        updatedAt: pull.updated_at,
+        ...(pull.closed_at ? { closedAt: pull.closed_at } : {}),
+        ...(pull.merged_at ? { mergedAt: pull.merged_at } : {}),
+        draft: Boolean(pull.draft),
+        headRef: pull.head.ref,
+        headSha: pull.head.sha,
+        baseRef: pull.base.ref,
+        additions: pull.additions,
+        deletions: pull.deletions,
+        changedFiles: pull.changed_files,
+        commits: pull.commits,
+        comments: pull.comments,
+        reviewComments: pull.review_comments,
+        mergeable: pull.mergeable,
+        mergeableState: pull.mergeable_state,
+        requestedReviewers: (pull.requested_reviewers ?? []).map(githubActor),
+        labels: (pull.labels ?? []).map((label) => ({ name: label.name, color: label.color })),
+      } satisfies GithubPullRequestDetail;
+    });
+
+    const pullRequestChecks = Effect.fn("GithubApi.pullRequestChecks")(function* (
+      token: Token,
+      owner: string,
+      repo: string,
+      headSha: string,
+    ) {
+      const baseUrl = `${repoPath(owner, repo)}/commits/${encodeURIComponent(headSha)}`;
+      const [runs, statuses] = yield* Effect.all([
+        json(token, HttpClientRequest.get(`${baseUrl}/check-runs?per_page=100&filter=latest`), CheckRunsBody),
+        json(token, HttpClientRequest.get(`${baseUrl}/statuses?per_page=100`), StatusesBody),
+      ], { concurrency: "unbounded" });
+      const checks: GithubPullRequestCheck[] = runs.data.check_runs.map((run) => ({
+        id: `check:${run.id}`,
+        name: run.name,
+        status: run.status !== "completed" ? "pending"
+          : run.conclusion === "success" ? "success"
+          : run.conclusion === "neutral" || run.conclusion === "skipped" ? "neutral"
+          : "failure",
+        description: (run.conclusion ?? run.status).replaceAll("_", " "),
+        url: httpUrl(run.html_url),
+      }));
+      // GitHub returns newest statuses first; a rerun replaces its context's old result.
+      const contexts = new Set<string>();
+      for (const status of statuses.data) {
+        if (contexts.has(status.context)) continue;
+        contexts.add(status.context);
+        checks.push({
+          id: `status:${status.id}`,
+          name: status.context,
+          status: status.state === "success" ? "success" : status.state === "pending" ? "pending" : "failure",
+          description: status.description ?? status.state,
+          url: httpUrl(status.target_url),
+        });
+      }
+      return { checks, truncated: Boolean(runs.next || statuses.next), headSha } satisfies GithubPullRequestChecks;
+    });
+
+    const pullRequestFiles = Effect.fn("GithubApi.pullRequestFiles")(function* (
+      token: Token,
+      owner: string,
+      repo: string,
+      number: number,
+      headSha: string,
+    ) {
+      const validateHead = Effect.gen(function* () {
+        const pull = yield* get(token, `${repoPath(owner, repo)}/pulls/${number}`, PullHeadBody);
+        if (pull.head.sha !== headSha) {
+          return yield* new GithubApiError({
+            status: 409,
+            message: "The pull request changed. Refresh pull requests to review the latest commit.",
+          });
+        }
+      });
+      yield* validateHead;
+      const files = yield* paginated(
+        token,
+        `${repoPath(owner, repo)}/pulls/${number}/files?per_page=100`,
+        FileBody,
+        MAX_PULL_REQUEST_DATA_PAGES,
+      );
+      yield* validateHead;
+      return files.map((file): GithubPullRequestFile => ({
+        filename: file.filename,
+        ...(file.previous_filename ? { previousFilename: file.previous_filename } : {}),
+        status: file.status,
+        additions: file.additions,
+        deletions: file.deletions,
+        changes: file.changes,
+        ...(file.patch ? { patch: file.patch } : {}),
+        blobUrl: file.blob_url,
+      }));
+    });
+
+    const pullRequestTimeline = Effect.fn("GithubApi.pullRequestTimeline")(function* (
+      token: Token,
+      owner: string,
+      repo: string,
+      number: number,
+    ) {
+      const baseUrl = repoPath(owner, repo);
+      const page = <S extends Schema.Decoder<unknown>>(path: string, item: S) =>
+        paginated(token, `${baseUrl}${path}?per_page=100`, item, MAX_PULL_REQUEST_DATA_PAGES);
+      const [commits, comments, reviews, reviewComments] = yield* Effect.all([
+        page(`/pulls/${number}/commits`, CommitBody),
+        page(`/issues/${number}/comments`, IssueCommentBody),
+        page(`/pulls/${number}/reviews`, ReviewBody),
+        page(`/pulls/${number}/comments`, ReviewCommentBody),
+      ], { concurrency: "unbounded" });
+
+      const items: GithubPullRequestTimelineItem[] = [
+        ...commits.map((commit): GithubPullRequestTimelineItem => {
+          const [title = "Commit", ...bodyLines] = commit.commit.message.split("\n");
+          return {
+            id: `commit:${commit.sha}`,
+            kind: "commit",
+            createdAt: commit.commit.author?.date ?? "",
+            actor: commit.author ? githubActor(commit.author) : { login: commit.commit.author?.name ?? "ghost" },
+            title,
+            message: bodyLines.join("\n").trim(),
+            sha: commit.sha,
+            url: commit.html_url,
+          };
+        }),
+        ...comments.map((comment): GithubPullRequestTimelineItem => ({
+          id: `comment:${comment.id}`,
+          kind: "comment",
+          createdAt: comment.created_at,
+          actor: githubActor(comment.user),
+          body: comment.body,
+          url: comment.html_url,
+        })),
+        ...reviewComments.map((comment): GithubPullRequestTimelineItem => ({
+          id: `review-comment:${comment.id}`,
+          kind: "review-comment",
+          createdAt: comment.created_at,
+          actor: githubActor(comment.user),
+          body: comment.body,
+          url: comment.html_url,
+          path: comment.path,
+          ...(comment.line !== null ? { line: comment.line } : {}),
+        })),
+        ...reviews.flatMap((review): GithubPullRequestTimelineItem[] => review.submitted_at === null ? [] : [{
+          id: `review:${review.id}`,
+          kind: "review",
+          createdAt: review.submitted_at,
+          actor: githubActor(review.user),
+          body: review.body ?? "",
+          url: review.html_url,
+          state: review.state.toLowerCase(),
+        }]),
+      ];
+      return items.sort((left, right) => left.createdAt.localeCompare(right.createdAt));
+    });
+
+    const pullRequestForBranch = Effect.fn("GithubApi.pullRequestForBranch")(function* (
+      token: Token,
+      owner: string,
+      repo: string,
+      branch: string,
+      options: { base?: string; state?: "open" | "closed" | "all"; headOwner?: string } = {},
+    ) {
+      const state = options.state ?? "all";
+      const base = options.base ? `&base=${encodeURIComponent(options.base)}` : "";
+      const head = encodeURIComponent(`${options.headOwner ?? owner}:${branch}`);
+      const pulls = yield* get(
+        token,
+        `${repoPath(owner, repo)}/pulls?state=${state}&head=${head}${base}&per_page=1`,
+        Schema.Array(PullSummaryBody),
+      );
+      const pull = pulls[0];
+      return pull ? normalizePullSummary(pull) : undefined;
+    });
+
+    const createPullRequest = Effect.fn("GithubApi.createPullRequest")(function* (
+      token: Token,
+      owner: string,
+      repo: string,
+      options: { title: string; head: string; base: string; body?: string; draft?: boolean },
+    ) {
+      const { data } = yield* json(
+        token,
+        HttpClientRequest.post(`${repoPath(owner, repo)}/pulls`).pipe(HttpClientRequest.bodyJsonUnsafe({
+          title: options.title,
+          head: options.head,
+          base: options.base,
+          body: options.body,
+          draft: options.draft ?? false,
+        })),
+        CreatedPullBody,
+      );
+      return {
+        id: data.id,
+        number: data.number,
+        title: data.title,
+        htmlUrl: data.html_url,
+        headRef: data.head.ref,
+        baseRef: data.base.ref,
+      } satisfies CreatedGithubPullRequest;
+    });
+
+    const requireWriteAccess = Effect.fn("GithubApi.requireWriteAccess")(function* (
+      token: Token,
+      owner: string,
+      repo: string,
+      username: string,
+    ) {
+      const body = yield* get(
+        token,
+        `${repoPath(owner, repo)}/collaborators/${encodeURIComponent(username)}/permission`,
+        CollaboratorPermissionBody,
+      ).pipe(
+        // The token must never follow a redirect off the repository's permission endpoint.
+        Effect.provideService(FetchHttpClient.RequestInit, { redirect: "error" }),
+        Effect.catchTag("GithubApiError", (error) => Effect.fail(new GithubConnectionError({
+        message: error.status === 404
+          ? `Your GitHub account cannot push to ${owner}/${repo}.`
+          : `Could not verify your GitHub write access to ${owner}/${repo}.`,
+      }))),
+      );
+      const canPush = body.user?.permissions?.push === true
+        || body.permission === "admin" || body.permission === "maintain" || body.permission === "write";
+      if (!canPush) return yield* new GithubConnectionError({ message: `Your GitHub account cannot push to ${owner}/${repo}.` });
+    });
+
+    const userIdentity = Effect.fn("GithubApi.userIdentity")(function* (
+      user: { firstName?: string | null; lastName?: string | null; email?: string | null },
+      token: Token,
+    ) {
+      const githubUser = yield* get(token, `${GITHUB_API}/user`, UserBody).pipe(
+        Effect.catchTag("GithubApiError", () =>
+          Effect.fail(new GithubConnectionError({ message: "Could not load the connected GitHub user." }))),
+      );
+      const emails = yield* get(token, `${GITHUB_API}/user/emails`, EmailsBody).pipe(Effect.option);
+      const listed = Option.match(emails, {
+        onNone: () => undefined,
+        onSome: (list) =>
+          list.find((item) => item.primary && item.verified)?.email
+          ?? list.find((item) => item.verified)?.email
+          ?? list.find((item) => item.primary)?.email
+          ?? list[0]?.email,
+      });
+      const email = listed ?? githubUser.email ?? user.email ?? undefined;
+      if (!email) {
+        return yield* new GithubConnectionError({ message: "Could not determine the connected GitHub user's email." });
+      }
+      const username = githubUser.login ?? "x-access-token";
+      const workosName = [user.firstName, user.lastName].filter(Boolean).join(" ");
+      return { username, name: githubUser.name ?? githubUser.login ?? (workosName || username), email };
+    });
+
+    return GithubApi.of({
+      json,
+      repositories,
+      repository,
+      branches,
+      resolvePullRequest,
+      pullRequests,
+      pullRequestDetail,
+      pullRequestChecks,
+      pullRequestFiles,
+      pullRequestTimeline,
+      pullRequestForBranch,
+      createPullRequest,
+      requireWriteAccess,
+      userIdentity,
+    });
+  }));
 }

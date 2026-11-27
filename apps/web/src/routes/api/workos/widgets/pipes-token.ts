@@ -1,44 +1,35 @@
 import { createFileRoute } from "@tanstack/react-router";
+import { Effect } from "effect";
 
-import { flatErrorResponse, toApiError } from "#/lib/api-route-server";
-import {
-  getGithubAppInstallUrl,
-  getGithubWidgetToken,
-  requireWorkOSAuth,
-} from "#/lib/github-oauth-server";
+import { runRoute } from "#/lib/api-route-server";
+import { GithubAccount, GithubApp } from "#/lib/github-oauth-server";
+import { WorkOSSession } from "#/lib/workos-session";
 
-async function GET() {
-  try {
-    const authState = await requireWorkOSAuth();
-
-    if (!authState.organizationId) {
-      return Response.json(
-        {
-          code: "WORKOS_ORGANIZATION_REQUIRED",
-          error:
-            "Your WorkOS session does not have an organization. Create an organization in WorkOS, add this user as a member, and sign in with organization selection enabled.",
-        },
-        { status: 400 },
-      );
-    }
-
-    const [token, githubAppInstallUrl] = await Promise.all([
-      getGithubWidgetToken(authState.user.id, authState.organizationId),
-      getGithubAppInstallUrl(),
-    ]);
-
-    return Response.json({ token, githubAppInstallUrl });
-  } catch (error) {
-    return flatErrorResponse(toApiError(error, {
-      status: 500,
-      code: "WORKOS_WIDGET_TOKEN_FAILED",
-      message: "Could not create a WorkOS widget token.",
-    }));
+const pipesToken = Effect.gen(function* () {
+  const auth = yield* WorkOSSession.use((session) => session.requireAuth);
+  const { organizationId } = auth;
+  if (!organizationId) {
+    return Response.json({
+      code: "WORKOS_ORGANIZATION_REQUIRED",
+      error:
+        "Your WorkOS session does not have an organization. Create an organization in WorkOS, add this user as a member, and sign in with organization selection enabled.",
+    }, { status: 400 });
   }
-}
+  const [token, githubAppInstallUrl] = yield* Effect.all([
+    GithubAccount.use((account) => account.widgetToken(auth.user.id, organizationId)),
+    GithubApp.use((app) => app.installUrl),
+  ], { concurrency: "unbounded" });
+  return Response.json({ token, githubAppInstallUrl });
+});
 
 export const Route = createFileRoute("/api/workos/widgets/pipes-token")({
   server: {
-    handlers: { GET },
+    handlers: {
+      GET: ({ request }) => runRoute(request, pipesToken, {
+        status: 500,
+        code: "WORKOS_WIDGET_TOKEN_FAILED",
+        message: "Could not create a WorkOS widget token.",
+      }),
+    },
   },
 });

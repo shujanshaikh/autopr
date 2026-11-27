@@ -3,6 +3,9 @@ import { afterEach, describe, expect, it, vi } from "vite-plus/test";
 
 import { TriggerChatTransport } from "./trigger-chat-transport";
 
+/** The URL a stubbed `fetch` was called with. */
+const urlOf = (input: RequestInfo | URL | undefined) => input instanceof Request ? input.url : input?.toString();
+
 afterEach(() => {
   vi.restoreAllMocks();
 });
@@ -73,11 +76,8 @@ describe("TriggerChatTransport", () => {
 
     await expect(collect(stream)).resolves.toEqual([{ type: "finish" }]);
     expect(onChatSendMessage).toHaveBeenCalledTimes(1);
-    expect(fetchMock).toHaveBeenNthCalledWith(
-      2,
-      new URL("http://localhost/api/agent/run_123/stream?startIndex=0"),
-      expect.objectContaining({ signal: undefined }),
-    );
+    expect(urlOf(fetchMock.mock.calls[1]?.[0])).toBe("http://localhost/api/agent/run_123/stream?startIndex=0");
+    expect(fetchMock.mock.calls[1]?.[1]).toMatchObject({ method: "GET" });
   });
 
   it("completes when finish arrives before the realtime response closes", async () => {
@@ -129,7 +129,7 @@ describe("TriggerChatTransport", () => {
       { type: "start", messageId: "assistant_1" },
       { type: "finish" },
     ]);
-    expect(String(fetchMock.mock.calls[2]?.[0])).toContain("startIndex=1");
+    expect(urlOf(fetchMock.mock.calls[2]?.[0])).toContain("startIndex=1");
   });
 
   it("reads a run stream when ReadableStream is not async iterable", async () => {
@@ -355,5 +355,28 @@ describe("TriggerChatTransport", () => {
       "Failed to reconnect to agent: 401 unauthorized",
     );
     expect(fetchMock).toHaveBeenCalledTimes(2);
+  });
+
+  it("starts a run on a relative app route with the caller's content type", async () => {
+    const fetchMock = vi
+      .fn<typeof fetch>()
+      .mockResolvedValueOnce(new Response(null, { status: 202, headers: { "x-trigger-run-id": "run_relative" } }))
+      .mockResolvedValueOnce(chunkResponse({ type: "finish" }));
+    const transport = new TriggerChatTransport({
+      api: "/api/project/p1/thread/t1/agent",
+      fetch: fetchMock,
+      prepareSendMessagesRequest: () => ({ body: { hello: true }, headers: { "content-type": "application/json" } }),
+    });
+
+    const stream = await transport.sendMessages({
+      chatId: "chat_relative",
+      messages: [{ id: "message_relative", role: "user", parts: [{ type: "text", text: "hi" }] }],
+      trigger: "submit-message",
+    });
+
+    await expect(collect(stream)).resolves.toEqual([{ type: "finish" }]);
+    expect(urlOf(fetchMock.mock.calls[0]?.[0])).toBe("http://localhost/api/project/p1/thread/t1/agent");
+    expect(new Headers(fetchMock.mock.calls[0]?.[1]?.headers).get("content-type")).toBe("application/json");
+    expect(urlOf(fetchMock.mock.calls[1]?.[0])).toBe("http://localhost/api/project/p1/thread/t1/agent/run_relative/stream?startIndex=0");
   });
 });

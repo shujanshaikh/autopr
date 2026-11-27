@@ -2,7 +2,7 @@ import "@tanstack/react-start/server-only";
 
 import { api } from "@autopr/backend/convex/_generated/api";
 
-import { convexMutation } from "#/lib/convex-server";
+import { convexMutation } from "#/lib/legacy-server-adapters";
 import { threadGitActionLabels, type ThreadGitAction } from "@autopr/backend/convex/lib/threadGitActions";
 
 export class ThreadGitMutationConflictError extends Error {

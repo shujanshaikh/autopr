@@ -4,9 +4,8 @@ import { Clock, Effect, Fiber, Logger, Stream } from "effect";
 import * as HttpClientRequest from "effect/http/HttpClientRequest";
 import * as HttpClientResponse from "effect/http/HttpClientResponse";
 import { TestClock } from "effect/testing";
-import { expect, vi } from "vite-plus/test";
 
-import { readRunChunks, runChunks, RunStreamBadStatus, RunStreamError, type RunStreamStatus } from "./run-stream";
+import { runChunks, RunStreamError, type RunStreamStatus } from "./run-stream";
 
 function chunkResponse(...chunks: UIMessageChunk[]) {
   return createUIMessageStreamResponse({
@@ -152,84 +151,4 @@ describe("runChunks", () => {
 
       assert.deepStrictEqual(calls.map((call) => call.startIndex), [4]);
     }));
-});
-
-async function drain(chunks: AsyncGenerator<UIMessageChunk, { finished: boolean; chunkIndex: number }>) {
-  const read: UIMessageChunk[] = [];
-  while (true) {
-    const next = await chunks.next();
-    if (next.done) return { read, result: next.value };
-    read.push(next.value);
-  }
-}
-
-describe("readRunChunks", () => {
-  it("resumes from the next chunk and returns whether finish arrived", async () => {
-    const request = vi
-      .fn<(startIndex: number) => Promise<Response>>()
-      .mockResolvedValueOnce(chunkResponse({ type: "start" }))
-      .mockResolvedValueOnce(chunkResponse({ type: "finish" }));
-
-    const { read, result } = await drain(readRunChunks({ request }));
-
-    expect(read).toEqual([{ type: "start" }, { type: "finish" }]);
-    expect(result).toEqual({ finished: true, chunkIndex: 2 });
-    expect(request.mock.calls.map(([startIndex]) => startIndex)).toEqual([0, 1]);
-  });
-
-  it("throws the stream error on a non-retryable status", async () => {
-    const request = vi.fn(() => Promise.resolve(new Response("unauthorized", { status: 401 })));
-
-    const error = await drain(readRunChunks({ request })).catch((caught: unknown) => caught);
-
-    expect(error).toBeInstanceOf(RunStreamBadStatus);
-    expect(error).toMatchObject({ status: 401, message: "Failed to reconnect to agent: 401 unauthorized" });
-    expect(request).toHaveBeenCalledTimes(1);
-  });
-
-  it("returns unfinished as soon as the signal aborts during a backoff", async () => {
-    vi.spyOn(console, "log").mockImplementation(() => undefined);
-    const controller = new AbortController();
-    const request = vi.fn(() => Promise.reject(new TypeError("offline")));
-
-    const reading = drain(readRunChunks({ request, signal: controller.signal, reconnectDelayInMs: 60_000 }));
-    await vi.waitFor(() => expect(request).toHaveBeenCalledTimes(1));
-    controller.abort();
-
-    await expect(reading).resolves.toEqual({ read: [], result: { finished: false, chunkIndex: 0 } });
-    expect(request).toHaveBeenCalledTimes(1);
-    vi.restoreAllMocks();
-  });
-
-  it("does not read ahead of a paused consumer that then aborts", async () => {
-    const controller = new AbortController();
-    const request = vi
-      .fn<(startIndex: number) => Promise<Response>>()
-      .mockResolvedValueOnce(chunkResponse({ type: "start" }))
-      .mockResolvedValueOnce(chunkResponse({ type: "finish" }));
-    const chunks = readRunChunks({ request, signal: controller.signal });
-
-    await expect(chunks.next()).resolves.toEqual({ done: false, value: { type: "start" } });
-    await new Promise((resolve) => setTimeout(resolve, 10));
-    expect(request).toHaveBeenCalledTimes(1);
-    controller.abort();
-
-    await expect(chunks.next()).resolves.toEqual({ done: true, value: { finished: false, chunkIndex: 1 } });
-    expect(request).toHaveBeenCalledTimes(1);
-  });
-
-  it("cancels a realtime read that stays open after finish", async () => {
-    const cancel = vi.fn();
-    const body = new ReadableStream<Uint8Array>({
-      start(controller) {
-        controller.enqueue(new TextEncoder().encode(`data: ${JSON.stringify({ type: "finish" })}\n\n`));
-      },
-      cancel,
-    });
-
-    const { result } = await drain(readRunChunks({ request: () => Promise.resolve(new Response(body)) }));
-
-    expect(result).toEqual({ finished: true, chunkIndex: 1 });
-    await vi.waitFor(() => expect(cancel).toHaveBeenCalled());
-  });
 });

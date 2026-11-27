@@ -1,518 +1,333 @@
-import "@tanstack/react-start/server-only";
-
 import { createPrivateKey } from "node:crypto";
-import { getRequestHeader } from "@tanstack/react-start/server";
-import { getAuth } from "@workos/authkit-tanstack-react-start";
-import { createRemoteJWKSet, jwtVerify, SignJWT } from "jose";
+import { Cache, Clock, Context, DateTime, Duration, Effect, Exit, Layer, Option, Redacted, Schema } from "effect";
+import { HttpClient, HttpClientRequest, HttpClientResponse } from "effect/http";
+import { SignJWT } from "jose";
 
-import { githubHeaders } from "#/lib/github-api";
+import {
+  GithubConnectionError,
+  githubRequest,
+  GithubRequestError,
+} from "#/lib/github-api";
 import {
   buildGithubAppInstallUrl,
   decodeGithubAppPrivateKey,
   getTrustedGithubInstallationUrl,
 } from "#/lib/github-app-config";
-import { getWorkOS } from "#/lib/workos-vault-store";
-import {
-  getWorkOSAccessTokenVerificationOptions,
-  resolveWorkOSRequestAccessToken,
-  UnauthorizedError,
-  WORKOS_ACCESS_TOKEN_HEADER,
-} from "#/lib/workos-access-token";
+import { optionalEnv, WorkOSClient, type WorkOSError } from "#/lib/workos-client";
+import { WorkOSSession } from "#/lib/workos-session";
 
-export class GithubConnectionError extends Error {
-  constructor(message = "Connect GitHub to continue.") {
-    super(message);
-    this.name = "GithubConnectionError";
-  }
-}
+/** An installation token is reused until five minutes before it expires. */
+const INSTALLATION_TOKEN_REUSE_MARGIN = Duration.minutes(5);
 
-type AuthKitState = Awaited<ReturnType<typeof getAuth>>;
-type AuthenticatedWorkOSAuth = {
-  user: NonNullable<AuthKitState["user"]>;
-  accessToken: string;
-  sessionId: string;
-  organizationId?: string;
-  role?: string;
-  roles?: string[];
-  permissions?: string[];
-  entitlements?: string[];
-  featureFlags?: string[];
+const InstallationBody = Schema.Struct({
+  id: Schema.optionalKey(Schema.Number),
+  html_url: Schema.optionalKey(Schema.String),
+  permissions: Schema.optionalKey(Schema.Struct({ contents: Schema.optionalKey(Schema.String) })),
+});
+const AppBody = Schema.Struct({ slug: Schema.optionalKey(Schema.String) });
+const AccessTokenBody = Schema.Struct({
+  token: Schema.optionalKey(Schema.String),
+  expires_at: Schema.optionalKey(Schema.String),
+  repositories: Schema.optionalKey(Schema.Array(Schema.Struct({ full_name: Schema.optionalKey(Schema.String) }))),
+});
+const MessageBody = Schema.Struct({ message: Schema.optionalKey(Schema.String) });
+
+/** Whether the Autopr GitHub App can write to a repository, and where the user fixes that. */
+export type GithubInstallationStatus =
+  | { installed: true; installUrl: string; action: "installed" }
+  | { installed: false; installUrl: string; action: "install" | "configure" };
+
+const invalidRepository = () => new GithubConnectionError({ message: "Invalid GitHub repository." });
+
+/** A repository owner and name without path separators. */
+const repositoryCoordinates = (owner: string, repo: string) => {
+  const normalizedOwner = owner.trim();
+  const normalizedRepo = repo.trim();
+  return !normalizedOwner || !normalizedRepo || /[\\/]/.test(normalizedOwner) || /[\\/]/.test(normalizedRepo)
+    ? Effect.fail(invalidRepository())
+    : Effect.succeed({ owner: normalizedOwner, repo: normalizedRepo });
 };
 
-const mobileAuthCache = new Map<string, {
-  expiresAt: number;
-  auth: AuthenticatedWorkOSAuth;
-}>();
-const repositoryInstallationTokenCache = new Map<string, {
-  expiresAt: number;
-  token: string;
-}>();
-let githubAppInstallUrlPromise: Promise<string> | undefined;
+const repoUrl = (owner: string, repo: string) =>
+  `https://api.github.com/repos/${encodeURIComponent(owner)}/${encodeURIComponent(repo)}`;
 
-export function invalidateBearerAuth(accessToken: string) {
-  mobileAuthCache.delete(accessToken);
-}
+/**
+ * The Autopr GitHub App (`GITHUB_APP_ID`, `GITHUB_APP_PRIVATE_KEY`): its
+ * install URL, whether it can write to a repository, and repository-scoped
+ * installation tokens for sandbox Git access.
+ */
+export class GithubApp extends Context.Service<GithubApp, {
+  readonly installUrl: Effect.Effect<string, GithubConnectionError | GithubRequestError>;
+  installationStatus(owner: string, repo: string): Effect.Effect<GithubInstallationStatus, GithubConnectionError | GithubRequestError>;
+  /** A short-lived token selected down to one repository, reused until shortly before it expires. */
+  repositoryToken(owner: string, repo: string): Effect.Effect<Redacted.Redacted<string>, GithubConnectionError | GithubRequestError>;
+  /** `repositoryToken` for an `owner/repo` name. */
+  repositoryTokenForFullName(fullName: string): Effect.Effect<Redacted.Redacted<string>, GithubConnectionError | GithubRequestError>;
+}>()("@autopr/web/lib/github-oauth-server/GithubApp") {
+  /** Requires an `HttpClient`. */
+  static readonly layer = Layer.effect(GithubApp, Effect.gen(function* () {
+    const client = yield* HttpClient.HttpClient;
+    const appId = Option.map(yield* optionalEnv("GITHUB_APP_ID"), (value) => value.trim());
+    const encodedKey = Option.map(yield* optionalEnv("GITHUB_APP_PRIVATE_KEY"), (value) => Redacted.make(value.trim()));
 
-export function getWorkOSClientId() {
-  const clientId = process.env.WORKOS_CLIENT_ID;
-  if (!clientId) {
-    throw new Error("Set WORKOS_CLIENT_ID before authenticating.");
-  }
-  return clientId;
-}
-
-async function getBearerAuth(accessToken: string): Promise<AuthenticatedWorkOSAuth> {
-  const cached = mobileAuthCache.get(accessToken);
-  if (cached && cached.expiresAt > Date.now()) return cached.auth;
-
-  const clientId = getWorkOSClientId();
-  const workos = getWorkOS();
-  const verified = await (async () => {
-    const { payload } = await jwtVerify(
-      accessToken,
-      createRemoteJWKSet(new URL(`https://api.workos.com/sso/jwks/${encodeURIComponent(clientId)}`)),
-      getWorkOSAccessTokenVerificationOptions(clientId),
-    );
-    if (typeof payload.sub !== "string" || (payload.client_id !== undefined && payload.client_id !== clientId)) {
-      throw new UnauthorizedError();
-    }
-    return { payload, user: await workos.userManagement.getUser(payload.sub) };
-  })().catch(() => {
-    throw new UnauthorizedError();
-  });
-  const { payload, user } = verified;
-  const auth = {
-    user,
-    accessToken,
-    sessionId: typeof payload.sid === "string" ? payload.sid : "",
-    organizationId: typeof payload.org_id === "string" ? payload.org_id : undefined,
-    role: typeof payload.role === "string" ? payload.role : undefined,
-    roles: Array.isArray(payload.roles)
-      ? payload.roles.filter((role): role is string => typeof role === "string")
-      : undefined,
-    permissions: Array.isArray(payload.permissions)
-      ? payload.permissions.filter((permission): permission is string => typeof permission === "string")
-      : undefined,
-    entitlements: Array.isArray(payload.entitlements)
-      ? payload.entitlements.filter((entitlement): entitlement is string => typeof entitlement === "string")
-      : undefined,
-    featureFlags: Array.isArray(payload.feature_flags)
-      ? payload.feature_flags.filter((flag): flag is string => typeof flag === "string")
-      : undefined,
-  } satisfies AuthenticatedWorkOSAuth;
-
-  mobileAuthCache.set(accessToken, {
-    auth,
-    expiresAt: Math.min(
-      typeof payload.exp === "number" ? payload.exp * 1000 : Date.now() + 60_000,
-      Date.now() + 60_000,
-    ),
-  });
-  if (mobileAuthCache.size > 100) {
-    const firstKey = mobileAuthCache.keys().next().value;
-    if (typeof firstKey === "string") mobileAuthCache.delete(firstKey);
-  }
-  return auth;
-}
-
-function normalizeWorkOSErrorMessage(error: unknown) {
-  if (!(error instanceof Error)) {
-    return undefined;
-  }
-
-  if (error.message.includes("Data Integration not found") || error.message.includes("slug=github")) {
-    return "GitHub is not configured in WorkOS Pipes. Add the GitHub provider in WorkOS Pipes before connecting repositories.";
-  }
-
-  return error.message;
-}
-
-export async function requireWorkOSAuth(): Promise<AuthenticatedWorkOSAuth> {
-  const accessToken = resolveWorkOSRequestAccessToken({
-    dedicatedHeader: getRequestHeader(WORKOS_ACCESS_TOKEN_HEADER),
-    authorization: getRequestHeader("authorization"),
-  });
-  if (accessToken) return await getBearerAuth(accessToken);
-
-  const authState = await getAuth();
-
-  if (!authState.user) {
-    throw new UnauthorizedError();
-  }
-
-  return {
-    ...authState,
-    user: authState.user,
-    accessToken: authState.accessToken ?? "",
-    sessionId: authState.sessionId ?? "",
-    organizationId: authState.organizationId ?? undefined,
-  };
-}
-
-export async function getGithubOAuthToken(userId: string, organizationId?: string | null): Promise<string> {
-  const response = await getWorkOS()
-    .pipes.getAccessToken({
-      provider: "github",
-      userId,
-      organizationId,
-    })
-    .catch((error: unknown) => {
-      throw new GithubConnectionError(normalizeWorkOSErrorMessage(error) ?? "Could not load the connected GitHub token.");
+    const appJwt = Effect.gen(function* () {
+      if (Option.isNone(appId) || Option.isNone(encodedKey)) {
+        return yield* new GithubConnectionError({
+          message: "GitHub App sandbox access is not configured. Set GITHUB_APP_ID and GITHUB_APP_PRIVATE_KEY.",
+        });
+      }
+      const key = yield* Effect.try({
+        try: () => createPrivateKey(decodeGithubAppPrivateKey(Redacted.value(encodedKey.value))),
+        catch: () => new GithubConnectionError({
+          message: "GITHUB_APP_PRIVATE_KEY must contain the complete PEM private key downloaded from the Autopr GitHub App.",
+        }),
+      });
+      const now = Math.floor((yield* Clock.currentTimeMillis) / 1000);
+      return yield* Effect.promise(() => new SignJWT({})
+        .setProtectedHeader({ alg: "RS256" })
+        .setIssuedAt(now - 60)
+        .setIssuer(appId.value)
+        .setExpirationTime(now + 9 * 60)
+        .sign(key));
     });
 
-  if (!response.active) {
-    throw new GithubConnectionError(
-      response.error === "needs_reauthorization"
-        ? "Reconnect GitHub to continue."
-        : "Connect GitHub to continue.",
-    );
-  }
-
-  const token = response.accessToken.accessToken;
-
-  if (!token) {
-    throw new GithubConnectionError();
-  }
-
-  if (response.accessToken.missingScopes.length > 0) {
-    throw new GithubConnectionError(
-      `Reconnect GitHub with the required scopes: ${response.accessToken.missingScopes.join(", ")}.`,
-    );
-  }
-
-  return token;
-}
-
-/** The signed-in user's GitHub OAuth token; a missing connection is a GithubConnectionError. */
-export async function currentUserGithubToken() {
-  const authState = await requireWorkOSAuth();
-  return getGithubOAuthToken(authState.user.id, authState.organizationId);
-}
-
-function getGithubAppConfiguration() {
-  const appId = process.env.GITHUB_APP_ID?.trim();
-  const encodedPrivateKey = process.env.GITHUB_APP_PRIVATE_KEY?.trim();
-  if (!appId || !encodedPrivateKey) {
-    throw new GithubConnectionError(
-      "GitHub App sandbox access is not configured. Set GITHUB_APP_ID and GITHUB_APP_PRIVATE_KEY.",
-    );
-  }
-
-  return { appId, privateKey: decodeGithubAppPrivateKey(encodedPrivateKey) };
-}
-
-async function createGithubAppJwt() {
-  const { appId, privateKey } = getGithubAppConfiguration();
-  const now = Math.floor(Date.now() / 1000);
-  let key: ReturnType<typeof createPrivateKey>;
-  try {
-    key = createPrivateKey(privateKey);
-  } catch {
-    throw new GithubConnectionError(
-      "GITHUB_APP_PRIVATE_KEY must contain the complete PEM private key downloaded from the Autopr GitHub App.",
-    );
-  }
-  return new SignJWT({})
-    .setProtectedHeader({ alg: "RS256" })
-    .setIssuedAt(now - 60)
-    .setIssuer(appId)
-    .setExpirationTime(now + 9 * 60)
-    .sign(key);
-}
-
-async function githubAppFetch(url: string, init?: RequestInit) {
-  return fetch(url, {
-    ...init,
-    headers: { ...githubHeaders(await createGithubAppJwt()), ...init?.headers },
-  });
-}
-
-async function githubAppJson<T>(url: string, init?: RequestInit): Promise<T> {
-  const response = await githubAppFetch(url, init);
-  if (!response.ok) {
-    const body = (await response.json().catch(() => undefined)) as { message?: string } | undefined;
-    throw new GithubConnectionError(
-      response.status === 404
-        ? "Install the Autopr GitHub App on this repository before opening it in a sandbox."
-        : body?.message ?? "Could not authorize the project repository for sandbox Git access.",
-    );
-  }
-  return await response.json() as T;
-}
-
-export async function getGithubAppInstallUrl(): Promise<string> {
-  if (!githubAppInstallUrlPromise) {
-    githubAppInstallUrlPromise = githubAppJson<{ slug?: string }>("https://api.github.com/app")
-      .then(({ slug }) => {
-        if (!slug) {
-          throw new GithubConnectionError("GitHub did not return a valid Autopr App slug.");
-        }
-        return buildGithubAppInstallUrl(slug);
-      })
-      .catch((error: unknown) => {
-        githubAppInstallUrlPromise = undefined;
-        throw error;
-      });
-  }
-
-  return githubAppInstallUrlPromise;
-}
-
-export async function getGithubRepositoryInstallationStatus(owner: string, repo: string) {
-  const normalizedOwner = owner.trim();
-  const normalizedRepo = repo.trim();
-  if (!normalizedOwner || !normalizedRepo || /[\\/]/.test(normalizedOwner) || /[\\/]/.test(normalizedRepo)) {
-    throw new GithubConnectionError("Invalid GitHub repository.");
-  }
-
-  const response = await githubAppFetch(
-    `https://api.github.com/repos/${encodeURIComponent(normalizedOwner)}/${encodeURIComponent(normalizedRepo)}/installation`,
-  );
-
-  if (response.status === 404) {
-    const [newInstallUrl, existingInstallationUrl] = await Promise.all([
-      getGithubAppInstallUrl(),
-      getGithubOwnerInstallationUrl(normalizedOwner),
-    ]);
-    return existingInstallationUrl
-      ? { installed: false, installUrl: existingInstallationUrl, action: "configure" as const }
-      : { installed: false, installUrl: newInstallUrl, action: "install" as const };
-  }
-
-  if (!response.ok) {
-    const body = (await response.json().catch(() => undefined)) as { message?: string } | undefined;
-    throw new GithubConnectionError(
-      body?.message ?? "Could not check whether the Autopr GitHub App can access this repository.",
-    );
-  }
-
-  const installation = (await response.json()) as {
-    html_url?: string;
-    permissions?: { contents?: string };
-  };
-  if (installation.permissions?.contents !== "write") {
-    return {
-      installed: false,
-      installUrl:
-        getTrustedGithubInstallationUrl(installation.html_url) ??
-        await getGithubAppInstallUrl(),
-      action: "configure" as const,
-    };
-  }
-
-  return {
-    installed: true,
-    installUrl: await getGithubAppInstallUrl(),
-    action: "installed" as const,
-  };
-}
-
-async function getGithubOwnerInstallationUrl(owner: string): Promise<string | undefined> {
-  const encodedOwner = encodeURIComponent(owner);
-  const endpoints = [
-    `https://api.github.com/orgs/${encodedOwner}/installation`,
-    `https://api.github.com/users/${encodedOwner}/installation`,
-  ];
-
-  for (const endpoint of endpoints) {
-    const response = await githubAppFetch(endpoint);
-    if (response.status === 404) continue;
-    if (!response.ok) {
-      const body = (await response.json().catch(() => undefined)) as { message?: string } | undefined;
-      throw new GithubConnectionError(
-        body?.message ?? "Could not check the Autopr GitHub App installation for this account.",
+    /** Sends `request` as the app; any answer, whatever its status. */
+    const send = (request: HttpClientRequest.HttpClientRequest) =>
+      Effect.flatMap(appJwt, (jwt) => client.execute(githubRequest(jwt)(request))).pipe(
+        Effect.catchTag("HttpClientError", (cause) => Effect.fail(new GithubRequestError({ message: cause.message, cause }))),
       );
-    }
 
-    const installation = (await response.json()) as { html_url?: string };
-    return getTrustedGithubInstallationUrl(installation.html_url);
-  }
+    const body = <S extends Schema.Decoder<unknown>>(schema: S) => (response: HttpClientResponse.HttpClientResponse) =>
+      HttpClientResponse.schemaBodyJson(schema)(response).pipe(
+        Effect.mapError((cause) => new GithubRequestError({ message: "GitHub returned an unexpected response.", cause })),
+      );
 
-  return undefined;
+    /** A non-2xx answer as a `GithubConnectionError` with GitHub's message, or `fallback`. */
+    const rejected = (response: HttpClientResponse.HttpClientResponse, fallback: string) =>
+      HttpClientResponse.schemaBodyJson(MessageBody)(response).pipe(
+        Effect.option,
+        Effect.flatMap((message) => Effect.fail(new GithubConnectionError({
+          message: Option.flatMap(message, ({ message }) => Option.fromUndefinedOr(message)).pipe(Option.getOrElse(() => fallback)),
+        }))),
+      );
+
+    const appJson = Effect.fnUntraced(function* <S extends Schema.Decoder<unknown>>(
+      request: HttpClientRequest.HttpClientRequest,
+      schema: S,
+    ) {
+      const response = yield* send(request);
+      if (response.status === 404) {
+        return yield* new GithubConnectionError({
+          message: "Install the Autopr GitHub App on this repository before opening it in a sandbox.",
+        });
+      }
+      if (response.status < 200 || response.status >= 300) {
+        return yield* rejected(response, "Could not authorize the project repository for sandbox Git access.");
+      }
+      const decoded: S["Type"] = yield* body(schema)(response);
+      return decoded;
+    });
+
+    // The install URL never changes while the app runs; a failure is retried by the next caller.
+    const installUrlCache = yield* Cache.makeWith(() => Effect.gen(function* () {
+      const { slug } = yield* appJson(HttpClientRequest.get("https://api.github.com/app"), AppBody);
+      if (!slug) return yield* new GithubConnectionError({ message: "GitHub did not return a valid Autopr App slug." });
+      return yield* Effect.try({
+        try: () => buildGithubAppInstallUrl(slug),
+        catch: () => new GithubConnectionError({ message: "GitHub did not return a valid Autopr App slug." }),
+      });
+    }), {
+      capacity: 1,
+      timeToLive: Exit.match({ onFailure: () => Duration.zero, onSuccess: () => Duration.infinity }),
+    });
+    const installUrl = Cache.get(installUrlCache, undefined).pipe(Effect.withSpan("GithubApp.installUrl"));
+
+    /** The installation page of the account `owner`, when the app is installed there. */
+    const ownerInstallationUrl = Effect.fnUntraced(function* (owner: string) {
+      const encodedOwner = encodeURIComponent(owner);
+      for (const endpoint of [
+        `https://api.github.com/orgs/${encodedOwner}/installation`,
+        `https://api.github.com/users/${encodedOwner}/installation`,
+      ]) {
+        const response = yield* send(HttpClientRequest.get(endpoint));
+        if (response.status === 404) continue;
+        if (response.status < 200 || response.status >= 300) {
+          return yield* rejected(response, "Could not check the Autopr GitHub App installation for this account.");
+        }
+        const installation = yield* body(InstallationBody)(response);
+        return getTrustedGithubInstallationUrl(installation.html_url);
+      }
+      return undefined;
+    });
+
+    const installationStatus = Effect.fn("GithubApp.installationStatus")(function* (
+      owner: string,
+      repo: string,
+    ): Effect.fn.Return<GithubInstallationStatus, GithubConnectionError | GithubRequestError> {
+      const coordinates = yield* repositoryCoordinates(owner, repo);
+      const response = yield* send(HttpClientRequest.get(`${repoUrl(coordinates.owner, coordinates.repo)}/installation`));
+
+      if (response.status === 404) {
+        const [newInstallUrl, existingInstallationUrl] = yield* Effect.all(
+          [installUrl, ownerInstallationUrl(coordinates.owner)],
+          { concurrency: "unbounded" },
+        );
+        return existingInstallationUrl
+          ? { installed: false, installUrl: existingInstallationUrl, action: "configure" }
+          : { installed: false, installUrl: newInstallUrl, action: "install" };
+      }
+      if (response.status < 200 || response.status >= 300) {
+        return yield* rejected(response, "Could not check whether the Autopr GitHub App can access this repository.");
+      }
+
+      const installation = yield* body(InstallationBody)(response);
+      if (installation.permissions?.contents !== "write") {
+        const trusted = getTrustedGithubInstallationUrl(installation.html_url);
+        return { installed: false, installUrl: trusted ?? (yield* installUrl), action: "configure" };
+      }
+      return { installed: true, installUrl: yield* installUrl, action: "installed" };
+    });
+
+    const mintRepositoryToken = Effect.fnUntraced(function* (cacheKey: string) {
+      const [owner = "", repo = ""] = cacheKey.split("/");
+      const installation = yield* appJson(HttpClientRequest.get(`${repoUrl(owner, repo)}/installation`), InstallationBody);
+      const access = yield* appJson(
+        HttpClientRequest.post(`https://api.github.com/app/installations/${installation.id}/access_tokens`).pipe(
+          HttpClientRequest.bodyJsonUnsafe({ repositories: [repo], permissions: { contents: "write" } }),
+        ),
+        AccessTokenBody,
+      );
+      if (!access.token) return yield* new GithubConnectionError({ message: "GitHub did not issue a repository access token." });
+      if (access.repositories && !access.repositories.some((entry) => entry.full_name?.toLowerCase() === cacheKey)) {
+        return yield* new GithubConnectionError({ message: "GitHub issued a token for a different repository." });
+      }
+      const now = yield* DateTime.now;
+      const expiresAt = Option.fromUndefinedOr(access.expires_at).pipe(Option.flatMap(DateTime.make));
+      const lifetime = Option.match(expiresAt, {
+        onNone: () => Duration.minutes(50),
+        onSome: (expiry) => Duration.millis(Math.max(0, DateTime.toEpochMillis(expiry) - DateTime.toEpochMillis(now))),
+      });
+      return { token: Redacted.make(access.token), reuseFor: Duration.subtract(lifetime, INSTALLATION_TOKEN_REUSE_MARGIN) };
+    });
+
+    const repositoryTokens = yield* Cache.makeWith(mintRepositoryToken, {
+      capacity: 1_000,
+      timeToLive: Exit.match({
+        onFailure: () => Duration.zero,
+        onSuccess: ({ reuseFor }) => Duration.isNegative(reuseFor) ? Duration.zero : reuseFor,
+      }),
+    });
+
+    const repositoryToken = Effect.fn("GithubApp.repositoryToken")(function* (owner: string, repo: string) {
+      const coordinates = yield* repositoryCoordinates(owner, repo);
+      const { token } = yield* Cache.get(repositoryTokens, `${coordinates.owner}/${coordinates.repo}`.toLowerCase());
+      return token;
+    });
+
+    const repositoryTokenForFullName = (fullName: string) => {
+      const [owner, repo, ...extra] = fullName.split("/");
+      return !owner || !repo || extra.length > 0 ? Effect.fail(invalidRepository()) : repositoryToken(owner, repo);
+    };
+
+    return GithubApp.of({ installUrl, installationStatus, repositoryToken, repositoryTokenForFullName });
+  }));
 }
 
-/** Mints a short-lived GitHub App token selected down to one repository. */
-export async function getGithubRepositoryToken(owner: string, repo: string): Promise<string> {
-  const normalizedOwner = owner.trim();
-  const normalizedRepo = repo.trim();
-  if (!normalizedOwner || !normalizedRepo || /[\\/]/.test(normalizedOwner) || /[\\/]/.test(normalizedRepo)) {
-    throw new GithubConnectionError("Invalid GitHub repository.");
-  }
-
-  const cacheKey = `${normalizedOwner}/${normalizedRepo}`.toLowerCase();
-  const cached = repositoryInstallationTokenCache.get(cacheKey);
-  if (cached && cached.expiresAt > Date.now() + 5 * 60_000) return cached.token;
-
-  const installation = await githubAppJson<{ id: number }>(
-    `https://api.github.com/repos/${encodeURIComponent(normalizedOwner)}/${encodeURIComponent(normalizedRepo)}/installation`,
-  );
-  const access = await githubAppJson<{
-    token: string;
-    expires_at: string;
-    repositories?: Array<{ full_name?: string }>;
-  }>(`https://api.github.com/app/installations/${installation.id}/access_tokens`, {
-    method: "POST",
-    headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({
-      repositories: [normalizedRepo],
-      permissions: { contents: "write" },
-    }),
-  });
-  if (!access.token) throw new GithubConnectionError("GitHub did not issue a repository access token.");
-  if (access.repositories && !access.repositories.some((entry) => entry.full_name?.toLowerCase() === cacheKey)) {
-    throw new GithubConnectionError("GitHub issued a token for a different repository.");
-  }
-
-  const expiresAt = Date.parse(access.expires_at);
-  repositoryInstallationTokenCache.set(cacheKey, {
-    token: access.token,
-    expiresAt: Number.isFinite(expiresAt) ? expiresAt : Date.now() + 50 * 60_000,
-  });
-  return access.token;
+/** Rewrites WorkOS's message for a Pipes provider that was never set up. */
+function workOSMessage(message: string) {
+  return message.includes("Data Integration not found") || message.includes("slug=github")
+    ? "GitHub is not configured in WorkOS Pipes. Add the GitHub provider in WorkOS Pipes before connecting repositories."
+    : message;
 }
 
-export function getGithubRepositoryTokenForFullName(fullName: string) {
-  const [owner, repo, ...extra] = fullName.split("/");
-  if (!owner || !repo || extra.length > 0) {
-    throw new GithubConnectionError("Invalid GitHub repository.");
-  }
-  return getGithubRepositoryToken(owner, repo);
+const AuthorizeBody = Schema.Struct({ url: Schema.optionalKey(Schema.String), message: Schema.optionalKey(Schema.String) });
+
+/** A user's GitHub connection through WorkOS Pipes. */
+export class GithubAccount extends Context.Service<GithubAccount, {
+  /** The user's GitHub OAuth token; a missing, lapsed, or under-scoped connection is a `GithubConnectionError`. */
+  oauthToken(userId: string, organizationId?: string | null): Effect.Effect<Redacted.Redacted<string>, GithubConnectionError | WorkOSError>;
+  /** Where the user authorizes GitHub, returning to `returnTo`. */
+  authorizationUrl(options: { userId: string; organizationId?: string | null; returnTo?: string }): Effect.Effect<
+    string,
+    GithubConnectionError | GithubRequestError | WorkOSError
+  >;
+  /** A token for the WorkOS Pipes widget. */
+  widgetToken(userId: string, organizationId?: string): Effect.Effect<string, GithubConnectionError | WorkOSError>;
+}>()("@autopr/web/lib/github-oauth-server/GithubAccount") {
+  /** Requires `WorkOSClient` and an `HttpClient`. */
+  static readonly layer = Layer.effect(GithubAccount, Effect.gen(function* () {
+    const workos = yield* WorkOSClient;
+    const client = yield* HttpClient.HttpClient;
+
+    const oauthToken = Effect.fn("GithubAccount.oauthToken")(function* (userId: string, organizationId?: string | null) {
+      // A WorkOS without credentials is a server misconfiguration, not a missing GitHub connection.
+      yield* workos.apiKey;
+      const response = yield* workos.use((sdk) => sdk.pipes.getAccessToken({ provider: "github", userId, organizationId })).pipe(
+        Effect.mapError((error) => new GithubConnectionError({
+          message: error.cause instanceof Error ? workOSMessage(error.message) : "Could not load the connected GitHub token.",
+        })),
+      );
+      if (!response.active) {
+        return yield* new GithubConnectionError({
+          message: response.error === "needs_reauthorization" ? "Reconnect GitHub to continue." : "Connect GitHub to continue.",
+        });
+      }
+      const token = response.accessToken.accessToken;
+      if (!token) return yield* new GithubConnectionError({ message: "Connect GitHub to continue." });
+      if (response.accessToken.missingScopes.length > 0) {
+        return yield* new GithubConnectionError({
+          message: `Reconnect GitHub with the required scopes: ${response.accessToken.missingScopes.join(", ")}.`,
+        });
+      }
+      return Redacted.make(token);
+    });
+
+    const authorizationUrl = Effect.fn("GithubAccount.authorizationUrl")(function* (options: {
+      userId: string;
+      organizationId?: string | null;
+      returnTo?: string;
+    }) {
+      const apiKey = yield* workos.apiKey;
+      const response = yield* client.execute(
+        HttpClientRequest.post("https://api.workos.com/data-integrations/github/authorize").pipe(
+          HttpClientRequest.bearerToken(apiKey),
+          HttpClientRequest.bodyJsonUnsafe({
+            user_id: options.userId,
+            return_to: options.returnTo,
+            ...(options.organizationId ? { organization_id: options.organizationId } : {}),
+          }),
+        ),
+      ).pipe(Effect.catchTag("HttpClientError", (cause) => Effect.fail(new GithubRequestError({ message: cause.message, cause }))));
+      const body = yield* HttpClientResponse.schemaBodyJson(AuthorizeBody)(response).pipe(
+        Effect.orElseSucceed((): typeof AuthorizeBody.Type => ({})),
+      );
+      if (response.status < 200 || response.status >= 300 || !body.url) {
+        return yield* new GithubConnectionError({
+          message: workOSMessage(body.message ?? "") || "Could not start GitHub authorization.",
+        });
+      }
+      return body.url;
+    });
+
+    const widgetToken = Effect.fn("GithubAccount.widgetToken")(function* (userId: string, organizationId?: string) {
+      if (!organizationId) {
+        return yield* new GithubConnectionError({ message: "Select or create a WorkOS organization before connecting GitHub." });
+      }
+      const { token } = yield* workos.use((sdk) => sdk.widgets.createToken({ userId, organizationId }));
+      return token;
+    });
+
+    return GithubAccount.of({ oauthToken, authorizationUrl, widgetToken });
+  }));
 }
 
-export async function getGithubWidgetToken(userId: string, organizationId?: string) {
-  if (!organizationId) {
-    throw new GithubConnectionError("Select or create a WorkOS organization before connecting GitHub.");
-  }
+/** The signed-in user's GitHub OAuth token; a missing connection is a `GithubConnectionError`. */
+export const currentUserGithubToken = Effect.gen(function* () {
+  const auth = yield* WorkOSSession.use((session) => session.requireAuth);
+  return yield* GithubAccount.use((account) => account.oauthToken(auth.user.id, auth.organizationId));
+});
 
-  const { token } = await getWorkOS().widgets.createToken({
-    userId,
-    organizationId,
-  });
-
-  return token;
-}
-
-export async function getGithubAuthorizationUrl(options: {
-  userId: string;
-  organizationId?: string | null;
-  returnTo?: string;
-}) {
-  const requestBody = {
-    user_id: options.userId,
-    return_to: options.returnTo,
-    ...(options.organizationId ? { organization_id: options.organizationId } : {}),
-  };
-
-  const response = await fetch("https://api.workos.com/data-integrations/github/authorize", {
-    method: "POST",
-    headers: {
-      Authorization: `Bearer ${getWorkOS().key}`,
-      "Content-Type": "application/json",
-    },
-    body: JSON.stringify(requestBody),
-  });
-
-  const body = (await response.json().catch(() => undefined)) as { url?: string; message?: string } | undefined;
-
-  if (!response.ok || !body?.url) {
-    throw new GithubConnectionError(
-      normalizeWorkOSErrorMessage(new Error(body?.message ?? "")) ?? body?.message ?? "Could not start GitHub authorization.",
-    );
-  }
-
-  return body.url;
-}
-
-export interface GithubUserIdentity {
-  username: string;
-  name: string;
-  email: string;
-}
-
-export async function requireGithubRepositoryWriteAccess(
-  token: string,
-  owner: string,
-  repo: string,
-  username: string,
-) {
-  const response = await fetch(
-    `https://api.github.com/repos/${encodeURIComponent(owner)}/${encodeURIComponent(repo)}` +
-      `/collaborators/${encodeURIComponent(username)}/permission`,
-    { headers: githubHeaders(token), redirect: "error" },
-  );
-  if (!response.ok) {
-    throw new GithubConnectionError(
-      response.status === 404
-        ? `Your GitHub account cannot push to ${owner}/${repo}.`
-        : `Could not verify your GitHub write access to ${owner}/${repo}.`,
-    );
-  }
-  const body = await response.json() as { permission?: string; user?: { permissions?: { push?: boolean } } };
-  const canPush = body.user?.permissions?.push === true ||
-    body.permission === "admin" || body.permission === "maintain" || body.permission === "write";
-  if (!canPush) {
-    throw new GithubConnectionError(`Your GitHub account cannot push to ${owner}/${repo}.`);
-  }
-}
-
-async function fetchGithubUserEmail(token: string, fallbackEmail?: string | null) {
-  const userResponse = await fetch("https://api.github.com/user", { headers: githubHeaders(token) });
-  if (!userResponse.ok) {
-    throw new GithubConnectionError("Could not load the connected GitHub user.");
-  }
-
-  const githubUser = (await userResponse.json()) as {
-    login?: string;
-    name?: string | null;
-    email?: string | null;
-  };
-
-  let email = githubUser.email ?? fallbackEmail ?? undefined;
-
-  const emailsResponse = await fetch("https://api.github.com/user/emails", { headers: githubHeaders(token) }).catch(() => undefined);
-  if (emailsResponse?.ok) {
-    const emails = (await emailsResponse.json()) as Array<{
-      email: string;
-      primary?: boolean;
-      verified?: boolean;
-    }>;
-    email =
-      emails.find((item) => item.primary && item.verified)?.email ??
-      emails.find((item) => item.verified)?.email ??
-      emails.find((item) => item.primary)?.email ??
-      emails[0]?.email ??
-      email;
-  }
-
-  return {
-    username: githubUser.login ?? "x-access-token",
-    name: githubUser.name ?? githubUser.login,
-    email,
-  };
-}
-
-export async function getGithubUserIdentity(
-  user: { firstName?: string | null; lastName?: string | null; email?: string | null },
-  token: string,
-): Promise<GithubUserIdentity> {
-  const fallbackEmail = user.email;
-  const githubUser = await fetchGithubUserEmail(token, fallbackEmail);
-  const email = githubUser.email ?? fallbackEmail;
-
-  if (!email) {
-    throw new GithubConnectionError("Could not determine the connected GitHub user's email.");
-  }
-
-  const workosName = [user.firstName, user.lastName].filter(Boolean).join(" ");
-  const name = githubUser.name ?? (workosName || githubUser.username) ?? email.split("@")[0];
-
-  return {
-    username: githubUser.username,
-    name,
-    email,
-  };
-}
-
+/** The message of a failure, or `fallback` for anything that is not an `Error`. */
 export function safeErrorMessage(error: unknown, fallback = "Something went wrong.") {
   return error instanceof Error ? error.message : fallback;
 }

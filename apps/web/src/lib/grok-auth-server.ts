@@ -1,53 +1,53 @@
 import "@tanstack/react-start/server-only";
 
-import {
-  disconnectGrok,
-  getGrokConnectionStatus,
-  grokAgentGrants,
-  GrokConnectionError,
-  pollGrokDeviceAuthorization,
-  startGrokDeviceAuthorization,
-} from "#/lib/grok-auth-runtime-server";
-import { requireWorkOSAuth } from "#/lib/github-oauth-server";
+import { Effect } from "effect";
+
+import { GrokAccounts, grokAgentGrants, GrokConnectionError } from "#/lib/grok-auth-runtime-server";
 import type { AgentTaskId, GrokAgentModelOptions } from "#/lib/trigger-agent-contract";
+import { WorkOSSession } from "#/lib/workos-session";
 
-export async function startAuthenticatedGrokDeviceAuthorization() {
-  const authState = await requireWorkOSAuth();
-  return startGrokDeviceAuthorization(authState.user.id);
-}
+const signedInUserId = WorkOSSession.use((session) => session.requireAuth).pipe(Effect.map((auth) => auth.user.id));
 
-export async function pollAuthenticatedGrokDeviceAuthorization(flowId: string) {
-  const authState = await requireWorkOSAuth();
-  return pollGrokDeviceAuthorization(authState.user.id, flowId);
-}
+export const startAuthenticatedGrokDeviceAuthorization = Effect.gen(function* () {
+  const userId = yield* signedInUserId;
+  return yield* GrokAccounts.use((accounts) => accounts.startDeviceAuthorization(userId));
+});
 
-export async function getAuthenticatedGrokConnectionStatus() {
-  const authState = await requireWorkOSAuth();
-  return getGrokConnectionStatus(authState.user.id);
-}
+export const pollAuthenticatedGrokDeviceAuthorization = Effect.fn("pollAuthenticatedGrokDeviceAuthorization")(function* (flowId: string) {
+  const userId = yield* signedInUserId;
+  return yield* GrokAccounts.use((accounts) => accounts.pollDeviceAuthorization(userId, flowId));
+});
 
-export async function disconnectAuthenticatedGrok() {
-  const authState = await requireWorkOSAuth();
-  await disconnectGrok(authState.user.id);
-}
+export const getAuthenticatedGrokConnectionStatus = Effect.gen(function* () {
+  const userId = yield* signedInUserId;
+  return yield* GrokAccounts.use((accounts) => accounts.connectionStatus(userId));
+});
 
-export async function createGrokAgentModelOptions<TTaskId extends AgentTaskId>(
+export const disconnectAuthenticatedGrok = Effect.gen(function* () {
+  const userId = yield* signedInUserId;
+  yield* GrokAccounts.use((accounts) => accounts.disconnect(userId));
+});
+
+/** The serializable Grok options for a Trigger.dev agent run, with a grant the worker redeems for the user's session. */
+export const createGrokAgentModelOptions = Effect.fn("createGrokAgentModelOptions")(function* <TTaskId extends AgentTaskId>(
   modelId: string | undefined,
   grantContext: { taskId: TTaskId; contextId: string },
-): Promise<GrokAgentModelOptions<TTaskId>> {
-  const authState = await requireWorkOSAuth();
-  const status = await getGrokConnectionStatus(authState.user.id);
-  if (!status.connected) throw new GrokConnectionError("Connect Grok before starting an AI stream.", 401);
+) {
+  const userId = yield* signedInUserId;
+  const status = yield* GrokAccounts.use((accounts) => accounts.connectionStatus(userId));
+  if (!status.connected) {
+    return yield* new GrokConnectionError({ message: "Connect Grok before starting an AI stream.", status: 401 });
+  }
   const selectedModel = modelId?.trim() || status.models[0];
   if (!selectedModel || !status.models.includes(selectedModel)) {
-    throw new GrokConnectionError("Selected Grok model is not available for this subscription.", 400);
+    return yield* new GrokConnectionError({ message: "Selected Grok model is not available for this subscription.", status: 400 });
   }
-  const credentialsGrantContext = { userId: authState.user.id, ...grantContext };
-  const credentialsGrantId = await grokAgentGrants.create(credentialsGrantContext);
+  const credentialsGrantContext = { userId, ...grantContext };
+  const credentialsGrantId = yield* grokAgentGrants.create(credentialsGrantContext);
   return {
     provider: "xai",
     modelId: selectedModel,
     credentialsGrantId,
     credentialsGrantContext,
-  };
-}
+  } satisfies GrokAgentModelOptions<TTaskId>;
+});

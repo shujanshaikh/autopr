@@ -1,10 +1,10 @@
 import { vi } from "vite-plus/test";
 
+import { WorkOSClient } from "./workos-client";
+
 /**
- * In-memory stand-in for `new WorkOS(key).vault` that enforces `versionCheck`
- * like the real service. Tests install it with:
- *
- *   vi.mock("@workos-inc/node", async () => (await import("./workos-vault-store.fake")).workOSModule);
+ * In-memory stand-in for WorkOS Vault that enforces `versionCheck` like the
+ * real service. Tests provide `fakeWorkOSLayer` and call `resetFakeVault` first.
  */
 type StoredVaultObject = {
   id: string;
@@ -60,15 +60,11 @@ export const fakeVault = {
   }),
 };
 
-export const workOSModule = {
-  WorkOS: class {
-    vault = fakeVault;
-  },
-};
+/** `WorkOSClient` over the fake vault. */
+export const fakeWorkOSLayer = WorkOSClient.layerTest({ vault: fakeVault as never });
 
-/** Clears stored objects and sets `WORKOS_API_KEY` for the duration of a test. */
+/** Clears stored objects. */
 export function resetFakeVault() {
   stored.clear();
   nextId = 1;
-  vi.stubEnv("WORKOS_API_KEY", "test-workos-key");
 }

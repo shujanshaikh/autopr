@@ -2,7 +2,6 @@
 
 import { parseJsonEventStream, uiMessageChunkSchema, type UIMessageChunk } from "ai";
 import { Duration, Effect, Ref, Schedule, Schema, Stream } from "effect";
-import * as HttpClientRequest from "effect/http/HttpClientRequest";
 import * as HttpClientResponse from "effect/http/HttpClientResponse";
 
 import { isRetryableStatus } from "./retryable-status";
@@ -153,98 +152,3 @@ export const runChunks = <E, R>(options: RunChunksOptions<E, R>): Stream.Stream<
     }),
   );
 };
-
-/**
- * @deprecated Use `runChunks` with an Effect request and run the stream in your
- * runtime (`Stream.toReadableStream` hands it to the AI SDK). Kept for web's
- * `TriggerChatTransport` and mobile's `consumeAgentRunStream`.
- *
- * Pulls one chunk per consumer read and stops as soon as `signal` aborts.
- * Throws the `RunStreamError` reason. Returns whether `finish` arrived and how
- * many chunks were read.
- */
-export async function* readRunChunks(options: {
-  /** Requests the stream from `startIndex`. */
-  request: (startIndex: number) => Promise<Response>;
-  signal?: AbortSignal;
-  startIndex?: number;
-  maxConsecutiveErrors?: number;
-  reconnectDelayInMs?: number;
-  onStatus?: (status: RunStreamStatus) => void;
-}): AsyncGenerator<UIMessageChunk, { finished: boolean; chunkIndex: number }> {
-  const { signal, onStatus } = options;
-  let chunkIndex = Math.max(0, options.startIndex ?? 0);
-  let finished = false;
-
-  const chunks = runChunks({
-    request: (startIndex) =>
-      Effect.tryPromise({ try: () => options.request(startIndex), catch: (cause) => cause }).pipe(
-        Effect.map((response) => HttpClientResponse.fromWeb(HttpClientRequest.get(response.url), response)),
-      ),
-    startIndex: chunkIndex,
-    maxConsecutiveErrors: options.maxConsecutiveErrors,
-    reconnectDelay: options.reconnectDelayInMs,
-    onStatus: onStatus && ((status) => Effect.sync(() => onStatus(status))),
-  }).pipe(
-    // Throw the reason: mobile reads a final `status` off the error to stop reconnecting.
-    Stream.mapError((error) => error.reason),
-    Stream.tap((chunk) =>
-      Effect.sync(() => {
-        chunkIndex += 1;
-        if (chunk.type === "finish") finished = true;
-      }),
-    ),
-  );
-
-  // Returning the iterator interrupts a pending request or backoff.
-  const iterator = Stream.toAsyncIterable(chunks)[Symbol.asyncIterator]();
-  const pull = (): Promise<IteratorResult<UIMessageChunk, undefined>> => {
-    if (!signal) return iterator.next();
-    let onAbort = () => {};
-    const aborted = new Promise<IteratorReturnResult<undefined>>((resolve) => {
-      onAbort = () => resolve({ done: true, value: undefined });
-    });
-    signal.addEventListener("abort", onAbort, { once: true });
-    return Promise.race([iterator.next(), aborted]).finally(() => signal.removeEventListener("abort", onAbort));
-  };
-  try {
-    while (!signal?.aborted) {
-      const next = await pull();
-      if (next.done) break;
-      yield next.value;
-    }
-  } finally {
-    await iterator.return?.();
-  }
-  return { finished, chunkIndex };
-}
-
-/**
- * @deprecated Use `Stream.toReadableStream` over `runChunks`. Kept with `readRunChunks`.
- *
- * Exposes an async iterable as a stream that stops pulling once `signal` aborts.
- */
-export function iterableToReadableStream<T>(iterable: AsyncIterable<T>, signal?: AbortSignal): ReadableStream<T> {
-  const iterator = iterable[Symbol.asyncIterator]();
-
-  return new ReadableStream<T>({
-    async pull(controller) {
-      if (signal?.aborted) {
-        await iterator.return?.();
-        controller.close();
-        return;
-      }
-
-      try {
-        const result = await iterator.next();
-        if (result.done) controller.close();
-        else controller.enqueue(result.value);
-      } catch (error) {
-        controller.error(error);
-      }
-    },
-    async cancel() {
-      await iterator.return?.();
-    },
-  });
-}

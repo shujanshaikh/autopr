@@ -1,25 +1,28 @@
 import { describe, expect, it, vi } from "vite-plus/test";
 
-vi.mock("@tanstack/react-start/server", () => ({ getRequestHeader: () => undefined }));
 vi.mock("@workos/authkit-tanstack-react-start", () => ({ getAuth: async () => ({ user: null }) }));
+
+import { Effect } from "effect";
 
 import { Route as GrokStatusRoute } from "#/routes/api/grok/status";
 import { Route as ThreadRoute } from "#/routes/api/project/$projectId/thread/$threadId";
-import { loadThread, persistedThreadWorkspace, respondWithApiErrors } from "./api-route-server";
+import { EdgeCallFailed, loadThread, persistedThreadWorkspace, runRoute, searchParams, toApiError } from "./api-route-server";
+import { Unauthorized } from "./workos-session";
 
 describe("signed-out requests", () => {
   it("answer 401 when a route reaches Convex without a session", async () => {
-    const response = await respondWithApiErrors(async () => {
-      await loadThread({ projectId: "project-1", threadId: "thread-1" });
-      return Response.json({});
-    });
+    const response = await runRoute(
+      new Request("http://autopr.test/api/project/project-1/thread/thread-1"),
+      Effect.as(loadThread({ projectId: "project-1", threadId: "thread-1" }), Response.json({})),
+    );
     expect(response.status).toBe(401);
   });
 
   it("answer 401 from the model provider routes", async () => {
     const handlers = GrokStatusRoute.options.server?.handlers;
     if (!handlers || typeof handlers === "function") throw new Error("Expected GET handlers.");
-    expect(await handlers.GET?.({} as never)).toMatchObject({ status: 401 });
+    expect(await handlers.GET?.({ request: new Request("http://autopr.test/api/grok/status") } as never))
+      .toMatchObject({ status: 401 });
   });
 
   it("answer 401 when deleting or titling a thread", async () => {
@@ -35,6 +38,24 @@ describe("signed-out requests", () => {
       request: request({ action: "generate_title", message: "Fix the login flow" }),
       params,
     } as never)).toMatchObject({ status: 401 });
+  });
+});
+
+describe("route plumbing", () => {
+  it("classifies a failure nested in edge calls by what it is", () => {
+    const nested = new EdgeCallFailed({ cause: new EdgeCallFailed({ cause: new Unauthorized() }) });
+    expect(toApiError(nested, { status: 500, code: "FALLBACK", message: "Fallback." })).toMatchObject({
+      status: 401,
+      code: "UNAUTHORIZED",
+    });
+  });
+
+  it("reads a repeated query key as its first value", async () => {
+    const response = await runRoute(
+      new Request("http://autopr.test/api/stream?startIndex=2&startIndex=9"),
+      Effect.map(searchParams("startIndex", "missing"), (query) => Response.json(query)),
+    );
+    expect(await response.json()).toEqual({ startIndex: "2" });
   });
 });
 

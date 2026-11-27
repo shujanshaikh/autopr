@@ -1,15 +1,36 @@
+import { Effect, Layer, Redacted } from "effect";
+import { FetchHttpClient } from "effect/http";
 import { afterEach, describe, expect, it, vi } from "vite-plus/test";
 
-import {
-  fetchGithubPullRequestDetail,
-  fetchGithubPullRequestChecks,
-  fetchGithubPullRequests,
-  fetchGithubPullRequestFiles,
-  fetchGithubPullRequestForBranch,
-  fetchGithubPullRequestTimeline,
-  GithubApiError,
-  resolveGithubPullRequest,
-} from "./github-api";
+import { GithubApi } from "./github-api";
+
+/** Runs a GitHub API call with the `fetch` the test stubbed, as the user `token`. */
+function github<A, E>(call: (api: GithubApi["Service"], token: Redacted.Redacted<string>) => Effect.Effect<A, E>) {
+  return Effect.runPromise(GithubApi.use((api) => call(api, Redacted.make("token"))).pipe(
+    Effect.provide(GithubApi.layer.pipe(Layer.provide(FetchHttpClient.layer))),
+    Effect.provideService(FetchHttpClient.Fetch, globalThis.fetch),
+  ));
+}
+
+const resolveGithubPullRequest = (_token: string, owner: string, repo: string, number: number) =>
+  github((api, token) => api.resolvePullRequest(token, owner, repo, number));
+const fetchGithubPullRequestForBranch = (
+  _token: string,
+  owner: string,
+  repo: string,
+  branch: string,
+  options: Parameters<GithubApi["Service"]["pullRequestForBranch"]>[4],
+) => github((api, token) => api.pullRequestForBranch(token, owner, repo, branch, options));
+const fetchGithubPullRequestDetail = (_token: string, owner: string, repo: string, number: number) =>
+  github((api, token) => api.pullRequestDetail(token, owner, repo, number));
+const fetchGithubPullRequestFiles = (_token: string, owner: string, repo: string, number: number, headSha: string) =>
+  github((api, token) => api.pullRequestFiles(token, owner, repo, number, headSha));
+const fetchGithubPullRequestTimeline = (_token: string, owner: string, repo: string, number: number) =>
+  github((api, token) => api.pullRequestTimeline(token, owner, repo, number));
+const fetchGithubPullRequestChecks = (_token: string, owner: string, repo: string, headSha: string) =>
+  github((api, token) => api.pullRequestChecks(token, owner, repo, headSha));
+const fetchGithubPullRequests = (_token: string, owner: string, repo: string) =>
+  github((api, token) => api.pullRequests(token, owner, repo));
 
 function response(data: unknown, status = 200, headers?: Record<string, string>) {
   return new Response(JSON.stringify(data), {
@@ -88,7 +109,7 @@ describe("resolveGithubPullRequest", () => {
       head: { ...basePull.head, repo: null },
     })));
     await expect(resolveGithubPullRequest("token", "acme", "widget", 42)).rejects.toMatchObject({
-      name: GithubApiError.name,
+      _tag: "GithubApiError",
       status: 410,
     });
   });
@@ -111,7 +132,7 @@ describe("resolveGithubPullRequest", () => {
       headOwner: "contributor",
     });
 
-    expect(fetchMock.mock.calls[0]?.[0]).toContain("head=contributor%3Aretry-fix");
+    expect(String(fetchMock.mock.calls[0]?.[0])).toContain("head=contributor%3Aretry-fix");
   });
 });
 
@@ -293,8 +314,8 @@ describe("pull request checks", () => {
     expect(result.checks.map((check) => check.status)).toEqual(["success", "pending", "failure", "neutral", "success"]);
     expect(result).toMatchObject({ headSha: basePull.head.sha, truncated: false });
     expect(fetchMock).toHaveBeenCalledTimes(2);
-    expect(fetchMock.mock.calls[0]?.[0]).toContain(`/commits/${basePull.head.sha}/check-runs`);
-    expect(fetchMock.mock.calls[1]?.[0]).toContain(`/commits/${basePull.head.sha}/statuses`);
+    expect(String(fetchMock.mock.calls[0]?.[0])).toContain(`/commits/${basePull.head.sha}/check-runs`);
+    expect(String(fetchMock.mock.calls[1]?.[0])).toContain(`/commits/${basePull.head.sha}/statuses`);
   });
 
   it("reports partial results when GitHub has more pages", async () => {
@@ -335,7 +356,14 @@ describe("pull request checks", () => {
 
   it("preserves merged state in the repository list", async () => {
     vi.stubGlobal("fetch", vi.fn().mockResolvedValueOnce(response([
-      { ...basePull, state: "closed", merged_at: "2026-01-02T00:00:00Z" },
+      {
+        ...basePull,
+        id: 9001,
+        created_at: "2026-01-01T00:00:00Z",
+        updated_at: "2026-01-02T00:00:00Z",
+        state: "closed",
+        merged_at: "2026-01-02T00:00:00Z",
+      },
     ])));
     await expect(fetchGithubPullRequests("token", "acme", "widget")).resolves.toMatchObject([
       { state: "closed", mergedAt: "2026-01-02T00:00:00Z" },
