@@ -79,6 +79,7 @@ function fakeSandbox(reply: (command: string) => Reply = () => ({})) {
     delete: (target) => Effect.sync(() => {
       deleted.push(target);
     }),
+    fork: () => refused("fork"),
     connect: (target) => options.connect === false
       ? refused("connect")
       : Effect.succeed({ sandbox: handle(target.provider), sdk }),

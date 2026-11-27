@@ -52,6 +52,7 @@ function sdkSandbox(id = "e2b-test") {
 const api = {
   connect: vi.fn(),
   create: vi.fn(),
+  fork: vi.fn(),
   getInfo: vi.fn(),
   pause: vi.fn(() => Effect.void),
   kill: vi.fn(() => Effect.void),
@@ -88,6 +89,18 @@ describe("E2B sandboxes", () => {
       }),
       network: { allowPublicTraffic: true },
     }));
+  }).pipe(Effect.provide(testLayer)));
+
+  it.effect("forks a machine that outlives the default idle timeout while a sub-agent works", () => Effect.gen(function* () {
+    const forked = sdkSandbox("forked-e2b");
+    api.fork.mockReturnValue(Effect.succeed(forked));
+
+    const handle = yield* E2BSandboxes.use((e2b) => e2b.fork!({ provider: "e2b", sandboxId: "parent-e2b" }));
+    yield* handle.desktop!.refreshActivity;
+
+    assert.strictEqual(handle.id, "forked-e2b");
+    expect(api.fork).toHaveBeenCalledWith("parent-e2b", { timeoutMs: 3_600_000, requestTimeoutMs: 120_000 });
+    expect(forked.setTimeout).toHaveBeenCalledWith(3_600_000);
   }).pipe(Effect.provide(testLayer)));
 
   it.effect("checks paused state without auto-resuming read-only operations", () => Effect.gen(function* () {

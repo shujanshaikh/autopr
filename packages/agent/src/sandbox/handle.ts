@@ -95,4 +95,5 @@ export interface SandboxDriver {
   status(target: SandboxTarget): Effect.Effect<SandboxStatus, SandboxError>;
   inspect(target: SandboxTarget): Effect.Effect<SandboxHandle, SandboxError>;
   delete(target: SandboxTarget): Effect.Effect<void, SandboxError>;
+  fork?(target: SandboxTarget): Effect.Effect<SandboxHandle, SandboxError>;
 }

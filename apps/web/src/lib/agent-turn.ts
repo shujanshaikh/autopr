@@ -8,7 +8,6 @@ import {
   SubAgentError,
   withLatestPullRequestContext,
   withSandboxAgentSetupContext,
-  type AgentToolName,
   type SandboxSessionOptions,
   type SandboxSubAgentOptions,
 } from "@autopr/agent";
@@ -45,7 +44,6 @@ import type { AgentModelOptions, ThreadRunContext } from "#/lib/trigger-agent-co
 
 const MAX_AGENT_STEPS = 100;
 const MAX_SUB_AGENT_STEPS = 50;
-const SUB_AGENT_TOOLS = ["run", "read_file", "start_process", "process_logs", "stop_process"] satisfies AgentToolName[];
 
 export type AgentTurnContext = ThreadRunContext & { model: AgentModelOptions };
 
@@ -128,16 +126,25 @@ const agentStreamOptions = Effect.fnUntraced(function* (options: {
   };
 });
 
-const SUB_AGENT_PROMPT = [
-  "You are a focused sub-agent working inside the parent agent's sandbox.",
-  "Complete only the supplied task. Other agents may be working in the same repository, so preserve unrelated changes and stay within any stated file scope.",
-  "Do not leave background processes running. Terminate any process you start before responding.",
-  "You cannot delegate further. Return a concise result with changed files, validation, and any blocker the parent must handle.",
-].join("\n");
+const SUB_AGENT_PROMPTS = {
+  read: [
+    "You are a focused, read-only sub-agent sharing the parent agent's machine and workspace.",
+    "Complete only the supplied task. Do not create, edit, move, or delete files, change Git state, or install anything; use run only for commands that inspect.",
+    "Do not leave background processes running. Terminate any process you start before responding.",
+    "You cannot delegate further. Return a concise report of your findings with file paths, and any blocker the parent must handle.",
+  ],
+  write: [
+    "You are a focused sub-agent making changes for the parent agent.",
+    "Complete only the supplied task and stay within any stated file scope. Preserve changes you did not make.",
+    "Do not commit, push, switch branches, or reset the working tree. Leave your changes uncommitted; the parent receives them when you finish.",
+    "Do not leave background processes running. Terminate any process you start before responding.",
+    "You cannot delegate further. Return a concise result with changed files, validation, and any blocker the parent must handle.",
+  ],
+};
 
 const runSubAgent = Effect.fn("runSubAgent")(function* (
   task: Parameters<RunSubAgent>[0],
-  sandboxTools: ToolSet,
+  tools: ToolSet,
   options: {
     sandboxProvider: SandboxProvider;
     setupContext: string;
@@ -146,16 +153,12 @@ const runSubAgent = Effect.fn("runSubAgent")(function* (
     onUsageStep: (step: AssistantUsageStep) => void;
   },
 ) {
-  const tools: ToolSet = Object.fromEntries(SUB_AGENT_TOOLS.flatMap((name) => {
-    const tool = sandboxTools[name];
-    return tool ? [[name, tool]] : [];
-  }));
   const instructions = buildSandboxAgentSystemPrompt({
     sandboxProvider: options.sandboxProvider,
     modelId: options.selectedModel.modelId,
     modelProviderName: modelProviderName(options.selectedModel),
     selectedTools: Object.keys(tools),
-    appendSystemPrompt: SUB_AGENT_PROMPT,
+    appendSystemPrompt: SUB_AGENT_PROMPTS[task.access].join("\n"),
   });
 
   const abort = new AbortController();

@@ -272,8 +272,21 @@ export class DaytonaSandboxes extends Context.Service<DaytonaSandboxes, SandboxD
       );
     });
 
+    const fork = Effect.fn("DaytonaSandboxes.fork")(function* ({ sandboxId }: SandboxTarget) {
+      const { sandbox } = yield* Cache.get(started, sandboxId);
+      const forked = yield* daytonaCall(sandboxId, () => sandbox.fork(undefined, SANDBOX_START_TIMEOUT_SECONDS));
+      yield* Effect.gen(function* () {
+        yield* daytonaCall(forked.id, () => forked.setAutoDeleteInterval(0));
+        if (forked.state && forked.state !== "started") {
+          yield* daytonaCall(forked.id, () => forked.start(SANDBOX_START_TIMEOUT_SECONDS));
+        }
+      }).pipe(Effect.onError(() => remove({ provider: "daytona", sandboxId: forked.id }).pipe(Effect.ignore)));
+      return daytonaHandle(forked);
+    });
+
     return DaytonaSandboxes.of({
       create,
+      fork,
       start: ({ sandboxId }) =>
         Cache.get(started, sandboxId).pipe(Effect.map(({ handle }) => handle), Effect.withSpan("DaytonaSandboxes.start")),
       startNative: ({ sandboxId }) =>

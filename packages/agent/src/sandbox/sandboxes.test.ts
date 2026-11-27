@@ -1,6 +1,6 @@
 import { assert, describe, expect, it } from "@effect/vitest";
 import type { Daytona } from "@daytona/sdk";
-import { Effect, Exit, Fiber, Layer } from "effect";
+import { Effect, Exit, Fiber, Layer, Option } from "effect";
 import { TestClock } from "effect/testing";
 import { vi } from "vite-plus/test";
 
@@ -23,6 +23,7 @@ function daytonaSandbox(id: string, fields: { state: string; domainAllowList?: s
     }),
     stop: vi.fn(),
     setAutoArchiveInterval: vi.fn(),
+    setAutoDeleteInterval: vi.fn(),
     updateNetworkSettings: vi.fn(async ({ domainAllowList }: { domainAllowList: string }) => {
       sandbox.domainAllowList = domainAllowList;
     }),
@@ -114,6 +115,21 @@ describe("Sandboxes on Daytona", () => {
     assert.strictEqual(handle.id, sandbox.id);
     expect(client.get).toHaveBeenCalledTimes(1);
     expect(sandbox.start).toHaveBeenCalledTimes(1);
+  }).pipe(Effect.provide(testLayer())));
+
+  it.effect("forks a started machine that deletes itself once it stops", () => Effect.gen(function* () {
+    vi.resetAllMocks();
+    const forked = daytonaSandbox("sandbox-fork", { state: "stopped", domainAllowList: "" });
+    const sandbox = { ...daytonaSandbox("sandbox-parent", { state: "started", domainAllowList: "" }), fork: vi.fn(async () => forked) };
+    client.get.mockResolvedValue(sandbox);
+    const sandboxes = yield* Sandboxes;
+
+    const handle = yield* sandboxes.fork({ provider: "daytona", sandboxId: sandbox.id });
+
+    assert.strictEqual(handle.pipe(Option.map(({ id }) => id), Option.getOrUndefined), "sandbox-fork");
+    expect(forked.setAutoDeleteInterval).toHaveBeenCalledWith(0);
+    expect(forked.start).toHaveBeenCalledTimes(1);
+    assert.isTrue(Option.isNone(yield* sandboxes.fork({ provider: "boat", sandboxId: "boat-1" })));
   }).pipe(Effect.provide(testLayer())));
 
   it.effect("reads Daytona's stdout from result, or from artifacts when result is empty", () => Effect.gen(function* () {

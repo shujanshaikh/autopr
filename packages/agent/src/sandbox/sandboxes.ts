@@ -1,4 +1,4 @@
-import { Cache, Context, Duration, Effect, Exit, Layer } from "effect";
+import { Cache, Context, Duration, Effect, Exit, Layer, Option } from "effect";
 
 import { Keyed } from "../internal/keyed";
 import { DaytonaSandboxes } from "./daytona";
@@ -32,6 +32,7 @@ export class Sandboxes extends Context.Service<Sandboxes, {
   status(target: SandboxTarget): Effect.Effect<SandboxStatus, SandboxError>;
   inspect(target: SandboxTarget): Effect.Effect<SandboxHandle, SandboxError>;
   delete(target: SandboxTarget): Effect.Effect<void, SandboxError>;
+  fork(target: SandboxTarget): Effect.Effect<Option.Option<SandboxHandle>, SandboxError>;
   connect(options: CreateSandboxOptions): Effect.Effect<SandboxConnection, SandboxError>;
   session(options: SandboxSessionOptions): Effect.Effect<SandboxSession, SandboxError>;
 }>()("@autopr/agent/sandbox/Sandboxes") {
@@ -111,6 +112,12 @@ export class Sandboxes extends Context.Service<Sandboxes, {
       status: (target) => driver(target.provider).status(target),
       inspect: (target) => driver(target.provider).inspect(target),
       delete: (target) => driver(target.provider).delete(target).pipe(Effect.ensuring(forget(target))),
+      fork: (target) => {
+        const provider = driver(target.provider);
+        return provider.fork
+          ? provider.fork(target).pipe(Effect.map(Option.some), Effect.withSpan("Sandboxes.fork"))
+          : Effect.succeedNone;
+      },
       connect: (options) => connect(options).pipe(Effect.withSpan("Sandboxes.connect")),
       session: (options) => session(options).pipe(Effect.withSpan("Sandboxes.session")),
     });

@@ -79,6 +79,7 @@ export function fakeSandboxes(options: { handle?: SandboxHandle; sdk?: Partial<S
     status: () => notFaked("status"),
     inspect: () => notFaked("inspect"),
     delete: () => notFaked("delete"),
+    fork: () => notFaked("fork"),
     connect,
     session: () => notFaked("session"),
   }));

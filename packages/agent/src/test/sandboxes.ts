@@ -64,7 +64,10 @@ export function fakeSession(sdk: Partial<SdkSandboxHandle>, options: {
   return { provider: sandbox.provider, sandbox, sdk: sdk as SdkSandboxHandle, workDir: options.workDir ?? "/workspace/repo" };
 }
 
-export function sandboxesWithSession(session: SandboxSession | Effect.Effect<SandboxSession, SandboxError>) {
+export function sandboxesWithSession(
+  session: SandboxSession | Effect.Effect<SandboxSession, SandboxError>,
+  overrides: Partial<Sandboxes["Service"]> = {},
+) {
   const resolve: Effect.Effect<SandboxSession, SandboxError> = Effect.isEffect(session)
     ? session as Effect.Effect<SandboxSession, SandboxError>
     : Effect.succeed(session);
@@ -75,8 +78,10 @@ export function sandboxesWithSession(session: SandboxSession | Effect.Effect<San
     status: () => unsupported("status"),
     inspect: () => unsupported("inspect"),
     delete: () => unsupported("delete"),
+    fork: () => Effect.succeedNone,
     connect: () => unsupported("connect"),
     session: () => resolve,
+    ...overrides,
   }));
 }
 

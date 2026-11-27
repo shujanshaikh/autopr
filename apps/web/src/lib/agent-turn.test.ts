@@ -47,7 +47,7 @@ describe("makeAgentTurnTools", () => {
     const turnTools = yield* makeAgentTurnTools(context);
     const subAgent = builtSettings().subAgent;
     if (!subAgent) throw new Error("expected a sub-agent tool");
-    const task = { description: "Inspect parser", prompt: "Inspect parser.ts" };
+    const task = { description: "Inspect parser", prompt: "Inspect parser.ts", access: "read" as const };
 
     expect(yield* Effect.flip(subAgent.run(task, {}))).toBeInstanceOf(SubAgentError);
 
