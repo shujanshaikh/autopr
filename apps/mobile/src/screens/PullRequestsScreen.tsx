@@ -2,6 +2,7 @@ import { api } from "@autopr/backend/convex/_generated/api";
 import { isThreadCompatibleWithGithubPullRequest } from "@autopr/backend/convex/lib/githubPullRequest";
 import type { NativeStackScreenProps } from "@react-navigation/native-stack";
 import { useQuery } from "convex/react";
+import { Effect, type Schema } from "effect";
 import { Check, ChevronRight, GitFork, GitPullRequest, Search } from "lucide-react-native";
 import { useMemo, useState } from "react";
 import { Pressable, ScrollView, StyleSheet, Text, TextInput, View } from "react-native";
@@ -9,49 +10,15 @@ import { Pressable, ScrollView, StyleSheet, Text, TextInput, View } from "react-
 import { projectApi } from "@autopr/shared/web-api";
 import { EmptyState, ErrorNotice, LoadingState, PrimaryButton, StatusPill } from "../components/ui";
 import { useAppTheme } from "../hooks/useAppTheme";
-import { useWebMutation, useWebQuery } from "../hooks/useWebQuery";
+import { InvalidInput, useWebMutation, useWebQuery } from "../hooks/useWebQuery";
 import { openExternalUrl } from "../lib/openUrl";
+import { OpenedThread, PullsResponse, ResolvedPullRequest, type PullRequest, type PullRequestPreview } from "../api/schemas";
+import { WebApi } from "../api/WebApi";
 import type { RootStackParamList } from "../types";
 
 type Props = NativeStackScreenProps<RootStackParamList, "PullRequests">;
 
-type PullRequest = {
-  id: number;
-  number: number;
-  title: string;
-  state: "open" | "closed";
-  htmlUrl: string;
-  user: string;
-  updatedAt: string;
-  draft: boolean;
-  headRef: string;
-  baseRef: string;
-};
-
-type PullsResponse = {
-  project: { projectId: string; repoFullName: string; githubUrl: string };
-  pulls: PullRequest[];
-};
-
 type Filter = "all" | "open" | "draft" | "closed";
-
-type PullRequestPreview = {
-  number: number;
-  title: string;
-  author: string;
-  state: "open" | "closed" | "merged";
-  draft: boolean;
-  htmlUrl: string;
-  head: {
-    repositoryFullName: string;
-    branch: string;
-    sha: string;
-    branchAvailable: boolean;
-    canPush: boolean;
-  };
-  base: { repositoryFullName: string; branch: string };
-  isFork: boolean;
-};
 
 export function PullRequestsScreen({ navigation, route }: Props) {
   const { projectId } = route.params;
@@ -63,18 +30,11 @@ export function PullRequestsScreen({ navigation, route }: Props) {
   const [mode, setMode] = useState<"create" | "attach">("create");
   const [selectedThreadId, setSelectedThreadId] = useState("");
   const threads = useQuery(api.threads.listByProject, { projectId });
-  const pulls = useWebQuery<PullsResponse>(
-    ["pulls", projectId],
-    projectApi(projectId, "/pulls"),
-  );
+  const pulls = useWebQuery(["pulls", projectId], projectApi(projectId, "/pulls"), PullsResponse);
+  const postPulls = <S extends Schema.Decoder<unknown>>(body: object, schema: S) =>
+    WebApi.use((api) => api.post(projectApi(projectId, "/pulls"), body, schema));
   const openListedPull = useWebMutation(
-    async (pull: PullRequest, request) => await request<{ threadId: string }>(
-      projectApi(projectId, "/pulls"),
-      {
-        method: "POST",
-        body: JSON.stringify({ action: "create", reference: String(pull.number) }),
-      },
-    ),
+    (pull: PullRequest) => postPulls({ action: "create", reference: String(pull.number) }, OpenedThread),
     {
       invalidateQueryKeys: [["pulls", projectId]],
       onSuccess: (result, pull) => navigation.navigate("Thread", {
@@ -85,13 +45,7 @@ export function PullRequestsScreen({ navigation, route }: Props) {
     },
   );
   const resolveReference = useWebMutation(
-    async (_: void, request) => await request<{ pullRequest: PullRequestPreview }>(
-      projectApi(projectId, "/pulls"),
-      {
-        method: "POST",
-        body: JSON.stringify({ action: "resolve", reference }),
-      },
-    ),
+    () => postPulls({ action: "resolve", reference }, ResolvedPullRequest),
     {
       onSuccess: (result) => {
         setPreview(result.pullRequest);
@@ -101,20 +55,16 @@ export function PullRequestsScreen({ navigation, route }: Props) {
     },
   );
   const openResolved = useWebMutation(
-    async (_: void, request) => {
-      if (!preview) throw new Error("Preview a pull request first.");
-      if (mode === "attach" && !selectedThreadId) throw new Error("Choose a conversation to attach.");
-      return await request<{ threadId: string }>(
-        projectApi(projectId, "/pulls"),
-        {
-          method: "POST",
-          body: JSON.stringify({
-            action: mode,
-            reference,
-            ...(mode === "attach" ? { threadId: selectedThreadId } : {}),
-          }),
-        },
-      );
+    () => {
+      if (!preview) return Effect.fail(new InvalidInput({ message: "Preview a pull request first." }));
+      if (mode === "attach" && !selectedThreadId) {
+        return Effect.fail(new InvalidInput({ message: "Choose a conversation to attach." }));
+      }
+      return postPulls({
+        action: mode,
+        reference,
+        ...(mode === "attach" ? { threadId: selectedThreadId } : {}),
+      }, OpenedThread);
     },
     {
       invalidateQueryKeys: [["pulls", projectId]],

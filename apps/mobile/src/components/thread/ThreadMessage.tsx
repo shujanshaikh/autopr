@@ -29,7 +29,9 @@ import {
 } from "react-native";
 
 import { threadApi } from "@autopr/shared/web-api";
-import { useAuth } from "../../auth/AuthProvider";
+import { PreparedRecording } from "../../api/schemas";
+import { WebApi } from "../../api/WebApi";
+import { useAppRuntime } from "../../runtime";
 import { useAppTheme } from "../../hooks/useAppTheme";
 import { messageParts, type MessagePartView } from "../../lib/messages";
 import type { ThreadDisplayMessage } from "../../lib/threadStreamState";
@@ -524,7 +526,7 @@ function RecordingCard({
   threadId: string;
 }) {
   const theme = useAppTheme();
-  const { authedRequest } = useAuth();
+  const runtime = useAppRuntime();
   const [opening, setOpening] = useState(false);
   const [error, setError] = useState<string>();
 
@@ -537,9 +539,10 @@ function RecordingCard({
         if (await openExternalUrl(recording.url)) return;
         throw new Error("The recording link could not be opened.");
       }
-      const result = await authedRequest<{ url?: string; error?: string }>(
+      const result = await runtime.runPromise(WebApi.use((api) => api.get(
         threadApi(projectId, threadId, `?recordingId=${encodeURIComponent(recording.id)}&prepare=1`),
-      );
+        PreparedRecording,
+      )));
       if (!result.url) throw new Error(result.error ?? "The recording is still being prepared. Try again shortly.");
       if (!(await openExternalUrl(result.url))) {
         throw new Error("The recording link could not be opened.");

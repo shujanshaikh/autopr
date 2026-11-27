@@ -8,27 +8,23 @@ import { EmptyState, ErrorNotice, LoadingState } from "../components/ui";
 import { useAppTheme } from "../hooks/useAppTheme";
 import { projectGitStatusKey } from "../hooks/useThreadGit";
 import { useWebMutation, useWebQuery } from "../hooks/useWebQuery";
-import type { GitHubBranch, RootStackParamList } from "../types";
+import { BranchesResponse, SwitchedBranch } from "../api/schemas";
+import { WebApi } from "../api/WebApi";
+import type { RootStackParamList } from "../types";
 
 type Props = NativeStackScreenProps<RootStackParamList, "Branches">;
-type BranchesResponse = { branches: Array<GitHubBranch & { sha: string }> };
 
 export function BranchesScreen({ navigation, route }: Props) {
   const { projectId, owner, repo, currentBranch } = route.params;
   const theme = useAppTheme();
   const [search, setSearch] = useState("");
-  const branches = useWebQuery<BranchesResponse>(
+  const branches = useWebQuery(
     ["github-branches", owner, repo],
     `/api/github/repositories/${encodeURIComponent(owner)}/${encodeURIComponent(repo)}/branches`,
+    BranchesResponse,
   );
   const switchBranch = useWebMutation(
-    async (branch: string, request) => await request<{ branch: string; status: "ready" }>(
-      projectApi(projectId, "/branch"),
-      {
-        method: "POST",
-        body: JSON.stringify({ branch }),
-      },
-    ),
+    (branch: string) => WebApi.use((api) => api.post(projectApi(projectId, "/branch"), { branch }, SwitchedBranch)),
     {
       invalidateQueryKeys: [projectGitStatusKey(projectId)],
       onSuccess: () => navigation.goBack(),

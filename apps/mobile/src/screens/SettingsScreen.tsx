@@ -1,6 +1,7 @@
 import { api } from "@autopr/backend/convex/_generated/api";
 import type { NativeStackScreenProps } from "@react-navigation/native-stack";
 import { Image } from "expo-image";
+import { Schema } from "effect";
 import * as WebBrowser from "expo-web-browser";
 import { useMutation, useQuery } from "convex/react";
 import {
@@ -28,7 +29,9 @@ import { mobileConfig } from "../config";
 import { useAppTheme, useAppThemePreference } from "../hooks/useAppTheme";
 import { useWebMutation, useWebQuery } from "../hooks/useWebQuery";
 import type { ThemePreference } from "../theme";
-import type { ProviderStatus, RootStackParamList } from "../types";
+import { ProviderStatus } from "../api/schemas";
+import { WebApi } from "../api/WebApi";
+import type { RootStackParamList } from "../types";
 import { sandboxProviderLabel } from "@autopr/config/sandbox-providers";
 import { projectCheckedOutBranch } from "@autopr/backend/convex/lib/threadWorktree";
 
@@ -64,12 +67,10 @@ export function SettingsScreen({ navigation }: Props) {
   const projects = useQuery(api.projects.list, {});
   const costs = useQuery(api.sandboxCosts.listForCurrentUser, {});
   const setLabs = useMutation(api.userSettings.setDemoRecordingExperimentEnabled);
-  const codex = useWebQuery<ProviderStatus>(["codex", "status"], "/api/codex/status");
+  const codex = useWebQuery(["codex", "status"], "/api/codex/status", ProviderStatus);
   const disconnectCodex = useWebMutation(
-    async (_: void, request) => await request<{ connected: boolean }>(
-      "/api/codex/disconnect",
-      { method: "POST" },
-    ),
+    // Only success matters; the body is the ChatGPT handler's own status.
+    () => WebApi.use((api) => api.post("/api/codex/disconnect", undefined, Schema.Unknown)),
     { invalidateQueryKeys: [["codex", "status"]] },
   );
 

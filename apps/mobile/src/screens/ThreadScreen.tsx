@@ -2,15 +2,14 @@ import { api } from "@autopr/backend/convex/_generated/api";
 import { DEFAULT_THREAD_TITLE } from "@autopr/backend/convex/lib/threadWorktree";
 import { isNativeSandboxProvider } from "@autopr/config/sandbox-providers";
 import { promptFilePart, type PromptFilePart } from "@autopr/shared/prompt-file-part";
-import { isRetryableStatus } from "@autopr/shared/retryable-status";
-import { ASSISTANT_MESSAGE_ID_HEADER, TRIGGER_RUN_ID_HEADER } from "@autopr/shared/run-stream";
+import type { RunStreamError } from "@autopr/shared/run-stream";
 import { useUploadFile } from "@convex-dev/r2/react";
-import AsyncStorage from "@react-native-async-storage/async-storage";
 import type { NativeStackScreenProps } from "@react-navigation/native-stack";
 import type { UIMessage } from "ai";
 import { Image } from "expo-image";
 import * as ImagePicker from "expo-image-picker";
 import { useConvex, useMutation, useQuery } from "convex/react";
+import { Cause, Effect, Exit, Option, Schema, Stream, type Fiber } from "effect";
 import {
   ArrowDown,
   FileDiff,
@@ -38,8 +37,8 @@ import {
 } from "react-native";
 
 import { threadApi } from "@autopr/shared/web-api";
-import { responseError, WebRequestError } from "../api/web";
-import { useAuth } from "../auth/AuthProvider";
+import { GeneratedTitle } from "../api/schemas";
+import { WebApi } from "../api/WebApi";
 import { ErrorNotice, LoadingState } from "../components/ui";
 import { Composer } from "../components/Composer";
 import { KeyboardAvoidingScreen } from "../components/KeyboardAvoidingScreen";
@@ -55,10 +54,8 @@ import { useThreadData } from "../hooks/useThreadData";
 import { useThreadGitStatus } from "../hooks/useThreadGit";
 import { useAgentModelChoice } from "../hooks/useAgentModelChoice";
 import { extractDiffEntries } from "../lib/diff";
-import { consumeAgentRunStream } from "../lib/agentStream";
+import { agentRunMessages, startAgentRun } from "../lib/agentStream";
 import { reconcileThreadMessages, shouldReconnectAfterStreamError } from "../lib/threadStreamState";
-import { consumeInitialThreadSubmit } from "../lib/initialThreadSubmit";
-import { composerDraftKey } from "../lib/threadStorage";
 import {
   firstUserMessageForTitle,
   MAX_THREAD_TITLE_ATTEMPTS,
@@ -70,6 +67,8 @@ import {
   formatReasoningEffort,
 } from "@autopr/backend/convex/lib/codexModels";
 import { newId } from "../lib/newId";
+import { useAppRuntime } from "../runtime";
+import { ThreadStorage } from "../storage/ThreadStorage";
 import type { RootStackParamList } from "../types";
 
 type Props = NativeStackScreenProps<RootStackParamList, "Thread">;
@@ -96,6 +95,12 @@ type StreamingAssistantMessage = {
 };
 
 type AgentStreamStatus = "idle" | "connecting" | "reconnecting" | "streaming";
+
+/** The live stream fiber; `stopped` once this screen let go of it. */
+type AgentStreamHandle = {
+  fiber?: Fiber.Fiber<void, RunStreamError>;
+  stopped: boolean;
+};
 
 type ComposerAttachment = {
   key: string;
@@ -136,7 +141,7 @@ const ComposerAttachmentItem = memo(function ComposerAttachmentItem({
 export function ThreadScreen({ navigation, route }: Props) {
   const { projectId, threadId } = route.params;
   const theme = useAppTheme();
-  const { authedFetch, authedRequest } = useAuth();
+  const runtime = useAppRuntime();
   const { project, thread, messages, loading, hydrationError } = useThreadData(projectId, threadId);
   const initialSubmitPending = messages.length === 0 && Boolean(
     route.params.initialPrompt || route.params.initialFiles?.length,
@@ -183,7 +188,7 @@ export function ThreadScreen({ navigation, route }: Props) {
   const appIsActiveRef = useRef(
     AppState.currentState !== "background" && AppState.currentState !== "inactive",
   );
-  const streamAbortRef = useRef<AbortController | null>(null);
+  const streamRef = useRef<AgentStreamHandle | null>(null);
   const activeStreamRunIdRef = useRef<string | null>(null);
   const completedStreamRunIdRef = useRef<string | null>(null);
   /** A run whose stream failed permanently; it is retried only when the app returns to the foreground. */
@@ -251,7 +256,6 @@ export function ThreadScreen({ navigation, route }: Props) {
   const canStop = Boolean(activeRunId && agentWorking);
   const lastDisplayMessage = displayMessages.at(-1);
   const awaitingAssistant = agentWorking && lastDisplayMessage?.role !== "assistant";
-  const draftKey = composerDraftKey(threadId);
   const composerAttachments = useMemo<ComposerAttachment[]>(() => [
     ...pendingImages.map((image) => ({
       key: `pending:${image.id}`,
@@ -346,20 +350,22 @@ export function ThreadScreen({ navigation, route }: Props) {
   }, [thread?.currentRunId]);
 
   useEffect(() => {
-    let active = true;
-    void AsyncStorage.getItem(draftKey).then((draft) => {
-      // A restored draft must never win over a prompt this screen is already
-      // carrying (a handoff prompt, or one the user has started typing) and
-      // must never reappear after a message has been sent.
-      if (!active || sentAnyMessageRef.current || !draft) return;
-      setPrompt((current) => current.trim() ? current : draft);
-    }).catch(() => {
-      if (active) setSendError("The saved message draft could not be restored.");
-    });
-    return () => {
-      active = false;
-    };
-  }, [draftKey]);
+    const fiber = runtime.runFork(ThreadStorage.use((storage) => storage.draft(threadId)).pipe(
+      Effect.matchEffect({
+        // A restored draft must never win over a prompt this screen is already
+        // carrying (a handoff prompt, or one the user has started typing) and
+        // must never reappear after a message has been sent.
+        onSuccess: Option.match({
+          onNone: () => Effect.void,
+          onSome: (draft) => Effect.sync(() => {
+            if (!sentAnyMessageRef.current) setPrompt((current) => current.trim() ? current : draft);
+          }),
+        }),
+        onFailure: () => Effect.sync(() => setSendError("The saved message draft could not be restored.")),
+      }),
+    ));
+    return () => fiber.interruptUnsafe();
+  }, [runtime, threadId]);
 
   const reviewDraft = route.params.reviewDraft;
   useEffect(() => {
@@ -370,11 +376,10 @@ export function ThreadScreen({ navigation, route }: Props) {
 
   useEffect(() => {
     const timer = setTimeout(() => {
-      if (prompt.trim()) void AsyncStorage.setItem(draftKey, prompt);
-      else void AsyncStorage.removeItem(draftKey);
+      runtime.runFork(ThreadStorage.use((storage) => storage.saveDraft(threadId, prompt)).pipe(Effect.ignore));
     }, 250);
     return () => clearTimeout(timer);
-  }, [draftKey, prompt]);
+  }, [prompt, runtime, threadId]);
 
   useEffect(() => {
     if (displayMessages.length > 0) {
@@ -450,6 +455,15 @@ export function ThreadScreen({ navigation, route }: Props) {
     }, 48);
   }, []);
 
+  /** Lets go of the live stream: interrupting its fiber aborts the request. */
+  const stopAgentStream = useCallback(() => {
+    const handle = streamRef.current;
+    streamRef.current = null;
+    if (!handle) return;
+    handle.stopped = true;
+    handle.fiber?.interruptUnsafe();
+  }, []);
+
   const beginAgentStream = useCallback((
     runId: string,
     startedAt?: number,
@@ -464,13 +478,14 @@ export function ThreadScreen({ navigation, route }: Props) {
       return;
     }
 
-    streamAbortRef.current?.abort();
+    stopAgentStream();
     if (streamReconnectTimerRef.current) {
       clearTimeout(streamReconnectTimerRef.current);
       streamReconnectTimerRef.current = null;
     }
-    const controller = new AbortController();
-    streamAbortRef.current = controller;
+    const handle: AgentStreamHandle = { stopped: false };
+    const isCurrent = () => streamRef.current === handle && !handle.stopped;
+    streamRef.current = handle;
     activeStreamRunIdRef.current = runId;
     if (timedRunIdRef.current !== runId) {
       timedRunIdRef.current = runId;
@@ -499,66 +514,68 @@ export function ThreadScreen({ navigation, route }: Props) {
         }
       : undefined;
 
-    void consumeAgentRunStream({
-      streamPath: threadApi(projectId, threadId, `/agent/${encodeURIComponent(runId)}/stream`),
-      fetchAuthenticated: authedFetch,
-      signal: controller.signal,
+    const fiber = runtime.runFork(agentRunMessages({
+      projectId,
+      threadId,
+      runId,
       initialMessage,
-      onStatus: (status) => {
-        if (streamAbortRef.current === controller && !controller.signal.aborted) {
-          setStreamStatus(status);
-        }
-      },
-      onMessage: (message) => {
-        if (streamAbortRef.current !== controller || controller.signal.aborted) return;
-        setSendError(null);
-        publishStreamingMessage({
-          messageId: message.id || resolvedAssistantMessageId || `stream:${runId}`,
-          role: "assistant",
-          parts: message.parts,
-          createdAt: Date.now(),
-        });
-      },
-    })
-      .then(() => {
-        if (streamAbortRef.current !== controller || controller.signal.aborted) return;
-        if (streamRenderTimerRef.current) {
-          clearTimeout(streamRenderTimerRef.current);
-          streamRenderTimerRef.current = null;
-        }
-        const latest = pendingStreamMessageRef.current;
-        if (latest) setStreamingAssistant(latest);
-        completedStreamRunIdRef.current = runId;
-      })
-      .catch((error) => {
-        if (!shouldReconnectAfterStreamError(error)) failedStreamRunIdRef.current = runId;
-        if (streamAbortRef.current === controller && !controller.signal.aborted) {
-          setSendError(error instanceof Error ? error.message : "The live response disconnected.");
-        }
-      })
-      .finally(() => {
-        if (streamAbortRef.current === controller && activeStreamRunIdRef.current === runId) {
-          const shouldReconnect = (
-            !controller.signal.aborted
-            && completedStreamRunIdRef.current !== runId
-            && failedStreamRunIdRef.current !== runId
-            && !stoppedRunIdsRef.current?.has(runId)
-            && appIsActiveRef.current
-            && threadRunStateRef.current.isLive
-            && threadRunStateRef.current.currentRunId === runId
-          );
-          streamAbortRef.current = null;
-          activeStreamRunIdRef.current = null;
-          setStreamStatus("idle");
-          if (shouldReconnect) {
-            streamReconnectTimerRef.current = setTimeout(() => {
-              streamReconnectTimerRef.current = null;
-              setStreamReconnectTick((value) => value + 1);
-            }, 1_000);
-          }
-        }
+      onStatus: (status) => Effect.sync(() => {
+        if (isCurrent()) setStreamStatus(status);
+      }),
+    }).pipe(Stream.runForEach((message) => Effect.sync(() => {
+      if (!isCurrent()) return;
+      setSendError(null);
+      publishStreamingMessage({
+        messageId: message.id || resolvedAssistantMessageId || `stream:${runId}`,
+        role: "assistant",
+        parts: message.parts,
+        createdAt: Date.now(),
       });
-  }, [authedFetch, projectId, publishStreamingMessage, threadId]);
+    }))));
+    handle.fiber = fiber;
+
+    fiber.addObserver((exit) => {
+      if (Exit.isSuccess(exit)) {
+        if (isCurrent()) {
+          if (streamRenderTimerRef.current) {
+            clearTimeout(streamRenderTimerRef.current);
+            streamRenderTimerRef.current = null;
+          }
+          const latest = pendingStreamMessageRef.current;
+          if (latest) setStreamingAssistant(latest);
+          completedStreamRunIdRef.current = runId;
+        }
+      } else if (!Cause.hasInterruptsOnly(exit.cause)) {
+        const error = Cause.findErrorOption(exit.cause);
+        if (Option.isSome(error) && !shouldReconnectAfterStreamError(error.value)) failedStreamRunIdRef.current = runId;
+        if (isCurrent()) {
+          const cause = Cause.squash(exit.cause);
+          setSendError(cause instanceof Error ? cause.message : "The live response disconnected.");
+        }
+      }
+
+      if (streamRef.current === handle && activeStreamRunIdRef.current === runId) {
+        const shouldReconnect = (
+          !handle.stopped
+          && completedStreamRunIdRef.current !== runId
+          && failedStreamRunIdRef.current !== runId
+          && !stoppedRunIdsRef.current?.has(runId)
+          && appIsActiveRef.current
+          && threadRunStateRef.current.isLive
+          && threadRunStateRef.current.currentRunId === runId
+        );
+        streamRef.current = null;
+        activeStreamRunIdRef.current = null;
+        setStreamStatus("idle");
+        if (shouldReconnect) {
+          streamReconnectTimerRef.current = setTimeout(() => {
+            streamReconnectTimerRef.current = null;
+            setStreamReconnectTick((value) => value + 1);
+          }, 1_000);
+        }
+      }
+    });
+  }, [projectId, publishStreamingMessage, runtime, stopAgentStream, threadId]);
 
   useEffect(() => {
     if (thread?.isLive && thread.currentRunId) {
@@ -571,8 +588,7 @@ export function ThreadScreen({ navigation, route }: Props) {
       // The POST response can arrive just before the Convex subscription marks
       // the run live. Keep that locally-started stream attached during the gap.
       if (activeStreamRunIdRef.current) return;
-      streamAbortRef.current?.abort();
-      streamAbortRef.current = null;
+      stopAgentStream();
       activeStreamRunIdRef.current = null;
       setStreamStatus("idle");
       if (!sending && !stopping) {
@@ -584,6 +600,7 @@ export function ThreadScreen({ navigation, route }: Props) {
   }, [
     beginAgentStream,
     sending,
+    stopAgentStream,
     stopping,
     streamReconnectTick,
     streamStatus,
@@ -601,36 +618,29 @@ export function ThreadScreen({ navigation, route }: Props) {
       return;
     }
 
-    const controller = new AbortController();
-    const timer = setTimeout(() => {
-      void authedRequest<{ title?: string }>(threadApi(projectId, threadId), {
-        method: "POST",
-        body: JSON.stringify({ action: "generate_title", message: firstTitleMessage }),
-        signal: controller.signal,
-        timeoutMs: null,
-      }).then((body) => {
-        if (controller.signal.aborted) return;
-        if (!body?.title) throw new Error("Thread title generation returned no title.");
-      }).catch((cause: unknown) => {
-        if (controller.signal.aborted) return;
-        const retryable = !(cause instanceof WebRequestError) || isRetryableStatus(cause.status);
-        setTitleGeneration({
-          threadId,
-          attempt: retryable
-            ? titleGenerationAttempt + 1
-            : MAX_THREAD_TITLE_ATTEMPTS,
-        });
-      });
-    }, threadTitleRetryDelayMs(titleGenerationAttempt));
+    const fiber = runtime.runFork(Effect.gen(function* () {
+      yield* Effect.sleep(threadTitleRetryDelayMs(titleGenerationAttempt));
+      const outcome = yield* WebApi.use((api) => api.post(
+        threadApi(projectId, threadId),
+        { action: "generate_title", message: firstTitleMessage },
+        GeneratedTitle,
+        { timeout: null },
+      )).pipe(
+        Effect.map((body) => body.title ? "titled" : "retry"),
+        Effect.catchTag("WebApiError", (error) => Effect.succeed(error.retryable ? "retry" : "give-up")),
+      );
+      if (outcome === "titled") return;
+      yield* Effect.sync(() => setTitleGeneration({
+        threadId,
+        attempt: outcome === "retry" ? titleGenerationAttempt + 1 : MAX_THREAD_TITLE_ATTEMPTS,
+      }));
+    }));
 
-    return () => {
-      clearTimeout(timer);
-      controller.abort();
-    };
+    return () => fiber.interruptUnsafe();
   }, [
-    authedRequest,
     firstTitleMessage,
     projectId,
+    runtime,
     thread?.title,
     threadId,
     titleGenerationAttempt,
@@ -646,20 +656,19 @@ export function ThreadScreen({ navigation, route }: Props) {
         return;
       }
       if (!isActive && activeStreamRunIdRef.current) {
-        streamAbortRef.current?.abort();
-        streamAbortRef.current = null;
+        stopAgentStream();
         activeStreamRunIdRef.current = null;
         setStreamStatus("idle");
       }
     });
     return () => subscription.remove();
-  }, [thread?.currentRunId, thread?.isLive]);
+  }, [stopAgentStream, thread?.currentRunId, thread?.isLive]);
 
   useEffect(() => () => {
-    streamAbortRef.current?.abort();
+    stopAgentStream();
     if (streamRenderTimerRef.current) clearTimeout(streamRenderTimerRef.current);
     if (streamReconnectTimerRef.current) clearTimeout(streamReconnectTimerRef.current);
-  }, []);
+  }, [stopAgentStream]);
 
   const chooseImage = async () => {
     const result = await ImagePicker.launchImageLibraryAsync({
@@ -708,7 +717,7 @@ export function ThreadScreen({ navigation, route }: Props) {
     setPrompt("");
     setPendingImages([]);
     setHandoffFiles([]);
-    void AsyncStorage.removeItem(draftKey);
+    runtime.runFork(ThreadStorage.use((storage) => storage.saveDraft(threadId, "")).pipe(Effect.ignore));
     try {
       const parts: UIMessage["parts"] = [
         ...(text ? [{ type: "text" as const, text }] : []),
@@ -733,21 +742,13 @@ export function ThreadScreen({ navigation, route }: Props) {
       pendingRunStartedAtRef.current = runStartedAt;
       setActiveRunStartedAt(runStartedAt);
       setOptimisticMessage({ messageId, role: "user", parts, createdAt: Date.now() });
-      const response = await authedFetch(threadApi(projectId, threadId, "/agent"), {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          message: { id: messageId, role: "user", parts },
-          provider: selectedProvider,
-          ...(selectedModel ? { model: selectedModel } : {}),
-          reasoningEffort,
-        }),
-      });
-      if (!response.ok) throw await responseError(response);
-      const runId = response.headers.get(TRIGGER_RUN_ID_HEADER);
-      if (!runId) throw new Error("The agent started without a live response ID.");
-      const assistantMessageId = response.headers.get(ASSISTANT_MESSAGE_ID_HEADER) ?? undefined;
-      beginAgentStream(runId, runStartedAt, assistantMessageId);
+      const run = await runtime.runPromise(startAgentRun(projectId, threadId, {
+        message: { id: messageId, role: "user", parts },
+        provider: selectedProvider,
+        ...(selectedModel ? { model: selectedModel } : {}),
+        reasoningEffort,
+      }));
+      beginAgentStream(run.runId, runStartedAt, Option.getOrUndefined(run.assistantMessageId));
     } catch (error) {
       pendingRunStartedAtRef.current = null;
       timedRunIdRef.current = null;
@@ -770,8 +771,7 @@ export function ThreadScreen({ navigation, route }: Props) {
     setStopping(true);
     setSendError(null);
     stoppedRunIdsRef.current?.add(runId);
-    streamAbortRef.current?.abort();
-    streamAbortRef.current = null;
+    stopAgentStream();
     if (activeStreamRunIdRef.current === runId) {
       activeStreamRunIdRef.current = null;
       setStreamStatus("idle");
@@ -787,16 +787,12 @@ export function ThreadScreen({ navigation, route }: Props) {
     const finalAssistant = pendingStreamMessageRef.current ?? streamingAssistant;
     if (finalAssistant) setStreamingAssistant(finalAssistant);
     try {
-      await authedRequest(threadApi(projectId, threadId, `/agent/${encodeURIComponent(runId)}`), {
-        method: "POST",
-        body: JSON.stringify(finalAssistant ? {
-          assistantMessage: {
-            id: finalAssistant.messageId,
-            parts: finalAssistant.parts,
-          },
-        } : {}),
-        timeoutMs: null,
-      });
+      await runtime.runPromise(WebApi.use((api) => api.post(
+        threadApi(projectId, threadId, `/agent/${encodeURIComponent(runId)}`),
+        finalAssistant ? { assistantMessage: { id: finalAssistant.messageId, parts: finalAssistant.parts } } : {},
+        Schema.Unknown,
+        { timeout: null },
+      )));
     } catch (error) {
       stoppedRunIdsRef.current?.delete(runId);
       if (thread?.isLive) {
@@ -822,16 +818,16 @@ export function ThreadScreen({ navigation, route }: Props) {
       return;
     }
     autoSubmitRef.current = true;
-    // The storage claim inside consumeInitialThreadSubmit is the double-submit
-    // guard. This effect re-runs whenever the thread document changes, so the
-    // send itself must not be tied to the lifetime of a single effect pass.
-    return consumeInitialThreadSubmit(threadId, () => {
-      void send({
-        text: route.params.initialPrompt,
-        files: route.params.initialFiles,
-      });
-    });
-  }, [modelConnected, loading, messages.length, project, route.params.initialFiles, route.params.initialPrompt, thread, threadId]);
+    // The storage claim is the double-submit guard. This effect re-runs
+    // whenever the thread document changes, so the send itself must not be
+    // tied to the lifetime of a single effect pass.
+    const fiber = runtime.runFork(ThreadStorage.use((storage) => storage.claimInitialSubmit(threadId)).pipe(
+      Effect.flatMap((claimed) => claimed
+        ? Effect.sync(() => void send({ text: route.params.initialPrompt, files: route.params.initialFiles }))
+        : Effect.void),
+    ));
+    return () => fiber.interruptUnsafe();
+  }, [modelConnected, loading, messages.length, project, route.params.initialFiles, route.params.initialPrompt, runtime, thread, threadId]);
 
   if (loading) return <LoadingState label="Loading conversation…" />;
   if (!project || !thread || thread.projectId !== projectId) {

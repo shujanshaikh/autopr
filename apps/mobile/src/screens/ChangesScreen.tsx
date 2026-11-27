@@ -1,7 +1,7 @@
 import type { ThreadDiffEntry } from "@autopr/shared/thread-diff";
 import { pathBasename } from "@autopr/shared/tool-parts";
-import AsyncStorage from "@react-native-async-storage/async-storage";
 import type { NativeStackScreenProps } from "@react-navigation/native-stack";
+import { Effect } from "effect";
 import * as Clipboard from "expo-clipboard";
 import {
   Check,
@@ -28,7 +28,9 @@ import {
   wordDiffSegments,
   type DiffLine,
 } from "../lib/diff";
-import { viewedDiffsKey } from "../lib/threadStorage";
+import { useAppRuntime } from "../runtime";
+import { Preferences } from "../storage/Preferences";
+import { ThreadStorage } from "../storage/ThreadStorage";
 import { fileDirectoryLabel } from "../lib/toolPresentation";
 import type { DiffSegment } from "../lib/wordDiff";
 import type { RootStackParamList } from "../types";
@@ -287,8 +289,7 @@ export function ChangesScreen({ navigation, route }: Props) {
   const theme = useAppTheme();
   const { project, thread, messages, loading, hydrationError } = useThreadData(projectId, threadId);
   const entries = useMemo(() => extractDiffEntries(messages), [messages]);
-  const viewedKey = viewedDiffsKey(threadId);
-  const wrapKey = "autopr.mobile.diff-wrap";
+  const runtime = useAppRuntime();
   const [viewed, setViewed] = useState<Set<string>>(new Set());
   const [collapsed, setCollapsed] = useState<Set<string>>(new Set());
   const [selection, setSelection] = useState<Selection | null>(null);
@@ -318,31 +319,34 @@ export function ChangesScreen({ navigation, route }: Props) {
   }, [entries, navigation, theme]);
 
   useEffect(() => {
-    void AsyncStorage.getItem(viewedKey).then((stored) => {
-      if (!stored) return;
-      let ids: unknown;
-      try {
-        ids = JSON.parse(stored);
-      } catch {
-        return;
-      }
-      if (Array.isArray(ids)) setViewed(new Set(ids.filter((value): value is string => typeof value === "string")));
-    }).catch(() => undefined);
-  }, [viewedKey]);
+    const fiber = runtime.runFork(ThreadStorage.use((storage) => storage.viewedDiffs(threadId)).pipe(
+      Effect.flatMap((ids) => Effect.sync(() => {
+        if (ids.size > 0) setViewed(new Set(ids));
+      })),
+      Effect.ignore,
+    ));
+    return () => fiber.interruptUnsafe();
+  }, [runtime, threadId]);
 
   useEffect(() => {
-    void AsyncStorage.getItem(wrapKey)
-      .then((stored) => setWrapped(stored === "1"))
-      .catch(() => undefined);
-  }, [wrapKey]);
+    const fiber = runtime.runFork(Preferences.use((preferences) => preferences.diffWrap).pipe(
+      Effect.flatMap((wrap) => Effect.sync(() => setWrapped(wrap))),
+      Effect.ignore,
+    ));
+    return () => fiber.interruptUnsafe();
+  }, [runtime]);
+
+  const saveViewed = useCallback((next: ReadonlySet<string>) => {
+    runtime.runFork(ThreadStorage.use((storage) => storage.saveViewedDiffs(threadId, next)).pipe(Effect.ignore));
+  }, [runtime, threadId]);
 
   const updateViewed = useCallback((entryId: string) => {
     const next = new Set(viewed);
     if (next.has(entryId)) next.delete(entryId);
     else next.add(entryId);
     setViewed(next);
-    void AsyncStorage.setItem(viewedKey, JSON.stringify([...next]));
-  }, [viewed, viewedKey]);
+    saveViewed(next);
+  }, [saveViewed, viewed]);
 
   const renderFileReview = useCallback(({ item: entry }: { item: ThreadDiffEntry }) => (
     <FileReview
@@ -401,7 +405,7 @@ export function ChangesScreen({ navigation, route }: Props) {
               onPress={() => {
                 const next = allViewed ? new Set<string>() : new Set(entries.map((entry) => entry.id));
                 setViewed(next);
-                void AsyncStorage.setItem(viewedKey, JSON.stringify([...next]));
+                saveViewed(next);
               }}
               style={[styles.summaryButton, { backgroundColor: theme.surfaceSoft }]}
             >
@@ -437,7 +441,7 @@ export function ChangesScreen({ navigation, route }: Props) {
               onPress={() => {
                 const next = !wrapped;
                 setWrapped(next);
-                void AsyncStorage.setItem(wrapKey, next ? "1" : "0");
+                runtime.runFork(Preferences.use((preferences) => preferences.setDiffWrap(next)).pipe(Effect.ignore));
               }}
               style={[
                 styles.summaryButton,

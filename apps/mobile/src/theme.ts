@@ -1,3 +1,5 @@
+import { Schema } from "effect";
+
 export const lightTheme = {
   mode: "light",
   screen: "#F8F8F8",
@@ -68,4 +70,6 @@ export const darkTheme = {
 
 export type AppTheme = typeof lightTheme | typeof darkTheme;
 export type ThemeMode = AppTheme["mode"];
-export type ThemePreference = "system" | ThemeMode;
+/** The appearance the user chose in Settings; `system` follows the device. */
+export const ThemePreference = Schema.Literals(["system", "light", "dark"]);
+export type ThemePreference = typeof ThemePreference.Type;

@@ -5,42 +5,47 @@ import {
   type UseMutationOptions,
   type UseQueryOptions,
 } from "@tanstack/react-query";
+import { Effect, Schema } from "effect";
 
-import { useAuth } from "../auth/AuthProvider";
+import type { WebApiError } from "../api/http";
+import { WebApi } from "../api/WebApi";
+import { useAppRuntime } from "../runtime";
 
-type AuthedRequest = ReturnType<typeof useAuth>["authedRequest"];
+/** A mutation the form cannot send yet, e.g. no repository chosen. */
+export class InvalidInput extends Schema.TaggedError<InvalidInput>()("InvalidInput", {
+  message: Schema.String,
+}) {}
 
-/** GET `path` as the signed-in user; a `null` path keeps the query disabled. */
-export function useWebQuery<T>(
+/** GET `path` as the signed-in user, decoded with `schema`; a `null` path keeps the query disabled. */
+export function useWebQuery<S extends Schema.Decoder<unknown>>(
   key: readonly unknown[],
   path: string | null,
-  { enabled = true, ...options }: Omit<UseQueryOptions<T, Error>, "queryKey" | "queryFn" | "enabled"> & {
+  schema: S,
+  { enabled = true, ...options }: Omit<UseQueryOptions<S["Type"], WebApiError>, "queryKey" | "queryFn" | "enabled"> & {
     enabled?: boolean;
   } = {},
 ) {
-  const { authedRequest } = useAuth();
-  return useQuery<T, Error>({
+  const runtime = useAppRuntime();
+  return useQuery<S["Type"], WebApiError>({
     queryKey: key,
-    queryFn: async () => {
-      if (path === null) throw new Error("This request has no path.");
-      return await authedRequest<T>(path);
-    },
+    queryFn: ({ signal }) => runtime.runPromise(WebApi.use((api) => api.get(path ?? "", schema)), { signal }),
     enabled: path !== null && enabled,
     ...options,
   });
 }
 
-export function useWebMutation<TData, TVariables>(
-  mutation: (variables: TVariables, request: AuthedRequest) => Promise<TData>,
-  options: UseMutationOptions<TData, Error, TVariables> & {
+/** Runs `mutation` as the signed-in user, then invalidates `invalidateQueryKeys`. */
+export function useWebMutation<TData, TVariables = void>(
+  mutation: (variables: TVariables) => Effect.Effect<TData, WebApiError | InvalidInput, WebApi>,
+  options: UseMutationOptions<TData, WebApiError | InvalidInput, TVariables> & {
     invalidateQueryKeys?: ReadonlyArray<readonly unknown[]>;
   } = {},
 ) {
-  const { authedRequest } = useAuth();
+  const runtime = useAppRuntime();
   const queryClient = useQueryClient();
   const { invalidateQueryKeys = [], onSuccess, ...mutationOptions } = options;
-  return useMutation<TData, Error, TVariables>({
-    mutationFn: async (variables) => await mutation(variables, authedRequest),
+  return useMutation<TData, WebApiError | InvalidInput, TVariables>({
+    mutationFn: (variables) => runtime.runPromise(mutation(variables)),
     ...mutationOptions,
     onSuccess: async (...args) => {
       await Promise.all(invalidateQueryKeys.map(async (queryKey) => {

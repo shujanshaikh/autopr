@@ -21,6 +21,7 @@ import { SafeAreaProvider } from "react-native-safe-area-context";
 import { AuthProvider, useAuth } from "./auth/AuthProvider";
 import { configError, mobileConfig } from "./config";
 import { useAppTheme } from "./hooks/useAppTheme";
+import { RuntimeProvider } from "./runtime";
 import { AddProjectScreen } from "./screens/AddProjectScreen";
 import { BranchesScreen } from "./screens/BranchesScreen";
 import { ChangesScreen } from "./screens/ChangesScreen";
@@ -317,11 +318,13 @@ function AppContent() {
 
 export default function App() {
   return (
-    <GestureHandlerRootView style={styles.app}>
-      <AppThemeProvider>
-        <AppContent />
-      </AppThemeProvider>
-    </GestureHandlerRootView>
+    <RuntimeProvider>
+      <GestureHandlerRootView style={styles.app}>
+        <AppThemeProvider>
+          <AppContent />
+        </AppThemeProvider>
+      </GestureHandlerRootView>
+    </RuntimeProvider>
   );
 }
 
