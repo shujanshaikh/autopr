@@ -494,11 +494,6 @@ export const createTurn = mutation({
     );
 
     if (existingAssistant) {
-      if (!thread.currentRunId) {
-        await ctx.db.patch(thread._id, {
-          runReservation: { assistantMessageId: existingAssistant.messageId, expiresAt: Date.now() + RUN_RESERVATION_MS },
-        });
-      }
       return existingAssistant.messageId;
     }
 

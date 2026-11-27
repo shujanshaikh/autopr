@@ -823,7 +823,10 @@ export const markRunStarted = mutation({
     const thread = await requireOwnedThread(ctx, args.threadId);
 
     const now = Date.now();
-    if (args.assistantMessageId !== undefined && thread.runReservation?.assistantMessageId !== args.assistantMessageId) {
+    const ownReservation = args.assistantMessageId !== undefined
+      && thread.runReservation?.assistantMessageId === args.assistantMessageId;
+    if (thread.lastFinishedRunId === args.runId) {
+      if (ownReservation) await ctx.db.patch(thread._id, { runReservation: undefined });
       return null;
     }
 
@@ -840,7 +843,7 @@ export const markRunStarted = mutation({
     }
 
     await ctx.db.patch(thread._id, {
-      runReservation: undefined,
+      ...(ownReservation ? { runReservation: undefined } : {}),
       currentRunId: args.runId,
       currentRunTransport: "task",
       isLive: true,
@@ -870,7 +873,7 @@ async function applyRunIssue(
     return null;
   }
 
-  await endRun(ctx, thread, { agentRunIssue: boundedRunIssue(issue), workflowIssue: undefined });
+  await endRun(ctx, thread, { agentRunIssue: boundedRunIssue(issue), workflowIssue: undefined, lastFinishedRunId: issue.runId });
   return autopilotFollowUp(thread, { runId: issue.runId, outcome: "failed", canPublish: false });
 }
 
@@ -942,9 +945,15 @@ async function applyRunFinished(
   const followUp = run
     ? autopilotFollowUp(thread, { ...run, outcome: run.outcome ?? "failed", canPublish: !isGitLeaseActive(thread, now) })
     : null;
-  await endRun(ctx, thread, followUp?.automatic
-    ? { gitMutationId: autopilotPublishOperationId(followUp.runId), gitMutationAction: "commit_push", gitMutationStartedAt: now }
-    : {});
+  await endRun(ctx, thread, {
+    ...(run ? { lastFinishedRunId: run.runId } : {}),
+    ...(run?.assistantMessageId && thread.runReservation?.assistantMessageId === run.assistantMessageId
+      ? { runReservation: undefined }
+      : {}),
+    ...(followUp?.automatic
+      ? { gitMutationId: autopilotPublishOperationId(followUp.runId), gitMutationAction: "commit_push" as const, gitMutationStartedAt: now }
+      : {}),
+  });
   return followUp;
 }
 

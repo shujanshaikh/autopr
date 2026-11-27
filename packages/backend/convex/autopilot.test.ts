@@ -4,7 +4,13 @@ import { observe, setEnabled, settleWake, threadsForPullRequest } from "./autopi
 import { fakeDb, handlerOf } from "./lib/fakeDb.test-helper";
 import { AUTOPR_SERVER_ISSUER, AUTOPR_SERVER_SUBJECT } from "./lib/serverIdentity";
 import { createTurn } from "./messages";
-import { beginGitOperation, markPullRequestCreated, markRunFinishedFromAgentInternal, markRunStarted } from "./threads";
+import {
+  beginGitOperation,
+  markPullRequestCreated,
+  markRunFinished,
+  markRunFinishedFromAgentInternal,
+  markRunStarted,
+} from "./threads";
 
 const created = handlerOf(markPullRequestCreated);
 const lookup = handlerOf(threadsForPullRequest);
@@ -15,6 +21,7 @@ const started = handlerOf(markRunStarted);
 const finished = handlerOf(markRunFinishedFromAgentInternal);
 const turn = handlerOf(createTurn);
 const beginGit = handlerOf(beginGitOperation);
+const finishedByUser = handlerOf(markRunFinished);
 
 function context() {
   const { db, rows } = fakeDb({
@@ -31,6 +38,8 @@ function context() {
   };
 }
 
+const cursorOf = (thread: () => Record<string, unknown>) =>
+  String((thread().autopilot as { feedbackCursor?: string } | undefined)?.feedbackCursor);
 const ciFailed = { status: "needs_fix", reason: "ci" } as const;
 const ciWake = { kind: "ci", key: "ci:a1" } as const;
 const grant = { threadId: "thread-1", assistantMessageId: "assistant-1", tokenHash: "hash" };
@@ -65,13 +74,13 @@ describe("autopilot", () => {
     const { owner, thread } = context();
     await created(owner, { threadId: "thread-1", branch: "feature", url: "u", number: 7 });
     thread().currentRunId = "run-user";
-    expect(await observed(owner, { threadId: "thread-1", headSha: "a1", readiness: ciFailed, candidates: [ciWake] }))
+    expect(await observed(owner, { threadId: "thread-1", feedbackCursor: cursorOf(thread), headSha: "a1", readiness: ciFailed, candidates: [ciWake] }))
       .toEqual({ action: "queue" });
     expect(thread().autopilot).toMatchObject({ readiness: ciFailed });
     expect(await finished(owner, { ...grant, runId: "run-user", outcome: "succeeded" }))
       .toMatchObject({ threadId: "thread-1", authorId: "owner", pullRequestKey: "acme/app#7", runId: "run-user", automatic: false });
     expect(thread().gitMutationId).toBeUndefined();
-    expect(await observed(owner, { threadId: "thread-1", headSha: "a1", readiness: ciFailed, candidates: [ciWake] }))
+    expect(await observed(owner, { threadId: "thread-1", feedbackCursor: cursorOf(thread), headSha: "a1", readiness: ciFailed, candidates: [ciWake] }))
       .toEqual({ action: "start", wake: ciWake });
   });
 
@@ -80,7 +89,7 @@ describe("autopilot", () => {
     await created(owner, { threadId: "thread-1", branch: "feature", url: "u", number: 7 });
     const cursor = thread().autopilot;
     const review = { kind: "review", key: "review:c1", feedbackCursor: "2030-01-01T00:00:00Z" } as const;
-    await observed(owner, { threadId: "thread-1", headSha: "a1", readiness: ciFailed, candidates: [review] });
+    await observed(owner, { threadId: "thread-1", feedbackCursor: cursorOf(thread), headSha: "a1", readiness: ciFailed, candidates: [review] });
     expect(await settled(owner, { threadId: "thread-1", key: review.key, outcome: "busy" })).toEqual({ idle: true });
     expect(thread().autopilot).toMatchObject({ pendingWake: true, turns: 0, handledWakeKeys: [] });
     expect(thread().autopilot).toMatchObject({ feedbackCursor: (cursor as { feedbackCursor: string }).feedbackCursor });
@@ -89,7 +98,7 @@ describe("autopilot", () => {
   it("claims the automatic turn with its message and reserves the Git lease for publishing only on success", async () => {
     const { owner, thread } = context();
     await created(owner, { threadId: "thread-1", branch: "feature", url: "u", number: 7 });
-    await observed(owner, { threadId: "thread-1", headSha: "a1", readiness: ciFailed, candidates: [ciWake] });
+    await observed(owner, { threadId: "thread-1", feedbackCursor: cursorOf(thread), headSha: "a1", readiness: ciFailed, candidates: [ciWake] });
     await turn(owner, { ...autoTurn, automatic: { wakeKey: ciWake.key, feedbackCursor: "2030-01-01T00:00:00Z" } });
     expect(thread().autopilot).toMatchObject({ automaticAssistantMessageId: "assistant-auto", feedbackCursor: "2030-01-01T00:00:00Z" });
     await started(owner, { threadId: "thread-1", runId: "run-auto" });
@@ -101,9 +110,9 @@ describe("autopilot", () => {
   });
 
   it("refuses an automatic turn after the user turns autopilot off", async () => {
-    const { owner } = context();
+    const { owner, thread } = context();
     await created(owner, { threadId: "thread-1", branch: "feature", url: "u", number: 7 });
-    await observed(owner, { threadId: "thread-1", headSha: "a1", readiness: ciFailed, candidates: [ciWake] });
+    await observed(owner, { threadId: "thread-1", feedbackCursor: cursorOf(thread), headSha: "a1", readiness: ciFailed, candidates: [ciWake] });
     await toggled(owner, { threadId: "thread-1", enabled: false });
     await expect(turn(owner, { ...autoTurn, automatic: { wakeKey: ciWake.key } })).rejects.toThrow();
   });
@@ -111,7 +120,7 @@ describe("autopilot", () => {
   it("does not publish over another Git operation's lease", async () => {
     const { owner, thread } = context();
     await created(owner, { threadId: "thread-1", branch: "feature", url: "u", number: 7 });
-    await observed(owner, { threadId: "thread-1", headSha: "a1", readiness: ciFailed, candidates: [ciWake] });
+    await observed(owner, { threadId: "thread-1", feedbackCursor: cursorOf(thread), headSha: "a1", readiness: ciFailed, candidates: [ciWake] });
     await turn(owner, { ...autoTurn, automatic: { wakeKey: ciWake.key } });
     Object.assign(thread(), { gitMutationId: "manual", gitMutationStartedAt: Date.now() });
     expect(await finished(owner, { ...autoGrant, runId: "run-auto", outcome: "succeeded" })).toBeNull();
@@ -121,7 +130,7 @@ describe("autopilot", () => {
   it("does not publish or re-wake after a user stops an automatic run", async () => {
     const { owner, thread } = context();
     await created(owner, { threadId: "thread-1", branch: "feature", url: "u", number: 7 });
-    await observed(owner, { threadId: "thread-1", headSha: "a1", readiness: ciFailed, candidates: [ciWake] });
+    await observed(owner, { threadId: "thread-1", feedbackCursor: cursorOf(thread), headSha: "a1", readiness: ciFailed, candidates: [ciWake] });
     await turn(owner, { ...autoTurn, automatic: { wakeKey: ciWake.key } });
     expect(await finished(owner, { ...autoGrant, runId: "run-auto", outcome: "cancelled" })).toBeNull();
     expect(thread().gitMutationId).toBeUndefined();
@@ -138,12 +147,13 @@ describe("autopilot", () => {
   it("ignores a late start for an automatic turn that already finished, and a stale wake after a toggle", async () => {
     const { owner, thread } = context();
     await created(owner, { threadId: "thread-1", branch: "feature", url: "u", number: 7 });
-    await observed(owner, { threadId: "thread-1", headSha: "a1", readiness: ciFailed, candidates: [ciWake] });
+    await observed(owner, { threadId: "thread-1", feedbackCursor: cursorOf(thread), headSha: "a1", readiness: ciFailed, candidates: [ciWake] });
     await turn(owner, { ...autoTurn, automatic: { wakeKey: ciWake.key } });
     expect(await finished(owner, { ...autoGrant, runId: "run-auto", outcome: "succeeded" })).toMatchObject({ automatic: true });
     await started(owner, { threadId: "thread-1", runId: "run-auto", assistantMessageId: "assistant-auto" });
     expect(thread().currentRunId).toBeUndefined();
-    await observed(owner, { threadId: "thread-1", headSha: "a1", readiness: ciFailed, candidates: [{ kind: "ci", key: "ci:a2" }] });
+    expect(thread().runReservation).toBeUndefined();
+    await observed(owner, { threadId: "thread-1", feedbackCursor: cursorOf(thread), headSha: "a1", readiness: ciFailed, candidates: [{ kind: "ci", key: "ci:a2" }] });
     Object.assign(thread(), { gitMutationId: undefined, gitMutationStartedAt: undefined });
     await toggled(owner, { threadId: "thread-1", enabled: false });
     await toggled(owner, { threadId: "thread-1", enabled: true });
@@ -151,12 +161,29 @@ describe("autopilot", () => {
       .rejects.toThrow();
   });
 
+  it("ignores an observation made before a toggle reset the cursor", async () => {
+    const { owner, thread } = context();
+    await created(owner, { threadId: "thread-1", branch: "feature", url: "u", number: 7 });
+    const before = cursorOf(thread);
+    (thread().autopilot as { feedbackCursor: string }).feedbackCursor = "2031-01-01T00:00:00.000Z";
+    expect(await observed(owner, { threadId: "thread-1", feedbackCursor: before, headSha: "a1", readiness: ciFailed, candidates: [ciWake] }))
+      .toEqual({ action: "none" });
+  });
+
+  it("keeps a newer turn's reservation when an older run is reconciled late", async () => {
+    const { owner, thread } = context();
+    await turn(owner, userTurn("user-1"));
+    await finishedByUser(owner, { threadId: "thread-1", runId: "run-old" });
+    await started(owner, { threadId: "thread-1", runId: "run-new", assistantMessageId: "assistant-for-user-1" });
+    expect(thread()).toMatchObject({ currentRunId: "run-new" });
+  });
+
   it("stops waking when the user turns autopilot off", async () => {
-    const { owner, server } = context();
+    const { owner, server, thread } = context();
     await created(owner, { threadId: "thread-1", branch: "feature", url: "u", number: 7 });
     await toggled(owner, { threadId: "thread-1", enabled: false });
     expect(await lookup(server, { repository: "acme/app", number: 7 })).toEqual([]);
-    expect(await observed(owner, { threadId: "thread-1", headSha: "a1", readiness: ciFailed, candidates: [ciWake] }))
+    expect(await observed(owner, { threadId: "thread-1", feedbackCursor: cursorOf(thread), headSha: "a1", readiness: ciFailed, candidates: [ciWake] }))
       .toEqual({ action: "none" });
   });
 });

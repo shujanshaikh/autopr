@@ -35,6 +35,7 @@ export const threadsForPullRequest = query({
 export const observe = mutation({
   args: {
     threadId: v.string(),
+    feedbackCursor: v.string(),
     headSha: v.string(),
     readiness: pullRequestReadinessValidator,
     candidates: v.array(autopilotWakeCandidateValidator),
@@ -42,7 +43,7 @@ export const observe = mutation({
   handler: async (ctx, args) => {
     const thread = await requireOwnedThread(ctx, args.threadId);
     const state = thread.autopilot;
-    if (!state) return { action: "none" as const };
+    if (!state || state.feedbackCursor !== args.feedbackCursor) return { action: "none" as const };
     const decision = decideAutopilotWake(state, { ...args, runActive: Boolean(thread.currentRunId) });
     await ctx.db.patch(thread._id, {
       autopilot: observedAutopilotState(state, { ...args, decision, now: Date.now() }),

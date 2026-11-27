@@ -98,6 +98,7 @@ const attemptWake = Effect.fn("autopilot.attemptWake")(function* (threadId: stri
   const observed = observePullRequest(snapshot, thread.autopilot.feedbackCursor);
   const decision = yield* convex.mutation(api.autopilot.observe, {
     threadId,
+    feedbackCursor: thread.autopilot.feedbackCursor,
     headSha: observed.headSha,
     readiness: observed.readiness,
     candidates: observed.candidates,
