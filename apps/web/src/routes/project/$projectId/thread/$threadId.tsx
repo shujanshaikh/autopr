@@ -8,6 +8,7 @@ import { useConvexAuth, useQuery } from "convex/react";
 import { Suspense, useCallback, useEffect, useMemo, useState } from "react";
 
 import Loader from "#/components/loader";
+import { ThreadAutopilotStatus } from "#/components/thread/thread-autopilot-status";
 import { ThreadChat } from "#/components/thread/thread-chat";
 import { ThreadCommitButton } from "#/components/thread/thread-commit-button";
 import { ThreadGitStatusIndicator } from "#/components/thread/thread-git-status-indicator";
@@ -93,18 +94,21 @@ function ProjectThreadPageContent() {
   return (
     <div className="flex min-w-0 flex-1 flex-col overflow-hidden">
       <header className="relative z-10 flex h-12 shrink-0 items-center border-b border-[color:var(--project-strong-line)] bg-[color:var(--project-panel)]">
-        <div className="min-w-0 flex-1 pl-14 pr-2 lg:pl-0">
+        <div className="min-w-0 flex-1 pl-14 pr-2 lg:flex lg:items-center lg:pl-0">
           <p className="truncate text-sm font-medium text-foreground lg:hidden">
             {thread?.title ?? "Untitled conversation"}
           </p>
           {thread ? (
-            <ThreadGitStatusIndicator
-              projectId={projectId}
-              threadId={threadId}
-              thread={thread}
-              expectedBranch={threadUsesWorktree(thread) ? thread.featureBranch : undefined}
-              enabled={gitStatusEnabled}
-            />
+            <>
+              <ThreadGitStatusIndicator
+                projectId={projectId}
+                threadId={threadId}
+                thread={thread}
+                expectedBranch={threadUsesWorktree(thread) ? thread.featureBranch : undefined}
+                enabled={gitStatusEnabled}
+              />
+              <ThreadAutopilotStatus thread={thread} />
+            </>
           ) : null}
         </div>
 

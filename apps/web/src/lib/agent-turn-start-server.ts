@@ -1,0 +1,168 @@
+import "@tanstack/react-start/server-only";
+
+import { api } from "@autopr/backend/convex/_generated/api";
+import { r2KeyOf, stripAutoprMetadata } from "@autopr/shared/prompt-file-part";
+import { idempotencyKeys, tasks } from "@trigger.dev/sdk";
+import { convertToModelMessages, type UIMessage } from "ai";
+import { Effect, Option, Schema } from "effect";
+import { nanoid } from "nanoid";
+
+import { createAgentModelOptions } from "#/lib/agent-auth-server";
+import { revokeAgentModelGrant } from "#/lib/agent-auth-runtime-server";
+import { createAgentPersistenceGrant } from "#/lib/agent-persistence";
+import {
+  ApiError,
+  loadThread,
+  orApiError,
+  readySandbox,
+  resolveThreadWorkspace,
+} from "#/lib/api-route-server";
+import { sanitizeMessageForModelConversion, type StoredMessageRow, toUIMessage } from "#/lib/chat-messages";
+import { ConvexServer } from "#/lib/convex-server";
+import { loadThreadPullRequestCiContext } from "#/lib/pull-request-ci-server";
+import { resolveThreadModelRequest } from "#/lib/thread-agent-settings";
+import {
+  AGENT_IDEMPOTENCY_KEY_TTL,
+  AGENT_TASK_ID,
+  type AgentChatClientInput,
+  agentRunTags,
+  buildThreadRunContext,
+} from "#/lib/trigger-agent-contract";
+import { lookupTriggerAgentRun, reconcileThreadWithTriggerRun, triggerCall } from "#/lib/trigger-agent-run-server";
+import type { agentTask } from "#/trigger/agent";
+
+export class AgentModelUnavailable extends Schema.TaggedError<AgentModelUnavailable>()("AgentModelUnavailable", {
+  cause: Schema.Defect(),
+}) {}
+
+export type ThreadParams = { projectId: string; threadId: string };
+
+export interface AgentTurnInput extends AgentChatClientInput {
+  readonly message: UIMessage;
+}
+
+const RunMetadata = Schema.Struct({
+  userMessageId: Schema.optional(Schema.Unknown),
+  assistantMessageId: Schema.optional(Schema.Unknown),
+});
+
+const refreshR2FileUrlsForModel = Effect.fnUntraced(function* (message: UIMessage) {
+  const convex = yield* ConvexServer;
+  const parts = yield* Effect.forEach(message.parts, (part) => {
+    const key = r2KeyOf(part);
+    if (!key || part.type !== "file") return Effect.succeed(stripAutoprMetadata(part));
+    return Effect.map(convex.query(api.imageUploads.getUrl, { key }), (url) => stripAutoprMetadata({ ...part, url }));
+  }, { concurrency: "unbounded" });
+  return { ...message, parts };
+});
+
+export const startThreadAgentTurn = Effect.fn("startThreadAgentTurn")(function* (
+  request: Request,
+  params: ThreadParams,
+  input: AgentTurnInput,
+) {
+  const { projectId, threadId } = params;
+  const convex = yield* ConvexServer;
+
+  const [{ project, thread }, userSettings] = yield* Effect.all([
+    loadThread(params),
+    convex.query(api.userSettings.get, {}),
+  ], { concurrency: "unbounded" });
+  yield* readySandbox(project);
+
+  if (thread.currentRunId) {
+    const currentRunId = thread.currentRunId;
+    const lookup = yield* lookupTriggerAgentRun(currentRunId, params);
+    if (lookup.status === "found" && !lookup.run.isCompleted) {
+      const metadata = Schema.decodeUnknownOption(RunMetadata)(lookup.run.metadata ?? {});
+      if (Option.isSome(metadata) && metadata.value.userMessageId === input.message.id) {
+        const { assistantMessageId } = metadata.value;
+        return { runId: currentRunId, assistantMessageId: typeof assistantMessageId === "string" ? assistantMessageId : undefined };
+      }
+      return yield* new ApiError({ status: 409, code: "AGENT_RUN_ACTIVE", message: "An agent run is already active for this thread." });
+    }
+    yield* reconcileThreadWithTriggerRun(threadId, currentRunId, lookup.status === "found" ? lookup.run : null);
+  }
+
+  const [workspace, pullRequestCi] = yield* Effect.all([
+    resolveThreadWorkspace(projectId, thread).pipe(orApiError({
+      status: 409,
+      code: "THREAD_WORKSPACE_NOT_READY",
+      message: "Could not prepare the thread worktree.",
+    })),
+    loadThreadPullRequestCiContext({ project, thread }),
+  ], { concurrency: "unbounded" });
+
+  const requestedAssistantMessageId = nanoid();
+  const requestedModel = resolveThreadModelRequest(thread, input);
+  const model = yield* Effect.result(createAgentModelOptions(
+    request,
+    requestedModel.provider,
+    requestedModel.model,
+    requestedModel.reasoningEffort,
+    { taskId: AGENT_TASK_ID, contextId: `${projectId}:${threadId}:${requestedAssistantMessageId}` },
+  ));
+  if (model._tag === "Failure") return yield* new AgentModelUnavailable({ cause: model.failure });
+
+  const userMessage = input.message;
+  const run = yield* Effect.gen(function* () {
+    const persistenceGrant = yield* createAgentPersistenceGrant;
+    const [assistantMessageId, dbMessages] = yield* Effect.all([
+      convex.mutation(api.messages.createTurn, {
+        projectId,
+        threadId,
+        userMessage: { messageId: userMessage.id, parts: userMessage.parts, metadata: userMessage.metadata },
+        assistantMessageId: requestedAssistantMessageId,
+        agentPersistenceTokenHash: persistenceGrant.tokenHash,
+      }),
+      convex.action(api.messages.listByThreadHydrated, { threadId }),
+    ], { concurrency: "unbounded" });
+    const uiMessages: UIMessage[] = dbMessages.flatMap((message: StoredMessageRow) => {
+      const uiMessage = toUIMessage(message);
+      return uiMessage.role !== "assistant" || uiMessage.parts.length > 0 || uiMessage.id === assistantMessageId
+        ? [uiMessage]
+        : [];
+    });
+    const modelInputMessages = [
+      ...uiMessages,
+      ...(uiMessages.some((message) => message.id === userMessage.id) ? [] : [userMessage]),
+      ...(uiMessages.some((message) => message.id === assistantMessageId)
+        ? []
+        : [{ id: assistantMessageId, role: "assistant" as const, parts: [] }]),
+    ];
+    const messagesForModel = yield* Effect.forEach(modelInputMessages, refreshR2FileUrlsForModel, { concurrency: "unbounded" });
+    const sanitizedMessagesForModel = messagesForModel
+      .map(sanitizeMessageForModelConversion)
+      .filter((message) => message.id !== assistantMessageId || message.parts.length > 0);
+    const [modelMessages, idempotencyKey] = yield* Effect.all([
+      Effect.promise(() => convertToModelMessages(sanitizedMessagesForModel)),
+      triggerCall(() => idempotencyKeys.create(["agent", threadId, assistantMessageId], { scope: "global" })),
+    ], { concurrency: "unbounded" });
+    const started = yield* triggerCall(() => tasks.trigger<typeof agentTask>(
+      AGENT_TASK_ID,
+      {
+        messages: modelMessages,
+        options: {
+          ...buildThreadRunContext({ project, thread, userSettings, workspace, pullRequestCi }),
+          assistantMessageId,
+          persistenceToken: persistenceGrant.token,
+          model: model.success,
+        },
+      },
+      {
+        idempotencyKey,
+        idempotencyKeyTTL: AGENT_IDEMPOTENCY_KEY_TTL,
+        tags: agentRunTags(params),
+        metadata: { projectId, threadId, userMessageId: userMessage.id, assistantMessageId },
+      },
+    ));
+    return { id: started.id, assistantMessageId };
+  }).pipe(
+    Effect.onError(() => revokeAgentModelGrant(model.success).pipe(
+      Effect.catch((error) => Effect.logError("Could not revoke the agent model grant", error)),
+    )),
+  );
+
+  yield* convex.mutation(api.threads.markRunStarted, { threadId, runId: run.id });
+  return { runId: run.id, assistantMessageId: run.assistantMessageId };
+});

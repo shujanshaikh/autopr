@@ -13,6 +13,7 @@ import type { ThreadPullRequestCiContext } from "#/lib/pull-request-ci";
 
 export const AGENT_TASK_ID = "autopr-agent";
 export const AGENT_CHAT_TASK_ID = "autopr-chat-agent";
+export const AUTOPILOT_TASK_ID = "autopr-autopilot";
 export const AGENT_CHAT_OPERATION_HEADER = "x-autopr-agent-chat-operation";
 export const AGENT_STREAM_ID = "assistant-ui";
 export const AGENT_IDEMPOTENCY_KEY_TTL = "2h";

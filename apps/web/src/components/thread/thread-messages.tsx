@@ -1,4 +1,5 @@
 import type { GitChangedFile } from "@autopr/backend/convex/lib/gitStatus";
+import { isAutopilotWakeMetadata } from "@autopr/backend/convex/lib/autopilot";
 import {
   Collapsible,
   CollapsibleContent,
@@ -728,6 +729,9 @@ export function ThreadMessages({
                   isUser && "group/user-message relative",
                 )}
               >
+                {isUser && isAutopilotWakeMetadata(message.metadata) ? (
+                  <p className="text-[11px] text-muted-foreground">Sent automatically by Autopr autopilot</p>
+                ) : null}
                 {imageFileItems.length > 0 ? (
                   <div className="flex max-w-full flex-row-reverse flex-wrap gap-2">
                     {imageFileItems.map((item) => {

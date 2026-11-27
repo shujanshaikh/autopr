@@ -17,6 +17,7 @@ import {
   requireUserId,
 } from "./lib/auth";
 import { deleteThreadData } from "./lib/cascadeDelete";
+import { autopilotFollowUp, initialAutopilotState } from "./lib/autopilot";
 import { boundedError } from "./lib/errors";
 import { gitStatusInvalidationReasonValidator, threadGitStatusValidator } from "./lib/gitStatus";
 import {
@@ -50,6 +51,8 @@ import {
   workspaceModeValidator,
 } from "./lib/threadWorktree";
 import { getUserSettingsForAuthor, projectDemoDefault, requireDemoAllowed } from "./lib/userSettings";
+
+type AutopilotFollowUp = ReturnType<typeof autopilotFollowUp>;
 
 const MAX_AGENT_SESSION_PERSISTENCE_GRANTS = 16;
 const MAX_THREAD_TITLE_LENGTH = 200;
@@ -856,7 +859,7 @@ async function applyRunIssue(
   }
 
   await endRun(ctx, thread, { agentRunIssue: boundedRunIssue(issue), workflowIssue: undefined });
-  return null;
+  return autopilotFollowUp(thread, issue.runId);
 }
 
 export const recordAgentRunIssue = mutation({
@@ -867,7 +870,8 @@ export const recordAgentRunIssue = mutation({
   handler: async (ctx, args) => {
     const thread = await requireOwnedThread(ctx, args.threadId);
 
-    return await applyRunIssue(ctx, thread, args.issue);
+    await applyRunIssue(ctx, thread, args.issue);
+    return null;
   },
 });
 
@@ -895,7 +899,7 @@ export const recordAgentRunIssueFromAgent = action({
     persistenceToken: v.string(),
     issue: runIssueValidator,
   },
-  handler: async (ctx, args): Promise<null> => {
+  handler: async (ctx, args): Promise<AutopilotFollowUp> => {
     return await ctx.runMutation(internal.threads.recordAgentRunIssueFromAgentInternal, {
       threadId: args.threadId,
       assistantMessageId: args.assistantMessageId,
@@ -915,7 +919,7 @@ async function applyRunFinished(
   }
 
   await endRun(ctx, thread);
-  return null;
+  return runId ? autopilotFollowUp(thread, runId) : null;
 }
 
 export const markRunFinished = mutation({
@@ -926,7 +930,8 @@ export const markRunFinished = mutation({
   handler: async (ctx, args) => {
     const thread = await requireOwnedThread(ctx, args.threadId);
 
-    return await applyRunFinished(ctx, thread, args.runId);
+    await applyRunFinished(ctx, thread, args.runId);
+    return null;
   },
 });
 
@@ -952,7 +957,7 @@ export const markRunFinishedFromAgent = action({
     persistenceToken: v.string(),
     runId: v.string(),
   },
-  handler: async (ctx, args): Promise<null> => {
+  handler: async (ctx, args): Promise<AutopilotFollowUp> => {
     return await ctx.runMutation(internal.threads.markRunFinishedFromAgentInternal, {
       threadId: args.threadId,
       assistantMessageId: args.assistantMessageId,
@@ -1357,9 +1362,17 @@ export const markPullRequestCreated = mutation({
   },
   handler: async (ctx, args) => {
     const thread = await requireOwnedThread(ctx, args.threadId);
+    const project = await requireOwnedProject(ctx, thread.projectId, thread.authorId);
     const now = Date.now();
+    const autopilot = initialAutopilotState({
+      enabled: true,
+      repository: thread.githubPullRequestBaseRepository ?? project.repoFullName,
+      pullRequestNumber: args.number,
+      now,
+    });
 
     await ctx.db.patch(thread._id, {
+      autopilot: thread.autopilot?.pullRequestKey === autopilot.pullRequestKey ? thread.autopilot : autopilot,
       pullRequestStatus: "created",
       pullRequestUrl: args.url,
       pullRequestNumber: args.number,

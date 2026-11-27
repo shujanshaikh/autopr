@@ -1,3 +1,4 @@
+import { isAutopilotWakeMetadata } from "@autopr/backend/convex/lib/autopilot";
 import {
   contextTokensFromUsage,
   formatRecordingDuration,
@@ -641,6 +642,9 @@ function ThreadMessageView({
           ) : null)}
         </View>
         <View style={styles.messageMeta}>
+          {isAutopilotWakeMetadata(message.metadata) ? (
+            <Text style={[styles.timestamp, { color: theme.faint }]}>Sent automatically by Autopr autopilot</Text>
+          ) : null}
           {timestamp ? <Text style={[styles.timestamp, { color: theme.faint }]}>{timestamp}</Text> : null}
           {copyText ? (
             <Pressable accessibilityLabel="Copy message" onPress={() => void Clipboard.setStringAsync(copyText)} style={styles.copyButton}>

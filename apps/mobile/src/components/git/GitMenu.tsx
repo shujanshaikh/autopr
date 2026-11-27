@@ -1,5 +1,9 @@
+import { api } from "@autopr/backend/convex/_generated/api";
+import { autopilotStatus } from "@autopr/backend/convex/lib/autopilot";
 import type { ThreadGitAction } from "@autopr/backend/convex/lib/threadGitActions";
+import { useMutation, useQuery } from "convex/react";
 import {
+  Bot,
   CircleArrowDown,
   CircleArrowOutUpRight,
   CircleArrowUp,
@@ -111,6 +115,8 @@ function GitMenuBody({
   const theme = useAppTheme();
   const insets = useSafeAreaInsets();
   const git = useThreadGit(projectId, threadId);
+  const thread = useQuery(api.threads.get, { threadId });
+  const setAutopilot = useMutation(api.autopilot.setEnabled);
   const [pending, setPending] = useState(false);
   const [actionError, setActionError] = useState<string | null>(null);
 
@@ -176,6 +182,22 @@ function GitMenuBody({
               : blockedReason ?? availability.reason ?? "Ready to run"}
             title={resolution.primaryLabel}
           />
+
+          {thread?.pullRequestNumber !== undefined ? (
+            <MenuRow
+              disabled={pending}
+              icon={Bot}
+              onPress={() => {
+                setActionError(null);
+                void setAutopilot({ threadId, enabled: !thread.autopilot?.enabled }).catch((error: unknown) =>
+                  setActionError(error instanceof Error ? error.message : "Could not change autopilot."));
+              }}
+              subtitle={thread.autopilot?.enabled
+                ? `${autopilotStatus(thread.autopilot)?.label ?? "Watching"} · Tap to turn off`
+                : "CI failures, review comments and conflicts wake this thread"}
+              title={thread.autopilot?.enabled ? "Autopilot on" : "Turn on autopilot"}
+            />
+          ) : null}
 
           <MenuRow
             icon={MessageSquareText}

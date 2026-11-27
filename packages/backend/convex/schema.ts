@@ -2,6 +2,7 @@ import { defineSchema, defineTable } from "convex/server";
 import { v } from "convex/values";
 
 import { messageRoleValidator, runIssueValidator } from "./lib/agentRun";
+import { autopilotStateValidator } from "./lib/autopilot";
 import { gitStatusInvalidationReasonValidator, threadGitStatusValidator } from "./lib/gitStatus";
 import {
   gitMutationActionValidator,
@@ -203,11 +204,13 @@ export default defineSchema({
     gitStatus: v.optional(threadGitStatusValidator),
     gitStatusInvalidatedAt: v.optional(v.number()),
     gitStatusInvalidationReason: v.optional(gitStatusInvalidationReasonValidator),
+    autopilot: v.optional(autopilotStateValidator),
   })
     .index("by_thread_id", ["threadId"])
     .index("by_project", ["projectId"])
     .index("by_author", ["authorId"])
-    .index("by_author_project", ["authorId", "projectId"]),
+    .index("by_author_project", ["authorId", "projectId"])
+    .index("by_autopilot_pull_request", ["autopilot.pullRequestKey"]),
 
   gitOperations: defineTable({
     operationId: v.string(),

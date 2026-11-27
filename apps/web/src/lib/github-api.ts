@@ -366,6 +366,24 @@ const EmailsBody = Schema.Array(Schema.Struct({
 
 const ErrorBody = Schema.Struct({ message: Schema.String });
 
+const ReviewThreadsBody = Schema.Struct({
+  data: Schema.Struct({
+    repository: Schema.Struct({
+      pullRequest: Schema.Struct({
+        reviewThreads: Schema.Struct({
+          nodes: Schema.Array(Schema.Struct({ isResolved: Schema.Boolean, isOutdated: Schema.Boolean })),
+        }),
+      }),
+    }),
+  }),
+});
+
+const REVIEW_THREADS_QUERY = `query($owner: String!, $repo: String!, $number: Int!) {
+  repository(owner: $owner, name: $repo) {
+    pullRequest(number: $number) { reviewThreads(first: 100) { nodes { isResolved isOutdated } } }
+  }
+}`;
+
 const GITHUB_API = "https://api.github.com";
 const GITHUB_API_VERSION = "2022-11-28";
 const MAX_ITEMS = 500;
@@ -495,6 +513,7 @@ export class GithubApi extends Context.Service<GithubApi, {
   checkRunLogs(token: Token, owner: string, repo: string, checkRunId: number): Effect.Effect<string, GithubApiError | GithubRequestError>;
   pullRequestFiles(token: Token, owner: string, repo: string, number: number, headSha: string): Effect.Effect<GithubPullRequestFile[], GithubApiError | GithubRequestError>;
   pullRequestTimeline(token: Token, owner: string, repo: string, number: number): Effect.Effect<GithubPullRequestTimelineItem[], GithubApiError | GithubRequestError>;
+  unresolvedReviewThreads(token: Token, owner: string, repo: string, number: number): Effect.Effect<number, GithubApiError | GithubRequestError>;
   pullRequestForBranch(
     token: Token,
     owner: string,
@@ -866,6 +885,24 @@ export class GithubApi extends Context.Service<GithubApi, {
       return items.sort((left, right) => left.createdAt.localeCompare(right.createdAt));
     });
 
+    const unresolvedReviewThreads = Effect.fn("GithubApi.unresolvedReviewThreads")(function* (
+      token: Token,
+      owner: string,
+      repo: string,
+      number: number,
+    ) {
+      const { data } = yield* json(
+        token,
+        HttpClientRequest.post(`${GITHUB_API}/graphql`).pipe(HttpClientRequest.bodyJsonUnsafe({
+          query: REVIEW_THREADS_QUERY,
+          variables: { owner, repo, number },
+        })),
+        ReviewThreadsBody,
+      );
+      return data.data.repository.pullRequest.reviewThreads.nodes
+        .filter((thread) => !thread.isResolved && !thread.isOutdated).length;
+    });
+
     const pullRequestForBranch = Effect.fn("GithubApi.pullRequestForBranch")(function* (
       token: Token,
       owner: string,
@@ -974,6 +1011,7 @@ export class GithubApi extends Context.Service<GithubApi, {
       checkRunLogs,
       pullRequestFiles,
       pullRequestTimeline,
+      unresolvedReviewThreads,
       pullRequestForBranch,
       createPullRequest,
       requireWriteAccess,

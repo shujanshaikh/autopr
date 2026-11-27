@@ -4,6 +4,8 @@ import { streamText } from "ai";
 import { Cause, Effect, Exit, Predicate, Schema, Stream } from "effect";
 
 import { revokeAgentModelGrant } from "#/lib/agent-auth-runtime-server";
+import type { AutopilotRunFinished } from "#/lib/autopilot-server";
+import { triggerAutopilotAfterRun } from "#/lib/autopilot-trigger";
 import { agentRunIssueFromError } from "#/lib/agent-run-issue";
 import { makeAgentTurn, makeAgentTurnTools } from "#/lib/agent-turn";
 import { finalizeAgentUIMessageStream } from "#/lib/agent-ui-stream";
@@ -39,8 +41,16 @@ const isAbortError = (error: unknown, depth = 0): boolean =>
 
 const isCancellation = (cause: Cause.Cause<unknown>) => Cause.hasInterrupts(cause) || isAbortError(Cause.squash(cause));
 
+const continueAutopilot = (runId: string) => (followUp: Omit<AutopilotRunFinished, "runId"> | null) =>
+  followUp
+    ? Effect.tryPromise(() => triggerAutopilotAfterRun({ ...followUp, runId })).pipe(
+        Effect.catch((error) => Effect.logError("Failed to continue autopilot after the run", error)),
+      )
+    : Effect.void;
+
 const markRunFinished = (options: AgentTaskOptions, runId: string) =>
   AgentConvex.use((convex) => convex.action(api.threads.markRunFinishedFromAgent, { ...grantArgs(options), runId })).pipe(
+    Effect.flatMap(continueAutopilot(runId)),
     Effect.catchTag("PersistenceGrantInvalid", () => Effect.void),
   );
 
@@ -50,6 +60,7 @@ const describedFailure = (error: unknown): unknown =>
 const recordRunIssue = Effect.fn("recordRunIssue")(function* (options: AgentTaskOptions, error: unknown, run: AgentRunAttempt) {
   const issue = yield* agentRunIssueFromError(describedFailure(error), run.runId, run.attempt);
   return yield* AgentConvex.use((convex) => convex.action(api.threads.recordAgentRunIssueFromAgent, { ...grantArgs(options), issue })).pipe(
+    Effect.flatMap(continueAutopilot(run.runId)),
     Effect.as(true),
     Effect.catchTag("PersistenceGrantInvalid", () => Effect.succeed(false)),
   );

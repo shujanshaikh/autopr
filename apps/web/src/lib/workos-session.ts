@@ -1,10 +1,12 @@
 import "@tanstack/react-start/server-only";
 
+import { AUTOPR_SERVER_SUBJECT } from "@autopr/backend/convex/lib/serverIdentity";
 import { getAuth } from "@workos/authkit-tanstack-react-start";
 import { Cache, Clock, Context, Duration, Effect, Exit, Layer, Option, Redacted, Schema } from "effect";
 import { HttpServerRequest } from "effect/http";
 import { createRemoteJWKSet, jwtVerify } from "jose";
 
+import { signServerToken } from "#/lib/server-token";
 import { WorkOSClient, WorkOSError } from "#/lib/workos-client";
 import {
   getWorkOSAccessTokenVerificationOptions,
@@ -123,6 +125,25 @@ export class WorkOSSession extends Context.Service<WorkOSSession, {
       accessToken,
       invalidateBearer: (token) => Cache.invalidate(bearerAuth, Redacted.value(token)),
     });
+  }));
+
+  static readonly layerOwner = (userId: string) => Layer.effect(WorkOSSession, Effect.gen(function* () {
+    const workos = yield* WorkOSClient;
+    const user = yield* Effect.cached(workos.use((client) => client.userManagement.getUser(userId)));
+    const accessToken = signServerToken(userId);
+    return WorkOSSession.of({
+      requireAuth: Effect.gen(function* () {
+        return { user: yield* user, accessToken: yield* accessToken, sessionId: "" } satisfies WorkOSAuth;
+      }),
+      accessToken,
+      invalidateBearer: () => Effect.void,
+    });
+  }));
+
+  static readonly layerServer = Layer.succeed(WorkOSSession, WorkOSSession.of({
+    requireAuth: Effect.fail(new Unauthorized()),
+    accessToken: signServerToken(AUTOPR_SERVER_SUBJECT),
+    invalidateBearer: () => Effect.void,
   }));
 
   static readonly layerTest = (auth: Option.Option<WorkOSAuth>) =>

@@ -1,0 +1,190 @@
+import { type Infer, v } from "convex/values";
+
+import type { Doc } from "../_generated/dataModel";
+
+export const AUTOPILOT_MAX_TURNS_PER_HEAD = 3;
+const MAX_HANDLED_WAKE_KEYS = 20;
+
+export const autopilotWakeKindValidator = v.union(v.literal("conflict"), v.literal("ci"), v.literal("review"));
+
+export const pullRequestReadinessValidator = v.union(
+  v.object({ status: v.literal("done") }),
+  v.object({ status: v.literal("closed") }),
+  v.object({ status: v.literal("waiting"), reason: v.union(v.literal("checks"), v.literal("mergeability")) }),
+  v.object({ status: v.literal("needs_fix"), reason: autopilotWakeKindValidator }),
+);
+
+export const autopilotWakeCandidateValidator = v.object({
+  kind: autopilotWakeKindValidator,
+  key: v.string(),
+  feedbackCursor: v.optional(v.string()),
+});
+
+export const autopilotStateValidator = v.object({
+  enabled: v.boolean(),
+  pullRequestKey: v.string(),
+  readiness: v.optional(pullRequestReadinessValidator),
+  headSha: v.optional(v.string()),
+  needsUser: v.optional(v.boolean()),
+  pendingWake: v.optional(v.boolean()),
+  handledWakeKeys: v.array(v.string()),
+  feedbackCursor: v.string(),
+  turns: v.number(),
+  turnsHeadSha: v.optional(v.string()),
+  automaticRunId: v.optional(v.string()),
+  updatedAt: v.number(),
+});
+
+export type AutopilotWakeKind = Infer<typeof autopilotWakeKindValidator>;
+export type PullRequestReadiness = Infer<typeof pullRequestReadinessValidator>;
+export type AutopilotWakeCandidate = Infer<typeof autopilotWakeCandidateValidator>;
+export type AutopilotState = Infer<typeof autopilotStateValidator>;
+
+export interface PullRequestSnapshot {
+  state: "open" | "closed" | "merged";
+  mergeable: boolean | null;
+  checks: { failed: number; pending: number };
+  unresolvedReviewThreads: number;
+  changesRequested: boolean;
+}
+
+export function pullRequestKey(repository: string, number: number) {
+  return `${repository.toLowerCase()}#${number}`;
+}
+
+export function parsePullRequestKey(key: string) {
+  const separator = key.lastIndexOf("#");
+  return { repository: key.slice(0, separator), number: Number(key.slice(separator + 1)) };
+}
+
+export function initialAutopilotState(options: {
+  enabled: boolean;
+  repository: string;
+  pullRequestNumber: number;
+  now: number;
+}): AutopilotState {
+  return {
+    enabled: options.enabled,
+    pullRequestKey: pullRequestKey(options.repository, options.pullRequestNumber),
+    handledWakeKeys: [],
+    feedbackCursor: new Date(options.now).toISOString(),
+    turns: 0,
+    updatedAt: options.now,
+  };
+}
+
+export function pullRequestReadiness(snapshot: PullRequestSnapshot): PullRequestReadiness {
+  if (snapshot.state === "merged") return { status: "done" };
+  if (snapshot.state === "closed") return { status: "closed" };
+  if (snapshot.mergeable === false) return { status: "needs_fix", reason: "conflict" };
+  if (snapshot.checks.failed > 0) return { status: "needs_fix", reason: "ci" };
+  if (snapshot.changesRequested || snapshot.unresolvedReviewThreads > 0) return { status: "needs_fix", reason: "review" };
+  if (snapshot.checks.pending > 0) return { status: "waiting", reason: "checks" };
+  if (snapshot.mergeable === null) return { status: "waiting", reason: "mergeability" };
+  return { status: "done" };
+}
+
+export function autopilotWakeCandidates(options: {
+  readiness: PullRequestReadiness;
+  headSha: string;
+  newestFeedback?: { id: string; createdAt: string };
+}): AutopilotWakeCandidate[] {
+  const { readiness, headSha, newestFeedback } = options;
+  const candidates: AutopilotWakeCandidate[] = [];
+  if (readiness.status === "needs_fix" && readiness.reason !== "review") {
+    candidates.push({ kind: readiness.reason, key: `${readiness.reason}:${headSha}` });
+  }
+  if (newestFeedback) {
+    candidates.push({ kind: "review", key: `review:${newestFeedback.id}`, feedbackCursor: newestFeedback.createdAt });
+  }
+  return candidates;
+}
+
+export type AutopilotDecision =
+  | { action: "none" }
+  | { action: "queue" }
+  | { action: "needs_user" }
+  | { action: "start"; wake: AutopilotWakeCandidate };
+
+export function decideAutopilotWake(state: AutopilotState, observation: {
+  headSha: string;
+  readiness: PullRequestReadiness;
+  candidates: readonly AutopilotWakeCandidate[];
+  runActive: boolean;
+}): AutopilotDecision {
+  if (!state.enabled || state.needsUser) return { action: "none" };
+  if (observation.readiness.status === "done" || observation.readiness.status === "closed") return { action: "none" };
+  const wake = observation.candidates.find((candidate) => !state.handledWakeKeys.includes(candidate.key));
+  if (!wake) return { action: "none" };
+  if (observation.runActive) return { action: "queue" };
+  const turnsOnHead = state.turnsHeadSha === observation.headSha ? state.turns : 0;
+  if (turnsOnHead >= AUTOPILOT_MAX_TURNS_PER_HEAD) return { action: "needs_user" };
+  return { action: "start", wake };
+}
+
+export function observedAutopilotState(state: AutopilotState, observation: {
+  headSha: string;
+  readiness: PullRequestReadiness;
+  decision: AutopilotDecision;
+  now: number;
+}): AutopilotState {
+  const { decision, headSha } = observation;
+  const headMoved = state.headSha !== undefined && state.headSha !== headSha;
+  const next: AutopilotState = {
+    ...state,
+    readiness: observation.readiness,
+    headSha,
+    needsUser: decision.action === "needs_user" || (state.needsUser && !headMoved) || undefined,
+    pendingWake: decision.action === "queue" || undefined,
+    updatedAt: observation.now,
+  };
+  if (decision.action !== "start") return next;
+  const turnsOnHead = state.turnsHeadSha === headSha ? state.turns : 0;
+  return {
+    ...next,
+    handledWakeKeys: [...state.handledWakeKeys, decision.wake.key].slice(-MAX_HANDLED_WAKE_KEYS),
+    feedbackCursor: decision.wake.feedbackCursor ?? state.feedbackCursor,
+    turns: turnsOnHead + 1,
+    turnsHeadSha: headSha,
+  };
+}
+
+export function autopilotFollowUp(thread: Doc<"threads">, runId: string) {
+  const state = thread.autopilot;
+  if (!state?.enabled) return null;
+  const automatic = state.automaticRunId === runId;
+  return automatic || state.pendingWake
+    ? { threadId: thread.threadId, authorId: thread.authorId, pullRequestKey: state.pullRequestKey, automatic }
+    : null;
+}
+
+export type AutopilotStatusTone = "neutral" | "success" | "warning" | "danger";
+
+const readinessLabels = {
+  done: { label: "Done", tone: "success" },
+  closed: { label: "Closed", tone: "neutral" },
+  checks: { label: "CI running", tone: "neutral" },
+  mergeability: { label: "Checking merge", tone: "neutral" },
+  conflict: { label: "Conflicts", tone: "warning" },
+  ci: { label: "CI failing", tone: "warning" },
+  review: { label: "Review open", tone: "warning" },
+} satisfies Record<string, { label: string; tone: AutopilotStatusTone }>;
+
+export function autopilotStatus(autopilot: AutopilotState | undefined): { label: string; tone: AutopilotStatusTone } | undefined {
+  if (!autopilot) return undefined;
+  if (!autopilot.enabled) return { label: "Autopilot off", tone: "neutral" };
+  if (autopilot.needsUser) return { label: "Needs you", tone: "danger" };
+  const readiness = autopilot.readiness;
+  if (!readiness) return { label: "Watching", tone: "neutral" };
+  return readiness.status === "done" || readiness.status === "closed"
+    ? readinessLabels[readiness.status]
+    : readinessLabels[readiness.reason];
+}
+
+export interface AutopilotWakeMetadata {
+  readonly autopilot: { readonly kind: AutopilotWakeKind; readonly headSha: string };
+}
+
+export function isAutopilotWakeMetadata(metadata: unknown): metadata is AutopilotWakeMetadata {
+  return typeof metadata === "object" && metadata !== null && "autopilot" in metadata;
+}

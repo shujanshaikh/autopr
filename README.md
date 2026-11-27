@@ -90,10 +90,24 @@ For production deploys, configure Vercel with:
 - `WORKOS_CLIENT_ID`, `WORKOS_API_KEY`, `WORKOS_COOKIE_PASSWORD`, and `WORKOS_REDIRECT_URI`: the WorkOS values for the same WorkOS environment used by the Convex deployment.
 - `TRIGGER_SECRET_KEY`: the Trigger.dev environment secret used by the Vercel routes to start, inspect, stream, and cancel agent runs.
 - Any app runtime secrets such as `AI_GATEWAY_API_KEY`, `DAYTONA_API_KEY`, `DAYTONA_API_URL`, and `E2B_API_KEY`.
-- `GITHUB_APP_ID` and `GITHUB_APP_PRIVATE_KEY`: the **Autopr** GitHub App with repository Contents read/write access. Configure it for installation on any account, disable webhooks, and leave all other optional permissions off. The private key may be GitHub's downloaded PKCS#1 PEM, PKCS#8 PEM, escaped-newline PEM, or base64-encoded PEM. Users install or configure Autopr from the GitHub connection and sandbox screens, selecting only the repositories they want Autopr to open. Sandbox Git commands use one-repository installation tokens instead of the user's broad OAuth token.
+- `GITHUB_APP_ID` and `GITHUB_APP_PRIVATE_KEY`: the **Autopr** GitHub App with repository Contents read/write access, plus read access to Checks, Commit statuses, Actions, Pull requests and Issues for PR autopilot. Configure it for installation on any account and see [PR autopilot](#pr-autopilot) for its webhook. The private key may be GitHub's downloaded PKCS#1 PEM, PKCS#8 PEM, escaped-newline PEM, or base64-encoded PEM. Users install or configure Autopr from the GitHub connection and sandbox screens, selecting only the repositories they want Autopr to open. Sandbox Git commands use one-repository installation tokens instead of the user's broad OAuth token.
 - Optionally, `DAYTONA_DOMAIN_ALLOW_LIST`: a comma-separated Daytona egress domain allow-list. If omitted, sandboxes have normal outbound internet access so the desktop browser works like a regular browser.
 
 Also make sure the Convex deployment itself has `WORKOS_CLIENT_ID`, `DAYTONA_API_KEY`, and `E2B_API_KEY` set, plus the provider URL or template overrides when customized. `WORKOS_CLIENT_ID` must match the WorkOS AuthKit client ID used by the web app. If the web bundle uses one WorkOS app but the Convex deployment was never deployed or has a different `WORKOS_CLIENT_ID`, the browser will reconnect but Convex will log `No auth provider found matching the given token`.
+
+### PR autopilot
+
+Threads that open a pull request keep working on it until CI is green, review is clean and there are no conflicts ([ADR 0005](docs/adr/0005-git-worktrees-and-pull-request-workflows.md)). To turn it on:
+
+1. Generate the server signing key once:
+
+   ```bash
+   node -e 'const {generateKeyPairSync}=require("crypto");const {privateKey,publicKey}=generateKeyPairSync("ec",{namedCurve:"P-256"});console.log(privateKey.export({type:"pkcs8",format:"pem"}).replace(/\n/g,"\\n"));console.log(JSON.stringify({keys:[{...publicKey.export({format:"jwk"}),alg:"ES256",use:"sig",kid:"autopr-server"}]}))'
+   ```
+
+   Set the first line as `AUTOPR_SERVER_JWT_PRIVATE_KEY` in Vercel and Trigger.dev, and the JSON line as `AUTOPR_SERVER_JWKS` on the Convex deployment.
+2. In the GitHub App settings, enable the webhook with URL `https://<your-app>/api/github/webhook`, a random secret, and these events: Check suite, Check run, Pull request, Pull request review, Pull request review comment, Pull request review thread, Issue comment. Set the same secret as `GITHUB_WEBHOOK_SECRET` in Vercel.
+3. Give the Trigger.dev environment `GITHUB_APP_ID` and `GITHUB_APP_PRIVATE_KEY` too: the autopilot task reads the PR, pushes fixes and starts turns from there.
 
 ### Trigger.dev agent runtime
 
