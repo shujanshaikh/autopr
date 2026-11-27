@@ -165,7 +165,6 @@ describe("E2B sandbox handles", () => {
     vi.clearAllMocks();
   });
 
-  /** A created sandbox's handle on `sdk`. */
   const created = (sdk: ReturnType<typeof sdkSandbox>) => Effect.gen(function* () {
     api.create.mockReturnValue(Effect.succeed(sdk));
     return yield* E2BSandboxes.use((e2b) => e2b.create({ provider: "e2b", name: "autopr-project-1" }));

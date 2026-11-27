@@ -35,7 +35,6 @@ function ChangeCount({
   );
 }
 
-/** Keep long absolute paths readable: last 2 segments only. */
 function shortDir(dir: string) {
   if (!dir) return "";
   const parts = dir.replace(/\\/g, "/").split("/").filter(Boolean);

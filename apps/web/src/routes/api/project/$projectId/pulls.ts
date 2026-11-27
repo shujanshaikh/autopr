@@ -21,7 +21,6 @@ import { GithubApi, GithubApiError } from "#/lib/github-api";
 import { currentUserGithubToken, GithubApp, safeErrorMessage } from "#/lib/github-oauth-server";
 import { checkoutPullRequestWorktree, openSandboxRepo } from "#/lib/sandbox-git-server";
 
-/** Maps GitHub API failures to what the caller may see; anything else uses `fallback`. */
 function pullRequestError(error: unknown, fallback: ApiFallback, conflictStatuses: readonly number[] = []) {
   if (!(error instanceof GithubApiError)) return toApiError(error, fallback);
   const status = error.status === 404 || error.status === 403 || conflictStatuses.includes(error.status) ? error.status : 502;
@@ -38,7 +37,6 @@ const openFailed = { status: 400, code: "PULL_REQUEST_OPEN_FAILED", message: "Co
 
 const invalid = (code: string, message: string) => new ApiError({ status: 400, code, message });
 
-/** The project's pull requests, or with `?number=` one pull request's detail, checks, files or timeline. */
 const readPullRequests = Effect.fn("readPullRequests")(function* (projectId: string) {
   const project = yield* loadProject(projectId);
   const token = yield* currentUserGithubToken;
@@ -79,7 +77,6 @@ const PullRequestAction = Schema.Struct({
   threadId: Schema.optional(Schema.String),
 });
 
-/** Resolves a pull request reference, or opens it as a thread (`create`) or on an existing one (`attach`). */
 const openPullRequest = Effect.fn("openPullRequest")(function* (projectId: string) {
   const input = yield* decodeBody(
     PullRequestAction,

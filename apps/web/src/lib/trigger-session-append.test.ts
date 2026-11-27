@@ -8,7 +8,6 @@ import { appendToTriggerSession, triggerSessionAppendRetryDelay } from "./trigge
 
 const appendUrl = "https://api.trigger.dev/realtime/v1/sessions/thread-1/in/append";
 
-/** Appends through `fetcher`, letting the test clock run through every backoff and timeout. */
 const append = (fetcher: typeof fetch, options: Partial<Parameters<typeof appendToTriggerSession>[0]> = {}) =>
   Effect.gen(function* () {
     const fiber = yield* Effect.forkChild(appendToTriggerSession({

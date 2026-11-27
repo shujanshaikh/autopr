@@ -25,10 +25,6 @@ const kindLabels: Record<ThreadGitStatus["kind"], string> = {
   remote_unavailable: "Remote unavailable",
 };
 
-/**
- * A healthy repository stays quiet — only deviations earn a colour, and the
- * colours come from the Framer palette rather than raw Tailwind hues.
- */
 type StatusTone = "quiet" | "info" | "attention" | "danger";
 
 const kindTones: Record<ThreadGitStatus["kind"], StatusTone> = {

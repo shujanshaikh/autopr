@@ -68,7 +68,6 @@ function Cross({ dark = false, className = "" }: { dark?: boolean; className?: s
 
 function ArrowButton({ href, tone = "accent", className = "", children }: { href: string; tone?: ArrowTone; className?: string; children: ReactNode }) {
   return (
-    // react-doctor-disable-next-line react-doctor/tanstack-start-no-anchor-element -- Auth endpoint intentionally performs a document navigation.
     <a href={href} className={`lp-arrow lp-arrow-${tone}${className ? ` ${className}` : ""}`}>
       {children}
     </a>
@@ -99,7 +98,6 @@ function Header() {
           ))}
         </nav>
         <div className="lp-header-actions">
-          {/* react-doctor-disable-next-line react-doctor/tanstack-start-no-anchor-element -- Auth endpoint intentionally performs a document navigation. */}
           <a href={signInHref} className="lp-signin">
             Sign in
           </a>
@@ -200,7 +198,6 @@ function WorkflowSection() {
           </div>
           <div className="lp-example-grid">
             {examples.map((example) => (
-              // react-doctor-disable-next-line react-doctor/tanstack-start-no-anchor-element -- Auth endpoint intentionally performs a document navigation.
               <a key={example.index} href={signInHref} className="lp-example">
                 <span className="lp-example-head">
                   <span>{example.index}</span>
@@ -292,11 +289,9 @@ function Footer() {
             <Link to="/dashboard" className="lp-footer-link">
               Open app
             </Link>
-            {/* react-doctor-disable-next-line react-doctor/tanstack-start-no-anchor-element -- Auth endpoint intentionally performs a document navigation. */}
             <a href={signInHref} className="lp-footer-link">
               Sign in
             </a>
-            {/* react-doctor-disable-next-line react-doctor/tanstack-start-no-anchor-element -- Auth endpoint intentionally performs a document navigation. */}
             <a href={signInHref} className="lp-footer-link">
               Get started
             </a>

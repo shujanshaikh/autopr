@@ -37,7 +37,6 @@ import { projectCheckedOutBranch } from "@autopr/backend/convex/lib/threadWorktr
 
 type Props = NativeStackScreenProps<RootStackParamList, "Settings">;
 
-/** Keeps the page short enough that sign out stays within easy reach. */
 const BILLING_ROW_LIMIT = 5;
 
 type CostRow = {
@@ -50,7 +49,6 @@ function costFor(row: CostRow) {
   return row.finalTotalPrice ?? row.latestTotalPrice;
 }
 
-/** Same rule as the web billing table: unknown stays unknown, and incomplete E2B history is a lower bound. */
 function costLabel(row: CostRow) {
   const cost = costFor(row);
   if (cost === undefined) return "Unknown";
@@ -69,7 +67,6 @@ export function SettingsScreen({ navigation }: Props) {
   const setLabs = useMutation(api.userSettings.setDemoRecordingExperimentEnabled);
   const codex = useWebQuery(["codex", "status"], "/api/codex/status", ProviderStatus);
   const disconnectCodex = useWebMutation(
-    // Only success matters; the body is the ChatGPT handler's own status.
     () => WebApi.use((api) => api.post("/api/codex/disconnect", undefined, Schema.Unknown)),
     { invalidateQueryKeys: [["codex", "status"]] },
   );

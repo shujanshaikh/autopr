@@ -16,7 +16,6 @@ export type AssistantTokenUsageMetadata = {
   cost: CodexUsageCost;
 };
 
-/** Per-tool call and tool-error counts across the parent and its sub-agents. */
 export type AssistantToolUsageMetadata = Record<string, { calls: number; errors: number }>;
 
 export interface AssistantUsageMetadata {
@@ -102,7 +101,6 @@ function addTokenUsage(
 function countToolUsage(steps: readonly AssistantUsageStep[]): AssistantToolUsageMetadata {
   const tools: AssistantToolUsageMetadata = {};
   for (const part of steps.flatMap((step) => step.content ?? [])) {
-    // Sandbox SDK tools report a failure as a FAILED result, not a tool error.
     const failed = part.type === "tool-error"
       || part.type === "tool-result" && parseSandboxToolText(part.output)?.ok === false;
     if (!part.toolName || (part.type !== "tool-call" && !failed)) continue;
@@ -145,7 +143,6 @@ export function createAssistantUsageMetadata(
   };
 }
 
-/** Flat attributes for one structured log line per agent run, for cost-per-task analysis. */
 export function usageLogAttributes(metadata: AssistantUsageMetadata) {
   const { usage } = metadata;
   return {

@@ -67,7 +67,6 @@ const testLayer = Sandboxes.layerNoDeps.pipe(
   Layer.provide(testConfig()),
 );
 
-/** Connects to the E2B sandbox, closing the SDK handle when the test ends. */
 const connected = (sandboxId?: string) => Effect.acquireRelease(
   Sandboxes.use((sandboxes) => sandboxes.connect({ provider: "e2b", sandboxId })),
   ({ sdk: handle }) => Effect.promise(() => handle.close()),
@@ -91,7 +90,6 @@ describe("Sandbox SDK on E2B", () => {
     expect(result).toMatchObject({ ok: true, stdout: "hello", exitCode: 0 });
     const input = mocks.exec.mock.calls[0]![1] as ExecInput;
     expect(input).toMatchObject({ cwd: "/home/autopr/repo", env: { TOKEN: "override" } });
-    // Parse the generated shell without running runuser or contacting a sandbox.
     const parsed = spawnSync("bash", ["-c", 'eval "set -- $AUTOPR_TEST_COMMAND"; eval "set -- $7"; printf "%s" "$5"'], {
       encoding: "utf8", env: { ...process.env, AUTOPR_TEST_COMMAND: input.command },
     });
@@ -117,7 +115,6 @@ describe("Sandbox SDK on E2B", () => {
     expect(input.command).toBe("runuser -u e2b -- bash -lc 'pnpm dev'");
     expect(input.env).toEqual({ TOKEN: "${e2b.secrets.project-token}", PORT: "3000" });
 
-    // The SDK's E2B transport calls destroy when it cannot kill a cancelled command.
     yield* Effect.promise(() => mocks.provider!.destroy(sdk.sandboxId));
     expect(mocks.destroy).not.toHaveBeenCalled();
   }).pipe(Effect.provide(testLayer)));

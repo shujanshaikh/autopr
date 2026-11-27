@@ -23,11 +23,6 @@ export { createMockFetch, jsonResponse, makeAccessToken, makeIdToken, makeJwt };
 
 export const BASE = "https://app.dev/api/chatgpt";
 
-/**
- * A mock of OpenAI's auth + Codex endpoints that walks the full device flow:
- * usercode → N pending polls → authorized → token exchange → responses stream.
- * Access tokens expire an hour after `nowMs` (default `TestClock`'s epoch 0).
- */
 export function createOpenAIMock(
   options: { pollsUntilAuthorized?: number; account?: string; models?: string[]; nowMs?: number } = {},
 ) {
@@ -64,13 +59,11 @@ export function createOpenAIMock(
 
 export const testCipherLayer = SessionCipher.layer(Redacted.make("test-secret"));
 
-/** A fixed-window limiter counting in memory. */
 export const memoryRateLimiter = (limit: number) =>
   Layer.unwrap(
     Effect.map(makeMemoryStore<RateLimitBucket>(), (store) => RateLimiter.layerFixedWindow({ limit, store })),
   );
 
-/** The handler over in-memory sessions, a fixed secret, and `fetch` as OpenAI. */
 export const handlerLayer = (
   fetch: typeof globalThis.fetch,
   options: { server?: ChatGPTServerOptions; rateLimit?: number } = {},
@@ -90,10 +83,8 @@ export const send = handleChatGPTRequest;
 export const readJson = (response: Response) =>
   Effect.promise(() => response.json() as Promise<Record<string, unknown>>);
 
-/** Extracts the session cookie name=value pair from a response for reuse. */
 export const cookieFrom = (response: Response) => (response.headers.get("set-cookie") ?? "").split(";")[0] ?? "";
 
-/** Starts a login, lets the poll interval pass, and completes it; returns the session cookie. */
 export const signIn = Effect.gen(function* () {
   const login = yield* send(new Request(`${BASE}/login`, { method: "POST" }));
   const cookie = cookieFrom(login);

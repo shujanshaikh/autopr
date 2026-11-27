@@ -1,4 +1,3 @@
-/** "now", "5m", "3h", "2d", "4mo"; with `suffix`, "just now" and "5m ago". */
 export function formatRelativeTime(timestamp: number | undefined, { suffix = false } = {}) {
   if (!timestamp) return "";
   const minutes = Math.max(0, Math.floor((Date.now() - timestamp) / 60_000));

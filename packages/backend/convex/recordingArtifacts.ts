@@ -70,7 +70,6 @@ export const markUploadingInternal = internalMutation({
     uploadAttemptId: v.optional(v.string()),
   }),
   handler: async (ctx, args) => {
-    // The thread may have been deleted while the recording was being read.
     const thread = await requireOwnedThread(ctx, args.threadId, args.authorId);
     if (thread.projectId !== args.projectId) throw new ConvexError({ code: "UNAUTHORIZED" });
     const now = Date.now();
@@ -147,7 +146,6 @@ export const markUploadedInternal = internalMutation({
       .withIndex("by_thread_recording", (q) => q.eq("threadId", args.threadId).eq("recordingId", args.recordingId))
       .first();
 
-    // Deleting the thread removed the reservation while the upload ran.
     if (!artifact) return { applied: false, deleted: true };
     if (artifact.authorId !== args.authorId || artifact.projectId !== args.projectId) {
       throw new ConvexError({ code: "UNAUTHORIZED" });
@@ -190,7 +188,6 @@ export const markFailedInternal = internalMutation({
       .withIndex("by_thread_recording", (q) => q.eq("threadId", args.threadId).eq("recordingId", args.recordingId))
       .first();
 
-    // Deleting the thread removed the reservation while the upload ran.
     if (!artifact) return { deleted: true };
     if (artifact.authorId !== args.authorId || artifact.projectId !== args.projectId) {
       throw new ConvexError({ code: "UNAUTHORIZED" });

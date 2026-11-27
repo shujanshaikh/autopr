@@ -33,7 +33,6 @@ describe("E2B cost sync provider failures", () => {
   it.effect("records a deleted sandbox as usage history, not a sync failure", () => Effect.gen(function* () {
     const { ctx, sync } = setup({ row: { sandboxId: "sandbox-1", sandboxProvider: "e2b", status: "active" } });
     yield* sync();
-    // A 404 is usage history with no live snapshot, not a sync failure.
     expect(mutationNames(ctx)).toEqual(["sandboxCosts:recordE2BUsageInternal"]);
     expect(mutationArgs(ctx)).toMatchObject({ snapshot: null, events: [] });
   }));

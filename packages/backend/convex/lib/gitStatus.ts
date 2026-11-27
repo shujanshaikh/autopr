@@ -98,7 +98,6 @@ function fileStatuses(xy: string) {
   };
 }
 
-/** Parses `git status --porcelain=v2 --branch -z` without losing spaces in paths. */
 export function parseGitStatusPorcelainV2(output: string): ParsedGitStatus {
   const records = output.split("\0");
   const changedFiles: GitChangedFile[] = [];
@@ -180,7 +179,6 @@ export function parseGitStatusPorcelainV2(output: string): ParsedGitStatus {
   };
 }
 
-/** Parses `git diff --numstat HEAD --` and ignores binary-file markers. */
 export function parseGitNumstat(output: string) {
   const stats = new Map<string, { additions: number; deletions: number }>();
 

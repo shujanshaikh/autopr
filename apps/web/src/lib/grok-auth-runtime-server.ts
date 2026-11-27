@@ -13,20 +13,17 @@ const REFRESH_LEASE_POLL = Duration.millis(250);
 const DEVICE_FLOW_TTL_LIMIT = Duration.minutes(15);
 const MODEL_CACHE_TTL = Duration.hours(1);
 
-/** Grok is not connected or the request does not fit the connection. `status` is what API routes answer. */
 export class GrokConnectionError extends Schema.TaggedError<GrokConnectionError>()("GrokConnectionError", {
   message: Schema.String,
   status: Schema.Number,
 }) {}
 
-/** A user's SuperGrok session as stored, with the refresh lease that serializes token rotation and the cached model list. */
 class GrokCredentials extends GrokTokens.extend<GrokCredentials>("@autopr/web/GrokCredentials")({
   refreshLease: Schema.optional(Schema.Struct({ id: Schema.String, expiresAt: Schema.Number })),
   models: Schema.optional(Schema.Array(Schema.String)),
   modelsUpdatedAt: Schema.optional(Schema.Number),
 }) {}
 
-/** A device login in progress, keyed by an opaque flow id the browser polls with. */
 const GrokDeviceFlow = Schema.Struct({
   userId: Schema.String,
   deviceCode: Schema.RedactedFromValue(Schema.String),
@@ -49,7 +46,6 @@ const missingFlow = () => new GrokConnectionError({ message: "This Grok connecti
 const disconnectedWhile = (doing: string) =>
   new GrokConnectionError({ message: `Grok was disconnected while ${doing}.`, status: 401 });
 
-/** The token fields of `tokens`; what xAI did not resend is kept from `previous`. */
 const tokenFields = (tokens: GrokTokens, previous?: GrokTokens) => {
   const idToken = tokens.idToken ?? previous?.idToken;
   const scope = tokens.scope ?? previous?.scope;
@@ -64,14 +60,12 @@ const tokenFields = (tokens: GrokTokens, previous?: GrokTokens) => {
   };
 };
 
-/** Credentials from a sign-in or refresh, without a lease; a refresh keeps the cached models. */
 const fromTokens = (tokens: GrokTokens, previous?: GrokCredentials) => new GrokCredentials({
   ...tokenFields(tokens, previous),
   models: previous?.models,
   modelsUpdatedAt: previous?.modelsUpdatedAt,
 });
 
-/** `credentials` with its lease or model cache replaced. */
 const withFields = (credentials: GrokCredentials, fields: Partial<Pick<GrokCredentials, "refreshLease" | "models" | "modelsUpdatedAt">>) =>
   new GrokCredentials({
     ...tokenFields(credentials),
@@ -83,10 +77,6 @@ const withFields = (credentials: GrokCredentials, fields: Partial<Pick<GrokCrede
 
 type GrokFailure = GrokConnectionError | GrokOAuthError | WorkOSError;
 
-/**
- * SuperGrok connections per WorkOS user: the device login, credentials in
- * WorkOS Vault, token refresh under a cross-instance lease, and model discovery.
- */
 export class GrokAccounts extends Context.Service<GrokAccounts, {
   startDeviceAuthorization(userId: string): Effect.Effect<{
     flowId: string;
@@ -95,7 +85,6 @@ export class GrokAccounts extends Context.Service<GrokAccounts, {
     expiresAt: number;
     intervalMs: number;
   }, GrokFailure>;
-  /** One poll of the device login; polling sooner than the interval allows fails with a 429. */
   pollDeviceAuthorization(userId: string, flowId: string): Effect.Effect<
     { status: "connected" | "denied" | "expired" } | { status: "pending"; intervalMs: number },
     GrokFailure
@@ -106,10 +95,8 @@ export class GrokAccounts extends Context.Service<GrokAccounts, {
     GrokFailure
   >;
   disconnect(userId: string): Effect.Effect<void, WorkOSError>;
-  /** Credentials whose access token is not about to expire, refreshing them when needed. */
   freshCredentials(userId: string): Effect.Effect<GrokCredentials, GrokFailure>;
 }>()("@autopr/web/lib/grok-auth-runtime-server/GrokAccounts") {
-  /** Requires `WorkOSClient` and `GrokOAuth`. */
   static readonly layer = Layer.effect(GrokAccounts, Effect.gen(function* () {
     const oauth = yield* GrokOAuth;
     const context = yield* Effect.context<WorkOSClient>();
@@ -148,7 +135,6 @@ export class GrokAccounts extends Context.Service<GrokAccounts, {
         return { status: "expired" as const };
       }
 
-      // Reserve this poll, so concurrent tabs and instances poll xAI at most once per interval.
       const reserved = yield* provide(deviceFlowStore.update(flowId, (current) => Effect.gen(function* () {
         if (Option.isNone(current) || current.value.userId !== userId) return yield* missingFlow();
         const now = yield* Clock.currentTimeMillis;
@@ -181,7 +167,6 @@ export class GrokAccounts extends Context.Service<GrokAccounts, {
         return { status: result.status };
       }
 
-      // RFC 8628: slow_down adds five seconds to the interval for the rest of the login.
       const intervalMs = result.slowDown ? reserved.intervalMs + 5_000 : reserved.intervalMs;
       yield* provide(deviceFlowStore.update(flowId, (current) => Effect.map(Clock.currentTimeMillis, (now) => ({
         value: { ...Option.getOrElse(current, () => reserved), intervalMs, nextPollAt: now + intervalMs },
@@ -190,7 +175,6 @@ export class GrokAccounts extends Context.Service<GrokAccounts, {
       return { status: "pending" as const, intervalMs };
     });
 
-    /** Puts the credentials back as they were, unless the refresh lease changed hands. */
     const releaseLease = (userId: string, leaseId: string) =>
       provide(credentialsStore.update(userId, (latest) => Option.match(latest, {
         onNone: () => Effect.fail(disconnectedWhile("refreshing credentials")),
@@ -199,7 +183,6 @@ export class GrokAccounts extends Context.Service<GrokAccounts, {
         }),
       })));
 
-    /** Refreshes under a lease so one instance rotates the token; the others wait for its result. */
     const refreshWithLease = Effect.fnUntraced(function* (userId: string): Effect.fn.Return<GrokCredentials, GrokFailure> {
       const leaseId = nanoid(16);
       const leased = yield* provide(credentialsStore.update(userId, (latest) => Effect.gen(function* () {
@@ -225,7 +208,6 @@ export class GrokAccounts extends Context.Service<GrokAccounts, {
       );
     });
 
-    /** Waits for another instance's refresh until its lease expires, then refreshes itself if still needed. */
     const waitForRefresh = Effect.fnUntraced(
       function* (userId: string, leaseExpiresAt: number): Effect.fn.Return<GrokCredentials, GrokFailure> {
         if ((yield* Clock.currentTimeMillis) >= leaseExpiresAt) return yield* refreshWithLease(userId);
@@ -238,7 +220,6 @@ export class GrokAccounts extends Context.Service<GrokAccounts, {
         return yield* waitForRefresh(userId, leaseExpiresAt);
       });
 
-    // Concurrent requests of one user share a refresh in flight; the result is not kept.
     const refreshes = yield* Cache.makeWith(refreshWithLease, { capacity: 1_000, timeToLive: () => Duration.zero });
 
     const freshFrom = Effect.fnUntraced(function* (userId: string, loaded: Option.Option<GrokCredentials>) {
@@ -251,7 +232,6 @@ export class GrokAccounts extends Context.Service<GrokAccounts, {
     const freshCredentials = (userId: string) =>
       freshFrom(userId, Option.none()).pipe(Effect.withSpan("GrokAccounts.freshCredentials"));
 
-    /** The subscription's models: cached for an hour, else discovered, else the last known or fallback list. */
     const availableModels = Effect.fnUntraced(function* (userId: string, credentials: GrokCredentials) {
       const now = yield* Clock.currentTimeMillis;
       const cached = credentials.models?.length ? credentials.models : undefined;
@@ -294,10 +274,6 @@ export class GrokAccounts extends Context.Service<GrokAccounts, {
   }));
 }
 
-/**
- * A Grok model for an agent run. The run's grant is redeemed on the first
- * request, once; every request reads a fresh subscription token.
- */
 export const createGrokResponsesModel = Effect.fn("createGrokResponsesModel")(function* (options: {
   modelId: string;
   promptCacheKey?: string;

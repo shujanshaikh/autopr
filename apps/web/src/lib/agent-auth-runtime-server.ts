@@ -9,13 +9,11 @@ import type { AgentModelOptions } from "#/lib/trigger-agent-contract";
 type JsonValue = null | boolean | number | string | JsonValue[] | { [key: string]: JsonValue | undefined };
 type ProviderOptions = Record<string, { [key: string]: JsonValue | undefined }>;
 
-/** The run's model, redeeming its credential grant on the first request. */
 export const createAgentResponsesModel = (options: AgentModelOptions) =>
   options.provider === "xai"
     ? createGrokResponsesModel(options)
     : createCodexResponsesModel(options);
 
-/** Deletes the run's credential grant, if it was not redeemed yet. */
 export const revokeAgentModelGrant = (options: AgentModelOptions) =>
   options.provider === "xai"
     ? grokAgentGrants.revoke(options.credentialsGrantId)
@@ -49,7 +47,6 @@ export function agentProviderOptions(
   };
 }
 
-/** OpenAI receives this through Responses `instructions`; xAI uses a system message. */
 export function agentSystemPrompt(options: AgentModelOptions, instructions: string) {
   return options.provider === "xai" ? instructions : undefined;
 }

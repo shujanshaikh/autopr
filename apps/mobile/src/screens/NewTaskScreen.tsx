@@ -14,7 +14,6 @@ import type { RootStackParamList } from "../types";
 
 type Props = NativeStackScreenProps<RootStackParamList, "NewTask">;
 
-/** Projects worth searching through; below this a search field is just noise. */
 const SEARCH_THRESHOLD = 6;
 
 function SectionTitle({ children }: { children: string }) {
@@ -27,10 +26,6 @@ function ListGroup({ children }: { children: ReactNode }) {
   return <View style={[styles.group, { backgroundColor: theme.surface }]}>{children}</View>;
 }
 
-/**
- * One grouped-list row: a circular icon slot, a title with the detail it needs
- * underneath, and a chevron only where the row actually leads somewhere.
- */
 function ListRow({
   title,
   subtitle,

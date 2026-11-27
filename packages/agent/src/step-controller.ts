@@ -16,10 +16,6 @@ interface AgentToolLoopDetection {
   repetitions: number;
 }
 
-/**
- * Runs `prepareStep`, then disables tools for one step once the agent repeats
- * the same failing call, or gets the same result, too many times in a row.
- */
 export function createAgentStepController(prepareStep: PrepareStepFunction<ToolSet>): PrepareStepFunction<ToolSet> {
   let intervened = false;
 
@@ -31,8 +27,6 @@ export function createAgentStepController(prepareStep: PrepareStepFunction<ToolS
     if (!detection) return prepared;
 
     intervened = true;
-    // AI SDK 7 carries a messages override into later steps, so rebuild this
-    // step's history instead of extending an earlier override.
     const messages = prepared?.messages ?? [...input.initialMessages, ...input.responseMessages];
 
     return {
@@ -52,7 +46,6 @@ export function detectRepeatedToolLoop(steps: Array<StepResult<ToolSet>>): Agent
         toolName: call.toolName,
         input: call.input,
       }))),
-      // Tool-call ids are unique per step, so compare only the semantic result.
       results: stableStringify(step.content.map((part) => {
         if (part.type === "tool-result") {
           return { type: part.type, toolName: part.toolName, output: comparableOutput(part.toolName, part.output) };

@@ -44,7 +44,6 @@ type Selection = {
 
 const DIFF_LINE_PAGE_SIZE = 400;
 const MONO_FONT = Platform.select({ ios: "Menlo", android: "monospace", default: "monospace" });
-/** Deletion bars are dashed so the two sides read apart without relying on hue. */
 const DELETION_BAR_DASHES = 5;
 
 function fallbackPatch(entry: ThreadDiffEntry) {
@@ -139,7 +138,6 @@ const DiffRow = memo(function DiffRow({
         {segments
           ? segments.map((segment, index) => (
             <Text
-              // Segments are positional runs of one immutable line.
               key={`${index}:${segment.text.length}`}
               style={segment.highlight ? { backgroundColor: `${highlight}33` } : undefined}
             >

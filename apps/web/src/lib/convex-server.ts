@@ -8,7 +8,6 @@ import type { HttpServerRequest } from "effect/http";
 import { optionalEnv, type WorkOSError } from "#/lib/workos-client";
 import { type Unauthorized, WorkOSSession } from "#/lib/workos-session";
 
-/** Convex rejected a call, or is not configured. A `ConvexError` the backend raised is the `cause`. */
 export class ConvexCallError extends Schema.TaggedError<ConvexCallError>()("ConvexCallError", {
   message: Schema.String,
   cause: Schema.optional(Schema.Defect()),
@@ -23,7 +22,6 @@ type ConvexCall<Kind extends "query" | "mutation" | "action"> = <Ref extends Fun
   args: FunctionArgs<Ref>,
 ) => Effect.Effect<FunctionReturnType<Ref>, ConvexCallError | Unauthorized | WorkOSError, HttpServerRequest.HttpServerRequest>;
 
-/** Calls public Convex functions as the request's signed-in user. */
 export class ConvexServer extends Context.Service<ConvexServer, {
   readonly query: ConvexCall<"query">;
   readonly mutation: ConvexCall<"mutation">;

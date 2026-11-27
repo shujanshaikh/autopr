@@ -43,7 +43,6 @@ function subAgentDescription(input: unknown) {
   return "Starting sub-agent";
 }
 
-/** Returns sub-agent calls from the latest assistant turn only. */
 export function latestSubAgentActivity(
   messages: readonly UIMessage[],
 ): ThreadSubAgentActivity | undefined {

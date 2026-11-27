@@ -32,10 +32,6 @@ export async function findOwnedProject(ctx: DbCtx, projectId: string, authorId: 
   return project?.authorId === authorId ? project : null;
 }
 
-/**
- * Loads a thread the caller owns. Internal functions pass the author they
- * already authenticated; public ones omit it to use the signed-in user.
- */
 export async function requireOwnedThread(ctx: OwnerCtx, threadId: string, authorId?: string) {
   const thread = await findOwnedThread(ctx, threadId, authorId ?? await requireUserId(ctx));
   if (!thread) throw new ConvexError({ code: "UNAUTHORIZED" });

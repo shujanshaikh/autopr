@@ -258,7 +258,6 @@ function AgentRunIssuePanel({ issue }: { issue: { message: string } | undefined 
     return null;
   }
 
-  // Trigger-recorded failures can carry the provider's raw JSON error body.
   const message = displayAgentError(issue.message);
 
   return (
@@ -522,9 +521,6 @@ function ExistingSessionThreadChat(props: ThreadChatProps) {
 }
 
 export function ThreadChat(props: ThreadChatProps) {
-  // Task runs are the cross-client transport: mobile and web can both consume
-  // their indexed stream. Keep support for an already-active durable Session
-  // turn, then switch back to task transport as soon as that turn settles.
   const usingSessionTransport = shouldUseTriggerSessionTransport({
     sessionCreatedAt: props.thread?.triggerSessionCreatedAt,
     currentRunId: props.currentRunId,
@@ -793,9 +789,6 @@ function ThreadChatRuntime({
         onChatSendMessage: handleChatSendMessage,
         onChatEnd: handleChatEnd,
         prepareSendMessagesRequest: async (options) => {
-          // Ensure the token is usable without rotating the WorkOS session on
-          // every prompt. Forced rotation can briefly disturb active queries
-          // and race AuthKit's focus/visibility session checks.
           await getWorkOSAccessToken();
 
           return {
@@ -820,8 +813,6 @@ function ThreadChatRuntime({
       usingSessionTransport,
     ],
   );
-  // Both Trigger transports can resume at a durable chunk boundary. Normalize
-  // text-part lifecycles before AI SDK consumes either stream.
   const selectedTransport = taskTransport ?? sessionTransport;
   const transport = useMemo(
     () => new UIMessageStreamProtocolTransport<UIMessage>(selectedTransport),
@@ -836,8 +827,6 @@ function ThreadChatRuntime({
     experimental_throttle: 50,
     onError: (chatError) => {
       if (!isExpectedStreamAbort(chatError)) {
-        // useChat records the error after this callback returns. Re-throwing
-        // here rejects the submit lifecycle and can escape route boundaries.
         console.error("Agent chat stream failed", chatError);
       }
     },
@@ -1084,10 +1073,6 @@ function ThreadChatRuntime({
       sessionResumeRequestedRef.current = true;
 
       if (status === "error") {
-        // A completed AI SDK stream parser cannot resume in the middle of an
-        // active text/tool part. Rewind Trigger to the last persisted turn
-        // boundary and remove only this turn's unpersisted assistant tail so
-        // the replay includes every required start chunk.
         const currentSession = sessionTransport.getSession(threadId);
         if (currentSession) {
           sessionTransport.setSession(threadId, {
@@ -1126,9 +1111,6 @@ function ThreadChatRuntime({
         }
 
         if (shouldRetry) {
-          // The server can fast-close a reconnect while a freshly-started
-          // turn has not appended its first output record yet. Try again
-          // without competing with the transport's own in-stream retries.
           clearError();
           setSessionReconnectTick((tick) => tick + 1);
         }
@@ -1169,9 +1151,6 @@ function ThreadChatRuntime({
 
     resumedRunIdsRef.current.add(currentRunId);
 
-    // AI SDK streams append to the current assistant message when resuming.
-    // If the last assistant message already has persisted parts, replaying the
-    // Trigger.dev stream from index 0 would duplicate that content in the UI.
     if (hasPersistedLastAssistantMessage) {
       activeRunIdRef.current = undefined;
       return;
@@ -1193,8 +1172,6 @@ function ThreadChatRuntime({
     previousRunIdRef.current = currentRunId;
 
     if (serverStreaming || busy) {
-      // Reconnects can reveal a replacement run without an idle render.
-      // The first ID after a local submission keeps its existing start time.
       if (!usingSessionTransport && currentRunId && previousRunId && currentRunId !== previousRunId) {
         startNewRun(Date.now());
       } else {

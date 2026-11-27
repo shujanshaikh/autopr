@@ -6,13 +6,11 @@ const BASE_RETRY_DELAY_MS = 200;
 const MAX_RETRY_DELAY_MS = 1_000;
 const DEFAULT_APPEND_ATTEMPT_TIMEOUT = Duration.seconds(15);
 
-/** The append was refused before sending, or its last attempt failed without an answer. */
 export class TriggerSessionAppendError extends Schema.TaggedError<TriggerSessionAppendError>()("TriggerSessionAppendError", {
   message: Schema.String,
   cause: Schema.optional(Schema.Defect()),
 }) {}
 
-/** The backoff after failed attempt `attempt` (from 0): 200ms, doubling up to 1s. */
 export function triggerSessionAppendRetryDelay(attempt: number) {
   return Duration.millis(Math.min(BASE_RETRY_DELAY_MS * 2 ** Math.max(0, attempt), MAX_RETRY_DELAY_MS));
 }
@@ -29,7 +27,6 @@ function trustedHttpsUrl(raw: string, expectedOrigin?: string) {
   return Effect.succeed(url);
 }
 
-/** Interrupts once `signal` aborts. */
 const interruptOnAbort = (signal: AbortSignal) =>
   Effect.callback<never>((resume) => {
     const onAbort = () => resume(Effect.interrupt);
@@ -38,20 +35,12 @@ const interruptOnAbort = (signal: AbortSignal) =>
     return Effect.sync(() => signal.removeEventListener("abort", onAbort));
   });
 
-/**
- * Appends one chunk to a Trigger.dev session input. Trigger.dev documents
- * session-input 500s as transient and append retries as idempotent when
- * `X-Part-Id` is reused, so a failed, timed-out or 500 attempt is retried with
- * one part id, up to four attempts. The last attempt's answer is returned
- * whatever its status. Interrupt, or abort `signal`, to stop.
- */
 export const appendToTriggerSession = Effect.fn("appendToTriggerSession")(function* (options: {
   url: string;
   body: string;
   headers: Headers;
   trustedOrigin?: string;
   attemptTimeout?: Duration.Input;
-  /** The browser request this append proxies; its disconnect stops the append and its retries. */
   signal?: AbortSignal;
 }) {
   const client = yield* HttpClient.HttpClient;
@@ -79,12 +68,10 @@ export const appendToTriggerSession = Effect.fn("appendToTriggerSession")(functi
     );
   };
 
-  // Credentials must never follow a redirect off the trusted origin.
   const appended = send(0).pipe(Effect.provideService(FetchHttpClient.RequestInit, { redirect: "error" }));
   return yield* (options.signal ? Effect.raceFirst(appended, interruptOnAbort(options.signal)) : appended);
 });
 
-/** A Trigger.dev answer as the web response the browser transport reads. */
 export const toWebResponse = Effect.fnUntraced(function* (response: HttpClientResponse.HttpClientResponse) {
   const body = yield* response.text;
   const headers = new Headers();

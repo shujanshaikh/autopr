@@ -43,7 +43,6 @@ interface ThreadWorktreeProvisioningResult {
   worktreePath: string;
 }
 
-/** The thread's worktree could not be set up as Git reports it. */
 export class WorktreeSetupError extends Schema.TaggedError<WorktreeSetupError>()("WorktreeSetupError", {
   message: Schema.String,
 }) {}
@@ -52,16 +51,9 @@ type ThreadKey = { authorId: string; projectId: string; threadId: string };
 
 export type WorkspaceError = ClientError | ConvexFailure | SandboxError | SandboxCommandFailed | WorktreeSetupError;
 
-/**
- * A thread's place in its project sandbox: its own Git worktree, or the
- * project's shared checkout. Every method resumes the sandbox.
- */
 export class ThreadWorkspaces extends Context.Service<ThreadWorkspaces, {
-  /** The thread's branch and checkout, provisioning its worktree first when it has one. */
   resolve(thread: ThreadKey): Effect.Effect<ThreadWorkspaceResult, WorkspaceError, ActionContext>;
-  /** The directory a thread's terminal opens in. */
   terminalDirectory(thread: ThreadKey): Effect.Effect<string, WorkspaceError, ActionContext>;
-  /** Removes a clean thread worktree. The feature branch stays: it can hold commits never pushed. */
   cleanup(thread: ThreadKey): Effect.Effect<{ removed: boolean; branchPreserved: true }, WorkspaceError, ActionContext>;
 }>()("@autopr/backend/ThreadWorkspaces") {
   static readonly layer: Layer.Layer<ThreadWorkspaces, never, Sandboxes> = Layer.effect(ThreadWorkspaces, Effect.gen(function* () {
@@ -105,7 +97,6 @@ export class ThreadWorkspaces extends Context.Service<ThreadWorkspaces, {
       return upstream.exitCode === 0 ? sandboxCommandText(upstream) || undefined : undefined;
     });
 
-    /** Creates the worktree a reservation holds, or adopts one Git already has. */
     const createWorktree = Effect.fnUntraced(function* (options: {
       project: Doc<"projects">;
       thread: Doc<"threads">;
@@ -149,8 +140,6 @@ export class ThreadWorkspaces extends Context.Service<ThreadWorkspaces, {
           ? `git -C ${quotedRepository} worktree add ${shellQuote(worktreePath)} ${shellQuote(featureBranch)}`
           : `git -C ${quotedRepository} worktree add -b ${shellQuote(featureBranch)} ${shellQuote(worktreePath)} ${shellQuote(creationPoint)}`;
 
-        // Concurrent retries can race after both inspect the same state. Re-read
-        // Git's authoritative worktree registry before deciding the retry failed.
         yield* runGit(session, addCommand).pipe(
           Effect.catch((error) => readWorktreeState(session, repository, featureBranch).pipe(
             Effect.flatMap((state) => decide(state).kind === "ready" ? Effect.void : Effect.fail(error)),
@@ -218,7 +207,6 @@ export class ThreadWorkspaces extends Context.Service<ThreadWorkspaces, {
             attemptId,
             error: message,
           }).pipe(
-            // The reservation expires on its own; report the provisioning failure instead.
             Effect.catch((markError) => Effect.logWarning("Failed to mark the thread worktree as failed", markError)),
             Effect.andThen(Effect.fail(new ClientError({ code: "THREAD_WORKTREE_PROVISION_FAILED", message }))),
           );
@@ -226,7 +214,6 @@ export class ThreadWorkspaces extends Context.Service<ThreadWorkspaces, {
       );
     });
 
-    /** Provisions the thread's worktree, or fails while another attempt is still provisioning it. */
     const requireProvisioned = Effect.fnUntraced(function* (key: ThreadKey) {
       const provisioned = yield* provision(key);
       if ("status" in provisioned) {
@@ -261,8 +248,6 @@ export class ThreadWorkspaces extends Context.Service<ThreadWorkspaces, {
 
       return {
         workspaceMode,
-        // A checkout thread works on whatever branch the shared checkout is on, so
-        // it targets the repository default rather than the branch it started from.
         baseBranch: project.defaultBranch ?? thread.baseBranch ?? featureBranch,
         featureBranch,
         worktreePath: repository,

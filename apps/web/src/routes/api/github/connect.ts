@@ -9,7 +9,6 @@ import { WorkOSSession } from "#/lib/workos-session";
 const failed = (error: unknown, status: number) =>
   Response.json({ error: safeErrorMessage(error, "Could not start GitHub authorization.") }, { status });
 
-/** Sends the signed-in user to GitHub through WorkOS Pipes, returning to `returnTo`. */
 const connect = Effect.fn("connectGithub")(function* (request: Request) {
   const auth = yield* Effect.result(WorkOSSession.use((session) => session.requireAuth));
   if (auth._tag === "Failure") return failed(auth.failure, auth.failure._tag === "Unauthorized" ? 401 : 500);

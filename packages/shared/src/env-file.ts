@@ -121,10 +121,6 @@ export function parseEnvFile(input: string): EnvFileParseResult {
   };
 }
 
-/**
- * Parses pasted .env text for import: the entries to save, or the error to show.
- * `duplicateNote` is empty or a clause to append to the caller's summary.
- */
 export function validateEnvImport(
   input: string,
   maxCount: number,

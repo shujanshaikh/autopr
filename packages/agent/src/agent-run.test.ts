@@ -7,7 +7,6 @@ import { fakeHandle, fakeSession, sandboxesWithSession } from "./test/sandboxes"
 
 const WORK_DIR = "/home/daytona/repo";
 
-/** A session whose `run` serves the instruction-file reads from `files`. */
 function sessionWith(files: Record<string, string>, run?: () => Promise<unknown>) {
   const sdk = {
     run: vi.fn(run ?? (async (command: string) => {

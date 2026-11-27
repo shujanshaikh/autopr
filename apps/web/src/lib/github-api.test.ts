@@ -4,7 +4,6 @@ import { afterEach, describe, expect, it, vi } from "vite-plus/test";
 
 import { GithubApi } from "./github-api";
 
-/** Runs a GitHub API call with the `fetch` the test stubbed, as the user `token`. */
 function github<A, E>(call: (api: GithubApi["Service"], token: Redacted.Redacted<string>) => Effect.Effect<A, E>) {
   return Effect.runPromise(GithubApi.use((api) => call(api, Redacted.make("token"))).pipe(
     Effect.provide(GithubApi.layer.pipe(Layer.provide(FetchHttpClient.layer))),

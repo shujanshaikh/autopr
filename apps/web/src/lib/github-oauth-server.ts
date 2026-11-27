@@ -16,7 +16,6 @@ import {
 import { optionalEnv, WorkOSClient, type WorkOSError } from "#/lib/workos-client";
 import { WorkOSSession } from "#/lib/workos-session";
 
-/** An installation token is reused until five minutes before it expires. */
 const INSTALLATION_TOKEN_REUSE_MARGIN = Duration.minutes(5);
 
 const InstallationBody = Schema.Struct({
@@ -32,14 +31,12 @@ const AccessTokenBody = Schema.Struct({
 });
 const MessageBody = Schema.Struct({ message: Schema.optionalKey(Schema.String) });
 
-/** Whether the Autopr GitHub App can write to a repository, and where the user fixes that. */
 export type GithubInstallationStatus =
   | { installed: true; installUrl: string; action: "installed" }
   | { installed: false; installUrl: string; action: "install" | "configure" };
 
 const invalidRepository = () => new GithubConnectionError({ message: "Invalid GitHub repository." });
 
-/** A repository owner and name without path separators. */
 const repositoryCoordinates = (owner: string, repo: string) => {
   const normalizedOwner = owner.trim();
   const normalizedRepo = repo.trim();
@@ -51,20 +48,12 @@ const repositoryCoordinates = (owner: string, repo: string) => {
 const repoUrl = (owner: string, repo: string) =>
   `https://api.github.com/repos/${encodeURIComponent(owner)}/${encodeURIComponent(repo)}`;
 
-/**
- * The Autopr GitHub App (`GITHUB_APP_ID`, `GITHUB_APP_PRIVATE_KEY`): its
- * install URL, whether it can write to a repository, and repository-scoped
- * installation tokens for sandbox Git access.
- */
 export class GithubApp extends Context.Service<GithubApp, {
   readonly installUrl: Effect.Effect<string, GithubConnectionError | GithubRequestError>;
   installationStatus(owner: string, repo: string): Effect.Effect<GithubInstallationStatus, GithubConnectionError | GithubRequestError>;
-  /** A short-lived token selected down to one repository, reused until shortly before it expires. */
   repositoryToken(owner: string, repo: string): Effect.Effect<Redacted.Redacted<string>, GithubConnectionError | GithubRequestError>;
-  /** `repositoryToken` for an `owner/repo` name. */
   repositoryTokenForFullName(fullName: string): Effect.Effect<Redacted.Redacted<string>, GithubConnectionError | GithubRequestError>;
 }>()("@autopr/web/lib/github-oauth-server/GithubApp") {
-  /** Requires an `HttpClient`. */
   static readonly layer = Layer.effect(GithubApp, Effect.gen(function* () {
     const client = yield* HttpClient.HttpClient;
     const appId = Option.map(yield* optionalEnv("GITHUB_APP_ID"), (value) => value.trim());
@@ -91,7 +80,6 @@ export class GithubApp extends Context.Service<GithubApp, {
         .sign(key));
     });
 
-    /** Sends `request` as the app; any answer, whatever its status. */
     const send = (request: HttpClientRequest.HttpClientRequest) =>
       Effect.flatMap(appJwt, (jwt) => client.execute(githubRequest(jwt)(request))).pipe(
         Effect.catchTag("HttpClientError", (cause) => Effect.fail(new GithubRequestError({ message: cause.message, cause }))),
@@ -102,7 +90,6 @@ export class GithubApp extends Context.Service<GithubApp, {
         Effect.mapError((cause) => new GithubRequestError({ message: "GitHub returned an unexpected response.", cause })),
       );
 
-    /** A non-2xx answer as a `GithubConnectionError` with GitHub's message, or `fallback`. */
     const rejected = (response: HttpClientResponse.HttpClientResponse, fallback: string) =>
       HttpClientResponse.schemaBodyJson(MessageBody)(response).pipe(
         Effect.option,
@@ -128,7 +115,6 @@ export class GithubApp extends Context.Service<GithubApp, {
       return decoded;
     });
 
-    // The install URL never changes while the app runs; a failure is retried by the next caller.
     const installUrlCache = yield* Cache.makeWith(() => Effect.gen(function* () {
       const { slug } = yield* appJson(HttpClientRequest.get("https://api.github.com/app"), AppBody);
       if (!slug) return yield* new GithubConnectionError({ message: "GitHub did not return a valid Autopr App slug." });
@@ -142,7 +128,6 @@ export class GithubApp extends Context.Service<GithubApp, {
     });
     const installUrl = Cache.get(installUrlCache, undefined).pipe(Effect.withSpan("GithubApp.installUrl"));
 
-    /** The installation page of the account `owner`, when the app is installed there. */
     const ownerInstallationUrl = Effect.fnUntraced(function* (owner: string) {
       const encodedOwner = encodeURIComponent(owner);
       for (const endpoint of [
@@ -233,7 +218,6 @@ export class GithubApp extends Context.Service<GithubApp, {
   }));
 }
 
-/** Rewrites WorkOS's message for a Pipes provider that was never set up. */
 function workOSMessage(message: string) {
   return message.includes("Data Integration not found") || message.includes("slug=github")
     ? "GitHub is not configured in WorkOS Pipes. Add the GitHub provider in WorkOS Pipes before connecting repositories."
@@ -242,25 +226,19 @@ function workOSMessage(message: string) {
 
 const AuthorizeBody = Schema.Struct({ url: Schema.optionalKey(Schema.String), message: Schema.optionalKey(Schema.String) });
 
-/** A user's GitHub connection through WorkOS Pipes. */
 export class GithubAccount extends Context.Service<GithubAccount, {
-  /** The user's GitHub OAuth token; a missing, lapsed, or under-scoped connection is a `GithubConnectionError`. */
   oauthToken(userId: string, organizationId?: string | null): Effect.Effect<Redacted.Redacted<string>, GithubConnectionError | WorkOSError>;
-  /** Where the user authorizes GitHub, returning to `returnTo`. */
   authorizationUrl(options: { userId: string; organizationId?: string | null; returnTo?: string }): Effect.Effect<
     string,
     GithubConnectionError | GithubRequestError | WorkOSError
   >;
-  /** A token for the WorkOS Pipes widget. */
   widgetToken(userId: string, organizationId?: string): Effect.Effect<string, GithubConnectionError | WorkOSError>;
 }>()("@autopr/web/lib/github-oauth-server/GithubAccount") {
-  /** Requires `WorkOSClient` and an `HttpClient`. */
   static readonly layer = Layer.effect(GithubAccount, Effect.gen(function* () {
     const workos = yield* WorkOSClient;
     const client = yield* HttpClient.HttpClient;
 
     const oauthToken = Effect.fn("GithubAccount.oauthToken")(function* (userId: string, organizationId?: string | null) {
-      // A WorkOS without credentials is a server misconfiguration, not a missing GitHub connection.
       yield* workos.apiKey;
       const response = yield* workos.use((sdk) => sdk.pipes.getAccessToken({ provider: "github", userId, organizationId })).pipe(
         Effect.mapError((error) => new GithubConnectionError({
@@ -321,13 +299,11 @@ export class GithubAccount extends Context.Service<GithubAccount, {
   }));
 }
 
-/** The signed-in user's GitHub OAuth token; a missing connection is a `GithubConnectionError`. */
 export const currentUserGithubToken = Effect.gen(function* () {
   const auth = yield* WorkOSSession.use((session) => session.requireAuth);
   return yield* GithubAccount.use((account) => account.oauthToken(auth.user.id, auth.organizationId));
 });
 
-/** The message of a failure, or `fallback` for anything that is not an `Error`. */
 export function safeErrorMessage(error: unknown, fallback = "Something went wrong.") {
   return error instanceof Error ? error.message : fallback;
 }

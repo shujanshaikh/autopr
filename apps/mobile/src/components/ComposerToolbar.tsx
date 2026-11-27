@@ -6,22 +6,10 @@ import { useAppTheme } from "../hooks/useAppTheme";
 
 const TOOLBAR_CONTROL_HEIGHT = 44;
 
-/**
- * The composer toolbar: a scrolling run of pill controls with a control pinned
- * to the trailing edge, following the T3 Code mobile composer.
- */
 export function ComposerToolbarRow({ children }: { children: ReactNode }) {
   return <View style={styles.row}>{children}</View>;
 }
 
-/**
- * Scrolls the pills when they overflow.
- *
- * An earlier version faded the overflowing edges with
- * `experimental_backgroundImage`. RN 0.85 rendered those gradients as a dark
- * smear regardless of the colour passed, so the fades are gone rather than
- * shipping a grey block over the reasoning pill.
- */
 export function ComposerToolbarScroller({ children }: { children: ReactNode }) {
   return (
     <ScrollView

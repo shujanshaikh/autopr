@@ -6,12 +6,10 @@ export interface StoreUpdate<A> {
   readonly ttl?: Duration.Input;
 }
 
-/** A key/value store with per-entry TTL, behind the session and rate-limit services. */
 export interface Store<A> {
   readonly get: (key: string) => Effect.Effect<Option.Option<A>, ChatGPTStoreError>;
   readonly set: (key: string, value: A, ttl?: Duration.Input) => Effect.Effect<void, ChatGPTStoreError>;
   readonly delete: (key: string) => Effect.Effect<void, ChatGPTStoreError>;
-  /** Atomically derives and persists a value from the latest stored value. */
   readonly update: (
     key: string,
     f: (current: Option.Option<A>) => StoreUpdate<A>,
@@ -23,21 +21,15 @@ export interface KeyValueStoreUpdate<T> {
   ttlMs?: number;
 }
 
-/**
- * A Promise-based key/value store, such as one backed by a vault or KV
- * service. {@link storeFromKeyValueStore} adapts one into a {@link Store}.
- */
 export interface KeyValueStore<T> {
   get(key: string): Promise<T | undefined> | T | undefined;
   set(key: string, value: T, options?: { ttlMs?: number }): Promise<void> | void;
   delete(key: string): Promise<void> | void;
-  /** Atomically derives and persists a value from the latest stored value. */
   update(key: string, updater: (current: T | undefined) => KeyValueStoreUpdate<T>): Promise<T> | T;
 }
 
 const ttlMs = (ttl: Duration.Input | undefined) => (ttl === undefined ? undefined : Duration.toMillis(ttl));
 
-/** A process-local {@link Store} whose entries expire on the `Clock`. */
 export const makeMemoryStore = <A>(): Effect.Effect<Store<A>> =>
   Effect.sync(() => {
     const entries = new Map<string, { readonly value: A; readonly expiresAt: number | undefined }>();
@@ -66,11 +58,6 @@ export const makeMemoryStore = <A>(): Effect.Effect<Store<A>> =>
     } satisfies Store<A>;
   });
 
-/**
- * Adapts a Promise-based {@link KeyValueStore} into a {@link Store}. Stored
- * values are untrusted, so reads decode them with `schema`; a value that no
- * longer decodes reads as absent.
- */
 export const storeFromKeyValueStore = <S extends Schema.Codec<unknown, unknown>>(
   schema: S,
   store: KeyValueStore<S["Encoded"]>,

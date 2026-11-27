@@ -7,11 +7,6 @@ const decoder = new TextDecoder();
 
 const IV_BYTES = 12;
 
-/**
- * Signs session cookies (HMAC-SHA256, `value.signature`) and encrypts tokens
- * at rest (AES-256-GCM keyed by SHA-256 of the secret, `iv.ciphertext`), both
- * base64url. Tampered or foreign input reads as `None`.
- */
 export class SessionCipher extends Context.Service<
   SessionCipher,
   {
@@ -24,7 +19,6 @@ export class SessionCipher extends Context.Service<
   static readonly layer = (secret: Redacted.Redacted<string>): Layer.Layer<SessionCipher> =>
     Layer.effect(SessionCipher, make(secret)).pipe(Layer.provide(cryptoLayer));
 
-  /** A random secret: sessions do not survive a restart or span instances. */
   static readonly layerEphemeral: Layer.Layer<SessionCipher> = Layer.unwrap(
     Effect.gen(function* () {
       yield* Effect.logWarning(
@@ -34,7 +28,6 @@ export class SessionCipher extends Context.Service<
     }).pipe(Effect.provide(SecureRandom.layerWebCrypto)),
   );
 
-  /** Reads the secret from `LWC_SECRET` (or `LOGIN_WITH_CHATGPT_SECRET`), falling back to an ephemeral one. */
   static readonly layerConfig: Layer.Layer<SessionCipher, Config.ConfigError> = Layer.unwrap(
     Effect.map(
       Config.option(Config.Redacted("LWC_SECRET").pipe(Config.orElse(() => Config.Redacted("LOGIN_WITH_CHATGPT_SECRET")))),
@@ -47,7 +40,6 @@ const cryptoLayer = Layer.mergeAll(Aead.layerWebCrypto, Mac.layerWebCrypto, Dige
   Layer.provideMerge(SecureRandom.layerWebCrypto),
 );
 
-/** `bytes` cryptographically random bytes as a base64url string. */
 export const randomToken = (bytes: number) =>
   Effect.map(SecureRandom.SecureRandom.use((random) => random.randomBytes(bytes)), Base64Url.encode);
 
@@ -58,7 +50,6 @@ const make = Effect.fnUntraced(function* (secret: Redacted.Redacted<string>) {
   const random = yield* SecureRandom.SecureRandom;
 
   const secretBytes = encoder.encode(Redacted.value(secret));
-  // A secret that WebCrypto rejects as a key is a configuration bug.
   const macKey = yield* Effect.orDie(Mac.key(Mac.hmacSha256, secretBytes));
   const aeadKey = yield* Effect.orDie(
     Effect.flatMap(digest.digest(Digest.sha256, secretBytes), (bytes) => Aead.key(Aead.aes256Gcm, bytes)),

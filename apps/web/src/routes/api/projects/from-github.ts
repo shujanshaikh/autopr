@@ -23,7 +23,6 @@ const CreateProjectRequest = Schema.Struct({
   sandboxProvider: Schema.optional(Schema.Literals(sandboxProviders)),
 });
 
-/** Creates (or reuses) the project for a GitHub repository and branch, provisioning its sandbox. */
 const createProject = Effect.gen(function* () {
   const input = yield* decodeBody(
     CreateProjectRequest,

@@ -31,7 +31,6 @@ import { vaultObjectName } from "#/lib/workos-vault-store";
 
 const missingObject = (error: WorkOSError) => error.status === 404;
 
-/** The vault object linking a WorkOS user to the ChatGPT session they signed in with on any device. */
 const loadAccountCodexSessionLink = Effect.fnUntraced(function* (userId: string) {
   const object = yield* WorkOSClient.use((workos) =>
     workos.vault((vault) => vault.readObjectByName(vaultObjectName("account-session", userId)))).pipe(
@@ -58,7 +57,6 @@ const persistAccountCodexSession = Effect.fnUntraced(function* (userId: string, 
     yield* workos.vault((vault) => vault.updateObject({ id: existing.value.id, value }));
     return;
   }
-  // Another request created the link first: overwrite it with this session.
   yield* workos.vault((vault) => vault.createObject({
     name,
     value,
@@ -71,7 +69,6 @@ const persistAccountCodexSession = Effect.fnUntraced(function* (userId: string, 
 const getSession = (request: Request) =>
   ChatGPTHandler.use((handler) => handler.getSession(request)).pipe(Effect.map((session): CodexPublicSession => session));
 
-/** The signed-in user's Codex session for `request`, saving a fresh device sign-in as the account's session. */
 const resolveAccountCodexSession = Effect.fnUntraced(function* (request: Request) {
   const auth = yield* WorkOSSession.use((session) => session.requireAuth);
   const resolved = yield* resolveCodexSession({
@@ -90,7 +87,6 @@ const resolveAccountCodexSession = Effect.fnUntraced(function* (request: Request
 
 const handle = (request: Request) => ChatGPTHandler.use((handler) => handler.handle(request));
 
-/** `request` re-addressed to `path` under the ChatGPT handler, without its body or query. */
 function rewriteToChatGPTPath(request: Request, path: string, method = request.method) {
   const url = new URL(request.url);
   url.pathname = `${BASE_PATH}${path}`;
@@ -98,7 +94,6 @@ function rewriteToChatGPTPath(request: Request, path: string, method = request.m
   return new Request(url, { method, headers: request.headers });
 }
 
-/** Signs the device and the account out of ChatGPT and forgets the account's session. */
 export const disconnectCodex = Effect.fn("disconnectCodex")(function* (request: Request) {
   const auth = yield* WorkOSSession.use((session) => session.requireAuth);
   const accountLink = yield* loadAccountCodexSessionLink(auth.user.id);
@@ -121,7 +116,6 @@ export const disconnectCodex = Effect.fn("disconnectCodex")(function* (request: 
   return response;
 });
 
-/** `/api/chatgpt/*`, signed in: every session read falls back to the account's session on a new device. */
 export const handleChatGPTAuthRequest = Effect.fn("handleChatGPTAuthRequest")(function* (request: Request) {
   const route = new URL(request.url).pathname.slice(BASE_PATH.length);
   if (route === "/logout") return yield* disconnectCodex(request);
@@ -132,12 +126,10 @@ export const handleChatGPTAuthRequest = Effect.fn("handleChatGPTAuthRequest")(fu
 
   const { resolved } = yield* resolveAccountCodexSession(request);
   const response = yield* handle(resolved?.request ?? request);
-  // A status poll can finish the device login; save it as the account's session right away.
   if (route === "/status" && resolved?.session.status === "pending") yield* resolveAccountCodexSession(request);
   return response;
 });
 
-/** Whether Codex is connected for the signed-in user, with the account and its models. */
 export const getCodexConnectionStatus = Effect.fn("getCodexConnectionStatus")(function* (request: Request) {
   const { resolved } = yield* resolveAccountCodexSession(request);
   if (!resolved || resolved.session.status !== "authenticated") return { connected: false as const };
@@ -162,7 +154,6 @@ export const getCodexConnectionStatus = Effect.fn("getCodexConnectionStatus")(fu
 const unavailable = (status: number) =>
   new CodexConnectionError({ message: "No ChatGPT models are available for this account.", status });
 
-/** The model, reasoning effort, and session a Codex run of the signed-in user uses. */
 const codexAgentModelConfig = Effect.fnUntraced(function* (request: Request, model?: string, reasoningEffort?: string) {
   const { auth, resolved } = yield* resolveAccountCodexSession(request);
   if (!resolved || resolved.session.status !== "authenticated") {
@@ -201,7 +192,6 @@ const codexAgentModelConfig = Effect.fnUntraced(function* (request: Request, mod
   };
 });
 
-/** A Codex model for a server-side job of the signed-in user; `disconnectedMessage` replaces the 401 message. */
 export const createAuthenticatedCodexResponsesModel = Effect.fn("createAuthenticatedCodexResponsesModel")(function* (options: {
   request: Request;
   modelId?: string;
@@ -217,12 +207,6 @@ export const createAuthenticatedCodexResponsesModel = Effect.fn("createAuthentic
   return yield* createCodexResponsesModel(config);
 });
 
-/**
- * The serializable Codex options for a Trigger.dev agent run. The session
- * cookie is stored in a short-lived WorkOS Vault grant so only the opaque
- * grant id is placed on the retained run payload; the worker redeems it
- * inside the run.
- */
 export const createCodexAgentModelOptions = Effect.fn("createCodexAgentModelOptions")(function* <TTaskId extends AgentTaskId>(
   request: Request,
   model: string | undefined,

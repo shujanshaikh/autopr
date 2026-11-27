@@ -469,8 +469,6 @@ export const renewSandboxEnvironmentUpdateInternal = internalMutation({
   returns: v.boolean(),
   handler: async (ctx, args) => {
     const project = await requireOwnedProject(ctx, args.projectId, args.authorId);
-    // An expired owner may renew only until a newer acquisition atomically
-    // replaces its operation ID. That makes rollback safe without a heartbeat.
     if (project.sandboxEnvironmentUpdateLock?.operationId !== args.operationId) {
       return false;
     }
@@ -553,7 +551,6 @@ export const removeSandboxEnvironmentVariableInternal = internalMutation({
   returns: v.null(),
   handler: async (ctx, args) => {
     const project = await requireOwnedProject(ctx, args.projectId, args.authorId);
-    // Only E2B updates take the lock: its secrets live in a manifest file the update rewrites.
     const lock = project.sandboxEnvironmentUpdateLock;
     const ownsActiveLock = lock !== undefined
       && lock.operationId === args.operationId
@@ -609,7 +606,6 @@ export const removeInternal = internalMutation({
   },
 });
 
-/** New threads copy these defaults; changing them never touches existing threads. */
 export const updateAgentSettings = mutation({
   args: { projectId: v.string(), settings: v.union(projectSettingsValidator, v.null()) },
   handler: async (ctx, args) => {

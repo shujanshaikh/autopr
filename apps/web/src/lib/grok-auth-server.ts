@@ -28,7 +28,6 @@ export const disconnectAuthenticatedGrok = Effect.gen(function* () {
   yield* GrokAccounts.use((accounts) => accounts.disconnect(userId));
 });
 
-/** The serializable Grok options for a Trigger.dev agent run, with a grant the worker redeems for the user's session. */
 export const createGrokAgentModelOptions = Effect.fn("createGrokAgentModelOptions")(function* <TTaskId extends AgentTaskId>(
   modelId: string | undefined,
   grantContext: { taskId: TTaskId; contextId: string },

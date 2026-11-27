@@ -7,10 +7,6 @@ import {
 
 export type GitOverviewRow = "commit" | "push" | "pr" | "pull";
 
-/**
- * The action a row runs. "Create PR" folds in the push the web does for an
- * unpushed branch, so one row covers both create_pr and push_create_pr.
- */
 export function rowAction(
   row: GitOverviewRow,
   resolution: ThreadGitActionResolution,
@@ -36,10 +32,6 @@ function commitCountLabel(count: number, direction: "ahead" | "behind") {
   return `${count} commit${count === 1 ? "" : "s"} ${direction}`;
 }
 
-/**
- * The status fact a row carries when it is enabled. Facts live on the row they
- * belong to rather than crowding the header, matching the T3 Code sheet.
- */
 export function rowDetail(row: GitOverviewRow, status?: ThreadGitStatus | null) {
   if (!status) return undefined;
   if (row === "commit" && status.hasWorkingTreeChanges) {
@@ -57,7 +49,6 @@ export function rowDetail(row: GitOverviewRow, status?: ThreadGitStatus | null) 
   return undefined;
 }
 
-/** One-line branch summary shown under the branch name. */
 export function gitStatusSummary(status?: ThreadGitStatus | null) {
   if (!status) return "Checking status…";
   if (!status.isRepo) return "Not a Git repository";

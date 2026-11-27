@@ -1,6 +1,5 @@
 import type { SVGProps } from "react";
 
-/** GitHub mark sourced from the SVGL GitHub asset. */
 export function GitHubLogo({ className, ...props }: SVGProps<SVGSVGElement>) {
   return (
     <svg

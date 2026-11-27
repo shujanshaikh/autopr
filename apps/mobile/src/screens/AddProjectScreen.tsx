@@ -31,11 +31,6 @@ type Props = NativeStackScreenProps<RootStackParamList, "AddProject">;
 
 const repositoryKey = (repository: GitHubRepository) => String(repository.id);
 
-/**
- * Reads like a row in the thread list: the owner sits above the name it
- * qualifies, and the branch trails underneath in the same monospace the rest of
- * the app uses for refs.
- */
 const RepositoryRow = memo(function RepositoryRow({
   repository,
   selected,

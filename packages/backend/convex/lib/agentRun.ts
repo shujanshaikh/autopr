@@ -26,11 +26,6 @@ export function boundedRunIssue(issue: RunIssue): RunIssue {
   };
 }
 
-/**
- * Ends the thread's live run. Every run-ending writer (task or session
- * transport, success or issue) goes through here, so each one marks the git
- * status stale for the agent's changes.
- */
 export async function endRun(
   ctx: MutationCtx,
   thread: Doc<"threads">,

@@ -255,7 +255,6 @@ function ProjectThreadPageContent() {
 
 function ProjectThreadPage() {
   const { threadId } = Route.useParams();
-  // A new thread starts from fresh page state (diff panel, message cache).
   return (
     <Suspense key={threadId} fallback={<Loader />}>
       <ProjectThreadPageContent />
@@ -264,7 +263,6 @@ function ProjectThreadPage() {
 }
 
 type ThreadSearch = ThreadDiffSearch & {
-  // One-time first-prompt handoff from the project page (masked out of the URL).
   prompt?: string;
   provider?: AgentProvider;
   model?: string;

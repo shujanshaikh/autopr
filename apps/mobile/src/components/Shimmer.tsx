@@ -12,7 +12,6 @@ import {
 } from "react-native";
 
 const DIM_OPACITY = 0.42;
-/** Width of the travelling highlight, as a fraction of the label. */
 const SPREAD = 0.4;
 const DEFAULT_DURATION = 1_600;
 
@@ -24,7 +23,6 @@ function useReduceMotion() {
     void AccessibilityInfo.isReduceMotionEnabled().then((enabled) => {
       if (active) setReduceMotion(enabled);
     }).catch(() => {
-      // A missing accessibility bridge should not disable the animation.
     });
     const subscription = AccessibilityInfo.addEventListener("reduceMotionChanged", setReduceMotion);
     return () => {
@@ -66,12 +64,6 @@ function truncate(value: string, maxLength: number) {
   return value.length > maxLength ? `${value.slice(0, maxLength - 1)}…` : value;
 }
 
-/**
- * A highlight that travels across a short label while work is still streaming,
- * mirroring the gradient sweep the web thread uses. React Native has no
- * `background-clip: text`, so the sweep is reproduced by animating per-glyph
- * opacity off one shared driver value — which keeps it on the native driver.
- */
 export function Shimmer({
   children,
   style,
@@ -104,7 +96,6 @@ export function Shimmer({
         const crest = (position + SPREAD) / (1 + 2 * SPREAD);
         return (
           <Animated.Text
-            // Glyph order is the identity here: the same character repeats.
             key={`${index}:${glyph}`}
             style={[
               style,
@@ -125,9 +116,6 @@ export function Shimmer({
   );
 }
 
-/**
- * The three-dot "the agent is thinking" cue from the web thread.
- */
 export function PulsingDots({
   color,
   size = 6,

@@ -38,24 +38,14 @@ interface TriggerChatTransportOptions<UI_MESSAGE extends UIMessage> {
   prepareReconnectToStreamRequest?: PrepareReconnectToStreamRequest;
 }
 
-/** The start request was refused or answered without a run to stream. */
 export class AgentStartFailed extends Schema.TaggedError<AgentStartFailed>()("AgentStartFailed", {
   message: Schema.String,
 }) {}
 
-/** `path` resolved against the page, so relative app routes work like they do with `fetch`. */
 const appUrl = (path: string) => new URL(path, globalThis.location?.origin ?? "http://localhost");
 
-/** Calls a callback the app passed in; its failure fails the stream. */
 const callback = <A>(evaluate: () => A | PromiseLike<A>) => Effect.promise(async () => await evaluate());
 
-/**
- * AI SDK chat transport backed by Trigger.dev realtime streams.
- *
- * The POST only creates a task run and returns its ID. All assistant chunks
- * are consumed from the indexed GET stream, including the first connection,
- * so Vercel never owns the long-running agent request.
- */
 export class TriggerChatTransport<UI_MESSAGE extends UIMessage>
   implements ChatTransport<UI_MESSAGE>
 {
@@ -67,11 +57,8 @@ export class TriggerChatTransport<UI_MESSAGE extends UIMessage>
     const fetchImpl = options.fetch ?? fetch.bind(globalThis);
     this.httpClient = FetchHttpClient.layer.pipe(
       Layer.provide(Layer.succeed(FetchHttpClient.Fetch, fetchImpl)),
-      // Same-origin app routes; the browser sends no tracing headers.
       Layer.provide(Layer.succeed(HttpClient.TracerPropagationEnabled, false)),
     );
-    // A durable run settles through the stream route, so connection failures must
-    // not turn into a false run failure while Trigger.dev is still executing it.
     this.maxConsecutiveErrors = options.maxConsecutiveErrors === undefined
       ? Number.POSITIVE_INFINITY
       : Math.max(1, Math.floor(options.maxConsecutiveErrors));
@@ -94,7 +81,6 @@ export class TriggerChatTransport<UI_MESSAGE extends UIMessage>
     return Stream.toReadableStreamWith(stream.pipe(Stream.provide(this.httpClient)), Context.empty(), { signal });
   }
 
-  /** Starts the run, then streams it from its first chunk. */
   private startRun(options: SendMessagesOptions<UI_MESSAGE> & ChatRequestOptions) {
     const { api, prepareSendMessagesRequest: prepare, onChatSendMessage: onSend } = this.options;
     const runStream = (runId: string) => this.runStream(options, runId);
@@ -141,7 +127,6 @@ export class TriggerChatTransport<UI_MESSAGE extends UIMessage>
     });
   }
 
-  /** The run's chunks from `startIndex`, reconnecting through failures; `onChatEnd` follows its `finish`. */
   private runStream(options: ReconnectToStreamOptions & ChatRequestOptions, runId?: string) {
     const { api, prepareReconnectToStreamRequest: prepare, onChatEnd: onEnd } = this.options;
     const { maxConsecutiveErrors, reconnectDelayInMs } = this;
@@ -172,7 +157,6 @@ export class TriggerChatTransport<UI_MESSAGE extends UIMessage>
         maxConsecutiveErrors,
         reconnectDelay: reconnectDelayInMs,
       }).pipe(
-        // Fail with the reason, so the AI SDK reports why the stream stopped.
         Stream.mapError((error) => error.reason),
         Stream.tap((chunk) => Ref.update(progress, ({ chunkIndex, finished }) => ({
           chunkIndex: chunkIndex + 1,

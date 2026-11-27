@@ -13,7 +13,6 @@ import { E2BSecrets, SandboxEnvironmentUpdates } from "./sandboxEnvironmentUpdat
 import { SandboxPreviews } from "./sandboxPreviews";
 import { ThreadWorkspaces } from "./threadWorkspaces";
 
-/** Provider clients: sandboxes, secrets, R2, and usage APIs. */
 const ProviderLayer = Layer.mergeAll(
   SandboxLayer,
   DaytonaClient.layer,
@@ -23,7 +22,6 @@ const ProviderLayer = Layer.mergeAll(
   R2Storage.layer,
 ).pipe(Layer.provideMerge(FetchHttpClient.layer));
 
-/** Every service `"use node"` actions run with. Provider settings come from `Config`. */
 const NodeActionLayer = Layer.mergeAll(
   ThreadWorkspaces.layer,
   SandboxPreviews.layer,
@@ -32,7 +30,6 @@ const NodeActionLayer = Layer.mergeAll(
   SandboxCostSync.layer,
 ).pipe(Layer.provideMerge(ProviderLayer));
 
-/** What `"use node"` action programs can use. Listed because Convex's API types include this module. */
 export type NodeActionServices =
   | ThreadWorkspaces
   | SandboxPreviews
@@ -51,5 +48,4 @@ export type NodeActionServices =
 
 const runtime = ManagedRuntime.make(NodeActionLayer);
 
-/** Runs a `"use node"` action's program; see `makeActionRunner`. */
 export const runNodeAction: ActionRunner<NodeActionServices> = makeActionRunner(runtime);

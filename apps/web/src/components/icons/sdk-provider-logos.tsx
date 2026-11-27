@@ -2,9 +2,6 @@ import type { SVGProps } from "react";
 
 import type { SdkSandboxProvider } from "@autopr/config/sandbox-providers";
 
-// Provider marks from the Sandbox SDK docs (github.com/opencoredev/sandbox-sdk,
-// apps/docs/public/integrations), redrawn in currentColor like the Daytona and E2B logos.
-
 function BoatLogo(props: SVGProps<SVGSVGElement>) {
   return (
     <svg {...props} viewBox="0 0 24 24" fill="none" aria-hidden="true">
@@ -35,7 +32,6 @@ const logos = {
   instabox: InstaboxLogo,
 } satisfies Record<SdkSandboxProvider, unknown>;
 
-/** The logo of a Sandbox SDK provider. */
 export function SdkProviderLogo({ provider, ...props }: SVGProps<SVGSVGElement> & { provider: SdkSandboxProvider }) {
   const Logo = logos[provider];
   return <Logo {...props} />;

@@ -3,7 +3,6 @@ import { afterEach, describe, expect, it, vi } from "vite-plus/test";
 
 import { TriggerChatTransport } from "./trigger-chat-transport";
 
-/** The URL a stubbed `fetch` was called with. */
 const urlOf = (input: RequestInfo | URL | undefined) => input instanceof Request ? input.url : input?.toString();
 
 afterEach(() => {

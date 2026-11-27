@@ -34,7 +34,6 @@ type RfbInstance = {
   scaleViewport: boolean;
   resizeSession: boolean;
   clipViewport: boolean;
-  // noVNC exposes this at runtime but omits it from its published TypeScript declaration.
   viewOnly?: boolean;
   background: string;
   focus: () => void;
@@ -69,7 +68,6 @@ export function DaytonaDesktopView({
   const containerRef = useRef<HTMLDivElement | null>(null);
   const rfbRef = useRef<RfbInstance | null>(null);
   const reconnectRequiredRef = useRef(onReconnectRequired);
-  // react-doctor-disable-next-line react-doctor/no-initialize-state -- Frame size depends on measured DOM layout after mount.
   const [frameSize, setFrameSize] = useState<{ width: number; height: number } | undefined>();
   const [connection, updateConnection] = useReducer(
     (_state: DesktopConnectionState, next: DesktopConnectionState) => next,
@@ -106,7 +104,6 @@ export function DaytonaDesktopView({
       ));
     };
 
-    // react-doctor-disable-next-line react-doctor/no-initialize-state -- Initial desktop sizing needs the mounted shell dimensions.
     updateFrameSize();
 
     const resizeObserver = new ResizeObserver(updateFrameSize);
@@ -126,7 +123,6 @@ export function DaytonaDesktopView({
     return () => window.cancelAnimationFrame(frame);
   }, [frameSize]);
 
-  // react-doctor-disable-next-line react-doctor/effect-needs-cleanup -- The final cleanup owns the recovery machine, focus frame, async import guard, RFB client, and container.
   useEffect(() => {
     const container = containerRef.current;
     if (!container || !websocketUrl) {
@@ -205,9 +201,6 @@ export function DaytonaDesktopView({
               if (!isCurrent()) return;
               release(disconnectClient);
 
-              // Startup can briefly replace noVNC after an RFB has connected.
-              // Retry the signed route locally before restarting the shared
-              // proxy and disconnecting any other healthy viewer.
               if (connectionAttempt >= MAX_LOCAL_CONNECTION_ATTEMPTS) {
                 recovery.recover("stream");
                 return;
@@ -237,7 +230,6 @@ export function DaytonaDesktopView({
               }, CONNECTION_STABLE_MS);
             };
             const handleDisconnect: EventListener = () => {
-              // noVNC already moved this RFB into its disconnected state.
               reconnectLocally(false);
             };
             const handleSecurityFailure: EventListener = () => {

@@ -21,7 +21,6 @@ function chunkResponse(...chunks: UIMessageChunk[]) {
 const respond = (response: Response) => Effect.succeed(HttpClientResponse.fromWeb(HttpClientRequest.get("/stream"), response));
 const offline = Effect.fail(new TypeError("offline"));
 
-/** A request that answers each call with the next outcome and records when it was made. */
 const scripted = (outcomes: ReadonlyArray<Effect.Effect<HttpClientResponse.HttpClientResponse, TypeError>>) => {
   const calls: Array<{ startIndex: number; at: number }> = [];
   const request = (startIndex: number) =>
@@ -32,7 +31,6 @@ const scripted = (outcomes: ReadonlyArray<Effect.Effect<HttpClientResponse.HttpC
   return { calls, request };
 };
 
-/** Lets response bodies parse, then moves the test clock in small steps. */
 const advance = Effect.fnUntraced(function* (millis: number) {
   const settle = Effect.promise(() => new Promise<void>((resolve) => setTimeout(resolve, 0)));
   for (let elapsed = 0; elapsed < millis; elapsed += 50) {
@@ -75,7 +73,6 @@ describe("runChunks", () => {
       assert.deepStrictEqual(calls.map((call) => call.startIndex), [0, 0, 0, 0, 0, 0, 1, 1]);
       const gaps = calls.slice(1).map((call, index) => call.at - calls[index]!.at);
       assert.deepStrictEqual(gaps, [250, 500, 1000, 2000, 2000, 0, 250]);
-      // Logged on the first failure and every fifth one after.
       assert.strictEqual(logs.length, 3);
     }).pipe(Effect.provide(layer));
   });

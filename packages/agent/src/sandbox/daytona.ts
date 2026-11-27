@@ -34,10 +34,6 @@ const SANDBOX_DELETE_POLL = Duration.seconds(2);
 const SANDBOX_LOOKUP_CACHE = Duration.seconds(5);
 const STARTED_CACHE_CAPACITY = 1_024;
 
-/**
- * Daytona reports throttling and in-progress transitions with HTTP statuses
- * its SDK does not always type, so the message is the remaining signal.
- */
 function daytonaReason(cause: unknown): SandboxErrorReason {
   const message = errorMessage(cause);
   const lower = message.toLowerCase();
@@ -62,7 +58,6 @@ function daytonaReason(cause: unknown): SandboxErrorReason {
   return new SandboxProviderFailure({ message, cause });
 }
 
-/** Wraps one Daytona SDK call, keeping what it threw as the reason's cause. */
 export function daytonaCall<A>(sandboxId: string | undefined, operation: () => PromiseLike<A>) {
   return Effect.tryPromise({
     try: async () => await operation(),
@@ -70,11 +65,6 @@ export function daytonaCall<A>(sandboxId: string | undefined, operation: () => P
   });
 }
 
-/**
- * Runs `effect` until the epoch-millisecond `deadline`: rate limits back off
- * from one second, doubling to a ten-second cap while the next delay still
- * ends before the deadline, and an in-progress state change is retried every `poll`.
- */
 function retryUntil(deadline: number, poll: Duration.Duration) {
   const rateLimitBackoff = Schedule.min([Schedule.exponential("1 second"), Schedule.spaced("10 seconds")]).pipe(
     Schedule.setInputType<SandboxError>(),
@@ -89,7 +79,6 @@ function retryUntil(deadline: number, poll: Duration.Duration) {
     effect.pipe(Effect.retry(rateLimitBackoff), Effect.retry(stateChangePolling));
 }
 
-/** Whole seconds left until `deadline`, at least one. */
 const secondsUntil = (deadline: number) =>
   Effect.map(Clock.currentTimeMillis, (now) => Math.max(1, Math.ceil((deadline - now) / 1_000)));
 
@@ -129,7 +118,6 @@ function daytonaDesktop(sandbox: NativeDaytonaSandbox): SandboxDesktop {
 function daytonaShell(sandbox: NativeDaytonaSandbox): NativeShell {
   const call = <A>(operation: () => PromiseLike<A>) => daytonaCall(sandbox.id, operation);
   return {
-    // Daytona reports stdout as `result`, or under `artifacts` when `result` is empty.
     exec: (command, options = {}) =>
       call(() => sandbox.process.executeCommand(command, options.cwd, options.env, options.timeoutSeconds)).pipe(
         Effect.map((response) => {
@@ -155,10 +143,6 @@ function daytonaHandle(sandbox: NativeDaytonaSandbox): SandboxHandle {
   };
 }
 
-/**
- * The Daytona API client for the configured key and URL, built on first use
- * so processes that never touch Daytona need no Daytona credentials.
- */
 export class DaytonaClient extends Context.Service<DaytonaClient, Effect.Effect<Daytona, SandboxError>>()(
   "@autopr/agent/sandbox/DaytonaClient",
 ) {
@@ -175,13 +159,7 @@ export class DaytonaClient extends Context.Service<DaytonaClient, Effect.Effect<
   }));
 }
 
-/**
- * Daytona sandboxes from the CUA snapshot, under the configured domain
- * allow-list. Concurrent starts of one sandbox share a call, and a started
- * sandbox is reused for a few seconds.
- */
 export class DaytonaSandboxes extends Context.Service<DaytonaSandboxes, SandboxDriver & {
-  /** Starts the sandbox like `start`, and returns Daytona's own SDK object for Daytona-only settings such as env and secrets. */
   startNative(target: SandboxTarget): Effect.Effect<NativeDaytonaSandbox, SandboxError>;
 }>()(
   "@autopr/agent/sandbox/DaytonaSandboxes",
@@ -191,7 +169,6 @@ export class DaytonaSandboxes extends Context.Service<DaytonaSandboxes, SandboxD
     const withClient = <A>(sandboxId: string | undefined, operation: (client: Daytona) => PromiseLike<A>) =>
       Effect.flatMap(daytonaClient, (client) => daytonaCall(sandboxId, () => operation(client)));
     const snapshot = yield* Config.String("DAYTONA_SNAPSHOT").pipe(Config.withDefault(DEFAULT_DAYTONA_SNAPSHOT));
-    // Daytona treats an empty allow-list as unset, which leaves outbound internet open.
     const domainAllowList = (yield* Config.String("DAYTONA_DOMAIN_ALLOW_LIST").pipe(Config.withDefault(""))).trim();
 
     const get = (sandboxId: string) => withClient(sandboxId, (client) => client.get(sandboxId));
@@ -204,8 +181,6 @@ export class DaytonaSandboxes extends Context.Service<DaytonaSandboxes, SandboxD
     const ensureNetworkPolicy = Effect.fnUntraced(function* (sandbox: NativeDaytonaSandbox) {
       if ((sandbox.domainAllowList?.trim() ?? "") === domainAllowList) return;
       if (sandbox.state && sandbox.state !== "started") {
-        // A stopped sandbox can safely start with its existing, stricter policy so
-        // the now-unrestricted default can be applied once Daytona accepts updates.
         if (!domainAllowList) return;
         return yield* new SandboxError({
           provider: "daytona",
@@ -219,7 +194,6 @@ export class DaytonaSandboxes extends Context.Service<DaytonaSandboxes, SandboxD
       sandbox.domainAllowList = domainAllowList;
     });
 
-    /** Retries rate limits and in-progress state changes until the start deadline. */
     const startUncached = Effect.fnUntraced(function* (sandboxId: string) {
       const deadline = (yield* Clock.currentTimeMillis) + SANDBOX_START_TIMEOUT_SECONDS * 1_000;
       return yield* Effect.gen(function* () {
@@ -240,7 +214,6 @@ export class DaytonaSandboxes extends Context.Service<DaytonaSandboxes, SandboxD
       timeToLive: (exit) => Exit.isSuccess(exit) ? SANDBOX_LOOKUP_CACHE : Duration.zero,
     });
 
-    /** Waits out a start in flight, then forgets the started sandbox. */
     const forgetStarted = (sandboxId: string) =>
       Cache.getOption(started, sandboxId).pipe(Effect.ignore, Effect.andThen(Cache.invalidate(started, sandboxId)));
 

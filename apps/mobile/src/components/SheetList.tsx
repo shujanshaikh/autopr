@@ -5,12 +5,6 @@ import { ActivityIndicator, Pressable, StyleSheet, Text, View } from "react-nati
 
 import { useAppTheme } from "../hooks/useAppTheme";
 
-/**
- * Grouped-list primitives for the app's sheets, following the T3 Code mobile
- * layout: one rounded card holding icon rows, meta cards for read-only facts,
- * and wide uppercase action buttons at the foot of a form.
- */
-
 export function SheetCard({ children }: { children: ReactNode }) {
   const theme = useAppTheme();
   return (
@@ -90,7 +84,6 @@ export function SheetMetaCard({
   );
 }
 
-/** A label/value pair on one line, for facts that read better inline. */
 export function SheetInlineMeta({ label, value }: { label: string; value: string }) {
   const theme = useAppTheme();
   return (
@@ -111,7 +104,6 @@ export function SheetActionButton({
   onPress,
 }: {
   icon?: LucideIcon;
-  /** For marks that are not Lucide glyphs, such as the GitHub logo. */
   iconNode?: ReactNode;
   label: string;
   tone?: "primary" | "secondary";

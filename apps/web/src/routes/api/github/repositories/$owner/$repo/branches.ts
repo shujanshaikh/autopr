@@ -5,7 +5,6 @@ import { runRoute } from "#/lib/api-route-server";
 import { GithubApi } from "#/lib/github-api";
 import { currentUserGithubToken, GithubApp } from "#/lib/github-oauth-server";
 
-/** A repository's branches and whether the Autopr GitHub App can write to it. */
 const listBranches = Effect.fn("listBranches")(function* (owner: string, repo: string) {
   const token = yield* currentUserGithubToken;
   const [branches, githubApp] = yield* Effect.all([

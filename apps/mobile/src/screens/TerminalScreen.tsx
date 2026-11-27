@@ -18,10 +18,6 @@ import type { RootStackParamList } from "../types";
 
 type Props = NativeStackScreenProps<RootStackParamList, "Terminal">;
 
-// JavaScript dependencies can update independently from an installed native
-// development client. Avoid evaluating react-native-webview when that binary
-// does not contain its TurboModule; a future rebuilt client will use the
-// embedded view automatically.
 type WebViewComponent = typeof import("react-native-webview")["WebView"];
 
 const WebView = TurboModuleRegistry.get("RNCWebViewModule")

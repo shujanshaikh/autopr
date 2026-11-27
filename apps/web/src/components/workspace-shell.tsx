@@ -210,7 +210,6 @@ function WorkspaceCreateSandboxDialog({
   );
 }
 
-/** The project /dashboard would open: last opened, else last updated. */
 export function WorkspaceShell({
   activeProjectId,
   activeThreadId,
@@ -250,8 +249,6 @@ export function WorkspaceShell({
       await removeProjectWithSandbox({ projectId: projectToDelete.projectId });
       setProjectIdToDelete(undefined);
       if (projectToDelete.projectId === activeProjectId) {
-        // Stay inside the mounted workspace. Going through /dashboard tears the
-        // shell down and blanks the page while it looks up the latest project.
         const nextProject = mostRecentProject(
           projects?.filter((p) => p.projectId !== projectToDelete.projectId) ?? [],
         );
@@ -268,7 +265,6 @@ export function WorkspaceShell({
     }
   }
 
-  // Settings is a modal over the current page, kept in `?settings=<tab>`.
   const selectSettingsTab = useCallback((tab: SettingsTab | undefined) => {
     void navigate({
       to: ".",

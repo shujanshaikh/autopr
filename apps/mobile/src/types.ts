@@ -10,7 +10,6 @@ export type RootStackParamList = {
     title?: string;
     initialPrompt?: string;
     initialFiles?: PromptFilePart[];
-    /** Review context from ChangesScreen, appended to the composer once. */
     reviewDraft?: string;
   };
   Changes: { projectId: string; threadId: string; title?: string };

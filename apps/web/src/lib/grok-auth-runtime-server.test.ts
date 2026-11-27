@@ -19,7 +19,6 @@ const deviceCode = new GrokDeviceCode({
   interval: Duration.seconds(1),
 });
 
-/** Tokens for `accessToken` that expire `expiresIn` from the test clock's now. */
 const tokens = (accessToken: string, refreshToken: string, expiresIn: Duration.Input) =>
   Effect.map(DateTime.now, (now) => new GrokTokens({
     accessToken: Redacted.make(accessToken),
@@ -32,7 +31,6 @@ const modelDiscoveryUnavailable = Effect.fail(new GrokOAuthError({
   reason: new TransportError({ cause: new Error("API-key-only model discovery") }),
 }));
 
-/** `GrokAccounts` over the fake vault and an xAI that answers with `oauth`. */
 const accountsLayer = (oauth: Partial<GrokOAuth["Service"]>) =>
   GrokAccounts.layer.pipe(
     Layer.provide(Layer.succeed(GrokOAuth, GrokOAuth.of({

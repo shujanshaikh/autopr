@@ -11,7 +11,6 @@ import {
 
 const allPhases = ["branch", "validate", "commit", "push", "pull_request"] as const;
 
-/** A journal that keeps the latest result of each phase in `results`. */
 function journalInto(results: GitWorkflowPhaseResult[]): GitWorkflowJournal<never, never> {
   const record = (result: GitWorkflowPhaseResult) => Effect.sync(() => {
     results.splice(0, results.length, ...results.filter((item) => item.phase !== result.phase), result);

@@ -31,10 +31,6 @@ type Reply = { exitCode?: number; stdout?: string; stderr?: string };
 const refused = (operation: string) =>
   Effect.fail(new SandboxError({ provider: "daytona", reason: new SandboxRefused({ message: `${operation} is not faked.` }) }));
 
-/**
- * A sandbox whose commands answer from `reply`. Commands are recorded with
- * their working directory and without the env exports Sandbox SDK prepends.
- */
 function fakeSandbox(reply: (command: string) => Reply = () => ({})) {
   const commands: Array<{ command: string; cwd: string }> = [];
   const uploaded = new Map<string, string>();

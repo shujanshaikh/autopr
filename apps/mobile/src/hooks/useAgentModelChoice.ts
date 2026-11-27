@@ -6,10 +6,6 @@ import { resolveAgentDefaults } from "../lib/agentDefaults";
 import { ProviderStatus } from "../api/schemas";
 import { useWebQuery } from "./useWebQuery";
 
-/**
- * The composer's model and reasoning picker: starts from `savedModel`, follows
- * the user's choices, and reports whether the chosen provider is connected.
- */
 export function useAgentModelChoice(savedModel: ProjectSettings["model"]) {
   const [modelChoice, setModelChoice] = useState<string>();
   const [reasoningChoice, setReasoningChoice] = useState<CodexReasoningEffort>();

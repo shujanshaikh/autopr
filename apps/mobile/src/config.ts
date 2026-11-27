@@ -14,7 +14,6 @@ export const mobileConfig = {
   convexUrl: process.env.EXPO_PUBLIC_CONVEX_URL?.trim() ?? "",
   webUrl: (process.env.EXPO_PUBLIC_WEB_URL?.trim() ?? "").replace(/\/+$/, ""),
   attachmentOrigin: normalizedHttpsOrigin(attachmentOriginValue),
-  /** Extra image hosts, comma-separated; a leading dot matches any subdomain. */
   trustedFileHosts: trustedFileHostsValue
     .split(",")
     .map((entry) => entry.trim().toLowerCase())

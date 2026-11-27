@@ -44,14 +44,12 @@ const MAX_AGENT_STEPS = 100;
 const MAX_SUB_AGENT_STEPS = 50;
 const SUB_AGENT_TOOLS = ["run", "read_file", "start_process", "process_logs", "stop_process"] satisfies AgentToolName[];
 
-/** What a turn needs from either Trigger task's payload: the thread, its sandbox, its settings, and its model. */
 export type AgentTurnContext = ThreadRunContext & { model: AgentModelOptions };
 
 type RunSubAgent = SubAgentToolOptions["run"];
 
 export interface AgentTurnTools {
   readonly tools: ToolSet;
-  /** Connects the sub-agent tool to its runner once `makeAgentTurn` has a model. */
   readonly bindSubAgent: (run: RunSubAgent) => Effect.Effect<void>;
 }
 
@@ -76,11 +74,6 @@ function modelProviderName(model: AgentModelOptions) {
   return model.provider === "xai" ? "SuperGrok subscription" : "ChatGPT / Codex subscription";
 }
 
-/**
- * Builds the tools for one turn; their `execute` runs on the services this
- * effect runs with. The chat task builds them before its run starts, so the
- * sub-agent tool refuses calls until the turn binds its runner.
- */
 export const makeAgentTurnTools = Effect.fn("makeAgentTurnTools")(function* (context: AgentTurnContext) {
   const runner = yield* Ref.make(Option.none<RunSubAgent>());
   const tools = yield* makeSandboxTools(sandboxOptions(context), {
@@ -105,7 +98,6 @@ function promptCacheKey(source: string) {
   return `autopr-${source.replace(/[^a-zA-Z0-9_-]/g, "-").slice(0, 120)}`;
 }
 
-/** streamText options the parent turn and its sub-agents share. */
 const agentStreamOptions = Effect.fnUntraced(function* (options: {
   model: LanguageModel;
   selectedModel: AgentModelOptions;
@@ -133,10 +125,6 @@ const agentStreamOptions = Effect.fnUntraced(function* (options: {
   };
 });
 
-/**
- * Runs a fresh, non-recursive agent conversation against the parent's sandbox
- * and model. Interrupting it aborts the sub-agent's model stream.
- */
 const runSubAgent = Effect.fn("runSubAgent")(function* (
   task: Parameters<RunSubAgent>[0],
   options: {
@@ -188,12 +176,6 @@ const runSubAgent = Effect.fn("runSubAgent")(function* (
   (error) => Effect.fail(new SubAgentError({ message: error.message, cause: error })),
 ));
 
-/**
- * Prepares a turn: the sandbox prompt, the model, and the sub-agent runner.
- * Returns the streamText options both Trigger tasks share, and `usage`, which
- * logs and returns the turn's usage metadata once its steps are known.
- * `signal` stops the turn's model stream.
- */
 export const makeAgentTurn = Effect.fn("makeAgentTurn")(function* ({
   context,
   turnTools,
@@ -203,7 +185,6 @@ export const makeAgentTurn = Effect.fn("makeAgentTurn")(function* ({
 }: {
   context: AgentTurnContext;
   turnTools: AgentTurnTools;
-  /** How the turn reaches the user: a one-off task run or a durable chat Session. */
   transport: "task" | "session";
   messages: ModelMessage[];
   signal: AbortSignal;

@@ -9,7 +9,6 @@ const encoder = new TextEncoder();
 const withCipher = <A, E>(f: (cipher: SessionCipher["Service"]) => Effect.Effect<A, E>, secret = SECRET) =>
   SessionCipher.use(f).pipe(Effect.provide(SessionCipher.layer(Redacted.make(secret))));
 
-/** The WebCrypto code sessions were written with before this package used `effect/crypto`. */
 const legacy = {
   async sign(value: string) {
     const key = await crypto.subtle.importKey("raw", encoder.encode(SECRET), { name: "HMAC", hash: "SHA-256" }, false, [

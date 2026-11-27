@@ -18,10 +18,6 @@ import { ActionContext } from "./action";
 type Reference = Parameters<typeof getFunctionName>[0];
 type Handler = (name: string, args: Record<string, unknown>) => unknown;
 
-/**
- * A Convex action `ctx` whose `runQuery`, `runMutation`, and `runAction`
- * answer through `handle` by function name, such as `"projects:removeInternal"`.
- */
 export function fakeActionCtx(handle: Handler = () => null, subject: string | null = "author-1") {
   const call = (reference: Reference, args: Record<string, unknown> = {}) =>
     Promise.resolve().then(() => handle(getFunctionName(reference), args));
@@ -34,18 +30,14 @@ export function fakeActionCtx(handle: Handler = () => null, subject: string | nu
   };
 }
 
-/** Provides `ctx` as the running action. */
 export const actionContext = (ctx: ReturnType<typeof fakeActionCtx>) =>
   Layer.succeed(ActionContext, { ctx: ctx as unknown as ActionCtx });
 
-/** Function names `ctx.runMutation` was called with, in order. */
 export const mutationNames = (ctx: ReturnType<typeof fakeActionCtx>) =>
   ctx.runMutation.mock.calls.map(([reference]) => getFunctionName(reference));
 
-/** Reads `env` instead of the process environment. */
 export const testConfig = (env: Record<string, string> = {}) => ConfigProvider.layer(ConfigProvider.fromUnknown(env));
 
-/** An `HttpClient` that answers with `respond`; a thrown error is a transport failure. */
 export function fakeHttpClient(
   respond: (url: URL, request: HttpClientRequest.HttpClientRequest) => Response | Promise<Response>,
 ) {
@@ -59,7 +51,6 @@ export function fakeHttpClient(
 const notFaked = (operation: string) =>
   Effect.fail(new SandboxError({ provider: "test", reason: new SandboxRefused({ message: `${operation} is not faked.` }) }));
 
-/** A started sandbox handle with `desktop` and `labels`. */
 export function fakeHandle(options: { provider?: SandboxHandle["provider"]; desktop?: SandboxDesktop; labels?: Record<string, string> } = {}) {
   return {
     provider: options.provider ?? "daytona",
@@ -77,7 +68,6 @@ export function fakeHandle(options: { provider?: SandboxHandle["provider"]; desk
   } satisfies SandboxHandle;
 }
 
-/** `Sandboxes` whose `start` returns `handle` and whose `connect` attaches `sdk`; anything else fails. */
 export function fakeSandboxes(options: { handle?: SandboxHandle; sdk?: Partial<SdkSandboxHandle> } = {}) {
   const handle = options.handle ?? fakeHandle();
   const connect = vi.fn(() => Effect.succeed({ sandbox: handle, sdk: options.sdk as SdkSandboxHandle }));
@@ -95,6 +85,5 @@ export function fakeSandboxes(options: { handle?: SandboxHandle; sdk?: Partial<S
   return { layer, connect, start };
 }
 
-/** `E2BSandboxes` that only answers `info`. */
 export const fakeE2BSandboxes = (info: E2BSandboxes["Service"]["info"]) =>
   Layer.succeed(E2BSandboxes, { info } as unknown as E2BSandboxes["Service"]);

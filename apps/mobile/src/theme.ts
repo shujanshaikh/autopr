@@ -70,6 +70,5 @@ export const darkTheme = {
 
 export type AppTheme = typeof lightTheme | typeof darkTheme;
 export type ThemeMode = AppTheme["mode"];
-/** The appearance the user chose in Settings; `system` follows the device. */
 export const ThemePreference = Schema.Literals(["system", "light", "dark"]);
 export type ThemePreference = typeof ThemePreference.Type;

@@ -4,19 +4,11 @@ import { HttpClientRequest, type HttpClientResponse } from "effect/http";
 import { Session } from "../auth/Session";
 import { decodeJson, jsonRequest, makeWebClient, SignedOut, WebApiError, withTimeout, type JsonRequestOptions } from "./http";
 
-/**
- * The web app's API as the signed-in user. A 401 refreshes the session and
- * retries the request once.
- */
 export class WebApi extends Context.Service<WebApi, {
-  /** GET `path`, decoding the JSON body with `schema`. */
   get<S extends Schema.Decoder<unknown>>(path: string, schema: S, options?: JsonRequestOptions): Effect.Effect<S["Type"], WebApiError>;
-  /** POST `body` as JSON to `path`, decoding the JSON answer with `schema`. */
   post<S extends Schema.Decoder<unknown>>(path: string, body: unknown, schema: S, options?: JsonRequestOptions): Effect.Effect<S["Type"], WebApiError>;
-  /** Sends `request` and returns the response whatever its status, for streams and headers. No timeout. */
   execute(request: HttpClientRequest.HttpClientRequest): Effect.Effect<HttpClientResponse.HttpClientResponse, WebApiError>;
 }>()("@autopr/mobile/api/WebApi") {
-  /** Requires `Session` and an `HttpClient`. */
   static readonly layer = Layer.effect(WebApi, Effect.gen(function* () {
     const session = yield* Session;
     const send = yield* makeWebClient;

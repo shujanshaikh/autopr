@@ -191,7 +191,7 @@ describe("token freshness", () => {
   it("detects expired / soon-to-expire access tokens", () => {
     const tokens = (accessToken: string) => ({ accessToken: Redacted.make(accessToken) });
     assert.isTrue(isAccessTokenExpired(tokens(makeAccessToken(-10)), 0));
-    assert.isTrue(isAccessTokenExpired(tokens(makeAccessToken(30)), 0)); // inside the margin
+    assert.isTrue(isAccessTokenExpired(tokens(makeAccessToken(30)), 0));
     assert.isFalse(isAccessTokenExpired(tokens(makeAccessToken(3600)), 0));
     assert.isTrue(isAccessTokenExpired(tokens(""), 0));
   });

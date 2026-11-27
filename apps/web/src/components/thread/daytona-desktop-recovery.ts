@@ -19,7 +19,6 @@ type DesktopRecoveryMachineOptions = {
   onOpeningTimeout: () => void;
 };
 
-/** Owns desktop recovery timing so the RFB adapter only translates transport events. */
 export function createDesktopRecoveryMachine({
   recover,
   onStateChange,
@@ -65,12 +64,8 @@ export function createDesktopRecoveryMachine({
           return;
         }
 
-        // Another viewer already published a newer route. Its store update
-        // disposes this stale machine, so no confirmation retry is needed.
         if (recovered === "current") return;
 
-        // The route owner disposes this machine when it publishes a new
-        // revision. Ask again if that handoff never reaches the adapter.
         timer = setTimeout(() => requestRecovery(reason), CONFIRMATION_TIMEOUT_MS);
       })
       .catch(() => {

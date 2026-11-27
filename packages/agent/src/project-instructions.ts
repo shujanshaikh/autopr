@@ -9,16 +9,11 @@ const INSTRUCTION_FILENAMES = ["AGENTS.override.md", "AGENTS.md"];
 const MAX_INSTRUCTION_BYTES = 32 * 1024;
 const MISSING_FILE_EXIT_CODE = 43;
 
-/** A repository instruction file exists but could not be read. */
 export class ProjectInstructionsError extends Schema.TaggedError<ProjectInstructionsError>()(
   "ProjectInstructionsError",
   { path: Schema.String, message: Schema.String },
 ) {}
 
-/**
- * `head -c` caps the bytes on the sandbox host, so an oversized file is never
- * transferred or buffered whole. Returns undefined when the file is missing.
- */
 const readFilePrefix = Effect.fnUntraced(function* (session: SandboxSession, path: string, maxBytes: number) {
   const quoted = shellQuote(path);
   const result = yield* sdkCall(session.provider, session.sandbox.id, () => session.sdk.run(
@@ -42,11 +37,6 @@ const readFilePrefix = Effect.fnUntraced(function* (session: SandboxSession, pat
   return { content: Buffer.from(payload, "base64"), totalBytes };
 });
 
-/**
- * Reads the first non-empty instruction file in the working directory. A
- * missing file is skipped; any other failure fails rather than silently
- * dropping the repository's instructions.
- */
 export const loadProjectInstructions = Effect.fn("loadProjectInstructions")(function* (session: SandboxSession) {
   const directory = session.workDir.replace(/\/+$/, "");
   for (const filename of INSTRUCTION_FILENAMES) {

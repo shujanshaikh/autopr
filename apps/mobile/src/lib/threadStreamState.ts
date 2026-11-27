@@ -61,11 +61,6 @@ export function reconcileThreadMessages({
   return next;
 }
 
-/**
- * Whether a live run's stream that ended with `error` should be reopened.
- * The stream reader already retries transient failures, so a response status
- * it gave up on (403, 404, ...) is final.
- */
 export function shouldReconnectAfterStreamError(error: RunStreamError) {
   return error.reason._tag !== "RunStreamBadStatus" || isRetryableStatus(error.reason.status);
 }

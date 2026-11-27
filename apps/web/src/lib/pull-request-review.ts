@@ -6,7 +6,6 @@ export function pullRequestState(pull: Pick<GithubOAuthPullRequest, "state" | "d
   return pull.draft ? "draft" : "open";
 }
 
-/** A later comment does not revoke an approval or a request for changes. */
 export function latestReviewerDecisions(timeline: readonly GithubPullRequestTimelineItem[]) {
   const decisions = new Map<string, Extract<GithubPullRequestTimelineItem, { body: string }>>();
   for (const item of [...timeline].sort((a, b) => a.createdAt.localeCompare(b.createdAt))) {

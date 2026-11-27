@@ -2,10 +2,6 @@ import { vi } from "vite-plus/test";
 
 import { WorkOSClient } from "./workos-client";
 
-/**
- * In-memory stand-in for WorkOS Vault that enforces `versionCheck` like the
- * real service. Tests provide `fakeWorkOSLayer` and call `resetFakeVault` first.
- */
 type StoredVaultObject = {
   id: string;
   name: string;
@@ -60,10 +56,8 @@ export const fakeVault = {
   }),
 };
 
-/** `WorkOSClient` over the fake vault. */
 export const fakeWorkOSLayer = WorkOSClient.layerTest({ vault: fakeVault as never });
 
-/** Clears stored objects. */
 export function resetFakeVault() {
   stored.clear();
   nextId = 1;

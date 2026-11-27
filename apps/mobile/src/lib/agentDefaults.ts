@@ -2,13 +2,11 @@ import { selectAgentReasoningEffort } from "@autopr/backend/convex/lib/agentMode
 import { normalizeCodexModelList, selectCodexModel } from "@autopr/backend/convex/lib/codexModels";
 import { getProjectReasoningEfforts, type ProjectSettings } from "@autopr/backend/convex/lib/projectSettings";
 
-/** The account's models, with `selected` first when the account does not list it. */
 function getCodexModelOptions(availableModels: readonly string[] | undefined, selected?: string) {
   const models = normalizeCodexModelList(availableModels);
   return selected && !models.includes(selected) ? [selected, ...models] : models;
 }
 
-/** Preserve saved provider defaults until the user chooses a different model. */
 export function resolveAgentDefaults({ savedModel, modelChoice, reasoningChoice, codexModels }: {
   savedModel?: ProjectSettings["model"];
   modelChoice?: string;

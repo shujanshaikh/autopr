@@ -19,7 +19,6 @@ import { inspectRepo, openSandboxRepo, projectRepoPath, switchProjectBranch } fr
 
 const SwitchBranchRequest = Schema.Struct({ branch: Schema.NonEmptyString });
 
-/** The branch the project's main checkout is on, read live from the sandbox. */
 const readBranch = Effect.fn("readProjectBranch")(function* (projectId: string) {
   const project = yield* loadProject(projectId);
   const sandbox = yield* readySandbox(project);
@@ -49,7 +48,6 @@ const readBranch = Effect.fn("readProjectBranch")(function* (projectId: string) 
 
 const switchFailed = { status: 500, code: "BRANCH_SWITCH_FAILED", message: "Could not switch branches." };
 
-/** Switches the project's main checkout to another GitHub branch. */
 const switchBranch = Effect.fn("switchProjectBranch")(function* (projectId: string) {
   const { branch } = yield* decodeBody(SwitchBranchRequest, new ApiError({ status: 400, code: "INVALID_BRANCH", message: "Select a branch." }));
   const project = yield* loadProject(projectId);

@@ -19,7 +19,6 @@ function setup(options: {
   mutation?: (name: string) => unknown;
   video?: Uint8Array;
 }) {
-  // Each run reads the recorder again, as the provider's call does.
   const get = vi.fn();
   const read = Effect.suspend(() => {
     const reading = options.readings[Math.min(get.mock.calls.length, options.readings.length - 1)];
@@ -57,7 +56,6 @@ function setup(options: {
   return { ctx, get, upload, stored, deleted, fetched };
 }
 
-/** Lets the fake ctx's promises settle, then moves the test clock one poll forward. */
 const advancePolls = (polls: number) => Effect.gen(function* () {
   for (let poll = 0; poll < polls; poll += 1) {
     yield* Effect.promise(() => new Promise<void>((resolve) => setTimeout(resolve, 0)));

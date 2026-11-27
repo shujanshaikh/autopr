@@ -12,7 +12,6 @@ function partState(part: Part): string | undefined {
   return "state" in part && typeof part.state === "string" ? part.state : undefined;
 }
 
-/** A streamed (preliminary) result is still running, so it is not final. */
 export function hasFinalToolState(part: Part): boolean {
   return TERMINAL_TOOL_STATES.has(partState(part) ?? "") && !("preliminary" in part && part.preliminary === true);
 }
@@ -70,11 +69,6 @@ function isPersistedPartMoreComplete(currentPart: Part | undefined, persistedPar
   );
 }
 
-/**
- * Keeps the most complete view of an assistant response while Convex catches
- * up with the live stream: the streamed parts, unless the persisted copy is
- * longer or has finished something the stream has not.
- */
 export function mergePersistedAssistantParts(
   currentParts: UIMessage["parts"],
   persistedParts: UIMessage["parts"],

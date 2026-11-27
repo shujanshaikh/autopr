@@ -8,7 +8,6 @@ import { vi } from "vite-plus/test";
 import { advance } from "../test/sandboxes";
 import { SdkProviders, SdkSandboxes, startSdkSandbox, stopSdkSandbox } from "./sdk-runtime";
 
-/** A Boat sandbox whose API reports `states` in order, one per GET, alongside `fields`. */
 function boatWith(states: string[], fields: Record<string, unknown> = {}) {
   const calls: string[] = [];
   const request = vi.fn(async (method: string, path: string) => {
@@ -20,7 +19,6 @@ function boatWith(states: string[], fields: Record<string, unknown> = {}) {
   return { box, calls, states };
 }
 
-/** Runs `effect` to completion while the test clock moves 20 seconds. */
 const settle = <A, E>(effect: Effect.Effect<A, E>) => Effect.gen(function* () {
   const fiber = yield* Effect.forkChild(effect);
   yield* advance(20_000);
@@ -33,7 +31,6 @@ describe("Boat lifecycle", () => {
     yield* settle(stopSdkSandbox("boat", boat.box));
     expect(boat.calls).toEqual(["GET", "POST /stop", "GET", "GET"]);
 
-    // Boat refuses a resume before the stop finishes, and resumes take a while.
     boat.calls.length = 0;
     boat.states.push("archiving", "archived", "provisioning", "ready");
     yield* settle(startSdkSandbox("boat", boat.box));
@@ -114,7 +111,6 @@ describe("SdkSandboxes", () => {
 
     assert.deepStrictEqual(status, { status: "stopped", rawState: "paused" });
     expect(freestyleVmState).toHaveBeenCalledWith("vm-1");
-    // Freestyle's connect reads a file inside the VM, which would wake it.
     expect(connect).not.toHaveBeenCalled();
   }));
 
@@ -129,7 +125,6 @@ describe("SdkSandboxes", () => {
     const box = yield* created.attach;
     assert.strictEqual(box.id, created.id);
 
-    // Native commands and files go straight to the provider's sandbox.
     yield* created.nativeShell.writeFile("/tmp/auth/credential", "token");
     assert.strictEqual(yield* Effect.promise(() => box.files.read("/tmp/auth/credential")), "token");
     yield* created.nativeShell.removeDirectory("/tmp/auth");

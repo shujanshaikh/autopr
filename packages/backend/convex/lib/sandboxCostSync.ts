@@ -19,7 +19,6 @@ const decodeAnalyticsPayload = Schema.decodeUnknownOption(AnalyticsPayload);
 const decodeRow = Schema.decodeUnknownOption(Schema.Record(Schema.String, Schema.Unknown));
 const ROW_LIST_KEYS = ["sandboxes", "items", "data", "usage"];
 
-/** The usage rows in an analytics response: the array itself, or the first known key holding one. */
 function analyticsRows(payload: unknown): ReadonlyArray<unknown> {
   return Option.match(decodeAnalyticsPayload(payload), {
     onNone: () => [],
@@ -32,13 +31,10 @@ function analyticsRows(payload: unknown): ReadonlyArray<unknown> {
   });
 }
 
-/** Daytona's organization usage analytics, the authoritative price of a Daytona sandbox. */
 export class DaytonaAnalytics extends Context.Service<DaytonaAnalytics, {
-  /** What `sandboxId` cost between the two epoch-millisecond instants. */
   totalPrice(sandboxId: string, from: number, to: number): Effect.Effect<number, SandboxUsageError>;
 }>()("@autopr/backend/DaytonaAnalytics") {
   static readonly layer = Layer.effect(DaytonaAnalytics, Effect.gen(function* () {
-    // Optional here so actions that never sync Daytona costs need no analytics credentials.
     const apiUrl = yield* Config.option(Config.String("DAYTONA_ANALYTICS_API_URL"));
     const organizationId = yield* Config.option(Config.String("DAYTONA_ORGANIZATION_ID"));
     const apiKey = yield* Config.option(Config.Redacted("DAYTONA_API_KEY"));
@@ -84,12 +80,7 @@ export class DaytonaAnalytics extends Context.Service<DaytonaAnalytics, {
   }));
 }
 
-/** Records what a sandbox has cost so far, from its provider's usage data. */
 export class SandboxCostSync extends Context.Service<SandboxCostSync, {
-  /**
-   * Syncs one sandbox's cost. True when its row is current; a provider failure
-   * is recorded on the row and returns false.
-   */
   syncOne(sandboxId: string, finalize: boolean): Effect.Effect<boolean, ConvexFailure, ActionContext>;
 }>()("@autopr/backend/SandboxCostSync") {
   static readonly layer: Layer.Layer<SandboxCostSync, never, E2BSandboxes | E2BLifecycleEvents | DaytonaAnalytics> =
@@ -111,7 +102,6 @@ export class SandboxCostSync extends Context.Service<SandboxCostSync, {
       })));
 
     const syncE2B = Effect.fnUntraced(function* (row: Doc<"sandboxCosts">) {
-      // Read info after the event history so a recent pause/resume is reflected in the estimate.
       const events = yield* lifecycleEvents.list(row.sandboxId);
       const checkedAt = yield* Clock.currentTimeMillis;
       const snapshot = yield* meteringSnapshot(row.sandboxId);

@@ -176,7 +176,6 @@ function Sidebar({
       data-side={side}
       data-slot="sidebar"
     >
-      {/* This is what handles the sidebar gap on desktop */}
       <div
         data-slot="sidebar-gap"
         className={cn(
@@ -193,9 +192,6 @@ function Sidebar({
         data-side={side}
         className={cn(
           "fixed inset-y-0 z-10 hidden h-svh w-(--sidebar-width) transition-[left,right,width] duration-300 ease-[cubic-bezier(0.22,1,0.36,1)] data-[side=left]:left-0 data-[side=left]:group-data-[collapsible=offcanvas]:left-[calc(var(--sidebar-width)*-1)] data-[side=right]:right-0 data-[side=right]:group-data-[collapsible=offcanvas]:right-[calc(var(--sidebar-width)*-1)] md:flex",
-          // Adjust the padding for floating and inset variants. The collapsed
-          // width has to match the gap above, plus the 2px the floating panel
-          // spends on its own border.
           variant === "floating"
             ? "p-2 group-data-[collapsible=icon]:w-[calc(var(--sidebar-width-icon)+(--spacing(4))+2px)]"
             : variant === "inset"
@@ -210,8 +206,6 @@ function Sidebar({
           data-slot="sidebar-inner"
           className={cn(
             "relative flex size-full flex-col overflow-hidden bg-sidebar",
-            // Floating reads as its own card; inset melts into the shell ground
-            // so the main pane is the only raised surface.
             variant === "floating" && "rounded-xl border border-sidebar-border shadow-sm"
           )}
         >
@@ -268,16 +262,13 @@ function SidebarTrigger({
               className="size-[16px]"
               aria-hidden
             >
-              {/* Filled sidebar section — fades in when the sidebar is expanded (mirrors SF Symbols sidebar.left.fill) */}
               <path
                 d="M9 5 L5.5 5 A2.5 2.5 0 0 0 3 7.5 L3 16.5 A2.5 2.5 0 0 0 5.5 19 L9 19 Z"
                 fill="currentColor"
                 stroke="none"
                 className="opacity-0 transition-opacity duration-300 ease-out group-data-[sidebar-state=expanded]/sidebar-trigger:opacity-[0.22]"
               />
-              {/* Outer panel */}
               <rect x="3" y="5" width="18" height="14" rx="2.5" />
-              {/* Divider */}
               <line x1="9" y1="5" x2="9" y2="19" />
             </svg>
             <span className="sr-only">Toggle Sidebar</span>
@@ -305,10 +296,6 @@ function SidebarInset({ className, ...props }: React.ComponentProps<"main">) {
       data-slot="sidebar-inset"
       className={cn(
         "relative flex w-full flex-1 flex-col bg-background",
-        // Inset: a raised card floating on the sidebar-toned shell ground. The
-        // sidebar container already carries p-2, so ml-0 keeps a single gutter
-        // between the two panes — except when the sidebar collapses off-canvas
-        // and leaves no padding behind.
         "md:peer-data-[variant=inset]:m-2 md:peer-data-[variant=inset]:ml-0 md:peer-data-[variant=inset]:overflow-hidden md:peer-data-[variant=inset]:rounded-xl md:peer-data-[variant=inset]:border md:peer-data-[variant=inset]:border-sidebar-border md:peer-data-[variant=inset]:shadow-sm md:peer-data-[variant=inset]:peer-data-[collapsible=offcanvas]:ml-2",
         className
       )}

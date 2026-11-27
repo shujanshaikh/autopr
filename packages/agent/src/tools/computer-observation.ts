@@ -6,7 +6,6 @@ import sharp from "sharp";
 import { LenientOptional } from "../internal/schema";
 import type { CuaClient } from "./cua-client";
 
-/** A computer action the tool refused, or an image it could not process. */
 export class ComputerActionError extends Schema.TaggedError<ComputerActionError>()("ComputerActionError", {
   message: Schema.String,
   cause: Schema.optional(Schema.Defect()),
@@ -243,7 +242,6 @@ const processCapture = Effect.fnUntraced(function* (cua: CuaClient, raw: RawCapt
   };
 });
 
-/** Captures the desktop, cropped and converted as `request` asks, as observation number `sequence`. */
 export const captureCuaObservation = Effect.fn("captureCuaObservation")(function* (
   cua: CuaClient,
   request: ScreenshotRequest,
@@ -260,7 +258,6 @@ export const captureCuaObservation = Effect.fn("captureCuaObservation")(function
   } satisfies CuaObservation;
 });
 
-/** Maps a point in `observation`'s image to screen coordinates, refusing one outside the image. */
 export function observationPointToScreen(
   observation: CuaObservation,
   point: { x: number; y: number },

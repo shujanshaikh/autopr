@@ -9,7 +9,6 @@ export const gitWorkflowActionValidator = v.union(
   v.literal("commit_push_create_pr"),
 );
 
-/** Every action that holds a thread's git lease: the phased workflow plus pull and branch rename. */
 export const gitMutationActionValidator = v.union(
   v.literal("commit"),
   v.literal("commit_push"),
@@ -101,7 +100,6 @@ const gitWorkflowPhaseLabels: Record<GitWorkflowPhase, string> = {
   pull_request: "Created pull request",
 };
 
-/** One row per phase of a git operation, in run order, for the web and mobile progress checklists. */
 export function gitWorkflowProgress(operation: {
   requestedAction: GitWorkflowAction;
   status: "running" | "succeeded" | "failed";

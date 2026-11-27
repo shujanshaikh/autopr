@@ -63,7 +63,6 @@ type GitActionVariables = {
   commitMessage?: string;
 };
 
-// The thread route answers a git workflow with its gitOperations row and a pull with "updated".
 type GitActionResponse = {
   operationId?: string;
   status?: Doc<"gitOperations">["status"] | "updated";

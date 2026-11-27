@@ -8,7 +8,6 @@ function realtimeWriterSource(require: NodeJS.Require) {
   return readFileSync(path.join(path.dirname(coreEntry), "realtimeStreams", "streamsWriterV2.js"), "utf8");
 }
 
-// The patched @trigger.dev/core forces Trigger realtime writers onto the fetch transport.
 describe("patched Trigger realtime writers", () => {
   const webRequire = createRequire(path.join(process.cwd(), "package.json"));
 

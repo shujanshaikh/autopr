@@ -8,10 +8,8 @@ import { errorMessage } from "./errors";
 
 export const r2 = new R2(components.r2);
 
-/** Lifetime of signed image and recording URLs handed to clients. */
 export const SIGNED_URL_TTL_SECONDS = 60 * 60;
 
-/** @convex-dev/r2 types its action ctx differently from our generated ActionCtx; the runtime object is the same. */
 export function r2ActionCtx(ctx: ActionCtx) {
   return ctx as unknown as Parameters<typeof r2.store>[0];
 }
@@ -31,27 +29,20 @@ const UploadedFilePart = Schema.Struct({
 });
 const decodeUploadedFilePart = Schema.decodeUnknownOption(UploadedFilePart);
 
-/** The R2 key clients attach to an uploaded image's file part, at `providerMetadata.autopr.r2Key`. */
 export function uploadedImageKey(part: unknown) {
   return Option.getOrNull(Option.map(decodeUploadedFilePart(part), (file) => file.providerMetadata.autopr.r2Key));
 }
 
-/** An R2 call failed. `cause` is what the R2 component threw. */
 export class R2Error extends Schema.TaggedError<R2Error>()("R2Error", {
   key: Schema.String,
   message: Schema.String,
   cause: Schema.Defect(),
 }) {}
 
-/** A store found the key already written, as when a retry repeats an upload that landed. */
 export class R2ObjectExists extends Schema.TaggedError<R2ObjectExists>()("R2ObjectExists", {
   key: Schema.String,
 }) {}
 
-/**
- * The R2 component reports an existing key only in its message; this is the
- * one place that reads it.
- */
 function storeFailure(key: string, cause: unknown) {
   const message = errorMessage(cause);
   return message.includes("Metadata already exists") && message.includes(key)
@@ -62,9 +53,7 @@ function storeFailure(key: string, cause: unknown) {
 const r2Call = <A>(key: string, evaluate: () => Promise<A>) =>
   Effect.tryPromise({ try: evaluate, catch: (cause) => new R2Error({ key, message: errorMessage(cause), cause }) });
 
-/** Autopr's R2 bucket, for action code. Storing and deleting run in the current action. */
 export class R2Storage extends Context.Service<R2Storage, {
-  /** A signed URL that reads `key` for `expiresInSeconds`. */
   url(key: string, expiresInSeconds?: number): Effect.Effect<string, R2Error>;
   store(
     key: string,

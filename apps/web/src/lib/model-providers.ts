@@ -7,9 +7,7 @@ import type { getCodexConnectionStatus } from "#/lib/codex-auth-server";
 import { fetchJson } from "#/lib/fetch-json";
 import type { getAuthenticatedGrokConnectionStatus } from "#/lib/grok-auth-server";
 
-/** GET /api/codex/status */
 export type CodexStatus = Effect.Success<ReturnType<typeof getCodexConnectionStatus>>;
-/** GET /api/grok/status */
 export type GrokStatus = Effect.Success<typeof getAuthenticatedGrokConnectionStatus>;
 
 export function useCodexStatus(enabled: boolean) {
@@ -32,10 +30,6 @@ export function useGrokStatus(enabled: boolean) {
 
 export type ModelConnectionIssue = "disconnected" | "unavailable";
 
-/**
- * The models the user can prompt with across ChatGPT and Grok. `issue` explains
- * why no provider is usable; `modelsLoaded` turns true once both lists arrived.
- */
 export function useModelProviders(enabled: boolean) {
   const codexStatusQuery = useCodexStatus(enabled);
   const grokStatusQuery = useGrokStatus(enabled);

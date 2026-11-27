@@ -23,7 +23,6 @@ const MobileAuthRequest = Schema.Union([
   Schema.Struct({ action: Schema.Literal("logout") }),
 ]);
 
-/** The app's own scheme; development also accepts loopback redirects. */
 const isAllowedRedirectUri = Effect.fnUntraced(function* (value: string) {
   if (!URL.canParse(value)) return false;
   const url = new URL(value);
@@ -49,7 +48,6 @@ function sessionResponse(session: Awaited<ReturnType<WorkOS["userManagement"]["a
 const invalidRequest = () => Response.json({ error: "Invalid mobile authentication request." }, { status: 400 });
 const noStore = (body: unknown) => Response.json(body, { headers: NO_STORE_HEADERS });
 
-/** The mobile app's WorkOS sign-in: PKCE start and code exchange, refresh, and sign-out. */
 const mobileAuth = Effect.gen(function* () {
   const body = yield* Effect.option(HttpServerRequest.schemaBodyJson(MobileAuthRequest));
   if (Option.isNone(body)) return invalidRequest();

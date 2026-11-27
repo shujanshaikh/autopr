@@ -61,7 +61,6 @@ const RecordingTitle = TrimmedText(3, 120);
 const RecordingId = Schema.String.check(Schema.isBetweenLength(1, 256));
 const Pointer = { observationId: ObservationId, x: ScreenCoordinate, y: ScreenCoordinate };
 
-/** One CUA action per call. */
 export const ComputerAction = Schema.Union([
   Schema.Struct({ type: Schema.Literal("start") }),
   Schema.Struct({ type: Schema.Literal("status") }),
@@ -110,11 +109,9 @@ export const ComputerAction = Schema.Union([
 ]);
 export type ComputerAction = typeof ComputerAction.Type;
 
-/** The computer tool's AI SDK input schema: Standard Schema with a JSON Schema for the model. */
 export const computerInputSchema = Schema.toStandardSchemaV1(Schema.toStandardJSONSchemaV1(ComputerAction));
 
 export interface CuaComputerToolOptions {
-  /** Allows starting new sandbox recordings. Keep disabled outside demo-enabled turns. */
   recordingEnabled?: boolean;
 }
 
@@ -132,10 +129,6 @@ export type CuaTrajectoryEvent = {
   error?: string;
 };
 
-/**
- * One turn's desktop session. Actions take turns through `queue`, so only the
- * action holding it reads or writes the rest.
- */
 type ComputerSession = {
   readonly key: string;
   readonly client: CuaClient;
@@ -179,7 +172,6 @@ function recordingTitleFromFileName(fileName: string | undefined): string | unde
   return words.replace(/\b([a-z])/g, (letter) => letter.toUpperCase());
 }
 
-/** A provider's recording as the chat UI's demo recording metadata. */
 function compactRecording(value: unknown, titleHint?: string): DemoRecordingMetadata {
   const recording = decodeRecord(value) ?? {};
   const fileName = optionalString(recording.fileName);
@@ -252,7 +244,6 @@ function observationIdForAction(action: ComputerAction): string | undefined {
   return "observationId" in action ? action.observationId : undefined;
 }
 
-/** The latest observation, when `action` uses coordinates from it; refuses a stale one. */
 const requireCurrentObservation = Effect.fnUntraced(function* (action: ComputerAction, session: ComputerSession) {
   const points = coordinatePoints(action);
   if (points.length === 0) return undefined;
@@ -526,7 +517,6 @@ function computerContentOutput(content: string, details: ComputerOutputDetails) 
       data: string;
       mediaType: string;
     };
-    // Kept off JSON serialization so persisted tool parts never carry the screenshot payload.
     Object.defineProperty(image, "data", {
       configurable: false,
       enumerable: false,
@@ -573,10 +563,6 @@ function outputSummary(summary: string, details: ComputerOutputDetails) {
   ].filter(Boolean).join("\n");
 }
 
-/**
- * The desktop tool for one sandbox. Actions run one at a time: an action that
- * outlives its timeout fails, and the next waits until its work settles.
- */
 export const makeCuaComputerTool = Effect.fn("makeCuaComputerTool")(function* (
   sandboxOptions: SandboxSessionOptions & { sandboxId: string },
   computerOptions: CuaComputerToolOptions = {},
@@ -594,7 +580,6 @@ export const makeCuaComputerTool = Effect.fn("makeCuaComputerTool")(function* (
     trajectory: [],
   };
 
-  /** Holds the queue for `body` and until every operation it started has settled. */
   const queued = <A, E, R>(
     body: (bounded: <X, Y>(operation: Effect.Effect<X, Y>, message: string, timeoutMs?: number) => Effect.Effect<X, Y | SandboxTimeout>) => Effect.Effect<A, E, R>,
   ) => Effect.uninterruptibleMask((restore) => Effect.gen(function* () {

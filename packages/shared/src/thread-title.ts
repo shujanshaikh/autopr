@@ -1,6 +1,5 @@
 import { Schema } from "effect";
 
-/** The title route rejects messages longer than this. */
 export const MAX_THREAD_TITLE_MESSAGE_LENGTH = 8_000;
 
 export const MAX_THREAD_TITLE_ATTEMPTS = 3;
@@ -16,7 +15,6 @@ const isFilePart = Schema.is(Schema.Struct({ type: Schema.Literal("file") }));
 
 const textOf = (part: unknown) => (isTextPart(part) ? part.text.trim() : "");
 
-/** The prompt a thread title is generated from: the first user message with text or an image. */
 export function firstUserMessageForTitle(messages: readonly TitleSourceMessage[]) {
   for (const message of messages) {
     if (message.role !== "user") continue;

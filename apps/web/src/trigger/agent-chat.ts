@@ -29,15 +29,12 @@ import {
 import { AgentConvex } from "#/trigger/convex";
 import { WorkerRuntime } from "#/trigger/runtime";
 
-// Trigger.dev hands run() the tool set from the tools hook; this finds that set's sub-agent binding.
 const turnToolsBySet = new WeakMap<object, AgentTurnTools>();
 
-/** The chat turn's trusted context is missing, belongs to another chat, or lost its tools. */
 export class AgentChatContextError extends Schema.TaggedError<AgentChatContextError>()("AgentChatContextError", {
   message: Schema.String,
 }) {}
 
-// Trigger.dev consumes this schema itself, so it stays zod.
 const agentChatClientDataSchema = z.object({
   projectId: z.string().min(1),
   threadId: z.string().min(1),
@@ -199,7 +196,6 @@ export const agentChatTask = chat.agent({
     return streamText({
       ...chat.toStreamTextOptions({ tools }),
       ...turn.options,
-      // The AI SDK reports the turn's steps here, outside Effect.
       onEnd: ({ steps }) => {
         turnState.usageMetadata = WorkerRuntime.runSync(turn.usage(steps));
       },

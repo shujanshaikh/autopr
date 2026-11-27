@@ -27,14 +27,12 @@ function stripWrappingQuotes(value: string) {
   return value.trim().replace(/^["'`]+|["'`]+$/g, "").trim();
 }
 
-/** Codex answered with text that is not the JSON object it was asked for. */
 export class InvalidGeneratedMetadata extends Schema.TaggedError<InvalidGeneratedMetadata>()("InvalidGeneratedMetadata", {}) {
   override get message() {
     return "Codex returned invalid generated metadata.";
   }
 }
 
-/** Decodes the JSON object in a Codex answer, which may be fenced or wrapped in prose. */
 export const parseGeneratedMetadata = <S extends Schema.ConstraintDecoder<unknown>>(value: string, schema: S) => {
   const withoutFence = value
     .trim()
@@ -168,13 +166,11 @@ const openaiOptions = (kind: string, projectId: string, threadId: string) => ({
 });
 
 interface MetadataContext {
-  /** The signed-in user's request; its cookies select the Codex session. */
   request: Request;
   projectId: string;
   threadId: string;
 }
 
-/** A short title for a new thread from its first message. Fails when Codex is unavailable or answers badly. */
 export const generateThreadTitle = Effect.fn("generateThreadTitle")(function* (options: MetadataContext & { message: string }) {
   const model = yield* metadataModel(options.request, "Connect Codex before generating a thread title.");
   const text = yield* generateCodexText({
@@ -198,7 +194,6 @@ export const generateThreadTitle = Effect.fn("generateThreadTitle")(function* (o
   return normalizeGeneratedThreadTitle(generated.title, options.message);
 });
 
-/** A feature branch name for the requested work, or one derived from the message when Codex is unavailable. */
 export const generateBranchName = Effect.fn("generateBranchName")(function* (options: MetadataContext & { message: string }) {
   const model = yield* metadataModel(options.request, "Connect Codex before generating a branch name.");
   const text = yield* generateCodexText({
@@ -259,14 +254,12 @@ const generateCommitText = Effect.fnUntraced(function* (options: CommitPromptInp
   });
 });
 
-/** A commit subject for the staged changes, or a generic one when Codex is unavailable. */
 export const generateCommitMessage = Effect.fn("generateCommitMessage")(function* (options: CommitPromptInput) {
   const text = yield* generateCommitText(options, false);
   const generated = yield* parseGeneratedMetadata(text, Schema.Struct({ subject: Schema.String }));
   return normalizeGeneratedCommitMessage(generated.subject);
 }, Effect.catch(() => Effect.succeed(normalizeGeneratedCommitMessage("Update project changes"))));
 
-/** A commit subject plus a feature branch name, falling back to `fallbackTitle`. */
 export const generateCommitAndBranchName = Effect.fn("generateCommitAndBranchName")(function* (
   options: CommitPromptInput & { fallbackTitle: string },
 ) {
@@ -279,7 +272,6 @@ export const generateCommitAndBranchName = Effect.fn("generateCommitAndBranchNam
   return Effect.succeed({ commitMessage, branchName: createSemanticFeatureBranch(options.fallbackTitle || commitMessage) });
 }));
 
-/** A pull request title and body from the branch's changes, or a summary of its commits when Codex is unavailable. */
 export const generatePullRequestContent = Effect.fn("generatePullRequestContent")(function* (options: MetadataContext & {
   baseBranch: string;
   headBranch: string;

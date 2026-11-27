@@ -13,14 +13,11 @@ import { makeCuaComputerTool, type CuaComputerToolOptions } from "./computer";
 import { makeSubAgentTool, type SubAgentToolOptions } from "./sub-agent";
 
 export interface SandboxToolsSettings {
-  /** The desktop tool. Only Daytona and E2B sandboxes have a desktop. */
   computer?: false | CuaComputerToolOptions;
   subAgent?: false | SubAgentToolOptions;
-  /** Keeps only these tools. Fails when one of them was not built. */
   only?: readonly AgentToolName[];
 }
 
-/** `only` named a tool this sandbox does not get. */
 export class ToolUnavailableError extends Schema.TaggedError<ToolUnavailableError>()("ToolUnavailableError", {
   tool: Schema.String,
 }) {
@@ -32,10 +29,6 @@ export class ToolUnavailableError extends Schema.TaggedError<ToolUnavailableErro
 const OUTPUT_BYTES = 50 * 1_024;
 export const RUN_TIMEOUT_MINUTES = 10;
 
-/**
- * Sandbox SDK's limits default to 30 s commands and 16 KiB of output. Builds and
- * test suites need longer, and long-running servers belong in start_process.
- */
 const SANDBOX_TOOL_LIMITS: SandboxToolsOptions["limits"] = {
   run: { timeoutMs: RUN_TIMEOUT_MINUTES * 60_000, maxOutputBytes: OUTPUT_BYTES },
   read_file: { maxOutputBytes: OUTPUT_BYTES },
@@ -49,16 +42,8 @@ const MAX_PROCESS_NAME = 128;
 const shortHash = (value: string, length: number) =>
   createHash("sha256").update(value).digest("hex").slice(0, length);
 
-/**
- * Process names are global to a sandbox, and threads share their project's
- * sandbox, sometimes in one checkout. Prefixing names with the working
- * directory and the thread's sandbox cache key keeps one thread's `dev` from
- * colliding with, or being stopped by, another thread's.
- */
 function scopeProcessNames(tools: Record<string, SdkTool>, owner: string) {
   const scope = `w${shortHash(owner, 8)}`;
-  // Names the prefix would push past the schema's limit are hashed. The two forms
-  // use different separators, so a hashed name never equals a literal one.
   const literal = `${scope}-`;
   const hashed = `${scope}_`;
   const scoped = (name: string) => {
@@ -80,13 +65,10 @@ function scopeProcessNames(tools: Record<string, SdkTool>, owner: string) {
     ...logs,
     async *execute(input, options) {
       const read = (next: ToolParameters) => readLogs(next, options) as AsyncIterable<ToolResult>;
-      // Foreground output replays belong to the tool set that produced them, so they are not scoped.
       if (!("name" in input) || !isOutputReplayName(input.name)) {
         yield* read(withScopedName(input));
         return;
       }
-      // A replay-shaped name is usually this tool set's output replay, but it can
-      // also be a background process the agent named that way. Try the process first.
       let last: ToolResult | undefined;
       for await (const output of read(withScopedName(input))) last = output;
       if (last && !isNotFoundToolText(last.text)) {
@@ -98,13 +80,7 @@ function scopeProcessNames(tools: Record<string, SdkTool>, owner: string) {
   };
 }
 
-/**
- * Per-file write locks shared by every tool set the runtime builds. The SDK
- * edits by reading and rewriting the whole file, so parallel edits to one
- * file would drop all but the last.
- */
 export class FileWriteLocks extends Context.Service<FileWriteLocks, {
-  /** Waits for `key`'s lock. Run the returned effect to release it. */
   acquire(key: string): Effect.Effect<Effect.Effect<void>>;
 }>()("@autopr/agent/tools/FileWriteLocks") {
   static readonly layer = Layer.effect(FileWriteLocks, Effect.gen(function* () {
@@ -121,7 +97,6 @@ export class FileWriteLocks extends Context.Service<FileWriteLocks, {
   }));
 }
 
-/** Writes and edits to one file take turns, across every tool set in the runtime. */
 function serializeFileWrites(
   tools: Record<string, SdkTool>,
   sandboxId: string,
@@ -135,7 +110,6 @@ function serializeFileWrites(
     tools[name] = {
       ...tool,
       async *execute(input, options) {
-        // The SDK resolves the root, and then the path, against /workspace.
         const path = "path" in input && input.path ? input.path : ".";
         const release = await acquire(`${sandboxId}:${posix.resolve("/workspace", workDir, path)}`);
         try {
@@ -148,13 +122,6 @@ function serializeFileWrites(
   }
 }
 
-/**
- * Builds the agent's tools for one sandbox. Every provider gets Sandbox SDK's
- * tools (run, read_file, write_file, edit_file, start_process, process_logs,
- * stop_process) rooted at the working directory; Daytona and E2B add the desktop.
- * Building the tools starts the sandbox when it is stopped. Each tool's
- * `execute` runs on the services this effect was run with.
- */
 export const makeSandboxTools = Effect.fn("makeSandboxTools")(function* (
   sandboxOptions: SandboxSessionOptions,
   settings: SandboxToolsSettings = {},

@@ -54,7 +54,6 @@ interface CreateSandboxPanelProps {
   onCreate: () => void;
 }
 
-/** Repository, branch, and runtime for a new sandbox, in one column. */
 export function CreateSandboxPanel(props: CreateSandboxPanelProps) {
   if (!props.isGithubConnected) {
     return (
@@ -174,7 +173,6 @@ function Field({ label, hint, children }: { label: string; hint?: string; childr
   );
 }
 
-/** Searchable branch list; the default branch is pinned first. */
 function BranchPicker({
   branches,
   selectedBranch,

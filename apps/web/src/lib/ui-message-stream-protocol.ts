@@ -7,13 +7,6 @@ type ReconnectOptions<UI_MESSAGE extends UIMessage> = Parameters<
   ChatTransport<UI_MESSAGE>["reconnectToStream"]
 >[0];
 
-/**
- * Repairs text-part boundaries without reconnecting or buffering text.
- *
- * Durable streams can resume after a text-start record, and some providers
- * can deliver a final delta immediately after text-end. AI SDK treats both as
- * fatal protocol errors even though every delta still contains usable text.
- */
 export function repairUIMessageStreamProtocol(
   stream: ReadableStream<UIMessageChunk>,
 ) {
@@ -45,12 +38,8 @@ export function repairUIMessageStreamProtocol(
       }
 
       if (chunk.type === "text-delta") {
-        // A late delta may continue its own just-ended part, but a different
-        // part must close before this one starts to avoid overlapping IDs.
         flushPendingTextEnds(controller, chunk.id);
 
-        // Keep the existing part open when a provider puts its final delta
-        // just after text-end.
         if (!activeTextParts.has(chunk.id)) {
           controller.enqueue({ type: "text-start", id: chunk.id });
           activeTextParts.add(chunk.id);

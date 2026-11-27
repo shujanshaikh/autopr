@@ -210,7 +210,6 @@ export const createFromGithubPullRequest = mutation({
       agentProvider: agentSettings.model?.provider,
       agentModel: agentSettings.model?.modelId,
       agentReasoningEffort: agentSettings.model?.reasoningEffort,
-      // Unlike `create`, an imported PR never fails on demo settings: without computer use it just skips recording.
       demoEnabled: agentSettings.computerUseEnabled && projectDemoDefault(agentSettings, userSettings),
       workspaceMode: "worktree",
       baseBranch: args.pullRequest.base.branch,
@@ -510,10 +509,6 @@ export const listForSidebar = query({
   },
 });
 
-/**
- * Renames a thread. With `expectedTitle`, renames only while the title is
- * still that value, so a generated title never overwrites a user's rename.
- */
 async function setThreadTitle(
   ctx: MutationCtx,
   args: { threadId: string; title: string; expectedTitle?: string },
@@ -885,10 +880,6 @@ export const recordAgentRunIssueFromAgentInternal = internalMutation({
   },
   handler: async (ctx, args) => {
     const { thread, assistant } = await requireAgentPersistenceGrant(ctx, args);
-    // Realtime reconciliation can observe Trigger's generic failure wrapper
-    // before this task-level persistence call arrives. The task owns the root
-    // exception, so let it replace a same-run generic issue without allowing
-    // older or unrelated runs to overwrite current state.
     const result = await applyRunIssue(ctx, thread, args.issue, {
       replaceSameRun: true,
     });
@@ -997,7 +988,6 @@ const gitOperationInputValidator = {
   pullRequestDraft: v.optional(v.boolean()),
 };
 
-/** A git lease expires after 30 minutes so a crashed workflow cannot block the thread forever. */
 function isGitLeaseActive(thread: Doc<"threads">, now: number) {
   return Boolean(
     thread.gitMutationId &&

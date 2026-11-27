@@ -31,8 +31,6 @@ const TERMINAL_PORT_MIN = 30_000;
 const TERMINAL_PORT_SPAN = 10_000;
 const TERMINAL_PORT_ATTEMPTS = 5;
 const TERMINAL_PORT_IN_USE_EXIT_CODE = 42;
-// Fallback download for sandboxes whose snapshot lacks ttyd. Keep in sync with
-// TTYD_VERSION and the checksums in infra/daytona/autopr/Dockerfile.
 const TTYD_VERSION = "1.7.7";
 const TTYD_SHA256 = {
   aarch64: "b38acadd89d1d396a0f5649aa52c539edbad07f4bc7348b27b4f4b7219dd4165",
@@ -49,7 +47,6 @@ export interface PreviewResult {
   expiresInSeconds: number;
 }
 
-/** A preview could not be opened: no terminal started, or the provider's URL is unusable. */
 export class PreviewError extends Schema.TaggedError<PreviewError>()("PreviewError", {
   message: Schema.String,
 }) {}
@@ -62,10 +59,6 @@ export type PreviewFailure =
   | PreviewRouteUnreachable
   | PreviewError;
 
-/**
- * While Daytona brings a sandbox's network up it fails with these messages,
- * which are its only signal; retrying shortly succeeds.
- */
 const DAYTONA_WARMING_UP_MESSAGES = [
   "failed to resolve container ip",
   "no ip address found",
@@ -136,7 +129,6 @@ cat "$terminal_log" >&2 || true
 exit 1`;
 }
 
-/** Starts ttyd on a free random port in `workDir`, trying a few ports before giving up. */
 const startIsolatedTerminal = Effect.fnUntraced(function* (
   session: SandboxSession,
   workDir: string,
@@ -158,7 +150,6 @@ const startIsolatedTerminal = Effect.fnUntraced(function* (
   return yield* (lastError ?? new PreviewError({ message: "Could not allocate an isolated terminal port." }));
 });
 
-/** A signed preview of `port`, served over HTTPS, with its WebSocket at `websocketRoute`. */
 const signedPreview = Effect.fnUntraced(function* (
   desktop: SandboxDesktop,
   port: number,
@@ -177,16 +168,9 @@ const signedPreview = Effect.fnUntraced(function* (
   });
 });
 
-/**
- * Desktop and terminal previews of a project's Daytona or E2B sandbox.
- * Concurrent desktop opens of one sandbox share one open.
- */
 export class SandboxPreviews extends Context.Service<SandboxPreviews, {
-  /** Opens the desktop's noVNC preview. `recoverStream` restarts a stuck VNC stream first. */
   desktop(project: ProjectSandbox, options: { recoverStream: boolean }): Effect.Effect<PreviewResult, PreviewFailure, ActionContext>;
-  /** Starts a one-shot terminal in `workDir` and opens its preview. */
   terminal(project: ProjectSandbox, workDir: string): Effect.Effect<PreviewResult, PreviewFailure, ActionContext>;
-  /** Restarts the sandbox's inactivity timer. */
   refreshActivity(project: ProjectSandbox): Effect.Effect<void, PreviewFailure, ActionContext>;
 }>()("@autopr/backend/SandboxPreviews") {
   static readonly layer: Layer.Layer<SandboxPreviews, never, Sandboxes | ComputerUse | HttpClient.HttpClient> =
@@ -205,10 +189,6 @@ export class SandboxPreviews extends Context.Service<SandboxPreviews, {
         })),
       );
 
-    /**
-     * Runs `operation` on the started sandbox's desktop. Daytona retries while
-     * the sandbox's network finishes coming up.
-     */
     const withDesktop = <A>(
       project: ProjectSandbox,
       feature: string,
@@ -250,12 +230,10 @@ export class SandboxPreviews extends Context.Service<SandboxPreviews, {
         return preview;
       }));
 
-    // Entries live only while an open is in flight, so concurrent callers share it.
     const opens = yield* Cache.makeWith(
       ({ payload }: Keyed<ProjectSandbox>) => openDesktop(payload, false),
       { capacity: CACHE_CAPACITY, timeToLive: () => Duration.zero, requireServicesAt: "lookup" },
     );
-    // A recovery runs after an in-flight open rather than racing it.
     const recoveries = yield* Cache.makeWith(
       (key: Keyed<ProjectSandbox>) =>
         Cache.getOption(opens, key).pipe(Effect.ignore, Effect.andThen(openDesktop(key.payload, true))),
@@ -268,8 +246,6 @@ export class SandboxPreviews extends Context.Service<SandboxPreviews, {
     ) {
       const key = new Keyed(project.sandboxId, project);
       if (options.recoverStream) return yield* Cache.get(recoveries, key);
-      // An open joins one in flight, even while a recovery waits behind it,
-      // else takes the preview of a recovery in flight.
       const opening = yield* Cache.getOption(opens, key);
       if (Option.isSome(opening)) return opening.value;
       const recovering = yield* Cache.getOption(recoveries, key);

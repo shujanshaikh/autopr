@@ -13,7 +13,6 @@ const Execution = Schema.Struct({
 });
 const EventData = Schema.NullishOr(Schema.Struct({ execution: Schema.optional(Execution) }));
 
-/** One lifecycle event as E2B's events API returns it, in either payload version. */
 const LifecycleEvent = Schema.Struct({
   id: Schema.String,
   type: Schema.String,
@@ -45,13 +44,11 @@ export type E2BExecutionUsage = {
   providerMeasured?: boolean;
 };
 
-/** Reading a sandbox's usage from its provider failed. The message is stored as the sync error. */
 export class SandboxUsageError extends Schema.TaggedError<SandboxUsageError>()("SandboxUsageError", {
   message: Schema.String,
   cause: Schema.optional(Schema.Defect()),
 }) {}
 
-/** One event in the shape cost tracking stores, or none when it names another sandbox or no execution. */
 function normalizeEvent(sandboxId: string, event: typeof LifecycleEvent.Type): Option.Option<E2BUsageEvent> {
   const eventSandboxId = event.sandbox_id ?? event.sandboxId;
   const executionId = event.sandbox_execution_id ?? event.sandboxExecutionId;
@@ -69,16 +66,10 @@ function normalizeEvent(sandboxId: string, event: typeof LifecycleEvent.Type): O
   });
 }
 
-/**
- * E2B's sandbox lifecycle events API, which is separate from the sandbox SDK's
- * OpenAPI specification: https://docs.e2b.dev/sandbox/lifecycle-events-api
- */
 export class E2BLifecycleEvents extends Context.Service<E2BLifecycleEvents, {
-  /** Every lifecycle event of `sandboxId`, oldest first. */
   list(sandboxId: string): Effect.Effect<E2BUsageEvent[], SandboxUsageError>;
 }>()("@autopr/backend/E2BLifecycleEvents") {
   static readonly layer = Layer.effect(E2BLifecycleEvents, Effect.gen(function* () {
-    // Optional here so actions that never track usage need no E2B credentials.
     const apiKey = yield* Config.option(Config.Redacted("E2B_API_KEY"));
     const domain = yield* Config.String("E2B_DOMAIN").pipe(Config.withDefault("e2b.app"));
     const baseUrl = yield* Config.String("E2B_API_URL").pipe(Config.withDefault(`https://api.${domain}`));
@@ -124,7 +115,6 @@ export class E2BLifecycleEvents extends Context.Service<E2BLifecycleEvents, {
   }));
 }
 
-/** Merge executions by provider ID, so retries and pause-then-kill never add runtime twice. */
 export function mergeE2BExecutions(
   existing: E2BExecutionUsage[],
   events: E2BUsageEvent[],
@@ -148,8 +138,6 @@ export function mergeE2BExecutions(
       continue;
     }
     if (event.type !== "sandbox.lifecycle.paused" && event.type !== "sandbox.lifecycle.killed") continue;
-    // v2 terminal events include actual runtime in milliseconds and allocated resources.
-    // v1 events require a matching start event to estimate the execution duration.
     if (event.execution && (!previous?.providerMeasured || event.timestamp < (previous.stoppedAt ?? Infinity))) {
       executions.set(event.executionId, {
         executionId: event.executionId,

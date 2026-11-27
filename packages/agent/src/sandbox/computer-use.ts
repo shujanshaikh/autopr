@@ -9,7 +9,6 @@ export const COMPUTER_USE_PROCESS_NAMES = ["xvfb", "xfce4", "x11vnc", "novnc"] a
 
 export type ComputerUseProcessName = (typeof COMPUTER_USE_PROCESS_NAMES)[number];
 
-/** The Promise-shaped process supervisor Daytona's SDK exposes. */
 export type ComputerUseLifecycle = {
   start(): Promise<unknown>;
   getStatus(): Promise<unknown>;
@@ -20,14 +19,12 @@ export type ComputerUseLifecycle = {
 };
 
 export type EnsureComputerUseReadyOptions = {
-  /** How long a ready desktop is trusted without inspecting it again. */
   cacheMs?: number;
   pollIntervalMs?: number;
   timeoutMs?: number;
 };
 
 export type RecoverComputerUseStreamOptions = Pick<EnsureComputerUseReadyOptions, "pollIntervalMs" | "timeoutMs"> & {
-  /** Whether `port` inside the sandbox accepts connections. */
   probePort: (port: number) => Effect.Effect<boolean, unknown>;
 };
 
@@ -53,7 +50,6 @@ export const NOVNC_SERVER_PORT = 6_080;
 const CACHE_CAPACITY = 1_024;
 
 const StatusResponse = Schema.Union([Schema.String, Schema.Struct({ status: Schema.String })]);
-/** Each field is read on its own: `"status": null` keeps `running`. */
 const ProcessStatusResponse = Schema.Struct({
   running: LenientOptional(Schema.Boolean),
   status: LenientOptional(Schema.String),
@@ -69,10 +65,6 @@ const decodeStatus = (value: unknown) =>
 const decodeProcessStatus = (value: unknown): DesktopProcessStatus =>
   Option.getOrElse(Schema.decodeUnknownOption(ProcessStatusResponse)(value), () => ({}));
 
-/**
- * Adapts a Promise-shaped supervisor such as Daytona's `sandbox.computerUse`,
- * decoding each response once. `call` wraps a provider call into its error.
- */
 export function fromPromiseComputerUse(
   lifecycle: ComputerUseLifecycle,
   call: <A>(operation: () => PromiseLike<A>) => Effect.Effect<A, SandboxError>,
@@ -95,7 +87,6 @@ export function fromPromiseComputerUse(
   };
 }
 
-/** Fails with SandboxTimeout(`message`) when `self` has not settled by the epoch-millisecond `deadline`. */
 const timeoutAt = (deadline: number, message: string) =>
   <A, E, R>(self: Effect.Effect<A, E, R>) =>
     Effect.flatMap(Clock.currentTimeMillis, (now) =>
@@ -106,7 +97,6 @@ const timeoutAt = (deadline: number, message: string) =>
 
 const pastDeadline = (deadline: number) => Effect.map(Clock.currentTimeMillis, (now) => now >= deadline);
 
-/** Polls every `pollIntervalMs`, never sleeping past `deadline`. */
 function pollUntil(deadline: number, pollIntervalMs: number) {
   return Schedule.spaced(pollIntervalMs).pipe(
     Schedule.modifyDelay(({ duration }) =>
@@ -154,9 +144,6 @@ function coreProcessesReady(snapshot: ComputerUseSnapshot): boolean {
 }
 
 function desktopReady(snapshot: ComputerUseSnapshot): boolean {
-  // A provider's aggregate state can briefly remain `active` after one of the
-  // supervised processes exits. An explicit per-process failure must win over
-  // that stale aggregate state so the failed service can be restarted.
   if (snapshot.processes.some((process) => process.running === false)) return false;
   return coreProcessesReady(snapshot) || snapshot.status === "active";
 }
@@ -171,7 +158,6 @@ function failedProcesses(snapshot: ComputerUseSnapshot): ComputerUseProcessName[
   return snapshot.processes.filter((process) => process.running === false).map((process) => process.processName);
 }
 
-/** Inspects until `ready` holds or `deadline` passes, and returns the last snapshot. */
 function waitForReady(
   api: ComputerUseApi,
   deadline: number,
@@ -184,7 +170,6 @@ function waitForReady(
   }));
 }
 
-/** One bounded probe; a failed or timed-out probe reads as closed. */
 function probePortOnce(
   probePort: RecoverComputerUseStreamOptions["probePort"],
   port: number,
@@ -196,10 +181,6 @@ function probePortOnce(
   );
 }
 
-/**
- * Probes until the port accepts connections or `deadline` passes. A failed
- * probe can succeed next time while the provider finishes binding the process.
- */
 function waitForPort(
   probePort: RecoverComputerUseStreamOptions["probePort"],
   port: number,
@@ -272,7 +253,6 @@ const readinessError = Effect.fnUntraced(function* (
   });
 });
 
-/** Restarts each process in turn, recording failures in `errors` instead of stopping. */
 function restartFailedProcesses(
   api: ComputerUseApi,
   processNames: ComputerUseProcessName[],
@@ -299,11 +279,6 @@ function restartFailedProcesses(
 const deadlineAfter = (timeoutMs: number | undefined) =>
   Effect.map(Clock.currentTimeMillis, (now) => now + Math.max(0, timeoutMs ?? DEFAULT_TIMEOUT_MS));
 
-/**
- * Ensures the sandbox's core desktop services are usable without stopping the
- * whole stack. Per-process health takes precedence over aggregate state,
- * and recovery is limited to services explicitly reported as down.
- */
 const ensureReadyNow = Effect.fnUntraced(function* (
   api: ComputerUseApi,
   options: EnsureComputerUseReadyOptions,
@@ -318,8 +293,6 @@ const ensureReadyNow = Effect.fnUntraced(function* (
     if (failed.length > 0) {
       yield* restartFailedProcesses(api, failed, errors, deadline);
     } else {
-      // Provider start is idempotent for services that are already running.
-      // Unlike stop/start, it does not intentionally drop healthy VNC clients.
       yield* api.start.pipe(
         timeoutAt(deadline, "Timed out starting the sandbox desktop."),
         Effect.catch((error) => Effect.sync(() => {
@@ -334,11 +307,6 @@ const ensureReadyNow = Effect.fnUntraced(function* (
   if (!desktopReady(snapshot)) return yield* yield* readinessError(api, snapshot, errors);
 });
 
-/**
- * Reattaches the VNC transport after a client proves that a nominally running
- * stream cannot reach its downstream server. A healthy x11vnc stays attached
- * to the desktop while noVNC is replaced, preserving the active VNC session.
- */
 const recoverStreamNow = Effect.fnUntraced(function* (
   api: ComputerUseApi,
   options: RecoverComputerUseStreamOptions,
@@ -363,8 +331,6 @@ const recoverStreamNow = Effect.fnUntraced(function* (
   if (!x11vncReady) {
     errors.push(new Error(`x11vnc did not accept connections on port ${VNC_SERVER_PORT}.`));
   } else {
-    // noVNC must start after x11vnc is accepting downstream connections. A
-    // running process flag alone can arrive before either socket is bound.
     yield* restartFailedProcesses(api, ["novnc"], errors, deadline);
     if (!(yield* waitForPort(options.probePort, NOVNC_SERVER_PORT, deadline, pollIntervalMs))) {
       errors.push(new Error(`noVNC did not accept connections on port ${NOVNC_SERVER_PORT}.`));
@@ -380,10 +346,6 @@ const recoverStreamNow = Effect.fnUntraced(function* (
 type ReadinessRequest = { api: ComputerUseApi; options: EnsureComputerUseReadyOptions };
 type RecoveryRequest = { api: ComputerUseApi; options: RecoverComputerUseStreamOptions };
 
-/**
- * Desktop readiness and VNC stream recovery. Callers that share a `key` share
- * one check in flight, and a ready desktop is trusted for `cacheMs`.
- */
 export class ComputerUse extends Context.Service<ComputerUse, {
   ensureReady(
     key: string,
@@ -395,7 +357,6 @@ export class ComputerUse extends Context.Service<ComputerUse, {
     api: ComputerUseApi,
     options: RecoverComputerUseStreamOptions,
   ): Effect.Effect<void, ComputerUseNotReadyError>;
-  /** Forgets that `key`'s desktop was ready, so the next action inspects it. */
   invalidate(key: string): Effect.Effect<void>;
 }>()("@autopr/agent/sandbox/ComputerUse") {
   static readonly layer = Layer.effect(ComputerUse, Effect.gen(function* () {

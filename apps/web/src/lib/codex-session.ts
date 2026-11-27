@@ -63,11 +63,6 @@ export function requestWithChatGPTSession(request: Request, sessionCookieHeader:
 
   headers.set("cookie", [...otherCookies, sessionCookieHeader].join("; "));
 
-  // TanStack and its server adapters may hand us a Request created by a
-  // different Fetch/Undici realm. Passing that object back to `new Request`
-  // makes Node read incompatible private fields and throws before Codex auth
-  // can run. Session resolution only needs request metadata, so rebuild from
-  // primitives and deliberately omit the (possibly consumed) request body.
   return new Request(request.url, {
     method: request.method,
     headers,
@@ -100,7 +95,6 @@ const StoredCodexSessionLinkJson = Schema.fromJsonString(Schema.Struct({
   sessionCookieHeader: Schema.String,
 }));
 
-/** A stored link, when it is well-formed and holds exactly one normalized Codex session cookie. */
 export function parseStoredCodexSessionLink(value: string): StoredCodexSessionLink | undefined {
   return Schema.decodeUnknownOption(StoredCodexSessionLinkJson)(value).pipe(
     Option.filter(({ sessionCookieHeader }) =>
@@ -111,11 +105,6 @@ export function parseStoredCodexSessionLink(value: string): StoredCodexSessionLi
   );
 }
 
-/**
- * The Codex session a request acts as: the device's own cookie session while
- * it is signed in or signing in, else the account's stored session, else the
- * device's session as it is.
- */
 export const resolveCodexSession = Effect.fnUntraced(function* <E1, R1, E2, R2>(options: {
   request: Request;
   getSession: (request: Request) => Effect.Effect<CodexPublicSession, E1, R1>;

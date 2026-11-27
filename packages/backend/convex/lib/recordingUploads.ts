@@ -19,7 +19,6 @@ const MAX_RECORDING_BYTES = 250 * 1024 * 1024;
 const RECORDING_CONTENT_TYPE = "video/mp4";
 const E2B_RECORDING_ID = /^[A-Za-z0-9_-]{1,128}$/;
 
-/** What the recorder reports about one recording. */
 type RecordingMetadata = {
   fileName?: string;
   status?: string;
@@ -30,7 +29,6 @@ type RecordingMetadata = {
 
 const decodeFields = Schema.decodeUnknownOption(Schema.Record(Schema.String, Schema.Unknown));
 
-/** The recorder's metadata, dropping fields of the wrong type. */
 function readMetadata(value: unknown): RecordingMetadata {
   const fields = Option.getOrElse(decodeFields(value), (): Record<string, unknown> => ({}));
   const string = (field: unknown) => Predicate.isString(field) ? field : undefined;
@@ -44,7 +42,6 @@ function readMetadata(value: unknown): RecordingMetadata {
   };
 }
 
-/** A recording could not be read from its sandbox or is not ready to upload. */
 export class RecordingUploadError extends Schema.TaggedError<RecordingUploadError>()("RecordingUploadError", {
   message: Schema.String,
 }) {}
@@ -85,11 +82,6 @@ function recordingDashboardVideoUrl(baseUrl: string, fileName: string) {
   return url.toString();
 }
 
-/**
- * Polls the recorder until it has finished the file. Once polling gives up,
- * reports the recorder's last status, or its last read error when it never
- * named a file.
- */
 const pollPlayableRecording = (desktop: SandboxDesktop, recordingId: string) => {
   let latest: RecordingMetadata = {};
   const notReady = () => new RecordingUploadError({
@@ -106,7 +98,6 @@ const pollPlayableRecording = (desktop: SandboxDesktop, recordingId: string) => 
   );
 };
 
-/** Collects at most `MAX_RECORDING_BYTES` of `stream` into a video blob. */
 const collectVideo = Effect.fnUntraced(function* <E>(stream: Stream.Stream<Uint8Array, E>, declaredSize?: number) {
   if (declaredSize !== undefined && Number.isFinite(declaredSize) && declaredSize > MAX_RECORDING_BYTES) {
     return yield* tooLarge();
@@ -122,9 +113,7 @@ const collectVideo = Effect.fnUntraced(function* <E>(stream: Stream.Stream<Uint8
   return { blob: new Blob(chunks, { type: RECORDING_CONTENT_TYPE }), sizeBytes };
 });
 
-/** Copies a thread's desktop recordings from the sandbox to R2 for playback. */
 export class RecordingUploads extends Context.Service<RecordingUploads, {
-  /** The recording's signed R2 URL, uploading it from the sandbox first when needed. */
   ensureUploaded(
     authorId: string,
     recording: { projectId: string; threadId: string; recordingId: string },
@@ -138,13 +127,11 @@ export class RecordingUploads extends Context.Service<RecordingUploads, {
     const uploaded = (r2Key: string) =>
       storage.url(r2Key).pipe(Effect.map((url) => ({ status: "uploaded" as const, url })));
 
-    /** Daytona serves recordings from its recorder dashboard. */
     const fetchDashboardVideo = (sourceUrl: string) =>
       httpClient.get(sourceUrl).pipe(
         Effect.flatMap((response) => response.status >= 200 && response.status < 300
           ? collectVideo(response.stream, Number(response.headers["content-length"]))
           : Effect.fail(new RecordingUploadError({ message: `Could not fetch Daytona recording: ${response.status}` }))),
-        // The error's message holds the signed URL, which must not be stored.
         Effect.catchTag("HttpClientError", (error) =>
           Effect.fail(new RecordingUploadError({ message: `Could not fetch Daytona recording: ${error.reason._tag}` }))),
         Effect.timeoutOrElse({
@@ -154,7 +141,6 @@ export class RecordingUploads extends Context.Service<RecordingUploads, {
         Effect.provideService(FetchHttpClient.RequestInit, { redirect: "error" }),
       );
 
-    /** E2B's recorder writes each video into the sandbox, which Sandbox SDK reads. */
     const readE2BVideo = Effect.fnUntraced(function* (sandboxId: string, recordingId: string) {
       if (!E2B_RECORDING_ID.test(recordingId)) {
         return yield* new RecordingUploadError({ message: "Invalid E2B recording ID." });
@@ -169,7 +155,6 @@ export class RecordingUploads extends Context.Service<RecordingUploads, {
       if (size > MAX_RECORDING_BYTES) return yield* tooLarge();
       const bytes = yield* sandboxCall(() => sdk.files.read(path, { as: "bytes" }));
       if (bytes.byteLength > MAX_RECORDING_BYTES) return yield* tooLarge();
-      // Already buffered: hand the bytes to the Blob without another full copy.
       return { blob: new Blob([bytes as Uint8Array<ArrayBuffer>], { type: RECORDING_CONTENT_TYPE }), sizeBytes: bytes.byteLength };
     });
 
@@ -185,7 +170,6 @@ export class RecordingUploads extends Context.Service<RecordingUploads, {
       if (existing?.status === "uploaded" && existing.r2Key) return yield* uploaded(existing.r2Key);
 
       const handle = yield* sandboxes.start({ provider: project.sandboxProvider, sandboxId: project.sandboxId });
-      // Starting resumes a paused E2B sandbox, so its usage is re-synced.
       yield* syncE2BUsage(project, true);
       if (!handle.desktop) return yield* new ClientError({ code: "SANDBOX_FEATURE_UNAVAILABLE" });
       const recording = yield* pollPlayableRecording(handle.desktop, args.recordingId);
@@ -233,7 +217,6 @@ export class RecordingUploads extends Context.Service<RecordingUploads, {
           durationSeconds: recording.durationSeconds,
           uploadAttemptId,
         });
-        // The failure handler below removes the object.
         if (completion.deleted) return yield* new ClientError({ code: "THREAD_NOT_FOUND", message: "The thread was deleted." });
         if (completion.applied) return yield* uploaded(r2Key);
 

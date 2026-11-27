@@ -13,7 +13,6 @@ const attempt = <A>(method: string, key: string | undefined, run: () => Promise<
     }),
   });
 
-/** `KeyValueStore` backed by the app's AsyncStorage. */
 export const layerAsyncStorage = Layer.sync(KeyValueStore.KeyValueStore)(() =>
   KeyValueStore.makeStringOnly({
     get: (key) => attempt("get", key, async () => (await AsyncStorage.getItem(key)) ?? undefined),

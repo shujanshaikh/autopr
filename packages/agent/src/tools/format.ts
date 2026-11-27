@@ -11,10 +11,6 @@ interface TruncatedToolOutput {
   outputLines: number;
 }
 
-/**
- * Bound command-like output by UTF-8 bytes and complete lines. Tail mode keeps
- * the final diagnostics that normally explain a failed command.
- */
 export function truncateToolOutput(
   text: string,
   options: {

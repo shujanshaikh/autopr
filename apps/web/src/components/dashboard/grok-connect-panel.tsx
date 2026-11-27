@@ -194,7 +194,6 @@ function storeDeviceFlow(flow: DeviceFlow) {
   try {
     window.localStorage.setItem(GROK_DEVICE_FLOW_STORAGE_KEY, JSON.stringify(flow));
   } catch {
-    // Polling still works in memory when storage is unavailable.
   }
 }
 
@@ -202,7 +201,6 @@ function clearStoredDeviceFlow() {
   try {
     window.localStorage.removeItem(GROK_DEVICE_FLOW_STORAGE_KEY);
   } catch {
-    // Storage may be unavailable in hardened browser contexts.
   }
 }
 

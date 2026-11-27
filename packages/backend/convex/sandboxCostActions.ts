@@ -17,7 +17,6 @@ export const syncOneSandboxCost = internalAction({
     runNodeAction(ctx, SandboxCostSync.use((costs) => costs.syncOne(args.sandboxId, args.finalize))),
 });
 
-/** Syncs every sandbox cost row with `status` that is due, each in its own action. */
 const syncDue = Effect.fnUntraced(function* (status: "active" | "pending_finalization") {
   const rows: Doc<"sandboxCosts">[] = yield* runQuery(internal.sandboxCosts.listDueInternal, {
     now: yield* Clock.currentTimeMillis,

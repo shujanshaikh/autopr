@@ -1,7 +1,5 @@
-// What the agent writes into tool results and web/mobile read back.
 import { Effect, Option, Predicate, Schema } from "effect";
 
-/** Tools an agent can be given. Sandbox SDK names the first seven. */
 export const AGENT_TOOL_NAMES = [
   "run",
   "read_file",
@@ -16,17 +14,13 @@ export const AGENT_TOOL_NAMES = [
 
 export type AgentToolName = (typeof AGENT_TOOL_NAMES)[number];
 
-/** Prefixes the text part of a computer tool result that carries its JSON details. */
 export const COMPUTER_METADATA_PREFIX = "AUTOPR_COMPUTER_METADATA ";
 
-/** Stored tool output names every recording this way, E2B ones included. */
 export const DEMO_RECORDING_TYPE = "daytona_recording";
 
-/** An optional field that reads as absent when the stored value has the wrong type. */
 const lenient = <S extends Schema.Top>(schema: S) =>
   Schema.optionalKey(schema).pipe(Schema.catchDecoding(() => Effect.succeedNone));
 
-/** A demo recording the computer tool stores in its output. Only `type` and `id` are required. */
 export const DemoRecordingMetadata = Schema.Struct({
   type: Schema.Literal(DEMO_RECORDING_TYPE),
   id: Schema.String,
@@ -46,7 +40,6 @@ export type DemoRecordingMetadata = typeof DemoRecordingMetadata.Type;
 
 const decodeDemoRecording = Schema.decodeUnknownOption(DemoRecordingMetadata);
 
-/** Every recording found anywhere inside a tool output, once per id, in order. */
 export function collectDemoRecordings(value: unknown): DemoRecordingMetadata[] {
   const recordings = new Map<string, DemoRecordingMetadata>();
   const visit = (node: unknown) => {

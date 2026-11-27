@@ -28,7 +28,6 @@ const checkpointFields = [
   "pullRequestUrl",
 ] as const satisfies readonly (keyof GitWorkflowCheckpoint)[];
 
-/** The checkpoint fields `source` defines, such as a persisted operation or a phase's output. */
 function gitWorkflowCheckpoint(source: GitWorkflowCheckpoint): GitWorkflowCheckpoint {
   return Object.fromEntries(
     checkpointFields.flatMap((field) => source[field] === undefined ? [] : [[field, source[field]]]),
@@ -41,7 +40,6 @@ export type GitWorkflowPhaseOutput = GitWorkflowCheckpoint & {
   diagnostics?: string;
 };
 
-/** A phase failed: what the operation records and the client is told. `retryable` defaults to true. */
 export class GitWorkflowPhaseError extends Schema.TaggedError<GitWorkflowPhaseError>()("GitWorkflowPhaseError", {
   code: Schema.String,
   message: Schema.String,
@@ -55,14 +53,12 @@ export type GitWorkflowPhaseHandlers<E, R> = Record<
   (checkpoint: GitWorkflowCheckpoint) => Effect.Effect<GitWorkflowPhaseOutput, E, R>
 >;
 
-/** Where a workflow records its progress. */
 export interface GitWorkflowJournal<E, R> {
   phaseStarted(phase: GitWorkflowPhase): Effect.Effect<void, E, R>;
   phaseCompleted(result: GitWorkflowPhaseResult, checkpoint: GitWorkflowCheckpoint): Effect.Effect<void, E, R>;
   phaseFailed(result: GitWorkflowPhaseResult, failure: GitWorkflowFailure): Effect.Effect<void, E, R>;
 }
 
-/** The persisted failure and phase result for `error` in `phase`. */
 export function failedGitWorkflowPhase(error: GitWorkflowPhaseError, phase: GitWorkflowPhase, startedAt: number, completedAt: number) {
   const failure: GitWorkflowFailure = {
     code: error.code,
@@ -84,11 +80,6 @@ export function failedGitWorkflowPhase(error: GitWorkflowPhaseError, phase: GitW
   return { failure, result };
 }
 
-/**
- * Runs the action's phases that have not succeeded yet, recording each result
- * in `journal`. A failing phase, defects included, is recorded and fails as
- * the `GitWorkflowPhaseError` that `toPhaseError` maps it to.
- */
 export const executeResumableGitWorkflow = Effect.fnUntraced(function* <EH, RH, EJ, RJ>(options: {
   action: GitWorkflowAction;
   phaseResults: readonly GitWorkflowPhaseResult[];

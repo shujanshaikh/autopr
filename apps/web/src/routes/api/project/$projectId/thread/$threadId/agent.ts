@@ -65,7 +65,6 @@ function acceptedAgentRunResponse(runId: string, assistantMessageId?: string) {
   });
 }
 
-/** The message with fresh signed URLs for its uploaded files, without Autopr's metadata. */
 const refreshR2FileUrlsForModel = Effect.fnUntraced(function* (message: UIMessage) {
   const convex = yield* ConvexServer;
   const parts = yield* Effect.forEach(message.parts, (part) => {
@@ -76,7 +75,6 @@ const refreshR2FileUrlsForModel = Effect.fnUntraced(function* (message: UIMessag
   return { ...message, parts };
 });
 
-/** Starts a Trigger.dev agent run for the latest user message; the client streams it by run id. */
 const startAgentRun = Effect.fn("startAgentRun")(function* (request: Request, params: ThreadParams, body: unknown) {
   const decoded = Schema.decodeUnknownOption(AgentRequest)(body);
   if (Option.isNone(decoded)) {
@@ -177,7 +175,6 @@ const startAgentRun = Effect.fn("startAgentRun")(function* (request: Request, pa
     ));
     return { id: started.id, assistantMessageId };
   }).pipe(
-    // Until the run starts, the model grant is this request's to revoke, whatever stopped it; the run owns it after.
     Effect.onError(() => revokeAgentModelGrant(model.success).pipe(
       Effect.catch((error) => Effect.logError("Could not revoke the agent model grant", error)),
     )),

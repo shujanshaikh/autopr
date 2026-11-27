@@ -25,7 +25,6 @@ export type MessagePartView =
       state?: string;
       summary?: string;
       path?: string;
-      /** True until the tool reports a result. */
       streaming: boolean;
       explore: boolean;
       details?: string;

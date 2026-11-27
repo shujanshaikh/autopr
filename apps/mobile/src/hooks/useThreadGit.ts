@@ -17,7 +17,6 @@ type GitActionInput = {
   commitMessage?: string;
 };
 
-/** Prefix of every thread's Git status query in the project. */
 export function projectGitStatusKey(projectId: string) {
   return ["git-status", projectId] as const;
 }
@@ -38,14 +37,6 @@ export function useThreadGitStatus(projectId: string, threadId: string, { enable
   );
 }
 
-/**
- * Git status plus the action runner shared by the Git sheets.
- *
- * The runner deliberately does not live in a react-query mutation: the commit
- * sheet dismisses itself the moment an action starts, and a workflow POST stays
- * open for the whole commit/push/PR run. Progress is read back from the
- * `gitOperations` record, which Convex keeps live across screens.
- */
 export function useThreadGit(projectId: string, threadId: string) {
   const runtime = useAppRuntime();
   const queryClient = useQueryClient();
@@ -72,12 +63,9 @@ export function useThreadGit(projectId: string, threadId: string) {
     };
 
     try {
-      // The workflow POST stays open for the whole commit/push/PR run.
       return await runtime.runPromise(WebApi.use((api) =>
         api.post(threadApi(projectId, threadId), body, GitActionResult, { timeout: null })));
     } finally {
-      // Invalidate through the app-scoped client so the refresh still happens
-      // when the screen that started the action has already been dismissed.
       await queryClient.invalidateQueries({ queryKey: threadGitStatusKey(projectId, threadId) });
     }
   }, [projectId, queryClient, runtime, threadId]);

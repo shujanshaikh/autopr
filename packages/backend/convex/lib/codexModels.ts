@@ -1,9 +1,3 @@
-/**
- * The Codex models Autopr knows. A ChatGPT account lists the models it can use;
- * one missing here still works, with a conservative context limit, the standard
- * reasoning efforts, and no cost.
- */
-
 export const REASONING_EFFORTS = ["low", "medium", "high", "xhigh", "max", "ultra"] as const;
 
 export type CodexReasoningEffort = (typeof REASONING_EFFORTS)[number];
@@ -11,7 +5,6 @@ export type CodexReasoningEffort = (typeof REASONING_EFFORTS)[number];
 const STANDARD_EFFORTS = ["low", "medium", "high", "xhigh"] as const;
 const MAX_EFFORTS = [...STANDARD_EFFORTS, "max"] as const;
 
-/** The ChatGPT Codex backend caps these models at 272k, below the public OpenAI API limits. */
 const CHATGPT_CONTEXT_LIMIT = 272_000;
 const UNKNOWN_CONTEXT_LIMIT = 128_000;
 
@@ -20,7 +13,6 @@ type CodexModel = {
   label: string;
   contextLimit: number;
   reasoningEfforts: readonly CodexReasoningEffort[];
-  /** USD per million tokens. */
   cost?: { input: number; output: number; cacheRead: number; cacheWrite: number };
 };
 
@@ -55,10 +47,8 @@ const CODEX_MODELS: readonly CodexModel[] = [
   { id: "gpt-5.3-codex-spark", label: "GPT-5.3-Codex-Spark", contextLimit: 128_000, reasoningEfforts: STANDARD_EFFORTS },
 ];
 
-/** Picked when the account offers it and nothing else was asked for. */
 export const DEFAULT_CODEX_MODEL = "gpt-6-sol";
 export const DEFAULT_CODEX_REASONING_EFFORT: CodexReasoningEffort = "low";
-/** Account models that are not offered for chat. */
 const HIDDEN_CODEX_MODEL_IDS = new Set(["codex-auto-review"]);
 
 export function getCodexModel(modelId: string | undefined): CodexModel | undefined {
@@ -86,7 +76,6 @@ export function normalizeCodexModelId(value: unknown): string | undefined {
   return modelId.length > 0 ? modelId : undefined;
 }
 
-/** An account's model list, trimmed, deduplicated, and without hidden models. */
 export function normalizeCodexModelList(models: readonly string[] | undefined): string[] {
   const normalized = new Set<string>();
   for (const model of models ?? []) {
@@ -96,10 +85,6 @@ export function normalizeCodexModelList(models: readonly string[] | undefined): 
   return [...normalized];
 }
 
-/**
- * The requested model when the account has it (or the list is unknown), else
- * the default model, else the account's first model.
- */
 export function selectCodexModel(
   availableModels: readonly string[] | undefined,
   requestedModel?: string,

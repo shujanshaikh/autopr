@@ -5,7 +5,6 @@ import { TestClock } from "effect/testing";
 
 import { GrokOAuth, GrokTokens } from "../../src/core/index";
 
-/** A `GrokOAuth` whose HTTP client answers every request with `body` and records what was sent. */
 function xai(body: unknown, status = 200) {
   const requests: Array<HttpClientRequest.HttpClientRequest> = [];
   const client = HttpClient.make((request) => {

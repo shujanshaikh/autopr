@@ -67,7 +67,6 @@ describe("CUA computer tool input", () => {
 
 const options: ToolExecutionOptions<Record<string, never>> = { toolCallId: "call", messages: [], context: {} };
 
-/** The tool on a fake CUA client and desktop; returns the mocks to assert on. */
 async function setup(computerOptions: CuaComputerToolOptions = {}) {
   const imageData = (await sharp({ create: { width: 100, height: 80, channels: 3, background: "#111111" } }).png().toBuffer())
     .toString("base64");
@@ -256,7 +255,6 @@ describe("CUA computer execution", () => {
           finishType = () => resolve({ success: true });
         })
       : Promise.resolve({ success: true }));
-    // Built here, the tool runs its calls on this test's clock.
     const execute = executor(yield* build);
     getStatus.mockClear();
 

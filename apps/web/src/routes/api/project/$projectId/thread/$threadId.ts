@@ -54,7 +54,6 @@ const ThreadAction = Schema.Union([
 const readThreadQuery = searchParams("gitStatus", "gitDiff", "refresh", "recordingId", "prepare");
 type ThreadQuery = Effect.Success<typeof readThreadQuery>;
 
-/** The thread's pull request as Convex last saw it. */
 function storedPullRequest(thread: Doc<"threads">): GithubPullRequestSummary | undefined {
   return thread.pullRequestNumber && thread.pullRequestUrl
     ? {
@@ -67,7 +66,6 @@ function storedPullRequest(thread: Doc<"threads">): GithubPullRequestSummary | u
     : undefined;
 }
 
-/** `?gitStatus=1` refreshes and persists the thread's Git status; `?gitDiff=<file>` reads one changed file. */
 const readThreadGit = Effect.fn("readThreadGit")(function* (params: ThreadParams, query: ThreadQuery) {
   const diffFile = query.gitDiff || undefined;
   const notStartedMessage = diffFile
@@ -79,9 +77,6 @@ const readThreadGit = Effect.fn("readThreadGit")(function* (params: ThreadParams
     return yield* new ApiError({ status: 409, code: "SANDBOX_RUNTIME_NOT_STARTED", message: notStartedMessage });
   }
 
-  // Checkout-mode threads deliberately have no persisted workspace: the
-  // branch can be changed from a terminal, so it must be inspected live.
-  // Worktree-mode threads also use this path for first-time provisioning.
   const workspace = yield* resolveThreadWorkspace(params.projectId, thread).pipe(orApiError({
     status: 409,
     code: "THREAD_WORKSPACE_NOT_READY",
@@ -98,7 +93,6 @@ const readThreadGit = Effect.fn("readThreadGit")(function* (params: ThreadParams
       return Response.json({ diff: yield* readThreadGitFileDiff(repo, diffFile) }, { headers: NO_STORE_HEADERS });
     }
 
-    // PR discovery is best-effort and must not hide local Git status; what it found before failing is kept.
     let existing: GithubOAuthPullRequest | undefined;
     let githubToken: Redacted.Redacted<string> | undefined;
     const discovery = yield* Effect.result(Effect.gen(function* () {
@@ -134,7 +128,6 @@ const readThreadGit = Effect.fn("readThreadGit")(function* (params: ThreadParams
   );
 });
 
-/** Redirects to a demo recording, or with `?prepare=1` reports whether it is uploaded yet. */
 const readRecording = Effect.fn("readRecording")(function* (params: ThreadParams, query: ThreadQuery) {
   const recordingId = query.recordingId?.trim();
   const shouldPrepare = query.prepare === "1";
@@ -179,7 +172,6 @@ const read = Effect.fn("readThread")(function* (params: ThreadParams) {
   }));
 });
 
-/** Deletes the thread and safely removes its worktree. */
 const remove = Effect.fn("deleteThread")(function* (params: ThreadParams) {
   const convex = yield* ConvexServer;
   const thread = yield* convex.query(api.threads.get, { threadId: params.threadId });
@@ -194,18 +186,10 @@ const remove = Effect.fn("deleteThread")(function* (params: ThreadParams) {
   return Response.json(params);
 });
 
-/**
- * A worktree that startup finished provisioning on the thread's provisional
- * branch. Null means try later; metadata jobs never provision or join a worktree.
- */
 function provisionalThreadWorkspace(thread: Doc<"threads">) {
   return isTemporaryThreadFeatureBranch(thread.featureBranch, thread.threadId) ? persistedThreadWorkspace(thread) : null;
 }
 
-/**
- * Titles a new thread and, once its provisional branch is ready, renames the
- * branch to match. Lock conflicts answer 425 so the title clients retry them.
- */
 const generateTitle = Effect.fn("generateThreadTitle")(function* (
   request: Request,
   context: { project: Doc<"projects">; thread: Doc<"threads"> },
@@ -221,9 +205,6 @@ const generateTitle = Effect.fn("generateThreadTitle")(function* (
   }
 
   const shouldGenerateTitle = regenerating || thread.title === DEFAULT_THREAD_TITLE;
-  // Codex auth only needs cookies/headers. Recreate the request from
-  // primitives so framework-owned Fetch objects never cross into the
-  // Node/Undici auth provider after their JSON body has been consumed.
   const metadataRequest = () => new Request(request.url, { headers: new Headers(request.headers) });
   const metadataContext = { projectId: project.projectId, threadId };
   const title = shouldGenerateTitle
@@ -280,7 +261,6 @@ const generateTitle = Effect.fn("generateThreadTitle")(function* (
   return Response.json({ title, updated, branch });
 });
 
-/** A title failure: lock conflicts answer 425, model errors keep the provider's status. */
 function titleFailure(error: unknown) {
   const cause = failureCause(error);
   if (cause instanceof ThreadGitMutationConflictError) {

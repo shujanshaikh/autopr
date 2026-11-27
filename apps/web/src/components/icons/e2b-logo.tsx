@@ -1,6 +1,5 @@
 import type { SVGProps } from "react";
 
-/** Official mark: https://e2b.dev/ */
 export function E2BLogo(props: SVGProps<SVGSVGElement>) {
   return (
     <svg {...props} viewBox="0 0 65 18" fill="none" aria-hidden="true">

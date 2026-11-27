@@ -9,7 +9,6 @@ export const SESSION_KEY = "autopr.mobile.session.v1";
 const VERIFIER_KEY = "autopr.mobile.pkce-verifier.v1";
 const REDIRECT_URI = "autopr://auth/callback";
 const AUTH_PATH = "/api/mobile/auth";
-/** How long before expiry an access token is refreshed ahead of use. */
 const REFRESH_BUFFER = Duration.seconds(90);
 const REVOKE_TIMEOUT = Duration.seconds(5);
 
@@ -17,7 +16,6 @@ const JwtExpiry = Schema.StringFromBase64Url.pipe(
   Schema.decodeTo(Schema.fromJsonString(Schema.Struct({ exp: Schema.Finite }))),
 );
 
-/** A WorkOS session from `/api/mobile/auth`. The JSON-encoded form is what the keychain keeps. */
 export class MobileSession extends Schema.Class<MobileSession>("@autopr/mobile/auth/MobileSession")({
   accessToken: Schema.RedactedFromValue(Schema.NonEmptyString),
   refreshToken: Schema.RedactedFromValue(Schema.NonEmptyString),
@@ -30,7 +28,6 @@ export class MobileSession extends Schema.Class<MobileSession>("@autopr/mobile/a
     profilePictureUrl: Schema.NullOr(Schema.String),
   }),
 }) {
-  /** When the access token expires, in epoch milliseconds; none for a token without a JWT `exp`. */
   get accessTokenExpiresAt(): Option.Option<number> {
     const payload = Redacted.value(this.accessToken).split(".")[1];
     if (!payload) return Option.none();
@@ -51,7 +48,6 @@ const AuthorizationFlow = Schema.Struct({
 
 const AuthCallback = Schema.Struct({ code: Schema.NonEmptyString, state: Schema.String });
 
-/** The browser came back without a code, the verifier, or the state the flow started with. */
 export class SignInVerificationError extends Schema.TaggedError<SignInVerificationError>()(
   "SignInVerificationError",
   {},
@@ -61,44 +57,22 @@ export class SignInVerificationError extends Schema.TaggedError<SignInVerificati
   }
 }
 
-/** What the app shows about who is signed in. */
 export interface AuthState {
-  /** True until the session saved on this device has been read. */
   readonly loading: boolean;
   readonly session: MobileSession | null;
-  /** Why the last sign-in, refresh, restore, or revoke failed. */
   readonly error: string | null;
 }
 
-/**
- * `generation` counts sign-ins and sign-outs. A refresh or write that started
- * in an older generation must not touch the state of a newer one.
- */
 interface State extends AuthState {
   readonly generation: number;
 }
 
-/**
- * The signed-in WorkOS session: restores it from the keychain, signs in through
- * the web app in the system browser, refreshes it before it expires, and signs out.
- * Every transition is atomic on one state, and keychain writes are serialized
- * and dropped once a newer sign-in or sign-out happened.
- */
 export class Session extends Context.Service<Session, {
-  /** The auth state, starting with the current one. */
   readonly changes: Stream.Stream<AuthState>;
-  /**
-   * The access token, once the saved session has been read, refreshed first
-   * when it expires within 90 seconds or `forceRefresh`. None when signed out
-   * or when the refresh failed.
-   */
   accessToken(forceRefresh?: boolean): Effect.Effect<Option.Option<Redacted.Redacted<string>>>;
-  /** PKCE sign-in in the system browser. A failure lands in `error`. */
   readonly signIn: Effect.Effect<void>;
-  /** Forgets the session on this device at once, then revokes it on the server. */
   readonly signOut: Effect.Effect<void>;
 }>()("@autopr/mobile/auth/Session") {
-  /** Requires `SecureStorage`, `AuthBrowser`, and an `HttpClient`. Restores the saved session in the background. */
   static readonly layer = Layer.effect(Session, Effect.gen(function* () {
     const storage = yield* SecureStorage;
     const browser = yield* AuthBrowser;
@@ -123,23 +97,16 @@ export class Session extends Context.Service<Session, {
 
     const generation = Effect.map(SubscriptionRef.get(state), (current) => current.generation);
 
-    /** Applies `next` if `generation` is still current; whether it did. */
     const applyIn = (at: number, next: (current: State) => State) =>
       SubscriptionRef.modify(state, (current) =>
         current.generation === at ? [true, next(current)] : [false, current]);
 
-    /** Starts a new generation with `change` applied, cancelling any refresh in flight; returns it. */
     const startGeneration = (change: Partial<AuthState>) =>
       SubscriptionRef.modify(state, (current) => {
         const next = current.generation + 1;
         return [next, { ...current, ...change, generation: next }];
       }).pipe(Effect.tap(Ref.set(refreshing, Option.none())));
 
-    /**
-     * Saves `session` (or removes it) once earlier writes settle, unless a newer
-     * generation started meanwhile. Uninterruptible: the native write cannot be
-     * cancelled, so the next write must not start before it settles.
-     */
     const persist = (session: MobileSession | null, at: number) =>
       writes.withPermits(1)(Effect.gen(function* () {
         if ((yield* generation) !== at) return;
@@ -149,7 +116,6 @@ export class Session extends Context.Service<Session, {
 
     const restore = Effect.gen(function* () {
       const stored = yield* storage.get(SESSION_KEY);
-      // Unreadable JSON is an error; JSON that is not a usable session restores nothing.
       const session = stored === null ? Option.none() : decodeSession(yield* decodeStoredJson(stored));
       yield* SubscriptionRef.update(state, (current) => ({
         ...current,
@@ -160,7 +126,6 @@ export class Session extends Context.Service<Session, {
       Effect.catch(() => SubscriptionRef.update(state, (current) => ({
         ...current,
         loading: false,
-        // A sign-in or sign-out since launch owns the error now.
         error: current.generation === 0 ? "The saved session could not be restored." : current.error,
       }))),
       Effect.ensuring(Deferred.succeed(isRestored, undefined)),
@@ -173,7 +138,6 @@ export class Session extends Context.Service<Session, {
         Effect.matchEffect({
           onSuccess: Effect.fnUntraced(function* (next) {
             if (!(yield* applyIn(at, (current) => ({ ...current, session: next, error: null })))) return Option.none();
-            // The refreshed session is live either way; a failed write only costs the next app start a refresh.
             yield* persist(next, at).pipe(Effect.catch((error) => Effect.logWarning("Could not save the refreshed session", error)));
             return (yield* generation) === at ? Option.some(next.accessToken) : Option.none();
           }),
@@ -192,7 +156,6 @@ export class Session extends Context.Service<Session, {
       );
     });
 
-    /** One refresh at a time: callers join the one in flight. It runs in the service scope, so a caller's interruption does not cancel it for the others. */
     const refresh = Effect.gen(function* () {
       const fresh = yield* Deferred.make<Option.Option<Redacted.Redacted<string>>>();
       const joined = yield* Ref.modify(refreshing, (current) =>
@@ -219,7 +182,6 @@ export class Session extends Context.Service<Session, {
       return Option.some(session.accessToken);
     });
 
-    /** The browser redirect and the verifier, which the keychain holds only while the browser is open. */
     const browserRedirect = Effect.fnUntraced(function* (flow: typeof AuthorizationFlow.Type) {
       yield* Effect.acquireRelease(
         storage.set(VERIFIER_KEY, flow.codeVerifier),
@@ -231,7 +193,6 @@ export class Session extends Context.Service<Session, {
       return Option.some({ url: redirect.value, verifier });
     }, Effect.scoped);
 
-    /** Runs the browser flow and, while generation `at` is current, signs in with its session. */
     const signInAt = Effect.fnUntraced(function* (at: number) {
       const flow = yield* authRequest(AuthorizationFlow, {
         action: "start",
@@ -256,7 +217,6 @@ export class Session extends Context.Service<Session, {
     });
 
     const signIn = Effect.gen(function* () {
-      // Claimed up front, so a sign-out or a newer sign-in meanwhile wins over this one.
       const at = yield* startGeneration({ error: null });
       yield* signInAt(at).pipe(Effect.catch((error) => applyIn(at, (current) => ({ ...current, error: error.message }))));
     }).pipe(Effect.withSpan("Session.signIn"));
@@ -276,7 +236,6 @@ export class Session extends Context.Service<Session, {
           `Signed out on this device, but the server session could not be revoked: ${error.message}`,
         )),
       );
-      // Keep a keychain error from above when the revoke itself succeeded.
       if (revokeError !== null) yield* applyIn(at, (current) => ({ ...current, error: revokeError }));
     }).pipe(Effect.withSpan("Session.signOut"));
 

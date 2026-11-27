@@ -12,7 +12,6 @@ import type { SandboxHandle, SdkSandboxHandle } from "./handle";
 import { Sandboxes } from "./sandboxes";
 import { SdkSandboxes } from "./sdk-runtime";
 
-/** A Daytona sandbox as the SDK returns it, with the calls Autopr makes. */
 function daytonaSandbox(id: string, fields: { state: string; domainAllowList?: string }) {
   const sandbox = {
     id,
@@ -33,7 +32,6 @@ function daytonaSandbox(id: string, fields: { state: string; domainAllowList?: s
 
 const client = { get: vi.fn(), delete: vi.fn(), create: vi.fn() };
 
-/** Real Daytona lifecycle on a fake API client; attaching Sandbox SDK is faked. */
 function testLayer(env: Record<string, string> = {}) {
   const daytona = Layer.effect(DaytonaSandboxes, Effect.gen(function* () {
     const driver = yield* DaytonaSandboxes;
@@ -193,7 +191,6 @@ describe("Sandboxes on Daytona", () => {
 
     const deletion = yield* Effect.forkChild(Sandboxes.use((sandboxes) =>
       sandboxes.delete({ provider: "daytona", sandboxId: sandbox.id })));
-    // Delays of 1, 2, 4, 8, then 10 seconds: retries at 1s, 3s, 7s, 15s, 25s ... 115s.
     yield* advance(14_000);
     expect(client.delete).toHaveBeenCalledTimes(4);
     yield* advance(1_000);
@@ -205,7 +202,6 @@ describe("Sandboxes on Daytona", () => {
     const error = yield* Effect.flip(Fiber.join(deletion));
     assert.strictEqual(error.reason._tag, "SandboxRateLimited");
     assert.strictEqual("cause" in error.reason ? error.reason.cause : undefined, rateLimitError);
-    // A sixteenth attempt at 125s would end past the 120-second deletion deadline.
     expect(client.delete).toHaveBeenCalledTimes(15);
   }).pipe(Effect.provide(testLayer())));
 
@@ -276,7 +272,6 @@ describe("Sandboxes on Daytona", () => {
     const reads = client.get.mock.calls.length;
     yield* sandboxes.delete(target);
     yield* sandboxes.session(session(sandbox.id, "project:thread:restart"));
-    // Deleting reads the sandbox once; the next session looks it up again.
     expect(client.get.mock.calls.length).toBe(reads + 2);
   }).pipe(Effect.provide(testLayer())));
 

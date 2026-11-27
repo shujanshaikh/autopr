@@ -9,13 +9,10 @@ const COMPUTER_USE_WITHOUT_RECORDING_INSTRUCTIONS =
   "Demo mode is disabled for this thread. You may still use the CUA-backed computer tool inside the selected sandbox to inspect and operate browser previews when testing is useful, but do not start a screen recording. The start_recording action is unavailable until demo mode is enabled for this thread.";
 
 export interface ComputerUsePolicy {
-  /** Settings for the computer tool, or false when the turn gets no desktop. */
   computer: false | CuaComputerToolOptions;
-  /** Tells the model what it may do with the desktop this turn. */
   instructions: string;
 }
 
-/** Decides whether a turn gets the desktop and recording, and the prompt that says so. */
 export function computerUsePolicy(settings: {
   provider: SandboxProvider;
   computerUseEnabled?: boolean;

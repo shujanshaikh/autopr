@@ -1,12 +1,8 @@
-// Prompt images are uploaded to R2 before a turn starts. The file part carries
-// the R2 key in providerMetadata.autopr so the agent route can swap the
-// short-lived URL for a fresh one, then strip the key before the model sees it.
 import type { FileUIPart, UIMessage } from "ai";
 import { Option, Predicate, Schema } from "effect";
 
 type MessagePart = UIMessage["parts"][number];
 
-/** The provider metadata that marks a file part as an uploaded prompt file. */
 export const PromptFileMetadata = Schema.Struct({
   autopr: Schema.Struct({ r2Key: Schema.String }),
 });
@@ -33,7 +29,6 @@ export function promptFilePart(file: { filename: string; mediaType: string; url:
   };
 }
 
-/** The R2 key of an uploaded prompt file, or null for any other part. */
 export function r2KeyOf(part: MessagePart): string | null {
   if (part.type !== "file") return null;
   return decodePromptFileMetadata(part.providerMetadata).pipe(
@@ -42,7 +37,6 @@ export function r2KeyOf(part: MessagePart): string | null {
   );
 }
 
-/** Records the R2 key on a file part, keeping any other metadata. */
 export function withR2Key(part: FileUIPart, r2Key: string): FileUIPart {
   const autopr = Predicate.isObject(part.providerMetadata?.autopr) ? part.providerMetadata.autopr : {};
   return {
@@ -51,7 +45,6 @@ export function withR2Key(part: FileUIPart, r2Key: string): FileUIPart {
   };
 }
 
-/** Removes Autopr's metadata so it never reaches the model provider. */
 export function stripAutoprMetadata(part: MessagePart): MessagePart {
   if (part.type !== "file" || !Predicate.isObject(part.providerMetadata)) return part;
 

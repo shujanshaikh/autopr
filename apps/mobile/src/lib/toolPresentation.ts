@@ -10,24 +10,17 @@ import {
 } from "@autopr/shared/tool-parts";
 
 export type ToolHeader = {
-  /** Bare tool slug, e.g. "edit". */
   slug: string;
-  /** Leading label: an action for file edits, otherwise the tool name. */
   label: string;
-  /** Secondary line derived from the tool input. */
   summary: string;
-  /** File the tool acted on, when it names one. */
   path?: string;
-  /** Read-only tools collapse into a single "Explored" group. */
   explore: boolean;
 };
 
-/** The last two directories above a file. */
 export function fileDirectoryLabel(filePath: string) {
   return shortDirectory(filePath.replace(/\\/g, "/").split("/").filter(Boolean).slice(0, -1).join("/"));
 }
 
-/** Unlike the web header, a shell command keeps the command as its summary line. */
 export function toolHeader({
   type,
   toolName,
@@ -69,7 +62,6 @@ export function toolHeader({
   };
 }
 
-/** "Explored" group subtitle: the distinct tools it collapsed, in order. */
 export function exploreGroupSummary(labels: readonly string[]) {
   const counts = new Map<string, number>();
   for (const label of labels) counts.set(label, (counts.get(label) ?? 0) + 1);

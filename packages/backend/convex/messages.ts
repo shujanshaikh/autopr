@@ -24,7 +24,6 @@ import { runDefaultAction } from "./lib/runtime";
 
 const ASSISTANT_PARTS_CONTENT_TYPE = "application/json; charset=utf-8";
 const ASSISTANT_PARTS_URL_EXPIRES_IN_SECONDS = 60;
-// Keep ordinary text responses inline; only larger assistant payloads pay the R2 round trip.
 const ASSISTANT_PARTS_INLINE_MAX_BYTES = 32 * 1024;
 
 type MessageDoc = Doc<"messages">;
@@ -64,10 +63,8 @@ function encodeAssistantParts(parts: UIMessage["parts"]) {
   };
 }
 
-/** Parts this backend wrote, so their elements are trusted once the blob is an array. */
 const decodeAssistantParts = Schema.decodeUnknownEffect(Schema.fromJsonString(Schema.Array(Schema.Unknown)));
 
-/** A stored parts blob is missing or does not match what its message records. */
 class AssistantPartsBlobError extends Schema.TaggedError<AssistantPartsBlobError>()("AssistantPartsBlobError", {
   key: Schema.String,
   problem: Schema.Literals(["not_found", "size_mismatch", "hash_mismatch"]),
@@ -95,7 +92,6 @@ function shouldStoreAssistantPartsInline(sizeBytes: number) {
   return sizeBytes <= ASSISTANT_PARTS_INLINE_MAX_BYTES;
 }
 
-/** Messages are readable only while both their thread and its project belong to the author. */
 async function requireMessageAccess(ctx: QueryCtx | MutationCtx, threadId: string, authorId: string) {
   const thread = await requireOwnedThread(ctx, threadId, authorId);
   await requireOwnedProject(ctx, thread.projectId, authorId);
@@ -150,7 +146,6 @@ async function refreshR2FilePartUrls(
   }));
 }
 
-/** `parts` with fresh signed URLs for the author's uploaded images. */
 const refreshR2FilePartUrlsFromAction = (authorId: string, parts: UIMessage["parts"]) =>
   Effect.forEach(parts, (part) => {
     const key = uploadedImageKey(part);
@@ -280,7 +275,6 @@ const readAssistantPartsBlob = Effect.fnUntraced(function* (blob: {
   return (yield* decodeAssistantParts(new TextDecoder().decode(bytes))) as UIMessage["parts"];
 });
 
-/** A message's parts, read from its blob when it has one. An unreadable blob falls back to the stored parts. */
 const readAssistantPartsForMessage = (message: MessageDoc) => {
   if (message.role !== "assistant" || !message.partsR2Key) {
     return Effect.succeed(message.parts as UIMessage["parts"]);
@@ -306,7 +300,6 @@ const hydrateMessageDoc = Effect.fnUntraced(function* (authorId: string, message
 const hydrateMessageDocs = (authorId: string, messages: MessageDoc[]) =>
   Effect.forEach(messages, (message) => hydrateMessageDoc(authorId, message), { concurrency: "unbounded" });
 
-/** The signed-in user's identity, or null. */
 const currentIdentity = ActionContext.use(({ ctx }) => Effect.promise(() => ctx.auth.getUserIdentity()));
 
 export const listByThreadHydrated = action({
@@ -336,9 +329,6 @@ export const upsertIncomingAgentSessionMessagesInternal = internalMutation({
     const now = Date.now();
 
     for (const message of args.messages) {
-      // AutoPR currently has no browser-executed tools. Assistant messages on
-      // the chat wire are therefore continuation deltas and must not replace
-      // the authoritative, fully persisted assistant row.
       if (message.role === "assistant") {
         continue;
       }
@@ -657,7 +647,6 @@ export const patchAssistantInternal = internalMutation({
   },
 });
 
-/** Ends a session-transport turn: consumes its persistence grant and records the session cursor. */
 async function endSessionTurn(
   ctx: MutationCtx,
   thread: Doc<"threads">,
@@ -766,16 +755,11 @@ type PatchAssistantPartsArgs = {
   };
 };
 
-/** A leaked blob only costs storage, so a failed delete must not fail the turn. */
 const deleteAssistantPartsBlobBestEffort = (key: string) =>
   R2Storage.use((storage) => storage.delete(key)).pipe(
     Effect.catch((error) => Effect.logWarning("Failed to delete assistant message parts blob", error)),
   );
 
-/**
- * Stores an assistant message's parts inline, or in R2 when they are large,
- * then removes the blob they replace.
- */
 const persistAssistantParts = Effect.fn("persistAssistantParts")(function* (
   authorId: string,
   args: PatchAssistantPartsArgs,
@@ -788,7 +772,6 @@ const persistAssistantParts = Effect.fn("persistAssistantParts")(function* (
     ? undefined
     : assistantPartsObjectKey(authorId, args.threadId, args.assistantMessageId, sha256);
 
-  // Undefined when the blob was already stored, as when a retry repeats a write that landed.
   const storedNewBlobKey = partsR2Key
     ? yield* R2Storage.use((storage) => storage.store(partsR2Key, encoded.bytes, {
         type: ASSISTANT_PARTS_CONTENT_TYPE,

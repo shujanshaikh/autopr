@@ -86,14 +86,6 @@ type GitMenuProps = {
   onOpenReview: () => void;
 };
 
-/**
- * The compact Git menu anchored under the thread header, mirroring the T3 Code
- * mobile popover: branch state, the one action the branch actually needs, and a
- * way through to review and the full Git sheet.
- *
- * The body is a separate component so opening the menu is what starts polling
- * Git status, not merely being on the thread.
- */
 export function GitMenu(props: GitMenuProps) {
   return (
     <Modal
@@ -139,17 +131,12 @@ function GitMenuBody({
       return;
     }
 
-    // Anything that commits goes through the commit sheet so the message can be
-    // written first; the rest runs straight away, as it does on the web.
     if (primaryAction.startsWith("commit")) {
       onClose();
       onOpenCommit();
       return;
     }
 
-    // The menu stays open while the action runs: these requests hold open for
-    // the whole push/PR run, and closing first would leave a transport failure
-    // with nowhere to surface. The backdrop still dismisses it mid-flight.
     setPending(true);
     setActionError(null);
     try {

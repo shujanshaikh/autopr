@@ -33,7 +33,6 @@ function tokenizeCommand(value: string): string[] {
   return value.match(/(?:[^\s"']+|"[^"]*"|'[^']*')+/g)?.map((token) => token.replace(/^(["'])|(["'])$/g, "")) ?? [];
 }
 
-/** Parses GitHub PR URLs, numbers, #numbers, and common `gh pr checkout` forms. */
 export function parseGithubPullRequestReference(input: string): ParsedGithubPullRequestReference {
   const value = input.trim();
   if (!value) throw new Error("Enter a GitHub pull request URL or number.");

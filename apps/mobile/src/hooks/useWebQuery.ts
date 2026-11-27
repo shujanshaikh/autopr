@@ -11,12 +11,10 @@ import type { WebApiError } from "../api/http";
 import { WebApi } from "../api/WebApi";
 import { useAppRuntime } from "../runtime";
 
-/** A mutation the form cannot send yet, e.g. no repository chosen. */
 export class InvalidInput extends Schema.TaggedError<InvalidInput>()("InvalidInput", {
   message: Schema.String,
 }) {}
 
-/** GET `path` as the signed-in user, decoded with `schema`; a `null` path keeps the query disabled. */
 export function useWebQuery<S extends Schema.Decoder<unknown>>(
   key: readonly unknown[],
   path: string | null,
@@ -34,7 +32,6 @@ export function useWebQuery<S extends Schema.Decoder<unknown>>(
   });
 }
 
-/** Runs `mutation` as the signed-in user, then invalidates `invalidateQueryKeys`. */
 export function useWebMutation<TData, TVariables = void>(
   mutation: (variables: TVariables) => Effect.Effect<TData, WebApiError | InvalidInput, WebApi>,
   options: UseMutationOptions<TData, WebApiError | InvalidInput, TVariables> & {

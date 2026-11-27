@@ -6,7 +6,6 @@ import { useCallback, useEffect, useRef, useState } from "react";
 const BASE_PATH = "/api/chatgpt";
 const POLL_INTERVAL_MS = 2500;
 
-/** Server statuses plus the transient hydration/connecting phases. */
 export type ClientLoginStatus = LoginStatus | "loading" | "connecting";
 
 export interface UseLoginWithChatGPTOptions {
@@ -19,13 +18,11 @@ export interface LoginWithChatGPTState {
   user?: ChatGPTUser;
   userCode?: string;
   verificationUrl?: string;
-  /** `true` briefly after the code is copied to the clipboard. */
   copied: boolean;
   error?: string;
 }
 
 export interface UseLoginWithChatGPTResult extends LoginWithChatGPTState {
-  /** Starts the device-code login and begins polling `/status`. */
   login: () => Promise<void>;
   logout: () => Promise<void>;
   copyCode: () => Promise<void>;
@@ -55,7 +52,6 @@ async function request<T>(path: string, init?: RequestInit): Promise<T> {
   return (await response.json()) as T;
 }
 
-/** Drives the Login with ChatGPT device-code flow against the `/api/chatgpt` handler. */
 export function useLoginWithChatGPT(
   options: UseLoginWithChatGPTOptions = {},
 ): UseLoginWithChatGPTResult {
@@ -86,7 +82,6 @@ export function useLoginWithChatGPT(
       setState((prev) => ({ ...prev, copied: true }));
       resetCopiedSoon();
     } catch {
-      // Clipboard permission denied; the code stays visible for manual entry.
     }
   }, [resetCopiedSoon, state.userCode]);
 
@@ -160,7 +155,6 @@ export function useLoginWithChatGPT(
           return;
         }
       } catch {
-        // A transient polling failure is retried on the next interval.
       } finally {
         requestInFlight = false;
       }

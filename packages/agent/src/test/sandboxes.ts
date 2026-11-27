@@ -13,13 +13,11 @@ import type {
 import type { SandboxProvider } from "../sandbox/repo-path";
 import { Sandboxes } from "../sandbox/sandboxes";
 
-/** Reads `env` instead of the process environment. */
 export const testConfig = (env: Record<string, string> = {}) => ConfigProvider.layer(ConfigProvider.fromUnknown(env));
 
 const unsupported = (operation: string) =>
   Effect.fail(new SandboxError({ provider: "test", reason: new SandboxRefused({ message: `${operation} is not faked.` }) }));
 
-/** A driver whose every operation fails, with `overrides` on top. */
 export function fakeDriver(overrides: Partial<SandboxDriver> = {}): SandboxDriver {
   return {
     create: () => unsupported("create"),
@@ -32,7 +30,6 @@ export function fakeDriver(overrides: Partial<SandboxDriver> = {}): SandboxDrive
   };
 }
 
-/** A started sandbox handle for tests. */
 export function fakeHandle(options: {
   id?: string;
   provider?: SandboxProvider;
@@ -59,7 +56,6 @@ export function fakeHandle(options: {
   };
 }
 
-/** A session on `sdk` (often Sandbox SDK's memory provider) in `workDir`. */
 export function fakeSession(sdk: Partial<SdkSandboxHandle>, options: {
   workDir?: string;
   handle?: SandboxHandle;
@@ -68,7 +64,6 @@ export function fakeSession(sdk: Partial<SdkSandboxHandle>, options: {
   return { provider: sandbox.provider, sandbox, sdk: sdk as SdkSandboxHandle, workDir: options.workDir ?? "/workspace/repo" };
 }
 
-/** `Sandboxes` serving `session` for every session request, and failing anything else. */
 export function sandboxesWithSession(session: SandboxSession | Effect.Effect<SandboxSession, SandboxError>) {
   const resolve: Effect.Effect<SandboxSession, SandboxError> = Effect.isEffect(session)
     ? session as Effect.Effect<SandboxSession, SandboxError>
@@ -85,12 +80,10 @@ export function sandboxesWithSession(session: SandboxSession | Effect.Effect<San
   }));
 }
 
-/** Lets promise-backed fakes settle, so their fibers reach their next sleep before the test clock moves. */
 export const flush = Effect.promise(() => new Promise<void>((resolve) => setTimeout(resolve, 0))).pipe(
   Effect.repeat({ times: 3 }),
 );
 
-/** Moves the test clock `millis` forward in `step` increments, flushing after each. */
 export const advance = (millis: number, step = 1_000) => Effect.gen(function* () {
   yield* flush;
   for (let elapsed = 0; elapsed < millis; elapsed += step) {

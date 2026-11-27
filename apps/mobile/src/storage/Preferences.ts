@@ -8,16 +8,12 @@ const DIFF_WRAP_KEY = "autopr.mobile.diff-wrap";
 
 const decodeThemePreference = Schema.decodeUnknownOption(ThemePreference);
 
-/** Device-wide display preferences. */
 export class Preferences extends Context.Service<Preferences, {
-  /** None until the user picks one, or when the saved value is not a preference. */
   readonly themePreference: Effect.Effect<Option.Option<ThemePreference>, KeyValueStore.KeyValueStoreError>;
   setThemePreference(preference: ThemePreference): Effect.Effect<void, KeyValueStore.KeyValueStoreError>;
-  /** Whether diff lines wrap instead of scrolling sideways. */
   readonly diffWrap: Effect.Effect<boolean, KeyValueStore.KeyValueStoreError>;
   setDiffWrap(wrap: boolean): Effect.Effect<void, KeyValueStore.KeyValueStoreError>;
 }>()("@autopr/mobile/storage/Preferences") {
-  /** Requires a `KeyValueStore`. */
   static readonly layer = Layer.effect(Preferences, Effect.gen(function* () {
     const store = yield* KeyValueStore.KeyValueStore;
     return Preferences.of({

@@ -12,7 +12,6 @@ export const worktreeStatusValidator = v.union(
 export type ThreadWorkspaceMode = Infer<typeof workspaceModeValidator>;
 export type WorktreeStatus = Infer<typeof worktreeStatusValidator>;
 
-/** Title of a thread that has not been named yet; title generation replaces only this. */
 export const DEFAULT_THREAD_TITLE = "New thread";
 
 export interface ThreadBranchMetadata {
@@ -58,12 +57,10 @@ export function createThreadFeatureBranch(title: string, threadId: string) {
   return `autopr/${trimmedSlug}-${suffix}`;
 }
 
-/** Temporary worktree branches are replaced with a semantic name after the first message. */
 export function isTemporaryThreadFeatureBranch(branch: string | undefined, threadId: string) {
   return branch === createThreadFeatureBranch(DEFAULT_THREAD_TITLE, threadId);
 }
 
-/** Create a short, valid branch from model- or user-supplied semantic text. */
 export function createSemanticFeatureBranch(value: string) {
   const withoutRefPrefix = value
     .trim()
@@ -74,11 +71,6 @@ export function createSemanticFeatureBranch(value: string) {
   return `autopr/${slug.slice(0, availableSlugLength).replace(/-+$/g, "") || "project-changes"}`;
 }
 
-/**
- * Keep generated feature branches stable while avoiding an existing local ref.
- * Git refs are case-sensitive on some filesystems and case-insensitive on
- * others, so collision checks deliberately normalize case.
- */
 export function resolveAvailableThreadFeatureBranch(
   preferredBranch: string,
   existingBranches: readonly string[],
@@ -93,7 +85,6 @@ export function resolveAvailableThreadFeatureBranch(
     if (!existing.has(candidate.toLowerCase())) return candidate;
   }
 
-  // The loop always finds a gap in a finite set (pigeonhole principle).
   throw new Error("Could not resolve an available feature branch name.");
 }
 
@@ -104,7 +95,6 @@ export function parseGitRemoteHeadNames(output: string) {
   });
 }
 
-/** The branch the project checkout is on, as far as Convex knows. */
 export function projectCheckedOutBranch(project: ProjectBranchMetadata) {
   return project.currentBranch ?? project.repoBranch ?? project.defaultBranch;
 }
@@ -136,9 +126,6 @@ export function resolveThreadWorkspaceMode(
 ): ThreadWorkspaceMode {
   if (thread.workspaceMode) return thread.workspaceMode;
 
-  // Threads created before workspaceMode was persisted were worktree-backed
-  // whenever branch/worktree metadata was allocated. Truly metadata-less
-  // legacy threads retain the original shared-checkout behavior.
   return thread.featureBranch?.trim() || thread.worktreePath?.trim()
     ? "worktree"
     : "checkout";
@@ -150,11 +137,6 @@ export function threadUsesWorktree(
   return resolveThreadWorkspaceMode(thread) === "worktree";
 }
 
-/**
- * A worktree that finished provisioning, with every coordinate the agent needs.
- * The web's persisted-workspace read also accepts legacy threads without a
- * status or head SHA; this stricter form is what provisioning returns as-is.
- */
 export function readyThreadWorktree(thread: ThreadBranchMetadata & {
   worktreeStatus?: WorktreeStatus;
   headSha?: string;

@@ -8,10 +8,8 @@ interface CurrentAction {
   readonly ctx: ActionCtx;
 }
 
-/** The running Convex action's `ctx`, provided by `makeActionRunner` for each call. */
 export class ActionContext extends Context.Service<ActionContext, CurrentAction>()("@autopr/backend/ActionContext") {}
 
-/** Calls the current action's `ctx`. A rejection is a `ConvexFailure`. */
 export const withActionCtx = <A>(
   evaluate: (ctx: ActionCtx) => Promise<A>,
 ): Effect.Effect<A, ConvexFailure, ActionContext> =>
@@ -43,20 +41,14 @@ export const runAfter = <Action extends FunctionReference<"action" | "mutation",
   ...args: OptionalRestArgs<Action>
 ) => call((ctx) => ctx.scheduler.runAfter(delayMs, action, ...args));
 
-/** The signed-in user's ID, or `UNAUTHORIZED`. */
 export const currentUserId = Effect.gen(function* () {
   const identity = yield* call((ctx) => ctx.auth.getUserIdentity());
   if (!identity) return yield* new ClientError({ code: "UNAUTHORIZED" });
   return identity.subject;
 });
 
-/** Runs an action's program with services `R` and the action's `ctx`. */
 export type ActionRunner<R> = <A, E>(ctx: ActionCtx, program: Effect.Effect<A, E, R | ActionContext>) => Promise<A>;
 
-/**
- * Runs Effect programs for Convex action handlers on `runtime`, with the
- * handler's `ctx` as `ActionContext`. Failures are thrown as `toThrown` maps them.
- */
 export function makeActionRunner<R, ER>(runtime: ManagedRuntime.ManagedRuntime<R, ER>): ActionRunner<R> {
   return (ctx, program) =>
     runtime.runPromise(program.pipe(Effect.provideService(ActionContext, { ctx }), Effect.mapError(toThrown)));
