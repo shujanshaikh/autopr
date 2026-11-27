@@ -1,5 +1,4 @@
 import { createOpenAI } from "@ai-sdk/openai";
-import type { FetchLike } from "../core/types.ts";
 
 /**
  * Creates an AI SDK OpenAI provider that sends `/responses` to the mounted
@@ -8,7 +7,7 @@ import type { FetchLike } from "../core/types.ts";
  */
 export function createChatGPTProxyProvider(options: {
   basePath: string;
-  fetch: FetchLike;
+  fetch: typeof fetch;
   headers?: Record<string, string>;
 }) {
   return createOpenAI({

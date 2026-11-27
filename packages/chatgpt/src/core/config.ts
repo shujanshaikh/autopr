@@ -1,3 +1,4 @@
+import { Config, Context, Duration, Effect, Layer, Option } from "effect";
 import {
   DEFAULT_CLIENT_ID,
   DEFAULT_CLIENT_VERSION,
@@ -6,10 +7,9 @@ import {
   DEFAULT_ORIGINATOR,
   DEFAULT_SCOPE,
 } from "./constants.ts";
-import type { FetchLike } from "./types.ts";
 
-/** Overrides for every auth/transport call; {@link resolveConfig} fills in the Codex defaults. */
-export interface ChatGPTConfig {
+/** Overrides for the OAuth client and Codex endpoints; {@link resolveConfig} fills in the Codex CLI defaults. */
+export interface ChatGPTConfigOptions {
   clientId?: string;
   issuer?: string;
   scope?: string;
@@ -17,59 +17,74 @@ export interface ChatGPTConfig {
   originator?: string;
   /** Sent as `client_version`; the ChatGPT backend gates the available models on it. */
   clientVersion?: string;
-  fetch?: FetchLike;
   /**
-   * Deadline for receiving response headers from OpenAI. Streaming response
-   * bodies may outlive it; caller cancellation remains active. Defaults to 30 seconds.
+   * Deadline for an OpenAI auth exchange, and for the response headers of a
+   * Codex request (its streaming body may outlive it). Defaults to 30 seconds.
    */
-  requestTimeoutMs?: number;
+  requestTimeout?: Duration.Input;
 }
 
 export interface ResolvedConfig {
-  clientId: string;
-  issuer: string;
-  scope: string;
-  codexBaseUrl: string;
-  originator: string;
-  clientVersion: string;
-  fetch: FetchLike;
-  requestTimeoutMs: number;
-  tokenUrl: string;
-  deviceApiBase: string;
-  deviceVerificationUrl: string;
-  deviceRedirectUri: string;
+  readonly clientId: string;
+  readonly issuer: string;
+  readonly scope: string;
+  readonly codexBaseUrl: string;
+  readonly originator: string;
+  readonly clientVersion: string;
+  readonly requestTimeout: Duration.Duration;
+  readonly tokenUrl: string;
+  readonly deviceApiBase: string;
+  readonly deviceVerificationUrl: string;
+  readonly deviceRedirectUri: string;
 }
+
+const DEFAULT_REQUEST_TIMEOUT = Duration.seconds(30);
 
 const stripTrailingSlash = (value: string): string => value.replace(/\/+$/, "");
 
-function resolveFetch(custom?: FetchLike): FetchLike {
-  if (typeof custom === "function") return custom;
-  if (typeof globalThis.fetch === "function") return globalThis.fetch.bind(globalThis);
-  throw new TypeError(
-    "No fetch implementation available. Pass `fetch` in the config on runtimes without a global fetch.",
-  );
+function resolveTimeout(input: Duration.Input | undefined): Duration.Duration {
+  if (input === undefined) return DEFAULT_REQUEST_TIMEOUT;
+  return Option.match(Duration.fromInput(input), {
+    onNone: () => DEFAULT_REQUEST_TIMEOUT,
+    onSome: (duration) =>
+      Duration.isFinite(duration) && Duration.isPositive(duration) ? duration : DEFAULT_REQUEST_TIMEOUT,
+  });
 }
 
 /** Applies defaults and derives every endpoint URL from the issuer. */
-export function resolveConfig(config: ChatGPTConfig = {}): ResolvedConfig {
-  const issuer = stripTrailingSlash(config.issuer ?? DEFAULT_ISSUER);
+export function resolveConfig(options: ChatGPTConfigOptions = {}): ResolvedConfig {
+  const issuer = stripTrailingSlash(options.issuer ?? DEFAULT_ISSUER);
   return {
-    clientId: config.clientId ?? DEFAULT_CLIENT_ID,
+    clientId: options.clientId ?? DEFAULT_CLIENT_ID,
     issuer,
-    scope: config.scope ?? DEFAULT_SCOPE,
-    codexBaseUrl: stripTrailingSlash(config.codexBaseUrl ?? DEFAULT_CODEX_BASE_URL),
-    originator: config.originator ?? DEFAULT_ORIGINATOR,
-    clientVersion: config.clientVersion ?? DEFAULT_CLIENT_VERSION,
-    fetch: resolveFetch(config.fetch),
-    requestTimeoutMs:
-      typeof config.requestTimeoutMs === "number" &&
-      Number.isFinite(config.requestTimeoutMs) &&
-      config.requestTimeoutMs > 0
-        ? config.requestTimeoutMs
-        : 30_000,
+    scope: options.scope ?? DEFAULT_SCOPE,
+    codexBaseUrl: stripTrailingSlash(options.codexBaseUrl ?? DEFAULT_CODEX_BASE_URL),
+    originator: options.originator ?? DEFAULT_ORIGINATOR,
+    clientVersion: options.clientVersion ?? DEFAULT_CLIENT_VERSION,
+    requestTimeout: resolveTimeout(options.requestTimeout),
     tokenUrl: `${issuer}/oauth/token`,
     deviceApiBase: `${issuer}/api/accounts`,
     deviceVerificationUrl: `${issuer}/codex/device`,
     deviceRedirectUri: `${issuer}/deviceauth/callback`,
   };
 }
+
+/** OAuth client and Codex endpoint settings. Defaults to the Codex CLI client. */
+export const ChatGPTConfig = Context.Reference<ResolvedConfig>("@autopr/chatgpt/core/config/ChatGPTConfig", {
+  defaultValue: () => resolveConfig(),
+});
+
+/** Sets {@link ChatGPTConfig} from explicit overrides. */
+export const layerChatGPTConfig = (options: ChatGPTConfigOptions): Layer.Layer<never> =>
+  Layer.succeed(ChatGPTConfig, resolveConfig(options));
+
+/** Sets {@link ChatGPTConfig} from the environment: `LWC_CLIENT_VERSION` overrides the client version. */
+export const layerChatGPTConfigFromEnv: Layer.Layer<never, Config.ConfigError> = Layer.effect(
+  ChatGPTConfig,
+  Effect.gen(function* () {
+    const clientVersion = yield* Config.option(Config.String("LWC_CLIENT_VERSION"));
+    return resolveConfig({
+      clientVersion: Option.getOrUndefined(Option.filter(Option.map(clientVersion, (v) => v.trim()), (v) => v !== "")),
+    });
+  }),
+);

@@ -1,33 +1,80 @@
-/** Discriminates {@link ChatGPTAuthError} instances without `instanceof`. */
-export type ChatGPTAuthErrorCode =
-  | "device_code_request_failed"
-  | "device_code_disabled"
-  | "token_exchange_failed"
-  | "token_refresh_failed"
-  | "refresh_token_invalid"
-  | "not_authenticated"
-  | "network_error"
-  | "models_request_failed";
+import { Schema } from "effect";
+
+/** What OpenAI answered when it rejected a request, when there was an answer. */
+const UpstreamFields = {
+  status: Schema.optional(Schema.Number),
+  body: Schema.optional(Schema.String),
+  cause: Schema.optional(Schema.Defect()),
+};
+
+/** The issuer has no device-code endpoint (`404`); the issuer URL is likely wrong. */
+export class DeviceCodeDisabled extends Schema.TaggedError<DeviceCodeDisabled>()("DeviceCodeDisabled", {}) {}
+
+export class DeviceCodeRequestFailed extends Schema.TaggedError<DeviceCodeRequestFailed>()(
+  "DeviceCodeRequestFailed",
+  UpstreamFields,
+) {}
+
+/** Exchanging a device authorization or an authorization code for tokens failed. */
+export class TokenExchangeFailed extends Schema.TaggedError<TokenExchangeFailed>()(
+  "TokenExchangeFailed",
+  UpstreamFields,
+) {}
+
+/** A refresh failed for a reason other than a dead refresh token; retrying may work. */
+export class TokenRefreshFailed extends Schema.TaggedError<TokenRefreshFailed>()(
+  "TokenRefreshFailed",
+  UpstreamFields,
+) {}
+
+/** OpenAI no longer accepts the refresh token (expired, reused, revoked). The user must sign in again. */
+export class RefreshTokenInvalid extends Schema.TaggedError<RefreshTokenInvalid>()("RefreshTokenInvalid", {
+  status: Schema.Number,
+  body: Schema.String,
+  error: Schema.String,
+}) {}
+
+/** No usable credentials: nothing stored, or an expired access token without a refresh token. */
+export class NotAuthenticated extends Schema.TaggedError<NotAuthenticated>()("NotAuthenticated", {}) {}
+
+/** OpenAI could not be reached, or did not answer before the request deadline. */
+export class NetworkError extends Schema.TaggedError<NetworkError>()("NetworkError", {
+  cause: Schema.Defect(),
+}) {}
+
+export class ModelsRequestFailed extends Schema.TaggedError<ModelsRequestFailed>()(
+  "ModelsRequestFailed",
+  UpstreamFields,
+) {}
+
+export const ChatGPTAuthErrorReason = Schema.Union([
+  DeviceCodeDisabled,
+  DeviceCodeRequestFailed,
+  TokenExchangeFailed,
+  TokenRefreshFailed,
+  RefreshTokenInvalid,
+  NotAuthenticated,
+  NetworkError,
+  ModelsRequestFailed,
+]);
+export type ChatGPTAuthErrorReason = typeof ChatGPTAuthErrorReason.Type;
 
 /**
- * Error raised by every auth/transport operation in this package. Carries a
- * stable {@link ChatGPTAuthErrorCode} plus the upstream HTTP status and body
- * when one is available, so callers can branch without string matching.
+ * Raised by every auth and transport operation. Branch on `reason` with
+ * `Effect.catchReason("ChatGPTAuthError", "RefreshTokenInvalid", ...)`.
  */
-export class ChatGPTAuthError extends Error {
-  readonly code: ChatGPTAuthErrorCode;
-  readonly status?: number;
-  readonly body?: string;
-
-  constructor(
-    code: ChatGPTAuthErrorCode,
-    message: string,
-    options: { status?: number; body?: string; cause?: unknown } = {},
-  ) {
-    super(message, options.cause !== undefined ? { cause: options.cause } : undefined);
-    this.name = "ChatGPTAuthError";
-    this.code = code;
-    this.status = options.status;
-    this.body = options.body;
+export class ChatGPTAuthError extends Schema.TaggedError<ChatGPTAuthError>()("ChatGPTAuthError", {
+  reason: ChatGPTAuthErrorReason,
+  message: Schema.String,
+}) {
+  /** The upstream HTTP status, when OpenAI answered. */
+  get status(): number | undefined {
+    return "status" in this.reason ? this.reason.status : undefined;
   }
 }
+
+/** A session or rate-limit store failed to read or write. */
+export class ChatGPTStoreError extends Schema.TaggedError<ChatGPTStoreError>()("ChatGPTStoreError", {
+  operation: Schema.Literals(["get", "set", "delete", "update"]),
+  cause: Schema.Defect(),
+}) {}

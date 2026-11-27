@@ -1,8 +1,18 @@
-import type { KeyValueStore, KeyValueStoreUpdate } from "../../src/core/store.ts";
-import { createChatGPTHandler, type CreateChatGPTHandlerOptions } from "../../src/server/handler.ts";
-import type { StoredSession } from "../../src/server/session.ts";
+import { Effect, Layer, Redacted } from "effect";
+import { TestClock } from "effect/testing";
+import { makeMemoryStore } from "../../src/core/store.ts";
+import { SessionCipher } from "../../src/server/cipher.ts";
+import {
+  ChatGPTHandler,
+  type ChatGPTServerOptions,
+  handleChatGPTRequest,
+  layerServerConfig,
+} from "../../src/server/handler.ts";
+import { type RateLimitBucket, RateLimiter } from "../../src/server/rate-limit.ts";
+import { SessionStore } from "../../src/server/sessions.ts";
 import {
   createMockFetch,
+  httpClientLayer,
   jsonResponse,
   makeAccessToken,
   makeIdToken,
@@ -11,12 +21,15 @@ import {
 
 export { createMockFetch, jsonResponse, makeAccessToken, makeIdToken, makeJwt };
 
+export const BASE = "https://app.dev/api/chatgpt";
+
 /**
  * A mock of OpenAI's auth + Codex endpoints that walks the full device flow:
  * usercode → N pending polls → authorized → token exchange → responses stream.
+ * Access tokens expire an hour after `nowMs` (default `TestClock`'s epoch 0).
  */
 export function createOpenAIMock(
-  options: { pollsUntilAuthorized?: number; account?: string; models?: string[] } = {},
+  options: { pollsUntilAuthorized?: number; account?: string; models?: string[]; nowMs?: number } = {},
 ) {
   const target = options.pollsUntilAuthorized ?? 1;
   let polls = 0;
@@ -31,7 +44,7 @@ export function createOpenAIMock(
     }
     if (url.endsWith("/oauth/token")) {
       return jsonResponse({
-        access_token: makeAccessToken(3600),
+        access_token: makeAccessToken(3600, options.nowMs),
         refresh_token: "rt",
         id_token: makeIdToken({ accountId: options.account ?? "acct_1", email: "savio@result.dev", plan: "pro" }),
       });
@@ -45,37 +58,55 @@ export function createOpenAIMock(
         headers: { "content-type": "text/event-stream" },
       });
     }
-    throw new Error(`unexpected request: ${url}`);
+    return Promise.reject(new Error(`unexpected request: ${url}`));
   });
 }
 
-/** Process-local {@link KeyValueStore} with TTL, for tests. */
-export class MemoryStore<T> implements KeyValueStore<T> {
-  private readonly map = new Map<string, { value: T; expiresAt?: number }>();
+export const testCipherLayer = SessionCipher.layer(Redacted.make("test-secret"));
 
-  constructor(private readonly now: () => number = Date.now) {}
+/** A fixed-window limiter counting in memory. */
+export const memoryRateLimiter = (limit: number) =>
+  Layer.unwrap(
+    Effect.map(makeMemoryStore<RateLimitBucket>(), (store) => RateLimiter.layerFixedWindow({ limit, store })),
+  );
 
-  get(key: string): T | undefined {
-    const entry = this.map.get(key);
-    if (!entry || (entry.expiresAt !== undefined && entry.expiresAt <= this.now())) return undefined;
-    return entry.value;
-  }
+/** The handler over in-memory sessions, a fixed secret, and `fetch` as OpenAI. */
+export const handlerLayer = (
+  fetch: typeof globalThis.fetch,
+  options: { server?: ChatGPTServerOptions; rateLimit?: number } = {},
+) =>
+  ChatGPTHandler.layer.pipe(
+    Layer.provide([
+      SessionStore.layerMemory,
+      options.rateLimit === undefined ? RateLimiter.layerDisabled : memoryRateLimiter(options.rateLimit),
+      testCipherLayer,
+      httpClientLayer(fetch),
+    ]),
+    Layer.provide(layerServerConfig(options.server ?? {})),
+  );
 
-  set(key: string, value: T, options: { ttlMs?: number } = {}): void {
-    this.map.set(key, { value, expiresAt: options.ttlMs === undefined ? undefined : this.now() + options.ttlMs });
-  }
+export const send = handleChatGPTRequest;
 
-  delete(key: string): void {
-    this.map.delete(key);
-  }
+export const readJson = (response: Response) =>
+  Effect.promise(() => response.json() as Promise<Record<string, unknown>>);
 
-  update(key: string, updater: (current: T | undefined) => KeyValueStoreUpdate<T>): T {
-    const next = updater(this.get(key));
-    this.set(key, next.value, { ttlMs: next.ttlMs });
-    return next.value;
-  }
-}
+/** Extracts the session cookie name=value pair from a response for reuse. */
+export const cookieFrom = (response: Response) => (response.headers.get("set-cookie") ?? "").split(";")[0] ?? "";
 
-export function createTestHandler(options: Omit<CreateChatGPTHandlerOptions, "sessionStore">) {
-  return createChatGPTHandler({ ...options, sessionStore: new MemoryStore<StoredSession>(options.now) });
-}
+/** Starts a login, lets the poll interval pass, and completes it; returns the session cookie. */
+export const signIn = Effect.gen(function* () {
+  const login = yield* send(new Request(`${BASE}/login`, { method: "POST" }));
+  const cookie = cookieFrom(login);
+  yield* TestClock.adjust("2 seconds");
+  yield* send(new Request(`${BASE}/status`, { headers: { cookie } }));
+  return cookie;
+});
+
+export const postResponses = (cookie: string, body: unknown, headers: Record<string, string> = {}) =>
+  send(
+    new Request(`${BASE}/responses`, {
+      method: "POST",
+      headers: { cookie, "content-type": "application/json", ...headers },
+      body: typeof body === "string" ? body : JSON.stringify(body),
+    }),
+  );
