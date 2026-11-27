@@ -1,5 +1,6 @@
 import { mergePersistedAssistantParts } from "@autopr/shared/assistant-parts";
 import { isRetryableStatus } from "@autopr/shared/retryable-status";
+import type { RunStreamError } from "@autopr/shared/run-stream";
 import type { UIMessage } from "ai";
 
 export type ThreadDisplayMessage = {
@@ -65,7 +66,6 @@ export function reconcileThreadMessages({
  * The stream reader already retries transient failures, so a response status
  * it gave up on (403, 404, ...) is final.
  */
-export function shouldReconnectAfterStreamError(error: unknown) {
-  if (typeof error !== "object" || error === null || !("status" in error)) return true;
-  return typeof error.status !== "number" || isRetryableStatus(error.status);
+export function shouldReconnectAfterStreamError(error: RunStreamError) {
+  return error.reason._tag !== "RunStreamBadStatus" || isRetryableStatus(error.reason.status);
 }

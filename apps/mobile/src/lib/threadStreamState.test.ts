@@ -1,3 +1,4 @@
+import { RunStreamBadStatus, RunStreamError, RunStreamReadFailed, RunStreamRetriesExhausted } from "@autopr/shared/run-stream";
 import { describe, expect, it } from "vite-plus/test";
 
 import {
@@ -63,13 +64,20 @@ describe("reconcileThreadMessages", () => {
 });
 
 describe("shouldReconnectAfterStreamError", () => {
+  const badStatus = (status: number) =>
+    new RunStreamError({ reason: new RunStreamBadStatus({ status, body: "" }) });
+
   it("gives up on a response status the reader will not retry", () => {
-    expect(shouldReconnectAfterStreamError(Object.assign(new Error("gone"), { status: 404 }))).toBe(false);
-    expect(shouldReconnectAfterStreamError(Object.assign(new Error("denied"), { status: 403 }))).toBe(false);
+    expect(shouldReconnectAfterStreamError(badStatus(404))).toBe(false);
+    expect(shouldReconnectAfterStreamError(badStatus(403))).toBe(false);
   });
 
-  it("reconnects after transient statuses and errors without a status", () => {
-    expect(shouldReconnectAfterStreamError(Object.assign(new Error("busy"), { status: 503 }))).toBe(true);
-    expect(shouldReconnectAfterStreamError(new TypeError("Network request failed"))).toBe(true);
+  it("reconnects after transient statuses, read failures, and exhausted retries", () => {
+    const offline = new RunStreamReadFailed({ cause: new TypeError("Network request failed") });
+    expect(shouldReconnectAfterStreamError(badStatus(503))).toBe(true);
+    expect(shouldReconnectAfterStreamError(new RunStreamError({ reason: offline }))).toBe(true);
+    expect(shouldReconnectAfterStreamError(new RunStreamError({
+      reason: new RunStreamRetriesExhausted({ attempts: 5, last: offline }),
+    }))).toBe(true);
   });
 });

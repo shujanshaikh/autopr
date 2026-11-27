@@ -1,4 +1,4 @@
-import AsyncStorage from "@react-native-async-storage/async-storage";
+import { Effect, Option } from "effect";
 import {
   createContext,
   useCallback,
@@ -10,14 +10,14 @@ import {
 } from "react";
 import { useColorScheme } from "react-native";
 
+import { useAppRuntime } from "../runtime";
+import { Preferences } from "../storage/Preferences";
 import {
   darkTheme,
   lightTheme,
   type AppTheme,
   type ThemePreference,
 } from "../theme";
-
-const STORAGE_KEY = "autopr.mobile.theme-preference";
 
 type ThemeContextValue = {
   theme: AppTheme;
@@ -27,28 +27,26 @@ type ThemeContextValue = {
 
 const ThemeContext = createContext<ThemeContextValue | null>(null);
 
-function isThemePreference(value: string | null): value is ThemePreference {
-  return value === "system" || value === "light" || value === "dark";
-}
-
 export function AppThemeProvider({ children }: { children: ReactNode }) {
+  const runtime = useAppRuntime();
   const deviceMode = useColorScheme() === "dark" ? "dark" : "light";
   const [preference, setPreferenceState] = useState<ThemePreference>("system");
 
   useEffect(() => {
-    let active = true;
-    void AsyncStorage.getItem(STORAGE_KEY).then((stored) => {
-      if (active && isThemePreference(stored)) setPreferenceState(stored);
-    });
-    return () => {
-      active = false;
-    };
-  }, []);
+    const fiber = runtime.runFork(Preferences.use((preferences) => preferences.themePreference).pipe(
+      Effect.flatMap(Option.match({
+        onNone: () => Effect.void,
+        onSome: (stored) => Effect.sync(() => setPreferenceState(stored)),
+      })),
+      Effect.ignore,
+    ));
+    return () => fiber.interruptUnsafe();
+  }, [runtime]);
 
   const setPreference = useCallback(async (next: ThemePreference) => {
     setPreferenceState(next);
-    await AsyncStorage.setItem(STORAGE_KEY, next);
-  }, []);
+    await runtime.runPromise(Preferences.use((preferences) => preferences.setThemePreference(next)));
+  }, [runtime]);
 
   const mode = preference === "system" ? deviceMode : preference;
   const value = useMemo<ThemeContextValue>(() => ({

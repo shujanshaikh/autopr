@@ -4,6 +4,7 @@ import {
   sandboxProviders,
   type SandboxProvider,
 } from "@autopr/config/sandbox-providers";
+import { Effect } from "effect";
 import * as WebBrowser from "expo-web-browser";
 import { Check, GitBranch, GitFork, Lock, Search, X } from "lucide-react-native";
 import { memo, useCallback, useMemo, useState } from "react";
@@ -21,8 +22,10 @@ import { SafeAreaView } from "react-native-safe-area-context";
 import { ErrorNotice, LoadingState, PrimaryButton, SecondaryButton } from "../components/ui";
 import { mobileConfig } from "../config";
 import { useAppTheme } from "../hooks/useAppTheme";
-import { useWebMutation, useWebQuery } from "../hooks/useWebQuery";
-import type { GitHubBranch, GitHubRepository, RootStackParamList } from "../types";
+import { InvalidInput, useWebMutation, useWebQuery } from "../hooks/useWebQuery";
+import { BranchesResponse, CreatedProject, GitHubRepository, RepositoriesResponse } from "../api/schemas";
+import { WebApi } from "../api/WebApi";
+import type { RootStackParamList } from "../types";
 
 type Props = NativeStackScreenProps<RootStackParamList, "AddProject">;
 
@@ -92,27 +95,22 @@ export function AddProjectScreen({ navigation }: Props) {
   const [branch, setBranch] = useState<string | null>(null);
   const [sandboxProvider, setSandboxProvider] = useState<SandboxProvider>("daytona");
 
-  const repositories = useWebQuery<{ repositories: GitHubRepository[] }>(
+  const repositories = useWebQuery(
     ["github", "repositories"],
     "/api/github/repositories",
+    RepositoriesResponse,
   );
-  const branches = useWebQuery<{ branches: GitHubBranch[] }>(
+  const branches = useWebQuery(
     ["github", "branches", repository?.owner, repository?.name],
     repository
       ? `/api/github/repositories/${encodeURIComponent(repository.owner)}/${encodeURIComponent(repository.name)}/branches`
       : null,
+    BranchesResponse,
   );
   const create = useWebMutation(
-    async (_: void, request) => {
-      if (!repository || !branch) throw new Error("Choose a repository and branch.");
-      return await request<{
-        projectId: string;
-        sandboxStatus: string;
-        error?: string;
-      }>("/api/projects/from-github", {
-        method: "POST",
-        body: JSON.stringify({ repository, branch, sandboxProvider }),
-      });
+    () => {
+      if (!repository || !branch) return Effect.fail(new InvalidInput({ message: "Choose a repository and branch." }));
+      return WebApi.use((api) => api.post("/api/projects/from-github", { repository, branch, sandboxProvider }, CreatedProject));
     },
     {
       onSuccess: (result) => navigation.replace("Project", {

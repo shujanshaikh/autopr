@@ -40,7 +40,8 @@ import { ModelMenu, ReasoningMenu } from "../components/ModelMenu";
 import { EmptyState, ErrorNotice, LoadingState, SecondaryButton, StatusPill } from "../components/ui";
 import { useAppTheme } from "../hooks/useAppTheme";
 import { useAgentModelChoice } from "../hooks/useAgentModelChoice";
-import { clearThreadStorage } from "../lib/threadStorage";
+import { useAppRuntime } from "../runtime";
+import { ThreadStorage } from "../storage/ThreadStorage";
 import {
   DEFAULT_CODEX_REASONING_EFFORT,
   formatCodexModelLabel,
@@ -95,6 +96,7 @@ const PromptImageItem = memo(function PromptImageItem({
 export function ProjectScreen({ navigation, route }: Props) {
   const { projectId } = route.params;
   const theme = useAppTheme();
+  const appRuntime = useAppRuntime();
   const project = useQuery(api.projects.get, { projectId });
   const sandboxProviderName = sandboxProviderLabel(project?.sandboxProvider);
   const threads = useQuery(api.threads.listByProject, { projectId });
@@ -255,7 +257,7 @@ export function ProjectScreen({ navigation, route }: Props) {
           text: "Delete",
           style: "destructive",
           onPress: () => void removeThread({ projectId, threadId }).then(() => {
-            void clearThreadStorage(threadId).catch(() => undefined);
+            void appRuntime.runPromise(ThreadStorage.use((storage) => storage.clear(threadId))).catch(() => undefined);
           }, (cause: unknown) => {
             setError(cause instanceof Error ? cause.message : "Could not delete the conversation.");
           }),

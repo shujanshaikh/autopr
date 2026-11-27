@@ -1,26 +1,15 @@
 import { api } from "@autopr/backend/convex/_generated/api";
-import type { ThreadGitStatus } from "@autopr/backend/convex/lib/gitStatus";
 import { resolveThreadGitActions, type ThreadGitAction } from "@autopr/backend/convex/lib/threadGitActions";
 import { useQueryClient } from "@tanstack/react-query";
 import { useQuery } from "convex/react";
 import { useCallback, useMemo } from "react";
 
 import { threadApi } from "@autopr/shared/web-api";
-import { useAuth } from "../auth/AuthProvider";
+import { WebApi } from "../api/WebApi";
+import { GitActionResult, GitStatusResponse } from "../api/schemas";
 import { newId } from "../lib/newId";
+import { useAppRuntime } from "../runtime";
 import { useWebQuery } from "./useWebQuery";
-
-type GitStatusResponse = { status: ThreadGitStatus };
-
-type GitActionResult = {
-  operationId?: string;
-  status?: string;
-  branch?: string;
-  commitSha?: string;
-  commitMessage?: string;
-  url?: string;
-  number?: number;
-};
 
 type GitActionInput = {
   action: Exclude<ThreadGitAction, "view_pr">;
@@ -38,9 +27,10 @@ export function threadGitStatusKey(projectId: string, threadId: string) {
 }
 
 export function useThreadGitStatus(projectId: string, threadId: string, { enabled = true } = {}) {
-  return useWebQuery<GitStatusResponse>(
+  return useWebQuery(
     threadGitStatusKey(projectId, threadId),
     threadApi(projectId, threadId, "?gitStatus=1"),
+    GitStatusResponse,
     {
       enabled,
       staleTime: 5_000,
@@ -57,7 +47,7 @@ export function useThreadGitStatus(projectId: string, threadId: string, { enable
  * `gitOperations` record, which Convex keeps live across screens.
  */
 export function useThreadGit(projectId: string, threadId: string) {
-  const { authedRequest } = useAuth();
+  const runtime = useAppRuntime();
   const queryClient = useQueryClient();
   const thread = useQuery(api.threads.get, { threadId });
   const latestOperation = useQuery(api.threads.getLatestGitOperation, { threadId });
@@ -75,21 +65,22 @@ export function useThreadGit(projectId: string, threadId: string) {
       : undefined;
 
   const run = useCallback(async (input: GitActionInput): Promise<GitActionResult> => {
-    const path = threadApi(projectId, threadId);
-    const body = JSON.stringify({
+    const body = {
       action: input.action,
       operationId: input.operationId ?? newId(),
       ...(input.commitMessage ? { commitMessage: input.commitMessage } : {}),
-    });
+    };
 
     try {
-      return await authedRequest<GitActionResult>(path, { method: "POST", body, timeoutMs: null });
+      // The workflow POST stays open for the whole commit/push/PR run.
+      return await runtime.runPromise(WebApi.use((api) =>
+        api.post(threadApi(projectId, threadId), body, GitActionResult, { timeout: null })));
     } finally {
       // Invalidate through the app-scoped client so the refresh still happens
       // when the screen that started the action has already been dismissed.
       await queryClient.invalidateQueries({ queryKey: threadGitStatusKey(projectId, threadId) });
     }
-  }, [authedRequest, projectId, queryClient, threadId]);
+  }, [projectId, queryClient, runtime, threadId]);
 
   return {
     status,
