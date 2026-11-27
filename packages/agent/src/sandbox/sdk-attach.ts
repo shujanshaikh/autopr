@@ -58,16 +58,18 @@ export function cacheDirectoryStats(provider: Provider): Provider {
         const hit = directories.get(key);
         if (hit) return hit.info;
         const info = files.stat(id, path);
+        const forget = () => directories.get(key)?.info === info && directories.delete(key);
         directories.set(key, { id, path, info });
-        info.then(
-          (result) => result.type === "directory" || directories.delete(key),
-          () => directories.delete(key),
-        );
+        info.then((result) => result.type === "directory" || forget(), forget);
         return info;
       },
-      remove: (id, path, options) => {
+      remove: async (id, path, options) => {
         directories.clear();
-        return files.remove(id, path, options);
+        try {
+          await files.remove(id, path, options);
+        } finally {
+          directories.clear();
+        }
       },
     },
   };
