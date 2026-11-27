@@ -1,8 +1,9 @@
+import { Redacted } from "effect";
 import { describe, expect, it, vi } from "vite-plus/test";
 
 import { createGrokOAuthProvider } from "../../src/ai/index";
 
-function generate(options: { promptCacheKey?: string } = {}) {
+function generate(options: { promptCacheKey?: string; accessToken?: () => Promise<string | Redacted.Redacted<string>> } = {}) {
   const requestFetch = vi.fn(async (_input: string, _init?: { headers?: ConstructorParameters<typeof Headers>[0]; body?: string }) =>
     Response.json({ error: "stop" }, { status: 500 }));
   const model = createGrokOAuthProvider({
@@ -31,6 +32,14 @@ describe("Grok OAuth provider", () => {
 
     const headers = new Headers(requestFetch.mock.calls[0]?.[1]?.headers);
     expect(headers.get("authorization")).toBe("Bearer subscription-token");
+  });
+
+  it("unwraps a redacted subscription bearer", async () => {
+    const { requestFetch, run } = generate({ accessToken: async () => Redacted.make("redacted-token") });
+    await run();
+
+    const headers = new Headers(requestFetch.mock.calls[0]?.[1]?.headers);
+    expect(headers.get("authorization")).toBe("Bearer redacted-token");
   });
 
   it("injects the stable conversation cache key into Responses requests", async () => {
