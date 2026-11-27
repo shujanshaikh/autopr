@@ -16,6 +16,11 @@ export async function requireUserId(ctx: { auth: Auth }) {
   return identity.subject;
 }
 
+export async function identityOrganizationId(ctx: { auth: Auth }) {
+  const organizationId = (await ctx.auth.getUserIdentity())?.org_id;
+  return typeof organizationId === "string" ? organizationId : undefined;
+}
+
 export async function findOwnedThread(ctx: DbCtx, threadId: string, authorId: string) {
   const thread = await ctx.db
     .query("threads")

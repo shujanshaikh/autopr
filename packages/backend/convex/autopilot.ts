@@ -1,7 +1,7 @@
 import { ConvexError, v } from "convex/values";
 
 import { mutation, query } from "./_generated/server";
-import { requireOwnedProject, requireOwnedThread } from "./lib/auth";
+import { identityOrganizationId, requireOwnedProject, requireOwnedThread } from "./lib/auth";
 import {
   autopilotWakeCandidateValidator,
   decideAutopilotWake,
@@ -10,6 +10,7 @@ import {
   pullRequestKey,
   pullRequestReadinessValidator,
 } from "./lib/autopilot";
+import { isGitLeaseActive } from "./lib/gitWorkflow";
 import { requireServer } from "./lib/serverIdentity";
 
 export const threadsForPullRequest = query({
@@ -59,7 +60,7 @@ export const settleWake = mutation({
   handler: async (ctx, args) => {
     const thread = await requireOwnedThread(ctx, args.threadId);
     const state = thread.autopilot;
-    if (!state) return null;
+    if (!state) return { idle: false };
     const now = Date.now();
     const autopilot = args.outcome === "busy"
       ? {
@@ -71,7 +72,11 @@ export const settleWake = mutation({
         }
       : { ...state, needsUser: true, updatedAt: now };
     await ctx.db.patch(thread._id, { autopilot });
-    return null;
+    return {
+      idle: !thread.currentRunId
+        && !(thread.runReservation && thread.runReservation.expiresAt > now)
+        && !isGitLeaseActive(thread, now),
+    };
   },
 });
 
@@ -80,10 +85,12 @@ export const setEnabled = mutation({
   handler: async (ctx, args) => {
     const thread = await requireOwnedThread(ctx, args.threadId);
     const now = Date.now();
+    const organizationId = await identityOrganizationId(ctx);
     if (thread.autopilot) {
       await ctx.db.patch(thread._id, {
         autopilot: {
           ...thread.autopilot,
+          organizationId: organizationId ?? thread.autopilot.organizationId,
           enabled: args.enabled,
           needsUser: undefined,
           pendingWake: undefined,
@@ -104,6 +111,7 @@ export const setEnabled = mutation({
         enabled: true,
         repository: thread.githubPullRequestBaseRepository ?? project.repoFullName,
         pullRequestNumber: thread.pullRequestNumber,
+        organizationId,
         now,
       }),
     });

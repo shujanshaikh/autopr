@@ -2,7 +2,7 @@ import { api } from "@autopr/backend/convex/_generated/api";
 import type { RunOutcome } from "@autopr/backend/convex/lib/autopilot";
 import { task } from "@trigger.dev/sdk";
 import { streamText } from "ai";
-import { Cause, Effect, Exit, Predicate, Schema, Stream } from "effect";
+import { Cause, Effect, Exit, Predicate, Schedule, Schema, Stream } from "effect";
 
 import { revokeAgentModelGrant } from "#/lib/agent-auth-runtime-server";
 import type { AutopilotRunFinished } from "#/lib/autopilot-server";
@@ -45,6 +45,7 @@ const isCancellation = (cause: Cause.Cause<unknown>) => Cause.hasInterrupts(caus
 const continueAutopilot = (followUp: AutopilotRunFinished | null) =>
   followUp
     ? Effect.tryPromise(() => triggerAutopilotAfterRun(followUp)).pipe(
+        Effect.retry({ times: 3, schedule: Schedule.exponential("1 second") }),
         Effect.catch((error) => Effect.logError("Failed to continue autopilot after the run", error)),
       )
     : Effect.void;

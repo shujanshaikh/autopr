@@ -40,23 +40,25 @@ export type ThreadParams = { projectId: string; threadId: string };
 
 export interface AgentTurnInput extends AgentChatClientInput {
   readonly message: UIMessage;
-  readonly automatic?: { readonly feedbackCursor?: string };
+  readonly automatic?: { readonly wakeKey: string; readonly feedbackCursor?: string };
 }
 
-const TurnConflictData = Schema.Struct({ code: Schema.Literals(["AGENT_RUN_ACTIVE", "GIT_OPERATION_ACTIVE"]) });
+const TurnConflictData = Schema.Struct({
+  code: Schema.Literals(["AGENT_RUN_ACTIVE", "GIT_OPERATION_ACTIVE", "AUTOPILOT_WAKE_STALE"]),
+});
+
+const turnConflictMessages = {
+  AGENT_RUN_ACTIVE: "An agent run is already active for this thread.",
+  GIT_OPERATION_ACTIVE: "A Git operation is running for this thread. Try again when it finishes.",
+  AUTOPILOT_WAKE_STALE: "Autopilot no longer wants this turn.",
+};
 
 const turnConflict = <E>(error: E) => {
   const cause = error instanceof ConvexCallError ? error.cause : undefined;
   const conflict = cause instanceof ConvexError ? Schema.decodeUnknownOption(TurnConflictData)(cause.data) : Option.none();
   return Option.match(conflict, {
     onNone: () => error,
-    onSome: ({ code }) => new ApiError({
-      status: 409,
-      code,
-      message: code === "AGENT_RUN_ACTIVE"
-        ? "An agent run is already active for this thread."
-        : "A Git operation is running for this thread. Try again when it finishes.",
-    }),
+    onSome: ({ code }) => new ApiError({ status: 409, code, message: turnConflictMessages[code] }),
   });
 };
 
@@ -133,6 +135,7 @@ export const startThreadAgentTurn = Effect.fn("startThreadAgentTurn")(function* 
         userMessage: { messageId: userMessage.id, parts: userMessage.parts, metadata: userMessage.metadata },
         assistantMessageId: requestedAssistantMessageId,
         agentPersistenceTokenHash: persistenceGrant.tokenHash,
+        automatic: input.automatic,
       }).pipe(Effect.mapError(turnConflict)),
       convex.action(api.messages.listByThreadHydrated, { threadId }),
     ], { concurrency: "unbounded" });
@@ -182,6 +185,6 @@ export const startThreadAgentTurn = Effect.fn("startThreadAgentTurn")(function* 
     )),
   );
 
-  yield* convex.mutation(api.threads.markRunStarted, { threadId, runId: run.id, automatic: input.automatic });
+  yield* convex.mutation(api.threads.markRunStarted, { threadId, runId: run.id });
   return { runId: run.id, assistantMessageId: run.assistantMessageId };
 });

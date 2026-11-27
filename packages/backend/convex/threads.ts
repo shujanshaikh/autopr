@@ -12,6 +12,7 @@ import { boundedRunIssue, endRun, runIssueValidator, type RunIssue } from "./lib
 import {
   findOwnedProject,
   findOwnedThread,
+  identityOrganizationId,
   requireOwnedProject,
   requireOwnedThread,
   requireUserId,
@@ -816,7 +817,6 @@ export const markRunStarted = mutation({
   args: {
     threadId: v.string(),
     runId: v.string(),
-    automatic: v.optional(v.object({ feedbackCursor: v.optional(v.string()) })),
   },
   handler: async (ctx, args) => {
     const thread = await requireOwnedThread(ctx, args.threadId);
@@ -836,16 +836,6 @@ export const markRunStarted = mutation({
     }
 
     await ctx.db.patch(thread._id, {
-      ...(args.automatic && thread.autopilot
-        ? {
-            autopilot: {
-              ...thread.autopilot,
-              automaticRunId: args.runId,
-              feedbackCursor: args.automatic.feedbackCursor ?? thread.autopilot.feedbackCursor,
-              updatedAt: now,
-            },
-          }
-        : {}),
       runReservation: undefined,
       currentRunId: args.runId,
       currentRunTransport: "task",
@@ -877,7 +867,7 @@ async function applyRunIssue(
   }
 
   await endRun(ctx, thread, { agentRunIssue: boundedRunIssue(issue), workflowIssue: undefined });
-  return autopilotFollowUp(thread, issue.runId, "failed");
+  return autopilotFollowUp(thread, { runId: issue.runId, outcome: "failed", canPublish: false });
 }
 
 export const recordAgentRunIssue = mutation({
@@ -930,16 +920,17 @@ export const recordAgentRunIssueFromAgent = action({
 async function applyRunFinished(
   ctx: MutationCtx,
   thread: Doc<"threads">,
-  runId?: string,
-  outcome: RunOutcome = "failed",
+  run?: { runId: string; outcome?: RunOutcome; assistantMessageId?: string },
 ) {
-  if (runId && thread.currentRunId && thread.currentRunId !== runId) {
+  if (run && thread.currentRunId && thread.currentRunId !== run.runId) {
     return null;
   }
 
-  const followUp = runId ? autopilotFollowUp(thread, runId, outcome) : null;
   const now = Date.now();
-  await endRun(ctx, thread, followUp?.automatic && !isGitLeaseActive(thread, now)
+  const followUp = run
+    ? autopilotFollowUp(thread, { ...run, outcome: run.outcome ?? "failed", canPublish: !isGitLeaseActive(thread, now) })
+    : null;
+  await endRun(ctx, thread, followUp?.automatic
     ? { gitMutationId: autopilotPublishOperationId(followUp.runId), gitMutationAction: "commit_push", gitMutationStartedAt: now }
     : {});
   return followUp;
@@ -953,7 +944,7 @@ export const markRunFinished = mutation({
   handler: async (ctx, args) => {
     const thread = await requireOwnedThread(ctx, args.threadId);
 
-    await applyRunFinished(ctx, thread, args.runId);
+    await applyRunFinished(ctx, thread, args.runId ? { runId: args.runId } : undefined);
     return null;
   },
 });
@@ -968,7 +959,11 @@ export const markRunFinishedFromAgentInternal = internalMutation({
   },
   handler: async (ctx, args) => {
     const { thread, assistant } = await requireAgentPersistenceGrant(ctx, args);
-    const result = await applyRunFinished(ctx, thread, args.runId, args.outcome);
+    const result = await applyRunFinished(ctx, thread, {
+      runId: args.runId,
+      outcome: args.outcome,
+      assistantMessageId: args.assistantMessageId,
+    });
     await ctx.db.patch(assistant._id, { agentPersistenceTokenHash: undefined });
     return result;
   },
@@ -1377,7 +1372,6 @@ export const markPullRequestCreated = mutation({
     branch: v.string(),
     url: v.string(),
     number: v.number(),
-    organizationId: v.optional(v.string()),
   },
   handler: async (ctx, args) => {
     const thread = await requireOwnedThread(ctx, args.threadId);
@@ -1387,7 +1381,7 @@ export const markPullRequestCreated = mutation({
       enabled: true,
       repository: thread.githubPullRequestBaseRepository ?? project.repoFullName,
       pullRequestNumber: args.number,
-      organizationId: args.organizationId,
+      organizationId: await identityOrganizationId(ctx),
       now,
     });
 

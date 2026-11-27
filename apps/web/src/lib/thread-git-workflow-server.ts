@@ -444,13 +444,7 @@ export const runThreadGitWorkflow = Effect.fn("runThreadGitWorkflow")(function* 
             if (!pull) return yield* created.failure;
           }
         }
-        yield* convex.mutation(api.threads.markPullRequestCreated, {
-          threadId,
-          branch: head.branch,
-          url: pull.htmlUrl,
-          number: pull.number,
-          organizationId: (yield* WorkOSSession.use((session) => session.requireAuth)).organizationId,
-        });
+        yield* convex.mutation(api.threads.markPullRequestCreated, { threadId, branch: head.branch, url: pull.htmlUrl, number: pull.number });
         return {
           status,
           pullRequestNumber: pull.number,

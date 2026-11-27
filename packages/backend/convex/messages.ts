@@ -466,6 +466,7 @@ export const createTurn = mutation({
     }),
     assistantMessageId: v.string(),
     agentPersistenceTokenHash: v.optional(v.string()),
+    automatic: v.optional(v.object({ wakeKey: v.string(), feedbackCursor: v.optional(v.string()) })),
   },
   handler: async (ctx, args) => {
     const authorId = await requireUserId(ctx);
@@ -510,6 +511,10 @@ export const createTurn = mutation({
     if (isGitLeaseActive(thread, now)) {
       throw new ConvexError({ code: "GIT_OPERATION_ACTIVE" });
     }
+    const { automatic } = args;
+    if (automatic && (!thread.autopilot?.enabled || !thread.autopilot.handledWakeKeys.includes(automatic.wakeKey))) {
+      throw new ConvexError({ code: "AUTOPILOT_WAKE_STALE" });
+    }
     await ctx.db.insert("messages", {
       threadId: args.threadId,
       projectId: args.projectId,
@@ -535,6 +540,16 @@ export const createTurn = mutation({
     });
 
     await ctx.db.patch(thread._id, {
+      ...(automatic && thread.autopilot
+        ? {
+            autopilot: {
+              ...thread.autopilot,
+              automaticAssistantMessageId: args.assistantMessageId,
+              feedbackCursor: automatic.feedbackCursor ?? thread.autopilot.feedbackCursor,
+              updatedAt: now,
+            },
+          }
+        : {}),
       runReservation: { assistantMessageId: args.assistantMessageId, expiresAt: now + RUN_RESERVATION_MS },
       updatedAt: now,
       settledOverride: undefined,

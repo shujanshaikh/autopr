@@ -32,7 +32,7 @@ export const autopilotStateValidator = v.object({
   feedbackCursor: v.string(),
   turns: v.number(),
   turnsHeadSha: v.optional(v.string()),
-  automaticRunId: v.optional(v.string()),
+  automaticAssistantMessageId: v.optional(v.string()),
   updatedAt: v.number(),
 });
 
@@ -158,10 +158,19 @@ export function autopilotPublishOperationId(runId: string) {
   return `autopilot-${runId}`;
 }
 
-export function autopilotFollowUp(thread: Doc<"threads">, runId: string, outcome: RunOutcome) {
+export function autopilotFollowUp(thread: Doc<"threads">, run: {
+  runId: string;
+  outcome: RunOutcome;
+  assistantMessageId?: string;
+  canPublish: boolean;
+}) {
   const state = thread.autopilot;
-  if (!state?.enabled || outcome === "cancelled") return null;
-  const automatic = outcome === "succeeded" && state.automaticRunId === runId;
+  if (!state?.enabled || run.outcome === "cancelled") return null;
+  const { runId } = run;
+  const automatic = run.outcome === "succeeded"
+    && run.canPublish
+    && run.assistantMessageId !== undefined
+    && state.automaticAssistantMessageId === run.assistantMessageId;
   return automatic || state.pendingWake
     ? {
         threadId: thread.threadId,
@@ -169,6 +178,7 @@ export function autopilotFollowUp(thread: Doc<"threads">, runId: string, outcome
         organizationId: state.organizationId,
         pullRequestKey: state.pullRequestKey,
         runId,
+        assistantMessageId: run.assistantMessageId,
         automatic,
       }
     : null;

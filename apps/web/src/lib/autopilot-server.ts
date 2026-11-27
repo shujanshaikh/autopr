@@ -39,6 +39,7 @@ export interface AutopilotThread {
 export interface AutopilotRunFinished extends AutopilotThread {
   readonly pullRequestKey: string;
   readonly runId: string;
+  readonly assistantMessageId?: string;
   readonly automatic: boolean;
 }
 
@@ -87,7 +88,7 @@ const fetchBaseBranch = Effect.fn("autopilot.fetchBaseBranch")(function* (projec
   ));
 });
 
-const wakeThread = Effect.fn("autopilot.wakeThread")(function* (threadId: string) {
+const attemptWake = Effect.fn("autopilot.attemptWake")(function* (threadId: string) {
   const convex = yield* ConvexServer;
   const thread = yield* convex.query(api.threads.get, { threadId });
   if (!thread?.autopilot?.enabled) return;
@@ -125,17 +126,22 @@ const wakeThread = Effect.fn("autopilot.wakeThread")(function* (threadId: string
       parts: [{ type: "text", text: autopilotWakeText(wake.kind, snapshot, observed.feedback) }],
       metadata,
     },
-    automatic: { feedbackCursor: wake.feedbackCursor },
+    automatic: { wakeKey: wake.key, feedbackCursor: wake.feedbackCursor },
   }).pipe(Effect.result);
   if (started._tag === "Success") return;
 
   const failure = started.failure;
+  if (failure instanceof ApiError && failure.code === "AUTOPILOT_WAKE_STALE") return;
   if (failure instanceof ApiError && (failure.code === "AGENT_RUN_ACTIVE" || failure.code === "GIT_OPERATION_ACTIVE")) {
-    return yield* settle("busy");
+    const { idle } = yield* settle("busy");
+    return idle ? "retry" as const : undefined;
   }
   yield* Effect.logWarning("Autopilot could not start a turn", failure);
   yield* settle("failed");
 });
+
+const wakeThread = (threadId: string) =>
+  Effect.flatMap(attemptWake(threadId), (result) => result === "retry" ? Effect.asVoid(attemptWake(threadId)) : Effect.void);
 
 const wakeThreadAs = (thread: AutopilotThread) =>
   wakeThread(thread.threadId).pipe(asOwner(thread), logFailure("Autopilot could not wake the thread"));
@@ -159,9 +165,9 @@ const publishAutomaticTurn = Effect.fn("autopilot.publishAutomaticTurn")(functio
   const operationId = autopilotPublishOperationId(finished.runId);
   const thread = yield* convex.query(api.threads.get, { threadId: finished.threadId });
   const project = thread && (yield* convex.query(api.projects.get, { projectId: thread.projectId }));
-  if (!thread || !project || !thread.autopilot?.enabled || thread.autopilot.automaticRunId !== finished.runId) {
-    if (thread) yield* convex.mutation(api.threads.endGitMutation, { threadId: finished.threadId, mutationId: operationId });
-    return;
+  if (!thread || thread.gitMutationId !== operationId) return;
+  if (!project || !thread.autopilot?.enabled || thread.autopilot.automaticAssistantMessageId !== finished.assistantMessageId) {
+    return yield* convex.mutation(api.threads.endGitMutation, { threadId: finished.threadId, mutationId: operationId });
   }
   const response = yield* runThreadGitWorkflow({
     request: autopilotRequest(),
