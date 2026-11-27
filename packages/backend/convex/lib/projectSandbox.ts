@@ -8,10 +8,10 @@ import {
   type SandboxSession,
 } from "@autopr/agent/sandbox";
 import { isNativeSandboxProvider, sandboxProviderLabel, type SandboxProvider } from "@autopr/config/sandbox-providers";
-import { Effect, Schema } from "effect";
+import { Clock, Effect, Schema } from "effect";
 
 import { internal } from "../_generated/api";
-import { type ActionContext, runMutation } from "./action";
+import { type ActionContext, runAfter, runMutation } from "./action";
 import { ClientError, type ConvexFailure } from "./errors";
 import { sandboxCommandText } from "./sandboxCommandOutput";
 
@@ -69,3 +69,24 @@ export const requireNativeProvider = (provider: SandboxProvider, feature: string
         code: "SANDBOX_FEATURE_UNAVAILABLE",
         message: `${sandboxProviderLabel(provider)} sandboxes do not support ${feature}.`,
       }));
+
+export const deleteThreadMachine = Effect.fnUntraced(function* (machine: {
+  authorId: string;
+  projectId: string;
+  sandboxId: string;
+  sandboxProvider: SandboxProvider;
+  repoFullName?: string;
+}): Effect.fn.Return<void, SandboxError | ConvexFailure, Sandboxes | ActionContext> {
+  yield* runMutation(internal.sandboxCosts.markPendingFinalizationInternal, {
+    authorId: machine.authorId,
+    projectId: machine.projectId,
+    sandboxId: machine.sandboxId,
+    repoFullName: machine.repoFullName,
+    sandboxProvider: machine.sandboxProvider,
+    sandboxCreatedAt: yield* Clock.currentTimeMillis,
+  });
+  yield* Sandboxes.use((sandboxes) => sandboxes.delete({ provider: machine.sandboxProvider, sandboxId: machine.sandboxId }));
+  if (machine.sandboxProvider === "e2b") {
+    yield* runAfter(0, internal.sandboxCostActions.syncOneSandboxCost, { sandboxId: machine.sandboxId, finalize: true });
+  }
+});

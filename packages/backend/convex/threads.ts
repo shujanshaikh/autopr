@@ -8,7 +8,7 @@ import {
   requireAgentPersistenceGrant,
   requireAgentSessionPersistenceGrant,
 } from "./lib/agentPersistence";
-import { boundedRunIssue, endRun, markProjectSandboxStarted, runIssueValidator, type RunIssue } from "./lib/agentRun";
+import { boundedRunIssue, endRun, markThreadSandboxStarted, runIssueValidator, type RunIssue } from "./lib/agentRun";
 import {
   findOwnedProject,
   findOwnedThread,
@@ -49,6 +49,8 @@ import {
   threadUsesWorktree,
   workspaceModeValidator,
 } from "./lib/threadWorktree";
+import { sandboxProviderValidator } from "./lib/sandboxProvider";
+import { threadSandboxSourceValidator, threadSandboxSyncValidator } from "./lib/threadMachine";
 import { getUserSettingsForAuthor, projectDemoDefault, requireDemoAllowed } from "./lib/userSettings";
 
 const MAX_AGENT_SESSION_PERSISTENCE_GRANTS = 16;
@@ -358,6 +360,12 @@ export const markWorktreeReadyInternal = internalMutation({
     worktreePath: v.string(),
     headSha: v.string(),
     upstreamBranch: v.optional(v.string()),
+    machine: v.optional(v.object({
+      sandboxId: v.string(),
+      sandboxProvider: sandboxProviderValidator,
+      sandboxSource: threadSandboxSourceValidator,
+      sandboxSync: threadSandboxSyncValidator,
+    })),
   },
   handler: async (ctx, args) => {
     const thread = await requireOwnedThread(ctx, args.threadId, args.authorId);
@@ -369,6 +377,12 @@ export const markWorktreeReadyInternal = internalMutation({
     }
     const now = Date.now();
     await ctx.db.patch(thread._id, {
+      ...(args.machine ? {
+        ...args.machine,
+        sandboxRuntimeStatus: "started" as const,
+        sandboxLastActiveAt: now,
+        sandboxDeletedAt: undefined,
+      } : {}),
       worktreePath: args.worktreePath,
       headSha: args.headSha,
       upstreamBranch: args.upstreamBranch,
@@ -445,6 +459,65 @@ export const failGithubPullRequestCheckout = mutation({
       worktreeProvisionAttemptId: undefined,
       worktreeError: boundedError(args.error),
       worktreeUpdatedAt: now,
+      updatedAt: now,
+    });
+    return null;
+  },
+});
+
+export const markThreadMachineDeletedInternal = internalMutation({
+  args: { threadId: v.string(), sandboxId: v.string() },
+  returns: v.boolean(),
+  handler: async (ctx, args) => {
+    const thread = await ctx.db
+      .query("threads")
+      .withIndex("by_thread_id", (q) => q.eq("threadId", args.threadId))
+      .unique();
+    if (!thread || thread.sandboxId !== args.sandboxId) return false;
+    const now = Date.now();
+    await ctx.db.patch(thread._id, {
+      sandboxId: undefined,
+      sandboxRuntimeStatus: undefined,
+      sandboxSync: undefined,
+      sandboxLastActiveAt: undefined,
+      sandboxDeletedAt: now,
+      worktreeStatus: "pending",
+      worktreeProvisionAttemptId: undefined,
+      worktreeUpdatedAt: now,
+      gitStatusInvalidatedAt: now,
+      gitStatusInvalidationReason: "worktree_created",
+      updatedAt: now,
+    });
+    return true;
+  },
+});
+
+export const listIdleThreadMachinesInternal = internalQuery({
+  args: { idleSince: v.number(), limit: v.number() },
+  handler: async (ctx, args) => {
+    const threads = await ctx.db
+      .query("threads")
+      .withIndex("by_sandbox_last_active", (q) => q.gt("sandboxLastActiveAt", 0).lt("sandboxLastActiveAt", args.idleSince))
+      .take(args.limit);
+    return threads.flatMap((thread) => thread.sandboxId && thread.sandboxProvider
+      ? [{ authorId: thread.authorId, projectId: thread.projectId, threadId: thread.threadId, sandboxId: thread.sandboxId, sandboxProvider: thread.sandboxProvider }]
+      : []);
+  },
+});
+
+export const completeThreadMachineSync = mutation({
+  args: { threadId: v.string(), sandboxId: v.string(), headSha: v.string(), upstreamBranch: v.optional(v.string()) },
+  returns: v.null(),
+  handler: async (ctx, args) => {
+    const thread = await requireOwnedThread(ctx, args.threadId);
+    if (thread.sandboxId !== args.sandboxId) return null;
+    const now = Date.now();
+    await ctx.db.patch(thread._id, {
+      sandboxSync: undefined,
+      headSha: args.headSha,
+      upstreamBranch: args.upstreamBranch,
+      gitStatusInvalidatedAt: now,
+      gitStatusInvalidationReason: "worktree_created",
       updatedAt: now,
     });
     return null;
@@ -813,7 +886,7 @@ export const markSandboxAwakeFromAgentInternal = internalMutation({
     const { thread } = args.assistantMessageId
       ? await requireAgentPersistenceGrant(ctx, { ...args, assistantMessageId: args.assistantMessageId })
       : await requireAgentSessionPersistenceGrant(ctx, args);
-    await markProjectSandboxStarted(ctx, thread, Date.now());
+    await markThreadSandboxStarted(ctx, thread, Date.now());
     return null;
   },
 });

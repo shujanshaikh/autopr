@@ -221,6 +221,7 @@ export const makeAgentTurn = Effect.fn("makeAgentTurn")(function* ({
       runContext: [
         context.repoUrl ? `Repository: ${context.repoUrl}` : undefined,
         context.repoBranch ? `Repository branch: ${context.repoBranch}` : undefined,
+        context.machineContext,
         `Project ID: ${context.projectId}`,
         `Thread ID: ${context.threadId}`,
       ].filter(Boolean).join("\n"),

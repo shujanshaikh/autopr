@@ -15,7 +15,12 @@ export interface CreateSandboxOptions {
   sandboxId?: string;
   name?: string;
   labels?: Record<string, string>;
+  snapshot?: string;
+  autoDeleteMinutes?: number;
+  inheritEnvFrom?: string;
 }
+
+export type NewSandboxOptions = Omit<CreateSandboxOptions, "sandboxId">;
 
 export interface SandboxSessionOptions {
   provider: SandboxProvider;
@@ -90,7 +95,10 @@ export interface SandboxSession {
 }
 
 export interface SandboxDriver {
-  create(options: { provider: SandboxProvider; name?: string; labels?: Record<string, string> }): Effect.Effect<SandboxHandle, SandboxError>;
+  create(options: NewSandboxOptions): Effect.Effect<SandboxHandle, SandboxError>;
+  fork(target: SandboxTarget, options: NewSandboxOptions): Effect.Effect<SandboxHandle | undefined, SandboxError>;
+  snapshot(target: SandboxTarget, name: string): Effect.Effect<string | undefined, SandboxError>;
+  deleteSnapshot(provider: SandboxProvider, snapshotId: string): Effect.Effect<void, SandboxError>;
   start(target: SandboxTarget): Effect.Effect<SandboxHandle, SandboxError>;
   stop(target: SandboxTarget): Effect.Effect<void, SandboxError>;
   status(target: SandboxTarget): Effect.Effect<SandboxStatus, SandboxError>;

@@ -6,17 +6,19 @@ import { DaytonaDesktopView } from "./daytona-desktop-view";
 
 type ThreadComputerPreviewProps = {
   projectId: string;
+  threadId: string;
   activityKey?: string;
 };
 
 export function ThreadComputerPreview({
   projectId,
+  threadId,
   activityKey,
 }: ThreadComputerPreviewProps) {
   const initialActivityKeyRef = useRef(activityKey);
   const [previewActivityKey, setPreviewActivityKey] = useState<string>();
   const [dismissedActivityKey, setDismissedActivityKey] = useState<string>();
-  const { desktop, load: loadDesktop, keepAlive } = useDaytonaDesktop(projectId);
+  const { desktop, load: loadDesktop, keepAlive } = useDaytonaDesktop(projectId, threadId);
 
   const open = Boolean(
     previewActivityKey

@@ -15,15 +15,14 @@ import { createAgentPersistenceGrant } from "#/lib/agent-persistence";
 import {
   ApiError,
   loadThread,
-  orApiError,
   readySandbox,
-  resolveThreadWorkspace,
   runRoute,
 } from "#/lib/api-route-server";
 import { sanitizeMessageForModelConversion, type StoredMessageRow, toUIMessage } from "#/lib/chat-messages";
 import { ConvexServer } from "#/lib/convex-server";
 import { loadThreadPullRequestCiContext } from "#/lib/pull-request-ci-server";
 import { resolveThreadModelRequest } from "#/lib/thread-agent-settings";
+import { prepareThreadMachine } from "#/lib/thread-machine-server";
 import {
   AGENT_IDEMPOTENCY_KEY_TTL,
   AGENT_TASK_ID,
@@ -105,12 +104,8 @@ const startAgentRun = Effect.fn("startAgentRun")(function* (request: Request, pa
     yield* reconcileThreadWithTriggerRun(threadId, currentRunId, lookup.status === "found" ? lookup.run : null);
   }
 
-  const [workspace, pullRequestCi] = yield* Effect.all([
-    resolveThreadWorkspace(projectId, thread).pipe(orApiError({
-      status: 409,
-      code: "THREAD_WORKSPACE_NOT_READY",
-      message: "Could not prepare the thread worktree.",
-    })),
+  const [machine, pullRequestCi] = yield* Effect.all([
+    prepareThreadMachine(project, thread),
     loadThreadPullRequestCiContext({ project, thread }),
   ], { concurrency: "unbounded" });
 
@@ -164,7 +159,7 @@ const startAgentRun = Effect.fn("startAgentRun")(function* (request: Request, pa
       {
         messages: modelMessages,
         options: {
-          ...buildThreadRunContext({ project, thread, userSettings, workspace, pullRequestCi }),
+          ...buildThreadRunContext({ project, userSettings, pullRequestCi, ...machine }),
           assistantMessageId,
           persistenceToken: persistenceGrant.token,
           model: model.success,

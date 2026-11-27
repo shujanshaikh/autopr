@@ -25,13 +25,23 @@ import {
   underlyingFailure,
   type SandboxErrorReason,
 } from "./errors";
-import type { ComputerUseApi, NativeShell, SandboxDesktop, SandboxDriver, SandboxHandle, SandboxRecordings, SandboxStatus } from "./handle";
+import type {
+  ComputerUseApi,
+  NativeShell,
+  NewSandboxOptions,
+  SandboxDesktop,
+  SandboxDriver,
+  SandboxHandle,
+  SandboxRecordings,
+  SandboxStatus,
+} from "./handle";
 import { attachNativeSandbox } from "./sdk-attach";
 import { E2B_SANDBOX_WORKDIR, SANDBOX_IDLE_MINUTES } from "./repo-path";
 import { shellQuote } from "./shell";
 
 const E2B_TIMEOUT_MS = SANDBOX_IDLE_MINUTES * 60_000;
 const E2B_REQUEST_TIMEOUT_MS = 120_000;
+const E2B_SNAPSHOT_TIMEOUT_MS = 5 * 60_000;
 const E2B_DESKTOP_COMMAND = "/opt/autopr/bin/autopr-desktop";
 const E2B_RECORDINGS_DIR = `${E2B_SANDBOX_WORKDIR}/.autopr/recordings`;
 const E2B_PREVIEW_GATEWAY_PORT = 6_090;
@@ -91,6 +101,8 @@ export class E2BApi extends Context.Service<E2BApi, {
   getInfo(sandboxId: string): Effect.Effect<E2BSandboxInfo, SandboxError>;
   pause(sandboxId: string): Effect.Effect<void, SandboxError>;
   kill(sandboxId: string): Effect.Effect<void, SandboxError>;
+  createSnapshot(sandboxId: string): Effect.Effect<string, SandboxError>;
+  deleteSnapshot(snapshotId: string): Effect.Effect<void, SandboxError>;
 }>()("@autopr/agent/sandbox/E2BApi") {
   static readonly layer = Layer.succeed(E2BApi, E2BApi.of({
     connect: (sandboxId, options) => e2bCall(sandboxId, () => E2BSdkSandbox.connect(sandboxId, options)),
@@ -102,6 +114,12 @@ export class E2BApi extends Context.Service<E2BApi, {
         E2BSdkSandbox.pause(sandboxId, { keepMemory: true, requestTimeoutMs: E2B_REQUEST_TIMEOUT_MS })).pipe(Effect.asVoid),
     kill: (sandboxId) =>
       e2bCall(sandboxId, () => E2BSdkSandbox.kill(sandboxId, { requestTimeoutMs: E2B_REQUEST_TIMEOUT_MS })).pipe(Effect.asVoid),
+    createSnapshot: (sandboxId) =>
+      e2bCall(sandboxId, () => E2BSdkSandbox.createSnapshot(sandboxId, { requestTimeoutMs: E2B_SNAPSHOT_TIMEOUT_MS })).pipe(
+        Effect.map((snapshot) => snapshot.snapshotId),
+      ),
+    deleteSnapshot: (snapshotId) =>
+      e2bCall(undefined, () => E2BSdkSandbox.deleteSnapshot(snapshotId, { requestTimeoutMs: E2B_REQUEST_TIMEOUT_MS })).pipe(Effect.asVoid),
   }));
 }
 
@@ -434,16 +452,17 @@ export class E2BSandboxes extends Context.Service<E2BSandboxes, SandboxDriver & 
       timeToLive: (exit) => Exit.isSuccess(exit) ? E2B_CONNECTION_CACHE : Duration.zero,
     });
 
-    const create = Effect.fn("E2BSandboxes.create")(function* (options: { name?: string; labels?: Record<string, string> }) {
+    const create = Effect.fn("E2BSandboxes.create")(function* (options: NewSandboxOptions) {
       const metadata = e2bMetadata(options);
-      const sdk = yield* api.create(template, {
+      const source = options.snapshot ?? template;
+      const sdk = yield* api.create(source, {
         timeoutMs: E2B_TIMEOUT_MS,
         requestTimeoutMs: E2B_REQUEST_TIMEOUT_MS,
         metadata,
         lifecycle: { onTimeout: { action: "pause", keepMemory: true }, autoResume: true },
         network: e2bNetwork(allowList.trim()),
       });
-      const handle = e2bHandle(sdk, { name: options.name, templateId: template, metadata });
+      const handle = e2bHandle(sdk, { name: options.name, templateId: source, metadata });
       yield* Cache.set(connections, handle.id, handle);
       return handle;
     });
@@ -471,6 +490,13 @@ export class E2BSandboxes extends Context.Service<E2BSandboxes, SandboxDriver & 
 
     return E2BSandboxes.of({
       create,
+      fork: () => Effect.succeed(undefined),
+      snapshot: ({ sandboxId }) => api.createSnapshot(sandboxId).pipe(Effect.withSpan("E2BSandboxes.snapshot")),
+      deleteSnapshot: (_provider, snapshotId) =>
+        api.deleteSnapshot(snapshotId).pipe(
+          Effect.catchReason("SandboxError", "SandboxNotFound", () => Effect.void),
+          Effect.withSpan("E2BSandboxes.deleteSnapshot"),
+        ),
       start: ({ sandboxId }) => Cache.get(connections, sandboxId).pipe(Effect.withSpan("E2BSandboxes.start")),
       stop: Effect.fn("E2BSandboxes.stop")(function* ({ sandboxId }) {
         yield* Cache.invalidate(connections, sandboxId);

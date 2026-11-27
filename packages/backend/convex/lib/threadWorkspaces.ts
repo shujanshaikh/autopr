@@ -2,15 +2,29 @@
 
 import { projectRepositoryPath, Sandboxes, shellQuote, type SandboxError, type SandboxSession } from "@autopr/agent/sandbox";
 import { resolvedSandboxProvider } from "@autopr/config/sandbox-providers";
-import { Clock, Context, Effect, Layer, Schema } from "effect";
+import { Clock, Context, Duration, Effect, Layer, Schema } from "effect";
 
 import { internal } from "../_generated/api";
 import type { Doc } from "../_generated/dataModel";
 import { readySandboxId } from "../projects";
-import { type ActionContext, runMutation, runQuery } from "./action";
+import { type ActionContext, runAfter, runMutation, runQuery } from "./action";
 import { ClientError, convexRule, type ConvexFailure, errorMessage, thrownMessage } from "./errors";
-import { connectProjectSandbox, runGit, type ProjectSandbox, type SandboxCommandFailed } from "./projectSandbox";
+import {
+  connectProjectSandbox,
+  deleteThreadMachine,
+  runGit,
+  type ProjectSandbox,
+  type SandboxCommandFailed,
+} from "./projectSandbox";
 import { sandboxCommandText } from "./sandboxCommandOutput";
+import { autoprSandboxLabels } from "./sandboxIdentity";
+import {
+  SETUP_SNAPSHOT_CHECK_INTERVAL_MS,
+  THREAD_MACHINE_IDLE_DELETE_MINUTES,
+  threadOwnsMachine,
+  type ThreadSandboxSource,
+  usableSetupSnapshot,
+} from "./threadMachine";
 import {
   assessWorktreeCleanup,
   createThreadFeatureBranch,
@@ -49,12 +63,14 @@ export class WorktreeSetupError extends Schema.TaggedError<WorktreeSetupError>()
 
 type ThreadKey = { authorId: string; projectId: string; threadId: string };
 
+const SETUP_SNAPSHOT_BUILD_LEASE = Duration.minutes(15);
+
 export type WorkspaceError = ClientError | ConvexFailure | SandboxError | SandboxCommandFailed | WorktreeSetupError;
 
 export class ThreadWorkspaces extends Context.Service<ThreadWorkspaces, {
   resolve(thread: ThreadKey): Effect.Effect<ThreadWorkspaceResult, WorkspaceError, ActionContext>;
   terminalDirectory(thread: ThreadKey): Effect.Effect<string, WorkspaceError, ActionContext>;
-  cleanup(thread: ThreadKey): Effect.Effect<{ removed: boolean; branchPreserved: true }, WorkspaceError, ActionContext>;
+  cleanup(thread: ThreadKey): Effect.Effect<{ removed: boolean; branchPreserved: boolean }, WorkspaceError, ActionContext>;
 }>()("@autopr/backend/ThreadWorkspaces") {
   static readonly layer: Layer.Layer<ThreadWorkspaces, never, Sandboxes> = Layer.effect(ThreadWorkspaces, Effect.gen(function* () {
     const sandboxes = yield* Sandboxes;
@@ -153,6 +169,84 @@ export class ThreadWorkspaces extends Context.Service<ThreadWorkspaces, {
       return { headSha, upstreamBranch };
     });
 
+    const requestSetupSnapshot = Effect.fnUntraced(function* (key: ThreadKey, project: Doc<"projects">) {
+      const now = yield* Clock.currentTimeMillis;
+      const building = project.setupSnapshotBuild
+        && now - project.setupSnapshotBuild.startedAt < Duration.toMillis(SETUP_SNAPSHOT_BUILD_LEASE);
+      const due = !usableSetupSnapshot(project)
+        || !project.setupSnapshotCheckedAt
+        || now - project.setupSnapshotCheckedAt > SETUP_SNAPSHOT_CHECK_INTERVAL_MS;
+      if (due && !building) {
+        yield* runAfter(0, internal.threadMachineActions.buildSetupSnapshot, { authorId: key.authorId, projectId: key.projectId });
+      }
+    });
+
+    const bootMachine = Effect.fnUntraced(function* (project: Doc<"projects">) {
+      const provider = resolvedSandboxProvider(project.sandboxProvider);
+      const baseSandboxId = readySandboxId(project);
+      const options = {
+        provider,
+        labels: autoprSandboxLabels(project.projectId),
+        autoDeleteMinutes: THREAD_MACHINE_IDLE_DELETE_MINUTES,
+        inheritEnvFrom: baseSandboxId,
+      };
+      const snapshot = usableSetupSnapshot(project);
+      const unavailable = (source: ThreadSandboxSource) => (error: SandboxError) =>
+        Effect.logWarning(`Could not create a thread machine from the project ${source}`, error).pipe(Effect.as(undefined));
+      if (snapshot) {
+        const booted = yield* sandboxes.create({ ...options, snapshot: snapshot.snapshotId }).pipe(Effect.catch(unavailable("snapshot")));
+        if (booted) return { handle: booted, source: "snapshot" as const };
+      }
+      const forked = yield* sandboxes.fork({ provider, sandboxId: baseSandboxId }, options).pipe(
+        Effect.catch(unavailable("fork")),
+      );
+      return forked ? { handle: forked, source: "fork" as const } : undefined;
+    });
+
+    const createMachine = Effect.fnUntraced(function* (options: {
+      key: ThreadKey;
+      project: Doc<"projects">;
+      repository: string;
+      baseBranch: string;
+      featureBranch: string;
+      recreate: boolean;
+    }) {
+      yield* requestSetupSnapshot(options.key, options.project);
+      const booted = yield* bootMachine(options.project);
+      if (!booted) {
+        if (!options.recreate) return undefined;
+        return yield* new WorktreeSetupError({ message: "Could not create a new machine for this thread." });
+      }
+      const target = { sandboxId: booted.handle.id, sandboxProvider: booted.handle.provider };
+      const repository = shellQuote(options.repository);
+      return yield* Effect.gen(function* () {
+        const session = yield* connect(target);
+        yield* runGit(
+          session,
+          `git -C ${repository} reset -q --hard && git -C ${repository} clean -fdq && git -C ${repository} checkout -q -B ${shellQuote(options.featureBranch)} ${shellQuote(options.baseBranch)}`,
+        );
+        return {
+          worktreePath: options.repository,
+          headSha: sandboxCommandText(yield* runGit(session, `git -C ${repository} rev-parse HEAD`)),
+          upstreamBranch: undefined,
+          sandboxName: booted.handle.name,
+          machine: {
+            sandboxId: target.sandboxId,
+            sandboxProvider: target.sandboxProvider,
+            sandboxSource: booted.source,
+            sandboxSync: options.recreate ? "restore" as const : "base" as const,
+          },
+        };
+      }).pipe(Effect.catch((error) => sandboxes.delete({ provider: target.sandboxProvider, sandboxId: target.sandboxId }).pipe(
+        Effect.ignore,
+        Effect.andThen(options.recreate
+          ? Effect.fail(error)
+          : Effect.logWarning("Could not prepare the thread machine; using a worktree on the project machine", error).pipe(
+              Effect.as(undefined),
+            )),
+      )));
+    });
+
     const provision = Effect.fnUntraced(function* (
       key: ThreadKey,
     ): Effect.fn.Return<ThreadWorktreeResult | ThreadWorktreeProvisioningResult, WorkspaceError, ActionContext> {
@@ -167,7 +261,8 @@ export class ThreadWorkspaces extends Context.Service<ThreadWorkspaces, {
       const baseBranch = resolveThreadBaseBranch(thread, project);
       if (!baseBranch) return yield* new ClientError({ code: "THREAD_BASE_BRANCH_UNKNOWN" });
       const featureBranch = thread.featureBranch ?? createThreadFeatureBranch(thread.title, thread.threadId);
-      const expectedWorktreePath = createThreadWorktreePath(repository, project.repoName, thread.threadId);
+      const recreate = threadOwnsMachine(thread);
+      const expectedWorktreePath = recreate ? repository : createThreadWorktreePath(repository, project.repoName, thread.threadId);
       const worktreePath = thread.worktreePath ?? expectedWorktreePath;
       if (worktreePath !== expectedWorktreePath) return yield* new ClientError({ code: "THREAD_WORKTREE_PATH_UNSAFE" });
 
@@ -183,21 +278,43 @@ export class ThreadWorkspaces extends Context.Service<ThreadWorkspaces, {
       if (!reservation.acquired) return { status: "provisioning", baseBranch, featureBranch, worktreePath };
 
       return yield* Effect.gen(function* () {
-        const { headSha, upstreamBranch } = yield* createWorktree({
-          project, thread, repository, baseBranch, featureBranch, worktreePath,
-        });
+        const machine = recreate || (!thread.headSha && !thread.githubPullRequestHeadSha)
+          ? yield* createMachine({ key, project, repository, baseBranch, featureBranch, recreate })
+          : undefined;
+        const prepared = machine ?? {
+          worktreePath,
+          ...yield* createWorktree({ project, thread, repository, baseBranch, featureBranch, worktreePath }),
+          sandboxName: undefined,
+          machine: undefined,
+        };
         const markedReady = yield* runMutation(internal.threads.markWorktreeReadyInternal, {
           authorId: key.authorId,
           threadId: key.threadId,
           attemptId,
-          worktreePath,
-          headSha,
-          upstreamBranch,
+          worktreePath: prepared.worktreePath,
+          headSha: prepared.headSha,
+          upstreamBranch: prepared.upstreamBranch,
+          machine: prepared.machine,
         });
         if (!markedReady) {
+          if (prepared.machine) {
+            yield* sandboxes.delete({ provider: prepared.machine.sandboxProvider, sandboxId: prepared.machine.sandboxId }).pipe(Effect.ignore);
+          }
           return yield* new WorktreeSetupError({ message: "A newer worktree provisioning attempt replaced this one." });
         }
-        return { baseBranch, featureBranch, worktreePath, headSha, upstreamBranch };
+        if (prepared.machine) {
+          yield* runMutation(internal.sandboxCosts.upsertWhenSandboxReadyInternal, {
+            authorId: key.authorId,
+            projectId: key.projectId,
+            threadId: key.threadId,
+            sandboxId: prepared.machine.sandboxId,
+            sandboxName: prepared.sandboxName,
+            repoFullName: project.repoFullName,
+            sandboxProvider: prepared.machine.sandboxProvider,
+            sandboxCreatedAt: yield* Clock.currentTimeMillis,
+          }).pipe(Effect.catch((error) => Effect.logWarning("Could not start cost tracking for the thread machine", error)));
+        }
+        return { baseBranch, featureBranch, worktreePath: prepared.worktreePath, headSha: prepared.headSha, upstreamBranch: prepared.upstreamBranch };
       }).pipe(
         Effect.catch((error) => {
           const message = thrownMessage(error);
@@ -268,9 +385,36 @@ export class ThreadWorkspaces extends Context.Service<ThreadWorkspaces, {
         authorId: key.authorId,
         threadId: key.threadId,
       });
-      const kept = { removed: false, branchPreserved: true } as const;
+      const kept = { removed: false, branchPreserved: true };
 
       if (!threadUsesWorktree(thread)) return kept;
+      if (threadOwnsMachine(thread)) {
+        if (thread.sandboxId) {
+          const target = {
+            sandboxId: thread.sandboxId,
+            sandboxProvider: resolvedSandboxProvider(thread.sandboxProvider ?? project.sandboxProvider),
+          };
+          const repository = shellQuote(yield* repositoryPath(project));
+          const status = yield* connect(target).pipe(
+            Effect.flatMap((session) => runGit(session, `git -C ${repository} status --porcelain`)),
+            Effect.map(sandboxCommandText),
+            Effect.catchReason("SandboxError", "SandboxNotFound", () => Effect.succeed("")),
+          );
+          const assessment = assessWorktreeCleanup(status);
+          if (!assessment.canRemoveWorktree) {
+            return yield* new ClientError({ code: "THREAD_WORKTREE_DIRTY", message: assessment.reason });
+          }
+          yield* deleteThreadMachine({
+            authorId: key.authorId,
+            projectId: key.projectId,
+            sandboxId: target.sandboxId,
+            sandboxProvider: target.sandboxProvider,
+            repoFullName: project.repoFullName,
+          }).pipe(Effect.provideService(Sandboxes, sandboxes));
+        }
+        yield* markCleaned;
+        return { removed: true, branchPreserved: false };
+      }
       if (!thread.worktreePath || !project.sandboxId) {
         yield* markCleaned;
         return kept;
@@ -300,7 +444,7 @@ export class ThreadWorkspaces extends Context.Service<ThreadWorkspaces, {
 
       yield* runGit(session, `git -C ${shellQuote(repository)} worktree remove ${shellQuote(thread.worktreePath)}`);
       yield* markCleaned;
-      return { removed: true, branchPreserved: true } as const;
+      return { removed: true, branchPreserved: true };
     });
 
     return ThreadWorkspaces.of({ resolve, terminalDirectory, cleanup });

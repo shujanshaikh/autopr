@@ -72,6 +72,9 @@ function fakeSandbox(reply: (command: string) => Reply = () => ({})) {
   });
 
   const layer = (options: { connect?: boolean } = {}) => Layer.succeed(Sandboxes, Sandboxes.of({
+    fork: () => refused("fork"),
+    snapshot: () => refused("snapshot"),
+    deleteSnapshot: () => refused("deleteSnapshot"),
     create: () => refused("create"),
     start: () => refused("start"),
     stop: () => refused("stop"),

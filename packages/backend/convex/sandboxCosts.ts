@@ -39,6 +39,7 @@ export const upsertWhenSandboxReadyInternal = internalMutation({
   args: {
     authorId: v.string(),
     projectId: v.string(),
+    threadId: v.optional(v.string()),
     sandboxId: v.string(),
     sandboxName: v.optional(v.string()),
     repoFullName: v.optional(v.string()),
@@ -78,6 +79,7 @@ export const upsertWhenSandboxReadyInternal = internalMutation({
       await ctx.db.insert("sandboxCosts", {
         authorId: args.authorId,
         projectId: args.projectId,
+        threadId: args.threadId,
         sandboxId: args.sandboxId,
         sandboxName: args.sandboxName,
         repoFullName: args.repoFullName,

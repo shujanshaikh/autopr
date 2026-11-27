@@ -116,6 +116,37 @@ describe("Sandboxes on Daytona", () => {
     expect(sandbox.setAutostopInterval.mock.invocationCallOrder[0]).toBeLessThan(sandbox.start.mock.invocationCallOrder[0]!);
   }).pipe(Effect.provide(testLayer())));
 
+  it.effect("boots a thread machine from a setup snapshot with the base machine's environment and a 14-day auto-delete", () => Effect.gen(function* () {
+    vi.resetAllMocks();
+    const created = daytonaSandbox("thread-machine", { state: "started" });
+    client.get.mockResolvedValue({ id: "base", env: { API_KEY: "secret" } });
+    client.create.mockResolvedValue(created);
+
+    const handle = yield* Sandboxes.use((sandboxes) => sandboxes.create({
+      provider: "daytona", snapshot: "autopr-setup-p1-1", autoDeleteMinutes: 20_160, inheritEnvFrom: "base",
+    }));
+
+    assert.strictEqual(handle.id, "thread-machine");
+    expect(client.get).toHaveBeenCalledWith("base");
+    expect(client.create).toHaveBeenCalledWith(expect.objectContaining({
+      snapshot: "autopr-setup-p1-1", autoDeleteInterval: 20_160, autoStopInterval: 2, envVars: { API_KEY: "secret" },
+    }));
+  }).pipe(Effect.provide(testLayer())));
+
+  it.effect("forks the base machine and sets the fork's auto-delete", () => Effect.gen(function* () {
+    vi.resetAllMocks();
+    const forked = { ...daytonaSandbox("fork-1", { state: "started" }), setAutoDeleteInterval: vi.fn() };
+    const base = { ...daytonaSandbox("base", { state: "started", domainAllowList: "" }), fork: vi.fn(async () => forked) };
+    client.get.mockResolvedValue(base);
+
+    const handle = yield* Sandboxes.use((sandboxes) => sandboxes.fork({ provider: "daytona", sandboxId: "base" }, {
+      provider: "daytona", autoDeleteMinutes: 20_160,
+    }));
+
+    assert.strictEqual(handle?.id, "fork-1");
+    expect(forked.setAutoDeleteInterval).toHaveBeenCalledWith(20_160);
+  }).pipe(Effect.provide(testLayer())));
+
   it.effect("hands out the started sandbox's own SDK object from the same start", () => Effect.gen(function* () {
     vi.resetAllMocks();
     const sandbox = daytonaSandbox("sandbox-native", { state: "stopped", domainAllowList: "" });

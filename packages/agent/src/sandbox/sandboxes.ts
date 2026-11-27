@@ -6,6 +6,7 @@ import { E2BSandboxes } from "./e2b";
 import { underlyingFailure, SandboxError, SandboxProviderFailure } from "./errors";
 import type {
   CreateSandboxOptions,
+  NewSandboxOptions,
   SandboxDriver,
   SandboxHandle,
   SandboxSession,
@@ -27,6 +28,9 @@ export interface SandboxConnection {
 
 export class Sandboxes extends Context.Service<Sandboxes, {
   create(options: CreateSandboxOptions): Effect.Effect<SandboxHandle, SandboxError>;
+  fork(target: SandboxTarget, options: NewSandboxOptions): Effect.Effect<SandboxHandle | undefined, SandboxError>;
+  snapshot(target: SandboxTarget, name: string): Effect.Effect<string | undefined, SandboxError>;
+  deleteSnapshot(provider: SandboxProvider, snapshotId: string): Effect.Effect<void, SandboxError>;
   start(target: SandboxTarget): Effect.Effect<SandboxHandle, SandboxError>;
   stop(target: SandboxTarget): Effect.Effect<void, SandboxError>;
   status(target: SandboxTarget): Effect.Effect<SandboxStatus, SandboxError>;
@@ -106,6 +110,9 @@ export class Sandboxes extends Context.Service<Sandboxes, {
 
     return Sandboxes.of({
       create: (options) => create(options).pipe(Effect.withSpan("Sandboxes.create")),
+      fork: (target, options) => driver(target.provider).fork(target, options).pipe(Effect.withSpan("Sandboxes.fork")),
+      snapshot: (target, name) => driver(target.provider).snapshot(target, name).pipe(Effect.withSpan("Sandboxes.snapshot")),
+      deleteSnapshot: (provider, snapshotId) => driver(provider).deleteSnapshot(provider, snapshotId),
       start: (target) => driver(target.provider).start(target),
       stop: (target) => driver(target.provider).stop(target).pipe(Effect.ensuring(forget(target))),
       status: (target) => driver(target.provider).status(target),

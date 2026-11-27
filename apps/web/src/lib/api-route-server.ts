@@ -2,6 +2,7 @@ import "@tanstack/react-start/server-only";
 
 import { api } from "@autopr/backend/convex/_generated/api";
 import type { Doc } from "@autopr/backend/convex/_generated/dataModel";
+import { threadOwnsMachine, threadSandboxTarget } from "@autopr/backend/convex/lib/threadMachine";
 import { threadUsesWorktree } from "@autopr/backend/convex/lib/threadWorktree";
 import { resolvedSandboxProvider } from "@autopr/config/sandbox-providers";
 import { GrokOAuthError } from "@autopr/grok/core";
@@ -135,6 +136,18 @@ export function readySandbox(project: Doc<"projects">): Effect.Effect<ReadySandb
   return project.sandboxStatus !== "ready" || !project.sandboxId
     ? Effect.fail(new ApiError({ status: 409, code: "PROJECT_SANDBOX_NOT_READY", message: "Project sandbox is not ready." }))
     : Effect.succeed({ sandboxId: project.sandboxId, sandboxProvider: resolvedSandboxProvider(project.sandboxProvider) });
+}
+
+export function threadSandbox(project: Doc<"projects">, thread: Doc<"threads">): Effect.Effect<ReadySandbox, ApiError> {
+  const target = threadSandboxTarget(project, thread);
+  if (target) return Effect.succeed(target);
+  return Effect.fail(threadOwnsMachine(thread)
+    ? new ApiError({
+        status: 409,
+        code: "THREAD_MACHINE_NOT_READY",
+        message: "This thread's machine was deleted after 14 days asleep. Send a message to create a new one.",
+      })
+    : new ApiError({ status: 409, code: "PROJECT_SANDBOX_NOT_READY", message: "Project sandbox is not ready." }));
 }
 
 export function persistedThreadWorkspace(thread: Pick<

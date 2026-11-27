@@ -41,6 +41,7 @@ import type * as lib_sandboxIdentity from "../lib/sandboxIdentity.js";
 import type * as lib_sandboxPreviews from "../lib/sandboxPreviews.js";
 import type * as lib_sandboxProvider from "../lib/sandboxProvider.js";
 import type * as lib_threadGitActions from "../lib/threadGitActions.js";
+import type * as lib_threadMachine from "../lib/threadMachine.js";
 import type * as lib_threadWorkspaces from "../lib/threadWorkspaces.js";
 import type * as lib_threadWorktree from "../lib/threadWorktree.js";
 import type * as lib_userSettings from "../lib/userSettings.js";
@@ -51,6 +52,7 @@ import type * as recordingArtifactActions from "../recordingArtifactActions.js";
 import type * as recordingArtifacts from "../recordingArtifacts.js";
 import type * as sandboxCostActions from "../sandboxCostActions.js";
 import type * as sandboxCosts from "../sandboxCosts.js";
+import type * as threadMachineActions from "../threadMachineActions.js";
 import type * as threads from "../threads.js";
 import type * as userSettings from "../userSettings.js";
 
@@ -94,6 +96,7 @@ declare const fullApi: ApiFromModules<{
   "lib/sandboxPreviews": typeof lib_sandboxPreviews;
   "lib/sandboxProvider": typeof lib_sandboxProvider;
   "lib/threadGitActions": typeof lib_threadGitActions;
+  "lib/threadMachine": typeof lib_threadMachine;
   "lib/threadWorkspaces": typeof lib_threadWorkspaces;
   "lib/threadWorktree": typeof lib_threadWorktree;
   "lib/userSettings": typeof lib_userSettings;
@@ -104,6 +107,7 @@ declare const fullApi: ApiFromModules<{
   recordingArtifacts: typeof recordingArtifacts;
   sandboxCostActions: typeof sandboxCostActions;
   sandboxCosts: typeof sandboxCosts;
+  threadMachineActions: typeof threadMachineActions;
   threads: typeof threads;
   userSettings: typeof userSettings;
 }>;

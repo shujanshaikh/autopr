@@ -1569,6 +1569,7 @@ function ThreadChatRuntime({
           <ThreadComputerPreview
             key={threadId}
             projectId={projectId}
+            threadId={threadId}
             activityKey={activeComputerActivityKey}
           />
         </div>

@@ -2,7 +2,9 @@ import { describe, expect, it } from "@effect/vitest";
 import { Effect, Layer } from "effect";
 import { vi } from "vite-plus/test";
 
-import { actionContext, fakeActionCtx, fakeSandboxes, mutationNames } from "./effect.test-helper";
+import type { Sandboxes } from "@autopr/agent/sandbox";
+
+import { actionContext, fakeActionCtx, fakeHandle, fakeSandboxes, mutationNames } from "./effect.test-helper";
 import { ThreadWorkspaces } from "./threadWorkspaces";
 import { createThreadWorktreePath } from "./threadWorktree";
 
@@ -17,9 +19,19 @@ const project = {
 const thread = { threadId: "thread-1", title: "Fix bug", workspaceMode: "worktree", baseBranch: "main" };
 const key = { authorId: "author-1", projectId: "project-1", threadId: "thread-1" };
 
-function setup(run: (command: string) => { exitCode: number; stdout?: string; stderr?: string }, worktree: object = {}) {
+const repository = "/home/repo";
+const snapshot = {
+  snapshotId: "autopr-setup-project-1-1", provider: "daytona", setupHash: "abc", baseBranch: "main", baseSha: "abc123", createdAt: 1,
+};
+const machineHandle = { ...fakeHandle(), id: "thread-sandbox-1" };
+
+function setup(
+  run: (command: string) => { exitCode: number; stdout?: string; stderr?: string },
+  worktree: object = {},
+  options: { project?: object; sandboxes?: Partial<Sandboxes["Service"]> } = {},
+) {
   const ctx = fakeActionCtx((name) => {
-    if (name === "threads:getWorktreeContextInternal") return { project, thread: { ...thread, ...worktree } };
+    if (name === "threads:getWorktreeContextInternal") return { project: { ...project, ...options.project }, thread: { ...thread, ...worktree } };
     if (name === "threads:reserveWorktreeInternal") return { acquired: true };
     return true;
   });
@@ -31,7 +43,7 @@ function setup(run: (command: string) => { exitCode: number; stdout?: string; st
     }),
   };
   const layer = ThreadWorkspaces.layer.pipe(
-    Layer.provide(fakeSandboxes({ sdk: sdk as never }).layer),
+    Layer.provide(fakeSandboxes({ sdk: sdk as never, overrides: options.sandboxes }).layer),
     Layer.provideMerge(actionContext(ctx)),
   );
   return { ctx, commands, layer };
@@ -74,5 +86,98 @@ describe("thread worktrees", () => {
 
     const error = yield* ThreadWorkspaces.use((workspaces) => workspaces.cleanup(key)).pipe(Effect.provide(layer), Effect.flip);
     expect(error).toMatchObject({ code: "THREAD_WORKTREE_DIRTY" });
+  }));
+
+  const gitAnswers = (command: string) => {
+    if (command.includes("rev-parse HEAD")) return { exitCode: 0, stdout: "abc123\n" };
+    if (command.includes("show-ref") || command.startsWith("test -e") || command.includes("@{upstream}")) return { exitCode: 1 };
+    return { exitCode: 0 };
+  };
+  const markedReady = (ctx: ReturnType<typeof fakeActionCtx>) =>
+    ctx.runMutation.mock.calls.find((_, index) => mutationNames(ctx)[index] === "threads:markWorktreeReadyInternal")?.[1];
+
+  it.effect("boots a thread machine from a fresh setup snapshot and puts its main checkout on the feature branch", () => Effect.gen(function* () {
+    const create = vi.fn(() => Effect.succeed(machineHandle));
+    const { ctx, commands, layer } = setup(gitAnswers, {}, {
+      project: { setupSnapshot: snapshot, setupSnapshotCheckedAt: Date.now() },
+      sandboxes: { create },
+    });
+
+    const workspace = yield* ThreadWorkspaces.use((workspaces) => workspaces.resolve(key)).pipe(Effect.provide(layer));
+
+    expect(create).toHaveBeenCalledWith(expect.objectContaining({
+      provider: "daytona", snapshot: snapshot.snapshotId, autoDeleteMinutes: 14 * 24 * 60, inheritEnvFrom: "sandbox-1",
+    }));
+    expect(workspace).toMatchObject({ workspaceMode: "worktree", worktreePath: repository, headSha: "abc123" });
+    expect(commands.some((command) => command.includes("worktree add"))).toBe(false);
+    expect(commands.find((command) => command.includes("checkout -q -B"))).toMatch(/reset -q --hard.*clean -fdq.*checkout -q -B 'autopr\/fix-bug-[^']+' 'main'/);
+    expect(markedReady(ctx)).toMatchObject({
+      worktreePath: repository,
+      machine: { sandboxId: "thread-sandbox-1", sandboxProvider: "daytona", sandboxSource: "snapshot", sandboxSync: "base" },
+    });
+    expect(mutationNames(ctx)).toContain("sandboxCosts:upsertWhenSandboxReadyInternal");
+    expect(ctx.runMutation.mock.calls[ctx.runMutation.mock.calls.length - 1]?.[1]).toMatchObject({ threadId: "thread-1", sandboxId: "thread-sandbox-1" });
+    expect(ctx.scheduler.runAfter).not.toHaveBeenCalled();
+  }));
+
+  it.effect("forks the base machine while no snapshot exists and asks for a snapshot build without waiting for it", () => Effect.gen(function* () {
+    const fork = vi.fn(() => Effect.succeed(machineHandle));
+    const { ctx, layer } = setup(gitAnswers, {}, { sandboxes: { fork } });
+
+    yield* ThreadWorkspaces.use((workspaces) => workspaces.resolve(key)).pipe(Effect.provide(layer));
+
+    expect(fork).toHaveBeenCalledWith({ provider: "daytona", sandboxId: "sandbox-1" }, expect.objectContaining({ autoDeleteMinutes: 14 * 24 * 60 }));
+    expect(markedReady(ctx)).toMatchObject({ machine: { sandboxSource: "fork", sandboxSync: "base" } });
+    expect(ctx.scheduler.runAfter).toHaveBeenCalledOnce();
+  }));
+
+  it.effect("keeps today's shared-machine worktree when the provider can neither boot a snapshot nor fork", () => Effect.gen(function* () {
+    const { ctx, commands, layer } = setup(gitAnswers, {}, {
+      sandboxes: { fork: () => Effect.succeed(undefined) },
+    });
+
+    yield* ThreadWorkspaces.use((workspaces) => workspaces.resolve(key)).pipe(Effect.provide(layer));
+
+    expect(commands.some((command) => command.includes("worktree add -b"))).toBe(true);
+    expect(markedReady(ctx)?.machine).toBeUndefined();
+  }));
+
+  it.effect("recreates a deleted thread machine and marks its branch for restore from origin", () => Effect.gen(function* () {
+    const create = vi.fn(() => Effect.succeed(machineHandle));
+    const { ctx, layer } = setup(gitAnswers, {
+      sandboxSource: "snapshot", featureBranch: "autopr/fix-bug", worktreePath: repository, worktreeStatus: "pending", headSha: "old",
+    }, {
+      project: { setupSnapshot: snapshot, setupSnapshotCheckedAt: Date.now() },
+      sandboxes: { create },
+    });
+
+    yield* ThreadWorkspaces.use((workspaces) => workspaces.resolve(key)).pipe(Effect.provide(layer));
+
+    expect(markedReady(ctx)).toMatchObject({ worktreePath: repository, machine: { sandboxId: "thread-sandbox-1", sandboxSync: "restore" } });
+  }));
+
+  it.effect("deletes a clean thread machine with its thread and stops its cost row", () => Effect.gen(function* () {
+    const remove = vi.fn(() => Effect.void);
+    const { ctx, layer } = setup(() => ({ exitCode: 0, stdout: "" }), {
+      sandboxSource: "snapshot", sandboxId: "thread-sandbox-1", sandboxProvider: "daytona", worktreePath: repository, featureBranch: "x",
+    }, { sandboxes: { delete: remove } });
+
+    const result = yield* ThreadWorkspaces.use((workspaces) => workspaces.cleanup(key)).pipe(Effect.provide(layer));
+
+    expect(result).toEqual({ removed: true, branchPreserved: false });
+    expect(remove).toHaveBeenCalledWith({ provider: "daytona", sandboxId: "thread-sandbox-1" });
+    expect(mutationNames(ctx)).toEqual(["sandboxCosts:markPendingFinalizationInternal", "threads:markWorktreeCleanedInternal"]);
+  }));
+
+  it.effect("refuses to delete a thread machine with uncommitted changes", () => Effect.gen(function* () {
+    const remove = vi.fn(() => Effect.void);
+    const { layer } = setup(() => ({ exitCode: 0, stdout: " M file.ts\n" }), {
+      sandboxSource: "snapshot", sandboxId: "thread-sandbox-1", sandboxProvider: "daytona", worktreePath: repository, featureBranch: "x",
+    }, { sandboxes: { delete: remove } });
+
+    const error = yield* ThreadWorkspaces.use((workspaces) => workspaces.cleanup(key)).pipe(Effect.provide(layer), Effect.flip);
+
+    expect(error).toMatchObject({ code: "THREAD_WORKTREE_DIRTY" });
+    expect(remove).not.toHaveBeenCalled();
   }));
 });

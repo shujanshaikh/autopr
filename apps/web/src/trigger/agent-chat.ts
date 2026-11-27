@@ -50,6 +50,7 @@ const agentChatClientDataSchema = z.object({
   sandboxId: z.string().min(1).optional(),
   sandboxProvider: z.enum(sandboxProviders),
   sandboxWorkDir: z.string().min(1),
+  machineContext: z.string().optional(),
   repoUrl: z.string().min(1).optional(),
   repoBranch: z.string().min(1).optional(),
   persistenceToken: z.string().min(1),

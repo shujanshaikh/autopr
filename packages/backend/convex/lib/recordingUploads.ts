@@ -165,7 +165,7 @@ export class RecordingUploads extends Context.Service<RecordingUploads, {
       const recordingKey = { authorId, ...args };
       const [existing, project] = yield* Effect.all([
         runQuery(internal.recordingArtifacts.getForUploadInternal, recordingKey),
-        runQuery(internal.projects.getDesktopSandboxInternal, { authorId, projectId: args.projectId }),
+        runQuery(internal.projects.getDesktopSandboxInternal, { authorId, projectId: args.projectId, threadId: args.threadId }),
       ], { concurrency: "unbounded" });
       if (existing?.status === "uploaded" && existing.r2Key) return yield* uploaded(existing.r2Key);
 

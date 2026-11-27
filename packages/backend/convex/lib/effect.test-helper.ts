@@ -69,7 +69,11 @@ export function fakeHandle(options: { provider?: SandboxHandle["provider"]; desk
   } satisfies SandboxHandle;
 }
 
-export function fakeSandboxes(options: { handle?: SandboxHandle; sdk?: Partial<SdkSandboxHandle> } = {}) {
+export function fakeSandboxes(options: {
+  handle?: SandboxHandle;
+  sdk?: Partial<SdkSandboxHandle>;
+  overrides?: Partial<Sandboxes["Service"]>;
+} = {}) {
   const handle = options.handle ?? fakeHandle();
   const connect = vi.fn(() => Effect.succeed({ sandbox: handle, sdk: options.sdk as SdkSandboxHandle }));
   const start = vi.fn(() => Effect.succeed(handle));
@@ -82,6 +86,10 @@ export function fakeSandboxes(options: { handle?: SandboxHandle; sdk?: Partial<S
     delete: () => notFaked("delete"),
     connect,
     session: () => notFaked("session"),
+    fork: () => notFaked("fork"),
+    snapshot: () => notFaked("snapshot"),
+    deleteSnapshot: () => notFaked("deleteSnapshot"),
+    ...options.overrides,
   }));
   return { layer, connect, start };
 }
