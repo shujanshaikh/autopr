@@ -46,22 +46,8 @@ export {
   type SandboxProvider,
 } from "./repo-path";
 export {
-  connectE2BSandbox,
   createSandbox,
-  daytonaClient,
   deleteSandbox,
-  ensureComputerUseReady,
-  ensureDaytonaSandboxStarted,
-  getE2BSandboxInfo,
-  getSandboxContext,
-  getSandboxStatus,
   getSandboxWithoutStarting,
-  isSandboxNotFoundError,
-  isSandboxStateChangeInProgressError,
-  recoverComputerUseStream,
-  requireNativeSandboxRuntime,
-  startSandbox,
-  stopSandbox,
   type SandboxAdapter,
-  type SandboxContext,
 } from "./legacy";

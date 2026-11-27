@@ -1,5 +1,8 @@
-import { afterEach, describe, expect, it, vi } from "vite-plus/test";
-import { fetchE2BUsageEvents, mergeE2BExecutions } from "./e2bUsage";
+import { describe, expect, it } from "@effect/vitest";
+import { Effect, Layer } from "effect";
+
+import { fakeHttpClient, testConfig } from "./effect.test-helper";
+import { E2BLifecycleEvents, mergeE2BExecutions } from "./e2bUsage";
 
 const rawEvent = {
   id: "event-1", type: "sandbox.lifecycle.paused", timestamp: "2026-09-06T00:01:00Z",
@@ -9,43 +12,66 @@ const rawEvent = {
   } },
 };
 
-describe("E2B lifecycle API adapter", () => {
-  afterEach(() => { vi.unstubAllGlobals(); vi.unstubAllEnvs(); });
+const listEvents = (respond: (url: URL) => Response, env: Record<string, string> = { E2B_API_KEY: "test-key" }) =>
+  E2BLifecycleEvents.use((events) => events.list("sandbox-1")).pipe(
+    Effect.provide(E2BLifecycleEvents.layer.pipe(Layer.provide(Layer.merge(fakeHttpClient(respond), testConfig(env))))),
+  );
 
-  it("paginates the documented endpoint and normalizes both payload versions", async () => {
-    vi.stubEnv("E2B_API_KEY", "test-key");
-    const fetchMock = vi.fn()
-      .mockResolvedValueOnce(Response.json(Array.from({ length: 100 }, (_, index) => ({ ...rawEvent, id: `event-${index}` }))))
-      .mockResolvedValueOnce(Response.json([{
+describe("E2B lifecycle API adapter", () => {
+  it.effect("paginates the documented endpoint and normalizes both payload versions", () => Effect.gen(function* () {
+    const urls: URL[] = [];
+    const pages = [
+      Array.from({ length: 100 }, (_, index) => ({ ...rawEvent, id: `event-${index}` })),
+      [{
         id: "v1", type: "sandbox.lifecycle.killed", timestamp: "2026-09-06T00:02:00Z",
         sandboxId: "sandbox-1", sandboxExecutionId: "run-1", eventData: null,
-      }]));
-    vi.stubGlobal("fetch", fetchMock);
-    const events = await fetchE2BUsageEvents("sandbox-1");
+      }],
+    ];
+    const events = yield* listEvents((url) => {
+      urls.push(url);
+      return Response.json(pages[urls.length - 1]);
+    });
+
     expect(events).toHaveLength(101);
-    expect(fetchMock).toHaveBeenCalledTimes(2);
-    const url = fetchMock.mock.calls[1]![0] as URL;
-    expect(url.pathname).toBe("/events/sandboxes/sandbox-1");
-    expect(url.searchParams.get("offset")).toBe("100");
-    expect(url.searchParams.get("orderAsc")).toBe("true");
-    expect(fetchMock.mock.calls[0]![1].headers).toEqual({ "X-API-Key": "test-key" });
+    expect(urls).toHaveLength(2);
+    expect(urls[1]!.origin).toBe("https://api.e2b.app");
+    expect(urls[1]!.pathname).toBe("/events/sandboxes/sandbox-1");
+    expect(urls[1]!.searchParams.get("offset")).toBe("100");
+    expect(urls[1]!.searchParams.get("orderAsc")).toBe("true");
+    expect(urls[1]!.searchParams.getAll("types")).toHaveLength(4);
     const executions = mergeE2BExecutions([], events);
     expect(executions).toHaveLength(1);
     expect(executions[0]?.runningMs).toBe(60_000);
-  });
+  }));
 
-  it.each([401, 404, 429, 500])("does not turn an events API %s into zero usage", async (status) => {
-    vi.stubEnv("E2B_API_KEY", "test-key");
-    vi.stubGlobal("fetch", vi.fn().mockResolvedValue(new Response(null, { status })));
-    await expect(fetchE2BUsageEvents("sandbox-1")).rejects.toThrow(`(${status})`);
-  });
+  it.effect("sends the API key", () => Effect.gen(function* () {
+    const keys: Array<string | undefined> = [];
+    yield* E2BLifecycleEvents.use((events) => events.list("sandbox-1")).pipe(
+      Effect.provide(E2BLifecycleEvents.layer.pipe(Layer.provide(Layer.merge(
+        fakeHttpClient((_, request) => {
+          keys.push(request.headers["x-api-key"]);
+          return Response.json([]);
+        }),
+        testConfig({ E2B_API_KEY: "test-key" }),
+      )))),
+    );
+    expect(keys).toEqual(["test-key"]);
+  }));
 
-  it("rejects malformed or unrelated provider payloads", async () => {
-    vi.stubEnv("E2B_API_KEY", "test-key");
-    const fetchMock = vi.fn().mockResolvedValue(Response.json([{ ...rawEvent, sandbox_id: "another-sandbox" }]));
-    vi.stubGlobal("fetch", fetchMock);
-    await expect(fetchE2BUsageEvents("sandbox-1")).rejects.toThrow("unexpected sandbox");
-    fetchMock.mockResolvedValue(Response.json([{ ...rawEvent, timestamp: "not-a-date" }]));
-    await expect(fetchE2BUsageEvents("sandbox-1")).rejects.toThrow();
-  });
+  it.effect.each([401, 404, 429, 500])("does not turn an events API %s into zero usage", (status) => Effect.gen(function* () {
+    const error = yield* Effect.flip(listEvents(() => new Response(null, { status })));
+    expect(error.message).toContain(`(${status})`);
+  }));
+
+  it.effect("rejects malformed or unrelated provider payloads", () => Effect.gen(function* () {
+    const unrelated = yield* Effect.flip(listEvents(() => Response.json([{ ...rawEvent, sandbox_id: "another-sandbox" }])));
+    expect(unrelated.message).toContain("unexpected sandbox");
+    const malformed = yield* Effect.flip(listEvents(() => Response.json([{ ...rawEvent, timestamp: "not-a-date" }])));
+    expect(malformed.message).toContain("invalid lifecycle page");
+  }));
+
+  it.effect("fails without an API key instead of reporting no usage", () => Effect.gen(function* () {
+    const error = yield* Effect.flip(listEvents(() => Response.json([]), {}));
+    expect(error.message).toBe("E2B_API_KEY is required for sandbox usage tracking.");
+  }));
 });
