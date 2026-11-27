@@ -9,13 +9,19 @@ import {
 } from "@autopr/backend/convex/lib/gitWorkflow";
 import { resolveGithubPullRequestHead } from "@autopr/backend/convex/lib/githubPullRequest";
 import { DEFAULT_THREAD_TITLE } from "@autopr/backend/convex/lib/threadWorktree";
+import { Clock, Effect, Exit, Redacted, Schema } from "effect";
+import type { HttpServerRequest } from "effect/http";
 
 import {
   ApiError,
+  edge,
+  failureCause,
   flatErrorResponse,
+  orApiError,
   type ReadySandbox,
-  toApiError,
+  resolveThreadWorkspace,
 } from "#/lib/api-route-server";
+import { ConvexServer } from "#/lib/convex-server";
 import {
   generateBranchName,
   generateCommitAndBranchName,
@@ -29,22 +35,8 @@ import {
   GitWorkflowPhaseError,
   type GitWorkflowPhaseHandlers,
 } from "#/lib/git-workflow-runner";
-import { GithubConnectionError } from "#/lib/github-api";
-import { safeErrorMessage } from "#/lib/github-oauth-server";
-import {
-  convexMutation,
-  convexQuery,
-  createGithubPullRequest,
-  currentUserGithubToken,
-  fetchGithubPullRequestForBranch,
-  getGithubOAuthToken,
-  getGithubRepositoryTokenForFullName,
-  getGithubUserIdentity,
-  requireGithubRepositoryWriteAccess,
-  requireWorkOSAuth,
-  resolveThreadWorkspace,
-} from "#/lib/legacy-server-adapters";
-import { Unauthorized } from "#/lib/workos-session";
+import { GithubApi, GithubConnectionError } from "#/lib/github-api";
+import { currentUserGithubToken, GithubAccount, GithubApp, safeErrorMessage } from "#/lib/github-oauth-server";
 import {
   commitStagedChanges,
   createFeatureBranch,
@@ -58,7 +50,8 @@ import {
   SandboxNoChangesError,
   validateStagedChanges,
 } from "#/lib/sandbox-git-server";
-import { ThreadGitMutationConflictError, withThreadGitMutation } from "#/lib/thread-git-mutation-server";
+import { ThreadGitMutationConflictError, threadGitLock } from "#/lib/thread-git-mutation-server";
+import { Unauthorized, WorkOSSession } from "#/lib/workos-session";
 
 export type GitWorkflowRequest = {
   operationId: string;
@@ -66,8 +59,19 @@ export type GitWorkflowRequest = {
   commitMessage?: string;
 };
 
+/** A workflow step outside Git and GitHub failed. */
+class GitWorkflowError extends Schema.TaggedError<GitWorkflowError>()("GitWorkflowError", {
+  message: Schema.String,
+}) {}
+
+/** The operation failed before its first phase ran; `failure` is already recorded. */
+class GitWorkflowNotStarted extends Schema.TaggedError<GitWorkflowNotStarted>()("GitWorkflowNotStarted", {
+  failure: GitWorkflowPhaseError,
+}) {}
+
 /** The single mapping from a failure in `phase` to what the operation records and returns. */
-function toPhaseError(error: unknown, phase: GitWorkflowPhase) {
+function toPhaseError(failure: unknown, phase: GitWorkflowPhase) {
+  const error = failureCause(failure);
   if (error instanceof GitWorkflowPhaseError) return error;
   if (error instanceof SandboxNoChangesError) {
     return new GitWorkflowPhaseError({
@@ -161,76 +165,88 @@ function threadRemote(project: Doc<"projects">, thread: Doc<"threads">) {
   };
 }
 
+interface GitAccess {
+  readonly author: { readonly name: string; readonly email: string };
+  readonly token?: Redacted.Redacted<string>;
+  readonly repositoryToken?: Redacted.Redacted<string>;
+  readonly pushToken?: Redacted.Redacted<string>;
+}
+
 /** Commit author and GitHub credentials. Pushing requires a GitHub identity with write access. */
-async function resolveGitAccess(project: Doc<"projects">, thread: Doc<"threads">, action: GitWorkflowAction) {
-  const authState = await requireWorkOSAuth();
-  const email = authState.user.email?.trim();
-  if (!email) throw new Error("Could not determine your commit author email.");
+const resolveGitAccess = Effect.fn("resolveGitAccess")(function* (
+  project: Doc<"projects">,
+  thread: Doc<"threads">,
+  action: GitWorkflowAction,
+) {
+  const auth = yield* WorkOSSession.use((session) => session.requireAuth);
+  const email = auth.user.email?.trim();
+  if (!email) return yield* new GitWorkflowError({ message: "Could not determine your commit author email." });
   const workosAuthor = {
-    name: [authState.user.firstName, authState.user.lastName].filter(Boolean).join(" ").trim() || email,
+    name: [auth.user.firstName, auth.user.lastName].filter(Boolean).join(" ").trim() || email,
     email,
   };
-  if (action === "commit") return { author: workosAuthor };
+  if (action === "commit") return { author: workosAuthor } satisfies GitAccess;
 
+  const github = yield* GithubApi;
+  const app = yield* GithubApp;
   // create_pr's push phase only confirms the branch is already on GitHub.
   const pushes = action !== "create_pr" && phasesForGitWorkflowAction(action).includes("push");
-  const token = await getGithubOAuthToken(authState.user.id, authState.organizationId);
+  const token = yield* GithubAccount.use((account) => account.oauthToken(auth.user.id, auth.organizationId));
   const remote = threadRemote(project, thread);
-  let author: { name: string; email: string } = workosAuthor;
+  let author: GitAccess["author"];
   if (pushes) {
-    const githubIdentity = await getGithubUserIdentity(authState.user, token);
+    const identity = yield* github.userIdentity(auth.user, token);
     const [owner, repo, ...extra] = remote.repository.split("/");
     if (!owner || !repo || extra.length > 0) {
-      throw new GithubConnectionError({ message: "Invalid GitHub push repository." });
+      return yield* new GithubConnectionError({ message: "Invalid GitHub push repository." });
     }
-    await requireGithubRepositoryWriteAccess(token, owner, repo, githubIdentity.username);
-    author = githubIdentity;
+    yield* github.requireWriteAccess(token, owner, repo, identity.username);
+    author = identity;
   } else {
-    author = await getGithubUserIdentity(authState.user, token).catch((error: unknown) => {
-      if (error instanceof GithubConnectionError) return workosAuthor;
-      throw error;
-    });
+    author = yield* github.userIdentity(auth.user, token).pipe(
+      Effect.catchTag("GithubConnectionError", () => Effect.succeed(workosAuthor)),
+    );
   }
-  const repositoryToken = await getGithubRepositoryTokenForFullName(`${project.repoOwner}/${project.repoName}`);
+  const repositoryToken = yield* app.repositoryTokenForFullName(`${project.repoOwner}/${project.repoName}`);
   return {
     author,
     token,
     repositoryToken,
     pushToken: thread.githubPullRequestHeadRepository
-      ? await getGithubRepositoryTokenForFullName(thread.githubPullRequestHeadRepository)
+      ? yield* app.repositoryTokenForFullName(thread.githubPullRequestHeadRepository)
       : repositoryToken,
-  };
-}
+  } satisfies GitAccess;
+});
 
 /**
- * Starts or resumes a thread's commit, push, and pull request workflow. Every
- * outcome, including a lock conflict, is a Response.
+ * Starts or resumes a thread's commit, push, and pull request workflow. The
+ * operation's lease, which `beginGitOperation` takes, is released when the
+ * workflow fails; completing the operation releases it otherwise. Every
+ * outcome after the operation starts, a failure included, is a Response.
  */
-export async function runThreadGitWorkflow(options: {
+export const runThreadGitWorkflow = Effect.fn("runThreadGitWorkflow")(function* (options: {
   request: Request;
   project: Doc<"projects">;
   thread: Doc<"threads">;
   sandbox: ReadySandbox;
   input: GitWorkflowRequest;
-}): Promise<Response> {
+}) {
   const { project, thread, input } = options;
   const { projectId } = project;
   const { threadId } = thread;
+  const convex = yield* ConvexServer;
 
-  let begin: Awaited<ReturnType<typeof beginOperation>>;
-  try {
-    begin = await beginOperation(threadId, projectId, input);
-  } catch (error) {
-    return flatErrorResponse(toApiError(error, {
-      status: 500,
-      code: "GIT_OPERATION_FAILED",
-      message: "Could not start the Git operation.",
-    }));
-  }
+  const begin = yield* convex.mutation(api.threads.beginGitOperation, {
+    threadId,
+    projectId,
+    operationId: input.operationId,
+    action: input.action,
+    commitMessage: input.commitMessage,
+  }).pipe(orApiError({ status: 500, code: "GIT_OPERATION_FAILED", message: "Could not start the Git operation." }));
   if (!begin.acquired) {
     return begin.reason !== "conflict" && begin.operation
       ? Response.json(operationResponse(begin.operation), { status: begin.reason === "running" ? 202 : 200 })
-      : gitConflictResponse(new ThreadGitMutationConflictError(begin.activeAction));
+      : gitConflictResponse(new ThreadGitMutationConflictError({ activeAction: begin.activeAction }));
   }
   const operation = begin.operation;
   if (!operation) {
@@ -238,352 +254,276 @@ export async function runThreadGitWorkflow(options: {
       new ApiError({ status: 500, code: "GIT_OPERATION_FAILED", message: "Could not create the Git operation checkpoint." }),
     );
   }
+  const { operationId } = operation;
 
-  const releaseOperationLease = () => convexMutation(api.threads.releaseGitOperationLease, {
-    threadId,
-    operationId: operation.operationId,
-  }).catch((error: unknown) => {
-    // The thread then stays locked until the lease expires.
-    console.error("Could not release the Git operation lease", error);
+  /** Records a failure before the first phase ran, then fails with `GitWorkflowNotStarted`. */
+  const failBeforeExecution = (phase: GitWorkflowPhase) => (error: unknown) => Effect.gen(function* () {
+    const phaseError = toPhaseError(error, phase);
+    const now = yield* Clock.currentTimeMillis;
+    yield* convex.mutation(api.threads.failGitOperation, {
+      threadId,
+      operationId,
+      ...failedGitWorkflowPhase(phaseError, phase, now, now),
+    }).pipe(Effect.catch((failError) => Effect.logError("Could not record the Git operation failure", failError)));
+    return yield* new GitWorkflowNotStarted({ failure: phaseError });
   });
 
-  const failBeforeExecution = async (error: unknown, phase: GitWorkflowPhase) => {
-    const phaseError = toPhaseError(error, phase);
-    await convexMutation(api.threads.failGitOperation, {
-      threadId,
-      operationId: operation.operationId,
-      ...failedGitWorkflowPhase(phaseError, phase, Date.now()),
-    }).catch((failError: unknown) => {
-      console.error("Could not record the Git operation failure", failError);
-    });
-    await releaseOperationLease();
-    return failedOperationResponse(operation.operationId, phaseError);
-  };
+  const workflow = Effect.gen(function* () {
+    yield* Effect.addFinalizer((exit) => Exit.isSuccess(exit)
+      ? Effect.void
+      : convex.mutation(api.threads.releaseGitOperationLease, { threadId, operationId }).pipe(
+          // The thread then stays locked until the lease expires.
+          Effect.catch((error) => Effect.logError("Could not release the Git operation lease", error)),
+        ));
 
-  let access: Awaited<ReturnType<typeof resolveGitAccess>>;
-  try {
-    access = await resolveGitAccess(project, thread, input.action);
-  } catch (error) {
-    return failBeforeExecution(error, "validate");
-  }
+    const access = yield* resolveGitAccess(project, thread, input.action).pipe(Effect.catch(failBeforeExecution("validate")));
+    const { workspace, repo } = yield* Effect.gen(function* () {
+      const workspace = yield* resolveThreadWorkspace(projectId, thread);
+      const repo = yield* openSandboxRepo({ ...options.sandbox, path: workspace.worktreePath });
+      return { workspace, repo };
+    }).pipe(Effect.catch(failBeforeExecution("branch")));
 
-  let workspace: Awaited<ReturnType<typeof resolveThreadWorkspace>>;
-  let repo: Awaited<ReturnType<typeof openSandboxRepo>>;
-  try {
-    workspace = await resolveThreadWorkspace(projectId, thread);
-    repo = await openSandboxRepo({ ...options.sandbox, path: workspace.worktreePath });
-  } catch (error) {
-    return failBeforeExecution(error, "branch");
-  }
-  const expectedBranch = workspace.featureBranch;
-  const baseBranch = workspace.baseBranch;
-  const fallbackTitle = thread.title && thread.title !== DEFAULT_THREAD_TITLE ? thread.title : "Update project changes";
-  const phases = phasesForGitWorkflowAction(input.action);
-  const metadataContext = { request: options.request, projectId, threadId };
+    const expectedBranch = workspace.featureBranch;
+    const baseBranch = workspace.baseBranch;
+    const fallbackTitle = thread.title && thread.title !== DEFAULT_THREAD_TITLE ? thread.title : "Update project changes";
+    const phases = phasesForGitWorkflowAction(input.action);
+    const metadataContext = { request: options.request, projectId, threadId };
+    const github = yield* GithubApi;
 
-  const handlers: GitWorkflowPhaseHandlers = {
-    branch: async () => {
-      const inspected = await inspectRepo(repo);
-      if (!inspected.branch || inspected.branch !== expectedBranch) {
-        throw new GitWorkflowPhaseError({
-          code: "BRANCH_MISMATCH",
-          message: `Expected thread branch ${expectedBranch}, found ${inspected.branch || "detached HEAD"}.`,
-          retryable: false,
-          recoveryAction: "Restore the thread workspace to its assigned branch.",
-        });
-      }
-      if (
-        phases.includes("pull_request") &&
-        workspace.workspaceMode === "checkout" &&
-        inspected.branch === baseBranch
-      ) {
-        if (!access.repositoryToken) throw new GithubConnectionError({ message: "GitHub credentials are required to create a feature branch." });
-        let commitMessage = operation.commitMessage;
-        let preferredBranch: string;
-        if (inspected.hasChanges) {
-          const prepared = await prepareCommit(repo);
-          const generated = await generateCommitAndBranchName({ ...metadataContext, ...prepared, fallbackTitle });
-          commitMessage ??= generated.commitMessage;
-          preferredBranch = generated.branchName;
-        } else {
-          preferredBranch = await generateBranchName({ ...metadataContext, message: fallbackTitle });
+    const handlers: GitWorkflowPhaseHandlers<unknown, HttpServerRequest.HttpServerRequest> = {
+      branch: Effect.fnUntraced(function* () {
+        const inspected = yield* inspectRepo(repo);
+        if (!inspected.branch || inspected.branch !== expectedBranch) {
+          return yield* new GitWorkflowPhaseError({
+            code: "BRANCH_MISMATCH",
+            message: `Expected thread branch ${expectedBranch}, found ${inspected.branch || "detached HEAD"}.`,
+            retryable: false,
+            recoveryAction: "Restore the thread workspace to its assigned branch.",
+          });
         }
-        const created = await createFeatureBranch(repo, {
-          baseBranch,
-          preferredBranch,
-          githubToken: access.repositoryToken,
+        if (phases.includes("pull_request") && workspace.workspaceMode === "checkout" && inspected.branch === baseBranch) {
+          if (!access.repositoryToken) {
+            return yield* new GithubConnectionError({ message: "GitHub credentials are required to create a feature branch." });
+          }
+          let commitMessage = operation.commitMessage;
+          let preferredBranch: string;
+          if (inspected.hasChanges) {
+            const prepared = yield* prepareCommit(repo);
+            const generated = yield* edge(() => generateCommitAndBranchName({ ...metadataContext, ...prepared, fallbackTitle }));
+            commitMessage ??= generated.commitMessage;
+            preferredBranch = generated.branchName;
+          } else {
+            preferredBranch = yield* edge(() => generateBranchName({ ...metadataContext, message: fallbackTitle }));
+          }
+          const created = yield* createFeatureBranch(repo, {
+            baseBranch,
+            preferredBranch,
+            githubToken: access.repositoryToken,
+          });
+          return { branch: created.branch, baseBranch, commitMessage, summary: `Created branch ${created.branch}` };
+        }
+        return { branch: inspected.branch, baseBranch, summary: `Using branch ${inspected.branch}` };
+      }),
+      validate: Effect.fnUntraced(function* (checkpoint) {
+        const inspected = yield* inspectRepo(repo);
+        if (inspected.branch !== (checkpoint.branch ?? expectedBranch)) {
+          return yield* new GitWorkflowPhaseError({ code: "BRANCH_CHANGED", message: "The thread branch changed during the operation." });
+        }
+        let diagnostics: string | undefined;
+        let commitMessage = checkpoint.commitMessage ?? operation.commitMessage;
+        if (phases.includes("commit")) {
+          if (!inspected.hasChanges) return yield* new SandboxNoChangesError({ message: "There are no workspace changes to commit." });
+          const prepared = yield* prepareCommit(repo);
+          diagnostics = (yield* validateStagedChanges(repo)).diagnostics;
+          commitMessage ??= yield* edge(() => generateCommitMessage({ ...metadataContext, ...prepared }));
+        } else if (inspected.hasChanges) {
+          return yield* new GitWorkflowPhaseError({
+            code: "UNCOMMITTED_CHANGES",
+            message: "This action requires a clean workspace.",
+            retryable: false,
+            recoveryAction: "Choose a commit-inclusive action or commit/stash the workspace changes.",
+          });
+        }
+        return { commitMessage, diagnostics, summary: "Validation and Git checks passed" };
+      }),
+      commit: Effect.fnUntraced(function* (checkpoint) {
+        const inspected = yield* inspectRepo(repo);
+        const branch = checkpoint.branch ?? expectedBranch;
+        const commitMessage = checkpoint.commitMessage ?? operation.commitMessage ?? fallbackTitle;
+        let commitSha = inspected.commitSha;
+        let diagnostics: string | undefined;
+        let status: "succeeded" | "skipped" = "skipped";
+        if (inspected.hasChanges) {
+          const result = yield* commitStagedChanges(repo, {
+            commitMessage,
+            authorName: access.author.name,
+            authorEmail: access.author.email,
+          });
+          commitSha = result.commitSha;
+          diagnostics = result.diagnostics;
+          status = "succeeded";
+        }
+        yield* convex.mutation(api.threads.markChangesCommitted, { threadId, status: "committed", branch, commitSha, commitMessage });
+        return {
+          status,
+          branch,
+          commitSha,
+          commitMessage,
+          diagnostics,
+          summary: status === "skipped" ? `Reused commit ${commitSha.slice(0, 7)}` : `Committed files as ${commitSha.slice(0, 7)}`,
+        };
+      }),
+      push: Effect.fnUntraced(function* (checkpoint) {
+        if (!access.pushToken) return yield* new GithubConnectionError({ message: "GitHub credentials are required to push changes." });
+        const { target } = threadRemote(project, thread);
+        const pushResult = yield* pushBranchIfNeeded(repo, {
+          githubToken: access.pushToken,
+          target: target && {
+            ...target,
+            canPush: Boolean(thread.githubPullRequestHeadCanPush),
+            isFork: Boolean(thread.githubPullRequestIsFork),
+          },
+        });
+        yield* convex.mutation(api.threads.markChangesCommitted, {
+          threadId,
+          status: "pushed",
+          branch: checkpoint.branch ?? expectedBranch,
+          commitSha: pushResult.commitSha,
+          commitMessage: checkpoint.commitMessage ?? operation.commitMessage ?? thread.commitMessage ?? "Push thread branch",
         });
         return {
-          branch: created.branch,
-          baseBranch,
-          commitMessage,
-          summary: `Created branch ${created.branch}`,
+          status: pushResult.alreadyPushed ? "skipped" : "succeeded",
+          commitSha: pushResult.commitSha,
+          pushResult,
+          summary: pushResult.alreadyPushed
+            ? `Commit ${pushResult.commitSha.slice(0, 7)} was already on GitHub`
+            : `Pushed ${pushResult.commitSha.slice(0, 7)} to GitHub`,
         };
-      }
-      return { branch: inspected.branch, baseBranch, summary: `Using branch ${inspected.branch}` };
-    },
-    validate: async (checkpoint) => {
-      const inspected = await inspectRepo(repo);
-      if (inspected.branch !== (checkpoint.branch ?? expectedBranch)) {
-        throw new GitWorkflowPhaseError({ code: "BRANCH_CHANGED", message: "The thread branch changed during the operation." });
-      }
-      let diagnostics: string | undefined;
-      let commitMessage = checkpoint.commitMessage ?? operation.commitMessage;
-      if (phases.includes("commit")) {
-        if (!inspected.hasChanges) throw new SandboxNoChangesError("There are no workspace changes to commit.");
-        const prepared = await prepareCommit(repo);
-        diagnostics = (await validateStagedChanges(repo)).diagnostics;
-        commitMessage ??= await generateCommitMessage({ ...metadataContext, ...prepared });
-      } else if (inspected.hasChanges) {
-        throw new GitWorkflowPhaseError({
-          code: "UNCOMMITTED_CHANGES",
-          message: "This action requires a clean workspace.",
-          retryable: false,
-          recoveryAction: "Choose a commit-inclusive action or commit/stash the workspace changes.",
+      }),
+      pull_request: Effect.fnUntraced(function* (checkpoint) {
+        const { token, repositoryToken } = access;
+        if (!token || !repositoryToken) {
+          return yield* new GithubConnectionError({ message: "GitHub credentials are required to create a pull request." });
+        }
+        const prBaseBranch = checkpoint.baseBranch ?? baseBranch;
+        const context = yield* readPullRequestContext(repo, { baseBranch: prBaseBranch, githubToken: repositoryToken });
+        if (context.commitsAhead < 1) {
+          return yield* new GitWorkflowPhaseError({
+            code: "NO_BRANCH_COMMITS",
+            message: `The thread branch does not differ from ${prBaseBranch}.`,
+            retryable: false,
+            recoveryAction: "Commit a change to the thread branch before creating a pull request.",
+          });
+        }
+        const head = resolveGithubPullRequestHead({
+          baseOwner: project.repoOwner,
+          localBranch: checkpoint.branch ?? expectedBranch,
+          importedHeadBranch: thread.githubPullRequestHeadBranch,
+          importedHeadRepository: thread.githubPullRequestHeadRepository,
         });
-      }
-      return { commitMessage, diagnostics, summary: "Validation and Git checks passed" };
-    },
-    commit: async (checkpoint) => {
-      const inspected = await inspectRepo(repo);
-      const branch = checkpoint.branch ?? expectedBranch;
-      const commitMessage = checkpoint.commitMessage ?? operation.commitMessage ?? fallbackTitle;
-      let commitSha = inspected.commitSha;
-      let diagnostics: string | undefined;
-      let status: "succeeded" | "skipped" = "skipped";
-      if (inspected.hasChanges) {
-        const result = await commitStagedChanges(repo, {
-          commitMessage,
-          authorName: access.author.name,
-          authorEmail: access.author.email,
-        });
-        commitSha = result.commitSha;
-        diagnostics = result.diagnostics;
-        status = "succeeded";
-      }
-      await convexMutation(api.threads.markChangesCommitted, {
-        threadId,
-        status: "committed",
-        branch,
-        commitSha,
-        commitMessage,
-      });
-      return {
-        status,
-        branch,
-        commitSha,
-        commitMessage,
-        diagnostics,
-        summary: status === "skipped" ? `Reused commit ${commitSha.slice(0, 7)}` : `Committed files as ${commitSha.slice(0, 7)}`,
-      };
-    },
-    push: async (checkpoint) => {
-      if (!access.pushToken) throw new GithubConnectionError({ message: "GitHub credentials are required to push changes." });
-      const { target } = threadRemote(project, thread);
-      const pushResult = await pushBranchIfNeeded(repo, {
-        githubToken: access.pushToken,
-        target: target && {
-          ...target,
-          canPush: Boolean(thread.githubPullRequestHeadCanPush),
-          isFork: Boolean(thread.githubPullRequestIsFork),
-        },
-      });
-      await convexMutation(api.threads.markChangesCommitted, {
-        threadId,
-        status: "pushed",
-        branch: checkpoint.branch ?? expectedBranch,
-        commitSha: pushResult.commitSha,
-        commitMessage: checkpoint.commitMessage ?? operation.commitMessage ?? thread.commitMessage ?? "Push thread branch",
-      });
-      return {
-        status: pushResult.alreadyPushed ? "skipped" : "succeeded",
-        commitSha: pushResult.commitSha,
-        pushResult,
-        summary: pushResult.alreadyPushed
-          ? `Commit ${pushResult.commitSha.slice(0, 7)} was already on GitHub`
-          : `Pushed ${pushResult.commitSha.slice(0, 7)} to GitHub`,
-      };
-    },
-    pull_request: async (checkpoint) => {
-      const { token, repositoryToken } = access;
-      if (!token || !repositoryToken) throw new GithubConnectionError({ message: "GitHub credentials are required to create a pull request." });
-      const prBaseBranch = checkpoint.baseBranch ?? baseBranch;
-      const pullRequestContext = await readPullRequestContext(repo, {
-        baseBranch: prBaseBranch,
-        githubToken: repositoryToken,
-      });
-      if (pullRequestContext.commitsAhead < 1) {
-        throw new GitWorkflowPhaseError({
-          code: "NO_BRANCH_COMMITS",
-          message: `The thread branch does not differ from ${prBaseBranch}.`,
-          retryable: false,
-          recoveryAction: "Commit a change to the thread branch before creating a pull request.",
-        });
-      }
-      const head = resolveGithubPullRequestHead({
-        baseOwner: project.repoOwner,
-        localBranch: checkpoint.branch ?? expectedBranch,
-        importedHeadBranch: thread.githubPullRequestHeadBranch,
-        importedHeadRepository: thread.githubPullRequestHeadRepository,
-      });
-      await convexMutation(api.threads.markPullRequestCreating, {
-        threadId,
-        branch: head.branch,
-      });
-      const findOpenPullRequest = () => fetchGithubPullRequestForBranch(
-        token,
-        project.repoOwner,
-        project.repoName,
-        head.branch,
-        { base: prBaseBranch, state: "open", headOwner: head.owner },
-      );
-      let pull: { number: number; htmlUrl: string } | undefined =
-        thread.pullRequestNumber && thread.pullRequestUrl
+        yield* convex.mutation(api.threads.markPullRequestCreating, { threadId, branch: head.branch });
+        const findOpenPullRequest = github.pullRequestForBranch(
+          token,
+          project.repoOwner,
+          project.repoName,
+          head.branch,
+          { base: prBaseBranch, state: "open", headOwner: head.owner },
+        );
+        let pull: { number: number; htmlUrl: string } | undefined = thread.pullRequestNumber && thread.pullRequestUrl
           ? { number: thread.pullRequestNumber, htmlUrl: thread.pullRequestUrl }
-          : await findOpenPullRequest();
-      let status: "succeeded" | "skipped" = "skipped";
-      if (!pull) {
-        const content = operation.pullRequestTitle && operation.pullRequestBody
-          ? { title: operation.pullRequestTitle, body: operation.pullRequestBody }
-          : await generatePullRequestContent({
-              ...metadataContext,
-              baseBranch: prBaseBranch,
-              headBranch: head.reference,
-              commitSummary: pullRequestContext.commitSummary,
-              diffSummary: pullRequestContext.diffSummary,
-              diffPatch: pullRequestContext.diffPatch,
-              template: pullRequestContext.template,
-            });
-        try {
-          pull = await createGithubPullRequest(token, project.repoOwner, project.repoName, {
+          : yield* findOpenPullRequest;
+        let status: "succeeded" | "skipped" = "skipped";
+        if (!pull) {
+          const content = operation.pullRequestTitle && operation.pullRequestBody
+            ? { title: operation.pullRequestTitle, body: operation.pullRequestBody }
+            : yield* edge(() => generatePullRequestContent({
+                ...metadataContext,
+                baseBranch: prBaseBranch,
+                headBranch: head.reference,
+                commitSummary: context.commitSummary,
+                diffSummary: context.diffSummary,
+                diffPatch: context.diffPatch,
+                template: context.template,
+              }));
+          const created = yield* Effect.result(github.createPullRequest(token, project.repoOwner, project.repoName, {
             title: operation.pullRequestTitle ?? content.title,
             head: head.reference,
             base: prBaseBranch,
             body: operation.pullRequestBody ?? content.body,
             draft: operation.pullRequestDraft ?? false,
-          });
-          status = "succeeded";
-        } catch (error) {
-          pull = await findOpenPullRequest();
-          if (!pull) throw error;
+          }));
+          if (created._tag === "Success") {
+            pull = created.success;
+            status = "succeeded";
+          } else {
+            // A request that failed in flight may still have opened the pull request.
+            pull = yield* findOpenPullRequest;
+            if (!pull) return yield* created.failure;
+          }
         }
-      }
-      await convexMutation(api.threads.markPullRequestCreated, {
-        threadId,
-        branch: head.branch,
-        url: pull.htmlUrl,
-        number: pull.number,
-      });
-      return {
-        status,
-        pullRequestNumber: pull.number,
-        pullRequestUrl: pull.htmlUrl,
-        summary: status === "skipped" ? `Found existing pull request #${pull.number}` : `Created pull request #${pull.number}`,
-      };
-    },
-  };
+        yield* convex.mutation(api.threads.markPullRequestCreated, { threadId, branch: head.branch, url: pull.htmlUrl, number: pull.number });
+        return {
+          status,
+          pullRequestNumber: pull.number,
+          pullRequestUrl: pull.htmlUrl,
+          summary: status === "skipped" ? `Found existing pull request #${pull.number}` : `Created pull request #${pull.number}`,
+        };
+      }),
+    };
 
-  try {
-    await executeResumableGitWorkflow({
+    yield* executeResumableGitWorkflow({
       action: operation.requestedAction,
       phaseResults: operation.phaseResults,
       checkpoint: operation,
       handlers,
       toPhaseError,
-      onPhaseStart: async (phase) => {
-        await convexMutation(api.threads.startGitOperationPhase, {
-          threadId,
-          operationId: operation.operationId,
-          phase,
-        });
-      },
-      onPhaseComplete: async (result, checkpoint) => {
-        await convexMutation(api.threads.completeGitOperationPhase, {
-          threadId,
-          operationId: operation.operationId,
-          result,
-          ...checkpoint,
-        });
-      },
-      onPhaseFailure: async (result, failure) => {
-        await convexMutation(api.threads.failGitOperation, {
-          threadId,
-          operationId: operation.operationId,
-          result,
-          failure,
-        });
-        if (failure.phase === "pull_request") {
-          await convexMutation(api.threads.markPullRequestFailed, {
-            threadId,
-            error: failure.message,
-          }).catch((error: unknown) => {
-            console.error("Could not record the pull request failure", error);
-          });
-        }
+      journal: {
+        phaseStarted: (phase) => convex.mutation(api.threads.startGitOperationPhase, { threadId, operationId, phase }),
+        phaseCompleted: (result, checkpoint) =>
+          convex.mutation(api.threads.completeGitOperationPhase, { threadId, operationId, result, ...checkpoint }),
+        phaseFailed: (result, failure) => Effect.gen(function* () {
+          yield* convex.mutation(api.threads.failGitOperation, { threadId, operationId, result, failure });
+          if (failure.phase === "pull_request") {
+            yield* convex.mutation(api.threads.markPullRequestFailed, { threadId, error: failure.message }).pipe(
+              Effect.catch((error) => Effect.logError("Could not record the pull request failure", error)),
+            );
+          }
+        }),
       },
     });
-    await convexMutation(api.threads.completeGitOperation, {
-      threadId,
-      operationId: operation.operationId,
-    });
-    const completed = await convexQuery(api.threads.getGitOperation, {
-      threadId,
-      operationId: operation.operationId,
-    });
-    if (!completed) throw new Error("The completed Git operation could not be loaded.");
+    yield* convex.mutation(api.threads.completeGitOperation, { threadId, operationId });
+    const completed = yield* convex.query(api.threads.getGitOperation, { threadId, operationId });
+    if (!completed) return yield* new GitWorkflowError({ message: "The completed Git operation could not be loaded." });
     return Response.json(operationResponse(completed));
-  } catch (error) {
-    await releaseOperationLease();
-    const latest = await convexQuery(api.threads.getGitOperation, {
-      threadId,
-      operationId: operation.operationId,
-    }).catch(() => null);
-    return failedOperationResponse(
-      operation.operationId,
-      toPhaseError(error, operation.currentPhase ?? "branch"),
-      latest,
-    );
-  }
-}
-
-function beginOperation(threadId: string, projectId: string, input: GitWorkflowRequest) {
-  return convexMutation(api.threads.beginGitOperation, {
-    threadId,
-    projectId,
-    operationId: input.operationId,
-    action: input.action,
-    commitMessage: input.commitMessage,
   });
-}
+
+  return yield* Effect.scoped(workflow).pipe(
+    Effect.catchTag("GitWorkflowNotStarted", (error) => Effect.succeed(failedOperationResponse(operationId, error.failure))),
+    Effect.catch((error) => Effect.gen(function* () {
+      const latest = yield* convex.query(api.threads.getGitOperation, { threadId, operationId }).pipe(
+        Effect.orElseSucceed(() => null),
+      );
+      return failedOperationResponse(operationId, toPhaseError(error, operation.currentPhase ?? "branch"), latest);
+    })),
+  );
+});
 
 /** Fast-forwards the thread branch from its remote while holding the thread's Git lock. */
-export async function pullThreadBranch(options: {
+export const pullThreadBranch = Effect.fn("pullThreadBranch")(function* (options: {
   project: Doc<"projects">;
   thread: Doc<"threads">;
   sandbox: ReadySandbox;
 }) {
   const { project, thread } = options;
-  return withThreadGitMutation({
-    threadId: thread.threadId,
-    action: "pull",
-    run: async () => {
-      const [workspace] = await Promise.all([
-        resolveThreadWorkspace(project.projectId, thread),
-        currentUserGithubToken(),
-      ]);
-      const remote = threadRemote(project, thread);
-      const githubToken = await getGithubRepositoryTokenForFullName(remote.repository);
-      const repo = await openSandboxRepo({ ...options.sandbox, path: workspace.worktreePath });
-      const result = await pullBranch(repo, {
-        branch: workspace.featureBranch,
-        githubToken,
-        target: remote.target,
-      });
-      await convexMutation(api.threads.invalidateGitStatus, {
-        threadId: thread.threadId,
-        reason: "pull_rebase",
-      });
-      return result;
-    },
-  });
-}
+  yield* threadGitLock(thread.threadId, "pull");
+  const [workspace] = yield* Effect.all([
+    resolveThreadWorkspace(project.projectId, thread),
+    currentUserGithubToken,
+  ], { concurrency: "unbounded" });
+  const remote = threadRemote(project, thread);
+  const githubToken = yield* GithubApp.use((app) => app.repositoryTokenForFullName(remote.repository));
+  const repo = yield* openSandboxRepo({ ...options.sandbox, path: workspace.worktreePath });
+  const result = yield* pullBranch(repo, { branch: workspace.featureBranch, githubToken, target: remote.target });
+  yield* ConvexServer.use((convex) => convex.mutation(api.threads.invalidateGitStatus, { threadId: thread.threadId, reason: "pull_rebase" }));
+  return result;
+}, Effect.scoped);

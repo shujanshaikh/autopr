@@ -1,0 +1,177 @@
+import { vi } from "vite-plus/test";
+
+vi.mock("@tanstack/react-start/server-only", () => ({}));
+
+import { Sandboxes, type SandboxHandle, type SdkSandboxHandle } from "@autopr/agent/sandbox";
+import type { Doc } from "@autopr/backend/convex/_generated/dataModel";
+import { assert, describe, it } from "@effect/vitest";
+import { getFunctionName, type FunctionReference } from "convex/server";
+import { Effect, Exit, Layer, Option, Redacted } from "effect";
+import { HttpServerRequest } from "effect/http";
+
+import { ConvexServer } from "./convex-server";
+import { GithubApi } from "./github-api";
+import { GithubAccount, GithubApp } from "./github-oauth-server";
+import { threadGitLock } from "./thread-git-mutation-server";
+import { runThreadGitWorkflow } from "./thread-git-workflow-server";
+import { WorkOSSession } from "./workos-session";
+
+type Answers = Record<string, (args: Record<string, unknown>) => unknown>;
+
+/** Convex answering each function by name from `answers`; every call is recorded. */
+function fakeConvex(answers: Answers) {
+  const calls: Array<{ name: string; args: Record<string, unknown> }> = [];
+  const call = (ref: FunctionReference<"query" | "mutation" | "action">, args: Record<string, unknown>) => Effect.suspend(() => {
+    const name = getFunctionName(ref);
+    calls.push({ name, args });
+    const answer = answers[name];
+    return answer ? Effect.sync(() => answer(args)) : Effect.die(new Error(`Unexpected Convex call ${name}`));
+  });
+  const convex = { query: call, mutation: call, action: call } as unknown as ConvexServer["Service"];
+  return { calls, names: () => calls.map((entry) => entry.name), layer: Layer.succeed(ConvexServer, convex) };
+}
+
+const request = HttpServerRequest.fromWeb(new Request("http://autopr.test/api/project/project-1/thread/thread-1"));
+
+describe("threadGitLock", () => {
+  it.effect("fails with the running action when another operation holds the lock", () => {
+    const convex = fakeConvex({ "threads:beginGitMutation": () => ({ acquired: false, activeAction: "commit_push" }) });
+    return Effect.gen(function* () {
+      const failure = yield* Effect.flip(Effect.scoped(threadGitLock("thread-1", "pull")));
+      assert.strictEqual(failure._tag, "ThreadGitMutationConflictError");
+      assert.deepStrictEqual(convex.names(), ["threads:beginGitMutation"]);
+    }).pipe(Effect.provide(convex.layer), Effect.provideService(HttpServerRequest.HttpServerRequest, request));
+  });
+
+  it.effect("releases the lock when the work under it fails", () => {
+    const convex = fakeConvex({
+      "threads:beginGitMutation": () => ({ acquired: true }),
+      "threads:endGitMutation": () => null,
+    });
+    return Effect.gen(function* () {
+      const exit = yield* Effect.exit(Effect.scoped(Effect.andThen(threadGitLock("thread-1", "rename_branch"), Effect.fail("boom"))));
+      assert.isTrue(Exit.isFailure(exit));
+      assert.deepStrictEqual(convex.names(), ["threads:beginGitMutation", "threads:endGitMutation"]);
+      assert.strictEqual(convex.calls[1]?.args.mutationId, convex.calls[0]?.args.mutationId);
+    }).pipe(Effect.provide(convex.layer), Effect.provideService(HttpServerRequest.HttpServerRequest, request));
+  });
+});
+
+const project = {
+  projectId: "project-1",
+  repoOwner: "acme",
+  repoName: "widget",
+} as Doc<"projects">;
+
+const thread = {
+  threadId: "thread-1",
+  projectId: "project-1",
+  title: "Fix the widget",
+  workspaceMode: "worktree",
+  worktreeStatus: "ready",
+  baseBranch: "main",
+  featureBranch: "autopr/fix-widget",
+  worktreePath: "/home/.autopr/worktrees/widget/fix-widget",
+} as Doc<"threads">;
+
+const operation = {
+  operationId: "operation-1",
+  requestedAction: "commit",
+  status: "running",
+  phaseResults: [],
+} as unknown as Doc<"gitOperations">;
+
+/** A sandbox whose worktree is on `branch`. */
+function sandboxOnBranch(branch: string) {
+  const sdk = {
+    run: async (command: string) => ({
+      exitCode: 0,
+      stdout: command === "git branch --show-current" ? `${branch}\n` : command === "git rev-parse HEAD" ? "abc\n" : "",
+    }),
+  } as unknown as SdkSandboxHandle;
+  const sandbox = { provider: "daytona", id: "sandbox-1" } as SandboxHandle;
+  return Layer.mock(Sandboxes)({ connect: () => Effect.succeed({ sandbox, sdk }) });
+}
+
+/** The workflow's services, signed in as `user` (or signed out) over `convex`. */
+const workflowLayer = (convex: Layer.Layer<ConvexServer>, user: Option.Option<{ email: string }>, sandboxes: Layer.Layer<Sandboxes>) =>
+  Layer.mergeAll(
+    convex,
+    sandboxes,
+    WorkOSSession.layerTest(Option.map(user, (signedIn) => ({
+      user: { id: "user-1", firstName: "Ada", lastName: "Lovelace", ...signedIn } as never,
+      accessToken: Redacted.make("access-token"),
+      sessionId: "session-1",
+    }))),
+    Layer.mock(GithubApi)({}),
+    Layer.mock(GithubApp)({}),
+    Layer.mock(GithubAccount)({}),
+  );
+
+const runCommit = runThreadGitWorkflow({
+  request: new Request("http://autopr.test/api/project/project-1/thread/thread-1", { method: "POST" }),
+  project,
+  thread,
+  sandbox: { sandboxId: "sandbox-1", sandboxProvider: "daytona" },
+  input: { operationId: "operation-1", action: "commit" },
+}).pipe(Effect.provideService(HttpServerRequest.HttpServerRequest, request));
+
+describe("runThreadGitWorkflow", () => {
+  it.effect("records a failure before the first phase and releases the operation lease", () => {
+    const convex = fakeConvex({
+      "threads:beginGitOperation": () => ({ acquired: true, operation }),
+      "threads:failGitOperation": () => null,
+      "threads:releaseGitOperationLease": () => null,
+    });
+    return Effect.gen(function* () {
+      const response = yield* runCommit;
+      assert.strictEqual(response.status, 500);
+      const body = yield* Effect.promise(() => response.json());
+      assert.strictEqual(body.error.code, "UNAUTHORIZED");
+      assert.isUndefined(body.operation);
+      assert.deepStrictEqual(convex.names(), [
+        "threads:beginGitOperation",
+        "threads:failGitOperation",
+        "threads:releaseGitOperationLease",
+      ]);
+      assert.deepInclude(convex.calls[1]?.args.failure, { phase: "validate" });
+    }).pipe(Effect.provide(workflowLayer(convex.layer, Option.none(), Layer.mock(Sandboxes)({}))));
+  });
+
+  it.effect("records a failing phase, releases the lease, and answers with the latest operation", () => {
+    const convex = fakeConvex({
+      "threads:beginGitOperation": () => ({ acquired: true, operation }),
+      "threads:startGitOperationPhase": () => null,
+      "threads:failGitOperation": () => null,
+      "threads:releaseGitOperationLease": () => null,
+      "threads:getGitOperation": () => ({ ...operation, status: "failed" }),
+    });
+    return Effect.gen(function* () {
+      const response = yield* runCommit;
+      assert.strictEqual(response.status, 500);
+      const body = yield* Effect.promise(() => response.json());
+      assert.strictEqual(body.error.code, "BRANCH_MISMATCH");
+      assert.isFalse(body.error.retryable);
+      assert.strictEqual(body.operation.status, "failed");
+      assert.deepStrictEqual(convex.names(), [
+        "threads:beginGitOperation",
+        "threads:startGitOperationPhase",
+        "threads:failGitOperation",
+        "threads:releaseGitOperationLease",
+        "threads:getGitOperation",
+      ]);
+    }).pipe(Effect.provide(workflowLayer(convex.layer, Option.some({ email: "ada@example.com" }), sandboxOnBranch("main"))));
+  });
+
+  it.effect("answers a held lock without starting an operation", () => {
+    const convex = fakeConvex({
+      "threads:beginGitOperation": () => ({ acquired: false, reason: "conflict", activeAction: "pull" }),
+    });
+    return Effect.gen(function* () {
+      const response = yield* runCommit;
+      assert.strictEqual(response.status, 409);
+      assert.strictEqual((yield* Effect.promise(() => response.json())).code, "GIT_OPERATION_CONFLICT");
+      assert.deepStrictEqual(convex.names(), ["threads:beginGitOperation"]);
+    }).pipe(Effect.provide(workflowLayer(convex.layer, Option.none(), Layer.mock(Sandboxes)({}))));
+  });
+});

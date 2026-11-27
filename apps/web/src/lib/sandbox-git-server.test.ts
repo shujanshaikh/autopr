@@ -1,129 +1,169 @@
-import { beforeEach, describe, expect, it, vi } from "vite-plus/test";
-
-const mocks = vi.hoisted(() => ({
-  createSandbox: vi.fn(),
-  deleteSandbox: vi.fn(),
-}));
+import { vi } from "vite-plus/test";
 
 vi.mock("@tanstack/react-start/server-only", () => ({}));
-vi.mock("#/lib/legacy-server-adapters", () => ({ convexMutation: vi.fn() }));
-vi.mock("@autopr/agent/sandbox", async (importOriginal) => ({
-  ...await importOriginal<typeof import("@autopr/agent/sandbox")>(),
-  createSandbox: mocks.createSandbox,
-  deleteSandbox: mocks.deleteSandbox,
-}));
+
+import {
+  SandboxError,
+  Sandboxes,
+  SandboxProviderFailure,
+  SandboxRefused,
+  type SandboxHandle,
+  type SandboxRuntime,
+  type SdkSandboxHandle,
+} from "@autopr/agent/sandbox";
+import { assert, describe, it } from "@effect/vitest";
+import { Effect, Layer, Redacted } from "effect";
 
 import {
   commitStagedChanges,
   createProjectSandbox,
+  inspectRepo,
   openSandboxRepo,
+  openStartedSandboxRepo,
   prepareCommit,
   pushBranchIfNeeded,
   renameBranch,
-  SandboxGitCommandError,
-  withEphemeralGitAuth,
 } from "./sandbox-git-server";
 
 const worktree = "/home/.autopr/worktrees/autopr/thread-1";
 
 type Reply = { exitCode?: number; stdout?: string; stderr?: string };
 
-/** A sandbox whose commands answer from `reply` and are recorded with their working directory. */
+const refused = (operation: string) =>
+  Effect.fail(new SandboxError({ provider: "daytona", reason: new SandboxRefused({ message: `${operation} is not faked.` }) }));
+
+/**
+ * A sandbox whose commands answer from `reply`. Commands are recorded with
+ * their working directory and without the env exports Sandbox SDK prepends.
+ */
 function fakeSandbox(reply: (command: string) => Reply = () => ({})) {
   const commands: Array<{ command: string; cwd: string }> = [];
   const uploaded = new Map<string, string>();
+  const removed: Array<{ path: string; recursive?: boolean }> = [];
+  const deleted: Array<{ provider: string; sandboxId: string }> = [];
+  let failRemove = false;
+  const answer = (command: string, cwd: string) => {
+    const bare = command.replace(/^(export [A-Za-z_]+='[^']*'; )+/, "");
+    commands.push({ command: bare, cwd });
+    const { exitCode = 0, stdout = "", stderr = "" } = reply(bare);
+    return { exitCode, stdout, stderr };
+  };
+  const sdk = {
+    run: async (command: string, options: { cwd: string }) => answer(command, options.cwd),
+    files: {
+      write: async (path: string, data: string) => {
+        uploaded.set(path, data);
+      },
+      remove: async (path: string, options?: { recursive?: boolean }) => {
+        if (failRemove) throw new Error("cleanup denied");
+        removed.push({ path, recursive: options?.recursive });
+      },
+    },
+  } as unknown as SdkSandboxHandle;
   const runtime = {
-    process: { executeCommand: vi.fn().mockResolvedValue({ exitCode: 0 }) },
-    fs: {
-      uploadFile: vi.fn(async (content: Uint8Array, path: string) => {
-        uploaded.set(path, Buffer.from(content).toString("utf8"));
-      }),
-      deleteFile: vi.fn().mockResolvedValue(undefined),
+    process: {
+      executeCommand: async (command: string, cwd: string) => {
+        const { exitCode, stdout } = answer(command, cwd);
+        return { exitCode, result: stdout };
+      },
+    },
+  } as unknown as SandboxRuntime;
+  const handle = (provider: SandboxHandle["provider"] = "daytona"): SandboxHandle =>
+    ({ provider, id: "sandbox-1", name: undefined, snapshot: undefined, desktop: undefined, runtime });
+
+  const layer = (options: { connect?: boolean } = {}) => Layer.succeed(Sandboxes, Sandboxes.of({
+    create: () => refused("create"),
+    start: () => refused("start"),
+    stop: () => refused("stop"),
+    status: () => refused("status"),
+    inspect: (target) => Effect.succeed(handle(target.provider)),
+    delete: (target) => Effect.sync(() => {
+      deleted.push(target);
+    }),
+    connect: (target) => options.connect === false
+      ? refused("connect")
+      : Effect.succeed({ sandbox: handle(target.provider), sdk }),
+    session: () => refused("session"),
+  }));
+  return {
+    commands,
+    uploaded,
+    removed,
+    deleted,
+    layer,
+    failRemoves: () => {
+      failRemove = true;
     },
   };
-  const sandbox = {
-    id: "sandbox-1",
-    runtime,
-    run: vi.fn(async (command: string, options: { cwd: string }) => {
-      commands.push({ command, cwd: options.cwd });
-      const { exitCode = 0, stdout = "", stderr = "" } = reply(command);
-      return { ok: exitCode === 0, exitCode, stdout, stderr };
-    }),
-  };
-  mocks.createSandbox.mockResolvedValue(sandbox);
-  return { commands, runtime, uploaded };
 }
 
-function openWorktree() {
-  return openSandboxRepo({ sandboxId: "sandbox-1", sandboxProvider: "daytona", path: worktree });
-}
-
-beforeEach(() => {
-  vi.clearAllMocks();
-});
+const openWorktree = openSandboxRepo({ sandboxId: "sandbox-1", sandboxProvider: "daytona", path: worktree });
 
 describe("sandbox commits", () => {
-  it("stages linked-worktree changes with the Git CLI inside the worktree", async () => {
-    const { commands } = fakeSandbox((command) => {
+  it.effect("stages linked-worktree changes with the Git CLI inside the worktree", () => {
+    const sandbox = fakeSandbox((command) => {
       if (command === "git status --porcelain") return { stdout: " M apps/web/src/app.tsx\n" };
       if (command === "git branch --show-current") return { stdout: "autopr/fix-git-actions\n" };
       return {};
     });
-
-    await expect(prepareCommit(await openWorktree())).resolves.toMatchObject({
-      branch: "autopr/fix-git-actions",
-      status: "M apps/web/src/app.tsx",
-    });
-    expect(commands).toContainEqual({ command: "git add --all -- .", cwd: worktree });
+    return Effect.gen(function* () {
+      const prepared = yield* prepareCommit(yield* openWorktree);
+      assert.strictEqual(prepared.branch, "autopr/fix-git-actions");
+      assert.strictEqual(prepared.status, "M apps/web/src/app.tsx");
+      assert.deepInclude(sandbox.commands, { command: "git add --all -- .", cwd: worktree });
+    }).pipe(Effect.provide(sandbox.layer()));
   });
 
-  it("restages before committing so a resumed operation repairs an older index", async () => {
-    const { commands } = fakeSandbox((command) => {
+  it.effect("restages before committing so a resumed operation repairs an older index", () => {
+    const sandbox = fakeSandbox((command) => {
       if (command === "git branch --show-current") return { stdout: "autopr/fix-git-actions\n" };
       if (command === "git diff --cached --name-only") return { stdout: "apps/web/src/app.tsx\n" };
       if (command === "git rev-parse HEAD") return { stdout: `${"b".repeat(40)}\n` };
       return {};
     });
+    return Effect.gen(function* () {
+      const committed = yield* commitStagedChanges(yield* openWorktree, {
+        commitMessage: "fix(web): repair worktree commits",
+        authorName: "Ada Lovelace",
+        authorEmail: "ada@example.com",
+      });
+      assert.strictEqual(committed.branch, "autopr/fix-git-actions");
+      assert.strictEqual(committed.commitSha, "b".repeat(40));
 
-    await expect(commitStagedChanges(await openWorktree(), {
-      commitMessage: "fix(web): repair worktree commits",
-      authorName: "Ada Lovelace",
-      authorEmail: "ada@example.com",
-    })).resolves.toMatchObject({ branch: "autopr/fix-git-actions", commitSha: "b".repeat(40) });
-
-    const order = commands.map(({ command }) => command.split(" ").slice(0, 2).join(" "));
-    expect(order.indexOf("git add")).toBeGreaterThanOrEqual(0);
-    expect(order.indexOf("git add")).toBeLessThan(order.findIndex((command) => command === "git -c"));
+      const order = sandbox.commands.map(({ command }) => command.split(" ").slice(0, 2).join(" "));
+      assert.isAtLeast(order.indexOf("git add"), 0);
+      assert.isBelow(order.indexOf("git add"), order.indexOf("git -c"));
+    }).pipe(Effect.provide(sandbox.layer()));
   });
 });
 
 describe("branch naming", () => {
-  it("renames a temporary branch to a name no local or remote branch uses", async () => {
-    const { commands } = fakeSandbox((command) => {
+  it.effect("renames a temporary branch to a name no local or remote branch uses", () => {
+    const sandbox = fakeSandbox((command) => {
       if (command === "git branch --show-current") return { stdout: "autopr/new-thread-8a581f31e2\n" };
       if (command.startsWith("git for-each-ref")) return { stdout: "main\nautopr/new-thread-8a581f31e2\n" };
-      if (command.startsWith("git ls-remote")) {
-        return { stdout: `${"a".repeat(40)}\trefs/heads/autopr/fix-git-actions\n` };
-      }
+      if (command.startsWith("git ls-remote")) return { stdout: `${"a".repeat(40)}\trefs/heads/autopr/fix-git-actions\n` };
       return {};
     });
-
-    await expect(renameBranch(await openWorktree(), {
-      expectedBranch: "autopr/new-thread-8a581f31e2",
-      preferredBranch: "autopr/fix-git-actions",
-      githubToken: "secret-token",
-    })).resolves.toEqual({ branch: "autopr/fix-git-actions-2" });
-    expect(commands.at(-1)).toEqual({
-      command: "git branch -m -- 'autopr/new-thread-8a581f31e2' 'autopr/fix-git-actions-2'",
-      cwd: worktree,
-    });
+    return Effect.gen(function* () {
+      const renamed = yield* renameBranch(yield* openWorktree, {
+        expectedBranch: "autopr/new-thread-8a581f31e2",
+        preferredBranch: "autopr/fix-git-actions",
+        githubToken: Redacted.make("secret-token"),
+      });
+      assert.deepStrictEqual(renamed, { branch: "autopr/fix-git-actions-2" });
+      assert.deepStrictEqual(sandbox.commands.at(-1), {
+        command: "git branch -m -- 'autopr/new-thread-8a581f31e2' 'autopr/fix-git-actions-2'",
+        cwd: worktree,
+      });
+    }).pipe(Effect.provide(sandbox.layer()));
   });
 });
 
 describe("push", () => {
-  it("keeps the GitHub token out of push diagnostics", async () => {
+  it.effect("keeps the GitHub token out of push diagnostics", () => {
     const token = "ghs_secretsecretsecretsecretsecret";
-    fakeSandbox((command) => {
+    const sandbox = fakeSandbox((command) => {
       if (command === "git branch --show-current") return { stdout: "autopr/fix\n" };
       if (command === "git rev-parse HEAD") return { stdout: `${"c".repeat(40)}\n` };
       if (command.startsWith("git push")) {
@@ -131,49 +171,92 @@ describe("push", () => {
       }
       return {};
     });
+    return Effect.gen(function* () {
+      const failure = yield* Effect.flip(pushBranchIfNeeded(yield* openWorktree, { githubToken: Redacted.make(token) }));
+      assert.strictEqual(failure._tag, "SandboxGitCommandError");
+      assert.notInclude(failure._tag === "SandboxGitCommandError" ? failure.diagnostics ?? "" : "", token);
+    }).pipe(Effect.provide(sandbox.layer()));
+  });
+});
 
-    const failure = await pushBranchIfNeeded(await openWorktree(), { githubToken: token }).catch((error: unknown) => error);
-    expect(failure).toBeInstanceOf(SandboxGitCommandError);
-    expect((failure as SandboxGitCommandError).diagnostics).not.toContain(token);
+describe("passive reads", () => {
+  it.effect("inspect the sandbox without connecting to it", () => {
+    const sandbox = fakeSandbox((command) => {
+      if (command === "git branch --show-current") return { stdout: "main\n" };
+      if (command === "git rev-parse HEAD") return { stdout: `${"d".repeat(40)}\n` };
+      return {};
+    });
+    return Effect.gen(function* () {
+      const repo = yield* openStartedSandboxRepo({ sandboxId: "sandbox-1", sandboxProvider: "e2b", path: worktree });
+      assert.deepStrictEqual(yield* inspectRepo(repo), { branch: "main", commitSha: "d".repeat(40), hasChanges: false });
+    }).pipe(Effect.provide(sandbox.layer({ connect: false })));
   });
 });
 
 describe("project sandbox creation", () => {
-  it.each(["daytona", "e2b"] as const)("deletes the unbound %s sandbox when cloning fails", async (sandboxProvider) => {
-    fakeSandbox((command) => command.startsWith("git clone")
-      ? { exitCode: 128, stderr: "Repository not found" }
-      : {});
+  const create = (repoName: string, sandboxProvider: "daytona" | "e2b") => createProjectSandbox({
+    projectId: "project-1",
+    cloneUrl: `https://github.com/owner/${repoName}.git`,
+    githubToken: Redacted.make("test-token"),
+    branch: "main",
+    repoName,
+    sandboxProvider,
+  });
 
-    await expect(createProjectSandbox({
-      projectId: "project-1",
-      cloneUrl: "https://github.com/owner/repo.git",
-      githubToken: "test-token",
-      branch: "main",
-      repoName: "repo",
-      sandboxProvider,
-    })).rejects.toThrow("Could not clone the selected repository");
-    expect(mocks.deleteSandbox).toHaveBeenCalledWith("sandbox-1", sandboxProvider);
+  it.effect.each(["daytona", "e2b"] as const)("deletes the unbound %s sandbox when cloning fails", (sandboxProvider) => {
+    const sandbox = fakeSandbox((command) => command.startsWith("git clone") ? { exitCode: 128, stderr: "Repository not found" } : {});
+    return Effect.gen(function* () {
+      const failure = yield* Effect.flip(create("repo", sandboxProvider));
+      assert.strictEqual(failure.message, "Could not clone the selected repository.");
+      assert.deepStrictEqual(sandbox.deleted, [{ provider: sandboxProvider, sandboxId: "sandbox-1" }]);
+    }).pipe(Effect.provide(sandbox.layer()));
+  });
+
+  it.effect("fails before creating a sandbox when the repository name has no usable characters", () => {
+    const sandbox = fakeSandbox();
+    return Effect.gen(function* () {
+      const failure = yield* Effect.flip(create("---", "daytona"));
+      assert.strictEqual(failure.message, "Repository name resolved to an empty sandbox directory.");
+      assert.deepStrictEqual(sandbox.commands, []);
+    }).pipe(Effect.provide(sandbox.layer({ connect: false })));
   });
 });
 
-describe("withEphemeralGitAuth", () => {
-  it("keeps the token out of the Git process environment and removes the helper", async () => {
-    const { runtime, uploaded } = fakeSandbox();
+describe("ephemeral Git credentials", () => {
+  it.effect("keep the token out of the Git process environment and are removed afterwards", () => {
+    const sandbox = fakeSandbox();
     const token = "test-token-must-not-be-in-proc-environ";
+    return Effect.gen(function* () {
+      const repo = yield* openWorktree;
+      const env = yield* repo.withGitAuth(Redacted.make(token), Effect.succeed);
 
-    const env = await withEphemeralGitAuth(runtime as never, token, async (gitEnv) => gitEnv);
-
-    expect(JSON.stringify(env)).not.toContain(token);
-    expect(env).toMatchObject({ GIT_TERMINAL_PROMPT: "0" });
-    expect([...uploaded.values()]).toContain(token);
-    expect(runtime.fs.deleteFile).toHaveBeenCalledWith(expect.stringMatching(/^\/tmp\/autopr-git-auth-/), true);
+      assert.notInclude(JSON.stringify(env), token);
+      assert.strictEqual(env.GIT_TERMINAL_PROMPT, "0");
+      assert.include([...sandbox.uploaded.values()], token);
+      assert.strictEqual(sandbox.removed.length, 1);
+      assert.match(sandbox.removed[0]!.path, /^\/tmp\/autopr-git-auth-/);
+      assert.isTrue(sandbox.removed[0]!.recursive);
+    }).pipe(Effect.provide(sandbox.layer()));
   });
 
-  it("reports a credential-cleanup failure", async () => {
-    const { runtime } = fakeSandbox();
-    runtime.fs.deleteFile.mockRejectedValue(new Error("cleanup denied"));
+  it.effect("fail the operation when they cannot be removed", () => {
+    const sandbox = fakeSandbox();
+    sandbox.failRemoves();
+    return Effect.gen(function* () {
+      const repo = yield* openWorktree;
+      const failure = yield* Effect.flip(repo.withGitAuth(Redacted.make("secret-token"), () => Effect.succeed("done")));
+      assert.strictEqual(failure.message, "Could not remove temporary Git credentials.");
+    }).pipe(Effect.provide(sandbox.layer()));
+  });
 
-    await expect(withEphemeralGitAuth(runtime as never, "secret-token", async () => "done"))
-      .rejects.toThrow("Could not remove temporary Git credentials");
+  it.effect("are removed when the operation fails", () => {
+    const sandbox = fakeSandbox();
+    return Effect.gen(function* () {
+      const repo = yield* openWorktree;
+      const failure = yield* Effect.flip(repo.withGitAuth(Redacted.make("secret-token"), () =>
+        Effect.fail(new SandboxError({ provider: "daytona", reason: new SandboxProviderFailure({ message: "fetch failed" }) }))));
+      assert.strictEqual(failure.message, "fetch failed");
+      assert.strictEqual(sandbox.removed.length, 1);
+    }).pipe(Effect.provide(sandbox.layer()));
   });
 });
