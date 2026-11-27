@@ -7,6 +7,11 @@ import type { Doc } from "@autopr/backend/convex/_generated/dataModel";
 import { describe, expect, it } from "@effect/vitest";
 import { getFunctionName, type FunctionReference } from "convex/server";
 import { Effect, Layer, Option } from "effect";
+import { spawnSync } from "node:child_process";
+import { mkdtempSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { afterAll } from "vite-plus/test";
 import { HttpServerRequest } from "effect/http";
 
 import { ConvexServer } from "./convex-server";
@@ -40,7 +45,7 @@ const deleted = {
 
 const recreated = { ...deleted, sandboxId: "machine-2", sandboxSync: "restore" } as Doc<"threads">;
 
-function harness(options: { pushed: boolean; fetchFails?: boolean }) {
+function harness(options: { pushed: boolean; fetchFails?: boolean; claimed?: boolean; run?: (command: string, cwd?: string) => Promise<unknown> }) {
   const commands: string[] = [];
   const convexCalls: Array<{ name: string; args: Record<string, unknown> }> = [];
   let current = deleted;
@@ -54,6 +59,8 @@ function harness(options: { pushed: boolean; fetchFails?: boolean }) {
       return { workspaceMode: "worktree", baseBranch: "main", featureBranch: "autopr/fix", worktreePath: "/home/widget", headSha: "base" };
     },
     "threads:get": () => current,
+    "threads:claimThreadMachineSync": () => !options.claimed,
+    "threads:releaseThreadMachineSync": () => null,
     "threads:completeThreadMachineSync": () => null,
   };
   const call = (ref: FunctionReference<"query" | "mutation" | "action">, args: Record<string, unknown>) => Effect.suspend(() => {
@@ -63,7 +70,7 @@ function harness(options: { pushed: boolean; fetchFails?: boolean }) {
     return answer ? Effect.sync(() => answer(args)) : Effect.die(new Error(`Unexpected Convex call ${name}`));
   });
   const sdk = {
-    run: async (raw: string) => {
+    run: options.run ?? (async (raw: string) => {
       const command = raw.replace(/^export GIT_TERMINAL_PROMPT='0'; /, "");
       commands.push(command);
       if (command.startsWith("git ls-remote")) return { exitCode: 0, stdout: options.pushed ? "f00\trefs/heads/autopr/fix\n" : "" };
@@ -73,7 +80,7 @@ function harness(options: { pushed: boolean; fetchFails?: boolean }) {
       if (command.includes("@{upstream}")) return options.pushed ? { exitCode: 0, stdout: "origin/autopr/fix\n" } : { exitCode: 128, stdout: "" };
       if (command.startsWith("git rev-parse --verify --quiet")) return { exitCode: 0, stdout: "f00ba12f00\n" };
       return { exitCode: 0, stdout: "" };
-    },
+    }),
   } as unknown as SdkSandboxHandle;
   const sandbox = { provider: "daytona", id: "machine-2" } as SandboxHandle;
   const layer = Layer.mergeAll(
@@ -123,6 +130,54 @@ describe("prepareThreadMachine", () => {
 
       expect(error).toMatchObject({ code: "THREAD_MACHINE_RESTORE_FAILED", status: 409 });
       expect(convexCalls.map((entry) => entry.name)).not.toContain("threads:completeThreadMachineSync");
+      expect(convexCalls.map((entry) => entry.name)).toContain("threads:releaseThreadMachineSync");
     }).pipe(Effect.provide(layer));
   });
+
+  it.effect("does not let a second request reset a branch that another request is restoring", () => {
+    const { commands, layer } = harness({ pushed: true, claimed: true });
+    return Effect.gen(function* () {
+      const error = yield* Effect.flip(prepareThreadMachine(project, deleted));
+
+      expect(error).toMatchObject({ code: "THREAD_MACHINE_RESTORING" });
+      expect(commands).toEqual([]);
+    }).pipe(Effect.provide(layer));
+  });
+
+  it.effect("restores and tracks a pushed branch in a real single-branch clone", () => {
+    const root = mkdtempSync(join(tmpdir(), "autopr-restore-"));
+    roots.push(root);
+    const git = (cwd: string, args: string) => {
+      const result = spawnSync("bash", ["-c", `git ${args}`], { cwd, encoding: "utf8" });
+      if (result.status !== 0) throw new Error(result.stderr);
+      return result.stdout.trim();
+    };
+    git(root, "init -q --bare -b main origin.git");
+    git(root, "clone -q origin.git seed");
+    const seed = join(root, "seed");
+    git(seed, "-c user.name=a -c user.email=a@a commit -q --allow-empty -m base && git push -q origin HEAD:main");
+    git(seed, "checkout -q -b autopr/fix && git -c user.name=a -c user.email=a@a commit -q --allow-empty -m work && git push -q origin autopr/fix");
+    const pushedSha = git(seed, "rev-parse HEAD");
+    git(root, "clone -q --single-branch --branch main origin.git widget");
+    const clone = join(root, "widget");
+    const run = async (command: string) => {
+      const result = spawnSync("bash", ["-c", command], { cwd: clone, encoding: "utf8" });
+      return { exitCode: result.status, stdout: result.stdout, stderr: result.stderr, output: result.stdout + result.stderr };
+    };
+    const { convexCalls, layer } = harness({ pushed: true, run });
+    return Effect.gen(function* () {
+      yield* prepareThreadMachine(project, deleted);
+
+      expect(git(clone, "rev-parse HEAD")).toBe(pushedSha);
+      expect(git(clone, "rev-parse --abbrev-ref '@{upstream}'")).toBe("origin/autopr/fix");
+      expect(convexCalls.find((entry) => entry.name === "threads:completeThreadMachineSync")?.args).toMatchObject({
+        headSha: pushedSha, upstreamBranch: "origin/autopr/fix",
+      });
+    }).pipe(Effect.provide(layer));
+  });
+});
+
+const roots: string[] = [];
+afterAll(() => {
+  for (const root of roots) rmSync(root, { recursive: true, force: true });
 });

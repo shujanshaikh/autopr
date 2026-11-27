@@ -16,7 +16,12 @@ import {
   sandboxSecretValidator,
   sandboxStatusValidator,
 } from "./lib/sandboxProvider";
-import { setupSnapshotValidator, threadOwnsMachine } from "./lib/threadMachine";
+import {
+  SETUP_SNAPSHOT_CHECK_INTERVAL_MS,
+  setupSnapshotValidator,
+  threadMachineRestoring,
+  threadOwnsMachine,
+} from "./lib/threadMachine";
 import { requireDemoAllowed } from "./lib/userSettings";
 
 const SANDBOX_ENVIRONMENT_LOCK_MS = 10 * 60_000;
@@ -421,6 +426,12 @@ export const getDesktopSandboxInternal = internalQuery({
     const thread = await ownedThreadMachine(ctx, project, args.threadId, args.authorId);
     if (thread) {
       if (!thread.sandboxId) throw new ConvexError({ code: "THREAD_MACHINE_NOT_READY" });
+      if (threadMachineRestoring(thread)) {
+        throw new ConvexError({
+          code: "THREAD_MACHINE_RESTORING",
+          message: "This thread's new machine is waiting for its branch to be restored. Send a message to finish.",
+        });
+      }
       return {
         sandboxId: thread.sandboxId,
         sandboxProvider: resolvedSandboxProvider(thread.sandboxProvider ?? project.sandboxProvider),
@@ -645,6 +656,7 @@ export const claimSetupSnapshotBuildInternal = internalMutation({
     const project = await requireOwnedProject(ctx, args.projectId, args.authorId);
     const now = Date.now();
     if (project.setupSnapshotBuild && now - project.setupSnapshotBuild.startedAt < SETUP_SNAPSHOT_BUILD_LEASE_MS) return false;
+    if (project.setupSnapshotCheckedAt && now - project.setupSnapshotCheckedAt < SETUP_SNAPSHOT_CHECK_INTERVAL_MS) return false;
     await ctx.db.patch(project._id, { setupSnapshotBuild: { attemptId: args.attemptId, startedAt: now } });
     return true;
   },
@@ -684,6 +696,11 @@ export const getSetupSnapshotSourceInternal = internalQuery({
       repoName: project.repoName,
       sandboxWorkDir: project.sandboxWorkDir,
       setupSnapshot: project.setupSnapshot,
+      baseBusy: (await ctx.db
+        .query("threads")
+        .withIndex("by_project", (q) => q.eq("projectId", project.projectId))
+        .collect())
+        .some((thread) => thread.isLive && !threadOwnsMachine(thread)),
     };
   },
 });

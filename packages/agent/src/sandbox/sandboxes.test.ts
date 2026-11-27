@@ -133,6 +133,20 @@ describe("Sandboxes on Daytona", () => {
     }));
   }).pipe(Effect.provide(testLayer())));
 
+  it.effect("stops a Daytona container before taking a cold setup snapshot", () => Effect.gen(function* () {
+    vi.resetAllMocks();
+    const base = { ...daytonaSandbox("base", { state: "started" }), createSnapshot: vi.fn() };
+    base.stop.mockImplementation(async () => {
+      base.state = "stopped";
+    });
+    client.get.mockResolvedValue(base);
+
+    const id = yield* Sandboxes.use((sandboxes) => sandboxes.snapshot({ provider: "daytona", sandboxId: "base" }, "autopr-setup-p1-1"));
+
+    assert.strictEqual(id, "autopr-setup-p1-1");
+    expect(base.stop.mock.invocationCallOrder[0]).toBeLessThan(base.createSnapshot.mock.invocationCallOrder[0]!);
+  }).pipe(Effect.provide(testLayer())));
+
   it.effect("forks the base machine and sets the fork's auto-delete", () => Effect.gen(function* () {
     vi.resetAllMocks();
     const forked = { ...daytonaSandbox("fork-1", { state: "started" }), setAutoDeleteInterval: vi.fn() };

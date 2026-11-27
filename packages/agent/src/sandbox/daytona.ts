@@ -298,7 +298,9 @@ export class DaytonaSandboxes extends Context.Service<DaytonaSandboxes, SandboxD
       return daytonaHandle(forked);
     });
 
-    const takeSnapshot = Effect.fn("DaytonaSandboxes.snapshot")(function* ({ sandboxId }: SandboxTarget, name: string) {
+    const takeSnapshot = Effect.fn("DaytonaSandboxes.snapshot")(function* (target: SandboxTarget, name: string) {
+      const { sandboxId } = target;
+      yield* stop(target);
       const sandbox = yield* get(sandboxId);
       yield* daytonaCall(sandboxId, () => sandbox.createSnapshot(name, SANDBOX_SNAPSHOT_TIMEOUT_SECONDS));
       return name;

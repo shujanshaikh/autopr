@@ -3,12 +3,15 @@ import { describe, expect, it } from "vite-plus/test";
 import { hashAgentPersistenceToken } from "./lib/agentPersistence";
 import { fakeDb, handlerOf } from "./lib/fakeDb.test-helper";
 import { THREAD_MACHINE_IDLE_DELETE_MS, threadMachineContext, threadSandboxTarget, usableSetupSnapshot } from "./lib/threadMachine";
-import { getDesktopSandboxInternal, updateSandboxRuntimeStatusInternal } from "./projects";
+import { claimSetupSnapshotBuildInternal, getDesktopSandboxInternal, updateSandboxRuntimeStatusInternal } from "./projects";
 import {
+  claimIdleThreadMachineDeletionInternal,
+  claimThreadMachineSync,
   completeThreadMachineSync,
   listIdleThreadMachinesInternal,
   markSandboxAwakeFromAgentInternal,
   markThreadMachineDeletedInternal,
+  touchThreadMachineInternal,
 } from "./threads";
 
 const project = { projectId: "project-1", authorId: "owner", sandboxStatus: "ready", sandboxId: "base-1", sandboxProvider: "e2b", repoName: "app" };
@@ -88,5 +91,33 @@ describe("thread machine state", () => {
     expect(thread()).toMatchObject({ sandboxSync: "base" });
     await handlerOf(completeThreadMachineSync)(ctx, { threadId: "thread-1", sandboxId: "machine-1", headSha: "def456" });
     expect(thread()).toMatchObject({ sandboxSync: undefined, headSha: "def456" });
+  });
+
+  it("does not delete an idle machine that woke up after the cron listed it", async () => {
+    const idleSince = Date.now() - THREAD_MACHINE_IDLE_DELETE_MS;
+    const { ctx, thread } = await context([{ ...machineThread, sandboxLastActiveAt: idleSince - 1 }]);
+    await handlerOf(touchThreadMachineInternal)(ctx, { threadId: "thread-1", sandboxId: "machine-1" });
+    expect(await handlerOf(claimIdleThreadMachineDeletionInternal)(ctx, { threadId: "thread-1", sandboxId: "machine-1", idleSince })).toBe(false);
+    expect(thread()).toMatchObject({ sandboxId: "machine-1" });
+  });
+
+  it("forgets an idle machine before deleting it, so a turn starting meanwhile gets a new one", async () => {
+    const idleSince = Date.now() - THREAD_MACHINE_IDLE_DELETE_MS;
+    const { ctx, thread } = await context([{ ...machineThread, sandboxLastActiveAt: idleSince - 1 }]);
+    expect(await handlerOf(claimIdleThreadMachineDeletionInternal)(ctx, { threadId: "thread-1", sandboxId: "machine-1", idleSince })).toBe(true);
+    expect(thread()).toMatchObject({ sandboxId: undefined, worktreeStatus: "pending" });
+  });
+
+  it("lets only one request restore a recreated machine's branch at a time", async () => {
+    const { ctx } = await context([{ ...machineThread, sandboxSync: "restore" }]);
+    const claim = handlerOf(claimThreadMachineSync);
+    expect(await claim(ctx, { threadId: "thread-1", sandboxId: "machine-1" })).toBe(true);
+    expect(await claim(ctx, { threadId: "thread-1", sandboxId: "machine-1" })).toBe(false);
+  });
+
+  it("builds the setup snapshot at most once an hour, even after a failed attempt", async () => {
+    const { db } = fakeDb({ projects: [{ ...project, setupSnapshotCheckedAt: Date.now() - 1_000 }] });
+    const ctx = { db, auth: { getUserIdentity: async () => ({ subject: "owner" }) } };
+    expect(await handlerOf(claimSetupSnapshotBuildInternal)(ctx, { authorId: "owner", projectId: "project-1", attemptId: "a" })).toBe(false);
   });
 });

@@ -49,9 +49,19 @@ function safeIdentifier(value: string, fallback: string) {
   return normalized || fallback;
 }
 
+function threadBranchSuffix(threadId: string) {
+  return safeIdentifier(threadId, "thread").replace(/^thread-/, "").slice(-10) || "thread";
+}
+
+export function threadScopedBranch(branch: string, threadId: string) {
+  const suffix = threadBranchSuffix(threadId);
+  if (branch.endsWith(`-${suffix}`)) return branch;
+  return `${branch.slice(0, MAX_BRANCH_LENGTH - suffix.length - 1).replace(/-+$/g, "")}-${suffix}`;
+}
+
 export function createThreadFeatureBranch(title: string, threadId: string) {
   const slug = safeIdentifier(title, "thread");
-  const suffix = safeIdentifier(threadId, "thread").replace(/^thread-/, "").slice(-10) || "thread";
+  const suffix = threadBranchSuffix(threadId);
   const availableSlugLength = Math.max(1, MAX_BRANCH_LENGTH - "autopr//-".length - suffix.length);
   const trimmedSlug = slug.slice(0, availableSlugLength).replace(/-+$/g, "") || "thread";
   return `autopr/${trimmedSlug}-${suffix}`;

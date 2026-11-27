@@ -7,6 +7,7 @@ import { threadUsesWorktree, type ThreadBranchMetadata } from "./threadWorktree"
 export const THREAD_MACHINE_IDLE_DELETE_MS = 14 * 24 * 60 * 60_000;
 export const THREAD_MACHINE_IDLE_DELETE_MINUTES = THREAD_MACHINE_IDLE_DELETE_MS / 60_000;
 export const SETUP_SNAPSHOT_CHECK_INTERVAL_MS = 60 * 60_000;
+export const THREAD_MACHINE_SYNC_LEASE_MS = 2 * 60_000;
 
 export const threadSandboxSourceValidator = v.union(v.literal("snapshot"), v.literal("fork"));
 export const threadSandboxSyncValidator = v.union(v.literal("base"), v.literal("restore"));
@@ -36,6 +37,7 @@ interface ThreadMachine extends ThreadBranchMetadata {
   sandboxId?: string;
   sandboxProvider?: SandboxProvider;
   sandboxRuntimeStatus?: SandboxRuntimeStatus;
+  sandboxSync?: "base" | "restore";
 }
 
 export function threadOwnsMachine(thread: Pick<ThreadMachine, "sandboxSource">) {
@@ -51,6 +53,10 @@ export function threadSandboxTarget(project: ProjectMachine, thread: ThreadMachi
   return project.sandboxStatus === "ready" && project.sandboxId
     ? { sandboxId: project.sandboxId, sandboxProvider: resolvedSandboxProvider(project.sandboxProvider) }
     : undefined;
+}
+
+export function threadMachineRestoring(thread: Pick<ThreadMachine, "sandboxSync">) {
+  return thread.sandboxSync === "restore";
 }
 
 export function threadSandboxRuntimeStatus(project: ProjectMachine, thread: ThreadMachine) {

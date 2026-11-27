@@ -115,8 +115,12 @@ describe("thread worktrees", () => {
       worktreePath: repository,
       machine: { sandboxId: "thread-sandbox-1", sandboxProvider: "daytona", sandboxSource: "snapshot", sandboxSync: "base" },
     });
-    expect(mutationNames(ctx)).toContain("sandboxCosts:upsertWhenSandboxReadyInternal");
-    expect(ctx.runMutation.mock.calls[ctx.runMutation.mock.calls.length - 1]?.[1]).toMatchObject({ threadId: "thread-1", sandboxId: "thread-sandbox-1" });
+    expect(mutationNames(ctx)).toEqual([
+      "threads:reserveWorktreeInternal",
+      "sandboxCosts:upsertWhenSandboxReadyInternal",
+      "threads:markWorktreeReadyInternal",
+    ]);
+    expect(ctx.runMutation.mock.calls[1]?.[1]).toMatchObject({ threadId: "thread-1", sandboxId: "thread-sandbox-1" });
     expect(ctx.scheduler.runAfter).not.toHaveBeenCalled();
   }));
 
@@ -179,5 +183,52 @@ describe("thread worktrees", () => {
 
     expect(error).toMatchObject({ code: "THREAD_WORKTREE_DIRTY" });
     expect(remove).not.toHaveBeenCalled();
+  }));
+
+  it.effect("deletes the new machine and stops its cost row when the thread can no longer record it", () => Effect.gen(function* () {
+    const remove = vi.fn(() => Effect.void);
+    const ctx = fakeActionCtx((name) => {
+      if (name === "threads:getWorktreeContextInternal") return { project: { ...project, setupSnapshot: snapshot, setupSnapshotCheckedAt: Date.now() }, thread };
+      if (name === "threads:reserveWorktreeInternal") return { acquired: true };
+      if (name === "threads:markWorktreeReadyInternal") throw new Error("UNAUTHORIZED");
+      return true;
+    });
+    const sdk = { run: vi.fn(async (command: string) => ({ stdout: command.includes("rev-parse") ? "abc123\n" : "", stderr: "", output: "", timedOut: false, exitCode: 0 })) };
+    const layer = ThreadWorkspaces.layer.pipe(
+      Layer.provide(fakeSandboxes({ sdk: sdk as never, overrides: { create: () => Effect.succeed(machineHandle), delete: remove } }).layer),
+      Layer.provideMerge(actionContext(ctx)),
+    );
+
+    yield* ThreadWorkspaces.use((workspaces) => workspaces.resolve(key)).pipe(Effect.provide(layer), Effect.flip);
+
+    expect(remove).toHaveBeenCalledWith({ provider: "daytona", sandboxId: "thread-sandbox-1" });
+    expect(mutationNames(ctx)).toContain("sandboxCosts:markPendingFinalizationInternal");
+  }));
+
+  it.effect("writes the project's current E2B environment manifest into a new E2B machine", () => Effect.gen(function* () {
+    const written: Array<[string, string]> = [];
+    const e2bHandle = {
+      ...fakeHandle({ provider: "e2b" }),
+      id: "thread-e2b",
+      nativeShell: {
+        ...fakeHandle().nativeShell,
+        writeFile: (path: string, contents: string) => Effect.sync(() => {
+          written.push([path, contents]);
+        }),
+      },
+    };
+    const { layer } = setup(gitAnswers, {}, {
+      project: {
+        sandboxProvider: "e2b",
+        sandboxSecrets: [{ envName: "API_KEY", secretId: "s1", secretName: "autopr-api-key-2", hosts: [], updatedAt: 1 }],
+        setupSnapshot: { ...snapshot, provider: "e2b" },
+        setupSnapshotCheckedAt: Date.now(),
+      },
+      sandboxes: { create: () => Effect.succeed(e2bHandle), connect: () => Effect.succeed({ sandbox: e2bHandle, sdk: { run: async () => ({ exitCode: 0, stdout: "abc123\n", stderr: "", output: "" }) } as never }) },
+    });
+
+    yield* ThreadWorkspaces.use((workspaces) => workspaces.resolve(key)).pipe(Effect.provide(layer));
+
+    expect(written).toEqual([["/home/autopr/.autopr/environment.json", JSON.stringify({ API_KEY: "autopr-api-key-2" })]]);
   }));
 });

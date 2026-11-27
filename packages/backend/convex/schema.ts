@@ -184,7 +184,7 @@ export default defineSchema({
     sandboxProvider: v.optional(sandboxProviderValidator),
     sandboxRuntimeStatus: v.optional(sandboxRuntimeStatusValidator),
     sandboxLastActiveAt: v.optional(v.number()),
-    sandboxDeletedAt: v.optional(v.number()),
+    sandboxSyncClaimedAt: v.optional(v.number()),
     sandboxSync: v.optional(threadSandboxSyncValidator),
     pullRequestStatus: v.optional(v.union(v.literal("idle"), v.literal("creating"), v.literal("created"), v.literal("failed"))),
     pullRequestUrl: v.optional(v.string()),

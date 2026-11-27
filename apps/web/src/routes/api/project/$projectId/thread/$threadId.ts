@@ -4,8 +4,12 @@ import { api } from "@autopr/backend/convex/_generated/api";
 import type { Doc } from "@autopr/backend/convex/_generated/dataModel";
 import type { GithubPullRequestSummary } from "@autopr/backend/convex/lib/gitStatus";
 import { threadGitActions, type ThreadGitAction } from "@autopr/backend/convex/lib/threadGitActions";
-import { threadSandboxRuntimeStatus } from "@autopr/backend/convex/lib/threadMachine";
-import { DEFAULT_THREAD_TITLE, isTemporaryThreadFeatureBranch } from "@autopr/backend/convex/lib/threadWorktree";
+import { threadOwnsMachine, threadSandboxRuntimeStatus } from "@autopr/backend/convex/lib/threadMachine";
+import {
+  DEFAULT_THREAD_TITLE,
+  isTemporaryThreadFeatureBranch,
+  threadScopedBranch,
+} from "@autopr/backend/convex/lib/threadWorktree";
 import { APICallError } from "ai";
 import { Sandboxes, type SandboxRuntimeNotStartedError } from "@autopr/agent/sandbox";
 import { Effect, Option, Redacted, Schema } from "effect";
@@ -19,6 +23,7 @@ import {
   NO_STORE_HEADERS,
   orApiError,
   persistedThreadWorkspace,
+  provisionedThread,
   resolveThreadWorkspace,
   runRoute,
   searchParams,
@@ -75,7 +80,13 @@ const readThreadGit = Effect.fn("readThreadGit")(function* (params: ThreadParams
   const notStartedMessage = diffFile
     ? "Start the project workspace before opening this diff."
     : "Start the project workspace before refreshing Git status.";
-  const { project, thread } = yield* loadThread(params);
+  const loaded = yield* loadThread(params);
+  const { project } = loaded;
+  const thread = yield* provisionedThread(params.projectId, loaded.thread).pipe(orApiError({
+    status: 409,
+    code: "THREAD_WORKSPACE_NOT_READY",
+    message: "Could not prepare the thread workspace.",
+  }));
   const sandbox = yield* threadSandbox(project, thread);
   if (threadSandboxRuntimeStatus(project, thread) !== "started") {
     return yield* new ApiError({ status: 409, code: "SANDBOX_RUNTIME_NOT_STARTED", message: notStartedMessage });
@@ -190,11 +201,10 @@ const readRecording = Effect.fn("readRecording")(function* (params: ThreadParams
   if (!recordingId) return yield* new ApiError({ status: 400, code: "MISSING_RECORDING_ID", message: "Missing recordingId." });
 
   const convex = yield* ConvexServer;
-  const [{ project, thread }, messages] = yield* Effect.all([
+  const [, messages] = yield* Effect.all([
     loadThread(params),
     convex.action(api.messages.listByThreadHydrated, { threadId: params.threadId }),
   ], { concurrency: "unbounded" });
-  yield* threadSandbox(project, thread);
 
   const recorded = messages.some((message: StoredMessageRow) =>
     message.role === "assistant" && findDemoRecordingMetadataInParts(message.parts, recordingId));
@@ -283,7 +293,8 @@ const generateTitle = Effect.fn("generateThreadTitle")(function* (
   const sandbox = yield* Effect.option(threadSandbox(project, latestThread));
   if (Option.isNone(sandbox)) return Response.json({ title, updated });
 
-  const preferredBranch = yield* generateBranchName({ ...metadataContext, request: metadataRequest(), message });
+  const generatedBranch = yield* generateBranchName({ ...metadataContext, request: metadataRequest(), message });
+  const preferredBranch = threadOwnsMachine(latestThread) ? threadScopedBranch(generatedBranch, threadId) : generatedBranch;
   const branch = yield* Effect.scoped(Effect.gen(function* () {
     yield* threadGitLock(threadId, "rename_branch");
     const currentThread = yield* convex.query(api.threads.get, { threadId });
@@ -341,7 +352,8 @@ const act = Effect.fn("threadAction")(function* (request: Request, params: Threa
 
   const context = yield* Effect.gen(function* () {
     const loaded = yield* loadThread(params);
-    return { ...loaded, sandbox: yield* threadSandbox(loaded.project, loaded.thread) };
+    const thread = yield* provisionedThread(params.projectId, loaded.thread);
+    return { ...loaded, thread, sandbox: yield* threadSandbox(loaded.project, thread) };
   }).pipe(orApiError({ status: 500, code: "GIT_OPERATION_FAILED", message: "Could not load the thread." }));
 
   const { action } = input;

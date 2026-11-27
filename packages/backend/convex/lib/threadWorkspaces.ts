@@ -1,6 +1,13 @@
 "use node";
 
-import { projectRepositoryPath, Sandboxes, shellQuote, type SandboxError, type SandboxSession } from "@autopr/agent/sandbox";
+import {
+  E2B_ENV_MANIFEST,
+  projectRepositoryPath,
+  Sandboxes,
+  shellQuote,
+  type SandboxError,
+  type SandboxSession,
+} from "@autopr/agent/sandbox";
 import { resolvedSandboxProvider } from "@autopr/config/sandbox-providers";
 import { Clock, Context, Duration, Effect, Layer, Schema } from "effect";
 
@@ -173,9 +180,7 @@ export class ThreadWorkspaces extends Context.Service<ThreadWorkspaces, {
       const now = yield* Clock.currentTimeMillis;
       const building = project.setupSnapshotBuild
         && now - project.setupSnapshotBuild.startedAt < Duration.toMillis(SETUP_SNAPSHOT_BUILD_LEASE);
-      const due = !usableSetupSnapshot(project)
-        || !project.setupSnapshotCheckedAt
-        || now - project.setupSnapshotCheckedAt > SETUP_SNAPSHOT_CHECK_INTERVAL_MS;
+      const due = !project.setupSnapshotCheckedAt || now - project.setupSnapshotCheckedAt > SETUP_SNAPSHOT_CHECK_INTERVAL_MS;
       if (due && !building) {
         yield* runAfter(0, internal.threadMachineActions.buildSetupSnapshot, { authorId: key.authorId, projectId: key.projectId });
       }
@@ -217,10 +222,15 @@ export class ThreadWorkspaces extends Context.Service<ThreadWorkspaces, {
         if (!options.recreate) return undefined;
         return yield* new WorktreeSetupError({ message: "Could not create a new machine for this thread." });
       }
+      const sandboxCreatedAt = yield* Clock.currentTimeMillis;
       const target = { sandboxId: booted.handle.id, sandboxProvider: booted.handle.provider };
       const repository = shellQuote(options.repository);
       return yield* Effect.gen(function* () {
         const session = yield* connect(target);
+        if (target.sandboxProvider === "e2b") {
+          const manifest = Object.fromEntries((options.project.sandboxSecrets ?? []).map((secret) => [secret.envName, secret.secretName]));
+          yield* session.sandbox.nativeShell.writeFile(E2B_ENV_MANIFEST, JSON.stringify(manifest));
+        }
         yield* runGit(
           session,
           `git -C ${repository} reset -q --hard && git -C ${repository} clean -fdq && git -C ${repository} checkout -q -B ${shellQuote(options.featureBranch)} ${shellQuote(options.baseBranch)}`,
@@ -230,6 +240,7 @@ export class ThreadWorkspaces extends Context.Service<ThreadWorkspaces, {
           headSha: sandboxCommandText(yield* runGit(session, `git -C ${repository} rev-parse HEAD`)),
           upstreamBranch: undefined,
           sandboxName: booted.handle.name,
+          sandboxCreatedAt,
           machine: {
             sandboxId: target.sandboxId,
             sandboxProvider: target.sandboxProvider,
@@ -284,10 +295,10 @@ export class ThreadWorkspaces extends Context.Service<ThreadWorkspaces, {
         const prepared = machine ?? {
           worktreePath,
           ...yield* createWorktree({ project, thread, repository, baseBranch, featureBranch, worktreePath }),
-          sandboxName: undefined,
           machine: undefined,
         };
-        const markedReady = yield* runMutation(internal.threads.markWorktreeReadyInternal, {
+        const replaced = new WorktreeSetupError({ message: "A newer worktree provisioning attempt replaced this one." });
+        const markReady = runMutation(internal.threads.markWorktreeReadyInternal, {
           authorId: key.authorId,
           threadId: key.threadId,
           attemptId,
@@ -295,24 +306,28 @@ export class ThreadWorkspaces extends Context.Service<ThreadWorkspaces, {
           headSha: prepared.headSha,
           upstreamBranch: prepared.upstreamBranch,
           machine: prepared.machine,
-        });
-        if (!markedReady) {
-          if (prepared.machine) {
-            yield* sandboxes.delete({ provider: prepared.machine.sandboxProvider, sandboxId: prepared.machine.sandboxId }).pipe(Effect.ignore);
-          }
-          return yield* new WorktreeSetupError({ message: "A newer worktree provisioning attempt replaced this one." });
-        }
-        if (prepared.machine) {
+        }).pipe(Effect.flatMap((ready) => ready ? Effect.void : Effect.fail(replaced)));
+        if (machine) {
+          const discard = deleteThreadMachine({
+            authorId: key.authorId,
+            projectId: key.projectId,
+            sandboxId: machine.machine.sandboxId,
+            sandboxProvider: machine.machine.sandboxProvider,
+            repoFullName: project.repoFullName,
+          }).pipe(Effect.provideService(Sandboxes, sandboxes), Effect.ignore);
           yield* runMutation(internal.sandboxCosts.upsertWhenSandboxReadyInternal, {
             authorId: key.authorId,
             projectId: key.projectId,
             threadId: key.threadId,
-            sandboxId: prepared.machine.sandboxId,
-            sandboxName: prepared.sandboxName,
+            sandboxId: machine.machine.sandboxId,
+            sandboxName: machine.sandboxName,
             repoFullName: project.repoFullName,
-            sandboxProvider: prepared.machine.sandboxProvider,
-            sandboxCreatedAt: yield* Clock.currentTimeMillis,
+            sandboxProvider: machine.machine.sandboxProvider,
+            sandboxCreatedAt: machine.sandboxCreatedAt,
           }).pipe(Effect.catch((error) => Effect.logWarning("Could not start cost tracking for the thread machine", error)));
+          yield* markReady.pipe(Effect.tapError(() => discard));
+        } else {
+          yield* markReady;
         }
         return { baseBranch, featureBranch, worktreePath: prepared.worktreePath, headSha: prepared.headSha, upstreamBranch: prepared.upstreamBranch };
       }).pipe(
@@ -400,9 +415,11 @@ export class ThreadWorkspaces extends Context.Service<ThreadWorkspaces, {
             Effect.map(sandboxCommandText),
             Effect.catchReason("SandboxError", "SandboxNotFound", () => Effect.succeed("")),
           );
-          const assessment = assessWorktreeCleanup(status);
-          if (!assessment.canRemoveWorktree) {
-            return yield* new ClientError({ code: "THREAD_WORKTREE_DIRTY", message: assessment.reason });
+          if (!assessWorktreeCleanup(status).canRemoveWorktree) {
+            return yield* new ClientError({
+              code: "THREAD_WORKTREE_DIRTY",
+              message: "This thread's machine has uncommitted changes. Deleting the thread deletes its machine, including any commits that were not pushed. Push the work you want to keep, then delete the thread.",
+            });
           }
           yield* deleteThreadMachine({
             authorId: key.authorId,

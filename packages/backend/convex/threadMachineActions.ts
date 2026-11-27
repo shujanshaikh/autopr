@@ -21,6 +21,7 @@ const snapshotName = (projectId: string, now: number) =>
 const buildSnapshot = Effect.fnUntraced(function* (key: { authorId: string; projectId: string }) {
   const source = yield* runQuery(internal.projects.getSetupSnapshotSourceInternal, key);
   const target = { sandboxId: source.sandboxId, sandboxProvider: source.sandboxProvider };
+  if (source.baseBusy) return undefined;
   const session = yield* connectProjectSandbox(target);
   const repository = projectRepositoryPath(source);
   const read = (command: string) => runGit(session, `cd ${shellQuote(repository)} && ${command}`).pipe(Effect.map(sandboxCommandText));
@@ -41,6 +42,7 @@ const buildSnapshot = Effect.fnUntraced(function* (key: { authorId: string; proj
     return undefined;
   }
 
+  if ((yield* runQuery(internal.projects.getSetupSnapshotSourceInternal, key)).baseBusy) return undefined;
   const now = yield* Clock.currentTimeMillis;
   const snapshotId = yield* Sandboxes.use((sandboxes) => sandboxes.snapshot({ provider: target.sandboxProvider, sandboxId: target.sandboxId }, snapshotName(source.projectId, now)));
   if (!snapshotId) return undefined;
@@ -73,19 +75,21 @@ export const deleteIdleThreadMachines = internalAction({
   args: {},
   returns: v.null(),
   handler: (ctx): Promise<null> => runNodeAction(ctx, Effect.gen(function* () {
-    const now = yield* Clock.currentTimeMillis;
-    const idle = yield* runQuery(internal.threads.listIdleThreadMachinesInternal, {
-      idleSince: now - THREAD_MACHINE_IDLE_DELETE_MS,
-      limit: IDLE_CLEANUP_BATCH,
-    });
+    const idleSince = (yield* Clock.currentTimeMillis) - THREAD_MACHINE_IDLE_DELETE_MS;
+    const idle = yield* runQuery(internal.threads.listIdleThreadMachinesInternal, { idleSince, limit: IDLE_CLEANUP_BATCH });
     yield* Effect.forEach(idle, (machine) => Effect.gen(function* () {
       const status = yield* Sandboxes.use((sandboxes) =>
         sandboxes.status({ provider: machine.sandboxProvider, sandboxId: machine.sandboxId })).pipe(
-        Effect.catchReason("SandboxError", "SandboxNotFound", () => Effect.succeed({ status: "unknown" as const })),
+        Effect.catchReason("SandboxError", "SandboxNotFound", () => Effect.succeed({ status: "unknown" as const, rawState: "deleted" })),
       );
-      if (status.status === "started") return;
-      yield* deleteThreadMachine(machine);
-      yield* runMutation(internal.threads.markThreadMachineDeletedInternal, { threadId: machine.threadId, sandboxId: machine.sandboxId });
+      const asleep = status.status === "stopped" || status.status === "archived" || status.rawState === "deleted";
+      if (!asleep) return;
+      const claimed = yield* runMutation(internal.threads.claimIdleThreadMachineDeletionInternal, {
+        threadId: machine.threadId,
+        sandboxId: machine.sandboxId,
+        idleSince,
+      });
+      if (claimed) yield* deleteThreadMachine(machine);
     }).pipe(Effect.catch((error) => Effect.logWarning("Could not delete an idle thread machine", error))), {
       concurrency: 4,
       discard: true,

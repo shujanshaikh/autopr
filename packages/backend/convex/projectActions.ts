@@ -113,7 +113,10 @@ export const forgetMissingThreadMachine = action({
       Effect.catchReason("SandboxError", "SandboxNotFound", () => Effect.succeed({ status: "unknown" as const, rawState: "deleted" })),
       reportAs("SANDBOX_STATUS_FAILED", { all: true }),
     );
-    if (!status.rawState || !MISSING_SANDBOX_STATES.has(status.rawState.toLowerCase())) return false;
+    if (!status.rawState || !MISSING_SANDBOX_STATES.has(status.rawState.toLowerCase())) {
+      yield* runMutation(internal.threads.touchThreadMachineInternal, { threadId: args.threadId, sandboxId: machine.sandboxId });
+      return false;
+    }
     yield* deleteThreadMachine(machine).pipe(reportAs("SANDBOX_DELETE_FAILED", { all: true }));
     return yield* runMutation(internal.threads.markThreadMachineDeletedInternal, { threadId: args.threadId, sandboxId: machine.sandboxId });
   })),
@@ -240,14 +243,16 @@ export const getTerminalPreview = action({
   },
   returns: previewValidator,
   handler: (ctx, args): Promise<PreviewResult> => runNodeAction(ctx, Effect.gen(function* () {
-    const { authorId, project } = yield* desktopSandbox(args.projectId, args.threadId);
-    yield* requireNativeProvider(project.sandboxProvider, "terminal previews");
+    const authorId = yield* currentUserId;
+    const base = yield* runQuery(internal.projects.getDesktopSandboxInternal, { authorId, projectId: args.projectId });
+    yield* requireNativeProvider(base.sandboxProvider, "terminal previews");
 
     return yield* Effect.gen(function* () {
       const workDir = args.threadId
         ? yield* ThreadWorkspaces.use((workspaces) =>
             workspaces.terminalDirectory({ authorId, projectId: args.projectId, threadId: args.threadId! }))
-        : project.sandboxWorkDir;
+        : base.sandboxWorkDir;
+      const { project } = yield* desktopSandbox(args.projectId, args.threadId);
       const preview = yield* SandboxPreviews.use((previews) =>
         previews.terminal(project, workDir ?? sandboxDefaultWorkDir(project.sandboxProvider)));
       yield* markSandboxStarted(authorId, args.projectId, args.threadId);
@@ -297,6 +302,11 @@ export const removeWithSandbox = action({
     const authorId = yield* currentUserId;
     const project = yield* runQuery(internal.projects.getForRemovalInternal, { authorId, projectId: args.projectId });
 
+    for (const machine of project.threadMachines) {
+      yield* deleteThreadMachine({ ...machine, authorId, projectId: project.projectId, repoFullName: project.repoFullName }).pipe(
+        reportAs("SANDBOX_DELETE_FAILED", { all: true }),
+      );
+    }
     if (project.sandboxId) {
       yield* runMutation(internal.sandboxCosts.markPendingFinalizationInternal, {
         authorId,
@@ -316,11 +326,6 @@ export const removeWithSandbox = action({
       }
     }
 
-    for (const machine of project.threadMachines) {
-      yield* deleteThreadMachine({ ...machine, authorId, projectId: project.projectId, repoFullName: project.repoFullName }).pipe(
-        reportAs("SANDBOX_DELETE_FAILED", { all: true }),
-      );
-    }
     if (project.setupSnapshot) {
       const { provider, snapshotId } = project.setupSnapshot;
       yield* Sandboxes.use((sandboxes) => sandboxes.deleteSnapshot(provider, snapshotId)).pipe(

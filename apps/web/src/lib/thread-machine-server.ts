@@ -3,10 +3,10 @@ import "@tanstack/react-start/server-only";
 import { shellQuote } from "@autopr/agent/sandbox";
 import { api } from "@autopr/backend/convex/_generated/api";
 import type { Doc } from "@autopr/backend/convex/_generated/dataModel";
-import { threadMachineContext, threadOwnsMachine } from "@autopr/backend/convex/lib/threadMachine";
+import { threadMachineContext, threadOwnsMachine, threadSandboxTarget } from "@autopr/backend/convex/lib/threadMachine";
 import { Effect, Option, type Redacted } from "effect";
 
-import { ApiError, orApiError, persistedThreadWorkspace, resolveThreadWorkspace, threadSandbox } from "#/lib/api-route-server";
+import { ApiError, orApiError, persistedThreadWorkspace, resolveThreadWorkspace } from "#/lib/api-route-server";
 import { ConvexServer } from "#/lib/convex-server";
 import { currentUserGithubToken, GithubApp } from "#/lib/github-oauth-server";
 import { openSandboxRepo, type SandboxRepo } from "#/lib/sandbox-git-server";
@@ -43,35 +43,51 @@ const restoreFeatureBranch = Effect.fnUntraced(function* (
     return `${lost} The branch ${featureBranch} was never pushed, so all of its earlier work was lost and it starts again from ${baseBranch}. Tell the user.`;
   }
   const remoteFeature = `refs/remotes/origin/${featureBranch}`;
-  yield* repo.git(`fetch --no-tags origin ${shellQuote(`+refs/heads/${featureBranch}:${remoteFeature}`)}`, { env });
+  const refspec = `+refs/heads/${featureBranch}:${remoteFeature}`;
+  const tracked = text(yield* repo.git("config --get-all remote.origin.fetch", { allowFailure: true })).split("\n");
+  if (!tracked.includes(refspec)) yield* repo.git(`config --add remote.origin.fetch ${shellQuote(refspec)}`);
+  yield* repo.git(`fetch --no-tags origin ${shellQuote(refspec)}`, { env });
   yield* repo.git(`checkout -q -B ${shellQuote(featureBranch)} ${shellQuote(remoteFeature)}`);
   yield* repo.git(`branch -q --set-upstream-to=${shellQuote(`origin/${featureBranch}`)}`);
   const sha = text(yield* repo.git("rev-parse --short HEAD"));
   return `${lost} The branch ${featureBranch} was restored from origin at ${sha}; commits and changes that were never pushed are gone. Tell the user if that matters for this task.`;
 });
 
+const restoring = new ApiError({
+  status: 409,
+  code: "THREAD_MACHINE_RESTORING",
+  message: "This thread's new machine is still restoring its branch from GitHub. Try again in a moment.",
+});
+
 const syncThreadMachine = Effect.fnUntraced(function* (project: Doc<"projects">, thread: Doc<"threads">, workspace: Workspace) {
   const sync = thread.sandboxSync;
-  const sandboxId = thread.sandboxId;
-  if (!sync || !sandboxId) return undefined;
-  const sandbox = yield* threadSandbox(project, thread);
-  const repo = yield* openSandboxRepo({ ...sandbox, path: workspace.worktreePath });
-  const token: Redacted.Redacted<string> | undefined = Option.getOrUndefined(yield* Effect.option(
-    GithubApp.use((app) => app.repositoryToken(project.repoOwner, project.repoName)).pipe(
-      Effect.catch(() => currentUserGithubToken),
-    ),
-  ));
-  const note = yield* repo.withGitAuth(token, (env) =>
-    sync === "restore" ? restoreFeatureBranch(repo, env, workspace) : fastForwardToBase(repo, env, workspace.baseBranch));
-  const headSha = text(yield* repo.git("rev-parse HEAD"));
-  const upstream = yield* repo.git("rev-parse --abbrev-ref --symbolic-full-name '@{upstream}'", { allowFailure: true });
-  yield* ConvexServer.use((convex) => convex.mutation(api.threads.completeThreadMachineSync, {
-    threadId: thread.threadId,
-    sandboxId,
-    headSha,
-    upstreamBranch: upstream.exitCode === 0 ? text(upstream) || undefined : undefined,
-  }));
-  return note;
+  const sandbox = threadSandboxTarget(project, thread);
+  if (!sync || !sandbox) return undefined;
+  const { sandboxId } = sandbox;
+  const convex = yield* ConvexServer;
+  if (!(yield* convex.mutation(api.threads.claimThreadMachineSync, { threadId: thread.threadId, sandboxId }))) {
+    return sync === "restore" ? yield* restoring : undefined;
+  }
+  const release = convex.mutation(api.threads.releaseThreadMachineSync, { threadId: thread.threadId, sandboxId }).pipe(Effect.ignore);
+  return yield* Effect.gen(function* () {
+    const repo = yield* openSandboxRepo({ ...sandbox, path: workspace.worktreePath });
+    const token: Redacted.Redacted<string> | undefined = Option.getOrUndefined(yield* Effect.option(
+      GithubApp.use((app) => app.repositoryToken(project.repoOwner, project.repoName)).pipe(
+        Effect.catch(() => currentUserGithubToken),
+      ),
+    ));
+    const note = yield* repo.withGitAuth(token, (env) =>
+      sync === "restore" ? restoreFeatureBranch(repo, env, workspace) : fastForwardToBase(repo, env, workspace.baseBranch));
+    const headSha = text(yield* repo.git("rev-parse HEAD"));
+    const upstream = yield* repo.git("rev-parse --abbrev-ref --symbolic-full-name '@{upstream}'", { allowFailure: true });
+    yield* convex.mutation(api.threads.completeThreadMachineSync, {
+      threadId: thread.threadId,
+      sandboxId,
+      headSha,
+      upstreamBranch: upstream.exitCode === 0 ? text(upstream) || undefined : undefined,
+    });
+    return note;
+  }).pipe(Effect.tapError(() => release));
 });
 
 export const prepareThreadMachine = Effect.fn("prepareThreadMachine")(function* (project: Doc<"projects">, initial: Doc<"threads">) {
@@ -92,7 +108,9 @@ export const prepareThreadMachine = Effect.fn("prepareThreadMachine")(function* 
   if (!persisted) thread = yield* reloadThread(thread.threadId);
 
   const note = yield* syncThreadMachine(project, thread, workspace).pipe(
-    Effect.catch((error) => thread.sandboxSync === "restore"
+    Effect.catch((error) => error === restoring
+      ? Effect.fail(restoring)
+      : thread.sandboxSync === "restore"
       ? Effect.fail(new ApiError({
           status: 409,
           code: "THREAD_MACHINE_RESTORE_FAILED",
@@ -100,10 +118,12 @@ export const prepareThreadMachine = Effect.fn("prepareThreadMachine")(function* 
         }))
       : Effect.logWarning("Could not refresh the thread machine from origin", error).pipe(Effect.as(undefined))),
   );
+  const sandbox = threadSandboxTarget(project, thread);
+  if (!sandbox) return yield* new ApiError({ status: 409, code: "THREAD_MACHINE_NOT_READY", message: "The thread machine is not ready." });
   return {
     thread,
     workspace,
-    sandbox: yield* threadSandbox(project, thread),
+    sandbox,
     machineContext: [threadMachineContext(thread), note].filter(Boolean).join("\n"),
   };
 });
