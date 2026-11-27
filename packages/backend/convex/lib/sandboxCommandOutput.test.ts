@@ -8,7 +8,7 @@ import {
 } from "./sandboxCommandOutput";
 
 describe("sandbox command output", () => {
-  it("does not duplicate stdout aliases from Daytona session commands", () => {
+  it("does not duplicate stdout and combined output", () => {
     const response = {
       stdout: "main\n",
       output: "main\n",
@@ -19,23 +19,13 @@ describe("sandbox command output", () => {
     expect(sandboxCommandOutput(response)).toBe("main\n");
   });
 
-  it("resolves the same branch from Convex session and web direct-command responses", () => {
-    const convexSessionResponse = {
-      stdout: "main\n",
-      output: "main\n",
-      stderr: "",
-    };
-    const webDirectResponse = {
-      result: "main\n",
-      artifacts: { stdout: "main\n" },
-    };
-
-    expect(sandboxCommandText(convexSessionResponse)).toBe("main");
-    expect(sandboxCommandText(webDirectResponse)).toBe("main");
+  it("reads a branch from stdout, or from combined output when stdout is empty", () => {
+    expect(sandboxCommandText({ stdout: "main\n", output: "main\n", stderr: "" })).toBe("main");
+    expect(sandboxCommandText({ stdout: "", output: "main\n" })).toBe("main");
   });
 
-  it("uses direct-command result output and includes distinct diagnostics", () => {
-    expect(sandboxCommandOutput({ result: "commit output", stderr: "hook warning" })).toBe(
+  it("includes distinct diagnostics", () => {
+    expect(sandboxCommandOutput({ stdout: "commit output", stderr: "hook warning" })).toBe(
       "commit output\nhook warning",
     );
   });
@@ -60,23 +50,20 @@ describe("terminal preview readiness", () => {
     }, 39834)).toBe(39834);
   });
 
-  it("accepts Daytona's result alias", () => {
+  it("accepts the marker in combined output", () => {
     expect(readyTerminalPort({
-      exitCode: 0,
-      result: "AUTOPR_TERMINAL_PORT=39725\n",
+      output: "AUTOPR_TERMINAL_PORT=39725\n",
     }, 39725)).toBe(39725);
   });
 
   it("does not accept a marker for a different port", () => {
     expect(readyTerminalPort({
-      exitCode: 1,
       stdout: "AUTOPR_TERMINAL_PORT=32697\n",
     }, 39834)).toBeUndefined();
   });
 
   it("does not treat stderr as a readiness marker", () => {
     expect(readyTerminalPort({
-      exitCode: 1,
       stderr: "AUTOPR_TERMINAL_PORT=39834\n",
     }, 39834)).toBeUndefined();
   });

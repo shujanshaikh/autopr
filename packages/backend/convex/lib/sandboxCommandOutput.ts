@@ -1,34 +1,29 @@
-function record(value: unknown): Record<string, unknown> | undefined {
-  return value !== null && typeof value === "object" ? value as Record<string, unknown> : undefined;
-}
+import type { SandboxCommandResult } from "@autopr/agent/sandbox";
+
+type CommandOutput = Pick<SandboxCommandResult, "stdout" | "stderr" | "output">;
+
+const nonEmpty = (value: string | undefined) => (value ? value : undefined);
 
 /**
- * Daytona exposes stdout under different aliases for direct and session
- * commands. Select one authoritative stdout value instead of concatenating
- * aliases, which would corrupt machine-readable Git values such as branch
- * names and commit SHAs (`main\nmain`, for example).
+ * A command's stdout. Sandbox SDK also reports interleaved `output`; use it
+ * only when stdout is empty, since concatenating both would corrupt
+ * machine-readable Git values such as branch names and commit SHAs.
  */
-export function sandboxCommandStdout(value: unknown) {
-  const result = record(value);
-  const artifacts = record(result?.artifacts);
-  return [result?.stdout, result?.result, artifacts?.stdout, result?.output]
-    .find((part): part is string => typeof part === "string" && part.length > 0);
+export function sandboxCommandStdout(result: CommandOutput) {
+  return nonEmpty(result.stdout) ?? nonEmpty(result.output);
 }
 
-export function sandboxCommandOutput(value: unknown) {
-  const result = record(value);
-  const stdout = sandboxCommandStdout(value);
-  const stderr = typeof result?.stderr === "string" && result.stderr.length > 0
-    ? result.stderr
-    : undefined;
+export function sandboxCommandOutput(result: CommandOutput) {
+  const stdout = sandboxCommandStdout(result);
+  const stderr = nonEmpty(result.stderr);
 
   if (!stdout) return stderr ?? "";
   if (!stderr || stdout.trim() === stderr.trim()) return stdout;
   return `${stdout}\n${stderr}`;
 }
 
-export function sandboxCommandText(value: unknown) {
-  return sandboxCommandOutput(value).trim();
+export function sandboxCommandText(result: CommandOutput) {
+  return sandboxCommandOutput(result).trim();
 }
 
 const TERMINAL_PORT_MARKER = /^AUTOPR_TERMINAL_PORT=(\d+)\r?$/gm;
@@ -38,8 +33,8 @@ const TERMINAL_PORT_MARKER = /^AUTOPR_TERMINAL_PORT=(\d+)\r?$/gm;
  * check. E2B can omit the parent shell's exit code for this detached process,
  * so the marker is the provider-independent readiness result.
  */
-export function readyTerminalPort(value: unknown, requestedPort: number) {
-  const stdout = sandboxCommandStdout(value);
+export function readyTerminalPort(result: CommandOutput, requestedPort: number) {
+  const stdout = sandboxCommandStdout(result);
   if (!stdout) return undefined;
 
   for (const match of stdout.matchAll(TERMINAL_PORT_MARKER)) {
