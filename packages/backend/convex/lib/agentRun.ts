@@ -49,5 +49,4 @@ export async function endRun(
     updatedAt: now,
     ...patch,
   });
-  await markProjectSandboxStarted(ctx, thread, now);
 }

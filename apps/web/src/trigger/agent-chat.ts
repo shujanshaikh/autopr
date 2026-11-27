@@ -237,6 +237,10 @@ export const agentChatTask = chat.agent({
       Scope.provide(scope),
       Effect.onExit((exit) => Exit.isSuccess(exit) ? Effect.void : closeTurnScope(chatId, scope)),
     );
+    yield* AgentConvex.use((convex) => convex.action(api.threads.markSandboxAwakeFromAgent, {
+      threadId: chatId,
+      persistenceToken: trusted.persistenceToken,
+    })).pipe(Effect.catch((error) => Effect.logWarning("Could not record that the sandbox is awake", error)));
 
     return streamText({
       ...chat.toStreamTextOptions({ tools }),

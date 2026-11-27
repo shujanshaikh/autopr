@@ -783,7 +783,6 @@ export const markAgentSessionTurnStartedInternal = internalMutation({
       workflowIssue: undefined,
       updatedAt: now,
     });
-    await markProjectSandboxStarted(ctx, thread, now);
 
     return null;
   },
@@ -800,6 +799,36 @@ export const markAgentSessionTurnStartedFromAgent = action({
       threadId: args.threadId,
       tokenHash: await hashAgentPersistenceToken(args.persistenceToken),
       runId: args.runId,
+    });
+  },
+});
+
+export const markSandboxAwakeFromAgentInternal = internalMutation({
+  args: {
+    threadId: v.string(),
+    tokenHash: v.string(),
+    assistantMessageId: v.optional(v.string()),
+  },
+  handler: async (ctx, args) => {
+    const { thread } = args.assistantMessageId
+      ? await requireAgentPersistenceGrant(ctx, { ...args, assistantMessageId: args.assistantMessageId })
+      : await requireAgentSessionPersistenceGrant(ctx, args);
+    await markProjectSandboxStarted(ctx, thread, Date.now());
+    return null;
+  },
+});
+
+export const markSandboxAwakeFromAgent = action({
+  args: {
+    threadId: v.string(),
+    persistenceToken: v.string(),
+    assistantMessageId: v.optional(v.string()),
+  },
+  handler: async (ctx, args): Promise<null> => {
+    return await ctx.runMutation(internal.threads.markSandboxAwakeFromAgentInternal, {
+      threadId: args.threadId,
+      tokenHash: await hashAgentPersistenceToken(args.persistenceToken),
+      assistantMessageId: args.assistantMessageId,
     });
   },
 });
@@ -837,7 +866,6 @@ export const markRunStarted = mutation({
       workflowIssue: undefined,
       updatedAt: now,
     });
-    await markProjectSandboxStarted(ctx, thread, now);
 
     return null;
   },
