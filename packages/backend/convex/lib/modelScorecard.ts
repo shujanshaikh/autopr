@@ -42,10 +42,10 @@ export const pullRequestCiOutcomeValidator = v.object({
 
 export function completedCiOutcome(
   number: number,
-  checks: { headSha: string; total: number; failed: number; pending: number },
+  checks: { headSha: string; total: number; failed: number; pending: number; truncated: boolean },
   observedAt: number,
 ): Infer<typeof pullRequestCiOutcomeValidator> | undefined {
-  if (checks.total === 0 || checks.pending > 0) return undefined;
+  if (checks.total === 0 || checks.pending > 0 || checks.truncated) return undefined;
   return { number, headSha: checks.headSha, green: checks.failed === 0, observedAt };
 }
 

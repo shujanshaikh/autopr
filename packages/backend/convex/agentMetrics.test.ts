@@ -1,4 +1,4 @@
-import { describe, expect, it } from "vite-plus/test";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vite-plus/test";
 
 import { scorecards } from "./agentMetrics";
 import { fakeDb, handlerOf } from "./lib/fakeDb.test-helper";
@@ -27,14 +27,14 @@ const metric = (overrides: Partial<AgentRunMetric> = {}): AgentRunMetric => ({
 
 const owner = { authorId: "owner", projectId: "project-1", threadId: "thread-1" };
 
-const checks = (failed: number, pending = 0) => ({
-  headSha: "abc", total: 3, passed: 3 - failed - pending, failed, pending, neutral: 0, truncated: false, failedNames: [],
+const checks = (failed: number, pending = 0, headSha = "abc") => ({
+  headSha, total: 3, passed: 3 - failed - pending, failed, pending, neutral: 0, truncated: false, failedNames: [],
 });
 
-function context(turns = 6) {
+function context(turns = 6, thread: Record<string, unknown> = { pullRequestNumber: 7 }) {
   const { db, rows } = fakeDb({
     projects: [{ projectId: "project-1", authorId: "owner" }],
-    threads: [{ ...owner, pullRequestNumber: 7 }],
+    threads: [{ ...owner, ...thread }],
     messages: Array.from({ length: turns }, (_, index) => ({
       ...owner, messageId: `assistant-${index}`, role: "assistant", agentPersistenceTokenHash: `grant-${index}`,
     })),
@@ -52,6 +52,14 @@ function context(turns = 6) {
 }
 
 describe("agent run metrics", () => {
+  beforeEach(() => {
+    vi.useFakeTimers();
+    vi.setSystemTime(1_000);
+  });
+  afterEach(() => {
+    vi.useRealTimers();
+  });
+
   it("records one row per role run from the agent grant, once per assistant message", async () => {
     const { rows, persist } = context();
     const metrics = [metric(), metric({ role: "planner", fileEdits: 0 })];
@@ -64,9 +72,10 @@ describe("agent run metrics", () => {
 
   it("scores each role from the user's own runs and reads fix-loop outcomes from the thread", async () => {
     const { ctx, persist } = context();
-    await recordCi(ctx, { projectId: "project-1", number: 7, checks: checks(0) });
     for (let index = 0; index < 5; index += 1) await persist(index, [metric({ ciFixTurn: index < 2 })]);
     await persist(5, [metric({ role: "planner", modelId: "grok-4.3", provider: "xai" })]);
+    vi.setSystemTime(2_000);
+    await recordCi(ctx, { projectId: "project-1", number: 7, checks: checks(0) });
 
     const result = await load(ctx, {}) as { planner: RoleScorecard; builder: RoleScorecard };
     expect(result.builder.recommended).toEqual({ provider: "openai-codex", modelId: "gpt-5.5" });
@@ -84,7 +93,7 @@ describe("agent run metrics", () => {
       ...(pullRequest ? { pullRequest } : {}),
     });
     const pullRequest = (state: "open" | "merged", prChecks?: object) => ({
-      number: 7, title: "t", url: "u", state, draft: false, ...(prChecks ? { checks: prChecks } : {}),
+      number: 7, title: "t", url: "u", state, draft: false, headSha: "abc", ...(prChecks ? { checks: prChecks } : {}),
     });
     await updateStatus(ctx, { threadId: "thread-1", status: status(pullRequest("open", checks(1))) });
     expect(rows("threads")[0]?.pullRequestCiOutcome).toMatchObject({ number: 7, green: false });
@@ -93,5 +102,22 @@ describe("agent run metrics", () => {
     await recordCi(ctx, { projectId: "project-1", number: 7, checks: checks(0) });
     await updateStatus(ctx, { threadId: "thread-1", status: status(pullRequest("merged")) });
     expect(rows("threads")[0]?.pullRequestCiOutcome).toMatchObject({ number: 7, green: true });
+  });
+
+  it("gives no convergence credit for a green result seen before the fix turn", async () => {
+    const { ctx, persist } = context();
+    await recordCi(ctx, { projectId: "project-1", number: 7, checks: checks(0) });
+    vi.setSystemTime(2_000);
+    for (let index = 0; index < 5; index += 1) await persist(index, [metric({ ciFixTurn: true })]);
+    const result = await load(ctx, {}) as { builder: RoleScorecard };
+    expect(result.builder.models[0]).toMatchObject({ fixLoops: 0, convergedFixLoops: 0 });
+  });
+
+  it("finds the PR through git status and ignores checks for a stale head", async () => {
+    const { ctx, rows } = context(6, { gitStatus: { pullRequest: { number: 7, headSha: "new" } } });
+    await recordCi(ctx, { projectId: "project-1", number: 7, checks: checks(0, 0, "old") });
+    expect(rows("threads")[0]?.pullRequestCiOutcome).toBeUndefined();
+    await recordCi(ctx, { projectId: "project-1", number: 7, checks: checks(1, 0, "new") });
+    expect(rows("threads")[0]?.pullRequestCiOutcome).toMatchObject({ number: 7, headSha: "new", green: false });
   });
 });

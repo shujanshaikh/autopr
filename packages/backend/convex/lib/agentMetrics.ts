@@ -29,9 +29,9 @@ export async function recordAgentRunMetrics(
   }
 }
 
-function ciOutcome(thread: Doc<"threads"> | null): ThreadCiOutcome | undefined {
+function ciOutcome(thread: Doc<"threads"> | null, lastFixTurnAt: number): ThreadCiOutcome | undefined {
   const outcome = thread?.pullRequestCiOutcome;
-  if (!outcome) return undefined;
+  if (!outcome || outcome.observedAt <= lastFixTurnAt) return undefined;
   return outcome.green ? "green" : "not_green";
 }
 
@@ -40,11 +40,14 @@ export async function loadRoleScorecard(ctx: Pick<QueryCtx, "db">, userId: strin
     .withIndex("by_user_role_created", (q) => q.eq("userId", userId).eq("role", role))
     .order("desc")
     .take(SCORECARD_WINDOW);
-  const fixThreadIds = [...new Set(rows.filter((row) => row.ciFixTurn).map((row) => row.threadId))];
+  const lastFixTurnAt = new Map<string, number>();
+  for (const row of rows) {
+    if (row.ciFixTurn) lastFixTurnAt.set(row.threadId, Math.max(row.createdAt, lastFixTurnAt.get(row.threadId) ?? 0));
+  }
   const outcomes = new Map<string, ThreadCiOutcome>();
-  for (const threadId of fixThreadIds) {
+  for (const [threadId, fixedAt] of lastFixTurnAt) {
     const thread = await ctx.db.query("threads").withIndex("by_thread_id", (q) => q.eq("threadId", threadId)).unique();
-    const outcome = thread?.authorId === userId ? ciOutcome(thread) : undefined;
+    const outcome = thread?.authorId === userId ? ciOutcome(thread, fixedAt) : undefined;
     if (outcome) outcomes.set(threadId, outcome);
   }
   return scoreRole(role, rows, outcomes);

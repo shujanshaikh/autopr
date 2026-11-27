@@ -73,10 +73,11 @@ describe("fix loop attribution", () => {
 
 describe("completedCiOutcome", () => {
   it("records only finished check runs", () => {
-    expect(completedCiOutcome(7, { headSha: "abc", total: 3, failed: 0, pending: 1 }, 1)).toBeUndefined();
-    expect(completedCiOutcome(7, { headSha: "abc", total: 0, failed: 0, pending: 0 }, 1)).toBeUndefined();
-    expect(completedCiOutcome(7, { headSha: "abc", total: 3, failed: 1, pending: 0 }, 1)).toEqual({ number: 7, headSha: "abc", green: false, observedAt: 1 });
-    expect(completedCiOutcome(7, { headSha: "abc", total: 3, failed: 0, pending: 0 }, 1)?.green).toBe(true);
+    expect(completedCiOutcome(7, { headSha: "abc", total: 3, failed: 0, pending: 1, truncated: false }, 1)).toBeUndefined();
+    expect(completedCiOutcome(7, { headSha: "abc", total: 0, failed: 0, pending: 0, truncated: false }, 1)).toBeUndefined();
+    expect(completedCiOutcome(7, { headSha: "abc", total: 3, failed: 1, pending: 0, truncated: false }, 1)).toEqual({ number: 7, headSha: "abc", green: false, observedAt: 1 });
+    expect(completedCiOutcome(7, { headSha: "abc", total: 3, failed: 0, pending: 0, truncated: false }, 1)?.green).toBe(true);
+    expect(completedCiOutcome(7, { headSha: "abc", total: 3, failed: 0, pending: 0, truncated: true }, 1)).toBeUndefined();
   });
 });
 

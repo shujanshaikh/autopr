@@ -1288,7 +1288,7 @@ export const updateGitStatus = mutation({
     const thread = await requireOwnedThread(ctx, args.threadId);
     const now = Date.now();
     const pullRequest = args.status.pullRequest;
-    const ciOutcome = pullRequest?.checks && pullRequest.number === thread.pullRequestNumber
+    const ciOutcome = pullRequest?.checks && pullRequest.checks.headSha === pullRequest.headSha
       ? completedCiOutcome(pullRequest.number, pullRequest.checks, now)
       : undefined;
     await ctx.db.patch(thread._id, {
@@ -1315,7 +1315,12 @@ export const recordPullRequestCiOutcome = mutation({
       .withIndex("by_author_project", (q) => q.eq("authorId", authorId).eq("projectId", args.projectId))
       .collect();
     for (const thread of threads) {
-      if (thread.pullRequestNumber === args.number) await ctx.db.patch(thread._id, { pullRequestCiOutcome: ciOutcome });
+      const pullRequest = thread.gitStatus?.pullRequest;
+      const number = thread.pullRequestNumber ?? pullRequest?.number;
+      const headSha = pullRequest?.number === args.number ? pullRequest.headSha : undefined;
+      if (number === args.number && (!headSha || headSha === args.checks.headSha)) {
+        await ctx.db.patch(thread._id, { pullRequestCiOutcome: ciOutcome });
+      }
     }
     return null;
   },
