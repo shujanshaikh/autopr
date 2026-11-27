@@ -27,10 +27,12 @@
   },
   "dependencies": {
     "ai": "^7.0.183",
-    "diff": "^8.0.2"
+    "diff": "^8.0.2",
+    "effect": "catalog:"
   },
   "devDependencies": {
     "@autopr/config": "workspace:*",
+    "@effect/vitest": "catalog:",
     "typescript": "catalog:",
     "vite-plus": "catalog:"
   }

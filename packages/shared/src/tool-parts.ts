@@ -1,4 +1,4 @@
-import { isRecord } from "./is-record";
+import { Predicate, Schema } from "effect";
 
 /** e.g. tool-read → read; dynamic-tool + name → name */
 export function toolSlugFromPart(type: string, toolName?: string): string {
@@ -34,7 +34,7 @@ export function displayToolLabel(slug: string): string {
 }
 
 export function bashCommandFromInput(input: unknown): string {
-  return isRecord(input) && typeof input.command === "string" ? input.command.trim() : "";
+  return Predicate.isObject(input) && Predicate.isString(input.command) ? input.command.trim() : "";
 }
 
 /** What a shell command does, e.g. "Run tests", for its header. */
@@ -82,21 +82,21 @@ export function isShallowDisplayable(data: Record<string, unknown>): boolean {
 
 /** The secondary header line a tool's input reads as, e.g. a file name or `pattern=…`. */
 export function formatToolSummaryLine(slug: string, input: unknown): string {
-  if (!isRecord(input)) return "";
+  if (!Predicate.isObject(input)) return "";
   switch (slug) {
     case "read":
     case "write":
     case "edit":
-      return typeof input.path === "string" ? pathBasename(input.path) : "";
+      return Predicate.isString(input.path) ? pathBasename(input.path) : "";
     case "ls":
-      if (typeof input.path !== "string" || input.path === "" || input.path === ".") return ".";
+      if (!Predicate.isString(input.path) || input.path === "" || input.path === ".") return ".";
       return pathBasename(input.path) || input.path;
     case "grep":
     case "find": {
       const bits: string[] = [];
-      if (typeof input.path === "string") bits.push(input.path);
-      if (typeof input.pattern === "string") bits.push(`pattern=${input.pattern}`);
-      if (slug === "grep" && typeof input.glob === "string") bits.push(`include=${input.glob}`);
+      if (Predicate.isString(input.path)) bits.push(input.path);
+      if (Predicate.isString(input.pattern)) bits.push(`pattern=${input.pattern}`);
+      if (slug === "grep" && Predicate.isString(input.glob)) bits.push(`include=${input.glob}`);
       return bits.join(" ");
     }
     case "bash":
@@ -111,41 +111,31 @@ export function formatToolSummaryLine(slug: string, input: unknown): string {
   }
 }
 
-export function isContentDetailsOutput(
-  value: unknown,
-): value is { content: string; details: Record<string, unknown> } {
-  return isRecord(value) && typeof value.content === "string" && isRecord(value.details);
-}
+/** The `{ content, details }` output Autopr's file and shell tools return. */
+export const ContentDetailsOutput = Schema.Struct({
+  content: Schema.String,
+  details: Schema.Record(Schema.String, Schema.Unknown),
+});
+
+export const isContentDetailsOutput = Schema.is(ContentDetailsOutput);
 
 /** The file diff an edit/write tool result carries in `output.details.diff`. */
-export type ToolDiffPayload = {
-  renderer: "pierre";
-  patch?: string;
-  patchOmitted?: boolean;
-  fileName?: string;
-  status?: "added" | "deleted" | "modified";
-  oldContent?: string | null;
-  newContent?: string;
+export const ToolDiffPayload = Schema.Struct({
+  renderer: Schema.Literal("pierre"),
+  patch: Schema.optionalKey(Schema.String),
+  patchOmitted: Schema.optionalKey(Schema.Boolean),
+  fileName: Schema.optionalKey(Schema.String),
+  status: Schema.optionalKey(Schema.Literals(["added", "deleted", "modified"])),
+  oldContent: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  newContent: Schema.optionalKey(Schema.String),
   /** True when the patch shows only the changed chunk, not the whole file. */
-  truncated?: boolean;
-};
+  truncated: Schema.optionalKey(Schema.Boolean),
+}).check(
+  Schema.makeFilter((diff) => diff.patch !== undefined || diff.newContent !== undefined, {
+    expected: "a patch or the new content",
+  }),
+);
 
-export function isToolDiffPayload(value: unknown): value is ToolDiffPayload {
-  if (!isRecord(value) || value.renderer !== "pierre") return false;
-  if ("patch" in value && typeof value.patch !== "string") return false;
-  if ("patchOmitted" in value && typeof value.patchOmitted !== "boolean") return false;
-  if (!("patch" in value) && typeof value.newContent !== "string") return false;
-  if ("newContent" in value && typeof value.newContent !== "string") return false;
-  if ("oldContent" in value && value.oldContent !== null && typeof value.oldContent !== "string") return false;
-  if (
-    "status" in value
-    && value.status !== "added"
-    && value.status !== "deleted"
-    && value.status !== "modified"
-  ) {
-    return false;
-  }
-  if ("fileName" in value && typeof value.fileName !== "string") return false;
-  if ("truncated" in value && typeof value.truncated !== "boolean") return false;
-  return true;
-}
+export type ToolDiffPayload = typeof ToolDiffPayload.Type;
+
+export const isToolDiffPayload = Schema.is(ToolDiffPayload);

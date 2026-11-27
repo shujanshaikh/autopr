@@ -1,3 +1,5 @@
+import { Schema } from "effect";
+
 /** The title route rejects messages longer than this. */
 export const MAX_THREAD_TITLE_MESSAGE_LENGTH = 8_000;
 
@@ -9,16 +11,10 @@ export function threadTitleRetryDelayMs(attempt: number) {
 
 type TitleSourceMessage = { role: string; parts: readonly unknown[] };
 
-function textOf(part: unknown) {
-  return typeof part === "object" && part !== null && "type" in part && part.type === "text"
-    && "text" in part && typeof part.text === "string"
-    ? part.text.trim()
-    : "";
-}
+const isTextPart = Schema.is(Schema.Struct({ type: Schema.Literal("text"), text: Schema.String }));
+const isFilePart = Schema.is(Schema.Struct({ type: Schema.Literal("file") }));
 
-function isFilePart(part: unknown) {
-  return typeof part === "object" && part !== null && "type" in part && part.type === "file";
-}
+const textOf = (part: unknown) => (isTextPart(part) ? part.text.trim() : "");
 
 /** The prompt a thread title is generated from: the first user message with text or an image. */
 export function firstUserMessageForTitle(messages: readonly TitleSourceMessage[]) {

@@ -1,4 +1,4 @@
-import { isRecord } from "./is-record";
+import { Option, Schema } from "effect";
 
 /** Path of a project's web API route; `suffix` carries a sub-route or query string. */
 export function projectApi(projectId: string, suffix = "") {
@@ -11,15 +11,24 @@ export function threadApi(projectId: string, threadId: string, suffix = "") {
 }
 
 /**
- * Reads the message from any error body the web routes return:
- * `{ error: string }`, `{ error: { code, message } }`, `{ code, error }` or `{ message }`.
+ * Any error body the web routes return: `{ error: string }`,
+ * `{ error: { code, message } }`, `{ code, error }` or `{ message }`.
+ * The first shape that carries a non-empty message wins.
  */
+export const WebApiErrorBody = Schema.Union([
+  Schema.Struct({ error: Schema.NonEmptyString }),
+  Schema.Struct({ error: Schema.Struct({ message: Schema.NonEmptyString }) }),
+  Schema.Struct({ message: Schema.NonEmptyString }),
+]);
+
+export type WebApiErrorBody = typeof WebApiErrorBody.Type;
+
+const decodeWebApiErrorBody = Schema.decodeUnknownOption(WebApiErrorBody);
+
+/** The message of a web route error body, or undefined for any other body. */
 export function responseErrorMessage(body: unknown): string | undefined {
-  if (!isRecord(body)) return undefined;
-  if (typeof body.error === "string" && body.error) return body.error;
-  if (isRecord(body.error) && typeof body.error.message === "string" && body.error.message) {
-    return body.error.message;
-  }
-  if (typeof body.message === "string" && body.message) return body.message;
-  return undefined;
+  return decodeWebApiErrorBody(body).pipe(
+    Option.map((error) => ("error" in error ? (typeof error.error === "string" ? error.error : error.error.message) : error.message)),
+    Option.getOrUndefined,
+  );
 }
