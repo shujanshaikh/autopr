@@ -1,7 +1,26 @@
-import { isRecord } from "@autopr/shared/is-record";
+import { Option, Redacted, Schema } from "effect";
 import { AUTH_CLAIM } from "./constants.ts";
-import { base64UrlDecodeToString } from "./internal/base64.ts";
+import { lenient } from "./internal/schema.ts";
 import type { ChatGPTUser } from "./types.ts";
+
+/** The base64url JSON object between a JWT's two dots. */
+const JwtPayload = Schema.StringFromBase64Url.pipe(
+  Schema.decodeTo(Schema.fromJsonString(Schema.Record(Schema.String, Schema.Unknown))),
+);
+
+const ChatGPTClaims = Schema.Struct({
+  exp: lenient(Schema.Number),
+  email: lenient(Schema.NonEmptyString),
+  name: lenient(Schema.NonEmptyString),
+  [AUTH_CLAIM]: lenient(
+    Schema.Struct({
+      chatgpt_account_id: lenient(Schema.String),
+      chatgpt_plan_type: lenient(Schema.NonEmptyString),
+    }),
+  ),
+});
+
+type Token = string | Redacted.Redacted<string> | undefined;
 
 /**
  * Decodes a JWT payload without verifying its signature.
@@ -10,50 +29,38 @@ import type { ChatGPTUser } from "./types.ts";
  * read claims we already trust. Never use this to validate a token from an
  * untrusted source.
  */
-export function decodeJwt(token: string | undefined): Record<string, unknown> | undefined {
-  if (typeof token !== "string") return undefined;
-  const parts = token.split(".");
+export function decodeJwt(token: Token): Record<string, unknown> | undefined {
+  if (token === undefined) return undefined;
+  const parts = (Redacted.isRedacted(token) ? Redacted.value(token) : token).split(".");
   if (parts.length !== 3 || !parts[1]) return undefined;
-  try {
-    const parsed = JSON.parse(base64UrlDecodeToString(parts[1]));
-    return isRecord(parsed) ? parsed : undefined;
-  } catch {
-    return undefined;
-  }
+  return Option.getOrUndefined(Schema.decodeUnknownOption(JwtPayload)(parts[1]));
+}
+
+function decodeClaims(token: Token) {
+  const payload = decodeJwt(token);
+  return payload ? Option.getOrUndefined(Schema.decodeUnknownOption(ChatGPTClaims)(payload)) : undefined;
 }
 
 /** Extracts the `exp` claim as epoch milliseconds, or `undefined`. */
-export function getTokenExpiry(token: string | undefined): number | undefined {
-  const claims = decodeJwt(token);
-  const exp = claims?.["exp"];
-  return typeof exp === "number" ? exp * 1000 : undefined;
+export function getTokenExpiry(token: Token): number | undefined {
+  const exp = decodeClaims(token)?.exp;
+  return exp === undefined ? undefined : exp * 1000;
 }
 
 /** Reads the ChatGPT account id from an id (or access) token. */
-export function deriveAccountId(token: string | undefined): string | undefined {
-  const auth = decodeJwt(token)?.[AUTH_CLAIM];
-  if (isRecord(auth) && typeof auth["chatgpt_account_id"] === "string") {
-    return auth["chatgpt_account_id"];
-  }
-  return undefined;
+export function deriveAccountId(token: Token): string | undefined {
+  return decodeClaims(token)?.[AUTH_CLAIM]?.chatgpt_account_id;
 }
 
 /** Builds a public {@link ChatGPTUser} profile from an id token. */
-export function parseUser(idToken: string | undefined): ChatGPTUser | undefined {
-  const claims = decodeJwt(idToken);
-  if (!claims) return undefined;
-  const accountId = deriveAccountId(idToken);
-  if (!accountId) return undefined;
-
-  const auth = isRecord(claims[AUTH_CLAIM]) ? (claims[AUTH_CLAIM] as Record<string, unknown>) : {};
+export function parseUser(idToken: Token): ChatGPTUser | undefined {
+  const claims = decodeClaims(idToken);
+  const accountId = claims?.[AUTH_CLAIM]?.chatgpt_account_id;
+  if (!claims || !accountId) return undefined;
   return {
     accountId,
-    email: asString(claims["email"]),
-    name: asString(claims["name"]),
-    plan: asString(auth["chatgpt_plan_type"]),
+    email: claims.email,
+    name: claims.name,
+    plan: claims[AUTH_CLAIM]?.chatgpt_plan_type,
   };
-}
-
-function asString(value: unknown): string | undefined {
-  return typeof value === "string" && value.length > 0 ? value : undefined;
 }

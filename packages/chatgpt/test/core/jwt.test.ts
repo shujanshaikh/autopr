@@ -41,4 +41,12 @@ describe("jwt", () => {
   test("returns undefined user when account id is missing", () => {
     expect(parseUser(makeJwt({ email: "x@y.dev" }))).toBeUndefined();
   });
+
+  test("keeps valid claims when a neighbouring claim is malformed", () => {
+    const token = makeJwt({
+      email: 42,
+      "https://api.openai.com/auth": { chatgpt_account_id: "acct_1", chatgpt_plan_type: null },
+    });
+    expect(parseUser(token)).toEqual({ accountId: "acct_1" });
+  });
 });

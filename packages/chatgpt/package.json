@@ -15,10 +15,11 @@
   },
   "dependencies": {
     "@ai-sdk/openai": "^4.0.125",
-    "@autopr/shared": "workspace:*",
+    "effect": "catalog:",
     "react": "catalog:"
   },
   "devDependencies": {
+    "@effect/vitest": "catalog:",
     "@autopr/config": "workspace:*",
     "@types/react": "catalog:",
     "typescript": "catalog:",
