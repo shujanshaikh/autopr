@@ -63,14 +63,18 @@ describe("plan presentation and replay", () => {
     expect(output && "output" in output ? output.output : undefined).toEqual("output" in part ? part.output : null);
   });
 
-  it("replays a persisted plan to the model exactly as the executor first saw it", async () => {
+  it("hands the live plan to the builder as user context so the request never ends on an assistant message", () => {
+    expect(agentPlanMessage(plan).role).toBe("user");
+  });
+
+  it("replays a persisted plan with the text the executor first saw", async () => {
     const message: UIMessage = {
       id: "assistant-1",
       role: "assistant",
       parts: [agentPlanPart(plan, "plan-1"), { type: "step-start" }, { type: "text", text: "Done.", state: "done" }],
     };
     const replayed = await convertToModelMessages([sanitizeMessageForModelConversion(message)]);
-    expect(replayed[0]).toEqual(agentPlanMessage(plan));
+    expect(replayed[0]).toEqual({ role: "assistant", content: agentPlanMessage(plan).content });
     expect(replayed[1]).toEqual({ role: "assistant", content: [{ type: "text", text: "Done." }] });
     expect(JSON.stringify(replayed)).not.toContain("\"plan-1\"");
   });

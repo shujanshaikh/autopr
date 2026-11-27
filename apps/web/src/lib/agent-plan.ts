@@ -64,7 +64,7 @@ export function formatAgentPlan(plan: AgentPlan): string {
 function executorPlanText(content: string) {
   return [
     "<plan source=\"read-only planner\">",
-    "I planned this request with a read-only pass. I will now carry out this plan without asking clarifying questions, resolving any remaining ambiguity with the most reasonable choice and stating it in my final reply. Before I finish, I will verify every acceptance check and report each result; if one cannot pass, I will say exactly why.",
+    "A read-only planning pass produced this plan for the latest request. Carry it out without asking clarifying questions: resolve any remaining ambiguity with the most reasonable choice and state it in the final reply. Before finishing, verify every acceptance check and report each result; if one cannot pass, say exactly why.",
     "",
     content,
     "</plan>",
@@ -72,7 +72,7 @@ function executorPlanText(content: string) {
 }
 
 export function agentPlanMessage(plan: AgentPlan): ModelMessage {
-  return { role: "assistant", content: [{ type: "text", text: executorPlanText(formatAgentPlan(plan)) }] };
+  return { role: "user", content: [{ type: "text", text: executorPlanText(formatAgentPlan(plan)) }] };
 }
 
 const planPayload = (plan: AgentPlan) => ({
