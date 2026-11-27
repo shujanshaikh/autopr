@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vite-plus/test";
 
-import { defaultBuildingModel, MIN_SCORECARD_SAMPLES, scoreRole, type ScorecardRow } from "./modelScorecard";
+import { completedCiOutcome, defaultBuildingModel, MIN_SCORECARD_SAMPLES, scoreRole, type ScorecardRow } from "./modelScorecard";
 
 function rows(count: number, row: Partial<ScorecardRow> & Pick<ScorecardRow, "modelId">): ScorecardRow[] {
   return Array.from({ length: count }, (_, index) => ({
@@ -54,6 +54,29 @@ describe("scoreRole", () => {
     const loop = rows(5, { modelId: "m", ciFixTurn: true, threadId: "pr-thread" });
     const card = scoreRole("builder", loop, new Map([["pr-thread", "green"]]));
     expect(card.models[0]).toMatchObject({ fixLoops: 1, convergedFixLoops: 0 });
+  });
+});
+
+describe("fix loop attribution", () => {
+  it("leaves a loop that mixed models out of every model's convergence", () => {
+    const first = rows(5, { modelId: "a", ciFixTurn: true, threadId: "a-only" });
+    const card = scoreRole("builder", [
+      ...first,
+      ...rows(2, { modelId: "a", ciFixTurn: true, threadId: "shared" }),
+      ...rows(5, { modelId: "b", ciFixTurn: false }),
+      ...rows(2, { modelId: "b", ciFixTurn: true, threadId: "shared" }),
+    ], new Map([["a-only", "not_green"], ["shared", "green"]]));
+    expect(card.models.find((model) => model.modelId === "a")).toMatchObject({ fixLoops: 1, convergedFixLoops: 0 });
+    expect(card.models.find((model) => model.modelId === "b")).toMatchObject({ fixLoops: 0, convergedFixLoops: 0 });
+  });
+});
+
+describe("completedCiOutcome", () => {
+  it("records only finished check runs", () => {
+    expect(completedCiOutcome(7, { headSha: "abc", total: 3, failed: 0, pending: 1 }, 1)).toBeUndefined();
+    expect(completedCiOutcome(7, { headSha: "abc", total: 0, failed: 0, pending: 0 }, 1)).toBeUndefined();
+    expect(completedCiOutcome(7, { headSha: "abc", total: 3, failed: 1, pending: 0 }, 1)).toEqual({ number: 7, headSha: "abc", green: false, observedAt: 1 });
+    expect(completedCiOutcome(7, { headSha: "abc", total: 3, failed: 0, pending: 0 }, 1)?.green).toBe(true);
   });
 });
 

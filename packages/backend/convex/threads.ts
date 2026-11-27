@@ -9,6 +9,7 @@ import {
   requireAgentSessionPersistenceGrant,
 } from "./lib/agentPersistence";
 import { projectBuildingModel } from "./lib/agentMetrics";
+import { completedCiOutcome } from "./lib/modelScorecard";
 import { boundedRunIssue, endRun, runIssueValidator, type RunIssue } from "./lib/agentRun";
 import {
   findOwnedProject,
@@ -19,7 +20,7 @@ import {
 } from "./lib/auth";
 import { deleteThreadData } from "./lib/cascadeDelete";
 import { boundedError } from "./lib/errors";
-import { gitStatusInvalidationReasonValidator, threadGitStatusValidator } from "./lib/gitStatus";
+import { githubPullRequestChecksSummaryValidator, gitStatusInvalidationReasonValidator, threadGitStatusValidator } from "./lib/gitStatus";
 import {
   gitMutationActionValidator,
   gitWorkflowActionValidator,
@@ -1285,10 +1286,37 @@ export const updateGitStatus = mutation({
   returns: v.null(),
   handler: async (ctx, args) => {
     const thread = await requireOwnedThread(ctx, args.threadId);
+    const now = Date.now();
+    const pullRequest = args.status.pullRequest;
+    const ciOutcome = pullRequest?.checks && pullRequest.number === thread.pullRequestNumber
+      ? completedCiOutcome(pullRequest.number, pullRequest.checks, now)
+      : undefined;
     await ctx.db.patch(thread._id, {
       gitStatus: args.status,
-      updatedAt: Date.now(),
+      ...(ciOutcome ? { pullRequestCiOutcome: ciOutcome } : {}),
+      updatedAt: now,
     });
+    return null;
+  },
+});
+
+export const recordPullRequestCiOutcome = mutation({
+  args: {
+    projectId: v.string(),
+    number: v.number(),
+    checks: githubPullRequestChecksSummaryValidator,
+  },
+  returns: v.null(),
+  handler: async (ctx, args) => {
+    const authorId = await requireUserId(ctx);
+    const ciOutcome = completedCiOutcome(args.number, args.checks, Date.now());
+    if (!ciOutcome) return null;
+    const threads = await ctx.db.query("threads")
+      .withIndex("by_author_project", (q) => q.eq("authorId", authorId).eq("projectId", args.projectId))
+      .collect();
+    for (const thread of threads) {
+      if (thread.pullRequestNumber === args.number) await ctx.db.patch(thread._id, { pullRequestCiOutcome: ciOutcome });
+    }
     return null;
   },
 });

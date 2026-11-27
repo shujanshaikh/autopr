@@ -15,15 +15,16 @@ Planning and building use separate models (ADR 0003 §6). Picking those models b
 
 ### 2. Review-fix convergence from server-observed CI
 - A builder turn is a CI-fix turn when it starts while the thread's open pull request has failing checks (`pullRequestCi.checks.failed > 0`). This covers the "Fix CI" and "Fix in thread" actions and any other turn started against red CI, without trusting a client flag. Review-comment loops are not counted yet because no turn receives review feedback today.
-- A thread's fix loop converges for a model when the thread's latest stored PR checks (`threads.gitStatus.pullRequest.checks`) are all green and that model needed at most `MAX_CONVERGING_FIX_TURNS` (3) fix turns on the thread.
+- The thread keeps its last finished CI result in `pullRequestCiOutcome` (PR number, head, green, observed time). Git status refreshes (`threads.updateGitStatus`) and the live checks poll (`/api/project/$projectId/pulls?view=checks` → `threads.recordPullRequestCiOutcome`) write it when no check is pending. Status refreshes without checks, such as after a merge, leave it in place.
+- A fix loop converges for a model when that outcome is green and the thread needed at most `MAX_CONVERGING_FIX_TURNS` (3) fix turns. Turns are counted per thread before grouping by model. Loops where more than one model made fix turns count for no model.
 
 ### 3. Pure, bounded scoring
 - `scoreRole` (`packages/backend/convex/lib/modelScorecard.ts`) groups a role's rows by model. A model needs `MIN_SCORECARD_SAMPLES` (5) runs to be scored. Each component is relative to the best eligible model (best / value, lower is better): median latency, tokens per call, reads per edit, tool errors per call, plus the convergence rate once a model has at least 2 fix loops. Weights per role favour speed for planners and convergence for builders. With no eligible model there is no recommendation.
 - `loadRoleScorecard` reads the user's latest `SCORECARD_WINDOW` (200) rows per role from `by_user_role_created` and at most one thread per CI-fix thread in that window. No query scans the table. Rows are kept for now; the window bounds every read.
 
 ### 4. Auto model selection
-- `agentSettings.autoPlanningModel` makes each turn plan with the planner recommendation (start route, `resolvePlanningModelRequest`). It falls back to the configured planning model, then the building model, and the existing grant fallback covers a disconnected provider.
-- `agentSettings.autoModel` makes the recommendation the default building model for new threads (`defaultBuildingModel` on web and mobile, `projectBuildingModel` in `threads.create`/`createFromPullRequest`). Web keeps it only if the model is connected (`selectAgentModel`). The thread's model is then fixed like any other choice, because the composer always sends an explicit model per turn.
+- `agentSettings.autoPlanningModel` makes each turn plan with the planner recommendation (`agentMetrics.recommendation`, start route, `resolvePlanningModelRequests`). If that model's grant cannot be minted, the route tries the configured planning model, then plans with the building model.
+- `agentSettings.autoModel` makes the recommendation the default building model for new threads: `defaultBuildingModel` on the web new-thread page, kept only if connected (`selectAgentModel`), and `projectBuildingModel` in `threads.create`/`createFromPullRequest` when no model is given. The thread's model is then fixed like any other choice, because the composer always sends an explicit model per turn. Mobile has no Auto default yet: it cannot tell whether a recommended provider is still connected, and it has no settings UI for it.
 - The project settings dialog shows a compact scorecard (runs, median time, tokens per call, reads per edit, converged fix loops) next to each picker, so Auto's choice is explainable.
 
 ## Consequences

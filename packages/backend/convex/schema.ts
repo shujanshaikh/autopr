@@ -3,7 +3,7 @@ import { v } from "convex/values";
 
 import { messageRoleValidator, runIssueValidator } from "./lib/agentRun";
 import { gitStatusInvalidationReasonValidator, threadGitStatusValidator } from "./lib/gitStatus";
-import { agentRunMetricValidator } from "./lib/modelScorecard";
+import { agentRunMetricValidator, pullRequestCiOutcomeValidator } from "./lib/modelScorecard";
 import {
   gitMutationActionValidator,
   gitWorkflowActionValidator,
@@ -189,6 +189,7 @@ export default defineSchema({
     pullRequestBranch: v.optional(v.string()),
     pullRequestError: v.optional(v.string()),
     pullRequestCreatedAt: v.optional(v.number()),
+    pullRequestCiOutcome: v.optional(pullRequestCiOutcomeValidator),
     githubPullRequestTitle: v.optional(v.string()),
     githubPullRequestAuthor: v.optional(v.string()),
     githubPullRequestState: v.optional(v.union(v.literal("open"), v.literal("closed"), v.literal("merged"))),

@@ -23,7 +23,7 @@ import {
 import { sanitizeMessageForModelConversion, type StoredMessageRow, toUIMessage } from "#/lib/chat-messages";
 import { ConvexServer } from "#/lib/convex-server";
 import { loadThreadPullRequestCiContext } from "#/lib/pull-request-ci-server";
-import { resolvePlanningModelRequest, resolveThreadModelRequest } from "#/lib/thread-agent-settings";
+import { resolvePlanningModelRequests, resolveThreadModelRequest } from "#/lib/thread-agent-settings";
 import {
   AGENT_IDEMPOTENCY_KEY_TTL,
   AGENT_TASK_ID,
@@ -129,25 +129,26 @@ const startAgentRun = Effect.fn("startAgentRun")(function* (request: Request, pa
     Effect.forEach(models, (grant) => revokeAgentModelGrant(grant).pipe(
       Effect.catch((error) => Effect.logError("Could not revoke the agent model grant", error)),
     ), { discard: true });
-  const scorecards = thread.agentSettings?.autoPlanningModel
-    ? yield* convex.query(api.agentMetrics.scorecards, {}).pipe(
-      Effect.catch((error) => Effect.as(Effect.logWarning("Could not load model scorecards", error), undefined)),
+  const recommendedPlanner = thread.agentSettings?.autoPlanningModel
+    ? yield* convex.query(api.agentMetrics.recommendation, { role: "planner" }).pipe(
+      Effect.catch((error) => Effect.as(Effect.logWarning("Could not load the planner recommendation", error), null)),
     )
-    : undefined;
-  const planningRequest = resolvePlanningModelRequest(thread, model.success, scorecards?.planner.recommended);
-  const planningModel = planningRequest
-    ? yield* Effect.result(createAgentModelOptions(
+    : null;
+  let planningGrant: AgentModelOptions<typeof AGENT_TASK_ID> | undefined;
+  for (const planningRequest of resolvePlanningModelRequests(thread, model.success, recommendedPlanner ?? undefined)) {
+    const planningModel = yield* Effect.result(createAgentModelOptions(
       request,
       planningRequest.provider,
       planningRequest.model,
       planningRequest.reasoningEffort,
       { taskId: AGENT_TASK_ID, contextId: `${projectId}:${threadId}:${requestedAssistantMessageId}:plan` },
-    ))
-    : undefined;
-  if (planningModel?._tag === "Failure") {
-    yield* Effect.logWarning("Planning model unavailable; planning with the building model", planningModel.failure);
+    ));
+    if (planningModel._tag === "Success") {
+      planningGrant = planningModel.success;
+      break;
+    }
+    yield* Effect.logWarning("Planning model unavailable; trying the next planning model", planningModel.failure);
   }
-  const planningGrant = planningModel?._tag === "Success" ? planningModel.success : undefined;
 
   const userMessage = input.message as UIMessage;
   const run = yield* Effect.gen(function* () {

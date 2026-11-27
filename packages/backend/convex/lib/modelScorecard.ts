@@ -33,6 +33,22 @@ export type ScorecardRow = AgentRunMetric & { threadId: string };
 
 export type ThreadCiOutcome = "green" | "not_green";
 
+export const pullRequestCiOutcomeValidator = v.object({
+  number: v.number(),
+  headSha: v.string(),
+  green: v.boolean(),
+  observedAt: v.number(),
+});
+
+export function completedCiOutcome(
+  number: number,
+  checks: { headSha: string; total: number; failed: number; pending: number },
+  observedAt: number,
+): Infer<typeof pullRequestCiOutcomeValidator> | undefined {
+  if (checks.total === 0 || checks.pending > 0) return undefined;
+  return { number, headSha: checks.headSha, green: checks.failed === 0, observedAt };
+}
+
 export interface ModelScore {
   provider: AgentProvider;
   modelId: string;
@@ -71,14 +87,33 @@ function median(values: readonly number[]) {
 const total = (rows: readonly ScorecardRow[], pick: (row: ScorecardRow) => number) =>
   rows.reduce((sum, row) => sum + pick(row), 0);
 
-function summarize(first: ScorecardRow, rows: readonly ScorecardRow[], outcomes: ReadonlyMap<string, ThreadCiOutcome>): ModelScore {
+type FixLoop = { modelKeys: Set<string>; turns: number };
+
+function fixLoopsByThread(rows: readonly ScorecardRow[]) {
+  const loops = new Map<string, FixLoop>();
+  for (const row of rows) {
+    if (!row.ciFixTurn) continue;
+    const loop = loops.get(row.threadId) ?? { modelKeys: new Set<string>(), turns: 0 };
+    loop.modelKeys.add(modelKey(row));
+    loop.turns += 1;
+    loops.set(row.threadId, loop);
+  }
+  return loops;
+}
+
+const modelKey = (row: Pick<ScorecardRow, "provider" | "modelId">) => `${row.provider}:${row.modelId}`;
+
+function summarize(
+  first: ScorecardRow,
+  rows: readonly ScorecardRow[],
+  fixLoops: ReadonlyMap<string, FixLoop>,
+  outcomes: ReadonlyMap<string, ThreadCiOutcome>,
+): ModelScore {
   const calls = Math.max(1, total(rows, (row) => row.modelCalls));
   const edits = total(rows, (row) => row.fileEdits);
-  const fixTurnsByThread = new Map<string, number>();
-  for (const row of rows) {
-    if (row.ciFixTurn) fixTurnsByThread.set(row.threadId, (fixTurnsByThread.get(row.threadId) ?? 0) + 1);
-  }
-  const loops = [...fixTurnsByThread].filter(([threadId]) => outcomes.has(threadId));
+  const key = modelKey(first);
+  const loops = [...fixLoops].filter(([threadId, loop]) =>
+    outcomes.has(threadId) && loop.modelKeys.size === 1 && loop.modelKeys.has(key));
   return {
     provider: first.provider,
     modelId: first.modelId,
@@ -88,8 +123,8 @@ function summarize(first: ScorecardRow, rows: readonly ScorecardRow[], outcomes:
     ...(edits > 0 ? { readsPerEdit: total(rows, (row) => row.fileReads) / edits } : {}),
     toolErrorsPerCall: total(rows, (row) => row.toolErrors) / calls,
     fixLoops: loops.length,
-    convergedFixLoops: loops.filter(([threadId, turns]) =>
-      outcomes.get(threadId) === "green" && turns <= MAX_CONVERGING_FIX_TURNS).length,
+    convergedFixLoops: loops.filter(([threadId, loop]) =>
+      outcomes.get(threadId) === "green" && loop.turns <= MAX_CONVERGING_FIX_TURNS).length,
     eligible: rows.length >= MIN_SCORECARD_SAMPLES,
   };
 }
@@ -124,15 +159,16 @@ export function scoreRole(
   rows: readonly ScorecardRow[],
   outcomes: ReadonlyMap<string, ThreadCiOutcome>,
 ): RoleScorecard {
+  const roleRows = rows.filter((row) => row.role === role);
+  const fixLoops = fixLoopsByThread(roleRows);
   const byModel = new Map<string, { first: ScorecardRow; rows: ScorecardRow[] }>();
-  for (const row of rows) {
-    if (row.role !== role) continue;
-    const key = `${row.provider}:${row.modelId}`;
+  for (const row of roleRows) {
+    const key = modelKey(row);
     const group = byModel.get(key);
     if (group) group.rows.push(row);
     else byModel.set(key, { first: row, rows: [row] });
   }
-  const models = [...byModel.values()].map((group) => summarize(group.first, group.rows, outcomes));
+  const models = [...byModel.values()].map((group) => summarize(group.first, group.rows, fixLoops, outcomes));
   const eligible = models.filter((model) => model.eligible);
   const best = {
     latency: bestOf(eligible, (model) => model.medianDurationMs),

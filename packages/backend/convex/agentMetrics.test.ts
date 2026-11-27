@@ -4,9 +4,12 @@ import { scorecards } from "./agentMetrics";
 import { fakeDb, handlerOf } from "./lib/fakeDb.test-helper";
 import type { AgentRunMetric, RoleScorecard } from "./lib/modelScorecard";
 import { patchAssistantInternal } from "./messages";
+import { recordPullRequestCiOutcome, updateGitStatus } from "./threads";
 
 const load = handlerOf(scorecards);
 const patch = handlerOf(patchAssistantInternal);
+const recordCi = handlerOf(recordPullRequestCiOutcome);
+const updateStatus = handlerOf(updateGitStatus);
 
 const metric = (overrides: Partial<AgentRunMetric> = {}): AgentRunMetric => ({
   role: "builder",
@@ -24,10 +27,14 @@ const metric = (overrides: Partial<AgentRunMetric> = {}): AgentRunMetric => ({
 
 const owner = { authorId: "owner", projectId: "project-1", threadId: "thread-1" };
 
-function context(checks?: { total: number; failed: number; pending: number }, turns = 6) {
+const checks = (failed: number, pending = 0) => ({
+  headSha: "abc", total: 3, passed: 3 - failed - pending, failed, pending, neutral: 0, truncated: false, failedNames: [],
+});
+
+function context(turns = 6) {
   const { db, rows } = fakeDb({
     projects: [{ projectId: "project-1", authorId: "owner" }],
-    threads: [{ ...owner, ...(checks ? { gitStatus: { pullRequest: { checks } } } : {}) }],
+    threads: [{ ...owner, pullRequestNumber: 7 }],
     messages: Array.from({ length: turns }, (_, index) => ({
       ...owner, messageId: `assistant-${index}`, role: "assistant", agentPersistenceTokenHash: `grant-${index}`,
     })),
@@ -56,7 +63,8 @@ describe("agent run metrics", () => {
   });
 
   it("scores each role from the user's own runs and reads fix-loop outcomes from the thread", async () => {
-    const { ctx, persist } = context({ total: 3, failed: 0, pending: 0 });
+    const { ctx, persist } = context();
+    await recordCi(ctx, { projectId: "project-1", number: 7, checks: checks(0) });
     for (let index = 0; index < 5; index += 1) await persist(index, [metric({ ciFixTurn: index < 2 })]);
     await persist(5, [metric({ role: "planner", modelId: "grok-4.3", provider: "xai" })]);
 
@@ -65,5 +73,25 @@ describe("agent run metrics", () => {
     expect(result.builder.models[0]).toMatchObject({ samples: 5, fixLoops: 1, convergedFixLoops: 1, readsPerEdit: 2 });
     expect(result.planner.recommended).toBeUndefined();
     expect(result.planner.models[0]).toMatchObject({ modelId: "grok-4.3", samples: 1, eligible: false });
+  });
+
+  it("keeps the last finished CI result even when later status has no checks", async () => {
+    const { ctx, rows } = context();
+    const status = (pullRequest?: object) => ({
+      isRepo: true, detachedHead: false, baseBranch: "main", hasWorkingTreeChanges: false, changedFiles: [],
+      changedFilesTruncated: false, hasRemote: true, hasUpstream: true, remoteStatus: "available" as const,
+      aheadCount: 0, behindCount: 0, aheadOfBaseCount: 0, diverged: false, kind: "synchronized" as const, checkedAt: 1,
+      ...(pullRequest ? { pullRequest } : {}),
+    });
+    const pullRequest = (state: "open" | "merged", prChecks?: object) => ({
+      number: 7, title: "t", url: "u", state, draft: false, ...(prChecks ? { checks: prChecks } : {}),
+    });
+    await updateStatus(ctx, { threadId: "thread-1", status: status(pullRequest("open", checks(1))) });
+    expect(rows("threads")[0]?.pullRequestCiOutcome).toMatchObject({ number: 7, green: false });
+    await updateStatus(ctx, { threadId: "thread-1", status: status(pullRequest("open", checks(0, 1))) });
+    expect(rows("threads")[0]?.pullRequestCiOutcome).toMatchObject({ green: false });
+    await recordCi(ctx, { projectId: "project-1", number: 7, checks: checks(0) });
+    await updateStatus(ctx, { threadId: "thread-1", status: status(pullRequest("merged")) });
+    expect(rows("threads")[0]?.pullRequestCiOutcome).toMatchObject({ number: 7, green: true });
   });
 });

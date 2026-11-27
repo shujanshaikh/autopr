@@ -30,9 +30,9 @@ export async function recordAgentRunMetrics(
 }
 
 function ciOutcome(thread: Doc<"threads"> | null): ThreadCiOutcome | undefined {
-  const checks = thread?.gitStatus?.pullRequest?.checks;
-  if (!checks) return undefined;
-  return checks.total > 0 && checks.failed === 0 && checks.pending === 0 ? "green" : "not_green";
+  const outcome = thread?.pullRequestCiOutcome;
+  if (!outcome) return undefined;
+  return outcome.green ? "green" : "not_green";
 }
 
 export async function loadRoleScorecard(ctx: Pick<QueryCtx, "db">, userId: string, role: AgentMetricRole) {
