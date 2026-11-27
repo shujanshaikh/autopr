@@ -199,7 +199,7 @@ export const createFromGithubPullRequest = mutation({
     const agentSettings = project.agentSettings ?? DEFAULT_PROJECT_SETTINGS;
     const userSettings = await getUserSettingsForAuthor(ctx, authorId);
     const projectModel = await projectBuildingModel(ctx, authorId, agentSettings);
-    const usesProjectModel = projectModel === agentSettings.model;
+    const usesProjectModel = projectModel?.provider === agentSettings.model?.provider && projectModel?.modelId === agentSettings.model?.modelId;
 
     const now = Date.now();
     const threadId = crypto.randomUUID();
