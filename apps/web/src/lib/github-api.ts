@@ -30,6 +30,7 @@ export interface GithubOAuthPullRequest {
   updatedAt: string;
   draft: boolean;
   headRef: string;
+  headSha?: string;
   baseRef: string;
   mergedAt?: string;
 }
@@ -127,12 +128,31 @@ export interface CreatedGithubPullRequest {
   baseRef: string;
 }
 
+export interface GithubPullRequestCheckOutput {
+  title?: string;
+  summary?: string;
+  text?: string;
+  annotationsCount?: number;
+}
+
+export interface GithubCheckAnnotation {
+  path: string;
+  startLine: number;
+  endLine: number;
+  level: string;
+  message: string;
+  title?: string;
+}
+
 export interface GithubPullRequestCheck {
   id: string;
+  checkRunId?: number;
+  isGithubActions?: boolean;
   name: string;
   status: "success" | "failure" | "pending" | "neutral";
   description: string;
   url: string | null;
+  output?: GithubPullRequestCheckOutput;
 }
 
 export interface GithubPullRequestChecks {
@@ -194,7 +214,7 @@ const PullSummaryBody = Schema.Struct({
   updated_at: Schema.String,
   draft: Schema.optionalKey(Schema.Boolean),
   merged_at: Schema.optionalKey(Schema.NullOr(Schema.String)),
-  head: Schema.Struct({ ref: Schema.String }),
+  head: Schema.Struct({ ref: Schema.String, sha: Schema.optionalKey(Schema.String) }),
   base: Schema.Struct({ ref: Schema.String }),
 });
 
@@ -235,8 +255,15 @@ const CreatedPullBody = Schema.Struct({
   number: Schema.Number,
   title: Schema.String,
   html_url: Schema.String,
-  head: Schema.Struct({ ref: Schema.String }),
+  head: Schema.Struct({ ref: Schema.String, sha: Schema.optionalKey(Schema.String) }),
   base: Schema.Struct({ ref: Schema.String }),
+});
+
+const CheckRunOutputBody = Schema.Struct({
+  title: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  summary: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  text: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  annotations_count: Schema.optionalKey(Schema.Number),
 });
 
 const CheckRunsBody = Schema.Struct({
@@ -246,8 +273,21 @@ const CheckRunsBody = Schema.Struct({
     status: Schema.String,
     conclusion: Schema.NullOr(Schema.String),
     html_url: Schema.NullOr(Schema.String),
+    app: Schema.optionalKey(Schema.NullOr(Schema.Struct({
+      slug: Schema.optionalKey(Schema.NullOr(Schema.String)),
+    }))),
+    output: Schema.optionalKey(Schema.NullOr(CheckRunOutputBody)),
   })),
 });
+
+const CheckRunAnnotationsBody = Schema.Array(Schema.Struct({
+  path: Schema.String,
+  start_line: Schema.Number,
+  end_line: Schema.Number,
+  annotation_level: Schema.NullOr(Schema.String),
+  message: Schema.String,
+  title: Schema.optionalKey(Schema.NullOr(Schema.String)),
+}));
 
 const StatusesBody = Schema.Array(Schema.Struct({
   id: Schema.Number,
@@ -384,8 +424,56 @@ function normalizePullSummary(pull: typeof PullSummaryBody.Type): GithubOAuthPul
     updatedAt: pull.updated_at,
     draft: Boolean(pull.draft),
     headRef: pull.head.ref,
+    ...(pull.head.sha ? { headSha: pull.head.sha } : {}),
     baseRef: pull.base.ref,
   };
+}
+
+const MAX_CHECK_OUTPUT_FIELD_CHARS = 2_000;
+
+function boundCheckField(value: string | null | undefined): string | undefined {
+  const trimmed = value?.trim();
+  if (!trimmed) return undefined;
+  return trimmed.length <= MAX_CHECK_OUTPUT_FIELD_CHARS
+    ? trimmed
+    : `${trimmed.slice(0, MAX_CHECK_OUTPUT_FIELD_CHARS - 1).trimEnd()}…`;
+}
+
+function normalizeCheckOutput(output: typeof CheckRunOutputBody.Type | null | undefined): GithubPullRequestCheckOutput | undefined {
+  if (!output) return undefined;
+  const title = boundCheckField(output.title);
+  const summary = boundCheckField(output.summary);
+  const text = boundCheckField(output.text);
+  const annotationsCount = output.annotations_count && output.annotations_count > 0 ? output.annotations_count : undefined;
+  if (!title && !summary && !text && annotationsCount === undefined) return undefined;
+  return {
+    ...(title ? { title } : {}),
+    ...(summary ? { summary } : {}),
+    ...(text ? { text } : {}),
+    ...(annotationsCount !== undefined ? { annotationsCount } : {}),
+  };
+}
+
+const MAX_CHECK_LOG_TAIL_BYTES = 64 * 1_024;
+
+function appendTailBytes(current: Uint8Array<ArrayBuffer>, chunk: Uint8Array, maxBytes: number): Uint8Array<ArrayBuffer> {
+  if (chunk.byteLength >= maxBytes) {
+    const next = new Uint8Array(maxBytes);
+    next.set(chunk.subarray(chunk.byteLength - maxBytes), 0);
+    return next;
+  }
+  const combinedLength = current.byteLength + chunk.byteLength;
+  if (combinedLength <= maxBytes) {
+    const next = new Uint8Array(combinedLength);
+    next.set(current, 0);
+    next.set(chunk, current.byteLength);
+    return next;
+  }
+  const keepFromCurrent = maxBytes - chunk.byteLength;
+  const next = new Uint8Array(maxBytes);
+  next.set(current.subarray(current.byteLength - keepFromCurrent), 0);
+  next.set(chunk, keepFromCurrent);
+  return next;
 }
 
 type Token = Redacted.Redacted<string>;
@@ -403,6 +491,8 @@ export class GithubApi extends Context.Service<GithubApi, {
   pullRequests(token: Token, owner: string, repo: string): Effect.Effect<GithubOAuthPullRequest[], GithubApiError | GithubRequestError>;
   pullRequestDetail(token: Token, owner: string, repo: string, number: number): Effect.Effect<GithubPullRequestDetail, GithubApiError | GithubRequestError>;
   pullRequestChecks(token: Token, owner: string, repo: string, headSha: string): Effect.Effect<GithubPullRequestChecks, GithubApiError | GithubRequestError>;
+  checkRunAnnotations(token: Token, owner: string, repo: string, checkRunId: number): Effect.Effect<GithubCheckAnnotation[], GithubApiError | GithubRequestError>;
+  checkRunLogs(token: Token, owner: string, repo: string, checkRunId: number): Effect.Effect<string, GithubApiError | GithubRequestError>;
   pullRequestFiles(token: Token, owner: string, repo: string, number: number, headSha: string): Effect.Effect<GithubPullRequestFile[], GithubApiError | GithubRequestError>;
   pullRequestTimeline(token: Token, owner: string, repo: string, number: number): Effect.Effect<GithubPullRequestTimelineItem[], GithubApiError | GithubRequestError>;
   pullRequestForBranch(
@@ -601,16 +691,24 @@ export class GithubApi extends Context.Service<GithubApi, {
         json(token, HttpClientRequest.get(`${baseUrl}/check-runs?per_page=100&filter=latest`), CheckRunsBody),
         json(token, HttpClientRequest.get(`${baseUrl}/statuses?per_page=100`), StatusesBody),
       ], { concurrency: "unbounded" });
-      const checks: GithubPullRequestCheck[] = runs.data.check_runs.map((run) => ({
-        id: `check:${run.id}`,
-        name: run.name,
-        status: run.status !== "completed" ? "pending"
-          : run.conclusion === "success" ? "success"
-          : run.conclusion === "neutral" || run.conclusion === "skipped" ? "neutral"
-          : "failure",
-        description: (run.conclusion ?? run.status).replaceAll("_", " "),
-        url: httpUrl(run.html_url),
-      }));
+      const checks: GithubPullRequestCheck[] = runs.data.check_runs.map((run) => {
+        const output = normalizeCheckOutput(run.output);
+        const url = httpUrl(run.html_url);
+        const isGithubActions = run.app?.slug === "github-actions" || Boolean(url?.includes("/actions/runs/"));
+        return {
+          id: `check:${run.id}`,
+          checkRunId: run.id,
+          ...(isGithubActions ? { isGithubActions: true } : {}),
+          name: run.name,
+          status: run.status !== "completed" ? "pending"
+            : run.conclusion === "success" ? "success"
+            : run.conclusion === "neutral" || run.conclusion === "skipped" ? "neutral"
+            : "failure",
+          description: (run.conclusion ?? run.status).replaceAll("_", " "),
+          url,
+          ...(output ? { output } : {}),
+        };
+      });
       const contexts = new Set<string>();
       for (const status of statuses.data) {
         if (contexts.has(status.context)) continue;
@@ -624,6 +722,51 @@ export class GithubApi extends Context.Service<GithubApi, {
         });
       }
       return { checks, truncated: Boolean(runs.next || statuses.next), headSha } satisfies GithubPullRequestChecks;
+    });
+
+    const checkRunAnnotations = Effect.fn("GithubApi.checkRunAnnotations")(function* (
+      token: Token,
+      owner: string,
+      repo: string,
+      checkRunId: number,
+    ) {
+      const annotations = yield* get(
+        token,
+        `${repoPath(owner, repo)}/check-runs/${checkRunId}/annotations?per_page=50`,
+        CheckRunAnnotationsBody,
+      );
+      return annotations.map((annotation): GithubCheckAnnotation => ({
+        path: annotation.path,
+        startLine: annotation.start_line,
+        endLine: annotation.end_line,
+        level: annotation.annotation_level ?? "notice",
+        message: annotation.message,
+        ...(annotation.title ? { title: annotation.title } : {}),
+      }));
+    });
+
+    const checkRunLogs = Effect.fn("GithubApi.checkRunLogs")(function* (
+      token: Token,
+      owner: string,
+      repo: string,
+      checkRunId: number,
+    ) {
+      const response = yield* send(token, HttpClientRequest.get(`${repoPath(owner, repo)}/actions/jobs/${checkRunId}/logs`));
+      if (response.status < 200 || response.status >= 300) {
+        const body = yield* HttpClientResponse.schemaBodyJson(ErrorBody)(response).pipe(Effect.option);
+        return yield* new GithubApiError({
+          status: response.status,
+          message: Option.match(body, { onNone: () => "GitHub request failed.", onSome: ({ message }) => message }),
+        });
+      }
+      const tail = yield* Stream.runFold(
+        response.stream,
+        () => new Uint8Array(0),
+        (buffer, chunk) => appendTailBytes(buffer, chunk, MAX_CHECK_LOG_TAIL_BYTES),
+      ).pipe(
+        Effect.mapError((cause) => new GithubRequestError({ message: "Could not read GitHub Actions job logs.", cause })),
+      );
+      return new TextDecoder("utf-8", { fatal: false }).decode(tail);
     });
 
     const pullRequestFiles = Effect.fn("GithubApi.pullRequestFiles")(function* (
@@ -827,6 +970,8 @@ export class GithubApi extends Context.Service<GithubApi, {
       pullRequests,
       pullRequestDetail,
       pullRequestChecks,
+      checkRunAnnotations,
+      checkRunLogs,
       pullRequestFiles,
       pullRequestTimeline,
       pullRequestForBranch,

@@ -128,11 +128,13 @@ function Reviewers({ detail, projectId, onTimeline }: {
   );
 }
 
-function SummaryTab({ detail, projectId, onTimeline, onCode }: {
+function SummaryTab({ detail, projectId, onTimeline, onCode, onFixChecks, fixChecksDisabled }: {
   detail: GithubPullRequestDetail;
   projectId: string;
   onTimeline: () => void;
   onCode: () => void;
+  onFixChecks?: (checkNames: string[]) => void;
+  fixChecksDisabled?: boolean;
 }) {
   const comments = detail.comments + detail.reviewComments;
   const hasConflicts = detail.mergeable === false || detail.mergeableState === "dirty";
@@ -150,7 +152,14 @@ function SummaryTab({ detail, projectId, onTimeline, onCode }: {
 
       <Reviewers detail={detail} projectId={projectId} onTimeline={onTimeline} />
 
-      <PullRequestChecks projectId={projectId} number={detail.number} headSha={detail.headSha} htmlUrl={detail.htmlUrl} />
+      <PullRequestChecks
+        projectId={projectId}
+        number={detail.number}
+        headSha={detail.headSha}
+        htmlUrl={detail.htmlUrl}
+        onFixChecks={detail.state === "open" ? onFixChecks : undefined}
+        fixChecksDisabled={fixChecksDisabled}
+      />
 
       {detail.state === "open" ? (
         <div className={cn("flex items-center gap-2 border-b border-border/60 px-4 py-3 text-xs", hasConflicts ? "text-red-400" : "text-muted-foreground")}>
@@ -229,11 +238,15 @@ export function PullRequestDetail({
   number,
   onBack,
   onOpenInAutoPR,
+  onFixChecks,
+  fixChecksDisabled,
 }: {
   projectId: string;
   number: number;
   onBack?: () => void;
   onOpenInAutoPR: () => void;
+  onFixChecks?: (checkNames: string[]) => void;
+  fixChecksDisabled?: boolean;
 }) {
   const [tab, setTab] = useState<DetailTab>("summary");
   const query = useProjectPullRequest(projectId, number);
@@ -281,7 +294,16 @@ export function PullRequestDetail({
         </header>
 
         <div className="min-h-0 flex-1">
-          {tab === "summary" ? <SummaryTab detail={detail} projectId={projectId} onTimeline={() => setTab("timeline")} onCode={() => setTab("code")} /> : null}
+          {tab === "summary" ? (
+            <SummaryTab
+              detail={detail}
+              projectId={projectId}
+              onTimeline={() => setTab("timeline")}
+              onCode={() => setTab("code")}
+              onFixChecks={onFixChecks}
+              fixChecksDisabled={fixChecksDisabled}
+            />
+          ) : null}
           {tab === "timeline" ? <TimelineTab projectId={projectId} number={number} /> : null}
           {tab === "code" ? <Suspense fallback={<DetailGhost />}><PullRequestCodeTab key={detail.headSha} projectId={projectId} number={number} headSha={detail.headSha} /></Suspense> : null}
         </div>

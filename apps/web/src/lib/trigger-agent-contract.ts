@@ -9,6 +9,8 @@ import {
   type SandboxProvider,
 } from "@autopr/config/sandbox-providers";
 
+import type { ThreadPullRequestCiContext } from "#/lib/pull-request-ci";
+
 export const AGENT_TASK_ID = "autopr-agent";
 export const AGENT_CHAT_TASK_ID = "autopr-chat-agent";
 export const AGENT_CHAT_OPERATION_HEADER = "x-autopr-agent-chat-operation";
@@ -70,6 +72,7 @@ export interface ThreadRunContext {
   demoEnabled?: boolean;
   computerUseEnabled?: boolean;
   subAgentsEnabled?: boolean;
+  pullRequestCi?: ThreadPullRequestCiContext;
 }
 
 export function buildThreadRunContext(options: {
@@ -77,6 +80,7 @@ export function buildThreadRunContext(options: {
   thread: Doc<"threads">;
   userSettings: { demoRecordingExperimentEnabled?: boolean } | null;
   workspace: { worktreePath: string; featureBranch: string };
+  pullRequestCi?: ThreadPullRequestCiContext;
 }): ThreadRunContext {
   const { project, thread } = options;
   const computerUseEnabled = thread.agentSettings?.computerUseEnabled ?? true;
@@ -94,6 +98,7 @@ export function buildThreadRunContext(options: {
     demoEnabled: Boolean(
       computerUseEnabled && thread.demoEnabled && options.userSettings?.demoRecordingExperimentEnabled,
     ),
+    ...(options.pullRequestCi ? { pullRequestCi: options.pullRequestCi } : {}),
   };
 }
 

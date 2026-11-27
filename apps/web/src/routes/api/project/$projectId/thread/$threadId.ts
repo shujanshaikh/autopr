@@ -27,8 +27,9 @@ import { findDemoRecordingMetadataInParts, type StoredMessageRow } from "#/lib/c
 import { ConvexServer } from "#/lib/convex-server";
 import { TextGenerationError } from "#/lib/generate-codex-text";
 import { generateBranchName, generateThreadTitle } from "#/lib/generated-git-metadata";
-import { GithubApi, type GithubOAuthPullRequest } from "#/lib/github-api";
+import { GithubApi } from "#/lib/github-api";
 import { currentUserGithubToken, GithubApp, safeErrorMessage } from "#/lib/github-oauth-server";
+import { loadPullRequestChecksSummary } from "#/lib/pull-request-ci-server";
 import { openSandboxRepo, openStartedSandboxRepo, renameBranch } from "#/lib/sandbox-git-server";
 import { ThreadGitMutationConflictError, threadGitLock } from "#/lib/thread-git-mutation-server";
 import { readThreadGitFileDiff, readThreadGitStatus } from "#/lib/thread-git-status-server";
@@ -62,6 +63,7 @@ function storedPullRequest(thread: Doc<"threads">): GithubPullRequestSummary | u
         url: thread.pullRequestUrl,
         state: thread.githubPullRequestState ?? "unknown",
         draft: thread.githubPullRequestDraft ?? false,
+        ...(thread.githubPullRequestHeadSha ? { headSha: thread.githubPullRequestHeadSha } : {}),
       }
     : undefined;
 }
@@ -93,20 +95,62 @@ const readThreadGit = Effect.fn("readThreadGit")(function* (params: ThreadParams
       return Response.json({ diff: yield* readThreadGitFileDiff(repo, diffFile) }, { headers: NO_STORE_HEADERS });
     }
 
-    let existing: GithubOAuthPullRequest | undefined;
+    let discoveredPullRequest: GithubPullRequestSummary | undefined;
     let githubToken: Redacted.Redacted<string> | undefined;
     const discovery = yield* Effect.result(Effect.gen(function* () {
       const oauthToken = yield* currentUserGithubToken;
-      existing = yield* GithubApi.use((github) =>
-        github.pullRequestForBranch(oauthToken, project.repoOwner, project.repoName, workspace.featureBranch));
+      const github = yield* GithubApi;
+      const existing = yield* github.pullRequestForBranch(
+        oauthToken,
+        project.repoOwner,
+        project.repoName,
+        workspace.featureBranch,
+      );
+      if (existing) {
+        discoveredPullRequest = {
+          number: existing.number,
+          title: existing.title,
+          url: existing.htmlUrl,
+          state: existing.state,
+          draft: existing.draft,
+          ...(existing.headSha ? { headSha: existing.headSha } : {}),
+        };
+      } else if (thread.pullRequestNumber) {
+        const detail = yield* github.pullRequestDetail(
+          oauthToken,
+          project.repoOwner,
+          project.repoName,
+          thread.pullRequestNumber,
+        ).pipe(Effect.orElseSucceed(() => undefined));
+        if (detail) {
+          discoveredPullRequest = {
+            number: detail.number,
+            title: detail.title,
+            url: detail.htmlUrl,
+            state: detail.mergedAt ? "merged" : detail.state,
+            draft: detail.draft,
+            headSha: detail.headSha,
+          };
+        }
+      }
+      const headSha = discoveredPullRequest?.headSha;
+      if (discoveredPullRequest && discoveredPullRequest.state === "open" && headSha) {
+        const checks = yield* loadPullRequestChecksSummary({
+          token: oauthToken,
+          owner: project.repoOwner,
+          repo: project.repoName,
+          headSha,
+        }).pipe(Effect.orElseSucceed(() => undefined));
+        if (checks) {
+          discoveredPullRequest = { ...discoveredPullRequest, checks };
+        }
+      }
       githubToken = yield* GithubApp.use((app) => app.repositoryToken(project.repoOwner, project.repoName));
     }));
     if (discovery._tag === "Failure" && discovery.failure._tag !== "GithubConnectionError" && discovery.failure._tag !== "Unauthorized") {
       yield* Effect.logWarning("Could not discover the thread pull request", safeErrorMessage(discovery.failure, "GitHub unavailable."));
     }
-    const pullRequest: GithubPullRequestSummary | undefined = existing
-      ? { number: existing.number, title: existing.title, url: existing.htmlUrl, state: existing.state, draft: existing.draft }
-      : storedPullRequest(thread);
+    const pullRequest: GithubPullRequestSummary | undefined = discoveredPullRequest ?? storedPullRequest(thread);
 
     const status = yield* readThreadGitStatus(repo, {
       baseBranch: workspace.baseBranch,

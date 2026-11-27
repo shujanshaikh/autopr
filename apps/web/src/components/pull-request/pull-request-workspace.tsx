@@ -143,11 +143,15 @@ export function PullRequestWorkspace({
   projectId,
   currentPullRequestNumber,
   onSelectPullRequest,
+  onFixChecks,
+  fixChecksDisabled,
   variant = "page",
 }: {
   projectId: string;
   currentPullRequestNumber?: number;
   onSelectPullRequest?: (number: number | undefined) => void;
+  onFixChecks?: (pullRequestNumber: number, checkNames: string[]) => void;
+  fixChecksDisabled?: boolean;
   variant?: "page" | "panel";
 }) {
   const queryClient = useQueryClient();
@@ -193,7 +197,19 @@ export function PullRequestWorkspace({
 
       {variant === "panel" ? (
         panelShowingDetail ? (
-          <div className="min-h-0 flex-1"><PullRequestDetail key={selectedNumber} projectId={projectId} number={selectedNumber} onBack={() => selectPullRequest(undefined)} onOpenInAutoPR={() => setOpenReference(String(selectedNumber))} /></div>
+          <div className="min-h-0 flex-1">
+            <PullRequestDetail
+              key={selectedNumber}
+              projectId={projectId}
+              number={selectedNumber}
+              onBack={() => selectPullRequest(undefined)}
+              onOpenInAutoPR={() => setOpenReference(String(selectedNumber))}
+              onFixChecks={onFixChecks && currentPullRequestNumber === selectedNumber
+                ? (checkNames) => onFixChecks(selectedNumber, checkNames)
+                : undefined}
+              fixChecksDisabled={fixChecksDisabled}
+            />
+          </div>
         ) : list
       ) : (
         <div className="grid min-h-0 flex-1 grid-cols-[minmax(280px,340px)_minmax(0,1fr)] max-md:grid-cols-1">

@@ -116,6 +116,17 @@ export const ThreadGitStatus = Schema.Struct({
     url: Schema.String,
     state: Schema.Literals(["open", "closed", "merged", "unknown"]),
     draft: Schema.Boolean,
+    headSha: Schema.optionalKey(Schema.String),
+    checks: Schema.optionalKey(Schema.Struct({
+      headSha: Schema.String,
+      total: Schema.Number,
+      passed: Schema.Number,
+      failed: Schema.Number,
+      pending: Schema.Number,
+      neutral: Schema.Number,
+      truncated: Schema.Boolean,
+      failedNames: Schema.mutable(Schema.Array(Schema.String)),
+    })),
   })),
   kind: Schema.Literals([
     "not_repository",

@@ -89,6 +89,25 @@ describe("gitStatusSummary", () => {
         draft: false,
       },
     }))).toBe("1 file changed · 2 ahead · PR #4 open");
+    expect(gitStatusSummary(status({
+      pullRequest: {
+        number: 4,
+        title: "t",
+        url: "u",
+        state: "open",
+        draft: false,
+        checks: {
+          headSha: "a".repeat(40),
+          total: 2,
+          passed: 1,
+          failed: 1,
+          pending: 0,
+          neutral: 0,
+          truncated: false,
+          failedNames: ["lint"],
+        },
+      },
+    }))).toBe("Clean · PR #4 · 1 CI failed");
   });
 
   it("says so when the workspace is not a repository", () => {

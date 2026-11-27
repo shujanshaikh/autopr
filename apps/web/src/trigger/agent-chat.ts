@@ -48,6 +48,33 @@ const agentChatClientDataSchema = z.object({
   demoEnabled: z.boolean().optional(),
   computerUseEnabled: z.boolean().optional(),
   subAgentsEnabled: z.boolean().optional(),
+  pullRequestCi: z.object({
+    number: z.number(),
+    title: z.string(),
+    url: z.string(),
+    state: z.enum(["open", "closed", "merged"]),
+    draft: z.boolean(),
+    headSha: z.string(),
+    baseRef: z.string(),
+    headRef: z.string(),
+    mergeConflicts: z.boolean().optional(),
+    checks: z.object({
+      total: z.number(),
+      passed: z.number(),
+      failed: z.number(),
+      pending: z.number(),
+      neutral: z.number(),
+      truncated: z.boolean(),
+    }),
+    failures: z.array(z.object({
+      name: z.string(),
+      description: z.string(),
+      url: z.string().optional(),
+      summary: z.string().optional(),
+      annotations: z.array(z.string()).optional(),
+      logTail: z.string().optional(),
+    })),
+  }).optional(),
   model: z.discriminatedUnion("provider", [
     z.object({
       provider: z.literal("openai-codex"),

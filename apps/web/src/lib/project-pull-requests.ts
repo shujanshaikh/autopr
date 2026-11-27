@@ -62,6 +62,7 @@ export function useProjectPullRequestChecks(projectId: string, number: number, h
   return useQuery({
     queryKey: ["project", projectId, "pull", number, "checks", headSha],
     staleTime: 30_000,
+    refetchInterval: (query) => query.state.data?.checks.some((check) => check.status === "pending") ? 30_000 : false,
     queryFn: () => fetchJson<GithubPullRequestChecks>(pullRequestUrl(projectId, number, "checks", headSha)),
   });
 }

@@ -191,4 +191,55 @@ describe("ThreadChat run timer lifecycle", () => {
     expectRunStart("idle");
     expect(mocks.sessionTransport.stopGeneration).toHaveBeenCalledWith(props.threadId);
   });
+
+  it("shows failing PR CI checks above the composer and feeds them into the thread on click", async () => {
+    const threadWithFailingCi = {
+      pullRequestNumber: 42,
+      gitStatus: {
+        isRepo: true,
+        detachedHead: false,
+        baseBranch: "main",
+        hasWorkingTreeChanges: false,
+        changedFiles: [],
+        changedFilesTruncated: false,
+        hasRemote: true,
+        hasUpstream: true,
+        remoteStatus: "available" as const,
+        aheadCount: 0,
+        behindCount: 0,
+        aheadOfBaseCount: 1,
+        diverged: false,
+        kind: "synchronized" as const,
+        checkedAt: 10_000,
+        pullRequest: {
+          number: 42,
+          title: "Fix retry",
+          url: "https://github.com/acme/widget/pull/42",
+          state: "open" as const,
+          draft: false,
+          headSha: "a".repeat(40),
+          checks: {
+            headSha: "a".repeat(40),
+            total: 3,
+            passed: 1,
+            failed: 2,
+            pending: 0,
+            neutral: 0,
+            truncated: false,
+            failedNames: ["lint", "test"],
+          },
+        },
+      },
+    } as unknown as Doc<"threads">;
+
+    render(<ThreadChat {...props} thread={threadWithFailingCi} />);
+    expect(screen.getByText("CI failed on PR #42")).toBeTruthy();
+    expect(screen.getByText("lint, test")).toBeTruthy();
+
+    await act(async () => fireEvent.click(screen.getByRole("button", { name: "Fix CI" })));
+    expect(mocks.chat.sendMessage).toHaveBeenCalledWith({
+      text: "Investigate and fix the failing CI checks on PR #42: lint, test.",
+    });
+    expect(screen.queryByText("CI failed on PR #42")).toBeNull();
+  });
 });

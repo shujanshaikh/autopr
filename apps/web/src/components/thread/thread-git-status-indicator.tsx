@@ -57,6 +57,12 @@ function statusDescription(status: ThreadGitStatus) {
   }
   if (status.aheadCount !== null) pieces.push(`${status.aheadCount} ahead`);
   if (status.behindCount !== null) pieces.push(`${status.behindCount} behind`);
+  if (status.pullRequest?.checks) {
+    const { failed, pending, passed } = status.pullRequest.checks;
+    if (failed > 0) pieces.push(`${failed} CI ${failed === 1 ? "check" : "checks"} failed`);
+    else if (pending > 0) pieces.push(`${pending} CI ${pending === 1 ? "check" : "checks"} pending`);
+    else if (passed > 0) pieces.push("CI checks passed");
+  }
   if (status.remoteError?.message) pieces.push(status.remoteError.message);
   return pieces.join(" · ");
 }
@@ -142,6 +148,15 @@ export function ThreadGitStatusIndicator({
           <span className="shrink-0 whitespace-nowrap tabular-nums text-[color:var(--framer-accent-blue)]">
             PR #{status.pullRequest.number}
           </span>
+          {status.pullRequest.checks && status.pullRequest.checks.failed > 0 ? (
+            <span className="shrink-0 whitespace-nowrap tabular-nums text-[color:var(--framer-gradient-coral)]">
+              {status.pullRequest.checks.failed} failed
+            </span>
+          ) : status.pullRequest.checks && status.pullRequest.checks.pending > 0 ? (
+            <span className="shrink-0 whitespace-nowrap tabular-nums text-[color:var(--framer-gradient-orange)]">
+              {status.pullRequest.checks.pending} pending
+            </span>
+          ) : null}
         </>
       ) : null}
 

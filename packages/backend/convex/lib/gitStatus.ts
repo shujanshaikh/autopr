@@ -29,12 +29,25 @@ export const gitChangedFileValidator = v.object({
   deletions: v.optional(v.number()),
 });
 
+export const githubPullRequestChecksSummaryValidator = v.object({
+  headSha: v.string(),
+  total: v.number(),
+  passed: v.number(),
+  failed: v.number(),
+  pending: v.number(),
+  neutral: v.number(),
+  truncated: v.boolean(),
+  failedNames: v.array(v.string()),
+});
+
 export const githubPullRequestSummaryValidator = v.object({
   number: v.number(),
   title: v.string(),
   url: v.string(),
   state: v.union(v.literal("open"), v.literal("closed"), v.literal("merged"), v.literal("unknown")),
   draft: v.boolean(),
+  headSha: v.optional(v.string()),
+  checks: v.optional(githubPullRequestChecksSummaryValidator),
 });
 
 export const threadGitStatusValidator = v.object({
@@ -78,6 +91,7 @@ export const gitStatusInvalidationReasonValidator = v.union(
 export type GitRemoteStatus = Infer<typeof gitRemoteStatusValidator>;
 export type GitStatusKind = Infer<typeof gitStatusKindValidator>;
 export type GitChangedFile = Infer<typeof gitChangedFileValidator>;
+export type GithubPullRequestChecksSummary = Infer<typeof githubPullRequestChecksSummaryValidator>;
 export type GithubPullRequestSummary = Infer<typeof githubPullRequestSummaryValidator>;
 export type ThreadGitStatus = Infer<typeof threadGitStatusValidator>;
 
