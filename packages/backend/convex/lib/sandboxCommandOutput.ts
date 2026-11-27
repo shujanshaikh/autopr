@@ -1,16 +1,25 @@
 import type { SandboxCommandResult } from "@autopr/agent/sandbox";
 
-type CommandOutput = Pick<SandboxCommandResult, "stdout" | "stderr" | "output">;
+/**
+ * Sandbox SDK results, plus Daytona's `executeCommand` response
+ * (`result`, `artifacts.stdout`), which web's passive git reads still pass in.
+ */
+type CommandOutput = Partial<Pick<SandboxCommandResult, "stdout" | "stderr" | "output">> & {
+  result?: string;
+  artifacts?: { stdout?: string };
+};
 
 const nonEmpty = (value: string | undefined) => (value ? value : undefined);
 
 /**
- * A command's stdout. Sandbox SDK also reports interleaved `output`; use it
- * only when stdout is empty, since concatenating both would corrupt
- * machine-readable Git values such as branch names and commit SHAs.
+ * A command's stdout. Providers report it under different aliases; pick one
+ * instead of concatenating them, which would corrupt machine-readable Git
+ * values such as branch names and commit SHAs. Interleaved `output` is the
+ * last resort.
  */
 export function sandboxCommandStdout(result: CommandOutput) {
-  return nonEmpty(result.stdout) ?? nonEmpty(result.output);
+  return nonEmpty(result.stdout) ?? nonEmpty(result.result) ?? nonEmpty(result.artifacts?.stdout)
+    ?? nonEmpty(result.output);
 }
 
 export function sandboxCommandOutput(result: CommandOutput) {

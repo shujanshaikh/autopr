@@ -24,6 +24,11 @@ describe("sandbox command output", () => {
     expect(sandboxCommandText({ stdout: "", output: "main\n" })).toBe("main");
   });
 
+  it("reads Daytona executeCommand stdout from result or artifacts", () => {
+    expect(sandboxCommandText({ result: "main\n", artifacts: { stdout: "main\n" } })).toBe("main");
+    expect(sandboxCommandStdout({ artifacts: { stdout: "abc123\n" } })).toBe("abc123\n");
+  });
+
   it("includes distinct diagnostics", () => {
     expect(sandboxCommandOutput({ stdout: "commit output", stderr: "hook warning" })).toBe(
       "commit output\nhook warning",

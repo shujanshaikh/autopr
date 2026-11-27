@@ -168,7 +168,9 @@ export class RecordingUploads extends Context.Service<RecordingUploads, {
       const { size } = yield* sandboxCall(() => sdk.files.stat(path));
       if (size > MAX_RECORDING_BYTES) return yield* tooLarge();
       const bytes = yield* sandboxCall(() => sdk.files.read(path, { as: "bytes" }));
-      return yield* collectVideo(Stream.make(bytes), size);
+      if (bytes.byteLength > MAX_RECORDING_BYTES) return yield* tooLarge();
+      // Already buffered: hand the bytes to the Blob without another full copy.
+      return { blob: new Blob([bytes as Uint8Array<ArrayBuffer>], { type: RECORDING_CONTENT_TYPE }), sizeBytes: bytes.byteLength };
     });
 
     const ensureUploaded = Effect.fn("RecordingUploads.ensureUploaded")(function* (
