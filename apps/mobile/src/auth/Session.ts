@@ -160,7 +160,8 @@ export class Session extends Context.Service<Session, {
       Effect.catch(() => SubscriptionRef.update(state, (current) => ({
         ...current,
         loading: false,
-        error: "The saved session could not be restored.",
+        // A sign-in or sign-out since launch owns the error now.
+        error: current.generation === 0 ? "The saved session could not be restored." : current.error,
       }))),
       Effect.ensuring(Deferred.succeed(isRestored, undefined)),
     );
@@ -275,7 +276,8 @@ export class Session extends Context.Service<Session, {
           `Signed out on this device, but the server session could not be revoked: ${error.message}`,
         )),
       );
-      yield* applyIn(at, (current) => ({ ...current, error: revokeError }));
+      // Keep a keychain error from above when the revoke itself succeeded.
+      if (revokeError !== null) yield* applyIn(at, (current) => ({ ...current, error: revokeError }));
     }).pipe(Effect.withSpan("Session.signOut"));
 
     yield* Effect.forkIn(restore, scope);

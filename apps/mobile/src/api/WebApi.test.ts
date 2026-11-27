@@ -58,6 +58,27 @@ describe("WebApi", () => {
     }).pipe(Effect.provide(layer));
   });
 
+  it.effect("keeps the error body's code, so screens branch on it instead of the message", () => {
+    const { layer } = signedIn(() => Effect.succeed(Response.json(
+      { code: "GITHUB_NOT_CONNECTED", error: "Could not load the connected GitHub token." },
+      { status: 401 },
+    )));
+    return Effect.gen(function* () {
+      const error = yield* failureOf(WebApi.use((api) => api.get("/api/github/repositories", Title)));
+      assert.strictEqual(error.reason._tag, "ErrorResponse");
+      assert.strictEqual(error.reason._tag === "ErrorResponse" ? error.reason.code : undefined, "GITHUB_NOT_CONNECTED");
+    }).pipe(Effect.provide(layer));
+  });
+
+  it.effect("does not call a malformed answer retryable", () => {
+    const { layer } = signedIn(() => Effect.succeed(Response.json({ wrong: true })));
+    return Effect.gen(function* () {
+      const error = yield* failureOf(WebApi.use((api) => api.get("/api/thread", Title)));
+      assert.strictEqual(error.reason._tag, "InvalidResponse");
+      assert.isFalse(error.retryable);
+    }).pipe(Effect.provide(layer));
+  });
+
   it.effect("names the status when the error body has no message", () => {
     const { layer } = signedIn(() => Effect.succeed(new Response("<html>", { status: 503 })));
     return Effect.gen(function* () {

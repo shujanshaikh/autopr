@@ -147,8 +147,8 @@ export function AddProjectScreen({ navigation }: Props) {
 
   if (repositories.isLoading) return <LoadingState label="Loading GitHub repositories…" />;
 
-  const connectionError = repositories.error?.message;
-  if (repositories.isError && connectionError?.toLowerCase().includes("connect")) {
+  const failure = repositories.error?.reason;
+  if (failure?._tag === "ErrorResponse" && failure.code === "GITHUB_NOT_CONNECTED") {
     return (
       <View style={[styles.connectScreen, { backgroundColor: theme.screen }]}>
         <View style={[styles.githubMark, { backgroundColor: theme.surfaceSoft }]}>

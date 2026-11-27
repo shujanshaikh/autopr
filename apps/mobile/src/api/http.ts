@@ -1,6 +1,6 @@
 import { isRetryableStatus } from "@autopr/shared/retryable-status";
 import { responseErrorMessage } from "@autopr/shared/web-api";
-import { Context, Duration, Effect, Schema } from "effect";
+import { Context, Duration, Effect, Option, Schema } from "effect";
 import { HttpClient, HttpClientRequest, HttpClientResponse } from "effect/http";
 
 import { mobileConfig } from "../config";
@@ -19,7 +19,11 @@ export const DEFAULT_REQUEST_TIMEOUT = Duration.seconds(30);
 export class ErrorResponse extends Schema.TaggedError<ErrorResponse>()("ErrorResponse", {
   status: Schema.Int,
   message: Schema.String,
+  /** The body's machine-readable `code`, e.g. `GITHUB_NOT_CONNECTED`. */
+  code: Schema.optional(Schema.String),
 }) {}
+
+const decodeErrorCode = Schema.decodeUnknownOption(Schema.Struct({ code: Schema.String }));
 
 export class Timeout extends Schema.TaggedError<Timeout>()("Timeout", {}) {
   override get message() {
@@ -62,7 +66,15 @@ export class WebApiError extends Schema.TaggedError<WebApiError>()("WebApiError"
 
   /** Whether trying again later may succeed: a transient status, a timeout, or a dropped connection. */
   get retryable() {
-    return this.reason._tag !== "ErrorResponse" || isRetryableStatus(this.reason.status);
+    switch (this.reason._tag) {
+      case "Timeout":
+      case "TransportError":
+        return true;
+      case "ErrorResponse":
+        return isRetryableStatus(this.reason.status);
+      default:
+        return false;
+    }
   }
 }
 
@@ -97,6 +109,7 @@ export const errorResponse = (response: HttpClientResponse.HttpClientResponse) =
       fail(new ErrorResponse({
         status: response.status,
         message: responseErrorMessage(body) ?? `Request failed (${response.status}).`,
+        code: Option.getOrUndefined(Option.map(decodeErrorCode(body), ({ code }) => code)),
       })),
     ),
   );
