@@ -2,7 +2,7 @@ import { sandboxProviders } from "@autopr/config/sandbox-providers";
 import { api } from "@autopr/backend/convex/_generated/api";
 import { chat } from "@trigger.dev/sdk/ai";
 import { streamText, type UIMessage } from "ai";
-import { Effect, Schema } from "effect";
+import { Effect, Exit, Schema, Scope } from "effect";
 import { z } from "zod";
 
 import { revokeAgentModelGrant } from "#/lib/agent-auth-runtime-server";
@@ -30,6 +30,13 @@ import { AgentConvex } from "#/trigger/convex";
 import { WorkerRuntime } from "#/trigger/runtime";
 
 const turnToolsBySet = new WeakMap<object, AgentTurnTools>();
+const turnScopes = new Map<string, Scope.Closeable>();
+
+const closeTurnScope = (chatId: string) => Effect.suspend(() => {
+  const scope = turnScopes.get(chatId);
+  turnScopes.delete(chatId);
+  return scope ? Scope.close(scope, Exit.void) : Effect.void;
+});
 
 export class AgentChatContextError extends Schema.TaggedError<AgentChatContextError>()("AgentChatContextError", {
   message: Schema.String,
@@ -182,6 +189,7 @@ export const agentChatTask = chat.agent({
     runId,
     stopped,
   }) => WorkerRuntime.runPromise(Effect.gen(function* () {
+    yield* closeTurnScope(chatId);
     const trusted = yield* requireClientData(clientData, chatId);
     const persistedResponse: UIMessage | undefined = responseMessage
       ? {
@@ -212,13 +220,16 @@ export const agentChatTask = chat.agent({
     if (!turnTools) {
       return yield* new AgentChatContextError({ message: "The sub-agent runtime is unavailable for this chat turn." });
     }
+    yield* closeTurnScope(chatId);
+    const scope = yield* Scope.make();
+    turnScopes.set(chatId, scope);
     const turn = yield* makeAgentTurn({
       context: trusted,
       turnTools,
       transport: "session",
       messages,
       signal,
-    });
+    }).pipe(Scope.provide(scope));
 
     return streamText({
       ...chat.toStreamTextOptions({ tools }),

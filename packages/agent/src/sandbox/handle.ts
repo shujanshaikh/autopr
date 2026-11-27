@@ -76,6 +76,7 @@ export interface SandboxHandle {
   readonly labels: Readonly<Record<string, string>>;
   readonly desktop: SandboxDesktop | undefined;
   readonly nativeShell: NativeShell;
+  readonly keepAlive: Effect.Effect<void, SandboxError>;
   readonly attach: Effect.Effect<SdkSandboxHandle, SandboxError>;
 }
 

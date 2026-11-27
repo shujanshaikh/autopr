@@ -38,6 +38,7 @@ export function fakeHandle(options: {
   desktop?: SandboxDesktop;
   labels?: Record<string, string>;
   nativeShell?: NativeShell;
+  keepAlive?: Effect.Effect<void, SandboxError>;
   attach?: Effect.Effect<SdkSandboxHandle, SandboxError>;
 } = {}): SandboxHandle {
   return {
@@ -52,6 +53,7 @@ export function fakeHandle(options: {
       writeFile: () => unsupported("writeFile"),
       removeDirectory: () => unsupported("removeDirectory"),
     },
+    keepAlive: options.keepAlive ?? Effect.void,
     attach: options.attach ?? unsupported("attach"),
   };
 }

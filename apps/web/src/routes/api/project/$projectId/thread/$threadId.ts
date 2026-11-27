@@ -163,7 +163,11 @@ const readThreadGit = Effect.fn("readThreadGit")(function* (params: ThreadParams
     return Response.json({ status }, { headers: NO_STORE_HEADERS });
   }).pipe(
     Effect.catchReason("SandboxError", "SandboxRuntimeNotStartedError", (reason) =>
-      Effect.fail(new ApiError({ status: 409, code: reason.code, message: notStartedMessage }))),
+      ConvexServer.use((convex) =>
+        convex.action(api.projectActions.getSandboxRuntimeStatus, { projectId: params.projectId, forceRefresh: true })).pipe(
+        Effect.ignore,
+        Effect.andThen(Effect.fail(new ApiError({ status: 409, code: reason.code, message: notStartedMessage }))),
+      )),
     Effect.catchTag("ThreadGitFileNotChangedError", (error) =>
       Effect.fail(new ApiError({ status: 404, code: error.code, message: error.message }))),
     Effect.mapError((error) => toApiError(error, diffFile

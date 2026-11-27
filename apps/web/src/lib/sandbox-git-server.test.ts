@@ -67,6 +67,7 @@ function fakeSandbox(reply: (command: string) => Reply = () => ({})) {
       writeFile: (path, contents) => Effect.promise(() => sdk.files.write(path, contents)),
       removeDirectory: (path) => Effect.promise(() => sdk.files.remove(path, { recursive: true })),
     },
+    keepAlive: Effect.void,
     attach: Effect.succeed(sdk),
   });
 

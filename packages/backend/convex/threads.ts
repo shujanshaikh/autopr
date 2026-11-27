@@ -761,6 +761,13 @@ export const markAgentSessionCreated = mutation({
   },
 });
 
+async function markProjectSandboxStarted(ctx: MutationCtx, thread: Doc<"threads">, now: number) {
+  const project = await findOwnedProject(ctx, thread.projectId, thread.authorId);
+  if (project && project.sandboxRuntimeStatus !== "started") {
+    await ctx.db.patch(project._id, { sandboxRuntimeStatus: "started", sandboxRuntimeCheckedAt: now });
+  }
+}
+
 export const markAgentSessionTurnStartedInternal = internalMutation({
   args: {
     threadId: v.string(),
@@ -783,6 +790,7 @@ export const markAgentSessionTurnStartedInternal = internalMutation({
       workflowIssue: undefined,
       updatedAt: now,
     });
+    await markProjectSandboxStarted(ctx, thread, now);
 
     return null;
   },
@@ -836,6 +844,7 @@ export const markRunStarted = mutation({
       workflowIssue: undefined,
       updatedAt: now,
     });
+    await markProjectSandboxStarted(ctx, thread, now);
 
     return null;
   },

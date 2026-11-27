@@ -172,6 +172,7 @@ function sdkHandle(provider: SdkSandboxProvider, box: Sandbox<unknown, Capabilit
       writeFile: (path, contents) => sdkCall(provider, box.id, () => box.files.write(path, contents)),
       removeDirectory: (path) => sdkCall(provider, box.id, () => box.files.remove(path, { recursive: true })),
     },
+    keepAlive: provider === "boat" ? Effect.void : sdkCall(provider, box.id, () => box.run("true")).pipe(Effect.asVoid),
     attach: Effect.succeed(box),
   };
 }

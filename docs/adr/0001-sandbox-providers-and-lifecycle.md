@@ -44,6 +44,12 @@ Autopr runs coding agents across multiple sandbox providers with different APIs,
 - Concurrent turns serialize on `flock` when the image provides it. Failures are not recorded, so the next turn retries; setup is capped by `timeout` at 15 minutes (then killed 30 seconds later) so a hung script cannot occupy every turn. The setup process does not inherit the lock, so background processes it leaves running do not block later turns.
 - There is no provider-level snapshot of the post-setup sandbox. Each project owns one long-lived sandbox whose disk persists across turns, so the post-setup state and package caches already persist; nothing would ever boot a second sandbox from such a snapshot.
 
+### 8. Idle sandboxes sleep after two minutes and keep their disk
+- `SANDBOX_IDLE_MINUTES` is 2 for every provider (`packages/agent/src/sandbox/repo-path.ts`). Daytona sets `autoStopInterval` on create and re-applies it, like `autoArchiveInterval`, every time Autopr starts an existing sandbox. E2B passes it as the connect/create timeout with `onTimeout: pause` and `autoResume`. Freestyle and Instabox receive `idleTimeoutMs` on create only, so sandboxes created earlier keep their old window. Boat has no idle timer. Sleep is always stop or pause, never delete, so the disk survives.
+- Provider idle timers do not see an agent thinking between tool calls and may not count a long-running command, so a turn keeps its own sandbox awake: `makeAgentRun` forks a heartbeat into the turn's scope that calls `SandboxHandle.keepAlive` every 30 seconds until the scope closes (Daytona `refreshActivity`, E2B `setTimeout`, Sandbox SDK providers a no-op command). The task path closes the scope when the stream ends; the session path closes it in `onTurnComplete` (`apps/web/src/trigger/agent-chat.ts`). A failed ping is logged, not fatal.
+- An open desktop or terminal viewer refreshes activity every minute (`DESKTOP_PREVIEW_HEARTBEAT_MS`), inside the two-minute window.
+- The persisted `sandboxRuntimeStatus` follows the fast sleep: a turn start marks it `started`, and a Git read that finds the sandbox asleep refreshes it from the provider so the thread stops polling a stopped VM.
+
 ## Consequences
 
 - Provider quirks remain isolated at the adapter boundary in `packages/agent/src/sandbox/` and `packages/backend/convex/lib/`.

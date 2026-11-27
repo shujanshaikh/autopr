@@ -2,7 +2,7 @@ import { resolvedSandboxProvider, type SandboxProvider } from "@autopr/config/sa
 
 export type { SandboxProvider } from "@autopr/config/sandbox-providers";
 
-export const SANDBOX_IDLE_MINUTES = 15;
+export const SANDBOX_IDLE_MINUTES = 2;
 
 export const DEFAULT_SANDBOX_WORKDIR = "/home";
 const DAYTONA_SANDBOX_HOME = "/home/daytona";

@@ -139,6 +139,7 @@ function daytonaHandle(sandbox: NativeDaytonaSandbox): SandboxHandle {
     labels: sandbox.labels ?? {},
     desktop: daytonaDesktop(sandbox),
     nativeShell: daytonaShell(sandbox),
+    keepAlive: daytonaCall(sandbox.id, () => sandbox.refreshActivity()),
     attach: Effect.suspend(() => attachNativeSandbox("daytona", daytona(), sandbox.id)),
   };
 }
@@ -173,10 +174,14 @@ export class DaytonaSandboxes extends Context.Service<DaytonaSandboxes, SandboxD
 
     const get = (sandboxId: string) => withClient(sandboxId, (client) => client.get(sandboxId));
 
-    const ensureAutoArchiveInterval = (sandbox: NativeDaytonaSandbox) =>
-      sandbox.autoArchiveInterval === SANDBOX_AUTO_ARCHIVE_INTERVAL_MINUTES
-        ? Effect.void
-        : daytonaCall(sandbox.id, () => sandbox.setAutoArchiveInterval(SANDBOX_AUTO_ARCHIVE_INTERVAL_MINUTES));
+    const ensureIdleIntervals = Effect.fnUntraced(function* (sandbox: NativeDaytonaSandbox) {
+      if (sandbox.autoStopInterval !== SANDBOX_IDLE_MINUTES) {
+        yield* daytonaCall(sandbox.id, () => sandbox.setAutostopInterval(SANDBOX_IDLE_MINUTES));
+      }
+      if (sandbox.autoArchiveInterval !== SANDBOX_AUTO_ARCHIVE_INTERVAL_MINUTES) {
+        yield* daytonaCall(sandbox.id, () => sandbox.setAutoArchiveInterval(SANDBOX_AUTO_ARCHIVE_INTERVAL_MINUTES));
+      }
+    });
 
     const ensureNetworkPolicy = Effect.fnUntraced(function* (sandbox: NativeDaytonaSandbox) {
       if ((sandbox.domainAllowList?.trim() ?? "") === domainAllowList) return;
@@ -198,7 +203,7 @@ export class DaytonaSandboxes extends Context.Service<DaytonaSandboxes, SandboxD
       const deadline = (yield* Clock.currentTimeMillis) + SANDBOX_START_TIMEOUT_SECONDS * 1_000;
       return yield* Effect.gen(function* () {
         const sandbox = yield* get(sandboxId);
-        yield* ensureAutoArchiveInterval(sandbox);
+        yield* ensureIdleIntervals(sandbox);
         yield* ensureNetworkPolicy(sandbox);
         if (sandbox.state && sandbox.state !== "started") {
           const timeout = yield* secondsUntil(deadline);

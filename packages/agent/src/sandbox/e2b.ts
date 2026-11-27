@@ -409,6 +409,7 @@ function e2bHandle(sdk: E2BSdkSandbox, info: { name?: string; templateId?: strin
     labels,
     desktop,
     nativeShell: e2bShell(sdk),
+    keepAlive: desktop.refreshActivity,
     attach: e2bAttach(sdk, desktop),
   };
 }
