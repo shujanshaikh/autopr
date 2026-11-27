@@ -173,11 +173,11 @@ export type AgentRoleRun = {
   model: { provider: AgentRunMetric["provider"]; modelId: string; reasoningEffort?: AgentRunMetric["reasoningEffort"] };
   durationMs: number;
   steps: readonly AssistantUsageStep[];
-  ciFixTurn?: boolean;
+  ciFix?: AgentRunMetric["ciFix"];
 };
 
 export function createAgentRunMetrics(runs: readonly AgentRoleRun[]): AgentRunMetric[] {
-  return runs.flatMap(({ role, model, durationMs, steps, ciFixTurn }) => {
+  return runs.flatMap(({ role, model, durationMs, steps, ciFix }) => {
     if (steps.length === 0) return [];
     const calls = steps.flatMap((step) => step.content ?? []).filter((part) => part.type === "tool-call");
     const tokens = steps.map((step) => tokenUsageFromStep(step, model.modelId)).reduce(addTokenUsage, emptyTokenUsage());
@@ -193,7 +193,7 @@ export function createAgentRunMetrics(runs: readonly AgentRoleRun[]): AgentRunMe
       fileReads: calls.filter((part) => part.toolName === "read_file").length,
       fileEdits: calls.filter((part) => part.toolName !== undefined && FILE_EDIT_TOOLS.has(part.toolName)).length,
       toolErrors: Object.values(countToolUsage(steps)).reduce((sum, tool) => sum + tool.errors, 0),
-      ...(ciFixTurn ? { ciFixTurn } : {}),
+      ...(ciFix ? { ciFix } : {}),
     }];
   });
 }

@@ -38,8 +38,8 @@ describe("scoreRole", () => {
   });
 
   it("lets converging review-fix loops outweigh raw speed for builders", () => {
-    const fast = rows(5, { modelId: "fast", durationMs: 5_000, ciFixTurn: true });
-    const steady = rows(5, { modelId: "steady", durationMs: 15_000, ciFixTurn: true });
+    const fast = rows(5, { modelId: "fast", durationMs: 5_000, ciFix: { pullRequestNumber: 7, headSha: "failing" } });
+    const steady = rows(5, { modelId: "steady", durationMs: 15_000, ciFix: { pullRequestNumber: 7, headSha: "failing" } });
     const outcomes = new Map([
       ...fast.map((row) => [row.threadId, "not_green"] as const),
       ...steady.map((row) => [row.threadId, "green"] as const),
@@ -51,7 +51,7 @@ describe("scoreRole", () => {
   });
 
   it("does not count a loop that needed too many fix turns as converged", () => {
-    const loop = rows(5, { modelId: "m", ciFixTurn: true, threadId: "pr-thread" });
+    const loop = rows(5, { modelId: "m", ciFix: { pullRequestNumber: 7, headSha: "failing" }, threadId: "pr-thread" });
     const card = scoreRole("builder", loop, new Map([["pr-thread", "green"]]));
     expect(card.models[0]).toMatchObject({ fixLoops: 1, convergedFixLoops: 0 });
   });
@@ -59,12 +59,12 @@ describe("scoreRole", () => {
 
 describe("fix loop attribution", () => {
   it("leaves a loop that mixed models out of every model's convergence", () => {
-    const first = rows(5, { modelId: "a", ciFixTurn: true, threadId: "a-only" });
+    const first = rows(5, { modelId: "a", ciFix: { pullRequestNumber: 7, headSha: "failing" }, threadId: "a-only" });
     const card = scoreRole("builder", [
       ...first,
-      ...rows(2, { modelId: "a", ciFixTurn: true, threadId: "shared" }),
-      ...rows(5, { modelId: "b", ciFixTurn: false }),
-      ...rows(2, { modelId: "b", ciFixTurn: true, threadId: "shared" }),
+      ...rows(2, { modelId: "a", ciFix: { pullRequestNumber: 7, headSha: "failing" }, threadId: "shared" }),
+      ...rows(5, { modelId: "b" }),
+      ...rows(2, { modelId: "b", ciFix: { pullRequestNumber: 7, headSha: "failing" }, threadId: "shared" }),
     ], new Map([["a-only", "not_green"], ["shared", "green"]]));
     expect(card.models.find((model) => model.modelId === "a")).toMatchObject({ fixLoops: 1, convergedFixLoops: 0 });
     expect(card.models.find((model) => model.modelId === "b")).toMatchObject({ fixLoops: 0, convergedFixLoops: 0 });

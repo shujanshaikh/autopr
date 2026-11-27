@@ -388,7 +388,9 @@ export const makeAgentTurn = Effect.fn("makeAgentTurn")(function* ({
           model,
           durationMs: completedAt - timing.buildStartedAt,
           steps,
-          ciFixTurn: context.pullRequestCi?.state === "open" && context.pullRequestCi.checks.failed > 0,
+          ciFix: context.pullRequestCi?.state === "open" && context.pullRequestCi.checks.failed > 0
+            ? { pullRequestNumber: context.pullRequestCi.number, headSha: context.pullRequestCi.headSha }
+            : undefined,
         },
         { role: "subAgent", model, durationMs: timing.subAgentMs, steps: stepsOf("subAgent") },
       ]);

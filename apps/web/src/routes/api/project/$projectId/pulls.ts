@@ -66,9 +66,15 @@ const readPullRequests = Effect.fn("readPullRequests")(function* (projectId: str
     }
     if (view === "checks") {
       const checks = yield* github.pullRequestChecks(token, owner, repo, headSha.toLowerCase());
-      yield* ConvexServer.use((convex) => convex.mutation(api.threads.recordPullRequestCiOutcome, {
-        projectId, number, checks: summarizePullRequestChecks(checks),
-      })).pipe(Effect.catch((error) => Effect.logWarning("Could not record the pull request CI outcome", error)));
+      const summary = summarizePullRequestChecks(checks);
+      if (summary.pending === 0 && !summary.truncated && summary.total > 0) {
+        yield* github.pullRequestDetail(token, owner, repo, number).pipe(
+          Effect.flatMap((detail) => detail.headSha.toLowerCase() === summary.headSha.toLowerCase()
+            ? ConvexServer.use((convex) => convex.mutation(api.threads.recordPullRequestCiOutcome, { projectId, number, checks: summary }))
+            : Effect.void),
+          Effect.catch((error) => Effect.logWarning("Could not record the pull request CI outcome", error)),
+        );
+      }
       return Response.json(checks);
     }
     return Response.json({ files: yield* github.pullRequestFiles(token, owner, repo, number, headSha.toLowerCase()) });

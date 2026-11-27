@@ -25,6 +25,8 @@ const metric = (overrides: Partial<AgentRunMetric> = {}): AgentRunMetric => ({
   ...overrides,
 });
 
+const failingHead = { pullRequestNumber: 7, headSha: "failing" };
+
 const owner = { authorId: "owner", projectId: "project-1", threadId: "thread-1" };
 
 const checks = (failed: number, pending = 0, headSha = "abc") => ({
@@ -72,7 +74,7 @@ describe("agent run metrics", () => {
 
   it("scores each role from the user's own runs and reads fix-loop outcomes from the thread", async () => {
     const { ctx, persist } = context();
-    for (let index = 0; index < 5; index += 1) await persist(index, [metric({ ciFixTurn: index < 2 })]);
+    for (let index = 0; index < 5; index += 1) await persist(index, [metric(index < 2 ? { ciFix: failingHead } : {})]);
     await persist(5, [metric({ role: "planner", modelId: "grok-4.3", provider: "xai" })]);
     vi.setSystemTime(2_000);
     await recordCi(ctx, { projectId: "project-1", number: 7, checks: checks(0) });
@@ -108,16 +110,26 @@ describe("agent run metrics", () => {
     const { ctx, persist } = context();
     await recordCi(ctx, { projectId: "project-1", number: 7, checks: checks(0) });
     vi.setSystemTime(2_000);
-    for (let index = 0; index < 5; index += 1) await persist(index, [metric({ ciFixTurn: true })]);
+    for (let index = 0; index < 5; index += 1) await persist(index, [metric({ ciFix: failingHead })]);
     const result = await load(ctx, {}) as { builder: RoleScorecard };
     expect(result.builder.models[0]).toMatchObject({ fixLoops: 0, convergedFixLoops: 0 });
   });
 
-  it("finds the PR through git status and ignores checks for a stale head", async () => {
+  it("finds the PR through git status", async () => {
     const { ctx, rows } = context(6, { gitStatus: { pullRequest: { number: 7, headSha: "new" } } });
-    await recordCi(ctx, { projectId: "project-1", number: 7, checks: checks(0, 0, "old") });
-    expect(rows("threads")[0]?.pullRequestCiOutcome).toBeUndefined();
     await recordCi(ctx, { projectId: "project-1", number: 7, checks: checks(1, 0, "new") });
     expect(rows("threads")[0]?.pullRequestCiOutcome).toMatchObject({ number: 7, headSha: "new", green: false });
+  });
+
+  it("credits only a later result for the same PR on a new head", async () => {
+    const { ctx, persist } = context();
+    for (let index = 0; index < 5; index += 1) await persist(index, [metric(index < 3 ? { ciFix: failingHead } : {})]);
+    vi.setSystemTime(2_000);
+    await recordCi(ctx, { projectId: "project-1", number: 7, checks: checks(0, 0, "failing") });
+    const sameHead = await load(ctx, {}) as { builder: RoleScorecard };
+    expect(sameHead.builder.models[0]).toMatchObject({ fixLoops: 0 });
+    await recordCi(ctx, { projectId: "project-1", number: 7, checks: checks(0, 0, "fixed") });
+    const fixed = await load(ctx, {}) as { builder: RoleScorecard };
+    expect(fixed.builder.models[0]).toMatchObject({ fixLoops: 1, convergedFixLoops: 1 });
   });
 });

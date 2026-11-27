@@ -20,7 +20,7 @@ export const agentRunMetricValidator = v.object({
   fileReads: v.number(),
   fileEdits: v.number(),
   toolErrors: v.number(),
-  ciFixTurn: v.optional(v.boolean()),
+  ciFix: v.optional(v.object({ pullRequestNumber: v.number(), headSha: v.string() })),
 });
 
 export type AgentRunMetric = Infer<typeof agentRunMetricValidator>;
@@ -92,7 +92,7 @@ type FixLoop = { modelKeys: Set<string>; turns: number };
 function fixLoopsByThread(rows: readonly ScorecardRow[]) {
   const loops = new Map<string, FixLoop>();
   for (const row of rows) {
-    if (!row.ciFixTurn) continue;
+    if (!row.ciFix) continue;
     const loop = loops.get(row.threadId) ?? { modelKeys: new Set<string>(), turns: 0 };
     loop.modelKeys.add(modelKey(row));
     loop.turns += 1;

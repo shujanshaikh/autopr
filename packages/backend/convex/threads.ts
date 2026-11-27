@@ -1315,10 +1315,7 @@ export const recordPullRequestCiOutcome = mutation({
       .withIndex("by_author_project", (q) => q.eq("authorId", authorId).eq("projectId", args.projectId))
       .collect();
     for (const thread of threads) {
-      const pullRequest = thread.gitStatus?.pullRequest;
-      const number = thread.pullRequestNumber ?? pullRequest?.number;
-      const headSha = pullRequest?.number === args.number ? pullRequest.headSha : undefined;
-      if (number === args.number && (!headSha || headSha === args.checks.headSha)) {
+      if ((thread.pullRequestNumber ?? thread.gitStatus?.pullRequest?.number) === args.number) {
         await ctx.db.patch(thread._id, { pullRequestCiOutcome: ciOutcome });
       }
     }
