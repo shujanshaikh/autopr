@@ -1,5 +1,5 @@
 import { connectSandbox, SandboxError as SdkError } from "@opencoredev/sandbox-sdk";
-import type { Provider } from "@opencoredev/sandbox-sdk/provider";
+import type { FileInfo, Provider } from "@opencoredev/sandbox-sdk/provider";
 import { Effect } from "effect";
 
 import {
@@ -32,6 +32,33 @@ export function sdkCall<A>(provider: SandboxProvider, sandboxId: string | undefi
   });
 }
 
+export function cacheDirectoryStats(provider: Provider): Provider {
+  const directories = new Map<string, Promise<FileInfo>>();
+  const files = provider.files;
+  return {
+    ...provider,
+    files: {
+      ...files,
+      stat: (id, path) => {
+        const key = `${id}\0${path}`;
+        const cached = directories.get(key);
+        if (cached) return cached;
+        const pending = files.stat(id, path);
+        directories.set(key, pending);
+        pending.then(
+          (info) => info.type === "directory" || directories.delete(key),
+          () => directories.delete(key),
+        );
+        return pending;
+      },
+      remove: (id, path, options) => {
+        directories.clear();
+        return files.remove(id, path, options);
+      },
+    },
+  };
+}
+
 export function attachNativeSandbox(
   provider: SandboxProvider,
   base: Provider,
@@ -54,6 +81,6 @@ export function attachNativeSandbox(
     native.exec = async (id, input) => exec(id, await prepare(input));
     const startProcess = base.startProcess?.bind(base);
     if (startProcess) native.startProcess = async (id, input) => startProcess(id, await prepare(input));
-    return connectSandbox(native, sandboxId, { recoverSecrets: false });
+    return connectSandbox(cacheDirectoryStats(native), sandboxId, { recoverSecrets: false });
   });
 }

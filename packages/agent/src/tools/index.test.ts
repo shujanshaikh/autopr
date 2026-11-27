@@ -67,14 +67,6 @@ describe("makeSandboxTools", () => {
     expect(Object.keys(tools)).toEqual([...SDK_TOOLS, "sub-agent"]);
   });
 
-  it("keeps only the requested tools and refuses one it did not build", async () => {
-    useProvider("boat");
-    const tools = await build({ provider: "boat", workDir: "/workspace/repo" }, { only: ["read_file", "run"] });
-    expect(Object.keys(tools)).toEqual(["read_file", "run"]);
-    await expect(build({ provider: "boat", workDir: "/workspace/repo" }, { only: ["run", "computer"] }))
-      .rejects.toThrow("The computer tool is not available");
-  });
-
   it("adds the desktop only where the sandbox has one", async () => {
     useProvider("daytona");
     expect(Object.keys(await build({ provider: "daytona", workDir: "/workspace/repo" }, { computer: {} }))).toContain("computer");

@@ -1,4 +1,5 @@
 import {
+  buildSandboxAgentSystemPrompt,
   computerUsePolicy,
   createAgentStepController,
   makeAgentRun,
@@ -11,7 +12,7 @@ import {
   type SubAgentToolOptions,
 } from "@autopr/agent";
 import { getAgentContextLimit } from "@autopr/backend/convex/lib/agentModels";
-import { sandboxProviderLabel } from "@autopr/config/sandbox-providers";
+import { sandboxProviderLabel, type SandboxProvider } from "@autopr/config/sandbox-providers";
 import {
   isStepCount,
   smoothStream,
@@ -125,34 +126,42 @@ const agentStreamOptions = Effect.fnUntraced(function* (options: {
   };
 });
 
+const SUB_AGENT_PROMPT = [
+  "You are a focused sub-agent working inside the parent agent's sandbox.",
+  "Complete only the supplied task. Other agents may be working in the same repository, so preserve unrelated changes and stay within any stated file scope.",
+  "Do not leave background processes running. Terminate any process you start before responding.",
+  "You cannot delegate further. Return a concise result with changed files, validation, and any blocker the parent must handle.",
+].join("\n");
+
 const runSubAgent = Effect.fn("runSubAgent")(function* (
   task: Parameters<RunSubAgent>[0],
   options: {
-    sandbox: SandboxSessionOptions;
+    tools: ToolSet;
+    sandboxProvider: SandboxProvider;
+    setupContext: string;
     model: LanguageModel;
     selectedModel: AgentModelOptions;
     onUsageStep: (step: AssistantUsageStep) => void;
   },
 ) {
-  const tools = yield* makeSandboxTools(options.sandbox, { only: SUB_AGENT_TOOLS });
-  const run = yield* makeAgentRun(options.sandbox, Object.keys(tools), {
+  const tools: ToolSet = Object.fromEntries(SUB_AGENT_TOOLS.flatMap((name) => {
+    const tool = options.tools[name];
+    return tool ? [[name, tool]] : [];
+  }));
+  const instructions = buildSandboxAgentSystemPrompt({
+    sandboxProvider: options.sandboxProvider,
     modelId: options.selectedModel.modelId,
     modelProviderName: modelProviderName(options.selectedModel),
-    runContext: `Assigned task: ${task.description}`,
-    appendSystemPrompt: [
-      "You are a focused sub-agent working inside the parent agent's sandbox.",
-      "Complete only the supplied task. Other agents may be working in the same repository, so preserve unrelated changes and stay within any stated file scope.",
-      "Do not leave background processes running. Terminate any process you start before responding.",
-      "You cannot delegate further. Return a concise result with changed files, validation, and any blocker the parent must handle.",
-    ].join("\n"),
+    selectedTools: Object.keys(tools),
+    appendSystemPrompt: SUB_AGENT_PROMPT,
   });
 
   const abort = new AbortController();
   const streamOptions = yield* agentStreamOptions({
     model: options.model,
     selectedModel: options.selectedModel,
-    instructions: run.instructions,
-    messages: withSandboxAgentSetupContext([{ role: "user", content: task.prompt }], run.setupContext),
+    instructions,
+    messages: withSandboxAgentSetupContext([{ role: "user", content: task.prompt }], options.setupContext),
     tools,
     signal: abort.signal,
   });
@@ -171,10 +180,7 @@ const runSubAgent = Effect.fn("runSubAgent")(function* (
     },
     catch: (cause) => new SubAgentError({ message: cause instanceof Error ? cause.message : String(cause), cause }),
   }).pipe(Effect.onInterrupt(() => Effect.sync(() => abort.abort())));
-}, Effect.catchTag(
-  ["SandboxError", "ProjectInstructionsError", "ToolUnavailableError"],
-  (error) => Effect.fail(new SubAgentError({ message: error.message, cause: error })),
-));
+});
 
 export const makeAgentTurn = Effect.fn("makeAgentTurn")(function* ({
   context,
@@ -220,7 +226,9 @@ export const makeAgentTurn = Effect.fn("makeAgentTurn")(function* ({
   const subAgentUsage: AssistantUsageSource[] = [];
   const services = yield* Effect.context<Effect.Services<ReturnType<typeof runSubAgent>>>();
   yield* turnTools.bindSubAgent((task) => runSubAgent(task, {
-    sandbox: run.sandbox,
+    tools: turnTools.tools,
+    sandboxProvider: run.sandbox.provider,
+    setupContext: run.setupContext,
     model: languageModel,
     selectedModel: model,
     onUsageStep: (step) => {

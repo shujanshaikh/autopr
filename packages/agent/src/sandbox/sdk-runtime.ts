@@ -24,7 +24,7 @@ import {
 import type { SandboxDriver, SandboxHandle, SandboxStatus, SandboxTarget } from "./handle";
 import { SANDBOX_IDLE_MINUTES, type SandboxProvider } from "./repo-path";
 import { LenientOptional } from "../internal/schema";
-import { sdkCall } from "./sdk-attach";
+import { cacheDirectoryStats, sdkCall } from "./sdk-attach";
 import { bashCommand, COMMAND_TIMEOUT_EXIT_CODE } from "./shell";
 
 const LIFECYCLE_TIMEOUT_MS = 3 * 60_000;
@@ -64,7 +64,7 @@ function bashProvider(base: Provider): Provider {
   const provider: Provider = { ...base, commandShell: "bash" };
   const exec = base.exec.bind(base);
   provider.exec = (id, input) => exec(id, { ...input, command: bashCommand(input.command) });
-  return provider;
+  return cacheDirectoryStats(provider);
 }
 
 const waitForBoat = Effect.fnUntraced(function* (

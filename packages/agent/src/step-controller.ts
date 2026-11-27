@@ -39,27 +39,29 @@ export function createAgentStepController(prepareStep: PrepareStepFunction<ToolS
 }
 
 export function detectRepeatedToolLoop(steps: Array<StepResult<ToolSet>>): AgentToolLoopDetection | undefined {
-  const observations = steps.flatMap((step) => {
-    if (step.toolCalls.length === 0) return [];
-    return [{
-      calls: stableStringify(step.toolCalls.map((call) => ({
-        toolName: call.toolName,
-        input: call.input,
-      }))),
-      results: stableStringify(step.content.map((part) => {
-        if (part.type === "tool-result") {
-          return { type: part.type, toolName: part.toolName, output: comparableOutput(part.toolName, part.output) };
-        }
-        if (part.type === "tool-error") {
-          return { type: part.type, toolName: part.toolName, error: part.error };
-        }
-        return undefined;
-      }).filter((result) => result !== undefined)),
-      failed: step.content.some((part) => part.type === "tool-error")
-        || step.toolResults.some((result) => isFailedToolOutput(result.output)),
-      toolNames: [...new Set(step.toolCalls.map((call) => call.toolName))],
-    }];
-  });
+  const recentToolSteps: Array<StepResult<ToolSet>> = [];
+  for (let index = steps.length - 1; index >= 0 && recentToolSteps.length < REPEATED_RESULT_LIMIT; index--) {
+    const step = steps[index]!;
+    if (step.toolCalls.length > 0) recentToolSteps.unshift(step);
+  }
+  const observations = recentToolSteps.map((step) => ({
+    calls: stableStringify(step.toolCalls.map((call) => ({
+      toolName: call.toolName,
+      input: call.input,
+    }))),
+    results: stableStringify(step.content.map((part) => {
+      if (part.type === "tool-result") {
+        return { type: part.type, toolName: part.toolName, output: comparableOutput(part.toolName, part.output) };
+      }
+      if (part.type === "tool-error") {
+        return { type: part.type, toolName: part.toolName, error: part.error };
+      }
+      return undefined;
+    }).filter((result) => result !== undefined)),
+    failed: step.content.some((part) => part.type === "tool-error")
+      || step.toolResults.some((result) => isFailedToolOutput(result.output)),
+    toolNames: [...new Set(step.toolCalls.map((call) => call.toolName))],
+  }));
   const latest = observations.at(-1);
   if (!latest) return undefined;
 

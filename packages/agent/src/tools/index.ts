@@ -3,7 +3,7 @@ import { posix } from "node:path";
 import type { Tool, ToolSet } from "ai";
 import { sandboxTools, type SandboxToolsOptions } from "@opencoredev/sandbox-sdk/ai";
 import type { ToolParameters, ToolResult } from "@opencoredev/sandbox-sdk/tools";
-import { Context, Effect, Exit, Layer, RcMap, Schema, Scope, Semaphore } from "effect";
+import { Context, Effect, Exit, Layer, RcMap, Scope, Semaphore } from "effect";
 
 import type { AgentToolName } from "@autopr/shared/agent-contract";
 import { isNotFoundToolText, isOutputReplayName } from "@autopr/shared/sandbox-tool-parts";
@@ -15,15 +15,6 @@ import { makeSubAgentTool, type SubAgentToolOptions } from "./sub-agent";
 export interface SandboxToolsSettings {
   computer?: false | CuaComputerToolOptions;
   subAgent?: false | SubAgentToolOptions;
-  only?: readonly AgentToolName[];
-}
-
-export class ToolUnavailableError extends Schema.TaggedError<ToolUnavailableError>()("ToolUnavailableError", {
-  tool: Schema.String,
-}) {
-  override get message() {
-    return `The ${this.tool} tool is not available in this sandbox.`;
-  }
 }
 
 const OUTPUT_BYTES = 50 * 1_024;
@@ -145,14 +136,7 @@ export const makeSandboxTools = Effect.fn("makeSandboxTools")(function* (
       settings.computer,
     );
   }
-  if (!settings.only) return tools;
-  const picked: ToolSet = {};
-  for (const name of settings.only) {
-    const tool = tools[name];
-    if (!tool) return yield* new ToolUnavailableError({ tool: name });
-    picked[name] = tool;
-  }
-  return picked;
+  return tools;
 });
 
 export type { AgentToolName } from "@autopr/shared/agent-contract";

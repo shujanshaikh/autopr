@@ -7,40 +7,47 @@ import type { ProjectInstructionFile } from "./system-prompt";
 
 const INSTRUCTION_FILENAMES = ["AGENTS.override.md", "AGENTS.md"];
 const MAX_INSTRUCTION_BYTES = 32 * 1024;
-const MISSING_FILE_EXIT_CODE = 43;
+const MISSING_FILE = "-";
 
 export class ProjectInstructionsError extends Schema.TaggedError<ProjectInstructionsError>()(
   "ProjectInstructionsError",
   { path: Schema.String, message: Schema.String },
 ) {}
 
-const readFilePrefix = Effect.fnUntraced(function* (session: SandboxSession, path: string, maxBytes: number) {
-  const quoted = shellQuote(path);
+const readInstructionFiles = Effect.fnUntraced(function* (session: SandboxSession, paths: ReadonlyArray<string>) {
+  const script = paths.map((path) => {
+    const quoted = shellQuote(path);
+    return `if [ -e ${quoted} ]; then wc -c < ${quoted} || exit 1; head -c ${MAX_INSTRUCTION_BYTES} -- ${quoted} | base64 | tr -d '\\n' || exit 1; echo; else echo ${MISSING_FILE}; echo; fi`;
+  });
   const result = yield* sdkCall(session.provider, session.sandbox.id, () => session.sdk.run(
-    `if [ ! -e ${quoted} ]; then exit ${MISSING_FILE_EXIT_CODE}; fi; wc -c < ${quoted}; head -c ${maxBytes} -- ${quoted} | base64 | tr -d '\\n'`,
+    ["set -o pipefail", ...script].join("\n"),
     { cwd: "/", timeoutMs: 30_000, maxOutputBytes: 16 * 1024 * 1024 },
   ));
-  if (result.exitCode === MISSING_FILE_EXIT_CODE) return undefined;
+  const failure = (message: string) => new ProjectInstructionsError({ path: paths.join(", "), message });
   if (result.timedOut || result.exitCode !== 0) {
-    return yield* new ProjectInstructionsError({
-      path,
-      message: `Could not read ${path}: ${result.stderr || result.output || "unknown error"}`,
-    });
+    return yield* failure(`Could not read ${paths.join(" or ")}: ${result.stderr || result.output || "unknown error"}`);
   }
 
-  const separator = result.stdout.indexOf("\n");
-  const totalBytes = Number.parseInt(separator === -1 ? result.stdout : result.stdout.slice(0, separator), 10);
-  if (!Number.isFinite(totalBytes)) {
-    return yield* new ProjectInstructionsError({ path, message: `Could not read the size of ${path}.` });
+  const lines = result.stdout.split("\n");
+  const files: Array<{ content: Buffer; totalBytes: number } | undefined> = [];
+  for (const [index, path] of paths.entries()) {
+    const size = lines[index * 2]?.trim();
+    if (size === MISSING_FILE) {
+      files.push(undefined);
+      continue;
+    }
+    const totalBytes = Number.parseInt(size ?? "", 10);
+    if (!Number.isFinite(totalBytes)) return yield* failure(`Could not read the size of ${path}.`);
+    files.push({ content: Buffer.from(lines[index * 2 + 1] ?? "", "base64"), totalBytes });
   }
-  const payload = separator === -1 ? "" : result.stdout.slice(separator + 1);
-  return { content: Buffer.from(payload, "base64"), totalBytes };
+  return files;
 });
 
 export const loadProjectInstructions = Effect.fn("loadProjectInstructions")(function* (session: SandboxSession) {
   const directory = session.workDir.replace(/\/+$/, "");
-  for (const filename of INSTRUCTION_FILENAMES) {
-    const file = yield* readFilePrefix(session, `${directory}/${filename}`, MAX_INSTRUCTION_BYTES);
+  const files = yield* readInstructionFiles(session, INSTRUCTION_FILENAMES.map((filename) => `${directory}/${filename}`));
+  for (const [index, filename] of INSTRUCTION_FILENAMES.entries()) {
+    const file = files[index];
     const content = file?.content.toString("utf8").trim();
     if (!file || !content) continue;
 
