@@ -44,6 +44,7 @@ from cua_driver._native_contract import (
     StartSessionInput,
 )
 
+
 GATEWAY_PACKAGE = "autopr-cua-gateway"
 GATEWAY_VERSION = "1.3.0"
 PROTOCOL_VERSION = 1
@@ -81,11 +82,14 @@ COMMANDS = {
     "set_clipboard",
 }
 
+
 class GatewayInputError(ValueError):
     pass
 
+
 class SessionEndedError(RuntimeError):
     pass
+
 
 def _record(value: Any, name: str = "params") -> dict[str, Any]:
     if value is None:
@@ -94,11 +98,13 @@ def _record(value: Any, name: str = "params") -> dict[str, Any]:
         raise GatewayInputError(f"{name} must be an object")
     return value
 
+
 def _string(params: Mapping[str, Any], key: str, *, allow_empty: bool = False) -> str:
     value = params.get(key)
     if not isinstance(value, str) or (not allow_empty and not value):
         raise GatewayInputError(f"{key} must be a string")
     return value
+
 
 def _number(params: Mapping[str, Any], key: str) -> float:
     value = params.get(key)
@@ -106,11 +112,13 @@ def _number(params: Mapping[str, Any], key: str) -> float:
         raise GatewayInputError(f"{key} must be a number")
     return float(value)
 
+
 def _integer(params: Mapping[str, Any], key: str, default: int, minimum: int, maximum: int) -> int:
     value = params.get(key, default)
     if isinstance(value, bool) or not isinstance(value, int) or not minimum <= value <= maximum:
         raise GatewayInputError(f"{key} must be an integer between {minimum} and {maximum}")
     return value
+
 
 def _window_id(value: Any) -> str:
     if isinstance(value, int) and value >= 0:
@@ -119,11 +127,13 @@ def _window_id(value: Any) -> str:
         return value if value.lower().startswith("0x") else f"0x{value}"
     raise GatewayInputError("window_id must be a numeric X11 window ID")
 
+
 def _enum_name(value: Any) -> str | None:
     if value is None:
         return None
     name = getattr(value, "name", None)
     return str(name if name is not None else value).lower()
+
 
 def _run(*args: str) -> str:
     completed = subprocess.run(
@@ -134,6 +144,7 @@ def _run(*args: str) -> str:
         timeout=5,
     )
     return completed.stdout.strip()
+
 
 def _windows() -> list[dict[str, Any]]:
     rows: list[dict[str, Any]] = []
@@ -159,12 +170,14 @@ def _windows() -> list[dict[str, Any]]:
             continue
     return rows
 
+
 def _window(params: Mapping[str, Any]) -> dict[str, Any]:
     wanted = int(_window_id(params.get("window_id")), 16)
     for window in _windows():
         if int(str(window["id"]), 16) == wanted:
             return window
     raise GatewayInputError(f"X11 window {hex(wanted)} was not found")
+
 
 def _structured_result(result: Any) -> dict[str, Any]:
     if result.is_error:
@@ -185,6 +198,7 @@ def _structured_result(result: Any) -> dict[str, Any]:
     if result.degraded:
         data.setdefault("degraded", True)
     return {"success": True, **data}
+
 
 class CuaGatewayRuntime:
     """Own one embedded CUA runtime and keep all SDK calls on its asyncio loop."""
@@ -522,6 +536,7 @@ class CuaGatewayRuntime:
             self._thread.join(timeout=5)
             self._loop.close()
 
+
 class GatewayServer(ThreadingHTTPServer):
     daemon_threads = True
     allow_reuse_address = True
@@ -529,6 +544,7 @@ class GatewayServer(ThreadingHTTPServer):
     def __init__(self, address: tuple[str, int], runtime: CuaGatewayRuntime) -> None:
         super().__init__(address, GatewayHandler)
         self.runtime = runtime
+
 
 class GatewayHandler(BaseHTTPRequestHandler):
     server: GatewayServer
@@ -598,6 +614,7 @@ class GatewayHandler(BaseHTTPRequestHandler):
                 "error": str(error) or type(error).__name__,
             })
 
+
 def main() -> None:
     logging.basicConfig(
         level=os.environ.get("CUA_GATEWAY_LOG_LEVEL", "WARNING").upper(),
@@ -618,6 +635,7 @@ def main() -> None:
     finally:
         server.server_close()
         runtime.close()
+
 
 if __name__ == "__main__":
     main()
