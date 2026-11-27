@@ -20,9 +20,13 @@ export function resolvePlanningModelRequests(
   building: { provider: string; modelId: string; reasoningEffort?: string },
   recommended?: { provider: AgentProvider; modelId: string },
 ) {
+  const configured = thread.agentSettings?.planningModel;
+  const recommendedPlanning = configured?.provider === recommended?.provider && configured?.modelId === recommended?.modelId
+    ? configured
+    : recommended;
   const candidates: Array<ProjectSettings["planningModel"]> = [
-    thread.agentSettings?.autoPlanningModel ? recommended : undefined,
-    thread.agentSettings?.planningModel,
+    thread.agentSettings?.autoPlanningModel ? recommendedPlanning : undefined,
+    configured,
   ];
   const planned: Array<NonNullable<ProjectSettings["planningModel"]>> = [];
   for (const planning of candidates) {

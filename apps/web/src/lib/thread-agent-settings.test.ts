@@ -49,4 +49,11 @@ describe("planning model selection", () => {
     ]);
     expect(resolvePlanningModelRequests({ agentSettings: auto }, building, { provider: "openai-codex", modelId: "gpt-5.6-sol" })).toEqual([]);
   });
+
+  it("keeps the configured planning effort when Auto recommends the configured planning model", () => {
+    const auto = { ...settings, autoPlanningModel: true, planningModel: { ...configured, reasoningEffort: "low" as const } };
+    expect(resolvePlanningModelRequests({ agentSettings: auto }, building, configured)).toEqual([
+      { provider: "openai-codex", model: "gpt-5.4-mini", reasoningEffort: "low" },
+    ]);
+  });
 });
