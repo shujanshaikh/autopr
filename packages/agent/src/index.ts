@@ -8,11 +8,10 @@ export { type SandboxSessionOptions } from "./sandbox";
 export {
   FileWriteLocks,
   makeSandboxTools,
-  subAgentRunner,
   ToolUnavailableError,
   type AgentToolName,
   type SubAgentToolOptions,
 } from "./tools";
 export { ComputerActionError } from "./tools/computer-observation";
 export { CuaGateway, CuaGatewayError } from "./tools/cua-client";
-export { SubAgentError, type RunSubAgent, type SubAgentRunResult } from "./tools/sub-agent";
+export { SubAgentError, type SubAgentRunResult } from "./tools/sub-agent";

@@ -25,6 +25,7 @@ import {
 } from "#/lib/api-route-server";
 import { findDemoRecordingMetadataInParts, type StoredMessageRow } from "#/lib/chat-messages";
 import { ConvexServer } from "#/lib/convex-server";
+import { TextGenerationError } from "#/lib/generate-codex-text";
 import { generateBranchName, generateThreadTitle } from "#/lib/generated-git-metadata";
 import { GithubApi, type GithubOAuthPullRequest } from "#/lib/github-api";
 import { currentUserGithubToken, GithubApp, safeErrorMessage } from "#/lib/github-oauth-server";
@@ -285,8 +286,9 @@ function titleFailure(error: unknown) {
   if (cause instanceof ThreadGitMutationConflictError) {
     return new ApiError({ status: 425, code: "GIT_OPERATION_CONFLICT", message: cause.message });
   }
-  const status = APICallError.isInstance(cause) && cause.statusCode && cause.statusCode >= 400 && cause.statusCode <= 599
-    ? cause.statusCode
+  const upstream = cause instanceof TextGenerationError ? cause.cause : cause;
+  const status = APICallError.isInstance(upstream) && upstream.statusCode && upstream.statusCode >= 400 && upstream.statusCode <= 599
+    ? upstream.statusCode
     : 500;
   return toApiError(error, { status, code: "TITLE_GENERATION_FAILED", message: "Could not generate the thread title." });
 }

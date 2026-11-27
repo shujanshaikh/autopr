@@ -204,5 +204,5 @@ export const agentChatTask = chat.agent({
         turnState.usageMetadata = WorkerRuntime.runSync(turn.usage(steps));
       },
     });
-  })),
+  }), { signal }),
 });

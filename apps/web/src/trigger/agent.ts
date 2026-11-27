@@ -7,6 +7,7 @@ import { revokeAgentModelGrant } from "#/lib/agent-auth-runtime-server";
 import { agentRunIssueFromError } from "#/lib/agent-run-issue";
 import { makeAgentTurn, makeAgentTurnTools } from "#/lib/agent-turn";
 import { finalizeAgentUIMessageStream } from "#/lib/agent-ui-stream";
+import { cachedUntilFailure } from "#/lib/workos-vault-store";
 import { responseMessagesToAssistantParts } from "#/lib/chat-messages";
 import {
   AGENT_TASK_ID,
@@ -15,7 +16,7 @@ import {
 } from "#/lib/trigger-agent-contract";
 import { AgentConvex } from "#/trigger/convex";
 import { WorkerRuntime } from "#/trigger/runtime";
-import { AgentUIStream } from "#/trigger/streams";
+import { AgentStreamError, AgentUIStream } from "#/trigger/streams";
 
 /** The model stream failed, or its result could not be read; `cause` is the AI SDK's error. */
 export class ModelStreamError extends Schema.TaggedError<ModelStreamError>()("ModelStreamError", {
@@ -47,13 +48,17 @@ const markRunFinished = (options: AgentTaskOptions, runId: string) =>
     Effect.catchTag("PersistenceGrantInvalid", () => Effect.void),
   );
 
+/** The foreign error a stream or model failure wraps, which carries the readable message and run fields. */
+const describedFailure = (error: unknown): unknown =>
+  error instanceof AgentStreamError || error instanceof ModelStreamError ? describedFailure(error.cause) : error;
+
 /**
  * Records the failure on the thread; whether that settled the run. A consumed
- * grant settled it already. Never fails: a failure that cannot be described or
- * recorded is logged.
+ * grant answers false, and the run is still marked finished. Never fails: a
+ * failure that cannot be described or recorded is logged.
  */
 const recordRunIssue = Effect.fn("recordRunIssue")(function* (options: AgentTaskOptions, error: unknown, run: AgentRunAttempt) {
-  const issue = yield* agentRunIssueFromError(error, run.runId, run.attempt);
+  const issue = yield* agentRunIssueFromError(describedFailure(error), run.runId, run.attempt);
   return yield* AgentConvex.use((convex) => convex.action(api.threads.recordAgentRunIssueFromAgent, { ...grantArgs(options), issue })).pipe(
     Effect.as(true),
     Effect.catchTag("PersistenceGrantInvalid", () => Effect.succeed(false)),
@@ -121,23 +126,27 @@ const streamAgentTurn = Effect.fn("streamAgentTurn")(function* ({ messages, opti
         metadata,
       }))),
   );
-  const readable = yield* Stream.toReadableStreamEffect(uiStream);
+  // Ending the turn stops the stream, so a stopped or failed pipe never persists a response.
+  const readable = Stream.toReadableStreamWith(uiStream, yield* Effect.context<AgentConvex>(), { signal: abort.signal });
   yield* AgentUIStream.use((stream) => stream.pipe(readable));
 }, Effect.scoped);
 
-const revokedGrants = new WeakSet<AgentTaskPayload>();
+const grantReleases = new WeakMap<AgentTaskPayload, Effect.Effect<void, unknown>>();
 
 /**
  * run, onFailure, and onCancel each receive the same payload object and each
- * must leave the grant revoked, so a revoked grant is not revoked again. A
- * failed revocation is logged and retried by the next hook.
+ * must leave the grant revoked, so the grant is revoked once per payload and
+ * overlapping hooks share that revocation. A failed revocation is logged and
+ * retried by the next hook.
  */
-const releaseModelGrant = (payload: AgentTaskPayload) => Effect.suspend(() => revokedGrants.has(payload)
-  ? Effect.void
-  : revokeAgentModelGrant(payload.options.model).pipe(
-    Effect.andThen(Effect.sync(() => revokedGrants.add(payload))),
-    Effect.catch((error) => Effect.logError("Failed to revoke the model credential grant", error)),
-  ));
+const releaseModelGrant = (payload: AgentTaskPayload) => Effect.gen(function* () {
+  let release = grantReleases.get(payload);
+  if (!release) {
+    release = yield* cachedUntilFailure(revokeAgentModelGrant(payload.options.model));
+    grantReleases.set(payload, release);
+  }
+  yield* release;
+}).pipe(Effect.catch((error) => Effect.logError("Failed to revoke the model credential grant", error)));
 
 /** A cancelled run's stream is closed and the run marked finished, both tolerating failure. */
 const finishCancelledRun = (options: AgentTaskOptions, runId: string) =>

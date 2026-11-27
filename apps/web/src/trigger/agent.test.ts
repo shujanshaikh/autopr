@@ -14,7 +14,7 @@ vi.mock("@trigger.dev/sdk", () => ({
 
 import { AgentConvex, AgentConvexError, PersistenceGrantInvalid } from "#/trigger/convex";
 import { AgentStreamError, AgentUIStream } from "#/trigger/streams";
-import { settleAgentRun } from "./agent";
+import { ModelStreamError, settleAgentRun } from "./agent";
 
 const options = {
   threadId: "thread-1",
@@ -79,6 +79,17 @@ describe("settleAgentRun", () => {
       expect(services.chunks).toEqual(["start", "finish"]);
       expect(services.convexNames()).toEqual(["threads:recordAgentRunIssueFromAgent"]);
       expect(services.convexCalls[0]?.args.issue).toMatchObject({ runId: "run-1", message: "sandbox unavailable" });
+    }).pipe(Effect.provide(services.layer));
+  });
+
+  it.effect("describes a wrapped provider failure by the provider's own message", () => {
+    const services = runServices();
+    const providerFailure = new AgentStreamError({
+      cause: new ModelStreamError({ cause: { error: { message: "Your input exceeds the context window." } } }),
+    });
+    return Effect.gen(function* () {
+      yield* Effect.flip(settleAgentRun(options, run, Effect.fail(providerFailure)));
+      expect(services.convexCalls[0]?.args.issue).toMatchObject({ message: "Your input exceeds the context window." });
     }).pipe(Effect.provide(services.layer));
   });
 

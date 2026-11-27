@@ -189,5 +189,5 @@ export const makeSandboxTools = Effect.fn("makeSandboxTools")(function* (
 });
 
 export type { AgentToolName } from "@autopr/shared/agent-contract";
-export { subAgentRunner, type RunSubAgent, type SubAgentToolOptions } from "./sub-agent";
+export type { SubAgentToolOptions } from "./sub-agent";
 export type { CuaComputerToolOptions } from "./computer";
