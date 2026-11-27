@@ -25,7 +25,7 @@ const readInstructionFiles = Effect.fnUntraced(function* (session: SandboxSessio
     const quoted = shellQuote(path);
     return [
       `if [ ! -e ${quoted} ]; then printf '%s\\n\\n' '${MISSING_FILE}'`,
-      `elif size=$(wc -c < ${quoted}) && data=$(head -c ${MAX_INSTRUCTION_BYTES} -- ${quoted} | base64 | tr -d '\\n'); then printf '%s\\n%s\\n' "$size" "$data"`,
+      `elif [ -f ${quoted} ] && size=$(wc -c < ${quoted}) && data=$(head -c ${MAX_INSTRUCTION_BYTES} -- ${quoted} | base64 | tr -d '\\n'); then printf '%s\\n%s\\n' "$size" "$data"`,
       `else printf '%s\\n\\n' '${UNREADABLE_FILE}'; fi`,
     ].join("; ");
   });

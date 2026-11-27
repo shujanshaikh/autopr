@@ -16,16 +16,17 @@ afterAll(() => {
   for (const root of roots) rmSync(root, { recursive: true, force: true });
 });
 
-function sessionWith(files: Record<string, string>, run?: () => Promise<unknown>) {
+function sessionWith(files: Record<string, string>, run?: () => Promise<unknown>, prepare?: (root: string) => void) {
   const root = mkdtempSync(join(tmpdir(), "autopr-agent-run-"));
   roots.push(root);
   for (const [path, text] of Object.entries(files)) {
     mkdirSync(join(root, path, ".."), { recursive: true });
     writeFileSync(join(root, path), text);
   }
+  prepare?.(root);
   const sdk = {
     run: vi.fn(run ?? (async (command: string) => {
-      const result = spawnSync("bash", ["-c", command.replaceAll(WORK_DIR, join(root, WORK_DIR))], { encoding: "utf8" });
+      const result = spawnSync("bash", ["-c", command.replaceAll(WORK_DIR, join(root, WORK_DIR))], { encoding: "utf8", timeout: 5_000 });
       return { exitCode: result.status, stdout: result.stdout, stderr: result.stderr, output: "", timedOut: false };
     })),
   };
@@ -99,6 +100,13 @@ describe("makeAgentRun", () => {
     [`${WORK_DIR}/AGENTS.override.md`]: "Override.",
     [`${WORK_DIR}/AGENTS.md/nested`]: "dir",
   }).layer)));
+
+  it.effect("does not open a fallback that is not a regular file", () => Effect.gen(function* () {
+    const run = yield* makeAgentRun({ provider: "daytona", workDir: WORK_DIR }, tools, prompt);
+    expect(run.setupContext).toContain('path="AGENTS.override.md"');
+  }).pipe(Effect.provide(sessionWith({ [`${WORK_DIR}/AGENTS.override.md`]: "Override." }, undefined, (root) => {
+    spawnSync("mkfifo", [join(root, WORK_DIR, "AGENTS.md")]);
+  }).layer)), 10_000);
 
   it.effect("fails instead of dropping instructions it could not read", () => Effect.gen(function* () {
     const error = yield* Effect.flip(makeAgentRun({ provider: "daytona", workDir: WORK_DIR }, tools, prompt));
