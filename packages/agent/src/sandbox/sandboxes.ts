@@ -1,4 +1,4 @@
-import { Cache, Context, Duration, Effect, Exit, Layer, Option } from "effect";
+import { Cache, Context, Duration, Effect, Exit, Layer, type Option } from "effect";
 
 import { Keyed } from "../internal/keyed";
 import { DaytonaSandboxes } from "./daytona";
@@ -114,9 +114,7 @@ export class Sandboxes extends Context.Service<Sandboxes, {
       delete: (target) => driver(target.provider).delete(target).pipe(Effect.ensuring(forget(target))),
       fork: (target) => {
         const provider = driver(target.provider);
-        return provider.fork
-          ? provider.fork(target).pipe(Effect.map(Option.some), Effect.withSpan("Sandboxes.fork"))
-          : Effect.succeedNone;
+        return provider.fork ? provider.fork(target).pipe(Effect.withSpan("Sandboxes.fork")) : Effect.succeedNone;
       },
       connect: (options) => connect(options).pipe(Effect.withSpan("Sandboxes.connect")),
       session: (options) => session(options).pipe(Effect.withSpan("Sandboxes.session")),

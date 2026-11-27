@@ -95,12 +95,31 @@ describe("E2B sandboxes", () => {
     const forked = sdkSandbox("forked-e2b");
     api.fork.mockReturnValue(Effect.succeed(forked));
 
-    const handle = yield* E2BSandboxes.use((e2b) => e2b.fork!({ provider: "e2b", sandboxId: "parent-e2b" }));
+    const handle = Option.getOrThrow(yield* E2BSandboxes.use((e2b) => e2b.fork!({ provider: "e2b", sandboxId: "parent-e2b" })));
     yield* handle.desktop!.refreshActivity;
 
     assert.strictEqual(handle.id, "forked-e2b");
     expect(api.fork).toHaveBeenCalledWith("parent-e2b", { timeoutMs: 3_600_000, requestTimeoutMs: 120_000 });
     expect(forked.setTimeout).toHaveBeenCalledWith(3_600_000);
+  }).pipe(Effect.provide(testLayer)));
+
+  it.effect("forks one child of a parent at a time", () => Effect.gen(function* () {
+    let forking = 0;
+    let overlapped = false;
+    api.fork.mockImplementation((_sandboxId: string) => Effect.gen(function* () {
+      forking += 1;
+      overlapped ||= forking > 1;
+      yield* Effect.promise(() => new Promise((resolve) => setTimeout(resolve, 5)));
+      forking -= 1;
+      return sdkSandbox(`fork-${api.fork.mock.calls.length}`);
+    }));
+
+    yield* Effect.all([1, 2, 3].map(() => E2BSandboxes.use((e2b) => e2b.fork!({ provider: "e2b", sandboxId: "parent-e2b" }))), {
+      concurrency: "unbounded",
+    });
+
+    expect(api.fork).toHaveBeenCalledTimes(3);
+    expect(overlapped).toBe(false);
   }).pipe(Effect.provide(testLayer)));
 
   it.effect("checks paused state without auto-resuming read-only operations", () => Effect.gen(function* () {

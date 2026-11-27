@@ -80,8 +80,8 @@ describe("sub-agent tool", () => {
 
     expect(yield* execute({ status: "applied", files: ["a.ts", "b.ts"] })).toContain("Applied the sub-agent's changes to your workspace: a.ts, b.ts.");
     expect(yield* execute({ status: "applied", files: [] })).toContain("The sub-agent made no file changes.");
-    expect(yield* execute({ status: "conflict", files: ["a.ts"], output: "U a.ts" }))
-      .toMatch(/did not apply cleanly to your workspace\. Files: a\.ts\.[\s\S]*U a\.ts/);
+    expect(yield* execute({ status: "conflict", files: ["a.ts"], patch: "/tmp/x.patch", output: "U a.ts" }))
+      .toMatch(/did not apply cleanly to your workspace\. Files: a\.ts\.[\s\S]*patch is at \/tmp\/x\.patch\.[\s\S]*U a\.ts/);
     expect(yield* execute({ status: "shared" })).toContain("cannot fork machines, so the sub-agent edited your workspace directly");
   }));
 });
@@ -106,7 +106,7 @@ function machines(options: { apply?: RunResult; diff?: string; fork?: boolean } 
   const parentSdk = {
     run: vi.fn(async (command: string) => {
       events.push("parent:apply");
-      expect(command).toContain("git apply --3way");
+      expect(command).toContain('GIT_INDEX_FILE="$index" git apply --3way');
       return options.apply ?? exited(0);
     }),
     files: { write: vi.fn(async (_path: string, _data: Uint8Array) => void events.push("parent:write")) },
@@ -158,6 +158,7 @@ describe("runOnForkedMachine", () => {
       expect(result.changes).toEqual({
         status: "conflict",
         files: ["src/a.ts", "assets/logo.png"],
+        patch: "/tmp/autopr-sub-agent-fork-1.patch",
         output: "error: patch failed: src/a.ts:3\nU src/a.ts",
       });
       expect(setup.deleted).toEqual(["fork-1"]);

@@ -11,7 +11,7 @@ import {
   type SandboxOpts,
 } from "e2b";
 import { e2b } from "@opencoredev/sandbox-sdk/e2b";
-import { Cache, Clock, Config, Context, DateTime, Duration, Effect, Exit, Layer, Option, Predicate, Schema } from "effect";
+import { Cache, Clock, Config, Context, DateTime, Duration, Effect, Exit, Layer, Option, Predicate, Schema, Semaphore } from "effect";
 
 import {
   SandboxError,
@@ -479,11 +479,14 @@ export class E2BSandboxes extends Context.Service<E2BSandboxes, SandboxDriver & 
       return e2bHandle(sdk, info);
     });
 
+    const forking = yield* Semaphore.make(1);
     const fork = Effect.fn("E2BSandboxes.fork")(function* ({ sandboxId }: { sandboxId: string }) {
-      const sdk = yield* api.fork(sandboxId, { timeoutMs: E2B_FORK_TIMEOUT_MS, requestTimeoutMs: E2B_REQUEST_TIMEOUT_MS });
+      const sdk = yield* api.fork(sandboxId, { timeoutMs: E2B_FORK_TIMEOUT_MS, requestTimeoutMs: E2B_REQUEST_TIMEOUT_MS }).pipe(
+        forking.withPermits(1),
+      );
       const handle = e2bHandle(sdk, {}, E2B_FORK_TIMEOUT_MS);
       yield* Cache.set(connections, handle.id, handle);
-      return handle;
+      return Option.some(handle);
     });
 
     return E2BSandboxes.of({

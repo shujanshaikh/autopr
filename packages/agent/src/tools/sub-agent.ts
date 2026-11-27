@@ -38,7 +38,7 @@ export class SubAgentError extends Schema.TaggedError<SubAgentError>()("SubAgent
 
 export type SubAgentChanges =
   | { readonly status: "applied"; readonly files: ReadonlyArray<string> }
-  | { readonly status: "conflict"; readonly files: ReadonlyArray<string>; readonly output: string }
+  | { readonly status: "conflict"; readonly files: ReadonlyArray<string>; readonly patch: string; readonly output: string }
   | { readonly status: "shared" };
 
 export interface SubAgentRunResult {
@@ -71,9 +71,12 @@ const diffCommand = (head: string, patch: string) =>
 
 const applyCommand = (patch: string) => [
   `patch=${shellQuote(patch)}`,
-  `git apply --whitespace=nowarn "$patch" 2>/dev/null || git apply --3way --whitespace=nowarn "$patch"`,
+  `if git apply --whitespace=nowarn "$patch" 2>/dev/null; then rm -f "$patch"; exit 0; fi`,
+  `index="$patch.index"`,
+  `cp "$(git rev-parse --git-path index)" "$index" && GIT_INDEX_FILE="$index" git add -A && GIT_INDEX_FILE="$index" git apply --3way --whitespace=nowarn "$patch"`,
   "code=$?",
-  `rm -f "$patch"`,
+  `rm -f "$index"`,
+  `if [ "$code" -eq 0 ]; then rm -f "$patch"; fi`,
   "exit $code",
 ].join("\n");
 
@@ -124,7 +127,7 @@ export const runOnForkedMachine = Effect.fn("runOnForkedMachine")(function* (
   );
   const changes: SubAgentChanges = applied.exitCode === 0
     ? { status: "applied", files }
-    : { status: "conflict", files, output: (applied.output || applied.stdout || "").trim().slice(-APPLY_OUTPUT_BYTES) };
+    : { status: "conflict", files, patch, output: (applied.output || applied.stdout || "").trim().slice(-APPLY_OUTPUT_BYTES) };
   return { ...result, changes } satisfies SubAgentRunResult;
 }, Effect.scoped);
 
@@ -136,7 +139,7 @@ function describeChanges(changes: SubAgentChanges | undefined) {
   if (changes.status === "conflict") {
     return [
       `The sub-agent's changes did not apply cleanly to your workspace. Files: ${changes.files.join(", ")}.`,
-      "Resolve any conflict markers git left, or redo the change.",
+      `Resolve any conflict markers git left, or redo the change. The full patch is at ${changes.patch}.`,
       changes.output,
     ].filter(Boolean).join("\n");
   }
