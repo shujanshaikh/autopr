@@ -25,6 +25,7 @@ const mocks = vi.hoisted(() => ({
   sessionTransport: { stopGeneration: vi.fn().mockResolvedValue(undefined) },
   getAccessToken: vi.fn().mockResolvedValue("test-token"),
   mutation: vi.fn(),
+  pullRequestChecks: { data: undefined as undefined | { headSha: string; truncated: boolean; checks: Array<{ id: string; name: string; status: "success" | "failure" | "pending" | "neutral"; description: string; url: string | null }> } },
 }));
 
 vi.mock("@ai-sdk/react", () => ({ useChat: () => mocks.chat }));
@@ -48,6 +49,9 @@ vi.mock("convex/react", () => ({ useMutation: () => mocks.mutation }));
 vi.mock("#/lib/thread-git-status-query", () => ({
   useThreadGitStatus: () => ({}),
   resolveThreadBranchLabel: () => undefined,
+}));
+vi.mock("#/lib/project-pull-requests", () => ({
+  useProjectPullRequestChecks: () => mocks.pullRequestChecks,
 }));
 vi.mock("#/lib/model-providers", () => ({
   useModelProviders: () => ({ modelOptions: [], modelsLoaded: true, connected: true }),
@@ -111,6 +115,7 @@ function expectRunStart(timestamp: number | "idle") {
 beforeEach(() => {
   mocks.chat.status = "ready";
   mocks.chat.messages = [];
+  mocks.pullRequestChecks.data = undefined;
   vi.spyOn(Date, "now").mockReturnValue(10_000);
   vi.stubGlobal("matchMedia", () => ({
     matches: false,
@@ -240,6 +245,68 @@ describe("ThreadChat run timer lifecycle", () => {
     expect(mocks.chat.sendMessage).toHaveBeenCalledWith({
       text: "Investigate and fix the failing CI checks on PR #42: lint, test.",
     });
+    expect(screen.queryByText("CI failed on PR #42")).toBeNull();
+  });
+
+  it("updates the CI failure banner when live pull request checks transition", () => {
+    const headSha = "b".repeat(40);
+    const threadWithPendingCi = {
+      pullRequestNumber: 42,
+      gitStatus: {
+        isRepo: true,
+        detachedHead: false,
+        baseBranch: "main",
+        hasWorkingTreeChanges: false,
+        changedFiles: [],
+        changedFilesTruncated: false,
+        hasRemote: true,
+        hasUpstream: true,
+        remoteStatus: "available" as const,
+        aheadCount: 0,
+        behindCount: 0,
+        aheadOfBaseCount: 1,
+        diverged: false,
+        kind: "synchronized" as const,
+        checkedAt: 10_000,
+        pullRequest: {
+          number: 42,
+          title: "Fix retry",
+          url: "https://github.com/acme/widget/pull/42",
+          state: "open" as const,
+          draft: false,
+          headSha,
+          checks: {
+            headSha,
+            total: 1,
+            passed: 0,
+            failed: 0,
+            pending: 1,
+            neutral: 0,
+            truncated: false,
+            failedNames: [],
+          },
+        },
+      },
+    } as unknown as Doc<"threads">;
+
+    const { rerender } = render(<ThreadChat {...props} thread={threadWithPendingCi} />);
+    expect(screen.queryByText("CI failed on PR #42")).toBeNull();
+
+    mocks.pullRequestChecks.data = {
+      headSha,
+      truncated: false,
+      checks: [{ id: "check:1", name: "typecheck", status: "failure", description: "failure", url: null }],
+    };
+    rerender(<ThreadChat {...props} thread={threadWithPendingCi} />);
+    expect(screen.getByText("CI failed on PR #42")).toBeTruthy();
+    expect(screen.getByText("typecheck")).toBeTruthy();
+
+    mocks.pullRequestChecks.data = {
+      headSha,
+      truncated: false,
+      checks: [{ id: "check:1", name: "typecheck", status: "success", description: "success", url: null }],
+    };
+    rerender(<ThreadChat {...props} thread={threadWithPendingCi} />);
     expect(screen.queryByText("CI failed on PR #42")).toBeNull();
   });
 });

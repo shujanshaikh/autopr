@@ -112,7 +112,8 @@ import {
   type TokenUsage,
 } from "@autopr/shared/assistant-message-metadata";
 import { displayAgentError } from "#/lib/agent-run-issue";
-import { buildFixCiPrompt } from "#/lib/pull-request-ci";
+import { useProjectPullRequestChecks } from "#/lib/project-pull-requests";
+import { buildFixCiPrompt, summarizePullRequestChecks } from "#/lib/pull-request-ci";
 import { mergePersistedAssistantParts } from "@autopr/shared/assistant-parts";
 import { fetchJson } from "#/lib/fetch-json";
 import { consumeThreadPromptHandoff, readThreadPromptHandoff } from "#/lib/thread-start-navigation";
@@ -1509,10 +1510,23 @@ function ThreadChatRuntime({
   const composerGitStatus = composerGitStatusQuery.data ?? thread?.gitStatus;
   const activePullRequest = composerGitStatus?.pullRequest;
   const activePullRequestNumber = thread?.pullRequestNumber ?? activePullRequest?.number;
-  const activeCiFailureKey = activePullRequest?.state === "open" && activePullRequest.checks && activePullRequest.checks.failed > 0
-    ? `${activePullRequest.number}:${activePullRequest.checks.headSha}:${activePullRequest.checks.failedNames.join(",")}`
+  const openPullRequest = activePullRequest?.state === "open" ? activePullRequest : undefined;
+  const livePullRequestChecksQuery = useProjectPullRequestChecks(
+    projectId,
+    openPullRequest?.number,
+    openPullRequest?.headSha,
+    Boolean(openPullRequest?.headSha),
+  );
+  const resolvedPullRequestChecks = livePullRequestChecksQuery.data
+    ? summarizePullRequestChecks(livePullRequestChecksQuery.data)
+    : activePullRequest?.checks;
+  const livePullRequest = activePullRequest
+    ? { ...activePullRequest, checks: resolvedPullRequestChecks }
     : undefined;
-  const showCiFailurePanel = Boolean(activeCiFailureKey && activeCiFailureKey !== dismissedCiFailureKey && activePullRequest);
+  const activeCiFailureKey = livePullRequest?.state === "open" && livePullRequest.checks && livePullRequest.checks.failed > 0
+    ? `${livePullRequest.number}:${livePullRequest.checks.headSha}:${livePullRequest.checks.failedNames.join(",")}`
+    : undefined;
+  const showCiFailurePanel = Boolean(activeCiFailureKey && activeCiFailureKey !== dismissedCiFailureKey && livePullRequest);
   const checkedOutBranch = resolveThreadBranchLabel({
     status: composerGitStatus,
     expectedBranch: usesWorktree ? thread?.featureBranch : undefined,
@@ -1562,12 +1576,12 @@ function ThreadChatRuntime({
         <div className="pointer-events-none absolute inset-x-0 bottom-0 z-20 min-w-0 px-4 pb-[max(1.25rem,env(safe-area-inset-bottom))] pt-10 sm:px-8">
           <div className="pointer-events-auto mx-auto w-full min-w-0 max-w-3xl">
             <AgentRunIssuePanel issue={thread?.agentRunIssue ?? thread?.workflowIssue} />
-            {showCiFailurePanel && activePullRequest ? (
+            {showCiFailurePanel && livePullRequest ? (
               <PullRequestCiFailurePanel
-                pullRequest={activePullRequest}
+                pullRequest={livePullRequest}
                 disabled={!ready || busy}
                 onFix={() => {
-                  void submitMessage(buildFixCiPrompt(activePullRequest.number, activePullRequest.checks?.failedNames ?? []))
+                  void submitMessage(buildFixCiPrompt(livePullRequest.number, livePullRequest.checks?.failedNames ?? []))
                     .then(() => setDismissedCiFailureKey(activeCiFailureKey))
                     .catch(() => undefined);
                 }}

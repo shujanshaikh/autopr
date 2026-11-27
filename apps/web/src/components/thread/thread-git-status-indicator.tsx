@@ -2,6 +2,8 @@ import type { ThreadGitStatus } from "@autopr/backend/convex/lib/gitStatus";
 import { cn } from "@autopr/ui/lib/utils";
 import { GitBranch, Loader2, RefreshCw } from "lucide-react";
 
+import { useProjectPullRequestChecks } from "#/lib/project-pull-requests";
+import { summarizePullRequestChecks } from "#/lib/pull-request-ci";
 import { resolveThreadBranchLabel, useThreadGitStatus } from "#/lib/thread-git-status-query";
 
 interface ThreadGitStatusIndicatorProps {
@@ -79,7 +81,23 @@ export function ThreadGitStatusIndicator({
   enabled,
 }: ThreadGitStatusIndicatorProps) {
   const query = useThreadGitStatus({ projectId, threadId, thread, enabled });
-  const status = query.data ?? thread.gitStatus;
+  const rawStatus = query.data ?? thread.gitStatus;
+  const openPullRequest = rawStatus?.pullRequest?.state === "open" ? rawStatus.pullRequest : undefined;
+  const checksQuery = useProjectPullRequestChecks(
+    projectId,
+    openPullRequest?.number,
+    openPullRequest?.headSha,
+    enabled && Boolean(openPullRequest?.headSha),
+  );
+  const status = rawStatus?.pullRequest && checksQuery.data
+    ? {
+        ...rawStatus,
+        pullRequest: {
+          ...rawStatus.pullRequest,
+          checks: summarizePullRequestChecks(checksQuery.data),
+        },
+      }
+    : rawStatus;
 
   if (!status) {
     return (
