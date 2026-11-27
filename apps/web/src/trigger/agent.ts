@@ -79,8 +79,8 @@ const closeStream = (failureMessage: string) =>
  * marked finished unless that already happened. Fails with the turn's
  * failure, or with a failure to mark the run finished.
  */
-export const settleAgentRun = <E, R>(options: AgentTaskOptions, run: AgentRunAttempt, turn: Effect.Effect<void, E, R>) =>
-  Effect.gen(function* () {
+export const settleAgentRun = Effect.fn("settleAgentRun")(
+  function* <E, R>(options: AgentTaskOptions, run: AgentRunAttempt, turn: Effect.Effect<void, E, R>) {
     yield* AgentUIStream.use((stream) => stream.append({ type: "start", messageId: options.assistantMessageId }));
     return yield* Effect.uninterruptibleMask((restore) => Effect.gen(function* () {
       let streamed = false;
@@ -99,7 +99,8 @@ export const settleAgentRun = <E, R>(options: AgentTaskOptions, run: AgentRunAtt
       }
       return yield* finished;
     }));
-  }).pipe(Effect.withSpan("settleAgentRun"));
+  },
+);
 
 /** Streams one turn to the run's UI stream and persists the response. Ending it aborts the model stream. */
 const streamAgentTurn = Effect.fn("streamAgentTurn")(function* ({ messages, options }: AgentTaskPayload) {
@@ -139,14 +140,14 @@ const grantReleases = new WeakMap<AgentTaskPayload, Effect.Effect<void, unknown>
  * overlapping hooks share that revocation. A failed revocation is logged and
  * retried by the next hook.
  */
-const releaseModelGrant = (payload: AgentTaskPayload) => Effect.gen(function* () {
+const releaseModelGrant = Effect.fnUntraced(function* (payload: AgentTaskPayload) {
   let release = grantReleases.get(payload);
   if (!release) {
     release = yield* cachedUntilFailure(revokeAgentModelGrant(payload.options.model));
     grantReleases.set(payload, release);
   }
   yield* release;
-}).pipe(Effect.catch((error) => Effect.logError("Failed to revoke the model credential grant", error)));
+}, Effect.catch((error) => Effect.logError("Failed to revoke the model credential grant", error)));
 
 /** A cancelled run's stream is closed and the run marked finished, both tolerating failure. */
 const finishCancelledRun = (options: AgentTaskOptions, runId: string) =>
