@@ -1,4 +1,4 @@
-import { AUTOPR_SERVER_ISSUER } from "@autopr/backend/convex/lib/serverIdentity";
+import { AUTOPR_SERVER_AUDIENCE, AUTOPR_SERVER_ISSUER } from "@autopr/backend/convex/lib/serverIdentity";
 import { Effect, Option, Redacted } from "effect";
 import { importPKCS8, SignJWT } from "jose";
 
@@ -21,9 +21,9 @@ export const signServerToken = Effect.fn("signServerToken")(function* (subject: 
   const key = yield* signingKey;
   const token = yield* Effect.tryPromise({
     try: () => new SignJWT({})
-      .setProtectedHeader({ alg: "ES256", kid: AUTOPR_SERVER_ISSUER })
+      .setProtectedHeader({ alg: "ES256", kid: AUTOPR_SERVER_AUDIENCE })
       .setIssuer(AUTOPR_SERVER_ISSUER)
-      .setAudience(AUTOPR_SERVER_ISSUER)
+      .setAudience(AUTOPR_SERVER_AUDIENCE)
       .setSubject(subject)
       .setIssuedAt()
       .setExpirationTime(`${SERVER_TOKEN_TTL_SECONDS}s`)

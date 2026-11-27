@@ -29,6 +29,8 @@ const Numbered = Schema.Struct({ number: Schema.Number });
 
 const Payload = Schema.Struct({
   action: Schema.optional(Schema.String),
+  sha: Schema.optional(Schema.String),
+  state: Schema.optional(Schema.String),
   repository: Schema.Struct({ full_name: Schema.String }),
   pull_request: Schema.optional(Numbered),
   issue: Schema.optional(Schema.Struct({ number: Schema.Number, pull_request: Schema.optional(Schema.Unknown) })),
@@ -63,9 +65,12 @@ function pullRequestNumbers(event: string, payload: typeof Payload.Type): readon
   }
 }
 
-export function githubWebhookTargets(event: string, body: string): GithubWebhookTarget[] {
+export function githubWebhookTargets(event: string, body: string) {
   const decoded = Schema.decodeUnknownOption(Schema.fromJsonString(Payload))(body);
-  if (Option.isNone(decoded)) return [];
-  const repository = decoded.value.repository.full_name.toLowerCase();
-  return [...new Set(pullRequestNumbers(event, decoded.value))].map((number) => ({ repository, number }));
+  if (Option.isNone(decoded)) return { pullRequests: [], commits: [] };
+  const payload = decoded.value;
+  const repository = payload.repository.full_name.toLowerCase();
+  const pullRequests: GithubWebhookTarget[] = [...new Set(pullRequestNumbers(event, payload))].map((number) => ({ repository, number }));
+  const commits = event === "status" && payload.sha && payload.state !== "pending" ? [{ repository, sha: payload.sha }] : [];
+  return { pullRequests, commits };
 }

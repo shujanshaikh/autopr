@@ -17,7 +17,13 @@ import {
   requireUserId,
 } from "./lib/auth";
 import { deleteThreadData } from "./lib/cascadeDelete";
-import { autopilotFollowUp, initialAutopilotState } from "./lib/autopilot";
+import {
+  autopilotFollowUp,
+  autopilotPublishOperationId,
+  initialAutopilotState,
+  type RunOutcome,
+  runOutcomeValidator,
+} from "./lib/autopilot";
 import { boundedError } from "./lib/errors";
 import { gitStatusInvalidationReasonValidator, threadGitStatusValidator } from "./lib/gitStatus";
 import {
@@ -27,6 +33,7 @@ import {
   gitWorkflowPhaseResultValidator,
   gitWorkflowPhaseValidator,
   gitWorkflowPushResultValidator,
+  isGitLeaseActive,
   nextGitWorkflowPhase,
 } from "./lib/gitWorkflow";
 import {
@@ -56,7 +63,6 @@ type AutopilotFollowUp = ReturnType<typeof autopilotFollowUp>;
 
 const MAX_AGENT_SESSION_PERSISTENCE_GRANTS = 16;
 const MAX_THREAD_TITLE_LENGTH = 200;
-const GIT_MUTATION_LEASE_MS = 30 * 60 * 1_000;
 
 export const create = mutation({
   args: {
@@ -810,6 +816,7 @@ export const markRunStarted = mutation({
   args: {
     threadId: v.string(),
     runId: v.string(),
+    automatic: v.optional(v.object({ feedbackCursor: v.optional(v.string()) })),
   },
   handler: async (ctx, args) => {
     const thread = await requireOwnedThread(ctx, args.threadId);
@@ -829,6 +836,17 @@ export const markRunStarted = mutation({
     }
 
     await ctx.db.patch(thread._id, {
+      ...(args.automatic && thread.autopilot
+        ? {
+            autopilot: {
+              ...thread.autopilot,
+              automaticRunId: args.runId,
+              feedbackCursor: args.automatic.feedbackCursor ?? thread.autopilot.feedbackCursor,
+              updatedAt: now,
+            },
+          }
+        : {}),
+      runReservation: undefined,
       currentRunId: args.runId,
       currentRunTransport: "task",
       isLive: true,
@@ -859,7 +877,7 @@ async function applyRunIssue(
   }
 
   await endRun(ctx, thread, { agentRunIssue: boundedRunIssue(issue), workflowIssue: undefined });
-  return autopilotFollowUp(thread, issue.runId);
+  return autopilotFollowUp(thread, issue.runId, "failed");
 }
 
 export const recordAgentRunIssue = mutation({
@@ -913,13 +931,18 @@ async function applyRunFinished(
   ctx: MutationCtx,
   thread: Doc<"threads">,
   runId?: string,
+  outcome: RunOutcome = "failed",
 ) {
   if (runId && thread.currentRunId && thread.currentRunId !== runId) {
     return null;
   }
 
-  await endRun(ctx, thread);
-  return runId ? autopilotFollowUp(thread, runId) : null;
+  const followUp = runId ? autopilotFollowUp(thread, runId, outcome) : null;
+  const now = Date.now();
+  await endRun(ctx, thread, followUp?.automatic && !isGitLeaseActive(thread, now)
+    ? { gitMutationId: autopilotPublishOperationId(followUp.runId), gitMutationAction: "commit_push", gitMutationStartedAt: now }
+    : {});
+  return followUp;
 }
 
 export const markRunFinished = mutation({
@@ -941,10 +964,11 @@ export const markRunFinishedFromAgentInternal = internalMutation({
     assistantMessageId: v.string(),
     tokenHash: v.string(),
     runId: v.string(),
+    outcome: v.optional(runOutcomeValidator),
   },
   handler: async (ctx, args) => {
     const { thread, assistant } = await requireAgentPersistenceGrant(ctx, args);
-    const result = await applyRunFinished(ctx, thread, args.runId);
+    const result = await applyRunFinished(ctx, thread, args.runId, args.outcome);
     await ctx.db.patch(assistant._id, { agentPersistenceTokenHash: undefined });
     return result;
   },
@@ -956,6 +980,7 @@ export const markRunFinishedFromAgent = action({
     assistantMessageId: v.string(),
     persistenceToken: v.string(),
     runId: v.string(),
+    outcome: v.optional(runOutcomeValidator),
   },
   handler: async (ctx, args): Promise<AutopilotFollowUp> => {
     return await ctx.runMutation(internal.threads.markRunFinishedFromAgentInternal, {
@@ -963,6 +988,7 @@ export const markRunFinishedFromAgent = action({
       assistantMessageId: args.assistantMessageId,
       tokenHash: await hashAgentPersistenceToken(args.persistenceToken),
       runId: args.runId,
+      outcome: args.outcome,
     });
   },
 });
@@ -992,14 +1018,6 @@ const gitOperationInputValidator = {
   pullRequestBody: v.optional(v.string()),
   pullRequestDraft: v.optional(v.boolean()),
 };
-
-function isGitLeaseActive(thread: Doc<"threads">, now: number) {
-  return Boolean(
-    thread.gitMutationId &&
-    thread.gitMutationStartedAt &&
-    thread.gitMutationStartedAt > now - GIT_MUTATION_LEASE_MS,
-  );
-}
 
 async function releaseGitLease(ctx: MutationCtx, thread: Doc<"threads">, operationId: string, now = Date.now()) {
   if (thread.gitMutationId !== operationId) return;
@@ -1113,7 +1131,7 @@ export const beginGitOperation = mutation({
       return { acquired: false as const, reason: "completed" as const, operation: existing };
     }
 
-    if (isGitLeaseActive(thread, now)) {
+    if (isGitLeaseActive(thread, now) && (existing || thread.gitMutationId !== args.operationId)) {
       return {
         acquired: false as const,
         reason: thread.gitMutationId === args.operationId ? "running" as const : "conflict" as const,
@@ -1359,6 +1377,7 @@ export const markPullRequestCreated = mutation({
     branch: v.string(),
     url: v.string(),
     number: v.number(),
+    organizationId: v.optional(v.string()),
   },
   handler: async (ctx, args) => {
     const thread = await requireOwnedThread(ctx, args.threadId);
@@ -1368,6 +1387,7 @@ export const markPullRequestCreated = mutation({
       enabled: true,
       repository: thread.githubPullRequestBaseRepository ?? project.repoFullName,
       pullRequestNumber: args.number,
+      organizationId: args.organizationId,
       now,
     });
 

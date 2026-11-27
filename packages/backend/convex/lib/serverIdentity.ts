@@ -1,7 +1,8 @@
 import type { Auth } from "convex/server";
 import { ConvexError } from "convex/values";
 
-export const AUTOPR_SERVER_ISSUER = "autopr-server";
+export const AUTOPR_SERVER_ISSUER = "https://autopr.invalid";
+export const AUTOPR_SERVER_AUDIENCE = "autopr-server";
 export const AUTOPR_SERVER_SUBJECT = "autopr:server";
 
 export async function requireServer(ctx: { auth: Auth }) {

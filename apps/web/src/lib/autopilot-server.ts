@@ -3,17 +3,18 @@ import "@tanstack/react-start/server-only";
 import { shellQuote } from "@autopr/agent/sandbox";
 import { api } from "@autopr/backend/convex/_generated/api";
 import type { Doc } from "@autopr/backend/convex/_generated/dataModel";
-import { type AutopilotWakeMetadata, parsePullRequestKey } from "@autopr/backend/convex/lib/autopilot";
+import { autopilotPublishOperationId, type AutopilotWakeMetadata, parsePullRequestKey } from "@autopr/backend/convex/lib/autopilot";
 import { Cause, Effect, Layer } from "effect";
 import { HttpServerRequest } from "effect/http";
 import { nanoid } from "nanoid";
 
 import { startThreadAgentTurn } from "#/lib/agent-turn-start-server";
 import { ApiError, readySandbox, resolveThreadWorkspace } from "#/lib/api-route-server";
+import { triggerAutopilotRecheck } from "#/lib/autopilot-trigger";
 import { autopilotWakeText, observePullRequest, type PullRequestSnapshot } from "#/lib/autopilot-wake";
 import { ConvexServer } from "#/lib/convex-server";
 import { GithubApi } from "#/lib/github-api";
-import { GithubApp } from "#/lib/github-oauth-server";
+import { currentUserGithubToken, GithubApp } from "#/lib/github-oauth-server";
 import { summarizePullRequestChecks } from "#/lib/pull-request-ci";
 import { openSandboxRepo } from "#/lib/sandbox-git-server";
 import { runThreadGitWorkflow } from "#/lib/thread-git-workflow-server";
@@ -24,9 +25,18 @@ export interface AutopilotPullRequest {
   readonly number: number;
 }
 
-export interface AutopilotRunFinished {
+export interface AutopilotCommit {
+  readonly repository: string;
+  readonly sha: string;
+}
+
+export interface AutopilotThread {
   readonly threadId: string;
   readonly authorId: string;
+  readonly organizationId?: string;
+}
+
+export interface AutopilotRunFinished extends AutopilotThread {
   readonly pullRequestKey: string;
   readonly runId: string;
   readonly automatic: boolean;
@@ -40,6 +50,14 @@ const actingAs = <RS>(session: Layer.Layer<WorkOSSession, never, RS>) =>
     Effect.provideService(HttpServerRequest.HttpServerRequest, HttpServerRequest.fromWeb(autopilotRequest())),
   );
 
+const asOwner = (thread: AutopilotThread) => actingAs(WorkOSSession.layerOwner(thread.authorId, thread.organizationId));
+
+const logFailure = (message: string) => <A, E, R>(effect: Effect.Effect<A, E, R>) => effect.pipe(
+  Effect.catchCause((cause) => Cause.hasInterruptsOnly(cause)
+    ? Effect.failCause(cause)
+    : Effect.logError(message, Cause.squash(cause))),
+);
+
 const repositoryCoordinates = (repository: string) => {
   const [owner = "", repo = ""] = repository.split("/");
   return { owner, repo };
@@ -47,7 +65,7 @@ const repositoryCoordinates = (repository: string) => {
 
 const loadSnapshot = Effect.fn("autopilot.loadSnapshot")(function* (target: AutopilotPullRequest) {
   const github = yield* GithubApi;
-  const token = yield* GithubApp.use((app) => app.pullRequestReadToken(target.repository));
+  const token = yield* currentUserGithubToken;
   const { owner, repo } = repositoryCoordinates(target.repository);
   const detail = yield* github.pullRequestDetail(token, owner, repo, target.number);
   const [checks, timeline, unresolvedReviewThreads] = yield* Effect.all([
@@ -69,10 +87,12 @@ const fetchBaseBranch = Effect.fn("autopilot.fetchBaseBranch")(function* (projec
   ));
 });
 
-const wakeThread = Effect.fn("autopilot.wakeThread")(function* (threadId: string, snapshot: PullRequestSnapshot) {
+const wakeThread = Effect.fn("autopilot.wakeThread")(function* (threadId: string) {
   const convex = yield* ConvexServer;
   const thread = yield* convex.query(api.threads.get, { threadId });
   if (!thread?.autopilot?.enabled) return;
+  const target = parsePullRequestKey(thread.autopilot.pullRequestKey);
+  const snapshot = yield* loadSnapshot(target);
   const observed = observePullRequest(snapshot, thread.autopilot.feedbackCursor);
   const decision = yield* convex.mutation(api.autopilot.observe, {
     threadId,
@@ -80,13 +100,17 @@ const wakeThread = Effect.fn("autopilot.wakeThread")(function* (threadId: string
     readiness: observed.readiness,
     candidates: observed.candidates,
   });
+  if (observed.readiness.status === "waiting" && observed.readiness.reason === "mergeability") {
+    yield* Effect.tryPromise(() => triggerAutopilotRecheck(target, observed.headSha)).pipe(
+      Effect.catch((error) => Effect.logWarning("Autopilot could not schedule a mergeability recheck", error)),
+    );
+  }
   if (decision.action !== "start") return;
 
   const { wake } = decision;
-  const settle = (outcome: { status: "started"; runId: string } | { status: "busy" } | { status: "failed" }) =>
-    convex.mutation(api.autopilot.settleWake, { threadId, key: wake.key, outcome });
+  const settle = (outcome: "busy" | "failed") => convex.mutation(api.autopilot.settleWake, { threadId, key: wake.key, outcome });
   const project = yield* convex.query(api.projects.get, { projectId: thread.projectId });
-  if (!project) return yield* settle({ status: "failed" });
+  if (!project) return yield* settle("failed");
   if (wake.kind === "conflict") {
     yield* fetchBaseBranch(project, thread, snapshot.detail.baseRef).pipe(
       Effect.catchCause((cause) => Effect.logWarning("Autopilot could not fetch the base branch", Cause.squash(cause))),
@@ -101,56 +125,57 @@ const wakeThread = Effect.fn("autopilot.wakeThread")(function* (threadId: string
       parts: [{ type: "text", text: autopilotWakeText(wake.kind, snapshot, observed.feedback) }],
       metadata,
     },
+    automatic: { feedbackCursor: wake.feedbackCursor },
   }).pipe(Effect.result);
-  if (started._tag === "Success") return yield* settle({ status: "started", runId: started.success.runId });
+  if (started._tag === "Success") return;
 
   const failure = started.failure;
-  if (failure instanceof ApiError && failure.code === "AGENT_RUN_ACTIVE") return yield* settle({ status: "busy" });
+  if (failure instanceof ApiError && (failure.code === "AGENT_RUN_ACTIVE" || failure.code === "GIT_OPERATION_ACTIVE")) {
+    return yield* settle("busy");
+  }
   yield* Effect.logWarning("Autopilot could not start a turn", failure);
-  yield* settle({ status: "failed" });
+  yield* settle("failed");
 });
 
-const wakeThreadAs = (authorId: string, threadId: string, snapshot: PullRequestSnapshot) =>
-  wakeThread(threadId, snapshot).pipe(
-    actingAs(WorkOSSession.layerOwner(authorId)),
-    Effect.catchCause((cause) => Cause.hasInterruptsOnly(cause)
-      ? Effect.failCause(cause)
-      : Effect.logError("Autopilot could not wake the thread", Cause.squash(cause))),
-  );
+const wakeThreadAs = (thread: AutopilotThread) =>
+  wakeThread(thread.threadId).pipe(asOwner(thread), logFailure("Autopilot could not wake the thread"));
 
 export const runAutopilotForPullRequest = Effect.fn("runAutopilotForPullRequest")(function* (target: AutopilotPullRequest) {
   const threads = yield* ConvexServer.use((convex) => convex.query(api.autopilot.threadsForPullRequest, target)).pipe(
     actingAs(WorkOSSession.layerServer),
   );
-  if (threads.length === 0) return;
-  const snapshot = yield* loadSnapshot(target);
-  yield* Effect.forEach(threads, (thread) => wakeThreadAs(thread.authorId, thread.threadId, snapshot), { discard: true });
+  yield* Effect.forEach(threads, wakeThreadAs, { discard: true });
+});
+
+export const runAutopilotForCommit = Effect.fn("runAutopilotForCommit")(function* (commit: AutopilotCommit) {
+  const token = yield* GithubApp.use((app) => app.pullRequestReadToken(commit.repository));
+  const { owner, repo } = repositoryCoordinates(commit.repository);
+  const numbers = yield* GithubApi.use((github) => github.commitPullRequests(token, owner, repo, commit.sha));
+  yield* Effect.forEach(numbers, (number) => runAutopilotForPullRequest({ repository: commit.repository, number }), { discard: true });
 });
 
 const publishAutomaticTurn = Effect.fn("autopilot.publishAutomaticTurn")(function* (finished: AutopilotRunFinished) {
   const convex = yield* ConvexServer;
+  const operationId = autopilotPublishOperationId(finished.runId);
   const thread = yield* convex.query(api.threads.get, { threadId: finished.threadId });
   const project = thread && (yield* convex.query(api.projects.get, { projectId: thread.projectId }));
-  if (!thread || !project) return;
+  if (!thread || !project || !thread.autopilot?.enabled || thread.autopilot.automaticRunId !== finished.runId) {
+    if (thread) yield* convex.mutation(api.threads.endGitMutation, { threadId: finished.threadId, mutationId: operationId });
+    return;
+  }
   const response = yield* runThreadGitWorkflow({
     request: autopilotRequest(),
     project,
     thread,
     sandbox: yield* readySandbox(project),
-    input: { operationId: `autopilot-${finished.runId}`, action: "commit_push" },
+    input: { operationId, action: "commit_push" },
   });
   if (!response.ok) yield* Effect.logWarning("Autopilot did not publish the turn", response.status, yield* Effect.promise(() => response.text()));
 });
 
 export const runAutopilotAfterRun = Effect.fn("runAutopilotAfterRun")(function* (finished: AutopilotRunFinished) {
   if (finished.automatic) {
-    yield* publishAutomaticTurn(finished).pipe(
-      actingAs(WorkOSSession.layerOwner(finished.authorId)),
-      Effect.catchCause((cause) => Cause.hasInterruptsOnly(cause)
-        ? Effect.failCause(cause)
-        : Effect.logError("Autopilot could not publish the turn", Cause.squash(cause))),
-    );
+    yield* publishAutomaticTurn(finished).pipe(asOwner(finished), logFailure("Autopilot could not publish the turn"));
   }
-  const snapshot = yield* loadSnapshot(parsePullRequestKey(finished.pullRequestKey));
-  yield* wakeThreadAs(finished.authorId, finished.threadId, snapshot);
+  yield* wakeThreadAs(finished);
 });

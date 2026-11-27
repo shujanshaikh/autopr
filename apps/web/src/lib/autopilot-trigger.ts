@@ -1,9 +1,11 @@
 import { pullRequestKey } from "@autopr/backend/convex/lib/autopilot";
 import { idempotencyKeys, tasks } from "@trigger.dev/sdk";
 
-import type { AutopilotPullRequest, AutopilotRunFinished } from "#/lib/autopilot-server";
+import type { AutopilotCommit, AutopilotPullRequest, AutopilotRunFinished } from "#/lib/autopilot-server";
 import { AUTOPILOT_TASK_ID } from "#/lib/trigger-agent-contract";
 import type { autopilotTask } from "#/trigger/autopilot";
+
+const MERGEABILITY_RECHECK_DELAY = "30s";
 
 export async function triggerAutopilotForPullRequest(target: AutopilotPullRequest, deliveryId: string) {
   const key = pullRequestKey(target.repository, target.number);
@@ -11,6 +13,21 @@ export async function triggerAutopilotForPullRequest(target: AutopilotPullReques
     idempotencyKey: await idempotencyKeys.create(["github-delivery", deliveryId, key], { scope: "global" }),
     concurrencyKey: key,
     debounce: { key, delay: "10s", maxDelay: "1m" },
+  });
+}
+
+export async function triggerAutopilotForCommit(commit: AutopilotCommit, deliveryId: string) {
+  return await tasks.trigger<typeof autopilotTask>(AUTOPILOT_TASK_ID, { type: "commit", ...commit }, {
+    idempotencyKey: await idempotencyKeys.create(["github-delivery", deliveryId], { scope: "global" }),
+  });
+}
+
+export async function triggerAutopilotRecheck(target: AutopilotPullRequest, headSha: string) {
+  const key = pullRequestKey(target.repository, target.number);
+  return await tasks.trigger<typeof autopilotTask>(AUTOPILOT_TASK_ID, { type: "pull_request", ...target }, {
+    idempotencyKey: await idempotencyKeys.create(["autopilot-mergeability", key, headSha], { scope: "global" }),
+    concurrencyKey: key,
+    delay: MERGEABILITY_RECHECK_DELAY,
   });
 }
 

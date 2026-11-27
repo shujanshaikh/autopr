@@ -23,7 +23,7 @@ describe("verifyGithubWebhookSignature", () => {
 });
 
 describe("githubWebhookTargets", () => {
-  const targets = (event: string, payload: object) => githubWebhookTargets(event, JSON.stringify({ repository, ...payload }));
+  const targets = (event: string, payload: object) => githubWebhookTargets(event, JSON.stringify({ repository, ...payload })).pullRequests;
 
   it("maps completed check suites and failed check runs to their pull requests", () => {
     expect(targets("check_suite", { action: "completed", check_suite: { pull_requests: [{ number: 7 }, { number: 7 }] } }))
@@ -47,6 +47,13 @@ describe("githubWebhookTargets", () => {
   it("ignores issue comments on plain issues, unknown events and bodies that are not JSON", () => {
     expect(targets("issue_comment", { action: "created", issue: { number: 9 } })).toEqual([]);
     expect(targets("push", { ref: "refs/heads/main" })).toEqual([]);
-    expect(githubWebhookTargets("pull_request", "not json")).toEqual([]);
+    expect(githubWebhookTargets("pull_request", "not json")).toEqual({ pullRequests: [], commits: [] });
+  });
+
+  it("maps finished commit statuses to the commit so status-only CI is noticed", () => {
+    const status = (state: string) => githubWebhookTargets("status", JSON.stringify({ repository, sha: "abc", state })).commits;
+    expect(status("failure")).toEqual([{ repository: "acme/app", sha: "abc" }]);
+    expect(status("success")).toHaveLength(1);
+    expect(status("pending")).toEqual([]);
   });
 });

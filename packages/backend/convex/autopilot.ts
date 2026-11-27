@@ -23,7 +23,11 @@ export const threadsForPullRequest = query({
       .collect();
     return threads
       .filter((thread) => thread.autopilot?.enabled)
-      .map((thread) => ({ threadId: thread.threadId, authorId: thread.authorId }));
+      .map((thread) => ({
+        threadId: thread.threadId,
+        authorId: thread.authorId,
+        organizationId: thread.autopilot?.organizationId,
+      }));
   },
 });
 
@@ -50,29 +54,22 @@ export const settleWake = mutation({
   args: {
     threadId: v.string(),
     key: v.string(),
-    outcome: v.union(
-      v.object({ status: v.literal("started"), runId: v.string() }),
-      v.object({ status: v.literal("busy") }),
-      v.object({ status: v.literal("failed") }),
-    ),
+    outcome: v.union(v.literal("busy"), v.literal("failed")),
   },
   handler: async (ctx, args) => {
     const thread = await requireOwnedThread(ctx, args.threadId);
     const state = thread.autopilot;
     if (!state) return null;
     const now = Date.now();
-    const { outcome } = args;
-    const autopilot = outcome.status === "started"
-      ? { ...state, automaticRunId: outcome.runId, updatedAt: now }
-      : outcome.status === "busy"
-        ? {
-            ...state,
-            handledWakeKeys: state.handledWakeKeys.filter((key) => key !== args.key),
-            turns: Math.max(0, state.turns - 1),
-            pendingWake: true,
-            updatedAt: now,
-          }
-        : { ...state, needsUser: true, updatedAt: now };
+    const autopilot = args.outcome === "busy"
+      ? {
+          ...state,
+          handledWakeKeys: state.handledWakeKeys.filter((key) => key !== args.key),
+          turns: Math.max(0, state.turns - 1),
+          pendingWake: true,
+          updatedAt: now,
+        }
+      : { ...state, needsUser: true, updatedAt: now };
     await ctx.db.patch(thread._id, { autopilot });
     return null;
   },

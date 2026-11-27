@@ -4,6 +4,7 @@ import { api } from "@autopr/backend/convex/_generated/api";
 import { r2KeyOf, stripAutoprMetadata } from "@autopr/shared/prompt-file-part";
 import { idempotencyKeys, tasks } from "@trigger.dev/sdk";
 import { convertToModelMessages, type UIMessage } from "ai";
+import { ConvexError } from "convex/values";
 import { Effect, Option, Schema } from "effect";
 import { nanoid } from "nanoid";
 
@@ -18,7 +19,7 @@ import {
   resolveThreadWorkspace,
 } from "#/lib/api-route-server";
 import { sanitizeMessageForModelConversion, type StoredMessageRow, toUIMessage } from "#/lib/chat-messages";
-import { ConvexServer } from "#/lib/convex-server";
+import { ConvexCallError, ConvexServer } from "#/lib/convex-server";
 import { loadThreadPullRequestCiContext } from "#/lib/pull-request-ci-server";
 import { resolveThreadModelRequest } from "#/lib/thread-agent-settings";
 import {
@@ -39,7 +40,25 @@ export type ThreadParams = { projectId: string; threadId: string };
 
 export interface AgentTurnInput extends AgentChatClientInput {
   readonly message: UIMessage;
+  readonly automatic?: { readonly feedbackCursor?: string };
 }
+
+const TurnConflictData = Schema.Struct({ code: Schema.Literals(["AGENT_RUN_ACTIVE", "GIT_OPERATION_ACTIVE"]) });
+
+const turnConflict = <E>(error: E) => {
+  const cause = error instanceof ConvexCallError ? error.cause : undefined;
+  const conflict = cause instanceof ConvexError ? Schema.decodeUnknownOption(TurnConflictData)(cause.data) : Option.none();
+  return Option.match(conflict, {
+    onNone: () => error,
+    onSome: ({ code }) => new ApiError({
+      status: 409,
+      code,
+      message: code === "AGENT_RUN_ACTIVE"
+        ? "An agent run is already active for this thread."
+        : "A Git operation is running for this thread. Try again when it finishes.",
+    }),
+  });
+};
 
 const RunMetadata = Schema.Struct({
   userMessageId: Schema.optional(Schema.Unknown),
@@ -114,7 +133,7 @@ export const startThreadAgentTurn = Effect.fn("startThreadAgentTurn")(function* 
         userMessage: { messageId: userMessage.id, parts: userMessage.parts, metadata: userMessage.metadata },
         assistantMessageId: requestedAssistantMessageId,
         agentPersistenceTokenHash: persistenceGrant.tokenHash,
-      }),
+      }).pipe(Effect.mapError(turnConflict)),
       convex.action(api.messages.listByThreadHydrated, { threadId }),
     ], { concurrency: "unbounded" });
     const uiMessages: UIMessage[] = dbMessages.flatMap((message: StoredMessageRow) => {
@@ -163,6 +182,6 @@ export const startThreadAgentTurn = Effect.fn("startThreadAgentTurn")(function* 
     )),
   );
 
-  yield* convex.mutation(api.threads.markRunStarted, { threadId, runId: run.id });
+  yield* convex.mutation(api.threads.markRunStarted, { threadId, runId: run.id, automatic: input.automatic });
   return { runId: run.id, assistantMessageId: run.assistantMessageId };
 });

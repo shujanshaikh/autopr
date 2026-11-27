@@ -19,6 +19,7 @@ import {
 import { boundedRunIssue, endRun, messageRoleValidator, runIssueValidator, type RunIssue } from "./lib/agentRun";
 import { findOwnedProject, findOwnedThread, requireOwnedProject, requireOwnedThread, requireUserId } from "./lib/auth";
 import { ClientError, type ConvexFailure } from "./lib/errors";
+import { isGitLeaseActive } from "./lib/gitWorkflow";
 import { r2, type R2Error, R2Storage, safeObjectKeySegment, SIGNED_URL_TTL_SECONDS, uploadedImageKey } from "./lib/r2";
 import { runDefaultAction } from "./lib/runtime";
 
@@ -452,6 +453,8 @@ export const hydrateAssistantParts = action({
     })),
 });
 
+const RUN_RESERVATION_MS = 60_000;
+
 export const createTurn = mutation({
   args: {
     projectId: v.string(),
@@ -501,6 +504,12 @@ export const createTurn = mutation({
     }
 
     const now = Date.now();
+    if (thread.currentRunId || (thread.runReservation && thread.runReservation.expiresAt > now)) {
+      throw new ConvexError({ code: "AGENT_RUN_ACTIVE" });
+    }
+    if (isGitLeaseActive(thread, now)) {
+      throw new ConvexError({ code: "GIT_OPERATION_ACTIVE" });
+    }
     await ctx.db.insert("messages", {
       threadId: args.threadId,
       projectId: args.projectId,
@@ -526,6 +535,7 @@ export const createTurn = mutation({
     });
 
     await ctx.db.patch(thread._id, {
+      runReservation: { assistantMessageId: args.assistantMessageId, expiresAt: now + RUN_RESERVATION_MS },
       updatedAt: now,
       settledOverride: undefined,
       settledAt: undefined,

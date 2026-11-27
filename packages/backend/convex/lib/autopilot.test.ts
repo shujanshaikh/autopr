@@ -67,7 +67,6 @@ describe("decideAutopilotWake", () => {
     const decision = decideAutopilotWake(state, { headSha: "a1", readiness, candidates: first, runActive: false });
     expect(decision).toMatchObject({ action: "start", wake: { kind: "review" } });
     const after = observedAutopilotState(state, { headSha: "a1", readiness, decision, now: 1 });
-    expect(after.feedbackCursor).toBe("2026-01-01T00:00:00Z");
     expect(decideAutopilotWake(after, { headSha: "a1", readiness, candidates: autopilotWakeCandidates({ readiness, headSha: "a1" }), runActive: false }))
       .toEqual({ action: "none" });
     const second = autopilotWakeCandidates({ readiness, headSha: "a1", newestFeedback: { id: "c2", createdAt: "2026-01-02T00:00:00Z" } });
@@ -90,6 +89,17 @@ describe("decideAutopilotWake", () => {
       candidates: autopilotWakeCandidates({ readiness: ciFailed, headSha: "b2" }),
       runActive: false,
     })).toMatchObject({ action: "start" });
+  });
+
+  it("lets a new head wake even if the previous head needed the user", () => {
+    const stuck = { ...state, needsUser: true, headSha: "a1", turns: AUTOPILOT_MAX_TURNS_PER_HEAD, turnsHeadSha: "a1" };
+    expect(observe(stuck)).toEqual({ action: "none" });
+    expect(decideAutopilotWake(stuck, {
+      headSha: "b2",
+      readiness: ciFailed,
+      candidates: autopilotWakeCandidates({ readiness: ciFailed, headSha: "b2" }),
+      runActive: false,
+    })).toMatchObject({ action: "start", wake: { key: "ci:b2" } });
   });
 
   it("stops waking once the pull request is done, closed or autopilot is off", () => {

@@ -3,14 +3,18 @@ import { describe, expect, it } from "vite-plus/test";
 import { observe, setEnabled, settleWake, threadsForPullRequest } from "./autopilot";
 import { fakeDb, handlerOf } from "./lib/fakeDb.test-helper";
 import { AUTOPR_SERVER_ISSUER, AUTOPR_SERVER_SUBJECT } from "./lib/serverIdentity";
-import { markPullRequestCreated, markRunFinishedFromAgentInternal } from "./threads";
+import { createTurn } from "./messages";
+import { beginGitOperation, markPullRequestCreated, markRunFinishedFromAgentInternal, markRunStarted } from "./threads";
 
 const created = handlerOf(markPullRequestCreated);
 const lookup = handlerOf(threadsForPullRequest);
 const observed = handlerOf(observe);
 const settled = handlerOf(settleWake);
 const toggled = handlerOf(setEnabled);
+const started = handlerOf(markRunStarted);
 const finished = handlerOf(markRunFinishedFromAgentInternal);
+const turn = handlerOf(createTurn);
+const beginGit = handlerOf(beginGitOperation);
 
 function context() {
   const { db, rows } = fakeDb({
@@ -29,12 +33,20 @@ function context() {
 
 const ciFailed = { status: "needs_fix", reason: "ci" } as const;
 const ciWake = { kind: "ci", key: "ci:a1" } as const;
+const grant = { threadId: "thread-1", assistantMessageId: "assistant-1", tokenHash: "hash" };
+const userTurn = (messageId: string) => ({
+  projectId: "project-1",
+  threadId: "thread-1",
+  userMessage: { messageId, parts: [] },
+  assistantMessageId: `assistant-for-${messageId}`,
+});
 
 describe("autopilot", () => {
   it("turns on for pull requests Autopr opens and maps the repository and number back to the thread", async () => {
     const { owner, server, stranger } = context();
-    await created(owner, { threadId: "thread-1", branch: "feature", url: "https://github.com/Acme/App/pull/7", number: 7 });
-    expect(await lookup(server, { repository: "acme/app", number: 7 })).toEqual([{ threadId: "thread-1", authorId: "owner" }]);
+    await created(owner, { threadId: "thread-1", branch: "feature", url: "https://github.com/Acme/App/pull/7", number: 7, organizationId: "org_1" });
+    expect(await lookup(server, { repository: "acme/app", number: 7 }))
+      .toEqual([{ threadId: "thread-1", authorId: "owner", organizationId: "org_1" }]);
     expect(await lookup(server, { repository: "acme/app", number: 8 })).toEqual([]);
     await expect(lookup(stranger, { repository: "acme/app", number: 7 })).rejects.toThrow();
   });
@@ -46,22 +58,49 @@ describe("autopilot", () => {
     expect(await observed(owner, { threadId: "thread-1", headSha: "a1", readiness: ciFailed, candidates: [ciWake] }))
       .toEqual({ action: "queue" });
     expect(thread().autopilot).toMatchObject({ readiness: ciFailed });
-    expect(await finished(owner, { threadId: "thread-1", assistantMessageId: "assistant-1", tokenHash: "hash", runId: "run-user" }))
-      .toEqual({ threadId: "thread-1", authorId: "owner", pullRequestKey: "acme/app#7", automatic: false });
+    expect(await finished(owner, { ...grant, runId: "run-user", outcome: "succeeded" }))
+      .toMatchObject({ threadId: "thread-1", authorId: "owner", pullRequestKey: "acme/app#7", runId: "run-user", automatic: false });
     expect(await observed(owner, { threadId: "thread-1", headSha: "a1", readiness: ciFailed, candidates: [ciWake] }))
       .toEqual({ action: "start", wake: ciWake });
   });
 
-  it("records the automatic run, and a busy start goes back to pending without spending a turn", async () => {
+  it("puts a busy start back to pending without spending a turn or moving the feedback cursor", async () => {
     const { owner, thread } = context();
     await created(owner, { threadId: "thread-1", branch: "feature", url: "u", number: 7 });
-    await observed(owner, { threadId: "thread-1", headSha: "a1", readiness: ciFailed, candidates: [ciWake] });
-    await settled(owner, { threadId: "thread-1", key: ciWake.key, outcome: { status: "busy" } });
+    const cursor = thread().autopilot;
+    const review = { kind: "review", key: "review:c1", feedbackCursor: "2030-01-01T00:00:00Z" } as const;
+    await observed(owner, { threadId: "thread-1", headSha: "a1", readiness: ciFailed, candidates: [review] });
+    await settled(owner, { threadId: "thread-1", key: review.key, outcome: "busy" });
     expect(thread().autopilot).toMatchObject({ pendingWake: true, turns: 0, handledWakeKeys: [] });
-    await observed(owner, { threadId: "thread-1", headSha: "a1", readiness: ciFailed, candidates: [ciWake] });
-    await settled(owner, { threadId: "thread-1", key: ciWake.key, outcome: { status: "started", runId: "run-auto" } });
-    expect(await finished(owner, { threadId: "thread-1", assistantMessageId: "assistant-1", tokenHash: "hash", runId: "run-auto" }))
-      .toEqual({ threadId: "thread-1", authorId: "owner", pullRequestKey: "acme/app#7", automatic: true });
+    expect(thread().autopilot).toMatchObject({ feedbackCursor: (cursor as { feedbackCursor: string }).feedbackCursor });
+  });
+
+  it("records the automatic run when it starts and reserves the Git lease for publishing only on success", async () => {
+    const { owner, thread } = context();
+    await created(owner, { threadId: "thread-1", branch: "feature", url: "u", number: 7 });
+    await started(owner, { threadId: "thread-1", runId: "run-auto", automatic: { feedbackCursor: "2030-01-01T00:00:00Z" } });
+    expect(thread().autopilot).toMatchObject({ automaticRunId: "run-auto", feedbackCursor: "2030-01-01T00:00:00Z" });
+    expect(await finished(owner, { ...grant, runId: "run-auto", outcome: "succeeded" })).toMatchObject({ automatic: true });
+    expect(thread()).toMatchObject({ gitMutationId: "autopilot-run-auto" });
+    await expect(turn(owner, userTurn("user-1"))).rejects.toThrow();
+    expect(await beginGit(owner, { threadId: "thread-1", projectId: "project-1", operationId: "autopilot-run-auto", action: "commit_push" }))
+      .toMatchObject({ acquired: true });
+  });
+
+  it("does not publish or re-wake after a user stops an automatic run", async () => {
+    const { owner, thread } = context();
+    await created(owner, { threadId: "thread-1", branch: "feature", url: "u", number: 7 });
+    await started(owner, { threadId: "thread-1", runId: "run-auto", automatic: {} });
+    expect(await finished(owner, { ...grant, runId: "run-auto", outcome: "cancelled" })).toBeNull();
+    expect(thread().gitMutationId).toBeUndefined();
+  });
+
+  it("refuses a second turn while another start holds the reservation", async () => {
+    const { owner } = context();
+    await turn(owner, userTurn("user-1"));
+    await expect(turn(owner, userTurn("user-2"))).rejects.toThrow();
+    await started(owner, { threadId: "thread-1", runId: "run-1" });
+    await expect(turn(owner, userTurn("user-3"))).rejects.toThrow();
   });
 
   it("stops waking when the user turns autopilot off", async () => {

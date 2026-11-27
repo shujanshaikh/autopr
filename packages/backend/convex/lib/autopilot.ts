@@ -23,6 +23,7 @@ export const autopilotWakeCandidateValidator = v.object({
 export const autopilotStateValidator = v.object({
   enabled: v.boolean(),
   pullRequestKey: v.string(),
+  organizationId: v.optional(v.string()),
   readiness: v.optional(pullRequestReadinessValidator),
   headSha: v.optional(v.string()),
   needsUser: v.optional(v.boolean()),
@@ -61,11 +62,13 @@ export function initialAutopilotState(options: {
   enabled: boolean;
   repository: string;
   pullRequestNumber: number;
+  organizationId?: string;
   now: number;
 }): AutopilotState {
   return {
     enabled: options.enabled,
     pullRequestKey: pullRequestKey(options.repository, options.pullRequestNumber),
+    organizationId: options.organizationId,
     handledWakeKeys: [],
     feedbackCursor: new Date(options.now).toISOString(),
     turns: 0,
@@ -112,7 +115,7 @@ export function decideAutopilotWake(state: AutopilotState, observation: {
   candidates: readonly AutopilotWakeCandidate[];
   runActive: boolean;
 }): AutopilotDecision {
-  if (!state.enabled || state.needsUser) return { action: "none" };
+  if (!state.enabled || (state.needsUser && state.headSha === observation.headSha)) return { action: "none" };
   if (observation.readiness.status === "done" || observation.readiness.status === "closed") return { action: "none" };
   const wake = observation.candidates.find((candidate) => !state.handledWakeKeys.includes(candidate.key));
   if (!wake) return { action: "none" };
@@ -143,18 +146,31 @@ export function observedAutopilotState(state: AutopilotState, observation: {
   return {
     ...next,
     handledWakeKeys: [...state.handledWakeKeys, decision.wake.key].slice(-MAX_HANDLED_WAKE_KEYS),
-    feedbackCursor: decision.wake.feedbackCursor ?? state.feedbackCursor,
     turns: turnsOnHead + 1,
     turnsHeadSha: headSha,
   };
 }
 
-export function autopilotFollowUp(thread: Doc<"threads">, runId: string) {
+export const runOutcomeValidator = v.union(v.literal("succeeded"), v.literal("failed"), v.literal("cancelled"));
+export type RunOutcome = Infer<typeof runOutcomeValidator>;
+
+export function autopilotPublishOperationId(runId: string) {
+  return `autopilot-${runId}`;
+}
+
+export function autopilotFollowUp(thread: Doc<"threads">, runId: string, outcome: RunOutcome) {
   const state = thread.autopilot;
-  if (!state?.enabled) return null;
-  const automatic = state.automaticRunId === runId;
+  if (!state?.enabled || outcome === "cancelled") return null;
+  const automatic = outcome === "succeeded" && state.automaticRunId === runId;
   return automatic || state.pendingWake
-    ? { threadId: thread.threadId, authorId: thread.authorId, pullRequestKey: state.pullRequestKey, automatic }
+    ? {
+        threadId: thread.threadId,
+        authorId: thread.authorId,
+        organizationId: state.organizationId,
+        pullRequestKey: state.pullRequestKey,
+        runId,
+        automatic,
+      }
     : null;
 }
 

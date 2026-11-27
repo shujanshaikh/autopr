@@ -205,6 +205,7 @@ export default defineSchema({
     gitStatusInvalidatedAt: v.optional(v.number()),
     gitStatusInvalidationReason: v.optional(gitStatusInvalidationReasonValidator),
     autopilot: v.optional(autopilotStateValidator),
+    runReservation: v.optional(v.object({ assistantMessageId: v.string(), expiresAt: v.number() })),
   })
     .index("by_thread_id", ["threadId"])
     .index("by_project", ["projectId"])

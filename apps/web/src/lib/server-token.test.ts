@@ -1,4 +1,4 @@
-import { AUTOPR_SERVER_ISSUER } from "@autopr/backend/convex/lib/serverIdentity";
+import { AUTOPR_SERVER_AUDIENCE, AUTOPR_SERVER_ISSUER } from "@autopr/backend/convex/lib/serverIdentity";
 import { ConfigProvider, Effect, Redacted } from "effect";
 import { exportPKCS8, exportSPKI, generateKeyPair, importSPKI, jwtVerify } from "jose";
 import { describe, expect, it } from "vite-plus/test";
@@ -19,10 +19,11 @@ describe("signServerToken", () => {
     const token = Redacted.value(await Effect.runPromise(signServerToken("user_123").pipe(withEnv({ AUTOPR_SERVER_JWT_PRIVATE_KEY: pem }))));
     const { payload, protectedHeader } = await jwtVerify(token, await importSPKI(await exportSPKI(publicKey), "ES256"), {
       issuer: AUTOPR_SERVER_ISSUER,
-      audience: AUTOPR_SERVER_ISSUER,
+      audience: AUTOPR_SERVER_AUDIENCE,
     });
     expect(payload.sub).toBe("user_123");
-    expect(protectedHeader).toMatchObject({ alg: "ES256", kid: AUTOPR_SERVER_ISSUER });
+    expect(protectedHeader).toMatchObject({ alg: "ES256", kid: AUTOPR_SERVER_AUDIENCE });
+    expect(new URL(AUTOPR_SERVER_ISSUER).protocol).toBe("https:");
     expect((payload.exp ?? 0) - (payload.iat ?? 0)).toBe(300);
   });
 });
