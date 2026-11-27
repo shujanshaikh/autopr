@@ -39,6 +39,7 @@ import type { MenuAnchor } from "../components/MenuSheet";
 import { ModelMenu, ReasoningMenu } from "../components/ModelMenu";
 import { EmptyState, ErrorNotice, LoadingState, SecondaryButton, StatusPill } from "../components/ui";
 import { useAppTheme } from "../hooks/useAppTheme";
+import { defaultBuildingModel } from "@autopr/backend/convex/lib/modelScorecard";
 import { useAgentModelChoice } from "../hooks/useAgentModelChoice";
 import { useAppRuntime } from "../runtime";
 import { ThreadStorage } from "../storage/ThreadStorage";
@@ -108,6 +109,7 @@ export function ProjectScreen({ navigation, route }: Props) {
   const removeProject = useAction(api.projectActions.removeWithSandbox);
   const removeThread = useAction(api.projectActions.removeThreadWithWorktree);
   const userSettings = useQuery(api.userSettings.get, {});
+  const scorecards = useQuery(api.agentMetrics.scorecards, project?.agentSettings?.autoModel ? {} : "skip");
   const uploadImage = useUploadFile(api.imageUploads);
   const convex = useConvex();
   const [creating, setCreating] = useState(false);
@@ -138,7 +140,7 @@ export function ProjectScreen({ navigation, route }: Props) {
     connected: modelConnected,
     setModelChoice: setSelectedModelChoice,
     setReasoningChoice: setReasoningEffort,
-  } = useAgentModelChoice(project?.agentSettings?.model);
+  } = useAgentModelChoice(defaultBuildingModel(project?.agentSettings, scorecards?.builder.recommended));
   const removePromptImage = useCallback((imageId: string) => {
     setPendingImages((current) => current.filter((image) => image.id !== imageId));
   }, []);

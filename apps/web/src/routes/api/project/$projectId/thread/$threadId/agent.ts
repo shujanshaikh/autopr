@@ -129,7 +129,12 @@ const startAgentRun = Effect.fn("startAgentRun")(function* (request: Request, pa
     Effect.forEach(models, (grant) => revokeAgentModelGrant(grant).pipe(
       Effect.catch((error) => Effect.logError("Could not revoke the agent model grant", error)),
     ), { discard: true });
-  const planningRequest = resolvePlanningModelRequest(thread, model.success);
+  const scorecards = thread.agentSettings?.autoPlanningModel
+    ? yield* convex.query(api.agentMetrics.scorecards, {}).pipe(
+      Effect.catch((error) => Effect.as(Effect.logWarning("Could not load model scorecards", error), undefined)),
+    )
+    : undefined;
+  const planningRequest = resolvePlanningModelRequest(thread, model.success, scorecards?.planner.recommended);
   const planningModel = planningRequest
     ? yield* Effect.result(createAgentModelOptions(
       request,

@@ -8,6 +8,7 @@ import {
   requireAgentPersistenceGrant,
   requireAgentSessionPersistenceGrant,
 } from "./lib/agentPersistence";
+import { projectBuildingModel } from "./lib/agentMetrics";
 import { boundedRunIssue, endRun, runIssueValidator, type RunIssue } from "./lib/agentRun";
 import {
   findOwnedProject,
@@ -81,8 +82,9 @@ export const create = mutation({
     const threadId = crypto.randomUUID();
     const title = args.title?.trim() || DEFAULT_THREAD_TITLE;
     const hasModelOverride = args.agentProvider !== undefined || args.agentModel !== undefined;
-    const agentProvider = hasModelOverride ? args.agentProvider : agentSettings.model?.provider;
-    const agentModel = hasModelOverride ? args.agentModel?.trim() : agentSettings.model?.modelId;
+    const projectModel = hasModelOverride ? undefined : await projectBuildingModel(ctx, authorId, agentSettings);
+    const agentProvider = hasModelOverride ? args.agentProvider : projectModel?.provider;
+    const agentModel = hasModelOverride ? args.agentModel?.trim() : projectModel?.modelId;
     const usesProjectModel = agentProvider === agentSettings.model?.provider && agentModel === agentSettings.model?.modelId;
     const agentReasoningEffort = args.agentReasoningEffort ?? (usesProjectModel ? agentSettings.model?.reasoningEffort : undefined);
     if (
@@ -195,6 +197,8 @@ export const createFromGithubPullRequest = mutation({
 
     const agentSettings = project.agentSettings ?? DEFAULT_PROJECT_SETTINGS;
     const userSettings = await getUserSettingsForAuthor(ctx, authorId);
+    const projectModel = await projectBuildingModel(ctx, authorId, agentSettings);
+    const usesProjectModel = projectModel === agentSettings.model;
 
     const now = Date.now();
     const threadId = crypto.randomUUID();
@@ -207,9 +211,9 @@ export const createFromGithubPullRequest = mutation({
       updatedAt: now,
       isLive: false,
       agentSettings,
-      agentProvider: agentSettings.model?.provider,
-      agentModel: agentSettings.model?.modelId,
-      agentReasoningEffort: agentSettings.model?.reasoningEffort,
+      agentProvider: projectModel?.provider,
+      agentModel: projectModel?.modelId,
+      agentReasoningEffort: usesProjectModel ? agentSettings.model?.reasoningEffort : undefined,
       demoEnabled: agentSettings.computerUseEnabled && projectDemoDefault(agentSettings, userSettings),
       workspaceMode: "worktree",
       baseBranch: args.pullRequest.base.branch,

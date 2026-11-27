@@ -57,6 +57,23 @@ describe("project agent settings", () => {
     expect(threads()[1]).toMatchObject({ workspaceMode: "checkout", agentSettings: DEFAULT_PROJECT_SETTINGS });
   });
 
+  it("starts new threads on the best-scoring building model when the project picks Auto", async () => {
+    const { ctx, threads } = context({ ...settings, autoModel: true });
+    await createThread(ctx, { projectId: "project-1" });
+    expect(threads()[0]).toMatchObject({ agentProvider: "openai-codex", agentModel: "gpt-5.6-sol", agentReasoningEffort: "ultra" });
+
+    for (let index = 0; index < 5; index += 1) {
+      await ctx.db.insert("agentRunMetrics", {
+        userId: "owner", projectId: "project-1", threadId: "t", assistantMessageId: `m-${index}`, createdAt: index,
+        role: "builder", provider: "xai", modelId: "grok-4.3", durationMs: 1_000, modelCalls: 2,
+        inputTokens: 100, outputTokens: 10, fileReads: 1, fileEdits: 1, toolErrors: 0,
+      });
+    }
+    await createThread(ctx, { projectId: "project-1" });
+    expect(threads()[1]).toMatchObject({ agentProvider: "xai", agentModel: "grok-4.3" });
+    expect(threads()[1]?.agentReasoningEffort).toBeUndefined();
+  });
+
   it("uses explicit thread overrides without carrying reasoning from a different project model", async () => {
     const { ctx, threads } = context(settings);
     await createThread(ctx, {

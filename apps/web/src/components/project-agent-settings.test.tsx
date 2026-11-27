@@ -44,4 +44,32 @@ describe("project settings form", () => {
     fireEvent.click(screen.getByRole("button", { name: "Save settings" }));
     await waitFor(() => expect(onSave).toHaveBeenCalledWith({ ...DEFAULT_PROJECT_SETTINGS, model: building, planningModel: undefined }));
   });
+
+  it("explains Auto with the user's own scorecard and saves it per role", async () => {
+    const onSave = vi.fn().mockResolvedValue(undefined);
+    const score = {
+      provider: "xai", modelId: "grok-4.3", samples: 6, medianDurationMs: 12_400, tokensPerCall: 3_420,
+      readsPerEdit: 2, toolErrorsPerCall: 0, fixLoops: 3, convergedFixLoops: 2, eligible: true, score: 1,
+    } as const;
+    render(<ProjectAgentSettingsForm
+      settings={DEFAULT_PROJECT_SETTINGS}
+      models={[]}
+      scorecards={{
+        planner: { role: "planner", models: [score], recommended: { provider: "xai", modelId: "grok-4.3" } },
+        builder: { role: "builder", models: [] },
+      }}
+      demoAvailable={false}
+      onSave={onSave}
+    />);
+    expect(screen.getByRole("list", { name: "Planning model scorecard" }).textContent)
+      .toContain("6 runs · 12s · 3.4k tok/call · 2.0 reads/edit · 2/3 fix loops green");
+    const [buildingAuto, planningAuto] = screen.getAllByRole("checkbox", { name: "Auto" });
+    if (!buildingAuto || !planningAuto) throw new Error("expected an Auto toggle per role");
+    fireEvent.click(planningAuto);
+    expect(screen.getByText("Picks grok-4.3 from your runs.")).toBeTruthy();
+    fireEvent.click(buildingAuto);
+    expect(screen.getByText("Not enough runs yet. Uses the model above.")).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: "Save settings" }));
+    await waitFor(() => expect(onSave).toHaveBeenCalledWith({ ...DEFAULT_PROJECT_SETTINGS, autoModel: true, autoPlanningModel: true }));
+  });
 });

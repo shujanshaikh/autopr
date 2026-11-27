@@ -3,7 +3,8 @@ import { DEFAULT_PROJECT_SETTINGS, type ProjectSettings, getProjectReasoningEffo
 import { Button } from "@autopr/ui/components/button";
 import { Checkbox } from "@autopr/ui/components/checkbox";
 import { Dialog, DialogContent, DialogDescription, DialogTitle } from "@autopr/ui/components/dialog";
-import { useMutation } from "convex/react";
+import type { ModelScore, RoleScorecard } from "@autopr/backend/convex/lib/modelScorecard";
+import { useMutation, useQuery } from "convex/react";
 import { ChevronDown, Settings } from "lucide-react";
 import { useId, useState } from "react";
 
@@ -24,6 +25,7 @@ export function ProjectAgentSettings({ projectId, repoFullName, settings, models
 }) {
   const [open, setOpen] = useState(false);
   const updateSettings = useMutation(api.projects.updateAgentSettings);
+  const scorecards = useQuery(api.agentMetrics.scorecards, open ? {} : "skip");
   return (
     <>
       <Button variant="ghost" size="sm" onClick={() => setOpen(true)}>
@@ -42,6 +44,7 @@ export function ProjectAgentSettings({ projectId, repoFullName, settings, models
           {open && <ProjectAgentSettingsForm
             settings={settings}
             models={models}
+            scorecards={scorecards}
             demoAvailable={demoAvailable}
             onSave={async (next) => {
               await updateSettings({ projectId, settings: next });
@@ -54,9 +57,10 @@ export function ProjectAgentSettings({ projectId, repoFullName, settings, models
   );
 }
 
-export function ProjectAgentSettingsForm({ settings, models, demoAvailable, onSave }: {
+export function ProjectAgentSettingsForm({ settings, models, scorecards, demoAvailable, onSave }: {
   settings?: ProjectSettings;
   models: readonly AgentModelOption[];
+  scorecards?: { planner: RoleScorecard; builder: RoleScorecard };
   demoAvailable: boolean;
   onSave: (settings: ProjectSettings | null) => Promise<void>;
 }) {
@@ -85,10 +89,14 @@ export function ProjectAgentSettingsForm({ settings, models, demoAvailable, onSa
         <ProjectModelSettings label="Building model" defaultLabel="Use app default"
           defaultDescription="Uses the app default from your connected providers."
           model={draft.model} models={models} disabled={saving}
+          auto={draft.autoModel === true} scorecard={scorecards?.builder}
+          onAutoChange={(autoModel) => setDraft({ ...draft, autoModel })}
           onChange={(model) => setDraft({ ...draft, model })} />
         <ProjectModelSettings label="Planning model" defaultLabel="Use building model"
           defaultDescription="Plans each change with the building model."
           model={draft.planningModel} models={models} disabled={saving}
+          auto={draft.autoPlanningModel === true} scorecard={scorecards?.planner}
+          onAutoChange={(autoPlanningModel) => setDraft({ ...draft, autoPlanningModel })}
           onChange={(planningModel) => setDraft({ ...draft, planningModel })} />
         <label className="flex min-h-14 items-center justify-between gap-3 py-3 text-sm">
           <span className="font-medium">Workspace</span>
@@ -136,15 +144,19 @@ function SettingToggle({ label, description, checked, disabled, onChange }: {
   </div>;
 }
 
-function ProjectModelSettings({ label, defaultLabel, defaultDescription, model, models, disabled, onChange }: {
+function ProjectModelSettings({ label, defaultLabel, defaultDescription, model, models, disabled, auto, scorecard, onAutoChange, onChange }: {
   label: string;
   defaultLabel: string;
   defaultDescription: string;
   model: ProjectSettings["model"];
   models: readonly AgentModelOption[];
   disabled: boolean;
+  auto: boolean;
+  scorecard?: RoleScorecard;
+  onAutoChange: (auto: boolean) => void;
   onChange: (model: ProjectSettings["model"]) => void;
 }) {
+  const autoId = useId();
   const selectedKey = model ? agentModelKey(model) : "";
   const available = !selectedKey || models.some((option) => option.key === selectedKey);
   const efforts = getProjectReasoningEfforts(model);
@@ -164,6 +176,14 @@ function ProjectModelSettings({ label, defaultLabel, defaultDescription, model, 
         {model && <button type="button" className="text-xs text-muted-foreground hover:text-white focus-visible:outline-none focus-visible:underline" onClick={() => onChange(undefined)}>{defaultLabel}</button>}
       </div>
       {!model && <p className="w-full text-xs text-muted-foreground">{defaultDescription}</p>}
+      <div className="flex w-full items-center gap-2 text-xs text-muted-foreground">
+        <Checkbox id={autoId} checked={auto} disabled={disabled} onCheckedChange={(value) => onAutoChange(value === true)} className="border-border bg-black" />
+        <label htmlFor={autoId} className="cursor-pointer">Auto</label>
+        <span className="min-w-0 truncate">
+          {!auto ? "Pick from your own run data." : scorecard?.recommended ? `Picks ${scorecard.recommended.modelId} from your runs.` : "Not enough runs yet. Uses the model above."}
+        </span>
+      </div>
+      {scorecard && scorecard.models.length > 0 && <ModelScorecard scorecard={scorecard} />}
       {!available && <p role="status" className="w-full text-xs text-amber-400">{model?.modelId} is unavailable. Connect its provider or choose another model. New threads will use an available model.</p>}
     </div>
     {model && efforts.length > 0 && <div className="flex min-h-14 items-center justify-between gap-3 py-3">
@@ -172,4 +192,35 @@ function ProjectModelSettings({ label, defaultLabel, defaultDescription, model, 
         onValueChange={(reasoningEffort) => onChange({ ...model, reasoningEffort })} />
     </div>}
   </>;
+}
+
+function formatSeconds(milliseconds: number) {
+  return milliseconds >= 60_000 ? `${(milliseconds / 60_000).toFixed(1)}m` : `${Math.round(milliseconds / 1_000)}s`;
+}
+
+function formatTokens(tokens: number) {
+  return tokens >= 1_000 ? `${(tokens / 1_000).toFixed(1)}k` : `${Math.round(tokens)}`;
+}
+
+export function modelScoreSummary(score: ModelScore) {
+  return [
+    `${score.samples} ${score.samples === 1 ? "run" : "runs"}`,
+    formatSeconds(score.medianDurationMs),
+    `${formatTokens(score.tokensPerCall)} tok/call`,
+    score.readsPerEdit === undefined ? undefined : `${score.readsPerEdit.toFixed(1)} reads/edit`,
+    score.fixLoops > 0 ? `${score.convergedFixLoops}/${score.fixLoops} fix loops green` : undefined,
+  ].filter(Boolean).join(" · ");
+}
+
+function ModelScorecard({ scorecard }: { scorecard: RoleScorecard }) {
+  const recommendedKey = scorecard.recommended ? agentModelKey(scorecard.recommended) : undefined;
+  return <ul aria-label={`${scorecard.role === "planner" ? "Planning" : "Building"} model scorecard`} className="w-full space-y-0.5 font-mono text-[11px] text-muted-foreground">
+    {scorecard.models.slice(0, 3).map((score) => {
+      const key = agentModelKey(score);
+      return <li key={key} className="flex min-w-0 gap-2">
+        <span className={key === recommendedKey ? "shrink-0 text-white" : "shrink-0"}>{score.modelId}</span>
+        <span className="min-w-0 truncate">{modelScoreSummary(score)}</span>
+      </li>;
+    })}
+  </ul>;
 }

@@ -35,4 +35,16 @@ describe("planning model selection", () => {
       agentSettings: { ...settings, planningModel: { provider: "openai-codex", modelId: "gpt-5.6-sol", reasoningEffort: "xhigh" } },
     }, building)).toEqual({ provider: "openai-codex", model: "gpt-5.6-sol", reasoningEffort: "xhigh" });
   });
+
+  it("plans with the best-scoring model when Auto is on, else the configured planning model", () => {
+    const recommended = { provider: "xai", modelId: "grok-4.3" } as const;
+    const configured = { provider: "openai-codex", modelId: "gpt-5.4-mini" } as const;
+    expect(resolvePlanningModelRequest({
+      agentSettings: { ...settings, autoPlanningModel: true, planningModel: configured },
+    }, building, recommended)).toEqual({ provider: "xai", model: "grok-4.3", reasoningEffort: undefined });
+    expect(resolvePlanningModelRequest({
+      agentSettings: { ...settings, autoPlanningModel: true, planningModel: configured },
+    }, building, undefined)).toEqual({ provider: "openai-codex", model: "gpt-5.4-mini", reasoningEffort: undefined });
+    expect(resolvePlanningModelRequest({ agentSettings: settings }, building, recommended)).toBeUndefined();
+  });
 });

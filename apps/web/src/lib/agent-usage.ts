@@ -4,6 +4,7 @@ import {
   emptyCodexUsageCost,
   type CodexUsageCost,
 } from "#/lib/codex-models";
+import type { AgentRunMetric } from "@autopr/backend/convex/lib/modelScorecard";
 import { parseSandboxToolText } from "@autopr/shared/sandbox-tool-parts";
 
 export type AssistantTokenUsageMetadata = {
@@ -163,4 +164,36 @@ export function usageLogAttributes(metadata: AssistantUsageMetadata) {
     durationSeconds: metadata.run.durationSeconds,
     tools: JSON.stringify(metadata.tools),
   };
+}
+
+const FILE_EDIT_TOOLS = new Set(["write_file", "edit_file"]);
+
+export type AgentRoleRun = {
+  role: AgentRunMetric["role"];
+  model: { provider: AgentRunMetric["provider"]; modelId: string; reasoningEffort?: AgentRunMetric["reasoningEffort"] };
+  durationMs: number;
+  steps: readonly AssistantUsageStep[];
+  ciFixTurn?: boolean;
+};
+
+export function createAgentRunMetrics(runs: readonly AgentRoleRun[]): AgentRunMetric[] {
+  return runs.flatMap(({ role, model, durationMs, steps, ciFixTurn }) => {
+    if (steps.length === 0) return [];
+    const calls = steps.flatMap((step) => step.content ?? []).filter((part) => part.type === "tool-call");
+    const tokens = steps.map((step) => tokenUsageFromStep(step, model.modelId)).reduce(addTokenUsage, emptyTokenUsage());
+    return [{
+      role,
+      provider: model.provider,
+      modelId: model.modelId,
+      ...(model.reasoningEffort ? { reasoningEffort: model.reasoningEffort } : {}),
+      durationMs: Math.max(0, Math.round(durationMs)),
+      modelCalls: steps.length,
+      inputTokens: tokens.inputTokens,
+      outputTokens: tokens.outputTokens,
+      fileReads: calls.filter((part) => part.toolName === "read_file").length,
+      fileEdits: calls.filter((part) => part.toolName !== undefined && FILE_EDIT_TOOLS.has(part.toolName)).length,
+      toolErrors: Object.values(countToolUsage(steps)).reduce((sum, tool) => sum + tool.errors, 0),
+      ...(ciFixTurn ? { ciFixTurn } : {}),
+    }];
+  });
 }
