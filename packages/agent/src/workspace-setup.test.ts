@@ -46,13 +46,13 @@ describe("runWorkspaceSetup", () => {
   it.effect("runs setup once per workspace and again when the script changes", () => Effect.gen(function* () {
     const { dir } = repo("echo run >> runs\n");
 
-    assert.deepStrictEqual(yield* setupIn(dir), { status: "ready", ran: true });
-    assert.deepStrictEqual(yield* setupIn(dir), { status: "ready", ran: false });
+    assert.deepStrictEqual(yield* setupIn(dir), { status: "ready" });
+    assert.deepStrictEqual(yield* setupIn(dir), { status: "ready" });
     expect(count(dir)).toBe(1);
     expect(sh("git status --porcelain", dir).stdout).not.toContain("autopr-setup");
 
     writeFileSync(join(dir, ".autopr/setup.sh"), "echo run >> runs\necho changed\n");
-    assert.deepStrictEqual(yield* setupIn(dir), { status: "ready", ran: true });
+    assert.deepStrictEqual(yield* setupIn(dir), { status: "ready" });
     expect(count(dir)).toBe(2);
   }));
 
@@ -63,10 +63,20 @@ describe("runWorkspaceSetup", () => {
     const worktree = join(root, "thread");
     sh(`git worktree add -q -b thread ${worktree}`, dir);
 
-    assert.deepStrictEqual(yield* setupIn(worktree), { status: "ready", ran: true });
-    assert.deepStrictEqual(yield* setupIn(worktree), { status: "ready", ran: false });
+    assert.deepStrictEqual(yield* setupIn(worktree), { status: "ready" });
+    assert.deepStrictEqual(yield* setupIn(worktree), { status: "ready" });
     expect(count(worktree)).toBe(1);
   }));
+
+  it.effect("does not hold the setup lock for background processes the script leaves running", () => Effect.gen(function* () {
+    const { dir } = repo("echo run >> runs\nsleep 5 &\n");
+    yield* setupIn(dir);
+
+    const startedAt = Date.now();
+    assert.deepStrictEqual(yield* setupIn(dir), { status: "ready" });
+    expect(Date.now() - startedAt).toBeLessThan(3_000);
+    expect(count(dir)).toBe(1);
+  }), 10_000);
 
   it.effect("reports a failed setup with its output and retries it next time", () => Effect.gen(function* () {
     const { dir } = repo("echo run >> runs\necho 'lockfile is out of date' >&2\nexit 3\n");

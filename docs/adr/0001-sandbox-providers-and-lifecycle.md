@@ -41,7 +41,7 @@ Autopr runs coding agents across multiple sandbox providers with different APIs,
 ### 7. Repository setup runs once per workspace, recorded in Git's directory
 - A repository may commit `.autopr/setup.sh`. `makeAgentRun` runs it before the agent's first step in each workspace and tells the agent the outcome in the setup context (`packages/agent/src/workspace-setup.ts`).
 - The completion marker is the script's Git blob hash in `$(git rev-parse --absolute-git-dir)/autopr-setup.done`. Each linked worktree has its own Git directory, so a new thread worktree runs setup while later turns in the same workspace skip it; `git worktree remove` deletes the marker with the worktree. The marker never appears in `git status`.
-- Concurrent turns serialize on `flock` when the image provides it. Failures are not recorded, so the next turn retries; setup is capped by `timeout` at 15 minutes so a hung script cannot occupy every turn.
+- Concurrent turns serialize on `flock` when the image provides it. Failures are not recorded, so the next turn retries; setup is capped by `timeout` at 15 minutes (then killed 30 seconds later) so a hung script cannot occupy every turn. The setup process does not inherit the lock, so background processes it leaves running do not block later turns.
 - There is no provider-level snapshot of the post-setup sandbox. Each project owns one long-lived sandbox whose disk persists across turns, so the post-setup state and package caches already persist; nothing would ever boot a second sandbox from such a snapshot.
 
 ## Consequences

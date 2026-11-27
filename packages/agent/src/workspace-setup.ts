@@ -9,7 +9,7 @@ const OUTPUT_TAIL_BYTES = 4_000;
 
 export type WorkspaceSetup =
   | { readonly status: "none" }
-  | { readonly status: "ready"; readonly ran: boolean }
+  | { readonly status: "ready" }
   | { readonly status: "failed"; readonly exitCode: number; readonly logPath?: string; readonly output: string };
 
 const SETUP_COMMAND = [
@@ -21,7 +21,7 @@ const SETUP_COMMAND = [
   `log="$dir/autopr-setup.log"`,
   `if command -v flock >/dev/null 2>&1; then exec 9>"$dir/autopr-setup.lock"; flock 9; fi`,
   `if [ "$(cat "$marker" 2>/dev/null)" = "$hash" ]; then echo "cached 0 $log"; exit 0; fi`,
-  `timeout ${SETUP_TIMEOUT_SECONDS} bash "$setup" >"$log" 2>&1 </dev/null`,
+  `timeout -k 30 ${SETUP_TIMEOUT_SECONDS} bash "$setup" 9>&- >"$log" 2>&1 </dev/null`,
   `code=$?`,
   `if [ "$code" -eq 0 ]; then printf '%s\\n' "$hash" >"$marker"; else rm -f "$marker"; fi`,
   `echo "ran $code $log"`,
@@ -43,7 +43,7 @@ export function parseWorkspaceSetup(result: { exitCode?: number | null; stdout: 
   const [, state, code, logPath] = header;
   if (state === "none") return { status: "none" };
   const exitCode = Number(code);
-  if (exitCode === 0) return { status: "ready", ran: state === "ran" };
+  if (exitCode === 0) return { status: "ready" };
   return {
     status: "failed",
     exitCode,
