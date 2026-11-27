@@ -37,6 +37,13 @@ describe("project agent settings", () => {
     expect(project().agentSettings).toEqual(settings);
   });
 
+  it("persists a separate planning model", async () => {
+    const { ctx, project } = context();
+    const withPlanning = { ...settings, planningModel: { provider: "xai" as const, modelId: "grok-4.3" } };
+    await update(ctx, { projectId: "project-1", settings: withPlanning });
+    expect(project().agentSettings).toEqual(withPlanning);
+  });
+
   it("copies project defaults into new threads and preserves existing threads after settings change", async () => {
     const { ctx, threads } = context(settings);
     await createThread(ctx, { projectId: "project-1" });
@@ -84,6 +91,12 @@ describe("project agent settings", () => {
     await expect(update(ctx, { projectId: "project-1", settings: {
       ...settings, model: { provider: "xai", modelId: "grok-4.3", reasoningEffort: "ultra" },
     } })).rejects.toThrow("INVALID_REASONING_EFFORT");
+    await expect(update(ctx, { projectId: "project-1", settings: {
+      ...settings, planningModel: { provider: "xai", modelId: "grok-4.3", reasoningEffort: "ultra" },
+    } })).rejects.toThrow("INVALID_REASONING_EFFORT");
+    await expect(update(ctx, { projectId: "project-1", settings: {
+      ...settings, planningModel: { provider: "xai", modelId: " " },
+    } })).rejects.toThrow("INVALID_AGENT_MODEL_SELECTION");
     await expect(update(ctx, { projectId: "project-1", settings: { ...settings, demoEnabled: true } })).rejects.toThrow("COMPUTER_USE_DISABLED");
     await expect(update(ctx, { projectId: "project-1", settings: {
       ...settings, computerUseEnabled: true, demoEnabled: true,

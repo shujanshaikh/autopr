@@ -23,13 +23,14 @@ import {
 import { sanitizeMessageForModelConversion, type StoredMessageRow, toUIMessage } from "#/lib/chat-messages";
 import { ConvexServer } from "#/lib/convex-server";
 import { loadThreadPullRequestCiContext } from "#/lib/pull-request-ci-server";
-import { resolveThreadModelRequest } from "#/lib/thread-agent-settings";
+import { resolvePlanningModelRequest, resolveThreadModelRequest } from "#/lib/thread-agent-settings";
 import {
   AGENT_IDEMPOTENCY_KEY_TTL,
   AGENT_TASK_ID,
   AgentModelRequest,
   agentRunTags,
   buildThreadRunContext,
+  type AgentModelOptions,
 } from "#/lib/trigger-agent-contract";
 import {
   handleAgentChatRequest,
@@ -124,6 +125,24 @@ const startAgentRun = Effect.fn("startAgentRun")(function* (request: Request, pa
     { taskId: AGENT_TASK_ID, contextId: `${projectId}:${threadId}:${requestedAssistantMessageId}` },
   ));
   if (model._tag === "Failure") return modelCredentialsErrorResponse(model.failure);
+  const revokeModelGrants = (models: readonly AgentModelOptions[]) =>
+    Effect.forEach(models, (grant) => revokeAgentModelGrant(grant).pipe(
+      Effect.catch((error) => Effect.logError("Could not revoke the agent model grant", error)),
+    ), { discard: true });
+  const planningRequest = resolvePlanningModelRequest(thread, model.success);
+  const planningModel = planningRequest
+    ? yield* Effect.result(createAgentModelOptions(
+      request,
+      planningRequest.provider,
+      planningRequest.model,
+      planningRequest.reasoningEffort,
+      { taskId: AGENT_TASK_ID, contextId: `${projectId}:${threadId}:${requestedAssistantMessageId}:plan` },
+    ))
+    : undefined;
+  if (planningModel?._tag === "Failure") {
+    yield* revokeModelGrants([model.success]);
+    return modelCredentialsErrorResponse(planningModel.failure);
+  }
 
   const userMessage = input.message as UIMessage;
   const run = yield* Effect.gen(function* () {
@@ -168,6 +187,7 @@ const startAgentRun = Effect.fn("startAgentRun")(function* (request: Request, pa
           assistantMessageId,
           persistenceToken: persistenceGrant.token,
           model: model.success,
+          ...(planningModel ? { planningModel: planningModel.success } : {}),
         },
       },
       {
@@ -179,9 +199,7 @@ const startAgentRun = Effect.fn("startAgentRun")(function* (request: Request, pa
     ));
     return { id: started.id, assistantMessageId };
   }).pipe(
-    Effect.onError(() => revokeAgentModelGrant(model.success).pipe(
-      Effect.catch((error) => Effect.logError("Could not revoke the agent model grant", error)),
-    )),
+    Effect.onError(() => revokeModelGrants(planningModel ? [model.success, planningModel.success] : [model.success])),
   );
 
   yield* convex.mutation(api.threads.markRunStarted, { threadId, runId: run.id });

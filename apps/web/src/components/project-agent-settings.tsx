@@ -82,8 +82,14 @@ export function ProjectAgentSettingsForm({ settings, models, demoAvailable, onSa
       void save({ ...draft, demoEnabled: draft.demoEnabled && draft.computerUseEnabled && demoAvailable });
     }}>
       <fieldset disabled={saving} className="min-w-0 divide-y divide-border px-5 sm:px-6">
-        <ProjectModelSettings model={draft.model} models={models} disabled={saving}
+        <ProjectModelSettings label="Building model" defaultLabel="Use app default"
+          defaultDescription="Uses the app default from your connected providers."
+          model={draft.model} models={models} disabled={saving}
           onChange={(model) => setDraft({ ...draft, model })} />
+        <ProjectModelSettings label="Planning model" defaultLabel="Use building model"
+          defaultDescription="Plans each change with the building model."
+          model={draft.planningModel} models={models} disabled={saving}
+          onChange={(planningModel) => setDraft({ ...draft, planningModel })} />
         <label className="flex min-h-14 items-center justify-between gap-3 py-3 text-sm">
           <span className="font-medium">Workspace</span>
           <span className="relative min-w-0 shrink-0">
@@ -130,7 +136,10 @@ function SettingToggle({ label, description, checked, disabled, onChange }: {
   </div>;
 }
 
-function ProjectModelSettings({ model, models, disabled, onChange }: {
+function ProjectModelSettings({ label, defaultLabel, defaultDescription, model, models, disabled, onChange }: {
+  label: string;
+  defaultLabel: string;
+  defaultDescription: string;
   model: ProjectSettings["model"];
   models: readonly AgentModelOption[];
   disabled: boolean;
@@ -141,7 +150,7 @@ function ProjectModelSettings({ model, models, disabled, onChange }: {
   const efforts = getProjectReasoningEfforts(model);
   return <>
     <div className="flex min-h-14 flex-wrap items-center justify-between gap-2 py-3">
-      <span className="text-sm font-medium">Model</span>
+      <span className="text-sm font-medium">{label}</span>
       <div className="flex flex-wrap items-center gap-2">
         <AgentModelPicker models={models} value={selectedKey} disabled={disabled || models.length === 0} triggerClassName="rounded-sm border border-border bg-black hover:border-muted-foreground/60 hover:bg-muted/40"
           onValueChange={(key) => {
@@ -152,13 +161,13 @@ function ProjectModelSettings({ model, models, disabled, onChange }: {
               reasoningEffort: selectAgentReasoningEffort(selected, model?.reasoningEffort),
             });
           }} />
-        {model && <button type="button" className="text-xs text-muted-foreground hover:text-white focus-visible:outline-none focus-visible:underline" onClick={() => onChange(undefined)}>Use app default</button>}
+        {model && <button type="button" className="text-xs text-muted-foreground hover:text-white focus-visible:outline-none focus-visible:underline" onClick={() => onChange(undefined)}>{defaultLabel}</button>}
       </div>
-      {!model && <p className="w-full text-xs text-muted-foreground">Uses the app default from your connected providers.</p>}
+      {!model && <p className="w-full text-xs text-muted-foreground">{defaultDescription}</p>}
       {!available && <p role="status" className="w-full text-xs text-amber-400">{model?.modelId} is unavailable. Connect its provider or choose another model. New threads will use an available model.</p>}
     </div>
     {model && efforts.length > 0 && <div className="flex min-h-14 items-center justify-between gap-3 py-3">
-      <span className="text-sm font-medium">Reasoning level</span>
+      <span className="text-sm font-medium">{label} reasoning</span>
       <AgentReasoningPicker efforts={efforts} value={selectAgentReasoningEffort(model, model.reasoningEffort)} disabled={disabled}
         onValueChange={(reasoningEffort) => onChange({ ...model, reasoningEffort })} />
     </div>}

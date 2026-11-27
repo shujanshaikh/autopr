@@ -106,6 +106,7 @@ export interface AgentTaskOptions extends ThreadRunContext {
   assistantMessageId: string;
   persistenceToken: string;
   model: AgentModelOptions<typeof AGENT_TASK_ID>;
+  planningModel?: AgentModelOptions<typeof AGENT_TASK_ID>;
 }
 
 export interface AgentTaskPayload {

@@ -27,4 +27,21 @@ describe("project settings form", () => {
     fireEvent.click(screen.getByRole("button", { name: "Reset defaults" }));
     await waitFor(() => expect(onSave).toHaveBeenLastCalledWith(null));
   });
+
+  it("keeps the planning model separate from the building model and can fall back to it", async () => {
+    const onSave = vi.fn().mockResolvedValue(undefined);
+    const building = { provider: "openai-codex", modelId: "gpt-5.5", reasoningEffort: "high" } as const;
+    const planning = { provider: "xai", modelId: "grok-4.3" } as const;
+    render(<ProjectAgentSettingsForm
+      settings={{ ...DEFAULT_PROJECT_SETTINGS, model: building, planningModel: planning }}
+      models={[{ ...building, key: "openai-codex:gpt-5.5", label: "GPT-5.5" }, { ...planning, key: "xai:grok-4.3", label: "Grok 4.3" }]}
+      demoAvailable={false}
+      onSave={onSave}
+    />);
+    expect(screen.getByText("Building model")).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: "Use building model" }));
+    expect(screen.getByText("Plans each change with the building model.")).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: "Save settings" }));
+    await waitFor(() => expect(onSave).toHaveBeenCalledWith({ ...DEFAULT_PROJECT_SETTINGS, model: building, planningModel: undefined }));
+  });
 });
