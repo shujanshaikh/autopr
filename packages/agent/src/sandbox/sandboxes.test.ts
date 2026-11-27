@@ -215,6 +215,55 @@ describe("Sandboxes on Daytona", () => {
     expect(sandbox.start).not.toHaveBeenCalled();
   }).pipe(Effect.provide(testLayer())));
 
+  it.effect("reports a stopped sandbox as not started before checking its network policy", () => Effect.gen(function* () {
+    vi.resetAllMocks();
+    const sandbox = daytonaSandbox("sandbox-stopped-policy", { state: "stopped", domainAllowList: "" });
+    client.get.mockResolvedValue(sandbox);
+
+    const error = yield* Effect.flip(Sandboxes.use((sandboxes) => sandboxes.inspect({ provider: "daytona", sandboxId: sandbox.id })));
+
+    assert.strictEqual(error.reason._tag, "SandboxRuntimeNotStartedError");
+    expect(sandbox.updateNetworkSettings).not.toHaveBeenCalled();
+  }).pipe(Effect.provide(testLayer({ DAYTONA_DOMAIN_ALLOW_LIST: "github.com" }))));
+
+  it.effect("starts a sandbox again for a session after a stop or delete", () => Effect.gen(function* () {
+    vi.resetAllMocks();
+    const sandbox = daytonaSandbox("sandbox-session-restart", { state: "started", domainAllowList: "" });
+    sandbox.stop.mockImplementation(async () => {
+      sandbox.state = "stopped";
+    });
+    client.get.mockResolvedValue(sandbox);
+    const sandboxes = yield* Sandboxes;
+    const target = { provider: "daytona" as const, sandboxId: sandbox.id };
+
+    yield* sandboxes.session(session(sandbox.id, "project:thread:restart"));
+    yield* sandboxes.stop(target);
+    yield* sandboxes.session(session(sandbox.id, "project:thread:restart"));
+    expect(sandbox.start).toHaveBeenCalledOnce();
+
+    const reads = client.get.mock.calls.length;
+    yield* sandboxes.delete(target);
+    yield* sandboxes.session(session(sandbox.id, "project:thread:restart"));
+    // Deleting reads the sandbox once; the next session looks it up again.
+    expect(client.get.mock.calls.length).toBe(reads + 2);
+  }).pipe(Effect.provide(testLayer())));
+
+  it.effect("gives each session of one sandbox its own work directory", () => Effect.gen(function* () {
+    vi.resetAllMocks();
+    const sandbox = daytonaSandbox("sandbox-workdirs", { state: "started", domainAllowList: "" });
+    client.get.mockResolvedValue(sandbox);
+    const sandboxes = yield* Sandboxes;
+
+    const [first, second] = yield* Effect.all([
+      sandboxes.session({ provider: "daytona", sandboxId: sandbox.id, workDir: "/home/widget" }),
+      sandboxes.session({ provider: "daytona", sandboxId: sandbox.id, workDir: "/home/gadget" }),
+    ], { concurrency: "unbounded" });
+
+    assert.strictEqual(first.workDir, "/home/widget");
+    assert.strictEqual(second.workDir, "/home/gadget");
+    expect(client.get).toHaveBeenCalledOnce();
+  }).pipe(Effect.provide(testLayer())));
+
   it.effect("starts a sandbox again after a stop instead of reusing its attachment", () => Effect.gen(function* () {
     vi.resetAllMocks();
     const sandbox = daytonaSandbox("sandbox-restart", { state: "started", domainAllowList: "" });
@@ -233,11 +282,12 @@ describe("Sandboxes on Daytona", () => {
     assert.strictEqual(sandbox.state, "started");
   }).pipe(Effect.provide(testLayer())));
 
-  it.effect("keeps a provider's timeout as the reason's cause", () => Effect.gen(function* () {
+  it.effect("classifies a provider's timeout, keeping it as the reason's cause", () => Effect.gen(function* () {
     vi.resetAllMocks();
     const timeout = Object.assign(new Error("Sandbox start timed out"), { name: "DaytonaTimeoutError" });
     client.get.mockRejectedValue(timeout);
     const error = yield* Effect.flip(Sandboxes.use((sandboxes) => sandboxes.status({ provider: "daytona", sandboxId: "slow" })));
+    assert.strictEqual(error.reason._tag, "SandboxTimeout");
     assert.strictEqual("cause" in error.reason ? error.reason.cause : undefined, timeout);
   }).pipe(Effect.provide(testLayer())));
 });

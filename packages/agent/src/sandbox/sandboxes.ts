@@ -100,23 +100,25 @@ export class Sandboxes extends Context.Service<Sandboxes, {
         ? Cache.get(connections, new Keyed(`${options.provider}:${options.sandboxId}`, options))
         : attach(options);
 
-    const sessions = yield* Cache.makeWith(
-      ({ payload }: Keyed<SandboxSessionOptions>) =>
-        connect(payload).pipe(Effect.map(({ sandbox, sdk }): SandboxSession => ({
-          provider: payload.provider,
-          sandbox,
-          sdk,
-          workDir: payload.workDir,
-        }))),
-      {
-        capacity: CACHE_CAPACITY,
-        timeToLive: (exit) => Exit.isSuccess(exit) ? CONNECTION_CACHE : Duration.zero,
-      },
-    );
+    // Sessions share a connection by key; each caller keeps its own work directory.
+    const sessionConnections = yield* Cache.makeWith(({ payload }: Keyed<SandboxSessionOptions>) => connect(payload), {
+      capacity: CACHE_CAPACITY,
+      timeToLive: (exit) => Exit.isSuccess(exit) ? CONNECTION_CACHE : Duration.zero,
+    });
+    const session = (options: SandboxSessionOptions) =>
+      Cache.get(sessionConnections, new Keyed(sessionKey(options), options)).pipe(
+        Effect.map(({ sandbox, sdk }): SandboxSession => ({ provider: options.provider, sandbox, sdk, workDir: options.workDir })),
+      );
 
-    /** Forgets a sandbox's attachment, so the next connect starts it again. */
-    const forget = (target: SandboxTarget) =>
-      Cache.invalidate(connections, Keyed.forKey<CreateSandboxOptions>(`${target.provider}:${target.sandboxId}`));
+    /** Forgets a sandbox's attachment and sessions, so the next connect or session starts it again. */
+    const forget = Effect.fnUntraced(function* (target: SandboxTarget) {
+      yield* Cache.invalidate(connections, Keyed.forKey<CreateSandboxOptions>(`${target.provider}:${target.sandboxId}`));
+      for (const [key, { sandbox }] of Array.from(yield* Cache.entries(sessionConnections))) {
+        if (sandbox.provider === target.provider && sandbox.id === target.sandboxId) {
+          yield* Cache.invalidate(sessionConnections, key);
+        }
+      }
+    });
 
     return Sandboxes.of({
       create: (options) => create(options).pipe(Effect.withSpan("Sandboxes.create")),
@@ -126,8 +128,7 @@ export class Sandboxes extends Context.Service<Sandboxes, {
       inspect: (target) => driver(target.provider).inspect(target),
       delete: (target) => driver(target.provider).delete(target).pipe(Effect.ensuring(forget(target))),
       connect: (options) => connect(options).pipe(Effect.withSpan("Sandboxes.connect")),
-      session: (options) =>
-        Cache.get(sessions, new Keyed(sessionKey(options), options)).pipe(Effect.withSpan("Sandboxes.session")),
+      session: (options) => session(options).pipe(Effect.withSpan("Sandboxes.session")),
     });
   }));
 

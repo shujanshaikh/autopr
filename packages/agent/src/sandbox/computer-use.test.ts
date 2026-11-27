@@ -46,6 +46,18 @@ const recoverStream = (lifecycle: ComputerUseLifecycle, options: RecoverComputer
 const withProcesses = (statuses: Map<ComputerUseProcessName, boolean>) =>
   vi.fn(async (name: string) => ({ processName: name, running: statuses.get(name as ComputerUseProcessName) }));
 
+describe("fromPromiseComputerUse", () => {
+  it.effect("reads each process status field on its own", () => Effect.gen(function* () {
+    const processStatus = api({
+      getStatus: async () => "active",
+      start: async () => undefined,
+      getProcessStatus: async () => ({ running: true, status: null }),
+    }).processStatus!;
+
+    assert.deepStrictEqual(yield* processStatus("xvfb"), { running: true });
+  }));
+});
+
 describe("computer-use readiness", () => {
   it.effect("accepts partial aggregate status when every core desktop process is running", () => Effect.gen(function* () {
     const computerUse = {

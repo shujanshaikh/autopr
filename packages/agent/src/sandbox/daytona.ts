@@ -2,6 +2,7 @@ import {
   Daytona,
   DaytonaNotFoundError,
   DaytonaRateLimitError,
+  DaytonaTimeoutError,
   type Sandbox as NativeDaytonaSandbox,
 } from "@daytona/sdk";
 import { daytona } from "@opencoredev/sandbox-sdk/daytona";
@@ -16,6 +17,7 @@ import {
   SandboxRefused,
   SandboxRuntimeNotStartedError,
   SandboxStateChangeInProgress,
+  SandboxTimeout,
   errorMessage,
   type SandboxErrorReason,
 } from "./errors";
@@ -51,6 +53,9 @@ function daytonaReason(cause: unknown): SandboxErrorReason {
     return new SandboxRateLimited({ message, cause });
   }
   if (lower.includes("state change in progress")) return new SandboxStateChangeInProgress({ message, cause });
+  if (cause instanceof DaytonaTimeoutError || (cause instanceof Error && cause.name === "DaytonaTimeoutError")) {
+    return new SandboxTimeout({ message, cause });
+  }
   if (cause instanceof DaytonaNotFoundError || lower.includes("not found") || lower.includes("404")) {
     return new SandboxNotFound({ message, cause });
   }
@@ -239,8 +244,7 @@ export class DaytonaSandboxes extends Context.Service<DaytonaSandboxes, SandboxD
       if (sandbox.state && sandbox.state !== "stopped" && sandbox.state !== "stopping") {
         yield* daytonaCall(sandboxId, () => sandbox.stop());
       }
-      yield* Cache.invalidate(started, sandboxId);
-    });
+    }, (effect, { sandboxId }) => Effect.ensuring(effect, Cache.invalidate(started, sandboxId)));
 
     const status = Effect.fn("DaytonaSandboxes.status")(function* ({ sandboxId }: SandboxTarget) {
       const { state } = yield* get(sandboxId);
@@ -250,14 +254,14 @@ export class DaytonaSandboxes extends Context.Service<DaytonaSandboxes, SandboxD
 
     const inspect = Effect.fn("DaytonaSandboxes.inspect")(function* ({ sandboxId }: SandboxTarget) {
       const sandbox = yield* get(sandboxId);
-      yield* ensureNetworkPolicy(sandbox);
-      if (sandbox.state && sandbox.state !== "started") {
+      if (sandbox.state && normalizeStatus(sandbox.state) !== "started") {
         return yield* new SandboxError({
           provider: "daytona",
           sandboxId,
           reason: new SandboxRuntimeNotStartedError(sandbox.state),
         });
       }
+      yield* ensureNetworkPolicy(sandbox);
       return daytonaHandle(sandbox);
     });
 

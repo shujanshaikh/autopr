@@ -24,6 +24,7 @@ import {
 } from "./errors";
 import type { SandboxDriver, SandboxHandle, SandboxStatus, SandboxTarget } from "./handle";
 import { SANDBOX_IDLE_MINUTES, type SandboxProvider } from "./repo-path";
+import { LenientOptional } from "../internal/schema";
 import { sdkCall } from "./sdk-attach";
 import { bashCommand, COMMAND_TIMEOUT_EXIT_CODE } from "./shell";
 
@@ -49,10 +50,10 @@ const autoStopMinutes: Record<SdkSandboxProvider, number> = {
 const BOAT_RUNNING = new Set(["ready", "idle", "running"]);
 const BOAT_STARTING = new Set(["init", "provisioning", "provisioned", "cloning"]);
 
-/** A Boat sandbox as Boat's API reports it. */
+/** A Boat sandbox as Boat's API reports it. A running sandbox reports `"stop": null`. */
 const BoatSandbox = Schema.Struct({
-  state: Schema.optional(Schema.String),
-  stop: Schema.optional(Schema.Struct({ status: Schema.optional(Schema.String) })),
+  state: LenientOptional(Schema.String),
+  stop: LenientOptional(Schema.Struct({ status: LenientOptional(Schema.String) })),
 });
 type BoatSandbox = typeof BoatSandbox.Type;
 const decodeBoatResponse = Schema.decodeUnknownOption(Schema.Struct({ sandbox: Schema.optional(BoatSandbox) }));
@@ -67,7 +68,7 @@ interface NativeRequests {
 export class SdkProviders extends Context.Service<SdkProviders, {
   make(provider: SdkSandboxProvider): Provider;
   /** Freestyle's VM state from its API; connecting would wake a paused VM. */
-  freestyleVmState(vmId: string): Promise<unknown>;
+  freestyleVmState(vmId: string): Effect.Effect<unknown, SandboxError>;
 }>()("@autopr/agent/sandbox/SdkProviders") {
   static readonly layer = Layer.succeed(SdkProviders, SdkProviders.of({
     make: (provider) => {
@@ -76,7 +77,7 @@ export class SdkProviders extends Context.Service<SdkProviders, {
       return provider === "freestyle" ? freestyle() : instabox();
     },
     freestyleVmState: (vmId) =>
-      freestyle().api.request<unknown>("GET", "/v5/vms/{vmId}", { params: { vmId } }),
+      sdkCall("freestyle", vmId, () => freestyle().api.request<unknown>("GET", "/v5/vms/{vmId}", { params: { vmId } })),
   }));
 }
 
@@ -275,7 +276,7 @@ export class SdkSandboxes extends Context.Service<SdkSandboxes, SandboxDriver>()
 
     const rawStatus = Effect.fnUntraced(function* (provider: SdkSandboxProvider, sandboxId: string) {
       if (provider === "freestyle") {
-        const response = yield* sdkCall(provider, sandboxId, () => providers.freestyleVmState(sandboxId));
+        const response = yield* providers.freestyleVmState(sandboxId);
         const state = Option.getOrUndefined(decodeFreestyleVm(response))?.state;
         if (state === "running") return "running" as const;
         return state === "paused" || state === "pausing" ? "paused" as const : "stopped" as const;

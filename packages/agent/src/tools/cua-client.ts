@@ -17,6 +17,7 @@ import {
 import { FetchHttpClient, HttpClient, HttpClientRequest } from "effect/http";
 
 import { Keyed } from "../internal/keyed";
+import { LenientOptional } from "../internal/schema";
 import { Sandboxes } from "../sandbox/sandboxes";
 import { ComputerUseNotReadyError, errorMessage, type SandboxError } from "../sandbox/errors";
 import { runSandboxCommand } from "../sandbox/execute";
@@ -124,8 +125,8 @@ const CursorState = Schema.Struct({
   overlay: Schema.optional(Schema.Unknown),
 });
 const CursorTheme = Schema.Struct({
-  id: Schema.optional(Schema.String),
-  reduced_motion: Schema.optional(Schema.Literals(["auto", "on", "off"])),
+  id: LenientOptional(Schema.String),
+  reduced_motion: LenientOptional(Schema.Literals(["auto", "on", "off"])),
 });
 
 const decodeOption = <S extends Schema.Top & { readonly DecodingServices: never }>(schema: S) =>
@@ -313,6 +314,10 @@ export class CuaGateway extends Context.Service<CuaGateway, {
       if (existing?.fiber) return existing.fiber;
       const now = yield* Clock.currentTimeMillis;
       if (existing && now - existing.attemptedAt < CUA_CURSOR_RECOVERY_COOLDOWN_MS) return undefined;
+      // Settled restarts past their cooldown no longer hold anything back.
+      for (const [id, recovery] of recoveries) {
+        if (!recovery.fiber && now - recovery.attemptedAt >= CUA_CURSOR_RECOVERY_COOLDOWN_MS) recoveries.delete(id);
+      }
       const entry: { attemptedAt: number; fiber?: Fiber.Fiber<void, CuaError> } = { attemptedAt: now };
       recoveries.set(sandboxId, entry);
       entry.fiber = yield* startServer(session).pipe(

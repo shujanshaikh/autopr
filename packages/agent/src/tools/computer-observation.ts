@@ -3,6 +3,7 @@ import { createHash } from "node:crypto";
 import { Clock, DateTime, Effect, Option, Schema } from "effect";
 import sharp from "sharp";
 
+import { LenientOptional } from "../internal/schema";
 import type { CuaClient } from "./cua-client";
 
 /** A computer action the tool refused, or an image it could not process. */
@@ -67,8 +68,8 @@ const ImageData = Schema.Struct({ image_data: Schema.String });
 const DesktopState = Schema.Struct({
   screen_width: Schema.Finite,
   screen_height: Schema.Finite,
-  screenshot_width: Schema.optional(Schema.Finite),
-  screenshot_height: Schema.optional(Schema.Finite),
+  screenshot_width: LenientOptional(Schema.Finite),
+  screenshot_height: LenientOptional(Schema.Finite),
 });
 const ScreenSize = Schema.Struct({ size: Schema.Struct({ width: Schema.Finite, height: Schema.Finite }) });
 const CursorPosition = Schema.Struct({ position: Point });

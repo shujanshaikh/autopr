@@ -8,13 +8,13 @@ import { afterEach, vi } from "vite-plus/test";
 import { advance } from "../test/sandboxes";
 import { SdkProviders, SdkSandboxes, SdkSandboxRuntime, startSdkRuntime, stopSdkRuntime } from "./sdk-runtime";
 
-/** A Boat sandbox whose API reports `states` in order, one per GET. */
-function boatWith(states: string[], status: "running" | "stopped" = "running") {
+/** A Boat sandbox whose API reports `states` in order, one per GET, alongside `fields`. */
+function boatWith(states: string[], status: "running" | "stopped" = "running", fields: Record<string, unknown> = {}) {
   const calls: string[] = [];
   const request = vi.fn(async (method: string, path: string) => {
     calls.push(`${method} ${path.replace("/sandboxes/{sandboxId}", "")}`.trim());
     if (method !== "GET") return {};
-    return { sandbox: { state: states.shift() ?? "ready" } };
+    return { sandbox: { ...fields, state: states.shift() ?? "ready" } };
   });
   const box = { id: "boat-1", labels: {}, native: { request } } as unknown as Sandbox<unknown, Capability>;
   return { runtime: new SdkSandboxRuntime("boat", box, status), calls, states };
@@ -88,6 +88,18 @@ describe("Boat lifecycle", () => {
     expect(boat.runtime.state).toBe("started");
   }));
 
+  it.effect("stops a running Boat sandbox that reports null stop fields", () => Effect.gen(function* () {
+    const boat = boatWith(["ready", "archived"], "running", { stop: null, status: null });
+    yield* settle(stopSdkRuntime(boat.runtime));
+    expect(boat.calls).toEqual(["GET", "POST /stop", "GET"]);
+    expect(boat.runtime.state).toBe("stopped");
+
+    const saving = boatWith(["ready", "archiving", "archiving"], "running", { stop: { status: null } });
+    saving.states.push("archived");
+    yield* settle(stopSdkRuntime(saving.runtime));
+    expect(saving.calls).toEqual(["GET", "POST /stop", "GET", "GET", "GET"]);
+  }));
+
   it.effect("does not resume a Boat sandbox that is already running or starting", () => Effect.gen(function* () {
     const running = boatWith(["ready"], "stopped");
     yield* settle(startSdkRuntime(running.runtime));
@@ -142,7 +154,7 @@ describe("Boat lifecycle", () => {
 
 describe("SdkSandboxes", () => {
   it.effect("reads Freestyle's state without waking a paused VM", () => Effect.gen(function* () {
-    const freestyleVmState = vi.fn(async () => ({ id: "vm-1", state: "paused" }));
+    const freestyleVmState = vi.fn((_vmId: string) => Effect.succeed({ id: "vm-1", state: "paused" }));
     const connect = vi.fn();
     const status = yield* SdkSandboxes.use((sdk) => sdk.status({ provider: "freestyle", sandboxId: "vm-1" })).pipe(
       Effect.provide(SdkSandboxes.layerNoDeps.pipe(Layer.provide(Layer.succeed(SdkProviders, SdkProviders.of({
@@ -174,6 +186,6 @@ describe("SdkSandboxes", () => {
       const shared = memory();
       return () => shared;
     })(),
-    freestyleVmState: async () => ({}),
+    freestyleVmState: () => Effect.succeed({}),
   })))))));
 });

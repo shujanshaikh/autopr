@@ -250,6 +250,30 @@ describe("CUA client", () => {
     }).pipe(Effect.provide(cua.layer));
   });
 
+  it.effect("keeps the cursor theme when the gateway reports an unknown reduced-motion value", () => {
+    const server = gatewayServer([...REQUIRED_COMMANDS, "get_desktop_state", ...CURSOR_COMMANDS], (command) =>
+      command === "get_agent_cursor_state"
+        ? Response.json({
+            success: true,
+            session: null,
+            implicit: true,
+            label_visible: false,
+            enabled: false,
+            theme: { id: "cua.default", reduced_motion: null },
+            runtime_mode: "embedded",
+          })
+        : undefined);
+    const cua = gateway(server.fetch);
+    return Effect.gen(function* () {
+      const status = yield* (yield* cua.client).ensureReady;
+      expect(status.cursor).toMatchObject({ theme: "cua.default" });
+      assert.isUndefined(status.cursor?.reducedMotion);
+      // A label-safe cursor needs only pointer setup, not a gateway restart.
+      expect(cua.run).toHaveBeenCalledOnce();
+      expect(cua.run.mock.calls[0]?.[0]).not.toContain("autopr-cua-gateway");
+    }).pipe(Effect.provide(cua.layer));
+  });
+
   it.effect("disables a labeled cursor when the gateway cannot prove it is safe", () => {
     let enabled = true;
     let disableCalls = 0;

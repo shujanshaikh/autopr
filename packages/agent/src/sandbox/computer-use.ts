@@ -1,6 +1,7 @@
 import { Cache, Clock, Context, Duration, Effect, Exit, Layer, Option, Schedule, Schema } from "effect";
 
 import { Keyed } from "../internal/keyed";
+import { LenientOptional } from "../internal/schema";
 import { compactDiagnostic, ComputerUseNotReadyError, errorMessage, SandboxTimeout, type SandboxError } from "./errors";
 import type { ComputerUseApi, DesktopProcessStatus } from "./handle";
 
@@ -52,9 +53,10 @@ export const NOVNC_SERVER_PORT = 6_080;
 const CACHE_CAPACITY = 1_024;
 
 const StatusResponse = Schema.Union([Schema.String, Schema.Struct({ status: Schema.String })]);
+/** Each field is read on its own: `"status": null` keeps `running`. */
 const ProcessStatusResponse = Schema.Struct({
-  running: Schema.optional(Schema.Boolean),
-  status: Schema.optional(Schema.String),
+  running: LenientOptional(Schema.Boolean),
+  status: LenientOptional(Schema.String),
 });
 const LogsResponse = Schema.Struct({ logs: Schema.optional(Schema.String) });
 const ErrorsResponse = Schema.Struct({ errors: Schema.optional(Schema.String) });
