@@ -35,6 +35,7 @@ export async function endRun(
   await ctx.db.patch(thread._id, {
     currentRunId: undefined,
     currentRunTransport: undefined,
+    runReservation: undefined,
     isLive: false,
     gitStatusInvalidatedAt: now,
     gitStatusInvalidationReason: "agent_changes",

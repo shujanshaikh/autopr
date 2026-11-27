@@ -185,6 +185,6 @@ export const startThreadAgentTurn = Effect.fn("startThreadAgentTurn")(function* 
     )),
   );
 
-  yield* convex.mutation(api.threads.markRunStarted, { threadId, runId: run.id });
+  yield* convex.mutation(api.threads.markRunStarted, { threadId, runId: run.id, assistantMessageId: run.assistantMessageId });
   return { runId: run.id, assistantMessageId: run.assistantMessageId };
 });

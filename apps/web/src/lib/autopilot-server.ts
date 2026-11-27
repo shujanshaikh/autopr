@@ -4,6 +4,7 @@ import { shellQuote } from "@autopr/agent/sandbox";
 import { api } from "@autopr/backend/convex/_generated/api";
 import type { Doc } from "@autopr/backend/convex/_generated/dataModel";
 import { autopilotPublishOperationId, type AutopilotWakeMetadata, parsePullRequestKey } from "@autopr/backend/convex/lib/autopilot";
+import { isGitLeaseActive } from "@autopr/backend/convex/lib/gitWorkflow";
 import { Cause, Effect, Layer } from "effect";
 import { HttpServerRequest } from "effect/http";
 import { nanoid } from "nanoid";
@@ -165,7 +166,7 @@ const publishAutomaticTurn = Effect.fn("autopilot.publishAutomaticTurn")(functio
   const operationId = autopilotPublishOperationId(finished.runId);
   const thread = yield* convex.query(api.threads.get, { threadId: finished.threadId });
   const project = thread && (yield* convex.query(api.projects.get, { projectId: thread.projectId }));
-  if (!thread || thread.gitMutationId !== operationId) return;
+  if (!thread || thread.gitMutationId !== operationId || !isGitLeaseActive(thread, Date.now())) return;
   if (!project || !thread.autopilot?.enabled || thread.autopilot.automaticAssistantMessageId !== finished.assistantMessageId) {
     return yield* convex.mutation(api.threads.endGitMutation, { threadId: finished.threadId, mutationId: operationId });
   }

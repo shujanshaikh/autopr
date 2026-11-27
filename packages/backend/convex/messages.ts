@@ -486,21 +486,19 @@ export const createTurn = mutation({
       (message) => message.role === "user" && message.messageId === args.userMessage.messageId,
     );
 
-    if (existingUser) {
-      const existingAssistant = threadMessages.find(
-        (message) => message.role === "assistant" && message.createdAt >= existingUser.createdAt,
-      );
-
-      if (existingAssistant) {
-        return existingAssistant.messageId;
-      }
-    }
-
-    const existingAssistant = threadMessages.find(
+    const replayed = existingUser
+      ? threadMessages.find((message) => message.role === "assistant" && message.createdAt >= existingUser.createdAt)
+      : undefined;
+    const existingAssistant = replayed ?? threadMessages.find(
       (message) => message.role === "assistant" && message.messageId === args.assistantMessageId,
     );
 
     if (existingAssistant) {
+      if (!thread.currentRunId) {
+        await ctx.db.patch(thread._id, {
+          runReservation: { assistantMessageId: existingAssistant.messageId, expiresAt: Date.now() + RUN_RESERVATION_MS },
+        });
+      }
       return existingAssistant.messageId;
     }
 

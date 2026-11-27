@@ -817,11 +817,15 @@ export const markRunStarted = mutation({
   args: {
     threadId: v.string(),
     runId: v.string(),
+    assistantMessageId: v.optional(v.string()),
   },
   handler: async (ctx, args) => {
     const thread = await requireOwnedThread(ctx, args.threadId);
 
     const now = Date.now();
+    if (args.assistantMessageId !== undefined && thread.runReservation?.assistantMessageId !== args.assistantMessageId) {
+      return null;
+    }
 
     const existingIssueRunId = thread.agentRunIssue?.runId ?? thread.workflowIssue?.workflowRunId;
     if (existingIssueRunId === args.runId) {
@@ -923,6 +927,14 @@ async function applyRunFinished(
   run?: { runId: string; outcome?: RunOutcome; assistantMessageId?: string },
 ) {
   if (run && thread.currentRunId && thread.currentRunId !== run.runId) {
+    return null;
+  }
+  if (
+    run?.assistantMessageId
+    && !thread.currentRunId
+    && thread.runReservation
+    && thread.runReservation.assistantMessageId !== run.assistantMessageId
+  ) {
     return null;
   }
 

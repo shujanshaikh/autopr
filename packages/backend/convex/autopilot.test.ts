@@ -135,6 +135,22 @@ describe("autopilot", () => {
     await expect(turn(owner, userTurn("user-3"))).rejects.toThrow();
   });
 
+  it("ignores a late start for an automatic turn that already finished, and a stale wake after a toggle", async () => {
+    const { owner, thread } = context();
+    await created(owner, { threadId: "thread-1", branch: "feature", url: "u", number: 7 });
+    await observed(owner, { threadId: "thread-1", headSha: "a1", readiness: ciFailed, candidates: [ciWake] });
+    await turn(owner, { ...autoTurn, automatic: { wakeKey: ciWake.key } });
+    expect(await finished(owner, { ...autoGrant, runId: "run-auto", outcome: "succeeded" })).toMatchObject({ automatic: true });
+    await started(owner, { threadId: "thread-1", runId: "run-auto", assistantMessageId: "assistant-auto" });
+    expect(thread().currentRunId).toBeUndefined();
+    await observed(owner, { threadId: "thread-1", headSha: "a1", readiness: ciFailed, candidates: [{ kind: "ci", key: "ci:a2" }] });
+    Object.assign(thread(), { gitMutationId: undefined, gitMutationStartedAt: undefined });
+    await toggled(owner, { threadId: "thread-1", enabled: false });
+    await toggled(owner, { threadId: "thread-1", enabled: true });
+    await expect(turn(owner, { ...autoTurn, userMessage: { messageId: "wake-2", parts: [] }, assistantMessageId: "a2", automatic: { wakeKey: "ci:a2" } }))
+      .rejects.toThrow();
+  });
+
   it("stops waking when the user turns autopilot off", async () => {
     const { owner, server } = context();
     await created(owner, { threadId: "thread-1", branch: "feature", url: "u", number: 7 });

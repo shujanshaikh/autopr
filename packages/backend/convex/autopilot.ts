@@ -94,6 +94,7 @@ export const setEnabled = mutation({
           enabled: args.enabled,
           needsUser: undefined,
           pendingWake: undefined,
+          handledWakeKeys: [],
           turns: 0,
           feedbackCursor: new Date(now).toISOString(),
           updatedAt: now,
