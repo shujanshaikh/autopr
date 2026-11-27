@@ -13,10 +13,12 @@
     "test": "vp test run"
   },
   "dependencies": {
-    "@ai-sdk/xai": "^5.0.52"
+    "@ai-sdk/xai": "^5.0.52",
+    "effect": "catalog:"
   },
   "devDependencies": {
     "@autopr/config": "workspace:*",
+    "@effect/vitest": "catalog:",
     "@types/node": "^20",
     "typescript": "catalog:",
     "vite-plus": "catalog:"
