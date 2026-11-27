@@ -639,7 +639,9 @@ function ProjectOverviewPage() {
                 emptyLabel={currentBranch}
                 disabled={!sandboxReady || isCreatingThread}
                 branchesDisabled={branchIsChanging || isLoadingBranches}
-                status={branchIsChanging || isReadingSandboxBranch ? (
+                status={branchIsChanging ? (
+                  <Hourglass className="size-3 shrink-0 text-primary" aria-label="Switching branch" />
+                ) : isReadingSandboxBranch ? (
                   <Loader2 className="size-3 shrink-0 animate-spin text-primary" aria-hidden="true" />
                 ) : sandboxBranchReadFailed || sandboxBranchUnavailable ? (
                   <CircleAlert

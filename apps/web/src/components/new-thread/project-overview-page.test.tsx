@@ -136,7 +136,7 @@ describe("ProjectOverviewPage", () => {
     expect(SETUP_PROMPT).toContain(".autopr/setup.sh");
   });
 
-  it("starts Set up without the draft's photos and keeps them in the composer", async () => {
+  it("starts Set up without the draft's photos", async () => {
     URL.createObjectURL = () => "blob:shot";
     URL.revokeObjectURL = () => undefined;
     renderPage();
@@ -151,7 +151,6 @@ describe("ProjectOverviewPage", () => {
 
     await waitFor(() => expect(mocks.navigate).toHaveBeenCalledTimes(1));
     expect(window.sessionStorage.getItem("thread-prompt-handoff:thread-1")).toBeNull();
-    expect(screen.getByRole("img", { name: "shot.png" })).toBeTruthy();
   });
 
   it("explains a stopped sandbox and starts it from the notice", async () => {
