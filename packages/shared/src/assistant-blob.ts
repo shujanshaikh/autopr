@@ -1,14 +1,24 @@
 // Assistant messages too large for Convex keep their parts in an R2 blob.
 // Web and mobile fetch them through messages.hydrateAssistantParts and cache
 // the result under assistantBlobKey.
+import { Schema } from "effect";
 
-type AssistantBlob = {
-  partsR2Key: string;
-  partsBlobSizeBytes?: number;
-  partsBlobSha256?: string;
-};
+/** Where a stored message's parts blob lives; size and hash change whenever it is rewritten. */
+export const AssistantBlob = Schema.Struct({
+  partsR2Key: Schema.String,
+  partsBlobSizeBytes: Schema.optional(Schema.Number),
+  partsBlobSha256: Schema.optional(Schema.String),
+});
 
-export type AssistantBlobRequest = AssistantBlob & { messageId: string };
+export type AssistantBlob = typeof AssistantBlob.Type;
+
+/** One message's blob in a hydrateAssistantParts request. */
+export const AssistantBlobRequest = Schema.Struct({
+  messageId: Schema.String,
+  ...AssistantBlob.fields,
+});
+
+export type AssistantBlobRequest = typeof AssistantBlobRequest.Type;
 
 type StoredMessage = {
   role: string;

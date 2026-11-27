@@ -1,7 +1,47 @@
 // Reads the usage and run metadata the agent task stores on assistant messages,
 // and formats it (and demo recordings) the same way on web and mobile.
+import { Effect, Option, Predicate, Schema } from "effect";
+
 import type { DemoRecordingMetadata } from "./agent-contract";
-import { isRecord } from "./is-record";
+
+/** A stored number that reads as absent unless it is finite. */
+const StoredNumber = Schema.optionalKey(Schema.Finite).pipe(Schema.catchDecoding(() => Effect.succeedNone));
+
+const StoredTokenCost = Schema.Struct({
+  input: StoredNumber,
+  output: StoredNumber,
+  cacheRead: StoredNumber,
+  cacheWrite: StoredNumber,
+  total: StoredNumber,
+});
+
+const StoredTokenUsage = Schema.Struct({
+  inputTokens: StoredNumber,
+  outputTokens: StoredNumber,
+  totalTokens: StoredNumber,
+  cachedInputTokens: StoredNumber,
+  cacheWriteTokens: StoredNumber,
+  cost: Schema.optionalKey(StoredTokenCost).pipe(Schema.catchDecoding(() => Effect.succeedNone)),
+});
+
+/**
+ * The usage and run metadata the agent task stores on an assistant message.
+ * Unreadable numbers decode as absent; a `usage`, `contextUsage` or `run` that
+ * is not an object makes the whole metadata unreadable.
+ */
+export const AssistantMessageMetadata = Schema.Struct({
+  usage: Schema.optional(StoredTokenUsage),
+  contextUsage: Schema.optional(StoredTokenUsage),
+  run: Schema.optional(
+    Schema.Struct({
+      startedAt: StoredNumber,
+      completedAt: StoredNumber,
+      durationSeconds: StoredNumber,
+    }),
+  ),
+});
+
+export type AssistantMessageMetadata = typeof AssistantMessageMetadata.Type;
 
 export type TokenUsage = {
   inputTokens: number;
@@ -19,149 +59,75 @@ export type TokenCost = {
   total: number;
 };
 
-type TokenUsageMetadata = {
-  inputTokens?: unknown;
-  outputTokens?: unknown;
-  totalTokens?: unknown;
-  cachedInputTokens?: unknown;
-  cacheWriteTokens?: unknown;
-  cost?: unknown;
-};
-
-type TokenCostMetadata = {
-  input?: unknown;
-  output?: unknown;
-  cacheRead?: unknown;
-  cacheWrite?: unknown;
-  total?: unknown;
-};
-
-type AssistantUsageMetadata = {
-  usage?: TokenUsageMetadata;
-  contextUsage?: TokenUsageMetadata;
-  run?: {
-    startedAt?: unknown;
-    completedAt?: unknown;
-    durationSeconds?: unknown;
-  };
-};
-
 export type AssistantRunMetadata = {
   startedAt?: number;
   completedAt?: number;
   durationSeconds?: number;
 };
 
-function asFiniteNumber(value: unknown) {
-  return typeof value === "number" && Number.isFinite(value) ? value : undefined;
-}
+const decodeMetadata = Schema.decodeUnknownOption(AssistantMessageMetadata);
 
-function asTokenNumber(value: unknown) {
-  return asFiniteNumber(value) ?? 0;
-}
+const hasAny = (value: object) => Object.values(value).some((field) => typeof field === "number");
 
-function isAssistantUsageMetadata(value: unknown): value is AssistantUsageMetadata {
-  return (
-    isRecord(value) &&
-    (value.usage === undefined || isRecord(value.usage)) &&
-    (value.contextUsage === undefined || isRecord(value.contextUsage)) &&
-    (value.run === undefined || isRecord(value.run))
-  );
-}
-
-function readTokenUsage(value: unknown): TokenUsage | null {
-  if (!isRecord(value)) {
-    return null;
-  }
-
-  const hasTokenUsage = ["inputTokens", "outputTokens", "totalTokens", "cachedInputTokens", "cacheWriteTokens"].some(
-    (key) => typeof value[key] === "number" && Number.isFinite(value[key]),
-  );
-
-  if (!hasTokenUsage) {
-    return null;
-  }
-
+function readTokenUsage(usage: typeof StoredTokenUsage.Type | undefined): TokenUsage | null {
+  const { cost: _cost, ...tokens } = usage ?? {};
+  if (!hasAny(tokens)) return null;
   return {
-    inputTokens: asTokenNumber(value.inputTokens),
-    outputTokens: asTokenNumber(value.outputTokens),
-    totalTokens: asTokenNumber(value.totalTokens),
-    cachedInputTokens: asTokenNumber(value.cachedInputTokens),
-    cacheWriteTokens: asTokenNumber(value.cacheWriteTokens),
+    inputTokens: tokens.inputTokens ?? 0,
+    outputTokens: tokens.outputTokens ?? 0,
+    totalTokens: tokens.totalTokens ?? 0,
+    cachedInputTokens: tokens.cachedInputTokens ?? 0,
+    cacheWriteTokens: tokens.cacheWriteTokens ?? 0,
   };
 }
 
-function readTokenCost(value: unknown): TokenCost | null {
-  if (!isRecord(value)) {
-    return null;
-  }
-
-  const hasTokenCost = ["input", "output", "cacheRead", "cacheWrite", "total"].some(
-    (key) => typeof value[key] === "number" && Number.isFinite(value[key]),
-  );
-
-  if (!hasTokenCost) {
-    return null;
-  }
-
-  const cost = value as TokenCostMetadata;
-
+function readTokenCost(cost: typeof StoredTokenCost.Type | undefined): TokenCost | null {
+  if (!cost || !hasAny(cost)) return null;
   return {
-    input: asTokenNumber(cost.input),
-    output: asTokenNumber(cost.output),
-    cacheRead: asTokenNumber(cost.cacheRead),
-    cacheWrite: asTokenNumber(cost.cacheWrite),
-    total: asTokenNumber(cost.total),
+    input: cost.input ?? 0,
+    output: cost.output ?? 0,
+    cacheRead: cost.cacheRead ?? 0,
+    cacheWrite: cost.cacheWrite ?? 0,
+    total: cost.total ?? 0,
   };
 }
 
 export function getAssistantContextUsage(metadata: unknown): TokenUsage | null {
-  if (!isAssistantUsageMetadata(metadata)) {
-    return null;
-  }
-
-  return readTokenUsage(metadata.contextUsage) ?? readTokenUsage(metadata.usage);
+  return decodeMetadata(metadata).pipe(
+    Option.flatMapNullishOr((value) => readTokenUsage(value.contextUsage) ?? readTokenUsage(value.usage)),
+    Option.getOrNull,
+  );
 }
 
 export function getAssistantRunUsage(metadata: unknown): TokenUsage | null {
-  if (!isAssistantUsageMetadata(metadata)) {
-    return null;
-  }
-
-  return readTokenUsage(metadata.usage) ?? readTokenUsage(metadata.contextUsage);
+  return decodeMetadata(metadata).pipe(
+    Option.flatMapNullishOr((value) => readTokenUsage(value.usage) ?? readTokenUsage(value.contextUsage)),
+    Option.getOrNull,
+  );
 }
 
 export function getAssistantRunCost(metadata: unknown): TokenCost | null {
-  if (!isAssistantUsageMetadata(metadata)) {
-    return null;
-  }
-
-  return readTokenCost(metadata.usage?.cost) ?? readTokenCost(metadata.contextUsage?.cost);
+  return decodeMetadata(metadata).pipe(
+    Option.flatMapNullishOr((value) => readTokenCost(value.usage?.cost) ?? readTokenCost(value.contextUsage?.cost)),
+    Option.getOrNull,
+  );
 }
 
 export function readAssistantRunMetadata(metadata: unknown): AssistantRunMetadata | null {
-  if (!isAssistantUsageMetadata(metadata) || !metadata.run) {
-    return null;
-  }
-
-  const startedAt = asFiniteNumber(metadata.run.startedAt);
-  const completedAt = asFiniteNumber(metadata.run.completedAt);
-  const explicitDuration = asFiniteNumber(metadata.run.durationSeconds);
-  const durationSeconds =
-    explicitDuration ??
-    (startedAt !== undefined && completedAt !== undefined
-      ? Math.max(0, Math.round((completedAt - startedAt) / 1000))
-      : undefined);
-
-  if (startedAt === undefined && completedAt === undefined && durationSeconds === undefined) {
-    return null;
-  }
-
-  return {
-    startedAt,
-    completedAt,
-    durationSeconds,
-  };
+  return decodeMetadata(metadata).pipe(
+    Option.flatMapNullishOr(({ run }) => {
+      if (!run) return null;
+      const { startedAt, completedAt } = run;
+      const durationSeconds =
+        run.durationSeconds ??
+        (startedAt !== undefined && completedAt !== undefined
+          ? Math.max(0, Math.round((completedAt - startedAt) / 1000))
+          : undefined);
+      if (startedAt === undefined && completedAt === undefined && durationSeconds === undefined) return null;
+      return { startedAt, completedAt, durationSeconds };
+    }),
+    Option.getOrNull,
+  );
 }
 
 export function withAssistantRunMetadata(
@@ -169,7 +135,7 @@ export function withAssistantRunMetadata(
   run: Required<AssistantRunMetadata>,
 ) {
   return {
-    ...(isRecord(metadata) ? metadata : {}),
+    ...(Predicate.isObject(metadata) ? metadata : {}),
     run,
   };
 }

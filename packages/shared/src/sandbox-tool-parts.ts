@@ -1,8 +1,8 @@
 import { createTwoFilesPatch } from "diff";
 import { isToolUIPart, type ToolUIPart, type UIMessage } from "ai";
+import { Option, Predicate, Schema } from "effect";
 
 import type { AgentToolName } from "./agent-contract";
-import { isRecord } from "./is-record";
 import type { ToolDiffPayload } from "./tool-parts";
 
 /**
@@ -76,6 +76,10 @@ export type SandboxToolResult = {
   body: string;
 };
 
+/** What the model passes edit_file. */
+const EditFileInput = Schema.Struct({ path: Schema.String, find: Schema.String, replace: Schema.String });
+const decodeEditFileInput = Schema.decodeUnknownOption(EditFileInput);
+
 export type SandboxToolFileChange = {
   path: string;
   oldContent: string;
@@ -87,7 +91,7 @@ export type SandboxToolFileChange = {
  * model text the task persists. Null for any other output.
  */
 export function parseSandboxToolText(output: unknown): SandboxToolResult | null {
-  const text = typeof output === "string" ? output : isRecord(output) ? output.text : undefined;
+  const text = Predicate.isString(output) ? output : Predicate.isObject(output) ? output.text : undefined;
   if (typeof text !== "string") {
     return null;
   }
@@ -121,15 +125,14 @@ export function parseSandboxToolText(output: unknown): SandboxToolResult | null 
  * stays the record of what it changed.
  */
 export function sandboxToolFileChange(slug: string, input: unknown): SandboxToolFileChange | null {
-  if (!isRecord(input) || typeof input.path !== "string") {
+  if (slug !== "edit_file") {
     return null;
   }
 
-  if (slug === "edit_file" && typeof input.find === "string" && typeof input.replace === "string") {
-    return { path: input.path, oldContent: input.find, newContent: input.replace };
-  }
-
-  return null;
+  return decodeEditFileInput(input).pipe(
+    Option.map(({ path, find, replace }) => ({ path, oldContent: find, newContent: replace })),
+    Option.getOrNull,
+  );
 }
 
 function toolDiffPayload(change: SandboxToolFileChange): ToolDiffPayload {
@@ -159,7 +162,7 @@ function toolDiffPayload(change: SandboxToolFileChange): ToolDiffPayload {
 }
 
 function legacyInput(slug: string, input: unknown): unknown {
-  if (!isRecord(input)) {
+  if (!Predicate.isObject(input)) {
     return input;
   }
 
@@ -173,7 +176,7 @@ function legacyInput(slug: string, input: unknown): unknown {
 }
 
 function legacyOutput(slug: string, input: unknown, result: SandboxToolResult) {
-  const path = isRecord(input) && typeof input.path === "string" ? input.path : undefined;
+  const path = Predicate.isObject(input) && Predicate.isString(input.path) ? input.path : undefined;
   const change = sandboxToolFileChange(slug, input);
 
   return {

@@ -3,6 +3,7 @@ import { describe, expect, it } from "vite-plus/test";
 import {
   bashHeaderLabel,
   formatToolSummaryLine,
+  isContentDetailsOutput,
   isExploreTool,
   isToolDiffPayload,
   shortDirectory,
@@ -54,5 +55,14 @@ describe("isToolDiffPayload", () => {
     expect(isToolDiffPayload({ renderer: "pierre", newContent: "x", oldContent: null })).toBe(true);
     expect(isToolDiffPayload({ renderer: "pierre" })).toBe(false);
     expect(isToolDiffPayload({ renderer: "pierre", patch: "", status: "renamed" })).toBe(false);
+  });
+});
+
+describe("isContentDetailsOutput", () => {
+  it("accepts string content with object details only", () => {
+    expect(isContentDetailsOutput({ content: "ok", details: { path: "a.ts" } })).toBe(true);
+    expect(isContentDetailsOutput({ content: "ok", details: [] })).toBe(false);
+    expect(isContentDetailsOutput({ content: "ok", details: null })).toBe(false);
+    expect(isContentDetailsOutput({ content: 1, details: {} })).toBe(false);
   });
 });

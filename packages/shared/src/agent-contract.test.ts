@@ -13,3 +13,14 @@ describe("collectDemoRecordings", () => {
     })).toEqual([first, second]);
   });
 });
+
+describe("DemoRecordingMetadata", () => {
+  it("reads a mistyped optional field as absent and drops unknown keys", () => {
+    expect(collectDemoRecordings([{ type: DEMO_RECORDING_TYPE, id: "a", title: 4, url: "https://x", extra: true }]))
+      .toEqual([{ type: DEMO_RECORDING_TYPE, id: "a", url: "https://x" }]);
+  });
+
+  it("ignores objects without a string id", () => {
+    expect(collectDemoRecordings({ type: DEMO_RECORDING_TYPE, id: 1 })).toEqual([]);
+  });
+});
