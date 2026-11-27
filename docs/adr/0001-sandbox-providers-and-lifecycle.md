@@ -38,6 +38,12 @@ Autopr runs coding agents across multiple sandbox providers with different APIs,
 - Concurrent E2B env updates are serialized behind a Convex project lock with a 10-minute lease TTL. Release failures are logged and swallowed (covered by lease expiry). The lock is renewed after sandbox resume and immediately before writing the manifest; an expired owner may renew until a newer acquisition atomically replaces its `operationId`, making rollback safe without a background heartbeat (`packages/backend/convex/projects.ts`).
 - E2B imports use `Effect.partition` so every secret creation settles before rollback destroys newly created secrets, and failed deletes re-upsert the Convex `sandboxSecrets` reference so cleanup stays retryable.
 
+### 7. Repository setup runs once per workspace, recorded in Git's directory
+- A repository may commit `.autopr/setup.sh`. `makeAgentRun` runs it before the agent's first step in each workspace and tells the agent the outcome in the setup context (`packages/agent/src/workspace-setup.ts`).
+- The completion marker is the script's Git blob hash in `$(git rev-parse --absolute-git-dir)/autopr-setup.done`. Each linked worktree has its own Git directory, so a new thread worktree runs setup while later turns in the same workspace skip it; `git worktree remove` deletes the marker with the worktree. The marker never appears in `git status`.
+- Concurrent turns serialize on `flock` when the image provides it. Failures are not recorded, so the next turn retries; setup is capped by `timeout` at 15 minutes so a hung script cannot occupy every turn.
+- There is no provider-level snapshot of the post-setup sandbox. Each project owns one long-lived sandbox whose disk persists across turns, so the post-setup state and package caches already persist; nothing would ever boot a second sandbox from such a snapshot.
+
 ## Consequences
 
 - Provider quirks remain isolated at the adapter boundary in `packages/agent/src/sandbox/` and `packages/backend/convex/lib/`.

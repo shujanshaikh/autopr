@@ -4,6 +4,7 @@ import { loadProjectInstructions } from "./project-instructions";
 import type { SandboxSessionOptions } from "./sandbox/handle";
 import { Sandboxes } from "./sandbox/sandboxes";
 import { buildSandboxAgentSetupContext, buildSandboxAgentSystemPrompt } from "./system-prompt";
+import { runWorkspaceSetup } from "./workspace-setup";
 
 export interface AgentRunPrompt {
   modelId: string;
@@ -18,7 +19,10 @@ export const makeAgentRun = Effect.fn("makeAgentRun")(function* (
   prompt: AgentRunPrompt,
 ) {
   const session = yield* Sandboxes.use((sandboxes) => sandboxes.session(sandboxOptions));
-  const instructionFiles = yield* loadProjectInstructions(session);
+  const [instructionFiles, workspaceSetup] = yield* Effect.all(
+    [loadProjectInstructions(session), runWorkspaceSetup(session)],
+    { concurrency: "unbounded" },
+  );
 
   return {
     sandbox: {
@@ -42,6 +46,7 @@ export const makeAgentRun = Effect.fn("makeAgentRun")(function* (
       snapshot: session.sandbox.snapshot,
       runContext: prompt.runContext,
       contextFiles: instructionFiles,
+      workspaceSetup,
     }),
   };
 });
