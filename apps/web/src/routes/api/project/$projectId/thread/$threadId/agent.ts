@@ -140,9 +140,9 @@ const startAgentRun = Effect.fn("startAgentRun")(function* (request: Request, pa
     ))
     : undefined;
   if (planningModel?._tag === "Failure") {
-    yield* revokeModelGrants([model.success]);
-    return modelCredentialsErrorResponse(planningModel.failure);
+    yield* Effect.logWarning("Planning model unavailable; planning with the building model", planningModel.failure);
   }
+  const planningGrant = planningModel?._tag === "Success" ? planningModel.success : undefined;
 
   const userMessage = input.message as UIMessage;
   const run = yield* Effect.gen(function* () {
@@ -187,7 +187,7 @@ const startAgentRun = Effect.fn("startAgentRun")(function* (request: Request, pa
           assistantMessageId,
           persistenceToken: persistenceGrant.token,
           model: model.success,
-          ...(planningModel ? { planningModel: planningModel.success } : {}),
+          ...(planningGrant ? { planningModel: planningGrant } : {}),
         },
       },
       {
@@ -199,7 +199,7 @@ const startAgentRun = Effect.fn("startAgentRun")(function* (request: Request, pa
     ));
     return { id: started.id, assistantMessageId };
   }).pipe(
-    Effect.onError(() => revokeModelGrants(planningModel ? [model.success, planningModel.success] : [model.success])),
+    Effect.onError(() => revokeModelGrants(planningGrant ? [model.success, planningGrant] : [model.success])),
   );
 
   yield* convex.mutation(api.threads.markRunStarted, { threadId, runId: run.id });

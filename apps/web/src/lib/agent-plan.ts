@@ -36,13 +36,14 @@ export function agentPlanFromSubmission(input: unknown): Option.Option<AgentPlan
   return Schema.decodeUnknownOption(PlanSubmission)(input).pipe(Option.flatMap((submission) => {
     const goal = submission.goal?.trim() ?? "";
     const steps = cleanList(submission.steps);
-    if (!submission.needed || !goal || steps.length === 0) return Option.none();
+    const checks = cleanList(submission.checks);
+    if (!submission.needed || !goal || steps.length === 0 || checks.length === 0) return Option.none();
     return Option.some({
       goal,
       assumptions: cleanList(submission.assumptions),
       files: cleanList(submission.files),
       steps,
-      checks: cleanList(submission.checks),
+      checks,
     });
   }));
 }

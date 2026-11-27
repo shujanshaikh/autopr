@@ -35,6 +35,7 @@ describe("agentPlanFromSubmission", () => {
   it("returns no plan when the planner says none is needed or the plan has nothing to do", () => {
     expect(agentPlanFromSubmission({ needed: false })).toEqual(Option.none());
     expect(agentPlanFromSubmission({ ...submission, steps: [" "] })).toEqual(Option.none());
+    expect(agentPlanFromSubmission({ ...submission, checks: [] })).toEqual(Option.none());
     expect(agentPlanFromSubmission({ ...submission, goal: "" })).toEqual(Option.none());
     expect(agentPlanFromSubmission({ goal: "missing needed" })).toEqual(Option.none());
   });
