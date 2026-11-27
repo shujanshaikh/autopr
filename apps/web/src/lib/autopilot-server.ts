@@ -3,7 +3,12 @@ import "@tanstack/react-start/server-only";
 import { shellQuote } from "@autopr/agent/sandbox";
 import { api } from "@autopr/backend/convex/_generated/api";
 import type { Doc } from "@autopr/backend/convex/_generated/dataModel";
-import { autopilotPublishOperationId, type AutopilotWakeMetadata, parsePullRequestKey } from "@autopr/backend/convex/lib/autopilot";
+import {
+  autopilotPublishOperationId,
+  type AutopilotWakeMetadata,
+  parsePullRequestKey,
+  shouldRequestReview,
+} from "@autopr/backend/convex/lib/autopilot";
 import { isGitLeaseActive } from "@autopr/backend/convex/lib/gitWorkflow";
 import { Cause, Effect, Exit, Layer } from "effect";
 import { HttpServerRequest } from "effect/http";
@@ -11,7 +16,7 @@ import { nanoid } from "nanoid";
 
 import { startThreadAgentTurn } from "#/lib/agent-turn-start-server";
 import { ApiError, readySandbox, resolveThreadWorkspace } from "#/lib/api-route-server";
-import { triggerAutopilotAfterGitOperation, triggerAutopilotForPullRequest, triggerAutopilotRecheck } from "#/lib/autopilot-trigger";
+import { triggerAutopilotAfterGitOperation, triggerAutopilotForPullRequest, triggerAutopilotRecheck, triggerPullRequestReview } from "#/lib/autopilot-trigger";
 import { autopilotWakeText, observePullRequest, type PullRequestSnapshot } from "#/lib/autopilot-wake";
 import { ConvexServer } from "#/lib/convex-server";
 import { GithubApi } from "#/lib/github-api";
@@ -60,7 +65,7 @@ const actingAs = <RS>(session: Layer.Layer<WorkOSSession, never, RS>) =>
     Effect.provideService(HttpServerRequest.HttpServerRequest, HttpServerRequest.fromWeb(autopilotRequest())),
   );
 
-const asOwner = (thread: AutopilotThread) => actingAs(WorkOSSession.layerOwner(thread.authorId, thread.organizationId));
+export const asOwner = (thread: AutopilotThread) => actingAs(WorkOSSession.layerOwner(thread.authorId, thread.organizationId));
 
 const logFailure = (message: string) => <A, E, R>(effect: Effect.Effect<A, E, R>) => effect.pipe(
   Effect.catchCause((cause) => Cause.hasInterruptsOnly(cause)
@@ -105,7 +110,7 @@ const attemptWake = Effect.fn("autopilot.attemptWake")(function* (threadId: stri
   if (!thread?.autopilot?.enabled) return;
   const target = parsePullRequestKey(thread.autopilot.pullRequestKey);
   const snapshot = yield* loadSnapshot(target);
-  const observed = observePullRequest(snapshot, thread.autopilot.feedbackCursor);
+  const observed = observePullRequest(snapshot, thread.autopilot);
   const decision = yield* convex.mutation(api.autopilot.observe, {
     threadId,
     feedbackCursor: thread.autopilot.feedbackCursor,
@@ -113,6 +118,19 @@ const attemptWake = Effect.fn("autopilot.attemptWake")(function* (threadId: stri
     readiness: observed.readiness,
     candidates: observed.candidates,
   });
+  const { autopilot } = thread;
+  if (snapshot.detail.state === "open" && !snapshot.detail.mergedAt && shouldRequestReview(autopilot.review, observed.headSha)) {
+    const attempt = yield* convex.mutation(api.autopilot.claimReview, { threadId, headSha: observed.headSha });
+    if (attempt !== null) {
+      yield* Effect.tryPromise(() => triggerPullRequestReview({
+        threadId,
+        authorId: thread.authorId,
+        organizationId: autopilot.organizationId,
+        pullRequestKey: autopilot.pullRequestKey,
+        headSha: observed.headSha,
+      }, attempt)).pipe(Effect.catch((error) => Effect.logError("Autopilot could not start the review agent", error)));
+    }
+  }
   if (
     observed.readiness.status === "waiting"
     && observed.readiness.reason === "mergeability"
@@ -139,7 +157,7 @@ const attemptWake = Effect.fn("autopilot.attemptWake")(function* (threadId: stri
     message: {
       id: nanoid(),
       role: "user",
-      parts: [{ type: "text", text: autopilotWakeText(wake.kind, snapshot, observed.feedback) }],
+      parts: [{ type: "text", text: autopilotWakeText(wake.kind, snapshot, observed.feedback, observed.reviewFindings) }],
       metadata,
     },
     automatic: { wakeKey: wake.key, feedbackCursor: wake.feedbackCursor },
@@ -165,6 +183,8 @@ const wakeThread = (threadId: string, mergeabilityRecheck: number) =>
 
 const wakeThreadAs = (thread: AutopilotThread, mergeabilityRecheck = 0) =>
   wakeThread(thread.threadId, mergeabilityRecheck).pipe(asOwner(thread), logFailure("Autopilot could not wake the thread"));
+
+export const runAutopilotForThread = wakeThreadAs;
 
 export const runAutopilotForPullRequest = Effect.fn("runAutopilotForPullRequest")(function* (target: AutopilotPullRequest) {
   const threads = yield* ConvexServer.use((convex) => convex.query(api.autopilot.threadsForPullRequest, {

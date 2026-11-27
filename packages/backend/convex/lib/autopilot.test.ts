@@ -10,6 +10,9 @@ import {
   observedAutopilotState,
   pullRequestReadiness,
   type PullRequestSnapshot,
+  type ReviewAgentState,
+  reviewAgentVerdict,
+  shouldRequestReview,
 } from "./autopilot";
 
 const clean: PullRequestSnapshot = {
@@ -18,6 +21,7 @@ const clean: PullRequestSnapshot = {
   checks: { failed: 0, pending: 0 },
   unresolvedReviewThreads: 0,
   changesRequested: false,
+  reviewAgent: "clean",
 };
 
 const state = initialAutopilotState({ enabled: true, repository: "Acme/App", pullRequestNumber: 7, now: 0 });
@@ -35,6 +39,24 @@ describe("pullRequestReadiness", () => {
     expect(pullRequestReadiness({ ...broken, mergeable: true })).toEqual({ status: "needs_fix", reason: "ci" });
     expect(pullRequestReadiness({ ...clean, changesRequested: true })).toEqual({ status: "needs_fix", reason: "review" });
     expect(pullRequestReadiness({ ...clean, unresolvedReviewThreads: 1 })).toEqual({ status: "needs_fix", reason: "review" });
+  });
+
+  it("requires a clean review-agent verdict on the latest head", () => {
+    expect(pullRequestReadiness({ ...clean, reviewAgent: "blocking" })).toEqual({ status: "needs_fix", reason: "review" });
+    expect(pullRequestReadiness({ ...clean, reviewAgent: "pending" })).toEqual({ status: "waiting", reason: "review" });
+    expect(reviewAgentVerdict({ headSha: "old", status: "clean", attempts: 1, findings: [], updatedAt: 0 }, "new")).toBe("pending");
+    expect(reviewAgentVerdict({ headSha: "new", status: "blocking", attempts: 1, findings: [], updatedAt: 0 }, "new")).toBe("blocking");
+    expect(autopilotWakeCandidates({ readiness: { status: "needs_fix", reason: "review" }, headSha: "new", reviewAgentBlocking: true }))
+      .toEqual([{ kind: "review", key: "review-agent:new" }]);
+  });
+
+  it("reviews each head once, retrying a failed review once", () => {
+    const review: ReviewAgentState = { headSha: "a1", status: "running", attempts: 1, findings: [], updatedAt: 0 };
+    expect(shouldRequestReview(undefined, "a1")).toBe(true);
+    expect(shouldRequestReview(review, "a1")).toBe(false);
+    expect(shouldRequestReview(review, "b2")).toBe(true);
+    expect(shouldRequestReview({ ...review, status: "failed" }, "a1")).toBe(true);
+    expect(shouldRequestReview({ ...review, status: "failed", attempts: 2 }, "a1")).toBe(false);
   });
 
   it("waits on pending checks and on GitHub computing mergeability", () => {

@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vite-plus/test";
 
-import { observe, setEnabled, settleWake, threadsForPullRequest } from "./autopilot";
+import { claimReview, observe, recordReview, setEnabled, settleWake, threadsForPullRequest } from "./autopilot";
 import { fakeDb, handlerOf } from "./lib/fakeDb.test-helper";
 import { AUTOPR_SERVER_ISSUER, AUTOPR_SERVER_SUBJECT } from "./lib/serverIdentity";
 import { createTurn } from "./messages";
@@ -18,6 +18,8 @@ const lookup = handlerOf(threadsForPullRequest);
 const observed = handlerOf(observe);
 const settled = handlerOf(settleWake);
 const toggled = handlerOf(setEnabled);
+const claim = handlerOf(claimReview);
+const record = handlerOf(recordReview);
 const started = handlerOf(markRunStarted);
 const finished = handlerOf(markRunFinishedFromAgentInternal);
 const turn = handlerOf(createTurn);
@@ -261,6 +263,20 @@ describe("autopilot", () => {
     expect(await toggled(owner, { threadId: "thread-1", enabled: true })).toEqual({ repository: "Acme/App", number: 7 });
     expect(await toggled(owner, { threadId: "thread-1", enabled: false })).toBeNull();
     expect(await toggled(owner, { threadId: "thread-1", enabled: true })).toEqual({ repository: "acme/app", number: 7 });
+  });
+
+  it("reviews each head once and ignores a verdict for a head that moved on", async () => {
+    const { owner, thread } = context();
+    await created(owner, { threadId: "thread-1", branch: "feature", url: "u", number: 7 });
+    expect(await claim(owner, { threadId: "thread-1", headSha: "a1" })).toBe(1);
+    expect(await claim(owner, { threadId: "thread-1", headSha: "a1" })).toBeNull();
+    expect(await claim(owner, { threadId: "thread-1", headSha: "b2" })).toBe(1);
+    await record(owner, { threadId: "thread-1", headSha: "a1", status: "clean", findings: [] });
+    expect(thread().autopilot).toMatchObject({ review: { headSha: "b2", status: "running" } });
+    await record(owner, { threadId: "thread-1", headSha: "b2", status: "failed", findings: [] });
+    expect(await claim(owner, { threadId: "thread-1", headSha: "b2" })).toBe(2);
+    await record(owner, { threadId: "thread-1", headSha: "b2", status: "blocking", findings: [{ path: "a.ts", line: 1, body: "bug" }] });
+    expect(thread().autopilot).toMatchObject({ review: { headSha: "b2", status: "blocking", attempts: 2 } });
   });
 
   it("stops waking when the user turns autopilot off", async () => {

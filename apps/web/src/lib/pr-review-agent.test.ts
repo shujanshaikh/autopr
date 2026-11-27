@@ -1,0 +1,48 @@
+import { Option } from "effect";
+import { describe, expect, it } from "vite-plus/test";
+
+import type { GithubPullRequestFile } from "#/lib/github-api";
+import { newFileLines, parsePullRequestReview, pullRequestReviewOutcome } from "#/lib/pr-review-agent";
+
+const patch = ["@@ -10,3 +10,4 @@ function f() {", " a", "-b", "+c", "+d", " e"].join("\n");
+const file: GithubPullRequestFile = { filename: "src/app.ts", status: "modified", additions: 2, deletions: 1, changes: 3, patch, blobUrl: "u" };
+
+describe("newFileLines", () => {
+  it("lists the new-file lines a review comment can attach to", () => {
+    expect([...newFileLines(patch)]).toEqual([10, 11, 12, 13]);
+  });
+});
+
+describe("parsePullRequestReview", () => {
+  it("reads the JSON object even when the model wraps it in prose or a fence", () => {
+    const parsed = parsePullRequestReview('Here you go:\n```json\n{"summary":"ok","findings":[]}\n```');
+    expect(Option.getOrUndefined(parsed)).toEqual({ summary: "ok", findings: [] });
+    expect(Option.isNone(parsePullRequestReview("no json"))).toBe(true);
+    expect(Option.isNone(parsePullRequestReview('{"summary":"x","findings":[{"severity":"fatal","body":"b"}]}'))).toBe(true);
+  });
+});
+
+describe("pullRequestReviewOutcome", () => {
+  it("posts a comment-only review: inline findings on diff lines, the rest in the body, blocking ones recorded", () => {
+    const outcome = pullRequestReviewOutcome({
+      summary: "One bug.",
+      findings: [
+        { path: "src/app.ts", line: 11, severity: "blocking", body: "Null dereference." },
+        { path: "src/app.ts", line: 99, severity: "nit", body: "Outside the diff." },
+      ],
+    }, [file], "abc");
+    expect(outcome.status).toBe("blocking");
+    expect(outcome.findings).toEqual([{ path: "src/app.ts", line: 11, body: "Null dereference." }]);
+    expect(outcome.review.commitId).toBe("abc");
+    expect(outcome.review.comments).toEqual([
+      { path: "src/app.ts", line: 11, body: "<!-- autopr-review-agent -->\n**Blocking**: Null dereference." },
+    ]);
+    expect(outcome.review.body).toContain("1 blocking issue");
+    expect(outcome.review.body).toContain("`src/app.ts:99`: Outside the diff.");
+    expect(outcome.review.body.startsWith("<!-- autopr-review-agent -->")).toBe(true);
+  });
+
+  it("is clean when only nits remain", () => {
+    expect(pullRequestReviewOutcome({ summary: "Fine.", findings: [{ severity: "nit", body: "x" }] }, [file], "abc").status).toBe("clean");
+  });
+});

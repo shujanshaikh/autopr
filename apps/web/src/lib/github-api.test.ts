@@ -147,7 +147,10 @@ describe("pull request review data", () => {
         data: {
           repository: {
             pullRequest: {
-              reviewThreads: { nodes, pageInfo: { hasNextPage: endCursor !== null, endCursor } },
+              reviewThreads: {
+                nodes: nodes.map((node) => ({ comments: { nodes: [] }, ...node })),
+                pageInfo: { hasNextPage: endCursor !== null, endCursor },
+              },
             },
           },
         },

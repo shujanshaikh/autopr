@@ -10,7 +10,11 @@ import {
   parsePullRequestKey,
   pullRequestKey,
   pullRequestReadinessValidator,
+  reviewFindingValidator,
+  shouldRequestReview,
 } from "./lib/autopilot";
+
+const MAX_STORED_FINDINGS = 20;
 import { isGitLeaseActive } from "./lib/gitWorkflow";
 import { requireServer } from "./lib/serverIdentity";
 
@@ -82,6 +86,48 @@ export const settleWake = mutation({
         && !gitBusy,
       gitBusy,
     };
+  },
+});
+
+export const claimReview = mutation({
+  args: { threadId: v.string(), headSha: v.string() },
+  handler: async (ctx, args) => {
+    const thread = await requireOwnedThread(ctx, args.threadId);
+    const state = thread.autopilot;
+    if (!state?.enabled || !shouldRequestReview(state.review, args.headSha)) return null;
+    const now = Date.now();
+    const attempts = state.review?.headSha === args.headSha ? state.review.attempts + 1 : 1;
+    await ctx.db.patch(thread._id, {
+      autopilot: {
+        ...state,
+        review: { headSha: args.headSha, status: "running", attempts, findings: [], updatedAt: now },
+        updatedAt: now,
+      },
+    });
+    return attempts;
+  },
+});
+
+export const recordReview = mutation({
+  args: {
+    threadId: v.string(),
+    headSha: v.string(),
+    status: v.union(v.literal("clean"), v.literal("blocking"), v.literal("failed")),
+    findings: v.array(reviewFindingValidator),
+  },
+  handler: async (ctx, args) => {
+    const thread = await requireOwnedThread(ctx, args.threadId);
+    const state = thread.autopilot;
+    if (!state?.review || state.review.headSha !== args.headSha) return null;
+    const now = Date.now();
+    await ctx.db.patch(thread._id, {
+      autopilot: {
+        ...state,
+        review: { ...state.review, status: args.status, findings: args.findings.slice(0, MAX_STORED_FINDINGS), updatedAt: now },
+        updatedAt: now,
+      },
+    });
+    return null;
   },
 });
 

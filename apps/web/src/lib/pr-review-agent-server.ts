@@ -1,0 +1,121 @@
+import "@tanstack/react-start/server-only";
+
+import { CuaGateway, FileWriteLocks, makeSandboxTools } from "@autopr/agent";
+import { api } from "@autopr/backend/convex/_generated/api";
+import { parsePullRequestKey } from "@autopr/backend/convex/lib/autopilot";
+import { isStepCount, streamText, type ToolSet } from "ai";
+import { Cause, Effect, Layer, Option } from "effect";
+
+import { createAgentModelOptions } from "#/lib/agent-auth-server";
+import {
+  agentProviderOptions,
+  agentSystemPrompt,
+  createAgentResponsesModel,
+  revokeAgentModelGrant,
+} from "#/lib/agent-auth-runtime-server";
+import { readySandbox, resolveThreadWorkspace } from "#/lib/api-route-server";
+import { ConvexServer } from "#/lib/convex-server";
+import { GithubApi } from "#/lib/github-api";
+import { currentUserGithubToken, GithubApp } from "#/lib/github-oauth-server";
+import {
+  buildPullRequestDiff,
+  parsePullRequestReview,
+  PR_REVIEW_SYSTEM_PROMPT,
+  pullRequestReviewOutcome,
+  pullRequestReviewPrompt,
+} from "#/lib/pr-review-agent";
+import { resolveThreadModelRequest } from "#/lib/thread-agent-settings";
+import { AGENT_TASK_ID, threadSandboxCacheKey } from "#/lib/trigger-agent-contract";
+
+const MAX_REVIEW_STEPS = 30;
+
+export interface PullRequestReviewRequest {
+  readonly threadId: string;
+  readonly pullRequestKey: string;
+  readonly headSha: string;
+}
+
+const reviewRequest = () => new Request("https://autopr.invalid/review");
+
+const reviewOnce = Effect.fn("pullRequestReview.run")(function* (request: PullRequestReviewRequest) {
+  const convex = yield* ConvexServer;
+  const github = yield* GithubApi;
+  const thread = yield* convex.query(api.threads.get, { threadId: request.threadId });
+  if (thread?.autopilot?.review?.headSha !== request.headSha || thread.autopilot.review.status !== "running") return undefined;
+  const project = yield* convex.query(api.projects.get, { projectId: thread.projectId });
+  if (!project) return "failed" as const;
+
+  const target = parsePullRequestKey(request.pullRequestKey);
+  const [owner = "", repo = ""] = target.repository.split("/");
+  const token = yield* currentUserGithubToken;
+  const [detail, files] = yield* Effect.all([
+    github.pullRequestDetail(token, owner, repo, target.number),
+    github.pullRequestFiles(token, owner, repo, target.number, request.headSha),
+  ], { concurrency: "unbounded" });
+
+  const sandbox = yield* readySandbox(project);
+  const workspace = yield* resolveThreadWorkspace(project.projectId, thread);
+  const sandboxTools = yield* makeSandboxTools({
+    provider: sandbox.sandboxProvider,
+    sandboxId: sandbox.sandboxId,
+    cacheKey: threadSandboxCacheKey(project.sandboxCacheKey, thread.threadId),
+    workDir: workspace.worktreePath,
+  }).pipe(Effect.provide(Layer.mergeAll(FileWriteLocks.layer, CuaGateway.layer)));
+  const tools: ToolSet = sandboxTools.read_file ? { read_file: sandboxTools.read_file } : {};
+
+  const requested = resolveThreadModelRequest(thread, {});
+  const options = yield* createAgentModelOptions(reviewRequest(), requested.provider, requested.model, requested.reasoningEffort, {
+    taskId: AGENT_TASK_ID,
+    contextId: `review:${thread.threadId}:${request.headSha}`,
+  });
+  const text = yield* Effect.gen(function* () {
+    const model = yield* createAgentResponsesModel(options);
+    return yield* Effect.tryPromise(() => streamText({
+    model,
+    instructions: agentSystemPrompt(options, PR_REVIEW_SYSTEM_PROMPT),
+    providerOptions: agentProviderOptions(options, PR_REVIEW_SYSTEM_PROMPT),
+    messages: [{
+      role: "user",
+      content: pullRequestReviewPrompt({
+        number: target.number,
+        title: detail.title,
+        baseRef: detail.baseRef,
+        headSha: request.headSha,
+        diff: buildPullRequestDiff(files),
+      }),
+    }],
+    tools,
+    stopWhen: isStepCount(MAX_REVIEW_STEPS),
+  }).text);
+  }).pipe(Effect.ensuring(revokeAgentModelGrant(options).pipe(Effect.ignore)));
+
+  const parsed = parsePullRequestReview(text);
+  if (Option.isNone(parsed)) return "failed" as const;
+  const outcome = pullRequestReviewOutcome(parsed.value, files, request.headSha);
+  const reviewToken = yield* GithubApp.use((app) => app.pullRequestReviewToken(target.repository));
+  yield* github.createPullRequestReview(reviewToken, owner, repo, target.number, outcome.review);
+  yield* convex.mutation(api.autopilot.recordReview, {
+    threadId: thread.threadId,
+    headSha: request.headSha,
+    status: outcome.status,
+    findings: outcome.findings,
+  });
+  return outcome.status;
+});
+
+export const runPullRequestReview = Effect.fn("runPullRequestReview")(function* (request: PullRequestReviewRequest) {
+  const result = yield* reviewOnce(request).pipe(
+    Effect.catchCause((cause) => Cause.hasInterruptsOnly(cause)
+      ? Effect.failCause(cause)
+      : Effect.as(Effect.logError("Review agent failed", Cause.squash(cause)), "failed" as const)),
+  );
+  if (result === "failed") {
+    yield* ConvexServer.use((convex) => convex.mutation(api.autopilot.recordReview, {
+      threadId: request.threadId,
+      headSha: request.headSha,
+      status: "failed",
+      findings: [],
+    }));
+  }
+  return result;
+});
