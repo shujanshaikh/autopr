@@ -8,7 +8,7 @@ import {
   requireAgentPersistenceGrant,
   requireAgentSessionPersistenceGrant,
 } from "./lib/agentPersistence";
-import { boundedRunIssue, endRun, runIssueValidator, type RunIssue } from "./lib/agentRun";
+import { boundedRunIssue, endRun, markProjectSandboxStarted, runIssueValidator, type RunIssue } from "./lib/agentRun";
 import {
   findOwnedProject,
   findOwnedThread,
@@ -760,13 +760,6 @@ export const markAgentSessionCreated = mutation({
     return null;
   },
 });
-
-async function markProjectSandboxStarted(ctx: MutationCtx, thread: Doc<"threads">, now: number) {
-  const project = await findOwnedProject(ctx, thread.projectId, thread.authorId);
-  if (project && project.sandboxRuntimeStatus !== "started") {
-    await ctx.db.patch(project._id, { sandboxRuntimeStatus: "started", sandboxRuntimeCheckedAt: now });
-  }
-}
 
 export const markAgentSessionTurnStartedInternal = internalMutation({
   args: {

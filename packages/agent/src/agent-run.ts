@@ -7,9 +7,11 @@ import { buildSandboxAgentSetupContext, buildSandboxAgentSystemPrompt } from "./
 import { runWorkspaceSetup } from "./workspace-setup";
 
 const SANDBOX_KEEP_AWAKE_INTERVAL = Duration.seconds(30);
+const SANDBOX_KEEP_AWAKE_DEADLINE = Duration.seconds(10);
 
 const keepAwake = (sandbox: SandboxHandle) =>
   sandbox.keepAlive.pipe(
+    Effect.timeout(SANDBOX_KEEP_AWAKE_DEADLINE),
     Effect.catch((error) => Effect.logWarning("Could not keep the sandbox awake", error)),
     Effect.repeat(Schedule.spaced(SANDBOX_KEEP_AWAKE_INTERVAL)),
     Effect.forkScoped,

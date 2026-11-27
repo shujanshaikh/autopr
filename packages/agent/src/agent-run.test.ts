@@ -161,4 +161,17 @@ describe("makeAgentRun", () => {
       expect(pings).toBe(11);
     }).pipe(Effect.provide(sessionWith({}, undefined, undefined, keepAlive).layer));
   });
+
+  it.effect("does not let a stalled ping hold the next one past the idle window", () => {
+    let pings = 0;
+    const keepAlive = Effect.suspend(() => {
+      pings += 1;
+      return pings === 1 ? Effect.never : Effect.void;
+    });
+    return Effect.gen(function* () {
+      yield* makeAgentRun({ provider: "daytona", workDir: WORK_DIR }, tools, prompt);
+      yield* advance(60_000, 5_000);
+      expect(pings).toBe(2);
+    }).pipe(Effect.provide(sessionWith({}, undefined, undefined, keepAlive).layer));
+  });
 });
