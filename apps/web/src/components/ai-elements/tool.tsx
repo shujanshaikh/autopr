@@ -30,7 +30,7 @@ import {
 import { computerContentOutputToContentDetails } from "#/lib/chat-messages";
 import { fetchJson } from "#/lib/fetch-json";
 import { FileTypeIcon, pathParts } from "#/lib/file-type-icon";
-import { isRecord } from "@autopr/shared/is-record";
+import { Predicate } from "effect";
 import {
   computerRecordingLabel,
   languageFromPathOrCode,
@@ -830,7 +830,7 @@ function StreamingCodePreview({
 }
 
 function writeContentFromInput(input: unknown): string | null {
-  if (!isRecord(input) || typeof input.content !== "string") {
+  if (!Predicate.isObject(input) || typeof input.content !== "string") {
     return null;
   }
 
@@ -838,7 +838,7 @@ function writeContentFromInput(input: unknown): string | null {
 }
 
 function pathFromToolInput(input: unknown): string | undefined {
-  if (!isRecord(input) || typeof input.path !== "string") {
+  if (!Predicate.isObject(input) || typeof input.path !== "string") {
     return undefined;
   }
 
@@ -846,12 +846,12 @@ function pathFromToolInput(input: unknown): string | undefined {
 }
 
 function editPreviewsFromInput(input: unknown) {
-  if (!isRecord(input) || !Array.isArray(input.edits)) {
+  if (!Predicate.isObject(input) || !Array.isArray(input.edits)) {
     return [];
   }
 
   return input.edits.flatMap((edit, index) => {
-    if (!isRecord(edit)) {
+    if (!Predicate.isObject(edit)) {
       return [];
     }
 
@@ -939,7 +939,7 @@ export const ToolInput = ({
     );
   }
 
-  const asRecord = isRecord(input) ? input : null;
+  const asRecord = Predicate.isObject(input) ? input : null;
   const useKv = asRecord && isShallowDisplayable(asRecord);
 
   return (

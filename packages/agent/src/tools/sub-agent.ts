@@ -35,20 +35,6 @@ export interface SubAgentToolOptions {
   run: (task: SubAgentInput) => Effect.Effect<SubAgentRunResult, SubAgentError>;
 }
 
-/** A Promise sub-agent runner. `abortSignal` fires when the parent turn stops waiting. */
-export interface SubAgentTask extends SubAgentInput {
-  abortSignal?: AbortSignal;
-}
-export type RunSubAgent = (task: SubAgentTask) => Promise<SubAgentRunResult>;
-
-/** Adapts a Promise runner to `SubAgentToolOptions.run`. */
-export function subAgentRunner(run: RunSubAgent): SubAgentToolOptions["run"] {
-  return (task) => Effect.tryPromise({
-    try: (abortSignal) => run({ ...task, abortSignal }),
-    catch: (cause) => new SubAgentError({ message: cause instanceof Error ? cause.message : String(cause), cause }),
-  });
-}
-
 /** Delegates bounded tasks to isolated agents, at most four at a time per tool. */
 export const makeSubAgentTool = Effect.fn("makeSubAgentTool")(function* (options: SubAgentToolOptions) {
   const slots = yield* Semaphore.make(MAX_CONCURRENT_SUB_AGENTS);

@@ -4,7 +4,7 @@ import type { DynamicToolUIPart, ToolUIPart } from "ai";
 import type { BundledLanguage } from "shiki";
 
 import { computerContentOutputToContentDetails } from "#/lib/chat-messages";
-import { isRecord } from "@autopr/shared/is-record";
+import { Predicate } from "effect";
 
 export type ToolPart = ToolUIPart | DynamicToolUIPart;
 
@@ -110,7 +110,7 @@ export function languageFromPathOrCode(path: unknown, code: string): BundledLang
 }
 
 function computerActionTypes(input: unknown): string[] {
-  if (!isRecord(input)) {
+  if (!Predicate.isObject(input)) {
     return [];
   }
 
@@ -118,7 +118,7 @@ function computerActionTypes(input: unknown): string[] {
 
   if (Array.isArray(input.actions)) {
     for (const action of input.actions) {
-      if (isRecord(action) && typeof action.type === "string") {
+      if (Predicate.isObject(action) && typeof action.type === "string") {
         actionTypes.push(action.type);
       }
     }

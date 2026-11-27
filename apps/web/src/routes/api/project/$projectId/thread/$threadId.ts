@@ -11,7 +11,6 @@ import { Effect, Option, Redacted, Schema } from "effect";
 import {
   ApiError,
   decodeBody,
-  edge,
   failureCause,
   flatErrorResponse,
   loadThread,
@@ -26,6 +25,7 @@ import {
 } from "#/lib/api-route-server";
 import { findDemoRecordingMetadataInParts, type StoredMessageRow } from "#/lib/chat-messages";
 import { ConvexServer } from "#/lib/convex-server";
+import { TextGenerationError } from "#/lib/generate-codex-text";
 import { generateBranchName, generateThreadTitle } from "#/lib/generated-git-metadata";
 import { GithubApi, type GithubOAuthPullRequest } from "#/lib/github-api";
 import { currentUserGithubToken, GithubApp, safeErrorMessage } from "#/lib/github-oauth-server";
@@ -227,11 +227,11 @@ const generateTitle = Effect.fn("generateThreadTitle")(function* (
   const metadataRequest = () => new Request(request.url, { headers: new Headers(request.headers) });
   const metadataContext = { projectId: project.projectId, threadId };
   const title = shouldGenerateTitle
-    ? yield* edge(() => generateThreadTitle({
+    ? yield* generateThreadTitle({
         ...metadataContext,
         request: metadataRequest(),
         message: message.slice(0, MAX_THREAD_TITLE_MESSAGE_LENGTH),
-      }))
+      })
     : thread.title;
   const updated = regenerating
     ? yield* convex.mutation(api.threads.updateRegeneratedTitle, { threadId, title, expectedTitle: thread.title })
@@ -246,7 +246,7 @@ const generateTitle = Effect.fn("generateThreadTitle")(function* (
   const sandbox = yield* Effect.option(readySandbox(project));
   if (Option.isNone(sandbox)) return Response.json({ title, updated });
 
-  const preferredBranch = yield* edge(() => generateBranchName({ ...metadataContext, request: metadataRequest(), message }));
+  const preferredBranch = yield* generateBranchName({ ...metadataContext, request: metadataRequest(), message });
   const branch = yield* Effect.scoped(Effect.gen(function* () {
     yield* threadGitLock(threadId, "rename_branch");
     const currentThread = yield* convex.query(api.threads.get, { threadId });
@@ -286,8 +286,9 @@ function titleFailure(error: unknown) {
   if (cause instanceof ThreadGitMutationConflictError) {
     return new ApiError({ status: 425, code: "GIT_OPERATION_CONFLICT", message: cause.message });
   }
-  const status = APICallError.isInstance(cause) && cause.statusCode && cause.statusCode >= 400 && cause.statusCode <= 599
-    ? cause.statusCode
+  const upstream = cause instanceof TextGenerationError ? cause.cause : cause;
+  const status = APICallError.isInstance(upstream) && upstream.statusCode && upstream.statusCode >= 400 && upstream.statusCode <= 599
+    ? upstream.statusCode
     : 500;
   return toApiError(error, { status, code: "TITLE_GENERATION_FAILED", message: "Could not generate the thread title." });
 }

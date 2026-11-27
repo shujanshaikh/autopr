@@ -1,14 +1,19 @@
-import type { SandboxToolsSettings } from "@autopr/agent";
-import { beforeEach, describe, expect, it, vi } from "vite-plus/test";
+import { it } from "@effect/vitest";
+import { Effect } from "effect";
+import { beforeEach, describe, expect, vi } from "vite-plus/test";
 
-const mocks = vi.hoisted(() => ({ createSandboxTools: vi.fn() }));
+import type { SubAgentToolOptions } from "@autopr/agent";
+
+const mocks = vi.hoisted(() => ({ makeSandboxTools: vi.fn() }));
 
 vi.mock("@autopr/agent", async (original) => ({
   ...await original<typeof import("@autopr/agent")>(),
-  createSandboxTools: mocks.createSandboxTools,
+  makeSandboxTools: mocks.makeSandboxTools,
 }));
 
-import { createAgentTurnTools, type AgentTurnContext } from "./agent-turn";
+import { SubAgentError } from "@autopr/agent";
+
+import { makeAgentTurnTools, type AgentTurnContext } from "./agent-turn";
 
 const context: AgentTurnContext = {
   projectId: "project-1",
@@ -26,39 +31,42 @@ const context: AgentTurnContext = {
   },
 };
 
-function builtSettings(): SandboxToolsSettings {
-  return mocks.createSandboxTools.mock.calls.at(-1)?.[1];
+/** The settings the last `makeSandboxTools` call built the tools with. */
+function builtSettings(): { computer?: unknown; subAgent?: false | SubAgentToolOptions } {
+  return mocks.makeSandboxTools.mock.calls.at(-1)?.[1];
 }
 
-describe("createAgentTurnTools", () => {
+/** `makeSandboxTools` is mocked, so nothing reads the sandbox services it requires. */
+const withMockedSandbox = <A, E, R>(effect: Effect.Effect<A, E, R>) => effect as Effect.Effect<A, E>;
+
+describe("makeAgentTurnTools", () => {
   beforeEach(() => {
     vi.clearAllMocks();
-    mocks.createSandboxTools.mockResolvedValue({});
+    mocks.makeSandboxTools.mockReturnValue(Effect.succeed({}));
   });
 
-  it("refuses sub-agent calls until the turn binds a runner", async () => {
-    const turnTools = await createAgentTurnTools(context);
+  it.effect("refuses sub-agent calls until the turn binds a runner", () => withMockedSandbox(Effect.gen(function* () {
+    const turnTools = yield* makeAgentTurnTools(context);
     const subAgent = builtSettings().subAgent;
     if (!subAgent) throw new Error("expected a sub-agent tool");
     const task = { description: "Inspect parser", prompt: "Inspect parser.ts" };
 
-    await expect(subAgent.run(task)).rejects.toThrow("before the parent agent runtime was ready");
+    expect(yield* Effect.flip(subAgent.run(task))).toBeInstanceOf(SubAgentError);
 
-    const run = vi.fn().mockResolvedValue({ output: "done", stepCount: 1 });
-    turnTools.bindSubAgent(run);
-    await expect(subAgent.run(task)).resolves.toEqual({ output: "done", stepCount: 1 });
-  });
+    yield* turnTools.bindSubAgent(() => Effect.succeed({ output: "done", stepCount: 1 }));
+    expect(yield* subAgent.run(task)).toEqual({ output: "done", stepCount: 1 });
+  })));
 
-  it("allows recording only in demo mode", async () => {
-    await createAgentTurnTools(context);
+  it.effect("allows recording only in demo mode", () => withMockedSandbox(Effect.gen(function* () {
+    yield* makeAgentTurnTools(context);
     expect(builtSettings().computer).toEqual({ recordingEnabled: true });
 
-    await createAgentTurnTools({ ...context, demoEnabled: false });
+    yield* makeAgentTurnTools({ ...context, demoEnabled: false });
     expect(builtSettings().computer).toEqual({ recordingEnabled: false });
-  });
+  })));
 
-  it("leaves out tools the thread disables", async () => {
-    await createAgentTurnTools({ ...context, computerUseEnabled: false, subAgentsEnabled: false });
+  it.effect("leaves out tools the thread disables", () => withMockedSandbox(Effect.gen(function* () {
+    yield* makeAgentTurnTools({ ...context, computerUseEnabled: false, subAgentsEnabled: false });
     expect(builtSettings()).toMatchObject({ computer: false, subAgent: false });
-  });
+  })));
 });

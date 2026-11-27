@@ -3,7 +3,7 @@ import type { ToolExecutionOptions } from "ai";
 import { Deferred, Effect, Fiber } from "effect";
 import { vi } from "vite-plus/test";
 
-import { makeSubAgentTool, SubAgentError, subAgentInputSchema, subAgentRunner, type SubAgentRunResult } from "./sub-agent";
+import { makeSubAgentTool, subAgentInputSchema, type SubAgentRunResult } from "./sub-agent";
 
 const executionOptions: ToolExecutionOptions<Record<string, never>> = { toolCallId: "sub-agent-1", messages: [], context: {} };
 type Output = { content: string; details: Record<string, unknown> };
@@ -61,26 +61,3 @@ describe("sub-agent tool", () => {
   });
 });
 
-describe("subAgentRunner", () => {
-  it.effect("passes an abort signal that fires when the call is interrupted", () => Effect.gen(function* () {
-    let signal: AbortSignal | undefined;
-    const run = subAgentRunner(async (task) => {
-      signal = task.abortSignal;
-      return await new Promise<never>(() => undefined);
-    });
-
-    const fiber = yield* Effect.forkChild(run({ description: "Wait", prompt: "Wait forever" }));
-    yield* Effect.promise(() => vi.waitFor(() => expect(signal).toBeDefined()));
-    yield* Fiber.interrupt(fiber);
-
-    assert.isTrue(signal!.aborted);
-  }));
-
-  it.effect("keeps the runner's failure message", () => Effect.gen(function* () {
-    const error = yield* Effect.flip(subAgentRunner(async () => {
-      throw new Error("model unavailable");
-    })({ description: "Fail", prompt: "Fail" }));
-    assert.instanceOf(error, SubAgentError);
-    assert.strictEqual(error.message, "model unavailable");
-  }));
-});

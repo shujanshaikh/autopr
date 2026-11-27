@@ -1,6 +1,6 @@
 import type { UIMessage } from "ai";
 
-import { isRecord } from "@autopr/shared/is-record";
+import { Predicate } from "effect";
 
 const MAX_MODEL_TOOL_TEXT_CHARS = 2_000;
 const MAX_MODEL_DIFF_PATCH_CHARS = 60_000;
@@ -40,7 +40,7 @@ function compactLongText(value: unknown, fieldName: string): unknown {
 }
 
 function compactWriteInput(toolName: string, input: unknown): unknown {
-  if (!isRecord(input)) {
+  if (!Predicate.isObject(input)) {
     return input;
   }
 
@@ -51,14 +51,14 @@ function compactWriteInput(toolName: string, input: unknown): unknown {
 }
 
 function compactEditInput(input: unknown): unknown {
-  if (!isRecord(input) || !Array.isArray(input.edits)) {
+  if (!Predicate.isObject(input) || !Array.isArray(input.edits)) {
     return input;
   }
 
   return {
     ...input,
     edits: input.edits.map((edit, index) => {
-      if (!isRecord(edit)) {
+      if (!Predicate.isObject(edit)) {
         return edit;
       }
 
@@ -72,7 +72,7 @@ function compactEditInput(input: unknown): unknown {
 }
 
 function compactEditFileInput(input: unknown): unknown {
-  if (!isRecord(input)) {
+  if (!Predicate.isObject(input)) {
     return input;
   }
 
@@ -145,7 +145,7 @@ function compactDetailsForModel(
     }
   }
 
-  if (isRecord(details.diff)) {
+  if (Predicate.isObject(details.diff)) {
     next.diff = compactDiffForModel(details.diff, options);
   }
 
@@ -153,7 +153,7 @@ function compactDetailsForModel(
 }
 
 function isContentDetailsOutput(value: unknown): value is { content: string; details: Record<string, unknown> } {
-  return isRecord(value) && typeof value.content === "string" && isRecord(value.details);
+  return Predicate.isObject(value) && typeof value.content === "string" && Predicate.isObject(value.details);
 }
 
 function compactToolOutputValueForModel(
@@ -180,7 +180,7 @@ function compactToolResultOutputForModel(
     return output;
   }
 
-  if (isRecord(output) && "value" in output && typeof output.type === "string") {
+  if (Predicate.isObject(output) && "value" in output && typeof output.type === "string") {
     return {
       ...output,
       value: compactToolOutputValueForModel(toolName, output.value, options),
@@ -218,7 +218,7 @@ export function compactAssistantPartsForModel(parts: UIMessage["parts"]): UIMess
 }
 
 function compactPromptPart(part: unknown): unknown {
-  if (!isRecord(part)) {
+  if (!Predicate.isObject(part)) {
     return part;
   }
 
@@ -240,7 +240,7 @@ function compactPromptPart(part: unknown): unknown {
 }
 
 function compactPromptMessage(message: unknown): unknown {
-  if (!isRecord(message) || !Array.isArray(message.content)) {
+  if (!Predicate.isObject(message) || !Array.isArray(message.content)) {
     return message;
   }
 

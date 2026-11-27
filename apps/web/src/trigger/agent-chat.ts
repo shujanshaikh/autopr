@@ -1,16 +1,17 @@
 import { sandboxProviders } from "@autopr/config/sandbox-providers";
 import { api } from "@autopr/backend/convex/_generated/api";
 import { chat } from "@trigger.dev/sdk/ai";
-import { fetchAction } from "convex/nextjs";
 import { streamText, type UIMessage } from "ai";
+import { Effect, Schema } from "effect";
 import { z } from "zod";
 
+import { revokeAgentModelGrant } from "#/lib/agent-auth-runtime-server";
 import { compactPromptMessagesForModel } from "#/lib/agent-message-compaction";
 import {
   agentRunIssueFromError,
   displayAgentError,
 } from "#/lib/agent-run-issue";
-import { createAgentTurnTools, startAgentTurn, type AgentTurnTools } from "#/lib/agent-turn";
+import { makeAgentTurn, makeAgentTurnTools, type AgentTurnTools } from "#/lib/agent-turn";
 import type { AssistantUsageMetadata } from "#/lib/agent-usage";
 import {
   sanitizeAssistantPartsForPersistence,
@@ -18,7 +19,6 @@ import {
   toUIMessage,
   type StoredMessageRow,
 } from "#/lib/chat-messages";
-import { revokeAgentModelGrant } from "#/lib/legacy-worker-adapters";
 import { isAgentReasoningEffortSupported } from "@autopr/backend/convex/lib/agentModels";
 import { REASONING_EFFORTS } from "@autopr/backend/convex/lib/codexModels";
 import { GROK_REASONING_EFFORTS } from "@autopr/backend/convex/lib/grokModels";
@@ -26,11 +26,18 @@ import {
   AGENT_CHAT_TASK_ID,
   type AgentChatClientData,
 } from "#/lib/trigger-agent-contract";
-import { convexOptions } from "#/trigger/convex";
+import { AgentConvex } from "#/trigger/convex";
+import { WorkerRuntime } from "#/trigger/runtime";
 
 // Trigger.dev hands run() the tool set from the tools hook; this finds that set's sub-agent binding.
 const turnToolsBySet = new WeakMap<object, AgentTurnTools>();
 
+/** The chat turn's trusted context is missing, belongs to another chat, or lost its tools. */
+export class AgentChatContextError extends Schema.TaggedError<AgentChatContextError>()("AgentChatContextError", {
+  message: Schema.String,
+}) {}
+
+// Trigger.dev consumes this schema itself, so it stays zod.
 const agentChatClientDataSchema = z.object({
   projectId: z.string().min(1),
   threadId: z.string().min(1),
@@ -84,16 +91,10 @@ const turnState = chat.local<{
   usageMetadata?: AssistantUsageMetadata;
 }>({ id: "autopr-agent-turn" });
 
-function requireClientData(
-  clientData: AgentChatClientData | undefined,
-  chatId: string,
-): AgentChatClientData {
-  if (!clientData || clientData.threadId !== chatId) {
-    throw new Error("The authenticated agent context does not match this chat session.");
-  }
-
-  return clientData;
-}
+const requireClientData = (clientData: AgentChatClientData | undefined, chatId: string) =>
+  !clientData || clientData.threadId !== chatId
+    ? Effect.fail(new AgentChatContextError({ message: "The authenticated agent context does not match this chat session." }))
+    : Effect.succeed(clientData);
 
 export const agentChatTask = chat.agent({
   id: AGENT_CHAT_TASK_ID,
@@ -106,22 +107,18 @@ export const agentChatTask = chat.agent({
   onBoot: () => {
     turnState.init({});
   },
-  tools: async ({ chatId, clientData }) => {
-    const turnTools = await createAgentTurnTools(requireClientData(clientData, chatId));
+  tools: ({ chatId, clientData }) => WorkerRuntime.runPromise(Effect.gen(function* () {
+    const turnTools = yield* makeAgentTurnTools(yield* requireClientData(clientData, chatId));
     turnToolsBySet.set(turnTools.tools, turnTools);
     return turnTools.tools;
-  },
-  hydrateMessages: async ({ chatId, clientData, incomingMessages }) => {
-    const trusted = requireClientData(clientData, chatId);
-    const messages = await fetchAction(
-      api.messages.hydrateThreadFromAgentSession,
-      {
-        threadId: chatId,
-        persistenceToken: trusted.persistenceToken,
-        incomingMessages,
-      },
-      convexOptions(),
-    );
+  })),
+  hydrateMessages: ({ chatId, clientData, incomingMessages }) => WorkerRuntime.runPromise(Effect.gen(function* () {
+    const trusted = yield* requireClientData(clientData, chatId);
+    const messages = yield* AgentConvex.use((convex) => convex.action(api.messages.hydrateThreadFromAgentSession, {
+      threadId: chatId,
+      persistenceToken: trusted.persistenceToken,
+      incomingMessages,
+    }));
 
     return messages.flatMap((message: StoredMessageRow) => {
       const uiMessage = toUIMessage(message);
@@ -129,20 +126,16 @@ export const agentChatTask = chat.agent({
         ? [uiMessage]
         : [];
     });
-  },
-  onTurnStart: async ({ chatId, clientData, runId }) => {
-    const trusted = requireClientData(clientData, chatId);
+  })),
+  onTurnStart: ({ chatId, clientData, runId }) => WorkerRuntime.runPromise(Effect.gen(function* () {
+    const trusted = yield* requireClientData(clientData, chatId);
     turnState.usageMetadata = undefined;
-    await fetchAction(
-      api.threads.markAgentSessionTurnStartedFromAgent,
-      {
-        threadId: chatId,
-        persistenceToken: trusted.persistenceToken,
-        runId,
-      },
-      convexOptions(),
-    );
-  },
+    yield* AgentConvex.use((convex) => convex.action(api.threads.markAgentSessionTurnStartedFromAgent, {
+      threadId: chatId,
+      persistenceToken: trusted.persistenceToken,
+      runId,
+    }));
+  })),
   prepareMessages: ({ messages }) => compactPromptMessagesForModel(messages),
   uiMessageStreamOptions: {
     onError: displayAgentError,
@@ -155,7 +148,7 @@ export const agentChatTask = chat.agent({
       });
     }
   },
-  onTurnComplete: async ({
+  onTurnComplete: ({
     chatId,
     clientData,
     ctx,
@@ -164,8 +157,8 @@ export const agentChatTask = chat.agent({
     responseMessage,
     runId,
     stopped,
-  }) => {
-    const trusted = requireClientData(clientData, chatId);
+  }) => WorkerRuntime.runPromise(Effect.gen(function* () {
+    const trusted = yield* requireClientData(clientData, chatId);
     const persistedResponse: UIMessage | undefined = responseMessage
       ? {
           ...responseMessage,
@@ -176,35 +169,26 @@ export const agentChatTask = chat.agent({
           metadata: turnState.usageMetadata ?? responseMessage.metadata,
         }
       : undefined;
+    const issue = error ? yield* agentRunIssueFromError(error, runId, ctx.attempt.number) : undefined;
 
-    try {
-      await fetchAction(
-        api.messages.completeAgentSessionTurnFromAgent,
-        {
-          threadId: chatId,
-          persistenceToken: trusted.persistenceToken,
-          runId,
-          lastEventId,
-          responseMessage: persistedResponse,
-          issue: error
-            ? agentRunIssueFromError(error, runId, ctx.attempt.number)
-            : undefined,
-        },
-        convexOptions(),
-      );
-    } finally {
-      await revokeAgentModelGrant(trusted.model).catch((revokeError) => {
-        console.error("Failed to revoke the model credential grant", revokeError);
-      });
-    }
-  },
-  run: async ({ chatId, clientData, messages, signal, tools }) => {
-    const trusted = requireClientData(clientData, chatId);
+    yield* AgentConvex.use((convex) => convex.action(api.messages.completeAgentSessionTurnFromAgent, {
+      threadId: chatId,
+      persistenceToken: trusted.persistenceToken,
+      runId,
+      lastEventId,
+      responseMessage: persistedResponse,
+      issue,
+    })).pipe(Effect.ensuring(revokeAgentModelGrant(trusted.model).pipe(
+      Effect.catch((revokeError) => Effect.logError("Failed to revoke the model credential grant", revokeError)),
+    )));
+  })),
+  run: ({ chatId, clientData, messages, signal, tools }) => WorkerRuntime.runPromise(Effect.gen(function* () {
+    const trusted = yield* requireClientData(clientData, chatId);
     const turnTools = turnToolsBySet.get(tools);
     if (!turnTools) {
-      throw new Error("The sub-agent runtime is unavailable for this chat turn.");
+      return yield* new AgentChatContextError({ message: "The sub-agent runtime is unavailable for this chat turn." });
     }
-    const turn = await startAgentTurn({
+    const turn = yield* makeAgentTurn({
       context: trusted,
       turnTools,
       transport: "session",
@@ -215,9 +199,10 @@ export const agentChatTask = chat.agent({
     return streamText({
       ...chat.toStreamTextOptions({ tools }),
       ...turn.options,
+      // The AI SDK reports the turn's steps here, outside Effect.
       onEnd: ({ steps }) => {
-        turnState.usageMetadata = turn.usage(steps);
+        turnState.usageMetadata = WorkerRuntime.runSync(turn.usage(steps));
       },
     });
-  },
+  }), { signal }),
 });
