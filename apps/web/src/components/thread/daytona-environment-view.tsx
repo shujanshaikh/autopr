@@ -426,7 +426,7 @@ export function DaytonaEnvironmentDialog({ projectId, disabled = false }: Dayton
     <Dialog>
       <DialogTrigger
         disabled={disabled}
-        render={<Button type="button" variant="outline" size="sm" className="h-8 gap-2 font-mono text-[11px]" />}
+        render={<Button type="button" variant="ghost" size="sm" />}
       >
         <KeyRound className="size-3.5" aria-hidden="true" />
         Add env

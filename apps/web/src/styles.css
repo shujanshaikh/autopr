@@ -215,6 +215,34 @@
   min-height: 5.5rem;
 }
 
+.new-thread-dots {
+  --new-thread-dot: color-mix(in srgb, var(--foreground) 16%, transparent);
+}
+
+.dark .new-thread-dots {
+  --new-thread-dot: color-mix(in srgb, var(--foreground) 17%, transparent);
+}
+
+.new-thread-dots::before,
+.new-thread-dots::after {
+  position: absolute;
+  inset: 0;
+  background-image: radial-gradient(circle, var(--new-thread-dot) 0.8px, transparent 1.2px);
+  background-size: 6px 6px;
+  content: "";
+}
+
+.new-thread-dots::before {
+  mask-image: linear-gradient(to bottom, black, transparent 62%);
+  -webkit-mask-image: linear-gradient(to bottom, black, transparent 62%);
+}
+
+.new-thread-dots::after {
+  background-position: 3px 3px;
+  mask-image: radial-gradient(ellipse 70% 45% at 30% 0%, black, transparent);
+  -webkit-mask-image: radial-gradient(ellipse 70% 45% at 30% 0%, black, transparent);
+}
+
 .autopr-sub-agent-activity {
   border-color: color-mix(in srgb, var(--project-strong-line, var(--border)) 72%, transparent);
   background: color-mix(in srgb, var(--project-panel-soft, var(--card)) 88%, transparent);

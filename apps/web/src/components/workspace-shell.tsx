@@ -21,7 +21,9 @@ import {
 } from "@tanstack/react-query";
 import { useAction, useConvexAuth, useQuery } from "convex/react";
 import {
+  createContext,
   useCallback,
+  use,
   useMemo,
   useState,
   type ReactNode,
@@ -40,6 +42,11 @@ import type { GithubOAuthBranch, GithubOAuthRepository } from "#/lib/github-api"
 import { useGithubBranches } from "#/lib/github-branches";
 
 const EMPTY_REPOSITORIES: GithubOAuthRepository[] = [];
+const OpenCreateProjectContext = createContext<() => void>(() => undefined);
+
+export function useOpenCreateProject() {
+  return use(OpenCreateProjectContext);
+}
 const EMPTY_BRANCHES: GithubOAuthBranch[] = [];
 
 function WorkspaceCreateSandboxDialog({
@@ -217,7 +224,7 @@ export function WorkspaceShell({
 }: {
   activeProjectId?: string;
   activeThreadId?: string;
-  children?: ReactNode | ((props: { openCreateProject: () => void }) => ReactNode);
+  children?: ReactNode;
 }) {
   const navigate = useNavigate();
   const settingsParam = useSearch({ strict: false, select: (search): unknown => Reflect.get(search, "settings") });
@@ -292,9 +299,9 @@ export function WorkspaceShell({
         </div>
         <SidebarInset className="min-w-0 overflow-hidden">
           <div className="flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden">
-            {typeof children === "function"
-              ? children({ openCreateProject })
-              : children}
+            <OpenCreateProjectContext value={openCreateProject}>
+              {children}
+            </OpenCreateProjectContext>
           </div>
         </SidebarInset>
 

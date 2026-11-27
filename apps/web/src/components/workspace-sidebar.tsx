@@ -51,6 +51,7 @@ import {
   Pencil,
   Pin,
   PinOff,
+  Plus,
   RefreshCw,
   RotateCcw,
   Search,
@@ -463,6 +464,7 @@ export function WorkspaceSidebar({
   const [searchQuery, setSearchQuery] = useState("");
   const [settledVisibleCount, setSettledVisibleCount] = useState(SETTLED_INITIAL_COUNT);
   const [snoozedShelfExpanded, setSnoozedShelfExpanded] = useState(false);
+  const [settledExpanded, setSettledExpanded] = useState(false);
   const [showJumpHints, setShowJumpHints] = useState(false);
   const [renamingThreadId, setRenamingThreadId] = useState<string | null>(null);
   const [renamingTitle, setRenamingTitle] = useState("");
@@ -518,14 +520,14 @@ export function WorkspaceSidebar({
     [nowTimestamp, projectScopeId, searchQuery, threads],
   );
   const visibleSettled = useMemo(
-    () => settled.slice(0, settledVisibleCount),
-    [settled, settledVisibleCount],
+    () => settledExpanded ? settled.slice(0, settledVisibleCount) : [],
+    [settled, settledExpanded, settledVisibleCount],
   );
   const visibleSnoozed = useMemo(
     () => snoozedShelfExpanded ? snoozed : [],
     [snoozed, snoozedShelfExpanded],
   );
-  const hiddenSettledCount = Math.max(0, settled.length - visibleSettled.length);
+  const hiddenSettledCount = settledExpanded ? Math.max(0, settled.length - visibleSettled.length) : 0;
   const visibleThreads = useMemo(
     () => [...pinned, ...active, ...visibleSnoozed, ...visibleSettled],
     [active, pinned, visibleSettled, visibleSnoozed],
@@ -708,15 +710,11 @@ export function WorkspaceSidebar({
       type="button"
       onClick={onlyProjectId ? () => openNewThread(onlyProjectId) : undefined}
       disabled={!orderedProjects?.length}
-      className="flex h-9 w-full items-center gap-2.5 rounded-[6px] px-2.5 text-left text-[13px] font-medium text-sidebar-foreground/75 transition hover:bg-sidebar-accent hover:text-sidebar-foreground focus-visible:ring-1 focus-visible:ring-sidebar-ring/50 disabled:cursor-not-allowed disabled:opacity-35"
+      aria-label="New thread"
+      title="New thread"
+      className="inline-flex size-6 shrink-0 items-center justify-center rounded-[4px] text-sidebar-foreground/55 transition hover:bg-sidebar-accent hover:text-sidebar-foreground focus-visible:ring-1 focus-visible:ring-sidebar-ring/50 disabled:cursor-not-allowed disabled:opacity-35"
     >
-      <Pencil className="size-4 text-sidebar-foreground/45" aria-hidden="true" />
-      <span className="min-w-0 flex-1 truncate">New thread</span>
-      {scopedProject ? (
-        <span className="max-w-24 truncate font-mono text-[9px] uppercase tracking-[0.08em] text-sidebar-foreground/30">
-          {projectName(scopedProject.repoFullName)}
-        </span>
-      ) : null}
+      <Plus className="size-4" aria-hidden="true" />
     </button>
   );
 
@@ -796,7 +794,7 @@ export function WorkspaceSidebar({
           </div>
 
           <div className="flex min-h-0 flex-1 flex-col group-data-[collapsible=icon]:hidden">
-            <div className="shrink-0 space-y-1.5 px-3 pb-2 pt-3">
+            <div className="shrink-0 px-3 pb-2 pt-3">
               <div className="relative flex h-9 items-center rounded-[6px] transition focus-within:bg-sidebar-accent focus-within:ring-1 focus-within:ring-sidebar-ring/40">
                 <Search className="pointer-events-none absolute left-2.5 size-4 text-sidebar-foreground/45" aria-hidden="true" />
                 <input
@@ -838,22 +836,6 @@ export function WorkspaceSidebar({
                 )}
               </div>
 
-              {(orderedProjects?.length ?? 0) > 1 ? (
-                <DropdownMenu>
-                  <DropdownMenuTrigger render={newThreadButton} />
-                  <DropdownMenuContent align="start" className="w-64">
-                    {orderedProjects?.map((project) => (
-                      <DropdownMenuItem key={project.projectId} onClick={() => openNewThread(project.projectId)}>
-                        <Folder />
-                        <span className="min-w-0 truncate">{projectName(project.repoFullName)}</span>
-                        <span className="ml-auto truncate font-mono text-[9px] text-muted-foreground">
-                          <SandboxProviderLabel provider={project.sandboxProvider} />
-                        </span>
-                      </DropdownMenuItem>
-                    ))}
-                  </DropdownMenuContent>
-                </DropdownMenu>
-              ) : newThreadButton}
             </div>
 
             <div className="flex shrink-0 items-center gap-1.5 border-y border-sidebar-border/70 bg-sidebar-accent/20 px-2.5 py-2">
@@ -925,15 +907,15 @@ export function WorkspaceSidebar({
               </button>
             </div>
 
-            <div className="flex h-10 shrink-0 items-center gap-2 px-3">
-              <p className="min-w-0 flex-1 truncate font-mono text-[10px] font-medium uppercase tracking-[0.14em] text-sidebar-foreground/40">
-                {scopedProject ? `${projectName(scopedProject.repoFullName)} threads` : "All threads"}
-              </p>
-              {threads !== undefined ? (
-                <span className="font-mono text-[9px] tabular-nums text-sidebar-foreground/30">
-                  {pinned.length + active.length + snoozed.length + settled.length}
-                </span>
-              ) : null}
+            <div className="flex h-10 shrink-0 items-center gap-1.5 pl-4 pr-2.5">
+              <h2 className="min-w-0 flex-1 truncate text-[13px] font-medium text-sidebar-foreground">
+                Threads
+                {threads !== undefined ? (
+                  <span className="ml-1.5 font-mono text-[10px] font-normal tabular-nums text-sidebar-foreground/35">
+                    {pinned.length + active.length + snoozed.length + settled.length}
+                  </span>
+                ) : null}
+              </h2>
               {scopedProject ? (
                 <button
                   type="button"
@@ -945,6 +927,22 @@ export function WorkspaceSidebar({
                   <Trash2 className="size-3.5" aria-hidden="true" />
                 </button>
               ) : null}
+              {(orderedProjects?.length ?? 0) > 1 ? (
+                <DropdownMenu>
+                  <DropdownMenuTrigger render={newThreadButton} />
+                  <DropdownMenuContent align="start" className="w-64">
+                    {orderedProjects?.map((project) => (
+                      <DropdownMenuItem key={project.projectId} onClick={() => openNewThread(project.projectId)}>
+                        <Folder />
+                        <span className="min-w-0 truncate">{projectName(project.repoFullName)}</span>
+                        <span className="ml-auto truncate font-mono text-[9px] text-muted-foreground">
+                          <SandboxProviderLabel provider={project.sandboxProvider} />
+                        </span>
+                      </DropdownMenuItem>
+                    ))}
+                  </DropdownMenuContent>
+                </DropdownMenu>
+              ) : newThreadButton}
             </div>
 
             <div className="minimal-scrollbar min-h-0 flex-1 overflow-y-auto px-2 pb-3">
@@ -960,7 +958,7 @@ export function WorkspaceSidebar({
                     Add project
                   </button>
                 </div>
-              ) : pinned.length + active.length + snoozed.length + visibleSettled.length === 0 ? (
+              ) : pinned.length + active.length + snoozed.length + settled.length === 0 ? (
                 <div className="mx-1 border border-dashed border-sidebar-border px-3 py-6 text-center">
                   <p className="text-[12px] text-sidebar-foreground/45">
                     {searchQuery.trim() ? "No matching threads." : scopedProject ? `No threads in ${projectName(scopedProject.repoFullName)} yet.` : "No threads yet."}
@@ -988,10 +986,7 @@ export function WorkspaceSidebar({
                   }))}
                   {pinned.length > 0 && active.length > 0 ? (
                     <li aria-hidden="true" className="list-none">
-                      <div className="mb-1 mt-3 flex items-center gap-2 px-2.5">
-                        <span className="text-[10px] font-medium uppercase tracking-[0.12em] text-sidebar-foreground/30">Threads</span>
-                        <span className="h-px flex-1 bg-sidebar-border/60" />
-                      </div>
+                      <div className="mx-2.5 mb-1 mt-3 h-px bg-sidebar-border/60" />
                     </li>
                   ) : null}
                   {active.map((thread, index) => {
@@ -1034,12 +1029,22 @@ export function WorkspaceSidebar({
                         : undefined,
                     });
                   })}
-                  {visibleSettled.length > 0 ? (
-                    <li aria-hidden="true" className="list-none">
-                      <div className="mb-1 mt-3 flex items-center gap-2 px-2.5">
-                        <span className="text-[10px] font-medium uppercase tracking-[0.12em] text-sidebar-foreground/30">Settled</span>
-                        <span className="h-px flex-1 bg-sidebar-border/60" />
-                      </div>
+                  {settled.length > 0 ? (
+                    <li className="list-none">
+                      <button
+                        type="button"
+                        onClick={() => setSettledExpanded((expanded) => !expanded)}
+                        aria-expanded={settledExpanded}
+                        className="mt-3 flex h-7 w-full items-center gap-1.5 rounded-[6px] px-2.5 text-left text-[12px] text-sidebar-foreground/45 transition hover:bg-sidebar-accent/60 hover:text-sidebar-foreground focus-visible:ring-1 focus-visible:ring-sidebar-ring/50"
+                      >
+                        {settledExpanded ? (
+                          <ChevronDown className="size-3" aria-hidden="true" />
+                        ) : (
+                          <ChevronRight className="size-3" aria-hidden="true" />
+                        )}
+                        <span>Settled</span>
+                        <span className="font-mono text-[10px] tabular-nums text-sidebar-foreground/30">{settled.length}</span>
+                      </button>
                     </li>
                   ) : null}
                   {visibleSettled.map((thread, index) => {

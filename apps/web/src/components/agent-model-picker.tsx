@@ -23,6 +23,10 @@ import {
   getAgentContextLimit,
   type AgentModelOption,
 } from "@autopr/backend/convex/lib/agentModels";
+import {
+  formatReasoningEffort,
+  type CodexReasoningEffort,
+} from "@autopr/backend/convex/lib/codexModels";
 
 const PROVIDER_DETAILS = {
   "openai-codex": {
@@ -42,6 +46,7 @@ export function AgentModelPicker({
   disabled = false,
   compact = false,
   triggerClassName,
+  reasoning,
 }: {
   models: readonly AgentModelOption[];
   value: string;
@@ -49,6 +54,11 @@ export function AgentModelPicker({
   disabled?: boolean;
   compact?: boolean;
   triggerClassName?: string;
+  reasoning?: {
+    efforts: readonly CodexReasoningEffort[];
+    value: CodexReasoningEffort | undefined;
+    onValueChange: (value: CodexReasoningEffort) => void;
+  };
 }) {
   const selectedModel = models.find((model) => model.key === value);
   const availableProviders = AGENT_PROVIDERS.filter((provider) =>
@@ -65,6 +75,9 @@ export function AgentModelPicker({
     ? models.filter((model) => model.provider === activeProvider)
     : [];
   const selectedLabel = formatAgentModelLabel(selectedModel);
+  const reasoningLabel = reasoning?.value && reasoning.efforts.length > 0
+    ? formatReasoningEffort(reasoning.value)
+    : undefined;
 
   function handleOpenChange(nextOpen: boolean) {
     setOpen(nextOpen);
@@ -88,7 +101,7 @@ export function AgentModelPicker({
       <PopoverTrigger
         type="button"
         disabled={disabled}
-        aria-label={`Choose model, currently ${selectedLabel}`}
+        aria-label={`Choose model, currently ${selectedLabel}${reasoningLabel ? ` with ${reasoningLabel} reasoning` : ""}`}
         className={cn(
           "group/model-trigger inline-flex min-w-0 shrink items-center gap-1.5 rounded-[10px] text-muted-foreground transition-colors outline-none hover:bg-muted/65 hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring/45 disabled:cursor-not-allowed disabled:opacity-45",
           compact ? "h-7 max-w-44 px-1.5 text-xs font-medium" : "h-8 max-w-52 px-2 text-sm font-semibold",
@@ -97,6 +110,7 @@ export function AgentModelPicker({
       >
         <ProviderLogo provider={selectedModel?.provider} className="size-4 shrink-0" />
         <span className="min-w-0 truncate">{selectedLabel}</span>
+        {reasoningLabel ? <span className="shrink-0 text-muted-foreground/70">{reasoningLabel}</span> : null}
         <ChevronDown
           className="size-3.5 shrink-0 opacity-60 transition-transform group-aria-expanded/model-trigger:rotate-180"
           aria-hidden="true"
@@ -107,9 +121,9 @@ export function AgentModelPicker({
         align="start"
         side="top"
         sideOffset={8}
-        className="h-80 w-[min(23rem,calc(100vw-1.5rem))] overflow-hidden rounded-[var(--radius-xl)] p-0 shadow-xl"
+        className="flex h-80 w-[min(23rem,calc(100vw-1.5rem))] flex-col overflow-hidden rounded-[var(--radius-xl)] p-0 shadow-xl"
       >
-        <div className="flex size-full min-h-0">
+        <div className="flex min-h-0 w-full flex-1">
           <div className="w-16 shrink-0 border-r border-border/70 bg-muted/35 p-1.5">
             <div className="flex h-full flex-col gap-1" role="group" aria-label="Model providers">
               {availableProviders.map((provider) => {
@@ -191,6 +205,27 @@ export function AgentModelPicker({
             </CommandList>
           </Command>
         </div>
+        {reasoning && reasoning.efforts.length > 0 ? (
+          <div
+            role="radiogroup"
+            aria-label="Reasoning effort"
+            className="flex items-center gap-1 border-t border-border/70 px-2 py-1.5"
+          >
+            <span className="mr-auto pl-1 text-[11px] text-muted-foreground">Reasoning</span>
+            {reasoning.efforts.map((effort) => (
+              <button
+                key={effort}
+                type="button"
+                role="radio"
+                aria-checked={effort === reasoning.value}
+                onClick={() => reasoning.onValueChange(effort)}
+                className="h-6 rounded-md px-2 text-[11px] font-medium text-muted-foreground outline-none transition-colors hover:bg-muted hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring/45 aria-checked:bg-muted aria-checked:text-foreground"
+              >
+                {formatReasoningEffort(effort)}
+              </button>
+            ))}
+          </div>
+        ) : null}
       </PopoverContent>
     </Popover>
   );
