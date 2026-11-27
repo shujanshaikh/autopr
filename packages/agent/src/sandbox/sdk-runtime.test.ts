@@ -126,7 +126,24 @@ describe("SdkSandboxes", () => {
     assert.strictEqual(created.name, "autopr-project");
     assert.strictEqual(created.labels.project, "p1");
     assert.isUndefined(created.desktop);
-    assert.strictEqual((yield* created.attach).id, created.id);
+    const box = yield* created.attach;
+    assert.strictEqual(box.id, created.id);
+
+    // Native commands and files go straight to the provider's sandbox.
+    yield* created.nativeShell.writeFile("/tmp/auth/credential", "token");
+    assert.strictEqual(yield* Effect.promise(() => box.files.read("/tmp/auth/credential")), "token");
+    yield* created.nativeShell.removeDirectory("/tmp/auth");
+    assert.isFalse(yield* Effect.promise(() => box.files.exists("/tmp/auth")));
+    const run = vi.spyOn(box, "run").mockResolvedValue({
+      exitCode: null,
+      stdout: "partial",
+      stderr: "",
+      output: "partial",
+      timedOut: true,
+    } as never);
+    const result = yield* created.nativeShell.exec("pnpm build", { cwd: "/workspace", env: { CI: "1" }, timeoutSeconds: 30 });
+    assert.deepStrictEqual(result, { exitCode: 124, stdout: "partial", stderr: "", output: "partial" });
+    expect(run).toHaveBeenCalledWith("pnpm build", { cwd: "/workspace", env: { CI: "1" }, timeoutMs: 30_000 });
     assert.strictEqual((yield* sdk.inspect(target)).labels.project, "p1");
     assert.strictEqual((yield* sdk.inspect(target)).id, created.id);
     assert.deepStrictEqual(yield* sdk.status(target), { status: "started", rawState: "running" });

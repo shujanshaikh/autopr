@@ -233,19 +233,50 @@ describe("E2B sandbox handles", () => {
     );
   }).pipe(Effect.provide(testLayer)));
 
-  it.effect("turns the secret manifest into E2B secret references", () => Effect.gen(function* () {
+  it.effect("runs native commands with the secret manifest under the caller's env", () => Effect.gen(function* () {
     const sdk = sdkSandbox();
+    const { nativeShell } = yield* created(sdk);
     sdk.files.read.mockResolvedValueOnce(JSON.stringify({ API_TOKEN: "autopr-token", "BAD-NAME": "ignored" }));
-    const environment = yield* e2bCommandEnvironment(sdk as never);
+
+    const result = yield* nativeShell.exec("printenv", {
+      cwd: "/home/autopr/repo",
+      env: { LOCAL_FLAG: "yes" },
+      timeoutSeconds: 30,
+    });
+
     expect(sdk.files.read).toHaveBeenCalledWith(E2B_ENV_MANIFEST);
     expect(mocks.fill).toHaveBeenCalledWith("autopr-token");
-    assert.deepStrictEqual(environment, { API_TOKEN: "secret:autopr-token" });
-  }));
+    expect(sdk.commands.run).toHaveBeenCalledWith("printenv", {
+      cwd: "/home/autopr/repo",
+      envs: { API_TOKEN: "secret:autopr-token", LOCAL_FLAG: "yes" },
+      timeoutMs: 30_000,
+    });
+    assert.deepStrictEqual(result, { exitCode: 0, stdout: "ok", stderr: "", output: "ok" });
+  }).pipe(Effect.provide(testLayer)));
 
-  it.effect("fails instead of dropping environment variables when the manifest cannot be read", () => Effect.gen(function* () {
+  it.effect("does not run a command without its environment when the manifest cannot be read", () => Effect.gen(function* () {
     const sdk = sdkSandbox("manifest-failure-e2b");
+    const { nativeShell } = yield* created(sdk);
     sdk.files.read.mockRejectedValueOnce(new Error("connection lost"));
-    const error = yield* Effect.flip(e2bCommandEnvironment(sdk as never));
+
+    const error = yield* Effect.flip(nativeShell.exec("pnpm build"));
+
     expect(error.message).toContain("connection lost");
+    expect(sdk.commands.run).not.toHaveBeenCalled();
+  }).pipe(Effect.provide(testLayer)));
+
+  it.effect("writes and removes files through E2B's file API", () => Effect.gen(function* () {
+    const sdk = sdkSandbox();
+    const { nativeShell } = yield* created(sdk);
+    yield* nativeShell.writeFile("/tmp/askpass/helper", "#!/bin/sh");
+    yield* nativeShell.removeDirectory("/tmp/askpass");
+    expect(sdk.files.write).toHaveBeenCalledWith("/tmp/askpass/helper", "#!/bin/sh");
+    expect(sdk.files.remove).toHaveBeenCalledWith("/tmp/askpass");
+  }).pipe(Effect.provide(testLayer)));
+
+  it.effect("reads a manifest without entries as no environment", () => Effect.gen(function* () {
+    const sdk = sdkSandbox();
+    sdk.files.read.mockResolvedValueOnce(JSON.stringify({ "BAD-NAME": "ignored" }));
+    assert.isUndefined(yield* e2bCommandEnvironment(sdk as never));
   }));
 });

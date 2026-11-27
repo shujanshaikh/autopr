@@ -49,7 +49,7 @@ function testLayer(env: Record<string, string> = {}) {
     Layer.provide(Layer.succeed(DaytonaClient, Effect.succeed(client as unknown as Daytona))),
     Layer.provide(testConfig(env)),
   );
-  return Sandboxes.layerNoDeps.pipe(Layer.provide(Layer.mergeAll(
+  return Sandboxes.layerNoDeps.pipe(Layer.provideMerge(Layer.mergeAll(
     daytona,
     Layer.succeed(E2BSandboxes, E2BSandboxes.of({ ...fakeDriver(), info: () => Effect.succeedNone })),
     Layer.succeed(SdkSandboxes, SdkSandboxes.of(fakeDriver())),
@@ -102,6 +102,20 @@ describe("Sandboxes on Daytona", () => {
     assert.strictEqual(connection.sandbox.id, sandbox.id);
     expect(sandbox.start).toHaveBeenCalledTimes(1);
     expect(sandbox.updateNetworkSettings).toHaveBeenCalledWith({ domainAllowList: "" });
+  }).pipe(Effect.provide(testLayer())));
+
+  it.effect("hands out the started sandbox's own SDK object from the same start", () => Effect.gen(function* () {
+    vi.resetAllMocks();
+    const sandbox = daytonaSandbox("sandbox-native", { state: "stopped", domainAllowList: "" });
+    client.get.mockResolvedValue(sandbox);
+    const daytona = yield* DaytonaSandboxes;
+
+    const handle = yield* daytona.start({ provider: "daytona", sandboxId: sandbox.id });
+    assert.strictEqual(yield* daytona.startNative({ provider: "daytona", sandboxId: sandbox.id }), sandbox as never);
+
+    assert.strictEqual(handle.id, sandbox.id);
+    expect(client.get).toHaveBeenCalledTimes(1);
+    expect(sandbox.start).toHaveBeenCalledTimes(1);
   }).pipe(Effect.provide(testLayer())));
 
   it.effect("reads Daytona's stdout from result, or from artifacts when result is empty", () => Effect.gen(function* () {

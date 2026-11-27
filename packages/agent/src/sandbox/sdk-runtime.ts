@@ -172,7 +172,7 @@ function sdkHandle(provider: SdkSandboxProvider, box: Sandbox<unknown, Capabilit
         sdkCall(provider, box.id, () => box.run(command, {
           cwd: options.cwd,
           env: options.env,
-          timeoutMs: options.timeoutSeconds === undefined ? undefined : options.timeoutSeconds * 1_000,
+          timeoutMs: options.timeoutSeconds ? options.timeoutSeconds * 1_000 : undefined,
         })).pipe(Effect.map((result) => ({
           exitCode: result.exitCode ?? COMMAND_TIMEOUT_EXIT_CODE,
           stdout: result.stdout,

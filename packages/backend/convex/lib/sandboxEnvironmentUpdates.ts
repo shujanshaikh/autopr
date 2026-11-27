@@ -1,6 +1,6 @@
 "use node";
 
-import { DaytonaClient, E2B_ENV_MANIFEST, Sandboxes, type SandboxError } from "@autopr/agent/sandbox";
+import { DaytonaClient, DaytonaSandboxes, E2B_ENV_MANIFEST, Sandboxes, type SandboxError } from "@autopr/agent/sandbox";
 import { DaytonaNotFoundError } from "@daytona/sdk";
 import { Clock, Context, Effect, Layer, Predicate, Schema } from "effect";
 import { Secret } from "e2b";
@@ -115,20 +115,17 @@ export class SandboxEnvironmentUpdates extends Context.Service<SandboxEnvironmen
   ): Effect.Effect<{ importedCount: number; restarted: boolean }, EnvironmentUpdateFailure, ActionContext>;
   remove(authorId: string, projectId: string, envName: string): Effect.Effect<null, EnvironmentUpdateFailure, ActionContext>;
 }>()("@autopr/backend/SandboxEnvironmentUpdates") {
-  static readonly layer: Layer.Layer<SandboxEnvironmentUpdates, never, Sandboxes | E2BSecrets | DaytonaClient> =
+  static readonly layer: Layer.Layer<SandboxEnvironmentUpdates, never, Sandboxes | DaytonaSandboxes | E2BSecrets | DaytonaClient> =
     Layer.effect(SandboxEnvironmentUpdates, Effect.gen(function* () {
     const sandboxes = yield* Sandboxes;
+    const daytona = yield* DaytonaSandboxes;
     const secrets = yield* E2BSecrets;
     const daytonaClient = yield* DaytonaClient;
     const deleteDaytona = (secretId: string) =>
       deleteDaytonaSecret(secretId).pipe(Effect.provideService(DaytonaClient, daytonaClient));
 
     /** The started Daytona sandbox's own SDK object, which sets its env and secrets. */
-    const daytonaSandbox = Effect.fnUntraced(function* (sandboxId: string) {
-      yield* sandboxes.start({ provider: "daytona", sandboxId });
-      const client = yield* daytonaClient;
-      return yield* providerCall(() => client.get(sandboxId));
-    });
+    const daytonaSandbox = (sandboxId: string) => daytona.startNative({ provider: "daytona", sandboxId });
 
     /**
      * Runs an E2B environment update under the project's environment lock. E2B

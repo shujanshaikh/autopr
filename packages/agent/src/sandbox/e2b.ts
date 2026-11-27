@@ -388,7 +388,7 @@ function e2bShell(sdk: E2BSdkSandbox): NativeShell {
   return {
     exec: Effect.fnUntraced(function* (command, options = {}) {
       const envs = { ...yield* e2bCommandEnvironment(sdk), ...options.env };
-      const timeoutMs = options.timeoutSeconds === undefined ? undefined : options.timeoutSeconds * 1_000;
+      const timeoutMs = options.timeoutSeconds ? options.timeoutSeconds * 1_000 : undefined;
       const result = yield* runE2BCommand(sdk, command, { cwd: options.cwd, envs, timeoutMs });
       return { ...result, output: commandOutput(result.stdout, result.stderr) };
     }),

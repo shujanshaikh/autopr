@@ -61,7 +61,7 @@ const api = {
 const testLayer = Sandboxes.layerNoDeps.pipe(
   Layer.provide(Layer.mergeAll(
     E2BSandboxes.layerNoDeps.pipe(Layer.provide(Layer.succeed(E2BApi, api as unknown as E2BApi["Service"]))),
-    Layer.succeed(DaytonaSandboxes, DaytonaSandboxes.of(fakeDriver())),
+    Layer.mock(DaytonaSandboxes)(fakeDriver()),
     Layer.succeed(SdkSandboxes, SdkSandboxes.of(fakeDriver())),
   )),
   Layer.provide(testConfig()),
