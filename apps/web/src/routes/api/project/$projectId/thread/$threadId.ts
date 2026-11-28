@@ -25,7 +25,6 @@ import {
   NO_STORE_HEADERS,
   orApiError,
   persistedThreadWorkspace,
-  provisionedThread,
   resolveThreadWorkspace,
   runRoute,
   searchParams,
@@ -373,7 +372,7 @@ const act = Effect.fn("threadAction")(function* (request: Request, params: Threa
 
   const context = yield* Effect.gen(function* () {
     const loaded = yield* loadThread(params);
-    const thread = yield* provisionedThread(params.projectId, loaded.thread);
+    const { thread } = loaded;
     const sandbox = yield* threadSandbox(loaded.project, thread);
     yield* ConvexServer.use((convex) => convex.mutation(api.threads.reserveThreadSandbox, {
       threadId: thread.threadId,

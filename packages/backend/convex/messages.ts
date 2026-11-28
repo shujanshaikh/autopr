@@ -21,6 +21,7 @@ import { boundedRunIssue, endRun, messageRoleValidator, runIssueValidator, type 
 import { findOwnedProject, findOwnedThread, requireOwnedProject, requireOwnedThread, requireUserId } from "./lib/auth";
 import { ClientError, type ConvexFailure } from "./lib/errors";
 import { isGitLeaseActive } from "./lib/gitWorkflow";
+import { requireThreadMachineAvailable } from "./lib/threadMachine";
 import { agentRunMetricValidator, type AgentRunMetric } from "./lib/modelScorecard";
 import { r2, type R2Error, R2Storage, safeObjectKeySegment, SIGNED_URL_TTL_SECONDS, uploadedImageKey } from "./lib/r2";
 import { runDefaultAction } from "./lib/runtime";
@@ -506,6 +507,7 @@ export const createTurn = mutation({
     if (isGitLeaseActive(thread, now)) {
       throw new ConvexError({ code: "GIT_OPERATION_ACTIVE" });
     }
+    requireThreadMachineAvailable(thread);
     const { automatic } = args;
     if (automatic && (!thread.autopilot?.enabled || !thread.autopilot.handledWakeKeys.includes(automatic.wakeKey))) {
       throw new ConvexError({ code: "AUTOPILOT_WAKE_STALE" });

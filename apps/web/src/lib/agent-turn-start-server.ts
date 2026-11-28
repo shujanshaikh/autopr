@@ -40,13 +40,14 @@ export interface AgentTurnInput extends AgentChatClientInput {
 }
 
 const TurnConflictData = Schema.Struct({
-  code: Schema.Literals(["AGENT_RUN_ACTIVE", "GIT_OPERATION_ACTIVE", "AUTOPILOT_WAKE_STALE"]),
+  code: Schema.Literals(["AGENT_RUN_ACTIVE", "GIT_OPERATION_ACTIVE", "AUTOPILOT_WAKE_STALE", "THREAD_MACHINE_DELETING"]),
 });
 
 const turnConflictMessages = {
   AGENT_RUN_ACTIVE: "An agent run is already active for this thread.",
   GIT_OPERATION_ACTIVE: "A Git operation is running for this thread. Try again when it finishes.",
   AUTOPILOT_WAKE_STALE: "Autopilot no longer wants this turn.",
+  THREAD_MACHINE_DELETING: "This thread's machine is being deleted.",
 };
 
 const turnConflict = <E>(error: E) => {

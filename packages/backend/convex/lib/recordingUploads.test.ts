@@ -30,7 +30,7 @@ function setup(options: {
     previewUrl: () => Effect.succeed("https://33333-sandbox.proxy.test/token"),
   } as unknown as SandboxDesktop;
   const ctx = fakeActionCtx((name) => {
-    if (name === "projects:reserveSandboxForPreviewInternal") return { sandboxId: "sandbox-1", sandboxProvider: "daytona" };
+    if (name === "projects:touchSandboxForPreviewInternal") return { sandboxId: "sandbox-1", sandboxProvider: "daytona" };
     if (name === "recordingArtifacts:getForUploadInternal") return null;
     return options.mutation?.(name) ?? null;
   });
@@ -74,7 +74,7 @@ describe("recording upload", () => {
     yield* advancePolls(3);
     expect(yield* Fiber.join(fiber)).toEqual({ status: "uploaded", url: "https://r2.test/recordings/demo.mp4" });
     expect(get).toHaveBeenCalledTimes(3);
-    expect(mutationNames(ctx)[0]).toBe("projects:reserveSandboxForPreviewInternal");
+    expect(mutationNames(ctx)[0]).toBe("projects:touchSandboxForPreviewInternal");
     expect(ctx.runMutation.mock.calls[1]![1]).toMatchObject({ sizeBytes: 1_024, sourceFileName: "demo.mp4" });
   }));
 
@@ -106,7 +106,7 @@ describe("recording upload", () => {
     expect(stored).toEqual(["recordings/author-1/thread-1/recording-1.mp4"]);
     expect(deleted).toEqual(stored);
     expect(mutationNames(ctx)).toEqual([
-      "projects:reserveSandboxForPreviewInternal",
+      "projects:touchSandboxForPreviewInternal",
       "recordingArtifacts:markUploadingInternal",
       "recordingArtifacts:markUploadedInternal",
       "recordingArtifacts:markFailedInternal",

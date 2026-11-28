@@ -27,12 +27,6 @@ export interface ProjectBranchMetadata {
   defaultBranch?: string;
 }
 
-export interface GitWorktreeEntry {
-  path: string;
-  branch?: string;
-  headSha?: string;
-}
-
 export const MAX_BRANCH_LENGTH = 120;
 const MAX_SLUG_LENGTH = 72;
 
@@ -116,21 +110,6 @@ export function resolveThreadBaseBranch(
   return thread.baseBranch ?? projectCheckedOutBranch(project);
 }
 
-function pathSegment(value: string, fallback: string) {
-  return safeIdentifier(value, fallback).slice(0, 80);
-}
-
-export function createThreadWorktreePath(
-  repositoryPath: string,
-  repoName: string,
-  threadId: string,
-) {
-  const normalizedRepositoryPath = repositoryPath.replace(/\/+$/, "");
-  const lastSlash = normalizedRepositoryPath.lastIndexOf("/");
-  const sandboxDirectory = lastSlash > 0 ? normalizedRepositoryPath.slice(0, lastSlash) : "/home";
-  return `${sandboxDirectory}/.autopr/worktrees/${pathSegment(repoName, "repository")}/${pathSegment(threadId, "thread")}`;
-}
-
 export function resolveThreadWorkspaceMode(
   thread: Pick<ThreadBranchMetadata, "workspaceMode" | "featureBranch" | "worktreePath">,
 ): ThreadWorkspaceMode {
@@ -151,67 +130,11 @@ export function readyThreadWorktree(thread: ThreadBranchMetadata & {
   worktreeStatus?: WorktreeStatus;
   headSha?: string;
   upstreamBranch?: string;
+  sandboxId?: string;
 }) {
   const { baseBranch, featureBranch, worktreePath, headSha } = thread;
-  if (thread.worktreeStatus !== "ready" || !baseBranch || !featureBranch || !worktreePath || !headSha) return null;
+  if (thread.worktreeStatus !== "ready" || !thread.sandboxId || !baseBranch || !featureBranch || !worktreePath || !headSha) return null;
   return { baseBranch, featureBranch, worktreePath, headSha, upstreamBranch: thread.upstreamBranch };
-}
-
-export function parseGitWorktreeList(output: string): GitWorktreeEntry[] {
-  const entries: GitWorktreeEntry[] = [];
-  let current: GitWorktreeEntry | undefined;
-
-  for (const line of output.split(/\r?\n/)) {
-    if (line.startsWith("worktree ")) {
-      if (current) entries.push(current);
-      current = { path: line.slice("worktree ".length) };
-    } else if (current && line.startsWith("HEAD ")) {
-      current.headSha = line.slice("HEAD ".length);
-    } else if (current && line.startsWith("branch refs/heads/")) {
-      current.branch = line.slice("branch refs/heads/".length);
-    } else if (!line && current) {
-      entries.push(current);
-      current = undefined;
-    }
-  }
-
-  if (current) entries.push(current);
-  return entries;
-}
-
-export type WorktreeProvisionDecision =
-  | { kind: "ready"; path: string }
-  | { kind: "create-from-existing-branch"; path: string }
-  | { kind: "create-branch-and-worktree"; path: string }
-  | { kind: "conflict"; message: string };
-
-export function decideWorktreeProvision(options: {
-  entries: GitWorktreeEntry[];
-  desiredPath: string;
-  featureBranch: string;
-  branchExists: boolean;
-}): WorktreeProvisionDecision {
-  const atPath = options.entries.find((entry) => entry.path === options.desiredPath);
-  if (atPath) {
-    return atPath.branch === options.featureBranch
-      ? { kind: "ready", path: atPath.path }
-      : {
-          kind: "conflict",
-          message: `The thread worktree path is already attached to ${atPath.branch ?? "a detached checkout"}.`,
-        };
-  }
-
-  const forBranch = options.entries.find((entry) => entry.branch === options.featureBranch);
-  if (forBranch) {
-    return {
-      kind: "conflict",
-      message: `The thread branch is already attached to a different worktree at ${forBranch.path}.`,
-    };
-  }
-
-  return options.branchExists
-    ? { kind: "create-from-existing-branch", path: options.desiredPath }
-    : { kind: "create-branch-and-worktree", path: options.desiredPath };
 }
 
 export function assessWorktreeCleanup(statusPorcelain: string) {

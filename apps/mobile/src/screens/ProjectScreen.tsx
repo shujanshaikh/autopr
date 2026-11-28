@@ -258,7 +258,7 @@ export function ProjectScreen({ navigation, route }: Props) {
   const confirmRemoveThread = (threadId: string, title: string) => {
     Alert.alert(
       `Delete “${title}”?`,
-      "The conversation and its isolated worktree will be removed.",
+      "The conversation and its own machine, if it has one, will be removed.",
       [
         { text: "Cancel", style: "cancel" },
         {
@@ -380,7 +380,7 @@ export function ProjectScreen({ navigation, route }: Props) {
                   { color: workspaceMode === "worktree" ? theme.ink : theme.muted },
                 ]}
               >
-                {workspaceMode === "checkout" ? "Current checkout" : "New worktree"}
+                {workspaceMode === "checkout" ? "Shared machine" : "Own machine"}
               </Text>
             </Pressable>
             {userSettings?.demoRecordingExperimentEnabled && project.agentSettings?.computerUseEnabled !== false ? (

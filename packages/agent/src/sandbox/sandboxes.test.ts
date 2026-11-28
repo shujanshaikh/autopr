@@ -4,7 +4,7 @@ import { Effect, Exit, Fiber, Layer, Option } from "effect";
 import { TestClock } from "effect/testing";
 import { vi } from "vite-plus/test";
 
-import { advance, fakeDriver, flush, testConfig } from "../test/sandboxes";
+import { advance, fakeDriver, fakeHandle, flush, testConfig } from "../test/sandboxes";
 import { DaytonaClient, DaytonaSandboxes } from "./daytona";
 import { E2BSandboxes } from "./e2b";
 import { SandboxError } from "./errors";
@@ -134,39 +134,58 @@ describe("Sandboxes on Daytona", () => {
     }));
   }).pipe(Effect.provide(testLayer())));
 
-  it.effect("stops a Daytona container before taking a cold setup snapshot", () => Effect.gen(function* () {
-    vi.resetAllMocks();
-    const base = { ...daytonaSandbox("base", { state: "started" }), createSnapshot: vi.fn() };
-    base.stop.mockImplementation(async () => {
-      base.state = "stopped";
-    });
-    client.get.mockResolvedValue(base);
+  it.effect("snapshots any provider through its Sandbox SDK capability, and reports none without one", () => Effect.gen(function* () {
+    const snapshot = vi.fn(async () => ({ id: "sn_setup" }));
+    const sdk = (capabilities: string[]) => ({ capabilities: new Set(capabilities), snapshot }) as unknown as SdkSandboxHandle;
+    const machines: Record<string, SdkSandboxHandle> = { instabox: sdk(["pause", "snapshot"]), boat: sdk([]) };
+    const layer = Sandboxes.layerNoDeps.pipe(Layer.provide(Layer.mergeAll(
+      Layer.succeed(DaytonaSandboxes, DaytonaSandboxes.of({ ...fakeDriver(), startNative: () => Effect.die("unused") })),
+      Layer.succeed(E2BSandboxes, E2BSandboxes.of({ ...fakeDriver(), info: () => Effect.succeedNone })),
+      Layer.succeed(SdkSandboxes, SdkSandboxes.of(fakeDriver({
+        snapshotCapable: () => Effect.succeed(true),
+        start: ({ provider, sandboxId }) => Effect.succeed(fakeHandle({ provider, id: sandboxId, attach: Effect.succeed(machines[provider]!) })),
+      }))),
+    )));
 
-    const id = yield* Sandboxes.use((sandboxes) => sandboxes.snapshot({ provider: "daytona", sandboxId: "base" }, "autopr-setup-p1-1"));
+    const [instabox, boat] = yield* Sandboxes.use((sandboxes) => Effect.all([
+      sandboxes.snapshot({ provider: "instabox", sandboxId: "base-1" }),
+      sandboxes.snapshot({ provider: "boat", sandboxId: "base-2" }),
+    ])).pipe(Effect.provide(layer));
 
-    assert.strictEqual(id, "autopr-setup-p1-1");
-    expect(base.stop.mock.invocationCallOrder[0]).toBeLessThan(base.createSnapshot.mock.invocationCallOrder[0]!);
-  }).pipe(Effect.provide(testLayer())));
+    assert.strictEqual(instabox, "sn_setup");
+    assert.strictEqual(boat, undefined);
+    expect(snapshot).toHaveBeenCalledTimes(1);
+  }));
 
-  it.effect("forks the base machine and sets the fork's auto-delete", () => Effect.gen(function* () {
-    vi.resetAllMocks();
-    const forked = { ...daytonaSandbox("fork-1", { state: "started" }), setAutoDeleteInterval: vi.fn() };
-    const base = {
-      ...daytonaSandbox("base", { state: "started", domainAllowList: "" }),
-      snapshot: "autopr-vm",
-      fork: vi.fn(async () => forked),
-    };
-    client.get.mockResolvedValue(base);
-    client.snapshot.get.mockResolvedValue({ sandboxClass: "linux-vm" });
+  it.effect("stops a Daytona container before its cold snapshot, which Daytona only takes from a stopped sandbox", () => Effect.gen(function* () {
+    const steps: string[] = [];
+    const sdk = {
+      capabilities: new Set(["snapshot"]),
+      snapshot: vi.fn(async () => {
+        steps.push("snapshot");
+        return { id: "sdk-setup" };
+      }),
+    } as unknown as SdkSandboxHandle;
+    const layer = Sandboxes.layerNoDeps.pipe(Layer.provide(Layer.mergeAll(
+      Layer.succeed(DaytonaSandboxes, DaytonaSandboxes.of({
+        ...fakeDriver({
+          snapshotCapable: () => Effect.succeed(true),
+          start: ({ sandboxId }) => Effect.succeed(fakeHandle({ id: sandboxId, attach: Effect.succeed(sdk) })),
+          beforeSnapshot: () => Effect.sync(() => {
+            steps.push("stop");
+          }),
+        }),
+        startNative: () => Effect.die("unused"),
+      })),
+      Layer.succeed(E2BSandboxes, E2BSandboxes.of({ ...fakeDriver(), info: () => Effect.succeedNone })),
+      Layer.succeed(SdkSandboxes, SdkSandboxes.of(fakeDriver())),
+    )));
 
-    const handle = yield* Sandboxes.use((sandboxes) => sandboxes.fork({ provider: "daytona", sandboxId: "base" }, {
-      provider: "daytona", name: "thread-machine", autoDeleteMinutes: 20_160,
-    }));
+    const id = yield* Sandboxes.use((sandboxes) => sandboxes.snapshot({ provider: "daytona", sandboxId: "builder" })).pipe(Effect.provide(layer));
 
-    assert.strictEqual(Option.getOrThrow(handle).id, "fork-1");
-    expect(base.fork).toHaveBeenCalledWith({ name: "thread-machine" }, expect.any(Number));
-    expect(forked.setAutoDeleteInterval).toHaveBeenCalledWith(20_160);
-  }).pipe(Effect.provide(testLayer())));
+    assert.strictEqual(id, "sdk-setup");
+    assert.deepStrictEqual(steps, ["stop", "snapshot"]);
+  }));
 
   it.effect("hands out the started sandbox's own SDK object from the same start", () => Effect.gen(function* () {
     vi.resetAllMocks();

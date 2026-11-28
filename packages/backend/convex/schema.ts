@@ -21,7 +21,7 @@ import {
   sandboxSecretValidator,
   sandboxStatusValidator,
 } from "./lib/sandboxProvider";
-import { setupSnapshotValidator, threadSandboxSourceValidator, threadSandboxSyncValidator } from "./lib/threadMachine";
+import { setupSnapshotValidator } from "./lib/threadMachine";
 import { workspaceModeValidator, worktreeStatusValidator } from "./lib/threadWorktree";
 
 export default defineSchema({
@@ -59,7 +59,11 @@ export default defineSchema({
       expiresAt: v.number(),
     })),
     baseMachineLeases: v.optional(v.record(v.string(), v.number())),
-    setupSnapshot: v.optional(setupSnapshotValidator),
+    setupSnapshot: v.optional(v.object({
+      ...setupSnapshotValidator.fields,
+      baseBranch: v.optional(v.string()),
+      baseSha: v.optional(v.string()),
+    })),
     setupSnapshotCheckedAt: v.optional(v.number()),
     setupSnapshotBuild: v.optional(v.object({
       attemptId: v.string(),
@@ -193,7 +197,7 @@ export default defineSchema({
     worktreeError: v.optional(v.string()),
     worktreeUpdatedAt: v.optional(v.number()),
     worktreeProvisionAttemptId: v.optional(v.string()),
-    sandboxSource: v.optional(threadSandboxSourceValidator),
+    sandboxSource: v.optional(v.union(v.literal("snapshot"), v.literal("fork"))),
     sandboxId: v.optional(v.string()),
     sandboxProvider: v.optional(sandboxProviderValidator),
     sandboxRuntimeStatus: v.optional(sandboxRuntimeStatusValidator),
@@ -203,7 +207,7 @@ export default defineSchema({
       expiresAt: v.number(),
     })),
     sandboxSyncClaimedAt: v.optional(v.number()),
-    sandboxSync: v.optional(threadSandboxSyncValidator),
+    sandboxSync: v.optional(v.union(v.literal("base"), v.literal("restore"))),
     pullRequestStatus: v.optional(v.union(v.literal("idle"), v.literal("creating"), v.literal("created"), v.literal("failed"))),
     pullRequestUrl: v.optional(v.string()),
     pullRequestNumber: v.optional(v.number()),

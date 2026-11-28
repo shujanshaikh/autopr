@@ -87,6 +87,7 @@ export function fakeSandboxes(options: {
     fork: () => Effect.succeedNone,
     connect,
     session: () => notFaked("session"),
+    snapshotCapable: () => Effect.succeed(false),
     snapshot: () => notFaked("snapshot"),
     deleteSnapshot: () => notFaked("deleteSnapshot"),
     ...options.overrides,

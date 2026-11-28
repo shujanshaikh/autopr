@@ -20,6 +20,7 @@ import {
   openSandboxRepo,
   openStartedSandboxRepo,
   prepareCommit,
+  pullBranch,
   pushBranchIfNeeded,
   renameBranch,
 } from "./sandbox-git-server";
@@ -73,6 +74,7 @@ function fakeSandbox(reply: (command: string) => Reply = () => ({})) {
 
   const layer = (options: { connect?: boolean } = {}) => Layer.succeed(Sandboxes, Sandboxes.of({
     fork: () => Effect.succeedNone,
+    snapshotCapable: () => Effect.succeed(false),
     snapshot: () => refused("snapshot"),
     deleteSnapshot: () => refused("deleteSnapshot"),
     create: () => refused("create"),
@@ -200,6 +202,41 @@ describe("push", () => {
       const failure = yield* Effect.flip(pushBranchIfNeeded(yield* openWorktree, { githubToken: Redacted.make(token) }));
       assert.strictEqual(failure._tag, "SandboxGitCommandError");
       assert.notInclude(failure._tag === "SandboxGitCommandError" ? failure.diagnostics ?? "" : "", token);
+    }).pipe(Effect.provide(sandbox.layer()));
+  });
+});
+
+describe("pull request pushes", () => {
+  it.effect("record the pushed commit under a remote ref, so a thread machine knows it is on GitHub", () => {
+    const commit = "e".repeat(40);
+    let pushed = false;
+    const sandbox = fakeSandbox((command) => {
+      if (command === "git branch --show-current") return { stdout: "autopr/pr-7\n" };
+      if (command === "git rev-parse HEAD") return { stdout: `${commit}\n` };
+      if (command.startsWith("git ls-remote")) return { stdout: pushed ? `${commit}\trefs/heads/feature\n` : "" };
+      if (command.startsWith("git push")) pushed = true;
+      return {};
+    });
+    return Effect.gen(function* () {
+      yield* pushBranchIfNeeded(yield* openWorktree, {
+        githubToken: Redacted.make("token"),
+        target: { remoteUrl: "https://github.com/someone/widget.git", remoteBranch: "feature", canPush: true, isFork: true },
+      });
+      assert.include(sandbox.commands.map(({ command }) => command), `git update-ref 'refs/remotes/autopr-pushed/feature' '${commit}'`);
+    }).pipe(Effect.provide(sandbox.layer()));
+  });
+
+  it.effect("record a pulled head too, so pulled commits do not look unpushed", () => {
+    const sandbox = fakeSandbox((command) => command === "git branch --show-current" ? { stdout: "autopr/pr-7\n" } : {});
+    return Effect.gen(function* () {
+      yield* pullBranch(yield* openWorktree, {
+        branch: "autopr/pr-7",
+        githubToken: Redacted.make("token"),
+        target: { remoteUrl: "https://github.com/someone/widget.git", remoteBranch: "feature" },
+      });
+      const commands = sandbox.commands.map(({ command }) => command);
+      assert.include(commands, "git update-ref 'refs/remotes/autopr-pushed/feature' 'FETCH_HEAD'");
+      assert.isBelow(commands.indexOf("git update-ref 'refs/remotes/autopr-pushed/feature' 'FETCH_HEAD'"), commands.indexOf("git merge --ff-only 'FETCH_HEAD'"));
     }).pipe(Effect.provide(sandbox.layer()));
   });
 });

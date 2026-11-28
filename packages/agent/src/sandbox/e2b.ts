@@ -10,6 +10,7 @@ import {
   type SandboxInfo as E2BSandboxInfo,
   type SandboxOpts,
 } from "e2b";
+import { deleteSnapshot as deleteSdkSnapshot } from "@opencoredev/sandbox-sdk";
 import { e2b } from "@opencoredev/sandbox-sdk/e2b";
 import { Cache, Clock, Config, Context, DateTime, Duration, Effect, Exit, Layer, Option, Predicate, Schema, Semaphore } from "effect";
 
@@ -35,7 +36,7 @@ import type {
   SandboxRecordings,
   SandboxStatus,
 } from "./handle";
-import { attachNativeSandbox } from "./sdk-attach";
+import { attachNativeSandbox, sdkCall } from "./sdk-attach";
 import { E2B_SANDBOX_WORKDIR, SANDBOX_IDLE_MINUTES } from "./repo-path";
 import { shellQuote } from "./shell";
 
@@ -103,8 +104,6 @@ export class E2BApi extends Context.Service<E2BApi, {
   getInfo(sandboxId: string): Effect.Effect<E2BSandboxInfo, SandboxError>;
   pause(sandboxId: string): Effect.Effect<void, SandboxError>;
   kill(sandboxId: string): Effect.Effect<void, SandboxError>;
-  createSnapshot(sandboxId: string): Effect.Effect<string, SandboxError>;
-  deleteSnapshot(snapshotId: string): Effect.Effect<void, SandboxError>;
 }>()("@autopr/agent/sandbox/E2BApi") {
   static readonly layer = Layer.succeed(E2BApi, E2BApi.of({
     connect: (sandboxId, options) => e2bCall(sandboxId, () => E2BSdkSandbox.connect(sandboxId, options)),
@@ -121,12 +120,6 @@ export class E2BApi extends Context.Service<E2BApi, {
         E2BSdkSandbox.pause(sandboxId, { keepMemory: true, requestTimeoutMs: E2B_REQUEST_TIMEOUT_MS })).pipe(Effect.asVoid),
     kill: (sandboxId) =>
       e2bCall(sandboxId, () => E2BSdkSandbox.kill(sandboxId, { requestTimeoutMs: E2B_REQUEST_TIMEOUT_MS })).pipe(Effect.asVoid),
-    createSnapshot: (sandboxId) =>
-      e2bCall(sandboxId, () => E2BSdkSandbox.createSnapshot(sandboxId, { requestTimeoutMs: E2B_SNAPSHOT_TIMEOUT_MS })).pipe(
-        Effect.map((snapshot) => snapshot.snapshotId),
-      ),
-    deleteSnapshot: (snapshotId) =>
-      e2bCall(undefined, () => E2BSdkSandbox.deleteSnapshot(snapshotId, { requestTimeoutMs: E2B_REQUEST_TIMEOUT_MS })).pipe(Effect.asVoid),
   }));
 }
 
@@ -404,7 +397,7 @@ function e2bShell(sdk: E2BSdkSandbox): NativeShell {
 }
 
 function e2bAttach(sdk: E2BSdkSandbox, desktop: SandboxDesktop) {
-  return Effect.suspend(() => attachNativeSandbox("e2b", e2b(), sdk.sandboxId, {
+  return Effect.suspend(() => attachNativeSandbox("e2b", e2b({ requestTimeoutMs: E2B_SNAPSHOT_TIMEOUT_MS }), sdk.sandboxId, {
     user: "e2b",
     environment: () => Effect.runPromise(e2bCommandEnvironment(sdk).pipe(Effect.mapError(underlyingFailure))),
     files: {
@@ -512,10 +505,10 @@ export class E2BSandboxes extends Context.Service<E2BSandboxes, SandboxDriver & 
     return E2BSandboxes.of({
       create,
       fork,
-      snapshot: ({ sandboxId }) => api.createSnapshot(sandboxId).pipe(Effect.withSpan("E2BSandboxes.snapshot")),
+      snapshotCapable: () => Effect.succeed(true),
       deleteSnapshot: (_provider, snapshotId) =>
-        api.deleteSnapshot(snapshotId).pipe(
-          Effect.catchReason("SandboxError", "SandboxNotFound", () => Effect.void),
+        sdkCall("e2b", undefined, () => deleteSdkSnapshot(e2b(), snapshotId)).pipe(
+          Effect.asVoid,
           Effect.withSpan("E2BSandboxes.deleteSnapshot"),
         ),
       start: ({ sandboxId }) => Cache.get(connections, sandboxId).pipe(Effect.withSpan("E2BSandboxes.start")),

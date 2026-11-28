@@ -1,3 +1,4 @@
+import { hasCapability } from "@opencoredev/sandbox-sdk";
 import { Cache, Context, Duration, Effect, Exit, Layer, type Option } from "effect";
 
 import { Keyed } from "../internal/keyed";
@@ -6,7 +7,6 @@ import { E2BSandboxes } from "./e2b";
 import { underlyingFailure, SandboxError, SandboxProviderFailure } from "./errors";
 import type {
   CreateSandboxOptions,
-  NewSandboxOptions,
   SandboxDriver,
   SandboxHandle,
   SandboxSession,
@@ -16,6 +16,7 @@ import type {
   SdkSandboxHandle,
 } from "./handle";
 import type { SandboxProvider } from "./repo-path";
+import { sdkCall } from "./sdk-attach";
 import { SdkSandboxes } from "./sdk-runtime";
 
 const CONNECTION_CACHE = Duration.seconds(5);
@@ -28,8 +29,9 @@ export interface SandboxConnection {
 
 export class Sandboxes extends Context.Service<Sandboxes, {
   create(options: CreateSandboxOptions): Effect.Effect<SandboxHandle, SandboxError>;
-  fork(target: SandboxTarget, options?: NewSandboxOptions): Effect.Effect<Option.Option<SandboxHandle>, SandboxError>;
-  snapshot(target: SandboxTarget, name: string): Effect.Effect<string | undefined, SandboxError>;
+  fork(target: SandboxTarget): Effect.Effect<Option.Option<SandboxHandle>, SandboxError>;
+  snapshotCapable(provider: SandboxProvider): Effect.Effect<boolean>;
+  snapshot(target: SandboxTarget): Effect.Effect<string | undefined, SandboxError>;
   deleteSnapshot(provider: SandboxProvider, snapshotId: string): Effect.Effect<void, SandboxError>;
   start(target: SandboxTarget): Effect.Effect<SandboxHandle, SandboxError>;
   stop(target: SandboxTarget): Effect.Effect<void, SandboxError>;
@@ -110,9 +112,18 @@ export class Sandboxes extends Context.Service<Sandboxes, {
 
     return Sandboxes.of({
       create: (options) => create(options).pipe(Effect.withSpan("Sandboxes.create")),
-      fork: (target, options) =>
-        (driver(target.provider).fork?.(target, options) ?? Effect.succeedNone).pipe(Effect.withSpan("Sandboxes.fork")),
-      snapshot: (target, name) => driver(target.provider).snapshot(target, name).pipe(Effect.withSpan("Sandboxes.snapshot")),
+      fork: (target) => (driver(target.provider).fork?.(target) ?? Effect.succeedNone).pipe(Effect.withSpan("Sandboxes.fork")),
+      snapshotCapable: (provider) => driver(provider).snapshotCapable(provider),
+      snapshot: (target) => connect(target).pipe(
+        Effect.flatMap(({ sdk }) => Effect.flatMap(driver(target.provider).snapshotCapable(target.provider), (capable) =>
+          capable && hasCapability(sdk, "snapshot")
+            ? (driver(target.provider).beforeSnapshot?.(target).pipe(Effect.ensuring(forget(target))) ?? Effect.void).pipe(
+              Effect.andThen(sdkCall(target.provider, target.sandboxId, () => sdk.snapshot())),
+              Effect.map(({ id }): string | undefined => id),
+            )
+            : Effect.succeed(undefined))),
+        Effect.withSpan("Sandboxes.snapshot"),
+      ),
       deleteSnapshot: (provider, snapshotId) => driver(provider).deleteSnapshot(provider, snapshotId),
       start: (target) => driver(target.provider).start(target),
       stop: (target) => driver(target.provider).stop(target).pipe(Effect.ensuring(forget(target))),

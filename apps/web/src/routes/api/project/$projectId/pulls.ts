@@ -11,7 +11,6 @@ import {
   type ApiFallback,
   decodeBody,
   loadProject,
-  readySandbox,
   runRoute,
   searchParams,
   toApiError,
@@ -19,8 +18,7 @@ import {
 import { ConvexServer } from "#/lib/convex-server";
 import { summarizePullRequestChecks } from "#/lib/pull-request-ci";
 import { GithubApi, GithubApiError } from "#/lib/github-api";
-import { currentUserGithubToken, GithubApp, safeErrorMessage } from "#/lib/github-oauth-server";
-import { checkoutPullRequestWorktree, openSandboxRepo } from "#/lib/sandbox-git-server";
+import { currentUserGithubToken } from "#/lib/github-oauth-server";
 
 function pullRequestError(error: unknown, fallback: ApiFallback, conflictStatuses: readonly number[] = []) {
   if (!(error instanceof GithubApiError)) return toApiError(error, fallback);
@@ -138,50 +136,12 @@ const openPullRequest = Effect.fn("openPullRequest")(function* (projectId: strin
       pullRequest,
     }, { status: 410 });
   }
-  const sandbox = yield* readySandbox(project);
-  const { sandboxWorkDir } = project;
-  if (!sandboxWorkDir) {
-    return yield* new ApiError({ status: 409, code: "PROJECT_SANDBOX_NOT_READY", message: "Project sandbox is not ready." });
-  }
-
   const convex = yield* ConvexServer;
-  const leaseId = `pull-request-${crypto.randomUUID()}`;
-  yield* Effect.acquireRelease(
-    convex.mutation(api.projects.reserveBaseMachineLease, { projectId, leaseId }),
-    () => convex.mutation(api.projects.releaseBaseMachineLease, { projectId, leaseId }).pipe(Effect.ignore),
-  );
   const threadResult = input.action === "attach"
     ? yield* convex.mutation(api.threads.attachGithubPullRequest, { projectId, threadId: input.threadId ?? "", pullRequest })
     : yield* convex.mutation(api.threads.createFromGithubPullRequest, { projectId, pullRequest });
-  const thread = yield* convex.query(api.threads.get, { threadId: threadResult.threadId });
-  const worktreePath = thread?.worktreePath;
-  const featureBranch = thread?.featureBranch;
-  if (!thread || !worktreePath || !featureBranch) {
-    return yield* new ApiError({ status: 400, code: "PULL_REQUEST_OPEN_FAILED", message: "The thread worktree metadata is incomplete." });
-  }
-
-  const checkedOut = yield* Effect.result(Effect.gen(function* () {
-    const repositoryToken = yield* GithubApp.use((app) => app.repositoryTokenForFullName(pullRequest.head.repositoryFullName));
-    const repo = yield* openSandboxRepo({ ...sandbox, path: sandboxWorkDir });
-    const checkout = yield* checkoutPullRequestWorktree(repo, {
-      worktreePath,
-      localBranch: featureBranch,
-      pullRequestNumber: pullRequest.number,
-      headCloneUrl: pullRequest.head.cloneUrl,
-      headBranch: pullRequest.head.branch,
-      expectedHeadSha: pullRequest.head.sha,
-      githubToken: repositoryToken,
-    });
-    yield* convex.mutation(api.threads.completeGithubPullRequestCheckout, { threadId: thread.threadId, worktreePath, ...checkout });
-  }));
-  if (checkedOut._tag === "Failure") {
-    const message = safeErrorMessage(checkedOut.failure, "Could not check out the pull request branch.");
-    yield* convex.mutation(api.threads.failGithubPullRequestCheckout, { threadId: thread.threadId, error: message });
-    return Response.json({ code: "PULL_REQUEST_CHECKOUT_FAILED", error: message, threadId: thread.threadId }, { status: 409 });
-  }
-
-  return Response.json({ threadId: thread.threadId, reused: threadResult.reused, pullRequest });
-}, Effect.scoped, Effect.mapError((error) => pullRequestError(error, openFailed)));
+  return Response.json({ threadId: threadResult.threadId, reused: threadResult.reused, pullRequest });
+}, Effect.mapError((error) => pullRequestError(error, openFailed)));
 
 export const Route = createFileRoute("/api/project/$projectId/pulls")({
   server: {

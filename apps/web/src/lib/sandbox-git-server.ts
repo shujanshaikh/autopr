@@ -17,9 +17,7 @@ import {
 import { autoprSandboxLabels, autoprSandboxName } from "@autopr/backend/convex/lib/sandboxIdentity";
 import { sandboxCommandOutput, sandboxCommandStdout } from "@autopr/backend/convex/lib/sandboxCommandOutput";
 import {
-  decideWorktreeProvision,
   parseGitRemoteHeadNames,
-  parseGitWorktreeList,
   projectCheckedOutBranch,
   resolveAvailableThreadFeatureBranch,
 } from "@autopr/backend/convex/lib/threadWorktree";
@@ -314,76 +312,6 @@ export const switchProjectBranch = Effect.fn("switchProjectBranch")(function* (o
   })));
 });
 
-export const checkoutPullRequestWorktree = Effect.fn("checkoutPullRequestWorktree")(function* (repo: SandboxRepo, options: {
-  worktreePath: string;
-  localBranch: string;
-  pullRequestNumber: number;
-  headCloneUrl: string;
-  headBranch: string;
-  expectedHeadSha: string;
-  githubToken: Redacted.Redacted<string>;
-}) {
-  return yield* repo.withGitAuth(options.githubToken, Effect.fnUntraced(function* (env) {
-    const git = (args: string, extra: { allowFailure?: boolean; cwd?: string } = {}) =>
-      repo.git(args, { ...extra, env, failureMessage: "Could not check out the pull request." });
-
-    yield* git("worktree prune");
-    const [list, branchCheck] = yield* Effect.all([
-      git("worktree list --porcelain"),
-      git(`show-ref --verify --quiet ${shellQuote(`refs/heads/${options.localBranch}`)}`, { allowFailure: true }),
-    ], { concurrency: "unbounded" });
-    let decision = decideWorktreeProvision({
-      entries: parseGitWorktreeList(list.output.trim()),
-      desiredPath: options.worktreePath,
-      featureBranch: options.localBranch,
-      branchExists: branchCheck.exitCode === 0,
-    });
-    if (decision.kind === "conflict") return yield* new SandboxGitConflictError({ message: decision.message });
-
-    const remoteName = `autopr-pr-${options.pullRequestNumber}`;
-    const remoteCheck = yield* git(`remote get-url ${shellQuote(remoteName)}`, { allowFailure: true });
-    yield* git(
-      remoteCheck.exitCode === 0
-        ? `remote set-url ${shellQuote(remoteName)} ${shellQuote(options.headCloneUrl)}`
-        : `remote add ${shellQuote(remoteName)} ${shellQuote(options.headCloneUrl)}`,
-    );
-    const remoteTrackingRef = `refs/remotes/${remoteName}/${options.headBranch}`;
-    const fetchHead = `fetch --force ${shellQuote(remoteName)} ${shellQuote(`refs/heads/${options.headBranch}:${remoteTrackingRef}`)}`;
-
-    if (decision.kind === "create-branch-and-worktree") {
-      yield* git(fetchHead);
-      const fetched = yield* git(`rev-parse ${shellQuote(remoteTrackingRef)}`);
-      if (fetched.output.trim() !== options.expectedHeadSha) {
-        return yield* new SandboxGitCommandError({
-          message: "The pull request branch moved while it was being opened. Resolve the PR again and retry.",
-        });
-      }
-      yield* git(`branch ${shellQuote(options.localBranch)} ${shellQuote(options.expectedHeadSha)}`);
-      decision = { kind: "create-from-existing-branch", path: options.worktreePath };
-    }
-
-    if (decision.kind === "create-from-existing-branch") {
-      const parent = options.worktreePath.slice(0, options.worktreePath.lastIndexOf("/"));
-      const pathCheck = yield* repo.run(`test -e ${shellQuote(options.worktreePath)}`);
-      if (pathCheck.exitCode === 0) {
-        return yield* new SandboxGitConflictError({
-          message: `The thread worktree path already exists outside Git: ${options.worktreePath}`,
-        });
-      }
-      const mkdir = yield* repo.run(`mkdir -p ${shellQuote(parent)}`);
-      if (mkdir.exitCode !== 0) {
-        return yield* new SandboxGitCommandError({ message: "Could not create the thread worktree directory." });
-      }
-      yield* git(`worktree add ${shellQuote(options.worktreePath)} ${shellQuote(options.localBranch)}`);
-    }
-
-    yield* git(fetchHead);
-    yield* git(`branch --set-upstream-to=${shellQuote(`${remoteName}/${options.headBranch}`)} ${shellQuote(options.localBranch)}`);
-    const head = (yield* git("rev-parse HEAD", { cwd: options.worktreePath })).output.trim();
-    return { headSha: head, upstreamBranch: `${remoteName}/${options.headBranch}` };
-  }));
-});
-
 const stageChanges = (repo: SandboxRepo) => Effect.andThen(
   repo.git(`add --all -- . ${shellQuote(`:(exclude)${WORKSPACE_ARTIFACTS_DIR}`)}`),
   repo.git(`reset -q -- ${shellQuote(WORKSPACE_ARTIFACTS_DIR)}`),
@@ -514,6 +442,9 @@ const inspectRemoteBranch = Effect.fnUntraced(function* (
   return { branch, commitSha, remoteSha: remote.stdout.trim().split(/\s+/)[0] || undefined };
 });
 
+const recordRemoteHead = (repo: SandboxRepo, target: PushTarget, revision: string) =>
+  repo.git(`update-ref ${shellQuote(`refs/remotes/autopr-pushed/${target.remoteBranch}`)} ${shellQuote(revision)}`);
+
 export const pushBranchIfNeeded = Effect.fn("pushBranchIfNeeded")(function* (repo: SandboxRepo, options: {
   githubToken: Redacted.Redacted<string>;
   target?: PushTarget & { canPush: boolean; isFork: boolean };
@@ -526,7 +457,11 @@ export const pushBranchIfNeeded = Effect.fn("pushBranchIfNeeded")(function* (rep
     });
   }
   const { branch, commitSha, remoteSha } = yield* inspectRemoteBranch(repo, options.githubToken, options.target);
-  if (remoteSha === commitSha) return { commitSha, remoteSha, pushed: false, alreadyPushed: true };
+  const recordPushed = options.target ? recordRemoteHead(repo, options.target, commitSha) : Effect.void;
+  if (remoteSha === commitSha) {
+    yield* recordPushed;
+    return { commitSha, remoteSha, pushed: false, alreadyPushed: true };
+  }
 
   const remote = options.target?.remoteUrl ?? "origin";
   const remoteBranch = options.target?.remoteBranch ?? branch;
@@ -543,6 +478,7 @@ export const pushBranchIfNeeded = Effect.fn("pushBranchIfNeeded")(function* (rep
       diagnostics: `Expected ${commitSha}, found ${pushed.remoteSha ?? "no remote branch"}.`,
     });
   }
+  yield* recordPushed;
   return { commitSha, remoteSha: pushed.remoteSha, pushed: true, alreadyPushed: false };
 });
 
@@ -599,6 +535,7 @@ export const pullBranch = Effect.fn("pullBranch")(function* (repo: SandboxRepo, 
       : "fetch origin --prune",
     { env },
   ));
+  if (options.target) yield* recordRemoteHead(repo, options.target, "FETCH_HEAD");
   yield* repo.git(`merge --ff-only ${shellQuote(options.target ? "FETCH_HEAD" : "@{upstream}")}`);
   return { branch: current, commitSha: yield* headSha(repo) };
 });

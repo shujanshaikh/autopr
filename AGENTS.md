@@ -42,7 +42,7 @@ Web and mobile subscribe to Convex for the live read model: projects, threads, m
 
 The task starts the turn through `apps/web/src/lib/agent-turn.ts`, which calls `prepareAgentRun` from `@autopr/agent` to prepare the sandbox, tools, and the system prompt, then leaves the model loop to Vercel AI SDK `streamText`. Codex and Grok credentials come from `@autopr/chatgpt` and `@autopr/grok`. Tools execute inside the VM: Sandbox SDK's tools (commands, file reads and edits, background processes) on every provider, plus CUA computer use on Daytona and E2B. The worker patches assistant parts back to Convex through the grant.
 
-Each thread owns a feature branch and, when needed, a git worktree in the sandbox. Commit, push, and pull request are a phased git workflow. Long threads compact with a conversation checkpoint so the model keeps a tail plus a summary.
+Each thread either shares the project's sandbox or owns a sandbox of its own on a feature branch, booted from a post-setup snapshot when the provider can take one. Commit, push, and pull request are a phased git workflow. Long threads compact with a conversation checkpoint so the model keeps a tail plus a summary.
 
 ## Where code lives
 

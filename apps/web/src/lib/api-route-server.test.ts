@@ -100,19 +100,21 @@ describe("persistedThreadWorkspace", () => {
     expect(persistedThreadWorkspace({ workspaceMode: "checkout" })).toBeNull();
   });
 
-  it("reuses a ready worktree", () => {
-    expect(persistedThreadWorkspace({
-      workspaceMode: "worktree",
-      worktreeStatus: "ready",
+  it("reuses a ready checkout on the thread's own machine", () => {
+    const ready = {
+      workspaceMode: "worktree" as const,
+      worktreeStatus: "ready" as const,
       baseBranch: "main",
       featureBranch: "autopr/fix-rate-limit",
-      worktreePath: "/home/.autopr/worktrees/widget/fix-rate-limit",
+      worktreePath: "/home/daytona/widget",
       headSha: "abc123",
-    })).toMatchObject({
+    };
+    expect(persistedThreadWorkspace({ ...ready, sandboxId: "thread-machine" })).toMatchObject({
       workspaceMode: "worktree",
       featureBranch: "autopr/fix-rate-limit",
-      worktreePath: "/home/.autopr/worktrees/widget/fix-rate-limit",
+      worktreePath: "/home/daytona/widget",
     });
+    expect(persistedThreadWorkspace(ready)).toBeNull();
   });
 
   it("requires explicit provisioning for a pending worktree", () => {
@@ -121,7 +123,8 @@ describe("persistedThreadWorkspace", () => {
       worktreeStatus: "pending",
       baseBranch: "main",
       featureBranch: "autopr/new-thread",
-      worktreePath: "/home/.autopr/worktrees/widget/new-thread",
+      worktreePath: "/home/daytona/widget",
+      sandboxId: "thread-machine",
     })).toBeNull();
   });
 });

@@ -141,7 +141,7 @@ function ThreadWorkspaceSelect({
         ) : (
           <FolderGit2 className="size-3.5 shrink-0" aria-hidden="true" />
         )}
-        <SelectValue>{isWorktree ? "Worktree" : "Checkout"}</SelectValue>
+        <SelectValue>{isWorktree ? "Own machine" : "Shared machine"}</SelectValue>
       </SelectTrigger>
       <SelectContent
         align="start"
@@ -154,9 +154,9 @@ function ThreadWorkspaceSelect({
           <div className="flex min-w-0 items-start gap-2">
             <FolderGit2 className="mt-0.5 size-3.5 shrink-0 text-muted-foreground" aria-hidden="true" />
             <span className="min-w-0">
-              <span className="block text-xs font-medium">Current checkout</span>
+              <span className="block text-xs font-medium">Shared machine</span>
               <span className="block truncate font-mono text-[10px] text-muted-foreground">
-                Use {currentBranch}; changes stay in this checkout.
+                Work on {currentBranch} in the project machine.
               </span>
             </span>
           </div>
@@ -165,9 +165,9 @@ function ThreadWorkspaceSelect({
           <div className="flex min-w-0 items-start gap-2">
             <GitFork className="mt-0.5 size-3.5 shrink-0 text-primary" aria-hidden="true" />
             <span className="min-w-0">
-              <span className="block text-xs font-medium">New worktree</span>
+              <span className="block text-xs font-medium">Own machine</span>
               <span className="block text-[10px] text-muted-foreground">
-                Create an isolated feature branch and checkout.
+                Its own machine and feature branch.
               </span>
             </span>
           </div>
@@ -568,7 +568,7 @@ function ProjectOverviewPage() {
 
     if (checkoutOpenThreads.length > 0) {
       const confirmed = window.confirm(
-        `Switching branch changes the checkout used by ${checkoutOpenThreads.length} live checkout-backed thread${checkoutOpenThreads.length === 1 ? "" : "s"}. Worktree-backed threads are unaffected.`,
+        `Switching branch changes the checkout used by ${checkoutOpenThreads.length} live shared-machine thread${checkoutOpenThreads.length === 1 ? "" : "s"}. Threads with their own machine are unaffected.`,
       );
       if (!confirmed) {
         setSelectedBranchOverride(undefined);
