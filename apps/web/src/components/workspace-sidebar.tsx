@@ -38,6 +38,9 @@ import {
   ChevronDown,
   ChevronRight,
   CircleAlert,
+  CircleCheck,
+  CircleDashed,
+  CircleX,
   Clock3,
   GitBranch,
   GitPullRequest,
@@ -79,6 +82,9 @@ import {
   partitionSidebarThreads,
   resolveSnoozePresets,
   resolveNewThreadProjectId,
+  sidebarPullRequestSignal,
+  sidebarThreadActivity,
+  type SidebarPullRequestSignal,
   SETTLED_INITIAL_COUNT,
   SETTLED_PAGE_COUNT,
   type SnoozePreset,
@@ -155,6 +161,22 @@ function SidebarPullRequestLink({ thread, number }: { thread: WorkspaceThread; n
   );
 }
 
+const pullRequestSignalDisplay = {
+  checks: { label: "Checks", Icon: CircleDashed, className: "text-sidebar-foreground/60" },
+  failing: { label: "PR failing", Icon: CircleX, className: "text-destructive" },
+  ready: { label: "PR ready", Icon: CircleCheck, className: "text-emerald-600 dark:text-emerald-400" },
+} satisfies Record<SidebarPullRequestSignal, { label: string; Icon: typeof CircleX; className: string }>;
+
+function PullRequestSignal({ signal }: { signal: SidebarPullRequestSignal }) {
+  const { label, Icon, className } = pullRequestSignalDisplay[signal];
+  return (
+    <span className={cn("inline-flex shrink-0 items-center gap-1 font-medium", className)}>
+      <Icon className="size-3" aria-hidden="true" />
+      {label}
+    </span>
+  );
+}
+
 function ThreadRow({
   thread,
   project,
@@ -205,7 +227,8 @@ function ThreadRow({
   onDelete: () => void;
 }) {
   const renameCommittedRef = useRef(false);
-  const failed = Boolean(thread.agentRunIssue || thread.workflowIssue);
+  const activity = sidebarThreadActivity(thread);
+  const pullRequestSignal = activity === "working" ? undefined : sidebarPullRequestSignal(thread);
   const branch = thread.featureBranch
     ?? project?.currentBranch
     ?? project?.repoBranch
@@ -416,15 +439,25 @@ function ThreadRow({
                 <kbd className="rounded-[3px] bg-sidebar-foreground/[0.08] px-1 py-px font-mono text-[9px] text-sidebar-foreground/55">
                   {shortcut}
                 </kbd>
-              ) : thread.isLive ? (
+              ) : activity === "working" ? (
                 <span className="inline-flex items-center gap-1 text-[11px] text-sidebar-foreground/65">
                   <Loader2 className="size-3 animate-spin" aria-hidden="true" />
                   Working
                 </span>
-              ) : failed ? (
+              ) : activity === "failed" ? (
                 <span className="inline-flex items-center gap-1 text-[11px] text-destructive">
                   <CircleAlert className="size-3" aria-hidden="true" />
                   Failed
+                </span>
+              ) : activity === "needs_you" ? (
+                <span className="inline-flex items-center gap-1 text-[11px] font-medium text-amber-600 dark:text-amber-400">
+                  <CircleAlert className="size-3" aria-hidden="true" />
+                  Needs you
+                </span>
+              ) : activity === "waiting" ? (
+                <span className="inline-flex items-center gap-1 text-[11px] text-sidebar-foreground/55">
+                  <Clock3 className="size-3" aria-hidden="true" />
+                  Waiting
                 </span>
               ) : (
                 <span className="text-[11px] tabular-nums text-sidebar-foreground/40">
@@ -438,6 +471,7 @@ function ThreadRow({
           </span>
         </div>
         <div className="pointer-events-none relative z-10 mt-1 flex min-w-0 items-center gap-1.5 text-[11.5px] text-sidebar-foreground/45">
+          {pullRequestSignal ? <PullRequestSignal signal={pullRequestSignal} /> : null}
           <ProjectBadge name={repoName} />
           <span className="min-w-0 max-w-[45%] shrink-0 truncate">{repoName}</span>
           <GitBranch className="ml-0.5 size-3 shrink-0 opacity-70" aria-hidden="true" />
@@ -560,17 +594,33 @@ export function WorkspaceSidebar({
   }, [snoozed]);
 
   const activateThread = useCallback((thread: WorkspaceThread) => {
-    if (thread.unreadAt) {
-      void setUnread({ threadId: thread.threadId, unread: false }).catch((error) => {
-        setActionError(error instanceof Error ? error.message : "Could not mark the thread read.");
-      });
-    }
     if (isMobile) setOpenMobile(false);
     navigate({
       to: "/project/$projectId/thread/$threadId",
       params: { projectId: thread.projectId, threadId: thread.threadId },
     });
-  }, [isMobile, navigate, setOpenMobile, setUnread]);
+  }, [isMobile, navigate, setOpenMobile]);
+
+  const keptUnreadThreadIdRef = useRef<string | undefined>(undefined);
+  const activeThreadUnreadAt = threads?.find((thread) => thread.threadId === activeThreadId)?.unreadAt;
+
+  useEffect(() => {
+    keptUnreadThreadIdRef.current = undefined;
+  }, [activeThreadId]);
+
+  const [pageVisible, setPageVisible] = useState(() => typeof document === "undefined" || document.visibilityState === "visible");
+  useEffect(() => {
+    const updateVisibility = () => setPageVisible(document.visibilityState === "visible");
+    document.addEventListener("visibilitychange", updateVisibility);
+    return () => document.removeEventListener("visibilitychange", updateVisibility);
+  }, []);
+
+  useEffect(() => {
+    if (!pageVisible || !activeThreadId || !activeThreadUnreadAt || keptUnreadThreadIdRef.current === activeThreadId) return;
+    void setUnread({ threadId: activeThreadId, unread: false, seenUnreadAt: activeThreadUnreadAt }).catch((error) => {
+      setActionError(error instanceof Error ? error.message : "Could not mark the thread read.");
+    });
+  }, [activeThreadId, activeThreadUnreadAt, pageVisible, setUnread]);
 
   const handleGlobalKeyDown = useEffectEvent((event: KeyboardEvent) => {
     const modifier = event.metaKey || event.ctrlKey;
@@ -667,10 +717,13 @@ export function WorkspaceSidebar({
     "Could not update the thread pin.",
   );
 
-  const markUnread = (thread: WorkspaceThread) => runThreadAction(
-    () => setUnread({ threadId: thread.threadId, unread: true }),
-    "Could not mark the thread unread.",
-  );
+  const markUnread = (thread: WorkspaceThread) => {
+    if (thread.threadId === activeThreadId) keptUnreadThreadIdRef.current = thread.threadId;
+    return runThreadAction(
+      () => setUnread({ threadId: thread.threadId, unread: true }),
+      "Could not mark the thread unread.",
+    );
+  };
 
   const snoozeThread = (thread: WorkspaceThread, until: number) => runThreadAction(async () => {
     await setSnoozedUntil({ threadId: thread.threadId, snoozedUntil: until });

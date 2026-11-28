@@ -14,6 +14,7 @@ import {
   markSandboxAwakeFromAgentInternal,
   markTaskTurnStartedInternal,
   removeInternal,
+  setUnread,
 } from "./threads";
 
 const markTaskStarted = handlerOf(markRunStarted);
@@ -138,6 +139,7 @@ describe("side threads", () => {
 
     await markFinished(ctx, { threadId: sideThreadId, runId: "run-1" });
     expect(thread("parent")).toMatchObject({ gitStatusInvalidationReason: "agent_changes" });
+    expect(thread(sideThreadId)?.unreadAt).toBeUndefined();
   });
 
   it("does not start while the parent holds the Git lease or delete the parent machine while it runs", async () => {
@@ -165,5 +167,27 @@ describe("side threads", () => {
     await createSide(ctx, "parent");
     await handlerOf(removeInternal)(ctx, { authorId: "owner", threadId: "parent" });
     expect(rows("threads")).toHaveLength(0);
+  });
+});
+
+describe("unread threads", () => {
+  it("marks a thread unread when its run finishes", async () => {
+    const { ctx, thread } = await context();
+    await markTaskStarted(ctx, { threadId: "thread-1", runId: "run-1" });
+    expect(thread().unreadAt).toBeUndefined();
+    await markFinished(ctx, { threadId: "thread-1", runId: "run-1" });
+    expect(thread()).toMatchObject({ isLive: false, unreadAt: expect.any(Number) });
+
+    await ctx.db.patch(thread()._id, { unreadAt: undefined });
+    await markFinished(ctx, { threadId: "thread-1", runId: "run-1" });
+    expect(thread().unreadAt).toBeUndefined();
+  });
+
+  it("only clears the unread mark the reader saw", async () => {
+    const { ctx, thread } = await context({ unreadAt: 200 });
+    await handlerOf(setUnread)(ctx, { threadId: "thread-1", unread: false, seenUnreadAt: 100 });
+    expect(thread().unreadAt).toBe(200);
+    await handlerOf(setUnread)(ctx, { threadId: "thread-1", unread: false, seenUnreadAt: 200 });
+    expect(thread().unreadAt).toBeUndefined();
   });
 });

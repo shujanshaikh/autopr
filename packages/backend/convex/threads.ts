@@ -816,10 +816,12 @@ export const setUnread = mutation({
   args: {
     threadId: v.string(),
     unread: v.boolean(),
+    seenUnreadAt: v.optional(v.number()),
   },
   returns: v.null(),
   handler: async (ctx, args) => {
     const thread = await requireOwnedThread(ctx, args.threadId);
+    if (args.seenUnreadAt !== undefined && thread.unreadAt !== args.seenUnreadAt) return null;
 
     await ctx.db.patch(thread._id, {
       unreadAt: args.unread ? Date.now() : undefined,

@@ -2,7 +2,7 @@
 
 import { SidebarProvider } from "@autopr/ui/components/sidebar";
 import { TooltipProvider } from "@autopr/ui/components/tooltip";
-import { cleanup, fireEvent, render, screen } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen } from "@testing-library/react";
 import type { ReactNode } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vite-plus/test";
 
@@ -19,7 +19,8 @@ vi.mock("@tanstack/react-router", () => ({
   useRouterState: ({ select }: { select: (state: { location: { pathname: string } }) => unknown }) => select({ location: { pathname: "/" } }),
   Link: ({ children }: { children: ReactNode }) => <a href="/">{children}</a>,
 }));
-vi.mock("convex/react", () => ({ useMutation: () => vi.fn(async () => null), useConvex: () => convex }));
+const mutation = vi.fn(async (_args: unknown) => null);
+vi.mock("convex/react", () => ({ useMutation: () => mutation, useConvex: () => convex }));
 vi.mock("#/components/auth/workos-user-button", () => ({ WorkOSUserButton: () => null }));
 vi.mock("#/components/mode-toggle", () => ({ ModeToggle: () => null }));
 
@@ -35,8 +36,8 @@ const threads = [
   { threadId: "t-settled", projectId: "p1", title: "Old cleanup", createdAt: now - 10_000, updatedAt: now - 10_000, settledOverride: "settled", settledAt: now - 5_000 },
 ] as unknown as NonNullable<SidebarProps["threads"]>;
 
-function renderSidebar() {
-  render(
+function sidebar(overrides: Partial<SidebarProps> = {}) {
+  return (
     <TooltipProvider>
       <SidebarProvider>
         <WorkspaceSidebar
@@ -44,10 +45,15 @@ function renderSidebar() {
           threads={threads}
           onCreateProject={vi.fn()}
           onOpenSettings={vi.fn()}
+          {...overrides}
         />
       </SidebarProvider>
-    </TooltipProvider>,
+    </TooltipProvider>
   );
+}
+
+function renderSidebar(overrides: Partial<SidebarProps> = {}) {
+  return render(sidebar(overrides));
 }
 
 beforeEach(() => {
@@ -58,6 +64,7 @@ beforeEach(() => {
 afterEach(() => {
   cleanup();
   navigate.mockClear();
+  mutation.mockClear();
 });
 
 describe("WorkspaceSidebar", () => {
@@ -128,5 +135,46 @@ describe("WorkspaceSidebar", () => {
     fireEvent.click(screen.getAllByRole("button", { name: "New thread" }).at(-1)!);
 
     expect(navigate).toHaveBeenCalledWith({ to: "/project/$projectId", params: { projectId: "p1" } });
+  });
+
+  it("marks the open thread read when a finished run flags it unread, unless the user marked it unread", async () => {
+    const unread = (unreadAt?: number) => [{ ...threads[0]!, unreadAt }] as NonNullable<SidebarProps["threads"]>;
+    const { rerender } = renderSidebar({ threads: unread(), activeThreadId: "t-active" });
+    expect(mutation).not.toHaveBeenCalled();
+
+    const visibility = vi.spyOn(document, "visibilityState", "get").mockReturnValue("hidden");
+    act(() => { document.dispatchEvent(new Event("visibilitychange")); });
+    rerender(sidebar({ threads: unread(now), activeThreadId: "t-active" }));
+    expect(mutation).not.toHaveBeenCalled();
+
+    visibility.mockReturnValue("visible");
+    act(() => { document.dispatchEvent(new Event("visibilitychange")); });
+    expect(mutation).toHaveBeenCalledExactlyOnceWith({ threadId: "t-active", unread: false, seenUnreadAt: now });
+    visibility.mockRestore();
+
+    rerender(sidebar({ threads: unread(), activeThreadId: "t-active" }));
+    mutation.mockClear();
+    fireEvent.click(screen.getByRole("button", { name: "Actions for Ship the composer" }));
+    fireEvent.click(await screen.findByRole("menuitem", { name: "Mark unread" }));
+    expect(mutation).toHaveBeenCalledExactlyOnceWith({ threadId: "t-active", unread: true });
+    rerender(sidebar({ threads: unread(now + 1), activeThreadId: "t-active" }));
+    expect(mutation).toHaveBeenCalledOnce();
+  });
+
+  it("shows waiting, needs-you, and pull request check signals on idle rows", () => {
+    renderSidebar({
+      threads: [
+        { ...threads[0]!, threadId: "t-wait", title: "Autopilot run", autopilot: { enabled: true, readiness: { status: "waiting", reason: "checks" } }, gitStatus: { checkedAt: 1, pullRequest: { number: 1, state: "open", draft: false, checks: { total: 2, passed: 1, failed: 0, pending: 1, truncated: false } } } },
+        { ...threads[0]!, threadId: "t-needs", title: "Needs input", autopilot: { enabled: true, needsUser: true } },
+        { ...threads[0]!, threadId: "t-fail", title: "Broken build", gitStatus: { checkedAt: 1, pullRequest: { number: 2, state: "open", draft: false, checks: { total: 2, passed: 1, failed: 1, pending: 0, truncated: false } } } },
+        { ...threads[0]!, threadId: "t-ready", title: "Good to go", gitStatus: { checkedAt: 1, pullRequest: { number: 3, state: "open", draft: false, checks: { total: 2, passed: 2, failed: 0, pending: 0, truncated: false } } } },
+      ] as unknown as NonNullable<SidebarProps["threads"]>,
+    });
+    const row = (title: string) => screen.getByRole("button", { name: `Open thread ${title}` }).closest("li")!.textContent;
+    expect(row("Autopilot run")).toContain("Waiting");
+    expect(row("Autopilot run")).toContain("Checks");
+    expect(row("Needs input")).toContain("Needs you");
+    expect(row("Broken build")).toContain("PR failing");
+    expect(row("Good to go")).toContain("PR ready");
   });
 });

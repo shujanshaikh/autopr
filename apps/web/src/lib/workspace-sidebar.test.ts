@@ -4,6 +4,8 @@ import {
   partitionSidebarThreads,
   resolveSnoozePresets,
   resolveNewThreadProjectId,
+  sidebarPullRequestSignal,
+  sidebarThreadActivity,
 } from "./workspace-sidebar";
 import { THREAD_AUTO_SETTLE_DAYS } from "@autopr/shared/thread-settled";
 
@@ -132,5 +134,49 @@ describe("new thread project resolution", () => {
     expect(resolveNewThreadProjectId(projects, { activeProjectId: "active" })).toBe("active");
     expect(resolveNewThreadProjectId(projects, { activeProjectId: "gone" })).toBe("latest");
     expect(resolveNewThreadProjectId(projects, {})).toBe("latest");
+  });
+});
+
+describe("sidebarThreadActivity", () => {
+  const autopilot = { enabled: true };
+
+  it("prefers working, then failed, then autopilot needs", () => {
+    expect(sidebarThreadActivity({ isLive: true, agentRunIssue: {}, autopilot: { ...autopilot, needsUser: true } })).toBe("working");
+    expect(sidebarThreadActivity({ workflowIssue: {}, autopilot: { ...autopilot, needsUser: true } })).toBe("failed");
+    expect(sidebarThreadActivity({ autopilot: { ...autopilot, needsUser: true, readiness: { status: "waiting" } } })).toBe("needs_you");
+    expect(sidebarThreadActivity({ autopilot: { ...autopilot, readiness: { status: "waiting" } } })).toBe("waiting");
+  });
+
+  it("stays idle without an enabled autopilot wait", () => {
+    expect(sidebarThreadActivity({})).toBe("idle");
+    expect(sidebarThreadActivity({ autopilot: { enabled: false, needsUser: true, readiness: { status: "waiting" } } })).toBe("idle");
+    expect(sidebarThreadActivity({ autopilot: { ...autopilot, readiness: { status: "done" } } })).toBe("idle");
+  });
+});
+
+describe("sidebarPullRequestSignal", () => {
+  const checks = (counts: Partial<{ total: number; passed: number; failed: number; pending: number; truncated: boolean }>) => ({
+    total: 3, passed: 0, failed: 0, pending: 0, truncated: false, ...counts,
+  });
+  const openPullRequest = (summary?: ReturnType<typeof checks>, draft = false) => ({
+    gitStatus: { checkedAt: 100, pullRequest: { state: "open", draft, checks: summary } },
+  });
+
+  it("reports failing, running, and passing checks on an open pull request", () => {
+    expect(sidebarPullRequestSignal(openPullRequest(checks({ failed: 1, pending: 1 })))).toBe("failing");
+    expect(sidebarPullRequestSignal(openPullRequest(checks({ passed: 1, pending: 2 })))).toBe("checks");
+    expect(sidebarPullRequestSignal(openPullRequest(checks({ passed: 3 })))).toBe("ready");
+    expect(sidebarPullRequestSignal(openPullRequest(checks({ passed: 2 })))).toBe("ready");
+  });
+
+  it("stays quiet when the result is unknown, partial, stale, or not mergeable work", () => {
+    expect(sidebarPullRequestSignal(openPullRequest(checks({ passed: 3 }), true))).toBeUndefined();
+    expect(sidebarPullRequestSignal(openPullRequest())).toBeUndefined();
+    expect(sidebarPullRequestSignal(openPullRequest(checks({ total: 0 })))).toBeUndefined();
+    expect(sidebarPullRequestSignal(openPullRequest(checks({ passed: 0 })))).toBeUndefined();
+    expect(sidebarPullRequestSignal(openPullRequest(checks({ passed: 2, truncated: true })))).toBeUndefined();
+    expect(sidebarPullRequestSignal({ ...openPullRequest(checks({ failed: 1 })), githubPullRequestState: "merged" })).toBeUndefined();
+    expect(sidebarPullRequestSignal({ ...openPullRequest(checks({ passed: 3 })), gitStatusInvalidatedAt: 200 })).toBeUndefined();
+    expect(sidebarPullRequestSignal({})).toBeUndefined();
   });
 });
