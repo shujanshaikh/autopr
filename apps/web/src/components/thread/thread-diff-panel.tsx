@@ -8,7 +8,7 @@ import { cn } from "@autopr/ui/lib/utils";
 import { useAction, useMutation, useQuery } from "convex/react";
 import { isNativeSandboxProvider } from "@autopr/config/sandbox-providers";
 import { DEFAULT_THREAD_TITLE } from "@autopr/backend/convex/lib/threadWorktree";
-import { Check, CheckCheck, Columns2, GitBranch, GitPullRequest, KeyRound, List, Loader2, Maximize2, Minimize2, Monitor, Plus, Rows3, SlidersHorizontal, Split, Terminal, TextSearch, TextWrap, X } from "lucide-react";
+import { Check, CheckCheck, Columns2, GitBranch, GitPullRequest, KeyRound, List, Loader2, Maximize2, Minimize2, Monitor, PanelRight, Plus, Rows3, SlidersHorizontal, Split, Terminal, TextSearch, TextWrap, X } from "lucide-react";
 import { useCallback, useEffect, useMemo, useRef, useState, type CSSProperties, type PointerEvent as ReactPointerEvent } from "react";
 
 import { usePierreDiffPreferences, type PierreDiffStyle } from "#/components/ai-elements/pierre-diff-view";
@@ -587,9 +587,16 @@ export function ThreadDiffPanel({
                 </TooltipContent>
               </Tooltip>
 
-              <Button type="button" variant="ghost" size="icon" className="size-7 rounded-md text-muted-foreground lg:hidden" onClick={() => onOpenChange(false)} aria-label="Close panel">
-                <X className="size-4" aria-hidden="true" />
-              </Button>
+              <Tooltip>
+                <TooltipTrigger
+                  render={
+                    <Button type="button" variant="ghost" size="icon" className="size-7 rounded-md text-muted-foreground hover:text-foreground" onClick={() => onOpenChange(false)} aria-label="Close panel">
+                      <PanelRight className="size-3.5" aria-hidden="true" />
+                    </Button>
+                  }
+                />
+                <TooltipContent side="bottom" sideOffset={8}>Close Panel</TooltipContent>
+              </Tooltip>
             </div>
           </div>
 
