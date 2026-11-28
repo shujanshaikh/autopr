@@ -18,7 +18,7 @@ export function SettingsLabs({
 
   return (
     <div className="flex flex-col gap-3">
-      <div className="overflow-hidden rounded-lg border border-border bg-card">
+      <div className="overflow-hidden rounded-lg border border-border/70 bg-card/40">
         <label
           htmlFor="settings-demo-recording-experiment"
           className="flex cursor-pointer items-center gap-4 px-4 py-3 has-disabled:cursor-not-allowed"
@@ -37,7 +37,7 @@ export function SettingsLabs({
             onCheckedChange={(checked) => void onDemoRecordingExperimentEnabledChange(checked)}
           />
         </label>
-        <div className="flex gap-2 border-t border-border px-4 py-2.5 text-xs leading-5 text-[color:var(--cohere-coral)]">
+        <div className="flex gap-2 border-t border-border/60 px-4 py-2.5 text-xs leading-5 text-[color:var(--cohere-coral)]">
           <AlertTriangle className="mt-0.5 size-3.5 shrink-0" aria-hidden="true" />
           <p>
             Demo recording is experimental and can fail when the browser preview or sandbox recording is unavailable.

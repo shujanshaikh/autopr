@@ -24,9 +24,9 @@ export function SettingsStats({ projects, sandboxCosts }: SettingsStatsProps) {
   const loading = projects === undefined;
 
   return (
-    <section className="grid grid-cols-2 gap-2 min-[420px]:gap-3 lg:grid-cols-4">
+    <section className="grid grid-cols-2 gap-2.5 lg:grid-cols-4">
       <StatCard
-        label="Total"
+        label="Projects"
         value={projectCount}
         loading={loading}
       />
@@ -36,12 +36,12 @@ export function SettingsStats({ projects, sandboxCosts }: SettingsStatsProps) {
         loading={loading}
       />
       <StatCard
-        label="Running"
+        label="Running now"
         value={runningCount}
         loading={loading}
       />
       <StatCard
-        label="Total Spend"
+        label="Total spend"
         value={`$${totalSpend.toFixed(2)}`}
         loading={sandboxCosts === undefined}
         isCurrency
@@ -62,17 +62,17 @@ function StatCard({
   isCurrency?: boolean;
 }) {
   return (
-    <div className="min-w-0 rounded-sm border border-border bg-card px-3 py-2.5 transition-all min-[420px]:px-4 min-[420px]:py-3">
-      <p className="truncate font-mono text-[10px] uppercase tracking-[0.12em] text-muted-foreground min-[420px]:tracking-[0.2em]">
+    <div className="min-w-0 rounded-lg border border-border/70 bg-card/40 px-4 py-3">
+      <p className="truncate text-xs text-muted-foreground">
         {label}
       </p>
       {loading ? (
-        <Skeleton className="mt-2 h-9 w-20" />
+        <Skeleton className="mt-1.5 h-8 w-16" />
       ) : (
         <p
           className={cn(
-            "mt-2 truncate font-medium tabular-nums",
-            isCurrency ? "text-xl min-[420px]:text-2xl" : "text-2xl min-[420px]:text-3xl",
+            "mt-1 truncate font-medium tabular-nums tracking-tight",
+            isCurrency ? "text-xl" : "text-2xl",
           )}
         >
           {value}

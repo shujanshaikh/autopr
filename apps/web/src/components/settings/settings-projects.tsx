@@ -10,8 +10,8 @@ import type { WorkspaceProject } from "#/components/workspace-sidebar";
 function statusStyles(status: Doc<"projects">["sandboxStatus"]) {
   if (status === "ready") {
     return {
-      label: "text-primary",
-      dot: "bg-primary",
+      label: "text-emerald-600 dark:text-emerald-400",
+      dot: "bg-emerald-500",
       border: "border-l-primary/40",
     };
   }
@@ -43,21 +43,18 @@ function projectParts(repoFullName: string) {
 
 export function SettingsProjects({ projects }: SettingsProjectsProps) {
   return (
-    <section className="min-w-0 rounded-sm border border-border bg-card">
-      <div className="flex items-center justify-between gap-3 border-b border-border px-3 py-2.5 min-[420px]:px-4">
+    <section className="min-w-0 overflow-hidden rounded-lg border border-border/70 bg-card/40">
+      <div className="flex items-center justify-between gap-3 border-b border-border/60 px-4 py-2.5">
         <div className="flex min-w-0 items-center gap-2">
-          <h2 className="font-mono text-[10px] uppercase tracking-[0.16em] text-muted-foreground min-[420px]:tracking-[0.24em]">
+          <h2 className="text-[13px] font-medium text-foreground">
             Recent projects
           </h2>
           {projects !== undefined && (
-          <span className="inline-flex h-[18px] min-w-[18px] items-center justify-center rounded-full bg-muted px-1 font-mono text-[9px] tabular-nums text-muted-foreground">
+          <span className="text-xs tabular-nums text-muted-foreground">
               {projects.length}
             </span>
           )}
         </div>
-        <span className="hidden shrink-0 font-mono text-[10px] uppercase tracking-[0.18em] text-muted-foreground/65 min-[380px]:inline">
-          status
-        </span>
       </div>
 
       {projects === undefined ? (
@@ -95,7 +92,7 @@ function ProjectRow({ project }: { project: WorkspaceProject }) {
     <Link
       to="/project/$projectId"
       params={{ projectId: project.projectId }}
-      className="group grid min-h-12 grid-cols-[minmax(0,1fr)] gap-1.5 border-b border-border/60 px-3 py-2.5 transition last:border-b-0 hover:bg-muted/45 min-[420px]:grid-cols-[minmax(0,1fr)_auto] min-[420px]:items-center min-[420px]:gap-3 min-[420px]:py-2 sm:grid-cols-[minmax(0,1.35fr)_minmax(0,0.9fr)_7rem]"
+      className="group grid min-h-12 grid-cols-[minmax(0,1fr)] gap-1.5 border-b border-border/50 px-4 py-2.5 transition-colors last:border-b-0 hover:bg-foreground/[0.03] min-[420px]:grid-cols-[minmax(0,1fr)_auto] min-[420px]:items-center min-[420px]:gap-3 sm:grid-cols-[minmax(0,1.35fr)_minmax(0,0.9fr)_8rem]"
     >
       <div className="min-w-0">
         <p className="truncate text-[13px]">
@@ -105,32 +102,28 @@ function ProjectRow({ project }: { project: WorkspaceProject }) {
               <span className="text-muted-foreground/45">/</span>
             </>
           ) : null}
-          <span className="font-medium text-foreground group-hover:underline group-hover:underline-offset-4">
+          <span className="font-medium text-foreground">
             {name}
           </span>
         </p>
-        <p className="mt-0.5 truncate font-mono text-[10px] uppercase tracking-[0.14em] text-muted-foreground/60 sm:hidden">
+        <p className="mt-0.5 truncate font-mono text-[11px] text-muted-foreground/70 sm:hidden">
           {branch}
         </p>
       </div>
-      <div className="hidden min-w-0 items-center gap-1.5 font-mono text-[11px] text-muted-foreground sm:flex">
+      <div className="hidden min-w-0 items-center gap-1.5 text-xs text-muted-foreground sm:flex">
         <GitBranch className="size-3 shrink-0" aria-hidden="true" />
-        <span className="truncate">{branch}</span>
+        <span className="truncate font-mono text-[11px]">{branch}</span>
         <span className="text-muted-foreground/40">·</span>
-        <span className="shrink-0 text-[9px] uppercase tracking-[0.14em]">
+        <span className="shrink-0">
           <SandboxProviderLabel provider={project.sandboxProvider} />
         </span>
       </div>
       <div className="min-w-0 flex items-center justify-start gap-2 min-[420px]:justify-end">
-        <span
-          className={cn(
-            "max-w-28 truncate font-mono text-[10px] uppercase tracking-[0.16em]",
-            styles.label,
-          )}
-        >
+        <span className={cn("inline-flex max-w-28 items-center gap-1.5 truncate text-xs capitalize", styles.label)}>
+          <span className={cn("size-1.5 shrink-0 rounded-full", styles.dot)} aria-hidden="true" />
           {project.sandboxStatus}
         </span>
-        <span className="hidden font-mono text-[10px] tabular-nums text-muted-foreground/55 sm:inline">
+        <span className="hidden text-[11px] tabular-nums text-muted-foreground/60 sm:inline">
           {formatRelativeTime(project.lastOpenedAt ?? project.updatedAt)}
         </span>
       </div>

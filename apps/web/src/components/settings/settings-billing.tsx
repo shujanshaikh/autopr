@@ -58,7 +58,7 @@ export function SettingsBilling({ sandboxCosts }: SettingsBillingProps) {
     <div className="flex flex-col gap-4">
       <div className="grid grid-cols-2 gap-2 min-[420px]:gap-3 sm:grid-cols-4">
         <SummaryCard
-          label={hasIncompleteUsage ? "Known Spend" : "Total Spend"}
+          label={hasIncompleteUsage ? "Known spend" : "Total spend"}
           value={`$${totalSpend.toFixed(4)}`}
           loading={sandboxCosts === undefined}
         />
@@ -80,18 +80,18 @@ export function SettingsBilling({ sandboxCosts }: SettingsBillingProps) {
       </div>
 
       {hasEstimates ? (
-        <p className="font-mono text-[10px] text-muted-foreground">
+        <p className="text-xs text-muted-foreground">
           E2B compute estimates use allocated CPU, memory, and execution runtime.
           {hasIncompleteUsage ? " Missing history is excluded from totals." : ""}
         </p>
       ) : null}
 
-      <section className="min-w-0 rounded-sm border border-border bg-card">
-        <div className="flex items-center justify-between gap-3 border-b border-border px-3 py-2.5 min-[420px]:px-4">
-          <h2 className="min-w-0 font-mono text-[10px] uppercase tracking-[0.16em] text-muted-foreground min-[420px]:tracking-[0.24em]">
+      <section className="min-w-0 overflow-hidden rounded-lg border border-border/70 bg-card/40">
+        <div className="flex items-center justify-between gap-3 border-b border-border/60 px-4 py-2.5">
+          <h2 className="min-w-0 text-[13px] font-medium text-foreground">
             Sandbox costs
           </h2>
-          <span className="shrink-0 font-mono text-[10px] uppercase tracking-[0.12em] text-muted-foreground/70 min-[420px]:tracking-[0.22em]">
+          <span className="shrink-0 text-xs tabular-nums text-muted-foreground">
             {sandboxCosts ? `${sandboxCosts.length} sandboxes` : "loading"}
           </span>
         </div>
@@ -130,14 +130,14 @@ function SummaryCard({
   loading: boolean;
 }) {
   return (
-    <div className="min-w-0 rounded-sm border border-border bg-muted/30 px-3 py-2.5 min-[420px]:px-4 min-[420px]:py-3">
-      <p className="truncate font-mono text-[10px] uppercase tracking-[0.12em] text-muted-foreground min-[420px]:tracking-[0.2em]">
+    <div className="min-w-0 rounded-lg border border-border/70 bg-card/40 px-4 py-3">
+      <p className="truncate text-xs text-muted-foreground">
         {label}
       </p>
       {loading ? (
-        <div className="mt-2 h-7 w-16 bg-muted" />
+        <div className="mt-1.5 h-7 w-16 rounded-md bg-muted" />
       ) : (
-        <p className="mt-2 truncate text-lg font-medium tabular-nums min-[420px]:text-xl">{value}</p>
+        <p className="mt-1 truncate text-xl font-medium tabular-nums tracking-tight">{value}</p>
       )}
     </div>
   );
@@ -153,12 +153,12 @@ function BillingRow({ row }: { row: WorkspaceSandboxCost }) {
     cost === undefined ? "Unknown" : `${row.e2bUsageHistoryComplete === false ? "≥ " : ""}$${cost.toFixed(4)}`;
 
   return (
-    <div className="grid grid-cols-[minmax(0,1fr)] gap-1.5 px-3 py-2.5 transition-colors hover:bg-muted/30 min-[420px]:grid-cols-[minmax(0,1fr)_auto] min-[420px]:items-center min-[420px]:gap-3 min-[420px]:px-4 sm:grid-cols-[minmax(0,1fr)_7rem_6rem_10rem]">
+    <div className="grid grid-cols-[minmax(0,1fr)] gap-1.5 px-3 py-2.5 transition-colors hover:bg-foreground/[0.03] min-[420px]:grid-cols-[minmax(0,1fr)_auto] min-[420px]:items-center min-[420px]:gap-3 min-[420px]:px-4 sm:grid-cols-[minmax(0,1fr)_7rem_6rem_10rem]">
       <div className="min-w-0">
-        <p className="truncate font-mono text-[13px]">
+        <p className="truncate text-[13px] font-medium">
           {row.repoFullName ?? row.sandboxName ?? "Unnamed sandbox"}
         </p>
-        <p className="mt-0.5 font-mono text-[9px] uppercase tracking-[0.16em] text-muted-foreground">
+        <p className="mt-0.5 text-[11.5px] text-muted-foreground">
           <SandboxProviderLabel provider={row.sandboxProvider} />
           {row.costSource === "estimated" ? " · estimated" : ""}
           {row.e2bUsageHistoryComplete === false ? " · incomplete" : ""}
@@ -173,7 +173,7 @@ function BillingRow({ row }: { row: WorkspaceSandboxCost }) {
         />
         <span
           className={cn(
-            "font-mono text-[10px] uppercase tracking-[0.16em]",
+            "text-xs",
             config.text,
           )}
         >
@@ -181,7 +181,7 @@ function BillingRow({ row }: { row: WorkspaceSandboxCost }) {
         </span>
       </div>
 
-      <span className="hidden font-mono text-[13px] tabular-nums sm:block">
+      <span className="hidden font-mono text-[12.5px] tabular-nums sm:block">
         {costDisplay}
       </span>
 
@@ -198,7 +198,7 @@ function BillingRow({ row }: { row: WorkspaceSandboxCost }) {
             {costDisplay}
           </span>
         </div>
-        <span className="hidden font-mono text-[10px] text-muted-foreground sm:inline">
+        <span className="hidden text-[11.5px] tabular-nums text-muted-foreground sm:inline">
           {formatDate(row.sandboxCreatedAt)}
           {row.deletedAt ? ` → ${formatDate(row.deletedAt)}` : ""}
         </span>
