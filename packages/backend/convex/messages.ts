@@ -279,22 +279,26 @@ const readAssistantPartsBlob = Effect.fnUntraced(function* (blob: {
   return (yield* decodeAssistantParts(new TextDecoder().decode(bytes))) as UIMessage["parts"];
 });
 
-const readAssistantPartsForMessage = (message: MessageDoc) => {
+const readAssistantPartsWithStatus = (message: MessageDoc) => {
   if (message.role !== "assistant" || !message.partsR2Key) {
-    return Effect.succeed(message.parts as UIMessage["parts"]);
+    return Effect.succeed({ parts: message.parts as UIMessage["parts"], unavailable: false });
   }
   return readAssistantPartsBlob({
     key: message.partsR2Key,
     expectedSizeBytes: message.partsBlobSizeBytes,
     expectedSha256: message.partsBlobSha256,
   }).pipe(
+    Effect.map((parts) => ({ parts, unavailable: false })),
     Effect.catch((error) =>
       Effect.logWarning("Failed to hydrate assistant message parts").pipe(
         Effect.annotateLogs({ messageId: message.messageId, error: error.message }),
-        Effect.as(fallbackAssistantParts(message)),
+        Effect.as({ parts: fallbackAssistantParts(message), unavailable: true }),
       )),
   );
 };
+
+const readAssistantPartsForMessage = (message: MessageDoc) =>
+  Effect.map(readAssistantPartsWithStatus(message), ({ parts }) => parts);
 
 const hydrateMessageDoc = Effect.fnUntraced(function* (authorId: string, message: MessageDoc) {
   const parts = yield* readAssistantPartsForMessage(message);
@@ -428,7 +432,7 @@ export const hydrateAssistantParts = action({
     threadId: v.string(),
     blobs: v.array(assistantBlobRequestValidator),
   },
-  handler: (ctx, args): Promise<Array<AssistantBlobRequest & { parts: UIMessage["parts"] }>> =>
+  handler: (ctx, args): Promise<Array<AssistantBlobRequest & { parts: UIMessage["parts"]; unavailable?: boolean }>> =>
     runDefaultAction(ctx, Effect.gen(function* () {
       const identity = yield* currentIdentity;
       if (!identity || args.blobs.length === 0) return [];
@@ -442,15 +446,16 @@ export const hydrateAssistantParts = action({
       const messagesById = new Map(messages.map((message) => [message.messageId, message]));
       return yield* Effect.forEach(args.blobs, Effect.fnUntraced(function* (blob) {
         const message = messagesById.get(blob.messageId);
-        if (!message) return { ...blob, parts: assistantPartsUnavailable() };
+        if (!message) return { ...blob, parts: assistantPartsUnavailable(), unavailable: true };
 
-        const parts = yield* readAssistantPartsForMessage(message);
+        const { parts, unavailable } = yield* readAssistantPartsWithStatus(message);
         return {
           messageId: message.messageId,
           partsR2Key: message.partsR2Key ?? blob.partsR2Key,
           partsBlobSizeBytes: message.partsBlobSizeBytes,
           partsBlobSha256: message.partsBlobSha256,
           parts: yield* refreshR2FilePartUrlsFromAction(identity.subject, parts),
+          unavailable,
         };
       }), { concurrency: "unbounded" });
     })),

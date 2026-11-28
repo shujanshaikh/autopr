@@ -5,6 +5,7 @@ import {
   missingAssistantBlobs,
   type AssistantBlobRequest,
 } from "@autopr/shared/assistant-blob";
+import { r2KeyOf } from "@autopr/shared/prompt-file-part";
 import { type ConvexReactClient, useAction, useQuery } from "convex/react";
 import { useEffect, useMemo, useReducer, useRef } from "react";
 
@@ -22,7 +23,7 @@ type MessageLoadAction =
   | { type: "loaded"; parts: Array<AssistantBlobRequest & { parts: StoredMessageRow["parts"] }> }
   | { type: "failed"; error: Error };
 
-type HydratedParts = Array<AssistantBlobRequest & { parts: StoredMessageRow["parts"] }>;
+type HydratedParts = Array<AssistantBlobRequest & { parts: StoredMessageRow["parts"]; unavailable?: boolean }>;
 
 const EMPTY_STORED_MESSAGES: StoredMessageRow[] = [];
 const INITIAL_MESSAGE_LOAD_STATE: MessageLoadState = { partsByKey: {}, error: null };
@@ -33,11 +34,23 @@ const cachedMessages = new Map<string, StoredMessageRow[]>();
 const prefetchedAt = new Map<string, number>();
 const prefetches = new Map<string, Promise<void>>();
 
+const hasUploadedFiles = (parts: StoredMessageRow["parts"]) => parts.some((part) => r2KeyOf(part) !== null);
+
 function rememberParts(parts: HydratedParts) {
-  for (const result of parts) cachedParts[assistantBlobKey(result)] = result.parts;
+  for (const result of parts) {
+    if (!result.unavailable && !hasUploadedFiles(result.parts)) cachedParts[assistantBlobKey(result)] = result.parts;
+  }
 }
 
 function rememberMessages(threadId: string, messages: StoredMessageRow[]) {
+  const cacheable = messages.length > 0 && messages.every((message) => {
+    const blob = assistantBlobRequest(message);
+    return !hasUploadedFiles(message.parts) && (!blob || cachedParts[assistantBlobKey(blob)] !== undefined);
+  });
+  if (!cacheable) {
+    cachedMessages.delete(threadId);
+    return;
+  }
   cachedMessages.delete(threadId);
   cachedMessages.set(threadId, messages);
   if (cachedMessages.size > CACHED_THREADS) {
@@ -72,7 +85,7 @@ export function prefetchThread(convex: ConvexReactClient, threadId: string) {
       const blobs = missingAssistantBlobs(rows, cachedParts);
       if (blobs.length > 0) rememberParts(await convex.action(api.messages.hydrateAssistantParts, { threadId, blobs }));
       const complete = withStoredParts(rows, cachedParts);
-      if (complete && complete.length > 0) rememberMessages(threadId, complete);
+      if (complete) rememberMessages(threadId, complete);
     })
     .catch(() => {
       prefetchedAt.delete(threadId);
@@ -88,11 +101,13 @@ async function loadAssistantParts(
 ) {
   await prefetches.get(threadId);
   const missing = blobs.filter((blob) => cachedParts[assistantBlobKey(blob)] === undefined);
-  if (missing.length > 0) rememberParts(await hydrate({ threadId, blobs: missing }));
-  return blobs.flatMap((blob) => {
+  const hydrated = missing.length > 0 ? await hydrate({ threadId, blobs: missing }) : [];
+  rememberParts(hydrated);
+  const cached = blobs.flatMap((blob) => {
     const parts = cachedParts[assistantBlobKey(blob)];
-    return parts ? [{ ...blob, parts }] : [];
+    return parts && !missing.includes(blob) ? [{ ...blob, parts }] : [];
   });
+  return [...cached, ...hydrated];
 }
 
 function messageLoadReducer(state: MessageLoadState, action: MessageLoadAction): MessageLoadState {
@@ -139,7 +154,7 @@ export function useThreadMessages(threadId: string, enabled: boolean, showCached
     lastCompleteMessagesRef.current = { threadId, messages: completeMessages };
   }
   useEffect(() => {
-    if (completeMessages !== undefined && completeMessages.length > 0) rememberMessages(threadId, completeMessages);
+    if (completeMessages !== undefined) rememberMessages(threadId, completeMessages);
   }, [completeMessages, threadId]);
 
   const displayMessages = completeMessages

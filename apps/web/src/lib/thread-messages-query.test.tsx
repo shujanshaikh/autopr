@@ -129,4 +129,41 @@ describe("useThreadMessages", () => {
     expect(convex.query).toHaveBeenCalledOnce();
     now.mockRestore();
   });
+
+  it("retries a stored reply that failed to load instead of caching the failure", async () => {
+    const failedRows = rows.map((row) => row.role === "assistant"
+      ? { ...row, messageId: "a7", partsR2Key: "r2/g", partsBlobSha256: "g" }
+      : { ...row, messageId: "u7" });
+    const blobG = { messageId: "a7", partsR2Key: "r2/g", partsBlobSizeBytes: 10, partsBlobSha256: "g" };
+    const unavailable = [{ type: "text", text: "Assistant response content is unavailable" }];
+    mocks.rows = failedRows;
+    mocks.hydrate.mockResolvedValueOnce([{ ...blobG, parts: unavailable, unavailable: true }]);
+    const first = renderHook(() => useThreadMessages("t7", true, true));
+    await waitFor(() => expect(first.result.current.initialMessages?.[1]?.parts).toEqual(unavailable));
+    first.unmount();
+
+    mocks.rows = undefined;
+    expect(renderHook(() => useThreadMessages("t7", true, true)).result.current.initialMessages).toBeUndefined();
+
+    mocks.rows = failedRows;
+    mocks.hydrate.mockResolvedValueOnce([{ ...blobG, parts: assistantParts }]);
+    const retry = renderHook(() => useThreadMessages("t7", true, true));
+    await waitFor(() => expect(retry.result.current.initialMessages?.[1]?.parts).toEqual(assistantParts));
+    expect(mocks.hydrate).toHaveBeenCalledTimes(2);
+  });
+
+  it("does not cache a thread with uploaded files whose links expire", async () => {
+    mocks.rows = [{
+      messageId: "u8",
+      role: "user",
+      parts: [{ type: "file", filename: "shot.png", mediaType: "image/png", url: "https://r2.test/signed", providerMetadata: { autopr: { r2Key: "uploads/shot.png" } } }],
+      updatedAt: 1,
+    }];
+    const first = renderHook(() => useThreadMessages("t8", true, true));
+    await waitFor(() => expect(first.result.current.initialMessages).toHaveLength(1));
+    first.unmount();
+
+    mocks.rows = undefined;
+    expect(renderHook(() => useThreadMessages("t8", true, true)).result.current.initialMessages).toBeUndefined();
+  });
 });
