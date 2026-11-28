@@ -162,8 +162,12 @@ export class ThreadWorkspaces extends Context.Service<ThreadWorkspaces, {
         attemptId,
       });
       if (reservation.ready) {
-        const current = readyThreadWorktree((yield* worktreeContext(key)).thread);
-        if (current) return { status: "ready", workspace: { workspaceMode: "worktree", ...current } } satisfies ThreadMachineProvision;
+        const latest = (yield* worktreeContext(key)).thread;
+        const current = readyThreadWorktree(latest);
+        if (current && latest.sandboxId) {
+          yield* syncEnvironment(key.threadId, project, { sandboxId: latest.sandboxId }, latest.sandboxEnvironmentVersion);
+          return { status: "ready", workspace: { workspaceMode: "worktree", ...current } } satisfies ThreadMachineProvision;
+        }
       }
       if (!reservation.acquired) return { status: "provisioning" } satisfies ThreadMachineProvision;
 

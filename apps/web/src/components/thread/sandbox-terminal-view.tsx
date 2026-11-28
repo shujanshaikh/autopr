@@ -4,7 +4,7 @@ import "@xterm/xterm/css/xterm.css";
 import { api } from "@autopr/backend/convex/_generated/api";
 import { useAction } from "convex/react";
 import { useTheme } from "next-themes";
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 
 import { subscribeDesktopActivity } from "./sandbox-desktop";
 
@@ -64,26 +64,16 @@ export function SandboxTerminalView({ projectId, threadId, active }: SandboxTerm
   const containerRef = useRef<HTMLDivElement | null>(null);
   const terminalRef = useRef<Terminal | null>(null);
   const fitAddonRef = useRef<FitAddon | null>(null);
-  const openTimeoutRef = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
   const loadedAttemptRef = useRef<number | undefined>(undefined);
-
-  const clearOpenTimeout = useCallback(() => {
-    if (openTimeoutRef.current) {
-      clearTimeout(openTimeoutRef.current);
-      openTimeoutRef.current = undefined;
-    }
-  }, []);
 
   useEffect(() => {
     if (!active || loadedAttemptRef.current === connectionAttempt) return;
     let current = true;
     setLoading(true);
     setError(undefined);
-    clearOpenTimeout();
-    openTimeoutRef.current = setTimeout(() => {
+    const requestTimer = setTimeout(() => {
       if (!current) return;
       current = false;
-      openTimeoutRef.current = undefined;
       setConnection(undefined);
       setLoading(false);
       setError("The terminal took too long to open. Reconnect to try again.");
@@ -92,12 +82,13 @@ export function SandboxTerminalView({ projectId, threadId, active }: SandboxTerm
     void getTerminalPreview({ projectId, threadId })
       .then((preview) => {
         if (!current) return;
+        clearTimeout(requestTimer);
         loadedAttemptRef.current = connectionAttempt;
         setConnection({ websocketUrl: preview.websocketUrl, attempt: connectionAttempt });
       })
       .catch((cause) => {
         if (!current) return;
-        clearOpenTimeout();
+        clearTimeout(requestTimer);
         setConnection(undefined);
         setError(cause instanceof Error ? cause.message : "Could not open the terminal.");
         setLoading(false);
@@ -105,9 +96,9 @@ export function SandboxTerminalView({ projectId, threadId, active }: SandboxTerm
 
     return () => {
       current = false;
-      clearOpenTimeout();
+      clearTimeout(requestTimer);
     };
-  }, [active, clearOpenTimeout, connectionAttempt, getTerminalPreview, projectId, threadId]);
+  }, [active, connectionAttempt, getTerminalPreview, projectId, threadId]);
 
   useEffect(() => {
     const container = containerRef.current;
@@ -131,6 +122,12 @@ export function SandboxTerminalView({ projectId, threadId, active }: SandboxTerm
 
     const socket = new WebSocket(connection.websocketUrl, ["tty"]);
     socket.binaryType = "arraybuffer";
+    const openTimer = setTimeout(() => {
+      if (disposed) return;
+      setConnection(undefined);
+      setLoading(false);
+      setError("The terminal took too long to open. Reconnect to try again.");
+    }, TERMINAL_OPEN_TIMEOUT_MS);
 
     const sendCommand = (command: "0" | "1", payload: string) => {
       if (socket.readyState === WebSocket.OPEN) {
@@ -145,7 +142,7 @@ export function SandboxTerminalView({ projectId, threadId, active }: SandboxTerm
         columns: terminal.cols,
         rows: terminal.rows,
       })));
-      clearOpenTimeout();
+      clearTimeout(openTimer);
       setError(undefined);
       setLoading(false);
       setConnected(true);
@@ -161,14 +158,14 @@ export function SandboxTerminalView({ projectId, threadId, active }: SandboxTerm
     };
     const handleError = () => {
       if (disposed) return;
-      clearOpenTimeout();
+      clearTimeout(openTimer);
       setError("Terminal connection failed. Reconnect to try again.");
       setLoading(false);
       setConnected(false);
     };
     const handleClose = () => {
       if (disposed) return;
-      clearOpenTimeout();
+      clearTimeout(openTimer);
       setError("Terminal session ended. Reconnect to start a new session.");
       setLoading(false);
       setConnected(false);
@@ -191,6 +188,7 @@ export function SandboxTerminalView({ projectId, threadId, active }: SandboxTerm
 
     return () => {
       disposed = true;
+      clearTimeout(openTimer);
       setConnected(false);
       socket.removeEventListener("open", handleOpen);
       socket.removeEventListener("message", handleMessage);
@@ -205,7 +203,7 @@ export function SandboxTerminalView({ projectId, threadId, active }: SandboxTerm
       if (fitAddonRef.current === fitAddon) fitAddonRef.current = null;
       container.replaceChildren();
     };
-  }, [clearOpenTimeout, connection]);
+  }, [connection]);
 
   useEffect(() => {
     if (!connected) return;

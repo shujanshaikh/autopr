@@ -93,6 +93,22 @@ describe("SandboxTerminalView", () => {
     expect(screen.queryByText("Opening secure terminal…")).toBeNull();
   });
 
+  it("still times out a stalled handshake after its tab was hidden and shown again", async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    const { rerender } = render(<SandboxTerminalView projectId="p1" threadId="t1" active />);
+    await waitFor(() => expect(FakeSocket.opened).toHaveLength(1));
+    rerender(<SandboxTerminalView projectId="p1" threadId="t1" active={false} />);
+    rerender(<SandboxTerminalView projectId="p1" threadId="t1" active />);
+
+    act(() => {
+      vi.advanceTimersByTime(30_000);
+    });
+
+    expect(screen.getByRole("button", { name: "Reconnect" })).toBeTruthy();
+    expect(screen.queryByText("Opening secure terminal…")).toBeNull();
+    vi.useRealTimers();
+  });
+
   it("keeps the sandbox awake while the shell is connected, even with its tab hidden", async () => {
     const { rerender } = render(<SandboxTerminalView projectId="p1" threadId="t1" active />);
     await waitFor(() => expect(FakeSocket.opened).toHaveLength(1));
