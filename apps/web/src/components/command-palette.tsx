@@ -16,6 +16,11 @@ export type CommandPaletteThread = {
   projectLabel: string;
 };
 
+function matchKeywords(value: string, search: string, keywords?: string[]) {
+  const haystack = (keywords?.join(" ") ?? value).toLocaleLowerCase();
+  return search.toLocaleLowerCase().split(/\s+/).every((term) => haystack.includes(term)) ? 1 : 0;
+}
+
 export function CommandPalette({
   open,
   onOpenChange,
@@ -56,9 +61,8 @@ export function CommandPalette({
     >
       <DialogContent showCloseButton={false} className="top-[18%] translate-y-0 gap-0 overflow-hidden p-0 sm:max-w-lg">
         <DialogTitle className="sr-only">Command menu</DialogTitle>
-        <Command loop onKeyDown={handleKeyDown}>
+        <Command loop filter={matchKeywords} onKeyDown={handleKeyDown}>
           <CommandInput
-            autoFocus
             value={query}
             onValueChange={setQuery}
             placeholder="Search threads and actions…"
@@ -71,13 +75,13 @@ export function CommandPalette({
             </CommandEmpty>
             <CommandGroup heading="Actions">
               {canStartThread ? (
-                <CommandItem value="New thread" onSelect={() => run(() => onNewThread())}>
+                <CommandItem value="action:new-thread" keywords={["New thread"]} onSelect={() => run(() => onNewThread())}>
                   <SquarePen className="size-4 text-muted-foreground" aria-hidden="true" />
                   New thread
                   <kbd className="ml-auto font-mono text-[10px] text-muted-foreground">⌘⇧O</kbd>
                 </CommandItem>
               ) : null}
-              <CommandItem value="Settings" onSelect={() => run(onOpenSettings)}>
+              <CommandItem value="action:settings" keywords={["Settings"]} onSelect={() => run(onOpenSettings)}>
                 <Settings className="size-4 text-muted-foreground" aria-hidden="true" />
                 Settings
                 <kbd className="ml-auto font-mono text-[10px] text-muted-foreground">⌘,</kbd>
@@ -88,7 +92,8 @@ export function CommandPalette({
                 {threads.map((thread) => (
                   <CommandItem
                     key={thread.threadId}
-                    value={`${thread.title ?? "Untitled thread"} ${thread.projectLabel} ${thread.threadId}`}
+                    value={`thread:${thread.threadId}`}
+                    keywords={[thread.title ?? "Untitled thread", thread.projectLabel]}
                     onSelect={() => run(() => onOpenThread(thread.threadId))}
                   >
                     <MessageSquare className="size-4 text-muted-foreground" aria-hidden="true" />

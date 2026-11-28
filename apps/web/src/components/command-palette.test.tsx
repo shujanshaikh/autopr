@@ -50,6 +50,15 @@ describe("CommandPalette", () => {
     expect(props.onOpenChange).toHaveBeenCalledWith(false);
   });
 
+  it("matches titles and repos, not hidden thread ids", () => {
+    renderPalette({ threads: [{ threadId: "db71-aa", title: "Fix flaky checkout test", projectLabel: "web" }] });
+    const input = screen.getByPlaceholderText("Search threads and actions…");
+    fireEvent.change(input, { target: { value: "db" } });
+    expect(screen.queryByText("Fix flaky checkout test")).toBeNull();
+    fireEvent.change(input, { target: { value: "checkout web" } });
+    expect(screen.getByText("Fix flaky checkout test")).toBeTruthy();
+  });
+
   it("turns the typed text into a new thread with Tab", () => {
     const props = renderPalette();
     const input = screen.getByPlaceholderText("Search threads and actions…");
