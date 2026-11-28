@@ -14,6 +14,7 @@ import {
   markSandboxAwakeFromAgentInternal,
   markTaskTurnStartedInternal,
   removeInternal,
+  setUnread,
 } from "./threads";
 
 const markTaskStarted = handlerOf(markRunStarted);
@@ -179,6 +180,14 @@ describe("unread threads", () => {
 
     await ctx.db.patch(thread()._id, { unreadAt: undefined });
     await markFinished(ctx, { threadId: "thread-1", runId: "run-1" });
+    expect(thread().unreadAt).toBeUndefined();
+  });
+
+  it("only clears the unread mark the reader saw", async () => {
+    const { ctx, thread } = await context({ unreadAt: 200 });
+    await handlerOf(setUnread)(ctx, { threadId: "thread-1", unread: false, seenUnreadAt: 100 });
+    expect(thread().unreadAt).toBe(200);
+    await handlerOf(setUnread)(ctx, { threadId: "thread-1", unread: false, seenUnreadAt: 200 });
     expect(thread().unreadAt).toBeUndefined();
   });
 });

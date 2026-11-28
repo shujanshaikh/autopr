@@ -149,7 +149,7 @@ describe("WorkspaceSidebar", () => {
 
     visibility.mockReturnValue("visible");
     act(() => { document.dispatchEvent(new Event("visibilitychange")); });
-    expect(mutation).toHaveBeenCalledExactlyOnceWith({ threadId: "t-active", unread: false });
+    expect(mutation).toHaveBeenCalledExactlyOnceWith({ threadId: "t-active", unread: false, seenUnreadAt: now });
     visibility.mockRestore();
 
     rerender(sidebar({ threads: unread(), activeThreadId: "t-active" }));

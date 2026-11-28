@@ -177,11 +177,9 @@ export type SidebarPullRequestSignal = "checks" | "failing" | "ready";
 export function sidebarPullRequestSignal(thread: {
   githubPullRequestState?: "open" | "closed" | "merged";
   gitStatusInvalidatedAt?: number;
-  pullRequestCiOutcome?: { number: number; green: boolean; observedAt: number };
   gitStatus?: {
     checkedAt: number;
     pullRequest?: {
-      number: number;
       state: string;
       draft: boolean;
       checks?: { total: number; passed: number; failed: number; pending: number; truncated: boolean };
@@ -193,13 +191,7 @@ export function sidebarPullRequestSignal(thread: {
   if (!status || pullRequest?.state !== "open" || (thread.githubPullRequestState && thread.githubPullRequestState !== "open")) {
     return undefined;
   }
-  const outcome = thread.pullRequestCiOutcome?.number === pullRequest.number ? thread.pullRequestCiOutcome : undefined;
-  const observedAt = Math.max(status.checkedAt, outcome?.observedAt ?? 0);
-  if ((thread.gitStatusInvalidatedAt ?? 0) > observedAt) return undefined;
-  if (outcome && outcome.observedAt > status.checkedAt) {
-    if (!outcome.green) return "failing";
-    return pullRequest.draft ? undefined : "ready";
-  }
+  if ((thread.gitStatusInvalidatedAt ?? 0) > status.checkedAt) return undefined;
   const checks = pullRequest.checks;
   if (!checks || checks.total === 0) return undefined;
   if (checks.failed > 0) return "failing";

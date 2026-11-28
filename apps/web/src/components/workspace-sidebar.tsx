@@ -617,7 +617,7 @@ export function WorkspaceSidebar({
 
   useEffect(() => {
     if (!pageVisible || !activeThreadId || !activeThreadUnreadAt || keptUnreadThreadIdRef.current === activeThreadId) return;
-    void setUnread({ threadId: activeThreadId, unread: false }).catch((error) => {
+    void setUnread({ threadId: activeThreadId, unread: false, seenUnreadAt: activeThreadUnreadAt }).catch((error) => {
       setActionError(error instanceof Error ? error.message : "Could not mark the thread read.");
     });
   }, [activeThreadId, activeThreadUnreadAt, pageVisible, setUnread]);

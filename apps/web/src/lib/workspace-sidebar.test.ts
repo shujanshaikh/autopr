@@ -159,7 +159,7 @@ describe("sidebarPullRequestSignal", () => {
     total: 3, passed: 0, failed: 0, pending: 0, truncated: false, ...counts,
   });
   const openPullRequest = (summary?: ReturnType<typeof checks>, draft = false) => ({
-    gitStatus: { checkedAt: 100, pullRequest: { number: 7, state: "open", draft, checks: summary } },
+    gitStatus: { checkedAt: 100, pullRequest: { state: "open", draft, checks: summary } },
   });
 
   it("reports failing, running, and passing checks on an open pull request", () => {
@@ -178,14 +178,5 @@ describe("sidebarPullRequestSignal", () => {
     expect(sidebarPullRequestSignal({ ...openPullRequest(checks({ failed: 1 })), githubPullRequestState: "merged" })).toBeUndefined();
     expect(sidebarPullRequestSignal({ ...openPullRequest(checks({ passed: 3 })), gitStatusInvalidatedAt: 200 })).toBeUndefined();
     expect(sidebarPullRequestSignal({})).toBeUndefined();
-  });
-
-  it("prefers a newer recorded CI outcome for the same pull request", () => {
-    const pending = openPullRequest(checks({ passed: 1, pending: 2 }));
-    expect(sidebarPullRequestSignal({ ...pending, pullRequestCiOutcome: { number: 7, green: true, observedAt: 150 } })).toBe("ready");
-    expect(sidebarPullRequestSignal({ ...pending, pullRequestCiOutcome: { number: 7, green: false, observedAt: 150 } })).toBe("failing");
-    expect(sidebarPullRequestSignal({ ...pending, pullRequestCiOutcome: { number: 8, green: true, observedAt: 150 } })).toBe("checks");
-    expect(sidebarPullRequestSignal({ ...pending, pullRequestCiOutcome: { number: 7, green: true, observedAt: 50 } })).toBe("checks");
-    expect(sidebarPullRequestSignal({ ...pending, gitStatusInvalidatedAt: 120, pullRequestCiOutcome: { number: 7, green: true, observedAt: 150 } })).toBe("ready");
   });
 });
