@@ -26,10 +26,15 @@ import {
 } from "./lib/sandboxEnvironmentUpdates";
 import { AUTOPR_PROJECT_LABEL, isExpectedAutoprSandbox } from "./lib/sandboxIdentity";
 import { type PreviewResult, SandboxPreviews } from "./lib/sandboxPreviews";
-import { sandboxProviderValidator, sandboxRuntimeStatusValidator, type SandboxRuntimeStatus } from "./lib/sandboxProvider";
-import { type ThreadMachineProvision, type ThreadWorkspaceResult, ThreadWorkspaces } from "./lib/threadWorkspaces";
+import { sandboxRuntimeStatusValidator, type SandboxRuntimeStatus } from "./lib/sandboxProvider";
+import {
+  type ThreadMachineProvision,
+  threadMachineProvisionValidator,
+  type ThreadWorkspaceResult,
+  threadWorkspaceValidator,
+  ThreadWorkspaces,
+} from "./lib/threadWorkspaces";
 import { isMissingSandbox, threadOwnsMachine } from "./lib/threadMachine";
-import { workspaceModeValidator } from "./lib/threadWorktree";
 
 const SANDBOX_RUNTIME_STATUS_CACHE_MS = 60_000;
 
@@ -69,15 +74,6 @@ const markSandboxStarted = (authorId: string, projectId: string, threadId?: stri
     sandboxRuntimeStatus: "started",
   });
 
-const threadWorkspaceValidator = v.object({
-  workspaceMode: workspaceModeValidator,
-  baseBranch: v.string(),
-  featureBranch: v.string(),
-  worktreePath: v.string(),
-  headSha: v.string(),
-  upstreamBranch: v.optional(v.string()),
-});
-
 export const resolveThreadWorkspace = action({
   args: { projectId: v.string(), threadId: v.string() },
   returns: threadWorkspaceValidator,
@@ -89,19 +85,7 @@ export const resolveThreadWorkspace = action({
 
 export const provisionThreadMachine = action({
   args: { projectId: v.string(), threadId: v.string() },
-  returns: v.union(
-    v.object({ status: v.literal("ready"), workspace: threadWorkspaceValidator }),
-    v.object({ status: v.literal("provisioning") }),
-    v.object({
-      status: v.literal("claimed"),
-      attemptId: v.string(),
-      sandboxId: v.string(),
-      sandboxProvider: sandboxProviderValidator,
-      worktreePath: v.string(),
-      baseBranch: v.string(),
-      featureBranch: v.string(),
-    }),
-  ),
+  returns: threadMachineProvisionValidator,
   handler: (ctx, args): Promise<ThreadMachineProvision> => runNodeAction(ctx, Effect.gen(function* () {
     const authorId = yield* currentUserId;
     return yield* ThreadWorkspaces.use((workspaces) => workspaces.provision({ authorId, ...args }));

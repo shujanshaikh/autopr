@@ -204,6 +204,7 @@ describe("thread machine state", () => {
     const machine = { threadId: "thread-1", sandboxId: "machine-1", attemptId: "delete-1" };
     for (const busy of [
       { isLive: true },
+      { runReservation: { assistantMessageId: "queued", expiresAt: Date.now() + 60_000 } },
       { gitMutationId: "git-1", gitMutationStartedAt: Date.now() },
       { worktreeStatus: "provisioning", worktreeProvisionAttemptId: "attempt", worktreeUpdatedAt: Date.now() },
     ]) {

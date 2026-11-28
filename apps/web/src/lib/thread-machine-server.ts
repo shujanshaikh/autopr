@@ -22,6 +22,7 @@ type Claim = Extract<
 >;
 
 const SETUP_SCRIPT = ".autopr/setup.sh";
+const PREPARED_BRANCH = "autopr.threadBranch";
 
 const text = (result: { output: string }) => result.output.trim();
 
@@ -65,14 +66,14 @@ const startingPoint = Effect.fnUntraced(function* (
 const pullRequestStartingPoint = Effect.fnUntraced(function* (project: Doc<"projects">, repo: SandboxRepo, thread: Doc<"threads">) {
   const { pullRequestNumber } = thread;
   if (!pullRequestNumber) return undefined;
-  const pullRequest = yield* GithubApi.use((github) => Effect.flatMap(currentUserGithubToken, (token) =>
-    github.resolvePullRequest(token, project.repoOwner, project.repoName, pullRequestNumber)));
+  const userToken = yield* currentUserGithubToken;
+  const pullRequest = yield* GithubApi.use((github) => github.resolvePullRequest(userToken, project.repoOwner, project.repoName, pullRequestNumber));
   const { repositoryFullName, branch: headBranch } = pullRequest.head;
   const remote = `autopr-pr-${pullRequestNumber}`;
   const url = `https://github.com/${repositoryFullName}.git`;
   const exists = yield* repo.git(`remote get-url ${shellQuote(remote)}`, { allowFailure: true });
   yield* repo.git(`remote ${exists.exitCode === 0 ? "set-url" : "add"} ${shellQuote(remote)} ${shellQuote(url)}`);
-  yield* repo.withGitAuth(yield* repositoryToken(repositoryFullName), (env) => fetchBranch(repo, env, remote, headBranch));
+  yield* repo.withGitAuth(userToken, (env) => fetchBranch(repo, env, remote, headBranch));
   const branch = `${remote}/${headBranch}`;
   const note = thread.headSha
     ? "This machine starts from the pull request's current head; changes that were never pushed are not on this machine. Tell the user if that matters for this task."
@@ -98,9 +99,8 @@ const checkoutThreadBranch = Effect.fnUntraced(function* (project: Doc<"projects
     }
     yield* repo.git("remote set-branches origin '*'");
     yield* fetchBranch(repo, env, "origin", baseBranch);
-    if (claim.created) return false;
-    const local = yield* repo.git(`show-ref --verify --quiet ${shellQuote(`refs/heads/${featureBranch}`)}`, { allowFailure: true });
-    return local.exitCode === 0;
+    const prepared = yield* repo.git(`config --get ${PREPARED_BRANCH}`, { allowFailure: true });
+    return text(prepared) === featureBranch;
   }));
 
   const chosen = resume
@@ -114,6 +114,7 @@ const checkoutThreadBranch = Effect.fnUntraced(function* (project: Doc<"projects
     yield* repo.git("clean -fdq");
     yield* repo.git(`checkout -q --no-track --ignore-other-worktrees -B ${shellQuote(featureBranch)} ${shellQuote(chosen.start)}`);
     if (chosen.upstream) yield* repo.git(`branch -q --set-upstream-to=${shellQuote(chosen.upstream)}`);
+    yield* repo.git(`config ${PREPARED_BRANCH} ${shellQuote(featureBranch)}`);
   } else {
     yield* repo.git(`checkout -q ${shellQuote(featureBranch)}`);
   }
@@ -163,7 +164,7 @@ const prepareOwnedMachine = Effect.fnUntraced(function* (project: Doc<"projects"
   }
 
   const claim = provisioned;
-  const oldWorktree = !thread.sandboxId && thread.worktreePath && thread.worktreePath !== claim.worktreePath ? thread.worktreePath : undefined;
+  const oldWorktree = thread.headSha && thread.worktreePath && thread.worktreePath !== claim.worktreePath ? thread.worktreePath : undefined;
   const checkedOut = yield* Effect.gen(function* () {
     const latest = (yield* convex.query(api.threads.get, { threadId: thread.threadId })) ?? thread;
     const checkedOut = yield* checkoutThreadBranch(project, latest, claim).pipe(Effect.scoped);

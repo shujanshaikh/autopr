@@ -8,6 +8,7 @@ import {
   type SandboxError,
 } from "@autopr/agent/sandbox";
 import { resolvedSandboxProvider } from "@autopr/config/sandbox-providers";
+import { type Infer, v } from "convex/values";
 import { Clock, Context, Effect, Layer, Schema } from "effect";
 
 import { internal } from "../_generated/api";
@@ -37,7 +38,9 @@ import {
   resolveThreadBaseBranch,
   resolveThreadWorkspaceMode,
   type ThreadWorkspaceMode,
+  workspaceModeValidator,
 } from "./threadWorktree";
+import { sandboxProviderValidator } from "./sandboxProvider";
 
 export interface ThreadWorktreeResult {
   baseBranch: string;
@@ -51,19 +54,30 @@ export interface ThreadWorkspaceResult extends ThreadWorktreeResult {
   workspaceMode: ThreadWorkspaceMode;
 }
 
-export type ThreadMachineProvision =
-  | { status: "ready"; workspace: ThreadWorkspaceResult }
-  | { status: "provisioning" }
-  | {
-      status: "claimed";
-      created: boolean;
-      attemptId: string;
-      sandboxId: string;
-      sandboxProvider: ProjectSandbox["sandboxProvider"];
-      worktreePath: string;
-      baseBranch: string;
-      featureBranch: string;
-    };
+export const threadWorkspaceValidator = v.object({
+  workspaceMode: workspaceModeValidator,
+  baseBranch: v.string(),
+  featureBranch: v.string(),
+  worktreePath: v.string(),
+  headSha: v.string(),
+  upstreamBranch: v.optional(v.string()),
+});
+
+export const threadMachineProvisionValidator = v.union(
+  v.object({ status: v.literal("ready"), workspace: threadWorkspaceValidator }),
+  v.object({ status: v.literal("provisioning") }),
+  v.object({
+    status: v.literal("claimed"),
+    attemptId: v.string(),
+    sandboxId: v.string(),
+    sandboxProvider: sandboxProviderValidator,
+    worktreePath: v.string(),
+    baseBranch: v.string(),
+    featureBranch: v.string(),
+  }),
+);
+
+export type ThreadMachineProvision = Infer<typeof threadMachineProvisionValidator>;
 
 export class WorktreeSetupError extends Schema.TaggedError<WorktreeSetupError>()("WorktreeSetupError", {
   message: Schema.String,
@@ -174,9 +188,7 @@ export class ThreadWorkspaces extends Context.Service<ThreadWorkspaces, {
         yield* writeEnvironmentManifest(machine, project);
         return machine;
       }).pipe(
-        Effect.map((machine): ThreadMachineProvision => ({
-          status: "claimed", created: !reservation.sandboxId, attemptId, ...machine, worktreePath, baseBranch, featureBranch,
-        })),
+        Effect.map((machine): ThreadMachineProvision => ({ status: "claimed", attemptId, ...machine, worktreePath, baseBranch, featureBranch })),
         Effect.catch((error) => {
           const message = thrownMessage(error);
           return runMutation(internal.threads.markWorktreeFailedInternal, {

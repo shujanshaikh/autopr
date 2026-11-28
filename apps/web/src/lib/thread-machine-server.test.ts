@@ -82,7 +82,6 @@ function harness(path: string, options: {
   completed?: boolean;
   snapshotCapable?: boolean;
   signedIn?: boolean;
-  created?: boolean;
   pullRequestHead?: { repositoryFullName: string; branch: string };
 } = {}) {
   const convexCalls: Array<{ name: string; args: Record<string, unknown> }> = [];
@@ -93,7 +92,7 @@ function harness(path: string, options: {
     "projectActions:provisionThreadMachine": () => options.provision === "provisioning"
       ? { status: "provisioning" }
       : {
-          status: "claimed", created: options.created ?? true, attemptId: "attempt-1", sandboxId: "machine-1", sandboxProvider: "daytona",
+          status: "claimed", attemptId: "attempt-1", sandboxId: "machine-1", sandboxProvider: "daytona",
           worktreePath: path, baseBranch: "main", featureBranch: current.featureBranch,
         },
     "threads:get": () => current,
@@ -231,7 +230,7 @@ describe("prepareThreadMachine", () => {
     }).pipe(Effect.provide(layer));
   });
 
-  it.effect("ignores a stale feature branch and its old worktree that a fresh machine's snapshot carried", () => {
+  it.effect("ignores a stale feature branch and its old worktree that a snapshot carried, even on a retry", () => {
     const repo = remote();
     git(repo.root, `clone -q --single-branch --branch main ${repo.origin} widget`);
     git(repo.path, "branch autopr/fix && git -c user.name=a -c user.email=a@a commit -q --allow-empty -m stale");
@@ -249,9 +248,10 @@ describe("prepareThreadMachine", () => {
     const repo = remote();
     git(repo.root, `clone -q --single-branch --branch main ${repo.origin} widget`);
     git(repo.path, "checkout -q -b autopr/fix && git -c user.name=a -c user.email=a@a commit -q --allow-empty -m local");
+    git(repo.path, "config autopr.threadBranch autopr/fix");
     const local = git(repo.path, "rev-parse HEAD");
     writeFileSync(join(repo.path, "draft.txt"), "unsaved");
-    const { layer } = harness(repo.path, { created: false });
+    const { layer } = harness(repo.path);
     return Effect.gen(function* () {
       yield* prepareThreadMachine(project(repo.origin), pending);
 

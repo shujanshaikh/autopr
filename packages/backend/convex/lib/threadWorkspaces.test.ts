@@ -76,7 +76,6 @@ describe("thread machine provisioning", () => {
       "sandboxCosts:upsertWhenSandboxReadyInternal",
       "threads:recordThreadMachineInternal",
     ]);
-    expect(result).toMatchObject({ created: true });
   }));
 
   it.effect("boots a fresh machine when the snapshot cannot boot, and when there is none", () => Effect.gen(function* () {
@@ -119,7 +118,7 @@ describe("thread machine provisioning", () => {
       sandboxes: { create },
     });
 
-    expect(yield* provision(layer)).toMatchObject({ status: "claimed", sandboxId: "existing", created: false });
+    expect(yield* provision(layer)).toMatchObject({ status: "claimed", sandboxId: "existing" });
     expect(create).not.toHaveBeenCalled();
     expect(mutationNames(ctx)).toEqual(["threads:reserveWorktreeInternal"]);
   }));
