@@ -106,7 +106,7 @@ Threads that open a pull request keep working on it until CI is green, review is
    ```
 
    Set the first line as `AUTOPR_SERVER_JWT_PRIVATE_KEY` in Vercel and Trigger.dev, and the JSON line as `AUTOPR_SERVER_JWKS` on the Convex deployment.
-2. In the GitHub App settings, enable the webhook with URL `https://<your-app>/api/github/webhook`, a random secret, and these events: Check suite, Check run, Status, Pull request, Pull request review, Pull request review comment, Pull request review thread, Issue comment. Set the same secret as `GITHUB_WEBHOOK_SECRET` in Vercel.
+2. In the GitHub App settings, enable the webhook with URL `https://<your-app>/api/github/webhook`, a random secret, and these events: Check suite, Check run, Status, Pull request, Pull request review, Pull request review comment, Pull request review thread, Issue comment, Push. Set the same secret as `GITHUB_WEBHOOK_SECRET` in Vercel.
 3. Give the Trigger.dev environment `GITHUB_APP_ID` and `GITHUB_APP_PRIVATE_KEY` too: the autopilot task reads the PR, pushes fixes and starts turns from there.
 
 ### Trigger.dev agent runtime

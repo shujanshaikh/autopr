@@ -946,10 +946,11 @@ export class GithubApi extends Context.Service<GithubApi, {
       repo: string,
       branch: string,
     ) {
-      const pulls = yield* get(
+      const pulls = yield* paginated(
         token,
         `${repoPath(owner, repo)}/pulls?state=open&base=${encodeURIComponent(branch)}&per_page=100`,
-        Schema.Array(Schema.Struct({ number: Schema.Number })),
+        Schema.Struct({ number: Schema.Number }),
+        MAX_PULL_REQUEST_DATA_PAGES,
       );
       return pulls.map((pull) => pull.number);
     });

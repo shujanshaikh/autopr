@@ -466,6 +466,14 @@ describe("pull request checks", () => {
 describe("openPullRequestsIntoBranch", () => {
   afterEach(() => vi.unstubAllGlobals());
 
+  it("follows every page of open pull requests into the branch", async () => {
+    const next = "https://api.github.com/repos/acme/widget/pulls?state=open&base=main&per_page=100&page=2";
+    vi.stubGlobal("fetch", vi.fn()
+      .mockResolvedValueOnce(response([{ number: 1 }], 200, { Link: `<${next}>; rel="next"` }))
+      .mockResolvedValueOnce(response([{ number: 101 }])));
+    await expect(github((api, token) => api.openPullRequestsIntoBranch(token, "acme", "widget", "main"))).resolves.toEqual([1, 101]);
+  });
+
   it("lists the open pull requests that target a base branch", async () => {
     const fetchMock = vi.fn(async (_input: RequestInfo | URL, _init?: RequestInit) => response([
       { number: 7 },
