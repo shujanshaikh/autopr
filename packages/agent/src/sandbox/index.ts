@@ -6,6 +6,7 @@ export {
   waitForDesktop,
 } from "./desktop";
 export {
+  isProjectEnvName,
   readSandboxEnvironment,
   readSandboxEnvironmentVersion,
   type SandboxEnvironmentValues,

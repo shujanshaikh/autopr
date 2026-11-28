@@ -14,6 +14,13 @@ const decodeValues = Schema.decodeUnknownEffect(Schema.fromJsonString(Schema.Rec
 
 export type SandboxEnvironmentValues = Readonly<Record<string, string>>;
 
+export const RESERVED_ENV_NAMES: ReadonlySet<string> = new Set([
+  "AUTOPR_ENV_VERSION", "BASHOPTS", "BASH_ENV", "CDPATH", "DISPLAY", "ENV", "EUID", "GROUPS", "HOME", "IFS",
+  "LD_LIBRARY_PATH", "LD_PRELOAD", "LOGNAME", "OLDPWD", "PATH", "PPID", "PWD", "SHELL", "SHELLOPTS", "UID", "USER", "XAUTHORITY",
+]);
+
+export const isProjectEnvName = (name: string) => ENV_NAME_PATTERN.test(name) && !RESERVED_ENV_NAMES.has(name);
+
 export const readSandboxEnvironment = Effect.fnUntraced(function* (session: SandboxSession) {
   const { sdk, sandbox } = session;
   if (!(yield* sdkCall(sandbox.id, () => sdk.files.exists(SANDBOX_ENV_VALUES)))) return {};
@@ -22,7 +29,7 @@ export const readSandboxEnvironment = Effect.fnUntraced(function* (session: Sand
     sandboxId: sandbox.id,
     reason: new SandboxProviderFailure({ message: "The sandbox environment file is not valid JSON." }),
   })));
-  return Object.fromEntries(Object.entries(values).filter(([name]) => ENV_NAME_PATTERN.test(name)));
+  return Object.fromEntries(Object.entries(values).filter(([name]) => isProjectEnvName(name)));
 });
 
 const VERSION_LINE = /^AUTOPR_ENV_VERSION='([^']*)'$/m;
@@ -36,7 +43,7 @@ export const readSandboxEnvironmentVersion = Effect.fnUntraced(function* (sessio
 
 export function sandboxEnvironmentScript(values: SandboxEnvironmentValues, version = "") {
   return `AUTOPR_ENV_VERSION=${shellQuote(version)}\n` + Object.entries(values)
-    .filter(([name]) => ENV_NAME_PATTERN.test(name))
+    .filter(([name]) => isProjectEnvName(name))
     .sort(([left], [right]) => left.localeCompare(right))
     .map(([name, value]) => `export ${name}=${shellQuote(value)}\n`)
     .join("");

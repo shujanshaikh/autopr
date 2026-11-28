@@ -52,7 +52,8 @@ describe("terminal previews", () => {
     expect(terminalCommand).toContain("setsid env -i HOME=/home/user ");
     expect(terminalCommand).toContain("--exit-no-conn");
     expect(terminalCommand).toContain("ss -Htn state established '( sport = :7681 )'");
-    expect(terminalCommand.indexOf("host hide 7681")).toBeLessThan(terminalCommand.indexOf("setsid env -i"));
+    expect(terminalCommand.indexOf("if ! host hide 7681")).toBeLessThan(terminalCommand.indexOf("setsid env -i"));
+    expect(terminalCommand).not.toContain("$HOME");
     expect(terminalCommand.indexOf("flock 9")).toBeLessThan(terminalCommand.indexOf("host hide 7681"));
     expect(terminalCommand).toContain("2>&1 9>&- &");
   });

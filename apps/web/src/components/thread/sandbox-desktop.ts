@@ -44,7 +44,7 @@ function createDesktopSession(onIdle: () => void) {
     request: (requestUrl: () => Promise<{ url: string }>, force: boolean) => {
       if (!force && snapshot.url && snapshot.expiresAt && Date.now() < snapshot.expiresAt) return Promise.resolve();
       if (pending) return pending;
-      publish({ ...snapshot, loading: true, error: undefined });
+      publish({ revision: snapshot.revision, loading: true });
       const request = requestUrl()
         .then(({ url }) => {
           publish({ url, expiresAt: Date.now() + DESKTOP_URL_LIFETIME_MS, revision: snapshot.revision + 1, loading: false });

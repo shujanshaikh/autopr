@@ -118,6 +118,19 @@ describe("sandbox environment updates", () => {
     }).pipe(Effect.provide(layer));
   });
 
+  it.effect("refuses names the sandbox's own commands rely on", () => {
+    const ctx = environmentCtx();
+    const { layer, connect } = setup(ctx);
+    return Effect.gen(function* () {
+      for (const envName of ["PATH", "HOME", "LD_PRELOAD", "AUTOPR_ENV_VERSION"]) {
+        const error = yield* Effect.flip(SandboxEnvironmentUpdates.use((environment) =>
+          environment.import("author-1", "project-1", [{ envName, value: "x" }])));
+        expect(error).toMatchObject({ _tag: "ClientError", code: "RESERVED_ENV_NAME" });
+      }
+      expect(connect).not.toHaveBeenCalled();
+    }).pipe(Effect.provide(layer));
+  });
+
   it.effect("installs the project's values on a machine together with their version, by rename", () => {
     const { layer, values, script, connect, files } = setup(environmentCtx());
     return Effect.gen(function* () {

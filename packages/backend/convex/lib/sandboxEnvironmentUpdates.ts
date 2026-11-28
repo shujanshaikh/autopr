@@ -1,6 +1,7 @@
 "use node";
 
 import {
+  isProjectEnvName,
   readSandboxEnvironment,
   readSandboxEnvironmentVersion,
   Sandboxes,
@@ -28,6 +29,12 @@ function validateEntry(entry: EnvironmentEntry) {
     return Effect.fail(new ClientError({
       code: "INVALID_ENV_NAME",
       message: "Variable names must start with a letter or underscore and contain only letters, numbers, and underscores.",
+    }));
+  }
+  if (!isProjectEnvName(envName)) {
+    return Effect.fail(new ClientError({
+      code: "RESERVED_ENV_NAME",
+      message: `${envName} is set by the sandbox itself and cannot be a project variable.`,
     }));
   }
   if (!entry.value || entry.value.length > MAX_ENV_VALUE_LENGTH) {

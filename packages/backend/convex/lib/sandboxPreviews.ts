@@ -48,10 +48,10 @@ if [ -z "$ttyd_path" ]; then
     aarch64|x86_64) ;;
     *) printf 'Unsupported ttyd architecture: %s\\n' "$architecture" >&2; exit 1 ;;
   esac
-  ttyd_path="$HOME/.local/bin/ttyd"
+  ttyd_path="${SANDBOX_HOME}/.local/bin/ttyd"
   if [ ! -x "$ttyd_path" ]; then
-    mkdir -p "$HOME/.local/bin"
-    ttyd_download="$(mktemp "$HOME/.local/bin/.ttyd.XXXXXX")"
+    mkdir -p "${SANDBOX_HOME}/.local/bin"
+    ttyd_download="$(mktemp "${SANDBOX_HOME}/.local/bin/.ttyd.XXXXXX")"
     trap 'rm -f "$ttyd_download"' EXIT
     curl -fsSL "https://github.com/tsl0922/ttyd/releases/download/${TTYD_VERSION}/ttyd.$architecture" -o "$ttyd_download"
     case "$architecture" in
@@ -64,8 +64,8 @@ if [ -z "$ttyd_path" ]; then
     trap - EXIT
   fi
 fi
-mkdir -p "$HOME/.autopr"
-exec 9>"$HOME/.autopr/terminal.lock"
+mkdir -p "${SANDBOX_HOME}/.autopr"
+exec 9>"${SANDBOX_HOME}/.autopr/terminal.lock"
 flock 9
 if curl --silent --output /dev/null --max-time 1 "http://127.0.0.1:${TERMINAL_PORT}/"; then
   ttyd_age="$(ps -o etimes= -C ttyd | sort -n | head -n 1 | tr -d ' ')"
@@ -76,7 +76,7 @@ if curl --silent --output /dev/null --max-time 1 "http://127.0.0.1:${TERMINAL_PO
     sleep 0.1
   done
 fi
-host hide ${TERMINAL_PORT} >/dev/null 2>&1 || true
+if ! host hide ${TERMINAL_PORT} >/dev/null 2>&1; then echo "Could not revoke the previous terminal link." >&2; exit 1; fi
 setsid env -i HOME=${SANDBOX_HOME} USER="$(id -un)" LOGNAME="$(id -un)" SHELL=/bin/bash LANG=C.UTF-8 \\
   PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin \\
   "$ttyd_path" --port ${TERMINAL_PORT} --interface lo --writable --url-arg --exit-no-conn \\
