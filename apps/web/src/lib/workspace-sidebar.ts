@@ -199,3 +199,36 @@ export function sidebarPullRequestSignal(thread: {
   if (checks.truncated || checks.passed === 0) return undefined;
   return pullRequest.draft ? undefined : "ready";
 }
+
+export type SidebarShortcut =
+  | { kind: "search" }
+  | { kind: "new-thread" }
+  | { kind: "settings" }
+  | { kind: "jump"; index: number }
+  | { kind: "step"; delta: 1 | -1 };
+
+export function sidebarShortcut(
+  event: Pick<KeyboardEvent, "key" | "code" | "metaKey" | "ctrlKey" | "altKey" | "shiftKey">,
+  target: { editable: boolean; inDialog: boolean } = { editable: false, inDialog: false },
+): SidebarShortcut | undefined {
+  if (target.inDialog) return undefined;
+  const modifier = event.metaKey || event.ctrlKey;
+  const key = event.key.toLowerCase();
+  if (modifier && key === "k") return { kind: "search" };
+  if (modifier && event.shiftKey && !event.altKey && key === "o") return { kind: "new-thread" };
+  if (modifier && !event.shiftKey && !event.altKey && event.key === ",") return { kind: "settings" };
+  if (modifier && event.altKey && !event.shiftKey && (event.key === "ArrowUp" || event.key === "ArrowDown")) {
+    return { kind: "step", delta: event.key === "ArrowUp" ? -1 : 1 };
+  }
+  const digit = /^Digit([1-9])$/.exec(event.code)?.[1] ?? (/^[1-9]$/.test(event.key) ? event.key : undefined);
+  if (digit && !event.shiftKey && modifier !== event.altKey && (modifier || !target.editable)) {
+    return { kind: "jump", index: Number(digit) - 1 };
+  }
+  return undefined;
+}
+
+export function steppedThreadIndex(count: number, activeIndex: number, delta: 1 | -1) {
+  if (count === 0) return undefined;
+  if (activeIndex < 0) return delta === 1 ? 0 : count - 1;
+  return Math.min(count - 1, Math.max(0, activeIndex + delta));
+}
