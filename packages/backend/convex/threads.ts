@@ -10,7 +10,7 @@ import {
 } from "./lib/agentPersistence";
 import { projectBuildingModel } from "./lib/agentMetrics";
 import { completedCiOutcome } from "./lib/modelScorecard";
-import { boundedRunIssue, endRun, runIssueValidator, type RunIssue } from "./lib/agentRun";
+import { boundedRunIssue, endRun, markProjectSandboxStarted, runIssueValidator, type RunIssue } from "./lib/agentRun";
 import {
   findOwnedProject,
   findOwnedThread,
@@ -804,6 +804,36 @@ export const markAgentSessionTurnStartedFromAgent = action({
       threadId: args.threadId,
       tokenHash: await hashAgentPersistenceToken(args.persistenceToken),
       runId: args.runId,
+    });
+  },
+});
+
+export const markSandboxAwakeFromAgentInternal = internalMutation({
+  args: {
+    threadId: v.string(),
+    tokenHash: v.string(),
+    assistantMessageId: v.optional(v.string()),
+  },
+  handler: async (ctx, args) => {
+    const { thread } = args.assistantMessageId
+      ? await requireAgentPersistenceGrant(ctx, { ...args, assistantMessageId: args.assistantMessageId })
+      : await requireAgentSessionPersistenceGrant(ctx, args);
+    await markProjectSandboxStarted(ctx, thread, Date.now());
+    return null;
+  },
+});
+
+export const markSandboxAwakeFromAgent = action({
+  args: {
+    threadId: v.string(),
+    persistenceToken: v.string(),
+    assistantMessageId: v.optional(v.string()),
+  },
+  handler: async (ctx, args): Promise<null> => {
+    return await ctx.runMutation(internal.threads.markSandboxAwakeFromAgentInternal, {
+      threadId: args.threadId,
+      tokenHash: await hashAgentPersistenceToken(args.persistenceToken),
+      assistantMessageId: args.assistantMessageId,
     });
   },
 });

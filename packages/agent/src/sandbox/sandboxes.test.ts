@@ -15,6 +15,7 @@ import { SdkSandboxes } from "./sdk-runtime";
 function daytonaSandbox(id: string, fields: { state: string; domainAllowList?: string }) {
   const sandbox = {
     id,
+    autoStopInterval: 2,
     autoArchiveInterval: 120,
     computerUse: { recording: {} },
     ...fields,
@@ -22,6 +23,7 @@ function daytonaSandbox(id: string, fields: { state: string; domainAllowList?: s
       sandbox.state = "started";
     }),
     stop: vi.fn(),
+    setAutostopInterval: vi.fn(),
     setAutoArchiveInterval: vi.fn(),
     setAutoDeleteInterval: vi.fn(),
     updateNetworkSettings: vi.fn(async ({ domainAllowList }: { domainAllowList: string }) => {
@@ -101,6 +103,18 @@ describe("Sandboxes on Daytona", () => {
     assert.strictEqual(connection.sandbox.id, sandbox.id);
     expect(sandbox.start).toHaveBeenCalledTimes(1);
     expect(sandbox.updateNetworkSettings).toHaveBeenCalledWith({ domainAllowList: "" });
+  }).pipe(Effect.provide(testLayer())));
+
+  it.effect("moves a sandbox created with the old idle window onto the two-minute auto-stop before starting it", () => Effect.gen(function* () {
+    vi.resetAllMocks();
+    const sandbox = { ...daytonaSandbox("sandbox-old-idle", { state: "stopped", domainAllowList: "" }), autoStopInterval: 15 };
+    client.get.mockResolvedValue(sandbox);
+
+    yield* Sandboxes.use((sandboxes) => sandboxes.start({ provider: "daytona", sandboxId: sandbox.id }));
+
+    expect(sandbox.setAutostopInterval).toHaveBeenCalledExactlyOnceWith(2);
+    expect(sandbox.setAutoArchiveInterval).not.toHaveBeenCalled();
+    expect(sandbox.setAutostopInterval.mock.invocationCallOrder[0]).toBeLessThan(sandbox.start.mock.invocationCallOrder[0]!);
   }).pipe(Effect.provide(testLayer())));
 
   it.effect("hands out the started sandbox's own SDK object from the same start", () => Effect.gen(function* () {

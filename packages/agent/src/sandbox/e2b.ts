@@ -420,6 +420,7 @@ function e2bHandle(
     labels,
     desktop,
     nativeShell: e2bShell(sdk),
+    keepAlive: desktop.refreshActivity,
     attach: e2bAttach(sdk, desktop),
   };
 }

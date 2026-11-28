@@ -275,12 +275,14 @@ export const makeAgentTurn = Effect.fn("makeAgentTurn")(function* ({
   transport,
   messages,
   signal,
+  onSandboxReady,
 }: {
   context: AgentTurnContext;
   turnTools: AgentTurnTools;
   transport: "task" | "session";
   messages: ModelMessage[];
   signal: AbortSignal;
+  onSandboxReady: Effect.Effect<void>;
 }) {
   const startedAt = yield* Clock.currentTimeMillis;
   const sandboxLabel = sandboxProviderLabel(context.sandboxProvider);
@@ -306,7 +308,7 @@ export const makeAgentTurn = Effect.fn("makeAgentTurn")(function* ({
         `Thread ID: ${context.threadId}`,
         `Screenshots directory: ${threadArtifactsDir(context.threadId)}`,
       ].filter(Boolean).join("\n"),
-    }),
+    }, onSandboxReady),
     createAgentResponsesModel(model),
     context.planningModel ? createAgentResponsesModel(planningModel) : Effect.succeed(undefined),
     makeContextOverflowRecoveryMiddleware({ pinnedLeadingMessages: SETUP_CONTEXT_MESSAGES }),

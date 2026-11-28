@@ -1,5 +1,5 @@
 import { assert, describe, expect, it } from "@effect/vitest";
-import { Effect } from "effect";
+import { Effect, Exit, Scope } from "effect";
 import { spawnSync } from "node:child_process";
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -7,7 +7,8 @@ import { join } from "node:path";
 import { afterAll, vi } from "vite-plus/test";
 
 import { makeAgentRun } from "./agent-run";
-import { fakeHandle, fakeSession, sandboxesWithSession } from "./test/sandboxes";
+import { SandboxError, SandboxRefused } from "./sandbox/errors";
+import { advance, fakeHandle, fakeSession, sandboxesWithSession } from "./test/sandboxes";
 
 const WORK_DIR = "/home/daytona/repo";
 
@@ -16,7 +17,12 @@ afterAll(() => {
   for (const root of roots) rmSync(root, { recursive: true, force: true });
 });
 
-function sessionWith(files: Record<string, string>, run?: () => Promise<unknown>, prepare?: (root: string) => void) {
+function sessionWith(
+  files: Record<string, string>,
+  run?: () => Promise<unknown>,
+  prepare?: (root: string) => void,
+  keepAlive?: ReturnType<typeof fakeHandle>["keepAlive"],
+) {
   const root = mkdtempSync(join(tmpdir(), "autopr-agent-run-"));
   roots.push(root);
   for (const [path, text] of Object.entries(files)) {
@@ -36,7 +42,7 @@ function sessionWith(files: Record<string, string>, run?: () => Promise<unknown>
     sdk,
     layer: sandboxesWithSession(fakeSession(sdk as never, {
       workDir: WORK_DIR,
-      handle: fakeHandle({ id: "sandbox-1", name: "autopr-test", snapshot: "autopr-cua" }),
+      handle: fakeHandle({ id: "sandbox-1", name: "autopr-test", snapshot: "autopr-cua", keepAlive }),
     })),
   };
 }
@@ -137,4 +143,52 @@ describe("makeAgentRun", () => {
   }).pipe(Effect.provide(sessionWith({}, async () => ({
     exitCode: 1, stdout: "", stderr: "sandbox unavailable", output: "", timedOut: false,
   })).layer)));
+
+  it.effect("keeps the sandbox awake for the whole turn, through a failed ping, and stops when the turn ends", () => {
+    let pings = 0;
+    const keepAlive = Effect.suspend(() => {
+      pings += 1;
+      return pings === 1 ? Effect.fail(new SandboxError({ provider: "daytona", reason: new SandboxRefused({ message: "busy" }) })) : Effect.void;
+    });
+    return Effect.gen(function* () {
+      const turn = yield* Scope.make();
+      yield* makeAgentRun({ provider: "daytona", workDir: WORK_DIR }, tools, prompt).pipe(Scope.provide(turn));
+      yield* advance(5 * 60_000, 30_000);
+      expect(pings).toBe(11);
+
+      yield* Scope.close(turn, Exit.void);
+      yield* advance(5 * 60_000, 30_000);
+      expect(pings).toBe(11);
+    }).pipe(Effect.provide(sessionWith({}, undefined, undefined, keepAlive).layer));
+  });
+
+  it.effect("does not let a stalled ping hold the next one past the idle window", () => {
+    let pings = 0;
+    const keepAlive = Effect.suspend(() => {
+      pings += 1;
+      return pings === 1 ? Effect.never : Effect.void;
+    });
+    return Effect.gen(function* () {
+      yield* makeAgentRun({ provider: "daytona", workDir: WORK_DIR }, tools, prompt);
+      yield* advance(60_000, 5_000);
+      expect(pings).toBe(2);
+    }).pipe(Effect.provide(sessionWith({}, undefined, undefined, keepAlive).layer));
+  });
+
+  it.effect("reports the sandbox ready before workspace setup runs, even when setup then fails", () => {
+    const order: string[] = [];
+    const { sdk, layer } = sessionWith({ [`${WORK_DIR}/.autopr/setup.sh`]: "exit 1\n" }, undefined, gitInit);
+    const run = sdk.run.getMockImplementation()!;
+    sdk.run.mockImplementation((async (command: string, options?: { cwd?: string }) => {
+      if (command.includes("autopr-setup")) order.push("setup");
+      return await (run as (command: string, options?: { cwd?: string }) => Promise<unknown>)(command, options);
+    }) as never);
+    return Effect.gen(function* () {
+      const result = yield* makeAgentRun({ provider: "daytona", workDir: WORK_DIR }, tools, prompt, Effect.sync(() => {
+        order.push("ready");
+      }));
+      expect(result.setupContext).toContain('<workspace_setup status="failed">');
+      expect(order).toEqual(["ready", "setup"]);
+    }).pipe(Effect.provide(layer));
+  });
 });

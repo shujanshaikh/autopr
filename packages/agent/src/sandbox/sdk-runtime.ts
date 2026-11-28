@@ -28,6 +28,7 @@ import { cacheDirectoryStats, sdkCall } from "./sdk-attach";
 import { bashCommand, COMMAND_TIMEOUT_EXIT_CODE } from "./shell";
 
 const LIFECYCLE_TIMEOUT_MS = 3 * 60_000;
+const INSTABOX_MIN_IDLE_MINUTES = 5;
 const LIFECYCLE_POLL_MS = 2_000;
 
 const BOAT_RUNNING = new Set(["ready", "idle", "running"]);
@@ -172,6 +173,7 @@ function sdkHandle(provider: SdkSandboxProvider, box: Sandbox<unknown, Capabilit
       writeFile: (path, contents) => sdkCall(provider, box.id, () => box.files.write(path, contents)),
       removeDirectory: (path) => sdkCall(provider, box.id, () => box.files.remove(path, { recursive: true })),
     },
+    keepAlive: provider === "boat" ? Effect.void : sdkCall(provider, box.id, () => box.run("true")).pipe(Effect.asVoid),
     attach: Effect.succeed(box),
   };
 }
@@ -204,7 +206,9 @@ export class SdkSandboxes extends Context.Service<SdkSandboxes, SandboxDriver>()
         const provider = yield* sdkProvider(options);
         const created = yield* sdkCall(provider, undefined, () => createSdkSandbox(bashProvider(providers.make(provider)), {
           labels: options.labels,
-          ...(provider === "boat" ? {} : { idleTimeoutMs: SANDBOX_IDLE_MINUTES * 60_000 }),
+          ...(provider === "boat" ? {} : {
+            idleTimeoutMs: (provider === "instabox" ? INSTABOX_MIN_IDLE_MINUTES : SANDBOX_IDLE_MINUTES) * 60_000,
+          }),
         }));
         return sdkHandle(provider, created, options.name);
       }),

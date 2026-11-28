@@ -80,7 +80,7 @@ describe("E2B sandboxes", () => {
     assert.strictEqual(sandbox.id, "created-e2b");
     assert.strictEqual(sandbox.name, "autopr-project-1");
     expect(api.create).toHaveBeenCalledWith("autopr", expect.objectContaining({
-      timeoutMs: 900_000,
+      timeoutMs: 120_000,
       lifecycle: { onTimeout: { action: "pause", keepMemory: true }, autoResume: true },
       metadata: expect.objectContaining({
         "autopr-project-id": "project-1",
@@ -152,7 +152,7 @@ describe("E2B sandboxes", () => {
     yield* e2b.start(target);
 
     expect(api.connect).toHaveBeenCalledTimes(2);
-    expect(api.connect).toHaveBeenCalledWith("resumed-e2b", { timeoutMs: 900_000, requestTimeoutMs: 120_000 });
+    expect(api.connect).toHaveBeenCalledWith("resumed-e2b", { timeoutMs: 120_000, requestTimeoutMs: 120_000 });
     expect(api.pause).toHaveBeenCalledWith("resumed-e2b");
   }).pipe(Effect.provide(testLayer)));
 
@@ -228,10 +228,10 @@ describe("E2B sandbox handles", () => {
     );
   }).pipe(Effect.provide(testLayer)));
 
-  it.effect("refreshes activity with the 15-minute inactivity window", () => Effect.gen(function* () {
+  it.effect("refreshes activity with the two-minute inactivity window", () => Effect.gen(function* () {
     const sdk = sdkSandbox();
     yield* (yield* created(sdk)).desktop!.refreshActivity;
-    expect(sdk.setTimeout).toHaveBeenCalledWith(900_000);
+    expect(sdk.setTimeout).toHaveBeenCalledWith(120_000);
   }).pipe(Effect.provide(testLayer)));
 
   it.effect("groups recording startup before writing the ffmpeg pid", () => Effect.gen(function* () {

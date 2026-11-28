@@ -2,6 +2,7 @@ import { v, type Infer } from "convex/values";
 
 import type { Doc } from "../_generated/dataModel";
 import type { MutationCtx } from "../_generated/server";
+import { findOwnedProject } from "./auth";
 import { boundedError } from "./errors";
 
 export const messageRoleValidator = v.union(v.literal("system"), v.literal("user"), v.literal("assistant"));
@@ -24,6 +25,13 @@ export function boundedRunIssue(issue: RunIssue): RunIssue {
     message: boundedError(issue.message),
     errorStack: issue.errorStack ? boundedError(issue.errorStack, 8_000) : undefined,
   };
+}
+
+export async function markProjectSandboxStarted(ctx: MutationCtx, thread: Doc<"threads">, now: number) {
+  const project = await findOwnedProject(ctx, thread.projectId, thread.authorId);
+  if (project && project.sandboxRuntimeStatus !== "started") {
+    await ctx.db.patch(project._id, { sandboxRuntimeStatus: "started", sandboxRuntimeCheckedAt: now });
+  }
 }
 
 export async function endRun(
