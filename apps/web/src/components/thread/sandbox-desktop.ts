@@ -3,7 +3,7 @@ import { useAction } from "convex/react";
 import { useCallback, useMemo, useSyncExternalStore } from "react";
 
 export const DESKTOP_PREVIEW_HEARTBEAT_MS = 60 * 1_000;
-const DESKTOP_URL_LIFETIME_MS = 9 * 60 * 1_000;
+const DESKTOP_URL_LIFETIME_MS = 60 * 1_000;
 
 type DesktopSnapshot = {
   url?: string;

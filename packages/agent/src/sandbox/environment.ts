@@ -1,7 +1,7 @@
 import { Effect, Schema } from "effect";
 
 import { SandboxError, SandboxProviderFailure } from "./errors";
-import { ENV_NAME_PATTERN } from "./execute";
+import { ENV_NAME_PATTERN, runSandboxCommand } from "./execute";
 import type { SandboxSession } from "./handle";
 import { SANDBOX_HOME } from "./repo-path";
 import { sdkCall } from "./sdk-attach";
@@ -42,8 +42,23 @@ export function sandboxEnvironmentScript(values: SandboxEnvironmentValues, versi
     .join("");
 }
 
-export const writeSandboxEnvironment = (session: SandboxSession, values: SandboxEnvironmentValues, version = "") =>
-  sdkCall(session.sandbox.id, () => session.sdk.files.write({
-    [SANDBOX_ENV_VALUES]: JSON.stringify(values),
-    [SANDBOX_ENV_FILE]: sandboxEnvironmentScript(values, version),
+export const writeSandboxEnvironment = Effect.fnUntraced(function* (
+  session: SandboxSession,
+  values: SandboxEnvironmentValues,
+  version = "",
+) {
+  const staged = `.${yield* Effect.sync(() => crypto.randomUUID())}`;
+  yield* sdkCall(session.sandbox.id, () => session.sdk.files.write({
+    [SANDBOX_ENV_VALUES + staged]: JSON.stringify(values),
+    [SANDBOX_ENV_FILE + staged]: sandboxEnvironmentScript(values, version),
   }, PRIVATE));
+  const installed = yield* runSandboxCommand(session, [SANDBOX_ENV_VALUES, SANDBOX_ENV_FILE]
+    .map((file) => `mv -f ${shellQuote(file + staged)} ${shellQuote(file)}`)
+    .join(" && "));
+  if (installed.exitCode !== 0) {
+    return yield* new SandboxError({
+      sandboxId: session.sandbox.id,
+      reason: new SandboxProviderFailure({ message: "Could not install the sandbox environment file." }),
+    });
+  }
+});

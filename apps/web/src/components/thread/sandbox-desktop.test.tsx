@@ -21,7 +21,7 @@ afterEach(() => {
 });
 
 describe("useSandboxDesktop", () => {
-  it("reuses a stream URL until Boat's sign-in window is nearly over, then asks for a new one", async () => {
+  it("reuses a stream URL for a minute, less than the sandbox idle timer, then asks for a new one", async () => {
     vi.useFakeTimers({ now: 0 });
     mocks.getDesktopPreview.mockResolvedValueOnce({ url: "https://desktop.test/1" }).mockResolvedValueOnce({ url: "https://desktop.test/2" });
     const { result } = renderHook(() => useSandboxDesktop("p1", "t1"));
@@ -31,7 +31,7 @@ describe("useSandboxDesktop", () => {
     expect(result.current.desktop.url).toBe("https://desktop.test/1");
     expect(mocks.getDesktopPreview).toHaveBeenCalledOnce();
 
-    vi.setSystemTime(9 * 60_000 + 1);
+    vi.setSystemTime(60_000 + 1);
     await act(() => result.current.load());
     expect(result.current.desktop.url).toBe("https://desktop.test/2");
     expect(mocks.getDesktopPreview).toHaveBeenCalledTimes(2);

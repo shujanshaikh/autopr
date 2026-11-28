@@ -350,6 +350,7 @@ export const stopRecording = Effect.fnUntraced(function* (session: SandboxSessio
     `  rm -f '${files.video}.pid'`,
     "fi",
     `test -s '${files.video}'`,
+    `if ! ffprobe -v error '${files.video}' >/dev/null 2>&1; then echo "The recording did not finish cleanly and cannot be played." >&2; exit 1; fi`,
     `stat -c %s '${files.video}'`,
   ].join("\n"), { failure: "Could not stop the recording" });
   const existing = yield* getRecording(session, recordingId);

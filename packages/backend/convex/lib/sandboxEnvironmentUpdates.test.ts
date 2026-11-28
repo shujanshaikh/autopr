@@ -38,6 +38,13 @@ function setup(ctx: ReturnType<typeof environmentCtx>, stored: Record<string, Re
           for (const [path, contents] of Object.entries(written)) machine.set(path, contents);
         },
       },
+      run: async (command: string) => {
+        for (const [, from, to] of command.matchAll(/mv -f '([^']+)' '([^']+)'/g)) {
+          machine.set(to!, machine.get(from!)!);
+          machine.delete(from!);
+        }
+        return { exitCode: 0, stdout: "", stderr: "", output: "", timedOut: false };
+      },
     };
     return Effect.succeed({ sandbox: fakeHandle({ id }), sdk: sdk as never });
   });
@@ -48,7 +55,7 @@ function setup(ctx: ReturnType<typeof environmentCtx>, stored: Record<string, Re
   );
   const values = (sandboxId: string) => JSON.parse(files.get(sandboxId)?.get(VALUES) ?? "{}") as Record<string, string>;
   const script = (sandboxId: string) => files.get(sandboxId)?.get(SCRIPT);
-  return { layer, connect, values, script };
+  return { layer, connect, values, script, files };
 }
 
 describe("sandbox environment updates", () => {
@@ -110,13 +117,14 @@ describe("sandbox environment updates", () => {
     }).pipe(Effect.provide(layer));
   });
 
-  it.effect("copies the project's values onto a machine together with the version they belong to", () => {
-    const { layer, values, script, connect } = setup(environmentCtx());
+  it.effect("installs the project's values on a machine together with their version, by rename", () => {
+    const { layer, values, script, connect, files } = setup(environmentCtx());
     return Effect.gen(function* () {
       const target = { ...(yield* connect({ sandboxId: "thread-machine-2" })), workDir: "/home/user" };
       yield* SandboxEnvironmentUpdates.use((updates) => updates.sync("sandbox-1", target, "TOKEN:0"));
       expect(values("thread-machine-2")).toEqual({ TOKEN: "old" });
       expect(script("thread-machine-2")).toBe("AUTOPR_ENV_VERSION='TOKEN:0'\nexport TOKEN='old'\n");
+      expect([...files.get("thread-machine-2")!.keys()].sort()).toEqual([SCRIPT, VALUES]);
 
       connect.mockClear();
       yield* SandboxEnvironmentUpdates.use((updates) => updates.sync("sandbox-1", target, "TOKEN:0"));

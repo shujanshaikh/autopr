@@ -49,7 +49,8 @@ describe("terminal previews", () => {
     expect(terminalCommand).toContain(`cd -- "$1" 2>/dev/null || cd ~;`);
     expect(terminalCommand).toContain(". /home/user/.autopr/env");
     expect(terminalCommand).toContain("sha256sum -c -");
-    expect(terminalCommand).toContain("setsid env -i HOME=");
+    expect(terminalCommand).toContain("setsid env -i HOME=/home/user ");
+    expect(terminalCommand).toContain("--exit-no-conn");
     expect(terminalCommand.indexOf("host hide 7681")).toBeLessThan(terminalCommand.indexOf("setsid env -i"));
     expect(terminalCommand.indexOf("flock 9")).toBeLessThan(terminalCommand.indexOf("host hide 7681"));
     expect(terminalCommand).toContain("2>&1 9>&- &");
