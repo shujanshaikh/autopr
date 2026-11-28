@@ -37,17 +37,14 @@ type OverviewFile = {
   status: ThreadDiffEntry["status"];
 };
 
-function groupEntriesByFile(entries: ThreadDiffEntry[]): OverviewFile[] {
-  const files = new Map<string, OverviewFile>();
+export function groupEntriesByFile(entries: ThreadDiffEntry[]): OverviewFile[] {
+  const files = new Map<string, OverviewFile & { firstStatus: ThreadDiffEntry["status"] }>();
   for (const entry of entries) {
-    const current = files.get(entry.file);
-    if (!current) {
-      files.set(entry.file, { file: entry.file, entry, additions: entry.additions, deletions: entry.deletions, status: entry.status });
-      continue;
-    }
+    const current = files.get(entry.file) ?? { file: entry.file, entry, additions: 0, deletions: 0, status: entry.status, firstStatus: entry.status };
     current.additions += entry.additions;
     current.deletions += entry.deletions;
-    if (entry.status === "deleted") current.status = "deleted";
+    current.status = entry.status === "deleted" ? "deleted" : current.firstStatus === "added" ? "added" : "modified";
+    files.set(entry.file, current);
   }
   return [...files.values()];
 }
