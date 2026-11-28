@@ -3,7 +3,7 @@ import { describe, expect, it } from "vite-plus/test";
 import { hashAgentPersistenceToken } from "./lib/agentPersistence";
 import { fakeDb, handlerOf } from "./lib/fakeDb.test-helper";
 import { THREAD_MACHINE_IDLE_DELETE_MS, threadMachineContext, threadSandboxTarget, usableSetupSnapshot } from "./lib/threadMachine";
-import { claimSetupSnapshotBuildInternal, getDesktopSandboxInternal, markSetupSnapshotBaseStoppedInternal, reserveSandboxForPreviewInternal, updateSandboxRuntimeStatusInternal } from "./projects";
+import { claimSetupSnapshotBuildInternal, getDesktopSandboxInternal, markBranchSwitching, markSetupSnapshotBaseStoppedInternal, reserveSandboxForPreviewInternal, updateSandboxRuntimeStatusInternal } from "./projects";
 import {
   beginGitMutation,
   claimIdleThreadMachineDeletionInternal,
@@ -194,6 +194,18 @@ describe("base machine snapshot reservation", () => {
     const building = await context([checkout]);
     expect(await handlerOf(claimSetupSnapshotBuildInternal)(building.ctx, key)).toBe(true);
     await expect(handlerOf(beginGitMutation)(building.ctx, { threadId: "thread-1", mutationId: "git-2", action: "pull" })).rejects.toMatchObject({
+      data: { code: "PROJECT_SETUP_SNAPSHOT_BUILDING" },
+    });
+  });
+
+  it("keeps a snapshot and a project branch switch from overlapping", async () => {
+    const switching = await context([]);
+    await handlerOf(markBranchSwitching)(switching.ctx, { projectId: "project-1", repoBranch: "release" });
+    expect(await handlerOf(claimSetupSnapshotBuildInternal)(switching.ctx, key)).toBe(false);
+
+    const building = await context([]);
+    expect(await handlerOf(claimSetupSnapshotBuildInternal)(building.ctx, key)).toBe(true);
+    await expect(handlerOf(markBranchSwitching)(building.ctx, { projectId: "project-1", repoBranch: "release" })).rejects.toMatchObject({
       data: { code: "PROJECT_SETUP_SNAPSHOT_BUILDING" },
     });
   });

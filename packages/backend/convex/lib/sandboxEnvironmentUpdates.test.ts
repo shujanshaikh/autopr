@@ -13,6 +13,7 @@ const project = {
   repoFullName: "owner/repo",
   sandboxSecrets: [{ envName: "TOKEN", secretId: "old-secret", secretName: "old-token", hosts: [], updatedAt: 0 }],
   sandboxEnvironmentVariables: [],
+  threadSandboxIds: ["thread-machine-1"],
 };
 
 function environmentCtx(failing: Record<string, Error> = {}) {
@@ -105,7 +106,24 @@ describe("E2B environment updates", () => {
     expect(mutationNames(ctx)).toContain("projects:removeSandboxEnvironmentVariableInternal");
     expect(mutationNames(ctx)).toContain("projects:upsertSandboxSecretsInternal");
     expect(mutationNames(ctx).slice(-1)[0]).toBe("projects:releaseSandboxEnvironmentUpdateInternal");
-    expect(writtenManifests(write)).toEqual(["{}", JSON.stringify({ TOKEN: "old-token" })]);
+    expect(writtenManifests(write)).toEqual(["{}", "{}", JSON.stringify({ TOKEN: "old-token" }), JSON.stringify({ TOKEN: "old-token" })]);
+  }));
+
+  it.effect("points existing thread machines at the new secret before the old one is destroyed", () => Effect.gen(function* () {
+    const { layer, write, destroy, connect } = setup({ ctx: environmentCtx() });
+    destroy.mockImplementation(() => {
+      expect(writtenManifests(write)).toHaveLength(2);
+      return Effect.void;
+    });
+
+    yield* SandboxEnvironmentUpdates.use((environment) =>
+      environment.import("author-1", "project-1", [{ envName: "TOKEN", value: "rotated" }])).pipe(Effect.provide(layer));
+
+    expect(connect).toHaveBeenCalledTimes(2);
+    expect(connect).toHaveBeenLastCalledWith(expect.objectContaining({ provider: "e2b", sandboxId: "thread-machine-1" }));
+    const manifest = JSON.parse(writtenManifests(write)[1]!) as Record<string, string>;
+    expect(manifest.TOKEN).not.toBe("old-token");
+    expect(destroy).toHaveBeenCalledWith("old-secret");
   }));
 
   it.effect("rejects duplicate names before touching the provider", () => Effect.gen(function* () {

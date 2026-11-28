@@ -134,6 +134,9 @@ export class SandboxEnvironmentUpdates extends Context.Service<SandboxEnvironmen
     const requireLock = (lock: EnvironmentLock) =>
       Effect.flatMap(lock.renew, (held) => held ? Effect.void : Effect.fail(lockLost()));
 
+    const manifestContents = (manifest: ReadonlyArray<{ envName: string; secretName: string }>) =>
+      JSON.stringify(Object.fromEntries(manifest.map((secret) => [secret.envName, secret.secretName])));
+
     const writeManifest = Effect.fnUntraced(function* (
       lock: EnvironmentLock,
       manifest: ReadonlyArray<{ envName: string; secretName: string }>,
@@ -142,10 +145,19 @@ export class SandboxEnvironmentUpdates extends Context.Service<SandboxEnvironmen
       const { sdk } = yield* sandboxes.connect({ provider: "e2b", sandboxId: lock.project.sandboxId });
       if (!(yield* lock.renew)) return false;
       yield* beforeWrite;
-      const contents = JSON.stringify(Object.fromEntries(manifest.map((secret) => [secret.envName, secret.secretName])));
-      yield* providerCall(() => sdk.files.write(E2B_ENV_MANIFEST, contents));
+      yield* providerCall(() => sdk.files.write(E2B_ENV_MANIFEST, manifestContents(manifest)));
       return true;
     });
+
+    const eachThreadMachine = <E>(environment: SandboxEnvironment, apply: (sandboxId: string) => Effect.Effect<unknown, E>) =>
+      Effect.forEach(environment.threadSandboxIds, (sandboxId) => apply(sandboxId).pipe(
+        Effect.catch((error) => Effect.logWarning("Could not update a thread machine's environment", sandboxId, error)),
+      ), { concurrency: 4, discard: true });
+
+    const writeThreadManifests = (environment: SandboxEnvironment, manifest: ReadonlyArray<{ envName: string; secretName: string }>) =>
+      eachThreadMachine(environment, (sandboxId) => sandboxes.connect({ provider: "e2b", sandboxId }).pipe(
+        Effect.flatMap(({ sdk }) => providerCall(() => sdk.files.write(E2B_ENV_MANIFEST, manifestContents(manifest)))),
+      ));
 
     const importE2B = (authorId: string, projectId: string, entries: ReadonlyArray<EnvironmentEntry>) =>
       withE2BLock(authorId, projectId, (lock) => {
@@ -181,6 +193,7 @@ export class SandboxEnvironmentUpdates extends Context.Service<SandboxEnvironmen
             secrets: updated,
           });
           committed = true;
+          yield* writeThreadManifests(lock.project, manifest);
 
           const replaced = lock.project.sandboxSecrets.filter((secret) => importedNames.has(secret.envName));
           const [, destroyFailures] = yield* Effect.partition(replaced, (secret) => secrets.destroy(secret.secretId), {
@@ -237,6 +250,13 @@ export class SandboxEnvironmentUpdates extends Context.Service<SandboxEnvironmen
           projectId,
           variables: entries.map((entry) => ({ envName: entry.envName, updatedAt: now })),
         });
+        yield* eachThreadMachine(project, (sandboxId) => daytonaSandbox(sandboxId).pipe(Effect.flatMap((machine) => Effect.gen(function* () {
+          if (legacySecrets.length > 0) {
+            yield* providerCall(() =>
+              machine.updateSecrets(secretMap(project.sandboxSecrets.filter((secret) => !importedNames.has(secret.envName)))));
+          }
+          yield* providerCall(() => machine.updateEnv(Object.fromEntries(entries.map((entry) => [entry.envName, entry.value]))));
+        }))));
         yield* Effect.forEach(legacySecrets, (secret) =>
           deleteDaytona(secret.secretId).pipe(
             Effect.catch((error) => Effect.logWarning("Failed to delete a replaced Daytona secret", error)),
@@ -275,6 +295,7 @@ export class SandboxEnvironmentUpdates extends Context.Service<SandboxEnvironmen
             operationId: lock.operationId,
           });
           committed = true;
+          yield* writeThreadManifests(lock.project, remaining);
           if (lockedSecret) yield* secrets.destroy(lockedSecret.secretId);
           return null;
         });
@@ -295,6 +316,7 @@ export class SandboxEnvironmentUpdates extends Context.Service<SandboxEnvironmen
               rollbackFailed = true;
               yield* Effect.logWarning("E2B environment deletion rollback failed", restored.failure);
             }
+            if (committed) yield* writeThreadManifests(lock.project, lock.project.sandboxSecrets);
           }
           return yield* new ClientError({
             code: "SANDBOX_ENV_DELETE_FAILED",
@@ -317,6 +339,10 @@ export class SandboxEnvironmentUpdates extends Context.Service<SandboxEnvironmen
 
       return yield* Effect.gen(function* () {
         yield* providerCall(() => sandbox.updateEnv({}, { unset: [envName] }));
+        yield* eachThreadMachine(project, (sandboxId) => daytonaSandbox(sandboxId).pipe(Effect.flatMap((machine) => Effect.gen(function* () {
+          yield* providerCall(() => machine.updateEnv({}, { unset: [envName] }));
+          if (existingSecret) yield* providerCall(() => machine.updateSecrets(remaining));
+        }))));
         if (existingSecret) {
           yield* providerCall(() => sandbox.updateSecrets(remaining));
           yield* deleteDaytona(existingSecret.secretId).pipe(Effect.catchTag("SecretNotFound", () => Effect.void));
