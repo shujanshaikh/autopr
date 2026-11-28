@@ -27,6 +27,8 @@ const agentModelSettingValidator = v.object({
 export const projectSettingsValidator = v.object({
   model: v.optional(agentModelSettingValidator),
   planningModel: v.optional(agentModelSettingValidator),
+  autoModel: v.optional(v.boolean()),
+  autoPlanningModel: v.optional(v.boolean()),
   workspaceMode: workspaceModeValidator,
   computerUseEnabled: v.boolean(),
   subAgentsEnabled: v.boolean(),

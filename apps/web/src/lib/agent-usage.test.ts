@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vite-plus/test";
 
-import { createAssistantUsageMetadata } from "./agent-usage";
+import { createAgentRunMetrics, createAssistantUsageMetadata } from "./agent-usage";
 
 describe("createAssistantUsageMetadata", () => {
   it("adds sub-agent usage without replacing the parent context usage", () => {
@@ -95,5 +95,45 @@ describe("createAssistantUsageMetadata", () => {
       run: { calls: 2, errors: 1 },
       submit_plan: { calls: 1, errors: 0 },
     });
+  });
+});
+
+describe("createAgentRunMetrics", () => {
+  it("records one row per role that ran, with reads, edits, and tool errors", () => {
+    const model = { provider: "openai-codex" as const, modelId: "gpt-5.5", reasoningEffort: "high" as const };
+    const metrics = createAgentRunMetrics([
+      { role: "planner", model, durationMs: 1_200.4, steps: [{ usage: { inputTokens: 50, outputTokens: 5 }, content: [{ type: "tool-call", toolName: "read_file" }] }] },
+      {
+        role: "builder",
+        model,
+        durationMs: 9_000,
+        ciFix: { pullRequestNumber: 7, headSha: "abc", startedAt: 1 },
+        steps: [
+          {
+            usage: { inputTokens: 100, outputTokens: 10 },
+            content: [
+              { type: "tool-call", toolName: "read_file" },
+              { type: "tool-call", toolName: "read_file" },
+              { type: "tool-call", toolName: "edit_file" },
+              { type: "tool-call", toolName: "run" },
+              { type: "tool-result", toolName: "run", output: { text: "FAILED exit=1 0.2s\noutput:\nboom" } },
+            ],
+          },
+          { usage: { inputTokens: 200, outputTokens: 20 }, content: [{ type: "tool-call", toolName: "write_file" }] },
+        ],
+      },
+      { role: "subAgent", model, durationMs: 0, steps: [] },
+    ]);
+
+    expect(metrics).toEqual([
+      {
+        role: "planner", provider: "openai-codex", modelId: "gpt-5.5", reasoningEffort: "high", durationMs: 1_200,
+        modelCalls: 1, inputTokens: 50, outputTokens: 5, fileReads: 1, fileEdits: 0, toolErrors: 0,
+      },
+      {
+        role: "builder", provider: "openai-codex", modelId: "gpt-5.5", reasoningEffort: "high", durationMs: 9_000,
+        modelCalls: 2, inputTokens: 300, outputTokens: 30, fileReads: 2, fileEdits: 2, toolErrors: 1, ciFix: { pullRequestNumber: 7, headSha: "abc", startedAt: 1 },
+      },
+    ]);
   });
 });

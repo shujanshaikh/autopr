@@ -25,7 +25,7 @@ import {
   type ModelMessage,
   type ToolSet,
 } from "ai";
-import { Clock, Effect, Option, Ref } from "effect";
+import { Clock, Duration, Effect, Option, Ref } from "effect";
 
 import {
   agentProviderOptions,
@@ -44,6 +44,7 @@ import {
   makeContextOverflowRecoveryMiddleware,
 } from "#/lib/agent-context-compaction";
 import {
+  createAgentRunMetrics,
   createAssistantUsageMetadata,
   usageLogAttributes,
   type AssistantUsageSource,
@@ -307,6 +308,7 @@ export const makeAgentTurn = Effect.fn("makeAgentTurn")(function* ({
     : languageModel;
 
   const additionalUsage: AssistantUsageSource[] = [];
+  const timing = { buildStartedAt: yield* Clock.currentTimeMillis, plannerMs: 0, subAgentMs: 0 };
   const services = yield* Effect.context<Effect.Services<ReturnType<typeof runSubAgent>>>();
   yield* turnTools.bindSubAgent((task, sandboxTools) => runSubAgent(task, sandboxTools, {
     sandboxProvider: run.sandbox.provider,
@@ -316,7 +318,14 @@ export const makeAgentTurn = Effect.fn("makeAgentTurn")(function* ({
     onUsageStep: (step) => {
       additionalUsage.push({ role: "subAgent", modelId: model.modelId, step });
     },
-  }).pipe(Effect.provideContext(services)));
+  }).pipe(
+    Effect.timed,
+    Effect.map(([duration, result]) => {
+      timing.subAgentMs += Duration.toMillis(duration);
+      return result;
+    }),
+    Effect.provideContext(services),
+  ));
 
   const turnMessages = withSandboxAgentSetupContext(
     withLatestPullRequestContext(
@@ -344,7 +353,15 @@ export const makeAgentTurn = Effect.fn("makeAgentTurn")(function* ({
       onUsageStep: (step) => {
         additionalUsage.push({ role: "planner", modelId: planningModel.modelId, step });
       },
-    }).pipe(Effect.provideContext(services)),
+    }).pipe(
+      Effect.timed,
+      Effect.flatMap(([duration, plan]) => Effect.map(Clock.currentTimeMillis, (now) => {
+        timing.plannerMs = Duration.toMillis(duration);
+        timing.buildStartedAt = now;
+        return plan;
+      })),
+      Effect.provideContext(services),
+    ),
     options: {
       ...streamOptions,
       stopWhen: isStepCount(MAX_AGENT_STEPS),
@@ -359,6 +376,24 @@ export const makeAgentTurn = Effect.fn("makeAgentTurn")(function* ({
         ...usageLogAttributes(metadata),
       }));
       return metadata;
+    }),
+    metrics: Effect.fn("AgentTurn.metrics")(function* (steps: readonly AssistantUsageStep[]) {
+      const completedAt = yield* Clock.currentTimeMillis;
+      const stepsOf = (role: AssistantUsageSource["role"]) =>
+        additionalUsage.filter((source) => source.role === role).map((source) => source.step);
+      return createAgentRunMetrics([
+        { role: "planner", model: planningModel, durationMs: timing.plannerMs, steps: stepsOf("planner") },
+        {
+          role: "builder",
+          model,
+          durationMs: completedAt - timing.buildStartedAt,
+          steps,
+          ciFix: context.pullRequestCi?.state === "open" && context.pullRequestCi.checks.failed > 0
+            ? { pullRequestNumber: context.pullRequestCi.number, headSha: context.pullRequestCi.headSha, startedAt: timing.buildStartedAt }
+            : undefined,
+        },
+        { role: "subAgent", model, durationMs: timing.subAgentMs, steps: stepsOf("subAgent") },
+      ]);
     }),
   };
 });

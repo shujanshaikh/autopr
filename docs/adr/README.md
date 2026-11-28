@@ -14,6 +14,7 @@ Non-obvious architectural, protocol, security, platform, and operational decisio
 | [0006](0006-sandbox-cost-tracking-and-convex-runtimes.md) | Sandbox Cost Tracking and Convex / Effect Runtimes |
 | [0007](0007-mobile-and-web-ui-architecture.md) | Mobile and Web UI Architecture and Security Gates |
 | [0008](0008-tooling-testing-and-build-configuration.md) | Tooling, Testing, Build Configuration, and Comment Policy |
+| [0009](0009-model-run-metrics-and-scorecards.md) | Model Run Metrics and Scorecards |
 
 ## Adding a new ADR
 

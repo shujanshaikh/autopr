@@ -107,9 +107,13 @@ const streamAgentTurn = Effect.fn("streamAgentTurn")(function* ({ messages, opti
       })),
     ),
     Effect.flatMap(modelResult(() => result.steps), turn.usage),
-    (metadata) => Effect.flatMap(modelResult(() => result.responseMessages), (responseMessages) =>
+    (metadata) => Effect.flatMap(Effect.all([
+      modelResult(() => result.responseMessages),
+      Effect.flatMap(modelResult(() => result.steps), turn.metrics),
+    ]), ([responseMessages, metrics]) =>
       AgentConvex.use((convex) => convex.action(api.messages.patchAssistantFromAgent, {
         ...grantArgs(options),
+        metrics,
         parts: [
           ...Option.match(plan, { onNone: () => [], onSome: (value) => [agentPlanPart(value, planCallId), { type: "step-start" as const }] }),
           ...responseMessagesToAssistantParts(responseMessages),
