@@ -314,6 +314,7 @@ export class DaytonaSandboxes extends Context.Service<DaytonaSandboxes, SandboxD
       create,
       fork,
       snapshotCapable: () => Effect.succeed(true),
+      beforeSnapshot: stop,
       deleteSnapshot,
       start: ({ sandboxId }) =>
         Cache.get(started, sandboxId).pipe(Effect.map(({ handle }) => handle), Effect.withSpan("DaytonaSandboxes.start")),

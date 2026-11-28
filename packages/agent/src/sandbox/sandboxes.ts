@@ -117,7 +117,10 @@ export class Sandboxes extends Context.Service<Sandboxes, {
       snapshot: (target) => connect(target).pipe(
         Effect.flatMap(({ sdk }) => Effect.flatMap(driver(target.provider).snapshotCapable(target.provider), (capable) =>
           capable && hasCapability(sdk, "snapshot")
-            ? sdkCall(target.provider, target.sandboxId, () => sdk.snapshot()).pipe(Effect.map(({ id }): string | undefined => id))
+            ? (driver(target.provider).beforeSnapshot?.(target).pipe(Effect.ensuring(forget(target))) ?? Effect.void).pipe(
+              Effect.andThen(sdkCall(target.provider, target.sandboxId, () => sdk.snapshot())),
+              Effect.map(({ id }): string | undefined => id),
+            )
             : Effect.succeed(undefined))),
         Effect.withSpan("Sandboxes.snapshot"),
       ),

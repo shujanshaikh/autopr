@@ -157,6 +157,36 @@ describe("Sandboxes on Daytona", () => {
     expect(snapshot).toHaveBeenCalledTimes(1);
   }));
 
+  it.effect("stops a Daytona container before its cold snapshot, which Daytona only takes from a stopped sandbox", () => Effect.gen(function* () {
+    const steps: string[] = [];
+    const sdk = {
+      capabilities: new Set(["snapshot"]),
+      snapshot: vi.fn(async () => {
+        steps.push("snapshot");
+        return { id: "sdk-setup" };
+      }),
+    } as unknown as SdkSandboxHandle;
+    const layer = Sandboxes.layerNoDeps.pipe(Layer.provide(Layer.mergeAll(
+      Layer.succeed(DaytonaSandboxes, DaytonaSandboxes.of({
+        ...fakeDriver({
+          snapshotCapable: () => Effect.succeed(true),
+          start: ({ sandboxId }) => Effect.succeed(fakeHandle({ id: sandboxId, attach: Effect.succeed(sdk) })),
+          beforeSnapshot: () => Effect.sync(() => {
+            steps.push("stop");
+          }),
+        }),
+        startNative: () => Effect.die("unused"),
+      })),
+      Layer.succeed(E2BSandboxes, E2BSandboxes.of({ ...fakeDriver(), info: () => Effect.succeedNone })),
+      Layer.succeed(SdkSandboxes, SdkSandboxes.of(fakeDriver())),
+    )));
+
+    const id = yield* Sandboxes.use((sandboxes) => sandboxes.snapshot({ provider: "daytona", sandboxId: "builder" })).pipe(Effect.provide(layer));
+
+    assert.strictEqual(id, "sdk-setup");
+    assert.deepStrictEqual(steps, ["stop", "snapshot"]);
+  }));
+
   it.effect("hands out the started sandbox's own SDK object from the same start", () => Effect.gen(function* () {
     vi.resetAllMocks();
     const sandbox = daytonaSandbox("sandbox-native", { state: "stopped", domainAllowList: "" });

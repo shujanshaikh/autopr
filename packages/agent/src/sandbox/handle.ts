@@ -98,6 +98,7 @@ export interface SandboxDriver {
   create(options: NewSandboxOptions): Effect.Effect<SandboxHandle, SandboxError>;
   fork?(target: SandboxTarget): Effect.Effect<Option.Option<SandboxHandle>, SandboxError>;
   snapshotCapable(provider: SandboxProvider): Effect.Effect<boolean>;
+  beforeSnapshot?(target: SandboxTarget): Effect.Effect<void, SandboxError>;
   deleteSnapshot(provider: SandboxProvider, snapshotId: string): Effect.Effect<void, SandboxError>;
   start(target: SandboxTarget): Effect.Effect<SandboxHandle, SandboxError>;
   stop(target: SandboxTarget): Effect.Effect<void, SandboxError>;

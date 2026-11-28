@@ -201,7 +201,7 @@ const prepareOwnedMachine = Effect.fnUntraced(function* (project: Doc<"projects"
   );
   const replaced = oldWorktree
     ? `This thread now runs on its own machine. Its old worktree at ${oldWorktree} stays on the project machine and was not copied.`
-    : "This thread's previous machine was deleted, so a new one was created.";
+    : thread.headSha ? "This thread's previous machine was deleted, so a new one was created." : undefined;
   yield* requestSetupSnapshot(project, checkedOut.repo, claim).pipe(
     Effect.catchCause((cause) => Effect.logWarning("Could not request a project setup snapshot", cause)),
   );
@@ -214,7 +214,7 @@ const prepareOwnedMachine = Effect.fnUntraced(function* (project: Doc<"projects"
       headSha: checkedOut.headSha,
       upstreamBranch: checkedOut.upstreamBranch,
     },
-    note: checkedOut.note ? `${replaced} ${checkedOut.note}` : oldWorktree && replaced,
+    note: [replaced, checkedOut.note].filter(Boolean).join(" ") || undefined,
   };
 });
 
