@@ -203,6 +203,13 @@ describe("sidebarShortcut", () => {
     expect(key("1", { code: "Digit1" })).toBeUndefined();
   });
 
+  it("leaves Option/Alt digits to text fields and ignores modal dialogs", () => {
+    const event = (init: Partial<KeyboardEvent>) => ({ key: "", code: "", metaKey: false, ctrlKey: false, altKey: false, shiftKey: false, ...init } as KeyboardEvent);
+    expect(sidebarShortcut(event({ key: "™", code: "Digit2", altKey: true }), { editable: true, inDialog: false })).toBeUndefined();
+    expect(sidebarShortcut(event({ key: "2", code: "Digit2", metaKey: true }), { editable: true, inDialog: false })).toEqual({ kind: "jump", index: 1 });
+    expect(sidebarShortcut(event({ key: "O", metaKey: true, shiftKey: true }), { editable: false, inDialog: true })).toBeUndefined();
+  });
+
   it("ignores plain typing and other chords", () => {
     expect(key("o", { metaKey: true })).toBeUndefined();
     expect(key(",", { metaKey: true, shiftKey: true })).toBeUndefined();

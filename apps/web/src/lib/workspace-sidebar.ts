@@ -209,7 +209,9 @@ export type SidebarShortcut =
 
 export function sidebarShortcut(
   event: Pick<KeyboardEvent, "key" | "code" | "metaKey" | "ctrlKey" | "altKey" | "shiftKey">,
+  target: { editable: boolean; inDialog: boolean } = { editable: false, inDialog: false },
 ): SidebarShortcut | undefined {
+  if (target.inDialog) return undefined;
   const modifier = event.metaKey || event.ctrlKey;
   const key = event.key.toLowerCase();
   if (modifier && key === "k") return { kind: "search" };
@@ -219,7 +221,9 @@ export function sidebarShortcut(
     return { kind: "step", delta: event.key === "ArrowUp" ? -1 : 1 };
   }
   const digit = /^Digit([1-9])$/.exec(event.code)?.[1] ?? (/^[1-9]$/.test(event.key) ? event.key : undefined);
-  if (digit && !event.shiftKey && modifier !== event.altKey) return { kind: "jump", index: Number(digit) - 1 };
+  if (digit && !event.shiftKey && modifier !== event.altKey && (modifier || !target.editable)) {
+    return { kind: "jump", index: Number(digit) - 1 };
+  }
   return undefined;
 }
 

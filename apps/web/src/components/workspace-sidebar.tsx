@@ -626,7 +626,11 @@ export function WorkspaceSidebar({
 
   const handleGlobalKeyDown = useEffectEvent((event: KeyboardEvent) => {
     if (event.metaKey || event.ctrlKey) setShowJumpHints(true);
-    const shortcut = sidebarShortcut(event);
+    const target = event.target instanceof Element ? event.target : null;
+    const shortcut = sidebarShortcut(event, {
+      editable: Boolean(target?.closest("input, textarea, select, [contenteditable='true']")),
+      inDialog: Boolean(target?.closest("[data-slot='dialog-content']")),
+    });
     if (!shortcut) return;
     if (shortcut.kind === "search") {
       event.preventDefault();
@@ -648,7 +652,8 @@ export function WorkspaceSidebar({
       const thread = index === undefined ? undefined : visibleThreads[index];
       if (!thread) return;
       event.preventDefault();
-      if (thread.threadId !== activeThreadId) activateThread(thread);
+      if (shortcut.kind === "step" && thread.threadId === activeThreadId) return;
+      activateThread(thread);
     }
   });
 
