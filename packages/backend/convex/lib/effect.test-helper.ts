@@ -64,6 +64,7 @@ export function fakeHandle(options: { provider?: SandboxHandle["provider"]; desk
       writeFile: () => notFaked("writeFile"),
       removeDirectory: () => notFaked("removeDirectory"),
     },
+    keepAlive: Effect.void,
     attach: notFaked("attach"),
   } satisfies SandboxHandle;
 }
@@ -79,6 +80,7 @@ export function fakeSandboxes(options: { handle?: SandboxHandle; sdk?: Partial<S
     status: () => notFaked("status"),
     inspect: () => notFaked("inspect"),
     delete: () => notFaked("delete"),
+    fork: () => notFaked("fork"),
     connect,
     session: () => notFaked("session"),
   }));

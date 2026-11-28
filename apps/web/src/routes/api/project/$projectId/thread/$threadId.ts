@@ -6,6 +6,7 @@ import type { GithubPullRequestSummary } from "@autopr/backend/convex/lib/gitSta
 import { threadGitActions, type ThreadGitAction } from "@autopr/backend/convex/lib/threadGitActions";
 import { DEFAULT_THREAD_TITLE, isTemporaryThreadFeatureBranch } from "@autopr/backend/convex/lib/threadWorktree";
 import { APICallError } from "ai";
+import { Sandboxes, type SandboxRuntimeNotStartedError } from "@autopr/agent/sandbox";
 import { Effect, Option, Redacted, Schema } from "effect";
 
 import {
@@ -80,6 +81,17 @@ const readThreadGit = Effect.fn("readThreadGit")(function* (params: ThreadParams
   if (project.sandboxRuntimeStatus !== "started") {
     return yield* new ApiError({ status: 409, code: "SANDBOX_RUNTIME_NOT_STARTED", message: notStartedMessage });
   }
+  const asleep = (reason: SandboxRuntimeNotStartedError) =>
+    ConvexServer.use((convex) =>
+      convex.action(api.projectActions.getSandboxRuntimeStatus, { projectId: params.projectId, forceRefresh: true })).pipe(
+      Effect.ignore,
+      Effect.andThen(Effect.fail(new ApiError({ status: 409, code: reason.code, message: notStartedMessage }))),
+    );
+
+  yield* Sandboxes.use((sandboxes) => sandboxes.inspect({ provider: sandbox.sandboxProvider, sandboxId: sandbox.sandboxId })).pipe(
+    Effect.catchReason("SandboxError", "SandboxRuntimeNotStartedError", asleep),
+    orApiError({ status: 502, code: "GIT_STATUS_REFRESH_FAILED", message: "Could not refresh thread Git status." }),
+  );
 
   const workspace = yield* resolveThreadWorkspace(params.projectId, thread).pipe(orApiError({
     status: 409,
@@ -164,8 +176,7 @@ const readThreadGit = Effect.fn("readThreadGit")(function* (params: ThreadParams
     yield* ConvexServer.use((convex) => convex.mutation(api.threads.updateGitStatus, { threadId: params.threadId, status }));
     return Response.json({ status }, { headers: NO_STORE_HEADERS });
   }).pipe(
-    Effect.catchReason("SandboxError", "SandboxRuntimeNotStartedError", (reason) =>
-      Effect.fail(new ApiError({ status: 409, code: reason.code, message: notStartedMessage }))),
+    Effect.catchReason("SandboxError", "SandboxRuntimeNotStartedError", asleep),
     Effect.catchTag("ThreadGitFileNotChangedError", (error) =>
       Effect.fail(new ApiError({ status: 404, code: error.code, message: error.message }))),
     Effect.mapError((error) => toApiError(error, diffFile

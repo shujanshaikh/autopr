@@ -375,7 +375,8 @@ export function ThreadDiffPanel({
   }, [desktopError, loadDesktop]);
 
   useEffect(() => {
-    if (!open || !desktopWebsocketUrl || renderedActiveTab !== "desktop") return;
+    const viewing = renderedActiveTab === "terminal" || (renderedActiveTab === "desktop" && desktopWebsocketUrl);
+    if (!open || !viewing) return;
 
     return keepDesktopAlive();
   }, [desktopWebsocketUrl, keepDesktopAlive, open, renderedActiveTab]);

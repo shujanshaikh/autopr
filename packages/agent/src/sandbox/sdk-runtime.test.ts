@@ -170,4 +170,19 @@ describe("SdkSandboxes", () => {
       freestyleVmState: () => Effect.succeed({}),
     }))))));
   });
+
+  it.effect("asks Instabox for its five-minute minimum idle window and everyone else for two minutes", () => {
+    const shared = memory();
+    const create = vi.spyOn(shared, "create");
+    return Effect.gen(function* () {
+      const sdk = yield* SdkSandboxes;
+      yield* sdk.create({ provider: "instabox" });
+      yield* sdk.create({ provider: "freestyle" });
+
+      expect(create.mock.calls.map(([options]) => options.idleTimeoutMs)).toEqual([300_000, 120_000]);
+    }).pipe(Effect.provide(SdkSandboxes.layerNoDeps.pipe(Layer.provide(Layer.succeed(SdkProviders, SdkProviders.of({
+      make: () => shared,
+      freestyleVmState: () => Effect.succeed({}),
+    }))))));
+  });
 });

@@ -21,11 +21,12 @@ import {
 import { sanitizeMessageForModelConversion, type StoredMessageRow, toUIMessage } from "#/lib/chat-messages";
 import { ConvexCallError, ConvexServer } from "#/lib/convex-server";
 import { loadThreadPullRequestCiContext } from "#/lib/pull-request-ci-server";
-import { resolveThreadModelRequest } from "#/lib/thread-agent-settings";
+import { resolvePlanningModelRequests, resolveThreadModelRequest } from "#/lib/thread-agent-settings";
 import {
   AGENT_IDEMPOTENCY_KEY_TTL,
   AGENT_TASK_ID,
   type AgentChatClientInput,
+  type AgentModelOptions,
   agentRunTags,
   buildThreadRunContext,
 } from "#/lib/trigger-agent-contract";
@@ -124,6 +125,30 @@ export const startThreadAgentTurn = Effect.fn("startThreadAgentTurn")(function* 
     { taskId: AGENT_TASK_ID, contextId: `${projectId}:${threadId}:${requestedAssistantMessageId}` },
   ));
   if (model._tag === "Failure") return yield* new AgentModelUnavailable({ cause: model.failure });
+  const revokeModelGrants = (models: readonly AgentModelOptions[]) =>
+    Effect.forEach(models, (grant) => revokeAgentModelGrant(grant).pipe(
+      Effect.catch((error) => Effect.logError("Could not revoke the agent model grant", error)),
+    ), { discard: true });
+  const recommendedPlanner = thread.agentSettings?.autoPlanningModel
+    ? yield* convex.query(api.agentMetrics.recommendation, { role: "planner" }).pipe(
+      Effect.catch((error) => Effect.as(Effect.logWarning("Could not load the planner recommendation", error), null)),
+    )
+    : null;
+  let planningGrant: AgentModelOptions<typeof AGENT_TASK_ID> | undefined;
+  for (const planningRequest of resolvePlanningModelRequests(thread, model.success, recommendedPlanner ?? undefined)) {
+    const planningModel = yield* Effect.result(createAgentModelOptions(
+      request,
+      planningRequest.provider,
+      planningRequest.model,
+      planningRequest.reasoningEffort,
+      { taskId: AGENT_TASK_ID, contextId: `${projectId}:${threadId}:${requestedAssistantMessageId}:plan` },
+    ));
+    if (planningModel._tag === "Success") {
+      planningGrant = planningModel.success;
+      break;
+    }
+    yield* Effect.logWarning("Planning model unavailable; trying the next planning model", planningModel.failure);
+  }
 
   const userMessage = input.message;
   const run = yield* Effect.gen(function* () {
@@ -169,6 +194,7 @@ export const startThreadAgentTurn = Effect.fn("startThreadAgentTurn")(function* 
           assistantMessageId,
           persistenceToken: persistenceGrant.token,
           model: model.success,
+          ...(planningGrant ? { planningModel: planningGrant } : {}),
         },
       },
       {
@@ -180,9 +206,7 @@ export const startThreadAgentTurn = Effect.fn("startThreadAgentTurn")(function* 
     ));
     return { id: started.id, assistantMessageId };
   }).pipe(
-    Effect.onError(() => revokeAgentModelGrant(model.success).pipe(
-      Effect.catch((error) => Effect.logError("Could not revoke the agent model grant", error)),
-    )),
+    Effect.onError(() => revokeModelGrants(planningGrant ? [model.success, planningGrant] : [model.success])),
   );
 
   yield* convex.mutation(api.threads.markRunStarted, { threadId, runId: run.id, assistantMessageId: run.assistantMessageId });

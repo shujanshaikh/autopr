@@ -11,6 +11,7 @@ import { getToolName, isToolUIPart, type ModelMessage, type UIMessage } from "ai
 
 import { Option, Predicate, Schema } from "effect";
 import { compactAssistantPartsForModel } from "./agent-message-compaction";
+import { replayAgentPlanParts } from "./agent-plan";
 
 export type StoredMessageRow = Pick<
   Doc<"messages">,
@@ -239,7 +240,7 @@ export function sanitizeMessageForModelConversion(message: UIMessage): UIMessage
 
   return {
     ...message,
-    parts: compactAssistantPartsForModel(sanitizeStoppedAssistantParts(message.parts)),
+    parts: replayAgentPlanParts(compactAssistantPartsForModel(sanitizeStoppedAssistantParts(message.parts))),
   };
 }
 
