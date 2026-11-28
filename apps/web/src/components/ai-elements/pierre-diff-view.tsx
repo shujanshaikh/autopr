@@ -192,7 +192,7 @@ export function PierreDiffView({
   const [optedIn, setOptedIn] = useState(false);
   const idleReady = useIdleMount(changes > DEFERRED_RENDER_CHANGED_LINES && !requiresOptIn);
 
-  const diffOptions = useMemo<FileDiffOptions<undefined>>(
+  const diffOptions = useMemo<FileDiffOptions<undefined, undefined>>(
     () => ({
       theme: DEFAULT_THEMES,
       themeType,

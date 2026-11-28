@@ -228,7 +228,7 @@ export function ThreadDiffCodeView({
 }) {
   const { resolvedTheme } = useTheme();
   const { diffStyle, lineDiffType, wordWrap } = usePierreDiffPreferences();
-  const viewerRef = useRef<CodeViewHandle<undefined> | null>(null);
+  const viewerRef = useRef<CodeViewHandle<undefined, undefined> | null>(null);
   const codeViewRootRef = useRef<HTMLDivElement | null>(null);
   const copiedTimerRef = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
   const collapseAnchorFrameRef = useRef<number | undefined>(undefined);
@@ -250,7 +250,7 @@ export function ThreadDiffCodeView({
         ...item,
         collapsed,
         version: (item.version ?? 0) + (collapsed ? 1 : 0),
-      } satisfies CodeViewItem;
+      } satisfies CodeViewItem<undefined>;
     }),
     [collapsedEntryIds, parsedItems],
   );
@@ -322,7 +322,7 @@ export function ThreadDiffCodeView({
     window.history.replaceState(window.history.state, "", linkForSelection(entry, range));
   }, [entryById]);
 
-  const options = useMemo<CodeViewOptions<undefined>>(
+  const options = useMemo<CodeViewOptions<undefined, undefined>>(
     () => ({
       themeType: (resolvedTheme === "light" ? "light" : "dark") satisfies ThemeTypes,
       diffStyle,
@@ -409,7 +409,7 @@ export function ThreadDiffCodeView({
     return () => cancelAnimationFrame(frame);
   }, [collapsedEntryIds, deepLink, entries, entryById]);
 
-  const renderHeaderPrefix = useCallback((item: CodeViewItem) => {
+  const renderHeaderPrefix = useCallback((item: CodeViewItem<undefined>) => {
     const entry = entryById.get(item.id);
     if (!entry) return null;
     return (
@@ -419,7 +419,7 @@ export function ThreadDiffCodeView({
     );
   }, [entryById, toggleCollapsed]);
 
-  const renderHeaderMetadata = useCallback((item: CodeViewItem) => {
+  const renderHeaderMetadata = useCallback((item: CodeViewItem<undefined>) => {
     const entry = entryById.get(item.id);
     if (!entry) return null;
     return (

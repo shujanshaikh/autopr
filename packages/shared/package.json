@@ -27,7 +27,7 @@
   },
   "dependencies": {
     "ai": "^7.0.183",
-    "diff": "^8.0.2",
+    "diff": "^9.0.0",
     "effect": "catalog:"
   },
   "devDependencies": {
