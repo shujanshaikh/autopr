@@ -30,7 +30,17 @@ import {
   type UIMessage,
 } from "ai";
 import { CircleAlert, GitBranch, Loader2, Split, Video, X } from "lucide-react";
-import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import {
+  type Dispatch,
+  type FormEvent,
+  type SetStateAction,
+  useCallback,
+  useEffect,
+  useLayoutEffect,
+  useMemo,
+  useRef,
+  useState,
+} from "react";
 
 import { FileTypeIcon } from "#/lib/file-type-icon";
 import { TriggerChatTransport } from "#/lib/trigger-chat-transport";
@@ -60,6 +70,7 @@ import {
   PromptInputTextarea,
   PromptInputTools,
 } from "#/components/ai-elements/prompt-input";
+import { type QueuedPrompt, ThreadQueuedMessages } from "#/components/thread/thread-queued-messages";
 import {
   PromptImageAttachments,
   PromptAddMenu,
@@ -160,15 +171,39 @@ function isExpectedStreamAbort(error: unknown) {
 const promptControlTriggerClassName =
   "max-w-[32vw] sm:max-w-[12rem]";
 
-function ThreadChatTextarea({ disabled }: { disabled: boolean }) {
+function isInterruptKey(event: Pick<KeyboardEvent, "key" | "metaKey" | "ctrlKey" | "shiftKey" | "altKey">) {
+  return event.key === "Enter" && (event.metaKey || event.ctrlKey) && !event.shiftKey && !event.altKey;
+}
+
+function isInterruptSubmit(event: FormEvent<HTMLFormElement>) {
+  const submitter = (event.nativeEvent as SubmitEvent).submitter;
+  return submitter instanceof HTMLElement && submitter.dataset.composerIntent === "interrupt";
+}
+
+function ThreadChatTextarea({
+  disabled,
+  runActive,
+}: {
+  disabled: boolean;
+  runActive: boolean;
+}) {
   const textareaRef = useRef<HTMLTextAreaElement>(null);
+  const interruptButtonRef = useRef<HTMLButtonElement>(null);
 
   return (
     <div className="relative w-full min-w-0">
+      <button ref={interruptButtonRef} type="submit" hidden disabled={disabled} tabIndex={-1} data-composer-intent="interrupt" />
       <PromptInputTextarea
         ref={textareaRef}
         disabled={disabled}
-        placeholder="Ask anything, or describe the next change"
+        onKeyDown={(event) => {
+          if (!isInterruptKey(event) || event.nativeEvent.isComposing) return;
+          event.preventDefault();
+          if (interruptButtonRef.current) event.currentTarget.form?.requestSubmit(interruptButtonRef.current);
+        }}
+        placeholder={runActive
+          ? "Queue a follow-up · Ctrl/⌘+Enter to interrupt"
+          : "Ask anything, or describe the next change"}
         rows={1}
         aria-label="Follow-up prompt"
         className="autopr-composer-textarea max-h-50 resize-none px-4 py-3 text-[14px] leading-relaxed"
@@ -524,7 +559,14 @@ function useAgentSessionTokenRequest(agentApi: string) {
   );
 }
 
-function ExistingSessionThreadChat(props: ThreadChatProps) {
+type PromptSendResult = "sent" | "failed" | "superseded";
+
+type ThreadChatQueueProps = {
+  queuedPrompts: QueuedPrompt[];
+  setQueuedPrompts: Dispatch<SetStateAction<QueuedPrompt[]>>;
+};
+
+function ExistingSessionThreadChat(props: ThreadChatProps & ThreadChatQueueProps) {
   const agentApi = threadApi(props.projectId, props.threadId, "/agent");
   const requestAgentSessionToken = useAgentSessionTokenRequest(agentApi);
   const [publicAccessToken, setPublicAccessToken] = useState<string>();
@@ -589,7 +631,9 @@ function ExistingSessionThreadChat(props: ThreadChatProps) {
   );
 }
 
-export function ThreadChat(props: ThreadChatProps) {
+export function ThreadChat(threadChatProps: ThreadChatProps) {
+  const [queuedPrompts, setQueuedPrompts] = useState<QueuedPrompt[]>([]);
+  const props = { ...threadChatProps, queuedPrompts, setQueuedPrompts };
   const usingSessionTransport = shouldUseTriggerSessionTransport({
     sessionCreatedAt: props.thread?.triggerSessionCreatedAt,
     currentRunId: props.currentRunId,
@@ -633,7 +677,9 @@ function ThreadChatRuntime({
   usingSessionTransport,
   initialSessionToken,
   resumeSession = false,
-}: ThreadChatProps & {
+  queuedPrompts,
+  setQueuedPrompts,
+}: ThreadChatProps & ThreadChatQueueProps & {
   usingSessionTransport: boolean;
   initialSessionToken?: string;
   resumeSession?: boolean;
@@ -1275,7 +1321,7 @@ function ThreadChatRuntime({
 
   const stopGeneration = useCallback(() => {
     const runId = activeRunIdRef.current;
-    const assistantMessage = messages.findLast((message) => message.role === "assistant");
+    const assistantMessage = busy ? messages.findLast((message) => message.role === "assistant") : undefined;
     const runStartedAt = activeRunStartedAtRef.current;
     const runCompletedAt = Date.now();
     const assistantMetadata =
@@ -1368,6 +1414,7 @@ function ThreadChatRuntime({
 
     pendingStopRef.current = stopPromise;
   }, [
+    busy,
     clearError,
     getRunApi,
     messages,
@@ -1453,13 +1500,16 @@ function ThreadChatRuntime({
     }
   }, [modelsLoaded, modelOptions, selectedModelChoice]);
 
-  const submitMessage = useCallback(async (message: string | PromptInputMessage) => {
-    const text = typeof message === "string" ? message : message.text;
-    const files = typeof message === "string" ? [] : message.files;
-    const nextMessage = appendDiffPromptContexts(text, diffPromptContexts);
+  const sendingPromptRef = useRef(false);
+  const [sendingPrompt, setSendingPrompt] = useState(false);
 
+  const preparePrompt = useCallback(async (
+    nextMessage: string,
+    files: PromptInputMessage["files"],
+    accept: () => boolean,
+  ): Promise<PromptSendResult> => {
     if ((!nextMessage && files.length === 0) || disabled || serverStreaming) {
-      return;
+      return "failed";
     }
 
     if (pendingStopRef.current) {
@@ -1468,37 +1518,130 @@ function ThreadChatRuntime({
 
     const pendingDemoSave = pendingDemoSaveRef.current;
     if (pendingDemoSave && !(await pendingDemoSave)) {
-      return;
+      return "failed";
     }
 
     if (status !== "ready" && status !== "error") {
-      return;
+      return "failed";
     }
 
-    clearError();
     const hasFiles = files.length > 0;
 
     const uploadedFiles = hasFiles ? await imageUploads.resolveMessageImages(files) : [];
 
-    if (uploadedFiles.length > 0) {
-      startNewRun(Date.now());
-      if (nextMessage) {
-        await sendMessage({ text: nextMessage, files: uploadedFiles });
-      } else {
-        await sendMessage({ files: uploadedFiles });
-      }
-      setDiffPromptContexts([]);
-      return;
+    if (uploadedFiles.length === 0 && !nextMessage) {
+      return "failed";
     }
 
-    if (!nextMessage) {
-      return;
+    if (!accept()) {
+      return "superseded";
     }
 
+    clearError();
     startNewRun(Date.now());
-    await sendMessage({ text: nextMessage });
+    if (uploadedFiles.length === 0) {
+      await sendMessage({ text: nextMessage });
+    } else if (nextMessage) {
+      await sendMessage({ text: nextMessage, files: uploadedFiles });
+    } else {
+      await sendMessage({ files: uploadedFiles });
+    }
+    return "sent";
+  }, [clearError, disabled, imageUploads, sendMessage, serverStreaming, startNewRun, status]);
+
+  const sendPrompt = useCallback(async (
+    text: string,
+    files: PromptInputMessage["files"],
+    contexts: DiffPromptContext[],
+    accept: () => boolean = () => true,
+  ): Promise<PromptSendResult> => {
+    if (sendingPromptRef.current) return "failed";
+    sendingPromptRef.current = true;
+    setSendingPrompt(true);
+    let accepted = false;
+
+    try {
+      return await preparePrompt(appendDiffPromptContexts(text, contexts), files, () => {
+        if (!accept()) return false;
+        accepted = true;
+        setDiffPromptContexts((current) => current.filter((context) => !contexts.includes(context)));
+        return true;
+      });
+    } catch (sendError) {
+      if (accepted) throw sendError;
+      return "failed";
+    } finally {
+      sendingPromptRef.current = false;
+      setSendingPrompt(false);
+    }
+  }, [preparePrompt]);
+
+  const submitMessage = useCallback(async (message: string | PromptInputMessage) => {
+    const text = typeof message === "string" ? message : message.text;
+    const files = typeof message === "string" ? [] : message.files;
+    await sendPrompt(text, files, diffPromptContexts);
+  }, [diffPromptContexts, sendPrompt]);
+
+  const runActive = busy || serverStreaming || sendingPrompt;
+  const [pausedPromptId, setPausedPromptId] = useState<string>();
+  const queuedPromptsRef = useRef(queuedPrompts);
+  queuedPromptsRef.current = queuedPrompts;
+  const serverStreamingRef = useRef(serverStreaming);
+  serverStreamingRef.current = serverStreaming;
+
+  const handleComposerSubmit = useCallback((message: PromptInputMessage, event: FormEvent<HTMLFormElement>) => {
+    if (!message.text.trim() && message.files.length === 0 && diffPromptContexts.length === 0) {
+      return;
+    }
+
+    const interrupt = isInterruptSubmit(event);
+    const prompt = { id: crypto.randomUUID(), text: message.text, files: message.files, contexts: diffPromptContexts };
+    setQueuedPrompts((current) => interrupt ? [prompt, ...current] : [...current, prompt]);
     setDiffPromptContexts([]);
-  }, [clearError, diffPromptContexts, disabled, imageUploads, projectId, sendMessage, serverStreaming, startNewRun, status, threadId]);
+    setPausedPromptId(undefined);
+    if (interrupt && (busy || serverStreaming)) stopGeneration();
+    if (status === "error" && !busy) clearError();
+  }, [busy, clearError, diffPromptContexts, serverStreaming, setQueuedPrompts, status, stopGeneration]);
+
+  const removeQueuedPrompt = useCallback((id: string) => {
+    setQueuedPrompts((current) => current.filter((prompt) => prompt.id !== id));
+  }, [setQueuedPrompts]);
+
+  const editQueuedPrompt = useCallback((prompt: QueuedPrompt) => {
+    setDiffPromptContexts((current) => [
+      ...prompt.contexts,
+      ...current.filter((context) => !prompt.contexts.some((restored) => restored.id === context.id)),
+    ]);
+    removeQueuedPrompt(prompt.id);
+  }, [removeQueuedPrompt]);
+
+  const dispatchQueuedPrompt = useCallback(async (prompt: QueuedPrompt) => {
+    const result = await sendPrompt(prompt.text, prompt.files, prompt.contexts, () => {
+      if (serverStreamingRef.current || queuedPromptsRef.current[0]?.id !== prompt.id) return false;
+      removeQueuedPrompt(prompt.id);
+      return true;
+    }).catch(() => "sent" as const);
+    if (result === "failed") setPausedPromptId(prompt.id);
+  }, [removeQueuedPrompt, sendPrompt]);
+
+  const sendQueuedPromptNow = useCallback((id: string) => {
+    const prompt = queuedPrompts.find((item) => item.id === id);
+    if (!prompt) return;
+
+    setPausedPromptId(undefined);
+    setQueuedPrompts((current) => [prompt, ...current.filter((item) => item.id !== id)]);
+    if (busy || serverStreaming) {
+      stopGeneration();
+    } else if (status === "error") {
+      clearError();
+    }
+  }, [busy, clearError, queuedPrompts, serverStreaming, setQueuedPrompts, status, stopGeneration]);
+
+  const nextQueuedPrompt = queuedPrompts[0];
+  useLayoutEffect(() => {
+    if (status !== "ready" || runActive || disabled || !nextQueuedPrompt || nextQueuedPrompt.id === pausedPromptId) return;
+    void dispatchQueuedPrompt(nextQueuedPrompt);
+  }, [disabled, dispatchQueuedPrompt, nextQueuedPrompt, pausedPromptId, runActive, status]);
 
   useLayoutEffect(() => {
     if (hasAutoSubmittedInitialPromptRef.current || !ready) {
@@ -1615,7 +1758,7 @@ function ThreadChatRuntime({
             {showCiFailurePanel && livePullRequest ? (
               <PullRequestCiFailurePanel
                 pullRequest={livePullRequest}
-                disabled={!ready || busy}
+                disabled={!ready || runActive}
                 onFix={() => {
                   void submitMessage(buildFixCiPrompt(livePullRequest.number, livePullRequest.checks?.failedNames ?? []))
                     .then(() => setDismissedCiFailureKey(activeCiFailureKey))
@@ -1631,11 +1774,21 @@ function ThreadChatRuntime({
                   activity={subAgentActivity}
                 />
               ) : null}
+              <ThreadQueuedMessages
+                queue={queuedPrompts}
+                runActive={runActive}
+                pausedPromptId={pausedPromptId}
+                held={status === "error"}
+                sendDisabled={disabled}
+                onSendNow={sendQueuedPromptNow}
+                onEdit={editQueuedPrompt}
+                onDiscard={removeQueuedPrompt}
+              />
               <PromptInput
                 className="autopr-chat-composer relative z-10 min-w-0 max-w-full"
                 accept="image/*"
                 multiple
-                onSubmit={(message) => submitMessage(message)}
+                onSubmit={handleComposerSubmit}
               >
                 <ModelConnectionNotice
                   issue={modelConnectionIssue}
@@ -1647,16 +1800,19 @@ function ThreadChatRuntime({
                     onRemove={removeDiffPromptContext}
                   />
                   <PromptImageAttachments
-                    disabled={!ready}
+                    disabled={disabled}
                     manager={imageUploads}
                   />
                 </PromptInputHeader>
                 <PromptInputBody>
-                  <ThreadChatTextarea disabled={!ready} />
+                  <ThreadChatTextarea
+                    disabled={disabled}
+                    runActive={runActive}
+                  />
                 </PromptInputBody>
                 <PromptInputFooter className="min-w-0 gap-1 px-2.5 pb-2.5">
                   <PromptInputTools className="min-w-0 flex-1 gap-1">
-                    <PromptAddMenu disabled={!ready}>
+                    <PromptAddMenu disabled={disabled}>
                       {demoRecordingExperimentEnabled ? (
                         <DropdownMenuCheckboxItem
                           checked={optimisticDemoEnabled}
@@ -1685,7 +1841,7 @@ function ThreadChatRuntime({
                   </PromptInputTools>
                   <PromptInputSubmit
                     className="size-8 shrink-0 rounded-[10px]"
-                    disabled={!ready && !busy}
+                    disabled={disabled && !busy}
                     onStop={stopGeneration}
                     status={status === "error" ? "ready" : status}
                   />
@@ -1725,7 +1881,7 @@ function ThreadChatRuntime({
         onMaximizedChange={setDiffPanelMaximized}
         onAddPromptContext={addDiffPromptContext}
         onFixPullRequestChecks={handleFixPullRequestChecks}
-        fixPullRequestChecksDisabled={!ready || busy}
+        fixPullRequestChecksDisabled={!ready || runActive}
         deepLink={diffDeepLink ?? selectedDiffLink}
       />}
     </section>
