@@ -1,4 +1,9 @@
 import { ConvexError } from "convex/values";
+import { spawnSync } from "node:child_process";
+import { existsSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+
 import { describe, expect, it } from "@effect/vitest";
 import { Effect, Layer } from "effect";
 import { vi } from "vite-plus/test";
@@ -6,7 +11,7 @@ import { vi } from "vite-plus/test";
 import type { Sandboxes } from "@autopr/agent/sandbox";
 
 import { actionContext, fakeActionCtx, fakeHandle, fakeSandboxes, mutationNames } from "./effect.test-helper";
-import { ThreadWorkspaces } from "./threadWorkspaces";
+import { freshCheckoutCommand, ThreadWorkspaces } from "./threadWorkspaces";
 import { createThreadWorktreePath } from "./threadWorktree";
 
 const project = {
@@ -302,4 +307,36 @@ describe("thread worktrees", () => {
 
     expect(written).toEqual([["/home/autopr/.autopr/environment.json", JSON.stringify({ API_KEY: "autopr-api-key-2" })]]);
   }));
+});
+
+describe("freshCheckoutCommand", () => {
+  const sh = (command: string, cwd: string) => {
+    const result = spawnSync("bash", ["-c", command], { cwd, encoding: "utf8" });
+    expect(result.status, result.stderr).toBe(0);
+    return result.stdout.trim();
+  };
+  const repo = () => {
+    const root = mkdtempSync(join(tmpdir(), "autopr-checkout-"));
+    sh("git init -q -b main && git -c user.email=a@b -c user.name=a commit -q --allow-empty -m init", root);
+    const marker = join(sh("git rev-parse --absolute-git-dir", root), "autopr-setup.done");
+    writeFileSync(marker, "hash\n");
+    return { root, marker };
+  };
+
+  it("drops the setup marker when the cleanup removes files setup created", () => {
+    const { root, marker } = repo();
+    writeFileSync(join(root, "generated.txt"), "from setup");
+    sh(freshCheckoutCommand(root, "feature", "main"), root);
+    expect(existsSync(join(root, "generated.txt"))).toBe(false);
+    expect(existsSync(marker)).toBe(false);
+    expect(sh("git branch --show-current", root)).toBe("feature");
+    rmSync(root, { recursive: true, force: true });
+  });
+
+  it("keeps the setup marker when the snapshot checkout is already clean", () => {
+    const { root, marker } = repo();
+    sh(freshCheckoutCommand(root, "feature", "main"), root);
+    expect(existsSync(marker)).toBe(true);
+    rmSync(root, { recursive: true, force: true });
+  });
 });

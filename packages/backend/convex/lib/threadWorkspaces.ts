@@ -77,6 +77,14 @@ type ThreadKey = { authorId: string; projectId: string; threadId: string };
 
 export type WorkspaceError = ClientError | ConvexFailure | SandboxError | SandboxCommandFailed | WorktreeSetupError;
 
+export function freshCheckoutCommand(repository: string, featureBranch: string, baseBranch: string) {
+  const path = shellQuote(repository);
+  return [
+    `if [ -n "$(git -C ${path} status --porcelain)" ]; then rm -f "$(git -C ${path} rev-parse --absolute-git-dir)/autopr-setup.done"; fi`,
+    `git -C ${path} reset -q --hard && git -C ${path} clean -fdq && git -C ${path} checkout -q -B ${shellQuote(featureBranch)} ${shellQuote(baseBranch)}`,
+  ].join(" && ");
+}
+
 export class ThreadWorkspaces extends Context.Service<ThreadWorkspaces, {
   resolve(thread: ThreadKey): Effect.Effect<ThreadWorkspaceResult, WorkspaceError, ActionContext>;
   terminalDirectory(thread: ThreadKey): Effect.Effect<string, WorkspaceError, ActionContext>;
@@ -274,10 +282,7 @@ export class ThreadWorkspaces extends Context.Service<ThreadWorkspaces, {
         yield* session.sandbox.nativeShell.writeFile(E2B_ENV_MANIFEST, JSON.stringify(manifest));
       }
       const path = shellQuote(repository);
-      yield* runGit(
-        session,
-        `git -C ${path} reset -q --hard && git -C ${path} clean -fdq && git -C ${path} checkout -q -B ${shellQuote(featureBranch)} ${shellQuote(baseBranch)}`,
-      );
+      yield* runGit(session, freshCheckoutCommand(repository, featureBranch, baseBranch));
       return {
         worktreePath: repository,
         headSha: sandboxCommandText(yield* runGit(session, `git -C ${path} rev-parse HEAD`)),
