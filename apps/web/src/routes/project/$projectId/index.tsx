@@ -223,9 +223,16 @@ function ProjectOverviewPage() {
   const selectedReasoningEffort = selectAgentReasoningEffort(selectedModel, selectedReasoningEffortChoice ?? inheritedReasoning);
   const effectiveDemoEnabled = demoRecordingExperimentEnabled && (demoEnabled ?? project?.agentSettings?.demoEnabled ?? false);
   const [promptValue, setPromptValue] = useState("");
+  const { prompt: handedOffPrompt } = Route.useSearch();
   const [sandboxRuntimeStatusOverride, setSandboxRuntimeStatusOverride] = useState<SandboxRuntimeStatus>();
   const [isTogglingSandbox, setIsTogglingSandbox] = useState(false);
   const textareaRef = useRef<HTMLTextAreaElement>(null);
+  useEffect(() => {
+    if (!handedOffPrompt) return;
+    setPromptValue(handedOffPrompt);
+    textareaRef.current?.focus();
+    void navigate({ to: "/project/$projectId", params: { projectId }, search: {}, replace: true });
+  }, [handedOffPrompt, navigate, projectId]);
   const promptImageInputRef = useRef<HTMLInputElement>(null);
   const promptImageUploadPromisesRef = useRef<Map<string, Promise<FileUIPart>>>(null!);
   promptImageUploadPromisesRef.current ??= new Map<string, Promise<FileUIPart>>();
@@ -917,4 +924,8 @@ function ProjectOverviewRoute() {
   return <ProjectOverviewPage key={projectId} />;
 }
 
-export const Route = createFileRoute("/project/$projectId/")({ component: ProjectOverviewRoute });
+export const Route = createFileRoute("/project/$projectId/")({
+  component: ProjectOverviewRoute,
+  validateSearch: (search: Record<string, unknown>): { prompt?: string } =>
+    typeof search.prompt === "string" && search.prompt ? { prompt: search.prompt } : {},
+});

@@ -30,6 +30,7 @@ import {
   useSidebar,
 } from "@autopr/ui/components/sidebar";
 import { cn } from "@autopr/ui/lib/utils";
+import { CommandPalette } from "#/components/command-palette";
 import { Link, useNavigate, useRouter, useRouterState } from "@tanstack/react-router";
 import { useConvex, useMutation } from "convex/react";
 import type { FunctionReturnType } from "convex/server";
@@ -512,6 +513,7 @@ export function WorkspaceSidebar({
   const setSettlement = useMutation(api.threads.setSettlement);
   const [searchQuery, setSearchQuery] = useState("");
   const [searchOpen, setSearchOpen] = useState(false);
+  const [paletteOpen, setPaletteOpen] = useState(false);
   const [settledVisibleCount, setSettledVisibleCount] = useState(SETTLED_INITIAL_COUNT);
   const [snoozedShelfExpanded, setSnoozedShelfExpanded] = useState(false);
   const [settledExpanded, setSettledExpanded] = useState(false);
@@ -635,7 +637,7 @@ export function WorkspaceSidebar({
     if (!shortcut) return;
     if (shortcut.kind === "search") {
       event.preventDefault();
-      openSearch();
+      setPaletteOpen(true);
     } else if (shortcut.kind === "new-thread") {
       event.preventDefault();
       openNewThread();
@@ -690,11 +692,15 @@ export function WorkspaceSidebar({
     setSettledVisibleCount(SETTLED_INITIAL_COUNT);
   };
 
-  const openNewThread = () => {
+  const openNewThread = (prompt?: string) => {
     const resolvedProjectId = resolveNewThreadProjectId(orderedProjects ?? [], { activeProjectId });
     if (!resolvedProjectId) return;
     if (isMobile) setOpenMobile(false);
-    navigate({ to: "/project/$projectId", params: { projectId: resolvedProjectId } });
+    navigate({
+      to: "/project/$projectId",
+      params: { projectId: resolvedProjectId },
+      ...(prompt ? { search: { prompt } } : {}),
+    });
   };
 
   const runThreadAction = async (action: () => Promise<unknown>, failMessage: string) => {
@@ -853,14 +859,14 @@ export function WorkspaceSidebar({
               onClick={() => (searchOpen ? closeSearch() : openSearch())}
               aria-label="Search threads"
               aria-pressed={searchOpen}
-              title="Search threads (⌘K)"
+              title="Filter threads"
               className={cn(sidebarIconButtonClassName, searchOpen && "bg-sidebar-accent text-sidebar-foreground", "group-data-[collapsible=icon]:hidden")}
             >
               <Search className="size-[18px]" aria-hidden="true" />
             </button>
             <button
               type="button"
-              onClick={openNewThread}
+              onClick={() => openNewThread()}
               disabled={!orderedProjects?.length}
               aria-label="New thread"
               title="New thread (⌘⇧O)"
@@ -884,7 +890,7 @@ export function WorkspaceSidebar({
           <div className="hidden flex-col items-center gap-2 py-3 group-data-[collapsible=icon]:flex">
             <button
               type="button"
-              onClick={openNewThread}
+              onClick={() => openNewThread()}
               disabled={!orderedProjects?.length}
               aria-label="New thread"
               title="New thread (⌘⇧O)"
@@ -1120,6 +1126,22 @@ export function WorkspaceSidebar({
         </SidebarFooter>
       </Sidebar>
 
+      <CommandPalette
+        open={paletteOpen}
+        onOpenChange={setPaletteOpen}
+        canStartThread={Boolean(orderedProjects?.length)}
+        threads={(threads ?? []).map((thread) => ({
+          threadId: thread.threadId,
+          title: thread.title,
+          projectLabel: projectName(projectsById.get(thread.projectId)?.repoFullName ?? "Project"),
+        }))}
+        onOpenThread={(threadId) => {
+          const thread = threads?.find((candidate) => candidate.threadId === threadId);
+          if (thread) activateThread(thread);
+        }}
+        onNewThread={openNewThread}
+        onOpenSettings={onOpenSettings}
+      />
       <Dialog
         open={Boolean(pendingDeleteThread)}
         onOpenChange={(open) => {
