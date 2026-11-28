@@ -3,10 +3,11 @@ import { describe, expect, it } from "vite-plus/test";
 import { DEFAULT_PROJECT_SETTINGS, type ProjectSettings } from "./lib/projectSettings";
 import { fakeDb, handlerOf } from "./lib/fakeDb.test-helper";
 import { updateAgentSettings } from "./projects";
-import { create, setAgentModelSelection, setDemoEnabled } from "./threads";
+import { create, createFromGithubPullRequest, setAgentModelSelection, setDemoEnabled } from "./threads";
 
 const update = handlerOf(updateAgentSettings);
 const createThread = handlerOf(create);
+const createPullRequestThread = handlerOf(createFromGithubPullRequest);
 const setDemo = handlerOf(setDemoEnabled);
 const setModel = handlerOf(setAgentModelSelection);
 
@@ -37,6 +38,13 @@ describe("project agent settings", () => {
     expect(project().agentSettings).toEqual(settings);
   });
 
+  it("persists a separate planning model", async () => {
+    const { ctx, project } = context();
+    const withPlanning = { ...settings, planningModel: { provider: "xai" as const, modelId: "grok-4.3" } };
+    await update(ctx, { projectId: "project-1", settings: withPlanning });
+    expect(project().agentSettings).toEqual(withPlanning);
+  });
+
   it("copies project defaults into new threads and preserves existing threads after settings change", async () => {
     const { ctx, threads } = context(settings);
     await createThread(ctx, { projectId: "project-1" });
@@ -48,6 +56,43 @@ describe("project agent settings", () => {
     await createThread(ctx, { projectId: "project-1" });
     expect(threads()[0]?.agentSettings).toEqual(settings);
     expect(threads()[1]).toMatchObject({ workspaceMode: "checkout", agentSettings: DEFAULT_PROJECT_SETTINGS });
+  });
+
+  it("starts new threads on the best-scoring building model when the project picks Auto", async () => {
+    const { ctx, threads } = context({ ...settings, autoModel: true });
+    await createThread(ctx, { projectId: "project-1" });
+    expect(threads()[0]).toMatchObject({ agentProvider: "openai-codex", agentModel: "gpt-5.6-sol", agentReasoningEffort: "ultra" });
+
+    for (let index = 0; index < 5; index += 1) {
+      await ctx.db.insert("agentRunMetrics", {
+        userId: "owner", projectId: "project-1", threadId: "t", assistantMessageId: `m-${index}`, createdAt: index,
+        role: "builder", provider: "xai", modelId: "grok-4.3", durationMs: 1_000, modelCalls: 2,
+        inputTokens: 100, outputTokens: 10, fileReads: 1, fileEdits: 1, toolErrors: 0,
+      });
+    }
+    await createThread(ctx, { projectId: "project-1" });
+    expect(threads()[1]).toMatchObject({ agentProvider: "xai", agentModel: "grok-4.3" });
+    expect(threads()[1]?.agentReasoningEffort).toBeUndefined();
+  });
+
+  it("keeps the configured reasoning for pull request threads when Auto picks the configured model", async () => {
+    const { ctx, threads } = context({ ...settings, autoModel: true });
+    for (let index = 0; index < 5; index += 1) {
+      await ctx.db.insert("agentRunMetrics", {
+        userId: "owner", projectId: "project-1", threadId: "t", assistantMessageId: `m-${index}`, createdAt: index,
+        role: "builder", provider: "openai-codex", modelId: "gpt-5.6-sol", durationMs: 1_000, modelCalls: 2,
+        inputTokens: 100, outputTokens: 10, fileReads: 1, fileEdits: 1, toolErrors: 0,
+      });
+    }
+    const repository = { repositoryId: 1, repositoryFullName: "o/app", cloneUrl: "https://github.com/o/app.git", sha: "abc" };
+    await createPullRequestThread(ctx, {
+      projectId: "project-1",
+      pullRequest: {
+        number: 7, title: "Fix", author: "me", state: "open", draft: false, htmlUrl: "https://github.com/o/app/pull/7",
+        head: { ...repository, branch: "fix", branchAvailable: true, canPush: true }, base: { ...repository, branch: "main" }, isFork: false,
+      },
+    });
+    expect(threads()[0]).toMatchObject({ agentProvider: "openai-codex", agentModel: "gpt-5.6-sol", agentReasoningEffort: "ultra" });
   });
 
   it("uses explicit thread overrides without carrying reasoning from a different project model", async () => {
@@ -84,6 +129,12 @@ describe("project agent settings", () => {
     await expect(update(ctx, { projectId: "project-1", settings: {
       ...settings, model: { provider: "xai", modelId: "grok-4.3", reasoningEffort: "ultra" },
     } })).rejects.toThrow("INVALID_REASONING_EFFORT");
+    await expect(update(ctx, { projectId: "project-1", settings: {
+      ...settings, planningModel: { provider: "xai", modelId: "grok-4.3", reasoningEffort: "ultra" },
+    } })).rejects.toThrow("INVALID_REASONING_EFFORT");
+    await expect(update(ctx, { projectId: "project-1", settings: {
+      ...settings, planningModel: { provider: "xai", modelId: " " },
+    } })).rejects.toThrow("INVALID_AGENT_MODEL_SELECTION");
     await expect(update(ctx, { projectId: "project-1", settings: { ...settings, demoEnabled: true } })).rejects.toThrow("COMPUTER_USE_DISABLED");
     await expect(update(ctx, { projectId: "project-1", settings: {
       ...settings, computerUseEnabled: true, demoEnabled: true,

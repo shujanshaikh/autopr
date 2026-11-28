@@ -52,6 +52,7 @@ function sdkSandbox(id = "e2b-test") {
 const api = {
   connect: vi.fn(),
   create: vi.fn(),
+  fork: vi.fn(),
   getInfo: vi.fn(),
   pause: vi.fn(() => Effect.void),
   kill: vi.fn(() => Effect.void),
@@ -79,7 +80,7 @@ describe("E2B sandboxes", () => {
     assert.strictEqual(sandbox.id, "created-e2b");
     assert.strictEqual(sandbox.name, "autopr-project-1");
     expect(api.create).toHaveBeenCalledWith("autopr", expect.objectContaining({
-      timeoutMs: 900_000,
+      timeoutMs: 120_000,
       lifecycle: { onTimeout: { action: "pause", keepMemory: true }, autoResume: true },
       metadata: expect.objectContaining({
         "autopr-project-id": "project-1",
@@ -88,6 +89,37 @@ describe("E2B sandboxes", () => {
       }),
       network: { allowPublicTraffic: true },
     }));
+  }).pipe(Effect.provide(testLayer)));
+
+  it.effect("forks a machine that outlives the default idle timeout while a sub-agent works", () => Effect.gen(function* () {
+    const forked = sdkSandbox("forked-e2b");
+    api.fork.mockReturnValue(Effect.succeed(forked));
+
+    const handle = Option.getOrThrow(yield* E2BSandboxes.use((e2b) => e2b.fork!({ provider: "e2b", sandboxId: "parent-e2b" })));
+    yield* handle.desktop!.refreshActivity;
+
+    assert.strictEqual(handle.id, "forked-e2b");
+    expect(api.fork).toHaveBeenCalledWith("parent-e2b", { timeoutMs: 3_600_000, requestTimeoutMs: 120_000 });
+    expect(forked.setTimeout).toHaveBeenCalledWith(3_600_000);
+  }).pipe(Effect.provide(testLayer)));
+
+  it.effect("forks one child of a parent at a time", () => Effect.gen(function* () {
+    let forking = 0;
+    let overlapped = false;
+    api.fork.mockImplementation((_sandboxId: string) => Effect.gen(function* () {
+      forking += 1;
+      overlapped ||= forking > 1;
+      yield* Effect.promise(() => new Promise((resolve) => setTimeout(resolve, 5)));
+      forking -= 1;
+      return sdkSandbox(`fork-${api.fork.mock.calls.length}`);
+    }));
+
+    yield* Effect.all([1, 2, 3].map(() => E2BSandboxes.use((e2b) => e2b.fork!({ provider: "e2b", sandboxId: "parent-e2b" }))), {
+      concurrency: "unbounded",
+    });
+
+    expect(api.fork).toHaveBeenCalledTimes(3);
+    expect(overlapped).toBe(false);
   }).pipe(Effect.provide(testLayer)));
 
   it.effect("checks paused state without auto-resuming read-only operations", () => Effect.gen(function* () {
@@ -120,7 +152,7 @@ describe("E2B sandboxes", () => {
     yield* e2b.start(target);
 
     expect(api.connect).toHaveBeenCalledTimes(2);
-    expect(api.connect).toHaveBeenCalledWith("resumed-e2b", { timeoutMs: 900_000, requestTimeoutMs: 120_000 });
+    expect(api.connect).toHaveBeenCalledWith("resumed-e2b", { timeoutMs: 120_000, requestTimeoutMs: 120_000 });
     expect(api.pause).toHaveBeenCalledWith("resumed-e2b");
   }).pipe(Effect.provide(testLayer)));
 
@@ -196,10 +228,10 @@ describe("E2B sandbox handles", () => {
     );
   }).pipe(Effect.provide(testLayer)));
 
-  it.effect("refreshes activity with the 15-minute inactivity window", () => Effect.gen(function* () {
+  it.effect("refreshes activity with the two-minute inactivity window", () => Effect.gen(function* () {
     const sdk = sdkSandbox();
     yield* (yield* created(sdk)).desktop!.refreshActivity;
-    expect(sdk.setTimeout).toHaveBeenCalledWith(900_000);
+    expect(sdk.setTimeout).toHaveBeenCalledWith(120_000);
   }).pipe(Effect.provide(testLayer)));
 
   it.effect("groups recording startup before writing the ffmpeg pid", () => Effect.gen(function* () {

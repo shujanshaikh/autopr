@@ -4,6 +4,7 @@ import {
   emptyCodexUsageCost,
   type CodexUsageCost,
 } from "#/lib/codex-models";
+import type { AgentRunMetric } from "@autopr/backend/convex/lib/modelScorecard";
 import { parseSandboxToolText } from "@autopr/shared/sandbox-tool-parts";
 
 export type AssistantTokenUsageMetadata = {
@@ -24,6 +25,7 @@ export interface AssistantUsageMetadata {
   steps: {
     parent: number;
     subAgent: number;
+    planner: number;
   };
   tools: AssistantToolUsageMetadata;
   run: {
@@ -47,6 +49,7 @@ export type AssistantUsageStep = {
 };
 
 export type AssistantUsageSource = {
+  role: "subAgent" | "planner";
   modelId: string;
   step: AssistantUsageStep;
 };
@@ -132,7 +135,8 @@ export function createAssistantUsageMetadata(
       : emptyTokenUsage(),
     steps: {
       parent: steps.length,
-      subAgent: additionalUsageSteps.length,
+      subAgent: additionalUsageSteps.filter((source) => source.role === "subAgent").length,
+      planner: additionalUsageSteps.filter((source) => source.role === "planner").length,
     },
     tools: countToolUsage([...steps, ...additionalUsageSteps.map((source) => source.step)]),
     run: {
@@ -155,8 +159,41 @@ export function usageLogAttributes(metadata: AssistantUsageMetadata) {
     costTotal: usage.cost.total,
     parentSteps: metadata.steps.parent,
     subAgentSteps: metadata.steps.subAgent,
+    plannerSteps: metadata.steps.planner,
     contextInputTokens: metadata.contextUsage.inputTokens,
     durationSeconds: metadata.run.durationSeconds,
     tools: JSON.stringify(metadata.tools),
   };
+}
+
+const FILE_EDIT_TOOLS = new Set(["write_file", "edit_file"]);
+
+export type AgentRoleRun = {
+  role: AgentRunMetric["role"];
+  model: { provider: AgentRunMetric["provider"]; modelId: string; reasoningEffort?: AgentRunMetric["reasoningEffort"] };
+  durationMs: number;
+  steps: readonly AssistantUsageStep[];
+  ciFix?: AgentRunMetric["ciFix"];
+};
+
+export function createAgentRunMetrics(runs: readonly AgentRoleRun[]): AgentRunMetric[] {
+  return runs.flatMap(({ role, model, durationMs, steps, ciFix }) => {
+    if (steps.length === 0) return [];
+    const calls = steps.flatMap((step) => step.content ?? []).filter((part) => part.type === "tool-call");
+    const tokens = steps.map((step) => tokenUsageFromStep(step, model.modelId)).reduce(addTokenUsage, emptyTokenUsage());
+    return [{
+      role,
+      provider: model.provider,
+      modelId: model.modelId,
+      ...(model.reasoningEffort ? { reasoningEffort: model.reasoningEffort } : {}),
+      durationMs: Math.max(0, Math.round(durationMs)),
+      modelCalls: steps.length,
+      inputTokens: tokens.inputTokens,
+      outputTokens: tokens.outputTokens,
+      fileReads: calls.filter((part) => part.toolName === "read_file").length,
+      fileEdits: calls.filter((part) => part.toolName !== undefined && FILE_EDIT_TOOLS.has(part.toolName)).length,
+      toolErrors: Object.values(countToolUsage(steps)).reduce((sum, tool) => sum + tool.errors, 0),
+      ...(ciFix ? { ciFix } : {}),
+    }];
+  });
 }
