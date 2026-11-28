@@ -5,9 +5,10 @@ import { DropdownMenu, DropdownMenuCheckboxItem, DropdownMenuContent, DropdownMe
 import { Tooltip, TooltipContent, TooltipTrigger } from "@autopr/ui/components/tooltip";
 import { useMediaQuery } from "@autopr/ui/hooks/use-media-query";
 import { cn } from "@autopr/ui/lib/utils";
-import { useAction, useQuery } from "convex/react";
+import { useAction, useMutation, useQuery } from "convex/react";
 import { isNativeSandboxProvider } from "@autopr/config/sandbox-providers";
-import { Check, CheckCheck, Columns2, GitBranch, GitPullRequest, KeyRound, List, Loader2, Maximize2, Minimize2, Monitor, Plus, Rows3, SlidersHorizontal, Terminal, TextSearch, TextWrap, X } from "lucide-react";
+import { DEFAULT_THREAD_TITLE } from "@autopr/backend/convex/lib/threadWorktree";
+import { Check, CheckCheck, Columns2, GitBranch, GitPullRequest, KeyRound, List, Loader2, Maximize2, Minimize2, Monitor, Plus, Rows3, SlidersHorizontal, Split, Terminal, TextSearch, TextWrap, X } from "lucide-react";
 import { useCallback, useEffect, useMemo, useRef, useState, type CSSProperties, type PointerEvent as ReactPointerEvent } from "react";
 
 import { usePierreDiffPreferences, type PierreDiffStyle } from "#/components/ai-elements/pierre-diff-view";
@@ -17,6 +18,7 @@ import { useDaytonaDesktop } from "./daytona-desktop-connection";
 import { DaytonaDesktopView } from "./daytona-desktop-view";
 import { DaytonaEnvironmentView } from "./daytona-environment-view";
 import { DaytonaTerminalView } from "./daytona-terminal-view";
+import { SideThreadView } from "./side-thread-view";
 import { ThreadDiffCodeView } from "./thread-diff-code-view";
 import { DiffTotals, ThreadDiffEmptyState, ThreadDiffLoadingList, ThreadPanelOverview } from "./thread-diff-panel-states";
 import type { DiffPromptContext, ThreadDiffDeepLink } from "#/lib/thread-diff";
@@ -44,11 +46,12 @@ const MIN_PANEL_WIDTH = 380;
 const DOCKED_MAIN_MIN_WIDTH = 420;
 const DEFAULT_PANEL_WIDTH = 640;
 
-export type ThreadDiffPanelTabKind = "overview" | "diff" | "pull-request" | "desktop" | "terminal" | "environment";
+export type ThreadDiffPanelTabKind = "overview" | "diff" | "pull-request" | "desktop" | "terminal" | "environment" | "side-thread";
 
 type ThreadDiffPanelVisibleTab = {
   id: string;
   kind: ThreadDiffPanelTabKind;
+  threadId?: string;
 };
 
 const OVERVIEW_TAB: ThreadDiffPanelVisibleTab = { id: "overview", kind: "overview" };
@@ -78,6 +81,19 @@ const PANEL_TAB_KINDS: ThreadPanelTabDefinition[] = [
   { kind: "terminal", label: "Terminal", menuLabel: "New terminal", icon: Terminal, description: "Run commands in the sandbox", sandboxOnly: true },
   { kind: "environment", label: "Environment", menuLabel: "Environment", icon: KeyRound, description: "Manage variables and secrets", sandboxOnly: true },
 ];
+
+const SIDE_THREAD_TAB: ThreadPanelTabDefinition = {
+  kind: "side-thread",
+  label: "New side thread",
+  menuLabel: "New side thread",
+  icon: Split,
+  description: "Explore without adding to this chat",
+  sandboxOnly: false,
+};
+
+function sideThreadLabel(title?: string) {
+  return title && title !== DEFAULT_THREAD_TITLE ? title : "New side thread";
+}
 
 const DIFF_LAYOUT_OPTIONS: Array<{
   value: PierreDiffStyle;
@@ -137,6 +153,8 @@ export function ThreadDiffPanel({
     { label: "Thread", tabs: PANEL_TAB_KINDS.filter((item) => !item.sandboxOnly) },
     ...(sdkProject ? [] : [{ label: "Sandbox", tabs: PANEL_TAB_KINDS.filter((item) => item.sandboxOnly) }]),
   ];
+  const sideThreads = useQuery(api.threads.listSideThreads, { parentThreadId: threadId });
+  const createSideThread = useMutation(api.threads.createSideThread);
   const getSandboxRuntimeStatus = useAction(api.projectActions.getSandboxRuntimeStatus);
   const { desktop, load: requestDesktop, keepAlive: keepDesktopAlive } = useDaytonaDesktop(projectId, threadId);
   const desktopWebsocketUrl = desktop.connection?.websocketUrl;
@@ -164,6 +182,9 @@ export function ThreadDiffPanel({
 
   const activeTab = visibleTabs.find((tab) => tab.id === activeTabId)?.kind ?? visibleTabs[0]?.kind;
   const terminalTabs = useMemo(() => visibleTabs.filter((tab) => tab.kind === "terminal"), [visibleTabs]);
+  const sideThreadTabs = useMemo(() => visibleTabs.flatMap((tab) => (
+    tab.kind === "side-thread" && tab.threadId ? [{ id: tab.id, threadId: tab.threadId }] : []
+  )), [visibleTabs]);
 
   useEffect(() => {
     panelWidthRef.current = panelWidth;
@@ -299,8 +320,27 @@ export function ThreadDiffPanel({
     }
   }, [getSandboxRuntimeStatus, projectId, threadId]);
 
+  const openSideThread = useCallback((sideThreadId: string) => {
+    const tabId = `side-thread:${sideThreadId}`;
+    setVisibleTabs((current) => (
+      current.some((tab) => tab.id === tabId) ? current : [...current, { id: tabId, kind: "side-thread", threadId: sideThreadId }]
+    ));
+    setActiveTabId(tabId);
+  }, []);
+
+  const startSideThread = useCallback(() => {
+    void createSideThread({ parentThreadId: threadId }).then(openSideThread, (error) => {
+      console.error("Could not start a side thread", error);
+    });
+  }, [createSideThread, openSideThread, threadId]);
+
   const openPanelTab = useCallback(
     (kind: ThreadDiffPanelTabKind) => {
+      if (kind === "side-thread") {
+        startSideThread();
+        return;
+      }
+
       if (kind === "terminal") {
         const terminalTab = createTerminalTab();
         setVisibleTabs((current) => [...current, terminalTab]);
@@ -319,7 +359,7 @@ export function ThreadDiffPanel({
         }
       }
     },
-    [desktopRuntimeStatus, desktopStatusLoading, refreshDesktopStatus],
+    [desktopRuntimeStatus, desktopStatusLoading, refreshDesktopStatus, startSideThread],
   );
 
   const selectPanelTab = useCallback(
@@ -422,11 +462,15 @@ export function ThreadDiffPanel({
           <div className="flex h-11 items-center gap-1 border-b border-border/70 px-2">
             <nav aria-label="Open workspace surfaces" className="surface-tabs-scroll flex min-w-0 items-center gap-0.5 overflow-x-auto">
               {visibleTabs.map((visibleTab) => {
-                const tabDefinition = PANEL_TAB_KINDS.find((candidate) => candidate.kind === visibleTab.kind);
+                const tabDefinition = visibleTab.kind === "side-thread"
+                  ? SIDE_THREAD_TAB
+                  : PANEL_TAB_KINDS.find((candidate) => candidate.kind === visibleTab.kind);
                 if (!tabDefinition) return null;
                 const Icon = tabDefinition.icon;
                 const selected = activeTabId === visibleTab.id;
-                const label = tabDefinition.label;
+                const label = visibleTab.kind === "side-thread"
+                  ? sideThreadLabel(sideThreads?.find((sideThread) => sideThread.threadId === visibleTab.threadId)?.title)
+                  : tabDefinition.label;
                 const closable = visibleTab.kind !== "overview";
 
                 return (
@@ -499,6 +543,21 @@ export function ThreadDiffPanel({
                     })}
                   </DropdownMenuGroup>
                 ))}
+                <DropdownMenuGroup>
+                  <DropdownMenuSeparator className="mx-0 my-1" />
+                  <DropdownMenuLabel className="px-2 pt-1.5 pb-1 text-[11px]">Side threads</DropdownMenuLabel>
+                  <DropdownMenuItem onClick={startSideThread} className="gap-2.5 rounded-md px-2 py-1.5 text-[13px]">
+                    <Plus className="size-4 text-muted-foreground" aria-hidden="true" />
+                    <span className="min-w-0 flex-1 truncate">{SIDE_THREAD_TAB.menuLabel}</span>
+                  </DropdownMenuItem>
+                  {sideThreads?.filter((sideThread) => sideThread.hasMessages).map((sideThread) => (
+                    <DropdownMenuItem key={sideThread.threadId} onClick={() => openSideThread(sideThread.threadId)} className="gap-2.5 rounded-md px-2 py-1.5 text-[13px]">
+                      <Split className="size-4 text-muted-foreground" aria-hidden="true" />
+                      <span className="min-w-0 flex-1 truncate">{sideThreadLabel(sideThread.title)}</span>
+                      {activeTabId === `side-thread:${sideThread.threadId}` ? <Check className="size-3.5 text-foreground/80" aria-hidden="true" /> : null}
+                    </DropdownMenuItem>
+                  ))}
+                </DropdownMenuGroup>
               </DropdownMenuContent>
             </DropdownMenu>
 
@@ -639,7 +698,7 @@ export function ThreadDiffPanel({
             entries={entries}
             loading={showLoadingList}
             pullRequestNumber={pullRequestNumber}
-            tools={menuGroups.flatMap((group) => group.tabs).filter((tab) => tab.kind !== "overview" && tab.kind !== "diff")}
+            tools={[...menuGroups.flatMap((group) => group.tabs).filter((tab) => tab.kind !== "overview" && tab.kind !== "diff"), SIDE_THREAD_TAB]}
             onOpenFile={openFileDiff}
             onOpenTab={openPanelTab}
           />
@@ -749,6 +808,18 @@ export function ThreadDiffPanel({
             </div>
           );
         })}
+
+        {sideThreadTabs.map((sideThreadTab) => (
+          <div
+            key={sideThreadTab.id}
+            className={cn(
+              "min-h-0 flex-1 flex-col overflow-hidden bg-background",
+              renderedActiveTab === "side-thread" && activeTabId === sideThreadTab.id ? "flex" : "hidden",
+            )}
+          >
+            <SideThreadView projectId={projectId} threadId={sideThreadTab.threadId} />
+          </div>
+        ))}
 
         {renderedActiveTab === "environment" ? <DaytonaEnvironmentView projectId={projectId} /> : null}
 

@@ -29,7 +29,7 @@ import {
   type PrepareReconnectToStreamRequest,
   type UIMessage,
 } from "ai";
-import { CircleAlert, GitBranch, Loader2, Video, X } from "lucide-react";
+import { CircleAlert, GitBranch, Loader2, Split, Video, X } from "lucide-react";
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 
 import { FileTypeIcon } from "#/lib/file-type-icon";
@@ -145,6 +145,7 @@ type ThreadChatProps = {
   onDiffCountChange: (count: number) => void;
   thread?: Doc<"threads"> | null;
   gitStatusEnabled: boolean;
+  variant?: "main" | "side";
 };
 
 function isExpectedStreamAbort(error: unknown) {
@@ -256,6 +257,16 @@ function DiffPromptContextChips({
       </button>
     </span>
   ));
+}
+
+function SideThreadEmptyState() {
+  return (
+    <div className="flex flex-1 flex-col items-center justify-center gap-1.5 px-6 text-center">
+      <Split className="mb-2 size-6 text-muted-foreground" aria-hidden="true" />
+      <p className="text-sm font-medium text-foreground/90">Start a side thread</p>
+      <p className="text-[13px] text-muted-foreground">Explore a direction without adding it to this conversation</p>
+    </div>
+  );
 }
 
 function AgentRunIssuePanel({ issue }: { issue: { message: string } | undefined }) {
@@ -618,6 +629,7 @@ function ThreadChatRuntime({
   onDiffCountChange,
   thread,
   gitStatusEnabled,
+  variant = "main",
   usingSessionTransport,
   initialSessionToken,
   resumeSession = false,
@@ -1553,13 +1565,14 @@ function ThreadChatRuntime({
     readFailed: composerGitStatusQuery.isError,
   });
   const recordingPlaybackBasePath = threadApi(projectId, threadId);
+  const sideThread = variant === "side";
 
   return (
     <section
       className="relative flex h-full min-h-0 w-full min-w-0 flex-1 flex-col overflow-hidden lg:flex-row"
     >
       <div
-        id="thread-chat-panel"
+        id={sideThread ? undefined : "thread-chat-panel"}
         className={cn(
           "relative h-full min-h-0 min-w-0 flex-1 flex-col overflow-hidden transition-opacity duration-200 ease-out motion-reduce:transition-none",
           diffPanelOpen ? "hidden lg:flex" : "flex",
@@ -1583,17 +1596,20 @@ function ThreadChatRuntime({
               ? composerGitStatus.changedFiles
               : []}
             workspaceDiffLoadingFile={workspaceDiffLoadingFile}
-            onSelectChangedFile={handleSelectChangedFile}
+            onSelectChangedFile={sideThread ? undefined : handleSelectChangedFile}
+            emptyState={sideThread ? <SideThreadEmptyState /> : undefined}
           />
-          <ThreadComputerPreview
-            key={threadId}
-            projectId={projectId}
-            threadId={threadId}
-            activityKey={activeComputerActivityKey}
-          />
+          {sideThread ? null : (
+            <ThreadComputerPreview
+              key={threadId}
+              projectId={projectId}
+              threadId={threadId}
+              activityKey={activeComputerActivityKey}
+            />
+          )}
         </div>
 
-        <div ref={composerDockRef} className="autopr-composer-dock pointer-events-none absolute inset-x-0 bottom-0 z-20 min-w-0 px-4 pb-[max(0.75rem,env(safe-area-inset-bottom))] pt-10 sm:px-8">
+        <div ref={composerDockRef} className={cn("autopr-composer-dock pointer-events-none absolute inset-x-0 bottom-0 z-20 min-w-0 px-4 pb-[max(0.75rem,env(safe-area-inset-bottom))] pt-10", !sideThread && "sm:px-8")}>
           <div className="pointer-events-auto mx-auto w-full min-w-0 max-w-3xl">
             <AgentRunIssuePanel issue={thread?.agentRunIssue ?? thread?.workflowIssue} />
             {showCiFailurePanel && livePullRequest ? (
@@ -1676,14 +1692,16 @@ function ThreadChatRuntime({
                 </PromptInputFooter>
               </PromptInput>
               <div className="flex min-w-0 items-center gap-2 px-1 pt-1.5">
-                <ComposerEnvironmentStatus
-                  provider={sandboxProvider}
-                  branch={checkedOutBranch}
-                  expectedBranch={usesWorktree ? thread?.featureBranch : undefined}
-                  isFetching={composerGitStatusQuery.isFetching}
-                  readFailed={composerGitStatusQuery.isError}
-                  onRefresh={() => void composerGitStatusQuery.refetch()}
-                />
+                {sideThread ? null : (
+                  <ComposerEnvironmentStatus
+                    provider={sandboxProvider}
+                    branch={checkedOutBranch}
+                    expectedBranch={usesWorktree ? thread?.featureBranch : undefined}
+                    isFetching={composerGitStatusQuery.isFetching}
+                    readFailed={composerGitStatusQuery.isError}
+                    onRefresh={() => void composerGitStatusQuery.refetch()}
+                  />
+                )}
                 <span className="min-w-0 flex-1" />
                 <ThreadContextWindowIndicator
                   usage={currentContextUsage}
@@ -1695,7 +1713,7 @@ function ThreadChatRuntime({
           </div>
         </div>
       </div>
-      <ThreadDiffPanel
+      {sideThread ? null : <ThreadDiffPanel
         entries={diffEntries}
         open={diffPanelOpen}
         onOpenChange={onDiffPanelOpenChange}
@@ -1709,7 +1727,7 @@ function ThreadChatRuntime({
         onFixPullRequestChecks={handleFixPullRequestChecks}
         fixPullRequestChecksDisabled={!ready || busy}
         deepLink={diffDeepLink ?? selectedDiffLink}
-      />
+      />}
     </section>
   );
 }
