@@ -11,7 +11,7 @@ import {
   type SandboxOpts,
 } from "e2b";
 import { e2b } from "@opencoredev/sandbox-sdk/e2b";
-import { Cache, Clock, Config, Context, DateTime, Duration, Effect, Exit, Layer, Option, Predicate, Schema } from "effect";
+import { Cache, Clock, Config, Context, DateTime, Duration, Effect, Exit, Layer, Option, Predicate, Schema, Semaphore } from "effect";
 
 import {
   SandboxError,
@@ -31,6 +31,7 @@ import { E2B_SANDBOX_WORKDIR, SANDBOX_IDLE_MINUTES } from "./repo-path";
 import { shellQuote } from "./shell";
 
 const E2B_TIMEOUT_MS = SANDBOX_IDLE_MINUTES * 60_000;
+const E2B_FORK_TIMEOUT_MS = 60 * 60_000;
 const E2B_REQUEST_TIMEOUT_MS = 120_000;
 const E2B_DESKTOP_COMMAND = "/opt/autopr/bin/autopr-desktop";
 const E2B_RECORDINGS_DIR = `${E2B_SANDBOX_WORKDIR}/.autopr/recordings`;
@@ -88,6 +89,7 @@ function failed(sandboxId: string, message: string) {
 export class E2BApi extends Context.Service<E2BApi, {
   connect(sandboxId: string, options: { timeoutMs: number; requestTimeoutMs: number }): Effect.Effect<E2BSdkSandbox, SandboxError>;
   create(template: string, options: SandboxOpts): Effect.Effect<E2BSdkSandbox, SandboxError>;
+  fork(sandboxId: string, options: { timeoutMs: number; requestTimeoutMs: number }): Effect.Effect<E2BSdkSandbox, SandboxError>;
   getInfo(sandboxId: string): Effect.Effect<E2BSandboxInfo, SandboxError>;
   pause(sandboxId: string): Effect.Effect<void, SandboxError>;
   kill(sandboxId: string): Effect.Effect<void, SandboxError>;
@@ -95,6 +97,11 @@ export class E2BApi extends Context.Service<E2BApi, {
   static readonly layer = Layer.succeed(E2BApi, E2BApi.of({
     connect: (sandboxId, options) => e2bCall(sandboxId, () => E2BSdkSandbox.connect(sandboxId, options)),
     create: (template, options) => e2bCall(undefined, () => E2BSdkSandbox.create(template, options)),
+    fork: (sandboxId, options) => e2bCall(sandboxId, async () => {
+      const [forked] = await E2BSdkSandbox.fork(sandboxId, { ...options, count: 1 });
+      if (forked instanceof E2BSdkSandbox) return forked;
+      throw forked ?? new Error("E2B returned no forked sandbox.");
+    }),
     getInfo: (sandboxId) =>
       e2bCall(sandboxId, () => E2BSdkSandbox.getInfo(sandboxId, { requestTimeoutMs: E2B_REQUEST_TIMEOUT_MS })),
     pause: (sandboxId) =>
@@ -339,12 +346,12 @@ function e2bRecordings(box: E2BSdkSandbox): SandboxRecordings {
   };
 }
 
-function e2bDesktop(sdk: E2BSdkSandbox): SandboxDesktop {
+function e2bDesktop(sdk: E2BSdkSandbox, timeoutMs: number): SandboxDesktop {
   return {
     computerUse: e2bComputerUse(sdk),
     recordings: e2bRecordings(sdk),
     previewUrl: (port, expiresInSeconds) => e2bPreviewUrl(sdk, port, expiresInSeconds),
-    refreshActivity: e2bCall(sdk.sandboxId, () => sdk.setTimeout(E2B_TIMEOUT_MS)),
+    refreshActivity: e2bCall(sdk.sandboxId, () => sdk.setTimeout(timeoutMs)),
   };
 }
 
@@ -398,9 +405,13 @@ function e2bAttach(sdk: E2BSdkSandbox, desktop: SandboxDesktop) {
   );
 }
 
-function e2bHandle(sdk: E2BSdkSandbox, info: { name?: string; templateId?: string; metadata?: Record<string, string> }): SandboxHandle {
+function e2bHandle(
+  sdk: E2BSdkSandbox,
+  info: { name?: string; templateId?: string; metadata?: Record<string, string> },
+  timeoutMs = E2B_TIMEOUT_MS,
+): SandboxHandle {
   const labels = info.metadata ?? {};
-  const desktop = e2bDesktop(sdk);
+  const desktop = e2bDesktop(sdk, timeoutMs);
   return {
     provider: "e2b",
     id: sdk.sandboxId,
@@ -468,8 +479,19 @@ export class E2BSandboxes extends Context.Service<E2BSandboxes, SandboxDriver & 
       return e2bHandle(sdk, info);
     });
 
+    const forking = yield* Semaphore.make(1);
+    const fork = Effect.fn("E2BSandboxes.fork")(function* ({ sandboxId }: { sandboxId: string }) {
+      const sdk = yield* api.fork(sandboxId, { timeoutMs: E2B_FORK_TIMEOUT_MS, requestTimeoutMs: E2B_REQUEST_TIMEOUT_MS }).pipe(
+        forking.withPermits(1),
+      );
+      const handle = e2bHandle(sdk, {}, E2B_FORK_TIMEOUT_MS);
+      yield* Cache.set(connections, handle.id, handle);
+      return Option.some(handle);
+    });
+
     return E2BSandboxes.of({
       create,
+      fork,
       start: ({ sandboxId }) => Cache.get(connections, sandboxId).pipe(Effect.withSpan("E2BSandboxes.start")),
       stop: Effect.fn("E2BSandboxes.stop")(function* ({ sandboxId }) {
         yield* Cache.invalidate(connections, sandboxId);

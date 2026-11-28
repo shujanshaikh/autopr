@@ -3,6 +3,7 @@ import {
   DaytonaNotFoundError,
   DaytonaRateLimitError,
   DaytonaTimeoutError,
+  SandboxClass,
   type Sandbox as NativeDaytonaSandbox,
 } from "@daytona/sdk";
 import { daytona } from "@opencoredev/sandbox-sdk/daytona";
@@ -272,8 +273,23 @@ export class DaytonaSandboxes extends Context.Service<DaytonaSandboxes, SandboxD
       );
     });
 
+    const fork = Effect.fn("DaytonaSandboxes.fork")(function* ({ sandboxId }: SandboxTarget) {
+      const { sandbox } = yield* Cache.get(started, sandboxId);
+      const source = sandbox.snapshot;
+      if (!source) return Option.none();
+      const { sandboxClass } = yield* withClient(sandboxId, (client) => client.snapshot.get(source));
+      if (sandboxClass !== SandboxClass.LINUX_VM) return Option.none();
+      const name = `autopr-fork-${yield* Effect.sync(() => crypto.randomUUID())}`;
+      return yield* Effect.gen(function* () {
+        const forked = yield* daytonaCall(sandboxId, () => sandbox.fork({ name }, SANDBOX_START_TIMEOUT_SECONDS));
+        yield* daytonaCall(forked.id, () => forked.setAutoDeleteInterval(0));
+        return Option.some(daytonaHandle(forked));
+      }).pipe(Effect.onError(() => remove({ provider: "daytona", sandboxId: name }).pipe(Effect.ignore)));
+    });
+
     return DaytonaSandboxes.of({
       create,
+      fork,
       start: ({ sandboxId }) =>
         Cache.get(started, sandboxId).pipe(Effect.map(({ handle }) => handle), Effect.withSpan("DaytonaSandboxes.start")),
       startNative: ({ sandboxId }) =>

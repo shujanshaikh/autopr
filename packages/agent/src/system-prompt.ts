@@ -48,7 +48,7 @@ const TOOL_PROMPT_GUIDELINES: Partial<Record<AgentToolName, string[]>> = {
   ],
   "sub-agent": [
     "Use sub-agent only for a concrete, bounded task that can run independently while you do useful non-overlapping work.",
-    "Include all necessary context in the prompt. For code changes, give each sub-agent a disjoint file scope and review its result before relying on it.",
+    "Include all necessary context in the prompt. Use access read to investigate and access write only for code changes; give each writer a disjoint file scope and review its applied changes before relying on them.",
     "Call sub-agent multiple times in the same response when independent tasks can run in parallel. Do not duplicate delegated work locally.",
   ],
   computer: [
