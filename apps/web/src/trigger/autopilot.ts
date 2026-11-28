@@ -2,10 +2,12 @@ import { task } from "@trigger.dev/sdk";
 import { Effect } from "effect";
 
 import {
+  type AutopilotBaseBranch,
   type AutopilotCommit,
   type AutopilotPullRequest,
   type AutopilotRunFinished,
   runAutopilotAfterRun,
+  runAutopilotForBaseBranch,
   runAutopilotForCommit,
   runAutopilotForPullRequest,
 } from "#/lib/autopilot-server";
@@ -15,6 +17,7 @@ import { AUTOPILOT_TASK_ID } from "#/lib/trigger-agent-contract";
 export type AutopilotTaskPayload =
   | ({ type: "pull_request" } & AutopilotPullRequest)
   | ({ type: "commit" } & AutopilotCommit)
+  | ({ type: "base_branch" } & AutopilotBaseBranch)
   | ({ type: "run_finished" } & AutopilotRunFinished);
 
 const runAutopilot = Effect.fnUntraced(function* (payload: AutopilotTaskPayload) {
@@ -23,6 +26,8 @@ const runAutopilot = Effect.fnUntraced(function* (payload: AutopilotTaskPayload)
       return yield* runAutopilotForPullRequest(payload);
     case "commit":
       return yield* runAutopilotForCommit(payload);
+    case "base_branch":
+      return yield* runAutopilotForBaseBranch(payload);
     case "run_finished":
       return yield* runAutopilotAfterRun(payload);
   }

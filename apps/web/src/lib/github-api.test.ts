@@ -462,3 +462,18 @@ describe("pull request checks", () => {
     ]);
   });
 });
+
+describe("openPullRequestsIntoBranch", () => {
+  afterEach(() => vi.unstubAllGlobals());
+
+  it("lists the open pull requests that target a base branch", async () => {
+    const fetchMock = vi.fn(async (_input: RequestInfo | URL, _init?: RequestInit) => response([
+      { number: 7 },
+    ]));
+    vi.stubGlobal("fetch", fetchMock);
+    await expect(github((api, token) => api.openPullRequestsIntoBranch(token, "acme", "widget", "release/1.0"))).resolves.toEqual([7]);
+    const [url] = fetchMock.mock.calls[0]!;
+    expect(url instanceof Request ? url.url : url.toString())
+      .toBe("https://api.github.com/repos/acme/widget/pulls?state=open&base=release%2F1.0&per_page=100");
+  });
+});

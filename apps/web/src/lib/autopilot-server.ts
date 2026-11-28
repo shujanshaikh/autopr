@@ -33,6 +33,12 @@ export interface AutopilotCommit {
   readonly deliveryId: string;
 }
 
+export interface AutopilotBaseBranch {
+  readonly repository: string;
+  readonly branch: string;
+  readonly deliveryId: string;
+}
+
 export interface AutopilotThread {
   readonly threadId: string;
   readonly authorId: string;
@@ -175,6 +181,17 @@ export const runAutopilotForCommit = Effect.fn("runAutopilotForCommit")(function
   yield* Effect.forEach(
     numbers,
     (number) => Effect.tryPromise(() => triggerAutopilotForPullRequest({ repository: commit.repository, number }, commit.deliveryId)),
+    { discard: true },
+  );
+});
+
+export const runAutopilotForBaseBranch = Effect.fn("runAutopilotForBaseBranch")(function* (base: AutopilotBaseBranch) {
+  const token = yield* GithubApp.use((app) => app.pullRequestReadToken(base.repository));
+  const { owner, repo } = repositoryCoordinates(base.repository);
+  const numbers = yield* GithubApi.use((github) => github.openPullRequestsIntoBranch(token, owner, repo, base.branch));
+  yield* Effect.forEach(
+    numbers,
+    (number) => Effect.tryPromise(() => triggerAutopilotForPullRequest({ repository: base.repository, number }, base.deliveryId)),
     { discard: true },
   );
 });

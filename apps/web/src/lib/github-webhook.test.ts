@@ -47,7 +47,14 @@ describe("githubWebhookTargets", () => {
   it("ignores issue comments on plain issues, unknown events and bodies that are not JSON", () => {
     expect(targets("issue_comment", { action: "created", issue: { number: 9 } })).toEqual([]);
     expect(targets("push", { ref: "refs/heads/main" })).toEqual([]);
-    expect(githubWebhookTargets("pull_request", "not json")).toEqual({ pullRequests: [], commits: [] });
+    expect(githubWebhookTargets("pull_request", "not json")).toEqual({ pullRequests: [], commits: [], baseBranches: [] });
+  });
+
+  it("maps a branch push to that base branch so PRs into it are checked for new conflicts", () => {
+    const pushed = (payload: object) => githubWebhookTargets("push", JSON.stringify({ repository, ...payload })).baseBranches;
+    expect(pushed({ ref: "refs/heads/release/1.0" })).toEqual([{ repository: "acme/app", branch: "release/1.0" }]);
+    expect(pushed({ ref: "refs/heads/main", deleted: true })).toEqual([]);
+    expect(pushed({ ref: "refs/tags/v1" })).toEqual([]);
   });
 
   it("maps finished commit statuses to the commit so status-only CI is noticed", () => {

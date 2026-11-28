@@ -2,7 +2,7 @@ import { createFileRoute } from "@tanstack/react-router";
 import { Effect, Option } from "effect";
 
 import { ApiError, runRoute } from "#/lib/api-route-server";
-import { triggerAutopilotForCommit, triggerAutopilotForPullRequest } from "#/lib/autopilot-trigger";
+import { triggerAutopilotForBaseBranch, triggerAutopilotForCommit, triggerAutopilotForPullRequest } from "#/lib/autopilot-trigger";
 import { githubWebhookTargets, verifyGithubWebhookSignature } from "#/lib/github-webhook";
 import { triggerCall } from "#/lib/trigger-agent-run-server";
 import { optionalEnv } from "#/lib/workos-client";
@@ -22,10 +22,11 @@ const receive = Effect.fn("githubWebhook")(function* (request: Request) {
   if (!deliveryId || !event) {
     return yield* new ApiError({ status: 400, code: "INVALID_DELIVERY", message: "Missing GitHub delivery headers." });
   }
-  const { pullRequests, commits } = githubWebhookTargets(event, body);
+  const { pullRequests, commits, baseBranches } = githubWebhookTargets(event, body);
   yield* Effect.all([
     ...pullRequests.map((target) => triggerCall(() => triggerAutopilotForPullRequest(target, deliveryId))),
     ...commits.map((commit) => triggerCall(() => triggerAutopilotForCommit(commit, deliveryId))),
+    ...baseBranches.map((base) => triggerCall(() => triggerAutopilotForBaseBranch(base, deliveryId))),
   ], { concurrency: "unbounded", discard: true });
   return new Response(null, { status: 202 });
 });

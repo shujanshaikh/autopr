@@ -1,7 +1,7 @@
 import { pullRequestKey } from "@autopr/backend/convex/lib/autopilot";
 import { idempotencyKeys, tasks } from "@trigger.dev/sdk";
 
-import type { AutopilotCommit, AutopilotPullRequest, AutopilotRunFinished } from "#/lib/autopilot-server";
+import type { AutopilotBaseBranch, AutopilotCommit, AutopilotPullRequest, AutopilotRunFinished } from "#/lib/autopilot-server";
 import { AUTOPILOT_TASK_ID } from "#/lib/trigger-agent-contract";
 import type { autopilotTask } from "#/trigger/autopilot";
 
@@ -18,6 +18,12 @@ export async function triggerAutopilotForPullRequest(target: AutopilotPullReques
 
 export async function triggerAutopilotForCommit(commit: Omit<AutopilotCommit, "deliveryId">, deliveryId: string) {
   return await tasks.trigger<typeof autopilotTask>(AUTOPILOT_TASK_ID, { type: "commit", ...commit, deliveryId }, {
+    idempotencyKey: await idempotencyKeys.create(["github-delivery", deliveryId], { scope: "global" }),
+  });
+}
+
+export async function triggerAutopilotForBaseBranch(base: Omit<AutopilotBaseBranch, "deliveryId">, deliveryId: string) {
+  return await tasks.trigger<typeof autopilotTask>(AUTOPILOT_TASK_ID, { type: "base_branch", ...base, deliveryId }, {
     idempotencyKey: await idempotencyKeys.create(["github-delivery", deliveryId], { scope: "global" }),
   });
 }

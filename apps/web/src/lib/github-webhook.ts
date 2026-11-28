@@ -6,6 +6,7 @@ export interface GithubWebhookTarget {
 }
 
 const SIGNATURE_PREFIX = "sha256=";
+const BRANCH_REF = "refs/heads/";
 const FAILED_CONCLUSIONS = new Set(["failure", "timed_out", "cancelled", "action_required", "startup_failure"]);
 const PULL_REQUEST_ACTIONS = new Set(["opened", "reopened", "synchronize", "closed", "ready_for_review", "edited"]);
 
@@ -30,6 +31,8 @@ const Numbered = Schema.Struct({ number: Schema.Number });
 const Payload = Schema.Struct({
   action: Schema.optional(Schema.String),
   sha: Schema.optional(Schema.String),
+  ref: Schema.optional(Schema.String),
+  deleted: Schema.optional(Schema.Boolean),
   state: Schema.optional(Schema.String),
   repository: Schema.Struct({ full_name: Schema.String }),
   pull_request: Schema.optional(Numbered),
@@ -67,10 +70,12 @@ function pullRequestNumbers(event: string, payload: typeof Payload.Type): readon
 
 export function githubWebhookTargets(event: string, body: string) {
   const decoded = Schema.decodeUnknownOption(Schema.fromJsonString(Payload))(body);
-  if (Option.isNone(decoded)) return { pullRequests: [], commits: [] };
+  if (Option.isNone(decoded)) return { pullRequests: [], commits: [], baseBranches: [] };
   const payload = decoded.value;
   const repository = payload.repository.full_name.toLowerCase();
   const pullRequests: GithubWebhookTarget[] = [...new Set(pullRequestNumbers(event, payload))].map((number) => ({ repository, number }));
   const commits = event === "status" && payload.sha && payload.state !== "pending" ? [{ repository, sha: payload.sha }] : [];
-  return { pullRequests, commits };
+  const branch = event === "push" && !payload.deleted && payload.ref?.startsWith(BRANCH_REF) ? payload.ref.slice(BRANCH_REF.length) : undefined;
+  const baseBranches = branch ? [{ repository, branch }] : [];
+  return { pullRequests, commits, baseBranches };
 }

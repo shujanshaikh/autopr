@@ -524,6 +524,7 @@ export class GithubApi extends Context.Service<GithubApi, {
   pullRequestTimeline(token: Token, owner: string, repo: string, number: number): Effect.Effect<GithubPullRequestTimelineItem[], GithubApiError | GithubRequestError>;
   unresolvedReviewThreads(token: Token, owner: string, repo: string, number: number): Effect.Effect<number, GithubApiError | GithubRequestError>;
   commitPullRequests(token: Token, owner: string, repo: string, sha: string): Effect.Effect<number[], GithubApiError | GithubRequestError>;
+  openPullRequestsIntoBranch(token: Token, owner: string, repo: string, branch: string): Effect.Effect<number[], GithubApiError | GithubRequestError>;
   pullRequestForBranch(
     token: Token,
     owner: string,
@@ -939,6 +940,20 @@ export class GithubApi extends Context.Service<GithubApi, {
       return pulls.filter((pull) => pull.state === "open").map((pull) => pull.number);
     });
 
+    const openPullRequestsIntoBranch = Effect.fn("GithubApi.openPullRequestsIntoBranch")(function* (
+      token: Token,
+      owner: string,
+      repo: string,
+      branch: string,
+    ) {
+      const pulls = yield* get(
+        token,
+        `${repoPath(owner, repo)}/pulls?state=open&base=${encodeURIComponent(branch)}&per_page=100`,
+        Schema.Array(Schema.Struct({ number: Schema.Number })),
+      );
+      return pulls.map((pull) => pull.number);
+    });
+
     const pullRequestForBranch = Effect.fn("GithubApi.pullRequestForBranch")(function* (
       token: Token,
       owner: string,
@@ -1049,6 +1064,7 @@ export class GithubApi extends Context.Service<GithubApi, {
       pullRequestTimeline,
       unresolvedReviewThreads,
       commitPullRequests,
+      openPullRequestsIntoBranch,
       pullRequestForBranch,
       createPullRequest,
       requireWriteAccess,
