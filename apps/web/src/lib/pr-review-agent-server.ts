@@ -4,7 +4,7 @@ import { CuaGateway, FileWriteLocks, makeSandboxTools } from "@autopr/agent";
 import { api } from "@autopr/backend/convex/_generated/api";
 import { isCurrentReviewClaim, parsePullRequestKey } from "@autopr/backend/convex/lib/autopilot";
 import { isStepCount, streamText, type ToolSet } from "ai";
-import { Cause, Effect, Layer, Option } from "effect";
+import { Cause, Effect, Layer, Option, type Redacted } from "effect";
 
 import { createAgentModelOptions } from "#/lib/agent-auth-server";
 import {
@@ -41,6 +41,21 @@ export interface PullRequestReviewRequest {
 
 const reviewRequest = () => new Request("https://autopr.invalid/review");
 
+export const postPullRequestReview = Effect.fn("pullRequestReview.post")(function* (
+  token: Redacted.Redacted<string>,
+  owner: string,
+  repo: string,
+  number: number,
+  { review, fallbackReview }: ReturnType<typeof pullRequestReviewOutcome>,
+) {
+  const github = yield* GithubApi;
+  yield* github.createPullRequestReview(token, owner, repo, number, review).pipe(
+    Effect.catchTag("GithubApiError", (error) => error.status === 422 && review.comments.length > 0
+      ? github.createPullRequestReview(token, owner, repo, number, fallbackReview)
+      : Effect.fail(error)),
+  );
+});
+
 const reviewOnce = Effect.fn("pullRequestReview.run")(function* (request: PullRequestReviewRequest) {
   const convex = yield* ConvexServer;
   const github = yield* GithubApi;
@@ -53,6 +68,11 @@ const reviewOnce = Effect.fn("pullRequestReview.run")(function* (request: PullRe
   const { detail, owner, repo, token } = yield* authorizeAutopilotPullRequest(project, thread, request.pullRequestKey);
   if (detail.state !== "open" || detail.headSha !== request.headSha) return undefined;
   const files = yield* github.pullRequestFiles(token, owner, repo, target.number, request.headSha);
+  const diff = buildPullRequestDiff(files, detail.changedFiles);
+  if (diff === undefined) {
+    yield* Effect.logWarning("Review agent could not read the complete pull request diff", request.headSha);
+    return "failed" as const;
+  }
 
   const sandbox = yield* readySandbox(project);
   const workspace = yield* resolveThreadWorkspace(project.projectId, thread);
@@ -82,7 +102,7 @@ const reviewOnce = Effect.fn("pullRequestReview.run")(function* (request: PullRe
         title: detail.title,
         baseRef: detail.baseRef,
         headSha: request.headSha,
-        diff: buildPullRequestDiff(files),
+        diff,
       }),
     }],
     tools,
@@ -98,7 +118,7 @@ const reviewOnce = Effect.fn("pullRequestReview.run")(function* (request: PullRe
   const verified = yield* authorizeAutopilotPullRequest(project, latest, request.pullRequestKey);
   if (verified.detail.state !== "open" || verified.detail.headSha !== request.headSha) return undefined;
   const reviewToken = yield* GithubApp.use((app) => app.pullRequestReviewToken(target.repository));
-  yield* github.createPullRequestReview(reviewToken, owner, repo, target.number, outcome.review);
+  yield* postPullRequestReview(reviewToken, owner, repo, target.number, outcome);
   const recorded = yield* convex.mutation(api.autopilot.recordReview, {
     threadId: thread.threadId,
     headSha: request.headSha,

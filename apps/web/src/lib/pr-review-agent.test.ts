@@ -2,10 +2,24 @@ import { Option } from "effect";
 import { describe, expect, it } from "vite-plus/test";
 
 import type { GithubPullRequestFile } from "#/lib/github-api";
-import { newFileLines, parsePullRequestReview, pullRequestReviewOutcome } from "#/lib/pr-review-agent";
+import { buildPullRequestDiff, newFileLines, parsePullRequestReview, pullRequestReviewOutcome } from "#/lib/pr-review-agent";
 
 const patch = ["@@ -10,3 +10,4 @@ function f() {", " a", "-b", "+c", "+d", " e"].join("\n");
 const file: GithubPullRequestFile = { filename: "src/app.ts", status: "modified", additions: 2, deletions: 1, changes: 3, patch, blobUrl: "u" };
+
+describe("buildPullRequestDiff", () => {
+  it("rejects partial file lists and omitted text patches", () => {
+    expect(buildPullRequestDiff([file], 2)).toBeUndefined();
+    expect(buildPullRequestDiff([{ ...file, patch: undefined }], 1)).toBeUndefined();
+    expect(buildPullRequestDiff([file], 1)).toContain(patch);
+  });
+
+  it("rejects a diff over the budget even when the first file alone exceeds it", () => {
+    const oversized = { ...file, filename: "large.ts", patch: "+".repeat(120_000) };
+    expect(buildPullRequestDiff([oversized, file], 2)).toBeUndefined();
+    expect(buildPullRequestDiff([file, oversized], 2)).toBeUndefined();
+  });
+});
 
 describe("newFileLines", () => {
   it("lists the new-file lines a review comment can attach to", () => {

@@ -7,16 +7,17 @@ import { ChatGPTHandler } from "@autopr/chatgpt/server";
 import { ComputerUse, Sandboxes } from "@autopr/agent/sandbox";
 import { describe, it } from "@effect/vitest";
 import { getFunctionName, type FunctionReference } from "convex/server";
-import { Effect, Layer } from "effect";
+import { Effect, Layer, Redacted } from "effect";
 import { HttpServerRequest } from "effect/http";
 
 import { dispatchClaimedReview } from "./autopilot-server";
 import { triggerAutopilotForThread, triggerPullRequestReview } from "./autopilot-trigger";
 import { ConvexServer } from "./convex-server";
-import { GithubApi } from "./github-api";
+import { GithubApi, GithubApiError, type GithubPullRequestFile } from "./github-api";
 import { GithubAccount, GithubApp } from "./github-oauth-server";
 import { GrokAccounts } from "./grok-auth-runtime-server";
-import { runPullRequestReview } from "./pr-review-agent-server";
+import { pullRequestReviewOutcome } from "./pr-review-agent";
+import { postPullRequestReview, runPullRequestReview } from "./pr-review-agent-server";
 import { WorkOSClient } from "./workos-client";
 import { WorkOSSession } from "./workos-session";
 
@@ -97,5 +98,29 @@ describe("review attempt recovery", () => {
     expect(result).toBe("failed");
     expect(call.mock.calls.map(([ref, args]) => [getFunctionName(ref), args]).at(-1)).toEqual(["autopilot:recordReview", failed]);
     expect(triggerAutopilotForThread).toHaveBeenLastCalledWith(claim, "completed");
+  }));
+});
+
+describe("postPullRequestReview", () => {
+  it.effect("retries a rejected inline review as a body-only review with every finding", () => Effect.gen(function* () {
+    const publish = vi.fn<GithubApi["Service"]["createPullRequestReview"]>()
+      .mockReturnValueOnce(Effect.fail(new GithubApiError({ status: 422, message: "Invalid line" })))
+      .mockReturnValueOnce(Effect.void);
+    const changedFile: GithubPullRequestFile = {
+      filename: "src/app.ts", status: "modified", additions: 1, deletions: 1, changes: 2, patch: "@@ -1 +1 @@\n-old\n+new", blobUrl: "u",
+    };
+    const outcome = pullRequestReviewOutcome({ summary: "Found a crash", findings: [
+      { path: "src/app.ts", line: 1, severity: "blocking", body: "Dereferences null." },
+      { severity: "nit", body: "Simplify the return." },
+    ] }, [changedFile], claim.headSha);
+    yield* postPullRequestReview(Redacted.make("review-token"), "acme", "app", 7, outcome).pipe(
+      Effect.provide(Layer.mock(GithubApi)({ createPullRequestReview: publish })),
+    );
+    expect(publish.mock.calls).toHaveLength(2);
+    expect(publish.mock.calls[0]?.[4].comments).toHaveLength(1);
+    const fallback = publish.mock.calls[1]?.[4];
+    expect(fallback).toMatchObject({ commitId: claim.headSha, comments: [] });
+    expect(fallback?.body).toContain("`src/app.ts:1`: Dereferences null.");
+    expect(fallback?.body).toContain("Simplify the return.");
   }));
 });

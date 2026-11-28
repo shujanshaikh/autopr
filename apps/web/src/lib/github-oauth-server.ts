@@ -50,7 +50,7 @@ const repoUrl = (owner: string, repo: string) =>
 
 const TOKEN_PERMISSIONS = {
   contents: { contents: "write" },
-  pull_requests: { pull_requests: "read", checks: "read", statuses: "read", actions: "read", issues: "read" },
+  pull_requests: { pull_requests: "read" },
   pull_request_reviews: { pull_requests: "write" },
 };
 

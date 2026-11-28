@@ -17,12 +17,14 @@ Reply with one JSON object and nothing else:
 {"summary": "<one or two sentences>", "findings": [{"path": "<file>", "line": <line number in the new file>, "severity": "blocking" | "nit", "body": "<the defect, why it matters, and the smallest fix>"}]}
 Use an empty findings array when the change is correct.`;
 
-export function buildPullRequestDiff(files: readonly GithubPullRequestFile[]) {
+export function buildPullRequestDiff(files: readonly GithubPullRequestFile[], changedFiles: number) {
+  if (files.length !== changedFiles) return undefined;
   let diff = "";
   for (const file of files) {
+    if (!file.patch && file.changes > 0) return undefined;
     const header = `diff --git a/${file.previousFilename ?? file.filename} b/${file.filename} (${file.status})\n`;
-    const section = `${header}${file.patch ?? "(binary or too large to show)"}\n`;
-    if (diff.length + section.length > MAX_DIFF_CHARS) return `${diff}\n[diff truncated; read the remaining files with read_file]`;
+    const section = `${header}${file.patch ?? "(no textual changes)"}\n`;
+    if (diff.length + section.length > MAX_DIFF_CHARS) return undefined;
     diff += section;
   }
   return diff;
@@ -85,18 +87,20 @@ export function pullRequestReviewOutcome(result: PullRequestReviewResult, files:
   const general = findings.filter((finding) => !inline.includes(finding));
   const blocking = findings.filter((finding) => finding.severity === "blocking");
 
+  const body = (bodyFindings: typeof findings) => marked([
+    `Autopr review agent: ${blocking.length > 0 ? `${blocking.length} blocking ${blocking.length === 1 ? "issue" : "issues"}` : "no blocking issues"}.`,
+    result.summary.trim(),
+    ...bodyFindings.map((finding) =>
+      `- ${label(finding.severity)}${finding.path ? ` \`${finding.path}${finding.line ? `:${finding.line}` : ""}\`` : ""}: ${finding.body}`),
+  ].filter(Boolean).join("\n\n"));
   const review: GithubPullRequestReviewInput = {
     commitId: headSha,
-    body: marked([
-      `Autopr review agent: ${blocking.length > 0 ? `${blocking.length} blocking ${blocking.length === 1 ? "issue" : "issues"}` : "no blocking issues"}.`,
-      result.summary.trim(),
-      ...general.map((finding) =>
-        `- ${label(finding.severity)}${finding.path ? ` \`${finding.path}${finding.line ? `:${finding.line}` : ""}\`` : ""}: ${finding.body}`),
-    ].filter(Boolean).join("\n\n")),
+    body: body(general),
     comments: inline.flatMap((finding) => finding.path !== undefined && finding.line !== undefined
       ? [{ path: finding.path, line: finding.line, body: marked(`${label(finding.severity)}: ${finding.body}`) }]
       : []),
   };
+  const fallbackReview: GithubPullRequestReviewInput = { commitId: headSha, body: body(findings), comments: [] };
   const recorded: ReviewFinding[] = blocking.map(({ path, line, body }) => ({ path, line, body }));
-  return { status: blocking.length > 0 ? "blocking" as const : "clean" as const, findings: recorded, review };
+  return { status: blocking.length > 0 ? "blocking" as const : "clean" as const, findings: recorded, review, fallbackReview };
 }
