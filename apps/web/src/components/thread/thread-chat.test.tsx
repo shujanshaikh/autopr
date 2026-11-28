@@ -197,6 +197,23 @@ describe("ThreadChat run timer lifecycle", () => {
     expect(mocks.sessionTransport.stopGeneration).toHaveBeenCalledWith(props.threadId);
   });
 
+  it("lets a follow-up be sent after a failed send without a reload", async () => {
+    mocks.chat.status = "error";
+    render(<ThreadChat {...props} />);
+    await act(async () => fireEvent.click(screen.getByText("Send message")));
+    expect(mocks.chat.clearError).toHaveBeenCalled();
+    expect(mocks.chat.sendMessage).toHaveBeenCalledWith({ text: "Continue" });
+  });
+
+  it("attaches to the run the server started after a failed send", () => {
+    mocks.chat.status = "error";
+    mocks.chat.messages = [{ id: "user-1", role: "user", parts: [{ type: "text", text: "hi" }] }];
+    const { rerender } = render(<ThreadChat {...props} />);
+    expect(mocks.chat.resumeStream).not.toHaveBeenCalled();
+    rerender(<ThreadChat {...props} currentRunId="run-started" />);
+    expect(mocks.chat.resumeStream).toHaveBeenCalledOnce();
+  });
+
   it("shows failing PR CI checks above the composer and feeds them into the thread on click", async () => {
     const threadWithFailingCi = {
       pullRequestNumber: 42,

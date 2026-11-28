@@ -11,6 +11,8 @@ const mocks = vi.hoisted(() => ({
   createThread: vi.fn(async () => "thread-1"),
   runtimeStatus: vi.fn(async () => ({ status: "started" })),
   startSandbox: vi.fn(async () => ({ status: "started" })),
+  project: undefined as Record<string, unknown> | undefined,
+  loadedProject: null as Record<string, unknown> | undefined | null,
 }));
 
 const project = {
@@ -37,8 +39,8 @@ vi.mock("convex/react", () => ({
   useQuery: (ref: Parameters<typeof getFunctionName>[0], args: unknown) => {
     if (args === "skip") return undefined;
     const name = getFunctionName(ref);
-    if (name === "projects:get") return project;
-    if (name === "projects:list") return [project];
+    if (name === "projects:get") return mocks.loadedProject === null ? mocks.project ?? project : mocks.loadedProject;
+    if (name === "projects:list") return [mocks.project ?? project];
     if (name === "threads:listByProject") return [];
     if (name === "userSettings:get") return {};
     return undefined;
@@ -113,6 +115,8 @@ beforeEach(() => {
 
 afterEach(() => {
   cleanup();
+  mocks.project = undefined;
+  mocks.loadedProject = null;
   vi.unstubAllGlobals();
   mocks.navigate.mockClear();
   mocks.createThread.mockClear();
@@ -152,6 +156,28 @@ describe("ProjectOverviewPage", () => {
 
     await waitFor(() => expect(mocks.navigate).toHaveBeenCalledTimes(1));
     expect(window.sessionStorage.getItem("thread-prompt-handoff:thread-1")).toBeNull();
+  });
+
+  it("lets the prompt be typed while the sandbox is still being created", async () => {
+    const creating = { ...project, sandboxStatus: "creating", sandboxRuntimeStatus: undefined };
+    mocks.project = creating;
+    renderPage();
+
+    expect(await screen.findByText(/Creating sandbox and cloning repository/)).toBeTruthy();
+    const prompt = screen.getByRole("textbox", { name: "Thread prompt" });
+    expect(prompt.hasAttribute("disabled")).toBe(false);
+    fireEvent.change(prompt, { target: { value: "Add tests" } });
+    fireEvent.keyDown(prompt, { key: "Enter" });
+    expect(screen.getByRole("button", { name: "Start thread" }).hasAttribute("disabled")).toBe(true);
+    expect(mocks.createThread).not.toHaveBeenCalled();
+  });
+
+  it("renders a switched-to project from the project list before its own query loads", () => {
+    mocks.loadedProject = undefined;
+    renderPage();
+
+    expect(screen.queryByText("Loading project…")).toBeNull();
+    expect(screen.getByRole("textbox", { name: "Thread prompt" })).toBeTruthy();
   });
 
   it("explains a stopped sandbox and starts it from the notice", async () => {
