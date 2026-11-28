@@ -36,6 +36,7 @@ import {
   SettingsDialog,
   type SettingsTab,
 } from "#/components/settings/settings-workspace";
+import { ThreadTabs } from "#/components/thread-tabs";
 import { WorkspaceSidebar } from "#/components/workspace-sidebar";
 import { fetchJson } from "#/lib/fetch-json";
 import type { GithubOAuthBranch, GithubOAuthRepository } from "#/lib/github-api";
@@ -302,6 +303,12 @@ export function WorkspaceShell({
           <SidebarTrigger className="border border-border bg-background" />
         </div>
         <SidebarInset className="min-w-0 overflow-hidden">
+          <ThreadTabs
+            projects={projects}
+            threads={threads}
+            activeProjectId={activeProjectId}
+            activeThreadId={activeThreadId}
+          />
           <div className="flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden">
             <OpenCreateProjectContext value={openCreateProject}>
               <DeleteProjectContext value={setProjectIdToDelete}>
