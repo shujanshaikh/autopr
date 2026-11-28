@@ -81,7 +81,9 @@ import { EnvironmentPicker } from "#/components/new-thread/environment-picker";
 import { NewThreadCanvas } from "#/components/new-thread/new-thread-canvas";
 import { ProjectPicker } from "#/components/new-thread/project-picker";
 import { SetupAction } from "#/components/new-thread/setup-action";
-import { useDeleteProject, useOpenCreateProject } from "#/components/workspace-shell";
+import { ThreadStartPreview } from "#/components/thread/thread-start-preview";
+import { useRepositoryDraft } from "#/components/new-thread/repository-draft";
+import { useDeleteProject } from "#/components/workspace-shell";
 import { resolvedSandboxProvider, sandboxProviderLabel } from "@autopr/config/sandbox-providers";
 
 const quickActions = ["Summarize latest changes", "Review my latest PR", "Suggest a new feature", "Create a task for…"];
@@ -185,7 +187,7 @@ function ProjectOverviewPage() {
   const project = useQuery(api.projects.get, isAuthenticated ? { projectId } : "skip");
   const threads = useQuery(api.threads.listByProject, isAuthenticated ? { projectId } : "skip");
   const projects = useQuery(api.projects.list, isAuthenticated ? {} : "skip");
-  const openCreateProject = useOpenCreateProject();
+  const { addRepository } = useRepositoryDraft();
   const deleteProject = useDeleteProject();
   const userSettings = useQuery(api.userSettings.get, isAuthenticated ? {} : "skip");
   const modelProviders = useModelProviders(isAuthenticated);
@@ -195,6 +197,7 @@ function ProjectOverviewPage() {
   const startSandbox = useAction(api.projectActions.startSandbox);
   const stopSandbox = useAction(api.projectActions.stopSandbox);
   const [isCreatingThread, setIsCreatingThread] = useState(false);
+  const [startingPrompt, setStartingPrompt] = useState<string>();
   const [isOpeningPullRequest, setIsOpeningPullRequest] = useState(false);
   const [error, setError] = useState<string | undefined>();
   const [selectedBranchOverride, setSelectedBranchOverride] = useState<string>();
@@ -478,6 +481,7 @@ function ProjectOverviewPage() {
     if (!project || !promptReady) return;
     const prompt = (initialPrompt ?? promptValue).trim();
     setIsCreatingThread(true);
+    if (prompt) setStartingPrompt(prompt);
     setError(undefined);
     try {
       const uploadedImages = initialPrompt === undefined ? await resolvePromptImages() : [];
@@ -507,6 +511,7 @@ function ProjectOverviewPage() {
     } catch (threadError) {
       setError(threadError instanceof Error ? threadError.message : "Could not create a thread.");
       setIsCreatingThread(false);
+      setStartingPrompt(undefined);
     }
   }, [
     clearPromptImages,
@@ -601,6 +606,10 @@ function ProjectOverviewPage() {
     );
   }
 
+  if (startingPrompt !== undefined) {
+    return <ThreadStartPreview prompt={startingPrompt} header={DEFAULT_THREAD_TITLE} />;
+  }
+
   const sandboxReady = project.sandboxStatus === "ready";
   const branchIsChanging = isSwitchingBranch || project.branchSwitchStatus === "switching";
   const sandboxProviderName = sandboxProviderLabel(project.sandboxProvider);
@@ -622,7 +631,7 @@ function ProjectOverviewPage() {
         )}
         toolbar={(
           <>
-            <ProjectPicker projects={projects} activeProjectId={projectId} onCreateProject={openCreateProject} onDeleteProject={deleteProject} />
+            <ProjectPicker projects={projects} activeProjectId={projectId} onAddRepository={addRepository} onDeleteProject={deleteProject} />
             <EnvironmentPicker
               provider={resolvedSandboxProvider(project.sandboxProvider)}
               runtimeStatus={sandboxReady ? effectiveSandboxRuntimeStatus : undefined}

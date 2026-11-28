@@ -34,7 +34,7 @@ import {
   type UIMessage,
 } from "ai";
 import { CircleAlert, GitBranch, Loader2, MoreHorizontal, Video, X } from "lucide-react";
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 
 import { FileTypeIcon } from "#/lib/file-type-icon";
 import { TriggerChatTransport } from "#/lib/trigger-chat-transport";
@@ -634,10 +634,11 @@ function ThreadChatRuntime({
   const resumedRunIdsRef = useRef<Set<string>>(null!);
   resumedRunIdsRef.current ??= new Set<string>();
   const composerDockRef = useRef<HTMLDivElement>(null);
-  useEffect(() => {
+  useLayoutEffect(() => {
     const dock = composerDockRef.current;
     const panel = dock?.parentElement;
     if (!dock || !panel || typeof ResizeObserver === "undefined") return;
+    panel.style.setProperty("--composer-dock-height", `${dock.offsetHeight}px`);
     const observer = new ResizeObserver(() => {
       panel.style.setProperty("--composer-dock-height", `${dock.offsetHeight}px`);
     });
@@ -1480,7 +1481,7 @@ function ThreadChatRuntime({
     setDiffPromptContexts([]);
   }, [clearError, diffPromptContexts, disabled, imageUploads, projectId, sendMessage, serverStreaming, startNewRun, status, threadId]);
 
-  useEffect(() => {
+  useLayoutEffect(() => {
     if (hasAutoSubmittedInitialPromptRef.current || !ready) {
       return;
     }

@@ -35,6 +35,7 @@ import {
   MessageResponse,
 } from "#/components/ai-elements/message";
 import { Reasoning, ReasoningContent, ReasoningTrigger } from "#/components/ai-elements/reasoning";
+import { Shimmer } from "#/components/ai-elements/shimmer";
 import {
   contextTokensFromUsage,
   formatRunCost,
@@ -256,37 +257,16 @@ function ExploreToolGroup({
   );
 }
 
-function ThreadHandoffPreview({ prompt }: { prompt: string }) {
-  return (
-    <div className="message-enter-user">
-      <div className="mx-auto flex w-full min-w-0 max-w-[680px] justify-end px-6 py-3 sm:px-8">
-        <div className="group/user-message relative w-fit max-w-[min(100%,36rem)]">
-          <div className="rounded-[var(--radius-xxl)] border border-border/45 bg-muted/45 px-3.5 py-2.5 dark:bg-muted/30">
-            <p className="break-words text-[14px] leading-[1.65] text-foreground [overflow-wrap:anywhere]">
-              {prompt}
-            </p>
-          </div>
-          <UserMessageCopyButton text={prompt} />
-        </div>
-      </div>
-    </div>
-  );
-}
-
 function AwaitingAgentIndicator({ startedAt }: { startedAt?: number }) {
   const elapsedSeconds = useElapsedSeconds(startedAt);
 
   return (
     <output aria-live="polite" aria-label="Agent is thinking">
       <div className="mx-auto max-w-[680px] px-6 py-2.5 sm:px-8">
-        <div className="flex items-center gap-1.5">
-          <span className="size-1.5 rounded-full bg-muted-foreground/50 motion-safe:animate-[pulse_1s_cubic-bezier(0.16,1,0.3,1)_infinite] [animation-delay:-0.2s]" />
-          <span className="size-1.5 rounded-full bg-muted-foreground/50 motion-safe:animate-[pulse_1s_cubic-bezier(0.16,1,0.3,1)_infinite] [animation-delay:-0.1s]" />
-          <span className="size-1.5 rounded-full bg-muted-foreground/50 motion-safe:animate-[pulse_1s_cubic-bezier(0.16,1,0.3,1)_infinite]" />
+        <div className="flex items-center gap-1.5 text-[13px]">
+          <Shimmer as="span" duration={1.4}>Thinking</Shimmer>
           {elapsedSeconds !== undefined ? (
-            <span className="ml-2 text-xs text-muted-foreground/70 tabular-nums">
-              Working for {formatRunDuration(elapsedSeconds)}
-            </span>
+            <span className="tabular-nums text-muted-foreground/60">{formatRunDuration(elapsedSeconds)}</span>
           ) : null}
         </div>
       </div>
@@ -415,15 +395,20 @@ export function ThreadMessages({
   workspaceDiffLoadingFile?: string;
   onSelectChangedFile: (file: ThreadChangedFileSummary) => void;
 }) {
+  const displayedMessages = useMemo<UIMessage[]>(
+    () => messages.length === 0 && initialPrompt
+      ? [{ id: "thread-start-prompt", role: "user", parts: [{ type: "text", text: initialPrompt }] }]
+      : messages,
+    [initialPrompt, messages],
+  );
   const keyedMessages = useMemo(() => {
     const keyCounts = new Map<string, number>();
-    return messages.map((message) => {
+    return displayedMessages.map((message) => {
       const count = keyCounts.get(message.id) ?? 0;
       keyCounts.set(message.id, count + 1);
       return { message, messageKey: count === 0 ? message.id : `${message.id}-${count}` };
     });
-  }, [messages]);
-  const handoffPrompt = messages.length === 0 ? initialPrompt : undefined;
+  }, [displayedMessages]);
   const userMessageNavigation: Array<{ id: string; preview: string }> = [];
   for (const message of messages) {
     if (message.role === "user") {
@@ -440,8 +425,10 @@ export function ThreadMessages({
   return (
   <Conversation className="minimal-scrollbar h-full min-h-0">
     <ConversationContent className="pb-[var(--composer-dock-height,10.5rem)]">
-    {keyedMessages.length > 0 ? <div aria-hidden="true" className="min-h-0 flex-1" /> : null}
-    {keyedMessages.length === 0 && !handoffPrompt ? (
+    {displayedMessages !== messages
+      ? <div aria-hidden="true" className="h-16 shrink-0" />
+      : keyedMessages.length > 0 ? <div aria-hidden="true" className="min-h-0 flex-1" /> : null}
+    {keyedMessages.length === 0 ? (
       <ConversationEmptyState className="mx-auto max-w-[680px] items-start px-6 py-10 text-left sm:px-8" icon={<Bot className="size-6 text-muted-foreground" />}>
         <div className="max-w-xl">
           <p className="text-[11px] font-medium uppercase tracking-[0.16em] text-muted-foreground">
@@ -738,6 +725,7 @@ export function ThreadMessages({
               className={cn(
                 "mx-auto w-full min-w-0 max-w-[680px] px-6 py-3 sm:px-8",
                 isUser ? "py-2.5" : "py-3.5",
+                messageKey === keyedMessages[0]?.messageKey && "animate-none!",
               )}
             >
               <MessageContent
@@ -817,8 +805,7 @@ export function ThreadMessages({
       </div>
     ) : null}
   
-    {handoffPrompt ? <ThreadHandoffPreview prompt={handoffPrompt} /> : null}
-    {awaitingAgentResponse ? <AwaitingAgentIndicator startedAt={activeRunStartedAt} /> : null}
+    {awaitingAgentResponse || displayedMessages !== messages ? <AwaitingAgentIndicator startedAt={activeRunStartedAt} /> : null}
     <div className="h-8 shrink-0" />
     </ConversationContent>
     <ConversationMessageNavigation messages={userMessageNavigation} />

@@ -1,12 +1,12 @@
 import { createFileRoute } from "@tanstack/react-router";
 import { api } from "@autopr/backend/convex/_generated/api";
 import { threadSandboxRuntimeStatus } from "@autopr/backend/convex/lib/threadMachine";
-import { threadUsesWorktree } from "@autopr/backend/convex/lib/threadWorktree";
+import { DEFAULT_THREAD_TITLE, threadUsesWorktree } from "@autopr/backend/convex/lib/threadWorktree";
 import { cn } from "@autopr/ui/lib/utils";
 import { useSidebar } from "@autopr/ui/components/sidebar";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@autopr/ui/components/tooltip";
 import { useConvexAuth, useQuery } from "convex/react";
-import { MessageSquare, PanelRight } from "lucide-react";
+import { PanelRight } from "lucide-react";
 import { Suspense, useCallback, useEffect, useEffectEvent, useMemo, useState } from "react";
 
 import Loader from "#/components/loader";
@@ -15,6 +15,7 @@ import { ThreadChat } from "#/components/thread/thread-chat";
 import { ThreadCommitButton } from "#/components/thread/thread-commit-button";
 import { ThreadGitStatusIndicator } from "#/components/thread/thread-git-status-indicator";
 import { CHANGES_PANEL_SHORTCUT, isChangesPanelShortcut, ThreadHeaderMenu } from "#/components/thread/thread-header-menu";
+import { ThreadHeaderBar, ThreadHeaderTitle, ThreadStartPreview } from "#/components/thread/thread-start-preview";
 import type { AgentProvider } from "@autopr/backend/convex/lib/projectSettings";
 import { isAgentProvider, isAgentReasoningEffortSupported } from "@autopr/backend/convex/lib/agentModels";
 import { useModelProviders } from "#/lib/model-providers";
@@ -63,6 +64,7 @@ function ProjectThreadPageContent() {
     thread === undefined ||
     dbMessages === undefined ||
     (initialMessages === undefined && !messageLoadError);
+  const startingPrompt = initialPrompt && (dbMessages === undefined || dbMessages.length === 0) ? initialPrompt : undefined;
   const messageLoadFailed = Boolean(messageLoadError && initialMessages === undefined);
   const notFound = !loading && (!project || !thread || thread.projectId !== projectId);
   const projectDisabled = !project || project.sandboxStatus !== "ready";
@@ -108,12 +110,9 @@ function ProjectThreadPageContent() {
 
   return (
     <div className="flex min-w-0 flex-1 flex-col overflow-hidden">
-      <header className="relative z-10 flex h-12 shrink-0 items-center border-b border-[color:var(--project-strong-line)] bg-[color:var(--project-panel)]">
+      <ThreadHeaderBar>
         <div className="min-w-0 flex-1 pl-14 pr-2 lg:flex lg:items-center lg:gap-1 lg:pl-2.5">
-          <p className="truncate text-sm font-medium text-foreground lg:hidden xl:inline-flex xl:h-8 xl:min-w-24 xl:max-w-[22rem] xl:shrink-[100] xl:items-center xl:gap-2 xl:rounded-[8px] xl:bg-[color:var(--project-panel-soft)] xl:px-2.5 xl:text-[13px] xl:font-normal">
-            <MessageSquare className="hidden size-3.5 shrink-0 opacity-70 xl:block" aria-hidden="true" />
-            <span className="min-w-0 truncate">{thread?.title ?? "Untitled conversation"}</span>
-          </p>
+          <ThreadHeaderTitle title={thread?.title ?? (startingPrompt ? DEFAULT_THREAD_TITLE : "Untitled conversation")} />
           {thread ? (
             <>
               <ThreadGitStatusIndicator
@@ -182,7 +181,7 @@ function ProjectThreadPageContent() {
             <span className="ml-1.5 text-muted-foreground">{CHANGES_PANEL_SHORTCUT}</span>
           </TooltipContent>
         </Tooltip>
-      </header>
+      </ThreadHeaderBar>
 
       <nav
         aria-label="Thread view"
@@ -228,6 +227,8 @@ function ProjectThreadPageContent() {
       <main className="relative flex min-h-0 flex-1 flex-col overflow-hidden">
         {notFound ? (
           <div className="border border-border p-5 text-sm text-muted-foreground">Thread not found.</div>
+        ) : loading && startingPrompt ? (
+          <ThreadStartPreview prompt={startingPrompt} />
         ) : loading ? (
           <section className="min-h-0 w-full min-w-0 flex-1">
             <Loader />
