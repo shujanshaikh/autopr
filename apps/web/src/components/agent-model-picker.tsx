@@ -125,9 +125,9 @@ export function AgentModelPicker({
         align="start"
         side="top"
         sideOffset={8}
-        className="flex max-h-(--available-height) w-auto max-w-[calc(100vw-1.5rem)] flex-col-reverse items-stretch gap-2 border-0 bg-transparent p-0 shadow-none ring-0 sm:max-h-none sm:flex-row sm:items-start"
+        className="flex max-h-(--available-height) w-auto max-w-[calc(100vw-1.5rem)] flex-col-reverse items-stretch gap-2 border-0 bg-transparent p-0 shadow-none ring-0 md:max-h-none md:flex-row md:items-start"
       >
-        <div className="flex h-[22rem] min-h-40 w-[min(24rem,calc(100vw-1.5rem))] shrink overflow-hidden sm:shrink-0 rounded-[var(--radius-xl)] border border-border/70 bg-popover shadow-xl">
+        <div className="flex h-[22rem] min-h-40 w-[min(24rem,calc(100vw-1.5rem))] shrink overflow-hidden md:shrink-0 rounded-[var(--radius-xl)] border border-border/70 bg-popover shadow-xl">
           <div role="group" aria-label="Model providers" className="flex w-12 shrink-0 flex-col items-center gap-1 border-r border-border/70 bg-muted/35 py-2">
             {favoriteModels.length > 0 ? (
               <RailButton label="Favorites" active={activeSection === "favorites"} onClick={() => jumpTo("favorites")}>
@@ -271,7 +271,7 @@ function ModelDetails({
   return (
     <section
       aria-label={`${model.label} details`}
-      className="relative w-[min(24rem,calc(100vw-1.5rem))] shrink-0 overflow-hidden rounded-[var(--radius-xl)] border border-border/70 bg-popover shadow-xl sm:w-72"
+      className="relative w-[min(24rem,calc(100vw-1.5rem))] shrink-0 overflow-hidden rounded-[var(--radius-xl)] border border-border/70 bg-popover shadow-xl md:w-72"
     >
       <div aria-hidden="true" className="model-card-dots pointer-events-none absolute inset-x-0 top-0 h-20" />
       <div className="relative space-y-2.5 px-3.5 pt-3 pb-3">
