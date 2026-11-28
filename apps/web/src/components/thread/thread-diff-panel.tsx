@@ -390,7 +390,7 @@ export function ThreadDiffPanel({
       id="thread-changes-panel"
       aria-hidden={!open}
       className={cn(
-        "relative h-full max-h-full min-h-0 min-w-0 flex-1 flex-col overflow-hidden bg-background lg:static lg:z-auto lg:shrink-0 lg:flex-none lg:flex-row lg:border-l lg:border-border lg:transition-[width] lg:duration-300 lg:ease-[cubic-bezier(0.22,1,0.36,1)] lg:will-change-[width] motion-reduce:transition-none",
+        "relative h-full max-h-full min-h-0 min-w-0 flex-1 flex-col overflow-hidden bg-background lg:z-auto lg:shrink-0 lg:flex-none lg:flex-row lg:border-l lg:border-border/70 lg:transition-[width] lg:duration-300 lg:ease-[cubic-bezier(0.22,1,0.36,1)] lg:will-change-[width] motion-reduce:transition-none",
         isResizingPanel && "transition-none",
         panelMaximized
           ? "w-full lg:w-full"
@@ -403,12 +403,18 @@ export function ThreadDiffPanel({
           type="button"
           aria-label="Resize changes panel"
           className={cn(
-            "group/resize relative z-10 hidden w-3 shrink-0 cursor-col-resize touch-none items-center justify-center border-r border-border/70 bg-[color:var(--sidebar)] transition-colors hover:bg-[color:var(--project-panel-soft)] focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-inset focus-visible:ring-[color:var(--cohere-form-focus)] lg:flex",
+            "group/resize absolute inset-y-0 left-0 z-20 hidden w-1.5 cursor-col-resize touch-none focus-visible:outline-none lg:block",
             panelMaximized && "lg:hidden",
           )}
           onPointerDown={startResize}
         >
-          <span className="block h-12 w-0.5 rounded-full bg-border transition-all duration-200 group-hover/resize:h-20 group-hover/resize:bg-[color:var(--project-selected-strong)] group-focus-visible/resize:bg-[color:var(--project-selected-strong)]" />
+          <span
+            aria-hidden="true"
+            className={cn(
+              "absolute inset-y-0 left-0 w-px transition-colors group-hover/resize:bg-[color:var(--project-selected-strong)] group-focus-visible/resize:bg-[color:var(--project-selected-strong)]",
+              isResizingPanel && "bg-[color:var(--project-selected-strong)]",
+            )}
+          />
         </button>
 
         <div className="flex min-h-0 min-w-0 flex-1 flex-col">
