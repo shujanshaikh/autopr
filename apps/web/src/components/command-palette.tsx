@@ -17,8 +17,12 @@ export type CommandPaletteThread = {
 };
 
 function matchKeywords(value: string, search: string, keywords?: string[]) {
-  const haystack = (keywords?.join(" ") ?? value).toLocaleLowerCase();
-  return search.toLocaleLowerCase().split(/\s+/).every((term) => haystack.includes(term)) ? 1 : 0;
+  const query = search.trim().toLocaleLowerCase();
+  const fields = (keywords ?? [value]).map((keyword) => keyword.toLocaleLowerCase());
+  if (fields.some((field) => field === query)) return 1;
+  if (fields.some((field) => field.startsWith(query))) return 0.8;
+  const haystack = fields.join(" ");
+  return query.split(/\s+/).every((term) => haystack.includes(term)) ? 0.5 : 0;
 }
 
 export function CommandPalette({

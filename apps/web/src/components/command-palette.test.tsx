@@ -59,6 +59,17 @@ describe("CommandPalette", () => {
     expect(screen.getByText("Fix flaky checkout test")).toBeTruthy();
   });
 
+  it("ranks an exact title above a partial match", () => {
+    const props = renderPalette({ threads: [
+      { threadId: "a", title: "Fix build", projectLabel: "web" },
+      { threadId: "b", title: "Build", projectLabel: "web" },
+    ] });
+    const input = screen.getByPlaceholderText("Search threads and actions…");
+    fireEvent.change(input, { target: { value: "build" } });
+    fireEvent.keyDown(input, { key: "Enter" });
+    expect(props.onOpenThread).toHaveBeenCalledWith("b");
+  });
+
   it("turns the typed text into a new thread with Tab", () => {
     const props = renderPalette();
     const input = screen.getByPlaceholderText("Search threads and actions…");
