@@ -1,6 +1,6 @@
 import "@tanstack/react-start/server-only";
 
-import { keepSandboxAwake, projectRepositoryPath, runWorkspaceSetup, Sandboxes, sandboxDefaultWorkDir, shellQuote } from "@autopr/agent/sandbox";
+import { E2B_ENV_MANIFEST, keepSandboxAwake, projectRepositoryPath, runWorkspaceSetup, Sandboxes, sandboxDefaultWorkDir, shellQuote } from "@autopr/agent/sandbox";
 import { api } from "@autopr/backend/convex/_generated/api";
 import { autoprSandboxLabels } from "@autopr/backend/convex/lib/sandboxIdentity";
 import { resolvedSandboxProvider } from "@autopr/config/sandbox-providers";
@@ -49,6 +49,10 @@ export const buildSetupSnapshot = Effect.fn("buildSetupSnapshot")(function* (req
     );
     const sandboxId = builder.sandbox.id;
     const capturedAt = yield* Clock.currentTimeMillis;
+    if (provider === "e2b") {
+      const manifest = Object.fromEntries((project.sandboxSecrets ?? []).map((secret) => [secret.envName, secret.secretName]));
+      yield* builder.sandbox.nativeShell.writeFile(E2B_ENV_MANIFEST, JSON.stringify(manifest));
+    }
     const repo = yield* openSandboxRepo({ sandboxId, sandboxProvider: provider, path });
     const { setupHash, setup } = yield* Effect.scoped(Effect.gen(function* () {
       yield* keepSandboxAwake(builder.sandbox);
