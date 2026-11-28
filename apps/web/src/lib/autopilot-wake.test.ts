@@ -51,6 +51,24 @@ describe("observePullRequest", () => {
   });
 });
 
+describe("feedback batches", () => {
+  const day = (n: number) => `2026-01-${String(n).padStart(2, "0")}T00:00:00Z`;
+
+  it("delivers the oldest batch and moves the cursor only past what it delivered", () => {
+    const timeline = Array.from({ length: 25 }, (_, index) => comment(`c:${index + 1}`, day(index + 2), `point ${index + 1}`));
+    const first = observePullRequest({ ...snapshot, timeline }, day(1));
+    expect(first.feedback.map((item) => item.id)).toEqual(timeline.slice(0, 20).map((item) => item.id));
+    expect(first.candidates).toEqual([{ kind: "review", key: "review:c:20", feedbackCursor: day(21) }]);
+    expect(observePullRequest({ ...snapshot, timeline }, day(21)).feedback.map((item) => item.id))
+      .toEqual(["c:21", "c:22", "c:23", "c:24", "c:25"]);
+  });
+
+  it("keeps every comment of one submitted review together even past the batch size", () => {
+    const timeline = Array.from({ length: 25 }, (_, index) => comment(`c:${index + 1}`, day(2), `point ${index + 1}`));
+    expect(observePullRequest({ ...snapshot, timeline }, day(1)).feedback).toHaveLength(25);
+  });
+});
+
 describe("autopilotWakeText", () => {
   it("summarises failed checks with the existing fix-CI prompt", () => {
     const text = autopilotWakeText("ci", { ...snapshot, checks: { failed: 1, pending: 0, failedNames: ["lint"] } }, []);
