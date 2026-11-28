@@ -3,16 +3,16 @@ import "@tanstack/react-start/server-only";
 import { api } from "@autopr/backend/convex/_generated/api";
 import type { Doc } from "@autopr/backend/convex/_generated/dataModel";
 import {
+  keepSandboxAwake,
   projectRepositoryPath,
   runSandboxCommand,
-  sandboxDefaultWorkDir,
+  SANDBOX_HOME,
   SandboxError,
   Sandboxes,
   SandboxProviderFailure,
   shellQuote,
   type SandboxConnection,
   type SandboxHandle,
-  type SandboxProvider,
 } from "@autopr/agent/sandbox";
 import { autoprSandboxLabels, autoprSandboxName } from "@autopr/backend/convex/lib/sandboxIdentity";
 import { sandboxCommandOutput, sandboxCommandStdout } from "@autopr/backend/convex/lib/sandboxCommandOutput";
@@ -63,14 +63,13 @@ const providerCall = <A>(sandbox: SandboxHandle, operation: () => PromiseLike<A>
   Effect.tryPromise({
     try: operation,
     catch: (cause) => new SandboxError({
-      provider: sandbox.provider,
       sandboxId: sandbox.id,
       reason: new SandboxProviderFailure({ message: cause instanceof Error ? cause.message : String(cause), cause }),
     }),
   });
 
 function connectedShell({ sandbox, sdk }: SandboxConnection): SandboxShell {
-  const session = { provider: sandbox.provider, sandbox, sdk, workDir: "/" };
+  const session = { sandbox, sdk, workDir: "/" };
   return {
     exec: (command, { cwd, env, timeoutSeconds }) =>
       runSandboxCommand(session, command, { cwd, env, timeoutSeconds }).pipe(
@@ -206,19 +205,16 @@ function sandboxRepo(path: string, shell: SandboxShell): SandboxRepo {
 
 export interface SandboxRepoLocation {
   readonly sandboxId: string;
-  readonly sandboxProvider: SandboxProvider;
   readonly path: string;
 }
 
 export const openSandboxRepo = Effect.fn("openSandboxRepo")(function* (location: SandboxRepoLocation) {
-  const connection = yield* Sandboxes.use((sandboxes) =>
-    sandboxes.connect({ provider: location.sandboxProvider, sandboxId: location.sandboxId }));
+  const connection = yield* Sandboxes.use((sandboxes) => sandboxes.connect({ sandboxId: location.sandboxId }));
   return sandboxRepo(location.path, connectedShell(connection));
 });
 
 export const openStartedSandboxRepo = Effect.fn("openStartedSandboxRepo")(function* (location: SandboxRepoLocation) {
-  const sandbox = yield* Sandboxes.use((sandboxes) =>
-    sandboxes.inspect({ provider: location.sandboxProvider, sandboxId: location.sandboxId }));
+  const sandbox = yield* Sandboxes.use((sandboxes) => sandboxes.inspect(location.sandboxId));
   return sandboxRepo(location.path, inspectedShell(sandbox));
 });
 
@@ -234,23 +230,21 @@ export const createProjectSandbox = Effect.fn("createProjectSandbox")(function* 
   githubToken: Redacted.Redacted<string>;
   branch: string;
   repoName: string;
-  sandboxProvider: SandboxProvider;
 }) {
-  const provider = options.sandboxProvider;
   const repoPath = yield* projectRepoPath(options);
   const sandboxes = yield* Sandboxes;
   const connection = yield* sandboxes.connect({
-    provider,
     name: autoprSandboxName(options.projectId),
     labels: autoprSandboxLabels(options.projectId),
   });
   const sandboxId = connection.sandbox.id;
+  yield* keepSandboxAwake(connection.sandbox);
   const repo = sandboxRepo(repoPath, connectedShell(connection));
 
   yield* repo.withGitAuth(options.githubToken, (env) => repo.git(
     `clone --branch ${shellQuote(options.branch)} --single-branch -- ${shellQuote(options.cloneUrl)} ${shellQuote(repoPath)}`,
-    { cwd: sandboxDefaultWorkDir(provider), env, failureMessage: "Could not clone the selected repository." },
-  )).pipe(Effect.catch((error) => sandboxes.delete({ provider, sandboxId }).pipe(Effect.matchEffect({
+    { cwd: SANDBOX_HOME, env, failureMessage: "Could not clone the selected repository." },
+  )).pipe(Effect.catch((error) => sandboxes.delete(sandboxId).pipe(Effect.matchEffect({
     onSuccess: () => Effect.fail(error),
     onFailure: () => Effect.fail(new SandboxGitError({
       message: `Sandbox ${sandboxId} initialization failed and cleanup did not complete.`,
@@ -258,7 +252,7 @@ export const createProjectSandbox = Effect.fn("createProjectSandbox")(function* 
   }))));
 
   return { sandboxId };
-});
+}, Effect.scoped);
 
 const currentBranch = (repo: SandboxRepo) =>
   Effect.map(repo.git("branch --show-current"), (result) => result.output.trim());
@@ -290,7 +284,7 @@ const availableBranchName = Effect.fnUntraced(function* (
 });
 
 export const switchProjectBranch = Effect.fn("switchProjectBranch")(function* (options: {
-  project: Doc<"projects"> & { sandboxId: string; sandboxProvider: SandboxProvider };
+  project: Doc<"projects"> & { sandboxId: string };
   branch: string;
   githubToken: Redacted.Redacted<string>;
 }) {

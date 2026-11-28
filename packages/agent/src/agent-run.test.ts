@@ -10,7 +10,7 @@ import { makeAgentRun } from "./agent-run";
 import { SandboxError, SandboxRefused } from "./sandbox/errors";
 import { advance, fakeHandle, fakeSession, sandboxesWithSession } from "./test/sandboxes";
 
-const WORK_DIR = "/home/daytona/repo";
+const WORK_DIR = "/home/user/repo";
 
 const roots: string[] = [];
 afterAll(() => {
@@ -42,7 +42,7 @@ function sessionWith(
     sdk,
     layer: sandboxesWithSession(fakeSession(sdk as never, {
       workDir: WORK_DIR,
-      handle: fakeHandle({ id: "sandbox-1", name: "autopr-test", snapshot: "autopr-cua", keepAlive }),
+      handle: fakeHandle({ id: "sandbox-1", name: "autopr-test", keepAlive }),
     })),
   };
 }
@@ -62,9 +62,9 @@ const prompt = {
 describe("makeAgentRun", () => {
   const withAgents = sessionWith({ [`${WORK_DIR}/AGENTS.md`]: "Use pnpm." });
   it.effect("puts project instructions and per-run facts in the setup context, not the system prompt", () => Effect.gen(function* () {
-    const run = yield* makeAgentRun({ provider: "daytona", cacheKey: "thread-1", workDir: WORK_DIR }, tools, prompt);
+    const run = yield* makeAgentRun({ cacheKey: "thread-1", workDir: WORK_DIR }, tools, prompt);
 
-    assert.deepStrictEqual(run.sandbox, { cacheKey: "thread-1", provider: "daytona", sandboxId: "sandbox-1", workDir: WORK_DIR });
+    assert.deepStrictEqual(run.sandbox, { cacheKey: "thread-1", sandboxId: "sandbox-1", workDir: WORK_DIR });
     expect(run.setupContext).toContain("Use pnpm.");
     expect(run.setupContext).toContain('path="AGENTS.md"');
     expect(run.setupContext).toContain("Sandbox ID: sandbox-1");
@@ -75,7 +75,7 @@ describe("makeAgentRun", () => {
   }).pipe(Effect.provide(withAgents.layer)));
 
   it.effect("prefers AGENTS.override.md and marks a file cut at the byte limit", () => Effect.gen(function* () {
-    const run = yield* makeAgentRun({ provider: "daytona", workDir: WORK_DIR }, tools, prompt);
+    const run = yield* makeAgentRun({ workDir: WORK_DIR }, tools, prompt);
 
     expect(run.setupContext).toContain('path="AGENTS.override.md"');
     expect(run.setupContext).not.toContain("Base.");
@@ -86,7 +86,7 @@ describe("makeAgentRun", () => {
   }).layer)));
 
   it.effect("falls back to AGENTS.md when the override is blank", () => Effect.gen(function* () {
-    const run = yield* makeAgentRun({ provider: "daytona", workDir: WORK_DIR }, tools, prompt);
+    const run = yield* makeAgentRun({ workDir: WORK_DIR }, tools, prompt);
 
     expect(run.setupContext).toContain('path="AGENTS.md"');
     expect(run.setupContext).toContain("Base.");
@@ -96,18 +96,18 @@ describe("makeAgentRun", () => {
   }).layer)));
 
   it.effect("runs without project context when the repository has no instructions", () => Effect.gen(function* () {
-    const run = yield* makeAgentRun({ provider: "daytona", workDir: WORK_DIR }, tools, prompt);
+    const run = yield* makeAgentRun({ workDir: WORK_DIR }, tools, prompt);
     expect(run.setupContext).not.toContain("<project_context");
     expect(run.setupContext).not.toContain("<workspace_setup");
   }).pipe(Effect.provide(sessionWith({}).layer)));
 
   it.effect("fails when an instruction path cannot be read", () => Effect.gen(function* () {
-    const error = yield* Effect.flip(makeAgentRun({ provider: "daytona", workDir: WORK_DIR }, tools, prompt));
+    const error = yield* Effect.flip(makeAgentRun({ workDir: WORK_DIR }, tools, prompt));
     assert.strictEqual(error._tag, "ProjectInstructionsError");
   }).pipe(Effect.provide(sessionWith({ [`${WORK_DIR}/AGENTS.override.md/nested`]: "dir" }).layer)));
 
   it.effect("ignores an unreadable AGENTS.md when the override is usable", () => Effect.gen(function* () {
-    const run = yield* makeAgentRun({ provider: "daytona", workDir: WORK_DIR }, tools, prompt);
+    const run = yield* makeAgentRun({ workDir: WORK_DIR }, tools, prompt);
     expect(run.setupContext).toContain('path="AGENTS.override.md"');
   }).pipe(Effect.provide(sessionWith({
     [`${WORK_DIR}/AGENTS.override.md`]: "Override.",
@@ -115,20 +115,20 @@ describe("makeAgentRun", () => {
   }).layer)));
 
   it.effect("does not open a fallback that is not a regular file", () => Effect.gen(function* () {
-    const run = yield* makeAgentRun({ provider: "daytona", workDir: WORK_DIR }, tools, prompt);
+    const run = yield* makeAgentRun({ workDir: WORK_DIR }, tools, prompt);
     expect(run.setupContext).toContain('path="AGENTS.override.md"');
   }).pipe(Effect.provide(sessionWith({ [`${WORK_DIR}/AGENTS.override.md`]: "Override." }, undefined, (root) => {
     spawnSync("mkfifo", [join(root, WORK_DIR, "AGENTS.md")]);
   }).layer)), 10_000);
 
   it.effect("tells the agent the workspace setup already ran", () => Effect.gen(function* () {
-    const run = yield* makeAgentRun({ provider: "daytona", workDir: WORK_DIR }, tools, prompt);
+    const run = yield* makeAgentRun({ workDir: WORK_DIR }, tools, prompt);
     expect(run.setupContext).toContain('<workspace_setup status="ready">');
     expect(run.setupContext).toContain("Do not reinstall dependencies");
   }).pipe(Effect.provide(sessionWith({ [`${WORK_DIR}/.autopr/setup.sh`]: "true\n" }, undefined, gitInit).layer)));
 
   it.effect("shows the agent why the workspace setup failed", () => Effect.gen(function* () {
-    const run = yield* makeAgentRun({ provider: "daytona", workDir: WORK_DIR }, tools, prompt);
+    const run = yield* makeAgentRun({ workDir: WORK_DIR }, tools, prompt);
     expect(run.setupContext).toContain('<workspace_setup status="failed">');
     expect(run.setupContext).toMatch(/exit code 1\. Full log: \S+\/\.git\/autopr-setup\.log\./);
     expect(run.setupContext).toContain("ERR_PNPM_OUTDATED_LOCKFILE &lt;x&gt;");
@@ -137,7 +137,7 @@ describe("makeAgentRun", () => {
   }, undefined, gitInit).layer)));
 
   it.effect("fails instead of dropping instructions it could not read", () => Effect.gen(function* () {
-    const error = yield* Effect.flip(makeAgentRun({ provider: "daytona", workDir: WORK_DIR }, tools, prompt));
+    const error = yield* Effect.flip(makeAgentRun({ workDir: WORK_DIR }, tools, prompt));
     assert.strictEqual(error._tag, "ProjectInstructionsError");
     expect(error.message).toContain("sandbox unavailable");
   }).pipe(Effect.provide(sessionWith({}, async () => ({
@@ -148,11 +148,11 @@ describe("makeAgentRun", () => {
     let pings = 0;
     const keepAlive = Effect.suspend(() => {
       pings += 1;
-      return pings === 1 ? Effect.fail(new SandboxError({ provider: "daytona", reason: new SandboxRefused({ message: "busy" }) })) : Effect.void;
+      return pings === 1 ? Effect.fail(new SandboxError({ reason: new SandboxRefused({ message: "busy" }) })) : Effect.void;
     });
     return Effect.gen(function* () {
       const turn = yield* Scope.make();
-      yield* makeAgentRun({ provider: "daytona", workDir: WORK_DIR }, tools, prompt).pipe(Scope.provide(turn));
+      yield* makeAgentRun({ workDir: WORK_DIR }, tools, prompt).pipe(Scope.provide(turn));
       yield* advance(5 * 60_000, 30_000);
       expect(pings).toBe(11);
 
@@ -169,7 +169,7 @@ describe("makeAgentRun", () => {
       return pings === 1 ? Effect.never : Effect.void;
     });
     return Effect.gen(function* () {
-      yield* makeAgentRun({ provider: "daytona", workDir: WORK_DIR }, tools, prompt);
+      yield* makeAgentRun({ workDir: WORK_DIR }, tools, prompt);
       yield* advance(60_000, 5_000);
       expect(pings).toBe(2);
     }).pipe(Effect.provide(sessionWith({}, undefined, undefined, keepAlive).layer));
@@ -184,7 +184,7 @@ describe("makeAgentRun", () => {
       return await (run as (command: string, options?: { cwd?: string }) => Promise<unknown>)(command, options);
     }) as never);
     return Effect.gen(function* () {
-      const result = yield* makeAgentRun({ provider: "daytona", workDir: WORK_DIR }, tools, prompt, Effect.sync(() => {
+      const result = yield* makeAgentRun({ workDir: WORK_DIR }, tools, prompt, Effect.sync(() => {
         order.push("ready");
       }));
       expect(result.setupContext).toContain('<workspace_setup status="failed">');

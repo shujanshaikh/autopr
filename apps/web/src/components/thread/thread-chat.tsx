@@ -6,7 +6,6 @@ import type { Doc } from "@autopr/backend/convex/_generated/dataModel";
 import type { GithubPullRequestSummary } from "@autopr/backend/convex/lib/gitStatus";
 import { threadUsesWorktree } from "@autopr/backend/convex/lib/threadWorktree";
 import { DropdownMenuCheckboxItem } from "@autopr/ui/components/dropdown-menu";
-import { sandboxProviderLabel, type SandboxProvider } from "@autopr/config/sandbox-providers";
 import {
   Popover,
   PopoverContent,
@@ -29,7 +28,7 @@ import {
   type PrepareReconnectToStreamRequest,
   type UIMessage,
 } from "ai";
-import { CircleAlert, GitBranch, Loader2, Split, Video, X } from "lucide-react";
+import { CircleAlert, GitBranch, Loader2, Sailboat, Split, Video, X } from "lucide-react";
 import {
   type Dispatch,
   type FormEvent,
@@ -78,7 +77,6 @@ import {
 } from "#/components/thread/prompt-image-uploads";
 import { ModelConnectionNotice } from "#/components/model-connection-notice";
 import { AgentModelPicker } from "#/components/agent-model-picker";
-import { SandboxProviderLabel } from "#/components/sandbox-provider-label";
 import { ThreadDiffPanel } from "#/components/thread/thread-diff-panel";
 import { activeThreadComputerActivityKey } from "#/components/thread/thread-computer-activity";
 import { ThreadComputerPreview } from "#/components/thread/thread-computer-preview";
@@ -147,7 +145,6 @@ type ThreadChatProps = {
   initialModel?: string;
   initialReasoningEffort?: CodexReasoningEffort;
   disabled: boolean;
-  sandboxProvider?: SandboxProvider;
   modelConnectionIssue?: ModelConnectionIssue;
   diffPanelOpen: boolean;
   diffDeepLink?: ThreadDiffDeepLink;
@@ -213,14 +210,12 @@ function ThreadChatTextarea({
 }
 
 function ComposerEnvironmentStatus({
-  provider,
   branch,
   expectedBranch,
   isFetching,
   readFailed,
   onRefresh,
 }: {
-  provider?: SandboxProvider;
   branch?: string;
   expectedBranch?: string;
   isFetching: boolean;
@@ -231,12 +226,11 @@ function ComposerEnvironmentStatus({
   const warning = mismatch || readFailed;
   const showLoading = isFetching && !branch;
   const label = branch ?? (showLoading ? "Reading branch…" : "Unknown branch");
-  const providerLabel = sandboxProviderLabel(provider);
   const description = mismatch
     ? `The sandbox has ${branch} checked out; this thread expects ${expectedBranch}.`
     : readFailed
       ? `Could not verify the sandbox checkout. Last known branch: ${label}.`
-      : `${providerLabel} sandbox checkout: ${label}.`;
+      : `Boat sandbox checkout: ${label}.`;
 
   return (
     <button
@@ -247,8 +241,8 @@ function ComposerEnvironmentStatus({
       title={description}
       className="inline-flex h-7 min-w-0 max-w-full shrink items-center gap-1.5 rounded-[var(--radius-md)] px-2 text-[12.5px] text-muted-foreground transition-colors hover:bg-foreground/[0.05] hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/45 disabled:cursor-wait"
     >
-      <SandboxProviderLabel provider={provider} iconOnly className="opacity-80" />
-      <span className="shrink-0">{providerLabel}</span>
+      <Sailboat className="size-3.5 shrink-0 opacity-80" aria-hidden="true" />
+      <span className="shrink-0">Boat</span>
       <span className="shrink-0 text-muted-foreground/45" aria-hidden="true">·</span>
       <span className={cn("inline-flex min-w-0 items-center gap-1", warning && "text-amber-600 dark:text-amber-400")}>
         {warning ? (
@@ -664,7 +658,6 @@ function ThreadChatRuntime({
   initialModel,
   initialReasoningEffort,
   disabled,
-  sandboxProvider,
   modelConnectionIssue,
   diffPanelOpen,
   diffDeepLink,
@@ -1850,7 +1843,6 @@ function ThreadChatRuntime({
               <div className="flex min-w-0 items-center gap-2 px-1 pt-1.5">
                 {sideThread ? null : (
                   <ComposerEnvironmentStatus
-                    provider={sandboxProvider}
                     branch={checkedOutBranch}
                     expectedBranch={usesWorktree ? thread?.featureBranch : undefined}
                     isFetching={composerGitStatusQuery.isFetching}

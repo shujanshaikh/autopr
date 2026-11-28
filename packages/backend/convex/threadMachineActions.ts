@@ -26,14 +26,13 @@ export const cleanupIdleThreadMachines: Effect.Effect<null, ConvexFailure, Actio
       yield* defer();
       return;
     }
-    const { sandboxId, sandboxProvider } = machine;
-    const status = yield* Sandboxes.use((sandboxes) =>
-      sandboxes.status({ provider: sandboxProvider, sandboxId })).pipe(
+    const { sandboxId } = machine;
+    const status = yield* Sandboxes.use((sandboxes) => sandboxes.status(sandboxId)).pipe(
       Effect.catchReason("SandboxError", "SandboxNotFound", () => Effect.succeed({ status: "unknown" as const, rawState: "deleted" })),
       Effect.tapError(() => defer(idleSince - 1)),
     );
     const alreadyDeleting = isMissingSandbox(status.rawState);
-    if (!alreadyDeleting && status.status !== "stopped" && status.status !== "archived") {
+    if (!alreadyDeleting && status.status !== "stopped") {
       yield* defer(yield* Clock.currentTimeMillis);
       return;
     }

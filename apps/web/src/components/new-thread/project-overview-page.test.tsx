@@ -23,7 +23,6 @@ const project = {
   repoName: "web",
   defaultBranch: "main",
   currentBranch: "main",
-  sandboxProvider: "daytona",
   sandboxStatus: "ready",
   sandboxRuntimeStatus: "started",
 };
@@ -91,7 +90,7 @@ vi.mock("#/components/thread/prompt-image-uploads", () => ({
 vi.mock("#/components/workspace-shell", () => ({ useDeleteProject: () => vi.fn() }));
 vi.mock("#/lib/favorite-models", () => ({ useFavoriteModels: () => ({ favoriteKeys: [], toggleFavorite: vi.fn() }) }));
 vi.mock("#/components/project-agent-settings", () => ({ ProjectAgentSettings: () => null }));
-vi.mock("#/components/thread/daytona-environment-view", () => ({ DaytonaEnvironmentDialog: () => null }));
+vi.mock("#/components/thread/sandbox-environment-view", () => ({ SandboxEnvironmentDialog: () => null }));
 vi.mock("#/components/github/open-pull-request-dialog", () => ({ OpenGithubPullRequestDialog: () => null }));
 
 const { Route } = await import("#/routes/project/$projectId/index");
@@ -195,7 +194,7 @@ describe("ProjectOverviewPage", () => {
     mocks.runtimeStatus.mockImplementation(async () => ({ status: "stopped" }));
     renderPage();
 
-    expect(await screen.findByText("The Daytona sandbox is stopped. Start it to send a prompt.")).toBeTruthy();
+    expect(await screen.findByText("The Boat sandbox is stopped. Start it to send a prompt.")).toBeTruthy();
     expect(screen.getByRole("textbox", { name: "Thread prompt" }).hasAttribute("disabled")).toBe(true);
     fireEvent.click(screen.getByRole("button", { name: "Start sandbox" }));
 

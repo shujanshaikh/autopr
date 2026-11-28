@@ -21,8 +21,7 @@ const context: AgentTurnContext = {
   projectId: "project-1",
   threadId: "thread-1",
   sandboxCacheKey: "project-1:thread:thread-1",
-  sandboxProvider: "daytona",
-  sandboxWorkDir: "/home/daytona/repo",
+  sandboxWorkDir: "/home/user/repo",
   demoEnabled: true,
   model: {
     provider: "openai-codex",
@@ -97,7 +96,6 @@ describe("runPlanner", () => {
   }
 
   const plan = (model: MockLanguageModelV3, onUsageStep = vi.fn()) => runPlanner({
-    sandboxProvider: "daytona",
     sandboxTools,
     messages: [{ role: "user", content: "Add retries to the fetch client" }],
     model,

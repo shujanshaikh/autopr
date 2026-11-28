@@ -58,7 +58,7 @@ describe("screenshot links", () => {
   });
 
   it("gives each thread its own artifacts directory inside the workspace", () => {
-    expect(artifactsDirectory("/home/daytona/repos/widget/", "thread-1")).toBe("/home/daytona/repos/widget/.autopr/artifacts/thread-1");
-    expect(artifactsDirectory("/home/daytona/repos/widget", "../thread 2")).toBe("/home/daytona/repos/widget/.autopr/artifacts/___thread_2");
+    expect(artifactsDirectory("/home/user/repos/widget/", "thread-1")).toBe("/home/user/repos/widget/.autopr/artifacts/thread-1");
+    expect(artifactsDirectory("/home/user/repos/widget", "../thread 2")).toBe("/home/user/repos/widget/.autopr/artifacts/___thread_2");
   });
 });

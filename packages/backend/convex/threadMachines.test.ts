@@ -3,7 +3,7 @@ import { describe, expect, it } from "vite-plus/test";
 import { hashAgentPersistenceToken } from "./lib/agentPersistence";
 import { fakeDb, handlerOf } from "./lib/fakeDb.test-helper";
 import { AUTOPR_SERVER_ISSUER, AUTOPR_SERVER_SUBJECT } from "./lib/serverIdentity";
-import { THREAD_MACHINE_IDLE_DELETE_MS, threadMachineContext, threadSandboxTarget, usableSetupSnapshot } from "./lib/threadMachine";
+import { THREAD_MACHINE_IDLE_DELETE_MS, threadMachineContext, threadSandboxTarget } from "./lib/threadMachine";
 import { getDesktopSandboxInternal, recordSetupSnapshot, touchSandboxForPreviewInternal, updateSandboxRuntimeStatusInternal } from "./projects";
 import {
   beginGitMutation,
@@ -22,10 +22,10 @@ import {
   touchThreadMachineInternal,
 } from "./threads";
 
-const project = { projectId: "project-1", authorId: "owner", sandboxStatus: "ready", sandboxId: "base-1", sandboxProvider: "e2b", repoName: "app" };
+const project = { projectId: "project-1", authorId: "owner", sandboxStatus: "ready", sandboxId: "base-1", repoName: "app" };
 const machineThread = {
   threadId: "thread-1", projectId: "project-1", authorId: "owner", workspaceMode: "worktree",
-  sandboxId: "machine-1", sandboxProvider: "e2b", sandboxRuntimeStatus: "stopped", worktreeStatus: "ready",
+  sandboxId: "machine-1", sandboxRuntimeStatus: "stopped", worktreeStatus: "ready",
 } as const;
 
 async function context(threads: Array<Record<string, unknown>> = [machineThread]) {
@@ -44,15 +44,9 @@ async function context(threads: Array<Record<string, unknown>> = [machineThread]
 
 describe("thread machine resolution", () => {
   it("sends a machine thread to its own machine and a shared thread to the project machine", () => {
-    expect(threadSandboxTarget(project as never, machineThread)).toEqual({ sandboxId: "machine-1", sandboxProvider: "e2b" });
+    expect(threadSandboxTarget(project as never, machineThread)).toEqual({ sandboxId: "machine-1" });
     expect(threadSandboxTarget(project as never, { workspaceMode: "worktree" })).toBeUndefined();
-    expect(threadSandboxTarget(project as never, { workspaceMode: "checkout" })).toEqual({ sandboxId: "base-1", sandboxProvider: "e2b" });
-  });
-
-  it("only boots from a snapshot taken on the project's provider", () => {
-    const snapshot = { snapshotId: "s", provider: "daytona", setupHash: "h", createdAt: 1 } as const;
-    expect(usableSetupSnapshot({ ...project, setupSnapshot: snapshot } as never)).toBeUndefined();
-    expect(usableSetupSnapshot({ ...project, sandboxProvider: "daytona", setupSnapshot: snapshot } as never)).toBe(snapshot);
+    expect(threadSandboxTarget(project as never, { workspaceMode: "checkout" })).toEqual({ sandboxId: "base-1" });
   });
 
   it("tells the agent whether it shares the machine", () => {
@@ -63,7 +57,7 @@ describe("thread machine resolution", () => {
   it("points desktop, terminal, recording and status lookups at the thread machine, never the project's", async () => {
     const { ctx } = await context([machineThread, { ...machineThread, threadId: "thread-2", sandboxId: undefined, worktreeStatus: "pending" }]);
     const lookup = (threadId?: string) => handlerOf(getDesktopSandboxInternal)(ctx, { authorId: "owner", projectId: "project-1", threadId });
-    expect(await lookup("thread-1")).toMatchObject({ sandboxId: "machine-1", sandboxProvider: "e2b", sandboxRuntimeStatus: "stopped" });
+    expect(await lookup("thread-1")).toMatchObject({ sandboxId: "machine-1", sandboxRuntimeStatus: "stopped" });
     expect(await lookup()).toMatchObject({ sandboxId: "base-1" });
     await expect(lookup("thread-2")).rejects.toMatchObject({ data: { code: "THREAD_MACHINE_NOT_READY" } });
   });
@@ -83,7 +77,7 @@ describe("thread machine setup", () => {
 
   it("records the booted machine only for the current attempt", async () => {
     const { ctx, thread } = await context([preparing]);
-    const args = { authorId: "owner", threadId: "thread-1", attemptId: "current", sandboxId: "new", sandboxProvider: "e2b" } as const;
+    const args = { authorId: "owner", threadId: "thread-1", attemptId: "current", sandboxId: "new" } as const;
     expect(await handlerOf(recordThreadMachineInternal)(ctx, { ...args, attemptId: "old" })).toBe(false);
     expect(await handlerOf(recordThreadMachineInternal)(ctx, args)).toBe(true);
     expect(thread()).toMatchObject({ sandboxId: "new", sandboxLastActiveAt: expect.any(Number), worktreeStatus: "provisioning" });
@@ -107,7 +101,7 @@ describe("thread machine setup", () => {
 });
 
 describe("setup snapshots", () => {
-  const snapshot = (snapshotId: string, createdAt: number) => ({ snapshotId, provider: "e2b" as "e2b" | "daytona", setupHash: "h", createdAt });
+  const snapshot = (snapshotId: string, createdAt: number) => ({ snapshotId, setupHash: "h", createdAt });
 
   it("keeps the newest snapshot and hands back the one to delete", async () => {
     const { ctx, project } = await context();
@@ -120,7 +114,6 @@ describe("setup snapshots", () => {
     expect(await record(snapshot("second", 20))).toEqual(snapshot("first", 10));
     expect(await record(snapshot("second", 20))).toBeNull();
     expect(await record(snapshot("late", 15))).toEqual(snapshot("late", 15));
-    expect(await record({ ...snapshot("other", 30), provider: "daytona" })).toMatchObject({ snapshotId: "other" });
     expect(project().setupSnapshot).toEqual(snapshot("second", 20));
   });
 });
@@ -144,7 +137,7 @@ describe("thread machine state", () => {
       { ...machineThread, threadId: "thread-2", sandboxId: "machine-2", sandboxLastActiveAt: Date.now() },
     ]);
     const idle = await handlerOf(listIdleThreadMachinesInternal)(ctx, { idleSince: Date.now() - THREAD_MACHINE_IDLE_DELETE_MS, limit: 10 });
-    expect(idle).toEqual([{ authorId: "owner", projectId: "project-1", threadId: "thread-1", sandboxId: "machine-1", sandboxProvider: "e2b" }]);
+    expect(idle).toEqual([{ authorId: "owner", projectId: "project-1", threadId: "thread-1", sandboxId: "machine-1" }]);
 
     expect(await handlerOf(markThreadMachineDeletedInternal)(ctx, { threadId: "thread-1", sandboxId: "machine-1" })).toBe(true);
     expect(thread()).toMatchObject({ sandboxId: undefined, sandboxLastActiveAt: undefined, worktreeStatus: "pending" });
@@ -226,7 +219,7 @@ describe("thread machine state", () => {
     const { ctx } = await context([pending]);
     expect(await handlerOf(claimThreadMachineDeletionInternal)(ctx, { threadId: "thread-1", attemptId: "delete-1", worktreeStatus: "provisioning" })).toBe(true);
     expect(await handlerOf(recordThreadMachineInternal)(ctx, {
-      authorId: "owner", threadId: "thread-1", attemptId: "a", sandboxId: "late", sandboxProvider: "e2b",
+      authorId: "owner", threadId: "thread-1", attemptId: "a", sandboxId: "late",
     })).toBe(false);
     await expect(handlerOf(beginGitMutation)(ctx, { threadId: "thread-1", mutationId: "m", action: "commit" }))
       .rejects.toMatchObject({ data: { code: "THREAD_MACHINE_DELETING" } });

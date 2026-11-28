@@ -32,7 +32,7 @@ describe("chat message persistence helpers", () => {
               format: "jpeg",
             },
             recording: {
-              type: "daytona_recording",
+              type: "demo_recording",
               id: "rec-123",
               title: "Signup Vault Setup Demo",
               fileName: "demo.mp4",
@@ -53,7 +53,7 @@ describe("chat message persistence helpers", () => {
     expect(output.details.screenshot.sizeBytes).toBe(900);
     expect(output.details.screenshot.payloadStripped).toBe(true);
     expect(output.details.recording).toEqual({
-      type: "daytona_recording",
+      type: "demo_recording",
       id: "rec-123",
       title: "Signup Vault Setup Demo",
       fileName: "demo.mp4",
@@ -86,7 +86,7 @@ describe("chat message persistence helpers", () => {
         sizeBytes: 1200,
       },
       recording: {
-        type: "daytona_recording",
+        type: "demo_recording",
         id: "rec-456",
         title: "Gallery Walkthrough",
         fileName: "flow.mp4",
@@ -123,7 +123,7 @@ describe("chat message persistence helpers", () => {
     const metadata = {
       actions: ["stop_recording(rec-789, Portfolio Walkthrough)"],
       recording: {
-        type: "daytona_recording",
+        type: "demo_recording",
         id: "rec-789",
         title: "Portfolio Walkthrough",
         fileName: "portfolio-walkthrough.mp4",

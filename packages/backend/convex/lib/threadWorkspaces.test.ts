@@ -5,23 +5,23 @@ import { vi } from "vite-plus/test";
 import { SandboxError, SandboxProviderFailure, type Sandboxes } from "@autopr/agent/sandbox";
 
 import { actionContext, fakeActionCtx, fakeHandle, fakeSandboxes, mutationNames } from "./effect.test-helper";
+import { SandboxEnvironmentUpdates } from "./sandboxEnvironmentUpdates";
 import { ThreadWorkspaces } from "./threadWorkspaces";
 
 const project = {
   projectId: "project-1",
   sandboxStatus: "ready",
   sandboxId: "sandbox-1",
-  sandboxProvider: "daytona",
   repoName: "repo",
   defaultBranch: "main",
 };
 const thread = { threadId: "thread-1", title: "Fix bug", workspaceMode: "worktree", baseBranch: "main", worktreeStatus: "pending" };
 const key = { authorId: "author-1", projectId: "project-1", threadId: "thread-1" };
 
-const repository = "/home/repo";
-const snapshot = { snapshotId: "sn_setup", provider: "daytona", setupHash: "abc", createdAt: 1 };
-const machineHandle = { ...fakeHandle(), id: "thread-sandbox-1" };
-const machine = { sandboxId: "thread-sandbox-1", sandboxProvider: "daytona", worktreePath: repository, featureBranch: "x" };
+const repository = "/home/user/repo";
+const snapshot = { snapshotId: "autopr-setup", setupHash: "abc", createdAt: 1 };
+const machineHandle = fakeHandle({ id: "thread-sandbox-1" });
+const machine = { sandboxId: "thread-sandbox-1", worktreePath: repository, featureBranch: "x" };
 
 function setup(
   run: (command: string) => { exitCode: number; stdout?: string; stderr?: string },
@@ -41,14 +41,13 @@ function setup(
       return { stdout: "", stderr: "", output: "", timedOut: false, ...run(command) };
     }),
   };
+  const copy = vi.fn(() => Effect.void);
   const layer = ThreadWorkspaces.layer.pipe(
-    Layer.provide(fakeSandboxes({
-      sdk: sdk as never,
-      overrides: { snapshotCapable: () => Effect.succeed(true), ...options.sandboxes },
-    }).layer),
+    Layer.provide(fakeSandboxes({ sdk: sdk as never, overrides: options.sandboxes }).layer),
+    Layer.provide(Layer.mock(SandboxEnvironmentUpdates)({ copy })),
     Layer.provideMerge(actionContext(ctx)),
   );
-  return { ctx, commands, layer };
+  return { ctx, commands, layer, copy };
 }
 
 const ok = () => ({ exitCode: 0 });
@@ -64,11 +63,14 @@ describe("thread machine provisioning", () => {
 
     const result = yield* provision(layer);
 
-    expect(create).toHaveBeenCalledWith(expect.objectContaining({
-      provider: "daytona", snapshot: "sn_setup", autoDeleteMinutes: 14 * 24 * 60, inheritEnvFrom: "sandbox-1",
-    }));
-    expect(result).toMatchObject({
-      status: "claimed", sandboxId: "thread-sandbox-1", sandboxProvider: "daytona", worktreePath: repository, baseBranch: "main",
+    expect(create).toHaveBeenCalledWith({ snapshot: "autopr-setup", labels: { "autopr-project-id": "project-1" } });
+    expect(result).toEqual({
+      status: "claimed",
+      attemptId: expect.any(String),
+      sandboxId: "thread-sandbox-1",
+      worktreePath: repository,
+      baseBranch: "main",
+      featureBranch: expect.any(String),
     });
     expect(commands).toEqual([]);
     expect(mutationNames(ctx)).toEqual([
@@ -79,42 +81,21 @@ describe("thread machine provisioning", () => {
   }));
 
   it.effect("boots a fresh machine when the snapshot cannot boot, and when there is none", () => Effect.gen(function* () {
-    const failed = new SandboxError({ provider: "daytona", reason: new SandboxProviderFailure({ message: "snapshot gone" }) });
+    const failed = new SandboxError({ reason: new SandboxProviderFailure({ message: "snapshot gone" }) });
     const create = vi.fn((options: { snapshot?: string }) => options.snapshot ? Effect.fail(failed) : Effect.succeed(machineHandle));
     const withSnapshot = setup(ok, {}, { project: { setupSnapshot: snapshot }, sandboxes: { create } });
-    const withoutSnapshot = setup(ok, {}, { project: { sandboxProvider: "boat" }, sandboxes: { create } });
+    const withoutSnapshot = setup(ok, {}, { sandboxes: { create } });
 
     expect(yield* provision(withSnapshot.layer)).toMatchObject({ status: "claimed", sandboxId: "thread-sandbox-1" });
     expect(yield* provision(withoutSnapshot.layer)).toMatchObject({ status: "claimed", sandboxId: "thread-sandbox-1" });
 
-    expect(create.mock.calls.map(([options]) => options.snapshot)).toEqual(["sn_setup", undefined, undefined]);
-  }));
-
-  it.effect("ignores a snapshot from another provider", () => Effect.gen(function* () {
-    const create = vi.fn(() => Effect.succeed(machineHandle));
-    const { layer } = setup(ok, {}, { project: { setupSnapshot: { ...snapshot, provider: "e2b" } }, sandboxes: { create } });
-
-    yield* provision(layer);
-
-    expect(create).toHaveBeenCalledWith(expect.objectContaining({ snapshot: undefined }));
-  }));
-
-  it.effect("never boots a snapshot on a provider that cannot snapshot", () => Effect.gen(function* () {
-    const create = vi.fn(() => Effect.succeed(machineHandle));
-    const { layer } = setup(ok, {}, {
-      project: { sandboxProvider: "freestyle", setupSnapshot: { ...snapshot, provider: "freestyle" } },
-      sandboxes: { create, snapshotCapable: () => Effect.succeed(false) },
-    });
-
-    yield* provision(layer);
-
-    expect(create).toHaveBeenCalledWith(expect.objectContaining({ snapshot: undefined }));
+    expect(create.mock.calls.map(([options]) => options.snapshot)).toEqual(["autopr-setup", undefined, undefined]);
   }));
 
   it.effect("reuses the machine the reservation found, not the one an older read saw", () => Effect.gen(function* () {
     const create = vi.fn(() => Effect.succeed(machineHandle));
     const { ctx, layer } = setup(ok, { worktreeStatus: "failed" }, {
-      reservation: { acquired: true, sandboxId: "existing", sandboxProvider: "daytona" },
+      reservation: { acquired: true, sandboxId: "existing" },
       sandboxes: { create },
     });
 
@@ -146,34 +127,29 @@ describe("thread machine provisioning", () => {
     const error = yield* provision(layer).pipe(Effect.flip);
 
     expect(error).toMatchObject({ code: "THREAD_WORKTREE_PROVISION_FAILED" });
-    expect(remove).toHaveBeenCalledWith({ provider: "daytona", sandboxId: "thread-sandbox-1" });
+    expect(remove).toHaveBeenCalledWith("thread-sandbox-1");
     expect(mutationNames(ctx)).toContain("sandboxCosts:markPendingFinalizationInternal");
     expect(mutationNames(ctx).slice(-1)[0]).toBe("threads:markWorktreeFailedInternal");
   }));
 
-  it.effect("writes the project's current E2B environment manifest into a new E2B machine", () => Effect.gen(function* () {
-    const written: Array<[string, string]> = [];
-    const e2bHandle = {
-      ...fakeHandle({ provider: "e2b" }),
-      id: "thread-e2b",
-      nativeShell: {
-        ...fakeHandle().nativeShell,
-        writeFile: (path: string, contents: string) => Effect.sync(() => {
-          written.push([path, contents]);
-        }),
+  it.effect("copies the project's environment variables onto a new machine", () => Effect.gen(function* () {
+    const { layer, copy } = setup(ok, {}, {
+      project: { sandboxEnvironmentVariables: [{ envName: "API_KEY", updatedAt: 1 }] },
+      sandboxes: {
+        create: () => Effect.succeed(machineHandle),
+        connect: () => Effect.succeed({ sandbox: machineHandle, sdk: {} as never }),
       },
-    };
-    const { layer } = setup(ok, {}, {
-      project: {
-        sandboxProvider: "e2b",
-        sandboxSecrets: [{ envName: "API_KEY", secretId: "s1", secretName: "autopr-api-key-2", hosts: [], updatedAt: 1 }],
-      },
-      sandboxes: { create: () => Effect.succeed(e2bHandle), connect: () => Effect.succeed({ sandbox: e2bHandle, sdk: {} as never }) },
     });
 
     yield* provision(layer);
 
-    expect(written).toEqual([["/home/autopr/.autopr/environment.json", JSON.stringify({ API_KEY: "autopr-api-key-2" })]]);
+    expect(copy).toHaveBeenCalledWith("sandbox-1", expect.objectContaining({ sandbox: machineHandle, workDir: "/home/user" }));
+  }));
+
+  it.effect("skips the copy when the project has no environment variables", () => Effect.gen(function* () {
+    const { layer, copy } = setup(ok, {}, { sandboxes: { create: () => Effect.succeed(machineHandle) } });
+    yield* provision(layer);
+    expect(copy).not.toHaveBeenCalled();
   }));
 });
 
@@ -190,21 +166,27 @@ describe("thread workspace resolution", () => {
 describe("thread machine deletion", () => {
   const ready = { ...machine, worktreeStatus: "ready", headSha: "abc123" };
 
-  it.effect("claims, checks and deletes a clean thread machine", () => Effect.gen(function* () {
+  it.effect("claims, checks and deletes a clean thread machine after recording its final cost", () => Effect.gen(function* () {
     const remove = vi.fn(() => Effect.void);
     const { ctx, layer } = setup((command) => ({ exitCode: 0, stdout: command.includes("rev-list") ? "0\n" : "" }), ready, {
-      sandboxes: { delete: remove },
+      sandboxes: { delete: remove, usage: () => Effect.succeed({ seconds: 60, dollars: 0.0006, running: false }) },
     });
 
     const result = yield* ThreadWorkspaces.use((workspaces) => workspaces.cleanup(key)).pipe(Effect.provide(layer));
 
     expect(result).toEqual({ removed: true, branchPreserved: false });
-    expect(remove).toHaveBeenCalledWith({ provider: "daytona", sandboxId: "thread-sandbox-1" });
+    expect(remove).toHaveBeenCalledWith("thread-sandbox-1");
     expect(mutationNames(ctx)).toEqual([
       "threads:claimThreadMachineDeletionInternal",
+      "sandboxCosts:recordSyncSuccessInternal",
       "sandboxCosts:markPendingFinalizationInternal",
       "threads:markWorktreeCleanedInternal",
     ]);
+    expect(mutationArgs(ctx, "sandboxCosts:recordSyncSuccessInternal")).toEqual({
+      sandboxId: "thread-sandbox-1",
+      totalPrice: 0.0006,
+      finalize: false,
+    });
   }));
 
   it.effect("refuses uncommitted or unpushed work and releases its claim", () => Effect.gen(function* () {

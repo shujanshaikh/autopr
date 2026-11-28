@@ -6,13 +6,12 @@ import { useAction } from "convex/react";
 import { useTheme } from "next-themes";
 import { useCallback, useEffect, useRef, useState } from "react";
 
-type DaytonaTerminalViewProps = {
+type SandboxTerminalViewProps = {
   projectId: string;
   threadId: string;
   active: boolean;
 };
 
-const TERMINAL_URL_REFRESH_SAFETY_SECONDS = 10;
 const TERMINAL_OPEN_TIMEOUT_MS = 30_000;
 
 const LIGHT_ANSI = {
@@ -51,14 +50,13 @@ function terminalTheme(element: HTMLElement): ITheme {
   };
 }
 
-export function DaytonaTerminalView({ projectId, threadId, active }: DaytonaTerminalViewProps) {
+export function SandboxTerminalView({ projectId, threadId, active }: SandboxTerminalViewProps) {
   const getTerminalPreview = useAction(api.projectActions.getTerminalPreview);
   const { resolvedTheme } = useTheme();
   const [websocketUrl, setWebsocketUrl] = useState<string>();
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string>();
   const [connectionAttempt, setConnectionAttempt] = useState(0);
-  const [previewExpiresAt, setPreviewExpiresAt] = useState<number>();
   const containerRef = useRef<HTMLDivElement | null>(null);
   const terminalRef = useRef<Terminal | null>(null);
   const fitAddonRef = useRef<FitAddon | null>(null);
@@ -90,11 +88,6 @@ export function DaytonaTerminalView({ projectId, threadId, active }: DaytonaTerm
       .then((preview) => {
         if (!current) return;
         setWebsocketUrl(preview.websocketUrl);
-        const refreshAfterSeconds = Math.max(
-          1,
-          preview.expiresInSeconds - TERMINAL_URL_REFRESH_SAFETY_SECONDS,
-        );
-        setPreviewExpiresAt(Date.now() + refreshAfterSeconds * 1_000);
       })
       .catch((cause) => {
         if (!current) return;
@@ -109,18 +102,6 @@ export function DaytonaTerminalView({ projectId, threadId, active }: DaytonaTerm
       clearOpenTimeout();
     };
   }, [active, clearOpenTimeout, connectionAttempt, getTerminalPreview, projectId, threadId]);
-
-  useEffect(() => {
-    let refreshTimer: ReturnType<typeof setTimeout> | undefined;
-    if (previewExpiresAt !== undefined) {
-      refreshTimer = setTimeout(() => {
-        setConnectionAttempt((attempt) => attempt + 1);
-      }, Math.max(0, previewExpiresAt - Date.now()));
-    }
-    return () => {
-      if (refreshTimer) clearTimeout(refreshTimer);
-    };
-  }, [previewExpiresAt]);
 
   useEffect(() => {
     const container = containerRef.current;
@@ -238,10 +219,7 @@ export function DaytonaTerminalView({ projectId, threadId, active }: DaytonaTerm
           <span className="truncate">{error}</span>
           <button
             type="button"
-            onClick={() => {
-              setPreviewExpiresAt(undefined);
-              setConnectionAttempt((attempt) => attempt + 1);
-            }}
+            onClick={() => setConnectionAttempt((attempt) => attempt + 1)}
             className="shrink-0 text-foreground underline decoration-border underline-offset-2"
           >
             Reconnect

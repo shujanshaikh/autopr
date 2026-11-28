@@ -13,7 +13,6 @@ import {
   type SandboxSubAgentOptions,
 } from "@autopr/agent";
 import { getAgentContextLimit } from "@autopr/backend/convex/lib/agentModels";
-import { sandboxProviderLabel, type SandboxProvider } from "@autopr/config/sandbox-providers";
 import { threadArtifactsDir } from "@autopr/shared/workspace-artifacts";
 import {
   hasToolCall,
@@ -70,7 +69,6 @@ export interface AgentTurnTools {
 
 function sandboxOptions(context: AgentTurnContext): SandboxSessionOptions {
   return {
-    provider: context.sandboxProvider,
     cacheKey: context.sandboxCacheKey,
     sandboxId: context.sandboxId,
     workDir: context.sandboxWorkDir,
@@ -79,7 +77,6 @@ function sandboxOptions(context: AgentTurnContext): SandboxSessionOptions {
 
 function turnComputerUsePolicy(context: AgentTurnContext) {
   return computerUsePolicy({
-    provider: context.sandboxProvider,
     computerUseEnabled: context.computerUseEnabled,
     demoEnabled: Boolean(context.demoEnabled),
   });
@@ -167,7 +164,6 @@ const runSubAgent = Effect.fn("runSubAgent")(function* (
   task: Parameters<RunSubAgent>[0],
   tools: ToolSet,
   options: {
-    sandboxProvider: SandboxProvider;
     setupContext: string;
     model: LanguageModel;
     selectedModel: AgentModelOptions;
@@ -175,7 +171,6 @@ const runSubAgent = Effect.fn("runSubAgent")(function* (
   },
 ) {
   const instructions = buildSandboxAgentSystemPrompt({
-    sandboxProvider: options.sandboxProvider,
     modelId: options.selectedModel.modelId,
     modelProviderName: modelProviderName(options.selectedModel),
     selectedTools: Object.keys(tools),
@@ -220,7 +215,6 @@ const PLANNER_PROMPT = [
 ].join("\n");
 
 export const runPlanner = Effect.fn("runPlanner")(function* (options: {
-  sandboxProvider: SandboxProvider;
   sandboxTools: ToolSet;
   messages: ModelMessage[];
   model: LanguageModel;
@@ -235,7 +229,6 @@ export const runPlanner = Effect.fn("runPlanner")(function* (options: {
     }),
   };
   const instructions = buildSandboxAgentSystemPrompt({
-    sandboxProvider: options.sandboxProvider,
     modelId: options.selectedModel.modelId,
     modelProviderName: modelProviderName(options.selectedModel),
     selectedTools: PLANNER_TOOLS,
@@ -285,7 +278,6 @@ export const makeAgentTurn = Effect.fn("makeAgentTurn")(function* ({
   onSandboxReady: Effect.Effect<void>;
 }) {
   const startedAt = yield* Clock.currentTimeMillis;
-  const sandboxLabel = sandboxProviderLabel(context.sandboxProvider);
   const model = {
     ...context.model,
     promptCacheKey: context.model.promptCacheKey ?? promptCacheKey(context.threadId),
@@ -297,8 +289,8 @@ export const makeAgentTurn = Effect.fn("makeAgentTurn")(function* ({
       modelProviderName: modelProviderName(model),
       appendSystemPrompt: [
         transport === "task"
-          ? `This chat is streamed through a durable Trigger.dev task. The ${sandboxLabel} sandbox is created before you answer and all tools operate inside that sandbox.`
-          : `This chat is streamed through a durable Trigger.dev Session. The ${sandboxLabel} sandbox is prepared before you answer and all tools operate inside that sandbox.`,
+          ? `This chat is streamed through a durable Trigger.dev task. The Boat sandbox is created before you answer and all tools operate inside that sandbox.`
+          : `This chat is streamed through a durable Trigger.dev Session. The Boat sandbox is prepared before you answer and all tools operate inside that sandbox.`,
         turnComputerUsePolicy(context).instructions,
       ].join("\n"),
       runContext: [
@@ -323,7 +315,6 @@ export const makeAgentTurn = Effect.fn("makeAgentTurn")(function* ({
   const timing = { buildStartedAt: yield* Clock.currentTimeMillis, plannerMs: 0, subAgentMs: 0 };
   const services = yield* Effect.context<Effect.Services<ReturnType<typeof runSubAgent>>>();
   yield* turnTools.bindSubAgent((task, sandboxTools) => runSubAgent(task, sandboxTools, {
-    sandboxProvider: run.sandbox.provider,
     setupContext: run.setupContext,
     model: languageModel,
     selectedModel: model,
@@ -357,7 +348,6 @@ export const makeAgentTurn = Effect.fn("makeAgentTurn")(function* ({
 
   return {
     plan: runPlanner({
-      sandboxProvider: run.sandbox.provider,
       sandboxTools: turnTools.tools,
       messages: turnMessages,
       model: planningLanguageModel,

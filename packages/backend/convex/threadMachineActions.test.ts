@@ -9,7 +9,6 @@ import { cleanupIdleThreadMachines } from "./threadMachineActions";
 const machine = {
   threadId: "thread-1",
   sandboxId: "machine-1",
-  sandboxProvider: "daytona",
   authorId: "owner-1",
   projectId: "project-1",
 } as const;
@@ -18,7 +17,6 @@ describe("idle thread machine cleanup", () => {
   it.effect("releases the claim on provider failure and only forgets the machine on a successful retry", () => Effect.gen(function* () {
     const ctx = fakeActionCtx((name) => name === "threads:listIdleThreadMachinesInternal" ? [machine] : true);
     const deleteMachine = vi.fn().mockReturnValueOnce(Effect.fail(new SandboxError({
-      provider: "daytona",
       reason: new SandboxRefused({ message: "Temporary delete failure" }),
     }))).mockReturnValueOnce(Effect.void);
     const { layer } = fakeSandboxes({ overrides: {
@@ -52,7 +50,7 @@ describe("idle thread machine cleanup", () => {
     const remove = vi.fn(() => Effect.void);
     const { layer } = fakeSandboxes({ overrides: {
       delete: remove,
-      status: ({ sandboxId }) => Effect.succeed({ status: "unknown", rawState: sandboxId === "active" ? "error" : sandboxId }),
+      status: (sandboxId) => Effect.succeed({ status: "unknown", rawState: sandboxId === "active" ? "error" : sandboxId }),
     } });
 
     yield* cleanupIdleThreadMachines.pipe(Effect.provide([actionContext(ctx), layer]));

@@ -1,36 +1,39 @@
-import { SandboxError, SandboxProviderFailure, type SandboxDesktop } from "@autopr/agent/sandbox";
-import { assert, describe, expect, it } from "@effect/vitest";
+import { describe, expect, it, assert } from "@effect/vitest";
 import { Effect, Fiber, Layer } from "effect";
 import { TestClock } from "effect/testing";
 import { vi } from "vite-plus/test";
 
-import { actionContext, fakeActionCtx, fakeHandle, fakeHttpClient, fakeSandboxes, mutationNames } from "./effect.test-helper";
+import { actionContext, fakeActionCtx, fakeSandboxes, mutationNames } from "./effect.test-helper";
 import { ClientError } from "./errors";
 import { R2Storage } from "./r2";
 import { RecordingUploads } from "./recordingUploads";
 
-const recorderBusy = new SandboxError({
-  provider: "daytona",
-  reason: new SandboxProviderFailure({ message: "recorder busy" }),
+const VIDEO = "/home/user/.autopr/recordings/recording-1.mp4";
+
+const recording = (status: string, fields: Record<string, unknown> = {}) => JSON.stringify({
+  id: "recording-1",
+  fileName: "recording-1.mp4",
+  filePath: VIDEO,
+  status,
+  ...fields,
 });
 
 function setup(options: {
-  readings: ReadonlyArray<unknown>;
+  readings: ReadonlyArray<string | Error>;
   mutation?: (name: string) => unknown;
   video?: Uint8Array;
 }) {
   const get = vi.fn();
-  const read = Effect.suspend(() => {
-    const reading = options.readings[Math.min(get.mock.calls.length, options.readings.length - 1)];
+  const read = vi.fn(async (path: string) => {
+    if (path === VIDEO) return options.video ?? new Uint8Array([1, 2, 3]);
+    const reading = options.readings[Math.min(get.mock.calls.length, options.readings.length - 1)]!;
     get();
-    return reading instanceof SandboxError ? Effect.fail(reading) : Effect.succeed(reading);
+    if (reading instanceof Error) throw reading;
+    return reading;
   });
-  const desktop = {
-    recordings: { get: () => read },
-    previewUrl: () => Effect.succeed("https://33333-sandbox.proxy.test/token"),
-  } as unknown as SandboxDesktop;
+  const sdk = { files: { read, stat: async () => ({ size: (options.video ?? [1, 2, 3]).length }) } } as never;
   const ctx = fakeActionCtx((name) => {
-    if (name === "projects:touchSandboxForPreviewInternal") return { sandboxId: "sandbox-1", sandboxProvider: "daytona" };
+    if (name === "projects:touchSandboxForPreviewInternal") return { sandboxId: "sandbox-1" };
     if (name === "recordingArtifacts:getForUploadInternal") return null;
     return options.mutation?.(name) ?? null;
   });
@@ -41,19 +44,14 @@ function setup(options: {
     store: (key) => Effect.sync(() => { stored.push(key); }),
     delete: (key) => Effect.sync(() => { deleted.push(key); }),
   }));
-  const fetched: URL[] = [];
-  const http = fakeHttpClient((url) => {
-    fetched.push(url);
-    return new Response(new Blob([new Uint8Array(options.video ?? [1, 2, 3])]));
-  });
   const layer = RecordingUploads.layer.pipe(
-    Layer.provide(Layer.mergeAll(fakeSandboxes({ handle: fakeHandle({ desktop }) }).layer, storage, http)),
+    Layer.provide(Layer.mergeAll(fakeSandboxes({ sdk }).layer, storage)),
     Layer.provideMerge(actionContext(ctx)),
   );
   const upload = RecordingUploads.use((uploads) =>
     uploads.ensureUploaded("author-1", { projectId: "project-1", threadId: "thread-1", recordingId: "recording-1" }))
     .pipe(Effect.provide(layer));
-  return { ctx, get, upload, stored, deleted, fetched };
+  return { ctx, get, read, upload, stored, deleted };
 }
 
 const advancePolls = (polls: number) => Effect.gen(function* () {
@@ -64,9 +62,9 @@ const advancePolls = (polls: number) => Effect.gen(function* () {
 });
 
 describe("recording upload", () => {
-  it.effect("keeps polling the recorder through a failed read until the file is playable", () => Effect.gen(function* () {
+  it.effect("keeps polling the recording through a failed read until it completes", () => Effect.gen(function* () {
     const { ctx, get, upload } = setup({
-      readings: [recorderBusy, { fileName: "demo.mp4", status: "recording" }, { fileName: "demo.mp4", status: "completed", sizeBytes: 1_024 }],
+      readings: [new Error("busy"), recording("recording"), recording("completed", { sizeBytes: 1_024 })],
       mutation: (name) => name.endsWith("markUploadingInternal") ? { status: "uploaded", r2Key: "recordings/demo.mp4" } : null,
     });
 
@@ -75,22 +73,22 @@ describe("recording upload", () => {
     expect(yield* Fiber.join(fiber)).toEqual({ status: "uploaded", url: "https://r2.test/recordings/demo.mp4" });
     expect(get).toHaveBeenCalledTimes(3);
     expect(mutationNames(ctx)[0]).toBe("projects:touchSandboxForPreviewInternal");
-    expect(ctx.runMutation.mock.calls[1]![1]).toMatchObject({ sizeBytes: 1_024, sourceFileName: "demo.mp4" });
+    expect(ctx.runMutation.mock.calls[1]![1]).toMatchObject({ sizeBytes: 1_024, sourceFileName: "recording-1.mp4" });
   }));
 
-  it.effect("reports the recorder's last status, not a later read error, once polling gives up", () => Effect.gen(function* () {
-    const { get, upload } = setup({ readings: [{ fileName: "demo.mp4", status: "recording" }, recorderBusy] });
+  it.effect("gives up when the recording never completes", () => Effect.gen(function* () {
+    const { get, upload } = setup({ readings: [recording("recording")] });
 
     const fiber = yield* Effect.forkChild(Effect.flip(upload));
     yield* advancePolls(10);
     const error = yield* Fiber.join(fiber);
-    expect(error.message).toBe("Recording is not ready for playback yet. Current status: recording.");
+    expect(error.message).toBe("Recording is not ready for playback yet.");
     expect(get).toHaveBeenCalledTimes(10);
   }));
 
-  it.effect("fetches Daytona's video, and removes it when the thread was deleted meanwhile", () => Effect.gen(function* () {
-    const { ctx, upload, stored, deleted, fetched } = setup({
-      readings: [{ fileName: "demo video.mp4", status: "completed", durationSeconds: 3 }],
+  it.effect("reads the video off the sandbox, and removes it when the thread was deleted meanwhile", () => Effect.gen(function* () {
+    const { ctx, read, upload, stored, deleted } = setup({
+      readings: [recording("completed", { durationSeconds: 3 })],
       mutation: (name) => {
         if (name.endsWith("markUploadingInternal")) return { status: "uploading" };
         if (name.endsWith("markUploadedInternal")) return { applied: false, deleted: true };
@@ -102,7 +100,7 @@ describe("recording upload", () => {
     const error = yield* Effect.flip(upload);
     assert.instanceOf(error, ClientError);
     expect(error.code).toBe("THREAD_NOT_FOUND");
-    expect(fetched[0]!.href).toBe("https://33333-sandbox.proxy.test/token/videos/demo%20video.mp4");
+    expect(read).toHaveBeenCalledWith(VIDEO, { as: "bytes" });
     expect(stored).toEqual(["recordings/author-1/thread-1/recording-1.mp4"]);
     expect(deleted).toEqual(stored);
     expect(mutationNames(ctx)).toEqual([
@@ -118,7 +116,7 @@ describe("recording upload", () => {
 describe("screenshot upload", () => {
   it.effect("stores the workspace's screenshots under content-addressed keys and skips unreadable ones", () => Effect.gen(function* () {
     const ctx = fakeActionCtx((name) => {
-      if (name === "projects:getDesktopSandboxInternal") return { sandboxId: "sandbox-1", sandboxProvider: "daytona" };
+      if (name === "projects:getDesktopSandboxInternal") return { sandboxId: "sandbox-1" };
       if (name.endsWith("markUploadingInternal")) return { status: "uploading" };
       if (name.endsWith("markUploadedInternal")) return { applied: true };
       if (name.endsWith("markFailedInternal")) return { deleted: false };
@@ -130,7 +128,7 @@ describe("screenshot upload", () => {
       store: (key, _body, options) => Effect.sync(() => { stored.push({ key, type: options.type }); }),
       delete: () => Effect.void,
     }));
-    const directory = "/home/daytona/worktrees/widget/thread-1/.autopr/artifacts/thread-1";
+    const directory = "/home/user/widget/.autopr/artifacts/thread-1";
     const read = vi.fn(async (path: string) => {
       if (path.endsWith("broken.png")) throw new Error("gone");
       return new Uint8Array([1, 2, 3]);
@@ -147,14 +145,14 @@ describe("screenshot upload", () => {
       },
     } as never;
     const layer = RecordingUploads.layer.pipe(
-      Layer.provide(Layer.mergeAll(fakeSandboxes({ sdk }).layer, storage, fakeHttpClient(() => new Response(null, { status: 500 })))),
+      Layer.provide(Layer.mergeAll(fakeSandboxes({ sdk }).layer, storage)),
       Layer.provideMerge(actionContext(ctx)),
     );
 
     const uploads = yield* RecordingUploads.use((recordings) => recordings.uploadScreenshots("author-1", {
       projectId: "project-1",
       threadId: "thread-1",
-      worktreePath: "/home/daytona/worktrees/widget/thread-1",
+      worktreePath: "/home/user/widget",
     })).pipe(Effect.provide(layer));
 
     const sha = "039058c6f2c0cb492c533b0a4d14ef77cc0f78abccced5287d84a1a2011cfb81";
@@ -167,7 +165,7 @@ describe("screenshot upload", () => {
 
   it.effect("uploads nothing when the workspace has no artifacts directory", () => Effect.gen(function* () {
     const ctx = fakeActionCtx((name) =>
-      name === "projects:getDesktopSandboxInternal" ? { sandboxId: "sandbox-1", sandboxProvider: "e2b" } : null);
+      name === "projects:getDesktopSandboxInternal" ? { sandboxId: "sandbox-1" } : null);
     const sdk = { files: { exists: async () => false } } as never;
     const storage = Layer.succeed(R2Storage, R2Storage.of({
       url: () => Effect.die("unused"),
@@ -175,7 +173,7 @@ describe("screenshot upload", () => {
       delete: () => Effect.die("unused"),
     }));
     const layer = RecordingUploads.layer.pipe(
-      Layer.provide(Layer.mergeAll(fakeSandboxes({ sdk }).layer, storage, fakeHttpClient(() => new Response(null, { status: 500 })))),
+      Layer.provide(Layer.mergeAll(fakeSandboxes({ sdk }).layer, storage)),
       Layer.provideMerge(actionContext(ctx)),
     );
     const uploads = yield* RecordingUploads.use((recordings) =>

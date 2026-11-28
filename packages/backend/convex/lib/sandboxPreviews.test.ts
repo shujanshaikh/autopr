@@ -1,121 +1,77 @@
-import { ComputerUse, ComputerUseNotReadyError, SandboxError, SandboxStateChangeInProgress, type SandboxDesktop } from "@autopr/agent/sandbox";
 import { describe, expect, it } from "@effect/vitest";
-import { Deferred, Effect, Fiber, Layer } from "effect";
-import { TestClock } from "effect/testing";
+import { Effect, Layer } from "effect";
 import { vi } from "vite-plus/test";
 
-import { actionContext, fakeActionCtx, fakeHandle, fakeHttpClient, fakeSandboxes } from "./effect.test-helper";
-import type { ProjectSandbox } from "./projectSandbox";
-import { SandboxPreviews } from "./sandboxPreviews";
+import { actionContext, fakeActionCtx, fakeHandle, fakeSandboxes } from "./effect.test-helper";
+import { SandboxPreviews, terminalCommand, terminalWebsocketUrl } from "./sandboxPreviews";
 
-const desktop = {
-  computerUse: {},
-  refreshActivity: Effect.void,
-  previewUrl: (port: number) => Effect.succeed(`http://${port}-sandbox.proxy.test/token/`),
-} as unknown as SandboxDesktop;
-
-function setup(options: { ensureReady?: Effect.Effect<void>; provider?: ProjectSandbox["sandboxProvider"] } = {}) {
-  const events: string[] = [];
-  const ensureReady = vi.fn(() => (options.ensureReady ?? Effect.void).pipe(Effect.andThen(Effect.sync(() => { events.push("ready"); }))));
-  const recoverStream = vi.fn(() => Effect.sync(() => { events.push("recovered"); }));
-  const sandboxes = fakeSandboxes({
-    handle: fakeHandle({ provider: options.provider ?? "e2b", desktop }),
-    sdk: { run: async () => ({ exitCode: 0, stdout: "", stderr: "", output: "", timedOut: false }) } as never,
-  });
+function setup(run: (command: string) => Promise<{ exitCode: number; stdout: string; stderr: string; output: string }>) {
+  const keepAlive = vi.fn(() => Effect.void);
+  const sdk = { run: vi.fn(run) };
+  const handle = { ...fakeHandle(), keepAlive: Effect.suspend(keepAlive), attach: Effect.succeed(sdk as never) };
+  const hostPort = vi.fn((_sandboxId: string, port: number) =>
+    Effect.succeed(`https://box-node-1-${port}.on.boat.dev/?_token=secret`));
+  const desktopUrl = vi.fn(() => Effect.succeed("https://box-node-1-desktop.on.boat.dev/stream.html?hostId=1#token=secret"));
+  const sandboxes = fakeSandboxes({ handle, overrides: { hostPort, desktopUrl } });
+  sandboxes.start.mockImplementation(() => Effect.succeed(handle));
   const layer = SandboxPreviews.layer.pipe(
-    Layer.provide(Layer.mergeAll(
-      sandboxes.layer,
-      Layer.succeed(ComputerUse, ComputerUse.of({ ensureReady, recoverStream, invalidate: () => Effect.void })),
-      fakeHttpClient(() => new Response("ok")),
-    )),
+    Layer.provide(sandboxes.layer),
     Layer.provideMerge(actionContext(fakeActionCtx())),
   );
-  const project = { sandboxId: "sandbox-1", sandboxProvider: options.provider ?? "e2b" } as const;
-  return { layer, project, events, ensureReady, recoverStream, start: sandboxes.start };
+  return { layer, sdk, hostPort, desktopUrl, keepAlive, start: sandboxes.start };
 }
 
+const ok = async () => ({ exitCode: 0, stdout: "", stderr: "", output: "" });
+
 describe("desktop previews", () => {
-  it.effect("serves an HTTPS preview with the noVNC WebSocket route", () => Effect.gen(function* () {
-    const { layer, project } = setup();
-    const preview = yield* SandboxPreviews.use((previews) => previews.desktop(project, { recoverStream: false }))
-      .pipe(Effect.provide(layer));
-    expect(preview).toEqual({
-      url: "https://6080-sandbox.proxy.test/token",
-      websocketUrl: "wss://6080-sandbox.proxy.test/token/websockify",
-      port: 6080,
-      expiresInSeconds: 3600,
-    });
-  }));
-
-  it.effect("shares one open between concurrent callers, and recovers only after it", () => Effect.gen(function* () {
-    const release = yield* Deferred.make<void>();
-    const { layer, project, events, ensureReady, start } = setup({ ensureReady: Deferred.await(release) });
-
-    yield* Effect.gen(function* () {
-      const previews = yield* SandboxPreviews;
-      const first = yield* Effect.forkChild(previews.desktop(project, { recoverStream: false }));
-      const second = yield* Effect.forkChild(previews.desktop(project, { recoverStream: false }));
-      const recovery = yield* Effect.forkChild(previews.desktop(project, { recoverStream: true }));
-      yield* Effect.promise(() => new Promise<void>((resolve) => setTimeout(resolve, 0)));
-      expect(events).toEqual([]);
-      yield* Deferred.succeed(release, undefined);
-
-      const [a, b] = yield* Fiber.joinAll([first, second]);
-      expect(a).toBe(b);
-      yield* Fiber.join(recovery);
+  it.effect("wakes the sandbox and returns Boat's desktop stream", () => {
+    const { layer, start, desktopUrl } = setup(ok);
+    return Effect.gen(function* () {
+      const preview = yield* SandboxPreviews.use((previews) => previews.desktop({ sandboxId: "sandbox-1" }));
+      expect(preview).toEqual({ url: "https://box-node-1-desktop.on.boat.dev/stream.html?hostId=1#token=secret" });
+      expect(start).toHaveBeenCalledWith("sandbox-1");
+      expect(desktopUrl).toHaveBeenCalledWith("sandbox-1");
     }).pipe(Effect.provide(layer));
+  });
 
-    expect(ensureReady).toHaveBeenCalledOnce();
-    expect(events).toEqual(["ready", "recovered"]);
-    expect(start).toHaveBeenCalledTimes(2);
-  }));
-
-  it.effect("keeps a queued recovery's failure away from opens that joined the earlier open", () => Effect.gen(function* () {
-    const release = yield* Deferred.make<void>();
-    const { layer, project, recoverStream, ensureReady } = setup({ ensureReady: Deferred.await(release) });
-    recoverStream.mockImplementation(() =>
-      Effect.fail(new ComputerUseNotReadyError({ message: "stream stuck" })) as never);
-
-    yield* Effect.gen(function* () {
-      const previews = yield* SandboxPreviews;
-      const first = yield* Effect.forkChild(previews.desktop(project, { recoverStream: false }));
-      const recovery = yield* Effect.forkChild(Effect.flip(previews.desktop(project, { recoverStream: true })));
-      yield* Effect.promise(() => new Promise<void>((resolve) => setTimeout(resolve, 0)));
-      const late = yield* Effect.forkChild(previews.desktop(project, { recoverStream: false }));
-      yield* Effect.promise(() => new Promise<void>((resolve) => setTimeout(resolve, 0)));
-      yield* Deferred.succeed(release, undefined);
-
-      expect(yield* Fiber.join(late)).toBe(yield* Fiber.join(first));
-      expect(ensureReady).toHaveBeenCalledOnce();
-      expect((yield* Fiber.join(recovery)).message).toBe("stream stuck");
+  it.effect("keeps an open viewer's sandbox awake", () => {
+    const { layer, keepAlive } = setup(ok);
+    return Effect.gen(function* () {
+      yield* SandboxPreviews.use((previews) => previews.refreshActivity({ sandboxId: "sandbox-1" }));
+      expect(keepAlive).toHaveBeenCalledTimes(1);
     }).pipe(Effect.provide(layer));
-  }));
+  });
+});
 
-  it.effect("retries Daytona while its sandbox is still changing state", () => Effect.gen(function* () {
-    const { layer, project, start } = setup({ provider: "daytona" });
-    const handle = fakeHandle({ desktop });
-    start.mockImplementationOnce(() => Effect.fail(new SandboxError({
-      provider: "daytona",
-      reason: new SandboxStateChangeInProgress({ message: "State change in progress" }),
-    })) as never).mockImplementation(() => Effect.succeed(handle));
+describe("terminal previews", () => {
+  it("starts one loopback ttyd that opens a login shell in the requested directory", () => {
+    expect(terminalCommand).toContain("--port 7681 --interface lo --writable --url-arg");
+    expect(terminalCommand).toContain(`cd -- "$1" 2>/dev/null || cd ~;`);
+    expect(terminalCommand).toContain(". /home/user/.autopr/env");
+    expect(terminalCommand).toContain("sha256sum -c -");
+  });
 
-    const fiber = yield* SandboxPreviews.use((previews) => previews.refreshActivity(project)).pipe(
-      Effect.provide(layer),
-      Effect.forkChild,
-    );
-    yield* Effect.promise(() => new Promise<void>((resolve) => setTimeout(resolve, 0)));
-    yield* TestClock.adjust("2 seconds");
-    yield* Fiber.join(fiber);
-    expect(start).toHaveBeenCalledTimes(2);
-  }));
+  it("connects to ttyd's socket through the hosted port and keeps the token", () => {
+    expect(terminalWebsocketUrl("https://box-1-7681.on.boat.dev/?_token=secret", "/home/user/my repo"))
+      .toBe("wss://box-1-7681.on.boat.dev/ws?_token=secret&arg=%2Fhome%2Fuser%2Fmy+repo");
+  });
 
-  it.effect("refuses previews on Sandbox SDK providers", () => Effect.gen(function* () {
-    const { layer } = setup();
-    const error = yield* SandboxPreviews.use((previews) =>
-      previews.terminal({ sandboxId: "boat-1", sandboxProvider: "boat" }, "/home/user/repo")).pipe(
-      Effect.provide(layer),
-      Effect.flip,
-    );
-    expect(error).toMatchObject({ code: "SANDBOX_FEATURE_UNAVAILABLE", message: "Boat sandboxes do not support terminal previews." });
-  }));
+  it.effect("hosts the terminal port once ttyd is listening", () => {
+    const { layer, sdk, hostPort } = setup(ok);
+    return Effect.gen(function* () {
+      const preview = yield* SandboxPreviews.use((previews) => previews.terminal({ sandboxId: "sandbox-1" }, "/home/user/repo"));
+      expect(preview).toEqual({ websocketUrl: "wss://box-node-1-7681.on.boat.dev/ws?_token=secret&arg=%2Fhome%2Fuser%2Frepo" });
+      expect(sdk.run).toHaveBeenCalledTimes(1);
+      expect(hostPort).toHaveBeenCalledWith("sandbox-1", 7681);
+    }).pipe(Effect.provide(layer));
+  });
+
+  it.effect("reports why ttyd did not start and hosts nothing", () => {
+    const { layer, hostPort } = setup(async () => ({ exitCode: 1, stdout: "", stderr: "checksum mismatch", output: "" }));
+    return Effect.gen(function* () {
+      const error = yield* Effect.flip(SandboxPreviews.use((previews) => previews.terminal({ sandboxId: "sandbox-1" }, "/home/user/repo")));
+      expect(error).toMatchObject({ _tag: "PreviewError", message: "checksum mismatch" });
+      expect(hostPort).not.toHaveBeenCalled();
+    }).pipe(Effect.provide(layer));
+  });
 });

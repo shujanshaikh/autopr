@@ -9,7 +9,7 @@ import type { AgentToolName } from "@autopr/shared/agent-contract";
 import { isNotFoundToolText, isOutputReplayName } from "@autopr/shared/sandbox-tool-parts";
 import type { SandboxSession, SandboxSessionOptions } from "../sandbox/handle";
 import { Sandboxes } from "../sandbox/sandboxes";
-import { makeCuaComputerTool, type CuaComputerToolOptions } from "./computer";
+import { makeComputerTool, type ComputerToolOptions } from "./computer";
 import {
   makeSubAgentTool,
   READ_SUB_AGENT_TOOLS,
@@ -24,7 +24,7 @@ export interface SandboxSubAgentOptions {
 }
 
 export interface SandboxToolsSettings {
-  computer?: false | CuaComputerToolOptions;
+  computer?: false | ComputerToolOptions;
   subAgent?: false | SandboxSubAgentOptions;
 }
 
@@ -159,9 +159,9 @@ export const makeSandboxTools = Effect.fn("makeSandboxTools")(function* (
         : subAgent.run(task, readTools()),
     });
   }
-  if (settings.computer && session.sandbox.desktop) {
-    tools.computer = yield* makeCuaComputerTool(
-      { ...sandboxOptions, provider: session.provider, sandboxId: session.sandbox.id, workDir: session.workDir },
+  if (settings.computer) {
+    tools.computer = yield* makeComputerTool(
+      { ...sandboxOptions, sandboxId: session.sandbox.id, workDir: session.workDir },
       settings.computer,
     );
   }
@@ -169,4 +169,4 @@ export const makeSandboxTools = Effect.fn("makeSandboxTools")(function* (
 });
 
 export type { AgentToolName } from "@autopr/shared/agent-contract";
-export type { CuaComputerToolOptions } from "./computer";
+export type { ComputerToolOptions } from "./computer";

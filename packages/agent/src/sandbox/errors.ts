@@ -56,7 +56,6 @@ export const SandboxErrorReason = Schema.Union([
 export type SandboxErrorReason = typeof SandboxErrorReason.Type;
 
 export class SandboxError extends Schema.TaggedError<SandboxError>()("SandboxError", {
-  provider: Schema.String,
   sandboxId: Schema.optional(Schema.String),
   reason: SandboxErrorReason,
 }) {

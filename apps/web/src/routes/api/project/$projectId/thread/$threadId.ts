@@ -103,7 +103,7 @@ const readThreadGit = Effect.fn("readThreadGit")(function* (params: ThreadParams
       Effect.andThen(Effect.fail(new ApiError({ status: 409, code: reason.code, message: notStartedMessage }))),
     );
 
-  yield* Sandboxes.use((sandboxes) => sandboxes.inspect({ provider: sandbox.sandboxProvider, sandboxId: sandbox.sandboxId })).pipe(
+  yield* Sandboxes.use((sandboxes) => sandboxes.inspect(sandbox.sandboxId)).pipe(
     Effect.catchReason("SandboxError", "SandboxRuntimeNotStartedError", asleep),
     orApiError({ status: 502, code: "GIT_STATUS_REFRESH_FAILED", message: "Could not refresh thread Git status." }),
   );

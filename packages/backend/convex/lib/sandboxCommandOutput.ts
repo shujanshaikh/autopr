@@ -20,16 +20,3 @@ export function sandboxCommandOutput(result: CommandOutput) {
 export function sandboxCommandText(result: CommandOutput) {
   return sandboxCommandOutput(result).trim();
 }
-
-const TERMINAL_PORT_MARKER = /^AUTOPR_TERMINAL_PORT=(\d+)\r?$/gm;
-
-export function readyTerminalPort(result: CommandOutput, requestedPort: number) {
-  const stdout = sandboxCommandStdout(result);
-  if (!stdout) return undefined;
-
-  for (const match of stdout.matchAll(TERMINAL_PORT_MARKER)) {
-    if (Number(match[1]) === requestedPort) return requestedPort;
-  }
-
-  return undefined;
-}

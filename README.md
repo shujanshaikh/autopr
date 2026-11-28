@@ -12,7 +12,8 @@ This project was created with [Better-T-Stack](https://github.com/AmanVarshney01
 - **Authentication** - WorkOS AuthKit
 - **Vite+** - Vite, Vitest, Oxlint, and Oxfmt through the `vp` CLI
 - **Turborepo** - Optimized monorepo build system
-- **[Sandbox SDK](https://github.com/opencoredev/sandbox-sdk)** - Commands, files, git, the agent's sandbox tools, and the Boat, Freestyle, and Instabox sandboxes, by [OpenCore](https://github.com/opencoredev) (MIT)
+- **[Boat](https://boat.dev)** - Every sandbox: an Ubuntu VM with a desktop, Chrome, and hosted ports
+- **[Sandbox SDK](https://github.com/opencoredev/sandbox-sdk)** - Commands, files, git, and the agent's sandbox tools on Boat, by [OpenCore](https://github.com/opencoredev) (MIT)
 
 ## Getting Started
 
@@ -89,11 +90,10 @@ For production deploys, configure Vercel with:
 - `CONVEX_DEPLOY_KEY`: a production deploy key from the Convex dashboard.
 - `WORKOS_CLIENT_ID`, `WORKOS_API_KEY`, `WORKOS_COOKIE_PASSWORD`, and `WORKOS_REDIRECT_URI`: the WorkOS values for the same WorkOS environment used by the Convex deployment.
 - `TRIGGER_SECRET_KEY`: the Trigger.dev environment secret used by the Vercel routes to start, inspect, stream, and cancel agent runs.
-- Any app runtime secrets such as `AI_GATEWAY_API_KEY`, `DAYTONA_API_KEY`, `DAYTONA_API_URL`, and `E2B_API_KEY`.
+- Any app runtime secrets such as `AI_GATEWAY_API_KEY` and `BOAT_API_KEY`.
 - `GITHUB_APP_ID` and `GITHUB_APP_PRIVATE_KEY`: the **Autopr** GitHub App with repository Contents read/write access, plus read access to Checks, Commit statuses, Actions and Issues and read/write access to Pull requests for PR autopilot and its review agent. Configure it for installation on any account and see [PR autopilot](#pr-autopilot) for its webhook. The private key may be GitHub's downloaded PKCS#1 PEM, PKCS#8 PEM, escaped-newline PEM, or base64-encoded PEM. Users install or configure Autopr from the GitHub connection and sandbox screens, selecting only the repositories they want Autopr to open. Sandbox Git commands use one-repository installation tokens instead of the user's broad OAuth token.
-- Optionally, `DAYTONA_DOMAIN_ALLOW_LIST`: a comma-separated Daytona egress domain allow-list. If omitted, sandboxes have normal outbound internet access so the desktop browser works like a regular browser.
 
-Also make sure the Convex deployment itself has `WORKOS_CLIENT_ID`, `DAYTONA_API_KEY`, and `E2B_API_KEY` set, plus the provider URL or template overrides when customized. `WORKOS_CLIENT_ID` must match the WorkOS AuthKit client ID used by the web app. If the web bundle uses one WorkOS app but the Convex deployment was never deployed or has a different `WORKOS_CLIENT_ID`, the browser will reconnect but Convex will log `No auth provider found matching the given token`.
+Also make sure the Convex deployment itself has `WORKOS_CLIENT_ID` and `BOAT_API_KEY` set. `WORKOS_CLIENT_ID` must match the WorkOS AuthKit client ID used by the web app. If the web bundle uses one WorkOS app but the Convex deployment was never deployed or has a different `WORKOS_CLIENT_ID`, the browser will reconnect but Convex will log `No auth provider found matching the given token`.
 
 ### PR autopilot
 
@@ -118,17 +118,11 @@ Set `TRIGGER_PROJECT_REF` while running the Trigger.dev CLI. Configure the follo
 - `VITE_CONVEX_URL`
 - `WORKOS_CLIENT_ID`, `WORKOS_API_KEY`, `WORKOS_COOKIE_PASSWORD`, and `WORKOS_REDIRECT_URI`
 - `LWC_SECRET` (or `LOGIN_WITH_CHATGPT_SECRET`) and any other Login with ChatGPT settings used by the web app
-- `DAYTONA_API_KEY`, plus `DAYTONA_API_URL` and `DAYTONA_SNAPSHOT` when customized
-- `E2B_API_KEY`, plus `E2B_TEMPLATE` when customized
-- Optionally, `E2B_DOMAIN_ALLOW_LIST`: a comma-separated E2B egress domain allow-list. Set it in Trigger.dev, Convex, and every other process that creates E2B sandboxes. If omitted, E2B sandboxes have normal outbound access.
+- `BOAT_API_KEY`
 
-#### Other sandbox providers
+#### Boat sandboxes
 
-Projects can also run on Boat, Freestyle, or Instabox through [Sandbox SDK](https://github.com/opencoredev/sandbox-sdk). Set the provider's API key (`BOAT_API_KEY`, `FREESTYLE_API_KEY`, or `INSTABOX_API_KEY`) in Trigger.dev, Convex, and the web app.
-
-These providers start from the provider's base image, which ships Bash, Git, and Python, and the repository lives under `/workspace` (`/home/user` on Boat, which snapshots it on stop, and `/data/workspace` on Instabox). They run the same agent tools as Daytona and E2B: Sandbox SDK's `run`, `read_file`, `write_file`, `edit_file`, and background-process tools. They have no desktop, computer use, previews, project environment variables, or cost tracking. Stop keeps the sandbox's disk and Start resumes it. Boat has no pause, so Stop saves the disk through Boat's API and Start resumes from it.
-
-Desktop interaction uses the same CUA gateway inside both providers and never uses E2B's computer-use tool. Build or update the Daytona `autopr-cua` snapshot with [`infra/daytona/autopr/README.md`](infra/daytona/autopr/README.md), and build the E2B `autopr` template with [`infra/e2b/autopr/README.md`](infra/e2b/autopr/README.md). Both images include the pinned browser, desktop, CUA, and terminal runtimes.
+Every project and thread machine is a [Boat](https://boat.dev) sandbox, so `BOAT_API_KEY` must be set in Trigger.dev, Convex, and the web app. Boat's stock image already has the desktop (Xorg on `:0`), Chrome, `xdotool`, `scrot`, and `ffmpeg`, so there is no image to build. The repository lives under `/home/user`, which Boat keeps across stop and resume. Sandboxes are created without the account's Boat environment, so your Boat GitHub and agent credentials never reach a project VM. Saved setup snapshots need a paid Boat plan; on the trial, thread machines boot from the stock image. See [ADR 0001](docs/adr/0001-boat-sandboxes-and-lifecycle.md) and [ADR 0002](docs/adr/0002-desktop-computer-use-and-terminal.md).
 
 The root development command starts the web app, Convex, and the Trigger.dev task worker together:
 

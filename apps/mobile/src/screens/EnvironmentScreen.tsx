@@ -10,7 +10,6 @@ import { EmptyState, ErrorNotice, PrimaryButton, SectionLabel } from "../compone
 import { useAppTheme } from "../hooks/useAppTheme";
 import { validateEnvImport } from "@autopr/shared/env-file";
 import type { RootStackParamList } from "../types";
-import { isNativeSandboxProvider, sandboxProviderLabel } from "@autopr/config/sandbox-providers";
 
 type Props = NativeStackScreenProps<RootStackParamList, "Environment">;
 
@@ -18,7 +17,6 @@ export function EnvironmentScreen({ route }: Props) {
   const { projectId } = route.params;
   const theme = useAppTheme();
   const project = useQuery(api.projects.get, { projectId });
-  const sandboxProviderName = sandboxProviderLabel(project?.sandboxProvider);
   const importVariables = useAction(api.projectActions.importSandboxEnvironmentVariables);
   const removeVariable = useAction(api.projectActions.removeSandboxEnvironmentVariable);
   const [envName, setEnvName] = useState("");
@@ -28,11 +26,7 @@ export function EnvironmentScreen({ route }: Props) {
   const [notice, setNotice] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  const variables = [
-    ...(project?.sandboxEnvironmentVariables ?? []),
-    ...(project?.sandboxSecrets ?? []).filter((secret) =>
-      !(project?.sandboxEnvironmentVariables ?? []).some((variable) => variable.envName === secret.envName)),
-  ];
+  const variables = project?.sandboxEnvironmentVariables ?? [];
 
   const save = async () => {
     setSaving(true);
@@ -72,24 +66,12 @@ export function EnvironmentScreen({ route }: Props) {
     }
   };
 
-  if (project && !isNativeSandboxProvider(project.sandboxProvider)) {
-    return (
-      <View style={[styles.content, { backgroundColor: theme.screen }]}>
-        <EmptyState
-          icon={KeyRound}
-          title="Not available"
-          body={`${sandboxProviderName} sandboxes do not support project environment variables yet.`}
-        />
-      </View>
-    );
-  }
-
   return (
     <ScrollView keyboardShouldPersistTaps="handled" contentContainerStyle={[styles.content, { backgroundColor: theme.screen }]}>
       <View style={[styles.notice, { backgroundColor: theme.accentSoft }]}>
         <KeyRound color={theme.accentOn} size={18} />
         <Text style={[styles.noticeText, { color: theme.muted }]}>
-          Values are stored in the {sandboxProviderName} sandbox environment, not the AutoPR database.
+          Values are stored in the Boat sandbox environment, not the AutoPR database.
         </Text>
       </View>
       <SectionLabel>Paste a .env file</SectionLabel>
@@ -196,7 +178,7 @@ export function EnvironmentScreen({ route }: Props) {
                 accessibilityLabel={`Delete ${variable.envName}`}
                 onPress={() => Alert.alert(
                   `Delete ${variable.envName}?`,
-                  `The variable will be removed from ${sandboxProviderName}.`,
+                  "The variable will be removed from the Boat sandbox.",
                   [
                     { text: "Cancel", style: "cancel" },
                     {

@@ -1,5 +1,4 @@
 import type { Doc } from "@autopr/backend/convex/_generated/dataModel";
-import { SandboxProviderLabel } from "#/components/sandbox-provider-label";
 import { projectCheckedOutBranch } from "@autopr/backend/convex/lib/threadWorktree";
 import { Link } from "@tanstack/react-router";
 import { GitBranch, Loader2 } from "lucide-react";
@@ -113,10 +112,6 @@ function ProjectRow({ project }: { project: WorkspaceProject }) {
       <div className="hidden min-w-0 items-center gap-1.5 text-xs text-muted-foreground sm:flex">
         <GitBranch className="size-3 shrink-0" aria-hidden="true" />
         <span className="truncate font-mono text-[11px]">{branch}</span>
-        <span className="text-muted-foreground/40">·</span>
-        <span className="shrink-0">
-          <SandboxProviderLabel provider={project.sandboxProvider} />
-        </span>
       </div>
       <div className="min-w-0 flex items-center justify-start gap-2 min-[420px]:justify-end">
         <span className={cn("inline-flex max-w-28 items-center gap-1.5 truncate text-xs capitalize", styles.label)}>

@@ -1,4 +1,3 @@
-import { sandboxProviderLabel, type SandboxProvider } from "@autopr/config/sandbox-providers";
 import type { ModelMessage } from "ai";
 
 import type { AgentToolName } from "@autopr/shared/agent-contract";
@@ -15,7 +14,7 @@ const TOOL_SNIPPETS: Record<AgentToolName, string> = {
   process_logs: "Read a background process's logs, or the rest of a long run output",
   stop_process: "Stop a named background process",
   "sub-agent": "Delegate one independent, bounded task to an isolated coding agent",
-  computer: "Use CUA inside the selected Linux desktop for browser testing, screenshots, and mouse/keyboard interaction; demo-enabled turns can also use recording actions",
+  computer: "Use the selected sandbox's Linux desktop for browser testing, screenshots, and mouse/keyboard interaction; demo-enabled turns can also use recording actions",
 };
 
 const TOOL_PROMPT_GUIDELINES: Partial<Record<AgentToolName, string[]>> = {
@@ -55,13 +54,13 @@ const TOOL_PROMPT_GUIDELINES: Partial<Record<AgentToolName, string[]>> = {
   computer: [
     "Inspect the repository and terminal state to choose the preview command, localhost URL, route, and UI path yourself.",
     "You may run a dev or preview process inside the sandbox when browser testing is useful; do not assume a hard-coded command or URL.",
-    "Use the CUA-backed computer tool as a Look -> Act -> Verify loop. Each call accepts one strict CUA action and returns the latest screenshot after visible actions.",
+    "Use the computer tool as a Look -> Act -> Verify loop. Each call accepts one strict action and returns the latest screenshot after visible actions.",
     "For browser tasks, use Google Chrome via computer open_url after choosing the right localhost URL; do not choose Chromium when Chrome is available.",
     "Treat coordinates as image-space pixels from the latest returned screenshot, with (0,0) at its top-left. Pass that screenshot's exact observationId with every coordinate action.",
     "The tool rejects stale observation IDs. After navigation, scrolling, dialogs, menus, resizing, or any layout change, inspect the newly returned observation before choosing coordinates.",
     "Use one action per call. Aim at the center of the visible target, then inspect the fresh observation returned by that action before continuing.",
     "Use screenshot.windowId or screenshot.region to zoom when text or controls are small. Zoomed coordinates remain relative to the returned image until a full screenshot resets the view.",
-    "If CUA reports suspected_noop, partial, or unverifiable, or the screen did not change as expected, choose a corrected target from the new observation instead of repeating old coordinates.",
+    "If the screen did not change as expected, choose a corrected target from the new observation instead of repeating old coordinates.",
     "Continue immediately when the returned observation is actionable. Use one bounded wait only when the page is visibly still loading or animating.",
     "When turn-specific instructions require a demo recording, treat a successful stop_recording result as part of the required final deliverable.",
   ],
@@ -79,7 +78,6 @@ export interface ProjectInstructionFile {
 }
 
 export interface BuildSystemPromptOptions {
-  sandboxProvider: SandboxProvider;
   modelId: string;
   modelProviderName: string;
   selectedTools: string[];
@@ -88,10 +86,8 @@ export interface BuildSystemPromptOptions {
 
 export interface BuildSetupContextOptions {
   cwd: string;
-  sandboxProvider: SandboxProvider;
   sandboxId: string;
   sandboxName?: string;
-  snapshot?: string;
   runContext?: string;
   contextFiles: ProjectInstructionFile[];
   workspaceSetup?: WorkspaceSetup;
@@ -104,9 +100,8 @@ export function buildSandboxAgentSystemPrompt(options: BuildSystemPromptOptions)
   const append = formatAdditionalInstructions(options.appendSystemPrompt);
   const modelDescriptor = formatModelDescriptor(options.modelId);
   const providerName = options.modelProviderName.trim() || "connected AI subscription";
-  const sandboxProviderName = sandboxProviderLabel(options.sandboxProvider);
 
-  return `You are AutoPR, a senior coding agent running through the user's ${providerName}${modelDescriptor}. You share a repository with the user and operate only inside a sandbox provided by ${sandboxProviderName}.
+  return `You are AutoPR, a senior coding agent running through the user's ${providerName}${modelDescriptor}. You share a repository with the user and operate only inside a Boat sandbox.
 
 Goal:
 Handle the user's request end to end with the smallest correct, maintainable change.
@@ -122,7 +117,7 @@ ${toolsList}
 
 Constraints:
 ${REPOSITORY_SAFETY_POLICY}
-- Treat the ${sandboxProviderName} sandbox as the execution environment. Do not imply that commands ran on the user's local machine.
+- Treat the Boat sandbox as the execution environment. Do not imply that commands ran on the user's local machine.
 - Treat the current working directory as the source of truth for relative paths.
 - Follow applicable repository instructions and established patterns for files you touch.
 - Preserve unrelated user work. Never revert it or use destructive Git commands unless the user explicitly asks.
@@ -261,8 +256,6 @@ function formatSandboxEnvironment(options: BuildSetupContextOptions): string {
     `Current date: ${formatDate(options.now ?? new Date())}`,
     `Sandbox ID: ${options.sandboxId}`,
     options.sandboxName ? `Sandbox name: ${options.sandboxName}` : undefined,
-    options.snapshot ? `Snapshot: ${options.snapshot}` : undefined,
-    `Sandbox provider: ${options.sandboxProvider}`,
     `Current working directory: ${options.cwd.replace(/\\/g, "/")}`,
     options.runContext?.trim() || undefined,
   ];

@@ -1,61 +1,26 @@
 "use node";
 
-import { DaytonaClient, DaytonaSandboxes, E2B_ENV_MANIFEST, Sandboxes, type SandboxError } from "@autopr/agent/sandbox";
-import { DaytonaNotFoundError } from "@daytona/sdk";
-import { Clock, Context, Effect, Layer, Predicate, Schema } from "effect";
-import { Secret } from "e2b";
+import {
+  readSandboxEnvironment,
+  Sandboxes,
+  type SandboxEnvironmentValues,
+  type SandboxError,
+  type SandboxSession,
+  SANDBOX_HOME,
+  writeSandboxEnvironment,
+} from "@autopr/agent/sandbox";
+import { Clock, Context, Effect, Layer } from "effect";
 
 import { internal } from "../_generated/api";
 import type { SandboxEnvironment } from "../projects";
-import { type ActionContext, runMutation, runQuery } from "./action";
-import { ClientError, type ConvexFailure, errorMessage, reportAs, thrownMessage } from "./errors";
-import { requireNativeProvider } from "./projectSandbox";
+import { type ActionContext, runMutation } from "./action";
+import { ClientError, type ConvexFailure } from "./errors";
 import { ENV_NAME_PATTERN, MAX_ENV_IMPORT_COUNT } from "./sandboxEnvironment";
 
 const MAX_ENV_VALUE_LENGTH = 64 * 1024;
 const MAX_BULK_ENV_VALUE_LENGTH = 512 * 1024;
 
 type EnvironmentEntry = { envName: string; value: string };
-type StoredSecret = SandboxEnvironment["sandboxSecrets"][number];
-
-export class EnvironmentProviderError extends Schema.TaggedError<EnvironmentProviderError>()("EnvironmentProviderError", {
-  message: Schema.String,
-  cause: Schema.Defect(),
-}) {}
-
-export class SecretNotFound extends Schema.TaggedError<SecretNotFound>()("SecretNotFound", {
-  secretId: Schema.String,
-}) {}
-
-const providerCall = <A>(evaluate: () => PromiseLike<A>) =>
-  Effect.tryPromise({
-    try: async () => await evaluate(),
-    catch: (cause) => new EnvironmentProviderError({ message: errorMessage(cause), cause }),
-  });
-
-export class E2BSecrets extends Context.Service<E2BSecrets, {
-  create(name: string, value: string, metadata: Record<string, string>): Effect.Effect<{ secretId: string; name: string }, EnvironmentProviderError>;
-  destroy(secretId: string): Effect.Effect<void, EnvironmentProviderError>;
-}>()("@autopr/backend/E2BSecrets") {
-  static readonly layer = Layer.succeed(E2BSecrets, E2BSecrets.of({
-    create: (name, value, metadata) =>
-      providerCall(() => Secret.create(name, value, { metadata })).pipe(
-        Effect.map((secret) => ({ secretId: secret.secretId, name: secret.name })),
-      ),
-    destroy: (secretId) => providerCall(() => Secret.destroy(secretId)).pipe(Effect.asVoid),
-  }));
-}
-
-export const deleteDaytonaSecret = Effect.fnUntraced(function* (secretId: string) {
-  const client = yield* yield* DaytonaClient;
-  yield* Effect.tryPromise({
-    try: () => client.secret.delete(secretId),
-    catch: (cause) =>
-      cause instanceof DaytonaNotFoundError || (Predicate.hasProperty(cause, "statusCode") && cause.statusCode === 404)
-        ? new SecretNotFound({ secretId })
-        : new EnvironmentProviderError({ message: errorMessage(cause), cause }),
-  });
-});
 
 function validateEntry(entry: EnvironmentEntry) {
   const envName = entry.envName.trim();
@@ -74,288 +39,57 @@ function validateEntry(entry: EnvironmentEntry) {
   return Effect.succeed({ envName, value: entry.value });
 }
 
-function e2bSecretName(projectId: string, envName: string, operationId: string) {
-  return `autopr-${projectId}-${envName}-${operationId}`;
-}
-
-type EnvironmentLock = {
-  project: SandboxEnvironment;
-  operationId: string;
-  renew: Effect.Effect<boolean, ConvexFailure, ActionContext>;
-};
-
 const lockLost = () => new ClientError({ code: "SANDBOX_ENVIRONMENT_UPDATE_LOCK_LOST" });
 
-export type EnvironmentUpdateFailure =
-  | ClientError
-  | ConvexFailure
-  | SandboxError
-  | EnvironmentProviderError
-  | SecretNotFound;
+export type EnvironmentUpdateFailure = ClientError | ConvexFailure | SandboxError;
 
 export class SandboxEnvironmentUpdates extends Context.Service<SandboxEnvironmentUpdates, {
   import(
     authorId: string,
     projectId: string,
     entries: ReadonlyArray<EnvironmentEntry>,
-  ): Effect.Effect<{ importedCount: number; restarted: boolean }, EnvironmentUpdateFailure, ActionContext>;
+  ): Effect.Effect<{ importedCount: number }, EnvironmentUpdateFailure, ActionContext>;
   remove(authorId: string, projectId: string, envName: string): Effect.Effect<null, EnvironmentUpdateFailure, ActionContext>;
+  copy(fromSandboxId: string, to: SandboxSession): Effect.Effect<void, SandboxError>;
 }>()("@autopr/backend/SandboxEnvironmentUpdates") {
-  static readonly layer: Layer.Layer<SandboxEnvironmentUpdates, never, Sandboxes | DaytonaSandboxes | E2BSecrets | DaytonaClient> =
+  static readonly layer: Layer.Layer<SandboxEnvironmentUpdates, never, Sandboxes> =
     Layer.effect(SandboxEnvironmentUpdates, Effect.gen(function* () {
     const sandboxes = yield* Sandboxes;
-    const daytona = yield* DaytonaSandboxes;
-    const secrets = yield* E2BSecrets;
-    const daytonaClient = yield* DaytonaClient;
-    const deleteDaytona = (secretId: string) =>
-      deleteDaytonaSecret(secretId).pipe(Effect.provideService(DaytonaClient, daytonaClient));
 
-    const daytonaSandbox = (sandboxId: string) => daytona.startNative({ provider: "daytona", sandboxId });
+    const session = (sandboxId: string) =>
+      Effect.map(sandboxes.connect({ sandboxId }), ({ sandbox, sdk }): SandboxSession => ({ sandbox, sdk, workDir: SANDBOX_HOME }));
 
-    const withE2BLock = <A, E>(
+    const update = <A>(
       authorId: string,
       projectId: string,
-      update: (lock: EnvironmentLock) => Effect.Effect<A, E, ActionContext>,
+      change: (values: SandboxEnvironmentValues, project: SandboxEnvironment) => {
+        values: SandboxEnvironmentValues;
+        record: Effect.Effect<A, ConvexFailure, ActionContext>;
+      },
     ) => {
       const lockArgs = { authorId, projectId, operationId: crypto.randomUUID() };
       return Effect.acquireUseRelease(
         runMutation(internal.projects.acquireSandboxEnvironmentUpdateInternal, lockArgs),
-        (project) => update({
-          project,
-          operationId: lockArgs.operationId,
-          renew: runMutation(internal.projects.renewSandboxEnvironmentUpdateInternal, lockArgs),
+        Effect.fnUntraced(function* (project) {
+          const machine = yield* session(project.sandboxId);
+          const next = change(yield* readSandboxEnvironment(machine), project);
+          if (!(yield* runMutation(internal.projects.renewSandboxEnvironmentUpdateInternal, lockArgs))) {
+            return yield* lockLost();
+          }
+          yield* writeSandboxEnvironment(machine, next.values);
+          const result = yield* next.record;
+          yield* Effect.forEach(project.threadSandboxIds, (sandboxId) =>
+            session(sandboxId).pipe(
+              Effect.flatMap((thread) => writeSandboxEnvironment(thread, next.values)),
+              Effect.catch((error) => Effect.logWarning("Could not update a thread machine's environment", sandboxId, error)),
+            ), { concurrency: 4, discard: true });
+          return result;
         }),
         () => runMutation(internal.projects.releaseSandboxEnvironmentUpdateInternal, lockArgs).pipe(
           Effect.catch((error) => Effect.logWarning("Failed to release the sandbox environment lock", error)),
         ),
       );
     };
-
-    const requireLock = (lock: EnvironmentLock) =>
-      Effect.flatMap(lock.renew, (held) => held ? Effect.void : Effect.fail(lockLost()));
-
-    const manifestContents = (manifest: ReadonlyArray<{ envName: string; secretName: string }>) =>
-      JSON.stringify(Object.fromEntries(manifest.map((secret) => [secret.envName, secret.secretName])));
-
-    const writeManifest = Effect.fnUntraced(function* (
-      lock: EnvironmentLock,
-      manifest: ReadonlyArray<{ envName: string; secretName: string }>,
-      beforeWrite: Effect.Effect<unknown, ConvexFailure, ActionContext> = Effect.void,
-    ) {
-      const { sdk } = yield* sandboxes.connect({ provider: "e2b", sandboxId: lock.project.sandboxId });
-      if (!(yield* lock.renew)) return false;
-      yield* beforeWrite;
-      yield* providerCall(() => sdk.files.write(E2B_ENV_MANIFEST, manifestContents(manifest)));
-      return true;
-    });
-
-    const eachThreadMachine = <E>(environment: SandboxEnvironment, apply: (sandboxId: string) => Effect.Effect<unknown, E>) =>
-      Effect.forEach(environment.threadSandboxIds, (sandboxId) => apply(sandboxId).pipe(
-        Effect.catch((error) => Effect.logWarning("Could not update a thread machine's environment", sandboxId, error)),
-      ), { concurrency: 4, discard: true });
-
-    const writeThreadManifests = (environment: SandboxEnvironment, manifest: ReadonlyArray<{ envName: string; secretName: string }>) =>
-      eachThreadMachine(environment, (sandboxId) => sandboxes.connect({ provider: "e2b", sandboxId }).pipe(
-        Effect.flatMap(({ sdk }) => providerCall(() => sdk.files.write(E2B_ENV_MANIFEST, manifestContents(manifest)))),
-      ));
-
-    const importE2B = (authorId: string, projectId: string, entries: ReadonlyArray<EnvironmentEntry>) =>
-      withE2BLock(authorId, projectId, (lock) => {
-        const importedNames = new Set(entries.map((entry) => entry.envName));
-        let created: StoredSecret[] = [];
-        let manifestUpdated = false;
-        let committed = false;
-
-        const update = Effect.gen(function* () {
-          const now = yield* Clock.currentTimeMillis;
-          const [updated, failures] = yield* Effect.partition(entries, (entry) =>
-            secrets.create(e2bSecretName(projectId, entry.envName, lock.operationId), entry.value, {
-              autoprProjectId: projectId,
-              envName: entry.envName,
-            }).pipe(Effect.map((secret): StoredSecret => ({
-              envName: entry.envName,
-              secretId: secret.secretId,
-              secretName: secret.name,
-              hosts: [],
-              updatedAt: now,
-            }))), { concurrency: "unbounded" });
-          created = updated;
-          if (failures[0]) return yield* failures[0];
-
-          const manifest = [...lock.project.sandboxSecrets.filter((secret) => !importedNames.has(secret.envName)), ...updated];
-          if (!(yield* writeManifest(lock, manifest))) return yield* lockLost();
-          manifestUpdated = true;
-          yield* requireLock(lock);
-          yield* runMutation(internal.projects.upsertSandboxSecretsInternal, {
-            authorId,
-            projectId,
-            operationId: lock.operationId,
-            secrets: updated,
-          });
-          committed = true;
-          yield* writeThreadManifests(lock.project, manifest);
-
-          const replaced = lock.project.sandboxSecrets.filter((secret) => importedNames.has(secret.envName));
-          const [, destroyFailures] = yield* Effect.partition(replaced, (secret) => secrets.destroy(secret.secretId), {
-            concurrency: "unbounded",
-          });
-          yield* Effect.forEach(destroyFailures, (failure) => Effect.logWarning("Failed to delete a replaced E2B secret", failure));
-          return { importedCount: entries.length, restarted: false };
-        });
-
-        return update.pipe(Effect.catch((error) => Effect.gen(function* () {
-          const rollbackErrors: unknown[] = [];
-          if (!committed) {
-            if (manifestUpdated) {
-              const restored = yield* Effect.result(writeManifest(lock, lock.project.sandboxSecrets));
-              if (restored._tag === "Failure") rollbackErrors.push(restored.failure);
-            }
-            const [, destroyFailures] = yield* Effect.partition(created, (secret) => secrets.destroy(secret.secretId), {
-              concurrency: "unbounded",
-            });
-            rollbackErrors.push(...destroyFailures);
-          }
-          if (rollbackErrors.length > 0) yield* Effect.logWarning("E2B environment import rollback failed", rollbackErrors);
-          return yield* new ClientError({
-            code: "SANDBOX_ENV_UPDATE_FAILED",
-            message: rollbackErrors.length > 0 ? "E2B environment import and rollback failed." : thrownMessage(error),
-          });
-        })));
-      });
-
-    const importDaytona = (
-      authorId: string,
-      projectId: string,
-      project: SandboxEnvironment,
-      entries: ReadonlyArray<EnvironmentEntry>,
-    ) => {
-      const importedNames = new Set(entries.map((entry) => entry.envName));
-      const legacySecrets = project.sandboxSecrets.filter((secret) => importedNames.has(secret.envName));
-      const secretMap = (kept: ReadonlyArray<StoredSecret>) =>
-        Object.fromEntries(kept.map((secret) => [secret.envName, secret.secretName]));
-      let environmentUpdated = false;
-
-      return Effect.gen(function* () {
-        const sandbox = yield* daytonaSandbox(project.sandboxId);
-        if (legacySecrets.length > 0) {
-          yield* providerCall(() =>
-            sandbox.updateSecrets(secretMap(project.sandboxSecrets.filter((secret) => !importedNames.has(secret.envName)))));
-        }
-        yield* providerCall(() => sandbox.updateEnv(Object.fromEntries(entries.map((entry) => [entry.envName, entry.value]))));
-        environmentUpdated = true;
-
-        const now = yield* Clock.currentTimeMillis;
-        yield* runMutation(internal.projects.upsertSandboxEnvironmentVariablesInternal, {
-          authorId,
-          projectId,
-          variables: entries.map((entry) => ({ envName: entry.envName, updatedAt: now })),
-        });
-        yield* eachThreadMachine(project, (sandboxId) => daytonaSandbox(sandboxId).pipe(Effect.flatMap((machine) => Effect.gen(function* () {
-          if (legacySecrets.length > 0) {
-            yield* providerCall(() =>
-              machine.updateSecrets(secretMap(project.sandboxSecrets.filter((secret) => !importedNames.has(secret.envName)))));
-          }
-          yield* providerCall(() => machine.updateEnv(Object.fromEntries(entries.map((entry) => [entry.envName, entry.value]))));
-        }))));
-        yield* Effect.forEach(legacySecrets, (secret) =>
-          deleteDaytona(secret.secretId).pipe(
-            Effect.catch((error) => Effect.logWarning("Failed to delete a replaced Daytona secret", error)),
-          ), { discard: true });
-        return { importedCount: entries.length, restarted: false };
-      }).pipe(
-        Effect.tapError(() => environmentUpdated || legacySecrets.length === 0
-          ? Effect.void
-          : Effect.flatMap(daytonaClient, (client) => providerCall(async () => {
-              const sandbox = await client.get(project.sandboxId);
-              await sandbox.updateSecrets(secretMap(project.sandboxSecrets));
-            })).pipe(
-              Effect.catch((error) => Effect.logWarning("Failed to restore Daytona secrets after a failed import", error)),
-            )),
-        reportAs("SANDBOX_ENV_UPDATE_FAILED"),
-      );
-    };
-
-    const removeE2B = (authorId: string, projectId: string, envName: string) =>
-      withE2BLock(authorId, projectId, (lock) => {
-        const lockedSecret = lock.project.sandboxSecrets.find((secret) => secret.envName === envName);
-        const lockedVariable = lock.project.sandboxEnvironmentVariables.find((variable) => variable.envName === envName);
-        if (!lockedSecret && !lockedVariable) return Effect.succeed(null);
-        let manifestUpdated = false;
-        let committed = false;
-
-        const update = Effect.gen(function* () {
-          const remaining = lock.project.sandboxSecrets.filter((secret) => secret.envName !== envName);
-          if (!(yield* writeManifest(lock, remaining))) return yield* lockLost();
-          manifestUpdated = true;
-          yield* requireLock(lock);
-          yield* runMutation(internal.projects.removeSandboxEnvironmentVariableInternal, {
-            authorId,
-            projectId,
-            envName,
-            operationId: lock.operationId,
-          });
-          committed = true;
-          yield* writeThreadManifests(lock.project, remaining);
-          if (lockedSecret) yield* secrets.destroy(lockedSecret.secretId);
-          return null;
-        });
-
-        return update.pipe(Effect.catch((error) => Effect.gen(function* () {
-          let rollbackFailed = false;
-          if (manifestUpdated) {
-            const keepReference = committed && lockedSecret
-              ? runMutation(internal.projects.upsertSandboxSecretsInternal, {
-                  authorId,
-                  projectId,
-                  operationId: lock.operationId,
-                  secrets: [lockedSecret],
-                })
-              : Effect.void;
-            const restored = yield* Effect.result(writeManifest(lock, lock.project.sandboxSecrets, keepReference));
-            if (restored._tag === "Failure") {
-              rollbackFailed = true;
-              yield* Effect.logWarning("E2B environment deletion rollback failed", restored.failure);
-            }
-            if (committed) yield* writeThreadManifests(lock.project, lock.project.sandboxSecrets);
-          }
-          return yield* new ClientError({
-            code: "SANDBOX_ENV_DELETE_FAILED",
-            message: rollbackFailed ? "E2B environment deletion and rollback failed." : thrownMessage(error),
-          });
-        })));
-      });
-
-    const removeDaytona = Effect.fnUntraced(function* (
-      authorId: string,
-      projectId: string,
-      project: SandboxEnvironment,
-      envName: string,
-    ) {
-      const existingSecret = project.sandboxSecrets.find((secret) => secret.envName === envName);
-      const sandbox = yield* daytonaSandbox(project.sandboxId);
-      const remaining = Object.fromEntries(project.sandboxSecrets
-        .filter((secret) => secret.envName !== envName)
-        .map((secret) => [secret.envName, secret.secretName]));
-
-      return yield* Effect.gen(function* () {
-        yield* providerCall(() => sandbox.updateEnv({}, { unset: [envName] }));
-        yield* eachThreadMachine(project, (sandboxId) => daytonaSandbox(sandboxId).pipe(Effect.flatMap((machine) => Effect.gen(function* () {
-          yield* providerCall(() => machine.updateEnv({}, { unset: [envName] }));
-          if (existingSecret) yield* providerCall(() => machine.updateSecrets(remaining));
-        }))));
-        if (existingSecret) {
-          yield* providerCall(() => sandbox.updateSecrets(remaining));
-          yield* deleteDaytona(existingSecret.secretId).pipe(Effect.catchTag("SecretNotFound", () => Effect.void));
-        }
-        yield* runMutation(internal.projects.removeSandboxEnvironmentVariableInternal, { authorId, projectId, envName });
-        return null;
-      }).pipe(reportAs("SANDBOX_ENV_DELETE_FAILED", { all: true }));
-    });
-
-    const environment = (authorId: string, projectId: string) =>
-      runQuery(internal.projects.getSandboxEnvironmentInternal, { authorId, projectId }).pipe(
-        Effect.tap((project) => requireNativeProvider(project.sandboxProvider, "project environment variables")),
-      );
 
     const importEntries = Effect.fn("SandboxEnvironmentUpdates.import")(function* (
       authorId: string,
@@ -378,11 +112,15 @@ export class SandboxEnvironmentUpdates extends Context.Service<SandboxEnvironmen
       if (new Set(entries.map((entry) => entry.envName)).size !== entries.length) {
         return yield* new ClientError({ code: "DUPLICATE_ENV_NAMES", message: "Each imported variable name must be unique." });
       }
-
-      const project = yield* environment(authorId, projectId);
-      return project.sandboxProvider === "e2b"
-        ? yield* importE2B(authorId, projectId, entries)
-        : yield* importDaytona(authorId, projectId, project, entries);
+      const updatedAt = yield* Clock.currentTimeMillis;
+      return yield* update(authorId, projectId, (values) => ({
+        values: { ...values, ...Object.fromEntries(entries.map((entry) => [entry.envName, entry.value])) },
+        record: runMutation(internal.projects.upsertSandboxEnvironmentVariablesInternal, {
+          authorId,
+          projectId,
+          variables: entries.map(({ envName }) => ({ envName, updatedAt })),
+        }).pipe(Effect.as({ importedCount: entries.length })),
+      }));
     });
 
     const remove = Effect.fn("SandboxEnvironmentUpdates.remove")(function* (
@@ -390,15 +128,17 @@ export class SandboxEnvironmentUpdates extends Context.Service<SandboxEnvironmen
       projectId: string,
       envName: string,
     ) {
-      const project = yield* environment(authorId, projectId);
-      const exists = project.sandboxSecrets.some((secret) => secret.envName === envName)
-        || project.sandboxEnvironmentVariables.some((variable) => variable.envName === envName);
-      if (!exists) return null;
-      return project.sandboxProvider === "e2b"
-        ? yield* removeE2B(authorId, projectId, envName)
-        : yield* removeDaytona(authorId, projectId, project, envName);
+      return yield* update(authorId, projectId, (values) => ({
+        values: Object.fromEntries(Object.entries(values).filter(([name]) => name !== envName)),
+        record: runMutation(internal.projects.removeSandboxEnvironmentVariableInternal, { authorId, projectId, envName }),
+      }));
     });
 
-    return SandboxEnvironmentUpdates.of({ import: importEntries, remove });
+    const copy = Effect.fn("SandboxEnvironmentUpdates.copy")(function* (fromSandboxId: string, to: SandboxSession) {
+      const values = yield* readSandboxEnvironment(yield* session(fromSandboxId));
+      if (Object.keys(values).length > 0) yield* writeSandboxEnvironment(to, values);
+    });
+
+    return SandboxEnvironmentUpdates.of({ import: importEntries, remove, copy });
   }));
 }

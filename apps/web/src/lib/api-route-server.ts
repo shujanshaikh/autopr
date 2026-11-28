@@ -4,7 +4,6 @@ import { api } from "@autopr/backend/convex/_generated/api";
 import type { Doc } from "@autopr/backend/convex/_generated/dataModel";
 import { threadOwnsMachine, threadSandboxTarget } from "@autopr/backend/convex/lib/threadMachine";
 import { readyThreadWorktree } from "@autopr/backend/convex/lib/threadWorktree";
-import { resolvedSandboxProvider } from "@autopr/config/sandbox-providers";
 import { GrokOAuthError } from "@autopr/grok/core";
 import { Cause, Effect, Schema } from "effect";
 import { HttpServerRequest } from "effect/http";
@@ -129,13 +128,12 @@ export const loadThread = Effect.fn("loadThread")(function* (params: { projectId
 
 export interface ReadySandbox {
   readonly sandboxId: string;
-  readonly sandboxProvider: ReturnType<typeof resolvedSandboxProvider>;
 }
 
 export function readySandbox(project: Doc<"projects">): Effect.Effect<ReadySandbox, ApiError> {
   return project.sandboxStatus !== "ready" || !project.sandboxId
     ? Effect.fail(new ApiError({ status: 409, code: "PROJECT_SANDBOX_NOT_READY", message: "Project sandbox is not ready." }))
-    : Effect.succeed({ sandboxId: project.sandboxId, sandboxProvider: resolvedSandboxProvider(project.sandboxProvider) });
+    : Effect.succeed({ sandboxId: project.sandboxId });
 }
 
 export function threadSandbox(project: Doc<"projects">, thread: Doc<"threads">): Effect.Effect<ReadySandbox, ApiError> {

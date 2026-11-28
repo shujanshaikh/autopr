@@ -30,13 +30,13 @@ const worktree = "/home/.autopr/worktrees/autopr/thread-1";
 type Reply = { exitCode?: number; stdout?: string; stderr?: string };
 
 const refused = (operation: string) =>
-  Effect.fail(new SandboxError({ provider: "daytona", reason: new SandboxRefused({ message: `${operation} is not faked.` }) }));
+  Effect.fail(new SandboxError({ reason: new SandboxRefused({ message: `${operation} is not faked.` }) }));
 
 function fakeSandbox(reply: (command: string) => Reply = () => ({})) {
   const commands: Array<{ command: string; cwd: string }> = [];
   const uploaded = new Map<string, string>();
   const removed: Array<{ path: string; recursive?: boolean }> = [];
-  const deleted: Array<{ provider: string; sandboxId: string }> = [];
+  const deleted: string[] = [];
   let failRemove = false;
   const answer = (command: string, cwd: string) => {
     const bare = command.replace(/^(export [A-Za-z_]+='[^']*'; )+/, "");
@@ -56,13 +56,10 @@ function fakeSandbox(reply: (command: string) => Reply = () => ({})) {
       },
     },
   } as unknown as SdkSandboxHandle;
-  const handle = (provider: SandboxHandle["provider"] = "daytona"): SandboxHandle => ({
-    provider,
+  const handle = (): SandboxHandle => ({
     id: "sandbox-1",
     name: undefined,
-    snapshot: undefined,
     labels: {},
-    desktop: undefined,
     nativeShell: {
       exec: (command, options) => Effect.sync(() => answer(command, options?.cwd ?? "/")),
       writeFile: (path, contents) => Effect.promise(() => sdk.files.write(path, contents)),
@@ -73,22 +70,24 @@ function fakeSandbox(reply: (command: string) => Reply = () => ({})) {
   });
 
   const layer = (options: { connect?: boolean } = {}) => Layer.succeed(Sandboxes, Sandboxes.of({
-    fork: () => Effect.succeedNone,
-    snapshotCapable: () => Effect.succeed(false),
+    fork: () => refused("fork"),
     snapshot: () => refused("snapshot"),
     deleteSnapshot: () => refused("deleteSnapshot"),
     create: () => refused("create"),
     start: () => refused("start"),
     stop: () => refused("stop"),
     status: () => refused("status"),
-    inspect: (target) => Effect.succeed(handle(target.provider)),
-    delete: (target) => Effect.sync(() => {
-      deleted.push(target);
+    inspect: () => Effect.succeed(handle()),
+    delete: (sandboxId) => Effect.sync(() => {
+      deleted.push(sandboxId);
     }),
-    connect: (target) => options.connect === false
+    connect: () => options.connect === false
       ? refused("connect")
-      : Effect.succeed({ sandbox: handle(target.provider), sdk }),
+      : Effect.succeed({ sandbox: handle(), sdk }),
     session: () => refused("session"),
+    desktopUrl: () => refused("desktopUrl"),
+    hostPort: () => refused("hostPort"),
+    usage: () => refused("usage"),
   }));
   return {
     commands,
@@ -102,7 +101,7 @@ function fakeSandbox(reply: (command: string) => Reply = () => ({})) {
   };
 }
 
-const openWorktree = openSandboxRepo({ sandboxId: "sandbox-1", sandboxProvider: "daytona", path: worktree });
+const openWorktree = openSandboxRepo({ sandboxId: "sandbox-1", path: worktree });
 
 describe("sandbox commits", () => {
   it.effect("stages linked-worktree changes with the Git CLI inside the worktree", () => {
@@ -249,35 +248,34 @@ describe("passive reads", () => {
       return {};
     });
     return Effect.gen(function* () {
-      const repo = yield* openStartedSandboxRepo({ sandboxId: "sandbox-1", sandboxProvider: "e2b", path: worktree });
+      const repo = yield* openStartedSandboxRepo({ sandboxId: "sandbox-1", path: worktree });
       assert.deepStrictEqual(yield* inspectRepo(repo), { branch: "main", commitSha: "d".repeat(40), hasChanges: false });
     }).pipe(Effect.provide(sandbox.layer({ connect: false })));
   });
 });
 
 describe("project sandbox creation", () => {
-  const create = (repoName: string, sandboxProvider: "daytona" | "e2b") => createProjectSandbox({
+  const create = (repoName: string) => createProjectSandbox({
     projectId: "project-1",
     cloneUrl: `https://github.com/owner/${repoName}.git`,
     githubToken: Redacted.make("test-token"),
     branch: "main",
     repoName,
-    sandboxProvider,
   });
 
-  it.effect.each(["daytona", "e2b"] as const)("deletes the unbound %s sandbox when cloning fails", (sandboxProvider) => {
+  it.effect("deletes the unbound sandbox when cloning fails", () => {
     const sandbox = fakeSandbox((command) => command.startsWith("git clone") ? { exitCode: 128, stderr: "Repository not found" } : {});
     return Effect.gen(function* () {
-      const failure = yield* Effect.flip(create("repo", sandboxProvider));
+      const failure = yield* Effect.flip(create("repo"));
       assert.strictEqual(failure.message, "Could not clone the selected repository.");
-      assert.deepStrictEqual(sandbox.deleted, [{ provider: sandboxProvider, sandboxId: "sandbox-1" }]);
+      assert.deepStrictEqual(sandbox.deleted, ["sandbox-1"]);
     }).pipe(Effect.provide(sandbox.layer()));
   });
 
   it.effect("fails before creating a sandbox when the repository name has no usable characters", () => {
     const sandbox = fakeSandbox();
     return Effect.gen(function* () {
-      const failure = yield* Effect.flip(create("---", "daytona"));
+      const failure = yield* Effect.flip(create("---"));
       assert.strictEqual(failure.message, "Repository name resolved to an empty sandbox directory.");
       assert.deepStrictEqual(sandbox.commands, []);
     }).pipe(Effect.provide(sandbox.layer({ connect: false })));
@@ -316,7 +314,7 @@ describe("ephemeral Git credentials", () => {
     return Effect.gen(function* () {
       const repo = yield* openWorktree;
       const failure = yield* Effect.flip(repo.withGitAuth(Redacted.make("secret-token"), () =>
-        Effect.fail(new SandboxError({ provider: "daytona", reason: new SandboxProviderFailure({ message: "fetch failed" }) }))));
+        Effect.fail(new SandboxError({ reason: new SandboxProviderFailure({ message: "fetch failed" }) }))));
       assert.strictEqual(failure.message, "fetch failed");
       assert.strictEqual(sandbox.removed.length, 1);
     }).pipe(Effect.provide(sandbox.layer()));

@@ -1,4 +1,3 @@
-import { sandboxProviders } from "@autopr/config/sandbox-providers";
 import { api } from "@autopr/backend/convex/_generated/api";
 import { chat } from "@trigger.dev/sdk/ai";
 import { streamText, type UIMessage } from "ai";
@@ -48,7 +47,6 @@ const agentChatClientDataSchema = z.object({
   threadId: z.string().min(1),
   sandboxCacheKey: z.string().min(1),
   sandboxId: z.string().min(1).optional(),
-  sandboxProvider: z.enum(sandboxProviders),
   sandboxWorkDir: z.string().min(1),
   machineContext: z.string().optional(),
   repoUrl: z.string().min(1).optional(),

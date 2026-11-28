@@ -16,10 +16,8 @@
     "@autopr/config": "workspace:*",
     "@autopr/shared": "workspace:*",
     "@convex-dev/r2": "^0.10.1",
-    "@daytona/sdk": "0.205.0",
     "ai": "^7.0.183",
     "convex": "catalog:",
-    "e2b": "2.45.0",
     "effect": "catalog:"
   },
   "devDependencies": {

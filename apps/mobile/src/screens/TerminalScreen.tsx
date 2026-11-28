@@ -24,8 +24,14 @@ const WebView = TurboModuleRegistry.get("RNCWebViewModule")
   ? (require("react-native-webview").WebView as WebViewComponent)
   : undefined;
 
-const TERMINAL_URL_REFRESH_SAFETY_SECONDS = 10;
 const TERMINAL_OPEN_TIMEOUT_MS = 30_000;
+
+function terminalPageUrl(websocketUrl: string) {
+  const url = new URL(websocketUrl);
+  url.protocol = "https:";
+  url.pathname = "/";
+  return url.toString();
+}
 
 export function TerminalScreen({ route }: Props) {
   const { projectId, threadId, title } = route.params;
@@ -36,7 +42,6 @@ export function TerminalScreen({ route }: Props) {
   const [error, setError] = useState<string>();
   const [connectionAttempt, setConnectionAttempt] = useState(0);
   const [openingBrowser, setOpeningBrowser] = useState(false);
-  const [previewExpiresAt, setPreviewExpiresAt] = useState<number>();
   const openTimeoutRef = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
   const previewOrigin = useMemo(() => {
     if (!previewUrl) return undefined;
@@ -51,7 +56,6 @@ export function TerminalScreen({ route }: Props) {
     setPreviewUrl(undefined);
     setLoading(true);
     setError(undefined);
-    setPreviewExpiresAt(undefined);
     setConnectionAttempt((attempt) => attempt + 1);
   }, []);
 
@@ -79,16 +83,11 @@ export function TerminalScreen({ route }: Props) {
     void getTerminalPreview({ projectId, threadId })
       .then((preview) => {
         if (!active) return;
-        setPreviewUrl(preview.url);
+        setPreviewUrl(terminalPageUrl(preview.websocketUrl));
         if (!WebView) {
           clearOpenTimeout();
           setLoading(false);
         }
-        const refreshAfterSeconds = Math.max(
-          1,
-          preview.expiresInSeconds - TERMINAL_URL_REFRESH_SAFETY_SECONDS,
-        );
-        setPreviewExpiresAt(Date.now() + refreshAfterSeconds * 1_000);
       })
       .catch((cause) => {
         if (!active) return;
@@ -102,19 +101,6 @@ export function TerminalScreen({ route }: Props) {
       clearOpenTimeout();
     };
   }, [clearOpenTimeout, connectionAttempt, getTerminalPreview, projectId, threadId]);
-
-  useEffect(() => {
-    let refreshTimer: ReturnType<typeof setTimeout> | undefined;
-    if (previewExpiresAt !== undefined) {
-      refreshTimer = setTimeout(() => {
-        setLoading(true);
-        setConnectionAttempt((attempt) => attempt + 1);
-      }, Math.max(0, previewExpiresAt - Date.now()));
-    }
-    return () => {
-      if (refreshTimer) clearTimeout(refreshTimer);
-    };
-  }, [previewExpiresAt]);
 
   const openTerminalInBrowser = useCallback(async () => {
     if (!previewUrl || openingBrowser) return;

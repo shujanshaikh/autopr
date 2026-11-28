@@ -4,7 +4,6 @@ import {
   sandboxCommandOutput,
   sandboxCommandStdout,
   sandboxCommandText,
-  readyTerminalPort,
 } from "./sandboxCommandOutput";
 
 describe("sandbox command output", () => {
@@ -40,31 +39,5 @@ describe("sandbox command output", () => {
     expect(sandboxCommandOutput({ stdout: "fatal: invalid ref", stderr: "invalid ref" })).toBe(
       "fatal: invalid ref\ninvalid ref",
     );
-  });
-});
-
-describe("terminal preview readiness", () => {
-  it("accepts E2B's stdout marker when no exit code is available", () => {
-    expect(readyTerminalPort({
-      stdout: "AUTOPR_TERMINAL_PORT=39834\n",
-    }, 39834)).toBe(39834);
-  });
-
-  it("accepts the marker in combined output", () => {
-    expect(readyTerminalPort({
-      output: "AUTOPR_TERMINAL_PORT=39725\n",
-    }, 39725)).toBe(39725);
-  });
-
-  it("does not accept a marker for a different port", () => {
-    expect(readyTerminalPort({
-      stdout: "AUTOPR_TERMINAL_PORT=32697\n",
-    }, 39834)).toBeUndefined();
-  });
-
-  it("does not treat stderr as a readiness marker", () => {
-    expect(readyTerminalPort({
-      stderr: "AUTOPR_TERMINAL_PORT=39834\n",
-    }, 39834)).toBeUndefined();
   });
 });

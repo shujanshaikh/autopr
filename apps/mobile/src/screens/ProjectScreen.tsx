@@ -48,7 +48,6 @@ import {
   formatReasoningEffort,
 } from "@autopr/backend/convex/lib/codexModels";
 import type { RootStackParamList } from "../types";
-import { sandboxProviderLabel } from "@autopr/config/sandbox-providers";
 import { promptFilePart, type PromptFilePart } from "@autopr/shared/prompt-file-part";
 import { formatRelativeTime } from "@autopr/shared/relative-time";
 import { isThreadSettled } from "@autopr/shared/thread-settled";
@@ -106,7 +105,6 @@ export function ProjectScreen({ navigation, route }: Props) {
   const theme = useAppTheme();
   const appRuntime = useAppRuntime();
   const project = useQuery(api.projects.get, { projectId });
-  const sandboxProviderName = sandboxProviderLabel(project?.sandboxProvider);
   const threads = useQuery(api.threads.listByProject, { projectId });
   const createThread = useMutation(api.threads.create);
   const setSettlement = useMutation(api.threads.setSettlement);
@@ -290,9 +288,7 @@ export function ProjectScreen({ navigation, route }: Props) {
       }
     : running
       ? { label: "Sandbox running", tone: theme.success }
-      : project.sandboxRuntimeStatus === "archived"
-        ? { label: "Sandbox archived", tone: theme.warning }
-        : { label: "Sandbox stopped", tone: theme.faint };
+      : { label: "Sandbox stopped", tone: theme.faint };
   const runtimeAction = runtimeBusy
     ? running ? "Stopping…" : "Starting…"
     : running ? "Stop" : "Start";
@@ -564,7 +560,7 @@ export function ProjectScreen({ navigation, route }: Props) {
           label="Delete project"
           onPress={() => Alert.alert(
             `Delete ${project.repoFullName}?`,
-            `The ${sandboxProviderName} sandbox, conversations, and project record will be removed.`,
+            "The Boat sandbox, conversations, and project record will be removed.",
             [
               { text: "Cancel", style: "cancel" },
               {

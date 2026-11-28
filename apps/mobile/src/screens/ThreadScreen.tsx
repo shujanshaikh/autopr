@@ -1,7 +1,6 @@
 import { api } from "@autopr/backend/convex/_generated/api";
 import { threadSandboxRuntimeStatus } from "@autopr/backend/convex/lib/threadMachine";
 import { DEFAULT_THREAD_TITLE } from "@autopr/backend/convex/lib/threadWorktree";
-import { isNativeSandboxProvider } from "@autopr/config/sandbox-providers";
 import { promptFilePart, type PromptFilePart } from "@autopr/shared/prompt-file-part";
 import type { RunStreamError } from "@autopr/shared/run-stream";
 import { useUploadFile } from "@convex-dev/r2/react";
@@ -1006,7 +1005,7 @@ export function ThreadScreen({ navigation, route }: Props) {
                     void toggleDemo();
                   },
                 }] : []),
-                ...(isNativeSandboxProvider(project?.sandboxProvider) ? [{
+                {
                   key: "environment",
                   title: "Environment variables",
                   subtitle: "Review and rotate the values mounted in this sandbox",
@@ -1024,7 +1023,7 @@ export function ThreadScreen({ navigation, route }: Props) {
                     setToolsVisible(false);
                     navigation.navigate("Terminal", { projectId, threadId, title: thread?.title });
                   },
-                }] : []),
+                },
                 {
                   key: "refresh",
                   title: "Refresh Git status",

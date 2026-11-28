@@ -1,6 +1,6 @@
 import "@tanstack/react-start/server-only";
 
-import { keepSandboxAwake, Sandboxes, sandboxDefaultWorkDir, shellQuote } from "@autopr/agent/sandbox";
+import { keepSandboxAwake, SANDBOX_HOME, Sandboxes, shellQuote } from "@autopr/agent/sandbox";
 import { api } from "@autopr/backend/convex/_generated/api";
 import type { Doc } from "@autopr/backend/convex/_generated/dataModel";
 import { setupSnapshotStale, threadMachineContext, threadOwnsMachine, threadSandboxTarget } from "@autopr/backend/convex/lib/threadMachine";
@@ -92,10 +92,10 @@ const pullRequestStartingPoint = Effect.fnUntraced(function* (project: Doc<"proj
 });
 
 const checkoutThreadBranch = Effect.fnUntraced(function* (project: Doc<"projects">, thread: Doc<"threads">, claim: Claim) {
-  const { sandbox } = yield* Sandboxes.use((sandboxes) => sandboxes.connect({ provider: claim.sandboxProvider, sandboxId: claim.sandboxId }));
+  const { sandbox } = yield* Sandboxes.use((sandboxes) => sandboxes.connect({ sandboxId: claim.sandboxId }));
   yield* keepSandboxAwake(sandbox);
-  const repo = yield* openSandboxRepo({ sandboxId: claim.sandboxId, sandboxProvider: claim.sandboxProvider, path: claim.worktreePath });
-  const parent = claim.worktreePath.slice(0, claim.worktreePath.lastIndexOf("/")) || sandboxDefaultWorkDir(claim.sandboxProvider);
+  const repo = yield* openSandboxRepo({ sandboxId: claim.sandboxId, path: claim.worktreePath });
+  const parent = claim.worktreePath.slice(0, claim.worktreePath.lastIndexOf("/")) || SANDBOX_HOME;
   const { baseBranch, featureBranch } = claim;
   const token = yield* repositoryToken(project.repoFullName);
 
@@ -142,7 +142,6 @@ const checkoutThreadBranch = Effect.fnUntraced(function* (project: Doc<"projects
 
 const requestSetupSnapshot = Effect.fnUntraced(function* (project: Doc<"projects">, repo: SandboxRepo, claim: Claim) {
   if (claim.baseBranch !== project.defaultBranch) return;
-  if (!(yield* Sandboxes.use((sandboxes) => sandboxes.snapshotCapable(claim.sandboxProvider)))) return;
   const setupHash = yield* setupScriptHash(repo, claim.baseBranch);
   if (!setupSnapshotStale(project, setupHash, yield* Clock.currentTimeMillis)) return;
   const auth = yield* WorkOSSession.use((session) => session.requireAuth);
@@ -153,7 +152,7 @@ const requestSetupSnapshot = Effect.fnUntraced(function* (project: Doc<"projects
     baseBranch: claim.baseBranch,
   }, {
     idempotencyKey: await idempotencyKeys.create(
-      ["setup-snapshot", project.projectId, claim.sandboxProvider, setupHash, project.setupSnapshot?.snapshotId ?? "none"],
+      ["setup-snapshot", project.projectId, setupHash, project.setupSnapshot?.snapshotId ?? "none"],
       { scope: "global" },
     ),
     idempotencyKeyTTL: "1h",

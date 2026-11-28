@@ -106,13 +106,13 @@ describe("persistedThreadWorkspace", () => {
       worktreeStatus: "ready" as const,
       baseBranch: "main",
       featureBranch: "autopr/fix-rate-limit",
-      worktreePath: "/home/daytona/widget",
+      worktreePath: "/home/user/widget",
       headSha: "abc123",
     };
     expect(persistedThreadWorkspace({ ...ready, sandboxId: "thread-machine" })).toMatchObject({
       workspaceMode: "worktree",
       featureBranch: "autopr/fix-rate-limit",
-      worktreePath: "/home/daytona/widget",
+      worktreePath: "/home/user/widget",
     });
     expect(persistedThreadWorkspace(ready)).toBeNull();
   });
@@ -123,7 +123,7 @@ describe("persistedThreadWorkspace", () => {
       worktreeStatus: "pending",
       baseBranch: "main",
       featureBranch: "autopr/new-thread",
-      worktreePath: "/home/daytona/widget",
+      worktreePath: "/home/user/widget",
       sandboxId: "thread-machine",
     })).toBeNull();
   });

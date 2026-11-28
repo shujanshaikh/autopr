@@ -23,9 +23,9 @@ describe("parseSandboxToolText", () => {
   it("reads the status, exit code, cwd, and body of a run", () => {
     expect(
       parseSandboxToolText({
-        text: "OK exit=0 1.2s cwd=/home/daytona/repo\noutput:\nall tests passed\n",
+        text: "OK exit=0 1.2s cwd=/home/user/repo\noutput:\nall tests passed\n",
       }),
-    ).toEqual({ ok: true, exitCode: 0, cwd: "/home/daytona/repo", body: "all tests passed" });
+    ).toEqual({ ok: true, exitCode: 0, cwd: "/home/user/repo", body: "all tests passed" });
   });
 
   it("drops read_file and truncated-run metadata lines", () => {

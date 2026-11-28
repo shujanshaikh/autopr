@@ -55,7 +55,7 @@ export function parseWorkspaceSetup(result: { exitCode?: number | null; stdout: 
 }
 
 export const runWorkspaceSetup = Effect.fn("runWorkspaceSetup")(function* (session: SandboxSession) {
-  const result = yield* sdkCall(session.provider, session.sandbox.id, () => session.sdk.run(SETUP_COMMAND, {
+  const result = yield* sdkCall(session.sandbox.id, () => session.sdk.run(SETUP_COMMAND, {
     cwd: session.workDir,
     timeoutMs: (SETUP_TIMEOUT_SECONDS + 60) * 1_000,
     maxOutputBytes: 64 * 1024,

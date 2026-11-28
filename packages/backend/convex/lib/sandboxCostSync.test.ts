@@ -1,104 +1,49 @@
-import { SandboxError, SandboxProviderFailure } from "@autopr/agent/sandbox";
+import { SandboxError, SandboxNotFound, SandboxProviderFailure } from "@autopr/agent/sandbox";
 import { describe, expect, it } from "@effect/vitest";
-import { Effect, Layer, Option } from "effect";
+import { Effect, Layer } from "effect";
 
-import { actionContext, fakeActionCtx, fakeE2BSandboxes, fakeHttpClient, mutationNames, testConfig } from "./effect.test-helper";
-import { E2BLifecycleEvents } from "./e2bUsage";
-import { DaytonaAnalytics, SandboxCostSync } from "./sandboxCostSync";
+import { actionContext, fakeActionCtx, fakeSandboxes, mutationNames } from "./effect.test-helper";
+import { SandboxCostSync } from "./sandboxCostSync";
 
-function setup(options: {
-  row: Record<string, unknown>;
-  info?: Parameters<typeof fakeE2BSandboxes>[0];
-  respond?: (url: URL) => Response;
-  env?: Record<string, string>;
-}) {
-  const ctx = fakeActionCtx((name) => name === "sandboxCosts:getBySandboxIdInternal" ? options.row : true);
-  const providers = Layer.mergeAll(
-    fakeE2BSandboxes(options.info ?? (() => Effect.succeedNone)),
-    E2BLifecycleEvents.layer,
-    DaytonaAnalytics.layer,
-  ).pipe(
-    Layer.provide(fakeHttpClient(options.respond ?? (() => Response.json([])))),
-    Layer.provide(testConfig({ E2B_API_KEY: "test-key", ...options.env })),
+function setup(row: Record<string, unknown>, usage: () => Effect.Effect<{ seconds: number; dollars: number; running: boolean }, SandboxError>) {
+  const ctx = fakeActionCtx((name) => name === "sandboxCosts:getBySandboxIdInternal" ? row : null);
+  const layer = SandboxCostSync.layer.pipe(
+    Layer.provide(fakeSandboxes({ overrides: { usage } }).layer),
+    Layer.provideMerge(actionContext(ctx)),
   );
-  const layer = SandboxCostSync.layer.pipe(Layer.provide(providers), Layer.provideMerge(actionContext(ctx)));
-  const sync = (finalize = false) =>
-    SandboxCostSync.use((costs) => costs.syncOne("sandbox-1", finalize)).pipe(Effect.provide(layer));
-  return { ctx, sync };
+  const sync = (finalize = false) => SandboxCostSync.use((costs) => costs.syncOne("sandbox-1", finalize)).pipe(Effect.provide(layer));
+  return { ctx, sync, args: () => ctx.runMutation.mock.calls[0]![1]! };
 }
 
-const mutationArgs = (ctx: ReturnType<typeof fakeActionCtx>) => ctx.runMutation.mock.calls[0]![1]!;
+const failure = (reason: SandboxError["reason"]) => Effect.fail(new SandboxError({ sandboxId: "sandbox-1", reason }));
 
-describe("E2B cost sync provider failures", () => {
-  it.effect("records a deleted sandbox as usage history, not a sync failure", () => Effect.gen(function* () {
-    const { ctx, sync } = setup({ row: { sandboxId: "sandbox-1", sandboxProvider: "e2b", status: "active" } });
-    yield* sync();
-    expect(mutationNames(ctx)).toEqual(["sandboxCosts:recordE2BUsageInternal"]);
-    expect(mutationArgs(ctx)).toMatchObject({ snapshot: null, events: [] });
+describe("Boat cost sync", () => {
+  it.effect("records the sandbox's billed total from Boat", () => Effect.gen(function* () {
+    const { ctx, sync, args } = setup({ sandboxId: "sandbox-1", status: "active" }, () =>
+      Effect.succeed({ seconds: 600, dollars: 0.006, running: true }));
+    expect(yield* sync()).toBe(true);
+    expect(mutationNames(ctx)).toEqual(["sandboxCosts:recordSyncSuccessInternal"]);
+    expect(args()).toEqual({ sandboxId: "sandbox-1", totalPrice: 0.006, finalize: false });
+  }));
+
+  it.effect("finalizes at the last known total once Boat no longer has the sandbox", () => Effect.gen(function* () {
+    const { sync, args } = setup({ sandboxId: "sandbox-1", status: "active", latestTotalPrice: 0.2 }, () =>
+      failure(new SandboxNotFound({ message: "not found" })));
+    expect(yield* sync()).toBe(true);
+    expect(args()).toEqual({ sandboxId: "sandbox-1", totalPrice: 0.2, finalize: true });
   }));
 
   it.effect("records a provider error as a sync failure", () => Effect.gen(function* () {
-    const { ctx, sync } = setup({
-      row: { sandboxId: "sandbox-1", sandboxProvider: "e2b", status: "active" },
-      info: () => Effect.fail(new SandboxError({
-        provider: "e2b",
-        reason: new SandboxProviderFailure({ message: "E2B request failed (500)" }),
-      })),
-    });
+    const { ctx, sync, args } = setup({ sandboxId: "sandbox-1", status: "active" }, () =>
+      failure(new SandboxProviderFailure({ message: "Boat request failed (500)" })));
     expect(yield* sync()).toBe(false);
     expect(mutationNames(ctx)).toEqual(["sandboxCosts:recordSyncFailureInternal"]);
-    expect(mutationArgs(ctx).error).toContain("500");
-  }));
-
-  it.effect("records the live metering snapshot", () => Effect.gen(function* () {
-    const { ctx, sync } = setup({
-      row: { sandboxId: "sandbox-1", sandboxProvider: "e2b", status: "active" },
-      info: () => Effect.succeed(Option.some({
-        cpuCount: 2,
-        memoryMB: 512,
-        startedAt: new Date(1_000),
-        endAt: new Date(2_000),
-        state: "running",
-      } as never)),
-    });
-    yield* sync();
-    expect(mutationArgs(ctx).snapshot).toEqual({ cpuCount: 2, memoryMB: 512, startedAt: 1_000, endAt: 2_000, running: true });
-  }));
-});
-
-describe("Daytona cost sync", () => {
-  const row = { sandboxId: "sandbox-1", sandboxProvider: "daytona", status: "active", sandboxCreatedAt: 0 };
-  const analyticsEnv = {
-    DAYTONA_ANALYTICS_API_URL: "https://analytics.test/api",
-    DAYTONA_ORGANIZATION_ID: "org 1",
-    DAYTONA_API_KEY: "daytona-key",
-  };
-
-  it.effect("reads the sandbox's total from a keyed payload", () => Effect.gen(function* () {
-    const urls: URL[] = [];
-    const { ctx, sync } = setup({
-      row,
-      env: analyticsEnv,
-      respond: (url) => {
-        urls.push(url);
-        return Response.json({ items: [{ sandbox_id: "other", total_price: 9 }, { sandbox_id: "sandbox-1", total_price: 1.5 }] });
-      },
-    });
-    expect(yield* sync()).toBe(true);
-    expect(urls[0]!.pathname).toBe("/api/organization/org%201/usage/sandbox");
-    expect(urls[0]!.searchParams.get("from")).toBe("1970-01-01T00:00:00.000Z");
-    expect(mutationNames(ctx)).toEqual(["sandboxCosts:recordSyncSuccessInternal"]);
-    expect(mutationArgs(ctx)).toMatchObject({ totalPrice: 1.5, finalize: false });
-  }));
-
-  it.effect("records missing analytics settings as a sync failure", () => Effect.gen(function* () {
-    const { ctx, sync } = setup({ row });
-    expect(yield* sync()).toBe(false);
-    expect(mutationArgs(ctx).error).toContain("DAYTONA_ANALYTICS_API_URL");
+    expect(args().error).toContain("500");
   }));
 
   it.effect("skips a row that is not due for this kind of sync", () => Effect.gen(function* () {
-    const { ctx, sync } = setup({ row: { ...row, status: "pending_finalization" } });
+    const { ctx, sync } = setup({ sandboxId: "sandbox-1", status: "pending_finalization" }, () =>
+      Effect.succeed({ seconds: 1, dollars: 1, running: false }));
     expect(yield* sync()).toBe(false);
     expect(ctx.runMutation).not.toHaveBeenCalled();
   }));

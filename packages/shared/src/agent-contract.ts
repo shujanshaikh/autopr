@@ -16,7 +16,7 @@ export type AgentToolName = (typeof AGENT_TOOL_NAMES)[number];
 
 export const COMPUTER_METADATA_PREFIX = "AUTOPR_COMPUTER_METADATA ";
 
-export const DEMO_RECORDING_TYPE = "daytona_recording";
+export const DEMO_RECORDING_TYPE = "demo_recording";
 
 const lenient = <S extends Schema.Top>(schema: S) =>
   Schema.optionalKey(schema).pipe(Schema.catchDecoding(() => Effect.succeedNone));

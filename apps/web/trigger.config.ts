@@ -8,7 +8,7 @@ export default defineConfig({
   machine: "small-1x",
   maxDuration: 3_600,
   build: {
-    external: ["@daytona/sdk", "busboy", "e2b", "form-data", "sharp"],
+    external: ["sharp"],
   },
   retries: {
     enabledInDev: false,

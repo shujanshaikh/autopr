@@ -6,8 +6,8 @@ Non-obvious architectural, protocol, security, platform, and operational decisio
 
 | ADR | Topic |
 | --- | --- |
-| [0001](0001-sandbox-providers-and-lifecycle.md) | Sandbox Providers, Isolation, and Lifecycle |
-| [0002](0002-desktop-cua-and-preview-gateways.md) | Desktop CUA, VNC Recovery, and Preview Gateways |
+| [0001](0001-boat-sandboxes-and-lifecycle.md) | Boat Sandboxes, Isolation, and Lifecycle |
+| [0002](0002-desktop-computer-use-and-terminal.md) | Desktop, Computer Use, Recordings, and Terminal |
 | [0003](0003-agent-runtime-streaming-and-compaction.md) | Agent Runtime, Durable Streaming, Tools, and Compaction |
 | [0004](0004-provider-auth-vault-and-codex-grok.md) | Provider Auth, WorkOS Vault, Codex, and Grok Protocols |
 | [0005](0005-git-worktrees-and-pull-request-workflows.md) | Git Worktrees, Phased Workflows, and Pull Requests |

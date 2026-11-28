@@ -15,13 +15,12 @@ import { Check, ClipboardPaste, Eye, EyeOff, KeyRound, Loader2, Pencil, Plus, Sh
 import { useMemo, useState, type ClipboardEvent, type FormEvent } from "react";
 
 import { hasEnvAssignmentLine, validateEnvImport } from "@autopr/shared/env-file";
-import { isNativeSandboxProvider, sandboxProviderLabel } from "@autopr/config/sandbox-providers";
 
-type DaytonaEnvironmentViewProps = {
+type SandboxEnvironmentViewProps = {
   projectId: string;
 };
 
-type DaytonaEnvironmentDialogProps = DaytonaEnvironmentViewProps & {
+type SandboxEnvironmentDialogProps = SandboxEnvironmentViewProps & {
   disabled?: boolean;
 };
 
@@ -40,36 +39,14 @@ function actionError(error: unknown, fallback: string): string {
   return error instanceof Error && error.message ? error.message : fallback;
 }
 
-export function DaytonaEnvironmentView({ projectId }: DaytonaEnvironmentViewProps) {
+export function SandboxEnvironmentView({ projectId }: SandboxEnvironmentViewProps) {
   const project = useQuery(api.projects.get, { projectId });
-  const sandboxProviderName = sandboxProviderLabel(project?.sandboxProvider);
   const importEnvironmentVariables = useAction(api.projectActions.importSandboxEnvironmentVariables);
   const removeEnvironmentVariable = useAction(api.projectActions.removeSandboxEnvironmentVariable);
-  const variables = useMemo(() => {
-    const environmentVariables = (project?.sandboxEnvironmentVariables ?? []).map((variable) => ({
-      ...variable,
-      legacyPlaceholder: false,
-    }));
-    const environmentNames = new Set(environmentVariables.map((variable) => variable.envName));
-    const legacyVariables = (project?.sandboxSecrets ?? []).reduce<Array<{
-      envName: string;
-      updatedAt: number;
-      legacyPlaceholder: boolean;
-    }>>((result, secret) => {
-      if (!environmentNames.has(secret.envName)) {
-        result.push({
-          envName: secret.envName,
-          updatedAt: secret.updatedAt,
-          legacyPlaceholder: true,
-        });
-      }
-      return result;
-    }, []);
-    return [
-      ...environmentVariables,
-      ...legacyVariables,
-    ].sort((left, right) => left.envName.localeCompare(right.envName));
-  }, [project?.sandboxEnvironmentVariables, project?.sandboxSecrets]);
+  const variables = useMemo(
+    () => [...(project?.sandboxEnvironmentVariables ?? [])].sort((left, right) => left.envName.localeCompare(right.envName)),
+    [project?.sandboxEnvironmentVariables],
+  );
   const [draftVariables, setDraftVariables] = useState<DraftEnvironmentVariable[]>(() => [emptyDraftVariable()]);
   const [visibleValueIds, setVisibleValueIds] = useState<Set<string>>(() => new Set());
   const [saving, setSaving] = useState(false);
@@ -177,7 +154,7 @@ export function DaytonaEnvironmentView({ projectId }: DaytonaEnvironmentViewProp
       setDraftVariables([emptyDraftVariable()]);
       setVisibleValueIds(new Set());
       setNotice(
-        `${result.importedCount} ${result.importedCount === 1 ? "variable" : "variables"} saved.${result.restarted ? ` ${sandboxProviderName} restarted the sandbox so new processes can read them.` : " Start a new terminal or restart the app process to read the updates."}`,
+        `${result.importedCount} ${result.importedCount === 1 ? "variable" : "variables"} saved. Start a new terminal or restart the app process to read the updates.`,
       );
     } catch (saveError) {
       setError(actionError(saveError, "Could not save the environment variables."));
@@ -193,23 +170,13 @@ export function DaytonaEnvironmentView({ projectId }: DaytonaEnvironmentViewProp
     try {
       await removeEnvironmentVariable({ projectId, envName: name });
       setConfirmRemoveName(undefined);
-      setNotice(`${name} was detached from the sandbox and deleted from ${sandboxProviderName}.`);
+      setNotice(`${name} was removed from the sandbox.`);
     } catch (removeError) {
       setError(actionError(removeError, "Could not remove the sandbox secret."));
     } finally {
       setRemovingName(undefined);
     }
   };
-
-  if (project && !isNativeSandboxProvider(project.sandboxProvider)) {
-    return (
-      <div className="grid min-h-0 flex-1 place-items-center bg-background px-6 text-center">
-        <p className="max-w-[420px] text-[13px] leading-relaxed text-muted-foreground">
-          {sandboxProviderName} sandboxes do not support project environment variables yet.
-        </p>
-      </div>
-    );
-  }
 
   return (
     <div className="minimal-scrollbar min-h-0 flex-1 overflow-auto bg-background">
@@ -342,7 +309,7 @@ export function DaytonaEnvironmentView({ projectId }: DaytonaEnvironmentViewProp
             <div className="flex flex-wrap items-center justify-between gap-3 pt-1">
               <p className="flex items-center gap-1.5 text-[11px] text-muted-foreground">
                 <ShieldCheck className="size-3.5" aria-hidden="true" />
-                Values are stored in the {sandboxProviderName} sandbox environment, not the AutoPR database.
+                Values are stored in the Boat sandbox, not the AutoPR database.
               </p>
               <Button type="submit" size="sm" disabled={saving} className="h-8 gap-1.5 px-3">
                 {saving ? <Loader2 className="size-3.5 animate-spin" aria-hidden="true" /> : null}
@@ -380,7 +347,7 @@ export function DaytonaEnvironmentView({ projectId }: DaytonaEnvironmentViewProp
                         <span className="select-none text-muted-foreground/45" aria-label="Secret value hidden">••••••••</span>
                       </div>
                       <p className="mt-1 truncate font-mono text-[10px] text-muted-foreground">
-                        {variable.legacyPlaceholder ? "Placeholder only · re-enter value to enable" : "Available to new sandbox processes"}
+                        Available to new sandbox processes
                       </p>
                     </div>
                     <div className="flex items-center gap-1.5">
@@ -415,12 +382,9 @@ export function DaytonaEnvironmentView({ projectId }: DaytonaEnvironmentViewProp
   );
 }
 
-export function DaytonaEnvironmentDialog({ projectId, disabled = false }: DaytonaEnvironmentDialogProps) {
+export function SandboxEnvironmentDialog({ projectId, disabled = false }: SandboxEnvironmentDialogProps) {
   const project = useQuery(api.projects.get, { projectId });
-  const secretCount = new Set([
-    ...(project?.sandboxEnvironmentVariables ?? []).map((variable) => variable.envName),
-    ...(project?.sandboxSecrets ?? []).map((secret) => secret.envName),
-  ]).size;
+  const secretCount = project?.sandboxEnvironmentVariables?.length ?? 0;
 
   return (
     <Dialog>
@@ -438,7 +402,7 @@ export function DaytonaEnvironmentDialog({ projectId, disabled = false }: Dayton
         <DialogTitle className="sr-only">Sandbox environment</DialogTitle>
         <DialogDescription className="sr-only">Add, update, or delete environment variables available to this project sandbox.</DialogDescription>
         <div className="flex min-h-0 flex-1 overflow-hidden">
-          <DaytonaEnvironmentView projectId={projectId} />
+          <SandboxEnvironmentView projectId={projectId} />
         </div>
       </DialogContent>
     </Dialog>

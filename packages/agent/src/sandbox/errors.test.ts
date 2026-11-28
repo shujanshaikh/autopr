@@ -24,7 +24,6 @@ describe("sandbox errors", () => {
 
   it.effect("recovers one reason without matching messages", () => Effect.gen(function* () {
     const state = yield* Effect.fail(new SandboxError({
-      provider: "e2b",
       sandboxId: "sandbox-1",
       reason: new SandboxRuntimeNotStartedError("paused"),
     })).pipe(Effect.catchReason("SandboxError", "SandboxRuntimeNotStartedError", (reason) => Effect.succeed(reason.state)));
@@ -34,14 +33,13 @@ describe("sandbox errors", () => {
   it("hands Promise callers the provider's own error, or the reason when there is none", () => {
     const providerError = new TypeError("connection reset");
     const failure = new SandboxError({
-      provider: "daytona",
       reason: new SandboxProviderFailure({ message: providerError.message, cause: providerError }),
     });
     expect(failure.message).toBe("connection reset");
     expect(underlyingFailure(failure)).toBe(providerError);
 
     const notStarted = new SandboxRuntimeNotStartedError("stopped");
-    expect(underlyingFailure(new SandboxError({ provider: "boat", reason: notStarted }))).toBe(notStarted);
+    expect(underlyingFailure(new SandboxError({ reason: notStarted }))).toBe(notStarted);
     expect(underlyingFailure("other")).toBe("other");
   });
 });

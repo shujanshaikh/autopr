@@ -64,7 +64,6 @@ const project = (origin: string, extra: Partial<Doc<"projects">> = {}) => ({
   cloneUrl: origin,
   sandboxStatus: "ready",
   sandboxId: "base-1",
-  sandboxProvider: "daytona",
   ...extra,
 }) as Doc<"projects">;
 
@@ -81,7 +80,6 @@ function harness(path: string, options: {
   thread?: Partial<Doc<"threads">>;
   provision?: "claimed" | "provisioning";
   completed?: boolean;
-  snapshotCapable?: boolean;
   signedIn?: boolean;
   pullRequestHead?: { repositoryFullName: string; branch: string; branchAvailable: boolean } | "gone";
 } = {}) {
@@ -93,7 +91,7 @@ function harness(path: string, options: {
     "projectActions:provisionThreadMachine": () => options.provision === "provisioning"
       ? { status: "provisioning" }
       : {
-          status: "claimed", attemptId: "attempt-1", sandboxId: "machine-1", sandboxProvider: "daytona",
+          status: "claimed", attemptId: "attempt-1", sandboxId: "machine-1",
           worktreePath: path, baseBranch: "main", featureBranch: current.featureBranch,
         },
     "threads:get": () => current,
@@ -122,13 +120,12 @@ function harness(path: string, options: {
       remove: async (file: string) => rmSync(file, { recursive: true, force: true }),
     },
   } as unknown as SdkSandboxHandle;
-  const sandbox = { provider: "daytona", id: "machine-1", keepAlive: Effect.void } as unknown as SandboxHandle;
+  const sandbox = { id: "machine-1", keepAlive: Effect.void } as unknown as SandboxHandle;
   const auth = { user: { id: "owner" }, accessToken: Redacted.make("token"), sessionId: "s", organizationId: "org-1" };
   const layer = Layer.mergeAll(
     Layer.succeed(ConvexServer, { query: call, mutation: call, action: call } as unknown as ConvexServer["Service"]),
     Layer.mock(Sandboxes)({
       connect: () => Effect.succeed({ sandbox, sdk }),
-      snapshotCapable: () => Effect.succeed(options.snapshotCapable ?? false),
     }),
     Layer.mock(GithubApp)({ repositoryTokenForFullName: () => Effect.fail(new GithubConnectionError({ message: "App not installed" })) }),
     Layer.mock(GithubAccount)({
@@ -339,18 +336,18 @@ describe("prepareThreadMachine", () => {
     });
   });
 
-  it.effect("asks for a setup snapshot once per setup script when the provider can snapshot and none matches", () => {
+  it.effect("asks for a setup snapshot once per setup script when none matches", () => {
     const repo = remote();
     const setupHash = git(repo.seed, "rev-parse HEAD:.autopr/setup.sh");
-    const stale = harness(repo.path, { snapshotCapable: true, signedIn: true });
-    const fresh = harness(repo.path, { snapshotCapable: true, signedIn: true });
-    const current = { snapshotId: "sn_1", provider: "daytona" as const, setupHash, createdAt: Date.now() };
+    const stale = harness(repo.path, { signedIn: true });
+    const fresh = harness(repo.path, { signedIn: true });
+    const current = { snapshotId: "sn_1", setupHash, createdAt: Date.now() };
     return Effect.gen(function* () {
       yield* prepareThreadMachine(project(repo.origin), pending).pipe(Effect.provide(stale.layer));
       expect(tasks.trigger).toHaveBeenCalledWith(
         "autopr-setup-snapshot",
         { authorId: "owner", organizationId: "org-1", projectId: "project-1", baseBranch: "main" },
-        expect.objectContaining({ idempotencyKey: `setup-snapshot:project-1:daytona:${setupHash}:none` }),
+        expect.objectContaining({ idempotencyKey: `setup-snapshot:project-1:${setupHash}:none` }),
       );
 
       rmSync(repo.path, { recursive: true, force: true });

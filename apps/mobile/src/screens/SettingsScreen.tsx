@@ -32,7 +32,6 @@ import type { ThemePreference } from "../theme";
 import { ProviderStatus } from "../api/schemas";
 import { WebApi } from "../api/WebApi";
 import type { RootStackParamList } from "../types";
-import { sandboxProviderLabel } from "@autopr/config/sandbox-providers";
 import { projectCheckedOutBranch } from "@autopr/backend/convex/lib/threadWorktree";
 
 type Props = NativeStackScreenProps<RootStackParamList, "Settings">;
@@ -42,7 +41,6 @@ const BILLING_ROW_LIMIT = 5;
 type CostRow = {
   finalTotalPrice?: number;
   latestTotalPrice?: number;
-  e2bUsageHistoryComplete?: boolean;
 };
 
 function costFor(row: CostRow) {
@@ -52,7 +50,7 @@ function costFor(row: CostRow) {
 function costLabel(row: CostRow) {
   const cost = costFor(row);
   if (cost === undefined) return "Unknown";
-  return `${row.e2bUsageHistoryComplete === false ? "≥ " : ""}$${cost.toFixed(4)}`;
+  return `$${cost.toFixed(4)}`;
 }
 
 export function SettingsScreen({ navigation }: Props) {
@@ -255,9 +253,7 @@ export function SettingsScreen({ navigation }: Props) {
                     {row.repoFullName ?? row.sandboxName ?? "Sandbox"}
                   </Text>
                   <Text style={[styles.rowBody, { color: theme.muted }]}>
-                    {sandboxProviderLabel(row.sandboxProvider)} · {row.status.replace(/_/g, " ")}
-                    {row.costSource === "estimated" ? " · estimated" : ""}
-                    {row.e2bUsageHistoryComplete === false ? " · incomplete" : ""}
+                    {row.status.replace(/_/g, " ")}
                   </Text>
                 </View>
                 <Text style={[styles.billingValue, { color: theme.ink }]}>{costLabel(row)}</Text>

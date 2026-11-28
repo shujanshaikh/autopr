@@ -13,7 +13,7 @@ vi.mock("../config", () => ({
     convexUrl: "",
     webUrl: "",
     attachmentOrigin: "",
-    trustedFileHosts: ["files.example.com", ".proxy.daytona.example.com"],
+    trustedFileHosts: ["files.example.com", ".preview.example.com"],
   },
 }));
 
@@ -54,7 +54,7 @@ describe("trustedImageHosts", () => {
 
   it("includes the configured trusted file hosts", () => {
     expect(trustedImageHosts()).toContain("files.example.com");
-    expect(trustedImageHosts()).toContain(".proxy.daytona.example.com");
+    expect(trustedImageHosts()).toContain(".preview.example.com");
   });
 });
 
@@ -73,7 +73,7 @@ describe("isFirstPartyImageUrl", () => {
 
   it("allows exact and suffix matches of the configured trusted file hosts", () => {
     expect(isFirstPartyImageUrl("https://files.example.com/image.png")).toBe(true);
-    expect(isFirstPartyImageUrl("https://3000-sandbox.proxy.daytona.example.com/shot.png")).toBe(
+    expect(isFirstPartyImageUrl("https://3000-sandbox.preview.example.com/shot.png")).toBe(
       true,
     );
   });

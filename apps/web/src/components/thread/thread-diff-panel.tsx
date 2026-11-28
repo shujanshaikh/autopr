@@ -6,7 +6,6 @@ import { Tooltip, TooltipContent, TooltipTrigger } from "@autopr/ui/components/t
 import { useMediaQuery } from "@autopr/ui/hooks/use-media-query";
 import { cn } from "@autopr/ui/lib/utils";
 import { useAction, useMutation, useQuery } from "convex/react";
-import { isNativeSandboxProvider } from "@autopr/config/sandbox-providers";
 import { DEFAULT_THREAD_TITLE } from "@autopr/backend/convex/lib/threadWorktree";
 import { Check, CheckCheck, Columns2, GitBranch, GitPullRequest, KeyRound, List, Loader2, Maximize2, Minimize2, Monitor, PanelRight, Plus, Rows3, SlidersHorizontal, Split, Terminal, TextSearch, TextWrap, X } from "lucide-react";
 import { useCallback, useEffect, useMemo, useRef, useState, type CSSProperties, type PointerEvent as ReactPointerEvent } from "react";
@@ -14,10 +13,10 @@ import { useCallback, useEffect, useMemo, useRef, useState, type CSSProperties, 
 import { usePierreDiffPreferences, type PierreDiffStyle } from "#/components/ai-elements/pierre-diff-view";
 import { PullRequestWorkspace } from "#/components/pull-request/pull-request-workspace";
 import { useViewedSet } from "#/lib/use-viewed-set";
-import { useDaytonaDesktop } from "./daytona-desktop-connection";
-import { DaytonaDesktopView } from "./daytona-desktop-view";
-import { DaytonaEnvironmentView } from "./daytona-environment-view";
-import { DaytonaTerminalView } from "./daytona-terminal-view";
+import { useSandboxDesktop } from "./sandbox-desktop";
+import { SandboxDesktopView } from "./sandbox-desktop-view";
+import { SandboxEnvironmentView } from "./sandbox-environment-view";
+import { SandboxTerminalView } from "./sandbox-terminal-view";
 import { SideThreadView } from "./side-thread-view";
 import { ThreadDiffCodeView } from "./thread-diff-code-view";
 import { DiffTotals, ThreadDiffEmptyState, ThreadDiffLoadingList, ThreadPanelOverview } from "./thread-diff-panel-states";
@@ -147,19 +146,15 @@ export function ThreadDiffPanel({
   const panelWidthRef = useRef(panelWidth);
   const resizeCleanupRef = useRef<(() => void) | undefined>(undefined);
   const panelResizeObserverRef = useRef<ResizeObserver | undefined>(undefined);
-  const project = useQuery(api.projects.get, { projectId });
-  const sdkProject = project !== undefined && project !== null && !isNativeSandboxProvider(project.sandboxProvider);
   const menuGroups = [
     { label: "Thread", tabs: PANEL_TAB_KINDS.filter((item) => !item.sandboxOnly) },
-    ...(sdkProject ? [] : [{ label: "Sandbox", tabs: PANEL_TAB_KINDS.filter((item) => item.sandboxOnly) }]),
+    { label: "Sandbox", tabs: PANEL_TAB_KINDS.filter((item) => item.sandboxOnly) },
   ];
   const sideThreads = useQuery(api.threads.listSideThreads, { parentThreadId: threadId });
   const createSideThread = useMutation(api.threads.createSideThread);
   const getSandboxRuntimeStatus = useAction(api.projectActions.getSandboxRuntimeStatus);
-  const { desktop, load: requestDesktop, keepAlive: keepDesktopAlive } = useDaytonaDesktop(projectId, threadId);
-  const desktopWebsocketUrl = desktop.connection?.websocketUrl;
-  const desktopWebsocketUrlExpiresAt = desktop.connection?.expiresAt;
-  const desktopConnectionRevision = desktop.connection?.revision;
+  const { desktop, load: requestDesktop, keepAlive: keepDesktopAlive } = useSandboxDesktop(projectId, threadId);
+  const desktopUrl = desktop.url;
   const desktopError = desktop.error ?? desktopStatusError;
 
   if (deepLink !== handledDeepLink) {
@@ -395,34 +390,17 @@ export function ThreadDiffPanel({
     [activeTabId],
   );
 
-  const loadDesktop = useCallback(async (
-    recoverStream = false,
-    preserveConnection = false,
-    failedRevision?: number,
-  ) => {
-    setDesktopStatusError(undefined);
-    const recovered = await requestDesktop(recoverStream, preserveConnection, failedRevision);
-
-    if (recovered) {
-      setDesktopRuntimeStatus("started");
-    } else if (!preserveConnection) {
-      void refreshDesktopStatus();
-    }
-
-    return recovered;
-  }, [refreshDesktopStatus, requestDesktop]);
-
   const openDesktop = useCallback(() => {
-    const recoverStream = desktopError !== undefined;
-    void loadDesktop(recoverStream);
-  }, [desktopError, loadDesktop]);
+    setDesktopStatusError(undefined);
+    void requestDesktop(desktopError !== undefined).then(() => refreshDesktopStatus());
+  }, [desktopError, refreshDesktopStatus, requestDesktop]);
 
   useEffect(() => {
-    const viewing = renderedActiveTab === "terminal" || (renderedActiveTab === "desktop" && desktopWebsocketUrl);
+    const viewing = renderedActiveTab === "terminal" || (renderedActiveTab === "desktop" && desktopUrl);
     if (!open || !viewing) return;
 
     return keepDesktopAlive();
-  }, [desktopWebsocketUrl, keepDesktopAlive, open, renderedActiveTab]);
+  }, [desktopUrl, keepDesktopAlive, open, renderedActiveTab]);
 
   return (
     <aside
@@ -714,7 +692,7 @@ export function ThreadDiffPanel({
         <div className={cn("min-h-0 flex-1 flex-col bg-background", renderedActiveTab === "desktop" ? "flex" : "hidden")}>
           {hasOpenedDesktop && open && renderedActiveTab === "desktop" ? (
           <>
-            {desktopWebsocketUrl ? (
+            {desktopUrl ? (
               <div className="flex h-10 shrink-0 items-center justify-end gap-2 border-b border-border/45 px-3">
                 <button
                   type="button"
@@ -736,7 +714,7 @@ export function ThreadDiffPanel({
               </div>
             ) : null}
 
-            {!desktopWebsocketUrl ? (
+            {!desktopUrl ? (
               <div className="flex min-h-0 flex-1 flex-col items-center justify-center gap-3 p-8">
                 <p className="text-[13px] text-muted-foreground">
                   {desktopStatusLoading
@@ -745,8 +723,6 @@ export function ThreadDiffPanel({
                       ? "Sandbox is stopped"
                       : desktopRuntimeStatus === "started"
                         ? "Sandbox is awake"
-                        : desktopRuntimeStatus === "archived"
-                          ? "Sandbox is archived"
                         : "Sandbox status unknown"}
                 </p>
                 <button
@@ -785,16 +761,7 @@ export function ThreadDiffPanel({
                   </div>
                 ) : null}
                 <div className="relative min-h-0 flex-1">
-                  <DaytonaDesktopView
-                    websocketUrl={desktopWebsocketUrl}
-                    websocketUrlExpiresAt={desktopWebsocketUrlExpiresAt}
-                    connectionRevision={desktopConnectionRevision}
-                    loading={desktop.loading && !desktopWebsocketUrl}
-                    className="absolute inset-0"
-                    onReconnectRequired={(reason, failedRevision) => (
-                      loadDesktop(reason === "stream", true, failedRevision)
-                    )}
-                  />
+                  <SandboxDesktopView url={desktopUrl} loading={desktop.loading && !desktopUrl} className="absolute inset-0" />
                 </div>
               </div>
             )}
@@ -807,7 +774,7 @@ export function ThreadDiffPanel({
 
           return (
             <div key={terminalTab.id} className={cn("min-h-0 flex-1 overflow-hidden bg-background", isActiveTerminal ? "flex" : "hidden")}>
-              <DaytonaTerminalView
+              <SandboxTerminalView
                 projectId={projectId}
                 threadId={threadId}
                 active={isActiveTerminal}
@@ -828,7 +795,7 @@ export function ThreadDiffPanel({
           </div>
         ))}
 
-        {renderedActiveTab === "environment" ? <DaytonaEnvironmentView projectId={projectId} /> : null}
+        {renderedActiveTab === "environment" ? <SandboxEnvironmentView projectId={projectId} /> : null}
 
         {renderedActiveTab === "pull-request" ? (
           <PullRequestWorkspace

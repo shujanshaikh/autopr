@@ -1,142 +1,122 @@
-import { DaytonaClient, DaytonaSandboxes } from "@autopr/agent/sandbox";
-import { assert, describe, expect, it } from "@effect/vitest";
-import { Deferred, Effect, Exit, Fiber, Layer } from "effect";
+import { describe, expect, it } from "@effect/vitest";
+import { Effect, Layer } from "effect";
 import { vi } from "vite-plus/test";
 
-import { ClientError } from "./errors";
 import { actionContext, fakeActionCtx, fakeHandle, fakeSandboxes, mutationNames } from "./effect.test-helper";
-import { E2BSecrets, EnvironmentProviderError, SandboxEnvironmentUpdates } from "./sandboxEnvironmentUpdates";
+import { SandboxEnvironmentUpdates } from "./sandboxEnvironmentUpdates";
 
 const project = {
   sandboxId: "sandbox-1",
-  sandboxProvider: "e2b",
   repoFullName: "owner/repo",
-  sandboxSecrets: [{ envName: "TOKEN", secretId: "old-secret", secretName: "old-token", hosts: [], updatedAt: 0 }],
-  sandboxEnvironmentVariables: [],
+  sandboxEnvironmentVariables: [{ envName: "TOKEN", updatedAt: 0 }],
   threadSandboxIds: ["thread-machine-1"],
 };
 
-function environmentCtx(failing: Record<string, Error> = {}) {
+function environmentCtx(options: { renewed?: boolean } = {}) {
   return fakeActionCtx((name) => {
-    if (failing[name]) throw failing[name];
-    if (name.includes("getSandboxEnvironment") || name.includes("acquireSandboxEnvironmentUpdate")) return project;
-    if (name.includes("renewSandboxEnvironmentUpdate")) return true;
+    if (name.includes("acquireSandboxEnvironmentUpdate")) return project;
+    if (name.includes("renewSandboxEnvironmentUpdate")) return options.renewed ?? true;
     return null;
   });
 }
 
-const providerError = (message: string) => new EnvironmentProviderError({ message, cause: new Error(message) });
+const VALUES = "/home/user/.autopr/env.json";
+const SCRIPT = "/home/user/.autopr/env";
 
-function setup(options: {
-  ctx: ReturnType<typeof environmentCtx>;
-  create?: E2BSecrets["Service"]["create"];
-  destroy?: E2BSecrets["Service"]["destroy"];
-}) {
-  const write = vi.fn(async (_path: string, _data: string) => undefined);
-  const sandboxes = fakeSandboxes({ handle: fakeHandle({ provider: "e2b" }), sdk: { files: { write } } as never });
-  const destroy = vi.fn(options.destroy ?? (() => Effect.void));
-  const create = vi.fn(options.create ?? ((name: string) => Effect.succeed({ secretId: `${name}-id`, name })));
+function setup(ctx: ReturnType<typeof environmentCtx>, stored: Record<string, Record<string, string>> = { "sandbox-1": { TOKEN: "old" } }) {
+  const files = new Map<string, Map<string, string>>();
+  const connect = vi.fn(({ sandboxId }: { sandboxId?: string }) => {
+    const id = sandboxId!;
+    const machine = files.get(id) ?? new Map<string, string>();
+    files.set(id, machine);
+    if (stored[id]) machine.set(VALUES, JSON.stringify(stored[id]));
+    const sdk = {
+      files: {
+        exists: async (path: string) => machine.has(path),
+        read: async (path: string) => machine.get(path) ?? "",
+        write: async (written: Record<string, string>, options: { mode: number }) => {
+          expect(options.mode).toBe(0o600);
+          for (const [path, contents] of Object.entries(written)) machine.set(path, contents);
+        },
+      },
+    };
+    return Effect.succeed({ sandbox: fakeHandle({ id }), sdk: sdk as never });
+  });
+  const sandboxes = fakeSandboxes({ overrides: { connect } });
   const layer = SandboxEnvironmentUpdates.layer.pipe(
-    Layer.provide(Layer.mergeAll(
-      sandboxes.layer,
-      Layer.succeed(E2BSecrets, E2BSecrets.of({ create, destroy })),
-      Layer.succeed(DaytonaClient, Effect.die("Daytona is not faked.")),
-      Layer.mock(DaytonaSandboxes)({}),
-    )),
-    Layer.provideMerge(actionContext(options.ctx)),
+    Layer.provide(sandboxes.layer),
+    Layer.provideMerge(actionContext(ctx)),
   );
-  return { layer, write, create, destroy, connect: sandboxes.connect };
+  const values = (sandboxId: string) => JSON.parse(files.get(sandboxId)?.get(VALUES) ?? "{}") as Record<string, string>;
+  const script = (sandboxId: string) => files.get(sandboxId)?.get(SCRIPT);
+  return { layer, connect, values, script };
 }
 
-const writtenManifests = (write: ReturnType<typeof setup>["write"]) => write.mock.calls.map(([, data]) => data);
-
-describe("E2B environment updates", () => {
-  it.effect("cleans up a late successful secret creation after another creation fails", () => Effect.gen(function* () {
-    const late = yield* Deferred.make<{ secretId: string; name: string }>();
-    const secondStarted = yield* Deferred.make<void>();
-    let calls = 0;
-    const { layer, destroy, connect } = setup({
-      ctx: environmentCtx(),
-      create: () => ++calls === 1
-        ? Effect.fail(providerError("provider rejected first secret"))
-        : Deferred.succeed(secondStarted, undefined).pipe(Effect.andThen(Deferred.await(late))),
-    });
-
-    const imported = yield* SandboxEnvironmentUpdates.use((environment) => environment.import("author-1", "project-1", [
-      { envName: "FIRST", value: "first-value" },
-      { envName: "SECOND", value: "second-value" },
-    ])).pipe(Effect.provide(layer), Effect.exit, Effect.forkChild);
-    yield* Deferred.await(secondStarted);
-    yield* Effect.yieldNow;
-    expect(destroy).not.toHaveBeenCalled();
-    yield* Deferred.succeed(late, { secretId: "late-secret", name: "late-name" });
-
-    const exit = yield* Fiber.join(imported);
-    assert.isTrue(Exit.isFailure(exit));
-    const error = yield* Effect.flip(exit);
-    assert.instanceOf(error, ClientError);
-    expect(error.code).toBe("SANDBOX_ENV_UPDATE_FAILED");
-    expect(error.message).toContain("provider rejected first secret");
-    expect(destroy).toHaveBeenCalledWith("late-secret");
-    expect(connect).not.toHaveBeenCalled();
-  }));
-
-  it.effect("restores the manifest and preserves the secret when the database removal fails", () => Effect.gen(function* () {
-    const ctx = environmentCtx({ "projects:removeSandboxEnvironmentVariableInternal": new Error("database unavailable") });
-    const { layer, write, destroy } = setup({ ctx });
-
-    const error = yield* SandboxEnvironmentUpdates.use((environment) =>
-      environment.remove("author-1", "project-1", "TOKEN")).pipe(Effect.provide(layer), Effect.flip);
-
-    assert.instanceOf(error, ClientError);
-    expect(error.code).toBe("SANDBOX_ENV_DELETE_FAILED");
-    expect(error.message).toContain("database unavailable");
-    expect(destroy).not.toHaveBeenCalled();
-    expect(writtenManifests(write)).toEqual(["{}", JSON.stringify({ TOKEN: "old-token" })]);
-  }));
-
-  it.effect("keeps a failed provider deletion retryable by restoring the persisted secret reference", () => Effect.gen(function* () {
+describe("sandbox environment updates", () => {
+  it.effect("merges imported values into the project machine and every thread machine", () => {
     const ctx = environmentCtx();
-    const { layer, write } = setup({ ctx, destroy: () => Effect.fail(providerError("provider unavailable")) });
+    const { layer, values, script } = setup(ctx);
+    return Effect.gen(function* () {
+      const result = yield* SandboxEnvironmentUpdates.use((environment) => environment.import("author-1", "project-1", [
+        { envName: "API_URL", value: "https://example.test/?a=1&b='two'" },
+      ]));
 
-    const error = yield* SandboxEnvironmentUpdates.use((environment) =>
-      environment.remove("author-1", "project-1", "TOKEN")).pipe(Effect.provide(layer), Effect.flip);
+      expect(result).toEqual({ importedCount: 1 });
+      expect(values("sandbox-1")).toEqual({ TOKEN: "old", API_URL: "https://example.test/?a=1&b='two'" });
+      expect(values("thread-machine-1")).toEqual(values("sandbox-1"));
+      expect(script("sandbox-1")).toBe(`export API_URL='https://example.test/?a=1&b='\\''two'\\'''\nexport TOKEN='old'\n`);
+      expect(mutationNames(ctx)).toEqual([
+        "projects:acquireSandboxEnvironmentUpdateInternal",
+        "projects:renewSandboxEnvironmentUpdateInternal",
+        "projects:upsertSandboxEnvironmentVariablesInternal",
+        "projects:releaseSandboxEnvironmentUpdateInternal",
+      ]);
+    }).pipe(Effect.provide(layer));
+  });
 
-    expect(error.message).toContain("provider unavailable");
-    expect(mutationNames(ctx)).toContain("projects:removeSandboxEnvironmentVariableInternal");
-    expect(mutationNames(ctx)).toContain("projects:upsertSandboxSecretsInternal");
-    expect(mutationNames(ctx).slice(-1)[0]).toBe("projects:releaseSandboxEnvironmentUpdateInternal");
-    expect(writtenManifests(write)).toEqual(["{}", "{}", JSON.stringify({ TOKEN: "old-token" }), JSON.stringify({ TOKEN: "old-token" })]);
-  }));
-
-  it.effect("points existing thread machines at the new secret before the old one is destroyed", () => Effect.gen(function* () {
-    const { layer, write, destroy, connect } = setup({ ctx: environmentCtx() });
-    destroy.mockImplementation(() => {
-      expect(writtenManifests(write)).toHaveLength(2);
-      return Effect.void;
-    });
-
-    yield* SandboxEnvironmentUpdates.use((environment) =>
-      environment.import("author-1", "project-1", [{ envName: "TOKEN", value: "rotated" }])).pipe(Effect.provide(layer));
-
-    expect(connect).toHaveBeenCalledTimes(2);
-    expect(connect).toHaveBeenLastCalledWith(expect.objectContaining({ provider: "e2b", sandboxId: "thread-machine-1" }));
-    const manifest = JSON.parse(writtenManifests(write)[1]!) as Record<string, string>;
-    expect(manifest.TOKEN).not.toBe("old-token");
-    expect(destroy).toHaveBeenCalledWith("old-secret");
-  }));
-
-  it.effect("rejects duplicate names before touching the provider", () => Effect.gen(function* () {
+  it.effect("removes a value everywhere and records the removal", () => {
     const ctx = environmentCtx();
-    const { layer, create } = setup({ ctx });
+    const { layer, values, script } = setup(ctx, { "sandbox-1": { TOKEN: "old", KEEP: "yes" } });
+    return Effect.gen(function* () {
+      yield* SandboxEnvironmentUpdates.use((environment) => environment.remove("author-1", "project-1", "TOKEN"));
+      expect(values("sandbox-1")).toEqual({ KEEP: "yes" });
+      expect(script("thread-machine-1")).toBe("export KEEP='yes'\n");
+      expect(mutationNames(ctx)).toContain("projects:removeSandboxEnvironmentVariableInternal");
+    }).pipe(Effect.provide(layer));
+  });
 
-    const error = yield* SandboxEnvironmentUpdates.use((environment) => environment.import("author-1", "project-1", [
-      { envName: "TOKEN", value: "one" },
-      { envName: " TOKEN ", value: "two" },
-    ])).pipe(Effect.provide(layer), Effect.flip);
+  it.effect("writes nothing once another update took the lock", () => {
+    const ctx = environmentCtx({ renewed: false });
+    const { layer, values } = setup(ctx);
+    return Effect.gen(function* () {
+      const error = yield* Effect.flip(SandboxEnvironmentUpdates.use((environment) =>
+        environment.import("author-1", "project-1", [{ envName: "NEW", value: "value" }])));
+      expect(error).toMatchObject({ _tag: "ClientError", code: "SANDBOX_ENVIRONMENT_UPDATE_LOCK_LOST" });
+      expect(values("sandbox-1")).toEqual({ TOKEN: "old" });
+      expect(mutationNames(ctx)).not.toContain("projects:upsertSandboxEnvironmentVariablesInternal");
+    }).pipe(Effect.provide(layer));
+  });
 
-    expect(error).toMatchObject({ _tag: "ClientError", code: "DUPLICATE_ENV_NAMES" });
-    expect(create).not.toHaveBeenCalled();
-    expect(ctx.runMutation).not.toHaveBeenCalled();
-  }));
+  it.effect("rejects duplicate names before touching a machine", () => {
+    const ctx = environmentCtx();
+    const { layer, connect } = setup(ctx);
+    return Effect.gen(function* () {
+      const error = yield* Effect.flip(SandboxEnvironmentUpdates.use((environment) => environment.import("author-1", "project-1", [
+        { envName: "TOKEN", value: "one" },
+        { envName: " TOKEN ", value: "two" },
+      ])));
+      expect(error).toMatchObject({ _tag: "ClientError", code: "DUPLICATE_ENV_NAMES" });
+      expect(connect).not.toHaveBeenCalled();
+      expect(ctx.runMutation).not.toHaveBeenCalled();
+    }).pipe(Effect.provide(layer));
+  });
+
+  it.effect("copies the project's values onto a new machine", () => {
+    const { layer, values, connect } = setup(environmentCtx());
+    return Effect.gen(function* () {
+      const target = yield* connect({ sandboxId: "thread-machine-2" });
+      yield* SandboxEnvironmentUpdates.use((updates) => updates.copy("sandbox-1", { ...target, workDir: "/home/user" }));
+      expect(values("thread-machine-2")).toEqual({ TOKEN: "old" });
+    }).pipe(Effect.provide(layer));
+  });
 });
