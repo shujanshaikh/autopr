@@ -2,7 +2,7 @@ import "@tanstack/react-start/server-only";
 
 import { CuaGateway, FileWriteLocks, makeSandboxTools } from "@autopr/agent";
 import { api } from "@autopr/backend/convex/_generated/api";
-import { parsePullRequestKey } from "@autopr/backend/convex/lib/autopilot";
+import { isCurrentReviewClaim, parsePullRequestKey } from "@autopr/backend/convex/lib/autopilot";
 import { isStepCount, streamText, type ToolSet } from "ai";
 import { Cause, Effect, Layer, Option } from "effect";
 
@@ -15,6 +15,7 @@ import {
 } from "#/lib/agent-auth-runtime-server";
 import { readySandbox, resolveThreadWorkspace } from "#/lib/api-route-server";
 import { authorizeAutopilotPullRequest } from "#/lib/autopilot-pull-request";
+import { triggerAutopilotForThread } from "#/lib/autopilot-trigger";
 import { ConvexServer } from "#/lib/convex-server";
 import { GithubApi } from "#/lib/github-api";
 import { GithubApp } from "#/lib/github-oauth-server";
@@ -27,6 +28,7 @@ import {
 } from "#/lib/pr-review-agent";
 import { resolveThreadModelRequest } from "#/lib/thread-agent-settings";
 import { AGENT_TASK_ID, threadSandboxCacheKey } from "#/lib/trigger-agent-contract";
+import type { PullRequestReviewPayload } from "#/trigger/pr-review";
 
 const MAX_REVIEW_STEPS = 30;
 
@@ -34,6 +36,7 @@ export interface PullRequestReviewRequest {
   readonly threadId: string;
   readonly pullRequestKey: string;
   readonly headSha: string;
+  readonly claimedAt: number;
 }
 
 const reviewRequest = () => new Request("https://autopr.invalid/review");
@@ -42,8 +45,7 @@ const reviewOnce = Effect.fn("pullRequestReview.run")(function* (request: PullRe
   const convex = yield* ConvexServer;
   const github = yield* GithubApi;
   const thread = yield* convex.query(api.threads.get, { threadId: request.threadId });
-  if (!thread?.autopilot?.enabled || thread.autopilot.pullRequestKey !== request.pullRequestKey
-    || thread.autopilot.review?.headSha !== request.headSha || thread.autopilot.review.status !== "running") return undefined;
+  if (thread?.autopilot?.pullRequestKey !== request.pullRequestKey || !isCurrentReviewClaim(thread.autopilot, request)) return undefined;
   const project = yield* convex.query(api.projects.get, { projectId: thread.projectId });
   if (!project) return "failed" as const;
 
@@ -92,34 +94,37 @@ const reviewOnce = Effect.fn("pullRequestReview.run")(function* (request: PullRe
   if (Option.isNone(parsed)) return "failed" as const;
   const outcome = pullRequestReviewOutcome(parsed.value, files, request.headSha);
   const latest = yield* convex.query(api.threads.get, { threadId: thread.threadId });
-  if (!latest?.autopilot?.enabled || latest.autopilot.pullRequestKey !== request.pullRequestKey
-    || latest.autopilot.review?.headSha !== request.headSha || latest.autopilot.review.status !== "running") return undefined;
+  if (latest?.autopilot?.pullRequestKey !== request.pullRequestKey || !isCurrentReviewClaim(latest.autopilot, request)) return undefined;
   const verified = yield* authorizeAutopilotPullRequest(project, latest, request.pullRequestKey);
   if (verified.detail.state !== "open" || verified.detail.headSha !== request.headSha) return undefined;
   const reviewToken = yield* GithubApp.use((app) => app.pullRequestReviewToken(target.repository));
   yield* github.createPullRequestReview(reviewToken, owner, repo, target.number, outcome.review);
-  yield* convex.mutation(api.autopilot.recordReview, {
+  const recorded = yield* convex.mutation(api.autopilot.recordReview, {
     threadId: thread.threadId,
     headSha: request.headSha,
+    claimedAt: request.claimedAt,
     status: outcome.status,
     findings: outcome.findings,
   });
-  return outcome.status;
+  return recorded ? outcome.status : undefined;
 });
 
-export const runPullRequestReview = Effect.fn("runPullRequestReview")(function* (request: PullRequestReviewRequest) {
+export const runPullRequestReview = Effect.fn("runPullRequestReview")(function* (request: PullRequestReviewPayload) {
   const result = yield* reviewOnce(request).pipe(
     Effect.catchCause((cause) => Cause.hasInterruptsOnly(cause)
       ? Effect.failCause(cause)
       : Effect.as(Effect.logError("Review agent failed", Cause.squash(cause)), "failed" as const)),
   );
   if (result === "failed") {
-    yield* ConvexServer.use((convex) => convex.mutation(api.autopilot.recordReview, {
+    const recorded = yield* ConvexServer.use((convex) => convex.mutation(api.autopilot.recordReview, {
       threadId: request.threadId,
       headSha: request.headSha,
+      claimedAt: request.claimedAt,
       status: "failed",
       findings: [],
     }));
+    if (!recorded) return;
   }
+  if (result !== undefined) yield* Effect.tryPromise(() => triggerAutopilotForThread(request, "completed"));
   return result;
 });

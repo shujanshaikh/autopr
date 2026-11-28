@@ -6,17 +6,20 @@ import {
   autopilotWakeCandidateValidator,
   decideAutopilotWake,
   initialAutopilotState,
+  isCurrentReviewClaim,
   observedAutopilotState,
   parsePullRequestKey,
   pullRequestKey,
   pullRequestReadinessValidator,
   reviewFindingValidator,
+  reviewAgentVerdict,
   shouldRequestReview,
 } from "./lib/autopilot";
 
-const MAX_STORED_FINDINGS = 20;
 import { isGitLeaseActive } from "./lib/gitWorkflow";
 import { requireServer } from "./lib/serverIdentity";
+
+const MAX_STORED_FINDINGS = 20;
 
 export const threadsForPullRequest = query({
   args: { repository: v.string(), number: v.number() },
@@ -42,13 +45,17 @@ export const observe = mutation({
     threadId: v.string(),
     feedbackCursor: v.string(),
     headSha: v.string(),
+    reviewUpdatedAt: v.optional(v.number()),
     readiness: pullRequestReadinessValidator,
     candidates: v.array(autopilotWakeCandidateValidator),
   },
   handler: async (ctx, args) => {
     const thread = await requireOwnedThread(ctx, args.threadId);
     const state = thread.autopilot;
-    if (!state || state.feedbackCursor !== args.feedbackCursor) return { action: "none" as const };
+    if (!state || state.feedbackCursor !== args.feedbackCursor
+      || (state.review?.headSha === args.headSha && state.review.updatedAt !== args.reviewUpdatedAt)) {
+      return { action: "none" as const };
+    }
     const decision = decideAutopilotWake(state, { ...args, runActive: Boolean(thread.currentRunId) });
     await ctx.db.patch(thread._id, {
       autopilot: observedAutopilotState(state, { ...args, decision, now: Date.now() }),
@@ -94,17 +101,18 @@ export const claimReview = mutation({
   handler: async (ctx, args) => {
     const thread = await requireOwnedThread(ctx, args.threadId);
     const state = thread.autopilot;
-    if (!state?.enabled || !shouldRequestReview(state.review, args.headSha)) return null;
     const now = Date.now();
+    if (!state?.enabled || state.headSha !== args.headSha || !shouldRequestReview(state.review, args.headSha, now)) return null;
     const attempts = state.review?.headSha === args.headSha ? state.review.attempts + 1 : 1;
+    const claimedAt = Math.max(now, (state.review?.updatedAt ?? 0) + 1);
     await ctx.db.patch(thread._id, {
       autopilot: {
         ...state,
-        review: { headSha: args.headSha, status: "running", attempts, findings: [], updatedAt: now },
+        review: { headSha: args.headSha, status: "running", attempts, findings: [], updatedAt: claimedAt },
         updatedAt: now,
       },
     });
-    return attempts;
+    return claimedAt;
   },
 });
 
@@ -112,22 +120,31 @@ export const recordReview = mutation({
   args: {
     threadId: v.string(),
     headSha: v.string(),
+    claimedAt: v.number(),
     status: v.union(v.literal("clean"), v.literal("blocking"), v.literal("failed")),
     findings: v.array(reviewFindingValidator),
   },
   handler: async (ctx, args) => {
     const thread = await requireOwnedThread(ctx, args.threadId);
     const state = thread.autopilot;
-    if (!state?.review || state.review.headSha !== args.headSha) return null;
+    if (!state?.review || !isCurrentReviewClaim(state, args)) return false;
     const now = Date.now();
+    const review = {
+      ...state.review,
+      status: args.status,
+      findings: args.findings.slice(0, MAX_STORED_FINDINGS),
+      updatedAt: Math.max(now, args.claimedAt + 1),
+    };
+    const exhausted = reviewAgentVerdict(review, args.headSha, now) === "failed";
     await ctx.db.patch(thread._id, {
       autopilot: {
         ...state,
-        review: { ...state.review, status: args.status, findings: args.findings.slice(0, MAX_STORED_FINDINGS), updatedAt: now },
+        ...(exhausted ? { needsUser: true, readiness: { status: "review_failed" as const }, pendingWake: undefined } : {}),
+        review,
         updatedAt: now,
       },
     });
-    return null;
+    return true;
   },
 });
 

@@ -1,4 +1,4 @@
-import { pullRequestKey } from "@autopr/backend/convex/lib/autopilot";
+import { AUTOPILOT_REVIEW_TIMEOUT_MS, pullRequestKey } from "@autopr/backend/convex/lib/autopilot";
 import { idempotencyKeys, tasks } from "@trigger.dev/sdk";
 
 import type { AutopilotBaseBranch, AutopilotCommit, AutopilotPullRequest, AutopilotRunFinished, AutopilotThread } from "#/lib/autopilot-server";
@@ -59,15 +59,19 @@ export async function triggerAutopilotAfterRun(finished: AutopilotRunFinished) {
   });
 }
 
-export async function triggerPullRequestReview(request: PullRequestReviewRequest & AutopilotThread, attempt: number) {
+export async function triggerPullRequestReview(request: PullRequestReviewRequest & AutopilotThread) {
+  await triggerAutopilotForThread(request, "timeout");
   return await tasks.trigger<typeof pullRequestReviewTask>(PR_REVIEW_TASK_ID, request, {
-    idempotencyKey: await idempotencyKeys.create(["pr-review", request.pullRequestKey, request.headSha, String(attempt)], { scope: "global" }),
+    idempotencyKey: await idempotencyKeys.create(["pr-review", request.threadId, request.headSha, String(request.claimedAt)], { scope: "global" }),
   });
 }
 
-export async function triggerAutopilotForThread(thread: AutopilotThread & { pullRequestKey: string; headSha: string }) {
+export async function triggerAutopilotForThread(thread: AutopilotThread & PullRequestReviewRequest, reason: "completed" | "timeout") {
   return await tasks.trigger<typeof autopilotTask>(AUTOPILOT_TASK_ID, { type: "thread", ...thread }, {
-    idempotencyKey: await idempotencyKeys.create(["autopilot-reviewed", thread.threadId, thread.headSha], { scope: "global" }),
+    idempotencyKey: await idempotencyKeys.create([
+      "autopilot-review", thread.threadId, thread.headSha, String(thread.claimedAt), reason,
+    ], { scope: "global" }),
     concurrencyKey: thread.pullRequestKey,
+    delay: reason === "timeout" ? new Date(thread.claimedAt + AUTOPILOT_REVIEW_TIMEOUT_MS) : undefined,
   });
 }

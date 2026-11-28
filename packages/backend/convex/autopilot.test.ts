@@ -268,15 +268,33 @@ describe("autopilot", () => {
   it("reviews each head once and ignores a verdict for a head that moved on", async () => {
     const { owner, thread } = context();
     await created(owner, { threadId: "thread-1", branch: "feature", url: "u", number: 7 });
-    expect(await claim(owner, { threadId: "thread-1", headSha: "a1" })).toBe(1);
-    expect(await claim(owner, { threadId: "thread-1", headSha: "a1" })).toBeNull();
-    expect(await claim(owner, { threadId: "thread-1", headSha: "b2" })).toBe(1);
-    await record(owner, { threadId: "thread-1", headSha: "a1", status: "clean", findings: [] });
-    expect(thread().autopilot).toMatchObject({ review: { headSha: "b2", status: "running" } });
-    await record(owner, { threadId: "thread-1", headSha: "b2", status: "failed", findings: [] });
-    expect(await claim(owner, { threadId: "thread-1", headSha: "b2" })).toBe(2);
-    await record(owner, { threadId: "thread-1", headSha: "b2", status: "blocking", findings: [{ path: "a.ts", line: 1, body: "bug" }] });
-    expect(thread().autopilot).toMatchObject({ review: { headSha: "b2", status: "blocking", attempts: 2 } });
+    const first = { threadId: "thread-1", headSha: "a1" };
+    const second = { threadId: "thread-1", headSha: "b2" };
+    const observeHead = (target: typeof first) =>
+      observed(owner, { ...target, feedbackCursor: cursorOf(thread), readiness: ciFailed, candidates: [] });
+    await observeHead(first);
+    const claimedAt = await claim(owner, first);
+    expect(claimedAt).not.toBeNull();
+    expect(await claim(owner, first)).toBeNull();
+    await observeHead(second);
+    expect(await claim(owner, second)).not.toBeNull();
+    expect(await record(owner, { ...first, claimedAt: claimedAt!, status: "clean", findings: [] })).toBe(false);
+    expect(thread().autopilot).toMatchObject({ review: { headSha: "b2", status: "running", attempts: 1 } });
+  });
+
+  it("retries a failed claim once and ignores a late response from the earlier attempt", async () => {
+    const { owner, thread } = context();
+    const target = { threadId: "thread-1", headSha: "a1" };
+    await created(owner, { threadId: target.threadId, branch: "feature", url: "u", number: 7 });
+    await observed(owner, { ...target, feedbackCursor: cursorOf(thread), readiness: { status: "waiting", reason: "review" }, candidates: [] });
+    const first = { ...target, claimedAt: (await claim(owner, target))!, findings: [] };
+    expect(await record(owner, { ...first, status: "failed" })).toBe(true);
+    expect(thread().autopilot).toMatchObject({ review: { status: "failed", attempts: 1 } });
+    const second = { ...first, claimedAt: (await claim(owner, target))! };
+    expect(await record(owner, { ...first, status: "clean" })).toBe(false);
+    expect(await record(owner, { ...second, status: "failed" })).toBe(true);
+    expect(await claim(owner, target)).toBeNull();
+    expect(thread().autopilot).toMatchObject({ needsUser: true, readiness: { status: "review_failed" }, review: { status: "failed", attempts: 2 } });
   });
 
   it("stops waking when the user turns autopilot off", async () => {

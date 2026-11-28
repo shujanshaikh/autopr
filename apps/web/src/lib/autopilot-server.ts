@@ -17,11 +17,18 @@ import { nanoid } from "nanoid";
 import { startThreadAgentTurn } from "#/lib/agent-turn-start-server";
 import { ApiError, readySandbox, resolveThreadWorkspace } from "#/lib/api-route-server";
 import { authorizeAutopilotPullRequest } from "#/lib/autopilot-pull-request";
-import { triggerAutopilotAfterGitOperation, triggerAutopilotForPullRequest, triggerAutopilotRecheck, triggerPullRequestReview } from "#/lib/autopilot-trigger";
+import {
+  triggerAutopilotAfterGitOperation,
+  triggerAutopilotForPullRequest,
+  triggerAutopilotForThread,
+  triggerAutopilotRecheck,
+  triggerPullRequestReview,
+} from "#/lib/autopilot-trigger";
 import { autopilotWakeText, observePullRequest, type PullRequestSnapshot } from "#/lib/autopilot-wake";
 import { ConvexServer } from "#/lib/convex-server";
 import { GithubApi } from "#/lib/github-api";
 import { GithubApp } from "#/lib/github-oauth-server";
+import type { PullRequestReviewPayload } from "#/trigger/pr-review";
 import { summarizePullRequestChecks } from "#/lib/pull-request-ci";
 import { openSandboxRepo } from "#/lib/sandbox-git-server";
 import { runThreadGitWorkflow } from "#/lib/thread-git-workflow-server";
@@ -103,6 +110,20 @@ const fetchBaseBranch = Effect.fn("autopilot.fetchBaseBranch")(function* (projec
 
 const MAX_MERGEABILITY_RECHECKS = 3;
 
+export const dispatchClaimedReview = Effect.fn("autopilot.dispatchClaimedReview")(function* (request: PullRequestReviewPayload) {
+  const dispatch = yield* Effect.result(Effect.tryPromise(() => triggerPullRequestReview(request)));
+  if (dispatch._tag === "Success") return;
+  yield* Effect.logError("Autopilot could not start the review agent", dispatch.failure);
+  const recorded = yield* ConvexServer.use((convex) => convex.mutation(api.autopilot.recordReview, {
+    threadId: request.threadId,
+    headSha: request.headSha,
+    claimedAt: request.claimedAt,
+    status: "failed",
+    findings: [],
+  }));
+  if (recorded) yield* Effect.tryPromise(() => triggerAutopilotForThread(request, "completed"));
+});
+
 const attemptWake = Effect.fn("autopilot.attemptWake")(function* (threadId: string, mergeabilityRecheck: number) {
   const convex = yield* ConvexServer;
   const thread = yield* convex.query(api.threads.get, { threadId });
@@ -116,20 +137,22 @@ const attemptWake = Effect.fn("autopilot.attemptWake")(function* (threadId: stri
     threadId,
     feedbackCursor: thread.autopilot.feedbackCursor,
     headSha: observed.headSha,
+    reviewUpdatedAt: thread.autopilot.review?.updatedAt,
     readiness: observed.readiness,
     candidates: observed.candidates,
   });
   const { autopilot } = thread;
-  if (snapshot.detail.state === "open" && !snapshot.detail.mergedAt && shouldRequestReview(autopilot.review, observed.headSha)) {
-    const attempt = yield* convex.mutation(api.autopilot.claimReview, { threadId, headSha: observed.headSha });
-    if (attempt !== null) {
-      yield* Effect.tryPromise(() => triggerPullRequestReview({
+  if (snapshot.detail.state === "open" && !snapshot.detail.mergedAt && shouldRequestReview(autopilot.review, observed.headSha, Date.now())) {
+    const claimedAt = yield* convex.mutation(api.autopilot.claimReview, { threadId, headSha: observed.headSha });
+    if (claimedAt !== null) {
+      yield* dispatchClaimedReview({
         threadId,
         authorId: thread.authorId,
         organizationId: autopilot.organizationId,
         pullRequestKey: autopilot.pullRequestKey,
         headSha: observed.headSha,
-      }, attempt)).pipe(Effect.catch((error) => Effect.logError("Autopilot could not start the review agent", error)));
+        claimedAt,
+      }).pipe(logFailure("Autopilot could not recover the review dispatch"));
     }
   }
   if (
