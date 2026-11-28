@@ -5,12 +5,8 @@ import { api } from "@autopr/backend/convex/_generated/api";
 import type { Doc } from "@autopr/backend/convex/_generated/dataModel";
 import type { GithubPullRequestSummary } from "@autopr/backend/convex/lib/gitStatus";
 import { threadUsesWorktree } from "@autopr/backend/convex/lib/threadWorktree";
-import {
-  DropdownMenu,
-  DropdownMenuCheckboxItem,
-  DropdownMenuContent,
-  DropdownMenuTrigger,
-} from "@autopr/ui/components/dropdown-menu";
+import { DropdownMenuCheckboxItem } from "@autopr/ui/components/dropdown-menu";
+import { sandboxProviderLabel, type SandboxProvider } from "@autopr/config/sandbox-providers";
 import {
   Popover,
   PopoverContent,
@@ -33,7 +29,7 @@ import {
   type PrepareReconnectToStreamRequest,
   type UIMessage,
 } from "ai";
-import { CircleAlert, GitBranch, Loader2, MoreHorizontal, Video, X } from "lucide-react";
+import { CircleAlert, GitBranch, Loader2, Video, X } from "lucide-react";
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 
 import { FileTypeIcon } from "#/lib/file-type-icon";
@@ -66,11 +62,12 @@ import {
 } from "#/components/ai-elements/prompt-input";
 import {
   PromptImageAttachments,
-  PromptImageUploadButton,
+  PromptAddMenu,
   usePromptImageUploadManager,
 } from "#/components/thread/prompt-image-uploads";
 import { ModelConnectionNotice } from "#/components/model-connection-notice";
 import { AgentModelPicker } from "#/components/agent-model-picker";
+import { SandboxProviderLabel } from "#/components/sandbox-provider-label";
 import { ThreadDiffPanel } from "#/components/thread/thread-diff-panel";
 import { activeThreadComputerActivityKey } from "#/components/thread/thread-computer-activity";
 import { ThreadComputerPreview } from "#/components/thread/thread-computer-preview";
@@ -139,6 +136,7 @@ type ThreadChatProps = {
   initialModel?: string;
   initialReasoningEffort?: CodexReasoningEffort;
   disabled: boolean;
+  sandboxProvider?: SandboxProvider;
   modelConnectionIssue?: ModelConnectionIssue;
   diffPanelOpen: boolean;
   diffDeepLink?: ThreadDiffDeepLink;
@@ -169,7 +167,7 @@ function ThreadChatTextarea({ disabled }: { disabled: boolean }) {
       <PromptInputTextarea
         ref={textareaRef}
         disabled={disabled}
-        placeholder="Add a follow up..."
+        placeholder="Ask anything, or describe the next change"
         rows={1}
         aria-label="Follow-up prompt"
         className="autopr-composer-textarea max-h-50 resize-none px-4 py-3 text-[14px] leading-relaxed"
@@ -178,13 +176,15 @@ function ThreadChatTextarea({ disabled }: { disabled: boolean }) {
   );
 }
 
-function ComposerBranchIndicator({
+function ComposerEnvironmentStatus({
+  provider,
   branch,
   expectedBranch,
   isFetching,
   readFailed,
   onRefresh,
 }: {
+  provider?: SandboxProvider;
   branch?: string;
   expectedBranch?: string;
   isFetching: boolean;
@@ -192,13 +192,15 @@ function ComposerBranchIndicator({
   onRefresh: () => void;
 }) {
   const mismatch = Boolean(branch && expectedBranch && branch !== expectedBranch);
+  const warning = mismatch || readFailed;
   const showLoading = isFetching && !branch;
   const label = branch ?? (showLoading ? "Reading branch…" : "Unknown branch");
+  const providerLabel = sandboxProviderLabel(provider);
   const description = mismatch
     ? `The sandbox has ${branch} checked out; this thread expects ${expectedBranch}.`
     : readFailed
       ? `Could not verify the sandbox checkout. Last known branch: ${label}.`
-      : `Sandbox checkout: ${label}.`;
+      : `${providerLabel} sandbox checkout: ${label}.`;
 
   return (
     <button
@@ -207,20 +209,24 @@ function ComposerBranchIndicator({
       disabled={isFetching}
       aria-label={`${description} Refresh branch.`}
       title={description}
-      className={cn(
-        "inline-flex h-7 min-w-0 max-w-[18rem] shrink items-center gap-1.5 rounded-[var(--radius-md)] px-2 font-mono text-[11px] font-medium transition-colors",
-        "text-muted-foreground/75 hover:bg-muted/45 hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/45 disabled:cursor-wait",
-        (mismatch || readFailed) && "text-amber-600 dark:text-amber-400",
-      )}
+      className="inline-flex h-7 min-w-0 max-w-full shrink items-center gap-1.5 rounded-[var(--radius-md)] px-2 text-[12.5px] text-muted-foreground transition-colors hover:bg-foreground/[0.05] hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/45 disabled:cursor-wait"
     >
+      <SandboxProviderLabel provider={provider} iconOnly className="opacity-80" />
+      <span className="shrink-0">{providerLabel}</span>
+      <span className="shrink-0 text-muted-foreground/45" aria-hidden="true">·</span>
+      <span className={cn("inline-flex min-w-0 items-center gap-1", warning && "text-amber-600 dark:text-amber-400")}>
+        {warning ? (
+          <CircleAlert className="size-3.5 shrink-0" aria-hidden="true" />
+        ) : (
+          <GitBranch className="size-3.5 shrink-0 opacity-70" aria-hidden="true" />
+        )}
+        <span className="min-w-0 truncate font-mono text-[11.5px]">{label}</span>
+      </span>
       {showLoading ? (
-        <Loader2 className="size-3.5 shrink-0 animate-spin" aria-hidden="true" />
-      ) : mismatch || readFailed ? (
-        <CircleAlert className="size-3.5 shrink-0" aria-hidden="true" />
-      ) : (
-        <GitBranch className="size-3.5 shrink-0 opacity-80" aria-hidden="true" />
-      )}
-      <span className="min-w-0 truncate">{label}</span>
+        <Loader2 className="size-3 shrink-0 animate-spin" aria-hidden="true" />
+      ) : !warning && branch ? (
+        <span className="size-1.5 shrink-0 rounded-full bg-emerald-500" aria-hidden="true" />
+      ) : null}
     </button>
   );
 }
@@ -607,6 +613,7 @@ function ThreadChatRuntime({
   initialModel,
   initialReasoningEffort,
   disabled,
+  sandboxProvider,
   modelConnectionIssue,
   diffPanelOpen,
   diffDeepLink,
@@ -1637,6 +1644,19 @@ function ThreadChatRuntime({
                 </PromptInputBody>
                 <PromptInputFooter className="min-w-0 gap-1 px-2.5 pb-2.5">
                   <PromptInputTools className="min-w-0 flex-1 gap-1">
+                    <PromptAddMenu disabled={!ready}>
+                      {demoRecordingExperimentEnabled ? (
+                        <DropdownMenuCheckboxItem
+                          checked={optimisticDemoEnabled}
+                          disabled={demoSaving}
+                          onCheckedChange={() => void toggleDemoEnabled()}
+                          className="rounded-[var(--radius-md)] py-2 text-sm"
+                        >
+                          <Video className="size-4 text-muted-foreground" aria-hidden="true" />
+                          Record demo
+                        </DropdownMenuCheckboxItem>
+                      ) : null}
+                    </PromptAddMenu>
                     <AgentModelPicker
                       models={modelOptions}
                       value={selectedModel ? agentModelKey(selectedModel) : ""}
@@ -1650,60 +1670,29 @@ function ThreadChatRuntime({
                         onValueChange: setSelectedReasoningEffortChoice,
                       }}
                     />
-
-                    {demoRecordingExperimentEnabled ? <DropdownMenu>
-                      <DropdownMenuTrigger
-                        render={
-                          <button
-                            type="button"
-                            aria-label="Composer options"
-                            className="inline-flex size-8 shrink-0 items-center justify-center rounded-full text-muted-foreground transition-colors hover:bg-foreground/8 hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/45"
-                          />
-                        }
-                      >
-                        <MoreHorizontal className="size-4" aria-hidden="true" />
-                      </DropdownMenuTrigger>
-                      <DropdownMenuContent
-                        align="start"
-                        side="top"
-                        sideOffset={8}
-                        className="w-52 rounded-[var(--radius-xl)] p-1.5 shadow-lg"
-                      >
-                        <DropdownMenuCheckboxItem
-                          checked={optimisticDemoEnabled}
-                          disabled={demoSaving}
-                          onCheckedChange={() => void toggleDemoEnabled()}
-                          className="rounded-[var(--radius-md)] py-2 text-sm"
-                        >
-                          <Video className="size-4 text-muted-foreground" aria-hidden="true" />
-                          Record demo
-                        </DropdownMenuCheckboxItem>
-                      </DropdownMenuContent>
-                    </DropdownMenu> : null}
-
-                    <PromptImageUploadButton disabled={!ready} />
-                    <span className="min-w-0 flex-1" />
-                    <ThreadContextWindowIndicator
-                      usage={currentContextUsage}
-                      totalProcessedTokens={threadTotalProcessedTokens}
-                      contextLimit={selectedModelContextLimit}
-                    />
                   </PromptInputTools>
                   <PromptInputSubmit
-                    className="size-8 shrink-0 rounded-full"
+                    className="size-8 shrink-0 rounded-[10px]"
                     disabled={!ready && !busy}
                     onStop={stopGeneration}
                     status={status === "error" ? "ready" : status}
                   />
                 </PromptInputFooter>
               </PromptInput>
-              <div className="flex min-w-0 items-center px-1.5 pt-1.5">
-                <ComposerBranchIndicator
+              <div className="flex min-w-0 items-center gap-2 px-1 pt-1.5">
+                <ComposerEnvironmentStatus
+                  provider={sandboxProvider}
                   branch={checkedOutBranch}
                   expectedBranch={usesWorktree ? thread?.featureBranch : undefined}
                   isFetching={composerGitStatusQuery.isFetching}
                   readFailed={composerGitStatusQuery.isError}
                   onRefresh={() => void composerGitStatusQuery.refetch()}
+                />
+                <span className="min-w-0 flex-1" />
+                <ThreadContextWindowIndicator
+                  usage={currentContextUsage}
+                  totalProcessedTokens={threadTotalProcessedTokens}
+                  contextLimit={selectedModelContextLimit}
                 />
               </div>
             </PromptInputProvider>
