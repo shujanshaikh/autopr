@@ -85,6 +85,8 @@ import {
   sidebarPullRequestSignal,
   sidebarThreadActivity,
   type SidebarPullRequestSignal,
+  sidebarShortcut,
+  steppedThreadIndex,
   SETTLED_INITIAL_COUNT,
   SETTLED_PAGE_COUNT,
   type SnoozePreset,
@@ -623,20 +625,31 @@ export function WorkspaceSidebar({
   }, [activeThreadId, activeThreadUnreadAt, pageVisible, setUnread]);
 
   const handleGlobalKeyDown = useEffectEvent((event: KeyboardEvent) => {
-    const modifier = event.metaKey || event.ctrlKey;
-    if (modifier && event.key.toLowerCase() === "k") {
+    if (event.metaKey || event.ctrlKey) setShowJumpHints(true);
+    const shortcut = sidebarShortcut(event);
+    if (!shortcut) return;
+    if (shortcut.kind === "search") {
       event.preventDefault();
       openSearch();
-      return;
+    } else if (shortcut.kind === "new-thread") {
+      event.preventDefault();
+      openNewThread();
+    } else if (shortcut.kind === "settings") {
+      event.preventDefault();
+      onOpenSettings();
+    } else {
+      const index = shortcut.kind === "jump"
+        ? shortcut.index
+        : steppedThreadIndex(
+          visibleThreads.length,
+          visibleThreads.findIndex((thread) => thread.threadId === activeThreadId),
+          shortcut.delta,
+        );
+      const thread = index === undefined ? undefined : visibleThreads[index];
+      if (!thread) return;
+      event.preventDefault();
+      if (thread.threadId !== activeThreadId) activateThread(thread);
     }
-    if (modifier) setShowJumpHints(true);
-    if (!modifier || event.altKey || event.shiftKey) return;
-    const index = Number(event.key) - 1;
-    if (!Number.isInteger(index) || index < 0 || index > 8) return;
-    const thread = visibleThreads[index];
-    if (!thread) return;
-    event.preventDefault();
-    activateThread(thread);
   });
 
   useEffect(() => {
@@ -844,7 +857,7 @@ export function WorkspaceSidebar({
               onClick={openNewThread}
               disabled={!orderedProjects?.length}
               aria-label="New thread"
-              title="New thread"
+              title="New thread (⌘⇧O)"
               className={cn(sidebarIconButtonClassName, "group-data-[collapsible=icon]:hidden")}
             >
               <SquarePen className="size-[18px]" aria-hidden="true" />
@@ -868,7 +881,7 @@ export function WorkspaceSidebar({
               onClick={openNewThread}
               disabled={!orderedProjects?.length}
               aria-label="New thread"
-              title="New thread"
+              title="New thread (⌘⇧O)"
               className={sidebarIconButtonClassName}
             >
               <SquarePen className="size-[18px]" aria-hidden="true" />
@@ -1080,7 +1093,7 @@ export function WorkspaceSidebar({
                   onClick={onOpenSettings}
                   className={sidebarIconButtonClassName}
                   aria-label="Settings"
-                  title="Settings"
+                  title="Settings (⌘,)"
                 >
                   <Settings className="size-[18px]" aria-hidden="true" />
                 </button>

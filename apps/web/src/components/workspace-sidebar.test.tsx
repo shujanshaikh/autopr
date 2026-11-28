@@ -177,4 +177,38 @@ describe("WorkspaceSidebar", () => {
     expect(row("Broken build")).toContain("PR failing");
     expect(row("Good to go")).toContain("PR ready");
   });
+
+  it("opens a new thread, settings, and steps or jumps between threads from the keyboard", () => {
+    const onOpenSettings = vi.fn();
+    renderSidebar({
+      onOpenSettings,
+      activeThreadId: "t-active",
+      threads: [
+        threads[0]!,
+        { ...threads[0]!, threadId: "t-next", title: "Next one", createdAt: now - 2_000 },
+      ] as NonNullable<SidebarProps["threads"]>,
+    });
+
+    fireEvent.keyDown(window, { key: "O", code: "KeyO", metaKey: true, shiftKey: true });
+    expect(navigate).toHaveBeenLastCalledWith({ to: "/project/$projectId", params: { projectId: "p1" } });
+
+    fireEvent.keyDown(window, { key: ",", code: "Comma", ctrlKey: true });
+    expect(onOpenSettings).toHaveBeenCalledOnce();
+
+    fireEvent.keyDown(window, { key: "ArrowDown", code: "ArrowDown", metaKey: true, altKey: true });
+    expect(navigate).toHaveBeenLastCalledWith({
+      to: "/project/$projectId/thread/$threadId",
+      params: { projectId: "p1", threadId: "t-next" },
+    });
+
+    navigate.mockClear();
+    fireEvent.keyDown(window, { key: "ArrowUp", code: "ArrowUp", ctrlKey: true, altKey: true });
+    expect(navigate).not.toHaveBeenCalled();
+
+    fireEvent.keyDown(window, { key: "™", code: "Digit2", altKey: true });
+    expect(navigate).toHaveBeenLastCalledWith({
+      to: "/project/$projectId/thread/$threadId",
+      params: { projectId: "p1", threadId: "t-next" },
+    });
+  });
 });
