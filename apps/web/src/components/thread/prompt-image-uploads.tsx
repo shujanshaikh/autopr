@@ -168,7 +168,7 @@ export function PromptImageUploadButton({ disabled }: { disabled: boolean }) {
   return (
     <PromptInputButton
       aria-label="Add photos"
-      className="size-7 rounded-full bg-muted/70 text-muted-foreground hover:bg-muted hover:text-foreground dark:bg-muted/40"
+      className="size-7 rounded-full text-muted-foreground hover:bg-foreground/8 hover:text-foreground"
       disabled={disabled}
       onClick={() => attachments.openFileDialog()}
       tooltip="Add photos"

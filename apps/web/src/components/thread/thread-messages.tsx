@@ -439,7 +439,7 @@ export function ThreadMessages({
 
   return (
   <Conversation className="minimal-scrollbar h-full min-h-0">
-    <ConversationContent className="pb-[10.5rem]">
+    <ConversationContent className="pb-[var(--composer-dock-height,10.5rem)]">
     {keyedMessages.length > 0 ? <div aria-hidden="true" className="min-h-0 flex-1" /> : null}
     {keyedMessages.length === 0 && !handoffPrompt ? (
       <ConversationEmptyState className="mx-auto max-w-[680px] items-start px-6 py-10 text-left sm:px-8" icon={<Bot className="size-6 text-muted-foreground" />}>
@@ -822,7 +822,7 @@ export function ThreadMessages({
     <div className="h-8 shrink-0" />
     </ConversationContent>
     <ConversationMessageNavigation messages={userMessageNavigation} />
-    <ConversationScrollButton className="bottom-[11.5rem]" />
+    <ConversationScrollButton className="bottom-[calc(var(--composer-dock-height,10.5rem)+0.5rem)]" />
   </Conversation>
   );
 }

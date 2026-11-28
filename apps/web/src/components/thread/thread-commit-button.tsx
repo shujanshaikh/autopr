@@ -235,16 +235,16 @@ export function ThreadCommitButton({
 
   return (
     <>
-      <ButtonGroup className="mr-2 h-8 self-center">
+      <ButtonGroup className="mr-1 h-8 self-center">
         <Button
           type="button"
-          variant="outline"
+          variant="ghost"
           size="sm"
           disabled={primaryDisabled}
           aria-label={busy && activeAction ? pendingLabels[activeAction] : resolution.primaryLabel}
           title={primaryTitle}
           onClick={() => resolution.primaryAction && runAction(resolution.primaryAction)}
-          className="h-8 gap-1.5 border-border bg-background px-3 text-foreground hover:bg-muted"
+          className="h-8 gap-1.5 rounded-l-[8px] border border-[color:var(--project-strong-line)] px-2.5 text-[13px] font-normal text-foreground/90 hover:bg-[color:var(--project-panel-soft)] hover:text-foreground"
         >
           {busy ? (
             <Loader2 className="size-3.5 animate-spin" aria-hidden />
@@ -259,12 +259,12 @@ export function ThreadCommitButton({
             render={
               <Button
                 type="button"
-                variant="outline"
+                variant="ghost"
                 size="icon-sm"
                 disabled={disabled || busy}
                 aria-label="Choose Git action"
                 title="Choose a Git action"
-                className="h-8 border-border bg-background text-foreground hover:bg-muted"
+                className="h-8 w-7 rounded-r-[8px] border border-l-0 border-[color:var(--project-strong-line)] text-muted-foreground hover:bg-[color:var(--project-panel-soft)] hover:text-foreground aria-expanded:bg-[color:var(--project-panel-soft)]"
               >
                 <ChevronDown className="size-3" aria-hidden />
               </Button>

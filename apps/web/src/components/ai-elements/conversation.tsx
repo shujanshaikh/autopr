@@ -1,4 +1,3 @@
-import { Button } from "@autopr/ui/components/button";
 import {
   Tooltip,
   TooltipContent,
@@ -109,21 +108,18 @@ export const ConversationScrollButton = ({
     <MessageScroller.Button
       behavior="smooth"
       direction="end"
-      render={
-        <Button
-          aria-label="Scroll to latest message"
-          size="icon"
-          type="button"
-          variant="outline"
-        />
-      }
       className={cn(
-        "absolute bottom-4 left-[50%] z-10 size-9 translate-x-[-50%] rounded-full border-border/60 bg-background/90 shadow-sm backdrop-blur-sm transition data-[active=false]:pointer-events-none data-[active=false]:opacity-0",
+        "absolute bottom-4 left-[50%] z-10 inline-flex h-8 translate-x-[-50%] items-center gap-1.5 whitespace-nowrap rounded-[10px] border border-[color:color-mix(in_srgb,var(--foreground)_10%,transparent)] bg-[color:var(--project-panel-soft,var(--popover))] px-3 text-[13px] font-normal text-foreground/85 shadow-[0_8px_24px_-12px_rgb(0_0_0/0.45)] transition outline-none hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring/45 data-[active=false]:pointer-events-none data-[active=false]:opacity-0",
         className
       )}
       {...props}
     >
-      {children ?? <ArrowDownIcon className="size-4" />}
+      {children ?? (
+        <>
+          <ArrowDownIcon className="size-3.5" aria-hidden="true" />
+          Scroll to end
+        </>
+      )}
     </MessageScroller.Button>
   );
 };
