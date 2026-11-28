@@ -17,6 +17,26 @@ import type { SandboxRepo } from "#/lib/sandbox-git-server";
 const MAX_PERSISTED_CHANGED_FILES = 500;
 const MAX_FILE_DIFF_LENGTH = 2_000_000;
 
+export function emptyThreadGitStatus(baseBranch: string, checkedAt: number): ThreadGitStatus {
+  return {
+    isRepo: false,
+    detachedHead: false,
+    baseBranch,
+    hasWorkingTreeChanges: false,
+    changedFiles: [],
+    changedFilesTruncated: false,
+    hasRemote: false,
+    hasUpstream: false,
+    remoteStatus: "not_configured",
+    aheadCount: null,
+    behindCount: null,
+    aheadOfBaseCount: null,
+    diverged: null,
+    kind: "not_repository",
+    checkedAt,
+  };
+}
+
 const readPorcelainStatus = (repo: SandboxRepo) =>
   Effect.map(
     repo.git("status --porcelain=v2 --branch -z --untracked-files=all"),
@@ -85,24 +105,7 @@ export const readThreadGitStatus = Effect.fn("readThreadGitStatus")(function* (r
   const repoCheck = yield* repo.git("rev-parse --is-inside-work-tree", { allowFailure: true });
 
   if (repoCheck.exitCode !== 0 || repoCheck.output.trim() !== "true") {
-    const status: ThreadGitStatus = {
-      isRepo: false,
-      detachedHead: false,
-      baseBranch: options.baseBranch,
-      hasWorkingTreeChanges: false,
-      changedFiles: [],
-      changedFilesTruncated: false,
-      hasRemote: false,
-      hasUpstream: false,
-      remoteStatus: "not_configured",
-      aheadCount: null,
-      behindCount: null,
-      aheadOfBaseCount: null,
-      diverged: null,
-      kind: "not_repository",
-      checkedAt,
-    };
-    return status;
+    return emptyThreadGitStatus(options.baseBranch, checkedAt);
   }
 
   let [parsed, remotesOutput] = yield* Effect.all([

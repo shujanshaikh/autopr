@@ -45,12 +45,16 @@ const deleted = {
 
 const recreated = { ...deleted, sandboxId: "machine-2", sandboxSync: "restore" } as Doc<"threads">;
 
-function harness(options: { pushed: boolean; fetchFails?: boolean; claimed?: boolean; run?: (command: string, cwd?: string) => Promise<unknown> }) {
+function harness(options: { pushed: boolean; fetchFails?: boolean; claimed?: boolean; replacedConcurrently?: boolean; run?: (command: string, cwd?: string) => Promise<unknown> }) {
   const commands: string[] = [];
   const convexCalls: Array<{ name: string; args: Record<string, unknown> }> = [];
   let current = deleted;
   const answers: Record<string, (args: Record<string, unknown>) => unknown> = {
     "projectActions:forgetMissingThreadMachine": () => {
+      if (options.replacedConcurrently) {
+        current = { ...recreated, sandboxSync: undefined };
+        return false;
+      }
       current = { ...deleted, sandboxId: undefined, worktreeStatus: "pending" } as Doc<"threads">;
       return true;
     },
@@ -59,6 +63,7 @@ function harness(options: { pushed: boolean; fetchFails?: boolean; claimed?: boo
       return { workspaceMode: "worktree", baseBranch: "main", featureBranch: "autopr/fix", worktreePath: "/home/widget", headSha: "base" };
     },
     "threads:get": () => current,
+    "threads:reserveThreadSandbox": () => null,
     "threads:claimThreadMachineSync": () => !options.claimed,
     "threads:releaseThreadMachineSync": () => null,
     "threads:completeThreadMachineSync": () => null,
@@ -110,6 +115,20 @@ describe("prepareThreadMachine", () => {
       expect(convexCalls.find((entry) => entry.name === "threads:completeThreadMachineSync")?.args).toEqual({
         threadId: "thread-1", sandboxId: "machine-2", headSha: "f00ba12f00", upstreamBranch: "origin/autopr/fix",
       });
+    }).pipe(Effect.provide(layer));
+  });
+
+  it.effect("uses the latest machine even when the missing-machine check returned false", () => {
+    const { convexCalls, layer } = harness({ pushed: true, replacedConcurrently: true });
+    return Effect.gen(function* () {
+      const prepared = yield* prepareThreadMachine(project, deleted);
+
+      expect(prepared.sandbox.sandboxId).toBe("machine-2");
+      expect(convexCalls.map((entry) => entry.name)).toEqual([
+        "projectActions:forgetMissingThreadMachine",
+        "threads:get",
+        "threads:reserveThreadSandbox",
+      ]);
     }).pipe(Effect.provide(layer));
   });
 

@@ -8,10 +8,14 @@ import {
   claimIdleThreadMachineDeletionInternal,
   claimThreadMachineSync,
   completeThreadMachineSync,
+  deferIdleThreadMachineDeletionInternal,
   listIdleThreadMachinesInternal,
   markAgentSessionTurnStartedInternal,
   markSandboxAwakeFromAgentInternal,
+  markTaskTurnStartedInternal,
   markThreadMachineDeletedInternal,
+  recordWorktreeMachineInternal,
+  reserveThreadSandbox,
   touchThreadMachineInternal,
 } from "./threads";
 
@@ -27,6 +31,10 @@ async function context(threads: Array<Record<string, unknown>> = [machineThread]
   const { db, rows } = fakeDb({
     projects: [{ ...project, sandboxRuntimeStatus: "stopped" }],
     threads: threads.map((thread) => ({ ...thread, agentSessionPersistenceTokenHashes: [tokenHash] })),
+    messages: [{
+      threadId: "thread-1", projectId: "project-1", authorId: "owner", messageId: "assistant-1",
+      role: "assistant", agentPersistenceTokenHash: tokenHash,
+    }],
   });
   const ctx = { db, auth: { getUserIdentity: async () => ({ subject: "owner" }) } };
   return { ctx, tokenHash, project: () => rows("projects")[0]!, thread: (index = 0) => rows("threads")[index]! };
@@ -98,15 +106,60 @@ describe("thread machine state", () => {
     const idleSince = Date.now() - THREAD_MACHINE_IDLE_DELETE_MS;
     const { ctx, thread } = await context([{ ...machineThread, sandboxLastActiveAt: idleSince - 1 }]);
     await handlerOf(touchThreadMachineInternal)(ctx, { threadId: "thread-1", sandboxId: "machine-1" });
-    expect(await handlerOf(claimIdleThreadMachineDeletionInternal)(ctx, { threadId: "thread-1", sandboxId: "machine-1", idleSince })).toBe(false);
+    expect(await handlerOf(claimIdleThreadMachineDeletionInternal)(ctx, { threadId: "thread-1", sandboxId: "machine-1", idleSince, attemptId: "cleanup-1" })).toBe(false);
     expect(thread()).toMatchObject({ sandboxId: "machine-1" });
   });
 
-  it("forgets an idle machine before deleting it, so a turn starting meanwhile gets a new one", async () => {
+  it("keeps an idle machine discoverable until provider deletion succeeds", async () => {
     const idleSince = Date.now() - THREAD_MACHINE_IDLE_DELETE_MS;
     const { ctx, thread } = await context([{ ...machineThread, sandboxLastActiveAt: idleSince - 1 }]);
-    expect(await handlerOf(claimIdleThreadMachineDeletionInternal)(ctx, { threadId: "thread-1", sandboxId: "machine-1", idleSince })).toBe(true);
-    expect(thread()).toMatchObject({ sandboxId: undefined, worktreeStatus: "pending" });
+    const machine = { threadId: "thread-1", sandboxId: "machine-1" };
+    const claim = handlerOf(claimIdleThreadMachineDeletionInternal);
+    const first = { ...machine, attemptId: "cleanup-1" };
+    const retry = { ...machine, attemptId: "cleanup-2" };
+    expect(await claim(ctx, { ...first, idleSince })).toBe(true);
+    expect(thread()).toMatchObject({ sandboxId: "machine-1", sandboxLastActiveAt: idleSince - 1 });
+    expect(await handlerOf(listIdleThreadMachinesInternal)(ctx, { idleSince, limit: 1 })).toHaveLength(1);
+    expect(await claim(ctx, { ...retry, idleSince })).toBe(false);
+    expect(await handlerOf(touchThreadMachineInternal)(ctx, machine)).toBe(false);
+    await expect(handlerOf(reserveThreadSandbox)(ctx, machine)).rejects.toMatchObject({ data: { code: "THREAD_MACHINE_DELETING" } });
+
+    await handlerOf(deferIdleThreadMachineDeletionInternal)(ctx, { ...first, idleSince, activeAt: idleSince - 1 });
+    expect(thread()).toMatchObject({ sandboxId: "machine-1", sandboxDeletionClaim: undefined });
+    expect(await claim(ctx, { ...retry, idleSince })).toBe(true);
+    expect(await handlerOf(markThreadMachineDeletedInternal)(ctx, first)).toBe(false);
+    expect(await handlerOf(markThreadMachineDeletedInternal)(ctx, retry)).toBe(true);
+    expect(thread()).toMatchObject({ sandboxId: undefined, sandboxLastActiveAt: undefined, worktreeStatus: "pending" });
+  });
+
+  it("holds off idle deletion when a preview or a Git action reserves the thread machine", async () => {
+    const idleSince = Date.now() - THREAD_MACHINE_IDLE_DELETE_MS;
+    const machine = { threadId: "thread-1", sandboxId: "machine-1" };
+    for (const surface of ["desktop", "terminal", "recording", "git"]) {
+      const { ctx } = await context([{ ...machineThread, sandboxLastActiveAt: idleSince - 1 }]);
+      if (surface === "git") await handlerOf(reserveThreadSandbox)(ctx, machine);
+      else await handlerOf(reserveSandboxForPreviewInternal)(ctx, {
+        authorId: "owner", projectId: "project-1", threadId: "thread-1", leaseId: surface,
+      });
+      expect(await handlerOf(claimIdleThreadMachineDeletionInternal)(ctx, { ...machine, idleSince, attemptId: "cleanup" })).toBe(false);
+    }
+  });
+
+  it("records a booted machine for the active worktree reservation before the worktree is ready", async () => {
+    const { ctx, thread } = await context([{ ...machineThread, sandboxId: undefined, worktreeStatus: "provisioning", worktreeProvisionAttemptId: "current" }]);
+    const args = {
+      authorId: "owner", threadId: "thread-1", attemptId: "current", worktreePath: "/home/repo",
+      machine: { sandboxId: "new", sandboxSource: "snapshot", sandboxProvider: "e2b", sandboxSync: "base" },
+    } as const;
+    expect(await handlerOf(recordWorktreeMachineInternal)(ctx, { ...args, attemptId: "old" })).toBe(false);
+    expect(await handlerOf(recordWorktreeMachineInternal)(ctx, args)).toBe(true);
+    expect(thread()).toMatchObject({ sandboxId: "new", sandboxLastActiveAt: expect.any(Number), worktreeStatus: "provisioning" });
+  });
+
+  it("does not index activity when the agent reports a machine that has already been deleted", async () => {
+    const { ctx, tokenHash, thread } = await context([{ ...machineThread, sandboxId: undefined }]);
+    await handlerOf(markSandboxAwakeFromAgentInternal)(ctx, { threadId: "thread-1", tokenHash });
+    expect(thread().sandboxLastActiveAt).toBeUndefined();
   });
 
   it("lets only one request restore a recreated machine's branch at a time", async () => {
@@ -140,6 +193,20 @@ describe("base machine snapshot reservation", () => {
     });
     expect(thread().isLive).not.toBe(true);
   });
+  it("claims base access before a task worker can open a checkout machine", async () => {
+    const { ctx, tokenHash, thread } = await context([checkout]);
+    const start = handlerOf(markTaskTurnStartedInternal);
+    const args = { threadId: "thread-1", tokenHash, runId: "run", sandboxId: "base-1", assistantMessageId: "assistant-1" };
+    expect(await handlerOf(claimSetupSnapshotBuildInternal)(ctx, key)).toBe(true);
+    await expect(start(ctx, args)).rejects.toMatchObject({ data: { code: "PROJECT_SETUP_SNAPSHOT_BUILDING" } });
+    expect(thread().isLive).not.toBe(true);
+
+    const idle = await context([checkout]);
+    await start(idle.ctx, args);
+    expect(idle.thread().isLive).toBe(true);
+    expect(await handlerOf(claimSetupSnapshotBuildInternal)(idle.ctx, key)).toBe(false);
+  });
+
   it("keeps a preview and a base machine snapshot from reserving the machine at the same time", async () => {
     const preview = { authorId: key.authorId, projectId: key.projectId, leaseId: "desktop" };
     const active = await context([checkout]);

@@ -30,7 +30,9 @@ export function boundedRunIssue(issue: RunIssue): RunIssue {
 
 export async function markThreadSandboxStarted(ctx: MutationCtx, thread: Doc<"threads">, now: number) {
   if (threadOwnsMachine(thread)) {
-    await ctx.db.patch(thread._id, { sandboxRuntimeStatus: "started", sandboxLastActiveAt: now });
+    if (thread.sandboxId && !thread.sandboxDeletionClaim) {
+      await ctx.db.patch(thread._id, { sandboxRuntimeStatus: "started", sandboxLastActiveAt: now });
+    }
     return;
   }
   const project = await findOwnedProject(ctx, thread.projectId, thread.authorId);

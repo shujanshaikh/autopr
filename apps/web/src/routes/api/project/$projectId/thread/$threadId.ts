@@ -8,11 +8,13 @@ import { threadOwnsMachine, threadSandboxRuntimeStatus } from "@autopr/backend/c
 import {
   DEFAULT_THREAD_TITLE,
   isTemporaryThreadFeatureBranch,
+  resolveThreadBaseBranch,
+  threadUsesWorktree,
   threadScopedBranch,
 } from "@autopr/backend/convex/lib/threadWorktree";
 import { APICallError } from "ai";
 import { Sandboxes, type SandboxRuntimeNotStartedError } from "@autopr/agent/sandbox";
-import { Effect, Option, Redacted, Schema } from "effect";
+import { Clock, Effect, Option, Redacted, Schema } from "effect";
 
 import {
   ApiError,
@@ -39,7 +41,7 @@ import { currentUserGithubToken, GithubApp, safeErrorMessage } from "#/lib/githu
 import { loadPullRequestChecksSummary } from "#/lib/pull-request-ci-server";
 import { openSandboxRepo, openStartedSandboxRepo, renameBranch } from "#/lib/sandbox-git-server";
 import { ThreadGitMutationConflictError, threadGitLock } from "#/lib/thread-git-mutation-server";
-import { readThreadGitFileDiff, readThreadGitStatus } from "#/lib/thread-git-status-server";
+import { emptyThreadGitStatus, readThreadGitFileDiff, readThreadGitStatus } from "#/lib/thread-git-status-server";
 import { gitConflictResponse, pullThreadBranch, runThreadGitWorkflow } from "#/lib/thread-git-workflow-server";
 
 type ThreadParams = { projectId: string; threadId: string };
@@ -80,13 +82,15 @@ const readThreadGit = Effect.fn("readThreadGit")(function* (params: ThreadParams
   const notStartedMessage = diffFile
     ? "Start the project workspace before opening this diff."
     : "Start the project workspace before refreshing Git status.";
-  const loaded = yield* loadThread(params);
-  const { project } = loaded;
-  const thread = yield* provisionedThread(params.projectId, loaded.thread).pipe(orApiError({
-    status: 409,
-    code: "THREAD_WORKSPACE_NOT_READY",
-    message: "Could not prepare the thread workspace.",
-  }));
+  const { project, thread } = yield* loadThread(params);
+  const persisted = persistedThreadWorkspace(thread);
+  if (threadUsesWorktree(thread) && !persisted) {
+    if (diffFile) {
+      return yield* new ApiError({ status: 409, code: "THREAD_WORKSPACE_NOT_READY", message: "The thread workspace is not ready." });
+    }
+    const status = emptyThreadGitStatus(resolveThreadBaseBranch(thread, project) ?? "", yield* Clock.currentTimeMillis);
+    return Response.json({ status }, { headers: NO_STORE_HEADERS });
+  }
   const sandbox = yield* threadSandbox(project, thread);
   if (threadSandboxRuntimeStatus(project, thread) !== "started") {
     return yield* new ApiError({ status: 409, code: "SANDBOX_RUNTIME_NOT_STARTED", message: notStartedMessage });
@@ -103,11 +107,11 @@ const readThreadGit = Effect.fn("readThreadGit")(function* (params: ThreadParams
     orApiError({ status: 502, code: "GIT_STATUS_REFRESH_FAILED", message: "Could not refresh thread Git status." }),
   );
 
-  const workspace = yield* resolveThreadWorkspace(params.projectId, thread).pipe(orApiError({
+  const workspace = persisted ?? (yield* resolveThreadWorkspace(params.projectId, thread).pipe(orApiError({
     status: 409,
     code: "THREAD_WORKSPACE_NOT_READY",
     message: "Could not prepare the thread workspace.",
-  }));
+  })));
 
   if (diffFile && (diffFile.length > 4_000 || diffFile.includes("\0"))) {
     return yield* new ApiError({ status: 400, code: "INVALID_GIT_DIFF_FILE", message: "Invalid changed file path." });
@@ -304,6 +308,7 @@ const generateTitle = Effect.fn("generateThreadTitle")(function* (
     }
 
     const githubToken = yield* GithubApp.use((app) => app.repositoryToken(project.repoOwner, project.repoName));
+    yield* convex.mutation(api.threads.reserveThreadSandbox, { threadId, sandboxId: sandbox.value.sandboxId });
     const repo = yield* openSandboxRepo({ ...sandbox.value, path: workspace.worktreePath });
     const renamed = yield* renameBranch(repo, { expectedBranch: workspace.featureBranch, preferredBranch, githubToken });
     const persisted = yield* convex.mutation(api.threads.updateGeneratedFeatureBranch, {
@@ -353,7 +358,16 @@ const act = Effect.fn("threadAction")(function* (request: Request, params: Threa
   const context = yield* Effect.gen(function* () {
     const loaded = yield* loadThread(params);
     const thread = yield* provisionedThread(params.projectId, loaded.thread);
-    return { ...loaded, thread, sandbox: yield* threadSandbox(loaded.project, thread) };
+    const sandbox = yield* threadSandbox(loaded.project, thread);
+    yield* ConvexServer.use((convex) => convex.mutation(api.threads.reserveThreadSandbox, {
+      threadId: thread.threadId,
+      sandboxId: sandbox.sandboxId,
+    })).pipe(orApiError({
+      status: 409,
+      code: "THREAD_MACHINE_UNAVAILABLE",
+      message: "The thread machine is busy. Try again shortly.",
+    }));
+    return { ...loaded, thread, sandbox };
   }).pipe(orApiError({ status: 500, code: "GIT_OPERATION_FAILED", message: "Could not load the thread." }));
 
   const { action } = input;

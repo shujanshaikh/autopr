@@ -19,6 +19,7 @@ import {
 import {
   BASE_MACHINE_LEASE_MS,
   requireBaseMachineAvailable,
+  requireThreadMachineAvailable,
   SETUP_SNAPSHOT_CHECK_INTERVAL_MS,
   setupSnapshotBuilding,
   setupSnapshotValidator,
@@ -399,6 +400,7 @@ export const updateSandboxRuntimeStatusInternal = internalMutation({
     const project = await requireOwnedProject(ctx, args.projectId, args.authorId);
     const thread = await ownedThreadMachine(ctx, project, args.threadId, args.authorId);
     if (thread) {
+      if (!thread.sandboxId || thread.sandboxDeletionClaim) return null;
       await ctx.db.patch(thread._id, {
         sandboxRuntimeStatus: args.sandboxRuntimeStatus,
         ...(args.sandboxRuntimeStatus === "started" ? { sandboxLastActiveAt: Date.now() } : {}),
@@ -425,7 +427,8 @@ const sandboxLookupArgs = {
 
 function sandboxForPreview(project: Doc<"projects">, thread?: Doc<"threads">) {
   if (thread) {
-    if (!thread.sandboxId) throw new ConvexError({ code: "THREAD_MACHINE_NOT_READY" });
+    requireThreadMachineAvailable(thread);
+    if (!thread.sandboxId || thread.worktreeStatus !== "ready") throw new ConvexError({ code: "THREAD_MACHINE_NOT_READY" });
     if (threadMachineRestoring(thread)) {
       throw new ConvexError({
         code: "THREAD_MACHINE_RESTORING",

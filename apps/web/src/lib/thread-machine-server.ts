@@ -93,11 +93,11 @@ const syncThreadMachine = Effect.fnUntraced(function* (project: Doc<"projects">,
 export const prepareThreadMachine = Effect.fn("prepareThreadMachine")(function* (project: Doc<"projects">, initial: Doc<"threads">) {
   let thread = initial;
   if (threadOwnsMachine(thread) && thread.sandboxId) {
-    const forgotten = yield* ConvexServer.use((convex) => convex.action(api.projectActions.forgetMissingThreadMachine, {
+    yield* ConvexServer.use((convex) => convex.action(api.projectActions.forgetMissingThreadMachine, {
       projectId: project.projectId,
       threadId: thread.threadId,
     }));
-    if (forgotten) thread = yield* reloadThread(thread.threadId);
+    thread = yield* reloadThread(thread.threadId);
   }
   const persisted = persistedThreadWorkspace(thread);
   const workspace = yield* resolveThreadWorkspace(project.projectId, thread).pipe(orApiError({
@@ -106,6 +106,17 @@ export const prepareThreadMachine = Effect.fn("prepareThreadMachine")(function* 
     message: "Could not prepare the thread workspace.",
   }));
   if (!persisted) thread = yield* reloadThread(thread.threadId);
+
+  const sandbox = threadSandboxTarget(project, thread);
+  if (!sandbox) return yield* new ApiError({ status: 409, code: "THREAD_MACHINE_NOT_READY", message: "The thread machine is not ready." });
+  yield* ConvexServer.use((convex) => convex.mutation(api.threads.reserveThreadSandbox, {
+    threadId: thread.threadId,
+    sandboxId: sandbox.sandboxId,
+  })).pipe(orApiError({
+    status: 409,
+    code: "THREAD_MACHINE_UNAVAILABLE",
+    message: "The thread machine is busy. Try again shortly.",
+  }));
 
   const note = yield* syncThreadMachine(project, thread, workspace).pipe(
     Effect.catch((error) => error === restoring
@@ -118,8 +129,6 @@ export const prepareThreadMachine = Effect.fn("prepareThreadMachine")(function* 
         }))
       : Effect.logWarning("Could not refresh the thread machine from origin", error).pipe(Effect.as(undefined))),
   );
-  const sandbox = threadSandboxTarget(project, thread);
-  if (!sandbox) return yield* new ApiError({ status: 409, code: "THREAD_MACHINE_NOT_READY", message: "The thread machine is not ready." });
   return {
     thread,
     workspace,

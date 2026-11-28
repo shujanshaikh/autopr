@@ -6,11 +6,12 @@ import { Clock, Duration, Effect } from "effect";
 
 import { internal } from "./_generated/api";
 import { internalAction } from "./_generated/server";
-import { runMutation, runQuery } from "./lib/action";
+import { type ActionContext, runMutation, runQuery } from "./lib/action";
+import type { ConvexFailure } from "./lib/errors";
 import { runNodeAction } from "./lib/nodeRuntime";
 import { connectProjectSandbox, deleteThreadMachine, runGit } from "./lib/projectSandbox";
 import { sandboxCommandText } from "./lib/sandboxCommandOutput";
-import { THREAD_MACHINE_IDLE_DELETE_MS } from "./lib/threadMachine";
+import { isMissingSandbox, THREAD_MACHINE_IDLE_DELETE_MS } from "./lib/threadMachine";
 
 const SNAPSHOT_SETUP_BUDGET = Duration.minutes(4);
 const IDLE_CLEANUP_BATCH = 50;
@@ -72,29 +73,48 @@ export const buildSetupSnapshot = internalAction({
   })),
 });
 
+export const cleanupIdleThreadMachines: Effect.Effect<null, ConvexFailure, ActionContext | Sandboxes> = Effect.gen(function* () {
+  const idleSince = (yield* Clock.currentTimeMillis) - THREAD_MACHINE_IDLE_DELETE_MS;
+  const idle = yield* runQuery(internal.threads.listIdleThreadMachinesInternal, { idleSince, limit: IDLE_CLEANUP_BATCH });
+  yield* Effect.forEach(idle, (machine) => Effect.gen(function* () {
+    const { threadId } = machine;
+    const key = { threadId, sandboxId: machine.sandboxId ?? undefined, idleSince };
+    const defer = (activeAt?: number, attemptId?: string) =>
+      runMutation(internal.threads.deferIdleThreadMachineDeletionInternal, { ...key, activeAt, attemptId });
+    if (machine.sandboxId === null) {
+      yield* defer();
+      return;
+    }
+    const { sandboxId, sandboxProvider } = machine;
+    const status = yield* Sandboxes.use((sandboxes) =>
+      sandboxes.status({ provider: sandboxProvider, sandboxId })).pipe(
+      Effect.catchReason("SandboxError", "SandboxNotFound", () => Effect.succeed({ status: "unknown" as const, rawState: "deleted" })),
+      Effect.tapError(() => defer(idleSince - 1)),
+    );
+    const alreadyDeleting = isMissingSandbox(status.rawState);
+    if (!alreadyDeleting && status.status !== "stopped" && status.status !== "archived") {
+      yield* defer(yield* Clock.currentTimeMillis);
+      return;
+    }
+    const attempt = { threadId, sandboxId, attemptId: crypto.randomUUID() };
+    const claimed = yield* runMutation(internal.threads.claimIdleThreadMachineDeletionInternal, { ...attempt, idleSince });
+    if (!claimed) {
+      yield* defer(idleSince - 1);
+      return;
+    }
+    yield* deleteThreadMachine(machine, { alreadyDeleting }).pipe(
+      Effect.tapError(() => defer(idleSince - 1, attempt.attemptId)),
+    );
+    yield* runMutation(internal.threads.markThreadMachineDeletedInternal, attempt);
+  }).pipe(Effect.catch((error) => Effect.logWarning("Could not delete an idle thread machine", error))), {
+    concurrency: 4,
+    discard: true,
+  });
+  return null;
+});
+
 export const deleteIdleThreadMachines = internalAction({
   args: {},
   returns: v.null(),
-  handler: (ctx): Promise<null> => runNodeAction(ctx, Effect.gen(function* () {
-    const idleSince = (yield* Clock.currentTimeMillis) - THREAD_MACHINE_IDLE_DELETE_MS;
-    const idle = yield* runQuery(internal.threads.listIdleThreadMachinesInternal, { idleSince, limit: IDLE_CLEANUP_BATCH });
-    yield* Effect.forEach(idle, (machine) => Effect.gen(function* () {
-      const status = yield* Sandboxes.use((sandboxes) =>
-        sandboxes.status({ provider: machine.sandboxProvider, sandboxId: machine.sandboxId })).pipe(
-        Effect.catchReason("SandboxError", "SandboxNotFound", () => Effect.succeed({ status: "unknown" as const, rawState: "deleted" })),
-      );
-      const asleep = status.status === "stopped" || status.status === "archived" || status.rawState === "deleted";
-      if (!asleep) return;
-      const claimed = yield* runMutation(internal.threads.claimIdleThreadMachineDeletionInternal, {
-        threadId: machine.threadId,
-        sandboxId: machine.sandboxId,
-        idleSince,
-      });
-      if (claimed) yield* deleteThreadMachine(machine);
-    }).pipe(Effect.catch((error) => Effect.logWarning("Could not delete an idle thread machine", error))), {
-      concurrency: 4,
-      discard: true,
-    });
-    return null;
-  })),
+  handler: (ctx): Promise<null> => runNodeAction(ctx, cleanupIdleThreadMachines),
 });

@@ -28,11 +28,10 @@ import { AUTOPR_PROJECT_LABEL, isExpectedAutoprSandbox } from "./lib/sandboxIden
 import { type PreviewResult, SandboxPreviews } from "./lib/sandboxPreviews";
 import { sandboxRuntimeStatusValidator, type SandboxRuntimeStatus } from "./lib/sandboxProvider";
 import { type ThreadWorkspaceResult, ThreadWorkspaces } from "./lib/threadWorkspaces";
-import { threadOwnsMachine } from "./lib/threadMachine";
+import { isMissingSandbox, threadOwnsMachine } from "./lib/threadMachine";
 import { workspaceModeValidator } from "./lib/threadWorktree";
 
 const SANDBOX_RUNTIME_STATUS_CACHE_MS = 60_000;
-const MISSING_SANDBOX_STATES = new Set(["deleted", "destroyed", "destroying"]);
 
 const previewValidator = v.object({
   url: v.string(),
@@ -111,16 +110,15 @@ export const forgetMissingThreadMachine = action({
       sandboxProvider: resolvedSandboxProvider(thread.sandboxProvider ?? project.sandboxProvider),
       repoFullName: project.repoFullName,
     };
+    const active = yield* runMutation(internal.threads.touchThreadMachineInternal, { threadId: args.threadId, sandboxId: machine.sandboxId });
+    if (!active) return false;
     const status = yield* Sandboxes.use((sandboxes) =>
       sandboxes.status({ provider: machine.sandboxProvider, sandboxId: machine.sandboxId })).pipe(
       Effect.catchReason("SandboxError", "SandboxNotFound", () => Effect.succeed({ status: "unknown" as const, rawState: "deleted" })),
       reportAs("SANDBOX_STATUS_FAILED", { all: true }),
     );
-    if (!status.rawState || !MISSING_SANDBOX_STATES.has(status.rawState.toLowerCase())) {
-      yield* runMutation(internal.threads.touchThreadMachineInternal, { threadId: args.threadId, sandboxId: machine.sandboxId });
-      return false;
-    }
-    yield* deleteThreadMachine(machine).pipe(reportAs("SANDBOX_DELETE_FAILED", { all: true }));
+    if (!isMissingSandbox(status.rawState)) return false;
+    yield* deleteThreadMachine(machine, { alreadyDeleting: true }).pipe(reportAs("SANDBOX_DELETE_FAILED", { all: true }));
     return yield* runMutation(internal.threads.markThreadMachineDeletedInternal, { threadId: args.threadId, sandboxId: machine.sandboxId });
   })),
 });

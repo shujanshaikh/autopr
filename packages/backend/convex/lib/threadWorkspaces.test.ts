@@ -17,7 +17,7 @@ const project = {
   repoName: "repo",
   defaultBranch: "main",
 };
-const thread = { threadId: "thread-1", title: "Fix bug", workspaceMode: "worktree", baseBranch: "main" };
+const thread = { threadId: "thread-1", title: "Fix bug", workspaceMode: "worktree", baseBranch: "main", worktreeStatus: "pending" };
 const key = { authorId: "author-1", projectId: "project-1", threadId: "thread-1" };
 
 const repository = "/home/repo";
@@ -104,12 +104,16 @@ describe("thread worktrees", () => {
     if (command.includes("show-ref") || command.startsWith("test -e") || command.includes("@{upstream}")) return { exitCode: 1 };
     return { exitCode: 0 };
   };
-  const markedReady = (ctx: ReturnType<typeof fakeActionCtx>) =>
-    ctx.runMutation.mock.calls.find((_, index) => mutationNames(ctx)[index] === "threads:markWorktreeReadyInternal")?.[1];
+  const mutationArgs = (ctx: ReturnType<typeof fakeActionCtx>, name: string) =>
+    ctx.runMutation.mock.calls.find((_, index) => mutationNames(ctx)[index] === name)?.[1];
+  const recordedMachine = (ctx: ReturnType<typeof fakeActionCtx>) => mutationArgs(ctx, "threads:recordWorktreeMachineInternal");
 
   it.effect("boots a thread machine from a fresh setup snapshot and puts its main checkout on the feature branch", () => Effect.gen(function* () {
     const create = vi.fn(() => Effect.succeed(machineHandle));
-    const { ctx, commands, layer } = setup(gitAnswers, {}, {
+    const { ctx, commands, layer } = setup((command) => {
+      expect(recordedMachine(ctx)).toMatchObject({ machine: { sandboxId: "thread-sandbox-1" } });
+      return gitAnswers(command);
+    }, {}, {
       project: { setupSnapshot: snapshot, setupSnapshotCheckedAt: Date.now() },
       sandboxes: { create },
     });
@@ -122,16 +126,17 @@ describe("thread worktrees", () => {
     expect(workspace).toMatchObject({ workspaceMode: "worktree", worktreePath: repository, headSha: "abc123" });
     expect(commands.some((command) => command.includes("worktree add"))).toBe(false);
     expect(commands.find((command) => command.includes("checkout -q -B"))).toMatch(/reset -q --hard.*clean -fdq.*checkout -q -B 'autopr\/fix-bug-[^']+' 'main'/);
-    expect(markedReady(ctx)).toMatchObject({
+    expect(recordedMachine(ctx)).toMatchObject({
       worktreePath: repository,
       machine: { sandboxId: "thread-sandbox-1", sandboxProvider: "daytona", sandboxSource: "snapshot", sandboxSync: "base" },
     });
     expect(mutationNames(ctx)).toEqual([
       "threads:reserveWorktreeInternal",
+      "threads:recordWorktreeMachineInternal",
       "sandboxCosts:upsertWhenSandboxReadyInternal",
       "threads:markWorktreeReadyInternal",
     ]);
-    expect(ctx.runMutation.mock.calls[1]?.[1]).toMatchObject({ threadId: "thread-1", sandboxId: "thread-sandbox-1" });
+    expect(mutationArgs(ctx, "sandboxCosts:upsertWhenSandboxReadyInternal")).toMatchObject({ threadId: "thread-1", sandboxId: "thread-sandbox-1" });
     expect(ctx.scheduler.runAfter).not.toHaveBeenCalled();
   }));
 
@@ -142,7 +147,7 @@ describe("thread worktrees", () => {
     yield* ThreadWorkspaces.use((workspaces) => workspaces.resolve(key)).pipe(Effect.provide(layer));
 
     expect(fork).toHaveBeenCalledWith({ provider: "daytona", sandboxId: "sandbox-1" }, expect.objectContaining({ autoDeleteMinutes: 14 * 24 * 60 }));
-    expect(markedReady(ctx)).toMatchObject({ machine: { sandboxSource: "fork", sandboxSync: "base" } });
+    expect(recordedMachine(ctx)).toMatchObject({ machine: { sandboxSource: "fork", sandboxSync: "base" } });
     expect(ctx.scheduler.runAfter).toHaveBeenCalledOnce();
   }));
 
@@ -164,7 +169,38 @@ describe("thread worktrees", () => {
     yield* ThreadWorkspaces.use((workspaces) => workspaces.resolve(key)).pipe(Effect.provide(layer));
 
     expect(commands.some((command) => command.includes("worktree add -b"))).toBe(true);
-    expect(markedReady(ctx)?.machine).toBeUndefined();
+    expect(recordedMachine(ctx)).toBeUndefined();
+  }));
+
+  it.effect("keeps a historical worktree with no status or head on the project machine", () => Effect.gen(function* () {
+    const create = vi.fn(() => Effect.succeed(machineHandle));
+    const path = createThreadWorktreePath(repository, "repo", key.threadId);
+    const { commands, layer } = setup((command) =>
+      command.includes("worktree list") ? { exitCode: 0, stdout: `worktree ${path}\nbranch refs/heads/legacy\n` } : gitAnswers(command),
+    { worktreePath: path, featureBranch: "legacy", worktreeStatus: undefined }, {
+      project: { setupSnapshot: snapshot },
+      sandboxes: { create },
+    });
+
+    const resolved = yield* ThreadWorkspaces.use((workspaces) => workspaces.resolve(key)).pipe(Effect.provide(layer));
+
+    expect(resolved).toMatchObject({ worktreePath: path, featureBranch: "legacy", headSha: "abc123" });
+    expect(create).not.toHaveBeenCalled();
+    expect(commands.some((command) => command.includes("worktree add"))).toBe(false);
+  }));
+
+  it.effect("reuses the machine that a previous provisioning attempt recorded", () => Effect.gen(function* () {
+    const create = vi.fn(() => Effect.succeed(machineHandle));
+    const { ctx, commands, layer } = setup(gitAnswers, {
+      worktreePath: repository, worktreeStatus: "failed", sandboxId: "existing", sandboxSource: "snapshot",
+      sandboxProvider: "daytona", sandboxSync: "base",
+    }, { project: { setupSnapshot: snapshot }, sandboxes: { create } });
+
+    yield* ThreadWorkspaces.use((workspaces) => workspaces.resolve(key)).pipe(Effect.provide(layer));
+
+    expect(create).not.toHaveBeenCalled();
+    expect(recordedMachine(ctx)).toBeUndefined();
+    expect(commands.some((command) => command.includes("checkout -q -B"))).toBe(true);
   }));
 
   it.effect("recreates a deleted thread machine and marks its branch for restore from origin", () => Effect.gen(function* () {
@@ -178,12 +214,12 @@ describe("thread worktrees", () => {
 
     yield* ThreadWorkspaces.use((workspaces) => workspaces.resolve(key)).pipe(Effect.provide(layer));
 
-    expect(markedReady(ctx)).toMatchObject({ worktreePath: repository, machine: { sandboxId: "thread-sandbox-1", sandboxSync: "restore" } });
+    expect(recordedMachine(ctx)).toMatchObject({ worktreePath: repository, machine: { sandboxId: "thread-sandbox-1", sandboxSync: "restore" } });
   }));
 
   it.effect("deletes a clean thread machine with its thread and stops its cost row", () => Effect.gen(function* () {
     const remove = vi.fn(() => Effect.void);
-    const { ctx, layer } = setup(() => ({ exitCode: 0, stdout: "" }), {
+    const { ctx, layer } = setup((command) => ({ exitCode: 0, stdout: command.includes("rev-list") ? "0\n" : "" }), {
       sandboxSource: "snapshot", sandboxId: "thread-sandbox-1", sandboxProvider: "daytona", worktreePath: repository, featureBranch: "x",
     }, { sandboxes: { delete: remove } });
 
@@ -191,7 +227,7 @@ describe("thread worktrees", () => {
 
     expect(result).toEqual({ removed: true, branchPreserved: false });
     expect(remove).toHaveBeenCalledWith({ provider: "daytona", sandboxId: "thread-sandbox-1" });
-    expect(mutationNames(ctx)).toEqual(["sandboxCosts:markPendingFinalizationInternal", "threads:markWorktreeCleanedInternal"]);
+    expect(mutationNames(ctx)).toEqual(["threads:touchThreadMachineInternal", "sandboxCosts:markPendingFinalizationInternal", "threads:markWorktreeCleanedInternal"]);
   }));
 
   it.effect("refuses to delete a thread machine with uncommitted changes", () => Effect.gen(function* () {
@@ -206,12 +242,26 @@ describe("thread worktrees", () => {
     expect(remove).not.toHaveBeenCalled();
   }));
 
+  it.effect("refuses to delete a clean thread machine with unpushed commits", () => Effect.gen(function* () {
+    const remove = vi.fn(() => Effect.void);
+    const { layer } = setup((command) => ({
+      exitCode: 0, stdout: command.includes("rev-list --count HEAD --not --remotes") ? "1\n" : "",
+    }), {
+      sandboxSource: "snapshot", sandboxId: "thread-sandbox-1", sandboxProvider: "daytona", worktreePath: repository, featureBranch: "x",
+    }, { sandboxes: { delete: remove } });
+
+    const error = yield* ThreadWorkspaces.use((workspaces) => workspaces.cleanup(key)).pipe(Effect.provide(layer), Effect.flip);
+
+    expect(error).toMatchObject({ code: "THREAD_WORKTREE_DIRTY" });
+    expect(remove).not.toHaveBeenCalled();
+  }));
+
   it.effect("deletes the new machine and stops its cost row when the thread can no longer record it", () => Effect.gen(function* () {
     const remove = vi.fn(() => Effect.void);
     const ctx = fakeActionCtx((name) => {
       if (name === "threads:getWorktreeContextInternal") return { project: { ...project, setupSnapshot: snapshot, setupSnapshotCheckedAt: Date.now() }, thread };
       if (name === "threads:reserveWorktreeInternal") return { acquired: true };
-      if (name === "threads:markWorktreeReadyInternal") throw new Error("UNAUTHORIZED");
+      if (name === "threads:recordWorktreeMachineInternal") throw new Error("UNAUTHORIZED");
       return true;
     });
     const sdk = { run: vi.fn(async (command: string) => ({ stdout: command.includes("rev-parse") ? "abc123\n" : "", stderr: "", output: "", timedOut: false, exitCode: 0 })) };

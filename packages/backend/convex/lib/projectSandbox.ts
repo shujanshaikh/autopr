@@ -90,7 +90,7 @@ export const deleteThreadMachine = Effect.fnUntraced(function* (machine: {
   sandboxId: string;
   sandboxProvider: SandboxProvider;
   repoFullName?: string;
-}): Effect.fn.Return<void, SandboxError | ConvexFailure, Sandboxes | ActionContext> {
+}, { alreadyDeleting = false } = {}): Effect.fn.Return<void, SandboxError | ConvexFailure, Sandboxes | ActionContext> {
   yield* runMutation(internal.sandboxCosts.markPendingFinalizationInternal, {
     authorId: machine.authorId,
     projectId: machine.projectId,
@@ -99,7 +99,9 @@ export const deleteThreadMachine = Effect.fnUntraced(function* (machine: {
     sandboxProvider: machine.sandboxProvider,
     sandboxCreatedAt: yield* Clock.currentTimeMillis,
   });
-  yield* Sandboxes.use((sandboxes) => sandboxes.delete({ provider: machine.sandboxProvider, sandboxId: machine.sandboxId }));
+  if (!alreadyDeleting) {
+    yield* Sandboxes.use((sandboxes) => sandboxes.delete({ provider: machine.sandboxProvider, sandboxId: machine.sandboxId }));
+  }
   if (machine.sandboxProvider === "e2b") {
     yield* runAfter(0, internal.sandboxCostActions.syncOneSandboxCost, { sandboxId: machine.sandboxId, finalize: true });
   }
