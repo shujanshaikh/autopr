@@ -148,7 +148,7 @@ export function createThreadDiffCodeViewItem(
   entry: ThreadDiffEntry,
   threadId: string,
   collapsed: boolean,
-): CodeViewItem {
+): CodeViewItem<undefined> {
   const source = entry.patch || `${entry.oldContent ?? ""}\0${entry.newContent ?? ""}`;
   const contentHash = stringHash(source);
   const cacheKey = `autopr:${threadId}:${entry.id}:${contentHash.toString(36)}`;
@@ -156,7 +156,7 @@ export function createThreadDiffCodeViewItem(
 
   if (entry.patch) {
     try {
-      const fileDiff = parsePatchFiles(entry.patch, cacheKey, true)[0]?.files[0];
+      const fileDiff = parsePatchFiles(entry.patch, { cacheKeyPrefix: cacheKey, throwOnError: true })[0]?.files[0];
       if (fileDiff) {
         return { id: entry.id, type: "diff", fileDiff, collapsed, version };
       }
