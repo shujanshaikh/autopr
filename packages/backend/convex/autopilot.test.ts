@@ -238,6 +238,14 @@ describe("autopilot", () => {
     expect(thread()).toMatchObject({ currentRunId: "run-new" });
   });
 
+  it("hands back the pull request to evaluate when autopilot is turned on", async () => {
+    const { owner, thread } = context();
+    Object.assign(thread(), { pullRequestNumber: 7 });
+    expect(await toggled(owner, { threadId: "thread-1", enabled: true })).toEqual({ repository: "Acme/App", number: 7 });
+    expect(await toggled(owner, { threadId: "thread-1", enabled: false })).toBeNull();
+    expect(await toggled(owner, { threadId: "thread-1", enabled: true })).toEqual({ repository: "acme/app", number: 7 });
+  });
+
   it("stops waking when the user turns autopilot off", async () => {
     const { owner, server, thread } = context();
     await created(owner, { threadId: "thread-1", branch: "feature", url: "u", number: 7 });

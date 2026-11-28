@@ -24,6 +24,7 @@ import {
   toApiError,
 } from "#/lib/api-route-server";
 import { findDemoRecordingMetadataInParts, type StoredMessageRow } from "#/lib/chat-messages";
+import { triggerAutopilotForPullRequest } from "#/lib/autopilot-trigger";
 import { ConvexServer } from "#/lib/convex-server";
 import { TextGenerationError } from "#/lib/generate-codex-text";
 import { generateBranchName, generateThreadTitle } from "#/lib/generated-git-metadata";
@@ -43,6 +44,7 @@ const ThreadAction = Schema.Union([
     message: Schema.Trim.check(Schema.isNonEmpty(), Schema.isMaxLength(MAX_THREAD_TITLE_MESSAGE_LENGTH)),
   }),
   Schema.Struct({ action: Schema.Literal("regenerate_title") }),
+  Schema.Struct({ action: Schema.Literal("set_autopilot"), enabled: Schema.Boolean }),
   Schema.Struct({
     action: Schema.Literals(threadGitActions.filter(
       (action): action is Exclude<ThreadGitAction, "view_pr"> => action !== "view_pr",
@@ -325,6 +327,20 @@ const act = Effect.fn("threadAction")(function* (request: Request, params: Threa
       generateTitle(request, context, { message: input.action === "generate_title" ? input.message : undefined })).pipe(
       Effect.mapError(titleFailure),
     );
+  }
+
+  if (input.action === "set_autopilot") {
+    yield* loadThread(params);
+    const target = yield* ConvexServer.use((convex) =>
+      convex.mutation(api.autopilot.setEnabled, { threadId: params.threadId, enabled: input.enabled })).pipe(
+      orApiError({ status: 409, code: "AUTOPILOT_UPDATE_FAILED", message: "Could not change autopilot." }),
+    );
+    if (target) {
+      yield* Effect.tryPromise(() => triggerAutopilotForPullRequest(target, `autopilot-enabled-${crypto.randomUUID()}`)).pipe(
+        Effect.catchCause((cause) => Effect.logWarning("Could not schedule an autopilot evaluation", cause)),
+      );
+    }
+    return Response.json({ enabled: input.enabled });
   }
 
   const context = yield* Effect.gen(function* () {

@@ -7,6 +7,7 @@ import {
   decideAutopilotWake,
   initialAutopilotState,
   observedAutopilotState,
+  parsePullRequestKey,
   pullRequestKey,
   pullRequestReadinessValidator,
 } from "./lib/autopilot";
@@ -105,22 +106,23 @@ export const setEnabled = mutation({
           updatedAt: now,
         },
       });
-      return null;
+      return args.enabled ? parsePullRequestKey(thread.autopilot.pullRequestKey) : null;
     }
     if (!args.enabled) return null;
     if (thread.pullRequestNumber === undefined) {
       throw new ConvexError({ code: "THREAD_HAS_NO_PULL_REQUEST", message: "Open a pull request before turning on autopilot." });
     }
     const project = await requireOwnedProject(ctx, thread.projectId, thread.authorId);
+    const repository = thread.githubPullRequestBaseRepository ?? project.repoFullName;
     await ctx.db.patch(thread._id, {
       autopilot: initialAutopilotState({
         enabled: true,
-        repository: thread.githubPullRequestBaseRepository ?? project.repoFullName,
+        repository,
         pullRequestNumber: thread.pullRequestNumber,
         organizationId,
         now,
       }),
     });
-    return null;
+    return { repository, number: thread.pullRequestNumber };
   },
 });

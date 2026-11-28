@@ -1,7 +1,9 @@
 import { api } from "@autopr/backend/convex/_generated/api";
 import { autopilotStatus } from "@autopr/backend/convex/lib/autopilot";
 import type { ThreadGitAction } from "@autopr/backend/convex/lib/threadGitActions";
-import { useMutation, useQuery } from "convex/react";
+import { threadApi } from "@autopr/shared/web-api";
+import { useQuery } from "convex/react";
+import { Effect, Schema } from "effect";
 import {
   Bot,
   CircleArrowDown,
@@ -17,10 +19,12 @@ import { useCallback, useState } from "react";
 import { Modal, Pressable, StyleSheet, Text, View } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 
+import { WebApi } from "../../api/WebApi";
 import { useAppTheme } from "../../hooks/useAppTheme";
 import { useThreadGit } from "../../hooks/useThreadGit";
 import { gitStatusSummary } from "../../lib/gitActions";
 import { openExternalUrl } from "../../lib/openUrl";
+import { useAppRuntime } from "../../runtime";
 
 const actionIcons: Record<ThreadGitAction, LucideIcon> = {
   commit: CircleCheckBig,
@@ -116,7 +120,7 @@ function GitMenuBody({
   const insets = useSafeAreaInsets();
   const git = useThreadGit(projectId, threadId);
   const thread = useQuery(api.threads.get, { threadId });
-  const setAutopilot = useMutation(api.autopilot.setEnabled);
+  const runtime = useAppRuntime();
   const [pending, setPending] = useState(false);
   const [actionError, setActionError] = useState<string | null>(null);
 
@@ -189,7 +193,11 @@ function GitMenuBody({
               icon={Bot}
               onPress={() => {
                 setActionError(null);
-                void setAutopilot({ threadId, enabled: !thread.autopilot?.enabled }).catch((error: unknown) =>
+                void runtime.runPromise(WebApi.use((webApi) => webApi.post(
+                  threadApi(projectId, threadId),
+                  { action: "set_autopilot", enabled: !thread.autopilot?.enabled },
+                  Schema.Unknown,
+                )).pipe(Effect.asVoid)).catch((error: unknown) =>
                   setActionError(error instanceof Error ? error.message : "Could not change autopilot."));
               }}
               subtitle={thread.autopilot?.enabled

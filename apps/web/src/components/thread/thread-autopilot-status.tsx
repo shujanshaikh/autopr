@@ -1,9 +1,10 @@
-import { api } from "@autopr/backend/convex/_generated/api";
 import type { Doc } from "@autopr/backend/convex/_generated/dataModel";
 import { autopilotStatus, type AutopilotStatusTone } from "@autopr/backend/convex/lib/autopilot";
 import { cn } from "@autopr/ui/lib/utils";
-import { useMutation } from "convex/react";
+import { threadApi } from "@autopr/shared/web-api";
 import { useState } from "react";
+
+import { fetchJson } from "#/lib/fetch-json";
 
 const toneText: Record<AutopilotStatusTone, string> = {
   neutral: "text-muted-foreground",
@@ -12,8 +13,7 @@ const toneText: Record<AutopilotStatusTone, string> = {
   danger: "text-[color:var(--framer-gradient-coral)]",
 };
 
-export function ThreadAutopilotStatus({ thread }: { thread: Pick<Doc<"threads">, "threadId" | "autopilot" | "pullRequestNumber"> }) {
-  const setEnabled = useMutation(api.autopilot.setEnabled);
+export function ThreadAutopilotStatus({ thread }: { thread: Pick<Doc<"threads">, "projectId" | "threadId" | "autopilot" | "pullRequestNumber"> }) {
   const [saving, setSaving] = useState(false);
   if (thread.pullRequestNumber === undefined) return null;
   const status = autopilotStatus(thread.autopilot) ?? { label: "Autopilot off", tone: "neutral" as const };
@@ -28,7 +28,12 @@ export function ThreadAutopilotStatus({ thread }: { thread: Pick<Doc<"threads">,
       disabled={saving}
       onClick={() => {
         setSaving(true);
-        void setEnabled({ threadId: thread.threadId, enabled: !enabled }).finally(() => setSaving(false));
+        void fetchJson(threadApi(thread.projectId, thread.threadId), {
+          method: "POST",
+          headers: { "content-type": "application/json" },
+          body: JSON.stringify({ action: "set_autopilot", enabled: !enabled }),
+          errorMessage: "Could not change autopilot.",
+        }).catch(() => undefined).finally(() => setSaving(false));
       }}
       className={cn(
         "ml-1 hidden h-7 shrink-0 items-center gap-1.5 rounded-[var(--radius-pill)] border border-transparent px-2 font-mono text-[11px] lg:inline-flex",
