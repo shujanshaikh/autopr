@@ -39,11 +39,9 @@ import {
   ChevronRight,
   CircleAlert,
   Clock3,
-  Folder,
   GitBranch,
   Loader2,
   MailOpen,
-  MessageSquare,
   MoreHorizontal,
   Pencil,
   Pin,
@@ -63,6 +61,7 @@ import {
   useRef,
   useState,
   useEffectEvent,
+  type CSSProperties,
   type KeyboardEvent as ReactKeyboardEvent,
   type MouseEvent as ReactMouseEvent,
 } from "react";
@@ -93,6 +92,30 @@ const sidebarIconButtonClassName = "inline-flex size-8 shrink-0 items-center jus
 function projectName(repoFullName: string) {
   const parts = repoFullName.split("/");
   return parts.at(-1) || repoFullName;
+}
+
+function projectInitials(name: string) {
+  const words = name.split(/[^a-zA-Z0-9]+/).filter(Boolean);
+  const initials = words.length > 1 ? `${words[0]![0]}${words[1]![0]}` : (words[0] ?? name).slice(0, 2);
+  return initials.toUpperCase();
+}
+
+function projectHue(name: string) {
+  let hash = 0;
+  for (const char of name) hash = (hash * 31 + char.charCodeAt(0)) >>> 0;
+  return hash % 360;
+}
+
+function ProjectBadge({ name }: { name: string }) {
+  return (
+    <span
+      aria-hidden="true"
+      style={{ "--badge-hue": projectHue(name) } as CSSProperties}
+      className="inline-flex h-4 min-w-4 shrink-0 items-center justify-center rounded-[4px] bg-[oklch(0.6_0.12_var(--badge-hue)/0.14)] px-[3px] text-[8.5px] font-semibold leading-none tracking-[0.02em] text-[oklch(0.5_0.13_var(--badge-hue))] dark:text-[oklch(0.78_0.1_var(--badge-hue))]"
+    >
+      {projectInitials(name)}
+    </span>
+  );
 }
 
 function formatSnoozeWake(timestamp?: number) {
@@ -189,6 +212,7 @@ function ThreadRow({
   const sandboxDescription = project
     ? `This thread is using the ${sandboxProviderLabel(project.sandboxProvider)} sandbox`
     : undefined;
+  const repoName = project ? projectName(project.repoFullName) : "Project";
 
   useEffect(() => {
     if (isRenaming) renameCommittedRef.current = false;
@@ -244,7 +268,7 @@ function ThreadRow({
             type="button"
             aria-label={`Actions for ${thread.title ?? "thread"}`}
             onClick={(event) => event.stopPropagation()}
-            className="pointer-events-auto inline-flex size-6 shrink-0 items-center justify-center rounded-[4px] text-sidebar-foreground/35 opacity-70 transition hover:bg-sidebar-accent hover:text-sidebar-foreground focus-visible:opacity-100 group-hover/thread:opacity-100 group-focus-within/thread:opacity-100"
+            className="pointer-events-auto inline-flex size-6 shrink-0 items-center justify-center rounded-[5px] text-sidebar-foreground/50 transition hover:bg-sidebar-foreground/10 hover:text-sidebar-foreground"
           />
         }
       >
@@ -312,7 +336,7 @@ function ThreadRow({
       <li className="group/thread relative list-none">
         <div
           className={cn(
-            "relative flex h-9 items-center gap-2 rounded-[6px] px-2.5 text-sidebar-foreground/45 transition hover:bg-sidebar-accent/60 hover:text-sidebar-foreground",
+            "relative flex h-9 items-center gap-2 rounded-lg px-2.5 text-sidebar-foreground/50 transition-colors hover:bg-sidebar-accent/60 hover:text-sidebar-foreground",
             active && "bg-sidebar-accent text-sidebar-foreground",
           )}
         >
@@ -335,17 +359,18 @@ function ThreadRow({
             {snoozed ? (
               <Clock3 className="size-3.5 shrink-0 opacity-70" aria-hidden="true" />
             ) : (
-              <MessageSquare className="size-3.5 shrink-0 opacity-60" aria-hidden="true" />
+              <ProjectBadge name={repoName} />
             )}
             {title}
-            {project ? <SandboxProviderLabel provider={project.sandboxProvider} iconOnly /> : null}
             {pullRequestLink}
-            <span className="ml-auto shrink-0 font-mono text-[9px] tabular-nums text-sidebar-foreground/30 group-hover/thread:hidden">
+            <span className="ml-auto shrink-0 text-[11px] tabular-nums text-sidebar-foreground/35 group-hover/thread:opacity-0 group-has-[:focus-visible]/thread:opacity-0 group-has-[[data-popup-open]]/thread:opacity-0">
               {shortcut ?? (snoozed
                 ? formatSnoozeWake(thread.snoozedUntil)
                 : formatRelativeTime(thread.updatedAt))}
             </span>
-            {actions}
+            <span className="pointer-events-auto absolute right-0 opacity-0 transition-opacity group-hover/thread:opacity-100 group-has-[:focus-visible]/thread:opacity-100 has-[[data-popup-open]]:opacity-100">
+              {actions}
+            </span>
           </div>
         </div>
       </li>
@@ -356,14 +381,14 @@ function ThreadRow({
     <li className="group/thread relative list-none">
       <div
         className={cn(
-          "relative min-h-[76px] rounded-[6px] border px-3 py-2.5 text-sidebar-foreground/65 transition",
+          "relative rounded-lg px-2.5 py-2 text-sidebar-foreground/70 transition-colors",
           active
-            ? "border-sidebar-foreground/45 bg-sidebar-accent text-sidebar-foreground"
-            : "border-transparent hover:border-sidebar-border hover:bg-sidebar-accent/60 hover:text-sidebar-foreground",
+            ? "bg-sidebar-accent text-sidebar-foreground"
+            : "hover:bg-sidebar-accent/60 hover:text-sidebar-foreground",
         )}
       >
         {unread ? (
-          <span className="absolute inset-y-2 left-0 w-0.5 bg-sidebar-foreground" aria-hidden="true" />
+          <span className="absolute inset-y-2.5 left-0 w-0.5 rounded-full bg-sidebar-foreground" aria-hidden="true" />
         ) : null}
         <button
           type="button"
@@ -374,46 +399,45 @@ function ThreadRow({
           onPointerEnter={onPrefetch}
           onFocus={onPrefetch}
           onDoubleClick={handleDoubleClick}
-          className="absolute inset-0 z-0 cursor-pointer rounded-[6px] outline-none focus-visible:ring-1 focus-visible:ring-sidebar-ring/50"
+          className="absolute inset-0 z-0 cursor-pointer rounded-lg outline-none focus-visible:ring-1 focus-visible:ring-sidebar-ring/50"
         />
         <div className="pointer-events-none relative z-10 flex min-w-0 items-center gap-2">
-          {pinned ? (
-            <Pin className="size-3.5 shrink-0 text-sidebar-foreground/55" aria-hidden="true" />
-          ) : (
-            <Folder className="size-3.5 shrink-0 text-sidebar-foreground/40" aria-hidden="true" />
-          )}
-          <span className="min-w-0 flex-1 truncate font-mono text-[9px] uppercase tracking-[0.08em] text-sidebar-foreground/40">
-            {project ? projectName(project.repoFullName) : "Project"}
-          </span>
-          {shortcut ? (
-            <kbd className="shrink-0 rounded-[3px] bg-sidebar-accent px-1 py-px font-mono text-[8px] text-sidebar-foreground/45">
-              {shortcut}
-            </kbd>
-          ) : thread.isLive ? (
-            <span className="inline-flex items-center gap-1 text-[10px] font-medium text-sidebar-foreground/65">
-              <Loader2 className="size-3 animate-spin" aria-hidden="true" />
-              Working
-            </span>
-          ) : failed ? (
-            <span className="inline-flex items-center gap-1 text-[10px] font-medium text-destructive">
-              <CircleAlert className="size-3" aria-hidden="true" />
-              Failed
-            </span>
-          ) : (
-            <span className="shrink-0 font-mono text-[9px] tabular-nums text-sidebar-foreground/30">
-              {formatRelativeTime(thread.updatedAt)}
-            </span>
-          )}
-        </div>
-        <div className="pointer-events-none relative z-10 mt-1 flex min-w-0 items-center gap-1.5">
+          {pinned ? <Pin className="size-3 shrink-0 text-sidebar-foreground/50" aria-hidden="true" /> : null}
           {title}
-          {actions}
+          <span className="relative flex shrink-0 items-center">
+            <span className="flex items-center transition-opacity group-hover/thread:opacity-0 group-has-[:focus-visible]/thread:opacity-0 group-has-[[data-popup-open]]/thread:opacity-0">
+              {shortcut ? (
+                <kbd className="rounded-[3px] bg-sidebar-foreground/[0.08] px-1 py-px font-mono text-[9px] text-sidebar-foreground/55">
+                  {shortcut}
+                </kbd>
+              ) : thread.isLive ? (
+                <span className="inline-flex items-center gap-1 text-[11px] text-sidebar-foreground/65">
+                  <Loader2 className="size-3 animate-spin" aria-hidden="true" />
+                  Working
+                </span>
+              ) : failed ? (
+                <span className="inline-flex items-center gap-1 text-[11px] text-destructive">
+                  <CircleAlert className="size-3" aria-hidden="true" />
+                  Failed
+                </span>
+              ) : (
+                <span className="text-[11px] tabular-nums text-sidebar-foreground/40">
+                  {formatRelativeTime(thread.updatedAt)}
+                </span>
+              )}
+            </span>
+            <span className="pointer-events-auto absolute right-[-4px] opacity-0 transition-opacity group-hover/thread:opacity-100 group-has-[:focus-visible]/thread:opacity-100 has-[[data-popup-open]]:opacity-100">
+              {actions}
+            </span>
+          </span>
         </div>
-        <div className="pointer-events-none relative z-10 mt-1.5 flex min-w-0 items-center gap-1.5 font-mono text-[9px] text-sidebar-foreground/35">
-          <GitBranch className="size-3 shrink-0" aria-hidden="true" />
-          <span className="min-w-0 flex-1 truncate">{branch}</span>
-          {project ? <SandboxProviderLabel provider={project.sandboxProvider} className="text-sidebar-foreground/55" /> : null}
+        <div className="pointer-events-none relative z-10 mt-1 flex min-w-0 items-center gap-1.5 text-[11.5px] text-sidebar-foreground/45">
+          <ProjectBadge name={repoName} />
+          <span className="min-w-0 max-w-[45%] shrink-0 truncate">{repoName}</span>
+          <GitBranch className="ml-0.5 size-3 shrink-0 opacity-70" aria-hidden="true" />
+          <span className="min-w-0 flex-1 truncate font-mono text-[10.5px]">{branch}</span>
           {pullRequestLink}
+          {project ? <SandboxProviderLabel provider={project.sandboxProvider} iconOnly className="opacity-70" /> : null}
         </div>
       </div>
     </li>
@@ -824,7 +848,7 @@ export function WorkspaceSidebar({
               <h2 className="min-w-0 flex-1 truncate text-[13px] font-medium text-sidebar-foreground">
                 Threads
                 {threads !== undefined ? (
-                  <span className="ml-1.5 font-mono text-[10px] font-normal tabular-nums text-sidebar-foreground/35">
+                  <span className="ml-1.5 text-[11px] font-normal tabular-nums text-sidebar-foreground/35">
                     {pinned.length + active.length + snoozed.length + settled.length}
                   </span>
                 ) : null}
@@ -860,7 +884,7 @@ export function WorkspaceSidebar({
                   {pinned.length > 0 ? (
                     <li aria-hidden="true" className="list-none">
                       <div className="mb-1 flex items-center gap-2 px-2.5">
-                        <span className="text-[10px] font-medium uppercase tracking-[0.12em] text-sidebar-foreground/40">Pinned</span>
+                        <span className="text-[11.5px] font-medium text-sidebar-foreground/45">Pinned</span>
                         <span className="h-px flex-1 bg-sidebar-border/60" />
                       </div>
                     </li>
@@ -893,8 +917,8 @@ export function WorkspaceSidebar({
                         aria-expanded={snoozedShelfExpanded}
                         className="mb-1 mt-3 flex w-full items-center gap-2 px-2.5 text-left"
                       >
-                        <span className="text-[10px] font-medium uppercase tracking-[0.12em] text-sidebar-foreground/35">
-                          Snoozed ({snoozed.length})
+                        <span className="text-[11.5px] font-medium text-sidebar-foreground/45">
+                          Snoozed <span className="tabular-nums text-sidebar-foreground/30">{snoozed.length}</span>
                         </span>
                         <span className="h-px flex-1 bg-sidebar-border/60" />
                         {snoozedShelfExpanded ? (
@@ -921,7 +945,7 @@ export function WorkspaceSidebar({
                         type="button"
                         onClick={() => setSettledExpanded((expanded) => !expanded)}
                         aria-expanded={settledExpanded}
-                        className="mt-3 flex h-7 w-full items-center gap-1.5 rounded-[6px] px-2.5 text-left text-[12px] text-sidebar-foreground/45 transition hover:bg-sidebar-accent/60 hover:text-sidebar-foreground focus-visible:ring-1 focus-visible:ring-sidebar-ring/50"
+                        className="mt-3 flex h-7 w-full items-center gap-1.5 rounded-lg px-2.5 text-left text-[12px] text-sidebar-foreground/45 transition hover:bg-sidebar-accent/60 hover:text-sidebar-foreground focus-visible:ring-1 focus-visible:ring-sidebar-ring/50"
                       >
                         {settledExpanded ? (
                           <ChevronDown className="size-3" aria-hidden="true" />
@@ -929,7 +953,7 @@ export function WorkspaceSidebar({
                           <ChevronRight className="size-3" aria-hidden="true" />
                         )}
                         <span>Settled</span>
-                        <span className="font-mono text-[10px] tabular-nums text-sidebar-foreground/30">{settled.length}</span>
+                        <span className="text-[11px] tabular-nums text-sidebar-foreground/30">{settled.length}</span>
                       </button>
                     </li>
                   ) : null}
