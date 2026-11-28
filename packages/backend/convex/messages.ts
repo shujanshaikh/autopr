@@ -17,7 +17,7 @@ import {
   sha256Hex,
 } from "./lib/agentPersistence";
 import { recordAgentRunMetrics } from "./lib/agentMetrics";
-import { boundedRunIssue, endRun, messageRoleValidator, runIssueValidator, type RunIssue } from "./lib/agentRun";
+import { boundedRunIssue, endRun, machineThread, messageRoleValidator, runIssueValidator, type RunIssue } from "./lib/agentRun";
 import { findOwnedProject, findOwnedThread, requireOwnedProject, requireOwnedThread, requireUserId } from "./lib/auth";
 import { ClientError, type ConvexFailure } from "./lib/errors";
 import { isGitLeaseActive } from "./lib/gitWorkflow";
@@ -509,10 +509,11 @@ export const createTurn = mutation({
     if (thread.currentRunId || (thread.runReservation && thread.runReservation.expiresAt > now)) {
       throw new ConvexError({ code: "AGENT_RUN_ACTIVE" });
     }
-    if (isGitLeaseActive(thread, now)) {
+    const machine = await machineThread(ctx, thread);
+    if (isGitLeaseActive(thread, now) || isGitLeaseActive(machine, now)) {
       throw new ConvexError({ code: "GIT_OPERATION_ACTIVE" });
     }
-    requireThreadMachineAvailable(thread);
+    requireThreadMachineAvailable(machine);
     const { automatic } = args;
     if (automatic && (!thread.autopilot?.enabled || !thread.autopilot.handledWakeKeys.includes(automatic.wakeKey))) {
       throw new ConvexError({ code: "AUTOPILOT_WAKE_STALE" });

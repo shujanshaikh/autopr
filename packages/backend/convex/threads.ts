@@ -11,7 +11,7 @@ import {
 } from "./lib/agentPersistence";
 import { projectBuildingModel } from "./lib/agentMetrics";
 import { completedCiOutcome } from "./lib/modelScorecard";
-import { boundedRunIssue, endRun, markThreadSandboxStarted, runIssueValidator, type RunIssue } from "./lib/agentRun";
+import { boundedRunIssue, endRun, machineThread, markThreadSandboxStarted, runIssueValidator, type RunIssue } from "./lib/agentRun";
 import {
   findOwnedProject,
   findOwnedThread,
@@ -146,6 +146,80 @@ export const create = mutation({
     });
 
     return threadId;
+  },
+});
+
+async function hasMessages(ctx: QueryCtx, threadId: string) {
+  const message = await ctx.db
+    .query("messages")
+    .withIndex("by_thread", (q) => q.eq("threadId", threadId))
+    .first();
+  return message !== null;
+}
+
+async function listOwnedSideThreads(ctx: QueryCtx, parent: Doc<"threads">) {
+  const threads = await ctx.db
+    .query("threads")
+    .withIndex("by_parent", (q) => q.eq("parentThreadId", parent.threadId))
+    .order("desc")
+    .collect();
+  return threads.filter((thread) => thread.authorId === parent.authorId);
+}
+
+export const createSideThread = mutation({
+  args: {
+    parentThreadId: v.string(),
+  },
+  handler: async (ctx, args) => {
+    const parent = await requireOwnedThread(ctx, args.parentThreadId);
+    if (parent.parentThreadId) {
+      throw new ConvexError({ code: "SIDE_THREAD_NESTING" });
+    }
+
+    for (const sideThread of await listOwnedSideThreads(ctx, parent)) {
+      if (!sideThread.currentRunId && !await hasMessages(ctx, sideThread.threadId)) {
+        return sideThread.threadId;
+      }
+    }
+
+    const now = Date.now();
+    const threadId = crypto.randomUUID();
+    await ctx.db.insert("threads", {
+      threadId,
+      projectId: parent.projectId,
+      authorId: parent.authorId,
+      title: DEFAULT_THREAD_TITLE,
+      agentProvider: parent.agentProvider,
+      agentModel: parent.agentModel,
+      agentReasoningEffort: parent.agentReasoningEffort,
+      agentSettings: parent.agentSettings,
+      createdAt: now,
+      updatedAt: now,
+      isLive: false,
+      demoEnabled: false,
+      workspaceMode: "checkout",
+      parentThreadId: parent.threadId,
+    });
+
+    return threadId;
+  },
+});
+
+export const listSideThreads = query({
+  args: {
+    parentThreadId: v.string(),
+  },
+  handler: async (ctx, args) => {
+    const identity = await ctx.auth.getUserIdentity();
+    const parent = identity ? await findOwnedThread(ctx, args.parentThreadId, identity.subject) : null;
+    if (!parent) return [];
+
+    return await Promise.all((await listOwnedSideThreads(ctx, parent)).map(async (thread) => ({
+      threadId: thread.threadId,
+      title: thread.title,
+      createdAt: thread.createdAt,
+      hasMessages: await hasMessages(ctx, thread.threadId),
+    })));
   },
 });
 
@@ -524,6 +598,7 @@ export const claimThreadMachineDeletionInternal = internalMutation({
     if (!thread || thread.sandboxId !== args.sandboxId || thread.worktreeStatus !== args.worktreeStatus
       || thread.isLive || (thread.runReservation && thread.runReservation.expiresAt > now)
       || isGitLeaseActive(thread, now)
+      || (await listOwnedSideThreads(ctx, thread)).some((side) => side.isLive || (side.runReservation && side.runReservation.expiresAt > now))
       || (thread.worktreeStatus === "provisioning" && now - (thread.worktreeUpdatedAt ?? 0) < WORKTREE_PROVISION_LEASE_MS)
       || (thread.sandboxDeletionClaim && thread.sandboxDeletionClaim.expiresAt > now)) return false;
     await ctx.db.patch(thread._id, { sandboxDeletionClaim: { attemptId: args.attemptId, expiresAt: now + THREAD_MACHINE_DELETION_LEASE_MS } });
@@ -612,13 +687,7 @@ export const listByProject = query({
       .order("desc")
       .collect();
 
-    return await Promise.all(threads.map(async (thread) => {
-      const message = await ctx.db
-        .query("messages")
-        .withIndex("by_thread", (q) => q.eq("threadId", thread.threadId))
-        .first();
-      return { ...thread, hasMessages: Boolean(message) };
-    }));
+    return await Promise.all(threads.filter((thread) => !thread.parentThreadId).map(async (thread) => ({ ...thread, hasMessages: await hasMessages(ctx, thread.threadId) })));
   },
 });
 
@@ -630,11 +699,12 @@ export const listForSidebar = query({
       return [];
     }
 
-    return await ctx.db
+    const threads = await ctx.db
       .query("threads")
       .withIndex("by_author", (q) => q.eq("authorId", identity.subject))
       .order("desc")
       .collect();
+    return threads.filter((thread) => !thread.parentThreadId);
   },
 });
 
@@ -890,7 +960,8 @@ export const markAgentSessionCreated = mutation({
   },
 });
 
-async function requireCurrentThreadSandbox(ctx: MutationCtx, thread: Doc<"threads">, sandboxId?: string) {
+async function requireCurrentThreadSandbox(ctx: MutationCtx, sourceThread: Doc<"threads">, sandboxId?: string) {
+  const thread = await machineThread(ctx, sourceThread);
   const project = await requireOwnedProject(ctx, thread.projectId, thread.authorId);
   requireThreadMachineAvailable(thread);
   if (sandboxId && threadSandboxTarget(project, thread)?.sandboxId !== sandboxId) {
@@ -1720,6 +1791,9 @@ export const removeInternal = internalMutation({
   },
   handler: async (ctx, args) => {
     const thread = await requireOwnedThread(ctx, args.threadId, args.authorId);
+    for (const sideThread of await listOwnedSideThreads(ctx, thread)) {
+      await deleteThreadData(ctx, sideThread);
+    }
     await deleteThreadData(ctx, thread);
     return { projectId: thread.projectId };
   },

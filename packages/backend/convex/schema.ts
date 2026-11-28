@@ -245,8 +245,10 @@ export default defineSchema({
     autopilot: v.optional(autopilotStateValidator),
     runReservation: v.optional(v.object({ assistantMessageId: v.string(), expiresAt: v.number() })),
     lastFinishedRunId: v.optional(v.string()),
+    parentThreadId: v.optional(v.string()),
   })
     .index("by_thread_id", ["threadId"])
+    .index("by_parent", ["parentThreadId"])
     .index("by_project", ["projectId"])
     .index("by_author", ["authorId"])
     .index("by_author_project", ["authorId", "projectId"])

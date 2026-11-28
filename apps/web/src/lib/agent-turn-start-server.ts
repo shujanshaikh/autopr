@@ -59,6 +59,15 @@ const turnConflict = <E>(error: E) => {
   });
 };
 
+const SIDE_THREAD_BOUNDARY: UIMessage = {
+  id: "side-thread-boundary",
+  role: "user",
+  parts: [{
+    type: "text",
+    text: "Everything above is the main thread. A side thread starts here: the user opened it to explore a direction without adding it to the main conversation. Answer the messages below. You share the main thread's machine and checkout.",
+  }],
+};
+
 const RunMetadata = Schema.Struct({
   userMessageId: Schema.optional(Schema.Unknown),
   assistantMessageId: Schema.optional(Schema.Unknown),
@@ -102,9 +111,13 @@ export const startThreadAgentTurn = Effect.fn("startThreadAgentTurn")(function* 
     yield* reconcileThreadWithTriggerRun(threadId, currentRunId, lookup.status === "found" ? lookup.run : null);
   }
 
+  const parentThreadId = thread.parentThreadId;
+  const machineThread = parentThreadId
+    ? (yield* loadThread({ projectId, threadId: parentThreadId })).thread
+    : thread;
   const [machine, pullRequestCi] = yield* Effect.all([
-    prepareThreadMachine(project, thread),
-    loadThreadPullRequestCiContext({ project, thread }),
+    prepareThreadMachine(project, machineThread),
+    loadThreadPullRequestCiContext({ project, thread: machineThread }),
   ], { concurrency: "unbounded" });
 
   const requestedAssistantMessageId = nanoid();
@@ -145,7 +158,7 @@ export const startThreadAgentTurn = Effect.fn("startThreadAgentTurn")(function* 
   const userMessage = input.message;
   const run = yield* Effect.gen(function* () {
     const persistenceGrant = yield* createAgentPersistenceGrant;
-    const [assistantMessageId, dbMessages] = yield* Effect.all([
+    const [assistantMessageId, dbMessages, parentMessages] = yield* Effect.all([
       convex.mutation(api.messages.createTurn, {
         projectId,
         threadId,
@@ -155,13 +168,17 @@ export const startThreadAgentTurn = Effect.fn("startThreadAgentTurn")(function* 
         automatic: input.automatic,
       }).pipe(Effect.mapError(turnConflict)),
       convex.action(api.messages.listByThreadHydrated, { threadId }),
+      parentThreadId ? convex.action(api.messages.listByThreadHydrated, { threadId: parentThreadId }) : Effect.succeed([]),
     ], { concurrency: "unbounded" });
-    const uiMessages: UIMessage[] = dbMessages.flatMap((message: StoredMessageRow) => {
+    const toModelUIMessages = (rows: StoredMessageRow[]): UIMessage[] => rows.flatMap((message) => {
       const uiMessage = toUIMessage(message);
       return uiMessage.role !== "assistant" || uiMessage.parts.length > 0 || uiMessage.id === assistantMessageId
         ? [uiMessage]
         : [];
     });
+    const uiMessages = parentThreadId
+      ? [...toModelUIMessages(parentMessages), SIDE_THREAD_BOUNDARY, ...toModelUIMessages(dbMessages)]
+      : toModelUIMessages(dbMessages);
     const modelInputMessages = [
       ...uiMessages,
       ...(uiMessages.some((message) => message.id === userMessage.id) ? [] : [userMessage]),
@@ -182,7 +199,13 @@ export const startThreadAgentTurn = Effect.fn("startThreadAgentTurn")(function* 
       {
         messages: modelMessages,
         options: {
-          ...buildThreadRunContext({ project, userSettings, pullRequestCi, ...machine }),
+          ...buildThreadRunContext({
+            project,
+            userSettings,
+            pullRequestCi,
+            ...machine,
+            thread: parentThreadId ? thread : machine.thread,
+          }),
           assistantMessageId,
           persistenceToken: persistenceGrant.token,
           model: model.success,

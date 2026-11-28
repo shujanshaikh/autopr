@@ -380,6 +380,7 @@ export function ThreadMessages({
   workspaceChangedFiles,
   workspaceDiffLoadingFile,
   onSelectChangedFile,
+  emptyState,
 }: {
   messages: UIMessage[];
   ready: boolean;
@@ -393,7 +394,8 @@ export function ThreadMessages({
   diffEntries: ThreadDiffEntry[];
   workspaceChangedFiles: GitChangedFile[];
   workspaceDiffLoadingFile?: string;
-  onSelectChangedFile: (file: ThreadChangedFileSummary) => void;
+  onSelectChangedFile?: (file: ThreadChangedFileSummary) => void;
+  emptyState?: ReactNode;
 }) {
   const displayedMessages = useMemo<UIMessage[]>(
     () => messages.length === 0 && initialPrompt
@@ -428,7 +430,7 @@ export function ThreadMessages({
     {displayedMessages !== messages
       ? <div aria-hidden="true" className="h-16 shrink-0" />
       : keyedMessages.length > 0 ? <div aria-hidden="true" className="min-h-0 flex-1" /> : null}
-    {keyedMessages.length === 0 ? (
+    {keyedMessages.length === 0 && emptyState ? emptyState : keyedMessages.length === 0 ? (
       <ConversationEmptyState className="mx-auto max-w-[680px] items-start px-6 py-10 text-left sm:px-8" icon={<Bot className="size-6 text-muted-foreground" />}>
         <div className="max-w-xl">
           <p className="text-[11px] font-medium uppercase tracking-[0.16em] text-muted-foreground">
@@ -778,7 +780,7 @@ export function ThreadMessages({
                     ) : null}
                     {!isUser ? recordingItems.map(renderRecordingItem) : null}
                     {mainDisplayGrouped.map((item) => renderGroupedItem(item, "main"))}
-                    {!isUser ? (
+                    {!isUser && onSelectChangedFile ? (
                       <ThreadChangedFiles
                         files={changedFiles}
                         loadingFile={workspaceDiffLoadingFile}
