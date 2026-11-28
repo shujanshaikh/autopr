@@ -15,7 +15,7 @@ import { cn } from "@autopr/ui/lib/utils";
 import { ChevronDown, Plus, Star } from "lucide-react";
 import { useRef, useState, type KeyboardEvent } from "react";
 
-import { CodexLogo } from "#/components/icons/codex-logo";
+import { OpenAILogo } from "#/components/icons/openai-logo";
 import { GrokLogo } from "#/components/icons/grok-logo";
 import { useFavoriteModels } from "#/lib/favorite-models";
 import {
@@ -386,7 +386,7 @@ function ProviderLogo({
   className?: string;
 }) {
   if (provider === "xai") return <GrokLogo className={className} />;
-  return <CodexLogo className={cn("text-muted-foreground", className)} />;
+  return <OpenAILogo className={className} />;
 }
 
 function formatContextLimit(limit: number) {
