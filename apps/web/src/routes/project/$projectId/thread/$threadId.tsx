@@ -112,6 +112,8 @@ function ProjectThreadPageContent() {
           ) : null}
         </div>
 
+        {thread ? <ThreadAutopilotStatus thread={thread} compact /> : null}
+
         <ThreadCommitButton
           projectId={projectId}
           threadId={threadId}
