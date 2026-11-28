@@ -6,6 +6,7 @@ import { AUTOPR_SERVER_ISSUER, AUTOPR_SERVER_SUBJECT } from "./lib/serverIdentit
 import { THREAD_MACHINE_IDLE_DELETE_MS, threadMachineContext, threadSandboxTarget, usableSetupSnapshot } from "./lib/threadMachine";
 import { getDesktopSandboxInternal, recordSetupSnapshot, touchSandboxForPreviewInternal, updateSandboxRuntimeStatusInternal } from "./projects";
 import {
+  beginGitMutation,
   claimIdleThreadMachineDeletionInternal,
   claimThreadMachineDeletionInternal,
   completeThreadMachineSetup,
@@ -90,12 +91,12 @@ describe("thread machine setup", () => {
 
   it("marks the checkout ready only for the attempt and machine that prepared it", async () => {
     const { ctx, thread } = await context([{ ...preparing, sandboxId: "machine-1" }]);
-    const args = { threadId: "thread-1", attemptId: "current", sandboxId: "machine-1", headSha: "def456" };
+    const args = { threadId: "thread-1", attemptId: "current", sandboxId: "machine-1", worktreePath: "/home/app", headSha: "def456" };
     expect(await handlerOf(completeThreadMachineSetup)(ctx, { ...args, attemptId: "old" })).toBe(false);
     expect(await handlerOf(completeThreadMachineSetup)(ctx, { ...args, sandboxId: "other" })).toBe(false);
     expect(thread()).toMatchObject({ worktreeStatus: "provisioning" });
     expect(await handlerOf(completeThreadMachineSetup)(ctx, args)).toBe(true);
-    expect(thread()).toMatchObject({ worktreeStatus: "ready", headSha: "def456", worktreeProvisionAttemptId: undefined });
+    expect(thread()).toMatchObject({ worktreeStatus: "ready", worktreePath: "/home/app", headSha: "def456", worktreeProvisionAttemptId: undefined });
   });
 
   it("records a failed checkout so the next turn retries on the same machine", async () => {
@@ -206,14 +207,27 @@ describe("thread machine state", () => {
       { gitMutationId: "git-1", gitMutationStartedAt: Date.now() },
       { worktreeStatus: "provisioning", worktreeProvisionAttemptId: "attempt", worktreeUpdatedAt: Date.now() },
     ]) {
-      const { ctx } = await context([{ ...machineThread, ...busy }]);
-      expect(await handlerOf(claimThreadMachineDeletionInternal)(ctx, machine)).toBe(false);
+      const row = { ...machineThread, ...busy };
+      const { ctx } = await context([row]);
+      expect(await handlerOf(claimThreadMachineDeletionInternal)(ctx, { ...machine, worktreeStatus: row.worktreeStatus })).toBe(false);
     }
 
     const { ctx, thread } = await context();
-    expect(await handlerOf(claimThreadMachineDeletionInternal)(ctx, machine)).toBe(true);
+    expect(await handlerOf(claimThreadMachineDeletionInternal)(ctx, { ...machine, worktreeStatus: "provisioning" })).toBe(false);
+    expect(await handlerOf(claimThreadMachineDeletionInternal)(ctx, { ...machine, worktreeStatus: "ready" })).toBe(true);
     await expect(handlerOf(reserveThreadSandbox)(ctx, machine)).rejects.toMatchObject({ data: { code: "THREAD_MACHINE_DELETING" } });
     await handlerOf(releaseThreadMachineDeletionInternal)(ctx, machine);
     expect(thread()).toMatchObject({ sandboxId: "machine-1", sandboxDeletionClaim: undefined });
+  });
+
+  it("keeps a machine from being bound or a Git operation from starting while a delete holds the thread", async () => {
+    const pending = { ...machineThread, sandboxId: undefined, worktreeStatus: "provisioning", worktreeProvisionAttemptId: "a", worktreeUpdatedAt: 0 };
+    const { ctx } = await context([pending]);
+    expect(await handlerOf(claimThreadMachineDeletionInternal)(ctx, { threadId: "thread-1", attemptId: "delete-1", worktreeStatus: "provisioning" })).toBe(true);
+    expect(await handlerOf(recordThreadMachineInternal)(ctx, {
+      authorId: "owner", threadId: "thread-1", attemptId: "a", sandboxId: "late", sandboxProvider: "e2b",
+    })).toBe(false);
+    await expect(handlerOf(beginGitMutation)(ctx, { threadId: "thread-1", mutationId: "m", action: "commit" }))
+      .rejects.toMatchObject({ data: { code: "THREAD_MACHINE_DELETING" } });
   });
 });

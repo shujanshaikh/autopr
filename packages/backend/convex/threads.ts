@@ -60,6 +60,7 @@ import {
   resolveThreadBaseBranch,
   threadUsesWorktree,
   workspaceModeValidator,
+  worktreeStatusValidator,
 } from "./lib/threadWorktree";
 import {
   requireThreadMachineAvailable,
@@ -318,7 +319,6 @@ export const reserveWorktreeInternal = internalMutation({
     threadId: v.string(),
     baseBranch: v.string(),
     featureBranch: v.string(),
-    worktreePath: v.string(),
     attemptId: v.string(),
   },
   returns: v.object({
@@ -354,7 +354,6 @@ export const reserveWorktreeInternal = internalMutation({
       workspaceMode: "worktree",
       baseBranch: thread.baseBranch ?? args.baseBranch,
       featureBranch: thread.featureBranch ?? args.featureBranch,
-      worktreePath: args.worktreePath,
       worktreeStatus: "provisioning",
       worktreeProvisionAttemptId: args.attemptId,
       worktreeError: undefined,
@@ -374,7 +373,8 @@ export const recordThreadMachineInternal = internalMutation({
   returns: v.boolean(),
   handler: async (ctx, args) => {
     const thread = await requireOwnedThread(ctx, args.threadId, args.authorId);
-    if (thread.worktreeStatus !== "provisioning" || thread.worktreeProvisionAttemptId !== args.attemptId || thread.sandboxId) return false;
+    if (thread.worktreeStatus !== "provisioning" || thread.worktreeProvisionAttemptId !== args.attemptId
+      || thread.sandboxId || thread.sandboxDeletionClaim) return false;
     const now = Date.now();
     await ctx.db.patch(thread._id, {
       sandboxId: args.sandboxId,
@@ -399,13 +399,14 @@ async function requireMachineSetupAttempt(ctx: MutationCtx, args: { threadId: st
 }
 
 export const completeThreadMachineSetup = mutation({
-  args: { ...machineSetupArgs, headSha: v.string(), upstreamBranch: v.optional(v.string()) },
+  args: { ...machineSetupArgs, worktreePath: v.string(), headSha: v.string(), upstreamBranch: v.optional(v.string()) },
   returns: v.boolean(),
   handler: async (ctx, args) => {
     const thread = await requireMachineSetupAttempt(ctx, args);
     if (!thread) return false;
     const now = Date.now();
     await ctx.db.patch(thread._id, {
+      worktreePath: args.worktreePath,
       headSha: args.headSha,
       upstreamBranch: args.upstreamBranch,
       worktreeStatus: "ready",
@@ -511,13 +512,16 @@ export const claimIdleThreadMachineDeletionInternal = internalMutation({
   },
 });
 
+const deletionClaimArgs = { threadId: v.string(), sandboxId: v.optional(v.string()), attemptId: v.string() };
+
 export const claimThreadMachineDeletionInternal = internalMutation({
-  args: { ...machineKeyArgs, attemptId: v.string() },
+  args: { ...deletionClaimArgs, worktreeStatus: v.optional(worktreeStatusValidator) },
   returns: v.boolean(),
   handler: async (ctx, args) => {
     const thread = await machineThreadRow(ctx, args.threadId);
     const now = Date.now();
-    if (!thread || thread.sandboxId !== args.sandboxId || thread.isLive || isGitLeaseActive(thread, now)
+    if (!thread || thread.sandboxId !== args.sandboxId || thread.worktreeStatus !== args.worktreeStatus
+      || thread.isLive || isGitLeaseActive(thread, now)
       || (thread.worktreeStatus === "provisioning" && now - (thread.worktreeUpdatedAt ?? 0) < WORKTREE_PROVISION_LEASE_MS)
       || (thread.sandboxDeletionClaim && thread.sandboxDeletionClaim.expiresAt > now)) return false;
     await ctx.db.patch(thread._id, { sandboxDeletionClaim: { attemptId: args.attemptId, expiresAt: now + THREAD_MACHINE_DELETION_LEASE_MS } });
@@ -526,11 +530,11 @@ export const claimThreadMachineDeletionInternal = internalMutation({
 });
 
 export const releaseThreadMachineDeletionInternal = internalMutation({
-  args: { ...machineKeyArgs, attemptId: v.string() },
+  args: deletionClaimArgs,
   returns: v.null(),
   handler: async (ctx, args) => {
     const thread = await machineThreadRow(ctx, args.threadId);
-    if (thread?.sandboxId === args.sandboxId && thread.sandboxDeletionClaim?.attemptId === args.attemptId) {
+    if (thread && thread.sandboxId === args.sandboxId && thread.sandboxDeletionClaim?.attemptId === args.attemptId) {
       await ctx.db.patch(thread._id, { sandboxDeletionClaim: undefined });
     }
     return null;
@@ -1275,6 +1279,7 @@ export const beginGitMutation = mutation({
   },
   handler: async (ctx, args) => {
     const thread = await requireOwnedThread(ctx, args.threadId);
+    requireThreadMachineAvailable(thread);
     const now = Date.now();
     if (isGitLeaseActive(thread, now)) {
       return {
@@ -1343,6 +1348,7 @@ export const beginGitOperation = mutation({
     if (thread.projectId !== args.projectId) {
       throw new ConvexError({ code: "THREAD_NOT_FOUND" });
     }
+    requireThreadMachineAvailable(thread);
 
     const now = Date.now();
     const existing = await ctx.db

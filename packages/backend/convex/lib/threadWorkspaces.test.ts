@@ -76,7 +76,7 @@ describe("thread machine provisioning", () => {
       "sandboxCosts:upsertWhenSandboxReadyInternal",
       "threads:recordThreadMachineInternal",
     ]);
-    expect(mutationArgs(ctx, "threads:reserveWorktreeInternal")).toMatchObject({ worktreePath: repository });
+    expect(result).toMatchObject({ created: true });
   }));
 
   it.effect("boots a fresh machine when the snapshot cannot boot, and when there is none", () => Effect.gen(function* () {
@@ -119,7 +119,7 @@ describe("thread machine provisioning", () => {
       sandboxes: { create },
     });
 
-    expect(yield* provision(layer)).toMatchObject({ status: "claimed", sandboxId: "existing" });
+    expect(yield* provision(layer)).toMatchObject({ status: "claimed", sandboxId: "existing", created: false });
     expect(create).not.toHaveBeenCalled();
     expect(mutationNames(ctx)).toEqual(["threads:reserveWorktreeInternal"]);
   }));
@@ -222,6 +222,15 @@ describe("thread machine deletion", () => {
       expect(remove).not.toHaveBeenCalled();
       expect(mutationNames(ctx)).toEqual(["threads:claimThreadMachineDeletionInternal", "threads:releaseThreadMachineDeletionInternal"]);
     }
+  }));
+
+  it.effect("claims a thread that has no machine yet, so provisioning cannot bind one behind the delete", () => Effect.gen(function* () {
+    const { ctx, layer } = setup(ok, { worktreeStatus: "pending" });
+
+    yield* ThreadWorkspaces.use((workspaces) => workspaces.cleanup(key)).pipe(Effect.provide(layer));
+
+    expect(mutationNames(ctx)).toEqual(["threads:claimThreadMachineDeletionInternal", "threads:markWorktreeCleanedInternal"]);
+    expect(mutationArgs(ctx, "threads:claimThreadMachineDeletionInternal")).toMatchObject({ threadId: "thread-1", sandboxId: undefined });
   }));
 
   it.effect("deletes a machine whose checkout never became ready without reading Git", () => Effect.gen(function* () {

@@ -454,7 +454,13 @@ export const pushBranchIfNeeded = Effect.fn("pushBranchIfNeeded")(function* (rep
     });
   }
   const { branch, commitSha, remoteSha } = yield* inspectRemoteBranch(repo, options.githubToken, options.target);
-  if (remoteSha === commitSha) return { commitSha, remoteSha, pushed: false, alreadyPushed: true };
+  const recordPushed = options.target
+    ? repo.git(`update-ref ${shellQuote(`refs/remotes/autopr-pushed/${options.target.remoteBranch}`)} ${shellQuote(commitSha)}`)
+    : Effect.void;
+  if (remoteSha === commitSha) {
+    yield* recordPushed;
+    return { commitSha, remoteSha, pushed: false, alreadyPushed: true };
+  }
 
   const remote = options.target?.remoteUrl ?? "origin";
   const remoteBranch = options.target?.remoteBranch ?? branch;
@@ -471,6 +477,7 @@ export const pushBranchIfNeeded = Effect.fn("pushBranchIfNeeded")(function* (rep
       diagnostics: `Expected ${commitSha}, found ${pushed.remoteSha ?? "no remote branch"}.`,
     });
   }
+  yield* recordPushed;
   return { commitSha, remoteSha: pushed.remoteSha, pushed: true, alreadyPushed: false };
 });
 

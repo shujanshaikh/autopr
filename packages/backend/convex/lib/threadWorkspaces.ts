@@ -56,6 +56,7 @@ export type ThreadMachineProvision =
   | { status: "provisioning" }
   | {
       status: "claimed";
+      created: boolean;
       attemptId: string;
       sandboxId: string;
       sandboxProvider: ProjectSandbox["sandboxProvider"];
@@ -148,7 +149,6 @@ export class ThreadWorkspaces extends Context.Service<ThreadWorkspaces, {
         threadId: key.threadId,
         baseBranch,
         featureBranch,
-        worktreePath,
         attemptId,
       });
       if (reservation.ready) {
@@ -174,7 +174,9 @@ export class ThreadWorkspaces extends Context.Service<ThreadWorkspaces, {
         yield* writeEnvironmentManifest(machine, project);
         return machine;
       }).pipe(
-        Effect.map((machine): ThreadMachineProvision => ({ status: "claimed", attemptId, ...machine, worktreePath, baseBranch, featureBranch })),
+        Effect.map((machine): ThreadMachineProvision => ({
+          status: "claimed", created: !reservation.sandboxId, attemptId, ...machine, worktreePath, baseBranch, featureBranch,
+        })),
         Effect.catch((error) => {
           const message = thrownMessage(error);
           return runMutation(internal.threads.markWorktreeFailedInternal, {
@@ -240,12 +242,12 @@ export class ThreadWorkspaces extends Context.Service<ThreadWorkspaces, {
       const target = thread.sandboxId
         ? { sandboxId: thread.sandboxId, sandboxProvider: resolvedSandboxProvider(thread.sandboxProvider ?? project.sandboxProvider) }
         : undefined;
+      const claim = { threadId: key.threadId, sandboxId: thread.sandboxId, attemptId: crypto.randomUUID() };
+      if (!(yield* runMutation(internal.threads.claimThreadMachineDeletionInternal, { ...claim, worktreeStatus: thread.worktreeStatus }))) {
+        return yield* new ClientError({ code: "THREAD_MACHINE_UNAVAILABLE", message: "The thread machine is busy. Try again shortly." });
+      }
+      const release = runMutation(internal.threads.releaseThreadMachineDeletionInternal, claim).pipe(Effect.ignore);
       if (target) {
-        const claim = { threadId: key.threadId, sandboxId: target.sandboxId, attemptId: crypto.randomUUID() };
-        if (!(yield* runMutation(internal.threads.claimThreadMachineDeletionInternal, claim))) {
-          return yield* new ClientError({ code: "THREAD_MACHINE_UNAVAILABLE", message: "The thread machine is busy. Try again shortly." });
-        }
-        const release = runMutation(internal.threads.releaseThreadMachineDeletionInternal, claim).pipe(Effect.ignore);
         yield* Effect.gen(function* () {
           if (thread.worktreeStatus !== "ready") return;
           const repository = shellQuote(yield* repositoryPath(project));

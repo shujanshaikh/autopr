@@ -205,6 +205,27 @@ describe("push", () => {
   });
 });
 
+describe("pull request pushes", () => {
+  it.effect("record the pushed commit under a remote ref, so a thread machine knows it is on GitHub", () => {
+    const commit = "e".repeat(40);
+    let pushed = false;
+    const sandbox = fakeSandbox((command) => {
+      if (command === "git branch --show-current") return { stdout: "autopr/pr-7\n" };
+      if (command === "git rev-parse HEAD") return { stdout: `${commit}\n` };
+      if (command.startsWith("git ls-remote")) return { stdout: pushed ? `${commit}\trefs/heads/feature\n` : "" };
+      if (command.startsWith("git push")) pushed = true;
+      return {};
+    });
+    return Effect.gen(function* () {
+      yield* pushBranchIfNeeded(yield* openWorktree, {
+        githubToken: Redacted.make("token"),
+        target: { remoteUrl: "https://github.com/someone/widget.git", remoteBranch: "feature", canPush: true, isFork: true },
+      });
+      assert.include(sandbox.commands.map(({ command }) => command), `git update-ref 'refs/remotes/autopr-pushed/feature' '${commit}'`);
+    }).pipe(Effect.provide(sandbox.layer()));
+  });
+});
+
 describe("passive reads", () => {
   it.effect("inspect the sandbox without connecting to it", () => {
     const sandbox = fakeSandbox((command) => {

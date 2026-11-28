@@ -20,7 +20,7 @@ import { join } from "node:path";
 import { afterAll, beforeEach } from "vite-plus/test";
 
 import { ConvexServer } from "./convex-server";
-import { GithubConnectionError } from "./github-api";
+import { GithubApi, GithubConnectionError } from "./github-api";
 import { GithubAccount, GithubApp } from "./github-oauth-server";
 import { prepareThreadMachine } from "./thread-machine-server";
 import { WorkOSSession } from "./workos-session";
@@ -82,15 +82,18 @@ function harness(path: string, options: {
   completed?: boolean;
   snapshotCapable?: boolean;
   signedIn?: boolean;
+  created?: boolean;
+  pullRequestHead?: { repositoryFullName: string; branch: string };
 } = {}) {
   const convexCalls: Array<{ name: string; args: Record<string, unknown> }> = [];
+  const resolved: string[] = [];
   let current = { ...pending, ...options.thread } as Doc<"threads">;
   const answers: Record<string, (args: Record<string, unknown>) => unknown> = {
     "projectActions:forgetMissingThreadMachine": () => false,
     "projectActions:provisionThreadMachine": () => options.provision === "provisioning"
       ? { status: "provisioning" }
       : {
-          status: "claimed", attemptId: "attempt-1", sandboxId: "machine-1", sandboxProvider: "daytona",
+          status: "claimed", created: options.created ?? true, attemptId: "attempt-1", sandboxId: "machine-1", sandboxProvider: "daytona",
           worktreePath: path, baseBranch: "main", featureBranch: current.featureBranch,
         },
     "threads:get": () => current,
@@ -114,6 +117,10 @@ function harness(path: string, options: {
       const result = spawnSync("bash", ["-c", command], { cwd, encoding: "utf8" });
       return { exitCode: result.status, stdout: result.stdout, stderr: result.stderr, output: result.stdout + result.stderr };
     },
+    files: {
+      write: async (file: string, contents: string) => writeFileSync(file, contents, { mode: 0o700 }),
+      remove: async (file: string) => rmSync(file, { recursive: true, force: true }),
+    },
   } as unknown as SdkSandboxHandle;
   const sandbox = { provider: "daytona", id: "machine-1", keepAlive: Effect.void } as unknown as SandboxHandle;
   const auth = { user: { id: "owner" }, accessToken: Redacted.make("token"), sessionId: "s", organizationId: "org-1" };
@@ -124,11 +131,19 @@ function harness(path: string, options: {
       snapshotCapable: () => Effect.succeed(options.snapshotCapable ?? false),
     }),
     Layer.mock(GithubApp)({ repositoryTokenForFullName: () => Effect.fail(new GithubConnectionError({ message: "App not installed" })) }),
-    Layer.mock(GithubAccount)({ oauthToken: () => Effect.fail(new GithubConnectionError({ message: "No OAuth token" })) }),
+    Layer.mock(GithubAccount)({
+      oauthToken: () => options.signedIn ? Effect.succeed(Redacted.make("user-token")) : Effect.fail(new GithubConnectionError({ message: "No OAuth token" })),
+    }),
+    Layer.mock(GithubApi)({
+      resolvePullRequest: (_token: unknown, owner: string, repo: string, number: number) => {
+        resolved.push(`${owner}/${repo}#${number}`);
+        return Effect.succeed({ head: options.pullRequestHead } as never);
+      },
+    }),
     WorkOSSession.layerTest(options.signedIn ? Option.some(auth as never) : Option.none()),
     Layer.succeed(HttpServerRequest.HttpServerRequest, HttpServerRequest.fromWeb(new Request("http://autopr.test/"))),
   );
-  return { convexCalls, layer, completion: () => convexCalls.find((entry) => entry.name === "threads:completeThreadMachineSetup")?.args };
+  return { convexCalls, resolved, layer, completion: () => convexCalls.find((entry) => entry.name === "threads:completeThreadMachineSetup")?.args };
 }
 
 describe("prepareThreadMachine", () => {
@@ -216,13 +231,27 @@ describe("prepareThreadMachine", () => {
     }).pipe(Effect.provide(layer));
   });
 
+  it.effect("ignores a stale feature branch and its old worktree that a fresh machine's snapshot carried", () => {
+    const repo = remote();
+    git(repo.root, `clone -q --single-branch --branch main ${repo.origin} widget`);
+    git(repo.path, "branch autopr/fix && git -c user.name=a -c user.email=a@a commit -q --allow-empty -m stale");
+    git(repo.path, `worktree add -q ${join(repo.root, "linked")} autopr/fix`);
+    const { layer } = harness(repo.path);
+    return Effect.gen(function* () {
+      yield* prepareThreadMachine(project(repo.origin), pending);
+
+      expect(git(repo.path, "branch --show-current")).toBe("autopr/fix");
+      expect(git(repo.path, "rev-parse HEAD")).toBe(git(repo.seed, "rev-parse HEAD"));
+    }).pipe(Effect.provide(layer));
+  });
+
   it.effect("keeps local work when a retry finds the feature branch already checked out", () => {
     const repo = remote();
     git(repo.root, `clone -q --single-branch --branch main ${repo.origin} widget`);
     git(repo.path, "checkout -q -b autopr/fix && git -c user.name=a -c user.email=a@a commit -q --allow-empty -m local");
     const local = git(repo.path, "rev-parse HEAD");
     writeFileSync(join(repo.path, "draft.txt"), "unsaved");
-    const { layer } = harness(repo.path);
+    const { layer } = harness(repo.path, { created: false });
     return Effect.gen(function* () {
       yield* prepareThreadMachine(project(repo.origin), pending);
 
@@ -237,13 +266,15 @@ describe("prepareThreadMachine", () => {
     git(repo.seed, `remote add fork ${join(repo.root, "fork.git")} && git checkout -q -b feature`);
     const head = repo.commit("pr");
     git(repo.seed, "push -q fork feature");
-    const { layer, completion } = harness(repo.path, {
+    const { layer, completion, resolved } = harness(repo.path, {
+      signedIn: true,
+      pullRequestHead: { repositoryFullName: "someone/widget", branch: "feature" },
       thread: {
         featureBranch: "autopr/pr-7",
         pullRequestNumber: 7,
         githubPullRequestHeadCloneUrl: "https://attacker.example/steal.git",
-        githubPullRequestHeadBranch: "feature",
-        githubPullRequestHeadRepository: "someone/widget",
+        githubPullRequestHeadBranch: "other",
+        githubPullRequestHeadRepository: "victim/private",
       },
     });
     const rewrite = { GIT_CONFIG_COUNT: "1", GIT_CONFIG_KEY_0: `url.${join(repo.root, "fork.git")}.insteadOf`, GIT_CONFIG_VALUE_0: "https://github.com/someone/widget.git" };
@@ -254,6 +285,7 @@ describe("prepareThreadMachine", () => {
           for (const key of Object.keys(rewrite)) delete process.env[key];
         })),
       );
+      expect(resolved).toEqual(["acme/widget#7"]);
       expect(git(repo.path, "remote get-url autopr-pr-7")).toBe("https://github.com/someone/widget.git");
 
       expect(git(repo.path, "branch --show-current")).toBe("autopr/pr-7");
