@@ -1,14 +1,13 @@
 import { api } from "@autopr/backend/convex/_generated/api";
 import type { Doc } from "@autopr/backend/convex/_generated/dataModel";
-import { ButtonGroup } from "@autopr/ui/components/button-group";
 import { Button } from "@autopr/ui/components/button";
-import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from "@autopr/ui/components/dropdown-menu";
+import { DropdownMenu, DropdownMenuCheckboxItem, DropdownMenuContent, DropdownMenuGroup, DropdownMenuItem, DropdownMenuLabel, DropdownMenuSeparator, DropdownMenuTrigger } from "@autopr/ui/components/dropdown-menu";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@autopr/ui/components/tooltip";
 import { useMediaQuery } from "@autopr/ui/hooks/use-media-query";
 import { cn } from "@autopr/ui/lib/utils";
 import { useAction, useQuery } from "convex/react";
 import { isNativeSandboxProvider } from "@autopr/config/sandbox-providers";
-import { ChevronRight, CheckCheck, Columns2, GitCompareArrows, SquareTerminal, FileDiff, GitBranch, GitPullRequest, KeyRound, List, Loader2, Maximize2, Minimize2, Monitor, Plus, Terminal, TextSearch, TextWrap, X } from "lucide-react";
+import { Check, CheckCheck, Columns2, GitBranch, GitPullRequest, KeyRound, List, Loader2, Maximize2, Minimize2, Monitor, Plus, Rows3, SlidersHorizontal, Terminal, TextSearch, TextWrap, X } from "lucide-react";
 import { useCallback, useEffect, useMemo, useRef, useState, type CSSProperties, type PointerEvent as ReactPointerEvent } from "react";
 
 import { usePierreDiffPreferences, type PierreDiffStyle } from "#/components/ai-elements/pierre-diff-view";
@@ -19,7 +18,7 @@ import { DaytonaDesktopView } from "./daytona-desktop-view";
 import { DaytonaEnvironmentView } from "./daytona-environment-view";
 import { DaytonaTerminalView } from "./daytona-terminal-view";
 import { ThreadDiffCodeView } from "./thread-diff-code-view";
-import { ThreadDiffEmptyState, ThreadDiffLoadingList } from "./thread-diff-panel-states";
+import { DiffTotals, ThreadDiffEmptyState, ThreadDiffLoadingList, ThreadPanelOverview } from "./thread-diff-panel-states";
 import type { DiffPromptContext, ThreadDiffDeepLink } from "#/lib/thread-diff";
 import type { ThreadDiffEntry } from "@autopr/shared/thread-diff";
 
@@ -45,14 +44,15 @@ const MIN_PANEL_WIDTH = 380;
 const DOCKED_MAIN_MIN_WIDTH = 420;
 const DEFAULT_PANEL_WIDTH = 640;
 
-type ThreadDiffPanelTabKind = "diff" | "pull-request" | "desktop" | "terminal" | "environment";
+export type ThreadDiffPanelTabKind = "overview" | "diff" | "pull-request" | "desktop" | "terminal" | "environment";
 
 type ThreadDiffPanelVisibleTab = {
   id: string;
   kind: ThreadDiffPanelTabKind;
 };
 
-const DEFAULT_VISIBLE_TABS: ThreadDiffPanelVisibleTab[] = [];
+const OVERVIEW_TAB: ThreadDiffPanelVisibleTab = { id: "overview", kind: "overview" };
+const DIFF_TAB: ThreadDiffPanelVisibleTab = { id: "diff", kind: "diff" };
 
 function createTerminalTab(): ThreadDiffPanelVisibleTab {
   return {
@@ -61,30 +61,30 @@ function createTerminalTab(): ThreadDiffPanelVisibleTab {
   };
 }
 
-const PANEL_TAB_KINDS: Array<{
+export type ThreadPanelTabDefinition = {
   kind: ThreadDiffPanelTabKind;
   label: string;
   menuLabel: string;
   icon: typeof GitBranch;
-  title: string;
   description: string;
-  pickerIcon: typeof GitBranch;
-}> = [
-  { kind: "diff", label: "Git", menuLabel: "Git changes", icon: GitBranch, title: "Git changes", description: "Review changes in this thread", pickerIcon: GitCompareArrows },
-  { kind: "desktop", label: "Desktop", menuLabel: "Desktop", icon: Monitor, title: "Desktop", description: "View the sandbox desktop", pickerIcon: Monitor },
-  { kind: "terminal", label: "Terminal", menuLabel: "New terminal", icon: Terminal, title: "Terminal", description: "Run commands in the sandbox", pickerIcon: SquareTerminal },
-  { kind: "environment", label: "Environment", menuLabel: "Environment", icon: KeyRound, title: "Environment", description: "Manage variables and secrets", pickerIcon: KeyRound },
-  { kind: "pull-request", label: "Pull request", menuLabel: "PR", icon: GitPullRequest, title: "Pull request", description: "Browse repository pull requests", pickerIcon: GitPullRequest },
-];
+  sandboxOnly: boolean;
+};
 
-const MENU_TAB_ORDER: ThreadDiffPanelTabKind[] = ["diff", "pull-request", "desktop", "terminal", "environment"];
+const PANEL_TAB_KINDS: ThreadPanelTabDefinition[] = [
+  { kind: "overview", label: "Overview", menuLabel: "Overview", icon: List, description: "Summary of this thread", sandboxOnly: false },
+  { kind: "diff", label: "Diffs", menuLabel: "Diffs", icon: GitBranch, description: "Review changes in this thread", sandboxOnly: false },
+  { kind: "pull-request", label: "Pull requests", menuLabel: "Pull requests", icon: GitPullRequest, description: "Browse repository pull requests", sandboxOnly: false },
+  { kind: "desktop", label: "Desktop", menuLabel: "Desktop", icon: Monitor, description: "View the sandbox desktop", sandboxOnly: true },
+  { kind: "terminal", label: "Terminal", menuLabel: "New terminal", icon: Terminal, description: "Run commands in the sandbox", sandboxOnly: true },
+  { kind: "environment", label: "Environment", menuLabel: "Environment", icon: KeyRound, description: "Manage variables and secrets", sandboxOnly: true },
+];
 
 const DIFF_LAYOUT_OPTIONS: Array<{
   value: PierreDiffStyle;
   label: string;
-  icon: typeof FileDiff;
+  icon: typeof GitBranch;
 }> = [
-  { value: "unified", label: "Normal", icon: List },
+  { value: "unified", label: "Unified", icon: Rows3 },
   { value: "split", label: "Split", icon: Columns2 },
 ];
 
@@ -116,11 +116,10 @@ export function ThreadDiffPanel({
   const [panelWidth, setPanelWidth] = useState(() => getMaxPanelWidth());
   const [isResizingPanel, setIsResizingPanel] = useState(false);
   const [viewedEntryIds, setViewedEntryIds] = useViewedSet(`autopr.viewed-diffs.v1:${threadId}`);
-  const [visibleTabs, setVisibleTabs] = useState<ThreadDiffPanelVisibleTab[]>(() => deepLink
-    ? [{ id: "diff", kind: "diff" }]
-    : DEFAULT_VISIBLE_TABS);
-  const [activeTabId, setActiveTabId] = useState(() => deepLink ? "diff" : "");
+  const [visibleTabs, setVisibleTabs] = useState<ThreadDiffPanelVisibleTab[]>(() => [OVERVIEW_TAB, DIFF_TAB]);
+  const [activeTabId, setActiveTabId] = useState(DIFF_TAB.id);
   const [handledDeepLink, setHandledDeepLink] = useState(deepLink);
+  const [overviewDeepLink, setOverviewDeepLink] = useState<ThreadDiffDeepLink>();
   const [desktopStatusLoading, setDesktopStatusLoading] = useState(false);
   const [desktopRuntimeStatus, setDesktopRuntimeStatus] = useState<SandboxRuntimeStatus>();
   const [desktopStatusError, setDesktopStatusError] = useState<string | undefined>();
@@ -134,12 +133,10 @@ export function ThreadDiffPanel({
   const panelResizeObserverRef = useRef<ResizeObserver | undefined>(undefined);
   const project = useQuery(api.projects.get, { projectId });
   const sdkProject = project !== undefined && project !== null && !isNativeSandboxProvider(project.sandboxProvider);
-  const surfacePickerItems = sdkProject
-    ? PANEL_TAB_KINDS.filter((item) => item.kind === "diff" || item.kind === "pull-request")
-    : PANEL_TAB_KINDS;
-  const menuTabs = MENU_TAB_ORDER
-    .map((kind) => surfacePickerItems.find((item) => item.kind === kind))
-    .filter((item) => item !== undefined);
+  const menuGroups = [
+    { label: "Thread", tabs: PANEL_TAB_KINDS.filter((item) => !item.sandboxOnly) },
+    ...(sdkProject ? [] : [{ label: "Sandbox", tabs: PANEL_TAB_KINDS.filter((item) => item.sandboxOnly) }]),
+  ];
   const getSandboxRuntimeStatus = useAction(api.projectActions.getSandboxRuntimeStatus);
   const { desktop, load: requestDesktop, keepAlive: keepDesktopAlive } = useDaytonaDesktop(projectId, threadId);
   const desktopWebsocketUrl = desktop.connection?.websocketUrl;
@@ -149,10 +146,11 @@ export function ThreadDiffPanel({
 
   if (deepLink !== handledDeepLink) {
     setHandledDeepLink(deepLink);
+    setOverviewDeepLink(undefined);
     setVisibleTabs((current) => current.some((tab) => tab.kind === "diff")
       ? current
-      : [{ id: "diff", kind: "diff" }, ...current]);
-    setActiveTabId("diff");
+      : [...current, DIFF_TAB]);
+    setActiveTabId(DIFF_TAB.id);
   }
 
   const setEntryViewed = useCallback((entryId: string, viewed: boolean) => {
@@ -338,6 +336,11 @@ export function ThreadDiffPanel({
     [desktopRuntimeStatus, desktopStatusLoading, refreshDesktopStatus],
   );
 
+  const openFileDiff = useCallback((entry: ThreadDiffEntry) => {
+    setOverviewDeepLink({ entryId: entry.id, file: entry.file, requestId: Date.now() });
+    openPanelTab("diff");
+  }, [openPanelTab]);
+
   const removePanelTab = useCallback(
     (tabId: string) => {
       setVisibleTabs((current) => {
@@ -409,35 +412,35 @@ export function ThreadDiffPanel({
         </button>
 
         <div className="flex min-h-0 min-w-0 flex-1 flex-col">
-        <header className="relative hidden shrink-0 flex-col border-b border-border bg-background lg:flex">
-          <div className="flex h-11 items-center gap-1 border-b border-border px-2.5">
-            <nav aria-label="Open workspace surfaces" className="surface-tabs-scroll flex min-w-0 flex-1 items-center gap-1 overflow-x-auto">
-              {visibleTabs.length === 0 ? (
-                <span className="px-1.5 font-mono text-[10px] uppercase tracking-[0.16em] text-muted-foreground/65">
-                  Workspace
-                </span>
-              ) : visibleTabs.map((visibleTab) => {
+        <header className="relative hidden shrink-0 flex-col bg-background lg:flex">
+          <div className="flex h-11 items-center gap-1 border-b border-border/70 px-2">
+            <nav aria-label="Open workspace surfaces" className="surface-tabs-scroll flex min-w-0 items-center gap-0.5 overflow-x-auto">
+              {visibleTabs.map((visibleTab) => {
                 const tabDefinition = PANEL_TAB_KINDS.find((candidate) => candidate.kind === visibleTab.kind);
                 if (!tabDefinition) return null;
                 const Icon = tabDefinition.icon;
                 const selected = activeTabId === visibleTab.id;
                 const label = tabDefinition.label;
+                const closable = visibleTab.kind !== "overview";
 
                 return (
                   <div
                     key={visibleTab.id}
                     className={cn(
-                      "group/tab flex h-8 min-w-[92px] max-w-[168px] shrink-0 items-center gap-1 rounded-[8px] px-1.5 transition-colors",
+                      "group/tab flex h-7 shrink-0 items-center rounded-md transition-colors",
                       selected
-                        ? "bg-[color:var(--project-panel-soft)] text-foreground"
-                        : "text-muted-foreground hover:bg-[color:color-mix(in_srgb,var(--project-panel-soft)_70%,transparent)] hover:text-foreground",
+                        ? "bg-foreground/[0.07] text-foreground"
+                        : "text-muted-foreground hover:bg-foreground/[0.04] hover:text-foreground",
                     )}
                   >
                     <button
                       type="button"
                       aria-pressed={selected}
                       onClick={() => selectPanelTab(visibleTab)}
-                      className="flex min-w-0 flex-1 items-center gap-1.5 rounded-[5px] px-0.5 text-[12px] font-medium focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-[color:var(--cohere-form-focus)]"
+                      className={cn(
+                        "flex h-full min-w-0 max-w-[168px] items-center gap-1.5 rounded-md pl-2.5 text-[13px] font-medium focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-[color:var(--cohere-form-focus)]",
+                        closable ? "pr-1.5" : "pr-2.5",
+                      )}
                       title={label}
                     >
                       <Icon className="size-3.5 shrink-0" aria-hidden="true" />
@@ -446,41 +449,54 @@ export function ThreadDiffPanel({
                         <span className="size-1.5 shrink-0 rounded-full bg-[color:var(--project-selected-strong)]" aria-hidden="true" />
                       ) : null}
                     </button>
-                    <button
-                      type="button"
-                      onClick={() => removePanelTab(visibleTab.id)}
-                      className={cn(
-                        "inline-flex size-4 shrink-0 items-center justify-center rounded-[4px] hover:bg-foreground/10 focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-[color:var(--cohere-form-focus)]",
-                        selected ? "opacity-70 hover:opacity-100" : "opacity-0 group-hover/tab:opacity-70 group-focus-within/tab:opacity-70",
-                      )}
-                      aria-label={`Close ${label}`}
-                      title={`Close ${label}`}
-                    >
-                      <X className="size-3" aria-hidden="true" />
-                    </button>
+                    {closable ? (
+                      <button
+                        type="button"
+                        onClick={() => removePanelTab(visibleTab.id)}
+                        className={cn(
+                          "mr-1 inline-flex size-4 shrink-0 items-center justify-center rounded-[4px] hover:bg-foreground/10 focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-[color:var(--cohere-form-focus)]",
+                          selected ? "opacity-60 hover:opacity-100" : "opacity-0 group-hover/tab:opacity-60 group-focus-within/tab:opacity-60",
+                        )}
+                        aria-label={`Close ${label}`}
+                        title={`Close ${label}`}
+                      >
+                        <X className="size-3" aria-hidden="true" />
+                      </button>
+                    ) : null}
                   </div>
                 );
               })}
             </nav>
 
-            <div className="ml-auto flex shrink-0 items-center gap-1">
-              <DropdownMenu>
-                <DropdownMenuTrigger render={<Button type="button" variant="ghost" size="icon" className="size-8 rounded-[8px] text-muted-foreground hover:text-foreground" aria-label="Add workspace surface" />}>
-                  <Plus className="size-4" aria-hidden="true" />
-                </DropdownMenuTrigger>
-                <DropdownMenuContent align="end" className="w-48">
-                  {menuTabs.map((tab) => {
-                    const Icon = tab.icon;
-                    return (
-                      <DropdownMenuItem key={tab.kind} onClick={() => openPanelTab(tab.kind)}>
-                        <Icon className="size-3.5" aria-hidden="true" />
-                        {tab.menuLabel}
-                      </DropdownMenuItem>
-                    );
-                  })}
-                </DropdownMenuContent>
-              </DropdownMenu>
+            <DropdownMenu>
+              <DropdownMenuTrigger render={<Button type="button" variant="ghost" size="icon" className="size-7 shrink-0 rounded-md text-muted-foreground hover:text-foreground aria-expanded:bg-foreground/[0.07] aria-expanded:text-foreground" aria-label="Add workspace surface" />}>
+                <Plus className="size-4" aria-hidden="true" />
+              </DropdownMenuTrigger>
+              <DropdownMenuContent align="start" sideOffset={6} className="w-60 rounded-[var(--radius-xl)] p-1 shadow-lg">
+                {menuGroups.map((group, groupIndex) => (
+                  <DropdownMenuGroup key={group.label}>
+                    {groupIndex > 0 ? <DropdownMenuSeparator className="mx-0 my-1" /> : null}
+                    <DropdownMenuLabel className="px-2 pt-1.5 pb-1 text-[11px]">{group.label}</DropdownMenuLabel>
+                    {group.tabs.map((tab) => {
+                      const Icon = tab.icon;
+                      const current = tab.kind !== "terminal" && activeTab === tab.kind;
+                      return (
+                        <DropdownMenuItem key={tab.kind} onClick={() => openPanelTab(tab.kind)} className="gap-2.5 rounded-md px-2 py-1.5 text-[13px]">
+                          <Icon className="size-4 text-muted-foreground" aria-hidden="true" />
+                          <span className="min-w-0 flex-1 truncate">{tab.menuLabel}</span>
+                          {tab.kind === "diff" && entries.length > 0 ? (
+                            <DiffTotals additions={totals.additions} deletions={totals.deletions} />
+                          ) : null}
+                          {current ? <Check className="size-3.5 text-foreground/80" aria-hidden="true" /> : null}
+                        </DropdownMenuItem>
+                      );
+                    })}
+                  </DropdownMenuGroup>
+                ))}
+              </DropdownMenuContent>
+            </DropdownMenu>
 
+            <div className="ml-auto flex shrink-0 items-center gap-0.5">
               <Tooltip>
                 <TooltipTrigger
                   render={
@@ -488,15 +504,15 @@ export function ThreadDiffPanel({
                       type="button"
                       variant="ghost"
                       size="icon"
-                      className={cn("size-8 rounded-[8px] text-muted-foreground hover:text-foreground", panelMaximized && "bg-[color:var(--project-panel-soft)] text-foreground")}
+                      className={cn("size-7 rounded-md text-muted-foreground hover:text-foreground", panelMaximized && "bg-foreground/[0.07] text-foreground")}
                       onClick={() => onMaximizedChange?.(!panelMaximized)}
                       aria-pressed={panelMaximized}
                       aria-label={panelMaximized ? "Restore surface panel size" : "Maximize surface panel"}
                     >
                       {panelMaximized ? (
-                        <Minimize2 className="size-4" aria-hidden="true" />
+                        <Minimize2 className="size-3.5" aria-hidden="true" />
                       ) : (
-                        <Maximize2 className="size-4" aria-hidden="true" />
+                        <Maximize2 className="size-3.5" aria-hidden="true" />
                       )}
                     </Button>
                   }
@@ -506,170 +522,121 @@ export function ThreadDiffPanel({
                 </TooltipContent>
               </Tooltip>
 
-              <Button type="button" variant="ghost" size="icon" className="size-8 rounded-[8px] text-muted-foreground lg:hidden" onClick={() => onOpenChange(false)} aria-label="Close panel">
+              <Button type="button" variant="ghost" size="icon" className="size-7 rounded-md text-muted-foreground lg:hidden" onClick={() => onOpenChange(false)} aria-label="Close panel">
                 <X className="size-4" aria-hidden="true" />
               </Button>
             </div>
           </div>
 
           {renderedActiveTab === "diff" ? (
-            <div className="flex min-h-10 flex-wrap items-center gap-2 border-b border-border px-3 py-1.5">
-              <div className="flex min-w-0 flex-1 items-center gap-2">
-                <span className="inline-flex size-6 items-center justify-center border border-border bg-[color:var(--project-panel-soft)]">
-                  <FileDiff className="size-3.5 text-foreground/80" aria-hidden="true" />
-                </span>
-                <p className="truncate text-sm font-medium text-foreground">Thread changes</p>
-                <span className="shrink-0 font-mono text-[11px] text-muted-foreground">{totals.files} files</span>
-              </div>
-              <div className="ml-auto flex shrink-0 items-center gap-1.5">
+            <div className="flex h-10 items-center gap-2 border-b border-border/70 px-3">
+              <p className="flex min-w-0 flex-1 items-center gap-2 text-[13px]">
                 {entries.length > 0 ? (
-                  <div className="hidden shrink-0 items-center gap-2 font-mono text-xs tabular-nums min-[460px]:flex">
-                    <span className="text-[color:var(--cohere-deep-green)] dark:text-[color:var(--cohere-pale-green)]">+{totals.additions}</span>
-                    <span className="text-[color:var(--cohere-coral)]">−{totals.deletions}</span>
+                  <>
+                    <span className="truncate text-foreground/85">
+                      {totals.files} {totals.files === 1 ? "file" : "files"} changed
+                    </span>
+                    <DiffTotals additions={totals.additions} deletions={totals.deletions} />
+                  </>
+                ) : (
+                  <span className="truncate text-muted-foreground">{showLoadingList ? "Reading changes…" : "No changes yet"}</span>
+                )}
+              </p>
+
+              {entries.length > 0 ? (
+                <div className="flex shrink-0 items-center gap-1">
+                  <Tooltip>
+                    <TooltipTrigger
+                      render={
+                        <Button
+                          type="button"
+                          variant="ghost"
+                          size="icon"
+                          aria-pressed={allEntriesViewed}
+                          aria-label={allEntriesViewed ? "Mark all files unviewed" : "Mark all files viewed"}
+                          onClick={() => {
+                            const markViewed = !allEntriesViewed;
+                            setViewedEntryIds(markViewed ? new Set(entries.map((entry) => entry.id)) : new Set());
+                          }}
+                          className={cn(
+                            "size-7 rounded-md text-muted-foreground hover:text-foreground",
+                            allEntriesViewed && "text-[color:var(--project-selected-strong)] hover:text-[color:var(--project-selected-strong)]",
+                          )}
+                        >
+                          <CheckCheck className="size-4" aria-hidden="true" />
+                        </Button>
+                      }
+                    />
+                    <TooltipContent side="bottom" sideOffset={8}>
+                      {allEntriesViewed ? "Mark All Unviewed" : "Mark All Viewed"}
+                    </TooltipContent>
+                  </Tooltip>
+
+                  <div role="group" aria-label="Diff layout" className="flex items-center gap-0.5 rounded-md bg-foreground/[0.05] p-0.5">
+                    {DIFF_LAYOUT_OPTIONS.map((option) => {
+                      const Icon = option.icon;
+                      const selected = diffStyle === option.value;
+
+                      return (
+                        <Tooltip key={option.value}>
+                          <TooltipTrigger
+                            render={
+                              <button
+                                type="button"
+                                aria-pressed={selected}
+                                aria-label={`${option.label} diff`}
+                                onClick={() => setDiffStyle(option.value)}
+                                className={cn(
+                                  "inline-flex size-6 items-center justify-center rounded-[5px] transition-colors focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-[color:var(--cohere-form-focus)]",
+                                  selected
+                                    ? "bg-background text-foreground shadow-[0_1px_2px_rgb(0_0_0/0.12)]"
+                                    : "text-muted-foreground hover:text-foreground",
+                                )}
+                              >
+                                <Icon className="size-3.5" aria-hidden="true" />
+                              </button>
+                            }
+                          />
+                          <TooltipContent side="bottom" sideOffset={8}>{option.label}</TooltipContent>
+                        </Tooltip>
+                      );
+                    })}
                   </div>
-                ) : null}
 
-                {entries.length > 0 ? (
-                  <Button
-                    type="button"
-                    variant="ghost"
-                    size="sm"
-                    aria-pressed={allEntriesViewed}
-                    onClick={() => {
-                      const markViewed = !allEntriesViewed;
-                      setViewedEntryIds(markViewed ? new Set(entries.map((entry) => entry.id)) : new Set());
-                    }}
-                    className={cn(
-                      "h-7 border border-border/60 px-2 font-mono text-[10px] uppercase tracking-[0.1em] text-muted-foreground",
-                      "hover:bg-[color:var(--project-panel-soft)] hover:text-foreground",
-                      allEntriesViewed && "border-[color:color-mix(in_srgb,var(--project-selected-strong)_45%,transparent)] bg-[color:color-mix(in_srgb,var(--project-selected-strong)_10%,transparent)] text-[color:var(--project-selected-strong)] hover:bg-[color:color-mix(in_srgb,var(--project-selected-strong)_16%,transparent)] hover:text-[color:var(--project-selected-strong)]",
-                    )}
-                    title={allEntriesViewed ? "Mark all files unviewed" : "Mark all files viewed"}
-                  >
-                    <CheckCheck className="size-3.5" aria-hidden="true" />
-                    <span className="hidden min-[680px]:inline">{allEntriesViewed ? "Unview all" : "View all"}</span>
-                  </Button>
-                ) : null}
+                  <DropdownMenu>
+                    <DropdownMenuTrigger render={<Button type="button" variant="ghost" size="icon" className="size-7 rounded-md text-muted-foreground hover:text-foreground aria-expanded:bg-foreground/[0.07] aria-expanded:text-foreground" aria-label="Diff view options" />}>
+                      <SlidersHorizontal className="size-3.5" aria-hidden="true" />
+                    </DropdownMenuTrigger>
+                    <DropdownMenuContent align="end" sideOffset={6} className="w-56 rounded-[var(--radius-xl)] p-1 shadow-lg">
+                      <DropdownMenuCheckboxItem checked={wordWrap} onCheckedChange={setWordWrap} className="gap-2.5 rounded-md py-1.5 text-[13px]">
+                        <TextWrap className="size-4 text-muted-foreground" aria-hidden="true" />
+                        Wrap long lines
+                      </DropdownMenuCheckboxItem>
+                      <DropdownMenuCheckboxItem checked={similarChanges} onCheckedChange={setSimilarChanges} className="gap-2.5 rounded-md py-1.5 text-[13px]">
+                        <TextSearch className="size-4 text-muted-foreground" aria-hidden="true" />
+                        Highlight word changes
+                      </DropdownMenuCheckboxItem>
+                    </DropdownMenuContent>
+                  </DropdownMenu>
+                </div>
+              ) : null}
 
-                <ButtonGroup aria-label="Diff layout" className="h-7">
-                  {DIFF_LAYOUT_OPTIONS.map((option) => {
-                    const Icon = option.icon;
-                    const selected = diffStyle === option.value;
-
-                    return (
-                      <Button
-                        key={option.value}
-                        type="button"
-                        variant="ghost"
-                        size="sm"
-                        aria-pressed={selected}
-                        aria-label={`${option.label} diff`}
-                        title={`${option.label} diff`}
-                        onClick={() => setDiffStyle(option.value)}
-                        className={cn(
-                          "h-7 border-border/60 px-2 font-mono text-[10px] uppercase tracking-[0.12em] text-muted-foreground",
-                          "hover:bg-[color:var(--project-panel-soft)] hover:text-foreground",
-                          selected && "bg-[color:var(--project-panel-soft)] text-foreground hover:bg-[color:var(--project-panel-soft)]",
-                        )}
-                      >
-                        <Icon className="size-3.5" aria-hidden="true" />
-                        <span className="hidden min-[560px]:inline">{option.label}</span>
-                      </Button>
-                    );
-                  })}
-                </ButtonGroup>
-
-                <Tooltip>
-                  <TooltipTrigger
-                    render={
-                      <Button
-                        type="button"
-                        variant="ghost"
-                        size="icon"
-                        aria-pressed={wordWrap}
-                        aria-label={wordWrap ? "Disable diff line wrapping" : "Enable diff line wrapping"}
-                        onClick={() => setWordWrap(!wordWrap)}
-                        className={cn(
-                          "size-7 border border-border/60 text-muted-foreground",
-                          "hover:bg-[color:var(--project-panel-soft)] hover:text-foreground",
-                          wordWrap && "bg-[color:var(--project-panel-soft)] text-foreground hover:bg-[color:var(--project-panel-soft)]",
-                        )}
-                      >
-                        <TextWrap className="size-3.5" aria-hidden="true" />
-                      </Button>
-                    }
-                  />
-                  <TooltipContent side="bottom" sideOffset={8}>
-                    {wordWrap ? "Disable Line Wrapping" : "Enable Line Wrapping"}
-                  </TooltipContent>
-                </Tooltip>
-
-                <Tooltip>
-                  <TooltipTrigger
-                    render={
-                      <Button
-                        type="button"
-                        variant="ghost"
-                        size="sm"
-                        aria-pressed={similarChanges}
-                        aria-label={similarChanges ? "Hide similar inline changes" : "Show similar inline changes"}
-                        onClick={() => setSimilarChanges(!similarChanges)}
-                        className={cn(
-                          "h-7 border border-border/60 px-2 font-mono text-[10px] uppercase tracking-[0.12em] text-muted-foreground",
-                          "hover:bg-[color:var(--project-panel-soft)] hover:text-foreground",
-                          similarChanges && "bg-[color:var(--project-panel-soft)] text-foreground hover:bg-[color:var(--project-panel-soft)]",
-                        )}
-                      >
-                        <TextSearch className="size-3.5" aria-hidden="true" />
-                        <span className="hidden min-[620px]:inline">Similar</span>
-                      </Button>
-                    }
-                  />
-                  <TooltipContent side="bottom" sideOffset={8}>
-                    {similarChanges ? "Hide Similar Changes" : "Show Similar Changes"}
-                  </TooltipContent>
-                </Tooltip>
-
-                <Button type="button" variant="ghost" size="icon" className="size-7 lg:hidden" onClick={() => onOpenChange(false)} aria-label="Close changes panel">
-                  <X className="size-3.5" aria-hidden="true" />
-                </Button>
-              </div>
+              <Button type="button" variant="ghost" size="icon" className="size-7 lg:hidden" onClick={() => onOpenChange(false)} aria-label="Close changes panel">
+                <X className="size-3.5" aria-hidden="true" />
+              </Button>
             </div>
           ) : null}
-
         </header>
 
-        {!renderedActiveTab ? (
-          <div className="minimal-scrollbar flex min-h-0 flex-1 overflow-auto bg-background">
-            <div className="mx-auto my-auto w-full max-w-[420px] px-5 py-8 sm:px-8">
-              <h2 className="mb-5 px-3 text-base font-medium tracking-tight text-foreground">Open in workspace</h2>
-
-              <div className="flex flex-col divide-y divide-border/50">
-                {surfacePickerItems.map((item) => {
-                  const Icon = item.pickerIcon;
-                  return (
-                    <button
-                      key={item.kind}
-                      type="button"
-                      onClick={() => openPanelTab(item.kind)}
-                      className={cn(
-                        "group flex min-h-18 w-full items-center gap-3.5 rounded-md px-3 py-3.5 text-left",
-                        "transition-colors hover:bg-muted/50",
-                        "focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/45",
-                      )}
-                    >
-                      <Icon className="size-5 shrink-0 text-muted-foreground group-hover:text-foreground group-focus-visible:text-foreground" strokeWidth={1.5} aria-hidden="true" />
-                      <span className="min-w-0 flex-1">
-                        <span className="block text-sm font-medium leading-5 text-foreground">{item.title}</span>
-                        <span className="mt-0.5 block text-xs leading-5 text-muted-foreground">{item.description}</span>
-                      </span>
-                      <ChevronRight className="size-3.5 shrink-0 text-muted-foreground/40 group-hover:text-foreground group-focus-visible:text-foreground" aria-hidden="true" />
-                    </button>
-                  );
-                })}
-              </div>
-            </div>
-          </div>
+        {renderedActiveTab === "overview" ? (
+          <ThreadPanelOverview
+            entries={entries}
+            loading={showLoadingList}
+            pullRequestNumber={pullRequestNumber}
+            tools={menuGroups.flatMap((group) => group.tabs).filter((tab) => tab.kind !== "overview" && tab.kind !== "diff")}
+            onOpenFile={openFileDiff}
+            onOpenTab={openPanelTab}
+          />
         ) : null}
 
         <div className={cn("min-h-0 flex-1 flex-col bg-background", renderedActiveTab === "desktop" ? "flex" : "hidden")}>
@@ -680,17 +647,17 @@ export function ThreadDiffPanel({
                 <button
                   type="button"
                   onClick={() => setDesktopFullscreen((value) => !value)}
-                  className="inline-flex h-7 items-center gap-1.5 border border-border bg-[color:var(--project-panel-soft)] px-2 font-mono text-[10px] uppercase tracking-[0.16em] text-muted-foreground hover:text-foreground"
+                  className="inline-flex h-7 items-center gap-1.5 rounded-md px-2 text-xs text-muted-foreground transition-colors hover:bg-foreground/[0.05] hover:text-foreground"
                 >
                   {desktopFullscreen ? <Minimize2 className="size-3" aria-hidden="true" /> : <Maximize2 className="size-3" aria-hidden="true" />}
-                  {desktopFullscreen ? "exit" : "fullscreen"}
+                  {desktopFullscreen ? "Exit fullscreen" : "Fullscreen"}
                 </button>
               </div>
             ) : null}
 
             {desktopError ? (
               <div
-                className="mx-4 mt-4 border border-destructive/40 bg-destructive/[0.04] px-3 py-2 font-mono text-xs text-destructive/90"
+                className="mx-4 mt-4 rounded-lg border border-destructive/30 bg-destructive/[0.05] px-3 py-2 text-xs text-destructive/90"
                 role="alert"
               >
                 {desktopError}
@@ -699,27 +666,27 @@ export function ThreadDiffPanel({
 
             {!desktopWebsocketUrl ? (
               <div className="flex min-h-0 flex-1 flex-col items-center justify-center gap-3 p-8">
-                <p className="font-mono text-[10px] uppercase tracking-[0.28em] text-muted-foreground/55">
+                <p className="text-[13px] text-muted-foreground">
                   {desktopStatusLoading
-                    ? "Checking sandbox"
+                    ? "Checking sandbox…"
                     : desktopRuntimeStatus === "stopped"
-                      ? "Sandbox · Stopped"
+                      ? "Sandbox is stopped"
                       : desktopRuntimeStatus === "started"
-                        ? "Sandbox · Awake"
+                        ? "Sandbox is awake"
                         : desktopRuntimeStatus === "archived"
-                          ? "Sandbox · Archived"
-                        : "Sandbox · Unknown"}
+                          ? "Sandbox is archived"
+                        : "Sandbox status unknown"}
                 </p>
                 <button
                   type="button"
                   onClick={openDesktop}
                   disabled={desktop.loading || desktopStatusLoading}
-                  className="group inline-flex h-8 items-center gap-1.5 border border-border bg-background px-3 text-[12.5px] font-medium text-foreground/85 transition-colors hover:border-[color:var(--project-selected-strong)] hover:bg-[color:var(--project-panel-soft)] hover:text-foreground disabled:cursor-wait disabled:opacity-50"
+                  className="group inline-flex h-8 items-center gap-1.5 rounded-md border border-border bg-background px-3 text-[13px] font-medium text-foreground/85 transition-colors hover:bg-foreground/[0.04] hover:text-foreground disabled:cursor-wait disabled:opacity-50"
                 >
                   {desktop.loading ? (
                     <Loader2 className="size-3.5 animate-spin" aria-hidden="true" />
                   ) : null}
-                  <span>{desktopRuntimeStatus === "started" ? "Open Desktop" : "Awake the VM"}</span>
+                  <span>{desktopRuntimeStatus === "started" ? "Open desktop" : "Wake the sandbox"}</span>
                 </button>
               </div>
             ) : (
@@ -731,17 +698,17 @@ export function ThreadDiffPanel({
               >
                 {desktopFullscreen ? (
                   <div className="flex h-10 shrink-0 items-center justify-between border-b border-white/10 bg-black/85 px-3">
-                    <div className="flex items-center gap-2 font-mono text-[10px] uppercase tracking-[0.18em] text-white/65">
+                    <div className="flex items-center gap-2 text-xs text-white/65">
                       <Monitor className="size-3.5" aria-hidden="true" />
-                      desktop preview
+                      Desktop preview
                     </div>
                     <button
                       type="button"
                       onClick={() => setDesktopFullscreen(false)}
-                      className="inline-flex h-7 items-center gap-1.5 border border-white/15 bg-white/5 px-2 font-mono text-[10px] uppercase tracking-[0.16em] text-white/75 hover:bg-white/10 hover:text-white"
+                      className="inline-flex h-7 items-center gap-1.5 rounded-md bg-white/5 px-2 text-xs text-white/75 hover:bg-white/10 hover:text-white"
                     >
                       <Minimize2 className="size-3" aria-hidden="true" />
-                      exit fullscreen
+                      Exit fullscreen
                     </button>
                   </div>
                 ) : null}
@@ -797,7 +764,7 @@ export function ThreadDiffPanel({
             entries={entries}
             threadId={threadId}
             viewedEntryIds={viewedEntryIds}
-            deepLink={deepLink}
+            deepLink={overviewDeepLink ?? deepLink}
             onViewedChange={setEntryViewed}
             onAddPromptContext={onAddPromptContext}
           />
