@@ -167,7 +167,7 @@ function ThreadWorkspaceSelect({
             <span className="min-w-0">
               <span className="block text-xs font-medium">Own machine</span>
               <span className="block text-[10px] text-muted-foreground">
-                A new machine and feature branch for this thread.
+                Its own machine and feature branch.
               </span>
             </span>
           </div>
