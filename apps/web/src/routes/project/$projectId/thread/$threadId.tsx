@@ -47,13 +47,25 @@ function ProjectThreadPageContent() {
       : undefined,
     [search.diff, search.diffFile, search.endSide, search.line, search.lineEnd, search.side],
   );
-  const project = useQuery(api.projects.get, isAuthenticated ? { projectId } : "skip");
-  const thread = useQuery(api.threads.get, isAuthenticated ? { threadId } : "skip");
+  const loadedProject = useQuery(api.projects.get, isAuthenticated ? { projectId } : "skip");
+  const loadedThread = useQuery(api.threads.get, isAuthenticated ? { threadId } : "skip");
+  const projects = useQuery(api.projects.list, isAuthenticated ? {} : "skip");
+  const sidebarThreads = useQuery(api.threads.listForSidebar, isAuthenticated ? {} : "skip");
+  const project = loadedProject === undefined
+    ? projects?.find((entry) => entry.projectId === projectId)
+    : loadedProject;
+  const thread = loadedThread === undefined
+    ? sidebarThreads?.find((entry) => entry.threadId === threadId)
+    : loadedThread;
   const userSettings = useQuery(api.userSettings.get, isAuthenticated ? {} : "skip");
   const modelProviders = useModelProviders(isAuthenticated);
   const [diffPanelOpen, setDiffPanelOpen] = useState(() => Boolean(diffDeepLink));
   const [diffCount, setDiffCount] = useState(0);
-  const { dbMessages, initialMessages, messageLoadError } = useThreadMessages(threadId, isAuthenticated);
+  const { dbMessages, initialMessages, lastReplyPersisted, messageLoadError } = useThreadMessages(
+    threadId,
+    isAuthenticated,
+    Boolean(thread && !thread.currentRunId),
+  );
   const shouldAutoSubmitInitialPrompt = Boolean(
     initialPrompt &&
     dbMessages &&
@@ -62,8 +74,7 @@ function ProjectThreadPageContent() {
   const loading =
     project === undefined ||
     thread === undefined ||
-    dbMessages === undefined ||
-    (initialMessages === undefined && !messageLoadError);
+    (initialMessages === undefined && (dbMessages === undefined || !messageLoadError));
   const startingPrompt = initialPrompt && (dbMessages === undefined || dbMessages.length === 0) ? initialPrompt : undefined;
   const messageLoadFailed = Boolean(messageLoadError && initialMessages === undefined);
   const notFound = !loading && (!project || !thread || thread.projectId !== projectId);
@@ -243,6 +254,7 @@ function ProjectThreadPageContent() {
             threadId={threadId}
             currentRunId={thread?.currentRunId}
             initialMessages={initialMessages ?? []}
+            lastReplyPersisted={lastReplyPersisted}
             initialPrompt={shouldAutoSubmitInitialPrompt ? initialPrompt : undefined}
             initialProvider={initialModel ? initialProvider : thread?.agentProvider}
             initialModel={initialModel ?? thread?.agentModel}

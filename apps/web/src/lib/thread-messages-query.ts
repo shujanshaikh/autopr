@@ -5,7 +5,7 @@ import {
   missingAssistantBlobs,
   type AssistantBlobRequest,
 } from "@autopr/shared/assistant-blob";
-import { useAction, useQuery } from "convex/react";
+import { type ConvexReactClient, useAction, useQuery } from "convex/react";
 import { useEffect, useMemo, useReducer, useRef } from "react";
 
 import { toUIMessage, type StoredMessageRow } from "#/lib/chat-messages";
@@ -18,20 +18,85 @@ type MessageLoadState = {
 };
 
 type MessageLoadAction =
-  | { type: "reset" }
   | { type: "clearError" }
   | { type: "loaded"; parts: Array<AssistantBlobRequest & { parts: StoredMessageRow["parts"] }> }
   | { type: "failed"; error: Error };
 
+type HydratedParts = Array<AssistantBlobRequest & { parts: StoredMessageRow["parts"] }>;
+
 const EMPTY_STORED_MESSAGES: StoredMessageRow[] = [];
-const EMPTY_PARTS_CACHE: PartsCache = {};
-const INITIAL_MESSAGE_LOAD_STATE: MessageLoadState = { partsByKey: EMPTY_PARTS_CACHE, error: null };
+const INITIAL_MESSAGE_LOAD_STATE: MessageLoadState = { partsByKey: {}, error: null };
+const CACHED_THREADS = 30;
+const PREFETCH_FRESH_MS = 15_000;
+const cachedParts: PartsCache = {};
+const cachedMessages = new Map<string, StoredMessageRow[]>();
+const prefetchedAt = new Map<string, number>();
+const prefetches = new Map<string, Promise<void>>();
+
+function rememberParts(parts: HydratedParts) {
+  for (const result of parts) cachedParts[assistantBlobKey(result)] = result.parts;
+}
+
+function rememberMessages(threadId: string, messages: StoredMessageRow[]) {
+  cachedMessages.delete(threadId);
+  cachedMessages.set(threadId, messages);
+  if (cachedMessages.size > CACHED_THREADS) {
+    const oldest = cachedMessages.keys().next().value;
+    if (oldest !== undefined) cachedMessages.delete(oldest);
+  }
+  const kept = new Set([...cachedMessages.values()].flatMap((rows) => rows.flatMap((row) => {
+    const blob = assistantBlobRequest(row);
+    return blob ? [assistantBlobKey(blob)] : [];
+  })));
+  for (const key of Object.keys(cachedParts)) {
+    if (!kept.has(key)) delete cachedParts[key];
+  }
+}
+
+function withStoredParts(rows: StoredMessageRow[], partsByKey: PartsCache) {
+  if (missingAssistantBlobs(rows, partsByKey).length > 0) return undefined;
+  return rows.map((row) => {
+    const blob = assistantBlobRequest(row);
+    return blob ? { ...row, parts: partsByKey[assistantBlobKey(blob)] ?? row.parts } : row;
+  });
+}
+
+export function prefetchThread(convex: ConvexReactClient, threadId: string) {
+  const now = Date.now();
+  if (prefetches.has(threadId) || now - (prefetchedAt.get(threadId) ?? 0) < PREFETCH_FRESH_MS) return;
+  prefetchedAt.set(threadId, now);
+  convex.prewarmQuery({ query: api.threads.get, args: { threadId } });
+  convex.prewarmQuery({ query: api.messages.listByThread, args: { threadId } });
+  const prefetch = convex.query(api.messages.listByThread, { threadId })
+    .then(async (rows) => {
+      const blobs = missingAssistantBlobs(rows, cachedParts);
+      if (blobs.length > 0) rememberParts(await convex.action(api.messages.hydrateAssistantParts, { threadId, blobs }));
+      const complete = withStoredParts(rows, cachedParts);
+      if (complete && complete.length > 0) rememberMessages(threadId, complete);
+    })
+    .catch(() => {
+      prefetchedAt.delete(threadId);
+    })
+    .finally(() => prefetches.delete(threadId));
+  prefetches.set(threadId, prefetch);
+}
+
+async function loadAssistantParts(
+  threadId: string,
+  blobs: AssistantBlobRequest[],
+  hydrate: (args: { threadId: string; blobs: AssistantBlobRequest[] }) => Promise<HydratedParts>,
+) {
+  await prefetches.get(threadId);
+  const missing = blobs.filter((blob) => cachedParts[assistantBlobKey(blob)] === undefined);
+  if (missing.length > 0) rememberParts(await hydrate({ threadId, blobs: missing }));
+  return blobs.flatMap((blob) => {
+    const parts = cachedParts[assistantBlobKey(blob)];
+    return parts ? [{ ...blob, parts }] : [];
+  });
+}
 
 function messageLoadReducer(state: MessageLoadState, action: MessageLoadAction): MessageLoadState {
   switch (action.type) {
-    case "reset":
-      if (state.partsByKey === EMPTY_PARTS_CACHE && state.error === null) return state;
-      return INITIAL_MESSAGE_LOAD_STATE;
     case "clearError":
       if (state.error === null) return state;
       return { ...state, error: null };
@@ -45,11 +110,22 @@ function messageLoadReducer(state: MessageLoadState, action: MessageLoadAction):
   }
 }
 
-export function useThreadMessages(threadId: string, enabled: boolean) {
+export function useThreadMessages(threadId: string, enabled: boolean, showCached: boolean) {
   const dbMessages = useQuery(api.messages.listByThread, enabled ? { threadId } : "skip");
   const hydrateAssistantParts = useAction(api.messages.hydrateAssistantParts);
-  const [{ partsByKey, error }, dispatch] = useReducer(messageLoadReducer, INITIAL_MESSAGE_LOAD_STATE);
-  const lastCompleteMessagesRef = useRef<StoredMessageRow[]>(undefined);
+  const [{ partsByKey: loadedParts, error }, dispatch] = useReducer(messageLoadReducer, INITIAL_MESSAGE_LOAD_STATE);
+  const partsByKey = useMemo(() => {
+    const view: PartsCache = { ...loadedParts };
+    for (const message of dbMessages ?? EMPTY_STORED_MESSAGES) {
+      const blob = assistantBlobRequest(message);
+      if (!blob) continue;
+      const key = assistantBlobKey(blob);
+      const parts = view[key] ?? cachedParts[key];
+      if (parts) view[key] = parts;
+    }
+    return view;
+  }, [dbMessages, loadedParts]);
+  const lastCompleteMessagesRef = useRef<{ threadId: string; messages: StoredMessageRow[] }>(undefined);
   const missingBlobs = useMemo(
     () => missingAssistantBlobs(dbMessages ?? EMPTY_STORED_MESSAGES, partsByKey),
     [dbMessages, partsByKey],
@@ -57,30 +133,26 @@ export function useThreadMessages(threadId: string, enabled: boolean) {
   const completeMessages = useMemo(() => {
     if (dbMessages === undefined || missingBlobs.length > 0) return undefined;
     if (dbMessages.length === 0) return EMPTY_STORED_MESSAGES;
-
-    return dbMessages.map((message: StoredMessageRow) => {
-      const blob = assistantBlobRequest(message);
-      return blob ? { ...message, parts: partsByKey[assistantBlobKey(blob)] ?? message.parts } : message;
-    });
+    return withStoredParts(dbMessages, partsByKey);
   }, [dbMessages, missingBlobs.length, partsByKey]);
-  if (completeMessages !== undefined) {
-    lastCompleteMessagesRef.current = completeMessages;
+  if (completeMessages !== undefined && lastCompleteMessagesRef.current?.messages !== completeMessages) {
+    lastCompleteMessagesRef.current = { threadId, messages: completeMessages };
   }
+  useEffect(() => {
+    if (completeMessages !== undefined && completeMessages.length > 0) rememberMessages(threadId, completeMessages);
+  }, [completeMessages, threadId]);
 
-  const displayMessages = completeMessages ?? lastCompleteMessagesRef.current;
+  const displayMessages = completeMessages
+    ?? (lastCompleteMessagesRef.current?.threadId === threadId ? lastCompleteMessagesRef.current.messages : undefined)
+    ?? (showCached ? cachedMessages.get(threadId) : undefined);
   const initialMessages = useMemo(() => displayMessages?.map(toUIMessage), [displayMessages]);
 
   useEffect(() => {
-    if (!enabled || dbMessages === undefined) {
-      dispatch({ type: "reset" });
-      return;
-    }
-
     dispatch({ type: "clearError" });
-    if (missingBlobs.length === 0) return;
+    if (!enabled || dbMessages === undefined || missingBlobs.length === 0) return;
 
     let cancelled = false;
-    void hydrateAssistantParts({ threadId, blobs: missingBlobs })
+    void loadAssistantParts(threadId, missingBlobs, hydrateAssistantParts)
       .then((parts) => {
         if (!cancelled) dispatch({ type: "loaded", parts });
       })
@@ -98,5 +170,10 @@ export function useThreadMessages(threadId: string, enabled: boolean) {
     };
   }, [dbMessages, enabled, hydrateAssistantParts, missingBlobs, threadId]);
 
-  return { dbMessages, initialMessages, messageLoadError: error };
+  const lastRow = dbMessages?.at(-1);
+  const lastReplyPersisted = dbMessages === undefined
+    ? undefined
+    : lastRow?.role === "assistant" && (lastRow.parts.length > 0 || Boolean(lastRow.partsR2Key));
+
+  return { dbMessages, initialMessages, lastReplyPersisted, messageLoadError: error };
 }
