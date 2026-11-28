@@ -156,3 +156,41 @@ export function resolveNewThreadProjectId(
   }
   return projects[0]?.projectId ?? null;
 }
+
+export type SidebarThreadActivity = "working" | "failed" | "needs_you" | "waiting" | "idle";
+
+export function sidebarThreadActivity(thread: {
+  isLive?: boolean;
+  agentRunIssue?: unknown;
+  workflowIssue?: unknown;
+  autopilot?: { enabled: boolean; needsUser?: boolean; readiness?: { status: string } };
+}): SidebarThreadActivity {
+  if (thread.isLive) return "working";
+  if (thread.agentRunIssue || thread.workflowIssue) return "failed";
+  if (!thread.autopilot?.enabled) return "idle";
+  if (thread.autopilot.needsUser) return "needs_you";
+  return thread.autopilot.readiness?.status === "waiting" ? "waiting" : "idle";
+}
+
+export type SidebarPullRequestSignal = "checks" | "failing" | "ready";
+
+export function sidebarPullRequestSignal(thread: {
+  githubPullRequestState?: "open" | "closed" | "merged";
+  gitStatus?: {
+    pullRequest?: {
+      state: string;
+      draft: boolean;
+      checks?: { total: number; failed: number; pending: number };
+    };
+  };
+}): SidebarPullRequestSignal | undefined {
+  const pullRequest = thread.gitStatus?.pullRequest;
+  if (pullRequest?.state !== "open" || (thread.githubPullRequestState && thread.githubPullRequestState !== "open")) {
+    return undefined;
+  }
+  const checks = pullRequest.checks;
+  if (!checks || checks.total === 0) return undefined;
+  if (checks.failed > 0) return "failing";
+  if (checks.pending > 0) return "checks";
+  return pullRequest.draft ? undefined : "ready";
+}

@@ -167,3 +167,13 @@ describe("side threads", () => {
     expect(rows("threads")).toHaveLength(0);
   });
 });
+
+describe("unread threads", () => {
+  it("marks a thread unread when its run finishes", async () => {
+    const { ctx, thread } = await context();
+    await markTaskStarted(ctx, { threadId: "thread-1", runId: "run-1" });
+    expect(thread().unreadAt).toBeUndefined();
+    await markFinished(ctx, { threadId: "thread-1", runId: "run-1" });
+    expect(thread()).toMatchObject({ isLive: false, unreadAt: expect.any(Number) });
+  });
+});
