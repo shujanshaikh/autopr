@@ -186,3 +186,15 @@ describe("SdkSandboxes", () => {
     }))))));
   });
 });
+
+describe("SDK provider snapshots", () => {
+  it.effect("snapshots only providers whose snapshots Autopr can also delete", () => Effect.gen(function* () {
+    const sdk = yield* SdkSandboxes;
+    const capable = yield* Effect.all({
+      boat: sdk.snapshotCapable("boat"),
+      freestyle: sdk.snapshotCapable("freestyle"),
+      instabox: sdk.snapshotCapable("instabox"),
+    });
+    assert.deepStrictEqual(capable, { boat: false, freestyle: false, instabox: true });
+  }).pipe(Effect.provide(SdkSandboxes.layer)));
+});

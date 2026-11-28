@@ -2,8 +2,8 @@ import "@tanstack/react-start/server-only";
 
 import { api } from "@autopr/backend/convex/_generated/api";
 import type { Doc } from "@autopr/backend/convex/_generated/dataModel";
-import { threadMachineRestoring, threadOwnsMachine, threadSandboxTarget } from "@autopr/backend/convex/lib/threadMachine";
-import { threadUsesWorktree } from "@autopr/backend/convex/lib/threadWorktree";
+import { threadOwnsMachine, threadSandboxTarget } from "@autopr/backend/convex/lib/threadMachine";
+import { readyThreadWorktree } from "@autopr/backend/convex/lib/threadWorktree";
 import { resolvedSandboxProvider } from "@autopr/config/sandbox-providers";
 import { GrokOAuthError } from "@autopr/grok/core";
 import { Cause, Effect, Schema } from "effect";
@@ -140,41 +140,27 @@ export function readySandbox(project: Doc<"projects">): Effect.Effect<ReadySandb
 
 export function threadSandbox(project: Doc<"projects">, thread: Doc<"threads">): Effect.Effect<ReadySandbox, ApiError> {
   const target = threadSandboxTarget(project, thread);
-  if (target && threadMachineRestoring(thread)) {
-    return Effect.fail(new ApiError({
-      status: 409,
-      code: "THREAD_MACHINE_RESTORING",
-      message: "This thread's new machine is waiting for its branch to be restored. Send a message to finish.",
-    }));
+  if (threadOwnsMachine(thread)) {
+    return target && readyThreadWorktree(thread)
+      ? Effect.succeed(target)
+      : Effect.fail(new ApiError({
+          status: 409,
+          code: "THREAD_MACHINE_NOT_READY",
+          message: "This thread's machine is not ready. Send a message to prepare it.",
+        }));
   }
-  if (target) return Effect.succeed(target);
-  return Effect.fail(threadOwnsMachine(thread)
-    ? new ApiError({
-        status: 409,
-        code: "THREAD_MACHINE_NOT_READY",
-        message: "This thread's machine was deleted after 14 days asleep. Send a message to create a new one.",
-      })
-    : new ApiError({ status: 409, code: "PROJECT_SANDBOX_NOT_READY", message: "Project sandbox is not ready." }));
+  return target
+    ? Effect.succeed(target)
+    : Effect.fail(new ApiError({ status: 409, code: "PROJECT_SANDBOX_NOT_READY", message: "Project sandbox is not ready." }));
 }
 
 export function persistedThreadWorkspace(thread: Pick<
   Doc<"threads">,
-  "workspaceMode" | "worktreeStatus" | "baseBranch" | "featureBranch" | "worktreePath" | "headSha" | "upstreamBranch"
+  "workspaceMode" | "worktreeStatus" | "baseBranch" | "featureBranch" | "worktreePath" | "headSha" | "upstreamBranch" | "sandboxId"
 >) {
-  if (!threadUsesWorktree(thread)) return null;
-
-  const { baseBranch, featureBranch, worktreePath } = thread;
-  if ((thread.worktreeStatus !== undefined && thread.worktreeStatus !== "ready") || !baseBranch || !featureBranch || !worktreePath) {
-    return null;
-  }
-  return {
-    workspaceMode: "worktree" as const,
-    baseBranch,
-    featureBranch,
-    worktreePath,
-    headSha: thread.headSha,
-    upstreamBranch: thread.upstreamBranch,
-  };
+  if (!threadOwnsMachine(thread)) return null;
+  const ready = readyThreadWorktree(thread);
+  return ready ? { workspaceMode: "worktree" as const, ...ready } : null;
 }
 
 export const resolveThreadWorkspace = Effect.fn("resolveThreadWorkspace")(function* (projectId: string, thread: Doc<"threads">) {
@@ -184,8 +170,3 @@ export const resolveThreadWorkspace = Effect.fn("resolveThreadWorkspace")(functi
     convex.action(api.projectActions.resolveThreadWorkspace, { projectId, threadId: thread.threadId }));
 });
 
-export const provisionedThread = Effect.fn("provisionedThread")(function* (projectId: string, thread: Doc<"threads">) {
-  if (!threadUsesWorktree(thread) || persistedThreadWorkspace(thread)) return thread;
-  yield* resolveThreadWorkspace(projectId, thread);
-  return (yield* ConvexServer.use((convex) => convex.query(api.threads.get, { threadId: thread.threadId }))) ?? thread;
-});

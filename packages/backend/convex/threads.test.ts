@@ -29,7 +29,7 @@ async function context(threadState: Record<string, unknown> = {}) {
 describe("persisted sandbox runtime status around agent runs", () => {
   it("consumes the turn reservation and records activity when the worker starts first on a thread machine", async () => {
     const { ctx, tokenHash, thread } = await context({
-      sandboxSource: "snapshot",
+      workspaceMode: "worktree",
       sandboxId: "thread-machine-1",
       runReservation: { assistantMessageId: "assistant-1", expiresAt: Date.now() + 60_000 },
     });

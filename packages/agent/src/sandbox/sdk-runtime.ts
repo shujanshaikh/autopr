@@ -1,6 +1,7 @@
 import {
   connectSandbox,
   createSandbox as createSdkSandbox,
+  deleteSnapshot as deleteSdkSnapshot,
   type Capability,
   type Sandbox,
 } from "@opencoredev/sandbox-sdk";
@@ -247,16 +248,17 @@ export class SdkSandboxes extends Context.Service<SdkSandboxes, SandboxDriver>()
         }
         return sdkHandle(provider, yield* connect(provider, target.sandboxId));
       }),
-      snapshot: Effect.fn("SdkSandboxes.snapshot")(function* (target: SandboxTarget) {
-        const provider = yield* sdkProvider(target);
-        const box = yield* connect(provider, target.sandboxId);
-        if (!box.snapshot) return undefined;
-        return (yield* sdkCall(provider, target.sandboxId, () => box.snapshot!({ expiresInMs: 0 }))).id;
+      snapshotCapable: (provider) => Effect.sync(() => {
+        if (isNativeSandboxProvider(provider)) return false;
+        const { capabilities } = providers.make(provider);
+        return capabilities.has("snapshot") && capabilities.has("snapshot-delete");
       }),
       deleteSnapshot: Effect.fn("SdkSandboxes.deleteSnapshot")(function* (provider: SandboxProvider, snapshotId: string) {
         const sdkTarget = yield* sdkProvider({ provider });
         const base = providers.make(sdkTarget);
-        if (base.deleteSnapshot) yield* sdkCall(sdkTarget, undefined, () => base.deleteSnapshot!(snapshotId));
+        if (base.capabilities.has("snapshot-delete")) {
+          yield* sdkCall(sdkTarget, undefined, () => deleteSdkSnapshot(base, snapshotId));
+        }
       }),
       delete: Effect.fn("SdkSandboxes.delete")(function* (target: SandboxTarget) {
         const provider = yield* sdkProvider(target);

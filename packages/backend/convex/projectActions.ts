@@ -26,8 +26,8 @@ import {
 } from "./lib/sandboxEnvironmentUpdates";
 import { AUTOPR_PROJECT_LABEL, isExpectedAutoprSandbox } from "./lib/sandboxIdentity";
 import { type PreviewResult, SandboxPreviews } from "./lib/sandboxPreviews";
-import { sandboxRuntimeStatusValidator, type SandboxRuntimeStatus } from "./lib/sandboxProvider";
-import { type ThreadWorkspaceResult, ThreadWorkspaces } from "./lib/threadWorkspaces";
+import { sandboxProviderValidator, sandboxRuntimeStatusValidator, type SandboxRuntimeStatus } from "./lib/sandboxProvider";
+import { type ThreadMachineProvision, type ThreadWorkspaceResult, ThreadWorkspaces } from "./lib/threadWorkspaces";
 import { isMissingSandbox, threadOwnsMachine } from "./lib/threadMachine";
 import { workspaceModeValidator } from "./lib/threadWorktree";
 
@@ -52,11 +52,11 @@ class SandboxBindingError extends Schema.TaggedError<SandboxBindingError>()("San
 
 const sandboxTarget = (project: ProjectSandbox) => ({ provider: project.sandboxProvider, sandboxId: project.sandboxId });
 
-const desktopSandbox = Effect.fnUntraced(function* (projectId: string, threadId?: string, leaseId?: string) {
+const desktopSandbox = Effect.fnUntraced(function* (projectId: string, threadId?: string, touch = false) {
   const authorId = yield* currentUserId;
   const args = { authorId, projectId, threadId };
-  const project = leaseId
-    ? yield* runMutation(internal.projects.reserveSandboxForPreviewInternal, { ...args, leaseId })
+  const project = touch
+    ? yield* runMutation(internal.projects.touchSandboxForPreviewInternal, args)
     : yield* runQuery(internal.projects.getDesktopSandboxInternal, args);
   return { authorId, project };
 });
@@ -69,19 +69,42 @@ const markSandboxStarted = (authorId: string, projectId: string, threadId?: stri
     sandboxRuntimeStatus: "started",
   });
 
+const threadWorkspaceValidator = v.object({
+  workspaceMode: workspaceModeValidator,
+  baseBranch: v.string(),
+  featureBranch: v.string(),
+  worktreePath: v.string(),
+  headSha: v.string(),
+  upstreamBranch: v.optional(v.string()),
+});
+
 export const resolveThreadWorkspace = action({
   args: { projectId: v.string(), threadId: v.string() },
-  returns: v.object({
-    workspaceMode: workspaceModeValidator,
-    baseBranch: v.string(),
-    featureBranch: v.string(),
-    worktreePath: v.string(),
-    headSha: v.string(),
-    upstreamBranch: v.optional(v.string()),
-  }),
+  returns: threadWorkspaceValidator,
   handler: (ctx, args): Promise<ThreadWorkspaceResult> => runNodeAction(ctx, Effect.gen(function* () {
     const authorId = yield* currentUserId;
     return yield* ThreadWorkspaces.use((workspaces) => workspaces.resolve({ authorId, ...args }));
+  })),
+});
+
+export const provisionThreadMachine = action({
+  args: { projectId: v.string(), threadId: v.string() },
+  returns: v.union(
+    v.object({ status: v.literal("ready"), workspace: threadWorkspaceValidator }),
+    v.object({ status: v.literal("provisioning") }),
+    v.object({
+      status: v.literal("claimed"),
+      attemptId: v.string(),
+      sandboxId: v.string(),
+      sandboxProvider: sandboxProviderValidator,
+      worktreePath: v.string(),
+      baseBranch: v.string(),
+      featureBranch: v.string(),
+    }),
+  ),
+  handler: (ctx, args): Promise<ThreadMachineProvision> => runNodeAction(ctx, Effect.gen(function* () {
+    const authorId = yield* currentUserId;
+    return yield* ThreadWorkspaces.use((workspaces) => workspaces.provision({ authorId, ...args }));
   })),
 });
 
@@ -167,7 +190,7 @@ export const startSandbox = action({
     status: sandboxRuntimeStatusValidator,
   }),
   handler: (ctx, args): Promise<{ status: SandboxRuntimeStatus }> => runNodeAction(ctx, Effect.gen(function* () {
-    const { authorId, project } = yield* desktopSandbox(args.projectId, undefined, "lifecycle");
+    const { authorId, project } = yield* desktopSandbox(args.projectId);
     return yield* Effect.gen(function* () {
       yield* Sandboxes.use((sandboxes) => sandboxes.start(sandboxTarget(project)));
       yield* syncE2BUsage(project, true);
@@ -190,7 +213,7 @@ export const stopSandbox = action({
     status: v.literal("stopped"),
   }),
   handler: (ctx, args): Promise<{ status: "stopped" }> => runNodeAction(ctx, Effect.gen(function* () {
-    const { authorId, project } = yield* desktopSandbox(args.projectId, undefined, "lifecycle");
+    const { authorId, project } = yield* desktopSandbox(args.projectId);
     return yield* Effect.gen(function* () {
       yield* Sandboxes.use((sandboxes) => sandboxes.stop(sandboxTarget(project)));
       yield* syncE2BUsage(project, false);
@@ -212,7 +235,7 @@ export const getDesktopPreview = action({
   },
   returns: previewValidator,
   handler: (ctx, args): Promise<PreviewResult> => runNodeAction(ctx, Effect.gen(function* () {
-    const { authorId, project } = yield* desktopSandbox(args.projectId, args.threadId, "desktop");
+    const { authorId, project } = yield* desktopSandbox(args.projectId, args.threadId, true);
     return yield* Effect.gen(function* () {
       const preview = yield* SandboxPreviews.use((previews) =>
         previews.desktop(project, { recoverStream: args.recoverStream === true }));
@@ -229,7 +252,7 @@ export const refreshDesktopActivity = action({
   },
   returns: v.null(),
   handler: (ctx, args): Promise<null> => runNodeAction(ctx, Effect.gen(function* () {
-    const { project } = yield* desktopSandbox(args.projectId, args.threadId, "desktop");
+    const { project } = yield* desktopSandbox(args.projectId, args.threadId, true);
     yield* SandboxPreviews.use((previews) => previews.refreshActivity(project)).pipe(
       reportAs("SANDBOX_DESKTOP_ACTIVITY_FAILED"),
     );
@@ -253,7 +276,7 @@ export const getTerminalPreview = action({
         ? yield* ThreadWorkspaces.use((workspaces) =>
             workspaces.terminalDirectory({ authorId, projectId: args.projectId, threadId: args.threadId! }))
         : base.sandboxWorkDir;
-      const { project } = yield* desktopSandbox(args.projectId, args.threadId, "terminal");
+      const { project } = yield* desktopSandbox(args.projectId, args.threadId, true);
       const preview = yield* SandboxPreviews.use((previews) =>
         previews.terminal(project, workDir ?? sandboxDefaultWorkDir(project.sandboxProvider)));
       yield* markSandboxStarted(authorId, args.projectId, args.threadId);

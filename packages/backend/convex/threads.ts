@@ -54,7 +54,6 @@ import {
 } from "./lib/projectSettings";
 import {
   createThreadFeatureBranch,
-  createThreadWorktreePath,
   DEFAULT_THREAD_TITLE,
   MAX_BRANCH_LENGTH,
   resolveThreadBaseBranch,
@@ -62,14 +61,11 @@ import {
   workspaceModeValidator,
 } from "./lib/threadWorktree";
 import {
-  requireBaseMachineAvailable,
   requireThreadMachineAvailable,
-  threadOwnsMachine,
   threadSandboxTarget,
   THREAD_MACHINE_DELETION_LEASE_MS,
-  THREAD_MACHINE_SYNC_LEASE_MS,
-  threadMachineBindingValidator,
 } from "./lib/threadMachine";
+import { sandboxProviderValidator } from "./lib/sandboxProvider";
 import { getUserSettingsForAuthor, projectDemoDefault, requireDemoAllowed } from "./lib/userSettings";
 
 type AutopilotFollowUp = ReturnType<typeof autopilotFollowUp>;
@@ -121,9 +117,6 @@ export const create = mutation({
     const featureBranch = workspaceMode === "worktree"
       ? createThreadFeatureBranch(title, threadId)
       : undefined;
-    const worktreePath = workspaceMode === "worktree" && project.sandboxWorkDir
-      ? createThreadWorktreePath(project.sandboxWorkDir, project.repoName, threadId)
-      : undefined;
 
     await ctx.db.insert("threads", {
       threadId,
@@ -141,7 +134,6 @@ export const create = mutation({
       workspaceMode,
       baseBranch,
       featureBranch,
-      worktreePath,
       ...(workspaceMode === "worktree" ? {
         worktreeStatus: "pending" as const,
         worktreeUpdatedAt: now,
@@ -240,9 +232,6 @@ export const createFromGithubPullRequest = mutation({
       workspaceMode: "worktree",
       baseBranch: args.pullRequest.base.branch,
       featureBranch: githubPullRequestLocalBranch(args.pullRequest.number, args.pullRequest.head.sha),
-      worktreePath: project.sandboxWorkDir
-        ? createThreadWorktreePath(project.sandboxWorkDir, project.repoName, threadId)
-        : undefined,
       worktreeStatus: "pending",
       worktreeUpdatedAt: now,
       gitStatusInvalidatedAt: now,
@@ -256,7 +245,7 @@ export const createFromGithubPullRequest = mutation({
 export const attachGithubPullRequest = mutation({
   args: { projectId: v.string(), threadId: v.string(), pullRequest: githubPullRequestInputValidator },
   handler: async (ctx, args) => {
-    const { project, thread } = await requireOwnedThreadInProject(
+    const { thread } = await requireOwnedThreadInProject(
       ctx, args.projectId, args.threadId, await requireUserId(ctx),
     );
     if (thread.pullRequestNumber === args.pullRequest.number) {
@@ -285,9 +274,6 @@ export const attachGithubPullRequest = mutation({
       workspaceMode: "worktree",
       baseBranch: args.pullRequest.base.branch,
       featureBranch: githubPullRequestLocalBranch(args.pullRequest.number, args.pullRequest.head.sha),
-      worktreePath: project.sandboxWorkDir
-        ? createThreadWorktreePath(project.sandboxWorkDir, project.repoName, thread.threadId)
-        : undefined,
       worktreeStatus: "pending",
       worktreeError: undefined,
       worktreeUpdatedAt: now,
@@ -343,8 +329,7 @@ export const reserveWorktreeInternal = internalMutation({
     }
     if (
       (thread.baseBranch && thread.baseBranch !== args.baseBranch) ||
-      (thread.featureBranch && thread.featureBranch !== args.featureBranch) ||
-      (thread.worktreePath && thread.worktreePath !== args.worktreePath)
+      (thread.featureBranch && thread.featureBranch !== args.featureBranch)
     ) {
       throw new ConvexError({ code: "THREAD_WORKTREE_METADATA_CONFLICT" });
     }
@@ -362,7 +347,7 @@ export const reserveWorktreeInternal = internalMutation({
       workspaceMode: "worktree",
       baseBranch: thread.baseBranch ?? args.baseBranch,
       featureBranch: thread.featureBranch ?? args.featureBranch,
-      worktreePath: thread.worktreePath ?? args.worktreePath,
+      worktreePath: args.worktreePath,
       worktreeStatus: "provisioning",
       worktreeProvisionAttemptId: args.attemptId,
       worktreeError: undefined,
@@ -377,73 +362,72 @@ export const reserveWorktreeInternal = internalMutation({
   },
 });
 
-export const recordWorktreeMachineInternal = internalMutation({
-  args: { authorId: v.string(), threadId: v.string(), attemptId: v.string(), worktreePath: v.string(), machine: threadMachineBindingValidator },
+export const recordThreadMachineInternal = internalMutation({
+  args: { authorId: v.string(), threadId: v.string(), attemptId: v.string(), sandboxId: v.string(), sandboxProvider: sandboxProviderValidator },
   returns: v.boolean(),
   handler: async (ctx, args) => {
     const thread = await requireOwnedThread(ctx, args.threadId, args.authorId);
     if (thread.worktreeStatus !== "provisioning" || thread.worktreeProvisionAttemptId !== args.attemptId || thread.sandboxId) return false;
     const now = Date.now();
     await ctx.db.patch(thread._id, {
-      ...args.machine,
-      worktreePath: args.worktreePath,
+      sandboxId: args.sandboxId,
+      sandboxProvider: args.sandboxProvider,
       worktreeUpdatedAt: now,
       sandboxRuntimeStatus: "started",
       sandboxLastActiveAt: now,
-      sandboxSyncClaimedAt: undefined,
     });
     return true;
   },
 });
 
-export const clearFailedWorktreeMachineInternal = internalMutation({
-  args: { authorId: v.string(), threadId: v.string(), attemptId: v.string(), worktreePath: v.string(), sandboxId: v.string() },
+const machineSetupArgs = { threadId: v.string(), attemptId: v.string(), sandboxId: v.string() };
+
+async function requireMachineSetupAttempt(ctx: MutationCtx, args: { threadId: string; attemptId: string; sandboxId: string }) {
+  const thread = await requireOwnedThread(ctx, args.threadId);
+  const current = thread.worktreeStatus === "provisioning"
+    && thread.worktreeProvisionAttemptId === args.attemptId
+    && thread.sandboxId === args.sandboxId
+    && !thread.sandboxDeletionClaim;
+  return current ? thread : null;
+}
+
+export const completeThreadMachineSetup = mutation({
+  args: { ...machineSetupArgs, headSha: v.string(), upstreamBranch: v.optional(v.string()) },
   returns: v.boolean(),
   handler: async (ctx, args) => {
-    const thread = await requireOwnedThread(ctx, args.threadId, args.authorId);
-    if (thread.worktreeProvisionAttemptId !== args.attemptId || thread.sandboxId !== args.sandboxId) return false;
-    await ctx.db.patch(thread._id, {
-      worktreePath: args.worktreePath,
-      sandboxId: undefined,
-      sandboxProvider: undefined,
-      sandboxSource: undefined,
-      sandboxRuntimeStatus: undefined,
-      sandboxLastActiveAt: undefined,
-      sandboxSync: undefined,
-    });
-    return true;
-  },
-});
-
-export const markWorktreeReadyInternal = internalMutation({
-  args: {
-    authorId: v.string(),
-    threadId: v.string(),
-    attemptId: v.string(),
-    worktreePath: v.string(),
-    headSha: v.string(),
-    upstreamBranch: v.optional(v.string()),
-  },
-  handler: async (ctx, args) => {
-    const thread = await requireOwnedThread(ctx, args.threadId, args.authorId);
-    if (
-      thread.worktreeStatus !== "provisioning"
-      || thread.worktreeProvisionAttemptId !== args.attemptId
-    ) {
-      return false;
-    }
+    const thread = await requireMachineSetupAttempt(ctx, args);
+    if (!thread) return false;
     const now = Date.now();
     await ctx.db.patch(thread._id, {
-      worktreePath: args.worktreePath,
       headSha: args.headSha,
       upstreamBranch: args.upstreamBranch,
       worktreeStatus: "ready",
       worktreeProvisionAttemptId: undefined,
       worktreeError: undefined,
       worktreeUpdatedAt: now,
+      gitStatusInvalidatedAt: now,
+      gitStatusInvalidationReason: "worktree_created",
       updatedAt: now,
     });
     return true;
+  },
+});
+
+export const failThreadMachineSetup = mutation({
+  args: { ...machineSetupArgs, error: v.string() },
+  returns: v.null(),
+  handler: async (ctx, args) => {
+    const thread = await requireMachineSetupAttempt(ctx, args);
+    if (!thread) return null;
+    const now = Date.now();
+    await ctx.db.patch(thread._id, {
+      worktreeStatus: "failed",
+      worktreeProvisionAttemptId: undefined,
+      worktreeError: boundedError(args.error),
+      worktreeUpdatedAt: now,
+      updatedAt: now,
+    });
+    return null;
   },
 });
 
@@ -474,56 +458,12 @@ export const markWorktreeFailedInternal = internalMutation({
   },
 });
 
-export const completeGithubPullRequestCheckout = mutation({
-  args: {
-    threadId: v.string(),
-    worktreePath: v.string(),
-    headSha: v.string(),
-    upstreamBranch: v.optional(v.string()),
-  },
-  handler: async (ctx, args) => {
-    const thread = await requireOwnedThread(ctx, args.threadId);
-    if (!thread.githubPullRequestHeadSha || thread.worktreePath !== args.worktreePath) {
-      throw new ConvexError({ code: "PULL_REQUEST_CHECKOUT_MISMATCH" });
-    }
-    const now = Date.now();
-    await ctx.db.patch(thread._id, {
-      headSha: args.headSha,
-      upstreamBranch: args.upstreamBranch,
-      worktreeStatus: "ready",
-      worktreeProvisionAttemptId: undefined,
-      worktreeError: undefined,
-      worktreeUpdatedAt: now,
-      updatedAt: now,
-    });
-    return null;
-  },
-});
-
-export const failGithubPullRequestCheckout = mutation({
-  args: { threadId: v.string(), error: v.string() },
-  handler: async (ctx, args) => {
-    const thread = await requireOwnedThread(ctx, args.threadId);
-    const now = Date.now();
-    await ctx.db.patch(thread._id, {
-      worktreeStatus: "failed",
-      worktreeProvisionAttemptId: undefined,
-      worktreeError: boundedError(args.error),
-      worktreeUpdatedAt: now,
-      updatedAt: now,
-    });
-    return null;
-  },
-});
-
 async function forgetThreadMachine(ctx: MutationCtx, thread: Doc<"threads">) {
   const now = Date.now();
   await ctx.db.patch(thread._id, {
     sandboxId: undefined,
     sandboxDeletionClaim: undefined,
     sandboxRuntimeStatus: undefined,
-    sandboxSync: undefined,
-    sandboxSyncClaimedAt: undefined,
     sandboxLastActiveAt: undefined,
     worktreeStatus: "pending",
     worktreeProvisionAttemptId: undefined,
@@ -564,6 +504,31 @@ export const claimIdleThreadMachineDeletionInternal = internalMutation({
   },
 });
 
+export const claimThreadMachineDeletionInternal = internalMutation({
+  args: { ...machineKeyArgs, attemptId: v.string() },
+  returns: v.boolean(),
+  handler: async (ctx, args) => {
+    const thread = await machineThreadRow(ctx, args.threadId);
+    const now = Date.now();
+    if (!thread || thread.sandboxId !== args.sandboxId || thread.isLive
+      || (thread.sandboxDeletionClaim && thread.sandboxDeletionClaim.expiresAt > now)) return false;
+    await ctx.db.patch(thread._id, { sandboxDeletionClaim: { attemptId: args.attemptId, expiresAt: now + THREAD_MACHINE_DELETION_LEASE_MS } });
+    return true;
+  },
+});
+
+export const releaseThreadMachineDeletionInternal = internalMutation({
+  args: { ...machineKeyArgs, attemptId: v.string() },
+  returns: v.null(),
+  handler: async (ctx, args) => {
+    const thread = await machineThreadRow(ctx, args.threadId);
+    if (thread?.sandboxId === args.sandboxId && thread.sandboxDeletionClaim?.attemptId === args.attemptId) {
+      await ctx.db.patch(thread._id, { sandboxDeletionClaim: undefined });
+    }
+    return null;
+  },
+});
+
 export const deferIdleThreadMachineDeletionInternal = internalMutation({
   args: { threadId: v.string(), sandboxId: v.optional(v.string()), idleSince: v.number(), attemptId: v.optional(v.string()), activeAt: v.optional(v.number()) },
   returns: v.null(),
@@ -598,55 +563,6 @@ export const listIdleThreadMachinesInternal = internalQuery({
     return threads.map((thread) => thread.sandboxId
       ? { authorId: thread.authorId, projectId: thread.projectId, threadId: thread.threadId, sandboxId: thread.sandboxId, sandboxProvider: resolvedSandboxProvider(thread.sandboxProvider) }
       : { threadId: thread.threadId, sandboxId: null });
-  },
-});
-
-export const claimThreadMachineSync = mutation({
-  args: { threadId: v.string(), sandboxId: v.string() },
-  returns: v.boolean(),
-  handler: async (ctx, args) => {
-    const thread = await requireOwnedThread(ctx, args.threadId);
-    const now = Date.now();
-    if (
-      thread.sandboxId !== args.sandboxId
-      || thread.sandboxDeletionClaim
-      || !thread.sandboxSync
-      || (thread.sandboxSyncClaimedAt && now - thread.sandboxSyncClaimedAt < THREAD_MACHINE_SYNC_LEASE_MS)
-    ) {
-      return false;
-    }
-    await ctx.db.patch(thread._id, { sandboxSyncClaimedAt: now });
-    return true;
-  },
-});
-
-export const releaseThreadMachineSync = mutation({
-  args: { threadId: v.string(), sandboxId: v.string() },
-  returns: v.null(),
-  handler: async (ctx, args) => {
-    const thread = await requireOwnedThread(ctx, args.threadId);
-    if (thread.sandboxId === args.sandboxId) await ctx.db.patch(thread._id, { sandboxSyncClaimedAt: undefined });
-    return null;
-  },
-});
-
-export const completeThreadMachineSync = mutation({
-  args: { threadId: v.string(), sandboxId: v.string(), headSha: v.string(), upstreamBranch: v.optional(v.string()) },
-  returns: v.null(),
-  handler: async (ctx, args) => {
-    const thread = await requireOwnedThread(ctx, args.threadId);
-    if (thread.sandboxId !== args.sandboxId) return null;
-    const now = Date.now();
-    await ctx.db.patch(thread._id, {
-      sandboxSync: undefined,
-      sandboxSyncClaimedAt: undefined,
-      headSha: args.headSha,
-      upstreamBranch: args.upstreamBranch,
-      gitStatusInvalidatedAt: now,
-      gitStatusInvalidationReason: "worktree_created",
-      updatedAt: now,
-    });
-    return null;
   },
 });
 
@@ -962,8 +878,7 @@ export const markAgentSessionCreated = mutation({
 
 async function requireCurrentThreadSandbox(ctx: MutationCtx, thread: Doc<"threads">, sandboxId?: string) {
   const project = await requireOwnedProject(ctx, thread.projectId, thread.authorId);
-  if (threadOwnsMachine(thread)) requireThreadMachineAvailable(thread);
-  else requireBaseMachineAvailable(project, Date.now());
+  requireThreadMachineAvailable(thread);
   if (sandboxId && threadSandboxTarget(project, thread)?.sandboxId !== sandboxId) {
     throw new ConvexError({ code: "THREAD_MACHINE_CHANGED", message: "The thread machine changed. Try again." });
   }
@@ -1344,11 +1259,6 @@ async function requireGitOperation(ctx: MutationCtx, threadId: string, operation
   return operation;
 }
 
-async function requireBaseMachineForGit(ctx: MutationCtx, thread: Doc<"threads">, now: number) {
-  if (threadOwnsMachine(thread)) return;
-  requireBaseMachineAvailable(await requireOwnedProject(ctx, thread.projectId, thread.authorId), now);
-}
-
 export const beginGitMutation = mutation({
   args: {
     threadId: v.string(),
@@ -1358,7 +1268,6 @@ export const beginGitMutation = mutation({
   handler: async (ctx, args) => {
     const thread = await requireOwnedThread(ctx, args.threadId);
     const now = Date.now();
-    await requireBaseMachineForGit(ctx, thread, now);
     if (isGitLeaseActive(thread, now)) {
       return {
         acquired: false as const,
@@ -1445,7 +1354,6 @@ export const beginGitOperation = mutation({
       return { acquired: false as const, reason: "completed" as const, operation: existing };
     }
 
-    await requireBaseMachineForGit(ctx, thread, now);
     if (isGitLeaseActive(thread, now) && (existing || thread.gitMutationId !== args.operationId)) {
       return {
         acquired: false as const,

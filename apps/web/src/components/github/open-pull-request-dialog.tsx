@@ -219,7 +219,7 @@ export function OpenGithubPullRequestDialog({
         <DialogFooter>
           <Button type="button" variant="outline" onClick={() => onOpenChange(false)} disabled={isOpening}>Cancel</Button>
           <Button type="button" onClick={() => void openPullRequest()} disabled={!preview || Boolean(unavailableReason) || isOpening || (mode === "attach" && !threadId)}>
-            {isOpening ? <><Loader2 className="size-4 animate-spin" aria-hidden="true" />Preparing worktree…</> : mode === "attach" ? "Attach PR" : "Create thread"}
+            {isOpening ? <><Loader2 className="size-4 animate-spin" aria-hidden="true" />Opening…</> : mode === "attach" ? "Attach PR" : "Create thread"}
           </Button>
         </DialogFooter>
       </DialogContent>

@@ -76,7 +76,10 @@ const thread = {
   worktreeStatus: "ready",
   baseBranch: "main",
   featureBranch: "autopr/fix-widget",
-  worktreePath: "/home/.autopr/worktrees/widget/fix-widget",
+  worktreePath: "/home/widget",
+  headSha: "abc123",
+  sandboxId: "sandbox-1",
+  sandboxProvider: "daytona",
 } as Doc<"threads">;
 
 const operation = {
@@ -199,7 +202,7 @@ describe("publishAutomaticTurn", () => {
     assistantMessageId: "assistant-1",
     automatic: true,
   };
-  const answers = (sandboxStatus: string, machine?: { sandboxId: string; sandboxSource: "snapshot" }) => ({
+  const answers = (sandboxStatus: string, machine?: { sandboxId: string }) => ({
     "threads:get": () => ({
       ...thread,
       ...machine,
@@ -228,7 +231,7 @@ describe("publishAutomaticTurn", () => {
 
   for (const [porcelain, action, machine] of [
     ["", "push", undefined],
-    [" M widget.ts", "commit_push", { sandboxId: "thread-machine-1", sandboxSource: "snapshot" }],
+    [" M widget.ts", "commit_push", { sandboxId: "thread-machine-1" }],
   ] as const) {
     it.effect(`starts ${action} according to the workspace's uncommitted changes`, () => {
       const convex = fakeConvex({

@@ -5,11 +5,8 @@ import {
   assessWorktreeCleanup,
   createSemanticFeatureBranch,
   createThreadFeatureBranch,
-  createThreadWorktreePath,
-  decideWorktreeProvision,
   isTemporaryThreadFeatureBranch,
   parseGitRemoteHeadNames,
-  parseGitWorktreeList,
   resolveAvailableThreadFeatureBranch,
   resolveThreadBaseBranch,
   resolveThreadWorkspaceMode,
@@ -78,12 +75,6 @@ describe("thread worktree metadata", () => {
     ]);
   });
 
-  it("resolves deterministic paths outside the shared checkout", () => {
-    expect(createThreadWorktreePath("/home/autopr", "AutoPR", "Thread 123")).toBe(
-      "/home/.autopr/worktrees/autopr/thread-123",
-    );
-  });
-
   it("provides safe lazy-migration fallbacks for existing thread metadata", () => {
     expect(resolveThreadBaseBranch({}, {
       currentBranch: "release",
@@ -109,69 +100,6 @@ describe("thread worktree metadata", () => {
       workspaceMode: "checkout",
       featureBranch: "stale-branch-metadata",
     })).toBe("checkout");
-  });
-});
-
-describe("thread worktree provisioning decisions", () => {
-  const porcelain = [
-    "worktree /home/autopr",
-    "HEAD aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
-    "branch refs/heads/main",
-    "",
-    "worktree /home/.autopr/worktrees/autopr/thread-1",
-    "HEAD bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
-    "branch refs/heads/autopr/fix-thread-1",
-    "",
-  ].join("\n");
-
-  it("treats an already matching worktree as idempotently ready", () => {
-    const entries = parseGitWorktreeList(porcelain);
-    expect(entries).toHaveLength(2);
-    expect(decideWorktreeProvision({
-      entries,
-      desiredPath: "/home/.autopr/worktrees/autopr/thread-1",
-      featureBranch: "autopr/fix-thread-1",
-      branchExists: true,
-    })).toEqual({ kind: "ready", path: "/home/.autopr/worktrees/autopr/thread-1" });
-  });
-
-  it("recovers when a branch exists after an earlier worktree creation failure", () => {
-    expect(decideWorktreeProvision({
-      entries: [],
-      desiredPath: "/home/.autopr/worktrees/autopr/thread-1",
-      featureBranch: "autopr/fix-thread-1",
-      branchExists: true,
-    })).toEqual({
-      kind: "create-from-existing-branch",
-      path: "/home/.autopr/worktrees/autopr/thread-1",
-    });
-  });
-
-  it("re-reads a completed worktree after a concurrent retry", () => {
-    const before = decideWorktreeProvision({
-      entries: [],
-      desiredPath: "/home/.autopr/worktrees/autopr/thread-1",
-      featureBranch: "autopr/fix-thread-1",
-      branchExists: false,
-    });
-    const after = decideWorktreeProvision({
-      entries: parseGitWorktreeList(porcelain),
-      desiredPath: "/home/.autopr/worktrees/autopr/thread-1",
-      featureBranch: "autopr/fix-thread-1",
-      branchExists: true,
-    });
-
-    expect(before.kind).toBe("create-branch-and-worktree");
-    expect(after.kind).toBe("ready");
-  });
-
-  it("refuses paths or branches owned by another worktree", () => {
-    expect(decideWorktreeProvision({
-      entries: parseGitWorktreeList(porcelain),
-      desiredPath: "/home/.autopr/worktrees/autopr/thread-2",
-      featureBranch: "autopr/fix-thread-1",
-      branchExists: true,
-    }).kind).toBe("conflict");
   });
 });
 

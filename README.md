@@ -158,7 +158,7 @@ Commit a shell script at `.autopr/setup.sh` to prepare a workspace before the ag
 pnpm install --frozen-lockfile
 ```
 
-Before a thread's first step, Autopr runs it with `bash` from the repository root (or the thread's worktree) and records the result in that workspace's Git directory. Later turns skip it until the script changes, and the agent is told setup already ran instead of reinstalling dependencies. A failed setup is retried on the next turn, and its log tail is shown to the agent. Setup has a 15-minute limit.
+Before a thread's first step, Autopr runs it with `bash` from the repository root and records the result in that workspace's Git directory. Later turns skip it until the script changes, and the agent is told setup already ran instead of reinstalling dependencies. A failed setup is retried on the next turn, and its log tail is shown to the agent. Setup has a 15-minute limit.
 
 ## UI Customization
 

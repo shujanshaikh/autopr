@@ -239,11 +239,10 @@ export class RecordingUploads extends Context.Service<RecordingUploads, {
       const recordingKey = { authorId, ...args };
       const existing = yield* runQuery(internal.recordingArtifacts.getForUploadInternal, recordingKey);
       if (existing?.status === "uploaded" && existing.r2Key) return yield* uploaded(existing.r2Key);
-      const project = yield* runMutation(internal.projects.reserveSandboxForPreviewInternal, {
+      const project = yield* runMutation(internal.projects.touchSandboxForPreviewInternal, {
         authorId,
         projectId: args.projectId,
         threadId: args.threadId,
-        leaseId: "recording",
       });
 
       const handle = yield* sandboxes.start({ provider: project.sandboxProvider, sandboxId: project.sandboxId });

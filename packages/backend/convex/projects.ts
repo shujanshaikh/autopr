@@ -3,11 +3,10 @@ import { ConvexError, v, type Infer } from "convex/values";
 
 import { internal } from "./_generated/api";
 import type { Doc } from "./_generated/dataModel";
-import { internalMutation, internalQuery, mutation, query, type MutationCtx, type QueryCtx } from "./_generated/server";
+import { internalMutation, internalQuery, mutation, query, type QueryCtx } from "./_generated/server";
 import { findOwnedProject, requireOwnedProject, requireOwnedThread, requireUserId } from "./lib/auth";
 import { deleteProjectData } from "./lib/cascadeDelete";
 import { boundedError } from "./lib/errors";
-import { isGitLeaseActive } from "./lib/gitWorkflow";
 import { mostRecentProject } from "./lib/projectRecency";
 import { getProjectReasoningEfforts, isValidModelId, projectSettingsValidator } from "./lib/projectSettings";
 import {
@@ -18,14 +17,10 @@ import {
   sandboxStatusValidator,
 } from "./lib/sandboxProvider";
 import {
-  BASE_MACHINE_LEASE_MS,
-  requireBaseMachineAvailable,
   requireThreadMachineAvailable,
-  SETUP_SNAPSHOT_CHECK_INTERVAL_MS,
-  setupSnapshotBuilding,
   setupSnapshotValidator,
-  threadMachineRestoring,
   threadOwnsMachine,
+  usableSetupSnapshot,
 } from "./lib/threadMachine";
 import { requireDemoAllowed } from "./lib/userSettings";
 
@@ -327,7 +322,6 @@ export const markBranchSwitching = mutation({
   returns: v.null(),
   handler: async (ctx, args) => {
     const project = await requireOwnedProject(ctx, args.projectId);
-    requireBaseMachineAvailable(project, Date.now());
 
     await ctx.db.patch(project._id, {
       repoBranch: args.repoBranch,
@@ -417,7 +411,6 @@ export const updateSandboxRuntimeStatusInternal = internalMutation({
       return null;
     }
 
-    if (setupSnapshotBuilding(project, Date.now())) return null;
     await ctx.db.patch(project._id, {
       sandboxRuntimeStatus: args.sandboxRuntimeStatus,
       sandboxRuntimeCheckedAt: Date.now(),
@@ -437,12 +430,8 @@ const sandboxLookupArgs = {
 function sandboxForPreview(project: Doc<"projects">, thread?: Doc<"threads">) {
   if (thread) {
     requireThreadMachineAvailable(thread);
-    if (!thread.sandboxId || thread.worktreeStatus !== "ready") throw new ConvexError({ code: "THREAD_MACHINE_NOT_READY" });
-    if (threadMachineRestoring(thread)) {
-      throw new ConvexError({
-        code: "THREAD_MACHINE_RESTORING",
-        message: "This thread's new machine is waiting for its branch to be restored. Send a message to finish.",
-      });
+    if (!thread.sandboxId || thread.worktreeStatus !== "ready") {
+      throw new ConvexError({ code: "THREAD_MACHINE_NOT_READY", message: "This thread's machine is not ready yet. Send a message to prepare it." });
     }
     return {
       sandboxId: thread.sandboxId,
@@ -462,57 +451,6 @@ function sandboxForPreview(project: Doc<"projects">, thread?: Doc<"threads">) {
   };
 }
 
-async function reserveBaseMachine(ctx: MutationCtx, project: Doc<"projects">, leaseId: string) {
-  const now = Date.now();
-  requireBaseMachineAvailable(project, now);
-  const leases = Object.fromEntries(Object.entries(project.baseMachineLeases ?? {}).filter(([, until]) => until > now));
-  await ctx.db.patch(project._id, { baseMachineLeases: { ...leases, [leaseId]: now + BASE_MACHINE_LEASE_MS } });
-}
-
-export const reserveBaseMachineInternal = internalMutation({
-  args: { authorId: v.string(), projectId: v.string(), leaseId: v.string() },
-  returns: v.null(),
-  handler: async (ctx, args) => {
-    const project = await requireOwnedProject(ctx, args.projectId, args.authorId);
-    await reserveBaseMachine(ctx, project, args.leaseId);
-    return null;
-  },
-});
-
-async function releaseBaseMachine(ctx: MutationCtx, project: Doc<"projects"> | null, leaseId: string) {
-  if (project?.baseMachineLeases?.[leaseId] === undefined) return;
-  const leases = { ...project.baseMachineLeases };
-  delete leases[leaseId];
-  await ctx.db.patch(project._id, { baseMachineLeases: leases });
-}
-
-export const releaseBaseMachineInternal = internalMutation({
-  args: { authorId: v.string(), projectId: v.string(), leaseId: v.string() },
-  returns: v.null(),
-  handler: async (ctx, args) => {
-    await releaseBaseMachine(ctx, await findOwnedProject(ctx, args.projectId, args.authorId), args.leaseId);
-    return null;
-  },
-});
-
-export const reserveBaseMachineLease = mutation({
-  args: { projectId: v.string(), leaseId: v.string() },
-  returns: v.null(),
-  handler: async (ctx, args) => {
-    await reserveBaseMachine(ctx, await requireOwnedProject(ctx, args.projectId), args.leaseId);
-    return null;
-  },
-});
-
-export const releaseBaseMachineLease = mutation({
-  args: { projectId: v.string(), leaseId: v.string() },
-  returns: v.null(),
-  handler: async (ctx, args) => {
-    await releaseBaseMachine(ctx, await findOwnedProject(ctx, args.projectId, await requireUserId(ctx)), args.leaseId);
-    return null;
-  },
-});
-
 export const getDesktopSandboxInternal = internalQuery({
   args: sandboxLookupArgs,
   returns: desktopSandboxValidator,
@@ -523,18 +461,14 @@ export const getDesktopSandboxInternal = internalQuery({
   },
 });
 
-export const reserveSandboxForPreviewInternal = internalMutation({
-  args: { ...sandboxLookupArgs, leaseId: v.string() },
+export const touchSandboxForPreviewInternal = internalMutation({
+  args: sandboxLookupArgs,
   returns: desktopSandboxValidator,
   handler: async (ctx, args) => {
     const project = await requireOwnedProject(ctx, args.projectId, args.authorId);
     const thread = await ownedThreadMachine(ctx, project, args.threadId, args.authorId);
     const sandbox = sandboxForPreview(project, thread);
-    if (thread) {
-      await ctx.db.patch(thread._id, { sandboxLastActiveAt: Date.now() });
-    } else {
-      await reserveBaseMachine(ctx, project, args.leaseId);
-    }
+    if (thread) await ctx.db.patch(thread._id, { sandboxLastActiveAt: Date.now() });
     return sandbox;
   },
 });
@@ -737,69 +671,21 @@ export const getForRemovalInternal = internalQuery({
   },
 });
 
-export const claimSetupSnapshotBuildInternal = internalMutation({
-  args: { authorId: v.string(), projectId: v.string(), attemptId: v.string() },
-  returns: v.boolean(),
+export const recordSetupSnapshot = mutation({
+  args: { projectId: v.string(), snapshot: setupSnapshotValidator },
+  returns: v.union(setupSnapshotValidator, v.null()),
   handler: async (ctx, args) => {
-    const project = await requireOwnedProject(ctx, args.projectId, args.authorId);
-    const now = Date.now();
-    if (setupSnapshotBuilding(project, now) || project.branchSwitchStatus === "switching") return false;
-    if (project.setupSnapshotCheckedAt && now - project.setupSnapshotCheckedAt < SETUP_SNAPSHOT_CHECK_INTERVAL_MS) return false;
-    if (Object.values(project.baseMachineLeases ?? {}).some((until) => until > now)) return false;
-    const threads = await ctx.db.query("threads").withIndex("by_project", (q) => q.eq("projectId", project.projectId)).collect();
-    if (threads.some((thread) => !threadOwnsMachine(thread) && (thread.isLive || isGitLeaseActive(thread, now)))) return false;
-    await ctx.db.patch(project._id, { setupSnapshotBuild: { attemptId: args.attemptId, startedAt: now } });
-    return true;
-  },
-});
-
-export const finishSetupSnapshotBuildInternal = internalMutation({
-  args: {
-    authorId: v.string(),
-    projectId: v.string(),
-    attemptId: v.string(),
-    snapshot: v.optional(setupSnapshotValidator),
-  },
-  returns: v.object({ recorded: v.boolean(), replaced: v.optional(setupSnapshotValidator) }),
-  handler: async (ctx, args) => {
-    const project = await requireOwnedProject(ctx, args.projectId, args.authorId);
-    if (project.setupSnapshotBuild?.attemptId !== args.attemptId) return { recorded: false };
-    await ctx.db.patch(project._id, {
-      setupSnapshotBuild: undefined,
-      setupSnapshotCheckedAt: Date.now(),
-      ...(args.snapshot ? { setupSnapshot: args.snapshot } : {}),
-    });
-    const replaced = args.snapshot && project.setupSnapshot?.snapshotId !== args.snapshot.snapshotId
-      ? project.setupSnapshot
-      : undefined;
-    return { recorded: true, replaced };
-  },
-});
-
-export const markSetupSnapshotBaseStoppedInternal = internalMutation({
-  args: { authorId: v.string(), projectId: v.string(), attemptId: v.string() },
-  returns: v.null(),
-  handler: async (ctx, args) => {
-    const project = await requireOwnedProject(ctx, args.projectId, args.authorId);
-    if (project.setupSnapshotBuild?.attemptId !== args.attemptId) throw new ConvexError({ code: "SETUP_SNAPSHOT_RESERVATION_LOST" });
-    await ctx.db.patch(project._id, { sandboxRuntimeStatus: "stopped", sandboxRuntimeCheckedAt: Date.now() });
-    return null;
-  },
-});
-
-export const getSetupSnapshotSourceInternal = internalQuery({
-  args: { authorId: v.string(), projectId: v.string() },
-  handler: async (ctx, args) => {
-    const project = await requireOwnedProject(ctx, args.projectId, args.authorId);
-    return {
-      projectId: project.projectId,
-      sandboxId: readySandboxId(project),
-      sandboxProvider: resolvedSandboxProvider(project.sandboxProvider),
-      repoName: project.repoName,
-      sandboxWorkDir: project.sandboxWorkDir,
-      setupSnapshot: project.setupSnapshot,
-
-    };
+    const project = await findOwnedProject(ctx, args.projectId, await requireUserId(ctx));
+    const current = project && usableSetupSnapshot(project);
+    if (!project || resolvedSandboxProvider(project.sandboxProvider) !== args.snapshot.provider
+      || (current && current.createdAt >= args.snapshot.createdAt)) {
+      return args.snapshot;
+    }
+    const previous = project.setupSnapshot;
+    await ctx.db.patch(project._id, { setupSnapshot: args.snapshot, updatedAt: Date.now() });
+    if (!previous) return null;
+    const { snapshotId, provider, setupHash, createdAt } = previous;
+    return { snapshotId, provider, setupHash, createdAt };
   },
 });
 
