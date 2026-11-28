@@ -206,6 +206,7 @@ export class SdkSandboxes extends Context.Service<SdkSandboxes, SandboxDriver>()
         const provider = yield* sdkProvider(options);
         const created = yield* sdkCall(provider, undefined, () => createSdkSandbox(bashProvider(providers.make(provider)), {
           labels: options.labels,
+          from: options.snapshot,
           ...(provider === "boat" ? {} : {
             idleTimeoutMs: (provider === "instabox" ? INSTABOX_MIN_IDLE_MINUTES : SANDBOX_IDLE_MINUTES) * 60_000,
           }),
@@ -245,6 +246,17 @@ export class SdkSandboxes extends Context.Service<SdkSandboxes, SandboxDriver>()
           });
         }
         return sdkHandle(provider, yield* connect(provider, target.sandboxId));
+      }),
+      snapshot: Effect.fn("SdkSandboxes.snapshot")(function* (target: SandboxTarget) {
+        const provider = yield* sdkProvider(target);
+        const box = yield* connect(provider, target.sandboxId);
+        if (!box.snapshot) return undefined;
+        return (yield* sdkCall(provider, target.sandboxId, () => box.snapshot!({ expiresInMs: 0 }))).id;
+      }),
+      deleteSnapshot: Effect.fn("SdkSandboxes.deleteSnapshot")(function* (provider: SandboxProvider, snapshotId: string) {
+        const sdkTarget = yield* sdkProvider({ provider });
+        const base = providers.make(sdkTarget);
+        if (base.deleteSnapshot) yield* sdkCall(sdkTarget, undefined, () => base.deleteSnapshot!(snapshotId));
       }),
       delete: Effect.fn("SdkSandboxes.delete")(function* (target: SandboxTarget) {
         const provider = yield* sdkProvider(target);

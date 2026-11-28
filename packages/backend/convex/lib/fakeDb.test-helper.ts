@@ -6,7 +6,11 @@ import type {
 } from "convex/server";
 
 type Row = Record<string, unknown> & { _id: string };
-type Range = { eq: (field: string, value: unknown) => Range };
+type Range = {
+  eq: (field: string, value: unknown) => Range;
+  gt: (field: string, value: number) => Range;
+  lt: (field: string, value: number) => Range;
+};
 
 function fieldValue(row: Record<string, unknown>, path: string): unknown {
   return path.split(".").reduce<unknown>((value, key) =>
@@ -37,8 +41,8 @@ export function fakeDb(seed: Record<string, Array<Record<string, unknown>>> = {}
   const results = (rows: Row[]) => ({
     order: (direction: "asc" | "desc") => results(direction === "desc" ? [...rows].reverse() : rows),
     collect: async () => rows,
-    take: async (count: number) => rows.slice(0, count),
     first: async () => rows[0] ?? null,
+    take: async (count: number) => rows.slice(0, count),
     unique: async () => {
       if (rows.length > 1) throw new Error("unique() matched more than one row");
       return rows[0] ?? null;
@@ -52,15 +56,29 @@ export function fakeDb(seed: Record<string, Array<Record<string, unknown>>> = {}
   const db = {
     query: (table: string) => ({
       withIndex: (_index: string, range?: (q: Range) => Range) => {
-        const conditions: Array<[string, unknown]> = [];
+        const conditions: Array<(row: Row) => boolean> = [];
         const builder: Range = {
           eq: (field, value) => {
-            conditions.push([field, value]);
+            conditions.push((row) => fieldValue(row, field) === value);
+            return builder;
+          },
+          gt: (field, value) => {
+            conditions.push((row) => {
+              const current = fieldValue(row, field);
+              return typeof current === "number" && current > value;
+            });
+            return builder;
+          },
+          lt: (field, value) => {
+            conditions.push((row) => {
+              const current = fieldValue(row, field);
+              return typeof current === "number" && current < value;
+            });
             return builder;
           },
         };
         range?.(builder);
-        return results(rowsOf(table).filter((row) => conditions.every(([field, value]) => fieldValue(row, field) === value)));
+        return results(rowsOf(table).filter((row) => conditions.every((matches) => matches(row))));
       },
     }),
     get: async (id: string) => find(id),

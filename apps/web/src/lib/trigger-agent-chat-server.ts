@@ -10,7 +10,8 @@ import { Effect, Option, Schema } from "effect";
 import { createAgentModelOptions } from "#/lib/agent-auth-server";
 import { revokeAgentModelGrant } from "#/lib/agent-auth-runtime-server";
 import { createAgentPersistenceGrant } from "#/lib/agent-persistence";
-import { flatErrorResponse, loadThread, resolveThreadWorkspace, toApiError } from "#/lib/api-route-server";
+import { flatErrorResponse, loadThread, toApiError } from "#/lib/api-route-server";
+import { prepareThreadMachine } from "#/lib/thread-machine-server";
 import { ConvexServer } from "#/lib/convex-server";
 import { loadThreadPullRequestCiContext } from "#/lib/pull-request-ci-server";
 import { resolveThreadModelRequest } from "#/lib/thread-agent-settings";
@@ -89,8 +90,8 @@ const createTrustedClientData = Effect.fnUntraced(function* (options: {
   requested: AgentChatClientInput;
 }) {
   const requestedModel = resolveThreadModelRequest(options.thread, options.requested);
-  const [workspace, model, persistenceGrant, pullRequestCi] = yield* Effect.all([
-    resolveThreadWorkspace(options.project.projectId, options.thread),
+  const [machine, model, persistenceGrant, pullRequestCi] = yield* Effect.all([
+    prepareThreadMachine(options.project, options.thread),
     createAgentModelOptions(
       options.request,
       requestedModel.provider,
@@ -108,7 +109,7 @@ const createTrustedClientData = Effect.fnUntraced(function* (options: {
   }));
 
   return {
-    ...buildThreadRunContext({ ...options, workspace, pullRequestCi }),
+    ...buildThreadRunContext({ ...options, ...machine, pullRequestCi }),
     persistenceToken: persistenceGrant.token,
     model,
   } satisfies AgentChatClientData;

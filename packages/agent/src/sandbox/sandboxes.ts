@@ -6,6 +6,7 @@ import { E2BSandboxes } from "./e2b";
 import { underlyingFailure, SandboxError, SandboxProviderFailure } from "./errors";
 import type {
   CreateSandboxOptions,
+  NewSandboxOptions,
   SandboxDriver,
   SandboxHandle,
   SandboxSession,
@@ -27,12 +28,14 @@ export interface SandboxConnection {
 
 export class Sandboxes extends Context.Service<Sandboxes, {
   create(options: CreateSandboxOptions): Effect.Effect<SandboxHandle, SandboxError>;
+  fork(target: SandboxTarget, options?: NewSandboxOptions): Effect.Effect<Option.Option<SandboxHandle>, SandboxError>;
+  snapshot(target: SandboxTarget, name: string): Effect.Effect<string | undefined, SandboxError>;
+  deleteSnapshot(provider: SandboxProvider, snapshotId: string): Effect.Effect<void, SandboxError>;
   start(target: SandboxTarget): Effect.Effect<SandboxHandle, SandboxError>;
   stop(target: SandboxTarget): Effect.Effect<void, SandboxError>;
   status(target: SandboxTarget): Effect.Effect<SandboxStatus, SandboxError>;
   inspect(target: SandboxTarget): Effect.Effect<SandboxHandle, SandboxError>;
   delete(target: SandboxTarget): Effect.Effect<void, SandboxError>;
-  fork(target: SandboxTarget): Effect.Effect<Option.Option<SandboxHandle>, SandboxError>;
   connect(options: CreateSandboxOptions): Effect.Effect<SandboxConnection, SandboxError>;
   session(options: SandboxSessionOptions): Effect.Effect<SandboxSession, SandboxError>;
 }>()("@autopr/agent/sandbox/Sandboxes") {
@@ -107,15 +110,15 @@ export class Sandboxes extends Context.Service<Sandboxes, {
 
     return Sandboxes.of({
       create: (options) => create(options).pipe(Effect.withSpan("Sandboxes.create")),
+      fork: (target, options) =>
+        (driver(target.provider).fork?.(target, options) ?? Effect.succeedNone).pipe(Effect.withSpan("Sandboxes.fork")),
+      snapshot: (target, name) => driver(target.provider).snapshot(target, name).pipe(Effect.withSpan("Sandboxes.snapshot")),
+      deleteSnapshot: (provider, snapshotId) => driver(provider).deleteSnapshot(provider, snapshotId),
       start: (target) => driver(target.provider).start(target),
       stop: (target) => driver(target.provider).stop(target).pipe(Effect.ensuring(forget(target))),
       status: (target) => driver(target.provider).status(target),
       inspect: (target) => driver(target.provider).inspect(target),
       delete: (target) => driver(target.provider).delete(target).pipe(Effect.ensuring(forget(target))),
-      fork: (target) => {
-        const provider = driver(target.provider);
-        return provider.fork ? provider.fork(target).pipe(Effect.withSpan("Sandboxes.fork")) : Effect.succeedNone;
-      },
       connect: (options) => connect(options).pipe(Effect.withSpan("Sandboxes.connect")),
       session: (options) => session(options).pipe(Effect.withSpan("Sandboxes.session")),
     });

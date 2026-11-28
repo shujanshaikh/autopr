@@ -22,13 +22,22 @@ import {
   errorMessage,
   type SandboxErrorReason,
 } from "./errors";
-import type { NativeShell, SandboxDesktop, SandboxDriver, SandboxHandle, SandboxRuntimeStatus, SandboxTarget } from "./handle";
-import { SANDBOX_IDLE_MINUTES } from "./repo-path";
+import type {
+  NativeShell,
+  NewSandboxOptions,
+  SandboxDesktop,
+  SandboxDriver,
+  SandboxHandle,
+  SandboxRuntimeStatus,
+  SandboxTarget,
+} from "./handle";
+import { SANDBOX_IDLE_MINUTES, type SandboxProvider } from "./repo-path";
 import { attachNativeSandbox } from "./sdk-attach";
 
 const DEFAULT_DAYTONA_SNAPSHOT = "autopr-cua";
 const SANDBOX_AUTO_ARCHIVE_INTERVAL_MINUTES = 2 * 60;
 const SANDBOX_START_TIMEOUT_SECONDS = 120;
+const SANDBOX_SNAPSHOT_TIMEOUT_SECONDS = 5 * 60;
 const SANDBOX_START_POLL = Duration.seconds(1);
 const SANDBOX_DELETE_TIMEOUT_SECONDS = 120;
 const SANDBOX_DELETE_POLL = Duration.seconds(2);
@@ -223,13 +232,16 @@ export class DaytonaSandboxes extends Context.Service<DaytonaSandboxes, SandboxD
     const forgetStarted = (sandboxId: string) =>
       Cache.getOption(started, sandboxId).pipe(Effect.ignore, Effect.andThen(Cache.invalidate(started, sandboxId)));
 
-    const create = Effect.fn("DaytonaSandboxes.create")(function* (options: { name?: string; labels?: Record<string, string> }) {
+    const create = Effect.fn("DaytonaSandboxes.create")(function* (options: NewSandboxOptions) {
+      const envVars = options.inheritEnvFrom ? (yield* get(options.inheritEnvFrom)).env : undefined;
       const sandbox = yield* withClient(undefined, (client) => client.create({
-        snapshot,
+        envVars,
+        snapshot: options.snapshot ?? snapshot,
         name: options.name,
         labels: options.labels,
         autoStopInterval: SANDBOX_IDLE_MINUTES,
         autoArchiveInterval: SANDBOX_AUTO_ARCHIVE_INTERVAL_MINUTES,
+        autoDeleteInterval: options.autoDeleteMinutes,
         domainAllowList,
       }));
       if (sandbox.state && sandbox.state !== "started") {
@@ -278,23 +290,39 @@ export class DaytonaSandboxes extends Context.Service<DaytonaSandboxes, SandboxD
       );
     });
 
-    const fork = Effect.fn("DaytonaSandboxes.fork")(function* ({ sandboxId }: SandboxTarget) {
+    const fork = Effect.fn("DaytonaSandboxes.fork")(function* ({ sandboxId }: SandboxTarget, options?: NewSandboxOptions) {
       const { sandbox } = yield* Cache.get(started, sandboxId);
       const source = sandbox.snapshot;
       if (!source) return Option.none();
       const { sandboxClass } = yield* withClient(sandboxId, (client) => client.snapshot.get(source));
       if (sandboxClass !== SandboxClass.LINUX_VM) return Option.none();
-      const name = `autopr-fork-${yield* Effect.sync(() => crypto.randomUUID())}`;
+      const name = options?.name ?? `autopr-fork-${yield* Effect.sync(() => crypto.randomUUID())}`;
       return yield* Effect.gen(function* () {
         const forked = yield* daytonaCall(sandboxId, () => sandbox.fork({ name }, SANDBOX_START_TIMEOUT_SECONDS));
-        yield* daytonaCall(forked.id, () => forked.setAutoDeleteInterval(0));
+        yield* daytonaCall(forked.id, () => forked.setAutoDeleteInterval(options?.autoDeleteMinutes ?? 0));
         return Option.some(daytonaHandle(forked));
       }).pipe(Effect.onError(() => remove({ provider: "daytona", sandboxId: name }).pipe(Effect.ignore)));
     });
 
+    const takeSnapshot = Effect.fn("DaytonaSandboxes.snapshot")(function* (target: SandboxTarget, name: string) {
+      const { sandboxId } = target;
+      yield* stop(target);
+      const sandbox = yield* get(sandboxId);
+      yield* daytonaCall(sandboxId, () => sandbox.createSnapshot(name, SANDBOX_SNAPSHOT_TIMEOUT_SECONDS));
+      return name;
+    });
+
+    const deleteSnapshot = (_provider: SandboxProvider, name: string) =>
+      withClient(undefined, async (client) => client.snapshot.delete(await client.snapshot.get(name))).pipe(
+        Effect.catchReason("SandboxError", "SandboxNotFound", () => Effect.void),
+        Effect.withSpan("DaytonaSandboxes.deleteSnapshot"),
+      );
+
     return DaytonaSandboxes.of({
       create,
       fork,
+      snapshot: takeSnapshot,
+      deleteSnapshot,
       start: ({ sandboxId }) =>
         Cache.get(started, sandboxId).pipe(Effect.map(({ handle }) => handle), Effect.withSpan("DaytonaSandboxes.start")),
       startNative: ({ sandboxId }) =>

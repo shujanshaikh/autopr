@@ -72,6 +72,9 @@ function fakeSandbox(reply: (command: string) => Reply = () => ({})) {
   });
 
   const layer = (options: { connect?: boolean } = {}) => Layer.succeed(Sandboxes, Sandboxes.of({
+    fork: () => Effect.succeedNone,
+    snapshot: () => refused("snapshot"),
+    deleteSnapshot: () => refused("deleteSnapshot"),
     create: () => refused("create"),
     start: () => refused("start"),
     stop: () => refused("stop"),
@@ -80,7 +83,6 @@ function fakeSandbox(reply: (command: string) => Reply = () => ({})) {
     delete: (target) => Effect.sync(() => {
       deleted.push(target);
     }),
-    fork: () => refused("fork"),
     connect: (target) => options.connect === false
       ? refused("connect")
       : Effect.succeed({ sandbox: handle(target.provider), sdk }),

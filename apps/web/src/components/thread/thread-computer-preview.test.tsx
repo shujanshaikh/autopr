@@ -52,9 +52,9 @@ function renderActivePreview(
   projectId = "project-1",
   activityKey = "computer-1",
 ) {
-  const rendered = render(<ThreadComputerPreview projectId={projectId} />);
+  const rendered = render(<ThreadComputerPreview projectId={projectId} threadId="thread-1" />);
   rendered.rerender(
-    <ThreadComputerPreview projectId={projectId} activityKey={activityKey} />,
+    <ThreadComputerPreview projectId={projectId} threadId="thread-1" activityKey={activityKey} />,
   );
   return rendered;
 }
@@ -80,17 +80,17 @@ afterEach(() => {
 describe("ThreadComputerPreview", () => {
   it("does not request or mount a desktop without current CUA activity", async () => {
     const { rerender } = render(
-      <ThreadComputerPreview projectId="project-1" activityKey="historical-run" />,
+      <ThreadComputerPreview projectId="project-1" threadId="thread-1" activityKey="historical-run" />,
     );
 
     expect(screen.queryByRole("complementary", { name: "Live computer preview" })).toBeNull();
     expect(mocks.getDesktopPreview).not.toHaveBeenCalled();
 
-    rerender(<ThreadComputerPreview projectId="project-1" activityKey="run-1" />);
+    rerender(<ThreadComputerPreview projectId="project-1" threadId="thread-1" activityKey="run-1" />);
     expect(await screen.findByRole("complementary", { name: "Live computer preview" })).toBeTruthy();
     await waitFor(() => expect(mocks.getDesktopPreview).toHaveBeenCalledOnce());
 
-    rerender(<ThreadComputerPreview projectId="project-1" />);
+    rerender(<ThreadComputerPreview projectId="project-1" threadId="thread-1" />);
     expect(screen.getByRole("complementary", { name: "Live computer preview" })).toBeTruthy();
 
     fireEvent.click(screen.getByRole("button", { name: "Close desktop preview" }));
@@ -105,17 +105,17 @@ describe("ThreadComputerPreview", () => {
     expect(preview.className).toContain("rounded-md");
     expect(screen.queryByRole("button", { name: "Move desktop preview" })).toBeNull();
     expect(screen.getByTestId("desktop-view").parentElement?.contains(closeButton)).toBe(true);
-    await waitFor(() => expect(mocks.getDesktopPreview).toHaveBeenCalledWith({ projectId: "project-1" }));
+    await waitFor(() => expect(mocks.getDesktopPreview).toHaveBeenCalledWith({ projectId: "project-1", threadId: "thread-1" }));
     expect(await screen.findByText("wss://desktop.example.test:1")).toBeTruthy();
 
-    rerender(<ThreadComputerPreview projectId="project-1" activityKey="run-1" />);
+    rerender(<ThreadComputerPreview projectId="project-1" threadId="thread-1" activityKey="run-1" />);
     fireEvent.click(screen.getByRole("button", { name: "Close desktop preview" }));
     expect(screen.queryByRole("complementary", { name: "Live computer preview" })).toBeNull();
 
-    rerender(<ThreadComputerPreview projectId="project-1" activityKey="run-1" />);
+    rerender(<ThreadComputerPreview projectId="project-1" threadId="thread-1" activityKey="run-1" />);
     expect(screen.queryByRole("complementary", { name: "Live computer preview" })).toBeNull();
 
-    rerender(<ThreadComputerPreview projectId="project-1" activityKey="run-2" />);
+    rerender(<ThreadComputerPreview projectId="project-1" threadId="thread-1" activityKey="run-2" />);
     expect(await screen.findByRole("complementary", { name: "Live computer preview" })).toBeTruthy();
   });
 
@@ -126,10 +126,10 @@ describe("ThreadComputerPreview", () => {
       projectId === "project-1" ? projectOne.promise : projectTwo.promise
     );
     const { rerender } = renderActivePreview("project-1", "computer-1");
-    await waitFor(() => expect(mocks.getDesktopPreview).toHaveBeenCalledWith({ projectId: "project-1" }));
+    await waitFor(() => expect(mocks.getDesktopPreview).toHaveBeenCalledWith({ projectId: "project-1", threadId: "thread-1" }));
 
-    rerender(<ThreadComputerPreview projectId="project-2" activityKey="computer-2" />);
-    await waitFor(() => expect(mocks.getDesktopPreview).toHaveBeenCalledWith({ projectId: "project-2" }));
+    rerender(<ThreadComputerPreview projectId="project-2" threadId="thread-1" activityKey="computer-2" />);
+    await waitFor(() => expect(mocks.getDesktopPreview).toHaveBeenCalledWith({ projectId: "project-2", threadId: "thread-1" }));
     await act(async () => {
       projectTwo.resolve({ websocketUrl: "wss://project-2.test", expiresInSeconds: 600 });
       await projectTwo.promise;
@@ -179,6 +179,7 @@ describe("ThreadComputerPreview", () => {
     expect(mocks.getDesktopPreview).toHaveBeenCalledTimes(2);
     expect(mocks.getDesktopPreview).toHaveBeenLastCalledWith({
       projectId: "project-1",
+      threadId: "thread-1",
       recoverStream: true,
     });
   });
@@ -236,7 +237,7 @@ describe("ThreadComputerPreview", () => {
       await Promise.resolve();
     });
 
-    expect(mocks.refreshDesktopActivity).toHaveBeenCalledExactlyOnceWith({ projectId: "project-1" });
+    expect(mocks.refreshDesktopActivity).toHaveBeenCalledExactlyOnceWith({ projectId: "project-1", threadId: "thread-1" });
     expect(mocks.getDesktopPreview).toHaveBeenCalledOnce();
     intervalSpy.mockRestore();
   });

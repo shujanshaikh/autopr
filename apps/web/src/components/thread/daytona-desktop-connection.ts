@@ -225,22 +225,22 @@ export function subscribeDesktopActivity(
   };
 }
 
-export function useDaytonaDesktop(projectId: string) {
+export function useDaytonaDesktop(projectId: string, threadId: string) {
   const getDesktopPreview = useAction(api.projectActions.getDesktopPreview);
   const refreshDesktopActivity = useAction(api.projectActions.refreshDesktopActivity);
-  const session = useMemo(() => getDaytonaDesktopSession(projectId), [projectId]);
+  const session = useMemo(() => getDaytonaDesktopSession(`${projectId}:${threadId}`), [projectId, threadId]);
   const desktop = useSyncExternalStore(session.subscribe, session.getSnapshot, session.getServerSnapshot);
   const load = useCallback((
     recoverStream = false,
     preserveConnection = false,
     failedRevision?: number,
   ) => session.request(
-    () => getDesktopPreview(recoverStream ? { projectId, recoverStream: true } : { projectId }),
+    () => getDesktopPreview(recoverStream ? { projectId, threadId, recoverStream: true } : { projectId, threadId }),
     { recoverStream, preserveConnection, failedRevision },
-  ), [getDesktopPreview, projectId, session]);
+  ), [getDesktopPreview, projectId, session, threadId]);
   const keepAlive = useCallback(
-    () => subscribeDesktopActivity(projectId, () => refreshDesktopActivity({ projectId })),
-    [projectId, refreshDesktopActivity],
+    () => subscribeDesktopActivity(`${projectId}:${threadId}`, () => refreshDesktopActivity({ projectId, threadId })),
+    [projectId, refreshDesktopActivity, threadId],
   );
   return { desktop, load, keepAlive };
 }

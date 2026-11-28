@@ -24,6 +24,7 @@ export type {
   ComputerUseApi,
   CreateSandboxOptions,
   NativeShell,
+  NewSandboxOptions,
   SandboxDesktop,
   SandboxDriver,
   SandboxHandle,
@@ -35,10 +36,12 @@ export type {
   SandboxTarget,
   SdkSandboxHandle,
 } from "./handle";
+export { keepSandboxAwake } from "./keep-awake";
 export { SandboxLayer } from "./layer";
 export { Sandboxes, type SandboxConnection } from "./sandboxes";
 export { SdkProviders, SdkSandboxes } from "./sdk-runtime";
 export { shellQuote } from "./shell";
+export { runWorkspaceSetup, type WorkspaceSetup } from "../workspace-setup";
 export {
   projectRepositoryPath,
   sandboxDefaultWorkDir,

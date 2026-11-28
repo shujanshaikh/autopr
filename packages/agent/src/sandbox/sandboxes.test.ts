@@ -117,6 +117,57 @@ describe("Sandboxes on Daytona", () => {
     expect(sandbox.setAutostopInterval.mock.invocationCallOrder[0]).toBeLessThan(sandbox.start.mock.invocationCallOrder[0]!);
   }).pipe(Effect.provide(testLayer())));
 
+  it.effect("boots a thread machine from a setup snapshot with the base machine's environment and a 14-day auto-delete", () => Effect.gen(function* () {
+    vi.resetAllMocks();
+    const created = daytonaSandbox("thread-machine", { state: "started" });
+    client.get.mockResolvedValue({ id: "base", env: { API_KEY: "secret" } });
+    client.create.mockResolvedValue(created);
+
+    const handle = yield* Sandboxes.use((sandboxes) => sandboxes.create({
+      provider: "daytona", snapshot: "autopr-setup-p1-1", autoDeleteMinutes: 20_160, inheritEnvFrom: "base",
+    }));
+
+    assert.strictEqual(handle.id, "thread-machine");
+    expect(client.get).toHaveBeenCalledWith("base");
+    expect(client.create).toHaveBeenCalledWith(expect.objectContaining({
+      snapshot: "autopr-setup-p1-1", autoDeleteInterval: 20_160, autoStopInterval: 2, envVars: { API_KEY: "secret" },
+    }));
+  }).pipe(Effect.provide(testLayer())));
+
+  it.effect("stops a Daytona container before taking a cold setup snapshot", () => Effect.gen(function* () {
+    vi.resetAllMocks();
+    const base = { ...daytonaSandbox("base", { state: "started" }), createSnapshot: vi.fn() };
+    base.stop.mockImplementation(async () => {
+      base.state = "stopped";
+    });
+    client.get.mockResolvedValue(base);
+
+    const id = yield* Sandboxes.use((sandboxes) => sandboxes.snapshot({ provider: "daytona", sandboxId: "base" }, "autopr-setup-p1-1"));
+
+    assert.strictEqual(id, "autopr-setup-p1-1");
+    expect(base.stop.mock.invocationCallOrder[0]).toBeLessThan(base.createSnapshot.mock.invocationCallOrder[0]!);
+  }).pipe(Effect.provide(testLayer())));
+
+  it.effect("forks the base machine and sets the fork's auto-delete", () => Effect.gen(function* () {
+    vi.resetAllMocks();
+    const forked = { ...daytonaSandbox("fork-1", { state: "started" }), setAutoDeleteInterval: vi.fn() };
+    const base = {
+      ...daytonaSandbox("base", { state: "started", domainAllowList: "" }),
+      snapshot: "autopr-vm",
+      fork: vi.fn(async () => forked),
+    };
+    client.get.mockResolvedValue(base);
+    client.snapshot.get.mockResolvedValue({ sandboxClass: "linux-vm" });
+
+    const handle = yield* Sandboxes.use((sandboxes) => sandboxes.fork({ provider: "daytona", sandboxId: "base" }, {
+      provider: "daytona", name: "thread-machine", autoDeleteMinutes: 20_160,
+    }));
+
+    assert.strictEqual(Option.getOrThrow(handle).id, "fork-1");
+    expect(base.fork).toHaveBeenCalledWith({ name: "thread-machine" }, expect.any(Number));
+    expect(forked.setAutoDeleteInterval).toHaveBeenCalledWith(20_160);
+  }).pipe(Effect.provide(testLayer())));
+
   it.effect("hands out the started sandbox's own SDK object from the same start", () => Effect.gen(function* () {
     vi.resetAllMocks();
     const sandbox = daytonaSandbox("sandbox-native", { state: "stopped", domainAllowList: "" });

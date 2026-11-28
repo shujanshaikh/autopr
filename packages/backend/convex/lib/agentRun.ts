@@ -4,6 +4,7 @@ import type { Doc } from "../_generated/dataModel";
 import type { MutationCtx } from "../_generated/server";
 import { findOwnedProject } from "./auth";
 import { boundedError } from "./errors";
+import { threadOwnsMachine } from "./threadMachine";
 
 export const messageRoleValidator = v.union(v.literal("system"), v.literal("user"), v.literal("assistant"));
 
@@ -27,7 +28,13 @@ export function boundedRunIssue(issue: RunIssue): RunIssue {
   };
 }
 
-export async function markProjectSandboxStarted(ctx: MutationCtx, thread: Doc<"threads">, now: number) {
+export async function markThreadSandboxStarted(ctx: MutationCtx, thread: Doc<"threads">, now: number) {
+  if (threadOwnsMachine(thread)) {
+    if (thread.sandboxId && !thread.sandboxDeletionClaim) {
+      await ctx.db.patch(thread._id, { sandboxRuntimeStatus: "started", sandboxLastActiveAt: now });
+    }
+    return;
+  }
   const project = await findOwnedProject(ctx, thread.projectId, thread.authorId);
   if (project && project.sandboxRuntimeStatus !== "started") {
     await ctx.db.patch(project._id, { sandboxRuntimeStatus: "started", sandboxRuntimeCheckedAt: now });

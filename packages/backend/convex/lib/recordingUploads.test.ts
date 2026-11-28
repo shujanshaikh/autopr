@@ -30,7 +30,7 @@ function setup(options: {
     previewUrl: () => Effect.succeed("https://33333-sandbox.proxy.test/token"),
   } as unknown as SandboxDesktop;
   const ctx = fakeActionCtx((name) => {
-    if (name === "projects:getDesktopSandboxInternal") return { sandboxId: "sandbox-1", sandboxProvider: "daytona" };
+    if (name === "projects:reserveSandboxForPreviewInternal") return { sandboxId: "sandbox-1", sandboxProvider: "daytona" };
     if (name === "recordingArtifacts:getForUploadInternal") return null;
     return options.mutation?.(name) ?? null;
   });
@@ -74,7 +74,8 @@ describe("recording upload", () => {
     yield* advancePolls(3);
     expect(yield* Fiber.join(fiber)).toEqual({ status: "uploaded", url: "https://r2.test/recordings/demo.mp4" });
     expect(get).toHaveBeenCalledTimes(3);
-    expect(ctx.runMutation.mock.calls[0]![1]).toMatchObject({ sizeBytes: 1_024, sourceFileName: "demo.mp4" });
+    expect(mutationNames(ctx)[0]).toBe("projects:reserveSandboxForPreviewInternal");
+    expect(ctx.runMutation.mock.calls[1]![1]).toMatchObject({ sizeBytes: 1_024, sourceFileName: "demo.mp4" });
   }));
 
   it.effect("reports the recorder's last status, not a later read error, once polling gives up", () => Effect.gen(function* () {
@@ -105,11 +106,12 @@ describe("recording upload", () => {
     expect(stored).toEqual(["recordings/author-1/thread-1/recording-1.mp4"]);
     expect(deleted).toEqual(stored);
     expect(mutationNames(ctx)).toEqual([
+      "projects:reserveSandboxForPreviewInternal",
       "recordingArtifacts:markUploadingInternal",
       "recordingArtifacts:markUploadedInternal",
       "recordingArtifacts:markFailedInternal",
     ]);
-    expect(ctx.runMutation.mock.calls[1]![1]).toMatchObject({ sizeBytes: 3 });
+    expect(ctx.runMutation.mock.calls[2]![1]).toMatchObject({ sizeBytes: 3 });
   }));
 });
 
@@ -160,6 +162,7 @@ describe("screenshot upload", () => {
     expect(stored).toEqual([{ key: `screenshots/author-1/thread-1/${sha}`, type: "image/png" }]);
     expect(read.mock.calls.map(([path]) => path)).toEqual([`${directory}/broken.png`, `${directory}/after.png`]);
     expect(ctx.runMutation.mock.calls[0]![1]).toMatchObject({ recordingId: `screenshot-${sha}`, contentType: "image/png", sizeBytes: 3 });
+    expect(ctx.runQuery.mock.calls[0]![1]).toEqual({ authorId: "author-1", projectId: "project-1", threadId: "thread-1" });
   }));
 
   it.effect("uploads nothing when the workspace has no artifacts directory", () => Effect.gen(function* () {

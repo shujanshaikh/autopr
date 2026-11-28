@@ -56,6 +56,8 @@ const api = {
   getInfo: vi.fn(),
   pause: vi.fn(() => Effect.void),
   kill: vi.fn(() => Effect.void),
+  createSnapshot: vi.fn(() => Effect.succeed("team/snapshot-1:default")),
+  deleteSnapshot: vi.fn(() => Effect.void),
 };
 
 const testLayer = E2BSandboxes.layerNoDeps.pipe(
@@ -88,6 +90,19 @@ describe("E2B sandboxes", () => {
         autoprSandboxName: "autopr-project-1",
       }),
       network: { allowPublicTraffic: true },
+    }));
+  }).pipe(Effect.provide(testLayer)));
+
+  it.effect("snapshots a sandbox and boots a thread machine from that snapshot with the same pause lifecycle", () => Effect.gen(function* () {
+    api.create.mockReturnValue(Effect.succeed(sdkSandbox("thread-e2b")));
+
+    const snapshotId = yield* E2BSandboxes.use((e2b) => e2b.snapshot({ provider: "e2b", sandboxId: "base-e2b" }, "ignored"));
+    const thread = yield* E2BSandboxes.use((e2b) => e2b.create({ provider: "e2b", snapshot: snapshotId }));
+
+    expect(api.createSnapshot).toHaveBeenCalledWith("base-e2b");
+    expect(thread.snapshot).toBe("team/snapshot-1:default");
+    expect(api.create).toHaveBeenCalledWith("team/snapshot-1:default", expect.objectContaining({
+      lifecycle: { onTimeout: { action: "pause", keepMemory: true }, autoResume: true },
     }));
   }).pipe(Effect.provide(testLayer)));
 

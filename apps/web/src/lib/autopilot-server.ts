@@ -15,7 +15,7 @@ import { HttpServerRequest } from "effect/http";
 import { nanoid } from "nanoid";
 
 import { startThreadAgentTurn } from "#/lib/agent-turn-start-server";
-import { ApiError, readySandbox, resolveThreadWorkspace } from "#/lib/api-route-server";
+import { ApiError, resolveThreadWorkspace, threadSandbox } from "#/lib/api-route-server";
 import { authorizeAutopilotPullRequest } from "#/lib/autopilot-pull-request";
 import {
   triggerAutopilotAfterGitOperation,
@@ -32,6 +32,7 @@ import type { PullRequestReviewPayload } from "#/trigger/pr-review";
 import { summarizePullRequestChecks } from "#/lib/pull-request-ci";
 import { openSandboxRepo } from "#/lib/sandbox-git-server";
 import { runThreadGitWorkflow } from "#/lib/thread-git-workflow-server";
+import { prepareThreadMachine } from "#/lib/thread-machine-server";
 import { WorkOSSession } from "#/lib/workos-session";
 
 export interface AutopilotPullRequest {
@@ -98,8 +99,7 @@ const loadSnapshot = Effect.fn("autopilot.loadSnapshot")(function* (project: Doc
 });
 
 const fetchBaseBranch = Effect.fn("autopilot.fetchBaseBranch")(function* (project: Doc<"projects">, thread: Doc<"threads">, base: string) {
-  const sandbox = yield* readySandbox(project);
-  const workspace = yield* resolveThreadWorkspace(project.projectId, thread);
+  const { sandbox, workspace } = yield* prepareThreadMachine(project, thread);
   const repo = yield* openSandboxRepo({ ...sandbox, path: workspace.worktreePath });
   const token = yield* GithubApp.use((app) => app.repositoryTokenForFullName(project.repoFullName));
   yield* repo.withGitAuth(token, (env) => repo.git(
@@ -255,7 +255,8 @@ export const publishAutomaticTurn = Effect.fn("autopilot.publishAutomaticTurn")(
   if (!project || !thread.autopilot?.enabled || thread.autopilot.automaticAssistantMessageId !== finished.assistantMessageId) {
     return yield* convex.mutation(api.threads.endGitMutation, { threadId: finished.threadId, mutationId: operationId });
   }
-  const sandbox = yield* readySandbox(project);
+  const sandbox = yield* threadSandbox(project, thread);
+  yield* convex.mutation(api.threads.reserveThreadSandbox, { threadId: thread.threadId, sandboxId: sandbox.sandboxId });
   const workspace = yield* resolveThreadWorkspace(project.projectId, thread);
   const repo = yield* openSandboxRepo({ ...sandbox, path: workspace.worktreePath });
   const status = yield* repo.git("status --porcelain");

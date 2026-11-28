@@ -11,17 +11,12 @@ import { nanoid } from "nanoid";
 import { createAgentModelOptions } from "#/lib/agent-auth-server";
 import { revokeAgentModelGrant } from "#/lib/agent-auth-runtime-server";
 import { createAgentPersistenceGrant } from "#/lib/agent-persistence";
-import {
-  ApiError,
-  loadThread,
-  orApiError,
-  readySandbox,
-  resolveThreadWorkspace,
-} from "#/lib/api-route-server";
+import { ApiError, loadThread, readySandbox } from "#/lib/api-route-server";
 import { sanitizeMessageForModelConversion, type StoredMessageRow, toUIMessage } from "#/lib/chat-messages";
 import { ConvexCallError, ConvexServer } from "#/lib/convex-server";
 import { loadThreadPullRequestCiContext } from "#/lib/pull-request-ci-server";
 import { resolvePlanningModelRequests, resolveThreadModelRequest } from "#/lib/thread-agent-settings";
+import { prepareThreadMachine } from "#/lib/thread-machine-server";
 import {
   AGENT_IDEMPOTENCY_KEY_TTL,
   AGENT_TASK_ID,
@@ -106,12 +101,8 @@ export const startThreadAgentTurn = Effect.fn("startThreadAgentTurn")(function* 
     yield* reconcileThreadWithTriggerRun(threadId, currentRunId, lookup.status === "found" ? lookup.run : null);
   }
 
-  const [workspace, pullRequestCi] = yield* Effect.all([
-    resolveThreadWorkspace(projectId, thread).pipe(orApiError({
-      status: 409,
-      code: "THREAD_WORKSPACE_NOT_READY",
-      message: "Could not prepare the thread worktree.",
-    })),
+  const [machine, pullRequestCi] = yield* Effect.all([
+    prepareThreadMachine(project, thread),
     loadThreadPullRequestCiContext({ project, thread }),
   ], { concurrency: "unbounded" });
 
@@ -190,7 +181,7 @@ export const startThreadAgentTurn = Effect.fn("startThreadAgentTurn")(function* 
       {
         messages: modelMessages,
         options: {
-          ...buildThreadRunContext({ project, thread, userSettings, workspace, pullRequestCi }),
+          ...buildThreadRunContext({ project, userSettings, pullRequestCi, ...machine }),
           assistantMessageId,
           persistenceToken: persistenceGrant.token,
           model: model.success,

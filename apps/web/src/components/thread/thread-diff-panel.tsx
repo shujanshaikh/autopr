@@ -141,7 +141,7 @@ export function ThreadDiffPanel({
     .map((kind) => surfacePickerItems.find((item) => item.kind === kind))
     .filter((item) => item !== undefined);
   const getSandboxRuntimeStatus = useAction(api.projectActions.getSandboxRuntimeStatus);
-  const { desktop, load: requestDesktop, keepAlive: keepDesktopAlive } = useDaytonaDesktop(projectId);
+  const { desktop, load: requestDesktop, keepAlive: keepDesktopAlive } = useDaytonaDesktop(projectId, threadId);
   const desktopWebsocketUrl = desktop.connection?.websocketUrl;
   const desktopWebsocketUrlExpiresAt = desktop.connection?.expiresAt;
   const desktopConnectionRevision = desktop.connection?.revision;
@@ -291,7 +291,7 @@ export function ThreadDiffPanel({
     setDesktopStatusError(undefined);
 
     try {
-      const status = await getSandboxRuntimeStatus({ projectId });
+      const status = await getSandboxRuntimeStatus({ projectId, threadId });
       setDesktopRuntimeStatus(status.status);
     } catch (error) {
       setDesktopRuntimeStatus("unknown");
@@ -299,7 +299,7 @@ export function ThreadDiffPanel({
     } finally {
       setDesktopStatusLoading(false);
     }
-  }, [getSandboxRuntimeStatus, projectId]);
+  }, [getSandboxRuntimeStatus, projectId, threadId]);
 
   const openPanelTab = useCallback(
     (kind: ThreadDiffPanelTabKind) => {

@@ -86,15 +86,20 @@ const operation = {
   phaseResults: [],
 } as unknown as Doc<"gitOperations">;
 
-function sandboxOnBranch(branch: string, porcelain = "") {
+function sandboxOnBranch(branch: string, porcelain = "", sandboxId = "sandbox-1") {
   const sdk = {
     run: async (command: string) => ({
       exitCode: 0,
       stdout: command === "git branch --show-current" ? `${branch}\n` : command === "git rev-parse HEAD" ? "abc\n" : porcelain,
     }),
   } as unknown as SdkSandboxHandle;
-  const sandbox = { provider: "daytona", id: "sandbox-1" } as SandboxHandle;
-  return Layer.mock(Sandboxes)({ connect: () => Effect.succeed({ sandbox, sdk }) });
+  const sandbox = { provider: "daytona", id: sandboxId } as SandboxHandle;
+  return Layer.mock(Sandboxes)({
+    connect: (options) => Effect.sync(() => {
+      assert.strictEqual(options.sandboxId, sandboxId);
+      return { sandbox, sdk };
+    }),
+  });
 }
 
 const workflowLayer = (convex: Layer.Layer<ConvexServer>, user: Option.Option<{ email: string }>, sandboxes: Layer.Layer<Sandboxes>) =>
@@ -194,9 +199,10 @@ describe("publishAutomaticTurn", () => {
     assistantMessageId: "assistant-1",
     automatic: true,
   };
-  const answers = (sandboxStatus: string) => ({
+  const answers = (sandboxStatus: string, machine?: { sandboxId: string; sandboxSource: "snapshot" }) => ({
     "threads:get": () => ({
       ...thread,
+      ...machine,
       gitMutationId: "autopilot-run-1",
       gitMutationStartedAt: Date.now(),
       autopilot: { enabled: true, automaticAssistantMessageId: "assistant-1" },
@@ -207,6 +213,7 @@ describe("publishAutomaticTurn", () => {
       sandboxId: "sandbox-1",
       sandboxProvider: "daytona",
     }),
+    "threads:reserveThreadSandbox": () => null,
     "threads:endGitMutation": () => null,
   });
   const publish = publishAutomaticTurn(finished).pipe(
@@ -219,24 +226,29 @@ describe("publishAutomaticTurn", () => {
     ),
   );
 
-  for (const [porcelain, action] of [
-    ["", "push"],
-    [" M widget.ts", "commit_push"],
+  for (const [porcelain, action, machine] of [
+    ["", "push", undefined],
+    [" M widget.ts", "commit_push", { sandboxId: "thread-machine-1", sandboxSource: "snapshot" }],
   ] as const) {
     it.effect(`starts ${action} according to the workspace's uncommitted changes`, () => {
       const convex = fakeConvex({
-        ...answers("ready"),
+        ...answers("ready", machine),
         "threads:beginGitOperation": () => ({ acquired: false, reason: "completed", operation }),
       });
+      const sandboxId = machine?.sandboxId ?? "sandbox-1";
       return Effect.gen(function* () {
         yield* publish;
-        assert.deepInclude(convex.calls[2]?.args, { operationId: "autopilot-run-1", action });
+        assert.deepStrictEqual(convex.calls[2], {
+          name: "threads:reserveThreadSandbox",
+          args: { threadId: "thread-1", sandboxId },
+        });
+        assert.deepInclude(convex.calls[3]?.args, { operationId: "autopilot-run-1", action });
       }).pipe(
         Effect.provide(
           workflowLayer(
             convex.layer,
             Option.none(),
-            sandboxOnBranch(thread.featureBranch!, porcelain),
+            sandboxOnBranch(thread.featureBranch!, porcelain, sandboxId),
           ),
         ),
       );

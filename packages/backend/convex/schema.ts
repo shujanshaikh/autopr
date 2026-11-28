@@ -21,6 +21,7 @@ import {
   sandboxSecretValidator,
   sandboxStatusValidator,
 } from "./lib/sandboxProvider";
+import { setupSnapshotValidator, threadSandboxSourceValidator, threadSandboxSyncValidator } from "./lib/threadMachine";
 import { workspaceModeValidator, worktreeStatusValidator } from "./lib/threadWorktree";
 
 export default defineSchema({
@@ -57,6 +58,13 @@ export default defineSchema({
       operationId: v.string(),
       expiresAt: v.number(),
     })),
+    baseMachineLeases: v.optional(v.record(v.string(), v.number())),
+    setupSnapshot: v.optional(setupSnapshotValidator),
+    setupSnapshotCheckedAt: v.optional(v.number()),
+    setupSnapshotBuild: v.optional(v.object({
+      attemptId: v.string(),
+      startedAt: v.number(),
+    })),
     createdAt: v.number(),
     updatedAt: v.number(),
     lastOpenedAt: v.optional(v.number()),
@@ -79,6 +87,7 @@ export default defineSchema({
   sandboxCosts: defineTable({
     authorId: v.string(),
     projectId: v.string(),
+    threadId: v.optional(v.string()),
     sandboxId: v.string(),
     sandboxName: v.optional(v.string()),
     repoFullName: v.optional(v.string()),
@@ -184,6 +193,17 @@ export default defineSchema({
     worktreeError: v.optional(v.string()),
     worktreeUpdatedAt: v.optional(v.number()),
     worktreeProvisionAttemptId: v.optional(v.string()),
+    sandboxSource: v.optional(threadSandboxSourceValidator),
+    sandboxId: v.optional(v.string()),
+    sandboxProvider: v.optional(sandboxProviderValidator),
+    sandboxRuntimeStatus: v.optional(sandboxRuntimeStatusValidator),
+    sandboxLastActiveAt: v.optional(v.number()),
+    sandboxDeletionClaim: v.optional(v.object({
+      attemptId: v.string(),
+      expiresAt: v.number(),
+    })),
+    sandboxSyncClaimedAt: v.optional(v.number()),
+    sandboxSync: v.optional(threadSandboxSyncValidator),
     pullRequestStatus: v.optional(v.union(v.literal("idle"), v.literal("creating"), v.literal("created"), v.literal("failed"))),
     pullRequestUrl: v.optional(v.string()),
     pullRequestNumber: v.optional(v.number()),
@@ -225,6 +245,7 @@ export default defineSchema({
     .index("by_project", ["projectId"])
     .index("by_author", ["authorId"])
     .index("by_author_project", ["authorId", "projectId"])
+    .index("by_sandbox_last_active", ["sandboxLastActiveAt"])
     .index("by_autopilot_pull_request", ["autopilot.pullRequestKey"]),
 
   gitOperations: defineTable({

@@ -1,4 +1,5 @@
 import { api } from "@autopr/backend/convex/_generated/api";
+import { threadSandboxRuntimeStatus } from "@autopr/backend/convex/lib/threadMachine";
 import { DEFAULT_THREAD_TITLE } from "@autopr/backend/convex/lib/threadWorktree";
 import { isNativeSandboxProvider } from "@autopr/config/sandbox-providers";
 import { promptFilePart, type PromptFilePart } from "@autopr/shared/prompt-file-part";
@@ -148,8 +149,8 @@ export function ThreadScreen({ navigation, route }: Props) {
   const git = useThreadGitStatus(projectId, threadId, {
     enabled: Boolean(
       project?.sandboxStatus === "ready"
-      && project.sandboxRuntimeStatus === "started"
       && thread
+      && threadSandboxRuntimeStatus(project, thread) === "started"
       && !thread.isLive
       && !initialSubmitPending
     ),

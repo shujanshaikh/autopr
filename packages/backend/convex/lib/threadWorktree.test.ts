@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vite-plus/test";
 
 import {
+  threadScopedBranch,
   assessWorktreeCleanup,
   createSemanticFeatureBranch,
   createThreadFeatureBranch,
@@ -185,5 +186,11 @@ describe("thread worktree cleanup safeguards", () => {
       canRemoveWorktree: false,
       preserveBranch: true,
     });
+  });
+
+  it("keeps generated branch names unique per thread when threads no longer share a repository", () => {
+    expect(threadScopedBranch("autopr/fix-login", "thread-abc123")).toBe("autopr/fix-login-abc123");
+    expect(threadScopedBranch("autopr/fix-login-abc123", "thread-abc123")).toBe("autopr/fix-login-abc123");
+    expect(threadScopedBranch(`autopr/${"x".repeat(200)}`, "thread-abc123")).toHaveLength(120);
   });
 });

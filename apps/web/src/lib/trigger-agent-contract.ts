@@ -4,10 +4,7 @@ import { AGENT_PROVIDERS } from "@autopr/backend/convex/lib/projectSettings";
 import type { Doc } from "@autopr/backend/convex/_generated/dataModel";
 import type { CodexReasoningEffort } from "@autopr/backend/convex/lib/codexModels";
 import type { GrokReasoningEffort } from "@autopr/backend/convex/lib/grokModels";
-import {
-  resolvedSandboxProvider,
-  type SandboxProvider,
-} from "@autopr/config/sandbox-providers";
+import type { SandboxProvider } from "@autopr/config/sandbox-providers";
 
 import type { ThreadPullRequestCiContext } from "#/lib/pull-request-ci";
 
@@ -69,6 +66,7 @@ export interface ThreadRunContext {
   sandboxId?: string;
   sandboxProvider: SandboxProvider;
   sandboxWorkDir: string;
+  machineContext?: string;
   repoUrl?: string;
   repoBranch?: string;
   demoEnabled?: boolean;
@@ -82,6 +80,8 @@ export function buildThreadRunContext(options: {
   thread: Doc<"threads">;
   userSettings: { demoRecordingExperimentEnabled?: boolean } | null;
   workspace: { worktreePath: string; featureBranch: string };
+  sandbox: { sandboxId: string; sandboxProvider: SandboxProvider };
+  machineContext: string;
   pullRequestCi?: ThreadPullRequestCiContext;
 }): ThreadRunContext {
   const { project, thread } = options;
@@ -90,9 +90,10 @@ export function buildThreadRunContext(options: {
     projectId: project.projectId,
     threadId: thread.threadId,
     sandboxCacheKey: threadSandboxCacheKey(project.sandboxCacheKey, thread.threadId),
-    sandboxId: project.sandboxId,
-    sandboxProvider: resolvedSandboxProvider(project.sandboxProvider),
+    sandboxId: options.sandbox.sandboxId,
+    sandboxProvider: options.sandbox.sandboxProvider,
     sandboxWorkDir: options.workspace.worktreePath,
+    machineContext: options.machineContext,
     repoUrl: project.cloneUrl,
     repoBranch: options.workspace.featureBranch,
     computerUseEnabled,

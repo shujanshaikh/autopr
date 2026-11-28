@@ -1,5 +1,6 @@
 import { createFileRoute } from "@tanstack/react-router";
 import { api } from "@autopr/backend/convex/_generated/api";
+import { threadSandboxRuntimeStatus } from "@autopr/backend/convex/lib/threadMachine";
 import { threadUsesWorktree } from "@autopr/backend/convex/lib/threadWorktree";
 import { cn } from "@autopr/ui/lib/utils";
 import { useSidebar } from "@autopr/ui/components/sidebar";
@@ -66,7 +67,7 @@ function ProjectThreadPageContent() {
   const chatDisabled = projectDisabled || !modelProviders.connected;
   const modelConnectionIssue = project?.sandboxStatus === "ready" ? modelProviders.issue : undefined;
   const demoRecordingExperimentEnabled = Boolean(userSettings?.demoRecordingExperimentEnabled && thread?.agentSettings?.computerUseEnabled !== false);
-  const gitStatusEnabled = project?.sandboxRuntimeStatus === "started"
+  const gitStatusEnabled = Boolean(project && thread && threadSandboxRuntimeStatus(project, thread) === "started")
     && !shouldAutoSubmitInitialPrompt
     && !thread?.isLive;
 

@@ -21,6 +21,8 @@ const unsupported = (operation: string) =>
 export function fakeDriver(overrides: Partial<SandboxDriver> = {}): SandboxDriver {
   return {
     create: () => unsupported("create"),
+    snapshot: () => unsupported("snapshot"),
+    deleteSnapshot: () => unsupported("deleteSnapshot"),
     start: () => unsupported("start"),
     stop: () => unsupported("stop"),
     status: () => unsupported("status"),
@@ -75,6 +77,8 @@ export function sandboxesWithSession(
     : Effect.succeed(session);
   return Layer.succeed(Sandboxes, Sandboxes.of({
     create: () => unsupported("create"),
+    snapshot: () => unsupported("snapshot"),
+    deleteSnapshot: () => unsupported("deleteSnapshot"),
     start: () => unsupported("start"),
     stop: () => unsupported("stop"),
     status: () => unsupported("status"),
