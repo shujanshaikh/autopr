@@ -1,3 +1,4 @@
+import { Tooltip, TooltipContent, TooltipTrigger } from "@autopr/ui/components/tooltip";
 import { cn } from "@autopr/ui/lib/utils";
 import { useMatchRoute, useNavigate } from "@tanstack/react-router";
 import { MessageSquare, Plus, SquarePen, X } from "lucide-react";
@@ -117,17 +118,24 @@ export function ThreadTabs({
               ) : null}
             </span>
             <span className="pointer-events-none relative min-w-0 flex-1 truncate">{title}</span>
-            <button
-              type="button"
-              onClick={() => closeTab(tab)}
-              aria-label={`Close ${title}`}
-              className={cn(
-                "relative inline-flex size-5 shrink-0 items-center justify-center rounded-[4px] text-muted-foreground transition hover:bg-[color:var(--project-panel)] hover:text-foreground focus-visible:opacity-100",
-                active ? "opacity-100" : "opacity-0 group-hover/tab:opacity-100",
-              )}
-            >
-              <X className="size-3" aria-hidden="true" />
-            </button>
+            <Tooltip>
+              <TooltipTrigger
+                render={
+                  <button
+                    type="button"
+                    onClick={() => closeTab(tab)}
+                    aria-label={`Close ${title}`}
+                    className={cn(
+                      "relative inline-flex size-5 shrink-0 items-center justify-center rounded-[4px] text-muted-foreground transition hover:bg-[color:var(--project-panel)] hover:text-foreground focus-visible:opacity-100",
+                      active ? "opacity-100" : "opacity-0 group-hover/tab:opacity-100",
+                    )}
+                  />
+                }
+              >
+                <X className="size-3" aria-hidden="true" />
+              </TooltipTrigger>
+              <TooltipContent side="bottom" sideOffset={6}>Close tab</TooltipContent>
+            </Tooltip>
           </div>
         );
       })}
@@ -137,16 +145,22 @@ export function ThreadTabs({
           <span className="min-w-0 flex-1 truncate">New thread</span>
         </div>
       ) : null}
-      <button
-        type="button"
-        onClick={openNewThread}
-        disabled={!newThreadProjectId}
-        aria-label="New thread tab"
-        title="New thread"
-        className="inline-flex size-8 shrink-0 items-center justify-center rounded-[8px] text-muted-foreground transition hover:bg-[color:var(--project-selected)] hover:text-foreground disabled:opacity-35"
-      >
-        <Plus className="size-4" aria-hidden="true" />
-      </button>
+      <Tooltip>
+        <TooltipTrigger
+          render={
+            <button
+              type="button"
+              onClick={openNewThread}
+              disabled={!newThreadProjectId}
+              aria-label="New thread tab"
+              className="inline-flex size-8 shrink-0 items-center justify-center rounded-[8px] text-muted-foreground transition hover:bg-[color:var(--project-selected)] hover:text-foreground disabled:opacity-35"
+            />
+          }
+        >
+          <Plus className="size-4" aria-hidden="true" />
+        </TooltipTrigger>
+        <TooltipContent side="bottom" sideOffset={6}>New thread</TooltipContent>
+      </Tooltip>
     </nav>
   );
 }

@@ -50,7 +50,7 @@ const toneText: Record<StatusTone, string> = {
 };
 
 const shellClassName =
-  "hidden h-7 min-w-0 max-w-full items-center gap-2 rounded-[var(--radius-pill)] border border-transparent pl-2 pr-2 font-mono text-[11px] lg:inline-flex";
+  "hidden h-8 min-w-0 max-w-full items-center gap-2 rounded-[8px] border border-transparent px-2.5 font-mono text-[11px] lg:inline-flex";
 
 function statusDescription(status: ThreadGitStatus) {
   const pieces = [kindLabels[status.kind]];
@@ -101,7 +101,7 @@ export function ThreadGitStatusIndicator({
 
   if (!status) {
     return (
-      <div className={cn(shellClassName, "ml-2 text-muted-foreground")}>
+      <div className={cn(shellClassName, "text-muted-foreground")}>
         {query.isFetching ? <Loader2 className="size-3.5 shrink-0 animate-spin" aria-hidden /> : <GitBranch className="size-3.5 shrink-0 opacity-70" aria-hidden />}
         <span className="truncate">{query.error?.message ?? "Reading Git status…"}</span>
       </div>
@@ -127,7 +127,7 @@ export function ThreadGitStatusIndicator({
       disabled={query.isFetching}
       className={cn(
         shellClassName,
-        "group ml-2 text-muted-foreground transition-colors duration-200 ease-out",
+        "group text-muted-foreground transition-colors duration-200 ease-out",
         "hover:border-[color:var(--project-line)] hover:bg-[color:var(--project-panel-soft)] hover:text-foreground",
         "focus-visible:outline-none focus-visible:border-[color:var(--project-line)] focus-visible:bg-[color:var(--project-panel-soft)] focus-visible:ring-[1.5px] focus-visible:ring-[color:var(--cohere-form-focus)]",
         "disabled:cursor-wait",
@@ -180,7 +180,7 @@ export function ThreadGitStatusIndicator({
 
       <span className="hidden shrink-0 items-center gap-2 xl:flex">
         <Divider />
-        <span className={cn("whitespace-nowrap", toneText[tone])}>{kindLabels[status.kind]}</span>
+        <span className="whitespace-nowrap text-muted-foreground">{kindLabels[status.kind]}</span>
       </span>
 
       <span className="ml-0.5 flex size-3.5 shrink-0 items-center justify-center" aria-hidden>

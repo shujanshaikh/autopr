@@ -633,6 +633,17 @@ function ThreadChatRuntime({
   } = useActiveRunTimer();
   const resumedRunIdsRef = useRef<Set<string>>(null!);
   resumedRunIdsRef.current ??= new Set<string>();
+  const composerDockRef = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    const dock = composerDockRef.current;
+    const panel = dock?.parentElement;
+    if (!dock || !panel || typeof ResizeObserver === "undefined") return;
+    const observer = new ResizeObserver(() => {
+      panel.style.setProperty("--composer-dock-height", `${dock.offsetHeight}px`);
+    });
+    observer.observe(dock);
+    return () => observer.disconnect();
+  }, []);
   const sessionResumeRequestedRef = useRef(false);
   const sessionStopRequestedRef = useRef(false);
   const sessionTurnCompletedRef = useRef(false);
@@ -1574,7 +1585,7 @@ function ThreadChatRuntime({
           />
         </div>
 
-        <div className="pointer-events-none absolute inset-x-0 bottom-0 z-20 min-w-0 px-4 pb-[max(1.25rem,env(safe-area-inset-bottom))] pt-10 sm:px-8">
+        <div ref={composerDockRef} className="autopr-composer-dock pointer-events-none absolute inset-x-0 bottom-0 z-20 min-w-0 px-4 pb-[max(0.75rem,env(safe-area-inset-bottom))] pt-10 sm:px-8">
           <div className="pointer-events-auto mx-auto w-full min-w-0 max-w-3xl">
             <AgentRunIssuePanel issue={thread?.agentRunIssue ?? thread?.workflowIssue} />
             {showCiFailurePanel && livePullRequest ? (
@@ -1643,7 +1654,7 @@ function ThreadChatRuntime({
                           <button
                             type="button"
                             aria-label="Composer options"
-                            className="inline-flex size-8 shrink-0 items-center justify-center rounded-[10px] bg-muted/60 text-muted-foreground transition-colors hover:bg-muted hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/45"
+                            className="inline-flex size-8 shrink-0 items-center justify-center rounded-full text-muted-foreground transition-colors hover:bg-foreground/8 hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/45"
                           />
                         }
                       >
@@ -1683,7 +1694,7 @@ function ThreadChatRuntime({
                   />
                 </PromptInputFooter>
               </PromptInput>
-              <div className="autopr-composer-context-strip relative z-0 -mt-4 mx-auto flex w-[calc(100%-2.75rem)] min-w-0 max-w-[calc(48rem-2.75rem)] items-center justify-end overflow-hidden px-2 pb-1 pt-5">
+              <div className="flex min-w-0 items-center px-1.5 pt-1.5">
                 <ComposerBranchIndicator
                   branch={checkedOutBranch}
                   expectedBranch={usesWorktree ? thread?.featureBranch : undefined}

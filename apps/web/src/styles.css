@@ -184,25 +184,27 @@
   border-color: transparent;
 }
 
+.autopr-composer-dock {
+  background: linear-gradient(to bottom, transparent, var(--project-bg, var(--background)) 2.25rem);
+}
+
 .autopr-chat-composer,
 .dark .autopr-chat-composer {
-  --autopr-composer-surface: var(--project-panel-soft, var(--card));
-
-  isolation: isolate;
-  border-color: var(--project-strong-line, var(--border));
-  background-color: color-mix(in srgb, var(--autopr-composer-surface) 97%, transparent);
-  background-image: url("data:image/svg+xml,%3Csvg viewBox='0 0 256 256' xmlns='http://www.w3.org/2000/svg'%3E%3Cfilter id='n'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='0.9' numOctaves='4' stitchTiles='stitch'/%3E%3C/filter%3E%3Crect width='100%25' height='100%25' filter='url(%23n)' opacity='0.012'/%3E%3C/svg%3E");
-  background-size: 256px 256px;
-  background-repeat: repeat;
-  -webkit-backdrop-filter: blur(6px);
-  backdrop-filter: blur(6px);
+  border-color: color-mix(in srgb, var(--foreground) 10%, transparent);
+  background-color: var(--project-panel-soft, var(--card));
   color: var(--foreground);
-  box-shadow: none;
+  box-shadow: 0 1px 2px rgb(0 0 0 / 4%), 0 10px 28px -18px rgb(0 0 0 / 28%);
+}
+
+.dark .autopr-chat-composer {
+  border-color: color-mix(in srgb, var(--foreground) 8%, transparent);
+  background-color: color-mix(in srgb, var(--project-panel-soft, var(--card)) 95%, white);
+  box-shadow: inset 0 1px 0 rgb(255 255 255 / 3%), 0 12px 32px -18px rgb(0 0 0 / 80%);
 }
 
 .autopr-chat-composer:focus-within,
 .dark .autopr-chat-composer:focus-within {
-  border-color: color-mix(in srgb, var(--foreground) 24%, var(--project-strong-line, var(--border)));
+  border-color: color-mix(in srgb, var(--foreground) 20%, transparent);
 }
 
 .autopr-chat-composer .autopr-composer-textarea {
@@ -253,39 +255,6 @@
   border-color: color-mix(in srgb, white 8%, transparent);
   background: color-mix(in srgb, var(--project-panel-soft, var(--card)) 94%, white 2%);
   box-shadow: inset 0 1px rgb(255 255 255 / 4%);
-}
-
-.autopr-composer-context-strip {
-  isolation: isolate;
-}
-
-.autopr-composer-context-strip::before {
-  pointer-events: none;
-  position: absolute;
-  z-index: -1;
-  inset: 0;
-  border: 1px solid color-mix(in srgb, var(--project-strong-line, var(--border)) 70%, transparent);
-  border-radius: 0 0 16px 16px;
-  background: color-mix(in srgb, var(--project-panel-soft, var(--card)) 86%, transparent);
-  box-shadow: 0 14px 30px -22px rgb(0 0 0 / 55%);
-  -webkit-mask-image: linear-gradient(to bottom, transparent 0 1rem, black 1rem);
-  mask-image: linear-gradient(to bottom, transparent 0 1rem, black 1rem);
-  content: "";
-}
-
-.dark .autopr-composer-context-strip::before {
-  border-color: color-mix(in srgb, white 7%, transparent);
-  background: color-mix(in srgb, var(--project-panel-soft, var(--card)) 94%, white 2%);
-  box-shadow: 0 16px 34px -22px rgb(0 0 0 / 82%);
-}
-
-@supports not ((-webkit-backdrop-filter: blur(1px)) or (backdrop-filter: blur(1px))) {
-  .autopr-chat-composer,
-  .dark .autopr-chat-composer,
-  .autopr-chat-composer:focus-within,
-  .dark .autopr-chat-composer:focus-within {
-    background-color: var(--autopr-composer-surface);
-  }
 }
 
 @media (prefers-reduced-motion: reduce) {

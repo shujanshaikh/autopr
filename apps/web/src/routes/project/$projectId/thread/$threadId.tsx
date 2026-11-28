@@ -6,13 +6,15 @@ import { cn } from "@autopr/ui/lib/utils";
 import { useSidebar } from "@autopr/ui/components/sidebar";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@autopr/ui/components/tooltip";
 import { useConvexAuth, useQuery } from "convex/react";
-import { Suspense, useCallback, useEffect, useMemo, useState } from "react";
+import { MessageSquare, PanelRight } from "lucide-react";
+import { Suspense, useCallback, useEffect, useEffectEvent, useMemo, useState } from "react";
 
 import Loader from "#/components/loader";
 import { ThreadAutopilotStatus } from "#/components/thread/thread-autopilot-status";
 import { ThreadChat } from "#/components/thread/thread-chat";
 import { ThreadCommitButton } from "#/components/thread/thread-commit-button";
 import { ThreadGitStatusIndicator } from "#/components/thread/thread-git-status-indicator";
+import { CHANGES_PANEL_SHORTCUT, isChangesPanelShortcut, ThreadHeaderMenu } from "#/components/thread/thread-header-menu";
 import type { AgentProvider } from "@autopr/backend/convex/lib/projectSettings";
 import { isAgentProvider, isAgentReasoningEffortSupported } from "@autopr/backend/convex/lib/agentModels";
 import { useModelProviders } from "#/lib/model-providers";
@@ -88,6 +90,18 @@ function ProjectThreadPageContent() {
     setDiffPanelOpen(open);
   }, [setSidebarOpen]);
 
+  const handleShortcutKeyDown = useEffectEvent((event: KeyboardEvent) => {
+    if (!isChangesPanelShortcut(event) || event.repeat) return;
+    event.preventDefault();
+    handleDiffPanelOpenChange(!diffPanelOpen);
+  });
+
+  useEffect(() => {
+    const handleKeyDown = (event: KeyboardEvent) => handleShortcutKeyDown(event);
+    window.addEventListener("keydown", handleKeyDown);
+    return () => window.removeEventListener("keydown", handleKeyDown);
+  }, []);
+
   const handleDiffCountChange = useCallback((count: number) => {
     setDiffCount(count);
   }, []);
@@ -95,9 +109,10 @@ function ProjectThreadPageContent() {
   return (
     <div className="flex min-w-0 flex-1 flex-col overflow-hidden">
       <header className="relative z-10 flex h-12 shrink-0 items-center border-b border-[color:var(--project-strong-line)] bg-[color:var(--project-panel)]">
-        <div className="min-w-0 flex-1 pl-14 pr-2 lg:flex lg:items-center lg:pl-0">
-          <p className="truncate text-sm font-medium text-foreground lg:hidden">
-            {thread?.title ?? "Untitled conversation"}
+        <div className="min-w-0 flex-1 pl-14 pr-2 lg:flex lg:items-center lg:gap-1 lg:pl-2.5">
+          <p className="truncate text-sm font-medium text-foreground lg:hidden xl:inline-flex xl:h-8 xl:min-w-24 xl:max-w-[22rem] xl:shrink-[100] xl:items-center xl:gap-2 xl:rounded-[8px] xl:bg-[color:var(--project-panel-soft)] xl:px-2.5 xl:text-[13px] xl:font-normal">
+            <MessageSquare className="hidden size-3.5 shrink-0 opacity-70 xl:block" aria-hidden="true" />
+            <span className="min-w-0 truncate">{thread?.title ?? "Untitled conversation"}</span>
           </p>
           {thread ? (
             <>
@@ -123,6 +138,19 @@ function ProjectThreadPageContent() {
           thread={thread}
         />
 
+        {thread ? (
+          <ThreadHeaderMenu
+            projectId={projectId}
+            threadId={threadId}
+            thread={thread}
+            title={thread.title ?? "Untitled conversation"}
+            expectedBranch={threadUsesWorktree(thread) ? thread.featureBranch : undefined}
+            gitStatusEnabled={gitStatusEnabled}
+            changesOpen={diffPanelOpen}
+            onChangesOpenChange={handleDiffPanelOpenChange}
+          />
+        ) : null}
+
         <Tooltip>
           <TooltipTrigger
             render={
@@ -131,53 +159,27 @@ function ProjectThreadPageContent() {
                 aria-controls="thread-changes-panel"
                 aria-expanded={diffPanelOpen}
                 aria-label={diffPanelOpen ? "Hide changes" : "Show changes"}
-                data-diff-panel-state={diffPanelOpen ? "open" : "closed"}
                 onClick={() => handleDiffPanelOpenChange(!diffPanelOpen)}
                 className={cn(
-                  "group/changes-trigger relative hidden h-full w-12 shrink-0 items-center justify-center border-l border-[color:var(--project-strong-line)] text-muted-foreground/85 lg:flex",
-                  "transition-[background-color,color,transform,box-shadow] duration-200 ease-out",
-                  "hover:bg-[color:var(--project-panel-soft)] hover:text-foreground active:bg-[color:var(--project-selected)]",
-                  "focus-visible:bg-[color:var(--project-panel-soft)] focus-visible:ring-[1.5px] focus-visible:ring-[color:var(--cohere-form-focus)] focus-visible:ring-offset-0",
-                  diffPanelOpen && "bg-[color:var(--project-selected)] text-foreground hover:bg-[color:var(--project-selected)] hover:text-foreground",
+                  "relative mr-2 hidden size-8 shrink-0 items-center justify-center rounded-[8px] text-muted-foreground outline-none lg:flex",
+                  "transition-colors duration-150 ease-out",
+                  "hover:bg-[color:var(--project-panel-soft)] hover:text-foreground",
+                  "focus-visible:ring-2 focus-visible:ring-ring/45",
+                  diffPanelOpen && "bg-[color:var(--project-panel-soft)] text-foreground",
                 )}
               >
-                <svg
-                  xmlns="http://www.w3.org/2000/svg"
-                  viewBox="0 0 24 24"
-                  fill="none"
-                  stroke="currentColor"
-                  strokeWidth="1.5"
-                  strokeLinecap="round"
-                  strokeLinejoin="round"
-                  className="size-[16px]"
-                  aria-hidden
-                >
-                  <path
-                    d="M9 5 L5.5 5 A2.5 2.5 0 0 0 3 7.5 L3 16.5 A2.5 2.5 0 0 0 5.5 19 L9 19 Z"
-                    fill="currentColor"
-                    stroke="none"
-                    className="opacity-0 transition-opacity duration-300 ease-out group-data-[diff-panel-state=open]/changes-trigger:opacity-[0.22]"
-                  />
-                  <rect x="3" y="5" width="18" height="14" rx="2.5" />
-                  <line x1="9" y1="5" x2="9" y2="19" />
-                </svg>
+                <PanelRight className="size-4" aria-hidden="true" />
                 {diffCount > 0 ? (
-                  <span className="absolute right-1.5 top-1.5 min-w-3.5 rounded-full bg-[color:var(--project-selected-strong)] px-1 text-center font-mono text-[8px] leading-3 text-white ring-1 ring-background">
+                  <span className="absolute -right-0.5 -top-0.5 min-w-3.5 rounded-full bg-[color:var(--project-selected-strong)] px-1 text-center font-mono text-[8px] leading-3 text-white ring-2 ring-[color:var(--project-panel)]">
                     {diffCount > 99 ? "99+" : diffCount}
                   </span>
                 ) : null}
-                <span className="sr-only">
-                  {diffPanelOpen ? "Hide changes" : "Show changes"}
-                </span>
               </button>
             }
           />
           <TooltipContent side="bottom" sideOffset={8}>
-            {diffPanelOpen
-              ? "Hide Changes"
-              : diffCount > 0
-                ? `Show Changes (${diffCount > 99 ? "99+" : diffCount})`
-                : "Show Changes"}
+            {diffPanelOpen ? "Hide changes" : "Show changes"}
+            <span className="ml-1.5 text-muted-foreground">{CHANGES_PANEL_SHORTCUT}</span>
           </TooltipContent>
         </Tooltip>
       </header>

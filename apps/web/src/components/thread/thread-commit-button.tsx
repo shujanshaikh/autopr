@@ -19,6 +19,7 @@ import {
   DropdownMenuTrigger,
 } from "@autopr/ui/components/dropdown-menu";
 import { Textarea } from "@autopr/ui/components/textarea";
+import { cn } from "@autopr/ui/lib/utils";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { useQuery } from "convex/react";
 import {
@@ -105,6 +106,46 @@ const successLabels: Record<NonNullable<GitActionResponse["status"]>, string> = 
   succeeded: "Git operation completed",
   failed: "Git operation failed",
 };
+
+const busyLabels: Record<GitActionVariables["action"], string> = {
+  commit: "Committing…",
+  commit_push: "Pushing…",
+  push: "Pushing…",
+  pull: "Updating…",
+  create_pr: "Creating PR…",
+  push_create_pr: "Creating PR…",
+  commit_push_create_pr: "Creating PR…",
+};
+
+function plural(count: number, noun: string, suffix = "") {
+  return `${count}${suffix} ${noun}${count === 1 ? "" : "s"}`;
+}
+
+export function nextStepButton(action: ThreadGitAction | null, status: ThreadGitStatus | undefined, fallbackLabel: string) {
+  const files = status ? plural(status.changedFiles.length, "file", status.changedFilesTruncated ? "+" : "") : undefined;
+  const unpushed = status?.hasUpstream ? status.aheadCount : status?.aheadOfBaseCount;
+  const commits = unpushed ? plural(unpushed, "commit") : undefined;
+  switch (action) {
+    case "commit_push_create_pr":
+      return { label: "Create PR", detail: files, tone: "ship" as const };
+    case "commit_push":
+      return { label: "Push to PR", detail: files, tone: "ship" as const };
+    case "commit":
+      return { label: "Commit", detail: files, tone: "ship" as const };
+    case "push_create_pr":
+      return { label: "Create PR", detail: commits, tone: "ship" as const };
+    case "push":
+      return { label: "Push to PR", detail: status?.hasUpstream ? commits : undefined, tone: "ship" as const };
+    case "create_pr":
+      return { label: "Create PR", detail: undefined, tone: "ship" as const };
+    case "pull":
+      return { label: "Update branch", detail: `${status?.behindCount ?? 0} behind`, tone: "ship" as const };
+    case "view_pr":
+      return { label: status?.pullRequest ? `PR #${status.pullRequest.number}` : "View PR", detail: undefined, tone: "quiet" as const };
+    default:
+      return { label: fallbackLabel, detail: undefined, tone: "idle" as const };
+  }
+}
 
 function shortSha(value: string | undefined) {
   return value ? value.slice(0, 7) : undefined;
@@ -220,6 +261,11 @@ export function ThreadCommitButton({
   const primaryTitle = disabled
     ? "Git actions are unavailable while this thread is loading."
     : primaryAvailability.reason || resolution.primaryLabel;
+  const nextStep = nextStepButton(resolution.primaryAction, status, resolution.primaryLabel);
+  const shipTone = nextStep.tone === "ship" && !primaryDisabled;
+  const primaryAriaLabel = [nextStep.label, nextStep.detail].filter(Boolean).join(", ")
+    + (nextStep.label === resolution.primaryLabel ? "" : ` (${resolution.primaryLabel})`);
+  const busyAction = mutation.isPending ? mutation.variables?.action : activeOperation?.requestedAction;
   const progressAction = activeOperation?.requestedAction ?? activeAction;
   const progressBranch = activeOperation?.branch ?? result?.branch ?? status?.currentBranch;
   const progressVisible = progressOpen && Boolean(activeOperation || busy || result || error);
@@ -235,23 +281,34 @@ export function ThreadCommitButton({
 
   return (
     <>
-      <ButtonGroup className="mr-2 h-8 self-center">
+      <ButtonGroup className="mr-1 h-8 self-center">
         <Button
           type="button"
-          variant="outline"
+          variant="ghost"
           size="sm"
           disabled={primaryDisabled}
-          aria-label={busy && activeAction ? pendingLabels[activeAction] : resolution.primaryLabel}
+          aria-label={busy && busyAction ? pendingLabels[busyAction] : primaryAriaLabel}
           title={primaryTitle}
           onClick={() => resolution.primaryAction && runAction(resolution.primaryAction)}
-          className="h-8 gap-1.5 border-border bg-background px-3 text-foreground hover:bg-muted"
+          className={cn(
+            "h-8 gap-1.5 rounded-l-[8px] border px-3 text-[13px] font-medium",
+            shipTone
+              ? "border-foreground bg-foreground text-background hover:bg-foreground/90 hover:text-background disabled:opacity-60"
+              : "border-[color:var(--project-strong-line)] font-normal text-foreground/90 hover:bg-[color:var(--project-panel-soft)] hover:text-foreground",
+            nextStep.tone === "idle" && "text-muted-foreground",
+          )}
         >
           {busy ? (
             <Loader2 className="size-3.5 animate-spin" aria-hidden />
           ) : (
             <PrimaryIcon className="size-3.5" aria-hidden />
           )}
-          {busy && activeAction ? pendingLabels[activeAction] : resolution.primaryLabel}
+          {busy && busyAction ? busyLabels[busyAction] : nextStep.label}
+          {!busy && nextStep.detail ? (
+            <span className={cn("font-normal tabular-nums", shipTone ? "text-background/60" : "text-muted-foreground")}>
+              {nextStep.detail}
+            </span>
+          ) : null}
         </Button>
 
         <DropdownMenu>
@@ -259,12 +316,17 @@ export function ThreadCommitButton({
             render={
               <Button
                 type="button"
-                variant="outline"
+                variant="ghost"
                 size="icon-sm"
                 disabled={disabled || busy}
                 aria-label="Choose Git action"
                 title="Choose a Git action"
-                className="h-8 border-border bg-background text-foreground hover:bg-muted"
+                className={cn(
+                  "h-8 w-7 rounded-r-[8px]! border border-l-0",
+                  shipTone
+                    ? "border-l! border-foreground border-l-background/25 bg-foreground text-background/75 hover:bg-foreground/90 hover:text-background aria-expanded:bg-foreground/90"
+                    : "border-[color:var(--project-strong-line)] text-muted-foreground hover:bg-[color:var(--project-panel-soft)] hover:text-foreground aria-expanded:bg-[color:var(--project-panel-soft)]",
+                )}
               >
                 <ChevronDown className="size-3" aria-hidden />
               </Button>
