@@ -13,6 +13,7 @@ import {
   pullRequestReadinessValidator,
   reviewFindingValidator,
   reviewAgentVerdict,
+  reviewAttemptFailed,
   shouldRequestReview,
 } from "./lib/autopilot";
 
@@ -155,9 +156,11 @@ export const setEnabled = mutation({
     const now = Date.now();
     const organizationId = await identityOrganizationId(ctx);
     if (thread.autopilot) {
+      const { review } = thread.autopilot;
       await ctx.db.patch(thread._id, {
         autopilot: {
           ...thread.autopilot,
+          review: args.enabled && review && reviewAttemptFailed(review, now) ? undefined : review,
           organizationId: organizationId ?? thread.autopilot.organizationId,
           enabled: args.enabled,
           needsUser: undefined,

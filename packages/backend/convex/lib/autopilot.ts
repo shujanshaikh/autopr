@@ -68,7 +68,7 @@ export type ReviewAgentState = Infer<typeof reviewAgentStateValidator>;
 export type ReviewFinding = Infer<typeof reviewFindingValidator>;
 export type ReviewAgentVerdict = "clean" | "blocking" | "pending" | "failed";
 
-function reviewAttemptFailed(review: ReviewAgentState, now: number) {
+export function reviewAttemptFailed(review: ReviewAgentState, now: number) {
   return review.status === "failed"
     || (review.status === "running" && now - review.updatedAt >= AUTOPILOT_REVIEW_TIMEOUT_MS);
 }

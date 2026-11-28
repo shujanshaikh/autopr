@@ -295,6 +295,10 @@ describe("autopilot", () => {
     expect(await record(owner, { ...second, status: "failed" })).toBe(true);
     expect(await claim(owner, target)).toBeNull();
     expect(thread().autopilot).toMatchObject({ needsUser: true, readiness: { status: "review_failed" }, review: { status: "failed", attempts: 2 } });
+
+    await toggled(owner, { threadId: "thread-1", enabled: false });
+    await toggled(owner, { threadId: "thread-1", enabled: true });
+    expect(await claim(owner, target)).not.toBeNull();
   });
 
   it("stops waking when the user turns autopilot off", async () => {
