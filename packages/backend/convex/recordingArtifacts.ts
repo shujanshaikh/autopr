@@ -3,6 +3,7 @@ import { ConvexError, v } from "convex/values";
 import { internalMutation, internalQuery } from "./_generated/server";
 import { requireOwnedProject, requireOwnedThread } from "./lib/auth";
 import { boundedError } from "./lib/errors";
+import { screenshotRecordingId } from "./lib/screenshotArtifacts";
 
 const uploadStatusValidator = v.union(
   v.literal("uploading"),
@@ -48,6 +49,22 @@ export const getForUploadInternal = internalQuery({
       r2Key: artifact.r2Key,
       error: artifact.error,
     };
+  },
+});
+
+export const getScreenshotKeyInternal = internalQuery({
+  args: {
+    threadId: v.string(),
+    screenshotId: v.string(),
+  },
+  returns: v.union(v.string(), v.null()),
+  handler: async (ctx, args) => {
+    const artifact = await ctx.db
+      .query("recordingArtifacts")
+      .withIndex("by_thread_recording", (q) =>
+        q.eq("threadId", args.threadId).eq("recordingId", screenshotRecordingId(args.screenshotId)))
+      .first();
+    return artifact?.status === "uploaded" && artifact.r2Key ? artifact.r2Key : null;
   },
 });
 

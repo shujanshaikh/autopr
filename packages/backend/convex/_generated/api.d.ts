@@ -10,6 +10,7 @@
 
 import type * as agentMetrics from "../agentMetrics.js";
 import type * as crons from "../crons.js";
+import type * as http from "../http.js";
 import type * as imageUploads from "../imageUploads.js";
 import type * as lib_action from "../lib/action.js";
 import type * as lib_agentMetrics from "../lib/agentMetrics.js";
@@ -43,6 +44,7 @@ import type * as lib_sandboxEnvironmentUpdates from "../lib/sandboxEnvironmentUp
 import type * as lib_sandboxIdentity from "../lib/sandboxIdentity.js";
 import type * as lib_sandboxPreviews from "../lib/sandboxPreviews.js";
 import type * as lib_sandboxProvider from "../lib/sandboxProvider.js";
+import type * as lib_screenshotArtifacts from "../lib/screenshotArtifacts.js";
 import type * as lib_threadGitActions from "../lib/threadGitActions.js";
 import type * as lib_threadWorkspaces from "../lib/threadWorkspaces.js";
 import type * as lib_threadWorktree from "../lib/threadWorktree.js";
@@ -66,6 +68,7 @@ import type {
 declare const fullApi: ApiFromModules<{
   agentMetrics: typeof agentMetrics;
   crons: typeof crons;
+  http: typeof http;
   imageUploads: typeof imageUploads;
   "lib/action": typeof lib_action;
   "lib/agentMetrics": typeof lib_agentMetrics;
@@ -99,6 +102,7 @@ declare const fullApi: ApiFromModules<{
   "lib/sandboxIdentity": typeof lib_sandboxIdentity;
   "lib/sandboxPreviews": typeof lib_sandboxPreviews;
   "lib/sandboxProvider": typeof lib_sandboxProvider;
+  "lib/screenshotArtifacts": typeof lib_screenshotArtifacts;
   "lib/threadGitActions": typeof lib_threadGitActions;
   "lib/threadWorkspaces": typeof lib_threadWorkspaces;
   "lib/threadWorktree": typeof lib_threadWorktree;

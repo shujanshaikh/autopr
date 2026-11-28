@@ -14,6 +14,7 @@ import {
 } from "@autopr/agent";
 import { getAgentContextLimit } from "@autopr/backend/convex/lib/agentModels";
 import { sandboxProviderLabel, type SandboxProvider } from "@autopr/config/sandbox-providers";
+import { threadArtifactsDir } from "@autopr/shared/workspace-artifacts";
 import {
   hasToolCall,
   isStepCount,
@@ -303,6 +304,7 @@ export const makeAgentTurn = Effect.fn("makeAgentTurn")(function* ({
         context.repoBranch ? `Repository branch: ${context.repoBranch}` : undefined,
         `Project ID: ${context.projectId}`,
         `Thread ID: ${context.threadId}`,
+        `Screenshots directory: ${threadArtifactsDir(context.threadId)}`,
       ].filter(Boolean).join("\n"),
     }),
     createAgentResponsesModel(model),
