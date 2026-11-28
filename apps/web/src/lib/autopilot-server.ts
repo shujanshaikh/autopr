@@ -16,11 +16,12 @@ import { nanoid } from "nanoid";
 
 import { startThreadAgentTurn } from "#/lib/agent-turn-start-server";
 import { ApiError, readySandbox, resolveThreadWorkspace } from "#/lib/api-route-server";
+import { authorizeAutopilotPullRequest } from "#/lib/autopilot-pull-request";
 import { triggerAutopilotAfterGitOperation, triggerAutopilotForPullRequest, triggerAutopilotRecheck, triggerPullRequestReview } from "#/lib/autopilot-trigger";
 import { autopilotWakeText, observePullRequest, type PullRequestSnapshot } from "#/lib/autopilot-wake";
 import { ConvexServer } from "#/lib/convex-server";
 import { GithubApi } from "#/lib/github-api";
-import { currentUserGithubToken, GithubApp } from "#/lib/github-oauth-server";
+import { GithubApp } from "#/lib/github-oauth-server";
 import { summarizePullRequestChecks } from "#/lib/pull-request-ci";
 import { openSandboxRepo } from "#/lib/sandbox-git-server";
 import { runThreadGitWorkflow } from "#/lib/thread-git-workflow-server";
@@ -78,15 +79,13 @@ const repositoryCoordinates = (repository: string) => {
   return { owner, repo };
 };
 
-const loadSnapshot = Effect.fn("autopilot.loadSnapshot")(function* (target: AutopilotPullRequest) {
+const loadSnapshot = Effect.fn("autopilot.loadSnapshot")(function* (project: Doc<"projects">, thread: Doc<"threads">, key: string) {
   const github = yield* GithubApi;
-  const token = yield* currentUserGithubToken;
-  const { owner, repo } = repositoryCoordinates(target.repository);
-  const detail = yield* github.pullRequestDetail(token, owner, repo, target.number);
+  const { detail, owner, repo, token } = yield* authorizeAutopilotPullRequest(project, thread, key);
   const [checks, timeline, unresolvedReviewThreads] = yield* Effect.all([
     github.pullRequestChecks(token, owner, repo, detail.headSha),
-    github.pullRequestTimeline(token, owner, repo, target.number),
-    github.unresolvedReviewThreads(token, owner, repo, target.number),
+    github.pullRequestTimeline(token, owner, repo, detail.number),
+    github.unresolvedReviewThreads(token, owner, repo, detail.number),
   ], { concurrency: "unbounded" });
   return { detail, checks: summarizePullRequestChecks(checks), timeline, unresolvedReviewThreads } satisfies PullRequestSnapshot;
 });
@@ -108,8 +107,10 @@ const attemptWake = Effect.fn("autopilot.attemptWake")(function* (threadId: stri
   const convex = yield* ConvexServer;
   const thread = yield* convex.query(api.threads.get, { threadId });
   if (!thread?.autopilot?.enabled) return;
+  const project = yield* convex.query(api.projects.get, { projectId: thread.projectId });
+  if (!project) return;
   const target = parsePullRequestKey(thread.autopilot.pullRequestKey);
-  const snapshot = yield* loadSnapshot(target);
+  const snapshot = yield* loadSnapshot(project, thread, thread.autopilot.pullRequestKey);
   const observed = observePullRequest(snapshot, thread.autopilot);
   const decision = yield* convex.mutation(api.autopilot.observe, {
     threadId,
@@ -144,8 +145,6 @@ const attemptWake = Effect.fn("autopilot.attemptWake")(function* (threadId: stri
 
   const { wake } = decision;
   const settle = (outcome: "busy" | "failed") => convex.mutation(api.autopilot.settleWake, { threadId, key: wake.key, outcome });
-  const project = yield* convex.query(api.projects.get, { projectId: thread.projectId });
-  if (!project) return yield* settle("failed");
   if (wake.kind === "conflict") {
     yield* fetchBaseBranch(project, thread, snapshot.detail.baseRef).pipe(
       Effect.catchCause((cause) => Effect.logWarning("Autopilot could not fetch the base branch", Cause.squash(cause))),

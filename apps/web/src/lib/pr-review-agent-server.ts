@@ -14,9 +14,10 @@ import {
   revokeAgentModelGrant,
 } from "#/lib/agent-auth-runtime-server";
 import { readySandbox, resolveThreadWorkspace } from "#/lib/api-route-server";
+import { authorizeAutopilotPullRequest } from "#/lib/autopilot-pull-request";
 import { ConvexServer } from "#/lib/convex-server";
 import { GithubApi } from "#/lib/github-api";
-import { currentUserGithubToken, GithubApp } from "#/lib/github-oauth-server";
+import { GithubApp } from "#/lib/github-oauth-server";
 import {
   buildPullRequestDiff,
   parsePullRequestReview,
@@ -41,17 +42,15 @@ const reviewOnce = Effect.fn("pullRequestReview.run")(function* (request: PullRe
   const convex = yield* ConvexServer;
   const github = yield* GithubApi;
   const thread = yield* convex.query(api.threads.get, { threadId: request.threadId });
-  if (thread?.autopilot?.review?.headSha !== request.headSha || thread.autopilot.review.status !== "running") return undefined;
+  if (!thread?.autopilot?.enabled || thread.autopilot.pullRequestKey !== request.pullRequestKey
+    || thread.autopilot.review?.headSha !== request.headSha || thread.autopilot.review.status !== "running") return undefined;
   const project = yield* convex.query(api.projects.get, { projectId: thread.projectId });
   if (!project) return "failed" as const;
 
   const target = parsePullRequestKey(request.pullRequestKey);
-  const [owner = "", repo = ""] = target.repository.split("/");
-  const token = yield* currentUserGithubToken;
-  const [detail, files] = yield* Effect.all([
-    github.pullRequestDetail(token, owner, repo, target.number),
-    github.pullRequestFiles(token, owner, repo, target.number, request.headSha),
-  ], { concurrency: "unbounded" });
+  const { detail, owner, repo, token } = yield* authorizeAutopilotPullRequest(project, thread, request.pullRequestKey);
+  if (detail.state !== "open" || detail.headSha !== request.headSha) return undefined;
+  const files = yield* github.pullRequestFiles(token, owner, repo, target.number, request.headSha);
 
   const sandbox = yield* readySandbox(project);
   const workspace = yield* resolveThreadWorkspace(project.projectId, thread);
@@ -92,6 +91,11 @@ const reviewOnce = Effect.fn("pullRequestReview.run")(function* (request: PullRe
   const parsed = parsePullRequestReview(text);
   if (Option.isNone(parsed)) return "failed" as const;
   const outcome = pullRequestReviewOutcome(parsed.value, files, request.headSha);
+  const latest = yield* convex.query(api.threads.get, { threadId: thread.threadId });
+  if (!latest?.autopilot?.enabled || latest.autopilot.pullRequestKey !== request.pullRequestKey
+    || latest.autopilot.review?.headSha !== request.headSha || latest.autopilot.review.status !== "running") return undefined;
+  const verified = yield* authorizeAutopilotPullRequest(project, latest, request.pullRequestKey);
+  if (verified.detail.state !== "open" || verified.detail.headSha !== request.headSha) return undefined;
   const reviewToken = yield* GithubApp.use((app) => app.pullRequestReviewToken(target.repository));
   yield* github.createPullRequestReview(reviewToken, owner, repo, target.number, outcome.review);
   yield* convex.mutation(api.autopilot.recordReview, {

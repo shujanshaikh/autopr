@@ -44,6 +44,7 @@ export interface GithubPullRequestActor {
 
 export interface GithubPullRequestDetail extends GithubOAuthPullRequest {
   headSha: string;
+  headRepository?: string;
   body: string;
   author: GithubPullRequestActor;
   closedAt?: string;
@@ -244,7 +245,7 @@ const PullDetailBody = Schema.Struct({
   body: Schema.NullOr(Schema.String),
   closed_at: Schema.NullOr(Schema.String),
   merged_at: Schema.NullOr(Schema.String),
-  head: Schema.Struct({ ref: Schema.String, sha: Schema.String }),
+  head: Schema.Struct({ ref: Schema.String, sha: Schema.String, repo: Schema.optionalKey(Schema.NullOr(RepoRef)) }),
   additions: Schema.Number,
   deletions: Schema.Number,
   changed_files: Schema.Number,
@@ -718,6 +719,7 @@ export class GithubApi extends Context.Service<GithubApi, {
         draft: Boolean(pull.draft),
         headRef: pull.head.ref,
         headSha: pull.head.sha,
+        headRepository: pull.head.repo?.full_name,
         baseRef: pull.base.ref,
         additions: pull.additions,
         deletions: pull.deletions,
