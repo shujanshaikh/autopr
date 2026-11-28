@@ -85,7 +85,7 @@ vi.mock("#/components/thread/prompt-image-uploads", () => ({
     uploadImageFile: async () => ({ type: "file", url: "https://files.test/shot.png", mediaType: "image/png", filename: "shot.png" }),
   }),
 }));
-vi.mock("#/components/workspace-shell", () => ({ useOpenCreateProject: () => vi.fn(), useDeleteProject: () => vi.fn() }));
+vi.mock("#/components/workspace-shell", () => ({ useDeleteProject: () => vi.fn() }));
 vi.mock("#/components/project-agent-settings", () => ({ ProjectAgentSettings: () => null }));
 vi.mock("#/components/thread/daytona-environment-view", () => ({ DaytonaEnvironmentDialog: () => null }));
 vi.mock("#/components/github/open-pull-request-dialog", () => ({ OpenGithubPullRequestDialog: () => null }));

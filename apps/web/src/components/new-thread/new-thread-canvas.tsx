@@ -18,15 +18,19 @@ export function NewThreadCanvas({
     <div className="relative flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden">
       <div aria-hidden="true" className="new-thread-dots pointer-events-none absolute inset-0" />
       <div className="minimal-scrollbar relative flex min-h-0 flex-1 flex-col overflow-y-auto">
-        <div className="flex h-12 shrink-0 items-center justify-end gap-1 px-3 [&_button]:text-muted-foreground">{actions}</div>
-        <div className="flex flex-1 flex-col px-4 pb-10 sm:px-8">
-          <div className="min-h-10 flex-[3]" />
+        {actions ? (
+          <div className="absolute top-0 right-0 z-10 flex h-12 items-center gap-1 px-3 [&_button]:text-muted-foreground">{actions}</div>
+        ) : null}
+        <div className="flex flex-1 flex-col px-4 py-12 sm:px-8">
+          <div className="flex-1" />
           <div className="mx-auto w-full max-w-[46rem]">
             <div className="flex min-w-0 flex-wrap items-center gap-x-0.5 gap-y-1 pb-2">{toolbar}</div>
             {children}
-            {footer}
+            <div className="relative">
+              <div className="absolute inset-x-0 top-0">{footer}</div>
+            </div>
           </div>
-          <div className="flex-[2]" />
+          <div className="flex-1" />
         </div>
       </div>
     </div>

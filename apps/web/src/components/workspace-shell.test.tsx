@@ -18,6 +18,7 @@ vi.mock("@tanstack/react-router", () => ({
   useNavigate: () => navigate,
   useSearch: () => undefined,
   useMatchRoute: () => () => false,
+  useRouterState: () => "/project/deleted",
 }));
 
 vi.mock("convex/react", () => ({

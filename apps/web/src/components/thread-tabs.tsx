@@ -89,12 +89,12 @@ export function ThreadTabs({
     else void navigate({ to: "/project/$projectId", params: { projectId: tab.projectId } });
   };
 
-  const showNewThreadTab = Boolean(matchRoute({ to: "/project/$projectId" }));
+  const showNewThreadTab = Boolean(matchRoute({ to: "/project/$projectId" }) || matchRoute({ to: "/dashboard" }));
 
   return (
     <nav
       aria-label="Open threads"
-      className="hidden h-12 shrink-0 items-center gap-1.5 overflow-x-auto border-b border-[color:var(--project-strong-line)] bg-[color:var(--project-bg)] px-2 [scrollbar-width:none] md:flex"
+      className="hidden h-12 shrink-0 items-center gap-1.5 overflow-x-auto pr-2 [scrollbar-width:none] md:flex"
     >
       {tabs.map((tab) => {
         const thread = threadsById.get(tab.threadId);

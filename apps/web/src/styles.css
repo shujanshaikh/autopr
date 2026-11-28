@@ -165,6 +165,10 @@
 }
 
 .project-shell [data-slot="sidebar-inset"] {
+  background: transparent;
+}
+
+.project-shell .workspace-panel {
   background: var(--project-bg);
 }
 

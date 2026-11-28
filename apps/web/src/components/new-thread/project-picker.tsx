@@ -1,14 +1,20 @@
 import {
-  DropdownMenu,
-  DropdownMenuContent,
-  DropdownMenuItem,
-  DropdownMenuSeparator,
-  DropdownMenuTrigger,
-} from "@autopr/ui/components/dropdown-menu";
+  Command,
+  CommandEmpty,
+  CommandGroup,
+  CommandInput,
+  CommandItem,
+  CommandList,
+} from "@autopr/ui/components/command";
+import { Popover, PopoverContent, PopoverTrigger } from "@autopr/ui/components/popover";
 import { useNavigate } from "@tanstack/react-router";
-import { Check, ChevronDown, FolderGit2, FolderPlus, Trash2 } from "lucide-react";
+import { ChevronDown, FolderGit2, Loader2, Lock, RefreshCw, Trash2 } from "lucide-react";
+import { useState } from "react";
 
+import { GitHubLogo } from "#/components/icons/github-logo";
 import { ghostPickerClassName } from "#/components/new-thread/new-thread-canvas";
+import type { GithubOAuthRepository } from "#/lib/github-api";
+import { useGithubRepositories } from "#/lib/github-repositories";
 
 type PickerProject = { projectId: string; repoFullName: string };
 
@@ -16,67 +22,149 @@ function repoName(repoFullName: string) {
   return repoFullName.split("/").at(-1) || repoFullName;
 }
 
+const groupClassName = "p-0 **:[[cmdk-group-heading]]:px-2.5 **:[[cmdk-group-heading]]:pt-2 **:[[cmdk-group-heading]]:pb-1 **:[[cmdk-group-heading]]:text-[11px] **:[[cmdk-group-heading]]:font-normal **:[[cmdk-group-heading]]:text-muted-foreground";
+const itemClassName = "gap-2.5 rounded-md px-2.5 py-1.5 text-[13px]";
+
 export function ProjectPicker({
   projects,
   activeProjectId,
-  onCreateProject,
+  draftRepoFullName,
+  defaultOpen = false,
+  onAddRepository,
+  onProjectChosen,
   onDeleteProject,
 }: {
   projects: readonly PickerProject[] | undefined;
   activeProjectId?: string;
-  onCreateProject: () => void;
+  draftRepoFullName?: string;
+  defaultOpen?: boolean;
+  onAddRepository: (repository: GithubOAuthRepository) => void;
+  onProjectChosen?: () => void;
   onDeleteProject?: (projectId: string) => void;
 }) {
   const navigate = useNavigate();
+  const [open, setOpen] = useState(defaultOpen);
+  const repositoriesQuery = useGithubRepositories(open);
   const activeProject = projects?.find((project) => project.projectId === activeProjectId);
+  const label = activeProject?.repoFullName ?? draftRepoFullName;
+  const projectNames = new Set(projects?.map((project) => project.repoFullName));
+  const otherRepositories = repositoriesQuery.data?.repositories.filter((repository) => !projectNames.has(repository.fullName)) ?? [];
+  const githubDisconnected = repositoriesQuery.isError && !repositoriesQuery.data;
 
-  if (!projects?.length) {
-    return (
-      <button type="button" onClick={onCreateProject} className={`${ghostPickerClassName} bg-muted/60 text-foreground`}>
-        <FolderGit2 className="size-3.5" aria-hidden="true" />
-        Choose a repository
-        <ChevronDown className="size-3.5 opacity-60" aria-hidden="true" />
-      </button>
-    );
-  }
+  const close = () => setOpen(false);
 
   return (
-    <DropdownMenu>
-      <DropdownMenuTrigger
-        aria-label={activeProject ? `Project, currently ${activeProject.repoFullName}` : "Choose a repository"}
-        className={`${ghostPickerClassName} max-w-56`}
+    <Popover open={open} onOpenChange={setOpen}>
+      <PopoverTrigger
+        type="button"
+        aria-label={label ? `Repository, currently ${label}` : "Choose a repository"}
+        className={label ? `${ghostPickerClassName} max-w-56` : `${ghostPickerClassName} bg-muted/60 text-foreground`}
       >
         <FolderGit2 className="size-3.5 shrink-0" aria-hidden="true" />
-        <span className="min-w-0 truncate">{activeProject ? repoName(activeProject.repoFullName) : "Choose a repository"}</span>
+        <span className="min-w-0 truncate">{label ? repoName(label) : "Choose a repository"}</span>
         <ChevronDown className="size-3.5 shrink-0 opacity-60" aria-hidden="true" />
-      </DropdownMenuTrigger>
-      <DropdownMenuContent align="start" side="top" sideOffset={6} className="w-64 p-1">
-        {projects.map((project) => (
-          <DropdownMenuItem
-            key={project.projectId}
-            title={project.repoFullName}
-            onClick={() => {
-              if (project.projectId === activeProjectId) return;
-              void navigate({ to: "/project/$projectId", params: { projectId: project.projectId } });
-            }}
-          >
-            <FolderGit2 className="text-muted-foreground" aria-hidden="true" />
-            <span className="min-w-0 flex-1 truncate">{repoName(project.repoFullName)}</span>
-            {project.projectId === activeProjectId ? <Check className="size-3.5 text-muted-foreground" aria-hidden="true" /> : null}
-          </DropdownMenuItem>
-        ))}
-        <DropdownMenuSeparator />
-        <DropdownMenuItem onClick={onCreateProject}>
-          <FolderPlus aria-hidden="true" />
-          Add project
-        </DropdownMenuItem>
-        {activeProject && onDeleteProject ? (
-          <DropdownMenuItem variant="destructive" onClick={() => onDeleteProject(activeProject.projectId)}>
-            <Trash2 aria-hidden="true" />
-            Delete {repoName(activeProject.repoFullName)}
-          </DropdownMenuItem>
-        ) : null}
-      </DropdownMenuContent>
-    </DropdownMenu>
+      </PopoverTrigger>
+      <PopoverContent side="bottom" align="start" sideOffset={6} className="w-[min(22rem,calc(100vw-2rem))] overflow-hidden p-0">
+        <Command>
+          <div className="p-1.5 pb-0">
+            <CommandInput placeholder="Search repositories" className="h-8 text-sm" />
+          </div>
+          <CommandList className="minimal-scrollbar max-h-80 p-1.5">
+            <CommandEmpty className="py-6 text-sm text-muted-foreground">No matching repositories</CommandEmpty>
+            {projects?.length ? (
+              <CommandGroup heading="Your projects" className={groupClassName}>
+                {projects.map((project) => (
+                  <CommandItem
+                    key={project.projectId}
+                    value={project.repoFullName}
+                    title={project.repoFullName}
+                    data-checked={project.projectId === activeProjectId ? "true" : "false"}
+                    onSelect={() => {
+                      close();
+                      onProjectChosen?.();
+                      if (project.projectId === activeProjectId) return;
+                      void navigate({ to: "/project/$projectId", params: { projectId: project.projectId } });
+                    }}
+                    className={itemClassName}
+                  >
+                    <FolderGit2 className="size-3.5 text-muted-foreground" aria-hidden="true" />
+                    <span className="min-w-0 flex-1 truncate">{repoName(project.repoFullName)}</span>
+                  </CommandItem>
+                ))}
+              </CommandGroup>
+            ) : null}
+            {otherRepositories.length > 0 ? (
+              <CommandGroup heading="GitHub" className={groupClassName}>
+                {otherRepositories.map((repository) => (
+                  <CommandItem
+                    key={repository.id}
+                    value={repository.fullName}
+                    title={repository.fullName}
+                    data-checked={repository.fullName === draftRepoFullName ? "true" : "false"}
+                    onSelect={() => {
+                      close();
+                      onAddRepository(repository);
+                    }}
+                    className={itemClassName}
+                  >
+                    <GitHubLogo className="size-3.5 text-muted-foreground" aria-hidden="true" />
+                    <span className="min-w-0 flex-1 truncate">
+                      <span className="text-muted-foreground">{repository.owner}/</span>
+                      {repository.name}
+                    </span>
+                    {repository.private ? <Lock className="size-3 text-muted-foreground" aria-label="Private" /> : null}
+                  </CommandItem>
+                ))}
+              </CommandGroup>
+            ) : null}
+            {repositoriesQuery.isPending ? (
+              <p className="flex items-center gap-2 px-2.5 py-2 text-[13px] text-muted-foreground">
+                <Loader2 className="size-3.5 animate-spin" aria-hidden="true" />
+                Loading GitHub repositories
+              </p>
+            ) : null}
+            <div className="-mx-1.5 my-1 h-px bg-border" aria-hidden="true" />
+            <CommandGroup forceMount className="p-0">
+              {githubDisconnected ? (
+                <CommandItem
+                  value="Connect GitHub"
+                  forceMount
+                  onSelect={() => window.location.assign(`/api/github/connect?returnTo=${encodeURIComponent(window.location.href)}`)}
+                  className={itemClassName}
+                >
+                  <GitHubLogo className="size-3.5" aria-hidden="true" />
+                  Connect GitHub
+                </CommandItem>
+              ) : (
+                <CommandItem
+                  value="Refresh repositories"
+                  forceMount
+                  disabled={repositoriesQuery.isFetching}
+                  onSelect={() => void repositoriesQuery.refetch()}
+                  className={`${itemClassName} text-muted-foreground`}
+                >
+                  <RefreshCw className={repositoriesQuery.isFetching ? "size-3.5 animate-spin" : "size-3.5"} aria-hidden="true" />
+                  Refresh from GitHub
+                </CommandItem>
+              )}
+              {activeProject && onDeleteProject ? (
+                <CommandItem
+                  value={`Delete ${activeProject.repoFullName}`}
+                  forceMount
+                  onSelect={() => {
+                    close();
+                    onDeleteProject(activeProject.projectId);
+                  }}
+                  className={`${itemClassName} text-destructive data-selected:text-destructive`}
+                >
+                  <Trash2 className="size-3.5" aria-hidden="true" />
+                  Delete {repoName(activeProject.repoFullName)}
+                </CommandItem>
+              ) : null}
+            </CommandGroup>
+          </CommandList>
+        </Command>
+      </PopoverContent>
+    </Popover>
   );
 }
