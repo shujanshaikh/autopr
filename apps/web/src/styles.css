@@ -152,11 +152,11 @@
   --project-muted: var(--framer-ink-muted);
   --project-selected: var(--framer-surface-2);
   --project-selected-strong: var(--framer-accent-blue);
-  --sidebar: oklch(0.1560 0 0);
+  --sidebar: oklch(0.1280 0 0);
   --sidebar-foreground: var(--framer-ink);
-  --sidebar-accent: oklch(0.2120 0 0);
+  --sidebar-accent: oklch(0.1900 0 0);
   --sidebar-accent-foreground: var(--framer-ink);
-  --sidebar-border: oklch(0.2210 0 0);
+  --sidebar-border: oklch(0.2000 0 0);
 }
 
 .project-shell [data-slot="sidebar"],
@@ -640,8 +640,9 @@
   opacity: 0.8;
 }
 
-.dark .sd-render a {
-  color: var(--framer-accent-blue);
+.dark .sd-render a,
+.dark .text-primary {
+  color: var(--primary-text);
 }
 
 .sd-render strong,
