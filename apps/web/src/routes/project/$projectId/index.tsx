@@ -67,6 +67,7 @@ import {
   selectAgentReasoningEffort,
 } from "@autopr/backend/convex/lib/agentModels";
 import { getProjectReasoningEfforts } from "@autopr/backend/convex/lib/projectSettings";
+import { defaultBuildingModel } from "@autopr/backend/convex/lib/modelScorecard";
 import { fetchJson } from "#/lib/fetch-json";
 import { useGithubBranches } from "#/lib/github-branches";
 import { useModelProviders } from "#/lib/model-providers";
@@ -200,10 +201,12 @@ function ProjectOverviewPage() {
   const [selectedModelChoice, setSelectedModelChoice] = useState<string | undefined>();
   const [workspaceModeChoice, setWorkspaceMode] = useState<ThreadWorkspaceMode>();
   const workspaceMode = workspaceModeChoice ?? project?.agentSettings?.workspaceMode ?? "checkout";
+  const scorecards = useQuery(api.agentMetrics.scorecards, isAuthenticated && project?.agentSettings?.autoModel ? {} : "skip");
+  const projectDefaultModel = defaultBuildingModel(project?.agentSettings, scorecards?.builder.recommended);
   const selectedModel = useMemo(() => {
     const requested = modelOptions.find((option) => option.key === selectedModelChoice);
-    return selectAgentModel(modelOptions, requested ?? project?.agentSettings?.model);
-  }, [modelOptions, selectedModelChoice, project?.agentSettings?.model]);
+    return selectAgentModel(modelOptions, requested ?? projectDefaultModel);
+  }, [modelOptions, selectedModelChoice, projectDefaultModel]);
   const [selectedReasoningEffortChoice, setSelectedReasoningEffortChoice] = useState<CodexReasoningEffort>();
   const [demoEnabled, setDemoEnabled] = useState<boolean>();
   const demoRecordingExperimentEnabled = Boolean(userSettings?.demoRecordingExperimentEnabled && project?.agentSettings?.computerUseEnabled !== false);

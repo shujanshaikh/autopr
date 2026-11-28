@@ -23,6 +23,7 @@ import {
   projectCheckedOutBranch,
   resolveAvailableThreadFeatureBranch,
 } from "@autopr/backend/convex/lib/threadWorktree";
+import { WORKSPACE_ARTIFACTS_DIR } from "@autopr/shared/workspace-artifacts";
 import { Effect, Redacted, Schema } from "effect";
 
 import { ConvexServer } from "#/lib/convex-server";
@@ -383,7 +384,10 @@ export const checkoutPullRequestWorktree = Effect.fn("checkoutPullRequestWorktre
   }));
 });
 
-const stageChanges = (repo: SandboxRepo) => repo.git("add --all -- .");
+const stageChanges = (repo: SandboxRepo) => Effect.andThen(
+  repo.git(`add --all -- . ${shellQuote(`:(exclude)${WORKSPACE_ARTIFACTS_DIR}`)}`),
+  repo.git(`reset -q -- ${shellQuote(WORKSPACE_ARTIFACTS_DIR)}`),
+);
 
 export const prepareCommit = Effect.fn("prepareCommit")(function* (repo: SandboxRepo) {
   const status = (yield* repo.git("status --porcelain")).output.trim();

@@ -67,16 +67,31 @@ describe("makeSandboxTools", () => {
     expect(Object.keys(tools)).toEqual([...SDK_TOOLS, "sub-agent"]);
   });
 
-  it("hands each sub-agent its own sandbox tools on the same connection", async () => {
+  it("gives a read sub-agent no file-writing tools on the parent's connection", async () => {
     useProvider("boat");
     const run = vi.fn((_task: unknown, _tools: ToolSet) => Effect.succeed({ output: "done", stepCount: 1 }));
     const tools = await build({ provider: "boat", cacheKey: "test", workDir: "/workspace/repo" }, { subAgent: { run } });
-    await tools["sub-agent"]!.execute!({ description: "Inspect", prompt: "Inspect README.md" }, options);
+    await tools["sub-agent"]!.execute!({ description: "Inspect", prompt: "Inspect README.md", access: "read" }, options);
+
+    const subAgentTools = run.mock.calls[0]![1];
+    expect(Object.keys(subAgentTools)).toEqual(["run", "read_file", "start_process", "process_logs", "stop_process"]);
+    expect(subAgentTools.run).not.toBe(tools.run);
+    expect(await call(subAgentTools, "read_file", { path: "README.md" })).toContain("old line");
+  });
+
+  it("gives a write sub-agent every file tool, in the parent's workspace when the provider cannot fork", async () => {
+    useProvider("boat");
+    const run = vi.fn((_task: unknown, _tools: ToolSet) => Effect.succeed({ output: "done", stepCount: 1 }));
+    const tools = await build({ provider: "boat", cacheKey: "test", workDir: "/workspace/repo" }, { subAgent: { run } });
+    const result = await tools["sub-agent"]!.execute!({ description: "Edit", prompt: "Edit README.md", access: "write" }, options) as {
+      content: string;
+    };
 
     const subAgentTools = run.mock.calls[0]![1];
     expect(Object.keys(subAgentTools)).toEqual(SDK_TOOLS);
-    expect(subAgentTools.run).not.toBe(tools.run);
-    expect(await call(subAgentTools, "read_file", { path: "README.md" })).toContain("old line");
+    expect(await call(subAgentTools, "edit_file", { path: "README.md", find: "old line", replace: "new line" })).toMatch(/^OK /);
+    expect(await box!.files.read("/workspace/repo/README.md")).toBe("# Repo\nnew line\n");
+    expect(result.content).toContain("cannot fork machines");
   });
 
   it("adds the desktop only where the sandbox has one", async () => {

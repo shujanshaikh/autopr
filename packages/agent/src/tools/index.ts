@@ -7,10 +7,17 @@ import { Context, Effect, Exit, Layer, RcMap, Scope, Semaphore } from "effect";
 
 import type { AgentToolName } from "@autopr/shared/agent-contract";
 import { isNotFoundToolText, isOutputReplayName } from "@autopr/shared/sandbox-tool-parts";
-import type { SandboxSessionOptions } from "../sandbox/handle";
+import type { SandboxSession, SandboxSessionOptions } from "../sandbox/handle";
 import { Sandboxes } from "../sandbox/sandboxes";
 import { makeCuaComputerTool, type CuaComputerToolOptions } from "./computer";
-import { makeSubAgentTool, type SubAgentError, type SubAgentInput, type SubAgentRunResult } from "./sub-agent";
+import {
+  makeSubAgentTool,
+  READ_SUB_AGENT_TOOLS,
+  runOnForkedMachine,
+  type SubAgentError,
+  type SubAgentInput,
+  type SubAgentRunResult,
+} from "./sub-agent";
 
 export interface SandboxSubAgentOptions {
   run: (task: SubAgentInput, tools: ToolSet) => Effect.Effect<SubAgentRunResult, SubAgentError>;
@@ -121,24 +128,36 @@ export const makeSandboxTools = Effect.fn("makeSandboxTools")(function* (
   sandboxOptions: SandboxSessionOptions,
   settings: SandboxToolsSettings = {},
 ) {
-  const session = yield* Sandboxes.use((sandboxes) => sandboxes.session(sandboxOptions));
+  const sandboxes = yield* Sandboxes;
+  const session = yield* sandboxes.session(sandboxOptions);
   const locks = yield* FileWriteLocks;
   const run = Effect.runPromiseWith(yield* Effect.context<never>());
 
-  const coreTools = (): ToolSet => {
-    const sdkTools = sandboxTools(session.sdk, { root: session.workDir, limits: SANDBOX_TOOL_LIMITS });
-    scopeProcessNames(sdkTools, `${session.workDir}\n${sandboxOptions.cacheKey ?? ""}`);
-    serializeFileWrites(sdkTools, session.sandbox.id, session.workDir, async (key) => {
+  const coreTools = (target: SandboxSession): ToolSet => {
+    const sdkTools = sandboxTools(target.sdk, { root: target.workDir, limits: SANDBOX_TOOL_LIMITS });
+    scopeProcessNames(sdkTools, `${target.workDir}\n${sandboxOptions.cacheKey ?? ""}`);
+    serializeFileWrites(sdkTools, target.sandbox.id, target.workDir, async (key) => {
       const release = await run(locks.acquire(key));
       return () => run(release);
     });
     return sdkTools;
   };
-  const tools = coreTools();
+  const tools = coreTools(session);
 
   if (settings.subAgent) {
     const subAgent = settings.subAgent;
-    tools["sub-agent"] = yield* makeSubAgentTool({ run: (task) => subAgent.run(task, coreTools()) });
+    const applyPatches = yield* Semaphore.make(1);
+    const readTools = (): ToolSet => {
+      const all = coreTools(session);
+      return Object.fromEntries(READ_SUB_AGENT_TOOLS.flatMap((name) => all[name] ? [[name, all[name]]] : []));
+    };
+    tools["sub-agent"] = yield* makeSubAgentTool({
+      run: (task) => task.access === "write"
+        ? runOnForkedMachine(session, applyPatches, (target) => subAgent.run(task, coreTools(target))).pipe(
+            Effect.provideService(Sandboxes, sandboxes),
+          )
+        : subAgent.run(task, readTools()),
+    });
   }
   if (settings.computer && session.sandbox.desktop) {
     tools.computer = yield* makeCuaComputerTool(

@@ -3,6 +3,7 @@ import { v } from "convex/values";
 
 import { messageRoleValidator, runIssueValidator } from "./lib/agentRun";
 import { gitStatusInvalidationReasonValidator, threadGitStatusValidator } from "./lib/gitStatus";
+import { agentRunMetricValidator, pullRequestCiOutcomeValidator } from "./lib/modelScorecard";
 import {
   gitMutationActionValidator,
   gitWorkflowActionValidator,
@@ -62,6 +63,17 @@ export default defineSchema({
     .index("by_author", ["authorId"])
     .index("by_author_repo", ["authorId", "repoFullName"])
     .index("by_project_id", ["projectId"]),
+
+  agentRunMetrics: defineTable({
+    ...agentRunMetricValidator.fields,
+    userId: v.string(),
+    projectId: v.string(),
+    threadId: v.string(),
+    assistantMessageId: v.string(),
+    createdAt: v.number(),
+  })
+    .index("by_user_role_created", ["userId", "role", "createdAt"])
+    .index("by_assistant_message", ["assistantMessageId"]),
 
   sandboxCosts: defineTable({
     authorId: v.string(),
@@ -177,6 +189,7 @@ export default defineSchema({
     pullRequestBranch: v.optional(v.string()),
     pullRequestError: v.optional(v.string()),
     pullRequestCreatedAt: v.optional(v.number()),
+    pullRequestCiOutcome: v.optional(pullRequestCiOutcomeValidator),
     githubPullRequestTitle: v.optional(v.string()),
     githubPullRequestAuthor: v.optional(v.string()),
     githubPullRequestState: v.optional(v.union(v.literal("open"), v.literal("closed"), v.literal("merged"))),

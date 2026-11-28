@@ -18,7 +18,8 @@
     "./thread-settled": "./src/thread-settled.ts",
     "./thread-title": "./src/thread-title.ts",
     "./tool-parts": "./src/tool-parts.ts",
-    "./web-api": "./src/web-api.ts"
+    "./web-api": "./src/web-api.ts",
+    "./workspace-artifacts": "./src/workspace-artifacts.ts"
   },
   "scripts": {
     "check-types": "tsc --noEmit",
