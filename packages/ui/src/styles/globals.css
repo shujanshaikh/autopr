@@ -82,9 +82,9 @@
   --sidebar-border: oklch(0.9020 0 0);
   --sidebar-ring: oklch(0.8546 0.1170 334.7771);
   --font-display: var(--font-sans);
-  --font-sans: "Inter", -apple-system, sans-serif;
+  --font-sans: -apple-system, BlinkMacSystemFont, "SF Pro Text", "Inter", "Segoe UI", sans-serif;
   --font-serif: "Georgia", serif;
-  --font-mono: "JetBrains Mono", monospace;
+  --font-mono: ui-monospace, "SF Mono", SFMono-Regular, Menlo, "JetBrains Mono", monospace;
   --type-hero-display: 110px;
   --type-product-display: 85px;
   --type-section-display: 62px;
@@ -217,9 +217,9 @@
   --letter-spacing: -0.01em;
   --spacing: 0.25rem;
   --radius: 0.375rem;
-  --font-sans: "Inter", -apple-system, sans-serif;
+  --font-sans: -apple-system, BlinkMacSystemFont, "SF Pro Text", "Inter", "Segoe UI", sans-serif;
   --font-serif: "Georgia", serif;
-  --font-mono: "JetBrains Mono", monospace;
+  --font-mono: ui-monospace, "SF Mono", SFMono-Regular, Menlo, "JetBrains Mono", monospace;
 }
 
 @media (max-width: 768px) {
@@ -270,8 +270,8 @@
   --color-sidebar-ring: var(--sidebar-ring);
 
   --font-display: var(--font-sans);
-  --font-sans: "Inter", -apple-system, sans-serif;
-  --font-mono: "JetBrains Mono", monospace;
+  --font-sans: -apple-system, BlinkMacSystemFont, "SF Pro Text", "Inter", "Segoe UI", sans-serif;
+  --font-mono: ui-monospace, "SF Mono", SFMono-Regular, Menlo, "JetBrains Mono", monospace;
   --font-serif: "Georgia", serif;
 
   --radius-xs: calc(var(--radius) - 6px);
