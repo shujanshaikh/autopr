@@ -4,10 +4,10 @@ import { resolveAgentDefaults } from "./agentDefaults";
 describe("mobile project defaults", () => {
   it("inherits the project model and reasoning after project data loads", () => {
     const result = resolveAgentDefaults({
-      savedModel: { provider: "openai-codex", modelId: "gpt-5.6-terra", reasoningEffort: "ultra" },
+      savedModel: { provider: "openai-codex", modelId: "gpt-5.6-terra", reasoningEffort: "max" },
       codexModels: ["gpt-5.6-sol", "gpt-5.6-terra"],
     });
-    expect(result).toMatchObject({ provider: "openai-codex", model: "gpt-5.6-terra", reasoningEffort: "ultra" });
+    expect(result).toMatchObject({ provider: "openai-codex", model: "gpt-5.6-terra", reasoningEffort: "max" });
   });
 
   it("keeps a saved Grok provider and lets a user override it with Codex", () => {

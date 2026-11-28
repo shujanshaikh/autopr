@@ -22,11 +22,11 @@ const CODEX_MODELS: readonly CodexModel[] = [
   { id: "gpt-6.2-astra", label: "GPT-6.2-Astra", contextLimit: CHATGPT_CONTEXT_LIMIT, reasoningEfforts: MAX_EFFORTS },
   { id: "gpt-6.1-terra", label: "GPT-6.1-Terra", contextLimit: LONG_CONTEXT_LIMIT, reasoningEfforts: MAX_EFFORTS },
   { id: "gpt-6.1-sol", label: "GPT-6.1-Sol", contextLimit: LONG_CONTEXT_LIMIT, reasoningEfforts: MAX_EFFORTS },
-  { id: "gpt-6-sol", label: "GPT-6-Sol", contextLimit: CHATGPT_CONTEXT_LIMIT, reasoningEfforts: REASONING_EFFORTS },
-  { id: "gpt-6-astra", label: "GPT-6-Astra", contextLimit: CHATGPT_CONTEXT_LIMIT, reasoningEfforts: REASONING_EFFORTS },
+  { id: "gpt-6-sol", label: "GPT-6-Sol", contextLimit: CHATGPT_CONTEXT_LIMIT, reasoningEfforts: MAX_EFFORTS },
+  { id: "gpt-6-astra", label: "GPT-6-Astra", contextLimit: CHATGPT_CONTEXT_LIMIT, reasoningEfforts: MAX_EFFORTS },
   { id: "gpt-6-luna", label: "GPT-6-Luna", contextLimit: CHATGPT_CONTEXT_LIMIT, reasoningEfforts: MAX_EFFORTS },
-  { id: "gpt-5.6-sol", label: "GPT-5.6-Sol", contextLimit: CHATGPT_CONTEXT_LIMIT, reasoningEfforts: REASONING_EFFORTS },
-  { id: "gpt-5.6-terra", label: "GPT-5.6-Terra", contextLimit: CHATGPT_CONTEXT_LIMIT, reasoningEfforts: REASONING_EFFORTS },
+  { id: "gpt-5.6-sol", label: "GPT-5.6-Sol", contextLimit: CHATGPT_CONTEXT_LIMIT, reasoningEfforts: MAX_EFFORTS },
+  { id: "gpt-5.6-terra", label: "GPT-5.6-Terra", contextLimit: CHATGPT_CONTEXT_LIMIT, reasoningEfforts: MAX_EFFORTS },
   { id: "gpt-5.6-luna", label: "GPT-5.6-Luna", contextLimit: CHATGPT_CONTEXT_LIMIT, reasoningEfforts: MAX_EFFORTS },
   {
     id: "gpt-5.5",
@@ -66,6 +66,10 @@ export function getCodexContextLimit(modelId: string | undefined) {
 
 export function getCodexReasoningEfforts(modelId: string | undefined): readonly CodexReasoningEffort[] {
   return getCodexModel(modelId)?.reasoningEfforts ?? STANDARD_EFFORTS;
+}
+
+export function replaceLegacyUltra<T extends string | undefined>(effort: T) {
+  return effort === "ultra" ? "max" : effort;
 }
 
 export function isCodexReasoningEffortForModel(

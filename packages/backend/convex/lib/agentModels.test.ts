@@ -48,6 +48,10 @@ describe("agent model selection", () => {
     expect(selectAgentReasoningEffort(selection, "medium")).toBe("medium");
   });
 
+  it("runs a saved Ultra choice at Max, the highest level the API accepts", () => {
+    expect(selectAgentReasoningEffort({ provider: "openai-codex", modelId: "gpt-6-sol" }, "ultra")).toBe("max");
+  });
+
   it("uses provider-specific context windows", () => {
     expect(getAgentContextLimit({ provider: "openai-codex", modelId: "gpt-5.6-sol" })).toBe(272_000);
     expect(getAgentContextLimit({ provider: "openai-codex", modelId: "gpt-5.6-terra" })).toBe(272_000);

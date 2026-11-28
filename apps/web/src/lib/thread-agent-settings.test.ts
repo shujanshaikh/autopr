@@ -6,7 +6,7 @@ describe("per-turn model selection", () => {
   const thread = { agentProvider: "openai-codex", agentModel: "gpt-5.6-sol", agentReasoningEffort: "ultra" } as const;
 
   it("uses persisted defaults when API callers omit their model", () => {
-    expect(resolveThreadModelRequest(thread, {})).toEqual({ provider: "openai-codex", model: "gpt-5.6-sol", reasoningEffort: "ultra" });
+    expect(resolveThreadModelRequest(thread, {})).toEqual({ provider: "openai-codex", model: "gpt-5.6-sol", reasoningEffort: "max" });
   });
 
   it("keeps explicit overrides and drops incompatible inherited reasoning", () => {
@@ -27,6 +27,9 @@ describe("planning model selection", () => {
     expect(resolvePlanningModelRequests({
       agentSettings: { ...settings, planningModel: { provider: "openai-codex", modelId: "gpt-5.6-sol" } },
     }, building)).toEqual([]);
+    expect(resolvePlanningModelRequests({
+      agentSettings: { ...settings, planningModel: { provider: "openai-codex", modelId: "gpt-5.6-sol", reasoningEffort: "ultra" } },
+    }, { ...building, reasoningEffort: "max" })).toEqual([]);
   });
 
   it("requests the planning model when provider, model, or effort differ", () => {

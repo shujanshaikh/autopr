@@ -3,6 +3,7 @@ import {
   formatCodexModelLabel,
   getCodexContextLimit,
   normalizeCodexModelList,
+  replaceLegacyUltra,
   selectCodexModel,
   type CodexReasoningEffort,
 } from "./codexModels";
@@ -60,7 +61,8 @@ export function selectAgentReasoningEffort(
   requested: string | undefined,
 ): CodexReasoningEffort | undefined {
   const efforts = getProjectReasoningEfforts(selection);
-  if (isAgentReasoningEffortSupported(selection, requested)) return requested;
+  const effort = replaceLegacyUltra(requested);
+  if (isAgentReasoningEffortSupported(selection, effort)) return effort;
   if (selection?.provider === "xai" && efforts.includes("high")) return "high";
   return efforts.includes(DEFAULT_CODEX_REASONING_EFFORT) ? DEFAULT_CODEX_REASONING_EFFORT : efforts[0];
 }

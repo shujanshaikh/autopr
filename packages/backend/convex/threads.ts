@@ -44,6 +44,7 @@ import {
   githubPullRequestLocalBranch,
   isThreadCompatibleWithGithubPullRequest,
 } from "./lib/githubPullRequest";
+import { replaceLegacyUltra } from "./lib/codexModels";
 import {
   agentProviderValidator,
   DEFAULT_PROJECT_SETTINGS,
@@ -832,7 +833,7 @@ export const setAgentModelSelection = mutation({
       agentProvider: args.provider,
       agentModel: model,
       agentReasoningEffort: getProjectReasoningEfforts({ provider: args.provider, modelId: model })
-        .find((effort) => effort === thread.agentReasoningEffort),
+        .find((effort) => effort === replaceLegacyUltra(thread.agentReasoningEffort)),
     });
     return null;
   },

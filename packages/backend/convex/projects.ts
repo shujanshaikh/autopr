@@ -8,7 +8,8 @@ import { findOwnedProject, requireOwnedProject, requireOwnedThread, requireUserI
 import { deleteProjectData } from "./lib/cascadeDelete";
 import { boundedError } from "./lib/errors";
 import { mostRecentProject } from "./lib/projectRecency";
-import { getProjectReasoningEfforts, isValidModelId, projectSettingsValidator } from "./lib/projectSettings";
+import { replaceLegacyUltra } from "./lib/codexModels";
+import { getProjectReasoningEfforts, isValidModelId, projectSettingsValidator, type ProjectSettings } from "./lib/projectSettings";
 import {
   sandboxEnvironmentVariableValidator,
   sandboxProviderValidator,
@@ -709,7 +710,11 @@ export const updateAgentSettings = mutation({
   handler: async (ctx, args) => {
     const authorId = await requireUserId(ctx);
     const project = await requireOwnedProject(ctx, args.projectId, authorId);
-    const settings = args.settings;
+    const settings = args.settings && {
+      ...args.settings,
+      model: withoutLegacyUltra(args.settings.model),
+      planningModel: withoutLegacyUltra(args.settings.planningModel),
+    };
     for (const model of [settings?.model, settings?.planningModel]) {
       if (model && !isValidModelId(model.modelId)) {
         throw new ConvexError({ code: "INVALID_AGENT_MODEL_SELECTION" });
@@ -723,3 +728,7 @@ export const updateAgentSettings = mutation({
     return null;
   },
 });
+
+function withoutLegacyUltra(model: ProjectSettings["model"]) {
+  return model && { ...model, reasoningEffort: replaceLegacyUltra(model.reasoningEffort) };
+}
