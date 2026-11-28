@@ -1,16 +1,16 @@
 import "@tanstack/react-start/server-only";
 
-import { Sandboxes, sandboxDefaultWorkDir, shellQuote } from "@autopr/agent/sandbox";
+import { keepSandboxAwake, Sandboxes, sandboxDefaultWorkDir, shellQuote } from "@autopr/agent/sandbox";
 import { api } from "@autopr/backend/convex/_generated/api";
 import type { Doc } from "@autopr/backend/convex/_generated/dataModel";
 import { setupSnapshotStale, threadMachineContext, threadOwnsMachine, threadSandboxTarget } from "@autopr/backend/convex/lib/threadMachine";
 import { idempotencyKeys, tasks } from "@trigger.dev/sdk";
-import { Clock, Effect, Option } from "effect";
+import { Cause, Clock, Effect, Option } from "effect";
 
 import { ApiError, orApiError, resolveThreadWorkspace } from "#/lib/api-route-server";
 import { ConvexServer } from "#/lib/convex-server";
 import { currentUserGithubToken, GithubApp, safeErrorMessage } from "#/lib/github-oauth-server";
-import { openSandboxRepo, type SandboxRepo } from "#/lib/sandbox-git-server";
+import { openSandboxRepo, SandboxGitCommandError, type SandboxRepo } from "#/lib/sandbox-git-server";
 import { SETUP_SNAPSHOT_TASK_ID } from "#/lib/trigger-agent-contract";
 import { WorkOSSession } from "#/lib/workos-session";
 import type { setupSnapshotTask } from "#/trigger/setup-snapshot";
@@ -36,59 +36,65 @@ export const setupScriptHash = (repo: SandboxRepo, baseBranch: string) =>
   repo.git(`rev-parse --verify --quiet ${shellQuote(`refs/remotes/origin/${baseBranch}:${SETUP_SCRIPT}`)}`, { allowFailure: true })
     .pipe(Effect.map((result) => result.exitCode === 0 ? text(result) : "none"));
 
-const fetchBranch = (repo: SandboxRepo, env: Record<string, string>, remote: string, branch: string, allowFailure = false) =>
-  repo.git(`fetch --no-tags --force ${shellQuote(remote)} ${shellQuote(`+refs/heads/${branch}:refs/remotes/${remote}/${branch}`)}`, {
-    env,
-    allowFailure,
-  });
+const fetchBranch = (repo: SandboxRepo, env: Record<string, string>, remote: string, branch: string) =>
+  repo.git(`fetch --no-tags --force ${shellQuote(remote)} ${shellQuote(`+refs/heads/${branch}:refs/remotes/${remote}/${branch}`)}`, { env });
 
 const startingPoint = Effect.fnUntraced(function* (
   repo: SandboxRepo,
   env: Record<string, string>,
   thread: Doc<"threads">,
   baseBranch: string,
+  oldWorktree: string | undefined,
 ) {
+  const base = { start: `origin/${baseBranch}`, upstream: undefined, note: undefined };
   const { featureBranch } = thread;
-  if (thread.upstreamBranch === `origin/${featureBranch}` && featureBranch) {
-    const refspec = `+refs/heads/${featureBranch}:refs/remotes/origin/${featureBranch}`;
-    const tracked = text(yield* repo.git("config --get-all remote.origin.fetch", { allowFailure: true })).split("\n");
-    if (!tracked.includes(refspec)) yield* repo.git(`config --add remote.origin.fetch ${shellQuote(refspec)}`);
-    const restored = yield* fetchBranch(repo, env, "origin", featureBranch, true);
-    if (restored.exitCode === 0) {
-      return {
-        start: `origin/${featureBranch}`,
-        upstream: `origin/${featureBranch}`,
-        note: `This thread's previous machine was deleted, so a new one was created. The branch ${featureBranch} was restored from origin; changes that were never pushed are gone. Tell the user if that matters for this task.`,
-      };
-    }
+  if (!featureBranch || (!thread.headSha && !thread.upstreamBranch)) return base;
+  const replaced = oldWorktree
+    ? `This thread now runs on its own machine. Its old worktree at ${oldWorktree} stays on the project machine and was not copied.`
+    : "This thread's previous machine was deleted, so a new one was created.";
+  const remote = yield* repo.git(`ls-remote --exit-code --heads origin ${shellQuote(`refs/heads/${featureBranch}`)}`, { env, allowFailure: true });
+  if (remote.exitCode === 2) {
+    return { ...base, note: `${replaced} The branch ${featureBranch} was never pushed, so this machine starts it again from ${baseBranch} without that work. Tell the user.` };
   }
-  const lost = thread.headSha
-    ? `This thread's previous machine was deleted, so a new one was created. The branch ${featureBranch} was never pushed, so its earlier work was lost and it starts again from ${baseBranch}. Tell the user.`
-    : undefined;
-  return { start: `origin/${baseBranch}`, upstream: undefined, note: lost };
+  if (remote.exitCode !== 0) return yield* new SandboxGitCommandError({ message: "Could not check origin for the thread's branch." });
+  yield* fetchBranch(repo, env, "origin", featureBranch);
+  return {
+    start: `origin/${featureBranch}`,
+    upstream: `origin/${featureBranch}`,
+    note: `${replaced} The branch ${featureBranch} was restored from origin; changes that were never pushed are gone. Tell the user if that matters for this task.`,
+  };
 });
 
+const GITHUB_REPOSITORY = /^[A-Za-z0-9-]+\/[A-Za-z0-9._-]+$/;
+
 const pullRequestStartingPoint = Effect.fnUntraced(function* (repo: SandboxRepo, thread: Doc<"threads">) {
-  const { pullRequestNumber, githubPullRequestHeadCloneUrl, githubPullRequestHeadBranch, githubPullRequestHeadRepository } = thread;
-  if (!pullRequestNumber || !githubPullRequestHeadCloneUrl || !githubPullRequestHeadBranch || !githubPullRequestHeadRepository) {
-    return undefined;
+  const { pullRequestNumber, githubPullRequestHeadBranch, githubPullRequestHeadRepository } = thread;
+  if (!pullRequestNumber || !githubPullRequestHeadBranch || !githubPullRequestHeadRepository) return undefined;
+  if (!GITHUB_REPOSITORY.test(githubPullRequestHeadRepository)) {
+    return yield* new SandboxGitCommandError({ message: "The pull request's head repository is not a GitHub repository." });
   }
   const remote = `autopr-pr-${pullRequestNumber}`;
+  const url = `https://github.com/${githubPullRequestHeadRepository}.git`;
   const exists = yield* repo.git(`remote get-url ${shellQuote(remote)}`, { allowFailure: true });
-  yield* repo.git(`remote ${exists.exitCode === 0 ? "set-url" : "add"} ${shellQuote(remote)} ${shellQuote(githubPullRequestHeadCloneUrl)}`);
+  yield* repo.git(`remote ${exists.exitCode === 0 ? "set-url" : "add"} ${shellQuote(remote)} ${shellQuote(url)}`);
   yield* repo.withGitAuth(yield* repositoryToken(githubPullRequestHeadRepository), (env) =>
     fetchBranch(repo, env, remote, githubPullRequestHeadBranch));
   const branch = `${remote}/${githubPullRequestHeadBranch}`;
-  return { start: branch, upstream: branch, note: undefined };
+  const note = thread.headSha
+    ? `This thread's previous machine was deleted, so a new one was created from the pull request's current head; changes that were never pushed are gone. Tell the user if that matters for this task.`
+    : undefined;
+  return { start: branch, upstream: branch, note };
 });
 
-const checkoutThreadBranch = Effect.fnUntraced(function* (project: Doc<"projects">, thread: Doc<"threads">, claim: Claim) {
+const checkoutThreadBranch = Effect.fnUntraced(function* (project: Doc<"projects">, thread: Doc<"threads">, claim: Claim, oldWorktree?: string) {
+  const { sandbox } = yield* Sandboxes.use((sandboxes) => sandboxes.connect({ provider: claim.sandboxProvider, sandboxId: claim.sandboxId }));
+  yield* keepSandboxAwake(sandbox);
   const repo = yield* openSandboxRepo({ sandboxId: claim.sandboxId, sandboxProvider: claim.sandboxProvider, path: claim.worktreePath });
   const parent = claim.worktreePath.slice(0, claim.worktreePath.lastIndexOf("/")) || sandboxDefaultWorkDir(claim.sandboxProvider);
   const { baseBranch, featureBranch } = claim;
   const token = yield* repositoryToken(project.repoFullName);
 
-  const point = yield* repo.withGitAuth(token, Effect.fnUntraced(function* (env) {
+  const fresh = yield* repo.withGitAuth(token, Effect.fnUntraced(function* (env) {
     const cloned = yield* repo.run(`test -d ${shellQuote(`${claim.worktreePath}/.git`)}`, { cwd: parent });
     if (cloned.exitCode !== 0) {
       yield* repo.git(
@@ -96,13 +102,16 @@ const checkoutThreadBranch = Effect.fnUntraced(function* (project: Doc<"projects
         { cwd: parent, env, failureMessage: "Could not clone the repository onto the thread machine." },
       );
     }
+    yield* repo.git("remote set-branches origin '*'");
     yield* fetchBranch(repo, env, "origin", baseBranch);
     const local = yield* repo.git(`show-ref --verify --quiet ${shellQuote(`refs/heads/${featureBranch}`)}`, { allowFailure: true });
-    if (local.exitCode === 0) return undefined;
-    return yield* startingPoint(repo, env, thread, baseBranch);
+    return local.exitCode !== 0;
   }));
 
-  const chosen = point && ((yield* pullRequestStartingPoint(repo, thread)) ?? point);
+  const chosen = fresh
+    ? (yield* pullRequestStartingPoint(repo, thread))
+      ?? (yield* repo.withGitAuth(token, (env) => startingPoint(repo, env, thread, baseBranch, oldWorktree)))
+    : undefined;
   if (chosen) {
     const marker = '"$(git rev-parse --absolute-git-dir)/autopr-setup.done"';
     yield* repo.run(`if [ -n "$(git status --porcelain)" ]; then rm -f ${marker}; fi`);
@@ -159,12 +168,14 @@ const prepareOwnedMachine = Effect.fnUntraced(function* (project: Doc<"projects"
 
   const claim = provisioned;
   const latest = (yield* convex.query(api.threads.get, { threadId: thread.threadId })) ?? thread;
-  const checkedOut = yield* checkoutThreadBranch(project, latest, claim).pipe(
-    Effect.tapError((error) => convex.mutation(api.threads.failThreadMachineSetup, {
+  const oldWorktree = !thread.sandboxId && thread.worktreePath && thread.worktreePath !== claim.worktreePath ? thread.worktreePath : undefined;
+  const checkedOut = yield* checkoutThreadBranch(project, latest, claim, oldWorktree).pipe(
+    Effect.scoped,
+    Effect.onError((cause) => convex.mutation(api.threads.failThreadMachineSetup, {
       threadId: thread.threadId,
       attemptId: claim.attemptId,
       sandboxId: claim.sandboxId,
-      error: safeErrorMessage(error, "Could not prepare the thread machine."),
+      error: safeErrorMessage(Cause.squash(cause), "Could not prepare the thread machine."),
     }).pipe(Effect.ignore)),
     orApiError({ status: 409, code: "THREAD_MACHINE_SETUP_FAILED", message: "Could not prepare this thread's machine. Try again." }),
   );
@@ -197,7 +208,11 @@ const prepareOwnedMachine = Effect.fnUntraced(function* (project: Doc<"projects"
 export const prepareThreadMachine = Effect.fn("prepareThreadMachine")(function* (project: Doc<"projects">, initial: Doc<"threads">) {
   const convex = yield* ConvexServer;
   const prepared = threadOwnsMachine(initial)
-    ? yield* prepareOwnedMachine(project, initial)
+    ? yield* prepareOwnedMachine(project, initial).pipe(orApiError({
+        status: 409,
+        code: "THREAD_MACHINE_NOT_READY",
+        message: "Could not prepare this thread's machine. Try again.",
+      }))
     : {
         workspace: yield* resolveThreadWorkspace(project.projectId, initial).pipe(orApiError({
           status: 409,

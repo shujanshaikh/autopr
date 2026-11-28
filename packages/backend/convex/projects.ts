@@ -22,6 +22,7 @@ import {
   threadOwnsMachine,
   usableSetupSnapshot,
 } from "./lib/threadMachine";
+import { requireServer } from "./lib/serverIdentity";
 import { requireDemoAllowed } from "./lib/userSettings";
 
 const SANDBOX_ENVIRONMENT_LOCK_MS = 10 * 60_000;
@@ -672,11 +673,13 @@ export const getForRemovalInternal = internalQuery({
 });
 
 export const recordSetupSnapshot = mutation({
-  args: { projectId: v.string(), snapshot: setupSnapshotValidator },
+  args: { authorId: v.string(), projectId: v.string(), snapshot: setupSnapshotValidator },
   returns: v.union(setupSnapshotValidator, v.null()),
   handler: async (ctx, args) => {
-    const project = await findOwnedProject(ctx, args.projectId, await requireUserId(ctx));
+    await requireServer(ctx);
+    const project = await findOwnedProject(ctx, args.projectId, args.authorId);
     const current = project && usableSetupSnapshot(project);
+    if (current?.snapshotId === args.snapshot.snapshotId) return null;
     if (!project || resolvedSandboxProvider(project.sandboxProvider) !== args.snapshot.provider
       || (current && current.createdAt >= args.snapshot.createdAt)) {
       return args.snapshot;

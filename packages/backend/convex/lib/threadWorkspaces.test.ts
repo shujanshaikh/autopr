@@ -26,11 +26,11 @@ const machine = { sandboxId: "thread-sandbox-1", sandboxProvider: "daytona", wor
 function setup(
   run: (command: string) => { exitCode: number; stdout?: string; stderr?: string },
   worktree: object = {},
-  options: { project?: object; sandboxes?: Partial<Sandboxes["Service"]>; acquired?: boolean; recorded?: boolean } = {},
+  options: { project?: object; sandboxes?: Partial<Sandboxes["Service"]>; reservation?: object; recorded?: boolean } = {},
 ) {
   const ctx = fakeActionCtx((name) => {
     if (name === "threads:getWorktreeContextInternal") return { project: { ...project, ...options.project }, thread: { ...thread, ...worktree } };
-    if (name === "threads:reserveWorktreeInternal") return { acquired: options.acquired ?? true };
+    if (name === "threads:reserveWorktreeInternal") return options.reservation ?? { acquired: true };
     if (name === "threads:recordThreadMachineInternal") return options.recorded ?? true;
     return true;
   });
@@ -42,7 +42,10 @@ function setup(
     }),
   };
   const layer = ThreadWorkspaces.layer.pipe(
-    Layer.provide(fakeSandboxes({ sdk: sdk as never, overrides: options.sandboxes }).layer),
+    Layer.provide(fakeSandboxes({
+      sdk: sdk as never,
+      overrides: { snapshotCapable: () => Effect.succeed(true), ...options.sandboxes },
+    }).layer),
     Layer.provideMerge(actionContext(ctx)),
   );
   return { ctx, commands, layer };
@@ -97,9 +100,24 @@ describe("thread machine provisioning", () => {
     expect(create).toHaveBeenCalledWith(expect.objectContaining({ snapshot: undefined }));
   }));
 
-  it.effect("reuses the machine that a previous attempt recorded", () => Effect.gen(function* () {
+  it.effect("never boots a snapshot on a provider that cannot snapshot", () => Effect.gen(function* () {
     const create = vi.fn(() => Effect.succeed(machineHandle));
-    const { ctx, layer } = setup(ok, { worktreeStatus: "failed", sandboxId: "existing", sandboxProvider: "daytona" }, { sandboxes: { create } });
+    const { layer } = setup(ok, {}, {
+      project: { sandboxProvider: "freestyle", setupSnapshot: { ...snapshot, provider: "freestyle" } },
+      sandboxes: { create, snapshotCapable: () => Effect.succeed(false) },
+    });
+
+    yield* provision(layer);
+
+    expect(create).toHaveBeenCalledWith(expect.objectContaining({ snapshot: undefined }));
+  }));
+
+  it.effect("reuses the machine the reservation found, not the one an older read saw", () => Effect.gen(function* () {
+    const create = vi.fn(() => Effect.succeed(machineHandle));
+    const { ctx, layer } = setup(ok, { worktreeStatus: "failed" }, {
+      reservation: { acquired: true, sandboxId: "existing", sandboxProvider: "daytona" },
+      sandboxes: { create },
+    });
 
     expect(yield* provision(layer)).toMatchObject({ status: "claimed", sandboxId: "existing" });
     expect(create).not.toHaveBeenCalled();
@@ -108,7 +126,7 @@ describe("thread machine provisioning", () => {
 
   it.effect("reports a machine another request is preparing", () => Effect.gen(function* () {
     const create = vi.fn(() => Effect.succeed(machineHandle));
-    const { layer } = setup(ok, {}, { acquired: false, sandboxes: { create } });
+    const { layer } = setup(ok, {}, { reservation: { acquired: false }, sandboxes: { create } });
 
     expect(yield* provision(layer)).toEqual({ status: "provisioning" });
     expect(create).not.toHaveBeenCalled();

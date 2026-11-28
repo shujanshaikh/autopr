@@ -2,6 +2,7 @@ import { describe, expect, it } from "vite-plus/test";
 
 import { hashAgentPersistenceToken } from "./lib/agentPersistence";
 import { fakeDb, handlerOf } from "./lib/fakeDb.test-helper";
+import { AUTOPR_SERVER_ISSUER, AUTOPR_SERVER_SUBJECT } from "./lib/serverIdentity";
 import { THREAD_MACHINE_IDLE_DELETE_MS, threadMachineContext, threadSandboxTarget, usableSetupSnapshot } from "./lib/threadMachine";
 import { getDesktopSandboxInternal, recordSetupSnapshot, touchSandboxForPreviewInternal, updateSandboxRuntimeStatusInternal } from "./projects";
 import {
@@ -16,6 +17,7 @@ import {
   recordThreadMachineInternal,
   releaseThreadMachineDeletionInternal,
   reserveThreadSandbox,
+  reserveWorktreeInternal,
   touchThreadMachineInternal,
 } from "./threads";
 
@@ -69,6 +71,15 @@ describe("thread machine resolution", () => {
 describe("thread machine setup", () => {
   const preparing = { ...machineThread, sandboxId: undefined, worktreeStatus: "provisioning", worktreeProvisionAttemptId: "current" } as const;
 
+  it("does not reclaim a thread another request already made ready", async () => {
+    const { ctx, thread } = await context([{ ...machineThread, baseBranch: "main", featureBranch: "x", worktreePath: "/home/app", headSha: "abc" }]);
+    const reservation = await handlerOf(reserveWorktreeInternal)(ctx, {
+      authorId: "owner", threadId: "thread-1", baseBranch: "main", featureBranch: "x", worktreePath: "/home/app", attemptId: "late",
+    });
+    expect(reservation).toEqual({ acquired: false, ready: true });
+    expect(thread()).toMatchObject({ worktreeStatus: "ready" });
+  });
+
   it("records the booted machine only for the current attempt", async () => {
     const { ctx, thread } = await context([preparing]);
     const args = { authorId: "owner", threadId: "thread-1", attemptId: "current", sandboxId: "new", sandboxProvider: "e2b" } as const;
@@ -99,9 +110,14 @@ describe("setup snapshots", () => {
 
   it("keeps the newest snapshot and hands back the one to delete", async () => {
     const { ctx, project } = await context();
-    const record = (value: ReturnType<typeof snapshot>) => handlerOf(recordSetupSnapshot)(ctx, { projectId: "project-1", snapshot: value });
+    const server = { ...ctx, auth: { getUserIdentity: async () => ({ issuer: AUTOPR_SERVER_ISSUER, subject: AUTOPR_SERVER_SUBJECT }) } };
+    const record = (value: ReturnType<typeof snapshot>) =>
+      handlerOf(recordSetupSnapshot)(server, { authorId: "owner", projectId: "project-1", snapshot: value });
+    await expect(handlerOf(recordSetupSnapshot)(ctx, { authorId: "owner", projectId: "project-1", snapshot: snapshot("mine", 5) }))
+      .rejects.toMatchObject({ data: { code: "UNAUTHORIZED" } });
     expect(await record(snapshot("first", 10))).toBeNull();
     expect(await record(snapshot("second", 20))).toEqual(snapshot("first", 10));
+    expect(await record(snapshot("second", 20))).toBeNull();
     expect(await record(snapshot("late", 15))).toEqual(snapshot("late", 15));
     expect(await record({ ...snapshot("other", 30), provider: "daytona" })).toMatchObject({ snapshotId: "other" });
     expect(project().setupSnapshot).toEqual(snapshot("second", 20));
@@ -183,10 +199,16 @@ describe("thread machine state", () => {
     expect(thread().sandboxLastActiveAt).toBeUndefined();
   });
 
-  it("never deletes a machine while a turn runs on it, and lets a refused deletion go", async () => {
+  it("never deletes a machine while a turn, a Git operation or a checkout uses it, and lets a refused deletion go", async () => {
     const machine = { threadId: "thread-1", sandboxId: "machine-1", attemptId: "delete-1" };
-    const live = await context([{ ...machineThread, isLive: true }]);
-    expect(await handlerOf(claimThreadMachineDeletionInternal)(live.ctx, machine)).toBe(false);
+    for (const busy of [
+      { isLive: true },
+      { gitMutationId: "git-1", gitMutationStartedAt: Date.now() },
+      { worktreeStatus: "provisioning", worktreeProvisionAttemptId: "attempt", worktreeUpdatedAt: Date.now() },
+    ]) {
+      const { ctx } = await context([{ ...machineThread, ...busy }]);
+      expect(await handlerOf(claimThreadMachineDeletionInternal)(ctx, machine)).toBe(false);
+    }
 
     const { ctx, thread } = await context();
     expect(await handlerOf(claimThreadMachineDeletionInternal)(ctx, machine)).toBe(true);

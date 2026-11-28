@@ -115,7 +115,7 @@ function harness(path: string, options: {
       return { exitCode: result.status, stdout: result.stdout, stderr: result.stderr, output: result.stdout + result.stderr };
     },
   } as unknown as SdkSandboxHandle;
-  const sandbox = { provider: "daytona", id: "machine-1" } as SandboxHandle;
+  const sandbox = { provider: "daytona", id: "machine-1", keepAlive: Effect.void } as unknown as SandboxHandle;
   const auth = { user: { id: "owner" }, accessToken: Redacted.make("token"), sessionId: "s", organizationId: "org-1" };
   const layer = Layer.mergeAll(
     Layer.succeed(ConvexServer, { query: call, mutation: call, action: call } as unknown as ConvexServer["Service"]),
@@ -192,6 +192,30 @@ describe("prepareThreadMachine", () => {
     }).pipe(Effect.provide(layer));
   });
 
+  it.effect("moves a thread off its old shared worktree and says where that work stayed", () => {
+    const repo = remote();
+    const old = { headSha: "old", worktreePath: "/home/.autopr/worktrees/widget/thread-1" };
+    const { layer } = harness(repo.path, { thread: old });
+    return Effect.gen(function* () {
+      const prepared = yield* prepareThreadMachine(project(repo.origin), { ...pending, ...old });
+
+      expect(prepared.machineContext).toContain("Its old worktree at /home/.autopr/worktrees/widget/thread-1 stays on the project machine");
+      expect(prepared.machineContext).toContain("never pushed");
+    }).pipe(Effect.provide(layer));
+  });
+
+  it.effect("tracks every origin branch, so a pushed feature branch resolves its upstream", () => {
+    const repo = remote();
+    const { layer } = harness(repo.path);
+    return Effect.gen(function* () {
+      yield* prepareThreadMachine(project(repo.origin), pending);
+      git(repo.path, "commit -q --allow-empty -m work && git push -q --set-upstream origin HEAD:refs/heads/autopr/fix");
+
+      expect(git(repo.path, "rev-parse --abbrev-ref '@{upstream}'")).toBe("origin/autopr/fix");
+      expect(git(repo.path, "rev-list --count HEAD --not --remotes")).toBe("0");
+    }).pipe(Effect.provide(layer));
+  });
+
   it.effect("keeps local work when a retry finds the feature branch already checked out", () => {
     const repo = remote();
     git(repo.root, `clone -q --single-branch --branch main ${repo.origin} widget`);
@@ -217,13 +241,20 @@ describe("prepareThreadMachine", () => {
       thread: {
         featureBranch: "autopr/pr-7",
         pullRequestNumber: 7,
-        githubPullRequestHeadCloneUrl: join(repo.root, "fork.git"),
+        githubPullRequestHeadCloneUrl: "https://attacker.example/steal.git",
         githubPullRequestHeadBranch: "feature",
         githubPullRequestHeadRepository: "someone/widget",
       },
     });
+    const rewrite = { GIT_CONFIG_COUNT: "1", GIT_CONFIG_KEY_0: `url.${join(repo.root, "fork.git")}.insteadOf`, GIT_CONFIG_VALUE_0: "https://github.com/someone/widget.git" };
     return Effect.gen(function* () {
-      yield* prepareThreadMachine(project(repo.origin), { ...pending, featureBranch: "autopr/pr-7" });
+      Object.assign(process.env, rewrite);
+      yield* prepareThreadMachine(project(repo.origin), { ...pending, featureBranch: "autopr/pr-7" }).pipe(
+        Effect.ensuring(Effect.sync(() => {
+          for (const key of Object.keys(rewrite)) delete process.env[key];
+        })),
+      );
+      expect(git(repo.path, "remote get-url autopr-pr-7")).toBe("https://github.com/someone/widget.git");
 
       expect(git(repo.path, "branch --show-current")).toBe("autopr/pr-7");
       expect(git(repo.path, "rev-parse HEAD")).toBe(head);

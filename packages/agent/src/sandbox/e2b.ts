@@ -43,6 +43,7 @@ import { shellQuote } from "./shell";
 const E2B_TIMEOUT_MS = SANDBOX_IDLE_MINUTES * 60_000;
 const E2B_FORK_TIMEOUT_MS = 60 * 60_000;
 const E2B_REQUEST_TIMEOUT_MS = 120_000;
+const E2B_SNAPSHOT_TIMEOUT_MS = 5 * 60_000;
 const E2B_DESKTOP_COMMAND = "/opt/autopr/bin/autopr-desktop";
 const E2B_RECORDINGS_DIR = `${E2B_SANDBOX_WORKDIR}/.autopr/recordings`;
 const E2B_PREVIEW_GATEWAY_PORT = 6_090;
@@ -396,7 +397,7 @@ function e2bShell(sdk: E2BSdkSandbox): NativeShell {
 }
 
 function e2bAttach(sdk: E2BSdkSandbox, desktop: SandboxDesktop) {
-  return Effect.suspend(() => attachNativeSandbox("e2b", e2b(), sdk.sandboxId, {
+  return Effect.suspend(() => attachNativeSandbox("e2b", e2b({ requestTimeoutMs: E2B_SNAPSHOT_TIMEOUT_MS }), sdk.sandboxId, {
     user: "e2b",
     environment: () => Effect.runPromise(e2bCommandEnvironment(sdk).pipe(Effect.mapError(underlyingFailure))),
     files: {

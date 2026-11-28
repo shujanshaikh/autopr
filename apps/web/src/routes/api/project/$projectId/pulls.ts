@@ -140,10 +140,8 @@ const openPullRequest = Effect.fn("openPullRequest")(function* (projectId: strin
   const threadResult = input.action === "attach"
     ? yield* convex.mutation(api.threads.attachGithubPullRequest, { projectId, threadId: input.threadId ?? "", pullRequest })
     : yield* convex.mutation(api.threads.createFromGithubPullRequest, { projectId, pullRequest });
-  const thread = { threadId: threadResult.threadId };
-
-  return Response.json({ threadId: thread.threadId, reused: threadResult.reused, pullRequest });
-}, Effect.scoped, Effect.mapError((error) => pullRequestError(error, openFailed)));
+  return Response.json({ threadId: threadResult.threadId, reused: threadResult.reused, pullRequest });
+}, Effect.mapError((error) => pullRequestError(error, openFailed)));
 
 export const Route = createFileRoute("/api/project/$projectId/pulls")({
   server: {

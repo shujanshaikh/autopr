@@ -56,6 +56,7 @@ import {
   createThreadFeatureBranch,
   DEFAULT_THREAD_TITLE,
   MAX_BRANCH_LENGTH,
+  readyThreadWorktree,
   resolveThreadBaseBranch,
   threadUsesWorktree,
   workspaceModeValidator,
@@ -320,10 +321,16 @@ export const reserveWorktreeInternal = internalMutation({
     worktreePath: v.string(),
     attemptId: v.string(),
   },
-  returns: v.object({ acquired: v.boolean() }),
+  returns: v.object({
+    acquired: v.boolean(),
+    ready: v.optional(v.boolean()),
+    sandboxId: v.optional(v.string()),
+    sandboxProvider: v.optional(sandboxProviderValidator),
+  }),
   handler: async (ctx, args) => {
     const thread = await requireOwnedThread(ctx, args.threadId, args.authorId);
     requireThreadMachineAvailable(thread);
+    if (readyThreadWorktree(thread)) return { acquired: false, ready: true };
     if (!threadUsesWorktree(thread)) {
       throw new ConvexError({ code: "THREAD_WORKTREE_NOT_ENABLED" });
     }
@@ -358,7 +365,7 @@ export const reserveWorktreeInternal = internalMutation({
       } : {}),
       updatedAt: now,
     });
-    return { acquired: true };
+    return { acquired: true, sandboxId: thread.sandboxId, sandboxProvider: thread.sandboxProvider };
   },
 });
 
@@ -510,7 +517,8 @@ export const claimThreadMachineDeletionInternal = internalMutation({
   handler: async (ctx, args) => {
     const thread = await machineThreadRow(ctx, args.threadId);
     const now = Date.now();
-    if (!thread || thread.sandboxId !== args.sandboxId || thread.isLive
+    if (!thread || thread.sandboxId !== args.sandboxId || thread.isLive || isGitLeaseActive(thread, now)
+      || (thread.worktreeStatus === "provisioning" && now - (thread.worktreeUpdatedAt ?? 0) < WORKTREE_PROVISION_LEASE_MS)
       || (thread.sandboxDeletionClaim && thread.sandboxDeletionClaim.expiresAt > now)) return false;
     await ctx.db.patch(thread._id, { sandboxDeletionClaim: { attemptId: args.attemptId, expiresAt: now + THREAD_MACHINE_DELETION_LEASE_MS } });
     return true;

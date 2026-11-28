@@ -27,7 +27,6 @@ import { autoprSandboxLabels } from "./sandboxIdentity";
 import {
   requireThreadMachineAvailable,
   THREAD_MACHINE_IDLE_DELETE_MINUTES,
-  threadMachineTarget,
   threadOwnsMachine,
   usableSetupSnapshot,
 } from "./threadMachine";
@@ -105,7 +104,7 @@ export class ThreadWorkspaces extends Context.Service<ThreadWorkspaces, {
         autoDeleteMinutes: THREAD_MACHINE_IDLE_DELETE_MINUTES,
         inheritEnvFrom: project.sandboxId,
       });
-      const snapshot = usableSetupSnapshot(project);
+      const snapshot = (yield* sandboxes.snapshotCapable(provider)) ? usableSetupSnapshot(project) : undefined;
       const handle = snapshot
         ? yield* create(snapshot.snapshotId).pipe(Effect.catch((error) =>
           Effect.logWarning("Could not boot the thread machine from the setup snapshot; booting a fresh one", error).pipe(
@@ -152,18 +151,25 @@ export class ThreadWorkspaces extends Context.Service<ThreadWorkspaces, {
         worktreePath,
         attemptId,
       });
+      if (reservation.ready) {
+        const current = readyThreadWorktree((yield* worktreeContext(key)).thread);
+        if (current) return { status: "ready", workspace: { workspaceMode: "worktree", ...current } } satisfies ThreadMachineProvision;
+      }
       if (!reservation.acquired) return { status: "provisioning" } satisfies ThreadMachineProvision;
 
       return yield* Effect.gen(function* () {
-        const existing = threadMachineTarget(project, thread);
-        if (existing) return existing;
-        const machine = yield* createMachine(key, project);
-        const recorded = yield* runMutation(internal.threads.recordThreadMachineInternal, {
-          authorId: key.authorId, threadId: key.threadId, attemptId, ...machine,
-        });
-        if (!recorded) {
-          yield* deleteMachine({ ...key, ...machine, repoFullName: project.repoFullName }).pipe(Effect.ignore);
-          return yield* new WorktreeSetupError({ message: "A newer provisioning attempt replaced this one." });
+        const machine = reservation.sandboxId
+          ? { sandboxId: reservation.sandboxId, sandboxProvider: resolvedSandboxProvider(reservation.sandboxProvider ?? project.sandboxProvider) }
+          : yield* createMachine(key, project);
+        if (!reservation.sandboxId) {
+          yield* runMutation(internal.threads.recordThreadMachineInternal, {
+            authorId: key.authorId, threadId: key.threadId, attemptId, ...machine,
+          }).pipe(
+            Effect.flatMap((recorded) => recorded
+              ? Effect.void
+              : Effect.fail(new WorktreeSetupError({ message: "A newer provisioning attempt replaced this one." }))),
+            Effect.tapError(() => deleteMachine({ ...key, ...machine, repoFullName: project.repoFullName }).pipe(Effect.ignore)),
+          );
         }
         yield* writeEnvironmentManifest(machine, project);
         return machine;
@@ -231,7 +237,9 @@ export class ThreadWorkspaces extends Context.Service<ThreadWorkspaces, {
     const cleanup = Effect.fn("ThreadWorkspaces.cleanup")(function* (key: ThreadKey) {
       const { project, thread } = yield* worktreeContext(key);
       if (!threadOwnsMachine(thread)) return { removed: false, branchPreserved: true };
-      const target = threadMachineTarget(project, thread);
+      const target = thread.sandboxId
+        ? { sandboxId: thread.sandboxId, sandboxProvider: resolvedSandboxProvider(thread.sandboxProvider ?? project.sandboxProvider) }
+        : undefined;
       if (target) {
         const claim = { threadId: key.threadId, sandboxId: target.sandboxId, attemptId: crypto.randomUUID() };
         if (!(yield* runMutation(internal.threads.claimThreadMachineDeletionInternal, claim))) {

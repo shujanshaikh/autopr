@@ -74,6 +74,8 @@ const actingAs = <RS>(session: Layer.Layer<WorkOSSession, never, RS>) =>
     Effect.provideService(HttpServerRequest.HttpServerRequest, HttpServerRequest.fromWeb(autopilotRequest())),
   );
 
+export const asServer = actingAs(WorkOSSession.layerServer);
+
 export const asOwner = (thread: Pick<AutopilotThread, "authorId" | "organizationId">) => actingAs(WorkOSSession.layerOwner(thread.authorId, thread.organizationId));
 
 const logFailure = (message: string) => <A, E, R>(effect: Effect.Effect<A, E, R>) => effect.pipe(
