@@ -53,7 +53,7 @@ function terminalTheme(element: HTMLElement): ITheme {
 export function SandboxTerminalView({ projectId, threadId, active }: SandboxTerminalViewProps) {
   const getTerminalPreview = useAction(api.projectActions.getTerminalPreview);
   const { resolvedTheme } = useTheme();
-  const [websocketUrl, setWebsocketUrl] = useState<string>();
+  const [connection, setConnection] = useState<{ websocketUrl: string; attempt: number }>();
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string>();
   const [connectionAttempt, setConnectionAttempt] = useState(0);
@@ -61,6 +61,7 @@ export function SandboxTerminalView({ projectId, threadId, active }: SandboxTerm
   const terminalRef = useRef<Terminal | null>(null);
   const fitAddonRef = useRef<FitAddon | null>(null);
   const openTimeoutRef = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
+  const loadedAttemptRef = useRef<number | undefined>(undefined);
 
   const clearOpenTimeout = useCallback(() => {
     if (openTimeoutRef.current) {
@@ -70,7 +71,7 @@ export function SandboxTerminalView({ projectId, threadId, active }: SandboxTerm
   }, []);
 
   useEffect(() => {
-    if (!active) return;
+    if (!active || loadedAttemptRef.current === connectionAttempt) return;
     let current = true;
     setLoading(true);
     setError(undefined);
@@ -79,7 +80,7 @@ export function SandboxTerminalView({ projectId, threadId, active }: SandboxTerm
       if (!current) return;
       current = false;
       openTimeoutRef.current = undefined;
-      setWebsocketUrl(undefined);
+      setConnection(undefined);
       setLoading(false);
       setError("The terminal took too long to open. Reconnect to try again.");
     }, TERMINAL_OPEN_TIMEOUT_MS);
@@ -87,12 +88,13 @@ export function SandboxTerminalView({ projectId, threadId, active }: SandboxTerm
     void getTerminalPreview({ projectId, threadId })
       .then((preview) => {
         if (!current) return;
-        setWebsocketUrl(preview.websocketUrl);
+        loadedAttemptRef.current = connectionAttempt;
+        setConnection({ websocketUrl: preview.websocketUrl, attempt: connectionAttempt });
       })
       .catch((cause) => {
         if (!current) return;
         clearOpenTimeout();
-        setWebsocketUrl(undefined);
+        setConnection(undefined);
         setError(cause instanceof Error ? cause.message : "Could not open the terminal.");
         setLoading(false);
       });
@@ -105,7 +107,7 @@ export function SandboxTerminalView({ projectId, threadId, active }: SandboxTerm
 
   useEffect(() => {
     const container = containerRef.current;
-    if (!container || !websocketUrl) return;
+    if (!container || !connection) return;
 
     let disposed = false;
     const encoder = new TextEncoder();
@@ -123,7 +125,7 @@ export function SandboxTerminalView({ projectId, threadId, active }: SandboxTerm
     terminalRef.current = terminal;
     fitAddonRef.current = fitAddon;
 
-    const socket = new WebSocket(websocketUrl, ["tty"]);
+    const socket = new WebSocket(connection.websocketUrl, ["tty"]);
     socket.binaryType = "arraybuffer";
 
     const sendCommand = (command: "0" | "1", payload: string) => {
@@ -195,7 +197,7 @@ export function SandboxTerminalView({ projectId, threadId, active }: SandboxTerm
       if (fitAddonRef.current === fitAddon) fitAddonRef.current = null;
       container.replaceChildren();
     };
-  }, [clearOpenTimeout, websocketUrl]);
+  }, [clearOpenTimeout, connection]);
 
   useEffect(() => {
     const terminal = terminalRef.current;

@@ -7,7 +7,7 @@ import { useMediaQuery } from "@autopr/ui/hooks/use-media-query";
 import { cn } from "@autopr/ui/lib/utils";
 import { useAction, useMutation, useQuery } from "convex/react";
 import { DEFAULT_THREAD_TITLE } from "@autopr/backend/convex/lib/threadWorktree";
-import { Check, CheckCheck, Columns2, GitBranch, GitPullRequest, KeyRound, List, Loader2, Maximize2, Minimize2, Monitor, PanelRight, Plus, Rows3, SlidersHorizontal, Split, Terminal, TextSearch, TextWrap, X } from "lucide-react";
+import { Check, CheckCheck, Columns2, GitBranch, GitPullRequest, KeyRound, List, Loader2, Maximize2, Minimize2, Monitor, PanelRight, Plus, RotateCw, Rows3, SlidersHorizontal, Split, Terminal, TextSearch, TextWrap, X } from "lucide-react";
 import { useCallback, useEffect, useMemo, useRef, useState, type CSSProperties, type PointerEvent as ReactPointerEvent } from "react";
 
 import { usePierreDiffPreferences, type PierreDiffStyle } from "#/components/ai-elements/pierre-diff-view";
@@ -396,6 +396,10 @@ export function ThreadDiffPanel({
   }, [desktopError, refreshDesktopStatus, requestDesktop]);
 
   useEffect(() => {
+    if (open && renderedActiveTab === "desktop" && desktopUrl) void requestDesktop();
+  }, [desktopUrl, open, renderedActiveTab, requestDesktop]);
+
+  useEffect(() => {
     const viewing = renderedActiveTab === "terminal" || (renderedActiveTab === "desktop" && desktopUrl);
     if (!open || !viewing) return;
 
@@ -694,6 +698,15 @@ export function ThreadDiffPanel({
           <>
             {desktopUrl ? (
               <div className="flex h-10 shrink-0 items-center justify-end gap-2 border-b border-border/45 px-3">
+                <button
+                  type="button"
+                  onClick={() => void requestDesktop(true)}
+                  disabled={desktop.loading}
+                  className="inline-flex h-7 items-center gap-1.5 rounded-md px-2 text-xs text-muted-foreground transition-colors hover:bg-foreground/[0.05] hover:text-foreground disabled:opacity-50"
+                >
+                  <RotateCw className="size-3" aria-hidden="true" />
+                  Reconnect
+                </button>
                 <button
                   type="button"
                   onClick={() => setDesktopFullscreen((value) => !value)}

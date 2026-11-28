@@ -2,7 +2,7 @@ import { ConfigProvider, Effect, Layer } from "effect";
 import { TestClock } from "effect/testing";
 
 import { SandboxError, SandboxRefused } from "../sandbox/errors";
-import type { NativeShell, SandboxHandle, SandboxSession, SdkSandboxHandle } from "../sandbox/handle";
+import type { SandboxHandle, SandboxSession, SdkSandboxHandle } from "../sandbox/handle";
 import { Sandboxes } from "../sandbox/sandboxes";
 
 export const testConfig = (env: Record<string, string> = {}) => ConfigProvider.layer(ConfigProvider.fromUnknown(env));
@@ -14,7 +14,6 @@ export function fakeHandle(options: {
   id?: string;
   name?: string;
   labels?: Record<string, string>;
-  nativeShell?: NativeShell;
   keepAlive?: Effect.Effect<void, SandboxError>;
   attach?: Effect.Effect<SdkSandboxHandle, SandboxError>;
 } = {}): SandboxHandle {
@@ -22,11 +21,6 @@ export function fakeHandle(options: {
     id: options.id ?? "sandbox-1",
     name: options.name,
     labels: options.labels ?? {},
-    nativeShell: options.nativeShell ?? {
-      exec: () => unsupported("exec"),
-      writeFile: () => unsupported("writeFile"),
-      removeDirectory: () => unsupported("removeDirectory"),
-    },
     keepAlive: options.keepAlive ?? Effect.void,
     attach: options.attach ?? unsupported("attach"),
   };

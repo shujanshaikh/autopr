@@ -2,7 +2,6 @@ import type { Capability, Sandbox as SdkSandbox } from "@opencoredev/sandbox-sdk
 import type { Effect } from "effect";
 
 import type { SandboxError } from "./errors";
-import type { SandboxCommandResult } from "./execute";
 
 export interface CreateSandboxOptions {
   sandboxId?: string;
@@ -32,20 +31,10 @@ export interface SandboxUsage {
   readonly running: boolean;
 }
 
-export interface NativeShell {
-  exec(
-    command: string,
-    options?: { cwd?: string; env?: Record<string, string>; timeoutSeconds?: number },
-  ): Effect.Effect<SandboxCommandResult, SandboxError>;
-  writeFile(path: string, contents: string): Effect.Effect<void, SandboxError>;
-  removeDirectory(path: string): Effect.Effect<void, SandboxError>;
-}
-
 export interface SandboxHandle {
   readonly id: string;
   readonly name: string | undefined;
   readonly labels: Readonly<Record<string, string>>;
-  readonly nativeShell: NativeShell;
   readonly keepAlive: Effect.Effect<void, SandboxError>;
   readonly attach: Effect.Effect<SdkSandboxHandle, SandboxError>;
 }

@@ -21,7 +21,7 @@ Boat's stock image runs an X session on `:0` (Xorg, openbox, Chrome) with `xdoto
 
 ### 4. The terminal is one loopback ttyd behind a hosted port
 - `projectActions.getTerminalPreview` starts ttyd 1.7.7 (downloaded and checksum-verified on first use) on port 7681 bound to `lo` with `--url-arg`, then hosts the port through `POST /sandboxes/{id}/host` with `localhost: true` (`packages/backend/convex/lib/sandboxPreviews.ts`). Binding to loopback keeps the shell off the VM's public IP.
-- The web terminal connects xterm.js straight to `wss://…/ws?_token=…&arg=<directory>`. ttyd starts a fresh login shell per connection that `cd`s into the `arg` directory and sources the project environment, so each tab is its own shell. Boat's hosted-port token does not expire, so the client only reconnects when the socket closes.
+- The web terminal connects xterm.js straight to `wss://…/ws?_token=…&arg=<directory>`. ttyd starts a fresh login shell per connection that `cd`s into the `arg` directory and sources the project environment, so each tab is its own shell. Boat's hosted-port token does not expire and is returned again on every open, so the client only reconnects when the socket closes or the user asks, keyed by the reconnect attempt rather than the URL. The token is a bearer credential for that one port: it reaches only the project's owner, like the signed preview URLs it replaced, but it does not expire, so treat a leaked terminal URL like a leaked shell. An open terminal or desktop keeps the sandbox awake through `refreshDesktopActivity` every minute, on web and mobile.
 
 ## Consequences
 

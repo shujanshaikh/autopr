@@ -18,13 +18,11 @@ export {
   SandboxRateLimited,
   SandboxRefused,
   SandboxRuntimeNotStartedError,
-  SandboxStateChangeInProgress,
   SandboxTimeout,
 } from "./errors";
 export { runSandboxCommand, type SandboxCommandResult } from "./execute";
 export type {
   CreateSandboxOptions,
-  NativeShell,
   NewSandboxOptions,
   SandboxHandle,
   SandboxRuntimeStatus,

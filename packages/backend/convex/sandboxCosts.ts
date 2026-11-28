@@ -163,6 +163,7 @@ export const markPendingFinalizationInternal = internalMutation({
     sandboxName: v.optional(v.string()),
     repoFullName: v.optional(v.string()),
     sandboxCreatedAt: v.number(),
+    latestTotalPrice: v.optional(v.number()),
   },
   returns: v.null(),
   handler: async (ctx, args) => {
@@ -179,6 +180,7 @@ export const markPendingFinalizationInternal = internalMutation({
         sandboxName: args.sandboxName,
         repoFullName: args.repoFullName,
         status: "pending_finalization",
+        latestTotalPrice: args.latestTotalPrice,
         sandboxCreatedAt: args.sandboxCreatedAt,
         deletedAt: now,
         finalizationAttempts: 0,
@@ -191,6 +193,7 @@ export const markPendingFinalizationInternal = internalMutation({
     if (row.status === "finalized") return null;
     await ctx.db.patch(row._id, {
       status: "pending_finalization",
+      latestTotalPrice: args.latestTotalPrice ?? row.latestTotalPrice,
       deletedAt: row.deletedAt ?? now,
       nextSyncAt: now + FINALIZATION_DELAYS_MS[0],
       updatedAt: now,

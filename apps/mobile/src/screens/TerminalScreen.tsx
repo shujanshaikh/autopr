@@ -25,6 +25,7 @@ const WebView = TurboModuleRegistry.get("RNCWebViewModule")
   : undefined;
 
 const TERMINAL_OPEN_TIMEOUT_MS = 30_000;
+const SANDBOX_HEARTBEAT_MS = 60_000;
 
 function terminalPageUrl(websocketUrl: string) {
   const url = new URL(websocketUrl);
@@ -37,6 +38,7 @@ export function TerminalScreen({ route }: Props) {
   const { projectId, threadId, title } = route.params;
   const theme = useAppTheme();
   const getTerminalPreview = useAction(api.projectActions.getTerminalPreview);
+  const refreshActivity = useAction(api.projectActions.refreshDesktopActivity);
   const [previewUrl, setPreviewUrl] = useState<string>();
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string>();
@@ -51,6 +53,14 @@ export function TerminalScreen({ route }: Props) {
       return undefined;
     }
   }, [previewUrl]);
+
+  useEffect(() => {
+    if (!previewUrl) return;
+    const timer = setInterval(() => {
+      void refreshActivity({ projectId, threadId }).catch(() => undefined);
+    }, SANDBOX_HEARTBEAT_MS);
+    return () => clearInterval(timer);
+  }, [previewUrl, projectId, refreshActivity, threadId]);
 
   const reconnect = useCallback(() => {
     setPreviewUrl(undefined);

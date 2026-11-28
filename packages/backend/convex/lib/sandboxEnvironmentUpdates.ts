@@ -12,7 +12,6 @@ import {
 import { Clock, Context, Effect, Layer } from "effect";
 
 import { internal } from "../_generated/api";
-import type { SandboxEnvironment } from "../projects";
 import { type ActionContext, runMutation } from "./action";
 import { ClientError, type ConvexFailure } from "./errors";
 import { ENV_NAME_PATTERN, MAX_ENV_IMPORT_COUNT } from "./sandboxEnvironment";
@@ -59,31 +58,36 @@ export class SandboxEnvironmentUpdates extends Context.Service<SandboxEnvironmen
     const session = (sandboxId: string) =>
       Effect.map(sandboxes.connect({ sandboxId }), ({ sandbox, sdk }): SandboxSession => ({ sandbox, sdk, workDir: SANDBOX_HOME }));
 
-    const update = <A>(
+    const syncRunningThreadMachine = (machine: { threadId: string; sandboxId: string }, values: SandboxEnvironmentValues, version: string) =>
+      sandboxes.inspect(machine.sandboxId).pipe(
+        Effect.flatMap((sandbox) => Effect.flatMap(sandbox.attach, (sdk) =>
+          writeSandboxEnvironment({ sandbox, sdk, workDir: SANDBOX_HOME }, values))),
+        Effect.andThen(runMutation(internal.threads.recordThreadMachineEnvironmentInternal, { ...machine, version })),
+        Effect.catchReason("SandboxError", "SandboxRuntimeNotStartedError", () => Effect.void),
+        Effect.catch((error) => Effect.logWarning("Could not update a thread machine's environment", machine.sandboxId, error)),
+      );
+
+    const update = (
       authorId: string,
       projectId: string,
-      change: (values: SandboxEnvironmentValues, project: SandboxEnvironment) => {
-        values: SandboxEnvironmentValues;
-        record: Effect.Effect<A, ConvexFailure, ActionContext>;
-      },
+      change: (values: SandboxEnvironmentValues) => SandboxEnvironmentValues,
+      record: Effect.Effect<string, ConvexFailure, ActionContext>,
     ) => {
       const lockArgs = { authorId, projectId, operationId: crypto.randomUUID() };
       return Effect.acquireUseRelease(
         runMutation(internal.projects.acquireSandboxEnvironmentUpdateInternal, lockArgs),
         Effect.fnUntraced(function* (project) {
           const machine = yield* session(project.sandboxId);
-          const next = change(yield* readSandboxEnvironment(machine), project);
+          const values = change(yield* readSandboxEnvironment(machine));
           if (!(yield* runMutation(internal.projects.renewSandboxEnvironmentUpdateInternal, lockArgs))) {
             return yield* lockLost();
           }
-          yield* writeSandboxEnvironment(machine, next.values);
-          const result = yield* next.record;
-          yield* Effect.forEach(project.threadSandboxIds, (sandboxId) =>
-            session(sandboxId).pipe(
-              Effect.flatMap((thread) => writeSandboxEnvironment(thread, next.values)),
-              Effect.catch((error) => Effect.logWarning("Could not update a thread machine's environment", sandboxId, error)),
-            ), { concurrency: 4, discard: true });
-          return result;
+          yield* writeSandboxEnvironment(machine, values);
+          const version = yield* record;
+          yield* Effect.forEach(project.threadMachines, (thread) => syncRunningThreadMachine(thread, values, version), {
+            concurrency: 4,
+            discard: true,
+          });
         }),
         () => runMutation(internal.projects.releaseSandboxEnvironmentUpdateInternal, lockArgs).pipe(
           Effect.catch((error) => Effect.logWarning("Failed to release the sandbox environment lock", error)),
@@ -113,14 +117,17 @@ export class SandboxEnvironmentUpdates extends Context.Service<SandboxEnvironmen
         return yield* new ClientError({ code: "DUPLICATE_ENV_NAMES", message: "Each imported variable name must be unique." });
       }
       const updatedAt = yield* Clock.currentTimeMillis;
-      return yield* update(authorId, projectId, (values) => ({
-        values: { ...values, ...Object.fromEntries(entries.map((entry) => [entry.envName, entry.value])) },
-        record: runMutation(internal.projects.upsertSandboxEnvironmentVariablesInternal, {
+      yield* update(
+        authorId,
+        projectId,
+        (values) => ({ ...values, ...Object.fromEntries(entries.map((entry) => [entry.envName, entry.value])) }),
+        runMutation(internal.projects.upsertSandboxEnvironmentVariablesInternal, {
           authorId,
           projectId,
           variables: entries.map(({ envName }) => ({ envName, updatedAt })),
-        }).pipe(Effect.as({ importedCount: entries.length })),
-      }));
+        }),
+      );
+      return { importedCount: entries.length };
     });
 
     const remove = Effect.fn("SandboxEnvironmentUpdates.remove")(function* (
@@ -128,15 +135,17 @@ export class SandboxEnvironmentUpdates extends Context.Service<SandboxEnvironmen
       projectId: string,
       envName: string,
     ) {
-      return yield* update(authorId, projectId, (values) => ({
-        values: Object.fromEntries(Object.entries(values).filter(([name]) => name !== envName)),
-        record: runMutation(internal.projects.removeSandboxEnvironmentVariableInternal, { authorId, projectId, envName }),
-      }));
+      yield* update(
+        authorId,
+        projectId,
+        (values) => Object.fromEntries(Object.entries(values).filter(([name]) => name !== envName)),
+        runMutation(internal.projects.removeSandboxEnvironmentVariableInternal, { authorId, projectId, envName }),
+      );
+      return null;
     });
 
     const copy = Effect.fn("SandboxEnvironmentUpdates.copy")(function* (fromSandboxId: string, to: SandboxSession) {
-      const values = yield* readSandboxEnvironment(yield* session(fromSandboxId));
-      if (Object.keys(values).length > 0) yield* writeSandboxEnvironment(to, values);
+      yield* writeSandboxEnvironment(to, yield* readSandboxEnvironment(yield* session(fromSandboxId)));
     });
 
     return SandboxEnvironmentUpdates.of({ import: importEntries, remove, copy });

@@ -9,7 +9,7 @@ import { action } from "./_generated/server";
 import { currentUserId, runMutation, runQuery } from "./lib/action";
 import { errorMessage, reportAs, ClientError } from "./lib/errors";
 import { runNodeAction } from "./lib/nodeRuntime";
-import { deleteThreadMachine, markSandboxDeleted } from "./lib/projectSandbox";
+import { deleteSandbox } from "./lib/projectSandbox";
 import { SandboxEnvironmentUpdates } from "./lib/sandboxEnvironmentUpdates";
 import { isExpectedAutoprSandbox } from "./lib/sandboxIdentity";
 import { type DesktopPreview, SandboxPreviews, type TerminalPreview } from "./lib/sandboxPreviews";
@@ -102,7 +102,7 @@ export const forgetMissingThreadMachine = action({
       reportAs("SANDBOX_STATUS_FAILED", { all: true }),
     );
     if (!isMissingSandbox(status.rawState)) return false;
-    yield* deleteThreadMachine(machine, { alreadyDeleting: true }).pipe(reportAs("SANDBOX_DELETE_FAILED", { all: true }));
+    yield* deleteSandbox(machine, { alreadyDeleting: true }).pipe(reportAs("SANDBOX_DELETE_FAILED", { all: true }));
     return yield* runMutation(internal.threads.markThreadMachineDeletedInternal, { threadId: args.threadId, sandboxId: machine.sandboxId });
   })),
 });
@@ -280,21 +280,19 @@ export const removeWithSandbox = action({
     const project = yield* runQuery(internal.projects.getForRemovalInternal, { authorId, projectId: args.projectId });
 
     for (const machine of project.threadMachines) {
-      yield* deleteThreadMachine({ ...machine, authorId, projectId: project.projectId, repoFullName: project.repoFullName }).pipe(
+      yield* deleteSandbox({ ...machine, authorId, projectId: project.projectId, repoFullName: project.repoFullName }).pipe(
         reportAs("SANDBOX_DELETE_FAILED", { all: true }),
       );
     }
     if (project.sandboxId) {
-      const sandboxId = project.sandboxId;
-      yield* markSandboxDeleted({
+      yield* deleteSandbox({
         authorId,
         projectId: project.projectId,
-        sandboxId,
+        sandboxId: project.sandboxId,
         sandboxName: project.sandboxName,
         repoFullName: project.repoFullName,
         sandboxCreatedAt: project.createdAt,
-      });
-      yield* Sandboxes.use((sandboxes) => sandboxes.delete(sandboxId)).pipe(reportAs("SANDBOX_DELETE_FAILED", { all: true }));
+      }).pipe(reportAs("SANDBOX_DELETE_FAILED", { all: true }));
     }
 
     const snapshot = yield* runMutation(internal.projects.removeInternal, { authorId, projectId: args.projectId });

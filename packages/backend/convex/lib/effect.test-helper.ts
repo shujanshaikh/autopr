@@ -54,11 +54,6 @@ export function fakeHandle(options: { id?: string; name?: string; labels?: Recor
     id: options.id ?? "sandbox-1",
     name: options.name,
     labels: options.labels ?? {},
-    nativeShell: {
-      exec: () => notFaked("exec"),
-      writeFile: () => notFaked("writeFile"),
-      removeDirectory: () => notFaked("removeDirectory"),
-    },
     keepAlive: Effect.void,
     attach: notFaked("attach"),
   } satisfies SandboxHandle;

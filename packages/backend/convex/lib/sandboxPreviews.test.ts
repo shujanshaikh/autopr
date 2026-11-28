@@ -35,10 +35,10 @@ describe("desktop previews", () => {
   });
 
   it.effect("keeps an open viewer's sandbox awake", () => {
-    const { layer, keepAlive } = setup(ok);
+    const { layer, start } = setup(ok);
     return Effect.gen(function* () {
       yield* SandboxPreviews.use((previews) => previews.refreshActivity({ sandboxId: "sandbox-1" }));
-      expect(keepAlive).toHaveBeenCalledTimes(1);
+      expect(start).toHaveBeenCalledExactlyOnceWith("sandbox-1");
     }).pipe(Effect.provide(layer));
   });
 });

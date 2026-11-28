@@ -7,7 +7,6 @@ import { SandboxError, SandboxProviderFailure, SandboxRuntimeNotStartedError, Sa
 import type { SandboxHandle, SandboxStatus, SandboxUsage, SdkSandboxHandle } from "./handle";
 import { SANDBOX_IDLE_MINUTES } from "./repo-path";
 import { bashProvider, sdkCall } from "./sdk-attach";
-import { COMMAND_TIMEOUT_EXIT_CODE } from "./shell";
 
 export const SANDBOX_IDLE_SECONDS = SANDBOX_IDLE_MINUTES * 60;
 
@@ -22,7 +21,7 @@ export const BoatSandbox = Schema.Struct({
   name: LenientOptional(Schema.String),
   state: LenientOptional(Schema.String),
   labels: LenientOptional(Schema.Record(Schema.String, Schema.String)),
-  snapshotAvailable: LenientOptional(Schema.Boolean),
+  snapshotCompletedAt: LenientOptional(Schema.String),
   stop: LenientOptional(Schema.Struct({ status: LenientOptional(Schema.String) })),
 });
 export type BoatSandbox = typeof BoatSandbox.Type;
@@ -175,25 +174,30 @@ export const stopBoatSandbox = Effect.fnUntraced(function* (sandboxId: string) {
   );
 });
 
+const runningOrDestroyed = Effect.fnUntraced(function* (response: unknown, sourceId: string | undefined, what: string) {
+  const api = yield* BoatApi;
+  const { sandbox } = yield* decode(SandboxResponse, sourceId, what)(response);
+  return yield* waitUntilRunning(sandbox.id).pipe(Effect.onError(() => api.destroy(sandbox.id).pipe(Effect.ignore)));
+});
+
 export const createBoatSandbox = Effect.fnUntraced(function* (body: Record<string, unknown>) {
   const api = yield* BoatApi;
   const response = yield* api.request("POST", "/sandboxes", {
     body: { noEnv: true, snapshots: true, ttlSeconds: SANDBOX_IDLE_SECONDS, ...body },
   });
-  const { sandbox } = yield* decode(SandboxResponse, undefined, "create")(response);
-  return yield* waitUntilRunning(sandbox.id);
+  return yield* runningOrDestroyed(response, undefined, "create");
 });
 
 export const forkBoatSandbox = Effect.fnUntraced(function* (sandboxId: string) {
   const api = yield* BoatApi;
-  yield* waitFor(sandboxId, (sandbox) => sandbox.snapshotAvailable === true, () =>
-    "Boat has not taken the sandbox's first snapshot, so it cannot fork it yet.");
+  const requestedAt = yield* Clock.currentTimeMillis;
+  yield* waitFor(sandboxId, (sandbox) => Date.parse(sandbox.snapshotCompletedAt ?? "") >= requestedAt, () =>
+    "Boat did not snapshot the sandbox in time, so it cannot fork it with the latest changes.");
   const response = yield* api.request("POST", "/sandboxes/{sandboxId}/fork", {
     sandboxId,
     body: { noEnv: true, ttlSeconds: SANDBOX_IDLE_SECONDS },
   });
-  const { sandbox } = yield* decode(SandboxResponse, sandboxId, "fork")(response);
-  return yield* waitUntilRunning(sandbox.id);
+  return yield* runningOrDestroyed(response, sandboxId, "fork");
 });
 
 export const saveBoatSnapshot = Effect.fnUntraced(function* (sandboxId: string, name: string) {
@@ -210,9 +214,13 @@ export const saveBoatSnapshot = Effect.fnUntraced(function* (sandboxId: string, 
     schedule: Schedule.spaced(LIFECYCLE_POLL_MS * 2),
   }));
   if (snapshot.status === "ready") return name;
-  return yield* timedOut(sandboxId, snapshot.status === "failed"
-    ? `Boat could not save the snapshot: ${snapshot.error ?? "unknown error"}`
-    : "Boat did not finish saving the snapshot in time.");
+  if (snapshot.status === "failed") {
+    return yield* new SandboxError({
+      sandboxId,
+      reason: new SandboxProviderFailure({ message: `Boat could not save the snapshot: ${snapshot.error ?? "unknown error"}` }),
+    });
+  }
+  return yield* timedOut(sandboxId, "Boat did not finish saving the snapshot in time.");
 });
 
 export const boatDesktopUrl = Effect.fnUntraced(function* (sandboxId: string) {
@@ -248,21 +256,6 @@ export function boatHandle(api: BoatApi["Service"], box: SdkSandboxHandle, sandb
     id: box.id,
     name: sandbox.name,
     labels: sandbox.labels ?? box.labels,
-    nativeShell: {
-      exec: (command, options = {}) =>
-        sdkCall(box.id, () => box.run(command, {
-          cwd: options.cwd,
-          env: options.env,
-          timeoutMs: options.timeoutSeconds ? options.timeoutSeconds * 1_000 : undefined,
-        })).pipe(Effect.map((result) => ({
-          exitCode: result.exitCode ?? COMMAND_TIMEOUT_EXIT_CODE,
-          stdout: result.stdout,
-          stderr: result.stderr,
-          output: result.output,
-        }))),
-      writeFile: (path, contents) => sdkCall(box.id, () => box.files.write(path, contents)),
-      removeDirectory: (path) => sdkCall(box.id, () => box.files.remove(path, { recursive: true })),
-    },
     keepAlive: api.request("PATCH", "/sandboxes/{sandboxId}", {
       sandboxId: box.id,
       body: { ttlSeconds: SANDBOX_IDLE_SECONDS },

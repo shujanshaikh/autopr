@@ -330,7 +330,7 @@ export const stopRecording = Effect.fnUntraced(function* (session: SandboxSessio
     `pid="$(cat '${files.video}.pid')"`,
     'kill -INT "$pid" 2>/dev/null || true',
     'for _ in $(seq 1 100); do kill -0 "$pid" 2>/dev/null || break; sleep 0.1; done',
-    '! kill -0 "$pid" 2>/dev/null',
+    'if kill -0 "$pid" 2>/dev/null; then echo "ffmpeg is still finishing the video; stop the recording again." >&2; exit 1; fi',
     `rm -f '${files.video}.pid'`,
     `test -s '${files.video}'`,
     `stat -c %s '${files.video}'`,

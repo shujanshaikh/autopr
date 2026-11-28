@@ -25,11 +25,6 @@ export class SandboxRateLimited extends Schema.TaggedError<SandboxRateLimited>()
   cause: Schema.optional(Schema.Defect()),
 }) {}
 
-export class SandboxStateChangeInProgress extends Schema.TaggedError<SandboxStateChangeInProgress>()(
-  "SandboxStateChangeInProgress",
-  { message: Schema.String, cause: Schema.optional(Schema.Defect()) },
-) {}
-
 export class SandboxTimeout extends Schema.TaggedError<SandboxTimeout>()("SandboxTimeout", {
   message: Schema.String,
   cause: Schema.optional(Schema.Defect()),
@@ -47,7 +42,6 @@ export class SandboxProviderFailure extends Schema.TaggedError<SandboxProviderFa
 export const SandboxErrorReason = Schema.Union([
   SandboxNotFound,
   SandboxRateLimited,
-  SandboxStateChangeInProgress,
   SandboxRuntimeNotStartedError,
   SandboxTimeout,
   SandboxRefused,

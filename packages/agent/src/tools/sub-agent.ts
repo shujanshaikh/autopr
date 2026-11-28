@@ -5,6 +5,7 @@ import type { AgentToolName } from "@autopr/shared/agent-contract";
 import { TrimmedText } from "../internal/schema";
 import type { SandboxError } from "../sandbox/errors";
 import { runSandboxCommand } from "../sandbox/execute";
+import { keepSandboxAwake } from "../sandbox/keep-awake";
 import type { SandboxSession } from "../sandbox/handle";
 import { Sandboxes } from "../sandbox/sandboxes";
 import { sdkCall } from "../sandbox/sdk-attach";
@@ -93,6 +94,7 @@ export const runOnForkedMachine = Effect.fn("runOnForkedMachine")(function* (
     ),
   );
 
+  yield* keepSandboxAwake(machine);
   const sdk = yield* machine.attach.pipe(Effect.mapError(onMachine("Could not connect to the sub-agent machine")));
   const session: SandboxSession = { sandbox: machine, sdk, workDir: parent.workDir };
   const [head] = lines(yield* git(session, "Could not check out a clean workspace", RESET_COMMAND));

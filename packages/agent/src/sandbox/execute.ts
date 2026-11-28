@@ -14,7 +14,7 @@ export interface SandboxCommandResult {
   timeout?: number;
 }
 
-const ENV_NAME_PATTERN = /^[A-Za-z_][A-Za-z0-9_]*$/;
+export const ENV_NAME_PATTERN = /^[A-Za-z_][A-Za-z0-9_]*$/;
 
 export function prependEnvExports(command: string, env?: Record<string, string>): string | undefined {
   const entries = Object.entries(env ?? {});

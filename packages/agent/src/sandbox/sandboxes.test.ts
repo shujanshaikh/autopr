@@ -1,5 +1,5 @@
 import { assert, describe, expect, it } from "@effect/vitest";
-import { Effect, Fiber, Layer } from "effect";
+import { Clock, Effect, Fiber, Layer } from "effect";
 import { vi } from "vite-plus/test";
 
 import { advance } from "../test/sandboxes";
@@ -19,6 +19,7 @@ function fakeBoat(initial: Record<string, { state: string; labels?: Record<strin
   let created = 0;
   let snapshotReads: string[] = ["saving", "ready"];
   let failConnect = false;
+  let bootState = "idle";
   const snapshotReadsLeft = new Map<string, number>();
 
   const notFound = (sandboxId?: string) =>
@@ -32,7 +33,7 @@ function fakeBoat(initial: Record<string, { state: string; labels?: Record<strin
       created += 1;
       const sandbox = { id: `boat-${created}`, name: typeof body.name === "string" ? body.name : "", state: "provisioned", labels: body.labels as Record<string, string> };
       sandboxes.set(sandbox.id, sandbox);
-      reads.set(sandbox.id, ["idle"]);
+      reads.set(sandbox.id, [bootState]);
       return Effect.succeed({ sandbox });
     }
     if (method === "POST" && path === "/sandboxes/{sandboxId}/fork") {
@@ -53,7 +54,9 @@ function fakeBoat(initial: Record<string, { state: string; labels?: Record<strin
       if (next) sandbox.state = next;
       const pending = snapshotReadsLeft.get(id) ?? 0;
       snapshotReadsLeft.set(id, pending - 1);
-      return Effect.succeed({ sandbox: { ...sandbox, snapshotAvailable: pending <= 0 } });
+      return Effect.map(Clock.currentTimeMillis, (now) => ({
+        sandbox: { ...sandbox, snapshotCompletedAt: new Date(pending <= 0 ? now : now - 60_000).toISOString() },
+      }));
     }
     if (method === "POST" && path === "/sandboxes/{sandboxId}/resume") {
       sandbox.state = "provisioning";
@@ -98,6 +101,9 @@ function fakeBoat(initial: Record<string, { state: string; labels?: Record<strin
     failConnect: () => {
       failConnect = true;
     },
+    failBoot: () => {
+      bootState = "error";
+    },
     snapshotsAfter: (sandboxId: string, reads: number) => {
       snapshotReadsLeft.set(sandboxId, reads);
     },
@@ -133,6 +139,17 @@ describe("Sandboxes on Boat", () => {
       const error = yield* Effect.flip(Sandboxes.use((sandboxes) => sandboxes.create({})));
       assert.strictEqual(error.message, "no route");
       expect(boat.destroyed).toEqual(["boat-1"]);
+    }).pipe(Effect.provide(boat.layer));
+  });
+
+  it.effect("deletes a new sandbox that never starts", () => {
+    const boat = fakeBoat();
+    boat.failBoot();
+    return Effect.gen(function* () {
+      const error = yield* Effect.flip(Sandboxes.use((sandboxes) => sandboxes.create({})));
+      assert.strictEqual(error.reason._tag, "SandboxRuntimeNotStartedError");
+      expect(boat.destroyed).toEqual(["boat-1"]);
+      expect(boat.connects).toEqual([]);
     }).pipe(Effect.provide(boat.layer));
   });
 
@@ -215,7 +232,7 @@ describe("Sandboxes on Boat", () => {
     }).pipe(Effect.provide(boat.layer));
   });
 
-  it.effect("forks a machine once Boat has snapshotted it, and hosts ports", () => {
+  it.effect("forks a machine only from a snapshot taken after the fork was asked for, and hosts ports", () => {
     const boat = fakeBoat({ "boat-a": { state: "idle" } });
     boat.snapshotsAfter("boat-a", 2);
     return Effect.gen(function* () {

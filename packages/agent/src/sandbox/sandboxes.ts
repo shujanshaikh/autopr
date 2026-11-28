@@ -18,7 +18,7 @@ import {
   startBoatSandbox,
   stopBoatSandbox,
 } from "./boat";
-import { underlyingFailure, SandboxError, SandboxProviderFailure, SandboxRuntimeNotStartedError } from "./errors";
+import { SandboxError, SandboxRuntimeNotStartedError } from "./errors";
 import type {
   CreateSandboxOptions,
   SandboxHandle,
@@ -62,38 +62,18 @@ export class Sandboxes extends Context.Service<Sandboxes, {
 
     const start = (sandboxId: string) => withApi(startBoatSandbox(sandboxId)).pipe(Effect.flatMap(handle));
 
+    const handleOrDestroy = (sandbox: BoatSandbox) =>
+      handle(sandbox).pipe(Effect.onError(() => api.destroy(sandbox.id).pipe(Effect.ignore)));
+
     const create = (options: CreateSandboxOptions) =>
       options.sandboxId
         ? start(options.sandboxId)
         : withApi(createBoatSandbox({ name: options.name, labels: options.labels, from: options.snapshot })).pipe(
-          Effect.flatMap((sandbox) => handle(sandbox).pipe(Effect.onError(() => api.destroy(sandbox.id).pipe(Effect.ignore)))),
+          Effect.flatMap(handleOrDestroy),
         );
 
-    const attach = Effect.fnUntraced(function* (options: CreateSandboxOptions) {
-      const sandbox = yield* create(options);
-      const attached = yield* sandbox.attach.pipe(
-        Effect.onInterrupt(() => options.sandboxId ? Effect.void : api.destroy(sandbox.id).pipe(Effect.ignore)),
-        Effect.catch((error) => {
-          if (options.sandboxId) return Effect.fail(error);
-          return api.destroy(sandbox.id).pipe(
-            Effect.matchEffect({
-              onSuccess: () => Effect.fail(error),
-              onFailure: (cleanup) => Effect.fail(new SandboxError({
-                sandboxId: sandbox.id,
-                reason: new SandboxProviderFailure({
-                  message: "Sandbox SDK connection failed and cleanup did not complete.",
-                  cause: new AggregateError(
-                    [underlyingFailure(error), underlyingFailure(cleanup)],
-                    "Sandbox SDK connection failed and cleanup did not complete.",
-                  ),
-                }),
-              })),
-            }),
-          );
-        }),
-      );
-      return { sandbox, sdk: attached } satisfies SandboxConnection;
-    });
+    const attach = (options: CreateSandboxOptions) =>
+      Effect.flatMap(create(options), (sandbox) => Effect.map(sandbox.attach, (sdk): SandboxConnection => ({ sandbox, sdk })));
 
     const connections = yield* Cache.makeWith(({ payload }: Keyed<CreateSandboxOptions>) => attach(payload), {
       capacity: CACHE_CAPACITY,
@@ -128,7 +108,7 @@ export class Sandboxes extends Context.Service<Sandboxes, {
 
     return Sandboxes.of({
       create: (options) => create(options).pipe(Effect.withSpan("Sandboxes.create")),
-      fork: (sandboxId) => withApi(forkBoatSandbox(sandboxId)).pipe(Effect.flatMap(handle), Effect.withSpan("Sandboxes.fork")),
+      fork: (sandboxId) => withApi(forkBoatSandbox(sandboxId)).pipe(Effect.flatMap(handleOrDestroy), Effect.withSpan("Sandboxes.fork")),
       snapshot: (sandboxId, name) => withApi(saveBoatSnapshot(sandboxId, name)).pipe(Effect.withSpan("Sandboxes.snapshot")),
       deleteSnapshot: (name) =>
         api.request("DELETE", "/saved-snapshots/{name}", { params: { name } }).pipe(

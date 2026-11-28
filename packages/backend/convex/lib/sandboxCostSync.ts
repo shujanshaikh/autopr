@@ -26,7 +26,7 @@ export class SandboxCostSync extends Context.Service<SandboxCostSync, {
           Effect.catchReason("SandboxError", "SandboxNotFound", () => Effect.succeedNone),
         );
         yield* runMutation(internal.sandboxCosts.recordSyncSuccessInternal, Option.match(usage, {
-          onSome: ({ dollars }) => ({ sandboxId, totalPrice: dollars, finalize }),
+          onSome: ({ dollars }) => ({ sandboxId, totalPrice: dollars, finalize: false }),
           onNone: () => ({ sandboxId, totalPrice: row.latestTotalPrice ?? 0, finalize: true }),
         }));
         return true;

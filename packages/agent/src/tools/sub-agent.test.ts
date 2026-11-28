@@ -110,7 +110,12 @@ function machines(options: { apply?: RunResult; diff?: string } = {}) {
     }),
     files: { write: vi.fn(async (_path: string, _data: Uint8Array) => void events.push("parent:write")) },
   };
-  const fork: SandboxHandle = fakeHandle({ id: "fork-1", attach: Effect.succeed(forkSdk as unknown as SdkSandboxHandle) });
+  const keepAlive = vi.fn(() => Effect.void);
+  const fork: SandboxHandle = fakeHandle({
+    id: "fork-1",
+    attach: Effect.succeed(forkSdk as unknown as SdkSandboxHandle),
+    keepAlive: Effect.suspend(keepAlive),
+  });
   const parent = fakeSession(parentSdk as unknown as Partial<SdkSandboxHandle>, { handle: fakeHandle({ id: "parent-1" }) });
   const deleted: string[] = [];
   const layer = sandboxesWithSession(parent, {
@@ -123,7 +128,7 @@ function machines(options: { apply?: RunResult; diff?: string } = {}) {
       deleted.push(sandboxId);
     }),
   });
-  return { events, patch, forkSdk, parentSdk, parent, deleted, layer };
+  return { events, patch, forkSdk, parentSdk, parent, deleted, layer, keepAlive };
 }
 
 const write = (parent: SandboxSession, run: (session: SandboxSession) => Effect.Effect<SubAgentRunResult, SubAgentError>) =>
@@ -146,6 +151,7 @@ describe("runOnForkedMachine", () => {
       expect(setup.forkSdk.run.mock.calls[1]![0]).toContain("git diff --cached --binary 'abc123' > '/tmp/autopr-sub-agent-fork-1.patch'");
       expect(setup.parentSdk.files.write).toHaveBeenCalledWith("/tmp/autopr-sub-agent-fork-1.patch", setup.patch);
       expect(setup.deleted).toEqual(["fork-1"]);
+      expect(setup.keepAlive).toHaveBeenCalled();
     }).pipe(Effect.provide(setup.layer));
   });
 

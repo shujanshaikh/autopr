@@ -112,7 +112,7 @@ export class SandboxPreviews extends Context.Service<SandboxPreviews, {
     });
 
     const refreshActivity = Effect.fn("SandboxPreviews.refreshActivity")(function* (project: ProjectSandbox) {
-      yield* (yield* sandboxes.start(project.sandboxId)).keepAlive;
+      yield* sandboxes.start(project.sandboxId);
     });
 
     return SandboxPreviews.of({ desktop, terminal, refreshActivity });

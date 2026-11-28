@@ -28,11 +28,10 @@ describe("idle thread machine cleanup", () => {
     yield* run;
     expect(mutationNames(ctx)).toEqual([
       "threads:claimIdleThreadMachineDeletionInternal",
-      "sandboxCosts:markPendingFinalizationInternal",
       "threads:deferIdleThreadMachineDeletionInternal",
     ]);
     const firstClaim = ctx.runMutation.mock.calls[0]?.[1];
-    expect(ctx.runMutation.mock.calls[2]?.[1]).toMatchObject({
+    expect(ctx.runMutation.mock.calls[1]?.[1]).toMatchObject({
       sandboxId: machine.sandboxId, attemptId: firstClaim?.attemptId,
     });
 

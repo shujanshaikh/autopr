@@ -10,5 +10,5 @@ export const keepSandboxAwake = (sandbox: SandboxHandle) =>
     Effect.timeout(SANDBOX_KEEP_AWAKE_DEADLINE),
     Effect.catch((error) => Effect.logWarning("Could not keep the sandbox awake", error)),
     Effect.repeat(Schedule.spaced(SANDBOX_KEEP_AWAKE_INTERVAL)),
-    Effect.forkScoped,
+    Effect.forkScoped({ startImmediately: true }),
   );

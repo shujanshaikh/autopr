@@ -1,6 +1,7 @@
 import { Effect, Schema } from "effect";
 
 import { SandboxError, SandboxProviderFailure } from "./errors";
+import { ENV_NAME_PATTERN } from "./execute";
 import type { SandboxSession } from "./handle";
 import { SANDBOX_HOME } from "./repo-path";
 import { sdkCall } from "./sdk-attach";
@@ -17,14 +18,16 @@ export const readSandboxEnvironment = Effect.fnUntraced(function* (session: Sand
   const { sdk, sandbox } = session;
   if (!(yield* sdkCall(sandbox.id, () => sdk.files.exists(SANDBOX_ENV_VALUES)))) return {};
   const raw = yield* sdkCall(sandbox.id, () => sdk.files.read(SANDBOX_ENV_VALUES));
-  return yield* decodeValues(raw).pipe(Effect.mapError(() => new SandboxError({
+  const values = yield* decodeValues(raw).pipe(Effect.mapError(() => new SandboxError({
     sandboxId: sandbox.id,
     reason: new SandboxProviderFailure({ message: "The sandbox environment file is not valid JSON." }),
   })));
+  return Object.fromEntries(Object.entries(values).filter(([name]) => ENV_NAME_PATTERN.test(name)));
 });
 
 export function sandboxEnvironmentScript(values: SandboxEnvironmentValues) {
   return Object.entries(values)
+    .filter(([name]) => ENV_NAME_PATTERN.test(name))
     .sort(([left], [right]) => left.localeCompare(right))
     .map(([name, value]) => `export ${name}=${shellQuote(value)}\n`)
     .join("");

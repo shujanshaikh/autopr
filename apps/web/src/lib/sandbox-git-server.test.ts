@@ -60,11 +60,6 @@ function fakeSandbox(reply: (command: string) => Reply = () => ({})) {
     id: "sandbox-1",
     name: undefined,
     labels: {},
-    nativeShell: {
-      exec: (command, options) => Effect.sync(() => answer(command, options?.cwd ?? "/")),
-      writeFile: (path, contents) => Effect.promise(() => sdk.files.write(path, contents)),
-      removeDirectory: (path) => Effect.promise(() => sdk.files.remove(path, { recursive: true })),
-    },
     keepAlive: Effect.void,
     attach: Effect.succeed(sdk),
   });

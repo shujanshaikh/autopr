@@ -120,6 +120,31 @@ describe("thread machine provisioning", () => {
     expect(mutationNames(ctx)).toEqual([]);
   }));
 
+  it.effect("brings a ready machine's environment up to date once, only when the project's variables changed", () => Effect.gen(function* () {
+    const variables = [{ envName: "API_KEY", updatedAt: 2 }];
+    const connect = () => Effect.succeed({ sandbox: machineHandle, sdk: {} as never });
+    const ready = { ...machine, worktreeStatus: "ready", headSha: "abc123" };
+    const stale = setup(ok, { ...ready, sandboxEnvironmentVersion: "API_KEY:1" }, {
+      project: { sandboxEnvironmentVariables: variables },
+      sandboxes: { connect },
+    });
+    const current = setup(ok, { ...ready, sandboxEnvironmentVersion: "API_KEY:2" }, {
+      project: { sandboxEnvironmentVariables: variables },
+      sandboxes: { connect },
+    });
+
+    expect(yield* provision(stale.layer)).toMatchObject({ status: "ready" });
+    expect(stale.copy).toHaveBeenCalledWith("sandbox-1", expect.objectContaining({ sandbox: machineHandle }));
+    expect(mutationArgs(stale.ctx, "threads:recordThreadMachineEnvironmentInternal")).toEqual({
+      threadId: "thread-1",
+      sandboxId: "thread-sandbox-1",
+      version: "API_KEY:2",
+    });
+
+    yield* provision(current.layer);
+    expect(current.copy).not.toHaveBeenCalled();
+  }));
+
   it.effect("deletes the new machine and stops its cost row when the thread can no longer record it", () => Effect.gen(function* () {
     const remove = vi.fn(() => Effect.void);
     const { ctx, layer } = setup(ok, {}, { recorded: false, sandboxes: { create: () => Effect.succeed(machineHandle), delete: remove } });
@@ -178,14 +203,12 @@ describe("thread machine deletion", () => {
     expect(remove).toHaveBeenCalledWith("thread-sandbox-1");
     expect(mutationNames(ctx)).toEqual([
       "threads:claimThreadMachineDeletionInternal",
-      "sandboxCosts:recordSyncSuccessInternal",
       "sandboxCosts:markPendingFinalizationInternal",
       "threads:markWorktreeCleanedInternal",
     ]);
-    expect(mutationArgs(ctx, "sandboxCosts:recordSyncSuccessInternal")).toEqual({
+    expect(mutationArgs(ctx, "sandboxCosts:markPendingFinalizationInternal")).toMatchObject({
       sandboxId: "thread-sandbox-1",
-      totalPrice: 0.0006,
-      finalize: false,
+      latestTotalPrice: 0.0006,
     });
   }));
 

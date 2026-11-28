@@ -45,32 +45,24 @@ export const runGit = Effect.fnUntraced(function* (
   return result;
 });
 
-export const deleteThreadMachine = Effect.fnUntraced(function* (machine: {
-  authorId: string;
-  projectId: string;
-  sandboxId: string;
-  repoFullName?: string;
-}, { alreadyDeleting = false } = {}): Effect.fn.Return<void, SandboxError | ConvexFailure, Sandboxes | ActionContext> {
-  yield* markSandboxDeleted({ ...machine, sandboxCreatedAt: yield* Clock.currentTimeMillis });
-  if (!alreadyDeleting) yield* Sandboxes.use((sandboxes) => sandboxes.delete(machine.sandboxId));
-});
-
-export const markSandboxDeleted = Effect.fnUntraced(function* (machine: {
+export const deleteSandbox = Effect.fnUntraced(function* (machine: {
   authorId: string;
   projectId: string;
   sandboxId: string;
   sandboxName?: string;
   repoFullName?: string;
-  sandboxCreatedAt: number;
-}): Effect.fn.Return<void, ConvexFailure, Sandboxes | ActionContext> {
+  sandboxCreatedAt?: number;
+}, { alreadyDeleting = false } = {}): Effect.fn.Return<void, SandboxError | ConvexFailure, Sandboxes | ActionContext> {
   const usage = yield* Effect.option(Sandboxes.use((sandboxes) => sandboxes.usage(machine.sandboxId)));
-  if (Option.isSome(usage)) {
-    yield* runMutation(internal.sandboxCosts.recordSyncSuccessInternal, {
-      sandboxId: machine.sandboxId,
-      totalPrice: usage.value.dollars,
-      finalize: false,
-    });
-  }
-  yield* runMutation(internal.sandboxCosts.markPendingFinalizationInternal, machine);
+  if (!alreadyDeleting) yield* Sandboxes.use((sandboxes) => sandboxes.delete(machine.sandboxId));
+  yield* runMutation(internal.sandboxCosts.markPendingFinalizationInternal, {
+    authorId: machine.authorId,
+    projectId: machine.projectId,
+    sandboxId: machine.sandboxId,
+    sandboxName: machine.sandboxName,
+    repoFullName: machine.repoFullName,
+    sandboxCreatedAt: machine.sandboxCreatedAt ?? (yield* Clock.currentTimeMillis),
+    latestTotalPrice: Option.getOrUndefined(usage)?.dollars,
+  });
   yield* runAfter(0, internal.sandboxCostActions.syncOneSandboxCost, { sandboxId: machine.sandboxId, finalize: true });
 });

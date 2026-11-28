@@ -17,12 +17,13 @@ import { type ActionContext, runMutation, runQuery } from "./action";
 import { ClientError, convexRule, type ConvexFailure, errorMessage, thrownMessage } from "./errors";
 import {
   connectProjectSandbox,
-  deleteThreadMachine,
+  deleteSandbox,
   runGit,
   type ProjectSandbox,
   type SandboxCommandFailed,
 } from "./projectSandbox";
 import { sandboxCommandText } from "./sandboxCommandOutput";
+import { sandboxEnvironmentVersion } from "./sandboxEnvironment";
 import { SandboxEnvironmentUpdates } from "./sandboxEnvironmentUpdates";
 import { autoprSandboxLabels } from "./sandboxIdentity";
 import { requireThreadMachineAvailable, threadOwnsMachine } from "./threadMachine";
@@ -97,8 +98,8 @@ export class ThreadWorkspaces extends Context.Service<ThreadWorkspaces, {
     const environment = yield* SandboxEnvironmentUpdates;
     const connect = (project: ProjectSandbox) =>
       connectProjectSandbox(project).pipe(Effect.provideService(Sandboxes, sandboxes));
-    const deleteMachine = (machine: Parameters<typeof deleteThreadMachine>[0]) =>
-      deleteThreadMachine(machine).pipe(Effect.provideService(Sandboxes, sandboxes));
+    const deleteMachine = (machine: Parameters<typeof deleteSandbox>[0]) =>
+      deleteSandbox(machine).pipe(Effect.provideService(Sandboxes, sandboxes));
 
     const worktreeContext = (thread: ThreadKey) => runQuery(internal.threads.getWorktreeContextInternal, thread);
 
@@ -124,17 +125,27 @@ export class ThreadWorkspaces extends Context.Service<ThreadWorkspaces, {
       return { sandboxId: handle.id };
     });
 
-    const copyEnvironment = Effect.fnUntraced(function* (machine: ProjectSandbox, project: Doc<"projects">) {
-      if (!project.sandboxId || (project.sandboxEnvironmentVariables ?? []).length === 0) return;
-      yield* environment.copy(project.sandboxId, { ...(yield* connect(machine)), workDir: SANDBOX_HOME });
-    });
+    const syncEnvironment = (threadId: string, project: Doc<"projects">, machine: ProjectSandbox, current?: string) => {
+      const version = sandboxEnvironmentVersion(project.sandboxEnvironmentVariables ?? []);
+      const projectSandboxId = project.sandboxId;
+      if (!projectSandboxId || (current ?? "") === version) return Effect.void;
+      return Effect.gen(function* () {
+        yield* environment.copy(projectSandboxId, { ...(yield* connect(machine)), workDir: SANDBOX_HOME });
+        yield* runMutation(internal.threads.recordThreadMachineEnvironmentInternal, { threadId, sandboxId: machine.sandboxId, version });
+      }).pipe(Effect.catch((error) => Effect.logWarning("Could not bring the thread machine's environment up to date", error)));
+    };
 
     const provision = Effect.fn("ThreadWorkspaces.provision")(function* (key: ThreadKey) {
       const { project, thread } = yield* worktreeContext(key);
       yield* convexRule(() => requireThreadMachineAvailable(thread));
       if (!threadOwnsMachine(thread)) return yield* new ClientError({ code: "THREAD_WORKTREE_NOT_ENABLED" });
       const ready = readyThreadWorktree(thread);
-      if (ready) return { status: "ready", workspace: { workspaceMode: "worktree", ...ready } } satisfies ThreadMachineProvision;
+      if (ready) {
+        if (thread.sandboxId) {
+          yield* syncEnvironment(key.threadId, project, { sandboxId: thread.sandboxId }, thread.sandboxEnvironmentVersion);
+        }
+        return { status: "ready", workspace: { workspaceMode: "worktree", ...ready } } satisfies ThreadMachineProvision;
+      }
 
       yield* convexRule(() => readySandboxId(project));
       const worktreePath = yield* repositoryPath(project);
@@ -168,7 +179,7 @@ export class ThreadWorkspaces extends Context.Service<ThreadWorkspaces, {
             Effect.tapError(() => deleteMachine({ ...key, ...machine, repoFullName: project.repoFullName }).pipe(Effect.ignore)),
           );
         }
-        yield* copyEnvironment(machine, project);
+        yield* syncEnvironment(key.threadId, project, machine, reservation.sandboxId ? thread.sandboxEnvironmentVersion : undefined);
         return machine;
       }).pipe(
         Effect.map((machine): ThreadMachineProvision => ({ status: "claimed", attemptId, ...machine, worktreePath, baseBranch, featureBranch })),

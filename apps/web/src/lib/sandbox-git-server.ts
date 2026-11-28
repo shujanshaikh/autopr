@@ -80,15 +80,6 @@ function connectedShell({ sandbox, sdk }: SandboxConnection): SandboxShell {
   };
 }
 
-function inspectedShell({ nativeShell }: SandboxHandle): SandboxShell {
-  return {
-    exec: (command, options) =>
-      nativeShell.exec(command, options).pipe(Effect.map((result) => ({ ...result, exitCode: result.exitCode ?? 0 }))),
-    writeFile: (path, contents) => nativeShell.writeFile(path, contents),
-    removeDirectory: (path) => nativeShell.removeDirectory(path),
-  };
-}
-
 const helperCommand = Effect.fnUntraced(function* (shell: SandboxShell, command: string, failureMessage: string) {
   const result = yield* shell.exec(command, { cwd: "/tmp", timeoutSeconds: HELPER_TIMEOUT_SECONDS });
   if (result.exitCode !== 0) return yield* new SandboxGitError({ message: failureMessage });
@@ -215,7 +206,7 @@ export const openSandboxRepo = Effect.fn("openSandboxRepo")(function* (location:
 
 export const openStartedSandboxRepo = Effect.fn("openStartedSandboxRepo")(function* (location: SandboxRepoLocation) {
   const sandbox = yield* Sandboxes.use((sandboxes) => sandboxes.inspect(location.sandboxId));
-  return sandboxRepo(location.path, inspectedShell(sandbox));
+  return sandboxRepo(location.path, connectedShell({ sandbox, sdk: yield* sandbox.attach }));
 });
 
 export const projectRepoPath = (project: Parameters<typeof projectRepositoryPath>[0]) =>

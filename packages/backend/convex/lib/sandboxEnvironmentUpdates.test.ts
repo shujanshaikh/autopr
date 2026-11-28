@@ -2,6 +2,8 @@ import { describe, expect, it } from "@effect/vitest";
 import { Effect, Layer } from "effect";
 import { vi } from "vite-plus/test";
 
+import { SandboxError, SandboxRuntimeNotStartedError } from "@autopr/agent/sandbox";
+
 import { actionContext, fakeActionCtx, fakeHandle, fakeSandboxes, mutationNames } from "./effect.test-helper";
 import { SandboxEnvironmentUpdates } from "./sandboxEnvironmentUpdates";
 
@@ -9,13 +11,17 @@ const project = {
   sandboxId: "sandbox-1",
   repoFullName: "owner/repo",
   sandboxEnvironmentVariables: [{ envName: "TOKEN", updatedAt: 0 }],
-  threadSandboxIds: ["thread-machine-1"],
+  threadMachines: [
+    { threadId: "thread-1", sandboxId: "thread-machine-1" },
+    { threadId: "thread-2", sandboxId: "thread-machine-stopped" },
+  ],
 };
 
 function environmentCtx(options: { renewed?: boolean } = {}) {
   return fakeActionCtx((name) => {
     if (name.includes("acquireSandboxEnvironmentUpdate")) return project;
     if (name.includes("renewSandboxEnvironmentUpdate")) return options.renewed ?? true;
+    if (name.includes("SandboxEnvironmentVariable")) return "VERSION";
     return null;
   });
 }
@@ -42,20 +48,23 @@ function setup(ctx: ReturnType<typeof environmentCtx>, stored: Record<string, Re
     };
     return Effect.succeed({ sandbox: fakeHandle({ id }), sdk: sdk as never });
   });
-  const sandboxes = fakeSandboxes({ overrides: { connect } });
+  const inspect = vi.fn((sandboxId: string) => sandboxId === "thread-machine-stopped"
+    ? Effect.fail(new SandboxError({ sandboxId, reason: new SandboxRuntimeNotStartedError("archived") }))
+    : Effect.flatMap(connect({ sandboxId }), ({ sandbox, sdk }) => Effect.succeed({ ...sandbox, attach: Effect.succeed(sdk) })));
+  const sandboxes = fakeSandboxes({ overrides: { connect, inspect } });
   const layer = SandboxEnvironmentUpdates.layer.pipe(
     Layer.provide(sandboxes.layer),
     Layer.provideMerge(actionContext(ctx)),
   );
   const values = (sandboxId: string) => JSON.parse(files.get(sandboxId)?.get(VALUES) ?? "{}") as Record<string, string>;
   const script = (sandboxId: string) => files.get(sandboxId)?.get(SCRIPT);
-  return { layer, connect, values, script };
+  return { layer, connect, inspect, values, script };
 }
 
 describe("sandbox environment updates", () => {
-  it.effect("merges imported values into the project machine and every thread machine", () => {
+  it.effect("merges imported values into the project machine and every running thread machine", () => {
     const ctx = environmentCtx();
-    const { layer, values, script } = setup(ctx);
+    const { layer, values, script, connect } = setup(ctx);
     return Effect.gen(function* () {
       const result = yield* SandboxEnvironmentUpdates.use((environment) => environment.import("author-1", "project-1", [
         { envName: "API_URL", value: "https://example.test/?a=1&b='two'" },
@@ -69,8 +78,11 @@ describe("sandbox environment updates", () => {
         "projects:acquireSandboxEnvironmentUpdateInternal",
         "projects:renewSandboxEnvironmentUpdateInternal",
         "projects:upsertSandboxEnvironmentVariablesInternal",
+        "threads:recordThreadMachineEnvironmentInternal",
         "projects:releaseSandboxEnvironmentUpdateInternal",
       ]);
+      expect(ctx.runMutation.mock.calls[3]?.[1]).toEqual({ threadId: "thread-1", sandboxId: "thread-machine-1", version: "VERSION" });
+      expect(connect.mock.calls.map(([options]) => options.sandboxId)).not.toContain("thread-machine-stopped");
     }).pipe(Effect.provide(layer));
   });
 
