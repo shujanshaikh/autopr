@@ -8,6 +8,8 @@ import {
   requireAgentPersistenceGrant,
   requireAgentSessionPersistenceGrant,
 } from "./lib/agentPersistence";
+import { projectBuildingModel } from "./lib/agentMetrics";
+import { completedCiOutcome } from "./lib/modelScorecard";
 import { boundedRunIssue, endRun, markProjectSandboxStarted, runIssueValidator, type RunIssue } from "./lib/agentRun";
 import {
   findOwnedProject,
@@ -18,7 +20,7 @@ import {
 } from "./lib/auth";
 import { deleteThreadData } from "./lib/cascadeDelete";
 import { boundedError } from "./lib/errors";
-import { gitStatusInvalidationReasonValidator, threadGitStatusValidator } from "./lib/gitStatus";
+import { githubPullRequestChecksSummaryValidator, gitStatusInvalidationReasonValidator, threadGitStatusValidator } from "./lib/gitStatus";
 import {
   gitMutationActionValidator,
   gitWorkflowActionValidator,
@@ -81,8 +83,9 @@ export const create = mutation({
     const threadId = crypto.randomUUID();
     const title = args.title?.trim() || DEFAULT_THREAD_TITLE;
     const hasModelOverride = args.agentProvider !== undefined || args.agentModel !== undefined;
-    const agentProvider = hasModelOverride ? args.agentProvider : agentSettings.model?.provider;
-    const agentModel = hasModelOverride ? args.agentModel?.trim() : agentSettings.model?.modelId;
+    const projectModel = hasModelOverride ? undefined : await projectBuildingModel(ctx, authorId, agentSettings);
+    const agentProvider = hasModelOverride ? args.agentProvider : projectModel?.provider;
+    const agentModel = hasModelOverride ? args.agentModel?.trim() : projectModel?.modelId;
     const usesProjectModel = agentProvider === agentSettings.model?.provider && agentModel === agentSettings.model?.modelId;
     const agentReasoningEffort = args.agentReasoningEffort ?? (usesProjectModel ? agentSettings.model?.reasoningEffort : undefined);
     if (
@@ -195,6 +198,8 @@ export const createFromGithubPullRequest = mutation({
 
     const agentSettings = project.agentSettings ?? DEFAULT_PROJECT_SETTINGS;
     const userSettings = await getUserSettingsForAuthor(ctx, authorId);
+    const projectModel = await projectBuildingModel(ctx, authorId, agentSettings);
+    const usesProjectModel = projectModel?.provider === agentSettings.model?.provider && projectModel?.modelId === agentSettings.model?.modelId;
 
     const now = Date.now();
     const threadId = crypto.randomUUID();
@@ -207,9 +212,9 @@ export const createFromGithubPullRequest = mutation({
       updatedAt: now,
       isLive: false,
       agentSettings,
-      agentProvider: agentSettings.model?.provider,
-      agentModel: agentSettings.model?.modelId,
-      agentReasoningEffort: agentSettings.model?.reasoningEffort,
+      agentProvider: projectModel?.provider,
+      agentModel: projectModel?.modelId,
+      agentReasoningEffort: usesProjectModel ? agentSettings.model?.reasoningEffort : undefined,
       demoEnabled: agentSettings.computerUseEnabled && projectDemoDefault(agentSettings, userSettings),
       workspaceMode: "worktree",
       baseBranch: args.pullRequest.base.branch,
@@ -1311,10 +1316,30 @@ export const updateGitStatus = mutation({
   returns: v.null(),
   handler: async (ctx, args) => {
     const thread = await requireOwnedThread(ctx, args.threadId);
-    await ctx.db.patch(thread._id, {
-      gitStatus: args.status,
-      updatedAt: Date.now(),
-    });
+    await ctx.db.patch(thread._id, { gitStatus: args.status, updatedAt: Date.now() });
+    return null;
+  },
+});
+
+export const recordPullRequestCiOutcome = mutation({
+  args: {
+    projectId: v.string(),
+    number: v.number(),
+    checks: githubPullRequestChecksSummaryValidator,
+  },
+  returns: v.null(),
+  handler: async (ctx, args) => {
+    const authorId = await requireUserId(ctx);
+    const ciOutcome = completedCiOutcome(args.number, args.checks, Date.now());
+    if (!ciOutcome) return null;
+    const threads = await ctx.db.query("threads")
+      .withIndex("by_author_project", (q) => q.eq("authorId", authorId).eq("projectId", args.projectId))
+      .collect();
+    for (const thread of threads) {
+      if ((thread.pullRequestNumber ?? thread.gitStatus?.pullRequest?.number) === args.number) {
+        await ctx.db.patch(thread._id, { pullRequestCiOutcome: ciOutcome });
+      }
+    }
     return null;
   },
 });

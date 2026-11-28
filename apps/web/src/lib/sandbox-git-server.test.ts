@@ -80,6 +80,7 @@ function fakeSandbox(reply: (command: string) => Reply = () => ({})) {
     delete: (target) => Effect.sync(() => {
       deleted.push(target);
     }),
+    fork: () => refused("fork"),
     connect: (target) => options.connect === false
       ? refused("connect")
       : Effect.succeed({ sandbox: handle(target.provider), sdk }),
@@ -110,7 +111,7 @@ describe("sandbox commits", () => {
       const prepared = yield* prepareCommit(yield* openWorktree);
       assert.strictEqual(prepared.branch, "autopr/fix-git-actions");
       assert.strictEqual(prepared.status, "M apps/web/src/app.tsx");
-      assert.deepInclude(sandbox.commands, { command: "git add --all -- .", cwd: worktree });
+      assert.deepInclude(sandbox.commands, { command: "git add --all -- . ':(exclude).autopr/artifacts'", cwd: worktree });
     }).pipe(Effect.provide(sandbox.layer()));
   });
 
@@ -133,6 +134,28 @@ describe("sandbox commits", () => {
       const order = sandbox.commands.map(({ command }) => command.split(" ").slice(0, 2).join(" "));
       assert.isAtLeast(order.indexOf("git add"), 0);
       assert.isBelow(order.indexOf("git add"), order.indexOf("git -c"));
+    }).pipe(Effect.provide(sandbox.layer()));
+  });
+
+  it.effect("never stages the workspace artifacts directory, even after an agent force-added it", () => {
+    const sandbox = fakeSandbox((command) => {
+      if (command === "git branch --show-current") return { stdout: "autopr/fix-git-actions\n" };
+      if (command === "git diff --cached --name-only") return { stdout: "apps/web/src/app.tsx\n" };
+      if (command === "git rev-parse HEAD") return { stdout: `${"b".repeat(40)}\n` };
+      return {};
+    });
+    return Effect.gen(function* () {
+      yield* commitStagedChanges(yield* openWorktree, {
+        commitMessage: "fix(web): repair worktree commits",
+        authorName: "Ada Lovelace",
+        authorEmail: "ada@example.com",
+      });
+      const commands = sandbox.commands.map(({ command }) => command);
+      const add = commands.indexOf("git add --all -- . ':(exclude).autopr/artifacts'");
+      const reset = commands.indexOf("git reset -q -- '.autopr/artifacts'");
+      assert.isAtLeast(add, 0);
+      assert.isAbove(reset, add);
+      assert.isBelow(reset, commands.findIndex((command) => command.startsWith("git -c")));
     }).pipe(Effect.provide(sandbox.layer()));
   });
 });

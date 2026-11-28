@@ -1,5 +1,5 @@
 import type { Capability, Sandbox as SdkSandbox } from "@opencoredev/sandbox-sdk";
-import type { Effect } from "effect";
+import type { Effect, Option } from "effect";
 
 import type { SandboxError } from "./errors";
 import type { SandboxCommandResult } from "./execute";
@@ -96,4 +96,5 @@ export interface SandboxDriver {
   status(target: SandboxTarget): Effect.Effect<SandboxStatus, SandboxError>;
   inspect(target: SandboxTarget): Effect.Effect<SandboxHandle, SandboxError>;
   delete(target: SandboxTarget): Effect.Effect<void, SandboxError>;
+  fork?(target: SandboxTarget): Effect.Effect<Option.Option<SandboxHandle>, SandboxError>;
 }

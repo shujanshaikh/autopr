@@ -54,7 +54,7 @@ import {
   ExploreToolRow,
 } from "#/components/ai-elements/tool";
 import { isComputerRecordingTool, type ToolPart } from "#/lib/tool-parts";
-import { isExploreTool } from "@autopr/shared/tool-parts";
+import { isContentDetailsOutput, isExploreTool, PLAN_TOOL_NAME } from "@autopr/shared/tool-parts";
 import { ThreadChangedFiles } from "./thread-changed-files";
 import {
   changedFilesForMessage,
@@ -544,7 +544,11 @@ export function ThreadMessages({
           return false;
         }
 
-        return getToolName(part) !== "computer"
+        const toolName = getToolName(part);
+        if (toolName === PLAN_TOOL_NAME) {
+          return false;
+        }
+        return toolName !== "computer"
           || isComputerRecordingTool(part.input, part.output, getToolState(part));
       };
       const runDetailItems = !isUser ? displayGrouped.filter(isVisibleRunDetailItem) : [];
@@ -663,6 +667,19 @@ export function ThreadMessages({
             return null;
           }
           const defaultToolOpen = partState !== "output-available";
+
+          if (toolSlug === PLAN_TOOL_NAME) {
+            return (
+              <Tool key={`${keyScope}-tool-${stableKey}`} className="my-1.5" data-tool={toolSlug} defaultOpen={defaultToolOpen}>
+                <ToolHeader input={input} output={output} state={partState} slug={toolSlug} />
+                <ToolContent>
+                  <MessageResponse className="mt-2 border-l border-border/70 pl-3">
+                    {isContentDetailsOutput(output) ? output.content : ""}
+                  </MessageResponse>
+                </ToolContent>
+              </Tool>
+            );
+          }
 
           return (
             <Tool
