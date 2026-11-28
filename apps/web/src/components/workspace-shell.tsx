@@ -57,6 +57,9 @@ export function WorkspaceShell({
   const removeProjectWithSandbox = useAction(api.projectActions.removeWithSandbox);
   const pathname = useRouterState({ select: (state) => state.location.pathname });
   const [draft, setDraft] = useState<RepositoryDraft & { pathname?: string }>({ provider: "daytona" });
+  if (draft.pathname !== undefined && draft.pathname !== pathname) {
+    setDraft({ ...draft, pathname: undefined });
+  }
   const draftOpen = draft.pathname === pathname;
   const [projectIdToDelete, setProjectIdToDelete] = useState<string | undefined>();
   const [isDeletingProject, setIsDeletingProject] = useState(false);
