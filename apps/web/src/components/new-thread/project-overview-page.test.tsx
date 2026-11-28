@@ -13,6 +13,7 @@ const mocks = vi.hoisted(() => ({
   startSandbox: vi.fn(async () => ({ status: "started" })),
   project: undefined as Record<string, unknown> | undefined,
   loadedProject: null as Record<string, unknown> | undefined | null,
+  search: {} as { prompt?: string },
 }));
 
 const project = {
@@ -28,7 +29,7 @@ const project = {
 };
 
 vi.mock("@tanstack/react-router", () => ({
-  createFileRoute: () => (options: object) => ({ ...options, useParams: () => ({ projectId: "p1" }) }),
+  createFileRoute: () => (options: object) => ({ ...options, useParams: () => ({ projectId: "p1" }), useSearch: () => mocks.search }),
   useNavigate: () => mocks.navigate,
   useRouter: () => ({ preloadRoute: vi.fn(async () => undefined) }),
   Link: ({ children }: { children: ReactNode }) => <a href="/">{children}</a>,
@@ -117,6 +118,7 @@ afterEach(() => {
   cleanup();
   mocks.project = undefined;
   mocks.loadedProject = null;
+  mocks.search = {};
   vi.unstubAllGlobals();
   mocks.navigate.mockClear();
   mocks.createThread.mockClear();
@@ -156,6 +158,15 @@ describe("ProjectOverviewPage", () => {
 
     await waitFor(() => expect(mocks.navigate).toHaveBeenCalledTimes(1));
     expect(window.sessionStorage.getItem("thread-prompt-handoff:thread-1")).toBeNull();
+  });
+
+  it("prefills the prompt handed over from the command menu and clears it from the URL", async () => {
+    mocks.search = { prompt: "Fix the flaky login test" };
+    renderPage();
+
+    const prompt = await screen.findByRole("textbox", { name: "Thread prompt" });
+    expect((prompt as HTMLTextAreaElement).value).toBe("Fix the flaky login test");
+    expect(mocks.navigate).toHaveBeenCalledWith({ to: "/project/$projectId", params: { projectId: "p1" }, search: {}, replace: true });
   });
 
   it("lets the prompt be typed while the sandbox is still being created", async () => {
