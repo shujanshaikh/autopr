@@ -70,7 +70,6 @@ import {
   usePromptImageUploadManager,
 } from "#/components/thread/prompt-image-uploads";
 import { ModelConnectionNotice } from "#/components/model-connection-notice";
-import { AgentReasoningPicker } from "#/components/agent-reasoning-picker";
 import { AgentModelPicker } from "#/components/agent-model-picker";
 import { ThreadDiffPanel } from "#/components/thread/thread-diff-panel";
 import { activeThreadComputerActivityKey } from "#/components/thread/thread-computer-activity";
@@ -1640,13 +1639,11 @@ function ThreadChatRuntime({
                       compact
                       triggerClassName={promptControlTriggerClassName}
                       disabled={!ready || modelOptions.length === 0}
-                    />
-
-                    <AgentReasoningPicker
-                      efforts={selectedReasoningEfforts}
-                      value={selectedReasoningEffort}
-                      onValueChange={setSelectedReasoningEffortChoice}
-                      disabled={!ready}
+                      reasoning={{
+                        efforts: selectedReasoningEfforts,
+                        value: selectedReasoningEffort,
+                        onValueChange: setSelectedReasoningEffortChoice,
+                      }}
                     />
 
                     {demoRecordingExperimentEnabled ? <DropdownMenu>

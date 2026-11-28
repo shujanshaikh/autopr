@@ -221,6 +221,22 @@
   min-height: 5.5rem;
 }
 
+.model-card-dots {
+  background-image: radial-gradient(circle, color-mix(in srgb, var(--primary) 55%, transparent) 0.8px, transparent 1.2px);
+  background-size: 6px 6px;
+  mask-image: linear-gradient(to left, black, transparent 70%), linear-gradient(to bottom, black, transparent);
+  mask-composite: intersect;
+  -webkit-mask-image: linear-gradient(to left, black, transparent 70%), linear-gradient(to bottom, black, transparent);
+  -webkit-mask-composite: source-in;
+  opacity: 0.55;
+}
+
+.reasoning-fill {
+  background-color: color-mix(in srgb, var(--primary) 78%, var(--background));
+  background-image: radial-gradient(circle, color-mix(in srgb, white 45%, transparent) 0.8px, transparent 1.2px);
+  background-size: 5px 5px;
+}
+
 .new-thread-dots {
   --new-thread-dot: color-mix(in srgb, var(--foreground) 16%, transparent);
 }

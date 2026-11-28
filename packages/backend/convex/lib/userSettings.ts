@@ -14,6 +14,7 @@ export async function getUserSettingsForAuthor(ctx: UserSettingsCtx, authorId: s
 
   return {
     demoRecordingExperimentEnabled: Boolean(settings?.demoRecordingExperimentEnabled),
+    favoriteModelKeys: settings?.favoriteModelKeys ?? [],
   };
 }
 

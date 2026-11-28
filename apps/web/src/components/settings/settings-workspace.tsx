@@ -15,7 +15,7 @@ import { useState } from "react";
 import { WorkOSUserButton } from "#/components/auth/workos-user-button";
 import { CodexConnectPanel } from "#/components/dashboard/codex-connect-panel";
 import { GrokConnectPanel } from "#/components/dashboard/grok-connect-panel";
-import { CodexLogo } from "#/components/icons/codex-logo";
+import { OpenAILogo } from "#/components/icons/openai-logo";
 import { ModeToggle } from "#/components/mode-toggle";
 import { useCodexStatus, useGrokStatus } from "#/lib/model-providers";
 
@@ -31,7 +31,7 @@ interface SettingsTabDefinition {
   label: string;
   group: string;
   description: string;
-  icon: LucideIcon | typeof CodexLogo;
+  icon: LucideIcon | typeof OpenAILogo;
 }
 
 const SETTINGS_TABS = [
@@ -47,7 +47,7 @@ const SETTINGS_TABS = [
     label: "Models",
     group: "Agents",
     description: "Connect the providers Autopr can use.",
-    icon: CodexLogo,
+    icon: OpenAILogo,
   },
   {
     id: "labs",

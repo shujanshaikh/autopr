@@ -150,6 +150,7 @@ export default defineSchema({
   userSettings: defineTable({
     authorId: v.string(),
     demoRecordingExperimentEnabled: v.optional(v.boolean()),
+    favoriteModelKeys: v.optional(v.array(v.string())),
     createdAt: v.number(),
     updatedAt: v.number(),
   }).index("by_author", ["authorId"]),

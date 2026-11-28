@@ -1,10 +1,17 @@
 // @vitest-environment jsdom
 
-import { cleanup, fireEvent, render, screen } from "@testing-library/react";
+import { cleanup, fireEvent, render, screen, within } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vite-plus/test";
 
 import { getAgentModelOptions } from "@autopr/backend/convex/lib/agentModels";
-import { AgentModelPicker } from "./agent-model-picker";
+
+const favorites = vi.hoisted(() => ({ keys: [] as string[], toggle: vi.fn() }));
+
+vi.mock("#/lib/favorite-models", () => ({
+  useFavoriteModels: () => ({ favoriteKeys: favorites.keys, toggleFavorite: favorites.toggle }),
+}));
+
+const { AgentModelPicker } = await import("./agent-model-picker");
 
 const models = [
   {
@@ -36,6 +43,8 @@ beforeEach(() => {
 afterEach(() => {
   cleanup();
   vi.unstubAllGlobals();
+  favorites.keys = [];
+  favorites.toggle.mockClear();
 });
 
 describe("AgentModelPicker", () => {
@@ -54,7 +63,7 @@ describe("AgentModelPicker", () => {
     expect(onValueChange).toHaveBeenCalledWith("openai-codex:gpt-6-luna");
   });
 
-  it("switches provider catalogs and selects a model", async () => {
+  it("lists every provider's models together and jumps between them from the rail", async () => {
     const onValueChange = vi.fn();
     render(
       <AgentModelPicker
@@ -65,12 +74,15 @@ describe("AgentModelPicker", () => {
     );
 
     fireEvent.click(screen.getByRole("button", { name: /choose model/i }));
-    expect(await screen.findByPlaceholderText("Search Codex models…")).toBeTruthy();
+    expect(await screen.findByRole("option", { name: /GPT-5\.6-Sol/ })).toBeTruthy();
+    expect(screen.getByRole("option", { name: /Grok-4/ })).toBeTruthy();
 
-    fireEvent.click(screen.getByRole("button", { name: "SuperGrok, 1 models" }));
-    expect(screen.getByPlaceholderText("Search Grok models…")).toBeTruthy();
+    const grokRail = screen.getByRole("button", { name: "SuperGrok" });
+    fireEvent.click(grokRail);
+    expect(grokRail.getAttribute("aria-pressed")).toBe("true");
+    expect(screen.getByRole("region", { name: "Grok-4 details" })).toBeTruthy();
 
-    fireEvent.click(screen.getByText("Grok-4"));
+    fireEvent.click(screen.getByRole("option", { name: /Grok-4/ }));
     expect(onValueChange).toHaveBeenCalledWith("xai:grok-4");
   });
 
@@ -91,5 +103,23 @@ describe("AgentModelPicker", () => {
     fireEvent.click(await screen.findByRole("radio", { name: "Low" }));
 
     expect(onEffortChange).toHaveBeenCalledWith("low");
+  });
+
+  it("adds the highlighted model to favorites and lists favorites first", async () => {
+    const { rerender } = render(
+      <AgentModelPicker models={models} value="openai-codex:gpt-5.6-sol" onValueChange={vi.fn()} />,
+    );
+
+    fireEvent.click(screen.getByRole("button", { name: /choose model/i }));
+    const details = await screen.findByRole("region", { name: "GPT-5.6-Sol details" });
+    fireEvent.click(within(details).getByRole("button", { name: "Add to favorites" }));
+    expect(favorites.toggle).toHaveBeenCalledWith("openai-codex:gpt-5.6-sol", true);
+
+    favorites.keys = ["xai:grok-4"];
+    rerender(<AgentModelPicker models={models} value="openai-codex:gpt-5.6-sol" onValueChange={vi.fn()} />);
+
+    const options = screen.getAllByRole("option").map((option) => option.textContent);
+    expect(options[0]).toContain("Grok-4");
+    expect(screen.getByRole("button", { name: "Favorites" })).toBeTruthy();
   });
 });
