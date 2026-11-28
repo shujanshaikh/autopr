@@ -75,7 +75,7 @@ describe("thread machine setup", () => {
   it("does not reclaim a thread another request already made ready", async () => {
     const { ctx, thread } = await context([{ ...machineThread, baseBranch: "main", featureBranch: "x", worktreePath: "/home/app", headSha: "abc" }]);
     const reservation = await handlerOf(reserveWorktreeInternal)(ctx, {
-      authorId: "owner", threadId: "thread-1", baseBranch: "main", featureBranch: "x", worktreePath: "/home/app", attemptId: "late",
+      authorId: "owner", threadId: "thread-1", baseBranch: "main", featureBranch: "x", attemptId: "late",
     });
     expect(reservation).toEqual({ acquired: false, ready: true });
     expect(thread()).toMatchObject({ worktreeStatus: "ready" });

@@ -442,6 +442,9 @@ const inspectRemoteBranch = Effect.fnUntraced(function* (
   return { branch, commitSha, remoteSha: remote.stdout.trim().split(/\s+/)[0] || undefined };
 });
 
+const recordRemoteHead = (repo: SandboxRepo, target: PushTarget, revision: string) =>
+  repo.git(`update-ref ${shellQuote(`refs/remotes/autopr-pushed/${target.remoteBranch}`)} ${shellQuote(revision)}`);
+
 export const pushBranchIfNeeded = Effect.fn("pushBranchIfNeeded")(function* (repo: SandboxRepo, options: {
   githubToken: Redacted.Redacted<string>;
   target?: PushTarget & { canPush: boolean; isFork: boolean };
@@ -454,9 +457,7 @@ export const pushBranchIfNeeded = Effect.fn("pushBranchIfNeeded")(function* (rep
     });
   }
   const { branch, commitSha, remoteSha } = yield* inspectRemoteBranch(repo, options.githubToken, options.target);
-  const recordPushed = options.target
-    ? repo.git(`update-ref ${shellQuote(`refs/remotes/autopr-pushed/${options.target.remoteBranch}`)} ${shellQuote(commitSha)}`)
-    : Effect.void;
+  const recordPushed = options.target ? recordRemoteHead(repo, options.target, commitSha) : Effect.void;
   if (remoteSha === commitSha) {
     yield* recordPushed;
     return { commitSha, remoteSha, pushed: false, alreadyPushed: true };
@@ -534,6 +535,7 @@ export const pullBranch = Effect.fn("pullBranch")(function* (repo: SandboxRepo, 
       : "fetch origin --prune",
     { env },
   ));
+  if (options.target) yield* recordRemoteHead(repo, options.target, "FETCH_HEAD");
   yield* repo.git(`merge --ff-only ${shellQuote(options.target ? "FETCH_HEAD" : "@{upstream}")}`);
   return { branch: current, commitSha: yield* headSha(repo) };
 });
