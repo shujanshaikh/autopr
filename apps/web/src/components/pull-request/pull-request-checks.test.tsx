@@ -60,6 +60,7 @@ describe("PullRequestChecks", () => {
     })));
     renderChecks(vi.fn());
 
+    fireEvent.click(await screen.findByRole("button", { name: /1 passed/ }));
     await screen.findByText("typecheck");
     expect(screen.queryByRole("button", { name: "Fix in thread" })).toBeNull();
     expect(screen.queryByRole("button", { name: "Fix" })).toBeNull();

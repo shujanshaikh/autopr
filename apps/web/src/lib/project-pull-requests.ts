@@ -1,7 +1,8 @@
 import { projectApi } from "@autopr/shared/web-api";
-import { useQuery } from "@tanstack/react-query";
+import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 
 import type {
+  GithubMergeMethod,
   GithubOAuthPullRequest,
   GithubPullRequestChecks,
   GithubPullRequestDetail,
@@ -70,5 +71,22 @@ export function useProjectPullRequestChecks(
     staleTime: 30_000,
     refetchInterval: (query) => query.state.data?.checks.some((check) => check.status === "pending") ? 30_000 : false,
     queryFn: () => fetchJson<GithubPullRequestChecks>(pullRequestUrl(projectId, number!, "checks", headSha!)),
+  });
+}
+
+export function useMergePullRequest(projectId: string, number: number) {
+  const queryClient = useQueryClient();
+  return useMutation({
+    mutationFn: ({ method, headSha }: { method: GithubMergeMethod; headSha: string }) =>
+      fetchJson<{ merged: true; sha: string }>(projectApi(projectId, "/pulls"), {
+        method: "PUT",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ number, method, headSha }),
+        errorMessage: "Could not merge the pull request.",
+      }),
+    onSettled: () => Promise.all([
+      queryClient.invalidateQueries({ queryKey: ["project", projectId, "pulls"] }),
+      queryClient.invalidateQueries({ queryKey: ["project", projectId, "pull", number] }),
+    ]),
   });
 }

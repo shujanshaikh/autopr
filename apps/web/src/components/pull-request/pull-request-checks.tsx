@@ -1,11 +1,15 @@
-import { Check, CircleAlert, Clock3, ExternalLink, Minus } from "lucide-react";
+import { cn } from "@autopr/ui/lib/utils";
+import { Check, ChevronDown, CircleAlert, CircleCheck, Clock3, ExternalLink, Minus } from "lucide-react";
+import { useState } from "react";
+
 import { useProjectPullRequestChecks } from "#/lib/project-pull-requests";
+import { PullRequestProperty } from "./pull-request-property";
 
 const PRESENTATION = {
   success: { Icon: Check, tone: "text-emerald-600 dark:text-emerald-400", label: "Passed" },
   failure: { Icon: CircleAlert, tone: "text-destructive", label: "Failed" },
   pending: { Icon: Clock3, tone: "text-amber-600 dark:text-amber-400", label: "Pending" },
-  neutral: { Icon: Minus, tone: "text-muted-foreground", label: "Skipped / neutral" },
+  neutral: { Icon: Minus, tone: "text-muted-foreground", label: "Skipped" },
 };
 
 export function PullRequestChecks({
@@ -24,39 +28,54 @@ export function PullRequestChecks({
   fixChecksDisabled?: boolean;
 }) {
   const query = useProjectPullRequestChecks(projectId, number, headSha);
+  const [expanded, setExpanded] = useState<boolean>();
   const checks = query.data?.checks ?? [];
   const failedChecks = checks.filter((check) => check.status === "failure");
+  const count = (status: keyof typeof PRESENTATION) => checks.filter((check) => check.status === status).length;
   const failed = failedChecks.length;
-  const pending = checks.filter((check) => check.status === "pending").length;
-  const passed = checks.filter((check) => check.status === "success").length;
+  const pending = count("pending");
+  const summaryStatus = failed > 0 ? "failure" : pending > 0 ? "pending" : "success";
+  const summary = [
+    failed ? `${failed} failed` : "",
+    pending ? `${pending} pending` : "",
+    count("success") ? `${count("success")} passed` : "",
+    count("neutral") ? `${count("neutral")} skipped` : "",
+  ].filter(Boolean).join(", ");
+  const open = expanded ?? (failed > 0 || pending > 0);
+  const { Icon: SummaryIcon, tone: summaryTone } = PRESENTATION[summaryStatus];
 
   return (
-    <section className="border-b border-border/60 px-4 py-3" aria-label="Checks">
-      <div className="mb-2 flex items-center gap-2 text-xs">
-        <h2 className="font-medium text-foreground">Checks</h2>
-        {checks.length > 0 ? <span className="min-w-0 flex-1 text-muted-foreground">{passed} passed{failed ? ` · ${failed} failed` : ""}{pending ? ` · ${pending} pending` : ""}</span> : null}
+    <section aria-label="Checks">
+      <PullRequestProperty icon={CircleCheck} label="Checks">
+        {query.isPending ? <span role="status" className="text-muted-foreground">Loading checks…</span> : query.error ? (
+          <span role="alert" className="text-muted-foreground">Checks unavailable. <button type="button" onClick={() => void query.refetch()} className="text-foreground underline underline-offset-4">Retry</button></span>
+        ) : checks.length === 0 ? <span className="text-muted-foreground">No checks reported</span> : (
+          <button type="button" aria-expanded={open} onClick={() => setExpanded(!open)} className="inline-flex min-w-0 items-center gap-1.5 rounded-md hover:text-foreground">
+            <SummaryIcon className={cn("size-3.5 shrink-0", summaryTone)} aria-hidden="true" />
+            <span className="truncate">{summary}</span>
+            <ChevronDown className={cn("size-3.5 shrink-0 text-muted-foreground transition-transform", !open && "-rotate-90")} aria-hidden="true" />
+          </button>
+        )}
         {failed > 0 && onFixChecks ? (
           <button
             type="button"
             disabled={fixChecksDisabled}
             onClick={() => onFixChecks(failedChecks.map((check) => check.name))}
-            className="shrink-0 border border-destructive/40 bg-destructive/10 px-2 py-0.5 text-[11px] font-medium text-destructive hover:bg-destructive/15 hover:text-foreground disabled:cursor-not-allowed disabled:opacity-50"
+            className="h-6 shrink-0 rounded-md border border-destructive/40 bg-destructive/10 px-2 text-[11px] font-medium text-destructive hover:bg-destructive/15 hover:text-foreground disabled:cursor-not-allowed disabled:opacity-50"
           >
             Fix in thread
           </button>
         ) : null}
-        <a href={`${htmlUrl}/checks`} target="_blank" rel="noreferrer" className={failed > 0 && onFixChecks ? "text-muted-foreground hover:text-foreground" : "ml-auto text-muted-foreground hover:text-foreground"} aria-label="Open checks on GitHub"><ExternalLink className="size-3" /></a>
-      </div>
-      {query.isPending ? <p role="status" className="text-xs text-muted-foreground">Loading checks…</p> : query.error ? (
-        <div className="flex flex-wrap items-center gap-2 text-xs" role="alert"><span className="text-muted-foreground">Checks unavailable.</span><button type="button" onClick={() => void query.refetch()} className="text-foreground underline underline-offset-4">Retry</button></div>
-      ) : checks.length === 0 ? <p className="text-xs text-muted-foreground">No checks reported.</p> : (
-        <ul className="divide-y divide-border/40">
+        <a href={`${htmlUrl}/checks`} target="_blank" rel="noreferrer" className="inline-flex size-6 items-center justify-center rounded-md text-muted-foreground hover:bg-[color:var(--project-panel-soft)] hover:text-foreground" aria-label="Open checks on GitHub"><ExternalLink className="size-3" aria-hidden="true" /></a>
+      </PullRequestProperty>
+      {open && checks.length > 0 ? (
+        <ul className="mb-1 ml-[calc(7.5rem+0.75rem)] mt-1 divide-y divide-border/40 rounded-lg border border-border/70 max-sm:ml-0">
           {checks.map((check) => {
             const { Icon, tone, label } = PRESENTATION[check.status];
             const tooltip = check.output?.title ?? check.output?.summary ?? check.description;
             return (
-              <li key={check.id} className="flex items-center gap-2 py-2 text-xs" title={tooltip}>
-                <Icon className={`size-3.5 shrink-0 ${tone}`} aria-hidden="true" />
+              <li key={check.id} className="flex items-center gap-2 px-3 py-2 text-xs" title={tooltip}>
+                <Icon className={cn("size-3.5 shrink-0", tone)} aria-hidden="true" />
                 {check.url ? <a href={check.url} target="_blank" rel="noreferrer" className="min-w-0 flex-1 truncate text-foreground hover:underline">{check.name}</a> : <span className="min-w-0 flex-1 truncate text-foreground">{check.name}</span>}
                 {check.status === "failure" && onFixChecks ? (
                   <button
@@ -68,13 +87,13 @@ export function PullRequestChecks({
                     Fix
                   </button>
                 ) : null}
-                <span className={`shrink-0 text-[11px] ${tone}`}>{label}</span>
+                <span className={cn("shrink-0 text-[11px]", tone)}>{label}</span>
               </li>
             );
           })}
         </ul>
-      )}
-      {query.data?.truncated ? <p className="mt-2 text-xs text-amber-600 dark:text-amber-400">Showing a partial list. Open GitHub for all checks.</p> : null}
+      ) : null}
+      {query.data?.truncated ? <p className="ml-[calc(7.5rem+0.75rem)] mt-1 text-xs text-amber-600 dark:text-amber-400">Showing a partial list. Open GitHub for all checks.</p> : null}
     </section>
   );
 }

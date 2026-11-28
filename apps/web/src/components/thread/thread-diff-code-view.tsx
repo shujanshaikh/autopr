@@ -16,10 +16,10 @@ import { pathParts } from "#/lib/file-type-icon";
 import {
   createDiffPromptContext,
   createThreadDiffCodeViewItem,
+  type DiffCodeEntry,
   type DiffPromptContext,
   type ThreadDiffDeepLink,
 } from "#/lib/thread-diff";
-import type { ThreadDiffEntry } from "@autopr/shared/thread-diff";
 
 const CODE_VIEW_CSS = `
 [data-diffs-header] {
@@ -129,7 +129,7 @@ function highlightedRange(element: HTMLElement, fallback: SelectedLineRange): Se
   };
 }
 
-function linkForSelection(entry: ThreadDiffEntry, range?: SelectedLineRange) {
+function linkForSelection(entry: DiffCodeEntry, range?: SelectedLineRange) {
   const url = new URL(window.location.href);
   url.searchParams.set("diff", entry.id);
   url.searchParams.set("diffFile", entry.file);
@@ -174,15 +174,15 @@ function HeaderMetadata({
   onCopy,
   onViewedChange,
 }: {
-  entry: ThreadDiffEntry;
+  entry: DiffCodeEntry;
   copied: boolean;
   viewed: boolean;
-  onCopy: () => void;
+  onCopy?: () => void;
   onViewedChange: (viewed: boolean) => void;
 }) {
   return (
     <span className="flex items-center gap-1.5 pr-1">
-      <button
+      {onCopy ? <button
         type="button"
         onClick={onCopy}
         className="inline-flex size-6 items-center justify-center rounded-[4px] text-muted-foreground transition-colors hover:bg-[color:var(--project-panel-soft)] hover:text-foreground focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-[color:var(--cohere-form-focus)]"
@@ -190,7 +190,7 @@ function HeaderMetadata({
         title="Copy link to file"
       >
         {copied ? <Check className="size-3.5 text-[color:var(--project-selected-strong)]" aria-hidden="true" /> : <Link2 className="size-3.5" aria-hidden="true" />}
-      </button>
+      </button> : null}
       <button
         type="button"
         role="checkbox"
@@ -218,13 +218,15 @@ export function ThreadDiffCodeView({
   deepLink,
   onViewedChange,
   onAddPromptContext,
+  linkable = true,
 }: {
-  entries: ThreadDiffEntry[];
+  entries: DiffCodeEntry[];
   threadId: string;
   viewedEntryIds: Set<string>;
   deepLink?: ThreadDiffDeepLink;
   onViewedChange: (entryId: string, viewed: boolean) => void;
   onAddPromptContext?: (context: DiffPromptContext) => void;
+  linkable?: boolean;
 }) {
   const { resolvedTheme } = useTheme();
   const { diffStyle, lineDiffType, wordWrap } = usePierreDiffPreferences();
@@ -308,7 +310,7 @@ export function ThreadDiffCodeView({
     }
   }, []);
 
-  const copyEntryLink = useCallback(async (entry: ThreadDiffEntry, range?: SelectedLineRange) => {
+  const copyEntryLink = useCallback(async (entry: DiffCodeEntry, range?: SelectedLineRange) => {
     try {
       await copyUrl(linkForSelection(entry, range));
       showCopied(range ? `selection:${entry.id}` : entry.id);
@@ -318,9 +320,9 @@ export function ThreadDiffCodeView({
 
   const handleSelectionEnd = useCallback((range: SelectedLineRange | null, itemId: string) => {
     const entry = entryById.get(itemId);
-    if (!range || !entry) return;
+    if (!range || !entry || !linkable) return;
     window.history.replaceState(window.history.state, "", linkForSelection(entry, range));
-  }, [entryById]);
+  }, [entryById, linkable]);
 
   const options = useMemo<CodeViewOptions<undefined, undefined>>(
     () => ({
@@ -427,11 +429,11 @@ export function ThreadDiffCodeView({
         entry={entry}
         copied={copiedTarget === entry.id}
         viewed={viewedEntryIds.has(entry.id)}
-        onCopy={() => void copyEntryLink(entry)}
+        onCopy={linkable ? () => void copyEntryLink(entry) : undefined}
         onViewedChange={(viewed) => onViewedChange(entry.id, viewed)}
       />
     );
-  }, [copiedTarget, copyEntryLink, entryById, onViewedChange, viewedEntryIds]);
+  }, [copiedTarget, copyEntryLink, entryById, linkable, onViewedChange, viewedEntryIds]);
 
   const selectedEntry = selectedLines ? entryById.get(selectedLines.id) : undefined;
   const selectedRange = selectedLines?.range;
@@ -441,7 +443,7 @@ export function ThreadDiffCodeView({
 
   return (
     <div className="flex min-h-0 flex-1 flex-col bg-background">
-      {selectedEntry && selectedRange ? (
+      {linkable && selectedEntry && selectedRange ? (
         <div className="flex h-8 shrink-0 items-center gap-2 border-b border-border bg-[color:var(--project-panel-soft)] px-3">
           <span className="min-w-0 flex-1 truncate font-mono text-[10px] text-muted-foreground">
             Selected <span className="font-medium text-foreground">{selectionLabel}</span>

@@ -3,6 +3,8 @@ import type { ThreadDiffEntry } from "@autopr/shared/thread-diff";
 import { parseDiffFromFile, parsePatchFiles, type CodeViewItem } from "@pierre/diffs";
 import { parsePatch } from "diff";
 
+export type DiffCodeEntry = Pick<ThreadDiffEntry, "id" | "file" | "patch" | "oldContent" | "newContent">;
+
 export type ThreadChangedFile = {
   entry: ThreadDiffEntry;
   additions: number;
@@ -145,7 +147,7 @@ function stringHash(value: string) {
 }
 
 export function createThreadDiffCodeViewItem(
-  entry: ThreadDiffEntry,
+  entry: DiffCodeEntry,
   threadId: string,
   collapsed: boolean,
 ): CodeViewItem<undefined> {
@@ -237,7 +239,7 @@ function patchLines(patch: string, side: "additions" | "deletions") {
 }
 
 function selectedLines(
-  entry: ThreadDiffEntry,
+  entry: DiffCodeEntry,
   side: "additions" | "deletions",
   start: number,
   end: number,
@@ -259,7 +261,7 @@ function selectedLines(
 }
 
 export function createDiffPromptContext(
-  entry: ThreadDiffEntry,
+  entry: DiffCodeEntry,
   range: SelectedLineRange,
 ): DiffPromptContext {
   const side = range.side ?? "additions";

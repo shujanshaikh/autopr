@@ -48,8 +48,8 @@ describe("pull request workspace", () => {
     const client = new QueryClient({ defaultOptions: { queries: { retry: false, gcTime: 0 } } });
     render(<QueryClientProvider client={client}><RouterProvider router={router} /></QueryClientProvider>);
 
-    await screen.findByRole("button", { name: /Merged change/ });
-    fireEvent.click(screen.getByRole("button", { name: /Merged change/ }));
+    fireEvent.click(await screen.findByRole("button", { name: /^all/i, pressed: false }));
+    fireEvent.click(await screen.findByRole("button", { name: /Merged change/ }));
     await waitFor(() => expect(router.state.location.search).toEqual({ number: 2 }));
     await waitFor(() => expect(screen.getByTestId("pull-detail").textContent).toContain("Merged change"));
     fireEvent.click(screen.getByRole("button", { name: "Back to list" }));
@@ -76,10 +76,11 @@ describe("pull request workspace", () => {
     expect(await screen.findByTestId("pull-detail")).toBeTruthy();
   });
 
-  it("filters merged PRs separately from closed PRs", async () => {
+  it("shows open PRs by default and filters merged PRs separately from closed PRs", async () => {
     vi.stubGlobal("fetch", vi.fn().mockImplementation(async () => Response.json(list)));
     renderWorkspace();
-    await screen.findByText("Merged change");
+    await screen.findByText("Open change");
+    expect(screen.queryByText("Merged change")).toBeNull();
     fireEvent.click(screen.getByRole("button", { name: /^merged/i, pressed: false }));
     expect(screen.queryByText("Closed change")).toBeNull();
     expect(screen.getByText("Merged change")).toBeTruthy();
