@@ -183,7 +183,7 @@ export class ThreadWorkspaces extends Context.Service<ThreadWorkspaces, {
             Effect.tapError(() => deleteMachine({ ...key, ...machine, repoFullName: project.repoFullName }).pipe(Effect.ignore)),
           );
         }
-        yield* syncEnvironment(key.threadId, project, machine, reservation.sandboxId ? thread.sandboxEnvironmentVersion : undefined);
+        yield* syncEnvironment(key.threadId, project, machine, reservation.sandboxId && reservation.sandboxId === thread.sandboxId ? thread.sandboxEnvironmentVersion : undefined);
         return machine;
       }).pipe(
         Effect.map((machine): ThreadMachineProvision => ({ status: "claimed", attemptId, ...machine, worktreePath, baseBranch, featureBranch })),

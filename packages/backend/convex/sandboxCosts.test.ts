@@ -75,6 +75,12 @@ describe("Boat sandbox costs", () => {
     expect(row().finalTotalPrice).toBe(0.45);
   });
 
+  it("keeps a newer synced total when the deletion's usage read was older", async () => {
+    const { ctx, row } = costs({ latestTotalPrice: 0.5 });
+    await markPending(ctx, { authorId: "author-1", projectId: "project-1", sandboxId: "sandbox-1", sandboxCreatedAt: 0, latestTotalPrice: 0.4 });
+    expect(row()).toMatchObject({ status: "pending_finalization", latestTotalPrice: 0.5 });
+  });
+
   it("retries a failed finalization with backoff and stops after the window", async () => {
     vi.useFakeTimers({ now: 1_000_000 });
     const { ctx, row } = costs({ status: "pending_finalization", deletedAt: 1_000_000 });

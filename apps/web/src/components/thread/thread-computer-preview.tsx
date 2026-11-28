@@ -70,7 +70,7 @@ export function ThreadComputerPreview({
           <X className="size-3.5" aria-hidden="true" />
         </button>
 
-        {error && !url ? (
+        {error ? (
           <div className="absolute inset-0 flex flex-col items-center justify-center gap-2 bg-background px-5 text-center">
             <Monitor className="size-4 text-muted-foreground" aria-hidden="true" />
             <p className="line-clamp-2 text-[11px] leading-relaxed text-muted-foreground">{error}</p>

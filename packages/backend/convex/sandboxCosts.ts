@@ -199,7 +199,9 @@ export const markPendingFinalizationInternal = internalMutation({
     }
     await ctx.db.patch(row._id, {
       status: "pending_finalization",
-      latestTotalPrice: args.latestTotalPrice ?? row.latestTotalPrice,
+      latestTotalPrice: args.latestTotalPrice === undefined
+        ? row.latestTotalPrice
+        : Math.max(args.latestTotalPrice, row.latestTotalPrice ?? 0),
       deletedAt: row.deletedAt ?? now,
       nextSyncAt: now + FINALIZATION_DELAYS_MS[0],
       updatedAt: now,

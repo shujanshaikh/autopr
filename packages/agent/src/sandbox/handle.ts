@@ -10,7 +10,6 @@ export interface CreateSandboxOptions {
   snapshot?: string;
 }
 
-
 export interface SandboxSessionOptions {
   cacheKey?: string;
   sandboxId?: string;
