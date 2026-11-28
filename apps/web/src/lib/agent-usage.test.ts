@@ -17,6 +17,7 @@ describe("createAssistantUsageMetadata", () => {
       1_000,
       6_000,
       [{
+        role: "subAgent",
         modelId: "gpt-5.4-mini",
         step: {
           usage: {
@@ -72,20 +73,27 @@ describe("createAssistantUsageMetadata", () => {
       0,
       0,
       [{
+        role: "subAgent",
         modelId: "gpt-5.5",
         step: {
           usage: { inputTokens: 5, outputTokens: 1, outputTokenDetails: { reasoningTokens: 1 } },
           content: [{ type: "tool-call", toolName: "read" }],
         },
+      }, {
+        role: "planner",
+        modelId: "gpt-5.5",
+        step: { usage: { inputTokens: 7, outputTokens: 2 }, content: [{ type: "tool-call", toolName: "submit_plan" }] },
       }],
     );
 
-    expect(metadata.steps).toEqual({ parent: 2, subAgent: 1 });
+    expect(metadata.steps).toEqual({ parent: 2, subAgent: 1, planner: 1 });
+    expect(metadata.usage.inputTokens).toBe(42);
     expect(metadata.usage.reasoningTokens).toBe(4);
     expect(metadata.tools).toEqual({
       read: { calls: 2, errors: 0 },
       bash: { calls: 1, errors: 1 },
       run: { calls: 2, errors: 1 },
+      submit_plan: { calls: 1, errors: 0 },
     });
   });
 });

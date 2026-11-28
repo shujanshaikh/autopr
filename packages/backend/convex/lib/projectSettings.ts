@@ -18,12 +18,15 @@ export function isValidModelId(modelId: string) {
   return modelId.trim().length > 0 && modelId.length <= MAX_MODEL_ID_LENGTH;
 }
 
+const agentModelSettingValidator = v.object({
+  provider: agentProviderValidator,
+  modelId: v.string(),
+  reasoningEffort: v.optional(reasoningEffortValidator),
+});
+
 export const projectSettingsValidator = v.object({
-  model: v.optional(v.object({
-    provider: agentProviderValidator,
-    modelId: v.string(),
-    reasoningEffort: v.optional(reasoningEffortValidator),
-  })),
+  model: v.optional(agentModelSettingValidator),
+  planningModel: v.optional(agentModelSettingValidator),
   workspaceMode: workspaceModeValidator,
   computerUseEnabled: v.boolean(),
   subAgentsEnabled: v.boolean(),

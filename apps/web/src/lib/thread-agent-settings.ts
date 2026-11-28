@@ -13,3 +13,17 @@ export function resolveThreadModelRequest(
     reasoningEffort: requested.reasoningEffort ?? (changedModel ? undefined : thread.agentReasoningEffort),
   };
 }
+
+export function resolvePlanningModelRequest(
+  thread: Pick<Doc<"threads">, "agentSettings">,
+  building: { provider: string; modelId: string; reasoningEffort?: string },
+) {
+  const planning = thread.agentSettings?.planningModel;
+  if (!planning) return undefined;
+  const sameAsBuilding = planning.provider === building.provider
+    && planning.modelId === building.modelId
+    && (planning.reasoningEffort ?? building.reasoningEffort) === building.reasoningEffort;
+  return sameAsBuilding
+    ? undefined
+    : { provider: planning.provider, model: planning.modelId, reasoningEffort: planning.reasoningEffort };
+}
