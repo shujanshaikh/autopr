@@ -21,14 +21,12 @@ export interface SidebarThreadRecord {
 export function partitionSidebarThreads<T extends SidebarThreadRecord>(
   threads: readonly T[],
   options: {
-    projectId: string | null;
     search: string;
     now?: number;
   },
 ): { pinned: T[]; active: T[]; snoozed: T[]; settled: T[] } {
   const normalizedSearch = options.search.trim().toLocaleLowerCase();
   const visible = threads.filter((thread) => {
-    if (options.projectId && thread.projectId !== options.projectId) return false;
     if (!normalizedSearch) return true;
     return `${thread.title ?? ""} ${thread.threadId}`
       .toLocaleLowerCase()
@@ -148,14 +146,8 @@ export function resolveSnoozePresets(now: Date): readonly SnoozePreset[] {
 
 export function resolveNewThreadProjectId(
   projects: readonly { projectId: string }[],
-  options: { activeProjectId?: string; scopedProjectId: string | null },
+  options: { activeProjectId?: string },
 ): string | null {
-  if (
-    options.scopedProjectId &&
-    projects.some((project) => project.projectId === options.scopedProjectId)
-  ) {
-    return options.scopedProjectId;
-  }
   if (
     options.activeProjectId &&
     projects.some((project) => project.projectId === options.activeProjectId)

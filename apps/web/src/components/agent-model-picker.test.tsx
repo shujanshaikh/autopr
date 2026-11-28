@@ -73,4 +73,23 @@ describe("AgentModelPicker", () => {
     fireEvent.click(screen.getByText("Grok-4"));
     expect(onValueChange).toHaveBeenCalledWith("xai:grok-4");
   });
+
+  it("shows reasoning effort inline and changes it from the picker", async () => {
+    const onEffortChange = vi.fn();
+    render(
+      <AgentModelPicker
+        models={models}
+        value="openai-codex:gpt-5.6-sol"
+        onValueChange={vi.fn()}
+        reasoning={{ efforts: ["low", "medium", "high"], value: "high", onValueChange: onEffortChange }}
+      />,
+    );
+
+    const trigger = screen.getByRole("button", { name: "Choose model, currently GPT-5.6-Sol with High reasoning" });
+    expect(trigger.textContent).toContain("High");
+    fireEvent.click(trigger);
+    fireEvent.click(await screen.findByRole("radio", { name: "Low" }));
+
+    expect(onEffortChange).toHaveBeenCalledWith("low");
+  });
 });

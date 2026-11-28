@@ -34,7 +34,7 @@ describe("workspace sidebar thread partition", () => {
           updatedAt: NOW - (THREAD_AUTO_SETTLE_DAYS + 1) * DAY_MS,
         }),
       ],
-      { projectId: null, search: "", now: NOW },
+      { search: "", now: NOW },
     );
 
     expect(result.pinned).toEqual([]);
@@ -53,24 +53,24 @@ describe("workspace sidebar thread partition", () => {
         }),
         thread({ threadId: "merged", githubPullRequestState: "merged" }),
       ],
-      { projectId: null, search: "", now: NOW },
+      { search: "", now: NOW },
     );
 
     expect(result.active.map((item) => item.threadId)).toEqual(["pinned-active"]);
     expect(result.settled.map((item) => item.threadId)).toEqual(["merged", "settled"]);
   });
 
-  it("filters by project and search before partitioning", () => {
+  it("filters by search across every project before partitioning", () => {
     const result = partitionSidebarThreads(
       [
         thread({ threadId: "match", title: "Invite flow" }),
         thread({ threadId: "other-project", projectId: "project-2", title: "Invite flow" }),
         thread({ threadId: "other-title", title: "Billing" }),
       ],
-      { projectId: "project-1", search: "invite", now: NOW },
+      { search: "invite", now: NOW },
     );
 
-    expect(result.active.map((item) => item.threadId)).toEqual(["match"]);
+    expect(result.active.map((item) => item.threadId)).toEqual(["match", "other-project"]);
   });
 
   it("keeps pins above regular threads and snoozed work ordered by wake time", () => {
@@ -83,7 +83,7 @@ describe("workspace sidebar thread partition", () => {
         thread({ threadId: "waking-first", snoozedUntil: NOW + 1_000 }),
         thread({ threadId: "awake", snoozedUntil: NOW - 1, createdAt: NOW }),
       ],
-      { projectId: null, search: "", now: NOW },
+      { search: "", now: NOW },
     );
 
     expect(result.pinned.map((item) => item.threadId)).toEqual(["latest-pin", "first-pin"]);
@@ -94,7 +94,7 @@ describe("workspace sidebar thread partition", () => {
   it("keeps running work visible even when an old snooze deadline remains", () => {
     const result = partitionSidebarThreads(
       [thread({ threadId: "running", isLive: true, snoozedUntil: NOW + DAY_MS })],
-      { projectId: null, search: "", now: NOW },
+      { search: "", now: NOW },
     );
 
     expect(result.active.map((item) => item.threadId)).toEqual(["running"]);
@@ -128,19 +128,9 @@ describe("thread snooze presets", () => {
 describe("new thread project resolution", () => {
   const projects = [{ projectId: "latest" }, { projectId: "active" }];
 
-  it("prefers the selected project scope, then the route project, then the first project", () => {
-    expect(
-      resolveNewThreadProjectId(projects, {
-        activeProjectId: "active",
-        scopedProjectId: "latest",
-      }),
-    ).toBe("latest");
-    expect(
-      resolveNewThreadProjectId(projects, {
-        activeProjectId: "active",
-        scopedProjectId: null,
-      }),
-    ).toBe("active");
-    expect(resolveNewThreadProjectId(projects, { scopedProjectId: null })).toBe("latest");
+  it("prefers the route project, then the first project", () => {
+    expect(resolveNewThreadProjectId(projects, { activeProjectId: "active" })).toBe("active");
+    expect(resolveNewThreadProjectId(projects, { activeProjectId: "gone" })).toBe("latest");
+    expect(resolveNewThreadProjectId(projects, {})).toBe("latest");
   });
 });
