@@ -47,7 +47,7 @@ const startingPoint = Effect.fnUntraced(function* (
   thread: Doc<"threads">,
   baseBranch: string,
 ) {
-  const base = { start: `origin/${baseBranch}`, upstream: undefined, note: undefined };
+  const base = { start: `refs/remotes/origin/${baseBranch}`, upstream: undefined, note: undefined };
   const { featureBranch } = thread;
   if (!featureBranch || (!thread.headSha && !thread.upstreamBranch)) return base;
   const remote = yield* repo.git(`ls-remote --exit-code --heads origin ${shellQuote(`refs/heads/${featureBranch}`)}`, { env, allowFailure: true });
@@ -57,8 +57,8 @@ const startingPoint = Effect.fnUntraced(function* (
   if (remote.exitCode !== 0) return yield* new SandboxGitCommandError({ message: "Could not check origin for the thread's branch." });
   yield* fetchBranch(repo, env, "origin", featureBranch);
   return {
-    start: `origin/${featureBranch}`,
-    upstream: `origin/${featureBranch}`,
+    start: `refs/remotes/origin/${featureBranch}`,
+    upstream: `refs/remotes/origin/${featureBranch}`,
     note: `The branch ${featureBranch} was restored from origin; changes that were never pushed are not on this machine. Tell the user if that matters for this task.`,
   };
 });
@@ -73,7 +73,7 @@ const pullRequestStartingPoint = Effect.fnUntraced(function* (project: Doc<"proj
   );
   if (Option.isNone(pullRequest) || !pullRequest.value.head.branchAvailable) {
     return {
-      start: `origin/${baseBranch}`,
+      start: `refs/remotes/origin/${baseBranch}`,
       upstream: undefined,
       note: `The pull request's head branch no longer exists on GitHub, so this machine starts from ${baseBranch}. Tell the user.`,
     };
@@ -84,7 +84,7 @@ const pullRequestStartingPoint = Effect.fnUntraced(function* (project: Doc<"proj
   const exists = yield* repo.git(`remote get-url ${shellQuote(remote)}`, { allowFailure: true });
   yield* repo.git(`remote ${exists.exitCode === 0 ? "set-url" : "add"} ${shellQuote(remote)} ${shellQuote(url)}`);
   yield* repo.withGitAuth(userToken, (env) => fetchBranch(repo, env, remote, headBranch));
-  const branch = `${remote}/${headBranch}`;
+  const branch = `refs/remotes/${remote}/${headBranch}`;
   const note = thread.headSha
     ? "This machine starts from the pull request's current head; changes that were never pushed are not on this machine. Tell the user if that matters for this task."
     : undefined;
@@ -123,7 +123,9 @@ const checkoutThreadBranch = Effect.fnUntraced(function* (project: Doc<"projects
     yield* repo.git("reset -q --hard");
     yield* repo.git("clean -fdq");
     yield* repo.git(`checkout -q --no-track --ignore-other-worktrees -B ${shellQuote(featureBranch)} ${shellQuote(chosen.start)}`);
-    if (chosen.upstream) yield* repo.git(`branch -q --set-upstream-to=${shellQuote(chosen.upstream)}`);
+    yield* repo.git(chosen.upstream ? `branch -q --set-upstream-to=${shellQuote(chosen.upstream)}` : "branch -q --unset-upstream", {
+      allowFailure: !chosen.upstream,
+    });
     yield* repo.git(`config ${PREPARED_BRANCH} ${shellQuote(featureBranch)}`);
   } else {
     yield* repo.git(`checkout -q ${shellQuote(featureBranch)}`);

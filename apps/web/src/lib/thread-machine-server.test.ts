@@ -233,17 +233,19 @@ describe("prepareThreadMachine", () => {
     }).pipe(Effect.provide(layer));
   });
 
-  it.effect("ignores a stale feature branch and its old worktree that a snapshot carried, even on a retry", () => {
+  it.effect("ignores a stale feature branch, its upstream and its old worktree that a snapshot carried, even on a retry", () => {
     const repo = remote();
     git(repo.root, `clone -q --single-branch --branch main ${repo.origin} widget`);
     git(repo.path, "branch autopr/fix && git -c user.name=a -c user.email=a@a commit -q --allow-empty -m stale");
+    git(repo.path, "branch -q --set-upstream-to=origin/main autopr/fix && git tag origin/main HEAD");
     git(repo.path, `worktree add -q ${join(repo.root, "linked")} autopr/fix`);
-    const { layer } = harness(repo.path);
+    const { layer, completion } = harness(repo.path);
     return Effect.gen(function* () {
       yield* prepareThreadMachine(project(repo.origin), pending);
 
       expect(git(repo.path, "branch --show-current")).toBe("autopr/fix");
       expect(git(repo.path, "rev-parse HEAD")).toBe(git(repo.seed, "rev-parse HEAD"));
+      expect(completion()?.upstreamBranch).toBeUndefined();
     }).pipe(Effect.provide(layer));
   });
 
