@@ -620,8 +620,9 @@
   opacity: 0.8;
 }
 
-.dark .sd-render a {
-  color: var(--framer-accent-blue);
+.dark .sd-render a,
+.dark .text-primary {
+  color: var(--primary-text);
 }
 
 .sd-render strong,
