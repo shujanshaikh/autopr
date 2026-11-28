@@ -2,7 +2,7 @@
 
 import { SidebarProvider } from "@autopr/ui/components/sidebar";
 import { TooltipProvider } from "@autopr/ui/components/tooltip";
-import { cleanup, fireEvent, render, screen } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen } from "@testing-library/react";
 import type { ReactNode } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vite-plus/test";
 
@@ -142,8 +142,15 @@ describe("WorkspaceSidebar", () => {
     const { rerender } = renderSidebar({ threads: unread(), activeThreadId: "t-active" });
     expect(mutation).not.toHaveBeenCalled();
 
+    const visibility = vi.spyOn(document, "visibilityState", "get").mockReturnValue("hidden");
+    act(() => { document.dispatchEvent(new Event("visibilitychange")); });
     rerender(sidebar({ threads: unread(now), activeThreadId: "t-active" }));
+    expect(mutation).not.toHaveBeenCalled();
+
+    visibility.mockReturnValue("visible");
+    act(() => { document.dispatchEvent(new Event("visibilitychange")); });
     expect(mutation).toHaveBeenCalledExactlyOnceWith({ threadId: "t-active", unread: false });
+    visibility.mockRestore();
 
     rerender(sidebar({ threads: unread(), activeThreadId: "t-active" }));
     mutation.mockClear();
@@ -157,15 +164,15 @@ describe("WorkspaceSidebar", () => {
   it("shows waiting, needs-you, and pull request check signals on idle rows", () => {
     renderSidebar({
       threads: [
-        { ...threads[0]!, threadId: "t-wait", title: "Waiting on CI", autopilot: { enabled: true, readiness: { status: "waiting", reason: "checks" } }, gitStatus: { pullRequest: { state: "open", draft: false, checks: { total: 2, failed: 0, pending: 1 } } } },
+        { ...threads[0]!, threadId: "t-wait", title: "Autopilot run", autopilot: { enabled: true, readiness: { status: "waiting", reason: "checks" } }, gitStatus: { checkedAt: 1, pullRequest: { number: 1, state: "open", draft: false, checks: { total: 2, passed: 1, failed: 0, pending: 1, truncated: false } } } },
         { ...threads[0]!, threadId: "t-needs", title: "Needs input", autopilot: { enabled: true, needsUser: true } },
-        { ...threads[0]!, threadId: "t-fail", title: "Broken build", gitStatus: { pullRequest: { state: "open", draft: false, checks: { total: 2, failed: 1, pending: 0 } } } },
-        { ...threads[0]!, threadId: "t-ready", title: "Good to go", gitStatus: { pullRequest: { state: "open", draft: false, checks: { total: 2, failed: 0, pending: 0 } } } },
+        { ...threads[0]!, threadId: "t-fail", title: "Broken build", gitStatus: { checkedAt: 1, pullRequest: { number: 2, state: "open", draft: false, checks: { total: 2, passed: 1, failed: 1, pending: 0, truncated: false } } } },
+        { ...threads[0]!, threadId: "t-ready", title: "Good to go", gitStatus: { checkedAt: 1, pullRequest: { number: 3, state: "open", draft: false, checks: { total: 2, passed: 2, failed: 0, pending: 0, truncated: false } } } },
       ] as unknown as NonNullable<SidebarProps["threads"]>,
     });
     const row = (title: string) => screen.getByRole("button", { name: `Open thread ${title}` }).closest("li")!.textContent;
-    expect(row("Waiting on CI")).toContain("Waiting");
-    expect(row("Waiting on CI")).toContain("Checks");
+    expect(row("Autopilot run")).toContain("Waiting");
+    expect(row("Autopilot run")).toContain("Checks");
     expect(row("Needs input")).toContain("Needs you");
     expect(row("Broken build")).toContain("PR failing");
     expect(row("Good to go")).toContain("PR ready");

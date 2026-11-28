@@ -138,6 +138,7 @@ describe("side threads", () => {
 
     await markFinished(ctx, { threadId: sideThreadId, runId: "run-1" });
     expect(thread("parent")).toMatchObject({ gitStatusInvalidationReason: "agent_changes" });
+    expect(thread(sideThreadId)?.unreadAt).toBeUndefined();
   });
 
   it("does not start while the parent holds the Git lease or delete the parent machine while it runs", async () => {
@@ -175,5 +176,9 @@ describe("unread threads", () => {
     expect(thread().unreadAt).toBeUndefined();
     await markFinished(ctx, { threadId: "thread-1", runId: "run-1" });
     expect(thread()).toMatchObject({ isLive: false, unreadAt: expect.any(Number) });
+
+    await ctx.db.patch(thread()._id, { unreadAt: undefined });
+    await markFinished(ctx, { threadId: "thread-1", runId: "run-1" });
+    expect(thread().unreadAt).toBeUndefined();
   });
 });

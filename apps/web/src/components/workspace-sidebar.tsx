@@ -608,12 +608,19 @@ export function WorkspaceSidebar({
     keptUnreadThreadIdRef.current = undefined;
   }, [activeThreadId]);
 
+  const [pageVisible, setPageVisible] = useState(() => typeof document === "undefined" || document.visibilityState === "visible");
   useEffect(() => {
-    if (!activeThreadId || !activeThreadUnreadAt || keptUnreadThreadIdRef.current === activeThreadId) return;
+    const updateVisibility = () => setPageVisible(document.visibilityState === "visible");
+    document.addEventListener("visibilitychange", updateVisibility);
+    return () => document.removeEventListener("visibilitychange", updateVisibility);
+  }, []);
+
+  useEffect(() => {
+    if (!pageVisible || !activeThreadId || !activeThreadUnreadAt || keptUnreadThreadIdRef.current === activeThreadId) return;
     void setUnread({ threadId: activeThreadId, unread: false }).catch((error) => {
       setActionError(error instanceof Error ? error.message : "Could not mark the thread read.");
     });
-  }, [activeThreadId, activeThreadUnreadAt, setUnread]);
+  }, [activeThreadId, activeThreadUnreadAt, pageVisible, setUnread]);
 
   const handleGlobalKeyDown = useEffectEvent((event: KeyboardEvent) => {
     const modifier = event.metaKey || event.ctrlKey;

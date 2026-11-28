@@ -57,7 +57,7 @@ export async function endRun(
     currentRunId: undefined,
     currentRunTransport: undefined,
     isLive: false,
-    unreadAt: now,
+    ...(!thread.parentThreadId && (thread.currentRunId || thread.isLive) ? { unreadAt: now } : {}),
     gitStatusInvalidatedAt: now,
     gitStatusInvalidationReason: "agent_changes",
     updatedAt: now,

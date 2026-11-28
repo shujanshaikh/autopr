@@ -176,21 +176,34 @@ export type SidebarPullRequestSignal = "checks" | "failing" | "ready";
 
 export function sidebarPullRequestSignal(thread: {
   githubPullRequestState?: "open" | "closed" | "merged";
+  gitStatusInvalidatedAt?: number;
+  pullRequestCiOutcome?: { number: number; green: boolean; observedAt: number };
   gitStatus?: {
+    checkedAt: number;
     pullRequest?: {
+      number: number;
       state: string;
       draft: boolean;
-      checks?: { total: number; failed: number; pending: number };
+      checks?: { total: number; passed: number; failed: number; pending: number; truncated: boolean };
     };
   };
 }): SidebarPullRequestSignal | undefined {
-  const pullRequest = thread.gitStatus?.pullRequest;
-  if (pullRequest?.state !== "open" || (thread.githubPullRequestState && thread.githubPullRequestState !== "open")) {
+  const status = thread.gitStatus;
+  const pullRequest = status?.pullRequest;
+  if (!status || pullRequest?.state !== "open" || (thread.githubPullRequestState && thread.githubPullRequestState !== "open")) {
     return undefined;
+  }
+  const outcome = thread.pullRequestCiOutcome?.number === pullRequest.number ? thread.pullRequestCiOutcome : undefined;
+  const observedAt = Math.max(status.checkedAt, outcome?.observedAt ?? 0);
+  if ((thread.gitStatusInvalidatedAt ?? 0) > observedAt) return undefined;
+  if (outcome && outcome.observedAt > status.checkedAt) {
+    if (!outcome.green) return "failing";
+    return pullRequest.draft ? undefined : "ready";
   }
   const checks = pullRequest.checks;
   if (!checks || checks.total === 0) return undefined;
   if (checks.failed > 0) return "failing";
   if (checks.pending > 0) return "checks";
+  if (checks.truncated || checks.passed === 0) return undefined;
   return pullRequest.draft ? undefined : "ready";
 }
