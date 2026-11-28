@@ -35,6 +35,7 @@ import {
   MessageResponse,
 } from "#/components/ai-elements/message";
 import { Reasoning, ReasoningContent, ReasoningTrigger } from "#/components/ai-elements/reasoning";
+import { Shimmer } from "#/components/ai-elements/shimmer";
 import {
   contextTokensFromUsage,
   formatRunCost,
@@ -262,13 +263,11 @@ function AwaitingAgentIndicator({ startedAt }: { startedAt?: number }) {
   return (
     <output aria-live="polite" aria-label="Agent is thinking">
       <div className="mx-auto max-w-[680px] px-6 py-2.5 sm:px-8">
-        <div className="flex items-center gap-1.5">
-          <span className="size-1.5 rounded-full bg-muted-foreground/50 motion-safe:animate-[pulse_1s_cubic-bezier(0.16,1,0.3,1)_infinite] [animation-delay:-0.2s]" />
-          <span className="size-1.5 rounded-full bg-muted-foreground/50 motion-safe:animate-[pulse_1s_cubic-bezier(0.16,1,0.3,1)_infinite] [animation-delay:-0.1s]" />
-          <span className="size-1.5 rounded-full bg-muted-foreground/50 motion-safe:animate-[pulse_1s_cubic-bezier(0.16,1,0.3,1)_infinite]" />
-          <span className="ml-2 text-xs text-muted-foreground/70 tabular-nums">
-            {elapsedSeconds !== undefined ? `Working for ${formatRunDuration(elapsedSeconds)}` : "Working"}
-          </span>
+        <div className="flex items-center gap-1.5 text-[13px]">
+          <Shimmer as="span" duration={1.4}>Thinking</Shimmer>
+          {elapsedSeconds !== undefined ? (
+            <span className="tabular-nums text-muted-foreground/60">{formatRunDuration(elapsedSeconds)}</span>
+          ) : null}
         </div>
       </div>
     </output>
