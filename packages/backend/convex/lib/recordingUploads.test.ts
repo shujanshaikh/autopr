@@ -162,6 +162,7 @@ describe("screenshot upload", () => {
     expect(stored).toEqual([{ key: `screenshots/author-1/thread-1/${sha}`, type: "image/png" }]);
     expect(read.mock.calls.map(([path]) => path)).toEqual([`${directory}/broken.png`, `${directory}/after.png`]);
     expect(ctx.runMutation.mock.calls[0]![1]).toMatchObject({ recordingId: `screenshot-${sha}`, contentType: "image/png", sizeBytes: 3 });
+    expect(ctx.runQuery.mock.calls[0]![1]).toEqual({ authorId: "author-1", projectId: "project-1", threadId: "thread-1" });
   }));
 
   it.effect("uploads nothing when the workspace has no artifacts directory", () => Effect.gen(function* () {

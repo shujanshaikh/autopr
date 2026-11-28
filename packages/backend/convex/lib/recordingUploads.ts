@@ -277,7 +277,11 @@ export class RecordingUploads extends Context.Service<RecordingUploads, {
       authorId: string,
       args: { projectId: string; threadId: string; worktreePath: string },
     ) {
-      const project = yield* runQuery(internal.projects.getDesktopSandboxInternal, { authorId, projectId: args.projectId });
+      const project = yield* runQuery(internal.projects.getDesktopSandboxInternal, {
+        authorId,
+        projectId: args.projectId,
+        threadId: args.threadId,
+      });
       const { sdk } = yield* sandboxes.connect({ provider: project.sandboxProvider, sandboxId: project.sandboxId });
       const directory = artifactsDirectory(args.worktreePath, args.threadId);
       if (!(yield* sandboxCall(() => sdk.files.exists(directory)))) return [];
