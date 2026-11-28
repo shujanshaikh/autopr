@@ -2,11 +2,11 @@ import { api } from "@autopr/backend/convex/_generated/api";
 import { useUploadFile } from "@convex-dev/r2/react";
 import { useConvex } from "convex/react";
 import type { FileUIPart } from "ai";
-import { CircleAlert, ImagePlus, LoaderCircle, X } from "lucide-react";
-import { useCallback, useEffect, useRef, useState, type RefObject } from "react";
+import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from "@autopr/ui/components/dropdown-menu";
+import { CircleAlert, ImagePlus, LoaderCircle, Plus, X } from "lucide-react";
+import { useCallback, useEffect, useRef, useState, type ReactNode, type RefObject } from "react";
 
 import {
-  PromptInputButton,
   type PromptInputMessage,
   usePromptInputAttachments,
 } from "#/components/ai-elements/prompt-input";
@@ -162,19 +162,39 @@ export function usePromptImageUploadManager(): PromptImageUploadManager {
   };
 }
 
-export function PromptImageUploadButton({ disabled }: { disabled: boolean }) {
+export function PromptAddMenu({ disabled, children }: { disabled: boolean; children?: ReactNode }) {
   const attachments = usePromptInputAttachments();
 
   return (
-    <PromptInputButton
-      aria-label="Add photos"
-      className="size-7 rounded-full text-muted-foreground hover:bg-foreground/8 hover:text-foreground"
-      disabled={disabled}
-      onClick={() => attachments.openFileDialog()}
-      tooltip="Add photos"
-    >
-      <ImagePlus className="size-3.5" aria-hidden />
-    </PromptInputButton>
+    <DropdownMenu>
+      <DropdownMenuTrigger
+        render={
+          <button
+            type="button"
+            aria-label="Add to prompt"
+            className="inline-flex size-8 shrink-0 items-center justify-center rounded-full text-muted-foreground transition-colors hover:bg-foreground/8 hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/45"
+          />
+        }
+      >
+        <Plus className="size-4" aria-hidden="true" />
+      </DropdownMenuTrigger>
+      <DropdownMenuContent
+        align="start"
+        side="top"
+        sideOffset={8}
+        className="w-52 rounded-[var(--radius-xl)] p-1.5 shadow-lg"
+      >
+        <DropdownMenuItem
+          disabled={disabled}
+          onClick={() => attachments.openFileDialog()}
+          className="rounded-[var(--radius-md)] py-2 text-sm"
+        >
+          <ImagePlus className="size-4 text-muted-foreground" aria-hidden="true" />
+          Add photos
+        </DropdownMenuItem>
+        {children}
+      </DropdownMenuContent>
+    </DropdownMenu>
   );
 }
 

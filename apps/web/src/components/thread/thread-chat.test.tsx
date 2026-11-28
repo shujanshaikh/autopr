@@ -74,7 +74,7 @@ vi.mock("#/components/agent-model-picker", () => ({ AgentModelPicker: () => null
 vi.mock("./prompt-image-uploads", () => ({
   usePromptImageUploadManager: () => ({}),
   PromptImageAttachments: () => null,
-  PromptImageUploadButton: () => null,
+  PromptAddMenu: () => null,
 }));
 vi.mock("#/components/ai-elements/prompt-input", () => {
   const Container = ({ children }: PropsWithChildren) => <div>{children}</div>;

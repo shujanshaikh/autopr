@@ -260,6 +260,7 @@ function ProjectThreadPageContent() {
             initialModel={initialModel ?? thread?.agentModel}
             initialReasoningEffort={initialReasoningEffort ?? thread?.agentReasoningEffort}
             disabled={chatDisabled}
+            sandboxProvider={project?.sandboxProvider}
             modelConnectionIssue={modelConnectionIssue}
             diffPanelOpen={diffPanelOpen}
             diffDeepLink={diffDeepLink}
