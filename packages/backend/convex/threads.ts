@@ -51,6 +51,9 @@ import {
 } from "./lib/threadWorktree";
 import { sandboxProviderValidator } from "./lib/sandboxProvider";
 import {
+  requireBaseMachineAvailable,
+  threadOwnsMachine,
+  threadSandboxTarget,
   THREAD_MACHINE_SYNC_LEASE_MS,
   threadSandboxSourceValidator,
   threadSandboxSyncValidator,
@@ -898,14 +901,24 @@ export const markAgentSessionCreated = mutation({
   },
 });
 
+async function requireAgentMachine(ctx: MutationCtx, thread: Doc<"threads">, sandboxId?: string) {
+  const project = await requireOwnedProject(ctx, thread.projectId, thread.authorId);
+  if (!threadOwnsMachine(thread)) requireBaseMachineAvailable(project, Date.now());
+  if (sandboxId && threadSandboxTarget(project, thread)?.sandboxId !== sandboxId) {
+    throw new ConvexError({ code: "THREAD_MACHINE_CHANGED", message: "The thread machine changed. Try again." });
+  }
+}
+
 export const markAgentSessionTurnStartedInternal = internalMutation({
   args: {
     threadId: v.string(),
     tokenHash: v.string(),
     runId: v.string(),
+    sandboxId: v.optional(v.string()),
   },
   handler: async (ctx, args) => {
     const { thread } = await requireAgentSessionPersistenceGrant(ctx, args);
+    await requireAgentMachine(ctx, thread, args.sandboxId);
     const now = Date.now();
 
     await ctx.db.patch(thread._id, {
@@ -930,12 +943,14 @@ export const markAgentSessionTurnStartedFromAgent = action({
     threadId: v.string(),
     persistenceToken: v.string(),
     runId: v.string(),
+    sandboxId: v.optional(v.string()),
   },
   handler: async (ctx, args): Promise<null> => {
     return await ctx.runMutation(internal.threads.markAgentSessionTurnStartedInternal, {
       threadId: args.threadId,
       tokenHash: await hashAgentPersistenceToken(args.persistenceToken),
       runId: args.runId,
+      sandboxId: args.sandboxId,
     });
   },
 });
@@ -970,6 +985,34 @@ export const markSandboxAwakeFromAgent = action({
   },
 });
 
+async function setTaskRunStarted(ctx: MutationCtx, thread: Doc<"threads">, runId: string) {
+  const now = Date.now();
+  const existingIssueRunId = thread.agentRunIssue?.runId ?? thread.workflowIssue?.workflowRunId;
+  if (existingIssueRunId === runId) {
+    await ctx.db.patch(thread._id, {
+      currentRunId: undefined,
+      currentRunTransport: undefined,
+      isLive: false,
+      updatedAt: now,
+    });
+    return null;
+  }
+  if (thread.currentRunId === runId && thread.isLive) return null;
+
+  await ctx.db.patch(thread._id, {
+    currentRunId: runId,
+    currentRunTransport: "task",
+    isLive: true,
+    snoozedUntil: undefined,
+    settledOverride: undefined,
+    settledAt: undefined,
+    agentRunIssue: undefined,
+    workflowIssue: undefined,
+    updatedAt: now,
+  });
+  return null;
+}
+
 export const markRunStarted = mutation({
   args: {
     threadId: v.string(),
@@ -977,34 +1020,39 @@ export const markRunStarted = mutation({
   },
   handler: async (ctx, args) => {
     const thread = await requireOwnedThread(ctx, args.threadId);
+    return await setTaskRunStarted(ctx, thread, args.runId);
+  },
+});
 
-    const now = Date.now();
+export const markTaskTurnStartedInternal = internalMutation({
+  args: {
+    threadId: v.string(),
+    assistantMessageId: v.string(),
+    tokenHash: v.string(),
+    runId: v.string(),
+    sandboxId: v.optional(v.string()),
+  },
+  handler: async (ctx, args) => {
+    const { thread } = await requireAgentPersistenceGrant(ctx, args);
+    await requireAgentMachine(ctx, thread, args.sandboxId);
+    return await setTaskRunStarted(ctx, thread, args.runId);
+  },
+});
 
-    const existingIssueRunId = thread.agentRunIssue?.runId ?? thread.workflowIssue?.workflowRunId;
-    if (existingIssueRunId === args.runId) {
-      await ctx.db.patch(thread._id, {
-        currentRunId: undefined,
-        currentRunTransport: undefined,
-        isLive: false,
-        updatedAt: now,
-      });
-
-      return null;
-    }
-
-    await ctx.db.patch(thread._id, {
-      currentRunId: args.runId,
-      currentRunTransport: "task",
-      isLive: true,
-      snoozedUntil: undefined,
-      settledOverride: undefined,
-      settledAt: undefined,
-      agentRunIssue: undefined,
-      workflowIssue: undefined,
-      updatedAt: now,
+export const markTaskTurnStartedFromAgent = action({
+  args: {
+    threadId: v.string(),
+    assistantMessageId: v.string(),
+    persistenceToken: v.string(),
+    runId: v.string(),
+    sandboxId: v.optional(v.string()),
+  },
+  handler: async (ctx, args): Promise<null> => {
+    const { persistenceToken, ...turn } = args;
+    return await ctx.runMutation(internal.threads.markTaskTurnStartedInternal, {
+      ...turn,
+      tokenHash: await hashAgentPersistenceToken(persistenceToken),
     });
-
-    return null;
   },
 });
 

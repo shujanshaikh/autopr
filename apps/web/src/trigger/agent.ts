@@ -85,13 +85,14 @@ export const settleAgentRun = Effect.fn("settleAgentRun")(
   },
 );
 
-const streamAgentTurn = Effect.fn("streamAgentTurn")(function* ({ messages, options }: AgentTaskPayload) {
+const streamAgentTurn = Effect.fn("streamAgentTurn")(function* ({ messages, options }: AgentTaskPayload, runId: string) {
+  const convex = yield* AgentConvex;
+  yield* convex.action(api.threads.markTaskTurnStartedFromAgent, { ...grantArgs(options), runId, sandboxId: options.sandboxId });
   const abort = yield* Effect.acquireRelease(
     Effect.sync(() => new AbortController()),
     (controller) => Effect.sync(() => controller.abort()),
   );
   const turnTools = yield* makeAgentTurnTools(options);
-  const convex = yield* AgentConvex;
   const turn = yield* makeAgentTurn({
     context: options,
     turnTools,
@@ -159,7 +160,7 @@ export const agentTask = task<typeof AGENT_TASK_ID, AgentTaskPayload, { ok: true
     finishCancelledRun(payload.options, ctx.run.id).pipe(Effect.ensuring(releaseModelGrant(payload))),
   ),
   run: (payload: AgentTaskPayload, { ctx, signal }) => WorkerRuntime.runPromise(
-    settleAgentRun(payload.options, attemptOf(ctx), streamAgentTurn(payload)).pipe(
+    settleAgentRun(payload.options, attemptOf(ctx), streamAgentTurn(payload, ctx.run.id)).pipe(
       Effect.as({ ok: true as const }),
       Effect.ensuring(releaseModelGrant(payload)),
     ),

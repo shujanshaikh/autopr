@@ -1,5 +1,5 @@
 import { resolvedSandboxProvider, type SandboxProvider } from "@autopr/config/sandbox-providers";
-import { type Infer, v } from "convex/values";
+import { ConvexError, type Infer, v } from "convex/values";
 
 import { sandboxProviderValidator, type SandboxRuntimeStatus } from "./sandboxProvider";
 import { threadUsesWorktree, type ThreadBranchMetadata } from "./threadWorktree";
@@ -7,6 +7,8 @@ import { threadUsesWorktree, type ThreadBranchMetadata } from "./threadWorktree"
 export const THREAD_MACHINE_IDLE_DELETE_MS = 14 * 24 * 60 * 60_000;
 export const THREAD_MACHINE_IDLE_DELETE_MINUTES = THREAD_MACHINE_IDLE_DELETE_MS / 60_000;
 export const SETUP_SNAPSHOT_CHECK_INTERVAL_MS = 60 * 60_000;
+export const SETUP_SNAPSHOT_BUILD_LEASE_MS = 15 * 60_000;
+export const BASE_MACHINE_LEASE_MS = 10 * 60_000;
 export const THREAD_MACHINE_SYNC_LEASE_MS = 2 * 60_000;
 
 export const threadSandboxSourceValidator = v.union(v.literal("snapshot"), v.literal("fork"));
@@ -38,6 +40,19 @@ interface ThreadMachine extends ThreadBranchMetadata {
   sandboxProvider?: SandboxProvider;
   sandboxRuntimeStatus?: SandboxRuntimeStatus;
   sandboxSync?: "base" | "restore";
+}
+
+export function setupSnapshotBuilding(project: { setupSnapshotBuild?: { startedAt: number } }, now: number) {
+  return project.setupSnapshotBuild !== undefined && now - project.setupSnapshotBuild.startedAt < SETUP_SNAPSHOT_BUILD_LEASE_MS;
+}
+
+export function requireBaseMachineAvailable(project: { setupSnapshotBuild?: { startedAt: number } }, now: number) {
+  if (setupSnapshotBuilding(project, now)) {
+    throw new ConvexError({
+      code: "PROJECT_SETUP_SNAPSHOT_BUILDING",
+      message: "The project machine is building a setup snapshot. Try again shortly.",
+    });
+  }
 }
 
 export function threadOwnsMachine(thread: Pick<ThreadMachine, "sandboxSource">) {

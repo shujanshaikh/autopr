@@ -18,10 +18,9 @@ const IDLE_CLEANUP_BATCH = 50;
 const snapshotName = (projectId: string, now: number) =>
   `autopr-setup-${projectId.toLowerCase().replace(/[^a-z0-9-]+/g, "-")}-${now}`;
 
-const buildSnapshot = Effect.fnUntraced(function* (key: { authorId: string; projectId: string }) {
+const buildSnapshot = Effect.fnUntraced(function* (key: { authorId: string; projectId: string }, attemptId: string) {
   const source = yield* runQuery(internal.projects.getSetupSnapshotSourceInternal, key);
   const target = { sandboxId: source.sandboxId, sandboxProvider: source.sandboxProvider };
-  if (source.baseBusy) return undefined;
   const session = yield* connectProjectSandbox(target);
   const repository = projectRepositoryPath(source);
   const read = (command: string) => runGit(session, `cd ${shellQuote(repository)} && ${command}`).pipe(Effect.map(sandboxCommandText));
@@ -42,7 +41,9 @@ const buildSnapshot = Effect.fnUntraced(function* (key: { authorId: string; proj
     return undefined;
   }
 
-  if ((yield* runQuery(internal.projects.getSetupSnapshotSourceInternal, key)).baseBusy) return undefined;
+  if (target.sandboxProvider === "daytona") {
+    yield* runMutation(internal.projects.markSetupSnapshotBaseStoppedInternal, { ...key, attemptId });
+  }
   const now = yield* Clock.currentTimeMillis;
   const snapshotId = yield* Sandboxes.use((sandboxes) => sandboxes.snapshot({ provider: target.sandboxProvider, sandboxId: target.sandboxId }, snapshotName(source.projectId, now)));
   if (!snapshotId) return undefined;
@@ -57,7 +58,7 @@ export const buildSetupSnapshot = internalAction({
     const claimed = yield* runMutation(internal.projects.claimSetupSnapshotBuildInternal, { ...args, attemptId });
     if (!claimed) return null;
 
-    const snapshot = yield* buildSnapshot(args).pipe(
+    const snapshot = yield* buildSnapshot(args, attemptId).pipe(
       Effect.catch((error) => Effect.logWarning("Could not build the project setup snapshot", error).pipe(Effect.as(undefined))),
     );
     const finished = yield* runMutation(internal.projects.finishSetupSnapshotBuildInternal, { ...args, attemptId, snapshot });

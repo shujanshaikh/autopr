@@ -167,6 +167,7 @@ export const agentChatTask = chat.agent({
       threadId: chatId,
       persistenceToken: trusted.persistenceToken,
       runId,
+      sandboxId: trusted.sandboxId,
     }));
   })),
   prepareMessages: ({ messages }) => compactPromptMessagesForModel(messages),

@@ -1,3 +1,4 @@
+import { ConvexError } from "convex/values";
 import { describe, expect, it } from "@effect/vitest";
 import { Effect, Layer } from "effect";
 import { vi } from "vite-plus/test";
@@ -28,11 +29,14 @@ const machineHandle = { ...fakeHandle(), id: "thread-sandbox-1" };
 function setup(
   run: (command: string) => { exitCode: number; stdout?: string; stderr?: string },
   worktree: object = {},
-  options: { project?: object; sandboxes?: Partial<Sandboxes["Service"]> } = {},
+  options: { project?: object; sandboxes?: Partial<Sandboxes["Service"]>; snapshotBuilding?: boolean } = {},
 ) {
   const ctx = fakeActionCtx((name) => {
     if (name === "threads:getWorktreeContextInternal") return { project: { ...project, ...options.project }, thread: { ...thread, ...worktree } };
     if (name === "threads:reserveWorktreeInternal") return { acquired: true };
+    if (name === "projects:reserveBaseMachineInternal" && options.snapshotBuilding) {
+      throw new ConvexError({ code: "PROJECT_SETUP_SNAPSHOT_BUILDING" });
+    }
     return true;
   });
   const commands: string[] = [];
@@ -61,7 +65,14 @@ describe("thread worktrees", () => {
 
     expect(workspace).toMatchObject({ workspaceMode: "worktree", baseBranch: "main", headSha: "abc123", upstreamBranch: undefined });
     expect(commands.some((command) => command.includes("worktree add -b"))).toBe(true);
-    expect(mutationNames(ctx)).toEqual(["threads:reserveWorktreeInternal", "threads:markWorktreeReadyInternal"]);
+    expect(mutationNames(ctx)).toEqual([
+      "threads:reserveWorktreeInternal",
+      "projects:reserveBaseMachineInternal",
+      "projects:releaseBaseMachineInternal",
+      "projects:reserveBaseMachineInternal",
+      "projects:releaseBaseMachineInternal",
+      "threads:markWorktreeReadyInternal",
+    ]);
   }));
 
   it.effect("marks a failed provisioning attempt and reports Git's output", () => Effect.gen(function* () {
@@ -72,8 +83,8 @@ describe("thread worktrees", () => {
     const error = yield* ThreadWorkspaces.use((workspaces) => workspaces.resolve(key)).pipe(Effect.provide(layer), Effect.flip);
 
     expect(error).toMatchObject({ code: "THREAD_WORKTREE_PROVISION_FAILED", message: "fatal: not a git repository" });
-    expect(mutationNames(ctx)).toEqual(["threads:reserveWorktreeInternal", "threads:markWorktreeFailedInternal"]);
-    expect(ctx.runMutation.mock.calls[1]![1]).toMatchObject({ error: "fatal: not a git repository" });
+    expect(mutationNames(ctx).slice(-1)[0]).toBe("threads:markWorktreeFailedInternal");
+    expect(ctx.runMutation.mock.calls.slice(-1)[0]![1]).toMatchObject({ error: "fatal: not a git repository" });
   }));
 
   it.effect("refuses to remove a worktree with uncommitted changes", () => Effect.gen(function* () {
@@ -133,6 +144,16 @@ describe("thread worktrees", () => {
     expect(fork).toHaveBeenCalledWith({ provider: "daytona", sandboxId: "sandbox-1" }, expect.objectContaining({ autoDeleteMinutes: 14 * 24 * 60 }));
     expect(markedReady(ctx)).toMatchObject({ machine: { sandboxSource: "fork", sandboxSync: "base" } });
     expect(ctx.scheduler.runAfter).toHaveBeenCalledOnce();
+  }));
+
+  it.effect("refuses to fork or create a linked worktree while the base machine is reserved for a snapshot", () => Effect.gen(function* () {
+    const fork = vi.fn(() => Effect.succeed(machineHandle));
+    const { commands, layer } = setup(gitAnswers, {}, { sandboxes: { fork }, snapshotBuilding: true });
+
+    yield* ThreadWorkspaces.use((workspaces) => workspaces.resolve(key)).pipe(Effect.provide(layer), Effect.flip);
+
+    expect(fork).not.toHaveBeenCalled();
+    expect(commands).toEqual([]);
   }));
 
   it.effect("keeps today's shared-machine worktree when the provider can neither boot a snapshot nor fork", () => Effect.gen(function* () {

@@ -47,6 +47,20 @@ export const connectProjectSandbox = Effect.fnUntraced(function* (
   } satisfies SandboxSession;
 });
 
+export const withBaseMachine = <A, E, R>(
+  key: { authorId: string; projectId: string },
+  use: Effect.Effect<A, E, R>,
+) => Effect.scoped(Effect.gen(function* () {
+  const args = { authorId: key.authorId, projectId: key.projectId, leaseId: crypto.randomUUID() };
+  yield* Effect.acquireRelease(
+    runMutation(internal.projects.reserveBaseMachineInternal, args),
+    () => runMutation(internal.projects.releaseBaseMachineInternal, args).pipe(
+      Effect.catch((error) => Effect.logWarning("Could not release the project machine reservation", error)),
+    ),
+  );
+  return yield* use;
+}));
+
 export const runGit = Effect.fnUntraced(function* (
   session: SandboxSession,
   command: string,

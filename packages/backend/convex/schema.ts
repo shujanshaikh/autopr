@@ -56,6 +56,7 @@ export default defineSchema({
       operationId: v.string(),
       expiresAt: v.number(),
     })),
+    baseMachineLeases: v.optional(v.record(v.string(), v.number())),
     setupSnapshot: v.optional(setupSnapshotValidator),
     setupSnapshotCheckedAt: v.optional(v.number()),
     setupSnapshotBuild: v.optional(v.object({

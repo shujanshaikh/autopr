@@ -9,7 +9,7 @@ import {
   type SandboxSession,
 } from "@autopr/agent/sandbox";
 import { resolvedSandboxProvider } from "@autopr/config/sandbox-providers";
-import { Clock, Context, Duration, Effect, Layer, Schema } from "effect";
+import { Clock, Context, Effect, Layer, Schema } from "effect";
 
 import { internal } from "../_generated/api";
 import type { Doc } from "../_generated/dataModel";
@@ -20,13 +20,16 @@ import {
   connectProjectSandbox,
   deleteThreadMachine,
   runGit,
+  withBaseMachine,
   type ProjectSandbox,
   type SandboxCommandFailed,
 } from "./projectSandbox";
 import { sandboxCommandText } from "./sandboxCommandOutput";
 import { autoprSandboxLabels } from "./sandboxIdentity";
 import {
+  BASE_MACHINE_LEASE_MS,
   SETUP_SNAPSHOT_CHECK_INTERVAL_MS,
+  setupSnapshotBuilding,
   THREAD_MACHINE_IDLE_DELETE_MINUTES,
   threadOwnsMachine,
   type ThreadSandboxSource,
@@ -69,8 +72,6 @@ export class WorktreeSetupError extends Schema.TaggedError<WorktreeSetupError>()
 }) {}
 
 type ThreadKey = { authorId: string; projectId: string; threadId: string };
-
-const SETUP_SNAPSHOT_BUILD_LEASE = Duration.minutes(15);
 
 export type WorkspaceError = ClientError | ConvexFailure | SandboxError | SandboxCommandFailed | WorktreeSetupError;
 
@@ -176,17 +177,15 @@ export class ThreadWorkspaces extends Context.Service<ThreadWorkspaces, {
       return { headSha, upstreamBranch };
     });
 
-    const requestSetupSnapshot = Effect.fnUntraced(function* (key: ThreadKey, project: Doc<"projects">) {
+    const requestSetupSnapshot = Effect.fnUntraced(function* (key: ThreadKey, project: Doc<"projects">, delayMs: number) {
       const now = yield* Clock.currentTimeMillis;
-      const building = project.setupSnapshotBuild
-        && now - project.setupSnapshotBuild.startedAt < Duration.toMillis(SETUP_SNAPSHOT_BUILD_LEASE);
       const due = !project.setupSnapshotCheckedAt || now - project.setupSnapshotCheckedAt > SETUP_SNAPSHOT_CHECK_INTERVAL_MS;
-      if (due && !building) {
-        yield* runAfter(0, internal.threadMachineActions.buildSetupSnapshot, { authorId: key.authorId, projectId: key.projectId });
+      if (due && !setupSnapshotBuilding(project, now)) {
+        yield* runAfter(delayMs, internal.threadMachineActions.buildSetupSnapshot, { authorId: key.authorId, projectId: key.projectId });
       }
     });
 
-    const bootMachine = Effect.fnUntraced(function* (project: Doc<"projects">) {
+    const bootMachine = Effect.fnUntraced(function* (key: ThreadKey, project: Doc<"projects">) {
       const provider = resolvedSandboxProvider(project.sandboxProvider);
       const baseSandboxId = readySandboxId(project);
       const options = {
@@ -202,9 +201,9 @@ export class ThreadWorkspaces extends Context.Service<ThreadWorkspaces, {
         const booted = yield* sandboxes.create({ ...options, snapshot: snapshot.snapshotId }).pipe(Effect.catch(unavailable("snapshot")));
         if (booted) return { handle: booted, source: "snapshot" as const };
       }
-      const forked = yield* sandboxes.fork({ provider, sandboxId: baseSandboxId }, options).pipe(
+      const forked = yield* withBaseMachine(key, Effect.suspend(() => sandboxes.fork({ provider, sandboxId: baseSandboxId }, options)).pipe(
         Effect.catch(unavailable("fork")),
-      );
+      ));
       return forked ? { handle: forked, source: "fork" as const } : undefined;
     });
 
@@ -216,8 +215,7 @@ export class ThreadWorkspaces extends Context.Service<ThreadWorkspaces, {
       featureBranch: string;
       recreate: boolean;
     }) {
-      yield* requestSetupSnapshot(options.key, options.project);
-      const booted = yield* bootMachine(options.project);
+      const booted = yield* bootMachine(options.key, options.project);
       if (!booted) {
         if (!options.recreate) return undefined;
         return yield* new WorktreeSetupError({ message: "Could not create a new machine for this thread." });
@@ -289,12 +287,13 @@ export class ThreadWorkspaces extends Context.Service<ThreadWorkspaces, {
       if (!reservation.acquired) return { status: "provisioning", baseBranch, featureBranch, worktreePath };
 
       return yield* Effect.gen(function* () {
-        const machine = recreate || (!thread.headSha && !thread.githubPullRequestHeadSha)
+        const canUseMachine = recreate || (!thread.headSha && !thread.githubPullRequestHeadSha);
+        const machine = canUseMachine
           ? yield* createMachine({ key, project, repository, baseBranch, featureBranch, recreate })
           : undefined;
         const prepared = machine ?? {
           worktreePath,
-          ...yield* createWorktree({ project, thread, repository, baseBranch, featureBranch, worktreePath }),
+          ...yield* withBaseMachine(key, createWorktree({ project, thread, repository, baseBranch, featureBranch, worktreePath })),
           machine: undefined,
         };
         const replaced = new WorktreeSetupError({ message: "A newer worktree provisioning attempt replaced this one." });
@@ -328,6 +327,11 @@ export class ThreadWorkspaces extends Context.Service<ThreadWorkspaces, {
           yield* markReady.pipe(Effect.tapError(() => discard));
         } else {
           yield* markReady;
+        }
+        if (canUseMachine) {
+          yield* requestSetupSnapshot(key, project, machine ? 0 : BASE_MACHINE_LEASE_MS).pipe(
+            Effect.catch((error) => Effect.logWarning("Could not schedule the project setup snapshot", error)),
+          );
         }
         return { baseBranch, featureBranch, worktreePath: prepared.worktreePath, headSha: prepared.headSha, upstreamBranch: prepared.upstreamBranch };
       }).pipe(
@@ -364,28 +368,30 @@ export class ThreadWorkspaces extends Context.Service<ThreadWorkspaces, {
         return { workspaceMode, ...yield* requireProvisioned(key) } satisfies ThreadWorkspaceResult;
       }
 
-      const target = yield* readySandbox(project);
-      const repository = yield* repositoryPath(project);
-      const session = yield* connect(target);
-      const quotedRepository = shellQuote(repository);
-      const featureBranch = sandboxCommandText(yield* runGit(session, `git -C ${quotedRepository} branch --show-current`));
-      if (!featureBranch) {
-        return yield* new ClientError({
-          code: "PROJECT_CHECKOUT_DETACHED",
-          message: "The project checkout is detached. Check out a branch before running this thread.",
-        });
-      }
-      const headSha = sandboxCommandText(yield* runGit(session, `git -C ${quotedRepository} rev-parse HEAD`));
-      const upstreamBranch = yield* readUpstreamBranch(session, quotedRepository);
+      return yield* withBaseMachine(key, Effect.gen(function* () {
+        const target = yield* readySandbox(project);
+        const repository = yield* repositoryPath(project);
+        const session = yield* connect(target);
+        const quotedRepository = shellQuote(repository);
+        const featureBranch = sandboxCommandText(yield* runGit(session, `git -C ${quotedRepository} branch --show-current`));
+        if (!featureBranch) {
+          return yield* new ClientError({
+            code: "PROJECT_CHECKOUT_DETACHED",
+            message: "The project checkout is detached. Check out a branch before running this thread.",
+          });
+        }
+        const headSha = sandboxCommandText(yield* runGit(session, `git -C ${quotedRepository} rev-parse HEAD`));
+        const upstreamBranch = yield* readUpstreamBranch(session, quotedRepository);
 
-      return {
-        workspaceMode,
-        baseBranch: project.defaultBranch ?? thread.baseBranch ?? featureBranch,
-        featureBranch,
-        worktreePath: repository,
-        headSha,
-        upstreamBranch,
-      } satisfies ThreadWorkspaceResult;
+        return {
+          workspaceMode,
+          baseBranch: project.defaultBranch ?? thread.baseBranch ?? featureBranch,
+          featureBranch,
+          worktreePath: repository,
+          headSha,
+          upstreamBranch,
+        } satisfies ThreadWorkspaceResult;
+      }));
     });
 
     const terminalDirectory = Effect.fn("ThreadWorkspaces.terminalDirectory")(function* (key: ThreadKey) {

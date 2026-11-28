@@ -3,12 +3,13 @@ import { describe, expect, it } from "vite-plus/test";
 import { hashAgentPersistenceToken } from "./lib/agentPersistence";
 import { fakeDb, handlerOf } from "./lib/fakeDb.test-helper";
 import { THREAD_MACHINE_IDLE_DELETE_MS, threadMachineContext, threadSandboxTarget, usableSetupSnapshot } from "./lib/threadMachine";
-import { claimSetupSnapshotBuildInternal, getDesktopSandboxInternal, updateSandboxRuntimeStatusInternal } from "./projects";
+import { claimSetupSnapshotBuildInternal, getDesktopSandboxInternal, markSetupSnapshotBaseStoppedInternal, reserveSandboxForPreviewInternal, updateSandboxRuntimeStatusInternal } from "./projects";
 import {
   claimIdleThreadMachineDeletionInternal,
   claimThreadMachineSync,
   completeThreadMachineSync,
   listIdleThreadMachinesInternal,
+  markAgentSessionTurnStartedInternal,
   markSandboxAwakeFromAgentInternal,
   markThreadMachineDeletedInternal,
   touchThreadMachineInternal,
@@ -120,4 +121,48 @@ describe("thread machine state", () => {
     const ctx = { db, auth: { getUserIdentity: async () => ({ subject: "owner" }) } };
     expect(await handlerOf(claimSetupSnapshotBuildInternal)(ctx, { authorId: "owner", projectId: "project-1", attemptId: "a" })).toBe(false);
   });
+});
+
+describe("base machine snapshot reservation", () => {
+  const key = { authorId: "owner", projectId: "project-1", attemptId: "snapshot" };
+  const checkout = { threadId: "thread-1", projectId: "project-1", authorId: "owner", workspaceMode: "checkout" };
+
+  it("refuses to reserve the base machine for a snapshot while a checkout turn is live", async () => {
+    const { ctx } = await context([{ ...checkout, isLive: true }]);
+    expect(await handlerOf(claimSetupSnapshotBuildInternal)(ctx, key)).toBe(false);
+  });
+
+  it("refuses a checkout turn after a snapshot has reserved the base machine", async () => {
+    const { ctx, tokenHash, thread } = await context([checkout]);
+    expect(await handlerOf(claimSetupSnapshotBuildInternal)(ctx, key)).toBe(true);
+    await expect(handlerOf(markAgentSessionTurnStartedInternal)(ctx, { threadId: "thread-1", tokenHash, runId: "run" })).rejects.toMatchObject({
+      data: { code: "PROJECT_SETUP_SNAPSHOT_BUILDING" },
+    });
+    expect(thread().isLive).not.toBe(true);
+  });
+  it("keeps a preview and a base machine snapshot from reserving the machine at the same time", async () => {
+    const preview = { authorId: key.authorId, projectId: key.projectId, leaseId: "desktop" };
+    const active = await context([checkout]);
+    await handlerOf(reserveSandboxForPreviewInternal)(active.ctx, preview);
+    expect(await handlerOf(claimSetupSnapshotBuildInternal)(active.ctx, key)).toBe(false);
+
+    const building = await context([checkout]);
+    expect(await handlerOf(claimSetupSnapshotBuildInternal)(building.ctx, key)).toBe(true);
+    for (const leaseId of ["desktop", "terminal"]) {
+      await expect(handlerOf(reserveSandboxForPreviewInternal)(building.ctx, { ...preview, leaseId })).rejects.toMatchObject({
+        data: { code: "PROJECT_SETUP_SNAPSHOT_BUILDING" },
+      });
+    }
+  });
+
+  it("keeps the base runtime stopped during a cold snapshot even if a status poll saw it running", async () => {
+    const { ctx, project } = await context();
+    const { attemptId: _attemptId, ...projectKey } = key;
+    await handlerOf(updateSandboxRuntimeStatusInternal)(ctx, { ...projectKey, sandboxRuntimeStatus: "started" });
+    expect(await handlerOf(claimSetupSnapshotBuildInternal)(ctx, key)).toBe(true);
+    await handlerOf(markSetupSnapshotBaseStoppedInternal)(ctx, key);
+    await handlerOf(updateSandboxRuntimeStatusInternal)(ctx, { ...projectKey, sandboxRuntimeStatus: "started" });
+    expect(project().sandboxRuntimeStatus).toBe("stopped");
+  });
+
 });
