@@ -16,9 +16,11 @@ import {
   requireAgentSessionPersistenceGrant,
   sha256Hex,
 } from "./lib/agentPersistence";
+import { recordAgentRunMetrics } from "./lib/agentMetrics";
 import { boundedRunIssue, endRun, messageRoleValidator, runIssueValidator, type RunIssue } from "./lib/agentRun";
 import { findOwnedProject, findOwnedThread, requireOwnedProject, requireOwnedThread, requireUserId } from "./lib/auth";
 import { ClientError, type ConvexFailure } from "./lib/errors";
+import { agentRunMetricValidator, type AgentRunMetric } from "./lib/modelScorecard";
 import { r2, type R2Error, R2Storage, safeObjectKeySegment, SIGNED_URL_TTL_SECONDS, uploadedImageKey } from "./lib/r2";
 import { runDefaultAction } from "./lib/runtime";
 
@@ -604,6 +606,7 @@ export const patchAssistantInternal = internalMutation({
     partsBlobSha256: v.optional(v.string()),
     agentPersistenceTokenHash: v.optional(v.string()),
     metadata: v.optional(v.any()),
+    metrics: v.optional(v.array(agentRunMetricValidator)),
   },
   handler: async (ctx, args) => {
     const thread = args.agentPersistenceTokenHash
@@ -642,6 +645,9 @@ export const patchAssistantInternal = internalMutation({
     await ctx.db.patch(thread._id, {
       updatedAt: now,
     });
+    if (args.agentPersistenceTokenHash && args.metrics) {
+      await recordAgentRunMetrics(ctx, thread, args.assistantMessageId, args.metrics);
+    }
 
     return { previousPartsR2Key };
   },
@@ -746,6 +752,7 @@ type PatchAssistantPartsArgs = {
   assistantMessageId: string;
   parts: unknown[];
   metadata?: unknown;
+  metrics?: AgentRunMetric[];
   agentPersistenceTokenHash?: string;
   agentSessionCompletion?: {
     tokenHash: string;
@@ -802,6 +809,7 @@ const persistAssistantParts = Effect.fn("persistAssistantParts")(function* (
         ...storedParts,
         authorId,
         agentPersistenceTokenHash: args.agentPersistenceTokenHash,
+        metrics: args.metrics,
       })).pipe(
     Effect.tapError(() => storedNewBlobKey ? deleteAssistantPartsBlobBestEffort(storedNewBlobKey) : Effect.void),
   );
@@ -839,6 +847,7 @@ export const patchAssistantFromAgent = action({
     persistenceToken: v.string(),
     parts: v.array(v.any()),
     metadata: v.optional(v.any()),
+    metrics: v.optional(v.array(agentRunMetricValidator)),
   },
   handler: (ctx, args): Promise<null> => runDefaultAction(ctx, Effect.gen(function* () {
     const tokenHash = yield* Effect.promise(() => hashAgentPersistenceToken(args.persistenceToken));

@@ -1,11 +1,12 @@
 import { api } from "@autopr/backend/convex/_generated/api";
 import { task } from "@trigger.dev/sdk";
 import { streamText } from "ai";
-import { Cause, Effect, Exit, Predicate, Schema, Stream } from "effect";
+import { Cause, Effect, Exit, Option, Predicate, Schema, Stream } from "effect";
 
 import { revokeAgentModelGrant } from "#/lib/agent-auth-runtime-server";
 import { agentRunIssueFromError } from "#/lib/agent-run-issue";
-import { makeAgentTurn, makeAgentTurnTools } from "#/lib/agent-turn";
+import { agentPlanChunks, agentPlanPart } from "#/lib/agent-plan";
+import { makeAgentTurn, makeAgentTurnTools, withAgentPlan } from "#/lib/agent-turn";
 import { finalizeAgentUIMessageStream } from "#/lib/agent-ui-stream";
 import { cachedUntilFailure } from "#/lib/workos-vault-store";
 import { responseMessagesToAssistantParts } from "#/lib/chat-messages";
@@ -92,20 +93,31 @@ const streamAgentTurn = Effect.fn("streamAgentTurn")(function* ({ messages, opti
   );
   const turnTools = yield* makeAgentTurnTools(options);
   const turn = yield* makeAgentTurn({ context: options, turnTools, transport: "task", messages, signal: abort.signal });
-  const result = streamText(turn.options);
+  const plan = yield* turn.plan;
+  const planCallId = `plan-${options.assistantMessageId}`;
+  const result = streamText(withAgentPlan(turn.options, plan));
   const modelResult = <A>(evaluate: () => PromiseLike<A>) =>
     Effect.tryPromise({ try: evaluate, catch: (cause) => new ModelStreamError({ cause }) });
 
   const uiStream = finalizeAgentUIMessageStream(
-    Stream.fromReadableStream({
-      evaluate: () => result.toUIMessageStream({ sendStart: false, sendFinish: false }),
-      onError: (cause) => new ModelStreamError({ cause }),
-    }),
+    Stream.fromIterable(Option.match(plan, { onNone: () => [], onSome: (value) => agentPlanChunks(value, planCallId) })).pipe(
+      Stream.concat(Stream.fromReadableStream({
+        evaluate: () => result.toUIMessageStream({ sendStart: false, sendFinish: false }),
+        onError: (cause) => new ModelStreamError({ cause }),
+      })),
+    ),
     Effect.flatMap(modelResult(() => result.steps), turn.usage),
-    (metadata) => Effect.flatMap(modelResult(() => result.responseMessages), (responseMessages) =>
+    (metadata) => Effect.flatMap(Effect.all([
+      modelResult(() => result.responseMessages),
+      Effect.flatMap(modelResult(() => result.steps), turn.metrics),
+    ]), ([responseMessages, metrics]) =>
       AgentConvex.use((convex) => convex.action(api.messages.patchAssistantFromAgent, {
         ...grantArgs(options),
-        parts: responseMessagesToAssistantParts(responseMessages),
+        metrics,
+        parts: [
+          ...Option.match(plan, { onNone: () => [], onSome: (value) => [agentPlanPart(value, planCallId), { type: "step-start" as const }] }),
+          ...responseMessagesToAssistantParts(responseMessages),
+        ],
         metadata,
       }))),
   );
@@ -118,7 +130,12 @@ const grantReleases = new WeakMap<AgentTaskPayload, Effect.Effect<void, unknown>
 const releaseModelGrant = Effect.fnUntraced(function* (payload: AgentTaskPayload) {
   let release = grantReleases.get(payload);
   if (!release) {
-    release = yield* cachedUntilFailure(revokeAgentModelGrant(payload.options.model));
+    const { model, planningModel } = payload.options;
+    release = yield* cachedUntilFailure(Effect.forEach(
+      planningModel ? [model, planningModel] : [model],
+      revokeAgentModelGrant,
+      { discard: true },
+    ));
     grantReleases.set(payload, release);
   }
   yield* release;

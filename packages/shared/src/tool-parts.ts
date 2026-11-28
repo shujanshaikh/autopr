@@ -7,7 +7,9 @@ export function toolSlugFromPart(type: string, toolName?: string): string {
   return parts.slice(1).join("-") || type;
 }
 
-const PRIMARY_TOOL_SLUGS = new Set(["edit", "write", "bash", "computer"]);
+export const PLAN_TOOL_NAME = "plan";
+
+const PRIMARY_TOOL_SLUGS = new Set(["edit", "write", "bash", "computer", PLAN_TOOL_NAME]);
 
 export function isExploreTool(type: string, toolName?: string): boolean {
   return !PRIMARY_TOOL_SLUGS.has(toolSlugFromPart(type, toolName));
@@ -96,6 +98,8 @@ export function formatToolSummaryLine(slug: string, input: unknown): string {
     }
     case "bash":
       return bashCommandFromInput(input).replace(/\s+/g, " ").trim();
+    case PLAN_TOOL_NAME:
+      return Predicate.isString(input.goal) ? input.goal : "";
     case "computer":
     case "sandboxInfo":
       return "";

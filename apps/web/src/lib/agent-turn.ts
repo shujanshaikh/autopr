@@ -4,6 +4,7 @@ import {
   createAgentStepController,
   makeAgentRun,
   makeSandboxTools,
+  type AgentToolName,
   SETUP_CONTEXT_MESSAGES,
   SubAgentError,
   withLatestPullRequestContext,
@@ -14,15 +15,17 @@ import {
 import { getAgentContextLimit } from "@autopr/backend/convex/lib/agentModels";
 import { sandboxProviderLabel, type SandboxProvider } from "@autopr/config/sandbox-providers";
 import {
+  hasToolCall,
   isStepCount,
   smoothStream,
   streamText,
+  tool,
   wrapLanguageModel,
   type LanguageModel,
   type ModelMessage,
   type ToolSet,
 } from "ai";
-import { Clock, Effect, Option, Ref } from "effect";
+import { Clock, Duration, Effect, Option, Ref } from "effect";
 
 import {
   agentProviderOptions,
@@ -30,10 +33,18 @@ import {
   createAgentResponsesModel,
 } from "#/lib/agent-auth-runtime-server";
 import {
+  agentPlanFromSubmission,
+  agentPlanMessage,
+  planSubmissionSchema,
+  SUBMIT_PLAN_TOOL_NAME,
+  type AgentPlan,
+} from "#/lib/agent-plan";
+import {
   makeAgentContextCompactor,
   makeContextOverflowRecoveryMiddleware,
 } from "#/lib/agent-context-compaction";
 import {
+  createAgentRunMetrics,
   createAssistantUsageMetadata,
   usageLogAttributes,
   type AssistantUsageSource,
@@ -44,8 +55,10 @@ import type { AgentModelOptions, ThreadRunContext } from "#/lib/trigger-agent-co
 
 const MAX_AGENT_STEPS = 100;
 const MAX_SUB_AGENT_STEPS = 50;
+const MAX_PLANNER_STEPS = 30;
+const PLANNER_TOOLS = ["run", "read_file"] satisfies AgentToolName[];
 
-export type AgentTurnContext = ThreadRunContext & { model: AgentModelOptions };
+export type AgentTurnContext = ThreadRunContext & { model: AgentModelOptions; planningModel?: AgentModelOptions };
 
 type RunSubAgent = SandboxSubAgentOptions["run"];
 
@@ -142,6 +155,13 @@ const SUB_AGENT_PROMPTS = {
   ],
 };
 
+function pickTools(sandboxTools: ToolSet, names: readonly AgentToolName[]): ToolSet {
+  return Object.fromEntries(names.flatMap((name) => {
+    const tool = sandboxTools[name];
+    return tool ? [[name, tool]] : [];
+  }));
+}
+
 const runSubAgent = Effect.fn("runSubAgent")(function* (
   task: Parameters<RunSubAgent>[0],
   tools: ToolSet,
@@ -190,6 +210,64 @@ const runSubAgent = Effect.fn("runSubAgent")(function* (
   }).pipe(Effect.onInterrupt(() => Effect.sync(() => abort.abort())));
 });
 
+const PLANNER_PROMPT = [
+  "You are the read-only planner for this turn. A separate executor agent will carry out your plan without asking the user anything, so your plan must be precise enough to act on directly.",
+  "Never edit files, install dependencies, commit, push, or start long-running processes. Use tools only to read the repository.",
+  `First decide whether the latest user request needs a plan. Call ${SUBMIT_PLAN_TOOL_NAME} with needed=false immediately, before any other tool call, when the request needs no code change (a question, explanation, review, or diagnosis) or is a trivially small edit with one obvious change.`,
+  `Otherwise read only what you need to remove ambiguity, then call ${SUBMIT_PLAN_TOOL_NAME} exactly once with needed=true, the goal, the assumptions you resolved yourself, the files or areas involved, ordered concrete steps, and acceptance checks the executor must verify.`,
+  "Never ask the user questions. Resolve ambiguity with the most reasonable reading of the request and record it as an assumption.",
+].join("\n");
+
+export const runPlanner = Effect.fn("runPlanner")(function* (options: {
+  sandboxProvider: SandboxProvider;
+  sandboxTools: ToolSet;
+  messages: ModelMessage[];
+  model: LanguageModel;
+  selectedModel: AgentModelOptions;
+  onUsageStep: (step: AssistantUsageStep) => void;
+}) {
+  const tools: ToolSet = {
+    ...pickTools(options.sandboxTools, PLANNER_TOOLS),
+    [SUBMIT_PLAN_TOOL_NAME]: tool({
+      description: "Submit the plan for this turn, or needed=false when the request needs no plan. Call it exactly once; it ends planning.",
+      inputSchema: planSubmissionSchema,
+    }),
+  };
+  const instructions = buildSandboxAgentSystemPrompt({
+    sandboxProvider: options.sandboxProvider,
+    modelId: options.selectedModel.modelId,
+    modelProviderName: modelProviderName(options.selectedModel),
+    selectedTools: PLANNER_TOOLS,
+    appendSystemPrompt: PLANNER_PROMPT,
+  });
+  const abort = new AbortController();
+  const streamOptions = yield* agentStreamOptions({
+    model: options.model,
+    selectedModel: options.selectedModel,
+    instructions,
+    messages: options.messages,
+    tools,
+    signal: abort.signal,
+  });
+  const steps = yield* Effect.tryPromise(() => streamText({
+    ...streamOptions,
+    stopWhen: [hasToolCall(SUBMIT_PLAN_TOOL_NAME), isStepCount(MAX_PLANNER_STEPS)],
+    onStepEnd: options.onUsageStep,
+  }).steps).pipe(Effect.onInterrupt(() => Effect.sync(() => abort.abort())));
+  const submission = steps.flatMap((step) => step.toolCalls).findLast((call) => call.toolName === SUBMIT_PLAN_TOOL_NAME);
+  return submission ? agentPlanFromSubmission(submission.input) : Option.none<AgentPlan>();
+}, Effect.catch((error) => Effect.as(
+  Effect.logWarning("Planner failed; continuing without a plan", error),
+  Option.none<AgentPlan>(),
+)));
+
+export function withAgentPlan<T extends { messages: ModelMessage[] }>(options: T, plan: Option.Option<AgentPlan>): T {
+  return Option.match(plan, {
+    onNone: () => options,
+    onSome: (value) => ({ ...options, messages: [...options.messages, agentPlanMessage(value)] }),
+  });
+}
+
 export const makeAgentTurn = Effect.fn("makeAgentTurn")(function* ({
   context,
   turnTools,
@@ -209,7 +287,8 @@ export const makeAgentTurn = Effect.fn("makeAgentTurn")(function* ({
     ...context.model,
     promptCacheKey: context.model.promptCacheKey ?? promptCacheKey(context.threadId),
   };
-  const [run, responseModel, recovery] = yield* Effect.all([
+  const planningModel = { ...(context.planningModel ?? model), promptCacheKey: `${model.promptCacheKey}-plan` };
+  const [run, responseModel, planningResponseModel, recovery] = yield* Effect.all([
     makeAgentRun(sandboxOptions(context), Object.keys(turnTools.tools), {
       modelId: model.modelId,
       modelProviderName: modelProviderName(model),
@@ -227,11 +306,16 @@ export const makeAgentTurn = Effect.fn("makeAgentTurn")(function* ({
       ].filter(Boolean).join("\n"),
     }),
     createAgentResponsesModel(model),
+    context.planningModel ? createAgentResponsesModel(planningModel) : Effect.succeed(undefined),
     makeContextOverflowRecoveryMiddleware({ pinnedLeadingMessages: SETUP_CONTEXT_MESSAGES }),
   ], { concurrency: "unbounded" });
   const languageModel = wrapLanguageModel({ model: responseModel, middleware: recovery });
+  const planningLanguageModel = planningResponseModel
+    ? wrapLanguageModel({ model: planningResponseModel, middleware: recovery })
+    : languageModel;
 
-  const subAgentUsage: AssistantUsageSource[] = [];
+  const additionalUsage: AssistantUsageSource[] = [];
+  const timing = { buildStartedAt: yield* Clock.currentTimeMillis, plannerMs: 0, subAgentMs: 0 };
   const services = yield* Effect.context<Effect.Services<ReturnType<typeof runSubAgent>>>();
   yield* turnTools.bindSubAgent((task, sandboxTools) => runSubAgent(task, sandboxTools, {
     sandboxProvider: run.sandbox.provider,
@@ -239,26 +323,52 @@ export const makeAgentTurn = Effect.fn("makeAgentTurn")(function* ({
     model: languageModel,
     selectedModel: model,
     onUsageStep: (step) => {
-      subAgentUsage.push({ modelId: model.modelId, step });
+      additionalUsage.push({ role: "subAgent", modelId: model.modelId, step });
     },
-  }).pipe(Effect.provideContext(services)));
+  }).pipe(
+    Effect.timed,
+    Effect.map(([duration, result]) => {
+      timing.subAgentMs += Duration.toMillis(duration);
+      return result;
+    }),
+    Effect.provideContext(services),
+  ));
 
+  const turnMessages = withSandboxAgentSetupContext(
+    withLatestPullRequestContext(
+      messages,
+      context.pullRequestCi ? formatPullRequestCiContext(context.pullRequestCi) : undefined,
+    ),
+    run.setupContext,
+  );
   const streamOptions = yield* agentStreamOptions({
     model: languageModel,
     selectedModel: model,
     instructions: run.instructions,
-    messages: withSandboxAgentSetupContext(
-      withLatestPullRequestContext(
-        messages,
-        context.pullRequestCi ? formatPullRequestCiContext(context.pullRequestCi) : undefined,
-      ),
-      run.setupContext,
-    ),
+    messages: turnMessages,
     tools: turnTools.tools,
     signal,
   });
 
   return {
+    plan: runPlanner({
+      sandboxProvider: run.sandbox.provider,
+      sandboxTools: turnTools.tools,
+      messages: turnMessages,
+      model: planningLanguageModel,
+      selectedModel: planningModel,
+      onUsageStep: (step) => {
+        additionalUsage.push({ role: "planner", modelId: planningModel.modelId, step });
+      },
+    }).pipe(
+      Effect.timed,
+      Effect.flatMap(([duration, plan]) => Effect.map(Clock.currentTimeMillis, (now) => {
+        timing.plannerMs = Duration.toMillis(duration);
+        timing.buildStartedAt = now;
+        return plan;
+      })),
+      Effect.provideContext(services),
+    ),
     options: {
       ...streamOptions,
       stopWhen: isStepCount(MAX_AGENT_STEPS),
@@ -266,13 +376,31 @@ export const makeAgentTurn = Effect.fn("makeAgentTurn")(function* ({
     },
     usage: Effect.fn("AgentTurn.usage")(function* (steps: readonly AssistantUsageStep[]) {
       const completedAt = yield* Clock.currentTimeMillis;
-      const metadata = createAssistantUsageMetadata(steps, model.modelId, startedAt, completedAt, subAgentUsage);
+      const metadata = createAssistantUsageMetadata(steps, model.modelId, startedAt, completedAt, additionalUsage);
       yield* Effect.logInfo("agent run usage").pipe(Effect.annotateLogs({
         threadId: context.threadId,
         modelId: model.modelId,
         ...usageLogAttributes(metadata),
       }));
       return metadata;
+    }),
+    metrics: Effect.fn("AgentTurn.metrics")(function* (steps: readonly AssistantUsageStep[]) {
+      const completedAt = yield* Clock.currentTimeMillis;
+      const stepsOf = (role: AssistantUsageSource["role"]) =>
+        additionalUsage.filter((source) => source.role === role).map((source) => source.step);
+      return createAgentRunMetrics([
+        { role: "planner", model: planningModel, durationMs: timing.plannerMs, steps: stepsOf("planner") },
+        {
+          role: "builder",
+          model,
+          durationMs: completedAt - timing.buildStartedAt,
+          steps,
+          ciFix: context.pullRequestCi?.state === "open" && context.pullRequestCi.checks.failed > 0
+            ? { pullRequestNumber: context.pullRequestCi.number, headSha: context.pullRequestCi.headSha, startedAt: timing.buildStartedAt }
+            : undefined,
+        },
+        { role: "subAgent", model, durationMs: timing.subAgentMs, steps: stepsOf("subAgent") },
+      ]);
     }),
   };
 });

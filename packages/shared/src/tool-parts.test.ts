@@ -16,9 +16,10 @@ describe("toolSlugFromPart", () => {
     expect(toolSlugFromPart("dynamic-tool", "edit_file")).toBe("edit_file");
   });
 
-  it("treats only edit, write, bash, and computer as primary tools", () => {
+  it("treats only edit, write, bash, computer, and plan as primary tools", () => {
     expect(isExploreTool("tool-read")).toBe(true);
     expect(isExploreTool("dynamic-tool", "bash")).toBe(false);
+    expect(isExploreTool("dynamic-tool", "plan")).toBe(false);
   });
 });
 
@@ -39,6 +40,7 @@ describe("formatToolSummaryLine", () => {
     expect(formatToolSummaryLine("bash", { command: "  pnpm   test " })).toBe("pnpm test");
     expect(formatToolSummaryLine("custom", { a: 1, b: null })).toBe("a=1 b=null");
     expect(formatToolSummaryLine("custom", { nested: { a: 1 } })).toBe("");
+    expect(formatToolSummaryLine("plan", { goal: "Add retries to the fetch client" })).toBe("Add retries to the fetch client");
   });
 });
 

@@ -32,6 +32,7 @@ export function fakeDb(seed: Record<string, Array<Record<string, unknown>>> = {}
   const results = (rows: Row[]) => ({
     order: (direction: "asc" | "desc") => results(direction === "desc" ? [...rows].reverse() : rows),
     collect: async () => rows,
+    take: async (count: number) => rows.slice(0, count),
     first: async () => rows[0] ?? null,
     unique: async () => {
       if (rows.length > 1) throw new Error("unique() matched more than one row");
