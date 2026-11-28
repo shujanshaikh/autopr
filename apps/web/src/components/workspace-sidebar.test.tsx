@@ -205,6 +205,11 @@ describe("WorkspaceSidebar", () => {
     fireEvent.keyDown(window, { key: "ArrowUp", code: "ArrowUp", ctrlKey: true, altKey: true });
     expect(navigate).not.toHaveBeenCalled();
 
+    const handled = new KeyboardEvent("keydown", { key: "ArrowDown", code: "ArrowDown", ctrlKey: true, altKey: true, cancelable: true });
+    handled.preventDefault();
+    window.dispatchEvent(handled);
+    expect(navigate).not.toHaveBeenCalled();
+
     fireEvent.keyDown(window, { key: "™", code: "Digit2", altKey: true });
     expect(navigate).toHaveBeenLastCalledWith({
       to: "/project/$projectId/thread/$threadId",

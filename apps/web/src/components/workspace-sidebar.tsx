@@ -626,9 +626,10 @@ export function WorkspaceSidebar({
 
   const handleGlobalKeyDown = useEffectEvent((event: KeyboardEvent) => {
     if (event.metaKey || event.ctrlKey) setShowJumpHints(true);
+    if (event.defaultPrevented) return;
     const target = event.target instanceof Element ? event.target : null;
     const shortcut = sidebarShortcut(event, {
-      editable: Boolean(target?.closest("input, textarea, select, [contenteditable='true']")),
+      editable: Boolean(target?.closest("input, textarea, select") || (target instanceof HTMLElement && target.isContentEditable)),
       inDialog: Boolean(target?.closest("[data-slot='dialog-content']")),
     });
     if (!shortcut) return;
