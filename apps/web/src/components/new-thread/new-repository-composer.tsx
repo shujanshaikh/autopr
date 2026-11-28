@@ -4,7 +4,7 @@ import { useMutation as useReactMutation } from "@tanstack/react-query";
 import { useNavigate } from "@tanstack/react-router";
 import { useConvexAuth, useQuery } from "convex/react";
 import { ExternalLink, Loader2 } from "lucide-react";
-import { useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 
 import { BranchPicker } from "#/components/branch-picker";
 import { EnvironmentPicker } from "#/components/new-thread/environment-picker";
@@ -12,7 +12,7 @@ import { NewThreadCanvas } from "#/components/new-thread/new-thread-canvas";
 import { ProjectPicker } from "#/components/new-thread/project-picker";
 import { useRepositoryDraft } from "#/components/new-thread/repository-draft";
 import { fetchJson } from "#/lib/fetch-json";
-import type { GithubOAuthBranch } from "#/lib/github-api";
+import type { GithubOAuthBranch, GithubOAuthRepository } from "#/lib/github-api";
 import { useGithubBranches } from "#/lib/github-branches";
 
 const EMPTY_BRANCHES: GithubOAuthBranch[] = [];
@@ -32,8 +32,17 @@ export function NewRepositoryComposer() {
   const chosenBranch = branchChoice?.repository === repository?.fullName ? branchChoice?.branch : undefined;
   const branch = chosenBranch && branches.some((option) => option.name === chosenBranch) ? chosenBranch : defaultBranch;
 
+  const openedProjectRef = useRef<string>(undefined);
+  const knownProjectIdsRef = useRef<ReadonlySet<string>>(undefined);
+  const openProject = useCallback((projectId: string) => {
+    if (openedProjectRef.current) return;
+    openedProjectRef.current = projectId;
+    closeDraft();
+    void navigate({ to: "/project/$projectId", params: { projectId } });
+  }, [closeDraft, navigate]);
+
   const createProject = useReactMutation({
-    mutationFn: async () => {
+    mutationFn: async (repository: GithubOAuthRepository | undefined) => {
       if (!repository || !branch) throw new Error("Choose a repository and branch.");
       return fetchJson<{ projectId: string }>("/api/projects/from-github", {
         method: "POST",
@@ -53,11 +62,23 @@ export function NewRepositoryComposer() {
         }),
       });
     },
-    onSuccess: ({ projectId }) => {
-      closeDraft();
-      void navigate({ to: "/project/$projectId", params: { projectId } });
+    onMutate: () => {
+      openedProjectRef.current = undefined;
+      knownProjectIdsRef.current = projects && new Set(projects.map((project) => project.projectId));
     },
+    onSuccess: ({ projectId }) => openProject(projectId),
   });
+
+  const knownProjectIds = knownProjectIdsRef.current;
+  const submittedRepository = createProject.isPending && knownProjectIds ? createProject.variables : undefined;
+  const creatingProjectId = submittedRepository
+    ? projects?.find((project) => project.repoFullName === submittedRepository.fullName
+      && project.sandboxStatus === "creating"
+      && !knownProjectIds?.has(project.projectId))?.projectId
+    : undefined;
+  useEffect(() => {
+    if (creatingProjectId) openProject(creatingProjectId);
+  }, [creatingProjectId, openProject]);
 
   const needsGithubApp = Boolean(repository && githubApp && !githubApp.installed);
   const branchesError = branchesQuery.error instanceof Error ? branchesQuery.error.message : undefined;
@@ -138,7 +159,7 @@ export function NewRepositoryComposer() {
           <button
             type="button"
             disabled={!canCreate}
-            onClick={() => createProject.mutate()}
+            onClick={() => createProject.mutate(repository)}
             className="inline-flex h-8 shrink-0 items-center gap-1.5 rounded-[var(--radius-md)] bg-primary px-3 text-[13px] font-medium text-primary-foreground transition-opacity hover:opacity-90 disabled:cursor-not-allowed disabled:opacity-30"
           >
             {createProject.isPending ? <Loader2 className="size-3.5 animate-spin" aria-hidden="true" /> : null}

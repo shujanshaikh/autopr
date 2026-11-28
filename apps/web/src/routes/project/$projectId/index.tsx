@@ -184,9 +184,12 @@ function ProjectOverviewPage() {
   const router = useRouter();
   const navigate = useNavigate();
   const { isAuthenticated } = useConvexAuth();
-  const project = useQuery(api.projects.get, isAuthenticated ? { projectId } : "skip");
+  const loadedProject = useQuery(api.projects.get, isAuthenticated ? { projectId } : "skip");
   const threads = useQuery(api.threads.listByProject, isAuthenticated ? { projectId } : "skip");
   const projects = useQuery(api.projects.list, isAuthenticated ? {} : "skip");
+  const project = loadedProject === undefined
+    ? projects?.find((entry) => entry.projectId === projectId)
+    : loadedProject;
   const { addRepository } = useRepositoryDraft();
   const deleteProject = useDeleteProject();
   const userSettings = useQuery(api.userSettings.get, isAuthenticated ? {} : "skip");
@@ -328,6 +331,7 @@ function ProjectOverviewPage() {
     || isReadingSandboxBranch
     || sandboxBranchQuery.data?.detachedHead === true
     || sandboxBranchUnavailable;
+  const promptWaitingOnSandbox = project?.sandboxStatus === "creating" || isReadingSandboxBranch;
 
   const removePromptImage = useCallback((id: string) => {
     setPromptImages((currentImages) => {
@@ -478,7 +482,7 @@ function ProjectOverviewPage() {
   }, [modelProviders.modelsLoaded, modelOptions, selectedModelChoice]);
 
   const startThread = useCallback(async (initialPrompt?: string) => {
-    if (!project || !promptReady) return;
+    if (!project || promptControlsDisabled) return;
     const prompt = (initialPrompt ?? promptValue).trim();
     setIsCreatingThread(true);
     if (prompt) setStartingPrompt(prompt);
@@ -521,7 +525,7 @@ function ProjectOverviewPage() {
     project,
     projectId,
     promptValue,
-    promptReady,
+    promptControlsDisabled,
     resolvePromptImages,
     router,
     selectedModel,
@@ -585,7 +589,7 @@ function ProjectOverviewPage() {
     mutateSwitchBranch(branch);
   }, [checkoutOpenThreads.length, currentBranch, project, projectId, mutateSwitchBranch]);
 
-  if (project === undefined || threads === undefined) {
+  if (project === undefined) {
     return (
       <div className="grid flex-1 place-items-center">
         <div className="flex flex-col items-center gap-3 text-sm text-muted-foreground">
@@ -650,7 +654,7 @@ function ProjectOverviewPage() {
                 defaultBranch={project.defaultBranch}
                 isLoading={isLoadingBranches}
                 emptyLabel={currentBranch}
-                disabled={!sandboxReady || isCreatingThread}
+                disabled={!sandboxReady || isCreatingThread || threads === undefined}
                 branchesDisabled={branchIsChanging || isLoadingBranches}
                 status={branchIsChanging ? (
                   <Hourglass className="size-3 shrink-0 text-primary" aria-label="Switching branch" />
@@ -778,7 +782,7 @@ function ProjectOverviewPage() {
                 onChange={(e) => setPromptValue(e.target.value)}
                 onPaste={handlePromptPaste}
                 placeholder="Ask anything…"
-                disabled={promptControlsDisabled}
+                disabled={promptControlsDisabled && !promptWaitingOnSandbox}
                 rows={2}
                 onKeyDown={(e) => {
                   if (e.key === "Enter" && !e.shiftKey) {
@@ -897,7 +901,7 @@ function ProjectOverviewPage() {
 
 function StatusBanner({ tone, children }: { tone: "progress" | "error"; children: ReactNode }) {
   return tone === "progress" ? (
-    <div className="rounded-[var(--radius-lg)] border border-[color:color-mix(in_srgb,var(--cohere-coral)_25%,transparent)] bg-[color:color-mix(in_srgb,var(--cohere-coral)_5%,var(--background))] px-3 py-2 text-[13px] text-[color:var(--cohere-coral)]">
+    <div className="rounded-[var(--radius-lg)] border border-border/70 bg-background/80 px-3 py-2 text-[13px] text-muted-foreground">
       <Hourglass className="mr-2 inline size-3.5" aria-hidden="true" />
       {children}
     </div>
