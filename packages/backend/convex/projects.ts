@@ -7,6 +7,7 @@ import { internalMutation, internalQuery, mutation, query, type MutationCtx } fr
 import { findOwnedProject, requireOwnedProject, requireOwnedThread, requireUserId } from "./lib/auth";
 import { deleteProjectData } from "./lib/cascadeDelete";
 import { boundedError } from "./lib/errors";
+import { isGitLeaseActive } from "./lib/gitWorkflow";
 import { mostRecentProject } from "./lib/projectRecency";
 import { getProjectReasoningEfforts, isValidModelId, projectSettingsValidator } from "./lib/projectSettings";
 import {
@@ -718,7 +719,7 @@ export const claimSetupSnapshotBuildInternal = internalMutation({
     if (project.setupSnapshotCheckedAt && now - project.setupSnapshotCheckedAt < SETUP_SNAPSHOT_CHECK_INTERVAL_MS) return false;
     if (Object.values(project.baseMachineLeases ?? {}).some((until) => until > now)) return false;
     const threads = await ctx.db.query("threads").withIndex("by_project", (q) => q.eq("projectId", project.projectId)).collect();
-    if (threads.some((thread) => thread.isLive && !threadOwnsMachine(thread))) return false;
+    if (threads.some((thread) => !threadOwnsMachine(thread) && (thread.isLive || isGitLeaseActive(thread, now)))) return false;
     await ctx.db.patch(project._id, { setupSnapshotBuild: { attemptId: args.attemptId, startedAt: now } });
     return true;
   },

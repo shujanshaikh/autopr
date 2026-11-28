@@ -5,6 +5,7 @@ import { fakeDb, handlerOf } from "./lib/fakeDb.test-helper";
 import { THREAD_MACHINE_IDLE_DELETE_MS, threadMachineContext, threadSandboxTarget, usableSetupSnapshot } from "./lib/threadMachine";
 import { claimSetupSnapshotBuildInternal, getDesktopSandboxInternal, markSetupSnapshotBaseStoppedInternal, reserveSandboxForPreviewInternal, updateSandboxRuntimeStatusInternal } from "./projects";
 import {
+  beginGitMutation,
   claimIdleThreadMachineDeletionInternal,
   claimThreadMachineSync,
   completeThreadMachineSync,
@@ -183,6 +184,18 @@ describe("base machine snapshot reservation", () => {
   it("refuses to reserve the base machine for a snapshot while a checkout turn is live", async () => {
     const { ctx } = await context([{ ...checkout, isLive: true }]);
     expect(await handlerOf(claimSetupSnapshotBuildInternal)(ctx, key)).toBe(false);
+  });
+
+  it("keeps a snapshot and a shared-machine Git operation from overlapping", async () => {
+    const leased = await context([checkout]);
+    expect(await handlerOf(beginGitMutation)(leased.ctx, { threadId: "thread-1", mutationId: "git-1", action: "pull" })).toEqual({ acquired: true });
+    expect(await handlerOf(claimSetupSnapshotBuildInternal)(leased.ctx, key)).toBe(false);
+
+    const building = await context([checkout]);
+    expect(await handlerOf(claimSetupSnapshotBuildInternal)(building.ctx, key)).toBe(true);
+    await expect(handlerOf(beginGitMutation)(building.ctx, { threadId: "thread-1", mutationId: "git-2", action: "pull" })).rejects.toMatchObject({
+      data: { code: "PROJECT_SETUP_SNAPSHOT_BUILDING" },
+    });
   });
 
   it("refuses a checkout turn after a snapshot has reserved the base machine", async () => {

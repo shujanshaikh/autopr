@@ -27,6 +27,7 @@ import {
   gitWorkflowPhaseResultValidator,
   gitWorkflowPhaseValidator,
   gitWorkflowPushResultValidator,
+  isGitLeaseActive,
   nextGitWorkflowPhase,
 } from "./lib/gitWorkflow";
 import {
@@ -64,7 +65,6 @@ import { getUserSettingsForAuthor, projectDemoDefault, requireDemoAllowed } from
 const MAX_AGENT_SESSION_PERSISTENCE_GRANTS = 16;
 const MAX_THREAD_TITLE_LENGTH = 200;
 const WORKTREE_PROVISION_LEASE_MS = 10 * 60_000;
-const GIT_MUTATION_LEASE_MS = 30 * 60 * 1_000;
 
 export const create = mutation({
   args: {
@@ -1261,14 +1261,6 @@ const gitOperationInputValidator = {
   pullRequestDraft: v.optional(v.boolean()),
 };
 
-function isGitLeaseActive(thread: Doc<"threads">, now: number) {
-  return Boolean(
-    thread.gitMutationId &&
-    thread.gitMutationStartedAt &&
-    thread.gitMutationStartedAt > now - GIT_MUTATION_LEASE_MS,
-  );
-}
-
 async function releaseGitLease(ctx: MutationCtx, thread: Doc<"threads">, operationId: string, now = Date.now()) {
   if (thread.gitMutationId !== operationId) return;
   await ctx.db.patch(thread._id, {
@@ -1286,6 +1278,11 @@ async function requireGitOperation(ctx: MutationCtx, threadId: string, operation
   return operation;
 }
 
+async function requireBaseMachineForGit(ctx: MutationCtx, thread: Doc<"threads">, now: number) {
+  if (threadOwnsMachine(thread)) return;
+  requireBaseMachineAvailable(await requireOwnedProject(ctx, thread.projectId, thread.authorId), now);
+}
+
 export const beginGitMutation = mutation({
   args: {
     threadId: v.string(),
@@ -1295,6 +1292,7 @@ export const beginGitMutation = mutation({
   handler: async (ctx, args) => {
     const thread = await requireOwnedThread(ctx, args.threadId);
     const now = Date.now();
+    await requireBaseMachineForGit(ctx, thread, now);
     if (isGitLeaseActive(thread, now)) {
       return {
         acquired: false as const,
@@ -1381,6 +1379,7 @@ export const beginGitOperation = mutation({
       return { acquired: false as const, reason: "completed" as const, operation: existing };
     }
 
+    await requireBaseMachineForGit(ctx, thread, now);
     if (isGitLeaseActive(thread, now)) {
       return {
         acquired: false as const,
