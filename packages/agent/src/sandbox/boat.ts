@@ -207,7 +207,7 @@ export const forkBoatSandbox = Effect.fnUntraced(function* (sandboxId: string) {
   }
   const response = yield* api.request("POST", "/sandboxes/{sandboxId}/fork", {
     sandboxId,
-    body: { noEnv: true, visibility: "private", ttlSeconds: SANDBOX_IDLE_SECONDS },
+    body: { noEnv: true, visibility: "private", monitoring: false, ttlSeconds: SANDBOX_IDLE_SECONDS },
   });
   return yield* runningOrDestroyed(response, sandboxId, "fork");
 });

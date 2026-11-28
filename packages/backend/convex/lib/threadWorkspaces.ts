@@ -178,7 +178,10 @@ export class ThreadWorkspaces extends Context.Service<ThreadWorkspaces, {
             Effect.flatMap((recorded) => recorded
               ? Effect.void
               : Effect.fail(new WorktreeSetupError({ message: "A newer provisioning attempt replaced this one." }))),
-            Effect.tapError(() => deleteMachine({ ...key, ...machine, repoFullName: project.repoFullName }).pipe(Effect.ignore)),
+            Effect.tapError(() => deleteMachine({ ...key, ...machine, repoFullName: project.repoFullName }).pipe(
+              Effect.catch(() => sandboxes.delete(machine.sandboxId)),
+              Effect.ignore,
+            )),
           );
         }
         yield* syncEnvironment(project, machine);

@@ -248,7 +248,7 @@ describe("Sandboxes on Boat", () => {
       yield* advance(4_000);
       const fork = yield* Fiber.join(forking);
       assert.strictEqual(fork.id, "boat-a-fork");
-      expect(boat.posted("/sandboxes/{sandboxId}/fork")[0]!.options.body).toEqual({ noEnv: true, visibility: "private", ttlSeconds: 120 });
+      expect(boat.posted("/sandboxes/{sandboxId}/fork")[0]!.options.body).toEqual({ noEnv: true, visibility: "private", monitoring: false, ttlSeconds: 120 });
       assert.strictEqual(yield* sandboxes.hostPort("boat-a", 7681), "https://boat-a-7681.on.boat.dev?_token=secret");
       expect(yield* sandboxes.usage("boat-a")).toEqual({ seconds: 90, dollars: 0.0009, running: true });
     }).pipe(Effect.provide(boat.layer));

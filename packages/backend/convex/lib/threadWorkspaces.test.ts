@@ -249,6 +249,19 @@ describe("thread machine deletion", () => {
     expect(mutationArgs(ctx, "threads:claimThreadMachineDeletionInternal")).toMatchObject({ threadId: "thread-1", sandboxId: undefined });
   }));
 
+  it.effect("still deletes an unrecorded new machine when Boat cannot report its usage", () => Effect.gen(function* () {
+    const remove = vi.fn(() => Effect.void);
+    const { layer } = setup(ok, {}, { recorded: false, sandboxes: {
+      create: () => Effect.succeed(machineHandle),
+      delete: remove,
+      usage: () => Effect.fail(new SandboxError({ reason: new SandboxProviderFailure({ message: "Boat request failed (503)" }) })),
+    } });
+
+    yield* provision(layer).pipe(Effect.flip);
+
+    expect(remove).toHaveBeenCalledExactlyOnceWith("thread-sandbox-1");
+  }));
+
   it.effect("keeps a machine whose usage Boat cannot report, so its final cost is not lost", () => Effect.gen(function* () {
     const remove = vi.fn(() => Effect.void);
     const { ctx, layer } = setup(ok, { ...machine, worktreeStatus: "failed" }, { sandboxes: {

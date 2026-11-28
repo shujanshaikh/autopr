@@ -51,6 +51,8 @@ describe("terminal previews", () => {
     expect(terminalCommand).toContain("sha256sum -c -");
     expect(terminalCommand).toContain("setsid env -i HOME=");
     expect(terminalCommand.indexOf("host hide 7681")).toBeLessThan(terminalCommand.indexOf("setsid env -i"));
+    expect(terminalCommand.indexOf("flock 9")).toBeLessThan(terminalCommand.indexOf("host hide 7681"));
+    expect(terminalCommand).toContain("2>&1 9>&- &");
   });
 
   it("connects to ttyd's socket through the hosted port and keeps the token", () => {
