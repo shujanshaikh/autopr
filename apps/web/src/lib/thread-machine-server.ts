@@ -63,13 +63,22 @@ const startingPoint = Effect.fnUntraced(function* (
   };
 });
 
-const pullRequestStartingPoint = Effect.fnUntraced(function* (project: Doc<"projects">, repo: SandboxRepo, thread: Doc<"threads">) {
+const pullRequestStartingPoint = Effect.fnUntraced(function* (project: Doc<"projects">, repo: SandboxRepo, thread: Doc<"threads">, baseBranch: string) {
   const { pullRequestNumber } = thread;
   if (!pullRequestNumber || !thread.githubPullRequestHeadRepository) return undefined;
   const userToken = yield* currentUserGithubToken;
-  const pullRequest = yield* GithubApi.use((github) => github.resolvePullRequest(userToken, project.repoOwner, project.repoName, pullRequestNumber));
-  if (!pullRequest.head.branchAvailable) return undefined;
-  const { repositoryFullName, branch: headBranch } = pullRequest.head;
+  const pullRequest = yield* GithubApi.use((github) => github.resolvePullRequest(userToken, project.repoOwner, project.repoName, pullRequestNumber)).pipe(
+    Effect.map(Option.some),
+    Effect.catchIf((error) => error._tag === "GithubApiError" && error.status === 410, () => Effect.succeedNone),
+  );
+  if (Option.isNone(pullRequest) || !pullRequest.value.head.branchAvailable) {
+    return {
+      start: `origin/${baseBranch}`,
+      upstream: undefined,
+      note: `The pull request's head branch no longer exists on GitHub, so this machine starts from ${baseBranch}. Tell the user.`,
+    };
+  }
+  const { repositoryFullName, branch: headBranch } = pullRequest.value.head;
   const remote = `autopr-pr-${pullRequestNumber}`;
   const url = `https://github.com/${repositoryFullName}.git`;
   const exists = yield* repo.git(`remote get-url ${shellQuote(remote)}`, { allowFailure: true });
@@ -106,7 +115,7 @@ const checkoutThreadBranch = Effect.fnUntraced(function* (project: Doc<"projects
 
   const chosen = resume
     ? undefined
-    : (yield* pullRequestStartingPoint(project, repo, thread))
+    : (yield* pullRequestStartingPoint(project, repo, thread, baseBranch))
       ?? (yield* repo.withGitAuth(token, (env) => startingPoint(repo, env, thread, baseBranch)));
   if (chosen) {
     const marker = '"$(git rev-parse --absolute-git-dir)/autopr-setup.done"';

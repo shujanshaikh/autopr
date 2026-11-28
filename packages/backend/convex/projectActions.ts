@@ -334,13 +334,6 @@ export const removeWithSandbox = action({
       }
     }
 
-    if (project.setupSnapshot) {
-      const { provider, snapshotId } = project.setupSnapshot;
-      yield* Sandboxes.use((sandboxes) => sandboxes.deleteSnapshot(provider, snapshotId)).pipe(
-        Effect.catch((error) => Effect.logWarning("Could not delete the project setup snapshot", error)),
-      );
-    }
-
     for (const secret of project.sandboxSecrets) {
       const deleted: Effect.Effect<void, EnvironmentProviderError | SandboxError, E2BSecrets | DaytonaClient> =
         project.sandboxProvider === "e2b"
@@ -349,7 +342,12 @@ export const removeWithSandbox = action({
       yield* deleted.pipe(reportAs("SANDBOX_SECRET_DELETE_FAILED", { all: true }));
     }
 
-    yield* runMutation(internal.projects.removeInternal, { authorId, projectId: args.projectId });
+    const snapshot = yield* runMutation(internal.projects.removeInternal, { authorId, projectId: args.projectId });
+    if (snapshot) {
+      yield* Sandboxes.use((sandboxes) => sandboxes.deleteSnapshot(snapshot.provider, snapshot.snapshotId)).pipe(
+        Effect.catch((error) => Effect.logWarning("Could not delete the project setup snapshot", error)),
+      );
+    }
     return null;
   })),
 });

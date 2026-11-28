@@ -698,8 +698,9 @@ export const removeInternal = internalMutation({
     projectId: v.string(),
   },
   handler: async (ctx, args) => {
-    await deleteProjectData(ctx, await requireOwnedProject(ctx, args.projectId, args.authorId));
-    return null;
+    const project = await requireOwnedProject(ctx, args.projectId, args.authorId);
+    await deleteProjectData(ctx, project);
+    return project.setupSnapshot ? { provider: project.setupSnapshot.provider, snapshotId: project.setupSnapshot.snapshotId } : null;
   },
 });
 

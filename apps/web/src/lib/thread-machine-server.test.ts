@@ -20,7 +20,7 @@ import { join } from "node:path";
 import { afterAll, beforeEach } from "vite-plus/test";
 
 import { ConvexServer } from "./convex-server";
-import { GithubApi, GithubConnectionError } from "./github-api";
+import { GithubApi, GithubApiError, GithubConnectionError } from "./github-api";
 import { GithubAccount, GithubApp } from "./github-oauth-server";
 import { prepareThreadMachine } from "./thread-machine-server";
 import { WorkOSSession } from "./workos-session";
@@ -83,7 +83,7 @@ function harness(path: string, options: {
   completed?: boolean;
   snapshotCapable?: boolean;
   signedIn?: boolean;
-  pullRequestHead?: { repositoryFullName: string; branch: string; branchAvailable: boolean };
+  pullRequestHead?: { repositoryFullName: string; branch: string; branchAvailable: boolean } | "gone";
 } = {}) {
   const convexCalls: Array<{ name: string; args: Record<string, unknown> }> = [];
   const resolved: string[] = [];
@@ -137,7 +137,9 @@ function harness(path: string, options: {
     Layer.mock(GithubApi)({
       resolvePullRequest: (_token: unknown, owner: string, repo: string, number: number) => {
         resolved.push(`${owner}/${repo}#${number}`);
-        return Effect.succeed({ head: options.pullRequestHead } as never);
+        return options.pullRequestHead === "gone"
+          ? Effect.fail(new GithubApiError({ status: 410, message: "The pull request's source repository is no longer available." }))
+          : Effect.succeed({ head: options.pullRequestHead } as never);
       },
     }),
     WorkOSSession.layerTest(options.signedIn ? Option.some(auth as never) : Option.none()),
@@ -295,21 +297,21 @@ describe("prepareThreadMachine", () => {
     }).pipe(Effect.provide(layer));
   });
 
-  it.effect("starts from base when a pull request's head branch is gone, instead of failing every turn", () => {
-    const repo = remote();
-    const { layer, completion } = harness(repo.path, {
-      signedIn: true,
-      pullRequestHead: { repositoryFullName: "someone/widget", branch: "feature", branchAvailable: false },
-      thread: { featureBranch: "autopr/pr-7", pullRequestNumber: 7, githubPullRequestHeadRepository: "someone/widget", headSha: "old" },
-    });
-    return Effect.gen(function* () {
-      const prepared = yield* prepareThreadMachine(project(repo.origin), { ...pending, featureBranch: "autopr/pr-7" });
+  it.effect("starts from base when a pull request's head branch or source fork is gone, instead of failing every turn", () => Effect.gen(function* () {
+    for (const pullRequestHead of [{ repositoryFullName: "someone/widget", branch: "feature", branchAvailable: false }, "gone"] as const) {
+      const repo = remote();
+      const { layer, completion } = harness(repo.path, {
+        signedIn: true,
+        pullRequestHead,
+        thread: { featureBranch: "autopr/pr-7", pullRequestNumber: 7, githubPullRequestHeadRepository: "someone/widget", headSha: "old" },
+      });
+      const prepared = yield* prepareThreadMachine(project(repo.origin), { ...pending, featureBranch: "autopr/pr-7" }).pipe(Effect.provide(layer));
 
       expect(git(repo.path, "rev-parse HEAD")).toBe(git(repo.seed, "rev-parse HEAD"));
       expect(completion()).toMatchObject({ headSha: git(repo.seed, "rev-parse HEAD") });
-      expect(prepared.machineContext).toContain("never pushed");
-    }).pipe(Effect.provide(layer));
-  });
+      expect(prepared.machineContext).toContain("head branch no longer exists on GitHub");
+    }
+  }));
 
   it.effect("records a failed checkout and refuses the turn", () => {
     const repo = remote();

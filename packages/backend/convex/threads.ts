@@ -521,7 +521,7 @@ export const claimThreadMachineDeletionInternal = internalMutation({
     const thread = await machineThreadRow(ctx, args.threadId);
     const now = Date.now();
     if (!thread || thread.sandboxId !== args.sandboxId || thread.worktreeStatus !== args.worktreeStatus
-      || thread.isLive || thread.currentRunId || (thread.runReservation && thread.runReservation.expiresAt > now)
+      || thread.isLive || (thread.runReservation && thread.runReservation.expiresAt > now)
       || isGitLeaseActive(thread, now)
       || (thread.worktreeStatus === "provisioning" && now - (thread.worktreeUpdatedAt ?? 0) < WORKTREE_PROVISION_LEASE_MS)
       || (thread.sandboxDeletionClaim && thread.sandboxDeletionClaim.expiresAt > now)) return false;

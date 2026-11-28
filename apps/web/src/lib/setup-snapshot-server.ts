@@ -48,6 +48,7 @@ export const buildSetupSnapshot = Effect.fn("buildSetupSnapshot")(function* (req
       ),
     );
     const sandboxId = builder.sandbox.id;
+    const capturedAt = yield* Clock.currentTimeMillis;
     const repo = yield* openSandboxRepo({ sandboxId, sandboxProvider: provider, path });
     const { setupHash, setup } = yield* Effect.scoped(Effect.gen(function* () {
       yield* keepSandboxAwake(builder.sandbox);
@@ -65,7 +66,7 @@ export const buildSetupSnapshot = Effect.fn("buildSetupSnapshot")(function* (req
       return undefined;
     }
     const snapshotId = yield* sandboxes.snapshot({ provider, sandboxId });
-    return snapshotId ? { snapshotId, provider, setupHash, createdAt: yield* Clock.currentTimeMillis } : undefined;
+    return snapshotId ? { snapshotId, provider, setupHash, createdAt: capturedAt } : undefined;
   }));
   if (!built) return;
 
