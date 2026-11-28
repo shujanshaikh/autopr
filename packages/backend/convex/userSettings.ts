@@ -6,7 +6,10 @@ import { getUserSettingsForAuthor } from "./lib/userSettings";
 
 const userSettingsValidator = v.object({
   demoRecordingExperimentEnabled: v.boolean(),
+  favoriteModelKeys: v.array(v.string()),
 });
+
+const MAX_FAVORITE_MODELS = 50;
 
 export const get = query({
   args: {},
@@ -45,8 +48,34 @@ export const setDemoRecordingExperimentEnabled = mutation({
       });
     }
 
-    return {
-      demoRecordingExperimentEnabled: args.enabled,
-    };
+    return getUserSettingsForAuthor(ctx, authorId);
+  },
+});
+
+export const setFavoriteModel = mutation({
+  args: {
+    modelKey: v.string(),
+    favorite: v.boolean(),
+  },
+  returns: userSettingsValidator,
+  handler: async (ctx, args) => {
+    const authorId = await requireUserId(ctx);
+    const now = Date.now();
+    const existing = await ctx.db
+      .query("userSettings")
+      .withIndex("by_author", (q) => q.eq("authorId", authorId))
+      .unique();
+    const current = existing?.favoriteModelKeys ?? [];
+    const favoriteModelKeys = args.favorite
+      ? [...current.filter((key) => key !== args.modelKey), args.modelKey].slice(-MAX_FAVORITE_MODELS)
+      : current.filter((key) => key !== args.modelKey);
+
+    if (existing) {
+      await ctx.db.patch(existing._id, { favoriteModelKeys, updatedAt: now });
+    } else {
+      await ctx.db.insert("userSettings", { authorId, favoriteModelKeys, createdAt: now, updatedAt: now });
+    }
+
+    return getUserSettingsForAuthor(ctx, authorId);
   },
 });
