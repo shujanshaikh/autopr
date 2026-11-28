@@ -9,17 +9,27 @@ import {
   requireAgentPersistenceGrant,
   requireAgentSessionPersistenceGrant,
 } from "./lib/agentPersistence";
+import { projectBuildingModel } from "./lib/agentMetrics";
+import { completedCiOutcome } from "./lib/modelScorecard";
 import { boundedRunIssue, endRun, markThreadSandboxStarted, runIssueValidator, type RunIssue } from "./lib/agentRun";
 import {
   findOwnedProject,
   findOwnedThread,
+  identityOrganizationId,
   requireOwnedProject,
   requireOwnedThread,
   requireUserId,
 } from "./lib/auth";
 import { deleteThreadData } from "./lib/cascadeDelete";
+import {
+  autopilotFollowUp,
+  autopilotPublishOperationId,
+  initialAutopilotState,
+  type RunOutcome,
+  runOutcomeValidator,
+} from "./lib/autopilot";
 import { boundedError } from "./lib/errors";
-import { gitStatusInvalidationReasonValidator, threadGitStatusValidator } from "./lib/gitStatus";
+import { githubPullRequestChecksSummaryValidator, gitStatusInvalidationReasonValidator, threadGitStatusValidator } from "./lib/gitStatus";
 import {
   gitMutationActionValidator,
   gitWorkflowActionValidator,
@@ -62,6 +72,8 @@ import {
 } from "./lib/threadMachine";
 import { getUserSettingsForAuthor, projectDemoDefault, requireDemoAllowed } from "./lib/userSettings";
 
+type AutopilotFollowUp = ReturnType<typeof autopilotFollowUp>;
+
 const MAX_AGENT_SESSION_PERSISTENCE_GRANTS = 16;
 const MAX_THREAD_TITLE_LENGTH = 200;
 const WORKTREE_PROVISION_LEASE_MS = 10 * 60_000;
@@ -92,8 +104,9 @@ export const create = mutation({
     const threadId = crypto.randomUUID();
     const title = args.title?.trim() || DEFAULT_THREAD_TITLE;
     const hasModelOverride = args.agentProvider !== undefined || args.agentModel !== undefined;
-    const agentProvider = hasModelOverride ? args.agentProvider : agentSettings.model?.provider;
-    const agentModel = hasModelOverride ? args.agentModel?.trim() : agentSettings.model?.modelId;
+    const projectModel = hasModelOverride ? undefined : await projectBuildingModel(ctx, authorId, agentSettings);
+    const agentProvider = hasModelOverride ? args.agentProvider : projectModel?.provider;
+    const agentModel = hasModelOverride ? args.agentModel?.trim() : projectModel?.modelId;
     const usesProjectModel = agentProvider === agentSettings.model?.provider && agentModel === agentSettings.model?.modelId;
     const agentReasoningEffort = args.agentReasoningEffort ?? (usesProjectModel ? agentSettings.model?.reasoningEffort : undefined);
     if (
@@ -206,6 +219,8 @@ export const createFromGithubPullRequest = mutation({
 
     const agentSettings = project.agentSettings ?? DEFAULT_PROJECT_SETTINGS;
     const userSettings = await getUserSettingsForAuthor(ctx, authorId);
+    const projectModel = await projectBuildingModel(ctx, authorId, agentSettings);
+    const usesProjectModel = projectModel?.provider === agentSettings.model?.provider && projectModel?.modelId === agentSettings.model?.modelId;
 
     const now = Date.now();
     const threadId = crypto.randomUUID();
@@ -218,9 +233,9 @@ export const createFromGithubPullRequest = mutation({
       updatedAt: now,
       isLive: false,
       agentSettings,
-      agentProvider: agentSettings.model?.provider,
-      agentModel: agentSettings.model?.modelId,
-      agentReasoningEffort: agentSettings.model?.reasoningEffort,
+      agentProvider: projectModel?.provider,
+      agentModel: projectModel?.modelId,
+      agentReasoningEffort: usesProjectModel ? agentSettings.model?.reasoningEffort : undefined,
       demoEnabled: agentSettings.computerUseEnabled && projectDemoDefault(agentSettings, userSettings),
       workspaceMode: "worktree",
       baseBranch: args.pullRequest.base.branch,
@@ -1042,8 +1057,17 @@ export const markSandboxAwakeFromAgent = action({
   },
 });
 
-async function setTaskRunStarted(ctx: MutationCtx, thread: Doc<"threads">, runId: string) {
+async function setTaskRunStarted(
+  ctx: MutationCtx,
+  thread: Doc<"threads">,
+  { runId, assistantMessageId }: { runId: string; assistantMessageId?: string },
+) {
   const now = Date.now();
+  const ownReservation = assistantMessageId !== undefined && thread.runReservation?.assistantMessageId === assistantMessageId;
+  if (thread.lastFinishedRunId === runId) {
+    if (ownReservation) await ctx.db.patch(thread._id, { runReservation: undefined });
+    return null;
+  }
   const existingIssueRunId = thread.agentRunIssue?.runId ?? thread.workflowIssue?.workflowRunId;
   if (existingIssueRunId === runId) {
     await ctx.db.patch(thread._id, {
@@ -1054,9 +1078,12 @@ async function setTaskRunStarted(ctx: MutationCtx, thread: Doc<"threads">, runId
     });
     return null;
   }
-  if (thread.currentRunId === runId && thread.isLive) return null;
-
+  if (thread.currentRunId === runId && thread.isLive) {
+    if (ownReservation) await ctx.db.patch(thread._id, { runReservation: undefined });
+    return null;
+  }
   await ctx.db.patch(thread._id, {
+    ...(ownReservation ? { runReservation: undefined } : {}),
     currentRunId: runId,
     currentRunTransport: "task",
     isLive: true,
@@ -1075,10 +1102,11 @@ export const markRunStarted = mutation({
   args: {
     threadId: v.string(),
     runId: v.string(),
+    assistantMessageId: v.optional(v.string()),
   },
   handler: async (ctx, args) => {
     const thread = await requireOwnedThread(ctx, args.threadId);
-    return await setTaskRunStarted(ctx, thread, args.runId);
+    return await setTaskRunStarted(ctx, thread, args);
   },
 });
 
@@ -1093,7 +1121,7 @@ export const markTaskTurnStartedInternal = internalMutation({
   handler: async (ctx, args) => {
     const { thread } = await requireAgentPersistenceGrant(ctx, args);
     await requireCurrentThreadSandbox(ctx, thread, args.sandboxId);
-    return await setTaskRunStarted(ctx, thread, args.runId);
+    return await setTaskRunStarted(ctx, thread, args);
   },
 });
 
@@ -1128,8 +1156,8 @@ async function applyRunIssue(
     return null;
   }
 
-  await endRun(ctx, thread, { agentRunIssue: boundedRunIssue(issue), workflowIssue: undefined });
-  return null;
+  await endRun(ctx, thread, { agentRunIssue: boundedRunIssue(issue), workflowIssue: undefined, lastFinishedRunId: issue.runId });
+  return autopilotFollowUp(thread, { runId: issue.runId, outcome: "failed", canPublish: false });
 }
 
 export const recordAgentRunIssue = mutation({
@@ -1168,7 +1196,7 @@ export const recordAgentRunIssueFromAgent = action({
     persistenceToken: v.string(),
     issue: runIssueValidator,
   },
-  handler: async (ctx, args): Promise<null> => {
+  handler: async (ctx, args): Promise<AutopilotFollowUp> => {
     return await ctx.runMutation(internal.threads.recordAgentRunIssueFromAgentInternal, {
       threadId: args.threadId,
       assistantMessageId: args.assistantMessageId,
@@ -1181,25 +1209,56 @@ export const recordAgentRunIssueFromAgent = action({
 async function applyRunFinished(
   ctx: MutationCtx,
   thread: Doc<"threads">,
-  runId?: string,
+  run?: { runId: string; outcome?: RunOutcome; assistantMessageId?: string },
 ) {
-  if (runId && thread.currentRunId && thread.currentRunId !== runId) {
+  if (run && thread.currentRunId && thread.currentRunId !== run.runId) {
+    return null;
+  }
+  if (
+    run?.assistantMessageId
+    && !thread.currentRunId
+    && thread.runReservation
+    && thread.runReservation.assistantMessageId !== run.assistantMessageId
+  ) {
     return null;
   }
 
-  await endRun(ctx, thread);
-  return null;
+  const now = Date.now();
+  const followUp = run
+    ? autopilotFollowUp(thread, { ...run, outcome: run.outcome ?? "failed", canPublish: !isGitLeaseActive(thread, now) })
+    : null;
+  await endRun(ctx, thread, {
+    ...(run ? { lastFinishedRunId: run.runId } : {}),
+    ...(run?.assistantMessageId && thread.runReservation?.assistantMessageId === run.assistantMessageId
+      ? { runReservation: undefined }
+      : {}),
+    ...(followUp?.automatic
+      ? { gitMutationId: autopilotPublishOperationId(followUp.runId), gitMutationAction: "commit_push" as const, gitMutationStartedAt: now }
+      : {}),
+  });
+  return followUp;
 }
 
 export const markRunFinished = mutation({
   args: {
     threadId: v.string(),
     runId: v.optional(v.string()),
+    cancelledAssistantMessageId: v.optional(v.string()),
   },
   handler: async (ctx, args) => {
     const thread = await requireOwnedThread(ctx, args.threadId);
 
-    return await applyRunFinished(ctx, thread, args.runId);
+    return await applyRunFinished(
+      ctx,
+      thread,
+      args.runId
+        ? {
+            runId: args.runId,
+            outcome: args.cancelledAssistantMessageId ? "cancelled" : "failed",
+            assistantMessageId: args.cancelledAssistantMessageId,
+          }
+        : undefined,
+    );
   },
 });
 
@@ -1209,10 +1268,15 @@ export const markRunFinishedFromAgentInternal = internalMutation({
     assistantMessageId: v.string(),
     tokenHash: v.string(),
     runId: v.string(),
+    outcome: v.optional(runOutcomeValidator),
   },
   handler: async (ctx, args) => {
     const { thread, assistant } = await requireAgentPersistenceGrant(ctx, args);
-    const result = await applyRunFinished(ctx, thread, args.runId);
+    const result = await applyRunFinished(ctx, thread, {
+      runId: args.runId,
+      outcome: args.outcome,
+      assistantMessageId: args.assistantMessageId,
+    });
     await ctx.db.patch(assistant._id, { agentPersistenceTokenHash: undefined });
     return result;
   },
@@ -1224,13 +1288,15 @@ export const markRunFinishedFromAgent = action({
     assistantMessageId: v.string(),
     persistenceToken: v.string(),
     runId: v.string(),
+    outcome: v.optional(runOutcomeValidator),
   },
-  handler: async (ctx, args): Promise<null> => {
+  handler: async (ctx, args): Promise<AutopilotFollowUp> => {
     return await ctx.runMutation(internal.threads.markRunFinishedFromAgentInternal, {
       threadId: args.threadId,
       assistantMessageId: args.assistantMessageId,
       tokenHash: await hashAgentPersistenceToken(args.persistenceToken),
       runId: args.runId,
+      outcome: args.outcome,
     });
   },
 });
@@ -1380,7 +1446,7 @@ export const beginGitOperation = mutation({
     }
 
     await requireBaseMachineForGit(ctx, thread, now);
-    if (isGitLeaseActive(thread, now)) {
+    if (isGitLeaseActive(thread, now) && (existing || thread.gitMutationId !== args.operationId)) {
       return {
         acquired: false as const,
         reason: thread.gitMutationId === args.operationId ? "running" as const : "conflict" as const,
@@ -1553,10 +1619,30 @@ export const updateGitStatus = mutation({
   returns: v.null(),
   handler: async (ctx, args) => {
     const thread = await requireOwnedThread(ctx, args.threadId);
-    await ctx.db.patch(thread._id, {
-      gitStatus: args.status,
-      updatedAt: Date.now(),
-    });
+    await ctx.db.patch(thread._id, { gitStatus: args.status, updatedAt: Date.now() });
+    return null;
+  },
+});
+
+export const recordPullRequestCiOutcome = mutation({
+  args: {
+    projectId: v.string(),
+    number: v.number(),
+    checks: githubPullRequestChecksSummaryValidator,
+  },
+  returns: v.null(),
+  handler: async (ctx, args) => {
+    const authorId = await requireUserId(ctx);
+    const ciOutcome = completedCiOutcome(args.number, args.checks, Date.now());
+    if (!ciOutcome) return null;
+    const threads = await ctx.db.query("threads")
+      .withIndex("by_author_project", (q) => q.eq("authorId", authorId).eq("projectId", args.projectId))
+      .collect();
+    for (const thread of threads) {
+      if ((thread.pullRequestNumber ?? thread.gitStatus?.pullRequest?.number) === args.number) {
+        await ctx.db.patch(thread._id, { pullRequestCiOutcome: ciOutcome });
+      }
+    }
     return null;
   },
 });
@@ -1629,9 +1715,18 @@ export const markPullRequestCreated = mutation({
   },
   handler: async (ctx, args) => {
     const thread = await requireOwnedThread(ctx, args.threadId);
+    const project = await requireOwnedProject(ctx, thread.projectId, thread.authorId);
     const now = Date.now();
+    const autopilot = initialAutopilotState({
+      enabled: true,
+      repository: thread.githubPullRequestBaseRepository ?? project.repoFullName,
+      pullRequestNumber: args.number,
+      organizationId: await identityOrganizationId(ctx),
+      now,
+    });
 
     await ctx.db.patch(thread._id, {
+      autopilot: thread.autopilot?.pullRequestKey === autopilot.pullRequestKey ? thread.autopilot : autopilot,
       pullRequestStatus: "created",
       pullRequestUrl: args.url,
       pullRequestNumber: args.number,

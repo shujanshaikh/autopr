@@ -247,7 +247,6 @@ export class SdkSandboxes extends Context.Service<SdkSandboxes, SandboxDriver>()
         }
         return sdkHandle(provider, yield* connect(provider, target.sandboxId));
       }),
-      fork: () => Effect.succeed(undefined),
       snapshot: Effect.fn("SdkSandboxes.snapshot")(function* (target: SandboxTarget) {
         const provider = yield* sdkProvider(target);
         const box = yield* connect(provider, target.sandboxId);

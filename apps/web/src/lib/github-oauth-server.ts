@@ -48,11 +48,21 @@ const repositoryCoordinates = (owner: string, repo: string) => {
 const repoUrl = (owner: string, repo: string) =>
   `https://api.github.com/repos/${encodeURIComponent(owner)}/${encodeURIComponent(repo)}`;
 
+const TOKEN_PERMISSIONS = {
+  contents: { contents: "write" },
+  pull_requests: { pull_requests: "read" },
+  pull_request_reviews: { pull_requests: "write" },
+};
+
+type TokenScope = keyof typeof TOKEN_PERMISSIONS;
+
 export class GithubApp extends Context.Service<GithubApp, {
   readonly installUrl: Effect.Effect<string, GithubConnectionError | GithubRequestError>;
   installationStatus(owner: string, repo: string): Effect.Effect<GithubInstallationStatus, GithubConnectionError | GithubRequestError>;
   repositoryToken(owner: string, repo: string): Effect.Effect<Redacted.Redacted<string>, GithubConnectionError | GithubRequestError>;
   repositoryTokenForFullName(fullName: string): Effect.Effect<Redacted.Redacted<string>, GithubConnectionError | GithubRequestError>;
+  pullRequestReadToken(fullName: string): Effect.Effect<Redacted.Redacted<string>, GithubConnectionError | GithubRequestError>;
+  pullRequestReviewToken(fullName: string): Effect.Effect<Redacted.Redacted<string>, GithubConnectionError | GithubRequestError>;
 }>()("@autopr/web/lib/github-oauth-server/GithubApp") {
   static readonly layer = Layer.effect(GithubApp, Effect.gen(function* () {
     const client = yield* HttpClient.HttpClient;
@@ -174,16 +184,20 @@ export class GithubApp extends Context.Service<GithubApp, {
     });
 
     const mintRepositoryToken = Effect.fnUntraced(function* (cacheKey: string) {
-      const [owner = "", repo = ""] = cacheKey.split("/");
+      const [scope, fullName = ""] = cacheKey.split(" ");
+      const [owner = "", repo = ""] = fullName.split("/");
       const installation = yield* appJson(HttpClientRequest.get(`${repoUrl(owner, repo)}/installation`), InstallationBody);
       const access = yield* appJson(
         HttpClientRequest.post(`https://api.github.com/app/installations/${installation.id}/access_tokens`).pipe(
-          HttpClientRequest.bodyJsonUnsafe({ repositories: [repo], permissions: { contents: "write" } }),
+          HttpClientRequest.bodyJsonUnsafe({
+            repositories: [repo],
+            permissions: TOKEN_PERMISSIONS[scope as TokenScope] ?? TOKEN_PERMISSIONS.contents,
+          }),
         ),
         AccessTokenBody,
       );
       if (!access.token) return yield* new GithubConnectionError({ message: "GitHub did not issue a repository access token." });
-      if (access.repositories && !access.repositories.some((entry) => entry.full_name?.toLowerCase() === cacheKey)) {
+      if (access.repositories && !access.repositories.some((entry) => entry.full_name?.toLowerCase() === fullName)) {
         return yield* new GithubConnectionError({ message: "GitHub issued a token for a different repository." });
       }
       const now = yield* DateTime.now;
@@ -203,18 +217,29 @@ export class GithubApp extends Context.Service<GithubApp, {
       }),
     });
 
-    const repositoryToken = Effect.fn("GithubApp.repositoryToken")(function* (owner: string, repo: string) {
+    const scopedToken = Effect.fnUntraced(function* (scope: TokenScope, owner: string, repo: string) {
       const coordinates = yield* repositoryCoordinates(owner, repo);
-      const { token } = yield* Cache.get(repositoryTokens, `${coordinates.owner}/${coordinates.repo}`.toLowerCase());
+      const { token } = yield* Cache.get(repositoryTokens, `${scope} ${`${coordinates.owner}/${coordinates.repo}`.toLowerCase()}`);
       return token;
     });
 
-    const repositoryTokenForFullName = (fullName: string) => {
+    const repositoryToken = Effect.fn("GithubApp.repositoryToken")(function* (owner: string, repo: string) {
+      return yield* scopedToken("contents", owner, repo);
+    });
+
+    const forFullName = (scope: TokenScope, fullName: string) => {
       const [owner, repo, ...extra] = fullName.split("/");
-      return !owner || !repo || extra.length > 0 ? Effect.fail(invalidRepository()) : repositoryToken(owner, repo);
+      return !owner || !repo || extra.length > 0 ? Effect.fail(invalidRepository()) : scopedToken(scope, owner, repo);
     };
 
-    return GithubApp.of({ installUrl, installationStatus, repositoryToken, repositoryTokenForFullName });
+    return GithubApp.of({
+      installUrl,
+      installationStatus,
+      repositoryToken,
+      repositoryTokenForFullName: (fullName) => forFullName("contents", fullName),
+      pullRequestReadToken: (fullName) => forFullName("pull_requests", fullName),
+      pullRequestReviewToken: (fullName) => forFullName("pull_request_reviews", fullName),
+    });
   }));
 }
 

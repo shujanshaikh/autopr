@@ -23,6 +23,7 @@ import { Route as ApiCodexDisconnectRouteImport } from './routes/api/codex/disco
 import { Route as ApiCodexStatusRouteImport } from './routes/api/codex/status'
 import { Route as ApiGithubConnectRouteImport } from './routes/api/github/connect'
 import { Route as ApiGithubRepositoriesRouteImport } from './routes/api/github/repositories'
+import { Route as ApiGithubWebhookRouteImport } from './routes/api/github/webhook'
 import { Route as ApiGrokDisconnectRouteImport } from './routes/api/grok/disconnect'
 import { Route as ApiGrokStatusRouteImport } from './routes/api/grok/status'
 import { Route as ApiMobileAuthRouteImport } from './routes/api/mobile/auth'
@@ -109,6 +110,11 @@ const ApiGithubConnectRoute = ApiGithubConnectRouteImport.update({
 const ApiGithubRepositoriesRoute = ApiGithubRepositoriesRouteImport.update({
   id: '/api/github/repositories',
   path: '/api/github/repositories',
+  getParentRoute: () => rootRouteImport,
+} as any)
+const ApiGithubWebhookRoute = ApiGithubWebhookRouteImport.update({
+  id: '/api/github/webhook',
+  path: '/api/github/webhook',
   getParentRoute: () => rootRouteImport,
 } as any)
 const ApiGrokDisconnectRoute = ApiGrokDisconnectRouteImport.update({
@@ -221,6 +227,7 @@ export interface FileRoutesByFullPath {
   '/api/codex/status': typeof ApiCodexStatusRoute
   '/api/github/connect': typeof ApiGithubConnectRoute
   '/api/github/repositories': typeof ApiGithubRepositoriesRouteWithChildren
+  '/api/github/webhook': typeof ApiGithubWebhookRoute
   '/api/grok/disconnect': typeof ApiGrokDisconnectRoute
   '/api/grok/status': typeof ApiGrokStatusRoute
   '/api/mobile/auth': typeof ApiMobileAuthRoute
@@ -253,6 +260,7 @@ export interface FileRoutesByTo {
   '/api/codex/status': typeof ApiCodexStatusRoute
   '/api/github/connect': typeof ApiGithubConnectRoute
   '/api/github/repositories': typeof ApiGithubRepositoriesRouteWithChildren
+  '/api/github/webhook': typeof ApiGithubWebhookRoute
   '/api/grok/disconnect': typeof ApiGrokDisconnectRoute
   '/api/grok/status': typeof ApiGrokStatusRoute
   '/api/mobile/auth': typeof ApiMobileAuthRoute
@@ -287,6 +295,7 @@ export interface FileRoutesById {
   '/api/codex/status': typeof ApiCodexStatusRoute
   '/api/github/connect': typeof ApiGithubConnectRoute
   '/api/github/repositories': typeof ApiGithubRepositoriesRouteWithChildren
+  '/api/github/webhook': typeof ApiGithubWebhookRoute
   '/api/grok/disconnect': typeof ApiGrokDisconnectRoute
   '/api/grok/status': typeof ApiGrokStatusRoute
   '/api/mobile/auth': typeof ApiMobileAuthRoute
@@ -322,6 +331,7 @@ export interface FileRouteTypes {
     | '/api/codex/status'
     | '/api/github/connect'
     | '/api/github/repositories'
+    | '/api/github/webhook'
     | '/api/grok/disconnect'
     | '/api/grok/status'
     | '/api/mobile/auth'
@@ -354,6 +364,7 @@ export interface FileRouteTypes {
     | '/api/codex/status'
     | '/api/github/connect'
     | '/api/github/repositories'
+    | '/api/github/webhook'
     | '/api/grok/disconnect'
     | '/api/grok/status'
     | '/api/mobile/auth'
@@ -387,6 +398,7 @@ export interface FileRouteTypes {
     | '/api/codex/status'
     | '/api/github/connect'
     | '/api/github/repositories'
+    | '/api/github/webhook'
     | '/api/grok/disconnect'
     | '/api/grok/status'
     | '/api/mobile/auth'
@@ -420,6 +432,7 @@ export interface RootRouteChildren {
   ApiCodexStatusRoute: typeof ApiCodexStatusRoute
   ApiGithubConnectRoute: typeof ApiGithubConnectRoute
   ApiGithubRepositoriesRoute: typeof ApiGithubRepositoriesRouteWithChildren
+  ApiGithubWebhookRoute: typeof ApiGithubWebhookRoute
   ApiGrokDisconnectRoute: typeof ApiGrokDisconnectRoute
   ApiGrokStatusRoute: typeof ApiGrokStatusRoute
   ApiMobileAuthRoute: typeof ApiMobileAuthRoute
@@ -530,6 +543,13 @@ declare module '@tanstack/react-router' {
       path: '/api/github/repositories'
       fullPath: '/api/github/repositories'
       preLoaderRoute: typeof ApiGithubRepositoriesRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    '/api/github/webhook': {
+      id: '/api/github/webhook'
+      path: '/api/github/webhook'
+      fullPath: '/api/github/webhook'
+      preLoaderRoute: typeof ApiGithubWebhookRouteImport
       parentRoute: typeof rootRouteImport
     }
     '/api/grok/disconnect': {
@@ -756,6 +776,7 @@ const rootRouteChildren: RootRouteChildren = {
   ApiCodexStatusRoute: ApiCodexStatusRoute,
   ApiGithubConnectRoute: ApiGithubConnectRoute,
   ApiGithubRepositoriesRoute: ApiGithubRepositoriesRouteWithChildren,
+  ApiGithubWebhookRoute: ApiGithubWebhookRoute,
   ApiGrokDisconnectRoute: ApiGrokDisconnectRoute,
   ApiGrokStatusRoute: ApiGrokStatusRoute,
   ApiMobileAuthRoute: ApiMobileAuthRoute,

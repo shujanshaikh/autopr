@@ -12,6 +12,11 @@ type Range = {
   lt: (field: string, value: number) => Range;
 };
 
+function fieldValue(row: Record<string, unknown>, path: string): unknown {
+  return path.split(".").reduce<unknown>((value, key) =>
+    value && typeof value === "object" ? (value as Record<string, unknown>)[key] : undefined, row);
+}
+
 export function fakeDb(seed: Record<string, Array<Record<string, unknown>>> = {}) {
   const tables = new Map<string, Row[]>();
   let nextId = 0;
@@ -54,15 +59,21 @@ export function fakeDb(seed: Record<string, Array<Record<string, unknown>>> = {}
         const conditions: Array<(row: Row) => boolean> = [];
         const builder: Range = {
           eq: (field, value) => {
-            conditions.push((row) => row[field] === value);
+            conditions.push((row) => fieldValue(row, field) === value);
             return builder;
           },
           gt: (field, value) => {
-            conditions.push((row) => typeof row[field] === "number" && row[field] > value);
+            conditions.push((row) => {
+              const current = fieldValue(row, field);
+              return typeof current === "number" && current > value;
+            });
             return builder;
           },
           lt: (field, value) => {
-            conditions.push((row) => typeof row[field] === "number" && row[field] < value);
+            conditions.push((row) => {
+              const current = fieldValue(row, field);
+              return typeof current === "number" && current < value;
+            });
             return builder;
           },
         };

@@ -9,7 +9,7 @@ import {
   type SandboxSession,
 } from "@autopr/agent/sandbox";
 import { resolvedSandboxProvider } from "@autopr/config/sandbox-providers";
-import { Clock, Context, Effect, Layer, Schema } from "effect";
+import { Clock, Context, Effect, Layer, Option, Schema } from "effect";
 
 import { internal } from "../_generated/api";
 import type { Doc } from "../_generated/dataModel";
@@ -206,15 +206,18 @@ export class ThreadWorkspaces extends Context.Service<ThreadWorkspaces, {
       };
       const snapshot = usableSetupSnapshot(project);
       const unavailable = (source: ThreadSandboxSource) => (error: SandboxError) =>
-        Effect.logWarning(`Could not create a thread machine from the project ${source}`, error).pipe(Effect.as(undefined));
+        Effect.logWarning(`Could not create a thread machine from the project ${source}`, error);
       if (snapshot) {
-        const booted = yield* sandboxes.create({ ...options, snapshot: snapshot.snapshotId }).pipe(Effect.catch(unavailable("snapshot")));
+        const booted = yield* sandboxes.create({ ...options, snapshot: snapshot.snapshotId }).pipe(
+          Effect.catch((error) => Effect.as(unavailable("snapshot")(error), undefined)),
+        );
         if (booted) return { handle: booted, source: "snapshot" as const };
       }
+      if (provider === "e2b") return undefined;
       const forked = yield* withBaseMachine(key, Effect.suspend(() => sandboxes.fork({ provider, sandboxId: baseSandboxId }, options)).pipe(
-        Effect.catch(unavailable("fork")),
+        Effect.catch((error) => Effect.as(unavailable("fork")(error), Option.none())),
       ));
-      return forked ? { handle: forked, source: "fork" as const } : undefined;
+      return Option.isSome(forked) ? { handle: forked.value, source: "fork" as const } : undefined;
     });
 
     const bootAndRecordMachine = Effect.fnUntraced(function* (options: {

@@ -7,11 +7,13 @@ import { Sandboxes, type SandboxHandle, type SdkSandboxHandle } from "@autopr/ag
 import type { Doc } from "@autopr/backend/convex/_generated/dataModel";
 import { assert, describe, it } from "@effect/vitest";
 import { getFunctionName, type FunctionReference } from "convex/server";
-import { Effect, Exit, Layer, Option, Redacted } from "effect";
+import { Effect, Exit, Fiber, Layer, Option, Redacted } from "effect";
+import { TestClock } from "effect/testing";
 import { HttpServerRequest } from "effect/http";
 
+import { publishAutomaticTurn } from "./autopilot-server";
 import { ConvexServer } from "./convex-server";
-import { GithubApi } from "./github-api";
+import { type CreatedGithubPullRequest, GithubApi } from "./github-api";
 import { GithubAccount, GithubApp } from "./github-oauth-server";
 import { threadGitLock } from "./thread-git-mutation-server";
 import { runThreadGitWorkflow } from "./thread-git-workflow-server";
@@ -26,7 +28,9 @@ function fakeConvex(answers: Answers) {
     const name = getFunctionName(ref);
     calls.push({ name, args });
     const answer = answers[name];
-    return answer ? Effect.sync(() => answer(args)) : Effect.die(new Error(`Unexpected Convex call ${name}`));
+    if (!answer) return Effect.die(new Error(`Unexpected Convex call ${name}`));
+    const value = answer(args);
+    return Effect.isEffect(value) ? value : Effect.succeed(value);
   });
   const convex = { query: call, mutation: call, action: call } as unknown as ConvexServer["Service"];
   return { calls, names: () => calls.map((entry) => entry.name), layer: Layer.succeed(ConvexServer, convex) };
@@ -82,15 +86,20 @@ const operation = {
   phaseResults: [],
 } as unknown as Doc<"gitOperations">;
 
-function sandboxOnBranch(branch: string) {
+function sandboxOnBranch(branch: string, porcelain = "", sandboxId = "sandbox-1") {
   const sdk = {
     run: async (command: string) => ({
       exitCode: 0,
-      stdout: command === "git branch --show-current" ? `${branch}\n` : command === "git rev-parse HEAD" ? "abc\n" : "",
+      stdout: command === "git branch --show-current" ? `${branch}\n` : command === "git rev-parse HEAD" ? "abc\n" : porcelain,
     }),
   } as unknown as SdkSandboxHandle;
-  const sandbox = { provider: "daytona", id: "sandbox-1" } as SandboxHandle;
-  return Layer.mock(Sandboxes)({ connect: () => Effect.succeed({ sandbox, sdk }) });
+  const sandbox = { provider: "daytona", id: sandboxId } as SandboxHandle;
+  return Layer.mock(Sandboxes)({
+    connect: (options) => Effect.sync(() => {
+      assert.strictEqual(options.sandboxId, sandboxId);
+      return { sandbox, sdk };
+    }),
+  });
 }
 
 const workflowLayer = (convex: Layer.Layer<ConvexServer>, user: Option.Option<{ email: string }>, sandboxes: Layer.Layer<Sandboxes>) =>
@@ -179,4 +188,186 @@ describe("runThreadGitWorkflow", () => {
       assert.deepStrictEqual(convex.names(), ["threads:beginGitOperation"]);
     }).pipe(Effect.provide(workflowLayer(convex.layer, Option.none(), Layer.mock(Sandboxes)({}))));
   });
+});
+
+describe("publishAutomaticTurn", () => {
+  const finished = {
+    threadId: "thread-1",
+    authorId: "user-1",
+    pullRequestKey: "acme/widget#1",
+    runId: "run-1",
+    assistantMessageId: "assistant-1",
+    automatic: true,
+  };
+  const answers = (sandboxStatus: string, machine?: { sandboxId: string; sandboxSource: "snapshot" }) => ({
+    "threads:get": () => ({
+      ...thread,
+      ...machine,
+      gitMutationId: "autopilot-run-1",
+      gitMutationStartedAt: Date.now(),
+      autopilot: { enabled: true, automaticAssistantMessageId: "assistant-1" },
+    }),
+    "projects:get": () => ({
+      ...project,
+      sandboxStatus,
+      sandboxId: "sandbox-1",
+      sandboxProvider: "daytona",
+    }),
+    "threads:reserveThreadSandbox": () => null,
+    "threads:endGitMutation": () => null,
+  });
+  const publish = publishAutomaticTurn(finished).pipe(
+    Effect.provideService(HttpServerRequest.HttpServerRequest, request),
+    Effect.provide(
+      Layer.mergeAll(
+        WorkOSClient.layerTest({}),
+        Layer.succeed(ChatGPTHandler, {} as ChatGPTHandler["Service"]),
+      ),
+    ),
+  );
+
+  for (const [porcelain, action, machine] of [
+    ["", "push", undefined],
+    [" M widget.ts", "commit_push", { sandboxId: "thread-machine-1", sandboxSource: "snapshot" }],
+  ] as const) {
+    it.effect(`starts ${action} according to the workspace's uncommitted changes`, () => {
+      const convex = fakeConvex({
+        ...answers("ready", machine),
+        "threads:beginGitOperation": () => ({ acquired: false, reason: "completed", operation }),
+      });
+      const sandboxId = machine?.sandboxId ?? "sandbox-1";
+      return Effect.gen(function* () {
+        yield* publish;
+        assert.deepStrictEqual(convex.calls[2], {
+          name: "threads:reserveThreadSandbox",
+          args: { threadId: "thread-1", sandboxId },
+        });
+        assert.deepInclude(convex.calls[3]?.args, { operationId: "autopilot-run-1", action });
+      }).pipe(
+        Effect.provide(
+          workflowLayer(
+            convex.layer,
+            Option.none(),
+            sandboxOnBranch(thread.featureBranch!, porcelain, sandboxId),
+          ),
+        ),
+      );
+    });
+  }
+
+  for (const [sandboxStatus, stage] of [
+    ["creating", "the sandbox is unready"],
+    ["ready", "Git operation creation throws"],
+  ] as const) {
+    it.effect(`releases the publish lease when ${stage}`, () => {
+      const convex = fakeConvex({
+        ...answers(sandboxStatus),
+        "threads:beginGitOperation": () => {
+          throw new Error("Could not start");
+        },
+      });
+      return Effect.gen(function* () {
+        const result = yield* Effect.exit(publish);
+        assert.isTrue(Exit.isFailure(result));
+        assert.deepStrictEqual(convex.calls.at(-1), {
+          name: "threads:endGitMutation",
+          args: { threadId: "thread-1", mutationId: "autopilot-run-1" },
+        });
+      }).pipe(
+        Effect.provide(
+          workflowLayer(convex.layer, Option.none(), sandboxOnBranch(thread.featureBranch!)),
+        ),
+      );
+    });
+  }
+});
+
+const runCreatePr = (uploadScreenshots: () => unknown) => {
+  const completed = (phase: string) => ({ phase, status: "succeeded", startedAt: 1, completedAt: 2 });
+  const createPr = {
+    ...operation,
+    requestedAction: "create_pr",
+    phaseResults: ["branch", "validate", "push"].map(completed),
+    branch: "autopr/fix-widget",
+    pullRequestTitle: "fix(widget): stop the flicker",
+    pullRequestBody: "Stops the flicker.\n",
+  } as unknown as Doc<"gitOperations">;
+  const convex = fakeConvex({
+    "threads:beginGitOperation": () => ({ acquired: true, operation: createPr }),
+    "threads:startGitOperationPhase": () => null,
+    "threads:markPullRequestCreating": () => null,
+    "recordingArtifactActions:uploadScreenshots": uploadScreenshots,
+    "threads:markPullRequestCreated": () => null,
+    "threads:completeGitOperationPhase": () => null,
+    "threads:completeGitOperation": () => null,
+    "threads:getGitOperation": () => ({ ...createPr, status: "succeeded" }),
+  });
+  const bodies: string[] = [];
+  const token = Redacted.make("token");
+  const sdk = {
+    run: async (command: string) => ({ exitCode: 0, stdout: command.startsWith("git rev-list --count") ? "1\n" : "" }),
+    files: { write: async () => undefined, remove: async () => undefined },
+  } as unknown as SdkSandboxHandle;
+  const sandbox = { provider: "daytona", id: "sandbox-1" } as SandboxHandle;
+  const layer = Layer.mergeAll(
+    convex.layer,
+    Layer.mock(Sandboxes)({ connect: () => Effect.succeed({ sandbox, sdk }) }),
+    WorkOSSession.layerTest(Option.some({
+      user: { id: "user-1", firstName: "Ada", lastName: "Lovelace", email: "ada@example.com" } as never,
+      accessToken: Redacted.make("access-token"),
+      sessionId: "session-1",
+    })),
+    Layer.mock(GithubApi)({
+      userIdentity: () => Effect.succeed({ name: "Ada", email: "ada@example.com", username: "ada" }),
+      pullRequestForBranch: () => Effect.succeed(undefined),
+      createPullRequest: (_token, _owner, _repo, input) => Effect.sync(() => {
+        bodies.push(input.body ?? "");
+        return { number: 7, htmlUrl: "https://github.com/acme/widget/pull/7" } as CreatedGithubPullRequest;
+      }),
+    }),
+    Layer.mock(GithubApp)({ repositoryTokenForFullName: () => Effect.succeed(token) }),
+    Layer.mock(GithubAccount)({ oauthToken: () => Effect.succeed(token) }),
+  );
+  const run = Effect.gen(function* () {
+    const response = yield* runThreadGitWorkflow({
+      request: new Request("http://autopr.test/api/project/project-1/thread/thread-1", { method: "POST" }),
+      project,
+      thread,
+      sandbox: { sandboxId: "sandbox-1", sandboxProvider: "daytona" },
+      input: { operationId: "operation-1", action: "create_pr" },
+    });
+    return { status: response.status, bodies, calls: convex.calls };
+  });
+  return run.pipe(
+    Effect.provideService(HttpServerRequest.HttpServerRequest, request),
+    Effect.provide(Layer.mergeAll(
+      layer,
+      WorkOSClient.layerTest({}),
+      Layer.succeed(ChatGPTHandler, {} as ChatGPTHandler["Service"]),
+    )),
+  );
+};
+
+describe("pull request screenshots", () => {
+  it.effect("attaches the workspace screenshots to a new pull request", () => Effect.gen(function* () {
+    const result = yield* runCreatePr(() => [
+      { fileName: "after.png", url: "https://convex.site/pr-screenshots/thread-1/abc" },
+    ]);
+    assert.strictEqual(result.status, 200);
+    assert.deepStrictEqual(result.bodies, [
+      "Stops the flicker.\n\n## Screenshots\n\n![after.png](https://convex.site/pr-screenshots/thread-1/abc)",
+    ]);
+    assert.deepInclude(result.calls, {
+      name: "recordingArtifactActions:uploadScreenshots",
+      args: { projectId: "project-1", threadId: "thread-1" },
+    });
+  }));
+
+  it.effect("opens the pull request without screenshots when the upload hangs", () => Effect.gen(function* () {
+    const fiber = yield* Effect.forkChild(runCreatePr(() => Effect.never));
+    yield* TestClock.adjust("31 seconds");
+    const result = yield* Fiber.join(fiber);
+    assert.strictEqual(result.status, 200);
+    assert.deepStrictEqual(result.bodies, ["Stops the flicker.\n"]);
+  }));
 });

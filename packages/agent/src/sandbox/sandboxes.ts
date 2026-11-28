@@ -1,4 +1,4 @@
-import { Cache, Context, Duration, Effect, Exit, Layer } from "effect";
+import { Cache, Context, Duration, Effect, Exit, Layer, type Option } from "effect";
 
 import { Keyed } from "../internal/keyed";
 import { DaytonaSandboxes } from "./daytona";
@@ -28,7 +28,7 @@ export interface SandboxConnection {
 
 export class Sandboxes extends Context.Service<Sandboxes, {
   create(options: CreateSandboxOptions): Effect.Effect<SandboxHandle, SandboxError>;
-  fork(target: SandboxTarget, options: NewSandboxOptions): Effect.Effect<SandboxHandle | undefined, SandboxError>;
+  fork(target: SandboxTarget, options?: NewSandboxOptions): Effect.Effect<Option.Option<SandboxHandle>, SandboxError>;
   snapshot(target: SandboxTarget, name: string): Effect.Effect<string | undefined, SandboxError>;
   deleteSnapshot(provider: SandboxProvider, snapshotId: string): Effect.Effect<void, SandboxError>;
   start(target: SandboxTarget): Effect.Effect<SandboxHandle, SandboxError>;
@@ -110,7 +110,8 @@ export class Sandboxes extends Context.Service<Sandboxes, {
 
     return Sandboxes.of({
       create: (options) => create(options).pipe(Effect.withSpan("Sandboxes.create")),
-      fork: (target, options) => driver(target.provider).fork(target, options).pipe(Effect.withSpan("Sandboxes.fork")),
+      fork: (target, options) =>
+        (driver(target.provider).fork?.(target, options) ?? Effect.succeedNone).pipe(Effect.withSpan("Sandboxes.fork")),
       snapshot: (target, name) => driver(target.provider).snapshot(target, name).pipe(Effect.withSpan("Sandboxes.snapshot")),
       deleteSnapshot: (provider, snapshotId) => driver(provider).deleteSnapshot(provider, snapshotId),
       start: (target) => driver(target.provider).start(target),

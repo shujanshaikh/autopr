@@ -21,7 +21,6 @@ const unsupported = (operation: string) =>
 export function fakeDriver(overrides: Partial<SandboxDriver> = {}): SandboxDriver {
   return {
     create: () => unsupported("create"),
-    fork: () => unsupported("fork"),
     snapshot: () => unsupported("snapshot"),
     deleteSnapshot: () => unsupported("deleteSnapshot"),
     start: () => unsupported("start"),
@@ -69,13 +68,15 @@ export function fakeSession(sdk: Partial<SdkSandboxHandle>, options: {
   return { provider: sandbox.provider, sandbox, sdk: sdk as SdkSandboxHandle, workDir: options.workDir ?? "/workspace/repo" };
 }
 
-export function sandboxesWithSession(session: SandboxSession | Effect.Effect<SandboxSession, SandboxError>) {
+export function sandboxesWithSession(
+  session: SandboxSession | Effect.Effect<SandboxSession, SandboxError>,
+  overrides: Partial<Sandboxes["Service"]> = {},
+) {
   const resolve: Effect.Effect<SandboxSession, SandboxError> = Effect.isEffect(session)
     ? session as Effect.Effect<SandboxSession, SandboxError>
     : Effect.succeed(session);
   return Layer.succeed(Sandboxes, Sandboxes.of({
     create: () => unsupported("create"),
-    fork: () => unsupported("fork"),
     snapshot: () => unsupported("snapshot"),
     deleteSnapshot: () => unsupported("deleteSnapshot"),
     start: () => unsupported("start"),
@@ -83,8 +84,10 @@ export function sandboxesWithSession(session: SandboxSession | Effect.Effect<San
     status: () => unsupported("status"),
     inspect: () => unsupported("inspect"),
     delete: () => unsupported("delete"),
+    fork: () => Effect.succeedNone,
     connect: () => unsupported("connect"),
     session: () => resolve,
+    ...overrides,
   }));
 }
 

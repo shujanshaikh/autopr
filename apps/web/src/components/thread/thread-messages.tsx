@@ -1,4 +1,5 @@
 import type { GitChangedFile } from "@autopr/backend/convex/lib/gitStatus";
+import { isAutopilotWakeMetadata } from "@autopr/backend/convex/lib/autopilot";
 import {
   Collapsible,
   CollapsibleContent,
@@ -54,7 +55,7 @@ import {
   ExploreToolRow,
 } from "#/components/ai-elements/tool";
 import { isComputerRecordingTool, type ToolPart } from "#/lib/tool-parts";
-import { isExploreTool } from "@autopr/shared/tool-parts";
+import { isContentDetailsOutput, isExploreTool, PLAN_TOOL_NAME } from "@autopr/shared/tool-parts";
 import { ThreadChangedFiles } from "./thread-changed-files";
 import {
   changedFilesForMessage,
@@ -544,7 +545,11 @@ export function ThreadMessages({
           return false;
         }
 
-        return getToolName(part) !== "computer"
+        const toolName = getToolName(part);
+        if (toolName === PLAN_TOOL_NAME) {
+          return false;
+        }
+        return toolName !== "computer"
           || isComputerRecordingTool(part.input, part.output, getToolState(part));
       };
       const runDetailItems = !isUser ? displayGrouped.filter(isVisibleRunDetailItem) : [];
@@ -664,6 +669,19 @@ export function ThreadMessages({
           }
           const defaultToolOpen = partState !== "output-available";
 
+          if (toolSlug === PLAN_TOOL_NAME) {
+            return (
+              <Tool key={`${keyScope}-tool-${stableKey}`} className="my-1.5" data-tool={toolSlug} defaultOpen={defaultToolOpen}>
+                <ToolHeader input={input} output={output} state={partState} slug={toolSlug} />
+                <ToolContent>
+                  <MessageResponse className="mt-2 border-l border-border/70 pl-3">
+                    {isContentDetailsOutput(output) ? output.content : ""}
+                  </MessageResponse>
+                </ToolContent>
+              </Tool>
+            );
+          }
+
           return (
             <Tool
               key={`${keyScope}-tool-${stableKey}`}
@@ -728,6 +746,9 @@ export function ThreadMessages({
                   isUser && "group/user-message relative",
                 )}
               >
+                {isUser && isAutopilotWakeMetadata(message.metadata) ? (
+                  <p className="text-[11px] text-muted-foreground">Sent automatically by Autopr autopilot</p>
+                ) : null}
                 {imageFileItems.length > 0 ? (
                   <div className="flex max-w-full flex-row-reverse flex-wrap gap-2">
                     {imageFileItems.map((item) => {

@@ -5,7 +5,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 
 import { describe, expect, it } from "@effect/vitest";
-import { Effect, Layer } from "effect";
+import { Effect, Layer, Option } from "effect";
 import { vi } from "vite-plus/test";
 
 import type { Sandboxes } from "@autopr/agent/sandbox";
@@ -146,7 +146,7 @@ describe("thread worktrees", () => {
   }));
 
   it.effect("forks the base machine while no snapshot exists and asks for a snapshot build without waiting for it", () => Effect.gen(function* () {
-    const fork = vi.fn(() => Effect.succeed(machineHandle));
+    const fork = vi.fn(() => Effect.succeed(Option.some(machineHandle)));
     const { ctx, layer } = setup(gitAnswers, {}, { sandboxes: { fork } });
 
     yield* ThreadWorkspaces.use((workspaces) => workspaces.resolve(key)).pipe(Effect.provide(layer));
@@ -157,7 +157,7 @@ describe("thread worktrees", () => {
   }));
 
   it.effect("refuses to fork or create a linked worktree while the base machine is reserved for a snapshot", () => Effect.gen(function* () {
-    const fork = vi.fn(() => Effect.succeed(machineHandle));
+    const fork = vi.fn(() => Effect.succeed(Option.some(machineHandle)));
     const { commands, layer } = setup(gitAnswers, {}, { sandboxes: { fork }, snapshotBuilding: true });
 
     yield* ThreadWorkspaces.use((workspaces) => workspaces.resolve(key)).pipe(Effect.provide(layer), Effect.flip);
@@ -168,11 +168,25 @@ describe("thread worktrees", () => {
 
   it.effect("keeps today's shared-machine worktree when the provider can neither boot a snapshot nor fork", () => Effect.gen(function* () {
     const { ctx, commands, layer } = setup(gitAnswers, {}, {
-      sandboxes: { fork: () => Effect.succeed(undefined) },
+      sandboxes: { fork: () => Effect.succeedNone },
     });
 
     yield* ThreadWorkspaces.use((workspaces) => workspaces.resolve(key)).pipe(Effect.provide(layer));
 
+    expect(commands.some((command) => command.includes("worktree add -b"))).toBe(true);
+    expect(recordedMachine(ctx)).toBeUndefined();
+  }));
+
+  it.effect("keeps an E2B thread on the base machine when no snapshot is available", () => Effect.gen(function* () {
+    const fork = vi.fn(() => Effect.succeed(Option.some(machineHandle)));
+    const { ctx, commands, layer } = setup(gitAnswers, {}, {
+      project: { sandboxProvider: "e2b" },
+      sandboxes: { fork },
+    });
+
+    yield* ThreadWorkspaces.use((workspaces) => workspaces.resolve(key)).pipe(Effect.provide(layer));
+
+    expect(fork).not.toHaveBeenCalled();
     expect(commands.some((command) => command.includes("worktree add -b"))).toBe(true);
     expect(recordedMachine(ctx)).toBeUndefined();
   }));

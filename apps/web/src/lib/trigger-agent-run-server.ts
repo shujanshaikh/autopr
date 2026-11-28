@@ -2,8 +2,9 @@ import "@tanstack/react-start/server-only";
 
 import { api } from "@autopr/backend/convex/_generated/api";
 import { runs, type AnyRetrieveRunResult } from "@trigger.dev/sdk";
-import { Clock, Context, Effect, Layer, Option, Predicate, Schema } from "effect";
+import { Clock, Context, Effect, Layer, Option, Predicate, Schedule, Schema } from "effect";
 
+import { triggerAutopilotAfterRun } from "#/lib/autopilot-trigger";
 import { ConvexServer } from "#/lib/convex-server";
 import { AGENT_TASK_ID, agentRunTags } from "#/lib/trigger-agent-contract";
 
@@ -71,21 +72,36 @@ export const reconcileThreadWithTriggerRun = Effect.fn("reconcileThreadWithTrigg
   run: TriggerAgentRun | null,
 ) {
   const convex = yield* ConvexServer;
-  if (run?.isFailed && !run.isCancelled) {
-    yield* convex.mutation(api.threads.recordAgentRunIssue, {
-      threadId,
-      issue: {
-        runId,
-        attempt: run.attemptCount > 0 ? run.attemptCount : undefined,
-        retryCount: run.attemptCount > 0 ? Math.max(0, run.attemptCount - 1) : undefined,
-        message: triggerRunFailureMessage(run.error),
-        errorStack: run.error?.stackTrace,
-        occurredAt: run.finishedAt?.getTime() ?? (yield* Clock.currentTimeMillis),
-      },
-    });
-    return;
+  const assistantMessageId = run?.metadata?.assistantMessageId;
+  const followUp =
+    run?.isFailed && !run.isCancelled
+      ? yield* convex.mutation(api.threads.recordAgentRunIssue, {
+          threadId,
+          issue: {
+            runId,
+            attempt: run.attemptCount > 0 ? run.attemptCount : undefined,
+            retryCount: run.attemptCount > 0 ? Math.max(0, run.attemptCount - 1) : undefined,
+            message: triggerRunFailureMessage(run.error),
+            errorStack: run.error?.stackTrace,
+            occurredAt: run.finishedAt?.getTime() ?? (yield* Clock.currentTimeMillis),
+          },
+        })
+      : yield* convex.mutation(api.threads.markRunFinished, {
+          threadId,
+          runId,
+          cancelledAssistantMessageId:
+            run?.isCancelled && typeof assistantMessageId === "string"
+              ? assistantMessageId
+              : undefined,
+        });
+  if (followUp) {
+    yield* triggerCall(() => triggerAutopilotAfterRun(followUp)).pipe(
+      Effect.retry({ times: 3, schedule: Schedule.exponential("1 second") }),
+      Effect.catch((error) =>
+        Effect.logError("Failed to continue autopilot after run reconciliation", error),
+      ),
+    );
   }
-  yield* convex.mutation(api.threads.markRunFinished, { threadId, runId });
 });
 
 type TriggerRunError = {
