@@ -65,9 +65,10 @@ const startingPoint = Effect.fnUntraced(function* (
 
 const pullRequestStartingPoint = Effect.fnUntraced(function* (project: Doc<"projects">, repo: SandboxRepo, thread: Doc<"threads">) {
   const { pullRequestNumber } = thread;
-  if (!pullRequestNumber) return undefined;
+  if (!pullRequestNumber || !thread.githubPullRequestHeadRepository) return undefined;
   const userToken = yield* currentUserGithubToken;
   const pullRequest = yield* GithubApi.use((github) => github.resolvePullRequest(userToken, project.repoOwner, project.repoName, pullRequestNumber));
+  if (!pullRequest.head.branchAvailable) return undefined;
   const { repositoryFullName, branch: headBranch } = pullRequest.head;
   const remote = `autopr-pr-${pullRequestNumber}`;
   const url = `https://github.com/${repositoryFullName}.git`;
@@ -129,7 +130,7 @@ const checkoutThreadBranch = Effect.fnUntraced(function* (project: Doc<"projects
 });
 
 const requestSetupSnapshot = Effect.fnUntraced(function* (project: Doc<"projects">, repo: SandboxRepo, claim: Claim) {
-  if (project.defaultBranch && claim.baseBranch !== project.defaultBranch) return;
+  if (claim.baseBranch !== project.defaultBranch) return;
   if (!(yield* Sandboxes.use((sandboxes) => sandboxes.snapshotCapable(claim.sandboxProvider)))) return;
   const setupHash = yield* setupScriptHash(repo, claim.baseBranch);
   if (!setupSnapshotStale(project, setupHash, yield* Clock.currentTimeMillis)) return;

@@ -57,6 +57,7 @@ function remote() {
 
 const project = (origin: string, extra: Partial<Doc<"projects">> = {}) => ({
   projectId: "project-1",
+  defaultBranch: "main",
   repoOwner: "acme",
   repoName: "widget",
   repoFullName: "acme/widget",
@@ -82,7 +83,7 @@ function harness(path: string, options: {
   completed?: boolean;
   snapshotCapable?: boolean;
   signedIn?: boolean;
-  pullRequestHead?: { repositoryFullName: string; branch: string };
+  pullRequestHead?: { repositoryFullName: string; branch: string; branchAvailable: boolean };
 } = {}) {
   const convexCalls: Array<{ name: string; args: Record<string, unknown> }> = [];
   const resolved: string[] = [];
@@ -268,7 +269,7 @@ describe("prepareThreadMachine", () => {
     git(repo.seed, "push -q fork feature");
     const { layer, completion, resolved } = harness(repo.path, {
       signedIn: true,
-      pullRequestHead: { repositoryFullName: "someone/widget", branch: "feature" },
+      pullRequestHead: { repositoryFullName: "someone/widget", branch: "feature", branchAvailable: true },
       thread: {
         featureBranch: "autopr/pr-7",
         pullRequestNumber: 7,
@@ -291,6 +292,22 @@ describe("prepareThreadMachine", () => {
       expect(git(repo.path, "branch --show-current")).toBe("autopr/pr-7");
       expect(git(repo.path, "rev-parse HEAD")).toBe(head);
       expect(completion()).toMatchObject({ headSha: head, upstreamBranch: "autopr-pr-7/feature" });
+    }).pipe(Effect.provide(layer));
+  });
+
+  it.effect("starts from base when a pull request's head branch is gone, instead of failing every turn", () => {
+    const repo = remote();
+    const { layer, completion } = harness(repo.path, {
+      signedIn: true,
+      pullRequestHead: { repositoryFullName: "someone/widget", branch: "feature", branchAvailable: false },
+      thread: { featureBranch: "autopr/pr-7", pullRequestNumber: 7, githubPullRequestHeadRepository: "someone/widget", headSha: "old" },
+    });
+    return Effect.gen(function* () {
+      const prepared = yield* prepareThreadMachine(project(repo.origin), { ...pending, featureBranch: "autopr/pr-7" });
+
+      expect(git(repo.path, "rev-parse HEAD")).toBe(git(repo.seed, "rev-parse HEAD"));
+      expect(completion()).toMatchObject({ headSha: git(repo.seed, "rev-parse HEAD") });
+      expect(prepared.machineContext).toContain("never pushed");
     }).pipe(Effect.provide(layer));
   });
 
