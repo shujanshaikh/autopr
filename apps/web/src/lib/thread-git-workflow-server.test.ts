@@ -11,6 +11,7 @@ import { Effect, Exit, Fiber, Layer, Option, Redacted } from "effect";
 import { TestClock } from "effect/testing";
 import { HttpServerRequest } from "effect/http";
 
+import { publishAutomaticTurn } from "./autopilot-server";
 import { ConvexServer } from "./convex-server";
 import { type CreatedGithubPullRequest, GithubApi } from "./github-api";
 import { GithubAccount, GithubApp } from "./github-oauth-server";
@@ -85,11 +86,11 @@ const operation = {
   phaseResults: [],
 } as unknown as Doc<"gitOperations">;
 
-function sandboxOnBranch(branch: string) {
+function sandboxOnBranch(branch: string, porcelain = "") {
   const sdk = {
     run: async (command: string) => ({
       exitCode: 0,
-      stdout: command === "git branch --show-current" ? `${branch}\n` : command === "git rev-parse HEAD" ? "abc\n" : "",
+      stdout: command === "git branch --show-current" ? `${branch}\n` : command === "git rev-parse HEAD" ? "abc\n" : porcelain,
     }),
   } as unknown as SdkSandboxHandle;
   const sandbox = { provider: "daytona", id: "sandbox-1" } as SandboxHandle;
@@ -182,6 +183,91 @@ describe("runThreadGitWorkflow", () => {
       assert.deepStrictEqual(convex.names(), ["threads:beginGitOperation"]);
     }).pipe(Effect.provide(workflowLayer(convex.layer, Option.none(), Layer.mock(Sandboxes)({}))));
   });
+});
+
+describe("publishAutomaticTurn", () => {
+  const finished = {
+    threadId: "thread-1",
+    authorId: "user-1",
+    pullRequestKey: "acme/widget#1",
+    runId: "run-1",
+    assistantMessageId: "assistant-1",
+    automatic: true,
+  };
+  const answers = (sandboxStatus: string) => ({
+    "threads:get": () => ({
+      ...thread,
+      gitMutationId: "autopilot-run-1",
+      gitMutationStartedAt: Date.now(),
+      autopilot: { enabled: true, automaticAssistantMessageId: "assistant-1" },
+    }),
+    "projects:get": () => ({
+      ...project,
+      sandboxStatus,
+      sandboxId: "sandbox-1",
+      sandboxProvider: "daytona",
+    }),
+    "threads:endGitMutation": () => null,
+  });
+  const publish = publishAutomaticTurn(finished).pipe(
+    Effect.provideService(HttpServerRequest.HttpServerRequest, request),
+    Effect.provide(
+      Layer.mergeAll(
+        WorkOSClient.layerTest({}),
+        Layer.succeed(ChatGPTHandler, {} as ChatGPTHandler["Service"]),
+      ),
+    ),
+  );
+
+  for (const [porcelain, action] of [
+    ["", "push"],
+    [" M widget.ts", "commit_push"],
+  ] as const) {
+    it.effect(`starts ${action} according to the workspace's uncommitted changes`, () => {
+      const convex = fakeConvex({
+        ...answers("ready"),
+        "threads:beginGitOperation": () => ({ acquired: false, reason: "completed", operation }),
+      });
+      return Effect.gen(function* () {
+        yield* publish;
+        assert.deepInclude(convex.calls[2]?.args, { operationId: "autopilot-run-1", action });
+      }).pipe(
+        Effect.provide(
+          workflowLayer(
+            convex.layer,
+            Option.none(),
+            sandboxOnBranch(thread.featureBranch!, porcelain),
+          ),
+        ),
+      );
+    });
+  }
+
+  for (const [sandboxStatus, stage] of [
+    ["creating", "the sandbox is unready"],
+    ["ready", "Git operation creation throws"],
+  ] as const) {
+    it.effect(`releases the publish lease when ${stage}`, () => {
+      const convex = fakeConvex({
+        ...answers(sandboxStatus),
+        "threads:beginGitOperation": () => {
+          throw new Error("Could not start");
+        },
+      });
+      return Effect.gen(function* () {
+        const result = yield* Effect.exit(publish);
+        assert.isTrue(Exit.isFailure(result));
+        assert.deepStrictEqual(convex.calls.at(-1), {
+          name: "threads:endGitMutation",
+          args: { threadId: "thread-1", mutationId: "autopilot-run-1" },
+        });
+      }).pipe(
+        Effect.provide(
+          workflowLayer(convex.layer, Option.none(), sandboxOnBranch(thread.featureBranch!)),
+        ),
+      );
+    });
+  }
 });
 
 const runCreatePr = (uploadScreenshots: () => unknown) => {

@@ -9,6 +9,7 @@
  */
 
 import type * as agentMetrics from "../agentMetrics.js";
+import type * as autopilot from "../autopilot.js";
 import type * as crons from "../crons.js";
 import type * as http from "../http.js";
 import type * as imageUploads from "../imageUploads.js";
@@ -18,6 +19,7 @@ import type * as lib_agentModels from "../lib/agentModels.js";
 import type * as lib_agentPersistence from "../lib/agentPersistence.js";
 import type * as lib_agentRun from "../lib/agentRun.js";
 import type * as lib_auth from "../lib/auth.js";
+import type * as lib_autopilot from "../lib/autopilot.js";
 import type * as lib_cascadeDelete from "../lib/cascadeDelete.js";
 import type * as lib_codexModels from "../lib/codexModels.js";
 import type * as lib_daytonaPreview from "../lib/daytonaPreview.js";
@@ -45,6 +47,7 @@ import type * as lib_sandboxIdentity from "../lib/sandboxIdentity.js";
 import type * as lib_sandboxPreviews from "../lib/sandboxPreviews.js";
 import type * as lib_sandboxProvider from "../lib/sandboxProvider.js";
 import type * as lib_screenshotArtifacts from "../lib/screenshotArtifacts.js";
+import type * as lib_serverIdentity from "../lib/serverIdentity.js";
 import type * as lib_threadGitActions from "../lib/threadGitActions.js";
 import type * as lib_threadWorkspaces from "../lib/threadWorkspaces.js";
 import type * as lib_threadWorktree from "../lib/threadWorktree.js";
@@ -67,6 +70,7 @@ import type {
 
 declare const fullApi: ApiFromModules<{
   agentMetrics: typeof agentMetrics;
+  autopilot: typeof autopilot;
   crons: typeof crons;
   http: typeof http;
   imageUploads: typeof imageUploads;
@@ -76,6 +80,7 @@ declare const fullApi: ApiFromModules<{
   "lib/agentPersistence": typeof lib_agentPersistence;
   "lib/agentRun": typeof lib_agentRun;
   "lib/auth": typeof lib_auth;
+  "lib/autopilot": typeof lib_autopilot;
   "lib/cascadeDelete": typeof lib_cascadeDelete;
   "lib/codexModels": typeof lib_codexModels;
   "lib/daytonaPreview": typeof lib_daytonaPreview;
@@ -103,6 +108,7 @@ declare const fullApi: ApiFromModules<{
   "lib/sandboxPreviews": typeof lib_sandboxPreviews;
   "lib/sandboxProvider": typeof lib_sandboxProvider;
   "lib/screenshotArtifacts": typeof lib_screenshotArtifacts;
+  "lib/serverIdentity": typeof lib_serverIdentity;
   "lib/threadGitActions": typeof lib_threadGitActions;
   "lib/threadWorkspaces": typeof lib_threadWorkspaces;
   "lib/threadWorktree": typeof lib_threadWorktree;

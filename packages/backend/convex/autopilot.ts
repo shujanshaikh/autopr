@@ -1,0 +1,128 @@
+import { ConvexError, v } from "convex/values";
+
+import { mutation, query } from "./_generated/server";
+import { identityOrganizationId, requireOwnedProject, requireOwnedThread } from "./lib/auth";
+import {
+  autopilotWakeCandidateValidator,
+  decideAutopilotWake,
+  initialAutopilotState,
+  observedAutopilotState,
+  parsePullRequestKey,
+  pullRequestKey,
+  pullRequestReadinessValidator,
+} from "./lib/autopilot";
+import { isGitLeaseActive } from "./lib/gitWorkflow";
+import { requireServer } from "./lib/serverIdentity";
+
+export const threadsForPullRequest = query({
+  args: { repository: v.string(), number: v.number() },
+  handler: async (ctx, args) => {
+    await requireServer(ctx);
+    const threads = await ctx.db
+      .query("threads")
+      .withIndex("by_autopilot_pull_request", (q) =>
+        q.eq("autopilot.pullRequestKey", pullRequestKey(args.repository, args.number)))
+      .collect();
+    return threads
+      .filter((thread) => thread.autopilot?.enabled)
+      .map((thread) => ({
+        threadId: thread.threadId,
+        authorId: thread.authorId,
+        organizationId: thread.autopilot?.organizationId,
+      }));
+  },
+});
+
+export const observe = mutation({
+  args: {
+    threadId: v.string(),
+    feedbackCursor: v.string(),
+    headSha: v.string(),
+    readiness: pullRequestReadinessValidator,
+    candidates: v.array(autopilotWakeCandidateValidator),
+  },
+  handler: async (ctx, args) => {
+    const thread = await requireOwnedThread(ctx, args.threadId);
+    const state = thread.autopilot;
+    if (!state || state.feedbackCursor !== args.feedbackCursor) return { action: "none" as const };
+    const decision = decideAutopilotWake(state, { ...args, runActive: Boolean(thread.currentRunId) });
+    await ctx.db.patch(thread._id, {
+      autopilot: observedAutopilotState(state, { ...args, decision, now: Date.now() }),
+    });
+    return decision;
+  },
+});
+
+export const settleWake = mutation({
+  args: {
+    threadId: v.string(),
+    key: v.string(),
+    outcome: v.union(v.literal("busy"), v.literal("failed")),
+  },
+  handler: async (ctx, args) => {
+    const thread = await requireOwnedThread(ctx, args.threadId);
+    const state = thread.autopilot;
+    if (!state) return { idle: false, gitBusy: false };
+    const now = Date.now();
+    const autopilot = args.outcome === "busy"
+      ? {
+          ...state,
+          handledWakeKeys: state.handledWakeKeys.filter((key) => key !== args.key),
+          turns: Math.max(0, state.turns - 1),
+          automaticTurns: Math.max(0, state.automaticTurns - 1),
+          pendingWake: true,
+          updatedAt: now,
+        }
+      : { ...state, needsUser: true, updatedAt: now };
+    await ctx.db.patch(thread._id, { autopilot });
+    const gitBusy = isGitLeaseActive(thread, now);
+    return {
+      idle: !thread.currentRunId
+        && !(thread.runReservation && thread.runReservation.expiresAt > now)
+        && !gitBusy,
+      gitBusy,
+    };
+  },
+});
+
+export const setEnabled = mutation({
+  args: { threadId: v.string(), enabled: v.boolean() },
+  handler: async (ctx, args) => {
+    const thread = await requireOwnedThread(ctx, args.threadId);
+    const now = Date.now();
+    const organizationId = await identityOrganizationId(ctx);
+    if (thread.autopilot) {
+      await ctx.db.patch(thread._id, {
+        autopilot: {
+          ...thread.autopilot,
+          organizationId: organizationId ?? thread.autopilot.organizationId,
+          enabled: args.enabled,
+          needsUser: undefined,
+          pendingWake: undefined,
+          handledWakeKeys: [],
+          turns: 0,
+          automaticTurns: 0,
+          feedbackCursor: args.enabled ? thread.autopilot.feedbackCursor : new Date(now).toISOString(),
+          updatedAt: now,
+        },
+      });
+      return args.enabled ? parsePullRequestKey(thread.autopilot.pullRequestKey) : null;
+    }
+    if (!args.enabled) return null;
+    if (thread.pullRequestNumber === undefined) {
+      throw new ConvexError({ code: "THREAD_HAS_NO_PULL_REQUEST", message: "Open a pull request before turning on autopilot." });
+    }
+    const project = await requireOwnedProject(ctx, thread.projectId, thread.authorId);
+    const repository = thread.githubPullRequestBaseRepository ?? project.repoFullName;
+    await ctx.db.patch(thread._id, {
+      autopilot: initialAutopilotState({
+        enabled: true,
+        repository,
+        pullRequestNumber: thread.pullRequestNumber,
+        organizationId,
+        now,
+      }),
+    });
+    return { repository, number: thread.pullRequestNumber };
+  },
+});

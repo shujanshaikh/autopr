@@ -20,6 +20,7 @@ import { recordAgentRunMetrics } from "./lib/agentMetrics";
 import { boundedRunIssue, endRun, messageRoleValidator, runIssueValidator, type RunIssue } from "./lib/agentRun";
 import { findOwnedProject, findOwnedThread, requireOwnedProject, requireOwnedThread, requireUserId } from "./lib/auth";
 import { ClientError, type ConvexFailure } from "./lib/errors";
+import { isGitLeaseActive } from "./lib/gitWorkflow";
 import { agentRunMetricValidator, type AgentRunMetric } from "./lib/modelScorecard";
 import { r2, type R2Error, R2Storage, safeObjectKeySegment, SIGNED_URL_TTL_SECONDS, uploadedImageKey } from "./lib/r2";
 import { runDefaultAction } from "./lib/runtime";
@@ -454,6 +455,8 @@ export const hydrateAssistantParts = action({
     })),
 });
 
+const RUN_RESERVATION_MS = 60_000;
+
 export const createTurn = mutation({
   args: {
     projectId: v.string(),
@@ -465,6 +468,7 @@ export const createTurn = mutation({
     }),
     assistantMessageId: v.string(),
     agentPersistenceTokenHash: v.optional(v.string()),
+    automatic: v.optional(v.object({ wakeKey: v.string(), feedbackCursor: v.optional(v.string()) })),
   },
   handler: async (ctx, args) => {
     const authorId = await requireUserId(ctx);
@@ -484,17 +488,10 @@ export const createTurn = mutation({
       (message) => message.role === "user" && message.messageId === args.userMessage.messageId,
     );
 
-    if (existingUser) {
-      const existingAssistant = threadMessages.find(
-        (message) => message.role === "assistant" && message.createdAt >= existingUser.createdAt,
-      );
-
-      if (existingAssistant) {
-        return existingAssistant.messageId;
-      }
-    }
-
-    const existingAssistant = threadMessages.find(
+    const replayed = existingUser
+      ? threadMessages.find((message) => message.role === "assistant" && message.createdAt >= existingUser.createdAt)
+      : undefined;
+    const existingAssistant = replayed ?? threadMessages.find(
       (message) => message.role === "assistant" && message.messageId === args.assistantMessageId,
     );
 
@@ -503,6 +500,16 @@ export const createTurn = mutation({
     }
 
     const now = Date.now();
+    if (thread.currentRunId || (thread.runReservation && thread.runReservation.expiresAt > now)) {
+      throw new ConvexError({ code: "AGENT_RUN_ACTIVE" });
+    }
+    if (isGitLeaseActive(thread, now)) {
+      throw new ConvexError({ code: "GIT_OPERATION_ACTIVE" });
+    }
+    const { automatic } = args;
+    if (automatic && (!thread.autopilot?.enabled || !thread.autopilot.handledWakeKeys.includes(automatic.wakeKey))) {
+      throw new ConvexError({ code: "AUTOPILOT_WAKE_STALE" });
+    }
     await ctx.db.insert("messages", {
       threadId: args.threadId,
       projectId: args.projectId,
@@ -528,6 +535,19 @@ export const createTurn = mutation({
     });
 
     await ctx.db.patch(thread._id, {
+      ...(thread.autopilot
+        ? {
+            autopilot: automatic
+              ? {
+                  ...thread.autopilot,
+                  automaticAssistantMessageId: args.assistantMessageId,
+                  feedbackCursor: automatic.feedbackCursor ?? thread.autopilot.feedbackCursor,
+                  updatedAt: now,
+                }
+              : { ...thread.autopilot, automaticTurns: 0, needsUser: undefined, updatedAt: now },
+          }
+        : {}),
+      runReservation: { assistantMessageId: args.assistantMessageId, expiresAt: now + RUN_RESERVATION_MS },
       updatedAt: now,
       settledOverride: undefined,
       settledAt: undefined,

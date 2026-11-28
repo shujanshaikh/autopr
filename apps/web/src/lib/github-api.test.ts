@@ -138,6 +138,42 @@ describe("resolveGithubPullRequest", () => {
 describe("pull request review data", () => {
   afterEach(() => vi.unstubAllGlobals());
 
+  it("counts unresolved current threads past the first page", async () => {
+    const page = (
+      nodes: Array<{ isResolved: boolean; isOutdated: boolean }>,
+      endCursor: string | null,
+    ) =>
+      response({
+        data: {
+          repository: {
+            pullRequest: {
+              reviewThreads: { nodes, pageInfo: { hasNextPage: endCursor !== null, endCursor } },
+            },
+          },
+        },
+      });
+    const fetchMock = vi
+      .fn()
+      .mockResolvedValueOnce(page([{ isResolved: true, isOutdated: false }], "page-2"))
+      .mockResolvedValueOnce(
+        page(
+          [
+            { isResolved: false, isOutdated: false },
+            { isResolved: false, isOutdated: true },
+          ],
+          null,
+        ),
+      );
+    vi.stubGlobal("fetch", fetchMock);
+
+    await expect(
+      github((api, token) => api.unresolvedReviewThreads(token, "acme", "widget", 42)),
+    ).resolves.toBe(1);
+    expect(JSON.parse(String(fetchMock.mock.calls[1]?.[1]?.body))).toMatchObject({
+      variables: { cursor: "page-2" },
+    });
+  });
+
   it("normalizes the summary fields used by the review header", async () => {
     vi.stubGlobal("fetch", vi.fn().mockResolvedValueOnce(response({
       ...basePull,
@@ -424,5 +460,28 @@ describe("pull request checks", () => {
     await expect(fetchGithubPullRequests("token", "acme", "widget")).resolves.toMatchObject([
       { state: "closed", mergedAt: "2026-01-02T00:00:00Z" },
     ]);
+  });
+});
+
+describe("openPullRequestsIntoBranch", () => {
+  afterEach(() => vi.unstubAllGlobals());
+
+  it("follows every page of open pull requests into the branch", async () => {
+    const next = "https://api.github.com/repos/acme/widget/pulls?state=open&base=main&per_page=100&page=2";
+    vi.stubGlobal("fetch", vi.fn()
+      .mockResolvedValueOnce(response([{ number: 1 }], 200, { Link: `<${next}>; rel="next"` }))
+      .mockResolvedValueOnce(response([{ number: 101 }])));
+    await expect(github((api, token) => api.openPullRequestsIntoBranch(token, "acme", "widget", "main"))).resolves.toEqual([1, 101]);
+  });
+
+  it("lists the open pull requests that target a base branch", async () => {
+    const fetchMock = vi.fn(async (_input: RequestInfo | URL, _init?: RequestInit) => response([
+      { number: 7 },
+    ]));
+    vi.stubGlobal("fetch", fetchMock);
+    await expect(github((api, token) => api.openPullRequestsIntoBranch(token, "acme", "widget", "release/1.0"))).resolves.toEqual([7]);
+    const [url] = fetchMock.mock.calls[0]!;
+    expect(url instanceof Request ? url.url : url.toString())
+      .toBe("https://api.github.com/repos/acme/widget/pulls?state=open&base=release%2F1.0&per_page=100");
   });
 });

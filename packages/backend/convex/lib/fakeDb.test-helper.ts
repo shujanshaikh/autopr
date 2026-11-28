@@ -8,6 +8,11 @@ import type {
 type Row = Record<string, unknown> & { _id: string };
 type Range = { eq: (field: string, value: unknown) => Range };
 
+function fieldValue(row: Record<string, unknown>, path: string): unknown {
+  return path.split(".").reduce<unknown>((value, key) =>
+    value && typeof value === "object" ? (value as Record<string, unknown>)[key] : undefined, row);
+}
+
 export function fakeDb(seed: Record<string, Array<Record<string, unknown>>> = {}) {
   const tables = new Map<string, Row[]>();
   let nextId = 0;
@@ -55,7 +60,7 @@ export function fakeDb(seed: Record<string, Array<Record<string, unknown>>> = {}
           },
         };
         range?.(builder);
-        return results(rowsOf(table).filter((row) => conditions.every(([field, value]) => row[field] === value)));
+        return results(rowsOf(table).filter((row) => conditions.every(([field, value]) => fieldValue(row, field) === value)));
       },
     }),
     get: async (id: string) => find(id),

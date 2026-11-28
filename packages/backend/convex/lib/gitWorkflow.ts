@@ -1,5 +1,18 @@
 import { type Infer, v } from "convex/values";
 
+export const GIT_MUTATION_LEASE_MS = 30 * 60 * 1_000;
+
+export function isGitLeaseActive(
+  thread: { gitMutationId?: string; gitMutationStartedAt?: number },
+  now: number,
+) {
+  return Boolean(
+    thread.gitMutationId &&
+    thread.gitMutationStartedAt &&
+    thread.gitMutationStartedAt > now - GIT_MUTATION_LEASE_MS,
+  );
+}
+
 export const gitWorkflowActionValidator = v.union(
   v.literal("commit"),
   v.literal("push"),

@@ -1,15 +1,19 @@
 import { api } from "@autopr/backend/convex/_generated/api";
+import type { RunOutcome } from "@autopr/backend/convex/lib/autopilot";
 import { task } from "@trigger.dev/sdk";
 import { streamText } from "ai";
-import { Cause, Effect, Exit, Option, Predicate, Schema, Stream } from "effect";
+import { Cause, Effect, Exit, Option, Predicate, Schedule, Schema, Stream } from "effect";
 
 import { revokeAgentModelGrant } from "#/lib/agent-auth-runtime-server";
+import { type AutopilotRunFinished, releaseAutopilotPublishAs } from "#/lib/autopilot-server";
+import { triggerAutopilotAfterRun } from "#/lib/autopilot-trigger";
 import { agentRunIssueFromError } from "#/lib/agent-run-issue";
 import { agentPlanChunks, agentPlanPart } from "#/lib/agent-plan";
 import { makeAgentTurn, makeAgentTurnTools, withAgentPlan } from "#/lib/agent-turn";
 import { finalizeAgentUIMessageStream } from "#/lib/agent-ui-stream";
 import { cachedUntilFailure } from "#/lib/workos-vault-store";
 import { responseMessagesToAssistantParts } from "#/lib/chat-messages";
+import { ServerRuntime } from "#/lib/server-runtime";
 import {
   AGENT_TASK_ID,
   type AgentTaskOptions,
@@ -40,8 +44,23 @@ const isAbortError = (error: unknown, depth = 0): boolean =>
 
 const isCancellation = (cause: Cause.Cause<unknown>) => Cause.hasInterrupts(cause) || isAbortError(Cause.squash(cause));
 
-const markRunFinished = (options: AgentTaskOptions, runId: string) =>
-  AgentConvex.use((convex) => convex.action(api.threads.markRunFinishedFromAgent, { ...grantArgs(options), runId })).pipe(
+const continueAutopilot = (followUp: AutopilotRunFinished | null) =>
+  followUp
+    ? Effect.tryPromise(() => triggerAutopilotAfterRun(followUp)).pipe(
+        Effect.retry({ times: 3, schedule: Schedule.exponential("1 second") }),
+        Effect.catch((error) => Effect.logError("Failed to continue autopilot after the run", error).pipe(
+          Effect.andThen(followUp.automatic
+            ? Effect.tryPromise(() => ServerRuntime.runPromise(releaseAutopilotPublishAs(followUp))).pipe(
+                Effect.catch((releaseError) => Effect.logError("Failed to release the autopilot publish lease", releaseError)),
+              )
+            : Effect.void),
+        )),
+      )
+    : Effect.void;
+
+const markRunFinished = (options: AgentTaskOptions, runId: string, outcome: RunOutcome) =>
+  AgentConvex.use((convex) => convex.action(api.threads.markRunFinishedFromAgent, { ...grantArgs(options), runId, outcome })).pipe(
+    Effect.flatMap(continueAutopilot),
     Effect.catchTag("PersistenceGrantInvalid", () => Effect.void),
   );
 
@@ -51,6 +70,7 @@ const describedFailure = (error: unknown): unknown =>
 const recordRunIssue = Effect.fn("recordRunIssue")(function* (options: AgentTaskOptions, error: unknown, run: AgentRunAttempt) {
   const issue = yield* agentRunIssueFromError(describedFailure(error), run.runId, run.attempt);
   return yield* AgentConvex.use((convex) => convex.action(api.threads.recordAgentRunIssueFromAgent, { ...grantArgs(options), issue })).pipe(
+    Effect.flatMap(continueAutopilot),
     Effect.as(true),
     Effect.catchTag("PersistenceGrantInvalid", () => Effect.succeed(false)),
   );
@@ -71,7 +91,7 @@ export const settleAgentRun = Effect.fn("settleAgentRun")(
       const finished = yield* Effect.exit(restore(Effect.gen(function* () {
         yield* turn;
         streamed = true;
-        yield* markRunFinished(options, run.runId);
+        yield* markRunFinished(options, run.runId, "succeeded");
       })));
       if (Exit.isSuccess(finished)) return;
 
@@ -79,7 +99,9 @@ export const settleAgentRun = Effect.fn("settleAgentRun")(
       const settled = cancelled ? false : yield* recordRunIssue(options, Cause.squash(finished.cause), run);
       if (!streamed && !cancelled) yield* closeStream("Failed to close assistant stream");
       if (!settled) {
-        yield* markRunFinished(options, run.runId).pipe(Effect.catchIf(() => cancelled, () => Effect.void));
+        yield* markRunFinished(options, run.runId, cancelled ? "cancelled" : "failed").pipe(
+          Effect.catchIf(() => cancelled, () => Effect.void),
+        );
       }
       return yield* finished;
     }));
@@ -154,7 +176,7 @@ const releaseModelGrant = Effect.fnUntraced(function* (payload: AgentTaskPayload
 const finishCancelledRun = (options: AgentTaskOptions, runId: string) =>
   Effect.all([
     closeStream("Failed to close cancelled assistant stream"),
-    markRunFinished(options, runId).pipe(
+    markRunFinished(options, runId, "cancelled").pipe(
       Effect.catch((error) => Effect.logError("Failed to mark cancelled agent run as finished", error)),
     ),
   ], { concurrency: "unbounded", discard: true });

@@ -1,0 +1,58 @@
+import { pullRequestKey } from "@autopr/backend/convex/lib/autopilot";
+import { idempotencyKeys, tasks } from "@trigger.dev/sdk";
+
+import type { AutopilotBaseBranch, AutopilotCommit, AutopilotPullRequest, AutopilotRunFinished } from "#/lib/autopilot-server";
+import { AUTOPILOT_TASK_ID } from "#/lib/trigger-agent-contract";
+import type { autopilotTask } from "#/trigger/autopilot";
+
+const MERGEABILITY_RECHECK_DELAY = "30s";
+
+export async function triggerAutopilotForPullRequest(target: AutopilotPullRequest, deliveryId: string) {
+  const key = pullRequestKey(target.repository, target.number);
+  return await tasks.trigger<typeof autopilotTask>(AUTOPILOT_TASK_ID, { type: "pull_request", ...target }, {
+    idempotencyKey: await idempotencyKeys.create(["github-delivery", deliveryId, key], { scope: "global" }),
+    concurrencyKey: key,
+    debounce: { key, delay: "10s", maxDelay: "1m" },
+  });
+}
+
+export async function triggerAutopilotForCommit(commit: Omit<AutopilotCommit, "deliveryId">, deliveryId: string) {
+  return await tasks.trigger<typeof autopilotTask>(AUTOPILOT_TASK_ID, { type: "commit", ...commit, deliveryId }, {
+    idempotencyKey: await idempotencyKeys.create(["github-delivery", deliveryId], { scope: "global" }),
+  });
+}
+
+export async function triggerAutopilotForBaseBranch(base: Omit<AutopilotBaseBranch, "deliveryId">, deliveryId: string) {
+  return await tasks.trigger<typeof autopilotTask>(AUTOPILOT_TASK_ID, { type: "base_branch", ...base, deliveryId }, {
+    idempotencyKey: await idempotencyKeys.create(["github-delivery", deliveryId], { scope: "global" }),
+  });
+}
+
+export async function triggerAutopilotRecheck(target: AutopilotPullRequest, headSha: string, attempt: number) {
+  const key = pullRequestKey(target.repository, target.number);
+  return await tasks.trigger<typeof autopilotTask>(AUTOPILOT_TASK_ID, { type: "pull_request", ...target, mergeabilityRecheck: attempt }, {
+    idempotencyKey: await idempotencyKeys.create(["autopilot-mergeability", key, headSha, String(attempt)], { scope: "global" }),
+    concurrencyKey: key,
+    delay: MERGEABILITY_RECHECK_DELAY,
+  });
+}
+
+export async function triggerAutopilotAfterGitOperation(target: AutopilotPullRequest) {
+  const key = pullRequestKey(target.repository, target.number);
+  return await tasks.trigger<typeof autopilotTask>(
+    AUTOPILOT_TASK_ID,
+    { type: "pull_request", ...target },
+    {
+      idempotencyKey: await idempotencyKeys.create(["autopilot-git-busy", key], { scope: "run" }),
+      concurrencyKey: key,
+      delay: "30s",
+    },
+  );
+}
+
+export async function triggerAutopilotAfterRun(finished: AutopilotRunFinished) {
+  return await tasks.trigger<typeof autopilotTask>(AUTOPILOT_TASK_ID, { type: "run_finished", ...finished }, {
+    idempotencyKey: await idempotencyKeys.create(["autopilot-run-finished", finished.runId], { scope: "global" }),
+    concurrencyKey: finished.pullRequestKey,
+  });
+}
