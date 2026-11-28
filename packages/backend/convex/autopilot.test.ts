@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vite-plus/test";
 
-import { observe, setEnabled, settleWake, threadsForPullRequest } from "./autopilot";
+import { claimReview, observe, recordReview, setEnabled, settleWake, threadsForPullRequest } from "./autopilot";
 import { fakeDb, handlerOf } from "./lib/fakeDb.test-helper";
 import { AUTOPR_SERVER_ISSUER, AUTOPR_SERVER_SUBJECT } from "./lib/serverIdentity";
 import { createTurn } from "./messages";
@@ -18,6 +18,8 @@ const lookup = handlerOf(threadsForPullRequest);
 const observed = handlerOf(observe);
 const settled = handlerOf(settleWake);
 const toggled = handlerOf(setEnabled);
+const claim = handlerOf(claimReview);
+const record = handlerOf(recordReview);
 const started = handlerOf(markRunStarted);
 const finished = handlerOf(markRunFinishedFromAgentInternal);
 const turn = handlerOf(createTurn);
@@ -261,6 +263,42 @@ describe("autopilot", () => {
     expect(await toggled(owner, { threadId: "thread-1", enabled: true })).toEqual({ repository: "Acme/App", number: 7 });
     expect(await toggled(owner, { threadId: "thread-1", enabled: false })).toBeNull();
     expect(await toggled(owner, { threadId: "thread-1", enabled: true })).toEqual({ repository: "acme/app", number: 7 });
+  });
+
+  it("reviews each head once and ignores a verdict for a head that moved on", async () => {
+    const { owner, thread } = context();
+    await created(owner, { threadId: "thread-1", branch: "feature", url: "u", number: 7 });
+    const first = { threadId: "thread-1", headSha: "a1" };
+    const second = { threadId: "thread-1", headSha: "b2" };
+    const observeHead = (target: typeof first) =>
+      observed(owner, { ...target, feedbackCursor: cursorOf(thread), readiness: ciFailed, candidates: [] });
+    await observeHead(first);
+    const claimedAt = await claim(owner, first);
+    expect(claimedAt).not.toBeNull();
+    expect(await claim(owner, first)).toBeNull();
+    await observeHead(second);
+    expect(await claim(owner, second)).not.toBeNull();
+    expect(await record(owner, { ...first, claimedAt: claimedAt!, status: "clean", findings: [] })).toBe(false);
+    expect(thread().autopilot).toMatchObject({ review: { headSha: "b2", status: "running", attempts: 1 } });
+  });
+
+  it("retries a failed claim once and ignores a late response from the earlier attempt", async () => {
+    const { owner, thread } = context();
+    const target = { threadId: "thread-1", headSha: "a1" };
+    await created(owner, { threadId: target.threadId, branch: "feature", url: "u", number: 7 });
+    await observed(owner, { ...target, feedbackCursor: cursorOf(thread), readiness: { status: "waiting", reason: "review" }, candidates: [] });
+    const first = { ...target, claimedAt: (await claim(owner, target))!, findings: [] };
+    expect(await record(owner, { ...first, status: "failed" })).toBe(true);
+    expect(thread().autopilot).toMatchObject({ review: { status: "failed", attempts: 1 } });
+    const second = { ...first, claimedAt: (await claim(owner, target))! };
+    expect(await record(owner, { ...first, status: "clean" })).toBe(false);
+    expect(await record(owner, { ...second, status: "failed" })).toBe(true);
+    expect(await claim(owner, target)).toBeNull();
+    expect(thread().autopilot).toMatchObject({ needsUser: true, readiness: { status: "review_failed" }, review: { status: "failed", attempts: 2 } });
+
+    await toggled(owner, { threadId: "thread-1", enabled: false });
+    await toggled(owner, { threadId: "thread-1", enabled: true });
+    expect(await claim(owner, target)).not.toBeNull();
   });
 
   it("stops waking when the user turns autopilot off", async () => {

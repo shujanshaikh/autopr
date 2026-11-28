@@ -1,6 +1,8 @@
 import { Context, Effect, Layer, Option, Redacted, Schema, Stream } from "effect";
 import { FetchHttpClient, HttpClient, HttpClientRequest, HttpClientResponse } from "effect/http";
 
+import { AUTOPR_REVIEW_MARKER } from "@autopr/backend/convex/lib/autopilot";
+
 export interface GithubOAuthRepository {
   id: number;
   name: string;
@@ -42,6 +44,7 @@ export interface GithubPullRequestActor {
 
 export interface GithubPullRequestDetail extends GithubOAuthPullRequest {
   headSha: string;
+  headRepository?: string;
   body: string;
   author: GithubPullRequestActor;
   closedAt?: string;
@@ -162,6 +165,12 @@ export interface GithubPullRequestChecks {
   headSha: string;
 }
 
+export interface GithubPullRequestReviewInput {
+  commitId: string;
+  body: string;
+  comments: ReadonlyArray<{ path: string; line: number; body: string }>;
+}
+
 export interface GithubUserIdentity {
   username: string;
   name: string;
@@ -236,7 +245,7 @@ const PullDetailBody = Schema.Struct({
   body: Schema.NullOr(Schema.String),
   closed_at: Schema.NullOr(Schema.String),
   merged_at: Schema.NullOr(Schema.String),
-  head: Schema.Struct({ ref: Schema.String, sha: Schema.String }),
+  head: Schema.Struct({ ref: Schema.String, sha: Schema.String, repo: Schema.optionalKey(Schema.NullOr(RepoRef)) }),
   additions: Schema.Number,
   deletions: Schema.Number,
   changed_files: Schema.Number,
@@ -374,7 +383,14 @@ const ReviewThreadsBody = Schema.Struct({
     repository: Schema.Struct({
       pullRequest: Schema.Struct({
         reviewThreads: Schema.Struct({
-          nodes: Schema.Array(Schema.Struct({ isResolved: Schema.Boolean, isOutdated: Schema.Boolean })),
+          nodes: Schema.Array(Schema.Struct({
+            isResolved: Schema.Boolean,
+            isOutdated: Schema.Boolean,
+            comments: Schema.Struct({ nodes: Schema.Array(Schema.Struct({
+              body: Schema.String,
+              author: Schema.NullOr(Schema.Struct({ __typename: Schema.String })),
+            })) }),
+          })),
           pageInfo: Schema.Struct({ hasNextPage: Schema.Boolean, endCursor: Schema.NullOr(Schema.String) }),
         }),
       }),
@@ -386,7 +402,7 @@ const REVIEW_THREADS_QUERY = `query($owner: String!, $repo: String!, $number: In
   repository(owner: $owner, name: $repo) {
     pullRequest(number: $number) {
       reviewThreads(first: 100, after: $cursor) {
-        nodes { isResolved isOutdated }
+        nodes { isResolved isOutdated comments(first: 1) { nodes { body author { __typename } } } }
         pageInfo { hasNextPage endCursor }
       }
     }
@@ -525,6 +541,14 @@ export class GithubApi extends Context.Service<GithubApi, {
   unresolvedReviewThreads(token: Token, owner: string, repo: string, number: number): Effect.Effect<number, GithubApiError | GithubRequestError>;
   commitPullRequests(token: Token, owner: string, repo: string, sha: string): Effect.Effect<number[], GithubApiError | GithubRequestError>;
   openPullRequestsIntoBranch(token: Token, owner: string, repo: string, branch: string): Effect.Effect<number[], GithubApiError | GithubRequestError>;
+  fileAtCommit(token: Token, owner: string, repo: string, path: string, sha: string): Effect.Effect<string, GithubApiError | GithubRequestError>;
+  createPullRequestReview(
+    token: Token,
+    owner: string,
+    repo: string,
+    number: number,
+    review: GithubPullRequestReviewInput,
+  ): Effect.Effect<void, GithubApiError | GithubRequestError>;
   pullRequestForBranch(
     token: Token,
     owner: string,
@@ -696,6 +720,7 @@ export class GithubApi extends Context.Service<GithubApi, {
         draft: Boolean(pull.draft),
         headRef: pull.head.ref,
         headSha: pull.head.sha,
+        headRepository: pull.head.repo?.full_name,
         baseRef: pull.base.ref,
         additions: pull.additions,
         deletions: pull.deletions,
@@ -773,6 +798,29 @@ export class GithubApi extends Context.Service<GithubApi, {
         message: annotation.message,
         ...(annotation.title ? { title: annotation.title } : {}),
       }));
+    });
+
+    const fileAtCommit = Effect.fn("GithubApi.fileAtCommit")(function* (
+      token: Token,
+      owner: string,
+      repo: string,
+      path: string,
+      sha: string,
+    ) {
+      const url = `${repoPath(owner, repo)}/contents/${path.split("/").map(encodeURIComponent).join("/")}?ref=${encodeURIComponent(sha)}`;
+      const response = yield* client.execute(githubRequest(token)(HttpClientRequest.get(url)).pipe(
+        HttpClientRequest.setHeader("Accept", "application/vnd.github.raw+json"),
+      )).pipe(Effect.mapError((cause) => new GithubRequestError({ message: cause.message, cause })));
+      if (response.status < 200 || response.status >= 300) {
+        const body = yield* HttpClientResponse.schemaBodyJson(ErrorBody)(response).pipe(Effect.option);
+        return yield* new GithubApiError({
+          status: response.status,
+          message: Option.match(body, { onNone: () => "GitHub request failed.", onSome: ({ message }) => message }),
+        });
+      }
+      return yield* response.text.pipe(
+        Effect.mapError((cause) => new GithubRequestError({ message: "Could not read the file from GitHub.", cause })),
+      );
     });
 
     const checkRunLogs = Effect.fn("GithubApi.checkRunLogs")(function* (
@@ -918,7 +966,12 @@ export class GithubApi extends Context.Service<GithubApi, {
       for (let page = 0; page < MAX_PULL_REQUEST_DATA_PAGES; page++) {
         const response: { data: typeof ReviewThreadsBody.Type } = yield* pageAt(cursor);
         const { nodes, pageInfo } = response.data.data.repository.pullRequest.reviewThreads;
-        unresolved += nodes.filter((thread) => !thread.isResolved && !thread.isOutdated).length;
+        unresolved += nodes
+          .filter((thread) => !thread.isResolved && !thread.isOutdated)
+          .filter((thread) => {
+            const first = thread.comments.nodes[0];
+            return first?.author?.__typename !== "Bot" || !first.body.startsWith(AUTOPR_REVIEW_MARKER);
+          }).length;
         if (!pageInfo.hasNextPage) return unresolved;
         if (!pageInfo.endCursor || cursor === pageInfo.endCursor) break;
         cursor = pageInfo.endCursor;
@@ -953,6 +1006,25 @@ export class GithubApi extends Context.Service<GithubApi, {
         MAX_PULL_REQUEST_DATA_PAGES,
       );
       return pulls.map((pull) => pull.number);
+    });
+
+    const createPullRequestReview = Effect.fn("GithubApi.createPullRequestReview")(function* (
+      token: Token,
+      owner: string,
+      repo: string,
+      number: number,
+      review: GithubPullRequestReviewInput,
+    ) {
+      yield* json(
+        token,
+        HttpClientRequest.post(`${repoPath(owner, repo)}/pulls/${number}/reviews`).pipe(HttpClientRequest.bodyJsonUnsafe({
+          commit_id: review.commitId,
+          event: "COMMENT",
+          body: review.body,
+          comments: review.comments.map((comment) => ({ path: comment.path, line: comment.line, side: "RIGHT", body: comment.body })),
+        })),
+        Schema.Unknown,
+      );
     });
 
     const pullRequestForBranch = Effect.fn("GithubApi.pullRequestForBranch")(function* (
@@ -1066,6 +1138,8 @@ export class GithubApi extends Context.Service<GithubApi, {
       unresolvedReviewThreads,
       commitPullRequests,
       openPullRequestsIntoBranch,
+      createPullRequestReview,
+      fileAtCommit,
       pullRequestForBranch,
       createPullRequest,
       requireWriteAccess,

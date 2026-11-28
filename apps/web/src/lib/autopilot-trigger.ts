@@ -1,9 +1,11 @@
-import { pullRequestKey } from "@autopr/backend/convex/lib/autopilot";
+import { AUTOPILOT_REVIEW_TIMEOUT_MS, pullRequestKey } from "@autopr/backend/convex/lib/autopilot";
 import { idempotencyKeys, tasks } from "@trigger.dev/sdk";
 
-import type { AutopilotBaseBranch, AutopilotCommit, AutopilotPullRequest, AutopilotRunFinished } from "#/lib/autopilot-server";
-import { AUTOPILOT_TASK_ID } from "#/lib/trigger-agent-contract";
+import type { AutopilotBaseBranch, AutopilotCommit, AutopilotPullRequest, AutopilotRunFinished, AutopilotThread } from "#/lib/autopilot-server";
+import type { PullRequestReviewRequest } from "#/lib/pr-review-agent-server";
+import { AUTOPILOT_TASK_ID, PR_REVIEW_TASK_ID } from "#/lib/trigger-agent-contract";
 import type { autopilotTask } from "#/trigger/autopilot";
+import type { pullRequestReviewTask } from "#/trigger/pr-review";
 
 const MERGEABILITY_RECHECK_DELAY = "30s";
 
@@ -54,5 +56,22 @@ export async function triggerAutopilotAfterRun(finished: AutopilotRunFinished) {
   return await tasks.trigger<typeof autopilotTask>(AUTOPILOT_TASK_ID, { type: "run_finished", ...finished }, {
     idempotencyKey: await idempotencyKeys.create(["autopilot-run-finished", finished.runId], { scope: "global" }),
     concurrencyKey: finished.pullRequestKey,
+  });
+}
+
+export async function triggerPullRequestReview(request: PullRequestReviewRequest & AutopilotThread) {
+  await triggerAutopilotForThread(request, "timeout");
+  return await tasks.trigger<typeof pullRequestReviewTask>(PR_REVIEW_TASK_ID, request, {
+    idempotencyKey: await idempotencyKeys.create(["pr-review", request.threadId, request.headSha, String(request.claimedAt)], { scope: "global" }),
+  });
+}
+
+export async function triggerAutopilotForThread(thread: AutopilotThread & PullRequestReviewRequest, reason: "completed" | "timeout") {
+  return await tasks.trigger<typeof autopilotTask>(AUTOPILOT_TASK_ID, { type: "thread", ...thread }, {
+    idempotencyKey: await idempotencyKeys.create([
+      "autopilot-review", thread.threadId, thread.headSha, String(thread.claimedAt), reason,
+    ], { scope: "global" }),
+    concurrencyKey: thread.pullRequestKey,
+    delay: reason === "timeout" ? new Date(thread.claimedAt + AUTOPILOT_REVIEW_TIMEOUT_MS) : undefined,
   });
 }

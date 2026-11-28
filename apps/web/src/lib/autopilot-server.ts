@@ -3,7 +3,12 @@ import "@tanstack/react-start/server-only";
 import { shellQuote } from "@autopr/agent/sandbox";
 import { api } from "@autopr/backend/convex/_generated/api";
 import type { Doc } from "@autopr/backend/convex/_generated/dataModel";
-import { autopilotPublishOperationId, type AutopilotWakeMetadata, parsePullRequestKey } from "@autopr/backend/convex/lib/autopilot";
+import {
+  autopilotPublishOperationId,
+  type AutopilotWakeMetadata,
+  parsePullRequestKey,
+  shouldRequestReview,
+} from "@autopr/backend/convex/lib/autopilot";
 import { isGitLeaseActive } from "@autopr/backend/convex/lib/gitWorkflow";
 import { Cause, Effect, Exit, Layer } from "effect";
 import { HttpServerRequest } from "effect/http";
@@ -11,11 +16,19 @@ import { nanoid } from "nanoid";
 
 import { startThreadAgentTurn } from "#/lib/agent-turn-start-server";
 import { ApiError, readySandbox, resolveThreadWorkspace } from "#/lib/api-route-server";
-import { triggerAutopilotAfterGitOperation, triggerAutopilotForPullRequest, triggerAutopilotRecheck } from "#/lib/autopilot-trigger";
+import { authorizeAutopilotPullRequest } from "#/lib/autopilot-pull-request";
+import {
+  triggerAutopilotAfterGitOperation,
+  triggerAutopilotForPullRequest,
+  triggerAutopilotForThread,
+  triggerAutopilotRecheck,
+  triggerPullRequestReview,
+} from "#/lib/autopilot-trigger";
 import { autopilotWakeText, observePullRequest, type PullRequestSnapshot } from "#/lib/autopilot-wake";
 import { ConvexServer } from "#/lib/convex-server";
 import { GithubApi } from "#/lib/github-api";
-import { currentUserGithubToken, GithubApp } from "#/lib/github-oauth-server";
+import { GithubApp } from "#/lib/github-oauth-server";
+import type { PullRequestReviewPayload } from "#/trigger/pr-review";
 import { summarizePullRequestChecks } from "#/lib/pull-request-ci";
 import { openSandboxRepo } from "#/lib/sandbox-git-server";
 import { runThreadGitWorkflow } from "#/lib/thread-git-workflow-server";
@@ -60,7 +73,7 @@ const actingAs = <RS>(session: Layer.Layer<WorkOSSession, never, RS>) =>
     Effect.provideService(HttpServerRequest.HttpServerRequest, HttpServerRequest.fromWeb(autopilotRequest())),
   );
 
-const asOwner = (thread: AutopilotThread) => actingAs(WorkOSSession.layerOwner(thread.authorId, thread.organizationId));
+export const asOwner = (thread: AutopilotThread) => actingAs(WorkOSSession.layerOwner(thread.authorId, thread.organizationId));
 
 const logFailure = (message: string) => <A, E, R>(effect: Effect.Effect<A, E, R>) => effect.pipe(
   Effect.catchCause((cause) => Cause.hasInterruptsOnly(cause)
@@ -73,15 +86,13 @@ const repositoryCoordinates = (repository: string) => {
   return { owner, repo };
 };
 
-const loadSnapshot = Effect.fn("autopilot.loadSnapshot")(function* (target: AutopilotPullRequest) {
+const loadSnapshot = Effect.fn("autopilot.loadSnapshot")(function* (project: Doc<"projects">, thread: Doc<"threads">, key: string) {
   const github = yield* GithubApi;
-  const token = yield* currentUserGithubToken;
-  const { owner, repo } = repositoryCoordinates(target.repository);
-  const detail = yield* github.pullRequestDetail(token, owner, repo, target.number);
+  const { detail, owner, repo, token } = yield* authorizeAutopilotPullRequest(project, thread, key);
   const [checks, timeline, unresolvedReviewThreads] = yield* Effect.all([
     github.pullRequestChecks(token, owner, repo, detail.headSha),
-    github.pullRequestTimeline(token, owner, repo, target.number),
-    github.unresolvedReviewThreads(token, owner, repo, target.number),
+    github.pullRequestTimeline(token, owner, repo, detail.number),
+    github.unresolvedReviewThreads(token, owner, repo, detail.number),
   ], { concurrency: "unbounded" });
   return { detail, checks: summarizePullRequestChecks(checks), timeline, unresolvedReviewThreads } satisfies PullRequestSnapshot;
 });
@@ -99,20 +110,51 @@ const fetchBaseBranch = Effect.fn("autopilot.fetchBaseBranch")(function* (projec
 
 const MAX_MERGEABILITY_RECHECKS = 3;
 
+export const dispatchClaimedReview = Effect.fn("autopilot.dispatchClaimedReview")(function* (request: PullRequestReviewPayload) {
+  const dispatch = yield* Effect.result(Effect.tryPromise(() => triggerPullRequestReview(request)));
+  if (dispatch._tag === "Success") return;
+  yield* Effect.logError("Autopilot could not start the review agent", dispatch.failure);
+  const recorded = yield* ConvexServer.use((convex) => convex.mutation(api.autopilot.recordReview, {
+    threadId: request.threadId,
+    headSha: request.headSha,
+    claimedAt: request.claimedAt,
+    status: "failed",
+    findings: [],
+  }));
+  if (recorded) yield* Effect.tryPromise(() => triggerAutopilotForThread(request, "completed"));
+});
+
 const attemptWake = Effect.fn("autopilot.attemptWake")(function* (threadId: string, mergeabilityRecheck: number) {
   const convex = yield* ConvexServer;
   const thread = yield* convex.query(api.threads.get, { threadId });
   if (!thread?.autopilot?.enabled) return;
+  const project = yield* convex.query(api.projects.get, { projectId: thread.projectId });
+  if (!project) return;
   const target = parsePullRequestKey(thread.autopilot.pullRequestKey);
-  const snapshot = yield* loadSnapshot(target);
-  const observed = observePullRequest(snapshot, thread.autopilot.feedbackCursor);
+  const snapshot = yield* loadSnapshot(project, thread, thread.autopilot.pullRequestKey);
+  const observed = observePullRequest(snapshot, thread.autopilot);
   const decision = yield* convex.mutation(api.autopilot.observe, {
     threadId,
     feedbackCursor: thread.autopilot.feedbackCursor,
     headSha: observed.headSha,
+    reviewUpdatedAt: thread.autopilot.review?.updatedAt,
     readiness: observed.readiness,
     candidates: observed.candidates,
   });
+  const { autopilot } = thread;
+  if (snapshot.detail.state === "open" && !snapshot.detail.mergedAt && shouldRequestReview(autopilot.review, observed.headSha, Date.now())) {
+    const claimedAt = yield* convex.mutation(api.autopilot.claimReview, { threadId, headSha: observed.headSha });
+    if (claimedAt !== null) {
+      yield* dispatchClaimedReview({
+        threadId,
+        authorId: thread.authorId,
+        organizationId: autopilot.organizationId,
+        pullRequestKey: autopilot.pullRequestKey,
+        headSha: observed.headSha,
+        claimedAt,
+      }).pipe(logFailure("Autopilot could not recover the review dispatch"));
+    }
+  }
   if (
     observed.readiness.status === "waiting"
     && observed.readiness.reason === "mergeability"
@@ -126,8 +168,6 @@ const attemptWake = Effect.fn("autopilot.attemptWake")(function* (threadId: stri
 
   const { wake } = decision;
   const settle = (outcome: "busy" | "failed") => convex.mutation(api.autopilot.settleWake, { threadId, key: wake.key, outcome });
-  const project = yield* convex.query(api.projects.get, { projectId: thread.projectId });
-  if (!project) return yield* settle("failed");
   if (wake.kind === "conflict") {
     yield* fetchBaseBranch(project, thread, snapshot.detail.baseRef).pipe(
       Effect.catchCause((cause) => Effect.logWarning("Autopilot could not fetch the base branch", Cause.squash(cause))),
@@ -139,7 +179,7 @@ const attemptWake = Effect.fn("autopilot.attemptWake")(function* (threadId: stri
     message: {
       id: nanoid(),
       role: "user",
-      parts: [{ type: "text", text: autopilotWakeText(wake.kind, snapshot, observed.feedback) }],
+      parts: [{ type: "text", text: autopilotWakeText(wake.kind, snapshot, observed.feedback, observed.reviewFindings) }],
       metadata,
     },
     automatic: { wakeKey: wake.key, feedbackCursor: wake.feedbackCursor },
@@ -165,6 +205,8 @@ const wakeThread = (threadId: string, mergeabilityRecheck: number) =>
 
 const wakeThreadAs = (thread: AutopilotThread, mergeabilityRecheck = 0) =>
   wakeThread(thread.threadId, mergeabilityRecheck).pipe(asOwner(thread), logFailure("Autopilot could not wake the thread"));
+
+export const runAutopilotForThread = wakeThreadAs;
 
 export const runAutopilotForPullRequest = Effect.fn("runAutopilotForPullRequest")(function* (target: AutopilotPullRequest) {
   const threads = yield* ConvexServer.use((convex) => convex.query(api.autopilot.threadsForPullRequest, {

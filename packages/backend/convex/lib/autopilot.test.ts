@@ -3,6 +3,7 @@ import { describe, expect, it } from "vite-plus/test";
 import {
   AUTOPILOT_MAX_AUTOMATIC_TURNS,
   AUTOPILOT_MAX_TURNS_PER_HEAD,
+  AUTOPILOT_REVIEW_TIMEOUT_MS,
   autopilotStatus,
   autopilotWakeCandidates,
   decideAutopilotWake,
@@ -10,6 +11,9 @@ import {
   observedAutopilotState,
   pullRequestReadiness,
   type PullRequestSnapshot,
+  type ReviewAgentState,
+  reviewAgentVerdict,
+  shouldRequestReview,
 } from "./autopilot";
 
 const clean: PullRequestSnapshot = {
@@ -18,6 +22,7 @@ const clean: PullRequestSnapshot = {
   checks: { failed: 0, pending: 0 },
   unresolvedReviewThreads: 0,
   changesRequested: false,
+  reviewAgent: "clean",
 };
 
 const state = initialAutopilotState({ enabled: true, repository: "Acme/App", pullRequestNumber: 7, now: 0 });
@@ -35,6 +40,39 @@ describe("pullRequestReadiness", () => {
     expect(pullRequestReadiness({ ...broken, mergeable: true })).toEqual({ status: "needs_fix", reason: "ci" });
     expect(pullRequestReadiness({ ...clean, changesRequested: true })).toEqual({ status: "needs_fix", reason: "review" });
     expect(pullRequestReadiness({ ...clean, unresolvedReviewThreads: 1 })).toEqual({ status: "needs_fix", reason: "review" });
+  });
+
+  it("requires a clean review-agent verdict on the latest head", () => {
+    expect(pullRequestReadiness({ ...clean, reviewAgent: "blocking" })).toEqual({ status: "needs_fix", reason: "review" });
+    expect(pullRequestReadiness({ ...clean, reviewAgent: "pending" })).toEqual({ status: "waiting", reason: "review" });
+    expect(reviewAgentVerdict({ headSha: "old", status: "clean", attempts: 1, findings: [], updatedAt: 0 }, "new")).toBe("pending");
+    expect(reviewAgentVerdict({ headSha: "new", status: "blocking", attempts: 1, findings: [], updatedAt: 0 }, "new")).toBe("blocking");
+    expect(autopilotWakeCandidates({ readiness: { status: "needs_fix", reason: "review" }, headSha: "new", reviewAgentBlocking: true }))
+      .toEqual([{ kind: "review", key: "review-agent:new" }]);
+  });
+
+  it("reviews each head once, retrying a failed review once", () => {
+    const review: ReviewAgentState = { headSha: "a1", status: "running", attempts: 1, findings: [], updatedAt: 0 };
+    expect(shouldRequestReview(undefined, "a1", 0)).toBe(true);
+    expect(shouldRequestReview(review, "a1", AUTOPILOT_REVIEW_TIMEOUT_MS - 1)).toBe(false);
+    expect(shouldRequestReview(review, "a1", AUTOPILOT_REVIEW_TIMEOUT_MS)).toBe(true);
+    expect(shouldRequestReview(review, "b2", 0)).toBe(true);
+    expect(shouldRequestReview({ ...review, status: "failed" }, "a1", 0)).toBe(true);
+    expect(shouldRequestReview({ ...review, status: "failed", attempts: 2 }, "a1", 0)).toBe(false);
+  });
+
+  it("stops waking and shows Review failed when the final attempt times out", () => {
+    const review: ReviewAgentState = { headSha: "a1", status: "running", attempts: 2, findings: [], updatedAt: 0 };
+    const now = AUTOPILOT_REVIEW_TIMEOUT_MS;
+    expect(reviewAgentVerdict(review, "a1", now - 1)).toBe("pending");
+    const readiness = pullRequestReadiness({ ...clean, reviewAgent: reviewAgentVerdict(review, "a1", now) });
+    const observation = { headSha: "a1", readiness, candidates: [], runActive: false, now };
+    const reviewing = { ...state, review };
+    const decision = decideAutopilotWake(reviewing, observation);
+    const next = observedAutopilotState(reviewing, { ...observation, decision });
+    expect(decision).toEqual({ action: "needs_user" });
+    expect(next).toMatchObject({ needsUser: true, review: { status: "failed" } });
+    expect(autopilotStatus(next)).toEqual({ label: "Review failed", tone: "danger" });
   });
 
   it("waits on pending checks and on GitHub computing mergeability", () => {

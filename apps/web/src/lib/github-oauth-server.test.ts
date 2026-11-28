@@ -92,4 +92,18 @@ describe("Autopr GitHub App installation access", () => {
       expect(fetchMock.mock.calls[0]?.[1]).toMatchObject({ redirect: "error" });
     }).pipe(Effect.provide(githubLayer(fetchMock)));
   });
+
+  it.effect("requests only pull request read permission for commit lookup", () => {
+    const fetchMock = vi.fn<typeof fetch>()
+      .mockResolvedValueOnce(Response.json({ id: 42 }))
+      .mockResolvedValueOnce(Response.json({ token: "pr-read-token" }));
+    return Effect.gen(function* () {
+      const token = yield* GithubApp.use((app) => app.pullRequestReadToken("acme/widget"));
+      expect(Redacted.value(token)).toBe("pr-read-token");
+      const body = yield* Effect.promise(() => new Response(fetchMock.mock.calls[1]?.[1]?.body).json());
+      expect(body).toEqual({
+        repositories: ["widget"], permissions: { pull_requests: "read" },
+      });
+    }).pipe(Effect.provide(githubLayer(fetchMock)));
+  });
 });

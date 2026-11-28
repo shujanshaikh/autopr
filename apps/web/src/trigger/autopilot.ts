@@ -6,9 +6,11 @@ import {
   type AutopilotCommit,
   type AutopilotPullRequest,
   type AutopilotRunFinished,
+  type AutopilotThread,
   runAutopilotAfterRun,
   runAutopilotForBaseBranch,
   runAutopilotForCommit,
+  runAutopilotForThread,
   runAutopilotForPullRequest,
 } from "#/lib/autopilot-server";
 import { ServerRuntime } from "#/lib/server-runtime";
@@ -18,6 +20,7 @@ export type AutopilotTaskPayload =
   | ({ type: "pull_request" } & AutopilotPullRequest)
   | ({ type: "commit" } & AutopilotCommit)
   | ({ type: "base_branch" } & AutopilotBaseBranch)
+  | ({ type: "thread" } & AutopilotThread)
   | ({ type: "run_finished" } & AutopilotRunFinished);
 
 const runAutopilot = Effect.fnUntraced(function* (payload: AutopilotTaskPayload) {
@@ -28,6 +31,8 @@ const runAutopilot = Effect.fnUntraced(function* (payload: AutopilotTaskPayload)
       return yield* runAutopilotForCommit(payload);
     case "base_branch":
       return yield* runAutopilotForBaseBranch(payload);
+    case "thread":
+      return yield* runAutopilotForThread(payload);
     case "run_finished":
       return yield* runAutopilotAfterRun(payload);
   }
