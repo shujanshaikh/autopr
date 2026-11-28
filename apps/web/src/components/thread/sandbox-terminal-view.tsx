@@ -146,8 +146,10 @@ export function SandboxTerminalView({ projectId, threadId, active }: SandboxTerm
       setError(undefined);
       setLoading(false);
       setConnected(true);
-      fitAddon.fit();
-      terminal.focus();
+      if (container.getBoundingClientRect().width > 0) {
+        fitAddon.fit();
+        terminal.focus();
+      }
     };
     const handleMessage = (event: MessageEvent) => {
       if (!(event.data instanceof ArrayBuffer)) return;
