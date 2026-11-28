@@ -1,37 +1,63 @@
 import { Button } from "@autopr/ui/components/button";
+import {
+  DropdownMenu,
+  DropdownMenuContent,
+  DropdownMenuItem,
+  DropdownMenuSeparator,
+  DropdownMenuTrigger,
+} from "@autopr/ui/components/dropdown-menu";
 import { Skeleton } from "@autopr/ui/components/skeleton";
 import { cn } from "@autopr/ui/lib/utils";
+import { formatRelativeTime } from "@autopr/shared/relative-time";
+import { useIsFetching, useQueryClient } from "@tanstack/react-query";
 import {
   ArrowLeft,
   ArrowUpRight,
+  Check,
+  ChevronDown,
+  ChevronRight,
   CircleAlert,
-  ExternalLink,
+  Copy,
   GitBranch,
   GitCommitHorizontal,
+  GitPullRequest,
+  Link2,
   MessageSquare,
+  MoreHorizontal,
   RefreshCw,
-  Check,
+  Tag,
   Users,
 } from "lucide-react";
 import { lazy, Suspense, useState } from "react";
 
 import { MessageResponse } from "#/components/ai-elements/message";
-import { useProjectPullRequest, useProjectPullRequestTimeline } from "#/lib/project-pull-requests";
+import { GitHubLogo } from "#/components/icons/github-logo";
 import type { GithubPullRequestActor, GithubPullRequestDetail, GithubPullRequestTimelineItem } from "#/lib/github-api";
-
+import { useMergePullRequest, useProjectPullRequest, useProjectPullRequestTimeline } from "#/lib/project-pull-requests";
 import { latestReviewerDecisions, pullRequestState, reviewDecisionLabel } from "#/lib/pull-request-review";
 import { PullRequestChecks } from "./pull-request-checks";
+import { PullRequestMergeButton } from "./pull-request-merge";
+import { PullRequestProperty } from "./pull-request-property";
 import { PullRequestStatus } from "./pull-request-status";
 
 const PullRequestCodeTab = lazy(() => import("./pull-request-code-tab").then((module) => ({ default: module.PullRequestCodeTab })));
 
-type DetailTab = "summary" | "timeline" | "code";
+type DetailTab = "overview" | "activity" | "diff";
 
 const TABS: Array<{ value: DetailTab; label: string }> = [
-  { value: "summary", label: "Summary" },
-  { value: "timeline", label: "Timeline" },
-  { value: "code", label: "Code" },
+  { value: "overview", label: "Overview" },
+  { value: "activity", label: "Activity" },
+  { value: "diff", label: "Diff" },
 ];
+
+const ICON_BUTTON = "inline-flex size-7 shrink-0 items-center justify-center rounded-md text-muted-foreground transition-colors hover:bg-[color:var(--project-panel-soft)] hover:text-foreground focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-[color:var(--cohere-form-focus)] disabled:opacity-50";
+
+const STATUS_LABEL = {
+  open: "Ready for review",
+  draft: "Draft",
+  merged: "Merged",
+  closed: "Closed",
+};
 
 function fullDate(value: string) {
   const date = new Date(value);
@@ -45,16 +71,28 @@ function fullDate(value: string) {
   });
 }
 
+function repositoryName(htmlUrl: string) {
+  try {
+    return new URL(htmlUrl).pathname.split("/")[2] ?? "";
+  } catch {
+    return "";
+  }
+}
+
+function Avatar({ actor, className }: { actor: GithubPullRequestActor; className?: string }) {
+  return actor.avatarUrl ? (
+    <img src={actor.avatarUrl} alt="" className={cn("size-4 shrink-0 rounded-full bg-muted object-cover", className)} />
+  ) : (
+    <span className={cn("inline-flex size-4 shrink-0 items-center justify-center rounded-full bg-muted font-mono text-[8px] text-muted-foreground", className)} aria-hidden="true">
+      {actor.login.slice(0, 1).toUpperCase()}
+    </span>
+  );
+}
+
 function Actor({ actor }: { actor: GithubPullRequestActor }) {
   return (
     <span className="inline-flex min-w-0 items-center gap-1.5" title={actor.login}>
-      {actor.avatarUrl ? (
-        <img src={actor.avatarUrl} alt="" className="size-4 shrink-0 rounded-full bg-muted object-cover" />
-      ) : (
-        <span className="inline-flex size-4 shrink-0 items-center justify-center rounded-full bg-muted font-mono text-[8px] text-muted-foreground" aria-hidden="true">
-          {actor.login.slice(0, 1).toUpperCase()}
-        </span>
-      )}
+      <Avatar actor={actor} />
       <span className="truncate">{actor.login}</span>
     </span>
   );
@@ -62,16 +100,14 @@ function Actor({ actor }: { actor: GithubPullRequestActor }) {
 
 function DetailGhost() {
   return (
-    <div className="flex h-full flex-col">
-      <div className="space-y-3 border-b border-border p-5">
-        <Skeleton className="animate-none h-3 w-32 rounded-xs" />
-        <Skeleton className="animate-none h-6 w-4/5 rounded-xs" />
-        <Skeleton className="animate-none h-3 w-2/5 rounded-xs" />
+    <div className="flex h-full flex-col px-6 py-6">
+      <Skeleton className="animate-none h-6 w-4/5 rounded-xs" />
+      <Skeleton className="animate-none mt-2 h-6 w-3/5 rounded-xs" />
+      <Skeleton className="animate-none mt-4 h-3 w-2/5 rounded-xs" />
+      <div className="mt-8 space-y-3">
+        {Array.from({ length: 4 }).map((_, index) => <Skeleton key={index} className="animate-none h-4 w-3/4 rounded-xs" />)}
       </div>
-      <div className="grid grid-cols-3 gap-3 p-5">
-        {Array.from({ length: 3 }).map((_, index) => <Skeleton key={index} className="animate-none h-16 rounded-xs" />)}
-      </div>
-      <div className="space-y-3 px-5">
+      <div className="mt-8 space-y-3">
         <Skeleton className="animate-none h-3 w-24 rounded-xs" />
         <Skeleton className="animate-none h-3 w-full rounded-xs" />
         <Skeleton className="animate-none h-3 w-11/12 rounded-xs" />
@@ -82,7 +118,7 @@ function DetailGhost() {
 
 function QueryFailure({ message, onRetry }: { message: string; onRetry: () => void }) {
   return (
-    <div className="m-5 border border-destructive/30 bg-destructive/[0.04] p-4" role="alert">
+    <div className="m-5 rounded-lg border border-destructive/30 bg-destructive/[0.04] p-4" role="alert">
       <div className="flex items-center gap-2 text-sm font-medium text-destructive">
         <CircleAlert className="size-4" aria-hidden="true" />
         Could not load this pull request
@@ -96,85 +132,136 @@ function QueryFailure({ message, onRetry }: { message: string; onRetry: () => vo
   );
 }
 
-function Reviewers({ detail, projectId, onTimeline }: {
-  detail: GithubPullRequestDetail;
-  projectId: string;
-  onTimeline: () => void;
-}) {
+function Reviews({ detail, projectId }: { detail: GithubPullRequestDetail; projectId: string }) {
   const activity = useProjectPullRequestTimeline(projectId, detail.number);
   const decisions = latestReviewerDecisions(activity.data?.timeline ?? []);
   const requested = new Set(detail.requestedReviewers.map((actor) => actor.login.toLowerCase()));
   const reviewedLogins = new Set(decisions.map((review) => review.actor.login.toLowerCase()));
+  const awaiting = detail.requestedReviewers.filter((actor) => !reviewedLogins.has(actor.login.toLowerCase()));
+
   return (
-      <section className="border-b border-border/60 px-4 py-3 text-xs" aria-label="Reviewers">
-        <div className="mb-2 flex items-center gap-2"><Users className="size-3.5 text-muted-foreground" aria-hidden="true" /><h2 className="font-medium text-foreground">Reviews</h2><button type="button" onClick={onTimeline} className="ml-auto text-muted-foreground hover:text-foreground">View activity →</button></div>
-        {activity.isPending ? <p role="status" className="text-muted-foreground">Loading reviews…</p> : activity.error ? <p className="text-muted-foreground" role="alert">Review history unavailable. <button type="button" onClick={() => void activity.refetch()} className="text-foreground underline underline-offset-4">Retry</button></p> : decisions.length === 0 && requested.size === 0 ? <p className="text-muted-foreground">No reviews yet.</p> : null}
-        <div className="divide-y divide-border/40">
-          {decisions.map((review) => (
-            <div key={review.actor.login} className="flex flex-wrap items-center gap-2 py-2">
-              <Actor actor={review.actor} />
-              <a href={review.url} target="_blank" rel="noreferrer" className={cn("ml-auto inline-flex items-center gap-1.5 hover:underline", review.state === "approved" ? "text-emerald-600 dark:text-emerald-400" : review.state === "changes_requested" ? "text-amber-600 dark:text-amber-400" : "text-muted-foreground")}>
-                {review.state === "approved" ? <Check className="size-3" aria-hidden="true" /> : null}
-                {reviewDecisionLabel(review.state)}
-              </a>
-              {requested.has(review.actor.login.toLowerCase()) ? <span className="text-muted-foreground">Review requested again</span> : null}
-            </div>
-          ))}
-          {detail.requestedReviewers.map((actor) => reviewedLogins.has(actor.login.toLowerCase()) ? null : (
-            <div key={actor.login} className="flex items-center gap-2 py-2"><Actor actor={actor} /><span className="ml-auto text-muted-foreground">Awaiting review</span></div>
-          ))}
-        </div>
-      </section>
+    <PullRequestProperty icon={Users} label="Reviews">
+      {activity.isPending ? <span role="status" className="text-muted-foreground">Loading reviews…</span> : activity.error ? (
+        <span role="alert" className="text-muted-foreground">Review history unavailable. <button type="button" onClick={() => void activity.refetch()} className="text-foreground underline underline-offset-4">Retry</button></span>
+      ) : decisions.length === 0 && awaiting.length === 0 ? <span className="text-muted-foreground">No reviews yet</span> : null}
+      {decisions.map((review) => (
+        <a
+          key={review.actor.login}
+          href={review.url}
+          target="_blank"
+          rel="noreferrer"
+          title={requested.has(review.actor.login.toLowerCase()) ? "Review requested again" : undefined}
+          className="inline-flex min-w-0 items-center gap-1.5 hover:underline"
+        >
+          <Actor actor={review.actor} />
+          <span className={cn("inline-flex items-center gap-1", review.state === "approved" ? "text-emerald-600 dark:text-emerald-400" : review.state === "changes_requested" ? "text-amber-600 dark:text-amber-400" : "text-muted-foreground")}>
+            {review.state === "approved" ? <Check className="size-3" aria-hidden="true" /> : null}
+            {reviewDecisionLabel(review.state)}
+          </span>
+        </a>
+      ))}
+      {awaiting.map((actor) => (
+        <span key={actor.login} className="inline-flex min-w-0 items-center gap-1.5">
+          <Actor actor={actor} />
+          <span className="text-muted-foreground">Awaiting review</span>
+        </span>
+      ))}
+    </PullRequestProperty>
   );
 }
 
-function SummaryTab({ detail, projectId, onTimeline, onCode, onFixChecks, fixChecksDisabled }: {
+function OverviewTab({ detail, projectId, onActivity, onDiff, onFixChecks, fixChecksDisabled }: {
   detail: GithubPullRequestDetail;
   projectId: string;
-  onTimeline: () => void;
-  onCode: () => void;
+  onActivity: () => void;
+  onDiff: () => void;
   onFixChecks?: (checkNames: string[]) => void;
   fixChecksDisabled?: boolean;
 }) {
+  const [descriptionOpen, setDescriptionOpen] = useState(true);
+  const state = pullRequestState(detail);
   const comments = detail.comments + detail.reviewComments;
   const hasConflicts = detail.mergeable === false || detail.mergeableState === "dirty";
 
   return (
     <div className="minimal-scrollbar h-full overflow-y-auto">
-      <div className="flex flex-wrap items-center gap-x-4 gap-y-2 border-b border-border/60 px-4 py-3 text-xs">
-        <button type="button" onClick={onCode} className="flex items-center gap-2 text-foreground hover:underline">
-          <span>{detail.changedFiles} files changed</span>
-          <span className="font-mono text-[color:var(--cohere-deep-green)] dark:text-[color:var(--cohere-pale-green)]">+{detail.additions.toLocaleString()}</span>
-          <span className="font-mono text-[color:var(--cohere-coral)]">−{detail.deletions.toLocaleString()}</span>
-        </button>
-        <button type="button" onClick={onTimeline} className="ml-auto inline-flex items-center gap-1.5 text-muted-foreground hover:text-foreground"><MessageSquare className="size-3.5" aria-hidden="true" />{comments} {comments === 1 ? "comment" : "comments"}</button>
+      <div className="mx-auto max-w-3xl px-6 pb-10 pt-6">
+        <h1 className="text-[22px] font-semibold leading-[1.3] tracking-[-0.015em] text-foreground [overflow-wrap:anywhere]">{detail.title}</h1>
+        <div className="mt-3 flex min-w-0 flex-wrap items-center gap-x-2.5 gap-y-1 text-[13px] text-muted-foreground">
+          <span className="inline-flex min-w-0 items-center gap-1.5 font-medium text-foreground" title={detail.author.login}>
+            <Avatar actor={detail.author} className="size-5" />
+            <span className="truncate">{detail.author.login}</span>
+          </span>
+          <span>{repositoryName(detail.htmlUrl)}#{detail.number}</span>
+          <time dateTime={detail.createdAt} title={`Opened ${fullDate(detail.createdAt)}`}>{formatRelativeTime(new Date(detail.createdAt).getTime(), { suffix: true })}</time>
+        </div>
+
+        <div className="mt-7 space-y-1">
+          <PullRequestProperty icon={GitBranch} label="Branch">
+            <span className="inline-flex min-w-0 items-center gap-1.5">
+              <span className="truncate" title={detail.headRef}>{detail.headRef}</span>
+              <ChevronRight className="size-3 shrink-0 text-muted-foreground" aria-hidden="true" />
+              <span className="truncate" title={detail.baseRef}>{detail.baseRef}</span>
+            </span>
+            <button type="button" onClick={onDiff} className="inline-flex items-center gap-1.5 rounded-md font-mono text-xs tabular-nums hover:underline" title={`${detail.changedFiles} files changed`}>
+              <span className="text-[color:var(--cohere-deep-green)] dark:text-[color:var(--cohere-pale-green)]">+{detail.additions.toLocaleString()}</span>
+              <span className="text-[color:var(--cohere-coral)]">−{detail.deletions.toLocaleString()}</span>
+            </button>
+          </PullRequestProperty>
+
+          <PullRequestProperty icon={GitPullRequest} label="Status">
+            <PullRequestStatus state={state} />
+            <span>{STATUS_LABEL[state]}</span>
+            {state === "merged" && detail.mergedAt ? <span className="text-muted-foreground" title={fullDate(detail.mergedAt)}>{formatRelativeTime(new Date(detail.mergedAt).getTime(), { suffix: true })}</span> : null}
+            {detail.state === "open" ? (
+              <span className={cn("inline-flex items-center gap-1", hasConflicts ? "text-destructive" : "text-muted-foreground")}>
+                {hasConflicts ? <CircleAlert className="size-3.5" aria-hidden="true" /> : null}
+                {hasConflicts ? `Conflicts with ${detail.baseRef}` : detail.mergeable === true ? "No conflicts" : "Checking mergeability…"}
+              </span>
+            ) : null}
+          </PullRequestProperty>
+
+          <PullRequestChecks
+            projectId={projectId}
+            number={detail.number}
+            headSha={detail.headSha}
+            htmlUrl={detail.htmlUrl}
+            onFixChecks={detail.state === "open" ? onFixChecks : undefined}
+            fixChecksDisabled={fixChecksDisabled}
+          />
+
+          <Reviews detail={detail} projectId={projectId} />
+
+          <PullRequestProperty icon={MessageSquare} label="Activity">
+            <button type="button" onClick={onActivity} className="text-left hover:underline">
+              {comments} {comments === 1 ? "comment" : "comments"} · {detail.commits} {detail.commits === 1 ? "commit" : "commits"}
+            </button>
+          </PullRequestProperty>
+
+          {detail.labels.length > 0 ? (
+            <PullRequestProperty icon={Tag} label="Labels">
+              {detail.labels.map((label) => (
+                <span key={label.name} className="inline-flex h-5 items-center gap-1.5 rounded-full border border-border px-2 text-[11px] text-foreground">
+                  <span className="size-1.5 rounded-full" style={{ backgroundColor: `#${label.color}` }} aria-hidden="true" />
+                  {label.name}
+                </span>
+              ))}
+            </PullRequestProperty>
+          ) : null}
+        </div>
+
+        <section className="mt-8">
+          <button type="button" aria-expanded={descriptionOpen} onClick={() => setDescriptionOpen(!descriptionOpen)} className="inline-flex items-center gap-1 text-[13px] text-muted-foreground hover:text-foreground">
+            Description
+            <ChevronDown className={cn("size-3.5 transition-transform", !descriptionOpen && "-rotate-90")} aria-hidden="true" />
+          </button>
+          {descriptionOpen ? (
+            <div className="mt-3">
+              {detail.body.trim() ? <MessageResponse className="sd-render-soft !text-[14px] !leading-6 [&_p]:!text-[14px]">{detail.body}</MessageResponse> : <p className="text-[13px] text-muted-foreground">No description provided.</p>}
+            </div>
+          ) : null}
+        </section>
       </div>
-
-      <Reviewers detail={detail} projectId={projectId} onTimeline={onTimeline} />
-
-      <PullRequestChecks
-        projectId={projectId}
-        number={detail.number}
-        headSha={detail.headSha}
-        htmlUrl={detail.htmlUrl}
-        onFixChecks={detail.state === "open" ? onFixChecks : undefined}
-        fixChecksDisabled={fixChecksDisabled}
-      />
-
-      {detail.state === "open" ? (
-        <div className={cn("flex items-center gap-2 border-b border-border/60 px-4 py-3 text-xs", hasConflicts ? "text-destructive" : "text-muted-foreground")}>
-          {hasConflicts ? <CircleAlert className="size-3.5 shrink-0" aria-hidden="true" /> : <GitBranch className="size-3.5 shrink-0" aria-hidden="true" />}
-          {hasConflicts ? `Conflicts with ${detail.baseRef}` : detail.mergeable === true ? `No conflicts with ${detail.baseRef}` : "GitHub is checking for merge conflicts"}
-        </div>
-      ) : null}
-
-      <section className="px-4 py-4">
-        <div className="mb-3 flex flex-wrap items-center gap-2">
-          <h2 className="text-xs font-medium text-foreground">Description</h2>
-          {detail.labels.map((label) => <span key={label.name} className="border-l border-border pl-2 text-[10px] text-muted-foreground">{label.name}</span>)}
-        </div>
-        {detail.body.trim() ? <MessageResponse className="sd-render-soft !text-[13px] !leading-6 [&_p]:!text-[13px]">{detail.body}</MessageResponse> : <p className="text-xs text-muted-foreground">No description provided.</p>}
-      </section>
     </div>
   );
 }
@@ -189,7 +276,7 @@ function timelineLabel(item: GithubPullRequestTimelineItem) {
   return "reviewed";
 }
 
-function TimelineTab({ projectId, number }: { projectId: string; number: number }) {
+function ActivityTab({ projectId, number }: { projectId: string; number: number }) {
   const query = useProjectPullRequestTimeline(projectId, number);
   if (query.isPending) return <DetailGhost />;
   if (query.error) return <QueryFailure message={query.error.message} onRetry={() => void query.refetch()} />;
@@ -200,21 +287,21 @@ function TimelineTab({ projectId, number }: { projectId: string; number: number 
   }
 
   return (
-    <div className="minimal-scrollbar h-full overflow-y-auto px-5 py-5">
-      <ol className="relative ml-2 border-l border-border">
+    <div className="minimal-scrollbar h-full overflow-y-auto">
+      <ol className="relative mx-auto ml-8 max-w-3xl border-l border-border py-6 pr-6">
         {items.map((item) => (
           <li key={item.id} className="relative pb-6 pl-6 last:pb-0">
-            <span className="absolute -left-2 top-0 inline-flex size-4 items-center justify-center rounded-full border border-border bg-background text-muted-foreground">
-              {item.kind === "commit" ? <GitCommitHorizontal className="size-2.5" aria-hidden="true" /> : <MessageSquare className="size-2.5" aria-hidden="true" />}
+            <span className="absolute -left-2.5 top-0 inline-flex size-5 items-center justify-center rounded-full border border-border bg-background text-muted-foreground">
+              {item.kind === "commit" ? <GitCommitHorizontal className="size-3" aria-hidden="true" /> : <MessageSquare className="size-3" aria-hidden="true" />}
             </span>
-            <div className="flex min-w-0 flex-wrap items-center gap-1.5 text-xs">
-              <Actor actor={item.actor} />
+            <div className="flex min-w-0 flex-wrap items-center gap-1.5 text-[13px]">
+              <span className="font-medium text-foreground"><Actor actor={item.actor} /></span>
               <span className="text-muted-foreground">{timelineLabel(item)}</span>
-              <time className="ml-auto font-mono text-[10px] text-muted-foreground" dateTime={item.createdAt}>{fullDate(item.createdAt)}</time>
+              <time className="ml-auto text-xs text-muted-foreground" dateTime={item.createdAt} title={fullDate(item.createdAt)}>{formatRelativeTime(new Date(item.createdAt).getTime(), { suffix: true })}</time>
             </div>
             {item.kind !== "commit" && item.path ? <a href={item.url} target="_blank" rel="noreferrer" className="mt-2 block truncate font-mono text-[11px] text-muted-foreground hover:text-foreground" title={item.path}>{item.path}{item.line ? `:${item.line}` : ""}</a> : null}
             {item.kind === "commit" ? (
-              <a href={item.url} target="_blank" rel="noreferrer" className="mt-2 block border border-border bg-card px-3 py-2.5 hover:bg-[color:var(--project-panel-soft)]">
+              <a href={item.url} target="_blank" rel="noreferrer" className="mt-2 block rounded-lg border border-border bg-card px-3 py-2.5 hover:bg-[color:var(--project-panel-soft)]">
                 <span className="flex items-center gap-2">
                   <span className="min-w-0 flex-1 truncate text-[13px] font-medium text-foreground">{item.title}</span>
                   <code className="font-mono text-[10px] text-muted-foreground">{item.sha.slice(0, 7)}</code>
@@ -222,7 +309,7 @@ function TimelineTab({ projectId, number }: { projectId: string; number: number 
                 {item.message ? <span className="mt-1 block whitespace-pre-wrap text-xs text-muted-foreground">{item.message}</span> : null}
               </a>
             ) : item.body.trim() ? (
-              <div className="mt-2 border border-border bg-card px-3 py-2.5">
+              <div className="mt-2 rounded-lg border border-border bg-card px-3 py-2.5">
                 <MessageResponse className="sd-render-soft !text-[13px] !leading-6 [&_p]:!text-[13px]">{item.body}</MessageResponse>
               </div>
             ) : null}
@@ -233,10 +320,15 @@ function TimelineTab({ projectId, number }: { projectId: string; number: number 
   );
 }
 
+function copyText(value: string) {
+  void navigator.clipboard?.writeText(value).catch(() => undefined);
+}
+
 export function PullRequestDetail({
   projectId,
   number,
   onBack,
+  backOnlyOnMobile = false,
   onOpenInAutoPR,
   onFixChecks,
   fixChecksDisabled,
@@ -244,69 +336,111 @@ export function PullRequestDetail({
   projectId: string;
   number: number;
   onBack?: () => void;
+  backOnlyOnMobile?: boolean;
   onOpenInAutoPR: () => void;
   onFixChecks?: (checkNames: string[]) => void;
   fixChecksDisabled?: boolean;
 }) {
-  const [tab, setTab] = useState<DetailTab>("summary");
+  const [tab, setTab] = useState<DetailTab>("overview");
+  const queryClient = useQueryClient();
   const query = useProjectPullRequest(projectId, number);
+  const merge = useMergePullRequest(projectId, number);
+  const fetches = useIsFetching({ queryKey: ["project", projectId, "pull", number] });
   const detail = query.data?.pullRequest;
 
   if (query.isPending) return <DetailGhost />;
   if (query.error || !detail) return <QueryFailure message={query.error?.message ?? "The pull request was unavailable."} onRetry={() => void query.refetch()} />;
 
+  const state = pullRequestState(detail);
+  const reference = `${repositoryName(detail.htmlUrl)}#${detail.number}`;
+  const refresh = () => void queryClient.invalidateQueries({ queryKey: ["project", projectId, "pull", number] });
 
   return (
-      <div className="flex h-full min-h-0 flex-col bg-background text-foreground">
-        <header className="shrink-0 border-b border-border bg-background">
-          <div className="flex min-h-11 items-center gap-2 border-b border-border/60 px-3 py-2">
-            {onBack ? <button type="button" onClick={onBack} aria-label="Back to pull requests" className="inline-flex size-7 items-center justify-center rounded-md text-muted-foreground hover:bg-[color:var(--project-panel-soft)] hover:text-foreground"><ArrowLeft className="size-4" aria-hidden="true" /></button> : null}
-            <PullRequestStatus state={pullRequestState(detail)} number={detail.number} showLabel className="text-xs" />
-            <span className="ml-auto min-w-0 truncate font-mono text-[10px] text-muted-foreground">updated {fullDate(detail.updatedAt)}</span>
-            <a href={detail.htmlUrl} target="_blank" rel="noreferrer" aria-label="Open on GitHub" className="inline-flex size-7 shrink-0 items-center justify-center rounded-md text-muted-foreground hover:bg-[color:var(--project-panel-soft)] hover:text-foreground"><ExternalLink className="size-3.5" aria-hidden="true" /></a>
-          </div>
-
-          <div className="px-4 py-3">
-            <h1 className="text-base font-semibold leading-snug tracking-[-0.015em] text-foreground">{detail.title}</h1>
-            <div className="mt-2 flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1 text-xs text-muted-foreground">
-              <Actor actor={detail.author} />
-              <span aria-hidden="true">·</span>
-              <span>opened {fullDate(detail.createdAt)}</span>
-              <span aria-hidden="true">·</span>
-              <span className="inline-flex min-w-0 items-center gap-1 font-mono text-[10px]"><GitBranch className="size-3" aria-hidden="true" /><span className="max-w-48 truncate text-foreground/80" title={detail.headRef}>{detail.headRef}</span><span>→</span><span className="max-w-36 truncate">{detail.baseRef}</span></span>
-            </div>
-          </div>
-
-          <div className="flex flex-wrap items-end gap-1 px-2">
-            <nav className="flex min-w-0 flex-1 items-end" aria-label="Pull request views">
-              {TABS.map((item) => (
-                <button key={item.value} type="button" aria-current={tab === item.value ? "page" : undefined} onClick={() => setTab(item.value)} className={cn("relative h-9 px-3 text-xs font-medium text-muted-foreground hover:text-foreground", tab === item.value && "text-foreground after:absolute after:inset-x-2 after:bottom-0 after:h-0.5 after:bg-[color:var(--project-selected-strong)]")}>
-                  {item.label}
-                  {item.value === "code" ? <span className="ml-1.5 font-mono text-[9px] text-muted-foreground">{detail.changedFiles}</span> : null}
-                </button>
-              ))}
-            </nav>
-            <Button type="button" size="sm" variant="outline" className="mb-1.5 h-7 shrink-0 rounded-md px-2.5 text-[11px]" disabled={detail.state !== "open"} onClick={onOpenInAutoPR}>
-              Open in AutoPR
-              <ArrowUpRight className="size-3.5" aria-hidden="true" />
-            </Button>
-          </div>
-        </header>
-
-        <div className="min-h-0 flex-1">
-          {tab === "summary" ? (
-            <SummaryTab
-              detail={detail}
-              projectId={projectId}
-              onTimeline={() => setTab("timeline")}
-              onCode={() => setTab("code")}
-              onFixChecks={onFixChecks}
-              fixChecksDisabled={fixChecksDisabled}
-            />
-          ) : null}
-          {tab === "timeline" ? <TimelineTab projectId={projectId} number={number} /> : null}
-          {tab === "code" ? <Suspense fallback={<DetailGhost />}><PullRequestCodeTab key={detail.headSha} projectId={projectId} number={number} headSha={detail.headSha} /></Suspense> : null}
+    <div className="flex h-full min-h-0 flex-col bg-background text-foreground">
+      <header className="@container shrink-0 border-b border-border">
+        <div className="flex h-11 items-center gap-2 px-3">
+          {onBack ? <button type="button" onClick={onBack} aria-label="Back to pull requests" className={cn(ICON_BUTTON, backOnlyOnMobile && "md:hidden")}><ArrowLeft className="size-4" aria-hidden="true" /></button> : null}
+          <h2 className="min-w-0 truncate text-sm font-medium text-foreground" title={reference}>{reference}</h2>
+          <span className="ml-auto truncate text-[11px] text-muted-foreground" title={`Updated ${fullDate(detail.updatedAt)}`}>Updated {formatRelativeTime(new Date(detail.updatedAt).getTime(), { suffix: true })}</span>
         </div>
+        <div className="flex flex-wrap items-center gap-1.5 px-3 pb-2.5">
+          <nav className="flex shrink-0 items-center gap-1" aria-label="Pull request views">
+            {TABS.map((item) => (
+              <button
+                key={item.value}
+                type="button"
+                aria-current={tab === item.value ? "page" : undefined}
+                onClick={() => setTab(item.value)}
+                className={cn(
+                  "inline-flex h-7 items-center gap-1.5 rounded-md border px-2.5 text-xs transition-colors",
+                  tab === item.value ? "border-border bg-[color:var(--project-panel-soft)] text-foreground" : "border-transparent text-muted-foreground hover:text-foreground",
+                )}
+              >
+                {item.label}
+                {item.value === "diff" ? <span className="font-mono text-[10px] tabular-nums text-muted-foreground">{detail.changedFiles}</span> : null}
+              </button>
+            ))}
+          </nav>
+          <span className="flex-1" />
+          <button type="button" onClick={refresh} disabled={fetches > 0} aria-label="Refresh pull request" title="Refresh" className={ICON_BUTTON}>
+            <RefreshCw className="size-3.5" aria-hidden="true" />
+          </button>
+          <a href={detail.htmlUrl} target="_blank" rel="noreferrer" aria-label="Open in GitHub" title="Open in GitHub" className="inline-flex h-7 items-center gap-1.5 rounded-md border border-border px-2 text-xs text-foreground transition-colors hover:bg-[color:var(--project-panel-soft)] @[36rem]:px-2.5">
+            <GitHubLogo className="size-3.5" aria-hidden="true" />
+            <span className="hidden @[36rem]:inline">Open in GitHub</span>
+          </a>
+          {detail.state === "open" ? (
+            <PullRequestMergeButton detail={detail} pending={merge.isPending} onMerge={(method) => merge.mutate({ method, headSha: detail.headSha })} />
+          ) : (
+            <span className={cn("inline-flex h-7 items-center gap-1.5 rounded-md border border-border px-2.5 text-xs", state === "merged" ? "text-violet-600 dark:text-violet-400" : "text-muted-foreground")}>
+              <PullRequestStatus state={state} />
+              {STATUS_LABEL[state]}
+            </span>
+          )}
+          <DropdownMenu>
+            <DropdownMenuTrigger render={<button type="button" aria-label="More pull request actions" className={ICON_BUTTON} />}>
+              <MoreHorizontal className="size-4" aria-hidden="true" />
+            </DropdownMenuTrigger>
+            <DropdownMenuContent align="end" className="w-52 rounded-lg p-1 shadow-lg">
+              <DropdownMenuItem className="gap-2.5 rounded-md px-2 py-1.5 text-[13px]" disabled={detail.state !== "open"} onClick={onOpenInAutoPR}>
+                <ArrowUpRight className="size-3.5 text-muted-foreground" aria-hidden="true" />
+                Open in AutoPR
+              </DropdownMenuItem>
+              <DropdownMenuSeparator className="mx-0 my-1" />
+              <DropdownMenuItem className="gap-2.5 rounded-md px-2 py-1.5 text-[13px]" onClick={() => copyText(detail.headRef)}>
+                <Copy className="size-3.5 text-muted-foreground" aria-hidden="true" />
+                Copy branch name
+              </DropdownMenuItem>
+              <DropdownMenuItem className="gap-2.5 rounded-md px-2 py-1.5 text-[13px]" onClick={() => copyText(detail.htmlUrl)}>
+                <Link2 className="size-3.5 text-muted-foreground" aria-hidden="true" />
+                Copy link
+              </DropdownMenuItem>
+            </DropdownMenuContent>
+          </DropdownMenu>
+        </div>
+        {merge.error ? (
+          <div role="alert" className="flex items-start gap-2 border-t border-destructive/25 bg-destructive/[0.05] px-3 py-2 text-xs text-destructive">
+            <CircleAlert className="mt-px size-3.5 shrink-0" aria-hidden="true" />
+            <span className="min-w-0 flex-1">{merge.error.message}</span>
+            <button type="button" onClick={() => merge.reset()} className="shrink-0 text-muted-foreground hover:text-foreground">Dismiss</button>
+          </div>
+        ) : null}
+      </header>
+
+      <div className="min-h-0 flex-1">
+        {tab === "overview" ? (
+          <OverviewTab
+            detail={detail}
+            projectId={projectId}
+            onActivity={() => setTab("activity")}
+            onDiff={() => setTab("diff")}
+            onFixChecks={onFixChecks}
+            fixChecksDisabled={fixChecksDisabled}
+          />
+        ) : null}
+        {tab === "activity" ? <ActivityTab projectId={projectId} number={number} /> : null}
+        {tab === "diff" ? <Suspense fallback={<DetailGhost />}><PullRequestCodeTab key={detail.headSha} projectId={projectId} number={number} headSha={detail.headSha} /></Suspense> : null}
       </div>
+    </div>
   );
 }

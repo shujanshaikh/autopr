@@ -16,6 +16,7 @@ const convex = {
 vi.mock("@tanstack/react-router", () => ({
   useNavigate: () => navigate,
   useRouter: () => ({ invalidate: vi.fn() }),
+  useRouterState: ({ select }: { select: (state: { location: { pathname: string } }) => unknown }) => select({ location: { pathname: "/" } }),
   Link: ({ children }: { children: ReactNode }) => <a href="/">{children}</a>,
 }));
 vi.mock("convex/react", () => ({ useMutation: () => vi.fn(async () => null), useConvex: () => convex }));

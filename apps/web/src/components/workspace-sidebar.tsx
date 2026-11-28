@@ -30,7 +30,7 @@ import {
   useSidebar,
 } from "@autopr/ui/components/sidebar";
 import { cn } from "@autopr/ui/lib/utils";
-import { Link, useNavigate, useRouter } from "@tanstack/react-router";
+import { Link, useNavigate, useRouter, useRouterState } from "@tanstack/react-router";
 import { useConvex, useMutation } from "convex/react";
 import type { FunctionReturnType } from "convex/server";
 import {
@@ -40,6 +40,7 @@ import {
   CircleAlert,
   Clock3,
   GitBranch,
+  GitPullRequest,
   Loader2,
   MailOpen,
   MoreHorizontal,
@@ -517,6 +518,8 @@ export function WorkspaceSidebar({
       return rightActivity - leftActivity || left.repoFullName.localeCompare(right.repoFullName);
     });
   }, [projects, threads]);
+  const pullsProjectId = activeProjectId ?? orderedProjects?.[0]?.projectId;
+  const onPullsPage = useRouterState({ select: (state) => state.location.pathname.endsWith("/pulls") });
   const { pinned, active, snoozed, settled } = useMemo(
     () => partitionSidebarThreads(threads ?? [], {
       search: searchQuery,
@@ -1004,26 +1007,31 @@ export function WorkspaceSidebar({
         <SidebarFooter className="border-t border-sidebar-border/70 p-2">
           <SidebarMenu>
             <SidebarMenuItem>
-              <div className="flex h-9 items-center gap-2 px-2 group-data-[collapsible=icon]:justify-center group-data-[collapsible=icon]:px-0">
+              <div className="flex h-9 items-center gap-1 px-1 group-data-[collapsible=icon]:flex-col group-data-[collapsible=icon]:h-auto group-data-[collapsible=icon]:px-0">
+                <WorkOSUserButton className="size-8 group-data-[collapsible=icon]:hidden" />
+                <span className="flex-1 group-data-[collapsible=icon]:hidden" />
+                {pullsProjectId ? (
+                  <Link
+                    to="/project/$projectId/pulls"
+                    params={{ projectId: pullsProjectId }}
+                    aria-label="Pull requests"
+                    title="Pull requests"
+                    aria-current={onPullsPage ? "page" : undefined}
+                    className={cn(sidebarIconButtonClassName, onPullsPage && "bg-sidebar-accent text-sidebar-foreground")}
+                  >
+                    <GitPullRequest className="size-[18px]" aria-hidden="true" />
+                  </Link>
+                ) : null}
                 <button
                   type="button"
                   onClick={onOpenSettings}
-                  className="inline-flex h-8 min-w-0 flex-1 items-center gap-2 text-left text-[13px] text-sidebar-foreground/70 transition hover:text-sidebar-foreground group-data-[collapsible=icon]:hidden"
-                >
-                  <Settings className="size-4 text-sidebar-foreground/55" aria-hidden="true" />
-                  <span className="truncate">Settings</span>
-                </button>
-                <button
-                  type="button"
-                  onClick={onOpenSettings}
-                  className="hidden size-8 items-center justify-center text-sidebar-foreground/70 transition hover:bg-[color:var(--project-selected)] hover:text-sidebar-foreground group-data-[collapsible=icon]:inline-flex"
+                  className={sidebarIconButtonClassName}
                   aria-label="Settings"
                   title="Settings"
                 >
-                  <Settings className="size-4" aria-hidden="true" />
+                  <Settings className="size-[18px]" aria-hidden="true" />
                 </button>
-                <ModeToggle className="size-8 text-sidebar-foreground/70 hover:bg-[color:var(--project-selected)] hover:text-sidebar-foreground group-data-[collapsible=icon]:hidden" />
-                <WorkOSUserButton className="size-8 group-data-[collapsible=icon]:hidden" />
+                <ModeToggle className="size-8 text-sidebar-foreground/60 hover:bg-sidebar-accent hover:text-sidebar-foreground group-data-[collapsible=icon]:hidden" />
               </div>
             </SidebarMenuItem>
             <SidebarMenuItem className="hidden group-data-[collapsible=icon]:block">

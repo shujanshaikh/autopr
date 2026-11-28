@@ -32,6 +32,7 @@ function pullRequestError(error: unknown, fallback: ApiFallback, conflictStatuse
 }
 
 const readFailed = { status: 502, code: "PULL_REQUESTS_UNAVAILABLE", message: "Could not load pull requests." };
+const mergeFailed = { status: 502, code: "PULL_REQUEST_MERGE_FAILED", message: "Could not merge the pull request." };
 const openFailed = { status: 400, code: "PULL_REQUEST_OPEN_FAILED", message: "Could not open the pull request." };
 
 const invalid = (code: string, message: string) => new ApiError({ status: 400, code, message });
@@ -143,11 +144,41 @@ const openPullRequest = Effect.fn("openPullRequest")(function* (projectId: strin
   return Response.json({ threadId: threadResult.threadId, reused: threadResult.reused, pullRequest });
 }, Effect.mapError((error) => pullRequestError(error, openFailed)));
 
+const MergePullRequest = Schema.Struct({
+  number: Schema.Int.check(Schema.isGreaterThan(0)),
+  method: Schema.Literals(["merge", "squash", "rebase"]),
+  headSha: Schema.String.check(Schema.isPattern(/^[a-f0-9]{40}$/i)),
+});
+
+const mergePullRequest = Effect.fn("mergePullRequest")(function* (projectId: string) {
+  const input = yield* decodeBody(
+    MergePullRequest,
+    invalid("INVALID_PULL_REQUEST_MERGE", "Choose a pull request and merge method."),
+  );
+  const project = yield* loadProject(projectId);
+  const token = yield* currentUserGithubToken;
+  const merged = yield* GithubApi.use((github) => github.mergePullRequest(
+    token,
+    project.repoOwner,
+    project.repoName,
+    input.number,
+    { method: input.method, headSha: input.headSha.toLowerCase() },
+  ));
+  return Response.json({ merged: true, sha: merged.sha });
+}, Effect.mapError((error) => error instanceof GithubApiError && [403, 405, 409, 422].includes(error.status)
+  ? new ApiError({
+      status: error.status,
+      code: "PULL_REQUEST_MERGE_REJECTED",
+      message: error.status === 403 ? "Your GitHub account cannot merge this pull request." : error.message,
+    })
+  : pullRequestError(error, mergeFailed)));
+
 export const Route = createFileRoute("/api/project/$projectId/pulls")({
   server: {
     handlers: {
       GET: ({ request, params }) => runRoute(request, readPullRequests(params.projectId), readFailed),
       POST: ({ request, params }) => runRoute(request, openPullRequest(params.projectId), openFailed),
+      PUT: ({ request, params }) => runRoute(request, mergePullRequest(params.projectId), mergeFailed),
     },
   },
 });

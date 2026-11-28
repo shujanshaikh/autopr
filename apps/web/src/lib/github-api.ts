@@ -28,6 +28,7 @@ export interface GithubOAuthPullRequest {
   state: "open" | "closed";
   htmlUrl: string;
   user: string;
+  userAvatarUrl?: string;
   createdAt: string;
   updatedAt: string;
   draft: boolean;
@@ -170,6 +171,8 @@ export interface GithubPullRequestReviewInput {
   body: string;
   comments: ReadonlyArray<{ path: string; line: number; body: string }>;
 }
+
+export type GithubMergeMethod = "merge" | "squash" | "rebase";
 
 export interface GithubUserIdentity {
   username: string;
@@ -463,6 +466,7 @@ function normalizePullSummary(pull: typeof PullSummaryBody.Type): GithubOAuthPul
     state: pull.state,
     htmlUrl: pull.html_url,
     user: pull.user?.login ?? "unknown",
+    ...(pull.user?.avatar_url ? { userAvatarUrl: pull.user.avatar_url } : {}),
     createdAt: pull.created_at,
     updatedAt: pull.updated_at,
     draft: Boolean(pull.draft),
@@ -562,6 +566,13 @@ export class GithubApi extends Context.Service<GithubApi, {
     repo: string,
     options: { title: string; head: string; base: string; body?: string; draft?: boolean },
   ): Effect.Effect<CreatedGithubPullRequest, GithubApiError | GithubRequestError>;
+  mergePullRequest(
+    token: Token,
+    owner: string,
+    repo: string,
+    number: number,
+    options: { method: GithubMergeMethod; headSha: string },
+  ): Effect.Effect<{ sha: string }, GithubApiError | GithubRequestError>;
   requireWriteAccess(token: Token, owner: string, repo: string, username: string): Effect.Effect<void, GithubConnectionError | GithubRequestError>;
   userIdentity(
     user: { firstName?: string | null; lastName?: string | null; email?: string | null },
@@ -1073,6 +1084,24 @@ export class GithubApi extends Context.Service<GithubApi, {
       } satisfies CreatedGithubPullRequest;
     });
 
+    const mergePullRequest = Effect.fn("GithubApi.mergePullRequest")(function* (
+      token: Token,
+      owner: string,
+      repo: string,
+      number: number,
+      options: { method: GithubMergeMethod; headSha: string },
+    ) {
+      const { data } = yield* json(
+        token,
+        HttpClientRequest.put(`${repoPath(owner, repo)}/pulls/${number}/merge`).pipe(HttpClientRequest.bodyJsonUnsafe({
+          merge_method: options.method,
+          sha: options.headSha,
+        })),
+        Schema.Struct({ sha: Schema.String }),
+      );
+      return { sha: data.sha };
+    });
+
     const requireWriteAccess = Effect.fn("GithubApi.requireWriteAccess")(function* (
       token: Token,
       owner: string,
@@ -1142,6 +1171,7 @@ export class GithubApi extends Context.Service<GithubApi, {
       fileAtCommit,
       pullRequestForBranch,
       createPullRequest,
+      mergePullRequest,
       requireWriteAccess,
       userIdentity,
     });
