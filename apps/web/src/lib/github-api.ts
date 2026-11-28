@@ -375,15 +375,21 @@ const ReviewThreadsBody = Schema.Struct({
       pullRequest: Schema.Struct({
         reviewThreads: Schema.Struct({
           nodes: Schema.Array(Schema.Struct({ isResolved: Schema.Boolean, isOutdated: Schema.Boolean })),
+          pageInfo: Schema.Struct({ hasNextPage: Schema.Boolean, endCursor: Schema.NullOr(Schema.String) }),
         }),
       }),
     }),
   }),
 });
 
-const REVIEW_THREADS_QUERY = `query($owner: String!, $repo: String!, $number: Int!) {
+const REVIEW_THREADS_QUERY = `query($owner: String!, $repo: String!, $number: Int!, $cursor: String) {
   repository(owner: $owner, name: $repo) {
-    pullRequest(number: $number) { reviewThreads(first: 100) { nodes { isResolved isOutdated } } }
+    pullRequest(number: $number) {
+      reviewThreads(first: 100, after: $cursor) {
+        nodes { isResolved isOutdated }
+        pageInfo { hasNextPage endCursor }
+      }
+    }
   }
 }`;
 
@@ -898,16 +904,25 @@ export class GithubApi extends Context.Service<GithubApi, {
       repo: string,
       number: number,
     ) {
-      const { data } = yield* json(
+      const pageAt = (cursor: string | null) => json(
         token,
         HttpClientRequest.post(`${GITHUB_API}/graphql`).pipe(HttpClientRequest.bodyJsonUnsafe({
           query: REVIEW_THREADS_QUERY,
-          variables: { owner, repo, number },
+          variables: { owner, repo, number, cursor },
         })),
         ReviewThreadsBody,
       );
-      return data.data.repository.pullRequest.reviewThreads.nodes
-        .filter((thread) => !thread.isResolved && !thread.isOutdated).length;
+      let cursor: string | null = null;
+      let unresolved = 0;
+      for (let page = 0; page < MAX_PULL_REQUEST_DATA_PAGES; page++) {
+        const response: { data: typeof ReviewThreadsBody.Type } = yield* pageAt(cursor);
+        const { nodes, pageInfo } = response.data.data.repository.pullRequest.reviewThreads;
+        unresolved += nodes.filter((thread) => !thread.isResolved && !thread.isOutdated).length;
+        if (!pageInfo.hasNextPage) return unresolved;
+        if (!pageInfo.endCursor || cursor === pageInfo.endCursor) break;
+        cursor = pageInfo.endCursor;
+      }
+      return Math.max(unresolved, 1);
     });
 
     const commitPullRequests = Effect.fn("GithubApi.commitPullRequests")(function* (

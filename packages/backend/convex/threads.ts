@@ -885,8 +885,7 @@ export const recordAgentRunIssue = mutation({
   handler: async (ctx, args) => {
     const thread = await requireOwnedThread(ctx, args.threadId);
 
-    await applyRunIssue(ctx, thread, args.issue);
-    return null;
+    return await applyRunIssue(ctx, thread, args.issue);
   },
 });
 
@@ -961,12 +960,22 @@ export const markRunFinished = mutation({
   args: {
     threadId: v.string(),
     runId: v.optional(v.string()),
+    cancelledAssistantMessageId: v.optional(v.string()),
   },
   handler: async (ctx, args) => {
     const thread = await requireOwnedThread(ctx, args.threadId);
 
-    await applyRunFinished(ctx, thread, args.runId ? { runId: args.runId } : undefined);
-    return null;
+    return await applyRunFinished(
+      ctx,
+      thread,
+      args.runId
+        ? {
+            runId: args.runId,
+            outcome: args.cancelledAssistantMessageId ? "cancelled" : "failed",
+            assistantMessageId: args.cancelledAssistantMessageId,
+          }
+        : undefined,
+    );
   },
 });
 

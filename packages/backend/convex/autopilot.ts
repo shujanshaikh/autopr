@@ -61,7 +61,7 @@ export const settleWake = mutation({
   handler: async (ctx, args) => {
     const thread = await requireOwnedThread(ctx, args.threadId);
     const state = thread.autopilot;
-    if (!state) return { idle: false };
+    if (!state) return { idle: false, gitBusy: false };
     const now = Date.now();
     const autopilot = args.outcome === "busy"
       ? {
@@ -74,10 +74,12 @@ export const settleWake = mutation({
         }
       : { ...state, needsUser: true, updatedAt: now };
     await ctx.db.patch(thread._id, { autopilot });
+    const gitBusy = isGitLeaseActive(thread, now);
     return {
       idle: !thread.currentRunId
         && !(thread.runReservation && thread.runReservation.expiresAt > now)
-        && !isGitLeaseActive(thread, now),
+        && !gitBusy,
+      gitBusy,
     };
   },
 });

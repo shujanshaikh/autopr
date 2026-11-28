@@ -5,13 +5,13 @@ import { api } from "@autopr/backend/convex/_generated/api";
 import type { Doc } from "@autopr/backend/convex/_generated/dataModel";
 import { autopilotPublishOperationId, type AutopilotWakeMetadata, parsePullRequestKey } from "@autopr/backend/convex/lib/autopilot";
 import { isGitLeaseActive } from "@autopr/backend/convex/lib/gitWorkflow";
-import { Cause, Effect, Layer } from "effect";
+import { Cause, Effect, Exit, Layer } from "effect";
 import { HttpServerRequest } from "effect/http";
 import { nanoid } from "nanoid";
 
 import { startThreadAgentTurn } from "#/lib/agent-turn-start-server";
 import { ApiError, readySandbox, resolveThreadWorkspace } from "#/lib/api-route-server";
-import { triggerAutopilotForPullRequest, triggerAutopilotRecheck } from "#/lib/autopilot-trigger";
+import { triggerAutopilotAfterGitOperation, triggerAutopilotForPullRequest, triggerAutopilotRecheck } from "#/lib/autopilot-trigger";
 import { autopilotWakeText, observePullRequest, type PullRequestSnapshot } from "#/lib/autopilot-wake";
 import { ConvexServer } from "#/lib/convex-server";
 import { GithubApi } from "#/lib/github-api";
@@ -143,7 +143,8 @@ const attemptWake = Effect.fn("autopilot.attemptWake")(function* (threadId: stri
   const failure = started.failure;
   if (failure instanceof ApiError && failure.code === "AUTOPILOT_WAKE_STALE") return;
   if (failure instanceof ApiError && (failure.code === "AGENT_RUN_ACTIVE" || failure.code === "GIT_OPERATION_ACTIVE")) {
-    const { idle } = yield* settle("busy");
+    const { idle, gitBusy } = yield* settle("busy");
+    if (gitBusy) yield* Effect.tryPromise(() => triggerAutopilotAfterGitOperation(target));
     return idle ? "retry" as const : undefined;
   }
   yield* Effect.logWarning("Autopilot could not start a turn", failure);
@@ -186,7 +187,7 @@ const releaseAutopilotPublish = (finished: AutopilotRunFinished) =>
 
 export const releaseAutopilotPublishAs = (finished: AutopilotRunFinished) => releaseAutopilotPublish(finished).pipe(asOwner(finished));
 
-const publishAutomaticTurn = Effect.fn("autopilot.publishAutomaticTurn")(function* (finished: AutopilotRunFinished) {
+export const publishAutomaticTurn = Effect.fn("autopilot.publishAutomaticTurn")(function* (finished: AutopilotRunFinished) {
   const convex = yield* ConvexServer;
   const operationId = autopilotPublishOperationId(finished.runId);
   const thread = yield* convex.query(api.threads.get, { threadId: finished.threadId });
@@ -195,15 +196,24 @@ const publishAutomaticTurn = Effect.fn("autopilot.publishAutomaticTurn")(functio
   if (!project || !thread.autopilot?.enabled || thread.autopilot.automaticAssistantMessageId !== finished.assistantMessageId) {
     return yield* convex.mutation(api.threads.endGitMutation, { threadId: finished.threadId, mutationId: operationId });
   }
-  const response = yield* Effect.flatMap(readySandbox(project), (sandbox) => runThreadGitWorkflow({
+  const sandbox = yield* readySandbox(project);
+  const workspace = yield* resolveThreadWorkspace(project.projectId, thread);
+  const repo = yield* openSandboxRepo({ ...sandbox, path: workspace.worktreePath });
+  const status = yield* repo.git("status --porcelain");
+  const response = yield* runThreadGitWorkflow({
     request: autopilotRequest(),
     project,
     thread,
     sandbox,
-    input: { operationId, action: "commit_push" },
-  })).pipe(Effect.onError(() => releaseAutopilotPublish(finished)));
-  if (!response.ok) yield* Effect.logWarning("Autopilot did not publish the turn", response.status, yield* Effect.promise(() => response.text()));
-});
+    input: { operationId, action: status.output.trim() ? "commit_push" : "push" },
+  });
+  if (!response.ok) {
+    yield* releaseAutopilotPublish(finished);
+    yield* Effect.logWarning("Autopilot did not publish the turn", response.status, yield* Effect.promise(() => response.text()));
+  }
+}, (effect, finished) => effect.pipe(
+  Effect.onExit((exit) => Exit.isFailure(exit) ? releaseAutopilotPublish(finished) : Effect.void),
+));
 
 export const runAutopilotAfterRun = Effect.fn("runAutopilotAfterRun")(function* (finished: AutopilotRunFinished) {
   if (finished.automatic) {

@@ -138,6 +138,42 @@ describe("resolveGithubPullRequest", () => {
 describe("pull request review data", () => {
   afterEach(() => vi.unstubAllGlobals());
 
+  it("counts unresolved current threads past the first page", async () => {
+    const page = (
+      nodes: Array<{ isResolved: boolean; isOutdated: boolean }>,
+      endCursor: string | null,
+    ) =>
+      response({
+        data: {
+          repository: {
+            pullRequest: {
+              reviewThreads: { nodes, pageInfo: { hasNextPage: endCursor !== null, endCursor } },
+            },
+          },
+        },
+      });
+    const fetchMock = vi
+      .fn()
+      .mockResolvedValueOnce(page([{ isResolved: true, isOutdated: false }], "page-2"))
+      .mockResolvedValueOnce(
+        page(
+          [
+            { isResolved: false, isOutdated: false },
+            { isResolved: false, isOutdated: true },
+          ],
+          null,
+        ),
+      );
+    vi.stubGlobal("fetch", fetchMock);
+
+    await expect(
+      github((api, token) => api.unresolvedReviewThreads(token, "acme", "widget", 42)),
+    ).resolves.toBe(1);
+    expect(JSON.parse(String(fetchMock.mock.calls[1]?.[1]?.body))).toMatchObject({
+      variables: { cursor: "page-2" },
+    });
+  });
+
   it("normalizes the summary fields used by the review header", async () => {
     vi.stubGlobal("fetch", vi.fn().mockResolvedValueOnce(response({
       ...basePull,

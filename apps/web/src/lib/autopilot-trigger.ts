@@ -31,6 +31,19 @@ export async function triggerAutopilotRecheck(target: AutopilotPullRequest, head
   });
 }
 
+export async function triggerAutopilotAfterGitOperation(target: AutopilotPullRequest) {
+  const key = pullRequestKey(target.repository, target.number);
+  return await tasks.trigger<typeof autopilotTask>(
+    AUTOPILOT_TASK_ID,
+    { type: "pull_request", ...target },
+    {
+      idempotencyKey: await idempotencyKeys.create(["autopilot-git-busy", key], { scope: "run" }),
+      concurrencyKey: key,
+      delay: "30s",
+    },
+  );
+}
+
 export async function triggerAutopilotAfterRun(finished: AutopilotRunFinished) {
   return await tasks.trigger<typeof autopilotTask>(AUTOPILOT_TASK_ID, { type: "run_finished", ...finished }, {
     idempotencyKey: await idempotencyKeys.create(["autopilot-run-finished", finished.runId], { scope: "global" }),
