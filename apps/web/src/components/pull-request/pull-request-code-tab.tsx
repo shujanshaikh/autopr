@@ -115,7 +115,7 @@ export function PullRequestCodeTab({ projectId, number, headSha }: { projectId: 
         </button>
       </div>
       {files.some((file) => !file.patch) ? (
-        <div className="flex shrink-0 flex-wrap items-center gap-x-3 gap-y-1 border-b border-border/70 px-3 py-1.5 text-[11px] text-muted-foreground">
+        <div className="minimal-scrollbar flex max-h-16 shrink-0 flex-wrap items-center gap-x-3 gap-y-1 overflow-y-auto border-b border-border/70 px-3 py-1.5 text-[11px] text-muted-foreground">
           <span>No inline diff from GitHub:</span>
           {files.filter((file) => !file.patch).map((file) => (
             <a key={file.filename} href={file.blobUrl} target="_blank" rel="noreferrer" className="inline-flex min-w-0 items-center gap-1 font-mono text-foreground hover:underline" title={`Open ${file.filename} on GitHub`}>
