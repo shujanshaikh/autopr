@@ -21,12 +21,14 @@ export const BoatSandbox = Schema.Struct({
   name: LenientOptional(Schema.String),
   state: LenientOptional(Schema.String),
   labels: LenientOptional(Schema.Record(Schema.String, Schema.String)),
-  snapshotCompletedAt: LenientOptional(Schema.String),
   stop: LenientOptional(Schema.Struct({ status: LenientOptional(Schema.String) })),
 });
 export type BoatSandbox = typeof BoatSandbox.Type;
 
 const SandboxResponse = Schema.Struct({ sandbox: BoatSandbox });
+const LatestSnapshotResponse = Schema.Struct({
+  snapshot: Schema.NullOr(Schema.Struct({ createdAt: Schema.String })),
+});
 const SavedSnapshotResponse = Schema.Struct({
   snapshot: Schema.Struct({ status: LenientOptional(Schema.String), error: LenientOptional(Schema.String) }),
 });
@@ -183,7 +185,7 @@ const runningOrDestroyed = Effect.fnUntraced(function* (response: unknown, sourc
 export const createBoatSandbox = Effect.fnUntraced(function* (body: Record<string, unknown>) {
   const api = yield* BoatApi;
   const response = yield* api.request("POST", "/sandboxes", {
-    body: { noEnv: true, snapshots: true, ttlSeconds: SANDBOX_IDLE_SECONDS, ...body },
+    body: { noEnv: true, visibility: "private", snapshots: true, ttlSeconds: SANDBOX_IDLE_SECONDS, ...body },
   });
   return yield* runningOrDestroyed(response, undefined, "create");
 });
@@ -191,11 +193,21 @@ export const createBoatSandbox = Effect.fnUntraced(function* (body: Record<strin
 export const forkBoatSandbox = Effect.fnUntraced(function* (sandboxId: string) {
   const api = yield* BoatApi;
   const requestedAt = yield* Clock.currentTimeMillis;
-  yield* waitFor(sandboxId, (sandbox) => Date.parse(sandbox.snapshotCompletedAt ?? "") >= requestedAt, () =>
-    "Boat did not snapshot the sandbox in time, so it cannot fork it with the latest changes.");
+  const deadline = requestedAt + LIFECYCLE_TIMEOUT_MS;
+  const startedAt = yield* api.request("GET", "/sandboxes/{sandboxId}/snapshots/latest", { sandboxId }).pipe(
+    Effect.flatMap(decode(LatestSnapshotResponse, sandboxId, "latest snapshot")),
+    Effect.map(({ snapshot }) => Date.parse(snapshot?.createdAt ?? "")),
+    Effect.repeat({
+      until: (started) => started >= requestedAt || Effect.map(Clock.currentTimeMillis, (now) => now > deadline),
+      schedule: Schedule.spaced(LIFECYCLE_POLL_MS),
+    }),
+  );
+  if (!(startedAt >= requestedAt)) {
+    return yield* timedOut(sandboxId, "Boat did not snapshot the sandbox in time, so it cannot fork it with the latest changes.");
+  }
   const response = yield* api.request("POST", "/sandboxes/{sandboxId}/fork", {
     sandboxId,
-    body: { noEnv: true, ttlSeconds: SANDBOX_IDLE_SECONDS },
+    body: { noEnv: true, visibility: "private", ttlSeconds: SANDBOX_IDLE_SECONDS },
   });
   return yield* runningOrDestroyed(response, sandboxId, "fork");
 });

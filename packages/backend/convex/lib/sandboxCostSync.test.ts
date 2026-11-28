@@ -30,7 +30,7 @@ describe("Boat cost sync", () => {
     const { sync, args } = setup({ sandboxId: "sandbox-1", status: "active", latestTotalPrice: 0.2 }, () =>
       failure(new SandboxNotFound({ message: "not found" })));
     expect(yield* sync()).toBe(true);
-    expect(args()).toEqual({ sandboxId: "sandbox-1", totalPrice: 0.2, finalize: true });
+    expect(args()).toEqual({ sandboxId: "sandbox-1", finalize: true });
   }));
 
   it.effect("records a provider error as a sync failure", () => Effect.gen(function* () {

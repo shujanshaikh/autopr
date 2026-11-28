@@ -156,13 +156,16 @@ describe("computer execution", () => {
     await expect(execute({ type: "keypress", key: "a;rm -rf /" })).rejects.toThrow("Unsupported key combination");
   });
 
-  it("passes text through the environment instead of the command line", async () => {
-    const { execute, commands } = await setup();
+  it("passes text through a file instead of the command line", async () => {
+    const { execute, commands, files } = await setup();
+    const large = "x".repeat(200 * 1024);
     await execute({ type: "type", text: "it's $HOME" });
-    await execute({ type: "clipboard_write", text: "replacement" });
+    await execute({ type: "clipboard_write", text: large });
 
-    expect(commands()).toContainEqual(expect.stringContaining(`export AUTOPR_TEXT='it'\\''s $HOME'`));
-    expect(commands()).toContainEqual(expect.stringContaining(`xdotool type --clearmodifiers --delay 8 -- "$AUTOPR_TEXT"`));
+    expect([...files.values()]).toEqual(expect.arrayContaining(["it's $HOME", large]));
+    expect(commands().some((command) => command.includes("it's") || command.includes(large))).toBe(false);
+    expect(commands()).toContainEqual(expect.stringContaining(`xdotool type --clearmodifiers --delay 8 --file "$AUTOPR_TEXT_FILE"`));
+    expect(commands()).toContainEqual(expect.stringContaining(`xclip -selection clipboard -i "$AUTOPR_TEXT_FILE"`));
     expect(metadata(await execute({ type: "clipboard_read" }))).toMatchObject({ clipboard: "copied" });
   });
 

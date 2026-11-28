@@ -400,8 +400,7 @@ export function ThreadDiffPanel({
   }, [desktopUrl, open, renderedActiveTab, requestDesktop]);
 
   useEffect(() => {
-    const viewing = renderedActiveTab === "terminal" || (renderedActiveTab === "desktop" && desktopUrl);
-    if (!open || !viewing) return;
+    if (!open || renderedActiveTab !== "desktop" || !desktopUrl) return;
 
     return keepDesktopAlive();
   }, [desktopUrl, keepDesktopAlive, open, renderedActiveTab]);
@@ -774,7 +773,7 @@ export function ThreadDiffPanel({
                   </div>
                 ) : null}
                 <div className="relative min-h-0 flex-1">
-                  <SandboxDesktopView url={desktopUrl} loading={desktop.loading && !desktopUrl} className="absolute inset-0" />
+                  <SandboxDesktopView key={desktop.revision} url={desktopUrl} loading={desktop.loading && !desktopUrl} className="absolute inset-0" />
                 </div>
               </div>
             )}

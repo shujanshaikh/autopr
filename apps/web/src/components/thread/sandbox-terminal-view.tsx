@@ -6,6 +6,8 @@ import { useAction } from "convex/react";
 import { useTheme } from "next-themes";
 import { useCallback, useEffect, useRef, useState } from "react";
 
+import { subscribeDesktopActivity } from "./sandbox-desktop";
+
 type SandboxTerminalViewProps = {
   projectId: string;
   threadId: string;
@@ -52,9 +54,11 @@ function terminalTheme(element: HTMLElement): ITheme {
 
 export function SandboxTerminalView({ projectId, threadId, active }: SandboxTerminalViewProps) {
   const getTerminalPreview = useAction(api.projectActions.getTerminalPreview);
+  const refreshDesktopActivity = useAction(api.projectActions.refreshDesktopActivity);
   const { resolvedTheme } = useTheme();
   const [connection, setConnection] = useState<{ websocketUrl: string; attempt: number }>();
   const [loading, setLoading] = useState(false);
+  const [connected, setConnected] = useState(false);
   const [error, setError] = useState<string>();
   const [connectionAttempt, setConnectionAttempt] = useState(0);
   const containerRef = useRef<HTMLDivElement | null>(null);
@@ -144,6 +148,7 @@ export function SandboxTerminalView({ projectId, threadId, active }: SandboxTerm
       clearOpenTimeout();
       setError(undefined);
       setLoading(false);
+      setConnected(true);
       fitAddon.fit();
       terminal.focus();
     };
@@ -159,12 +164,14 @@ export function SandboxTerminalView({ projectId, threadId, active }: SandboxTerm
       clearOpenTimeout();
       setError("Terminal connection failed. Reconnect to try again.");
       setLoading(false);
+      setConnected(false);
     };
     const handleClose = () => {
       if (disposed) return;
       clearOpenTimeout();
       setError("Terminal session ended. Reconnect to start a new session.");
       setLoading(false);
+      setConnected(false);
     };
 
     socket.addEventListener("open", handleOpen);
@@ -184,6 +191,7 @@ export function SandboxTerminalView({ projectId, threadId, active }: SandboxTerm
 
     return () => {
       disposed = true;
+      setConnected(false);
       socket.removeEventListener("open", handleOpen);
       socket.removeEventListener("message", handleMessage);
       socket.removeEventListener("error", handleError);
@@ -198,6 +206,11 @@ export function SandboxTerminalView({ projectId, threadId, active }: SandboxTerm
       container.replaceChildren();
     };
   }, [clearOpenTimeout, connection]);
+
+  useEffect(() => {
+    if (!connected) return;
+    return subscribeDesktopActivity(`${projectId}:${threadId}`, () => refreshDesktopActivity({ projectId, threadId }));
+  }, [connected, projectId, refreshDesktopActivity, threadId]);
 
   useEffect(() => {
     const terminal = terminalRef.current;

@@ -3,10 +3,13 @@
 import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vite-plus/test";
 
-const mocks = vi.hoisted(() => ({ getTerminalPreview: vi.fn() }));
+const mocks = vi.hoisted(() => ({ getTerminalPreview: vi.fn(), stopHeartbeat: vi.fn(), subscribeDesktopActivity: vi.fn() }));
 
 vi.mock("convex/react", () => ({ useAction: () => mocks.getTerminalPreview }));
-vi.mock("@autopr/backend/convex/_generated/api", () => ({ api: { projectActions: { getTerminalPreview: "getTerminalPreview" } } }));
+vi.mock("@autopr/backend/convex/_generated/api", () => ({
+  api: { projectActions: { getTerminalPreview: "getTerminalPreview", refreshDesktopActivity: "refreshDesktopActivity" } },
+}));
+vi.mock("./sandbox-desktop", () => ({ subscribeDesktopActivity: mocks.subscribeDesktopActivity }));
 vi.mock("next-themes", () => ({ useTheme: () => ({ resolvedTheme: "light" }) }));
 vi.mock("@xterm/addon-fit", () => ({ FitAddon: class { fit() {} } }));
 vi.mock("@xterm/xterm", () => ({
@@ -55,6 +58,7 @@ beforeEach(() => {
   vi.stubGlobal("WebSocket", FakeSocket);
   vi.stubGlobal("ResizeObserver", class { observe() {} disconnect() {} });
   mocks.getTerminalPreview.mockResolvedValue({ websocketUrl: URL });
+  mocks.subscribeDesktopActivity.mockReturnValue(mocks.stopHeartbeat);
 });
 
 afterEach(() => {
@@ -87,5 +91,20 @@ describe("SandboxTerminalView", () => {
     expect(mocks.getTerminalPreview).toHaveBeenCalledOnce();
     expect(FakeSocket.opened).toHaveLength(1);
     expect(screen.queryByText("Opening secure terminal…")).toBeNull();
+  });
+
+  it("keeps the sandbox awake while the shell is connected, even with its tab hidden", async () => {
+    const { rerender } = render(<SandboxTerminalView projectId="p1" threadId="t1" active />);
+    await waitFor(() => expect(FakeSocket.opened).toHaveLength(1));
+    expect(mocks.subscribeDesktopActivity).not.toHaveBeenCalled();
+
+    act(() => FakeSocket.opened[0]!.emit("open"));
+    expect(mocks.subscribeDesktopActivity).toHaveBeenCalledExactlyOnceWith("p1:t1", expect.any(Function));
+
+    rerender(<SandboxTerminalView projectId="p1" threadId="t1" active={false} />);
+    expect(mocks.stopHeartbeat).not.toHaveBeenCalled();
+
+    act(() => FakeSocket.opened[0]!.emit("close"));
+    expect(mocks.stopHeartbeat).toHaveBeenCalledOnce();
   });
 });

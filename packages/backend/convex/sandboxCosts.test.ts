@@ -51,10 +51,20 @@ describe("Boat sandbox costs", () => {
     expect(row().latestTotalPrice).toBe(0.5);
   });
 
-  it("finalizes a sandbox Boat no longer knows even when it was still active", async () => {
+  it("finalizes a sandbox Boat no longer knows at the total stored when the mutation runs", async () => {
     const { ctx, row } = costs({ latestTotalPrice: 0.3 });
-    await recordSuccess(ctx, { sandboxId: "sandbox-1", totalPrice: 0.3, finalize: true });
+    await recordSuccess(ctx, { sandboxId: "sandbox-1", finalize: true });
     expect(row()).toMatchObject({ status: "finalized", finalTotalPrice: 0.3 });
+  });
+
+  it("raises a total a racing sync finalized before the deletion recorded its last usage", async () => {
+    const { ctx, row } = costs({ latestTotalPrice: 0.3 });
+    await recordSuccess(ctx, { sandboxId: "sandbox-1", finalize: true });
+    const deleted = { authorId: "author-1", projectId: "project-1", sandboxId: "sandbox-1", sandboxCreatedAt: 0 };
+    await markPending(ctx, { ...deleted, latestTotalPrice: 0.45 });
+    expect(row()).toMatchObject({ status: "finalized", finalTotalPrice: 0.45, latestTotalPrice: 0.45 });
+    await markPending(ctx, { ...deleted, latestTotalPrice: 0.1 });
+    expect(row().finalTotalPrice).toBe(0.45);
   });
 
   it("retries a failed finalization with backoff and stops after the window", async () => {

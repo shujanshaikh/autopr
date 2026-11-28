@@ -171,6 +171,23 @@ describe("thread machine provisioning", () => {
     expect(copy).toHaveBeenCalledWith("sandbox-1", expect.objectContaining({ sandbox: machineHandle, workDir: "/home/user" }));
   }));
 
+  it.effect("fails a new machine whose environment could not be copied, even if an old machine had it", () => Effect.gen(function* () {
+    const { ctx, layer, copy } = setup(ok, { sandboxEnvironmentVersion: "API_KEY:1" }, {
+      project: { sandboxEnvironmentVariables: [{ envName: "API_KEY", updatedAt: 1 }] },
+      sandboxes: {
+        create: () => Effect.succeed(machineHandle),
+        connect: () => Effect.succeed({ sandbox: machineHandle, sdk: {} as never }),
+      },
+    });
+    copy.mockReturnValue(Effect.fail(new SandboxError({ reason: new SandboxProviderFailure({ message: "down" }) })) as never);
+
+    const error = yield* provision(layer).pipe(Effect.flip);
+
+    expect(error).toMatchObject({ code: "THREAD_WORKTREE_PROVISION_FAILED" });
+    expect(copy).toHaveBeenCalledOnce();
+    expect(mutationNames(ctx)).not.toContain("threads:recordThreadMachineEnvironmentInternal");
+  }));
+
   it.effect("skips the copy when the project has no environment variables", () => Effect.gen(function* () {
     const { layer, copy } = setup(ok, {}, { sandboxes: { create: () => Effect.succeed(machineHandle) } });
     yield* provision(layer);
@@ -185,6 +202,18 @@ describe("thread workspace resolution", () => {
     const error = yield* ThreadWorkspaces.use((workspaces) => workspaces.resolve(key)).pipe(Effect.provide(layer), Effect.flip);
 
     expect(error).toMatchObject({ code: "THREAD_WORKSPACE_NOT_READY" });
+  }));
+
+  it.effect("brings the environment up to date before opening a thread terminal", () => Effect.gen(function* () {
+    const { layer, copy } = setup(ok, { ...machine, worktreeStatus: "ready", headSha: "abc123", sandboxEnvironmentVersion: "API_KEY:1" }, {
+      project: { sandboxEnvironmentVariables: [{ envName: "API_KEY", updatedAt: 2 }] },
+      sandboxes: { connect: () => Effect.succeed({ sandbox: machineHandle, sdk: {} as never }) },
+    });
+
+    const directory = yield* ThreadWorkspaces.use((workspaces) => workspaces.terminalDirectory(key)).pipe(Effect.provide(layer));
+
+    expect(directory).toBe(repository);
+    expect(copy).toHaveBeenCalledWith("sandbox-1", expect.objectContaining({ sandbox: machineHandle }));
   }));
 });
 

@@ -92,7 +92,7 @@ export const listDueInternal = internalQuery({
 export const recordSyncSuccessInternal = internalMutation({
   args: {
     sandboxId: v.string(),
-    totalPrice: v.number(),
+    totalPrice: v.optional(v.number()),
     finalize: v.boolean(),
   },
   returns: v.null(),
@@ -103,10 +103,11 @@ export const recordSyncSuccessInternal = internalMutation({
       .unique();
     if (!row || row.status === "finalized") return null;
     const now = Date.now();
+    const totalPrice = args.totalPrice ?? row.latestTotalPrice ?? 0;
     await ctx.db.patch(row._id, args.finalize
       ? {
-          latestTotalPrice: args.totalPrice,
-          finalTotalPrice: args.totalPrice,
+          latestTotalPrice: totalPrice,
+          finalTotalPrice: totalPrice,
           status: "finalized",
           lastSyncedAt: now,
           finalizedAt: now,
@@ -115,7 +116,7 @@ export const recordSyncSuccessInternal = internalMutation({
           updatedAt: now,
         }
       : {
-          latestTotalPrice: args.totalPrice,
+          latestTotalPrice: totalPrice,
           lastSyncedAt: now,
           syncError: undefined,
           nextSyncAt: now + ACTIVE_SYNC_INTERVAL_MS,
@@ -190,7 +191,12 @@ export const markPendingFinalizationInternal = internalMutation({
       });
       return null;
     }
-    if (row.status === "finalized") return null;
+    if (row.status === "finalized") {
+      if (args.latestTotalPrice !== undefined && args.latestTotalPrice > (row.finalTotalPrice ?? 0)) {
+        await ctx.db.patch(row._id, { latestTotalPrice: args.latestTotalPrice, finalTotalPrice: args.latestTotalPrice, updatedAt: now });
+      }
+      return null;
+    }
     await ctx.db.patch(row._id, {
       status: "pending_finalization",
       latestTotalPrice: args.latestTotalPrice ?? row.latestTotalPrice,

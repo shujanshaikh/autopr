@@ -132,7 +132,7 @@ export class ThreadWorkspaces extends Context.Service<ThreadWorkspaces, {
       return Effect.gen(function* () {
         yield* environment.copy(projectSandboxId, { ...(yield* connect(machine)), workDir: SANDBOX_HOME });
         yield* runMutation(internal.threads.recordThreadMachineEnvironmentInternal, { threadId, sandboxId: machine.sandboxId, version });
-      }).pipe(Effect.catch((error) => Effect.logWarning("Could not bring the thread machine's environment up to date", error)));
+      });
     };
 
     const provision = Effect.fn("ThreadWorkspaces.provision")(function* (key: ThreadKey) {
@@ -236,7 +236,10 @@ export class ThreadWorkspaces extends Context.Service<ThreadWorkspaces, {
     const terminalDirectory = Effect.fn("ThreadWorkspaces.terminalDirectory")(function* (key: ThreadKey) {
       const { project, thread } = yield* worktreeContext(key);
       if (!threadOwnsMachine(thread)) return yield* repositoryPath(project);
-      return readyThreadWorktree(thread)?.worktreePath ?? (yield* notReady);
+      const ready = readyThreadWorktree(thread);
+      if (!ready || !thread.sandboxId) return yield* notReady;
+      yield* syncEnvironment(key.threadId, project, { sandboxId: thread.sandboxId }, thread.sandboxEnvironmentVersion);
+      return ready.worktreePath;
     });
 
     const cleanup = Effect.fn("ThreadWorkspaces.cleanup")(function* (key: ThreadKey) {

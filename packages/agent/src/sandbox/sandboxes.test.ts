@@ -52,10 +52,13 @@ function fakeBoat(initial: Record<string, { state: string; labels?: Record<strin
     if (method === "GET" && path === "/sandboxes/{sandboxId}") {
       const next = reads.get(id)?.shift();
       if (next) sandbox.state = next;
+      return Effect.succeed({ sandbox });
+    }
+    if (method === "GET" && path === "/sandboxes/{sandboxId}/snapshots/latest") {
       const pending = snapshotReadsLeft.get(id) ?? 0;
       snapshotReadsLeft.set(id, pending - 1);
       return Effect.map(Clock.currentTimeMillis, (now) => ({
-        sandbox: { ...sandbox, snapshotCompletedAt: new Date(pending <= 0 ? now : now - 60_000).toISOString() },
+        snapshot: { createdAt: new Date(pending <= 0 ? now : now - 60_000).toISOString() },
       }));
     }
     if (method === "POST" && path === "/sandboxes/{sandboxId}/resume") {
@@ -112,7 +115,7 @@ function fakeBoat(initial: Record<string, { state: string; labels?: Record<strin
 }
 
 describe("Sandboxes on Boat", () => {
-  it.effect("creates a sandbox without the account's environment and waits until it runs", () => {
+  it.effect("creates a private sandbox without the account's environment and waits until it runs", () => {
     const boat = fakeBoat();
     return Effect.gen(function* () {
       const sandboxes = yield* Sandboxes;
@@ -122,6 +125,7 @@ describe("Sandboxes on Boat", () => {
       expect(handle.labels).toEqual({ autoprProject: "p1" });
       expect(boat.posted("/sandboxes")[0]!.options.body).toEqual({
         noEnv: true,
+        visibility: "private",
         snapshots: true,
         ttlSeconds: 120,
         name: "autopr-widget",
@@ -232,7 +236,7 @@ describe("Sandboxes on Boat", () => {
     }).pipe(Effect.provide(boat.layer));
   });
 
-  it.effect("forks a machine only from a snapshot taken after the fork was asked for, and hosts ports", () => {
+  it.effect("forks a machine only from a snapshot started after the fork was asked for, and hosts ports", () => {
     const boat = fakeBoat({ "boat-a": { state: "idle" } });
     boat.snapshotsAfter("boat-a", 2);
     return Effect.gen(function* () {
@@ -243,7 +247,7 @@ describe("Sandboxes on Boat", () => {
       yield* advance(4_000);
       const fork = yield* Fiber.join(forking);
       assert.strictEqual(fork.id, "boat-a-fork");
-      expect(boat.posted("/sandboxes/{sandboxId}/fork")[0]!.options.body).toEqual({ noEnv: true, ttlSeconds: 120 });
+      expect(boat.posted("/sandboxes/{sandboxId}/fork")[0]!.options.body).toEqual({ noEnv: true, visibility: "private", ttlSeconds: 120 });
       assert.strictEqual(yield* sandboxes.hostPort("boat-a", 7681), "https://boat-a-7681.on.boat.dev?_token=secret");
       expect(yield* sandboxes.usage("boat-a")).toEqual({ seconds: 90, dollars: 0.0009, running: true });
     }).pipe(Effect.provide(boat.layer));

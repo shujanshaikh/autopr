@@ -202,9 +202,22 @@ export const scroll = (
     { failure: "Could not scroll" },
   );
 
+const withTextFile = Effect.fnUntraced(function* (
+  session: SandboxSession,
+  text: string,
+  command: string,
+  options: { timeoutSeconds?: number; failure: string },
+) {
+  const file = `/tmp/autopr-text-${yield* Effect.sync(() => crypto.randomUUID())}`;
+  yield* sdkCall(session.sandbox.id, () => session.sdk.files.write(file, text));
+  return yield* desktopCommand(session, `trap 'rm -f "$AUTOPR_TEXT_FILE"' EXIT\n${command}`, {
+    ...options,
+    env: { AUTOPR_TEXT_FILE: file },
+  });
+});
+
 export const typeText = (session: SandboxSession, text: string) =>
-  desktopCommand(session, 'xdotool type --clearmodifiers --delay 8 -- "$AUTOPR_TEXT"', {
-    env: { AUTOPR_TEXT: text },
+  withTextFile(session, text, 'xdotool type --clearmodifiers --delay 8 --file "$AUTOPR_TEXT_FILE"', {
     timeoutSeconds: Math.min(600, 30 + Math.ceil(text.length / 50)),
     failure: "Could not type",
   });
@@ -275,8 +288,7 @@ export const readClipboard = (session: SandboxSession) =>
   desktopCommand(session, "xclip -selection clipboard -o 2>/dev/null || true", { failure: "Could not read the clipboard" });
 
 export const writeClipboard = (session: SandboxSession, text: string) =>
-  desktopCommand(session, 'printf %s "$AUTOPR_TEXT" | xclip -selection clipboard -i >/dev/null 2>&1', {
-    env: { AUTOPR_TEXT: text },
+  withTextFile(session, text, 'xclip -selection clipboard -i "$AUTOPR_TEXT_FILE" >/dev/null 2>&1', {
     failure: "Could not write the clipboard",
   });
 
@@ -326,12 +338,13 @@ export const startRecording = Effect.fnUntraced(function* (session: SandboxSessi
 export const stopRecording = Effect.fnUntraced(function* (session: SandboxSession, recordingId: string) {
   const files = yield* recordingFiles(session, recordingId);
   const size = yield* desktopCommand(session, [
-    `test -s '${files.video}.pid'`,
-    `pid="$(cat '${files.video}.pid')"`,
-    'kill -INT "$pid" 2>/dev/null || true',
-    'for _ in $(seq 1 100); do kill -0 "$pid" 2>/dev/null || break; sleep 0.1; done',
-    'if kill -0 "$pid" 2>/dev/null; then echo "ffmpeg is still finishing the video; stop the recording again." >&2; exit 1; fi',
-    `rm -f '${files.video}.pid'`,
+    `if [ -s '${files.video}.pid' ]; then`,
+    `  pid="$(cat '${files.video}.pid')"`,
+    '  kill -INT "$pid" 2>/dev/null || true',
+    '  for _ in $(seq 1 100); do kill -0 "$pid" 2>/dev/null || break; sleep 0.1; done',
+    '  if kill -0 "$pid" 2>/dev/null; then echo "ffmpeg is still finishing the video; stop the recording again." >&2; exit 1; fi',
+    `  rm -f '${files.video}.pid'`,
+    "fi",
     `test -s '${files.video}'`,
     `stat -c %s '${files.video}'`,
   ].join("\n"), { failure: "Could not stop the recording" });
