@@ -28,8 +28,9 @@ export function NewRepositoryComposer() {
   const githubApp = branchesQuery.data?.githubApp;
   const defaultBranch = repository && branches.some((branch) => branch.name === repository.defaultBranch)
     ? repository.defaultBranch
-    : branches[0]?.name ?? repository?.defaultBranch ?? "";
-  const branch = branchChoice && branchChoice.repository === repository?.fullName ? branchChoice.branch : defaultBranch;
+    : branches[0]?.name ?? "";
+  const chosenBranch = branchChoice?.repository === repository?.fullName ? branchChoice?.branch : undefined;
+  const branch = chosenBranch && branches.some((option) => option.name === chosenBranch) ? chosenBranch : defaultBranch;
 
   const createProject = useReactMutation({
     mutationFn: async () => {
@@ -83,7 +84,7 @@ export function NewRepositoryComposer() {
                 selectedBranch={branch}
                 defaultBranch={repository.defaultBranch}
                 isLoading={branchesQuery.isPending}
-                emptyLabel={repository.defaultBranch}
+                emptyLabel="No branches available"
                 disabled={createProject.isPending}
                 onBranchChange={(next) => setBranchChoice({ repository: repository.fullName, branch: next })}
               />

@@ -56,6 +56,7 @@ export function ThreadStartPreview({ prompt, header }: { prompt: string; header?
           </div>
         </ThreadHeaderBar>
       ) : null}
+      {header ? <div aria-hidden="true" className="h-12 shrink-0 border-b border-[color:var(--project-strong-line)] bg-[color:var(--project-panel)] lg:hidden" /> : null}
       <section aria-busy="true" className="relative flex min-h-0 w-full min-w-0 flex-1 flex-col overflow-hidden">
         <div className="relative min-h-0 min-w-0 flex-1 overflow-hidden">
           <ThreadMessages

@@ -49,7 +49,9 @@ export function ProjectPicker({
   const label = activeProject?.repoFullName ?? draftRepoFullName;
   const projectNames = new Set(projects?.map((project) => project.repoFullName));
   const otherRepositories = repositoriesQuery.data?.repositories.filter((repository) => !projectNames.has(repository.fullName)) ?? [];
-  const githubDisconnected = repositoriesQuery.isError && !repositoriesQuery.data;
+  const repositoriesError = repositoriesQuery.isError && !repositoriesQuery.data
+    ? repositoriesQuery.error instanceof Error ? repositoriesQuery.error.message : "Could not load GitHub repositories."
+    : undefined;
 
   const close = () => setOpen(false);
 
@@ -123,9 +125,12 @@ export function ProjectPicker({
                 Loading GitHub repositories
               </p>
             ) : null}
+            {repositoriesError ? (
+              <p role="alert" className="px-2.5 py-2 text-[13px] text-muted-foreground">{repositoriesError}</p>
+            ) : null}
             <div className="-mx-1.5 my-1 h-px bg-border" aria-hidden="true" />
             <CommandGroup forceMount className="p-0">
-              {githubDisconnected ? (
+              {repositoriesError ? (
                 <CommandItem
                   value="Connect GitHub"
                   forceMount
@@ -135,18 +140,17 @@ export function ProjectPicker({
                   <GitHubLogo className="size-3.5" aria-hidden="true" />
                   Connect GitHub
                 </CommandItem>
-              ) : (
-                <CommandItem
-                  value="Refresh repositories"
-                  forceMount
-                  disabled={repositoriesQuery.isFetching}
-                  onSelect={() => void repositoriesQuery.refetch()}
-                  className={`${itemClassName} text-muted-foreground`}
-                >
-                  <RefreshCw className={repositoriesQuery.isFetching ? "size-3.5 animate-spin" : "size-3.5"} aria-hidden="true" />
-                  Refresh from GitHub
-                </CommandItem>
-              )}
+              ) : null}
+              <CommandItem
+                value="Refresh repositories"
+                forceMount
+                disabled={repositoriesQuery.isFetching}
+                onSelect={() => void repositoriesQuery.refetch()}
+                className={`${itemClassName} text-muted-foreground`}
+              >
+                <RefreshCw className={repositoriesQuery.isFetching ? "size-3.5 animate-spin" : "size-3.5"} aria-hidden="true" />
+                Refresh from GitHub
+              </CommandItem>
               {activeProject && onDeleteProject ? (
                 <CommandItem
                   value={`Delete ${activeProject.repoFullName}`}
