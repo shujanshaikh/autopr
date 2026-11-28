@@ -64,6 +64,7 @@ const revokeObjectUrl = (url: string | undefined) => {
 export interface AttachmentsContext {
   files: (FileUIPart & { id: string })[];
   add: (files: File[] | FileList) => void;
+  restore: (parts: FileUIPart[]) => void;
   update: (id: string, patch: Partial<FileUIPart>) => void;
   remove: (id: string) => void;
   clear: () => void;
@@ -82,7 +83,7 @@ interface PromptInputControllerProps {
 
 const PromptInputController = createContext<PromptInputControllerProps | null>(null);
 
-function usePromptInputController() {
+export function usePromptInputController() {
   const ctx = use(PromptInputController);
   if (!ctx) {
     throw new Error("Wrap your component inside <PromptInputProvider>.");
@@ -112,6 +113,17 @@ export const PromptInputProvider = ({ children }: PropsWithChildren) => {
         type: "file" as const,
         url: URL.createObjectURL(file),
       })),
+    ]);
+  }, []);
+
+  const restore = useCallback((parts: FileUIPart[]) => {
+    if (parts.length === 0) {
+      return;
+    }
+
+    setAttachmentFiles((prev) => [
+      ...prev,
+      ...parts.map((part) => ({ ...part, id: nanoid() })),
     ]);
   }, []);
 
@@ -174,9 +186,10 @@ export const PromptInputProvider = ({ children }: PropsWithChildren) => {
       files: attachmentFiles,
       openFileDialog,
       remove,
+      restore,
       update,
     }),
-    [attachmentFiles, add, remove, update, clear, openFileDialog]
+    [attachmentFiles, add, remove, restore, update, clear, openFileDialog]
   );
 
   const registerFileDialog = useCallback((open: () => void) => {

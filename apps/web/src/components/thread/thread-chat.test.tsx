@@ -4,7 +4,7 @@ import { act, cleanup, fireEvent, render, screen } from "@testing-library/react"
 import type { ChatTransportEvent, useTriggerChatTransport } from "@trigger.dev/sdk/chat/react";
 import type { Doc } from "@autopr/backend/convex/_generated/dataModel";
 import type { ChatStatus, UIMessage } from "ai";
-import type { ComponentProps, PropsWithChildren } from "react";
+import type { ComponentProps, FormEvent, KeyboardEvent, PropsWithChildren } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vite-plus/test";
 
 import type { TriggerChatTransport } from "#/lib/trigger-chat-transport";
@@ -25,6 +25,13 @@ const mocks = vi.hoisted(() => ({
   sessionTransport: { stopGeneration: vi.fn().mockResolvedValue(undefined) },
   getAccessToken: vi.fn().mockResolvedValue("test-token"),
   mutation: vi.fn(),
+  composerText: "Follow up",
+  composerFiles: [] as unknown[],
+  resolveImages: vi.fn(async (files: unknown[]) => files),
+  composer: {
+    textInput: { value: "", setInput: vi.fn(), clear: vi.fn() },
+    attachments: { restore: vi.fn() },
+  },
   pullRequestChecks: { data: undefined as undefined | { headSha: string; truncated: boolean; checks: Array<{ id: string; name: string; status: "success" | "failure" | "pending" | "neutral"; description: string; url: string | null }> } },
 }));
 
@@ -72,20 +79,39 @@ vi.mock("./thread-sub-agent-activity", () => ({
 }));
 vi.mock("#/components/agent-model-picker", () => ({ AgentModelPicker: () => null }));
 vi.mock("./prompt-image-uploads", () => ({
-  usePromptImageUploadManager: () => ({}),
+  usePromptImageUploadManager: () => ({ resolveMessageImages: mocks.resolveImages }),
   PromptImageAttachments: () => null,
   PromptAddMenu: () => null,
 }));
 vi.mock("#/components/ai-elements/prompt-input", () => {
   const Container = ({ children }: PropsWithChildren) => <div>{children}</div>;
   return {
-    PromptInput: Container,
+    PromptInput: ({ children, onSubmit }: PropsWithChildren<{ onSubmit: (message: { text: string; files: unknown[] }, event: FormEvent<HTMLFormElement>) => unknown }>) => (
+      <form
+        onSubmit={(event) => {
+          event.preventDefault();
+          void onSubmit({ text: mocks.composerText, files: mocks.composerFiles }, event);
+        }}
+      >
+        {children}
+        <button type="submit">Composer submit</button>
+      </form>
+    ),
+    usePromptInputController: () => mocks.composer,
     PromptInputProvider: Container,
     PromptInputBody: Container,
     PromptInputFooter: Container,
     PromptInputHeader: Container,
     PromptInputTools: Container,
-    PromptInputTextarea: () => null,
+    PromptInputTextarea: ({ onKeyDown }: { onKeyDown: (event: KeyboardEvent<HTMLTextAreaElement>) => void }) => (
+      <textarea
+        aria-label="Composer"
+        onKeyDown={(event) => {
+          onKeyDown(event);
+          if (event.key === "Enter" && !event.shiftKey && !event.defaultPrevented) event.currentTarget.form?.requestSubmit();
+        }}
+      />
+    ),
     PromptInputSubmit: ({ onStop }: { onStop: () => void }) => <button onClick={onStop}>Stop</button>,
   };
 });
@@ -115,6 +141,9 @@ function expectRunStart(timestamp: number | "idle") {
 beforeEach(() => {
   mocks.chat.status = "ready";
   mocks.chat.messages = [];
+  mocks.composerText = "Follow up";
+  mocks.composerFiles = [];
+  mocks.chat.sendMessage = vi.fn().mockResolvedValue(undefined);
   mocks.pullRequestChecks.data = undefined;
   vi.spyOn(Date, "now").mockReturnValue(10_000);
   vi.stubGlobal("matchMedia", () => ({
@@ -349,5 +378,195 @@ describe("ThreadChat run timer lifecycle", () => {
     };
     rerender(<ThreadChat {...props} thread={threadWithPendingCi} />);
     expect(screen.queryByText("CI failed on PR #42")).toBeNull();
+  });
+});
+
+describe("ThreadChat follow-ups while the agent runs", () => {
+  const composer = () => screen.getByLabelText("Composer");
+  const pressEnter = (init: { metaKey?: boolean; ctrlKey?: boolean; altKey?: boolean } = {}) =>
+    act(async () => { fireEvent.keyDown(composer(), { key: "Enter", ...init }); });
+  const queuedText = () => screen.getByRole("region", { name: "Queued messages" }).textContent;
+
+  it("queues Enter and Alt+Enter while the agent works and sends them in order as runs end", async () => {
+    mocks.chat.status = "streaming";
+    let finishFirst = () => {};
+    mocks.chat.sendMessage = vi.fn()
+      .mockImplementationOnce(() => new Promise<void>((resolve) => { finishFirst = resolve; }))
+      .mockResolvedValue(undefined);
+    const { rerender } = render(<ThreadChat {...props} />);
+
+    mocks.composerText = "First";
+    await pressEnter();
+    mocks.composerText = "Second";
+    await pressEnter({ altKey: true });
+    expect(mocks.chat.sendMessage).not.toHaveBeenCalled();
+    expect(mocks.chat.stop).not.toHaveBeenCalled();
+    expect(queuedText()).toContain("First");
+    expect(queuedText()).toContain("Second");
+
+    mocks.chat.status = "ready";
+    await act(async () => rerender(<ThreadChat {...props} />));
+    expect(mocks.chat.sendMessage).toHaveBeenCalledExactlyOnceWith({ text: "First" });
+    expect(queuedText()).not.toContain("First");
+
+    mocks.chat.status = "ready";
+    await act(async () => rerender(<ThreadChat {...props} />));
+    expect(mocks.chat.sendMessage).toHaveBeenCalledOnce();
+
+    await act(async () => finishFirst());
+    expect(mocks.chat.sendMessage).toHaveBeenLastCalledWith({ text: "Second" });
+    expect(screen.queryByRole("region", { name: "Queued messages" })).toBeNull();
+  });
+
+  it("waits for a server-side run before sending a queued follow-up", async () => {
+    const { rerender } = render(<ThreadChat {...props} currentRunId="autopilot-run" />);
+
+    await pressEnter();
+    expect(mocks.chat.sendMessage).not.toHaveBeenCalled();
+    expect(queuedText()).toContain("Follow up");
+
+    await act(async () => rerender(<ThreadChat {...props} />));
+    expect(mocks.chat.sendMessage).toHaveBeenCalledExactlyOnceWith({ text: "Follow up" });
+  });
+
+  it("interrupts with Ctrl/Cmd+Enter and sends the message ahead of the queue", async () => {
+    mocks.chat.status = "streaming";
+    const { rerender } = render(<ThreadChat {...props} />);
+    mocks.composerText = "Later";
+    await pressEnter();
+
+    mocks.composerText = "Stop and do this";
+    await pressEnter({ metaKey: true });
+    expect(mocks.chat.stop).toHaveBeenCalledOnce();
+
+    mocks.chat.status = "ready";
+    await act(async () => rerender(<ThreadChat {...props} />));
+    expect(mocks.chat.sendMessage.mock.calls).toEqual([[{ text: "Stop and do this" }], [{ text: "Later" }]]);
+  });
+
+  it("does not stop the agent when Ctrl/Cmd+Enter has nothing to send", async () => {
+    mocks.chat.status = "streaming";
+    render(<ThreadChat {...props} />);
+    mocks.composerText = "  ";
+    await pressEnter({ ctrlKey: true });
+    expect(mocks.chat.stop).not.toHaveBeenCalled();
+    expect(screen.queryByRole("region", { name: "Queued messages" })).toBeNull();
+  });
+
+  it("sends a queued message now, discards one, and returns one to the composer", async () => {
+    mocks.chat.status = "streaming";
+    const { rerender } = render(<ThreadChat {...props} />);
+    for (const text of ["First", "Second", "Third"]) {
+      mocks.composerText = text;
+      await pressEnter();
+    }
+
+    const [, discardSecond] = screen.getAllByRole("button", { name: "Discard queued message" });
+    fireEvent.click(discardSecond!);
+    const [, editThird] = screen.getAllByRole("button", { name: "Edit queued message" });
+    fireEvent.click(editThird!);
+    expect(mocks.composer.textInput.setInput).toHaveBeenCalledWith("Third");
+    expect(mocks.composer.attachments.restore).toHaveBeenCalledWith([]);
+
+    fireEvent.click(screen.getByRole("button", { name: "Send queued message now" }));
+    expect(mocks.chat.stop).toHaveBeenCalledOnce();
+
+    mocks.chat.status = "ready";
+    await act(async () => rerender(<ThreadChat {...props} />));
+    expect(mocks.chat.sendMessage).toHaveBeenCalledExactlyOnceWith({ text: "First" });
+    expect(screen.queryByRole("region", { name: "Queued messages" })).toBeNull();
+  });
+
+  it("keeps a queued message that could not be prepared and retries it on Send now", async () => {
+    mocks.chat.status = "streaming";
+    const image = { type: "file", mediaType: "image/png", url: "data:image/png;base64,AA==" };
+    mocks.composerFiles = [image];
+    mocks.resolveImages.mockRejectedValueOnce(new Error("Image upload failed."));
+    const { rerender } = render(<ThreadChat {...props} />);
+    await pressEnter();
+
+    mocks.chat.status = "ready";
+    await act(async () => rerender(<ThreadChat {...props} />));
+    expect(mocks.chat.sendMessage).not.toHaveBeenCalled();
+    expect(queuedText()).toContain("Couldn't send");
+
+    await act(async () => fireEvent.click(screen.getByRole("button", { name: "Send queued message now" })));
+    expect(mocks.chat.sendMessage).toHaveBeenCalledExactlyOnceWith({ text: "Follow up", files: [image] });
+    expect(screen.queryByRole("region", { name: "Queued messages" })).toBeNull();
+  });
+
+  it("holds queued messages after a failed run instead of sending them into the same failure", async () => {
+    mocks.chat.status = "streaming";
+    const { rerender } = render(<ThreadChat {...props} />);
+    await pressEnter();
+
+    mocks.chat.status = "error";
+    await act(async () => rerender(<ThreadChat {...props} />));
+    expect(mocks.chat.sendMessage).not.toHaveBeenCalled();
+    expect(queuedText()).toContain("The last run failed");
+
+    fireEvent.click(screen.getByRole("button", { name: "Send queued message now" }));
+    expect(mocks.chat.clearError).toHaveBeenCalled();
+    mocks.chat.status = "ready";
+    await act(async () => rerender(<ThreadChat {...props} />));
+    expect(mocks.chat.sendMessage).toHaveBeenCalledExactlyOnceWith({ text: "Follow up" });
+  });
+
+  it("lets an interrupt overtake a message whose images are still uploading", async () => {
+    const image = { type: "file", mediaType: "image/png", url: "data:image/png;base64,AA==" };
+    let finishUpload = (_files: unknown[]) => {};
+    mocks.resolveImages.mockImplementationOnce(() => new Promise((resolve) => { finishUpload = resolve; }));
+    render(<ThreadChat {...props} />);
+
+    mocks.composerText = "With screenshot";
+    mocks.composerFiles = [image];
+    await pressEnter();
+    expect(mocks.resolveImages).toHaveBeenCalledOnce();
+
+    mocks.composerText = "Urgent";
+    mocks.composerFiles = [];
+    await pressEnter({ metaKey: true });
+    expect(mocks.chat.stop).not.toHaveBeenCalled();
+
+    await act(async () => finishUpload([image]));
+    expect(mocks.chat.sendMessage.mock.calls).toEqual([[{ text: "Urgent" }], [{ text: "With screenshot", files: [image] }]]);
+  });
+
+  it("keeps a queued message when another client starts a run while its images upload", async () => {
+    const image = { type: "file", mediaType: "image/png", url: "data:image/png;base64,AA==" };
+    let finishUpload = (_files: unknown[]) => {};
+    mocks.resolveImages.mockImplementationOnce(() => new Promise((resolve) => { finishUpload = resolve; }));
+    const { rerender } = render(<ThreadChat {...props} />);
+    mocks.composerFiles = [image];
+    await pressEnter();
+
+    rerender(<ThreadChat {...props} currentRunId="autopilot-run" />);
+    await act(async () => finishUpload([image]));
+    expect(mocks.chat.sendMessage).not.toHaveBeenCalled();
+    expect(queuedText()).toContain("Follow up");
+
+    await act(async () => rerender(<ThreadChat {...props} />));
+    expect(mocks.chat.sendMessage).toHaveBeenCalledExactlyOnceWith({ text: "Follow up", files: [image] });
+  });
+
+  it("does not send a queued message that was edited while its images uploaded", async () => {
+    const image = { type: "file", mediaType: "image/png", url: "data:image/png;base64,AA==" };
+    let finishUpload = (_files: unknown[]) => {};
+    mocks.resolveImages.mockImplementationOnce(() => new Promise((resolve) => { finishUpload = resolve; }));
+    render(<ThreadChat {...props} />);
+    mocks.composerFiles = [image];
+    await pressEnter();
+
+    fireEvent.click(screen.getByRole("button", { name: "Edit queued message" }));
+    await act(async () => finishUpload([image]));
+    expect(mocks.chat.sendMessage).not.toHaveBeenCalled();
+    expect(mocks.composer.attachments.restore).toHaveBeenCalledWith([image]);
+  });
+
+  it("sends immediately in every mode when the agent is idle", async () => {
+    render(<ThreadChat {...props} />);
+    await pressEnter({ ctrlKey: true });
+    expect(mocks.chat.stop).not.toHaveBeenCalled();
+    expect(mocks.chat.sendMessage).toHaveBeenCalledExactlyOnceWith({ text: "Follow up" });
   });
 });
