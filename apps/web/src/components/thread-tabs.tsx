@@ -1,6 +1,6 @@
 import { cn } from "@autopr/ui/lib/utils";
 import { useMatchRoute, useNavigate } from "@tanstack/react-router";
-import { Loader2, MessageSquare, Plus, SquarePen, X } from "lucide-react";
+import { MessageSquare, Plus, SquarePen, X } from "lucide-react";
 import { useEffect, useMemo, useState } from "react";
 
 import type { WorkspaceProject, WorkspaceThread } from "#/components/workspace-sidebar";
@@ -110,11 +110,12 @@ export function ThreadTabs({
             >
               <span className="sr-only">{title}</span>
             </button>
-            {thread?.isLive ? (
-              <Loader2 className="pointer-events-none relative size-3.5 shrink-0 animate-spin opacity-70" aria-hidden="true" />
-            ) : (
-              <MessageSquare className="pointer-events-none relative size-3.5 shrink-0 opacity-70" aria-hidden="true" />
-            )}
+            <span className="pointer-events-none relative shrink-0">
+              <MessageSquare className="size-3.5 opacity-70" aria-hidden="true" />
+              {thread?.isLive ? (
+                <span className="absolute -right-0.5 -top-0.5 size-1.5 rounded-full bg-[color:var(--framer-success)]" aria-label="Working" />
+              ) : null}
+            </span>
             <span className="pointer-events-none relative min-w-0 flex-1 truncate">{title}</span>
             <button
               type="button"

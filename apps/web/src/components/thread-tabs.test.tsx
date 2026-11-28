@@ -40,6 +40,14 @@ describe("ThreadTabs", () => {
     expect(JSON.parse(window.localStorage.getItem("autopr.threadTabs") ?? "[]")).toHaveLength(2);
   });
 
+  it("marks a working thread with a static dot instead of an animation", () => {
+    const live = [{ ...threads[0], isLive: true }, threads[1]] as unknown as NonNullable<TabsProps["threads"]>;
+    const { container } = render(<ThreadTabs projects={projects} threads={live} activeProjectId="p1" activeThreadId="a" />);
+
+    expect(screen.getByLabelText("Working")).toBeTruthy();
+    expect(container.querySelector(".animate-spin")).toBeNull();
+  });
+
   it("closing the active tab moves to its neighbour, and the last one to a new thread", () => {
     const { rerender } = render(<ThreadTabs projects={projects} threads={threads} activeProjectId="p1" activeThreadId="a" />);
     rerender(<ThreadTabs projects={projects} threads={threads} activeProjectId="p1" activeThreadId="b" />);
