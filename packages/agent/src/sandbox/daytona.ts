@@ -3,6 +3,7 @@ import {
   DaytonaNotFoundError,
   DaytonaRateLimitError,
   DaytonaTimeoutError,
+  SandboxClass,
   type Sandbox as NativeDaytonaSandbox,
 } from "@daytona/sdk";
 import { daytona } from "@opencoredev/sandbox-sdk/daytona";
@@ -139,6 +140,7 @@ function daytonaHandle(sandbox: NativeDaytonaSandbox): SandboxHandle {
     labels: sandbox.labels ?? {},
     desktop: daytonaDesktop(sandbox),
     nativeShell: daytonaShell(sandbox),
+    keepAlive: daytonaCall(sandbox.id, () => sandbox.refreshActivity()),
     attach: Effect.suspend(() => attachNativeSandbox("daytona", daytona(), sandbox.id)),
   };
 }
@@ -173,10 +175,14 @@ export class DaytonaSandboxes extends Context.Service<DaytonaSandboxes, SandboxD
 
     const get = (sandboxId: string) => withClient(sandboxId, (client) => client.get(sandboxId));
 
-    const ensureAutoArchiveInterval = (sandbox: NativeDaytonaSandbox) =>
-      sandbox.autoArchiveInterval === SANDBOX_AUTO_ARCHIVE_INTERVAL_MINUTES
-        ? Effect.void
-        : daytonaCall(sandbox.id, () => sandbox.setAutoArchiveInterval(SANDBOX_AUTO_ARCHIVE_INTERVAL_MINUTES));
+    const ensureIdleIntervals = Effect.fnUntraced(function* (sandbox: NativeDaytonaSandbox) {
+      if (sandbox.autoStopInterval !== SANDBOX_IDLE_MINUTES) {
+        yield* daytonaCall(sandbox.id, () => sandbox.setAutostopInterval(SANDBOX_IDLE_MINUTES));
+      }
+      if (sandbox.autoArchiveInterval !== SANDBOX_AUTO_ARCHIVE_INTERVAL_MINUTES) {
+        yield* daytonaCall(sandbox.id, () => sandbox.setAutoArchiveInterval(SANDBOX_AUTO_ARCHIVE_INTERVAL_MINUTES));
+      }
+    });
 
     const ensureNetworkPolicy = Effect.fnUntraced(function* (sandbox: NativeDaytonaSandbox) {
       if ((sandbox.domainAllowList?.trim() ?? "") === domainAllowList) return;
@@ -198,7 +204,7 @@ export class DaytonaSandboxes extends Context.Service<DaytonaSandboxes, SandboxD
       const deadline = (yield* Clock.currentTimeMillis) + SANDBOX_START_TIMEOUT_SECONDS * 1_000;
       return yield* Effect.gen(function* () {
         const sandbox = yield* get(sandboxId);
-        yield* ensureAutoArchiveInterval(sandbox);
+        yield* ensureIdleIntervals(sandbox);
         yield* ensureNetworkPolicy(sandbox);
         if (sandbox.state && sandbox.state !== "started") {
           const timeout = yield* secondsUntil(deadline);
@@ -272,8 +278,23 @@ export class DaytonaSandboxes extends Context.Service<DaytonaSandboxes, SandboxD
       );
     });
 
+    const fork = Effect.fn("DaytonaSandboxes.fork")(function* ({ sandboxId }: SandboxTarget) {
+      const { sandbox } = yield* Cache.get(started, sandboxId);
+      const source = sandbox.snapshot;
+      if (!source) return Option.none();
+      const { sandboxClass } = yield* withClient(sandboxId, (client) => client.snapshot.get(source));
+      if (sandboxClass !== SandboxClass.LINUX_VM) return Option.none();
+      const name = `autopr-fork-${yield* Effect.sync(() => crypto.randomUUID())}`;
+      return yield* Effect.gen(function* () {
+        const forked = yield* daytonaCall(sandboxId, () => sandbox.fork({ name }, SANDBOX_START_TIMEOUT_SECONDS));
+        yield* daytonaCall(forked.id, () => forked.setAutoDeleteInterval(0));
+        return Option.some(daytonaHandle(forked));
+      }).pipe(Effect.onError(() => remove({ provider: "daytona", sandboxId: name }).pipe(Effect.ignore)));
+    });
+
     return DaytonaSandboxes.of({
       create,
+      fork,
       start: ({ sandboxId }) =>
         Cache.get(started, sandboxId).pipe(Effect.map(({ handle }) => handle), Effect.withSpan("DaytonaSandboxes.start")),
       startNative: ({ sandboxId }) =>

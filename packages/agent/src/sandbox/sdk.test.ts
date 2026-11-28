@@ -96,7 +96,7 @@ describe("Sandbox SDK on E2B", () => {
     expect(parsed.status).toBe(0);
     expect(parsed.stdout).toBe(command);
     expect(input.command).toMatch(/^runuser -u e2b -- bash -lc /);
-    expect(sdk.setTimeout).toHaveBeenCalledWith(900_000);
+    expect(sdk.setTimeout).toHaveBeenCalledWith(120_000);
 
     sdk.files.read.mockResolvedValue('{"TOKEN":"rotated-token"}');
     yield* Effect.promise(() => sandbox.run("echo ok", { cwd: "/home/autopr/repo" }));

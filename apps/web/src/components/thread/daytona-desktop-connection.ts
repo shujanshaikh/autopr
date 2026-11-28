@@ -2,7 +2,7 @@ import { api } from "@autopr/backend/convex/_generated/api";
 import { useAction } from "convex/react";
 import { useCallback, useMemo, useSyncExternalStore } from "react";
 
-export const DESKTOP_PREVIEW_HEARTBEAT_MS = 5 * 60 * 1_000;
+export const DESKTOP_PREVIEW_HEARTBEAT_MS = 60 * 1_000;
 const DESKTOP_PREVIEW_REFRESH_MARGIN_MS = 30_000;
 
 const DESKTOP_PREVIEW_RETRY_DELAYS_MS = [250, 500, 1_000] as const;

@@ -2,7 +2,7 @@ import { sandboxProviders } from "@autopr/config/sandbox-providers";
 import { api } from "@autopr/backend/convex/_generated/api";
 import { chat } from "@trigger.dev/sdk/ai";
 import { streamText, type UIMessage } from "ai";
-import { Effect, Schema } from "effect";
+import { Effect, Exit, Schema, Scope } from "effect";
 import { z } from "zod";
 
 import { revokeAgentModelGrant } from "#/lib/agent-auth-runtime-server";
@@ -30,6 +30,14 @@ import { AgentConvex } from "#/trigger/convex";
 import { WorkerRuntime } from "#/trigger/runtime";
 
 const turnToolsBySet = new WeakMap<object, AgentTurnTools>();
+const turnScopes = new Map<string, Scope.Closeable>();
+
+const closeTurnScope = (chatId: string, only?: Scope.Closeable) => Effect.suspend(() => {
+  const scope = turnScopes.get(chatId);
+  if (!scope || (only && scope !== only)) return Effect.void;
+  turnScopes.delete(chatId);
+  return Scope.close(scope, Exit.void);
+});
 
 export class AgentChatContextError extends Schema.TaggedError<AgentChatContextError>()("AgentChatContextError", {
   message: Schema.String,
@@ -182,6 +190,7 @@ export const agentChatTask = chat.agent({
     runId,
     stopped,
   }) => WorkerRuntime.runPromise(Effect.gen(function* () {
+    yield* closeTurnScope(chatId);
     const trusted = yield* requireClientData(clientData, chatId);
     const persistedResponse: UIMessage | undefined = responseMessage
       ? {
@@ -212,13 +221,27 @@ export const agentChatTask = chat.agent({
     if (!turnTools) {
       return yield* new AgentChatContextError({ message: "The sub-agent runtime is unavailable for this chat turn." });
     }
+    yield* closeTurnScope(chatId);
+    const scope = yield* Scope.make();
+    turnScopes.set(chatId, scope);
+    signal.addEventListener("abort", () => {
+      void WorkerRuntime.runPromise(closeTurnScope(chatId, scope));
+    }, { once: true });
+    const convex = yield* AgentConvex;
     const turn = yield* makeAgentTurn({
       context: trusted,
       turnTools,
       transport: "session",
       messages,
       signal,
-    });
+      onSandboxReady: convex.action(api.threads.markSandboxAwakeFromAgent, {
+        threadId: chatId,
+        persistenceToken: trusted.persistenceToken,
+      }).pipe(Effect.catch((error) => Effect.logWarning("Could not record that the sandbox is awake", error))),
+    }).pipe(
+      Scope.provide(scope),
+      Effect.onExit((exit) => Exit.isSuccess(exit) ? Effect.void : closeTurnScope(chatId, scope)),
+    );
 
     return streamText({
       ...chat.toStreamTextOptions({ tools }),

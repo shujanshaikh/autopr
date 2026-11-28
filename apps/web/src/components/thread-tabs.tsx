@@ -1,0 +1,152 @@
+import { cn } from "@autopr/ui/lib/utils";
+import { useMatchRoute, useNavigate } from "@tanstack/react-router";
+import { MessageSquare, Plus, SquarePen, X } from "lucide-react";
+import { useEffect, useMemo, useState } from "react";
+
+import type { WorkspaceProject, WorkspaceThread } from "#/components/workspace-sidebar";
+import {
+  knownThreadTabs,
+  parseThreadTabs,
+  THREAD_TABS_STORAGE_KEY,
+  type ThreadTab,
+  withoutThreadTab,
+  withThreadTab,
+} from "#/lib/thread-tabs";
+import { resolveNewThreadProjectId } from "#/lib/workspace-sidebar";
+
+function readStoredTabs() {
+  try {
+    return parseThreadTabs(window.localStorage.getItem(THREAD_TABS_STORAGE_KEY));
+  } catch {
+    return [];
+  }
+}
+
+function storeTabs(tabs: readonly ThreadTab[]) {
+  try {
+    window.localStorage.setItem(THREAD_TABS_STORAGE_KEY, JSON.stringify(tabs));
+  } catch {
+    return;
+  }
+}
+
+const tabClassName = "group/tab relative flex h-8 min-w-0 max-w-[220px] flex-1 basis-[180px] items-center gap-2 rounded-[8px] border pl-2.5 pr-1.5 text-[13px] transition-colors";
+const activeTabClassName = "border-[color:var(--project-strong-line)] bg-[color:var(--project-panel-soft)] text-foreground";
+const idleTabClassName = "border-transparent bg-[color:var(--project-panel-soft)]/55 text-muted-foreground hover:bg-[color:var(--project-panel-soft)] hover:text-foreground";
+
+export function ThreadTabs({
+  projects,
+  threads,
+  activeProjectId,
+  activeThreadId,
+}: {
+  projects: WorkspaceProject[] | undefined;
+  threads: WorkspaceThread[] | undefined;
+  activeProjectId?: string;
+  activeThreadId?: string;
+}) {
+  const navigate = useNavigate();
+  const matchRoute = useMatchRoute();
+  const [tabs, setTabs] = useState<readonly ThreadTab[]>(readStoredTabs);
+  const threadsById = useMemo(() => new Map((threads ?? []).map((thread) => [thread.threadId, thread] as const)), [threads]);
+
+  const updateTabs = (next: readonly ThreadTab[]) => {
+    setTabs(next);
+    storeTabs(next);
+  };
+
+  useEffect(() => {
+    if (!activeProjectId || !activeThreadId) return;
+    setTabs((current) => {
+      const next = withThreadTab(current, { projectId: activeProjectId, threadId: activeThreadId });
+      if (next !== current) storeTabs(next);
+      return next;
+    });
+  }, [activeProjectId, activeThreadId]);
+
+  useEffect(() => {
+    if (!threads) return;
+    const ids = new Set(threads.map((thread) => thread.threadId));
+    setTabs((current) => {
+      const next = knownThreadTabs(current, ids);
+      if (next !== current) storeTabs(next);
+      return next;
+    });
+  }, [threads]);
+
+  const newThreadProjectId = resolveNewThreadProjectId(projects ?? [], { activeProjectId });
+  const openNewThread = () => {
+    if (newThreadProjectId) void navigate({ to: "/project/$projectId", params: { projectId: newThreadProjectId } });
+  };
+  const openTab = (tab: ThreadTab) =>
+    void navigate({ to: "/project/$projectId/thread/$threadId", params: { projectId: tab.projectId, threadId: tab.threadId } });
+  const closeTab = (tab: ThreadTab) => {
+    const { tabs: next, neighbor } = withoutThreadTab(tabs, tab.threadId);
+    updateTabs(next);
+    if (tab.threadId !== activeThreadId) return;
+    if (neighbor) openTab(neighbor);
+    else void navigate({ to: "/project/$projectId", params: { projectId: tab.projectId } });
+  };
+
+  const showNewThreadTab = Boolean(matchRoute({ to: "/project/$projectId" }));
+
+  return (
+    <nav
+      aria-label="Open threads"
+      className="hidden h-12 shrink-0 items-center gap-1.5 overflow-x-auto border-b border-[color:var(--project-strong-line)] bg-[color:var(--project-bg)] px-2 [scrollbar-width:none] md:flex"
+    >
+      {tabs.map((tab) => {
+        const thread = threadsById.get(tab.threadId);
+        const active = tab.threadId === activeThreadId;
+        const title = thread?.title ?? "Untitled thread";
+        return (
+          <div key={tab.threadId} className={cn(tabClassName, active ? activeTabClassName : idleTabClassName)}>
+            <button
+              type="button"
+              onClick={() => openTab(tab)}
+              aria-current={active ? "page" : undefined}
+              title={title}
+              className="absolute inset-0 rounded-[8px] outline-none focus-visible:ring-1 focus-visible:ring-[color:var(--cohere-form-focus)]"
+            >
+              <span className="sr-only">{title}</span>
+            </button>
+            <span className="pointer-events-none relative shrink-0">
+              <MessageSquare className="size-3.5 opacity-70" aria-hidden="true" />
+              {thread?.isLive ? (
+                <span className="absolute -right-0.5 -top-0.5 size-1.5 rounded-full bg-[color:var(--framer-success)]" aria-label="Working" />
+              ) : null}
+            </span>
+            <span className="pointer-events-none relative min-w-0 flex-1 truncate">{title}</span>
+            <button
+              type="button"
+              onClick={() => closeTab(tab)}
+              aria-label={`Close ${title}`}
+              className={cn(
+                "relative inline-flex size-5 shrink-0 items-center justify-center rounded-[4px] text-muted-foreground transition hover:bg-[color:var(--project-panel)] hover:text-foreground focus-visible:opacity-100",
+                active ? "opacity-100" : "opacity-0 group-hover/tab:opacity-100",
+              )}
+            >
+              <X className="size-3" aria-hidden="true" />
+            </button>
+          </div>
+        );
+      })}
+      {showNewThreadTab ? (
+        <div aria-current="page" className={cn(tabClassName, activeTabClassName)}>
+          <SquarePen className="size-3.5 shrink-0 opacity-80" aria-hidden="true" />
+          <span className="min-w-0 flex-1 truncate">New thread</span>
+        </div>
+      ) : null}
+      <button
+        type="button"
+        onClick={openNewThread}
+        disabled={!newThreadProjectId}
+        aria-label="New thread tab"
+        title="New thread"
+        className="inline-flex size-8 shrink-0 items-center justify-center rounded-[8px] text-muted-foreground transition hover:bg-[color:var(--project-selected)] hover:text-foreground disabled:opacity-35"
+      >
+        <Plus className="size-4" aria-hidden="true" />
+      </button>
+    </nav>
+  );
+}
