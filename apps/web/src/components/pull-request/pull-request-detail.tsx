@@ -150,7 +150,6 @@ function Reviews({ detail, projectId }: { detail: GithubPullRequestDetail; proje
           href={review.url}
           target="_blank"
           rel="noreferrer"
-          title={requested.has(review.actor.login.toLowerCase()) ? "Review requested again" : undefined}
           className="inline-flex min-w-0 items-center gap-1.5 hover:underline"
         >
           <Actor actor={review.actor} />
@@ -158,6 +157,7 @@ function Reviews({ detail, projectId }: { detail: GithubPullRequestDetail; proje
             {review.state === "approved" ? <Check className="size-3" aria-hidden="true" /> : null}
             {reviewDecisionLabel(review.state)}
           </span>
+          {requested.has(review.actor.login.toLowerCase()) ? <span className="text-muted-foreground">· Review requested again</span> : null}
         </a>
       ))}
       {awaiting.map((actor) => (

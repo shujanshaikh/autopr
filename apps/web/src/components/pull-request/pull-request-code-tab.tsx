@@ -6,7 +6,7 @@ import {
 } from "@autopr/ui/components/dropdown-menu";
 import { Skeleton } from "@autopr/ui/components/skeleton";
 import { cn } from "@autopr/ui/lib/utils";
-import { Check, CheckCheck, ChevronDown, Columns2, List, RefreshCw, TextWrap } from "lucide-react";
+import { Check, CheckCheck, ChevronDown, Columns2, ExternalLink, List, RefreshCw, TextWrap } from "lucide-react";
 import { useMemo, useState } from "react";
 
 import { usePierreDiffPreferences } from "#/components/ai-elements/pierre-diff-view";
@@ -114,6 +114,17 @@ export function PullRequestCodeTab({ projectId, number, headSha }: { projectId: 
           <TextWrap className="size-3.5" aria-hidden="true" />
         </button>
       </div>
+      {files.some((file) => !file.patch) ? (
+        <div className="flex shrink-0 flex-wrap items-center gap-x-3 gap-y-1 border-b border-border/70 px-3 py-1.5 text-[11px] text-muted-foreground">
+          <span>No inline diff from GitHub:</span>
+          {files.filter((file) => !file.patch).map((file) => (
+            <a key={file.filename} href={file.blobUrl} target="_blank" rel="noreferrer" className="inline-flex min-w-0 items-center gap-1 font-mono text-foreground hover:underline" title={`Open ${file.filename} on GitHub`}>
+              <span className="truncate">{pathParts(file.filename).name}</span>
+              <ExternalLink className="size-3 shrink-0" aria-hidden="true" />
+            </a>
+          ))}
+        </div>
+      ) : null}
       <ThreadDiffCodeView
         entries={entries}
         threadId={`pull:${projectId}:${number}:${headSha}`}
