@@ -1,10 +1,9 @@
 import "@tanstack/react-start/server-only";
 
-import { CuaGateway, FileWriteLocks, makeSandboxTools } from "@autopr/agent";
 import { api } from "@autopr/backend/convex/_generated/api";
 import { isCurrentReviewClaim, parsePullRequestKey } from "@autopr/backend/convex/lib/autopilot";
-import { isStepCount, streamText, type ToolSet } from "ai";
-import { Cause, Effect, Layer, Option, type Redacted } from "effect";
+import { isStepCount, streamText, tool, type ToolSet } from "ai";
+import { Cause, Effect, Option, type Redacted, Schema } from "effect";
 
 import { createAgentModelOptions } from "#/lib/agent-auth-server";
 import {
@@ -13,7 +12,6 @@ import {
   createAgentResponsesModel,
   revokeAgentModelGrant,
 } from "#/lib/agent-auth-runtime-server";
-import { readySandbox, resolveThreadWorkspace } from "#/lib/api-route-server";
 import { authorizeAutopilotPullRequest } from "#/lib/autopilot-pull-request";
 import { triggerAutopilotForThread } from "#/lib/autopilot-trigger";
 import { ConvexServer } from "#/lib/convex-server";
@@ -21,16 +19,24 @@ import { GithubApi } from "#/lib/github-api";
 import { GithubApp } from "#/lib/github-oauth-server";
 import {
   buildPullRequestDiff,
+  numberedFilePage,
   parsePullRequestReview,
   PR_REVIEW_SYSTEM_PROMPT,
   pullRequestReviewOutcome,
   pullRequestReviewPrompt,
 } from "#/lib/pr-review-agent";
 import { resolveThreadModelRequest } from "#/lib/thread-agent-settings";
-import { AGENT_TASK_ID, threadSandboxCacheKey } from "#/lib/trigger-agent-contract";
+import { AGENT_TASK_ID } from "#/lib/trigger-agent-contract";
 import type { PullRequestReviewPayload } from "#/trigger/pr-review";
 
 const MAX_REVIEW_STEPS = 30;
+
+const ReadFileInput = Schema.Struct({
+  path: Schema.String,
+  offset: Schema.optional(Schema.Number),
+});
+const readFileInputSchema = Schema.toStandardSchemaV1(Schema.toStandardJSONSchemaV1(ReadFileInput));
+const readFailure = (error: unknown) => error instanceof Error ? error.message : "could not read the file";
 
 export interface PullRequestReviewRequest {
   readonly threadId: string;
@@ -74,15 +80,19 @@ const reviewOnce = Effect.fn("pullRequestReview.run")(function* (request: PullRe
     return "failed" as const;
   }
 
-  const sandbox = yield* readySandbox(project);
-  const workspace = yield* resolveThreadWorkspace(project.projectId, thread);
-  const sandboxTools = yield* makeSandboxTools({
-    provider: sandbox.sandboxProvider,
-    sandboxId: sandbox.sandboxId,
-    cacheKey: threadSandboxCacheKey(project.sandboxCacheKey, thread.threadId),
-    workDir: workspace.worktreePath,
-  }).pipe(Effect.provide(Layer.mergeAll(FileWriteLocks.layer, CuaGateway.layer)));
-  const tools: ToolSet = sandboxTools.read_file ? { read_file: sandboxTools.read_file } : {};
+  const tools: ToolSet = {
+    read_file: tool({
+      description: `Read a file's numbered lines at commit ${request.headSha}, a page at a time. Continue a long file by passing the returned nextOffset as offset.`,
+      inputSchema: readFileInputSchema,
+      execute: ({ path, offset }, { abortSignal }) => Effect.runPromise(
+        github.fileAtCommit(token, owner, repo, path, request.headSha).pipe(
+          Effect.map((text) => numberedFilePage(text, offset)),
+          Effect.catchCause((cause) => Effect.succeed(`FAILED: ${readFailure(Cause.squash(cause))}`)),
+        ),
+        { signal: abortSignal },
+      ),
+    }),
+  };
 
   const requested = resolveThreadModelRequest(thread, {});
   const options = yield* createAgentModelOptions(reviewRequest(), requested.provider, requested.model, requested.reasoningEffort, {

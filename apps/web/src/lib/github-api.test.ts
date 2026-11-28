@@ -488,3 +488,17 @@ describe("openPullRequestsIntoBranch", () => {
       .toBe("https://api.github.com/repos/acme/widget/pulls?state=open&base=release%2F1.0&per_page=100");
   });
 });
+
+describe("fileAtCommit", () => {
+  afterEach(() => vi.unstubAllGlobals());
+
+  it("reads the raw file at the given commit, not the branch tip", async () => {
+    const fetchMock = vi.fn(async (_input: RequestInfo | URL, _init?: RequestInit) => new Response("export const a = 1;\n"));
+    vi.stubGlobal("fetch", fetchMock);
+    await expect(github((api, token) => api.fileAtCommit(token, "acme", "widget", "src/a b.ts", "a".repeat(40))))
+      .resolves.toBe("export const a = 1;\n");
+    const [url, init] = fetchMock.mock.calls[0]!;
+    expect(url instanceof Request ? url.url : url.toString()).toBe(`https://api.github.com/repos/acme/widget/contents/src/a%20b.ts?ref=${"a".repeat(40)}`);
+    expect(new Headers(init?.headers).get("accept")).toBe("application/vnd.github.raw+json");
+  });
+});
