@@ -59,6 +59,21 @@ describe("extractCodexModelSlugs", () => {
     assert.deepStrictEqual(extractCodexModelSlugs({ models: ["gpt-5.5", "gpt-5.4"] }), ["gpt-5.5", "gpt-5.4"]);
     assert.deepStrictEqual(extractCodexModelSlugs("nope"), []);
   });
+
+  it("ranks models by the server's priority and drops hidden ones", () => {
+    assert.deepStrictEqual(
+      extractCodexModelSlugs({
+        models: [
+          { slug: "gpt-reserve", priority: 4, visibility: "hide" },
+          { slug: "gpt-6-sol", priority: 7, visibility: "list" },
+          { slug: "gpt-unranked" },
+          { slug: "gpt-6.2-sol", priority: 1, visibility: "list" },
+          { slug: "gpt-6.1-terra", priority: 3, visibility: "list" },
+        ],
+      }),
+      ["gpt-6.2-sol", "gpt-6.1-terra", "gpt-6-sol", "gpt-unranked"],
+    );
+  });
 });
 
 describe("CodexClient", () => {
@@ -76,7 +91,7 @@ describe("CodexClient", () => {
       assert.strictEqual(headers.get("openai-beta"), "responses=experimental");
       assert.strictEqual(headers.get("originator"), "codex_cli_rs");
       assert.strictEqual(headers.get("accept"), "text/event-stream");
-      assert.strictEqual(call?.url, "https://chatgpt.com/backend-api/codex/responses?client_version=0.157.1");
+      assert.strictEqual(call?.url, "https://chatgpt.com/backend-api/codex/responses?client_version=0.172.0");
 
       const body = JSON.parse(yield* bodyOf(call));
       assert.strictEqual(body.instructions, "sys");

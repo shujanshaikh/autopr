@@ -12,7 +12,7 @@ export const AUTH_CLAIM = "https://api.openai.com/auth";
 
 export const DEVICE_CODE_TTL_MS = 15 * 60 * 1000;
 
-export const DEFAULT_CLIENT_VERSION = "0.157.1";
+export const DEFAULT_CLIENT_VERSION = "0.172.0";
 
 export const DEFAULT_CODEX_INSTRUCTIONS =
   "You are a helpful assistant powered by the user's ChatGPT account. Answer the user's request directly and helpfully.";

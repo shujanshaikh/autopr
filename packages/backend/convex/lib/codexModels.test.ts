@@ -22,6 +22,22 @@ describe("Codex model selection", () => {
     expect(selectCodexModel([])).toBeUndefined();
   });
 
+  it("defaults to GPT-6.2-Sol when the account offers it", () => {
+    expect(selectCodexModel(["gpt-6-sol", "gpt-6.2-astra", "gpt-6.2-sol"])).toBe("gpt-6.2-sol");
+  });
+
+  it("gives the long-context models their larger window", () => {
+    expect(getCodexContextLimit("gpt-6.2-sol")).toBe(500_000);
+    expect(getCodexContextLimit("gpt-6.2-astra")).toBe(272_000);
+  });
+
+  it("never offers Ultra because the Responses API rejects it", () => {
+    for (const modelId of ["gpt-6.2-sol", "gpt-6.2-astra", "gpt-6.1-terra", "gpt-6.1-sol", "gpt-6-sol", "gpt-6-astra", "gpt-5.6-sol", "gpt-5.6-terra"]) {
+      expect(isCodexReasoningEffortForModel(modelId, "max")).toBe(true);
+      expect(isCodexReasoningEffortForModel(modelId, "ultra")).toBe(false);
+    }
+  });
+
   it("never offers hidden or blank account models", () => {
     expect(normalizeCodexModelList([" gpt-a ", "", "codex-auto-review", "gpt-b", "gpt-a"])).toEqual(["gpt-a", "gpt-b"]);
     expect(selectCodexModel(["codex-auto-review"])).toBeUndefined();
