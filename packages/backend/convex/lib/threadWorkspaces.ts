@@ -172,15 +172,15 @@ export class ThreadWorkspaces extends Context.Service<ThreadWorkspaces, {
       return yield* Effect.gen(function* () {
         const machine = reservation.sandboxId ? { sandboxId: reservation.sandboxId } : yield* createMachine(key, project);
         if (!reservation.sandboxId) {
+          const discard = deleteMachine({ ...key, ...machine, repoFullName: project.repoFullName });
           yield* runMutation(internal.threads.recordThreadMachineInternal, {
             authorId: key.authorId, threadId: key.threadId, attemptId, ...machine,
           }).pipe(
-            Effect.flatMap((recorded) => recorded
-              ? Effect.void
-              : Effect.fail(new WorktreeSetupError({ message: "A newer provisioning attempt replaced this one." }))),
-            Effect.tapError(() => deleteMachine({ ...key, ...machine, repoFullName: project.repoFullName }).pipe(
+            Effect.tapError(() => discard.pipe(Effect.ignore)),
+            Effect.flatMap((recorded) => recorded ? Effect.void : discard.pipe(
               Effect.catch(() => sandboxes.delete(machine.sandboxId)),
               Effect.ignore,
+              Effect.andThen(Effect.fail(new WorktreeSetupError({ message: "A newer provisioning attempt replaced this one." }))),
             )),
           );
         }

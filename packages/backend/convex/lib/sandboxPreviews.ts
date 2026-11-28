@@ -17,6 +17,7 @@ import { sandboxCommandText } from "./sandboxCommandOutput";
 
 const TERMINAL_PORT = 7_681;
 const TERMINAL_START_TIMEOUT_SECONDS = 60;
+const TERMINAL_IDLE_RESTART_SECONDS = 60;
 const TTYD_VERSION = "1.7.7";
 const TTYD_SHA256 = {
   aarch64: "b38acadd89d1d396a0f5649aa52c539edbad07f4bc7348b27b4f4b7219dd4165",
@@ -66,7 +67,15 @@ fi
 mkdir -p "$HOME/.autopr"
 exec 9>"$HOME/.autopr/terminal.lock"
 flock 9
-if curl --silent --output /dev/null --max-time 1 "http://127.0.0.1:${TERMINAL_PORT}/"; then exit 0; fi
+if curl --silent --output /dev/null --max-time 1 "http://127.0.0.1:${TERMINAL_PORT}/"; then
+  ttyd_age="$(ps -o etimes= -C ttyd | sort -n | head -n 1 | tr -d ' ')"
+  if ss -Htn state established '( sport = :${TERMINAL_PORT} )' | grep -q . || [ "\${ttyd_age:-0}" -lt ${TERMINAL_IDLE_RESTART_SECONDS} ]; then exit 0; fi
+  pkill -x ttyd || true
+  for _ in $(seq 1 20); do
+    curl --silent --output /dev/null --max-time 1 "http://127.0.0.1:${TERMINAL_PORT}/" || break
+    sleep 0.1
+  done
+fi
 host hide ${TERMINAL_PORT} >/dev/null 2>&1 || true
 setsid env -i HOME=${SANDBOX_HOME} USER="$(id -un)" LOGNAME="$(id -un)" SHELL=/bin/bash LANG=C.UTF-8 \\
   PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin \\

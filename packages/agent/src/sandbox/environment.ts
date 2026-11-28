@@ -47,14 +47,15 @@ export const writeSandboxEnvironment = Effect.fnUntraced(function* (
   values: SandboxEnvironmentValues,
   version = "",
 ) {
-  const staged = `.${yield* Effect.sync(() => crypto.randomUUID())}`;
+  const staged = `.staged-${yield* Effect.sync(() => crypto.randomUUID())}`;
+  const files = [SANDBOX_ENV_VALUES, SANDBOX_ENV_FILE];
   yield* sdkCall(session.sandbox.id, () => session.sdk.files.write({
     [SANDBOX_ENV_VALUES + staged]: JSON.stringify(values),
     [SANDBOX_ENV_FILE + staged]: sandboxEnvironmentScript(values, version),
   }, PRIVATE));
-  const installed = yield* runSandboxCommand(session, [SANDBOX_ENV_VALUES, SANDBOX_ENV_FILE]
-    .map((file) => `mv -f ${shellQuote(file + staged)} ${shellQuote(file)}`)
-    .join(" && "));
+  const install = files.map((file) => `mv -f ${shellQuote(file + staged)} ${shellQuote(file)}`).join(" && ");
+  const discard = `rm -f ${files.map((file) => shellQuote(file + staged)).join(" ")}`;
+  const installed = yield* runSandboxCommand(session, `${install} || { ${discard}; exit 1; }`, { cwd: SANDBOX_HOME });
   if (installed.exitCode !== 0) {
     return yield* new SandboxError({
       sandboxId: session.sandbox.id,

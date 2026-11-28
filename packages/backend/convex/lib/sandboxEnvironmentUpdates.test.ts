@@ -38,7 +38,8 @@ function setup(ctx: ReturnType<typeof environmentCtx>, stored: Record<string, Re
           for (const [path, contents] of Object.entries(written)) machine.set(path, contents);
         },
       },
-      run: async (command: string) => {
+      run: async (command: string, options: { cwd?: string }) => {
+        expect(options.cwd).toBe("/home/user");
         for (const [, from, to] of command.matchAll(/mv -f '([^']+)' '([^']+)'/g)) {
           machine.set(to!, machine.get(from!)!);
           machine.delete(from!);
