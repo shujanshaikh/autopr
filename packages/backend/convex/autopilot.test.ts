@@ -238,6 +238,23 @@ describe("autopilot", () => {
     expect(thread()).toMatchObject({ currentRunId: "run-new" });
   });
 
+  it("still wakes for feedback left while autopilot was off", async () => {
+    const { owner, thread } = context();
+    await created(owner, { threadId: "thread-1", branch: "feature", url: "u", number: 7 });
+    await toggled(owner, { threadId: "thread-1", enabled: false });
+    const whileOff = "2020-01-01T00:00:00.000Z";
+    (thread().autopilot as { feedbackCursor: string }).feedbackCursor = whileOff;
+    await toggled(owner, { threadId: "thread-1", enabled: true });
+    expect(cursorOf(thread)).toBe(whileOff);
+    expect(await observed(owner, {
+      threadId: "thread-1",
+      feedbackCursor: whileOff,
+      headSha: "a1",
+      readiness: { status: "needs_fix", reason: "review" },
+      candidates: [{ kind: "review", key: "review:c1" }],
+    })).toMatchObject({ action: "start" });
+  });
+
   it("hands back the pull request to evaluate when autopilot is turned on", async () => {
     const { owner, thread } = context();
     Object.assign(thread(), { pullRequestNumber: 7 });

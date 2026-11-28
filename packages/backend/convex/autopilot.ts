@@ -102,7 +102,7 @@ export const setEnabled = mutation({
           handledWakeKeys: [],
           turns: 0,
           automaticTurns: 0,
-          feedbackCursor: new Date(now).toISOString(),
+          feedbackCursor: args.enabled ? thread.autopilot.feedbackCursor : new Date(now).toISOString(),
           updatedAt: now,
         },
       });
