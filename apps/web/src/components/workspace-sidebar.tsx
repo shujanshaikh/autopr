@@ -84,6 +84,9 @@ import {
 
 import { PullRequestStatus } from "#/components/pull-request/pull-request-status";
 
+const THREAD_MENU_ITEM = "gap-2.5 rounded-md px-2 py-1.5 text-[13px]";
+const THREAD_MENU_ICON = "size-4 text-muted-foreground";
+
 export type WorkspaceThread = FunctionReturnType<typeof api.threads.listForSidebar>[number];
 export type WorkspaceProject = FunctionReturnType<typeof api.projects.list>[number];
 
@@ -274,30 +277,31 @@ function ThreadRow({
       >
         <MoreHorizontal className="size-3.5" aria-hidden="true" />
       </DropdownMenuTrigger>
-      <DropdownMenuContent align="end" side="right" className="w-52">
-        <DropdownMenuItem onClick={() => onPin(!pinned)}>
-          {pinned ? <PinOff /> : <Pin />}
+      <DropdownMenuContent align="end" side="right" sideOffset={6} className="w-52 rounded-[var(--radius-xl)] p-1 shadow-lg">
+        <DropdownMenuItem className={THREAD_MENU_ITEM} onClick={() => onPin(!pinned)}>
+          {pinned ? <PinOff className={THREAD_MENU_ICON} /> : <Pin className={THREAD_MENU_ICON} />}
           {pinned ? "Unpin thread" : "Pin thread"}
         </DropdownMenuItem>
-        <DropdownMenuItem onClick={() => onSettle(!settled)}>
-          {settled ? <RotateCcw /> : <Check />}
+        <DropdownMenuItem className={THREAD_MENU_ITEM} onClick={() => onSettle(!settled)}>
+          {settled ? <RotateCcw className={THREAD_MENU_ICON} /> : <Check className={THREAD_MENU_ICON} />}
           {settled ? "Un-settle thread" : "Settle thread"}
         </DropdownMenuItem>
         {snoozed ? (
-          <DropdownMenuItem onClick={onWake}>
-            <Clock3 />
+          <DropdownMenuItem className={THREAD_MENU_ITEM} onClick={onWake}>
+            <Clock3 className={THREAD_MENU_ICON} />
             Wake thread
           </DropdownMenuItem>
         ) : (
           <DropdownMenuSub>
-            <DropdownMenuSubTrigger disabled={thread.isLive}>
-              <Clock3 />
+            <DropdownMenuSubTrigger className={THREAD_MENU_ITEM} disabled={thread.isLive}>
+              <Clock3 className={THREAD_MENU_ICON} />
               Snooze
             </DropdownMenuSubTrigger>
-            <DropdownMenuSubContent className="w-52">
+            <DropdownMenuSubContent className="w-52 rounded-[var(--radius-xl)] p-1 shadow-lg">
               {snoozePresets.map((preset) => (
                 <DropdownMenuItem
                   key={preset.id}
+                  className={THREAD_MENU_ITEM}
                   onClick={() => onSnooze(preset.snoozedUntil)}
                 >
                   <span>{preset.label}</span>
@@ -309,21 +313,21 @@ function ThreadRow({
             </DropdownMenuSubContent>
           </DropdownMenuSub>
         )}
-        <DropdownMenuSeparator />
-        <DropdownMenuItem onClick={onRename}>
-          <Pencil />
+        <DropdownMenuSeparator className="mx-0 my-1" />
+        <DropdownMenuItem className={THREAD_MENU_ITEM} onClick={onRename}>
+          <Pencil className={THREAD_MENU_ICON} />
           Rename thread
         </DropdownMenuItem>
-        <DropdownMenuItem disabled={isRegeneratingTitle} onClick={onRegenerateTitle}>
-          <RefreshCw />
+        <DropdownMenuItem className={THREAD_MENU_ITEM} disabled={isRegeneratingTitle} onClick={onRegenerateTitle}>
+          <RefreshCw className={THREAD_MENU_ICON} />
           {isRegeneratingTitle ? "Regenerating…" : "Regenerate title"}
         </DropdownMenuItem>
-        <DropdownMenuItem onClick={onMarkUnread}>
-          <MailOpen />
+        <DropdownMenuItem className={THREAD_MENU_ITEM} onClick={onMarkUnread}>
+          <MailOpen className={THREAD_MENU_ICON} />
           Mark unread
         </DropdownMenuItem>
-        <DropdownMenuSeparator />
-        <DropdownMenuItem variant="destructive" onClick={onDelete}>
+        <DropdownMenuSeparator className="mx-0 my-1" />
+        <DropdownMenuItem className={THREAD_MENU_ITEM} variant="destructive" onClick={onDelete}>
           <Trash2 />
           Delete
         </DropdownMenuItem>

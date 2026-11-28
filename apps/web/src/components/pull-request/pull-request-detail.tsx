@@ -107,13 +107,13 @@ function Reviewers({ detail, projectId, onTimeline }: {
   const reviewedLogins = new Set(decisions.map((review) => review.actor.login.toLowerCase()));
   return (
       <section className="border-b border-border/60 px-4 py-3 text-xs" aria-label="Reviewers">
-        <div className="mb-2 flex items-center gap-2"><Users className="size-3.5 text-muted-foreground" aria-hidden="true" /><h2 className="font-medium text-white">Reviews</h2><button type="button" onClick={onTimeline} className="ml-auto text-muted-foreground hover:text-white">View activity →</button></div>
-        {activity.isPending ? <p role="status" className="text-muted-foreground">Loading reviews…</p> : activity.error ? <p className="text-muted-foreground" role="alert">Review history unavailable. <button type="button" onClick={() => void activity.refetch()} className="text-white underline underline-offset-4">Retry</button></p> : decisions.length === 0 && requested.size === 0 ? <p className="text-muted-foreground">No reviews yet.</p> : null}
+        <div className="mb-2 flex items-center gap-2"><Users className="size-3.5 text-muted-foreground" aria-hidden="true" /><h2 className="font-medium text-foreground">Reviews</h2><button type="button" onClick={onTimeline} className="ml-auto text-muted-foreground hover:text-foreground">View activity →</button></div>
+        {activity.isPending ? <p role="status" className="text-muted-foreground">Loading reviews…</p> : activity.error ? <p className="text-muted-foreground" role="alert">Review history unavailable. <button type="button" onClick={() => void activity.refetch()} className="text-foreground underline underline-offset-4">Retry</button></p> : decisions.length === 0 && requested.size === 0 ? <p className="text-muted-foreground">No reviews yet.</p> : null}
         <div className="divide-y divide-border/40">
           {decisions.map((review) => (
             <div key={review.actor.login} className="flex flex-wrap items-center gap-2 py-2">
               <Actor actor={review.actor} />
-              <a href={review.url} target="_blank" rel="noreferrer" className={cn("ml-auto inline-flex items-center gap-1.5 hover:underline", review.state === "approved" ? "text-emerald-400" : review.state === "changes_requested" ? "text-amber-400" : "text-muted-foreground")}>
+              <a href={review.url} target="_blank" rel="noreferrer" className={cn("ml-auto inline-flex items-center gap-1.5 hover:underline", review.state === "approved" ? "text-emerald-600 dark:text-emerald-400" : review.state === "changes_requested" ? "text-amber-600 dark:text-amber-400" : "text-muted-foreground")}>
                 {review.state === "approved" ? <Check className="size-3" aria-hidden="true" /> : null}
                 {reviewDecisionLabel(review.state)}
               </a>
@@ -142,12 +142,12 @@ function SummaryTab({ detail, projectId, onTimeline, onCode, onFixChecks, fixChe
   return (
     <div className="minimal-scrollbar h-full overflow-y-auto">
       <div className="flex flex-wrap items-center gap-x-4 gap-y-2 border-b border-border/60 px-4 py-3 text-xs">
-        <button type="button" onClick={onCode} className="flex items-center gap-2 text-white hover:underline">
+        <button type="button" onClick={onCode} className="flex items-center gap-2 text-foreground hover:underline">
           <span>{detail.changedFiles} files changed</span>
-          <span className="font-mono text-emerald-400">+{detail.additions.toLocaleString()}</span>
-          <span className="font-mono text-red-400">−{detail.deletions.toLocaleString()}</span>
+          <span className="font-mono text-[color:var(--cohere-deep-green)] dark:text-[color:var(--cohere-pale-green)]">+{detail.additions.toLocaleString()}</span>
+          <span className="font-mono text-[color:var(--cohere-coral)]">−{detail.deletions.toLocaleString()}</span>
         </button>
-        <button type="button" onClick={onTimeline} className="ml-auto inline-flex items-center gap-1.5 text-muted-foreground hover:text-white"><MessageSquare className="size-3.5" aria-hidden="true" />{comments} {comments === 1 ? "comment" : "comments"}</button>
+        <button type="button" onClick={onTimeline} className="ml-auto inline-flex items-center gap-1.5 text-muted-foreground hover:text-foreground"><MessageSquare className="size-3.5" aria-hidden="true" />{comments} {comments === 1 ? "comment" : "comments"}</button>
       </div>
 
       <Reviewers detail={detail} projectId={projectId} onTimeline={onTimeline} />
@@ -162,7 +162,7 @@ function SummaryTab({ detail, projectId, onTimeline, onCode, onFixChecks, fixChe
       />
 
       {detail.state === "open" ? (
-        <div className={cn("flex items-center gap-2 border-b border-border/60 px-4 py-3 text-xs", hasConflicts ? "text-red-400" : "text-muted-foreground")}>
+        <div className={cn("flex items-center gap-2 border-b border-border/60 px-4 py-3 text-xs", hasConflicts ? "text-destructive" : "text-muted-foreground")}>
           {hasConflicts ? <CircleAlert className="size-3.5 shrink-0" aria-hidden="true" /> : <GitBranch className="size-3.5 shrink-0" aria-hidden="true" />}
           {hasConflicts ? `Conflicts with ${detail.baseRef}` : detail.mergeable === true ? `No conflicts with ${detail.baseRef}` : "GitHub is checking for merge conflicts"}
         </div>
@@ -170,7 +170,7 @@ function SummaryTab({ detail, projectId, onTimeline, onCode, onFixChecks, fixChe
 
       <section className="px-4 py-4">
         <div className="mb-3 flex flex-wrap items-center gap-2">
-          <h2 className="text-xs font-medium text-white">Description</h2>
+          <h2 className="text-xs font-medium text-foreground">Description</h2>
           {detail.labels.map((label) => <span key={label.name} className="border-l border-border pl-2 text-[10px] text-muted-foreground">{label.name}</span>)}
         </div>
         {detail.body.trim() ? <MessageResponse className="sd-render-soft !text-[13px] !leading-6 [&_p]:!text-[13px]">{detail.body}</MessageResponse> : <p className="text-xs text-muted-foreground">No description provided.</p>}
@@ -212,7 +212,7 @@ function TimelineTab({ projectId, number }: { projectId: string; number: number 
               <span className="text-muted-foreground">{timelineLabel(item)}</span>
               <time className="ml-auto font-mono text-[10px] text-muted-foreground" dateTime={item.createdAt}>{fullDate(item.createdAt)}</time>
             </div>
-            {item.kind !== "commit" && item.path ? <a href={item.url} target="_blank" rel="noreferrer" className="mt-2 block truncate font-mono text-[11px] text-muted-foreground hover:text-white" title={item.path}>{item.path}{item.line ? `:${item.line}` : ""}</a> : null}
+            {item.kind !== "commit" && item.path ? <a href={item.url} target="_blank" rel="noreferrer" className="mt-2 block truncate font-mono text-[11px] text-muted-foreground hover:text-foreground" title={item.path}>{item.path}{item.line ? `:${item.line}` : ""}</a> : null}
             {item.kind === "commit" ? (
               <a href={item.url} target="_blank" rel="noreferrer" className="mt-2 block border border-border bg-card px-3 py-2.5 hover:bg-[color:var(--project-panel-soft)]">
                 <span className="flex items-center gap-2">
@@ -257,13 +257,13 @@ export function PullRequestDetail({
 
 
   return (
-      <div className="flex h-full min-h-0 flex-col bg-black text-white">
-        <header className="shrink-0 border-b border-border bg-black">
+      <div className="flex h-full min-h-0 flex-col bg-background text-foreground">
+        <header className="shrink-0 border-b border-border bg-background">
           <div className="flex min-h-11 items-center gap-2 border-b border-border/60 px-3 py-2">
-            {onBack ? <button type="button" onClick={onBack} aria-label="Back to pull requests" className="inline-flex size-7 items-center justify-center text-muted-foreground hover:bg-[color:var(--project-panel-soft)] hover:text-foreground"><ArrowLeft className="size-4" aria-hidden="true" /></button> : null}
+            {onBack ? <button type="button" onClick={onBack} aria-label="Back to pull requests" className="inline-flex size-7 items-center justify-center rounded-md text-muted-foreground hover:bg-[color:var(--project-panel-soft)] hover:text-foreground"><ArrowLeft className="size-4" aria-hidden="true" /></button> : null}
             <PullRequestStatus state={pullRequestState(detail)} number={detail.number} showLabel className="text-xs" />
             <span className="ml-auto min-w-0 truncate font-mono text-[10px] text-muted-foreground">updated {fullDate(detail.updatedAt)}</span>
-            <a href={detail.htmlUrl} target="_blank" rel="noreferrer" aria-label="Open on GitHub" className="inline-flex size-7 shrink-0 items-center justify-center text-muted-foreground hover:bg-[color:var(--project-panel-soft)] hover:text-foreground"><ExternalLink className="size-3.5" aria-hidden="true" /></a>
+            <a href={detail.htmlUrl} target="_blank" rel="noreferrer" aria-label="Open on GitHub" className="inline-flex size-7 shrink-0 items-center justify-center rounded-md text-muted-foreground hover:bg-[color:var(--project-panel-soft)] hover:text-foreground"><ExternalLink className="size-3.5" aria-hidden="true" /></a>
           </div>
 
           <div className="px-4 py-3">
@@ -286,7 +286,7 @@ export function PullRequestDetail({
                 </button>
               ))}
             </nav>
-            <Button type="button" size="sm" variant="outline" className="mb-1.5 h-7 shrink-0 rounded-none px-2.5 text-[11px]" disabled={detail.state !== "open"} onClick={onOpenInAutoPR}>
+            <Button type="button" size="sm" variant="outline" className="mb-1.5 h-7 shrink-0 rounded-md px-2.5 text-[11px]" disabled={detail.state !== "open"} onClick={onOpenInAutoPR}>
               Open in AutoPR
               <ArrowUpRight className="size-3.5" aria-hidden="true" />
             </Button>

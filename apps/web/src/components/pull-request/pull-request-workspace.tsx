@@ -116,14 +116,14 @@ function PullList({
   return (
     <div className="flex min-h-0 flex-1 flex-col">
       <div className="shrink-0 border-b border-border p-3">
-        <label className="flex h-8 items-center gap-2 border border-border bg-background px-2.5 focus-within:border-[color:var(--cohere-form-focus)]">
+        <label className="flex h-8 items-center gap-2 rounded-md border border-border bg-background px-2.5 focus-within:border-[color:var(--cohere-form-focus)]">
           <Search className="size-3.5 shrink-0 text-muted-foreground" aria-hidden="true" />
           <input value={query} onChange={(event) => onQuery(event.target.value)} placeholder="Search pull requests" aria-label="Search pull requests" className="min-w-0 flex-1 bg-transparent text-xs text-foreground outline-none placeholder:text-muted-foreground/60" />
-          {query ? <button type="button" onClick={() => onQuery("")} className="font-mono text-[9px] uppercase tracking-[0.12em] text-muted-foreground hover:text-foreground">Clear</button> : null}
+          {query ? <button type="button" onClick={() => onQuery("")} className="text-[11px] text-muted-foreground hover:text-foreground">Clear</button> : null}
         </label>
         <div className="mt-2 flex items-center gap-1 overflow-x-auto" aria-label="Filter pull requests">
           {(["all", "open", "draft", "merged", "closed"] as const).map((item) => (
-            <button key={item} type="button" aria-pressed={filter === item} onClick={() => onFilter(item)} className={cn("inline-flex h-7 shrink-0 items-center gap-1.5 border-b-2 border-transparent px-2 text-[11px]", filter === item ? "border-white text-white" : "text-muted-foreground hover:bg-[color:var(--project-panel-soft)] hover:text-foreground")}>
+            <button key={item} type="button" aria-pressed={filter === item} onClick={() => onFilter(item)} className={cn("inline-flex h-7 shrink-0 items-center gap-1.5 border-b-2 border-transparent px-2 text-[11px]", filter === item ? "border-[color:var(--project-selected-strong)] text-foreground" : "text-muted-foreground hover:text-foreground")}>
               {item}<span className="tabular-nums opacity-65">{counts[item]}</span>
             </button>
           ))}
@@ -132,7 +132,7 @@ function PullList({
       <div className="minimal-scrollbar min-h-0 flex-1 overflow-y-auto">
         {visible.length > 0 ? visible.map((pull) => <PullRow key={pull.id} pull={pull} selected={pull.number === selectedNumber} onSelect={() => onSelect(pull)} />) : <EmptyList filtered={pulls.length > 0} />}
       </div>
-      <div className="flex h-9 shrink-0 items-center justify-between border-t border-border px-3 font-mono text-[9px] uppercase tracking-[0.12em] text-muted-foreground">
+      <div className="flex h-9 shrink-0 items-center justify-between border-t border-border px-3 text-[11px] tabular-nums text-muted-foreground">
         <span>{visible.length} shown</span><span>{counts.all} total</span>
       </div>
     </div>
@@ -177,13 +177,13 @@ export function PullRequestWorkspace({
   const panelShowingDetail = variant === "panel" && selectedNumber !== undefined;
 
   const list = listQuery.isPending ? <div className="min-h-0 flex-1 overflow-hidden"><ListGhost /></div> : listQuery.error ? (
-    <div className="m-4 text-xs" role="alert"><p className="font-medium text-red-400">Could not load pull requests</p><p className="mt-1 text-muted-foreground">{listQuery.error.message}</p><button type="button" onClick={refresh} className="mt-2 text-white underline underline-offset-4">Retry</button></div>
+    <div className="m-4 text-xs" role="alert"><p className="font-medium text-destructive">Could not load pull requests</p><p className="mt-1 text-muted-foreground">{listQuery.error.message}</p><button type="button" onClick={refresh} className="mt-2 text-foreground underline underline-offset-4">Retry</button></div>
   ) : (
     <PullList pulls={pulls} selectedNumber={selectedNumber} filter={filter} query={search} onFilter={setFilter} onQuery={setSearch} onSelect={(pull) => selectPullRequest(pull.number)} />
   );
 
   return (
-    <div className={cn("flex h-full min-h-0 flex-col bg-black text-white [--background:#000] [--foreground:#fff] [--card:#000]", variant === "page" && "pull-request-workspace")}>
+    <div className={cn("flex h-full min-h-0 flex-col bg-background text-foreground", variant === "page" && "pull-request-workspace")}>
       <header className="flex min-h-11 shrink-0 items-center gap-2 border-b border-border px-3 py-2">
         <span className="inline-flex size-5 shrink-0 items-center justify-center"><GitPullRequest className="size-4 text-foreground/80" aria-hidden="true" /></span>
         <div className="min-w-0 flex-1 flex flex-wrap items-baseline gap-x-2">
@@ -191,8 +191,8 @@ export function PullRequestWorkspace({
           <p className="mt-0.5 truncate font-mono text-[10px] text-muted-foreground">{listQuery.data?.project.repoFullName ?? (listQuery.isPending ? "Loading repository…" : "Repository unavailable")}</p>
         </div>
         {refreshing ? <span role="status" className="text-[10px] text-muted-foreground">Refreshing…</span> : null}
-        <button type="button" onClick={refresh} disabled={refreshing} className="inline-flex size-8 items-center justify-center border border-border text-muted-foreground hover:bg-[color:var(--project-panel-soft)] hover:text-foreground disabled:opacity-50" aria-label="Refresh pull requests"><RefreshCw className="size-3.5" aria-hidden="true" /></button>
-        {variant === "page" && listQuery.data?.project.githubUrl ? <a href={`${listQuery.data.project.githubUrl}/pulls`} target="_blank" rel="noreferrer" className="inline-flex h-8 items-center gap-1.5 border border-border px-2.5 text-xs text-muted-foreground hover:bg-[color:var(--project-panel-soft)] hover:text-foreground">GitHub <ExternalLink className="size-3.5" aria-hidden="true" /></a> : null}
+        <button type="button" onClick={refresh} disabled={refreshing} className="inline-flex size-8 items-center justify-center rounded-md border border-border text-muted-foreground hover:bg-[color:var(--project-panel-soft)] hover:text-foreground disabled:opacity-50" aria-label="Refresh pull requests"><RefreshCw className="size-3.5" aria-hidden="true" /></button>
+        {variant === "page" && listQuery.data?.project.githubUrl ? <a href={`${listQuery.data.project.githubUrl}/pulls`} target="_blank" rel="noreferrer" className="inline-flex h-8 items-center gap-1.5 rounded-md border border-border px-2.5 text-xs text-muted-foreground hover:bg-[color:var(--project-panel-soft)] hover:text-foreground">GitHub <ExternalLink className="size-3.5" aria-hidden="true" /></a> : null}
       </header>
 
       {variant === "panel" ? (
@@ -219,7 +219,7 @@ export function PullRequestWorkspace({
               <PullRequestDetail key={selectedNumber} projectId={projectId} number={selectedNumber} onBack={() => selectPullRequest(undefined)} onOpenInAutoPR={() => setOpenReference(String(selectedNumber))} />
             ) : (
               <div className="grid h-full place-items-center px-8 text-center">
-                <div className="max-w-sm"><GitPullRequest className="mx-auto size-6 text-muted-foreground/45" aria-hidden="true" /><h2 className="mt-4 text-base font-medium text-foreground">Select a pull request to review</h2><p className="mt-1.5 text-sm leading-relaxed text-muted-foreground">Read the description, follow the activity, and inspect every changed file without leaving AutoPR.</p>{pulls.length > 0 ? <button type="button" onClick={() => selectPullRequest(pulls[0]?.number)} className="mt-4 inline-flex h-8 items-center gap-1.5 border border-border px-3 text-xs text-foreground hover:bg-[color:var(--project-panel-soft)]">Open most recent <ArrowUpRight className="size-3.5" aria-hidden="true" /></button> : null}</div>
+                <div className="max-w-sm"><GitPullRequest className="mx-auto size-6 text-muted-foreground/45" aria-hidden="true" /><h2 className="mt-4 text-base font-medium text-foreground">Select a pull request to review</h2><p className="mt-1.5 text-sm leading-relaxed text-muted-foreground">Read the description, follow the activity, and inspect every changed file without leaving AutoPR.</p>{pulls.length > 0 ? <button type="button" onClick={() => selectPullRequest(pulls[0]?.number)} className="mt-4 inline-flex h-8 items-center gap-1.5 rounded-md border border-border px-3 text-xs text-foreground hover:bg-[color:var(--project-panel-soft)]">Open most recent <ArrowUpRight className="size-3.5" aria-hidden="true" /></button> : null}</div>
               </div>
             )}
           </section>

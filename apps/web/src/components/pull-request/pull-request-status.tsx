@@ -2,9 +2,9 @@ import { cn } from "@autopr/ui/lib/utils";
 import { GitMerge, GitPullRequest, GitPullRequestClosed, GitPullRequestDraft } from "lucide-react";
 
 const STATES = {
-  open: { label: "Open", Icon: GitPullRequest, tone: "text-emerald-400" },
-  closed: { label: "Closed", Icon: GitPullRequestClosed, tone: "text-red-400" },
-  merged: { label: "Merged", Icon: GitMerge, tone: "text-violet-400" },
+  open: { label: "Open", Icon: GitPullRequest, tone: "text-emerald-600 dark:text-emerald-400" },
+  closed: { label: "Closed", Icon: GitPullRequestClosed, tone: "text-destructive" },
+  merged: { label: "Merged", Icon: GitMerge, tone: "text-violet-600 dark:text-violet-400" },
   draft: { label: "Draft", Icon: GitPullRequestDraft, tone: "text-muted-foreground" },
   unknown: { label: "Pull request", Icon: GitPullRequest, tone: "text-muted-foreground" },
 };

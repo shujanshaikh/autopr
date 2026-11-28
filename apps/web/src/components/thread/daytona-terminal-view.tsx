@@ -1,8 +1,9 @@
 import { FitAddon } from "@xterm/addon-fit";
-import { Terminal } from "@xterm/xterm";
+import { Terminal, type ITheme } from "@xterm/xterm";
 import "@xterm/xterm/css/xterm.css";
 import { api } from "@autopr/backend/convex/_generated/api";
 import { useAction } from "convex/react";
+import { useTheme } from "next-themes";
 import { useCallback, useEffect, useRef, useState } from "react";
 
 type DaytonaTerminalViewProps = {
@@ -14,8 +15,45 @@ type DaytonaTerminalViewProps = {
 const TERMINAL_URL_REFRESH_SAFETY_SECONDS = 10;
 const TERMINAL_OPEN_TIMEOUT_MS = 30_000;
 
+const LIGHT_ANSI = {
+  black: "#24292f",
+  red: "#cf222e",
+  green: "#116329",
+  yellow: "#4d2d00",
+  blue: "#0969da",
+  magenta: "#8250df",
+  cyan: "#1b7c83",
+  white: "#6e7781",
+  brightBlack: "#57606a",
+  brightRed: "#a40e26",
+  brightGreen: "#1a7f37",
+  brightYellow: "#633c01",
+  brightBlue: "#218bff",
+  brightMagenta: "#a475f9",
+  brightCyan: "#3192aa",
+  brightWhite: "#8c959f",
+} satisfies ITheme;
+
+function terminalTheme(element: HTMLElement): ITheme {
+  const styles = getComputedStyle(element);
+  const dark = element.closest(".dark") !== null;
+  const ink = (alpha: number) => (dark ? `rgba(255, 255, 255, ${alpha})` : `rgba(0, 0, 0, ${alpha})`);
+  return {
+    ...(dark ? {} : LIGHT_ANSI),
+    background: styles.backgroundColor,
+    foreground: styles.color,
+    cursor: styles.color,
+    cursorAccent: styles.backgroundColor,
+    selectionBackground: ink(0.16),
+    scrollbarSliderBackground: ink(0.14),
+    scrollbarSliderHoverBackground: ink(0.24),
+    scrollbarSliderActiveBackground: ink(0.32),
+  };
+}
+
 export function DaytonaTerminalView({ projectId, threadId, active }: DaytonaTerminalViewProps) {
   const getTerminalPreview = useAction(api.projectActions.getTerminalPreview);
+  const { resolvedTheme } = useTheme();
   const [websocketUrl, setWebsocketUrl] = useState<string>();
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string>();
@@ -92,15 +130,10 @@ export function DaytonaTerminalView({ projectId, threadId, active }: DaytonaTerm
     const encoder = new TextEncoder();
     const terminal = new Terminal({
       cursorBlink: true,
-      fontFamily: "ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace",
+      fontFamily: getComputedStyle(container).getPropertyValue("--font-mono").trim() || "monospace",
       fontSize: 13,
       scrollback: 5_000,
-      theme: {
-        background: "#101010",
-        foreground: "#d4d4d4",
-        cursor: "#d4d4d4",
-        selectionBackground: "#3b3b3b",
-      },
+      theme: terminalTheme(container),
     });
     const fitAddon = new FitAddon();
     terminal.loadAddon(fitAddon);
@@ -184,6 +217,12 @@ export function DaytonaTerminalView({ projectId, threadId, active }: DaytonaTerm
   }, [clearOpenTimeout, websocketUrl]);
 
   useEffect(() => {
+    const terminal = terminalRef.current;
+    const container = containerRef.current;
+    if (terminal && container) terminal.options.theme = terminalTheme(container);
+  }, [resolvedTheme]);
+
+  useEffect(() => {
     if (!active) return;
     const frame = window.requestAnimationFrame(() => {
       fitAddonRef.current?.fit();
@@ -219,7 +258,7 @@ export function DaytonaTerminalView({ projectId, threadId, active }: DaytonaTerm
       <div
         ref={containerRef}
         aria-label="Workspace terminal"
-        className="min-h-0 flex-1 overflow-hidden bg-[var(--autopr-terminal-bg)]"
+        className="min-h-0 flex-1 overflow-hidden bg-[var(--autopr-terminal-bg)] text-foreground"
         onMouseDown={() => terminalRef.current?.focus()}
         role="application"
       />

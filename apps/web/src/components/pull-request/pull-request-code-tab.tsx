@@ -72,7 +72,7 @@ export function PullRequestCodeTab({ projectId, number, headSha }: { projectId: 
   return (
     <div className="grid h-full min-h-0 grid-cols-[minmax(180px,28%)_minmax(0,1fr)] max-md:grid-cols-1 max-md:grid-rows-[auto_minmax(0,1fr)]">
       <aside className="minimal-scrollbar min-h-0 overflow-y-auto border-r border-border bg-[color:color-mix(in_srgb,var(--project-panel-soft)_35%,transparent)] max-md:max-h-44 max-md:border-r-0 max-md:border-b">
-        <div className="sticky top-0 z-10 border-b border-border bg-black px-3 py-2">
+        <div className="sticky top-0 z-10 border-b border-border bg-background px-3 py-2">
           <div className="flex items-center justify-between gap-2 font-mono text-[10px] text-muted-foreground">
             <span>{reviewedCount}/{files.length} viewed</span>
             <button type="button" onClick={() => setReviewed(allReviewed ? new Set() : new Set(files.map((file) => file.filename)))} className="inline-flex items-center gap-1 hover:text-foreground">
@@ -88,7 +88,7 @@ export function PullRequestCodeTab({ projectId, number, headSha }: { projectId: 
           const viewed = reviewed.has(file.filename);
           return (
             <div key={file.filename} className={cn("group flex items-start gap-1 border-b border-border/55 pr-2", selected.filename === file.filename ? "bg-[color:var(--project-selected)]" : "hover:bg-[color:var(--project-panel-soft)]")}>
-              <button type="button" onClick={() => toggleReviewed(file.filename)} aria-pressed={viewed} aria-label={`Mark ${file.filename} ${viewed ? "unviewed" : "viewed"}`} className={cn("ml-2 mt-2.5 inline-flex size-4 shrink-0 items-center justify-center border", viewed ? "border-[color:var(--project-selected-strong)] bg-[color:var(--project-selected-strong)] text-white" : "border-border bg-background text-transparent")}>
+              <button type="button" onClick={() => toggleReviewed(file.filename)} aria-pressed={viewed} aria-label={`Mark ${file.filename} ${viewed ? "unviewed" : "viewed"}`} className={cn("ml-2 mt-2.5 inline-flex size-4 shrink-0 items-center justify-center border", viewed ? "border-[color:var(--project-selected-strong)] bg-[color:var(--project-selected-strong)] text-foreground" : "border-border bg-background text-transparent")}>
                 <Check className="size-3" aria-hidden="true" />
               </button>
               <button type="button" onClick={() => setActiveFile(file.filename)} className="flex min-w-0 flex-1 items-start gap-2 py-2.5 text-left">
@@ -114,7 +114,7 @@ export function PullRequestCodeTab({ projectId, number, headSha }: { projectId: 
           <button type="button" onClick={() => setWordWrap(!wordWrap)} aria-pressed={wordWrap} aria-label="Toggle line wrapping" className={cn("inline-flex size-7 items-center justify-center border border-border", wordWrap ? "bg-[color:var(--project-panel-soft)] text-foreground" : "text-muted-foreground")}><TextWrap className="size-3.5" aria-hidden="true" /></button>
         </div>
         <div className="flex shrink-0 flex-wrap items-center gap-2 border-b border-border px-3 py-1.5 text-[11px]">
-          <button type="button" onClick={() => toggleReviewed(selected.filename)} aria-pressed={reviewed.has(selected.filename)} className="inline-flex items-center gap-1.5 text-muted-foreground hover:text-white"><Check className="size-3" aria-hidden="true" />{reviewed.has(selected.filename) ? "Viewed" : "Mark viewed"}</button>
+          <button type="button" onClick={() => toggleReviewed(selected.filename)} aria-pressed={reviewed.has(selected.filename)} className="inline-flex items-center gap-1.5 text-muted-foreground hover:text-foreground"><Check className="size-3" aria-hidden="true" />{reviewed.has(selected.filename) ? "Viewed" : "Mark viewed"}</button>
           <span className="ml-auto font-mono text-muted-foreground">{selectedIndex + 1} / {files.length}</span>
           <button type="button" disabled={selectedIndex === 0} onClick={() => setActiveFile(files[selectedIndex - 1]?.filename)} aria-label="Previous file" className="p-1 disabled:opacity-30"><ChevronLeft className="size-3.5" aria-hidden="true" /></button>
           <button type="button" disabled={selectedIndex === files.length - 1} onClick={() => setActiveFile(files[selectedIndex + 1]?.filename)} aria-label="Next file" className="p-1 disabled:opacity-30"><ChevronRight className="size-3.5" aria-hidden="true" /></button>
