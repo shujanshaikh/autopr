@@ -222,11 +222,7 @@ function ComposerEnvironmentStatus({
         )}
         <span className="min-w-0 truncate font-mono text-[11.5px]">{label}</span>
       </span>
-      {showLoading ? (
-        <Loader2 className="size-3 shrink-0 animate-spin" aria-hidden="true" />
-      ) : !warning && branch ? (
-        <span className="size-1.5 shrink-0 rounded-full bg-emerald-500" aria-hidden="true" />
-      ) : null}
+      {showLoading ? <Loader2 className="size-3 shrink-0 animate-spin" aria-hidden="true" /> : null}
     </button>
   );
 }
