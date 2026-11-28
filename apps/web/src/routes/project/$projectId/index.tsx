@@ -80,7 +80,7 @@ import { EnvironmentPicker } from "#/components/new-thread/environment-picker";
 import { NewThreadCanvas } from "#/components/new-thread/new-thread-canvas";
 import { ProjectPicker } from "#/components/new-thread/project-picker";
 import { SetupAction } from "#/components/new-thread/setup-action";
-import { useOpenCreateProject } from "#/components/workspace-shell";
+import { useDeleteProject, useOpenCreateProject } from "#/components/workspace-shell";
 import { resolvedSandboxProvider, sandboxProviderLabel } from "@autopr/config/sandbox-providers";
 
 const quickActions = ["Summarize latest changes", "Review my latest PR", "Suggest a new feature", "Create a task for…"];
@@ -185,6 +185,7 @@ function ProjectOverviewPage() {
   const threads = useQuery(api.threads.listByProject, isAuthenticated ? { projectId } : "skip");
   const projects = useQuery(api.projects.list, isAuthenticated ? {} : "skip");
   const openCreateProject = useOpenCreateProject();
+  const deleteProject = useDeleteProject();
   const userSettings = useQuery(api.userSettings.get, isAuthenticated ? {} : "skip");
   const modelProviders = useModelProviders(isAuthenticated);
   const { modelOptions } = modelProviders;
@@ -618,7 +619,7 @@ function ProjectOverviewPage() {
         )}
         toolbar={(
           <>
-            <ProjectPicker projects={projects} activeProjectId={projectId} onCreateProject={openCreateProject} />
+            <ProjectPicker projects={projects} activeProjectId={projectId} onCreateProject={openCreateProject} onDeleteProject={deleteProject} />
             <EnvironmentPicker
               provider={resolvedSandboxProvider(project.sandboxProvider)}
               runtimeStatus={sandboxReady ? effectiveSandboxRuntimeStatus : undefined}

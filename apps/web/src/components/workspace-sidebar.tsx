@@ -27,7 +27,6 @@ import {
   SidebarHeader,
   SidebarMenu,
   SidebarMenuItem,
-  SidebarTrigger,
   useSidebar,
 } from "@autopr/ui/components/sidebar";
 import { cn } from "@autopr/ui/lib/utils";
@@ -38,11 +37,9 @@ import {
   Check,
   ChevronDown,
   ChevronRight,
-  ChevronsUpDown,
   CircleAlert,
   Clock3,
   Folder,
-  FolderPlus,
   GitBranch,
   Loader2,
   MailOpen,
@@ -51,11 +48,11 @@ import {
   Pencil,
   Pin,
   PinOff,
-  Plus,
   RefreshCw,
   RotateCcw,
   Search,
   Settings,
+  SquarePen,
   Trash2,
   X,
 } from "lucide-react";
@@ -90,30 +87,11 @@ import { PullRequestStatus } from "#/components/pull-request/pull-request-status
 export type WorkspaceThread = FunctionReturnType<typeof api.threads.listForSidebar>[number];
 export type WorkspaceProject = FunctionReturnType<typeof api.projects.list>[number];
 
+const sidebarIconButtonClassName = "inline-flex size-8 shrink-0 items-center justify-center rounded-[6px] text-sidebar-foreground/60 transition hover:bg-sidebar-accent hover:text-sidebar-foreground focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-sidebar-ring/50 disabled:cursor-not-allowed disabled:opacity-35";
+
 function projectName(repoFullName: string) {
   const parts = repoFullName.split("/");
   return parts.at(-1) || repoFullName;
-}
-
-const PROJECT_MARKER_CLASSES = [
-  "bg-[color:var(--framer-accent-blue)]",
-  "bg-[color:var(--framer-gradient-violet)]",
-  "bg-[color:var(--framer-gradient-orange)]",
-  "bg-[color:var(--framer-success)]",
-];
-
-function ProjectMarker({ index, repoFullName }: { index: number; repoFullName: string }) {
-  return (
-    <span
-      aria-hidden="true"
-      className={cn(
-        "grid size-5 shrink-0 place-items-center rounded-[4px] text-[9px] font-semibold uppercase text-white shadow-[inset_0_1px_0_rgba(255,255,255,0.25)]",
-        PROJECT_MARKER_CLASSES[index % PROJECT_MARKER_CLASSES.length],
-      )}
-    >
-      {projectName(repoFullName).slice(0, 2)}
-    </span>
-  );
 }
 
 function formatSnoozeWake(timestamp?: number) {
@@ -441,7 +419,6 @@ export function WorkspaceSidebar({
   activeProjectId,
   activeThreadId,
   onCreateProject,
-  onDeleteProject,
   onOpenSettings,
 }: {
   projects: WorkspaceProject[] | undefined;
@@ -449,19 +426,18 @@ export function WorkspaceSidebar({
   activeProjectId?: string;
   activeThreadId?: string;
   onCreateProject: () => void;
-  onDeleteProject: (projectId: string) => void;
   onOpenSettings: () => void;
 }) {
   const navigate = useNavigate();
   const router = useRouter();
-  const { isMobile, setOpenMobile } = useSidebar();
+  const { isMobile, setOpenMobile, toggleSidebar } = useSidebar();
   const updateTitle = useMutation(api.threads.updateTitle);
   const setPinned = useMutation(api.threads.setPinned);
   const setUnread = useMutation(api.threads.setUnread);
   const setSnoozedUntil = useMutation(api.threads.setSnoozedUntil);
   const setSettlement = useMutation(api.threads.setSettlement);
-  const [requestedProjectScopeId, setRequestedProjectScopeId] = useState<string | null>(null);
   const [searchQuery, setSearchQuery] = useState("");
+  const [searchOpen, setSearchOpen] = useState(false);
   const [settledVisibleCount, setSettledVisibleCount] = useState(SETTLED_INITIAL_COUNT);
   const [snoozedShelfExpanded, setSnoozedShelfExpanded] = useState(false);
   const [settledExpanded, setSettledExpanded] = useState(false);
@@ -485,9 +461,6 @@ export function WorkspaceSidebar({
     () => new Map((projects ?? []).map((project) => [project.projectId, project] as const)),
     [projects],
   );
-  const projectScopeId = requestedProjectScopeId && projectsById.has(requestedProjectScopeId)
-    ? requestedProjectScopeId
-    : null;
   const orderedProjects = useMemo(() => {
     if (!projects) return undefined;
     const activityByProject = new Map<string, number>();
@@ -507,17 +480,12 @@ export function WorkspaceSidebar({
       return rightActivity - leftActivity || left.repoFullName.localeCompare(right.repoFullName);
     });
   }, [projects, threads]);
-  const scopedProject = projectScopeId ? projectsById.get(projectScopeId) : undefined;
-  const scopedProjectIndex = scopedProject
-    ? Math.max(0, orderedProjects?.findIndex((project) => project.projectId === scopedProject.projectId) ?? 0)
-    : 0;
   const { pinned, active, snoozed, settled } = useMemo(
     () => partitionSidebarThreads(threads ?? [], {
-      projectId: projectScopeId,
       search: searchQuery,
       now: nowTimestamp,
     }),
-    [nowTimestamp, projectScopeId, searchQuery, threads],
+    [nowTimestamp, searchQuery, threads],
   );
   const visibleSettled = useMemo(
     () => settledExpanded ? settled.slice(0, settledVisibleCount) : [],
@@ -568,8 +536,7 @@ export function WorkspaceSidebar({
     const modifier = event.metaKey || event.ctrlKey;
     if (modifier && event.key.toLowerCase() === "k") {
       event.preventDefault();
-      searchInputRef.current?.focus();
-      searchInputRef.current?.select();
+      openSearch();
       return;
     }
     if (modifier) setShowJumpHints(true);
@@ -600,11 +567,22 @@ export function WorkspaceSidebar({
     };
   }, []);
 
-  const openNewThread = (projectId?: string) => {
-    const resolvedProjectId = projectId ?? resolveNewThreadProjectId(orderedProjects ?? [], {
-      activeProjectId,
-      scopedProjectId: projectScopeId,
+  const openSearch = () => {
+    setSearchOpen(true);
+    window.requestAnimationFrame(() => {
+      searchInputRef.current?.focus();
+      searchInputRef.current?.select();
     });
+  };
+
+  const closeSearch = () => {
+    setSearchQuery("");
+    setSearchOpen(false);
+    setSettledVisibleCount(SETTLED_INITIAL_COUNT);
+  };
+
+  const openNewThread = () => {
+    const resolvedProjectId = resolveNewThreadProjectId(orderedProjects ?? [], { activeProjectId });
     if (!resolvedProjectId) return;
     if (isMobile) setOpenMobile(false);
     navigate({ to: "/project/$projectId", params: { projectId: resolvedProjectId } });
@@ -704,20 +682,6 @@ export function WorkspaceSidebar({
     }
   };
 
-  const onlyProjectId = orderedProjects?.length === 1 ? orderedProjects[0]?.projectId : undefined;
-  const newThreadButton = (
-    <button
-      type="button"
-      onClick={onlyProjectId ? () => openNewThread(onlyProjectId) : undefined}
-      disabled={!orderedProjects?.length}
-      aria-label="New thread"
-      title="New thread"
-      className="inline-flex size-6 shrink-0 items-center justify-center rounded-[4px] text-sidebar-foreground/55 transition hover:bg-sidebar-accent hover:text-sidebar-foreground focus-visible:ring-1 focus-visible:ring-sidebar-ring/50 disabled:cursor-not-allowed disabled:opacity-35"
-    >
-      <Plus className="size-4" aria-hidden="true" />
-    </button>
-  );
-
   const renderThreadRow = (
     thread: WorkspaceThread,
     options: {
@@ -759,14 +723,38 @@ export function WorkspaceSidebar({
   return (
     <>
       <Sidebar collapsible="icon" variant="inset">
-        <SidebarHeader className="h-12 shrink-0 justify-center gap-0 border-b border-sidebar-border/80 px-3 py-0 group-data-[collapsible=icon]:px-0">
-          <div className="flex min-w-0 items-center justify-between gap-2 group-data-[collapsible=icon]:justify-center">
-            <img
-              src="/images/landing/autopr-icon.png"
-              alt="AutoPR"
-              className="size-6 shrink-0 rounded-[5px] group-data-[collapsible=icon]:hidden"
-            />
-            <SidebarTrigger className="text-sidebar-foreground/70 hover:text-sidebar-foreground" />
+        <SidebarHeader className="h-12 shrink-0 justify-center gap-0 px-3 py-0 group-data-[collapsible=icon]:px-0">
+          <div className="flex min-w-0 items-center gap-1 group-data-[collapsible=icon]:justify-center">
+            <button
+              type="button"
+              onClick={toggleSidebar}
+              aria-label="Toggle sidebar"
+              title="Toggle sidebar (⌘B)"
+              className="inline-flex size-8 shrink-0 items-center justify-center rounded-[6px] transition hover:bg-sidebar-accent focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-sidebar-ring/50"
+            >
+              <img src="/images/landing/autopr-icon.png" alt="" className="size-6 rounded-[5px]" />
+            </button>
+            <span className="flex-1 group-data-[collapsible=icon]:hidden" />
+            <button
+              type="button"
+              onClick={() => (searchOpen ? closeSearch() : openSearch())}
+              aria-label="Search threads"
+              aria-pressed={searchOpen}
+              title="Search threads (⌘K)"
+              className={cn(sidebarIconButtonClassName, searchOpen && "bg-sidebar-accent text-sidebar-foreground", "group-data-[collapsible=icon]:hidden")}
+            >
+              <Search className="size-[18px]" aria-hidden="true" />
+            </button>
+            <button
+              type="button"
+              onClick={openNewThread}
+              disabled={!orderedProjects?.length}
+              aria-label="New thread"
+              title="New thread"
+              className={cn(sidebarIconButtonClassName, "group-data-[collapsible=icon]:hidden")}
+            >
+              <SquarePen className="size-[18px]" aria-hidden="true" />
+            </button>
           </div>
         </SidebarHeader>
 
@@ -774,140 +762,56 @@ export function WorkspaceSidebar({
           <div className="hidden flex-col items-center gap-2 py-3 group-data-[collapsible=icon]:flex">
             <button
               type="button"
-              onClick={() => openNewThread()}
+              onClick={openNewThread}
               disabled={!orderedProjects?.length}
               aria-label="New thread"
               title="New thread"
-              className="inline-flex size-8 items-center justify-center rounded-sm text-sidebar-foreground/65 transition hover:bg-sidebar-accent hover:text-sidebar-foreground disabled:opacity-30"
+              className={sidebarIconButtonClassName}
             >
-              <Pencil className="size-4" aria-hidden="true" />
-            </button>
-            <button
-              type="button"
-              onClick={onCreateProject}
-              aria-label="Add project"
-              title="Add project"
-              className="inline-flex size-8 items-center justify-center rounded-sm text-sidebar-foreground/65 transition hover:bg-sidebar-accent hover:text-sidebar-foreground"
-            >
-              <FolderPlus className="size-4" aria-hidden="true" />
+              <SquarePen className="size-[18px]" aria-hidden="true" />
             </button>
           </div>
 
           <div className="flex min-h-0 flex-1 flex-col group-data-[collapsible=icon]:hidden">
-            <div className="shrink-0 px-3 pb-2 pt-3">
-              <div className="relative flex h-9 items-center rounded-[6px] transition focus-within:bg-sidebar-accent focus-within:ring-1 focus-within:ring-sidebar-ring/40">
-                <Search className="pointer-events-none absolute left-2.5 size-4 text-sidebar-foreground/45" aria-hidden="true" />
-                <input
-                  ref={searchInputRef}
-                  type="search"
-                  value={searchQuery}
-                  onChange={(event) => {
-                    setSearchQuery(event.target.value);
-                    setSettledVisibleCount(SETTLED_INITIAL_COUNT);
-                  }}
-                  onKeyDown={(event) => {
-                    if (event.key === "Escape") {
-                      setSearchQuery("");
+            {searchOpen || searchQuery ? (
+              <div className="shrink-0 px-3 pb-1 pt-1">
+                <div className="relative flex h-9 items-center rounded-[8px] border border-sidebar-border bg-sidebar-accent/40 transition focus-within:border-sidebar-foreground/30">
+                  <Search className="pointer-events-none absolute left-2.5 size-4 text-sidebar-foreground/45" aria-hidden="true" />
+                  <input
+                    ref={searchInputRef}
+                    type="search"
+                    value={searchQuery}
+                    onChange={(event) => {
+                      setSearchQuery(event.target.value);
                       setSettledVisibleCount(SETTLED_INITIAL_COUNT);
-                      event.currentTarget.blur();
-                    }
-                  }}
-                  placeholder="Search"
-                  aria-label="Search threads"
-                  className="h-full min-w-0 flex-1 bg-transparent pl-9 pr-14 text-[13px] text-sidebar-foreground outline-none placeholder:text-sidebar-foreground/45"
-                />
-                {searchQuery ? (
+                    }}
+                    onKeyDown={(event) => {
+                      if (event.key === "Escape") {
+                        closeSearch();
+                        event.currentTarget.blur();
+                      }
+                    }}
+                    onBlur={() => {
+                      if (!searchQuery.trim()) setSearchOpen(false);
+                    }}
+                    placeholder="Search threads"
+                    aria-label="Search threads"
+                    className="h-full min-w-0 flex-1 bg-transparent pl-9 pr-8 text-[13px] text-sidebar-foreground outline-none placeholder:text-sidebar-foreground/45 [&::-webkit-search-cancel-button]:appearance-none"
+                  />
                   <button
                     type="button"
-                    onClick={() => {
-                      setSearchQuery("");
-                      setSettledVisibleCount(SETTLED_INITIAL_COUNT);
-                      searchInputRef.current?.focus();
-                    }}
-                    aria-label="Clear search"
-                    className="absolute right-2 inline-flex size-5 items-center justify-center rounded-[4px] text-sidebar-foreground/35 transition hover:bg-sidebar-accent hover:text-sidebar-foreground"
+                    onMouseDown={(event) => event.preventDefault()}
+                    onClick={closeSearch}
+                    aria-label="Close search"
+                    className="absolute right-2 inline-flex size-5 items-center justify-center rounded-[4px] text-sidebar-foreground/40 transition hover:bg-sidebar-accent hover:text-sidebar-foreground"
                   >
                     <X className="size-3" aria-hidden="true" />
                   </button>
-                ) : (
-                  <kbd className="pointer-events-none absolute right-2 rounded-[4px] bg-sidebar-accent px-1.5 py-0.5 font-mono text-[9px] text-sidebar-foreground/40">
-                    ⌘K
-                  </kbd>
-                )}
+                </div>
               </div>
+            ) : null}
 
-            </div>
-
-            <div className="flex shrink-0 items-center gap-1.5 border-y border-sidebar-border/70 bg-sidebar-accent/20 px-2.5 py-2">
-              <DropdownMenu>
-                <DropdownMenuTrigger
-                  aria-label="Select project"
-                  className="flex h-8 min-w-0 flex-1 items-center gap-2 rounded-[6px] border border-sidebar-foreground/15 bg-sidebar px-2.5 text-[12px] font-medium text-sidebar-foreground shadow-sm transition-colors hover:border-sidebar-foreground/30 focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-sidebar-ring/60 data-popup-open:border-sidebar-foreground/30"
-                >
-                  {scopedProject ? (
-                    <ProjectMarker index={scopedProjectIndex} repoFullName={scopedProject.repoFullName} />
-                  ) : (
-                    <span className="grid size-5 shrink-0 place-items-center rounded-[4px] bg-sidebar-accent text-sidebar-foreground/55">
-                      <Folder className="size-3" aria-hidden="true" />
-                    </span>
-                  )}
-                  <span className="min-w-0 flex-1 truncate text-left">
-                    {scopedProject ? projectName(scopedProject.repoFullName) : "All projects"}
-                  </span>
-                  <ChevronsUpDown className="size-3.5 shrink-0 text-sidebar-foreground/40" aria-hidden="true" />
-                </DropdownMenuTrigger>
-                <DropdownMenuContent align="start" className="w-(--anchor-width) min-w-56">
-                  <DropdownMenuItem
-                    onClick={() => {
-                      setRequestedProjectScopeId(null);
-                      setSettledVisibleCount(SETTLED_INITIAL_COUNT);
-                    }}
-                  >
-                    <span className="grid size-5 shrink-0 place-items-center rounded-[4px] bg-sidebar-accent text-sidebar-foreground/55">
-                      <Folder className="size-3" aria-hidden="true" />
-                    </span>
-                    <span className="min-w-0 flex-1 truncate">All projects</span>
-                    {projectScopeId === null ? (
-                      <Check className="ml-auto size-3.5 text-muted-foreground" aria-hidden="true" />
-                    ) : null}
-                  </DropdownMenuItem>
-                  {(orderedProjects?.length ?? 0) > 0 ? <DropdownMenuSeparator /> : null}
-                  {orderedProjects?.map((project, index) => {
-                    const selected = project.projectId === projectScopeId;
-                    return (
-                      <DropdownMenuItem
-                        key={project.projectId}
-                        title={project.repoFullName}
-                        onClick={() => {
-                          setRequestedProjectScopeId(project.projectId);
-                          setSettledVisibleCount(SETTLED_INITIAL_COUNT);
-                        }}
-                      >
-                        <ProjectMarker index={index} repoFullName={project.repoFullName} />
-                        <span className="min-w-0 flex-1 truncate">{projectName(project.repoFullName)}</span>
-                        <span className="truncate font-mono text-[9px] text-muted-foreground">
-                          <SandboxProviderLabel provider={project.sandboxProvider} />
-                        </span>
-                        {selected ? (
-                          <Check className="ml-auto size-3.5 text-muted-foreground" aria-hidden="true" />
-                        ) : null}
-                      </DropdownMenuItem>
-                    );
-                  })}
-                </DropdownMenuContent>
-              </DropdownMenu>
-              <button
-                type="button"
-                onClick={onCreateProject}
-                aria-label="Add project"
-                title="Add project"
-                className="inline-flex size-8 shrink-0 items-center justify-center rounded-[6px] border border-dashed border-sidebar-foreground/20 text-sidebar-foreground/45 transition-colors hover:border-sidebar-foreground/40 hover:bg-sidebar hover:text-sidebar-foreground focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-sidebar-ring/60"
-              >
-                <FolderPlus className="size-4" aria-hidden="true" />
-              </button>
-            </div>
-
-            <div className="flex h-10 shrink-0 items-center gap-1.5 pl-4 pr-2.5">
+            <div className="flex h-10 shrink-0 items-center gap-1.5 px-4">
               <h2 className="min-w-0 flex-1 truncate text-[13px] font-medium text-sidebar-foreground">
                 Threads
                 {threads !== undefined ? (
@@ -916,33 +820,6 @@ export function WorkspaceSidebar({
                   </span>
                 ) : null}
               </h2>
-              {scopedProject ? (
-                <button
-                  type="button"
-                  onClick={() => onDeleteProject(scopedProject.projectId)}
-                  aria-label={`Delete project ${scopedProject.repoFullName}`}
-                  title="Delete project"
-                  className="inline-flex size-6 items-center justify-center rounded-[4px] text-sidebar-foreground/25 transition hover:bg-destructive/10 hover:text-destructive focus-visible:ring-1 focus-visible:ring-sidebar-ring/50"
-                >
-                  <Trash2 className="size-3.5" aria-hidden="true" />
-                </button>
-              ) : null}
-              {(orderedProjects?.length ?? 0) > 1 ? (
-                <DropdownMenu>
-                  <DropdownMenuTrigger render={newThreadButton} />
-                  <DropdownMenuContent align="start" className="w-64">
-                    {orderedProjects?.map((project) => (
-                      <DropdownMenuItem key={project.projectId} onClick={() => openNewThread(project.projectId)}>
-                        <Folder />
-                        <span className="min-w-0 truncate">{projectName(project.repoFullName)}</span>
-                        <span className="ml-auto truncate font-mono text-[9px] text-muted-foreground">
-                          <SandboxProviderLabel provider={project.sandboxProvider} />
-                        </span>
-                      </DropdownMenuItem>
-                    ))}
-                  </DropdownMenuContent>
-                </DropdownMenu>
-              ) : newThreadButton}
             </div>
 
             <div className="minimal-scrollbar min-h-0 flex-1 overflow-y-auto px-2 pb-3">
@@ -961,7 +838,7 @@ export function WorkspaceSidebar({
               ) : pinned.length + active.length + snoozed.length + settled.length === 0 ? (
                 <div className="mx-1 border border-dashed border-sidebar-border px-3 py-6 text-center">
                   <p className="text-[12px] text-sidebar-foreground/45">
-                    {searchQuery.trim() ? "No matching threads." : scopedProject ? `No threads in ${projectName(scopedProject.repoFullName)} yet.` : "No threads yet."}
+                    {searchQuery.trim() ? "No matching threads." : "No threads yet."}
                   </p>
                   {!searchQuery.trim() ? (
                     <button type="button" onClick={() => openNewThread()} className="mt-3 text-[12px] font-medium text-sidebar-foreground/75 hover:text-sidebar-foreground">

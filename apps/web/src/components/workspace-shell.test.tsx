@@ -27,18 +27,21 @@ vi.mock("convex/react", () => ({
   useMutation: () => vi.fn(),
 }));
 
-vi.mock("#/components/workspace-sidebar", () => ({
-  WorkspaceSidebar: ({ onDeleteProject }: { onDeleteProject: (projectId: string) => void }) => (
-    <button type="button" onClick={() => onDeleteProject("deleted")}>
-      Delete active project
-    </button>
-  ),
-}));
+vi.mock("#/components/workspace-sidebar", () => ({ WorkspaceSidebar: () => null }));
 
 window.matchMedia = (query: string) =>
   ({ matches: false, media: query, addEventListener() {}, removeEventListener() {} }) as unknown as MediaQueryList;
 
-const { WorkspaceShell } = await import("./workspace-shell");
+const { useDeleteProject, WorkspaceShell } = await import("./workspace-shell");
+
+function DeleteActiveProject() {
+  const deleteProject = useDeleteProject();
+  return (
+    <button type="button" onClick={() => deleteProject("deleted")}>
+      Delete active project
+    </button>
+  );
+}
 
 afterEach(() => {
   cleanup();
@@ -49,7 +52,9 @@ describe("WorkspaceShell", () => {
   it("opens the most recent remaining project after deleting the active one", async () => {
     render(
       <QueryClientProvider client={new QueryClient()}>
-        <WorkspaceShell activeProjectId="deleted" />
+        <WorkspaceShell activeProjectId="deleted">
+          <DeleteActiveProject />
+        </WorkspaceShell>
       </QueryClientProvider>,
     );
 

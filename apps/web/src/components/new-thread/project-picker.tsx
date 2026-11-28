@@ -6,7 +6,7 @@ import {
   DropdownMenuTrigger,
 } from "@autopr/ui/components/dropdown-menu";
 import { useNavigate } from "@tanstack/react-router";
-import { Check, ChevronDown, FolderGit2, FolderPlus } from "lucide-react";
+import { Check, ChevronDown, FolderGit2, FolderPlus, Trash2 } from "lucide-react";
 
 import { ghostPickerClassName } from "#/components/new-thread/new-thread-canvas";
 
@@ -20,10 +20,12 @@ export function ProjectPicker({
   projects,
   activeProjectId,
   onCreateProject,
+  onDeleteProject,
 }: {
   projects: readonly PickerProject[] | undefined;
   activeProjectId?: string;
   onCreateProject: () => void;
+  onDeleteProject?: (projectId: string) => void;
 }) {
   const navigate = useNavigate();
   const activeProject = projects?.find((project) => project.projectId === activeProjectId);
@@ -68,6 +70,12 @@ export function ProjectPicker({
           <FolderPlus aria-hidden="true" />
           Add project
         </DropdownMenuItem>
+        {activeProject && onDeleteProject ? (
+          <DropdownMenuItem variant="destructive" onClick={() => onDeleteProject(activeProject.projectId)}>
+            <Trash2 aria-hidden="true" />
+            Delete {repoName(activeProject.repoFullName)}
+          </DropdownMenuItem>
+        ) : null}
       </DropdownMenuContent>
     </DropdownMenu>
   );

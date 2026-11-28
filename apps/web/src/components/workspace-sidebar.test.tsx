@@ -37,7 +37,6 @@ function renderSidebar() {
           projects={projects}
           threads={threads}
           onCreateProject={vi.fn()}
-          onDeleteProject={vi.fn()}
           onOpenSettings={vi.fn()}
         />
       </SidebarProvider>
@@ -56,6 +55,24 @@ afterEach(() => {
 });
 
 describe("WorkspaceSidebar", () => {
+  it("keeps search and new thread as header icons with no project filter", () => {
+    renderSidebar();
+
+    expect(screen.queryByRole("button", { name: "Select project" })).toBeNull();
+    expect(screen.queryByRole("searchbox", { name: "Search threads" })).toBeNull();
+
+    fireEvent.click(screen.getByRole("button", { name: "Search threads" }));
+    const search = screen.getByRole("searchbox", { name: "Search threads" });
+    fireEvent.change(search, { target: { value: "nothing like this" } });
+    expect(screen.queryByRole("button", { name: "Open thread Ship the composer" })).toBeNull();
+    fireEvent.keyDown(search, { key: "Escape" });
+    expect(screen.queryByRole("searchbox", { name: "Search threads" })).toBeNull();
+    expect(screen.getByRole("button", { name: "Open thread Ship the composer" })).toBeTruthy();
+
+    fireEvent.click(screen.getAllByRole("button", { name: "New thread" })[0]!);
+    expect(navigate).toHaveBeenCalledWith({ to: "/project/$projectId", params: { projectId: "p1" } });
+  });
+
   it("keeps settled threads in a collapsed group until it is opened", () => {
     renderSidebar();
 
