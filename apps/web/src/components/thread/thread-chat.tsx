@@ -1211,7 +1211,7 @@ function ThreadChatRuntime({
     if (
       usingSessionTransport ||
       !currentRunId ||
-      status !== "ready" ||
+      (status !== "ready" && status !== "error") ||
       resumedRunIdsRef.current.has(currentRunId)
     ) {
       return;
@@ -1234,7 +1234,8 @@ function ThreadChatRuntime({
   ]);
 
   const busy = status === "submitted" || status === "streaming";
-  const ready = status === "ready" && !disabled && !serverStreaming;
+  const idle = status === "ready" || status === "error";
+  const ready = idle && !disabled && !serverStreaming;
   useEffect(() => {
     const previousRunId = previousRunIdRef.current;
     previousRunIdRef.current = currentRunId;
@@ -1451,7 +1452,7 @@ function ThreadChatRuntime({
       return;
     }
 
-    if (status !== "ready") {
+    if (status !== "ready" && status !== "error") {
       return;
     }
 
@@ -1688,7 +1689,7 @@ function ThreadChatRuntime({
                     className="size-8 shrink-0 rounded-full"
                     disabled={!ready && !busy}
                     onStop={stopGeneration}
-                    status={status}
+                    status={status === "error" ? "ready" : status}
                   />
                 </PromptInputFooter>
               </PromptInput>
