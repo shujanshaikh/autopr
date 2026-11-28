@@ -25,6 +25,7 @@ import {
   type RepositoryDraftControls,
 } from "#/components/new-thread/repository-draft";
 import {
+  DEFAULT_SETTINGS_TAB,
   isSettingsTab,
   SettingsDialog,
   type SettingsTab,
@@ -116,7 +117,7 @@ export function WorkspaceShell({
       replace: true,
     });
   }, [navigate]);
-  const openSettings = useCallback(() => selectSettingsTab("overview"), [selectSettingsTab]);
+  const openSettings = useCallback(() => selectSettingsTab(DEFAULT_SETTINGS_TAB), [selectSettingsTab]);
   const closeSettings = useCallback(() => selectSettingsTab(undefined), [selectSettingsTab]);
 
   return (

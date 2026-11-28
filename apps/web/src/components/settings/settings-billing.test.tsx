@@ -35,7 +35,7 @@ describe("sandbox billing counts", () => {
     render(<SettingsBilling sandboxCosts={[
       cost({ e2bUsageHistoryComplete: false, latestTotalPrice: undefined }),
     ]} />);
-    expect(screen.getByText("Known Spend")).toBeDefined();
+    expect(screen.getByText("Known spend")).toBeDefined();
     expect(screen.getByText(/Missing history/)).toBeDefined();
     expect(screen.getAllByText("Unknown")).toHaveLength(2);
   });
