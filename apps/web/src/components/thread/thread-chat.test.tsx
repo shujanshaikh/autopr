@@ -214,6 +214,30 @@ describe("ThreadChat run timer lifecycle", () => {
     expect(mocks.chat.resumeStream).toHaveBeenCalledOnce();
   });
 
+  it("resumes a new run even while chat state still holds the previous reply", () => {
+    const user = { id: "u1", role: "user" as const, parts: [{ type: "text" as const, text: "hi" }] };
+    const reply = { id: "a1", role: "assistant" as const, parts: [{ type: "text" as const, text: "done" }] };
+    mocks.chat.messages = [user, reply];
+    const { rerender } = render(<ThreadChat {...props} initialMessages={[user, reply]} />);
+
+    rerender(<ThreadChat
+      {...props}
+      currentRunId="run-next"
+      initialMessages={[user, reply, { id: "u2", role: "user", parts: [{ type: "text", text: "more" }] }, { id: "a2", role: "assistant", parts: [] }]}
+    />);
+    expect(mocks.chat.resumeStream).toHaveBeenCalledOnce();
+  });
+
+  it("resumes a new run while the display still falls back to the previous reply", () => {
+    const user = { id: "u1", role: "user" as const, parts: [{ type: "text" as const, text: "hi" }] };
+    const reply = { id: "a1", role: "assistant" as const, parts: [{ type: "text" as const, text: "done" }] };
+    mocks.chat.messages = [user, reply];
+    const { rerender } = render(<ThreadChat {...props} initialMessages={[user, reply]} />);
+
+    rerender(<ThreadChat {...props} currentRunId="run-hydrating" initialMessages={[user, reply]} lastReplyPersisted={false} />);
+    expect(mocks.chat.resumeStream).toHaveBeenCalledOnce();
+  });
+
   it("shows failing PR CI checks above the composer and feeds them into the thread on click", async () => {
     const threadWithFailingCi = {
       pullRequestNumber: 42,

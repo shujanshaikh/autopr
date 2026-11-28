@@ -28,6 +28,7 @@ vi.mock("convex/react", () => ({
     args !== "skip" && getFunctionName(ref) === "projects:list" ? projects : undefined,
   useAction: () => removeWithSandbox,
   useMutation: () => vi.fn(),
+  useConvex: () => ({ prewarmQuery: vi.fn(), query: vi.fn(async () => []), action: vi.fn(async () => []) }),
 }));
 
 vi.mock("#/components/workspace-sidebar", () => ({ WorkspaceSidebar: () => null }));

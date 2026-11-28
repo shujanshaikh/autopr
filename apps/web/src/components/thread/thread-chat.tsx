@@ -133,6 +133,7 @@ type ThreadChatProps = {
   threadId: string;
   currentRunId?: string;
   initialMessages: UIMessage[];
+  lastReplyPersisted?: boolean;
   initialPrompt?: string;
   initialProvider?: AgentProvider;
   initialModel?: string;
@@ -600,6 +601,7 @@ function ThreadChatRuntime({
   threadId,
   currentRunId,
   initialMessages,
+  lastReplyPersisted,
   initialPrompt,
   initialProvider,
   initialModel,
@@ -1023,7 +1025,9 @@ function ThreadChatRuntime({
     });
   }, [allowPersistedPartRemoval, initialMessages, setMessages]);
   const lastMessage = messages.at(-1);
-  const hasPersistedLastAssistantMessage = lastMessage?.role === "assistant" && lastMessage.parts.length > 0;
+  const lastPersistedMessage = initialMessages.at(-1);
+  const hasPersistedLastAssistantMessage = lastReplyPersisted
+    ?? (lastPersistedMessage?.role === "assistant" && lastPersistedMessage.parts.length > 0);
   const persistedDiffEntries = useMemo(() => extractThreadDiffEntries(messages), [messages]);
   const diffEntries = useMemo(() => [
     ...persistedDiffEntries,

@@ -7,13 +7,18 @@ import type { ReactNode } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vite-plus/test";
 
 const navigate = vi.fn();
+const convex = {
+  prewarmQuery: vi.fn(),
+  query: vi.fn(async () => []),
+  action: vi.fn(async () => []),
+};
 
 vi.mock("@tanstack/react-router", () => ({
   useNavigate: () => navigate,
   useRouter: () => ({ invalidate: vi.fn() }),
   Link: ({ children }: { children: ReactNode }) => <a href="/">{children}</a>,
 }));
-vi.mock("convex/react", () => ({ useMutation: () => vi.fn(async () => null) }));
+vi.mock("convex/react", () => ({ useMutation: () => vi.fn(async () => null), useConvex: () => convex }));
 vi.mock("#/components/auth/workos-user-button", () => ({ WorkOSUserButton: () => null }));
 vi.mock("#/components/mode-toggle", () => ({ ModeToggle: () => null }));
 
@@ -71,6 +76,18 @@ describe("WorkspaceSidebar", () => {
 
     fireEvent.click(screen.getAllByRole("button", { name: "New thread" })[0]!);
     expect(navigate).toHaveBeenCalledWith({ to: "/project/$projectId", params: { projectId: "p1" } });
+  });
+
+  it("starts loading a thread when the pointer reaches its row", () => {
+    renderSidebar();
+
+    fireEvent.pointerEnter(screen.getByRole("button", { name: "Open thread Ship the composer" }));
+    fireEvent.pointerEnter(screen.getByRole("button", { name: "Open thread Ship the composer" }));
+    expect(convex.prewarmQuery.mock.calls.map(([options]) => options.args)).toEqual([
+      { threadId: "t-active" },
+      { threadId: "t-active" },
+    ]);
+    expect(convex.query).toHaveBeenCalledOnce();
   });
 
   it("keeps settled threads in a collapsed group until it is opened", () => {

@@ -1,6 +1,7 @@
 import { Tooltip, TooltipContent, TooltipTrigger } from "@autopr/ui/components/tooltip";
 import { cn } from "@autopr/ui/lib/utils";
 import { useMatchRoute, useNavigate } from "@tanstack/react-router";
+import { useConvex } from "convex/react";
 import { MessageSquare, Plus, SquarePen, X } from "lucide-react";
 import { useEffect, useMemo, useState } from "react";
 
@@ -13,6 +14,7 @@ import {
   withoutThreadTab,
   withThreadTab,
 } from "#/lib/thread-tabs";
+import { prefetchThread } from "#/lib/thread-messages-query";
 import { resolveNewThreadProjectId } from "#/lib/workspace-sidebar";
 
 function readStoredTabs() {
@@ -47,6 +49,7 @@ export function ThreadTabs({
   activeThreadId?: string;
 }) {
   const navigate = useNavigate();
+  const convex = useConvex();
   const matchRoute = useMatchRoute();
   const [tabs, setTabs] = useState<readonly ThreadTab[]>(readStoredTabs);
   const threadsById = useMemo(() => new Map((threads ?? []).map((thread) => [thread.threadId, thread] as const)), [threads]);
@@ -105,6 +108,8 @@ export function ThreadTabs({
             <button
               type="button"
               onClick={() => openTab(tab)}
+              onPointerEnter={() => prefetchThread(convex, tab.threadId)}
+              onFocus={() => prefetchThread(convex, tab.threadId)}
               aria-current={active ? "page" : undefined}
               title={title}
               className="absolute inset-0 rounded-[8px] outline-none focus-visible:ring-1 focus-visible:ring-[color:var(--cohere-form-focus)]"

@@ -31,7 +31,7 @@ import {
 } from "@autopr/ui/components/sidebar";
 import { cn } from "@autopr/ui/lib/utils";
 import { Link, useNavigate, useRouter } from "@tanstack/react-router";
-import { useMutation } from "convex/react";
+import { useConvex, useMutation } from "convex/react";
 import type { FunctionReturnType } from "convex/server";
 import {
   Check,
@@ -72,6 +72,7 @@ import { ModeToggle } from "#/components/mode-toggle";
 import { deleteThreadWithCleanup } from "#/lib/delete-thread";
 import { formatRelativeTime } from "@autopr/shared/relative-time";
 import { isThreadSettled } from "@autopr/shared/thread-settled";
+import { prefetchThread } from "#/lib/thread-messages-query";
 import { requestGeneratedThreadTitle } from "#/lib/thread-title-generation";
 import {
   partitionSidebarThreads,
@@ -139,6 +140,7 @@ function ThreadRow({
   renamingTitle,
   onRenamingTitleChange,
   onActivate,
+  onPrefetch,
   onRename,
   onCancelRename,
   onCommitRename,
@@ -162,6 +164,7 @@ function ThreadRow({
   renamingTitle: string;
   onRenamingTitleChange: (title: string) => void;
   onActivate: () => void;
+  onPrefetch: () => void;
   onRename: () => void;
   onCancelRename: () => void;
   onCommitRename: () => void;
@@ -322,6 +325,8 @@ function ThreadRow({
             aria-description={sandboxDescription}
             title={sandboxDescription}
             onClick={onActivate}
+            onPointerEnter={onPrefetch}
+            onFocus={onPrefetch}
             onDoubleClick={handleDoubleClick}
             className="absolute inset-0 z-0 cursor-pointer rounded-[6px] outline-none focus-visible:ring-1 focus-visible:ring-sidebar-ring/50"
           />
@@ -366,6 +371,8 @@ function ThreadRow({
           aria-description={sandboxDescription}
           title={sandboxDescription}
           onClick={onActivate}
+          onPointerEnter={onPrefetch}
+          onFocus={onPrefetch}
           onDoubleClick={handleDoubleClick}
           className="absolute inset-0 z-0 cursor-pointer rounded-[6px] outline-none focus-visible:ring-1 focus-visible:ring-sidebar-ring/50"
         />
@@ -429,6 +436,7 @@ export function WorkspaceSidebar({
   onOpenSettings: () => void;
 }) {
   const navigate = useNavigate();
+  const convex = useConvex();
   const router = useRouter();
   const { isMobile, setOpenMobile, toggleSidebar } = useSidebar();
   const updateTitle = useMutation(api.threads.updateTitle);
@@ -704,6 +712,7 @@ export function WorkspaceSidebar({
       renamingTitle={renamingThreadId === thread.threadId ? renamingTitle : ""}
       onRenamingTitleChange={setRenamingTitle}
       onActivate={() => activateThread(thread)}
+      onPrefetch={() => prefetchThread(convex, thread.threadId)}
       onRename={() => {
         setRenamingThreadId(thread.threadId);
         setRenamingTitle(thread.title ?? "");
