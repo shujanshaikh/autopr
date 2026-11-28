@@ -41,13 +41,13 @@ function setup(
       return { stdout: "", stderr: "", output: "", timedOut: false, ...run(command) };
     }),
   };
-  const copy = vi.fn(() => Effect.void);
+  const sync = vi.fn(() => Effect.void);
   const layer = ThreadWorkspaces.layer.pipe(
-    Layer.provide(fakeSandboxes({ sdk: sdk as never, overrides: options.sandboxes }).layer),
-    Layer.provide(Layer.mock(SandboxEnvironmentUpdates)({ copy })),
+    Layer.provide(fakeSandboxes({ sdk: sdk as never, overrides: { usage: () => Effect.succeed({ seconds: 0, dollars: 0, running: false }), ...options.sandboxes } }).layer),
+    Layer.provide(Layer.mock(SandboxEnvironmentUpdates)({ sync })),
     Layer.provideMerge(actionContext(ctx)),
   );
-  return { ctx, commands, layer, copy };
+  return { ctx, commands, layer, sync };
 }
 
 const ok = () => ({ exitCode: 0 });
@@ -120,29 +120,14 @@ describe("thread machine provisioning", () => {
     expect(mutationNames(ctx)).toEqual([]);
   }));
 
-  it.effect("brings a ready machine's environment up to date once, only when the project's variables changed", () => Effect.gen(function* () {
-    const variables = [{ envName: "API_KEY", updatedAt: 2 }];
-    const connect = () => Effect.succeed({ sandbox: machineHandle, sdk: {} as never });
-    const ready = { ...machine, worktreeStatus: "ready", headSha: "abc123" };
-    const stale = setup(ok, { ...ready, sandboxEnvironmentVersion: "API_KEY:1" }, {
-      project: { sandboxEnvironmentVariables: variables },
-      sandboxes: { connect },
-    });
-    const current = setup(ok, { ...ready, sandboxEnvironmentVersion: "API_KEY:2" }, {
-      project: { sandboxEnvironmentVariables: variables },
-      sandboxes: { connect },
+  it.effect("brings a ready machine's environment to the project's current version before the turn", () => Effect.gen(function* () {
+    const { layer, sync } = setup(ok, { ...machine, worktreeStatus: "ready", headSha: "abc123" }, {
+      project: { sandboxEnvironmentVariables: [{ envName: "API_KEY", updatedAt: 2 }] },
+      sandboxes: { connect: () => Effect.succeed({ sandbox: machineHandle, sdk: {} as never }) },
     });
 
-    expect(yield* provision(stale.layer)).toMatchObject({ status: "ready" });
-    expect(stale.copy).toHaveBeenCalledWith("sandbox-1", expect.objectContaining({ sandbox: machineHandle }));
-    expect(mutationArgs(stale.ctx, "threads:recordThreadMachineEnvironmentInternal")).toEqual({
-      threadId: "thread-1",
-      sandboxId: "thread-sandbox-1",
-      version: "API_KEY:2",
-    });
-
-    yield* provision(current.layer);
-    expect(current.copy).not.toHaveBeenCalled();
+    expect(yield* provision(layer)).toMatchObject({ status: "ready" });
+    expect(sync).toHaveBeenCalledWith("sandbox-1", expect.objectContaining({ sandbox: machineHandle }), "API_KEY:2");
   }));
 
   it.effect("deletes the new machine and stops its cost row when the thread can no longer record it", () => Effect.gen(function* () {
@@ -157,9 +142,8 @@ describe("thread machine provisioning", () => {
     expect(mutationNames(ctx).slice(-1)[0]).toBe("threads:markWorktreeFailedInternal");
   }));
 
-  it.effect("copies the project's environment variables onto a new machine", () => Effect.gen(function* () {
-    const { layer, copy } = setup(ok, {}, {
-      project: { sandboxEnvironmentVariables: [{ envName: "API_KEY", updatedAt: 1 }] },
+  it.effect("brings a new machine's environment to the project's version, even with no variables", () => Effect.gen(function* () {
+    const { layer, sync } = setup(ok, {}, {
       sandboxes: {
         create: () => Effect.succeed(machineHandle),
         connect: () => Effect.succeed({ sandbox: machineHandle, sdk: {} as never }),
@@ -168,30 +152,23 @@ describe("thread machine provisioning", () => {
 
     yield* provision(layer);
 
-    expect(copy).toHaveBeenCalledWith("sandbox-1", expect.objectContaining({ sandbox: machineHandle, workDir: "/home/user" }));
+    expect(sync).toHaveBeenCalledWith("sandbox-1", expect.objectContaining({ sandbox: machineHandle, workDir: "/home/user" }), "");
   }));
 
-  it.effect("fails a new machine whose environment could not be copied, even if an old machine had it", () => Effect.gen(function* () {
-    const { ctx, layer, copy } = setup(ok, { sandboxEnvironmentVersion: "API_KEY:1" }, {
+  it.effect("fails a machine whose environment could not be brought up to date", () => Effect.gen(function* () {
+    const { layer, sync } = setup(ok, {}, {
       project: { sandboxEnvironmentVariables: [{ envName: "API_KEY", updatedAt: 1 }] },
       sandboxes: {
         create: () => Effect.succeed(machineHandle),
         connect: () => Effect.succeed({ sandbox: machineHandle, sdk: {} as never }),
       },
     });
-    copy.mockReturnValue(Effect.fail(new SandboxError({ reason: new SandboxProviderFailure({ message: "down" }) })) as never);
+    sync.mockReturnValue(Effect.fail(new SandboxError({ reason: new SandboxProviderFailure({ message: "down" }) })) as never);
 
     const error = yield* provision(layer).pipe(Effect.flip);
 
     expect(error).toMatchObject({ code: "THREAD_WORKTREE_PROVISION_FAILED" });
-    expect(copy).toHaveBeenCalledOnce();
-    expect(mutationNames(ctx)).not.toContain("threads:recordThreadMachineEnvironmentInternal");
-  }));
-
-  it.effect("skips the copy when the project has no environment variables", () => Effect.gen(function* () {
-    const { layer, copy } = setup(ok, {}, { sandboxes: { create: () => Effect.succeed(machineHandle) } });
-    yield* provision(layer);
-    expect(copy).not.toHaveBeenCalled();
+    expect(sync).toHaveBeenCalledOnce();
   }));
 });
 
@@ -205,7 +182,7 @@ describe("thread workspace resolution", () => {
   }));
 
   it.effect("brings the environment up to date before opening a thread terminal", () => Effect.gen(function* () {
-    const { layer, copy } = setup(ok, { ...machine, worktreeStatus: "ready", headSha: "abc123", sandboxEnvironmentVersion: "API_KEY:1" }, {
+    const { layer, sync } = setup(ok, { ...machine, worktreeStatus: "ready", headSha: "abc123" }, {
       project: { sandboxEnvironmentVariables: [{ envName: "API_KEY", updatedAt: 2 }] },
       sandboxes: { connect: () => Effect.succeed({ sandbox: machineHandle, sdk: {} as never }) },
     });
@@ -213,7 +190,7 @@ describe("thread workspace resolution", () => {
     const directory = yield* ThreadWorkspaces.use((workspaces) => workspaces.terminalDirectory(key)).pipe(Effect.provide(layer));
 
     expect(directory).toBe(repository);
-    expect(copy).toHaveBeenCalledWith("sandbox-1", expect.objectContaining({ sandbox: machineHandle }));
+    expect(sync).toHaveBeenCalledWith("sandbox-1", expect.objectContaining({ sandbox: machineHandle }), "API_KEY:2");
   }));
 });
 
@@ -232,9 +209,15 @@ describe("thread machine deletion", () => {
     expect(remove).toHaveBeenCalledWith("thread-sandbox-1");
     expect(mutationNames(ctx)).toEqual([
       "threads:claimThreadMachineDeletionInternal",
+      "sandboxCosts:recordSyncSuccessInternal",
       "sandboxCosts:markPendingFinalizationInternal",
       "threads:markWorktreeCleanedInternal",
     ]);
+    expect(mutationArgs(ctx, "sandboxCosts:recordSyncSuccessInternal")).toEqual({
+      sandboxId: "thread-sandbox-1",
+      totalPrice: 0.0006,
+      finalize: false,
+    });
     expect(mutationArgs(ctx, "sandboxCosts:markPendingFinalizationInternal")).toMatchObject({
       sandboxId: "thread-sandbox-1",
       latestTotalPrice: 0.0006,
@@ -264,6 +247,19 @@ describe("thread machine deletion", () => {
 
     expect(mutationNames(ctx)).toEqual(["threads:claimThreadMachineDeletionInternal", "threads:markWorktreeCleanedInternal"]);
     expect(mutationArgs(ctx, "threads:claimThreadMachineDeletionInternal")).toMatchObject({ threadId: "thread-1", sandboxId: undefined });
+  }));
+
+  it.effect("keeps a machine whose usage Boat cannot report, so its final cost is not lost", () => Effect.gen(function* () {
+    const remove = vi.fn(() => Effect.void);
+    const { ctx, layer } = setup(ok, { ...machine, worktreeStatus: "failed" }, { sandboxes: {
+      delete: remove,
+      usage: () => Effect.fail(new SandboxError({ reason: new SandboxProviderFailure({ message: "Boat request failed (503)" }) })),
+    } });
+
+    yield* ThreadWorkspaces.use((workspaces) => workspaces.cleanup(key)).pipe(Effect.provide(layer), Effect.flip);
+
+    expect(remove).not.toHaveBeenCalled();
+    expect(mutationNames(ctx)).not.toContain("sandboxCosts:markPendingFinalizationInternal");
   }));
 
   it.effect("deletes a machine whose checkout never became ready without reading Git", () => Effect.gen(function* () {

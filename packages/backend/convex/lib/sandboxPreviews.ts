@@ -64,7 +64,10 @@ if [ -z "$ttyd_path" ]; then
   fi
 fi
 if curl --silent --output /dev/null --max-time 1 "http://127.0.0.1:${TERMINAL_PORT}/"; then exit 0; fi
-setsid "$ttyd_path" --port ${TERMINAL_PORT} --interface lo --writable --url-arg \\
+host hide ${TERMINAL_PORT} >/dev/null 2>&1 || true
+setsid env -i HOME="$HOME" USER="$(id -un)" LOGNAME="$(id -un)" SHELL=/bin/bash LANG=C.UTF-8 \\
+  PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin \\
+  "$ttyd_path" --port ${TERMINAL_PORT} --interface lo --writable --url-arg \\
   bash -c ${shellQuote(terminalShell)} autopr-terminal </dev/null >/tmp/autopr-terminal.log 2>&1 &
 for _ in $(seq 1 50); do
   if curl --silent --output /dev/null --max-time 1 "http://127.0.0.1:${TERMINAL_PORT}/"; then exit 0; fi

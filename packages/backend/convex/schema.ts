@@ -172,7 +172,6 @@ export default defineSchema({
     worktreeUpdatedAt: v.optional(v.number()),
     worktreeProvisionAttemptId: v.optional(v.string()),
     sandboxId: v.optional(v.string()),
-    sandboxEnvironmentVersion: v.optional(v.string()),
     sandboxRuntimeStatus: v.optional(sandboxRuntimeStatusValidator),
     sandboxLastActiveAt: v.optional(v.number()),
     sandboxDeletionClaim: v.optional(v.object({

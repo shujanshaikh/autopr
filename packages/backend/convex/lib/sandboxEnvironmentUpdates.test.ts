@@ -62,7 +62,7 @@ describe("sandbox environment updates", () => {
 
       expect(result).toEqual({ importedCount: 1 });
       expect(values("sandbox-1")).toEqual({ TOKEN: "old", API_URL: "https://example.test/?a=1&b='two'" });
-      expect(script("sandbox-1")).toBe(`export API_URL='https://example.test/?a=1&b='\\''two'\\'''\nexport TOKEN='old'\n`);
+      expect(script("sandbox-1")).toBe(`AUTOPR_ENV_VERSION=''\nexport API_URL='https://example.test/?a=1&b='\\''two'\\'''\nexport TOKEN='old'\n`);
       expect(mutationNames(ctx)).toEqual([
         "projects:acquireSandboxEnvironmentUpdateInternal",
         "projects:renewSandboxEnvironmentUpdateInternal",
@@ -79,7 +79,7 @@ describe("sandbox environment updates", () => {
     return Effect.gen(function* () {
       yield* SandboxEnvironmentUpdates.use((environment) => environment.remove("author-1", "project-1", "TOKEN"));
       expect(values("sandbox-1")).toEqual({ KEEP: "yes" });
-      expect(script("sandbox-1")).toBe("export KEEP='yes'\n");
+      expect(script("sandbox-1")).toBe("AUTOPR_ENV_VERSION=''\nexport KEEP='yes'\n");
       expect(mutationNames(ctx)).toContain("projects:removeSandboxEnvironmentVariableInternal");
     }).pipe(Effect.provide(layer));
   });
@@ -110,12 +110,17 @@ describe("sandbox environment updates", () => {
     }).pipe(Effect.provide(layer));
   });
 
-  it.effect("copies the project's values onto a new machine", () => {
-    const { layer, values, connect } = setup(environmentCtx());
+  it.effect("copies the project's values onto a machine together with the version they belong to", () => {
+    const { layer, values, script, connect } = setup(environmentCtx());
     return Effect.gen(function* () {
-      const target = yield* connect({ sandboxId: "thread-machine-2" });
-      yield* SandboxEnvironmentUpdates.use((updates) => updates.copy("sandbox-1", { ...target, workDir: "/home/user" }));
+      const target = { ...(yield* connect({ sandboxId: "thread-machine-2" })), workDir: "/home/user" };
+      yield* SandboxEnvironmentUpdates.use((updates) => updates.sync("sandbox-1", target, "TOKEN:0"));
       expect(values("thread-machine-2")).toEqual({ TOKEN: "old" });
+      expect(script("thread-machine-2")).toBe("AUTOPR_ENV_VERSION='TOKEN:0'\nexport TOKEN='old'\n");
+
+      connect.mockClear();
+      yield* SandboxEnvironmentUpdates.use((updates) => updates.sync("sandbox-1", target, "TOKEN:0"));
+      expect(connect).not.toHaveBeenCalled();
     }).pipe(Effect.provide(layer));
   });
 });

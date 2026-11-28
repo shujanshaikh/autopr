@@ -440,16 +440,6 @@ export const reserveWorktreeInternal = internalMutation({
   },
 });
 
-export const recordThreadMachineEnvironmentInternal = internalMutation({
-  args: { threadId: v.string(), sandboxId: v.string(), version: v.string() },
-  returns: v.null(),
-  handler: async (ctx, args) => {
-    const thread = await ctx.db.query("threads").withIndex("by_thread_id", (q) => q.eq("threadId", args.threadId)).unique();
-    if (thread?.sandboxId === args.sandboxId) await ctx.db.patch(thread._id, { sandboxEnvironmentVersion: args.version });
-    return null;
-  },
-});
-
 export const recordThreadMachineInternal = internalMutation({
   args: { authorId: v.string(), threadId: v.string(), attemptId: v.string(), sandboxId: v.string() },
   returns: v.boolean(),
@@ -460,7 +450,6 @@ export const recordThreadMachineInternal = internalMutation({
     const now = Date.now();
     await ctx.db.patch(thread._id, {
       sandboxId: args.sandboxId,
-      sandboxEnvironmentVersion: undefined,
       worktreeUpdatedAt: now,
       sandboxRuntimeStatus: "started",
       sandboxLastActiveAt: now,
@@ -552,7 +541,6 @@ async function forgetThreadMachine(ctx: MutationCtx, thread: Doc<"threads">) {
   const now = Date.now();
   await ctx.db.patch(thread._id, {
     sandboxId: undefined,
-    sandboxEnvironmentVersion: undefined,
     sandboxDeletionClaim: undefined,
     sandboxRuntimeStatus: undefined,
     sandboxLastActiveAt: undefined,

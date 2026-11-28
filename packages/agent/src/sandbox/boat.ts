@@ -185,7 +185,7 @@ const runningOrDestroyed = Effect.fnUntraced(function* (response: unknown, sourc
 export const createBoatSandbox = Effect.fnUntraced(function* (body: Record<string, unknown>) {
   const api = yield* BoatApi;
   const response = yield* api.request("POST", "/sandboxes", {
-    body: { noEnv: true, visibility: "private", snapshots: true, ttlSeconds: SANDBOX_IDLE_SECONDS, ...body },
+    body: { noEnv: true, visibility: "private", monitoring: false, snapshots: true, ttlSeconds: SANDBOX_IDLE_SECONDS, ...body },
   });
   return yield* runningOrDestroyed(response, undefined, "create");
 });

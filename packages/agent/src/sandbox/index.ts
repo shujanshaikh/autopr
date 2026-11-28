@@ -7,6 +7,7 @@ export {
 } from "./desktop";
 export {
   readSandboxEnvironment,
+  readSandboxEnvironmentVersion,
   type SandboxEnvironmentValues,
   writeSandboxEnvironment,
 } from "./environment";

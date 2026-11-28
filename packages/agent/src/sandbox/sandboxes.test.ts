@@ -126,6 +126,7 @@ describe("Sandboxes on Boat", () => {
       expect(boat.posted("/sandboxes")[0]!.options.body).toEqual({
         noEnv: true,
         visibility: "private",
+        monitoring: false,
         snapshots: true,
         ttlSeconds: 120,
         name: "autopr-widget",

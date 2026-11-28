@@ -125,14 +125,12 @@ export class ThreadWorkspaces extends Context.Service<ThreadWorkspaces, {
       return { sandboxId: handle.id };
     });
 
-    const syncEnvironment = (threadId: string, project: Doc<"projects">, machine: ProjectSandbox, current?: string) => {
-      const version = sandboxEnvironmentVersion(project.sandboxEnvironmentVariables ?? []);
+    const syncEnvironment = (project: Doc<"projects">, machine: ProjectSandbox) => {
       const projectSandboxId = project.sandboxId;
-      if (!projectSandboxId || (current ?? "") === version) return Effect.void;
-      return Effect.gen(function* () {
-        yield* environment.copy(projectSandboxId, { ...(yield* connect(machine)), workDir: SANDBOX_HOME });
-        yield* runMutation(internal.threads.recordThreadMachineEnvironmentInternal, { threadId, sandboxId: machine.sandboxId, version });
-      });
+      if (!projectSandboxId) return Effect.void;
+      const version = sandboxEnvironmentVersion(project.sandboxEnvironmentVariables ?? []);
+      return Effect.flatMap(connect(machine), (session) =>
+        environment.sync(projectSandboxId, { ...session, workDir: SANDBOX_HOME }, version));
     };
 
     const provision = Effect.fn("ThreadWorkspaces.provision")(function* (key: ThreadKey) {
@@ -142,7 +140,7 @@ export class ThreadWorkspaces extends Context.Service<ThreadWorkspaces, {
       const ready = readyThreadWorktree(thread);
       if (ready) {
         if (thread.sandboxId) {
-          yield* syncEnvironment(key.threadId, project, { sandboxId: thread.sandboxId }, thread.sandboxEnvironmentVersion);
+          yield* syncEnvironment(project, { sandboxId: thread.sandboxId });
         }
         return { status: "ready", workspace: { workspaceMode: "worktree", ...ready } } satisfies ThreadMachineProvision;
       }
@@ -165,7 +163,7 @@ export class ThreadWorkspaces extends Context.Service<ThreadWorkspaces, {
         const latest = yield* worktreeContext(key);
         const current = readyThreadWorktree(latest.thread);
         if (current && latest.thread.sandboxId) {
-          yield* syncEnvironment(key.threadId, latest.project, { sandboxId: latest.thread.sandboxId }, latest.thread.sandboxEnvironmentVersion);
+          yield* syncEnvironment(latest.project, { sandboxId: latest.thread.sandboxId });
           return { status: "ready", workspace: { workspaceMode: "worktree", ...current } } satisfies ThreadMachineProvision;
         }
       }
@@ -183,7 +181,7 @@ export class ThreadWorkspaces extends Context.Service<ThreadWorkspaces, {
             Effect.tapError(() => deleteMachine({ ...key, ...machine, repoFullName: project.repoFullName }).pipe(Effect.ignore)),
           );
         }
-        yield* syncEnvironment(key.threadId, project, machine, reservation.sandboxId && reservation.sandboxId === thread.sandboxId ? thread.sandboxEnvironmentVersion : undefined);
+        yield* syncEnvironment(project, machine);
         return machine;
       }).pipe(
         Effect.map((machine): ThreadMachineProvision => ({ status: "claimed", attemptId, ...machine, worktreePath, baseBranch, featureBranch })),
@@ -242,7 +240,7 @@ export class ThreadWorkspaces extends Context.Service<ThreadWorkspaces, {
       if (!threadOwnsMachine(thread)) return yield* repositoryPath(project);
       const ready = readyThreadWorktree(thread);
       if (!ready || !thread.sandboxId) return yield* notReady;
-      yield* syncEnvironment(key.threadId, project, { sandboxId: thread.sandboxId }, thread.sandboxEnvironmentVersion);
+      yield* syncEnvironment(project, { sandboxId: thread.sandboxId });
       return ready.worktreePath;
     });
 

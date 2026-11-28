@@ -2,6 +2,7 @@
 
 import {
   readSandboxEnvironment,
+  readSandboxEnvironmentVersion,
   Sandboxes,
   type SandboxEnvironmentValues,
   type SandboxError,
@@ -49,7 +50,7 @@ export class SandboxEnvironmentUpdates extends Context.Service<SandboxEnvironmen
     entries: ReadonlyArray<EnvironmentEntry>,
   ): Effect.Effect<{ importedCount: number }, EnvironmentUpdateFailure, ActionContext>;
   remove(authorId: string, projectId: string, envName: string): Effect.Effect<null, EnvironmentUpdateFailure, ActionContext>;
-  copy(fromSandboxId: string, to: SandboxSession): Effect.Effect<void, SandboxError>;
+  sync(fromSandboxId: string, to: SandboxSession, version: string): Effect.Effect<void, SandboxError>;
 }>()("@autopr/backend/SandboxEnvironmentUpdates") {
   static readonly layer: Layer.Layer<SandboxEnvironmentUpdates, never, Sandboxes> =
     Layer.effect(SandboxEnvironmentUpdates, Effect.gen(function* () {
@@ -131,10 +132,11 @@ export class SandboxEnvironmentUpdates extends Context.Service<SandboxEnvironmen
       return null;
     });
 
-    const copy = Effect.fn("SandboxEnvironmentUpdates.copy")(function* (fromSandboxId: string, to: SandboxSession) {
-      yield* writeSandboxEnvironment(to, yield* readSandboxEnvironment(yield* session(fromSandboxId)));
+    const sync = Effect.fn("SandboxEnvironmentUpdates.sync")(function* (fromSandboxId: string, to: SandboxSession, version: string) {
+      if ((yield* readSandboxEnvironmentVersion(to)) === version) return;
+      yield* writeSandboxEnvironment(to, yield* readSandboxEnvironment(yield* session(fromSandboxId)), version);
     });
 
-    return SandboxEnvironmentUpdates.of({ import: importEntries, remove, copy });
+    return SandboxEnvironmentUpdates.of({ import: importEntries, remove, sync });
   }));
 }

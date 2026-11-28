@@ -1,4 +1,4 @@
-import { SandboxError, SandboxRefused } from "@autopr/agent/sandbox";
+import { SandboxError, SandboxNotFound, SandboxRefused } from "@autopr/agent/sandbox";
 import { describe, expect, it } from "@effect/vitest";
 import { Effect } from "effect";
 import { vi } from "vite-plus/test";
@@ -13,6 +13,8 @@ const machine = {
   projectId: "project-1",
 } as const;
 
+const gone = () => Effect.fail(new SandboxError({ reason: new SandboxNotFound({ message: "not found" }) }));
+
 describe("idle thread machine cleanup", () => {
   it.effect("releases the claim on provider failure and only forgets the machine on a successful retry", () => Effect.gen(function* () {
     const ctx = fakeActionCtx((name) => name === "threads:listIdleThreadMachinesInternal" ? [machine] : true);
@@ -22,6 +24,7 @@ describe("idle thread machine cleanup", () => {
     const { layer } = fakeSandboxes({ overrides: {
       delete: deleteMachine,
       status: () => Effect.succeed({ status: "stopped" }),
+      usage: gone,
     } });
     const run = cleanupIdleThreadMachines.pipe(Effect.provide([actionContext(ctx), layer]));
 
@@ -50,6 +53,7 @@ describe("idle thread machine cleanup", () => {
     const { layer } = fakeSandboxes({ overrides: {
       delete: remove,
       status: (sandboxId) => Effect.succeed({ status: "unknown", rawState: sandboxId === "active" ? "error" : sandboxId }),
+      usage: gone,
     } });
 
     yield* cleanupIdleThreadMachines.pipe(Effect.provide([actionContext(ctx), layer]));

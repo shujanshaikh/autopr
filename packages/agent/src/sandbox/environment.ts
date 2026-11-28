@@ -25,16 +25,25 @@ export const readSandboxEnvironment = Effect.fnUntraced(function* (session: Sand
   return Object.fromEntries(Object.entries(values).filter(([name]) => ENV_NAME_PATTERN.test(name)));
 });
 
-export function sandboxEnvironmentScript(values: SandboxEnvironmentValues) {
-  return Object.entries(values)
+const VERSION_LINE = /^AUTOPR_ENV_VERSION='([^']*)'$/m;
+
+export const readSandboxEnvironmentVersion = Effect.fnUntraced(function* (session: SandboxSession) {
+  const { sdk, sandbox } = session;
+  if (!(yield* sdkCall(sandbox.id, () => sdk.files.exists(SANDBOX_ENV_FILE)))) return "";
+  const script = yield* sdkCall(sandbox.id, () => sdk.files.read(SANDBOX_ENV_FILE));
+  return VERSION_LINE.exec(script)?.[1] ?? "";
+});
+
+export function sandboxEnvironmentScript(values: SandboxEnvironmentValues, version = "") {
+  return `AUTOPR_ENV_VERSION=${shellQuote(version)}\n` + Object.entries(values)
     .filter(([name]) => ENV_NAME_PATTERN.test(name))
     .sort(([left], [right]) => left.localeCompare(right))
     .map(([name, value]) => `export ${name}=${shellQuote(value)}\n`)
     .join("");
 }
 
-export const writeSandboxEnvironment = (session: SandboxSession, values: SandboxEnvironmentValues) =>
+export const writeSandboxEnvironment = (session: SandboxSession, values: SandboxEnvironmentValues, version = "") =>
   sdkCall(session.sandbox.id, () => session.sdk.files.write({
     [SANDBOX_ENV_VALUES]: JSON.stringify(values),
-    [SANDBOX_ENV_FILE]: sandboxEnvironmentScript(values),
+    [SANDBOX_ENV_FILE]: sandboxEnvironmentScript(values, version),
   }, PRIVATE));
