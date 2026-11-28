@@ -479,16 +479,36 @@ export const reserveBaseMachineInternal = internalMutation({
   },
 });
 
+async function releaseBaseMachine(ctx: MutationCtx, project: Doc<"projects"> | null, leaseId: string) {
+  if (project?.baseMachineLeases?.[leaseId] === undefined) return;
+  const leases = { ...project.baseMachineLeases };
+  delete leases[leaseId];
+  await ctx.db.patch(project._id, { baseMachineLeases: leases });
+}
+
 export const releaseBaseMachineInternal = internalMutation({
   args: { authorId: v.string(), projectId: v.string(), leaseId: v.string() },
   returns: v.null(),
   handler: async (ctx, args) => {
-    const project = await findOwnedProject(ctx, args.projectId, args.authorId);
-    if (project?.baseMachineLeases?.[args.leaseId] !== undefined) {
-      const leases = { ...project.baseMachineLeases };
-      delete leases[args.leaseId];
-      await ctx.db.patch(project._id, { baseMachineLeases: leases });
-    }
+    await releaseBaseMachine(ctx, await findOwnedProject(ctx, args.projectId, args.authorId), args.leaseId);
+    return null;
+  },
+});
+
+export const reserveBaseMachineLease = mutation({
+  args: { projectId: v.string(), leaseId: v.string() },
+  returns: v.null(),
+  handler: async (ctx, args) => {
+    await reserveBaseMachine(ctx, await requireOwnedProject(ctx, args.projectId), args.leaseId);
+    return null;
+  },
+});
+
+export const releaseBaseMachineLease = mutation({
+  args: { projectId: v.string(), leaseId: v.string() },
+  returns: v.null(),
+  handler: async (ctx, args) => {
+    await releaseBaseMachine(ctx, await findOwnedProject(ctx, args.projectId, await requireUserId(ctx)), args.leaseId);
     return null;
   },
 });

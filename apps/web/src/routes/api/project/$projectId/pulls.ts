@@ -132,6 +132,11 @@ const openPullRequest = Effect.fn("openPullRequest")(function* (projectId: strin
   }
 
   const convex = yield* ConvexServer;
+  const leaseId = `pull-request-${crypto.randomUUID()}`;
+  yield* Effect.acquireRelease(
+    convex.mutation(api.projects.reserveBaseMachineLease, { projectId, leaseId }),
+    () => convex.mutation(api.projects.releaseBaseMachineLease, { projectId, leaseId }).pipe(Effect.ignore),
+  );
   const threadResult = input.action === "attach"
     ? yield* convex.mutation(api.threads.attachGithubPullRequest, { projectId, threadId: input.threadId ?? "", pullRequest })
     : yield* convex.mutation(api.threads.createFromGithubPullRequest, { projectId, pullRequest });
@@ -163,7 +168,7 @@ const openPullRequest = Effect.fn("openPullRequest")(function* (projectId: strin
   }
 
   return Response.json({ threadId: thread.threadId, reused: threadResult.reused, pullRequest });
-}, Effect.mapError((error) => pullRequestError(error, openFailed)));
+}, Effect.scoped, Effect.mapError((error) => pullRequestError(error, openFailed)));
 
 export const Route = createFileRoute("/api/project/$projectId/pulls")({
   server: {

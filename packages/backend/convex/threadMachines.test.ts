@@ -3,7 +3,7 @@ import { describe, expect, it } from "vite-plus/test";
 import { hashAgentPersistenceToken } from "./lib/agentPersistence";
 import { fakeDb, handlerOf } from "./lib/fakeDb.test-helper";
 import { THREAD_MACHINE_IDLE_DELETE_MS, threadMachineContext, threadSandboxTarget, usableSetupSnapshot } from "./lib/threadMachine";
-import { claimSetupSnapshotBuildInternal, getDesktopSandboxInternal, markBranchSwitching, markSetupSnapshotBaseStoppedInternal, reserveSandboxForPreviewInternal, updateSandboxRuntimeStatusInternal } from "./projects";
+import { claimSetupSnapshotBuildInternal, getDesktopSandboxInternal, markBranchSwitching, markSetupSnapshotBaseStoppedInternal, releaseBaseMachineLease, reserveBaseMachineLease, reserveSandboxForPreviewInternal, updateSandboxRuntimeStatusInternal } from "./projects";
 import {
   beginGitMutation,
   claimIdleThreadMachineDeletionInternal,
@@ -206,6 +206,18 @@ describe("base machine snapshot reservation", () => {
     const building = await context([]);
     expect(await handlerOf(claimSetupSnapshotBuildInternal)(building.ctx, key)).toBe(true);
     await expect(handlerOf(markBranchSwitching)(building.ctx, { projectId: "project-1", repoBranch: "release" })).rejects.toMatchObject({
+      data: { code: "PROJECT_SETUP_SNAPSHOT_BUILDING" },
+    });
+  });
+
+  it("holds off a snapshot while a pull request checkout leases the base machine", async () => {
+    const leased = await context([]);
+    const lease = { projectId: "project-1", leaseId: "pull-request-1" };
+    await handlerOf(reserveBaseMachineLease)(leased.ctx, lease);
+    expect(await handlerOf(claimSetupSnapshotBuildInternal)(leased.ctx, key)).toBe(false);
+    await handlerOf(releaseBaseMachineLease)(leased.ctx, lease);
+    expect(await handlerOf(claimSetupSnapshotBuildInternal)(leased.ctx, key)).toBe(true);
+    await expect(handlerOf(reserveBaseMachineLease)(leased.ctx, { ...lease, leaseId: "pull-request-2" })).rejects.toMatchObject({
       data: { code: "PROJECT_SETUP_SNAPSHOT_BUILDING" },
     });
   });
