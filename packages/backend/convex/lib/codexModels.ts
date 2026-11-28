@@ -6,6 +6,7 @@ const STANDARD_EFFORTS = ["low", "medium", "high", "xhigh"] as const;
 const MAX_EFFORTS = [...STANDARD_EFFORTS, "max"] as const;
 
 const CHATGPT_CONTEXT_LIMIT = 272_000;
+const LONG_CONTEXT_LIMIT = 500_000;
 const UNKNOWN_CONTEXT_LIMIT = 128_000;
 
 type CodexModel = {
@@ -17,6 +18,10 @@ type CodexModel = {
 };
 
 const CODEX_MODELS: readonly CodexModel[] = [
+  { id: "gpt-6.2-sol", label: "GPT-6.2-Sol", contextLimit: LONG_CONTEXT_LIMIT, reasoningEfforts: MAX_EFFORTS },
+  { id: "gpt-6.2-astra", label: "GPT-6.2-Astra", contextLimit: CHATGPT_CONTEXT_LIMIT, reasoningEfforts: MAX_EFFORTS },
+  { id: "gpt-6.1-terra", label: "GPT-6.1-Terra", contextLimit: LONG_CONTEXT_LIMIT, reasoningEfforts: MAX_EFFORTS },
+  { id: "gpt-6.1-sol", label: "GPT-6.1-Sol", contextLimit: LONG_CONTEXT_LIMIT, reasoningEfforts: MAX_EFFORTS },
   { id: "gpt-6-sol", label: "GPT-6-Sol", contextLimit: CHATGPT_CONTEXT_LIMIT, reasoningEfforts: REASONING_EFFORTS },
   { id: "gpt-6-astra", label: "GPT-6-Astra", contextLimit: CHATGPT_CONTEXT_LIMIT, reasoningEfforts: REASONING_EFFORTS },
   { id: "gpt-6-luna", label: "GPT-6-Luna", contextLimit: CHATGPT_CONTEXT_LIMIT, reasoningEfforts: MAX_EFFORTS },
@@ -47,7 +52,7 @@ const CODEX_MODELS: readonly CodexModel[] = [
   { id: "gpt-5.3-codex-spark", label: "GPT-5.3-Codex-Spark", contextLimit: 128_000, reasoningEfforts: STANDARD_EFFORTS },
 ];
 
-export const DEFAULT_CODEX_MODEL = "gpt-6-sol";
+export const DEFAULT_CODEX_MODEL = "gpt-6.2-sol";
 export const DEFAULT_CODEX_REASONING_EFFORT: CodexReasoningEffort = "low";
 const HIDDEN_CODEX_MODEL_IDS = new Set(["codex-auto-review"]);
 

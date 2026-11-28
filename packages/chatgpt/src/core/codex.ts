@@ -136,6 +136,8 @@ const ModelEntry = Schema.Struct({
   id: lenient(Schema.String),
   model: lenient(Schema.String),
   name: lenient(Schema.String),
+  priority: lenient(Schema.Number),
+  visibility: lenient(Schema.String),
 });
 
 const ModelListEnvelope = Schema.Struct({
@@ -153,18 +155,16 @@ export function extractCodexModelSlugs(value: unknown): string[] {
         onSome: (envelope) => [envelope.models, envelope.data, envelope.items, envelope.available_models],
       });
 
-  const slugs = new Set<string>();
+  const ranked = new Map<string, number>();
   for (const list of lists) {
     for (const item of list ?? []) {
-      const candidate = Predicate.isString(item)
-        ? item
-        : Option.match(Schema.decodeUnknownOption(ModelEntry)(item), {
-            onNone: () => undefined,
-            onSome: (entry) => entry.slug ?? entry.id ?? entry.model ?? entry.name,
-          });
-      const slug = candidate?.trim();
-      if (slug) slugs.add(slug);
+      const entry = Predicate.isString(item)
+        ? { slug: item, priority: undefined, visibility: undefined }
+        : Option.getOrUndefined(Schema.decodeUnknownOption(ModelEntry)(item));
+      if (!entry || entry.visibility === "hide") continue;
+      const slug = (entry.slug ?? entry.id ?? entry.model ?? entry.name)?.trim();
+      if (slug && !ranked.has(slug)) ranked.set(slug, entry.priority ?? Number.POSITIVE_INFINITY);
     }
   }
-  return [...slugs];
+  return [...ranked].sort(([, a], [, b]) => a - b).map(([slug]) => slug);
 }
