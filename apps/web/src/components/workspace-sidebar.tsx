@@ -48,6 +48,7 @@ import {
   PinOff,
   RefreshCw,
   RotateCcw,
+  PanelLeft,
   Search,
   Settings,
   SquarePen,
@@ -791,6 +792,15 @@ export function WorkspaceSidebar({
               className={cn(sidebarIconButtonClassName, "group-data-[collapsible=icon]:hidden")}
             >
               <SquarePen className="size-[18px]" aria-hidden="true" />
+            </button>
+            <button
+              type="button"
+              onClick={toggleSidebar}
+              aria-label="Collapse sidebar"
+              title="Collapse sidebar (⌘B)"
+              className={cn(sidebarIconButtonClassName, "hidden md:inline-flex group-data-[collapsible=icon]:hidden")}
+            >
+              <PanelLeft className="size-[18px]" aria-hidden="true" />
             </button>
           </div>
         </SidebarHeader>
