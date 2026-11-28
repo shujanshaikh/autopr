@@ -51,6 +51,14 @@ describe("Boat sandbox costs", () => {
     expect(row().latestTotalPrice).toBe(0.5);
   });
 
+  it("never lowers a cumulative total when an older usage read lands late", async () => {
+    const { ctx, row } = costs({ status: "pending_finalization", latestTotalPrice: 0.45 });
+    await recordSuccess(ctx, { sandboxId: "sandbox-1", totalPrice: 0.3, finalize: false });
+    expect(row().latestTotalPrice).toBe(0.45);
+    await recordSuccess(ctx, { sandboxId: "sandbox-1", finalize: true });
+    expect(row()).toMatchObject({ status: "finalized", finalTotalPrice: 0.45 });
+  });
+
   it("finalizes a sandbox Boat no longer knows at the total stored when the mutation runs", async () => {
     const { ctx, row } = costs({ latestTotalPrice: 0.3 });
     await recordSuccess(ctx, { sandboxId: "sandbox-1", finalize: true });

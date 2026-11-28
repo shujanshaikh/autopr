@@ -23,7 +23,6 @@ export {
 export { runSandboxCommand, type SandboxCommandResult } from "./execute";
 export type {
   CreateSandboxOptions,
-  NewSandboxOptions,
   SandboxHandle,
   SandboxRuntimeStatus,
   SandboxSession,

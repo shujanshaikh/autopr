@@ -2,8 +2,6 @@ import { describe, expect, it } from "@effect/vitest";
 import { Effect, Layer } from "effect";
 import { vi } from "vite-plus/test";
 
-import { SandboxError, SandboxRuntimeNotStartedError } from "@autopr/agent/sandbox";
-
 import { actionContext, fakeActionCtx, fakeHandle, fakeSandboxes, mutationNames } from "./effect.test-helper";
 import { SandboxEnvironmentUpdates } from "./sandboxEnvironmentUpdates";
 
@@ -11,17 +9,12 @@ const project = {
   sandboxId: "sandbox-1",
   repoFullName: "owner/repo",
   sandboxEnvironmentVariables: [{ envName: "TOKEN", updatedAt: 0 }],
-  threadMachines: [
-    { threadId: "thread-1", sandboxId: "thread-machine-1" },
-    { threadId: "thread-2", sandboxId: "thread-machine-stopped" },
-  ],
 };
 
 function environmentCtx(options: { renewed?: boolean } = {}) {
   return fakeActionCtx((name) => {
     if (name.includes("acquireSandboxEnvironmentUpdate")) return project;
     if (name.includes("renewSandboxEnvironmentUpdate")) return options.renewed ?? true;
-    if (name.includes("SandboxEnvironmentVariable")) return "VERSION";
     return null;
   });
 }
@@ -48,21 +41,18 @@ function setup(ctx: ReturnType<typeof environmentCtx>, stored: Record<string, Re
     };
     return Effect.succeed({ sandbox: fakeHandle({ id }), sdk: sdk as never });
   });
-  const inspect = vi.fn((sandboxId: string) => sandboxId === "thread-machine-stopped"
-    ? Effect.fail(new SandboxError({ sandboxId, reason: new SandboxRuntimeNotStartedError("archived") }))
-    : Effect.flatMap(connect({ sandboxId }), ({ sandbox, sdk }) => Effect.succeed({ ...sandbox, attach: Effect.succeed(sdk) })));
-  const sandboxes = fakeSandboxes({ overrides: { connect, inspect } });
+  const sandboxes = fakeSandboxes({ overrides: { connect } });
   const layer = SandboxEnvironmentUpdates.layer.pipe(
     Layer.provide(sandboxes.layer),
     Layer.provideMerge(actionContext(ctx)),
   );
   const values = (sandboxId: string) => JSON.parse(files.get(sandboxId)?.get(VALUES) ?? "{}") as Record<string, string>;
   const script = (sandboxId: string) => files.get(sandboxId)?.get(SCRIPT);
-  return { layer, connect, inspect, values, script };
+  return { layer, connect, values, script };
 }
 
 describe("sandbox environment updates", () => {
-  it.effect("merges imported values into the project machine and every running thread machine", () => {
+  it.effect("merges imported values into the project machine only", () => {
     const ctx = environmentCtx();
     const { layer, values, script, connect } = setup(ctx);
     return Effect.gen(function* () {
@@ -72,27 +62,24 @@ describe("sandbox environment updates", () => {
 
       expect(result).toEqual({ importedCount: 1 });
       expect(values("sandbox-1")).toEqual({ TOKEN: "old", API_URL: "https://example.test/?a=1&b='two'" });
-      expect(values("thread-machine-1")).toEqual(values("sandbox-1"));
       expect(script("sandbox-1")).toBe(`export API_URL='https://example.test/?a=1&b='\\''two'\\'''\nexport TOKEN='old'\n`);
       expect(mutationNames(ctx)).toEqual([
         "projects:acquireSandboxEnvironmentUpdateInternal",
         "projects:renewSandboxEnvironmentUpdateInternal",
         "projects:upsertSandboxEnvironmentVariablesInternal",
-        "threads:recordThreadMachineEnvironmentInternal",
         "projects:releaseSandboxEnvironmentUpdateInternal",
       ]);
-      expect(ctx.runMutation.mock.calls[3]?.[1]).toEqual({ threadId: "thread-1", sandboxId: "thread-machine-1", version: "VERSION" });
-      expect(connect.mock.calls.map(([options]) => options.sandboxId)).not.toContain("thread-machine-stopped");
+      expect(connect.mock.calls.map(([options]) => options.sandboxId)).toEqual(["sandbox-1"]);
     }).pipe(Effect.provide(layer));
   });
 
-  it.effect("removes a value everywhere and records the removal", () => {
+  it.effect("removes a value and records the removal", () => {
     const ctx = environmentCtx();
     const { layer, values, script } = setup(ctx, { "sandbox-1": { TOKEN: "old", KEEP: "yes" } });
     return Effect.gen(function* () {
       yield* SandboxEnvironmentUpdates.use((environment) => environment.remove("author-1", "project-1", "TOKEN"));
       expect(values("sandbox-1")).toEqual({ KEEP: "yes" });
-      expect(script("thread-machine-1")).toBe("export KEEP='yes'\n");
+      expect(script("sandbox-1")).toBe("export KEEP='yes'\n");
       expect(mutationNames(ctx)).toContain("projects:removeSandboxEnvironmentVariableInternal");
     }).pipe(Effect.provide(layer));
   });

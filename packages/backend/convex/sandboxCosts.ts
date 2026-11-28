@@ -116,7 +116,7 @@ export const recordSyncSuccessInternal = internalMutation({
           updatedAt: now,
         }
       : {
-          latestTotalPrice: totalPrice,
+          latestTotalPrice: Math.max(totalPrice, row.latestTotalPrice ?? 0),
           lastSyncedAt: now,
           syncError: undefined,
           nextSyncAt: now + ACTIVE_SYNC_INTERVAL_MS,

@@ -58,20 +58,11 @@ export class SandboxEnvironmentUpdates extends Context.Service<SandboxEnvironmen
     const session = (sandboxId: string) =>
       Effect.map(sandboxes.connect({ sandboxId }), ({ sandbox, sdk }): SandboxSession => ({ sandbox, sdk, workDir: SANDBOX_HOME }));
 
-    const syncRunningThreadMachine = (machine: { threadId: string; sandboxId: string }, values: SandboxEnvironmentValues, version: string) =>
-      sandboxes.inspect(machine.sandboxId).pipe(
-        Effect.flatMap((sandbox) => Effect.flatMap(sandbox.attach, (sdk) =>
-          writeSandboxEnvironment({ sandbox, sdk, workDir: SANDBOX_HOME }, values))),
-        Effect.andThen(runMutation(internal.threads.recordThreadMachineEnvironmentInternal, { ...machine, version })),
-        Effect.catchReason("SandboxError", "SandboxRuntimeNotStartedError", () => Effect.void),
-        Effect.catch((error) => Effect.logWarning("Could not update a thread machine's environment", machine.sandboxId, error)),
-      );
-
     const update = (
       authorId: string,
       projectId: string,
       change: (values: SandboxEnvironmentValues) => SandboxEnvironmentValues,
-      record: Effect.Effect<string, ConvexFailure, ActionContext>,
+      record: Effect.Effect<null, ConvexFailure, ActionContext>,
     ) => {
       const lockArgs = { authorId, projectId, operationId: crypto.randomUUID() };
       return Effect.acquireUseRelease(
@@ -83,11 +74,7 @@ export class SandboxEnvironmentUpdates extends Context.Service<SandboxEnvironmen
             return yield* lockLost();
           }
           yield* writeSandboxEnvironment(machine, values);
-          const version = yield* record;
-          yield* Effect.forEach(project.threadMachines, (thread) => syncRunningThreadMachine(thread, values, version), {
-            concurrency: 4,
-            discard: true,
-          });
+          yield* record;
         }),
         () => runMutation(internal.projects.releaseSandboxEnvironmentUpdateInternal, lockArgs).pipe(
           Effect.catch((error) => Effect.logWarning("Failed to release the sandbox environment lock", error)),

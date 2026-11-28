@@ -46,6 +46,8 @@ describe("computer tool input", () => {
       path: [{ x: 10, y: 20 }, { x: 20, y: 35 }, { x: 40, y: 50 }],
     })).toBe(true);
     expect(accepts({ type: "clipboard_write", text: "hello" })).toBe(true);
+    expect(accepts({ type: "type", text: "x".repeat(10_000) })).toBe(true);
+    expect(accepts({ type: "type", text: "x".repeat(10_001) })).toBe(false);
   });
 
   it("keeps browser targets and screenshot formats constrained", () => {

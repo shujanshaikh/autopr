@@ -43,7 +43,7 @@ export function ThreadComputerPreview({
 
     void loadDesktop();
     return keepAlive();
-  }, [error, keepAlive, loadDesktop, open]);
+  }, [error, keepAlive, loadDesktop, open, previewActivityKey]);
 
   const closePreview = useCallback(() => {
     if (previewActivityKey) {
@@ -84,7 +84,7 @@ export function ThreadComputerPreview({
             </button>
           </div>
         ) : (
-          <SandboxDesktopView url={url} loading={loading && !url} interactive={false} className="absolute inset-0" />
+          <SandboxDesktopView key={desktop.revision} url={url} loading={loading && !url} interactive={false} className="absolute inset-0" />
         )}
       </div>
     </aside>

@@ -55,12 +55,12 @@ export function TerminalScreen({ route }: Props) {
   }, [previewUrl]);
 
   useEffect(() => {
-    if (!previewUrl) return;
+    if (!previewUrl || error) return;
     const timer = setInterval(() => {
       void refreshActivity({ projectId, threadId }).catch(() => undefined);
     }, SANDBOX_HEARTBEAT_MS);
     return () => clearInterval(timer);
-  }, [previewUrl, projectId, refreshActivity, threadId]);
+  }, [error, previewUrl, projectId, refreshActivity, threadId]);
 
   const reconnect = useCallback(() => {
     setPreviewUrl(undefined);

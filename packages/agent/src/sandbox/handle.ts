@@ -10,7 +10,6 @@ export interface CreateSandboxOptions {
   snapshot?: string;
 }
 
-export type NewSandboxOptions = Omit<CreateSandboxOptions, "sandboxId">;
 
 export interface SandboxSessionOptions {
   cacheKey?: string;

@@ -2,7 +2,7 @@ import { ConvexError, v, type Infer } from "convex/values";
 
 import { internal } from "./_generated/api";
 import type { Doc } from "./_generated/dataModel";
-import { internalMutation, internalQuery, mutation, query, type QueryCtx } from "./_generated/server";
+import { internalMutation, internalQuery, mutation, query } from "./_generated/server";
 import { findOwnedProject, requireOwnedProject, requireOwnedThread, requireUserId } from "./lib/auth";
 import { deleteProjectData } from "./lib/cascadeDelete";
 import { boundedError } from "./lib/errors";
@@ -15,7 +15,6 @@ import {
   sandboxStatusValidator,
 } from "./lib/sandboxStatus";
 import { requireThreadMachineAvailable, setupSnapshotValidator, threadOwnsMachine } from "./lib/threadMachine";
-import { sandboxEnvironmentVersion } from "./lib/sandboxEnvironment";
 import { requireServer } from "./lib/serverIdentity";
 import { requireDemoAllowed } from "./lib/userSettings";
 
@@ -33,7 +32,6 @@ const sandboxEnvironmentValidator = v.object({
   sandboxId: v.string(),
   repoFullName: v.string(),
   sandboxEnvironmentVariables: v.array(sandboxEnvironmentVariableValidator),
-  threadMachines: v.array(v.object({ threadId: v.string(), sandboxId: v.string() })),
 });
 export type SandboxEnvironment = Infer<typeof sandboxEnvironmentValidator>;
 
@@ -44,15 +42,11 @@ export function readySandboxId(project: Doc<"projects">) {
   return project.sandboxId;
 }
 
-async function sandboxEnvironment(ctx: QueryCtx, project: Doc<"projects">) {
-  const threads = await ctx.db.query("threads").withIndex("by_project", (q) => q.eq("projectId", project.projectId)).collect();
+function sandboxEnvironment(project: Doc<"projects">) {
   return {
     sandboxId: readySandboxId(project),
     repoFullName: project.repoFullName,
     sandboxEnvironmentVariables: project.sandboxEnvironmentVariables ?? [],
-    threadMachines: threads.flatMap((thread) => thread.sandboxId && threadOwnsMachine(thread)
-      ? [{ threadId: thread.threadId, sandboxId: thread.sandboxId }]
-      : []),
   };
 }
 
@@ -453,7 +447,7 @@ export const acquireSandboxEnvironmentUpdateInternal = internalMutation({
   returns: sandboxEnvironmentValidator,
   handler: async (ctx, args) => {
     const project = await requireOwnedProject(ctx, args.projectId, args.authorId);
-    const environment = await sandboxEnvironment(ctx, project);
+    const environment = sandboxEnvironment(project);
     const now = Date.now();
     const lock = project.sandboxEnvironmentUpdateLock;
     if (lock && lock.operationId !== args.operationId && lock.expiresAt > now) {
@@ -516,7 +510,7 @@ export const upsertSandboxEnvironmentVariablesInternal = internalMutation({
     projectId: v.string(),
     variables: v.array(sandboxEnvironmentVariableValidator),
   },
-  returns: v.string(),
+  returns: v.null(),
   handler: async (ctx, args) => {
     const project = await requireOwnedProject(ctx, args.projectId, args.authorId);
 
@@ -528,7 +522,7 @@ export const upsertSandboxEnvironmentVariablesInternal = internalMutation({
     sandboxEnvironmentVariables.sort((left, right) => left.envName.localeCompare(right.envName));
 
     await ctx.db.patch(project._id, { sandboxEnvironmentVariables, updatedAt: Date.now() });
-    return sandboxEnvironmentVersion(sandboxEnvironmentVariables);
+    return null;
   },
 });
 
@@ -538,14 +532,14 @@ export const removeSandboxEnvironmentVariableInternal = internalMutation({
     projectId: v.string(),
     envName: v.string(),
   },
-  returns: v.string(),
+  returns: v.null(),
   handler: async (ctx, args) => {
     const project = await requireOwnedProject(ctx, args.projectId, args.authorId);
     const sandboxEnvironmentVariables = (project.sandboxEnvironmentVariables ?? []).filter(
       (variable) => variable.envName !== args.envName,
     );
     await ctx.db.patch(project._id, { sandboxEnvironmentVariables, updatedAt: Date.now() });
-    return sandboxEnvironmentVersion(sandboxEnvironmentVariables);
+    return null;
   },
 });
 

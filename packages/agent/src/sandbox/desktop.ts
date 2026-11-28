@@ -12,6 +12,8 @@ const DESKTOP_READY_TIMEOUT_MS = 60_000;
 const DESKTOP_READY_POLL = Duration.seconds(2);
 const RECORDINGS_DIR = `${SANDBOX_HOME}/.autopr/recordings`;
 const RECORDING_ID_PATTERN = /^[A-Za-z0-9_-]{1,128}$/;
+const TYPE_DELAY_MS = 8;
+export const MAX_TYPED_TEXT_LENGTH = 10_000;
 
 export type MouseButton = "left" | "right" | "middle";
 export type ScrollDirection = "up" | "down" | "left" | "right";
@@ -217,8 +219,8 @@ const withTextFile = Effect.fnUntraced(function* (
 });
 
 export const typeText = (session: SandboxSession, text: string) =>
-  withTextFile(session, text, 'xdotool type --clearmodifiers --delay 8 --file "$AUTOPR_TEXT_FILE"', {
-    timeoutSeconds: Math.min(600, 30 + Math.ceil(text.length / 50)),
+  withTextFile(session, text, `xdotool type --clearmodifiers --delay ${TYPE_DELAY_MS} --file "$AUTOPR_TEXT_FILE"`, {
+    timeoutSeconds: 30 + Math.ceil((text.length * TYPE_DELAY_MS) / 1_000),
     failure: "Could not type",
   });
 
@@ -282,6 +284,8 @@ export const openUrl = (session: SandboxSession, url: string) =>
     "  if xdotool search --onlyvisible --class chrom >/dev/null 2>&1; then exit 0; fi",
     "  sleep 0.2",
     "done",
+    'echo "Chrome did not open a window within 10 seconds." >&2',
+    "exit 1",
   ].join("\n"), { env: { AUTOPR_URL: url }, failure: "Could not open the browser" });
 
 export const readClipboard = (session: SandboxSession) =>

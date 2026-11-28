@@ -16,6 +16,7 @@ import {
   getRecording,
   listRecordings,
   listWindows,
+  MAX_TYPED_TEXT_LENGTH,
   maximizeWindow,
   moveMouse,
   openUrl,
@@ -106,7 +107,7 @@ export const ComputerAction = Schema.Union([
     direction: ScrollDirection,
     amount: Schema.optionalKey(Schema.Int.check(Schema.isBetween({ minimum: 1, maximum: 50 }))),
   }),
-  Schema.Struct({ type: Schema.Literal("type"), text: Schema.String.check(Schema.isBetweenLength(1, 64 * 1024)) }),
+  Schema.Struct({ type: Schema.Literal("type"), text: Schema.String.check(Schema.isBetweenLength(1, MAX_TYPED_TEXT_LENGTH)) }),
   Schema.Struct({
     type: Schema.Literal("keypress"),
     key: Schema.String.check(Schema.isBetweenLength(1, 128)),
@@ -583,7 +584,8 @@ export const makeComputerTool = Effect.fn("makeComputerTool")(function* (
       + "Use one action per call and use open_url directly for browser navigation. Capture a screenshot before "
       + "coordinate actions, then pass its exact observationId with every "
       + "coordinate action. Screenshot crops and window zooms persist, and all coordinates stay relative to the "
-      + "latest returned image. Every visible action returns one fresh observation.",
+      + "latest returned image. Every visible action returns one fresh observation. To enter more than "
+      + `${MAX_TYPED_TEXT_LENGTH.toLocaleString("en-US")} characters, clipboard_write the text and paste it.`,
     inputSchema: computerInputSchema,
     toModelOutput: ({ output }) => output,
     execute: (action, { abortSignal }) => Effect.runPromiseWith(services)(execute(action), { signal: abortSignal }),
