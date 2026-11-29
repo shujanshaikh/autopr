@@ -1,86 +1,33 @@
 import { Link } from "@tanstack/react-router";
-import { ArrowDown, ArrowRight } from "lucide-react";
-import type { ReactNode } from "react";
+import { ArrowUp, GitPullRequest } from "lucide-react";
 
 const signInHref = "/api/auth/sign-in?returnTo=%2Fdashboard";
+const sourceHref = "https://github.com/shujanshaikh/autoprdev";
 
-const navLinks = [
-  { label: "Workflow", href: "#workflow" },
-  { label: "Examples", href: "#examples" },
-  { label: "Why AutoPR", href: "#why" },
-] as const;
-
-const steps = [
+const reasons = [
   {
-    index: "01",
-    label: "Connect",
-    title: "Your repo, ready in seconds.",
-    copy: "Point AutoPR at a GitHub repository and branch. AutoPR starts a fresh Boat sandbox with the full project context.",
+    title: "Your subscription",
+    copy: "Sign in with ChatGPT or Grok. The agent runs on the plan you already pay for, with no markup on tokens.",
   },
   {
-    index: "02",
-    label: "Delegate",
-    title: "Describe the change. Stay in control.",
-    copy: "Say what you want in plain language and watch the agent inspect, edit, and validate the code — live.",
+    title: "A computer for every thread",
+    copy: "A thread can get its own VM on its own branch, booted from a snapshot taken after your setup script ran. The agent can run your app and click through it, not just the tests.",
   },
   {
-    index: "03",
-    label: "Ship",
-    title: "Review the work, not the busywork.",
-    copy: "Inspect every changed file, then open a pull request without losing the conversation behind it.",
+    title: "Steer it from your phone",
+    copy: "The mobile app reads the same live threads, so you can check on a run or send the next message from anywhere.",
+  },
+  {
+    title: "Open source",
+    copy: "MIT licensed. Read the code, fork it, change it.",
   },
 ] as const;
-
-const examples = [
-  { index: "01", title: "Refactor auth middleware to refresh tokens" },
-  { index: "02", title: "Add rate limiting to the upload endpoint" },
-  { index: "03", title: "Fix the flaky timezone test in CI" },
-] as const;
-
-const features = [
-  {
-    index: "01",
-    label: "Isolated by default",
-    copy: "Every task runs in its own sandbox workspace with the full repo, dependencies, and toolchain. Nothing touches your machine.",
-  },
-  {
-    index: "02",
-    label: "Your Codex subscription",
-    copy: "Authorize once and keep model traffic on your own plan. No token markup, no mystery line items.",
-  },
-  {
-    index: "03",
-    label: "Diffs you can trust",
-    copy: "Every thread ends in a reviewable diff. Walk each changed file before anything leaves the branch.",
-  },
-  {
-    index: "04",
-    label: "Straight to a pull request",
-    copy: "Open the PR from the same thread and keep the conversation attached to the code it produced.",
-  },
-] as const;
-
-type ArrowTone = "accent" | "accent-2";
-
-function Cross({ dark = false, className = "" }: { dark?: boolean; className?: string }) {
-  return <span aria-hidden="true" className={`lp-cross${dark ? " lp-cross-dark" : ""}${className ? ` ${className}` : ""}`} />;
-}
-
-function ArrowButton({ href, tone = "accent", className = "", children }: { href: string; tone?: ArrowTone; className?: string; children: ReactNode }) {
-  return (
-    <a href={href} className={`lp-arrow lp-arrow-${tone}${className ? ` ${className}` : ""}`}>
-      {children}
-    </a>
-  );
-}
 
 function Wordmark() {
   return (
     <a href="#top" className="lp-wordmark" aria-label="AutoPR home">
-      <span className="lp-wordmark-tile">
-        <img src="/images/landing/autopr-icon.png" alt="" aria-hidden="true" />
-      </span>
-      <span className="lp-wordmark-text">AutoPR</span>
+      <img src="/images/landing/autopr-icon.png" alt="" width={32} height={32} />
+      <span>autopr</span>
     </a>
   );
 }
@@ -88,24 +35,19 @@ function Wordmark() {
 function Header() {
   return (
     <header className="lp-header">
-      <div className="lp-frame lp-header-inner">
-        <Wordmark />
-        <nav className="lp-nav" aria-label="Primary">
-          {navLinks.map(({ label, href }) => (
-            <a key={href} href={href} className="lp-nav-link">
-              {label}
-            </a>
-          ))}
-        </nav>
-        <div className="lp-header-actions">
-          <a href={signInHref} className="lp-signin">
-            Sign in
-          </a>
-          <ArrowButton href={signInHref} tone="accent" className="lp-arrow-sm">
-            <span className="hidden sm:inline">Get started</span>
-            <span className="sm:hidden">Start</span>
-          </ArrowButton>
-        </div>
+      <Wordmark />
+      <nav className="lp-nav" aria-label="Primary">
+        <a href="#how">How it works</a>
+        <a href="#why">Why AutoPR</a>
+        <a href={sourceHref}>GitHub</a>
+      </nav>
+      <div className="lp-header-actions">
+        <a href={signInHref} className="lp-signin">
+          Sign in
+        </a>
+        <a href={signInHref} className="lp-btn lp-btn-ink lp-btn-sm">
+          Get started
+        </a>
       </div>
     </header>
   );
@@ -114,166 +56,160 @@ function Header() {
 function Hero() {
   return (
     <section className="lp-hero">
-      <div className="lp-hero-bg" aria-hidden="true" />
-      <div className="lp-frame lp-hero-inner">
-        <Cross className="left-[-6.5px] top-[88px]" />
-        <Cross className="right-[-6.5px] top-[88px]" />
-        <Cross className="bottom-[88px] left-[-6.5px]" />
-        <Cross className="bottom-[88px] right-[-6.5px]" />
-
-        <p className="lp-kicker lp-rise">Autonomous code agent</p>
-        <h1 className="lp-h1 lp-rise lp-rise-1">
-          Turn tasks into
-          <br />
-          pull requests.
-        </h1>
-        <p className="lp-lede lp-rise lp-rise-2">
-          Describe the change. AutoPR opens an isolated workspace, edits and validates your code, then hands you a pull request ready to review.
+      <div className="lp-hero-copy">
+        <h1 className="lp-h1">Describe the change. Get the pull request.</h1>
+        <p className="lp-lede">
+          AutoPR gives every thread its own cloud computer. The agent edits and tests your code there, then opens a pull request on GitHub.
         </p>
-        <div className="lp-hero-ctas lp-rise lp-rise-2">
-          <ArrowButton href={signInHref} tone="accent">
-            Start building
-          </ArrowButton>
-          <a href="#workflow" className="lp-text-link">
-            How it works <ArrowDown aria-hidden="true" className="size-3.5" />
+        <div className="lp-ctas">
+          <a href={signInHref} className="lp-btn lp-btn-coral">
+            Start with a repo
+          </a>
+          <a href={sourceHref} className="lp-btn lp-btn-line">
+            Read the source
           </a>
         </div>
-        <p className="lp-proof lp-rise lp-rise-3">
-          <span>Bring your Codex subscription</span>
-          <i aria-hidden="true">·</i>
-          <span>Boat sandbox runtime</span>
-          <i aria-hidden="true">·</i>
-          <span>GitHub native</span>
-        </p>
+        <ul className="lp-facts">
+          <li>Runs on your ChatGPT or Grok plan</li>
+          <li>MIT licensed</li>
+          <li>Web and mobile</li>
+        </ul>
+      </div>
+      <div className="lp-hero-art">
+        <img className="lp-peek" src="/images/landing/hero-peek.png" alt="" width={247} height={211} />
+        <div className="lp-shot">
+          <img
+            src="/images/landing/app-thread.webp"
+            alt="An AutoPR thread: the agent adds rate limiting to an upload endpoint, runs the tests, and shows the diff next to the conversation."
+            width={2880}
+            height={1800}
+          />
+        </div>
       </div>
     </section>
   );
 }
 
-function WorkflowSection() {
+function PromptPanel() {
   return (
-    <section id="workflow" className="lp-dark-zone scroll-mt-16">
-      <div className="lp-ticks lp-ticks-dark" aria-hidden="true" />
-      <div className="lp-frame lp-dark-frame">
-        <span className="lp-tag">How it works</span>
-        <Cross dark className="left-[-6.5px] top-[48px]" />
-        <Cross dark className="right-[-6.5px] top-[48px]" />
-        <Cross dark className="bottom-[48px] left-[-6.5px]" />
-        <Cross dark className="bottom-[48px] right-[-6.5px]" />
+    <div className="lp-panel">
+      <p className="lp-panel-ask">Someone hammered POST /api/upload with 40k requests last night. Rate-limit it per user (20/min), return 429 with Retry-After, and add a test.</p>
+      <div className="lp-panel-bar">
+        <span>acme/web</span>
+        <span>Boat</span>
+        <span className="lp-panel-send" aria-hidden="true">
+          <ArrowUp className="size-3.5" />
+        </span>
+      </div>
+    </div>
+  );
+}
 
-        <div className="lp-dark-head">
-          <div>
-            <p className="lp-kicker lp-kicker-dark">Workflow</p>
-            <h2 className="lp-h2 lp-h2-accent-2">
-              From one sentence
-              <br />
-              to a ready pull request.
-            </h2>
-            <p className="lp-lede-dark">
-              AutoPR constructs a live workspace around your codebase, then lets a focused agent do the grinding while you make the calls.
-            </p>
-          </div>
-          <ArrowButton href={signInHref} tone="accent-2" className="hidden xl:inline-flex">
-            Start building
-          </ArrowButton>
+function WorkPanel() {
+  return (
+    <div className="lp-panel">
+      <ul className="lp-log">
+        <li>
+          Read <code>upload.ts</code> and <code>lib/rate-limit.ts</code>
+        </li>
+        <li>
+          Edited <code>apps/api/upload.ts</code> <ins>+8</ins> <del>−1</del>
+        </li>
+        <li>
+          Edited <code>apps/api/upload.test.ts</code> <ins>+9</ins>
+        </li>
+        <li>
+          Ran the tests <ins>all passed</ins>
+        </li>
+      </ul>
+    </div>
+  );
+}
+
+function PullRequestPanel() {
+  return (
+    <div className="lp-panel">
+      <div className="lp-pr">
+        <GitPullRequest aria-hidden="true" className="size-5 text-[#3fb950]" />
+        <div>
+          <p className="lp-pr-title">Add rate limiting to the upload endpoint</p>
+          <p className="lp-pr-meta">
+            #214 · autopr/upload-rate-limit into main · <ins>+17</ins> <del>−1</del>
+          </p>
         </div>
+      </div>
+    </div>
+  );
+}
 
-        <div className="lp-steps">
-          {steps.map((step) => (
-            <article key={step.index} className="lp-step">
-              <p className="lp-step-top">
-                <span className="lp-step-index">{step.index}</span>
-                <span className="lp-step-label">{step.label}</span>
-              </p>
+const steps = [
+  {
+    time: "2:14 pm",
+    title: "Describe the change",
+    copy: "Write it the way you would in an issue. Pick the repository and branch, and send.",
+    panel: <PromptPanel />,
+  },
+  {
+    time: "2:15 pm",
+    title: "The agent works in its own sandbox",
+    copy: "It reads the code, edits files, and runs your tests on a cloud computer. Watch it live or close the tab.",
+    panel: <WorkPanel />,
+  },
+  {
+    time: "2:21 pm",
+    title: "Review the pull request",
+    copy: "Read the diff in the thread, ask for changes if you need them, then commit, push, and open the pull request.",
+    panel: <PullRequestPanel />,
+  },
+] as const;
+
+function HowItWorks() {
+  return (
+    <section id="how" className="lp-section">
+      <h2 className="lp-h2">How a thread becomes a pull request</h2>
+      <ol className="lp-steps">
+        {steps.map((step) => (
+          <li key={step.title} className="lp-step">
+            <div className="lp-step-text">
+              <p className="lp-step-time">{step.time}</p>
               <h3>{step.title}</h3>
-              <p className="lp-step-copy">{step.copy}</p>
-            </article>
-          ))}
-        </div>
-
-        <div id="examples" className="lp-examples scroll-mt-24">
-          <div className="lp-examples-head">
-            <span>Example tasks</span>
-            <span>Describe it — the agent ships it</span>
-          </div>
-          <div className="lp-example-grid">
-            {examples.map((example) => (
-              <a key={example.index} href={signInHref} className="lp-example">
-                <span className="lp-example-head">
-                  <span>{example.index}</span>
-                  <span className="lp-example-dash" aria-hidden="true" />
-                  <span>autopr</span>
-                </span>
-                <span className="lp-example-title">{example.title}</span>
-                <span className="lp-example-foot">
-                  Try this task
-                  <ArrowRight aria-hidden="true" className="size-3" />
-                </span>
-              </a>
-            ))}
-          </div>
-          <div className="lp-examples-cta">
-            <ArrowButton href={signInHref} tone="accent-2">
-              Start with your repo
-            </ArrowButton>
-          </div>
-        </div>
-      </div>
+              <p>{step.copy}</p>
+            </div>
+            {step.panel}
+          </li>
+        ))}
+      </ol>
     </section>
   );
 }
 
-function FeaturesSection() {
+function Reasons() {
   return (
-    <section id="why" className="scroll-mt-16">
-      <div className="lp-frame lp-light-inner">
-        <p className="lp-kicker">Why AutoPR</p>
-        <h2 className="lp-h2">
-          Everything between
-          <br />
-          the idea and the merge.
-        </h2>
-        <p className="lp-lede-center">
-          AutoPR keeps the whole loop in one place — the workspace, the conversation, the diff, and the pull request.
-        </p>
-        <div className="lp-feature-grid">
-          {features.map((feature) => (
-            <article key={feature.index} className="lp-feature">
-              <p className="lp-feature-label">
-                <span>{feature.index}</span>
-                <span aria-hidden="true">/</span>
-                <strong>{feature.label}</strong>
-              </p>
-              <p className="lp-feature-copy">{feature.copy}</p>
-            </article>
-          ))}
-        </div>
-      </div>
+    <section id="why" className="lp-section lp-why">
+      <h2 className="lp-h2">Why AutoPR</h2>
+      <dl className="lp-reasons">
+        {reasons.map((reason) => (
+          <div key={reason.title} className="lp-reason">
+            <dt>{reason.title}</dt>
+            <dd>{reason.copy}</dd>
+          </div>
+        ))}
+      </dl>
     </section>
   );
 }
 
-function CtaSection() {
+function Closing() {
   return (
-    <section className="lp-cta">
-      <div className="lp-cta-bg" aria-hidden="true" />
-      <div className="lp-frame lp-cta-inner">
-        <Cross className="left-[-6.5px] top-[40px]" />
-        <Cross className="right-[-6.5px] top-[40px]" />
-        <Cross className="bottom-[40px] left-[-6.5px]" />
-        <Cross className="bottom-[40px] right-[-6.5px]" />
-
-        <p className="lp-kicker">Get started</p>
-        <h2 className="lp-h2">Your next pull request can start with one sentence.</h2>
-        <ArrowButton href={signInHref} tone="accent">
-          Start building free
-        </ArrowButton>
-        <p className="lp-proof">
-          <span>No credit card required</span>
-          <i aria-hidden="true">·</i>
-          <span>Bring your Codex subscription</span>
-        </p>
-      </div>
+    <section className="lp-closing">
+      <h2 className="lp-h2">Your next pull request starts with one sentence.</h2>
+      <a href={signInHref} className="lp-composer">
+        <span className="lp-composer-text">Add rate limiting to the upload endpoint</span>
+        <span className="lp-composer-send">
+          Start
+          <ArrowUp aria-hidden="true" className="size-4" />
+        </span>
+      </a>
     </section>
   );
 }
@@ -281,27 +217,13 @@ function CtaSection() {
 function Footer() {
   return (
     <footer className="lp-footer">
-      <div className="lp-ticks lp-ticks-dark" aria-hidden="true" />
-      <div className="lp-frame lp-footer-inner">
-        <div className="lp-footer-top">
-          <Wordmark />
-          <nav className="lp-footer-links" aria-label="Footer">
-            <Link to="/dashboard" className="lp-footer-link">
-              Open app
-            </Link>
-            <a href={signInHref} className="lp-footer-link">
-              Sign in
-            </a>
-            <a href={signInHref} className="lp-footer-link">
-              Get started
-            </a>
-          </nav>
-        </div>
-        <div className="lp-footer-bottom">
-          <p>© 2026 AutoPR</p>
-          <p>Boat sandbox runtime · Powered by your Codex subscription</p>
-        </div>
-      </div>
+      <Wordmark />
+      <nav className="lp-footer-links" aria-label="Footer">
+        <Link to="/dashboard">Open app</Link>
+        <a href={sourceHref}>GitHub</a>
+        <a href={signInHref}>Sign in</a>
+      </nav>
+      <p>© 2026 AutoPR. MIT licensed.</p>
     </footer>
   );
 }
@@ -312,9 +234,9 @@ export function LandingPage() {
       <Header />
       <main>
         <Hero />
-        <WorkflowSection />
-        <FeaturesSection />
-        <CtaSection />
+        <HowItWorks />
+        <Reasons />
+        <Closing />
       </main>
       <Footer />
     </div>
