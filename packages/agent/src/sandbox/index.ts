@@ -34,6 +34,7 @@ export type {
   SdkSandboxHandle,
 } from "./handle";
 export { keepSandboxAwake } from "./keep-awake";
+export { discoverSkills } from "../skills";
 export { SandboxLayer } from "./layer";
 export { Sandboxes, type SandboxConnection } from "./sandboxes";
 export { loadSandboxEnv, SANDBOX_ENV_FILE, shellQuote, unloadSandboxEnv } from "./shell";

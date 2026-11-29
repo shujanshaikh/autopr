@@ -1,3 +1,4 @@
+import { DRIVE_INSTRUCTIONS_FILE, DRIVE_SCOPES, driveSandboxDir } from "@autopr/shared/drive";
 import { Effect, Schema } from "effect";
 
 import type { SandboxSession } from "./sandbox/handle";
@@ -50,6 +51,24 @@ const readInstructionFiles = Effect.fnUntraced(function* (session: SandboxSessio
   });
 });
 
+function instructionContent(file: InstructionFile | undefined) {
+  const content = file?.status === "read" ? file.content.toString("utf8").trim() : undefined;
+  if (file?.status !== "read" || !content) return undefined;
+  return file.totalBytes > MAX_INSTRUCTION_BYTES
+    ? `${content}\n\n[Instruction file truncated by harness byte limit.]`
+    : content;
+}
+
+export const loadDriveInstructions = Effect.fn("loadDriveInstructions")(function* (session: SandboxSession) {
+  const directory = session.workDir.replace(/\/+$/, "");
+  const relativePaths = DRIVE_SCOPES.map((scope) => `${driveSandboxDir(scope)}/${DRIVE_INSTRUCTIONS_FILE}`);
+  const files = yield* readInstructionFiles(session, relativePaths.map((path) => `${directory}/${path}`));
+  return relativePaths.flatMap((path, index): ProjectInstructionFile[] => {
+    const content = instructionContent(files[index]);
+    return content ? [{ path, content }] : [];
+  });
+});
+
 export const loadProjectInstructions = Effect.fn("loadProjectInstructions")(function* (session: SandboxSession) {
   const directory = session.workDir.replace(/\/+$/, "");
   const paths = INSTRUCTION_FILENAMES.map((filename) => `${directory}/${filename}`);
@@ -59,15 +78,10 @@ export const loadProjectInstructions = Effect.fn("loadProjectInstructions")(func
     if (file?.status === "unreadable") {
       return yield* new ProjectInstructionsError({ path: paths[index]!, message: `Could not read ${paths[index]}.` });
     }
-    const content = file?.status === "read" ? file.content.toString("utf8").trim() : undefined;
-    if (file?.status !== "read" || !content) continue;
+    const content = instructionContent(file);
+    if (!content) continue;
 
-    return [{
-      path: filename,
-      content: file.totalBytes > MAX_INSTRUCTION_BYTES
-        ? `${content}\n\n[Instruction file truncated by harness byte limit.]`
-        : content,
-    }] satisfies ProjectInstructionFile[];
+    return [{ path: filename, content }] satisfies ProjectInstructionFile[];
   }
   return [] satisfies ProjectInstructionFile[];
 });

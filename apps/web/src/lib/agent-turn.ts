@@ -50,6 +50,7 @@ import {
   type AssistantUsageSource,
   type AssistantUsageStep,
 } from "#/lib/agent-usage";
+import type { AgentTurnDrive } from "#/lib/agent-drive";
 import { formatPullRequestCiContext } from "#/lib/pull-request-ci";
 import type { AgentModelOptions, ThreadRunContext } from "#/lib/trigger-agent-contract";
 
@@ -269,6 +270,7 @@ export const makeAgentTurn = Effect.fn("makeAgentTurn")(function* ({
   messages,
   signal,
   onSandboxReady,
+  drive,
 }: {
   context: AgentTurnContext;
   turnTools: AgentTurnTools;
@@ -276,6 +278,7 @@ export const makeAgentTurn = Effect.fn("makeAgentTurn")(function* ({
   messages: ModelMessage[];
   signal: AbortSignal;
   onSandboxReady: Effect.Effect<void>;
+  drive?: AgentTurnDrive;
 }) {
   const startedAt = yield* Clock.currentTimeMillis;
   const model = {
@@ -301,11 +304,12 @@ export const makeAgentTurn = Effect.fn("makeAgentTurn")(function* ({
         `Thread ID: ${context.threadId}`,
         `Screenshots directory: ${threadArtifactsDir(context.threadId)}`,
       ].filter(Boolean).join("\n"),
-    }, onSandboxReady),
+    }, onSandboxReady, drive?.load),
     createAgentResponsesModel(model),
     context.planningModel ? createAgentResponsesModel(planningModel) : Effect.succeed(undefined),
     makeContextOverflowRecoveryMiddleware({ pinnedLeadingMessages: SETUP_CONTEXT_MESSAGES }),
   ], { concurrency: "unbounded" });
+  if (drive) yield* Effect.forkScoped(drive.recordSkills(run.skills));
   const languageModel = wrapLanguageModel({ model: responseModel, middleware: recovery });
   const planningLanguageModel = planningResponseModel
     ? wrapLanguageModel({ model: planningResponseModel, middleware: recovery })
@@ -346,7 +350,9 @@ export const makeAgentTurn = Effect.fn("makeAgentTurn")(function* ({
     signal,
   });
 
+  const mountedDrive = run.drive;
   return {
+    saveDrive: drive && mountedDrive ? drive.save(mountedDrive) : Effect.void,
     plan: runPlanner({
       sandboxTools: turnTools.tools,
       messages: turnMessages,

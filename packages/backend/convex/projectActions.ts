@@ -1,6 +1,6 @@
 "use node";
 
-import { projectRepositoryPath, Sandboxes } from "@autopr/agent/sandbox";
+import { discoverSkills, projectRepositoryPath, Sandboxes } from "@autopr/agent/sandbox";
 import { v } from "convex/values";
 import { Clock, Effect, Schema } from "effect";
 
@@ -314,7 +314,7 @@ export const bindProvisionedSandbox = action({
   handler: (ctx, args): Promise<null> => runNodeAction(ctx, Effect.gen(function* () {
     const authorId = yield* currentUserId;
 
-    const { project, sandbox, sandboxWorkDir } = yield* Effect.gen(function* () {
+    const { project, sandbox, sandboxWorkDir, repoSkills } = yield* Effect.gen(function* () {
       const project = yield* runQuery(internal.projects.getSandboxBindingTargetInternal, {
         authorId,
         projectId: args.projectId,
@@ -338,7 +338,13 @@ export const bindProvisionedSandbox = action({
       if (!status.ok) {
         return yield* new SandboxBindingError({ message: status.output || "The sandbox repository is unavailable." });
       }
-      return { project, sandbox, sandboxWorkDir };
+      const repoSkills = yield* discoverSkills({ sandbox, sdk, workDir: sandboxWorkDir }).pipe(
+        Effect.map((skills) => skills.flatMap((skill) => skill.source === "repository"
+          ? [{ name: skill.name, path: skill.path, ...(skill.description ? { description: skill.description } : {}) }]
+          : [])),
+        Effect.orElseSucceed(() => undefined),
+      );
+      return { project, sandbox, sandboxWorkDir, repoSkills };
     }).pipe(reportAs("SANDBOX_BIND_FAILED"));
 
     yield* runMutation(internal.projects.markSandboxReadyInternal, {
@@ -347,6 +353,7 @@ export const bindProvisionedSandbox = action({
       sandboxId: sandbox.id,
       sandboxName: sandbox.name,
       sandboxWorkDir,
+      repoSkills,
     });
     return null;
   })),

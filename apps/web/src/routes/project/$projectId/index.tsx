@@ -81,6 +81,7 @@ import { EnvironmentPicker } from "#/components/new-thread/environment-picker";
 import { NewThreadCanvas } from "#/components/new-thread/new-thread-canvas";
 import { ProjectPicker } from "#/components/new-thread/project-picker";
 import { SetupAction } from "#/components/new-thread/setup-action";
+import { useSkillPicker } from "#/components/skill-picker";
 import { ThreadStartPreview } from "#/components/thread/thread-start-preview";
 import { useRepositoryDraft } from "#/components/new-thread/repository-draft";
 import { useDeleteProject } from "#/components/workspace-shell";
@@ -230,6 +231,7 @@ function ProjectOverviewPage() {
     textareaRef.current?.focus();
     void navigate({ to: "/project/$projectId", params: { projectId }, search: {}, replace: true });
   }, [handedOffPrompt, navigate, projectId]);
+  const skillPicker = useSkillPicker({ projectId, value: promptValue, onValueChange: setPromptValue, textareaRef });
   const promptImageInputRef = useRef<HTMLInputElement>(null);
   const promptImageUploadPromisesRef = useRef<Map<string, Promise<FileUIPart>>>(null!);
   promptImageUploadPromisesRef.current ??= new Map<string, Promise<FileUIPart>>();
@@ -774,7 +776,8 @@ function ProjectOverviewPage() {
               </div>
             ) : null}
 
-            <div className={`px-4 ${promptImages.length > 0 ? "pt-2" : "pt-3.5"}`}>
+            <div className={`relative px-4 ${promptImages.length > 0 ? "pt-2" : "pt-3.5"}`}>
+              {skillPicker.menu}
               <textarea
                 aria-label="Thread prompt"
                 ref={textareaRef}
@@ -784,7 +787,10 @@ function ProjectOverviewPage() {
                 placeholder="Ask anything…"
                 disabled={promptControlsDisabled && !promptWaitingOnSandbox}
                 rows={2}
+                {...skillPicker.textareaProps}
                 onKeyDown={(e) => {
+                  skillPicker.textareaProps.onKeyDown(e);
+                  if (e.defaultPrevented) return;
                   if (e.key === "Enter" && !e.shiftKey) {
                     e.preventDefault();
                     void startThread();

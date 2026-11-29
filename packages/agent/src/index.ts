@@ -1,4 +1,14 @@
 export { makeAgentRun, type AgentRunPrompt } from "./agent-run";
+export {
+  DriveSyncError,
+  sha256Hex,
+  type DriveChanges,
+  type DriveFileRef,
+  type DriveMount,
+  type DriveMountFile,
+  type DriveUpsert,
+  type MountedDrive,
+} from "./drive";
 export { computerUsePolicy, type ComputerUsePolicy } from "./computer-use-policy";
 export { AgentLayer } from "./layer";
 export { ProjectInstructionsError } from "./project-instructions";

@@ -7,6 +7,7 @@ import { Cause, Effect, Exit, Option, Predicate, Schedule, Schema, Stream } from
 import { revokeAgentModelGrant } from "#/lib/agent-auth-runtime-server";
 import { type AutopilotRunFinished, releaseAutopilotPublishAs } from "#/lib/autopilot-server";
 import { triggerAutopilotAfterRun } from "#/lib/autopilot-trigger";
+import { makeAgentTurnDrive } from "#/lib/agent-drive";
 import { agentRunIssueFromError } from "#/lib/agent-run-issue";
 import { agentPlanChunks, agentPlanPart } from "#/lib/agent-plan";
 import { makeAgentTurn, makeAgentTurnTools, withAgentPlan } from "#/lib/agent-turn";
@@ -125,6 +126,7 @@ const streamAgentTurn = Effect.fn("streamAgentTurn")(function* ({ messages, opti
     onSandboxReady: convex.action(api.threads.markSandboxAwakeFromAgent, grantArgs(options)).pipe(
       Effect.catch((error) => Effect.logWarning("Could not record that the sandbox is awake", error)),
     ),
+    drive: yield* makeAgentTurnDrive(grantArgs(options)),
   });
   const plan = yield* turn.plan;
   const planCallId = `plan-${options.assistantMessageId}`;
@@ -155,7 +157,7 @@ const streamAgentTurn = Effect.fn("streamAgentTurn")(function* ({ messages, opti
       }))),
   );
   const readable = Stream.toReadableStreamWith(uiStream, yield* Effect.context<AgentConvex>(), { signal: abort.signal });
-  yield* AgentUIStream.use((stream) => stream.pipe(readable));
+  yield* AgentUIStream.use((stream) => stream.pipe(readable)).pipe(Effect.ensuring(turn.saveDrive));
 }, Effect.scoped);
 
 const grantReleases = new WeakMap<AgentTaskPayload, Effect.Effect<void, unknown>>();

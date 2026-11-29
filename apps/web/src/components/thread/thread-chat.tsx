@@ -23,6 +23,7 @@ import {
   type ChatTransportEvent,
 } from "@trigger.dev/sdk/chat/react";
 import { useAccessToken } from "@workos/authkit-tanstack-react-start/client";
+import { useNavigate } from "@tanstack/react-router";
 import { useMutation } from "convex/react";
 import {
   type PrepareReconnectToStreamRequest,
@@ -68,6 +69,7 @@ import {
   PromptInputSubmit,
   PromptInputTextarea,
   PromptInputTools,
+  usePromptInputText,
 } from "#/components/ai-elements/prompt-input";
 import { type QueuedPrompt, ThreadQueuedMessages } from "#/components/thread/thread-queued-messages";
 import {
@@ -76,6 +78,8 @@ import {
   usePromptImageUploadManager,
 } from "#/components/thread/prompt-image-uploads";
 import { ModelConnectionNotice } from "#/components/model-connection-notice";
+import { DriveFullNotice } from "#/components/settings/settings-drive";
+import { useSkillPicker } from "#/components/skill-picker";
 import { AgentModelPicker } from "#/components/agent-model-picker";
 import { ThreadDiffPanel } from "#/components/thread/thread-diff-panel";
 import { activeThreadComputerActivityKey } from "#/components/thread/thread-computer-activity";
@@ -180,21 +184,28 @@ function isInterruptSubmit(event: FormEvent<HTMLFormElement>) {
 function ThreadChatTextarea({
   disabled,
   runActive,
+  projectId,
 }: {
   disabled: boolean;
   runActive: boolean;
+  projectId: string;
 }) {
   const textareaRef = useRef<HTMLTextAreaElement>(null);
   const interruptButtonRef = useRef<HTMLButtonElement>(null);
+  const text = usePromptInputText();
+  const skillPicker = useSkillPicker({ projectId, value: text.value, onValueChange: text.setInput, textareaRef });
 
   return (
     <div className="relative w-full min-w-0">
+      {skillPicker.menu}
       <button ref={interruptButtonRef} type="submit" hidden disabled={disabled} tabIndex={-1} data-composer-intent="interrupt" />
       <PromptInputTextarea
         ref={textareaRef}
+        {...skillPicker.textareaProps}
         disabled={disabled}
         onKeyDown={(event) => {
-          if (!isInterruptKey(event) || event.nativeEvent.isComposing) return;
+          skillPicker.textareaProps.onKeyDown(event);
+          if (event.defaultPrevented || !isInterruptKey(event) || event.nativeEvent.isComposing) return;
           event.preventDefault();
           if (interruptButtonRef.current) event.currentTarget.form?.requestSubmit(interruptButtonRef.current);
         }}
@@ -308,6 +319,36 @@ function AgentRunIssuePanel({ issue }: { issue: { message: string } | undefined 
   return (
     <div className="mb-4 min-w-0 max-w-full border border-destructive/35 bg-destructive/5 px-3.5 py-3 text-sm text-muted-foreground">
       <p className="break-words [overflow-wrap:anywhere]">{message}</p>
+    </div>
+  );
+}
+
+function ThreadDriveFullPanel({ threadId }: { threadId: string }) {
+  const navigate = useNavigate();
+  const dismiss = useMutation(api.drive.dismissFull);
+  return (
+    <div className="mb-4">
+      <DriveFullNotice
+        action={
+          <div className="flex shrink-0 items-center gap-1.5">
+            <button
+              type="button"
+              onClick={() => void navigate({ to: ".", search: (prev) => ({ ...prev, settings: "drive" }), replace: true })}
+              className="inline-flex h-7 items-center rounded-md border border-border/80 px-2.5 text-xs font-medium text-foreground/85 hover:bg-foreground/[0.05]"
+            >
+              Open Drive
+            </button>
+            <button
+              type="button"
+              aria-label="Dismiss"
+              onClick={() => void dismiss({ threadId })}
+              className="inline-flex size-7 items-center justify-center rounded-md text-muted-foreground hover:bg-foreground/[0.05] hover:text-foreground"
+            >
+              <X className="size-3.5" aria-hidden="true" />
+            </button>
+          </div>
+        }
+      />
     </div>
   );
 }
@@ -1748,6 +1789,7 @@ function ThreadChatRuntime({
         <div ref={composerDockRef} className={cn("autopr-composer-dock pointer-events-none absolute inset-x-0 bottom-0 z-20 min-w-0 px-4 pb-[max(0.75rem,env(safe-area-inset-bottom))] pt-10", !sideThread && "sm:px-8")}>
           <div className="pointer-events-auto mx-auto w-full min-w-0 max-w-3xl">
             <AgentRunIssuePanel issue={thread?.agentRunIssue ?? thread?.workflowIssue} />
+            {thread?.driveFullAt ? <ThreadDriveFullPanel threadId={threadId} /> : null}
             {showCiFailurePanel && livePullRequest ? (
               <PullRequestCiFailurePanel
                 pullRequest={livePullRequest}
@@ -1801,6 +1843,7 @@ function ThreadChatRuntime({
                   <ThreadChatTextarea
                     disabled={disabled}
                     runActive={runActive}
+                    projectId={projectId}
                   />
                 </PromptInputBody>
                 <PromptInputFooter className="min-w-0 gap-1 px-2.5 pb-2.5">

@@ -1,0 +1,111 @@
+import { describe, expect, it } from "@effect/vitest";
+import { Effect } from "effect";
+import { spawnSync } from "node:child_process";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, unlinkSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { afterAll } from "vite-plus/test";
+
+import { type DriveMountFile, mountDrive, parseDriveListing } from "./drive";
+import { fakeHandle, fakeSession } from "./test/sandboxes";
+
+const WORK_DIR = "/repo";
+const roots: string[] = [];
+afterAll(() => {
+  for (const root of roots) rmSync(root, { recursive: true, force: true });
+});
+
+function sandbox() {
+  const root = mkdtempSync(join(tmpdir(), "autopr-drive-"));
+  roots.push(root);
+  mkdirSync(join(root, WORK_DIR), { recursive: true });
+  const local = (path: string) => join(root, WORK_DIR, ".autopr/drive", path);
+  const session = fakeSession({
+    run: (async (command: string, options?: { cwd?: string }) => {
+      const result = spawnSync("bash", ["-c", command.replaceAll(`${WORK_DIR}/`, `${join(root, WORK_DIR)}/`)], {
+        cwd: join(root, options?.cwd ?? "/"),
+        encoding: "utf8",
+      });
+      return { exitCode: result.status, stdout: result.stdout, stderr: result.stderr, output: "", timedOut: false };
+    }) as never,
+    files: {
+      write: async (path: string, data: string | Uint8Array) => {
+        mkdirSync(join(root, path, ".."), { recursive: true });
+        writeFileSync(join(root, path), data);
+      },
+      read: async (path: string) => new Uint8Array(readFileSync(join(root, path))),
+    } as never,
+  }, { workDir: WORK_DIR, handle: fakeHandle() });
+  return { session, local };
+}
+
+function remote(path: string, key: string, text: string, loads: string[], scope: "personal" | "project" = "project"): DriveMountFile {
+  return { scope, path, key, load: Effect.sync(() => {
+    loads.push(path);
+    return new TextEncoder().encode(text);
+  }) };
+}
+
+const mountOf = (files: DriveMountFile[]) => ({ files, usedBytes: 0, quotaBytes: 1_000 });
+
+describe("mountDrive", () => {
+  it.effect("downloads files once, keeps git out, and reports edits, new files, and deletions", () => Effect.gen(function* () {
+    const { session, local } = sandbox();
+    const loads: string[] = [];
+    const first = yield* mountDrive(session, mountOf([
+      remote("notes/today.md", "k1", "hello", loads),
+      remote("AGENTS.md", "k2", "rules", loads, "personal"),
+    ]));
+    expect(readFileSync(local("project/notes/today.md"), "utf8")).toBe("hello");
+    expect(readFileSync(local(".gitignore"), "utf8")).toBe("*\n");
+    expect(loads).toEqual(["notes/today.md", "AGENTS.md"]);
+    expect(yield* first.changes).toEqual({ upserts: [], deletes: [] });
+
+    writeFileSync(local("project/notes/today.md"), "hello again");
+    writeFileSync(local("project/new.txt"), "new");
+    unlinkSync(local("personal/AGENTS.md"));
+    const changes = yield* first.changes;
+    expect(changes.upserts.map(({ scope, path, size }) => `${scope}:${path}:${size}`).sort()).toEqual([
+      "project:new.txt:3",
+      "project:notes/today.md:11",
+    ]);
+    expect(changes.deletes).toEqual([{ scope: "personal", path: "AGENTS.md", baseKey: "k2" }]);
+    expect(changes.upserts.find((file) => file.path === "notes/today.md")?.baseKey).toBe("k1");
+    expect(changes.upserts.find((file) => file.path === "new.txt")?.baseKey).toBeUndefined();
+    const bytes = yield* changes.upserts.find((file) => file.path === "new.txt")!.read;
+    expect(new TextDecoder().decode(bytes)).toBe("new");
+
+    yield* first.saved(changes.upserts.map((file) => ({ ...file, key: `${file.path}-v2` })), changes.deletes);
+    expect(yield* first.changes).toEqual({ upserts: [], deletes: [] });
+
+    loads.length = 0;
+    yield* mountDrive(session, mountOf([
+      remote("notes/today.md", "notes/today.md-v2", "hello again", loads),
+      remote("new.txt", "new.txt-v2", "new", loads),
+    ]));
+    expect(loads).toEqual([]);
+  }));
+
+  it.effect("replaces stale and unsaved local copies and removes files that left Drive", () => Effect.gen(function* () {
+    const { session, local } = sandbox();
+    const loads: string[] = [];
+    yield* mountDrive(session, mountOf([remote("a.md", "k1", "one", loads), remote("dir/b.md", "k2", "two", loads)]));
+    writeFileSync(local("project/a.md"), "unsaved edit");
+
+    loads.length = 0;
+    const next = yield* mountDrive(session, mountOf([remote("a.md", "k1", "one", loads)]));
+    expect(loads).toEqual(["a.md"]);
+    expect(readFileSync(local("project/a.md"), "utf8")).toBe("one");
+    expect(existsSync(local("project/dir"))).toBe(false);
+    expect(yield* next.changes).toEqual({ upserts: [], deletes: [] });
+  }));
+});
+
+describe("parseDriveListing", () => {
+  it("joins sizes and hashes and skips files outside the scopes", () => {
+    const hash = "a".repeat(64);
+    expect([...parseDriveListing(`3\tproject/a b.md\n4\tother/x\n--autopr-drive-hashes--\n${hash}  project/a b.md\n${hash}  other/x\n`)])
+      .toEqual([["project/a b.md", { sha256: hash, size: 3 }]]);
+  });
+});
+

@@ -1,9 +1,11 @@
-import { Effect } from "effect";
+import { Effect, Option } from "effect";
 
-import { loadProjectInstructions } from "./project-instructions";
+import { type DriveMount, mountDrive } from "./drive";
+import { loadDriveInstructions, loadProjectInstructions } from "./project-instructions";
 import type { SandboxSessionOptions } from "./sandbox/handle";
 import { keepSandboxAwake } from "./sandbox/keep-awake";
 import { Sandboxes } from "./sandbox/sandboxes";
+import { discoverSkills } from "./skills";
 import { buildSandboxAgentSetupContext, buildSandboxAgentSystemPrompt } from "./system-prompt";
 import { runWorkspaceSetup } from "./workspace-setup";
 
@@ -14,17 +16,32 @@ export interface AgentRunPrompt {
   runContext: string;
 }
 
-export const makeAgentRun = Effect.fn("makeAgentRun")(function* (
+export const makeAgentRun = Effect.fn("makeAgentRun")(function* <E>(
   sandboxOptions: SandboxSessionOptions,
   toolNames: ReadonlyArray<string>,
   prompt: AgentRunPrompt,
   onSandboxReady: Effect.Effect<void> = Effect.void,
+  drive?: Effect.Effect<DriveMount, E>,
 ) {
-  const session = yield* Sandboxes.use((sandboxes) => sandboxes.session(sandboxOptions));
+  const [session, driveMount] = yield* Effect.all([
+    Sandboxes.use((sandboxes) => sandboxes.session(sandboxOptions)),
+    drive ? Effect.option(drive.pipe(Effect.tapError((error) => Effect.logWarning("Could not load Drive", error)))) : Effect.succeedNone,
+  ], { concurrency: "unbounded" });
   yield* keepSandboxAwake(session.sandbox);
   yield* onSandboxReady;
-  const [instructionFiles, workspaceSetup] = yield* Effect.all(
-    [loadProjectInstructions(session), runWorkspaceSetup(session)],
+  const mountedDrive = yield* Option.match(driveMount, {
+    onNone: () => Effect.succeedNone,
+    onSome: (mount) => Effect.option(mountDrive(session, mount).pipe(
+      Effect.tapError((error) => Effect.logWarning("Could not mount Drive in the sandbox", error)),
+    )),
+  });
+  const [instructionFiles, driveInstructionFiles, skills, workspaceSetup] = yield* Effect.all(
+    [
+      loadProjectInstructions(session),
+      Option.isSome(mountedDrive) ? Effect.orElseSucceed(loadDriveInstructions(session), () => []) : Effect.succeed([]),
+      Effect.orElseSucceed(discoverSkills(session), () => []),
+      runWorkspaceSetup(session),
+    ],
     { concurrency: "unbounded" },
   );
 
@@ -34,6 +51,8 @@ export const makeAgentRun = Effect.fn("makeAgentRun")(function* (
       sandboxId: session.sandbox.id,
       workDir: session.workDir,
     } satisfies SandboxSessionOptions,
+    skills,
+    drive: Option.getOrUndefined(mountedDrive),
     instructions: buildSandboxAgentSystemPrompt({
       modelId: prompt.modelId,
       modelProviderName: prompt.modelProviderName,
@@ -45,8 +64,13 @@ export const makeAgentRun = Effect.fn("makeAgentRun")(function* (
       sandboxId: session.sandbox.id,
       sandboxName: session.sandbox.name,
       runContext: prompt.runContext,
-      contextFiles: instructionFiles,
+      contextFiles: [...driveInstructionFiles, ...instructionFiles],
       workspaceSetup,
+      skills,
+      drive: Option.match(mountedDrive, {
+        onNone: () => undefined,
+        onSome: ({ mount }) => ({ usedBytes: mount.usedBytes, quotaBytes: mount.quotaBytes }),
+      }),
     }),
   };
 });
