@@ -14,8 +14,19 @@ type Store = { revision: number; variables: Array<Variable>; ciphertext?: string
 
 const known = (...names: Array<string>) => names.map((envName) => ({ envName, updatedAt: 0 }));
 
-function storeCtx(store: Store, options: { racing?: boolean; beforeMigration?: () => void } = {}) {
+function storeCtx(store: Store, options: { racing?: boolean; beforeMigration?: () => void; thread?: Store } = {}) {
   return fakeActionCtx((name, args) => {
+    const thread = options.thread;
+    if (name === "projects:getThreadEnvironmentInternal" && thread) {
+      return { revision: thread.revision, variables: thread.variables, ciphertext: thread.ciphertext };
+    }
+    if (name === "projects:writeThreadEnvironmentInternal" && thread) {
+      if (args.expectedRevision !== thread.revision) return false;
+      thread.ciphertext = args.ciphertext as string;
+      thread.variables = args.variables as Array<Variable>;
+      thread.revision += 1;
+      return true;
+    }
     if (name === "projects:getSandboxEnvironmentInternal") {
       return {
         revision: store.revision,
@@ -102,7 +113,7 @@ describe("sandbox environment updates", () => {
     const ctx = storeCtx(store);
     const { layer, connect } = setup(ctx);
     return Effect.gen(function* () {
-      const result = yield* SandboxEnvironmentUpdates.use((environment) => environment.import("author-1", "project-1", [
+      const result = yield* SandboxEnvironmentUpdates.use((environment) => environment.import("author-1", { projectId: "project-1" }, [
         { envName: " API_URL ", value: "https://example.test/?a=1&b='two'" },
       ]));
 
@@ -121,7 +132,7 @@ describe("sandbox environment updates", () => {
     const store: Store = { revision: 1, variables: known("KEEP", "TOKEN"), ciphertext: sealed({ TOKEN: "old", KEEP: "yes" }) };
     const { layer } = setup(storeCtx(store));
     return Effect.gen(function* () {
-      expect(yield* SandboxEnvironmentUpdates.use((environment) => environment.remove("author-1", "project-1", "TOKEN"))).toBeNull();
+      expect(yield* SandboxEnvironmentUpdates.use((environment) => environment.remove("author-1", { projectId: "project-1" }, "TOKEN"))).toBeNull();
       expect(opened(store)).toEqual({ KEEP: "yes" });
       expect(store.variables).toEqual(known("KEEP"));
       expect(store.revision).toBe(2);
@@ -134,7 +145,7 @@ describe("sandbox environment updates", () => {
     const { layer } = setup(storeCtx(store, { racing: true }));
     return Effect.gen(function* () {
       const error = yield* Effect.flip(SandboxEnvironmentUpdates.use((environment) =>
-        environment.import("author-1", "project-1", [{ envName: "NEW", value: "value" }])));
+        environment.import("author-1", { projectId: "project-1" }, [{ envName: "NEW", value: "value" }])));
       expect(error).toMatchObject({ _tag: "ClientError", code: "SANDBOX_ENVIRONMENT_UPDATE_IN_PROGRESS" });
       expect(store.ciphertext).toBe(ciphertext);
       expect(store.variables).toEqual(known("TOKEN"));
@@ -145,7 +156,7 @@ describe("sandbox environment updates", () => {
     const ctx = storeCtx({ revision: 0, variables: [] });
     const { layer } = setup(ctx);
     return Effect.gen(function* () {
-      const error = yield* Effect.flip(SandboxEnvironmentUpdates.use((environment) => environment.import("author-1", "project-1", [
+      const error = yield* Effect.flip(SandboxEnvironmentUpdates.use((environment) => environment.import("author-1", { projectId: "project-1" }, [
         { envName: "TOKEN", value: "one" },
         { envName: " TOKEN ", value: "two" },
       ])));
@@ -161,7 +172,7 @@ describe("sandbox environment updates", () => {
     return Effect.gen(function* () {
       for (const envName of ["PATH", "HOME", "LD_PRELOAD", "AUTOPR_ENV_REVISION", "ASCII_TOKEN", "BOX_ID", "LD_TRACE_LOADED_OBJECTS", "GLIBC_TUNABLES"]) {
         const error = yield* Effect.flip(SandboxEnvironmentUpdates.use((environment) =>
-          environment.import("author-1", "project-1", [{ envName, value: "x" }])));
+          environment.import("author-1", { projectId: "project-1" }, [{ envName, value: "x" }])));
         expect(error).toMatchObject({ _tag: "ClientError", code: "RESERVED_ENV_NAME" });
       }
       expect(ctx.runMutation).not.toHaveBeenCalled();
@@ -173,7 +184,7 @@ describe("sandbox environment updates", () => {
     const { layer } = setup(ctx);
     return Effect.gen(function* () {
       const error = yield* Effect.flip(SandboxEnvironmentUpdates.use((environment) =>
-        environment.import("author-1", "project-1", [{ envName: "WIDE", value: "é".repeat(40_000) }])));
+        environment.import("author-1", { projectId: "project-1" }, [{ envName: "WIDE", value: "é".repeat(40_000) }])));
       expect(error).toMatchObject({ _tag: "ClientError", code: "INVALID_ENV_VALUE" });
       expect(ctx.runMutation).not.toHaveBeenCalled();
     }).pipe(Effect.provide(layer));
@@ -184,7 +195,7 @@ describe("sandbox environment updates", () => {
     const { layer } = setup(ctx);
     return Effect.gen(function* () {
       const entries = Array.from({ length: 5 }, (_, index) => ({ envName: `BIG_${index}`, value: "x".repeat(60 * 1024) }));
-      const error = yield* Effect.flip(SandboxEnvironmentUpdates.use((environment) => environment.import("author-1", "project-1", entries)));
+      const error = yield* Effect.flip(SandboxEnvironmentUpdates.use((environment) => environment.import("author-1", { projectId: "project-1" }, entries)));
       expect(error).toMatchObject({ _tag: "ClientError", code: "SANDBOX_ENVIRONMENT_TOO_LARGE" });
       expect(ctx.runQuery).not.toHaveBeenCalled();
       expect(ctx.runMutation).not.toHaveBeenCalled();
@@ -198,7 +209,7 @@ describe("sandbox environment updates", () => {
     const { layer } = setup(ctx);
     return Effect.gen(function* () {
       const error = yield* Effect.flip(SandboxEnvironmentUpdates.use((environment) =>
-        environment.import("author-1", "project-1", [{ envName: "MORE", value: "y".repeat(60 * 1024) }])));
+        environment.import("author-1", { projectId: "project-1" }, [{ envName: "MORE", value: "y".repeat(60 * 1024) }])));
       expect(error).toMatchObject({ _tag: "ClientError", code: "SANDBOX_ENVIRONMENT_TOO_LARGE" });
       expect(store.ciphertext).toBe(ciphertext);
       expect(ctx.runMutation).not.toHaveBeenCalled();
@@ -209,7 +220,7 @@ describe("sandbox environment updates", () => {
     const store: Store = { revision: 0, variables: known("HUGE", "KEEP"), ciphertext: sealed({ HUGE: "x".repeat(300 * 1024), KEEP: "yes" }) };
     const { layer } = setup(storeCtx(store));
     return Effect.gen(function* () {
-      yield* SandboxEnvironmentUpdates.use((environment) => environment.remove("author-1", "project-1", "HUGE"));
+      yield* SandboxEnvironmentUpdates.use((environment) => environment.remove("author-1", { projectId: "project-1" }, "HUGE"));
       expect(opened(store)).toEqual({ KEEP: "yes" });
     }).pipe(Effect.provide(layer));
   });
@@ -218,7 +229,7 @@ describe("sandbox environment updates", () => {
     const store: Store = { revision: 0, variables: known("TOKEN"), ciphertext: sealed({ TOKEN: "old", ORPHAN: "hidden" }) };
     const { layer } = setup(storeCtx(store));
     return Effect.gen(function* () {
-      yield* SandboxEnvironmentUpdates.use((environment) => environment.import("author-1", "project-1", [{ envName: "NEW", value: "v" }]));
+      yield* SandboxEnvironmentUpdates.use((environment) => environment.import("author-1", { projectId: "project-1" }, [{ envName: "NEW", value: "v" }]));
       expect(opened(store)).toEqual({ TOKEN: "old", NEW: "v" });
     }).pipe(Effect.provide(layer));
   });
@@ -229,13 +240,13 @@ describe("sandbox environment updates", () => {
     const { layer, session, values, script, files, writes } = setup(ctx);
     return Effect.gen(function* () {
       const target = yield* session("thread-machine-2");
-      yield* SandboxEnvironmentUpdates.use((updates) => updates.sync("author-1", "project-1", target));
+      yield* SandboxEnvironmentUpdates.use((updates) => updates.sync("author-1", { projectId: "project-1" }, target));
       expect(values("thread-machine-2")).toEqual({ TOKEN: "old" });
       expect(script("thread-machine-2")).toBe("AUTOPR_ENV_REVISION=3\nAUTOPR_ENV_NAMES='TOKEN'\nexport TOKEN='old'\n");
       expect([...files.get("thread-machine-2")!.keys()].sort()).toEqual([SCRIPT, VALUES]);
       expect(writes).toHaveBeenCalledTimes(1);
 
-      yield* SandboxEnvironmentUpdates.use((updates) => updates.sync("author-1", "project-1", target));
+      yield* SandboxEnvironmentUpdates.use((updates) => updates.sync("author-1", { projectId: "project-1" }, target));
       expect(writes).toHaveBeenCalledTimes(1);
       expect(ctx.runMutation).not.toHaveBeenCalled();
     }).pipe(Effect.provide(layer));
@@ -247,14 +258,14 @@ describe("sandbox environment updates", () => {
     const { layer, session, values, connect } = setup(ctx, { "project-vm": { TOKEN: "old", ORPHAN: "hidden" } });
     return Effect.gen(function* () {
       const target = yield* session("thread-machine-2");
-      yield* SandboxEnvironmentUpdates.use((updates) => updates.sync("author-1", "project-1", target));
+      yield* SandboxEnvironmentUpdates.use((updates) => updates.sync("author-1", { projectId: "project-1" }, target));
       expect(values("thread-machine-2")).toEqual({ TOKEN: "old" });
       expect(opened(store)).toEqual({ TOKEN: "old" });
       expect(store.revision).toBe(2);
       expect(ctx.runMutation.mock.calls[0]![1]).toMatchObject({ expectedRevision: 2, bumpRevision: false });
 
       connect.mockClear();
-      yield* SandboxEnvironmentUpdates.use((environment) => environment.import("author-1", "project-1", [{ envName: "NEW", value: "v" }]));
+      yield* SandboxEnvironmentUpdates.use((environment) => environment.import("author-1", { projectId: "project-1" }, [{ envName: "NEW", value: "v" }]));
       expect(connect).not.toHaveBeenCalled();
       expect(opened(store)).toEqual({ TOKEN: "old", NEW: "v" });
     }).pipe(Effect.provide(layer));
@@ -272,9 +283,52 @@ describe("sandbox environment updates", () => {
     const { layer, session, values } = setup(ctx, { "project-vm": { TOKEN: "old" } });
     return Effect.gen(function* () {
       const target = yield* session("thread-machine-3");
-      yield* SandboxEnvironmentUpdates.use((updates) => updates.sync("author-1", "project-1", target));
+      yield* SandboxEnvironmentUpdates.use((updates) => updates.sync("author-1", { projectId: "project-1" }, target));
       expect(values("thread-machine-3")).toEqual({ TOKEN: "new" });
       expect(opened(store)).toEqual({ TOKEN: "new" });
+    }).pipe(Effect.provide(layer));
+  });
+
+  it.effect("writes thread variables to the thread, never the project", () => {
+    const store: Store = { revision: 4, variables: known("TOKEN"), ciphertext: sealed({ TOKEN: "project" }) };
+    const thread: Store = { revision: 0, variables: [] };
+    const ctx = storeCtx(store, { thread });
+    const { layer } = setup(ctx);
+    return Effect.gen(function* () {
+      yield* SandboxEnvironmentUpdates.use((environment) =>
+        environment.import("author-1", { projectId: "project-1", threadId: "thread-1" }, [{ envName: "TOKEN", value: "thread" }]));
+      expect(opened(thread)).toEqual({ TOKEN: "thread" });
+      expect(thread.variables.map((variable) => variable.envName)).toEqual(["TOKEN"]);
+      expect(opened(store)).toEqual({ TOKEN: "project" });
+      expect(store.revision).toBe(4);
+      expect(mutationNames(ctx)).toEqual(["projects:writeThreadEnvironmentInternal"]);
+    }).pipe(Effect.provide(layer));
+  });
+
+  it.effect("installs project and thread values together, thread values winning, at their summed revision", () => {
+    const store: Store = { revision: 3, variables: known("TOKEN", "SHARED"), ciphertext: sealed({ TOKEN: "project", SHARED: "s" }) };
+    const thread: Store = { revision: 5, variables: known("TOKEN"), ciphertext: sealed({ TOKEN: "thread" }) };
+    const ctx = storeCtx(store, { thread });
+    const { layer, session, values, script, writes } = setup(ctx);
+    return Effect.gen(function* () {
+      const target = yield* session("thread-machine-4");
+      const scope = { projectId: "project-1", threadId: "thread-1" };
+      yield* SandboxEnvironmentUpdates.use((updates) => updates.sync("author-1", scope, target));
+      expect(values("thread-machine-4")).toEqual({ TOKEN: "thread", SHARED: "s" });
+      expect(script("thread-machine-4")).toMatch(/^AUTOPR_ENV_REVISION=8\n/);
+
+      yield* SandboxEnvironmentUpdates.use((updates) => updates.sync("author-1", scope, target));
+      expect(writes).toHaveBeenCalledTimes(1);
+    }).pipe(Effect.provide(layer));
+  });
+
+  it.effect("reveals one stored project value, and refuses a name it does not hold", () => {
+    const store: Store = { revision: 2, variables: known("TOKEN"), ciphertext: sealed({ TOKEN: "secret" }) };
+    const { layer } = setup(storeCtx(store));
+    return Effect.gen(function* () {
+      expect(yield* SandboxEnvironmentUpdates.use((environment) => environment.reveal("author-1", "project-1", "TOKEN"))).toBe("secret");
+      const missing = yield* SandboxEnvironmentUpdates.use((environment) => environment.reveal("author-1", "project-1", "NOPE")).pipe(Effect.flip);
+      expect(missing).toMatchObject({ code: "ENV_VARIABLE_NOT_FOUND" });
     }).pipe(Effect.provide(layer));
   });
 });

@@ -22,7 +22,7 @@ import { afterAll, beforeEach } from "vite-plus/test";
 import { ConvexServer } from "./convex-server";
 import { GithubApi, GithubApiError, GithubConnectionError } from "./github-api";
 import { GithubAccount, GithubApp } from "./github-oauth-server";
-import { prepareThreadMachine } from "./thread-machine-server";
+import { environmentContext, prepareThreadMachine } from "./thread-machine-server";
 import { WorkOSSession } from "./workos-session";
 
 const roots: string[] = [];
@@ -144,6 +144,18 @@ function harness(path: string, options: {
   );
   return { convexCalls, resolved, layer, completion: () => convexCalls.find((entry) => entry.name === "threads:completeThreadMachineSetup")?.args };
 }
+
+describe("environmentContext", () => {
+  it("tells the agent which variable names are loaded, project and thread together, never their values", () => {
+    const context = environmentContext(
+      { sandboxEnvironmentVariables: [{ envName: "TOKEN", updatedAt: 1 }, { envName: "API_URL", updatedAt: 1 }] },
+      { sandboxEnvironmentVariables: [{ envName: "TOKEN", updatedAt: 2 }, { envName: "DEBUG", updatedAt: 2 }] },
+    );
+    expect(context).toContain("API_URL, DEBUG, TOKEN.");
+    expect(context).toContain("never print");
+    expect(environmentContext({}, {})).toBeUndefined();
+  });
+});
 
 describe("prepareThreadMachine", () => {
   it.effect("clones the base branch onto a fresh machine and starts the feature branch from it", () => {

@@ -291,6 +291,66 @@ export const writeSandboxEnvironmentInternal = internalMutation({
   },
 });
 
+const threadEnvironmentValidator = v.object({
+  revision: v.number(),
+  variables: v.array(sandboxEnvironmentVariableValidator),
+  ciphertext: v.optional(v.string()),
+});
+
+async function ownedMachineThread(ctx: QueryCtx, args: { authorId: string; projectId: string; threadId: string }) {
+  const thread = await requireOwnedThread(ctx, args.threadId, args.authorId);
+  if (thread.projectId !== args.projectId) throw new ConvexError({ code: "UNAUTHORIZED" });
+  if (thread.parentThreadId) {
+    throw new ConvexError({ code: "SIDE_THREAD_ENVIRONMENT", message: "Side threads use their parent thread's variables." });
+  }
+  return thread;
+}
+
+async function threadEnvironment(ctx: QueryCtx, threadId: string) {
+  return await ctx.db
+    .query("threadEnvironments")
+    .withIndex("by_thread_id", (q) => q.eq("threadId", threadId))
+    .unique();
+}
+
+export const getThreadEnvironmentInternal = internalQuery({
+  args: { authorId: v.string(), projectId: v.string(), threadId: v.string() },
+  returns: threadEnvironmentValidator,
+  handler: async (ctx, args) => {
+    const thread = await ownedMachineThread(ctx, args);
+    return {
+      revision: thread.sandboxEnvironmentRevision ?? 0,
+      variables: thread.sandboxEnvironmentVariables ?? [],
+      ciphertext: (await threadEnvironment(ctx, thread.threadId))?.ciphertext,
+    };
+  },
+});
+
+export const writeThreadEnvironmentInternal = internalMutation({
+  args: {
+    authorId: v.string(),
+    projectId: v.string(),
+    threadId: v.string(),
+    expectedRevision: v.number(),
+    ciphertext: v.string(),
+    variables: v.array(sandboxEnvironmentVariableValidator),
+  },
+  returns: v.boolean(),
+  handler: async (ctx, args) => {
+    const thread = await ownedMachineThread(ctx, args);
+    if ((thread.sandboxEnvironmentRevision ?? 0) !== args.expectedRevision) return false;
+    const stored = await threadEnvironment(ctx, thread.threadId);
+    if (stored) await ctx.db.patch(stored._id, { ciphertext: args.ciphertext });
+    else await ctx.db.insert("threadEnvironments", { threadId: thread.threadId, projectId: thread.projectId, ciphertext: args.ciphertext });
+    const now = Date.now();
+    await ctx.db.patch(thread._id, {
+      sandboxEnvironmentVariables: args.variables,
+      sandboxEnvironmentRevision: nextSandboxEnvironmentRevision(thread.sandboxEnvironmentRevision, now),
+    });
+    return true;
+  },
+});
+
 export const getForRemovalInternal = internalQuery({
   args: {
     authorId: v.string(),
