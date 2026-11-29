@@ -2,7 +2,7 @@
 
 import { SidebarProvider } from "@autopr/ui/components/sidebar";
 import { TooltipProvider } from "@autopr/ui/components/tooltip";
-import { act, cleanup, fireEvent, render, screen } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, within } from "@testing-library/react";
 import type { ReactNode } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vite-plus/test";
 
@@ -23,6 +23,12 @@ const mutation = vi.fn(async (_args: unknown) => null);
 vi.mock("convex/react", () => ({ useMutation: () => mutation, useConvex: () => convex }));
 vi.mock("#/components/auth/workos-user-button", () => ({ WorkOSUserButton: () => null }));
 vi.mock("#/components/mode-toggle", () => ({ ModeToggle: () => null }));
+const userPreferences = vi.hoisted(() => ({
+  preferences: { sidebarPages: ["pulls"], sidebarPagesAtTop: false } as { sidebarPages: string[]; sidebarPagesAtTop: boolean },
+}));
+vi.mock("#/lib/user-preferences", () => ({
+  useUserPreferences: () => ({ preferences: userPreferences.preferences, loaded: true, update: vi.fn() }),
+}));
 
 const { WorkspaceSidebar } = await import("./workspace-sidebar");
 type SidebarProps = Parameters<typeof WorkspaceSidebar>[0];
@@ -176,6 +182,30 @@ describe("WorkspaceSidebar", () => {
     expect(row("Needs input")).toContain("Needs you");
     expect(row("Broken build")).toContain("PR failing");
     expect(row("Good to go")).toContain("PR ready");
+  });
+
+  it("lists the chosen pages below threads, or above them when pages are at the top", () => {
+    const onOpenSettings = vi.fn();
+    userPreferences.preferences = { sidebarPages: ["usage", "drive"], sidebarPagesAtTop: false };
+    const { rerender } = renderSidebar({ onOpenSettings });
+
+    const pages = screen.getByRole("navigation", { name: "Pages" });
+    const threadsHeading = screen.getByRole("heading", { name: /Threads/ });
+    expect(pages.textContent).toBe("DriveUsage");
+    expect(threadsHeading.compareDocumentPosition(pages) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+
+    fireEvent.click(within(pages).getByRole("button", { name: "Drive" }));
+    expect(onOpenSettings).toHaveBeenLastCalledWith("drive");
+
+    userPreferences.preferences = { sidebarPages: ["pulls"], sidebarPagesAtTop: true };
+    rerender(sidebar({ onOpenSettings }));
+    const topPages = screen.getByRole("navigation", { name: "Pages" });
+    expect(topPages.textContent).toBe("Pull requests");
+    expect(threadsHeading.compareDocumentPosition(topPages) & Node.DOCUMENT_POSITION_PRECEDING).toBeTruthy();
+
+    userPreferences.preferences = { sidebarPages: [], sidebarPagesAtTop: true };
+    rerender(sidebar({ onOpenSettings }));
+    expect(screen.queryByRole("navigation", { name: "Pages" })).toBeNull();
   });
 
   it("opens a new thread, settings, and steps or jumps between threads from the keyboard", () => {

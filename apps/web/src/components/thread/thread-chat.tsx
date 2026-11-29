@@ -120,6 +120,8 @@ import {
   type TokenUsage,
 } from "@autopr/shared/assistant-message-metadata";
 import { displayAgentError } from "#/lib/agent-run-issue";
+import { composerEnterAction, midRunPlaceholder } from "#/lib/composer-keys";
+import { useUserPreferences } from "#/lib/user-preferences";
 import { useProjectPullRequestChecks } from "#/lib/project-pull-requests";
 import { buildFixCiPrompt, summarizePullRequestChecks } from "#/lib/pull-request-ci";
 import { mergePersistedAssistantParts } from "@autopr/shared/assistant-parts";
@@ -171,13 +173,15 @@ function isExpectedStreamAbort(error: unknown) {
 const promptControlTriggerClassName =
   "max-w-[32vw] sm:max-w-[12rem]";
 
-function isInterruptKey(event: Pick<KeyboardEvent, "key" | "metaKey" | "ctrlKey" | "shiftKey" | "altKey">) {
-  return event.key === "Enter" && (event.metaKey || event.ctrlKey) && !event.shiftKey && !event.altKey;
-}
-
 function isInterruptSubmit(event: FormEvent<HTMLFormElement>) {
   const submitter = (event.nativeEvent as SubmitEvent).submitter;
   return submitter instanceof HTMLElement && submitter.dataset.composerIntent === "interrupt";
+}
+
+function insertNewline(textarea: HTMLTextAreaElement, setInput: (value: string) => void) {
+  const { selectionStart, selectionEnd, value } = textarea;
+  setInput(`${value.slice(0, selectionStart)}\n${value.slice(selectionEnd)}`);
+  requestAnimationFrame(() => textarea.setSelectionRange(selectionStart + 1, selectionStart + 1));
 }
 
 function ThreadChatTextarea({
@@ -193,6 +197,7 @@ function ThreadChatTextarea({
   const interruptButtonRef = useRef<HTMLButtonElement>(null);
   const text = usePromptInputText();
   const skillPicker = useSkillPicker({ projectId, value: text.value, onValueChange: text.setInput, textareaRef });
+  const { preferences } = useUserPreferences();
 
   return (
     <div className="relative w-full min-w-0">
@@ -204,12 +209,18 @@ function ThreadChatTextarea({
         disabled={disabled}
         onKeyDown={(event) => {
           skillPicker.textareaProps.onKeyDown(event);
-          if (event.defaultPrevented || !isInterruptKey(event) || event.nativeEvent.isComposing) return;
-          event.preventDefault();
-          if (interruptButtonRef.current) event.currentTarget.form?.requestSubmit(interruptButtonRef.current);
+          if (event.defaultPrevented) return;
+          const action = composerEnterAction(event.nativeEvent, preferences, runActive);
+          if (action === "newline") {
+            event.preventDefault();
+            insertNewline(event.currentTarget, text.setInput);
+          } else if (action === "interrupt") {
+            event.preventDefault();
+            if (interruptButtonRef.current) event.currentTarget.form?.requestSubmit(interruptButtonRef.current);
+          }
         }}
         placeholder={runActive
-          ? "Queue a follow-up · Ctrl/⌘+Enter to interrupt"
+          ? midRunPlaceholder(preferences)
           : "Ask anything, or describe the next change"}
         rows={1}
         aria-label="Follow-up prompt"

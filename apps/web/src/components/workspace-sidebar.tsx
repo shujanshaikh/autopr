@@ -42,7 +42,6 @@ import {
   CircleX,
   Clock3,
   GitBranch,
-  GitPullRequest,
   Loader2,
   MailOpen,
   MoreHorizontal,
@@ -92,6 +91,10 @@ import {
 } from "#/lib/workspace-sidebar";
 
 import { PullRequestStatus } from "#/components/pull-request/pull-request-status";
+import type { SettingsTab } from "#/components/settings/settings-workspace";
+import { SIDEBAR_PAGE_DISPLAY } from "#/lib/sidebar-pages";
+import { useUserPreferences } from "#/lib/user-preferences";
+import { orderedSidebarPages, type SidebarPage } from "@autopr/backend/convex/lib/userPreferences";
 
 const THREAD_MENU_ITEM = "gap-2.5 rounded-md px-2 py-1.5 text-[13px]";
 const THREAD_MENU_ICON = "size-4 text-muted-foreground";
@@ -484,6 +487,68 @@ function ThreadRow({
   );
 }
 
+function SidebarPageLinks({
+  pages,
+  pullsProjectId,
+  onPullsPage,
+  collapsed,
+  onOpenSettings,
+}: {
+  pages: readonly SidebarPage[];
+  pullsProjectId: string | undefined;
+  onPullsPage: boolean;
+  collapsed: boolean;
+  onOpenSettings: (tab: SettingsTab) => void;
+}) {
+  const { setOpenMobile } = useSidebar();
+  const className = collapsed
+    ? sidebarIconButtonClassName
+    : "flex h-8 w-full items-center gap-2.5 rounded-lg px-2.5 text-left text-[13px] font-medium text-sidebar-foreground/70 transition-colors hover:bg-sidebar-accent/60 hover:text-sidebar-foreground focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-sidebar-ring/50";
+  const activeClassName = "bg-sidebar-accent text-sidebar-foreground hover:bg-sidebar-accent";
+
+  return pages.map((page) => {
+    const { label, Icon } = SIDEBAR_PAGE_DISPLAY[page];
+    const content = (
+      <>
+        <Icon className={collapsed ? "size-[18px]" : "size-4 shrink-0"} aria-hidden="true" />
+        {collapsed ? null : label}
+      </>
+    );
+    if (page === "pulls") {
+      if (!pullsProjectId) return null;
+      return (
+        <Link
+          key={page}
+          to="/project/$projectId/pulls"
+          params={{ projectId: pullsProjectId }}
+          onClick={() => setOpenMobile(false)}
+          aria-label={collapsed ? label : undefined}
+          title={collapsed ? label : undefined}
+          aria-current={onPullsPage ? "page" : undefined}
+          className={cn(className, onPullsPage && activeClassName)}
+        >
+          {content}
+        </Link>
+      );
+    }
+    return (
+      <button
+        key={page}
+        type="button"
+        onClick={() => {
+          setOpenMobile(false);
+          onOpenSettings(page === "drive" ? "drive" : "billing");
+        }}
+        aria-label={collapsed ? label : undefined}
+        title={collapsed ? label : undefined}
+        className={className}
+      >
+        {content}
+      </button>
+    );
+  });
+}
+
 export function WorkspaceSidebar({
   projects,
   threads,
@@ -497,9 +562,11 @@ export function WorkspaceSidebar({
   activeProjectId?: string;
   activeThreadId?: string;
   onCreateProject: () => void;
-  onOpenSettings: () => void;
+  onOpenSettings: (tab?: SettingsTab) => void;
 }) {
   const navigate = useNavigate();
+  const { preferences, loaded: preferencesLoaded } = useUserPreferences();
+  const sidebarPages = preferencesLoaded ? orderedSidebarPages(preferences.sidebarPages) : [];
   const convex = useConvex();
   const router = useRouter();
   const { isMobile, setOpenMobile, toggleSidebar } = useSidebar();
@@ -895,6 +962,13 @@ export function WorkspaceSidebar({
             >
               <SquarePen className="size-[18px]" aria-hidden="true" />
             </button>
+            <SidebarPageLinks
+              pages={sidebarPages}
+              pullsProjectId={pullsProjectId}
+              onPullsPage={onPullsPage}
+              collapsed
+              onOpenSettings={onOpenSettings}
+            />
           </div>
 
           <div className="flex min-h-0 flex-1 flex-col group-data-[collapsible=icon]:hidden">
@@ -934,6 +1008,18 @@ export function WorkspaceSidebar({
                   </button>
                 </div>
               </div>
+            ) : null}
+
+            {sidebarPages.length > 0 && preferences.sidebarPagesAtTop ? (
+              <nav aria-label="Pages" className="shrink-0 px-2 pb-1 pt-1">
+                <SidebarPageLinks
+                  pages={sidebarPages}
+                  pullsProjectId={pullsProjectId}
+                  onPullsPage={onPullsPage}
+                  collapsed={false}
+                  onOpenSettings={onOpenSettings}
+                />
+              </nav>
             ) : null}
 
             <div className="flex h-10 shrink-0 items-center gap-1.5 px-4">
@@ -1076,6 +1162,17 @@ export function WorkspaceSidebar({
                 </ul>
               )}
             </div>
+            {sidebarPages.length > 0 && !preferences.sidebarPagesAtTop ? (
+              <nav aria-label="Pages" className="shrink-0 border-t border-sidebar-border/60 px-2 py-1.5">
+                <SidebarPageLinks
+                  pages={sidebarPages}
+                  pullsProjectId={pullsProjectId}
+                  onPullsPage={onPullsPage}
+                  collapsed={false}
+                  onOpenSettings={onOpenSettings}
+                />
+              </nav>
+            ) : null}
           </div>
         </SidebarContent>
 
@@ -1085,21 +1182,9 @@ export function WorkspaceSidebar({
               <div className="flex h-9 items-center gap-1 px-1 group-data-[collapsible=icon]:flex-col group-data-[collapsible=icon]:h-auto group-data-[collapsible=icon]:px-0">
                 <WorkOSUserButton className="size-8 group-data-[collapsible=icon]:hidden" />
                 <span className="flex-1 group-data-[collapsible=icon]:hidden" />
-                {pullsProjectId ? (
-                  <Link
-                    to="/project/$projectId/pulls"
-                    params={{ projectId: pullsProjectId }}
-                    aria-label="Pull requests"
-                    title="Pull requests"
-                    aria-current={onPullsPage ? "page" : undefined}
-                    className={cn(sidebarIconButtonClassName, onPullsPage && "bg-sidebar-accent text-sidebar-foreground")}
-                  >
-                    <GitPullRequest className="size-[18px]" aria-hidden="true" />
-                  </Link>
-                ) : null}
                 <button
                   type="button"
-                  onClick={onOpenSettings}
+                  onClick={() => onOpenSettings()}
                   className={sidebarIconButtonClassName}
                   aria-label="Settings"
                   title="Settings (⌘,)"
@@ -1137,7 +1222,7 @@ export function WorkspaceSidebar({
           if (thread) activateThread(thread);
         }}
         onNewThread={openNewThread}
-        onOpenSettings={onOpenSettings}
+        onOpenSettings={() => onOpenSettings()}
       />
       <Dialog
         open={Boolean(pendingDeleteThread)}

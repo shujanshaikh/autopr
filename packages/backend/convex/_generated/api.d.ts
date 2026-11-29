@@ -52,6 +52,7 @@ import type * as lib_threadGitActions from "../lib/threadGitActions.js";
 import type * as lib_threadMachine from "../lib/threadMachine.js";
 import type * as lib_threadWorkspaces from "../lib/threadWorkspaces.js";
 import type * as lib_threadWorktree from "../lib/threadWorktree.js";
+import type * as lib_userPreferences from "../lib/userPreferences.js";
 import type * as lib_userSettings from "../lib/userSettings.js";
 import type * as messages from "../messages.js";
 import type * as projectActions from "../projectActions.js";
@@ -115,6 +116,7 @@ declare const fullApi: ApiFromModules<{
   "lib/threadMachine": typeof lib_threadMachine;
   "lib/threadWorkspaces": typeof lib_threadWorkspaces;
   "lib/threadWorktree": typeof lib_threadWorktree;
+  "lib/userPreferences": typeof lib_userPreferences;
   "lib/userSettings": typeof lib_userSettings;
   messages: typeof messages;
   projectActions: typeof projectActions;

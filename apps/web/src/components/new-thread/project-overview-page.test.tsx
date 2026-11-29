@@ -44,6 +44,11 @@ vi.mock("convex/react", () => ({
   useMutation: () => mocks.createThread,
 }));
 
+vi.mock("#/lib/user-preferences", async () => {
+  const { DEFAULT_USER_PREFERENCES } = await import("@autopr/backend/convex/lib/userPreferences");
+  return { useUserPreferences: () => ({ preferences: DEFAULT_USER_PREFERENCES, loaded: true, update: vi.fn() }) };
+});
+
 vi.mock("#/lib/model-providers", () => ({
   useModelProviders: () => ({
     modelOptions: [{ key: "openai-codex:gpt-5.6-sol", provider: "openai-codex", modelId: "gpt-5.6-sol", label: "GPT-5.6-Sol" }],

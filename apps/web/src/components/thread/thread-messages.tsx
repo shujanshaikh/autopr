@@ -56,6 +56,7 @@ import {
   ExploreToolRow,
 } from "#/components/ai-elements/tool";
 import { isComputerRecordingTool, type ToolPart } from "#/lib/tool-parts";
+import { useUserPreferences } from "#/lib/user-preferences";
 import { isContentDetailsOutput, isExploreTool, PLAN_TOOL_NAME } from "@autopr/shared/tool-parts";
 import { ThreadChangedFiles } from "./thread-changed-files";
 import {
@@ -397,6 +398,7 @@ export function ThreadMessages({
   onSelectChangedFile?: (file: ThreadChangedFileSummary) => void;
   emptyState?: ReactNode;
 }) {
+  const { scrollMessagesToTop } = useUserPreferences().preferences;
   const displayedMessages = useMemo<UIMessage[]>(
     () => messages.length === 0 && initialPrompt
       ? [{ id: "thread-start-prompt", role: "user", parts: [{ type: "text", text: initialPrompt }] }]
@@ -425,7 +427,7 @@ export function ThreadMessages({
   const latestAssistantMessageId = messages.findLast((message) => message.role === "assistant")?.id;
 
   return (
-  <Conversation className="minimal-scrollbar h-full min-h-0">
+  <Conversation autoScroll={!scrollMessagesToTop} className="minimal-scrollbar h-full min-h-0">
     <ConversationContent className="pb-[var(--composer-dock-height,10.5rem)]">
     {displayedMessages !== messages
       ? <div aria-hidden="true" className="h-16 shrink-0" />
@@ -719,7 +721,7 @@ export function ThreadMessages({
         <ConversationMessage
           key={messageKey}
           messageId={message.id}
-          scrollAnchor={isUser}
+          scrollAnchor={isUser && scrollMessagesToTop}
         >
           <MessageGroup className="gap-0">
             <Message

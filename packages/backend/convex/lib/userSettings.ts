@@ -2,6 +2,7 @@ import { ConvexError } from "convex/values";
 
 import type { QueryCtx } from "../_generated/server";
 import type { ProjectSettings } from "./projectSettings";
+import { userPreferencesFrom } from "./userPreferences";
 
 type UserSettingsCtx = Pick<QueryCtx, "db">;
 type UserSettings = Awaited<ReturnType<typeof getUserSettingsForAuthor>>;
@@ -15,6 +16,7 @@ export async function getUserSettingsForAuthor(ctx: UserSettingsCtx, authorId: s
   return {
     demoRecordingExperimentEnabled: Boolean(settings?.demoRecordingExperimentEnabled),
     favoriteModelKeys: settings?.favoriteModelKeys ?? [],
+    ...userPreferencesFrom(settings),
   };
 }
 

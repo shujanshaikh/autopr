@@ -22,6 +22,7 @@ import {
 } from "./lib/sandboxStatus";
 import { setupSnapshotValidator } from "./lib/threadMachine";
 import { workspaceModeValidator, worktreeStatusValidator } from "./lib/threadWorktree";
+import { userPreferencesPatchFields } from "./lib/userPreferences";
 
 export default defineSchema({
   projects: defineTable({
@@ -140,6 +141,7 @@ export default defineSchema({
     authorId: v.string(),
     demoRecordingExperimentEnabled: v.optional(v.boolean()),
     favoriteModelKeys: v.optional(v.array(v.string())),
+    ...userPreferencesPatchFields,
     createdAt: v.number(),
     updatedAt: v.number(),
   }).index("by_author", ["authorId"]),

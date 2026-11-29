@@ -32,6 +32,12 @@ const mocks = vi.hoisted(() => ({
     textInput: { value: "", setInput: vi.fn(), clear: vi.fn() },
     attachments: { restore: vi.fn() },
   },
+  textSetInput: vi.fn(),
+  keyBehaviors: { enterBehavior: "queue", modEnterBehavior: "interrupt", altEnterBehavior: "queue" } as {
+    enterBehavior: "queue" | "interrupt" | "newline";
+    modEnterBehavior: "queue" | "interrupt";
+    altEnterBehavior: "queue" | "interrupt";
+  },
   pullRequestChecks: { data: undefined as undefined | { headSha: string; truncated: boolean; checks: Array<{ id: string; name: string; status: "success" | "failure" | "pending" | "neutral"; description: string; url: string | null }> } },
 }));
 
@@ -53,6 +59,9 @@ vi.mock("@workos/authkit-tanstack-react-start/client", () => ({
   useAccessToken: () => ({ getAccessToken: mocks.getAccessToken }),
 }));
 vi.mock("convex/react", () => ({ useMutation: () => mocks.mutation, useQuery: () => undefined }));
+vi.mock("#/lib/user-preferences", () => ({
+  useUserPreferences: () => ({ preferences: mocks.keyBehaviors, loaded: true, update: vi.fn() }),
+}));
 vi.mock("#/lib/thread-git-status-query", () => ({
   useThreadGitStatus: () => ({}),
   resolveThreadBranchLabel: () => undefined,
@@ -103,16 +112,17 @@ vi.mock("#/components/ai-elements/prompt-input", () => {
     PromptInputFooter: Container,
     PromptInputHeader: Container,
     PromptInputTools: Container,
-    PromptInputTextarea: ({ onKeyDown }: { onKeyDown: (event: KeyboardEvent<HTMLTextAreaElement>) => void }) => (
+    PromptInputTextarea: ({ onKeyDown, placeholder }: { onKeyDown: (event: KeyboardEvent<HTMLTextAreaElement>) => void; placeholder?: string }) => (
       <textarea
         aria-label="Composer"
+        placeholder={placeholder}
         onKeyDown={(event) => {
           onKeyDown(event);
           if (event.key === "Enter" && !event.shiftKey && !event.defaultPrevented) event.currentTarget.form?.requestSubmit();
         }}
       />
     ),
-    usePromptInputText: () => ({ value: "", setInput: () => {}, clear: () => {} }),
+    usePromptInputText: () => ({ value: "", setInput: mocks.textSetInput, clear: () => {} }),
     PromptInputSubmit: ({ onStop }: { onStop: () => void }) => <button onClick={onStop}>Stop</button>,
   };
 });
@@ -144,6 +154,7 @@ beforeEach(() => {
   mocks.chat.messages = [];
   mocks.composerText = "Follow up";
   mocks.composerFiles = [];
+  mocks.keyBehaviors = { enterBehavior: "queue", modEnterBehavior: "interrupt", altEnterBehavior: "queue" };
   mocks.chat.sendMessage = vi.fn().mockResolvedValue(undefined);
   mocks.pullRequestChecks.data = undefined;
   vi.spyOn(Date, "now").mockReturnValue(10_000);
@@ -443,6 +454,30 @@ describe("ThreadChat follow-ups while the agent runs", () => {
     mocks.chat.status = "ready";
     await act(async () => rerender(<ThreadChat {...props} />));
     expect(mocks.chat.sendMessage.mock.calls).toEqual([[{ text: "Stop and do this" }], [{ text: "Later" }]]);
+  });
+
+  it("follows the configured mid-run behavior for each Enter shortcut", async () => {
+    mocks.keyBehaviors = { enterBehavior: "newline", modEnterBehavior: "queue", altEnterBehavior: "interrupt" };
+    mocks.chat.status = "streaming";
+    const { rerender } = render(<ThreadChat {...props} />);
+    expect(screen.getByRole("textbox", { name: "Composer" }).getAttribute("placeholder"))
+      .toBe("Write a follow-up · Ctrl/⌘+Enter to queue · Alt/⌥+Enter to interrupt");
+
+    await pressEnter();
+    expect(mocks.textSetInput).toHaveBeenCalledWith("\n");
+    expect(screen.queryByRole("region", { name: "Queued messages" })).toBeNull();
+
+    mocks.composerText = "Later";
+    await pressEnter({ ctrlKey: true });
+    expect(mocks.chat.stop).not.toHaveBeenCalled();
+
+    mocks.composerText = "Now";
+    await pressEnter({ altKey: true });
+    expect(mocks.chat.stop).toHaveBeenCalledOnce();
+
+    mocks.chat.status = "ready";
+    await act(async () => rerender(<ThreadChat {...props} />));
+    expect(mocks.chat.sendMessage.mock.calls).toEqual([[{ text: "Now" }], [{ text: "Later" }]]);
   });
 
   it("does not stop the agent when Ctrl/Cmd+Enter has nothing to send", async () => {
