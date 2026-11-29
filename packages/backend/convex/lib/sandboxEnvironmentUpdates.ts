@@ -22,7 +22,12 @@ const MAX_ENV_VALUE_BYTES = 64 * 1024;
 const MAX_ENV_TOTAL_BYTES = 256 * 1024;
 
 const byteLength = (value: string) => new TextEncoder().encode(value).length;
-const MAX_BULK_ENV_VALUE_LENGTH = 512 * 1024;
+const environmentBytes = (entries: ReadonlyArray<readonly [string, string]>) =>
+  entries.reduce((total, [name, value]) => total + byteLength(name) + byteLength(value), 0);
+const tooLarge = () => new ClientError({
+  code: "SANDBOX_ENVIRONMENT_TOO_LARGE",
+  message: "A project's environment variables can hold at most 256 KiB in total.",
+});
 
 type EnvironmentEntry = { envName: string; value: string };
 
@@ -81,12 +86,7 @@ export class SandboxEnvironmentUpdates extends Context.Service<SandboxEnvironmen
         Effect.fnUntraced(function* (project) {
           const machine = yield* session(project.sandboxId);
           const values = change(yield* readSandboxEnvironment(machine));
-          if (Object.entries(values).reduce((total, [name, value]) => total + byteLength(name) + byteLength(value), 0) > MAX_ENV_TOTAL_BYTES) {
-            return yield* new ClientError({
-              code: "SANDBOX_ENVIRONMENT_TOO_LARGE",
-              message: "A project's environment variables can hold at most 256 KiB in total.",
-            });
-          }
+          if (environmentBytes(Object.entries(values)) > MAX_ENV_TOTAL_BYTES) return yield* tooLarge();
           if (!(yield* runMutation(internal.projects.renewSandboxEnvironmentUpdateInternal, lockArgs))) {
             return yield* lockLost();
           }
@@ -110,11 +110,8 @@ export class SandboxEnvironmentUpdates extends Context.Service<SandboxEnvironmen
           message: `Import between 1 and ${MAX_ENV_IMPORT_COUNT} variables at a time.`,
         });
       }
-      if (rawEntries.reduce((length, entry) => length + entry.value.length, 0) > MAX_BULK_ENV_VALUE_LENGTH) {
-        return yield* new ClientError({
-          code: "BULK_SECRET_VALUES_TOO_LARGE",
-          message: "The pasted environment file is too large to import at once.",
-        });
+      if (environmentBytes(rawEntries.map((entry) => [entry.envName, entry.value])) > MAX_ENV_TOTAL_BYTES) {
+        return yield* tooLarge();
       }
       const entries = yield* Effect.forEach(rawEntries, validateEntry);
       if (new Set(entries.map((entry) => entry.envName)).size !== entries.length) {

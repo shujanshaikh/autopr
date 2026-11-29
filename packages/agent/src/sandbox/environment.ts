@@ -14,7 +14,7 @@ const decodeValues = Schema.decodeUnknownEffect(Schema.fromJsonString(Schema.Rec
 
 export type SandboxEnvironmentValues = Readonly<Record<string, string>>;
 
-export const RESERVED_ENV_NAMES: ReadonlySet<string> = new Set([
+const RESERVED_ENV_NAMES: ReadonlySet<string> = new Set([
   "AUTOPR_ENV_VERSION", "BASHOPTS", "BASH_ENV", "BASH_VERSINFO", "CDPATH", "DISPLAY", "ENV", "EUID", "GROUPS", "HOME", "IFS",
   "LD_LIBRARY_PATH", "LD_PRELOAD", "LOGNAME", "OLDPWD", "PATH", "PPID", "PWD", "SHELL", "SHELLOPTS", "UID", "USER", "XAUTHORITY",
 ]);

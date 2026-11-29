@@ -71,10 +71,9 @@ ttyd_pid_file="${SANDBOX_HOME}/.autopr/terminal.pid"
 if curl --silent --noproxy '*' --output /dev/null --max-time 1 "http://127.0.0.1:${TERMINAL_PORT}/"; then
   ttyd_pid="$(cat "$ttyd_pid_file" 2>/dev/null || true)"
   ttyd_age="$(ps -o etimes= -p "\${ttyd_pid:-0}" 2>/dev/null | tr -d ' ' || true)"
-  if [ -n "$ttyd_age" ] && { ! command -v ss >/dev/null \\
-    || ss -Htn state established '( sport = :${TERMINAL_PORT} )' | grep -q . \\
+  if [ -n "$ttyd_age" ] && { ss -Htn state established '( sport = :${TERMINAL_PORT} )' | grep -q . \\
     || [ "$ttyd_age" -lt ${TERMINAL_IDLE_RESTART_SECONDS} ]; }; then exit 0; fi
-  kill "$ttyd_pid" || true
+  if [ -n "$ttyd_pid" ]; then kill "$ttyd_pid" || true; fi
   for _ in $(seq 1 20); do
     curl --silent --noproxy '*' --output /dev/null --max-time 1 "http://127.0.0.1:${TERMINAL_PORT}/" || break
     sleep 0.1

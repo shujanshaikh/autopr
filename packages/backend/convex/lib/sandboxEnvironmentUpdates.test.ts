@@ -142,14 +142,27 @@ describe("sandbox environment updates", () => {
     }).pipe(Effect.provide(layer));
   });
 
-  it.effect("refuses an import that would grow the project's environment past 256 KiB", () => {
+  it.effect("refuses an import larger than 256 KiB before taking the lock", () => {
     const ctx = environmentCtx();
-    const { layer, values } = setup(ctx);
+    const { layer, connect } = setup(ctx);
     return Effect.gen(function* () {
       const entries = Array.from({ length: 5 }, (_, index) => ({ envName: `BIG_${index}`, value: "x".repeat(60 * 1024) }));
       const error = yield* Effect.flip(SandboxEnvironmentUpdates.use((environment) => environment.import("author-1", "project-1", entries)));
       expect(error).toMatchObject({ _tag: "ClientError", code: "SANDBOX_ENVIRONMENT_TOO_LARGE" });
-      expect(values("sandbox-1")).toEqual({ TOKEN: "old" });
+      expect(connect).not.toHaveBeenCalled();
+      expect(ctx.runMutation).not.toHaveBeenCalled();
+    }).pipe(Effect.provide(layer));
+  });
+
+  it.effect("refuses an import that fits alone but would grow the stored environment past 256 KiB", () => {
+    const ctx = environmentCtx();
+    const { layer, values } = setup(ctx, { "sandbox-1": { STORED: "x".repeat(200 * 1024) } });
+    return Effect.gen(function* () {
+      const error = yield* Effect.flip(SandboxEnvironmentUpdates.use((environment) =>
+        environment.import("author-1", "project-1", [{ envName: "MORE", value: "y".repeat(60 * 1024) }])));
+      expect(error).toMatchObject({ _tag: "ClientError", code: "SANDBOX_ENVIRONMENT_TOO_LARGE" });
+      expect(Object.keys(values("sandbox-1"))).toEqual(["STORED"]);
+      expect(mutationNames(ctx)).toContain("projects:acquireSandboxEnvironmentUpdateInternal");
       expect(mutationNames(ctx)).not.toContain("projects:upsertSandboxEnvironmentVariablesInternal");
     }).pipe(Effect.provide(layer));
   });
