@@ -7,6 +7,7 @@ import type { ReactNode } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vite-plus/test";
 
 const navigate = vi.fn();
+const preloadRoute = vi.fn(async () => undefined);
 const convex = {
   prewarmQuery: vi.fn(),
   query: vi.fn(async () => []),
@@ -15,7 +16,7 @@ const convex = {
 
 vi.mock("@tanstack/react-router", () => ({
   useNavigate: () => navigate,
-  useRouter: () => ({ invalidate: vi.fn() }),
+  useRouter: () => ({ invalidate: vi.fn(), preloadRoute }),
   useRouterState: ({ select }: { select: (state: { location: { pathname: string } }) => unknown }) => select({ location: { pathname: "/" } }),
   Link: ({ children }: { children: ReactNode }) => <a href="/">{children}</a>,
 }));
@@ -102,6 +103,10 @@ describe("WorkspaceSidebar", () => {
       { threadId: "t-active" },
     ]);
     expect(convex.query).toHaveBeenCalledOnce();
+    expect(preloadRoute).toHaveBeenCalledWith(expect.objectContaining({
+      to: "/project/$projectId/thread/$threadId",
+      params: expect.objectContaining({ threadId: "t-active" }),
+    }));
   });
 
   it("keeps settled threads in a collapsed group until it is opened", () => {

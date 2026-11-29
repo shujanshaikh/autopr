@@ -412,6 +412,44 @@ const REVIEW_THREADS_QUERY = `query($owner: String!, $repo: String!, $number: In
   }
 }`;
 
+const PullRequestListBody = Schema.Struct({
+  data: Schema.NullOr(Schema.Struct({
+    repository: Schema.NullOr(Schema.Struct({
+      pullRequests: Schema.Struct({
+        nodes: Schema.Array(Schema.Struct({
+          databaseId: Schema.NullOr(Schema.Number),
+          number: Schema.Number,
+          title: Schema.String,
+          state: Schema.Literals(["OPEN", "CLOSED", "MERGED"]),
+          isDraft: Schema.Boolean,
+          url: Schema.String,
+          createdAt: Schema.String,
+          updatedAt: Schema.String,
+          mergedAt: Schema.NullOr(Schema.String),
+          headRefName: Schema.String,
+          headRefOid: Schema.String,
+          baseRefName: Schema.String,
+          author: Schema.NullOr(Schema.Struct({ login: Schema.String, avatarUrl: Schema.String })),
+        })),
+        pageInfo: Schema.Struct({ hasNextPage: Schema.Boolean, endCursor: Schema.NullOr(Schema.String) }),
+      }),
+    })),
+  })),
+  errors: Schema.optionalKey(Schema.Array(Schema.Struct({ message: Schema.String }))),
+});
+
+const PULL_REQUEST_LIST_QUERY = `query($owner: String!, $repo: String!, $cursor: String) {
+  repository(owner: $owner, name: $repo) {
+    pullRequests(first: 100, after: $cursor, orderBy: { field: UPDATED_AT, direction: DESC }) {
+      nodes {
+        databaseId number title state isDraft url createdAt updatedAt mergedAt
+        headRefName headRefOid baseRefName author { login avatarUrl }
+      }
+      pageInfo { hasNextPage endCursor }
+    }
+  }
+}`;
+
 const GITHUB_API = "https://api.github.com";
 const GITHUB_API_VERSION = "2022-11-28";
 const MAX_ITEMS = 500;
@@ -697,15 +735,47 @@ export class GithubApi extends Context.Service<GithubApi, {
     });
 
     const pullRequests = Effect.fn("GithubApi.pullRequests")(function* (token: Token, owner: string, repo: string) {
-      const pulls = yield* paginated(
-        token,
-        `${repoPath(owner, repo)}/pulls?state=all&per_page=100&sort=updated&direction=desc`,
-        PullSummaryBody,
-      );
-      return pulls.map((pull) => ({
-        ...normalizePullSummary(pull),
-        ...(pull.merged_at ? { mergedAt: pull.merged_at } : {}),
-      }));
+      const pulls: GithubOAuthPullRequest[] = [];
+      let cursor: string | null = null;
+      for (let page = 0; page < MAX_PULL_REQUEST_DATA_PAGES; page++) {
+        const response: { data: typeof PullRequestListBody.Type } = yield* json(
+          token,
+          HttpClientRequest.post(`${GITHUB_API}/graphql`).pipe(HttpClientRequest.bodyJsonUnsafe({
+            query: PULL_REQUEST_LIST_QUERY,
+            variables: { owner, repo, cursor },
+          })),
+          PullRequestListBody,
+        );
+        const repository = response.data.data?.repository;
+        if (!repository) {
+          return yield* new GithubApiError({
+            status: response.data.data ? 404 : 502,
+            message: response.data.errors?.[0]?.message ?? "GitHub request failed.",
+          });
+        }
+        for (const pull of repository.pullRequests.nodes) {
+          pulls.push({
+            id: pull.databaseId ?? pull.number,
+            number: pull.number,
+            title: pull.title,
+            state: pull.state === "OPEN" ? "open" : "closed",
+            htmlUrl: pull.url,
+            user: pull.author?.login ?? "unknown",
+            ...(pull.author?.avatarUrl ? { userAvatarUrl: pull.author.avatarUrl } : {}),
+            createdAt: pull.createdAt,
+            updatedAt: pull.updatedAt,
+            draft: pull.isDraft,
+            headRef: pull.headRefName,
+            headSha: pull.headRefOid,
+            baseRef: pull.baseRefName,
+            ...(pull.mergedAt ? { mergedAt: pull.mergedAt } : {}),
+          });
+        }
+        const { hasNextPage, endCursor } = repository.pullRequests.pageInfo;
+        if (!hasNextPage || !endCursor) break;
+        cursor = endCursor;
+      }
+      return pulls;
     });
 
     const pullRequestDetail = Effect.fn("GithubApi.pullRequestDetail")(function* (
@@ -874,13 +944,15 @@ export class GithubApi extends Context.Service<GithubApi, {
           });
         }
       });
-      yield* validateHead;
-      const files = yield* paginated(
-        token,
-        `${repoPath(owner, repo)}/pulls/${number}/files?per_page=100`,
-        FileBody,
-        MAX_PULL_REQUEST_DATA_PAGES,
-      );
+      const [, files] = yield* Effect.all([
+        validateHead,
+        paginated(
+          token,
+          `${repoPath(owner, repo)}/pulls/${number}/files?per_page=100`,
+          FileBody,
+          MAX_PULL_REQUEST_DATA_PAGES,
+        ),
+      ], { concurrency: "unbounded" });
       yield* validateHead;
       return files.map((file): GithubPullRequestFile => ({
         filename: file.filename,

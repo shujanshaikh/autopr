@@ -28,19 +28,25 @@ import {
   Tag,
   Users,
 } from "lucide-react";
-import { lazy, Suspense, useState } from "react";
+import { lazy, startTransition, Suspense, useEffect, useState } from "react";
 
 import { MessageResponse } from "#/components/ai-elements/message";
 import { GitHubLogo } from "#/components/icons/github-logo";
 import type { GithubPullRequestActor, GithubPullRequestDetail, GithubPullRequestTimelineItem } from "#/lib/github-api";
-import { useMergePullRequest, useProjectPullRequest, useProjectPullRequestTimeline } from "#/lib/project-pull-requests";
+import {
+  prefetchProjectPullRequestFiles,
+  useMergePullRequest,
+  useProjectPullRequest,
+  useProjectPullRequestTimeline,
+} from "#/lib/project-pull-requests";
 import { latestReviewerDecisions, pullRequestState, reviewDecisionLabel } from "#/lib/pull-request-review";
 import { PullRequestChecks } from "./pull-request-checks";
 import { PullRequestMergeButton } from "./pull-request-merge";
 import { PullRequestProperty } from "./pull-request-property";
 import { PullRequestStatus } from "./pull-request-status";
 
-const PullRequestCodeTab = lazy(() => import("./pull-request-code-tab").then((module) => ({ default: module.PullRequestCodeTab })));
+const loadCodeTab = () => import("./pull-request-code-tab");
+const PullRequestCodeTab = lazy(() => loadCodeTab().then((module) => ({ default: module.PullRequestCodeTab })));
 
 type DetailTab = "overview" | "activity" | "diff";
 
@@ -342,11 +348,19 @@ export function PullRequestDetail({
   fixChecksDisabled?: boolean;
 }) {
   const [tab, setTab] = useState<DetailTab>("overview");
+  const showTab = (next: DetailTab) => startTransition(() => setTab(next));
   const queryClient = useQueryClient();
   const query = useProjectPullRequest(projectId, number);
   const merge = useMergePullRequest(projectId, number);
   const fetches = useIsFetching({ queryKey: ["project", projectId, "pull", number] });
   const detail = query.data?.pullRequest;
+  const headSha = detail?.headSha;
+
+  useEffect(() => {
+    if (!headSha) return;
+    prefetchProjectPullRequestFiles(queryClient, projectId, number, headSha);
+    void loadCodeTab();
+  }, [headSha, number, projectId, queryClient]);
 
   if (query.isPending) return <DetailGhost />;
   if (query.error || !detail) return <QueryFailure message={query.error?.message ?? "The pull request was unavailable."} onRetry={() => void query.refetch()} />;
@@ -370,7 +384,7 @@ export function PullRequestDetail({
                 key={item.value}
                 type="button"
                 aria-current={tab === item.value ? "page" : undefined}
-                onClick={() => setTab(item.value)}
+                onClick={() => showTab(item.value)}
                 className={cn(
                   "inline-flex h-7 items-center gap-1.5 rounded-md border px-2.5 text-xs transition-colors",
                   tab === item.value ? "border-border bg-[color:var(--project-panel-soft)] text-foreground" : "border-transparent text-muted-foreground hover:text-foreground",
@@ -428,18 +442,20 @@ export function PullRequestDetail({
       </header>
 
       <div className="min-h-0 flex-1">
-        {tab === "overview" ? (
-          <OverviewTab
-            detail={detail}
-            projectId={projectId}
-            onActivity={() => setTab("activity")}
-            onDiff={() => setTab("diff")}
-            onFixChecks={onFixChecks}
-            fixChecksDisabled={fixChecksDisabled}
-          />
-        ) : null}
-        {tab === "activity" ? <ActivityTab projectId={projectId} number={number} /> : null}
-        {tab === "diff" ? <Suspense fallback={<DetailGhost />}><PullRequestCodeTab key={detail.headSha} projectId={projectId} number={number} headSha={detail.headSha} /></Suspense> : null}
+        <Suspense fallback={<DetailGhost />}>
+          {tab === "overview" ? (
+            <OverviewTab
+              detail={detail}
+              projectId={projectId}
+              onActivity={() => showTab("activity")}
+              onDiff={() => showTab("diff")}
+              onFixChecks={onFixChecks}
+              fixChecksDisabled={fixChecksDisabled}
+            />
+          ) : null}
+          {tab === "activity" ? <ActivityTab projectId={projectId} number={number} /> : null}
+          {tab === "diff" ? <PullRequestCodeTab key={detail.headSha} projectId={projectId} number={number} headSha={detail.headSha} /> : null}
+        </Suspense>
       </div>
     </div>
   );

@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { cleanup, fireEvent, render, screen } from "@testing-library/react";
+import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import type { ReactNode } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vite-plus/test";
 
@@ -69,6 +69,12 @@ describe("ProjectPicker", () => {
     expect(onAddRepository).toHaveBeenCalledWith(expect.objectContaining({ fullName: "acme/docs" }));
     expect(screen.queryAllByRole("option", { name: "acme/web" })).toHaveLength(0);
     expect(navigate).not.toHaveBeenCalled();
+  });
+
+  it("has GitHub repositories ready before the picker opens", async () => {
+    render(withQueryClient(<ProjectPicker projects={projects} activeProjectId="p1" onAddRepository={vi.fn()} />));
+
+    await waitFor(() => expect(fetch).toHaveBeenCalledWith("/api/github/repositories", {}));
   });
 
   it("asks a new user to choose a repository", () => {

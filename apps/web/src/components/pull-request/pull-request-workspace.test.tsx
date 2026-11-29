@@ -104,6 +104,19 @@ describe("pull request workspace", () => {
     expect(screen.queryByText("Original PR title")).toBeNull();
   });
 
+  it("starts loading a PR when the pointer rests on its row", async () => {
+    const fetchMock = vi.fn().mockImplementation(async (url: string) => Response.json(
+      url.includes("number=1") ? { pullRequest: openPull } : list,
+    ));
+    vi.stubGlobal("fetch", fetchMock);
+    const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    render(<QueryClientProvider client={client}><PullRequestWorkspace projectId="project" /></QueryClientProvider>);
+    fireEvent.pointerEnter(await screen.findByRole("button", { name: /Open change/ }));
+    await waitFor(() => expect(client.getQueryData(["project", "project", "pull", 1, "detail"])).toEqual({ pullRequest: openPull }));
+    expect(screen.queryByTestId("pull-detail")).toBeNull();
+    client.clear();
+  });
+
   it("keeps a directly selected PR readable when the list fails", async () => {
     vi.stubGlobal("fetch", vi.fn().mockImplementation(async (url: string) => url.includes("number=1")
       ? Response.json({ pullRequest: { ...openPull, title: "Selected PR detail" } })
