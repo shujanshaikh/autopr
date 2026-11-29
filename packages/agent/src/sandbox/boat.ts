@@ -52,6 +52,7 @@ export type BoatMethod = "GET" | "POST" | "PUT" | "PATCH" | "DELETE";
 
 export interface BoatRequest {
   readonly sandboxId?: string;
+  readonly savedSnapshot?: string;
   readonly params?: Record<string, string>;
   readonly body?: unknown;
   readonly query?: Record<string, string>;
@@ -154,11 +155,15 @@ export class BoatApi extends Context.Service<BoatApi, {
       return account;
     });
 
-    const holder = (account: OwnerAccount, fallback: BoatProvider, sandboxId: string) => {
-      const known = account.accounts.get(sandboxId);
+    const holder = (
+      account: OwnerAccount,
+      [first, second]: readonly [BoatProvider, BoatProvider],
+      probe: { readonly key: string; readonly path: string; readonly params: Record<string, string>; readonly sandboxId?: string },
+    ) => {
+      const known = account.accounts.get(probe.key);
       if (known) return Effect.succeed(known);
       const has = (client: BoatProvider) =>
-        sdkCall(sandboxId, () => client.api.request("GET", "/sandboxes/{sandboxId}", { params: { sandboxId } }).then(
+        sdkCall(probe.sandboxId, () => client.api.request("GET", probe.path, { params: probe.params }).then(
           () => true,
           (error: unknown) => {
             if (isNotFound(error)) return false;
@@ -166,13 +171,13 @@ export class BoatApi extends Context.Service<BoatApi, {
           },
         ));
       return Effect.gen(function* () {
-        const found = (yield* has(account.client)) ? account.client : (yield* has(fallback)) ? fallback : undefined;
-        if (found) account.accounts.set(sandboxId, found);
-        return found ?? account.client;
+        const found = (yield* has(first)) ? first : (yield* has(second)) ? second : undefined;
+        if (found) account.accounts.set(probe.key, found);
+        return found ?? first;
       });
     };
 
-    const clientFor = Effect.fnUntraced(function* (sandboxId: string | undefined) {
+    const clientFor = Effect.fnUntraced(function* ({ sandboxId, savedSnapshot }: Pick<BoatRequest, "sandboxId" | "savedSnapshot">) {
       const source = yield* BoatCredentials;
       const account = Option.isSome(source) ? yield* owner(source.value) : Option.none<OwnerAccount>();
       const key = yield* serverKey;
@@ -181,21 +186,37 @@ export class BoatApi extends Context.Service<BoatApi, {
         return server(key.value);
       }
       if (Option.isNone(key)) return account.value.client;
-      if (sandboxId === undefined) return account.value.preferServer ? server(key.value) : account.value.client;
-      return yield* holder(account.value, server(key.value), sandboxId);
+      const own = account.value.client;
+      const preferred = account.value.preferServer ? [server(key.value), own] as const : [own, server(key.value)] as const;
+      if (sandboxId !== undefined) {
+        return yield* holder(account.value, [own, server(key.value)], {
+          key: `sandbox:${sandboxId}`,
+          path: "/sandboxes/{sandboxId}",
+          params: { sandboxId },
+          sandboxId,
+        });
+      }
+      if (savedSnapshot !== undefined) {
+        return yield* holder(account.value, preferred, {
+          key: `snapshot:${savedSnapshot}`,
+          path: "/saved-snapshots/{name}",
+          params: { name: savedSnapshot },
+        });
+      }
+      return preferred[0];
     });
 
     return BoatApi.of({
       request: (method, path, options = {}) =>
-        Effect.flatMap(clientFor(options.sandboxId), (client) =>
+        Effect.flatMap(clientFor(options), (client) =>
           sdkCall(options.sandboxId, () => client.api.request(method, path, {
             params: { ...(options.sandboxId && path.includes("{sandboxId}") ? { sandboxId: options.sandboxId } : {}), ...options.params },
             query: options.query,
             body: options.body,
           }))),
-      connect: (sandboxId) => Effect.flatMap(clientFor(sandboxId), (client) =>
+      connect: (sandboxId) => Effect.flatMap(clientFor({ sandboxId }), (client) =>
         sdkCall(sandboxId, () => connectSandbox(bashProvider(client), sandboxId, { recoverSecrets: false }))),
-      destroy: (sandboxId) => Effect.flatMap(clientFor(sandboxId), (client) => sdkCall(sandboxId, () => client.destroy(sandboxId))),
+      destroy: (sandboxId) => Effect.flatMap(clientFor({ sandboxId }), (client) => sdkCall(sandboxId, () => client.destroy(sandboxId))),
     });
   });
 }
@@ -274,6 +295,7 @@ const runningOrDestroyed = Effect.fnUntraced(function* (response: unknown, sourc
 export const createBoatSandbox = Effect.fnUntraced(function* (body: Record<string, unknown>) {
   const api = yield* BoatApi;
   const response = yield* api.request("POST", "/sandboxes", {
+    savedSnapshot: typeof body.from === "string" ? body.from : undefined,
     body: { noEnv: true, visibility: "private", monitoring: false, snapshots: true, ttlSeconds: SANDBOX_IDLE_SECONDS, ...body },
   });
   return yield* runningOrDestroyed(response, undefined, "create");

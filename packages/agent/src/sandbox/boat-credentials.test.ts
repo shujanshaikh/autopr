@@ -57,6 +57,25 @@ describe("Boat account choice", () => {
     assert.deepStrictEqual(calls, ["POST /sandboxes boat_server", "GET /sandboxes/mine-1 boat_user", "GET /sandboxes/mine-1 boat_user"]);
   }).pipe(Effect.provide(boatApi({ BOAT_API_KEY: "boat_server" }))));
 
+  it.live("deletes and boots from a saved snapshot on whichever account holds it", () => Effect.gen(function* () {
+    const calls = stubBoat((path, key) => {
+      if (path === "/saved-snapshots/setup-1" && key === "boat_user") return Response.json({ snapshot: { name: "setup-1" } });
+      if (path === "/sandboxes") return Response.json({ sandbox: { id: "bx_3" } });
+      return Response.json({ error: "not_found" }, { status: 404 });
+    });
+    yield* Effect.gen(function* () {
+      yield* BoatApi.use((api) => api.request("POST", "/sandboxes", { savedSnapshot: "setup-1", body: { from: "setup-1" } }));
+      yield* BoatApi.use((api) =>
+        api.request("DELETE", "/saved-snapshots/{name}", { params: { name: "setup-1" }, savedSnapshot: "setup-1" }));
+    }).pipe(withBoatCredentials(Effect.succeed(Option.some({ accessToken: "boat_user", expiresAt: Date.now() + 3_600_000, preferServer: true }))));
+    assert.deepStrictEqual(calls, [
+      "GET /saved-snapshots/setup-1 boat_server",
+      "GET /saved-snapshots/setup-1 boat_user",
+      "POST /sandboxes boat_user",
+      "DELETE /saved-snapshots/setup-1 boat_user",
+    ]);
+  }).pipe(Effect.provide(boatApi({ BOAT_API_KEY: "boat_server" }))));
+
   it.live("asks the user to connect Boat when this server has no Boat key", () => Effect.gen(function* () {
     const calls = stubBoat();
     const error = yield* Effect.flip(create.pipe(withBoatCredentials(neverConnected)));
