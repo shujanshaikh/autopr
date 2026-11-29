@@ -403,6 +403,7 @@ function ProjectOverviewPage() {
   return (
     <>
       <NewThreadCanvas
+        heading={{ kicker: project.repoFullName, title: "What should we build next?" }}
         actions={(
           <>
             <SandboxEnvironmentDialog projectId={projectId} repoFullName={project.repoFullName} />

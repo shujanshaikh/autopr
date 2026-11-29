@@ -1,10 +1,6 @@
 import { api } from "@autopr/backend/convex/_generated/api";
 import { mostRecentProject } from "@autopr/backend/convex/lib/projectRecency";
-import {
-  SidebarInset,
-  SidebarProvider,
-  SidebarTrigger,
-} from "@autopr/ui/components/sidebar";
+import { SidebarInset, SidebarProvider } from "@autopr/ui/components/sidebar";
 import { TooltipProvider } from "@autopr/ui/components/tooltip";
 import { useNavigate, useRouterState, useSearch } from "@tanstack/react-router";
 import { useAction, useConvexAuth, useQuery } from "convex/react";
@@ -129,9 +125,6 @@ export function WorkspaceShell({
           onCreateProject={() => addRepository()}
           onOpenSettings={openSettings}
         />
-        <div className="fixed left-3 top-[calc(env(safe-area-inset-top)+0.5rem)] z-40 md:hidden">
-          <SidebarTrigger className="border border-border bg-background" />
-        </div>
         <SidebarInset className="min-w-0 overflow-hidden md:peer-data-[variant=inset]:m-0 md:peer-data-[variant=inset]:rounded-none md:peer-data-[variant=inset]:border-0 md:peer-data-[variant=inset]:shadow-none">
           <ThreadTabs
             projects={projects}

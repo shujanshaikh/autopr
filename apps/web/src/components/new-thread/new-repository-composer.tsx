@@ -84,6 +84,7 @@ export function NewRepositoryComposer() {
 
   return (
     <NewThreadCanvas
+      heading={{ kicker: repository?.fullName ?? "New repository", title: repository ? "What should we build first?" : "Pick a repository to start" }}
       toolbar={(
         <>
           <ProjectPicker

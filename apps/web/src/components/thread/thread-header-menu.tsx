@@ -70,7 +70,7 @@ export function ThreadHeaderMenu({
           <button
             type="button"
             aria-label="Thread menu"
-            className="hidden size-8 shrink-0 items-center justify-center rounded-[8px] text-muted-foreground outline-none transition-colors hover:bg-[color:var(--project-panel-soft)] hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring/45 data-[popup-open]:bg-[color:var(--project-panel-soft)] data-[popup-open]:text-foreground lg:inline-flex"
+            className="mr-1.5 inline-flex size-9 shrink-0 items-center justify-center rounded-[10px] text-muted-foreground outline-none transition-colors hover:bg-[color:var(--project-panel-soft)] hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring/45 data-[popup-open]:bg-[color:var(--project-panel-soft)] data-[popup-open]:text-foreground lg:mr-0 lg:size-8 lg:rounded-[8px]"
           />
         }
       >
@@ -98,7 +98,7 @@ export function ThreadHeaderMenu({
           {changesOpen ? (
             <Check className="size-3.5 text-foreground" aria-label="Open" />
           ) : (
-            <kbd className="font-sans text-[11px] tracking-wider text-muted-foreground">{CHANGES_PANEL_SHORTCUT}</kbd>
+            <kbd className="hidden font-sans text-[11px] tracking-wider text-muted-foreground lg:inline">{CHANGES_PANEL_SHORTCUT}</kbd>
           )}
         </DropdownMenuItem>
         <DropdownMenuItem
