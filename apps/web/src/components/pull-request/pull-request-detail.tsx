@@ -352,14 +352,14 @@ export function PullRequestDetail({
   const queryClient = useQueryClient();
   const query = useProjectPullRequest(projectId, number);
   const merge = useMergePullRequest(projectId, number);
-  const fetches = useIsFetching({ queryKey: ["project", projectId, "pull", number] });
+  const fetches = useIsFetching({ queryKey: ["project", projectId, "pull", number], predicate: (query) => query.getObserversCount() > 0 });
   const detail = query.data?.pullRequest;
   const headSha = detail?.headSha;
 
   useEffect(() => {
     if (!headSha) return;
     prefetchProjectPullRequestFiles(queryClient, projectId, number, headSha);
-    void loadCodeTab();
+    loadCodeTab().catch(() => undefined);
   }, [headSha, number, projectId, queryClient]);
 
   if (query.isPending) return <DetailGhost />;

@@ -213,7 +213,10 @@ export function PullRequestWorkspace({
     if (onSelectPullRequest) onSelectPullRequest(number);
     else setSelectedOverride(number ?? null);
   };
-  const detailFetches = useIsFetching({ queryKey: ["project", projectId, "pull", selectedNumber] });
+  const detailFetches = useIsFetching({
+    queryKey: ["project", projectId, "pull", selectedNumber],
+    predicate: (query) => query.getObserversCount() > 0,
+  });
   const refreshing = listQuery.isFetching || detailFetches > 0;
   const refresh = () => {
     void queryClient.invalidateQueries({ queryKey: ["project", projectId, "pulls"] });

@@ -117,6 +117,18 @@ describe("pull request workspace", () => {
     client.clear();
   });
 
+  it("does not show a background diff prefetch as a refresh", async () => {
+    vi.stubGlobal("fetch", vi.fn().mockImplementation(async (url: string) => url.includes("view=files")
+      ? new Promise(() => undefined)
+      : Response.json(url.includes("number=1") ? { pullRequest: openPull } : list)));
+    const client = renderWorkspace(1);
+    await screen.findByText("Open change", { selector: "[data-testid=pull-detail]" });
+    void client.prefetchQuery({ queryKey: ["project", "project", "pull", 1, "files", "a".repeat(40)], queryFn: () => fetch("/pulls?number=1&view=files") });
+    const refresh = screen.getByRole<HTMLButtonElement>("button", { name: "Refresh pull requests" });
+    await waitFor(() => expect(refresh.disabled).toBe(false));
+    expect(screen.queryByText("Refreshing…")).toBeNull();
+  });
+
   it("keeps a directly selected PR readable when the list fails", async () => {
     vi.stubGlobal("fetch", vi.fn().mockImplementation(async (url: string) => url.includes("number=1")
       ? Response.json({ pullRequest: { ...openPull, title: "Selected PR detail" } })
