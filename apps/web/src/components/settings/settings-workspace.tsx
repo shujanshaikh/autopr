@@ -6,6 +6,7 @@ import { useMutation, useQuery } from "convex/react";
 import {
   ArrowLeft,
   FlaskConical,
+  HardDrive,
   FolderGit2,
   LogOut,
   Moon,
@@ -25,11 +26,12 @@ import { OpenAILogo } from "#/components/icons/openai-logo";
 import { useCodexStatus, useGrokStatus } from "#/lib/model-providers";
 
 import { SettingsBilling } from "./settings-billing";
+import { SettingsDrive } from "./settings-drive";
 import { SettingsLabs } from "./settings-labs";
 import { SettingsProjects } from "./settings-projects";
 import { SettingsStats } from "./settings-stats";
 
-export type SettingsTab = "general" | "models" | "labs" | "projects" | "billing";
+export type SettingsTab = "general" | "models" | "drive" | "labs" | "projects" | "billing";
 
 export const DEFAULT_SETTINGS_TAB: SettingsTab = "general";
 
@@ -58,6 +60,14 @@ const SETTINGS_TABS = [
     description: "Connect the model providers Autopr can use.",
     keywords: "chatgpt codex openai grok xai provider",
     icon: OpenAILogo,
+  },
+  {
+    id: "drive",
+    label: "Drive",
+    group: "Agents",
+    description: "Instructions, skills, and files every thread in a scope can use, outside Git.",
+    keywords: "drive storage files skills instructions agents.md upload history",
+    icon: HardDrive,
   },
   {
     id: "labs",
@@ -303,6 +313,7 @@ function SettingsPanel({ activeTab }: { activeTab: SettingsTab }) {
   if (activeTab === "general") return <GeneralSettings />;
   if (activeTab === "projects") return <ProjectSettings />;
   if (activeTab === "models") return <ModelSettings />;
+  if (activeTab === "drive") return <SettingsDrive />;
   if (activeTab === "labs") return <LabsSettings />;
   return <BillingSettings />;
 }

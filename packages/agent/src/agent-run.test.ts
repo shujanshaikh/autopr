@@ -1,7 +1,7 @@
 import { assert, describe, expect, it } from "@effect/vitest";
 import { Effect, Exit, Scope } from "effect";
 import { spawnSync } from "node:child_process";
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterAll, vi } from "vite-plus/test";
@@ -37,6 +37,13 @@ function sessionWith(
       const result = spawnSync("bash", ["-c", command.replaceAll(WORK_DIR, join(root, WORK_DIR))], { cwd, encoding: "utf8", timeout: 5_000 });
       return { exitCode: result.status, stdout: result.stdout, stderr: result.stderr, output: "", timedOut: false };
     })),
+    files: {
+      write: vi.fn(async (path: string, data: string | Uint8Array) => {
+        mkdirSync(join(root, path, ".."), { recursive: true });
+        writeFileSync(join(root, path), data);
+      }),
+      read: vi.fn(async (path: string) => new Uint8Array(readFileSync(join(root, path)))),
+    },
   };
   return {
     sdk,
@@ -71,7 +78,7 @@ describe("makeAgentRun", () => {
     expect(run.setupContext).toContain("Thread ID: thread-1");
     expect(run.instructions).not.toMatch(/sandbox-1|thread-1|Use pnpm/);
     expect(run.instructions).toContain("- read_file: ");
-    expect(withAgents.sdk.run).toHaveBeenCalledTimes(2);
+    expect(withAgents.sdk.run).toHaveBeenCalledTimes(3);
   }).pipe(Effect.provide(withAgents.layer)));
 
   it.effect("prefers AGENTS.override.md and marks a file cut at the byte limit", () => Effect.gen(function* () {
@@ -189,6 +196,49 @@ describe("makeAgentRun", () => {
       }));
       expect(result.setupContext).toContain('<workspace_setup status="failed">');
       expect(order).toEqual(["ready", "setup"]);
+    }).pipe(Effect.provide(layer));
+  });
+
+  it.effect("lists repository skills before Drive skills and skips repository skills without a description", () => Effect.gen(function* () {
+    const run = yield* makeAgentRun({ workDir: WORK_DIR }, tools, prompt);
+    expect(run.skills.map(({ name, source, path }) => `${name}:${source}:${path}`)).toEqual([
+      "deploy:repository:.agents/skills/deploy/SKILL.md",
+      "lint:repository:.claude/skills/lint/SKILL.md",
+    ]);
+    expect(run.setupContext).toContain("<skills>");
+    expect(run.setupContext).toContain("- deploy (.agents/skills/deploy/SKILL.md): Use when asked to deploy.");
+    expect(run.setupContext).not.toContain("<drive>");
+  }).pipe(Effect.provide(sessionWith({
+    [`${WORK_DIR}/.agents/skills/deploy/SKILL.md`]: "---\nname: deploy\ndescription: Use when asked to deploy.\n---\nSteps",
+    [`${WORK_DIR}/.claude/skills/deploy/SKILL.md`]: "---\nname: deploy\ndescription: Claude copy.\n---\n",
+    [`${WORK_DIR}/.claude/skills/lint/SKILL.md`]: "---\nname: lint\ndescription: Use when linting.\n---\n",
+    [`${WORK_DIR}/.agents/skills/nodesc/SKILL.md`]: "---\nname: nodesc\n---\n",
+    [`${WORK_DIR}/.capy/skills/ignored/SKILL.md`]: "---\nname: ignored\ndescription: x\n---\n",
+  }).layer)));
+
+  it.effect("mounts Drive files, reads Drive instructions and skills, and reports Drive changes", () => {
+    const { layer } = sessionWith({ [`${WORK_DIR}/.agents/skills/notes/SKILL.md`]: "---\nname: notes\ndescription: Repo notes.\n---\n" });
+    const text = (value: string) => Effect.succeed(new TextEncoder().encode(value));
+    return Effect.gen(function* () {
+      const run = yield* makeAgentRun({ workDir: WORK_DIR }, tools, prompt, Effect.void, Effect.succeed({
+        root: ".autopr/drive/thread-1",
+        usedBytes: 2_048,
+        quotaBytes: 50 * 1024 * 1024,
+        files: [
+          { scope: "personal" as const, path: "AGENTS.md", key: "k1", load: text("Always use conventional commits.") },
+          { scope: "project" as const, path: "skills/notes/SKILL.md", key: "k2", load: text("---\ndescription: Drive notes.\n---\n") },
+          { scope: "project" as const, path: "skills/audit/SKILL.md", key: "k3", load: text("# no frontmatter") },
+        ],
+      }));
+      expect(run.setupContext).toContain('path=".autopr/drive/thread-1/personal/AGENTS.md"');
+      expect(run.setupContext).toContain("- .autopr/drive/thread-1/project: this project's drive.");
+      expect(run.setupContext).toContain("Always use conventional commits.");
+      expect(run.setupContext).toContain("<drive>");
+      expect(run.setupContext).toContain("2.0 KB of 50.0 MB used");
+      expect(run.skills.map(({ name, source }) => `${name}:${source}`)).toEqual(["audit:drive", "notes:repository"]);
+
+      const unchanged = yield* run.drive!.changes;
+      expect(unchanged).toEqual({ upserts: [], deletes: [] });
     }).pipe(Effect.provide(layer));
   });
 });

@@ -5,6 +5,7 @@ import type { Doc } from "./_generated/dataModel";
 import { internalMutation, internalQuery, mutation, query } from "./_generated/server";
 import { findOwnedProject, requireOwnedProject, requireOwnedThread, requireUserId } from "./lib/auth";
 import { deleteProjectData } from "./lib/cascadeDelete";
+import { repoSkillValidator } from "./lib/drive";
 import { boundedError } from "./lib/errors";
 import { mostRecentProject } from "./lib/projectRecency";
 import { replaceLegacyUltra } from "./lib/codexModels";
@@ -150,6 +151,7 @@ export const markSandboxReadyInternal = internalMutation({
     sandboxId: v.string(),
     sandboxName: v.optional(v.string()),
     sandboxWorkDir: v.optional(v.string()),
+    repoSkills: v.optional(v.array(repoSkillValidator)),
   },
   returns: v.null(),
   handler: async (ctx, args) => {
@@ -164,6 +166,7 @@ export const markSandboxReadyInternal = internalMutation({
       sandboxRuntimeCheckedAt: Date.now(),
       branchSwitchStatus: "idle",
       sandboxError: undefined,
+      ...(args.repoSkills ? { repoSkills: args.repoSkills } : {}),
       updatedAt: Date.now(),
     });
     await ctx.runMutation(internal.sandboxCosts.upsertWhenSandboxReadyInternal, {

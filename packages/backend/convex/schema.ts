@@ -3,6 +3,7 @@ import { v } from "convex/values";
 
 import { messageRoleValidator, runIssueValidator } from "./lib/agentRun";
 import { autopilotStateValidator } from "./lib/autopilot";
+import { driveVersionActionValidator, repoSkillValidator } from "./lib/drive";
 import { gitStatusInvalidationReasonValidator, threadGitStatusValidator } from "./lib/gitStatus";
 import { agentRunMetricValidator, pullRequestCiOutcomeValidator } from "./lib/modelScorecard";
 import {
@@ -65,6 +66,7 @@ export default defineSchema({
       attemptId: v.string(),
       startedAt: v.number(),
     })),
+    repoSkills: v.optional(v.array(repoSkillValidator)),
     createdAt: v.number(),
     updatedAt: v.number(),
     lastOpenedAt: v.optional(v.number()),
@@ -218,6 +220,7 @@ export default defineSchema({
     runReservation: v.optional(v.object({ assistantMessageId: v.string(), expiresAt: v.number() })),
     lastFinishedRunId: v.optional(v.string()),
     parentThreadId: v.optional(v.string()),
+    driveFullAt: v.optional(v.number()),
   })
     .index("by_thread_id", ["threadId"])
     .index("by_parent", ["parentThreadId"])
@@ -306,4 +309,34 @@ export default defineSchema({
     .index("by_thread_recording", ["threadId", "recordingId"])
     .index("by_project", ["projectId"])
     .index("by_author", ["authorId"]),
+
+  driveFiles: defineTable({
+    authorId: v.string(),
+    drive: v.string(),
+    path: v.string(),
+    r2Key: v.string(),
+    sizeBytes: v.number(),
+    contentType: v.optional(v.string()),
+    skillName: v.optional(v.string()),
+    skillDescription: v.optional(v.string()),
+    updatedByThreadId: v.optional(v.string()),
+    createdAt: v.number(),
+    updatedAt: v.number(),
+  })
+    .index("by_author_drive_path", ["authorId", "drive", "path"])
+    .index("by_r2_key", ["r2Key"]),
+
+  driveVersions: defineTable({
+    authorId: v.string(),
+    drive: v.string(),
+    path: v.string(),
+    action: driveVersionActionValidator,
+    r2Key: v.string(),
+    sizeBytes: v.number(),
+    threadId: v.optional(v.string()),
+    createdAt: v.number(),
+  })
+    .index("by_author_drive_created", ["authorId", "drive", "createdAt"])
+    .index("by_created", ["createdAt"])
+    .index("by_r2_key", ["r2Key"]),
 });

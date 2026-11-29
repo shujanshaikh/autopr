@@ -218,6 +218,8 @@ export const PromptInputProvider = ({ children }: PropsWithChildren) => {
 
 const LocalAttachmentsContext = createContext<AttachmentsContext | null>(null);
 
+export const usePromptInputText = () => usePromptInputController().textInput;
+
 export const usePromptInputAttachments = () => {
   const local = use(LocalAttachmentsContext);
   const controller = use(PromptInputController);

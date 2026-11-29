@@ -8,8 +8,9 @@ import type {
 type Row = Record<string, unknown> & { _id: string };
 type Range = {
   eq: (field: string, value: unknown) => Range;
-  gt: (field: string, value: number) => Range;
-  lt: (field: string, value: number) => Range;
+  gt: (field: string, value: number | string) => Range;
+  gte: (field: string, value: number | string) => Range;
+  lt: (field: string, value: number | string) => Range;
 };
 
 function fieldValue(row: Record<string, unknown>, path: string): unknown {
@@ -57,25 +58,21 @@ export function fakeDb(seed: Record<string, Array<Record<string, unknown>>> = {}
     query: (table: string) => ({
       withIndex: (_index: string, range?: (q: Range) => Range) => {
         const conditions: Array<(row: Row) => boolean> = [];
+        const compare = (field: string, value: number | string, accept: (order: number) => boolean) => {
+          conditions.push((row) => {
+            const current = fieldValue(row, field);
+            return typeof current === typeof value && accept(current! < value ? -1 : current! > value ? 1 : 0);
+          });
+          return builder;
+        };
         const builder: Range = {
           eq: (field, value) => {
             conditions.push((row) => fieldValue(row, field) === value);
             return builder;
           },
-          gt: (field, value) => {
-            conditions.push((row) => {
-              const current = fieldValue(row, field);
-              return typeof current === "number" && current > value;
-            });
-            return builder;
-          },
-          lt: (field, value) => {
-            conditions.push((row) => {
-              const current = fieldValue(row, field);
-              return typeof current === "number" && current < value;
-            });
-            return builder;
-          },
+          gt: (field, value) => compare(field, value, (order) => order > 0),
+          gte: (field, value) => compare(field, value, (order) => order >= 0),
+          lt: (field, value) => compare(field, value, (order) => order < 0),
         };
         range?.(builder);
         return results(rowsOf(table).filter((row) => conditions.every((matches) => matches(row))));

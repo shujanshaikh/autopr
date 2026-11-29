@@ -10,6 +10,7 @@ import {
   agentRunIssueFromError,
   displayAgentError,
 } from "#/lib/agent-run-issue";
+import { makeAgentTurnDrive } from "#/lib/agent-drive";
 import { makeAgentTurn, makeAgentTurnTools, type AgentTurnTools } from "#/lib/agent-turn";
 import type { AssistantUsageMetadata } from "#/lib/agent-usage";
 import {
@@ -30,6 +31,13 @@ import { WorkerRuntime } from "#/trigger/runtime";
 
 const turnToolsBySet = new WeakMap<object, AgentTurnTools>();
 const turnScopes = new Map<string, Scope.Closeable>();
+const turnDriveSaves = new Map<string, Effect.Effect<void>>();
+
+const saveTurnDrive = (chatId: string) => Effect.suspend(() => {
+  const save = turnDriveSaves.get(chatId);
+  turnDriveSaves.delete(chatId);
+  return save ?? Effect.void;
+});
 
 const closeTurnScope = (chatId: string, only?: Scope.Closeable) => Effect.suspend(() => {
   const scope = turnScopes.get(chatId);
@@ -190,6 +198,7 @@ export const agentChatTask = chat.agent({
     runId,
     stopped,
   }) => WorkerRuntime.runPromise(Effect.gen(function* () {
+    yield* saveTurnDrive(chatId);
     yield* closeTurnScope(chatId);
     const trusted = yield* requireClientData(clientData, chatId);
     const persistedResponse: UIMessage | undefined = responseMessage
@@ -221,6 +230,7 @@ export const agentChatTask = chat.agent({
     if (!turnTools) {
       return yield* new AgentChatContextError({ message: "The sub-agent runtime is unavailable for this chat turn." });
     }
+    turnDriveSaves.delete(chatId);
     yield* closeTurnScope(chatId);
     const scope = yield* Scope.make();
     turnScopes.set(chatId, scope);
@@ -238,10 +248,13 @@ export const agentChatTask = chat.agent({
         threadId: chatId,
         persistenceToken: trusted.persistenceToken,
       }).pipe(Effect.catch((error) => Effect.logWarning("Could not record that the sandbox is awake", error))),
+      drive: yield* makeAgentTurnDrive({ threadId: chatId, persistenceToken: trusted.persistenceToken }),
     }).pipe(
       Scope.provide(scope),
       Effect.onExit((exit) => Exit.isSuccess(exit) ? Effect.void : closeTurnScope(chatId, scope)),
     );
+
+    turnDriveSaves.set(chatId, turn.saveDrive);
 
     return streamText({
       ...chat.toStreamTextOptions({ tools }),

@@ -52,7 +52,7 @@ vi.mock("#/lib/trigger-chat-transport", () => ({
 vi.mock("@workos/authkit-tanstack-react-start/client", () => ({
   useAccessToken: () => ({ getAccessToken: mocks.getAccessToken }),
 }));
-vi.mock("convex/react", () => ({ useMutation: () => mocks.mutation }));
+vi.mock("convex/react", () => ({ useMutation: () => mocks.mutation, useQuery: () => undefined }));
 vi.mock("#/lib/thread-git-status-query", () => ({
   useThreadGitStatus: () => ({}),
   resolveThreadBranchLabel: () => undefined,
@@ -112,6 +112,7 @@ vi.mock("#/components/ai-elements/prompt-input", () => {
         }}
       />
     ),
+    usePromptInputText: () => ({ value: "", setInput: () => {}, clear: () => {} }),
     PromptInputSubmit: ({ onStop }: { onStop: () => void }) => <button onClick={onStop}>Stop</button>,
   };
 });
