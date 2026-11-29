@@ -69,10 +69,12 @@ export const writeSandboxEnvironment = Effect.fnUntraced(function* (
     unloadSandboxEnv,
     `exec 8>${shellQuote(SANDBOX_ENV_LOCK)} || { ${discard}; exit 1; }`,
     `flock 8 || { ${discard}; exit 1; }`,
-    "current=0",
-    `if [ -r ${SANDBOX_ENV_FILE} ]; then IFS= read -r first < ${SANDBOX_ENV_FILE} || true; current="\${first#AUTOPR_ENV_REVISION=}"; fi`,
-    'case "$current" in ""|*[!0-9]*) current=0 ;; esac',
-    ...(revision === undefined ? [] : [`if [ "$current" -gt ${Math.trunc(revision)} ]; then ${discard}; exit 0; fi`]),
+    ...(revision === undefined ? [] : [
+      "current=0",
+      `if [ -r ${SANDBOX_ENV_FILE} ]; then IFS= read -r first < ${SANDBOX_ENV_FILE} || true; current="\${first#AUTOPR_ENV_REVISION=}"; fi`,
+      'case "$current" in ""|*[!0-9]*) current=0 ;; esac',
+      `if [ "$current" -gt ${Math.trunc(revision)} ]; then ${discard}; exit 0; fi`,
+    ]),
     `${moves} || { ${discard}; exit 1; }`,
   ].join("\n");
   const installed = yield* sdkCall(session.sandbox.id, () => session.sdk.files.write({
