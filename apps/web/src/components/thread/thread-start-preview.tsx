@@ -68,7 +68,7 @@ export function ThreadViewTabs({
         />
         <button
           type="button"
-          aria-controls="thread-chat-panel"
+          aria-controls={disabled ? undefined : "thread-chat-panel"}
           aria-pressed={!changesOpen}
           disabled={disabled}
           onClick={() => onChangesOpenChange(false)}
@@ -79,7 +79,7 @@ export function ThreadViewTabs({
         </button>
         <button
           type="button"
-          aria-controls="thread-changes-panel"
+          aria-controls={disabled ? undefined : "thread-changes-panel"}
           aria-pressed={changesOpen}
           disabled={disabled}
           onClick={() => onChangesOpenChange(true)}

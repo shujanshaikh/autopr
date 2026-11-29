@@ -12,15 +12,12 @@ function PopoverTrigger(props: PopoverPrimitive.Trigger.Props) {
   return <PopoverPrimitive.Trigger data-slot="popover-trigger" {...props} />;
 }
 
-const focusUnlessTouch = (openType: string) => openType !== "touch";
-
 function PopoverContent({
   className,
   side = "top",
   sideOffset = 8,
   align = "center",
   alignOffset = 0,
-  initialFocus = focusUnlessTouch,
   ...props
 }: PopoverPrimitive.Popup.Props &
   Pick<
@@ -44,7 +41,6 @@ function PopoverContent({
             "data-open:animate-in data-open:fade-in-0 data-open:zoom-in-95 data-closed:animate-out data-closed:fade-out-0 data-closed:zoom-out-95",
             className,
           )}
-          initialFocus={initialFocus}
           {...props}
         />
       </PopoverPrimitive.Positioner>
