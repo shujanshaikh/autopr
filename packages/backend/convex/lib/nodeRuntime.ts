@@ -1,9 +1,12 @@
 "use node";
 
 import { SandboxLayer, type Sandboxes } from "@autopr/agent/sandbox";
-import { Layer, ManagedRuntime } from "effect";
+import { Effect, Layer, ManagedRuntime } from "effect";
+import { FetchHttpClient } from "effect/http";
 
 import { type ActionRunner, makeActionRunner } from "./action";
+import { asBoatOwner } from "./boatCredentials";
+import { BoatOAuth } from "./boatOAuth";
 import { R2Storage } from "./r2";
 import { RecordingUploads } from "./recordingUploads";
 import { SandboxCostSync } from "./sandboxCostSync";
@@ -11,7 +14,7 @@ import { SandboxEnvironmentUpdates } from "./sandboxEnvironmentUpdates";
 import { SandboxPreviews } from "./sandboxPreviews";
 import { ThreadWorkspaces } from "./threadWorkspaces";
 
-const ProviderLayer = Layer.mergeAll(SandboxLayer, R2Storage.layer);
+const ProviderLayer = Layer.mergeAll(SandboxLayer, R2Storage.layer, BoatOAuth.layer.pipe(Layer.provide(FetchHttpClient.layer)));
 
 const NodeActionLayer = ThreadWorkspaces.layer.pipe(
   Layer.provideMerge(Layer.mergeAll(
@@ -30,8 +33,15 @@ export type NodeActionServices =
   | RecordingUploads
   | SandboxCostSync
   | Sandboxes
-  | R2Storage;
+  | R2Storage
+  | BoatOAuth;
 
 const runtime = ManagedRuntime.make(NodeActionLayer);
 
-export const runNodeAction: ActionRunner<NodeActionServices> = makeActionRunner(runtime);
+const runAction = makeActionRunner(runtime);
+
+export const runNodeAction: ActionRunner<NodeActionServices> = (ctx, program) =>
+  runAction(ctx, Effect.flatMap(
+    Effect.promise(() => ctx.auth.getUserIdentity()),
+    (identity) => program.pipe(asBoatOwner(identity?.subject)),
+  ));

@@ -1,5 +1,11 @@
 export { BoatApi, type SandboxStreamSurface } from "./boat";
 export {
+  BoatCredentials,
+  withBoatCredentials,
+  type BoatAccessToken,
+  type BoatTokenSource,
+} from "./boat-credentials";
+export {
   isProjectEnvName,
   readSandboxEnvironment,
   readSandboxEnvironmentRevision,

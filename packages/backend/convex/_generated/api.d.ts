@@ -10,6 +10,7 @@
 
 import type * as agentMetrics from "../agentMetrics.js";
 import type * as autopilot from "../autopilot.js";
+import type * as boatAccounts from "../boatAccounts.js";
 import type * as pilots from "../pilots.js";
 import type * as crons from "../crons.js";
 import type * as drive from "../drive.js";
@@ -22,6 +23,9 @@ import type * as lib_agentPersistence from "../lib/agentPersistence.js";
 import type * as lib_agentRun from "../lib/agentRun.js";
 import type * as lib_auth from "../lib/auth.js";
 import type * as lib_autopilot from "../lib/autopilot.js";
+import type * as lib_boatAccount from "../lib/boatAccount.js";
+import type * as lib_boatCredentials from "../lib/boatCredentials.js";
+import type * as lib_boatOAuth from "../lib/boatOAuth.js";
 import type * as lib_pilot from "../lib/pilot.js";
 import type * as lib_cascadeDelete from "../lib/cascadeDelete.js";
 import type * as lib_drive from "../lib/drive.js";
@@ -74,6 +78,7 @@ import type {
 declare const fullApi: ApiFromModules<{
   agentMetrics: typeof agentMetrics;
   autopilot: typeof autopilot;
+  boatAccounts: typeof boatAccounts;
   pilots: typeof pilots;
   crons: typeof crons;
   drive: typeof drive;
@@ -86,6 +91,9 @@ declare const fullApi: ApiFromModules<{
   "lib/agentRun": typeof lib_agentRun;
   "lib/auth": typeof lib_auth;
   "lib/autopilot": typeof lib_autopilot;
+  "lib/boatAccount": typeof lib_boatAccount;
+  "lib/boatCredentials": typeof lib_boatCredentials;
+  "lib/boatOAuth": typeof lib_boatOAuth;
   "lib/pilot": typeof lib_pilot;
   "lib/cascadeDelete": typeof lib_cascadeDelete;
   "lib/drive": typeof lib_drive;

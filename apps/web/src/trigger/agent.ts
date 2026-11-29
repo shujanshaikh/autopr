@@ -15,7 +15,7 @@ import {
   TurnRecorder,
   type LoopUsage,
 } from "@autopr/agent";
-import { keepSandboxAwake, SANDBOX_HOME, type SandboxError, Sandboxes, writeSandboxFile, type SandboxSession } from "@autopr/agent/sandbox";
+import { BoatCredentials, keepSandboxAwake, SANDBOX_HOME, type SandboxError, Sandboxes, writeSandboxFile, type SandboxSession } from "@autopr/agent/sandbox";
 import { api } from "@autopr/backend/convex/_generated/api";
 import { MAX_RUN_RECOVERIES } from "@autopr/backend/convex/lib/agentRun";
 import type { RunOutcome } from "@autopr/backend/convex/lib/autopilot";
@@ -49,7 +49,7 @@ import {
   type AgentTaskOptions,
   type AgentTaskPayload,
 } from "#/lib/trigger-agent-contract";
-import { AgentConvex, type AgentConvexError, PersistenceGrantInvalid } from "#/trigger/convex";
+import { AgentConvex, type AgentConvexError, PersistenceGrantInvalid, withAgentBoat } from "#/trigger/convex";
 import { WorkerRuntime } from "#/trigger/runtime";
 import { AgentStreamError, AgentUIStream } from "#/trigger/streams";
 
@@ -192,7 +192,8 @@ const writeAttachments = Effect.fn("writeAttachments")(function* (session: Sandb
 const GITHUB_TOKEN_SYNC = Duration.minutes(2);
 
 const onServer = <A, E>(effect: Effect.Effect<A, E, ServerServices>) =>
-  Effect.tryPromise(() => ServerRuntime.runPromise(effect));
+  Effect.flatMap(Effect.service(BoatCredentials), (boat) =>
+    Effect.tryPromise(() => ServerRuntime.runPromise(Effect.provideService(effect, BoatCredentials, boat))));
 
 const signInForTurn = (login: SandboxGithubLogin) => holdGithubLogin({
   signIn: onServer(signInSandboxToGithub(login)),
@@ -526,7 +527,11 @@ export const agentTask = task<typeof AGENT_TASK_ID, AgentTaskPayload, { ok: true
     ),
   ),
   run: (payload: AgentTaskPayload, { ctx, signal }) => WorkerRuntime.runPromise(
-    settleAgentRun(payload.options, attemptOf(ctx), streamAgentTurn(payload, ctx.run.id)).pipe(
+    settleAgentRun(
+      payload.options,
+      attemptOf(ctx),
+      streamAgentTurn(payload, ctx.run.id).pipe(withAgentBoat(grantArgs(payload.options))),
+    ).pipe(
       Effect.as({ ok: true as const }),
     ),
     { signal },

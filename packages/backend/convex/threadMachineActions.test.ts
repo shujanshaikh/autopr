@@ -3,7 +3,7 @@ import { describe, expect, it } from "@effect/vitest";
 import { Effect } from "effect";
 import { vi } from "vite-plus/test";
 
-import { actionContext, fakeActionCtx, fakeSandboxes, mutationNames } from "./lib/effect.test-helper";
+import { actionContext, fakeActionCtx, fakeBoatOAuth, fakeSandboxes, mutationNames } from "./lib/effect.test-helper";
 import { cleanupIdleThreadMachines } from "./threadMachineActions";
 
 const machine = {
@@ -26,7 +26,7 @@ describe("idle thread machine cleanup", () => {
       status: () => Effect.succeed({ status: "stopped" }),
       usage: gone,
     } });
-    const run = cleanupIdleThreadMachines.pipe(Effect.provide([actionContext(ctx), layer]));
+    const run = cleanupIdleThreadMachines.pipe(Effect.provide([actionContext(ctx), layer, fakeBoatOAuth()]));
 
     yield* run;
     expect(mutationNames(ctx)).toEqual([
@@ -56,7 +56,7 @@ describe("idle thread machine cleanup", () => {
       usage: gone,
     } });
 
-    yield* cleanupIdleThreadMachines.pipe(Effect.provide([actionContext(ctx), layer]));
+    yield* cleanupIdleThreadMachines.pipe(Effect.provide([actionContext(ctx), layer, fakeBoatOAuth()]));
     const calls = ctx.runMutation.mock.calls.map(([, args], index) => ({ name: mutationNames(ctx)[index], args }));
     const deferred = calls.filter((call) => call.name === "threads:deferIdleThreadMachineDeletionInternal").map((call) => call.args);
     expect(deferred).toEqual(expect.arrayContaining([

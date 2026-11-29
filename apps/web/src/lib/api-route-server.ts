@@ -7,6 +7,7 @@ import { readyThreadWorktree } from "@autopr/backend/convex/lib/threadWorktree";
 import { Cause, Effect, Schema } from "effect";
 import { HttpServerRequest } from "effect/http";
 
+import { withSessionBoat } from "#/lib/boat-credentials";
 import { ConvexServer } from "#/lib/convex-server";
 import { GithubConnectionError } from "#/lib/github-api";
 import { safeErrorMessage } from "#/lib/github-oauth-server";
@@ -67,6 +68,7 @@ export function runRoute<E>(
     return apiError ? Effect.succeed(flatErrorResponse(apiError)) : Effect.die(failure);
   };
   return ServerRuntime.runPromise(program.pipe(
+    withSessionBoat,
     Effect.catchCause((cause) => Cause.hasInterruptsOnly(cause) ? Effect.failCause(cause) : respond(Cause.squash(cause))),
     Effect.provideService(HttpServerRequest.HttpServerRequest, HttpServerRequest.fromWeb(request)),
     Effect.provideService(HttpServerRequest.ParsedSearchParams, HttpServerRequest.searchParamsFromURL(new URL(request.url))),

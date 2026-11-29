@@ -1,9 +1,11 @@
+import { api } from "@autopr/backend/convex/_generated/api";
 import { AGENT_PERSISTENCE_GRANT_INVALID } from "@autopr/backend/convex/lib/agentPersistence";
 import { fetchAction } from "convex/nextjs";
 import type { FunctionArgs, FunctionReference, FunctionReturnType } from "convex/server";
 import { ConvexError } from "convex/values";
 import { Context, Effect, Layer, Option, Schema } from "effect";
 
+import { actingWithBoat } from "#/lib/boat-credentials";
 import { optionalEnv } from "#/lib/workos-client";
 
 export class PersistenceGrantInvalid extends Schema.TaggedError<PersistenceGrantInvalid>()("PersistenceGrantInvalid", {}) {
@@ -44,3 +46,17 @@ export class AgentConvex extends Context.Service<AgentConvex, {
     });
   }));
 }
+
+interface AgentGrant {
+  readonly threadId: string;
+  readonly persistenceToken: string;
+  readonly assistantMessageId: string;
+}
+
+const latestGrants = new Map<string, AgentGrant>();
+
+export const withAgentBoat = (grant: AgentGrant) => {
+  latestGrants.set(grant.threadId, grant);
+  return actingWithBoat(AgentConvex.use((convex) => Effect.suspend(() =>
+    convex.action(api.boatAccounts.accessTokenFromAgent, latestGrants.get(grant.threadId) ?? grant))));
+};

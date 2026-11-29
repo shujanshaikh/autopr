@@ -10,9 +10,10 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@
 import { Switch } from "@autopr/ui/components/switch";
 import { cn } from "@autopr/ui/lib/utils";
 import { useAuth } from "@workos/authkit-tanstack-react-start/client";
-import { useQuery } from "convex/react";
+import { useAction, useQuery } from "convex/react";
 import {
   ArrowLeft,
+  Box,
   HardDrive,
   FolderGit2,
   LogOut,
@@ -44,9 +45,10 @@ import { SettingsBilling } from "./settings-billing";
 import { SettingsDrive } from "./settings-drive";
 import { SettingsHarnessKeys } from "./settings-harness-keys";
 import { SettingsProjects } from "./settings-projects";
+import { SandboxAccountSettings } from "./settings-sandboxes";
 import { SettingsStats } from "./settings-stats";
 
-export type SettingsTab = "general" | "models" | "drive" | "projects" | "billing";
+export type SettingsTab = "general" | "models" | "sandboxes" | "drive" | "projects" | "billing";
 
 export const DEFAULT_SETTINGS_TAB: SettingsTab = "general";
 
@@ -75,6 +77,14 @@ const SETTINGS_TABS = [
     description: "Add the API keys the agent calls models with.",
     keywords: "claude gpt anthropic openai api key model provider",
     icon: OpenAILogo,
+  },
+  {
+    id: "sandboxes",
+    label: "Sandboxes",
+    group: "Agents",
+    description: "Choose which Boat account runs your sandboxes.",
+    keywords: "boat sandbox account api key connect bring your own",
+    icon: Box,
   },
   {
     id: "drive",
@@ -506,6 +516,7 @@ function SettingsPanel({ activeTab }: { activeTab: SettingsTab }) {
   if (activeTab === "general") return <GeneralSettings />;
   if (activeTab === "projects") return <ProjectSettings />;
   if (activeTab === "models") return <ModelSettings />;
+  if (activeTab === "sandboxes") return <SandboxSettings />;
   if (activeTab === "drive") return <SettingsDrive />;
   return <BillingSettings />;
 }
@@ -523,6 +534,27 @@ function ProjectSettings() {
 
 function ModelSettings() {
   return <SettingsHarnessKeys />;
+}
+
+function SandboxSettings() {
+  const boatStatus = useQuery(api.boatAccounts.status, {});
+  const disconnectBoat = useAction(api.boatAccounts.disconnect);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string>();
+
+  const useServer = async () => {
+    setBusy(true);
+    setError(undefined);
+    try {
+      await disconnectBoat({});
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Could not disconnect Boat.");
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  return <SandboxAccountSettings status={boatStatus} busy={busy} error={error} onUseServer={() => void useServer()} />;
 }
 
 function BillingSettings() {
