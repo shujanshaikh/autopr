@@ -1,8 +1,11 @@
+import { spawnSync } from "node:child_process";
+
 import { Effect } from "effect";
 import { describe, expect, it, vi } from "vite-plus/test";
 
 import { fakeSession } from "../test/sandboxes";
 import { sandboxEnvironmentScript, writeSandboxEnvironment } from "./environment";
+import { unloadSandboxEnv } from "./shell";
 
 describe("sandboxEnvironmentScript", () => {
   it("quotes values and drops names a shell could execute or that Autopr's own commands rely on", () => {
@@ -12,7 +15,7 @@ describe("sandboxEnvironmentScript", () => {
       PATH: "/nowhere",
       AUTOPR_ENV_REVISION: "forged",
       API_URL: "https://example.test",
-    }, 42)).toBe("AUTOPR_ENV_REVISION=42\nexport API_URL='https://example.test'\nexport TOKEN='it'\\''s $HOME'\n");
+    }, 42)).toBe("AUTOPR_ENV_REVISION=42\nAUTOPR_ENV_NAMES='API_URL TOKEN'\nexport API_URL='https://example.test'\nexport TOKEN='it'\\''s $HOME'\n");
   });
 });
 
@@ -41,5 +44,15 @@ describe("writeSandboxEnvironment", () => {
     await Effect.runPromise(writeSandboxEnvironment(session, { TOKEN: "secret" }));
 
     expect(run.mock.calls[0]![0]).not.toContain("-gt");
+  });
+});
+
+describe("unloadSandboxEnv", () => {
+  it("unsets exactly the names the script declares, never text inside a value", () => {
+    const script = sandboxEnvironmentScript({ NOTES: "line one\nexport PATH=/nowhere\n", TOKEN: "x" }, 1);
+    const result = spawnSync("bash", ["-c", `${script}\nexport PATH_BEFORE="$PATH"\n${unloadSandboxEnv}\necho "$PATH_BEFORE|$PATH|\${NOTES-unset}|\${TOKEN-unset}"`], { encoding: "utf8" });
+    const [before, after, notes, token] = result.stdout.trim().split("|");
+    expect(after).toBe(before);
+    expect([notes, token]).toEqual(["unset", "unset"]);
   });
 });

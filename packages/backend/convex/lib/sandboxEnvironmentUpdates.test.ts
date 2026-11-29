@@ -70,7 +70,7 @@ describe("sandbox environment updates", () => {
 
       expect(result).toEqual({ importedCount: 1 });
       expect(values("sandbox-1")).toEqual({ TOKEN: "old", API_URL: "https://example.test/?a=1&b='two'" });
-      expect(script("sandbox-1")).toBe(`AUTOPR_ENV_REVISION=0\nexport API_URL='https://example.test/?a=1&b='\\''two'\\'''\nexport TOKEN='old'\n`);
+      expect(script("sandbox-1")).toBe(`AUTOPR_ENV_REVISION=0\nAUTOPR_ENV_NAMES='API_URL TOKEN'\nexport API_URL='https://example.test/?a=1&b='\\''two'\\'''\nexport TOKEN='old'\n`);
       expect(mutationNames(ctx)).toEqual([
         "projects:acquireSandboxEnvironmentUpdateInternal",
         "projects:renewSandboxEnvironmentUpdateInternal",
@@ -87,7 +87,7 @@ describe("sandbox environment updates", () => {
     return Effect.gen(function* () {
       yield* SandboxEnvironmentUpdates.use((environment) => environment.remove("author-1", "project-1", "TOKEN"));
       expect(values("sandbox-1")).toEqual({ KEEP: "yes" });
-      expect(script("sandbox-1")).toBe("AUTOPR_ENV_REVISION=0\nexport KEEP='yes'\n");
+      expect(script("sandbox-1")).toBe("AUTOPR_ENV_REVISION=0\nAUTOPR_ENV_NAMES='KEEP'\nexport KEEP='yes'\n");
       expect(mutationNames(ctx)).toContain("projects:removeSandboxEnvironmentVariableInternal");
     }).pipe(Effect.provide(layer));
   });
@@ -182,7 +182,7 @@ describe("sandbox environment updates", () => {
       const target = { ...(yield* connect({ sandboxId: "thread-machine-2" })), workDir: "/home/user" };
       yield* SandboxEnvironmentUpdates.use((updates) => updates.sync("sandbox-1", target, 3));
       expect(values("thread-machine-2")).toEqual({ TOKEN: "old" });
-      expect(script("thread-machine-2")).toBe("AUTOPR_ENV_REVISION=3\nexport TOKEN='old'\n");
+      expect(script("thread-machine-2")).toBe("AUTOPR_ENV_REVISION=3\nAUTOPR_ENV_NAMES='TOKEN'\nexport TOKEN='old'\n");
       expect([...files.get("thread-machine-2")!.keys()].sort()).toEqual([SCRIPT, VALUES]);
 
       connect.mockClear();

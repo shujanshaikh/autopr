@@ -16,7 +16,7 @@ const decodeValues = Schema.decodeUnknownEffect(Schema.fromJsonString(Schema.Rec
 export type SandboxEnvironmentValues = Readonly<Record<string, string>>;
 
 const RESERVED_ENV_NAMES: ReadonlySet<string> = new Set([
-  "AUTOPR_ENV_REVISION", "BASHOPTS", "BASH_ENV", "BASH_VERSINFO", "CDPATH", "DISPLAY", "ENV", "EUID", "GCONV_PATH",
+  "AUTOPR_ENV_NAMES", "AUTOPR_ENV_REVISION", "BASHOPTS", "BASH_ENV", "BASH_VERSINFO", "CDPATH", "DISPLAY", "ENV", "EUID", "GCONV_PATH",
   "GLIBC_TUNABLES", "GROUPS", "HOME", "IFS", "LOCPATH", "LOGNAME", "MALLOC_CHECK_", "MALLOC_PERTURB_", "OLDPWD", "PATH",
   "PPID", "PWD", "SHELL", "SHELLOPTS", "UID", "USER", "XAUTHORITY",
 ]);
@@ -48,11 +48,12 @@ export const readSandboxEnvironmentRevision = Effect.fnUntraced(function* (sessi
 });
 
 export function sandboxEnvironmentScript(values: SandboxEnvironmentValues, revision = 0) {
-  return `AUTOPR_ENV_REVISION=${Math.trunc(revision)}\n` + Object.entries(values)
+  const entries = Object.entries(values)
     .filter(([name]) => isProjectEnvName(name))
-    .sort(([left], [right]) => left.localeCompare(right))
-    .map(([name, value]) => `export ${name}=${shellQuote(value)}\n`)
-    .join("");
+    .sort(([left], [right]) => left.localeCompare(right));
+  return `AUTOPR_ENV_REVISION=${Math.trunc(revision)}\n`
+    + `AUTOPR_ENV_NAMES=${shellQuote(entries.map(([name]) => name).join(" "))}\n`
+    + entries.map(([name, value]) => `export ${name}=${shellQuote(value)}\n`).join("");
 }
 
 export const writeSandboxEnvironment = Effect.fnUntraced(function* (

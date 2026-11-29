@@ -10,13 +10,7 @@ export function shellQuote(value: string): string {
 
 export const loadSandboxEnv = `if [ -r ${SANDBOX_ENV_FILE} ]; then . ${SANDBOX_ENV_FILE}; fi`;
 
-export const unloadSandboxEnv = [
-  `if [ -r ${SANDBOX_ENV_FILE} ]; then`,
-  "  while IFS= read -r autopr_line; do",
-  '    case "$autopr_line" in "export "*=*) autopr_name="${autopr_line#export }"; unset "${autopr_name%%=*}" 2>/dev/null || true ;; esac',
-  `  done < ${SANDBOX_ENV_FILE}`,
-  "fi",
-].join("\n");
+export const unloadSandboxEnv = 'for autopr_name in ${AUTOPR_ENV_NAMES-}; do unset "$autopr_name" 2>/dev/null || true; done';
 
 export function bashCommand(command: string): string {
   return `bash -lc ${shellQuote(`${loadSandboxEnv}\n${command}`)}`;
