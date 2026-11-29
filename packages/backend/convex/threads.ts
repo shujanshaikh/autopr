@@ -1,4 +1,3 @@
-import { resolvedSandboxProvider } from "@autopr/config/sandbox-providers";
 import { ConvexError, v, type Infer } from "convex/values";
 
 import { internal } from "./_generated/api";
@@ -68,7 +67,6 @@ import {
   threadSandboxTarget,
   THREAD_MACHINE_DELETION_LEASE_MS,
 } from "./lib/threadMachine";
-import { sandboxProviderValidator } from "./lib/sandboxProvider";
 import { getUserSettingsForAuthor, projectDemoDefault, requireDemoAllowed } from "./lib/userSettings";
 
 type AutopilotFollowUp = ReturnType<typeof autopilotFollowUp>;
@@ -400,7 +398,6 @@ export const reserveWorktreeInternal = internalMutation({
     acquired: v.boolean(),
     ready: v.optional(v.boolean()),
     sandboxId: v.optional(v.string()),
-    sandboxProvider: v.optional(sandboxProviderValidator),
   }),
   handler: async (ctx, args) => {
     const thread = await requireOwnedThread(ctx, args.threadId, args.authorId);
@@ -439,12 +436,12 @@ export const reserveWorktreeInternal = internalMutation({
       } : {}),
       updatedAt: now,
     });
-    return { acquired: true, sandboxId: thread.sandboxId, sandboxProvider: thread.sandboxProvider };
+    return { acquired: true, sandboxId: thread.sandboxId };
   },
 });
 
 export const recordThreadMachineInternal = internalMutation({
-  args: { authorId: v.string(), threadId: v.string(), attemptId: v.string(), sandboxId: v.string(), sandboxProvider: sandboxProviderValidator },
+  args: { authorId: v.string(), threadId: v.string(), attemptId: v.string(), sandboxId: v.string() },
   returns: v.boolean(),
   handler: async (ctx, args) => {
     const thread = await requireOwnedThread(ctx, args.threadId, args.authorId);
@@ -453,7 +450,6 @@ export const recordThreadMachineInternal = internalMutation({
     const now = Date.now();
     await ctx.db.patch(thread._id, {
       sandboxId: args.sandboxId,
-      sandboxProvider: args.sandboxProvider,
       worktreeUpdatedAt: now,
       sandboxRuntimeStatus: "started",
       sandboxLastActiveAt: now,
@@ -650,7 +646,7 @@ export const listIdleThreadMachinesInternal = internalQuery({
       .withIndex("by_sandbox_last_active", (q) => q.gt("sandboxLastActiveAt", 0).lt("sandboxLastActiveAt", args.idleSince))
       .take(args.limit);
     return threads.map((thread) => thread.sandboxId
-      ? { authorId: thread.authorId, projectId: thread.projectId, threadId: thread.threadId, sandboxId: thread.sandboxId, sandboxProvider: resolvedSandboxProvider(thread.sandboxProvider) }
+      ? { authorId: thread.authorId, projectId: thread.projectId, threadId: thread.threadId, sandboxId: thread.sandboxId }
       : { threadId: thread.threadId, sandboxId: null });
   },
 });

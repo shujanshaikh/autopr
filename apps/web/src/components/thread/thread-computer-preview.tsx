@@ -1,8 +1,8 @@
 import { Monitor, RotateCw, X } from "lucide-react";
 import { useCallback, useEffect, useRef, useState } from "react";
 
-import { useDaytonaDesktop } from "./daytona-desktop-connection";
-import { DaytonaDesktopView } from "./daytona-desktop-view";
+import { useSandboxDesktop } from "./sandbox-desktop";
+import { SandboxDesktopView } from "./sandbox-desktop-view";
 
 type ThreadComputerPreviewProps = {
   projectId: string;
@@ -18,15 +18,13 @@ export function ThreadComputerPreview({
   const initialActivityKeyRef = useRef(activityKey);
   const [previewActivityKey, setPreviewActivityKey] = useState<string>();
   const [dismissedActivityKey, setDismissedActivityKey] = useState<string>();
-  const { desktop, load: loadDesktop, keepAlive } = useDaytonaDesktop(projectId, threadId);
+  const { desktop, load: loadDesktop, keepAlive } = useSandboxDesktop(projectId, threadId);
 
   const open = Boolean(
     previewActivityKey
     && dismissedActivityKey !== previewActivityKey
   );
-  const currentConnection = desktop.connection;
-  const websocketUrl = currentConnection?.websocketUrl;
-  const { loading, error } = desktop;
+  const { url, loading, error } = desktop;
 
   const retryDesktop = useCallback(() => {
     void loadDesktop(true);
@@ -45,7 +43,7 @@ export function ThreadComputerPreview({
 
     void loadDesktop();
     return keepAlive();
-  }, [currentConnection?.revision, error, keepAlive, loadDesktop, open]);
+  }, [error, keepAlive, loadDesktop, open, previewActivityKey]);
 
   const closePreview = useCallback(() => {
     if (previewActivityKey) {
@@ -72,7 +70,7 @@ export function ThreadComputerPreview({
           <X className="size-3.5" aria-hidden="true" />
         </button>
 
-        {error && !websocketUrl ? (
+        {error ? (
           <div className="absolute inset-0 flex flex-col items-center justify-center gap-2 bg-background px-5 text-center">
             <Monitor className="size-4 text-muted-foreground" aria-hidden="true" />
             <p className="line-clamp-2 text-[11px] leading-relaxed text-muted-foreground">{error}</p>
@@ -86,17 +84,7 @@ export function ThreadComputerPreview({
             </button>
           </div>
         ) : (
-          <DaytonaDesktopView
-            websocketUrl={websocketUrl}
-            websocketUrlExpiresAt={currentConnection?.expiresAt}
-            connectionRevision={currentConnection?.revision}
-            loading={loading && !websocketUrl}
-            interactive={false}
-            className="absolute inset-0"
-            onReconnectRequired={(reason, failedRevision) => (
-              loadDesktop(reason === "stream", true, failedRevision)
-            )}
-          />
+          <SandboxDesktopView key={desktop.revision} url={url} loading={loading && !url} interactive={false} className="absolute inset-0" />
         )}
       </div>
     </aside>

@@ -29,7 +29,7 @@ type SidebarProps = Parameters<typeof WorkspaceSidebar>[0];
 
 const now = Date.now();
 const projects = [
-  { projectId: "p1", repoFullName: "acme/web", sandboxProvider: "daytona", createdAt: 1, updatedAt: 1 },
+  { projectId: "p1", repoFullName: "acme/web", createdAt: 1, updatedAt: 1 },
 ] as unknown as NonNullable<SidebarProps["projects"]>;
 const threads = [
   { threadId: "t-active", projectId: "p1", title: "Ship the composer", createdAt: now - 1_000, updatedAt: now - 1_000 },

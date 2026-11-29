@@ -9,7 +9,7 @@ import { internalAction } from "./_generated/server";
 import { type ActionContext, runMutation, runQuery } from "./lib/action";
 import type { ConvexFailure } from "./lib/errors";
 import { runNodeAction } from "./lib/nodeRuntime";
-import { deleteThreadMachine } from "./lib/projectSandbox";
+import { deleteSandbox } from "./lib/projectSandbox";
 import { isMissingSandbox, THREAD_MACHINE_IDLE_DELETE_MS } from "./lib/threadMachine";
 
 const IDLE_CLEANUP_BATCH = 50;
@@ -26,14 +26,13 @@ export const cleanupIdleThreadMachines: Effect.Effect<null, ConvexFailure, Actio
       yield* defer();
       return;
     }
-    const { sandboxId, sandboxProvider } = machine;
-    const status = yield* Sandboxes.use((sandboxes) =>
-      sandboxes.status({ provider: sandboxProvider, sandboxId })).pipe(
+    const { sandboxId } = machine;
+    const status = yield* Sandboxes.use((sandboxes) => sandboxes.status(sandboxId)).pipe(
       Effect.catchReason("SandboxError", "SandboxNotFound", () => Effect.succeed({ status: "unknown" as const, rawState: "deleted" })),
       Effect.tapError(() => defer(idleSince - 1)),
     );
     const alreadyDeleting = isMissingSandbox(status.rawState);
-    if (!alreadyDeleting && status.status !== "stopped" && status.status !== "archived") {
+    if (!alreadyDeleting && status.status !== "stopped") {
       yield* defer(yield* Clock.currentTimeMillis);
       return;
     }
@@ -43,7 +42,7 @@ export const cleanupIdleThreadMachines: Effect.Effect<null, ConvexFailure, Actio
       yield* defer(idleSince - 1);
       return;
     }
-    yield* deleteThreadMachine(machine, { alreadyDeleting }).pipe(
+    yield* deleteSandbox(machine, { alreadyDeleting }).pipe(
       Effect.tapError(() => defer(idleSince - 1, attempt.attemptId)),
     );
     yield* runMutation(internal.threads.markThreadMachineDeletedInternal, attempt);

@@ -35,7 +35,7 @@ describe("composer branch label", () => {
     })).toBe("autopr/summarize-latest-changes-2");
   });
 
-  it("uses the refreshed Daytona branch once Git status catches up", () => {
+  it("uses the refreshed sandbox branch once Git status catches up", () => {
     expect(resolveThreadBranchLabel({
       status: status({
         currentBranch: "autopr/summarize-latest-changes-2",

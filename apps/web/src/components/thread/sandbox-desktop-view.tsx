@@ -1,0 +1,111 @@
+import { cn } from "@autopr/ui/lib/utils";
+import { Monitor } from "lucide-react";
+import { useTheme } from "next-themes";
+import { useEffect, useMemo, useRef, useState } from "react";
+
+import { desktopStreamUrl } from "./sandbox-desktop";
+
+const DESKTOP_WIDTH = 1920;
+const DESKTOP_HEIGHT = 1080;
+const DESKTOP_ASPECT_RATIO = DESKTOP_WIDTH / DESKTOP_HEIGHT;
+
+type SandboxDesktopViewProps = {
+  url?: string;
+  loading?: boolean;
+  error?: string;
+  className?: string;
+  interactive?: boolean;
+};
+
+export function SandboxDesktopView({ url, loading = false, error, className, interactive = true }: SandboxDesktopViewProps) {
+  const shellRef = useRef<HTMLDivElement | null>(null);
+  const frameRef = useRef<HTMLIFrameElement | null>(null);
+  const { resolvedTheme } = useTheme();
+  const themeRef = useRef(resolvedTheme);
+  themeRef.current = resolvedTheme;
+  const [frameSize, setFrameSize] = useState<{ width: number; height: number }>();
+  const [loadedUrl, setLoadedUrl] = useState<string>();
+  const streamUrl = useMemo(() => (url ? desktopStreamUrl(url, themeRef.current) : undefined), [url]);
+
+  useEffect(() => {
+    frameRef.current?.contentWindow?.postMessage({ type: "theme-change", theme: resolvedTheme === "dark" ? "dark" : "light" }, "*");
+  }, [resolvedTheme]);
+
+  useEffect(() => {
+    const shell = shellRef.current;
+    if (!shell) return;
+
+    const updateFrameSize = () => {
+      const { width: availableWidth, height: availableHeight } = shell.getBoundingClientRect();
+      if (availableWidth <= 0 || availableHeight <= 0) return;
+      let width = availableWidth;
+      let height = width / DESKTOP_ASPECT_RATIO;
+      if (height > availableHeight) {
+        height = availableHeight;
+        width = height * DESKTOP_ASPECT_RATIO;
+      }
+      const next = { width: Math.max(1, Math.floor(width)), height: Math.max(1, Math.floor(height)) };
+      setFrameSize((current) => (current?.width === next.width && current.height === next.height ? current : next));
+    };
+
+    updateFrameSize();
+    const resizeObserver = new ResizeObserver(updateFrameSize);
+    resizeObserver.observe(shell);
+    return () => resizeObserver.disconnect();
+  }, []);
+
+  const showOverlay = Boolean(error) || !streamUrl || loadedUrl !== streamUrl;
+  const presentation = error
+    ? { title: "Desktop connection failed", detail: error, progress: "0%" }
+    : !streamUrl || loading
+      ? { title: "Starting desktop", detail: "Starting the secure desktop session", progress: "25%" }
+      : { title: "Connecting to desktop", detail: "Opening the secure desktop stream", progress: "52%" };
+  const frameStyle = frameSize
+    ? { width: `${frameSize.width}px`, height: `${frameSize.height}px` }
+    : { width: "100%", aspectRatio: `${DESKTOP_WIDTH} / ${DESKTOP_HEIGHT}` };
+
+  return (
+    <div
+      ref={shellRef}
+      className={cn("relative flex h-full w-full items-center justify-center overflow-hidden bg-background", className)}
+    >
+      <div className="shrink-0 overflow-hidden bg-black" style={frameStyle}>
+        {streamUrl && !error ? (
+          <iframe
+            ref={frameRef}
+            key={streamUrl}
+            src={streamUrl}
+            title={interactive ? "Remote desktop" : "Live remote desktop preview"}
+            allow="autoplay; fullscreen; clipboard-read; clipboard-write"
+            referrerPolicy="no-referrer"
+            tabIndex={interactive ? 0 : -1}
+            onLoad={() => setLoadedUrl(streamUrl)}
+            className={cn("h-full w-full border-0", !interactive && "pointer-events-none select-none")}
+          />
+        ) : null}
+      </div>
+
+      <div
+        aria-hidden={!showOverlay}
+        className={cn(
+          "pointer-events-none absolute inset-0 flex items-center justify-center bg-background px-6 text-center transition-opacity duration-200 ease-out motion-reduce:transition-none",
+          showOverlay ? "opacity-100" : "opacity-0",
+        )}
+      >
+        <div className="w-full max-w-[260px]">
+          <Monitor className="mx-auto size-4 text-muted-foreground" aria-hidden="true" />
+          <div className="mx-auto mt-5 h-px w-24 overflow-hidden bg-border" aria-hidden="true">
+            <div
+              className="h-full bg-foreground/70 transition-[width] duration-300 ease-out motion-reduce:transition-none"
+              style={{ width: presentation.progress }}
+            />
+          </div>
+          <p className="mt-4 text-sm font-medium text-foreground" role="status" aria-live="polite">
+            {presentation.title}
+          </p>
+          <p className="mt-1.5 text-xs leading-relaxed text-muted-foreground">{presentation.detail}</p>
+        </div>
+      </div>
+    </div>
+  );
+}

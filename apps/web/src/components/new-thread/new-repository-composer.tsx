@@ -1,5 +1,4 @@
 import { api } from "@autopr/backend/convex/_generated/api";
-import { sandboxProviderLabel } from "@autopr/config/sandbox-providers";
 import { useMutation as useReactMutation } from "@tanstack/react-query";
 import { useNavigate } from "@tanstack/react-router";
 import { useConvexAuth, useQuery } from "convex/react";
@@ -21,7 +20,7 @@ export function NewRepositoryComposer() {
   const navigate = useNavigate();
   const { isAuthenticated } = useConvexAuth();
   const projects = useQuery(api.projects.list, isAuthenticated ? {} : "skip");
-  const { repository, provider, addRepository, closeDraft, setProvider } = useRepositoryDraft();
+  const { repository, addRepository, closeDraft } = useRepositoryDraft();
   const [branchChoice, setBranchChoice] = useState<{ repository: string; branch: string }>();
   const branchesQuery = useGithubBranches(repository, isAuthenticated);
   const branches = branchesQuery.data?.branches ?? EMPTY_BRANCHES;
@@ -58,7 +57,6 @@ export function NewRepositoryComposer() {
             defaultBranch: repository.defaultBranch,
           },
           branch,
-          sandboxProvider: provider,
         }),
       });
     },
@@ -96,7 +94,7 @@ export function NewRepositoryComposer() {
             onAddRepository={addRepository}
             onProjectChosen={closeDraft}
           />
-          <EnvironmentPicker provider={provider} onProviderChange={setProvider} />
+          <EnvironmentPicker />
           {repository ? (
             <div className="ml-auto flex min-w-0 items-center">
               <BranchPicker
@@ -143,7 +141,7 @@ export function NewRepositoryComposer() {
             disabled
             rows={2}
             placeholder={repository
-              ? `Create a ${sandboxProviderLabel(provider)} sandbox for ${repository.name}, then ask anything…`
+              ? `Create a Boat sandbox for ${repository.name}, then ask anything…`
               : "Choose a repository, then ask anything…"}
             className="w-full resize-none bg-transparent text-[14px] leading-relaxed outline-none placeholder:text-muted-foreground/60 disabled:cursor-not-allowed"
             style={{ minHeight: "52px" }}

@@ -15,7 +15,7 @@ const steps = [
     index: "01",
     label: "Connect",
     title: "Your repo, ready in seconds.",
-    copy: "Point AutoPR at a GitHub repository and branch. Choose Daytona or E2B for a fresh workspace with the full project context.",
+    copy: "Point AutoPR at a GitHub repository and branch. AutoPR starts a fresh Boat sandbox with the full project context.",
   },
   {
     index: "02",
@@ -141,7 +141,7 @@ function Hero() {
         <p className="lp-proof lp-rise lp-rise-3">
           <span>Bring your Codex subscription</span>
           <i aria-hidden="true">·</i>
-          <span>Daytona or E2B runtime</span>
+          <span>Boat sandbox runtime</span>
           <i aria-hidden="true">·</i>
           <span>GitHub native</span>
         </p>
@@ -299,7 +299,7 @@ function Footer() {
         </div>
         <div className="lp-footer-bottom">
           <p>© 2026 AutoPR</p>
-          <p>Daytona or E2B runtime · Powered by your Codex subscription</p>
+          <p>Boat sandbox runtime · Powered by your Codex subscription</p>
         </div>
       </div>
     </footer>

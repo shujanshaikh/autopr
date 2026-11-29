@@ -1,6 +1,6 @@
 import { assert, describe, expect, it } from "@effect/vitest";
 import type { ToolExecutionOptions } from "ai";
-import { Deferred, Effect, Fiber, Option, Semaphore } from "effect";
+import { Deferred, Effect, Fiber, Semaphore } from "effect";
 import { vi } from "vite-plus/test";
 
 import type { SandboxHandle, SandboxSession, SdkSandboxHandle } from "../sandbox/handle";
@@ -82,14 +82,13 @@ describe("sub-agent tool", () => {
     expect(yield* execute({ status: "applied", files: [] })).toContain("The sub-agent made no file changes.");
     expect(yield* execute({ status: "conflict", files: ["a.ts"], patch: "/tmp/x.patch", output: "U a.ts" }))
       .toMatch(/did not apply cleanly to your workspace\. Files: a\.ts\.[\s\S]*patch is at \/tmp\/x\.patch\.[\s\S]*U a\.ts/);
-    expect(yield* execute({ status: "shared" })).toContain("cannot fork machines, so the sub-agent edited your workspace directly");
   }));
 });
 
 type RunResult = { exitCode: number; stdout: string; stderr: string; output: string };
 const exited = (exitCode: number, stdout = "") => ({ exitCode, stdout, stderr: "", output: stdout });
 
-function machines(options: { apply?: RunResult; diff?: string; fork?: boolean } = {}) {
+function machines(options: { apply?: RunResult; diff?: string } = {}) {
   const events: string[] = [];
   const patch = new Uint8Array([7, 8, 9]);
   const forkSdk = {
@@ -111,20 +110,25 @@ function machines(options: { apply?: RunResult; diff?: string; fork?: boolean } 
     }),
     files: { write: vi.fn(async (_path: string, _data: Uint8Array) => void events.push("parent:write")) },
   };
-  const fork: SandboxHandle = fakeHandle({ id: "fork-1", attach: Effect.succeed(forkSdk as unknown as SdkSandboxHandle) });
+  const keepAlive = vi.fn(() => Effect.void);
+  const fork: SandboxHandle = fakeHandle({
+    id: "fork-1",
+    attach: Effect.succeed(forkSdk as unknown as SdkSandboxHandle),
+    keepAlive: Effect.suspend(keepAlive),
+  });
   const parent = fakeSession(parentSdk as unknown as Partial<SdkSandboxHandle>, { handle: fakeHandle({ id: "parent-1" }) });
   const deleted: string[] = [];
   const layer = sandboxesWithSession(parent, {
     fork: () => Effect.sync(() => {
       events.push("fork");
-      return options.fork === false ? Option.none() : Option.some(fork);
+      return fork;
     }),
-    delete: ({ sandboxId }) => Effect.sync(() => {
+    delete: (sandboxId) => Effect.sync(() => {
       events.push("delete");
       deleted.push(sandboxId);
     }),
   });
-  return { events, patch, forkSdk, parentSdk, parent, deleted, layer };
+  return { events, patch, forkSdk, parentSdk, parent, deleted, layer, keepAlive };
 }
 
 const write = (parent: SandboxSession, run: (session: SandboxSession) => Effect.Effect<SubAgentRunResult, SubAgentError>) =>
@@ -147,6 +151,7 @@ describe("runOnForkedMachine", () => {
       expect(setup.forkSdk.run.mock.calls[1]![0]).toContain("git diff --cached --binary 'abc123' > '/tmp/autopr-sub-agent-fork-1.patch'");
       expect(setup.parentSdk.files.write).toHaveBeenCalledWith("/tmp/autopr-sub-agent-fork-1.patch", setup.patch);
       expect(setup.deleted).toEqual(["fork-1"]);
+      expect(setup.keepAlive).toHaveBeenCalled();
     }).pipe(Effect.provide(setup.layer));
   });
 
@@ -189,20 +194,6 @@ describe("runOnForkedMachine", () => {
 
       expect(setup.deleted).toEqual(["fork-1", "fork-1"]);
       expect(setup.parentSdk.run).not.toHaveBeenCalled();
-    }).pipe(Effect.provide(setup.layer));
-  });
-
-  it.effect("falls back to the parent's machine when the provider cannot fork", () => {
-    const setup = machines({ fork: false });
-    return Effect.gen(function* () {
-      const result = yield* write(setup.parent, (session) => Effect.sync(() => {
-        setup.events.push(`run:${session.sandbox.id}`);
-        return { output: "done", stepCount: 1 };
-      }));
-
-      expect(result.changes).toEqual({ status: "shared" });
-      expect(setup.events).toEqual(["fork", "run:parent-1"]);
-      expect(setup.deleted).toEqual([]);
     }).pipe(Effect.provide(setup.layer));
   });
 

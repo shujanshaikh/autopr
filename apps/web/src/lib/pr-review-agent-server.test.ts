@@ -4,7 +4,7 @@ vi.mock("@tanstack/react-start/server-only", () => ({}));
 vi.mock("./autopilot-trigger", { spy: true });
 
 import { ChatGPTHandler } from "@autopr/chatgpt/server";
-import { ComputerUse, Sandboxes } from "@autopr/agent/sandbox";
+import { Sandboxes } from "@autopr/agent/sandbox";
 import { describe, it } from "@effect/vitest";
 import { getFunctionName, type FunctionReference } from "convex/server";
 import { Effect, Layer, Redacted } from "effect";
@@ -85,7 +85,6 @@ describe("review attempt recovery", () => {
       Effect.provide(Layer.mergeAll(
         layer,
         Layer.mock(Sandboxes)({}),
-        Layer.mock(ComputerUse)({}),
         Layer.mock(WorkOSSession)({}),
         WorkOSClient.layerTest({}),
         Layer.mock(ChatGPTHandler)({}),

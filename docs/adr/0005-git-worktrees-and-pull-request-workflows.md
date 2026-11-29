@@ -17,7 +17,7 @@ Each thread operates either in an isolated Git worktree on a feature branch or i
 
 ### 2. Sandbox Git execution and credential isolation
 - **Ephemeral `GIT_ASKPASS`:** GitHub tokens are delivered via a short-lived `GIT_ASKPASS` helper inside a `chmod 700` temp directory—never written to `.git/config` or Git's environment—and cleanup failure fails the operation (`apps/web/src/lib/sandbox-git-server.ts`).
-- **Daytona CLI staging:** Staging uses Git CLI (`git add --all -- .`) rather than Daytona's high-level Git API, because Daytona's API can stage blob objects invisible to subsequent CLI commits (`invalid object 100644`).
+- **CLI staging:** Staging uses the Git CLI (`git add --all -- .`) inside the sandbox, the same Git every later commit and push uses.
 - **Workspace artifacts never commit:** Commit-phase staging adds `:(exclude).autopr/artifacts` to its pathspec and then resets that path in the index, so agent screenshots stay out of commits even when the directory's own `.gitignore` is missing or an agent force-added them (`apps/web/src/lib/sandbox-git-server.ts`).
 - **Pull-request imports:** Opening or attaching a PR only records it on an own-machine thread. The first turn's checkout resolves the PR through GitHub with the user's token, adds an `autopr-pr-<n>` remote for its head repository, fetches the head branch with the same token, and tracks it; if the head branch or fork is gone it starts from the base and tells the agent. A retry resumes only the branch an earlier checkout recorded in `git config autopr.threadBranch`, so local commits survive. Pushes and pulls by URL record `refs/remotes/autopr-pushed/<branch>`, so deleting the thread sees that work as pushed.
 

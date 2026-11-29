@@ -2,59 +2,25 @@ import { ConfigProvider, Effect, Layer } from "effect";
 import { TestClock } from "effect/testing";
 
 import { SandboxError, SandboxRefused } from "../sandbox/errors";
-import type {
-  NativeShell,
-  SandboxDesktop,
-  SandboxDriver,
-  SandboxHandle,
-  SandboxSession,
-  SdkSandboxHandle,
-} from "../sandbox/handle";
-import type { SandboxProvider } from "../sandbox/repo-path";
+import type { SandboxHandle, SandboxSession, SdkSandboxHandle } from "../sandbox/handle";
 import { Sandboxes } from "../sandbox/sandboxes";
 
 export const testConfig = (env: Record<string, string> = {}) => ConfigProvider.layer(ConfigProvider.fromUnknown(env));
 
 const unsupported = (operation: string) =>
-  Effect.fail(new SandboxError({ provider: "test", reason: new SandboxRefused({ message: `${operation} is not faked.` }) }));
-
-export function fakeDriver(overrides: Partial<SandboxDriver> = {}): SandboxDriver {
-  return {
-    create: () => unsupported("create"),
-    snapshotCapable: () => Effect.succeed(false),
-    deleteSnapshot: () => unsupported("deleteSnapshot"),
-    start: () => unsupported("start"),
-    stop: () => unsupported("stop"),
-    status: () => unsupported("status"),
-    inspect: () => unsupported("inspect"),
-    delete: () => unsupported("delete"),
-    ...overrides,
-  };
-}
+  Effect.fail(new SandboxError({ reason: new SandboxRefused({ message: `${operation} is not faked.` }) }));
 
 export function fakeHandle(options: {
   id?: string;
-  provider?: SandboxProvider;
   name?: string;
-  snapshot?: string;
-  desktop?: SandboxDesktop;
   labels?: Record<string, string>;
-  nativeShell?: NativeShell;
   keepAlive?: Effect.Effect<void, SandboxError>;
   attach?: Effect.Effect<SdkSandboxHandle, SandboxError>;
 } = {}): SandboxHandle {
   return {
-    provider: options.provider ?? "daytona",
     id: options.id ?? "sandbox-1",
     name: options.name,
-    snapshot: options.snapshot,
     labels: options.labels ?? {},
-    desktop: options.desktop,
-    nativeShell: options.nativeShell ?? {
-      exec: () => unsupported("exec"),
-      writeFile: () => unsupported("writeFile"),
-      removeDirectory: () => unsupported("removeDirectory"),
-    },
     keepAlive: options.keepAlive ?? Effect.void,
     attach: options.attach ?? unsupported("attach"),
   };
@@ -64,8 +30,7 @@ export function fakeSession(sdk: Partial<SdkSandboxHandle>, options: {
   workDir?: string;
   handle?: SandboxHandle;
 } = {}): SandboxSession {
-  const sandbox = options.handle ?? fakeHandle();
-  return { provider: sandbox.provider, sandbox, sdk: sdk as SdkSandboxHandle, workDir: options.workDir ?? "/workspace/repo" };
+  return { sandbox: options.handle ?? fakeHandle(), sdk: sdk as SdkSandboxHandle, workDir: options.workDir ?? "/workspace/repo" };
 }
 
 export function sandboxesWithSession(
@@ -77,7 +42,7 @@ export function sandboxesWithSession(
     : Effect.succeed(session);
   return Layer.succeed(Sandboxes, Sandboxes.of({
     create: () => unsupported("create"),
-    snapshotCapable: () => Effect.succeed(false),
+    fork: () => unsupported("fork"),
     snapshot: () => unsupported("snapshot"),
     deleteSnapshot: () => unsupported("deleteSnapshot"),
     start: () => unsupported("start"),
@@ -85,9 +50,11 @@ export function sandboxesWithSession(
     status: () => unsupported("status"),
     inspect: () => unsupported("inspect"),
     delete: () => unsupported("delete"),
-    fork: () => Effect.succeedNone,
     connect: () => unsupported("connect"),
     session: () => resolve,
+    desktopUrl: () => unsupported("desktopUrl"),
+    hostPort: () => unsupported("hostPort"),
+    usage: () => unsupported("usage"),
     ...overrides,
   }));
 }

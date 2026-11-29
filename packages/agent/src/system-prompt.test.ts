@@ -9,7 +9,6 @@ import {
 } from "./system-prompt";
 
 const promptOptions = {
-  sandboxProvider: "daytona" as const,
   modelId: "gpt-5.5",
   modelProviderName: "ChatGPT / Codex subscription",
   selectedTools: ["run", "read_file"],
@@ -23,7 +22,6 @@ describe("buildSandboxAgentSystemPrompt", () => {
 
     const setupContext = buildSandboxAgentSetupContext({
       cwd: "/home/repo",
-      sandboxProvider: "daytona",
       sandboxId: "sandbox-1",
       contextFiles: [{
         path: "AGENTS.md",
@@ -48,7 +46,6 @@ describe("buildSandboxAgentSystemPrompt", () => {
 
     const setupContext = buildSandboxAgentSetupContext({
       cwd: "/workspace/repo",
-      sandboxProvider: "e2b",
       sandboxId: "sandbox-2",
       runContext: "Thread ID: thread-1",
       contextFiles: [],
@@ -62,7 +59,6 @@ describe("buildSandboxAgentSystemPrompt", () => {
   it("inserts pull request CI context before the latest user message without mutating setup context", () => {
     const setupContext = buildSandboxAgentSetupContext({
       cwd: "/workspace/repo",
-      sandboxProvider: "daytona",
       sandboxId: "sandbox-1",
       contextFiles: [],
       now: new Date(2026, 0, 1),

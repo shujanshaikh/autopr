@@ -1,6 +1,6 @@
 import "@tanstack/react-start/server-only";
 
-import { keepSandboxAwake, Sandboxes, sandboxDefaultWorkDir, shellQuote } from "@autopr/agent/sandbox";
+import { keepSandboxAwake, SANDBOX_HOME, Sandboxes, shellQuote } from "@autopr/agent/sandbox";
 import { api } from "@autopr/backend/convex/_generated/api";
 import type { Doc } from "@autopr/backend/convex/_generated/dataModel";
 import { setupSnapshotStale, threadMachineContext, threadOwnsMachine, threadSandboxTarget } from "@autopr/backend/convex/lib/threadMachine";
@@ -92,10 +92,10 @@ const pullRequestStartingPoint = Effect.fnUntraced(function* (project: Doc<"proj
 });
 
 const checkoutThreadBranch = Effect.fnUntraced(function* (project: Doc<"projects">, thread: Doc<"threads">, claim: Claim) {
-  const { sandbox } = yield* Sandboxes.use((sandboxes) => sandboxes.connect({ provider: claim.sandboxProvider, sandboxId: claim.sandboxId }));
+  const { sandbox } = yield* Sandboxes.use((sandboxes) => sandboxes.connect({ sandboxId: claim.sandboxId }));
   yield* keepSandboxAwake(sandbox);
-  const repo = yield* openSandboxRepo({ sandboxId: claim.sandboxId, sandboxProvider: claim.sandboxProvider, path: claim.worktreePath });
-  const parent = claim.worktreePath.slice(0, claim.worktreePath.lastIndexOf("/")) || sandboxDefaultWorkDir(claim.sandboxProvider);
+  const repo = yield* openSandboxRepo({ sandboxId: claim.sandboxId, path: claim.worktreePath });
+  const parent = claim.worktreePath.slice(0, claim.worktreePath.lastIndexOf("/")) || SANDBOX_HOME;
   const { baseBranch, featureBranch } = claim;
   const token = yield* repositoryToken(project.repoFullName);
 
@@ -142,7 +142,6 @@ const checkoutThreadBranch = Effect.fnUntraced(function* (project: Doc<"projects
 
 const requestSetupSnapshot = Effect.fnUntraced(function* (project: Doc<"projects">, repo: SandboxRepo, claim: Claim) {
   if (claim.baseBranch !== project.defaultBranch) return;
-  if (!(yield* Sandboxes.use((sandboxes) => sandboxes.snapshotCapable(claim.sandboxProvider)))) return;
   const setupHash = yield* setupScriptHash(repo, claim.baseBranch);
   if (!setupSnapshotStale(project, setupHash, yield* Clock.currentTimeMillis)) return;
   const auth = yield* WorkOSSession.use((session) => session.requireAuth);
@@ -153,7 +152,7 @@ const requestSetupSnapshot = Effect.fnUntraced(function* (project: Doc<"projects
     baseBranch: claim.baseBranch,
   }, {
     idempotencyKey: await idempotencyKeys.create(
-      ["setup-snapshot", project.projectId, claim.sandboxProvider, setupHash, project.setupSnapshot?.snapshotId ?? "none"],
+      ["setup-snapshot", project.projectId, setupHash, project.setupSnapshot?.snapshotId ?? "none"],
       { scope: "global" },
     ),
     idempotencyKeyTTL: "1h",
@@ -176,7 +175,6 @@ const prepareOwnedMachine = Effect.fnUntraced(function* (project: Doc<"projects"
   }
 
   const claim = provisioned;
-  const oldWorktree = thread.headSha && thread.worktreePath && thread.worktreePath !== claim.worktreePath ? thread.worktreePath : undefined;
   const checkedOut = yield* Effect.gen(function* () {
     const latest = (yield* convex.query(api.threads.get, { threadId: thread.threadId })) ?? thread;
     const checkedOut = yield* checkoutThreadBranch(project, latest, claim).pipe(Effect.scoped);
@@ -201,9 +199,7 @@ const prepareOwnedMachine = Effect.fnUntraced(function* (project: Doc<"projects"
     }).pipe(Effect.ignore)),
     orApiError({ status: 409, code: "THREAD_MACHINE_SETUP_FAILED", message: "Could not prepare this thread's machine. Try again." }),
   );
-  const replaced = oldWorktree
-    ? `This thread now runs on its own machine. Its old worktree at ${oldWorktree} stays on the project machine and was not copied.`
-    : thread.headSha ? "This thread's previous machine was deleted, so a new one was created." : undefined;
+  const replaced = thread.headSha ? "This thread's previous machine was deleted, so a new one was created." : undefined;
   yield* requestSetupSnapshot(project, checkedOut.repo, claim).pipe(
     Effect.catchCause((cause) => Effect.logWarning("Could not request a project setup snapshot", cause)),
   );

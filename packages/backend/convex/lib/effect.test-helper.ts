@@ -1,9 +1,7 @@
 import {
-  E2BSandboxes,
   SandboxError,
   SandboxRefused,
   Sandboxes,
-  type SandboxDesktop,
   type SandboxHandle,
   type SdkSandboxHandle,
 } from "@autopr/agent/sandbox";
@@ -49,21 +47,13 @@ export function fakeHttpClient(
 }
 
 const notFaked = (operation: string) =>
-  Effect.fail(new SandboxError({ provider: "test", reason: new SandboxRefused({ message: `${operation} is not faked.` }) }));
+  Effect.fail(new SandboxError({ reason: new SandboxRefused({ message: `${operation} is not faked.` }) }));
 
-export function fakeHandle(options: { provider?: SandboxHandle["provider"]; desktop?: SandboxDesktop; labels?: Record<string, string> } = {}) {
+export function fakeHandle(options: { id?: string; name?: string; labels?: Record<string, string> } = {}) {
   return {
-    provider: options.provider ?? "daytona",
-    id: "sandbox-1",
-    name: undefined,
-    snapshot: undefined,
+    id: options.id ?? "sandbox-1",
+    name: options.name,
     labels: options.labels ?? {},
-    desktop: options.desktop,
-    nativeShell: {
-      exec: () => notFaked("exec"),
-      writeFile: () => notFaked("writeFile"),
-      removeDirectory: () => notFaked("removeDirectory"),
-    },
     keepAlive: Effect.void,
     attach: notFaked("attach"),
   } satisfies SandboxHandle;
@@ -84,16 +74,15 @@ export function fakeSandboxes(options: {
     status: () => notFaked("status"),
     inspect: () => notFaked("inspect"),
     delete: () => notFaked("delete"),
-    fork: () => Effect.succeedNone,
+    fork: () => notFaked("fork"),
     connect,
     session: () => notFaked("session"),
-    snapshotCapable: () => Effect.succeed(false),
     snapshot: () => notFaked("snapshot"),
     deleteSnapshot: () => notFaked("deleteSnapshot"),
+    desktopUrl: () => notFaked("desktopUrl"),
+    hostPort: () => notFaked("hostPort"),
+    usage: () => notFaked("usage"),
     ...options.overrides,
   }));
   return { layer, connect, start };
 }
-
-export const fakeE2BSandboxes = (info: E2BSandboxes["Service"]["info"]) =>
-  Layer.succeed(E2BSandboxes, { info } as unknown as E2BSandboxes["Service"]);

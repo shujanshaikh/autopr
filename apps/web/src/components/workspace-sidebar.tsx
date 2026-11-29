@@ -1,6 +1,4 @@
-import { SandboxProviderLabel } from "#/components/sandbox-provider-label";
 import { api } from "@autopr/backend/convex/_generated/api";
-import { sandboxProviderLabel } from "@autopr/config/sandbox-providers";
 import { Button } from "@autopr/ui/components/button";
 import {
   Dialog,
@@ -241,7 +239,7 @@ function ThreadRow({
   const pinned = Boolean(thread.pinnedAt);
   const unread = Boolean(thread.unreadAt);
   const sandboxDescription = project
-    ? `This thread is using the ${sandboxProviderLabel(project.sandboxProvider)} sandbox`
+    ? "This thread is using the Boat sandbox"
     : undefined;
   const repoName = project ? projectName(project.repoFullName) : "Project";
 
@@ -480,7 +478,6 @@ function ThreadRow({
           <GitBranch className="ml-0.5 size-3 shrink-0 opacity-70" aria-hidden="true" />
           <span className="min-w-0 flex-1 truncate font-mono text-[10.5px]">{branch}</span>
           {pullRequestLink}
-          {project ? <SandboxProviderLabel provider={project.sandboxProvider} iconOnly className="opacity-70" /> : null}
         </div>
       </div>
     </li>

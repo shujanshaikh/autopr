@@ -31,12 +31,10 @@ export const makeAgentRun = Effect.fn("makeAgentRun")(function* (
   return {
     sandbox: {
       ...sandboxOptions,
-      provider: session.provider,
       sandboxId: session.sandbox.id,
       workDir: session.workDir,
     } satisfies SandboxSessionOptions,
     instructions: buildSandboxAgentSystemPrompt({
-      sandboxProvider: session.provider,
       modelId: prompt.modelId,
       modelProviderName: prompt.modelProviderName,
       selectedTools: [...toolNames],
@@ -44,10 +42,8 @@ export const makeAgentRun = Effect.fn("makeAgentRun")(function* (
     }),
     setupContext: buildSandboxAgentSetupContext({
       cwd: session.workDir,
-      sandboxProvider: session.provider,
       sandboxId: session.sandbox.id,
       sandboxName: session.sandbox.name,
-      snapshot: session.sandbox.snapshot,
       runContext: prompt.runContext,
       contextFiles: instructionFiles,
       workspaceSetup,

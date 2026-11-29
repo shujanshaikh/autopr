@@ -1,14 +1,19 @@
 "use node";
 
-import { sandboxDefaultWorkDir, Sandboxes, type SandboxDesktop, type SandboxError } from "@autopr/agent/sandbox";
-import { Context, Duration, Effect, Layer, Option, Predicate, Schedule, Schema, Stream } from "effect";
-import { FetchHttpClient, HttpClient } from "effect/http";
+import {
+  getRecording,
+  recordingVideoPath,
+  SANDBOX_HOME,
+  Sandboxes,
+  type SandboxError,
+  type SandboxSession,
+} from "@autopr/agent/sandbox";
+import { Context, Duration, Effect, Layer, Option, Schedule, Schema } from "effect";
 
 import { internal } from "../_generated/api";
 import { type ActionContext, runMutation, runQuery } from "./action";
 import { ClientError, type ConvexFailure, errorMessage, thrownMessage } from "./errors";
 import { type R2Error, R2Storage, safeObjectKeySegment } from "./r2";
-import { syncE2BUsage } from "./projectSandbox";
 import {
   artifactsDirectory,
   MAX_PR_SCREENSHOT_BYTES,
@@ -16,39 +21,12 @@ import {
   selectScreenshots,
 } from "./screenshotArtifacts";
 
-const RECORDING_SOURCE_TIMEOUT = Duration.seconds(60);
-const RECORDING_DASHBOARD_PORT = 33333;
-const RECORDING_PREVIEW_EXPIRES_SECONDS = 5 * 60;
 const RECORDING_READY_ATTEMPTS = 10;
 const RECORDING_READY_POLL = Duration.seconds(1);
 const MAX_RECORDING_BYTES = 250 * 1024 * 1024;
 const RECORDING_CONTENT_TYPE = "video/mp4";
-const E2B_RECORDING_ID = /^[A-Za-z0-9_-]{1,128}$/;
 
 type ArtifactKey = { authorId: string; projectId: string; threadId: string; recordingId: string };
-
-type RecordingMetadata = {
-  fileName?: string;
-  status?: string;
-  endTime?: string;
-  durationSeconds?: number;
-  sizeBytes?: number;
-};
-
-const decodeFields = Schema.decodeUnknownOption(Schema.Record(Schema.String, Schema.Unknown));
-
-function readMetadata(value: unknown): RecordingMetadata {
-  const fields = Option.getOrElse(decodeFields(value), (): Record<string, unknown> => ({}));
-  const string = (field: unknown) => Predicate.isString(field) ? field : undefined;
-  const number = (field: unknown) => Predicate.isNumber(field) ? field : undefined;
-  return {
-    fileName: string(fields.fileName),
-    status: string(fields.status),
-    endTime: string(fields.endTime),
-    durationSeconds: number(fields.durationSeconds),
-    sizeBytes: number(fields.sizeBytes),
-  };
-}
 
 export class RecordingUploadError extends Schema.TaggedError<RecordingUploadError>()("RecordingUploadError", {
   message: Schema.String,
@@ -62,13 +40,6 @@ const sandboxCall = <A>(evaluate: () => Promise<A>) => Effect.tryPromise({
 const tooLarge = () => new RecordingUploadError({ message: "Recording exceeds the maximum upload size." });
 
 export type RecordingUploadFailure = ClientError | ConvexFailure | SandboxError | R2Error | RecordingUploadError;
-
-function isPlayable(recording: RecordingMetadata) {
-  return Boolean(
-    (!recording.status || recording.status === "completed" || recording.status === "stopped")
-      && (recording.endTime || typeof recording.durationSeconds === "number" || typeof recording.sizeBytes === "number"),
-  );
-}
 
 function safeFileName(recordingId: string, fileName?: string) {
   const candidate = fileName?.trim() || `${recordingId}.mp4`;
@@ -93,41 +64,24 @@ function screenshotObjectKey(authorId: string, threadId: string, screenshotId: s
   return ["screenshots", safeObjectKeySegment(authorId), safeObjectKeySegment(threadId), screenshotId].join("/");
 }
 
-function recordingDashboardVideoUrl(baseUrl: string, fileName: string) {
-  const url = new URL(baseUrl);
-  url.pathname = `${url.pathname.replace(/\/+$/, "")}/videos/${encodeURIComponent(fileName)}`;
-  return url.toString();
-}
-
-const pollPlayableRecording = (desktop: SandboxDesktop, recordingId: string) => {
-  let latest: RecordingMetadata = {};
-  const notReady = () => new RecordingUploadError({
-    message: `Recording is not ready for playback yet.${latest.status ? ` Current status: ${latest.status}.` : ""}`,
-  });
-  return desktop.recordings.get(recordingId).pipe(
-    Effect.flatMap((value) => {
-      latest = readMetadata(value);
-      const fileName = latest.fileName?.trim();
-      return fileName && isPlayable(latest) ? Effect.succeed({ ...latest, fileName }) : Effect.fail(notReady());
-    }),
+const completedRecording = (session: SandboxSession, recordingId: string) =>
+  getRecording(session, recordingId).pipe(
+    Effect.flatMap((recording) => recording.status === "completed"
+      ? Effect.succeed(recording)
+      : Effect.fail(new RecordingUploadError({ message: "Recording is not ready for playback yet." }))),
     Effect.retry({ schedule: Schedule.spaced(RECORDING_READY_POLL), times: RECORDING_READY_ATTEMPTS - 1 }),
-    Effect.mapError((error) => error._tag === "SandboxError" && latest.fileName ? notReady() : error),
   );
-};
 
-const collectVideo = Effect.fnUntraced(function* <E>(stream: Stream.Stream<Uint8Array, E>, declaredSize?: number) {
-  if (declaredSize !== undefined && Number.isFinite(declaredSize) && declaredSize > MAX_RECORDING_BYTES) {
-    return yield* tooLarge();
-  }
-  const chunks: Uint8Array<ArrayBuffer>[] = [];
-  let sizeBytes = 0;
-  yield* Stream.runForEach(stream, (chunk) => {
-    sizeBytes += chunk.byteLength;
-    if (sizeBytes > MAX_RECORDING_BYTES) return Effect.fail(tooLarge());
-    chunks.push(new Uint8Array(chunk));
-    return Effect.void;
+const readVideo = Effect.fnUntraced(function* (session: SandboxSession, recordingId: string) {
+  const path = yield* Option.match(recordingVideoPath(recordingId), {
+    onNone: () => Effect.fail(new RecordingUploadError({ message: "Invalid recording ID." })),
+    onSome: Effect.succeed,
   });
-  return { blob: new Blob(chunks, { type: RECORDING_CONTENT_TYPE }), sizeBytes };
+  const { size } = yield* sandboxCall(() => session.sdk.files.stat(path));
+  if (size > MAX_RECORDING_BYTES) return yield* tooLarge();
+  const bytes = yield* sandboxCall(() => session.sdk.files.read(path, { as: "bytes" }));
+  if (bytes.byteLength > MAX_RECORDING_BYTES) return yield* tooLarge();
+  return { blob: new Blob([bytes as Uint8Array<ArrayBuffer>], { type: RECORDING_CONTENT_TYPE }), sizeBytes: bytes.byteLength };
 });
 
 export class RecordingUploads extends Context.Service<RecordingUploads, {
@@ -140,40 +94,12 @@ export class RecordingUploads extends Context.Service<RecordingUploads, {
     workspace: { projectId: string; threadId: string; worktreePath: string },
   ): Effect.Effect<ReadonlyArray<{ fileName: string; screenshotId: string }>, RecordingUploadFailure, ActionContext>;
 }>()("@autopr/backend/RecordingUploads") {
-  static readonly layer: Layer.Layer<RecordingUploads, never, Sandboxes | R2Storage | HttpClient.HttpClient> =
+  static readonly layer: Layer.Layer<RecordingUploads, never, Sandboxes | R2Storage> =
     Layer.effect(RecordingUploads, Effect.gen(function* () {
     const sandboxes = yield* Sandboxes;
     const storage = yield* R2Storage;
-    const httpClient = yield* HttpClient.HttpClient;
     const uploaded = (r2Key: string) =>
       storage.url(r2Key).pipe(Effect.map((url) => ({ status: "uploaded" as const, url })));
-
-    const fetchDashboardVideo = (sourceUrl: string) =>
-      httpClient.get(sourceUrl).pipe(
-        Effect.flatMap((response) => response.status >= 200 && response.status < 300
-          ? collectVideo(response.stream, Number(response.headers["content-length"]))
-          : Effect.fail(new RecordingUploadError({ message: `Could not fetch Daytona recording: ${response.status}` }))),
-        Effect.catchTag("HttpClientError", (error) =>
-          Effect.fail(new RecordingUploadError({ message: `Could not fetch Daytona recording: ${error.reason._tag}` }))),
-        Effect.timeoutOrElse({
-          duration: RECORDING_SOURCE_TIMEOUT,
-          orElse: () => Effect.fail(new RecordingUploadError({ message: "Timed out fetching Daytona recording." })),
-        }),
-        Effect.provideService(FetchHttpClient.RequestInit, { redirect: "error" }),
-      );
-
-    const readE2BVideo = Effect.fnUntraced(function* (sandboxId: string, recordingId: string) {
-      if (!E2B_RECORDING_ID.test(recordingId)) {
-        return yield* new RecordingUploadError({ message: "Invalid E2B recording ID." });
-      }
-      const path = `${sandboxDefaultWorkDir("e2b")}/.autopr/recordings/${recordingId}.mp4`;
-      const { sdk } = yield* sandboxes.connect({ provider: "e2b", sandboxId });
-      const { size } = yield* sandboxCall(() => sdk.files.stat(path));
-      if (size > MAX_RECORDING_BYTES) return yield* tooLarge();
-      const bytes = yield* sandboxCall(() => sdk.files.read(path, { as: "bytes" }));
-      if (bytes.byteLength > MAX_RECORDING_BYTES) return yield* tooLarge();
-      return { blob: new Blob([bytes as Uint8Array<ArrayBuffer>], { type: RECORDING_CONTENT_TYPE }), sizeBytes: bytes.byteLength };
-    });
 
     const storeArtifact = Effect.fnUntraced(function* (
       artifactKey: ArtifactKey,
@@ -245,19 +171,9 @@ export class RecordingUploads extends Context.Service<RecordingUploads, {
         threadId: args.threadId,
       });
 
-      const handle = yield* sandboxes.start({ provider: project.sandboxProvider, sandboxId: project.sandboxId });
-      yield* syncE2BUsage(project, true);
-      if (!handle.desktop) return yield* new ClientError({ code: "SANDBOX_FEATURE_UNAVAILABLE" });
-      const recording = yield* pollPlayableRecording(handle.desktop, args.recordingId);
-
-      const readSource = project.sandboxProvider === "e2b"
-        ? readE2BVideo(project.sandboxId, args.recordingId)
-        : fetchDashboardVideo(yield* handle.desktop.previewUrl(RECORDING_DASHBOARD_PORT, RECORDING_PREVIEW_EXPIRES_SECONDS).pipe(
-            Effect.flatMap((previewUrl) => Effect.try({
-              try: () => recordingDashboardVideoUrl(previewUrl, recording.fileName),
-              catch: (cause) => new RecordingUploadError({ message: errorMessage(cause) }),
-            })),
-          ));
+      const { sandbox, sdk } = yield* sandboxes.connect({ sandboxId: project.sandboxId });
+      const session: SandboxSession = { sandbox, sdk, workDir: SANDBOX_HOME };
+      const recording = yield* completedRecording(session, args.recordingId);
       if (typeof recording.sizeBytes === "number" && recording.sizeBytes > MAX_RECORDING_BYTES) {
         return yield* tooLarge();
       }
@@ -269,7 +185,7 @@ export class RecordingUploads extends Context.Service<RecordingUploads, {
         contentType: RECORDING_CONTENT_TYPE,
         sizeBytes: recording.sizeBytes,
         durationSeconds: recording.durationSeconds,
-      }, readSource));
+      }, readVideo(session, args.recordingId)));
     });
 
     const uploadScreenshots = Effect.fn("RecordingUploads.uploadScreenshots")(function* (
@@ -281,7 +197,7 @@ export class RecordingUploads extends Context.Service<RecordingUploads, {
         projectId: args.projectId,
         threadId: args.threadId,
       });
-      const { sdk } = yield* sandboxes.connect({ provider: project.sandboxProvider, sandboxId: project.sandboxId });
+      const { sdk } = yield* sandboxes.connect({ sandboxId: project.sandboxId });
       const directory = artifactsDirectory(args.worktreePath, args.threadId);
       if (!(yield* sandboxCall(() => sdk.files.exists(directory)))) return [];
       const screenshots = selectScreenshots(yield* sandboxCall(() => sdk.files.list(directory)));

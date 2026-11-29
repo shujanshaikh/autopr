@@ -1,6 +1,5 @@
 import { createFileRoute } from "@tanstack/react-router";
 import { api } from "@autopr/backend/convex/_generated/api";
-import { sandboxProviderLabel, sandboxProviders } from "@autopr/config/sandbox-providers";
 import { Effect, Schema } from "effect";
 
 import { ApiError, decodeBody, readySandbox, runRoute } from "#/lib/api-route-server";
@@ -20,7 +19,6 @@ const CreateProjectRequest = Schema.Struct({
     defaultBranch: Schema.String,
   }),
   branch: Schema.NonEmptyString,
-  sandboxProvider: Schema.optional(Schema.Literals(sandboxProviders)),
 });
 
 const createProject = Effect.gen(function* () {
@@ -29,7 +27,6 @@ const createProject = Effect.gen(function* () {
     new ApiError({ status: 400, code: "INVALID_REPOSITORY", message: "Select a GitHub repository and branch." }),
   );
   const { repository, branch } = input;
-  const sandboxProvider = input.sandboxProvider ?? "daytona";
 
   const token = yield* currentUserGithubToken;
   const [verifiedRepo, branches] = yield* Effect.all([
@@ -54,19 +51,9 @@ const createProject = Effect.gen(function* () {
     repoName: verifiedRepo.name,
     defaultBranch: verifiedRepo.defaultBranch,
     repoBranch: branch,
-    sandboxProvider,
   });
 
   if (!project.created) {
-    if (project.sandboxProvider !== sandboxProvider) {
-      return Response.json({
-        projectId: project.projectId,
-        reused: true,
-        sandboxStatus: project.sandboxStatus,
-        error: `This repository already uses ${sandboxProviderLabel(project.sandboxProvider)}. Delete that project before recreating it with ${sandboxProviderLabel(sandboxProvider)}.`,
-      }, { status: 409 });
-    }
-
     const existing = project.sandboxStatus === "ready" && project.sandboxId
       ? yield* convex.query(api.projects.get, { projectId: project.projectId })
       : null;
@@ -91,7 +78,6 @@ const createProject = Effect.gen(function* () {
       githubToken: repositoryToken,
       branch,
       repoName: verifiedRepo.name,
-      sandboxProvider: project.sandboxProvider,
     });
     yield* convex.action(api.projectActions.bindProvisionedSandbox, { projectId: project.projectId, sandboxId: sandbox.sandboxId });
   }));

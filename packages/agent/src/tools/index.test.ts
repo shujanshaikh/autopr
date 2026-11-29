@@ -5,10 +5,8 @@ import type { ToolExecutionOptions, ToolSet } from "ai";
 import { createHash } from "node:crypto";
 import { Effect, Layer, ManagedRuntime } from "effect";
 
-import { ComputerUse } from "../sandbox/computer-use";
-import type { SandboxDesktop, SandboxSession } from "../sandbox/handle";
+import type { SandboxSession } from "../sandbox/handle";
 import { fakeHandle, fakeSession, sandboxesWithSession } from "../test/sandboxes";
-import { CuaGateway, type CuaClient } from "./cua-client";
 import { FileWriteLocks, makeSandboxTools, type SandboxToolsSettings } from "./index";
 import { SubAgentError } from "./sub-agent";
 
@@ -19,12 +17,10 @@ let session: SandboxSession | undefined;
 const runtime = ManagedRuntime.make(Layer.mergeAll(
   sandboxesWithSession(Effect.suspend(() => Effect.succeed(session!))),
   FileWriteLocks.layer,
-  ComputerUse.layer,
-  Layer.succeed(CuaGateway, CuaGateway.of({ client: () => Effect.succeed({} as CuaClient) })),
 ));
 afterAll(() => runtime.dispose());
 
-const build = (sandboxOptions: { provider: "daytona" | "e2b" | "boat"; cacheKey?: string; workDir: string }, settings?: SandboxToolsSettings) =>
+const build = (sandboxOptions: { cacheKey?: string; workDir: string }, settings?: SandboxToolsSettings) =>
   runtime.runPromise(makeSandboxTools(sandboxOptions, settings));
 
 async function call(tools: ToolSet, name: string, input: unknown): Promise<string> {
@@ -55,22 +51,21 @@ describe("makeSandboxTools", () => {
     box = undefined;
   });
 
-  function useProvider(provider: "daytona" | "e2b" | "boat", workDir = "/workspace/repo") {
-    const desktop = provider === "boat" ? undefined : {} as SandboxDesktop;
-    session = fakeSession(box!, { workDir, handle: fakeHandle({ provider, id: "sandbox-tools", desktop }) });
+  function useSandbox(workDir = "/workspace/repo") {
+    session = fakeSession(box!, { workDir, handle: fakeHandle({ id: "sandbox-tools" }) });
   }
 
-  it.each(["daytona", "e2b", "boat"] as const)("gives %s the same Sandbox SDK tools", async (provider) => {
-    useProvider(provider);
+  it("gives the agent the Sandbox SDK tools and the sub-agent", async () => {
+    useSandbox();
     const run = vi.fn(() => Effect.fail(new SubAgentError({ message: "unused" })));
-    const tools = await build({ provider, cacheKey: "test", workDir: "/workspace/repo" }, { subAgent: { run } });
+    const tools = await build({ cacheKey: "test", workDir: "/workspace/repo" }, { subAgent: { run } });
     expect(Object.keys(tools)).toEqual([...SDK_TOOLS, "sub-agent"]);
   });
 
   it("gives a read sub-agent no file-writing tools on the parent's connection", async () => {
-    useProvider("boat");
+    useSandbox();
     const run = vi.fn((_task: unknown, _tools: ToolSet) => Effect.succeed({ output: "done", stepCount: 1 }));
-    const tools = await build({ provider: "boat", cacheKey: "test", workDir: "/workspace/repo" }, { subAgent: { run } });
+    const tools = await build({ cacheKey: "test", workDir: "/workspace/repo" }, { subAgent: { run } });
     await tools["sub-agent"]!.execute!({ description: "Inspect", prompt: "Inspect README.md", access: "read" }, options);
 
     const subAgentTools = run.mock.calls[0]![1];
@@ -79,31 +74,15 @@ describe("makeSandboxTools", () => {
     expect(await call(subAgentTools, "read_file", { path: "README.md" })).toContain("old line");
   });
 
-  it("gives a write sub-agent every file tool, in the parent's workspace when the provider cannot fork", async () => {
-    useProvider("boat");
-    const run = vi.fn((_task: unknown, _tools: ToolSet) => Effect.succeed({ output: "done", stepCount: 1 }));
-    const tools = await build({ provider: "boat", cacheKey: "test", workDir: "/workspace/repo" }, { subAgent: { run } });
-    const result = await tools["sub-agent"]!.execute!({ description: "Edit", prompt: "Edit README.md", access: "write" }, options) as {
-      content: string;
-    };
-
-    const subAgentTools = run.mock.calls[0]![1];
-    expect(Object.keys(subAgentTools)).toEqual(SDK_TOOLS);
-    expect(await call(subAgentTools, "edit_file", { path: "README.md", find: "old line", replace: "new line" })).toMatch(/^OK /);
-    expect(await box!.files.read("/workspace/repo/README.md")).toBe("# Repo\nnew line\n");
-    expect(result.content).toContain("cannot fork machines");
-  });
-
-  it("adds the desktop only where the sandbox has one", async () => {
-    useProvider("daytona");
-    expect(Object.keys(await build({ provider: "daytona", workDir: "/workspace/repo" }, { computer: {} }))).toContain("computer");
-    useProvider("boat");
-    expect(Object.keys(await build({ provider: "boat", workDir: "/workspace/repo" }, { computer: {} }))).not.toContain("computer");
+  it("adds the computer only when the thread allows computer use", async () => {
+    useSandbox();
+    expect(Object.keys(await build({ workDir: "/workspace/repo" }, { computer: {} }))).toContain("computer");
+    expect(Object.keys(await build({ workDir: "/workspace/repo" }, { computer: false }))).not.toContain("computer");
   });
 
   it("resolves paths from the working directory and keeps the agent inside it", async () => {
-    useProvider("boat");
-    const tools = await build({ provider: "boat", workDir: "/workspace/repo" });
+    useSandbox();
+    const tools = await build({ workDir: "/workspace/repo" });
 
     expect(await call(tools, "read_file", { path: "README.md" })).toContain("2: old line");
     expect(await call(tools, "edit_file", { path: "README.md", find: "old line", replace: "new line" })).toMatch(/^OK /);
@@ -118,10 +97,10 @@ describe("makeSandboxTools", () => {
   it("keeps background process names apart between worktrees of one sandbox", async () => {
     await box!.files.write("/workspace/a/.keep", "");
     await box!.files.write("/workspace/b/.keep", "");
-    useProvider("boat", "/workspace/a");
-    const first = await build({ provider: "boat", workDir: "/workspace/repo" });
-    useProvider("boat", "/workspace/b");
-    const second = await build({ provider: "boat", workDir: "/workspace/repo" });
+    useSandbox("/workspace/a");
+    const first = await build({ workDir: "/workspace/repo" });
+    useSandbox("/workspace/b");
+    const second = await build({ workDir: "/workspace/repo" });
 
     expect(await call(first, "start_process", { name: "dev", command: "serve" })).toMatch(/^OK /);
     expect(await call(second, "start_process", { name: "dev", command: "serve" })).toMatch(/^OK /);
@@ -140,9 +119,9 @@ describe("makeSandboxTools", () => {
   });
 
   it("keeps background process names apart between threads in one checkout", async () => {
-    useProvider("boat");
-    const first = await build({ provider: "boat", cacheKey: "thread-a", workDir: "/workspace/repo" });
-    const second = await build({ provider: "boat", cacheKey: "thread-b", workDir: "/workspace/repo" });
+    useSandbox();
+    const first = await build({ cacheKey: "thread-a", workDir: "/workspace/repo" });
+    const second = await build({ cacheKey: "thread-b", workDir: "/workspace/repo" });
 
     expect(await call(first, "start_process", { name: "dev", command: "serve" })).toMatch(/^OK /);
     expect(await call(second, "start_process", { name: "dev", command: "serve" })).toMatch(/^OK /);
@@ -152,8 +131,8 @@ describe("makeSandboxTools", () => {
   });
 
   it("reads a background process whose name looks like an output replay", async () => {
-    useProvider("boat");
-    const tools = await build({ provider: "boat", workDir: "/workspace/repo" });
+    useSandbox();
+    const tools = await build({ workDir: "/workspace/repo" });
     const name = `run_${"b".repeat(32)}`;
 
     expect(await call(tools, "start_process", { name, command: "serve" })).toMatch(/^OK /);
@@ -162,8 +141,8 @@ describe("makeSandboxTools", () => {
   });
 
   it("never maps a short name onto a hashed long one", async () => {
-    useProvider("boat");
-    const tools = await build({ provider: "boat", workDir: "/workspace/repo" });
+    useSandbox();
+    const tools = await build({ workDir: "/workspace/repo" });
     const long = "x".repeat(128);
     const lookalike = `h${createHash("sha256").update(long).digest("hex").slice(0, 32)}`;
 
@@ -174,10 +153,10 @@ describe("makeSandboxTools", () => {
   });
 
   it("applies parallel edits to one file in turn, across tool sets", async () => {
-    useProvider("boat", "repo");
+    useSandbox("repo");
     await box!.files.write("/workspace/repo/a.ts", "one\ntwo\nthree\n");
-    const tools = await build({ provider: "boat", workDir: "/workspace/repo" });
-    const subAgentTools = await build({ provider: "boat", cacheKey: "sub-agent", workDir: "/workspace/repo" });
+    const tools = await build({ workDir: "/workspace/repo" });
+    const subAgentTools = await build({ cacheKey: "sub-agent", workDir: "/workspace/repo" });
 
     const results = await Promise.all([
       call(tools, "edit_file", { path: "a.ts", find: "one", replace: "ONE" }),

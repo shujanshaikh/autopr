@@ -42,10 +42,8 @@ const repository = {
 const closeDraft = vi.fn();
 const draft = {
   repository,
-  provider: "daytona",
   addRepository: vi.fn(),
   closeDraft,
-  setProvider: vi.fn(),
 } as unknown as RepositoryDraftControls;
 
 function renderComposer() {
@@ -102,7 +100,7 @@ describe("NewRepositoryComposer", () => {
     await act(async () => fireEvent.click(screen.getByRole("button", { name: "Create sandbox" })));
     expect(mocks.navigate).not.toHaveBeenCalled();
 
-    await act(async () => finish(Response.json({ error: "This repository already uses E2B." }, { status: 409 })));
+    await act(async () => finish(Response.json({ error: "Could not switch the existing project branch." }, { status: 409 })));
     expect(mocks.navigate).not.toHaveBeenCalled();
     expect(closeDraft).not.toHaveBeenCalled();
     expect(await screen.findByRole("alert")).toBeTruthy();

@@ -25,7 +25,7 @@ Copy `.env.example` to `.env` and set:
   with a leading dot. The configured attachment, web, and Convex origins are
   trusted automatically; every other remote image stays behind a tap-to-load
   placeholder so agent-authored content cannot silently phone home. Add your
-  Daytona preview proxy domain here if agent screenshots should render inline.
+  sandbox preview domain here if agent screenshots should render inline.
 
 Add `autopr://auth/callback` to the Redirects list for the same WorkOS
 application used by Convex. The mobile app uses PKCE; the web backend performs

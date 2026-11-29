@@ -29,7 +29,7 @@ const readInstructionFiles = Effect.fnUntraced(function* (session: SandboxSessio
       `else printf '%s\\n\\n' '${UNREADABLE_FILE}'; fi`,
     ].join("; ");
   });
-  const result = yield* sdkCall(session.provider, session.sandbox.id, () => session.sdk.run(
+  const result = yield* sdkCall(session.sandbox.id, () => session.sdk.run(
     ["set -o pipefail", ...script].join("\n"),
     { cwd: "/", timeoutMs: 30_000, maxOutputBytes: 16 * 1024 * 1024 },
   ));

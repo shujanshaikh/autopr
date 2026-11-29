@@ -1,4 +1,3 @@
-import { SandboxProviderLabel } from "#/components/sandbox-provider-label";
 import { cn } from "@autopr/ui/lib/utils";
 import type { api } from "@autopr/backend/convex/_generated/api";
 import type { FunctionReturnType } from "convex/server";
@@ -25,16 +24,6 @@ const statusConfig = {
     text: "text-muted-foreground",
     label: "Finalized",
   },
-  paused: {
-    dot: "bg-muted-foreground/40",
-    text: "text-muted-foreground",
-    label: "Paused",
-  },
-  unknown: {
-    dot: "bg-muted-foreground/40",
-    text: "text-muted-foreground",
-    label: "Awaiting sync",
-  },
 } as const;
 
 export function SettingsBilling({ sandboxCosts }: SettingsBillingProps) {
@@ -44,27 +33,16 @@ export function SettingsBilling({ sandboxCosts }: SettingsBillingProps) {
       return sum + cost;
     }, 0) ?? 0;
 
-  const activeCount =
-    sandboxCosts?.filter((r) => r.status === "active" &&
-      (r.sandboxProvider !== "e2b" || r.e2bState === "running")).length ?? 0;
-  const pausedCount = sandboxCosts?.filter((row) =>
-    row.status === "active" && row.e2bState === "paused").length ?? 0;
+  const activeCount = sandboxCosts?.filter((r) => r.status === "active").length ?? 0;
   const finalizedCount =
     sandboxCosts?.filter((r) => r.status === "finalized").length ?? 0;
-  const hasEstimates = sandboxCosts?.some((row) => row.costSource === "estimated") ?? false;
-  const hasIncompleteUsage = sandboxCosts?.some((row) => row.e2bUsageHistoryComplete === false) ?? false;
 
   return (
     <div className="flex flex-col gap-4">
-      <div className="grid grid-cols-2 gap-2 min-[420px]:gap-3 sm:grid-cols-4">
+      <div className="grid grid-cols-2 gap-2 min-[420px]:gap-3 sm:grid-cols-3">
         <SummaryCard
-          label={hasIncompleteUsage ? "Known spend" : "Total spend"}
+          label="Total spend"
           value={`$${totalSpend.toFixed(4)}`}
-          loading={sandboxCosts === undefined}
-        />
-        <SummaryCard
-          label="Paused"
-          value={pausedCount}
           loading={sandboxCosts === undefined}
         />
         <SummaryCard
@@ -78,13 +56,6 @@ export function SettingsBilling({ sandboxCosts }: SettingsBillingProps) {
           loading={sandboxCosts === undefined}
         />
       </div>
-
-      {hasEstimates ? (
-        <p className="text-xs text-muted-foreground">
-          E2B compute estimates use allocated CPU, memory, and execution runtime.
-          {hasIncompleteUsage ? " Missing history is excluded from totals." : ""}
-        </p>
-      ) : null}
 
       <section className="min-w-0 overflow-hidden rounded-lg border border-border/70 bg-card/40">
         <div className="flex items-center justify-between gap-3 border-b border-border/60 px-4 py-2.5">
@@ -144,13 +115,9 @@ function SummaryCard({
 }
 
 function BillingRow({ row }: { row: WorkspaceSandboxCost }) {
-  const status = row.status === "active" && row.sandboxProvider === "e2b"
-    ? row.e2bState === "paused" ? "paused" : row.e2bState === "running" ? "active" : "unknown"
-    : row.status;
-  const config = statusConfig[status];
+  const config = statusConfig[row.status];
   const cost = row.finalTotalPrice ?? row.latestTotalPrice;
-  const costDisplay =
-    cost === undefined ? "Unknown" : `${row.e2bUsageHistoryComplete === false ? "≥ " : ""}$${cost.toFixed(4)}`;
+  const costDisplay = cost === undefined ? "Unknown" : `$${cost.toFixed(4)}`;
 
   return (
     <div className="grid grid-cols-[minmax(0,1fr)] gap-1.5 px-3 py-2.5 transition-colors hover:bg-foreground/[0.03] min-[420px]:grid-cols-[minmax(0,1fr)_auto] min-[420px]:items-center min-[420px]:gap-3 min-[420px]:px-4 sm:grid-cols-[minmax(0,1fr)_7rem_6rem_10rem]">
@@ -159,10 +126,8 @@ function BillingRow({ row }: { row: WorkspaceSandboxCost }) {
           {row.repoFullName ?? row.sandboxName ?? "Unnamed sandbox"}
         </p>
         <p className="mt-0.5 text-[11.5px] text-muted-foreground">
-          <SandboxProviderLabel provider={row.sandboxProvider} />
-          {row.costSource === "estimated" ? " · estimated" : ""}
-          {row.e2bUsageHistoryComplete === false ? " · incomplete" : ""}
-          {row.syncError && row.e2bUsageHistoryComplete !== false ? " · sync failed" : ""}
+          Boat
+          {row.syncError ? " · sync failed" : ""}
         </p>
       </div>
 

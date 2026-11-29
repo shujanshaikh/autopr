@@ -59,7 +59,7 @@ import {
   type PromptImageUploadState,
 } from "#/components/thread/prompt-image-uploads";
 import { ModelConnectionNotice } from "#/components/model-connection-notice";
-import { DaytonaEnvironmentDialog } from "#/components/thread/daytona-environment-view";
+import { SandboxEnvironmentDialog } from "#/components/thread/sandbox-environment-view";
 import type { CodexReasoningEffort } from "@autopr/backend/convex/lib/codexModels";
 import {
   agentModelKey,
@@ -84,7 +84,6 @@ import { SetupAction } from "#/components/new-thread/setup-action";
 import { ThreadStartPreview } from "#/components/thread/thread-start-preview";
 import { useRepositoryDraft } from "#/components/new-thread/repository-draft";
 import { useDeleteProject } from "#/components/workspace-shell";
-import { resolvedSandboxProvider, sandboxProviderLabel } from "@autopr/config/sandbox-providers";
 
 const quickActions = ["Summarize latest changes", "Review my latest PR", "Suggest a new feature", "Create a task for…"];
 
@@ -112,7 +111,6 @@ function ThreadWorkspaceSelect({
   branchReadFailed,
   branchUnavailable,
   disabled,
-  sandboxProviderName,
   onChange,
 }: {
   value: ThreadWorkspaceMode;
@@ -120,7 +118,6 @@ function ThreadWorkspaceSelect({
   branchReadFailed: boolean;
   branchUnavailable: boolean;
   disabled: boolean;
-  sandboxProviderName: string;
   onChange: (value: ThreadWorkspaceMode) => void;
 }) {
   const isWorktree = value === "worktree";
@@ -133,10 +130,10 @@ function ThreadWorkspaceSelect({
         disabled={disabled}
         aria-label="Thread workspace"
         title={branchUnavailable
-          ? `Start the ${sandboxProviderName} sandbox to verify its checkout. Last known branch: ${currentBranch}.`
+          ? `Start the Boat sandbox to verify its checkout. Last known branch: ${currentBranch}.`
           : branchReadFailed
-          ? `Showing cached branch ${currentBranch}; ${sandboxProviderName} could not be reached.`
-          : `${sandboxProviderName} checkout: ${currentBranch}`}
+          ? `Showing cached branch ${currentBranch}; Boat could not be reached.`
+          : `Boat checkout: ${currentBranch}`}
       >
         {isWorktree ? (
           <GitFork className="size-3.5 shrink-0 text-primary" aria-hidden="true" />
@@ -623,7 +620,6 @@ function ProjectOverviewPage() {
 
   const sandboxReady = project.sandboxStatus === "ready";
   const branchIsChanging = isSwitchingBranch || project.branchSwitchStatus === "switching";
-  const sandboxProviderName = sandboxProviderLabel(project.sandboxProvider);
   const showSandboxStartNotice = sandboxReady
     && !isSandboxStarted
     && !isCheckingSandboxRuntime
@@ -634,7 +630,7 @@ function ProjectOverviewPage() {
       <NewThreadCanvas
         actions={(
           <>
-            <DaytonaEnvironmentDialog projectId={projectId} disabled={!sandboxReady || isTogglingSandbox} />
+            <SandboxEnvironmentDialog projectId={projectId} disabled={!sandboxReady || isTogglingSandbox} />
             <ProjectAgentSettings projectId={projectId} repoFullName={project.repoFullName}
               settings={project.agentSettings} models={modelOptions}
               demoAvailable={Boolean(userSettings?.demoRecordingExperimentEnabled)} />
@@ -644,7 +640,6 @@ function ProjectOverviewPage() {
           <>
             <ProjectPicker projects={projects} activeProjectId={projectId} onAddRepository={addRepository} onDeleteProject={deleteProject} />
             <EnvironmentPicker
-              provider={resolvedSandboxProvider(project.sandboxProvider)}
               runtimeStatus={sandboxReady ? effectiveSandboxRuntimeStatus : undefined}
               isBusy={isTogglingSandbox || isCheckingSandboxRuntime}
               canToggle={sandboxReady}
@@ -686,11 +681,9 @@ function ProjectOverviewPage() {
             {showSandboxStartNotice ? (
               <div className="flex flex-wrap items-center justify-between gap-2 rounded-[var(--radius-lg)] border border-border/70 bg-background/80 px-3 py-2 text-[13px] text-muted-foreground">
                 <span>
-                  {effectiveSandboxRuntimeStatus === "archived"
-                    ? `The ${sandboxProviderName} sandbox is archived. Start it to send a prompt.`
-                    : effectiveSandboxRuntimeStatus === "unknown"
-                      ? `Could not reach the ${sandboxProviderName} sandbox. Start it to send a prompt.`
-                      : `The ${sandboxProviderName} sandbox is stopped. Start it to send a prompt.`}
+                  {effectiveSandboxRuntimeStatus === "unknown"
+                    ? "Could not reach the Boat sandbox. Start it to send a prompt."
+                    : "The Boat sandbox is stopped. Start it to send a prompt."}
                 </span>
                 <Button
                   type="button"
@@ -853,7 +846,6 @@ function ProjectOverviewPage() {
                   branchReadFailed={sandboxBranchReadFailed}
                   branchUnavailable={sandboxBranchUnavailable}
                   disabled={promptControlsDisabled}
-                  sandboxProviderName={sandboxProviderName}
                   onChange={setWorkspaceMode}
                 />
                 {demoRecordingExperimentEnabled ? (

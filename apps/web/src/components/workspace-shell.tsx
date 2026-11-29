@@ -57,7 +57,7 @@ export function WorkspaceShell({
   const threads = useQuery(api.threads.listForSidebar, isAuthenticated ? {} : "skip");
   const removeProjectWithSandbox = useAction(api.projectActions.removeWithSandbox);
   const pathname = useRouterState({ select: (state) => state.location.pathname });
-  const [draft, setDraft] = useState<RepositoryDraft & { pathname?: string }>({ provider: "daytona" });
+  const [draft, setDraft] = useState<RepositoryDraft & { pathname?: string }>({});
   if (draft.pathname !== undefined && draft.pathname !== pathname) {
     setDraft({ ...draft, pathname: undefined });
   }
@@ -73,11 +73,9 @@ export function WorkspaceShell({
   }, []);
   const repositoryDraft = useMemo<RepositoryDraftControls>(() => ({
     repository: draft.repository,
-    provider: draft.provider,
     addRepository,
     closeDraft,
-    setProvider: (provider) => setDraft((current) => ({ ...current, provider })),
-  }), [addRepository, closeDraft, draft.provider, draft.repository]);
+  }), [addRepository, closeDraft, draft.repository]);
 
   const projectToDelete = useMemo(
     () => projects?.find((p) => p.projectId === projectIdToDelete),

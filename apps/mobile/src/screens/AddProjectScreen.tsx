@@ -1,9 +1,4 @@
 import type { NativeStackScreenProps } from "@react-navigation/native-stack";
-import {
-  sandboxProviderLabel,
-  sandboxProviders,
-  type SandboxProvider,
-} from "@autopr/config/sandbox-providers";
 import { Effect } from "effect";
 import * as WebBrowser from "expo-web-browser";
 import { Check, GitBranch, GitFork, Lock, Search, X } from "lucide-react-native";
@@ -88,7 +83,6 @@ export function AddProjectScreen({ navigation }: Props) {
   const [search, setSearch] = useState("");
   const [repository, setRepository] = useState<GitHubRepository | null>(null);
   const [branch, setBranch] = useState<string | null>(null);
-  const [sandboxProvider, setSandboxProvider] = useState<SandboxProvider>("daytona");
 
   const repositories = useWebQuery(
     ["github", "repositories"],
@@ -105,7 +99,7 @@ export function AddProjectScreen({ navigation }: Props) {
   const create = useWebMutation(
     () => {
       if (!repository || !branch) return Effect.fail(new InvalidInput({ message: "Choose a repository and branch." }));
-      return WebApi.use((api) => api.post("/api/projects/from-github", { repository, branch, sandboxProvider }, CreatedProject));
+      return WebApi.use((api) => api.post("/api/projects/from-github", { repository, branch }, CreatedProject));
     },
     {
       onSuccess: (result) => navigation.replace("Project", {
@@ -265,31 +259,6 @@ export function AddProjectScreen({ navigation }: Props) {
             </ScrollView>
           )}
 
-          <View style={styles.runtimeField}>
-            <Text style={[styles.runtimeLabel, { color: theme.muted }]}>RUNTIME</Text>
-            <View style={[styles.runtimeOptions, { borderColor: theme.line, backgroundColor: theme.line }]}>
-              {sandboxProviders.map((provider) => {
-                const active = sandboxProvider === provider;
-                return (
-                  <Pressable
-                    accessibilityRole="button"
-                    accessibilityState={{ selected: active }}
-                    key={provider}
-                    onPress={() => setSandboxProvider(provider)}
-                    style={[
-                      styles.runtimeOption,
-                      { backgroundColor: active ? theme.accent : theme.screen },
-                    ]}
-                  >
-                    <Text style={[styles.runtimeText, { color: active ? theme.accentInk : theme.muted }]}>
-                      {sandboxProviderLabel(provider)}
-                    </Text>
-                  </Pressable>
-                );
-              })}
-            </View>
-          </View>
-
           {create.error ? <ErrorNotice message={create.error.message} /> : null}
           <PrimaryButton
             disabled={!branch}
@@ -370,9 +339,4 @@ const styles = StyleSheet.create({
     justifyContent: "center",
   },
   branchText: { fontFamily: "DMSans_500Medium", fontSize: 12 },
-  runtimeField: { gap: 6 },
-  runtimeLabel: { fontFamily: "monospace", fontSize: 10, letterSpacing: 1.4 },
-  runtimeOptions: { borderWidth: 1, flexDirection: "row", flexWrap: "wrap", gap: 1 },
-  runtimeOption: { width: "30%", flexGrow: 1, height: 36, alignItems: "center", justifyContent: "center" },
-  runtimeText: { fontFamily: "monospace", fontSize: 11, letterSpacing: 1 },
 });

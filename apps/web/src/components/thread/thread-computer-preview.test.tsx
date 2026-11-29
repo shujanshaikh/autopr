@@ -21,24 +21,16 @@ vi.mock("@autopr/backend/convex/_generated/api", () => ({
   } },
 }));
 
-vi.mock("./daytona-desktop-view", () => ({
-  DaytonaDesktopView: ({
-    websocketUrl,
-    connectionRevision,
-    onReconnectRequired,
-  }: {
-    websocketUrl?: string;
-    connectionRevision?: number;
-    onReconnectRequired?: (reason: "credentials" | "stream", failedRevision: number) => void;
-  }) => (
-    <div data-testid="desktop-view">
-      {websocketUrl}:{connectionRevision}
-      <button type="button" onClick={() => onReconnectRequired?.("stream", connectionRevision ?? 0)}>Simulate VNC disconnect</button>
-    </div>
+vi.mock("./sandbox-desktop-view", () => ({
+  SandboxDesktopView: ({ url, interactive }: { url?: string; interactive?: boolean }) => (
+    <div data-testid="desktop-view">{url ?? "no stream"}{interactive === false ? ":view-only" : ""}</div>
   ),
 }));
 
+import { desktopStreamUrl } from "./sandbox-desktop";
 import { ThreadComputerPreview } from "./thread-computer-preview";
+
+const STREAM = "https://box-1-desktop.on.boat.dev/stream.html?hostId=1#token=secret";
 
 function deferred<T>() {
   let resolve!: (value: T) => void;
@@ -48,37 +40,24 @@ function deferred<T>() {
   return { promise, resolve };
 }
 
-function renderActivePreview(
-  projectId = "project-1",
-  activityKey = "computer-1",
-) {
+function renderActivePreview(projectId = "project-1", activityKey = "computer-1") {
   const rendered = render(<ThreadComputerPreview projectId={projectId} threadId="thread-1" />);
-  rendered.rerender(
-    <ThreadComputerPreview projectId={projectId} threadId="thread-1" activityKey={activityKey} />,
-  );
+  rendered.rerender(<ThreadComputerPreview projectId={projectId} threadId="thread-1" activityKey={activityKey} />);
   return rendered;
 }
 
 beforeEach(() => {
-  vi.stubGlobal("ResizeObserver", class {
-    observe() {}
-    disconnect() {}
-  });
-  mocks.getDesktopPreview.mockResolvedValue({
-    websocketUrl: "wss://desktop.example.test",
-    expiresInSeconds: 600,
-  });
+  mocks.getDesktopPreview.mockResolvedValue({ url: STREAM });
   mocks.refreshDesktopActivity.mockResolvedValue(null);
 });
 
 afterEach(() => {
   cleanup();
   vi.clearAllMocks();
-  vi.unstubAllGlobals();
 });
 
 describe("ThreadComputerPreview", () => {
-  it("does not request or mount a desktop without current CUA activity", async () => {
+  it("does not request or mount a desktop without current computer activity", async () => {
     const { rerender } = render(
       <ThreadComputerPreview projectId="project-1" threadId="thread-1" activityKey="historical-run" />,
     );
@@ -89,26 +68,14 @@ describe("ThreadComputerPreview", () => {
     rerender(<ThreadComputerPreview projectId="project-1" threadId="thread-1" activityKey="run-1" />);
     expect(await screen.findByRole("complementary", { name: "Live computer preview" })).toBeTruthy();
     await waitFor(() => expect(mocks.getDesktopPreview).toHaveBeenCalledOnce());
-
-    rerender(<ThreadComputerPreview projectId="project-1" threadId="thread-1" />);
-    expect(screen.getByRole("complementary", { name: "Live computer preview" })).toBeTruthy();
-
-    fireEvent.click(screen.getByRole("button", { name: "Close desktop preview" }));
-    expect(screen.queryByRole("complementary", { name: "Live computer preview" })).toBeNull();
   });
 
-  it("opens on CUA activity, stays dismissed for that run, and reopens for the next run", async () => {
+  it("shows a view-only stream, stays dismissed for that run, and reopens for the next run", async () => {
     const { rerender } = renderActivePreview("project-1", "run-1");
 
-    const preview = await screen.findByRole("complementary", { name: "Live computer preview" });
-    const closeButton = screen.getByRole("button", { name: "Close desktop preview" });
-    expect(preview.className).toContain("rounded-md");
-    expect(screen.queryByRole("button", { name: "Move desktop preview" })).toBeNull();
-    expect(screen.getByTestId("desktop-view").parentElement?.contains(closeButton)).toBe(true);
-    await waitFor(() => expect(mocks.getDesktopPreview).toHaveBeenCalledWith({ projectId: "project-1", threadId: "thread-1" }));
-    expect(await screen.findByText("wss://desktop.example.test:1")).toBeTruthy();
+    expect(await screen.findByText(`${STREAM}:view-only`)).toBeTruthy();
+    expect(mocks.getDesktopPreview).toHaveBeenCalledWith({ projectId: "project-1", threadId: "thread-1" });
 
-    rerender(<ThreadComputerPreview projectId="project-1" threadId="thread-1" activityKey="run-1" />);
     fireEvent.click(screen.getByRole("button", { name: "Close desktop preview" }));
     expect(screen.queryByRole("complementary", { name: "Live computer preview" })).toBeNull();
 
@@ -119,117 +86,35 @@ describe("ThreadComputerPreview", () => {
     expect(await screen.findByRole("complementary", { name: "Live computer preview" })).toBeTruthy();
   });
 
-  it("scopes pending preview credentials to the project that requested them", async () => {
-    const projectOne = deferred<{ websocketUrl: string; expiresInSeconds: number }>();
-    const projectTwo = deferred<{ websocketUrl: string; expiresInSeconds: number }>();
+  it("keeps each project's pending stream to itself", async () => {
+    const projectOne = deferred<{ url: string }>();
     mocks.getDesktopPreview.mockImplementation(({ projectId }: { projectId: string }) =>
-      projectId === "project-1" ? projectOne.promise : projectTwo.promise
-    );
+      projectId === "project-1" ? projectOne.promise : Promise.resolve({ url: `${STREAM}&project=2` }));
     const { rerender } = renderActivePreview("project-1", "computer-1");
     await waitFor(() => expect(mocks.getDesktopPreview).toHaveBeenCalledWith({ projectId: "project-1", threadId: "thread-1" }));
 
     rerender(<ThreadComputerPreview projectId="project-2" threadId="thread-1" activityKey="computer-2" />);
-    await waitFor(() => expect(mocks.getDesktopPreview).toHaveBeenCalledWith({ projectId: "project-2", threadId: "thread-1" }));
-    await act(async () => {
-      projectTwo.resolve({ websocketUrl: "wss://project-2.test", expiresInSeconds: 600 });
-      await projectTwo.promise;
-    });
-    expect(await screen.findByText("wss://project-2.test:1")).toBeTruthy();
-
-    await act(async () => {
-      projectOne.resolve({ websocketUrl: "wss://project-1.test", expiresInSeconds: 600 });
-      await projectOne.promise;
-    });
-    expect(screen.queryByText("wss://project-1.test:1")).toBeNull();
-    expect(screen.getByText("wss://project-2.test:1")).toBeTruthy();
+    expect(await screen.findByText(`${STREAM}&project=2:view-only`)).toBeTruthy();
+    await act(async () => projectOne.resolve({ url: `${STREAM}&project=1` }));
+    expect(screen.queryByText(`${STREAM}&project=1:view-only`)).toBeNull();
   });
 
-  it("clears expired credentials when their refresh fails", async () => {
-    mocks.getDesktopPreview
-      .mockResolvedValueOnce({
-        websocketUrl: "wss://expired.test",
-        expiresInSeconds: 0,
-      })
-      .mockRejectedValueOnce(new Error("Preview refresh failed"));
-
+  it("explains a failed open and retries on request", async () => {
+    mocks.getDesktopPreview.mockRejectedValueOnce(new Error("Boat did not prepare the desktop stream in time."));
     renderActivePreview();
 
-    expect(await screen.findByText("Preview refresh failed")).toBeTruthy();
-    expect(screen.queryByText("wss://expired.test:1")).toBeNull();
-    expect(screen.getByRole("button", { name: "Retry" })).toBeTruthy();
-  });
-
-  it("replaces the signed WebSocket URL when noVNC requests reconnection", async () => {
-    mocks.getDesktopPreview
-      .mockResolvedValueOnce({
-        websocketUrl: "wss://desktop-first.test",
-        expiresInSeconds: 3_600,
-      })
-      .mockResolvedValueOnce({
-        websocketUrl: "wss://desktop-renewed.test",
-        expiresInSeconds: 3_600,
-      });
-
-    renderActivePreview();
-
-    expect(await screen.findByText("wss://desktop-first.test:1")).toBeTruthy();
-    fireEvent.click(screen.getByRole("button", { name: "Simulate VNC disconnect" }));
-
-    expect(await screen.findByText("wss://desktop-renewed.test:2")).toBeTruthy();
+    expect(await screen.findByText("Boat did not prepare the desktop stream in time.")).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: "Retry" }));
+    expect(await screen.findByText(`${STREAM}:view-only`)).toBeTruthy();
     expect(mocks.getDesktopPreview).toHaveBeenCalledTimes(2);
-    expect(mocks.getDesktopPreview).toHaveBeenLastCalledWith({
-      projectId: "project-1",
-      threadId: "thread-1",
-      recoverStream: true,
-    });
   });
 
-  it("keeps rebuilding an RFB connection instead of permanently exhausting recovery", async () => {
-    renderActivePreview();
-
-    expect(await screen.findByText("wss://desktop.example.test:1")).toBeTruthy();
-    fireEvent.click(screen.getByRole("button", { name: "Simulate VNC disconnect" }));
-    expect(await screen.findByText("wss://desktop.example.test:2")).toBeTruthy();
-    fireEvent.click(screen.getByRole("button", { name: "Simulate VNC disconnect" }));
-    expect(await screen.findByText("wss://desktop.example.test:3")).toBeTruthy();
-    fireEvent.click(screen.getByRole("button", { name: "Simulate VNC disconnect" }));
-
-    expect(await screen.findByText("wss://desktop.example.test:4")).toBeTruthy();
-    expect(screen.queryByText(/desktop stream could not be restored/i)).toBeNull();
-    expect(mocks.getDesktopPreview).toHaveBeenCalledTimes(4);
-  });
-
-  it("keeps the current route mounted through a transient recovery failure", async () => {
-    mocks.getDesktopPreview
-      .mockResolvedValueOnce({
-        websocketUrl: "wss://desktop-disconnected.test",
-        expiresInSeconds: 3_600,
-      })
-      .mockRejectedValueOnce(new Error("Desktop services are unavailable"))
-      .mockResolvedValueOnce({
-        websocketUrl: "wss://desktop-restored.test",
-        expiresInSeconds: 3_600,
-      });
-
-    renderActivePreview();
-
-    expect(await screen.findByText("wss://desktop-disconnected.test:1")).toBeTruthy();
-    fireEvent.click(screen.getByRole("button", { name: "Simulate VNC disconnect" }));
-    await waitFor(() => expect(mocks.getDesktopPreview).toHaveBeenCalledTimes(2));
-
-    expect(screen.getByText("wss://desktop-disconnected.test:1")).toBeTruthy();
-    expect(screen.queryByText("Desktop services are unavailable")).toBeNull();
-
-    fireEvent.click(screen.getByRole("button", { name: "Simulate VNC disconnect" }));
-    expect(await screen.findByText("wss://desktop-restored.test:2")).toBeTruthy();
-  });
-
-  it("refreshes sandbox activity without rotating healthy noVNC credentials", async () => {
+  it("keeps the sandbox awake while the stream is open without asking for a new stream", async () => {
     const intervalSpy = vi.spyOn(window, "setInterval");
     renderActivePreview();
 
-    expect(await screen.findByText("wss://desktop.example.test:1")).toBeTruthy();
-    const heartbeat = intervalSpy.mock.calls.at(-1)?.[0];
+    expect(await screen.findByText(`${STREAM}:view-only`)).toBeTruthy();
+    const heartbeat = intervalSpy.mock.calls.find(([, delay]) => delay === 60_000)?.[0];
     if (typeof heartbeat !== "function") throw new Error("desktop heartbeat is missing");
 
     await act(async () => {
@@ -240,5 +125,15 @@ describe("ThreadComputerPreview", () => {
     expect(mocks.refreshDesktopActivity).toHaveBeenCalledExactlyOnceWith({ projectId: "project-1", threadId: "thread-1" });
     expect(mocks.getDesktopPreview).toHaveBeenCalledOnce();
     intervalSpy.mockRestore();
+  });
+});
+
+describe("desktopStreamUrl", () => {
+  it("embeds Boat's stream without its overlay, in the app's theme, and keeps the token fragment", () => {
+    const url = new URL(desktopStreamUrl(`${STREAM.replace("#", "&theme=light#")}`, "dark"));
+    expect(url.searchParams.get("overlay")).toBe("0");
+    expect(url.searchParams.get("theme")).toBe("dark");
+    expect(url.searchParams.get("hostId")).toBe("1");
+    expect(url.hash).toBe("#token=secret");
   });
 });

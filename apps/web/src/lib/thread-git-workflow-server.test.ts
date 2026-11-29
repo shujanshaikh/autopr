@@ -79,7 +79,6 @@ const thread = {
   worktreePath: "/home/widget",
   headSha: "abc123",
   sandboxId: "sandbox-1",
-  sandboxProvider: "daytona",
 } as Doc<"threads">;
 
 const operation = {
@@ -96,7 +95,7 @@ function sandboxOnBranch(branch: string, porcelain = "", sandboxId = "sandbox-1"
       stdout: command === "git branch --show-current" ? `${branch}\n` : command === "git rev-parse HEAD" ? "abc\n" : porcelain,
     }),
   } as unknown as SdkSandboxHandle;
-  const sandbox = { provider: "daytona", id: sandboxId } as SandboxHandle;
+  const sandbox = { id: sandboxId } as SandboxHandle;
   return Layer.mock(Sandboxes)({
     connect: (options) => Effect.sync(() => {
       assert.strictEqual(options.sandboxId, sandboxId);
@@ -123,7 +122,7 @@ const runCommit = runThreadGitWorkflow({
   request: new Request("http://autopr.test/api/project/project-1/thread/thread-1", { method: "POST" }),
   project,
   thread,
-  sandbox: { sandboxId: "sandbox-1", sandboxProvider: "daytona" },
+  sandbox: { sandboxId: "sandbox-1" },
   input: { operationId: "operation-1", action: "commit" },
 }).pipe(
   Effect.provideService(HttpServerRequest.HttpServerRequest, request),
@@ -214,7 +213,6 @@ describe("publishAutomaticTurn", () => {
       ...project,
       sandboxStatus,
       sandboxId: "sandbox-1",
-      sandboxProvider: "daytona",
     }),
     "threads:reserveThreadSandbox": () => null,
     "threads:endGitMutation": () => null,
@@ -311,7 +309,7 @@ const runCreatePr = (uploadScreenshots: () => unknown) => {
     run: async (command: string) => ({ exitCode: 0, stdout: command.startsWith("git rev-list --count") ? "1\n" : "" }),
     files: { write: async () => undefined, remove: async () => undefined },
   } as unknown as SdkSandboxHandle;
-  const sandbox = { provider: "daytona", id: "sandbox-1" } as SandboxHandle;
+  const sandbox = { id: "sandbox-1" } as SandboxHandle;
   const layer = Layer.mergeAll(
     convex.layer,
     Layer.mock(Sandboxes)({ connect: () => Effect.succeed({ sandbox, sdk }) }),
@@ -336,7 +334,7 @@ const runCreatePr = (uploadScreenshots: () => unknown) => {
       request: new Request("http://autopr.test/api/project/project-1/thread/thread-1", { method: "POST" }),
       project,
       thread,
-      sandbox: { sandboxId: "sandbox-1", sandboxProvider: "daytona" },
+      sandbox: { sandboxId: "sandbox-1" },
       input: { operationId: "operation-1", action: "create_pr" },
     });
     return { status: response.status, bodies, calls: convex.calls };

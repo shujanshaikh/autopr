@@ -5,6 +5,7 @@ import type { AgentToolName } from "@autopr/shared/agent-contract";
 import { TrimmedText } from "../internal/schema";
 import type { SandboxError } from "../sandbox/errors";
 import { runSandboxCommand } from "../sandbox/execute";
+import { keepSandboxAwake } from "../sandbox/keep-awake";
 import type { SandboxSession } from "../sandbox/handle";
 import { Sandboxes } from "../sandbox/sandboxes";
 import { sdkCall } from "../sandbox/sdk-attach";
@@ -38,8 +39,7 @@ export class SubAgentError extends Schema.TaggedError<SubAgentError>()("SubAgent
 
 export type SubAgentChanges =
   | { readonly status: "applied"; readonly files: ReadonlyArray<string> }
-  | { readonly status: "conflict"; readonly files: ReadonlyArray<string>; readonly patch: string; readonly output: string }
-  | { readonly status: "shared" };
+  | { readonly status: "conflict"; readonly files: ReadonlyArray<string>; readonly patch: string; readonly output: string };
 
 export interface SubAgentRunResult {
   output: string;
@@ -86,26 +86,17 @@ export const runOnForkedMachine = Effect.fn("runOnForkedMachine")(function* (
   run: (session: SandboxSession) => Effect.Effect<SubAgentRunResult, SubAgentError>,
 ) {
   const sandboxes = yield* Sandboxes;
-  const forked = yield* Effect.acquireRelease(
-    sandboxes.fork({ provider: parent.provider, sandboxId: parent.sandbox.id }).pipe(
-      Effect.mapError(onMachine("Could not fork the parent machine")),
+  const machine = yield* Effect.acquireRelease(
+    sandboxes.fork(parent.sandbox.id).pipe(Effect.mapError(onMachine("Could not fork the parent machine"))),
+    (machine) => sandboxes.delete(machine.id).pipe(
+      Effect.tapCause((cause) => Effect.logWarning("Could not delete the sub-agent machine.", cause)),
+      Effect.ignore,
     ),
-    Option.match({
-      onNone: () => Effect.void,
-      onSome: (machine) => sandboxes.delete({ provider: machine.provider, sandboxId: machine.id }).pipe(
-        Effect.tapCause((cause) => Effect.logWarning("Could not delete the sub-agent machine.", cause)),
-        Effect.ignore,
-      ),
-    }),
   );
-  if (Option.isNone(forked)) {
-    const result = yield* run(parent);
-    return { ...result, changes: { status: "shared" } } satisfies SubAgentRunResult;
-  }
 
-  const machine = forked.value;
+  yield* keepSandboxAwake(machine);
   const sdk = yield* machine.attach.pipe(Effect.mapError(onMachine("Could not connect to the sub-agent machine")));
-  const session: SandboxSession = { provider: machine.provider, sandbox: machine, sdk, workDir: parent.workDir };
+  const session: SandboxSession = { sandbox: machine, sdk, workDir: parent.workDir };
   const [head] = lines(yield* git(session, "Could not check out a clean workspace", RESET_COMMAND));
   if (!head) return yield* new SubAgentError({ message: "Could not read the workspace HEAD." });
 
@@ -115,10 +106,10 @@ export const runOnForkedMachine = Effect.fn("runOnForkedMachine")(function* (
   const files = lines(yield* git(session, "Could not collect the sub-agent's changes", diffCommand(head, patch)));
   if (files.length === 0) return { ...result, changes: { status: "applied", files } } satisfies SubAgentRunResult;
 
-  const bytes = yield* sdkCall(machine.provider, machine.id, () => sdk.files.read(patch, { as: "bytes" })).pipe(
+  const bytes = yield* sdkCall(machine.id, () => sdk.files.read(patch, { as: "bytes" })).pipe(
     Effect.mapError(onMachine("Could not read the sub-agent's patch")),
   );
-  yield* sdkCall(parent.provider, parent.sandbox.id, () => parent.sdk.files.write(patch, bytes)).pipe(
+  yield* sdkCall(parent.sandbox.id, () => parent.sdk.files.write(patch, bytes)).pipe(
     Effect.mapError(onMachine("Could not copy the sub-agent's patch")),
   );
   const applied = yield* runSandboxCommand(parent, applyCommand(patch)).pipe(
@@ -133,9 +124,6 @@ export const runOnForkedMachine = Effect.fn("runOnForkedMachine")(function* (
 
 function describeChanges(changes: SubAgentChanges | undefined) {
   if (!changes) return undefined;
-  if (changes.status === "shared") {
-    return "This sandbox provider cannot fork machines, so the sub-agent edited your workspace directly. Check git diff before relying on it.";
-  }
   if (changes.status === "conflict") {
     return [
       `The sub-agent's changes did not apply cleanly to your workspace. Files: ${changes.files.join(", ")}.`,

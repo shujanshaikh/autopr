@@ -40,22 +40,21 @@ Channel both "measure twice, cut once" and "yagni". Fight scope creep. Try to ho
 
 Web and mobile subscribe to Convex for the live read model: projects, threads, messages, sandbox state, and git status. Starting a turn hits a TanStack Start API route. That route persists the messages, issues a short-lived _persistence grant_, and triggers a Trigger.dev _task_. The client then consumes the task's indexed stream and can reconnect from the last chunk.
 
-The task starts the turn through `apps/web/src/lib/agent-turn.ts`, which calls `prepareAgentRun` from `@autopr/agent` to prepare the sandbox, tools, and the system prompt, then leaves the model loop to Vercel AI SDK `streamText`. Codex and Grok credentials come from `@autopr/chatgpt` and `@autopr/grok`. Tools execute inside the VM: Sandbox SDK's tools (commands, file reads and edits, background processes) on every provider, plus CUA computer use on Daytona and E2B. The worker patches assistant parts back to Convex through the grant.
+The task starts the turn through `apps/web/src/lib/agent-turn.ts`, which calls `prepareAgentRun` from `@autopr/agent` to prepare the sandbox, tools, and the system prompt, then leaves the model loop to Vercel AI SDK `streamText`. Codex and Grok credentials come from `@autopr/chatgpt` and `@autopr/grok`. Every sandbox is a Boat (boat.dev) VM. Tools execute inside it: Sandbox SDK's tools (commands, file reads and edits, background processes) plus computer use, which drives the VM's own desktop with `xdotool` and screenshots. The worker patches assistant parts back to Convex through the grant.
 
-Each thread either shares the project's sandbox or owns a sandbox of its own on a feature branch, booted from a post-setup snapshot when the provider can take one. Commit, push, and pull request are a phased git workflow. Long threads compact with a conversation checkpoint so the model keeps a tail plus a summary.
+Each thread either shares the project's sandbox or owns a sandbox of its own on a feature branch, booted from a Boat saved snapshot taken after the repository's setup script ran. Commit, push, and pull request are a phased git workflow. Long threads compact with a conversation checkpoint so the model keeps a tail plus a summary.
 
 ## Where code lives
 
-- `apps/web` - TanStack Start UI, WorkOS AuthKit, GitHub/OAuth cookie routes, and the Trigger.dev agent tasks. Vite + React. Put HTTP here only when Convex cannot: Trigger.dev, provider cookies, or signed sandbox previews.
+- `apps/web` - TanStack Start UI, WorkOS AuthKit, GitHub/OAuth cookie routes, and the Trigger.dev agent tasks. Vite + React. Put HTTP here only when Convex cannot: Trigger.dev or provider cookies.
 - `apps/mobile` - Expo/React Native client on the same Convex deployment. Auth code exchange goes through the web app. No remote desktop.
 - `packages/backend` - Convex schema, queries, mutations, and actions. Source of truth for projects, threads, messages, and sandbox cost. Prefer a Convex function over a new HTTP route.
-- `packages/agent` - Sandbox providers and lifecycle, coding tools, step controller, and `prepareAgentRun`. No model runtime here. Backend and web use its sandbox module for provider lifecycle.
+- `packages/agent` - Boat sandbox lifecycle, desktop and computer use, coding tools, step controller, and `prepareAgentRun`. No model runtime here. Backend and web use its sandbox module for sandbox lifecycle.
 - `packages/chatgpt` - Login with ChatGPT, Codex transport, and the AI SDK provider. Keep tokens on the server.
 - `packages/grok` - xAI device/OAuth and the Grok AI SDK provider.
 - `packages/ui` - Shared shadcn primitives and tokens. App-specific UI stays in `apps/web`.
-- `packages/config` - Shared tsconfig and the sandbox provider list.
+- `packages/config` - Shared tsconfig.
 - `packages/shared` - Pure code web and mobile both run: the agent's output contract, tool-part mapping, message merging, diff entries, `.env` parsing. No Node, React, or Convex imports. Domain rules Convex also enforces live in `packages/backend/convex/lib` instead.
-- `infra/daytona/autopr` - The `autopr-cua` snapshot: Ubuntu desktop, CUA computer-server, ttyd. Rebuild the snapshot when this directory changes. Do not mutate it at runtime.
 
 ## Taste
 

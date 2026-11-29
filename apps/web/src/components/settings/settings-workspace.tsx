@@ -80,7 +80,7 @@ const SETTINGS_TABS = [
     label: "Usage & billing",
     group: "Workspace",
     description: "Sandbox usage and what it costs.",
-    keywords: "costs spend e2b daytona",
+    keywords: "costs spend boat sandbox",
     icon: Receipt,
   },
 ] as const satisfies readonly SettingsTabDefinition[];

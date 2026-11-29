@@ -14,7 +14,7 @@ export interface SandboxCommandResult {
   timeout?: number;
 }
 
-const ENV_NAME_PATTERN = /^[A-Za-z_][A-Za-z0-9_]*$/;
+export const ENV_NAME_PATTERN = /^[A-Za-z_][A-Za-z0-9_]*$/;
 
 export function prependEnvExports(command: string, env?: Record<string, string>): string | undefined {
   const entries = Object.entries(env ?? {});
@@ -29,7 +29,7 @@ export const runSandboxCommand = Effect.fnUntraced(function* (
   options: { cwd?: string; timeoutSeconds?: number; env?: Record<string, string> } = {},
 ) {
   const refuse = (message: string) =>
-    new SandboxError({ provider: session.provider, sandboxId: session.sandbox.id, reason: new SandboxRefused({ message }) });
+    new SandboxError({ sandboxId: session.sandbox.id, reason: new SandboxRefused({ message }) });
   const timeout = options.timeoutSeconds;
   if (timeout !== undefined && (!Number.isFinite(timeout) || timeout < 1)) {
     return yield* refuse(`Invalid command timeout: ${timeout}`);
@@ -41,7 +41,7 @@ export const runSandboxCommand = Effect.fnUntraced(function* (
     return yield* refuse(`Invalid environment variable name: ${invalid}`);
   }
 
-  const result = yield* sdkCall(session.provider, session.sandbox.id, () => session.sdk.run(prepared, {
+  const result = yield* sdkCall(session.sandbox.id, () => session.sdk.run(prepared, {
     cwd: options.cwd ?? session.workDir,
     timeoutMs: requestedTimeout === undefined ? undefined : requestedTimeout * 1_000,
     maxOutputBytes: 16 * 1024 * 1024,
