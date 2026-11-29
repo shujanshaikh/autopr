@@ -134,9 +134,7 @@ export class ThreadWorkspaces extends Context.Service<ThreadWorkspaces, {
       const worktreePath = yield* repositoryPath(project);
       const baseBranch = resolveThreadBaseBranch(thread, project);
       if (!baseBranch) return yield* new ClientError({ code: "THREAD_BASE_BRANCH_UNKNOWN" });
-      const featureBranch = thread.featureBranch
-        ?? (thread.workspaceMode === "checkout" ? thread.pullRequestBranch : undefined)
-        ?? createThreadFeatureBranch(thread.title, thread.threadId);
+      const featureBranch = thread.featureBranch ?? thread.pullRequestBranch ?? createThreadFeatureBranch(thread.title, thread.threadId);
 
       const attemptId = `machine:${(yield* Clock.currentTimeMillis).toString(36)}:${crypto.randomUUID()}`;
       const reservation = yield* runMutation(internal.threads.reserveWorktreeInternal, {

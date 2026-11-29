@@ -146,6 +146,13 @@ describe("thread machine provisioning", () => {
     expect(mutationArgs(ctx, "threads:reserveWorktreeInternal")).toMatchObject({ featureBranch: "autopr/fix-login" });
   }));
 
+  it.effect("keeps a shared-machine thread from before workspace modes on its pull request's branch", () => Effect.gen(function* () {
+    const create = vi.fn(() => Effect.succeed(machineHandle));
+    const { layer } = setup(ok, { workspaceMode: undefined, worktreeStatus: undefined, pullRequestBranch: "autopr/old-pr" }, { sandboxes: { create } });
+
+    expect(yield* provision(layer)).toMatchObject({ status: "claimed", featureBranch: "autopr/old-pr" });
+  }));
+
   it.effect("never provisions a machine for a side thread", () => Effect.gen(function* () {
     const create = vi.fn(() => Effect.succeed(machineHandle));
     const { ctx, layer } = setup(ok, { parentThreadId: "parent-1" }, { sandboxes: { create } });
