@@ -6,8 +6,8 @@
   --lp-muted: #55554f;
   --lp-faint: #8a8a83;
   --lp-line: #e2e2dc;
-  --lp-coral: #ff4f6d;
-  --lp-coral-press: #e8405d;
+  --lp-coral: #e0294d;
+  --lp-coral-press: #c81f42;
   --lp-night: #141414;
   --lp-night-ink: #f4f4f0;
   --lp-night-muted: #a3a39c;
@@ -42,8 +42,7 @@ body:has(.lp) {
   text-decoration: none;
 }
 
-.lp a:focus-visible,
-.lp [tabindex]:focus-visible {
+.lp a:focus-visible {
   outline: 2px solid var(--lp-ink);
   outline-offset: 3px;
   border-radius: 6px;
@@ -487,6 +486,10 @@ body:has(.lp) {
 
 .lp-composer:hover {
   box-shadow: inset 0 0 0 1px #555;
+}
+
+.lp .lp-composer:focus-visible {
+  outline-color: var(--lp-night-ink);
 }
 
 .lp-composer-text {
