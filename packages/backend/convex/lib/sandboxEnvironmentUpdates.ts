@@ -3,7 +3,7 @@
 import {
   isProjectEnvName,
   readSandboxEnvironment,
-  readSandboxEnvironmentVersion,
+  readSandboxEnvironmentRevision,
   Sandboxes,
   type SandboxEnvironmentValues,
   type SandboxError,
@@ -65,7 +65,7 @@ export class SandboxEnvironmentUpdates extends Context.Service<SandboxEnvironmen
     entries: ReadonlyArray<EnvironmentEntry>,
   ): Effect.Effect<{ importedCount: number }, EnvironmentUpdateFailure, ActionContext>;
   remove(authorId: string, projectId: string, envName: string): Effect.Effect<null, EnvironmentUpdateFailure, ActionContext>;
-  sync(fromSandboxId: string, to: SandboxSession, version: string): Effect.Effect<void, SandboxError>;
+  sync(fromSandboxId: string, to: SandboxSession, revision: number): Effect.Effect<void, SandboxError>;
 }>()("@autopr/backend/SandboxEnvironmentUpdates") {
   static readonly layer: Layer.Layer<SandboxEnvironmentUpdates, never, Sandboxes> =
     Layer.effect(SandboxEnvironmentUpdates, Effect.gen(function* () {
@@ -147,9 +147,9 @@ export class SandboxEnvironmentUpdates extends Context.Service<SandboxEnvironmen
       return null;
     });
 
-    const sync = Effect.fn("SandboxEnvironmentUpdates.sync")(function* (fromSandboxId: string, to: SandboxSession, version: string) {
-      if ((yield* readSandboxEnvironmentVersion(to)) === version) return;
-      yield* writeSandboxEnvironment(to, yield* readSandboxEnvironment(yield* session(fromSandboxId)), version);
+    const sync = Effect.fn("SandboxEnvironmentUpdates.sync")(function* (fromSandboxId: string, to: SandboxSession, revision: number) {
+      if ((yield* readSandboxEnvironmentRevision(to)) === revision) return;
+      yield* writeSandboxEnvironment(to, yield* readSandboxEnvironment(yield* session(fromSandboxId)), revision);
     });
 
     return SandboxEnvironmentUpdates.of({ import: importEntries, remove, sync });

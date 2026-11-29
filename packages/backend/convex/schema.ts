@@ -49,6 +49,7 @@ export default defineSchema({
     sandboxRuntimeCheckedAt: v.optional(v.number()),
     sandboxError: v.optional(v.string()),
     sandboxEnvironmentVariables: v.optional(v.array(sandboxEnvironmentVariableValidator)),
+    sandboxEnvironmentRevision: v.optional(v.number()),
     sandboxEnvironmentUpdateLock: v.optional(v.object({
       operationId: v.string(),
       expiresAt: v.number(),

@@ -23,7 +23,6 @@ import {
   type SandboxCommandFailed,
 } from "./projectSandbox";
 import { sandboxCommandText } from "./sandboxCommandOutput";
-import { sandboxEnvironmentVersion } from "./sandboxEnvironment";
 import { SandboxEnvironmentUpdates } from "./sandboxEnvironmentUpdates";
 import { autoprSandboxLabels } from "./sandboxIdentity";
 import { requireThreadMachineAvailable, threadOwnsMachine } from "./threadMachine";
@@ -128,9 +127,9 @@ export class ThreadWorkspaces extends Context.Service<ThreadWorkspaces, {
     const syncEnvironment = (project: Doc<"projects">, machine: ProjectSandbox) => {
       const projectSandboxId = project.sandboxId;
       if (!projectSandboxId) return Effect.void;
-      const version = sandboxEnvironmentVersion(project.sandboxEnvironmentVariables ?? []);
+      const revision = project.sandboxEnvironmentRevision ?? 0;
       return Effect.flatMap(connect(machine), (session) =>
-        environment.sync(projectSandboxId, { ...session, workDir: SANDBOX_HOME }, version));
+        environment.sync(projectSandboxId, { ...session, workDir: SANDBOX_HOME }, revision));
     };
 
     const provision = Effect.fn("ThreadWorkspaces.provision")(function* (key: ThreadKey) {

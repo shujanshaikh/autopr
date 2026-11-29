@@ -5,9 +5,10 @@ import { ENV_NAME_PATTERN, runSandboxCommand } from "./execute";
 import type { SandboxSession } from "./handle";
 import { SANDBOX_HOME } from "./repo-path";
 import { sdkCall } from "./sdk-attach";
-import { SANDBOX_ENV_FILE, shellQuote } from "./shell";
+import { SANDBOX_ENV_FILE, shellQuote, unloadSandboxEnv } from "./shell";
 
 const SANDBOX_ENV_VALUES = `${SANDBOX_HOME}/.autopr/env.json`;
+const SANDBOX_ENV_LOCK = `${SANDBOX_HOME}/.autopr/env.lock`;
 const PRIVATE = { mode: 0o600 };
 
 const decodeValues = Schema.decodeUnknownEffect(Schema.fromJsonString(Schema.Record(Schema.String, Schema.String)));
@@ -15,11 +16,12 @@ const decodeValues = Schema.decodeUnknownEffect(Schema.fromJsonString(Schema.Rec
 export type SandboxEnvironmentValues = Readonly<Record<string, string>>;
 
 const RESERVED_ENV_NAMES: ReadonlySet<string> = new Set([
-  "AUTOPR_ENV_VERSION", "BASHOPTS", "BASH_ENV", "BASH_VERSINFO", "CDPATH", "DISPLAY", "ENV", "EUID", "GROUPS", "HOME", "IFS",
-  "LD_LIBRARY_PATH", "LD_PRELOAD", "LOGNAME", "OLDPWD", "PATH", "PPID", "PWD", "SHELL", "SHELLOPTS", "UID", "USER", "XAUTHORITY",
+  "AUTOPR_ENV_REVISION", "BASHOPTS", "BASH_ENV", "BASH_VERSINFO", "CDPATH", "DISPLAY", "ENV", "EUID", "GCONV_PATH",
+  "GLIBC_TUNABLES", "GROUPS", "HOME", "IFS", "LOCPATH", "LOGNAME", "OLDPWD", "PATH", "PPID", "PWD", "SHELL", "SHELLOPTS",
+  "UID", "USER", "XAUTHORITY",
 ]);
 
-const RESERVED_ENV_PREFIXES = ["ASCII_", "BOAT_", "BOX_", "SANDBOX_SDK_"];
+const RESERVED_ENV_PREFIXES = ["ASCII_", "BOAT_", "BOX_", "LD_", "MALLOC_", "SANDBOX_SDK_"];
 
 export const isProjectEnvName = (name: string) => ENV_NAME_PATTERN.test(name)
   && !RESERVED_ENV_NAMES.has(name)
@@ -36,17 +38,17 @@ export const readSandboxEnvironment = Effect.fnUntraced(function* (session: Sand
   return Object.fromEntries(Object.entries(values).filter(([name]) => isProjectEnvName(name)));
 });
 
-const VERSION_LINE = /^AUTOPR_ENV_VERSION='([^']*)'$/m;
+const REVISION_LINE = /^AUTOPR_ENV_REVISION=(\d+)$/m;
 
-export const readSandboxEnvironmentVersion = Effect.fnUntraced(function* (session: SandboxSession) {
+export const readSandboxEnvironmentRevision = Effect.fnUntraced(function* (session: SandboxSession) {
   const { sdk, sandbox } = session;
-  if (!(yield* sdkCall(sandbox.id, () => sdk.files.exists(SANDBOX_ENV_FILE)))) return "";
+  if (!(yield* sdkCall(sandbox.id, () => sdk.files.exists(SANDBOX_ENV_FILE)))) return 0;
   const script = yield* sdkCall(sandbox.id, () => sdk.files.read(SANDBOX_ENV_FILE));
-  return VERSION_LINE.exec(script)?.[1] ?? "";
+  return Number(REVISION_LINE.exec(script)?.[1] ?? 0);
 });
 
-export function sandboxEnvironmentScript(values: SandboxEnvironmentValues, version = "") {
-  return `AUTOPR_ENV_VERSION=${shellQuote(version)}\n` + Object.entries(values)
+export function sandboxEnvironmentScript(values: SandboxEnvironmentValues, revision = 0) {
+  return `AUTOPR_ENV_REVISION=${Math.trunc(revision)}\n` + Object.entries(values)
     .filter(([name]) => isProjectEnvName(name))
     .sort(([left], [right]) => left.localeCompare(right))
     .map(([name, value]) => `export ${name}=${shellQuote(value)}\n`)
@@ -56,17 +58,27 @@ export function sandboxEnvironmentScript(values: SandboxEnvironmentValues, versi
 export const writeSandboxEnvironment = Effect.fnUntraced(function* (
   session: SandboxSession,
   values: SandboxEnvironmentValues,
-  version = "",
+  revision = 0,
 ) {
   const staged = `.staged-${yield* Effect.sync(() => crypto.randomUUID())}`;
   const files = [SANDBOX_ENV_VALUES, SANDBOX_ENV_FILE];
-  const install = files.map((file) => `mv -f ${shellQuote(file + staged)} ${shellQuote(file)}`).join(" && ");
+  const moves = files.map((file) => `mv -f ${shellQuote(file + staged)} ${shellQuote(file)}`).join(" && ");
   const discard = `rm -f ${files.map((file) => shellQuote(file + staged)).join(" ")}`;
+  const install = [
+    unloadSandboxEnv,
+    `exec 8>${shellQuote(SANDBOX_ENV_LOCK)}`,
+    "flock 8",
+    "current=0",
+    `if [ -r ${SANDBOX_ENV_FILE} ]; then IFS= read -r first < ${SANDBOX_ENV_FILE} || true; current="\${first#AUTOPR_ENV_REVISION=}"; fi`,
+    'case "$current" in ""|*[!0-9]*) current=0 ;; esac',
+    `if [ "$current" -gt ${Math.trunc(revision)} ]; then ${discard}; exit 0; fi`,
+    `${moves} || { ${discard}; exit 1; }`,
+  ].join("\n");
   const installed = yield* sdkCall(session.sandbox.id, () => session.sdk.files.write({
     [SANDBOX_ENV_VALUES + staged]: JSON.stringify(values),
-    [SANDBOX_ENV_FILE + staged]: sandboxEnvironmentScript(values, version),
+    [SANDBOX_ENV_FILE + staged]: sandboxEnvironmentScript(values, revision),
   }, PRIVATE)).pipe(
-    Effect.andThen(runSandboxCommand(session, `${install} || { ${discard}; exit 1; }`, { cwd: SANDBOX_HOME })),
+    Effect.andThen(runSandboxCommand(session, install, { cwd: SANDBOX_HOME })),
     Effect.onError(() => runSandboxCommand(session, discard, { cwd: SANDBOX_HOME }).pipe(Effect.ignore)),
   );
   if (installed.exitCode !== 0) {

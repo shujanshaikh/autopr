@@ -7,6 +7,7 @@ import {
   type SandboxError,
   Sandboxes,
   shellQuote,
+  unloadSandboxEnv,
 } from "@autopr/agent/sandbox";
 import { Context, Effect, Layer, Schema } from "effect";
 
@@ -40,7 +41,8 @@ export type PreviewFailure = ClientError | ConvexFailure | SandboxError | Previe
 
 const terminalShell = `cd -- "$1" 2>/dev/null || cd ~; ${loadSandboxEnv}; exec bash -l`;
 
-export const terminalCommand = `set -eu
+export const terminalCommand = `${unloadSandboxEnv}
+set -eu
 ttyd_path="$(command -v ttyd || true)"
 if [ -z "$ttyd_path" ]; then
   architecture="$(uname -m)"

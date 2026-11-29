@@ -8,7 +8,7 @@ export {
 export {
   isProjectEnvName,
   readSandboxEnvironment,
-  readSandboxEnvironmentVersion,
+  readSandboxEnvironmentRevision,
   type SandboxEnvironmentValues,
   writeSandboxEnvironment,
 } from "./environment";
@@ -36,6 +36,6 @@ export type {
 export { keepSandboxAwake } from "./keep-awake";
 export { SandboxLayer } from "./layer";
 export { Sandboxes, type SandboxConnection } from "./sandboxes";
-export { loadSandboxEnv, SANDBOX_ENV_FILE, shellQuote } from "./shell";
+export { loadSandboxEnv, SANDBOX_ENV_FILE, shellQuote, unloadSandboxEnv } from "./shell";
 export { runWorkspaceSetup, type WorkspaceSetup } from "../workspace-setup";
 export { projectRepositoryPath, SANDBOX_HOME } from "./repo-path";

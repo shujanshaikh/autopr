@@ -15,6 +15,7 @@ import {
   sandboxStatusValidator,
 } from "./lib/sandboxStatus";
 import { requireThreadMachineAvailable, setupSnapshotValidator, threadOwnsMachine } from "./lib/threadMachine";
+import { nextSandboxEnvironmentRevision } from "./lib/sandboxEnvironment";
 import { requireServer } from "./lib/serverIdentity";
 import { requireDemoAllowed } from "./lib/userSettings";
 
@@ -521,7 +522,12 @@ export const upsertSandboxEnvironmentVariablesInternal = internalMutation({
     sandboxEnvironmentVariables.push(...args.variables);
     sandboxEnvironmentVariables.sort((left, right) => left.envName.localeCompare(right.envName));
 
-    await ctx.db.patch(project._id, { sandboxEnvironmentVariables, updatedAt: Date.now() });
+    const now = Date.now();
+    await ctx.db.patch(project._id, {
+      sandboxEnvironmentVariables,
+      sandboxEnvironmentRevision: nextSandboxEnvironmentRevision(project.sandboxEnvironmentRevision, now),
+      updatedAt: now,
+    });
     return null;
   },
 });
@@ -538,7 +544,12 @@ export const removeSandboxEnvironmentVariableInternal = internalMutation({
     const sandboxEnvironmentVariables = (project.sandboxEnvironmentVariables ?? []).filter(
       (variable) => variable.envName !== args.envName,
     );
-    await ctx.db.patch(project._id, { sandboxEnvironmentVariables, updatedAt: Date.now() });
+    const now = Date.now();
+    await ctx.db.patch(project._id, {
+      sandboxEnvironmentVariables,
+      sandboxEnvironmentRevision: nextSandboxEnvironmentRevision(project.sandboxEnvironmentRevision, now),
+      updatedAt: now,
+    });
     return null;
   },
 });

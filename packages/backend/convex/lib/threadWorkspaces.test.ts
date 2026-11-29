@@ -122,12 +122,12 @@ describe("thread machine provisioning", () => {
 
   it.effect("brings a ready machine's environment to the project's current version before the turn", () => Effect.gen(function* () {
     const { layer, sync } = setup(ok, { ...machine, worktreeStatus: "ready", headSha: "abc123" }, {
-      project: { sandboxEnvironmentVariables: [{ envName: "API_KEY", updatedAt: 2 }] },
+      project: { sandboxEnvironmentVariables: [{ envName: "API_KEY", updatedAt: 2 }], sandboxEnvironmentRevision: 5 },
       sandboxes: { connect: () => Effect.succeed({ sandbox: machineHandle, sdk: {} as never }) },
     });
 
     expect(yield* provision(layer)).toMatchObject({ status: "ready" });
-    expect(sync).toHaveBeenCalledWith("sandbox-1", expect.objectContaining({ sandbox: machineHandle }), "API_KEY:2");
+    expect(sync).toHaveBeenCalledWith("sandbox-1", expect.objectContaining({ sandbox: machineHandle }), 5);
   }));
 
   it.effect("deletes the new machine and stops its cost row when the thread can no longer record it", () => Effect.gen(function* () {
@@ -152,7 +152,7 @@ describe("thread machine provisioning", () => {
 
     yield* provision(layer);
 
-    expect(sync).toHaveBeenCalledWith("sandbox-1", expect.objectContaining({ sandbox: machineHandle, workDir: "/home/user" }), "");
+    expect(sync).toHaveBeenCalledWith("sandbox-1", expect.objectContaining({ sandbox: machineHandle, workDir: "/home/user" }), 0);
   }));
 
   it.effect("fails a machine whose environment could not be brought up to date", () => Effect.gen(function* () {
@@ -183,14 +183,14 @@ describe("thread workspace resolution", () => {
 
   it.effect("brings the environment up to date before opening a thread terminal", () => Effect.gen(function* () {
     const { layer, sync } = setup(ok, { ...machine, worktreeStatus: "ready", headSha: "abc123" }, {
-      project: { sandboxEnvironmentVariables: [{ envName: "API_KEY", updatedAt: 2 }] },
+      project: { sandboxEnvironmentVariables: [{ envName: "API_KEY", updatedAt: 2 }], sandboxEnvironmentRevision: 5 },
       sandboxes: { connect: () => Effect.succeed({ sandbox: machineHandle, sdk: {} as never }) },
     });
 
     const directory = yield* ThreadWorkspaces.use((workspaces) => workspaces.terminalDirectory(key)).pipe(Effect.provide(layer));
 
     expect(directory).toBe(repository);
-    expect(sync).toHaveBeenCalledWith("sandbox-1", expect.objectContaining({ sandbox: machineHandle }), "API_KEY:2");
+    expect(sync).toHaveBeenCalledWith("sandbox-1", expect.objectContaining({ sandbox: machineHandle }), 5);
   }));
 });
 
