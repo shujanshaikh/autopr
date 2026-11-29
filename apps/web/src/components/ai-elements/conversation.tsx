@@ -13,14 +13,17 @@ import { ArrowDownIcon } from "lucide-react";
 import type { ComponentProps, ReactNode } from "react";
 import { useCallback, useMemo } from "react";
 
-export type ConversationProps = ComponentProps<typeof MessageScroller.Root>;
+export type ConversationProps = ComponentProps<typeof MessageScroller.Root> & {
+  autoScroll?: boolean;
+};
 
 export const Conversation = ({
   className,
   children,
+  autoScroll,
   ...props
 }: ConversationProps) => (
-  <MessageScroller.Provider defaultScrollPosition="end">
+  <MessageScroller.Provider autoScroll={autoScroll} defaultScrollPosition="end">
     <MessageScroller.Root
       className={cn("relative flex w-full min-h-0 min-w-0 flex-1 overflow-hidden", className)}
       {...props}

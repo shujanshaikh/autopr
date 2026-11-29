@@ -1,5 +1,13 @@
 import { api } from "@autopr/backend/convex/_generated/api";
 import { Dialog, DialogContent, DialogDescription, DialogTitle } from "@autopr/ui/components/dialog";
+import {
+  DropdownMenu,
+  DropdownMenuCheckboxItem,
+  DropdownMenuContent,
+  DropdownMenuTrigger,
+} from "@autopr/ui/components/dropdown-menu";
+import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@autopr/ui/components/select";
+import { Switch } from "@autopr/ui/components/switch";
 import { cn } from "@autopr/ui/lib/utils";
 import { useAuth } from "@workos/authkit-tanstack-react-start/client";
 import { useMutation, useQuery } from "convex/react";
@@ -10,6 +18,7 @@ import {
   FolderGit2,
   LogOut,
   Moon,
+  Pencil,
   Receipt,
   Search,
   Settings2,
@@ -24,6 +33,15 @@ import { CodexConnectPanel } from "#/components/dashboard/codex-connect-panel";
 import { GrokConnectPanel } from "#/components/dashboard/grok-connect-panel";
 import { OpenAILogo } from "#/components/icons/openai-logo";
 import { useCodexStatus, useGrokStatus } from "#/lib/model-providers";
+import { SIDEBAR_PAGE_DISPLAY } from "#/lib/sidebar-pages";
+import { useUserPreferences } from "#/lib/user-preferences";
+import {
+  orderedSidebarPages,
+  SIDEBAR_PAGES,
+  type EnterBehavior,
+  type SendBehavior,
+  type UserPreferences,
+} from "@autopr/backend/convex/lib/userPreferences";
 
 import { SettingsBilling } from "./settings-billing";
 import { SettingsDrive } from "./settings-drive";
@@ -49,8 +67,8 @@ const SETTINGS_TABS = [
     id: "general",
     label: "General",
     group: "Account",
-    description: "Appearance and your account.",
-    keywords: "theme dark light appearance account sign out profile",
+    description: "Appearance, interface, input, and your account.",
+    keywords: "theme dark light appearance interface sidebar pages scroll input enter keyboard queue interrupt newline account sign out profile",
     icon: Settings2,
   },
   {
@@ -292,6 +310,8 @@ function GeneralSettings() {
         </SettingsRow>
       </SettingsSection>
 
+      <InterfaceAndInputSettings />
+
       <SettingsSection title="Account">
         <SettingsRow label={displayName || "Signed in"} description={user?.email ?? "Your WorkOS account."} />
         <SettingsRow label="Sign out" description="End your session on this device.">
@@ -306,6 +326,148 @@ function GeneralSettings() {
         </SettingsRow>
       </SettingsSection>
     </div>
+  );
+}
+
+const ENTER_BEHAVIOR_OPTIONS = [
+  { value: "queue", label: "Queue" },
+  { value: "interrupt", label: "Interrupt" },
+  { value: "newline", label: "Newline" },
+] as const satisfies readonly { value: EnterBehavior; label: string }[];
+
+const SEND_BEHAVIOR_OPTIONS = [
+  { value: "queue", label: "Queue" },
+  { value: "interrupt", label: "Interrupt" },
+] as const satisfies readonly { value: SendBehavior; label: string }[];
+
+function BehaviorSelect<T extends string>({
+  label,
+  value,
+  options,
+  onChange,
+}: {
+  label: string;
+  value: T;
+  options: readonly { value: T; label: string }[];
+  onChange: (value: T) => void;
+}) {
+  return (
+    <Select
+      value={value}
+      onValueChange={(next) => {
+        const option = options.find((item) => item.value === next);
+        if (option) onChange(option.value);
+      }}
+    >
+      <SelectTrigger size="sm" aria-label={label} className="h-8 w-32 border-border/80 bg-transparent text-[13px] dark:bg-transparent">
+        <SelectValue>{options.find((item) => item.value === value)?.label}</SelectValue>
+      </SelectTrigger>
+      <SelectContent align="end" alignItemWithTrigger={false}>
+        {options.map((option) => (
+          <SelectItem key={option.value} value={option.value}>{option.label}</SelectItem>
+        ))}
+      </SelectContent>
+    </Select>
+  );
+}
+
+function InterfaceAndInputSettings() {
+  const { preferences, loaded, update } = useUserPreferences();
+  const [error, setError] = useState<string>();
+  const save = (patch: Partial<UserPreferences>) => {
+    setError(undefined);
+    update(patch).catch(() => setError("Could not save that setting. Try again."));
+  };
+  const toggleSidebarPage = (page: UserPreferences["sidebarPages"][number], shown: boolean) => {
+    const others = preferences.sidebarPages.filter((item) => item !== page);
+    save({ sidebarPages: orderedSidebarPages(shown ? [...others, page] : others) });
+  };
+
+  return (
+    <>
+      <SettingsSection title="Interface">
+        <SettingsRow label="Sidebar pages" description="Choose which pages show in the sidebar.">
+          <DropdownMenu>
+            <DropdownMenuTrigger
+              disabled={!loaded}
+              aria-label="Edit sidebar pages"
+              className="inline-flex size-8 items-center justify-center rounded-md text-muted-foreground outline-none transition-colors hover:bg-foreground/[0.05] hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring/50 disabled:opacity-50"
+            >
+              <Pencil className="size-4" aria-hidden="true" />
+            </DropdownMenuTrigger>
+            <DropdownMenuContent align="end" className="w-48">
+              {SIDEBAR_PAGES.map((page) => {
+                const { label, Icon } = SIDEBAR_PAGE_DISPLAY[page];
+                return (
+                  <DropdownMenuCheckboxItem
+                    key={page}
+                    checked={preferences.sidebarPages.includes(page)}
+                    onCheckedChange={(checked) => toggleSidebarPage(page, checked)}
+                    className="text-[13px]"
+                  >
+                    <Icon className="size-4 text-muted-foreground" aria-hidden="true" />
+                    {label}
+                  </DropdownMenuCheckboxItem>
+                );
+              })}
+            </DropdownMenuContent>
+          </DropdownMenu>
+        </SettingsRow>
+        <SettingsRow label="Pages at top" description="List sidebar pages like Pull requests above your threads.">
+          <Switch
+            aria-label="Pages at top"
+            checked={preferences.sidebarPagesAtTop}
+            disabled={!loaded}
+            onCheckedChange={(checked) => save({ sidebarPagesAtTop: checked })}
+          />
+        </SettingsRow>
+        <SettingsRow
+          label="Scroll new messages to top"
+          description="Keep your latest message at the top of the chat as the reply streams in below it."
+        >
+          <Switch
+            aria-label="Scroll new messages to top"
+            checked={preferences.scrollMessagesToTop}
+            disabled={!loaded}
+            onCheckedChange={(checked) => save({ scrollMessagesToTop: checked })}
+          />
+        </SettingsRow>
+      </SettingsSection>
+
+      <SettingsSection title="Input">
+        <SettingsRow
+          label="Enter behavior"
+          description="What pressing Enter does mid-run. Newline keeps ⌘/Ctrl+Enter and ⌥/Alt+Enter sending."
+        >
+          <BehaviorSelect
+            label="Enter behavior"
+            value={preferences.enterBehavior}
+            options={ENTER_BEHAVIOR_OPTIONS}
+            onChange={(enterBehavior) => save({ enterBehavior })}
+          />
+        </SettingsRow>
+        <SettingsRow label="⌘/Ctrl+Enter behavior" description="What pressing ⌘/Ctrl+Enter does mid-run.">
+          <BehaviorSelect
+            label="⌘/Ctrl+Enter behavior"
+            value={preferences.modEnterBehavior}
+            options={SEND_BEHAVIOR_OPTIONS}
+            onChange={(modEnterBehavior) => save({ modEnterBehavior })}
+          />
+        </SettingsRow>
+        <SettingsRow label="⌥/Alt+Enter behavior" description="What pressing ⌥/Alt+Enter does mid-run.">
+          <BehaviorSelect
+            label="⌥/Alt+Enter behavior"
+            value={preferences.altEnterBehavior}
+            options={SEND_BEHAVIOR_OPTIONS}
+            onChange={(altEnterBehavior) => save({ altEnterBehavior })}
+          />
+        </SettingsRow>
+      </SettingsSection>
+
+      {error ? (
+        <p role="alert" className="-mt-5 text-xs text-destructive">{error}</p>
+      ) : null}
+    </>
   );
 }
 

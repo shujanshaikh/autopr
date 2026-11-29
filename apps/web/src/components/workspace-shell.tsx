@@ -115,7 +115,7 @@ export function WorkspaceShell({
       replace: true,
     });
   }, [navigate]);
-  const openSettings = useCallback(() => selectSettingsTab(DEFAULT_SETTINGS_TAB), [selectSettingsTab]);
+  const openSettings = useCallback((tab?: SettingsTab) => selectSettingsTab(tab ?? DEFAULT_SETTINGS_TAB), [selectSettingsTab]);
   const closeSettings = useCallback(() => selectSettingsTab(undefined), [selectSettingsTab]);
 
   return (
