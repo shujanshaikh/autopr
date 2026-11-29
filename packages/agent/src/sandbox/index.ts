@@ -1,4 +1,4 @@
-export { BoatApi, SANDBOX_IDLE_SECONDS } from "./boat";
+export { BoatApi, SANDBOX_IDLE_SECONDS, type SandboxStreamSurface } from "./boat";
 export {
   DesktopRecording,
   getRecording,

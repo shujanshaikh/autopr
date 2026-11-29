@@ -1,0 +1,127 @@
+import type { SandboxStreamSurface } from "@autopr/agent/sandbox";
+import type { Doc } from "@autopr/backend/convex/_generated/dataModel";
+import { cn } from "@autopr/ui/lib/utils";
+import { Globe, Loader2, Maximize2, Minimize2, Monitor, RotateCw } from "lucide-react";
+import { useCallback, useEffect, useState } from "react";
+
+import { useSandboxDesktop } from "./sandbox-desktop";
+import { SandboxDesktopView } from "./sandbox-desktop-view";
+
+export type SandboxRuntimeStatus = NonNullable<Doc<"projects">["sandboxRuntimeStatus"]>;
+
+type SandboxStreamTabProps = {
+  projectId: string;
+  threadId: string;
+  surface: SandboxStreamSurface;
+  active: boolean;
+  runtimeStatus?: SandboxRuntimeStatus;
+  statusLoading: boolean;
+  statusError?: string;
+  onRefreshStatus: () => Promise<void>;
+};
+
+const SURFACE_COPY = {
+  desktop: { open: "Open desktop", fullscreen: "Desktop preview", icon: Monitor },
+  browser: { open: "Open browser", fullscreen: "Browser preview", icon: Globe },
+} satisfies Record<SandboxStreamSurface, { open: string; fullscreen: string; icon: typeof Monitor }>;
+
+export function SandboxStreamTab({ projectId, threadId, surface, active, runtimeStatus, statusLoading, statusError, onRefreshStatus }: SandboxStreamTabProps) {
+  const [fullscreen, setFullscreen] = useState(false);
+  const { desktop: stream, load, keepAlive } = useSandboxDesktop(projectId, threadId, surface);
+  const url = stream.url;
+  const error = stream.error ?? (url ? undefined : statusError);
+  const copy = SURFACE_COPY[surface];
+  const Icon = copy.icon;
+
+  const openStream = useCallback(() => {
+    void load(error !== undefined).then(onRefreshStatus);
+  }, [error, load, onRefreshStatus]);
+
+  useEffect(() => {
+    if (active && url) void load();
+  }, [active, load, url]);
+
+  useEffect(() => {
+    if (!active || !url) return;
+    return keepAlive();
+  }, [active, keepAlive, url]);
+
+  if (!active) return null;
+
+  return (
+    <>
+      {url ? (
+        <div className="flex h-10 shrink-0 items-center justify-end gap-2 border-b border-border/45 px-3">
+          <button
+            type="button"
+            onClick={() => void load(true)}
+            disabled={stream.loading}
+            className="inline-flex h-7 items-center gap-1.5 rounded-md px-2 text-xs text-muted-foreground transition-colors hover:bg-foreground/[0.05] hover:text-foreground disabled:opacity-50"
+          >
+            <RotateCw className="size-3" aria-hidden="true" />
+            Reconnect
+          </button>
+          <button
+            type="button"
+            onClick={() => setFullscreen((value) => !value)}
+            className="inline-flex h-7 items-center gap-1.5 rounded-md px-2 text-xs text-muted-foreground transition-colors hover:bg-foreground/[0.05] hover:text-foreground"
+          >
+            {fullscreen ? <Minimize2 className="size-3" aria-hidden="true" /> : <Maximize2 className="size-3" aria-hidden="true" />}
+            {fullscreen ? "Exit fullscreen" : "Fullscreen"}
+          </button>
+        </div>
+      ) : null}
+
+      {error ? (
+        <div className="mx-4 mt-4 rounded-lg border border-destructive/30 bg-destructive/[0.05] px-3 py-2 text-xs text-destructive/90" role="alert">
+          {error}
+        </div>
+      ) : null}
+
+      {!url ? (
+        <div className="flex min-h-0 flex-1 flex-col items-center justify-center gap-3 p-8">
+          <p className="text-[13px] text-muted-foreground">
+            {statusLoading
+              ? "Checking sandbox…"
+              : runtimeStatus === "stopped"
+                ? "Sandbox is stopped"
+                : runtimeStatus === "started"
+                  ? "Sandbox is awake"
+                  : "Sandbox status unknown"}
+          </p>
+          <button
+            type="button"
+            onClick={openStream}
+            disabled={stream.loading || statusLoading}
+            className="group inline-flex h-8 items-center gap-1.5 rounded-md border border-border bg-background px-3 text-[13px] font-medium text-foreground/85 transition-colors hover:bg-foreground/[0.04] hover:text-foreground disabled:cursor-wait disabled:opacity-50"
+          >
+            {stream.loading ? <Loader2 className="size-3.5 animate-spin" aria-hidden="true" /> : null}
+            <span>{runtimeStatus === "started" ? copy.open : "Wake the sandbox"}</span>
+          </button>
+        </div>
+      ) : (
+        <div className={cn("relative flex min-h-0 flex-1 flex-col overflow-hidden bg-black", fullscreen && "fixed inset-0 z-[100]")}>
+          {fullscreen ? (
+            <div className="flex h-10 shrink-0 items-center justify-between border-b border-white/10 bg-black/85 px-3">
+              <div className="flex items-center gap-2 text-xs text-white/65">
+                <Icon className="size-3.5" aria-hidden="true" />
+                {copy.fullscreen}
+              </div>
+              <button
+                type="button"
+                onClick={() => setFullscreen(false)}
+                className="inline-flex h-7 items-center gap-1.5 rounded-md bg-white/5 px-2 text-xs text-white/75 hover:bg-white/10 hover:text-white"
+              >
+                <Minimize2 className="size-3" aria-hidden="true" />
+                Exit fullscreen
+              </button>
+            </div>
+          ) : null}
+          <div className="relative min-h-0 flex-1">
+            <SandboxDesktopView key={stream.revision} url={url} surface={surface} className="absolute inset-0" />
+          </div>
+        </div>
+      )}
+    </>
+  );
+}

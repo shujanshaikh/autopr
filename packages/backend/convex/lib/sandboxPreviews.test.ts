@@ -11,26 +11,36 @@ function setup(run: (command: string) => Promise<{ exitCode: number; stdout: str
   const handle = { ...fakeHandle(), keepAlive: Effect.suspend(keepAlive), attach: Effect.succeed(sdk as never) };
   const hostPort = vi.fn((_sandboxId: string, port: number) =>
     Effect.succeed(`https://box-node-1-${port}.on.boat.dev/?_token=secret`));
-  const desktopUrl = vi.fn(() => Effect.succeed("https://box-node-1-desktop.on.boat.dev/stream.html?hostId=1#token=secret"));
-  const sandboxes = fakeSandboxes({ handle, overrides: { hostPort, desktopUrl } });
+  const streamUrl = vi.fn((_sandboxId: string, surface: string) =>
+    Effect.succeed(`https://box-node-1-${surface}.on.boat.dev/stream.html?hostId=1#token=secret`));
+  const sandboxes = fakeSandboxes({ handle, overrides: { hostPort, streamUrl } });
   sandboxes.start.mockImplementation(() => Effect.succeed(handle));
   const layer = SandboxPreviews.layer.pipe(
     Layer.provide(sandboxes.layer),
     Layer.provideMerge(actionContext(fakeActionCtx())),
   );
-  return { layer, sdk, hostPort, desktopUrl, keepAlive, start: sandboxes.start };
+  return { layer, sdk, hostPort, streamUrl, keepAlive, start: sandboxes.start };
 }
 
 const ok = async () => ({ exitCode: 0, stdout: "", stderr: "", output: "" });
 
 describe("desktop previews", () => {
   it.effect("wakes the sandbox and returns Boat's desktop stream", () => {
-    const { layer, start, desktopUrl } = setup(ok);
+    const { layer, start, streamUrl } = setup(ok);
     return Effect.gen(function* () {
-      const preview = yield* SandboxPreviews.use((previews) => previews.desktop({ sandboxId: "sandbox-1" }));
+      const preview = yield* SandboxPreviews.use((previews) => previews.stream({ sandboxId: "sandbox-1" }, "desktop"));
       expect(preview).toEqual({ url: "https://box-node-1-desktop.on.boat.dev/stream.html?hostId=1#token=secret" });
       expect(start).toHaveBeenCalledWith("sandbox-1");
-      expect(desktopUrl).toHaveBeenCalledWith("sandbox-1");
+      expect(streamUrl).toHaveBeenCalledWith("sandbox-1", "desktop");
+    }).pipe(Effect.provide(layer));
+  });
+
+  it.effect("returns Boat's browser-only stream for the browser surface", () => {
+    const { layer, streamUrl } = setup(ok);
+    return Effect.gen(function* () {
+      const preview = yield* SandboxPreviews.use((previews) => previews.stream({ sandboxId: "sandbox-1" }, "browser"));
+      expect(preview).toEqual({ url: "https://box-node-1-browser.on.boat.dev/stream.html?hostId=1#token=secret" });
+      expect(streamUrl).toHaveBeenCalledWith("sandbox-1", "browser");
     }).pipe(Effect.provide(layer));
   });
 

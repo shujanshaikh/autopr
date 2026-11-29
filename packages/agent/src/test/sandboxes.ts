@@ -52,7 +52,7 @@ export function sandboxesWithSession(
     delete: () => unsupported("delete"),
     connect: () => unsupported("connect"),
     session: () => resolve,
-    desktopUrl: () => unsupported("desktopUrl"),
+    streamUrl: () => unsupported("streamUrl"),
     hostPort: () => unsupported("hostPort"),
     usage: () => unsupported("usage"),
     ...overrides,

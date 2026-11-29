@@ -6,6 +6,7 @@ import {
   SANDBOX_HOME,
   type SandboxError,
   Sandboxes,
+  type SandboxStreamSurface,
   shellQuote,
   unloadSandboxEnv,
 } from "@autopr/agent/sandbox";
@@ -111,16 +112,16 @@ export function terminalWebsocketUrl(hostedUrl: string, workDir: string) {
 }
 
 export class SandboxPreviews extends Context.Service<SandboxPreviews, {
-  desktop(project: ProjectSandbox): Effect.Effect<DesktopPreview, PreviewFailure, ActionContext>;
+  stream(project: ProjectSandbox, surface: SandboxStreamSurface): Effect.Effect<DesktopPreview, PreviewFailure, ActionContext>;
   terminal(project: ProjectSandbox, workDir: string): Effect.Effect<TerminalPreview, PreviewFailure, ActionContext>;
   refreshActivity(project: ProjectSandbox): Effect.Effect<void, PreviewFailure, ActionContext>;
 }>()("@autopr/backend/SandboxPreviews") {
   static readonly layer: Layer.Layer<SandboxPreviews, never, Sandboxes> = Layer.effect(SandboxPreviews, Effect.gen(function* () {
     const sandboxes = yield* Sandboxes;
 
-    const desktop = Effect.fn("SandboxPreviews.desktop")(function* (project: ProjectSandbox) {
+    const stream = Effect.fn("SandboxPreviews.stream")(function* (project: ProjectSandbox, surface: SandboxStreamSurface) {
       yield* sandboxes.start(project.sandboxId);
-      return { url: yield* sandboxes.desktopUrl(project.sandboxId) } satisfies DesktopPreview;
+      return { url: yield* sandboxes.streamUrl(project.sandboxId, surface) } satisfies DesktopPreview;
     });
 
     const terminal = Effect.fn("SandboxPreviews.terminal")(function* (project: ProjectSandbox, workDir: string) {
@@ -143,6 +144,6 @@ export class SandboxPreviews extends Context.Service<SandboxPreviews, {
       yield* sandboxes.start(project.sandboxId);
     });
 
-    return SandboxPreviews.of({ desktop, terminal, refreshActivity });
+    return SandboxPreviews.of({ stream, terminal, refreshActivity });
   }));
 }

@@ -1,3 +1,4 @@
+import type { SandboxStreamSurface } from "@autopr/agent/sandbox";
 import { api } from "@autopr/backend/convex/_generated/api";
 import { useAction } from "convex/react";
 import { useCallback, useMemo, useSyncExternalStore } from "react";
@@ -22,7 +23,7 @@ export function desktopStreamUrl(url: string, theme: string | undefined) {
   return stream.toString();
 }
 
-function createDesktopSession(onIdle: () => void) {
+function createDesktopSession(surface: SandboxStreamSurface, onIdle: () => void) {
   const listeners = new Set<Listener>();
   let snapshot: DesktopSnapshot = { revision: 0, loading: false };
   let pending: Promise<void> | undefined;
@@ -50,7 +51,7 @@ function createDesktopSession(onIdle: () => void) {
           publish({ url, expiresAt: Date.now() + DESKTOP_URL_LIFETIME_MS, revision: snapshot.revision + 1, loading: false });
         })
         .catch((cause: unknown) => {
-          publish({ ...snapshot, loading: false, error: cause instanceof Error ? cause.message : "Could not open the desktop." });
+          publish({ ...snapshot, loading: false, error: cause instanceof Error ? cause.message : `Could not open the ${surface}.` });
         })
         .finally(() => {
           pending = undefined;
@@ -64,10 +65,10 @@ function createDesktopSession(onIdle: () => void) {
 const desktopSessions = new Map<string, ReturnType<typeof createDesktopSession>>();
 const activity = new Map<string, { callbacks: Set<() => Promise<unknown>>; timer: ReturnType<typeof setInterval> }>();
 
-function desktopSession(key: string) {
+function desktopSession(key: string, surface: SandboxStreamSurface) {
   const existing = desktopSessions.get(key);
   if (existing) return existing;
-  const session = createDesktopSession(() => {
+  const session = createDesktopSession(surface, () => {
     if (desktopSessions.get(key) === session) desktopSessions.delete(key);
   });
   desktopSessions.set(key, session);
@@ -99,15 +100,15 @@ export function subscribeDesktopActivity(key: string, refresh: () => Promise<unk
   };
 }
 
-export function useSandboxDesktop(projectId: string, threadId: string) {
+export function useSandboxDesktop(projectId: string, threadId: string, surface: SandboxStreamSurface = "desktop") {
   const getDesktopPreview = useAction(api.projectActions.getDesktopPreview);
   const refreshDesktopActivity = useAction(api.projectActions.refreshDesktopActivity);
   const key = `${projectId}:${threadId}`;
-  const session = useMemo(() => desktopSession(key), [key]);
+  const session = useMemo(() => desktopSession(`${key}:${surface}`, surface), [key, surface]);
   const desktop = useSyncExternalStore(session.subscribe, session.getSnapshot, session.getSnapshot);
   const load = useCallback(
-    (force = false) => session.request(() => getDesktopPreview({ projectId, threadId }), force),
-    [getDesktopPreview, projectId, session, threadId],
+    (force = false) => session.request(() => getDesktopPreview({ projectId, threadId, surface }), force),
+    [getDesktopPreview, projectId, session, surface, threadId],
   );
   const keepAlive = useCallback(
     () => subscribeDesktopActivity(key, () => refreshDesktopActivity({ projectId, threadId })),

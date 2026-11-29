@@ -114,12 +114,13 @@ export const getDesktopPreview = action({
   args: {
     projectId: v.string(),
     threadId: v.string(),
+    surface: v.optional(v.union(v.literal("desktop"), v.literal("browser"))),
   },
   returns: v.object({ url: v.string() }),
   handler: (ctx, args): Promise<DesktopPreview> => runNodeAction(ctx, Effect.gen(function* () {
     const { authorId, project } = yield* desktopSandbox(args.projectId, args.threadId, true);
     return yield* Effect.gen(function* () {
-      const preview = yield* SandboxPreviews.use((previews) => previews.desktop(project));
+      const preview = yield* SandboxPreviews.use((previews) => previews.stream(project, args.surface ?? "desktop"));
       yield* markSandboxStarted(authorId, args.projectId, args.threadId);
       return preview;
     }).pipe(reportAs("SANDBOX_DESKTOP_FAILED"));

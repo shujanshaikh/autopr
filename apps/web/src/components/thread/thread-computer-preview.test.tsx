@@ -74,7 +74,7 @@ describe("ThreadComputerPreview", () => {
     const { rerender } = renderActivePreview("project-1", "run-1");
 
     expect(await screen.findByText(`${STREAM}:view-only`)).toBeTruthy();
-    expect(mocks.getDesktopPreview).toHaveBeenCalledWith({ projectId: "project-1", threadId: "thread-1" });
+    expect(mocks.getDesktopPreview).toHaveBeenCalledWith({ projectId: "project-1", threadId: "thread-1", surface: "desktop" });
 
     fireEvent.click(screen.getByRole("button", { name: "Close desktop preview" }));
     expect(screen.queryByRole("complementary", { name: "Live computer preview" })).toBeNull();
@@ -91,7 +91,7 @@ describe("ThreadComputerPreview", () => {
     mocks.getDesktopPreview.mockImplementation(({ projectId }: { projectId: string }) =>
       projectId === "project-1" ? projectOne.promise : Promise.resolve({ url: `${STREAM}&project=2` }));
     const { rerender } = renderActivePreview("project-1", "computer-1");
-    await waitFor(() => expect(mocks.getDesktopPreview).toHaveBeenCalledWith({ projectId: "project-1", threadId: "thread-1" }));
+    await waitFor(() => expect(mocks.getDesktopPreview).toHaveBeenCalledWith({ projectId: "project-1", threadId: "thread-1", surface: "desktop" }));
 
     rerender(<ThreadComputerPreview projectId="project-2" threadId="thread-1" activityKey="computer-2" />);
     expect(await screen.findByText(`${STREAM}&project=2:view-only`)).toBeTruthy();

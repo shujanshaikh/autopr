@@ -4,11 +4,12 @@ import { Keyed } from "../internal/keyed";
 import {
   BoatApi,
   type BoatSandbox,
-  boatDesktopUrl,
+  type SandboxStreamSurface,
   boatHandle,
   boatHostPort,
   boatSandbox,
   boatState,
+  boatStreamUrl,
   boatUsage,
   createBoatSandbox,
   forkBoatSandbox,
@@ -49,7 +50,7 @@ export class Sandboxes extends Context.Service<Sandboxes, {
   delete(sandboxId: string): Effect.Effect<void, SandboxError>;
   connect(options: CreateSandboxOptions): Effect.Effect<SandboxConnection, SandboxError>;
   session(options: SandboxSessionOptions): Effect.Effect<SandboxSession, SandboxError>;
-  desktopUrl(sandboxId: string): Effect.Effect<string, SandboxError>;
+  streamUrl(sandboxId: string, surface: SandboxStreamSurface): Effect.Effect<string, SandboxError>;
   hostPort(sandboxId: string, port: number): Effect.Effect<string, SandboxError>;
   usage(sandboxId: string): Effect.Effect<SandboxUsage, SandboxError>;
 }>()("@autopr/agent/sandbox/Sandboxes") {
@@ -126,7 +127,7 @@ export class Sandboxes extends Context.Service<Sandboxes, {
       delete: (sandboxId) => api.destroy(sandboxId).pipe(Effect.ensuring(forget(sandboxId)), Effect.withSpan("Sandboxes.delete")),
       connect: (options) => connect(options).pipe(Effect.withSpan("Sandboxes.connect")),
       session: (options) => session(options).pipe(Effect.withSpan("Sandboxes.session")),
-      desktopUrl: (sandboxId) => withApi(boatDesktopUrl(sandboxId)).pipe(Effect.withSpan("Sandboxes.desktopUrl")),
+      streamUrl: (sandboxId, surface) => withApi(boatStreamUrl(sandboxId, surface)).pipe(Effect.withSpan("Sandboxes.streamUrl")),
       hostPort: (sandboxId, port) => withApi(boatHostPort(sandboxId, port)).pipe(Effect.withSpan("Sandboxes.hostPort")),
       usage: (sandboxId) => withApi(boatUsage(sandboxId)).pipe(Effect.withSpan("Sandboxes.usage")),
     });
