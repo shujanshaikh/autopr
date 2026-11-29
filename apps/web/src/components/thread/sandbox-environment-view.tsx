@@ -5,7 +5,7 @@ import { Dialog, DialogContent, DialogDescription, DialogTitle } from "@autopr/u
 import { Input } from "@autopr/ui/components/input";
 import { useAction, useQuery } from "convex/react";
 import { Eye, EyeOff, KeyRound, Plus, Trash2, X } from "lucide-react";
-import { useMemo, useState, type ClipboardEvent, type FormEvent, type ReactNode } from "react";
+import { useMemo, useRef, useState, type ClipboardEvent, type FormEvent, type ReactNode } from "react";
 
 import { hasEnvAssignmentLine, validateEnvImport } from "@autopr/shared/env-file";
 
@@ -51,7 +51,12 @@ export function SandboxEnvironmentView({ projectId, threadId, header }: { projec
     () => [...(scopeOwner?.sandboxEnvironmentVariables ?? [])].sort((left, right) => left.envName.localeCompare(right.envName)),
     [scopeOwner?.sandboxEnvironmentVariables],
   );
-  const [revealed, setRevealed] = useState<Record<string, string>>({});
+  const [revealed, setRevealed] = useState<{ name: string; value: string }>();
+  const revealRequest = useRef(0);
+  const hideRevealed = () => {
+    revealRequest.current += 1;
+    setRevealed(undefined);
+  };
   const [revealingName, setRevealingName] = useState<string>();
   const [draftVariables, setDraftVariables] = useState<DraftEnvironmentVariable[]>(() => [emptyDraftVariable()]);
   const [visibleValueIds, setVisibleValueIds] = useState<Set<string>>(() => new Set());
@@ -152,8 +157,8 @@ export function SandboxEnvironmentView({ projectId, threadId, header }: { projec
       const result = await importEnvironmentVariables({ projectId, threadId: threadScope, entries });
       setDraftVariables([emptyDraftVariable()]);
       setVisibleValueIds(new Set());
-      setRevealed({});
-      setNotice(`${plural(result.importedCount)} saved. Restart a running dev server to pick them up.`);
+      hideRevealed();
+      setNotice(`${plural(result.importedCount)} saved. They load on the next turn or terminal; processes already running keep their old environment.`);
     } catch (saveError) {
       setError(actionError(saveError, "Could not save the environment variables."));
     } finally {
@@ -162,15 +167,15 @@ export function SandboxEnvironmentView({ projectId, threadId, header }: { projec
   };
 
   const toggleReveal = async (name: string) => {
-    if (revealed[name] !== undefined) {
-      setRevealed(({ [name]: _hidden, ...rest }) => rest);
-      return;
-    }
+    const wasShown = revealed?.name === name;
+    hideRevealed();
+    if (wasShown) return;
+    const request = revealRequest.current;
     setRevealingName(name);
     setError(undefined);
     try {
       const value = await revealEnvironmentVariable({ projectId, envName: name });
-      setRevealed((current) => ({ ...current, [name]: value }));
+      if (request === revealRequest.current) setRevealed({ name, value });
     } catch (revealError) {
       setError(actionError(revealError, "Could not reveal the value."));
     } finally {
@@ -180,7 +185,7 @@ export function SandboxEnvironmentView({ projectId, threadId, header }: { projec
 
   const chooseScope = (next: Scope) => {
     setScope(next);
-    setRevealed({});
+    hideRevealed();
     setConfirmRemoveName(undefined);
     setDraftVariables([emptyDraftVariable()]);
     setError(undefined);
@@ -194,7 +199,7 @@ export function SandboxEnvironmentView({ projectId, threadId, header }: { projec
     try {
       await removeEnvironmentVariable({ projectId, threadId: threadScope, envName: name });
       setConfirmRemoveName(undefined);
-      setRevealed({});
+      hideRevealed();
       setNotice(`${name} was deleted.`);
     } catch (removeError) {
       setError(actionError(removeError, "Could not delete the variable."));
@@ -238,7 +243,7 @@ export function SandboxEnvironmentView({ projectId, threadId, header }: { projec
         ) : variables.map((variable) => {
           const removing = removingName === variable.envName;
           const confirming = confirmRemoveName === variable.envName;
-          const value = revealed[variable.envName];
+          const value = !threadScope && revealed?.name === variable.envName ? revealed.value : undefined;
           const updated = `Updated ${new Date(variable.updatedAt).toLocaleDateString(undefined, { month: "short", day: "numeric", year: "numeric" })}`;
           return (
             <div key={variable.envName} className="flex min-h-14 items-center justify-between gap-3 py-2.5">

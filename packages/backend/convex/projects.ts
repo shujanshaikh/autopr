@@ -249,18 +249,20 @@ async function projectEnvironment(ctx: QueryCtx, projectId: string) {
 export const getSandboxEnvironmentInternal = internalQuery({
   args: { authorId: v.string(), projectId: v.string() },
   returns: sandboxEnvironmentValidator,
-  handler: async (ctx, args) => {
-    const project = await requireOwnedProject(ctx, args.projectId, args.authorId);
-    const variables = project.sandboxEnvironmentVariables ?? [];
-    const stored = await projectEnvironment(ctx, project.projectId);
-    return {
-      revision: project.sandboxEnvironmentRevision ?? 0,
-      variables,
-      ciphertext: stored?.ciphertext,
-      legacySandboxId: !stored && variables.length > 0 ? project.sandboxId : undefined,
-    };
-  },
+  handler: (ctx, args) => readProjectEnvironment(ctx, args),
 });
+
+async function readProjectEnvironment(ctx: QueryCtx, args: { authorId: string; projectId: string }) {
+  const project = await requireOwnedProject(ctx, args.projectId, args.authorId);
+  const variables = project.sandboxEnvironmentVariables ?? [];
+  const stored = await projectEnvironment(ctx, project.projectId);
+  return {
+    revision: project.sandboxEnvironmentRevision ?? 0,
+    variables,
+    ciphertext: stored?.ciphertext,
+    legacySandboxId: !stored && variables.length > 0 ? project.sandboxId : undefined,
+  };
+}
 
 export const writeSandboxEnvironmentInternal = internalMutation({
   args: {
@@ -316,12 +318,26 @@ async function threadEnvironment(ctx: QueryCtx, threadId: string) {
 export const getThreadEnvironmentInternal = internalQuery({
   args: { authorId: v.string(), projectId: v.string(), threadId: v.string() },
   returns: threadEnvironmentValidator,
+  handler: (ctx, args) => readThreadEnvironment(ctx, args),
+});
+
+async function readThreadEnvironment(ctx: QueryCtx, args: { authorId: string; projectId: string; threadId: string }) {
+  const thread = await ownedMachineThread(ctx, args);
+  return {
+    revision: thread.sandboxEnvironmentRevision ?? 0,
+    variables: thread.sandboxEnvironmentVariables ?? [],
+    ciphertext: (await threadEnvironment(ctx, thread.threadId))?.ciphertext,
+  };
+}
+
+export const getMachineEnvironmentInternal = internalQuery({
+  args: { authorId: v.string(), projectId: v.string(), threadId: v.optional(v.string()) },
+  returns: v.object({ project: sandboxEnvironmentValidator, thread: v.optional(threadEnvironmentValidator) }),
   handler: async (ctx, args) => {
-    const thread = await ownedMachineThread(ctx, args);
+    const { threadId } = args;
     return {
-      revision: thread.sandboxEnvironmentRevision ?? 0,
-      variables: thread.sandboxEnvironmentVariables ?? [],
-      ciphertext: (await threadEnvironment(ctx, thread.threadId))?.ciphertext,
+      project: await readProjectEnvironment(ctx, args),
+      thread: threadId ? await readThreadEnvironment(ctx, { ...args, threadId }) : undefined,
     };
   },
 });

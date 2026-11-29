@@ -1,4 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it } from "@effect/vitest";
+import { getFunctionName } from "convex/server";
 import { Effect, Layer } from "effect";
 import { vi } from "vite-plus/test";
 
@@ -27,12 +28,17 @@ function storeCtx(store: Store, options: { racing?: boolean; beforeMigration?: (
       thread.revision += 1;
       return true;
     }
-    if (name === "projects:getSandboxEnvironmentInternal") {
+    const project = () => ({
+      revision: store.revision,
+      variables: store.variables,
+      ciphertext: store.ciphertext,
+      legacySandboxId: !store.ciphertext && store.variables.length > 0 ? store.legacySandboxId : undefined,
+    });
+    if (name === "projects:getSandboxEnvironmentInternal") return project();
+    if (name === "projects:getMachineEnvironmentInternal") {
       return {
-        revision: store.revision,
-        variables: store.variables,
-        ciphertext: store.ciphertext,
-        legacySandboxId: !store.ciphertext && store.variables.length > 0 ? store.legacySandboxId : undefined,
+        project: project(),
+        thread: args.threadId && thread ? { revision: thread.revision, variables: thread.variables, ciphertext: thread.ciphertext } : undefined,
       };
     }
     if (name === "projects:writeSandboxEnvironmentInternal") {
@@ -316,6 +322,7 @@ describe("sandbox environment updates", () => {
       yield* SandboxEnvironmentUpdates.use((updates) => updates.sync("author-1", scope, target));
       expect(values("thread-machine-4")).toEqual({ TOKEN: "thread", SHARED: "s" });
       expect(script("thread-machine-4")).toMatch(/^AUTOPR_ENV_REVISION=8\n/);
+      expect(ctx.runQuery.mock.calls.map(([ref]) => getFunctionName(ref as never))).toEqual(["projects:getMachineEnvironmentInternal"]);
 
       yield* SandboxEnvironmentUpdates.use((updates) => updates.sync("author-1", scope, target));
       expect(writes).toHaveBeenCalledTimes(1);

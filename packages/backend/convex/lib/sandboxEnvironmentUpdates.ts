@@ -199,22 +199,26 @@ export class SandboxEnvironmentUpdates extends Context.Service<SandboxEnvironmen
       return value;
     });
 
+    const opened = (stored: { variables: ReadonlyArray<EnvironmentVariable>; ciphertext?: string }) => stored.ciphertext
+      ? Effect.map(decryptEnvironment(stored.ciphertext), (values) => onlyKnown(values, stored.variables.map((variable) => variable.envName)))
+      : Effect.succeed({});
+
     const sync = Effect.fn("SandboxEnvironmentUpdates.sync")(function* (
       authorId: string,
       scope: EnvironmentScope,
       to: SandboxSession,
     ) {
-      const { threadId } = scope;
-      const revisionOf = Effect.all([
-        runQuery(internal.projects.getSandboxEnvironmentInternal, { authorId, projectId: scope.projectId }),
-        threadId ? runQuery(internal.projects.getThreadEnvironmentInternal, { authorId, projectId: scope.projectId, threadId }) : Effect.succeed({ revision: 0 }),
-      ], { concurrency: "unbounded" }).pipe(Effect.map(([project, thread]) => project.revision + thread.revision));
-      if ((yield* readSandboxEnvironmentRevision(to)) === (yield* revisionOf)) return;
-      const [project, thread] = yield* Effect.all([
-        loadProject(authorId, scope.projectId),
-        threadId ? loadThread(authorId, scope.projectId, threadId) : Effect.succeed({ revision: 0, values: {} }),
-      ], { concurrency: "unbounded" });
-      yield* writeSandboxEnvironment(to, { ...project.values, ...thread.values }, project.revision + thread.revision);
+      const read = runQuery(internal.projects.getMachineEnvironmentInternal, { authorId, ...scope });
+      let snapshot = yield* read;
+      if (snapshot.project.legacySandboxId) {
+        yield* loadProject(authorId, scope.projectId);
+        snapshot = yield* read;
+      }
+      const thread = snapshot.thread ?? { revision: 0, variables: [] };
+      const revision = snapshot.project.revision + thread.revision;
+      if ((yield* readSandboxEnvironmentRevision(to)) === revision) return;
+      const values = { ...(yield* opened(snapshot.project)), ...(yield* opened(thread)) };
+      yield* writeSandboxEnvironment(to, values, revision);
     });
 
     return SandboxEnvironmentUpdates.of({ import: importEntries, remove, reveal, sync });
