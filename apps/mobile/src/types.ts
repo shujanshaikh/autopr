@@ -2,7 +2,7 @@ import type { PromptFilePart } from "@autopr/shared/prompt-file-part";
 
 export type RootStackParamList = {
   Projects: undefined;
-  Project: { projectId: string; title?: string; focusComposer?: boolean };
+  Project: { projectId: string; title?: string; focusComposer?: boolean; baseBranch?: string };
   NewTask: undefined;
   Thread: {
     projectId: string;

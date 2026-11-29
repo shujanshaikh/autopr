@@ -222,23 +222,15 @@ type CommitPromptInput = MetadataContext & {
   diff: string;
 };
 
-const generateCommitText = Effect.fnUntraced(function* (options: CommitPromptInput, includeBranch: boolean) {
+const generateCommitText = Effect.fnUntraced(function* (options: CommitPromptInput) {
   const model = yield* metadataModel(options.request, "Connect Codex before generating Git metadata.");
   return yield* generateCodexText({
     model,
     prompt: [
       "You write concise Git metadata for repository changes.",
-      includeBranch
-        ? "Return a JSON object with keys: subject, branch."
-        : "Return a JSON object with key: subject.",
+      "Return a JSON object with key: subject.",
       "Rules:",
       "- subject must be imperative, concise, at most 72 characters, and have no trailing period",
-      ...(includeBranch
-        ? [
-            "- branch must describe the primary change in 2-6 plain words",
-            "- branch must not include refs/heads, a namespace, an issue number, or a random identifier",
-          ]
-        : []),
       "",
       `Current branch: ${options.branch}`,
       "",
@@ -255,22 +247,10 @@ const generateCommitText = Effect.fnUntraced(function* (options: CommitPromptInp
 });
 
 export const generateCommitMessage = Effect.fn("generateCommitMessage")(function* (options: CommitPromptInput) {
-  const text = yield* generateCommitText(options, false);
+  const text = yield* generateCommitText(options);
   const generated = yield* parseGeneratedMetadata(text, Schema.Struct({ subject: Schema.String }));
   return normalizeGeneratedCommitMessage(generated.subject);
 }, Effect.catch(() => Effect.succeed(normalizeGeneratedCommitMessage("Update project changes"))));
-
-export const generateCommitAndBranchName = Effect.fn("generateCommitAndBranchName")(function* (
-  options: CommitPromptInput & { fallbackTitle: string },
-) {
-  const text = yield* generateCommitText(options, true);
-  const generated = yield* parseGeneratedMetadata(text, Schema.Struct({ subject: Schema.String, branch: Schema.String }));
-  const commitMessage = normalizeGeneratedCommitMessage(generated.subject);
-  return { commitMessage, branchName: createSemanticFeatureBranch(generated.branch || commitMessage) };
-}, (effect, options) => Effect.catch(effect, () => {
-  const commitMessage = normalizeGeneratedCommitMessage(options.fallbackTitle || "Update project changes");
-  return Effect.succeed({ commitMessage, branchName: createSemanticFeatureBranch(options.fallbackTitle || commitMessage) });
-}));
 
 export const generatePullRequestContent = Effect.fn("generatePullRequestContent")(function* (options: MetadataContext & {
   baseBranch: string;

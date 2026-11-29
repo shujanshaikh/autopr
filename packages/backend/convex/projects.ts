@@ -1,56 +1,36 @@
 import { ConvexError, v, type Infer } from "convex/values";
 
-import { internal } from "./_generated/api";
 import type { Doc } from "./_generated/dataModel";
-import { internalMutation, internalQuery, mutation, query } from "./_generated/server";
+import { internalMutation, internalQuery, mutation, query, type QueryCtx } from "./_generated/server";
 import { findOwnedProject, requireOwnedProject, requireOwnedThread, requireUserId } from "./lib/auth";
 import { deleteProjectData } from "./lib/cascadeDelete";
-import { repoSkillValidator } from "./lib/driveValidators";
-import { boundedError } from "./lib/errors";
 import { mostRecentProject } from "./lib/projectRecency";
 import { replaceLegacyUltra } from "./lib/codexModels";
 import { getProjectReasoningEfforts, isValidModelId, projectSettingsValidator, type ProjectSettings } from "./lib/projectSettings";
 import {
   sandboxEnvironmentVariableValidator,
   sandboxRuntimeStatusValidator,
-  sandboxStatusValidator,
 } from "./lib/sandboxStatus";
-import { requireThreadMachineAvailable, setupSnapshotValidator, threadOwnsMachine } from "./lib/threadMachine";
+import { requireThreadMachineAvailable, setupSnapshotValidator } from "./lib/threadMachine";
+import { machineThread } from "./lib/agentRun";
 import { nextSandboxEnvironmentRevision } from "./lib/sandboxEnvironment";
 import { requireServer } from "./lib/serverIdentity";
 import { requireDemoAllowed } from "./lib/userSettings";
-
-const SANDBOX_ENVIRONMENT_LOCK_MS = 10 * 60_000;
 
 const desktopSandboxValidator = v.object({
   sandboxId: v.string(),
   repoName: v.string(),
   sandboxWorkDir: v.optional(v.string()),
   sandboxRuntimeStatus: v.optional(sandboxRuntimeStatusValidator),
-  sandboxRuntimeCheckedAt: v.optional(v.number()),
 });
 
 const sandboxEnvironmentValidator = v.object({
-  sandboxId: v.string(),
-  repoFullName: v.string(),
-  sandboxEnvironmentVariables: v.array(sandboxEnvironmentVariableValidator),
+  revision: v.number(),
+  variables: v.array(sandboxEnvironmentVariableValidator),
+  ciphertext: v.optional(v.string()),
+  legacySandboxId: v.optional(v.string()),
 });
 export type SandboxEnvironment = Infer<typeof sandboxEnvironmentValidator>;
-
-export function readySandboxId(project: Doc<"projects">) {
-  if (project.sandboxStatus !== "ready" || !project.sandboxId) {
-    throw new ConvexError({ code: "PROJECT_SANDBOX_NOT_READY" });
-  }
-  return project.sandboxId;
-}
-
-function sandboxEnvironment(project: Doc<"projects">) {
-  return {
-    sandboxId: readySandboxId(project),
-    repoFullName: project.repoFullName,
-    sandboxEnvironmentVariables: project.sandboxEnvironmentVariables ?? [],
-  };
-}
 
 export const ensureForGithubSelection = mutation({
   args: {
@@ -63,13 +43,7 @@ export const ensureForGithubSelection = mutation({
     defaultBranch: v.string(),
     repoBranch: v.string(),
   },
-  returns: v.object({
-    projectId: v.string(),
-    created: v.boolean(),
-    sandboxStatus: sandboxStatusValidator,
-    sandboxId: v.optional(v.string()),
-    sandboxWorkDir: v.optional(v.string()),
-  }),
+  returns: v.object({ projectId: v.string() }),
   handler: async (ctx, args) => {
     const authorId = await requireUserId(ctx);
     const now = Date.now();
@@ -101,17 +75,13 @@ export const ensureForGithubSelection = mutation({
         repoOwner: args.repoOwner,
         repoName: args.repoName,
         defaultBranch: args.defaultBranch,
+        repoBranch: args.repoBranch,
+        currentBranch: args.repoBranch,
         lastOpenedAt: now,
         updatedAt: now,
       });
 
-      return {
-        projectId: existing.projectId,
-        created: false,
-        sandboxStatus: existing.sandboxStatus,
-        sandboxId: existing.sandboxId,
-        sandboxWorkDir: existing.sandboxWorkDir,
-      };
+      return { projectId: existing.projectId };
     }
 
     const projectId = crypto.randomUUID();
@@ -128,92 +98,13 @@ export const ensureForGithubSelection = mutation({
       githubRepositoryId: args.githubRepositoryId,
       defaultBranch: args.defaultBranch,
       currentBranch: args.repoBranch,
-      branchSwitchStatus: "idle",
       sandboxCacheKey: projectId,
-      sandboxStatus: "creating",
       createdAt: now,
       updatedAt: now,
       lastOpenedAt: now,
     });
 
-    return {
-      projectId,
-      created: true,
-      sandboxStatus: "creating" as const,
-    };
-  },
-});
-
-export const markSandboxReadyInternal = internalMutation({
-  args: {
-    authorId: v.string(),
-    projectId: v.string(),
-    sandboxId: v.string(),
-    sandboxName: v.optional(v.string()),
-    sandboxWorkDir: v.optional(v.string()),
-    repoSkills: v.optional(v.array(repoSkillValidator)),
-  },
-  returns: v.null(),
-  handler: async (ctx, args) => {
-    const project = await requireOwnedProject(ctx, args.projectId, args.authorId);
-
-    await ctx.db.patch(project._id, {
-      sandboxId: args.sandboxId,
-      sandboxName: args.sandboxName,
-      sandboxWorkDir: args.sandboxWorkDir,
-      sandboxStatus: "ready",
-      sandboxRuntimeStatus: "started",
-      sandboxRuntimeCheckedAt: Date.now(),
-      branchSwitchStatus: "idle",
-      sandboxError: undefined,
-      ...(args.repoSkills ? { repoSkills: args.repoSkills } : {}),
-      updatedAt: Date.now(),
-    });
-    await ctx.runMutation(internal.sandboxCosts.upsertWhenSandboxReadyInternal, {
-      authorId: args.authorId,
-      projectId: args.projectId,
-      sandboxId: args.sandboxId,
-      sandboxName: args.sandboxName,
-      repoFullName: project.repoFullName,
-      sandboxCreatedAt: project.createdAt,
-    });
-
-    return null;
-  },
-});
-
-export const getSandboxBindingTargetInternal = internalQuery({
-  args: {
-    authorId: v.string(),
-    projectId: v.string(),
-  },
-  handler: async (ctx, args) => {
-    const project = await requireOwnedProject(ctx, args.projectId, args.authorId);
-
-    return {
-      projectId: project.projectId,
-      repoName: project.repoName,
-      cloneUrl: project.cloneUrl,
-    };
-  },
-});
-
-export const markSandboxFailed = mutation({
-  args: {
-    projectId: v.string(),
-    sandboxError: v.string(),
-  },
-  returns: v.null(),
-  handler: async (ctx, args) => {
-    const project = await requireOwnedProject(ctx, args.projectId);
-
-    await ctx.db.patch(project._id, {
-      sandboxStatus: "failed",
-      sandboxError: boundedError(args.sandboxError),
-      updatedAt: Date.now(),
-    });
-
-    return null;
+    return { projectId };
   },
 });
 
@@ -285,109 +176,33 @@ export const markOpened = mutation({
   },
 });
 
-export const markBranchSwitching = mutation({
-  args: {
-    projectId: v.string(),
-    repoBranch: v.string(),
-  },
-  returns: v.null(),
-  handler: async (ctx, args) => {
-    const project = await requireOwnedProject(ctx, args.projectId);
-
-    await ctx.db.patch(project._id, {
-      repoBranch: args.repoBranch,
-      currentBranch: args.repoBranch,
-      branchSwitchStatus: "switching",
-      branchSwitchError: undefined,
-      updatedAt: Date.now(),
-    });
-
-    return null;
-  },
-});
-
-export const markBranchSwitchReady = mutation({
-  args: {
-    projectId: v.string(),
-    repoBranch: v.string(),
-  },
-  returns: v.null(),
-  handler: async (ctx, args) => {
-    const project = await requireOwnedProject(ctx, args.projectId);
-
-    await ctx.db.patch(project._id, {
-      repoBranch: args.repoBranch,
-      currentBranch: args.repoBranch,
-      branchSwitchStatus: "idle",
-      branchSwitchError: undefined,
-      branchSwitchedAt: Date.now(),
-      updatedAt: Date.now(),
-    });
-
-    return null;
-  },
-});
-
-export const markBranchSwitchFailed = mutation({
-  args: {
-    projectId: v.string(),
-    branchSwitchError: v.string(),
-    previousBranch: v.optional(v.string()),
-  },
-  returns: v.null(),
-  handler: async (ctx, args) => {
-    const project = await requireOwnedProject(ctx, args.projectId);
-
-    await ctx.db.patch(project._id, {
-      branchSwitchStatus: "failed",
-      branchSwitchError: boundedError(args.branchSwitchError),
-      repoBranch: args.previousBranch ?? project.repoBranch,
-      currentBranch: args.previousBranch ?? project.currentBranch,
-      updatedAt: Date.now(),
-    });
-
-    return null;
-  },
-});
-
 async function ownedThreadMachine(
-  ctx: Parameters<typeof requireOwnedThread>[0],
+  ctx: QueryCtx,
   project: Doc<"projects">,
-  threadId: string | undefined,
+  threadId: string,
   authorId: string,
 ) {
-  if (!threadId) return undefined;
   const thread = await requireOwnedThread(ctx, threadId, authorId);
   if (thread.projectId !== project.projectId) throw new ConvexError({ code: "UNAUTHORIZED" });
-  return threadOwnsMachine(thread) ? thread : undefined;
+  return await machineThread(ctx, thread);
 }
 
 export const updateSandboxRuntimeStatusInternal = internalMutation({
   args: {
     authorId: v.string(),
     projectId: v.string(),
-    threadId: v.optional(v.string()),
+    threadId: v.string(),
     sandboxRuntimeStatus: sandboxRuntimeStatusValidator,
   },
   returns: v.null(),
   handler: async (ctx, args) => {
     const project = await requireOwnedProject(ctx, args.projectId, args.authorId);
     const thread = await ownedThreadMachine(ctx, project, args.threadId, args.authorId);
-    if (thread) {
-      if (!thread.sandboxId || thread.sandboxDeletionClaim) return null;
-      await ctx.db.patch(thread._id, {
-        sandboxRuntimeStatus: args.sandboxRuntimeStatus,
-        ...(args.sandboxRuntimeStatus === "started" ? { sandboxLastActiveAt: Date.now() } : {}),
-      });
-      return null;
-    }
-
-    await ctx.db.patch(project._id, {
+    if (!thread.sandboxId || thread.sandboxDeletionClaim) return null;
+    await ctx.db.patch(thread._id, {
       sandboxRuntimeStatus: args.sandboxRuntimeStatus,
-      sandboxRuntimeCheckedAt: Date.now(),
-      updatedAt: Date.now(),
+      ...(args.sandboxRuntimeStatus === "started" ? { sandboxLastActiveAt: Date.now() } : {}),
     });
-
     return null;
   },
 });
@@ -395,28 +210,19 @@ export const updateSandboxRuntimeStatusInternal = internalMutation({
 const sandboxLookupArgs = {
   authorId: v.string(),
   projectId: v.string(),
-  threadId: v.optional(v.string()),
+  threadId: v.string(),
 };
 
-function sandboxForPreview(project: Doc<"projects">, thread?: Doc<"threads">) {
-  if (thread) {
-    requireThreadMachineAvailable(thread);
-    if (!thread.sandboxId || thread.worktreeStatus !== "ready") {
-      throw new ConvexError({ code: "THREAD_MACHINE_NOT_READY", message: "This thread's machine is not ready yet. Send a message to prepare it." });
-    }
-    return {
-      sandboxId: thread.sandboxId,
-      repoName: project.repoName,
-      sandboxWorkDir: project.sandboxWorkDir,
-      sandboxRuntimeStatus: thread.sandboxRuntimeStatus,
-    };
+function sandboxForPreview(project: Doc<"projects">, thread: Doc<"threads">) {
+  requireThreadMachineAvailable(thread);
+  if (!thread.sandboxId || thread.worktreeStatus !== "ready") {
+    throw new ConvexError({ code: "THREAD_MACHINE_NOT_READY", message: "This thread's machine is not ready yet. Send a message to prepare it." });
   }
   return {
-    sandboxId: readySandboxId(project),
+    sandboxId: thread.sandboxId,
     repoName: project.repoName,
     sandboxWorkDir: project.sandboxWorkDir,
-    sandboxRuntimeStatus: project.sandboxRuntimeStatus,
-    sandboxRuntimeCheckedAt: project.sandboxRuntimeCheckedAt,
+    sandboxRuntimeStatus: thread.sandboxRuntimeStatus,
   };
 }
 
@@ -442,118 +248,54 @@ export const touchSandboxForPreviewInternal = internalMutation({
   },
 });
 
-export const acquireSandboxEnvironmentUpdateInternal = internalMutation({
-  args: {
-    authorId: v.string(),
-    projectId: v.string(),
-    operationId: v.string(),
-  },
+async function projectEnvironment(ctx: QueryCtx, projectId: string) {
+  return await ctx.db
+    .query("projectEnvironments")
+    .withIndex("by_project_id", (q) => q.eq("projectId", projectId))
+    .unique();
+}
+
+export const getSandboxEnvironmentInternal = internalQuery({
+  args: { authorId: v.string(), projectId: v.string() },
   returns: sandboxEnvironmentValidator,
   handler: async (ctx, args) => {
     const project = await requireOwnedProject(ctx, args.projectId, args.authorId);
-    const environment = sandboxEnvironment(project);
-    const now = Date.now();
-    const lock = project.sandboxEnvironmentUpdateLock;
-    if (lock && lock.operationId !== args.operationId && lock.expiresAt > now) {
-      throw new ConvexError({
-        code: "SANDBOX_ENVIRONMENT_UPDATE_IN_PROGRESS",
-        message: "Another sandbox environment update is still in progress.",
-      });
-    }
-    await ctx.db.patch(project._id, {
-      sandboxEnvironmentUpdateLock: {
-        operationId: args.operationId,
-        expiresAt: now + SANDBOX_ENVIRONMENT_LOCK_MS,
-      },
-    });
-    return environment;
+    const variables = project.sandboxEnvironmentVariables ?? [];
+    const stored = await projectEnvironment(ctx, project.projectId);
+    return {
+      revision: project.sandboxEnvironmentRevision ?? 0,
+      variables,
+      ciphertext: stored?.ciphertext,
+      legacySandboxId: !stored && variables.length > 0 ? project.sandboxId : undefined,
+    };
   },
 });
 
-export const releaseSandboxEnvironmentUpdateInternal = internalMutation({
+export const writeSandboxEnvironmentInternal = internalMutation({
   args: {
     authorId: v.string(),
     projectId: v.string(),
-    operationId: v.string(),
-  },
-  returns: v.null(),
-  handler: async (ctx, args) => {
-    const project = await requireOwnedProject(ctx, args.projectId, args.authorId);
-    if (project.sandboxEnvironmentUpdateLock?.operationId === args.operationId) {
-      await ctx.db.patch(project._id, { sandboxEnvironmentUpdateLock: undefined });
-    }
-    return null;
-  },
-});
-
-export const renewSandboxEnvironmentUpdateInternal = internalMutation({
-  args: {
-    authorId: v.string(),
-    projectId: v.string(),
-    operationId: v.string(),
+    expectedRevision: v.number(),
+    ciphertext: v.string(),
+    variables: v.array(sandboxEnvironmentVariableValidator),
+    bumpRevision: v.boolean(),
   },
   returns: v.boolean(),
   handler: async (ctx, args) => {
     const project = await requireOwnedProject(ctx, args.projectId, args.authorId);
-    if (project.sandboxEnvironmentUpdateLock?.operationId !== args.operationId) {
-      return false;
+    if ((project.sandboxEnvironmentRevision ?? 0) !== args.expectedRevision) return false;
+    const stored = await projectEnvironment(ctx, project.projectId);
+    if (stored) await ctx.db.patch(stored._id, { ciphertext: args.ciphertext });
+    else await ctx.db.insert("projectEnvironments", { projectId: project.projectId, ciphertext: args.ciphertext });
+    if (args.bumpRevision) {
+      const now = Date.now();
+      await ctx.db.patch(project._id, {
+        sandboxEnvironmentVariables: args.variables,
+        sandboxEnvironmentRevision: nextSandboxEnvironmentRevision(project.sandboxEnvironmentRevision, now),
+        updatedAt: now,
+      });
     }
-    await ctx.db.patch(project._id, {
-      sandboxEnvironmentUpdateLock: {
-        operationId: args.operationId,
-        expiresAt: Date.now() + SANDBOX_ENVIRONMENT_LOCK_MS,
-      },
-    });
     return true;
-  },
-});
-
-export const upsertSandboxEnvironmentVariablesInternal = internalMutation({
-  args: {
-    authorId: v.string(),
-    projectId: v.string(),
-    variables: v.array(sandboxEnvironmentVariableValidator),
-  },
-  returns: v.null(),
-  handler: async (ctx, args) => {
-    const project = await requireOwnedProject(ctx, args.projectId, args.authorId);
-
-    const updatedNames = new Set(args.variables.map((variable) => variable.envName));
-    const sandboxEnvironmentVariables = (project.sandboxEnvironmentVariables ?? []).filter(
-      (variable) => !updatedNames.has(variable.envName),
-    );
-    sandboxEnvironmentVariables.push(...args.variables);
-    sandboxEnvironmentVariables.sort((left, right) => left.envName.localeCompare(right.envName));
-
-    const now = Date.now();
-    await ctx.db.patch(project._id, {
-      sandboxEnvironmentVariables,
-      sandboxEnvironmentRevision: nextSandboxEnvironmentRevision(project.sandboxEnvironmentRevision, now),
-      updatedAt: now,
-    });
-    return null;
-  },
-});
-
-export const removeSandboxEnvironmentVariableInternal = internalMutation({
-  args: {
-    authorId: v.string(),
-    projectId: v.string(),
-    envName: v.string(),
-  },
-  returns: v.null(),
-  handler: async (ctx, args) => {
-    const project = await requireOwnedProject(ctx, args.projectId, args.authorId);
-    const sandboxEnvironmentVariables = (project.sandboxEnvironmentVariables ?? []).filter(
-      (variable) => variable.envName !== args.envName,
-    );
-    const now = Date.now();
-    await ctx.db.patch(project._id, {
-      sandboxEnvironmentVariables,
-      sandboxEnvironmentRevision: nextSandboxEnvironmentRevision(project.sandboxEnvironmentRevision, now),
-      updatedAt: now,
-    });
-    return null;
   },
 });
 

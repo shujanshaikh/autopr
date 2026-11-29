@@ -11,7 +11,7 @@ import { nanoid } from "nanoid";
 import { createAgentModelOptions } from "#/lib/agent-auth-server";
 import { revokeAgentModelGrant } from "#/lib/agent-auth-runtime-server";
 import { createAgentPersistenceGrant } from "#/lib/agent-persistence";
-import { ApiError, loadThread, readySandbox } from "#/lib/api-route-server";
+import { ApiError, loadThread } from "#/lib/api-route-server";
 import { sanitizeMessageForModelConversion, type StoredMessageRow, toUIMessage } from "#/lib/chat-messages";
 import { ConvexCallError, ConvexServer } from "#/lib/convex-server";
 import { loadThreadPullRequestCiContext } from "#/lib/pull-request-ci-server";
@@ -95,7 +95,6 @@ export const startThreadAgentTurn = Effect.fn("startThreadAgentTurn")(function* 
     loadThread(params),
     convex.query(api.userSettings.get, {}),
   ], { concurrency: "unbounded" });
-  yield* readySandbox(project);
 
   if (thread.currentRunId) {
     const currentRunId = thread.currentRunId;

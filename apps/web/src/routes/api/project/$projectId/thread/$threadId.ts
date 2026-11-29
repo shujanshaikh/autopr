@@ -4,12 +4,11 @@ import { api } from "@autopr/backend/convex/_generated/api";
 import type { Doc } from "@autopr/backend/convex/_generated/dataModel";
 import type { GithubPullRequestSummary } from "@autopr/backend/convex/lib/gitStatus";
 import { threadGitActions, type ThreadGitAction } from "@autopr/backend/convex/lib/threadGitActions";
-import { threadOwnsMachine, threadSandboxRuntimeStatus } from "@autopr/backend/convex/lib/threadMachine";
 import {
   DEFAULT_THREAD_TITLE,
   isTemporaryThreadFeatureBranch,
+  readyThreadWorktree,
   resolveThreadBaseBranch,
-  threadUsesWorktree,
   threadScopedBranch,
 } from "@autopr/backend/convex/lib/threadWorktree";
 import { APICallError } from "ai";
@@ -24,8 +23,6 @@ import {
   loadThread,
   NO_STORE_HEADERS,
   orApiError,
-  persistedThreadWorkspace,
-  resolveThreadWorkspace,
   runRoute,
   searchParams,
   threadSandbox,
@@ -81,24 +78,24 @@ function storedPullRequest(thread: Doc<"threads">): GithubPullRequestSummary | u
 const readThreadGit = Effect.fn("readThreadGit")(function* (params: ThreadParams, query: ThreadQuery) {
   const diffFile = query.gitDiff || undefined;
   const notStartedMessage = diffFile
-    ? "Start the project workspace before opening this diff."
-    : "Start the project workspace before refreshing Git status.";
+    ? "Start this thread's machine before opening this diff."
+    : "Start this thread's machine before refreshing Git status.";
   const { project, thread } = yield* loadThread(params);
-  const persisted = persistedThreadWorkspace(thread);
-  if (threadUsesWorktree(thread) && !persisted) {
+  const workspace = readyThreadWorktree(thread);
+  if (!workspace) {
     if (diffFile) {
       return yield* new ApiError({ status: 409, code: "THREAD_WORKSPACE_NOT_READY", message: "The thread workspace is not ready." });
     }
     const status = emptyThreadGitStatus(resolveThreadBaseBranch(thread, project) ?? "", yield* Clock.currentTimeMillis);
     return Response.json({ status }, { headers: NO_STORE_HEADERS });
   }
-  const sandbox = yield* threadSandbox(project, thread);
-  if (threadSandboxRuntimeStatus(project, thread) !== "started") {
+  const sandbox = yield* threadSandbox(thread);
+  if (thread.sandboxRuntimeStatus !== "started") {
     return yield* new ApiError({ status: 409, code: "SANDBOX_RUNTIME_NOT_STARTED", message: notStartedMessage });
   }
   const asleep = (reason: SandboxRuntimeNotStartedError) =>
     ConvexServer.use((convex) =>
-      convex.action(api.projectActions.getSandboxRuntimeStatus, { ...params, forceRefresh: true })).pipe(
+      convex.action(api.projectActions.getSandboxRuntimeStatus, params)).pipe(
       Effect.ignore,
       Effect.andThen(Effect.fail(new ApiError({ status: 409, code: reason.code, message: notStartedMessage }))),
     );
@@ -107,12 +104,6 @@ const readThreadGit = Effect.fn("readThreadGit")(function* (params: ThreadParams
     Effect.catchReason("SandboxError", "SandboxRuntimeNotStartedError", asleep),
     orApiError({ status: 502, code: "GIT_STATUS_REFRESH_FAILED", message: "Could not refresh thread Git status." }),
   );
-
-  const workspace = persisted ?? (yield* resolveThreadWorkspace(params.projectId, thread).pipe(orApiError({
-    status: 409,
-    code: "THREAD_WORKSPACE_NOT_READY",
-    message: "Could not prepare the thread workspace.",
-  })));
 
   if (diffFile && (diffFile.length > 4_000 || diffFile.includes("\0"))) {
     return yield* new ApiError({ status: 400, code: "INVALID_GIT_DIFF_FILE", message: "Invalid changed file path." });
@@ -258,7 +249,7 @@ const remove = Effect.fn("deleteThread")(function* (params: ThreadParams) {
 });
 
 function provisionalThreadWorkspace(thread: Doc<"threads">) {
-  return isTemporaryThreadFeatureBranch(thread.featureBranch, thread.threadId) ? persistedThreadWorkspace(thread) : null;
+  return isTemporaryThreadFeatureBranch(thread.featureBranch, thread.threadId) ? readyThreadWorktree(thread) : null;
 }
 
 const generateTitle = Effect.fn("generateThreadTitle")(function* (
@@ -295,11 +286,11 @@ const generateTitle = Effect.fn("generateThreadTitle")(function* (
 
   const latestThread = yield* convex.query(api.threads.get, { threadId });
   if (!latestThread || !provisionalThreadWorkspace(latestThread)) return Response.json({ title, updated });
-  const sandbox = yield* Effect.option(threadSandbox(project, latestThread));
+  const sandbox = yield* Effect.option(threadSandbox(latestThread));
   if (Option.isNone(sandbox)) return Response.json({ title, updated });
 
   const generatedBranch = yield* generateBranchName({ ...metadataContext, request: metadataRequest(), message });
-  const preferredBranch = threadOwnsMachine(latestThread) ? threadScopedBranch(generatedBranch, threadId) : generatedBranch;
+  const preferredBranch = threadScopedBranch(generatedBranch, threadId);
   const branch = yield* Effect.scoped(Effect.gen(function* () {
     yield* threadGitLock(threadId, "rename_branch");
     const currentThread = yield* convex.query(api.threads.get, { threadId });
@@ -373,7 +364,7 @@ const act = Effect.fn("threadAction")(function* (request: Request, params: Threa
   const context = yield* Effect.gen(function* () {
     const loaded = yield* loadThread(params);
     const { thread } = loaded;
-    const sandbox = yield* threadSandbox(loaded.project, thread);
+    const sandbox = yield* threadSandbox(thread);
     yield* ConvexServer.use((convex) => convex.mutation(api.threads.reserveThreadSandbox, {
       threadId: thread.threadId,
       sandboxId: sandbox.sandboxId,

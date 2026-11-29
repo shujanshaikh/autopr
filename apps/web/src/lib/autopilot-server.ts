@@ -257,9 +257,9 @@ export const publishAutomaticTurn = Effect.fn("autopilot.publishAutomaticTurn")(
   if (!project || !thread.autopilot?.enabled || thread.autopilot.automaticAssistantMessageId !== finished.assistantMessageId) {
     return yield* convex.mutation(api.threads.endGitMutation, { threadId: finished.threadId, mutationId: operationId });
   }
-  const sandbox = yield* threadSandbox(project, thread);
+  const sandbox = yield* threadSandbox(thread);
   yield* convex.mutation(api.threads.reserveThreadSandbox, { threadId: thread.threadId, sandboxId: sandbox.sandboxId });
-  const workspace = yield* resolveThreadWorkspace(project.projectId, thread);
+  const workspace = yield* resolveThreadWorkspace(thread);
   const repo = yield* openSandboxRepo({ ...sandbox, path: workspace.worktreePath });
   const status = yield* repo.git("status --porcelain");
   const response = yield* runThreadGitWorkflow({

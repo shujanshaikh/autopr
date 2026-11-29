@@ -5,7 +5,7 @@ import { Checkbox } from "@autopr/ui/components/checkbox";
 import { Dialog, DialogContent, DialogDescription, DialogTitle } from "@autopr/ui/components/dialog";
 import type { ModelScore, RoleScorecard } from "@autopr/backend/convex/lib/modelScorecard";
 import { useMutation, useQuery } from "convex/react";
-import { ChevronDown, Settings } from "lucide-react";
+import { Settings } from "lucide-react";
 import { useId, useState } from "react";
 
 import { AgentModelPicker } from "#/components/agent-model-picker";
@@ -98,17 +98,6 @@ export function ProjectAgentSettingsForm({ settings, models, scorecards, demoAva
           auto={draft.autoPlanningModel === true} scorecard={scorecards?.planner}
           onAutoChange={(autoPlanningModel) => setDraft({ ...draft, autoPlanningModel })}
           onChange={(planningModel) => setDraft({ ...draft, planningModel })} />
-        <label className="flex min-h-14 items-center justify-between gap-3 py-3 text-sm">
-          <span className="font-medium">Workspace</span>
-          <span className="relative min-w-0 shrink-0">
-            <select className="h-8 max-w-[11rem] appearance-none rounded-sm border border-border bg-black py-1 pl-3 pr-8 text-xs text-white outline-none transition-colors hover:border-muted-foreground/60 focus-visible:border-primary focus-visible:ring-1 focus-visible:ring-primary/40" value={draft.workspaceMode}
-              onChange={(event) => setDraft({ ...draft, workspaceMode: event.target.value === "worktree" ? "worktree" : "checkout" })}>
-              <option value="checkout">Shared machine</option>
-              <option value="worktree">Own machine</option>
-            </select>
-            <ChevronDown className="pointer-events-none absolute right-2.5 top-1/2 size-3.5 -translate-y-1/2 text-muted-foreground" aria-hidden="true" />
-          </span>
-        </label>
         <SettingToggle label="Computer use" description="Let the agent control the browser and desktop."
           checked={draft.computerUseEnabled} disabled={saving}
           onChange={(computerUseEnabled) => setDraft({ ...draft, computerUseEnabled, demoEnabled: computerUseEnabled && draft.demoEnabled })} />

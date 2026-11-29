@@ -3,7 +3,6 @@ import "@tanstack/react-start/server-only";
 import {
   keepSandboxAwake,
   projectRepositoryPath,
-  readSandboxEnvironment,
   runWorkspaceSetup,
   SANDBOX_HOME,
   Sandboxes,
@@ -31,8 +30,7 @@ export const buildSetupSnapshot = Effect.fn("buildSetupSnapshot")(function* (req
   const convex = yield* ConvexServer;
   const sandboxes = yield* Sandboxes;
   const project = yield* convex.query(api.projects.get, { projectId: request.projectId });
-  if (!project?.sandboxId || project.sandboxStatus !== "ready") return;
-  const projectSandboxId = project.sandboxId;
+  if (!project) return;
 
   const path = projectRepositoryPath(project);
   const parent = path.slice(0, path.lastIndexOf("/")) || SANDBOX_HOME;
@@ -51,9 +49,8 @@ export const buildSetupSnapshot = Effect.fn("buildSetupSnapshot")(function* (req
     const sandboxId = builder.sandbox.id;
     const capturedAt = yield* Clock.currentTimeMillis;
     const session = { ...builder, workDir: path };
-    if ((project.sandboxEnvironmentVariables ?? []).length > 0) {
-      const source = yield* sandboxes.connect({ sandboxId: projectSandboxId });
-      yield* writeSandboxEnvironment(session, yield* readSandboxEnvironment({ ...source, workDir: SANDBOX_HOME }));
+    if ((project.sandboxEnvironmentRevision ?? 0) > 0) {
+      yield* convex.action(api.projectActions.installSandboxEnvironment, { projectId: project.projectId, sandboxId });
     }
     const repo = yield* openSandboxRepo({ sandboxId, path });
     yield* repo.withGitAuth(token, (env) => repo.git(

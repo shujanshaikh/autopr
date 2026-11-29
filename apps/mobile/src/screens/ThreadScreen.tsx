@@ -1,5 +1,4 @@
 import { api } from "@autopr/backend/convex/_generated/api";
-import { threadSandboxRuntimeStatus } from "@autopr/backend/convex/lib/threadMachine";
 import { DEFAULT_THREAD_TITLE } from "@autopr/backend/convex/lib/threadWorktree";
 import { promptFilePart, type PromptFilePart } from "@autopr/shared/prompt-file-part";
 import type { RunStreamError } from "@autopr/shared/run-stream";
@@ -147,9 +146,7 @@ export function ThreadScreen({ navigation, route }: Props) {
   );
   const git = useThreadGitStatus(projectId, threadId, {
     enabled: Boolean(
-      project?.sandboxStatus === "ready"
-      && thread
-      && threadSandboxRuntimeStatus(project, thread) === "started"
+      thread?.sandboxRuntimeStatus === "started"
       && !thread.isLive
       && !initialSubmitPending
     ),
@@ -797,7 +794,6 @@ export function ThreadScreen({ navigation, route }: Props) {
       || messages.length > 0
       || !thread
       || !project
-      || project.sandboxStatus !== "ready"
       || modelConnected !== true
       || (!route.params.initialPrompt && !route.params.initialFiles?.length)
     ) {
@@ -817,7 +813,7 @@ export function ThreadScreen({ navigation, route }: Props) {
     return <ErrorNotice message="This conversation was not found." />;
   }
 
-  const canChat = Boolean(project.sandboxStatus === "ready" && modelConnected);
+  const canChat = Boolean(modelConnected);
   const composerPlaceholder = canChat
     ? messages.length > 0 ? "Add a follow-up…" : "Describe a task…"
     : modelConnected === false ? "Connect the model provider in Settings" : "Workspace unavailable";

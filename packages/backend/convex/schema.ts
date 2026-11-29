@@ -45,7 +45,7 @@ export default defineSchema({
     sandboxId: v.optional(v.string()),
     sandboxName: v.optional(v.string()),
     sandboxWorkDir: v.optional(v.string()),
-    sandboxStatus: sandboxStatusValidator,
+    sandboxStatus: v.optional(sandboxStatusValidator),
     sandboxRuntimeStatus: v.optional(sandboxRuntimeStatusValidator),
     sandboxRuntimeCheckedAt: v.optional(v.number()),
     sandboxError: v.optional(v.string()),
@@ -74,6 +74,11 @@ export default defineSchema({
     .index("by_author", ["authorId"])
     .index("by_author_repo", ["authorId", "repoFullName"])
     .index("by_project_id", ["projectId"]),
+
+  projectEnvironments: defineTable({
+    projectId: v.string(),
+    ciphertext: v.string(),
+  }).index("by_project_id", ["projectId"]),
 
   agentRunMetrics: defineTable({
     ...agentRunMetricValidator.fields,

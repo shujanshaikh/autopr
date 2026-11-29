@@ -22,12 +22,13 @@ export async function deleteThreadData(ctx: MutationCtx, thread: Doc<"threads">)
 }
 
 export async function deleteProjectData(ctx: MutationCtx, project: Doc<"projects">) {
-  const [messages, recordings, threads] = await Promise.all([
+  const [messages, recordings, threads, environments] = await Promise.all([
     ctx.db.query("messages").withIndex("by_project", (q) => q.eq("projectId", project.projectId)).collect(),
     ctx.db.query("recordingArtifacts").withIndex("by_project", (q) => q.eq("projectId", project.projectId)).collect(),
     ctx.db.query("threads")
       .withIndex("by_author_project", (q) => q.eq("authorId", project.authorId).eq("projectId", project.projectId))
       .collect(),
+    ctx.db.query("projectEnvironments").withIndex("by_project_id", (q) => q.eq("projectId", project.projectId)).collect(),
   ]);
   const gitOperations = (await Promise.all(threads.map((thread) =>
     ctx.db.query("gitOperations").withIndex("by_thread_created", (q) => q.eq("threadId", thread.threadId)).collect(),
@@ -36,6 +37,7 @@ export async function deleteProjectData(ctx: MutationCtx, project: Doc<"projects
   await deleteDriveData(ctx, project.authorId, projectDrive(project.projectId));
   await Promise.all([
     ...threads.map((thread) => ctx.db.delete(thread._id)),
+    ...environments.map((environment) => ctx.db.delete(environment._id)),
     ctx.db.delete(project._id),
   ]);
 }

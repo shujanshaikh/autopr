@@ -32,7 +32,7 @@ export const authorizeAutopilotPullRequest = Effect.fn("autopilot.authorizePullR
   const detail = yield* github.pullRequestDetail(token, owner, repo, number);
   const expectedRepository = thread.githubPullRequestHeadRepository ?? project.repoFullName;
   const expectedRef = thread.githubPullRequestHeadBranch ?? thread.featureBranch
-    ?? (yield* resolveThreadWorkspace(project.projectId, thread)).featureBranch;
+    ?? (yield* resolveThreadWorkspace(thread)).featureBranch;
   if (detail.headRef !== expectedRef || detail.headRepository?.toLowerCase() !== expectedRepository.toLowerCase()) {
     return yield* invalidBinding();
   }

@@ -4,7 +4,6 @@ import { useChat } from "@ai-sdk/react";
 import { api } from "@autopr/backend/convex/_generated/api";
 import type { Doc } from "@autopr/backend/convex/_generated/dataModel";
 import type { GithubPullRequestSummary } from "@autopr/backend/convex/lib/gitStatus";
-import { threadUsesWorktree } from "@autopr/backend/convex/lib/threadWorktree";
 import { DropdownMenuCheckboxItem } from "@autopr/ui/components/dropdown-menu";
 import {
   Popover,
@@ -1714,7 +1713,6 @@ function ThreadChatRuntime({
 
   const optimisticDemoEnabled = pendingDemoEnabled ?? Boolean(thread?.demoEnabled);
   const showMaximizedDiffPanel = diffPanelOpen && diffPanelMaximized;
-  const usesWorktree = thread ? threadUsesWorktree(thread) : false;
   const composerGitStatus = composerGitStatusQuery.data ?? thread?.gitStatus;
   const activePullRequest = composerGitStatus?.pullRequest;
   const activePullRequestNumber = thread?.pullRequestNumber ?? activePullRequest?.number;
@@ -1737,7 +1735,7 @@ function ThreadChatRuntime({
   const showCiFailurePanel = Boolean(activeCiFailureKey && activeCiFailureKey !== dismissedCiFailureKey && livePullRequest);
   const checkedOutBranch = resolveThreadBranchLabel({
     status: composerGitStatus,
-    expectedBranch: usesWorktree ? thread?.featureBranch : undefined,
+    expectedBranch: thread?.featureBranch,
     invalidatedAt: thread?.gitStatusInvalidatedAt,
     readFailed: composerGitStatusQuery.isError,
   });
@@ -1887,7 +1885,7 @@ function ThreadChatRuntime({
                 {sideThread ? null : (
                   <ComposerEnvironmentStatus
                     branch={checkedOutBranch}
-                    expectedBranch={usesWorktree ? thread?.featureBranch : undefined}
+                    expectedBranch={thread?.featureBranch}
                     isFetching={composerGitStatusQuery.isFetching}
                     readFailed={composerGitStatusQuery.isError}
                     onRefresh={() => void composerGitStatusQuery.refetch()}

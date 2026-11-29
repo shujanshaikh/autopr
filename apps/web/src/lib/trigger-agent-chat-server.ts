@@ -159,9 +159,6 @@ const proxyInputChunk = Effect.fnUntraced(function* (options: {
     if (inputChunk.payload.chatId !== options.thread.threadId) {
       return Response.json({ error: "Chat session does not match this thread." }, { status: 409 });
     }
-    if (options.project.sandboxStatus !== "ready" || !options.project.sandboxId) {
-      return Response.json({ error: "Project sandbox is not ready yet." }, { status: 409 });
-    }
 
     const trusted = yield* createTrustedClientData({
       ...options,
@@ -221,10 +218,6 @@ export const handleAgentChatRequest = Effect.fn("handleAgentChatRequest")(functi
       onFailure: (error) => Response.json({ error: error.message || "Could not mint chat token." }, { status: 500 }),
       onSuccess: (publicAccessToken) => Response.json({ publicAccessToken }),
     }));
-  }
-
-  if (project.sandboxStatus !== "ready" || !project.sandboxId) {
-    return Response.json({ error: "Project sandbox is not ready yet." }, { status: 409 });
   }
 
   const clientData = yield* createTrustedClientData({

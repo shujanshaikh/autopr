@@ -1,28 +1,13 @@
 import { ENV_NAME_PATTERN, MAX_ENV_IMPORT_COUNT } from "@autopr/backend/convex/lib/sandboxEnvironment";
 import { api } from "@autopr/backend/convex/_generated/api";
 import { Button } from "@autopr/ui/components/button";
-import {
-  Dialog,
-  DialogContent,
-  DialogDescription,
-  DialogTitle,
-  DialogTrigger,
-} from "@autopr/ui/components/dialog";
+import { Dialog, DialogContent, DialogDescription, DialogTitle } from "@autopr/ui/components/dialog";
 import { Input } from "@autopr/ui/components/input";
-import { Label } from "@autopr/ui/components/label";
 import { useAction, useQuery } from "convex/react";
-import { Check, ClipboardPaste, Eye, EyeOff, KeyRound, Loader2, Pencil, Plus, ShieldCheck, Trash2 } from "lucide-react";
-import { useMemo, useState, type ClipboardEvent, type FormEvent } from "react";
+import { Eye, EyeOff, KeyRound, Plus, Trash2, X } from "lucide-react";
+import { useMemo, useState, type ClipboardEvent, type FormEvent, type ReactNode } from "react";
 
 import { hasEnvAssignmentLine, validateEnvImport } from "@autopr/shared/env-file";
-
-type SandboxEnvironmentViewProps = {
-  projectId: string;
-};
-
-type SandboxEnvironmentDialogProps = SandboxEnvironmentViewProps & {
-  disabled?: boolean;
-};
 
 type DraftEnvironmentVariable = {
   id: string;
@@ -30,6 +15,9 @@ type DraftEnvironmentVariable = {
   value: string;
 };
 
+const ENVIRONMENT_DESCRIPTION = "Encrypted at rest and loaded into every thread's machine before its next turn. Paste a .env file into any field to add many at once.";
+
+const inputClassName = "h-8 rounded-sm border-border bg-transparent font-mono text-xs";
 
 function emptyDraftVariable(id = "environment-variable-initial"): DraftEnvironmentVariable {
   return { id, envName: "", value: "" };
@@ -39,7 +27,11 @@ function actionError(error: unknown, fallback: string): string {
   return error instanceof Error && error.message ? error.message : fallback;
 }
 
-export function SandboxEnvironmentView({ projectId }: SandboxEnvironmentViewProps) {
+function plural(count: number) {
+  return `${count} ${count === 1 ? "variable" : "variables"}`;
+}
+
+export function SandboxEnvironmentView({ projectId, header }: { projectId: string; header?: ReactNode }) {
   const project = useQuery(api.projects.get, { projectId });
   const importEnvironmentVariables = useAction(api.projectActions.importSandboxEnvironmentVariables);
   const removeEnvironmentVariable = useAction(api.projectActions.removeSandboxEnvironmentVariable);
@@ -85,7 +77,7 @@ export function SandboxEnvironmentView({ projectId }: SandboxEnvironmentViewProp
     const parsed = validateEnvImport(pastedText, MAX_ENV_IMPORT_COUNT);
     if ("error" in parsed) {
       setError(parsed.error);
-      return false;
+      return;
     }
 
     setDraftVariables(parsed.entries.map((entry, index) => ({
@@ -95,10 +87,7 @@ export function SandboxEnvironmentView({ projectId }: SandboxEnvironmentViewProp
     })));
     setVisibleValueIds(new Set());
     setError(undefined);
-    setNotice(
-      `${parsed.entries.length} ${parsed.entries.length === 1 ? "variable" : "variables"} detected${parsed.duplicateNote}. Review and save below.`,
-    );
-    return true;
+    setNotice(`${plural(parsed.entries.length)} detected${parsed.duplicateNote}. Review them, then save.`);
   };
 
   const handleEnvPaste = (event: ClipboardEvent<HTMLInputElement>) => {
@@ -110,14 +99,10 @@ export function SandboxEnvironmentView({ projectId }: SandboxEnvironmentViewProp
     replaceDraftsFromEnv(pastedText);
   };
 
-  const beginRotate = (variable: (typeof variables)[number]) => {
-    setDraftVariables([{
-      id: `rotating-environment-variable-${variable.envName}`,
-      envName: variable.envName,
-      value: "",
-    }]);
+  const beginReplace = (envName: string) => {
+    setDraftVariables([{ id: `replacing-environment-variable-${envName}`, envName, value: "" }]);
     setVisibleValueIds(new Set());
-    setNotice(`Enter a new value for ${variable.envName}, then save.`);
+    setNotice(`Enter a new value for ${envName}, then save.`);
     setError(undefined);
   };
 
@@ -130,7 +115,7 @@ export function SandboxEnvironmentView({ projectId }: SandboxEnvironmentViewProp
     }, []);
 
     if (entries.length === 0) {
-      setError("Add a variable or paste a complete .env file first.");
+      setError("Add a variable or paste a .env file first.");
       return;
     }
     if (entries.some((entry) => !ENV_NAME_PATTERN.test(entry.envName))) {
@@ -153,9 +138,7 @@ export function SandboxEnvironmentView({ projectId }: SandboxEnvironmentViewProp
       const result = await importEnvironmentVariables({ projectId, entries });
       setDraftVariables([emptyDraftVariable()]);
       setVisibleValueIds(new Set());
-      setNotice(
-        `${result.importedCount} ${result.importedCount === 1 ? "variable" : "variables"} saved. Start a new terminal or restart the app process to read the updates.`,
-      );
+      setNotice(`${plural(result.importedCount)} saved. Restart a running dev server to pick them up.`);
     } catch (saveError) {
       setError(actionError(saveError, "Could not save the environment variables."));
     } finally {
@@ -170,241 +153,181 @@ export function SandboxEnvironmentView({ projectId }: SandboxEnvironmentViewProp
     try {
       await removeEnvironmentVariable({ projectId, envName: name });
       setConfirmRemoveName(undefined);
-      setNotice(`${name} was removed from the sandbox.`);
+      setNotice(`${name} was deleted.`);
     } catch (removeError) {
-      setError(actionError(removeError, "Could not remove the sandbox secret."));
+      setError(actionError(removeError, "Could not delete the variable."));
     } finally {
       setRemovingName(undefined);
     }
   };
 
   return (
-    <div className="minimal-scrollbar min-h-0 flex-1 overflow-auto bg-background">
-      <div className="mx-auto flex w-full max-w-[680px] flex-col gap-5 px-5 py-6 sm:px-7 sm:py-8">
-        <div className="flex items-start gap-3 border-b border-border/70 pb-5">
-          <span className="mt-0.5 grid size-9 shrink-0 place-items-center rounded-[10px] border border-border bg-[color:var(--project-panel-soft)]">
-            <KeyRound className="size-4 text-foreground/80" aria-hidden="true" />
-          </span>
-          <div className="min-w-0 flex-1">
-            <h2 className="text-base font-semibold tracking-[-0.01em] text-foreground">Environment variables</h2>
-            <p className="mt-1 max-w-[560px] text-[13px] leading-relaxed text-muted-foreground">
-              Add variables one at a time, or paste an entire .env file into any field to split it into editable rows.
-            </p>
-          </div>
+    <div className="minimal-scrollbar flex min-h-0 flex-1 flex-col overflow-auto">
+      {header ?? (
+        <div className="border-b border-border px-5 pb-4 pt-5 sm:px-6">
+          <h2 className="text-base font-semibold tracking-tight">Environment variables</h2>
+          <p className="mt-3 text-xs leading-5 text-muted-foreground">{ENVIRONMENT_DESCRIPTION}</p>
         </div>
+      )}
 
-        <form onSubmit={handleSubmit} className="border border-border bg-card">
-          <div className="flex items-center justify-between gap-3 border-b border-border/70 bg-muted/20 px-4 py-2.5">
-            <div className="flex items-center gap-2 font-mono text-[10px] uppercase tracking-[0.18em] text-muted-foreground">
-              <span className="size-1.5 rounded-full bg-[color:var(--project-selected-strong)]" aria-hidden="true" />
-              Environment variables
-            </div>
-            <span className="font-mono text-[10px] tabular-nums text-muted-foreground/70">
-              {draftVariables.length}/{MAX_ENV_IMPORT_COUNT}
-            </span>
-          </div>
-
-          <div className="grid gap-4 p-4">
-            <div className="flex items-start gap-2 border border-dashed border-border bg-muted/10 px-3 py-2.5 text-[11px] leading-relaxed text-muted-foreground">
-              <ClipboardPaste className="mt-0.5 size-3.5 shrink-0" aria-hidden="true" />
-              <span>Paste <span className="font-mono text-foreground/80">KEY=value</span> lines into a key field, or paste a multiline .env file into any field. They will automatically become separate rows.</span>
-            </div>
-
-            <div className="grid gap-2">
-              <div className="hidden grid-cols-[minmax(0,0.85fr)_minmax(0,1.15fr)_2rem] gap-2 px-0.5 sm:grid">
-                <span className="font-mono text-[9px] uppercase tracking-[0.16em] text-muted-foreground">Key</span>
-                <span className="font-mono text-[9px] uppercase tracking-[0.16em] text-muted-foreground">Value</span>
-                <span />
+      <section aria-label="Saved variables" className="divide-y divide-border px-5 sm:px-6">
+        {project === undefined ? (
+          <p className="py-4 text-xs text-muted-foreground">Loading variables…</p>
+        ) : variables.length === 0 ? (
+          <p className="py-4 text-xs text-muted-foreground">No variables yet.</p>
+        ) : variables.map((variable) => {
+          const removing = removingName === variable.envName;
+          const confirming = confirmRemoveName === variable.envName;
+          return (
+            <div key={variable.envName} className="flex min-h-14 items-center justify-between gap-3 py-2.5">
+              <div className="min-w-0">
+                <p className="truncate font-mono text-xs font-medium">{variable.envName}</p>
+                <p className="mt-0.5 text-[11px] text-muted-foreground">
+                  Updated {new Date(variable.updatedAt).toLocaleDateString(undefined, { month: "short", day: "numeric", year: "numeric" })}
+                </p>
               </div>
-
-              {draftVariables.map((variable, index) => {
-                const valueVisible = visibleValueIds.has(variable.id);
-                const replacesExisting = variables.some((savedVariable) => savedVariable.envName === variable.envName.trim());
-                return (
-                  <div key={variable.id} className="grid gap-2 sm:grid-cols-[minmax(0,0.85fr)_minmax(0,1.15fr)_2rem] sm:items-start">
-                    <div className="grid gap-1">
-                      <Label htmlFor={`${variable.id}-key`} className="font-mono text-[9px] uppercase tracking-[0.14em] text-muted-foreground sm:sr-only">Key</Label>
-                      <Input
-                        id={`${variable.id}-key`}
-                        data-environment-field="envName"
-                        value={variable.envName}
-                        onChange={(event) => updateDraftVariable(variable.id, "envName", event.target.value)}
-                        onPaste={handleEnvPaste}
-                        disabled={saving}
-                        autoCapitalize="none"
-                        autoComplete="off"
-                        spellCheck={false}
-                        placeholder={index === 0 ? "DATABASE_URL" : "VARIABLE_NAME"}
-                        className="font-mono"
-                      />
-                      {replacesExisting ? <span className="px-1 text-[9px] text-muted-foreground">Replaces existing value</span> : null}
-                    </div>
-                    <div className="grid gap-1">
-                      <Label htmlFor={`${variable.id}-value`} className="font-mono text-[9px] uppercase tracking-[0.14em] text-muted-foreground sm:sr-only">Value</Label>
-                      <div className="relative">
-                        <Input
-                          id={`${variable.id}-value`}
-                          data-environment-field="value"
-                          type={valueVisible ? "text" : "password"}
-                          value={variable.value}
-                          onChange={(event) => updateDraftVariable(variable.id, "value", event.target.value)}
-                          onPaste={handleEnvPaste}
-                          disabled={saving}
-                          autoComplete="new-password"
-                          spellCheck={false}
-                          placeholder="Value"
-                          className="pr-9 font-mono"
-                        />
-                        <button
-                          type="button"
-                          onClick={() => setVisibleValueIds((current) => {
-                            const next = new Set(current);
-                            if (next.has(variable.id)) next.delete(variable.id);
-                            else next.add(variable.id);
-                            return next;
-                          })}
-                          className="absolute inset-y-0 right-0 grid w-9 place-items-center text-muted-foreground hover:text-foreground focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-inset focus-visible:ring-ring"
-                          aria-label={valueVisible ? `Hide ${variable.envName || "variable"} value` : `Show ${variable.envName || "variable"} value`}
-                        >
-                          {valueVisible ? <EyeOff className="size-3.5" aria-hidden="true" /> : <Eye className="size-3.5" aria-hidden="true" />}
-                        </button>
-                      </div>
-                    </div>
-                    <Button
-                      type="button"
-                      variant="ghost"
-                      size="icon"
-                      onClick={() => removeDraftVariable(variable.id)}
-                      disabled={saving}
-                      className="size-8 justify-self-end text-muted-foreground hover:text-destructive sm:mt-0.5"
-                      aria-label={`Remove ${variable.envName || `variable ${index + 1}`}`}
-                    >
+              <div className="flex shrink-0 items-center gap-1">
+                {confirming ? (
+                  <>
+                    <Button type="button" variant="destructive" size="sm" disabled={removing} onClick={() => void handleRemove(variable.envName)} className="h-7 rounded-sm px-2.5 text-xs">
+                      {removing ? "Deleting…" : "Delete"}
+                    </Button>
+                    <Button type="button" variant="ghost" size="sm" disabled={removing} onClick={() => setConfirmRemoveName(undefined)} className="h-7 rounded-sm px-2 text-xs text-muted-foreground">
+                      Cancel
+                    </Button>
+                  </>
+                ) : (
+                  <>
+                    <Button type="button" variant="ghost" size="sm" onClick={() => beginReplace(variable.envName)} className="h-7 rounded-sm px-2 text-xs text-muted-foreground">
+                      Replace
+                    </Button>
+                    <Button type="button" variant="ghost" size="icon" onClick={() => setConfirmRemoveName(variable.envName)} className="size-7 rounded-sm text-muted-foreground hover:text-destructive" aria-label={`Delete ${variable.envName}`}>
                       <Trash2 className="size-3.5" aria-hidden="true" />
                     </Button>
-                  </div>
-                );
-              })}
+                  </>
+                )}
+              </div>
             </div>
+          );
+        })}
+      </section>
 
-            <Button
-              type="button"
-              variant="ghost"
-              size="sm"
-              onClick={addDraftVariable}
-              disabled={saving || draftVariables.length >= MAX_ENV_IMPORT_COUNT}
-              className="h-8 w-fit gap-1.5 px-2 text-xs text-muted-foreground"
-            >
-              <Plus className="size-3.5" aria-hidden="true" />
-              Add another
-            </Button>
-
-            {error ? <p role="alert" className="border border-destructive/35 bg-destructive/[0.04] px-3 py-2 text-xs leading-relaxed text-destructive">{error}</p> : null}
-            {notice ? (
-              <p role="status" className="flex items-start gap-2 border border-emerald-500/25 bg-emerald-500/[0.04] px-3 py-2 text-xs leading-relaxed text-foreground/80">
-                <Check className="mt-0.5 size-3.5 shrink-0 text-emerald-500" aria-hidden="true" />
-                {notice}
-              </p>
-            ) : null}
-
-            <div className="flex flex-wrap items-center justify-between gap-3 pt-1">
-              <p className="flex items-center gap-1.5 text-[11px] text-muted-foreground">
-                <ShieldCheck className="size-3.5" aria-hidden="true" />
-                Values are stored in the Boat sandbox, not the AutoPR database.
-              </p>
-              <Button type="submit" size="sm" disabled={saving} className="h-8 gap-1.5 px-3">
-                {saving ? <Loader2 className="size-3.5 animate-spin" aria-hidden="true" /> : null}
-                Save variables
-              </Button>
-            </div>
+      <form onSubmit={handleSubmit} className="mt-auto border-t border-border">
+        <fieldset disabled={saving} className="grid min-w-0 gap-2 px-5 py-4 sm:px-6">
+          <legend className="sr-only">Add variables</legend>
+          <div className="flex items-center justify-between pb-1 text-sm font-medium">
+            Add variables
+            <span className="font-mono text-[11px] font-normal tabular-nums text-muted-foreground">{draftVariables.length}/{MAX_ENV_IMPORT_COUNT}</span>
           </div>
-        </form>
-
-        <section aria-labelledby="mounted-variables-title" className="grid gap-2.5">
-          <div className="flex items-center justify-between gap-3">
-            <h3 id="mounted-variables-title" className="font-mono text-[10px] uppercase tracking-[0.18em] text-muted-foreground">Mounted variables</h3>
-            <span className="font-mono text-[10px] tabular-nums text-muted-foreground/65">{variables.length}</span>
-          </div>
-
-          {project === undefined ? (
-            <div className="grid h-20 place-items-center border border-border bg-card text-muted-foreground">
-              <Loader2 className="size-4 animate-spin" aria-label="Loading mounted variables" />
-            </div>
-          ) : variables.length === 0 ? (
-            <div className="border border-dashed border-border bg-muted/10 px-4 py-6 text-center">
-              <p className="font-mono text-xs text-foreground/75">No variables mounted</p>
-              <p className="mt-1 text-xs text-muted-foreground">Add a variable or paste your .env file above.</p>
-            </div>
-          ) : (
-            <div className="divide-y divide-border border border-border bg-card">
-              {variables.map((variable) => {
-                const removing = removingName === variable.envName;
-                const confirming = confirmRemoveName === variable.envName;
-                return (
-                  <div key={variable.envName} className="grid gap-2.5 px-3 py-3 sm:grid-cols-[minmax(0,1fr)_auto] sm:items-center">
-                    <div className="min-w-0">
-                      <div className="flex min-w-0 items-center gap-2 font-mono text-xs">
-                        <span className="truncate font-semibold text-foreground">{variable.envName}</span>
-                        <span className="select-none text-muted-foreground/45" aria-label="Secret value hidden">••••••••</span>
-                      </div>
-                      <p className="mt-1 truncate font-mono text-[10px] text-muted-foreground">
-                        Available to new sandbox processes
-                      </p>
-                    </div>
-                    <div className="flex items-center gap-1.5">
-                      {confirming ? (
-                        <>
-                          <span className="mr-1 text-[11px] text-destructive">Delete permanently?</span>
-                          <Button type="button" variant="destructive" size="sm" disabled={removing} onClick={() => void handleRemove(variable.envName)} className="h-7 px-2 text-xs">
-                            {removing ? <Loader2 className="size-3.5 animate-spin" aria-hidden="true" /> : "Delete"}
-                          </Button>
-                          <Button type="button" variant="ghost" size="sm" disabled={removing} onClick={() => setConfirmRemoveName(undefined)} className="h-7 px-2 text-xs">Cancel</Button>
-                        </>
-                      ) : (
-                        <>
-                          <Button type="button" variant="ghost" size="sm" onClick={() => beginRotate(variable)} className="h-7 gap-1.5 px-2 text-xs text-muted-foreground">
-                            <Pencil className="size-3.5" aria-hidden="true" />
-                            Rotate
-                          </Button>
-                          <Button type="button" variant="ghost" size="icon" onClick={() => setConfirmRemoveName(variable.envName)} className="size-7 text-muted-foreground hover:text-destructive" aria-label={`Delete ${variable.envName}`}>
-                            <Trash2 className="size-3.5" aria-hidden="true" />
-                          </Button>
-                        </>
-                      )}
-                    </div>
-                  </div>
-                );
-              })}
-            </div>
-          )}
-        </section>
-      </div>
+          {draftVariables.map((variable, index) => {
+            const valueVisible = visibleValueIds.has(variable.id);
+            const name = variable.envName || `variable ${index + 1}`;
+            return (
+              <div key={variable.id} className="grid grid-cols-[minmax(0,0.9fr)_minmax(0,1.1fr)_1.75rem] items-center gap-2">
+                <Input
+                  aria-label={`Name of ${name}`}
+                  data-environment-field="envName"
+                  value={variable.envName}
+                  onChange={(event) => updateDraftVariable(variable.id, "envName", event.target.value)}
+                  onPaste={handleEnvPaste}
+                  autoCapitalize="none"
+                  autoComplete="off"
+                  spellCheck={false}
+                  placeholder={index === 0 ? "DATABASE_URL" : "NAME"}
+                  className={inputClassName}
+                />
+                <div className="relative">
+                  <Input
+                    aria-label={`Value of ${name}`}
+                    data-environment-field="value"
+                    type={valueVisible ? "text" : "password"}
+                    value={variable.value}
+                    onChange={(event) => updateDraftVariable(variable.id, "value", event.target.value)}
+                    onPaste={handleEnvPaste}
+                    autoComplete="new-password"
+                    spellCheck={false}
+                    placeholder="Value"
+                    className={`${inputClassName} pr-8`}
+                  />
+                  <button
+                    type="button"
+                    onClick={() => setVisibleValueIds((current) => {
+                      const next = new Set(current);
+                      if (next.has(variable.id)) next.delete(variable.id);
+                      else next.add(variable.id);
+                      return next;
+                    })}
+                    className="absolute inset-y-0 right-0 grid w-8 place-items-center text-muted-foreground hover:text-foreground focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-inset focus-visible:ring-ring"
+                    aria-label={valueVisible ? `Hide value of ${name}` : `Show value of ${name}`}
+                  >
+                    {valueVisible ? <EyeOff className="size-3.5" aria-hidden="true" /> : <Eye className="size-3.5" aria-hidden="true" />}
+                  </button>
+                </div>
+                <Button
+                  type="button"
+                  variant="ghost"
+                  size="icon"
+                  onClick={() => removeDraftVariable(variable.id)}
+                  className="size-7 rounded-sm text-muted-foreground hover:text-foreground"
+                  aria-label={`Remove ${name}`}
+                >
+                  <X className="size-3.5" aria-hidden="true" />
+                </Button>
+              </div>
+            );
+          })}
+          {error ? <p role="alert" className="text-xs text-destructive">{error}</p> : null}
+          {notice ? <p role="status" className="text-xs text-muted-foreground">{notice}</p> : null}
+        </fieldset>
+        <div className="flex items-center justify-between gap-3 border-t border-border px-5 py-4 sm:px-6">
+          <Button
+            type="button"
+            variant="ghost"
+            size="sm"
+            onClick={addDraftVariable}
+            disabled={saving || draftVariables.length >= MAX_ENV_IMPORT_COUNT}
+            className="rounded-sm px-2 text-muted-foreground"
+          >
+            <Plus className="size-3.5" aria-hidden="true" />
+            Add row
+          </Button>
+          <Button type="submit" size="sm" disabled={saving} className="rounded-sm px-4 font-medium">
+            {saving ? "Saving…" : "Save variables"}
+          </Button>
+        </div>
+      </form>
     </div>
   );
 }
 
-export function SandboxEnvironmentDialog({ projectId, disabled = false }: SandboxEnvironmentDialogProps) {
+export function SandboxEnvironmentDialog({ projectId, repoFullName }: { projectId: string; repoFullName: string }) {
+  const [open, setOpen] = useState(false);
   const project = useQuery(api.projects.get, { projectId });
-  const secretCount = project?.sandboxEnvironmentVariables?.length ?? 0;
+  const count = project?.sandboxEnvironmentVariables?.length ?? 0;
 
   return (
-    <Dialog>
-      <DialogTrigger
-        disabled={disabled}
-        render={<Button type="button" variant="ghost" size="sm" />}
-      >
+    <>
+      <Button variant="ghost" size="sm" onClick={() => setOpen(true)}>
         <KeyRound className="size-3.5" aria-hidden="true" />
-        Add env
-        {secretCount > 0 ? (
-          <span className="grid min-w-4 place-items-center rounded-full bg-[color:var(--project-selected)] px-1 text-[9px] tabular-nums text-foreground/75">{secretCount}</span>
-        ) : null}
-      </DialogTrigger>
-      <DialogContent className="h-[min(82vh,760px)] gap-0 overflow-hidden p-0 sm:max-w-[720px]">
-        <DialogTitle className="sr-only">Sandbox environment</DialogTitle>
-        <DialogDescription className="sr-only">Add, update, or delete environment variables available to this project sandbox.</DialogDescription>
-        <div className="flex min-h-0 flex-1 overflow-hidden">
-          <SandboxEnvironmentView projectId={projectId} />
-        </div>
-      </DialogContent>
-    </Dialog>
+        Environment
+        {count > 0 ? <span className="font-mono text-[11px] tabular-nums text-muted-foreground">{count}</span> : null}
+      </Button>
+      <Dialog open={open} onOpenChange={setOpen}>
+        <DialogContent animated={false} className="flex max-h-[min(90svh,42rem)] flex-col gap-0 overflow-hidden rounded-sm border-border bg-black p-0 text-white sm:max-w-lg">
+          {open ? (
+            <SandboxEnvironmentView
+              projectId={projectId}
+              header={(
+                <div className="border-b border-border px-5 pb-4 pt-5 pr-12 sm:px-6 sm:pr-12">
+                  <DialogTitle className="text-base font-semibold tracking-tight">Environment variables</DialogTitle>
+                  <p className="mt-1 truncate font-mono text-[11px] text-muted-foreground">{repoFullName}</p>
+                  <DialogDescription className="mt-3 text-xs leading-5 text-muted-foreground">{ENVIRONMENT_DESCRIPTION}</DialogDescription>
+                </div>
+              )}
+            />
+          ) : null}
+        </DialogContent>
+      </Dialog>
+    </>
   );
 }

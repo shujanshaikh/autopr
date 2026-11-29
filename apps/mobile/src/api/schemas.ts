@@ -34,13 +34,7 @@ export type GitHubBranch = typeof GitHubBranch.Type;
 export const RepositoriesResponse = Schema.Struct({ repositories: Schema.Array(GitHubRepository) });
 export const BranchesResponse = Schema.Struct({ branches: Schema.Array(GitHubBranch) });
 
-export const CreatedProject = Schema.Struct({
-  projectId: Schema.String,
-  sandboxStatus: Schema.String,
-  error: lenient(Schema.String),
-});
-
-export const SwitchedBranch = Schema.Struct({ branch: Schema.String, status: Schema.Literal("ready") });
+export const CreatedProject = Schema.Struct({ projectId: Schema.String });
 
 export const PullRequest = Schema.Struct({
   id: Schema.Number,

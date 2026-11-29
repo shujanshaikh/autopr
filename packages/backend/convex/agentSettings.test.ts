@@ -13,13 +13,13 @@ const setModel = handlerOf(setAgentModelSelection);
 
 const settings: ProjectSettings = {
   model: { provider: "openai-codex", modelId: "gpt-5.6-sol", reasoningEffort: "max" },
-  workspaceMode: "worktree", computerUseEnabled: false, subAgentsEnabled: false, demoEnabled: false,
+  computerUseEnabled: false, subAgentsEnabled: false, demoEnabled: false,
 };
 
 function context(agentSettings?: ProjectSettings, options: { labs?: boolean; signedInAs?: string } = {}) {
   const { db, rows } = fakeDb({
     projects: [{
-      projectId: "project-1", authorId: "owner", sandboxStatus: "ready",
+      projectId: "project-1", authorId: "owner",
       repoName: "app", currentBranch: "main", sandboxWorkDir: "/workspace/app", agentSettings,
     }],
     userSettings: [{ authorId: "owner", demoRecordingExperimentEnabled: options.labs ?? false }],
@@ -62,7 +62,7 @@ describe("project agent settings", () => {
     await update(ctx, { projectId: "project-1", settings: DEFAULT_PROJECT_SETTINGS });
     await createThread(ctx, { projectId: "project-1" });
     expect(threads()[0]?.agentSettings).toEqual(settings);
-    expect(threads()[1]).toMatchObject({ workspaceMode: "checkout", agentSettings: DEFAULT_PROJECT_SETTINGS });
+    expect(threads()[1]).toMatchObject({ workspaceMode: "worktree", agentSettings: DEFAULT_PROJECT_SETTINGS });
   });
 
   it("starts new threads on the best-scoring building model when the project picks Auto", async () => {
@@ -105,9 +105,9 @@ describe("project agent settings", () => {
   it("uses explicit thread overrides without carrying reasoning from a different project model", async () => {
     const { ctx, threads } = context(settings);
     await createThread(ctx, {
-      projectId: "project-1", agentProvider: "xai", agentModel: "grok-4.3", workspaceMode: "checkout",
+      projectId: "project-1", agentProvider: "xai", agentModel: "grok-4.3",
     });
-    expect(threads()[0]).toMatchObject({ agentProvider: "xai", agentModel: "grok-4.3", workspaceMode: "checkout" });
+    expect(threads()[0]).toMatchObject({ agentProvider: "xai", agentModel: "grok-4.3" });
     expect(threads()[0]?.agentReasoningEffort).toBeUndefined();
   });
 
@@ -122,7 +122,7 @@ describe("project agent settings", () => {
     await update(ctx, { projectId: "project-1", settings: null });
     expect(project().agentSettings).toBeUndefined();
     await createThread(ctx, { projectId: "project-1" });
-    expect(threads()[0]).toMatchObject({ workspaceMode: "checkout", demoEnabled: false, agentSettings: DEFAULT_PROJECT_SETTINGS });
+    expect(threads()[0]).toMatchObject({ workspaceMode: "worktree", demoEnabled: false, agentSettings: DEFAULT_PROJECT_SETTINGS });
   });
 
   it("only lets the project owner save defaults", async () => {

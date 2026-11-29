@@ -2,7 +2,7 @@ import "@tanstack/react-start/server-only";
 
 import { api } from "@autopr/backend/convex/_generated/api";
 import type { Doc } from "@autopr/backend/convex/_generated/dataModel";
-import { threadOwnsMachine, threadSandboxTarget } from "@autopr/backend/convex/lib/threadMachine";
+import { threadMachineTarget } from "@autopr/backend/convex/lib/threadMachine";
 import { readyThreadWorktree } from "@autopr/backend/convex/lib/threadWorktree";
 import { GrokOAuthError } from "@autopr/grok/core";
 import { Cause, Effect, Schema } from "effect";
@@ -130,41 +130,19 @@ export interface ReadySandbox {
   readonly sandboxId: string;
 }
 
-export function readySandbox(project: Doc<"projects">): Effect.Effect<ReadySandbox, ApiError> {
-  return project.sandboxStatus !== "ready" || !project.sandboxId
-    ? Effect.fail(new ApiError({ status: 409, code: "PROJECT_SANDBOX_NOT_READY", message: "Project sandbox is not ready." }))
-    : Effect.succeed({ sandboxId: project.sandboxId });
-}
-
-export function threadSandbox(project: Doc<"projects">, thread: Doc<"threads">): Effect.Effect<ReadySandbox, ApiError> {
-  const target = threadSandboxTarget(project, thread);
-  if (threadOwnsMachine(thread)) {
-    return target && readyThreadWorktree(thread)
-      ? Effect.succeed(target)
-      : Effect.fail(new ApiError({
-          status: 409,
-          code: "THREAD_MACHINE_NOT_READY",
-          message: "This thread's machine is not ready. Send a message to prepare it.",
-        }));
-  }
-  return target
-    ? Effect.succeed(target)
-    : Effect.fail(new ApiError({ status: 409, code: "PROJECT_SANDBOX_NOT_READY", message: "Project sandbox is not ready." }));
-}
-
-export function persistedThreadWorkspace(thread: Pick<
-  Doc<"threads">,
-  "workspaceMode" | "worktreeStatus" | "baseBranch" | "featureBranch" | "worktreePath" | "headSha" | "upstreamBranch" | "sandboxId"
->) {
-  if (!threadOwnsMachine(thread)) return null;
-  const ready = readyThreadWorktree(thread);
-  return ready ? { workspaceMode: "worktree" as const, ...ready } : null;
-}
-
-export const resolveThreadWorkspace = Effect.fn("resolveThreadWorkspace")(function* (projectId: string, thread: Doc<"threads">) {
-  const persisted = persistedThreadWorkspace(thread);
-  if (persisted) return persisted;
-  return yield* ConvexServer.use((convex) =>
-    convex.action(api.projectActions.resolveThreadWorkspace, { projectId, threadId: thread.threadId }));
+const machineNotReady = () => new ApiError({
+  status: 409,
+  code: "THREAD_MACHINE_NOT_READY",
+  message: "This thread's machine is not ready. Send a message to prepare it.",
 });
+
+export function threadSandbox(thread: Doc<"threads">): Effect.Effect<ReadySandbox, ApiError> {
+  const target = threadMachineTarget(thread);
+  return target && readyThreadWorktree(thread) ? Effect.succeed(target) : Effect.fail(machineNotReady());
+}
+
+export function resolveThreadWorkspace(thread: Doc<"threads">) {
+  const ready = readyThreadWorktree(thread);
+  return ready ? Effect.succeed(ready) : Effect.fail(machineNotReady());
+}
 

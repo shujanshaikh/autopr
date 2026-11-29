@@ -82,7 +82,6 @@ const ProjectRow = memo(function ProjectRow({
   onOpen: (projectId: string, title: string) => void;
 }) {
   const theme = useAppTheme();
-  const ready = project.sandboxStatus === "ready";
   const branch = projectCheckedOutBranch(project);
   const open = useCallback(
     () => onOpen(project.projectId, project.repoName),
@@ -91,17 +90,14 @@ const ProjectRow = memo(function ProjectRow({
 
   return (
     <ListRow
-      disabled={!ready}
       first={first}
       icon={(
-        <View style={[styles.projectMark, { backgroundColor: ready ? theme.accentSoft : theme.surfaceSoft }]}>
-          <Folder color={ready ? theme.accentOn : theme.faint} size={15} />
+        <View style={[styles.projectMark, { backgroundColor: theme.accentSoft }]}>
+          <Folder color={theme.accentOn} size={15} />
         </View>
       )}
       onPress={open}
-      subtitle={ready
-        ? [project.repoOwner, branch].filter(Boolean).join(" · ")
-        : project.sandboxStatus === "failed" ? "Sandbox failed" : "Preparing sandbox…"}
+      subtitle={[project.repoOwner, branch].filter(Boolean).join(" · ")}
       title={project.repoName}
     />
   );

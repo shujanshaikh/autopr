@@ -3,13 +3,10 @@ import { Check, GitBranch, LockKeyhole, Search } from "lucide-react-native";
 import { useMemo, useState } from "react";
 import { Pressable, ScrollView, StyleSheet, Text, TextInput, View } from "react-native";
 
-import { projectApi } from "@autopr/shared/web-api";
 import { EmptyState, ErrorNotice, LoadingState } from "../components/ui";
 import { useAppTheme } from "../hooks/useAppTheme";
-import { projectGitStatusKey } from "../hooks/useThreadGit";
-import { useWebMutation, useWebQuery } from "../hooks/useWebQuery";
-import { BranchesResponse, SwitchedBranch } from "../api/schemas";
-import { WebApi } from "../api/WebApi";
+import { useWebQuery } from "../hooks/useWebQuery";
+import { BranchesResponse } from "../api/schemas";
 import type { RootStackParamList } from "../types";
 
 type Props = NativeStackScreenProps<RootStackParamList, "Branches">;
@@ -23,13 +20,7 @@ export function BranchesScreen({ navigation, route }: Props) {
     `/api/github/repositories/${encodeURIComponent(owner)}/${encodeURIComponent(repo)}/branches`,
     BranchesResponse,
   );
-  const switchBranch = useWebMutation(
-    (branch: string) => WebApi.use((api) => api.post(projectApi(projectId, "/branch"), { branch }, SwitchedBranch)),
-    {
-      invalidateQueryKeys: [projectGitStatusKey(projectId)],
-      onSuccess: () => navigation.goBack(),
-    },
-  );
+  const chooseBranch = (baseBranch: string) => navigation.popTo("Project", { projectId, baseBranch }, { merge: true });
 
   const filtered = useMemo(() => {
     const query = search.trim().toLowerCase();
@@ -58,7 +49,6 @@ export function BranchesScreen({ navigation, route }: Props) {
       </View>
 
       {branches.error ? <ErrorNotice message={branches.error.message} /> : null}
-      {switchBranch.error ? <ErrorNotice message={switchBranch.error.message} /> : null}
 
       {filtered.length === 0 ? (
         <View style={styles.empty}>
@@ -72,14 +62,12 @@ export function BranchesScreen({ navigation, route }: Props) {
         <View style={[styles.list, { backgroundColor: theme.surface, borderColor: theme.line }]}>
           {filtered.map((branch, index) => {
             const selected = branch.name === currentBranch;
-            const busy = switchBranch.isPending && switchBranch.variables === branch.name;
             return (
               <Pressable
                 accessibilityRole="button"
-                accessibilityState={{ selected, disabled: switchBranch.isPending || selected }}
+                accessibilityState={{ selected }}
                 key={branch.sha}
-                disabled={switchBranch.isPending || selected}
-                onPress={() => switchBranch.mutate(branch.name)}
+                onPress={() => chooseBranch(branch.name)}
                 style={({ pressed }) => [
                   styles.row,
                   index > 0 && { borderTopWidth: StyleSheet.hairlineWidth, borderTopColor: theme.line },
@@ -89,7 +77,6 @@ export function BranchesScreen({ navigation, route }: Props) {
                       : pressed
                         ? theme.surfaceSoft
                         : theme.surface,
-                    opacity: switchBranch.isPending && !busy ? 0.5 : 1,
                   },
                 ]}
               >
@@ -101,11 +88,11 @@ export function BranchesScreen({ navigation, route }: Props) {
                 <View style={styles.copy}>
                   <Text numberOfLines={1} style={[styles.name, { color: theme.ink }]}>{branch.name}</Text>
                   <Text style={[styles.sha, { color: theme.faint }]}>
-                    {busy ? "Switching workspace…" : branch.sha.slice(0, 7)}
+                    {branch.sha.slice(0, 7)}
                   </Text>
                 </View>
                 {branch.protected ? <LockKeyhole color={theme.faint} size={15} /> : null}
-                {selected ? <Text style={[styles.current, { color: theme.ink }]}>CURRENT</Text> : null}
+                {selected ? <Text style={[styles.current, { color: theme.ink }]}>SELECTED</Text> : null}
               </Pressable>
             );
           })}
@@ -113,7 +100,7 @@ export function BranchesScreen({ navigation, route }: Props) {
       )}
 
       <Text style={[styles.hint, { color: theme.faint }]}>
-        Switching updates the project sandbox. Branches with uncommitted changes cannot be switched.
+        New threads start from this branch on their own machine.
       </Text>
     </ScrollView>
   );

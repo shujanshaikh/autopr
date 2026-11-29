@@ -15,7 +15,6 @@ import { Effect, Layer, Redacted } from "effect";
 
 import {
   commitStagedChanges,
-  createProjectSandbox,
   inspectRepo,
   openSandboxRepo,
   openStartedSandboxRepo,
@@ -245,34 +244,6 @@ describe("passive reads", () => {
     return Effect.gen(function* () {
       const repo = yield* openStartedSandboxRepo({ sandboxId: "sandbox-1", path: worktree });
       assert.deepStrictEqual(yield* inspectRepo(repo), { branch: "main", commitSha: "d".repeat(40), hasChanges: false });
-    }).pipe(Effect.provide(sandbox.layer({ connect: false })));
-  });
-});
-
-describe("project sandbox creation", () => {
-  const create = (repoName: string) => createProjectSandbox({
-    projectId: "project-1",
-    cloneUrl: `https://github.com/owner/${repoName}.git`,
-    githubToken: Redacted.make("test-token"),
-    branch: "main",
-    repoName,
-  });
-
-  it.effect("deletes the unbound sandbox when cloning fails", () => {
-    const sandbox = fakeSandbox((command) => command.startsWith("git clone") ? { exitCode: 128, stderr: "Repository not found" } : {});
-    return Effect.gen(function* () {
-      const failure = yield* Effect.flip(create("repo"));
-      assert.strictEqual(failure.message, "Could not clone the selected repository.");
-      assert.deepStrictEqual(sandbox.deleted, ["sandbox-1"]);
-    }).pipe(Effect.provide(sandbox.layer()));
-  });
-
-  it.effect("fails before creating a sandbox when the repository name has no usable characters", () => {
-    const sandbox = fakeSandbox();
-    return Effect.gen(function* () {
-      const failure = yield* Effect.flip(create("---"));
-      assert.strictEqual(failure.message, "Repository name resolved to an empty sandbox directory.");
-      assert.deepStrictEqual(sandbox.commands, []);
     }).pipe(Effect.provide(sandbox.layer({ connect: false })));
   });
 });

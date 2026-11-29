@@ -1,14 +1,6 @@
-import { projectApi } from "@autopr/shared/web-api";
 import { createFileRoute } from "@tanstack/react-router";
 import { api } from "@autopr/backend/convex/_generated/api";
-import type { Doc } from "@autopr/backend/convex/_generated/dataModel";
-import {
-  DEFAULT_THREAD_TITLE,
-  projectCheckedOutBranch,
-  threadUsesWorktree,
-  type ThreadWorkspaceMode,
-} from "@autopr/backend/convex/lib/threadWorktree";
-import { Button } from "@autopr/ui/components/button";
+import { DEFAULT_THREAD_TITLE, projectCheckedOutBranch } from "@autopr/backend/convex/lib/threadWorktree";
 import {
   DropdownMenu,
   DropdownMenuContent,
@@ -19,37 +11,21 @@ import {
   DropdownMenuTrigger,
 } from "@autopr/ui/components/dropdown-menu";
 import {
-  Select,
-  SelectContent,
-  SelectItem,
-  SelectTrigger,
-  SelectValue,
-} from "@autopr/ui/components/select";
-import {
   Tooltip,
   TooltipContent,
   TooltipTrigger,
 } from "@autopr/ui/components/tooltip";
-import {
-  useMutation as useReactMutation,
-  useQuery as useReactQuery,
-} from "@tanstack/react-query";
-import { useAction, useConvexAuth, useMutation, useQuery } from "convex/react";
+import { useConvexAuth, useMutation, useQuery } from "convex/react";
 import type { FileUIPart } from "ai";
 import {
   ArrowUp,
   CircleAlert,
-  FolderGit2,
-  GitFork,
-  Hourglass,
   ImagePlus,
   Loader2,
-  Play,
   Plus,
   Video,
   X,
 } from "lucide-react";
-import { Link } from "@tanstack/react-router";
 import { useNavigate, useRouter } from "@tanstack/react-router";
 import { nanoid } from "nanoid";
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode, type SetStateAction } from "react";
@@ -68,10 +44,8 @@ import {
 } from "@autopr/backend/convex/lib/agentModels";
 import { getProjectReasoningEfforts } from "@autopr/backend/convex/lib/projectSettings";
 import { defaultBuildingModel } from "@autopr/backend/convex/lib/modelScorecard";
-import { fetchJson } from "#/lib/fetch-json";
 import { useGithubBranches } from "#/lib/github-branches";
 import { useModelProviders } from "#/lib/model-providers";
-import { useProjectSandboxBranchQuery } from "#/lib/project-sandbox-branch-query";
 import { buildThreadStartNavigation, writeThreadPromptHandoff } from "#/lib/thread-start-navigation";
 import { OpenGithubPullRequestDialog } from "#/components/github/open-pull-request-dialog";
 import { ProjectAgentSettings } from "#/components/project-agent-settings";
@@ -87,8 +61,6 @@ import { useRepositoryDraft } from "#/components/new-thread/repository-draft";
 import { useDeleteProject } from "#/components/workspace-shell";
 
 const quickActions = ["Summarize latest changes", "Review my latest PR", "Suggest a new feature", "Create a task for…"];
-
-type SandboxRuntimeStatus = NonNullable<Doc<"projects">["sandboxRuntimeStatus"]>;
 
 type ProjectPromptImage = {
   id: string;
@@ -106,84 +78,12 @@ const revokeObjectUrl = (url: string | undefined) => {
   }
 };
 
-function ThreadWorkspaceSelect({
-  value,
-  currentBranch,
-  branchReadFailed,
-  branchUnavailable,
-  disabled,
-  onChange,
-}: {
-  value: ThreadWorkspaceMode;
-  currentBranch: string;
-  branchReadFailed: boolean;
-  branchUnavailable: boolean;
-  disabled: boolean;
-  onChange: (value: ThreadWorkspaceMode) => void;
-}) {
-  const isWorktree = value === "worktree";
-
-  return (
-    <Select value={value} onValueChange={(nextValue) => onChange(nextValue as ThreadWorkspaceMode)}>
-      <SelectTrigger
-        size="sm"
-        className="h-7 max-w-[11rem] gap-1.5 border-none bg-transparent px-1.5 text-xs font-medium text-muted-foreground shadow-none transition-colors hover:bg-muted/65 hover:text-foreground focus-visible:border-transparent focus-visible:ring-2 focus-visible:ring-ring/45 data-[size=sm]:h-7 dark:bg-transparent dark:hover:bg-muted/65 [&_[data-slot=select-value]]:min-w-0 [&_svg:not([class*='size-'])]:size-3.5"
-        disabled={disabled}
-        aria-label="Thread workspace"
-        title={branchUnavailable
-          ? `Start the Boat sandbox to verify its checkout. Last known branch: ${currentBranch}.`
-          : branchReadFailed
-          ? `Showing cached branch ${currentBranch}; Boat could not be reached.`
-          : `Boat checkout: ${currentBranch}`}
-      >
-        {isWorktree ? (
-          <GitFork className="size-3.5 shrink-0 text-primary" aria-hidden="true" />
-        ) : (
-          <FolderGit2 className="size-3.5 shrink-0" aria-hidden="true" />
-        )}
-        <SelectValue>{isWorktree ? "Own machine" : "Shared machine"}</SelectValue>
-      </SelectTrigger>
-      <SelectContent
-        align="start"
-        alignItemWithTrigger={false}
-        side="top"
-        sideOffset={8}
-        className="w-72 min-w-72 rounded-[var(--radius-lg)] p-1"
-      >
-        <SelectItem value="checkout" className="rounded-[var(--radius-md)] py-2 pr-7 pl-2">
-          <div className="flex min-w-0 items-start gap-2">
-            <FolderGit2 className="mt-0.5 size-3.5 shrink-0 text-muted-foreground" aria-hidden="true" />
-            <span className="min-w-0">
-              <span className="block text-xs font-medium">Shared machine</span>
-              <span className="block truncate font-mono text-[10px] text-muted-foreground">
-                Work on {currentBranch} in the project machine.
-              </span>
-            </span>
-          </div>
-        </SelectItem>
-        <SelectItem value="worktree" className="rounded-[var(--radius-md)] py-2 pr-7 pl-2">
-          <div className="flex min-w-0 items-start gap-2">
-            <GitFork className="mt-0.5 size-3.5 shrink-0 text-primary" aria-hidden="true" />
-            <span className="min-w-0">
-              <span className="block text-xs font-medium">Own machine</span>
-              <span className="block text-[10px] text-muted-foreground">
-                Its own machine and feature branch.
-              </span>
-            </span>
-          </div>
-        </SelectItem>
-      </SelectContent>
-    </Select>
-  );
-}
-
 function ProjectOverviewPage() {
   const { projectId } = Route.useParams();
   const router = useRouter();
   const navigate = useNavigate();
   const { isAuthenticated } = useConvexAuth();
   const loadedProject = useQuery(api.projects.get, isAuthenticated ? { projectId } : "skip");
-  const threads = useQuery(api.threads.listByProject, isAuthenticated ? { projectId } : "skip");
   const projects = useQuery(api.projects.list, isAuthenticated ? {} : "skip");
   const project = loadedProject === undefined
     ? projects?.find((entry) => entry.projectId === projectId)
@@ -194,17 +94,12 @@ function ProjectOverviewPage() {
   const modelProviders = useModelProviders(isAuthenticated);
   const { modelOptions } = modelProviders;
   const createThread = useMutation(api.threads.create);
-  const getSandboxRuntimeStatus = useAction(api.projectActions.getSandboxRuntimeStatus);
-  const startSandbox = useAction(api.projectActions.startSandbox);
-  const stopSandbox = useAction(api.projectActions.stopSandbox);
   const [isCreatingThread, setIsCreatingThread] = useState(false);
   const [startingPrompt, setStartingPrompt] = useState<string>();
   const [isOpeningPullRequest, setIsOpeningPullRequest] = useState(false);
   const [error, setError] = useState<string | undefined>();
-  const [selectedBranchOverride, setSelectedBranchOverride] = useState<string>();
+  const [selectedBranchChoice, setSelectedBranch] = useState<string>();
   const [selectedModelChoice, setSelectedModelChoice] = useState<string | undefined>();
-  const [workspaceModeChoice, setWorkspaceMode] = useState<ThreadWorkspaceMode>();
-  const workspaceMode = workspaceModeChoice ?? project?.agentSettings?.workspaceMode ?? "checkout";
   const scorecards = useQuery(api.agentMetrics.scorecards, isAuthenticated && project?.agentSettings?.autoModel ? {} : "skip");
   const projectDefaultModel = defaultBuildingModel(project?.agentSettings, scorecards?.builder.recommended);
   const selectedModel = useMemo(() => {
@@ -222,8 +117,6 @@ function ProjectOverviewPage() {
   const effectiveDemoEnabled = demoRecordingExperimentEnabled && (demoEnabled ?? project?.agentSettings?.demoEnabled ?? false);
   const [promptValue, setPromptValue] = useState("");
   const { prompt: handedOffPrompt } = Route.useSearch();
-  const [sandboxRuntimeStatusOverride, setSandboxRuntimeStatusOverride] = useState<SandboxRuntimeStatus>();
-  const [isTogglingSandbox, setIsTogglingSandbox] = useState(false);
   const textareaRef = useRef<HTMLTextAreaElement>(null);
   useEffect(() => {
     if (!handedOffPrompt) return;
@@ -247,26 +140,8 @@ function ProjectOverviewPage() {
     setPromptImagesState(nextImages);
   }, []);
 
-  const openThreads = threads?.filter((t) => t.isLive) ?? [];
-  const checkoutOpenThreads = openThreads.filter((thread) => !threadUsesWorktree(thread));
-  const sandboxBranchQuery = useProjectSandboxBranchQuery({
-    projectId,
-    enabled: Boolean(project && project.sandboxStatus === "ready"),
-  });
-  const metadataBranch = (project && projectCheckedOutBranch(project)) ?? "main";
-  const currentBranch = sandboxBranchQuery.data?.branch
-    ?? (sandboxBranchQuery.data?.detachedHead
-      ? `detached@${sandboxBranchQuery.data.commitSha.slice(0, 7)}`
-      : metadataBranch);
-  const isReadingSandboxBranch = Boolean(
-    project?.sandboxStatus === "ready" && !sandboxBranchQuery.data && sandboxBranchQuery.isFetching,
-  );
-  const sandboxBranchReadFailed = sandboxBranchQuery.isError;
-  const sandboxBranchUnavailable = sandboxBranchQuery.data?.available === false;
-  const selectedBranch =
-    selectedBranchOverride && selectedBranchOverride !== currentBranch
-      ? selectedBranchOverride
-      : currentBranch;
+  const currentBranch = (project && projectCheckedOutBranch(project)) ?? "main";
+  const selectedBranch = selectedBranchChoice ?? currentBranch;
 
   const branchesQuery = useGithubBranches(
     project ? { owner: project.repoOwner, name: project.repoName } : undefined,
@@ -274,15 +149,6 @@ function ProjectOverviewPage() {
   );
 
   const branches = branchesQuery.data?.branches ?? EMPTY_BRANCHES;
-  const displayedBranches: BranchOption[] = branches.some((branch) => branch.name === currentBranch)
-    ? branches
-    : [{
-        name: currentBranch,
-        sha: sandboxBranchQuery.data?.commitSha ?? `local-${currentBranch}`,
-        protected: false,
-        localOnly: sandboxBranchQuery.data?.available === true
-          && sandboxBranchQuery.data.branch === currentBranch,
-      }, ...branches];
   const isLoadingBranches = branchesQuery.isPending && Boolean(project);
   const branchesError =
     branchesQuery.error instanceof Error
@@ -290,54 +156,10 @@ function ProjectOverviewPage() {
       : branchesQuery.isError
         ? "Could not load branches."
         : undefined;
-  const sandboxBranchError = sandboxBranchQuery.error instanceof Error
-    ? sandboxBranchQuery.error.message
-    : undefined;
-  const sandboxRuntimeStatusQuery = useReactQuery({
-    queryKey: ["sandbox-runtime-status", projectId, project?.sandboxStatus],
-    enabled: Boolean(project && project.sandboxStatus === "ready"),
-    queryFn: () => getSandboxRuntimeStatus({ projectId, forceRefresh: true }),
-  });
-
-  const switchBranchMutation = useReactMutation({
-    mutationFn: (branch: string) =>
-      fetchJson<{ status: "ready" }>(projectApi(projectId, "/branch"), {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ branch }),
-      }),
-    onMutate: () => {
-      setError(undefined);
-    },
-    onError: (branchError) => {
-      setSelectedBranchOverride(undefined);
-      setError(branchError instanceof Error ? branchError.message : "Could not switch branches.");
-    },
-    onSuccess: async () => {
-      await sandboxBranchQuery.refetch();
-      setSelectedBranchOverride(undefined);
-    },
-  });
-
-  const isSwitchingBranch = switchBranchMutation.isPending;
-  const mutateSwitchBranch = switchBranchMutation.mutate;
-  const displayedError = error ?? branchesError ?? sandboxBranchError;
-  const refreshedSandboxRuntimeStatus = sandboxRuntimeStatusQuery.isError
-    ? "unknown"
-    : sandboxRuntimeStatusQuery.data?.status;
-  const effectiveSandboxRuntimeStatus =
-    sandboxRuntimeStatusOverride ?? refreshedSandboxRuntimeStatus ?? project?.sandboxRuntimeStatus;
-  const isCheckingSandboxRuntime = sandboxRuntimeStatusQuery.isFetching;
-  const isSandboxStarted = effectiveSandboxRuntimeStatus === "started";
-  const modelConnectionIssue = project?.sandboxStatus === "ready" ? modelProviders.issue : undefined;
-  const promptReady = Boolean(project && project.sandboxStatus === "ready" && modelProviders.connected && selectedModel);
-  const promptControlsDisabled = !promptReady
-    || isCreatingThread
-    || !isSandboxStarted
-    || isReadingSandboxBranch
-    || sandboxBranchQuery.data?.detachedHead === true
-    || sandboxBranchUnavailable;
-  const promptWaitingOnSandbox = project?.sandboxStatus === "creating" || isReadingSandboxBranch;
+  const displayedError = error ?? branchesError;
+  const modelConnectionIssue = modelProviders.issue;
+  const promptReady = Boolean(project && modelProviders.connected && selectedModel);
+  const promptControlsDisabled = !promptReady || isCreatingThread;
 
   const removePromptImage = useCallback((id: string) => {
     setPromptImages((currentImages) => {
@@ -499,7 +321,7 @@ function ProjectOverviewPage() {
         projectId,
         title: DEFAULT_THREAD_TITLE,
         demoEnabled: effectiveDemoEnabled,
-        workspaceMode,
+        baseBranch: selectedBranch,
         agentProvider: selectedModel?.provider,
         agentModel: selectedModel?.modelId,
         agentReasoningEffort: selectedReasoningEffort,
@@ -536,7 +358,7 @@ function ProjectOverviewPage() {
     router,
     selectedModel,
     selectedReasoningEffort,
-    workspaceMode,
+    selectedBranch,
   ]);
 
   const handlePromptSubmit = useCallback(
@@ -547,53 +369,11 @@ function ProjectOverviewPage() {
     [startThread],
   );
 
-  const toggleSandboxRuntime = useCallback(async () => {
-    if (!project || project.sandboxStatus !== "ready" || isTogglingSandbox) {
-      return;
-    }
-
-    setIsTogglingSandbox(true);
-    setError(undefined);
-    try {
-      const result = isSandboxStarted
-        ? await stopSandbox({ projectId })
-        : await startSandbox({ projectId });
-      setSandboxRuntimeStatusOverride(result.status);
-      if (result.status === "started") {
-        await sandboxBranchQuery.refetch();
-      }
-    } catch (sandboxError) {
-      setError(sandboxError instanceof Error ? sandboxError.message : "Could not update the sandbox.");
-    } finally {
-      setIsTogglingSandbox(false);
-    }
-  }, [isSandboxStarted, isTogglingSandbox, project, projectId, sandboxBranchQuery.refetch, startSandbox, stopSandbox]);
-
   useEffect(() => {
     const el = textareaRef.current;
     if (!el) return;
     el.style.cssText += `; height: auto; height: ${Math.min(el.scrollHeight, 200)}px;`;
   }, [promptValue]);
-
-  const switchBranch = useCallback(async (branch: string) => {
-    if (!project || branch === currentBranch) {
-      setSelectedBranchOverride(undefined);
-      return;
-    }
-
-    if (checkoutOpenThreads.length > 0) {
-      const confirmed = window.confirm(
-        `Switching branch changes the checkout used by ${checkoutOpenThreads.length} live shared-machine thread${checkoutOpenThreads.length === 1 ? "" : "s"}. Threads with their own machine are unaffected.`,
-      );
-      if (!confirmed) {
-        setSelectedBranchOverride(undefined);
-        return;
-      }
-    }
-
-    setSelectedBranchOverride(branch);
-    mutateSwitchBranch(branch);
-  }, [checkoutOpenThreads.length, currentBranch, project, projectId, mutateSwitchBranch]);
 
   if (project === undefined) {
     return (
@@ -620,19 +400,12 @@ function ProjectOverviewPage() {
     return <ThreadStartPreview prompt={startingPrompt} header={DEFAULT_THREAD_TITLE} />;
   }
 
-  const sandboxReady = project.sandboxStatus === "ready";
-  const branchIsChanging = isSwitchingBranch || project.branchSwitchStatus === "switching";
-  const showSandboxStartNotice = sandboxReady
-    && !isSandboxStarted
-    && !isCheckingSandboxRuntime
-    && effectiveSandboxRuntimeStatus !== undefined;
-
   return (
     <>
       <NewThreadCanvas
         actions={(
           <>
-            <SandboxEnvironmentDialog projectId={projectId} disabled={!sandboxReady || isTogglingSandbox} />
+            <SandboxEnvironmentDialog projectId={projectId} repoFullName={project.repoFullName} />
             <ProjectAgentSettings projectId={projectId} repoFullName={project.repoFullName}
               settings={project.agentSettings} models={modelOptions}
               demoAvailable={Boolean(userSettings?.demoRecordingExperimentEnabled)} />
@@ -641,38 +414,19 @@ function ProjectOverviewPage() {
         toolbar={(
           <>
             <ProjectPicker projects={projects} activeProjectId={projectId} onAddRepository={addRepository} onDeleteProject={deleteProject} />
-            <EnvironmentPicker
-              runtimeStatus={sandboxReady ? effectiveSandboxRuntimeStatus : undefined}
-              isBusy={isTogglingSandbox || isCheckingSandboxRuntime}
-              canToggle={sandboxReady}
-              onToggle={sandboxReady ? () => void toggleSandboxRuntime() : undefined}
-            />
-            {sandboxReady ? (
-              <SetupAction disabled={promptControlsDisabled || branchIsChanging} onStart={(prompt) => void startThread(prompt)} />
-            ) : null}
+            <EnvironmentPicker />
+            <SetupAction disabled={promptControlsDisabled} onStart={(prompt) => void startThread(prompt)} />
             <div className="ml-auto flex min-w-0 items-center">
               <BranchPicker
                 variant="ghost"
-                branches={displayedBranches}
+                branches={branches}
                 selectedBranch={selectedBranch}
                 defaultBranch={project.defaultBranch}
                 isLoading={isLoadingBranches}
                 emptyLabel={currentBranch}
-                disabled={!sandboxReady || isCreatingThread || threads === undefined}
-                branchesDisabled={branchIsChanging || isLoadingBranches}
-                status={branchIsChanging ? (
-                  <Hourglass className="size-3 shrink-0 text-primary" aria-label="Switching branch" />
-                ) : isReadingSandboxBranch ? (
-                  <Loader2 className="size-3 shrink-0 animate-spin text-primary" aria-hidden="true" />
-                ) : sandboxBranchReadFailed || sandboxBranchUnavailable ? (
-                  <CircleAlert
-                    className="size-3 shrink-0 text-amber-500"
-                    aria-label={sandboxBranchUnavailable
-                      ? "Sandbox is not running"
-                      : "Could not verify the sandbox branch"}
-                  />
-                ) : null}
-                onBranchChange={(branch) => void switchBranch(branch)}
+                disabled={isCreatingThread}
+                branchesDisabled={isLoadingBranches}
+                onBranchChange={setSelectedBranch}
                 onOpenPullRequest={() => setIsOpeningPullRequest(true)}
               />
             </div>
@@ -680,43 +434,7 @@ function ProjectOverviewPage() {
         )}
         footer={(
           <div className="space-y-2 pt-3 empty:hidden">
-            {showSandboxStartNotice ? (
-              <div className="flex flex-wrap items-center justify-between gap-2 rounded-[var(--radius-lg)] border border-border/70 bg-background/80 px-3 py-2 text-[13px] text-muted-foreground">
-                <span>
-                  {effectiveSandboxRuntimeStatus === "unknown"
-                    ? "Could not reach the Boat sandbox. Start it to send a prompt."
-                    : "The Boat sandbox is stopped. Start it to send a prompt."}
-                </span>
-                <Button
-                  type="button"
-                  size="sm"
-                  onClick={() => void toggleSandboxRuntime()}
-                  disabled={isTogglingSandbox}
-                  className="h-7 gap-1.5 text-xs"
-                >
-                  {isTogglingSandbox ? <Loader2 className="size-3 animate-spin" aria-hidden="true" /> : <Play className="size-3" aria-hidden="true" />}
-                  Start sandbox
-                </Button>
-              </div>
-            ) : null}
-            {project.sandboxStatus === "creating" ? (
-              <StatusBanner tone="progress">Creating sandbox and cloning repository. Threads unlock when ready.</StatusBanner>
-            ) : null}
-            {project.sandboxStatus === "failed" ? (
-              <StatusBanner tone="error">
-                <p>{project.sandboxError ?? "Sandbox creation failed."}</p>
-                <Link to="/dashboard" className="mt-2 inline-flex text-foreground underline underline-offset-4">
-                  Open latest project
-                </Link>
-              </StatusBanner>
-            ) : null}
-            {project.branchSwitchStatus === "switching" ? (
-              <StatusBanner tone="progress">Switching branch and pulling latest changes…</StatusBanner>
-            ) : null}
-            {project.branchSwitchStatus === "failed" && project.branchSwitchError ? (
-              <StatusBanner tone="error">{project.branchSwitchError}</StatusBanner>
-            ) : null}
-            {displayedError ? <StatusBanner tone="error">{displayedError}</StatusBanner> : null}
+            {displayedError ? <ErrorBanner>{displayedError}</ErrorBanner> : null}
           </div>
         )}
       >
@@ -785,7 +503,7 @@ function ProjectOverviewPage() {
                 onChange={(e) => setPromptValue(e.target.value)}
                 onPaste={handlePromptPaste}
                 placeholder="Ask anything…"
-                disabled={promptControlsDisabled && !promptWaitingOnSandbox}
+                disabled={isCreatingThread}
                 rows={2}
                 {...skillPicker.textareaProps}
                 onKeyDown={(e) => {
@@ -846,14 +564,6 @@ function ProjectOverviewPage() {
                     onValueChange: setSelectedReasoningEffortChoice,
                   }}
                 />
-                <ThreadWorkspaceSelect
-                  value={workspaceMode}
-                  currentBranch={currentBranch}
-                  branchReadFailed={sandboxBranchReadFailed}
-                  branchUnavailable={sandboxBranchUnavailable}
-                  disabled={promptControlsDisabled}
-                  onChange={setWorkspaceMode}
-                />
                 {demoRecordingExperimentEnabled ? (
                   <Tooltip>
                     <TooltipTrigger
@@ -904,13 +614,8 @@ function ProjectOverviewPage() {
   );
 }
 
-function StatusBanner({ tone, children }: { tone: "progress" | "error"; children: ReactNode }) {
-  return tone === "progress" ? (
-    <div className="rounded-[var(--radius-lg)] border border-border/70 bg-background/80 px-3 py-2 text-[13px] text-muted-foreground">
-      <Hourglass className="mr-2 inline size-3.5" aria-hidden="true" />
-      {children}
-    </div>
-  ) : (
+function ErrorBanner({ children }: { children: ReactNode }) {
+  return (
     <div role="alert" className="rounded-[var(--radius-lg)] border border-destructive/25 bg-[color:color-mix(in_srgb,var(--destructive)_5%,var(--background))] px-3 py-2 text-[13px] text-destructive">
       {children}
     </div>

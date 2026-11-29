@@ -10,8 +10,6 @@ import { ThreadWorkspaces } from "./threadWorkspaces";
 
 const project = {
   projectId: "project-1",
-  sandboxStatus: "ready",
-  sandboxId: "sandbox-1",
   repoName: "repo",
   defaultBranch: "main",
 };
@@ -26,10 +24,19 @@ const machine = { sandboxId: "thread-sandbox-1", worktreePath: repository, featu
 function setup(
   run: (command: string) => { exitCode: number; stdout?: string; stderr?: string },
   worktree: object = {},
-  options: { project?: object; sandboxes?: Partial<Sandboxes["Service"]>; reservation?: object; recorded?: boolean } = {},
+  options: {
+    project?: object;
+    sandboxes?: Partial<Sandboxes["Service"]>;
+    reservation?: object;
+    recorded?: boolean;
+    threads?: Record<string, object>;
+  } = {},
 ) {
-  const ctx = fakeActionCtx((name) => {
-    if (name === "threads:getWorktreeContextInternal") return { project: { ...project, ...options.project }, thread: { ...thread, ...worktree } };
+  const ctx = fakeActionCtx((name, args) => {
+    if (name === "threads:getWorktreeContextInternal") {
+      const threadId = args.threadId as string;
+      return { project: { ...project, ...options.project }, thread: { ...thread, ...worktree, threadId, ...options.threads?.[threadId] } };
+    }
     if (name === "threads:reserveWorktreeInternal") return options.reservation ?? { acquired: true };
     if (name === "threads:recordThreadMachineInternal") return options.recorded ?? true;
     return true;
@@ -121,13 +128,23 @@ describe("thread machine provisioning", () => {
   }));
 
   it.effect("brings a ready machine's environment to the project's current version before the turn", () => Effect.gen(function* () {
-    const { layer, sync } = setup(ok, { ...machine, worktreeStatus: "ready", headSha: "abc123" }, {
-      project: { sandboxEnvironmentVariables: [{ envName: "API_KEY", updatedAt: 2 }], sandboxEnvironmentRevision: 5 },
-      sandboxes: { connect: () => Effect.succeed({ sandbox: machineHandle, sdk: {} as never }) },
-    });
+    const connect = vi.fn(() => Effect.succeed({ sandbox: machineHandle, sdk: {} as never }));
+    const { layer, sync } = setup(ok, { ...machine, worktreeStatus: "ready", headSha: "abc123" }, { sandboxes: { connect } });
 
     expect(yield* provision(layer)).toMatchObject({ status: "ready" });
-    expect(sync).toHaveBeenCalledWith("sandbox-1", expect.objectContaining({ sandbox: machineHandle }), 5, ["API_KEY"]);
+    expect(connect).toHaveBeenCalledWith({ sandboxId: "thread-sandbox-1" });
+    expect(sync).toHaveBeenCalledWith("author-1", "project-1", expect.objectContaining({ sandbox: machineHandle, workDir: "/home/user" }));
+  }));
+
+  it.effect("never provisions a machine for a side thread", () => Effect.gen(function* () {
+    const create = vi.fn(() => Effect.succeed(machineHandle));
+    const { ctx, layer } = setup(ok, { parentThreadId: "parent-1" }, { sandboxes: { create } });
+
+    const error = yield* provision(layer).pipe(Effect.flip);
+
+    expect(error).toMatchObject({ code: "THREAD_WORKTREE_NOT_ENABLED" });
+    expect(create).not.toHaveBeenCalled();
+    expect(ctx.runMutation).not.toHaveBeenCalled();
   }));
 
   it.effect("deletes the new machine and stops its cost row when the thread can no longer record it", () => Effect.gen(function* () {
@@ -152,7 +169,7 @@ describe("thread machine provisioning", () => {
 
     yield* provision(layer);
 
-    expect(sync).toHaveBeenCalledWith("sandbox-1", expect.objectContaining({ sandbox: machineHandle, workDir: "/home/user" }), 0, []);
+    expect(sync).toHaveBeenCalledWith("author-1", "project-1", expect.objectContaining({ sandbox: machineHandle, workDir: "/home/user" }));
   }));
 
   it.effect("fails a machine whose environment could not be brought up to date", () => Effect.gen(function* () {
@@ -183,14 +200,32 @@ describe("thread workspace resolution", () => {
 
   it.effect("brings the environment up to date before opening a thread terminal", () => Effect.gen(function* () {
     const { layer, sync } = setup(ok, { ...machine, worktreeStatus: "ready", headSha: "abc123" }, {
-      project: { sandboxEnvironmentVariables: [{ envName: "API_KEY", updatedAt: 2 }], sandboxEnvironmentRevision: 5 },
       sandboxes: { connect: () => Effect.succeed({ sandbox: machineHandle, sdk: {} as never }) },
     });
 
     const directory = yield* ThreadWorkspaces.use((workspaces) => workspaces.terminalDirectory(key)).pipe(Effect.provide(layer));
 
     expect(directory).toBe(repository);
-    expect(sync).toHaveBeenCalledWith("sandbox-1", expect.objectContaining({ sandbox: machineHandle }), 5, ["API_KEY"]);
+    expect(sync).toHaveBeenCalledWith("author-1", "project-1", expect.objectContaining({ sandbox: machineHandle }));
+  }));
+
+  it.effect("resolves a side thread to its parent's ready machine", () => Effect.gen(function* () {
+    const connect = vi.fn(() => Effect.succeed({ sandbox: machineHandle, sdk: {} as never }));
+    const { layer } = setup(ok, {}, {
+      threads: {
+        "thread-1": { parentThreadId: "parent-1" },
+        "parent-1": { ...machine, worktreeStatus: "ready", headSha: "abc123" },
+      },
+      sandboxes: { connect },
+    });
+
+    const workspace = yield* ThreadWorkspaces.use((workspaces) => workspaces.resolve(key)).pipe(Effect.provide(layer));
+    const directory = yield* ThreadWorkspaces.use((workspaces) => workspaces.terminalDirectory(key)).pipe(Effect.provide(layer));
+
+    expect(workspace).toMatchObject({ worktreePath: repository, featureBranch: "x", headSha: "abc123" });
+    expect(workspace).not.toHaveProperty("workspaceMode");
+    expect(directory).toBe(repository);
+    expect(connect).toHaveBeenCalledWith({ sandboxId: "thread-sandbox-1" });
   }));
 });
 

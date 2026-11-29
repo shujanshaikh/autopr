@@ -10,10 +10,7 @@ interface SettingsStatsProps {
 
 export function SettingsStats({ projects, sandboxCosts }: SettingsStatsProps) {
   const projectCount = projects?.length ?? 0;
-  const readyCount =
-    projects?.filter((p) => p.sandboxStatus === "ready").length ?? 0;
-  const runningCount =
-    projects?.filter((p) => p.sandboxRuntimeStatus === "started").length ?? 0;
+  const machineCount = sandboxCosts?.filter((row) => row.status === "active").length ?? 0;
 
   const totalSpend =
     sandboxCosts?.reduce((sum, row) => {
@@ -24,21 +21,16 @@ export function SettingsStats({ projects, sandboxCosts }: SettingsStatsProps) {
   const loading = projects === undefined;
 
   return (
-    <section className="grid grid-cols-2 gap-2.5 lg:grid-cols-4">
+    <section className="grid grid-cols-2 gap-2.5 lg:grid-cols-3">
       <StatCard
         label="Projects"
         value={projectCount}
         loading={loading}
       />
       <StatCard
-        label="Ready"
-        value={readyCount}
-        loading={loading}
-      />
-      <StatCard
-        label="Running now"
-        value={runningCount}
-        loading={loading}
+        label="Machines"
+        value={machineCount}
+        loading={sandboxCosts === undefined}
       />
       <StatCard
         label="Total spend"
