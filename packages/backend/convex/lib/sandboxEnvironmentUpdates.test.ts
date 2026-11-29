@@ -11,9 +11,10 @@ const project = {
   sandboxEnvironmentVariables: [{ envName: "TOKEN", updatedAt: 0 }],
 };
 
-function environmentCtx(options: { renewed?: boolean } = {}) {
+function environmentCtx(options: { renewed?: boolean; names?: ReadonlyArray<string> } = {}) {
+  const known = options.names?.map((envName) => ({ envName, updatedAt: 0 })) ?? project.sandboxEnvironmentVariables;
   return fakeActionCtx((name) => {
-    if (name.includes("acquireSandboxEnvironmentUpdate")) return project;
+    if (name.includes("acquireSandboxEnvironmentUpdate")) return { ...project, sandboxEnvironmentVariables: known };
     if (name.includes("renewSandboxEnvironmentUpdate")) return options.renewed ?? true;
     return null;
   });
@@ -82,7 +83,7 @@ describe("sandbox environment updates", () => {
   });
 
   it.effect("removes a value and records the removal", () => {
-    const ctx = environmentCtx();
+    const ctx = environmentCtx({ names: ["TOKEN", "KEEP"] });
     const { layer, values, script } = setup(ctx, { "sandbox-1": { TOKEN: "old", KEEP: "yes" } });
     return Effect.gen(function* () {
       yield* SandboxEnvironmentUpdates.use((environment) => environment.remove("author-1", "project-1", "TOKEN"));
@@ -155,7 +156,7 @@ describe("sandbox environment updates", () => {
   });
 
   it.effect("refuses an import that fits alone but would grow the stored environment past 256 KiB", () => {
-    const ctx = environmentCtx();
+    const ctx = environmentCtx({ names: ["STORED"] });
     const { layer, values } = setup(ctx, { "sandbox-1": { STORED: "x".repeat(200 * 1024) } });
     return Effect.gen(function* () {
       const error = yield* Effect.flip(SandboxEnvironmentUpdates.use((environment) =>
@@ -167,8 +168,17 @@ describe("sandbox environment updates", () => {
     }).pipe(Effect.provide(layer));
   });
 
-  it.effect("still removes a variable from an environment that is already over the limit", () => {
+  it.effect("drops values Convex does not know, so a half-finished update never spreads a hidden value", () => {
     const ctx = environmentCtx();
+    const { layer, values } = setup(ctx, { "sandbox-1": { TOKEN: "old", ORPHAN: "hidden" } });
+    return Effect.gen(function* () {
+      yield* SandboxEnvironmentUpdates.use((environment) => environment.import("author-1", "project-1", [{ envName: "NEW", value: "v" }]));
+      expect(values("sandbox-1")).toEqual({ TOKEN: "old", NEW: "v" });
+    }).pipe(Effect.provide(layer));
+  });
+
+  it.effect("still removes a variable from an environment that is already over the limit", () => {
+    const ctx = environmentCtx({ names: ["HUGE", "KEEP"] });
     const { layer, values } = setup(ctx, { "sandbox-1": { HUGE: "x".repeat(300 * 1024), KEEP: "yes" } });
     return Effect.gen(function* () {
       yield* SandboxEnvironmentUpdates.use((environment) => environment.remove("author-1", "project-1", "HUGE"));
@@ -180,13 +190,13 @@ describe("sandbox environment updates", () => {
     const { layer, values, script, connect, files } = setup(environmentCtx());
     return Effect.gen(function* () {
       const target = { ...(yield* connect({ sandboxId: "thread-machine-2" })), workDir: "/home/user" };
-      yield* SandboxEnvironmentUpdates.use((updates) => updates.sync("sandbox-1", target, 3));
+      yield* SandboxEnvironmentUpdates.use((updates) => updates.sync("sandbox-1", target, 3, ["TOKEN"]));
       expect(values("thread-machine-2")).toEqual({ TOKEN: "old" });
       expect(script("thread-machine-2")).toBe("AUTOPR_ENV_REVISION=3\nAUTOPR_ENV_NAMES='TOKEN'\nexport TOKEN='old'\n");
       expect([...files.get("thread-machine-2")!.keys()].sort()).toEqual([SCRIPT, VALUES]);
 
       connect.mockClear();
-      yield* SandboxEnvironmentUpdates.use((updates) => updates.sync("sandbox-1", target, 3));
+      yield* SandboxEnvironmentUpdates.use((updates) => updates.sync("sandbox-1", target, 3, ["TOKEN"]));
       expect(connect).not.toHaveBeenCalled();
     }).pipe(Effect.provide(layer));
   });

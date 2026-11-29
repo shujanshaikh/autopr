@@ -129,7 +129,12 @@ export class ThreadWorkspaces extends Context.Service<ThreadWorkspaces, {
       if (!projectSandboxId) return Effect.void;
       const revision = project.sandboxEnvironmentRevision ?? 0;
       return Effect.flatMap(connect(machine), (session) =>
-        environment.sync(projectSandboxId, { ...session, workDir: SANDBOX_HOME }, revision));
+        environment.sync(
+          projectSandboxId,
+          { ...session, workDir: SANDBOX_HOME },
+          revision,
+          (project.sandboxEnvironmentVariables ?? []).map((variable) => variable.envName),
+        ));
     };
 
     const provision = Effect.fn("ThreadWorkspaces.provision")(function* (key: ThreadKey) {

@@ -127,7 +127,7 @@ describe("thread machine provisioning", () => {
     });
 
     expect(yield* provision(layer)).toMatchObject({ status: "ready" });
-    expect(sync).toHaveBeenCalledWith("sandbox-1", expect.objectContaining({ sandbox: machineHandle }), 5);
+    expect(sync).toHaveBeenCalledWith("sandbox-1", expect.objectContaining({ sandbox: machineHandle }), 5, ["API_KEY"]);
   }));
 
   it.effect("deletes the new machine and stops its cost row when the thread can no longer record it", () => Effect.gen(function* () {
@@ -152,7 +152,7 @@ describe("thread machine provisioning", () => {
 
     yield* provision(layer);
 
-    expect(sync).toHaveBeenCalledWith("sandbox-1", expect.objectContaining({ sandbox: machineHandle, workDir: "/home/user" }), 0);
+    expect(sync).toHaveBeenCalledWith("sandbox-1", expect.objectContaining({ sandbox: machineHandle, workDir: "/home/user" }), 0, []);
   }));
 
   it.effect("fails a machine whose environment could not be brought up to date", () => Effect.gen(function* () {
@@ -190,7 +190,7 @@ describe("thread workspace resolution", () => {
     const directory = yield* ThreadWorkspaces.use((workspaces) => workspaces.terminalDirectory(key)).pipe(Effect.provide(layer));
 
     expect(directory).toBe(repository);
-    expect(sync).toHaveBeenCalledWith("sandbox-1", expect.objectContaining({ sandbox: machineHandle }), 5);
+    expect(sync).toHaveBeenCalledWith("sandbox-1", expect.objectContaining({ sandbox: machineHandle }), 5, ["API_KEY"]);
   }));
 });
 

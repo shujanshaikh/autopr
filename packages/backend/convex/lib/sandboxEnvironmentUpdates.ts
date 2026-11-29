@@ -31,6 +31,11 @@ const tooLarge = () => new ClientError({
 
 type EnvironmentEntry = { envName: string; value: string };
 
+function onlyKnown(values: SandboxEnvironmentValues, names: ReadonlyArray<string>) {
+  const known = new Set(names);
+  return Object.fromEntries(Object.entries(values).filter(([name]) => known.has(name)));
+}
+
 function validateEntry(entry: EnvironmentEntry) {
   const envName = entry.envName.trim();
   if (!ENV_NAME_PATTERN.test(envName) || envName.length > 128) {
@@ -65,7 +70,7 @@ export class SandboxEnvironmentUpdates extends Context.Service<SandboxEnvironmen
     entries: ReadonlyArray<EnvironmentEntry>,
   ): Effect.Effect<{ importedCount: number }, EnvironmentUpdateFailure, ActionContext>;
   remove(authorId: string, projectId: string, envName: string): Effect.Effect<null, EnvironmentUpdateFailure, ActionContext>;
-  sync(fromSandboxId: string, to: SandboxSession, revision: number): Effect.Effect<void, SandboxError>;
+  sync(fromSandboxId: string, to: SandboxSession, revision: number, names: ReadonlyArray<string>): Effect.Effect<void, SandboxError>;
 }>()("@autopr/backend/SandboxEnvironmentUpdates") {
   static readonly layer: Layer.Layer<SandboxEnvironmentUpdates, never, Sandboxes> =
     Layer.effect(SandboxEnvironmentUpdates, Effect.gen(function* () {
@@ -85,7 +90,7 @@ export class SandboxEnvironmentUpdates extends Context.Service<SandboxEnvironmen
         runMutation(internal.projects.acquireSandboxEnvironmentUpdateInternal, lockArgs),
         Effect.fnUntraced(function* (project) {
           const machine = yield* session(project.sandboxId);
-          const current = yield* readSandboxEnvironment(machine);
+          const current = onlyKnown(yield* readSandboxEnvironment(machine), project.sandboxEnvironmentVariables.map((variable) => variable.envName));
           const values = change(current);
           const size = environmentBytes(Object.entries(values));
           if (size > MAX_ENV_TOTAL_BYTES && size > environmentBytes(Object.entries(current))) return yield* tooLarge();
@@ -147,9 +152,14 @@ export class SandboxEnvironmentUpdates extends Context.Service<SandboxEnvironmen
       return null;
     });
 
-    const sync = Effect.fn("SandboxEnvironmentUpdates.sync")(function* (fromSandboxId: string, to: SandboxSession, revision: number) {
+    const sync = Effect.fn("SandboxEnvironmentUpdates.sync")(function* (
+      fromSandboxId: string,
+      to: SandboxSession,
+      revision: number,
+      names: ReadonlyArray<string>,
+    ) {
       if ((yield* readSandboxEnvironmentRevision(to)) === revision) return;
-      yield* writeSandboxEnvironment(to, yield* readSandboxEnvironment(yield* session(fromSandboxId)), revision);
+      yield* writeSandboxEnvironment(to, onlyKnown(yield* readSandboxEnvironment(yield* session(fromSandboxId)), names), revision);
     });
 
     return SandboxEnvironmentUpdates.of({ import: importEntries, remove, sync });
