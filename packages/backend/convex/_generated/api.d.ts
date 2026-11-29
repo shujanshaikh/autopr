@@ -24,6 +24,7 @@ import type * as lib_autopilot from "../lib/autopilot.js";
 import type * as lib_cascadeDelete from "../lib/cascadeDelete.js";
 import type * as lib_codexModels from "../lib/codexModels.js";
 import type * as lib_drive from "../lib/drive.js";
+import type * as lib_driveValidators from "../lib/driveValidators.js";
 import type * as lib_errors from "../lib/errors.js";
 import type * as lib_gitStatus from "../lib/gitStatus.js";
 import type * as lib_gitWorkflow from "../lib/gitWorkflow.js";
@@ -86,6 +87,7 @@ declare const fullApi: ApiFromModules<{
   "lib/cascadeDelete": typeof lib_cascadeDelete;
   "lib/codexModels": typeof lib_codexModels;
   "lib/drive": typeof lib_drive;
+  "lib/driveValidators": typeof lib_driveValidators;
   "lib/errors": typeof lib_errors;
   "lib/gitStatus": typeof lib_gitStatus;
   "lib/gitWorkflow": typeof lib_gitWorkflow;

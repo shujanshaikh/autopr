@@ -5,7 +5,7 @@ import type { Doc } from "./_generated/dataModel";
 import { internalMutation, internalQuery, mutation, query } from "./_generated/server";
 import { findOwnedProject, requireOwnedProject, requireOwnedThread, requireUserId } from "./lib/auth";
 import { deleteProjectData } from "./lib/cascadeDelete";
-import { repoSkillValidator } from "./lib/drive";
+import { repoSkillValidator } from "./lib/driveValidators";
 import { boundedError } from "./lib/errors";
 import { mostRecentProject } from "./lib/projectRecency";
 import { replaceLegacyUltra } from "./lib/codexModels";

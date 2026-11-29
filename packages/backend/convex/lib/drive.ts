@@ -1,6 +1,6 @@
 import type { DriveScope } from "@autopr/shared/drive";
 import { SKILL_FILE } from "@autopr/shared/skills";
-import { ConvexError, v } from "convex/values";
+import { ConvexError } from "convex/values";
 
 import type { Doc } from "../_generated/dataModel";
 import type { MutationCtx, QueryCtx } from "../_generated/server";
@@ -15,20 +15,6 @@ export const PERSONAL_DRIVE = "personal";
 
 const MAX_PATH_CHARS = 512;
 const MAX_SEGMENT_CHARS = 255;
-
-export const driveVersionActionValidator = v.union(
-  v.literal("created"),
-  v.literal("updated"),
-  v.literal("deleted"),
-  v.literal("restored"),
-  v.literal("replaced"),
-);
-
-export const repoSkillValidator = v.object({
-  name: v.string(),
-  description: v.optional(v.string()),
-  path: v.string(),
-});
 
 type DbCtx = Pick<QueryCtx, "db">;
 

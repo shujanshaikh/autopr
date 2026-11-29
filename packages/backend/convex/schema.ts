@@ -3,7 +3,7 @@ import { v } from "convex/values";
 
 import { messageRoleValidator, runIssueValidator } from "./lib/agentRun";
 import { autopilotStateValidator } from "./lib/autopilot";
-import { driveVersionActionValidator, repoSkillValidator } from "./lib/drive";
+import { driveVersionActionValidator, repoSkillValidator } from "./lib/driveValidators";
 import { gitStatusInvalidationReasonValidator, threadGitStatusValidator } from "./lib/gitStatus";
 import { agentRunMetricValidator, pullRequestCiOutcomeValidator } from "./lib/modelScorecard";
 import {
