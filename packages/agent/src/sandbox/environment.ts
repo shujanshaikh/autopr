@@ -67,8 +67,8 @@ export const writeSandboxEnvironment = Effect.fnUntraced(function* (
   const discard = `rm -f ${files.map((file) => shellQuote(file + staged)).join(" ")}`;
   const install = [
     unloadSandboxEnv,
-    `exec 8>${shellQuote(SANDBOX_ENV_LOCK)}`,
-    "flock 8",
+    `exec 8>${shellQuote(SANDBOX_ENV_LOCK)} || { ${discard}; exit 1; }`,
+    `flock 8 || { ${discard}; exit 1; }`,
     "current=0",
     `if [ -r ${SANDBOX_ENV_FILE} ]; then IFS= read -r first < ${SANDBOX_ENV_FILE} || true; current="\${first#AUTOPR_ENV_REVISION=}"; fi`,
     'case "$current" in ""|*[!0-9]*) current=0 ;; esac',

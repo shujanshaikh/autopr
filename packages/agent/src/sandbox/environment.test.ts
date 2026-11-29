@@ -32,8 +32,8 @@ describe("writeSandboxEnvironment", () => {
     const install = run.mock.calls[0]![0];
     expect(install).toMatch(/mv -f '\/home\/user\/\.autopr\/env\.json\.staged-[^']+' '\/home\/user\/\.autopr\/env\.json' && mv -f /);
     expect(install).toContain("|| { rm -f ");
-    expect(install.indexOf("unset")).toBeLessThan(install.indexOf("flock 8"));
-    expect(install.indexOf("flock 8")).toBeLessThan(install.indexOf('-gt 7 ]'));
+    expect(install.indexOf("unset")).toBeLessThan(install.indexOf("flock 8 ||"));
+    expect(install.indexOf("flock 8 ||")).toBeLessThan(install.indexOf("-gt 7 ]"));
     expect(install.indexOf('-gt 7 ]')).toBeLessThan(install.indexOf("mv -f"));
   });
 
