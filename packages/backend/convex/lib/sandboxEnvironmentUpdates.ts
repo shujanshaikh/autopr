@@ -18,7 +18,10 @@ import { type ActionContext, runMutation } from "./action";
 import { ClientError, type ConvexFailure } from "./errors";
 import { ENV_NAME_PATTERN, MAX_ENV_IMPORT_COUNT } from "./sandboxEnvironment";
 
-const MAX_ENV_VALUE_LENGTH = 64 * 1024;
+const MAX_ENV_VALUE_BYTES = 64 * 1024;
+const MAX_ENV_TOTAL_BYTES = 256 * 1024;
+
+const byteLength = (value: string) => new TextEncoder().encode(value).length;
 const MAX_BULK_ENV_VALUE_LENGTH = 512 * 1024;
 
 type EnvironmentEntry = { envName: string; value: string };
@@ -37,10 +40,10 @@ function validateEntry(entry: EnvironmentEntry) {
       message: `${envName} is set by the sandbox itself and cannot be a project variable.`,
     }));
   }
-  if (!entry.value || entry.value.length > MAX_ENV_VALUE_LENGTH) {
+  if (!entry.value || byteLength(entry.value) > MAX_ENV_VALUE_BYTES) {
     return Effect.fail(new ClientError({
       code: "INVALID_ENV_VALUE",
-      message: `Environment values must be between 1 and ${MAX_ENV_VALUE_LENGTH.toLocaleString()} characters.`,
+      message: "Environment values must be between 1 byte and 64 KiB.",
     }));
   }
   return Effect.succeed({ envName, value: entry.value });
@@ -78,6 +81,12 @@ export class SandboxEnvironmentUpdates extends Context.Service<SandboxEnvironmen
         Effect.fnUntraced(function* (project) {
           const machine = yield* session(project.sandboxId);
           const values = change(yield* readSandboxEnvironment(machine));
+          if (Object.entries(values).reduce((total, [name, value]) => total + byteLength(name) + byteLength(value), 0) > MAX_ENV_TOTAL_BYTES) {
+            return yield* new ClientError({
+              code: "SANDBOX_ENVIRONMENT_TOO_LARGE",
+              message: "A project's environment variables can hold at most 256 KiB in total.",
+            });
+          }
           if (!(yield* runMutation(internal.projects.renewSandboxEnvironmentUpdateInternal, lockArgs))) {
             return yield* lockLost();
           }

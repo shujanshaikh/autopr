@@ -122,12 +122,35 @@ describe("sandbox environment updates", () => {
     const ctx = environmentCtx();
     const { layer, connect } = setup(ctx);
     return Effect.gen(function* () {
-      for (const envName of ["PATH", "HOME", "LD_PRELOAD", "AUTOPR_ENV_VERSION"]) {
+      for (const envName of ["PATH", "HOME", "LD_PRELOAD", "AUTOPR_ENV_VERSION", "ASCII_TOKEN", "BOX_ID"]) {
         const error = yield* Effect.flip(SandboxEnvironmentUpdates.use((environment) =>
           environment.import("author-1", "project-1", [{ envName, value: "x" }])));
         expect(error).toMatchObject({ _tag: "ClientError", code: "RESERVED_ENV_NAME" });
       }
       expect(connect).not.toHaveBeenCalled();
+    }).pipe(Effect.provide(layer));
+  });
+
+  it.effect("measures values in bytes, so multibyte text cannot exceed the kernel's per-variable limit", () => {
+    const ctx = environmentCtx();
+    const { layer, connect } = setup(ctx);
+    return Effect.gen(function* () {
+      const error = yield* Effect.flip(SandboxEnvironmentUpdates.use((environment) =>
+        environment.import("author-1", "project-1", [{ envName: "WIDE", value: "é".repeat(40_000) }])));
+      expect(error).toMatchObject({ _tag: "ClientError", code: "INVALID_ENV_VALUE" });
+      expect(connect).not.toHaveBeenCalled();
+    }).pipe(Effect.provide(layer));
+  });
+
+  it.effect("refuses an import that would grow the project's environment past 256 KiB", () => {
+    const ctx = environmentCtx();
+    const { layer, values } = setup(ctx);
+    return Effect.gen(function* () {
+      const entries = Array.from({ length: 5 }, (_, index) => ({ envName: `BIG_${index}`, value: "x".repeat(60 * 1024) }));
+      const error = yield* Effect.flip(SandboxEnvironmentUpdates.use((environment) => environment.import("author-1", "project-1", entries)));
+      expect(error).toMatchObject({ _tag: "ClientError", code: "SANDBOX_ENVIRONMENT_TOO_LARGE" });
+      expect(values("sandbox-1")).toEqual({ TOKEN: "old" });
+      expect(mutationNames(ctx)).not.toContain("projects:upsertSandboxEnvironmentVariablesInternal");
     }).pipe(Effect.provide(layer));
   });
 

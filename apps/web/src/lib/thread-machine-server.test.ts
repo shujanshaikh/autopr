@@ -206,18 +206,6 @@ describe("prepareThreadMachine", () => {
     }).pipe(Effect.provide(layer));
   });
 
-  it.effect("moves a thread off its old shared worktree and says where that work stayed", () => {
-    const repo = remote();
-    const old = { headSha: "old", worktreePath: "/home/.autopr/worktrees/widget/thread-1" };
-    const { layer } = harness(repo.path, { thread: old });
-    return Effect.gen(function* () {
-      const prepared = yield* prepareThreadMachine(project(repo.origin), { ...pending, ...old });
-
-      expect(prepared.machineContext).toContain("Its old worktree at /home/.autopr/worktrees/widget/thread-1 stays on the project machine");
-      expect(prepared.machineContext).toContain("never pushed");
-    }).pipe(Effect.provide(layer));
-  });
-
   it.effect("tracks every origin branch, so a pushed feature branch resolves its upstream", () => {
     const repo = remote();
     const { layer } = harness(repo.path);

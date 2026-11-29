@@ -342,8 +342,8 @@ export const startRecording = Effect.fnUntraced(function* (session: SandboxSessi
 export const stopRecording = Effect.fnUntraced(function* (session: SandboxSession, recordingId: string) {
   const files = yield* recordingFiles(session, recordingId);
   const size = yield* desktopCommand(session, [
-    `if [ -s '${files.video}.pid' ]; then`,
-    `  pid="$(cat '${files.video}.pid')"`,
+    `pid="$(cat '${files.video}.pid' 2>/dev/null || true)"`,
+    `if [ -n "$pid" ] && tr '\\0' ' ' < "/proc/$pid/cmdline" 2>/dev/null | grep -qF '${files.video}'; then`,
     '  kill -INT "$pid" 2>/dev/null || true',
     '  for _ in $(seq 1 300); do kill -0 "$pid" 2>/dev/null || break; sleep 0.1; done',
     '  if kill -0 "$pid" 2>/dev/null; then echo "ffmpeg is still finishing the video; stop the recording again." >&2; exit 1; fi',

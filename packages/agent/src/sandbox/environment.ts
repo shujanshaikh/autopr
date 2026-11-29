@@ -19,7 +19,11 @@ export const RESERVED_ENV_NAMES: ReadonlySet<string> = new Set([
   "LD_LIBRARY_PATH", "LD_PRELOAD", "LOGNAME", "OLDPWD", "PATH", "PPID", "PWD", "SHELL", "SHELLOPTS", "UID", "USER", "XAUTHORITY",
 ]);
 
-export const isProjectEnvName = (name: string) => ENV_NAME_PATTERN.test(name) && !RESERVED_ENV_NAMES.has(name);
+const RESERVED_ENV_PREFIXES = ["ASCII_", "BOAT_", "BOX_", "SANDBOX_SDK_"];
+
+export const isProjectEnvName = (name: string) => ENV_NAME_PATTERN.test(name)
+  && !RESERVED_ENV_NAMES.has(name)
+  && !RESERVED_ENV_PREFIXES.some((prefix) => name.startsWith(prefix));
 
 export const readSandboxEnvironment = Effect.fnUntraced(function* (session: SandboxSession) {
   const { sdk, sandbox } = session;
@@ -56,13 +60,15 @@ export const writeSandboxEnvironment = Effect.fnUntraced(function* (
 ) {
   const staged = `.staged-${yield* Effect.sync(() => crypto.randomUUID())}`;
   const files = [SANDBOX_ENV_VALUES, SANDBOX_ENV_FILE];
-  yield* sdkCall(session.sandbox.id, () => session.sdk.files.write({
-    [SANDBOX_ENV_VALUES + staged]: JSON.stringify(values),
-    [SANDBOX_ENV_FILE + staged]: sandboxEnvironmentScript(values, version),
-  }, PRIVATE));
   const install = files.map((file) => `mv -f ${shellQuote(file + staged)} ${shellQuote(file)}`).join(" && ");
   const discard = `rm -f ${files.map((file) => shellQuote(file + staged)).join(" ")}`;
-  const installed = yield* runSandboxCommand(session, `${install} || { ${discard}; exit 1; }`, { cwd: SANDBOX_HOME });
+  const installed = yield* sdkCall(session.sandbox.id, () => session.sdk.files.write({
+    [SANDBOX_ENV_VALUES + staged]: JSON.stringify(values),
+    [SANDBOX_ENV_FILE + staged]: sandboxEnvironmentScript(values, version),
+  }, PRIVATE)).pipe(
+    Effect.andThen(runSandboxCommand(session, `${install} || { ${discard}; exit 1; }`, { cwd: SANDBOX_HOME })),
+    Effect.onError(() => runSandboxCommand(session, discard, { cwd: SANDBOX_HOME }).pipe(Effect.ignore)),
+  );
   if (installed.exitCode !== 0) {
     return yield* new SandboxError({
       sandboxId: session.sandbox.id,
