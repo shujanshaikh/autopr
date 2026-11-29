@@ -56,6 +56,7 @@ export function SandboxEnvironmentView({ projectId, threadId, header }: { projec
   const hideRevealed = () => {
     revealRequest.current += 1;
     setRevealed(undefined);
+    setRevealingName(undefined);
   };
   const [revealingName, setRevealingName] = useState<string>();
   const [draftVariables, setDraftVariables] = useState<DraftEnvironmentVariable[]>(() => [emptyDraftVariable()]);
@@ -177,9 +178,9 @@ export function SandboxEnvironmentView({ projectId, threadId, header }: { projec
       const value = await revealEnvironmentVariable({ projectId, envName: name });
       if (request === revealRequest.current) setRevealed({ name, value });
     } catch (revealError) {
-      setError(actionError(revealError, "Could not reveal the value."));
+      if (request === revealRequest.current) setError(actionError(revealError, "Could not reveal the value."));
     } finally {
-      setRevealingName(undefined);
+      if (request === revealRequest.current) setRevealingName(undefined);
     }
   };
 

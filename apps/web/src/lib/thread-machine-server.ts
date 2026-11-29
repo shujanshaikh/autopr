@@ -222,7 +222,7 @@ export function environmentContext(
   const names = [...new Set([...project.sandboxEnvironmentVariables ?? [], ...thread.sandboxEnvironmentVariables ?? []]
     .map((variable) => variable.envName))].sort();
   return names.length > 0
-    ? `Environment variables already loaded in every shell: ${names.join(", ")}. Use them by name; never print, echo, log, or write their values.`
+    ? `Environment variables saved for this thread and loaded into its shells: ${names.join(", ")}. Use them by name; never print, echo, log, or write their values.`
     : undefined;
 }
 
