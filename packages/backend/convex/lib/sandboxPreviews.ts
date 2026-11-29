@@ -67,10 +67,14 @@ fi
 mkdir -p "${SANDBOX_HOME}/.autopr"
 exec 9>"${SANDBOX_HOME}/.autopr/terminal.lock"
 flock 9
+ttyd_pid_file="${SANDBOX_HOME}/.autopr/terminal.pid"
 if curl --silent --output /dev/null --max-time 1 "http://127.0.0.1:${TERMINAL_PORT}/"; then
-  ttyd_age="$(ps -o etimes= -C ttyd | sort -n | head -n 1 | tr -d ' ')"
-  if ss -Htn state established '( sport = :${TERMINAL_PORT} )' | grep -q . || [ "\${ttyd_age:-0}" -lt ${TERMINAL_IDLE_RESTART_SECONDS} ]; then exit 0; fi
-  pkill -x ttyd || true
+  ttyd_pid="$(cat "$ttyd_pid_file" 2>/dev/null || true)"
+  ttyd_age="$(ps -o etimes= -p "\${ttyd_pid:-0}" 2>/dev/null | tr -d ' ' || true)"
+  if [ -z "$ttyd_age" ] || ! command -v ss >/dev/null \\
+    || ss -Htn state established '( sport = :${TERMINAL_PORT} )' | grep -q . \\
+    || [ "$ttyd_age" -lt ${TERMINAL_IDLE_RESTART_SECONDS} ]; then exit 0; fi
+  kill "$ttyd_pid" || true
   for _ in $(seq 1 20); do
     curl --silent --output /dev/null --max-time 1 "http://127.0.0.1:${TERMINAL_PORT}/" || break
     sleep 0.1
@@ -81,6 +85,7 @@ setsid env -i HOME=${SANDBOX_HOME} USER="$(id -un)" LOGNAME="$(id -un)" SHELL=/b
   PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin \\
   "$ttyd_path" --port ${TERMINAL_PORT} --interface lo --writable --url-arg --exit-no-conn \\
   bash -c ${shellQuote(terminalShell)} autopr-terminal </dev/null >/tmp/autopr-terminal.log 2>&1 9>&- &
+printf '%s' "$!" > "$ttyd_pid_file"
 for _ in $(seq 1 50); do
   if curl --silent --output /dev/null --max-time 1 "http://127.0.0.1:${TERMINAL_PORT}/"; then exit 0; fi
   sleep 0.1
