@@ -117,7 +117,7 @@ export class ThreadWorkspaces extends Context.Service<ThreadWorkspaces, {
 
     const syncEnvironment = (key: ThreadKey, machine: ProjectSandbox) =>
       Effect.flatMap(connect(machine), (session) =>
-        environment.sync(key.authorId, key.projectId, { ...session, workDir: SANDBOX_HOME }));
+        environment.sync(key.authorId, { projectId: key.projectId, threadId: key.threadId }, { ...session, workDir: SANDBOX_HOME }));
 
     const provision = Effect.fn("ThreadWorkspaces.provision")(function* (key: ThreadKey) {
       const { project, thread } = yield* worktreeContext(key);
@@ -206,7 +206,7 @@ export class ThreadWorkspaces extends Context.Service<ThreadWorkspaces, {
       const { thread } = yield* machineContext(key);
       const ready = readyThreadWorktree(thread);
       if (!ready || !thread.sandboxId) return yield* notReady;
-      yield* syncEnvironment(key, { sandboxId: thread.sandboxId });
+      yield* syncEnvironment({ ...key, threadId: thread.threadId }, { sandboxId: thread.sandboxId });
       return ready.worktreePath;
     });
 

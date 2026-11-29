@@ -133,7 +133,7 @@ describe("thread machine provisioning", () => {
 
     expect(yield* provision(layer)).toMatchObject({ status: "ready" });
     expect(connect).toHaveBeenCalledWith({ sandboxId: "thread-sandbox-1" });
-    expect(sync).toHaveBeenCalledWith("author-1", "project-1", expect.objectContaining({ sandbox: machineHandle, workDir: "/home/user" }));
+    expect(sync).toHaveBeenCalledWith("author-1", { projectId: "project-1", threadId: "thread-1" }, expect.objectContaining({ sandbox: machineHandle, workDir: "/home/user" }));
   }));
 
   it.effect("keeps a retired shared-machine thread on its pull request's branch", () => Effect.gen(function* () {
@@ -186,7 +186,7 @@ describe("thread machine provisioning", () => {
 
     yield* provision(layer);
 
-    expect(sync).toHaveBeenCalledWith("author-1", "project-1", expect.objectContaining({ sandbox: machineHandle, workDir: "/home/user" }));
+    expect(sync).toHaveBeenCalledWith("author-1", { projectId: "project-1", threadId: "thread-1" }, expect.objectContaining({ sandbox: machineHandle, workDir: "/home/user" }));
   }));
 
   it.effect("fails a machine whose environment could not be brought up to date", () => Effect.gen(function* () {
@@ -223,12 +223,12 @@ describe("thread workspace resolution", () => {
     const directory = yield* ThreadWorkspaces.use((workspaces) => workspaces.terminalDirectory(key)).pipe(Effect.provide(layer));
 
     expect(directory).toBe(repository);
-    expect(sync).toHaveBeenCalledWith("author-1", "project-1", expect.objectContaining({ sandbox: machineHandle }));
+    expect(sync).toHaveBeenCalledWith("author-1", { projectId: "project-1", threadId: "thread-1" }, expect.objectContaining({ sandbox: machineHandle }));
   }));
 
   it.effect("resolves a side thread to its parent's ready machine", () => Effect.gen(function* () {
     const connect = vi.fn(() => Effect.succeed({ sandbox: machineHandle, sdk: {} as never }));
-    const { layer } = setup(ok, {}, {
+    const { layer, sync } = setup(ok, {}, {
       threads: {
         "thread-1": { parentThreadId: "parent-1" },
         "parent-1": { ...machine, worktreeStatus: "ready", headSha: "abc123" },
@@ -243,6 +243,7 @@ describe("thread workspace resolution", () => {
     expect(workspace).not.toHaveProperty("workspaceMode");
     expect(directory).toBe(repository);
     expect(connect).toHaveBeenCalledWith({ sandboxId: "thread-sandbox-1" });
+    expect(sync).toHaveBeenCalledWith("author-1", { projectId: "project-1", threadId: "parent-1" }, expect.anything());
   }));
 });
 

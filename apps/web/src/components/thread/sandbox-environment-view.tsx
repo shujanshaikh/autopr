@@ -5,7 +5,7 @@ import { Dialog, DialogContent, DialogDescription, DialogTitle } from "@autopr/u
 import { Input } from "@autopr/ui/components/input";
 import { useAction, useQuery } from "convex/react";
 import { Eye, EyeOff, KeyRound, Plus, Trash2, X } from "lucide-react";
-import { useMemo, useState, type ClipboardEvent, type FormEvent, type ReactNode } from "react";
+import { useMemo, useRef, useState, type ClipboardEvent, type FormEvent, type ReactNode } from "react";
 
 import { hasEnvAssignmentLine, validateEnvImport } from "@autopr/shared/env-file";
 
@@ -15,7 +15,10 @@ type DraftEnvironmentVariable = {
   value: string;
 };
 
-const ENVIRONMENT_DESCRIPTION = "Encrypted at rest and loaded into every thread's machine before its next turn. Paste a .env file into any field to add many at once.";
+const ENVIRONMENT_DESCRIPTION = "Encrypted at rest and loaded into every thread's machine before its next turn. The agent sees only the names. Paste a .env file into any field to add many at once.";
+const THREAD_DESCRIPTION = "Only this thread's machine gets these, and they override project variables with the same name. They are write-only: replace a value to change it.";
+
+type Scope = "project" | "thread";
 
 const inputClassName = "h-8 rounded-sm border-border bg-transparent font-mono text-xs";
 
@@ -31,14 +34,31 @@ function plural(count: number) {
   return `${count} ${count === 1 ? "variable" : "variables"}`;
 }
 
-export function SandboxEnvironmentView({ projectId, header }: { projectId: string; header?: ReactNode }) {
+export function SandboxEnvironmentView({ projectId, threadId, header }: { projectId: string; threadId?: string; header?: ReactNode }) {
   const project = useQuery(api.projects.get, { projectId });
+  const thread = useQuery(api.threads.get, threadId ? { threadId } : "skip");
   const importEnvironmentVariables = useAction(api.projectActions.importSandboxEnvironmentVariables);
   const removeEnvironmentVariable = useAction(api.projectActions.removeSandboxEnvironmentVariable);
-  const variables = useMemo(
-    () => [...(project?.sandboxEnvironmentVariables ?? [])].sort((left, right) => left.envName.localeCompare(right.envName)),
+  const revealEnvironmentVariable = useAction(api.projectActions.revealSandboxEnvironmentVariable);
+  const [scope, setScope] = useState<Scope>("project");
+  const threadScope = scope === "thread" && threadId ? threadId : undefined;
+  const scopeOwner = threadScope ? thread : project;
+  const projectNames = useMemo(
+    () => new Set((project?.sandboxEnvironmentVariables ?? []).map((variable) => variable.envName)),
     [project?.sandboxEnvironmentVariables],
   );
+  const variables = useMemo(
+    () => [...(scopeOwner?.sandboxEnvironmentVariables ?? [])].sort((left, right) => left.envName.localeCompare(right.envName)),
+    [scopeOwner?.sandboxEnvironmentVariables],
+  );
+  const [revealed, setRevealed] = useState<{ name: string; value: string }>();
+  const revealRequest = useRef(0);
+  const hideRevealed = () => {
+    revealRequest.current += 1;
+    setRevealed(undefined);
+    setRevealingName(undefined);
+  };
+  const [revealingName, setRevealingName] = useState<string>();
   const [draftVariables, setDraftVariables] = useState<DraftEnvironmentVariable[]>(() => [emptyDraftVariable()]);
   const [visibleValueIds, setVisibleValueIds] = useState<Set<string>>(() => new Set());
   const [saving, setSaving] = useState(false);
@@ -135,10 +155,11 @@ export function SandboxEnvironmentView({ projectId, header }: { projectId: strin
     setError(undefined);
     setNotice(undefined);
     try {
-      const result = await importEnvironmentVariables({ projectId, entries });
+      const result = await importEnvironmentVariables({ projectId, threadId: threadScope, entries });
       setDraftVariables([emptyDraftVariable()]);
       setVisibleValueIds(new Set());
-      setNotice(`${plural(result.importedCount)} saved. Restart a running dev server to pick them up.`);
+      hideRevealed();
+      setNotice(`${plural(result.importedCount)} saved. They load on the next turn or terminal; processes already running keep their old environment.`);
     } catch (saveError) {
       setError(actionError(saveError, "Could not save the environment variables."));
     } finally {
@@ -146,13 +167,40 @@ export function SandboxEnvironmentView({ projectId, header }: { projectId: strin
     }
   };
 
+  const toggleReveal = async (name: string) => {
+    const wasShown = revealed?.name === name;
+    hideRevealed();
+    if (wasShown) return;
+    const request = revealRequest.current;
+    setRevealingName(name);
+    setError(undefined);
+    try {
+      const value = await revealEnvironmentVariable({ projectId, envName: name });
+      if (request === revealRequest.current) setRevealed({ name, value });
+    } catch (revealError) {
+      if (request === revealRequest.current) setError(actionError(revealError, "Could not reveal the value."));
+    } finally {
+      if (request === revealRequest.current) setRevealingName(undefined);
+    }
+  };
+
+  const chooseScope = (next: Scope) => {
+    setScope(next);
+    hideRevealed();
+    setConfirmRemoveName(undefined);
+    setDraftVariables([emptyDraftVariable()]);
+    setError(undefined);
+    setNotice(undefined);
+  };
+
   const handleRemove = async (name: string) => {
     setRemovingName(name);
     setError(undefined);
     setNotice(undefined);
     try {
-      await removeEnvironmentVariable({ projectId, envName: name });
+      await removeEnvironmentVariable({ projectId, threadId: threadScope, envName: name });
       setConfirmRemoveName(undefined);
+      hideRevealed();
       setNotice(`${name} was deleted.`);
     } catch (removeError) {
       setError(actionError(removeError, "Could not delete the variable."));
@@ -165,26 +213,50 @@ export function SandboxEnvironmentView({ projectId, header }: { projectId: strin
     <div className="minimal-scrollbar flex min-h-0 flex-1 flex-col overflow-auto">
       {header ?? (
         <div className="border-b border-border px-5 pb-4 pt-5 sm:px-6">
-          <h2 className="text-base font-semibold tracking-tight">Environment variables</h2>
-          <p className="mt-3 text-xs leading-5 text-muted-foreground">{ENVIRONMENT_DESCRIPTION}</p>
+          <div className="flex items-center justify-between gap-3">
+            <h2 className="text-base font-semibold tracking-tight">Environment variables</h2>
+            {threadId ? (
+              <div role="radiogroup" aria-label="Variable scope" className="flex rounded-sm border border-border p-0.5 text-xs">
+                {(["project", "thread"] as const).map((option) => (
+                  <button
+                    key={option}
+                    type="button"
+                    role="radio"
+                    aria-checked={scope === option}
+                    onClick={() => chooseScope(option)}
+                    className={`rounded-[3px] px-2.5 py-1 transition-colors ${scope === option ? "bg-muted text-foreground" : "text-muted-foreground hover:text-foreground"}`}
+                  >
+                    {option === "project" ? "Project" : "This thread"}
+                  </button>
+                ))}
+              </div>
+            ) : null}
+          </div>
+          <p className="mt-3 text-xs leading-5 text-muted-foreground">{threadScope ? THREAD_DESCRIPTION : ENVIRONMENT_DESCRIPTION}</p>
         </div>
       )}
 
       <section aria-label="Saved variables" className="divide-y divide-border px-5 sm:px-6">
-        {project === undefined ? (
+        {scopeOwner === undefined ? (
           <p className="py-4 text-xs text-muted-foreground">Loading variables…</p>
         ) : variables.length === 0 ? (
-          <p className="py-4 text-xs text-muted-foreground">No variables yet.</p>
+          <p className="py-4 text-xs text-muted-foreground">{threadScope ? "No thread variables. This thread uses the project's." : "No variables yet."}</p>
         ) : variables.map((variable) => {
           const removing = removingName === variable.envName;
           const confirming = confirmRemoveName === variable.envName;
+          const value = !threadScope && revealed?.name === variable.envName ? revealed.value : undefined;
+          const updated = `Updated ${new Date(variable.updatedAt).toLocaleDateString(undefined, { month: "short", day: "numeric", year: "numeric" })}`;
           return (
             <div key={variable.envName} className="flex min-h-14 items-center justify-between gap-3 py-2.5">
               <div className="min-w-0">
                 <p className="truncate font-mono text-xs font-medium">{variable.envName}</p>
-                <p className="mt-0.5 text-[11px] text-muted-foreground">
-                  Updated {new Date(variable.updatedAt).toLocaleDateString(undefined, { month: "short", day: "numeric", year: "numeric" })}
-                </p>
+                {value !== undefined ? (
+                  <p className="mt-0.5 truncate font-mono text-[11px] text-foreground/80 select-all">{value}</p>
+                ) : (
+                  <p className="mt-0.5 text-[11px] text-muted-foreground">
+                    {threadScope && projectNames.has(variable.envName) ? `${updated} · overrides the project value` : updated}
+                  </p>
+                )}
               </div>
               <div className="flex shrink-0 items-center gap-1">
                 {confirming ? (
@@ -198,6 +270,19 @@ export function SandboxEnvironmentView({ projectId, header }: { projectId: strin
                   </>
                 ) : (
                   <>
+                    {threadScope ? null : (
+                      <Button
+                        type="button"
+                        variant="ghost"
+                        size="icon"
+                        disabled={revealingName === variable.envName}
+                        onClick={() => void toggleReveal(variable.envName)}
+                        className="size-7 rounded-sm text-muted-foreground"
+                        aria-label={value !== undefined ? `Hide ${variable.envName}` : `Reveal ${variable.envName}`}
+                      >
+                        {value !== undefined ? <EyeOff className="size-3.5" aria-hidden="true" /> : <Eye className="size-3.5" aria-hidden="true" />}
+                      </Button>
+                    )}
                     <Button type="button" variant="ghost" size="sm" onClick={() => beginReplace(variable.envName)} className="h-7 rounded-sm px-2 text-xs text-muted-foreground">
                       Replace
                     </Button>

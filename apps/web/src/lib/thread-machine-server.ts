@@ -215,6 +215,17 @@ const prepareOwnedMachine = Effect.fnUntraced(function* (project: Doc<"projects"
   };
 });
 
+export function environmentContext(
+  project: Pick<Doc<"projects">, "sandboxEnvironmentVariables">,
+  thread: Pick<Doc<"threads">, "sandboxEnvironmentVariables">,
+) {
+  const names = [...new Set([...project.sandboxEnvironmentVariables ?? [], ...thread.sandboxEnvironmentVariables ?? []]
+    .map((variable) => variable.envName))].sort();
+  return names.length > 0
+    ? `Environment variables saved for this thread and loaded into its shells: ${names.join(", ")}. Use them by name; never print, echo, log, or write their values.`
+    : undefined;
+}
+
 export const prepareThreadMachine = Effect.fn("prepareThreadMachine")(function* (project: Doc<"projects">, requested: Doc<"threads">) {
   const convex = yield* ConvexServer;
   const initial = requested.parentThreadId
@@ -237,6 +248,6 @@ export const prepareThreadMachine = Effect.fn("prepareThreadMachine")(function* 
     thread,
     workspace: prepared.workspace,
     sandbox,
-    machineContext: [THREAD_MACHINE_CONTEXT, prepared.note].filter(Boolean).join("\n"),
+    machineContext: [THREAD_MACHINE_CONTEXT, environmentContext(project, thread), prepared.note].filter(Boolean).join("\n"),
   };
 });

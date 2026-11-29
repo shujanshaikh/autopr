@@ -807,7 +807,7 @@ export function ThreadDiffPanel({
           </div>
         ))}
 
-        {renderedActiveTab === "environment" ? <SandboxEnvironmentView projectId={projectId} /> : null}
+        {renderedActiveTab === "environment" ? <SandboxEnvironmentView projectId={projectId} threadId={threadId} /> : null}
 
         {renderedActiveTab === "pull-request" ? (
           <PullRequestWorkspace

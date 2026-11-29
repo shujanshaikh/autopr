@@ -80,6 +80,14 @@ export default defineSchema({
     ciphertext: v.string(),
   }).index("by_project_id", ["projectId"]),
 
+  threadEnvironments: defineTable({
+    threadId: v.string(),
+    projectId: v.string(),
+    ciphertext: v.string(),
+  })
+    .index("by_thread_id", ["threadId"])
+    .index("by_project_id", ["projectId"]),
+
   agentRunMetrics: defineTable({
     ...agentRunMetricValidator.fields,
     userId: v.string(),
@@ -141,6 +149,8 @@ export default defineSchema({
     projectId: v.string(),
     authorId: v.string(),
     title: v.string(),
+    sandboxEnvironmentVariables: v.optional(v.array(sandboxEnvironmentVariableValidator)),
+    sandboxEnvironmentRevision: v.optional(v.number()),
     createdAt: v.number(),
     updatedAt: v.number(),
     pinnedAt: v.optional(v.number()),

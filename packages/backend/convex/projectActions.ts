@@ -163,6 +163,7 @@ export const getTerminalPreview = action({
 export const importSandboxEnvironmentVariables = action({
   args: {
     projectId: v.string(),
+    threadId: v.optional(v.string()),
     entries: v.array(v.object({
       envName: v.string(),
       value: v.string(),
@@ -172,7 +173,7 @@ export const importSandboxEnvironmentVariables = action({
   handler: (ctx, args): Promise<{ importedCount: number }> => runNodeAction(ctx, Effect.gen(function* () {
     const authorId = yield* currentUserId;
     return yield* SandboxEnvironmentUpdates.use((environment) =>
-      environment.import(authorId, args.projectId, args.entries));
+      environment.import(authorId, { projectId: args.projectId, threadId: args.threadId }, args.entries));
   })),
 });
 
@@ -190,7 +191,7 @@ export const installSandboxEnvironment = action({
       return yield* new ClientError({ code: "INVALID_SANDBOX_BINDING", message: "The sandbox belongs to a different project." });
     }
     yield* SandboxEnvironmentUpdates.use((environment) =>
-      environment.sync(authorId, args.projectId, { sandbox, sdk, workDir: SANDBOX_HOME })).pipe(
+      environment.sync(authorId, { projectId: args.projectId }, { sandbox, sdk, workDir: SANDBOX_HOME })).pipe(
       reportAs("SANDBOX_ENVIRONMENT_INSTALL_FAILED"),
     );
     return null;
@@ -200,13 +201,23 @@ export const installSandboxEnvironment = action({
 export const removeSandboxEnvironmentVariable = action({
   args: {
     projectId: v.string(),
+    threadId: v.optional(v.string()),
     envName: v.string(),
   },
   returns: v.null(),
   handler: (ctx, args): Promise<null> => runNodeAction(ctx, Effect.gen(function* () {
     const authorId = yield* currentUserId;
     return yield* SandboxEnvironmentUpdates.use((environment) =>
-      environment.remove(authorId, args.projectId, args.envName));
+      environment.remove(authorId, { projectId: args.projectId, threadId: args.threadId }, args.envName));
+  })),
+});
+
+export const revealSandboxEnvironmentVariable = action({
+  args: { projectId: v.string(), envName: v.string() },
+  returns: v.string(),
+  handler: (ctx, args): Promise<string> => runNodeAction(ctx, Effect.gen(function* () {
+    const authorId = yield* currentUserId;
+    return yield* SandboxEnvironmentUpdates.use((environment) => environment.reveal(authorId, args.projectId, args.envName));
   })),
 });
 
