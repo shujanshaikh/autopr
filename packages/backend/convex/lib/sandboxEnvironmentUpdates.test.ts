@@ -167,6 +167,15 @@ describe("sandbox environment updates", () => {
     }).pipe(Effect.provide(layer));
   });
 
+  it.effect("still removes a variable from an environment that is already over the limit", () => {
+    const ctx = environmentCtx();
+    const { layer, values } = setup(ctx, { "sandbox-1": { HUGE: "x".repeat(300 * 1024), KEEP: "yes" } });
+    return Effect.gen(function* () {
+      yield* SandboxEnvironmentUpdates.use((environment) => environment.remove("author-1", "project-1", "HUGE"));
+      expect(values("sandbox-1")).toEqual({ KEEP: "yes" });
+    }).pipe(Effect.provide(layer));
+  });
+
   it.effect("installs the project's values on a machine together with their version, by rename", () => {
     const { layer, values, script, connect, files } = setup(environmentCtx());
     return Effect.gen(function* () {

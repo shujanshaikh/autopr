@@ -70,6 +70,7 @@ flock 9
 ttyd_pid_file="${SANDBOX_HOME}/.autopr/terminal.pid"
 if curl --silent --noproxy '*' --output /dev/null --max-time 1 "http://127.0.0.1:${TERMINAL_PORT}/"; then
   ttyd_pid="$(cat "$ttyd_pid_file" 2>/dev/null || true)"
+  if [ -n "$ttyd_pid" ] && ! tr '\\0' ' ' < "/proc/$ttyd_pid/cmdline" 2>/dev/null | grep -qF autopr-terminal; then ttyd_pid=""; fi
   ttyd_age="$(ps -o etimes= -p "\${ttyd_pid:-0}" 2>/dev/null | tr -d ' ' || true)"
   if [ -n "$ttyd_age" ] && { ss -Htn state established '( sport = :${TERMINAL_PORT} )' | grep -q . \\
     || [ "$ttyd_age" -lt ${TERMINAL_IDLE_RESTART_SECONDS} ]; }; then exit 0; fi
@@ -78,14 +79,20 @@ if curl --silent --noproxy '*' --output /dev/null --max-time 1 "http://127.0.0.1
     curl --silent --noproxy '*' --output /dev/null --max-time 1 "http://127.0.0.1:${TERMINAL_PORT}/" || break
     sleep 0.1
   done
+  if curl --silent --noproxy '*' --output /dev/null --max-time 1 "http://127.0.0.1:${TERMINAL_PORT}/"; then
+    echo "Port ${TERMINAL_PORT} is in use by another process." >&2
+    exit 1
+  fi
 fi
 if ! host hide ${TERMINAL_PORT} >/dev/null 2>&1; then echo "Could not revoke the previous terminal link." >&2; exit 1; fi
 setsid env -i HOME=${SANDBOX_HOME} USER="$(id -un)" LOGNAME="$(id -un)" SHELL=/bin/bash LANG=C.UTF-8 \\
   PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin \\
   "$ttyd_path" --port ${TERMINAL_PORT} --interface lo --writable --url-arg --exit-no-conn \\
   bash -c ${shellQuote(terminalShell)} autopr-terminal </dev/null >/tmp/autopr-terminal.log 2>&1 9>&- &
-printf '%s' "$!" > "$ttyd_pid_file"
+ttyd_pid="$!"
+printf '%s' "$ttyd_pid" > "$ttyd_pid_file"
 for _ in $(seq 1 50); do
+  kill -0 "$ttyd_pid" 2>/dev/null || break
   if curl --silent --noproxy '*' --output /dev/null --max-time 1 "http://127.0.0.1:${TERMINAL_PORT}/"; then exit 0; fi
   sleep 0.1
 done

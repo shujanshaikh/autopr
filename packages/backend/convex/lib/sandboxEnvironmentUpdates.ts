@@ -85,8 +85,10 @@ export class SandboxEnvironmentUpdates extends Context.Service<SandboxEnvironmen
         runMutation(internal.projects.acquireSandboxEnvironmentUpdateInternal, lockArgs),
         Effect.fnUntraced(function* (project) {
           const machine = yield* session(project.sandboxId);
-          const values = change(yield* readSandboxEnvironment(machine));
-          if (environmentBytes(Object.entries(values)) > MAX_ENV_TOTAL_BYTES) return yield* tooLarge();
+          const current = yield* readSandboxEnvironment(machine);
+          const values = change(current);
+          const size = environmentBytes(Object.entries(values));
+          if (size > MAX_ENV_TOTAL_BYTES && size > environmentBytes(Object.entries(current))) return yield* tooLarge();
           if (!(yield* runMutation(internal.projects.renewSandboxEnvironmentUpdateInternal, lockArgs))) {
             return yield* lockLost();
           }
