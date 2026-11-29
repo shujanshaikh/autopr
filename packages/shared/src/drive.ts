@@ -4,8 +4,12 @@ export type DriveScope = (typeof DRIVE_SCOPES)[number];
 export const DRIVE_SANDBOX_DIR = ".autopr/drive";
 export const DRIVE_INSTRUCTIONS_FILE = "AGENTS.md";
 
-export function driveSandboxDir(scope: DriveScope) {
-  return `${DRIVE_SANDBOX_DIR}/${scope}`;
+export function driveSandboxRoot(threadId: string) {
+  return `${DRIVE_SANDBOX_DIR}/${threadId.replace(/[^a-zA-Z0-9_-]/g, "_")}`;
+}
+
+export function driveSandboxDir(root: string, scope: DriveScope) {
+  return `${root}/${scope}`;
 }
 
 export function formatDriveBytes(bytes: number) {

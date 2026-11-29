@@ -46,7 +46,7 @@ function remote(path: string, key: string, text: string, loads: string[], scope:
   }) };
 }
 
-const mountOf = (files: DriveMountFile[]) => ({ files, usedBytes: 0, quotaBytes: 1_000 });
+const mountOf = (files: DriveMountFile[], root = ".autopr/drive/t1") => ({ root, files, usedBytes: 0, quotaBytes: 1_000 });
 
 describe("mountDrive", () => {
   it.effect("downloads files once, keeps git out, and reports edits, new files, and deletions", () => Effect.gen(function* () {
@@ -56,14 +56,14 @@ describe("mountDrive", () => {
       remote("notes/today.md", "k1", "hello", loads),
       remote("AGENTS.md", "k2", "rules", loads, "personal"),
     ]));
-    expect(readFileSync(local("project/notes/today.md"), "utf8")).toBe("hello");
+    expect(readFileSync(local("t1/project/notes/today.md"), "utf8")).toBe("hello");
     expect(readFileSync(local(".gitignore"), "utf8")).toBe("*\n");
     expect(loads).toEqual(["notes/today.md", "AGENTS.md"]);
     expect(yield* first.changes).toEqual({ upserts: [], deletes: [] });
 
-    writeFileSync(local("project/notes/today.md"), "hello again");
-    writeFileSync(local("project/new.txt"), "new");
-    unlinkSync(local("personal/AGENTS.md"));
+    writeFileSync(local("t1/project/notes/today.md"), "hello again");
+    writeFileSync(local("t1/project/new.txt"), "new");
+    unlinkSync(local("t1/personal/AGENTS.md"));
     const changes = yield* first.changes;
     expect(changes.upserts.map(({ scope, path, size }) => `${scope}:${path}:${size}`).sort()).toEqual([
       "project:new.txt:3",
@@ -90,14 +90,29 @@ describe("mountDrive", () => {
     const { session, local } = sandbox();
     const loads: string[] = [];
     yield* mountDrive(session, mountOf([remote("a.md", "k1", "one", loads), remote("dir/b.md", "k2", "two", loads)]));
-    writeFileSync(local("project/a.md"), "unsaved edit");
+    writeFileSync(local("t1/project/a.md"), "unsaved edit");
 
     loads.length = 0;
     const next = yield* mountDrive(session, mountOf([remote("a.md", "k1", "one", loads)]));
     expect(loads).toEqual(["a.md"]);
-    expect(readFileSync(local("project/a.md"), "utf8")).toBe("one");
-    expect(existsSync(local("project/dir"))).toBe(false);
+    expect(readFileSync(local("t1/project/a.md"), "utf8")).toBe("one");
+    expect(existsSync(local("t1/project/dir"))).toBe(false);
     expect(yield* next.changes).toEqual({ upserts: [], deletes: [] });
+  }));
+});
+
+describe("concurrent threads on a shared machine", () => {
+  it.effect("keep separate Drive folders, so one mount never touches another thread's unsaved edits", () => Effect.gen(function* () {
+    const { session, local } = sandbox();
+    const loads: string[] = [];
+    const first = yield* mountDrive(session, mountOf([remote("notes.md", "k1", "v1", loads)], ".autopr/drive/thread-a"));
+    writeFileSync(local("thread-a/project/notes.md"), "unsaved by thread a");
+    writeFileSync(local("thread-a/project/draft.md"), "new in thread a");
+
+    yield* mountDrive(session, mountOf([remote("notes.md", "k1", "v1", loads)], ".autopr/drive/thread-b"));
+    expect(readFileSync(local("thread-a/project/notes.md"), "utf8")).toBe("unsaved by thread a");
+    expect(readFileSync(local("thread-b/project/notes.md"), "utf8")).toBe("v1");
+    expect((yield* first.changes).upserts.map((file) => file.path).sort()).toEqual(["draft.md", "notes.md"]);
   }));
 });
 

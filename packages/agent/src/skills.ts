@@ -1,4 +1,4 @@
-import { DRIVE_SANDBOX_DIR } from "@autopr/shared/drive";
+import { driveSandboxDir } from "@autopr/shared/drive";
 import { clampSkillDescription, mergeSkills, parseSkillFrontmatter, SKILL_FILE, type Skill } from "@autopr/shared/skills";
 import { Effect } from "effect";
 
@@ -7,21 +7,30 @@ import { sdkCall } from "./sandbox/sdk-attach";
 
 const MAX_SKILL_HEADER_BYTES = 16 * 1024;
 
-const SKILL_ROOTS = [
-  { dir: ".agents/skills", source: "repository" },
-  { dir: ".claude/skills", source: "repository" },
-  { dir: `${DRIVE_SANDBOX_DIR}/project/skills`, source: "drive" },
-  { dir: `${DRIVE_SANDBOX_DIR}/personal/skills`, source: "drive" },
-] as const;
+type SkillRoot = { readonly dir: string; readonly source: Skill["source"] };
 
-const DISCOVER_SCRIPT = [
-  `for f in ${SKILL_ROOTS.map(({ dir }) => `${dir}/*/${SKILL_FILE}`).join(" ")}; do`,
+function skillRoots(driveRoot: string | undefined): SkillRoot[] {
+  return [
+    { dir: ".agents/skills", source: "repository" },
+    { dir: ".claude/skills", source: "repository" },
+    ...(driveRoot
+      ? [
+        { dir: `${driveSandboxDir(driveRoot, "project")}/skills`, source: "drive" as const },
+        { dir: `${driveSandboxDir(driveRoot, "personal")}/skills`, source: "drive" as const },
+      ]
+      : []),
+  ];
+}
+
+const discoverScript = (roots: ReadonlyArray<SkillRoot>) => [
+  `for f in ${roots.map(({ dir }) => `${dir}/*/${SKILL_FILE}`).join(" ")}; do`,
   `  [ -f "$f" ] || continue`,
   `  printf '%s\\t%s\\n' "$f" "$(head -c ${MAX_SKILL_HEADER_BYTES} -- "$f" | base64 | tr -d '\\n')"`,
   `done`,
 ].join("\n");
 
-export function parseDiscoveredSkills(stdout: string): Skill[] {
+export function parseDiscoveredSkills(stdout: string, driveRoot?: string): Skill[] {
+  const SKILL_ROOTS = skillRoots(driveRoot);
   const found = new Map<string, Skill[]>();
   for (const line of stdout.split("\n")) {
     const tab = line.indexOf("\t");
@@ -39,11 +48,11 @@ export function parseDiscoveredSkills(stdout: string): Skill[] {
   return mergeSkills(...SKILL_ROOTS.map(({ dir }) => found.get(dir) ?? []));
 }
 
-export const discoverSkills = Effect.fn("discoverSkills")(function* (session: SandboxSession) {
-  const result = yield* sdkCall(session.sandbox.id, () => session.sdk.run(DISCOVER_SCRIPT, {
+export const discoverSkills = Effect.fn("discoverSkills")(function* (session: SandboxSession, driveRoot?: string) {
+  const result = yield* sdkCall(session.sandbox.id, () => session.sdk.run(discoverScript(skillRoots(driveRoot)), {
     cwd: session.workDir,
     timeoutMs: 30_000,
     maxOutputBytes: 4 * 1024 * 1024,
   }));
-  return result.exitCode === 0 && !result.timedOut ? parseDiscoveredSkills(result.stdout) : [];
+  return result.exitCode === 0 && !result.timedOut ? parseDiscoveredSkills(result.stdout, driveRoot) : [];
 });

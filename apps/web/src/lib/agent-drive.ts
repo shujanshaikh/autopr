@@ -1,5 +1,6 @@
 import { DriveSyncError, type DriveMount, type MountedDrive } from "@autopr/agent";
 import { api } from "@autopr/backend/convex/_generated/api";
+import { driveSandboxRoot } from "@autopr/shared/drive";
 import type { Skill } from "@autopr/shared/skills";
 import { Effect, Option } from "effect";
 
@@ -34,6 +35,7 @@ export const makeAgentTurnDrive = Effect.fn("makeAgentTurnDrive")(function* (gra
 
   const drive: AgentTurnDrive = {
     load: Effect.map(convex.action(api.drive.agentMount, args), (mount): DriveMount => ({
+      root: driveSandboxRoot(grant.threadId),
       usedBytes: mount.usedBytes,
       quotaBytes: mount.quotaBytes,
       files: mount.files.map((file) => ({

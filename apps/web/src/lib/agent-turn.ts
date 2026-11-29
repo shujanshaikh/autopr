@@ -147,6 +147,7 @@ const SUB_AGENT_PROMPTS = {
   ],
   write: [
     "You are a focused sub-agent making changes for the parent agent.",
+    "Do not edit Drive files under .autopr/drive; changes there are not saved from sub-agents. Report any Drive change the task needs so the parent can make it.",
     "Complete only the supplied task and stay within any stated file scope. Preserve changes you did not make.",
     "Do not commit, push, switch branches, or reset the working tree. Leave your changes uncommitted; the parent receives them when you finish.",
     "Do not leave background processes running. Terminate any process you start before responding.",

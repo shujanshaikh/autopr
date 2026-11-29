@@ -21,7 +21,6 @@ import {
   FileText,
   Folder,
   History,
-  Loader2,
   MoreHorizontal,
   RotateCcw,
   ScrollText,
@@ -315,8 +314,8 @@ function DriveBrowser({
         </nav>
         <input ref={inputRef} type="file" multiple hidden aria-label="Upload files" onChange={(event) => void upload(event.target.files)} />
         <button type="button" className={buttonClassName} disabled={Boolean(uploading)} onClick={() => inputRef.current?.click()}>
-          {uploading ? <Loader2 className="size-3.5 animate-spin" aria-hidden="true" /> : <Upload className="size-3.5" aria-hidden="true" />}
-          {uploading ? `Uploading ${uploading}` : "Upload"}
+          <Upload className="size-3.5" aria-hidden="true" />
+          {uploading ? `Uploading ${uploading}…` : "Upload"}
         </button>
       </div>
 
@@ -449,8 +448,7 @@ function DriveEditor({ drive, path, isNew, onDone }: { drive: string; path: stri
         <p className="min-w-0 flex-1 truncate font-mono text-[12.5px] text-foreground">{path}</p>
         <button type="button" className={buttonClassName} onClick={onDone}>Cancel</button>
         <button type="button" className={primaryButtonClassName} disabled={state.status !== "ready" || saving} onClick={() => void save()}>
-          {saving ? <Loader2 className="size-3.5 animate-spin" aria-hidden="true" /> : null}
-          Save
+          {saving ? "Saving…" : "Save"}
         </button>
       </div>
       {path === DRIVE_INSTRUCTIONS_FILE ? (
@@ -543,8 +541,7 @@ function NewSkillForm({ drive, existing, onDone }: { drive: string; existing: Dr
           disabled={!name || Boolean(nameError) || !instructions.trim() || saving}
           onClick={() => void create()}
         >
-          {saving ? <Loader2 className="size-3.5 animate-spin" aria-hidden="true" /> : null}
-          Create skill
+          {saving ? "Creating…" : "Create skill"}
         </button>
       </div>
     </section>
@@ -612,8 +609,8 @@ function DriveHistory({ drive, onError }: { drive: string; onError: (error: stri
               disabled={restoring !== undefined}
               onClick={() => void restoreVersion(version.versionId)}
             >
-              {restoring === version.versionId ? <Loader2 className="size-3.5 animate-spin" aria-hidden="true" /> : <RotateCcw className="size-3.5" aria-hidden="true" />}
-              Restore
+              <RotateCcw className="size-3.5" aria-hidden="true" />
+              {restoring === version.versionId ? "Restoring…" : "Restore"}
             </button>
           </div>
         ))}

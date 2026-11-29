@@ -7,7 +7,6 @@ import type { SandboxSession } from "./sandbox/handle";
 import { sdkCall } from "./sandbox/sdk-attach";
 import { shellQuote } from "./sandbox/shell";
 
-const STATE_FILE = `${DRIVE_SANDBOX_DIR}/.state.json`;
 const LIST_SEPARATOR = "--autopr-drive-hashes--";
 
 export class DriveSyncError extends Schema.TaggedError<DriveSyncError>()("DriveSyncError", {
@@ -26,6 +25,7 @@ export interface DriveMountFile extends DriveFileRef {
 }
 
 export interface DriveMount {
+  readonly root: string;
   readonly files: ReadonlyArray<DriveMountFile>;
   readonly usedBytes: number;
   readonly quotaBytes: number;
@@ -80,8 +80,8 @@ const runScript = Effect.fnUntraced(function* (session: SandboxSession, script: 
   return result.stdout;
 });
 
-const LIST_SCRIPT = [
-  `cd ${DRIVE_SANDBOX_DIR} || exit 1`,
+const listScript = (root: string) => [
+  `cd ${shellQuote(root)} || exit 1`,
   `find ${DRIVE_SCOPES.join(" ")} -type f -printf '%s\\t%p\\n' 2>/dev/null`,
   `echo ${LIST_SEPARATOR}`,
   `find ${DRIVE_SCOPES.join(" ")} -type f -print0 2>/dev/null | xargs -0 -r sha256sum --`,
@@ -102,29 +102,29 @@ export function parseDriveListing(stdout: string): Map<string, LocalFile> {
   return files;
 }
 
-const listLocal = (session: SandboxSession) =>
-  Effect.map(runScript(session, LIST_SCRIPT, "list Drive files"), parseDriveListing);
+const stateFile = (root: string) => `${root}/.state.json`;
 
-const PREPARE_SCRIPT = [
-  ...DRIVE_SCOPES.map((scope) => `mkdir -p ${DRIVE_SANDBOX_DIR}/${scope}`),
+const prepareScript = (root: string) => [
+  ...DRIVE_SCOPES.map((scope) => `mkdir -p ${shellQuote(`${root}/${scope}`)}`),
   `[ -e ${DRIVE_SANDBOX_DIR}/.gitignore ] || printf '*\\n' > ${DRIVE_SANDBOX_DIR}/.gitignore`,
-  `cat ${STATE_FILE} 2>/dev/null || true`,
+  `cat ${shellQuote(stateFile(root))} 2>/dev/null || true`,
 ].join("\n");
 
 const sandboxPath = (session: SandboxSession, relative: string) => `${session.workDir.replace(/\/+$/, "")}/${relative}`;
-const absolutePath = (session: SandboxSession, id: string) => sandboxPath(session, `${DRIVE_SANDBOX_DIR}/${id}`);
-
-const writeState = (session: SandboxSession, state: ReadonlyMap<string, FileState>) =>
-  sdkCall(session.sandbox.id, () =>
-    session.sdk.files.write(sandboxPath(session, STATE_FILE), JSON.stringify(Object.fromEntries(state))),
-  ).pipe(Effect.mapError(failure("Could not record the Drive state.")));
 
 export const mountDrive = Effect.fn("mountDrive")(function* (session: SandboxSession, mount: DriveMount) {
-  const savedState = Option.match(decodeState(yield* runScript(session, PREPARE_SCRIPT, "prepare Drive")), {
+  const { root } = mount;
+  const absolutePath = (id: string) => sandboxPath(session, `${root}/${id}`);
+  const listLocal = Effect.map(runScript(session, listScript(root), "list Drive files"), parseDriveListing);
+  const writeState = (state: ReadonlyMap<string, FileState>) =>
+    sdkCall(session.sandbox.id, () =>
+      session.sdk.files.write(sandboxPath(session, stateFile(root)), JSON.stringify(Object.fromEntries(state))),
+    ).pipe(Effect.mapError(failure("Could not record the Drive state.")));
+  const savedState = Option.match(decodeState(yield* runScript(session, prepareScript(root), "prepare Drive")), {
     onNone: () => new Map<string, FileState>(),
     onSome: (value) => new Map(Object.entries(value)),
   });
-  const local = yield* listLocal(session);
+  const local = yield* listLocal;
   const remote = new Map(mount.files.flatMap((file) => refOf(refId(file)) ? [[refId(file), file] as const] : []));
   const state = new Map<string, FileState>();
   const stale: Array<readonly [string, DriveMountFile]> = [];
@@ -135,25 +135,25 @@ export const mountDrive = Effect.fn("mountDrive")(function* (session: SandboxSes
   }
   const removed = [...local.keys()].filter((id) => !remote.has(id));
 
-  const directories = new Set(stale.map(([id]) => absolutePath(session, id).replace(/\/[^/]+$/, "")));
+  const directories = new Set(stale.map(([id]) => absolutePath(id).replace(/\/[^/]+$/, "")));
   const cleanup = [
-    ...removed.map((id) => `rm -f -- ${shellQuote(absolutePath(session, id))}`),
+    ...removed.map((id) => `rm -f -- ${shellQuote(absolutePath(id))}`),
     ...[...directories].map((directory) => `mkdir -p -- ${shellQuote(directory)}`),
-    ...DRIVE_SCOPES.map((scope) => `find ${DRIVE_SANDBOX_DIR}/${scope} -mindepth 1 -type d -empty -delete 2>/dev/null || true`),
+    ...DRIVE_SCOPES.map((scope) => `find ${shellQuote(`${root}/${scope}`)} -mindepth 1 -type d -empty -delete 2>/dev/null || true`),
   ];
   if (removed.length > 0 || directories.size > 0) yield* runScript(session, cleanup.join("\n"), "update Drive files");
 
   yield* Effect.forEach(stale, ([id, file]) => Effect.gen(function* () {
     const bytes = yield* file.load;
-    yield* sdkCall(session.sandbox.id, () => session.sdk.files.write(absolutePath(session, id), bytes))
+    yield* sdkCall(session.sandbox.id, () => session.sdk.files.write(absolutePath(id), bytes))
       .pipe(Effect.mapError(failure(`Could not write ${id} from Drive.`)));
     state.set(id, { key: file.key, sha256: sha256Hex(bytes) });
   }), { concurrency: 4, discard: true });
-  yield* writeState(session, state);
+  yield* writeState(state);
 
   const mounted: MountedDrive = {
     mount,
-    changes: Effect.map(listLocal(session), (files) => ({
+    changes: Effect.map(listLocal, (files) => ({
       upserts: [...files].flatMap(([id, file]) => {
         const ref = refOf(id);
         const saved = state.get(id);
@@ -162,7 +162,7 @@ export const mountDrive = Effect.fn("mountDrive")(function* (session: SandboxSes
           ...ref,
           ...file,
           ...(saved ? { baseKey: saved.key } : {}),
-          read: sdkCall(session.sandbox.id, () => session.sdk.files.read(absolutePath(session, id), { as: "bytes" }))
+          read: sdkCall(session.sandbox.id, () => session.sdk.files.read(absolutePath(id), { as: "bytes" }))
             .pipe(Effect.mapError(failure(`Could not read ${id} for Drive.`))),
         }];
       }),
@@ -171,7 +171,7 @@ export const mountDrive = Effect.fn("mountDrive")(function* (session: SandboxSes
     saved: (files, deletes) => Effect.suspend(() => {
       for (const file of files) state.set(refId(file), { key: file.key, sha256: file.sha256 });
       for (const file of deletes) state.delete(refId(file));
-      return writeState(session, state);
+      return writeState(state);
     }),
   };
   return mounted;

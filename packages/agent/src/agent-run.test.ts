@@ -221,6 +221,7 @@ describe("makeAgentRun", () => {
     const text = (value: string) => Effect.succeed(new TextEncoder().encode(value));
     return Effect.gen(function* () {
       const run = yield* makeAgentRun({ workDir: WORK_DIR }, tools, prompt, Effect.void, Effect.succeed({
+        root: ".autopr/drive/thread-1",
         usedBytes: 2_048,
         quotaBytes: 50 * 1024 * 1024,
         files: [
@@ -229,7 +230,8 @@ describe("makeAgentRun", () => {
           { scope: "project" as const, path: "skills/audit/SKILL.md", key: "k3", load: text("# no frontmatter") },
         ],
       }));
-      expect(run.setupContext).toContain('path=".autopr/drive/personal/AGENTS.md"');
+      expect(run.setupContext).toContain('path=".autopr/drive/thread-1/personal/AGENTS.md"');
+      expect(run.setupContext).toContain("- .autopr/drive/thread-1/project: this project's drive.");
       expect(run.setupContext).toContain("Always use conventional commits.");
       expect(run.setupContext).toContain("<drive>");
       expect(run.setupContext).toContain("2.0 KB of 50.0 MB used");

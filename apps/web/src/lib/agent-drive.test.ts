@@ -72,7 +72,7 @@ function convexLayer(
 
 function mountedDrive(saved: unknown[]): MountedDrive {
   return {
-    mount: { files: [], usedBytes: 0, quotaBytes: 100 },
+    mount: { root: ".autopr/drive/thread-1", files: [], usedBytes: 0, quotaBytes: 100 },
     changes: Effect.succeed({
       upserts: [{ scope: "project", path: "notes/today.md", baseKey: "k0", sha256: "abc", size: 5, read: Effect.succeed(new TextEncoder().encode("hello")) }],
       deletes: [{ scope: "personal", path: "old.md", baseKey: "k9" }],
@@ -94,6 +94,7 @@ describe("makeAgentTurnDrive", () => {
       const mount = yield* drive.load;
       expect(convex.calls[0]).toEqual({ name: "drive:agentMount", args: grant });
       expect(mount.usedBytes).toBe(5);
+      expect(mount.root).toBe(".autopr/drive/thread-1");
       expect(new TextDecoder().decode(yield* mount.files[0]!.load)).toBe("Use pnpm.");
     }).pipe(Effect.provide(convex.layer));
   });

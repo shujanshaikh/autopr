@@ -59,9 +59,9 @@ function instructionContent(file: InstructionFile | undefined) {
     : content;
 }
 
-export const loadDriveInstructions = Effect.fn("loadDriveInstructions")(function* (session: SandboxSession) {
+export const loadDriveInstructions = Effect.fn("loadDriveInstructions")(function* (session: SandboxSession, root: string) {
   const directory = session.workDir.replace(/\/+$/, "");
-  const relativePaths = DRIVE_SCOPES.map((scope) => `${driveSandboxDir(scope)}/${DRIVE_INSTRUCTIONS_FILE}`);
+  const relativePaths = DRIVE_SCOPES.map((scope) => `${driveSandboxDir(root, scope)}/${DRIVE_INSTRUCTIONS_FILE}`);
   const files = yield* readInstructionFiles(session, relativePaths.map((path) => `${directory}/${path}`));
   return relativePaths.flatMap((path, index): ProjectInstructionFile[] => {
     const content = instructionContent(files[index]);
