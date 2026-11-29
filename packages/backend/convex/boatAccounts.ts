@@ -1,13 +1,13 @@
-import { v } from "convex/values";
+import { ConvexError, v } from "convex/values";
 import { Effect, Option } from "effect";
 
 import { internal } from "./_generated/api";
 import type { Doc } from "./_generated/dataModel";
-import { action, internalMutation, internalQuery, query, type QueryCtx } from "./_generated/server";
+import { action, internalMutation, internalQuery, mutation, query, type QueryCtx } from "./_generated/server";
 import { currentUserId, runMutation, runQuery } from "./lib/action";
 import { hashAgentPersistenceToken, requireAgentPersistenceGrant, sha256Hex } from "./lib/agentPersistence";
 import { requireUserId } from "./lib/auth";
-import { BOAT_REFRESH_LEASE_MS, BOAT_REFRESH_MARGIN_MS, freshBoatToken } from "./lib/boatAccount";
+import { BOAT_REFRESH_LEASE_MS, BOAT_REFRESH_MARGIN_MS, type BoatAccessToken, freshBoatToken } from "./lib/boatAccount";
 import { BOAT_REQUIRED_SCOPES, BoatOAuth } from "./lib/boatOAuth";
 import { ClientError, reportAs } from "./lib/errors";
 import { runDefaultAction } from "./lib/runtime";
@@ -19,7 +19,7 @@ const tokensValidator = v.object({
   scope: v.string(),
 });
 
-const accessTokenValidator = v.union(v.null(), v.object({ accessToken: v.string(), expiresAt: v.number() }));
+const accessTokenValidator = v.union(v.null(), v.object({ accessToken: v.string(), expiresAt: v.number(), preferServer: v.boolean() }));
 
 const findAccount = (ctx: Pick<QueryCtx, "db">, authorId: string) =>
   ctx.db.query("boatAccounts").withIndex("by_author", (q) => q.eq("authorId", authorId)).unique();
@@ -33,6 +33,7 @@ export const status = query({
     v.object({
       connected: v.literal(true),
       serverAvailable: v.boolean(),
+      preferServer: v.boolean(),
       login: v.optional(v.string()),
       email: v.optional(v.string()),
       scope: v.string(),
@@ -46,11 +47,23 @@ export const status = query({
     return {
       connected: true as const,
       serverAvailable,
+      preferServer: serverAvailable && account.preferServer === true,
       login: account.login,
       email: account.email,
       scope: account.tokens.scope,
       connectedAt: account.connectedAt,
     };
+  },
+});
+
+export const setPreferServer = mutation({
+  args: { preferServer: v.boolean() },
+  returns: v.null(),
+  handler: async (ctx, { preferServer }) => {
+    const account = await findAccount(ctx, await requireUserId(ctx));
+    if (!account?.tokens) throw new ConvexError({ code: "BOAT_NOT_CONNECTED", message: "Connect your Boat account first." });
+    await ctx.db.patch(account._id, { preferServer: preferServer || undefined, updatedAt: Date.now() });
+    return null;
   },
 });
 
@@ -113,12 +126,12 @@ const revokeQuietly = (refreshToken: string) =>
     Effect.catch((error) => Effect.logWarning("Could not revoke the Boat connection", error)),
   );
 
-const tokenOrNull = (token: Option.Option<{ accessToken: string; expiresAt: number }>) => Option.getOrNull(token);
+const tokenOrNull = (token: Option.Option<BoatAccessToken>) => Option.getOrNull(token);
 
 export const accessToken = action({
   args: {},
   returns: accessTokenValidator,
-  handler: (ctx): Promise<{ accessToken: string; expiresAt: number } | null> => runDefaultAction(ctx, Effect.gen(function* () {
+  handler: (ctx): Promise<BoatAccessToken | null> => runDefaultAction(ctx, Effect.gen(function* () {
     return tokenOrNull(yield* freshBoatToken(yield* currentUserId));
   }).pipe(reportBoat)),
 });
@@ -130,7 +143,7 @@ export const accessTokenFromAgent = action({
     assistantMessageId: v.string(),
   },
   returns: accessTokenValidator,
-  handler: (ctx, args): Promise<{ accessToken: string; expiresAt: number } | null> => runDefaultAction(ctx, Effect.gen(function* () {
+  handler: (ctx, args): Promise<BoatAccessToken | null> => runDefaultAction(ctx, Effect.gen(function* () {
     const authorId = yield* runQuery(internal.boatAccounts.agentAuthorInternal, {
       threadId: args.threadId,
       assistantMessageId: args.assistantMessageId,
@@ -160,7 +173,7 @@ export const saveConnectionInternal = internalMutation({
   handler: async (ctx, { authorId, tokens, login, email }) => {
     const existing = await findAccount(ctx, authorId);
     const now = Date.now();
-    const fields = { tokens, login, email, refreshLease: undefined, connectedAt: now, updatedAt: now };
+    const fields = { tokens, login, email, refreshLease: undefined, preferServer: undefined, connectedAt: now, updatedAt: now };
     if (existing) {
       const replaced = existing.tokens?.refreshToken;
       await ctx.db.patch(existing._id, fields);
@@ -204,8 +217,8 @@ type RefreshClaim =
   | { status: "never" }
   | { status: "disconnected" }
   | { status: "busy" }
-  | { status: "fresh"; accessToken: string; expiresAt: number }
-  | { status: "claimed"; refreshToken: string };
+  | { status: "fresh"; accessToken: string; expiresAt: number; preferServer: boolean }
+  | { status: "claimed"; refreshToken: string; preferServer: boolean };
 
 export const claimRefreshInternal = internalMutation({
   args: { authorId: v.string(), leaseId: v.string() },
@@ -213,8 +226,8 @@ export const claimRefreshInternal = internalMutation({
     v.object({ status: v.literal("never") }),
     v.object({ status: v.literal("disconnected") }),
     v.object({ status: v.literal("busy") }),
-    v.object({ status: v.literal("fresh"), accessToken: v.string(), expiresAt: v.number() }),
-    v.object({ status: v.literal("claimed"), refreshToken: v.string() }),
+    v.object({ status: v.literal("fresh"), accessToken: v.string(), expiresAt: v.number(), preferServer: v.boolean() }),
+    v.object({ status: v.literal("claimed"), refreshToken: v.string(), preferServer: v.boolean() }),
   ),
   handler: async (ctx, { authorId, leaseId }): Promise<RefreshClaim> => {
     const account = await findAccount(ctx, authorId);
@@ -222,14 +235,15 @@ export const claimRefreshInternal = internalMutation({
     const tokens = account.tokens;
     if (!tokens) return { status: "disconnected" };
     const now = Date.now();
+    const preferServer = account.preferServer === true;
     if (tokens.expiresAt - now > BOAT_REFRESH_MARGIN_MS) {
-      return { status: "fresh", accessToken: tokens.accessToken, expiresAt: tokens.expiresAt };
+      return { status: "fresh", accessToken: tokens.accessToken, expiresAt: tokens.expiresAt, preferServer };
     }
     if (account.refreshLease && account.refreshLease.id !== leaseId && account.refreshLease.expiresAt > now) {
       return { status: "busy" };
     }
     await ctx.db.patch(account._id, { refreshLease: { id: leaseId, expiresAt: now + BOAT_REFRESH_LEASE_MS } });
-    return { status: "claimed", refreshToken: tokens.refreshToken };
+    return { status: "claimed", refreshToken: tokens.refreshToken, preferServer };
   },
 });
 

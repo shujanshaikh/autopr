@@ -7,6 +7,7 @@ const CONSULT_WINDOW_MS = 12 * 60_000;
 export interface BoatAccessToken {
   readonly accessToken: string;
   readonly expiresAt: number;
+  readonly preferServer?: boolean;
 }
 
 export type BoatTokenSource = Effect.Effect<Option.Option<BoatAccessToken>, SandboxError>;

@@ -112,6 +112,7 @@ function refreshingBoat(base: BoatProvider, ensureFresh: () => Promise<void>): B
 
 interface OwnerAccount {
   readonly client: BoatProvider;
+  readonly preferServer: boolean;
   readonly accounts: Map<string, BoatProvider>;
 }
 
@@ -146,6 +147,7 @@ export class BoatApi extends Context.Service<BoatApi, {
       if (known) return known;
       const account = Option.map(yield* source, (token): OwnerAccount => ({
         client: ownerClient(liveBoatApiKey(source, token)),
+        preferServer: token.preferServer === true,
         accounts: new Map(),
       }));
       owners.set(source, account);
@@ -178,7 +180,8 @@ export class BoatApi extends Context.Service<BoatApi, {
         if (Option.isNone(key)) return yield* notConnected;
         return server(key.value);
       }
-      if (Option.isNone(key) || sandboxId === undefined) return account.value.client;
+      if (Option.isNone(key)) return account.value.client;
+      if (sandboxId === undefined) return account.value.preferServer ? server(key.value) : account.value.client;
       return yield* holder(account.value, server(key.value), sandboxId);
     });
 

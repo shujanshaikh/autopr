@@ -10,7 +10,7 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@
 import { Switch } from "@autopr/ui/components/switch";
 import { cn } from "@autopr/ui/lib/utils";
 import { useAuth } from "@workos/authkit-tanstack-react-start/client";
-import { useAction, useQuery } from "convex/react";
+import { useAction, useMutation, useQuery } from "convex/react";
 import {
   ArrowLeft,
   Box,
@@ -538,23 +538,32 @@ function ModelSettings() {
 
 function SandboxSettings() {
   const boatStatus = useQuery(api.boatAccounts.status, {});
+  const setPreferServer = useMutation(api.boatAccounts.setPreferServer);
   const disconnectBoat = useAction(api.boatAccounts.disconnect);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string>();
 
-  const useServer = async () => {
+  const run = async (change: () => Promise<unknown>, failure: string) => {
     setBusy(true);
     setError(undefined);
     try {
-      await disconnectBoat({});
+      await change();
     } catch (err) {
-      setError(err instanceof Error ? err.message : "Could not disconnect Boat.");
+      setError(err instanceof Error ? err.message : failure);
     } finally {
       setBusy(false);
     }
   };
 
-  return <SandboxAccountSettings status={boatStatus} busy={busy} error={error} onUseServer={() => void useServer()} />;
+  return (
+    <SandboxAccountSettings
+      status={boatStatus}
+      busy={busy}
+      error={error}
+      onPreferServer={(preferServer) => void run(() => setPreferServer({ preferServer }), "Could not switch Boat accounts.")}
+      onDisconnect={() => void run(() => disconnectBoat({}), "Could not disconnect Boat.")}
+    />
+  );
 }
 
 function BillingSettings() {

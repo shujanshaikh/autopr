@@ -31,15 +31,18 @@ export function SandboxAccountSettings({
   status,
   busy,
   error,
-  onUseServer,
+  onPreferServer,
+  onDisconnect,
 }: {
   status: BoatStatus | undefined;
   busy: boolean;
   error?: string;
-  onUseServer: () => void;
+  onPreferServer: (preferServer: boolean) => void;
+  onDisconnect: () => void;
 }) {
-  const own = status?.connected === true;
-  const usingServer = status !== undefined && !own && !(status.revoked === true) && status.serverAvailable;
+  const own = status?.connected === true ? status : undefined;
+  const usingServer = status !== undefined && (own ? own.preferServer : !status.revoked && status.serverAvailable);
+  const spinner = busy ? <Loader2 className="size-3.5 animate-spin" aria-hidden="true" /> : null;
 
   return (
     <div className="flex flex-col gap-3">
@@ -47,9 +50,14 @@ export function SandboxAccountSettings({
         {status?.serverAvailable ? (
           <SettingsRow label="Autopr's Boat account" description="Sandboxes run on the Boat account this Autopr is set up with.">
             {usingServer ? <InUse /> : (
-              <button type="button" className={buttonClass} disabled={busy} onClick={onUseServer}>
-                {busy ? <Loader2 className="size-3.5 animate-spin" aria-hidden="true" /> : null}
-                {own ? "Switch back" : "Use this"}
+              <button
+                type="button"
+                className={buttonClass}
+                disabled={busy}
+                onClick={() => (own ? onPreferServer(true) : onDisconnect())}
+              >
+                {spinner}
+                Use this
               </button>
             )}
           </SettingsRow>
@@ -57,13 +65,15 @@ export function SandboxAccountSettings({
         <SettingsRow label="Your Boat account" description={status ? ownAccountDescription(status) : undefined}>
           {status === undefined ? null : own ? (
             <>
-              <InUse />
-              {status.serverAvailable ? null : (
-                <button type="button" className={buttonClass} disabled={busy} onClick={onUseServer}>
-                  {busy ? <Loader2 className="size-3.5 animate-spin" aria-hidden="true" /> : null}
-                  Disconnect
+              {usingServer ? (
+                <button type="button" className={buttonClass} disabled={busy} onClick={() => onPreferServer(false)}>
+                  {spinner}
+                  Use this
                 </button>
-              )}
+              ) : <InUse />}
+              <button type="button" className={buttonClass} disabled={busy} onClick={onDisconnect}>
+                Disconnect
+              </button>
             </>
           ) : (
             <a href="/api/boat/connect" className={buttonClass}>
@@ -72,9 +82,10 @@ export function SandboxAccountSettings({
           )}
         </SettingsRow>
       </SettingsSection>
-      {own && status?.serverAvailable ? (
+      {own ? (
         <p className="px-1 text-xs leading-5 text-muted-foreground">
-          Switching back keeps sandboxes already on your Boat account there; Autopr starts new ones on its account.
+          {own.serverAvailable ? "Switching only changes where new sandboxes start; Autopr keeps reaching the ones on both accounts. " : ""}
+          Disconnecting stops Autopr from reaching the sandboxes on your Boat account.
         </p>
       ) : null}
       {error ? <p role="alert" className="px-1 text-xs leading-5 text-destructive">{error}</p> : null}

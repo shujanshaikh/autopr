@@ -47,6 +47,16 @@ describe("Boat account choice", () => {
     assert.deepStrictEqual(calls, ["POST /sandboxes boat_user"]);
   }).pipe(Effect.provide(boatApi({ BOAT_API_KEY: "boat_server" }))));
 
+  it.live("starts new sandboxes on the server's account after the user switches back, and still reaches the ones on their own", () => Effect.gen(function* () {
+    const calls = stubBoat((path, key) =>
+      path.startsWith("/sandboxes/mine-1") && key === "boat_user" ? found("mine-1") : Response.json({ sandbox: { id: "bx_2" } }));
+    yield* Effect.gen(function* () {
+      yield* create;
+      yield* read("mine-1");
+    }).pipe(withBoatCredentials(Effect.succeed(Option.some({ accessToken: "boat_user", expiresAt: Date.now() + 3_600_000, preferServer: true }))));
+    assert.deepStrictEqual(calls, ["POST /sandboxes boat_server", "GET /sandboxes/mine-1 boat_user", "GET /sandboxes/mine-1 boat_user"]);
+  }).pipe(Effect.provide(boatApi({ BOAT_API_KEY: "boat_server" }))));
+
   it.live("asks the user to connect Boat when this server has no Boat key", () => Effect.gen(function* () {
     const calls = stubBoat();
     const error = yield* Effect.flip(create.pipe(withBoatCredentials(neverConnected)));
