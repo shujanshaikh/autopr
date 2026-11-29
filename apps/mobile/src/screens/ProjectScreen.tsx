@@ -10,7 +10,6 @@ import {
   ChevronRight,
   GitBranch,
   GitPullRequest,
-  Layers,
   MessageSquare,
   MoreHorizontal,
   Search,
@@ -20,7 +19,6 @@ import {
 } from "lucide-react-native";
 import { memo, useCallback, useEffect, useMemo, useState } from "react";
 import {
-  ActivityIndicator,
   Alert,
   FlatList,
   InteractionManager,
@@ -109,22 +107,17 @@ export function ProjectScreen({ navigation, route }: Props) {
   const createThread = useMutation(api.threads.create);
   const setSettlement = useMutation(api.threads.setSettlement);
   const markOpened = useMutation(api.projects.markOpened);
-  const startSandbox = useAction(api.projectActions.startSandbox);
-  const stopSandbox = useAction(api.projectActions.stopSandbox);
   const removeProject = useAction(api.projectActions.removeWithSandbox);
   const removeThread = useAction(api.projectActions.removeThreadWithWorktree);
   const userSettings = useQuery(api.userSettings.get, {});
   const uploadImage = useUploadFile(api.imageUploads);
   const convex = useConvex();
   const [creating, setCreating] = useState(false);
-  const [runtimeBusy, setRuntimeBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [search, setSearch] = useState("");
   const [threadFilter, setThreadFilter] = useState<"active" | "archived" | "all">("active");
   const [prompt, setPrompt] = useState("");
   const [pendingImages, setPendingImages] = useState<PendingImage[]>([]);
-  const [workspaceChoice, setWorkspaceMode] = useState<"checkout" | "worktree">();
-  const workspaceMode = workspaceChoice ?? project?.agentSettings?.workspaceMode ?? "checkout";
   const [demoChoice, setDemoEnabled] = useState<boolean>();
   const demoEnabled = project?.agentSettings?.computerUseEnabled !== false && (demoChoice ?? project?.agentSettings?.demoEnabled ?? false);
   const [modelMenuAnchor, setModelMenuAnchor] = useState<MenuAnchor | null>(null);
@@ -176,6 +169,7 @@ export function ProjectScreen({ navigation, route }: Props) {
   if (!project) {
     return <EmptyState icon={GitBranch} title="Project not found" body="This workspace may have been removed." />;
   }
+  const branch = route.params.baseBranch ?? projectCheckedOutBranch(project) ?? "main";
 
   const chooseImages = async () => {
     const result = await ImagePicker.launchImageLibraryAsync({
@@ -215,7 +209,7 @@ export function ProjectScreen({ navigation, route }: Props) {
       const threadId = await createThread({
         projectId,
         title: DEFAULT_THREAD_TITLE,
-        workspaceMode,
+        baseBranch: branch,
         agentProvider: selectedProvider,
         agentModel: selectedModel,
         agentReasoningEffort: reasoningEffort,
@@ -234,22 +228,6 @@ export function ProjectScreen({ navigation, route }: Props) {
       setError(nextError instanceof Error ? nextError.message : "Could not create a thread.");
     } finally {
       setCreating(false);
-    }
-  };
-
-  const toggleRuntime = async () => {
-    setRuntimeBusy(true);
-    setError(null);
-    try {
-      if (project.sandboxRuntimeStatus === "started") {
-        await stopSandbox({ projectId });
-      } else {
-        await startSandbox({ projectId });
-      }
-    } catch (nextError) {
-      setError(nextError instanceof Error ? nextError.message : "Could not update the workspace.");
-    } finally {
-      setRuntimeBusy(false);
     }
   };
 
@@ -272,26 +250,10 @@ export function ProjectScreen({ navigation, route }: Props) {
     );
   };
 
-  const branch = projectCheckedOutBranch(project) ?? "Unknown branch";
-  const ready = project.sandboxStatus === "ready";
-  const running = ready && project.sandboxRuntimeStatus === "started";
-  const promptReady = ready && modelConnected === true;
-  const promptPlaceholder = !ready
-    ? "Workspace is still being prepared…"
-    : modelConnected === false
-      ? "Connect the model provider in Settings"
-      : `Ask ${project.repoName || "the agent"} anything…`;
-  const runtime = !ready
-    ? {
-        label: project.sandboxStatus === "failed" ? "Sandbox failed" : "Preparing sandbox…",
-        tone: project.sandboxStatus === "failed" ? theme.danger : theme.warning,
-      }
-    : running
-      ? { label: "Sandbox running", tone: theme.success }
-      : { label: "Sandbox stopped", tone: theme.faint };
-  const runtimeAction = runtimeBusy
-    ? running ? "Stopping…" : "Starting…"
-    : running ? "Stop" : "Start";
+  const promptReady = modelConnected === true;
+  const promptPlaceholder = modelConnected === false
+    ? "Connect the model provider in Settings"
+    : `Ask ${project.repoName || "the agent"} anything…`;
   return (
     <SafeAreaView edges={["bottom"]} style={[styles.screen, { backgroundColor: theme.screen }]}>
       <ScrollView
@@ -301,7 +263,6 @@ export function ProjectScreen({ navigation, route }: Props) {
         keyboardShouldPersistTaps="handled"
       >
         {error ? <ErrorNotice message={error} /> : null}
-        {project.sandboxError ? <ErrorNotice message={project.sandboxError} /> : null}
 
         <View style={styles.promptSection}>
           <Text style={[styles.promptTitle, { color: theme.ink }]}>What do you want to work on?</Text>
@@ -346,7 +307,7 @@ export function ProjectScreen({ navigation, route }: Props) {
           <View style={styles.taskOptions}>
             <Pressable
               accessibilityRole="button"
-              accessibilityLabel={`Switch branch. Current branch ${branch}`}
+              accessibilityLabel={`Choose base branch. Current base branch ${branch}`}
               onPress={() => navigation.navigate("Branches", {
                 projectId,
                 owner: project.repoOwner,
@@ -358,26 +319,6 @@ export function ProjectScreen({ navigation, route }: Props) {
               <GitBranch color={theme.faint} size={13} />
               <Text numberOfLines={1} style={[styles.taskOptionText, { color: theme.muted }]}>{branch}</Text>
               <ChevronDown color={theme.faint} size={12} />
-            </Pressable>
-            <Pressable
-              accessibilityRole="switch"
-              accessibilityState={{ checked: workspaceMode === "worktree" }}
-              onPress={() => setWorkspaceMode(workspaceMode === "checkout" ? "worktree" : "checkout")}
-              style={({ pressed }) => [styles.taskOption, { opacity: pressed ? 0.55 : 1 }]}
-            >
-              <Layers
-                color={workspaceMode === "worktree" ? theme.accentOn : theme.faint}
-                size={13}
-              />
-              <Text
-                numberOfLines={1}
-                style={[
-                  styles.taskOptionText,
-                  { color: workspaceMode === "worktree" ? theme.ink : theme.muted },
-                ]}
-              >
-                {workspaceMode === "checkout" ? "Shared machine" : "Own machine"}
-              </Text>
             </Pressable>
             {userSettings?.demoRecordingExperimentEnabled && project.agentSettings?.computerUseEnabled !== false ? (
               <Pressable
@@ -393,29 +334,6 @@ export function ProjectScreen({ navigation, route }: Props) {
               </Pressable>
             ) : null}
           </View>
-
-          <Pressable
-            accessibilityRole="button"
-            accessibilityLabel={running ? "Stop the sandbox" : "Start the sandbox"}
-            accessibilityState={{ disabled: !ready || runtimeBusy }}
-            disabled={!ready || runtimeBusy}
-            onPress={() => void toggleRuntime()}
-            style={({ pressed }) => [
-              styles.runtimeRow,
-              { borderColor: theme.line, opacity: pressed || runtimeBusy ? 0.6 : 1 },
-            ]}
-          >
-            {runtimeBusy
-              ? <ActivityIndicator color={theme.muted} size="small" />
-              : <View style={[styles.statusDot, { backgroundColor: runtime.tone }]} />}
-            <Text numberOfLines={1} style={[styles.runtimeLabel, { color: theme.muted }]}>{runtime.label}</Text>
-            {ready ? (
-              <>
-                <Text style={[styles.runtimeSeparator, { color: theme.faint }]}>·</Text>
-                <Text style={[styles.runtimeAction, { color: theme.ink }]}>{runtimeAction}</Text>
-              </>
-            ) : null}
-          </Pressable>
 
           <View style={styles.quickActions}>
             {QUICK_ACTIONS.map((action) => (
@@ -691,21 +609,6 @@ export function ProjectScreen({ navigation, route }: Props) {
 const styles = StyleSheet.create({
   screen: { flex: 1 },
   content: { padding: 16, paddingBottom: 36, gap: 14 },
-  statusDot: { width: 6, height: 6, borderRadius: 3 },
-  runtimeRow: {
-    alignSelf: "center",
-    minHeight: 34,
-    marginTop: 14,
-    borderRadius: 17,
-    borderWidth: StyleSheet.hairlineWidth,
-    paddingHorizontal: 14,
-    flexDirection: "row",
-    alignItems: "center",
-    gap: 7,
-  },
-  runtimeLabel: { flexShrink: 1, fontFamily: "DMSans_500Medium", fontSize: 11 },
-  runtimeSeparator: { fontFamily: "DMSans_500Medium", fontSize: 11 },
-  runtimeAction: { fontFamily: "DMSans_700Bold", fontSize: 11 },
   promptSection: { alignItems: "center", paddingTop: 26, paddingBottom: 22 },
   promptTitle: { fontFamily: "DMSans_700Bold", fontSize: 25, letterSpacing: -0.8, textAlign: "center" },
   promptMeta: {

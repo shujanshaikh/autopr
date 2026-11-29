@@ -9,8 +9,6 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vite-plus/test"
 const mocks = vi.hoisted(() => ({
   navigate: vi.fn(),
   createThread: vi.fn(async () => "thread-1"),
-  runtimeStatus: vi.fn(async () => ({ status: "started" })),
-  startSandbox: vi.fn(async () => ({ status: "started" })),
   project: undefined as Record<string, unknown> | undefined,
   loadedProject: null as Record<string, unknown> | undefined | null,
   search: {} as { prompt?: string },
@@ -23,8 +21,6 @@ const project = {
   repoName: "web",
   defaultBranch: "main",
   currentBranch: "main",
-  sandboxStatus: "ready",
-  sandboxRuntimeStatus: "started",
 };
 
 vi.mock("@tanstack/react-router", () => ({
@@ -46,12 +42,6 @@ vi.mock("convex/react", () => ({
     return undefined;
   },
   useMutation: () => mocks.createThread,
-  useAction: (ref: Parameters<typeof getFunctionName>[0]) => {
-    const name = getFunctionName(ref);
-    if (name === "projectActions:getSandboxRuntimeStatus") return mocks.runtimeStatus;
-    if (name === "projectActions:startSandbox") return mocks.startSandbox;
-    return vi.fn();
-  },
 }));
 
 vi.mock("#/lib/model-providers", () => ({
@@ -60,16 +50,6 @@ vi.mock("#/lib/model-providers", () => ({
     modelsLoaded: true,
     connected: true,
     issue: undefined,
-  }),
-}));
-
-vi.mock("#/lib/project-sandbox-branch-query", () => ({
-  useProjectSandboxBranchQuery: () => ({
-    data: { available: true, branch: "main", commitSha: "abc1234", detachedHead: false },
-    isFetching: false,
-    isError: false,
-    error: null,
-    refetch: vi.fn(async () => undefined),
   }),
 }));
 
@@ -121,7 +101,6 @@ afterEach(() => {
   vi.unstubAllGlobals();
   mocks.navigate.mockClear();
   mocks.createThread.mockClear();
-  mocks.runtimeStatus.mockImplementation(async () => ({ status: "started" }));
 });
 
 describe("ProjectOverviewPage", () => {
@@ -133,7 +112,7 @@ describe("ProjectOverviewPage", () => {
     fireEvent.click(setUp);
 
     await waitFor(() => expect(mocks.navigate).toHaveBeenCalledTimes(1));
-    expect(mocks.createThread).toHaveBeenCalledWith(expect.objectContaining({ projectId: "p1", workspaceMode: "checkout" }));
+    expect(mocks.createThread).toHaveBeenCalledWith(expect.objectContaining({ projectId: "p1", baseBranch: "main" }));
     expect(mocks.navigate).toHaveBeenCalledWith(expect.objectContaining({
       to: "/project/$projectId/thread/$threadId",
       params: { projectId: "p1", threadId: "thread-1" },
@@ -168,18 +147,19 @@ describe("ProjectOverviewPage", () => {
     expect(mocks.navigate).toHaveBeenCalledWith({ to: "/project/$projectId", params: { projectId: "p1" }, search: {}, replace: true });
   });
 
-  it("lets the prompt be typed while the sandbox is still being created", async () => {
-    const creating = { ...project, sandboxStatus: "creating", sandboxRuntimeStatus: undefined };
-    mocks.project = creating;
+  it("sends a prompt straight away, starting the thread on its own machine from the chosen branch", async () => {
     renderPage();
 
-    expect(await screen.findByText(/Creating sandbox and cloning repository/)).toBeTruthy();
-    const prompt = screen.getByRole("textbox", { name: "Thread prompt" });
-    expect(prompt.hasAttribute("disabled")).toBe(false);
+    const prompt = await screen.findByRole("textbox", { name: "Thread prompt" });
     fireEvent.change(prompt, { target: { value: "Add tests" } });
     fireEvent.keyDown(prompt, { key: "Enter" });
-    expect(screen.getByRole("button", { name: "Start thread" }).hasAttribute("disabled")).toBe(true);
-    expect(mocks.createThread).not.toHaveBeenCalled();
+
+    await waitFor(() => expect(mocks.navigate).toHaveBeenCalledTimes(1));
+    expect(mocks.createThread).toHaveBeenCalledWith(expect.objectContaining({ projectId: "p1", baseBranch: "main" }));
+    expect(mocks.navigate).toHaveBeenCalledWith(expect.objectContaining({
+      params: { projectId: "p1", threadId: "thread-1" },
+      search: expect.objectContaining({ prompt: "Add tests" }),
+    }));
   });
 
   it("renders a switched-to project from the project list before its own query loads", () => {
@@ -188,17 +168,5 @@ describe("ProjectOverviewPage", () => {
 
     expect(screen.queryByText("Loading project…")).toBeNull();
     expect(screen.getByRole("textbox", { name: "Thread prompt" })).toBeTruthy();
-  });
-
-  it("explains a stopped sandbox and starts it from the notice", async () => {
-    mocks.runtimeStatus.mockImplementation(async () => ({ status: "stopped" }));
-    renderPage();
-
-    expect(await screen.findByText("The Boat sandbox is stopped. Start it to send a prompt.")).toBeTruthy();
-    expect(screen.getByRole("textbox", { name: "Thread prompt" }).hasAttribute("disabled")).toBe(true);
-    fireEvent.click(screen.getByRole("button", { name: "Start sandbox" }));
-
-    await waitFor(() => expect(mocks.startSandbox).toHaveBeenCalledWith({ projectId: "p1" }));
-    await waitFor(() => expect(screen.queryByText(/sandbox is stopped/)).toBeNull());
   });
 });

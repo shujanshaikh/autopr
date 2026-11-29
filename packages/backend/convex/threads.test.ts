@@ -5,6 +5,7 @@ import { fakeDb, handlerOf } from "./lib/fakeDb.test-helper";
 import { createTurn } from "./messages";
 import {
   claimThreadMachineDeletionInternal,
+  create,
   createSideThread,
   listByProject,
   listForSidebar,
@@ -24,9 +25,10 @@ const markAwake = handlerOf(markSandboxAwakeFromAgentInternal);
 async function context(threadState: Record<string, unknown> = {}) {
   const tokenHash = await hashAgentPersistenceToken("token");
   const { db, rows } = fakeDb({
-    projects: [{ projectId: "project-1", authorId: "owner", sandboxStatus: "ready", sandboxRuntimeStatus: "stopped" }],
+    projects: [{ projectId: "project-1", authorId: "owner", repoName: "app", defaultBranch: "main", sandboxRuntimeStatus: "stopped" }],
     threads: [{
       threadId: "thread-1", projectId: "project-1", authorId: "owner",
+      workspaceMode: "worktree", sandboxId: "thread-machine-1", sandboxRuntimeStatus: "stopped",
       agentSessionPersistenceTokenHashes: [tokenHash],
       ...threadState,
     }],
@@ -36,7 +38,7 @@ async function context(threadState: Record<string, unknown> = {}) {
     }],
   });
   const ctx = { db, auth: { getUserIdentity: async () => ({ subject: "owner" }) } };
-  return { ctx, tokenHash, project: () => rows("projects")[0]!, thread: () => rows("threads")[0]! };
+  return { ctx, rows, tokenHash, project: () => rows("projects")[0]!, thread: () => rows("threads")[0]! };
 }
 
 describe("persisted sandbox runtime status around agent runs", () => {
@@ -54,28 +56,46 @@ describe("persisted sandbox runtime status around agent runs", () => {
   });
 
   it("leaves a sleeping sandbox stopped when a queued run starts and is cancelled before the worker opens it", async () => {
-    const { ctx, project } = await context();
+    const { ctx, thread } = await context();
     await markTaskStarted(ctx, { threadId: "thread-1", runId: "run-1" });
     await markFinished(ctx, { threadId: "thread-1", runId: "run-1" });
-    expect(project()).toMatchObject({ sandboxRuntimeStatus: "stopped" });
+    expect(thread()).toMatchObject({ sandboxRuntimeStatus: "stopped" });
   });
 
-  it("marks the sandbox started once a task worker has opened it", async () => {
-    const { ctx, tokenHash, project } = await context();
-    await markAwake(ctx, { threadId: "thread-1", tokenHash, assistantMessageId: "assistant-1" });
-    expect(project()).toMatchObject({ sandboxRuntimeStatus: "started" });
-  });
-
-  it("marks the sandbox started once a session worker has opened it", async () => {
-    const { ctx, tokenHash, project } = await context();
-    await markAwake(ctx, { threadId: "thread-1", tokenHash });
-    expect(project()).toMatchObject({ sandboxRuntimeStatus: "started" });
+  it("marks the thread machine started once a task or session worker has opened it, never the project", async () => {
+    for (const assistantMessageId of ["assistant-1", undefined]) {
+      const { ctx, tokenHash, project, thread } = await context();
+      await markAwake(ctx, { threadId: "thread-1", tokenHash, assistantMessageId });
+      expect(thread()).toMatchObject({ sandboxRuntimeStatus: "started", sandboxLastActiveAt: expect.any(Number) });
+      expect(project()).toMatchObject({ sandboxRuntimeStatus: "stopped" });
+    }
   });
 
   it("rejects a worker without a valid grant", async () => {
-    const { ctx, project } = await context();
+    const { ctx, thread } = await context();
     await expect(markAwake(ctx, { threadId: "thread-1", tokenHash: "wrong" })).rejects.toThrow();
-    expect(project()).toMatchObject({ sandboxRuntimeStatus: "stopped" });
+    expect(thread()).toMatchObject({ sandboxRuntimeStatus: "stopped" });
+  });
+});
+
+describe("thread creation", () => {
+  it("gives every new thread its own pending feature branch without needing a project VM", async () => {
+    const { ctx, rows } = await context();
+    const threadId = String(await handlerOf(create)(ctx, { projectId: "project-1", title: "Fix login" }));
+    const created = rows("threads").find((row) => row.threadId === threadId);
+    expect(created).toMatchObject({
+      workspaceMode: "worktree", baseBranch: "main", worktreeStatus: "pending", gitStatusInvalidationReason: "worktree_created",
+    });
+    expect(created?.featureBranch).toMatch(/^autopr\/fix-login-/);
+    expect(created?.sandboxId).toBeUndefined();
+  });
+
+  it("starts from an explicit base branch and rejects one that is too long", async () => {
+    const { ctx, rows } = await context();
+    const threadId = String(await handlerOf(create)(ctx, { projectId: "project-1", baseBranch: " release " }));
+    expect(rows("threads").find((row) => row.threadId === threadId)).toMatchObject({ baseBranch: "release" });
+    await expect(handlerOf(create)(ctx, { projectId: "project-1", baseBranch: "x".repeat(500) }))
+      .rejects.toMatchObject({ data: { code: "INVALID_BASE_BRANCH" } });
   });
 });
 
@@ -86,7 +106,7 @@ describe("side threads", () => {
   async function sideContext() {
     const tokenHash = await hashAgentPersistenceToken("token");
     const { db, rows } = fakeDb({
-      projects: [{ projectId: "project-1", authorId: "owner", sandboxStatus: "ready", sandboxId: "project-machine" }],
+      projects: [{ projectId: "project-1", authorId: "owner" }],
       threads: [{
         threadId: "parent", projectId: "project-1", authorId: "owner", title: "Main",
         workspaceMode: "worktree", sandboxId: "parent-machine", featureBranch: "feature",
@@ -98,13 +118,12 @@ describe("side threads", () => {
     return { ctx, rows, thread, tokenHash };
   }
 
-  it("creates a checkout-mode child that keeps the parent's model and reuses an unused one", async () => {
+  it("creates a child without a machine of its own that keeps the parent's model and reuses an unused one", async () => {
     const { ctx, rows, thread } = await sideContext();
     const first = await createSide(ctx, "parent");
-    expect(thread(first)).toMatchObject({
-      parentThreadId: "parent", workspaceMode: "checkout", agentProvider: "openai-codex", agentModel: "gpt-5",
-    });
+    expect(thread(first)).toMatchObject({ parentThreadId: "parent", agentProvider: "openai-codex", agentModel: "gpt-5" });
     expect(thread(first)?.sandboxId).toBeUndefined();
+    expect(thread(first)?.workspaceMode).toBeUndefined();
     expect(await createSide(ctx, "parent")).toBe(first);
 
     await ctx.db.insert("messages", { messageId: "m1", threadId: first, projectId: "project-1", authorId: "owner", role: "user" });

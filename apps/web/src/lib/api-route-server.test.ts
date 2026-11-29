@@ -17,7 +17,7 @@ import { Effect } from "effect";
 
 import { Route as GrokStatusRoute } from "#/routes/api/grok/status";
 import { Route as ThreadRoute } from "#/routes/api/project/$projectId/thread/$threadId";
-import { EdgeCallFailed, loadThread, persistedThreadWorkspace, runRoute, searchParams, toApiError } from "./api-route-server";
+import { EdgeCallFailed, loadThread, runRoute, searchParams, toApiError } from "./api-route-server";
 import { WORKOS_ACCESS_TOKEN_HEADER } from "./workos-access-token";
 import { Unauthorized } from "./workos-session";
 
@@ -92,39 +92,5 @@ describe("route plumbing", () => {
       Effect.map(searchParams("startIndex", "missing"), (query) => Response.json(query)),
     );
     expect(await response.json()).toEqual({ startIndex: "2" });
-  });
-});
-
-describe("persistedThreadWorkspace", () => {
-  it("requires live branch inspection for checkout-mode workspaces", () => {
-    expect(persistedThreadWorkspace({ workspaceMode: "checkout" })).toBeNull();
-  });
-
-  it("reuses a ready checkout on the thread's own machine", () => {
-    const ready = {
-      workspaceMode: "worktree" as const,
-      worktreeStatus: "ready" as const,
-      baseBranch: "main",
-      featureBranch: "autopr/fix-rate-limit",
-      worktreePath: "/home/user/widget",
-      headSha: "abc123",
-    };
-    expect(persistedThreadWorkspace({ ...ready, sandboxId: "thread-machine" })).toMatchObject({
-      workspaceMode: "worktree",
-      featureBranch: "autopr/fix-rate-limit",
-      worktreePath: "/home/user/widget",
-    });
-    expect(persistedThreadWorkspace(ready)).toBeNull();
-  });
-
-  it("requires explicit provisioning for a pending worktree", () => {
-    expect(persistedThreadWorkspace({
-      workspaceMode: "worktree",
-      worktreeStatus: "pending",
-      baseBranch: "main",
-      featureBranch: "autopr/new-thread",
-      worktreePath: "/home/user/widget",
-      sandboxId: "thread-machine",
-    })).toBeNull();
   });
 });

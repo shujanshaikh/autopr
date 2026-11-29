@@ -29,7 +29,7 @@ export const projectSettingsValidator = v.object({
   planningModel: v.optional(agentModelSettingValidator),
   autoModel: v.optional(v.boolean()),
   autoPlanningModel: v.optional(v.boolean()),
-  workspaceMode: workspaceModeValidator,
+  workspaceMode: v.optional(workspaceModeValidator),
   computerUseEnabled: v.boolean(),
   subAgentsEnabled: v.boolean(),
   demoEnabled: v.boolean(),
@@ -38,7 +38,6 @@ export const projectSettingsValidator = v.object({
 export type ProjectSettings = Infer<typeof projectSettingsValidator>;
 
 export const DEFAULT_PROJECT_SETTINGS: ProjectSettings = {
-  workspaceMode: "checkout",
   computerUseEnabled: true,
   subAgentsEnabled: true,
   demoEnabled: false,

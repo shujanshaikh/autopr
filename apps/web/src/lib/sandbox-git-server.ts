@@ -1,12 +1,8 @@
 import "@tanstack/react-start/server-only";
 
-import { api } from "@autopr/backend/convex/_generated/api";
-import type { Doc } from "@autopr/backend/convex/_generated/dataModel";
 import {
-  keepSandboxAwake,
   projectRepositoryPath,
   runSandboxCommand,
-  SANDBOX_HOME,
   SandboxError,
   Sandboxes,
   SandboxProviderFailure,
@@ -14,17 +10,11 @@ import {
   type SandboxConnection,
   type SandboxHandle,
 } from "@autopr/agent/sandbox";
-import { autoprSandboxLabels, autoprSandboxName } from "@autopr/backend/convex/lib/sandboxIdentity";
 import { sandboxCommandOutput, sandboxCommandStdout } from "@autopr/backend/convex/lib/sandboxCommandOutput";
-import {
-  parseGitRemoteHeadNames,
-  projectCheckedOutBranch,
-  resolveAvailableThreadFeatureBranch,
-} from "@autopr/backend/convex/lib/threadWorktree";
+import { parseGitRemoteHeadNames, resolveAvailableThreadFeatureBranch } from "@autopr/backend/convex/lib/threadWorktree";
 import { WORKSPACE_ARTIFACTS_DIR } from "@autopr/shared/workspace-artifacts";
 import { Effect, Redacted, Schema } from "effect";
 
-import { ConvexServer } from "#/lib/convex-server";
 import { redactGitDiagnostic } from "#/lib/git-diagnostics";
 
 export class SandboxGitConflictError extends Schema.TaggedError<SandboxGitConflictError>()("SandboxGitConflictError", {
@@ -215,36 +205,6 @@ export const projectRepoPath = (project: Parameters<typeof projectRepositoryPath
     catch: (cause) => new SandboxGitError({ message: cause instanceof Error ? cause.message : "Invalid repository name." }),
   });
 
-export const createProjectSandbox = Effect.fn("createProjectSandbox")(function* (options: {
-  projectId: string;
-  cloneUrl: string;
-  githubToken: Redacted.Redacted<string>;
-  branch: string;
-  repoName: string;
-}) {
-  const repoPath = yield* projectRepoPath(options);
-  const sandboxes = yield* Sandboxes;
-  const connection = yield* sandboxes.connect({
-    name: autoprSandboxName(options.projectId),
-    labels: autoprSandboxLabels(options.projectId),
-  });
-  const sandboxId = connection.sandbox.id;
-  yield* keepSandboxAwake(connection.sandbox);
-  const repo = sandboxRepo(repoPath, connectedShell(connection));
-
-  yield* repo.withGitAuth(options.githubToken, (env) => repo.git(
-    `clone --branch ${shellQuote(options.branch)} --single-branch -- ${shellQuote(options.cloneUrl)} ${shellQuote(repoPath)}`,
-    { cwd: SANDBOX_HOME, env, failureMessage: "Could not clone the selected repository." },
-  )).pipe(Effect.catch((error) => sandboxes.delete(sandboxId).pipe(Effect.matchEffect({
-    onSuccess: () => Effect.fail(error),
-    onFailure: () => Effect.fail(new SandboxGitError({
-      message: `Sandbox ${sandboxId} initialization failed and cleanup did not complete.`,
-    })),
-  }))));
-
-  return { sandboxId };
-}, Effect.scoped);
-
 const currentBranch = (repo: SandboxRepo) =>
   Effect.map(repo.git("branch --show-current"), (result) => result.output.trim());
 
@@ -272,29 +232,6 @@ const availableBranchName = Effect.fnUntraced(function* (
     { env, failureMessage },
   ));
   return resolveAvailableThreadFeatureBranch(preferred, [...local, ...parseGitRemoteHeadNames(remote.stdout)]);
-});
-
-export const switchProjectBranch = Effect.fn("switchProjectBranch")(function* (options: {
-  project: Doc<"projects"> & { sandboxId: string };
-  branch: string;
-  githubToken: Redacted.Redacted<string>;
-}) {
-  const { project, branch } = options;
-  const { projectId } = project;
-  const convex = yield* ConvexServer;
-  const previousBranch = projectCheckedOutBranch(project);
-  yield* convex.mutation(api.projects.markBranchSwitching, { projectId, repoBranch: branch });
-  yield* Effect.gen(function* () {
-    const repo = yield* openSandboxRepo({ ...project, path: yield* projectRepoPath(project) });
-    yield* repo.withGitAuth(options.githubToken, (env) => repo.git("fetch origin --prune", { env }));
-    yield* repo.git(`checkout ${shellQuote(branch)}`);
-    yield* repo.git(`merge --ff-only ${shellQuote(`origin/${branch}`)}`);
-    yield* convex.mutation(api.projects.markBranchSwitchReady, { projectId, repoBranch: branch });
-  }).pipe(Effect.tapError((error) => convex.mutation(api.projects.markBranchSwitchFailed, {
-    projectId,
-    branchSwitchError: error.message,
-    previousBranch,
-  })));
 });
 
 const stageChanges = (repo: SandboxRepo) => Effect.andThen(
@@ -373,29 +310,6 @@ export const inspectRepo = Effect.fn("inspectRepo")(function* (repo: SandboxRepo
     repo.git("status --porcelain"),
   ], { concurrency: "unbounded" });
   return { branch, commitSha, hasChanges: Boolean(status.output.trim()) };
-});
-
-export const createFeatureBranch = Effect.fn("createFeatureBranch")(function* (repo: SandboxRepo, options: {
-  baseBranch: string;
-  preferredBranch: string;
-  githubToken: Redacted.Redacted<string>;
-}) {
-  const current = yield* currentBranch(repo);
-  if (current !== options.baseBranch) {
-    return yield* new SandboxGitConflictError({
-      message: `The checkout moved from ${options.baseBranch} to ${current || "detached HEAD"} before the feature branch could be created.`,
-    });
-  }
-
-  const branch = yield* availableBranchName(
-    repo,
-    options.preferredBranch,
-    options.githubToken,
-    "Could not inspect remote branches before creating the feature branch.",
-  );
-  yield* repo.git(`check-ref-format --branch ${shellQuote(branch)}`);
-  yield* repo.git(`switch -c ${shellQuote(branch)}`);
-  return { branch };
 });
 
 export const validateStagedChanges = Effect.fn("validateStagedChanges")(function* (repo: SandboxRepo) {

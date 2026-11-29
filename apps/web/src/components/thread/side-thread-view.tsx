@@ -39,8 +39,8 @@ export function SideThreadView({ projectId, threadId }: { projectId: string; thr
       initialProvider={thread.agentProvider}
       initialModel={thread.agentModel}
       initialReasoningEffort={thread.agentReasoningEffort}
-      disabled={project.sandboxStatus !== "ready" || !modelProviders.connected}
-      modelConnectionIssue={project.sandboxStatus === "ready" ? modelProviders.issue : undefined}
+      disabled={!modelProviders.connected}
+      modelConnectionIssue={modelProviders.issue}
       diffPanelOpen={false}
       demoRecordingExperimentEnabled={false}
       onDiffPanelOpenChange={ignore}

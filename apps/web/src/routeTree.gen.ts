@@ -32,7 +32,6 @@ import { Route as ProjectProjectIdIndexRouteImport } from './routes/project/$pro
 import { Route as ProjectProjectIdPullsRouteImport } from './routes/project/$projectId/pulls'
 import { Route as ApiGrokDevicePollRouteImport } from './routes/api/grok/device/poll'
 import { Route as ApiGrokDeviceStartRouteImport } from './routes/api/grok/device/start'
-import { Route as ApiProjectProjectIdBranchRouteImport } from './routes/api/project/$projectId/branch'
 import { Route as ApiProjectProjectIdPullsRouteImport } from './routes/api/project/$projectId/pulls'
 import { Route as ApiWorkosWidgetsPipesTokenRouteImport } from './routes/api/workos/widgets/pipes-token'
 import { Route as ProjectProjectIdThreadThreadIdRouteImport } from './routes/project/$projectId/thread/$threadId'
@@ -157,12 +156,6 @@ const ApiGrokDeviceStartRoute = ApiGrokDeviceStartRouteImport.update({
   path: '/api/grok/device/start',
   getParentRoute: () => rootRouteImport,
 } as any)
-const ApiProjectProjectIdBranchRoute =
-  ApiProjectProjectIdBranchRouteImport.update({
-    id: '/api/project/$projectId/branch',
-    path: '/api/project/$projectId/branch',
-    getParentRoute: () => rootRouteImport,
-  } as any)
 const ApiProjectProjectIdPullsRoute =
   ApiProjectProjectIdPullsRouteImport.update({
     id: '/api/project/$projectId/pulls',
@@ -236,7 +229,6 @@ export interface FileRoutesByFullPath {
   '/project/$projectId/': typeof ProjectProjectIdIndexRoute
   '/api/grok/device/poll': typeof ApiGrokDevicePollRoute
   '/api/grok/device/start': typeof ApiGrokDeviceStartRoute
-  '/api/project/$projectId/branch': typeof ApiProjectProjectIdBranchRoute
   '/api/project/$projectId/pulls': typeof ApiProjectProjectIdPullsRoute
   '/api/workos/widgets/pipes-token': typeof ApiWorkosWidgetsPipesTokenRoute
   '/project/$projectId/thread/$threadId': typeof ProjectProjectIdThreadThreadIdRoute
@@ -269,7 +261,6 @@ export interface FileRoutesByTo {
   '/project/$projectId': typeof ProjectProjectIdIndexRoute
   '/api/grok/device/poll': typeof ApiGrokDevicePollRoute
   '/api/grok/device/start': typeof ApiGrokDeviceStartRoute
-  '/api/project/$projectId/branch': typeof ApiProjectProjectIdBranchRoute
   '/api/project/$projectId/pulls': typeof ApiProjectProjectIdPullsRoute
   '/api/workos/widgets/pipes-token': typeof ApiWorkosWidgetsPipesTokenRoute
   '/project/$projectId/thread/$threadId': typeof ProjectProjectIdThreadThreadIdRoute
@@ -304,7 +295,6 @@ export interface FileRoutesById {
   '/project/$projectId/': typeof ProjectProjectIdIndexRoute
   '/api/grok/device/poll': typeof ApiGrokDevicePollRoute
   '/api/grok/device/start': typeof ApiGrokDeviceStartRoute
-  '/api/project/$projectId/branch': typeof ApiProjectProjectIdBranchRoute
   '/api/project/$projectId/pulls': typeof ApiProjectProjectIdPullsRoute
   '/api/workos/widgets/pipes-token': typeof ApiWorkosWidgetsPipesTokenRoute
   '/project/$projectId/thread/$threadId': typeof ProjectProjectIdThreadThreadIdRoute
@@ -340,7 +330,6 @@ export interface FileRouteTypes {
     | '/project/$projectId/'
     | '/api/grok/device/poll'
     | '/api/grok/device/start'
-    | '/api/project/$projectId/branch'
     | '/api/project/$projectId/pulls'
     | '/api/workos/widgets/pipes-token'
     | '/project/$projectId/thread/$threadId'
@@ -373,7 +362,6 @@ export interface FileRouteTypes {
     | '/project/$projectId'
     | '/api/grok/device/poll'
     | '/api/grok/device/start'
-    | '/api/project/$projectId/branch'
     | '/api/project/$projectId/pulls'
     | '/api/workos/widgets/pipes-token'
     | '/project/$projectId/thread/$threadId'
@@ -407,7 +395,6 @@ export interface FileRouteTypes {
     | '/project/$projectId/'
     | '/api/grok/device/poll'
     | '/api/grok/device/start'
-    | '/api/project/$projectId/branch'
     | '/api/project/$projectId/pulls'
     | '/api/workos/widgets/pipes-token'
     | '/project/$projectId/thread/$threadId'
@@ -439,7 +426,6 @@ export interface RootRouteChildren {
   ApiProjectsFromGithubRoute: typeof ApiProjectsFromGithubRoute
   ApiGrokDevicePollRoute: typeof ApiGrokDevicePollRoute
   ApiGrokDeviceStartRoute: typeof ApiGrokDeviceStartRoute
-  ApiProjectProjectIdBranchRoute: typeof ApiProjectProjectIdBranchRoute
   ApiProjectProjectIdPullsRoute: typeof ApiProjectProjectIdPullsRoute
   ApiWorkosWidgetsPipesTokenRoute: typeof ApiWorkosWidgetsPipesTokenRoute
   ApiProjectProjectIdThreadThreadIdRoute: typeof ApiProjectProjectIdThreadThreadIdRouteWithChildren
@@ -606,13 +592,6 @@ declare module '@tanstack/react-router' {
       path: '/api/grok/device/start'
       fullPath: '/api/grok/device/start'
       preLoaderRoute: typeof ApiGrokDeviceStartRouteImport
-      parentRoute: typeof rootRouteImport
-    }
-    '/api/project/$projectId/branch': {
-      id: '/api/project/$projectId/branch'
-      path: '/api/project/$projectId/branch'
-      fullPath: '/api/project/$projectId/branch'
-      preLoaderRoute: typeof ApiProjectProjectIdBranchRouteImport
       parentRoute: typeof rootRouteImport
     }
     '/api/project/$projectId/pulls': {
@@ -783,7 +762,6 @@ const rootRouteChildren: RootRouteChildren = {
   ApiProjectsFromGithubRoute: ApiProjectsFromGithubRoute,
   ApiGrokDevicePollRoute: ApiGrokDevicePollRoute,
   ApiGrokDeviceStartRoute: ApiGrokDeviceStartRoute,
-  ApiProjectProjectIdBranchRoute: ApiProjectProjectIdBranchRoute,
   ApiProjectProjectIdPullsRoute: ApiProjectProjectIdPullsRoute,
   ApiWorkosWidgetsPipesTokenRoute: ApiWorkosWidgetsPipesTokenRoute,
   ApiProjectProjectIdThreadThreadIdRoute:

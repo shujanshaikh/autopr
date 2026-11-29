@@ -1,12 +1,9 @@
-import { api } from "@autopr/backend/convex/_generated/api";
 import type { NativeStackScreenProps } from "@react-navigation/native-stack";
-import { useQuery } from "convex/react";
 import {
   CircleArrowDown,
   CircleArrowOutUpRight,
   CircleArrowUp,
   CircleCheckBig,
-  GitBranch,
   MessageSquareText,
   RefreshCw,
 } from "lucide-react-native";
@@ -48,7 +45,6 @@ const rowIcons = {
 export function GitActionsScreen({ navigation, route }: Props) {
   const { projectId, threadId } = route.params;
   const theme = useAppTheme();
-  const project = useQuery(api.projects.get, { projectId });
   const git = useThreadGit(projectId, threadId);
   const [pendingRow, setPendingRow] = useState<GitOverviewRow | null>(null);
   const [actionError, setActionError] = useState<string | null>(null);
@@ -190,21 +186,6 @@ export function GitActionsScreen({ navigation, route }: Props) {
             })}
             subtitle="Inspect the diff this thread produced before shipping it"
             title="Review changes"
-          />
-          <SheetRow
-            disabled={!status?.isRepo || !project}
-            icon={GitBranch}
-            onPress={() => {
-              if (!project) return;
-              navigation.navigate("Branches", {
-                projectId,
-                owner: project.repoOwner,
-                repo: project.repoName,
-                currentBranch: branchLabel,
-              });
-            }}
-            subtitle="Switch the branch this workspace is checked out on"
-            title="Branches"
           />
         </SheetCard>
 

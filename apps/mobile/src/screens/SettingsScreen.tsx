@@ -82,8 +82,7 @@ export function SettingsScreen({ navigation }: Props) {
     profilePictureUrl && failedProfilePictureUrl !== profilePictureUrl,
   );
   const totalSpend = (costs ?? []).reduce((sum, row) => sum + (costFor(row) ?? 0), 0);
-  const readyProjects = (projects ?? []).filter((project) => project.sandboxStatus === "ready").length;
-  const runningProjects = (projects ?? []).filter((project) => project.sandboxRuntimeStatus === "started").length;
+  const activeMachines = (costs ?? []).filter((row) => row.status === "active").length;
 
   return (
     <ScrollView
@@ -176,8 +175,7 @@ export function SettingsScreen({ navigation }: Props) {
       <View style={styles.stats}>
         {[
           ["Projects", projects?.length ?? "—"],
-          ["Ready", projects ? readyProjects : "—"],
-          ["Running", projects ? runningProjects : "—"],
+          ["Machines", costs ? activeMachines : "—"],
           ["Spend", costs ? `$${totalSpend.toFixed(2)}` : "—"],
         ].map(([label, value]) => (
           <View key={label} style={[styles.stat, { backgroundColor: theme.surface, borderColor: theme.line }]}>
@@ -213,10 +211,6 @@ export function SettingsScreen({ navigation }: Props) {
                 {projectCheckedOutBranch(project) ?? "branch"}
               </Text>
             </View>
-            <StatusPill
-              label={project.sandboxRuntimeStatus ?? project.sandboxStatus}
-              tone={project.sandboxStatus === "ready" ? "success" : project.sandboxStatus === "failed" ? "danger" : "warning"}
-            />
             <ChevronRight color={theme.faint} size={16} />
           </Pressable>
         ))}

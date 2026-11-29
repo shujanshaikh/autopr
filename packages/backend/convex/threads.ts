@@ -58,13 +58,11 @@ import {
   MAX_BRANCH_LENGTH,
   readyThreadWorktree,
   resolveThreadBaseBranch,
-  threadUsesWorktree,
-  workspaceModeValidator,
   worktreeStatusValidator,
 } from "./lib/threadWorktree";
 import {
   requireThreadMachineAvailable,
-  threadSandboxTarget,
+  threadMachineTarget,
   THREAD_MACHINE_DELETION_LEASE_MS,
 } from "./lib/threadMachine";
 import { getUserSettingsForAuthor, projectDemoDefault, requireDemoAllowed } from "./lib/userSettings";
@@ -80,7 +78,7 @@ export const create = mutation({
     projectId: v.string(),
     title: v.optional(v.string()),
     demoEnabled: v.optional(v.boolean()),
-    workspaceMode: v.optional(workspaceModeValidator),
+    baseBranch: v.optional(v.string()),
     agentProvider: v.optional(agentProviderValidator),
     agentModel: v.optional(v.string()),
     agentReasoningEffort: v.optional(reasoningEffortValidator),
@@ -88,10 +86,6 @@ export const create = mutation({
   handler: async (ctx, args) => {
     const authorId = await requireUserId(ctx);
     const project = await requireOwnedProject(ctx, args.projectId, authorId);
-    if (project.sandboxStatus !== "ready") {
-      throw new ConvexError({ code: "PROJECT_SANDBOX_NOT_READY" });
-    }
-
     const agentSettings = project.agentSettings ?? DEFAULT_PROJECT_SETTINGS;
     const demoEnabled = args.demoEnabled
       ?? projectDemoDefault(agentSettings, await getUserSettingsForAuthor(ctx, authorId));
@@ -113,11 +107,8 @@ export const create = mutation({
     ) {
       throw new ConvexError({ code: "INVALID_AGENT_MODEL_SELECTION" });
     }
-    const workspaceMode = args.workspaceMode ?? agentSettings.workspaceMode;
-    const baseBranch = resolveThreadBaseBranch({}, project);
-    const featureBranch = workspaceMode === "worktree"
-      ? createThreadFeatureBranch(title, threadId)
-      : undefined;
+    const baseBranch = args.baseBranch?.trim() || resolveThreadBaseBranch({}, project);
+    if (baseBranch && baseBranch.length > MAX_BRANCH_LENGTH) throw new ConvexError({ code: "INVALID_BASE_BRANCH" });
 
     await ctx.db.insert("threads", {
       threadId,
@@ -132,15 +123,13 @@ export const create = mutation({
       updatedAt: now,
       isLive: false,
       demoEnabled,
-      workspaceMode,
+      workspaceMode: "worktree",
       baseBranch,
-      featureBranch,
-      ...(workspaceMode === "worktree" ? {
-        worktreeStatus: "pending" as const,
-        worktreeUpdatedAt: now,
-      } : {}),
+      featureBranch: createThreadFeatureBranch(title, threadId),
+      worktreeStatus: "pending",
+      worktreeUpdatedAt: now,
       gitStatusInvalidatedAt: now,
-      gitStatusInvalidationReason: workspaceMode === "worktree" ? "worktree_created" : "manual",
+      gitStatusInvalidationReason: "worktree_created",
     });
 
     return threadId;
@@ -195,7 +184,6 @@ export const createSideThread = mutation({
       updatedAt: now,
       isLive: false,
       demoEnabled: false,
-      workspaceMode: "checkout",
       parentThreadId: parent.threadId,
     });
 
@@ -276,7 +264,6 @@ export const createFromGithubPullRequest = mutation({
   handler: async (ctx, args) => {
     const authorId = await requireUserId(ctx);
     const project = await requireOwnedProject(ctx, args.projectId, authorId);
-    if (project.sandboxStatus !== "ready") throw new ConvexError({ code: "PROJECT_SANDBOX_NOT_READY" });
 
     const existing = (await ctx.db.query("threads")
       .withIndex("by_author_project", (q) => q.eq("authorId", authorId).eq("projectId", args.projectId))
@@ -403,7 +390,7 @@ export const reserveWorktreeInternal = internalMutation({
     const thread = await requireOwnedThread(ctx, args.threadId, args.authorId);
     requireThreadMachineAvailable(thread);
     if (readyThreadWorktree(thread)) return { acquired: false, ready: true };
-    if (!threadUsesWorktree(thread)) {
+    if (thread.parentThreadId) {
       throw new ConvexError({ code: "THREAD_WORKTREE_NOT_ENABLED" });
     }
     if (
@@ -751,8 +738,7 @@ export const updateGeneratedFeatureBranch = mutation({
     const thread = await requireOwnedThread(ctx, args.threadId);
 
     if (
-      !threadUsesWorktree(thread)
-      || thread.worktreeStatus !== "ready"
+      thread.worktreeStatus !== "ready"
       || thread.featureBranch !== args.expectedBranch
       || thread.commitStatus !== undefined
       || thread.pullRequestNumber !== undefined
@@ -960,9 +946,9 @@ export const markAgentSessionCreated = mutation({
 
 async function requireCurrentThreadSandbox(ctx: MutationCtx, sourceThread: Doc<"threads">, sandboxId?: string) {
   const thread = await machineThread(ctx, sourceThread);
-  const project = await requireOwnedProject(ctx, thread.projectId, thread.authorId);
+  await requireOwnedProject(ctx, thread.projectId, thread.authorId);
   requireThreadMachineAvailable(thread);
-  if (sandboxId && threadSandboxTarget(project, thread)?.sandboxId !== sandboxId) {
+  if (sandboxId && threadMachineTarget(thread)?.sandboxId !== sandboxId) {
     throw new ConvexError({ code: "THREAD_MACHINE_CHANGED", message: "The thread machine changed. Try again." });
   }
 }
@@ -1654,28 +1640,6 @@ export const invalidateGitStatus = mutation({
       gitStatusInvalidationReason: args.reason,
       updatedAt: now,
     });
-    return null;
-  },
-});
-
-export const invalidateProjectGitStatusesInternal = internalMutation({
-  args: {
-    authorId: v.string(),
-    projectId: v.string(),
-    reason: gitStatusInvalidationReasonValidator,
-  },
-  returns: v.null(),
-  handler: async (ctx, args) => {
-    const threads = await ctx.db
-      .query("threads")
-      .withIndex("by_author_project", (q) => q.eq("authorId", args.authorId).eq("projectId", args.projectId))
-      .collect();
-    const now = Date.now();
-    await Promise.all(threads.map((thread) => ctx.db.patch(thread._id, {
-      gitStatusInvalidatedAt: now,
-      gitStatusInvalidationReason: args.reason,
-      updatedAt: now,
-    })));
     return null;
   },
 });

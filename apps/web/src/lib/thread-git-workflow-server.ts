@@ -23,8 +23,6 @@ import {
 } from "#/lib/api-route-server";
 import { ConvexServer } from "#/lib/convex-server";
 import {
-  generateBranchName,
-  generateCommitAndBranchName,
   generateCommitMessage,
   generatePullRequestContent,
 } from "#/lib/generated-git-metadata";
@@ -39,7 +37,6 @@ import { GithubApi, GithubConnectionError } from "#/lib/github-api";
 import { currentUserGithubToken, GithubAccount, GithubApp, safeErrorMessage } from "#/lib/github-oauth-server";
 import {
   commitStagedChanges,
-  createFeatureBranch,
   inspectRepo,
   openSandboxRepo,
   prepareCommit,
@@ -265,7 +262,7 @@ export const runThreadGitWorkflow = Effect.fn("runThreadGitWorkflow")(function* 
 
     const access = yield* resolveGitAccess(project, thread, input.action).pipe(Effect.catch(failBeforeExecution("validate")));
     const { workspace, repo } = yield* Effect.gen(function* () {
-      const workspace = yield* resolveThreadWorkspace(projectId, thread);
+      const workspace = yield* resolveThreadWorkspace(thread);
       const repo = yield* openSandboxRepo({ ...options.sandbox, path: workspace.worktreePath });
       return { workspace, repo };
     }).pipe(Effect.catch(failBeforeExecution("branch")));
@@ -287,27 +284,6 @@ export const runThreadGitWorkflow = Effect.fn("runThreadGitWorkflow")(function* 
             retryable: false,
             recoveryAction: "Restore the thread workspace to its assigned branch.",
           });
-        }
-        if (phases.includes("pull_request") && workspace.workspaceMode === "checkout" && inspected.branch === baseBranch) {
-          if (!access.repositoryToken) {
-            return yield* new GithubConnectionError({ message: "GitHub credentials are required to create a feature branch." });
-          }
-          let commitMessage = operation.commitMessage;
-          let preferredBranch: string;
-          if (inspected.hasChanges) {
-            const prepared = yield* prepareCommit(repo);
-            const generated = yield* generateCommitAndBranchName({ ...metadataContext, ...prepared, fallbackTitle });
-            commitMessage ??= generated.commitMessage;
-            preferredBranch = generated.branchName;
-          } else {
-            preferredBranch = yield* generateBranchName({ ...metadataContext, message: fallbackTitle });
-          }
-          const created = yield* createFeatureBranch(repo, {
-            baseBranch,
-            preferredBranch,
-            githubToken: access.repositoryToken,
-          });
-          return { branch: created.branch, baseBranch, commitMessage, summary: `Created branch ${created.branch}` };
         }
         return { branch: inspected.branch, baseBranch, summary: `Using branch ${inspected.branch}` };
       }),
@@ -507,7 +483,7 @@ export const pullThreadBranch = Effect.fn("pullThreadBranch")(function* (options
   const { project, thread } = options;
   yield* threadGitLock(thread.threadId, "pull");
   const [workspace] = yield* Effect.all([
-    resolveThreadWorkspace(project.projectId, thread),
+    resolveThreadWorkspace(thread),
     currentUserGithubToken,
   ], { concurrency: "unbounded" });
   const remote = threadRemote(project, thread);

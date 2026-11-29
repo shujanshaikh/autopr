@@ -1,7 +1,6 @@
 import { createFileRoute } from "@tanstack/react-router";
 import { api } from "@autopr/backend/convex/_generated/api";
-import { threadSandboxRuntimeStatus } from "@autopr/backend/convex/lib/threadMachine";
-import { DEFAULT_THREAD_TITLE, threadUsesWorktree } from "@autopr/backend/convex/lib/threadWorktree";
+import { DEFAULT_THREAD_TITLE } from "@autopr/backend/convex/lib/threadWorktree";
 import { cn } from "@autopr/ui/lib/utils";
 import { useSidebar } from "@autopr/ui/components/sidebar";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@autopr/ui/components/tooltip";
@@ -78,11 +77,11 @@ function ProjectThreadPageContent() {
   const startingPrompt = initialPrompt && (dbMessages === undefined || dbMessages.length === 0) ? initialPrompt : undefined;
   const messageLoadFailed = Boolean(messageLoadError && initialMessages === undefined);
   const notFound = !loading && (!project || !thread || thread.projectId !== projectId);
-  const projectDisabled = !project || project.sandboxStatus !== "ready";
+  const projectDisabled = !project;
   const chatDisabled = projectDisabled || !modelProviders.connected;
-  const modelConnectionIssue = project?.sandboxStatus === "ready" ? modelProviders.issue : undefined;
+  const modelConnectionIssue = modelProviders.issue;
   const demoRecordingExperimentEnabled = Boolean(userSettings?.demoRecordingExperimentEnabled && thread?.agentSettings?.computerUseEnabled !== false);
-  const gitStatusEnabled = Boolean(project && thread && threadSandboxRuntimeStatus(project, thread) === "started")
+  const gitStatusEnabled = thread?.sandboxRuntimeStatus === "started"
     && !shouldAutoSubmitInitialPrompt
     && !thread?.isLive;
 
@@ -130,7 +129,7 @@ function ProjectThreadPageContent() {
                 projectId={projectId}
                 threadId={threadId}
                 thread={thread}
-                expectedBranch={threadUsesWorktree(thread) ? thread.featureBranch : undefined}
+                expectedBranch={thread.featureBranch}
                 enabled={gitStatusEnabled}
               />
               <ThreadAutopilotStatus thread={thread} />
@@ -154,7 +153,7 @@ function ProjectThreadPageContent() {
             threadId={threadId}
             thread={thread}
             title={thread.title ?? "Untitled conversation"}
-            expectedBranch={threadUsesWorktree(thread) ? thread.featureBranch : undefined}
+            expectedBranch={thread.featureBranch}
             gitStatusEnabled={gitStatusEnabled}
             changesOpen={diffPanelOpen}
             onChangesOpenChange={handleDiffPanelOpenChange}

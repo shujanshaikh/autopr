@@ -3,11 +3,11 @@ import "@tanstack/react-start/server-only";
 import { keepSandboxAwake, SANDBOX_HOME, Sandboxes, shellQuote } from "@autopr/agent/sandbox";
 import { api } from "@autopr/backend/convex/_generated/api";
 import type { Doc } from "@autopr/backend/convex/_generated/dataModel";
-import { setupSnapshotStale, threadMachineContext, threadOwnsMachine, threadSandboxTarget } from "@autopr/backend/convex/lib/threadMachine";
+import { setupSnapshotStale, THREAD_MACHINE_CONTEXT, threadMachineTarget } from "@autopr/backend/convex/lib/threadMachine";
 import { idempotencyKeys, tasks } from "@trigger.dev/sdk";
 import { Cause, Clock, Effect, Option } from "effect";
 
-import { ApiError, orApiError, resolveThreadWorkspace } from "#/lib/api-route-server";
+import { ApiError, orApiError } from "#/lib/api-route-server";
 import { ConvexServer } from "#/lib/convex-server";
 import { GithubApi } from "#/lib/github-api";
 import { currentUserGithubToken, GithubApp, safeErrorMessage } from "#/lib/github-oauth-server";
@@ -49,7 +49,7 @@ const startingPoint = Effect.fnUntraced(function* (
 ) {
   const base = { start: `refs/remotes/origin/${baseBranch}`, upstream: undefined, note: undefined };
   const { featureBranch } = thread;
-  if (!featureBranch || (!thread.headSha && !thread.upstreamBranch)) return base;
+  if (!featureBranch || (!thread.headSha && !thread.upstreamBranch && thread.pullRequestBranch !== featureBranch)) return base;
   const remote = yield* repo.git(`ls-remote --exit-code --heads origin ${shellQuote(`refs/heads/${featureBranch}`)}`, { env, allowFailure: true });
   if (remote.exitCode === 2) {
     return { ...base, note: `The branch ${featureBranch} was never pushed, so this machine starts it again from ${baseBranch} without that work. Tell the user.` };
@@ -205,7 +205,6 @@ const prepareOwnedMachine = Effect.fnUntraced(function* (project: Doc<"projects"
   );
   return {
     workspace: {
-      workspaceMode: "worktree" as const,
       baseBranch: claim.baseBranch,
       featureBranch: claim.featureBranch,
       worktreePath: claim.worktreePath,
@@ -216,24 +215,18 @@ const prepareOwnedMachine = Effect.fnUntraced(function* (project: Doc<"projects"
   };
 });
 
-export const prepareThreadMachine = Effect.fn("prepareThreadMachine")(function* (project: Doc<"projects">, initial: Doc<"threads">) {
+export const prepareThreadMachine = Effect.fn("prepareThreadMachine")(function* (project: Doc<"projects">, requested: Doc<"threads">) {
   const convex = yield* ConvexServer;
-  const prepared = threadOwnsMachine(initial)
-    ? yield* prepareOwnedMachine(project, initial).pipe(orApiError({
-        status: 409,
-        code: "THREAD_MACHINE_NOT_READY",
-        message: "Could not prepare this thread's machine. Try again.",
-      }))
-    : {
-        workspace: yield* resolveThreadWorkspace(project.projectId, initial).pipe(orApiError({
-          status: 409,
-          code: "THREAD_WORKSPACE_NOT_READY",
-          message: "Could not prepare the thread workspace.",
-        })),
-        note: undefined,
-      };
+  const initial = requested.parentThreadId
+    ? (yield* convex.query(api.threads.get, { threadId: requested.parentThreadId })) ?? requested
+    : requested;
+  const prepared = yield* prepareOwnedMachine(project, initial).pipe(orApiError({
+    status: 409,
+    code: "THREAD_MACHINE_NOT_READY",
+    message: "Could not prepare this thread's machine. Try again.",
+  }));
   const thread = (yield* convex.query(api.threads.get, { threadId: initial.threadId })) ?? initial;
-  const sandbox = threadSandboxTarget(project, thread);
+  const sandbox = threadMachineTarget(thread);
   if (!sandbox) return yield* new ApiError({ status: 409, code: "THREAD_MACHINE_NOT_READY", message: "The thread machine is not ready." });
   yield* convex.mutation(api.threads.reserveThreadSandbox, { threadId: thread.threadId, sandboxId: sandbox.sandboxId }).pipe(orApiError({
     status: 409,
@@ -244,6 +237,6 @@ export const prepareThreadMachine = Effect.fn("prepareThreadMachine")(function* 
     thread,
     workspace: prepared.workspace,
     sandbox,
-    machineContext: [threadMachineContext(thread), prepared.note].filter(Boolean).join("\n"),
+    machineContext: [THREAD_MACHINE_CONTEXT, prepared.note].filter(Boolean).join("\n"),
   };
 });

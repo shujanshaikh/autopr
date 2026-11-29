@@ -110,22 +110,6 @@ export function resolveThreadBaseBranch(
   return thread.baseBranch ?? projectCheckedOutBranch(project);
 }
 
-export function resolveThreadWorkspaceMode(
-  thread: Pick<ThreadBranchMetadata, "workspaceMode" | "featureBranch" | "worktreePath">,
-): ThreadWorkspaceMode {
-  if (thread.workspaceMode) return thread.workspaceMode;
-
-  return thread.featureBranch?.trim() || thread.worktreePath?.trim()
-    ? "worktree"
-    : "checkout";
-}
-
-export function threadUsesWorktree(
-  thread: Pick<ThreadBranchMetadata, "workspaceMode" | "featureBranch" | "worktreePath">,
-) {
-  return resolveThreadWorkspaceMode(thread) === "worktree";
-}
-
 export function readyThreadWorktree(thread: ThreadBranchMetadata & {
   worktreeStatus?: WorktreeStatus;
   headSha?: string;

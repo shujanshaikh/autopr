@@ -2,7 +2,6 @@
 
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { act, cleanup, fireEvent, render, screen } from "@testing-library/react";
-import { getFunctionName } from "convex/server";
 import { afterEach, describe, expect, it, vi } from "vite-plus/test";
 
 import { NewRepositoryComposer } from "./new-repository-composer";
@@ -10,14 +9,18 @@ import { RepositoryDraftContext, type RepositoryDraftControls } from "./reposito
 
 const mocks = vi.hoisted(() => ({
   navigate: vi.fn(),
-  projects: [] as Array<{ projectId: string; repoFullName: string; sandboxStatus: string }> | undefined,
+  createThread: vi.fn(),
+  connected: true,
 }));
 
 vi.mock("@tanstack/react-router", () => ({ useNavigate: () => mocks.navigate }));
 vi.mock("convex/react", () => ({
   useConvexAuth: () => ({ isAuthenticated: true }),
-  useQuery: (ref: Parameters<typeof getFunctionName>[0]) =>
-    getFunctionName(ref) === "projects:list" ? mocks.projects : undefined,
+  useQuery: () => [],
+  useMutation: () => mocks.createThread,
+}));
+vi.mock("#/lib/model-providers", () => ({
+  useModelProviders: () => ({ connected: mocks.connected, issue: mocks.connected ? undefined : "disconnected", modelOptions: [] }),
 }));
 vi.mock("#/lib/github-branches", () => ({
   useGithubBranches: () => ({
@@ -28,6 +31,9 @@ vi.mock("#/lib/github-branches", () => ({
 vi.mock("#/components/new-thread/project-picker", () => ({ ProjectPicker: () => null }));
 vi.mock("#/components/new-thread/environment-picker", () => ({ EnvironmentPicker: () => null }));
 vi.mock("#/components/branch-picker", () => ({ BranchPicker: () => null }));
+vi.mock("#/components/thread/thread-start-preview", () => ({
+  ThreadStartPreview: ({ prompt }: { prompt: string }) => <p>Starting: {prompt}</p>,
+}));
 
 const repository = {
   id: 7,
@@ -47,73 +53,68 @@ const draft = {
 } as unknown as RepositoryDraftControls;
 
 function renderComposer() {
-  const client = new QueryClient();
-  const view = () => (
-    <QueryClientProvider client={client}>
+  render(
+    <QueryClientProvider client={new QueryClient()}>
       <RepositoryDraftContext value={draft}>
         <NewRepositoryComposer />
       </RepositoryDraftContext>
-    </QueryClientProvider>
+    </QueryClientProvider>,
   );
-  const { rerender } = render(view());
-  return () => rerender(view());
+}
+
+function typePrompt(text: string) {
+  fireEvent.change(screen.getByRole("textbox", { name: "Thread prompt" }), { target: { value: text } });
 }
 
 afterEach(() => {
   cleanup();
   vi.unstubAllGlobals();
   mocks.navigate.mockClear();
+  mocks.createThread.mockReset();
+  mocks.connected = true;
   closeDraft.mockClear();
-  mocks.projects = [];
-  draft.repository = repository as never;
 });
 
 describe("NewRepositoryComposer", () => {
-  it("opens the new project as soon as it exists instead of waiting for the sandbox", async () => {
-    let finish: (response: Response) => void = () => undefined;
-    vi.stubGlobal("fetch", vi.fn(() => new Promise<Response>((resolve) => { finish = resolve; })));
-    const rerender = renderComposer();
-
-    await act(async () => fireEvent.click(screen.getByRole("button", { name: "Create sandbox" })));
-    expect(mocks.navigate).not.toHaveBeenCalled();
-
-    draft.repository = { ...repository, fullName: "acme/other", name: "other" } as never;
-    mocks.projects = [{ projectId: "p-other", repoFullName: "acme/other", sandboxStatus: "creating" }];
-    rerender();
-    expect(mocks.navigate).not.toHaveBeenCalled();
-
-    mocks.projects = [{ projectId: "p-new", repoFullName: "acme/web", sandboxStatus: "creating" }];
-    rerender();
-    expect(mocks.navigate).toHaveBeenCalledExactlyOnceWith({ to: "/project/$projectId", params: { projectId: "p-new" } });
-    expect(closeDraft).toHaveBeenCalledOnce();
-
-    await act(async () => finish(Response.json({ projectId: "p-new" })));
-    expect(mocks.navigate).toHaveBeenCalledOnce();
-  });
-
-  it("leaves an existing project for the response to resolve", async () => {
-    let finish: (response: Response) => void = () => undefined;
-    vi.stubGlobal("fetch", vi.fn(() => new Promise<Response>((resolve) => { finish = resolve; })));
-    mocks.projects = [{ projectId: "p-old", repoFullName: "acme/web", sandboxStatus: "creating" }];
+  it("adds the repository, starts a thread on the chosen branch, and opens it with the prompt", async () => {
+    const fetchMock = vi.fn(async () => Response.json({ projectId: "p-new" }));
+    vi.stubGlobal("fetch", fetchMock);
+    mocks.createThread.mockResolvedValue("t-new");
     renderComposer();
 
-    await act(async () => fireEvent.click(screen.getByRole("button", { name: "Create sandbox" })));
-    expect(mocks.navigate).not.toHaveBeenCalled();
+    typePrompt("Fix the login bug");
+    await act(async () => fireEvent.click(screen.getByRole("button", { name: "Start thread" })));
 
-    await act(async () => finish(Response.json({ error: "Could not switch the existing project branch." }, { status: 409 })));
-    expect(mocks.navigate).not.toHaveBeenCalled();
-    expect(closeDraft).not.toHaveBeenCalled();
-    expect(await screen.findByRole("alert")).toBeTruthy();
+    expect(fetchMock).toHaveBeenCalledWith("/api/projects/from-github", expect.objectContaining({ method: "POST" }));
+    expect(mocks.createThread).toHaveBeenCalledWith({ projectId: "p-new", title: "New thread", baseBranch: "main" });
+    expect(mocks.navigate).toHaveBeenCalledWith(expect.objectContaining({
+      to: "/project/$projectId/thread/$threadId",
+      params: { projectId: "p-new", threadId: "t-new" },
+      search: { prompt: "Fix the login bug" },
+    }));
+    expect(closeDraft).toHaveBeenCalledOnce();
   });
 
-  it("waits for the response when the project list had not loaded at submit", async () => {
-    vi.stubGlobal("fetch", vi.fn(() => new Promise<Response>(() => undefined)));
-    mocks.projects = undefined;
-    const rerender = renderComposer();
+  it("keeps the prompt and shows the error when the repository cannot be added", async () => {
+    vi.stubGlobal("fetch", vi.fn(async () => Response.json({ error: "Install the GitHub App first." }, { status: 403 })));
+    renderComposer();
 
-    await act(async () => fireEvent.click(screen.getByRole("button", { name: "Create sandbox" })));
-    mocks.projects = [{ projectId: "p-old", repoFullName: "acme/web", sandboxStatus: "creating" }];
-    rerender();
+    typePrompt("Fix the login bug");
+    await act(async () => fireEvent.click(screen.getByRole("button", { name: "Start thread" })));
+
+    expect(await screen.findByRole("alert")).toBeTruthy();
+    expect(mocks.createThread).not.toHaveBeenCalled();
     expect(mocks.navigate).not.toHaveBeenCalled();
+    expect((screen.getByRole("textbox", { name: "Thread prompt" }) as HTMLTextAreaElement).value).toBe("Fix the login bug");
+  });
+
+  it("waits for a prompt and a connected model before it can send", () => {
+    mocks.connected = false;
+    renderComposer();
+    const send = screen.getByRole("button", { name: "Start thread" }) as HTMLButtonElement;
+    expect(send.disabled).toBe(true);
+
+    typePrompt("Fix the login bug");
+    expect(send.disabled).toBe(true);
   });
 });

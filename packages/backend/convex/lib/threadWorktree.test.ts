@@ -9,7 +9,6 @@ import {
   parseGitRemoteHeadNames,
   resolveAvailableThreadFeatureBranch,
   resolveThreadBaseBranch,
-  resolveThreadWorkspaceMode,
 } from "./threadWorktree";
 
 describe("thread worktree metadata", () => {
@@ -85,21 +84,6 @@ describe("thread worktree metadata", () => {
       currentBranch: "release",
       repoBranch: "release",
     })).toBe("main");
-  });
-
-  it("defaults new and metadata-less legacy threads to the shared checkout", () => {
-    expect(resolveThreadWorkspaceMode({ workspaceMode: "checkout" })).toBe("checkout");
-    expect(resolveThreadWorkspaceMode({})).toBe("checkout");
-  });
-
-  it("provisions worktrees only for explicit or legacy worktree-backed threads", () => {
-    expect(resolveThreadWorkspaceMode({ workspaceMode: "worktree" })).toBe("worktree");
-    expect(resolveThreadWorkspaceMode({ featureBranch: "autopr/legacy-thread" })).toBe("worktree");
-    expect(resolveThreadWorkspaceMode({ worktreePath: "/home/.autopr/worktrees/autopr/legacy" })).toBe("worktree");
-    expect(resolveThreadWorkspaceMode({
-      workspaceMode: "checkout",
-      featureBranch: "stale-branch-metadata",
-    })).toBe("checkout");
   });
 });
 

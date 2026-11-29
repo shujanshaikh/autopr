@@ -1,18 +1,23 @@
 import { api } from "@autopr/backend/convex/_generated/api";
+import { DEFAULT_THREAD_TITLE } from "@autopr/backend/convex/lib/threadWorktree";
 import { useMutation as useReactMutation } from "@tanstack/react-query";
 import { useNavigate } from "@tanstack/react-router";
-import { useConvexAuth, useQuery } from "convex/react";
-import { ExternalLink, Loader2 } from "lucide-react";
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useConvexAuth, useMutation, useQuery } from "convex/react";
+import { ArrowUp, ExternalLink, Loader2 } from "lucide-react";
+import { useState, type FormEvent } from "react";
 
 import { BranchPicker } from "#/components/branch-picker";
+import { ModelConnectionNotice } from "#/components/model-connection-notice";
 import { EnvironmentPicker } from "#/components/new-thread/environment-picker";
 import { NewThreadCanvas } from "#/components/new-thread/new-thread-canvas";
 import { ProjectPicker } from "#/components/new-thread/project-picker";
 import { useRepositoryDraft } from "#/components/new-thread/repository-draft";
+import { ThreadStartPreview } from "#/components/thread/thread-start-preview";
 import { fetchJson } from "#/lib/fetch-json";
-import type { GithubOAuthBranch, GithubOAuthRepository } from "#/lib/github-api";
+import type { GithubOAuthBranch } from "#/lib/github-api";
 import { useGithubBranches } from "#/lib/github-branches";
+import { useModelProviders } from "#/lib/model-providers";
+import { buildThreadStartNavigation } from "#/lib/thread-start-navigation";
 
 const EMPTY_BRANCHES: GithubOAuthBranch[] = [];
 
@@ -20,7 +25,10 @@ export function NewRepositoryComposer() {
   const navigate = useNavigate();
   const { isAuthenticated } = useConvexAuth();
   const projects = useQuery(api.projects.list, isAuthenticated ? {} : "skip");
+  const createThread = useMutation(api.threads.create);
+  const modelProviders = useModelProviders(isAuthenticated);
   const { repository, addRepository, closeDraft } = useRepositoryDraft();
+  const [prompt, setPrompt] = useState("");
   const [branchChoice, setBranchChoice] = useState<{ repository: string; branch: string }>();
   const branchesQuery = useGithubBranches(repository, isAuthenticated);
   const branches = branchesQuery.data?.branches ?? EMPTY_BRANCHES;
@@ -31,19 +39,10 @@ export function NewRepositoryComposer() {
   const chosenBranch = branchChoice?.repository === repository?.fullName ? branchChoice?.branch : undefined;
   const branch = chosenBranch && branches.some((option) => option.name === chosenBranch) ? chosenBranch : defaultBranch;
 
-  const openedProjectRef = useRef<string>(undefined);
-  const knownProjectIdsRef = useRef<ReadonlySet<string>>(undefined);
-  const openProject = useCallback((projectId: string) => {
-    if (openedProjectRef.current) return;
-    openedProjectRef.current = projectId;
-    closeDraft();
-    void navigate({ to: "/project/$projectId", params: { projectId } });
-  }, [closeDraft, navigate]);
-
-  const createProject = useReactMutation({
-    mutationFn: async (repository: GithubOAuthRepository | undefined) => {
+  const startThread = useReactMutation({
+    mutationFn: async (text: string) => {
       if (!repository || !branch) throw new Error("Choose a repository and branch.");
-      return fetchJson<{ projectId: string }>("/api/projects/from-github", {
+      const { projectId } = await fetchJson<{ projectId: string }>("/api/projects/from-github", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
@@ -59,29 +58,29 @@ export function NewRepositoryComposer() {
           branch,
         }),
       });
+      const threadId = await createThread({ projectId, title: DEFAULT_THREAD_TITLE, baseBranch: branch });
+      return buildThreadStartNavigation({ projectId, threadId, prompt: text });
     },
-    onMutate: () => {
-      openedProjectRef.current = undefined;
-      knownProjectIdsRef.current = projects && new Set(projects.map((project) => project.projectId));
+    onSuccess: (navigation) => {
+      closeDraft();
+      void navigate(navigation);
     },
-    onSuccess: ({ projectId }) => openProject(projectId),
   });
-
-  const knownProjectIds = knownProjectIdsRef.current;
-  const submittedRepository = createProject.isPending && knownProjectIds ? createProject.variables : undefined;
-  const creatingProjectId = submittedRepository
-    ? projects?.find((project) => project.repoFullName === submittedRepository.fullName
-      && project.sandboxStatus === "creating"
-      && !knownProjectIds?.has(project.projectId))?.projectId
-    : undefined;
-  useEffect(() => {
-    if (creatingProjectId) openProject(creatingProjectId);
-  }, [creatingProjectId, openProject]);
 
   const needsGithubApp = Boolean(repository && githubApp && !githubApp.installed);
   const branchesError = branchesQuery.error instanceof Error ? branchesQuery.error.message : undefined;
-  const createError = createProject.error instanceof Error ? createProject.error.message : undefined;
-  const canCreate = Boolean(repository && branch && githubApp?.installed && !createProject.isPending);
+  const startError = startThread.error instanceof Error ? startThread.error.message : undefined;
+  const ready = Boolean(repository && branch && githubApp?.installed && modelProviders.connected);
+  const canSend = ready && prompt.trim().length > 0 && !startThread.isPending;
+
+  const submit = (event?: FormEvent) => {
+    event?.preventDefault();
+    if (canSend) startThread.mutate(prompt.trim());
+  };
+
+  if (startThread.isPending || startThread.isSuccess) {
+    return <ThreadStartPreview prompt={startThread.variables ?? prompt} header={DEFAULT_THREAD_TITLE} />;
+  }
 
   return (
     <NewThreadCanvas
@@ -104,7 +103,7 @@ export function NewRepositoryComposer() {
                 defaultBranch={repository.defaultBranch}
                 isLoading={branchesQuery.isPending}
                 emptyLabel="No branches available"
-                disabled={createProject.isPending}
+                disabled={false}
                 onBranchChange={(next) => setBranchChoice({ repository: repository.fullName, branch: next })}
               />
             </div>
@@ -126,25 +125,29 @@ export function NewRepositoryComposer() {
               </a>
             </div>
           ) : null}
-          {createError ?? branchesError ? (
+          {startError ?? branchesError ? (
             <p role="alert" className="rounded-[var(--radius-lg)] border border-destructive/25 px-3 py-2 text-[13px] text-destructive">
-              {createError ?? branchesError}
+              {startError ?? branchesError}
             </p>
           ) : null}
         </div>
       )}
     >
-      <div className="autopr-chat-composer overflow-hidden rounded-[var(--radius-xl)] border shadow-[0_12px_40px_-24px_rgb(0_0_0/0.45)]">
+      <form onSubmit={submit} className="autopr-chat-composer overflow-hidden rounded-[var(--radius-xl)] border shadow-[0_12px_40px_-24px_rgb(0_0_0/0.45)]">
+        <ModelConnectionNotice issue={repository ? modelProviders.issue : undefined} className="rounded-t-[var(--radius-xl)] border-b-border/40 bg-transparent px-3.5" />
         <div className="px-4 pt-3.5">
           <textarea
             aria-label="Thread prompt"
-            disabled
+            value={prompt}
+            onChange={(event) => setPrompt(event.target.value)}
+            onKeyDown={(event) => {
+              if (event.key === "Enter" && !event.shiftKey) submit(event);
+            }}
+            disabled={!repository}
             rows={2}
-            placeholder={repository
-              ? `Create a Boat sandbox for ${repository.name}, then ask anything…`
-              : "Choose a repository, then ask anything…"}
-            className="w-full resize-none bg-transparent text-[14px] leading-relaxed outline-none placeholder:text-muted-foreground/60 disabled:cursor-not-allowed"
-            style={{ minHeight: "52px" }}
+            placeholder={repository ? `Ask anything about ${repository.name}…` : "Choose a repository, then ask anything…"}
+            className="w-full resize-none bg-transparent text-[14px] leading-relaxed text-foreground outline-none placeholder:text-muted-foreground/60 disabled:cursor-not-allowed"
+            style={{ minHeight: "52px", maxHeight: "200px" }}
           />
         </div>
         <div className="flex items-center justify-end gap-2 px-2 pb-2 pt-1">
@@ -155,16 +158,15 @@ export function NewRepositoryComposer() {
             </span>
           ) : null}
           <button
-            type="button"
-            disabled={!canCreate}
-            onClick={() => createProject.mutate(repository)}
-            className="inline-flex h-8 shrink-0 items-center gap-1.5 rounded-[var(--radius-md)] bg-primary px-3 text-[13px] font-medium text-primary-foreground transition-opacity hover:opacity-90 disabled:cursor-not-allowed disabled:opacity-30"
+            type="submit"
+            aria-label="Start thread"
+            disabled={!canSend}
+            className="inline-flex size-8 shrink-0 items-center justify-center rounded-[var(--radius-md)] bg-primary text-primary-foreground transition-opacity hover:opacity-90 disabled:cursor-not-allowed disabled:opacity-30"
           >
-            {createProject.isPending ? <Loader2 className="size-3.5 animate-spin" aria-hidden="true" /> : null}
-            {createProject.isPending ? "Creating sandbox…" : "Create sandbox"}
+            <ArrowUp className="size-4" aria-hidden="true" />
           </button>
         </div>
-      </div>
+      </form>
     </NewThreadCanvas>
   );
 }

@@ -12,7 +12,6 @@ import { Clock, Context, Effect, Layer, Schema } from "effect";
 
 import { internal } from "../_generated/api";
 import type { Doc } from "../_generated/dataModel";
-import { readySandboxId } from "../projects";
 import { type ActionContext, runMutation, runQuery } from "./action";
 import { ClientError, convexRule, type ConvexFailure, errorMessage, thrownMessage } from "./errors";
 import {
@@ -25,18 +24,15 @@ import {
 import { sandboxCommandText } from "./sandboxCommandOutput";
 import { SandboxEnvironmentUpdates } from "./sandboxEnvironmentUpdates";
 import { autoprSandboxLabels } from "./sandboxIdentity";
-import { requireThreadMachineAvailable, threadOwnsMachine } from "./threadMachine";
+import { requireThreadMachineAvailable } from "./threadMachine";
 import {
   assessWorktreeCleanup,
   createThreadFeatureBranch,
   readyThreadWorktree,
   resolveThreadBaseBranch,
-  resolveThreadWorkspaceMode,
-  type ThreadWorkspaceMode,
-  workspaceModeValidator,
 } from "./threadWorktree";
 
-export interface ThreadWorktreeResult {
+export interface ThreadWorkspaceResult {
   baseBranch: string;
   featureBranch: string;
   worktreePath: string;
@@ -44,12 +40,7 @@ export interface ThreadWorktreeResult {
   upstreamBranch?: string;
 }
 
-export interface ThreadWorkspaceResult extends ThreadWorktreeResult {
-  workspaceMode: ThreadWorkspaceMode;
-}
-
 export const threadWorkspaceValidator = v.object({
-  workspaceMode: workspaceModeValidator,
   baseBranch: v.string(),
   featureBranch: v.string(),
   worktreePath: v.string(),
@@ -124,36 +115,26 @@ export class ThreadWorkspaces extends Context.Service<ThreadWorkspaces, {
       return { sandboxId: handle.id };
     });
 
-    const syncEnvironment = (project: Doc<"projects">, machine: ProjectSandbox) => {
-      const projectSandboxId = project.sandboxId;
-      if (!projectSandboxId) return Effect.void;
-      const revision = project.sandboxEnvironmentRevision ?? 0;
-      return Effect.flatMap(connect(machine), (session) =>
-        environment.sync(
-          projectSandboxId,
-          { ...session, workDir: SANDBOX_HOME },
-          revision,
-          (project.sandboxEnvironmentVariables ?? []).map((variable) => variable.envName),
-        ));
-    };
+    const syncEnvironment = (key: ThreadKey, machine: ProjectSandbox) =>
+      Effect.flatMap(connect(machine), (session) =>
+        environment.sync(key.authorId, key.projectId, { ...session, workDir: SANDBOX_HOME }));
 
     const provision = Effect.fn("ThreadWorkspaces.provision")(function* (key: ThreadKey) {
       const { project, thread } = yield* worktreeContext(key);
       yield* convexRule(() => requireThreadMachineAvailable(thread));
-      if (!threadOwnsMachine(thread)) return yield* new ClientError({ code: "THREAD_WORKTREE_NOT_ENABLED" });
+      if (thread.parentThreadId) return yield* new ClientError({ code: "THREAD_WORKTREE_NOT_ENABLED" });
       const ready = readyThreadWorktree(thread);
       if (ready) {
         if (thread.sandboxId) {
-          yield* syncEnvironment(project, { sandboxId: thread.sandboxId });
+          yield* syncEnvironment(key, { sandboxId: thread.sandboxId });
         }
-        return { status: "ready", workspace: { workspaceMode: "worktree", ...ready } } satisfies ThreadMachineProvision;
+        return { status: "ready", workspace: ready } satisfies ThreadMachineProvision;
       }
 
-      yield* convexRule(() => readySandboxId(project));
       const worktreePath = yield* repositoryPath(project);
       const baseBranch = resolveThreadBaseBranch(thread, project);
       if (!baseBranch) return yield* new ClientError({ code: "THREAD_BASE_BRANCH_UNKNOWN" });
-      const featureBranch = thread.featureBranch ?? createThreadFeatureBranch(thread.title, thread.threadId);
+      const featureBranch = thread.featureBranch ?? thread.pullRequestBranch ?? createThreadFeatureBranch(thread.title, thread.threadId);
 
       const attemptId = `machine:${(yield* Clock.currentTimeMillis).toString(36)}:${crypto.randomUUID()}`;
       const reservation = yield* runMutation(internal.threads.reserveWorktreeInternal, {
@@ -167,8 +148,8 @@ export class ThreadWorkspaces extends Context.Service<ThreadWorkspaces, {
         const latest = yield* worktreeContext(key);
         const current = readyThreadWorktree(latest.thread);
         if (current && latest.thread.sandboxId) {
-          yield* syncEnvironment(latest.project, { sandboxId: latest.thread.sandboxId });
-          return { status: "ready", workspace: { workspaceMode: "worktree", ...current } } satisfies ThreadMachineProvision;
+          yield* syncEnvironment(key, { sandboxId: latest.thread.sandboxId });
+          return { status: "ready", workspace: current } satisfies ThreadMachineProvision;
         }
       }
       if (!reservation.acquired) return { status: "provisioning" } satisfies ThreadMachineProvision;
@@ -189,7 +170,7 @@ export class ThreadWorkspaces extends Context.Service<ThreadWorkspaces, {
             )),
           );
         }
-        yield* syncEnvironment(project, machine);
+        yield* syncEnvironment(key, machine);
         return machine;
       }).pipe(
         Effect.map((machine): ThreadMachineProvision => ({ status: "claimed", attemptId, ...machine, worktreePath, baseBranch, featureBranch })),
@@ -208,53 +189,30 @@ export class ThreadWorkspaces extends Context.Service<ThreadWorkspaces, {
       );
     });
 
-    const resolve = Effect.fn("ThreadWorkspaces.resolve")(function* (key: ThreadKey) {
-      const { project, thread } = yield* worktreeContext(key);
-      const workspaceMode = resolveThreadWorkspaceMode(thread);
-      if (workspaceMode === "worktree") {
-        const ready = readyThreadWorktree(thread);
-        if (!ready) return yield* notReady;
-        return { workspaceMode, ...ready } satisfies ThreadWorkspaceResult;
-      }
+    const machineContext = Effect.fnUntraced(function* (key: ThreadKey) {
+      const context = yield* worktreeContext(key);
+      const { parentThreadId } = context.thread;
+      return parentThreadId ? yield* worktreeContext({ ...key, threadId: parentThreadId }) : context;
+    });
 
-      const target = yield* convexRule((): ProjectSandbox => ({ sandboxId: readySandboxId(project) }));
-      const repository = shellQuote(yield* repositoryPath(project));
-      const session = yield* connect(target);
-      const featureBranch = sandboxCommandText(yield* runGit(session, `git -C ${repository} branch --show-current`));
-      if (!featureBranch) {
-        return yield* new ClientError({
-          code: "PROJECT_CHECKOUT_DETACHED",
-          message: "The project checkout is detached. Check out a branch before running this thread.",
-        });
-      }
-      const headSha = sandboxCommandText(yield* runGit(session, `git -C ${repository} rev-parse HEAD`));
-      const upstream = yield* runGit(
-        session,
-        `git -C ${repository} rev-parse --abbrev-ref --symbolic-full-name '@{upstream}'`,
-        { allowFailure: true },
-      );
-      return {
-        workspaceMode,
-        baseBranch: project.defaultBranch ?? thread.baseBranch ?? featureBranch,
-        featureBranch,
-        worktreePath: yield* repositoryPath(project),
-        headSha,
-        upstreamBranch: upstream.exitCode === 0 ? sandboxCommandText(upstream) || undefined : undefined,
-      } satisfies ThreadWorkspaceResult;
+    const resolve = Effect.fn("ThreadWorkspaces.resolve")(function* (key: ThreadKey) {
+      const { thread } = yield* machineContext(key);
+      const ready = readyThreadWorktree(thread);
+      if (!ready) return yield* notReady;
+      return ready satisfies ThreadWorkspaceResult;
     });
 
     const terminalDirectory = Effect.fn("ThreadWorkspaces.terminalDirectory")(function* (key: ThreadKey) {
-      const { project, thread } = yield* worktreeContext(key);
-      if (!threadOwnsMachine(thread)) return yield* repositoryPath(project);
+      const { thread } = yield* machineContext(key);
       const ready = readyThreadWorktree(thread);
       if (!ready || !thread.sandboxId) return yield* notReady;
-      yield* syncEnvironment(project, { sandboxId: thread.sandboxId });
+      yield* syncEnvironment(key, { sandboxId: thread.sandboxId });
       return ready.worktreePath;
     });
 
     const cleanup = Effect.fn("ThreadWorkspaces.cleanup")(function* (key: ThreadKey) {
       const { project, thread } = yield* worktreeContext(key);
-      if (!threadOwnsMachine(thread)) return { removed: false, branchPreserved: true };
+      if (thread.parentThreadId) return { removed: false, branchPreserved: true };
       const target = thread.sandboxId ? { sandboxId: thread.sandboxId } : undefined;
       const claim = { threadId: key.threadId, sandboxId: thread.sandboxId, attemptId: crypto.randomUUID() };
       if (!(yield* runMutation(internal.threads.claimThreadMachineDeletionInternal, { ...claim, worktreeStatus: thread.worktreeStatus }))) {

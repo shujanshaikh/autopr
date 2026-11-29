@@ -2,11 +2,10 @@ import { createFileRoute } from "@tanstack/react-router";
 import { api } from "@autopr/backend/convex/_generated/api";
 import { Effect, Schema } from "effect";
 
-import { ApiError, decodeBody, readySandbox, runRoute } from "#/lib/api-route-server";
+import { ApiError, decodeBody, runRoute } from "#/lib/api-route-server";
 import { ConvexServer } from "#/lib/convex-server";
 import { GithubApi } from "#/lib/github-api";
-import { currentUserGithubToken, GithubApp, safeErrorMessage } from "#/lib/github-oauth-server";
-import { createProjectSandbox, switchProjectBranch } from "#/lib/sandbox-git-server";
+import { currentUserGithubToken, GithubApp } from "#/lib/github-oauth-server";
 
 const CreateProjectRequest = Schema.Struct({
   repository: Schema.Struct({
@@ -39,10 +38,9 @@ const createProject = Effect.gen(function* () {
   if (!branches.some((entry) => entry.name === branch)) {
     return yield* new ApiError({ status: 404, code: "BRANCH_NOT_FOUND", message: "That branch no longer exists on GitHub." });
   }
-  const repositoryToken = yield* GithubApp.use((app) => app.repositoryToken(verifiedRepo.owner, verifiedRepo.name));
+  yield* GithubApp.use((app) => app.repositoryToken(verifiedRepo.owner, verifiedRepo.name));
 
-  const convex = yield* ConvexServer;
-  const project = yield* convex.mutation(api.projects.ensureForGithubSelection, {
+  const project = yield* ConvexServer.use((convex) => convex.mutation(api.projects.ensureForGithubSelection, {
     githubRepositoryId: verifiedRepo.id,
     githubUrl: verifiedRepo.htmlUrl,
     cloneUrl: verifiedRepo.cloneUrl,
@@ -51,48 +49,8 @@ const createProject = Effect.gen(function* () {
     repoName: verifiedRepo.name,
     defaultBranch: verifiedRepo.defaultBranch,
     repoBranch: branch,
-  });
-
-  if (!project.created) {
-    const existing = project.sandboxStatus === "ready" && project.sandboxId
-      ? yield* convex.query(api.projects.get, { projectId: project.projectId })
-      : null;
-    if (existing) {
-      const switched = yield* Effect.result(Effect.gen(function* () {
-        const sandbox = yield* readySandbox(existing);
-        yield* switchProjectBranch({ project: { ...existing, ...sandbox }, branch, githubToken: repositoryToken });
-      }));
-      if (switched._tag === "Failure") {
-        const message = safeErrorMessage(switched.failure, "Could not switch the existing project branch.");
-        return Response.json({ projectId: project.projectId, reused: true, sandboxStatus: "failed", error: message }, { status: 409 });
-      }
-    }
-
-    return Response.json({ projectId: project.projectId, reused: true, sandboxStatus: project.sandboxStatus });
-  }
-
-  const provisioned = yield* Effect.result(Effect.gen(function* () {
-    const sandbox = yield* createProjectSandbox({
-      projectId: project.projectId,
-      cloneUrl: verifiedRepo.cloneUrl,
-      githubToken: repositoryToken,
-      branch,
-      repoName: verifiedRepo.name,
-    });
-    yield* convex.action(api.projectActions.bindProvisionedSandbox, { projectId: project.projectId, sandboxId: sandbox.sandboxId });
   }));
-  if (provisioned._tag === "Failure") {
-    const message = safeErrorMessage(provisioned.failure, "Could not create or clone the sandbox.");
-    yield* convex.mutation(api.projects.markSandboxFailed, { projectId: project.projectId, sandboxError: message });
-    return Response.json({
-      projectId: project.projectId,
-      reused: false,
-      sandboxStatus: "failed",
-      error: `Could not create or clone the sandbox: ${message}`,
-    }, { status: 500 });
-  }
-
-  return Response.json({ projectId: project.projectId, reused: false, sandboxStatus: "ready" });
+  return Response.json({ projectId: project.projectId });
 });
 
 export const Route = createFileRoute("/api/projects/from-github")({

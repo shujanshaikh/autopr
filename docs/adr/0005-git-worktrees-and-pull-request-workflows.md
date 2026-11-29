@@ -4,15 +4,14 @@
 
 ## Context
 
-Each thread operates either in an isolated Git worktree on a feature branch or in the project's shared checkout. Multiple background jobs (auto-titling, branch renaming, phased commit/push/PR workflows, status polls) touch Git and GitHub concurrently and must never lose local commits, leak GitHub tokens, or display misleading diffs.
+Each thread works on its own machine on a feature branch. Multiple background jobs (auto-titling, branch renaming, phased commit/push/PR workflows, status polls) touch Git and GitHub concurrently and must never lose local commits, leak GitHub tokens, or display misleading diffs.
 
 ## Decisions
 
-### 1. Worktree vs shared-checkout thread modes
-- **Legacy mode inference:** When `thread.workspaceMode` is unset on historical threads, infer `"worktree"` if `featureBranch` or `worktreePath` is populated, else `"checkout"` (`packages/backend/convex/lib/threadWorktree.ts`).
-- **Live resolution for checkout mode:** Checkout-mode threads can change branches directly in a terminal, so `persistedThreadWorkspace` returns `null` (forcing live inspection) and `baseBranch` defaults to `project.defaultBranch` rather than the branch active when the thread started (`apps/web/src/lib/api-route-server.ts`, `packages/backend/convex/lib/threadWorkspaces.ts`).
+### 1. One machine and feature branch per thread
+- **No shared checkout:** The shared-checkout mode is gone. `workspaceMode` stays on old rows only; every thread, old or new, resolves through `readyThreadWorktree`.
 - **Ready coordinates:** An own-machine thread is ready only when `worktreeStatus === "ready"` and it has a machine, `baseBranch`, `featureBranch`, `worktreePath` and `headSha` (`readyThreadWorktree`). Web read paths use the same rule; a Git status read for a thread whose machine is not ready returns empty status.
-- **Own machine instead of a linked worktree:** An own-machine thread works in its machine's main checkout on the feature branch (ADR 0001 §9), so `worktreePath` is the repository path. There are no linked worktrees.
+- **Own machine instead of a linked worktree:** An own-machine thread works in its machine's main checkout on the feature branch (ADR 0001 §7), so `worktreePath` is the repository path. There are no linked worktrees.
 - **Feature-branch preservation & collision safety:** Deleting a thread machine also deletes its local branch (`branchPreserved: false`), so Autopr requires a clean checkout and checks that remote-tracking refs contain every commit reachable from its HEAD. Generated branch names on a thread machine keep the thread's suffix. Generated branch collision checks normalize to lowercase for cross-filesystem Git ref safety.
 
 ### 2. Sandbox Git execution and credential isolation

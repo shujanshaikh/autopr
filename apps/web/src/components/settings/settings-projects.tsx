@@ -1,32 +1,8 @@
-import type { Doc } from "@autopr/backend/convex/_generated/dataModel";
 import { projectCheckedOutBranch } from "@autopr/backend/convex/lib/threadWorktree";
 import { Link } from "@tanstack/react-router";
 import { GitBranch, Loader2 } from "lucide-react";
-import { cn } from "@autopr/ui/lib/utils";
 import { formatRelativeTime } from "@autopr/shared/relative-time";
 import type { WorkspaceProject } from "#/components/workspace-sidebar";
-
-function statusStyles(status: Doc<"projects">["sandboxStatus"]) {
-  if (status === "ready") {
-    return {
-      label: "text-emerald-600 dark:text-emerald-400",
-      dot: "bg-emerald-500",
-      border: "border-l-primary/40",
-    };
-  }
-  if (status === "failed") {
-    return {
-      label: "text-destructive",
-      dot: "bg-destructive",
-      border: "border-l-destructive/40",
-    };
-  }
-  return {
-    label: "text-muted-foreground",
-    dot: "bg-muted-foreground/60",
-    border: "border-l-border",
-  };
-}
 
 interface SettingsProjectsProps {
   projects: WorkspaceProject[] | undefined;
@@ -85,7 +61,6 @@ export function SettingsProjects({ projects }: SettingsProjectsProps) {
 function ProjectRow({ project }: { project: WorkspaceProject }) {
   const { owner, name } = projectParts(project.repoFullName);
   const branch = projectCheckedOutBranch(project) ?? "main";
-  const styles = statusStyles(project.sandboxStatus);
 
   return (
     <Link
@@ -114,10 +89,6 @@ function ProjectRow({ project }: { project: WorkspaceProject }) {
         <span className="truncate font-mono text-[11px]">{branch}</span>
       </div>
       <div className="min-w-0 flex items-center justify-start gap-2 min-[420px]:justify-end">
-        <span className={cn("inline-flex max-w-28 items-center gap-1.5 truncate text-xs capitalize", styles.label)}>
-          <span className={cn("size-1.5 shrink-0 rounded-full", styles.dot)} aria-hidden="true" />
-          {project.sandboxStatus}
-        </span>
         <span className="hidden text-[11px] tabular-nums text-muted-foreground/60 sm:inline">
           {formatRelativeTime(project.lastOpenedAt ?? project.updatedAt)}
         </span>

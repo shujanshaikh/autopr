@@ -3,7 +3,7 @@ import { describe, expect, it } from "vite-plus/test";
 import { hashAgentPersistenceToken } from "./lib/agentPersistence";
 import { fakeDb, handlerOf } from "./lib/fakeDb.test-helper";
 import { AUTOPR_SERVER_ISSUER, AUTOPR_SERVER_SUBJECT } from "./lib/serverIdentity";
-import { THREAD_MACHINE_IDLE_DELETE_MS, threadMachineContext, threadSandboxTarget } from "./lib/threadMachine";
+import { THREAD_MACHINE_IDLE_DELETE_MS } from "./lib/threadMachine";
 import { getDesktopSandboxInternal, recordSetupSnapshot, touchSandboxForPreviewInternal, updateSandboxRuntimeStatusInternal } from "./projects";
 import {
   beginGitMutation,
@@ -43,23 +43,22 @@ async function context(threads: Array<Record<string, unknown>> = [machineThread]
 }
 
 describe("thread machine resolution", () => {
-  it("sends a machine thread to its own machine and a shared thread to the project machine", () => {
-    expect(threadSandboxTarget(project as never, machineThread)).toEqual({ sandboxId: "machine-1" });
-    expect(threadSandboxTarget(project as never, { workspaceMode: "worktree" })).toBeUndefined();
-    expect(threadSandboxTarget(project as never, { workspaceMode: "checkout" })).toEqual({ sandboxId: "base-1" });
-  });
-
-  it("tells the agent whether it shares the machine", () => {
-    expect(threadMachineContext({ workspaceMode: "worktree" })).toContain("its own VM");
-    expect(threadMachineContext({ workspaceMode: "checkout" })).toContain("other shared-machine threads");
-  });
-
   it("points desktop, terminal, recording and status lookups at the thread machine, never the project's", async () => {
-    const { ctx } = await context([machineThread, { ...machineThread, threadId: "thread-2", sandboxId: undefined, worktreeStatus: "pending" }]);
-    const lookup = (threadId?: string) => handlerOf(getDesktopSandboxInternal)(ctx, { authorId: "owner", projectId: "project-1", threadId });
+    const { ctx, thread } = await context([
+      machineThread,
+      { ...machineThread, threadId: "thread-2", sandboxId: undefined, worktreeStatus: "pending" },
+      { ...machineThread, threadId: "side-1", parentThreadId: "thread-1", sandboxId: undefined, worktreeStatus: undefined },
+    ]);
+    const lookup = (threadId: string) => handlerOf(getDesktopSandboxInternal)(ctx, { authorId: "owner", projectId: "project-1", threadId });
     expect(await lookup("thread-1")).toMatchObject({ sandboxId: "machine-1", sandboxRuntimeStatus: "stopped" });
-    expect(await lookup()).toMatchObject({ sandboxId: "base-1" });
+    expect(await lookup("side-1")).toMatchObject({ sandboxId: "machine-1" });
     await expect(lookup("thread-2")).rejects.toMatchObject({ data: { code: "THREAD_MACHINE_NOT_READY" } });
+
+    await handlerOf(updateSandboxRuntimeStatusInternal)(ctx, {
+      authorId: "owner", projectId: "project-1", threadId: "side-1", sandboxRuntimeStatus: "started",
+    });
+    expect(thread(0)).toMatchObject({ sandboxRuntimeStatus: "started" });
+    expect(thread(2)).toMatchObject({ sandboxRuntimeStatus: "stopped" });
   });
 });
 
