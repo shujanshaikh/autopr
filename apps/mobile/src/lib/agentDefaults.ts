@@ -15,7 +15,7 @@ export function resolveAgentDefaults({ savedModel, modelChoice, reasoningChoice,
 }) {
   const provider = !modelChoice || modelChoice === savedModel?.modelId
     ? savedModel?.provider ?? "openai-codex" : "openai-codex";
-  const model = provider === "xai" ? savedModel?.modelId
+  const model = provider !== "openai-codex" ? savedModel?.modelId
     : selectCodexModel(codexModels, modelChoice ?? savedModel?.modelId);
   const requestedReasoning = reasoningChoice ?? (model === savedModel?.modelId ? savedModel?.reasoningEffort : undefined);
   const selection = model ? { provider, modelId: model } : undefined;

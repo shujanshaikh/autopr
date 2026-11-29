@@ -1,12 +1,13 @@
 import { v, type Infer } from "convex/values";
 
+import { CLAUDE_REASONING_EFFORTS } from "./claudeModels";
 import { getCodexReasoningEfforts, REASONING_EFFORTS, type CodexReasoningEffort } from "./codexModels";
 import { getGrokReasoningEfforts } from "./grokModels";
 import { workspaceModeValidator } from "./threadWorktree";
 
 export const reasoningEffortValidator = v.union(...REASONING_EFFORTS.map((effort) => v.literal(effort)));
 
-export const AGENT_PROVIDERS = ["openai-codex", "xai"] as const;
+export const AGENT_PROVIDERS = ["openai-codex", "xai", "anthropic"] as const;
 
 export type AgentProvider = (typeof AGENT_PROVIDERS)[number];
 
@@ -45,6 +46,7 @@ export const DEFAULT_PROJECT_SETTINGS: ProjectSettings = {
 
 export function getProjectReasoningEfforts(model: ProjectSettings["model"]): readonly CodexReasoningEffort[] {
   if (!model) return [];
+  if (model.provider === "anthropic") return CLAUDE_REASONING_EFFORTS;
   return model.provider === "openai-codex"
     ? getCodexReasoningEfforts(model.modelId.toLowerCase())
     : getGrokReasoningEfforts(model.modelId);

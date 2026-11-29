@@ -3,6 +3,7 @@ import type { ModelMessage } from "ai";
 import { Schema } from "effect";
 import { AGENT_PROVIDERS } from "@autopr/backend/convex/lib/projectSettings";
 import type { Doc } from "@autopr/backend/convex/_generated/dataModel";
+import type { ClaudeReasoningEffort } from "@autopr/backend/convex/lib/claudeModels";
 import type { CodexReasoningEffort } from "@autopr/backend/convex/lib/codexModels";
 import type { GrokReasoningEffort } from "@autopr/backend/convex/lib/grokModels";
 
@@ -57,9 +58,18 @@ export interface GrokAgentModelOptions<TTaskId extends AgentTaskId = AgentTaskId
   credentialsGrantContext: AgentGrantContext<TTaskId>;
 }
 
+export interface AnthropicAgentModelOptions<TTaskId extends AgentTaskId = AgentTaskId> {
+  provider: "anthropic";
+  modelId: string;
+  reasoningEffort: ClaudeReasoningEffort;
+  promptCacheKey?: string;
+  credentialsGrantContext: AgentGrantContext<TTaskId>;
+}
+
 export type AgentModelOptions<TTaskId extends AgentTaskId = AgentTaskId> =
   | CodexAgentModelOptions<TTaskId>
-  | GrokAgentModelOptions<TTaskId>;
+  | GrokAgentModelOptions<TTaskId>
+  | AnthropicAgentModelOptions<TTaskId>;
 
 export interface PilotRunContext {
   role: PilotRole;

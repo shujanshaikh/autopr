@@ -2,6 +2,7 @@ import { describe, expect, it } from "vite-plus/test";
 
 import {
   agentModelKey,
+  formatAgentModelLabel,
   getAgentModelOptions,
   getAgentContextLimit,
   selectAgentReasoningEffort,
@@ -62,5 +63,17 @@ describe("agent model selection", () => {
     expect(getAgentContextLimit({ provider: "xai", modelId: "grok-4.3" })).toBe(1_000_000);
     expect(getAgentContextLimit({ provider: "xai", modelId: "grok-build-0.1" })).toBe(256_000);
     expect(getAgentContextLimit({ provider: "xai", modelId: "grok-4" })).toBe(256_000);
+  });
+
+  it("offers API-key Claude models with Opus 5.5 as the default at high effort", () => {
+    const claude = getAgentModelOptions({ claudeModels: ["claude-sonnet-5-5", "claude-opus-5-5"] });
+    expect(claude.map((option) => option.label)).toEqual(["Claude Sonnet 5.5", "Claude Opus 5.5"]);
+    expect(selectAgentModel(claude)).toEqual({ provider: "anthropic", modelId: "claude-opus-5-5" });
+    const selection = { provider: "anthropic" as const, modelId: "claude-fable-5-2" };
+    expect(formatAgentModelLabel(selection)).toBe("Claude Fable 5.2");
+    expect(getAgentContextLimit(selection)).toBe(1_000_000);
+    expect(getProjectReasoningEfforts(selection)).toEqual(["low", "medium", "high", "xhigh", "max"]);
+    expect(selectAgentReasoningEffort(selection, undefined)).toBe("high");
+    expect(selectAgentReasoningEffort(selection, "ultra")).toBe("max");
   });
 });

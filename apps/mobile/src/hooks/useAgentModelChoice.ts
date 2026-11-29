@@ -20,9 +20,14 @@ export function useAgentModelChoice(savedModel: ProjectSettings["model"]) {
     enabled: defaults.provider === "xai",
     staleTime: 60_000,
   });
+  const anthropic = useWebQuery(["anthropic", "status"], "/api/anthropic/status", ProviderStatus, {
+    enabled: defaults.provider === "anthropic",
+    staleTime: 60_000,
+  });
+  const connected = { "openai-codex": codex, xai: grok, anthropic }[defaults.provider].data?.connected;
   return {
     ...defaults,
-    connected: defaults.provider === "xai" ? grok.data?.connected : codex.data?.connected,
+    connected,
     setModelChoice,
     setReasoningChoice,
   };

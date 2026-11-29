@@ -15,6 +15,7 @@ import { cn } from "@autopr/ui/lib/utils";
 import { ChevronDown, Plus, Star } from "lucide-react";
 import { useRef, useState, type KeyboardEvent } from "react";
 
+import { ClaudeLogo } from "#/components/icons/claude-logo";
 import { OpenAILogo } from "#/components/icons/openai-logo";
 import { GrokLogo } from "#/components/icons/grok-logo";
 import { useFavoriteModels } from "#/lib/favorite-models";
@@ -37,6 +38,10 @@ const PROVIDER_DETAILS = {
   xai: {
     label: "SuperGrok",
     shortLabel: "Grok",
+  },
+  anthropic: {
+    label: "Anthropic API",
+    shortLabel: "Claude",
   },
 } satisfies Record<AgentProvider, { label: string; shortLabel: string }>;
 
@@ -386,6 +391,7 @@ function ProviderLogo({
   className?: string;
 }) {
   if (provider === "xai") return <GrokLogo className={className} />;
+  if (provider === "anthropic") return <ClaudeLogo className={className} />;
   return <OpenAILogo className={className} />;
 }
 

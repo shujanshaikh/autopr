@@ -20,6 +20,7 @@ import {
   type StoredMessageRow,
 } from "#/lib/chat-messages";
 import { isAgentReasoningEffortSupported } from "@autopr/backend/convex/lib/agentModels";
+import { CLAUDE_REASONING_EFFORTS } from "@autopr/backend/convex/lib/claudeModels";
 import { REASONING_EFFORTS } from "@autopr/backend/convex/lib/codexModels";
 import { GROK_REASONING_EFFORTS } from "@autopr/backend/convex/lib/grokModels";
 import {
@@ -122,6 +123,17 @@ const agentChatClientDataSchema = z.object({
           message: `${model.reasoningEffort} reasoning is not supported by ${model.modelId}.`,
         });
       }
+    }),
+    z.object({
+      provider: z.literal("anthropic"),
+      modelId: z.string().min(1),
+      reasoningEffort: z.enum(CLAUDE_REASONING_EFFORTS),
+      promptCacheKey: z.string().min(1).optional(),
+      credentialsGrantContext: z.object({
+        userId: z.string().min(1),
+        taskId: z.literal(AGENT_CHAT_TASK_ID),
+        contextId: z.string().min(1),
+      }),
     }),
   ]),
 }) satisfies z.ZodType<AgentChatClientData>;

@@ -1,3 +1,4 @@
+import { CLAUDE_CONTEXT_LIMIT, formatClaudeModelLabel, selectClaudeModel } from "./claudeModels";
 import {
   DEFAULT_CODEX_REASONING_EFFORT,
   formatCodexModelLabel,
@@ -31,10 +32,12 @@ export function agentModelKey(selection: AgentModelSelection) {
 export function getAgentModelOptions(options: {
   codexModels?: readonly string[];
   grokModels?: readonly string[];
+  claudeModels?: readonly string[];
 }) {
   return [
     ...normalizeCodexModelList(options.codexModels).map((modelId) => modelOption("openai-codex", modelId)),
     ...normalizeGrokModelList(options.grokModels).map((modelId) => modelOption("xai", modelId)),
+    ...(options.claudeModels ?? []).map((modelId) => modelOption("anthropic", modelId)),
   ];
 }
 
@@ -53,7 +56,7 @@ export function selectAgentModel(
   }
 
   const codexDefault = selectProviderModel(options, "openai-codex");
-  return codexDefault ?? selectProviderModel(options, "xai");
+  return codexDefault ?? selectProviderModel(options, "xai") ?? selectProviderModel(options, "anthropic");
 }
 
 export function selectAgentReasoningEffort(
@@ -63,7 +66,7 @@ export function selectAgentReasoningEffort(
   const efforts = getProjectReasoningEfforts(selection);
   const effort = replaceLegacyUltra(requested);
   if (isAgentReasoningEffortSupported(selection, effort)) return effort;
-  if (selection?.provider === "xai" && efforts.includes("high")) return "high";
+  if (selection && selection.provider !== "openai-codex" && efforts.includes("high")) return "high";
   return efforts.includes(DEFAULT_CODEX_REASONING_EFFORT) ? DEFAULT_CODEX_REASONING_EFFORT : efforts[0];
 }
 
@@ -77,6 +80,7 @@ export function isAgentReasoningEffortSupported(
 
 export function getAgentContextLimit(selection: AgentModelSelection | undefined) {
   if (!selection) return 128_000;
+  if (selection.provider === "anthropic") return CLAUDE_CONTEXT_LIMIT;
   return selection.provider === "openai-codex"
     ? getCodexContextLimit(selection.modelId)
     : getGrokContextLimit(selection.modelId);
@@ -84,6 +88,7 @@ export function getAgentContextLimit(selection: AgentModelSelection | undefined)
 
 export function formatAgentModelLabel(selection: AgentModelSelection | undefined) {
   if (!selection) return "Auto model";
+  if (selection.provider === "anthropic") return formatClaudeModelLabel(selection.modelId);
   return selection.provider === "openai-codex"
     ? formatCodexModelLabel(selection.modelId)
     : formatGrokModelLabel(selection.modelId);
@@ -102,6 +107,8 @@ function selectProviderModel(options: readonly AgentModelOption[], provider: Age
   const providerOptions = options.filter((option) => option.provider === provider);
   if (providerOptions.length === 0) return undefined;
   const modelIds = providerOptions.map((option) => option.modelId);
-  const selectedModel = provider === "openai-codex" ? selectCodexModel(modelIds) : selectGrokModel(modelIds);
+  const selectedModel = provider === "openai-codex"
+    ? selectCodexModel(modelIds)
+    : provider === "xai" ? selectGrokModel(modelIds) : selectClaudeModel(modelIds);
   return selectedModel ? { provider, modelId: selectedModel } : undefined;
 }

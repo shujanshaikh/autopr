@@ -17,6 +17,7 @@ import { Route as SettingsRouteImport } from './routes/settings'
 import { Route as SignUpRouteImport } from './routes/sign-up'
 import { Route as ProjectProjectIdRouteRouteImport } from './routes/project/$projectId/route'
 import { Route as SettingsSectionRouteImport } from './routes/settings.$section'
+import { Route as ApiAnthropicStatusRouteImport } from './routes/api/anthropic/status'
 import { Route as ApiAuthSignInRouteImport } from './routes/api/auth/sign-in'
 import { Route as ApiChatgptLwcRouteImport } from './routes/api/chatgpt/$lwc'
 import { Route as ApiCodexDisconnectRouteImport } from './routes/api/codex/disconnect'
@@ -81,6 +82,11 @@ const SettingsSectionRoute = SettingsSectionRouteImport.update({
   id: '/$section',
   path: '/$section',
   getParentRoute: () => SettingsRoute,
+} as any)
+const ApiAnthropicStatusRoute = ApiAnthropicStatusRouteImport.update({
+  id: '/api/anthropic/status',
+  path: '/api/anthropic/status',
+  getParentRoute: () => rootRouteImport,
 } as any)
 const ApiAuthSignInRoute = ApiAuthSignInRouteImport.update({
   id: '/api/auth/sign-in',
@@ -220,6 +226,7 @@ export interface FileRoutesByFullPath {
   '/sign-up': typeof SignUpRoute
   '/project/$projectId': typeof ProjectProjectIdRouteRouteWithChildren
   '/settings/$section': typeof SettingsSectionRoute
+  '/api/anthropic/status': typeof ApiAnthropicStatusRoute
   '/api/auth/sign-in': typeof ApiAuthSignInRoute
   '/api/chatgpt/$lwc': typeof ApiChatgptLwcRoute
   '/api/codex/disconnect': typeof ApiCodexDisconnectRoute
@@ -253,6 +260,7 @@ export interface FileRoutesByTo {
   '/settings': typeof SettingsRouteWithChildren
   '/sign-up': typeof SignUpRoute
   '/settings/$section': typeof SettingsSectionRoute
+  '/api/anthropic/status': typeof ApiAnthropicStatusRoute
   '/api/auth/sign-in': typeof ApiAuthSignInRoute
   '/api/chatgpt/$lwc': typeof ApiChatgptLwcRoute
   '/api/codex/disconnect': typeof ApiCodexDisconnectRoute
@@ -288,6 +296,7 @@ export interface FileRoutesById {
   '/sign-up': typeof SignUpRoute
   '/project/$projectId': typeof ProjectProjectIdRouteRouteWithChildren
   '/settings/$section': typeof SettingsSectionRoute
+  '/api/anthropic/status': typeof ApiAnthropicStatusRoute
   '/api/auth/sign-in': typeof ApiAuthSignInRoute
   '/api/chatgpt/$lwc': typeof ApiChatgptLwcRoute
   '/api/codex/disconnect': typeof ApiCodexDisconnectRoute
@@ -324,6 +333,7 @@ export interface FileRouteTypes {
     | '/sign-up'
     | '/project/$projectId'
     | '/settings/$section'
+    | '/api/anthropic/status'
     | '/api/auth/sign-in'
     | '/api/chatgpt/$lwc'
     | '/api/codex/disconnect'
@@ -357,6 +367,7 @@ export interface FileRouteTypes {
     | '/settings'
     | '/sign-up'
     | '/settings/$section'
+    | '/api/anthropic/status'
     | '/api/auth/sign-in'
     | '/api/chatgpt/$lwc'
     | '/api/codex/disconnect'
@@ -391,6 +402,7 @@ export interface FileRouteTypes {
     | '/sign-up'
     | '/project/$projectId'
     | '/settings/$section'
+    | '/api/anthropic/status'
     | '/api/auth/sign-in'
     | '/api/chatgpt/$lwc'
     | '/api/codex/disconnect'
@@ -425,6 +437,7 @@ export interface RootRouteChildren {
   SettingsRoute: typeof SettingsRouteWithChildren
   SignUpRoute: typeof SignUpRoute
   ProjectProjectIdRouteRoute: typeof ProjectProjectIdRouteRouteWithChildren
+  ApiAnthropicStatusRoute: typeof ApiAnthropicStatusRoute
   ApiAuthSignInRoute: typeof ApiAuthSignInRoute
   ApiChatgptLwcRoute: typeof ApiChatgptLwcRoute
   ApiCodexDisconnectRoute: typeof ApiCodexDisconnectRoute
@@ -500,6 +513,13 @@ declare module '@tanstack/react-router' {
       fullPath: '/settings/$section'
       preLoaderRoute: typeof SettingsSectionRouteImport
       parentRoute: typeof SettingsRoute
+    }
+    '/api/anthropic/status': {
+      id: '/api/anthropic/status'
+      path: '/api/anthropic/status'
+      fullPath: '/api/anthropic/status'
+      preLoaderRoute: typeof ApiAnthropicStatusRouteImport
+      parentRoute: typeof rootRouteImport
     }
     '/api/auth/sign-in': {
       id: '/api/auth/sign-in'
@@ -779,6 +799,7 @@ const rootRouteChildren: RootRouteChildren = {
   SettingsRoute: SettingsRouteWithChildren,
   SignUpRoute: SignUpRoute,
   ProjectProjectIdRouteRoute: ProjectProjectIdRouteRouteWithChildren,
+  ApiAnthropicStatusRoute: ApiAnthropicStatusRoute,
   ApiAuthSignInRoute: ApiAuthSignInRoute,
   ApiChatgptLwcRoute: ApiChatgptLwcRoute,
   ApiCodexDisconnectRoute: ApiCodexDisconnectRoute,
@@ -800,6 +821,7 @@ const rootRouteChildren: RootRouteChildren = {
 export const routeTree = rootRouteImport
   ._addFileChildren(rootRouteChildren)
   ._addFileTypes<FileRouteTypes>()
+
 
 import type { getRouter } from './router.tsx'
 import type { startInstance } from './start.ts'

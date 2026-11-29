@@ -8,6 +8,7 @@ import { GrokOAuthError } from "@autopr/grok/core";
 import { Cause, Effect, Schema } from "effect";
 import { HttpServerRequest } from "effect/http";
 
+import { AnthropicConnectionError } from "#/lib/anthropic-model-server";
 import { CodexConnectionError } from "#/lib/codex-auth-runtime-server";
 import { ConvexServer } from "#/lib/convex-server";
 import { GithubConnectionError } from "#/lib/github-api";
@@ -59,7 +60,7 @@ function classifiedApiError(failure: unknown, code: string): ApiError | undefine
   if (error instanceof GithubConnectionError) {
     return new ApiError({ status: 401, code: "GITHUB_NOT_CONNECTED", message: error.message });
   }
-  if (error instanceof CodexConnectionError || error instanceof GrokConnectionError) {
+  if (error instanceof CodexConnectionError || error instanceof GrokConnectionError || error instanceof AnthropicConnectionError) {
     return new ApiError({ status: error.status, code, message: error.message });
   }
   if (error instanceof GrokOAuthError) return new ApiError({ status: grokOAuthStatus(error), code, message: error.message });

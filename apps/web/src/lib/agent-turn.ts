@@ -75,7 +75,14 @@ function turnComputerUsePolicy(context: AgentTurnContext) {
 }
 
 function modelProviderName(model: AgentModelOptions) {
-  return model.provider === "xai" ? "SuperGrok subscription" : "ChatGPT / Codex subscription";
+  switch (model.provider) {
+    case "anthropic":
+      return "Anthropic API";
+    case "xai":
+      return "SuperGrok subscription";
+    case "openai-codex":
+      return "ChatGPT / Codex subscription";
+  }
 }
 
 export const makeAgentTurnTools = Effect.fn("makeAgentTurnTools")(function* (context: AgentTurnContext, crew?: CrewPort) {

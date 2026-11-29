@@ -69,4 +69,26 @@ describe("agent provider prompt routing", () => {
       xai: { reasoningEffort: undefined, store: false },
     });
   });
+
+  it("runs Claude with a system prompt, adaptive thinking, effort, and prompt caching", () => {
+    const model: AgentModelOptions = {
+      provider: "anthropic",
+      modelId: "claude-opus-5-5",
+      reasoningEffort: "xhigh",
+      credentialsGrantContext: grantContext,
+    };
+
+    expect(agentSystemPrompt(model, "system instructions")).toBe("system instructions");
+    expect(agentProviderOptions(model, "system instructions")).toEqual({
+      anthropic: {
+        effort: "xhigh",
+        thinking: {
+          type: "adaptive",
+          display: "summarized",
+          blockBinding: { prefixMismatchBehavior: "drop_block" },
+        },
+        cacheControl: { type: "ephemeral" },
+      },
+    });
+  });
 });

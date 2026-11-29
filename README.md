@@ -91,6 +91,7 @@ For production deploys, configure Vercel with:
 - `WORKOS_CLIENT_ID`, `WORKOS_API_KEY`, `WORKOS_COOKIE_PASSWORD`, and `WORKOS_REDIRECT_URI`: the WorkOS values for the same WorkOS environment used by the Convex deployment.
 - `TRIGGER_SECRET_KEY`: the Trigger.dev environment secret used by the Vercel routes to start, inspect, stream, and cancel agent runs.
 - Any app runtime secrets such as `AI_GATEWAY_API_KEY` and `BOAT_API_KEY`.
+- `ANTHROPIC_API_KEY` (optional): turns on the Claude models in the model picker. Set it in Trigger.dev too, since the agent calls the Anthropic API from there.
 - `GITHUB_APP_ID` and `GITHUB_APP_PRIVATE_KEY`: the **Autopr** GitHub App with repository Contents read/write access, plus read access to Checks, Commit statuses, Actions and Issues and read/write access to Pull requests for PR autopilot and its review agent. Configure it for installation on any account and see [PR autopilot](#pr-autopilot) for its webhook. The private key may be GitHub's downloaded PKCS#1 PEM, PKCS#8 PEM, escaped-newline PEM, or base64-encoded PEM. Users install or configure Autopr from the GitHub connection and sandbox screens, selecting only the repositories they want Autopr to open. Sandbox Git commands use one-repository installation tokens instead of the user's broad OAuth token.
 - `GITHUB_APP_CLIENT_ID` and `GITHUB_APP_CLIENT_SECRET`: the same GitHub App's client ID and a client secret. Users connect GitHub once in Settings, and the agent pushes and opens pull requests as them. In the App settings, add `https://<your-app>/api/github/authorize/callback` as a Callback URL, keep **Expire user authorization tokens** on, and leave **Request user authorization (OAuth) during installation** off.
 
@@ -121,6 +122,7 @@ Set `TRIGGER_PROJECT_REF` while running the Trigger.dev CLI. Configure the follo
 - `LWC_SECRET` (or `LOGIN_WITH_CHATGPT_SECRET`) and any other Login with ChatGPT settings used by the web app
 - `BOAT_API_KEY`
 - `AUTOPR_SERVER_JWT_PRIVATE_KEY` (see [PR autopilot](#pr-autopilot)): Pilots' crew tools and PR autopilot act as the thread's owner with it
+- `ANTHROPIC_API_KEY`, if you use Claude models
 
 #### Boat sandboxes
 

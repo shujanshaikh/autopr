@@ -4,6 +4,7 @@ import { CrewError, type CrewPort } from "@autopr/agent";
 import { keepSandboxAwake, Sandboxes } from "@autopr/agent/sandbox";
 import { api } from "@autopr/backend/convex/_generated/api";
 import { MAX_PILOT_WAKE_RETRIES, type PilotWake } from "@autopr/backend/convex/lib/pilot";
+import { CLAUDE_MODEL_IDS } from "@autopr/backend/convex/lib/claudeModels";
 import { getCodexModel } from "@autopr/backend/convex/lib/codexModels";
 import { GROK_FALLBACK_MODELS } from "@autopr/backend/convex/lib/grokModels";
 import type { AgentProvider } from "@autopr/backend/convex/lib/projectSettings";
@@ -56,6 +57,7 @@ function resolveCrewModel(model: string | undefined): { agentProvider: AgentProv
   if (!modelId) return undefined;
   if (getCodexModel(modelId)) return { agentProvider: "openai-codex", agentModel: modelId };
   if (GROK_FALLBACK_MODELS.some((candidate) => candidate === modelId)) return { agentProvider: "xai", agentModel: modelId };
+  if (CLAUDE_MODEL_IDS.includes(modelId)) return { agentProvider: "anthropic", agentModel: modelId };
   return null;
 }
 
