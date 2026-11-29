@@ -143,20 +143,11 @@ export const list = query({
       return [];
     }
 
-    const projects = await ctx.db
+    return await ctx.db
       .query("projects")
       .withIndex("by_author", (q) => q.eq("authorId", identity.subject))
       .order("desc")
       .collect();
-    const costs = await ctx.db
-      .query("sandboxCosts")
-      .withIndex("by_author", (q) => q.eq("authorId", identity.subject))
-      .collect();
-    const costBySandboxId = new Map(costs.map((cost) => [cost.sandboxId, cost]));
-    return projects.map((project) => ({
-      ...project,
-      sandboxCost: project.sandboxId ? costBySandboxId.get(project.sandboxId) ?? null : null,
-    }));
   },
 });
 
@@ -285,6 +276,7 @@ export const writeSandboxEnvironmentInternal = internalMutation({
     const project = await requireOwnedProject(ctx, args.projectId, args.authorId);
     if ((project.sandboxEnvironmentRevision ?? 0) !== args.expectedRevision) return false;
     const stored = await projectEnvironment(ctx, project.projectId);
+    if (stored && !args.bumpRevision) return false;
     if (stored) await ctx.db.patch(stored._id, { ciphertext: args.ciphertext });
     else await ctx.db.insert("projectEnvironments", { projectId: project.projectId, ciphertext: args.ciphertext });
     if (args.bumpRevision) {

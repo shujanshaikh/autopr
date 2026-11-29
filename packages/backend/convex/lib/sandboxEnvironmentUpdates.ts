@@ -17,6 +17,7 @@ import { internal } from "../_generated/api";
 import { type ActionContext, runMutation, runQuery } from "./action";
 import { decryptEnvironment, encryptEnvironment } from "./environmentCipher";
 import { ClientError, type ConvexFailure } from "./errors";
+import type { SandboxEnvironment } from "../projects";
 import { ENV_NAME_PATTERN, MAX_ENV_IMPORT_COUNT } from "./sandboxEnvironment";
 
 const MAX_ENV_VALUE_BYTES = 64 * 1024;
@@ -82,13 +83,17 @@ export class SandboxEnvironmentUpdates extends Context.Service<SandboxEnvironmen
       Effect.catchReason("SandboxError", "SandboxNotFound", () => Effect.succeed({})),
     );
 
-    const load = Effect.fnUntraced(function* (authorId: string, projectId: string) {
+    const load: (authorId: string, projectId: string) => Effect.Effect<
+      SandboxEnvironment & { values: SandboxEnvironmentValues },
+      EnvironmentUpdateFailure,
+      ActionContext
+    > = Effect.fnUntraced(function* (authorId: string, projectId: string) {
       const stored = yield* runQuery(internal.projects.getSandboxEnvironmentInternal, { authorId, projectId });
       const names = stored.variables.map((variable) => variable.envName);
       if (stored.ciphertext) return { ...stored, values: onlyKnown(yield* decryptEnvironment(stored.ciphertext), names) };
       if (!stored.legacySandboxId) return { ...stored, values: {} };
       const values = onlyKnown(yield* legacyValues(stored.legacySandboxId), names);
-      yield* runMutation(internal.projects.writeSandboxEnvironmentInternal, {
+      const migrated = yield* runMutation(internal.projects.writeSandboxEnvironmentInternal, {
         authorId,
         projectId,
         expectedRevision: stored.revision,
@@ -96,6 +101,7 @@ export class SandboxEnvironmentUpdates extends Context.Service<SandboxEnvironmen
         variables: stored.variables,
         bumpRevision: false,
       });
+      if (!migrated) return yield* load(authorId, projectId);
       return { ...stored, values };
     });
 

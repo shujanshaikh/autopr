@@ -181,10 +181,12 @@ export const installSandboxEnvironment = action({
   returns: v.null(),
   handler: (ctx, args): Promise<null> => runNodeAction(ctx, Effect.gen(function* () {
     const authorId = yield* currentUserId;
-    const { sandbox, sdk } = yield* Sandboxes.use((sandboxes) => sandboxes.connect({ sandboxId: args.sandboxId })).pipe(
+    yield* runQuery(internal.projects.getSandboxEnvironmentInternal, { authorId, projectId: args.projectId });
+    const sandbox = yield* Sandboxes.use((sandboxes) => sandboxes.inspect(args.sandboxId)).pipe(
       reportAs("SANDBOX_ENVIRONMENT_INSTALL_FAILED", { all: true }),
     );
-    if (sandbox.labels?.[AUTOPR_PROJECT_LABEL] !== args.projectId) {
+    const sdk = yield* sandbox.attach.pipe(reportAs("SANDBOX_ENVIRONMENT_INSTALL_FAILED", { all: true }));
+    if (sandbox.labels[AUTOPR_PROJECT_LABEL] !== args.projectId) {
       return yield* new ClientError({ code: "INVALID_SANDBOX_BINDING", message: "The sandbox belongs to a different project." });
     }
     yield* SandboxEnvironmentUpdates.use((environment) =>

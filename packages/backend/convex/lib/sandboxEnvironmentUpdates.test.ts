@@ -14,7 +14,7 @@ type Store = { revision: number; variables: Array<Variable>; ciphertext?: string
 
 const known = (...names: Array<string>) => names.map((envName) => ({ envName, updatedAt: 0 }));
 
-function storeCtx(store: Store, options: { racing?: boolean } = {}) {
+function storeCtx(store: Store, options: { racing?: boolean; beforeMigration?: () => void } = {}) {
   return fakeActionCtx((name, args) => {
     if (name === "projects:getSandboxEnvironmentInternal") {
       return {
@@ -26,7 +26,9 @@ function storeCtx(store: Store, options: { racing?: boolean } = {}) {
     }
     if (name === "projects:writeSandboxEnvironmentInternal") {
       if (options.racing) store.revision += 1;
+      if (!args.bumpRevision) options.beforeMigration?.();
       if (args.expectedRevision !== store.revision) return false;
+      if (store.ciphertext && !args.bumpRevision) return false;
       store.ciphertext = args.ciphertext as string;
       if (args.bumpRevision) {
         store.variables = args.variables as Array<Variable>;
@@ -255,6 +257,24 @@ describe("sandbox environment updates", () => {
       yield* SandboxEnvironmentUpdates.use((environment) => environment.import("author-1", "project-1", [{ envName: "NEW", value: "v" }]));
       expect(connect).not.toHaveBeenCalled();
       expect(opened(store)).toEqual({ TOKEN: "old", NEW: "v" });
+    }).pipe(Effect.provide(layer));
+  });
+
+  it.effect("installs the newer values, not the old VM's, when an update lands while migrating", () => {
+    const store: Store = { revision: 2, variables: known("TOKEN"), legacySandboxId: "project-vm" };
+    const ctx = storeCtx(store, {
+      beforeMigration: () => {
+        if (store.ciphertext) return;
+        store.ciphertext = sealed({ TOKEN: "new" });
+        store.revision = 3;
+      },
+    });
+    const { layer, session, values } = setup(ctx, { "project-vm": { TOKEN: "old" } });
+    return Effect.gen(function* () {
+      const target = yield* session("thread-machine-3");
+      yield* SandboxEnvironmentUpdates.use((updates) => updates.sync("author-1", "project-1", target));
+      expect(values("thread-machine-3")).toEqual({ TOKEN: "new" });
+      expect(opened(store)).toEqual({ TOKEN: "new" });
     }).pipe(Effect.provide(layer));
   });
 });

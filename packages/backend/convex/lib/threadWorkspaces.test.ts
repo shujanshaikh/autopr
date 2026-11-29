@@ -136,6 +136,16 @@ describe("thread machine provisioning", () => {
     expect(sync).toHaveBeenCalledWith("author-1", "project-1", expect.objectContaining({ sandbox: machineHandle, workDir: "/home/user" }));
   }));
 
+  it.effect("keeps a retired shared-machine thread on its pull request's branch", () => Effect.gen(function* () {
+    const create = vi.fn(() => Effect.succeed(machineHandle));
+    const { ctx, layer } = setup(ok, { workspaceMode: "checkout", worktreeStatus: undefined, pullRequestBranch: "autopr/fix-login" }, { sandboxes: { create } });
+
+    const result = yield* provision(layer);
+
+    expect(result).toMatchObject({ status: "claimed", featureBranch: "autopr/fix-login" });
+    expect(mutationArgs(ctx, "threads:reserveWorktreeInternal")).toMatchObject({ featureBranch: "autopr/fix-login" });
+  }));
+
   it.effect("never provisions a machine for a side thread", () => Effect.gen(function* () {
     const create = vi.fn(() => Effect.succeed(machineHandle));
     const { ctx, layer } = setup(ok, { parentThreadId: "parent-1" }, { sandboxes: { create } });

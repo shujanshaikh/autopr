@@ -109,7 +109,7 @@ const createTrustedClientData = Effect.fnUntraced(function* (options: {
   }));
 
   return {
-    ...buildThreadRunContext({ ...options, ...machine, pullRequestCi }),
+    ...buildThreadRunContext({ ...options, ...machine, thread: options.thread, pullRequestCi }),
     persistenceToken: persistenceGrant.token,
     model,
   } satisfies AgentChatClientData;
