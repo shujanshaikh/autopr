@@ -33,4 +33,13 @@ describe("writeSandboxEnvironment", () => {
     expect(install.indexOf("flock 8")).toBeLessThan(install.indexOf('-gt 7 ]'));
     expect(install.indexOf('-gt 7 ]')).toBeLessThan(install.indexOf("mv -f"));
   });
+
+  it("installs the project machine's file without a revision check", async () => {
+    const run = vi.fn(async (_command: string) => ({ exitCode: 0, stdout: "", stderr: "", output: "", timedOut: false }));
+    const session = fakeSession({ run, files: { write: vi.fn(async () => undefined) } } as never, { workDir: "/home/user" });
+
+    await Effect.runPromise(writeSandboxEnvironment(session, { TOKEN: "secret" }));
+
+    expect(run.mock.calls[0]![0]).not.toContain("-gt");
+  });
 });
