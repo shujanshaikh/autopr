@@ -39,10 +39,10 @@ import {
   PERSONAL_DRIVE,
   planDriveChanges,
   projectDrive,
-  repoSkillValidator,
   requireDrivePath,
   scopeDrive,
 } from "./lib/drive";
+import { repoSkillValidator } from "./lib/driveValidators";
 import { deleteR2Objects, r2, r2ActionCtx, SIGNED_URL_TTL_SECONDS } from "./lib/r2";
 
 const scopeValidator = v.union(...DRIVE_SCOPES.map((scope) => v.literal(scope)));
