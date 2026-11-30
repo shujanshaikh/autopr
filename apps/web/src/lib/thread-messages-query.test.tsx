@@ -6,14 +6,16 @@ import { afterEach, describe, expect, it, vi } from "vite-plus/test";
 const mocks = vi.hoisted(() => ({
   rows: undefined as unknown,
   hydrate: vi.fn(async () => [] as unknown[]),
+  convex: undefined as unknown,
 }));
 
 vi.mock("convex/react", () => ({
   useQuery: () => mocks.rows,
   useAction: () => mocks.hydrate,
+  useConvex: () => mocks.convex,
 }));
 
-const { prefetchThread, useThreadMessages } = await import("./thread-messages-query");
+const { prefetchThread, useThreadMessages, useWarmRecentThreads } = await import("./thread-messages-query");
 
 const blob = { partsR2Key: "r2/a", partsBlobSizeBytes: 10, partsBlobSha256: "abc" };
 const rows = [
@@ -165,5 +167,22 @@ describe("useThreadMessages", () => {
 
     mocks.rows = undefined;
     expect(renderHook(() => useThreadMessages("t8", true, true)).result.current.initialMessages).toBeUndefined();
+  });
+});
+
+describe("useWarmRecentThreads", () => {
+  it("prefetches the five most recently updated threads once", async () => {
+    const convex = { prewarmQuery: vi.fn(), query: vi.fn(async () => []), action: vi.fn(async () => []) };
+    mocks.convex = convex;
+    const threads = Array.from({ length: 7 }, (_, index) => ({ threadId: `warm-${index}`, updatedAt: index }));
+    const warm = renderHook(({ list }) => useWarmRecentThreads(list), { initialProps: { list: threads } });
+    await waitFor(() => expect(convex.query).toHaveBeenCalledTimes(5));
+    expect(convex.query.mock.calls.map((call) => (call as unknown[])[1])).toEqual(
+      ["warm-6", "warm-5", "warm-4", "warm-3", "warm-2"].map((threadId) => ({ threadId })),
+    );
+
+    warm.rerender({ list: [...threads, { threadId: "warm-new", updatedAt: 99 }] });
+    await new Promise((resolve) => setTimeout(resolve, 600));
+    expect(convex.query).toHaveBeenCalledTimes(5);
   });
 });
