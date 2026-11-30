@@ -12,7 +12,7 @@ import {
 
 import { Clock, Effect, Redacted, Schema } from "effect";
 
-import type { SandboxRepo } from "#/lib/sandbox-git-server";
+import { SandboxGitError, type SandboxRepo } from "#/lib/sandbox-git-server";
 
 const MAX_PERSISTED_CHANGED_FILES = 500;
 const MAX_FILE_DIFF_LENGTH = 2_000_000;
@@ -92,6 +92,51 @@ export const readThreadGitFileDiff = Effect.fn("readThreadGitFileDiff")(function
     patchOmitted,
     status: deleted ? "deleted" : added ? "added" : "modified",
   } satisfies ThreadGitFileDiff;
+});
+
+const gitFileStatus = (code: string): ThreadGitFileDiff["status"] =>
+  code === "A" ? "added" : code === "D" ? "deleted" : "modified";
+
+export const readThreadBranchDiff = Effect.fn("readThreadBranchDiff")(function* (repo: SandboxRepo, baseBranch: string) {
+  const diff = (args: string) =>
+    `GIT_INDEX_FILE="$index" git -c core.quotePath=false diff --no-ext-diff --no-renames ${args} "$since" --`;
+  const result = yield* repo.run([
+    "set -e",
+    `since=$(git merge-base ${shellQuote(`refs/remotes/origin/${baseBranch}`)} HEAD 2>/dev/null || git merge-base ${shellQuote(`refs/heads/${baseBranch}`)} HEAD 2>/dev/null || echo HEAD)`,
+    "index=$(mktemp)",
+    "trap 'rm -f \"$index\"' EXIT",
+    "cp \"$(git rev-parse --git-path index)\" \"$index\" 2>/dev/null || true",
+    "GIT_INDEX_FILE=\"$index\" git add -A -N",
+    diff("--name-status -z"),
+    "printf '\\0'",
+    diff("--unified=40"),
+  ].join("\n"));
+  if (result.exitCode !== 0) {
+    return yield* new SandboxGitError({ message: repo.redact(result.output) || "Could not read the branch diff." });
+  }
+
+  const separator = result.stdout.startsWith("\0") ? 0 : result.stdout.indexOf("\0\0") + 1;
+  const names = result.stdout.slice(0, separator).split("\0").filter(Boolean);
+  const patches: string[] = [];
+  let previousHeader: string | undefined;
+  for (const section of result.stdout.slice(separator + 1).split(/^(?=diff --git )/m).filter(Boolean)) {
+    const header = section.slice(0, section.indexOf("\n"));
+    if (header === previousHeader) patches[patches.length - 1] += section;
+    else patches.push(section);
+    previousHeader = header;
+  }
+  const files: ThreadGitFileDiff[] = [];
+  for (let index = 0; index + 1 < names.length && files.length < MAX_PERSISTED_CHANGED_FILES; index += 2) {
+    const patch = patches[index / 2] ?? "";
+    const patchOmitted = patch.length > MAX_FILE_DIFF_LENGTH;
+    files.push({
+      file: names[index + 1] ?? "",
+      patch: patchOmitted ? "" : patch,
+      patchOmitted,
+      status: gitFileStatus(names[index] ?? ""),
+    });
+  }
+  return files;
 });
 
 export const readThreadGitStatus = Effect.fn("readThreadGitStatus")(function* (repo: SandboxRepo, options: {

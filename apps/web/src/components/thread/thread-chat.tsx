@@ -100,6 +100,7 @@ import { getProjectReasoningEfforts, type AgentProvider } from "@autopr/backend/
 import {
   appendDiffPromptContexts,
   formatDiffPromptContextLabel,
+  repoRelativePath,
   type DiffPromptContext,
   type ThreadChangedFile,
   type ThreadChangedFileSummary,
@@ -131,6 +132,7 @@ import { useModelProviders, type ModelConnectionIssue } from "#/lib/model-provid
 import { fetchThreadGitFileDiff } from "#/lib/thread-git-diff";
 import {
   resolveThreadBranchLabel,
+  useThreadBranchDiffEntries,
   useThreadGitStatus,
 } from "#/lib/thread-git-status-query";
 import {
@@ -1135,13 +1137,33 @@ function ThreadChatRuntime({
   const lastPersistedMessage = initialMessages.at(-1);
   const hasPersistedLastAssistantMessage = lastReplyPersisted
     ?? (lastPersistedMessage?.role === "assistant" && lastPersistedMessage.parts.length > 0);
-  const persistedDiffEntries = useMemo(() => extractThreadDiffEntries(messages), [messages]);
-  const diffEntries = useMemo(() => [
+  const worktreePath = thread?.worktreePath;
+  const persistedDiffEntries = useMemo(() => extractThreadDiffEntries(messages).map((entry) => ({
+    ...entry,
+    file: repoRelativePath(entry.file, worktreePath),
+  })), [messages, worktreePath]);
+  const composerGitStatus = composerGitStatusQuery.data ?? thread?.gitStatus;
+  const branchDiff = useThreadBranchDiffEntries({
+    projectId,
+    threadId,
+    invalidatedAt: thread?.gitStatusInvalidatedAt,
+    enabled: gitStatusEnabled && Boolean(composerGitStatus?.isRepo),
+  });
+  const toolDiffEntries = useMemo(() => [
     ...persistedDiffEntries,
     ...workspaceDiffEntries.filter((workspaceEntry) =>
       !persistedDiffEntries.some((entry) => entry.file === workspaceEntry.file)
     ),
   ], [persistedDiffEntries, workspaceDiffEntries]);
+  const diffEntries = useMemo(() => {
+    const branchEntries = branchDiff.entries ?? [];
+    return [
+      ...branchEntries,
+      ...toolDiffEntries.filter((toolEntry) =>
+        !branchEntries.some((entry) => entry.file === toolEntry.file)
+      ),
+    ];
+  }, [branchDiff.entries, toolDiffEntries]);
   const openChangedFile = useCallback((file: ThreadChangedFile) => {
     changedFileRequestRef.current += 1;
     setSelectedDiffLink({
@@ -1726,7 +1748,6 @@ function ThreadChatRuntime({
 
   const optimisticDemoEnabled = pendingDemoEnabled ?? Boolean(thread?.demoEnabled);
   const showMaximizedDiffPanel = diffPanelOpen && diffPanelMaximized;
-  const composerGitStatus = composerGitStatusQuery.data ?? thread?.gitStatus;
   const activePullRequest = composerGitStatus?.pullRequest;
   const activePullRequestNumber = thread?.pullRequestNumber ?? activePullRequest?.number;
   const openPullRequest = activePullRequest?.state === "open" ? activePullRequest : undefined;
@@ -1780,7 +1801,7 @@ function ThreadChatRuntime({
             activeRunStartedAt={activeRunStartedAt}
             recordingPlaybackBasePath={recordingPlaybackBasePath}
             onSubmitMessage={submitMessage}
-            diffEntries={diffEntries}
+            diffEntries={toolDiffEntries}
             workspaceChangedFiles={composerGitStatus?.hasWorkingTreeChanges
               ? composerGitStatus.changedFiles
               : []}
@@ -1928,7 +1949,7 @@ function ThreadChatRuntime({
         entries={diffEntries}
         open={diffPanelOpen}
         onOpenChange={onDiffPanelOpenChange}
-        isLoading={busy}
+        isLoading={busy || branchDiff.loading}
         projectId={projectId}
         threadId={threadId}
         pullRequestNumber={activePullRequestNumber}

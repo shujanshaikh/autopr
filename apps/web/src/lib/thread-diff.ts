@@ -42,6 +42,12 @@ function normalizedPath(path: string) {
   return path.replace(/\\/g, "/").replace(/^\.\//, "").replace(/\/$/, "");
 }
 
+export function repoRelativePath(path: string, worktreePath?: string) {
+  const normalized = normalizedPath(path);
+  const root = worktreePath === undefined ? undefined : normalizedPath(worktreePath);
+  return root && normalized.startsWith(`${root}/`) ? normalized.slice(root.length + 1) : normalized;
+}
+
 function refersToSameFile(toolPath: string, workspacePath: string) {
   const normalizedToolPath = normalizedPath(toolPath);
   const normalizedWorkspacePath = normalizedPath(workspacePath);
@@ -137,7 +143,7 @@ export function parseThreadDiffSearch(search: Record<string, unknown>): ThreadDi
   return Object.fromEntries(Object.entries(parsed).filter(([, value]) => value !== undefined));
 }
 
-function stringHash(value: string) {
+export function stringHash(value: string) {
   let hash = 2166136261;
   for (let index = 0; index < value.length; index += 1) {
     hash ^= value.charCodeAt(index);

@@ -25,7 +25,7 @@ export type ThreadDiffEntry = {
   diff: ToolDiffPayload;
 };
 
-function countPatchLines(patch: string): { additions: number; deletions: number } {
+export function countPatchLines(patch: string): { additions: number; deletions: number } {
   let additions = 0;
   let deletions = 0;
 

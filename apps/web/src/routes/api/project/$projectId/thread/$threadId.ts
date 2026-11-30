@@ -36,9 +36,9 @@ import { generateBranchName, generateThreadTitle } from "#/lib/generated-git-met
 import { GithubApi } from "#/lib/github-api";
 import { currentUserGithubToken, GithubApp, safeErrorMessage } from "#/lib/github-oauth-server";
 import { loadPullRequestChecksSummary } from "#/lib/pull-request-ci-server";
-import { openSandboxRepo, openStartedSandboxRepo, renameBranch } from "#/lib/sandbox-git-server";
+import { openInspectedSandboxRepo, openSandboxRepo, renameBranch } from "#/lib/sandbox-git-server";
 import { ThreadGitMutationConflictError, threadGitLock } from "#/lib/thread-git-mutation-server";
-import { emptyThreadGitStatus, readThreadGitFileDiff, readThreadGitStatus } from "#/lib/thread-git-status-server";
+import { emptyThreadGitStatus, readThreadBranchDiff, readThreadGitFileDiff, readThreadGitStatus } from "#/lib/thread-git-status-server";
 import { gitConflictResponse, pullThreadBranch, runThreadGitWorkflow } from "#/lib/thread-git-workflow-server";
 
 type ThreadParams = { projectId: string; threadId: string };
@@ -60,7 +60,7 @@ const ThreadAction = Schema.Union([
   }),
 ]);
 
-const readThreadQuery = searchParams("gitStatus", "gitDiff", "refresh", "recordingId", "prepare");
+const readThreadQuery = searchParams("gitStatus", "gitDiff", "branchDiff", "refresh", "recordingId", "prepare");
 type ThreadQuery = Effect.Success<typeof readThreadQuery>;
 
 function storedPullRequest(thread: Doc<"threads">): GithubPullRequestSummary | undefined {
@@ -78,13 +78,14 @@ function storedPullRequest(thread: Doc<"threads">): GithubPullRequestSummary | u
 
 const readThreadGit = Effect.fn("readThreadGit")(function* (params: ThreadParams, query: ThreadQuery) {
   const diffFile = query.gitDiff || undefined;
-  const notStartedMessage = diffFile
+  const branchDiff = query.branchDiff === "1";
+  const notStartedMessage = diffFile || branchDiff
     ? "Start this thread's machine before opening this diff."
     : "Start this thread's machine before refreshing Git status.";
   const { project, thread } = yield* loadThread(params);
   const workspace = readyThreadWorktree(thread);
   if (!workspace) {
-    if (diffFile) {
+    if (diffFile || branchDiff) {
       return yield* new ApiError({ status: 409, code: "THREAD_WORKSPACE_NOT_READY", message: "The thread workspace is not ready." });
     }
     const status = emptyThreadGitStatus(resolveThreadBaseBranch(thread, project) ?? "", yield* Clock.currentTimeMillis);
@@ -101,7 +102,7 @@ const readThreadGit = Effect.fn("readThreadGit")(function* (params: ThreadParams
       Effect.andThen(Effect.fail(new ApiError({ status: 409, code: reason.code, message: notStartedMessage }))),
     );
 
-  yield* Sandboxes.use((sandboxes) => sandboxes.inspect(sandbox.sandboxId)).pipe(
+  const started = yield* Sandboxes.use((sandboxes) => sandboxes.inspect(sandbox.sandboxId)).pipe(
     Effect.catchReason("SandboxError", "SandboxRuntimeNotStartedError", asleep),
     orApiError({ status: 502, code: "GIT_STATUS_REFRESH_FAILED", message: "Could not refresh thread Git status." }),
   );
@@ -111,9 +112,13 @@ const readThreadGit = Effect.fn("readThreadGit")(function* (params: ThreadParams
   }
 
   return yield* Effect.gen(function* () {
-    const repo = yield* openStartedSandboxRepo({ ...sandbox, path: workspace.worktreePath });
+    const repo = yield* openInspectedSandboxRepo(started, workspace.worktreePath);
     if (diffFile) {
       return Response.json({ diff: yield* readThreadGitFileDiff(repo, diffFile) }, { headers: NO_STORE_HEADERS });
+    }
+    if (branchDiff) {
+      const files = yield* readThreadBranchDiff(repo, resolveThreadBaseBranch(thread, project) ?? "");
+      return Response.json({ files }, { headers: NO_STORE_HEADERS });
     }
 
     let discoveredPullRequest: GithubPullRequestSummary | undefined;
@@ -221,7 +226,7 @@ const readRecording = Effect.fn("readRecording")(function* (params: ThreadParams
 
 const read = Effect.fn("readThread")(function* (params: ThreadParams) {
   const query = yield* readThreadQuery;
-  if (query.gitStatus === "1" || query.gitDiff) {
+  if (query.gitStatus === "1" || query.gitDiff || query.branchDiff === "1") {
     return yield* readThreadGit(params, query).pipe(orApiError({
       status: 500,
       code: "GIT_STATUS_REFRESH_FAILED",

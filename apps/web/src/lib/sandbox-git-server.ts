@@ -194,9 +194,13 @@ export const openSandboxRepo = Effect.fn("openSandboxRepo")(function* (location:
   return sandboxRepo(location.path, connectedShell(connection));
 });
 
+export const openInspectedSandboxRepo = Effect.fn("openInspectedSandboxRepo")(function* (sandbox: SandboxHandle, path: string) {
+  return sandboxRepo(path, connectedShell({ sandbox, sdk: yield* sandbox.attach }));
+});
+
 export const openStartedSandboxRepo = Effect.fn("openStartedSandboxRepo")(function* (location: SandboxRepoLocation) {
   const sandbox = yield* Sandboxes.use((sandboxes) => sandboxes.inspect(location.sandboxId));
-  return sandboxRepo(location.path, connectedShell({ sandbox, sdk: yield* sandbox.attach }));
+  return yield* openInspectedSandboxRepo(sandbox, location.path);
 });
 
 export const projectRepoPath = (project: Parameters<typeof projectRepositoryPath>[0]) =>

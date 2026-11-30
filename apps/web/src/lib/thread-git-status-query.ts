@@ -1,8 +1,12 @@
+import { countPatchLines, type ThreadDiffEntry } from "@autopr/shared/thread-diff";
 import { threadApi } from "@autopr/shared/web-api";
 import type { ThreadGitStatus } from "@autopr/backend/convex/lib/gitStatus";
 import { useQuery } from "@tanstack/react-query";
 
 import { fetchJson } from "#/lib/fetch-json";
+import { stringHash } from "#/lib/thread-diff";
+import { fetchThreadBranchDiff } from "#/lib/thread-git-diff";
+import type { ThreadGitFileDiff } from "#/lib/thread-git-status-server";
 
 export function threadGitStatusQueryKey(projectId: string, threadId: string) {
   return ["thread", projectId, threadId, "git-status"] as const;
@@ -56,4 +60,37 @@ export function useThreadGitStatus(options: {
     retry: false,
     refetchOnWindowFocus: true,
   });
+}
+
+const branchDiffEntries = (files: ThreadGitFileDiff[]) => files.map((diff): ThreadDiffEntry => ({
+  id: `branch:${diff.file}:${stringHash(diff.patch).toString(36)}`,
+  messageId: "branch",
+  partIndex: -1,
+  turn: 1,
+  tool: "edit",
+  file: diff.file,
+  patch: diff.patch,
+  ...countPatchLines(diff.patch),
+  status: diff.status,
+  diff: { renderer: "pierre", patch: diff.patch, patchOmitted: diff.patchOmitted, status: diff.status },
+}));
+
+export function useThreadBranchDiffEntries(options: {
+  projectId: string;
+  threadId: string;
+  invalidatedAt?: number;
+  enabled: boolean;
+}) {
+  const { projectId, threadId } = options;
+  const { data, isLoading } = useQuery({
+    queryKey: ["thread", projectId, threadId, "branch-diff", options.invalidatedAt ?? 0],
+    enabled: options.enabled,
+    queryFn: () => fetchThreadBranchDiff({ projectId, threadId }),
+    select: branchDiffEntries,
+    placeholderData: (previous, previousQuery) => previousQuery?.queryKey[2] === threadId ? previous : undefined,
+    staleTime: 10_000,
+    retry: false,
+    refetchOnWindowFocus: true,
+  });
+  return { entries: data, loading: isLoading };
 }
