@@ -1,6 +1,8 @@
-import { DRIVE_INSTRUCTIONS_FILE, DRIVE_SCOPES, driveSandboxDir } from "@autopr/shared/drive";
+import { PILOT_CREW_RULES_FILE, PILOT_RULES_FILE } from "@autopr/shared/pilot";
+import { DRIVE_INSTRUCTIONS_FILE, driveSandboxDir } from "@autopr/shared/drive";
 import { Effect, Schema } from "effect";
 
+import { type DriveMount, mountScopes } from "./drive";
 import type { SandboxSession } from "./sandbox/handle";
 import { sdkCall } from "./sandbox/sdk-attach";
 import { shellQuote } from "./sandbox/shell";
@@ -59,9 +61,14 @@ function instructionContent(file: InstructionFile | undefined) {
     : content;
 }
 
-export const loadDriveInstructions = Effect.fn("loadDriveInstructions")(function* (session: SandboxSession, root: string) {
+export const loadDriveInstructions = Effect.fn("loadDriveInstructions")(function* (
+  session: SandboxSession,
+  mount: Pick<DriveMount, "root" | "pilotRole">,
+) {
   const directory = session.workDir.replace(/\/+$/, "");
-  const relativePaths = DRIVE_SCOPES.map((scope) => `${driveSandboxDir(root, scope)}/${DRIVE_INSTRUCTIONS_FILE}`);
+  const pilotFile = mount.pilotRole === "crew" ? PILOT_CREW_RULES_FILE : PILOT_RULES_FILE;
+  const relativePaths = mountScopes(mount).map((scope) =>
+    `${driveSandboxDir(mount.root, scope)}/${scope === "pilot" ? pilotFile : DRIVE_INSTRUCTIONS_FILE}`);
   const files = yield* readInstructionFiles(session, relativePaths.map((path) => `${directory}/${path}`));
   return relativePaths.flatMap((path, index): ProjectInstructionFile[] => {
     const content = instructionContent(files[index]);

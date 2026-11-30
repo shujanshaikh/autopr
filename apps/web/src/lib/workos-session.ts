@@ -130,7 +130,7 @@ export class WorkOSSession extends Context.Service<WorkOSSession, {
   static readonly layerOwner = (userId: string, organizationId?: string) => Layer.effect(WorkOSSession, Effect.gen(function* () {
     const workos = yield* WorkOSClient;
     const user = yield* Effect.cached(workos.use((client) => client.userManagement.getUser(userId)));
-    const accessToken = signServerToken(userId);
+    const accessToken = signServerToken(userId, organizationId);
     return WorkOSSession.of({
       requireAuth: Effect.gen(function* () {
         return { user: yield* user, accessToken: yield* accessToken, sessionId: "", organizationId } satisfies WorkOSAuth;

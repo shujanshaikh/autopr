@@ -40,9 +40,13 @@ export const makeAgentRun = Effect.fn("makeAgentRun")(function* <E>(
       loadProjectInstructions(session),
       Option.match(mountedDrive, {
         onNone: () => Effect.succeed([]),
-        onSome: ({ mount }) => Effect.orElseSucceed(loadDriveInstructions(session, mount.root), () => []),
+        onSome: ({ mount }) => Effect.orElseSucceed(loadDriveInstructions(session, mount), () => []),
       }),
-      Effect.orElseSucceed(discoverSkills(session, Option.getOrUndefined(mountedDrive)?.mount.root), () => []),
+      Effect.orElseSucceed(discoverSkills(
+        session,
+        Option.getOrUndefined(mountedDrive)?.mount.root,
+        Option.getOrUndefined(mountedDrive)?.mount.pilotRole !== undefined,
+      ), () => []),
       runWorkspaceSetup(session),
     ],
     { concurrency: "unbounded" },
@@ -72,7 +76,12 @@ export const makeAgentRun = Effect.fn("makeAgentRun")(function* <E>(
       skills,
       drive: Option.match(mountedDrive, {
         onNone: () => undefined,
-        onSome: ({ mount }) => ({ root: mount.root, usedBytes: mount.usedBytes, quotaBytes: mount.quotaBytes }),
+        onSome: ({ mount }) => ({
+          root: mount.root,
+          usedBytes: mount.usedBytes,
+          quotaBytes: mount.quotaBytes,
+          pilot: mount.pilotRole !== undefined,
+        }),
       }),
     }),
   };

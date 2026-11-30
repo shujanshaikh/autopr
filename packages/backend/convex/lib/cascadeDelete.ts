@@ -1,6 +1,6 @@
 import type { Doc } from "../_generated/dataModel";
 import type { MutationCtx } from "../_generated/server";
-import { deleteDriveData, projectDrive } from "./drive";
+import { pilotDrive, deleteDriveData, projectDrive } from "./drive";
 import { deleteR2Objects } from "./r2";
 
 type OwnedRows = {
@@ -37,6 +37,9 @@ export async function deleteProjectData(ctx: MutationCtx, project: Doc<"projects
   ))).flat();
   await deleteOwnedRows(ctx, { messages, recordings, gitOperations });
   await deleteDriveData(ctx, project.authorId, projectDrive(project.projectId));
+  for (const thread of threads) {
+    if (thread.pilot) await deleteDriveData(ctx, project.authorId, pilotDrive(thread.threadId));
+  }
   await Promise.all([
     ...threads.map((thread) => ctx.db.delete(thread._id)),
     ...[...environments, ...threadEnvironments].map((environment) => ctx.db.delete(environment._id)),

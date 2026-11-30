@@ -1,3 +1,4 @@
+import { digestNeedsYou, PILOT_DIGEST_FILE, type PilotRole } from "@autopr/shared/pilot";
 import { DRIVE_SCOPES, type DriveScope } from "@autopr/shared/drive";
 import { clampSkillDescription, mergeSkills, parseSkillFrontmatter, type Skill } from "@autopr/shared/skills";
 import { ConvexError, v } from "convex/values";
@@ -12,6 +13,7 @@ import {
   mutation,
   query,
   type ActionCtx,
+  type MutationCtx,
   type QueryCtx,
 } from "./_generated/server";
 import {
@@ -20,6 +22,7 @@ import {
   requireAgentSessionPersistenceGrant,
 } from "./lib/agentPersistence";
 import { findOwnedProject, findOwnedThread, requireUserId } from "./lib/auth";
+import { pilotDriveOwner, findPilot } from "./lib/pilot";
 import {
   commitDriveChanges,
   DRIVE_FULL,
@@ -27,6 +30,7 @@ import {
   DRIVE_QUOTA_BYTES,
   DRIVE_TEXT_LIMIT_BYTES,
   DRIVE_UPLOAD_LIMIT_BYTES,
+  drivePilotThreadId,
   driveFile,
   driveObjectKey,
   driveProjectId,
@@ -38,6 +42,7 @@ import {
   normalizeDrivePath,
   PERSONAL_DRIVE,
   planDriveChanges,
+  pilotDrive,
   projectDrive,
   requireDrivePath,
   scopeDrive,
@@ -64,10 +69,12 @@ const upsertValidator = v.object({
 const fileRefValidator = v.object({ drive: v.string(), path: v.string(), baseKey: v.optional(v.string()) });
 
 type DbCtx = Pick<QueryCtx, "db">;
-type AgentGrant = { authorId: string; projectId: string; threadId: string };
+type AgentGrant = { authorId: string; projectId: string; threadId: string; pilotThreadId?: string; pilotRole?: PilotRole };
 
 async function canUseDrive(ctx: DbCtx, authorId: string, drive: string) {
   if (!isDriveId(drive)) return false;
+  const pilotThreadId = drivePilotThreadId(drive);
+  if (pilotThreadId) return Boolean(await findPilot(ctx, pilotThreadId, authorId));
   const projectId = driveProjectId(drive);
   return !projectId || Boolean(await findOwnedProject(ctx, projectId, authorId));
 }
@@ -122,6 +129,14 @@ async function stagedUpsert(ctx: ActionCtx, authorId: string, drive: string, pat
   };
 }
 
+const MAX_COUNTED_NEEDS_YOU = 99;
+
+async function refreshChangedDigests(ctx: MutationCtx, authorId: string, files: ReadonlyArray<{ drive: string; path: string }>) {
+  const drives = new Set(files.flatMap((file) =>
+    file.path === PILOT_DIGEST_FILE && drivePilotThreadId(file.drive) ? [file.drive] : []));
+  for (const drive of drives) await ctx.scheduler.runAfter(0, internal.drive.refreshPilotDigestInternal, { authorId, drive });
+}
+
 async function discardStaged(ctx: ActionCtx, keys: string[]) {
   const orphaned = await ctx.runQuery(internal.drive.unreferencedKeysInternal, { keys });
   await Promise.all(orphaned.map((key) => r2.deleteObject(r2ActionCtx(ctx), key)));
@@ -140,6 +155,8 @@ export const overview = query({
   handler: async (ctx) => {
     const authorId = await requireUserId(ctx);
     const projects = await ctx.db.query("projects").withIndex("by_author", (q) => q.eq("authorId", authorId)).collect();
+    const pilots = (await ctx.db.query("threads").withIndex("by_author", (q) => q.eq("authorId", authorId)).collect())
+      .filter((thread) => thread.pilot);
     return {
       usedBytes: await driveUsage(ctx, authorId),
       quotaBytes: DRIVE_QUOTA_BYTES,
@@ -152,6 +169,13 @@ export const overview = query({
             drive: projectDrive(project.projectId),
             label: project.repoFullName,
             description: "Your threads in this project.",
+          })),
+        ...pilots
+          .sort((left, right) => left.title.localeCompare(right.title))
+          .map((pilot) => ({
+            drive: pilotDrive(pilot.threadId),
+            label: `Pilot ${pilot.title}`,
+            description: "This Pilot and its crew: plan, rules, digest, and reports.",
           })),
       ],
     };
@@ -317,6 +341,7 @@ export const remove = mutation({
       deletes: targets.map((file) => ({ drive: file.drive, path: file.path })),
       now: Date.now(),
     });
+    await refreshChangedDigests(ctx, authorId, targets);
     return targets.length;
   },
 });
@@ -350,6 +375,7 @@ export const restore = mutation({
       now: Date.now(),
     });
     if (result.status === "full") throw fullError(result.usedBytes);
+    await refreshChangedDigests(ctx, authorId, [version]);
     if (driveSkillName(version.path)) await ctx.scheduler.runAfter(0, internal.drive.refreshSkillInternal, {
       authorId,
       drive: version.drive,
@@ -375,6 +401,25 @@ export const refreshSkillInternal = internalAction({
     if (!file) return null;
     const fields = skillFields(file.path, new TextDecoder().decode(await objectText(file.r2Key)));
     await ctx.runMutation(internal.drive.setSkillFieldsInternal, { fileId: file._id, r2Key: file.r2Key, ...fields });
+    return null;
+  },
+});
+
+export const refreshPilotDigestInternal = internalAction({
+  args: { authorId: v.string(), drive: v.string() },
+  handler: async (ctx, args): Promise<null> => {
+    const pilotThreadId = drivePilotThreadId(args.drive);
+    if (!pilotThreadId) return null;
+    const file = await ctx.runQuery(internal.drive.fileForAuthorInternal, { ...args, path: PILOT_DIGEST_FILE });
+    const needsYou = file
+      ? digestNeedsYou(new TextDecoder().decode(await objectText(file.r2Key)), MAX_COUNTED_NEEDS_YOU).length
+      : 0;
+    await ctx.runMutation(internal.pilots.setNeedsYouInternal, {
+      authorId: args.authorId,
+      pilotThreadId,
+      needsYou,
+      digestKey: file?.r2Key ?? null,
+    });
     return null;
   },
 });
@@ -427,6 +472,7 @@ export const commitInternal = internalMutation({
       if (!await canUseDrive(ctx, args.authorId, drive)) throw new ConvexError({ code: "UNAUTHORIZED" });
     }
     const result = await commitDriveChanges(ctx, { ...args, now });
+    if (result.status === "saved") await refreshChangedDigests(ctx, args.authorId, [...args.upserts, ...args.deletes]);
     if (args.threadId) {
       const thread = await findOwnedThread(ctx, args.threadId, args.authorId);
       const driveFullAt = result.status === "full" ? now : undefined;
@@ -442,17 +488,27 @@ export const agentGrantInternal = internalQuery({
     const { thread } = args.assistantMessageId
       ? await requireAgentPersistenceGrant(ctx, { ...args, assistantMessageId: args.assistantMessageId })
       : await requireAgentSessionPersistenceGrant(ctx, args);
-    return { authorId: thread.authorId, projectId: thread.projectId, threadId: thread.threadId };
+    const pilot = await pilotDriveOwner(ctx, thread);
+    return {
+      authorId: thread.authorId,
+      projectId: thread.projectId,
+      threadId: thread.threadId,
+      ...(pilot ? { pilotThreadId: pilot.pilotThreadId, pilotRole: pilot.role } : {}),
+    };
   },
 });
 
 export const agentFilesInternal = internalQuery({
-  args: { authorId: v.string(), projectId: v.string() },
+  args: { authorId: v.string(), projectId: v.string(), pilotThreadId: v.optional(v.string()) },
   handler: async (ctx, args): Promise<{ files: Array<{ scope: DriveScope; path: string; key: string; sizeBytes: number }>; usedBytes: number }> => {
-    const scoped = await Promise.all(DRIVE_SCOPES.map(async (scope) => (await ctx.db
-      .query("driveFiles")
-      .withIndex("by_author_drive_path", (q) => q.eq("authorId", args.authorId).eq("drive", scopeDrive(scope, args.projectId)))
-      .collect()).map((file) => ({ scope, path: file.path, key: file.r2Key, sizeBytes: file.sizeBytes }))));
+    const scoped = await Promise.all(DRIVE_SCOPES.map(async (scope) => {
+      const drive = scopeDrive(scope, args);
+      if (!drive) return [];
+      return (await ctx.db
+        .query("driveFiles")
+        .withIndex("by_author_drive_path", (q) => q.eq("authorId", args.authorId).eq("drive", drive))
+        .collect()).map((file) => ({ scope, path: file.path, key: file.r2Key, sizeBytes: file.sizeBytes }));
+    }));
     return { files: scoped.flat(), usedBytes: await driveUsage(ctx, args.authorId) };
   },
 });
@@ -461,15 +517,22 @@ type AgentMountFile = { scope: DriveScope; path: string; key: string; url: strin
 
 export const agentMount = action({
   args: agentGrantArgs,
-  handler: async (ctx, args): Promise<{ usedBytes: number; quotaBytes: number; files: AgentMountFile[] }> => {
+  handler: async (ctx, args): Promise<{
+    usedBytes: number;
+    quotaBytes: number;
+    pilotRole?: PilotRole;
+    files: AgentMountFile[];
+  }> => {
     const grant = await agentGrant(ctx, args);
     const { files, usedBytes } = await ctx.runQuery(internal.drive.agentFilesInternal, {
       authorId: grant.authorId,
       projectId: grant.projectId,
+      pilotThreadId: grant.pilotThreadId,
     });
     return {
       usedBytes,
       quotaBytes: DRIVE_QUOTA_BYTES,
+      ...(grant.pilotRole ? { pilotRole: grant.pilotRole } : {}),
       files: await Promise.all(files.map(async ({ scope, path, key }) => ({
         scope,
         path,
@@ -491,16 +554,21 @@ export const agentPrepareUploads = action({
     | { status: "ready"; uploads: Array<{ scope: DriveScope; path: string; key: string; url: string }> }
   > => {
     const grant = await agentGrant(ctx, args);
-    const files = args.files.filter((file) => normalizeDrivePath(file.path) === file.path);
+    const drive = (scope: DriveScope) => scopeDrive(scope, grant);
+    const files = args.files.filter((file) => drive(file.scope) && normalizeDrivePath(file.path) === file.path);
     const plan = await ctx.runMutation(internal.drive.planAgentChangesInternal, {
-      ...grant,
+      authorId: grant.authorId,
+      threadId: grant.threadId,
       upserts: files.map((file) => ({
-        drive: scopeDrive(file.scope, grant.projectId),
+        drive: drive(file.scope)!,
         path: file.path,
         sizeBytes: file.sizeBytes,
         baseKey: file.baseKey ?? null,
       })),
-      deletes: args.deletes.map((file) => ({ drive: scopeDrive(file.scope, grant.projectId), path: file.path, baseKey: file.baseKey })),
+      deletes: args.deletes.flatMap((file) => {
+        const target = drive(file.scope);
+        return target ? [{ drive: target, path: file.path, baseKey: file.baseKey }] : [];
+      }),
     });
     if (!plan.fits) return { status: "full", usedBytes: plan.usedBytes };
     return {
@@ -514,7 +582,6 @@ export const agentPrepareUploads = action({
 export const planAgentChangesInternal = internalMutation({
   args: {
     authorId: v.string(),
-    projectId: v.string(),
     threadId: v.string(),
     upserts: v.array(v.object({ drive: v.string(), path: v.string(), sizeBytes: v.number(), baseKey: v.union(v.string(), v.null()) })),
     deletes: v.array(fileRefValidator),
@@ -543,11 +610,16 @@ export const agentCommit = action({
     deletesApplied: boolean;
   }> => {
     const grant = await agentGrant(ctx, args);
-    const drive = (scope: DriveScope) => scopeDrive(scope, grant.projectId);
+    const drive = (scope: DriveScope) => scopeDrive(scope, grant);
+    const requireScopeDrive = (scope: DriveScope) => {
+      const target = drive(scope);
+      if (!target) throw new ConvexError({ code: "UNAUTHORIZED" });
+      return target;
+    };
     const ownKeys = args.upserts.map((file) => file.key).filter((key) => isDriveObjectKeyFor(grant.authorId, key));
     try {
       const staged = await Promise.allSettled(args.upserts.map(async (file) => ({
-        ...await stagedUpsert(ctx, grant.authorId, drive(file.scope), requireDrivePath(file.path), file.key),
+        ...await stagedUpsert(ctx, grant.authorId, requireScopeDrive(file.scope), requireDrivePath(file.path), file.key),
         baseKey: file.baseKey ?? null,
       })));
       const deletesApplied = staged.every((result) => result.status === "fulfilled");
@@ -558,7 +630,8 @@ export const agentCommit = action({
         deletes: deletesApplied
           ? args.deletes.flatMap((file) => {
             const path = normalizeDrivePath(file.path);
-            return path ? [{ drive: drive(file.scope), path, baseKey: file.baseKey }] : [];
+            const target = drive(file.scope);
+            return path && target ? [{ drive: target, path, baseKey: file.baseKey }] : [];
           })
           : [],
       });
@@ -577,7 +650,12 @@ export const agentRecordSkills = action({
   args: { ...agentGrantArgs, skills: v.array(repoSkillValidator) },
   handler: async (ctx, args): Promise<null> => {
     const grant = await agentGrant(ctx, args);
-    await ctx.runMutation(internal.drive.recordRepoSkillsInternal, { ...grant, skills: args.skills });
+    await ctx.runMutation(internal.drive.recordRepoSkillsInternal, {
+      authorId: grant.authorId,
+      projectId: grant.projectId,
+      threadId: grant.threadId,
+      skills: args.skills,
+    });
     return null;
   },
 });

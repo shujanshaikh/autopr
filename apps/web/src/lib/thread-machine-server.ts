@@ -5,9 +5,9 @@ import { api } from "@autopr/backend/convex/_generated/api";
 import type { Doc } from "@autopr/backend/convex/_generated/dataModel";
 import { setupSnapshotStale, THREAD_MACHINE_CONTEXT, threadMachineTarget } from "@autopr/backend/convex/lib/threadMachine";
 import { idempotencyKeys, tasks } from "@trigger.dev/sdk";
-import { Cause, Clock, Effect, Option } from "effect";
+import { Cause, Clock, Duration, Effect, Fiber, Option } from "effect";
 
-import { ApiError, orApiError } from "#/lib/api-route-server";
+import { ApiError, loadThread, orApiError, resolveThreadWorkspace, threadSandbox } from "#/lib/api-route-server";
 import { ConvexServer } from "#/lib/convex-server";
 import { GithubApi } from "#/lib/github-api";
 import { currentUserGithubToken, GithubApp, safeErrorMessage } from "#/lib/github-oauth-server";
@@ -138,6 +138,52 @@ const checkoutThreadBranch = Effect.fnUntraced(function* (project: Doc<"projects
     upstreamBranch: upstream.exitCode === 0 ? text(upstream) || undefined : undefined,
     note: chosen?.note,
   };
+});
+
+const BASE_CHECK_BUDGET = Duration.seconds(30);
+const BASE_FETCH_COMMAND_SECONDS = 20;
+
+const fetchLatestBase = Effect.fnUntraced(function* (
+  project: Doc<"projects">,
+  sandboxId: string,
+  workspace: { worktreePath: string; baseBranch: string },
+) {
+  const repo = yield* openSandboxRepo({ sandboxId, path: workspace.worktreePath });
+  const token = yield* repositoryToken(project.repoFullName);
+  const { baseBranch } = workspace;
+  const refspec = shellQuote(`+refs/heads/${baseBranch}:refs/remotes/origin/${baseBranch}`);
+  const fetched = yield* repo.withGitAuth(token, (env) => repo.run(
+    `timeout -k 5 ${BASE_FETCH_COMMAND_SECONDS} git fetch --no-tags --no-write-fetch-head --no-recurse-submodules --refmap= --force origin ${refspec}`,
+    { env },
+  ));
+  const unfetched = (output: string) => new SandboxGitCommandError({ message: `Could not fetch ${baseBranch}.`, diagnostics: repo.redact(output) });
+  if (fetched.exitCode !== 0) return yield* unfetched(fetched.output);
+  const counted = yield* repo.git(`rev-list --count ${shellQuote(`HEAD..refs/remotes/origin/${baseBranch}`)}`, { allowFailure: true });
+  const missing = counted.stdout.trim();
+  if (counted.exitCode !== 0 || !/^\d+$/.test(missing)) return yield* unfetched(counted.output);
+  const ref = `refs/remotes/origin/${baseBranch}`;
+  const reading = `To read the fetched code exactly, use \`git show ${ref}:<path>\` and \`git grep <pattern> ${ref}\`.`;
+  return missing === "0"
+    ? `origin/${baseBranch} was fetched just now, and this checkout has every commit on it. ${reading}`
+    : `origin/${baseBranch} was fetched just now and has ${missing} ${missing === "1" ? "commit" : "commits"} that this checkout does not. ${reading}`;
+});
+
+export const latestBaseNote = Effect.fn("latestBaseNote")(function* (params: { projectId: string; threadId: string }) {
+  const checking = yield* Effect.forkDetach(Effect.gen(function* () {
+    const { project, thread } = yield* loadThread(params);
+    const sandbox = yield* threadSandbox(thread);
+    return yield* fetchLatestBase(project, sandbox.sandboxId, yield* resolveThreadWorkspace(thread));
+  }));
+  return yield* Fiber.join(checking).pipe(
+    Effect.timeout(BASE_CHECK_BUDGET),
+    Effect.onError(() => Effect.forkDetach(Fiber.interrupt(checking))),
+    Effect.catchCause((cause) => Cause.hasInterruptsOnly(cause)
+      ? Effect.failCause(cause)
+      : Effect.as(
+          Effect.logWarning("Could not check the Pilot's base branch", Cause.squash(cause)),
+          "The latest base branch could not be fetched this turn, so this checkout may be behind it.",
+        )),
+  );
 });
 
 const requestSetupSnapshot = Effect.fnUntraced(function* (project: Doc<"projects">, repo: SandboxRepo, claim: Claim) {

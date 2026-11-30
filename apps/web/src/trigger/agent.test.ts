@@ -11,6 +11,8 @@ vi.mock("@trigger.dev/sdk", () => ({
   streams: { define: () => ({}) },
   logger: { debug: vi.fn(), info: vi.fn(), warn: vi.fn(), error: vi.fn() },
 }));
+const wakes = vi.hoisted(() => [] as unknown[]);
+vi.mock("#/lib/pilot-trigger", () => ({ triggerPilotWake: async (wake: unknown) => void wakes.push(wake) }));
 
 import { AgentConvex, AgentConvexError, PersistenceGrantInvalid } from "#/trigger/convex";
 import { AgentStreamError, AgentUIStream } from "#/trigger/streams";
@@ -56,7 +58,24 @@ describe("settleAgentRun", () => {
       yield* settleAgentRun(options, run, Effect.void);
       expect(services.chunks).toEqual(["start"]);
       expect(services.convexNames()).toEqual(["threads:markRunFinishedFromAgent"]);
+      expect(wakes).toEqual([]);
     }).pipe(Effect.provide(services.layer));
+  });
+
+  it.effect("wakes the Pilot when a crew thread's turn ends, finished or failed", () => {
+    const crew = {
+      ...options,
+      model: { credentialsGrantContext: { userId: "owner" } },
+      pilot: { role: "crew", threadId: "pilot-1", name: "Mobile", organizationId: "org-1" },
+    } as AgentTaskOptions;
+    const wake = { pilotThreadId: "pilot-1", authorId: "owner", organizationId: "org-1" };
+    return Effect.gen(function* () {
+      yield* settleAgentRun(crew, run, Effect.void).pipe(Effect.provide(runServices().layer));
+      expect(wakes).toEqual([wake]);
+      yield* Effect.exit(settleAgentRun(crew, run, Effect.fail(failure))).pipe(Effect.provide(runServices().layer));
+      expect(wakes).toEqual([wake, wake]);
+      wakes.length = 0;
+    });
   });
 
   it.effect("succeeds when the run already settled and its grant was consumed", () => {

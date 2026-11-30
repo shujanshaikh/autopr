@@ -1,3 +1,5 @@
+import { pilotMessageOf } from "@autopr/shared/pilot";
+import { isThreadSettled } from "@autopr/shared/thread-settled";
 import type { AssistantBlobRequest } from "@autopr/shared/assistant-blob";
 import { firstUserMessageForTitle } from "@autopr/shared/thread-title";
 import { ConvexError, v } from "convex/values";
@@ -17,6 +19,7 @@ import {
   sha256Hex,
 } from "./lib/agentPersistence";
 import { recordAgentRunMetrics } from "./lib/agentMetrics";
+import { crewOf, MAX_CREW_THREADS, pilotPaused } from "./lib/pilot";
 import { boundedRunIssue, endRun, machineThread, messageRoleValidator, runIssueValidator, type RunIssue } from "./lib/agentRun";
 import { findOwnedProject, findOwnedThread, requireOwnedProject, requireOwnedThread, requireUserId } from "./lib/auth";
 import { ClientError, type ConvexFailure } from "./lib/errors";
@@ -518,6 +521,22 @@ export const createTurn = mutation({
     if (automatic && (!thread.autopilot?.enabled || !thread.autopilot.handledWakeKeys.includes(automatic.wakeKey))) {
       throw new ConvexError({ code: "AUTOPILOT_WAKE_STALE" });
     }
+    const pilotMetadata = pilotMessageOf(args.userMessage.metadata);
+    const pilotMessage = pilotMetadata?.kind;
+    const crewReport = pilotMessage === "crew_report";
+    if (crewReport && (!thread.pilot || thread.pilot.archivedAt || pilotPaused(thread.pilot))) {
+      throw new ConvexError({ code: "PILOT_WAKE_STALE" });
+    }
+    const fromUser = !automatic && !pilotMessage;
+    if (pilotMessage === "from_pilot" && thread.pilotThreadId && isThreadSettled(thread, now)) {
+      const crew = await crewOf(ctx, { threadId: thread.pilotThreadId, authorId });
+      if (crew.filter((member) => !isThreadSettled(member, now)).length >= MAX_CREW_THREADS) {
+        throw new ConvexError({
+          code: "CREW_FULL",
+          message: `The crew already has ${MAX_CREW_THREADS} active threads. Release or archive one before reactivating this thread.`,
+        });
+      }
+    }
     await ctx.db.insert("messages", {
       threadId: args.threadId,
       projectId: args.projectId,
@@ -552,14 +571,29 @@ export const createTurn = mutation({
                   feedbackCursor: automatic.feedbackCursor ?? thread.autopilot.feedbackCursor,
                   updatedAt: now,
                 }
-              : { ...thread.autopilot, automaticTurns: 0, needsUser: undefined, updatedAt: now },
+              : fromUser
+                ? { ...thread.autopilot, automaticTurns: 0, needsUser: undefined, updatedAt: now }
+                : thread.autopilot,
           }
+        : {}),
+      ...(thread.pilot && fromUser ? { pilot: { ...thread.pilot, automaticTurns: 0, archivedAt: undefined } } : {}),
+      ...(thread.pilot && crewReport
+        ? { pilot: { ...thread.pilot, automaticTurns: thread.pilot.automaticTurns + 1 } }
         : {}),
       runReservation: { assistantMessageId: args.assistantMessageId, expiresAt: now + RUN_RESERVATION_MS },
       updatedAt: now,
       settledOverride: undefined,
       settledAt: undefined,
     });
+
+    if (crewReport) {
+      for (const report of pilotMetadata?.reports ?? []) {
+        const member = await findOwnedThread(ctx, report.threadId, authorId);
+        if (member?.pilotThreadId === thread.threadId && member.crewReportAt === report.reportedAt) {
+          await ctx.db.patch(member._id, { crewReportAt: undefined });
+        }
+      }
+    }
 
     return args.assistantMessageId;
   },

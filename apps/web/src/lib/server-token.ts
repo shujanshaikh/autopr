@@ -17,10 +17,10 @@ const signingKey = Effect.gen(function* () {
   });
 });
 
-export const signServerToken = Effect.fn("signServerToken")(function* (subject: string) {
+export const signServerToken = Effect.fn("signServerToken")(function* (subject: string, organizationId?: string) {
   const key = yield* signingKey;
   const token = yield* Effect.tryPromise({
-    try: () => new SignJWT({})
+    try: () => new SignJWT(organizationId ? { org_id: organizationId } : {})
       .setProtectedHeader({ alg: "ES256", kid: AUTOPR_SERVER_AUDIENCE })
       .setIssuer(AUTOPR_SERVER_ISSUER)
       .setAudience(AUTOPR_SERVER_AUDIENCE)

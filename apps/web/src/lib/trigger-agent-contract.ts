@@ -1,3 +1,4 @@
+import type { PilotRole } from "@autopr/shared/pilot";
 import type { ModelMessage } from "ai";
 import { Schema } from "effect";
 import { AGENT_PROVIDERS } from "@autopr/backend/convex/lib/projectSettings";
@@ -10,6 +11,7 @@ import type { ThreadPullRequestCiContext } from "#/lib/pull-request-ci";
 export const AGENT_TASK_ID = "autopr-agent";
 export const AGENT_CHAT_TASK_ID = "autopr-chat-agent";
 export const AUTOPILOT_TASK_ID = "autopr-autopilot";
+export const PILOT_TASK_ID = "autopr-pilot";
 export const PR_REVIEW_TASK_ID = "autopr-pr-review";
 export const SETUP_SNAPSHOT_TASK_ID = "autopr-setup-snapshot";
 export const AGENT_CHAT_OPERATION_HEADER = "x-autopr-agent-chat-operation";
@@ -59,6 +61,14 @@ export type AgentModelOptions<TTaskId extends AgentTaskId = AgentTaskId> =
   | CodexAgentModelOptions<TTaskId>
   | GrokAgentModelOptions<TTaskId>;
 
+export interface PilotRunContext {
+  role: PilotRole;
+  threadId: string;
+  name: string;
+  organizationId?: string;
+  roster?: string;
+}
+
 export interface ThreadRunContext {
   projectId: string;
   threadId: string;
@@ -72,6 +82,7 @@ export interface ThreadRunContext {
   computerUseEnabled?: boolean;
   subAgentsEnabled?: boolean;
   pullRequestCi?: ThreadPullRequestCiContext;
+  pilot?: PilotRunContext;
 }
 
 export function buildThreadRunContext(options: {
@@ -82,6 +93,7 @@ export function buildThreadRunContext(options: {
   sandbox: { sandboxId: string };
   machineContext: string;
   pullRequestCi?: ThreadPullRequestCiContext;
+  pilot?: PilotRunContext;
 }): ThreadRunContext {
   const { project, thread } = options;
   const computerUseEnabled = thread.agentSettings?.computerUseEnabled ?? true;
@@ -100,6 +112,7 @@ export function buildThreadRunContext(options: {
       computerUseEnabled && thread.demoEnabled && options.userSettings?.demoRecordingExperimentEnabled,
     ),
     ...(options.pullRequestCi ? { pullRequestCi: options.pullRequestCi } : {}),
+    ...(options.pilot ? { pilot: options.pilot } : {}),
   };
 }
 

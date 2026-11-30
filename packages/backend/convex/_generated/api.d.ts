@@ -10,6 +10,7 @@
 
 import type * as agentMetrics from "../agentMetrics.js";
 import type * as autopilot from "../autopilot.js";
+import type * as pilots from "../pilots.js";
 import type * as crons from "../crons.js";
 import type * as drive from "../drive.js";
 import type * as http from "../http.js";
@@ -21,6 +22,7 @@ import type * as lib_agentPersistence from "../lib/agentPersistence.js";
 import type * as lib_agentRun from "../lib/agentRun.js";
 import type * as lib_auth from "../lib/auth.js";
 import type * as lib_autopilot from "../lib/autopilot.js";
+import type * as lib_pilot from "../lib/pilot.js";
 import type * as lib_cascadeDelete from "../lib/cascadeDelete.js";
 import type * as lib_codexModels from "../lib/codexModels.js";
 import type * as lib_drive from "../lib/drive.js";
@@ -32,6 +34,7 @@ import type * as lib_githubPullRequest from "../lib/githubPullRequest.js";
 import type * as lib_grokModels from "../lib/grokModels.js";
 import type * as lib_keyed from "../lib/keyed.js";
 import type * as lib_modelScorecard from "../lib/modelScorecard.js";
+import type * as lib_newThread from "../lib/newThread.js";
 import type * as lib_nodeRuntime from "../lib/nodeRuntime.js";
 import type * as lib_projectRecency from "../lib/projectRecency.js";
 import type * as lib_projectSandbox from "../lib/projectSandbox.js";
@@ -74,6 +77,7 @@ import type {
 declare const fullApi: ApiFromModules<{
   agentMetrics: typeof agentMetrics;
   autopilot: typeof autopilot;
+  pilots: typeof pilots;
   crons: typeof crons;
   drive: typeof drive;
   http: typeof http;
@@ -85,6 +89,7 @@ declare const fullApi: ApiFromModules<{
   "lib/agentRun": typeof lib_agentRun;
   "lib/auth": typeof lib_auth;
   "lib/autopilot": typeof lib_autopilot;
+  "lib/pilot": typeof lib_pilot;
   "lib/cascadeDelete": typeof lib_cascadeDelete;
   "lib/codexModels": typeof lib_codexModels;
   "lib/drive": typeof lib_drive;
@@ -96,6 +101,7 @@ declare const fullApi: ApiFromModules<{
   "lib/grokModels": typeof lib_grokModels;
   "lib/keyed": typeof lib_keyed;
   "lib/modelScorecard": typeof lib_modelScorecard;
+  "lib/newThread": typeof lib_newThread;
   "lib/nodeRuntime": typeof lib_nodeRuntime;
   "lib/projectRecency": typeof lib_projectRecency;
   "lib/projectSandbox": typeof lib_projectSandbox;

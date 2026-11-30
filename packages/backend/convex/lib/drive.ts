@@ -1,4 +1,4 @@
-import type { DriveScope } from "@autopr/shared/drive";
+import { pilotDriveId, type DriveScope } from "@autopr/shared/drive";
 import { SKILL_FILE } from "@autopr/shared/skills";
 import { ConvexError } from "convex/values";
 
@@ -26,12 +26,20 @@ export function driveProjectId(drive: string) {
   return drive.startsWith("project:") ? drive.slice("project:".length) || undefined : undefined;
 }
 
-export function isDriveId(drive: string) {
-  return drive === PERSONAL_DRIVE || driveProjectId(drive) !== undefined;
+export const pilotDrive = pilotDriveId;
+
+export function drivePilotThreadId(drive: string) {
+  return drive.startsWith("pilot:") ? drive.slice("pilot:".length) || undefined : undefined;
 }
 
-export function scopeDrive(scope: DriveScope, projectId: string) {
-  return scope === "personal" ? PERSONAL_DRIVE : projectDrive(projectId);
+export function isDriveId(drive: string) {
+  return drive === PERSONAL_DRIVE || driveProjectId(drive) !== undefined || drivePilotThreadId(drive) !== undefined;
+}
+
+export function scopeDrive(scope: DriveScope, target: { projectId: string; pilotThreadId?: string }) {
+  if (scope === "personal") return PERSONAL_DRIVE;
+  if (scope === "project") return projectDrive(target.projectId);
+  return target.pilotThreadId ? pilotDrive(target.pilotThreadId) : undefined;
 }
 
 function hasControlCharacter(value: string) {

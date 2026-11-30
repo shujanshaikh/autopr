@@ -99,6 +99,22 @@ describe("makeAgentTurnDrive", () => {
     }).pipe(Effect.provide(convex.layer));
   });
 
+  it.effect("mounts the Pilot's Drive when Convex says the thread is a Pilot or in a crew", () => {
+    const layer = Layer.succeed(AgentConvex, AgentConvex.of({
+      action: () => Effect.succeed({
+        usedBytes: 0,
+        quotaBytes: 100,
+        pilotRole: "crew",
+        files: [{ scope: "pilot", path: "CREW.md", key: "k9", url: `${base}/k9` }],
+      }) as never,
+    }));
+    return Effect.gen(function* () {
+      const mount = yield* (yield* makeAgentTurnDrive(grant)).load;
+      expect(mount.pilotRole).toBe("crew");
+      expect(mount.files.map(({ scope, path }) => `${scope}:${path}`)).toEqual(["pilot:CREW.md"]);
+    }).pipe(Effect.provide(layer));
+  });
+
   it.effect("uploads changed files, commits them with deletions, and records the new keys", () => {
     const convex = convexLayer();
     const saved: unknown[] = [];
@@ -179,9 +195,12 @@ describe("makeAgentTurnDrive", () => {
     const rejected = convexLayer("full");
     const saved: unknown[] = [];
     return Effect.gen(function* () {
-      yield* Effect.flatMap(makeAgentTurnDrive(grant), (drive) => drive.save(mountedDrive(saved))).pipe(Effect.provide(full.layer));
+      const save = Effect.flatMap(makeAgentTurnDrive(grant), (drive) => drive.save(mountedDrive(saved)));
+      expect(yield* save.pipe(Effect.provide(full.layer))).toBe(false);
       expect(full.calls.map((call) => call.name)).toEqual(["drive:agentPrepareUploads"]);
-      yield* Effect.flatMap(makeAgentTurnDrive(grant), (drive) => drive.save(mountedDrive(saved))).pipe(Effect.provide(rejected.layer));
+      expect(yield* save.pipe(Effect.provide(rejected.layer))).toBe(false);
+      expect(yield* save.pipe(Effect.provide(convexLayer().layer))).toBe(true);
+      saved.length = 0;
       expect(rejected.calls.map((call) => call.name)).toEqual(["drive:agentPrepareUploads", "drive:agentCommit"]);
       expect(saved).toEqual([]);
     });

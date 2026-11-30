@@ -3,6 +3,7 @@ import { v } from "convex/values";
 
 import { messageRoleValidator, runIssueValidator } from "./lib/agentRun";
 import { autopilotStateValidator } from "./lib/autopilot";
+import { pilotStateValidator } from "./lib/pilot";
 import { driveVersionActionValidator, repoSkillValidator } from "./lib/driveValidators";
 import { gitStatusInvalidationReasonValidator, threadGitStatusValidator } from "./lib/gitStatus";
 import { agentRunMetricValidator, pullRequestCiOutcomeValidator } from "./lib/modelScorecard";
@@ -238,9 +239,13 @@ export default defineSchema({
     lastFinishedRunId: v.optional(v.string()),
     parentThreadId: v.optional(v.string()),
     driveFullAt: v.optional(v.number()),
+    pilot: v.optional(pilotStateValidator),
+    pilotThreadId: v.optional(v.string()),
+    crewReportAt: v.optional(v.number()),
   })
     .index("by_thread_id", ["threadId"])
     .index("by_parent", ["parentThreadId"])
+    .index("by_pilot", ["pilotThreadId"])
     .index("by_project", ["projectId"])
     .index("by_author", ["authorId"])
     .index("by_author_project", ["authorId", "projectId"])

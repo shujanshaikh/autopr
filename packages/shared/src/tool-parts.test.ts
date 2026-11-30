@@ -2,6 +2,7 @@ import { describe, expect, it } from "vite-plus/test";
 
 import {
   bashHeaderLabel,
+  displayToolLabel,
   formatToolSummaryLine,
   isContentDetailsOutput,
   isExploreTool,
@@ -66,5 +67,13 @@ describe("isContentDetailsOutput", () => {
     expect(isContentDetailsOutput({ content: "ok", details: [] })).toBe(false);
     expect(isContentDetailsOutput({ content: "ok", details: null })).toBe(false);
     expect(isContentDetailsOutput({ content: 1, details: {} })).toBe(false);
+  });
+});
+
+describe("crew tools", () => {
+  it("labels crew tool calls and keeps long briefs out of the summary line", () => {
+    expect(displayToolLabel("crew_start")).toBe("Start crew thread");
+    expect(formatToolSummaryLine("crew_start", { title: "Fix login", prompt: "x".repeat(5_000) })).toBe("Fix login");
+    expect(formatToolSummaryLine("crew_read", { threadId: "abc", messages: 6 })).toBe("");
   });
 });

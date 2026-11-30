@@ -58,6 +58,8 @@ export type GitWorkflowRequest = {
   operationId: string;
   action: GitWorkflowAction;
   commitMessage?: string;
+  pullRequestDraft?: boolean;
+  requireIdle?: boolean;
 };
 
 class GitWorkflowError extends Schema.TaggedError<GitWorkflowError>()("GitWorkflowError", {
@@ -228,7 +230,16 @@ export const runThreadGitWorkflow = Effect.fn("runThreadGitWorkflow")(function* 
     operationId: input.operationId,
     action: input.action,
     commitMessage: input.commitMessage,
+    pullRequestDraft: input.pullRequestDraft,
+    requireIdle: input.requireIdle,
   }).pipe(orApiError({ status: 500, code: "GIT_OPERATION_FAILED", message: "Could not start the Git operation." }));
+  if (!begin.acquired && begin.reason === "busy") {
+    return flatErrorResponse(new ApiError({
+      status: 409,
+      code: "AGENT_RUN_ACTIVE",
+      message: "The thread or one of its side threads is working. Wait for it to finish before shipping its work.",
+    }));
+  }
   if (!begin.acquired) {
     return begin.reason !== "conflict" && begin.operation
       ? Response.json(operationResponse(begin.operation), { status: begin.reason === "running" ? 202 : 200 })

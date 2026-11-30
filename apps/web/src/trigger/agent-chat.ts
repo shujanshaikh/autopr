@@ -254,7 +254,7 @@ export const agentChatTask = chat.agent({
       Effect.onExit((exit) => Exit.isSuccess(exit) ? Effect.void : closeTurnScope(chatId, scope)),
     );
 
-    turnDriveSaves.set(chatId, turn.saveDrive);
+    turnDriveSaves.set(chatId, Effect.asVoid(turn.saveDrive));
 
     return streamText({
       ...chat.toStreamTextOptions({ tools }),

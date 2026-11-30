@@ -1,6 +1,7 @@
 import "@tanstack/react-start/server-only";
 
 import { api } from "@autopr/backend/convex/_generated/api";
+import type { Doc } from "@autopr/backend/convex/_generated/dataModel";
 import { r2KeyOf, stripAutoprMetadata } from "@autopr/shared/prompt-file-part";
 import { idempotencyKeys, tasks } from "@trigger.dev/sdk";
 import { convertToModelMessages, type UIMessage } from "ai";
@@ -12,6 +13,7 @@ import { createAgentModelOptions } from "#/lib/agent-auth-server";
 import { revokeAgentModelGrant } from "#/lib/agent-auth-runtime-server";
 import { createAgentPersistenceGrant } from "#/lib/agent-persistence";
 import { ApiError, loadThread } from "#/lib/api-route-server";
+import { formatRoster } from "#/lib/pilot-report";
 import { sanitizeMessageForModelConversion, type StoredMessageRow, toUIMessage } from "#/lib/chat-messages";
 import { ConvexCallError, ConvexServer } from "#/lib/convex-server";
 import { loadThreadPullRequestCiContext } from "#/lib/pull-request-ci-server";
@@ -23,6 +25,7 @@ import {
   type AgentChatClientInput,
   agentRunTags,
   buildThreadRunContext,
+  type PilotRunContext,
 } from "#/lib/trigger-agent-contract";
 import { lookupTriggerAgentRun, reconcileThreadWithTriggerRun, triggerCall } from "#/lib/trigger-agent-run-server";
 import type { agentTask } from "#/trigger/agent";
@@ -39,13 +42,14 @@ export interface AgentTurnInput extends AgentChatClientInput {
 }
 
 const TurnConflictData = Schema.Struct({
-  code: Schema.Literals(["AGENT_RUN_ACTIVE", "GIT_OPERATION_ACTIVE", "AUTOPILOT_WAKE_STALE", "THREAD_MACHINE_DELETING"]),
+  code: Schema.Literals(["AGENT_RUN_ACTIVE", "GIT_OPERATION_ACTIVE", "AUTOPILOT_WAKE_STALE", "PILOT_WAKE_STALE", "THREAD_MACHINE_DELETING"]),
 });
 
 const turnConflictMessages = {
   AGENT_RUN_ACTIVE: "An agent run is already active for this thread.",
   GIT_OPERATION_ACTIVE: "A Git operation is running for this thread. Try again when it finishes.",
   AUTOPILOT_WAKE_STALE: "Autopilot no longer wants this turn.",
+  PILOT_WAKE_STALE: "The Pilot no longer takes crew reports.",
   THREAD_MACHINE_DELETING: "This thread's machine is being deleted.",
 };
 
@@ -80,6 +84,30 @@ const refreshR2FileUrlsForModel = Effect.fnUntraced(function* (message: UIMessag
     return Effect.map(convex.query(api.imageUploads.getUrl, { key }), (url) => stripAutoprMetadata({ ...part, url }));
   }, { concurrency: "unbounded" });
   return { ...message, parts };
+});
+
+const loadPilotRunContext = Effect.fn("loadPilotRunContext")(function* (thread: Doc<"threads">) {
+  const convex = yield* ConvexServer;
+  if (thread.pilot) {
+    const roster = yield* convex.query(api.pilots.roster, { pilotThreadId: thread.threadId }).pipe(
+      Effect.map(({ crew }) => formatRoster(crew)),
+      Effect.catch((error) => Effect.as(Effect.logWarning("Could not load the Pilot's crew", error), undefined)),
+    );
+    return {
+      role: "pilot",
+      threadId: thread.threadId,
+      name: thread.title,
+      organizationId: thread.pilot.organizationId,
+      roster,
+    } satisfies PilotRunContext;
+  }
+  if (!thread.pilotThreadId) return undefined;
+  const pilot = yield* convex.query(api.threads.get, { threadId: thread.pilotThreadId }).pipe(
+    Effect.catch((error) => Effect.as(Effect.logWarning("Could not load the thread's Pilot", error), null)),
+  );
+  return pilot?.pilot
+    ? { role: "crew", threadId: pilot.threadId, name: pilot.title, organizationId: pilot.pilot.organizationId } satisfies PilotRunContext
+    : undefined;
 });
 
 export const startThreadAgentTurn = Effect.fn("startThreadAgentTurn")(function* (
@@ -163,9 +191,10 @@ export const startThreadAgentTurn = Effect.fn("startThreadAgentTurn")(function* 
     const sanitizedMessagesForModel = messagesForModel
       .map(sanitizeMessageForModelConversion)
       .filter((message) => message.id !== assistantMessageId || message.parts.length > 0);
-    const [modelMessages, idempotencyKey] = yield* Effect.all([
+    const [modelMessages, idempotencyKey, pilot] = yield* Effect.all([
       Effect.promise(() => convertToModelMessages(sanitizedMessagesForModel)),
       triggerCall(() => idempotencyKeys.create(["agent", threadId, assistantMessageId], { scope: "global" })),
+      Effect.flatMap(convex.query(api.threads.get, { threadId }), (reserved) => loadPilotRunContext(reserved ?? thread)),
     ], { concurrency: "unbounded" });
     const started = yield* triggerCall(() => tasks.trigger<typeof agentTask>(
       AGENT_TASK_ID,
@@ -176,6 +205,7 @@ export const startThreadAgentTurn = Effect.fn("startThreadAgentTurn")(function* 
             project,
             userSettings,
             pullRequestCi,
+            pilot,
             ...machine,
             thread: parentThreadId ? thread : machine.thread,
           }),
@@ -198,6 +228,8 @@ export const startThreadAgentTurn = Effect.fn("startThreadAgentTurn")(function* 
     )),
   );
 
-  yield* convex.mutation(api.threads.markRunStarted, { threadId, runId: run.id, assistantMessageId: run.assistantMessageId });
+  yield* convex.mutation(api.threads.markRunStarted, { threadId, runId: run.id, assistantMessageId: run.assistantMessageId }).pipe(
+    Effect.catch((error) => Effect.logWarning("The run launched but could not be marked started; the worker marks it when it begins", error)),
+  );
   return { runId: run.id, assistantMessageId: run.assistantMessageId };
 });

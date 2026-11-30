@@ -28,11 +28,14 @@ import {
   useSidebar,
 } from "@autopr/ui/components/sidebar";
 import { cn } from "@autopr/ui/lib/utils";
+import { PilotDialog, type PilotDialogTarget } from "#/components/pilot/pilot-dialog";
+import { PilotRow } from "#/components/pilot/pilot-row";
 import { CommandPalette } from "#/components/command-palette";
 import { Link, useNavigate, useRouter, useRouterState } from "@tanstack/react-router";
 import { useConvex, useMutation } from "convex/react";
 import type { FunctionReturnType } from "convex/server";
 import {
+  ArrowRightLeft,
   Check,
   ChevronDown,
   ChevronRight,
@@ -43,11 +46,14 @@ import {
   Clock3,
   GitBranch,
   Loader2,
+  LogOut,
   MailOpen,
   MoreHorizontal,
   Pencil,
   Pin,
   PinOff,
+  Plane,
+  Plus,
   RefreshCw,
   RotateCcw,
   PanelLeft,
@@ -72,7 +78,9 @@ import {
 import { WorkOSUserButton } from "#/components/auth/workos-user-button";
 import { ModeToggle } from "#/components/mode-toggle";
 import { deleteThreadWithCleanup } from "#/lib/delete-thread";
+import { fetchJson } from "#/lib/fetch-json";
 import { formatRelativeTime } from "@autopr/shared/relative-time";
+import { threadApi } from "@autopr/shared/web-api";
 import { isThreadSettled } from "@autopr/shared/thread-settled";
 import { prefetchThread } from "#/lib/thread-messages-query";
 import { requestGeneratedThreadTitle } from "#/lib/thread-title-generation";
@@ -89,6 +97,7 @@ import {
   SETTLED_PAGE_COUNT,
   type SnoozePreset,
 } from "#/lib/workspace-sidebar";
+import { groupPilotThreads } from "#/lib/pilot-threads";
 
 import { PullRequestStatus } from "#/components/pull-request/pull-request-status";
 import type { SettingsTab } from "#/components/settings/settings-workspace";
@@ -205,6 +214,11 @@ function ThreadRow({
   onWake,
   onSettle,
   onDelete,
+  crew = false,
+  moveTargets,
+  onPromote,
+  onMoveToPilot,
+  onRemoveFromCrew,
 }: {
   thread: WorkspaceThread;
   project: WorkspaceProject | undefined;
@@ -229,6 +243,11 @@ function ThreadRow({
   onWake: () => void;
   onSettle: (settled: boolean) => void;
   onDelete: () => void;
+  crew?: boolean;
+  moveTargets: ReadonlyArray<{ threadId: string; title: string }>;
+  onPromote?: () => void;
+  onMoveToPilot: (pilotThreadId: string) => void;
+  onRemoveFromCrew?: () => void;
 }) {
   const renameCommittedRef = useRef(false);
   const activity = sidebarThreadActivity(thread);
@@ -307,15 +326,17 @@ function ThreadRow({
         <MoreHorizontal className="size-3.5" aria-hidden="true" />
       </DropdownMenuTrigger>
       <DropdownMenuContent align="end" side="right" sideOffset={6} className="w-52 rounded-[var(--radius-xl)] p-1 shadow-lg">
-        <DropdownMenuItem className={THREAD_MENU_ITEM} onClick={() => onPin(!pinned)}>
-          {pinned ? <PinOff className={THREAD_MENU_ICON} /> : <Pin className={THREAD_MENU_ICON} />}
-          {pinned ? "Unpin thread" : "Pin thread"}
-        </DropdownMenuItem>
+        {crew ? null : (
+          <DropdownMenuItem className={THREAD_MENU_ITEM} onClick={() => onPin(!pinned)}>
+            {pinned ? <PinOff className={THREAD_MENU_ICON} /> : <Pin className={THREAD_MENU_ICON} />}
+            {pinned ? "Unpin thread" : "Pin thread"}
+          </DropdownMenuItem>
+        )}
         <DropdownMenuItem className={THREAD_MENU_ITEM} onClick={() => onSettle(!settled)}>
           {settled ? <RotateCcw className={THREAD_MENU_ICON} /> : <Check className={THREAD_MENU_ICON} />}
           {settled ? "Un-settle thread" : "Settle thread"}
         </DropdownMenuItem>
-        {snoozed ? (
+        {crew ? null : snoozed ? (
           <DropdownMenuItem className={THREAD_MENU_ITEM} onClick={onWake}>
             <Clock3 className={THREAD_MENU_ICON} />
             Wake thread
@@ -355,6 +376,34 @@ function ThreadRow({
           <MailOpen className={THREAD_MENU_ICON} />
           Mark unread
         </DropdownMenuItem>
+        {onPromote || onRemoveFromCrew || moveTargets.length > 0 ? <DropdownMenuSeparator className="mx-0 my-1" /> : null}
+        {onPromote ? (
+          <DropdownMenuItem className={THREAD_MENU_ITEM} disabled={thread.isLive} onClick={onPromote}>
+            <Plane className={THREAD_MENU_ICON} />
+            Promote to Pilot
+          </DropdownMenuItem>
+        ) : null}
+        {moveTargets.length > 0 ? (
+          <DropdownMenuSub>
+            <DropdownMenuSubTrigger className={THREAD_MENU_ITEM}>
+              <ArrowRightLeft className={THREAD_MENU_ICON} />
+              {crew ? "Move to" : "Add to Pilot"}
+            </DropdownMenuSubTrigger>
+            <DropdownMenuSubContent className="w-52 rounded-[var(--radius-xl)] p-1 shadow-lg">
+              {moveTargets.map((target) => (
+                <DropdownMenuItem key={target.threadId} className={THREAD_MENU_ITEM} onClick={() => onMoveToPilot(target.threadId)}>
+                  <span className="truncate">{target.title}</span>
+                </DropdownMenuItem>
+              ))}
+            </DropdownMenuSubContent>
+          </DropdownMenuSub>
+        ) : null}
+        {onRemoveFromCrew ? (
+          <DropdownMenuItem className={THREAD_MENU_ITEM} onClick={onRemoveFromCrew}>
+            <LogOut className={THREAD_MENU_ICON} />
+            Remove from crew
+          </DropdownMenuItem>
+        ) : null}
         <DropdownMenuSeparator className="mx-0 my-1" />
         <DropdownMenuItem className={THREAD_MENU_ITEM} variant="destructive" onClick={onDelete}>
           <Trash2 />
@@ -575,6 +624,12 @@ export function WorkspaceSidebar({
   const setUnread = useMutation(api.threads.setUnread);
   const setSnoozedUntil = useMutation(api.threads.setSnoozedUntil);
   const setSettlement = useMutation(api.threads.setSettlement);
+  const addToCrew = useMutation(api.pilots.addToCrew);
+  const removeFromCrew = useMutation(api.pilots.removeFromCrew);
+  const demotePilot = useMutation(api.pilots.demote);
+  const [pilotDialog, setPilotDialog] = useState<PilotDialogTarget | null>(null);
+  const [collapsedPilotIds, setCollapsedPilotIds] = useState<ReadonlySet<string>>(() => new Set());
+  const [pendingDemotePilot, setPendingDemotePilot] = useState<WorkspaceThread | null>(null);
   const [searchQuery, setSearchQuery] = useState("");
   const [searchOpen, setSearchOpen] = useState(false);
   const [paletteOpen, setPaletteOpen] = useState(false);
@@ -622,12 +677,16 @@ export function WorkspaceSidebar({
   }, [projects, threads]);
   const pullsProjectId = activeProjectId ?? orderedProjects?.[0]?.projectId;
   const onPullsPage = useRouterState({ select: (state) => state.location.pathname.endsWith("/pulls") });
+  const { pilots, crewByPilot, plainThreads } = useMemo(
+    () => groupPilotThreads(threads ?? [], { search: searchQuery, now: nowTimestamp }),
+    [nowTimestamp, searchQuery, threads],
+  );
   const { pinned, active, snoozed, settled } = useMemo(
-    () => partitionSidebarThreads(threads ?? [], {
+    () => partitionSidebarThreads(plainThreads, {
       search: searchQuery,
       now: nowTimestamp,
     }),
-    [nowTimestamp, searchQuery, threads],
+    [nowTimestamp, plainThreads, searchQuery],
   );
   const visibleSettled = useMemo(
     () => settledExpanded ? settled.slice(0, settledVisibleCount) : [],
@@ -864,17 +923,50 @@ export function WorkspaceSidebar({
     }
   };
 
+  const togglePilot = (pilotThreadId: string) => setCollapsedPilotIds((current) => {
+    const next = new Set(current);
+    if (!next.delete(pilotThreadId)) next.add(pilotThreadId);
+    return next;
+  });
+
+  const confirmDemotePilot = () => {
+    const pilot = pendingDemotePilot;
+    if (!pilot) return;
+    setPendingDemotePilot(null);
+    return runThreadAction(() => demotePilot({ threadId: pilot.threadId }), "Could not demote the Pilot.");
+  };
+
   const renderThreadRow = (
     thread: WorkspaceThread,
     options: {
       settled: boolean;
       snoozed: boolean;
       shortcut?: string;
+      crew?: boolean;
     },
   ) => (
     <ThreadRow
       key={thread.threadId}
       thread={thread}
+      crew={options.crew}
+      moveTargets={(threads ?? []).filter((pilot) =>
+        pilot.pilot
+        && pilot.projectId === thread.projectId
+        && !pilot.pilot.archivedAt
+        && pilot.threadId !== thread.pilotThreadId)}
+      onPromote={options.crew ? undefined : () => setPilotDialog({
+        kind: "promote",
+        threadId: thread.threadId,
+        projectId: thread.projectId,
+        title: thread.title ?? "",
+      })}
+      onMoveToPilot={(pilotThreadId) => void runThreadAction(
+        () => addToCrew({ pilotThreadId, threadId: thread.threadId }),
+        "Could not add the thread to the crew.",
+      )}
+      onRemoveFromCrew={options.crew
+        ? () => void runThreadAction(() => removeFromCrew({ threadId: thread.threadId }), "Could not remove the thread from the crew.")
+        : undefined}
       project={projectsById.get(thread.projectId)}
       active={thread.threadId === activeThreadId}
       settled={options.settled}
@@ -1028,18 +1120,83 @@ export function WorkspaceSidebar({
               </nav>
             ) : null}
 
-            <div className="flex h-10 shrink-0 items-center gap-1.5 px-4">
-              <h2 className="min-w-0 flex-1 truncate text-[13px] font-medium text-sidebar-foreground">
-                Threads
-                {threads !== undefined ? (
-                  <span className="ml-1.5 text-[11px] font-normal tabular-nums text-sidebar-foreground/35">
-                    {pinned.length + active.length + snoozed.length + settled.length}
-                  </span>
-                ) : null}
-              </h2>
-            </div>
-
             <div className="minimal-scrollbar min-h-0 flex-1 overflow-y-auto px-2 pb-3">
+              {threads !== undefined && projects !== undefined && projects.length > 0 ? (
+                <section aria-label="Pilots" className="pb-1">
+                  <div className="flex h-10 items-center gap-1.5 px-2">
+                    <h2 className="min-w-0 flex-1 truncate text-[13px] font-medium text-sidebar-foreground">
+                      Pilots
+                      {pilots.length > 0 ? (
+                        <span className="ml-1.5 text-[11px] font-normal tabular-nums text-sidebar-foreground/35">{pilots.length}</span>
+                      ) : null}
+                    </h2>
+                    <button
+                      type="button"
+                      onClick={() => setPilotDialog({ kind: "create", projectId: activeProjectId })}
+                      aria-label="New Pilot"
+                      title="New Pilot"
+                      className="inline-flex size-6 shrink-0 items-center justify-center rounded-[5px] text-sidebar-foreground/50 transition hover:bg-sidebar-accent hover:text-sidebar-foreground focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-sidebar-ring/50"
+                    >
+                      <Plus className="size-3.5" aria-hidden="true" />
+                    </button>
+                  </div>
+                  {pilots.length > 0 ? (
+                    <ul className="space-y-1">
+                      {pilots.map((pilot) => {
+                        const crew = crewByPilot.get(pilot.threadId);
+                        const visibleCrew = pilot.pilot?.archivedAt ? [] : crew?.visible ?? [];
+                        return (
+                          <PilotRow
+                            key={pilot.threadId}
+                            pilot={pilot}
+                            active={pilot.threadId === activeThreadId}
+                            expanded={!collapsedPilotIds.has(pilot.threadId)}
+                            crewCount={visibleCrew.length}
+                            workingCount={visibleCrew.filter((thread) => thread.isLive).length}
+                            isRenaming={renamingThreadId === pilot.threadId}
+                            renamingTitle={renamingThreadId === pilot.threadId ? renamingTitle : ""}
+                            onRenamingTitleChange={setRenamingTitle}
+                            onCommitRename={() => void commitRename(pilot)}
+                            onCancelRename={() => setRenamingThreadId(null)}
+                            onToggle={() => togglePilot(pilot.threadId)}
+                            onActivate={() => activateThread(pilot)}
+                            onPrefetch={() => prefetchThread(convex, pilot.threadId)}
+                            onRename={() => {
+                              setRenamingThreadId(pilot.threadId);
+                              setRenamingTitle(pilot.title ?? "");
+                            }}
+                            onArchive={(archived) => void runThreadAction(
+                              () => fetchJson(threadApi(pilot.projectId, pilot.threadId), {
+                                method: "POST",
+                                headers: { "content-type": "application/json" },
+                                body: JSON.stringify({ action: "set_pilot_archived", archived }),
+                                errorMessage: "Could not update the Pilot.",
+                              }),
+                              "Could not update the Pilot.",
+                            )}
+                            onDemote={() => setPendingDemotePilot(pilot)}
+                            onDelete={() => setPendingDeleteThread(pilot)}
+                          >
+                            {visibleCrew.map((thread) => renderThreadRow(thread, { settled: false, snoozed: false, crew: true }))}
+                          </PilotRow>
+                        );
+                      })}
+                    </ul>
+                  ) : null}
+                </section>
+              ) : null}
+
+              <div className="flex h-10 items-center gap-1.5 px-2">
+                <h2 className="min-w-0 flex-1 truncate text-[13px] font-medium text-sidebar-foreground">
+                  Threads
+                  {threads !== undefined ? (
+                    <span className="ml-1.5 text-[11px] font-normal tabular-nums text-sidebar-foreground/35">
+                      {pinned.length + active.length + snoozed.length + settled.length}
+                    </span>
+                  ) : null}
+                </h2>
+              </div>
+
               {threads === undefined || projects === undefined ? (
                 <div className="flex items-center gap-2 px-2 py-5 text-[12px] text-sidebar-foreground/40">
                   <Loader2 className="size-3.5 animate-spin" aria-hidden="true" />
@@ -1241,9 +1398,10 @@ export function WorkspaceSidebar({
       >
         <DialogContent className="max-w-[320px] gap-3 p-4" showCloseButton={false}>
           <DialogHeader>
-            <DialogTitle className="text-sm">Delete thread?</DialogTitle>
-            <DialogDescription className="line-clamp-2 text-[12px]">
+            <DialogTitle className="text-sm">{pendingDeleteThread?.pilot ? "Delete Pilot?" : "Delete thread?"}</DialogTitle>
+            <DialogDescription className="line-clamp-3 text-[12px]">
               {pendingDeleteThread?.title ?? pendingDeleteThread?.threadId}
+              {pendingDeleteThread?.pilot ? ". Its crew threads return to your thread list, and its Drive is deleted." : null}
             </DialogDescription>
           </DialogHeader>
           {actionError ? <p className="text-xs text-destructive" role="alert">{actionError}</p> : null}
@@ -1270,6 +1428,31 @@ export function WorkspaceSidebar({
           </DialogFooter>
         </DialogContent>
       </Dialog>
+      <Dialog open={Boolean(pendingDemotePilot)} onOpenChange={(open) => { if (!open) setPendingDemotePilot(null); }}>
+        <DialogContent className="max-w-[320px] gap-3 p-4" showCloseButton={false}>
+          <DialogHeader>
+            <DialogTitle className="text-sm">Demote to thread?</DialogTitle>
+            <DialogDescription className="text-[12px]">
+              {pendingDemotePilot?.title} becomes a regular thread. Its crew threads return to your thread list, and its Drive
+              (plan, rules, digest, reports) is deleted.
+            </DialogDescription>
+          </DialogHeader>
+          <DialogFooter className="flex-row justify-end gap-2">
+            <Button type="button" variant="outline" size="sm" onClick={() => setPendingDemotePilot(null)}>Cancel</Button>
+            <Button type="button" variant="destructive" size="sm" onClick={() => void confirmDemotePilot()}>Demote</Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
+      <PilotDialog
+        target={pilotDialog}
+        projects={projects ?? []}
+        onClose={() => setPilotDialog(null)}
+        onDone={({ projectId, threadId }) => {
+          setPilotDialog(null);
+          if (isMobile) setOpenMobile(false);
+          void navigate({ to: "/project/$projectId/thread/$threadId", params: { projectId, threadId } });
+        }}
+      />
       {actionError && !pendingDeleteThread ? (
         <div className="fixed bottom-4 left-1/2 z-50 -translate-x-1/2 border border-destructive/30 bg-popover px-3 py-2 text-xs text-destructive">
           {actionError}

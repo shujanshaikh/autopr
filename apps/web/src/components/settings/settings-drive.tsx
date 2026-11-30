@@ -11,7 +11,7 @@ import {
 } from "@autopr/ui/components/dropdown-menu";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@autopr/ui/components/select";
 import { cn } from "@autopr/ui/lib/utils";
-import { Link } from "@tanstack/react-router";
+import { Link, useSearch } from "@tanstack/react-router";
 import { useAction, useMutation, useQuery } from "convex/react";
 import type { FunctionReturnType } from "convex/server";
 import { ConvexError } from "convex/values";
@@ -76,11 +76,13 @@ function folderEntries(files: DriveFileRow[], folder: string) {
 
 export function SettingsDrive() {
   const overview = useQuery(api.drive.overview, {});
-  const [drive, setDrive] = useState("personal");
+  const requestedDrive = useSearch({ strict: false, select: (search): unknown => Reflect.get(search, "drive") });
+  const [chosenDrive, setDrive] = useState(() => typeof requestedDrive === "string" ? requestedDrive : "personal");
+  const drive = !overview || overview.drives.some((item) => item.drive === chosenDrive) ? chosenDrive : "personal";
   const [folder, setFolder] = useState("");
   const [mode, setMode] = useState<Mode>({ kind: "browse" });
   const [error, setError] = useState<string>();
-  const files = useQuery(api.drive.files, { drive });
+  const files = useQuery(api.drive.files, overview || chosenDrive === "personal" ? { drive } : "skip");
   const selected = overview?.drives.find((item) => item.drive === drive);
   const full = overview ? overview.usedBytes >= overview.quotaBytes : false;
 
@@ -115,6 +117,7 @@ export function SettingsDrive() {
         <button
           type="button"
           className={buttonClassName}
+          disabled={files === undefined}
           onClick={() => setMode({
             kind: "edit",
             path: DRIVE_INSTRUCTIONS_FILE,

@@ -1,4 +1,5 @@
 export { makeAgentRun, type AgentRunPrompt } from "./agent-run";
+export { pilotInstructions } from "./pilot-prompt";
 export {
   DriveSyncError,
   sha256Hex,
@@ -27,4 +28,5 @@ export {
   type SandboxSubAgentOptions,
 } from "./tools";
 export { ComputerActionError } from "./tools/computer-observation";
+export { CrewError, type CrewPort } from "./tools/crew";
 export { SubAgentError, type SubAgentRunResult } from "./tools/sub-agent";
