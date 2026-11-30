@@ -100,6 +100,7 @@ import { getProjectReasoningEfforts, type AgentProvider } from "@autopr/backend/
 import {
   appendDiffPromptContexts,
   formatDiffPromptContextLabel,
+  refersToSameFile,
   type DiffPromptContext,
   type ThreadChangedFile,
   type ThreadChangedFileSummary,
@@ -131,6 +132,7 @@ import { useModelProviders, type ModelConnectionIssue } from "#/lib/model-provid
 import { fetchThreadGitFileDiff } from "#/lib/thread-git-diff";
 import {
   resolveThreadBranchLabel,
+  useThreadBranchDiffEntries,
   useThreadGitStatus,
 } from "#/lib/thread-git-status-query";
 import {
@@ -1136,12 +1138,27 @@ function ThreadChatRuntime({
   const hasPersistedLastAssistantMessage = lastReplyPersisted
     ?? (lastPersistedMessage?.role === "assistant" && lastPersistedMessage.parts.length > 0);
   const persistedDiffEntries = useMemo(() => extractThreadDiffEntries(messages), [messages]);
-  const diffEntries = useMemo(() => [
-    ...persistedDiffEntries,
-    ...workspaceDiffEntries.filter((workspaceEntry) =>
-      !persistedDiffEntries.some((entry) => entry.file === workspaceEntry.file)
-    ),
-  ], [persistedDiffEntries, workspaceDiffEntries]);
+  const composerGitStatus = composerGitStatusQuery.data ?? thread?.gitStatus;
+  const branchDiffEntries = useThreadBranchDiffEntries({
+    projectId,
+    threadId,
+    statusCheckedAt: composerGitStatus?.checkedAt,
+    enabled: gitStatusEnabled && Boolean(composerGitStatus?.isRepo),
+  });
+  const diffEntries = useMemo(() => {
+    const entries = [
+      ...persistedDiffEntries,
+      ...workspaceDiffEntries.filter((workspaceEntry) =>
+        !persistedDiffEntries.some((entry) => entry.file === workspaceEntry.file)
+      ),
+    ];
+    return [
+      ...entries,
+      ...(branchDiffEntries ?? []).filter((branchEntry) =>
+        !entries.some((entry) => refersToSameFile(entry.file, branchEntry.file))
+      ),
+    ];
+  }, [branchDiffEntries, persistedDiffEntries, workspaceDiffEntries]);
   const openChangedFile = useCallback((file: ThreadChangedFile) => {
     changedFileRequestRef.current += 1;
     setSelectedDiffLink({
@@ -1726,7 +1743,6 @@ function ThreadChatRuntime({
 
   const optimisticDemoEnabled = pendingDemoEnabled ?? Boolean(thread?.demoEnabled);
   const showMaximizedDiffPanel = diffPanelOpen && diffPanelMaximized;
-  const composerGitStatus = composerGitStatusQuery.data ?? thread?.gitStatus;
   const activePullRequest = composerGitStatus?.pullRequest;
   const activePullRequestNumber = thread?.pullRequestNumber ?? activePullRequest?.number;
   const openPullRequest = activePullRequest?.state === "open" ? activePullRequest : undefined;

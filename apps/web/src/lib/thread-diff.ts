@@ -42,7 +42,7 @@ function normalizedPath(path: string) {
   return path.replace(/\\/g, "/").replace(/^\.\//, "").replace(/\/$/, "");
 }
 
-function refersToSameFile(toolPath: string, workspacePath: string) {
+export function refersToSameFile(toolPath: string, workspacePath: string) {
   const normalizedToolPath = normalizedPath(toolPath);
   const normalizedWorkspacePath = normalizedPath(workspacePath);
 

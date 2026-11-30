@@ -64,6 +64,7 @@ vi.mock("#/lib/user-preferences", () => ({
 }));
 vi.mock("#/lib/thread-git-status-query", () => ({
   useThreadGitStatus: () => ({}),
+  useThreadBranchDiffEntries: () => undefined,
   resolveThreadBranchLabel: () => undefined,
 }));
 vi.mock("#/lib/project-pull-requests", () => ({
