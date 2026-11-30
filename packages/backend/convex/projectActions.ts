@@ -40,11 +40,32 @@ const markSandboxStarted = (authorId: string, projectId: string, threadId: strin
     sandboxRuntimeStatus: "started",
   });
 
+const forgetMissingMachine = Effect.fnUntraced(function* (authorId: string, args: { projectId: string; threadId: string }) {
+  const { project, thread } = yield* runQuery(internal.threads.getWorktreeContextInternal, { authorId, ...args });
+  if (!thread.sandboxId) return false;
+  const machine = {
+    authorId,
+    projectId: args.projectId,
+    sandboxId: thread.sandboxId,
+    repoFullName: project.repoFullName,
+  };
+  const active = yield* runMutation(internal.threads.touchThreadMachineInternal, { threadId: args.threadId, sandboxId: machine.sandboxId });
+  if (!active) return false;
+  const status = yield* Sandboxes.use((sandboxes) => sandboxes.status(machine.sandboxId)).pipe(
+    Effect.catchReason("SandboxError", "SandboxNotFound", () => Effect.succeed({ status: "unknown" as const, rawState: "deleted" })),
+    reportAs("SANDBOX_STATUS_FAILED", { all: true }),
+  );
+  if (!isMissingSandbox(status.rawState)) return false;
+  yield* deleteSandbox(machine, { alreadyDeleting: true }).pipe(reportAs("SANDBOX_DELETE_FAILED", { all: true }));
+  return yield* runMutation(internal.threads.markThreadMachineDeletedInternal, { threadId: args.threadId, sandboxId: machine.sandboxId });
+});
+
 export const provisionThreadMachine = action({
   args: { projectId: v.string(), threadId: v.string() },
   returns: threadMachineProvisionValidator,
   handler: (ctx, args): Promise<ThreadMachineProvision> => runNodeAction(ctx, Effect.gen(function* () {
     const authorId = yield* currentUserId;
+    yield* forgetMissingMachine(authorId, args);
     return yield* ThreadWorkspaces.use((workspaces) => workspaces.provision({ authorId, ...args }));
   })),
 });
@@ -57,31 +78,6 @@ export const removeThreadWithWorktree = action({
     const cleanup = yield* ThreadWorkspaces.use((workspaces) => workspaces.cleanup({ authorId, ...args }));
     yield* runMutation(internal.threads.removeInternal, { authorId, threadId: args.threadId });
     return { projectId: args.projectId, threadId: args.threadId, branchPreserved: cleanup.branchPreserved };
-  })),
-});
-
-export const forgetMissingThreadMachine = action({
-  args: { projectId: v.string(), threadId: v.string() },
-  returns: v.boolean(),
-  handler: (ctx, args): Promise<boolean> => runNodeAction(ctx, Effect.gen(function* () {
-    const authorId = yield* currentUserId;
-    const { project, thread } = yield* runQuery(internal.threads.getWorktreeContextInternal, { authorId, ...args });
-    if (!thread.sandboxId) return false;
-    const machine = {
-      authorId,
-      projectId: args.projectId,
-      sandboxId: thread.sandboxId,
-      repoFullName: project.repoFullName,
-    };
-    const active = yield* runMutation(internal.threads.touchThreadMachineInternal, { threadId: args.threadId, sandboxId: machine.sandboxId });
-    if (!active) return false;
-    const status = yield* Sandboxes.use((sandboxes) => sandboxes.status(machine.sandboxId)).pipe(
-      Effect.catchReason("SandboxError", "SandboxNotFound", () => Effect.succeed({ status: "unknown" as const, rawState: "deleted" })),
-      reportAs("SANDBOX_STATUS_FAILED", { all: true }),
-    );
-    if (!isMissingSandbox(status.rawState)) return false;
-    yield* deleteSandbox(machine, { alreadyDeleting: true }).pipe(reportAs("SANDBOX_DELETE_FAILED", { all: true }));
-    return yield* runMutation(internal.threads.markThreadMachineDeletedInternal, { threadId: args.threadId, sandboxId: machine.sandboxId });
   })),
 });
 

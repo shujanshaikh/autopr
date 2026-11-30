@@ -1,4 +1,4 @@
-import { Effect, Option } from "effect";
+import { Effect, Fiber, Option } from "effect";
 
 import { type DriveMount, mountDrive } from "./drive";
 import { loadDriveInstructions, loadProjectInstructions } from "./project-instructions";
@@ -30,7 +30,7 @@ export const makeAgentRun = Effect.fn("makeAgentRun")(function* <E>(
     drive ? Effect.option(drive.pipe(Effect.tapError((error) => Effect.logWarning("Could not load Drive", error)))) : Effect.succeedNone,
   ], { concurrency: "unbounded" });
   yield* keepSandboxAwake(session.sandbox);
-  yield* onSandboxReady;
+  const markedReady = yield* Effect.forkChild(onSandboxReady, { startImmediately: true });
   const mountedDrive = yield* Option.match(driveMount, {
     onNone: () => Effect.succeedNone,
     onSome: (mount) => Effect.option(mountDrive(session, mount).pipe(
@@ -55,6 +55,7 @@ export const makeAgentRun = Effect.fn("makeAgentRun")(function* <E>(
     ],
     { concurrency: "unbounded" },
   );
+  yield* Fiber.join(markedReady);
 
   return {
     sandbox: {

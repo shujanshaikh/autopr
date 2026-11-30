@@ -94,7 +94,6 @@ function harness(path: string, options: {
   const resolved: string[] = [];
   let current = { ...pending, ...options.thread } as Doc<"threads">;
   const answers: Record<string, (args: Record<string, unknown>) => unknown> = {
-    "projectActions:forgetMissingThreadMachine": () => false,
     "projectActions:provisionThreadMachine": () => options.provision === "provisioning"
       ? { status: "provisioning" }
       : {
