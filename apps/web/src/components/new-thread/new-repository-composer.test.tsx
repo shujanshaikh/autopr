@@ -1,5 +1,6 @@
 // @vitest-environment jsdom
 
+import { getAgentModelOptions } from "@autopr/backend/convex/lib/agentModels";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { act, cleanup, fireEvent, render, screen } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vite-plus/test";
@@ -20,7 +21,14 @@ vi.mock("convex/react", () => ({
   useMutation: () => mocks.createThread,
 }));
 vi.mock("#/lib/model-providers", () => ({
-  useModelProviders: () => ({ connected: mocks.connected, issue: mocks.connected ? undefined : "disconnected", modelOptions: [] }),
+  useModelProviders: () => ({
+    connected: mocks.connected,
+    issue: mocks.connected ? undefined : "disconnected",
+    modelOptions: mocks.connected ? getAgentModelOptions({ codexModels: ["gpt-6.2-sol"] }) : [],
+  }),
+}));
+vi.mock("#/lib/favorite-models", () => ({
+  useFavoriteModels: () => ({ favoriteKeys: [], toggleFavorite: vi.fn() }),
 }));
 vi.mock("#/lib/github-branches", () => ({
   useGithubBranches: () => ({
@@ -76,6 +84,11 @@ afterEach(() => {
 });
 
 describe("NewRepositoryComposer", () => {
+  it("shows the model picker for a new repository", () => {
+    renderComposer();
+    expect(screen.getByRole("button", { name: /Choose model, currently/ })).toBeTruthy();
+  });
+
   it("adds the repository, starts a thread on the chosen branch, and opens it with the prompt", async () => {
     const fetchMock = vi.fn(async () => Response.json({ projectId: "p-new" }));
     vi.stubGlobal("fetch", fetchMock);
@@ -86,11 +99,18 @@ describe("NewRepositoryComposer", () => {
     await act(async () => fireEvent.click(screen.getByRole("button", { name: "Start thread" })));
 
     expect(fetchMock).toHaveBeenCalledWith("/api/projects/from-github", expect.objectContaining({ method: "POST" }));
-    expect(mocks.createThread).toHaveBeenCalledWith({ projectId: "p-new", title: "New thread", baseBranch: "main" });
+    expect(mocks.createThread).toHaveBeenCalledWith({
+      projectId: "p-new",
+      title: "New thread",
+      baseBranch: "main",
+      agentProvider: "openai-codex",
+      agentModel: "gpt-6.2-sol",
+      agentReasoningEffort: "low",
+    });
     expect(mocks.navigate).toHaveBeenCalledWith(expect.objectContaining({
       to: "/project/$projectId/thread/$threadId",
       params: { projectId: "p-new", threadId: "t-new" },
-      search: { prompt: "Fix the login bug" },
+      search: { prompt: "Fix the login bug", provider: "openai-codex", model: "gpt-6.2-sol", reasoningEffort: "low" },
     }));
     expect(closeDraft).toHaveBeenCalledOnce();
   });

@@ -1,4 +1,7 @@
 import { api } from "@autopr/backend/convex/_generated/api";
+import { agentModelKey, selectAgentModel, selectAgentReasoningEffort } from "@autopr/backend/convex/lib/agentModels";
+import type { CodexReasoningEffort } from "@autopr/backend/convex/lib/codexModels";
+import { getProjectReasoningEfforts } from "@autopr/backend/convex/lib/projectSettings";
 import { DEFAULT_THREAD_TITLE } from "@autopr/backend/convex/lib/threadWorktree";
 import { useMutation as useReactMutation } from "@tanstack/react-query";
 import { useNavigate } from "@tanstack/react-router";
@@ -6,6 +9,7 @@ import { useConvexAuth, useMutation, useQuery } from "convex/react";
 import { ArrowUp, ExternalLink, Loader2 } from "lucide-react";
 import { useState, type FormEvent } from "react";
 
+import { AgentModelPicker } from "#/components/agent-model-picker";
 import { BranchPicker } from "#/components/branch-picker";
 import { ModelConnectionNotice } from "#/components/model-connection-notice";
 import { EnvironmentPicker } from "#/components/new-thread/environment-picker";
@@ -29,6 +33,12 @@ export function NewRepositoryComposer() {
   const modelProviders = useModelProviders(isAuthenticated);
   const { repository, addRepository, closeDraft } = useRepositoryDraft();
   const [prompt, setPrompt] = useState("");
+  const [modelChoice, setModelChoice] = useState<string>();
+  const [reasoningChoice, setReasoningChoice] = useState<CodexReasoningEffort>();
+  const { modelOptions } = modelProviders;
+  const selectedModel = selectAgentModel(modelOptions, modelOptions.find((option) => option.key === modelChoice));
+  const reasoningEfforts = getProjectReasoningEfforts(selectedModel);
+  const reasoningEffort = selectAgentReasoningEffort(selectedModel, reasoningChoice);
   const [branchChoice, setBranchChoice] = useState<{ repository: string; branch: string }>();
   const branchesQuery = useGithubBranches(repository, isAuthenticated);
   const branches = branchesQuery.data?.branches ?? EMPTY_BRANCHES;
@@ -58,8 +68,22 @@ export function NewRepositoryComposer() {
           branch,
         }),
       });
-      const threadId = await createThread({ projectId, title: DEFAULT_THREAD_TITLE, baseBranch: branch });
-      return buildThreadStartNavigation({ projectId, threadId, prompt: text });
+      const threadId = await createThread({
+        projectId,
+        title: DEFAULT_THREAD_TITLE,
+        baseBranch: branch,
+        agentProvider: selectedModel?.provider,
+        agentModel: selectedModel?.modelId,
+        agentReasoningEffort: reasoningEffort,
+      });
+      return buildThreadStartNavigation({
+        projectId,
+        threadId,
+        prompt: text,
+        provider: selectedModel?.provider,
+        model: selectedModel?.modelId,
+        reasoningEffort,
+      });
     },
     onSuccess: (navigation) => {
       closeDraft();
@@ -70,7 +94,7 @@ export function NewRepositoryComposer() {
   const needsGithubApp = Boolean(repository && githubApp && !githubApp.installed);
   const branchesError = branchesQuery.error instanceof Error ? branchesQuery.error.message : undefined;
   const startError = startThread.error instanceof Error ? startThread.error.message : undefined;
-  const ready = Boolean(repository && branch && githubApp?.installed && modelProviders.connected);
+  const ready = Boolean(repository && branch && githubApp?.installed && modelProviders.connected && selectedModel);
   const canSend = ready && prompt.trim().length > 0 && !startThread.isPending;
 
   const submit = (event?: FormEvent) => {
@@ -151,7 +175,16 @@ export function NewRepositoryComposer() {
             style={{ minHeight: "52px", maxHeight: "200px" }}
           />
         </div>
-        <div className="flex items-center justify-end gap-2 px-2 pb-2 pt-1">
+        <div className="flex items-center gap-2 px-2 pb-2 pt-1">
+          <AgentModelPicker
+            models={modelOptions}
+            value={selectedModel ? agentModelKey(selectedModel) : ""}
+            onValueChange={setModelChoice}
+            compact
+            triggerClassName="mr-auto max-w-[15rem]"
+            disabled={!repository || modelOptions.length === 0}
+            reasoning={{ efforts: reasoningEfforts, value: reasoningEffort, onValueChange: setReasoningChoice }}
+          />
           {repository && branchesQuery.isPending ? (
             <span className="inline-flex items-center gap-1.5 text-xs text-muted-foreground">
               <Loader2 className="size-3 animate-spin" aria-hidden="true" />
