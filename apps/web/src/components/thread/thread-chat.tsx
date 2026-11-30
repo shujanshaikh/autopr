@@ -1145,20 +1145,21 @@ function ThreadChatRuntime({
     statusCheckedAt: composerGitStatus?.checkedAt,
     enabled: gitStatusEnabled && Boolean(composerGitStatus?.isRepo),
   });
+  const toolDiffEntries = useMemo(() => [
+    ...persistedDiffEntries,
+    ...workspaceDiffEntries.filter((workspaceEntry) =>
+      !persistedDiffEntries.some((entry) => entry.file === workspaceEntry.file)
+    ),
+  ], [persistedDiffEntries, workspaceDiffEntries]);
   const diffEntries = useMemo(() => {
-    const entries = [
-      ...persistedDiffEntries,
-      ...workspaceDiffEntries.filter((workspaceEntry) =>
-        !persistedDiffEntries.some((entry) => entry.file === workspaceEntry.file)
-      ),
-    ];
+    const branchEntries = branchDiffEntries ?? [];
     return [
-      ...entries,
-      ...(branchDiffEntries ?? []).filter((branchEntry) =>
-        !entries.some((entry) => refersToSameFile(entry.file, branchEntry.file))
+      ...branchEntries,
+      ...toolDiffEntries.filter((toolEntry) =>
+        !branchEntries.some((entry) => refersToSameFile(toolEntry.file, entry.file))
       ),
     ];
-  }, [branchDiffEntries, persistedDiffEntries, workspaceDiffEntries]);
+  }, [branchDiffEntries, toolDiffEntries]);
   const openChangedFile = useCallback((file: ThreadChangedFile) => {
     changedFileRequestRef.current += 1;
     setSelectedDiffLink({
@@ -1796,7 +1797,7 @@ function ThreadChatRuntime({
             activeRunStartedAt={activeRunStartedAt}
             recordingPlaybackBasePath={recordingPlaybackBasePath}
             onSubmitMessage={submitMessage}
-            diffEntries={diffEntries}
+            diffEntries={toolDiffEntries}
             workspaceChangedFiles={composerGitStatus?.hasWorkingTreeChanges
               ? composerGitStatus.changedFiles
               : []}
