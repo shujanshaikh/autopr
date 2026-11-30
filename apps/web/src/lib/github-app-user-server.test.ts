@@ -184,6 +184,18 @@ describe("GitHub App user connection", () => {
     }).pipe(Effect.provide(GithubAccount.layer.pipe(Layer.provideMerge(layer), Layer.provide(FetchHttpClient.layer))));
   });
 
+  it.effect("asks the user to connect, or reconnect, in Settings when there is no usable GitHub connection", () => {
+    const { layer, connect } = harness({ accessLifetime: 60 * 1000, refresh: "rejected" });
+    const account = GithubAccount.layer.pipe(Layer.provideMerge(layer), Layer.provide(FetchHttpClient.layer));
+    return Effect.gen(function* () {
+      const missing = yield* Effect.flip(GithubAccount.use((github) => github.oauthToken(user.id)));
+      assert.strictEqual(missing.message, "Connect GitHub in Settings to continue.");
+      yield* connect;
+      const expired = yield* Effect.flip(GithubAccount.use((github) => github.oauthToken(user.id)));
+      assert.strictEqual(expired.message, "Reconnect GitHub in Settings to continue.");
+    }).pipe(Effect.provide(account));
+  });
+
   it.effect("refuses a callback whose state was started by another user", () => {
     const { layer } = harness({ accessLifetime: 8 * HOUR });
     return Effect.gen(function* () {

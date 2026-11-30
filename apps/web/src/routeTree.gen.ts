@@ -23,7 +23,6 @@ import { Route as ApiCodexDisconnectRouteImport } from './routes/api/codex/disco
 import { Route as ApiCodexStatusRouteImport } from './routes/api/codex/status'
 import { Route as ApiGithubAccountRouteImport } from './routes/api/github/account'
 import { Route as ApiGithubAuthorizeRouteImport } from './routes/api/github/authorize'
-import { Route as ApiGithubConnectRouteImport } from './routes/api/github/connect'
 import { Route as ApiGithubRepositoriesRouteImport } from './routes/api/github/repositories'
 import { Route as ApiGithubWebhookRouteImport } from './routes/api/github/webhook'
 import { Route as ApiGrokDisconnectRouteImport } from './routes/api/grok/disconnect'
@@ -36,7 +35,6 @@ import { Route as ApiGithubAuthorizeCallbackRouteImport } from './routes/api/git
 import { Route as ApiGrokDevicePollRouteImport } from './routes/api/grok/device/poll'
 import { Route as ApiGrokDeviceStartRouteImport } from './routes/api/grok/device/start'
 import { Route as ApiProjectProjectIdPullsRouteImport } from './routes/api/project/$projectId/pulls'
-import { Route as ApiWorkosWidgetsPipesTokenRouteImport } from './routes/api/workos/widgets/pipes-token'
 import { Route as ProjectProjectIdThreadThreadIdRouteImport } from './routes/project/$projectId/thread/$threadId'
 import { Route as ApiProjectProjectIdThreadThreadIdRouteImport } from './routes/api/project/$projectId/thread/$threadId'
 import { Route as ApiGithubRepositoriesOwnerRepoBranchesRouteImport } from './routes/api/github/repositories/$owner/$repo/branches'
@@ -114,11 +112,6 @@ const ApiGithubAuthorizeRoute = ApiGithubAuthorizeRouteImport.update({
   path: '/api/github/authorize',
   getParentRoute: () => rootRouteImport,
 } as any)
-const ApiGithubConnectRoute = ApiGithubConnectRouteImport.update({
-  id: '/api/github/connect',
-  path: '/api/github/connect',
-  getParentRoute: () => rootRouteImport,
-} as any)
 const ApiGithubRepositoriesRoute = ApiGithubRepositoriesRouteImport.update({
   id: '/api/github/repositories',
   path: '/api/github/repositories',
@@ -181,12 +174,6 @@ const ApiProjectProjectIdPullsRoute =
     path: '/api/project/$projectId/pulls',
     getParentRoute: () => rootRouteImport,
   } as any)
-const ApiWorkosWidgetsPipesTokenRoute =
-  ApiWorkosWidgetsPipesTokenRouteImport.update({
-    id: '/api/workos/widgets/pipes-token',
-    path: '/api/workos/widgets/pipes-token',
-    getParentRoute: () => rootRouteImport,
-  } as any)
 const ProjectProjectIdThreadThreadIdRoute =
   ProjectProjectIdThreadThreadIdRouteImport.update({
     id: '/thread/$threadId',
@@ -239,7 +226,6 @@ export interface FileRoutesByFullPath {
   '/api/codex/status': typeof ApiCodexStatusRoute
   '/api/github/account': typeof ApiGithubAccountRoute
   '/api/github/authorize': typeof ApiGithubAuthorizeRouteWithChildren
-  '/api/github/connect': typeof ApiGithubConnectRoute
   '/api/github/repositories': typeof ApiGithubRepositoriesRouteWithChildren
   '/api/github/webhook': typeof ApiGithubWebhookRoute
   '/api/grok/disconnect': typeof ApiGrokDisconnectRoute
@@ -252,7 +238,6 @@ export interface FileRoutesByFullPath {
   '/api/grok/device/poll': typeof ApiGrokDevicePollRoute
   '/api/grok/device/start': typeof ApiGrokDeviceStartRoute
   '/api/project/$projectId/pulls': typeof ApiProjectProjectIdPullsRoute
-  '/api/workos/widgets/pipes-token': typeof ApiWorkosWidgetsPipesTokenRoute
   '/project/$projectId/thread/$threadId': typeof ProjectProjectIdThreadThreadIdRoute
   '/api/project/$projectId/thread/$threadId': typeof ApiProjectProjectIdThreadThreadIdRouteWithChildren
   '/api/github/repositories/$owner/$repo/branches': typeof ApiGithubRepositoriesOwnerRepoBranchesRoute
@@ -274,7 +259,6 @@ export interface FileRoutesByTo {
   '/api/codex/status': typeof ApiCodexStatusRoute
   '/api/github/account': typeof ApiGithubAccountRoute
   '/api/github/authorize': typeof ApiGithubAuthorizeRouteWithChildren
-  '/api/github/connect': typeof ApiGithubConnectRoute
   '/api/github/repositories': typeof ApiGithubRepositoriesRouteWithChildren
   '/api/github/webhook': typeof ApiGithubWebhookRoute
   '/api/grok/disconnect': typeof ApiGrokDisconnectRoute
@@ -287,7 +271,6 @@ export interface FileRoutesByTo {
   '/api/grok/device/poll': typeof ApiGrokDevicePollRoute
   '/api/grok/device/start': typeof ApiGrokDeviceStartRoute
   '/api/project/$projectId/pulls': typeof ApiProjectProjectIdPullsRoute
-  '/api/workos/widgets/pipes-token': typeof ApiWorkosWidgetsPipesTokenRoute
   '/project/$projectId/thread/$threadId': typeof ProjectProjectIdThreadThreadIdRoute
   '/api/project/$projectId/thread/$threadId': typeof ApiProjectProjectIdThreadThreadIdRouteWithChildren
   '/api/github/repositories/$owner/$repo/branches': typeof ApiGithubRepositoriesOwnerRepoBranchesRoute
@@ -311,7 +294,6 @@ export interface FileRoutesById {
   '/api/codex/status': typeof ApiCodexStatusRoute
   '/api/github/account': typeof ApiGithubAccountRoute
   '/api/github/authorize': typeof ApiGithubAuthorizeRouteWithChildren
-  '/api/github/connect': typeof ApiGithubConnectRoute
   '/api/github/repositories': typeof ApiGithubRepositoriesRouteWithChildren
   '/api/github/webhook': typeof ApiGithubWebhookRoute
   '/api/grok/disconnect': typeof ApiGrokDisconnectRoute
@@ -324,7 +306,6 @@ export interface FileRoutesById {
   '/api/grok/device/poll': typeof ApiGrokDevicePollRoute
   '/api/grok/device/start': typeof ApiGrokDeviceStartRoute
   '/api/project/$projectId/pulls': typeof ApiProjectProjectIdPullsRoute
-  '/api/workos/widgets/pipes-token': typeof ApiWorkosWidgetsPipesTokenRoute
   '/project/$projectId/thread/$threadId': typeof ProjectProjectIdThreadThreadIdRoute
   '/api/project/$projectId/thread/$threadId': typeof ApiProjectProjectIdThreadThreadIdRouteWithChildren
   '/api/github/repositories/$owner/$repo/branches': typeof ApiGithubRepositoriesOwnerRepoBranchesRoute
@@ -349,7 +330,6 @@ export interface FileRouteTypes {
     | '/api/codex/status'
     | '/api/github/account'
     | '/api/github/authorize'
-    | '/api/github/connect'
     | '/api/github/repositories'
     | '/api/github/webhook'
     | '/api/grok/disconnect'
@@ -362,7 +342,6 @@ export interface FileRouteTypes {
     | '/api/grok/device/poll'
     | '/api/grok/device/start'
     | '/api/project/$projectId/pulls'
-    | '/api/workos/widgets/pipes-token'
     | '/project/$projectId/thread/$threadId'
     | '/api/project/$projectId/thread/$threadId'
     | '/api/github/repositories/$owner/$repo/branches'
@@ -384,7 +363,6 @@ export interface FileRouteTypes {
     | '/api/codex/status'
     | '/api/github/account'
     | '/api/github/authorize'
-    | '/api/github/connect'
     | '/api/github/repositories'
     | '/api/github/webhook'
     | '/api/grok/disconnect'
@@ -397,7 +375,6 @@ export interface FileRouteTypes {
     | '/api/grok/device/poll'
     | '/api/grok/device/start'
     | '/api/project/$projectId/pulls'
-    | '/api/workos/widgets/pipes-token'
     | '/project/$projectId/thread/$threadId'
     | '/api/project/$projectId/thread/$threadId'
     | '/api/github/repositories/$owner/$repo/branches'
@@ -420,7 +397,6 @@ export interface FileRouteTypes {
     | '/api/codex/status'
     | '/api/github/account'
     | '/api/github/authorize'
-    | '/api/github/connect'
     | '/api/github/repositories'
     | '/api/github/webhook'
     | '/api/grok/disconnect'
@@ -433,7 +409,6 @@ export interface FileRouteTypes {
     | '/api/grok/device/poll'
     | '/api/grok/device/start'
     | '/api/project/$projectId/pulls'
-    | '/api/workos/widgets/pipes-token'
     | '/project/$projectId/thread/$threadId'
     | '/api/project/$projectId/thread/$threadId'
     | '/api/github/repositories/$owner/$repo/branches'
@@ -456,7 +431,6 @@ export interface RootRouteChildren {
   ApiCodexStatusRoute: typeof ApiCodexStatusRoute
   ApiGithubAccountRoute: typeof ApiGithubAccountRoute
   ApiGithubAuthorizeRoute: typeof ApiGithubAuthorizeRouteWithChildren
-  ApiGithubConnectRoute: typeof ApiGithubConnectRoute
   ApiGithubRepositoriesRoute: typeof ApiGithubRepositoriesRouteWithChildren
   ApiGithubWebhookRoute: typeof ApiGithubWebhookRoute
   ApiGrokDisconnectRoute: typeof ApiGrokDisconnectRoute
@@ -466,7 +440,6 @@ export interface RootRouteChildren {
   ApiGrokDevicePollRoute: typeof ApiGrokDevicePollRoute
   ApiGrokDeviceStartRoute: typeof ApiGrokDeviceStartRoute
   ApiProjectProjectIdPullsRoute: typeof ApiProjectProjectIdPullsRoute
-  ApiWorkosWidgetsPipesTokenRoute: typeof ApiWorkosWidgetsPipesTokenRoute
   ApiProjectProjectIdThreadThreadIdRoute: typeof ApiProjectProjectIdThreadThreadIdRouteWithChildren
 }
 
@@ -570,13 +543,6 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof ApiGithubAuthorizeRouteImport
       parentRoute: typeof rootRouteImport
     }
-    '/api/github/connect': {
-      id: '/api/github/connect'
-      path: '/api/github/connect'
-      fullPath: '/api/github/connect'
-      preLoaderRoute: typeof ApiGithubConnectRouteImport
-      parentRoute: typeof rootRouteImport
-    }
     '/api/github/repositories': {
       id: '/api/github/repositories'
       path: '/api/github/repositories'
@@ -659,13 +625,6 @@ declare module '@tanstack/react-router' {
       path: '/api/project/$projectId/pulls'
       fullPath: '/api/project/$projectId/pulls'
       preLoaderRoute: typeof ApiProjectProjectIdPullsRouteImport
-      parentRoute: typeof rootRouteImport
-    }
-    '/api/workos/widgets/pipes-token': {
-      id: '/api/workos/widgets/pipes-token'
-      path: '/api/workos/widgets/pipes-token'
-      fullPath: '/api/workos/widgets/pipes-token'
-      preLoaderRoute: typeof ApiWorkosWidgetsPipesTokenRouteImport
       parentRoute: typeof rootRouteImport
     }
     '/project/$projectId/thread/$threadId': {
@@ -826,7 +785,6 @@ const rootRouteChildren: RootRouteChildren = {
   ApiCodexStatusRoute: ApiCodexStatusRoute,
   ApiGithubAccountRoute: ApiGithubAccountRoute,
   ApiGithubAuthorizeRoute: ApiGithubAuthorizeRouteWithChildren,
-  ApiGithubConnectRoute: ApiGithubConnectRoute,
   ApiGithubRepositoriesRoute: ApiGithubRepositoriesRouteWithChildren,
   ApiGithubWebhookRoute: ApiGithubWebhookRoute,
   ApiGrokDisconnectRoute: ApiGrokDisconnectRoute,
@@ -836,7 +794,6 @@ const rootRouteChildren: RootRouteChildren = {
   ApiGrokDevicePollRoute: ApiGrokDevicePollRoute,
   ApiGrokDeviceStartRoute: ApiGrokDeviceStartRoute,
   ApiProjectProjectIdPullsRoute: ApiProjectProjectIdPullsRoute,
-  ApiWorkosWidgetsPipesTokenRoute: ApiWorkosWidgetsPipesTokenRoute,
   ApiProjectProjectIdThreadThreadIdRoute:
     ApiProjectProjectIdThreadThreadIdRouteWithChildren,
 }

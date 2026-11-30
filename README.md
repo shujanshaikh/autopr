@@ -92,6 +92,7 @@ For production deploys, configure Vercel with:
 - `TRIGGER_SECRET_KEY`: the Trigger.dev environment secret used by the Vercel routes to start, inspect, stream, and cancel agent runs.
 - Any app runtime secrets such as `AI_GATEWAY_API_KEY` and `BOAT_API_KEY`.
 - `GITHUB_APP_ID` and `GITHUB_APP_PRIVATE_KEY`: the **Autopr** GitHub App with repository Contents read/write access, plus read access to Checks, Commit statuses, Actions and Issues and read/write access to Pull requests for PR autopilot and its review agent. Configure it for installation on any account and see [PR autopilot](#pr-autopilot) for its webhook. The private key may be GitHub's downloaded PKCS#1 PEM, PKCS#8 PEM, escaped-newline PEM, or base64-encoded PEM. Users install or configure Autopr from the GitHub connection and sandbox screens, selecting only the repositories they want Autopr to open. Sandbox Git commands use one-repository installation tokens instead of the user's broad OAuth token.
+- `GITHUB_APP_CLIENT_ID` and `GITHUB_APP_CLIENT_SECRET`: the same GitHub App's client ID and a client secret. Users connect GitHub once in Settings, and the agent pushes and opens pull requests as them. In the App settings, add `https://<your-app>/api/github/authorize/callback` as a Callback URL, keep **Expire user authorization tokens** on, and leave **Request user authorization (OAuth) during installation** off.
 
 Also make sure the Convex deployment itself has `WORKOS_CLIENT_ID`, `BOAT_API_KEY`, and `AUTOPR_ENV_SECRET` (any long random string; it encrypts project environment variables, so keep it stable) set. `WORKOS_CLIENT_ID` must match the WorkOS AuthKit client ID used by the web app. If the web bundle uses one WorkOS app but the Convex deployment was never deployed or has a different `WORKOS_CLIENT_ID`, the browser will reconnect but Convex will log `No auth provider found matching the given token`.
 
@@ -107,7 +108,7 @@ Threads that open a pull request keep working on it until CI is green, review is
 
    Set the first line as `AUTOPR_SERVER_JWT_PRIVATE_KEY` in Vercel and Trigger.dev, and the JSON line as `AUTOPR_SERVER_JWKS` on the Convex deployment.
 2. In the GitHub App settings, enable the webhook with URL `https://<your-app>/api/github/webhook`, a random secret, and these events: Check suite, Check run, Status, Pull request, Pull request review, Pull request review comment, Pull request review thread, Issue comment, Push. Set the same secret as `GITHUB_WEBHOOK_SECRET` in Vercel.
-3. Give the Trigger.dev environment `GITHUB_APP_ID` and `GITHUB_APP_PRIVATE_KEY` too: the autopilot task reads the PR, pushes fixes and starts turns from there.
+3. Give the Trigger.dev environment `GITHUB_APP_ID`, `GITHUB_APP_PRIVATE_KEY`, `GITHUB_APP_CLIENT_ID` and `GITHUB_APP_CLIENT_SECRET` too: the autopilot task reads the PR, pushes fixes and starts turns from there, and agent turns sign their machine in to GitHub as the user.
 
 ### Trigger.dev agent runtime
 

@@ -151,7 +151,7 @@ export function SettingsScreen({ navigation }: Props) {
             : <ChevronRight color={theme.faint} size={17} />}
         </Pressable>
         <Pressable
-          onPress={() => void openWebFlow("/github-connect")}
+          onPress={() => void openWebFlow("/api/github/authorize")}
           style={({ pressed }) => [
             styles.row,
             { borderTopWidth: StyleSheet.hairlineWidth, borderTopColor: theme.line },

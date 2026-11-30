@@ -129,7 +129,7 @@ export function AddProjectScreen({ navigation }: Props) {
 
   const connectGithub = async () => {
     await WebBrowser.openBrowserAsync(
-      `${mobileConfig.webUrl}/api/auth/sign-in?returnTo=${encodeURIComponent("/github-connect")}`,
+      `${mobileConfig.webUrl}/api/auth/sign-in?returnTo=${encodeURIComponent("/api/github/authorize")}`,
     );
     await repositories.refetch();
   };

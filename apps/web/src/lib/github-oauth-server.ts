@@ -13,7 +13,7 @@ import {
   decodeGithubAppPrivateKey,
   getTrustedGithubInstallationUrl,
 } from "#/lib/github-app-config";
-import { GithubAppUserOAuth, githubAppUserToken } from "#/lib/github-app-user-server";
+import { GithubAppUserOAuth, githubAppUserStatus, githubAppUserToken } from "#/lib/github-app-user-server";
 import { optionalEnv, WorkOSClient, type WorkOSError } from "#/lib/workos-client";
 import { WorkOSSession } from "#/lib/workos-session";
 
@@ -244,100 +244,33 @@ export class GithubApp extends Context.Service<GithubApp, {
   }));
 }
 
-function workOSMessage(message: string) {
-  return message.includes("Data Integration not found") || message.includes("slug=github")
-    ? "GitHub is not configured in WorkOS Pipes. Add the GitHub provider in WorkOS Pipes before connecting repositories."
-    : message;
-}
-
-const AuthorizeBody = Schema.Struct({ url: Schema.optionalKey(Schema.String), message: Schema.optionalKey(Schema.String) });
-
 export class GithubAccount extends Context.Service<GithubAccount, {
-  oauthToken(userId: string, organizationId?: string | null): Effect.Effect<Redacted.Redacted<string>, GithubConnectionError | WorkOSError>;
-  authorizationUrl(options: { userId: string; organizationId?: string | null; returnTo?: string }): Effect.Effect<
-    string,
-    GithubConnectionError | GithubRequestError | WorkOSError
-  >;
-  widgetToken(userId: string, organizationId?: string): Effect.Effect<string, GithubConnectionError | WorkOSError>;
+  oauthToken(userId: string): Effect.Effect<Redacted.Redacted<string>, GithubConnectionError | GithubRequestError | WorkOSError>;
 }>()("@autopr/web/lib/github-oauth-server/GithubAccount") {
   static readonly layer = Layer.effect(GithubAccount, Effect.gen(function* () {
     const workos = yield* WorkOSClient;
-    const client = yield* HttpClient.HttpClient;
     const appUserOAuth = yield* GithubAppUserOAuth;
-
-    const appUserToken = (userId: string) => githubAppUserToken(userId).pipe(
+    const provide = <A, E>(effect: Effect.Effect<A, E, WorkOSClient | GithubAppUserOAuth>) => effect.pipe(
       Effect.provideService(WorkOSClient, workos),
       Effect.provideService(GithubAppUserOAuth, appUserOAuth),
-      Effect.map(Option.map((grant) => Redacted.make(grant.accessToken))),
-      Effect.catch((error) => Effect.as(Effect.logWarning("Could not load the GitHub App user token", error), Option.none())),
     );
 
-    const oauthToken = Effect.fn("GithubAccount.oauthToken")(function* (userId: string, organizationId?: string | null) {
-      const appUser = yield* appUserToken(userId);
-      if (Option.isSome(appUser)) return appUser.value;
-      yield* workos.apiKey;
-      const response = yield* workos.use((sdk) => sdk.pipes.getAccessToken({ provider: "github", userId, organizationId })).pipe(
-        Effect.mapError((error) => new GithubConnectionError({
-          message: error.cause instanceof Error ? workOSMessage(error.message) : "Could not load the connected GitHub token.",
-        })),
-      );
-      if (!response.active) {
-        return yield* new GithubConnectionError({
-          message: response.error === "needs_reauthorization" ? "Reconnect GitHub to continue." : "Connect GitHub to continue.",
-        });
-      }
-      const token = response.accessToken.accessToken;
-      if (!token) return yield* new GithubConnectionError({ message: "Connect GitHub to continue." });
-      if (response.accessToken.missingScopes.length > 0) {
-        return yield* new GithubConnectionError({
-          message: `Reconnect GitHub with the required scopes: ${response.accessToken.missingScopes.join(", ")}.`,
-        });
-      }
-      return Redacted.make(token);
+    const oauthToken = Effect.fn("GithubAccount.oauthToken")(function* (userId: string) {
+      const grant = yield* provide(githubAppUserToken(userId));
+      if (Option.isSome(grant)) return Redacted.make(grant.value.accessToken);
+      const { status } = yield* provide(githubAppUserStatus(userId));
+      return yield* new GithubConnectionError({
+        message: status === "reconnect" ? "Reconnect GitHub in Settings to continue." : "Connect GitHub in Settings to continue.",
+      });
     });
 
-    const authorizationUrl = Effect.fn("GithubAccount.authorizationUrl")(function* (options: {
-      userId: string;
-      organizationId?: string | null;
-      returnTo?: string;
-    }) {
-      const apiKey = yield* workos.apiKey;
-      const response = yield* client.execute(
-        HttpClientRequest.post("https://api.workos.com/data-integrations/github/authorize").pipe(
-          HttpClientRequest.bearerToken(apiKey),
-          HttpClientRequest.bodyJsonUnsafe({
-            user_id: options.userId,
-            return_to: options.returnTo,
-            ...(options.organizationId ? { organization_id: options.organizationId } : {}),
-          }),
-        ),
-      ).pipe(Effect.catchTag("HttpClientError", (cause) => Effect.fail(new GithubRequestError({ message: cause.message, cause }))));
-      const body = yield* HttpClientResponse.schemaBodyJson(AuthorizeBody)(response).pipe(
-        Effect.orElseSucceed((): typeof AuthorizeBody.Type => ({})),
-      );
-      if (response.status < 200 || response.status >= 300 || !body.url) {
-        return yield* new GithubConnectionError({
-          message: workOSMessage(body.message ?? "") || "Could not start GitHub authorization.",
-        });
-      }
-      return body.url;
-    });
-
-    const widgetToken = Effect.fn("GithubAccount.widgetToken")(function* (userId: string, organizationId?: string) {
-      if (!organizationId) {
-        return yield* new GithubConnectionError({ message: "Select or create a WorkOS organization before connecting GitHub." });
-      }
-      const { token } = yield* workos.use((sdk) => sdk.widgets.createToken({ userId, organizationId }));
-      return token;
-    });
-
-    return GithubAccount.of({ oauthToken, authorizationUrl, widgetToken });
+    return GithubAccount.of({ oauthToken });
   }));
 }
 
 export const currentUserGithubToken = Effect.gen(function* () {
   const auth = yield* WorkOSSession.use((session) => session.requireAuth);
-  return yield* GithubAccount.use((account) => account.oauthToken(auth.user.id, auth.organizationId));
+  return yield* GithubAccount.use((account) => account.oauthToken(auth.user.id));
 });
 
 export function safeErrorMessage(error: unknown, fallback = "Something went wrong.") {
