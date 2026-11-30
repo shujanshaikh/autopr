@@ -1143,10 +1143,10 @@ function ThreadChatRuntime({
     file: repoRelativePath(entry.file, worktreePath),
   })), [messages, worktreePath]);
   const composerGitStatus = composerGitStatusQuery.data ?? thread?.gitStatus;
-  const branchDiffEntries = useThreadBranchDiffEntries({
+  const branchDiff = useThreadBranchDiffEntries({
     projectId,
     threadId,
-    statusCheckedAt: composerGitStatus?.checkedAt,
+    invalidatedAt: thread?.gitStatusInvalidatedAt,
     enabled: gitStatusEnabled && Boolean(composerGitStatus?.isRepo),
   });
   const toolDiffEntries = useMemo(() => [
@@ -1156,14 +1156,14 @@ function ThreadChatRuntime({
     ),
   ], [persistedDiffEntries, workspaceDiffEntries]);
   const diffEntries = useMemo(() => {
-    const branchEntries = branchDiffEntries ?? [];
+    const branchEntries = branchDiff.entries ?? [];
     return [
       ...branchEntries,
       ...toolDiffEntries.filter((toolEntry) =>
         !branchEntries.some((entry) => entry.file === toolEntry.file)
       ),
     ];
-  }, [branchDiffEntries, toolDiffEntries]);
+  }, [branchDiff.entries, toolDiffEntries]);
   const openChangedFile = useCallback((file: ThreadChangedFile) => {
     changedFileRequestRef.current += 1;
     setSelectedDiffLink({
@@ -1949,7 +1949,7 @@ function ThreadChatRuntime({
         entries={diffEntries}
         open={diffPanelOpen}
         onOpenChange={onDiffPanelOpenChange}
-        isLoading={busy}
+        isLoading={busy || branchDiff.loading}
         projectId={projectId}
         threadId={threadId}
         pullRequestNumber={activePullRequestNumber}

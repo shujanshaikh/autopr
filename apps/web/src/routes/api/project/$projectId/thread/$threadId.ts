@@ -36,7 +36,7 @@ import { generateBranchName, generateThreadTitle } from "#/lib/generated-git-met
 import { GithubApi } from "#/lib/github-api";
 import { currentUserGithubToken, GithubApp, safeErrorMessage } from "#/lib/github-oauth-server";
 import { loadPullRequestChecksSummary } from "#/lib/pull-request-ci-server";
-import { openSandboxRepo, openStartedSandboxRepo, renameBranch } from "#/lib/sandbox-git-server";
+import { openInspectedSandboxRepo, openSandboxRepo, renameBranch } from "#/lib/sandbox-git-server";
 import { ThreadGitMutationConflictError, threadGitLock } from "#/lib/thread-git-mutation-server";
 import { emptyThreadGitStatus, readThreadBranchDiff, readThreadGitFileDiff, readThreadGitStatus } from "#/lib/thread-git-status-server";
 import { gitConflictResponse, pullThreadBranch, runThreadGitWorkflow } from "#/lib/thread-git-workflow-server";
@@ -102,7 +102,7 @@ const readThreadGit = Effect.fn("readThreadGit")(function* (params: ThreadParams
       Effect.andThen(Effect.fail(new ApiError({ status: 409, code: reason.code, message: notStartedMessage }))),
     );
 
-  yield* Sandboxes.use((sandboxes) => sandboxes.inspect(sandbox.sandboxId)).pipe(
+  const started = yield* Sandboxes.use((sandboxes) => sandboxes.inspect(sandbox.sandboxId)).pipe(
     Effect.catchReason("SandboxError", "SandboxRuntimeNotStartedError", asleep),
     orApiError({ status: 502, code: "GIT_STATUS_REFRESH_FAILED", message: "Could not refresh thread Git status." }),
   );
@@ -112,7 +112,7 @@ const readThreadGit = Effect.fn("readThreadGit")(function* (params: ThreadParams
   }
 
   return yield* Effect.gen(function* () {
-    const repo = yield* openStartedSandboxRepo({ ...sandbox, path: workspace.worktreePath });
+    const repo = yield* openInspectedSandboxRepo(started, workspace.worktreePath);
     if (diffFile) {
       return Response.json({ diff: yield* readThreadGitFileDiff(repo, diffFile) }, { headers: NO_STORE_HEADERS });
     }

@@ -78,18 +78,19 @@ const branchDiffEntries = (files: ThreadGitFileDiff[]) => files.map((diff): Thre
 export function useThreadBranchDiffEntries(options: {
   projectId: string;
   threadId: string;
-  statusCheckedAt?: number;
+  invalidatedAt?: number;
   enabled: boolean;
 }) {
   const { projectId, threadId } = options;
-  const { data } = useQuery({
-    queryKey: ["thread", projectId, threadId, "branch-diff", options.statusCheckedAt ?? 0],
+  const { data, isLoading } = useQuery({
+    queryKey: ["thread", projectId, threadId, "branch-diff", options.invalidatedAt ?? 0],
     enabled: options.enabled,
     queryFn: () => fetchThreadBranchDiff({ projectId, threadId }),
     select: branchDiffEntries,
     placeholderData: (previous, previousQuery) => previousQuery?.queryKey[2] === threadId ? previous : undefined,
-    staleTime: Infinity,
+    staleTime: 10_000,
     retry: false,
+    refetchOnWindowFocus: true,
   });
-  return data;
+  return { entries: data, loading: isLoading };
 }
