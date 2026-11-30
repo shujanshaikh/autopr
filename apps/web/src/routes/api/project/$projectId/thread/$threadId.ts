@@ -1,3 +1,4 @@
+import { parseThreadDiffScope } from "@autopr/shared/thread-diff";
 import { MAX_THREAD_TITLE_MESSAGE_LENGTH } from "@autopr/shared/thread-title";
 import { createFileRoute } from "@tanstack/react-router";
 import { api } from "@autopr/backend/convex/_generated/api";
@@ -38,7 +39,7 @@ import { currentUserGithubToken, GithubApp, safeErrorMessage } from "#/lib/githu
 import { loadPullRequestChecksSummary } from "#/lib/pull-request-ci-server";
 import { openInspectedSandboxRepo, openSandboxRepo, renameBranch } from "#/lib/sandbox-git-server";
 import { ThreadGitMutationConflictError, threadGitLock } from "#/lib/thread-git-mutation-server";
-import { emptyThreadGitStatus, readThreadBranchDiff, readThreadGitFileDiff, readThreadGitStatus } from "#/lib/thread-git-status-server";
+import { emptyThreadGitStatus, readThreadDiff, readThreadGitFileDiff, readThreadGitStatus } from "#/lib/thread-git-status-server";
 import { gitConflictResponse, pullThreadBranch, runThreadGitWorkflow } from "#/lib/thread-git-workflow-server";
 
 type ThreadParams = { projectId: string; threadId: string };
@@ -60,7 +61,7 @@ const ThreadAction = Schema.Union([
   }),
 ]);
 
-const readThreadQuery = searchParams("gitStatus", "gitDiff", "branchDiff", "refresh", "recordingId", "prepare");
+const readThreadQuery = searchParams("gitStatus", "gitDiff", "branchDiff", "scope", "refresh", "recordingId", "prepare");
 type ThreadQuery = Effect.Success<typeof readThreadQuery>;
 
 function storedPullRequest(thread: Doc<"threads">): GithubPullRequestSummary | undefined {
@@ -79,6 +80,10 @@ function storedPullRequest(thread: Doc<"threads">): GithubPullRequestSummary | u
 const readThreadGit = Effect.fn("readThreadGit")(function* (params: ThreadParams, query: ThreadQuery) {
   const diffFile = query.gitDiff || undefined;
   const branchDiff = query.branchDiff === "1";
+  const diffScope = parseThreadDiffScope(query.scope);
+  if (!diffScope) {
+    return yield* new ApiError({ status: 400, code: "INVALID_DIFF_SCOPE", message: "Invalid diff scope." });
+  }
   const notStartedMessage = diffFile || branchDiff
     ? "Start this thread's machine before opening this diff."
     : "Start this thread's machine before refreshing Git status.";
@@ -117,8 +122,12 @@ const readThreadGit = Effect.fn("readThreadGit")(function* (params: ThreadParams
       return Response.json({ diff: yield* readThreadGitFileDiff(repo, diffFile) }, { headers: NO_STORE_HEADERS });
     }
     if (branchDiff) {
-      const files = yield* readThreadBranchDiff(repo, resolveThreadBaseBranch(thread, project) ?? "");
-      return Response.json({ files }, { headers: NO_STORE_HEADERS });
+      const diff = yield* readThreadDiff(repo, {
+        baseBranch: resolveThreadBaseBranch(thread, project) ?? "",
+        threadId: params.threadId,
+        scope: diffScope,
+      });
+      return Response.json(diff, { headers: NO_STORE_HEADERS });
     }
 
     let discoveredPullRequest: GithubPullRequestSummary | undefined;
@@ -191,8 +200,8 @@ const readThreadGit = Effect.fn("readThreadGit")(function* (params: ThreadParams
     Effect.catchReason("SandboxError", "SandboxRuntimeNotStartedError", asleep),
     Effect.catchTag("ThreadGitFileNotChangedError", (error) =>
       Effect.fail(new ApiError({ status: 404, code: error.code, message: error.message }))),
-    Effect.mapError((error) => toApiError(error, diffFile
-      ? { status: 502, code: "GIT_DIFF_READ_FAILED", message: "Could not open the file diff." }
+    Effect.mapError((error) => toApiError(error, diffFile || branchDiff
+      ? { status: 502, code: "GIT_DIFF_READ_FAILED", message: diffFile ? "Could not open the file diff." : "Could not read the diff." }
       : { status: 502, code: "GIT_STATUS_REFRESH_FAILED", message: "Could not refresh thread Git status." })),
   );
 });

@@ -1,11 +1,12 @@
-import { countPatchLines, type ThreadDiffEntry } from "@autopr/shared/thread-diff";
+import { countPatchLines, encodeThreadDiffScope, type ThreadDiffEntry, type ThreadDiffScope } from "@autopr/shared/thread-diff";
 import { threadApi } from "@autopr/shared/web-api";
 import type { ThreadGitStatus } from "@autopr/backend/convex/lib/gitStatus";
 import { useQuery } from "@tanstack/react-query";
+import { useEffect, useState } from "react";
 
 import { fetchJson } from "#/lib/fetch-json";
 import { stringHash } from "#/lib/thread-diff";
-import { fetchThreadBranchDiff } from "#/lib/thread-git-diff";
+import { fetchThreadDiff } from "#/lib/thread-git-diff";
 import type { ThreadGitFileDiff } from "#/lib/thread-git-status-server";
 
 export function threadGitStatusQueryKey(projectId: string, threadId: string) {
@@ -62,7 +63,7 @@ export function useThreadGitStatus(options: {
   });
 }
 
-const branchDiffEntries = (files: ThreadGitFileDiff[]) => files.map((diff): ThreadDiffEntry => ({
+const diffEntries = (files: ThreadGitFileDiff[]) => files.map((diff): ThreadDiffEntry => ({
   id: `branch:${diff.file}:${stringHash(diff.patch).toString(36)}`,
   messageId: "branch",
   partIndex: -1,
@@ -75,22 +76,51 @@ const branchDiffEntries = (files: ThreadGitFileDiff[]) => files.map((diff): Thre
   diff: { renderer: "pierre", patch: diff.patch, patchOmitted: diff.patchOmitted, status: diff.status },
 }));
 
-export function useThreadBranchDiffEntries(options: {
+const withEntries = <Diff extends { files: ThreadGitFileDiff[] }>(diff: Diff) => ({ ...diff, entries: diffEntries(diff.files) });
+
+const REFRESH_DEBOUNCE_MS = 500;
+
+export function useThreadDiff(options: {
   projectId: string;
   threadId: string;
-  invalidatedAt?: number;
+  scope: ThreadDiffScope;
   enabled: boolean;
+  watching: boolean;
+  autoRefresh: boolean;
+  changeKey: string;
 }) {
-  const { projectId, threadId } = options;
-  const { data, isLoading } = useQuery({
-    queryKey: ["thread", projectId, threadId, "branch-diff", options.invalidatedAt ?? 0],
-    enabled: options.enabled,
-    queryFn: () => fetchThreadBranchDiff({ projectId, threadId }),
-    select: branchDiffEntries,
-    placeholderData: (previous, previousQuery) => previousQuery?.queryKey[2] === threadId ? previous : undefined,
-    staleTime: 10_000,
-    retry: false,
-    refetchOnWindowFocus: true,
+  const { projectId, threadId, scope, enabled, watching, autoRefresh, changeKey } = options;
+  const [attemptedKey, setAttemptedKey] = useState<string>();
+  const query = useQuery({
+    queryKey: ["thread", projectId, threadId, "diff", encodeThreadDiffScope(scope)],
+    enabled,
+    queryFn: async () => {
+      setAttemptedKey(changeKey);
+      return { ...await fetchThreadDiff({ projectId, threadId, scope }), changeKey };
+    },
+    select: withEntries,
+    staleTime: Infinity,
+    retry: 1,
   });
-  return { entries: data, loading: isLoading };
+
+  const outdated = query.data !== undefined && query.data.changeKey !== changeKey;
+  const failedThisChange = query.isError && attemptedKey === changeKey;
+  const needsRefresh = (query.data === undefined ? query.isError : outdated) && !failedThisChange;
+  const { refetch, isFetching } = query;
+  useEffect(() => {
+    if (!enabled || !watching || !autoRefresh || !needsRefresh || isFetching) return;
+    const timer = window.setTimeout(() => void refetch(), REFRESH_DEBOUNCE_MS);
+    return () => window.clearTimeout(timer);
+  }, [autoRefresh, changeKey, enabled, isFetching, needsRefresh, refetch, watching]);
+
+  return {
+    diff: query.data,
+    pending: query.isLoading,
+    refreshing: isFetching && !query.isLoading,
+    error: query.error ?? undefined,
+    outdated,
+    refresh: () => void refetch(),
+  };
 }
+
+export type ThreadDiffState = ReturnType<typeof useThreadDiff>;

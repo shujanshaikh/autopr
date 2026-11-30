@@ -104,6 +104,14 @@ export const makeAgentTurnTools = Effect.fn("makeAgentTurnTools")(function* (con
   return turnTools;
 });
 
+function latestUserText(messages: ModelMessage[]) {
+  const message = messages.findLast((candidate) => candidate.role === "user");
+  if (!message) return "";
+  return typeof message.content === "string"
+    ? message.content
+    : message.content.flatMap((part) => part.type === "text" ? [part.text] : []).join(" ");
+}
+
 function promptCacheKey(source: string) {
   return `autopr-${source.replace(/[^a-zA-Z0-9_-]/g, "-").slice(0, 120)}`;
 }
@@ -250,6 +258,7 @@ export const makeAgentTurn = Effect.fn("makeAgentTurn")(function* ({
         `Screenshots directory: ${threadArtifactsDir(context.threadId)}`,
         context.pilot?.roster,
       ].filter(Boolean).join("\n"),
+      turn: { threadId: context.threadId, label: latestUserText(messages) },
     }, onSandboxReady, drive?.load),
     createAgentResponsesModel(model),
     makeContextOverflowRecoveryMiddleware({ pinnedLeadingMessages: SETUP_CONTEXT_MESSAGES }),
