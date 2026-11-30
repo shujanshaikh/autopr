@@ -25,7 +25,7 @@ export const authorizeAutopilotPullRequest = Effect.fn("autopilot.authorizePullR
 
   const github = yield* GithubApi;
   const auth = yield* WorkOSSession.use((session) => session.requireAuth);
-  const token = yield* GithubAccount.use((account) => account.oauthToken(auth.user.id, auth.organizationId));
+  const token = yield* GithubAccount.use((account) => account.oauthToken(auth.user.id));
   const { username } = yield* github.userIdentity(auth.user, token);
   yield* github.requireWriteAccess(token, owner, repo, username);
 

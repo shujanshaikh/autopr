@@ -2,7 +2,7 @@ import { api } from "@autopr/backend/convex/_generated/api";
 import type { RunOutcome } from "@autopr/backend/convex/lib/autopilot";
 import { task } from "@trigger.dev/sdk";
 import { streamText } from "ai";
-import { Cause, Effect, Exit, Predicate, Ref, Schedule, Schema, Semaphore, Stream } from "effect";
+import { Cause, Duration, Effect, Exit, Predicate, Ref, Schedule, Schema, Semaphore, Stream } from "effect";
 
 import { revokeAgentModelGrant } from "#/lib/agent-auth-runtime-server";
 import { type AutopilotRunFinished, releaseAutopilotPublishAs } from "#/lib/autopilot-server";
@@ -15,7 +15,8 @@ import { makeAgentTurn, makeAgentTurnTools } from "#/lib/agent-turn";
 import { finalizeAgentUIMessageStream } from "#/lib/agent-ui-stream";
 import { cachedUntilFailure } from "#/lib/workos-vault-store";
 import { responseMessagesToAssistantParts } from "#/lib/chat-messages";
-import { ServerRuntime } from "#/lib/server-runtime";
+import { type SandboxGithubLogin, githubTurnContext, holdGithubLogin, signInSandboxToGithub, signOutSandboxFromGithub } from "#/lib/sandbox-github-signin-server";
+import { ServerRuntime, type ServerServices } from "#/lib/server-runtime";
 import {
   AGENT_TASK_ID,
   type AgentTaskOptions,
@@ -127,6 +128,9 @@ export const settleAgentRun = Effect.fn("settleAgentRun")(
 const streamAgentTurn = Effect.fn("streamAgentTurn")(function* ({ messages, options }: AgentTaskPayload, runId: string) {
   const convex = yield* AgentConvex;
   yield* convex.action(api.threads.markTaskTurnStartedFromAgent, { ...grantArgs(options), runId, sandboxId: options.sandboxId });
+  const github = options.sandboxId
+    ? githubTurnContext(yield* signInForTurn({ sandboxId: options.sandboxId, holder: runId, userId: options.model.credentialsGrantContext.userId }))
+    : undefined;
   const abort = yield* Effect.acquireRelease(
     Effect.sync(() => new AbortController()),
     (controller) => Effect.sync(() => controller.abort()),
@@ -144,7 +148,7 @@ const streamAgentTurn = Effect.fn("streamAgentTurn")(function* ({ messages, opti
     : undefined);
   const latestBase = pilot ? yield* pilotBaseNote(pilot.owner, pilot.identity) : undefined;
   const turn = yield* makeAgentTurn({
-    context: { ...options, machineContext: [options.machineContext, latestBase].filter(Boolean).join("\n") || undefined },
+    context: { ...options, machineContext: [options.machineContext, github, latestBase].filter(Boolean).join("\n") || undefined },
     turnTools,
     transport: "task",
     messages,
@@ -179,6 +183,17 @@ const streamAgentTurn = Effect.fn("streamAgentTurn")(function* ({ messages, opti
   const readable = Stream.toReadableStreamWith(uiStream, yield* Effect.context<AgentConvex>(), { signal: abort.signal });
   yield* AgentUIStream.use((stream) => stream.pipe(readable)).pipe(Effect.ensuring(Effect.asVoid(turn.saveDrive).pipe(savingDrive.withPermits(1))));
 }, Effect.scoped);
+
+const GITHUB_TOKEN_SYNC = Duration.minutes(2);
+
+const onServer = <A, E>(effect: Effect.Effect<A, E, ServerServices>) =>
+  Effect.tryPromise(() => ServerRuntime.runPromise(effect));
+
+const signInForTurn = (login: SandboxGithubLogin) => holdGithubLogin({
+  signIn: onServer(signInSandboxToGithub(login)),
+  signOut: onServer(signOutSandboxFromGithub(login)),
+  every: GITHUB_TOKEN_SYNC,
+});
 
 const grantReleases = new WeakMap<AgentTaskPayload, Effect.Effect<void, unknown>>();
 

@@ -72,6 +72,16 @@ describe("vaultStore", () => {
     assert.strictEqual(vaultObjectsByName.size, 0);
   }).pipe(Effect.provide(fakeWorkOSLayer)));
 
+  it.effect("deletes only a value that still matches, and treats a missing one as done", () => Effect.gen(function* () {
+    const store = vaultStore("conditional", Schema.String);
+    yield* store.set("key", "current");
+    assert.isFalse(yield* store.removeIf("key", (value) => value === "stale"));
+    assert.deepStrictEqual(yield* store.get("key"), Option.some("current"));
+    assert.isTrue(yield* store.removeIf("key", (value) => value === "current"));
+    assert.deepStrictEqual(yield* store.get("key"), Option.none());
+    assert.isFalse(yield* store.removeIf("key", () => true));
+  }).pipe(Effect.provide(fakeWorkOSLayer)));
+
   it.effect("reads a stored value that no longer decodes as absent", () => Effect.gen(function* () {
     const store = vaultStore("schema-test", Schema.Number);
     yield* vaultStore("schema-test", Schema.String).set("key", "not a number");

@@ -98,6 +98,13 @@ describe("buildSandboxAgentSystemPrompt", () => {
     expect(withComputer).toContain("observationId");
   });
 
+  it("tells the agent to push its own branch and open pull requests with gh, never touching the base branch", () => {
+    const prompt = buildSandboxAgentSystemPrompt(promptOptions);
+    expect(prompt).toContain("Push only this thread's branch, with git, and only when the user asks for a push or a pull request.");
+    expect(prompt).toContain("Open a pull request with gh pr create against the base branch only when the user asks for one");
+    expect(prompt).toContain("Never push to the base or default branch");
+  });
+
   it("makes verification part of the instructions", () => {
     const prompt = buildSandboxAgentSystemPrompt(promptOptions);
     expect(prompt).toContain("For a bug, reproduce it before changing code and show the failing output.");

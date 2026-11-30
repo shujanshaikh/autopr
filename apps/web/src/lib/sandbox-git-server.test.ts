@@ -1,3 +1,6 @@
+import { spawnSync } from "node:child_process";
+import { mkdirSync, rmSync, writeFileSync } from "node:fs";
+
 import { vi } from "vite-plus/test";
 
 vi.mock("@tanstack/react-start/server-only", () => ({}));
@@ -38,7 +41,7 @@ function fakeSandbox(reply: (command: string) => Reply = () => ({})) {
   const deleted: string[] = [];
   let failRemove = false;
   const answer = (command: string, cwd: string) => {
-    const bare = command.replace(/^(export [A-Za-z_]+='[^']*'; )+/, "");
+    const bare = command.replace(/^(export [A-Za-z_][A-Za-z0-9_]*=(?:'[^']*'|\\')+; )+/, "");
     commands.push({ command: bare, cwd });
     const { exitCode = 0, stdout = "", stderr = "" } = reply(bare);
     return { exitCode, stdout, stderr };
@@ -262,6 +265,45 @@ describe("ephemeral Git credentials", () => {
       assert.strictEqual(sandbox.removed.length, 1);
       assert.match(sandbox.removed[0]!.path, /^\/tmp\/autopr-git-auth-/);
       assert.isTrue(sandbox.removed[0]!.recursive);
+    }).pipe(Effect.provide(sandbox.layer()));
+  });
+
+  it.effect("give the server's token to Git only for github.com, whatever the remote URL or the agent's own GitHub login says", () => {
+    const sandbox = fakeSandbox();
+    const token = "ghs_installation_token";
+    return Effect.gen(function* () {
+      const repo = yield* openWorktree;
+      const passwords = yield* repo.withGitAuth(Redacted.make(token), (env) => Effect.sync(() => {
+        const directory = env.GIT_ASKPASS!.slice(0, env.GIT_ASKPASS!.lastIndexOf("/"));
+        mkdirSync(directory, { recursive: true });
+        for (const [path, contents] of sandbox.uploaded) writeFileSync(path, contents, { mode: 0o700 });
+        const fill = (url: string) => {
+          const result = spawnSync("git", ["credential", "fill"], {
+            cwd: directory,
+            encoding: "utf8",
+            input: `url=${url}\n\n`,
+            env: { PATH: process.env.PATH, ...env, GIT_CONFIG_GLOBAL: globalConfig, GIT_CONFIG_NOSYSTEM: "1" },
+          });
+          return result.status === 0 ? /^password=(.*)$/m.exec(result.stdout)?.[1] : undefined;
+        };
+        const globalConfig = `${directory}/gitconfig`;
+        writeFileSync(globalConfig, "[credential \"https://github.com\"]\n\thelper = \"!f() { echo username=agent; echo password=agent-turn-login; }; f\"\n");
+        const ask = (prompt: string) => spawnSync(env.GIT_ASKPASS!, [prompt], { encoding: "utf8" }).stdout || undefined;
+        try {
+          return [
+            ask("Password for 'https://x-access-token@github.com/@evil.example': "),
+            ask("Password for 'https://x-access-token@github.com'@evil.example': "),
+            fill("https://github.com/acme/widget.git"),
+            fill("https://evil.example/acme/widget.git"),
+            fill("https://x-access-token%40github.com%2F@evil.example/acme/widget.git"),
+            fill("https://x-access-token@github.com%27@evil.example/acme/widget.git"),
+            fill("https://github.com.evil.example/acme/widget.git"),
+          ];
+        } finally {
+          rmSync(directory, { recursive: true, force: true });
+        }
+      }));
+      assert.deepStrictEqual(passwords, [undefined, undefined, token, undefined, undefined, undefined, undefined]);
     }).pipe(Effect.provide(sandbox.layer()));
   });
 

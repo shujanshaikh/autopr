@@ -1,4 +1,11 @@
 const DEFAULT_SAFE_REDIRECT_URL = "/dashboard";
+const hasUnsafeCharacters = (value: string) => {
+  for (let index = 0; index < value.length; index += 1) {
+    const code = value.charCodeAt(index);
+    if (code <= 0x20 || code === 0x7f) return true;
+  }
+  return false;
+};
 
 export function getSafeRedirectUrl(value: string | null | undefined, fallback = DEFAULT_SAFE_REDIRECT_URL) {
   const candidate = value?.trim();
@@ -8,6 +15,7 @@ export function getSafeRedirectUrl(value: string | null | undefined, fallback = 
     || !candidate.startsWith("/")
     || candidate.startsWith("//")
     || candidate.includes("\\")
+    || hasUnsafeCharacters(candidate)
   ) {
     return fallback;
   }
@@ -25,6 +33,10 @@ export function getSafeAbsoluteRedirectUrl(
   const candidate = value?.trim();
 
   if (!candidate) {
+    return fallbackUrl;
+  }
+
+  if (hasUnsafeCharacters(candidate)) {
     return fallbackUrl;
   }
 

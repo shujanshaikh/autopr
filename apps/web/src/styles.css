@@ -519,18 +519,6 @@
   opacity: 0.2;
 }
 
-.github-connect-grid {
-  background-image:
-    radial-gradient(
-      circle at 50% 0%,
-      color-mix(in srgb, var(--primary) 14%, transparent),
-      transparent 34%
-    ),
-    linear-gradient(color-mix(in srgb, var(--border) 16%, transparent) 1px, transparent 1px),
-    linear-gradient(90deg, color-mix(in srgb, var(--border) 16%, transparent) 1px, transparent 1px);
-  background-size: 100% 100%, 44px 44px, 44px 44px;
-}
-
 .sd-render {
   font-size: 15px;
   line-height: 1.75;

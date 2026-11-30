@@ -185,7 +185,7 @@ const resolveGitAccess = Effect.fn("resolveGitAccess")(function* (
   const github = yield* GithubApi;
   const app = yield* GithubApp;
   const pushes = action !== "create_pr" && phasesForGitWorkflowAction(action).includes("push");
-  const token = yield* GithubAccount.use((account) => account.oauthToken(auth.user.id, auth.organizationId));
+  const token = yield* GithubAccount.use((account) => account.oauthToken(auth.user.id));
   const remote = threadRemote(project, thread);
   let author: GitAccess["author"];
   if (pushes) {

@@ -51,7 +51,7 @@ describe("authorizeAutopilotPullRequest", () => {
   it.effect("rejects a readable PR when the connected thread owner lacks write access", () => Effect.gen(function* () {
     const access = verify({ canWrite: false, headRef: "feature", headRepository: "Acme/App" });
     assert.strictEqual((yield* Effect.flip(access.authorize)).message, "Write access denied");
-    assert.deepStrictEqual(access.oauthToken.mock.calls, [["thread-owner", "org-1"]]);
+    assert.deepStrictEqual(access.oauthToken.mock.calls, [["thread-owner"]]);
     assert.deepStrictEqual(access.requireWriteAccess.mock.calls, [[token, "acme", "app", "owner-gh"]]);
     assert.strictEqual(access.pullRequestDetail.mock.calls.length, 0);
   }));

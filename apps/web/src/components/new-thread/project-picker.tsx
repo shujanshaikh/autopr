@@ -12,6 +12,7 @@ import { ChevronDown, FolderGit2, Loader2, Lock, RefreshCw, Trash2 } from "lucid
 import { useState } from "react";
 
 import { GitHubLogo } from "#/components/icons/github-logo";
+import { useGithubAccount } from "#/components/settings/settings-github";
 import { ghostPickerClassName } from "#/components/new-thread/new-thread-canvas";
 import type { GithubOAuthRepository } from "#/lib/github-api";
 import { useGithubRepositories } from "#/lib/github-repositories";
@@ -45,6 +46,7 @@ export function ProjectPicker({
   const navigate = useNavigate();
   const [open, setOpen] = useState(defaultOpen);
   const repositoriesQuery = useGithubRepositories();
+  const githubAccount = useGithubAccount();
   const activeProject = projects?.find((project) => project.projectId === activeProjectId);
   const label = activeProject?.repoFullName ?? draftRepoFullName;
   const projectNames = new Set(projects?.map((project) => project.repoFullName));
@@ -134,11 +136,22 @@ export function ProjectPicker({
                 <CommandItem
                   value="Connect GitHub"
                   forceMount
-                  onSelect={() => window.location.assign(`/api/github/connect?returnTo=${encodeURIComponent(window.location.href)}`)}
+                  onSelect={() => window.location.assign(`/api/github/authorize?returnTo=${encodeURIComponent(window.location.href)}`)}
                   className={itemClassName}
                 >
                   <GitHubLogo className="size-3.5" aria-hidden="true" />
                   Connect GitHub
+                </CommandItem>
+              ) : null}
+              {githubAccount.data?.installUrl ? (
+                <CommandItem
+                  value="Add repositories on GitHub"
+                  forceMount
+                  onSelect={() => window.open(githubAccount.data?.installUrl, "_blank", "noopener,noreferrer")}
+                  className={`${itemClassName} text-muted-foreground`}
+                >
+                  <GitHubLogo className="size-3.5" aria-hidden="true" />
+                  Add repositories on GitHub
                 </CommandItem>
               ) : null}
               <CommandItem
