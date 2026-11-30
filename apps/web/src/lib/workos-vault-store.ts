@@ -113,6 +113,20 @@ export function vaultStore<S extends Schema.Codec<unknown, unknown>>(scope: stri
     }
   });
 
+  const removeIf = Effect.fnUntraced(function* (key: string, matches: (value: A) => boolean) {
+    const attempt = Effect.gen(function* () {
+      const object = yield* readObject(vaultObjectName(scope, key));
+      if (Option.isNone(object)) return false;
+      const envelope = yield* readEnvelope(object.value);
+      const value = Option.flatMap(envelope, (stored) => stored.value);
+      if (Option.isNone(value) || !matches(value.value)) return false;
+      yield* WorkOSClient.use((client) => client.vault((vault) =>
+        vault.deleteObject({ id: object.value.id, versionCheck: object.value.metadata?.versionId })));
+      return true;
+    }).pipe(Effect.catchIf(isMissing, () => Effect.succeed(false)));
+    return yield* Effect.retry(attempt, retryConflicts);
+  });
+
   const take = Effect.fnUntraced(function* (key: string) {
     const name = vaultObjectName(scope, key);
     const deleteQuietly = (id: string) =>
@@ -135,7 +149,7 @@ export function vaultStore<S extends Schema.Codec<unknown, unknown>>(scope: stri
     return yield* Effect.retry(attempt, retryConflicts);
   });
 
-  return { get, set, update, delete: remove, take };
+  return { get, set, update, delete: remove, removeIf, take };
 }
 
 export const cachedUntilFailure = <A, E, R>(effect: Effect.Effect<A, E, R>) =>

@@ -30,6 +30,7 @@ import { WorkOSUserButton } from "#/components/auth/workos-user-button";
 import { CodexConnectPanel } from "#/components/dashboard/codex-connect-panel";
 import { GrokConnectPanel } from "#/components/dashboard/grok-connect-panel";
 import { OpenAILogo } from "#/components/icons/openai-logo";
+import { SettingsGithub } from "#/components/settings/settings-github";
 import { SettingsRow, SettingsSection } from "#/components/settings/settings-section";
 import { useCodexStatus, useGrokStatus } from "#/lib/model-providers";
 import { PALETTES, setPalette, usePalette } from "#/lib/palette";
@@ -351,6 +352,8 @@ function GeneralSettings() {
       </section>
 
       <InterfaceAndInputSettings />
+
+      <SettingsGithub />
 
       <SettingsSection title="Account">
         <SettingsRow label={displayName || "Signed in"} description={user?.email ?? "Your WorkOS account."} />

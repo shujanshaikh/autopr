@@ -96,8 +96,8 @@ function withEphemeralGitAuth<A, E, R>(
       const askPass = [
         "#!/bin/sh",
         "case \"$1\" in",
-        "  *Username*) printf '%s\\n' 'x-access-token' ;;",
-        `  *Password*) exec head -n 1 ${shellQuote(credentialPath)} ;;`,
+        "  \"Username for 'https://github.com': \") printf '%s\\n' 'x-access-token' ;;",
+        `  "Password for 'https://x-access-token@github.com': ") exec head -n 1 ${shellQuote(credentialPath)} ;;`,
         "  *) exit 1 ;;",
         "esac",
         "",
@@ -111,7 +111,7 @@ function withEphemeralGitAuth<A, E, R>(
         `chmod 600 ${shellQuote(credentialPath)} && chmod 700 ${shellQuote(askPassPath)}`,
         "Could not secure temporary Git credentials.",
       );
-      return yield* use({ ...GIT_ENV, GIT_ASKPASS: askPassPath });
+      return yield* use({ ...GIT_ENV, GIT_ASKPASS: askPassPath, GIT_CONFIG_PARAMETERS: "'credential.helper'=''" });
     }),
     (directory) => shell.removeDirectory(directory).pipe(
       Effect.mapError(() => new SandboxGitError({ message: "Could not remove temporary Git credentials." })),

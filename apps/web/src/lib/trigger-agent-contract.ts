@@ -78,6 +78,7 @@ export interface ThreadRunContext {
   machineContext?: string;
   repoUrl?: string;
   repoBranch?: string;
+  repoBaseBranch?: string;
   demoEnabled?: boolean;
   computerUseEnabled?: boolean;
   subAgentsEnabled?: boolean;
@@ -89,7 +90,7 @@ export function buildThreadRunContext(options: {
   project: Doc<"projects">;
   thread: Doc<"threads">;
   userSettings: { demoRecordingExperimentEnabled?: boolean } | null;
-  workspace: { worktreePath: string; featureBranch: string };
+  workspace: { worktreePath: string; featureBranch: string; baseBranch?: string };
   sandbox: { sandboxId: string };
   machineContext: string;
   pullRequestCi?: ThreadPullRequestCiContext;
@@ -106,6 +107,7 @@ export function buildThreadRunContext(options: {
     machineContext: options.machineContext,
     repoUrl: project.cloneUrl,
     repoBranch: options.workspace.featureBranch,
+    repoBaseBranch: options.workspace.baseBranch,
     computerUseEnabled,
     subAgentsEnabled: thread.agentSettings?.subAgentsEnabled ?? true,
     demoEnabled: Boolean(

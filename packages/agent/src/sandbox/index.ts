@@ -23,6 +23,12 @@ export {
   SandboxTimeout,
 } from "./errors";
 export { runSandboxCommand, type SandboxCommandResult } from "./execute";
+export {
+  githubCredentialHelper,
+  installGithubCredentials,
+  removeGithubCredentials,
+  type SandboxGithubCredentials,
+} from "./github-credentials";
 export type {
   CreateSandboxOptions,
   SandboxHandle,

@@ -135,6 +135,7 @@ ${REPOSITORY_SAFETY_POLICY}
 - Follow applicable repository instructions and established patterns for files you touch.
 - Preserve unrelated user work. Never revert it or use destructive Git commands unless the user explicitly asks.
 - Do not create commits, branches, or pull requests unless the user explicitly asks.
+- Push only this thread's branch, with git, and only when the user asks for a push or a pull request. Open a pull request with gh pr create against the base branch only when the user asks for one, and report its URL. Never push to the base or default branch, and never force-push unless the user asks. <environment> says whether git and gh are signed in to GitHub.
 - Keep secrets and private credentials out of prompts, artifacts, logs, and responses.
 
 Working method:

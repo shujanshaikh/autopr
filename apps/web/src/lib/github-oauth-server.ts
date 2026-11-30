@@ -13,6 +13,7 @@ import {
   decodeGithubAppPrivateKey,
   getTrustedGithubInstallationUrl,
 } from "#/lib/github-app-config";
+import { GithubAppUserOAuth, githubAppUserToken } from "#/lib/github-app-user-server";
 import { optionalEnv, WorkOSClient, type WorkOSError } from "#/lib/workos-client";
 import { WorkOSSession } from "#/lib/workos-session";
 
@@ -262,8 +263,18 @@ export class GithubAccount extends Context.Service<GithubAccount, {
   static readonly layer = Layer.effect(GithubAccount, Effect.gen(function* () {
     const workos = yield* WorkOSClient;
     const client = yield* HttpClient.HttpClient;
+    const appUserOAuth = yield* GithubAppUserOAuth;
+
+    const appUserToken = (userId: string) => githubAppUserToken(userId).pipe(
+      Effect.provideService(WorkOSClient, workos),
+      Effect.provideService(GithubAppUserOAuth, appUserOAuth),
+      Effect.map(Option.map((grant) => Redacted.make(grant.accessToken))),
+      Effect.catch((error) => Effect.as(Effect.logWarning("Could not load the GitHub App user token", error), Option.none())),
+    );
 
     const oauthToken = Effect.fn("GithubAccount.oauthToken")(function* (userId: string, organizationId?: string | null) {
+      const appUser = yield* appUserToken(userId);
+      if (Option.isSome(appUser)) return appUser.value;
       yield* workos.apiKey;
       const response = yield* workos.use((sdk) => sdk.pipes.getAccessToken({ provider: "github", userId, organizationId })).pipe(
         Effect.mapError((error) => new GithubConnectionError({

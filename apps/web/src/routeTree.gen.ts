@@ -21,6 +21,8 @@ import { Route as ApiAuthSignInRouteImport } from './routes/api/auth/sign-in'
 import { Route as ApiChatgptLwcRouteImport } from './routes/api/chatgpt/$lwc'
 import { Route as ApiCodexDisconnectRouteImport } from './routes/api/codex/disconnect'
 import { Route as ApiCodexStatusRouteImport } from './routes/api/codex/status'
+import { Route as ApiGithubAccountRouteImport } from './routes/api/github/account'
+import { Route as ApiGithubAuthorizeRouteImport } from './routes/api/github/authorize'
 import { Route as ApiGithubConnectRouteImport } from './routes/api/github/connect'
 import { Route as ApiGithubRepositoriesRouteImport } from './routes/api/github/repositories'
 import { Route as ApiGithubWebhookRouteImport } from './routes/api/github/webhook'
@@ -30,6 +32,7 @@ import { Route as ApiMobileAuthRouteImport } from './routes/api/mobile/auth'
 import { Route as ApiProjectsFromGithubRouteImport } from './routes/api/projects/from-github'
 import { Route as ProjectProjectIdIndexRouteImport } from './routes/project/$projectId/index'
 import { Route as ProjectProjectIdPullsRouteImport } from './routes/project/$projectId/pulls'
+import { Route as ApiGithubAuthorizeCallbackRouteImport } from './routes/api/github/authorize/callback'
 import { Route as ApiGrokDevicePollRouteImport } from './routes/api/grok/device/poll'
 import { Route as ApiGrokDeviceStartRouteImport } from './routes/api/grok/device/start'
 import { Route as ApiProjectProjectIdPullsRouteImport } from './routes/api/project/$projectId/pulls'
@@ -101,6 +104,16 @@ const ApiCodexStatusRoute = ApiCodexStatusRouteImport.update({
   path: '/api/codex/status',
   getParentRoute: () => rootRouteImport,
 } as any)
+const ApiGithubAccountRoute = ApiGithubAccountRouteImport.update({
+  id: '/api/github/account',
+  path: '/api/github/account',
+  getParentRoute: () => rootRouteImport,
+} as any)
+const ApiGithubAuthorizeRoute = ApiGithubAuthorizeRouteImport.update({
+  id: '/api/github/authorize',
+  path: '/api/github/authorize',
+  getParentRoute: () => rootRouteImport,
+} as any)
 const ApiGithubConnectRoute = ApiGithubConnectRouteImport.update({
   id: '/api/github/connect',
   path: '/api/github/connect',
@@ -146,6 +159,12 @@ const ProjectProjectIdPullsRoute = ProjectProjectIdPullsRouteImport.update({
   path: '/pulls',
   getParentRoute: () => ProjectProjectIdRouteRoute,
 } as any)
+const ApiGithubAuthorizeCallbackRoute =
+  ApiGithubAuthorizeCallbackRouteImport.update({
+    id: '/callback',
+    path: '/callback',
+    getParentRoute: () => ApiGithubAuthorizeRoute,
+  } as any)
 const ApiGrokDevicePollRoute = ApiGrokDevicePollRouteImport.update({
   id: '/api/grok/device/poll',
   path: '/api/grok/device/poll',
@@ -218,6 +237,8 @@ export interface FileRoutesByFullPath {
   '/api/chatgpt/$lwc': typeof ApiChatgptLwcRoute
   '/api/codex/disconnect': typeof ApiCodexDisconnectRoute
   '/api/codex/status': typeof ApiCodexStatusRoute
+  '/api/github/account': typeof ApiGithubAccountRoute
+  '/api/github/authorize': typeof ApiGithubAuthorizeRouteWithChildren
   '/api/github/connect': typeof ApiGithubConnectRoute
   '/api/github/repositories': typeof ApiGithubRepositoriesRouteWithChildren
   '/api/github/webhook': typeof ApiGithubWebhookRoute
@@ -227,6 +248,7 @@ export interface FileRoutesByFullPath {
   '/api/projects/from-github': typeof ApiProjectsFromGithubRoute
   '/project/$projectId/pulls': typeof ProjectProjectIdPullsRoute
   '/project/$projectId/': typeof ProjectProjectIdIndexRoute
+  '/api/github/authorize/callback': typeof ApiGithubAuthorizeCallbackRoute
   '/api/grok/device/poll': typeof ApiGrokDevicePollRoute
   '/api/grok/device/start': typeof ApiGrokDeviceStartRoute
   '/api/project/$projectId/pulls': typeof ApiProjectProjectIdPullsRoute
@@ -250,6 +272,8 @@ export interface FileRoutesByTo {
   '/api/chatgpt/$lwc': typeof ApiChatgptLwcRoute
   '/api/codex/disconnect': typeof ApiCodexDisconnectRoute
   '/api/codex/status': typeof ApiCodexStatusRoute
+  '/api/github/account': typeof ApiGithubAccountRoute
+  '/api/github/authorize': typeof ApiGithubAuthorizeRouteWithChildren
   '/api/github/connect': typeof ApiGithubConnectRoute
   '/api/github/repositories': typeof ApiGithubRepositoriesRouteWithChildren
   '/api/github/webhook': typeof ApiGithubWebhookRoute
@@ -259,6 +283,7 @@ export interface FileRoutesByTo {
   '/api/projects/from-github': typeof ApiProjectsFromGithubRoute
   '/project/$projectId/pulls': typeof ProjectProjectIdPullsRoute
   '/project/$projectId': typeof ProjectProjectIdIndexRoute
+  '/api/github/authorize/callback': typeof ApiGithubAuthorizeCallbackRoute
   '/api/grok/device/poll': typeof ApiGrokDevicePollRoute
   '/api/grok/device/start': typeof ApiGrokDeviceStartRoute
   '/api/project/$projectId/pulls': typeof ApiProjectProjectIdPullsRoute
@@ -284,6 +309,8 @@ export interface FileRoutesById {
   '/api/chatgpt/$lwc': typeof ApiChatgptLwcRoute
   '/api/codex/disconnect': typeof ApiCodexDisconnectRoute
   '/api/codex/status': typeof ApiCodexStatusRoute
+  '/api/github/account': typeof ApiGithubAccountRoute
+  '/api/github/authorize': typeof ApiGithubAuthorizeRouteWithChildren
   '/api/github/connect': typeof ApiGithubConnectRoute
   '/api/github/repositories': typeof ApiGithubRepositoriesRouteWithChildren
   '/api/github/webhook': typeof ApiGithubWebhookRoute
@@ -293,6 +320,7 @@ export interface FileRoutesById {
   '/api/projects/from-github': typeof ApiProjectsFromGithubRoute
   '/project/$projectId/pulls': typeof ProjectProjectIdPullsRoute
   '/project/$projectId/': typeof ProjectProjectIdIndexRoute
+  '/api/github/authorize/callback': typeof ApiGithubAuthorizeCallbackRoute
   '/api/grok/device/poll': typeof ApiGrokDevicePollRoute
   '/api/grok/device/start': typeof ApiGrokDeviceStartRoute
   '/api/project/$projectId/pulls': typeof ApiProjectProjectIdPullsRoute
@@ -319,6 +347,8 @@ export interface FileRouteTypes {
     | '/api/chatgpt/$lwc'
     | '/api/codex/disconnect'
     | '/api/codex/status'
+    | '/api/github/account'
+    | '/api/github/authorize'
     | '/api/github/connect'
     | '/api/github/repositories'
     | '/api/github/webhook'
@@ -328,6 +358,7 @@ export interface FileRouteTypes {
     | '/api/projects/from-github'
     | '/project/$projectId/pulls'
     | '/project/$projectId/'
+    | '/api/github/authorize/callback'
     | '/api/grok/device/poll'
     | '/api/grok/device/start'
     | '/api/project/$projectId/pulls'
@@ -351,6 +382,8 @@ export interface FileRouteTypes {
     | '/api/chatgpt/$lwc'
     | '/api/codex/disconnect'
     | '/api/codex/status'
+    | '/api/github/account'
+    | '/api/github/authorize'
     | '/api/github/connect'
     | '/api/github/repositories'
     | '/api/github/webhook'
@@ -360,6 +393,7 @@ export interface FileRouteTypes {
     | '/api/projects/from-github'
     | '/project/$projectId/pulls'
     | '/project/$projectId'
+    | '/api/github/authorize/callback'
     | '/api/grok/device/poll'
     | '/api/grok/device/start'
     | '/api/project/$projectId/pulls'
@@ -384,6 +418,8 @@ export interface FileRouteTypes {
     | '/api/chatgpt/$lwc'
     | '/api/codex/disconnect'
     | '/api/codex/status'
+    | '/api/github/account'
+    | '/api/github/authorize'
     | '/api/github/connect'
     | '/api/github/repositories'
     | '/api/github/webhook'
@@ -393,6 +429,7 @@ export interface FileRouteTypes {
     | '/api/projects/from-github'
     | '/project/$projectId/pulls'
     | '/project/$projectId/'
+    | '/api/github/authorize/callback'
     | '/api/grok/device/poll'
     | '/api/grok/device/start'
     | '/api/project/$projectId/pulls'
@@ -417,6 +454,8 @@ export interface RootRouteChildren {
   ApiChatgptLwcRoute: typeof ApiChatgptLwcRoute
   ApiCodexDisconnectRoute: typeof ApiCodexDisconnectRoute
   ApiCodexStatusRoute: typeof ApiCodexStatusRoute
+  ApiGithubAccountRoute: typeof ApiGithubAccountRoute
+  ApiGithubAuthorizeRoute: typeof ApiGithubAuthorizeRouteWithChildren
   ApiGithubConnectRoute: typeof ApiGithubConnectRoute
   ApiGithubRepositoriesRoute: typeof ApiGithubRepositoriesRouteWithChildren
   ApiGithubWebhookRoute: typeof ApiGithubWebhookRoute
@@ -517,6 +556,20 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof ApiCodexStatusRouteImport
       parentRoute: typeof rootRouteImport
     }
+    '/api/github/account': {
+      id: '/api/github/account'
+      path: '/api/github/account'
+      fullPath: '/api/github/account'
+      preLoaderRoute: typeof ApiGithubAccountRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    '/api/github/authorize': {
+      id: '/api/github/authorize'
+      path: '/api/github/authorize'
+      fullPath: '/api/github/authorize'
+      preLoaderRoute: typeof ApiGithubAuthorizeRouteImport
+      parentRoute: typeof rootRouteImport
+    }
     '/api/github/connect': {
       id: '/api/github/connect'
       path: '/api/github/connect'
@@ -579,6 +632,13 @@ declare module '@tanstack/react-router' {
       fullPath: '/project/$projectId/pulls'
       preLoaderRoute: typeof ProjectProjectIdPullsRouteImport
       parentRoute: typeof ProjectProjectIdRouteRoute
+    }
+    '/api/github/authorize/callback': {
+      id: '/api/github/authorize/callback'
+      path: '/callback'
+      fullPath: '/api/github/authorize/callback'
+      preLoaderRoute: typeof ApiGithubAuthorizeCallbackRouteImport
+      parentRoute: typeof ApiGithubAuthorizeRoute
     }
     '/api/grok/device/poll': {
       id: '/api/grok/device/poll'
@@ -682,6 +742,17 @@ const ProjectProjectIdRouteRouteWithChildren =
     ProjectProjectIdRouteRouteChildren,
   )
 
+interface ApiGithubAuthorizeRouteChildren {
+  ApiGithubAuthorizeCallbackRoute: typeof ApiGithubAuthorizeCallbackRoute
+}
+
+const ApiGithubAuthorizeRouteChildren: ApiGithubAuthorizeRouteChildren = {
+  ApiGithubAuthorizeCallbackRoute: ApiGithubAuthorizeCallbackRoute,
+}
+
+const ApiGithubAuthorizeRouteWithChildren =
+  ApiGithubAuthorizeRoute._addFileChildren(ApiGithubAuthorizeRouteChildren)
+
 interface ApiGithubRepositoriesRouteChildren {
   ApiGithubRepositoriesOwnerRepoBranchesRoute: typeof ApiGithubRepositoriesOwnerRepoBranchesRoute
 }
@@ -753,6 +824,8 @@ const rootRouteChildren: RootRouteChildren = {
   ApiChatgptLwcRoute: ApiChatgptLwcRoute,
   ApiCodexDisconnectRoute: ApiCodexDisconnectRoute,
   ApiCodexStatusRoute: ApiCodexStatusRoute,
+  ApiGithubAccountRoute: ApiGithubAccountRoute,
+  ApiGithubAuthorizeRoute: ApiGithubAuthorizeRouteWithChildren,
   ApiGithubConnectRoute: ApiGithubConnectRoute,
   ApiGithubRepositoriesRoute: ApiGithubRepositoriesRouteWithChildren,
   ApiGithubWebhookRoute: ApiGithubWebhookRoute,
