@@ -79,7 +79,7 @@ export function fakeSandboxes(options: {
     session: () => notFaked("session"),
     snapshot: () => notFaked("snapshot"),
     deleteSnapshot: () => notFaked("deleteSnapshot"),
-    desktopUrl: () => notFaked("desktopUrl"),
+    streamUrl: () => notFaked("streamUrl"),
     hostPort: () => notFaked("hostPort"),
     usage: () => notFaked("usage"),
     ...options.overrides,

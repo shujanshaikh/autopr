@@ -32,10 +32,13 @@ const LatestSnapshotResponse = Schema.Struct({
 const SavedSnapshotResponse = Schema.Struct({
   snapshot: Schema.Struct({ status: LenientOptional(Schema.String), error: LenientOptional(Schema.String) }),
 });
-const DesktopResponse = Schema.Struct({
+const StreamResponse = Schema.Struct({
   desktopUrl: LenientOptional(Schema.NullOr(Schema.String)),
+  browserUrl: LenientOptional(Schema.NullOr(Schema.String)),
   provisioning: LenientOptional(Schema.Boolean),
 });
+
+export type SandboxStreamSurface = "desktop" | "browser";
 const HostResponse = Schema.Struct({ url: Schema.String });
 const UsageResponse = Schema.Struct({ seconds: Schema.Number, dollars: Schema.Number, running: Schema.Boolean });
 
@@ -235,18 +238,19 @@ export const saveBoatSnapshot = Effect.fnUntraced(function* (sandboxId: string, 
   return yield* timedOut(sandboxId, "Boat did not finish saving the snapshot in time.");
 });
 
-export const boatDesktopUrl = Effect.fnUntraced(function* (sandboxId: string) {
+export const boatStreamUrl = Effect.fnUntraced(function* (sandboxId: string, surface: SandboxStreamSurface) {
   const api = yield* BoatApi;
-  const request = api.request("POST", "/sandboxes/{sandboxId}/desktop", { sandboxId, body: {} }).pipe(
-    Effect.flatMap(decode(DesktopResponse, sandboxId, "desktop")),
+  const streamUrl = (response: typeof StreamResponse.Type) => surface === "browser" ? response.browserUrl : response.desktopUrl;
+  const request = api.request("POST", `/sandboxes/{sandboxId}/${surface}`, { sandboxId, body: {} }).pipe(
+    Effect.flatMap(decode(StreamResponse, sandboxId, surface)),
   );
   const deadline = (yield* Clock.currentTimeMillis) + 60_000;
   const response = yield* request.pipe(Effect.repeat({
-    until: (current) => Boolean(current.desktopUrl) || Effect.map(Clock.currentTimeMillis, (now) => now > deadline),
+    until: (current) => Boolean(streamUrl(current)) || Effect.map(Clock.currentTimeMillis, (now) => now > deadline),
     schedule: Schedule.spaced(LIFECYCLE_POLL_MS),
   }));
-  return yield* Option.match(Option.fromNullishOr(response.desktopUrl), {
-    onNone: () => Effect.fail(timedOut(sandboxId, "Boat did not prepare the desktop stream in time.")),
+  return yield* Option.match(Option.fromNullishOr(streamUrl(response)), {
+    onNone: () => Effect.fail(timedOut(sandboxId, `Boat did not prepare the ${surface} stream in time.`)),
     onSome: Effect.succeed,
   });
 });

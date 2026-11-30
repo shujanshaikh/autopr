@@ -79,7 +79,7 @@ function fakeSandbox(reply: (command: string) => Reply = () => ({})) {
       ? refused("connect")
       : Effect.succeed({ sandbox: handle(), sdk }),
     session: () => refused("session"),
-    desktopUrl: () => refused("desktopUrl"),
+    streamUrl: () => refused("streamUrl"),
     hostPort: () => refused("hostPort"),
     usage: () => refused("usage"),
   }));

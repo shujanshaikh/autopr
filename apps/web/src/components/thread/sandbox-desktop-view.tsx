@@ -1,5 +1,6 @@
+import type { SandboxStreamSurface } from "@autopr/agent/sandbox";
 import { cn } from "@autopr/ui/lib/utils";
-import { Monitor } from "lucide-react";
+import { Globe, Monitor } from "lucide-react";
 import { useTheme } from "next-themes";
 import { useEffect, useMemo, useRef, useState } from "react";
 
@@ -9,15 +10,20 @@ const DESKTOP_WIDTH = 1920;
 const DESKTOP_HEIGHT = 1080;
 const DESKTOP_ASPECT_RATIO = DESKTOP_WIDTH / DESKTOP_HEIGHT;
 
+function capitalize(value: string) {
+  return `${value.charAt(0).toUpperCase()}${value.slice(1)}`;
+}
+
 type SandboxDesktopViewProps = {
   url?: string;
   loading?: boolean;
   error?: string;
   className?: string;
   interactive?: boolean;
+  surface?: SandboxStreamSurface;
 };
 
-export function SandboxDesktopView({ url, loading = false, error, className, interactive = true }: SandboxDesktopViewProps) {
+export function SandboxDesktopView({ url, loading = false, error, className, interactive = true, surface = "desktop" }: SandboxDesktopViewProps) {
   const shellRef = useRef<HTMLDivElement | null>(null);
   const frameRef = useRef<HTMLIFrameElement | null>(null);
   const { resolvedTheme } = useTheme();
@@ -56,10 +62,11 @@ export function SandboxDesktopView({ url, loading = false, error, className, int
 
   const showOverlay = Boolean(error) || !streamUrl || loadedUrl !== streamUrl;
   const presentation = error
-    ? { title: "Desktop connection failed", detail: error, progress: "0%" }
+    ? { title: `${capitalize(surface)} connection failed`, detail: error, progress: "0%" }
     : !streamUrl || loading
-      ? { title: "Starting desktop", detail: "Starting the secure desktop session", progress: "25%" }
-      : { title: "Connecting to desktop", detail: "Opening the secure desktop stream", progress: "52%" };
+      ? { title: `Starting ${surface}`, detail: `Starting the secure ${surface} session`, progress: "25%" }
+      : { title: `Connecting to ${surface}`, detail: `Opening the secure ${surface} stream`, progress: "52%" };
+  const SurfaceIcon = surface === "browser" ? Globe : Monitor;
   const frameStyle = frameSize
     ? { width: `${frameSize.width}px`, height: `${frameSize.height}px` }
     : { width: "100%", aspectRatio: `${DESKTOP_WIDTH} / ${DESKTOP_HEIGHT}` };
@@ -75,7 +82,7 @@ export function SandboxDesktopView({ url, loading = false, error, className, int
             ref={frameRef}
             key={streamUrl}
             src={streamUrl}
-            title={interactive ? "Remote desktop" : "Live remote desktop preview"}
+            title={interactive ? `Remote ${surface}` : `Live remote ${surface} preview`}
             allow="autoplay; fullscreen; clipboard-read; clipboard-write"
             referrerPolicy="no-referrer"
             tabIndex={interactive ? 0 : -1}
@@ -93,7 +100,7 @@ export function SandboxDesktopView({ url, loading = false, error, className, int
         )}
       >
         <div className="w-full max-w-[260px]">
-          <Monitor className="mx-auto size-4 text-muted-foreground" aria-hidden="true" />
+          <SurfaceIcon className="mx-auto size-4 text-muted-foreground" aria-hidden="true" />
           <div className="mx-auto mt-5 h-px w-24 overflow-hidden bg-border" aria-hidden="true">
             <div
               className="h-full bg-foreground/70 transition-[width] duration-300 ease-out motion-reduce:transition-none"

@@ -1,21 +1,21 @@
 import { api } from "@autopr/backend/convex/_generated/api";
-import type { Doc } from "@autopr/backend/convex/_generated/dataModel";
 import { Button } from "@autopr/ui/components/button";
-import { DropdownMenu, DropdownMenuCheckboxItem, DropdownMenuContent, DropdownMenuGroup, DropdownMenuItem, DropdownMenuLabel, DropdownMenuSeparator, DropdownMenuTrigger } from "@autopr/ui/components/dropdown-menu";
+import { Command, CommandEmpty, CommandGroup, CommandInput, CommandItem, CommandList, CommandSeparator } from "@autopr/ui/components/command";
+import { DropdownMenu, DropdownMenuCheckboxItem, DropdownMenuContent, DropdownMenuTrigger } from "@autopr/ui/components/dropdown-menu";
+import { Popover, PopoverContent, PopoverTrigger } from "@autopr/ui/components/popover";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@autopr/ui/components/tooltip";
 import { useMediaQuery } from "@autopr/ui/hooks/use-media-query";
 import { cn } from "@autopr/ui/lib/utils";
 import { useAction, useMutation, useQuery } from "convex/react";
 import { DEFAULT_THREAD_TITLE } from "@autopr/backend/convex/lib/threadWorktree";
-import { Check, CheckCheck, Columns2, GitBranch, GitPullRequest, KeyRound, List, Loader2, Maximize2, Minimize2, Monitor, PanelRight, Plus, RotateCw, Rows3, SlidersHorizontal, Split, Terminal, TextSearch, TextWrap, X } from "lucide-react";
-import { useCallback, useEffect, useMemo, useRef, useState, type CSSProperties, type PointerEvent as ReactPointerEvent } from "react";
+import { CheckCheck, Columns2, GitBranch, GitPullRequest, Globe, KeyRound, List, Maximize2, Minimize2, Monitor, PanelRight, Plus, Rows3, SlidersHorizontal, Split, Terminal, TextSearch, TextWrap, X } from "lucide-react";
+import { useCallback, useEffect, useMemo, useRef, useState, type CSSProperties, type PointerEvent as ReactPointerEvent, type ReactNode } from "react";
 
 import { usePierreDiffPreferences, type PierreDiffStyle } from "#/components/ai-elements/pierre-diff-view";
 import { PullRequestWorkspace } from "#/components/pull-request/pull-request-workspace";
 import { useViewedSet } from "#/lib/use-viewed-set";
-import { useSandboxDesktop } from "./sandbox-desktop";
-import { SandboxDesktopView } from "./sandbox-desktop-view";
 import { SandboxEnvironmentView } from "./sandbox-environment-view";
+import { SandboxStreamTab, type SandboxRuntimeStatus } from "./sandbox-stream-tab";
 import { SandboxTerminalView } from "./sandbox-terminal-view";
 import { SideThreadView } from "./side-thread-view";
 import { ThreadDiffCodeView } from "./thread-diff-code-view";
@@ -39,13 +39,11 @@ export type ThreadDiffPanelProps = {
   deepLink?: ThreadDiffDeepLink;
 };
 
-type SandboxRuntimeStatus = NonNullable<Doc<"projects">["sandboxRuntimeStatus"]>;
-
 const MIN_PANEL_WIDTH = 380;
 const DOCKED_MAIN_MIN_WIDTH = 420;
 const DEFAULT_PANEL_WIDTH = 640;
 
-export type ThreadDiffPanelTabKind = "overview" | "diff" | "pull-request" | "desktop" | "terminal" | "environment" | "side-thread";
+export type ThreadDiffPanelTabKind = "overview" | "diff" | "pull-request" | "desktop" | "browser" | "terminal" | "environment" | "side-thread";
 
 type ThreadDiffPanelVisibleTab = {
   id: string;
@@ -69,16 +67,16 @@ export type ThreadPanelTabDefinition = {
   menuLabel: string;
   icon: typeof GitBranch;
   description: string;
-  sandboxOnly: boolean;
 };
 
 const PANEL_TAB_KINDS: ThreadPanelTabDefinition[] = [
-  { kind: "overview", label: "Overview", menuLabel: "Overview", icon: List, description: "Summary of this thread", sandboxOnly: false },
-  { kind: "diff", label: "Diffs", menuLabel: "Diffs", icon: GitBranch, description: "Review changes in this thread", sandboxOnly: false },
-  { kind: "pull-request", label: "Pull requests", menuLabel: "Pull requests", icon: GitPullRequest, description: "Browse repository pull requests", sandboxOnly: false },
-  { kind: "desktop", label: "Desktop", menuLabel: "Desktop", icon: Monitor, description: "View the sandbox desktop", sandboxOnly: true },
-  { kind: "terminal", label: "Terminal", menuLabel: "New terminal", icon: Terminal, description: "Run commands in the sandbox", sandboxOnly: true },
-  { kind: "environment", label: "Environment", menuLabel: "Environment", icon: KeyRound, description: "Manage variables and secrets", sandboxOnly: true },
+  { kind: "overview", label: "Overview", menuLabel: "Overview", icon: List, description: "Summary of this thread" },
+  { kind: "diff", label: "Diffs", menuLabel: "Diffs", icon: GitBranch, description: "Review changes in this thread" },
+  { kind: "pull-request", label: "Pull requests", menuLabel: "Pull requests", icon: GitPullRequest, description: "Browse repository pull requests" },
+  { kind: "desktop", label: "Desktop", menuLabel: "Desktop", icon: Monitor, description: "View the sandbox desktop" },
+  { kind: "browser", label: "Browser", menuLabel: "Browser", icon: Globe, description: "Use Chrome in the sandbox" },
+  { kind: "terminal", label: "Terminal", menuLabel: "New terminal", icon: Terminal, description: "Run commands in the sandbox" },
+  { kind: "environment", label: "Environment", menuLabel: "Environment", icon: KeyRound, description: "Manage variables and secrets" },
 ];
 
 const SIDE_THREAD_TAB: ThreadPanelTabDefinition = {
@@ -87,7 +85,6 @@ const SIDE_THREAD_TAB: ThreadPanelTabDefinition = {
   menuLabel: "New side thread",
   icon: Split,
   description: "Explore without adding to this chat",
-  sandboxOnly: false,
 };
 
 function sideThreadLabel(title?: string) {
@@ -135,27 +132,20 @@ export function ThreadDiffPanel({
   const [activeTabId, setActiveTabId] = useState(DIFF_TAB.id);
   const [handledDeepLink, setHandledDeepLink] = useState(deepLink);
   const [overviewDeepLink, setOverviewDeepLink] = useState<ThreadDiffDeepLink>();
-  const [desktopStatusLoading, setDesktopStatusLoading] = useState(false);
-  const [desktopRuntimeStatus, setDesktopRuntimeStatus] = useState<SandboxRuntimeStatus>();
-  const [desktopStatusError, setDesktopStatusError] = useState<string | undefined>();
-  const [desktopFullscreen, setDesktopFullscreen] = useState(false);
-  const [hasOpenedDesktop, setHasOpenedDesktop] = useState(false);
+  const [sandboxStatusLoading, setSandboxStatusLoading] = useState(false);
+  const [sandboxRuntimeStatus, setSandboxRuntimeStatus] = useState<SandboxRuntimeStatus>();
+  const [sandboxStatusError, setSandboxStatusError] = useState<string | undefined>();
+  const [surfaceMenuOpen, setSurfaceMenuOpen] = useState(false);
   const { diffStyle, similarChanges, wordWrap, setDiffStyle, setSimilarChanges, setWordWrap } = usePierreDiffPreferences();
   const mobileDiffOnly = useMediaQuery("(max-width: 1023px)");
   const panelRef = useRef<HTMLElement | null>(null);
   const panelWidthRef = useRef(panelWidth);
   const resizeCleanupRef = useRef<(() => void) | undefined>(undefined);
   const panelResizeObserverRef = useRef<ResizeObserver | undefined>(undefined);
-  const menuGroups = [
-    { label: "Thread", tabs: PANEL_TAB_KINDS.filter((item) => !item.sandboxOnly) },
-    { label: "Sandbox", tabs: PANEL_TAB_KINDS.filter((item) => item.sandboxOnly) },
-  ];
+  const surfaceTabs = PANEL_TAB_KINDS.filter((item) => item.kind !== "terminal");
   const sideThreads = useQuery(api.threads.listSideThreads, { parentThreadId: threadId });
   const createSideThread = useMutation(api.threads.createSideThread);
   const getSandboxRuntimeStatus = useAction(api.projectActions.getSandboxRuntimeStatus);
-  const { desktop, load: requestDesktop, keepAlive: keepDesktopAlive } = useSandboxDesktop(projectId, threadId);
-  const desktopUrl = desktop.url;
-  const desktopError = desktop.error ?? desktopStatusError;
 
   if (deepLink !== handledDeepLink) {
     setHandledDeepLink(deepLink);
@@ -300,20 +290,24 @@ export function ThreadDiffPanel({
   const showEmpty = !isLoading && entries.length === 0;
   const panelMaximized = open && maximized;
 
-  const refreshDesktopStatus = useCallback(async () => {
-    setDesktopStatusLoading(true);
-    setDesktopStatusError(undefined);
+  const refreshSandboxStatus = useCallback(async () => {
+    setSandboxStatusLoading(true);
+    setSandboxStatusError(undefined);
 
     try {
       const status = await getSandboxRuntimeStatus({ projectId, threadId });
-      setDesktopRuntimeStatus(status.status);
+      setSandboxRuntimeStatus(status.status);
     } catch (error) {
-      setDesktopRuntimeStatus("unknown");
-      setDesktopStatusError(error instanceof Error ? error.message : "Could not read the VM state.");
+      setSandboxRuntimeStatus("unknown");
+      setSandboxStatusError(error instanceof Error ? error.message : "Could not read the VM state.");
     } finally {
-      setDesktopStatusLoading(false);
+      setSandboxStatusLoading(false);
     }
   }, [getSandboxRuntimeStatus, projectId, threadId]);
+
+  const ensureSandboxStatus = useCallback(() => {
+    if (!sandboxRuntimeStatus && !sandboxStatusLoading) void refreshSandboxStatus();
+  }, [refreshSandboxStatus, sandboxRuntimeStatus, sandboxStatusLoading]);
 
   const openSideThread = useCallback((sideThreadId: string) => {
     const tabId = `side-thread:${sideThreadId}`;
@@ -347,28 +341,18 @@ export function ThreadDiffPanel({
       setVisibleTabs((current) => (current.some((tab) => tab.id === tabId) ? current : [...current, { id: tabId, kind }]));
       setActiveTabId(tabId);
 
-      if (kind === "desktop") {
-        setHasOpenedDesktop(true);
-        if (!desktopRuntimeStatus && !desktopStatusLoading) {
-          void refreshDesktopStatus();
-        }
-      }
+      if (kind === "desktop" || kind === "browser") ensureSandboxStatus();
     },
-    [desktopRuntimeStatus, desktopStatusLoading, refreshDesktopStatus, startSideThread],
+    [ensureSandboxStatus, startSideThread],
   );
 
   const selectPanelTab = useCallback(
     (tab: ThreadDiffPanelVisibleTab) => {
       setActiveTabId(tab.id);
 
-      if (tab.kind === "desktop") {
-        setHasOpenedDesktop(true);
-        if (!desktopRuntimeStatus && !desktopStatusLoading) {
-          void refreshDesktopStatus();
-        }
-      }
+      if (tab.kind === "desktop" || tab.kind === "browser") ensureSandboxStatus();
     },
-    [desktopRuntimeStatus, desktopStatusLoading, refreshDesktopStatus],
+    [ensureSandboxStatus],
   );
 
   const openFileDiff = useCallback((entry: ThreadDiffEntry) => {
@@ -390,20 +374,13 @@ export function ThreadDiffPanel({
     [activeTabId],
   );
 
-  const openDesktop = useCallback(() => {
-    setDesktopStatusError(undefined);
-    void requestDesktop(desktopError !== undefined).then(() => refreshDesktopStatus());
-  }, [desktopError, refreshDesktopStatus, requestDesktop]);
+  const chooseSurface = useCallback((run: () => void) => {
+    setSurfaceMenuOpen(false);
+    run();
+  }, []);
 
-  useEffect(() => {
-    if (open && renderedActiveTab === "desktop" && desktopUrl) void requestDesktop();
-  }, [desktopUrl, open, renderedActiveTab, requestDesktop]);
-
-  useEffect(() => {
-    if (!open || renderedActiveTab !== "desktop" || !desktopUrl) return;
-
-    return keepDesktopAlive();
-  }, [desktopUrl, keepDesktopAlive, open, renderedActiveTab]);
+  const openTabIds = new Set(visibleTabs.map((tab) => tab.id));
+  const streamTabs = visibleTabs.flatMap((tab) => (tab.kind === "desktop" || tab.kind === "browser" ? [{ id: tab.id, surface: tab.kind }] : []));
 
   return (
     <aside
@@ -499,48 +476,79 @@ export function ThreadDiffPanel({
               })}
             </nav>
 
-            <DropdownMenu>
-              <DropdownMenuTrigger render={<Button type="button" variant="ghost" size="icon" className="size-7 shrink-0 rounded-md text-muted-foreground hover:text-foreground aria-expanded:bg-foreground/[0.07] aria-expanded:text-foreground" aria-label="Add workspace surface" />}>
+            <Popover
+              open={surfaceMenuOpen}
+              onOpenChange={(nextOpen) => {
+                setSurfaceMenuOpen(nextOpen);
+                if (nextOpen) void refreshSandboxStatus();
+              }}
+            >
+              <PopoverTrigger render={<Button type="button" variant="ghost" size="icon" className="size-7 shrink-0 rounded-md text-muted-foreground hover:text-foreground aria-expanded:bg-foreground/[0.07] aria-expanded:text-foreground" aria-label="Add workspace surface" />}>
                 <Plus className="size-4" aria-hidden="true" />
-              </DropdownMenuTrigger>
-              <DropdownMenuContent align="start" sideOffset={6} className="w-60 rounded-[var(--radius-xl)] p-1 shadow-lg">
-                {menuGroups.map((group, groupIndex) => (
-                  <DropdownMenuGroup key={group.label}>
-                    {groupIndex > 0 ? <DropdownMenuSeparator className="mx-0 my-1" /> : null}
-                    <DropdownMenuLabel className="px-2 pt-1.5 pb-1 text-[11px]">{group.label}</DropdownMenuLabel>
-                    {group.tabs.map((tab) => {
-                      const Icon = tab.icon;
-                      const current = tab.kind !== "terminal" && activeTab === tab.kind;
-                      return (
-                        <DropdownMenuItem key={tab.kind} onClick={() => openPanelTab(tab.kind)} className="gap-2.5 rounded-md px-2 py-1.5 text-[13px]">
-                          <Icon className="size-4 text-muted-foreground" aria-hidden="true" />
-                          <span className="min-w-0 flex-1 truncate">{tab.menuLabel}</span>
-                          {tab.kind === "diff" && entries.length > 0 ? (
-                            <DiffTotals additions={totals.additions} deletions={totals.deletions} />
-                          ) : null}
-                          {current ? <Check className="size-3.5 text-foreground/80" aria-hidden="true" /> : null}
-                        </DropdownMenuItem>
-                      );
-                    })}
-                  </DropdownMenuGroup>
-                ))}
-                <DropdownMenuGroup>
-                  <DropdownMenuSeparator className="mx-0 my-1" />
-                  <DropdownMenuLabel className="px-2 pt-1.5 pb-1 text-[11px]">Side threads</DropdownMenuLabel>
-                  <DropdownMenuItem onClick={startSideThread} className="gap-2.5 rounded-md px-2 py-1.5 text-[13px]">
-                    <Plus className="size-4 text-muted-foreground" aria-hidden="true" />
-                    <span className="min-w-0 flex-1 truncate">{SIDE_THREAD_TAB.menuLabel}</span>
-                  </DropdownMenuItem>
-                  {sideThreads?.filter((sideThread) => sideThread.hasMessages).map((sideThread) => (
-                    <DropdownMenuItem key={sideThread.threadId} onClick={() => openSideThread(sideThread.threadId)} className="gap-2.5 rounded-md px-2 py-1.5 text-[13px]">
-                      <Split className="size-4 text-muted-foreground" aria-hidden="true" />
-                      <span className="min-w-0 flex-1 truncate">{sideThreadLabel(sideThread.title)}</span>
-                      {activeTabId === `side-thread:${sideThread.threadId}` ? <Check className="size-3.5 text-foreground/80" aria-hidden="true" /> : null}
-                    </DropdownMenuItem>
-                  ))}
-                </DropdownMenuGroup>
-              </DropdownMenuContent>
-            </DropdownMenu>
+              </PopoverTrigger>
+              <PopoverContent side="bottom" align="start" sideOffset={6} className="w-72 overflow-hidden rounded-[var(--radius-xl)] p-0">
+                <Command loop className="rounded-none bg-transparent **:data-[slot=input-group]:bg-transparent! **:data-[slot=input-group]:ring-0!">
+                  <CommandInput placeholder="Search" aria-label="Search workspace surfaces" className="h-10 text-[13px]" />
+                  <CommandList className="max-h-[min(70vh,26rem)] p-1">
+                    <CommandEmpty className="px-3 py-6 text-center text-[13px] text-muted-foreground">No matches.</CommandEmpty>
+                    <CommandGroup>
+                      {surfaceTabs.map((tab) => {
+                        const Icon = tab.icon;
+                        return (
+                          <SurfaceMenuItem
+                            key={tab.kind}
+                            value={tab.kind}
+                            label={tab.menuLabel}
+                            checked={openTabIds.has(tab.kind)}
+                            onSelect={() => chooseSurface(() => openPanelTab(tab.kind))}
+                            icon={<Icon className="size-4 text-muted-foreground" aria-hidden="true" />}
+                          >
+                            {tab.kind === "diff" && entries.length > 0 ? (
+                              <DiffTotals additions={totals.additions} deletions={totals.deletions} />
+                            ) : null}
+                          </SurfaceMenuItem>
+                        );
+                      })}
+                    </CommandGroup>
+                    <CommandSeparator className="my-1 bg-foreground/10" />
+                    <CommandGroup>
+                      <SurfaceMenuItem
+                        value="new-side-thread"
+                        label={SIDE_THREAD_TAB.menuLabel}
+                        onSelect={() => chooseSurface(startSideThread)}
+                        icon={<Plus className="size-4 text-muted-foreground" aria-hidden="true" />}
+                      />
+                      {sideThreads?.filter((sideThread) => sideThread.hasMessages).map((sideThread) => (
+                        <SurfaceMenuItem
+                          key={sideThread.threadId}
+                          value={`side-thread:${sideThread.threadId}`}
+                          label={sideThreadLabel(sideThread.title)}
+                          checked={openTabIds.has(`side-thread:${sideThread.threadId}`)}
+                          onSelect={() => chooseSurface(() => openSideThread(sideThread.threadId))}
+                          icon={<Split className="size-4 text-muted-foreground" aria-hidden="true" />}
+                        />
+                      ))}
+                    </CommandGroup>
+                    <CommandSeparator className="my-1 bg-foreground/10" />
+                    <CommandGroup
+                      heading={(
+                        <span className="flex items-center justify-between gap-2">
+                          <span>Terminals</span>
+                          <SandboxStatusLabel status={sandboxRuntimeStatus} loading={sandboxStatusLoading} />
+                        </span>
+                      )}
+                    >
+                      <SurfaceMenuItem
+                        value="new-terminal"
+                        label="New terminal"
+                        onSelect={() => chooseSurface(() => openPanelTab("terminal"))}
+                        icon={<Plus className="size-4 text-muted-foreground" aria-hidden="true" />}
+                      />
+                    </CommandGroup>
+                  </CommandList>
+                </Command>
+              </PopoverContent>
+            </Popover>
 
             <div className="ml-auto flex shrink-0 items-center gap-0.5">
               <Tooltip>
@@ -686,100 +694,29 @@ export function ThreadDiffPanel({
             entries={entries}
             loading={showLoadingList}
             pullRequestNumber={pullRequestNumber}
-            tools={[...menuGroups.flatMap((group) => group.tabs).filter((tab) => tab.kind !== "overview" && tab.kind !== "diff"), SIDE_THREAD_TAB]}
+            tools={[...PANEL_TAB_KINDS.filter((tab) => tab.kind !== "overview" && tab.kind !== "diff"), SIDE_THREAD_TAB]}
             onOpenFile={openFileDiff}
             onOpenTab={openPanelTab}
           />
         ) : null}
 
-        <div className={cn("min-h-0 flex-1 flex-col bg-background", renderedActiveTab === "desktop" ? "flex" : "hidden")}>
-          {hasOpenedDesktop && open && renderedActiveTab === "desktop" ? (
-          <>
-            {desktopUrl ? (
-              <div className="flex h-10 shrink-0 items-center justify-end gap-2 border-b border-border/45 px-3">
-                <button
-                  type="button"
-                  onClick={() => void requestDesktop(true)}
-                  disabled={desktop.loading}
-                  className="inline-flex h-7 items-center gap-1.5 rounded-md px-2 text-xs text-muted-foreground transition-colors hover:bg-foreground/[0.05] hover:text-foreground disabled:opacity-50"
-                >
-                  <RotateCw className="size-3" aria-hidden="true" />
-                  Reconnect
-                </button>
-                <button
-                  type="button"
-                  onClick={() => setDesktopFullscreen((value) => !value)}
-                  className="inline-flex h-7 items-center gap-1.5 rounded-md px-2 text-xs text-muted-foreground transition-colors hover:bg-foreground/[0.05] hover:text-foreground"
-                >
-                  {desktopFullscreen ? <Minimize2 className="size-3" aria-hidden="true" /> : <Maximize2 className="size-3" aria-hidden="true" />}
-                  {desktopFullscreen ? "Exit fullscreen" : "Fullscreen"}
-                </button>
-              </div>
-            ) : null}
-
-            {desktopError ? (
-              <div
-                className="mx-4 mt-4 rounded-lg border border-destructive/30 bg-destructive/[0.05] px-3 py-2 text-xs text-destructive/90"
-                role="alert"
-              >
-                {desktopError}
-              </div>
-            ) : null}
-
-            {!desktopUrl ? (
-              <div className="flex min-h-0 flex-1 flex-col items-center justify-center gap-3 p-8">
-                <p className="text-[13px] text-muted-foreground">
-                  {desktopStatusLoading
-                    ? "Checking sandbox…"
-                    : desktopRuntimeStatus === "stopped"
-                      ? "Sandbox is stopped"
-                      : desktopRuntimeStatus === "started"
-                        ? "Sandbox is awake"
-                        : "Sandbox status unknown"}
-                </p>
-                <button
-                  type="button"
-                  onClick={openDesktop}
-                  disabled={desktop.loading || desktopStatusLoading}
-                  className="group inline-flex h-8 items-center gap-1.5 rounded-md border border-border bg-background px-3 text-[13px] font-medium text-foreground/85 transition-colors hover:bg-foreground/[0.04] hover:text-foreground disabled:cursor-wait disabled:opacity-50"
-                >
-                  {desktop.loading ? (
-                    <Loader2 className="size-3.5 animate-spin" aria-hidden="true" />
-                  ) : null}
-                  <span>{desktopRuntimeStatus === "started" ? "Open desktop" : "Wake the sandbox"}</span>
-                </button>
-              </div>
-            ) : (
-              <div
-                className={cn(
-                  "relative flex min-h-0 flex-1 flex-col overflow-hidden bg-black",
-                  desktopFullscreen && "fixed inset-0 z-[100]",
-                )}
-              >
-                {desktopFullscreen ? (
-                  <div className="flex h-10 shrink-0 items-center justify-between border-b border-white/10 bg-black/85 px-3">
-                    <div className="flex items-center gap-2 text-xs text-white/65">
-                      <Monitor className="size-3.5" aria-hidden="true" />
-                      Desktop preview
-                    </div>
-                    <button
-                      type="button"
-                      onClick={() => setDesktopFullscreen(false)}
-                      className="inline-flex h-7 items-center gap-1.5 rounded-md bg-white/5 px-2 text-xs text-white/75 hover:bg-white/10 hover:text-white"
-                    >
-                      <Minimize2 className="size-3" aria-hidden="true" />
-                      Exit fullscreen
-                    </button>
-                  </div>
-                ) : null}
-                <div className="relative min-h-0 flex-1">
-                  <SandboxDesktopView key={desktop.revision} url={desktopUrl} loading={desktop.loading && !desktopUrl} className="absolute inset-0" />
-                </div>
-              </div>
-            )}
-          </>
-          ) : null}
-        </div>
+        {streamTabs.map((streamTab) => {
+          const active = open && renderedActiveTab === streamTab.surface;
+          return (
+            <div key={streamTab.id} className={cn("min-h-0 flex-1 flex-col bg-background", active ? "flex" : "hidden")}>
+              <SandboxStreamTab
+                projectId={projectId}
+                threadId={threadId}
+                surface={streamTab.surface}
+                active={active}
+                runtimeStatus={sandboxRuntimeStatus}
+                statusLoading={sandboxStatusLoading}
+                statusError={sandboxStatusError}
+                onRefreshStatus={refreshSandboxStatus}
+              />
+            </div>
+          );
+        })}
 
         {terminalTabs.map((terminalTab) => {
           const isActiveTerminal = renderedActiveTab === "terminal" && activeTabId === terminalTab.id;
@@ -837,3 +774,45 @@ export function ThreadDiffPanel({
       </aside>
     );
   }
+
+function SurfaceMenuItem({
+  value,
+  label,
+  icon,
+  checked = false,
+  onSelect,
+  children,
+}: {
+  value: string;
+  label: string;
+  icon: ReactNode;
+  checked?: boolean;
+  onSelect: () => void;
+  children?: ReactNode;
+}) {
+  return (
+    <CommandItem
+      value={value}
+      keywords={[label]}
+      data-checked={checked}
+      onSelect={onSelect}
+      className="h-8 gap-2.5 rounded-md px-2 py-0 text-[13px]"
+    >
+      {icon}
+      <span className="min-w-0 flex-1 truncate">{label}</span>
+      {children}
+    </CommandItem>
+  );
+}
+
+function SandboxStatusLabel({ status, loading }: { status?: SandboxRuntimeStatus; loading: boolean }) {
+  if (loading && !status) return null;
+  if (status !== "started" && status !== "stopped") return null;
+  const awake = status === "started";
+  return (
+    <span className="inline-flex items-center gap-1.5 text-[11px] font-normal text-muted-foreground">
+      <span className={cn("size-1.5 rounded-full", awake ? "bg-[color:var(--cohere-deep-green)] dark:bg-[color:var(--cohere-pale-green)]" : "bg-muted-foreground/50")} aria-hidden="true" />
+      {awake ? "Awake" : "Asleep"}
+    </span>
+  );
+}
