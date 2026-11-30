@@ -20,7 +20,7 @@ const THREAD_DESCRIPTION = "Only this thread's machine gets these, and they over
 
 type Scope = "project" | "thread";
 
-const inputClassName = "h-8 rounded-sm border-border bg-transparent font-mono text-xs";
+const inputClassName = "h-8 border-border bg-transparent font-mono text-xs dark:bg-transparent";
 
 function emptyDraftVariable(id = "environment-variable-initial"): DraftEnvironmentVariable {
   return { id, envName: "", value: "" };
@@ -261,10 +261,10 @@ export function SandboxEnvironmentView({ projectId, threadId, header }: { projec
               <div className="flex shrink-0 items-center gap-1">
                 {confirming ? (
                   <>
-                    <Button type="button" variant="destructive" size="sm" disabled={removing} onClick={() => void handleRemove(variable.envName)} className="h-7 rounded-sm px-2.5 text-xs">
+                    <Button type="button" variant="destructive" size="sm" disabled={removing} onClick={() => void handleRemove(variable.envName)} className="h-7 px-2.5 text-xs">
                       {removing ? "Deleting…" : "Delete"}
                     </Button>
-                    <Button type="button" variant="ghost" size="sm" disabled={removing} onClick={() => setConfirmRemoveName(undefined)} className="h-7 rounded-sm px-2 text-xs text-muted-foreground">
+                    <Button type="button" variant="ghost" size="sm" disabled={removing} onClick={() => setConfirmRemoveName(undefined)} className="h-7 px-2 text-xs text-muted-foreground">
                       Cancel
                     </Button>
                   </>
@@ -277,16 +277,16 @@ export function SandboxEnvironmentView({ projectId, threadId, header }: { projec
                         size="icon"
                         disabled={revealingName === variable.envName}
                         onClick={() => void toggleReveal(variable.envName)}
-                        className="size-7 rounded-sm text-muted-foreground"
+                        className="size-7 text-muted-foreground"
                         aria-label={value !== undefined ? `Hide ${variable.envName}` : `Reveal ${variable.envName}`}
                       >
                         {value !== undefined ? <EyeOff className="size-3.5" aria-hidden="true" /> : <Eye className="size-3.5" aria-hidden="true" />}
                       </Button>
                     )}
-                    <Button type="button" variant="ghost" size="sm" onClick={() => beginReplace(variable.envName)} className="h-7 rounded-sm px-2 text-xs text-muted-foreground">
+                    <Button type="button" variant="ghost" size="sm" onClick={() => beginReplace(variable.envName)} className="h-7 px-2 text-xs text-muted-foreground">
                       Replace
                     </Button>
-                    <Button type="button" variant="ghost" size="icon" onClick={() => setConfirmRemoveName(variable.envName)} className="size-7 rounded-sm text-muted-foreground hover:text-destructive" aria-label={`Delete ${variable.envName}`}>
+                    <Button type="button" variant="ghost" size="icon" onClick={() => setConfirmRemoveName(variable.envName)} className="size-7 text-muted-foreground hover:text-destructive" aria-label={`Delete ${variable.envName}`}>
                       <Trash2 className="size-3.5" aria-hidden="true" />
                     </Button>
                   </>
@@ -353,7 +353,7 @@ export function SandboxEnvironmentView({ projectId, threadId, header }: { projec
                   variant="ghost"
                   size="icon"
                   onClick={() => removeDraftVariable(variable.id)}
-                  className="size-7 rounded-sm text-muted-foreground hover:text-foreground"
+                  className="size-7 text-muted-foreground hover:text-foreground"
                   aria-label={`Remove ${name}`}
                 >
                   <X className="size-3.5" aria-hidden="true" />
@@ -371,12 +371,12 @@ export function SandboxEnvironmentView({ projectId, threadId, header }: { projec
             size="sm"
             onClick={addDraftVariable}
             disabled={saving || draftVariables.length >= MAX_ENV_IMPORT_COUNT}
-            className="rounded-sm px-2 text-muted-foreground"
+            className="px-2 text-muted-foreground"
           >
             <Plus className="size-3.5" aria-hidden="true" />
             Add row
           </Button>
-          <Button type="submit" size="sm" disabled={saving} className="rounded-sm px-4 font-medium">
+          <Button type="submit" size="sm" disabled={saving} className="px-4 font-medium">
             {saving ? "Saving…" : "Save variables"}
           </Button>
         </div>
@@ -398,15 +398,15 @@ export function SandboxEnvironmentDialog({ projectId, repoFullName }: { projectI
         {count > 0 ? <span className="font-mono text-[11px] tabular-nums text-muted-foreground">{count}</span> : null}
       </Button>
       <Dialog open={open} onOpenChange={setOpen}>
-        <DialogContent animated={false} className="flex max-h-[min(90svh,42rem)] flex-col gap-0 overflow-hidden rounded-sm border-border bg-black p-0 text-white sm:max-w-lg">
+        <DialogContent animated={false} className="flex max-h-[min(90svh,42rem)] flex-col gap-0 overflow-hidden rounded-xl bg-background p-0 sm:max-w-lg">
           {open ? (
             <SandboxEnvironmentView
               projectId={projectId}
               header={(
                 <div className="border-b border-border px-5 pb-4 pt-5 pr-12 sm:px-6 sm:pr-12">
-                  <DialogTitle className="text-base font-semibold tracking-tight">Environment variables</DialogTitle>
-                  <p className="mt-1 truncate font-mono text-[11px] text-muted-foreground">{repoFullName}</p>
-                  <DialogDescription className="mt-3 text-xs leading-5 text-muted-foreground">{ENVIRONMENT_DESCRIPTION}</DialogDescription>
+                  <DialogTitle className="text-base font-medium tracking-tight text-foreground">Environment variables</DialogTitle>
+                  <p className="mt-0.5 truncate font-mono text-[11.5px] text-muted-foreground">{repoFullName}</p>
+                  <DialogDescription className="mt-2 text-[13px]">{ENVIRONMENT_DESCRIPTION}</DialogDescription>
                 </div>
               )}
             />
