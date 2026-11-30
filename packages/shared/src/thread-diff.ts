@@ -105,3 +105,36 @@ export function extractThreadDiffEntries(messages: readonly Pick<UIMessage, "id"
 
   return entries;
 }
+
+export type ThreadDiffScope =
+  | { kind: "branch" }
+  | { kind: "uncommitted" }
+  | { kind: "turn"; id: "latest" | (string & {}) }
+  | { kind: "commit"; sha: string };
+
+export type ThreadDiffCommit = { sha: string; subject: string; committedAt: number };
+export type ThreadDiffTurn = { id: string; label: string; startedAt: number };
+
+const TURN_ID = /^\d{1,16}$/;
+const COMMIT_SHA = /^[0-9a-f]{7,64}$/;
+
+export function encodeThreadDiffScope(scope: ThreadDiffScope) {
+  switch (scope.kind) {
+    case "turn": return `turn:${scope.id}`;
+    case "commit": return `commit:${scope.sha}`;
+    default: return scope.kind;
+  }
+}
+
+export function parseThreadDiffScope(value: string | undefined): ThreadDiffScope | undefined {
+  if (!value || value === "branch") return { kind: "branch" };
+  if (value === "uncommitted") return { kind: "uncommitted" };
+  const [kind, id = ""] = value.split(":", 2);
+  if (kind === "turn" && (id === "latest" || TURN_ID.test(id))) return { kind: "turn", id };
+  if (kind === "commit" && COMMIT_SHA.test(id)) return { kind: "commit", sha: id };
+  return undefined;
+}
+
+export function turnSnapshotRefPrefix(threadId: string) {
+  return `refs/autopr/turns/${threadId.replace(/[^A-Za-z0-9_-]/g, "_")}`;
+}

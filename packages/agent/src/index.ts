@@ -1,4 +1,5 @@
 export { makeAgentRun, type AgentRunPrompt } from "./agent-run";
+export { turnSnapshotCommand, type TurnSnapshot } from "./turn-snapshot";
 export { pilotInstructions } from "./pilot-prompt";
 export {
   DriveSyncError,

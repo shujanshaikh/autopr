@@ -1,6 +1,6 @@
 import { cn } from "@autopr/ui/lib/utils";
 import type { ThreadDiffEntry } from "@autopr/shared/thread-diff";
-import { ChevronRight, GitCompareArrows, GitPullRequest } from "lucide-react";
+import { ChevronRight, CircleAlert, GitCompareArrows, GitPullRequest } from "lucide-react";
 import { useMemo, type ReactNode } from "react";
 
 import { FileTypeIcon, pathParts } from "#/lib/file-type-icon";
@@ -15,17 +15,38 @@ export function DiffTotals({ additions, deletions, className }: { additions: num
   );
 }
 
-export function ThreadDiffEmptyState() {
+function PanelMessage({ icon, title, children }: { icon: ReactNode; title: string; children: ReactNode }) {
   return (
     <div className="flex min-h-0 flex-1 flex-col items-center justify-center gap-3 px-8 pb-10 text-center">
       <span className="inline-flex size-11 items-center justify-center rounded-xl border border-border/70 bg-foreground/[0.03]">
-        <GitCompareArrows className="size-5 text-muted-foreground/70" strokeWidth={1.5} aria-hidden="true" />
+        {icon}
       </span>
-      <div className="max-w-[260px] space-y-1">
-        <p className="text-sm font-medium text-foreground/85">No changes yet</p>
-        <p className="text-[13px] leading-relaxed text-muted-foreground">Files the agent edits in this thread show up here as it works.</p>
+      <div className="max-w-[280px] space-y-1">
+        <p className="text-sm font-medium text-foreground/85">{title}</p>
+        <div className="text-[13px] leading-relaxed text-muted-foreground">{children}</div>
       </div>
     </div>
+  );
+}
+
+export function ThreadDiffEmptyState({ scopeLabel, branch, noTurns = false }: { scopeLabel: string; branch: boolean; noTurns?: boolean }) {
+  const icon = <GitCompareArrows className="size-5 text-muted-foreground/70" strokeWidth={1.5} aria-hidden="true" />;
+  if (noTurns) {
+    return <PanelMessage icon={icon} title="No turns recorded yet">Each message you send from now on records a turn you can review here.</PanelMessage>;
+  }
+  return branch
+    ? <PanelMessage icon={icon} title="No changes yet">Files the agent edits in this thread show up here as it works.</PanelMessage>
+    : <PanelMessage icon={icon} title={`No changes in ${scopeLabel.toLowerCase()}`}>Pick another view from the menu above.</PanelMessage>;
+}
+
+export function ThreadDiffErrorState({ message, onRetry }: { message?: string; onRetry: () => void }) {
+  return (
+    <PanelMessage icon={<CircleAlert className="size-5 text-muted-foreground/70" strokeWidth={1.5} aria-hidden="true" />} title="Could not read the changes">
+      <p>{message ?? "The machine did not answer."}</p>
+      <button type="button" onClick={onRetry} className="mt-3 inline-flex h-7 items-center rounded-md border border-border px-2.5 text-xs text-foreground hover:bg-foreground/[0.04]">
+        Try again
+      </button>
+    </PanelMessage>
   );
 }
 

@@ -10,6 +10,7 @@ import {
   type ThreadGitStatus,
 } from "@autopr/backend/convex/lib/gitStatus";
 
+import { turnSnapshotRefPrefix, type ThreadDiffCommit, type ThreadDiffScope, type ThreadDiffTurn } from "@autopr/shared/thread-diff";
 import { Clock, Effect, Redacted, Schema } from "effect";
 
 import { SandboxGitError, type SandboxRepo } from "#/lib/sandbox-git-server";
@@ -97,29 +98,111 @@ export const readThreadGitFileDiff = Effect.fn("readThreadGitFileDiff")(function
 const gitFileStatus = (code: string): ThreadGitFileDiff["status"] =>
   code === "A" ? "added" : code === "D" ? "deleted" : "modified";
 
-export const readThreadBranchDiff = Effect.fn("readThreadBranchDiff")(function* (repo: SandboxRepo, baseBranch: string) {
+const EMPTY_TREE = "4b825dc642cb6eb9a060e54bf8d69288fbee4904";
+const MAX_DIFF_COMMITS = 100;
+const OMITTED_PATCH_MARKER = "~autopr-patch-omitted";
+const SECTION = "\0\0\x1e";
+const MAX_DIFF_OUTPUT_LENGTH = 8_000_000;
+const MAX_NAME_LIST_LENGTH = 2_000_000;
+const PATCH_LIMIT_AWK = [
+  "function flush(   i) {",
+  "  if (n == 0) return",
+  `  if (omitted) { print lines[0]; print "${OMITTED_PATCH_MARKER}" }`,
+  "  else { for (i = 0; i < n; i++) print lines[i]; total += size }",
+  "  n = 0; size = 0; omitted = 0",
+  "}",
+  "/^diff --git / { flush(); if ($0 != header && ++seen > files) done = 1; header = $0 }",
+  "done { next }",
+  "{ size += length($0) + 1 }",
+  "!omitted && (size > max || total + size > budget) { omitted = 1; n = n > 0 ? 1 : 0 }",
+  "!omitted || n == 0 { lines[n++] = $0 }",
+  "END { flush() }",
+].join("\n");
+
+export type ThreadDiff = {
+  files: ThreadGitFileDiff[];
+  commits: ThreadDiffCommit[];
+  turns: ThreadDiffTurn[];
+};
+
+function diffRangeScript(scope: ThreadDiffScope) {
+  switch (scope.kind) {
+    case "branch":
+      return ["from=$since"];
+    case "uncommitted":
+      return ["from=$(git rev-parse -q --verify HEAD || echo " + EMPTY_TREE + ")"];
+    case "commit":
+      return [
+        `to=$(git rev-parse -q --verify ${shellQuote(`${scope.sha}^{commit}`)} || true)`,
+        `if [ -z "$to" ]; then from=none; else from=$(git rev-parse -q --verify "$to^" || echo ${EMPTY_TREE}); fi`,
+      ];
+    case "turn":
+      return [
+        scope.id === "latest"
+          ? "want=$(printf '%s\\n' \"$turns\" | tail -n 1 | cut -f 1)"
+          : `want=${shellQuote(scope.id)}`,
+        "from=$(printf '%s\\n' \"$turns\" | awk -F '\\t' -v w=\"$want\" 'w != \"\" && $1 == w { print $2 }')",
+        "[ -n \"$from\" ] || from=none",
+        "to=$(printf '%s\\n' \"$turns\" | awk -F '\\t' -v w=\"$want\" 'found { print $2; exit } $1 == w { found = 1 }')",
+      ];
+  }
+}
+
+export const readThreadDiff = Effect.fn("readThreadDiff")(function* (repo: SandboxRepo, options: {
+  baseBranch: string;
+  threadId: string;
+  scope: ThreadDiffScope;
+}) {
+  const turnsRef = turnSnapshotRefPrefix(options.threadId);
   const diff = (args: string) =>
-    `GIT_INDEX_FILE="$index" git -c core.quotePath=false diff --no-ext-diff --no-renames ${args} "$since" --`;
+    `git -c core.quotePath=false diff --no-ext-diff --no-renames ${args} "$from" "$to" --`;
   const result = yield* repo.run([
     "set -e",
-    `since=$(git merge-base ${shellQuote(`refs/remotes/origin/${baseBranch}`)} HEAD 2>/dev/null || git merge-base ${shellQuote(`refs/heads/${baseBranch}`)} HEAD 2>/dev/null || echo HEAD)`,
-    "index=$(mktemp)",
-    "trap 'rm -f \"$index\"' EXIT",
-    "cp \"$(git rev-parse --git-path index)\" \"$index\" 2>/dev/null || true",
-    "GIT_INDEX_FILE=\"$index\" git add -A -N",
-    diff("--name-status -z"),
-    "printf '\\0'",
-    diff("--unified=40"),
+    "set -o pipefail",
+    `since=$(git merge-base ${shellQuote(`refs/remotes/origin/${options.baseBranch}`)} HEAD 2>/dev/null || git merge-base ${shellQuote(`refs/heads/${options.baseBranch}`)} HEAD 2>/dev/null || git rev-parse -q --verify HEAD || echo ${EMPTY_TREE})`,
+    `git log -z --format='%H%x1f%ct%x1f%<(200,trunc)%s' -n ${MAX_DIFF_COMMITS} "$since..HEAD" 2>/dev/null || true`,
+    `printf '\\0\\0\\036'`,
+    `turns=$(git for-each-ref --sort=refname --format='%(refname:lstrip=-1)%09%(objectname)%09%(contents:subject)' ${shellQuote(`${turnsRef}/`)})`,
+    "printf '%s' \"$turns\"",
+    `printf '\\0\\0\\036'`,
+    "to=",
+    ...diffRangeScript(options.scope),
+    `[ "$from" != none ] || exit 0`,
+    "if [ -z \"$to\" ]; then",
+    "  dir=$(mktemp -d)",
+    "  trap 'rm -rf \"$dir\"' EXIT",
+    "  cp -p \"$(git rev-parse --git-path index)\" \"$dir/index\" 2>/dev/null || true",
+    "  export GIT_ALTERNATE_OBJECT_DIRECTORIES=\"$(cd \"$(git rev-parse --git-path objects)\" && pwd)\"",
+    "  export GIT_OBJECT_DIRECTORY=\"$dir/objects\"",
+    "  mkdir \"$GIT_OBJECT_DIRECTORY\"",
+    "  GIT_INDEX_FILE=\"$dir/index\" git add -A",
+    "  to=$(GIT_INDEX_FILE=\"$dir/index\" git write-tree)",
+    "fi",
+    `${diff("--name-status -z")} | { head -c ${MAX_NAME_LIST_LENGTH}; cat >/dev/null; }`,
+    `printf '\\0\\0\\036'`,
+    `${diff("--unified=40")} | awk -v max=${MAX_FILE_DIFF_LENGTH} -v budget=${MAX_DIFF_OUTPUT_LENGTH} -v files=${MAX_PERSISTED_CHANGED_FILES} '${PATCH_LIMIT_AWK}'`,
   ].join("\n"));
   if (result.exitCode !== 0) {
-    return yield* new SandboxGitError({ message: repo.redact(result.output) || "Could not read the branch diff." });
+    return yield* new SandboxGitError({ message: repo.redact(result.output) || "Could not read the diff." });
   }
+  return parseThreadDiff(result.stdout);
+});
 
-  const separator = result.stdout.startsWith("\0") ? 0 : result.stdout.indexOf("\0\0") + 1;
-  const names = result.stdout.slice(0, separator).split("\0").filter(Boolean);
+export function parseThreadDiff(stdout: string): ThreadDiff {
+  const [commitsSection = "", turnsSection = "", namesSection = "", ...patchSections] = stdout.split(SECTION);
+  const commits = commitsSection.split("\0").filter(Boolean).flatMap((record): ThreadDiffCommit[] => {
+    const [sha = "", committedAt = "", subject = ""] = record.replace(/^\n/, "").split("\x1f");
+    return sha ? [{ sha, subject: subject.trimEnd(), committedAt: Number(committedAt) * 1000 }] : [];
+  });
+  const turns = turnsSection.split("\n").filter(Boolean).flatMap((line): ThreadDiffTurn[] => {
+    const [id = "", , label = ""] = line.split("\t");
+    return id ? [{ id, label, startedAt: Number(id) }] : [];
+  });
+
+  const names = namesSection.split("\0").filter(Boolean);
   const patches: string[] = [];
   let previousHeader: string | undefined;
-  for (const section of result.stdout.slice(separator + 1).split(/^(?=diff --git )/m).filter(Boolean)) {
+  for (const section of patchSections.join(SECTION).split(/^(?=diff --git )/m).filter(Boolean)) {
     const header = section.slice(0, section.indexOf("\n"));
     if (header === previousHeader) patches[patches.length - 1] += section;
     else patches.push(section);
@@ -128,7 +211,7 @@ export const readThreadBranchDiff = Effect.fn("readThreadBranchDiff")(function* 
   const files: ThreadGitFileDiff[] = [];
   for (let index = 0; index + 1 < names.length && files.length < MAX_PERSISTED_CHANGED_FILES; index += 2) {
     const patch = patches[index / 2] ?? "";
-    const patchOmitted = patch.length > MAX_FILE_DIFF_LENGTH;
+    const patchOmitted = patch.includes(`\n${OMITTED_PATCH_MARKER}\n`);
     files.push({
       file: names[index + 1] ?? "",
       patch: patchOmitted ? "" : patch,
@@ -136,8 +219,8 @@ export const readThreadBranchDiff = Effect.fn("readThreadBranchDiff")(function* 
       status: gitFileStatus(names[index] ?? ""),
     });
   }
-  return files;
-});
+  return { files, commits, turns };
+}
 
 export const readThreadGitStatus = Effect.fn("readThreadGitStatus")(function* (repo: SandboxRepo, options: {
   baseBranch: string;

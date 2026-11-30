@@ -8,7 +8,7 @@ import { useMediaQuery } from "@autopr/ui/hooks/use-media-query";
 import { cn } from "@autopr/ui/lib/utils";
 import { useAction, useMutation, useQuery } from "convex/react";
 import { DEFAULT_THREAD_TITLE } from "@autopr/backend/convex/lib/threadWorktree";
-import { CheckCheck, Columns2, GitBranch, GitPullRequest, Globe, KeyRound, List, Maximize2, Minimize2, Monitor, PanelRight, Plus, Rows3, SlidersHorizontal, Split, Terminal, TextSearch, TextWrap, X } from "lucide-react";
+import { CheckCheck, Columns2, GitBranch, GitPullRequest, Globe, KeyRound, List, Maximize2, Minimize2, Monitor, PanelRight, Plus, RefreshCw, Rows3, SlidersHorizontal, Split, Terminal, TextSearch, TextWrap, X } from "lucide-react";
 import { useCallback, useEffect, useMemo, useRef, useState, type CSSProperties, type PointerEvent as ReactPointerEvent, type ReactNode } from "react";
 
 import { usePierreDiffPreferences, type PierreDiffStyle } from "#/components/ai-elements/pierre-diff-view";
@@ -19,15 +19,19 @@ import { SandboxStreamTab, type SandboxRuntimeStatus } from "./sandbox-stream-ta
 import { SandboxTerminalView } from "./sandbox-terminal-view";
 import { SideThreadView } from "./side-thread-view";
 import { ThreadDiffCodeView } from "./thread-diff-code-view";
-import { DiffTotals, ThreadDiffEmptyState, ThreadDiffLoadingList, ThreadPanelOverview } from "./thread-diff-panel-states";
+import { DiffTotals, ThreadDiffEmptyState, ThreadDiffErrorState, ThreadDiffLoadingList, ThreadPanelOverview } from "./thread-diff-panel-states";
+import { threadDiffScopeLabel, ThreadDiffRefreshButton, ThreadDiffScopeMenu } from "./thread-diff-scope-menu";
 import type { DiffPromptContext, ThreadDiffDeepLink } from "#/lib/thread-diff";
-import type { ThreadDiffEntry } from "@autopr/shared/thread-diff";
+import type { ThreadDiffState } from "#/lib/thread-git-status-query";
+import type { ThreadDiffEntry, ThreadDiffScope } from "@autopr/shared/thread-diff";
 
 export type ThreadDiffPanelProps = {
   entries: ThreadDiffEntry[];
   open: boolean;
   onOpenChange: (open: boolean) => void;
-  isLoading?: boolean;
+  diff: ThreadDiffState;
+  diffScope: ThreadDiffScope;
+  onDiffScopeChange: (scope: ThreadDiffScope) => void;
   projectId: string;
   threadId: string;
   pullRequestNumber?: number;
@@ -114,7 +118,9 @@ export function ThreadDiffPanel({
   entries,
   open,
   onOpenChange,
-  isLoading = false,
+  diff,
+  diffScope,
+  onDiffScopeChange,
   projectId,
   threadId,
   pullRequestNumber,
@@ -136,7 +142,7 @@ export function ThreadDiffPanel({
   const [sandboxRuntimeStatus, setSandboxRuntimeStatus] = useState<SandboxRuntimeStatus>();
   const [sandboxStatusError, setSandboxStatusError] = useState<string | undefined>();
   const [surfaceMenuOpen, setSurfaceMenuOpen] = useState(false);
-  const { diffStyle, similarChanges, wordWrap, setDiffStyle, setSimilarChanges, setWordWrap } = usePierreDiffPreferences();
+  const { diffStyle, similarChanges, wordWrap, autoRefresh, setDiffStyle, setSimilarChanges, setWordWrap, setAutoRefresh } = usePierreDiffPreferences();
   const mobileDiffOnly = useMediaQuery("(max-width: 1023px)");
   const panelRef = useRef<HTMLElement | null>(null);
   const panelWidthRef = useRef(panelWidth);
@@ -286,8 +292,10 @@ export function ThreadDiffPanel({
     [],
   );
 
-  const showLoadingList = isLoading && entries.length === 0;
-  const showEmpty = !isLoading && entries.length === 0;
+  const diffTurns = diff.diff?.turns ?? [];
+  const showLoadingList = diff.pending && entries.length === 0;
+  const showError = Boolean(diff.error) && !showLoadingList && entries.length === 0;
+  const showEmpty = !showLoadingList && !showError && entries.length === 0;
   const panelMaximized = open && maximized;
 
   const refreshSandboxStatus = useCallback(async () => {
@@ -590,22 +598,35 @@ export function ThreadDiffPanel({
           </div>
 
           {renderedActiveTab === "diff" ? (
-            <div className="flex h-10 items-center gap-2 border-b border-border/70 px-3">
+            <div className="flex h-10 items-center gap-1.5 border-b border-border/70 pl-1.5 pr-2">
+              <ThreadDiffScopeMenu
+                scope={diffScope}
+                turns={diffTurns}
+                commits={diff.diff?.commits ?? []}
+                onScopeChange={onDiffScopeChange}
+              />
               <p className="flex min-w-0 flex-1 items-center gap-2 text-[13px]">
                 {entries.length > 0 ? (
                   <>
-                    <span className="truncate text-foreground/85">
-                      {totals.files} {totals.files === 1 ? "file" : "files"} changed
+                    <span className="truncate text-muted-foreground">
+                      {totals.files} {totals.files === 1 ? "file" : "files"}
                     </span>
                     <DiffTotals additions={totals.additions} deletions={totals.deletions} />
                   </>
-                ) : (
-                  <span className="truncate text-muted-foreground">{showLoadingList ? "Reading changes…" : "No changes yet"}</span>
-                )}
+                ) : showLoadingList ? (
+                  <span className="truncate text-muted-foreground">Reading changes…</span>
+                ) : null}
               </p>
 
-              {entries.length > 0 ? (
-                <div className="flex shrink-0 items-center gap-1">
+              <div className="flex shrink-0 items-center gap-1">
+                <ThreadDiffRefreshButton
+                  refreshing={diff.refreshing || showLoadingList}
+                  outdated={diff.outdated}
+                  autoRefresh={autoRefresh}
+                  onRefresh={diff.refresh}
+                />
+
+                {entries.length > 0 ? (
                   <Tooltip>
                     <TooltipTrigger
                       render={
@@ -632,7 +653,9 @@ export function ThreadDiffPanel({
                       {allEntriesViewed ? "Mark All Unviewed" : "Mark All Viewed"}
                     </TooltipContent>
                   </Tooltip>
+                ) : null}
 
+                {entries.length > 0 ? (
                   <div role="group" aria-label="Diff layout" className="flex items-center gap-0.5 rounded-md bg-foreground/[0.05] p-0.5">
                     {DIFF_LAYOUT_OPTIONS.map((option) => {
                       const Icon = option.icon;
@@ -663,24 +686,28 @@ export function ThreadDiffPanel({
                       );
                     })}
                   </div>
+                ) : null}
 
-                  <DropdownMenu>
-                    <DropdownMenuTrigger render={<Button type="button" variant="ghost" size="icon" className="size-7 rounded-md text-muted-foreground hover:text-foreground aria-expanded:bg-foreground/[0.07] aria-expanded:text-foreground" aria-label="Diff view options" />}>
-                      <SlidersHorizontal className="size-3.5" aria-hidden="true" />
-                    </DropdownMenuTrigger>
-                    <DropdownMenuContent align="end" sideOffset={6} className="w-56 rounded-[var(--radius-xl)] p-1 shadow-lg">
-                      <DropdownMenuCheckboxItem checked={wordWrap} onCheckedChange={setWordWrap} className="gap-2.5 rounded-md py-1.5 text-[13px]">
-                        <TextWrap className="size-4 text-muted-foreground" aria-hidden="true" />
-                        Wrap long lines
-                      </DropdownMenuCheckboxItem>
-                      <DropdownMenuCheckboxItem checked={similarChanges} onCheckedChange={setSimilarChanges} className="gap-2.5 rounded-md py-1.5 text-[13px]">
-                        <TextSearch className="size-4 text-muted-foreground" aria-hidden="true" />
-                        Highlight word changes
-                      </DropdownMenuCheckboxItem>
-                    </DropdownMenuContent>
-                  </DropdownMenu>
-                </div>
-              ) : null}
+                <DropdownMenu>
+                  <DropdownMenuTrigger render={<Button type="button" variant="ghost" size="icon" className="size-7 rounded-md text-muted-foreground hover:text-foreground aria-expanded:bg-foreground/[0.07] aria-expanded:text-foreground" aria-label="Diff view options" />}>
+                    <SlidersHorizontal className="size-3.5" aria-hidden="true" />
+                  </DropdownMenuTrigger>
+                  <DropdownMenuContent align="end" sideOffset={6} className="w-56 rounded-[var(--radius-xl)] p-1 shadow-lg">
+                    <DropdownMenuCheckboxItem checked={autoRefresh} onCheckedChange={setAutoRefresh} className="gap-2.5 rounded-md py-1.5 text-[13px]">
+                      <RefreshCw className="size-4 text-muted-foreground" aria-hidden="true" />
+                      Auto-refresh
+                    </DropdownMenuCheckboxItem>
+                    <DropdownMenuCheckboxItem checked={wordWrap} onCheckedChange={setWordWrap} className="gap-2.5 rounded-md py-1.5 text-[13px]">
+                      <TextWrap className="size-4 text-muted-foreground" aria-hidden="true" />
+                      Wrap long lines
+                    </DropdownMenuCheckboxItem>
+                    <DropdownMenuCheckboxItem checked={similarChanges} onCheckedChange={setSimilarChanges} className="gap-2.5 rounded-md py-1.5 text-[13px]">
+                      <TextSearch className="size-4 text-muted-foreground" aria-hidden="true" />
+                      Highlight word changes
+                    </DropdownMenuCheckboxItem>
+                  </DropdownMenuContent>
+                </DropdownMenu>
+              </div>
 
               <Button type="button" variant="ghost" size="icon" className="size-7 lg:hidden" onClick={() => onOpenChange(false)} aria-label="Close changes panel">
                 <X className="size-3.5" aria-hidden="true" />
@@ -755,8 +782,10 @@ export function ThreadDiffPanel({
             variant="panel"
           />
         ) : renderedActiveTab === "diff" ? (
-          showEmpty ? (
-          <ThreadDiffEmptyState />
+          showError ? (
+          <ThreadDiffErrorState message={diff.error?.message} onRetry={diff.refresh} />
+        ) : showEmpty ? (
+          <ThreadDiffEmptyState scopeLabel={threadDiffScopeLabel(diffScope, diffTurns)} branch={diffScope.kind === "branch"} noTurns={diffScope.kind === "turn" && diffTurns.length === 0 && diff.diff !== undefined} />
         ) : showLoadingList ? (
           <ThreadDiffLoadingList />
         ) : (

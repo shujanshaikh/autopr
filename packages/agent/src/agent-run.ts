@@ -7,6 +7,7 @@ import { keepSandboxAwake } from "./sandbox/keep-awake";
 import { Sandboxes } from "./sandbox/sandboxes";
 import { discoverSkills } from "./skills";
 import { buildSandboxAgentSetupContext, buildSandboxAgentSystemPrompt } from "./system-prompt";
+import { snapshotTurn, type TurnSnapshot } from "./turn-snapshot";
 import { runWorkspaceSetup } from "./workspace-setup";
 
 export interface AgentRunPrompt {
@@ -14,6 +15,7 @@ export interface AgentRunPrompt {
   modelProviderName: string;
   appendSystemPrompt: string;
   runContext: string;
+  turn?: TurnSnapshot;
 }
 
 export const makeAgentRun = Effect.fn("makeAgentRun")(function* <E>(
@@ -47,7 +49,9 @@ export const makeAgentRun = Effect.fn("makeAgentRun")(function* <E>(
         Option.getOrUndefined(mountedDrive)?.mount.root,
         Option.getOrUndefined(mountedDrive)?.mount.pilotRole !== undefined,
       ), () => []),
-      runWorkspaceSetup(session),
+      runWorkspaceSetup(session).pipe(Effect.tap(() => prompt.turn
+        ? Effect.ignore(snapshotTurn(session, prompt.turn), { log: "Warn" })
+        : Effect.void)),
     ],
     { concurrency: "unbounded" },
   );

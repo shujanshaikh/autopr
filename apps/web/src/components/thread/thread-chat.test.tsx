@@ -64,7 +64,7 @@ vi.mock("#/lib/user-preferences", () => ({
 }));
 vi.mock("#/lib/thread-git-status-query", () => ({
   useThreadGitStatus: () => ({}),
-  useThreadBranchDiffEntries: () => ({ entries: undefined, loading: false }),
+  useThreadDiff: () => ({ diff: undefined, pending: false, refreshing: false, error: undefined, outdated: false, refresh: () => {} }),
   resolveThreadBranchLabel: () => undefined,
 }));
 vi.mock("#/lib/project-pull-requests", () => ({
@@ -83,6 +83,7 @@ vi.mock("./thread-messages", () => ({
 }));
 vi.mock("./thread-computer-preview", () => ({ ThreadComputerPreview: () => null }));
 vi.mock("./thread-diff-panel", () => ({ ThreadDiffPanel: () => null }));
+vi.mock("#/components/ai-elements/pierre-diff-view", () => ({ usePierreDiffPreferences: () => ({ autoRefresh: true }) }));
 vi.mock("./thread-sub-agent-activity", () => ({
   latestSubAgentActivity: () => undefined,
   ThreadSubAgentActivityPanel: () => null,

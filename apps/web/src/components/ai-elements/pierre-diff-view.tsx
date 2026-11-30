@@ -21,6 +21,7 @@ type PierreDiffPreferenceState = {
   diffStyle: PierreDiffStyle;
   lineDiffType: PierreLineDiffType;
   wordWrap: boolean;
+  autoRefresh: boolean;
 };
 
 type PierreDiffPreferences = PierreDiffPreferenceState & {
@@ -28,12 +29,14 @@ type PierreDiffPreferences = PierreDiffPreferenceState & {
   setDiffStyle: (style: PierreDiffStyle) => void;
   setSimilarChanges: (enabled: boolean) => void;
   setWordWrap: (enabled: boolean) => void;
+  setAutoRefresh: (enabled: boolean) => void;
 };
 
 const DEFAULT_DIFF_PREFERENCES: PierreDiffPreferenceState = {
   diffStyle: "unified",
   lineDiffType: "none",
   wordWrap: true,
+  autoRefresh: true,
 };
 
 const PierreDiffPreferencesContext = createContext<PierreDiffPreferences | undefined>(undefined);
@@ -54,6 +57,7 @@ function readStoredDiffPreferences(): PierreDiffPreferenceState {
       diffStyle: stored.diffStyle === "split" ? "split" : "unified",
       lineDiffType: stored.lineDiffType === "word-alt" ? "word-alt" : "none",
       wordWrap: stored.wordWrap !== false,
+      autoRefresh: stored.autoRefresh !== false,
     };
   } catch {
     return DEFAULT_DIFF_PREFERENCES;
@@ -109,6 +113,10 @@ export function PierreDiffWorkerPoolProvider({ children }: { children: ReactNode
     setPreferences((current) => ({ ...current, wordWrap: enabled }));
   }, []);
 
+  const setAutoRefresh = useCallback((autoRefresh: boolean) => {
+    setPreferences((current) => ({ ...current, autoRefresh }));
+  }, []);
+
   const preferenceValue = useMemo<PierreDiffPreferences>(
     () => ({
       ...preferences,
@@ -116,8 +124,9 @@ export function PierreDiffWorkerPoolProvider({ children }: { children: ReactNode
       setDiffStyle,
       setSimilarChanges,
       setWordWrap,
+      setAutoRefresh,
     }),
-    [preferences, setDiffStyle, setSimilarChanges, setWordWrap],
+    [preferences, setAutoRefresh, setDiffStyle, setSimilarChanges, setWordWrap],
   );
 
   return (
