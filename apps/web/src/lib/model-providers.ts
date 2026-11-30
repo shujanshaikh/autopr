@@ -1,7 +1,8 @@
 import { getAgentModelOptions } from "@autopr/backend/convex/lib/agentModels";
 import { useQuery } from "@tanstack/react-query";
 import type { Effect } from "effect";
-import { useEffect, useMemo, useState } from "react";
+import { useAuth } from "@workos/authkit-tanstack-react-start/client";
+import { useEffect, useMemo } from "react";
 
 import type { getCodexConnectionStatus } from "#/lib/codex-auth-server";
 import { fetchJson } from "#/lib/fetch-json";
@@ -30,40 +31,45 @@ export function useGrokStatus(enabled: boolean) {
 
 export type ModelConnectionIssue = "disconnected" | "unavailable";
 
-const LAST_STATUS_KEY = "autopr:model-providers";
-
 type ProviderStatus = { connected: false } | { connected: true; models?: string[] };
-type LastStatus = { codex: ProviderStatus; grok: ProviderStatus };
 
 const providerStatus = (status: CodexStatus | GrokStatus): ProviderStatus =>
   status.connected ? { connected: true, models: status.models ? [...status.models] : undefined } : { connected: false };
 
-function readLastStatus(): LastStatus | undefined {
+function readLastStatus(key: string | undefined): ProviderStatus | undefined {
+  if (!key) return undefined;
   try {
-    const value: unknown = JSON.parse(window.localStorage.getItem(LAST_STATUS_KEY) ?? "null");
-    return value && typeof value === "object" && "codex" in value && "grok" in value ? value as LastStatus : undefined;
+    const value: unknown = JSON.parse(window.localStorage.getItem(key) ?? "null");
+    return value && typeof value === "object" && "connected" in value ? value as ProviderStatus : undefined;
   } catch {
     return undefined;
   }
 }
 
-export function useModelProviders(enabled: boolean) {
-  const codexStatusQuery = useCodexStatus(enabled);
-  const grokStatusQuery = useGrokStatus(enabled);
-  const [lastStatus] = useState(readLastStatus);
-  const codexStatus = codexStatusQuery.data ? providerStatus(codexStatusQuery.data) : codexStatusQuery.isPending ? lastStatus?.codex : undefined;
-  const grokStatus = grokStatusQuery.data ? providerStatus(grokStatusQuery.data) : grokStatusQuery.isPending ? lastStatus?.grok : undefined;
+function useLastKnownStatus(
+  query: { data?: CodexStatus | GrokStatus; isPending: boolean },
+  provider: "codex" | "grok",
+  userId: string | undefined,
+) {
+  const key = userId ? `autopr:model-provider:${provider}:${userId}` : undefined;
+  const last = useMemo(() => readLastStatus(key), [key]);
   useEffect(() => {
-    if (!codexStatusQuery.data || !grokStatusQuery.data) return;
+    if (!key || !query.data) return;
     try {
-      window.localStorage.setItem(LAST_STATUS_KEY, JSON.stringify({
-        codex: providerStatus(codexStatusQuery.data),
-        grok: providerStatus(grokStatusQuery.data),
-      } satisfies LastStatus));
+      window.localStorage.setItem(key, JSON.stringify(providerStatus(query.data)));
     } catch {
       return;
     }
-  }, [codexStatusQuery.data, grokStatusQuery.data]);
+  }, [key, query.data]);
+  return query.data ? providerStatus(query.data) : query.isPending ? last : undefined;
+}
+
+export function useModelProviders(enabled: boolean) {
+  const userId = useAuth().user?.id;
+  const codexStatusQuery = useCodexStatus(enabled);
+  const grokStatusQuery = useGrokStatus(enabled);
+  const codexStatus = useLastKnownStatus(codexStatusQuery, "codex", userId);
+  const grokStatus = useLastKnownStatus(grokStatusQuery, "grok", userId);
   const codexModels = codexStatus?.connected ? codexStatus.models : undefined;
   const grokModels = grokStatus?.connected ? grokStatus.models : undefined;
   const modelOptions = useMemo(
@@ -80,7 +86,8 @@ export function useModelProviders(enabled: boolean) {
 
   return {
     modelOptions,
-    modelsLoaded: codexModels !== undefined && grokModels !== undefined,
+    modelsLoaded: Boolean(codexStatusQuery.data?.connected && codexStatusQuery.data.models)
+      && Boolean(grokStatusQuery.data?.connected && grokStatusQuery.data.models),
     connected,
     issue,
   };
