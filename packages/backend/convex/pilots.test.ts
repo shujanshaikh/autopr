@@ -281,6 +281,27 @@ describe("pilots", () => {
     expect(thread(crewId).settledOverride).toBeUndefined();
   });
 
+  it("counts a reserved turn toward the crew limit, even for a thread whose pull request is merged", async () => {
+    const { ctx, thread, pilotId, crewId } = await pilotWithCrew();
+    const otherId = await startCrew(ctx, { pilotThreadId: pilotId, title: "Add push" });
+    for (const merged of [crewId, otherId]) await ctx.db.patch(thread(merged)._id, { githubPullRequestState: "merged" });
+    for (let index = 0; index < MAX_CREW_THREADS - 1; index += 1) {
+      await startCrew(ctx, { pilotThreadId: pilotId, title: `Thread ${index}` });
+    }
+    const reactivate = (threadId: string) => turn(ctx, {
+      projectId: "p1", threadId, assistantMessageId: `assistant-${threadId}`,
+      userMessage: {
+        messageId: `user-${threadId}`,
+        parts: [{ type: "text", text: "One more fix" }],
+        metadata: { pilot: { kind: "from_pilot", name: "Mobile" } },
+      },
+    });
+
+    await reactivate(crewId);
+    await expect(reactivate(otherId)).rejects.toThrow();
+    await expect(startCrew(ctx, { pilotThreadId: pilotId, title: "One too many" })).rejects.toThrow();
+  });
+
   it("returns the crew and deletes the Pilot's Drive on demote and on delete", async () => {
     for (const end of ["demote", "delete"] as const) {
       const { ctx, rows, thread, pilotId, crewId } = await pilotWithCrew();

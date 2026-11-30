@@ -6,6 +6,7 @@ import { internalMutation, mutation, query } from "./_generated/server";
 import { findOwnedThread, identityOrganizationId, requireOwnedProject, requireOwnedThread, requireUserId } from "./lib/auth";
 import {
   pilotPaused,
+  crewMemberActive,
   crewOf,
   crewSummary,
   findPilot,
@@ -115,7 +116,7 @@ export const addToCrew = mutation({
         message: "Wait for the thread to finish its turn before adding it to a crew.",
       });
     }
-    const active = (await crewOf(ctx, pilot)).filter((member) => !isThreadSettled(member, now));
+    const active = (await crewOf(ctx, pilot)).filter((member) => crewMemberActive(member, now));
     if (!isThreadSettled(thread, now) && active.length >= MAX_CREW_THREADS) {
       throw new ConvexError({
         code: "CREW_FULL",
@@ -152,7 +153,7 @@ export const startCrewThread = mutation({
     const authorId = await requireUserId(ctx);
     const pilot = await requirePilot(ctx, args.pilotThreadId, authorId);
     const now = Date.now();
-    const active = (await crewOf(ctx, pilot)).filter((member) => !isThreadSettled(member, now));
+    const active = (await crewOf(ctx, pilot)).filter((member) => crewMemberActive(member, now));
     if (active.length >= MAX_CREW_THREADS) {
       throw new ConvexError({
         code: "CREW_FULL",

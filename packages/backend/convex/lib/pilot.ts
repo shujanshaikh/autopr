@@ -80,6 +80,11 @@ export async function releaseCrew(ctx: MutationCtx, pilot: Doc<"threads">) {
   }
 }
 
+export function crewMemberActive(thread: Doc<"threads">, now: number) {
+  const reserved = thread.runReservation !== undefined && thread.runReservation.expiresAt > now;
+  return Boolean(thread.currentRunId) || reserved || !isThreadSettled(thread, now);
+}
+
 export type CrewStatus = "working" | "failed" | "idle" | "archived";
 
 export function crewStatus(thread: Doc<"threads">, now: number): CrewStatus {

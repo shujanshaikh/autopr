@@ -19,7 +19,7 @@ import {
   sha256Hex,
 } from "./lib/agentPersistence";
 import { recordAgentRunMetrics } from "./lib/agentMetrics";
-import { crewOf, MAX_CREW_THREADS, pilotPaused } from "./lib/pilot";
+import { crewMemberActive, crewOf, MAX_CREW_THREADS, pilotPaused } from "./lib/pilot";
 import { boundedRunIssue, endRun, machineThread, messageRoleValidator, runIssueValidator, type RunIssue } from "./lib/agentRun";
 import { findOwnedProject, findOwnedThread, requireOwnedProject, requireOwnedThread, requireUserId } from "./lib/auth";
 import { ClientError, type ConvexFailure } from "./lib/errors";
@@ -530,7 +530,7 @@ export const createTurn = mutation({
     const fromUser = !automatic && !pilotMessage;
     if (pilotMessage === "from_pilot" && thread.pilotThreadId && isThreadSettled(thread, now)) {
       const crew = await crewOf(ctx, { threadId: thread.pilotThreadId, authorId });
-      if (crew.filter((member) => !isThreadSettled(member, now)).length >= MAX_CREW_THREADS) {
+      if (crew.filter((member) => crewMemberActive(member, now)).length >= MAX_CREW_THREADS) {
         throw new ConvexError({
           code: "CREW_FULL",
           message: `The crew already has ${MAX_CREW_THREADS} active threads. Release or archive one before reactivating this thread.`,
