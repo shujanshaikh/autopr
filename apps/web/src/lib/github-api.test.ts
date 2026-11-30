@@ -257,14 +257,31 @@ describe("pull request review data", () => {
   });
 
   it("rejects files when the displayed commit is already outdated", async () => {
-    const fetchMock = vi.fn().mockResolvedValueOnce(response({
-      ...basePull, head: { ...basePull.head, sha: "c".repeat(40) },
-    }));
+    const fetchMock = vi.fn(async (url: URL | string) => new URL(url).pathname.endsWith("/files")
+      ? response([])
+      : response({ ...basePull, head: { ...basePull.head, sha: "c".repeat(40) } }));
     vi.stubGlobal("fetch", fetchMock);
 
     await expect(fetchGithubPullRequestFiles("token", "acme", "widget", 42, basePull.head.sha))
       .rejects.toMatchObject({ status: 409, message: expect.stringContaining("Refresh pull requests") });
-    expect(fetchMock).toHaveBeenCalledTimes(1);
+  });
+
+  it("checks the head while the first page of files loads", async () => {
+    let releaseHead!: () => void;
+    const headChecked = new Promise<void>((resolve) => { releaseHead = resolve; });
+    const fetchMock = vi.fn(async (url: URL | string) => {
+      if (new URL(url).pathname.endsWith("/files")) {
+        releaseHead();
+        return response([{ filename: "a.ts", status: "modified", additions: 1, deletions: 0, changes: 1, blob_url: "" }]);
+      }
+      if (fetchMock.mock.calls.length === 1) await headChecked;
+      return response(basePull);
+    });
+    vi.stubGlobal("fetch", fetchMock);
+
+    await expect(fetchGithubPullRequestFiles("token", "acme", "widget", 42, basePull.head.sha))
+      .resolves.toMatchObject([{ filename: "a.ts" }]);
+    expect(fetchMock).toHaveBeenCalledTimes(3);
   });
 
   it("rejects files when the head changes during pagination", async () => {
@@ -449,20 +466,49 @@ describe("pull request checks", () => {
     expect(logs).toBe("line-1\nline-2\n");
   });
 
-  it("preserves merged state in the repository list", async () => {
-    vi.stubGlobal("fetch", vi.fn().mockResolvedValueOnce(response([
-      {
-        ...basePull,
-        id: 9001,
-        created_at: "2026-01-01T00:00:00Z",
-        updated_at: "2026-01-02T00:00:00Z",
-        state: "closed",
-        merged_at: "2026-01-02T00:00:00Z",
-      },
-    ])));
-    await expect(fetchGithubPullRequests("token", "acme", "widget")).resolves.toMatchObject([
-      { state: "closed", mergedAt: "2026-01-02T00:00:00Z" },
+  it("lists pull requests through one small GraphQL page per hundred", async () => {
+    const node = (number: number, state: "OPEN" | "CLOSED" | "MERGED") => ({
+      databaseId: 9000 + number,
+      number,
+      title: `PR ${number}`,
+      state,
+      isDraft: false,
+      url: `https://github.com/acme/widget/pull/${number}`,
+      createdAt: "2026-01-01T00:00:00Z",
+      updatedAt: "2026-01-02T00:00:00Z",
+      mergedAt: state === "MERGED" ? "2026-01-02T00:00:00Z" : null,
+      headRefName: "fix",
+      headRefOid: "a".repeat(40),
+      baseRefName: "main",
+      author: { login: "octocat", avatarUrl: "https://avatars.test/octocat" },
+    });
+    const fetchMock = vi.fn()
+      .mockResolvedValueOnce(response({ data: { repository: { pullRequests: {
+        nodes: [node(2, "MERGED")],
+        pageInfo: { hasNextPage: true, endCursor: "c1" },
+      } } } }))
+      .mockResolvedValueOnce(response({ data: { repository: { pullRequests: {
+        nodes: [node(1, "OPEN")],
+        pageInfo: { hasNextPage: false, endCursor: null },
+      } } } }));
+    vi.stubGlobal("fetch", fetchMock);
+
+    await expect(fetchGithubPullRequests("token", "acme", "widget")).resolves.toEqual([
+      expect.objectContaining({ id: 9002, number: 2, state: "closed", mergedAt: "2026-01-02T00:00:00Z", userAvatarUrl: "https://avatars.test/octocat" }),
+      expect.objectContaining({ id: 9001, number: 1, state: "open", headSha: "a".repeat(40), user: "octocat" }),
     ]);
+    expect(String(fetchMock.mock.calls[1]?.[0])).toBe("https://api.github.com/graphql");
+    expect(JSON.parse(String(fetchMock.mock.calls[1]?.[1]?.body))).toMatchObject({
+      variables: { owner: "acme", repo: "widget", cursor: "c1" },
+    });
+  });
+
+  it("reports a missing repository as not found", async () => {
+    vi.stubGlobal("fetch", vi.fn().mockResolvedValueOnce(response({
+      data: { repository: null },
+      errors: [{ message: "Could not resolve to a Repository with the name 'acme/widget'." }],
+    })));
+    await expect(fetchGithubPullRequests("token", "acme", "widget")).rejects.toMatchObject({ status: 404 });
   });
 });
 

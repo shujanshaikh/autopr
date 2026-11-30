@@ -886,7 +886,13 @@ export function WorkspaceSidebar({
       renamingTitle={renamingThreadId === thread.threadId ? renamingTitle : ""}
       onRenamingTitleChange={setRenamingTitle}
       onActivate={() => activateThread(thread)}
-      onPrefetch={() => prefetchThread(convex, thread.threadId)}
+      onPrefetch={() => {
+        prefetchThread(convex, thread.threadId);
+        void router.preloadRoute({
+          to: "/project/$projectId/thread/$threadId",
+          params: { projectId: thread.projectId, threadId: thread.threadId },
+        });
+      }}
       onRename={() => {
         setRenamingThreadId(thread.threadId);
         setRenamingTitle(thread.title ?? "");

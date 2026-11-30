@@ -1,5 +1,5 @@
 import { projectApi } from "@autopr/shared/web-api";
-import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { type QueryClient, queryOptions, useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 
 import type {
   GithubMergeMethod,
@@ -36,19 +36,37 @@ function pullRequestUrl(projectId: string, number: number, view?: "files" | "tim
   return projectApi(projectId, `/pulls?${query}`);
 }
 
+function pullRequestDetailQuery(projectId: string, number: number) {
+  return queryOptions({
+    queryKey: ["project", projectId, "pull", number, "detail"],
+    queryFn: () => fetchJson<{ pullRequest: GithubPullRequestDetail }>(pullRequestUrl(projectId, number)),
+  });
+}
+
+function pullRequestFilesQuery(projectId: string, number: number, headSha: string) {
+  return queryOptions({
+    queryKey: ["project", projectId, "pull", number, "files", headSha],
+    queryFn: () => fetchJson<{ files: GithubPullRequestFile[] }>(pullRequestUrl(projectId, number, "files", headSha)),
+  });
+}
+
+export function prefetchProjectPullRequest(queryClient: QueryClient, projectId: string, number: number) {
+  void queryClient.prefetchQuery(pullRequestDetailQuery(projectId, number));
+}
+
+export function prefetchProjectPullRequestFiles(queryClient: QueryClient, projectId: string, number: number, headSha: string) {
+  void queryClient.prefetchQuery(pullRequestFilesQuery(projectId, number, headSha));
+}
+
 export function useProjectPullRequest(projectId: string, number?: number) {
   return useQuery({
-    queryKey: ["project", projectId, "pull", number, "detail"],
+    ...pullRequestDetailQuery(projectId, number ?? 0),
     enabled: number !== undefined,
-    queryFn: () => fetchJson<{ pullRequest: GithubPullRequestDetail }>(pullRequestUrl(projectId, number!)),
   });
 }
 
 export function useProjectPullRequestFiles(projectId: string, number: number, headSha: string) {
-  return useQuery({
-    queryKey: ["project", projectId, "pull", number, "files", headSha],
-    queryFn: () => fetchJson<{ files: GithubPullRequestFile[] }>(pullRequestUrl(projectId, number, "files", headSha)),
-  });
+  return useQuery(pullRequestFilesQuery(projectId, number, headSha));
 }
 
 export function useProjectPullRequestTimeline(projectId: string, number?: number, enabled = true) {

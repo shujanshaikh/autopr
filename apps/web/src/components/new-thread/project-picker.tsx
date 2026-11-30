@@ -44,7 +44,7 @@ export function ProjectPicker({
 }) {
   const navigate = useNavigate();
   const [open, setOpen] = useState(defaultOpen);
-  const repositoriesQuery = useGithubRepositories(open);
+  const repositoriesQuery = useGithubRepositories();
   const activeProject = projects?.find((project) => project.projectId === activeProjectId);
   const label = activeProject?.repoFullName ?? draftRepoFullName;
   const projectNames = new Set(projects?.map((project) => project.repoFullName));
