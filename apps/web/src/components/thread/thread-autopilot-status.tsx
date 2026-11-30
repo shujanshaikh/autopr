@@ -41,7 +41,7 @@ export function ThreadAutopilotStatus({ thread, compact = false }: {
       }}
       className={cn(
         "h-7 shrink-0 items-center gap-1.5 rounded-[var(--radius-pill)] border border-transparent font-mono text-[11px]",
-        compact ? "mr-1 inline-flex w-7 justify-center lg:hidden" : "ml-1 hidden px-2 lg:inline-flex",
+        compact ? "inline-flex size-9 justify-center rounded-[10px] lg:hidden" : "ml-1 hidden px-2 lg:inline-flex",
         "transition-colors duration-200 ease-out hover:border-[color:var(--project-line)] hover:bg-[color:var(--project-panel-soft)]",
         "focus-visible:outline-none focus-visible:ring-[1.5px] focus-visible:ring-[color:var(--cohere-form-focus)] disabled:cursor-wait",
       )}

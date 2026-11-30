@@ -363,7 +363,18 @@ export function PullRequestDetail({
   }, [headSha, number, projectId, queryClient]);
 
   if (query.isPending) return <DetailGhost />;
-  if (query.error || !detail) return <QueryFailure message={query.error?.message ?? "The pull request was unavailable."} onRetry={() => void query.refetch()} />;
+  if (query.error || !detail) {
+    return (
+      <div className="flex h-full min-h-0 flex-col">
+        {onBack ? (
+          <div className={cn("flex h-11 shrink-0 items-center px-3", backOnlyOnMobile && "md:hidden")}>
+            <button type="button" onClick={onBack} aria-label="Back to pull requests" className={ICON_BUTTON}><ArrowLeft className="size-4" aria-hidden="true" /></button>
+          </div>
+        ) : null}
+        <QueryFailure message={query.error?.message ?? "The pull request was unavailable."} onRetry={() => void query.refetch()} />
+      </div>
+    );
+  }
 
   const state = pullRequestState(detail);
   const reference = `${repositoryName(detail.htmlUrl)}#${detail.number}`;

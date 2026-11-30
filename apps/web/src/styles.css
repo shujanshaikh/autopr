@@ -861,3 +861,35 @@
 .thread-diff-code-view {
   background: color-mix(in srgb, var(--project-panel-soft) 34%, var(--project-panel));
 }
+
+.project-shell {
+  -webkit-tap-highlight-color: transparent;
+}
+
+.thread-view-tab-indicator {
+  background: var(--background);
+  box-shadow: 0 1px 2px rgb(0 0 0 / 8%), 0 0 0 1px color-mix(in srgb, var(--foreground) 7%, transparent);
+}
+
+.dark .thread-view-tab-indicator {
+  background: color-mix(in srgb, var(--foreground) 10%, var(--project-panel-soft));
+  box-shadow: inset 0 1px 0 rgb(255 255 255 / 5%), 0 1px 2px rgb(0 0 0 / 40%);
+}
+
+@media (max-width: 767px) {
+  input:not([type="checkbox"], [type="radio"], [type="range"], [type="file"]),
+  textarea,
+  select {
+    font-size: 16px;
+  }
+
+  .autopr-chat-composer .autopr-composer-textarea {
+    max-height: min(12.5rem, 32dvh);
+  }
+
+  .autopr-chat-composer:focus-within .autopr-composer-textarea,
+  .autopr-chat-composer .autopr-composer-textarea:not(:placeholder-shown),
+  .autopr-chat-composer:has(.autopr-composer-attachments > *) .autopr-composer-textarea {
+    min-height: 4.5rem;
+  }
+}

@@ -1,4 +1,5 @@
-import { MessageSquare } from "lucide-react";
+import { cn } from "@autopr/ui/lib/utils";
+import { GitBranch, GitCompareArrows, MessageSquare } from "lucide-react";
 import { useLayoutEffect, useRef, useState, type ReactNode } from "react";
 
 import {
@@ -9,27 +10,96 @@ import {
   PromptInputSubmit,
   PromptInputTextarea,
 } from "#/components/ai-elements/prompt-input";
+import { MobileSidebarTrigger } from "#/components/mobile-sidebar-trigger";
 import { ThreadMessages } from "#/components/thread/thread-messages";
 
 const NO_MESSAGES: never[] = [];
 const ignore = () => undefined;
 
-export function ThreadHeaderTitle({ title, icon }: { title: string; icon?: ReactNode }) {
+export function ThreadHeaderTitle({ title, subtitle, icon }: { title: string; subtitle?: string; icon?: ReactNode }) {
   return (
-    <p className="truncate text-sm font-medium text-foreground lg:hidden xl:inline-flex xl:h-8 xl:min-w-24 xl:max-w-[22rem] xl:shrink-[100] xl:items-center xl:gap-2 xl:rounded-[8px] xl:bg-[color:var(--project-panel-soft)] xl:px-2.5 xl:text-[13px] xl:font-normal">
-      {icon ?? <MessageSquare className="hidden size-3.5 shrink-0 opacity-70 xl:block" aria-hidden="true" />}
-      <span className="min-w-0 truncate">{title}</span>
-    </p>
+    <>
+      <p className="truncate text-[15px] font-medium leading-5 text-foreground lg:hidden xl:inline-flex xl:h-8 xl:min-w-24 xl:max-w-[22rem] xl:shrink-[100] xl:items-center xl:gap-2 xl:rounded-[8px] xl:bg-[color:var(--project-panel-soft)] xl:px-2.5 xl:text-[13px] xl:font-normal xl:leading-normal">
+        {icon ?? <MessageSquare className="hidden size-3.5 shrink-0 opacity-70 xl:block" aria-hidden="true" />}
+        <span className="min-w-0 truncate">{title}</span>
+      </p>
+      {subtitle ? (
+        <p className="mt-0.5 flex min-w-0 items-center gap-1 text-muted-foreground lg:hidden">
+          <GitBranch className="size-3 shrink-0 opacity-70" aria-hidden="true" />
+          <span className="min-w-0 truncate font-mono text-[11px] leading-4">{subtitle}</span>
+        </p>
+      ) : null}
+    </>
   );
 }
 
 export function ThreadHeaderBar({ children }: { children: ReactNode }) {
   return (
-    <header className="relative z-10 flex h-12 shrink-0 items-center border-b border-[color:var(--project-strong-line)] bg-[color:var(--project-panel)]">
+    <header className="relative z-10 flex h-14 shrink-0 items-center bg-[color:var(--project-panel)] pl-1.5 md:pl-0 lg:h-12 lg:border-b lg:border-[color:var(--project-strong-line)]">
+      <MobileSidebarTrigger />
       {children}
     </header>
   );
 }
+
+export function ThreadViewTabs({
+  changesOpen,
+  changesCount = 0,
+  disabled,
+  onChangesOpenChange,
+}: {
+  changesOpen: boolean;
+  changesCount?: number;
+  disabled?: boolean;
+  onChangesOpenChange: (open: boolean) => void;
+}) {
+  return (
+    <nav
+      aria-label="Thread view"
+      className="shrink-0 border-b border-[color:var(--project-strong-line)] bg-[color:var(--project-panel)] px-3 pb-2.5 lg:hidden"
+    >
+      <div className="relative grid h-9 grid-cols-2 rounded-[11px] bg-[color:var(--project-panel-soft)] p-[3px]">
+        <span
+          aria-hidden="true"
+          className={cn(
+            "thread-view-tab-indicator absolute inset-y-[3px] left-[3px] w-[calc(50%-3px)] rounded-[8px] transition-transform duration-300 ease-[var(--ease-ui-snappy)] motion-reduce:transition-none",
+            changesOpen && "translate-x-full",
+          )}
+        />
+        <button
+          type="button"
+          aria-controls={disabled ? undefined : "thread-chat-panel"}
+          aria-pressed={!changesOpen}
+          disabled={disabled}
+          onClick={() => onChangesOpenChange(false)}
+          className={cn(threadViewTabClassName, !changesOpen ? "text-foreground" : "text-muted-foreground")}
+        >
+          <MessageSquare className="size-3.5" aria-hidden="true" />
+          Chat
+        </button>
+        <button
+          type="button"
+          aria-controls={disabled ? undefined : "thread-changes-panel"}
+          aria-pressed={changesOpen}
+          disabled={disabled}
+          onClick={() => onChangesOpenChange(true)}
+          className={cn(threadViewTabClassName, changesOpen ? "text-foreground" : "text-muted-foreground")}
+        >
+          <GitCompareArrows className="size-3.5" aria-hidden="true" />
+          Changes
+          {changesCount > 0 ? (
+            <span className="min-w-4.5 rounded-full bg-primary px-1.5 text-center font-mono text-[10px] leading-4 tabular-nums text-primary-foreground">
+              {changesCount > 99 ? "99+" : changesCount}
+            </span>
+          ) : null}
+        </button>
+      </div>
+    </nav>
+  );
+}
+
+const threadViewTabClassName =
+  "relative inline-flex min-w-0 items-center justify-center gap-1.5 rounded-[8px] text-[13px] font-medium outline-none transition-colors focus-visible:ring-2 focus-visible:ring-[color:var(--cohere-form-focus)] disabled:opacity-60";
 
 export function ThreadStartPreview({ prompt, header }: { prompt: string; header?: string }) {
   const [startedAt] = useState(() => Date.now());
@@ -51,12 +121,12 @@ export function ThreadStartPreview({ prompt, header }: { prompt: string; header?
     <div className="flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden">
       {header ? (
         <ThreadHeaderBar>
-          <div className="min-w-0 flex-1 pl-14 pr-2 lg:flex lg:items-center lg:gap-1 lg:pl-2.5">
+          <div className="min-w-0 flex-1 px-1.5 md:pl-3 lg:flex lg:items-center lg:gap-1 lg:pl-2.5">
             <ThreadHeaderTitle title={header} />
           </div>
         </ThreadHeaderBar>
       ) : null}
-      {header ? <div aria-hidden="true" className="h-12 shrink-0 border-b border-[color:var(--project-strong-line)] bg-[color:var(--project-panel)] lg:hidden" /> : null}
+      {header ? <ThreadViewTabs changesOpen={false} disabled onChangesOpenChange={ignore} /> : null}
       <section aria-busy="true" className="relative flex min-h-0 w-full min-w-0 flex-1 flex-col overflow-hidden">
         <div className="relative min-h-0 min-w-0 flex-1 overflow-hidden">
           <ThreadMessages
@@ -71,7 +141,7 @@ export function ThreadStartPreview({ prompt, header }: { prompt: string; header?
             onSelectChangedFile={ignore}
           />
         </div>
-        <div ref={dockRef} className="autopr-composer-dock pointer-events-none absolute inset-x-0 bottom-0 z-20 min-w-0 px-4 pb-[max(0.75rem,env(safe-area-inset-bottom))] pt-10 sm:px-8">
+        <div ref={dockRef} className="autopr-composer-dock pointer-events-none absolute inset-x-0 bottom-0 z-20 min-w-0 px-3 pb-[max(0.5rem,env(safe-area-inset-bottom))] pt-10 sm:px-8 sm:pb-[max(0.75rem,env(safe-area-inset-bottom))]">
           <div className="mx-auto w-full min-w-0 max-w-3xl">
             <PromptInputProvider>
               <PromptInput className="autopr-chat-composer relative z-10 min-w-0 max-w-full" onSubmit={ignore}>

@@ -19,7 +19,7 @@ import {
 } from "@autopr/ui/components/tooltip"
 
 const SIDEBAR_WIDTH = "18rem"
-const SIDEBAR_WIDTH_MOBILE = "18rem"
+const SIDEBAR_WIDTH_MOBILE = "min(20rem, 86vw)"
 const SIDEBAR_WIDTH_ICON = "3rem"
 const SIDEBAR_KEYBOARD_SHORTCUT = "b"
 
@@ -149,7 +149,7 @@ function Sidebar({
           data-sidebar="sidebar"
           data-slot="sidebar"
           data-mobile="true"
-          className="w-(--sidebar-width) bg-sidebar p-0 text-sidebar-foreground [&>button]:hidden"
+          className="w-(--sidebar-width) rounded-r-2xl data-[side=left]:w-(--sidebar-width) data-[side=left]:border-r-0 bg-sidebar p-0 text-sidebar-foreground shadow-2xl duration-300 ease-[cubic-bezier(0.22,1,0.36,1)] data-[side=left]:data-ending-style:-translate-x-full data-[side=left]:data-starting-style:-translate-x-full data-[side=left]:data-ending-style:opacity-100 data-[side=left]:data-starting-style:opacity-100 [&>button]:hidden"
           style={
             {
               "--sidebar-width": SIDEBAR_WIDTH_MOBILE,
@@ -370,6 +370,7 @@ export {
   SidebarInset,
   SidebarMenu,
   SidebarMenuItem,
+  SidebarContext,
   SidebarProvider,
   SidebarTrigger,
   useSidebar,

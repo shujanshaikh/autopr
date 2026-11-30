@@ -23,7 +23,7 @@ import { ThreadChat } from "#/components/thread/thread-chat";
 import { ThreadCommitButton } from "#/components/thread/thread-commit-button";
 import { ThreadGitStatusIndicator } from "#/components/thread/thread-git-status-indicator";
 import { CHANGES_PANEL_SHORTCUT, isChangesPanelShortcut, ThreadHeaderMenu } from "#/components/thread/thread-header-menu";
-import { ThreadHeaderBar, ThreadHeaderTitle, ThreadStartPreview } from "#/components/thread/thread-start-preview";
+import { ThreadHeaderBar, ThreadHeaderTitle, ThreadStartPreview, ThreadViewTabs } from "#/components/thread/thread-start-preview";
 import type { AgentProvider } from "@autopr/backend/convex/lib/projectSettings";
 import { isAgentProvider, isAgentReasoningEffortSupported } from "@autopr/backend/convex/lib/agentModels";
 import { useModelProviders } from "#/lib/model-providers";
@@ -150,9 +150,10 @@ function ProjectThreadPageContent() {
   return (
     <div className="flex min-w-0 flex-1 flex-col overflow-hidden">
       <ThreadHeaderBar>
-        <div className="min-w-0 flex-1 pl-14 pr-2 lg:flex lg:items-center lg:gap-1 lg:pl-2.5">
+        <div className="min-w-0 flex-1 px-1.5 md:pl-3 lg:flex lg:items-center lg:gap-1 lg:pl-2.5">
           <ThreadHeaderTitle
             title={thread?.title ?? (startingPrompt ? DEFAULT_THREAD_TITLE : "Untitled conversation")}
+            subtitle={thread?.featureBranch}
             icon={thread?.pilot
               ? <PilotFace face={thread.pilot.face} name={thread.title} className="hidden size-4 rounded-[5px] xl:inline-flex" />
               : undefined}
@@ -248,51 +249,13 @@ function ProjectThreadPageContent() {
           onViewChange={setPilotView}
           onDiffOpenChange={handleDiffPanelOpenChange}
         />
-      ) : null}
-
-      <nav
-        aria-label="Thread view"
-        className={cn(
-          "flex h-12 shrink-0 items-center gap-1 border-b border-[color:var(--project-strong-line)] bg-[color:var(--project-panel)] px-3 lg:hidden",
-          isPilot && "hidden",
-        )}
-      >
-        <button
-          type="button"
-          aria-controls="thread-chat-panel"
-          aria-pressed={!diffPanelOpen}
-          onClick={() => handleDiffPanelOpenChange(false)}
-          className={cn(
-            "inline-flex h-9 items-center rounded-[10px] px-4 text-sm font-medium transition-colors",
-            "focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[color:var(--cohere-form-focus)]",
-            !diffPanelOpen
-              ? "bg-[color:var(--project-panel-soft)] text-foreground"
-              : "text-muted-foreground hover:text-foreground",
-          )}
-        >
-          Chat
-        </button>
-        <button
-          type="button"
-          aria-controls="thread-changes-panel"
-          aria-pressed={diffPanelOpen}
-          onClick={() => handleDiffPanelOpenChange(true)}
-          className={cn(
-            "inline-flex h-9 items-center rounded-[10px] px-4 text-sm font-medium transition-colors",
-            "focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[color:var(--cohere-form-focus)]",
-            diffPanelOpen
-              ? "bg-[color:var(--project-panel-soft)] text-foreground"
-              : "text-muted-foreground hover:text-foreground",
-          )}
-        >
-          Diff
-          {diffCount > 0 ? (
-            <span className="ml-1.5 font-mono text-[10px] tabular-nums text-muted-foreground">
-              {diffCount > 99 ? "99+" : diffCount}
-            </span>
-          ) : null}
-        </button>
-      </nav>
+      ) : (
+        <ThreadViewTabs
+          changesOpen={diffPanelOpen}
+          changesCount={diffCount}
+          onChangesOpenChange={handleDiffPanelOpenChange}
+        />
+      )}
 
       <main className="relative flex min-h-0 flex-1 flex-col overflow-hidden">
         {notFound ? (

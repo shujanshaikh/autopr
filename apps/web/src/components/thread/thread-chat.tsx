@@ -171,7 +171,7 @@ function isExpectedStreamAbort(error: unknown) {
 }
 
 const promptControlTriggerClassName =
-  "max-w-[32vw] sm:max-w-[12rem]";
+  "max-w-[min(15rem,58vw)] sm:max-w-[12rem]";
 
 function isInterruptSubmit(event: FormEvent<HTMLFormElement>) {
   const submitter = (event.nativeEvent as SubmitEvent).submitter;
@@ -1801,7 +1801,7 @@ function ThreadChatRuntime({
         <div
           ref={composerDockRef}
           className={cn(
-            "pointer-events-none absolute z-20 min-w-0 px-4 pb-[max(0.75rem,env(safe-area-inset-bottom))] pt-10",
+            "pointer-events-none absolute z-20 min-w-0 px-3 pb-[max(0.5rem,env(safe-area-inset-bottom))] pt-10 sm:px-4 sm:pb-[max(0.75rem,env(safe-area-inset-bottom))]",
             pilotStart ? "inset-x-0 top-1/2 -translate-y-1/2" : "autopr-composer-dock inset-x-0 bottom-0",
             !sideThread && "sm:px-8",
           )}

@@ -34,6 +34,7 @@ import {
   usePromptImageUploadManager,
   type PromptImageUploadState,
 } from "#/components/thread/prompt-image-uploads";
+import { MobileSidebarTrigger } from "#/components/mobile-sidebar-trigger";
 import { ModelConnectionNotice } from "#/components/model-connection-notice";
 import { SandboxEnvironmentDialog } from "#/components/thread/sandbox-environment-view";
 import type { CodexReasoningEffort } from "@autopr/backend/convex/lib/codexModels";
@@ -377,22 +378,28 @@ function ProjectOverviewPage() {
 
   if (project === undefined) {
     return (
-      <div className="grid flex-1 place-items-center">
-        <div className="flex flex-col items-center gap-3 text-sm text-muted-foreground">
-          <Loader2 className="size-5 animate-spin text-primary/50" aria-hidden="true" />
-          <span className="font-mono text-xs tracking-wide">Loading project…</span>
+      <>
+        <MobileSidebarTrigger className="flex h-14 items-center pl-1.5" />
+        <div className="grid flex-1 place-items-center">
+          <div className="flex flex-col items-center gap-3 text-sm text-muted-foreground">
+            <Loader2 className="size-5 animate-spin text-primary/50" aria-hidden="true" />
+            <span className="font-mono text-xs tracking-wide">Loading project…</span>
+          </div>
         </div>
-      </div>
+      </>
     );
   }
 
   if (!project) {
     return (
-      <div className="flex flex-1 items-center justify-center">
-        <div className="border border-border px-6 py-5 text-sm text-muted-foreground">
-          Project not found.
+      <>
+        <MobileSidebarTrigger className="flex h-14 items-center pl-1.5" />
+        <div className="flex flex-1 items-center justify-center">
+          <div className="border border-border px-6 py-5 text-sm text-muted-foreground">
+            Project not found.
+          </div>
         </div>
-      </div>
+      </>
     );
   }
 
@@ -403,6 +410,7 @@ function ProjectOverviewPage() {
   return (
     <>
       <NewThreadCanvas
+        heading={{ kicker: project.repoFullName, title: "What should we build next?" }}
         actions={(
           <>
             <SandboxEnvironmentDialog projectId={projectId} repoFullName={project.repoFullName} />

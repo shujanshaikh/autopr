@@ -7,6 +7,7 @@ import { useMemo, useRef, useState } from "react";
 
 import { OpenGithubPullRequestDialog } from "#/components/github/open-pull-request-dialog";
 import { GitHubLogo } from "#/components/icons/github-logo";
+import { MobileSidebarTrigger } from "#/components/mobile-sidebar-trigger";
 import type { GithubOAuthPullRequest } from "#/lib/github-api";
 import { prefetchProjectPullRequest, useProjectPullRequests } from "#/lib/project-pull-requests";
 import { pullRequestState } from "#/lib/pull-request-review";
@@ -25,7 +26,7 @@ const FILTERS: Array<{ value: Filter; label: string }> = [
 
 const EMPTY_PULLS: GithubOAuthPullRequest[] = [];
 
-const ICON_BUTTON = "inline-flex size-7 shrink-0 items-center justify-center rounded-md text-muted-foreground transition-colors hover:bg-[color:var(--project-panel-soft)] hover:text-foreground focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-[color:var(--cohere-form-focus)] disabled:opacity-50";
+const ICON_BUTTON = "inline-flex size-9 shrink-0 items-center justify-center rounded-[10px] md:size-7 md:rounded-md text-muted-foreground transition-colors hover:bg-[color:var(--project-panel-soft)] hover:text-foreground focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-[color:var(--cohere-form-focus)] disabled:opacity-50";
 
 function PullAvatar({ pull }: { pull: GithubOAuthPullRequest }) {
   return pull.userAvatarUrl ? (
@@ -250,7 +251,8 @@ export function PullRequestWorkspace({
   );
 
   const listHeader = (
-    <header className="flex h-11 shrink-0 items-center gap-1 border-b border-border px-3">
+    <header className="flex h-14 shrink-0 items-center gap-1 border-b border-border pl-1.5 pr-2 md:h-11 md:px-3">
+      {variant === "page" ? <MobileSidebarTrigger className="mr-1" /> : null}
       <h1 className="min-w-0 flex-1 truncate text-sm font-medium text-foreground">Pull requests</h1>
       {refreshing ? <span role="status" className="mr-1 text-[11px] text-muted-foreground">Refreshing…</span> : null}
       <button type="button" onClick={() => (searchOpen ? closeSearch() : setSearchOpen(true))} aria-pressed={searchOpen} aria-label="Search pull requests" title="Search" className={cn(ICON_BUTTON, searchOpen && "bg-[color:var(--project-panel-soft)] text-foreground")}>

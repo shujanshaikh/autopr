@@ -281,7 +281,7 @@ export function ThreadCommitButton({
 
   return (
     <>
-      <ButtonGroup className="mr-1 h-8 self-center">
+      <ButtonGroup className="mr-1 h-9 self-center lg:h-8">
         <Button
           type="button"
           variant="ghost"
@@ -291,7 +291,7 @@ export function ThreadCommitButton({
           title={primaryTitle}
           onClick={() => resolution.primaryAction && runAction(resolution.primaryAction)}
           className={cn(
-            "h-8 gap-1.5 rounded-l-[8px] border px-3 text-[13px] font-medium",
+            "h-9 gap-1.5 rounded-l-[10px] border px-2.5 text-[13px] font-medium lg:h-8 lg:rounded-l-[8px] lg:px-3",
             shipTone
               ? "border-foreground bg-foreground text-background hover:bg-foreground/90 hover:text-background disabled:opacity-60"
               : "border-[color:var(--project-strong-line)] font-normal text-foreground/90 hover:bg-[color:var(--project-panel-soft)] hover:text-foreground",
@@ -301,7 +301,7 @@ export function ThreadCommitButton({
           {busy ? (
             <Loader2 className="size-3.5 animate-spin" aria-hidden />
           ) : (
-            <PrimaryIcon className="size-3.5" aria-hidden />
+            <PrimaryIcon className="hidden size-3.5 sm:block" aria-hidden />
           )}
           {busy && busyAction ? busyLabels[busyAction] : nextStep.label}
           {!busy && nextStep.detail ? (
@@ -322,7 +322,7 @@ export function ThreadCommitButton({
                 aria-label="Choose Git action"
                 title="Choose a Git action"
                 className={cn(
-                  "h-8 w-7 rounded-r-[8px]! border border-l-0",
+                  "h-9 w-8 rounded-r-[10px]! border border-l-0 lg:h-8 lg:w-7 lg:rounded-r-[8px]!",
                   shipTone
                     ? "border-l! border-foreground border-l-background/25 bg-foreground text-background/75 hover:bg-foreground/90 hover:text-background aria-expanded:bg-foreground/90"
                     : "border-[color:var(--project-strong-line)] text-muted-foreground hover:bg-[color:var(--project-panel-soft)] hover:text-foreground aria-expanded:bg-[color:var(--project-panel-soft)]",

@@ -142,22 +142,22 @@ export function SettingsDialog({
     <Dialog open={Boolean(activeTab)} onOpenChange={(open) => (!open ? onClose() : null)}>
       <DialogContent
         showCloseButton={false}
-        className="flex h-[calc(100dvh-1rem)] w-[calc(100vw-1rem)] max-w-none flex-col gap-0 overflow-hidden rounded-xl bg-background p-0 sm:max-w-none md:flex-row"
+        className="flex h-dvh w-screen max-w-none flex-col gap-0 overflow-hidden rounded-none border-0 bg-background p-0 sm:max-w-none md:h-[calc(100dvh-1rem)] md:w-[calc(100vw-1rem)] md:flex-row md:rounded-xl md:border"
       >
         <nav
           aria-label="Settings sections"
-          className="flex shrink-0 flex-col gap-3 border-b border-border/70 bg-sidebar p-2.5 md:w-60 md:border-r md:border-b-0"
+          className="flex shrink-0 flex-col gap-3 border-b border-border/70 bg-sidebar p-2.5 pt-[max(0.625rem,env(safe-area-inset-top))] md:w-60 md:pt-2.5 md:border-r md:border-b-0"
         >
           <button
             type="button"
             onClick={onClose}
-            className="flex h-8 items-center gap-2 rounded-md px-2 text-[13px] font-medium text-foreground/90 outline-none transition-colors hover:bg-foreground/[0.05] focus-visible:bg-foreground/[0.05]"
+            className="flex h-10 items-center gap-2 rounded-md px-2 text-[15px] font-medium text-foreground/90 md:h-8 md:text-[13px] outline-none transition-colors hover:bg-foreground/[0.05] focus-visible:bg-foreground/[0.05]"
           >
             <ArrowLeft className="size-4 text-muted-foreground" aria-hidden="true" />
             Settings
           </button>
 
-          <label className="flex h-8 items-center gap-2 rounded-md border border-border/70 bg-background/50 px-2.5 text-muted-foreground focus-within:border-foreground/25">
+          <label className="flex h-10 items-center gap-2 rounded-lg border md:h-8 md:rounded-md border-border/70 bg-background/50 px-2.5 text-muted-foreground focus-within:border-foreground/25">
             <Search className="size-3.5 shrink-0" aria-hidden="true" />
             <input
               value={search}
@@ -168,7 +168,7 @@ export function SettingsDialog({
             />
           </label>
 
-          <div className="flex gap-1 overflow-x-auto md:flex-col md:gap-4 md:overflow-visible">
+          <div className="surface-tabs-scroll -mx-2.5 flex gap-1 overflow-x-auto px-2.5 md:mx-0 md:flex-col md:gap-4 md:overflow-visible md:px-0">
             {SETTINGS_GROUPS.map((group) => {
               const items = visibleTabs.filter((item) => item.group === group);
               if (items.length === 0) return null;
@@ -187,7 +187,7 @@ export function SettingsDialog({
                         aria-current={isActive ? "page" : undefined}
                         onClick={() => onSelect(item.id)}
                         className={cn(
-                          "flex h-8 shrink-0 items-center gap-2.5 rounded-md px-2 text-[13px] text-muted-foreground outline-none transition-colors hover:bg-foreground/[0.05] hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring/50",
+                          "flex h-9 shrink-0 items-center gap-2.5 rounded-lg px-2.5 text-[13px] text-muted-foreground md:h-8 md:rounded-md md:px-2 outline-none transition-colors hover:bg-foreground/[0.05] hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring/50",
                           isActive && "bg-foreground/[0.08] text-foreground hover:bg-foreground/[0.08]",
                         )}
                       >
