@@ -6,7 +6,7 @@ import { r2KeyOf, stripAutoprMetadata } from "@autopr/shared/prompt-file-part";
 import { idempotencyKeys, tasks } from "@trigger.dev/sdk";
 import { convertToModelMessages, type UIMessage } from "ai";
 import { ConvexError } from "convex/values";
-import { Effect, Option, Schema } from "effect";
+import { Effect, Fiber, Option, Schema } from "effect";
 import { nanoid } from "nanoid";
 
 import { createAgentModelOptions } from "#/lib/agent-auth-server";
@@ -138,23 +138,29 @@ export const startThreadAgentTurn = Effect.fn("startThreadAgentTurn")(function* 
   }
 
   const parentThreadId = thread.parentThreadId;
-  const machineThread = parentThreadId
-    ? (yield* loadThread({ projectId, threadId: parentThreadId })).thread
-    : thread;
-  const [machine, pullRequestCi] = yield* Effect.all([
-    prepareThreadMachine(project, machineThread),
-    loadThreadPullRequestCiContext({ project, thread: machineThread }),
-  ], { concurrency: "unbounded" });
-
   const requestedAssistantMessageId = nanoid();
   const requestedModel = resolveThreadModelRequest(thread, input);
-  const model = yield* Effect.result(createAgentModelOptions(
+  const issuingModel = yield* Effect.forkChild(Effect.result(createAgentModelOptions(
     request,
     requestedModel.provider,
     requestedModel.model,
     requestedModel.reasoningEffort,
     { taskId: AGENT_TASK_ID, contextId: `${projectId}:${threadId}:${requestedAssistantMessageId}` },
-  ));
+  )));
+  const [machine, pullRequestCi] = yield* Effect.gen(function* () {
+    const machineThread = parentThreadId
+      ? (yield* loadThread({ projectId, threadId: parentThreadId })).thread
+      : thread;
+    return yield* Effect.all([
+      prepareThreadMachine(project, machineThread),
+      loadThreadPullRequestCiContext({ project, thread: machineThread }),
+    ], { concurrency: "unbounded" });
+  }).pipe(Effect.onError(() => Fiber.join(issuingModel).pipe(
+    Effect.flatMap((issued) => issued._tag === "Success" ? revokeAgentModelGrant(issued.success) : Effect.void),
+    Effect.catch((error) => Effect.logError("Could not revoke the agent model grant", error)),
+  )));
+
+  const model = yield* Fiber.join(issuingModel);
   if (model._tag === "Failure") return yield* new AgentModelUnavailable({ cause: model.failure });
   const userMessage = input.message;
   const run = yield* Effect.gen(function* () {

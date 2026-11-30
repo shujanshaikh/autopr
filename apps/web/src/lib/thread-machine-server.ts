@@ -207,9 +207,6 @@ const requestSetupSnapshot = Effect.fnUntraced(function* (project: Doc<"projects
 
 const prepareOwnedMachine = Effect.fnUntraced(function* (project: Doc<"projects">, thread: Doc<"threads">) {
   const convex = yield* ConvexServer;
-  if (thread.sandboxId) {
-    yield* convex.action(api.projectActions.forgetMissingThreadMachine, { projectId: project.projectId, threadId: thread.threadId });
-  }
   const provisioned = yield* provisionThreadMachine(project.projectId, thread.threadId);
   if (provisioned.status === "ready") return { workspace: provisioned.workspace, note: undefined };
   if (provisioned.status === "provisioning") {

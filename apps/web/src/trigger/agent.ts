@@ -127,26 +127,28 @@ export const settleAgentRun = Effect.fn("settleAgentRun")(
 
 const streamAgentTurn = Effect.fn("streamAgentTurn")(function* ({ messages, options }: AgentTaskPayload, runId: string) {
   const convex = yield* AgentConvex;
-  yield* convex.action(api.threads.markTaskTurnStartedFromAgent, { ...grantArgs(options), runId, sandboxId: options.sandboxId });
-  const github = options.sandboxId
-    ? githubTurnContext(yield* signInForTurn({ sandboxId: options.sandboxId, holder: runId, userId: options.model.credentialsGrantContext.userId }))
-    : undefined;
-  const abort = yield* Effect.acquireRelease(
-    Effect.sync(() => new AbortController()),
-    (controller) => Effect.sync(() => controller.abort()),
-  );
-  const saveDrive = yield* Ref.make(Effect.succeed(true));
-  const savingDrive = yield* Semaphore.make(1);
   const pilot = options.pilot?.role === "pilot"
     ? {
         owner: { authorId: options.model.credentialsGrantContext.userId, organizationId: options.pilot.organizationId },
         identity: { projectId: options.projectId, threadId: options.threadId, name: options.pilot.name },
       }
     : undefined;
+  const [, github, latestBase] = yield* Effect.all([
+    convex.action(api.threads.markTaskTurnStartedFromAgent, { ...grantArgs(options), runId, sandboxId: options.sandboxId }),
+    options.sandboxId
+      ? Effect.map(signInForTurn({ sandboxId: options.sandboxId, holder: runId, userId: options.model.credentialsGrantContext.userId }), githubTurnContext)
+      : Effect.succeed(undefined),
+    pilot ? pilotBaseNote(pilot.owner, pilot.identity) : Effect.succeed(undefined),
+  ], { concurrency: "unbounded" });
+  const abort = yield* Effect.acquireRelease(
+    Effect.sync(() => new AbortController()),
+    (controller) => Effect.sync(() => controller.abort()),
+  );
+  const saveDrive = yield* Ref.make(Effect.succeed(true));
+  const savingDrive = yield* Semaphore.make(1);
   const turnTools = yield* makeAgentTurnTools(options, pilot
     ? makeCrewPort(pilot.owner, pilot.identity, Effect.flatten(Ref.get(saveDrive)).pipe(savingDrive.withPermits(1)))
     : undefined);
-  const latestBase = pilot ? yield* pilotBaseNote(pilot.owner, pilot.identity) : undefined;
   const turn = yield* makeAgentTurn({
     context: { ...options, machineContext: [options.machineContext, github, latestBase].filter(Boolean).join("\n") || undefined },
     turnTools,
