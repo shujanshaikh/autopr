@@ -3,7 +3,7 @@ import { vi } from "vite-plus/test";
 vi.mock("@tanstack/react-start/server-only", () => ({}));
 
 import { execFileSync, spawnSync } from "node:child_process";
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { assert, describe, it } from "@effect/vitest";
@@ -65,6 +65,25 @@ describe("readThreadBranchDiff", () => {
     assert.include(files[1]?.patch, "+hello");
     assert.include(files[2]?.patch, "-gone");
     assert.strictEqual(git(path, "status", "--porcelain"), statusBefore);
+  }).pipe(Effect.scoped));
+
+  it.effect("keeps both halves of a file that became a symlink on that file", () => Effect.gen(function* () {
+    const path = yield* tempRepo;
+    writeFileSync(join(path, "a.txt"), "regular\n");
+    writeFileSync(join(path, "b.txt"), "before\n");
+    git(path, "add", ".");
+    git(path, "commit", "-qm", "base");
+    git(path, "checkout", "-qb", "feature");
+    rmSync(join(path, "a.txt"));
+    symlinkSync("b.txt", join(path, "a.txt"));
+    writeFileSync(join(path, "b.txt"), "after\n");
+
+    const files = yield* readThreadBranchDiff(localRepo(path), "main");
+
+    assert.deepStrictEqual(files.map(({ file }) => file), ["a.txt", "b.txt"]);
+    assert.include(files[0]?.patch, "-regular");
+    assert.include(files[0]?.patch, "+b.txt");
+    assert.include(files[1]?.patch, "-before\n+after");
   }).pipe(Effect.scoped));
 
   it.effect("returns no files when the branch matches its base", () => Effect.gen(function* () {

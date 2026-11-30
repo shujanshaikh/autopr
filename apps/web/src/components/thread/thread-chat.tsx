@@ -100,7 +100,7 @@ import { getProjectReasoningEfforts, type AgentProvider } from "@autopr/backend/
 import {
   appendDiffPromptContexts,
   formatDiffPromptContextLabel,
-  refersToSameFile,
+  repoRelativePath,
   type DiffPromptContext,
   type ThreadChangedFile,
   type ThreadChangedFileSummary,
@@ -1137,7 +1137,11 @@ function ThreadChatRuntime({
   const lastPersistedMessage = initialMessages.at(-1);
   const hasPersistedLastAssistantMessage = lastReplyPersisted
     ?? (lastPersistedMessage?.role === "assistant" && lastPersistedMessage.parts.length > 0);
-  const persistedDiffEntries = useMemo(() => extractThreadDiffEntries(messages), [messages]);
+  const worktreePath = thread?.worktreePath;
+  const persistedDiffEntries = useMemo(() => extractThreadDiffEntries(messages).map((entry) => ({
+    ...entry,
+    file: repoRelativePath(entry.file, worktreePath),
+  })), [messages, worktreePath]);
   const composerGitStatus = composerGitStatusQuery.data ?? thread?.gitStatus;
   const branchDiffEntries = useThreadBranchDiffEntries({
     projectId,
@@ -1156,7 +1160,7 @@ function ThreadChatRuntime({
     return [
       ...branchEntries,
       ...toolDiffEntries.filter((toolEntry) =>
-        !branchEntries.some((entry) => refersToSameFile(toolEntry.file, entry.file))
+        !branchEntries.some((entry) => entry.file === toolEntry.file)
       ),
     ];
   }, [branchDiffEntries, toolDiffEntries]);

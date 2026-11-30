@@ -121,7 +121,14 @@ export const readThreadBranchDiff = Effect.fn("readThreadBranchDiff")(function* 
 
   const separator = result.stdout.startsWith("\0") ? 0 : result.stdout.indexOf("\0\0") + 1;
   const names = result.stdout.slice(0, separator).split("\0").filter(Boolean);
-  const patches = result.stdout.slice(separator + 1).split(/^(?=diff --git )/m).filter(Boolean);
+  const patches: string[] = [];
+  let previousHeader: string | undefined;
+  for (const section of result.stdout.slice(separator + 1).split(/^(?=diff --git )/m).filter(Boolean)) {
+    const header = section.slice(0, section.indexOf("\n"));
+    if (header === previousHeader) patches[patches.length - 1] += section;
+    else patches.push(section);
+    previousHeader = header;
+  }
   const files: ThreadGitFileDiff[] = [];
   for (let index = 0; index + 1 < names.length && files.length < MAX_PERSISTED_CHANGED_FILES; index += 2) {
     const patch = patches[index / 2] ?? "";

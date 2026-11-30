@@ -16,7 +16,6 @@ import { pathParts } from "#/lib/file-type-icon";
 import {
   createDiffPromptContext,
   createThreadDiffCodeViewItem,
-  refersToSameFile,
   type DiffCodeEntry,
   type DiffPromptContext,
   type ThreadDiffDeepLink,
@@ -370,7 +369,7 @@ export function ThreadDiffCodeView({
   useEffect(() => {
     if (!deepLink) return;
     const targetEntry = entryById.get(deepLink.entryId)
-      ?? entries.find((entry) => deepLink.file !== undefined && refersToSameFile(deepLink.file, entry.file));
+      ?? entries.find((entry) => entry.file === deepLink.file);
     if (!targetEntry) return;
 
     const targetKey = JSON.stringify([

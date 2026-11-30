@@ -4,6 +4,7 @@ import type { ThreadGitStatus } from "@autopr/backend/convex/lib/gitStatus";
 import { useQuery } from "@tanstack/react-query";
 
 import { fetchJson } from "#/lib/fetch-json";
+import { stringHash } from "#/lib/thread-diff";
 import { fetchThreadBranchDiff } from "#/lib/thread-git-diff";
 import type { ThreadGitFileDiff } from "#/lib/thread-git-status-server";
 
@@ -62,7 +63,7 @@ export function useThreadGitStatus(options: {
 }
 
 const branchDiffEntries = (files: ThreadGitFileDiff[]) => files.map((diff): ThreadDiffEntry => ({
-  id: `branch:${diff.file}`,
+  id: `branch:${diff.file}:${stringHash(diff.patch).toString(36)}`,
   messageId: "branch",
   partIndex: -1,
   turn: 1,
