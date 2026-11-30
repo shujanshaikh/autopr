@@ -23,7 +23,7 @@ import {
 } from "@trigger.dev/sdk/chat/react";
 import { useAccessToken } from "@workos/authkit-tanstack-react-start/client";
 import { useNavigate } from "@tanstack/react-router";
-import { useMutation } from "convex/react";
+import { useMutation, useQuery as useConvexQuery } from "convex/react";
 import {
   type PrepareReconnectToStreamRequest,
   type UIMessage,
@@ -80,7 +80,9 @@ import { ModelConnectionNotice } from "#/components/model-connection-notice";
 import { DriveFullNotice } from "#/components/settings/settings-drive";
 import { useSkillPicker } from "#/components/skill-picker";
 import { AgentModelPicker } from "#/components/agent-model-picker";
-import { ThreadDiffPanel } from "#/components/thread/thread-diff-panel";
+import { ThreadDiffPanel, type ThreadPullRequestLink } from "#/components/thread/thread-diff-panel";
+import { MarkdownLinkHandlerContext } from "#/components/ai-elements/markdown-components";
+import { repositoryPullRequestNumber } from "#/lib/pull-request-link";
 import { activeThreadComputerActivityKey } from "#/components/thread/thread-computer-activity";
 import { ThreadComputerPreview } from "#/components/thread/thread-computer-preview";
 import { ThreadMessages } from "#/components/thread/thread-messages";
@@ -780,6 +782,9 @@ function ThreadChatRuntime({
   const [workspaceDiffError, setWorkspaceDiffError] = useState<Error>();
   const [diffPanelMaximized, setDiffPanelMaximized] = useState(false);
   const [selectedDiffLink, setSelectedDiffLink] = useState<ThreadDiffDeepLink | undefined>();
+  const [pullRequestLinkState, setPullRequestLink] = useState<ThreadPullRequestLink & { threadId: string }>();
+  const pullRequestLink = pullRequestLinkState?.threadId === threadId ? pullRequestLinkState : undefined;
+  const project = useConvexQuery(api.projects.get, variant === "side" ? "skip" : { projectId });
   const [dismissedCiFailureKey, setDismissedCiFailureKey] = useState<string>();
   const composerGitStatusQuery = useThreadGitStatus({
     projectId,
@@ -1773,6 +1778,14 @@ function ThreadChatRuntime({
     invalidatedAt: thread?.gitStatusInvalidatedAt,
     readFailed: composerGitStatusQuery.isError,
   });
+  const openMarkdownLink = useCallback((href: string) => {
+    if (!project || window.matchMedia("(max-width: 1023px)").matches) return false;
+    const number = repositoryPullRequestNumber(href, { owner: project.repoOwner, name: project.repoName });
+    if (number === undefined) return false;
+    setPullRequestLink({ number, requestId: Date.now(), threadId });
+    onDiffPanelOpenChange(true);
+    return true;
+  }, [onDiffPanelOpenChange, project, threadId]);
   const recordingPlaybackBasePath = threadApi(projectId, threadId);
   const sideThread = variant === "side";
   const pilotStart = Boolean(thread?.pilot) && messages.length === 0 && !awaitingAgentResponse && !runActive;
@@ -1791,6 +1804,7 @@ function ThreadChatRuntime({
         aria-hidden={showMaximizedDiffPanel || undefined}
       >
         <div className="relative min-h-0 min-w-0 flex-1 overflow-hidden">
+          <MarkdownLinkHandlerContext value={openMarkdownLink}>
           <ThreadMessages
             messages={messages}
             ready={ready}
@@ -1809,6 +1823,7 @@ function ThreadChatRuntime({
             onSelectChangedFile={sideThread ? undefined : handleSelectChangedFile}
             emptyState={sideThread ? <SideThreadEmptyState /> : pilotStart ? <></> : undefined}
           />
+          </MarkdownLinkHandlerContext>
           {sideThread ? null : (
             <ThreadComputerPreview
               key={threadId}
@@ -1959,6 +1974,7 @@ function ThreadChatRuntime({
         onFixPullRequestChecks={handleFixPullRequestChecks}
         fixPullRequestChecksDisabled={!ready || runActive}
         deepLink={diffDeepLink ?? selectedDiffLink}
+        pullRequestLink={pullRequestLink}
       />}
     </section>
   );

@@ -22,6 +22,7 @@ import {
 } from "react";
 import { Streamdown } from "streamdown";
 
+import { MarkdownLink } from "./markdown-components";
 import { Shimmer } from "./shimmer";
 
 interface ReasoningContextValue {
@@ -217,6 +218,7 @@ export type ReasoningContentProps = ComponentProps<
   children: string;
 };
 
+const reasoningComponents = { a: MarkdownLink };
 const streamdownPlugins = { cjk, code, math, mermaid };
 
 export const ReasoningContent = memo(
@@ -230,7 +232,7 @@ export const ReasoningContent = memo(
       {...props}
     >
       <div className="border-l border-border/50 pl-3">
-        <Streamdown className="sd-render sd-render-soft" plugins={streamdownPlugins}>
+        <Streamdown className="sd-render sd-render-soft" components={reasoningComponents} plugins={streamdownPlugins}>
           {children}
         </Streamdown>
       </div>

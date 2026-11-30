@@ -1,4 +1,4 @@
-import type { ComponentProps, ComponentType } from "react";
+import { createContext, use, type ComponentProps, type ComponentType } from "react";
 
 import { cn } from "@autopr/ui/lib/utils";
 
@@ -89,7 +89,41 @@ const MarkdownTd = ({
   />
 );
 
+export const MarkdownLinkHandlerContext = createContext<((href: string) => boolean) | undefined>(undefined);
+
+const INCOMPLETE_LINK = "streamdown:incomplete-link";
+
+export const MarkdownLink = ({
+  node: _node,
+  className,
+  href,
+  children,
+  ...props
+}: WithNode<ComponentProps<"a">>) => {
+  const handleLink = use(MarkdownLinkHandlerContext);
+  const incomplete = href === INCOMPLETE_LINK;
+  return (
+    <a
+      {...props}
+      href={incomplete ? undefined : href}
+      target="_blank"
+      rel="noreferrer"
+      data-streamdown="link"
+      data-incomplete={incomplete}
+      className={cn("wrap-anywhere font-medium text-primary", className)}
+      onClick={(event) => {
+        if (!href || incomplete || !handleLink) return;
+        if (event.button !== 0 || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
+        if (handleLink(href)) event.preventDefault();
+      }}
+    >
+      {children}
+    </a>
+  );
+};
+
 export const markdownComponents: Record<string, ComponentType<any>> = {
+  a: MarkdownLink,
   table: MarkdownTable,
   thead: MarkdownThead,
   tbody: MarkdownTbody,

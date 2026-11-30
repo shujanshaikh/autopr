@@ -189,6 +189,7 @@ function PullList({
 export function PullRequestWorkspace({
   projectId,
   currentPullRequestNumber,
+  openPullRequestNumber,
   onSelectPullRequest,
   onFixChecks,
   fixChecksDisabled,
@@ -196,6 +197,7 @@ export function PullRequestWorkspace({
 }: {
   projectId: string;
   currentPullRequestNumber?: number;
+  openPullRequestNumber?: number;
   onSelectPullRequest?: (number: number | undefined) => void;
   onFixChecks?: (pullRequestNumber: number, checkNames: string[]) => void;
   fixChecksDisabled?: boolean;
@@ -205,7 +207,7 @@ export function PullRequestWorkspace({
   const [filter, setFilter] = useState<Filter>("open");
   const [search, setSearch] = useState("");
   const [searchOpen, setSearchOpen] = useState(false);
-  const [selectedOverride, setSelectedOverride] = useState<number | null>();
+  const [selectedOverride, setSelectedOverride] = useState<number | null | undefined>(openPullRequestNumber);
   const [openReference, setOpenReference] = useState<string>();
   const listQuery = useProjectPullRequests(projectId);
   const pulls = listQuery.data?.pulls ?? EMPTY_PULLS;

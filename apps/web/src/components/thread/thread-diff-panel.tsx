@@ -23,6 +23,8 @@ import { DiffTotals, ThreadDiffEmptyState, ThreadDiffLoadingList, ThreadPanelOve
 import type { DiffPromptContext, ThreadDiffDeepLink } from "#/lib/thread-diff";
 import type { ThreadDiffEntry } from "@autopr/shared/thread-diff";
 
+export type ThreadPullRequestLink = { number: number; requestId: number };
+
 export type ThreadDiffPanelProps = {
   entries: ThreadDiffEntry[];
   open: boolean;
@@ -37,6 +39,7 @@ export type ThreadDiffPanelProps = {
   onFixPullRequestChecks?: (pullRequestNumber: number, checkNames: string[]) => void;
   fixPullRequestChecksDisabled?: boolean;
   deepLink?: ThreadDiffDeepLink;
+  pullRequestLink?: ThreadPullRequestLink;
 };
 
 const MIN_PANEL_WIDTH = 380;
@@ -124,6 +127,7 @@ export function ThreadDiffPanel({
   onFixPullRequestChecks,
   fixPullRequestChecksDisabled,
   deepLink,
+  pullRequestLink,
 }: ThreadDiffPanelProps) {
   const [panelWidth, setPanelWidth] = useState(() => getMaxPanelWidth());
   const [isResizingPanel, setIsResizingPanel] = useState(false);
@@ -131,6 +135,8 @@ export function ThreadDiffPanel({
   const [visibleTabs, setVisibleTabs] = useState<ThreadDiffPanelVisibleTab[]>(() => [OVERVIEW_TAB, DIFF_TAB]);
   const [activeTabId, setActiveTabId] = useState(DIFF_TAB.id);
   const [handledDeepLink, setHandledDeepLink] = useState(deepLink);
+  const [handledPullRequestLink, setHandledPullRequestLink] = useState(pullRequestLink);
+  const [linkedPullRequest, setLinkedPullRequest] = useState(pullRequestLink);
   const [overviewDeepLink, setOverviewDeepLink] = useState<ThreadDiffDeepLink>();
   const [sandboxStatusLoading, setSandboxStatusLoading] = useState(false);
   const [sandboxRuntimeStatus, setSandboxRuntimeStatus] = useState<SandboxRuntimeStatus>();
@@ -154,6 +160,17 @@ export function ThreadDiffPanel({
       ? current
       : [...current, DIFF_TAB]);
     setActiveTabId(DIFF_TAB.id);
+  }
+
+  if (pullRequestLink !== handledPullRequestLink) {
+    setHandledPullRequestLink(pullRequestLink);
+    setLinkedPullRequest(pullRequestLink);
+    if (pullRequestLink) {
+      setVisibleTabs((current) => current.some((tab) => tab.kind === "pull-request")
+        ? current
+        : [...current, { id: "pull-request", kind: "pull-request" }]);
+      setActiveTabId("pull-request");
+    }
   }
 
   const setEntryViewed = useCallback((entryId: string, viewed: boolean) => {
@@ -362,6 +379,7 @@ export function ThreadDiffPanel({
 
   const removePanelTab = useCallback(
     (tabId: string) => {
+      if (tabId === "pull-request") setLinkedPullRequest(undefined);
       setVisibleTabs((current) => {
         const removedIndex = current.findIndex((tab) => tab.id === tabId);
         const next = current.filter((tab) => tab.id !== tabId);
@@ -748,6 +766,8 @@ export function ThreadDiffPanel({
 
         {renderedActiveTab === "pull-request" ? (
           <PullRequestWorkspace
+            key={linkedPullRequest?.requestId ?? "pull-requests"}
+            openPullRequestNumber={linkedPullRequest?.number}
             projectId={projectId}
             currentPullRequestNumber={pullRequestNumber}
             onFixChecks={onFixPullRequestChecks}
