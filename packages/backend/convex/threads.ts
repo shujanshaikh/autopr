@@ -704,6 +704,13 @@ export const updateGeneratedFeatureBranch = mutation({
     if (!featureBranch || featureBranch.length > MAX_BRANCH_LENGTH) {
       throw new ConvexError({ code: "INVALID_FEATURE_BRANCH" });
     }
+    const siblings = await ctx.db
+      .query("threads")
+      .withIndex("by_author_project", (q) => q.eq("authorId", thread.authorId).eq("projectId", thread.projectId))
+      .collect();
+    if (siblings.some((other) => other._id !== thread._id && other.featureBranch?.toLowerCase() === featureBranch.toLowerCase())) {
+      return false;
+    }
     const now = Date.now();
     await ctx.db.patch(thread._id, {
       featureBranch,

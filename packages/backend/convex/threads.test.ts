@@ -16,6 +16,7 @@ import {
   markTaskTurnStartedInternal,
   removeInternal,
   setUnread,
+  updateGeneratedFeatureBranch,
 } from "./threads";
 
 const markTaskStarted = handlerOf(markRunStarted);
@@ -96,6 +97,19 @@ describe("thread creation", () => {
     expect(rows("threads").find((row) => row.threadId === threadId)).toMatchObject({ baseBranch: "release" });
     await expect(handlerOf(create)(ctx, { projectId: "project-1", baseBranch: "x".repeat(500) }))
       .rejects.toMatchObject({ data: { code: "INVALID_BASE_BRANCH" } });
+  });
+});
+
+describe("generated feature branches", () => {
+  it("never gives two threads in a project the same branch", async () => {
+    const { ctx, thread } = await context({ worktreeStatus: "ready", featureBranch: "autopr/new-thread-1" });
+    await ctx.db.insert("threads", { threadId: "thread-2", projectId: "project-1", authorId: "owner", featureBranch: "autopr/align-ui-with-theme" });
+    const rename = (featureBranch: string) =>
+      handlerOf(updateGeneratedFeatureBranch)(ctx, { threadId: "thread-1", expectedBranch: thread().featureBranch, featureBranch });
+
+    expect(await rename("autopr/Align-UI-With-Theme")).toBe(false);
+    expect(await rename("autopr/align-ui-with-theme-2")).toBe(true);
+    expect(thread().featureBranch).toBe("autopr/align-ui-with-theme-2");
   });
 });
 

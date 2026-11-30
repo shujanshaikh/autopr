@@ -47,12 +47,6 @@ function threadBranchSuffix(threadId: string) {
   return safeIdentifier(threadId, "thread").replace(/^thread-/, "").slice(-10) || "thread";
 }
 
-export function threadScopedBranch(branch: string, threadId: string) {
-  const suffix = threadBranchSuffix(threadId);
-  if (branch.endsWith(`-${suffix}`)) return branch;
-  return `${branch.slice(0, MAX_BRANCH_LENGTH - suffix.length - 1).replace(/-+$/g, "")}-${suffix}`;
-}
-
 export function createThreadFeatureBranch(title: string, threadId: string) {
   const slug = safeIdentifier(title, "thread");
   const suffix = threadBranchSuffix(threadId);

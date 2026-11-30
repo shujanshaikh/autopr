@@ -9,7 +9,6 @@ import {
   isTemporaryThreadFeatureBranch,
   readyThreadWorktree,
   resolveThreadBaseBranch,
-  threadScopedBranch,
 } from "@autopr/backend/convex/lib/threadWorktree";
 import { APICallError } from "ai";
 import { Sandboxes, type SandboxRuntimeNotStartedError } from "@autopr/agent/sandbox";
@@ -291,8 +290,7 @@ const generateTitle = Effect.fn("generateThreadTitle")(function* (
   const sandbox = yield* Effect.option(threadSandbox(latestThread));
   if (Option.isNone(sandbox)) return Response.json({ title, updated });
 
-  const generatedBranch = yield* generateBranchName({ ...metadataContext, request: metadataRequest(), message });
-  const preferredBranch = threadScopedBranch(generatedBranch, threadId);
+  const preferredBranch = yield* generateBranchName({ ...metadataContext, request: metadataRequest(), message });
   const branch = yield* Effect.scoped(Effect.gen(function* () {
     yield* threadGitLock(threadId, "rename_branch");
     const currentThread = yield* convex.query(api.threads.get, { threadId });
@@ -304,7 +302,9 @@ const generateTitle = Effect.fn("generateThreadTitle")(function* (
     const githubToken = yield* GithubApp.use((app) => app.repositoryToken(project.repoOwner, project.repoName));
     yield* convex.mutation(api.threads.reserveThreadSandbox, { threadId, sandboxId: sandbox.value.sandboxId });
     const repo = yield* openSandboxRepo({ ...sandbox.value, path: workspace.worktreePath });
-    const renamed = yield* renameBranch(repo, { expectedBranch: workspace.featureBranch, preferredBranch, githubToken });
+    const projectThreads = yield* convex.query(api.threads.listByProject, { projectId: project.projectId });
+    const takenBranches = projectThreads.flatMap((other) => other.threadId !== threadId && other.featureBranch ? [other.featureBranch] : []);
+    const renamed = yield* renameBranch(repo, { expectedBranch: workspace.featureBranch, preferredBranch, githubToken, takenBranches });
     const persisted = yield* convex.mutation(api.threads.updateGeneratedFeatureBranch, {
       threadId,
       expectedBranch: workspace.featureBranch,
