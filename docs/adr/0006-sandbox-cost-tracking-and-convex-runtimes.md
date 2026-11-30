@@ -22,7 +22,7 @@ Autopr runs Effect services inside Convex's V8 isolate runtime, Convex's `"use n
 
 ### 3. Project and thread settings defaults
 - **Copy-on-create project agent settings:** Changing project defaults affects only new threads, keeping in-progress threads stable (`packages/backend/convex/projects.ts`).
-- **Graceful Labs & legacy thread compatibility:** Disabling the Labs demo-recording experiment makes `projectDemoDefault` return `false` without blocking new threads; legacy threads with `computerUseEnabled === undefined` retain computer use (`packages/backend/convex/lib/userSettings.ts`). Importing a PR thread skips demo recording rather than failing when computer use is disabled (`packages/backend/convex/threads.ts`).
+- **Graceful Labs & legacy thread compatibility:** Disabling the Labs demo-recording experiment makes `projectDemoDefault` return `false` without blocking new threads (`packages/backend/convex/lib/userSettings.ts`). Importing a PR thread skips demo recording rather than failing when Labs access is off (`packages/backend/convex/threads.ts`). The stored `computerUseEnabled` setting is ignored: computer use is per turn, granted only when the latest user message asks for it or the thread records a demo (`packages/agent/src/computer-use-policy.ts`).
 
 ## Consequences
 

@@ -24,7 +24,7 @@ export async function insertNewThread(ctx: MutationCtx, authorId: string, projec
   const agentSettings = project.agentSettings ?? DEFAULT_PROJECT_SETTINGS;
   const demoEnabled = args.demoEnabled
     ?? projectDemoDefault(agentSettings, await getUserSettingsForAuthor(ctx, authorId));
-  if (demoEnabled) await requireDemoAllowed(ctx, authorId, agentSettings.computerUseEnabled);
+  if (demoEnabled) await requireDemoAllowed(ctx, authorId);
 
   const now = Date.now();
   const threadId = crypto.randomUUID();

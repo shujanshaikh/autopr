@@ -61,7 +61,6 @@ const agentChatClientDataSchema = z.object({
   repoBranch: z.string().min(1).optional(),
   persistenceToken: z.string().min(1),
   demoEnabled: z.boolean().optional(),
-  computerUseEnabled: z.boolean().optional(),
   subAgentsEnabled: z.boolean().optional(),
   pullRequestCi: z.object({
     number: z.number(),

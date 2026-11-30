@@ -10,7 +10,7 @@ export {
   type DriveUpsert,
   type MountedDrive,
 } from "./drive";
-export { computerUsePolicy, type ComputerUsePolicy } from "./computer-use-policy";
+export { computerUsePolicy, mentionsComputerUse, type ComputerUsePolicy } from "./computer-use-policy";
 export { AgentLayer } from "./layer";
 export { ProjectInstructionsError } from "./project-instructions";
 export {

@@ -24,8 +24,7 @@ export function projectDemoDefault(settings: ProjectSettings, userSettings: User
   return settings.demoEnabled && userSettings.demoRecordingExperimentEnabled;
 }
 
-export async function requireDemoAllowed(ctx: UserSettingsCtx, authorId: string, computerUseEnabled: boolean | undefined) {
-  if (computerUseEnabled === false) throw new ConvexError({ code: "COMPUTER_USE_DISABLED" });
+export async function requireDemoAllowed(ctx: UserSettingsCtx, authorId: string) {
   if (!(await getUserSettingsForAuthor(ctx, authorId)).demoRecordingExperimentEnabled) {
     throw new ConvexError({ code: "DEMO_RECORDING_EXPERIMENT_DISABLED" });
   }

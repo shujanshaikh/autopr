@@ -989,7 +989,7 @@ export function ThreadScreen({ navigation, route }: Props) {
                     });
                   },
                 },
-                ...(userSettings?.demoRecordingExperimentEnabled && thread?.agentSettings?.computerUseEnabled !== false ? [{
+                ...(userSettings?.demoRecordingExperimentEnabled ? [{
                   key: "demo",
                   title: thread?.demoEnabled ? "Disable demo recording" : "Enable demo recording",
                   subtitle: thread?.demoEnabled

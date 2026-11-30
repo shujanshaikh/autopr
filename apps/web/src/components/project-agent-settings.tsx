@@ -84,7 +84,7 @@ export function ProjectAgentSettingsForm({ settings, models, scorecards, demoAva
   return (
     <form className="flex min-h-0 flex-1 flex-col" onSubmit={(event) => {
       event.preventDefault();
-      void save({ ...draft, demoEnabled: draft.demoEnabled && draft.computerUseEnabled && demoAvailable });
+      void save({ ...draft, demoEnabled: draft.demoEnabled && demoAvailable });
     }}>
       <div className="minimal-scrollbar min-h-0 flex-1 space-y-6 overflow-y-auto px-5 py-5">
         <SettingsSection title="Model">
@@ -94,15 +94,12 @@ export function ProjectAgentSettingsForm({ settings, models, scorecards, demoAva
             onChange={(model) => setDraft({ ...draft, model })} />
         </SettingsSection>
         <SettingsSection title="Agent">
-          <SettingToggle label="Computer use" description="Let the agent control the browser and desktop."
-            checked={draft.computerUseEnabled} disabled={saving}
-            onChange={(computerUseEnabled) => setDraft({ ...draft, computerUseEnabled, demoEnabled: computerUseEnabled && draft.demoEnabled })} />
           <SettingToggle label="Subagents" description="Let the agent delegate work to additional agents."
             checked={draft.subAgentsEnabled} disabled={saving} onChange={(subAgentsEnabled) => setDraft({ ...draft, subAgentsEnabled })} />
           <SettingToggle label="Demo recording"
-            description={!draft.computerUseEnabled ? "Requires computer use." : !demoAvailable ? "Enable demo recording in Settings → Labs first." : "Record a demo of the agent's work."}
-            disabled={saving || !draft.computerUseEnabled || !demoAvailable}
-            checked={draft.demoEnabled && draft.computerUseEnabled && demoAvailable}
+            description={demoAvailable ? "Record a demo of the agent's work." : "Enable demo recording in Settings → Labs first."}
+            disabled={saving || !demoAvailable}
+            checked={draft.demoEnabled && demoAvailable}
             onChange={(demoEnabled) => setDraft({ ...draft, demoEnabled })} />
         </SettingsSection>
         {error && <p role="alert" className="text-xs text-destructive">{error}</p>}

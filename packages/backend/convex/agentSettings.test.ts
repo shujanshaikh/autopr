@@ -13,7 +13,7 @@ const setModel = handlerOf(setAgentModelSelection);
 
 const settings: ProjectSettings = {
   model: { provider: "openai-codex", modelId: "gpt-5.6-sol", reasoningEffort: "max" },
-  computerUseEnabled: false, subAgentsEnabled: false, demoEnabled: false,
+  subAgentsEnabled: false, demoEnabled: false,
 };
 
 function context(agentSettings?: ProjectSettings, options: { labs?: boolean; signedInAs?: string } = {}) {
@@ -124,23 +124,27 @@ describe("project agent settings", () => {
     expect(project().agentSettings).toBeUndefined();
   });
 
-  it("rejects unsupported reasoning and recording without computer use or Labs access", async () => {
+  it("rejects unsupported reasoning and recording without Labs access", async () => {
     const { ctx, project, threads } = context(settings);
     await expect(update(ctx, { projectId: "project-1", settings: {
       ...settings, model: { provider: "xai", modelId: "grok-4.3", reasoningEffort: "ultra" },
     } })).rejects.toThrow("INVALID_REASONING_EFFORT");
-    await expect(update(ctx, { projectId: "project-1", settings: { ...settings, demoEnabled: true } })).rejects.toThrow("COMPUTER_USE_DISABLED");
-    await expect(update(ctx, { projectId: "project-1", settings: {
-      ...settings, computerUseEnabled: true, demoEnabled: true,
-    } })).rejects.toThrow("DEMO_RECORDING_EXPERIMENT_DISABLED");
+    await expect(update(ctx, { projectId: "project-1", settings: { ...settings, demoEnabled: true } })).rejects.toThrow("DEMO_RECORDING_EXPERIMENT_DISABLED");
     expect(project().agentSettings).toEqual(settings);
     const threadId = await createThread(ctx, { projectId: "project-1" });
-    await expect(setDemo(ctx, { threadId, demoEnabled: true })).rejects.toThrow("COMPUTER_USE_DISABLED");
+    await expect(setDemo(ctx, { threadId, demoEnabled: true })).rejects.toThrow("DEMO_RECORDING_EXPERIMENT_DISABLED");
     expect(threads()[0]?.demoEnabled).toBe(false);
   });
 
+  it("records a demo for legacy projects that turned computer use off", async () => {
+    const { ctx, threads } = context({ ...settings, computerUseEnabled: false }, { labs: true });
+    const threadId = await createThread(ctx, { projectId: "project-1" });
+    await setDemo(ctx, { threadId, demoEnabled: true });
+    expect(threads()[0]?.demoEnabled).toBe(true);
+  });
+
   it("records demos by default only while the author has Labs access", async () => {
-    const recording = { ...settings, computerUseEnabled: true, demoEnabled: true };
+    const recording = { ...settings, demoEnabled: true };
     const withLabs = context(recording, { labs: true });
     await createThread(withLabs.ctx, { projectId: "project-1" });
     expect(withLabs.threads()[0]?.demoEnabled).toBe(true);

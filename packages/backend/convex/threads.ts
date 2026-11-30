@@ -244,7 +244,7 @@ export const createFromGithubPullRequest = mutation({
       agentProvider: projectModel?.provider,
       agentModel: projectModel?.modelId,
       agentReasoningEffort: usesProjectModel ? agentSettings.model?.reasoningEffort : undefined,
-      demoEnabled: agentSettings.computerUseEnabled && projectDemoDefault(agentSettings, userSettings),
+      demoEnabled: projectDemoDefault(agentSettings, userSettings),
       workspaceMode: "worktree",
       baseBranch: args.pullRequest.base.branch,
       featureBranch: githubPullRequestLocalBranch(args.pullRequest.number, args.pullRequest.head.sha),
@@ -1254,7 +1254,7 @@ export const setDemoEnabled = mutation({
   handler: async (ctx, args) => {
     const thread = await requireOwnedThread(ctx, args.threadId);
 
-    if (args.demoEnabled) await requireDemoAllowed(ctx, thread.authorId, thread.agentSettings?.computerUseEnabled);
+    if (args.demoEnabled) await requireDemoAllowed(ctx, thread.authorId);
 
     await ctx.db.patch(thread._id, {
       demoEnabled: args.demoEnabled,

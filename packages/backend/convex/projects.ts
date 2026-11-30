@@ -434,7 +434,7 @@ export const updateAgentSettings = mutation({
     if (model?.reasoningEffort && !getProjectReasoningEfforts(model).includes(model.reasoningEffort)) {
       throw new ConvexError({ code: "INVALID_REASONING_EFFORT" });
     }
-    if (settings?.demoEnabled) await requireDemoAllowed(ctx, authorId, settings.computerUseEnabled);
+    if (settings?.demoEnabled) await requireDemoAllowed(ctx, authorId);
     await ctx.db.patch(project._id, { agentSettings: settings ?? undefined, updatedAt: Date.now() });
     return null;
   },

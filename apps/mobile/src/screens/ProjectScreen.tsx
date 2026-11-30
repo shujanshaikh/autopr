@@ -119,7 +119,7 @@ export function ProjectScreen({ navigation, route }: Props) {
   const [prompt, setPrompt] = useState("");
   const [pendingImages, setPendingImages] = useState<PendingImage[]>([]);
   const [demoChoice, setDemoEnabled] = useState<boolean>();
-  const demoEnabled = project?.agentSettings?.computerUseEnabled !== false && (demoChoice ?? project?.agentSettings?.demoEnabled ?? false);
+  const demoEnabled = demoChoice ?? project?.agentSettings?.demoEnabled ?? false;
   const [modelMenuAnchor, setModelMenuAnchor] = useState<MenuAnchor | null>(null);
   const [reasoningMenuAnchor, setReasoningMenuAnchor] = useState<MenuAnchor | null>(null);
   const [threadMenuTarget, setThreadMenuTarget] = useState<{
@@ -320,7 +320,7 @@ export function ProjectScreen({ navigation, route }: Props) {
               <Text numberOfLines={1} style={[styles.taskOptionText, { color: theme.muted }]}>{branch}</Text>
               <ChevronDown color={theme.faint} size={12} />
             </Pressable>
-            {userSettings?.demoRecordingExperimentEnabled && project.agentSettings?.computerUseEnabled !== false ? (
+            {userSettings?.demoRecordingExperimentEnabled ? (
               <Pressable
                 accessibilityRole="switch"
                 accessibilityState={{ checked: demoEnabled }}
