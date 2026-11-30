@@ -157,7 +157,7 @@ export const startThreadAgentTurn = Effect.fn("startThreadAgentTurn")(function* 
     ], { concurrency: "unbounded" });
   }).pipe(Effect.onError(() => Fiber.join(issuingModel).pipe(
     Effect.flatMap((issued) => issued._tag === "Success" ? revokeAgentModelGrant(issued.success) : Effect.void),
-    Effect.catch((error) => Effect.logError("Could not revoke the agent model grant", error)),
+    Effect.catchCause((cause) => Effect.logError("Could not revoke the agent model grant", cause)),
   )));
 
   const model = yield* Fiber.join(issuingModel);

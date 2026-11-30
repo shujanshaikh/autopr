@@ -133,8 +133,8 @@ const streamAgentTurn = Effect.fn("streamAgentTurn")(function* ({ messages, opti
         identity: { projectId: options.projectId, threadId: options.threadId, name: options.pilot.name },
       }
     : undefined;
-  const [, github, latestBase] = yield* Effect.all([
-    convex.action(api.threads.markTaskTurnStartedFromAgent, { ...grantArgs(options), runId, sandboxId: options.sandboxId }),
+  yield* convex.action(api.threads.markTaskTurnStartedFromAgent, { ...grantArgs(options), runId, sandboxId: options.sandboxId });
+  const [github, latestBase] = yield* Effect.all([
     options.sandboxId
       ? Effect.map(signInForTurn({ sandboxId: options.sandboxId, holder: runId, userId: options.model.credentialsGrantContext.userId }), githubTurnContext)
       : Effect.succeed(undefined),
