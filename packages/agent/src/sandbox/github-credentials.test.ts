@@ -98,6 +98,23 @@ describe("sandbox GitHub sign-in", () => {
     expect(readFileSync(join(machine.home, ".config/gh/hosts.yml"), "utf8")).toBe("github.com:\n    oauth_token: mine\n");
   });
 
+  it("restores the machine's own GitHub credential helper afterwards, and leaves it alone when nothing was installed", async () => {
+    const machine = localMachine();
+    const own = "!f() { echo username=me; echo password=machine-own; }; f";
+    spawnSync("git", ["config", "--global", "--add", "credential.https://github.com.helper", own], { env: { PATH: process.env.PATH, HOME: machine.home } });
+
+    await Effect.runPromise(removeGithubCredentials(machine.session, "never-signed-in"));
+    expect(machine.password("https://github.com/acme/widget.git")).toBe("machine-own");
+
+    await Effect.runPromise(installGithubCredentials(machine.session, "run-1", credentials));
+    await Effect.runPromise(installGithubCredentials(machine.session, "run-1", credentials));
+    expect(machine.password("https://github.com/acme/widget.git")).toBe("ghu_turn_token");
+
+    await Effect.runPromise(removeGithubCredentials(machine.session, "run-1"));
+    expect(machine.helpers()).toBe(`${own}\n`);
+    expect(machine.password("https://github.com/acme/widget.git")).toBe("machine-own");
+  });
+
   it("keeps a new turn's login when the previous turn releases the machine while it signs in", async () => {
     const machine = localMachine();
     await Effect.runPromise(installGithubCredentials(machine.session, "old-run", credentials));

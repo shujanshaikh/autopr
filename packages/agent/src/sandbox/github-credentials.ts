@@ -17,6 +17,7 @@ const GH_HOSTS_FILE = `${GH_DIR}/hosts.yml`;
 const GH_BACKUP_FILE = `${GH_DIR}/hosts.yml.autopr-backup`;
 const GH_MARKER = "# autopr-turn-login";
 const HELPER_KEY = "credential.https://github.com.helper";
+const HELPER_BACKUP_FILE = `${SANDBOX_HOME}/.autopr/github-helpers.backup`;
 const STALE_HOLDER_MINUTES = 8 * 60;
 
 export interface SandboxGithubCredentials {
@@ -54,12 +55,20 @@ const locked = (script: string[]) => [
   ...script,
 ].join("\n");
 const ours = `head -n 1 ${shellQuote(GH_HOSTS_FILE)} 2>/dev/null | grep -qx ${shellQuote(GH_MARKER)}`;
+const helperInstalled = `git config --global --get-all ${shellQuote(HELPER_KEY)} 2>/dev/null | grep -qxF ${shellQuote(HELPER_FILE)}`;
+const restoreHelpers = [
+  `if ${helperInstalled}; then`,
+  `  git config --global --unset-all ${shellQuote(HELPER_KEY)} 2>/dev/null || true`,
+  `  if [ -f ${shellQuote(HELPER_BACKUP_FILE)} ]; then while IFS= read -r helper; do git config --global --add ${shellQuote(HELPER_KEY)} "$helper"; done < ${shellQuote(HELPER_BACKUP_FILE)}; fi`,
+  "fi",
+  `rm -f ${shellQuote(HELPER_BACKUP_FILE)}`,
+].join("\n");
 
 export const removeGithubCredentialsScript = (holder: string) => locked([
   `rm -f ${shellQuote(holderFile(holder))}`,
   `find ${shellQuote(HOLDERS_DIR)} -type f -mmin +${STALE_HOLDER_MINUTES} -delete 2>/dev/null`,
   `if [ -n "$(ls -A ${shellQuote(HOLDERS_DIR)} 2>/dev/null)" ]; then exit 0; fi`,
-  `git config --global --unset-all ${shellQuote(HELPER_KEY)} 2>/dev/null || true`,
+  restoreHelpers,
   `if ${ours}; then rm -f ${shellQuote(GH_HOSTS_FILE)}; fi`,
   `if [ -e ${shellQuote(GH_BACKUP_FILE)} ] && [ ! -e ${shellQuote(GH_HOSTS_FILE)} ]; then mv -f ${shellQuote(GH_BACKUP_FILE)} ${shellQuote(GH_HOSTS_FILE)}; fi`,
   `rm -rf ${shellQuote(GITHUB_DIR)}`,
@@ -98,6 +107,7 @@ export const installGithubCredentials = Effect.fnUntraced(function* (
       `if [ -e ${shellQuote(GH_HOSTS_FILE)} ] && ! ${ours} && [ ! -e ${shellQuote(GH_BACKUP_FILE)} ]; then mv -f ${shellQuote(GH_HOSTS_FILE)} ${shellQuote(GH_BACKUP_FILE)}; fi`,
       `mv -f ${shellQuote(`${staged}/hosts.yml`)} ${shellQuote(GH_HOSTS_FILE)}`,
       `rm -rf ${shellQuote(staged)}`,
+      `if ! ${helperInstalled} && [ ! -e ${shellQuote(HELPER_BACKUP_FILE)} ]; then git config --global --get-all ${shellQuote(HELPER_KEY)} > ${shellQuote(HELPER_BACKUP_FILE)} 2>/dev/null || true; fi`,
       `git config --global --unset-all ${shellQuote(HELPER_KEY)} 2>/dev/null || true`,
       `git config --global --add ${shellQuote(HELPER_KEY)} ''`,
       `git config --global --add ${shellQuote(HELPER_KEY)} ${shellQuote(HELPER_FILE)}`,
