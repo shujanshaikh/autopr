@@ -25,7 +25,6 @@ export interface AssistantUsageMetadata {
   steps: {
     parent: number;
     subAgent: number;
-    planner: number;
   };
   tools: AssistantToolUsageMetadata;
   run: {
@@ -49,7 +48,6 @@ export type AssistantUsageStep = {
 };
 
 export type AssistantUsageSource = {
-  role: "subAgent" | "planner";
   modelId: string;
   step: AssistantUsageStep;
 };
@@ -135,8 +133,7 @@ export function createAssistantUsageMetadata(
       : emptyTokenUsage(),
     steps: {
       parent: steps.length,
-      subAgent: additionalUsageSteps.filter((source) => source.role === "subAgent").length,
-      planner: additionalUsageSteps.filter((source) => source.role === "planner").length,
+      subAgent: additionalUsageSteps.length,
     },
     tools: countToolUsage([...steps, ...additionalUsageSteps.map((source) => source.step)]),
     run: {
@@ -159,7 +156,6 @@ export function usageLogAttributes(metadata: AssistantUsageMetadata) {
     costTotal: usage.cost.total,
     parentSteps: metadata.steps.parent,
     subAgentSteps: metadata.steps.subAgent,
-    plannerSteps: metadata.steps.planner,
     contextInputTokens: metadata.contextUsage.inputTokens,
     durationSeconds: metadata.run.durationSeconds,
     tools: JSON.stringify(metadata.tools),

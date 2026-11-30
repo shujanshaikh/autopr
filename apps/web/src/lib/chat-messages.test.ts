@@ -352,6 +352,37 @@ describe("chat message persistence helpers", () => {
     expect(JSON.stringify(messages)).toContain("OK exit=0 0.1s\\noutput:\\n/repo");
   });
 
+  it("leaves out plan parts saved while turns were planned", async () => {
+    const replayed = await convertToModelMessages([
+      { role: "user" as const, parts: [{ type: "text" as const, text: "Add retries" }] },
+      sanitizeMessageForModelConversion({
+        id: "assistant-1",
+        role: "assistant",
+        parts: [
+          {
+            type: "dynamic-tool", toolName: "plan", toolCallId: "plan-1", state: "output-available",
+            input: { goal: "Retry fetches" }, output: { content: "**Goal:** Retry fetches", details: {} },
+          },
+          { type: "step-start" },
+          { type: "text", text: "Done.", state: "done" },
+        ],
+      }),
+      sanitizeMessageForModelConversion({
+        id: "assistant-2",
+        role: "assistant",
+        parts: [{
+          type: "dynamic-tool", toolName: "plan", toolCallId: "plan-2", state: "output-available",
+          input: { goal: "Stopped early" }, output: { content: "**Goal:** Stopped early", details: {} },
+        }],
+      }),
+    ]);
+
+    expect(replayed).toEqual([
+      { role: "user", content: [{ type: "text", text: "Add retries" }] },
+      { role: "assistant", content: [{ type: "text", text: "Done." }] },
+    ]);
+  });
+
   it("keeps reasoning provider metadata so the next turn can replay it", async () => {
     const reasoningOptions = {
       openai: { itemId: "rs_1", reasoningEncryptedContent: "encrypted" },

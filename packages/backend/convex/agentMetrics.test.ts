@@ -64,7 +64,7 @@ describe("agent run metrics", () => {
 
   it("records one row per role run from the agent grant, once per assistant message", async () => {
     const { rows, persist } = context();
-    const metrics = [metric(), metric({ role: "planner", fileEdits: 0 })];
+    const metrics = [metric(), metric({ role: "subAgent", fileEdits: 0 })];
     await persist(0, metrics);
     await persist(0, metrics);
     await persist(1, metrics, false);
@@ -72,18 +72,17 @@ describe("agent run metrics", () => {
     expect(rows("agentRunMetrics")[0]).toMatchObject({ userId: "owner", projectId: "project-1", threadId: "thread-1", assistantMessageId: "assistant-0", role: "builder" });
   });
 
-  it("scores each role from the user's own runs and reads fix-loop outcomes from the thread", async () => {
+  it("scores the builder from the user's own runs and reads fix-loop outcomes from the thread", async () => {
     const { ctx, persist } = context();
     for (let index = 0; index < 5; index += 1) await persist(index, [metric(index < 2 ? { ciFix: failingHead } : {})]);
-    await persist(5, [metric({ role: "planner", modelId: "grok-4.3", provider: "xai" })]);
+    await persist(5, [metric({ role: "subAgent", modelId: "grok-4.3", provider: "xai" })]);
     vi.setSystemTime(2_000);
     await recordCi(ctx, { projectId: "project-1", number: 7, checks: checks(0) });
 
-    const result = await load(ctx, {}) as { planner: RoleScorecard; builder: RoleScorecard };
+    const result = await load(ctx, {}) as { builder: RoleScorecard };
     expect(result.builder.recommended).toEqual({ provider: "openai-codex", modelId: "gpt-5.5" });
+    expect(result.builder.models).toHaveLength(1);
     expect(result.builder.models[0]).toMatchObject({ samples: 5, fixLoops: 1, convergedFixLoops: 1, readsPerEdit: 2 });
-    expect(result.planner.recommended).toBeUndefined();
-    expect(result.planner.models[0]).toMatchObject({ modelId: "grok-4.3", samples: 1, eligible: false });
   });
 
   it("keeps the GitHub-verified CI result when git status refreshes, stale or empty", async () => {

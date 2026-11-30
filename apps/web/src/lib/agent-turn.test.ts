@@ -1,7 +1,5 @@
 import { it } from "@effect/vitest";
-import { jsonSchema, tool, type ToolSet } from "ai";
-import { MockLanguageModelV3, simulateReadableStream } from "ai/test";
-import { Effect, Option } from "effect";
+import { Effect } from "effect";
 import { beforeEach, describe, expect, vi } from "vite-plus/test";
 
 import type { SandboxSubAgentOptions } from "@autopr/agent";
@@ -15,7 +13,7 @@ vi.mock("@autopr/agent", async (original) => ({
 
 import { SubAgentError } from "@autopr/agent";
 
-import { makeAgentTurnTools, runPlanner, type AgentTurnContext } from "./agent-turn";
+import { makeAgentTurnTools, type AgentTurnContext } from "./agent-turn";
 
 const context: AgentTurnContext = {
   projectId: "project-1",
@@ -68,54 +66,4 @@ describe("makeAgentTurnTools", () => {
     yield* makeAgentTurnTools({ ...context, computerUseEnabled: false, subAgentsEnabled: false });
     expect(builtSettings()).toMatchObject({ computer: false, subAgent: false });
   })));
-});
-
-describe("runPlanner", () => {
-  const sandboxTool = tool({ inputSchema: jsonSchema<Record<string, never>>({ type: "object" }), execute: async () => "ok" });
-  const sandboxTools: ToolSet = { run: sandboxTool, read_file: sandboxTool, write_file: sandboxTool, edit_file: sandboxTool };
-  const usage = {
-    inputTokens: { total: 10, noCache: 10, cacheRead: 0, cacheWrite: 0 },
-    outputTokens: { total: 1, text: 1, reasoning: 0 },
-  };
-
-  function plannerModel(submission: unknown) {
-    return new MockLanguageModelV3({
-      doStream: async () => {
-        if (submission instanceof Error) throw submission;
-        return {
-          stream: simulateReadableStream({
-            chunks: [
-              { type: "stream-start" as const, warnings: [] },
-              { type: "tool-call" as const, toolCallId: "call-1", toolName: "submit_plan", input: JSON.stringify(submission) },
-              { type: "finish" as const, finishReason: { unified: "tool-calls" as const, raw: "tool_calls" }, usage },
-            ],
-          }),
-        };
-      },
-    });
-  }
-
-  const plan = (model: MockLanguageModelV3, onUsageStep = vi.fn()) => runPlanner({
-    sandboxTools,
-    messages: [{ role: "user", content: "Add retries to the fetch client" }],
-    model,
-    selectedModel: context.model,
-    onUsageStep,
-  });
-
-  it.effect("plans with read-only tools and returns the submitted spec", () => Effect.gen(function* () {
-    const model = plannerModel({ needed: true, goal: "Retry fetches", steps: ["Wrap fetch"], checks: ["pnpm test"] });
-    const onUsageStep = vi.fn();
-    const result = yield* plan(model, onUsageStep);
-
-    expect(Option.getOrThrow(result)).toEqual({ goal: "Retry fetches", assumptions: [], files: [], steps: ["Wrap fetch"], checks: ["pnpm test"] });
-    expect(model.doStreamCalls).toHaveLength(1);
-    expect(model.doStreamCalls[0]?.tools?.map((definition) => definition.name)).toEqual(["run", "read_file", "submit_plan"]);
-    expect(onUsageStep).toHaveBeenCalledTimes(1);
-  }));
-
-  it.effect("returns no plan when none is needed or the planner fails", () => Effect.gen(function* () {
-    expect(yield* plan(plannerModel({ needed: false }))).toEqual(Option.none());
-    expect(yield* plan(plannerModel(new Error("rate limited")))).toEqual(Option.none());
-  }));
 });

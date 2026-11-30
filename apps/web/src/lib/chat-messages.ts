@@ -5,13 +5,12 @@ import {
 } from "@autopr/shared/agent-contract";
 import { hasFinalToolState } from "@autopr/shared/assistant-parts";
 import { isSandboxSdkToolName } from "@autopr/shared/sandbox-tool-parts";
-import { isContentDetailsOutput } from "@autopr/shared/tool-parts";
+import { isContentDetailsOutput, PLAN_TOOL_NAME } from "@autopr/shared/tool-parts";
 import type { Doc } from "@autopr/backend/convex/_generated/dataModel";
 import { getToolName, isToolUIPart, type ModelMessage, type UIMessage } from "ai";
 
 import { Option, Predicate, Schema } from "effect";
 import { compactAssistantPartsForModel } from "./agent-message-compaction";
-import { replayAgentPlanParts } from "./agent-plan";
 
 export type StoredMessageRow = Pick<
   Doc<"messages">,
@@ -240,7 +239,8 @@ export function sanitizeMessageForModelConversion(message: UIMessage): UIMessage
 
   return {
     ...message,
-    parts: replayAgentPlanParts(compactAssistantPartsForModel(sanitizeStoppedAssistantParts(message.parts))),
+    parts: compactAssistantPartsForModel(sanitizeStoppedAssistantParts(message.parts))
+      .filter((part) => part.type !== "dynamic-tool" || part.toolName !== PLAN_TOOL_NAME),
   };
 }
 

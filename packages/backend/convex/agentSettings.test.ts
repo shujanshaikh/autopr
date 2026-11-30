@@ -41,15 +41,8 @@ describe("project agent settings", () => {
   it("saves a legacy Ultra choice as Max so old settings stay editable", async () => {
     const { ctx, project } = context();
     const ultra = { provider: "openai-codex" as const, modelId: "gpt-5.6-sol", reasoningEffort: "ultra" as const };
-    await update(ctx, { projectId: "project-1", settings: { ...settings, model: ultra, planningModel: ultra } });
-    expect(project().agentSettings).toEqual({ ...settings, planningModel: settings.model });
-  });
-
-  it("persists a separate planning model", async () => {
-    const { ctx, project } = context();
-    const withPlanning = { ...settings, planningModel: { provider: "xai" as const, modelId: "grok-4.3" } };
-    await update(ctx, { projectId: "project-1", settings: withPlanning });
-    expect(project().agentSettings).toEqual(withPlanning);
+    await update(ctx, { projectId: "project-1", settings: { ...settings, model: ultra } });
+    expect(project().agentSettings).toEqual(settings);
   });
 
   it("copies project defaults into new threads and preserves existing threads after settings change", async () => {
@@ -136,12 +129,6 @@ describe("project agent settings", () => {
     await expect(update(ctx, { projectId: "project-1", settings: {
       ...settings, model: { provider: "xai", modelId: "grok-4.3", reasoningEffort: "ultra" },
     } })).rejects.toThrow("INVALID_REASONING_EFFORT");
-    await expect(update(ctx, { projectId: "project-1", settings: {
-      ...settings, planningModel: { provider: "xai", modelId: "grok-4.3", reasoningEffort: "ultra" },
-    } })).rejects.toThrow("INVALID_REASONING_EFFORT");
-    await expect(update(ctx, { projectId: "project-1", settings: {
-      ...settings, planningModel: { provider: "xai", modelId: " " },
-    } })).rejects.toThrow("INVALID_AGENT_MODEL_SELECTION");
     await expect(update(ctx, { projectId: "project-1", settings: { ...settings, demoEnabled: true } })).rejects.toThrow("COMPUTER_USE_DISABLED");
     await expect(update(ctx, { projectId: "project-1", settings: {
       ...settings, computerUseEnabled: true, demoEnabled: true,
