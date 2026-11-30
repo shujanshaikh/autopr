@@ -10,6 +10,7 @@ import { isNotFoundToolText, isOutputReplayName } from "@autopr/shared/sandbox-t
 import type { SandboxSession, SandboxSessionOptions } from "../sandbox/handle";
 import { Sandboxes } from "../sandbox/sandboxes";
 import { makeComputerTool, type ComputerToolOptions } from "./computer";
+import { type CrewPort, makeCrewTools } from "./crew";
 import {
   makeSubAgentTool,
   READ_SUB_AGENT_TOOLS,
@@ -26,6 +27,7 @@ export interface SandboxSubAgentOptions {
 export interface SandboxToolsSettings {
   computer?: false | ComputerToolOptions;
   subAgent?: false | SandboxSubAgentOptions;
+  crew?: CrewPort;
 }
 
 const OUTPUT_BYTES = 50 * 1_024;
@@ -165,7 +167,7 @@ export const makeSandboxTools = Effect.fn("makeSandboxTools")(function* (
       settings.computer,
     );
   }
-  return tools;
+  return settings.crew ? { ...tools, ...yield* makeCrewTools(settings.crew) } : tools;
 });
 
 export type { AgentToolName } from "@autopr/shared/agent-contract";

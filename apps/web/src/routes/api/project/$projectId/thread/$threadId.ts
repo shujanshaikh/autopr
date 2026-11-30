@@ -30,6 +30,7 @@ import {
 } from "#/lib/api-route-server";
 import { findDemoRecordingMetadataInParts, type StoredMessageRow } from "#/lib/chat-messages";
 import { triggerAutopilotForPullRequest } from "#/lib/autopilot-trigger";
+import { triggerPilotWake } from "#/lib/pilot-trigger";
 import { ConvexServer } from "#/lib/convex-server";
 import { TextGenerationError } from "#/lib/generate-codex-text";
 import { generateBranchName, generateThreadTitle } from "#/lib/generated-git-metadata";
@@ -50,6 +51,7 @@ const ThreadAction = Schema.Union([
   }),
   Schema.Struct({ action: Schema.Literal("regenerate_title") }),
   Schema.Struct({ action: Schema.Literal("set_autopilot"), enabled: Schema.Boolean }),
+  Schema.Struct({ action: Schema.Literal("set_pilot_archived"), archived: Schema.Boolean }),
   Schema.Struct({
     action: Schema.Literals(threadGitActions.filter(
       (action): action is Exclude<ThreadGitAction, "view_pr"> => action !== "view_pr",
@@ -359,6 +361,21 @@ const act = Effect.fn("threadAction")(function* (request: Request, params: Threa
       );
     }
     return Response.json({ enabled: input.enabled });
+  }
+
+  if (input.action === "set_pilot_archived") {
+    const { thread } = yield* loadThread(params);
+    yield* ConvexServer.use((convex) =>
+      convex.mutation(api.pilots.setArchived, { threadId: params.threadId, archived: input.archived })).pipe(
+      orApiError({ status: 409, code: "PILOT_UPDATE_FAILED", message: "Could not update the Pilot." }),
+    );
+    if (!input.archived && thread.pilot) {
+      const wake = { pilotThreadId: thread.threadId, authorId: thread.authorId, organizationId: thread.pilot.organizationId };
+      yield* Effect.tryPromise(() => triggerPilotWake(wake)).pipe(
+        Effect.catchCause((cause) => Effect.logWarning("Could not wake the unarchived Pilot", cause)),
+      );
+    }
+    return Response.json({ archived: input.archived });
   }
 
   const context = yield* Effect.gen(function* () {

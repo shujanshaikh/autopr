@@ -14,7 +14,7 @@ export interface AgentDriveGrant {
 
 export interface AgentTurnDrive {
   readonly load: Effect.Effect<DriveMount, unknown>;
-  readonly save: (drive: MountedDrive) => Effect.Effect<void>;
+  readonly save: (drive: MountedDrive) => Effect.Effect<boolean>;
   readonly recordSkills: (skills: ReadonlyArray<Skill>) => Effect.Effect<void>;
 }
 
@@ -38,6 +38,7 @@ export const makeAgentTurnDrive = Effect.fn("makeAgentTurnDrive")(function* (gra
       root: driveSandboxRoot(grant.threadId),
       usedBytes: mount.usedBytes,
       quotaBytes: mount.quotaBytes,
+      ...(mount.pilotRole ? { pilotRole: mount.pilotRole } : {}),
       files: mount.files.map((file) => ({
         scope: file.scope,
         path: file.path,
@@ -53,14 +54,14 @@ export const makeAgentTurnDrive = Effect.fn("makeAgentTurnDrive")(function* (gra
     })),
     save: (mounted) => Effect.gen(function* () {
       const { upserts, deletes } = yield* mounted.changes;
-      if (upserts.length === 0 && deletes.length === 0) return;
+      if (upserts.length === 0 && deletes.length === 0) return true;
       const prepared = yield* convex.action(api.drive.agentPrepareUploads, {
         ...args,
         files: upserts.map(({ scope, path, size, baseKey }) => ({ scope, path, sizeBytes: size, ...(baseKey ? { baseKey } : {}) })),
         deletes: deletes.map(({ scope, path, baseKey }) => ({ scope, path, baseKey })),
       });
       if (prepared.status === "full") {
-        return yield* Effect.logWarning("Drive is full; this turn's Drive changes were not saved");
+        return yield* Effect.as(Effect.logWarning("Drive is full; this turn's Drive changes were not saved"), false);
       }
       const attempts = yield* Effect.forEach(prepared.uploads, (upload) => Effect.gen(function* () {
         const file = upserts.find((candidate) => candidate.scope === upload.scope && candidate.path === upload.path)!;
@@ -82,7 +83,7 @@ export const makeAgentTurnDrive = Effect.fn("makeAgentTurnDrive")(function* (gra
         deletes: committedDeletes.map(({ scope, path, baseKey }) => ({ scope, path, baseKey })),
       });
       if (result.status === "full") {
-        return yield* Effect.logWarning("Drive is full; this turn's Drive changes were not saved");
+        return yield* Effect.as(Effect.logWarning("Drive is full; this turn's Drive changes were not saved"), false);
       }
       if (result.conflicts.length > 0) {
         yield* Effect.logWarning("Kept newer Drive versions saved elsewhere during this turn").pipe(
@@ -94,9 +95,10 @@ export const makeAgentTurnDrive = Effect.fn("makeAgentTurnDrive")(function* (gra
         uploaded.filter((file) => !result.unstagedKeys.includes(file.key) && !skipped.has(file.path)),
         result.deletesApplied ? committedDeletes.filter((file) => !skipped.has(file.path)) : [],
       );
+      return uploaded.length === upserts.length && result.unstagedKeys.length === 0 && result.conflicts.length === 0;
     }).pipe(
       Effect.timeout("2 minutes"),
-      Effect.catchCause((cause) => Effect.logError("Could not save Drive changes", cause)),
+      Effect.catchCause((cause) => Effect.as(Effect.logError("Could not save Drive changes", cause), false)),
     ),
     recordSkills: (skills) => convex.action(api.drive.agentRecordSkills, {
       ...args,

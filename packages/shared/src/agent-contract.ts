@@ -1,5 +1,17 @@
 import { Effect, Option, Predicate, Schema } from "effect";
 
+export const CREW_TOOL_NAMES = [
+  "crew_list",
+  "crew_start",
+  "crew_message",
+  "crew_read",
+  "crew_add",
+  "crew_release",
+  "crew_open_pr",
+] as const;
+
+export type CrewToolName = (typeof CREW_TOOL_NAMES)[number];
+
 export const AGENT_TOOL_NAMES = [
   "run",
   "read_file",
@@ -10,6 +22,7 @@ export const AGENT_TOOL_NAMES = [
   "stop_process",
   "sub-agent",
   "computer",
+  ...CREW_TOOL_NAMES,
 ] as const;
 
 export type AgentToolName = (typeof AGENT_TOOL_NAMES)[number];

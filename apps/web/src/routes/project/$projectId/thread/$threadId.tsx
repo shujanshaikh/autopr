@@ -1,13 +1,22 @@
-import { createFileRoute } from "@tanstack/react-router";
+import { createFileRoute, Link } from "@tanstack/react-router";
 import { api } from "@autopr/backend/convex/_generated/api";
 import { DEFAULT_THREAD_TITLE } from "@autopr/backend/convex/lib/threadWorktree";
 import { cn } from "@autopr/ui/lib/utils";
 import { useSidebar } from "@autopr/ui/components/sidebar";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@autopr/ui/components/tooltip";
 import { useConvexAuth, useQuery } from "convex/react";
+import { isThreadSettled } from "@autopr/shared/thread-settled";
 import { PanelRight } from "lucide-react";
 import { Suspense, useCallback, useEffect, useEffectEvent, useMemo, useState } from "react";
 
+import { PilotFace } from "#/components/pilot/pilot-face";
+import {
+  PilotDigest,
+  PilotOverview,
+  type PilotView,
+  PilotViewTabs,
+  usePilotDigest,
+} from "#/components/pilot/pilot-panel";
 import Loader from "#/components/loader";
 import { ThreadAutopilotStatus } from "#/components/thread/thread-autopilot-status";
 import { ThreadChat } from "#/components/thread/thread-chat";
@@ -58,7 +67,25 @@ function ProjectThreadPageContent() {
     : loadedThread;
   const userSettings = useQuery(api.userSettings.get, isAuthenticated ? {} : "skip");
   const modelProviders = useModelProviders(isAuthenticated);
+  const isPilot = Boolean(thread?.pilot);
+  const [pilotView, setPilotView] = useState<PilotView>("chat");
+  const crew = useMemo(
+    () => isPilot
+      ? (sidebarThreads ?? [])
+        .filter((entry) => entry.pilotThreadId === threadId)
+        .sort((left, right) =>
+          Number(isThreadSettled(left)) - Number(isThreadSettled(right)) || right.updatedAt - left.updatedAt)
+      : [],
+    [isPilot, sidebarThreads, threadId],
+  );
+  const pilotOfThread = thread?.pilotThreadId
+    ? sidebarThreads?.find((entry) => entry.threadId === thread.pilotThreadId && entry.pilot)
+    : undefined;
+  const digest = usePilotDigest(threadId, isPilot && isAuthenticated && pilotView !== "chat");
+  const needsYouCount = thread?.pilot?.needsYou ?? 0;
+  const coordinatorOnly = Boolean(thread?.pilot && !thread.pullRequestNumber && !thread.gitStatus?.hasWorkingTreeChanges);
   const [diffPanelOpen, setDiffPanelOpen] = useState(() => Boolean(diffDeepLink));
+  const diffVisible = diffPanelOpen && (!isPilot || pilotView === "chat");
   const [diffCount, setDiffCount] = useState(0);
   const { dbMessages, initialMessages, lastReplyPersisted, messageLoadError } = useThreadMessages(
     threadId,
@@ -87,6 +114,7 @@ function ProjectThreadPageContent() {
 
   useEffect(() => {
     setDiffPanelOpen(Boolean(diffDeepLink));
+    if (diffDeepLink) setPilotView("chat");
   }, [diffDeepLink]);
 
   useEffect(() => {
@@ -98,6 +126,7 @@ function ProjectThreadPageContent() {
   const handleDiffPanelOpenChange = useCallback((open: boolean) => {
     if (open) {
       setSidebarOpen(false);
+      setPilotView("chat");
     }
     setDiffPanelOpen(open);
   }, [setSidebarOpen]);
@@ -105,7 +134,7 @@ function ProjectThreadPageContent() {
   const handleShortcutKeyDown = useEffectEvent((event: KeyboardEvent) => {
     if (!isChangesPanelShortcut(event) || event.repeat) return;
     event.preventDefault();
-    handleDiffPanelOpenChange(!diffPanelOpen);
+    handleDiffPanelOpenChange(!diffVisible);
   });
 
   useEffect(() => {
@@ -122,8 +151,24 @@ function ProjectThreadPageContent() {
     <div className="flex min-w-0 flex-1 flex-col overflow-hidden">
       <ThreadHeaderBar>
         <div className="min-w-0 flex-1 pl-14 pr-2 lg:flex lg:items-center lg:gap-1 lg:pl-2.5">
-          <ThreadHeaderTitle title={thread?.title ?? (startingPrompt ? DEFAULT_THREAD_TITLE : "Untitled conversation")} />
-          {thread ? (
+          <ThreadHeaderTitle
+            title={thread?.title ?? (startingPrompt ? DEFAULT_THREAD_TITLE : "Untitled conversation")}
+            icon={thread?.pilot
+              ? <PilotFace face={thread.pilot.face} name={thread.title} className="hidden size-4 rounded-[5px] xl:inline-flex" />
+              : undefined}
+          />
+          {pilotOfThread ? (
+            <Link
+              to="/project/$projectId/thread/$threadId"
+              params={{ projectId: pilotOfThread.projectId, threadId: pilotOfThread.threadId }}
+              title={`In Pilot ${pilotOfThread.title}'s crew`}
+              className="hidden h-8 min-w-0 max-w-[12rem] shrink items-center gap-1.5 rounded-[8px] px-2 text-[12.5px] text-muted-foreground outline-none transition-colors hover:bg-[color:var(--project-panel-soft)] hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring/45 lg:inline-flex"
+            >
+              <PilotFace face={pilotOfThread.pilot?.face} name={pilotOfThread.title} className="size-4 rounded-[5px]" />
+              <span className="min-w-0 truncate">{pilotOfThread.title}</span>
+            </Link>
+          ) : null}
+          {thread && !coordinatorOnly ? (
             <>
               <ThreadGitStatusIndicator
                 projectId={projectId}
@@ -137,15 +182,17 @@ function ProjectThreadPageContent() {
           ) : null}
         </div>
 
-        {thread ? <ThreadAutopilotStatus thread={thread} compact /> : null}
+        {thread && !coordinatorOnly ? <ThreadAutopilotStatus thread={thread} compact /> : null}
 
-        <ThreadCommitButton
-          projectId={projectId}
-          threadId={threadId}
-          disabled={projectDisabled || loading || notFound}
-          gitStatusEnabled={gitStatusEnabled}
-          thread={thread}
-        />
+        {coordinatorOnly ? null : (
+          <ThreadCommitButton
+            projectId={projectId}
+            threadId={threadId}
+            disabled={projectDisabled || loading || notFound}
+            gitStatusEnabled={gitStatusEnabled}
+            thread={thread}
+          />
+        )}
 
         {thread ? (
           <ThreadHeaderMenu
@@ -155,7 +202,7 @@ function ProjectThreadPageContent() {
             title={thread.title ?? "Untitled conversation"}
             expectedBranch={thread.featureBranch}
             gitStatusEnabled={gitStatusEnabled}
-            changesOpen={diffPanelOpen}
+            changesOpen={diffVisible}
             onChangesOpenChange={handleDiffPanelOpenChange}
           />
         ) : null}
@@ -166,15 +213,15 @@ function ProjectThreadPageContent() {
               <button
                 type="button"
                 aria-controls="thread-changes-panel"
-                aria-expanded={diffPanelOpen}
-                aria-label={diffPanelOpen ? "Hide changes" : "Show changes"}
-                onClick={() => handleDiffPanelOpenChange(!diffPanelOpen)}
+                aria-expanded={diffVisible}
+                aria-label={diffVisible ? "Hide changes" : "Show changes"}
+                onClick={() => handleDiffPanelOpenChange(!diffVisible)}
                 className={cn(
                   "relative mr-2 hidden size-8 shrink-0 items-center justify-center rounded-[8px] text-muted-foreground outline-none lg:flex",
                   "transition-colors duration-150 ease-out",
                   "hover:bg-[color:var(--project-panel-soft)] hover:text-foreground",
                   "focus-visible:ring-2 focus-visible:ring-ring/45",
-                  diffPanelOpen && "bg-[color:var(--project-panel-soft)] text-foreground",
+                  diffVisible && "bg-[color:var(--project-panel-soft)] text-foreground",
                 )}
               >
                 <PanelRight className="size-4" aria-hidden="true" />
@@ -187,15 +234,28 @@ function ProjectThreadPageContent() {
             }
           />
           <TooltipContent side="bottom" sideOffset={8}>
-            {diffPanelOpen ? "Hide changes" : "Show changes"}
+            {diffVisible ? "Hide changes" : "Show changes"}
             <span className="ml-1.5 text-muted-foreground">{CHANGES_PANEL_SHORTCUT}</span>
           </TooltipContent>
         </Tooltip>
       </ThreadHeaderBar>
 
+      {isPilot ? (
+        <PilotViewTabs
+          view={pilotView}
+          needsYou={needsYouCount}
+          diffOpen={diffPanelOpen}
+          onViewChange={setPilotView}
+          onDiffOpenChange={handleDiffPanelOpenChange}
+        />
+      ) : null}
+
       <nav
         aria-label="Thread view"
-        className="flex h-12 shrink-0 items-center gap-1 border-b border-[color:var(--project-strong-line)] bg-[color:var(--project-panel)] px-3 lg:hidden"
+        className={cn(
+          "flex h-12 shrink-0 items-center gap-1 border-b border-[color:var(--project-strong-line)] bg-[color:var(--project-panel)] px-3 lg:hidden",
+          isPilot && "hidden",
+        )}
       >
         <button
           type="button"
@@ -248,6 +308,12 @@ function ProjectThreadPageContent() {
             Could not load thread messages.
           </div>
         ) : (
+          <>
+          {thread && isPilot && pilotView === "overview" ? (
+            <PilotOverview pilot={thread} crew={crew} digest={digest} onViewChange={setPilotView} />
+          ) : null}
+          {isPilot && pilotView === "digest" ? <PilotDigest digest={digest} /> : null}
+          <div className={cn("flex min-h-0 flex-1 flex-col", isPilot && pilotView !== "chat" && "hidden")}>
           <ThreadChat
             projectId={projectId}
             threadId={threadId}
@@ -268,6 +334,8 @@ function ProjectThreadPageContent() {
             thread={thread}
             gitStatusEnabled={gitStatusEnabled}
           />
+          </div>
+          </>
         )}
       </main>
     </div>

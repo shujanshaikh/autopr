@@ -39,7 +39,7 @@ function sandbox() {
   return { session, local };
 }
 
-function remote(path: string, key: string, text: string, loads: string[], scope: "personal" | "project" = "project"): DriveMountFile {
+function remote(path: string, key: string, text: string, loads: string[], scope: DriveMountFile["scope"] = "project"): DriveMountFile {
   return { scope, path, key, load: Effect.sync(() => {
     loads.push(path);
     return new TextEncoder().encode(text);
@@ -98,6 +98,30 @@ describe("mountDrive", () => {
     expect(readFileSync(local("t1/project/a.md"), "utf8")).toBe("one");
     expect(existsSync(local("t1/project/dir"))).toBe(false);
     expect(yield* next.changes).toEqual({ upserts: [], deletes: [] });
+  }));
+});
+
+describe("the Pilot's Drive", () => {
+  it.effect("is mounted and saved only for a Pilot or its crew", () => Effect.gen(function* () {
+    const { session, local } = sandbox();
+    const loads: string[] = [];
+    const files = [remote("NOTES.md", "k1", "plan", loads, "pilot"), remote("a.md", "k2", "one", loads)];
+
+    const plain = yield* mountDrive(session, mountOf(files, ".autopr/drive/plain"));
+    expect(existsSync(local("plain/pilot"))).toBe(false);
+    mkdirSync(local("plain/pilot"), { recursive: true });
+    writeFileSync(local("plain/pilot/NOTES.md"), "written by a thread outside the crew");
+    expect(yield* plain.changes).toEqual({ upserts: [], deletes: [] });
+
+    const crew = yield* mountDrive(session, { ...mountOf(files, ".autopr/drive/crew"), pilotRole: "crew" });
+    expect(readFileSync(local("crew/pilot/NOTES.md"), "utf8")).toBe("plan");
+    mkdirSync(local("crew/pilot/reports"), { recursive: true });
+    writeFileSync(local("crew/pilot/reports/login.md"), "done");
+    expect((yield* crew.changes).upserts.map(({ scope, path }) => `${scope}:${path}`)).toEqual(["pilot:reports/login.md"]);
+
+    yield* mountDrive(session, mountOf([remote("a.md", "k2", "one", loads)], ".autopr/drive/crew"));
+    expect(existsSync(local("crew/pilot"))).toBe(false);
+    expect(readFileSync(local("crew/project/a.md"), "utf8")).toBe("one");
   }));
 });
 

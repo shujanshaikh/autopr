@@ -25,5 +25,14 @@ describe("signServerToken", () => {
     expect(protectedHeader).toMatchObject({ alg: "ES256", kid: AUTOPR_SERVER_AUDIENCE });
     expect(new URL(AUTOPR_SERVER_ISSUER).protocol).toBe("https:");
     expect((payload.exp ?? 0) - (payload.iat ?? 0)).toBe(300);
+    expect(payload.org_id).toBeUndefined();
+  });
+
+  it("carries the owner's organization, so work done for them keeps it", async () => {
+    const { privateKey, publicKey } = await generateKeyPair("ES256", { extractable: true });
+    const pem = (await exportPKCS8(privateKey)).replaceAll("\n", "\\n");
+    const token = Redacted.value(await Effect.runPromise(signServerToken("user_123", "org_9").pipe(withEnv({ AUTOPR_SERVER_JWT_PRIVATE_KEY: pem }))));
+    const { payload } = await jwtVerify(token, await importSPKI(await exportSPKI(publicKey), "ES256"));
+    expect(payload).toMatchObject({ sub: "user_123", org_id: "org_9" });
   });
 });

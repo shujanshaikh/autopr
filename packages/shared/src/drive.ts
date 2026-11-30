@@ -1,8 +1,13 @@
-export const DRIVE_SCOPES = ["personal", "project"] as const;
+export const DRIVE_SCOPES = ["personal", "project", "pilot"] as const;
 export type DriveScope = (typeof DRIVE_SCOPES)[number];
+export const BASE_DRIVE_SCOPES = ["personal", "project"] satisfies DriveScope[];
 
 export const DRIVE_SANDBOX_DIR = ".autopr/drive";
 export const DRIVE_INSTRUCTIONS_FILE = "AGENTS.md";
+
+export function pilotDriveId(pilotThreadId: string) {
+  return `pilot:${pilotThreadId}`;
+}
 
 export function driveSandboxRoot(threadId: string) {
   return `${DRIVE_SANDBOX_DIR}/${threadId.replace(/[^a-zA-Z0-9_-]/g, "_")}`;

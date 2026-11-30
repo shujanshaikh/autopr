@@ -9,10 +9,11 @@ const MAX_SKILL_HEADER_BYTES = 16 * 1024;
 
 type SkillRoot = { readonly dir: string; readonly source: Skill["source"] };
 
-function skillRoots(driveRoot: string | undefined): SkillRoot[] {
+function skillRoots(driveRoot: string | undefined, pilot = false): SkillRoot[] {
   return [
     { dir: ".agents/skills", source: "repository" },
     { dir: ".claude/skills", source: "repository" },
+    ...(driveRoot && pilot ? [{ dir: `${driveSandboxDir(driveRoot, "pilot")}/skills`, source: "drive" as const }] : []),
     ...(driveRoot
       ? [
         { dir: `${driveSandboxDir(driveRoot, "project")}/skills`, source: "drive" as const },
@@ -29,8 +30,8 @@ const discoverScript = (roots: ReadonlyArray<SkillRoot>) => [
   `done`,
 ].join("\n");
 
-export function parseDiscoveredSkills(stdout: string, driveRoot?: string): Skill[] {
-  const SKILL_ROOTS = skillRoots(driveRoot);
+export function parseDiscoveredSkills(stdout: string, driveRoot?: string, pilot = false): Skill[] {
+  const SKILL_ROOTS = skillRoots(driveRoot, pilot);
   const found = new Map<string, Skill[]>();
   for (const line of stdout.split("\n")) {
     const tab = line.indexOf("\t");
@@ -48,11 +49,11 @@ export function parseDiscoveredSkills(stdout: string, driveRoot?: string): Skill
   return mergeSkills(...SKILL_ROOTS.map(({ dir }) => found.get(dir) ?? []));
 }
 
-export const discoverSkills = Effect.fn("discoverSkills")(function* (session: SandboxSession, driveRoot?: string) {
-  const result = yield* sdkCall(session.sandbox.id, () => session.sdk.run(discoverScript(skillRoots(driveRoot)), {
+export const discoverSkills = Effect.fn("discoverSkills")(function* (session: SandboxSession, driveRoot?: string, pilot = false) {
+  const result = yield* sdkCall(session.sandbox.id, () => session.sdk.run(discoverScript(skillRoots(driveRoot, pilot)), {
     cwd: session.workDir,
     timeoutMs: 30_000,
     maxOutputBytes: 4 * 1024 * 1024,
   }));
-  return result.exitCode === 0 && !result.timedOut ? parseDiscoveredSkills(result.stdout, driveRoot) : [];
+  return result.exitCode === 0 && !result.timedOut ? parseDiscoveredSkills(result.stdout, driveRoot, pilot) : [];
 });

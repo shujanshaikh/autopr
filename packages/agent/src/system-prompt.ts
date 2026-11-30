@@ -17,6 +17,13 @@ const TOOL_SNIPPETS: Record<AgentToolName, string> = {
   stop_process: "Stop a named background process",
   "sub-agent": "Delegate one independent, bounded task to an isolated coding agent",
   computer: "Use the selected sandbox's Linux desktop for browser testing, screenshots, and mouse/keyboard interaction; demo-enabled turns can also use recording actions",
+  crew_list: "List your crew threads and their status",
+  crew_start: "Start a new crew thread with a first message",
+  crew_message: "Send a follow-up message to an idle crew thread",
+  crew_read: "Read a crew thread's status and latest messages",
+  crew_add: "Take an existing project thread into your crew",
+  crew_release: "Release or archive a finished crew thread",
+  crew_open_pr: "Commit, push, and open a crew thread's pull request",
 };
 
 const TOOL_PROMPT_GUIDELINES: Partial<Record<AgentToolName, string[]>> = {
@@ -94,7 +101,7 @@ export interface BuildSetupContextOptions {
   contextFiles: ProjectInstructionFile[];
   workspaceSetup?: WorkspaceSetup;
   skills?: ReadonlyArray<Skill>;
-  drive?: { root: string; usedBytes: number; quotaBytes: number };
+  drive?: { root: string; usedBytes: number; quotaBytes: number; pilot?: boolean };
   now?: Date;
 }
 
@@ -250,7 +257,7 @@ function formatDrive(drive: BuildSetupContextOptions["drive"]): string {
   return `<drive>
 Drive stores files outside Git that persist across threads. It is mounted in this workspace:
 - ${driveSandboxDir(drive.root, "personal")}: the user's personal drive, used in every project.
-- ${driveSandboxDir(drive.root, "project")}: this project's drive.
+- ${driveSandboxDir(drive.root, "project")}: this project's drive.${drive.pilot ? `\n- ${driveSandboxDir(drive.root, "pilot")}: the Pilot's drive, shared by the Pilot and its crew.` : ""}
 A drive's root ${DRIVE_INSTRUCTIONS_FILE} holds instructions for its scope, and its skills live at skills/<name>/SKILL.md with name and description frontmatter. When the user asks you to save, update, or remove something in Drive, edit files under these folders with your file tools. Changes save automatically when this turn ends; there is no commit or publish step. Only edits you make yourself are saved: sub-agents cannot save Drive changes, so make Drive edits directly. Git ignores ${DRIVE_SANDBOX_DIR}; never commit it, and keep checkouts, dependencies, and scratch files out of it.
 Storage: ${formatDriveBytes(drive.usedBytes)} of ${formatDriveBytes(drive.quotaBytes)} used. When Drive is full, new changes cannot be saved until the user frees space.
 </drive>`;

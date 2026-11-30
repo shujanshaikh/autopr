@@ -241,4 +241,30 @@ describe("makeAgentRun", () => {
       expect(unchanged).toEqual({ upserts: [], deletes: [] });
     }).pipe(Effect.provide(layer));
   });
+
+  it.effect("gives the Pilot its own rules and the crew only the crew rules", () => {
+    const text = (value: string) => Effect.succeed(new TextEncoder().encode(value));
+    const mount = (pilotRole: "pilot" | "crew") => Effect.succeed({
+      root: `.autopr/drive/${pilotRole}`,
+      usedBytes: 0,
+      quotaBytes: 1_000,
+      pilotRole,
+      files: [
+        { scope: "pilot" as const, path: "AGENTS.md", key: "k1", load: text("Ask before merging.") },
+        { scope: "pilot" as const, path: "CREW.md", key: "k2", load: text("Open pull requests as drafts.") },
+        { scope: "pilot" as const, path: "skills/release/SKILL.md", key: "k3", load: text("---\ndescription: Release checklist.\n---\n") },
+      ],
+    });
+    return Effect.gen(function* () {
+      const pilot = yield* makeAgentRun({ workDir: WORK_DIR }, tools, prompt, Effect.void, mount("pilot"));
+      expect(pilot.setupContext).toContain("Ask before merging.");
+      expect(pilot.setupContext).not.toContain("Open pull requests as drafts.");
+      expect(pilot.setupContext).toContain("- .autopr/drive/pilot/pilot: the Pilot's drive, shared by the Pilot and its crew.");
+      expect(pilot.skills.map(({ name, source }) => `${name}:${source}`)).toEqual(["release:drive"]);
+
+      const crew = yield* makeAgentRun({ workDir: WORK_DIR }, tools, prompt, Effect.void, mount("crew"));
+      expect(crew.setupContext).toContain("Open pull requests as drafts.");
+      expect(crew.setupContext).not.toContain("Ask before merging.");
+    }).pipe(Effect.provide(sessionWith({}).layer));
+  });
 });

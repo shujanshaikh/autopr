@@ -1,6 +1,8 @@
 import {
   buildSandboxAgentSystemPrompt,
+  pilotInstructions,
   computerUsePolicy,
+  type CrewPort,
   createAgentStepController,
   makeAgentRun,
   makeSandboxTools,
@@ -12,6 +14,7 @@ import {
   type SandboxSubAgentOptions,
 } from "@autopr/agent";
 import { getAgentContextLimit } from "@autopr/backend/convex/lib/agentModels";
+import { MAX_CREW_THREADS } from "@autopr/backend/convex/lib/pilot";
 import { threadArtifactsDir } from "@autopr/shared/workspace-artifacts";
 import {
   isStepCount,
@@ -75,7 +78,7 @@ function modelProviderName(model: AgentModelOptions) {
   return model.provider === "xai" ? "SuperGrok subscription" : "ChatGPT / Codex subscription";
 }
 
-export const makeAgentTurnTools = Effect.fn("makeAgentTurnTools")(function* (context: AgentTurnContext) {
+export const makeAgentTurnTools = Effect.fn("makeAgentTurnTools")(function* (context: AgentTurnContext, crew?: CrewPort) {
   const runner = yield* Ref.make(Option.none<RunSubAgent>());
   const tools = yield* makeSandboxTools(sandboxOptions(context), {
     computer: turnComputerUsePolicy(context).computer,
@@ -87,6 +90,7 @@ export const makeAgentTurnTools = Effect.fn("makeAgentTurnTools")(function* (con
         onSome: (run) => run(task, tools),
       })),
     },
+    crew,
   });
   const turnTools: AgentTurnTools = {
     tools,
@@ -220,7 +224,15 @@ export const makeAgentTurn = Effect.fn("makeAgentTurn")(function* ({
           ? `This chat is streamed through a durable Trigger.dev task. The Boat sandbox is created before you answer and all tools operate inside that sandbox.`
           : `This chat is streamed through a durable Trigger.dev Session. The Boat sandbox is prepared before you answer and all tools operate inside that sandbox.`,
         turnComputerUsePolicy(context).instructions,
-      ].join("\n"),
+        context.pilot
+          ? pilotInstructions({
+              role: context.pilot.role,
+              name: context.pilot.name,
+              threadId: context.threadId,
+              maxCrewThreads: MAX_CREW_THREADS,
+            })
+          : undefined,
+      ].filter(Boolean).join("\n"),
       runContext: [
         context.repoUrl ? `Repository: ${context.repoUrl}` : undefined,
         context.repoBranch ? `Repository branch: ${context.repoBranch}` : undefined,
@@ -228,6 +240,7 @@ export const makeAgentTurn = Effect.fn("makeAgentTurn")(function* ({
         `Project ID: ${context.projectId}`,
         `Thread ID: ${context.threadId}`,
         `Screenshots directory: ${threadArtifactsDir(context.threadId)}`,
+        context.pilot?.roster,
       ].filter(Boolean).join("\n"),
     }, onSandboxReady, drive?.load),
     createAgentResponsesModel(model),
@@ -273,7 +286,7 @@ export const makeAgentTurn = Effect.fn("makeAgentTurn")(function* ({
 
   const mountedDrive = run.drive;
   return {
-    saveDrive: drive && mountedDrive ? drive.save(mountedDrive) : Effect.void,
+    saveDrive: drive && mountedDrive ? drive.save(mountedDrive) : Effect.succeed(!drive),
     options: {
       ...streamOptions,
       stopWhen: isStepCount(MAX_AGENT_STEPS),

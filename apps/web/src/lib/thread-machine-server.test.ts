@@ -11,10 +11,11 @@ import type { Doc } from "@autopr/backend/convex/_generated/dataModel";
 import { describe, expect, it } from "@effect/vitest";
 import { tasks } from "@trigger.dev/sdk";
 import { getFunctionName, type FunctionReference } from "convex/server";
-import { Effect, Layer, Option, Redacted } from "effect";
+import { Effect, Fiber, Layer, Option, Redacted } from "effect";
+import { TestClock } from "effect/testing";
 import { HttpServerRequest } from "effect/http";
 import { spawnSync } from "node:child_process";
-import { existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterAll, beforeEach } from "vite-plus/test";
@@ -22,7 +23,7 @@ import { afterAll, beforeEach } from "vite-plus/test";
 import { ConvexServer } from "./convex-server";
 import { GithubApi, GithubApiError, GithubConnectionError } from "./github-api";
 import { GithubAccount, GithubApp } from "./github-oauth-server";
-import { environmentContext, prepareThreadMachine } from "./thread-machine-server";
+import { environmentContext, latestBaseNote, prepareThreadMachine } from "./thread-machine-server";
 import { WorkOSSession } from "./workos-session";
 
 const roots: string[] = [];
@@ -79,11 +80,17 @@ const pending = {
 function harness(path: string, options: {
   thread?: Partial<Doc<"threads">>;
   provision?: "claimed" | "provisioning";
+  stall?: RegExp;
+  noise?: RegExp;
+  project?: Doc<"projects">;
+  lookup?: "stalled";
   completed?: boolean;
   signedIn?: boolean;
   pullRequestHead?: { repositoryFullName: string; branch: string; branchAvailable: boolean } | "gone";
 } = {}) {
   const convexCalls: Array<{ name: string; args: Record<string, unknown> }> = [];
+  const commands: string[] = [];
+  const removals: string[] = [];
   const resolved: string[] = [];
   let current = { ...pending, ...options.thread } as Doc<"threads">;
   const answers: Record<string, (args: Record<string, unknown>) => unknown> = {
@@ -95,6 +102,7 @@ function harness(path: string, options: {
           worktreePath: path, baseBranch: "main", featureBranch: current.featureBranch,
         },
     "threads:get": () => current,
+    "projects:get": () => options.project,
     "threads:completeThreadMachineSetup": (args) => {
       if (options.completed === false) return false;
       current = { ...current, sandboxId: "machine-1", worktreeStatus: "ready", headSha: args.headSha as string };
@@ -107,17 +115,26 @@ function harness(path: string, options: {
     const name = getFunctionName(ref);
     convexCalls.push({ name, args });
     const answer = answers[name];
+    if (options.lookup === "stalled") return Effect.never;
     return answer ? Effect.sync(() => answer(args)) : Effect.die(new Error(`Unexpected Convex call ${name}`));
   });
   const sdk = {
     run: async (command: string, runOptions: { cwd?: string } = {}) => {
+      commands.push(command);
+      if (options.stall?.test(command)) return new Promise<never>(() => {});
       const cwd = runOptions.cwd && existsSync(runOptions.cwd) ? runOptions.cwd : join(path, "..");
       const result = spawnSync("bash", ["-c", command], { cwd, encoding: "utf8" });
+      if (options.noise?.test(command)) return { exitCode: 0, stdout: "", stderr: "warning: 3", output: "warning: 3" };
       return { exitCode: result.status, stdout: result.stdout, stderr: result.stderr, output: result.stdout + result.stderr };
     },
     files: {
       write: async (file: string, contents: string) => writeFileSync(file, contents, { mode: 0o700 }),
-      remove: async (file: string) => rmSync(file, { recursive: true, force: true }),
+      remove: async (file: string) => {
+        if (!options.stall) return rmSync(file, { recursive: true, force: true });
+        removals.push(file);
+        roots.push(file);
+        return new Promise<never>(() => {});
+      },
     },
   } as unknown as SdkSandboxHandle;
   const sandbox = { id: "machine-1", keepAlive: Effect.void } as unknown as SandboxHandle;
@@ -142,7 +159,7 @@ function harness(path: string, options: {
     WorkOSSession.layerTest(options.signedIn ? Option.some(auth as never) : Option.none()),
     Layer.succeed(HttpServerRequest.HttpServerRequest, HttpServerRequest.fromWeb(new Request("http://autopr.test/"))),
   );
-  return { convexCalls, resolved, layer, completion: () => convexCalls.find((entry) => entry.name === "threads:completeThreadMachineSetup")?.args };
+  return { convexCalls, commands, removals, resolved, layer, completion: () => convexCalls.find((entry) => entry.name === "threads:completeThreadMachineSetup")?.args };
 }
 
 describe("environmentContext", () => {
@@ -154,6 +171,96 @@ describe("environmentContext", () => {
     expect(context).toContain("API_URL, DEBUG, TOKEN.");
     expect(context).toContain("never print");
     expect(environmentContext({}, {})).toBeUndefined();
+  });
+});
+
+describe("latestBaseNote", () => {
+  const READING = "To read the fetched code exactly, use `git show refs/remotes/origin/main:<path>` and `git grep <pattern> refs/remotes/origin/main`.";
+  const UNFETCHED = "The latest base branch could not be fetched this turn, so this checkout may be behind it.";
+  const machine = (repo: ReturnType<typeof remote>, options: Parameters<typeof harness>[1] = {}) => harness(repo.path, {
+    project: project(repo.origin),
+    ...options,
+    thread: { sandboxId: "machine-1", worktreeStatus: "ready", worktreePath: repo.path, headSha: "abc", ...options.thread },
+  });
+  const check = (ready: ReturnType<typeof harness>) =>
+    latestBaseNote({ projectId: "project-1", threadId: "thread-1" }).pipe(Effect.provide(ready.layer));
+  const note = (repo: ReturnType<typeof remote>, options?: Parameters<typeof harness>[1]) => check(machine(repo, options));
+  const cloned = () => {
+    const repo = remote();
+    git(repo.root, `clone -q --single-branch --branch main ${repo.origin} widget`);
+    git(repo.path, "checkout -q -b autopr/fix");
+    return repo;
+  };
+
+  it.effect("fetches the latest base and says what the checkout lacks, without moving it", () => {
+    const repo = cloned();
+    const start = git(repo.path, "rev-parse HEAD");
+    const fetchHead = join(repo.path, ".git/FETCH_HEAD");
+    writeFileSync(fetchHead, "a pull is reading this\n");
+    return Effect.gen(function* () {
+      expect(yield* note(repo)).toBe(`origin/main was fetched just now, and this checkout has every commit on it. ${READING}`);
+
+      repo.commit("first");
+      const latest = repo.commit("second");
+      git(repo.seed, "push -q origin HEAD:main");
+      writeFileSync(join(repo.path, "draft.txt"), "the Pilot's own change");
+      expect(yield* note(repo)).toBe(`origin/main was fetched just now and has 2 commits that this checkout does not. ${READING}`);
+      expect(git(repo.path, "rev-parse origin/main")).toBe(latest);
+      expect(git(repo.path, "rev-parse HEAD")).toBe(start);
+      expect(git(repo.path, "status --porcelain")).toBe("?? draft.txt");
+      expect(readFileSync(fetchHead, "utf8")).toBe("a pull is reading this\n");
+
+      rmSync(repo.origin, { recursive: true, force: true });
+      expect(yield* note(repo)).toBe(UNFETCHED);
+    });
+  });
+
+  it.effect("moves no ref but origin's, whatever the checkout's own fetch settings say", () => {
+    const repo = cloned();
+    git(repo.path, "config remote.origin.fetch '+refs/heads/*:refs/heads/*'");
+    const local = git(repo.path, "rev-parse refs/heads/main");
+    const latest = repo.commit("latest");
+    git(repo.seed, "push -q origin HEAD:main");
+    return Effect.gen(function* () {
+      expect(yield* note(repo)).toContain("has 1 commit that this checkout does not");
+      expect(git(repo.path, "rev-parse refs/remotes/origin/main")).toBe(latest);
+      expect(git(repo.path, "rev-parse refs/heads/main")).toBe(local);
+    });
+  });
+
+  it.effect("does not call a checkout current when the count cannot be read or the machine is not ready", () => {
+    const repo = cloned();
+    return Effect.gen(function* () {
+      expect(yield* note(repo, { noise: /rev-list/ })).toBe(UNFETCHED);
+      const unready = machine(repo, { thread: { worktreeStatus: "pending" } });
+      expect(yield* check(unready)).toBe(UNFETCHED);
+      expect(unready.commands).toEqual([]);
+    });
+  });
+
+  it.effect("stops waiting after 30 seconds when the fetch and its credential cleanup both hang", () => {
+    const repo = cloned();
+    const stalled = machine(repo, { stall: /git fetch/, signedIn: true });
+    return Effect.gen(function* () {
+      const waiting = yield* Effect.forkChild(check(stalled));
+      yield* Effect.promise(() => vi.waitFor(() => expect(stalled.commands.some((command) => command.includes("git fetch"))).toBe(true)));
+      yield* TestClock.adjust("29 seconds");
+      expect(waiting.pollUnsafe()).toBeUndefined();
+      yield* TestClock.adjust("1 second");
+      expect(yield* Fiber.join(waiting)).toBe(UNFETCHED);
+      yield* Effect.promise(() => vi.waitFor(() => expect(stalled.removals).toHaveLength(1)));
+    });
+  });
+
+  it.effect("stops waiting after 30 seconds when the thread cannot even be loaded", () => {
+    const repo = cloned();
+    return Effect.gen(function* () {
+      const waiting = yield* Effect.forkChild(note(repo, { lookup: "stalled" }));
+      yield* TestClock.adjust("29 seconds");
+      expect(waiting.pollUnsafe()).toBeUndefined();
+      yield* TestClock.adjust("1 second");
+      expect(yield* Fiber.join(waiting)).toBe(UNFETCHED);
+    });
   });
 });
 

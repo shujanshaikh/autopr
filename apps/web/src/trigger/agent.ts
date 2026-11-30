@@ -2,11 +2,13 @@ import { api } from "@autopr/backend/convex/_generated/api";
 import type { RunOutcome } from "@autopr/backend/convex/lib/autopilot";
 import { task } from "@trigger.dev/sdk";
 import { streamText } from "ai";
-import { Cause, Effect, Exit, Predicate, Schedule, Schema, Stream } from "effect";
+import { Cause, Effect, Exit, Predicate, Ref, Schedule, Schema, Semaphore, Stream } from "effect";
 
 import { revokeAgentModelGrant } from "#/lib/agent-auth-runtime-server";
 import { type AutopilotRunFinished, releaseAutopilotPublishAs } from "#/lib/autopilot-server";
 import { triggerAutopilotAfterRun } from "#/lib/autopilot-trigger";
+import { makeCrewPort, pilotBaseNote } from "#/lib/pilot-server";
+import { triggerPilotWake } from "#/lib/pilot-trigger";
 import { makeAgentTurnDrive } from "#/lib/agent-drive";
 import { agentRunIssueFromError } from "#/lib/agent-run-issue";
 import { makeAgentTurn, makeAgentTurnTools } from "#/lib/agent-turn";
@@ -44,6 +46,18 @@ const isAbortError = (error: unknown, depth = 0): boolean =>
 
 const isCancellation = (cause: Cause.Cause<unknown>) => Cause.hasInterrupts(cause) || isAbortError(Cause.squash(cause));
 
+const wakePilot = ({ pilot, model }: AgentTaskOptions) =>
+  pilot
+    ? Effect.tryPromise(() => triggerPilotWake({
+        pilotThreadId: pilot.threadId,
+        authorId: model.credentialsGrantContext.userId,
+        organizationId: pilot.organizationId,
+      })).pipe(
+        Effect.retry({ times: 3, schedule: Schedule.exponential("1 second") }),
+        Effect.catch((error) => Effect.logError("Failed to wake the Pilot after the run", error)),
+      )
+    : Effect.void;
+
 const continueAutopilot = (followUp: AutopilotRunFinished | null) =>
   followUp
     ? Effect.tryPromise(() => triggerAutopilotAfterRun(followUp)).pipe(
@@ -61,6 +75,7 @@ const continueAutopilot = (followUp: AutopilotRunFinished | null) =>
 const markRunFinished = (options: AgentTaskOptions, runId: string, outcome: RunOutcome) =>
   AgentConvex.use((convex) => convex.action(api.threads.markRunFinishedFromAgent, { ...grantArgs(options), runId, outcome })).pipe(
     Effect.flatMap(continueAutopilot),
+    Effect.andThen(wakePilot(options)),
     Effect.catchTag("PersistenceGrantInvalid", () => Effect.void),
   );
 
@@ -71,6 +86,7 @@ const recordRunIssue = Effect.fn("recordRunIssue")(function* (options: AgentTask
   const issue = yield* agentRunIssueFromError(describedFailure(error), run.runId, run.attempt);
   return yield* AgentConvex.use((convex) => convex.action(api.threads.recordAgentRunIssueFromAgent, { ...grantArgs(options), issue })).pipe(
     Effect.flatMap(continueAutopilot),
+    Effect.andThen(wakePilot(options)),
     Effect.as(true),
     Effect.catchTag("PersistenceGrantInvalid", () => Effect.succeed(false)),
   );
@@ -115,9 +131,20 @@ const streamAgentTurn = Effect.fn("streamAgentTurn")(function* ({ messages, opti
     Effect.sync(() => new AbortController()),
     (controller) => Effect.sync(() => controller.abort()),
   );
-  const turnTools = yield* makeAgentTurnTools(options);
+  const saveDrive = yield* Ref.make(Effect.succeed(true));
+  const savingDrive = yield* Semaphore.make(1);
+  const pilot = options.pilot?.role === "pilot"
+    ? {
+        owner: { authorId: options.model.credentialsGrantContext.userId, organizationId: options.pilot.organizationId },
+        identity: { projectId: options.projectId, threadId: options.threadId, name: options.pilot.name },
+      }
+    : undefined;
+  const turnTools = yield* makeAgentTurnTools(options, pilot
+    ? makeCrewPort(pilot.owner, pilot.identity, Effect.flatten(Ref.get(saveDrive)).pipe(savingDrive.withPermits(1)))
+    : undefined);
+  const latestBase = pilot ? yield* pilotBaseNote(pilot.owner, pilot.identity) : undefined;
   const turn = yield* makeAgentTurn({
-    context: options,
+    context: { ...options, machineContext: [options.machineContext, latestBase].filter(Boolean).join("\n") || undefined },
     turnTools,
     transport: "task",
     messages,
@@ -127,6 +154,7 @@ const streamAgentTurn = Effect.fn("streamAgentTurn")(function* ({ messages, opti
     ),
     drive: yield* makeAgentTurnDrive(grantArgs(options)),
   });
+  yield* Ref.set(saveDrive, turn.saveDrive);
   const result = streamText(turn.options);
   const modelResult = <A>(evaluate: () => PromiseLike<A>) =>
     Effect.tryPromise({ try: evaluate, catch: (cause) => new ModelStreamError({ cause }) });
@@ -149,7 +177,7 @@ const streamAgentTurn = Effect.fn("streamAgentTurn")(function* ({ messages, opti
       }))),
   );
   const readable = Stream.toReadableStreamWith(uiStream, yield* Effect.context<AgentConvex>(), { signal: abort.signal });
-  yield* AgentUIStream.use((stream) => stream.pipe(readable)).pipe(Effect.ensuring(turn.saveDrive));
+  yield* AgentUIStream.use((stream) => stream.pipe(readable)).pipe(Effect.ensuring(Effect.asVoid(turn.saveDrive).pipe(savingDrive.withPermits(1))));
 }, Effect.scoped);
 
 const grantReleases = new WeakMap<AgentTaskPayload, Effect.Effect<void, unknown>>();

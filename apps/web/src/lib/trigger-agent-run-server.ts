@@ -5,6 +5,7 @@ import { runs, type AnyRetrieveRunResult } from "@trigger.dev/sdk";
 import { Clock, Context, Effect, Layer, Option, Predicate, Schedule, Schema } from "effect";
 
 import { triggerAutopilotAfterRun } from "#/lib/autopilot-trigger";
+import { triggerPilotWake } from "#/lib/pilot-trigger";
 import { ConvexServer } from "#/lib/convex-server";
 import { AGENT_TASK_ID, agentRunTags } from "#/lib/trigger-agent-contract";
 
@@ -100,6 +101,16 @@ export const reconcileThreadWithTriggerRun = Effect.fn("reconcileThreadWithTrigg
       Effect.catch((error) =>
         Effect.logError("Failed to continue autopilot after run reconciliation", error),
       ),
+    );
+  }
+  const thread = yield* convex.query(api.threads.get, { threadId });
+  const pilot = thread?.pilot
+    ? thread
+    : thread?.pilotThreadId ? yield* convex.query(api.threads.get, { threadId: thread.pilotThreadId }) : null;
+  if (pilot?.pilot) {
+    const wake = { pilotThreadId: pilot.threadId, authorId: pilot.authorId, organizationId: pilot.pilot.organizationId };
+    yield* triggerCall(() => triggerPilotWake(wake)).pipe(
+      Effect.catch((error) => Effect.logError("Failed to wake the Pilot after run reconciliation", error)),
     );
   }
 });

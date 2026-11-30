@@ -1,6 +1,7 @@
 import { createHash } from "node:crypto";
 
-import { DRIVE_SANDBOX_DIR, DRIVE_SCOPES, type DriveScope } from "@autopr/shared/drive";
+import type { PilotRole } from "@autopr/shared/pilot";
+import { BASE_DRIVE_SCOPES, DRIVE_SANDBOX_DIR, DRIVE_SCOPES, type DriveScope } from "@autopr/shared/drive";
 import { Effect, Option, Schema } from "effect";
 
 import type { SandboxSession } from "./sandbox/handle";
@@ -29,7 +30,11 @@ export interface DriveMount {
   readonly files: ReadonlyArray<DriveMountFile>;
   readonly usedBytes: number;
   readonly quotaBytes: number;
+  readonly pilotRole?: PilotRole;
 }
+
+export const mountScopes = (mount: Pick<DriveMount, "pilotRole">): ReadonlyArray<DriveScope> =>
+  mount.pilotRole ? DRIVE_SCOPES : BASE_DRIVE_SCOPES;
 
 export interface DriveUpsert extends DriveFileRef {
   readonly baseKey?: string;
@@ -80,11 +85,11 @@ const runScript = Effect.fnUntraced(function* (session: SandboxSession, script: 
   return result.stdout;
 });
 
-const listScript = (root: string) => [
+const listScript = (root: string, scopes: ReadonlyArray<DriveScope>) => [
   `cd ${shellQuote(root)} || exit 1`,
-  `find ${DRIVE_SCOPES.join(" ")} -type f -printf '%s\\t%p\\n' 2>/dev/null`,
+  `find ${scopes.join(" ")} -type f -printf '%s\\t%p\\n' 2>/dev/null`,
   `echo ${LIST_SEPARATOR}`,
-  `find ${DRIVE_SCOPES.join(" ")} -type f -print0 2>/dev/null | xargs -0 -r sha256sum --`,
+  `find ${scopes.join(" ")} -type f -print0 2>/dev/null | xargs -0 -r sha256sum --`,
 ].join("\n");
 
 export function parseDriveListing(stdout: string): Map<string, LocalFile> {
@@ -104,8 +109,10 @@ export function parseDriveListing(stdout: string): Map<string, LocalFile> {
 
 const stateFile = (root: string) => `${root}/.state.json`;
 
-const prepareScript = (root: string) => [
-  ...DRIVE_SCOPES.map((scope) => `mkdir -p ${shellQuote(`${root}/${scope}`)}`),
+const prepareScript = (root: string, scopes: ReadonlyArray<DriveScope>) => [
+  ...DRIVE_SCOPES.map((scope) => scopes.includes(scope)
+    ? `mkdir -p ${shellQuote(`${root}/${scope}`)}`
+    : `rm -rf -- ${shellQuote(`${root}/${scope}`)}`),
   `[ -e ${DRIVE_SANDBOX_DIR}/.gitignore ] || printf '*\\n' > ${DRIVE_SANDBOX_DIR}/.gitignore`,
   `cat ${shellQuote(stateFile(root))} 2>/dev/null || true`,
 ].join("\n");
@@ -114,18 +121,20 @@ const sandboxPath = (session: SandboxSession, relative: string) => `${session.wo
 
 export const mountDrive = Effect.fn("mountDrive")(function* (session: SandboxSession, mount: DriveMount) {
   const { root } = mount;
+  const scopes = mountScopes(mount);
   const absolutePath = (id: string) => sandboxPath(session, `${root}/${id}`);
-  const listLocal = Effect.map(runScript(session, listScript(root), "list Drive files"), parseDriveListing);
+  const listLocal = Effect.map(runScript(session, listScript(root, scopes), "list Drive files"), parseDriveListing);
   const writeState = (state: ReadonlyMap<string, FileState>) =>
     sdkCall(session.sandbox.id, () =>
       session.sdk.files.write(sandboxPath(session, stateFile(root)), JSON.stringify(Object.fromEntries(state))),
     ).pipe(Effect.mapError(failure("Could not record the Drive state.")));
-  const savedState = Option.match(decodeState(yield* runScript(session, prepareScript(root), "prepare Drive")), {
+  const savedState = Option.match(decodeState(yield* runScript(session, prepareScript(root, scopes), "prepare Drive")), {
     onNone: () => new Map<string, FileState>(),
     onSome: (value) => new Map(Object.entries(value)),
   });
   const local = yield* listLocal;
-  const remote = new Map(mount.files.flatMap((file) => refOf(refId(file)) ? [[refId(file), file] as const] : []));
+  const remote = new Map(mount.files.flatMap((file) =>
+    scopes.includes(file.scope) && refOf(refId(file)) ? [[refId(file), file] as const] : []));
   const state = new Map<string, FileState>();
   const stale: Array<readonly [string, DriveMountFile]> = [];
   for (const [id, file] of remote) {
@@ -139,7 +148,7 @@ export const mountDrive = Effect.fn("mountDrive")(function* (session: SandboxSes
   const cleanup = [
     ...removed.map((id) => `rm -f -- ${shellQuote(absolutePath(id))}`),
     ...[...directories].map((directory) => `mkdir -p -- ${shellQuote(directory)}`),
-    ...DRIVE_SCOPES.map((scope) => `find ${shellQuote(`${root}/${scope}`)} -mindepth 1 -type d -empty -delete 2>/dev/null || true`),
+    ...scopes.map((scope) => `find ${shellQuote(`${root}/${scope}`)} -mindepth 1 -type d -empty -delete 2>/dev/null || true`),
   ];
   if (removed.length > 0 || directories.size > 0) yield* runScript(session, cleanup.join("\n"), "update Drive files");
 

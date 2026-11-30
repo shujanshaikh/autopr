@@ -1,5 +1,7 @@
 import type { GitChangedFile } from "@autopr/backend/convex/lib/gitStatus";
 import { isAutopilotWakeMetadata } from "@autopr/backend/convex/lib/autopilot";
+import { pilotMessageOf } from "@autopr/shared/pilot";
+import { CrewReportCard } from "#/components/pilot/crew-report-card";
 import {
   Collapsible,
   CollapsibleContent,
@@ -494,6 +496,8 @@ export function ThreadMessages({
       }
   
       const isUser = message.role === "user";
+      const pilotMessage = isUser ? pilotMessageOf(message.metadata) : undefined;
+      const crewReport = pilotMessage?.kind === "crew_report" && pilotMessage.reports.length > 0 ? pilotMessage.reports : undefined;
       const messageChangedFiles = !isUser && message.id !== activeAssistantMessageId
         ? changedFilesForMessage(diffEntries, message.id)
         : [];
@@ -726,6 +730,7 @@ export function ThreadMessages({
           <MessageGroup className="gap-0">
             <Message
               from={message.role}
+              align={crewReport ? "start" : undefined}
               className={cn(
                 "mx-auto w-full min-w-0 max-w-[680px] px-6 py-3 sm:px-8",
                 isUser ? "py-2.5" : "py-3.5",
@@ -740,6 +745,11 @@ export function ThreadMessages({
               >
                 {isUser && isAutopilotWakeMetadata(message.metadata) ? (
                   <p className="text-[11px] text-muted-foreground">Sent automatically by Autopr autopilot</p>
+                ) : null}
+                {isUser && pilotMessage && !crewReport ? (
+                  <p className="text-[11px] text-muted-foreground">
+                    {pilotMessage.kind === "crew_report" ? "Sent automatically by the crew" : `From Pilot ${pilotMessage.name}`.trim()}
+                  </p>
                 ) : null}
                 {imageFileItems.length > 0 ? (
                   <div className="flex max-w-full flex-row-reverse flex-wrap gap-2">
@@ -759,7 +769,11 @@ export function ThreadMessages({
                     })}
                   </div>
                 ) : null}
-                {!isUser || mainDisplayGrouped.length > 0 ? (
+                {crewReport ? (
+                  <CrewReportCard reports={crewReport}>
+                    {mainDisplayGrouped.map((item) => renderGroupedItem(item, "main"))}
+                  </CrewReportCard>
+                ) : !isUser || mainDisplayGrouped.length > 0 ? (
                   <div
                     className={cn(
                       "min-w-0 max-w-full",

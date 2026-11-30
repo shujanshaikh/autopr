@@ -27,7 +27,10 @@ import {
   type RunOutcome,
   runOutcomeValidator,
 } from "./lib/autopilot";
+import { releaseCrew } from "./lib/pilot";
+import { pilotDrive, deleteDriveData } from "./lib/drive";
 import { boundedError } from "./lib/errors";
+import { insertNewThread } from "./lib/newThread";
 import { githubPullRequestChecksSummaryValidator, gitStatusInvalidationReasonValidator, threadGitStatusValidator } from "./lib/gitStatus";
 import {
   gitMutationActionValidator,
@@ -49,15 +52,12 @@ import {
   DEFAULT_PROJECT_SETTINGS,
   getProjectReasoningEfforts,
   isValidModelId,
-  MAX_MODEL_ID_LENGTH,
   reasoningEffortValidator,
 } from "./lib/projectSettings";
 import {
-  createThreadFeatureBranch,
   DEFAULT_THREAD_TITLE,
   MAX_BRANCH_LENGTH,
   readyThreadWorktree,
-  resolveThreadBaseBranch,
   worktreeStatusValidator,
 } from "./lib/threadWorktree";
 import {
@@ -85,54 +85,8 @@ export const create = mutation({
   },
   handler: async (ctx, args) => {
     const authorId = await requireUserId(ctx);
-    const project = await requireOwnedProject(ctx, args.projectId, authorId);
-    const agentSettings = project.agentSettings ?? DEFAULT_PROJECT_SETTINGS;
-    const demoEnabled = args.demoEnabled
-      ?? projectDemoDefault(agentSettings, await getUserSettingsForAuthor(ctx, authorId));
-    if (demoEnabled) await requireDemoAllowed(ctx, authorId, agentSettings.computerUseEnabled);
-
-    const now = Date.now();
-    const threadId = crypto.randomUUID();
-    const title = args.title?.trim() || DEFAULT_THREAD_TITLE;
-    const hasModelOverride = args.agentProvider !== undefined || args.agentModel !== undefined;
-    const projectModel = hasModelOverride ? undefined : await projectBuildingModel(ctx, authorId, agentSettings);
-    const agentProvider = hasModelOverride ? args.agentProvider : projectModel?.provider;
-    const agentModel = hasModelOverride ? args.agentModel?.trim() : projectModel?.modelId;
-    const usesProjectModel = agentProvider === agentSettings.model?.provider && agentModel === agentSettings.model?.modelId;
-    const agentReasoningEffort = args.agentReasoningEffort ?? (usesProjectModel ? agentSettings.model?.reasoningEffort : undefined);
-    if (
-      (agentProvider && !agentModel) ||
-      (!agentProvider && agentModel) ||
-      (agentModel?.length ?? 0) > MAX_MODEL_ID_LENGTH
-    ) {
-      throw new ConvexError({ code: "INVALID_AGENT_MODEL_SELECTION" });
-    }
-    const baseBranch = args.baseBranch?.trim() || resolveThreadBaseBranch({}, project);
-    if (baseBranch && baseBranch.length > MAX_BRANCH_LENGTH) throw new ConvexError({ code: "INVALID_BASE_BRANCH" });
-
-    await ctx.db.insert("threads", {
-      threadId,
-      projectId: args.projectId,
-      authorId,
-      title,
-      agentProvider,
-      agentModel,
-      agentReasoningEffort,
-      agentSettings,
-      createdAt: now,
-      updatedAt: now,
-      isLive: false,
-      demoEnabled,
-      workspaceMode: "worktree",
-      baseBranch,
-      featureBranch: createThreadFeatureBranch(title, threadId),
-      worktreeStatus: "pending",
-      worktreeUpdatedAt: now,
-      gitStatusInvalidatedAt: now,
-      gitStatusInvalidationReason: "worktree_created",
-    });
-
-    return threadId;
+    const { projectId, ...thread } = args;
+    return await insertNewThread(ctx, authorId, await requireOwnedProject(ctx, projectId, authorId), thread);
   },
 });
 
@@ -1398,6 +1352,7 @@ export const beginGitOperation = mutation({
     projectId: v.string(),
     operationId: v.string(),
     action: gitWorkflowActionValidator,
+    requireIdle: v.optional(v.boolean()),
     ...gitOperationInputValidator,
   },
   handler: async (ctx, args) => {
@@ -1408,6 +1363,11 @@ export const beginGitOperation = mutation({
     requireThreadMachineAvailable(thread);
 
     const now = Date.now();
+    const working = (candidate: Doc<"threads">) =>
+      Boolean(candidate.isLive || candidate.currentRunId || (candidate.runReservation && candidate.runReservation.expiresAt > now));
+    if (args.requireIdle && (working(thread) || (await listOwnedSideThreads(ctx, thread)).some(working))) {
+      return { acquired: false as const, reason: "busy" as const, activeAction: undefined, operation: null };
+    }
     const existing = await ctx.db
       .query("gitOperations")
       .withIndex("by_operation_id", (q) => q.eq("operationId", args.operationId))
@@ -1755,6 +1715,10 @@ export const removeInternal = internalMutation({
     const thread = await requireOwnedThread(ctx, args.threadId, args.authorId);
     for (const sideThread of await listOwnedSideThreads(ctx, thread)) {
       await deleteThreadData(ctx, sideThread);
+    }
+    if (thread.pilot) {
+      await releaseCrew(ctx, thread);
+      await deleteDriveData(ctx, thread.authorId, pilotDrive(thread.threadId));
     }
     await deleteThreadData(ctx, thread);
     return { projectId: thread.projectId };

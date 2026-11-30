@@ -188,10 +188,12 @@ function ThreadChatTextarea({
   disabled,
   runActive,
   projectId,
+  idlePlaceholder = "Ask anything, or describe the next change",
 }: {
   disabled: boolean;
   runActive: boolean;
   projectId: string;
+  idlePlaceholder?: string;
 }) {
   const textareaRef = useRef<HTMLTextAreaElement>(null);
   const interruptButtonRef = useRef<HTMLButtonElement>(null);
@@ -221,7 +223,7 @@ function ThreadChatTextarea({
         }}
         placeholder={runActive
           ? midRunPlaceholder(preferences)
-          : "Ask anything, or describe the next change"}
+          : idlePlaceholder}
         rows={1}
         aria-label="Follow-up prompt"
         className="autopr-composer-textarea max-h-50 resize-none px-4 py-3 text-[14px] leading-relaxed"
@@ -1752,6 +1754,7 @@ function ThreadChatRuntime({
   });
   const recordingPlaybackBasePath = threadApi(projectId, threadId);
   const sideThread = variant === "side";
+  const pilotStart = Boolean(thread?.pilot) && messages.length === 0 && !awaitingAgentResponse && !runActive;
 
   return (
     <section
@@ -1783,7 +1786,7 @@ function ThreadChatRuntime({
               : []}
             workspaceDiffLoadingFile={workspaceDiffLoadingFile}
             onSelectChangedFile={sideThread ? undefined : handleSelectChangedFile}
-            emptyState={sideThread ? <SideThreadEmptyState /> : undefined}
+            emptyState={sideThread ? <SideThreadEmptyState /> : pilotStart ? <></> : undefined}
           />
           {sideThread ? null : (
             <ThreadComputerPreview
@@ -1795,7 +1798,14 @@ function ThreadChatRuntime({
           )}
         </div>
 
-        <div ref={composerDockRef} className={cn("autopr-composer-dock pointer-events-none absolute inset-x-0 bottom-0 z-20 min-w-0 px-4 pb-[max(0.75rem,env(safe-area-inset-bottom))] pt-10", !sideThread && "sm:px-8")}>
+        <div
+          ref={composerDockRef}
+          className={cn(
+            "pointer-events-none absolute z-20 min-w-0 px-4 pb-[max(0.75rem,env(safe-area-inset-bottom))] pt-10",
+            pilotStart ? "inset-x-0 top-1/2 -translate-y-1/2" : "autopr-composer-dock inset-x-0 bottom-0",
+            !sideThread && "sm:px-8",
+          )}
+        >
           <div className="pointer-events-auto mx-auto w-full min-w-0 max-w-3xl">
             <AgentRunIssuePanel issue={thread?.agentRunIssue ?? thread?.workflowIssue} />
             {thread?.driveFullAt ? <ThreadDriveFullPanel threadId={threadId} /> : null}
@@ -1853,6 +1863,7 @@ function ThreadChatRuntime({
                     disabled={disabled}
                     runActive={runActive}
                     projectId={projectId}
+                    idlePlaceholder={pilotStart ? "Tell the Pilot its purpose" : undefined}
                   />
                 </PromptInputBody>
                 <PromptInputFooter className="min-w-0 gap-1 px-2.5 pb-2.5">

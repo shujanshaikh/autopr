@@ -14,10 +14,10 @@ import { ThreadMessages } from "#/components/thread/thread-messages";
 const NO_MESSAGES: never[] = [];
 const ignore = () => undefined;
 
-export function ThreadHeaderTitle({ title }: { title: string }) {
+export function ThreadHeaderTitle({ title, icon }: { title: string; icon?: ReactNode }) {
   return (
     <p className="truncate text-sm font-medium text-foreground lg:hidden xl:inline-flex xl:h-8 xl:min-w-24 xl:max-w-[22rem] xl:shrink-[100] xl:items-center xl:gap-2 xl:rounded-[8px] xl:bg-[color:var(--project-panel-soft)] xl:px-2.5 xl:text-[13px] xl:font-normal">
-      <MessageSquare className="hidden size-3.5 shrink-0 opacity-70 xl:block" aria-hidden="true" />
+      {icon ?? <MessageSquare className="hidden size-3.5 shrink-0 opacity-70 xl:block" aria-hidden="true" />}
       <span className="min-w-0 truncate">{title}</span>
     </p>
   );

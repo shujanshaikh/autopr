@@ -45,11 +45,15 @@ export async function endRun(
   patch: Partial<Doc<"threads">> = {},
 ) {
   const now = Date.now();
+  const ended = !thread.parentThreadId && Boolean(thread.currentRunId || thread.isLive);
   await ctx.db.patch(thread._id, {
     currentRunId: undefined,
     currentRunTransport: undefined,
     isLive: false,
-    ...(!thread.parentThreadId && (thread.currentRunId || thread.isLive) ? { unreadAt: now } : {}),
+    ...(ended ? { unreadAt: now } : {}),
+    ...(thread.pilotThreadId && (ended || (patch.lastFinishedRunId && patch.lastFinishedRunId !== thread.lastFinishedRunId))
+      ? { crewReportAt: now }
+      : {}),
     gitStatusInvalidatedAt: now,
     gitStatusInvalidationReason: "agent_changes",
     updatedAt: now,

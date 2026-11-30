@@ -111,7 +111,7 @@ export function WorkspaceShell({
   const selectSettingsTab = useCallback((tab: SettingsTab | undefined) => {
     void navigate({
       to: ".",
-      search: (prev) => ({ ...prev, settings: tab }),
+      search: (prev) => ({ ...prev, settings: tab, ...(tab ? {} : { drive: undefined }) }),
       replace: true,
     });
   }, [navigate]);
