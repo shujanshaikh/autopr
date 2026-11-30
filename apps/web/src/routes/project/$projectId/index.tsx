@@ -109,7 +109,7 @@ function ProjectOverviewPage() {
   }, [modelOptions, selectedModelChoice, projectDefaultModel]);
   const [selectedReasoningEffortChoice, setSelectedReasoningEffortChoice] = useState<CodexReasoningEffort>();
   const [demoEnabled, setDemoEnabled] = useState<boolean>();
-  const demoRecordingExperimentEnabled = Boolean(userSettings?.demoRecordingExperimentEnabled && project?.agentSettings?.computerUseEnabled !== false);
+  const demoRecordingExperimentEnabled = Boolean(userSettings?.demoRecordingExperimentEnabled);
   const selectedReasoningEfforts = useMemo(() => getProjectReasoningEfforts(selectedModel), [selectedModel]);
   const projectModel = project?.agentSettings?.model;
   const inheritedReasoning = projectModel && selectedModel && agentModelKey(projectModel) === agentModelKey(selectedModel)

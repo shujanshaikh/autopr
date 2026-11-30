@@ -80,7 +80,6 @@ export interface ThreadRunContext {
   repoBranch?: string;
   repoBaseBranch?: string;
   demoEnabled?: boolean;
-  computerUseEnabled?: boolean;
   subAgentsEnabled?: boolean;
   pullRequestCi?: ThreadPullRequestCiContext;
   pilot?: PilotRunContext;
@@ -97,7 +96,6 @@ export function buildThreadRunContext(options: {
   pilot?: PilotRunContext;
 }): ThreadRunContext {
   const { project, thread } = options;
-  const computerUseEnabled = thread.agentSettings?.computerUseEnabled ?? true;
   return {
     projectId: project.projectId,
     threadId: thread.threadId,
@@ -108,11 +106,8 @@ export function buildThreadRunContext(options: {
     repoUrl: project.cloneUrl,
     repoBranch: options.workspace.featureBranch,
     repoBaseBranch: options.workspace.baseBranch,
-    computerUseEnabled,
     subAgentsEnabled: thread.agentSettings?.subAgentsEnabled ?? true,
-    demoEnabled: Boolean(
-      computerUseEnabled && thread.demoEnabled && options.userSettings?.demoRecordingExperimentEnabled,
-    ),
+    demoEnabled: Boolean(thread.demoEnabled && options.userSettings?.demoRecordingExperimentEnabled),
     ...(options.pullRequestCi ? { pullRequestCi: options.pullRequestCi } : {}),
     ...(options.pilot ? { pilot: options.pilot } : {}),
   };

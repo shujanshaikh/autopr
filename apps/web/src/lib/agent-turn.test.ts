@@ -1,19 +1,27 @@
 import { it } from "@effect/vitest";
+import { jsonSchema, tool } from "ai";
 import { Effect } from "effect";
 import { beforeEach, describe, expect, vi } from "vite-plus/test";
 
 import type { SandboxSubAgentOptions } from "@autopr/agent";
 
-const mocks = vi.hoisted(() => ({ makeSandboxTools: vi.fn() }));
+const mocks = vi.hoisted(() => ({ makeSandboxTools: vi.fn(), makeAgentRun: vi.fn() }));
 
 vi.mock("@autopr/agent", async (original) => ({
   ...await original<typeof import("@autopr/agent")>(),
   makeSandboxTools: mocks.makeSandboxTools,
+  makeAgentRun: mocks.makeAgentRun,
+}));
+
+vi.mock("#/lib/agent-auth-runtime-server", () => ({
+  createAgentResponsesModel: () => Effect.succeed({}),
+  agentProviderOptions: () => ({}),
+  agentSystemPrompt: (_model: unknown, instructions: string) => instructions,
 }));
 
 import { SubAgentError } from "@autopr/agent";
 
-import { makeAgentTurnTools, type AgentTurnContext } from "./agent-turn";
+import { makeAgentTurn, makeAgentTurnTools, type AgentTurnContext } from "./agent-turn";
 
 const context: AgentTurnContext = {
   projectId: "project-1",
@@ -63,7 +71,47 @@ describe("makeAgentTurnTools", () => {
   })));
 
   it.effect("leaves out tools the thread disables", () => withMockedSandbox(Effect.gen(function* () {
-    yield* makeAgentTurnTools({ ...context, computerUseEnabled: false, subAgentsEnabled: false });
-    expect(builtSettings()).toMatchObject({ computer: false, subAgent: false });
+    yield* makeAgentTurnTools({ ...context, subAgentsEnabled: false });
+    expect(builtSettings()).toMatchObject({ subAgent: false });
   })));
+});
+
+describe("makeAgentTurn", () => {
+  const stub = tool({ inputSchema: jsonSchema({ type: "object" }) });
+  const sandboxTools = { run: stub, computer: stub };
+  const turnTools = { tools: sandboxTools, bindSubAgent: () => Effect.void };
+
+  beforeEach(() => {
+    vi.clearAllMocks();
+    mocks.makeAgentRun.mockReturnValue(Effect.succeed({ instructions: "", setupContext: "", skills: [] }));
+  });
+
+  const turnFor = (prompt: string, overrides: Partial<AgentTurnContext> = {}) => withMockedSandbox(Effect.scoped(makeAgentTurn({
+    context: { ...context, demoEnabled: false, ...overrides },
+    turnTools,
+    transport: "task",
+    messages: [{ role: "user", content: prompt }],
+    signal: new AbortController().signal,
+    onSandboxReady: Effect.void,
+  })));
+  const prompted = () => mocks.makeAgentRun.mock.calls.at(-1)?.[2].appendSystemPrompt;
+
+  it.effect("keeps the computer away unless the user mentions it", () => Effect.gen(function* () {
+    const turn = yield* turnFor("Fix the login button");
+    expect(Object.keys(turn.options.tools)).toEqual(["run"]);
+    expect(mocks.makeAgentRun.mock.calls.at(-1)?.[1]).toEqual(["run"]);
+    expect(prompted()).toContain("Computer use is off for this turn");
+  }));
+
+  it.effect("offers the computer when the user mentions computer use", () => Effect.gen(function* () {
+    const turn = yield* turnFor("Fix the login button, then use computer use to test it");
+    expect(Object.keys(turn.options.tools)).toEqual(["run", "computer"]);
+    expect(prompted()).toContain("Use the computer tool only if that message asks you to use it");
+  }));
+
+  it.effect("hands over the computer for a demo recording", () => Effect.gen(function* () {
+    const turn = yield* turnFor("Fix the login button", { demoEnabled: true });
+    expect(Object.keys(turn.options.tools)).toEqual(["run", "computer"]);
+    expect(prompted()).toContain("Demo mode is enabled");
+  }));
 });

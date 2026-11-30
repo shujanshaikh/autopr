@@ -2,6 +2,7 @@ import {
   buildSandboxAgentSystemPrompt,
   pilotInstructions,
   computerUsePolicy,
+  mentionsComputerUse,
   type CrewPort,
   createAgentStepController,
   makeAgentRun,
@@ -67,11 +68,15 @@ function sandboxOptions(context: AgentTurnContext): SandboxSessionOptions {
   };
 }
 
-function turnComputerUsePolicy(context: AgentTurnContext) {
+function turnComputerUsePolicy(context: AgentTurnContext, messages: readonly ModelMessage[]) {
   return computerUsePolicy({
-    computerUseEnabled: context.computerUseEnabled,
+    mentioned: mentionsComputerUse(messages),
     demoEnabled: Boolean(context.demoEnabled),
   });
+}
+
+function withoutComputer(tools: ToolSet): ToolSet {
+  return Object.fromEntries(Object.entries(tools).filter(([name]) => name !== "computer"));
 }
 
 function modelProviderName(model: AgentModelOptions) {
@@ -81,7 +86,7 @@ function modelProviderName(model: AgentModelOptions) {
 export const makeAgentTurnTools = Effect.fn("makeAgentTurnTools")(function* (context: AgentTurnContext, crew?: CrewPort) {
   const runner = yield* Ref.make(Option.none<RunSubAgent>());
   const tools = yield* makeSandboxTools(sandboxOptions(context), {
-    computer: turnComputerUsePolicy(context).computer,
+    computer: { recordingEnabled: Boolean(context.demoEnabled) },
     subAgent: context.subAgentsEnabled === false ? false : {
       run: (task, tools) => Effect.flatMap(Ref.get(runner), Option.match({
         onNone: () => Effect.fail(new SubAgentError({
@@ -215,15 +220,17 @@ export const makeAgentTurn = Effect.fn("makeAgentTurn")(function* ({
     ...context.model,
     promptCacheKey: context.model.promptCacheKey ?? promptCacheKey(context.threadId),
   };
+  const computerUse = turnComputerUsePolicy(context, messages);
+  const tools = computerUse.computer ? turnTools.tools : withoutComputer(turnTools.tools);
   const [run, responseModel, recovery] = yield* Effect.all([
-    makeAgentRun(sandboxOptions(context), Object.keys(turnTools.tools), {
+    makeAgentRun(sandboxOptions(context), Object.keys(tools), {
       modelId: model.modelId,
       modelProviderName: modelProviderName(model),
       appendSystemPrompt: [
         transport === "task"
           ? `This chat is streamed through a durable Trigger.dev task. The Boat sandbox is created before you answer and all tools operate inside that sandbox.`
           : `This chat is streamed through a durable Trigger.dev Session. The Boat sandbox is prepared before you answer and all tools operate inside that sandbox.`,
-        turnComputerUsePolicy(context).instructions,
+        computerUse.instructions,
         context.pilot
           ? pilotInstructions({
               role: context.pilot.role,
@@ -281,7 +288,7 @@ export const makeAgentTurn = Effect.fn("makeAgentTurn")(function* ({
     selectedModel: model,
     instructions: run.instructions,
     messages: turnMessages,
-    tools: turnTools.tools,
+    tools,
     signal,
   });
 

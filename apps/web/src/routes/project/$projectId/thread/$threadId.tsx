@@ -107,7 +107,7 @@ function ProjectThreadPageContent() {
   const projectDisabled = !project;
   const chatDisabled = projectDisabled || !modelProviders.connected;
   const modelConnectionIssue = modelProviders.issue;
-  const demoRecordingExperimentEnabled = Boolean(userSettings?.demoRecordingExperimentEnabled && thread?.agentSettings?.computerUseEnabled !== false);
+  const demoRecordingExperimentEnabled = Boolean(userSettings?.demoRecordingExperimentEnabled);
   const gitStatusEnabled = thread?.sandboxRuntimeStatus === "started"
     && !shouldAutoSubmitInitialPrompt
     && !thread?.isLive;

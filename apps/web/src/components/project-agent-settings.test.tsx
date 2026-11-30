@@ -9,13 +9,13 @@ vi.mock("#/lib/favorite-models", () => ({ useFavoriteModels: () => ({ favoriteKe
 describe("project settings form", () => {
   afterEach(cleanup);
 
-  it("turns recording off when computer use is disabled", async () => {
+  it("has no computer use toggle and saves demo recording on its own", async () => {
     const onSave = vi.fn().mockResolvedValue(undefined);
-    render(<ProjectAgentSettingsForm settings={{ ...DEFAULT_PROJECT_SETTINGS, demoEnabled: true }} models={[]} demoAvailable onSave={onSave} />);
-    fireEvent.click(screen.getByRole("switch", { name: "Computer use" }));
-    expect(screen.getByRole("switch", { name: "Demo recording" }).getAttribute("aria-disabled")).toBe("true");
+    render(<ProjectAgentSettingsForm settings={DEFAULT_PROJECT_SETTINGS} models={[]} demoAvailable onSave={onSave} />);
+    expect(screen.queryByRole("switch", { name: "Computer use" })).toBeNull();
+    fireEvent.click(screen.getByRole("switch", { name: "Demo recording" }));
     fireEvent.click(screen.getByRole("button", { name: "Save settings" }));
-    await waitFor(() => expect(onSave).toHaveBeenCalledWith({ ...DEFAULT_PROJECT_SETTINGS, computerUseEnabled: false, demoEnabled: false }));
+    await waitFor(() => expect(onSave).toHaveBeenCalledWith({ ...DEFAULT_PROJECT_SETTINGS, demoEnabled: true }));
   });
 
   it("keeps edits visible after a failed save and supports resetting inherited defaults", async () => {
