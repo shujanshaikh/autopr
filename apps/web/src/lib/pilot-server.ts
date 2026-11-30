@@ -23,6 +23,7 @@ import { type ServerServices, ServerRuntime } from "#/lib/server-runtime";
 import { openSandboxRepo } from "#/lib/sandbox-git-server";
 import { runThreadGitWorkflow } from "#/lib/thread-git-workflow-server";
 import { latestBaseNote } from "#/lib/thread-machine-server";
+import { WorkOSError } from "#/lib/workos-client";
 
 export interface PilotOwner {
   readonly authorId: string;
@@ -39,7 +40,7 @@ const pilotRequest = () => new Request("https://autopr.invalid/pilot");
 
 function failureMessage(failure: unknown, fallback: string): string {
   const error = failureCause(failure);
-  if (error instanceof ApiError) return error.message;
+  if (error instanceof ApiError || error instanceof WorkOSError) return error.message;
   if (Predicate.isTagged(error, "AgentModelUnavailable") && Predicate.hasProperty(error, "cause") && error.cause instanceof Error) {
     return error.cause.message;
   }
