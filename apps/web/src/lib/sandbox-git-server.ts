@@ -222,6 +222,7 @@ const availableBranchName = Effect.fnUntraced(function* (
   preferred: string,
   githubToken: Redacted.Redacted<string>,
   failureMessage: string,
+  taken: readonly string[],
 ) {
   const local = (yield* repo.git("for-each-ref --format='%(refname:short)' refs/heads")).output
     .split(/\r?\n/)
@@ -231,7 +232,7 @@ const availableBranchName = Effect.fnUntraced(function* (
     `ls-remote --heads origin ${shellQuote(`refs/heads/${preferred}*`)}`,
     { env, failureMessage },
   ));
-  return resolveAvailableThreadFeatureBranch(preferred, [...local, ...parseGitRemoteHeadNames(remote.stdout)]);
+  return resolveAvailableThreadFeatureBranch(preferred, [...taken, ...local, ...parseGitRemoteHeadNames(remote.stdout)]);
 });
 
 const stageChanges = (repo: SandboxRepo) => Effect.andThen(
@@ -255,6 +256,7 @@ export const renameBranch = Effect.fn("renameBranch")(function* (repo: SandboxRe
   preferredBranch: string;
   githubToken: Redacted.Redacted<string>;
   resolveCollisions?: boolean;
+  takenBranches?: readonly string[];
 }) {
   const current = yield* currentBranch(repo);
   if (current !== options.expectedBranch) {
@@ -270,6 +272,7 @@ export const renameBranch = Effect.fn("renameBranch")(function* (repo: SandboxRe
         options.preferredBranch,
         options.githubToken,
         "Could not inspect remote branches before naming the thread branch.",
+        options.takenBranches ?? [],
       );
   yield* repo.git(`check-ref-format --branch ${shellQuote(branch)}`);
   yield* repo.git(`branch -m -- ${shellQuote(options.expectedBranch)} ${shellQuote(branch)}`);

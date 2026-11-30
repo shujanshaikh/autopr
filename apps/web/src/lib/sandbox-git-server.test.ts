@@ -181,6 +181,25 @@ describe("branch naming", () => {
       });
     }).pipe(Effect.provide(sandbox.layer()));
   });
+
+  it.effect("uses the generated name without a thread suffix and skips names other threads hold", () => {
+    const sandbox = fakeSandbox((command) => {
+      if (command === "git branch --show-current") return { stdout: "autopr/new-thread-8a581f31e2\n" };
+      if (command.startsWith("git for-each-ref")) return { stdout: "main\nautopr/new-thread-8a581f31e2\n" };
+      return {};
+    });
+    return Effect.gen(function* () {
+      const repo = yield* openWorktree;
+      const rename = (takenBranches: string[]) => renameBranch(repo, {
+        expectedBranch: "autopr/new-thread-8a581f31e2",
+        preferredBranch: "autopr/align-ui-with-theme",
+        githubToken: Redacted.make("secret-token"),
+        takenBranches,
+      });
+      assert.deepStrictEqual(yield* rename([]), { branch: "autopr/align-ui-with-theme" });
+      assert.deepStrictEqual(yield* rename(["autopr/Align-UI-With-Theme"]), { branch: "autopr/align-ui-with-theme-2" });
+    }).pipe(Effect.provide(sandbox.layer()));
+  });
 });
 
 describe("push", () => {
