@@ -81,14 +81,6 @@ export const removeThreadWithWorktree = action({
   })),
 });
 
-export const forgetMissingThreadMachine = action({
-  args: { projectId: v.string(), threadId: v.string() },
-  returns: v.boolean(),
-  handler: (ctx, args): Promise<boolean> => runNodeAction(ctx, Effect.gen(function* () {
-    return yield* forgetMissingMachine(yield* currentUserId, args);
-  })),
-});
-
 export const getSandboxRuntimeStatus = action({
   args: {
     projectId: v.string(),
