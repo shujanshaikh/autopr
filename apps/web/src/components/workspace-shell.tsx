@@ -29,6 +29,7 @@ import {
 import { ThreadTabs } from "#/components/thread-tabs";
 import { WorkspaceSidebar } from "#/components/workspace-sidebar";
 import type { GithubOAuthRepository } from "#/lib/github-api";
+import { useWarmRecentThreads } from "#/lib/thread-messages-query";
 
 const DeleteProjectContext = createContext<(projectId: string) => void>(() => undefined);
 
@@ -51,6 +52,7 @@ export function WorkspaceShell({
   const { isAuthenticated } = useConvexAuth();
   const projects = useQuery(api.projects.list, isAuthenticated ? {} : "skip");
   const threads = useQuery(api.threads.listForSidebar, isAuthenticated ? {} : "skip");
+  useWarmRecentThreads(threads);
   const removeProjectWithSandbox = useAction(api.projectActions.removeWithSandbox);
   const pathname = useRouterState({ select: (state) => state.location.pathname });
   const [draft, setDraft] = useState<RepositoryDraft & { pathname?: string }>({});

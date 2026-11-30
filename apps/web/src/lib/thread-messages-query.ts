@@ -6,7 +6,7 @@ import {
   type AssistantBlobRequest,
 } from "@autopr/shared/assistant-blob";
 import { r2KeyOf } from "@autopr/shared/prompt-file-part";
-import { type ConvexReactClient, useAction, useQuery } from "convex/react";
+import { type ConvexReactClient, useAction, useConvex, useQuery } from "convex/react";
 import { useEffect, useMemo, useReducer, useRef } from "react";
 
 import { toUIMessage, type StoredMessageRow } from "#/lib/chat-messages";
@@ -29,6 +29,7 @@ const EMPTY_STORED_MESSAGES: StoredMessageRow[] = [];
 const INITIAL_MESSAGE_LOAD_STATE: MessageLoadState = { partsByKey: {}, error: null };
 const CACHED_THREADS = 30;
 const PREFETCH_FRESH_MS = 15_000;
+const WARM_THREADS = 5;
 const cachedParts: PartsCache = {};
 const cachedMessages = new Map<string, StoredMessageRow[]>();
 const prefetchedAt = new Map<string, number>();
@@ -92,6 +93,25 @@ export function prefetchThread(convex: ConvexReactClient, threadId: string) {
     })
     .finally(() => prefetches.delete(threadId));
   prefetches.set(threadId, prefetch);
+}
+
+export function useWarmRecentThreads(threads: ReadonlyArray<{ threadId: string; updatedAt: number }> | undefined) {
+  const convex = useConvex();
+  const warmed = useRef(false);
+  useEffect(() => {
+    if (warmed.current || !threads) return;
+    const warm = () => {
+      warmed.current = true;
+      const recent = [...threads].sort((left, right) => right.updatedAt - left.updatedAt).slice(0, WARM_THREADS);
+      for (const thread of recent) prefetchThread(convex, thread.threadId);
+    };
+    if (typeof requestIdleCallback === "function") {
+      const handle = requestIdleCallback(warm, { timeout: 2_000 });
+      return () => cancelIdleCallback(handle);
+    }
+    const handle = setTimeout(warm, 500);
+    return () => clearTimeout(handle);
+  }, [convex, threads]);
 }
 
 async function loadAssistantParts(
