@@ -70,7 +70,7 @@ const autopilotRequest = () => new Request("https://autopr.invalid/autopilot");
 
 const actingAs = <RS>(session: Layer.Layer<WorkOSSession, never, RS>) =>
   <A, E, R>(effect: Effect.Effect<A, E, R>) => effect.pipe(
-    Effect.provide(ConvexServer.layer.pipe(Layer.provideMerge(session))),
+    Effect.provide(Layer.fresh(ConvexServer.layer).pipe(Layer.provideMerge(session))),
     Effect.provideService(HttpServerRequest.HttpServerRequest, HttpServerRequest.fromWeb(autopilotRequest())),
   );
 

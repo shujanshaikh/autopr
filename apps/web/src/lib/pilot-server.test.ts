@@ -48,6 +48,7 @@ import { beforeEach } from "vite-plus/test";
 import { ApiError } from "./api-route-server";
 import { makeCrewPort, pilotBaseNote, runPilotWake } from "./pilot-server";
 import { ConvexCallError } from "./convex-server";
+import { WorkOSError } from "./workos-client";
 import { openSandboxRepo } from "./sandbox-git-server";
 import { runThreadGitWorkflow } from "./thread-git-workflow-server";
 import { latestBaseNote } from "./thread-machine-server";
@@ -260,6 +261,13 @@ describe("crew port", () => {
     const error = yield* Effect.flip(port().start({ title: "Fix login", prompt: "Fix it.", model: "not-a-model" }));
     expect(error.message).toContain('"not-a-model" is not a model');
     expect(names()).toEqual([]);
+  }));
+
+  it.effect("tells the Pilot why it could not act as its owner", () => Effect.gen(function* () {
+    const missingKey = Effect.fail(new WorkOSError({ message: "Set AUTOPR_SERVER_JWT_PRIVATE_KEY to run threads without a browser session." }));
+    fakes.convex = { query: () => missingKey, mutation: () => missingKey, action: () => missingKey };
+    const error = yield* Effect.flip(port().list({ includeProject: false }));
+    expect(error.message).toBe("Set AUTOPR_SERVER_JWT_PRIVATE_KEY to run threads without a browser session.");
   }));
 
   it.effect("tells the Pilot the thread ID when the first turn does not start", () => Effect.gen(function* () {
