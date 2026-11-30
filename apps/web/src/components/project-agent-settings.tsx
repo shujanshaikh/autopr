@@ -140,22 +140,27 @@ function BuildingModelRows({ model, models, disabled, auto, scorecard, onAutoCha
   const available = !selectedKey || models.some((option) => option.key === selectedKey);
   const efforts = getProjectReasoningEfforts(model);
   return <>
-    <SettingsRow label="Building model"
-      description={!available
-        ? <span role="status" className="text-[color:var(--cohere-coral)]">{model?.modelId} is unavailable. Connect its provider or choose another model. New threads will use an available model.</span>
-        : !model ? "Uses the app default from your connected providers." : undefined}>
-      {model && <button type="button" disabled={disabled} className="rounded-sm text-xs text-muted-foreground outline-none hover:text-foreground focus-visible:underline disabled:opacity-50" onClick={() => onChange(undefined)}>Use app default</button>}
-      <AgentModelPicker models={models} value={selectedKey} disabled={disabled || models.length === 0}
-        triggerClassName="rounded-md border border-border/80 text-[13px] font-medium"
-        onValueChange={(key) => {
-          const selected = models.find((option) => option.key === key);
-          if (selected) onChange({
-            provider: selected.provider,
-            modelId: selected.modelId,
-            reasoningEffort: selectAgentReasoningEffort(selected, model?.reasoningEffort),
-          });
-        }} />
-    </SettingsRow>
+    <div className="flex flex-col gap-3 px-4 py-3 sm:min-h-14 sm:flex-row sm:items-center sm:gap-4">
+      <div className="min-w-0 flex-1">
+        <p className="text-[13px] font-medium text-foreground">Building model</p>
+        {!available
+          ? <p role="status" className="mt-0.5 text-xs leading-5 text-[color:var(--cohere-coral)]">{model?.modelId} is unavailable. Connect its provider or choose another model. New threads will use an available model.</p>
+          : !model && <p className="mt-0.5 text-xs leading-5 text-muted-foreground">Uses the app default from your connected providers.</p>}
+      </div>
+      <div className="flex min-w-0 flex-wrap items-center gap-2">
+        <AgentModelPicker models={models} value={selectedKey} disabled={disabled || models.length === 0}
+          triggerClassName="rounded-md border border-border/80 text-[13px] font-medium"
+          onValueChange={(key) => {
+            const selected = models.find((option) => option.key === key);
+            if (selected) onChange({
+              provider: selected.provider,
+              modelId: selected.modelId,
+              reasoningEffort: selectAgentReasoningEffort(selected, model?.reasoningEffort),
+            });
+          }} />
+        {model && <button type="button" disabled={disabled} className="rounded-sm text-xs text-muted-foreground outline-none hover:text-foreground focus-visible:underline disabled:opacity-50" onClick={() => onChange(undefined)}>Use app default</button>}
+      </div>
+    </div>
     {model && efforts.length > 0 && <SettingsRow label="Reasoning">
       <AgentReasoningPicker efforts={efforts} value={selectAgentReasoningEffort(model, model.reasoningEffort)} disabled={disabled}
         onValueChange={(reasoningEffort) => onChange({ ...model, reasoningEffort })} />
