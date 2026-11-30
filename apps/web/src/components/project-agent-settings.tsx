@@ -1,15 +1,16 @@
 import { api } from "@autopr/backend/convex/_generated/api";
 import { DEFAULT_PROJECT_SETTINGS, type ProjectSettings, getProjectReasoningEfforts } from "@autopr/backend/convex/lib/projectSettings";
 import { Button } from "@autopr/ui/components/button";
-import { Checkbox } from "@autopr/ui/components/checkbox";
 import { Dialog, DialogContent, DialogDescription, DialogTitle } from "@autopr/ui/components/dialog";
+import { Switch } from "@autopr/ui/components/switch";
 import type { ModelScore, RoleScorecard } from "@autopr/backend/convex/lib/modelScorecard";
 import { useMutation, useQuery } from "convex/react";
 import { Settings } from "lucide-react";
-import { useId, useState } from "react";
+import { useState } from "react";
 
 import { AgentModelPicker } from "#/components/agent-model-picker";
 import { AgentReasoningPicker } from "#/components/agent-reasoning-picker";
+import { SettingsRow, SettingsSection } from "#/components/settings/settings-section";
 import {
   agentModelKey,
   selectAgentReasoningEffort,
@@ -33,11 +34,11 @@ export function ProjectAgentSettings({ projectId, repoFullName, settings, models
         Project settings
       </Button>
       <Dialog open={open} onOpenChange={setOpen}>
-        <DialogContent animated={false} className="max-h-[min(90svh,42rem)] gap-0 overflow-y-auto rounded-sm border-border bg-black p-0 text-white sm:max-w-lg">
-          <div className="border-b border-border px-5 pb-4 pt-5 pr-12 sm:px-6 sm:pr-12">
-            <DialogTitle className="text-base font-semibold tracking-tight">Project settings</DialogTitle>
-            <p className="mt-1 truncate font-mono text-[11px] text-muted-foreground">{repoFullName}</p>
-            <DialogDescription className="mt-3 text-xs leading-5 text-muted-foreground">
+        <DialogContent animated={false} className="flex max-h-[min(90svh,42rem)] flex-col gap-0 overflow-hidden rounded-xl bg-background p-0 sm:max-w-lg">
+          <div className="shrink-0 px-5 pt-5 pr-12">
+            <DialogTitle className="text-base font-medium tracking-tight text-foreground">Project settings</DialogTitle>
+            <p className="mt-0.5 truncate font-mono text-[11.5px] text-muted-foreground">{repoFullName}</p>
+            <DialogDescription className="mt-2 text-[13px]">
               Defaults for new threads. Existing threads keep their settings.
             </DialogDescription>
           </div>
@@ -81,32 +82,34 @@ export function ProjectAgentSettingsForm({ settings, models, scorecards, demoAva
   }
 
   return (
-    <form onSubmit={(event) => {
+    <form className="flex min-h-0 flex-1 flex-col" onSubmit={(event) => {
       event.preventDefault();
       void save({ ...draft, demoEnabled: draft.demoEnabled && draft.computerUseEnabled && demoAvailable });
     }}>
-      <fieldset disabled={saving} className="min-w-0 divide-y divide-border px-5 sm:px-6">
-        <ProjectModelSettings label="Building model" defaultLabel="Use app default"
-          defaultDescription="Uses the app default from your connected providers."
-          model={draft.model} models={models} disabled={saving}
-          auto={draft.autoModel === true} scorecard={scorecards?.builder}
-          onAutoChange={(autoModel) => setDraft({ ...draft, autoModel })}
-          onChange={(model) => setDraft({ ...draft, model })} />
-        <SettingToggle label="Computer use" description="Let the agent control the browser and desktop."
-          checked={draft.computerUseEnabled} disabled={saving}
-          onChange={(computerUseEnabled) => setDraft({ ...draft, computerUseEnabled, demoEnabled: computerUseEnabled && draft.demoEnabled })} />
-        <SettingToggle label="Subagents" description="Let the agent delegate work to additional agents."
-          checked={draft.subAgentsEnabled} disabled={saving} onChange={(subAgentsEnabled) => setDraft({ ...draft, subAgentsEnabled })} />
-        <SettingToggle label="Demo recording"
-          description={!draft.computerUseEnabled ? "Requires computer use." : !demoAvailable ? "Enable demo recording in Settings → Labs first." : "Record a demo of the agent's work."}
-          disabled={saving || !draft.computerUseEnabled || !demoAvailable}
-          checked={draft.demoEnabled && draft.computerUseEnabled && demoAvailable}
-          onChange={(demoEnabled) => setDraft({ ...draft, demoEnabled })} />
-      </fieldset>
-      {error && <p role="alert" className="px-5 py-2 text-xs text-destructive sm:px-6">{error}</p>}
-      <div className="flex items-center justify-between gap-3 border-t border-border px-5 py-4 sm:px-6">
-        <Button type="button" variant="ghost" size="sm" className="rounded-sm px-2 text-muted-foreground hover:bg-muted hover:text-white" disabled={saving || !settings} onClick={() => void save(null)}>Reset defaults</Button>
-        <Button type="submit" size="sm" className="rounded-sm px-4 font-medium" disabled={saving}>{saving ? "Saving…" : "Save settings"}</Button>
+      <div className="minimal-scrollbar min-h-0 flex-1 space-y-6 overflow-y-auto px-5 py-5">
+        <SettingsSection title="Model">
+          <BuildingModelRows model={draft.model} models={models} disabled={saving}
+            auto={draft.autoModel === true} scorecard={scorecards?.builder}
+            onAutoChange={(autoModel) => setDraft({ ...draft, autoModel })}
+            onChange={(model) => setDraft({ ...draft, model })} />
+        </SettingsSection>
+        <SettingsSection title="Agent">
+          <SettingToggle label="Computer use" description="Let the agent control the browser and desktop."
+            checked={draft.computerUseEnabled} disabled={saving}
+            onChange={(computerUseEnabled) => setDraft({ ...draft, computerUseEnabled, demoEnabled: computerUseEnabled && draft.demoEnabled })} />
+          <SettingToggle label="Subagents" description="Let the agent delegate work to additional agents."
+            checked={draft.subAgentsEnabled} disabled={saving} onChange={(subAgentsEnabled) => setDraft({ ...draft, subAgentsEnabled })} />
+          <SettingToggle label="Demo recording"
+            description={!draft.computerUseEnabled ? "Requires computer use." : !demoAvailable ? "Enable demo recording in Settings → Labs first." : "Record a demo of the agent's work."}
+            disabled={saving || !draft.computerUseEnabled || !demoAvailable}
+            checked={draft.demoEnabled && draft.computerUseEnabled && demoAvailable}
+            onChange={(demoEnabled) => setDraft({ ...draft, demoEnabled })} />
+        </SettingsSection>
+        {error && <p role="alert" className="text-xs text-destructive">{error}</p>}
+      </div>
+      <div className="flex shrink-0 items-center justify-between gap-3 border-t border-border/70 px-5 py-3">
+        <Button type="button" variant="ghost" size="sm" disabled={saving || !settings} onClick={() => void save(null)}>Reset defaults</Button>
+        <Button type="submit" size="sm" disabled={saving}>{saving ? "Saving…" : "Save settings"}</Button>
       </div>
     </form>
   );
@@ -119,18 +122,12 @@ function SettingToggle({ label, description, checked, disabled, onChange }: {
   disabled?: boolean;
   onChange: (checked: boolean) => void;
 }) {
-  const id = useId();
-  return <div className="flex min-h-16 items-center justify-between gap-4 py-3">
-    <div className="min-w-0"><label htmlFor={id} className="block cursor-pointer text-sm font-medium">{label}</label><span className="mt-0.5 block text-xs leading-5 text-muted-foreground">{description}</span></div>
-    <Checkbox id={id} checked={checked} disabled={disabled}
-      onCheckedChange={(value) => onChange(value === true)} className="border-border bg-black" />
-  </div>;
+  return <SettingsRow label={label} description={description}>
+    <Switch aria-label={label} checked={checked} disabled={disabled} onCheckedChange={onChange} />
+  </SettingsRow>;
 }
 
-function ProjectModelSettings({ label, defaultLabel, defaultDescription, model, models, disabled, auto, scorecard, onAutoChange, onChange }: {
-  label: string;
-  defaultLabel: string;
-  defaultDescription: string;
+function BuildingModelRows({ model, models, disabled, auto, scorecard, onAutoChange, onChange }: {
   model: ProjectSettings["model"];
   models: readonly AgentModelOption[];
   disabled: boolean;
@@ -139,41 +136,35 @@ function ProjectModelSettings({ label, defaultLabel, defaultDescription, model, 
   onAutoChange: (auto: boolean) => void;
   onChange: (model: ProjectSettings["model"]) => void;
 }) {
-  const autoId = useId();
   const selectedKey = model ? agentModelKey(model) : "";
   const available = !selectedKey || models.some((option) => option.key === selectedKey);
   const efforts = getProjectReasoningEfforts(model);
   return <>
-    <div className="flex min-h-14 flex-wrap items-center justify-between gap-2 py-3">
-      <span className="text-sm font-medium">{label}</span>
-      <div className="flex flex-wrap items-center gap-2">
-        <AgentModelPicker models={models} value={selectedKey} disabled={disabled || models.length === 0} triggerClassName="rounded-sm border border-border bg-black hover:border-muted-foreground/60 hover:bg-muted/40"
-          onValueChange={(key) => {
-            const selected = models.find((option) => option.key === key);
-            if (selected) onChange({
-              provider: selected.provider,
-              modelId: selected.modelId,
-              reasoningEffort: selectAgentReasoningEffort(selected, model?.reasoningEffort),
-            });
-          }} />
-        {model && <button type="button" className="text-xs text-muted-foreground hover:text-white focus-visible:outline-none focus-visible:underline" onClick={() => onChange(undefined)}>{defaultLabel}</button>}
-      </div>
-      {!model && <p className="w-full text-xs text-muted-foreground">{defaultDescription}</p>}
-      <div className="flex w-full items-center gap-2 text-xs text-muted-foreground">
-        <Checkbox id={autoId} checked={auto} disabled={disabled} onCheckedChange={(value) => onAutoChange(value === true)} className="border-border bg-black" />
-        <label htmlFor={autoId} className="cursor-pointer">Auto</label>
-        <span className="min-w-0 truncate">
-          {!auto ? "Pick from your own run data." : scorecard?.recommended ? `Picks ${scorecard.recommended.modelId} from your runs.` : "Not enough runs yet. Uses the model above."}
-        </span>
-      </div>
-      {scorecard && scorecard.models.length > 0 && <ModelScorecard scorecard={scorecard} />}
-      {!available && <p role="status" className="w-full text-xs text-amber-400">{model?.modelId} is unavailable. Connect its provider or choose another model. New threads will use an available model.</p>}
-    </div>
-    {model && efforts.length > 0 && <div className="flex min-h-14 items-center justify-between gap-3 py-3">
-      <span className="text-sm font-medium">{label} reasoning</span>
+    <SettingsRow label="Building model"
+      description={!available
+        ? <span role="status" className="text-[color:var(--cohere-coral)]">{model?.modelId} is unavailable. Connect its provider or choose another model. New threads will use an available model.</span>
+        : !model ? "Uses the app default from your connected providers." : undefined}>
+      {model && <button type="button" disabled={disabled} className="rounded-sm text-xs text-muted-foreground outline-none hover:text-foreground focus-visible:underline disabled:opacity-50" onClick={() => onChange(undefined)}>Use app default</button>}
+      <AgentModelPicker models={models} value={selectedKey} disabled={disabled || models.length === 0}
+        triggerClassName="rounded-md border border-border/80 text-[13px] font-medium"
+        onValueChange={(key) => {
+          const selected = models.find((option) => option.key === key);
+          if (selected) onChange({
+            provider: selected.provider,
+            modelId: selected.modelId,
+            reasoningEffort: selectAgentReasoningEffort(selected, model?.reasoningEffort),
+          });
+        }} />
+    </SettingsRow>
+    {model && efforts.length > 0 && <SettingsRow label="Reasoning">
       <AgentReasoningPicker efforts={efforts} value={selectAgentReasoningEffort(model, model.reasoningEffort)} disabled={disabled}
         onValueChange={(reasoningEffort) => onChange({ ...model, reasoningEffort })} />
-    </div>}
+    </SettingsRow>}
+    <SettingsRow label="Auto"
+      description={!auto ? "Pick from your own run data." : scorecard?.recommended ? `Picks ${scorecard.recommended.modelId} from your runs.` : "Not enough runs yet. Uses the model above."}>
+      <Switch aria-label="Auto" checked={auto} disabled={disabled} onCheckedChange={onAutoChange} />
+    </SettingsRow>
+    {scorecard && scorecard.models.length > 0 && <ModelScorecard scorecard={scorecard} />}
   </>;
 }
 
@@ -197,11 +188,11 @@ export function modelScoreSummary(score: ModelScore) {
 
 function ModelScorecard({ scorecard }: { scorecard: RoleScorecard }) {
   const recommendedKey = scorecard.recommended ? agentModelKey(scorecard.recommended) : undefined;
-  return <ul aria-label="Building model scorecard" className="w-full space-y-0.5 font-mono text-[11px] text-muted-foreground">
+  return <ul aria-label="Building model scorecard" className="space-y-0.5 px-4 py-3 font-mono text-[11px] text-muted-foreground">
     {scorecard.models.slice(0, 3).map((score) => {
       const key = agentModelKey(score);
       return <li key={key} className="flex min-w-0 gap-2">
-        <span className={key === recommendedKey ? "shrink-0 text-white" : "shrink-0"}>{score.modelId}</span>
+        <span className={key === recommendedKey ? "shrink-0 text-foreground" : "shrink-0"}>{score.modelId}</span>
         <span className="min-w-0 truncate">{modelScoreSummary(score)}</span>
       </li>;
     })}

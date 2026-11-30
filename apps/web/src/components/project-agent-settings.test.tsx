@@ -12,8 +12,8 @@ describe("project settings form", () => {
   it("turns recording off when computer use is disabled", async () => {
     const onSave = vi.fn().mockResolvedValue(undefined);
     render(<ProjectAgentSettingsForm settings={{ ...DEFAULT_PROJECT_SETTINGS, demoEnabled: true }} models={[]} demoAvailable onSave={onSave} />);
-    fireEvent.click(screen.getByRole("checkbox", { name: "Computer use" }));
-    expect(screen.getByRole("checkbox", { name: "Demo recording" }).getAttribute("aria-disabled")).toBe("true");
+    fireEvent.click(screen.getByRole("switch", { name: "Computer use" }));
+    expect(screen.getByRole("switch", { name: "Demo recording" }).getAttribute("aria-disabled")).toBe("true");
     fireEvent.click(screen.getByRole("button", { name: "Save settings" }));
     await waitFor(() => expect(onSave).toHaveBeenCalledWith({ ...DEFAULT_PROJECT_SETTINGS, computerUseEnabled: false, demoEnabled: false }));
   });
@@ -21,10 +21,10 @@ describe("project settings form", () => {
   it("keeps edits visible after a failed save and supports resetting inherited defaults", async () => {
     const onSave = vi.fn().mockRejectedValueOnce(new Error("Could not save settings.")).mockResolvedValue(undefined);
     render(<ProjectAgentSettingsForm settings={DEFAULT_PROJECT_SETTINGS} models={[]} demoAvailable={false} onSave={onSave} />);
-    fireEvent.click(screen.getByRole("checkbox", { name: "Subagents" }));
+    fireEvent.click(screen.getByRole("switch", { name: "Subagents" }));
     fireEvent.click(screen.getByRole("button", { name: "Save settings" }));
     await screen.findByRole("alert");
-    expect(screen.getByRole("checkbox", { name: "Subagents" }).getAttribute("aria-checked")).toBe("false");
+    expect(screen.getByRole("switch", { name: "Subagents" }).getAttribute("aria-checked")).toBe("false");
     fireEvent.click(screen.getByRole("button", { name: "Reset defaults" }));
     await waitFor(() => expect(onSave).toHaveBeenLastCalledWith(null));
   });
@@ -44,7 +44,7 @@ describe("project settings form", () => {
     />);
     expect(screen.getByRole("list", { name: "Building model scorecard" }).textContent)
       .toContain("6 runs · 12s · 3.4k tok/call · 2.0 reads/edit · 2/3 fix loops green");
-    fireEvent.click(screen.getByRole("checkbox", { name: "Auto" }));
+    fireEvent.click(screen.getByRole("switch", { name: "Auto" }));
     expect(screen.getByText("Picks grok-4.3 from your runs.")).toBeTruthy();
     fireEvent.click(screen.getByRole("button", { name: "Save settings" }));
     await waitFor(() => expect(onSave).toHaveBeenCalledWith({ ...DEFAULT_PROJECT_SETTINGS, autoModel: true }));
