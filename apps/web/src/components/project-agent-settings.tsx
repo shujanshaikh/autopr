@@ -60,7 +60,7 @@ export function ProjectAgentSettings({ projectId, repoFullName, settings, models
 export function ProjectAgentSettingsForm({ settings, models, scorecards, demoAvailable, onSave }: {
   settings?: ProjectSettings;
   models: readonly AgentModelOption[];
-  scorecards?: { planner: RoleScorecard; builder: RoleScorecard };
+  scorecards?: { builder: RoleScorecard };
   demoAvailable: boolean;
   onSave: (settings: ProjectSettings | null) => Promise<void>;
 }) {
@@ -92,12 +92,6 @@ export function ProjectAgentSettingsForm({ settings, models, scorecards, demoAva
           auto={draft.autoModel === true} scorecard={scorecards?.builder}
           onAutoChange={(autoModel) => setDraft({ ...draft, autoModel })}
           onChange={(model) => setDraft({ ...draft, model })} />
-        <ProjectModelSettings label="Planning model" defaultLabel="Use building model"
-          defaultDescription="Plans each change with the building model."
-          model={draft.planningModel} models={models} disabled={saving}
-          auto={draft.autoPlanningModel === true} scorecard={scorecards?.planner}
-          onAutoChange={(autoPlanningModel) => setDraft({ ...draft, autoPlanningModel })}
-          onChange={(planningModel) => setDraft({ ...draft, planningModel })} />
         <SettingToggle label="Computer use" description="Let the agent control the browser and desktop."
           checked={draft.computerUseEnabled} disabled={saving}
           onChange={(computerUseEnabled) => setDraft({ ...draft, computerUseEnabled, demoEnabled: computerUseEnabled && draft.demoEnabled })} />
@@ -203,7 +197,7 @@ export function modelScoreSummary(score: ModelScore) {
 
 function ModelScorecard({ scorecard }: { scorecard: RoleScorecard }) {
   const recommendedKey = scorecard.recommended ? agentModelKey(scorecard.recommended) : undefined;
-  return <ul aria-label={`${scorecard.role === "planner" ? "Planning" : "Building"} model scorecard`} className="w-full space-y-0.5 font-mono text-[11px] text-muted-foreground">
+  return <ul aria-label="Building model scorecard" className="w-full space-y-0.5 font-mono text-[11px] text-muted-foreground">
     {scorecard.models.slice(0, 3).map((score) => {
       const key = agentModelKey(score);
       return <li key={key} className="flex min-w-0 gap-2">

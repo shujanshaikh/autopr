@@ -17,7 +17,6 @@ describe("createAssistantUsageMetadata", () => {
       1_000,
       6_000,
       [{
-        role: "subAgent",
         modelId: "gpt-5.4-mini",
         step: {
           usage: {
@@ -73,27 +72,21 @@ describe("createAssistantUsageMetadata", () => {
       0,
       0,
       [{
-        role: "subAgent",
         modelId: "gpt-5.5",
         step: {
           usage: { inputTokens: 5, outputTokens: 1, outputTokenDetails: { reasoningTokens: 1 } },
           content: [{ type: "tool-call", toolName: "read" }],
         },
-      }, {
-        role: "planner",
-        modelId: "gpt-5.5",
-        step: { usage: { inputTokens: 7, outputTokens: 2 }, content: [{ type: "tool-call", toolName: "submit_plan" }] },
       }],
     );
 
-    expect(metadata.steps).toEqual({ parent: 2, subAgent: 1, planner: 1 });
-    expect(metadata.usage.inputTokens).toBe(42);
+    expect(metadata.steps).toEqual({ parent: 2, subAgent: 1 });
+    expect(metadata.usage.inputTokens).toBe(35);
     expect(metadata.usage.reasoningTokens).toBe(4);
     expect(metadata.tools).toEqual({
       read: { calls: 2, errors: 0 },
       bash: { calls: 1, errors: 1 },
       run: { calls: 2, errors: 1 },
-      submit_plan: { calls: 1, errors: 0 },
     });
   });
 });
@@ -102,11 +95,10 @@ describe("createAgentRunMetrics", () => {
   it("records one row per role that ran, with reads, edits, and tool errors", () => {
     const model = { provider: "openai-codex" as const, modelId: "gpt-5.5", reasoningEffort: "high" as const };
     const metrics = createAgentRunMetrics([
-      { role: "planner", model, durationMs: 1_200.4, steps: [{ usage: { inputTokens: 50, outputTokens: 5 }, content: [{ type: "tool-call", toolName: "read_file" }] }] },
       {
         role: "builder",
         model,
-        durationMs: 9_000,
+        durationMs: 9_000.4,
         ciFix: { pullRequestNumber: 7, headSha: "abc", startedAt: 1 },
         steps: [
           {
@@ -126,10 +118,6 @@ describe("createAgentRunMetrics", () => {
     ]);
 
     expect(metrics).toEqual([
-      {
-        role: "planner", provider: "openai-codex", modelId: "gpt-5.5", reasoningEffort: "high", durationMs: 1_200,
-        modelCalls: 1, inputTokens: 50, outputTokens: 5, fileReads: 1, fileEdits: 0, toolErrors: 0,
-      },
       {
         role: "builder", provider: "openai-codex", modelId: "gpt-5.5", reasoningEffort: "high", durationMs: 9_000,
         modelCalls: 2, inputTokens: 300, outputTokens: 30, fileReads: 2, fileEdits: 2, toolErrors: 1, ciFix: { pullRequestNumber: 7, headSha: "abc", startedAt: 1 },

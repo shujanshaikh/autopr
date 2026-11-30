@@ -426,18 +426,13 @@ export const updateAgentSettings = mutation({
   handler: async (ctx, args) => {
     const authorId = await requireUserId(ctx);
     const project = await requireOwnedProject(ctx, args.projectId, authorId);
-    const settings = args.settings && {
-      ...args.settings,
-      model: withoutLegacyUltra(args.settings.model),
-      planningModel: withoutLegacyUltra(args.settings.planningModel),
-    };
-    for (const model of [settings?.model, settings?.planningModel]) {
-      if (model && !isValidModelId(model.modelId)) {
-        throw new ConvexError({ code: "INVALID_AGENT_MODEL_SELECTION" });
-      }
-      if (model?.reasoningEffort && !getProjectReasoningEfforts(model).includes(model.reasoningEffort)) {
-        throw new ConvexError({ code: "INVALID_REASONING_EFFORT" });
-      }
+    const settings = args.settings && { ...args.settings, model: withoutLegacyUltra(args.settings.model) };
+    const model = settings?.model;
+    if (model && !isValidModelId(model.modelId)) {
+      throw new ConvexError({ code: "INVALID_AGENT_MODEL_SELECTION" });
+    }
+    if (model?.reasoningEffort && !getProjectReasoningEfforts(model).includes(model.reasoningEffort)) {
+      throw new ConvexError({ code: "INVALID_REASONING_EFFORT" });
     }
     if (settings?.demoEnabled) await requireDemoAllowed(ctx, authorId, settings.computerUseEnabled);
     await ctx.db.patch(project._id, { agentSettings: settings ?? undefined, updatedAt: Date.now() });
