@@ -5,6 +5,7 @@ import { useEffect } from 'react'
 
 import appCss from '../styles.css?url'
 import landingCss from '../landing.css?url'
+import { paletteScript } from '../lib/palette'
 import { Providers } from '../providers'
 
 export const Route = createRootRoute({
@@ -85,6 +86,7 @@ function RootDocument({ children }: { children: React.ReactNode }) {
   return (
     <html lang="en" suppressHydrationWarning>
       <head>
+        <script dangerouslySetInnerHTML={{ __html: paletteScript }} />
         <HeadContent />
       </head>
       <body>

@@ -6,6 +6,8 @@ import { useAction } from "convex/react";
 import { useTheme } from "next-themes";
 import { useEffect, useRef, useState } from "react";
 
+import { usePalette } from "#/lib/palette";
+
 import { subscribeDesktopActivity } from "./sandbox-desktop";
 
 type SandboxTerminalViewProps = {
@@ -56,6 +58,7 @@ export function SandboxTerminalView({ projectId, threadId, active }: SandboxTerm
   const getTerminalPreview = useAction(api.projectActions.getTerminalPreview);
   const refreshDesktopActivity = useAction(api.projectActions.refreshDesktopActivity);
   const { resolvedTheme } = useTheme();
+  const palette = usePalette();
   const [connection, setConnection] = useState<{ websocketUrl: string; attempt: number }>();
   const [loading, setLoading] = useState(false);
   const [connected, setConnected] = useState(false);
@@ -216,7 +219,7 @@ export function SandboxTerminalView({ projectId, threadId, active }: SandboxTerm
     const terminal = terminalRef.current;
     const container = containerRef.current;
     if (terminal && container) terminal.options.theme = terminalTheme(container);
-  }, [resolvedTheme]);
+  }, [palette, resolvedTheme]);
 
   useEffect(() => {
     if (!active) return;

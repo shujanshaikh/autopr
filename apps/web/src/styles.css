@@ -1,4 +1,5 @@
 @import "@autopr/ui/globals.css";
+@import "./palettes.css";
 
 .minimal-scrollbar,
 .minimal-scrollbar * {
