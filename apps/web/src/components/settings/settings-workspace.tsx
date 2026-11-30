@@ -17,22 +17,21 @@ import {
   HardDrive,
   FolderGit2,
   LogOut,
-  Moon,
   Pencil,
   Receipt,
   Search,
   Settings2,
-  Sun,
   type LucideIcon,
 } from "lucide-react";
 import { useTheme } from "next-themes";
-import { useState, type ReactNode } from "react";
+import { useState, type ComponentProps, type ReactNode } from "react";
 
 import { WorkOSUserButton } from "#/components/auth/workos-user-button";
 import { CodexConnectPanel } from "#/components/dashboard/codex-connect-panel";
 import { GrokConnectPanel } from "#/components/dashboard/grok-connect-panel";
 import { OpenAILogo } from "#/components/icons/openai-logo";
 import { useCodexStatus, useGrokStatus } from "#/lib/model-providers";
+import { PALETTES, setPalette, usePalette } from "#/lib/palette";
 import { SIDEBAR_PAGE_DISPLAY } from "#/lib/sidebar-pages";
 import { useUserPreferences } from "#/lib/user-preferences";
 import {
@@ -68,7 +67,7 @@ const SETTINGS_TABS = [
     label: "General",
     group: "Account",
     description: "Appearance, interface, input, and your account.",
-    keywords: "theme dark light appearance interface sidebar pages scroll input enter keyboard queue interrupt newline account sign out profile",
+    keywords: "theme dark light system mode palette appearance interface sidebar pages scroll input enter keyboard queue interrupt newline account sign out profile",
     icon: Settings2,
   },
   {
@@ -267,48 +266,119 @@ export function SettingsRow({
   );
 }
 
-const THEME_OPTIONS = [
-  { value: "light", label: "Light", icon: Sun },
-  { value: "dark", label: "Dark", icon: Moon },
+const MODE_OPTIONS = [
+  { value: "system", label: "System" },
+  { value: "light", label: "Light" },
+  { value: "dark", label: "Dark" },
 ] as const;
 
+function PalettePreview({ className, ...props }: ComponentProps<"span">) {
+  return (
+    <span
+      aria-hidden="true"
+      className={cn("relative block aspect-[3/2] w-full overflow-hidden bg-(--p-sidebar)", className)}
+      {...props}
+    >
+      <span className="absolute top-[11%] left-[6%] h-[7%] w-[11%] rounded-full bg-(--p-border)" />
+      <span className="absolute top-[11%] right-0 bottom-0 left-[24%] rounded-tl-md border-t border-l border-(--p-border) bg-(--p-panel)">
+        <span className="absolute top-[16%] left-[10%] h-[5%] w-[46%] rounded-full bg-(--p-fg) opacity-70" />
+        <span className="absolute top-[29%] left-[10%] h-[5%] w-[30%] rounded-full bg-(--p-muted) opacity-70" />
+        <span className="absolute right-[8%] bottom-[14%] left-[10%] h-[26%] rounded-md border border-(--p-border) bg-(--p-bg)">
+          <span className="absolute top-1/2 right-[7%] size-1.5 -translate-y-1/2 rounded-full bg-(--p-primary)" />
+        </span>
+      </span>
+    </span>
+  );
+}
+
+function TileRadio({
+  name,
+  label,
+  checked,
+  onSelect,
+  className,
+  children,
+}: {
+  name: string;
+  label: string;
+  checked: boolean;
+  onSelect: () => void;
+  className?: string;
+  children: ReactNode;
+}) {
+  return (
+    <label className={cn("group flex min-w-0 cursor-pointer flex-col items-center gap-1.5", className)}>
+      <input type="radio" name={name} checked={checked} onChange={onSelect} className="peer sr-only" />
+      <span className="relative block w-full overflow-hidden rounded-md border border-border/80 transition-colors peer-not-checked:group-hover:border-foreground/30 peer-checked:border-primary peer-checked:ring-1 peer-checked:ring-primary peer-focus-visible:outline-2 peer-focus-visible:outline-offset-2 peer-focus-visible:outline-foreground">
+        {children}
+      </span>
+      <span className="max-w-full truncate text-xs text-muted-foreground peer-checked:text-foreground">{label}</span>
+    </label>
+  );
+}
+
 function GeneralSettings() {
-  const { resolvedTheme, setTheme } = useTheme();
+  const { theme, setTheme } = useTheme();
+  const palette = usePalette();
   const { user, signOut } = useAuth();
-  const theme = resolvedTheme === "light" ? "light" : "dark";
+  const mode = theme ?? "dark";
   const displayName = [user?.firstName, user?.lastName].filter(Boolean).join(" ");
 
   return (
     <div className="flex flex-col gap-8">
       <SettingsSection title="Appearance">
-        <SettingsRow label="Theme" description="Choose how Autopr looks on this device.">
-          <div role="radiogroup" aria-label="Theme" className="flex items-center gap-0.5 rounded-md bg-foreground/[0.06] p-0.5">
-            {THEME_OPTIONS.map((option) => {
-              const Icon = option.icon;
-              const selected = theme === option.value;
-              return (
-                <button
-                  key={option.value}
-                  type="button"
-                  role="radio"
-                  aria-checked={selected}
-                  onClick={() => setTheme(option.value)}
-                  className={cn(
-                    "inline-flex h-7 items-center gap-1.5 rounded-[5px] px-2.5 text-xs font-medium outline-none transition-colors focus-visible:ring-2 focus-visible:ring-ring/50",
-                    selected
-                      ? "bg-background text-foreground shadow-[0_1px_2px_rgb(0_0_0/0.12)]"
-                      : "text-muted-foreground hover:text-foreground",
-                  )}
-                  suppressHydrationWarning
-                >
-                  <Icon className="size-3.5" aria-hidden="true" />
-                  {option.label}
-                </button>
-              );
-            })}
+        <div className="flex flex-col gap-3 px-4 py-3 sm:flex-row sm:items-center sm:gap-4">
+          <div className="min-w-0 flex-1">
+            <p className="text-[13px] font-medium text-foreground">Mode</p>
+            <p className="mt-0.5 text-xs leading-5 text-muted-foreground">
+              Follow your system, or keep Autopr light or dark on this device.
+            </p>
           </div>
-        </SettingsRow>
+          <div role="radiogroup" aria-label="Mode" className="flex gap-2.5">
+            {MODE_OPTIONS.map((option) => (
+              <TileRadio
+                key={option.value}
+                name="mode"
+                label={option.label}
+                checked={mode === option.value}
+                onSelect={() => setTheme(option.value)}
+                className="w-16"
+              >
+                <PalettePreview className={option.value === "dark" ? "palette-dark" : "palette-light"} />
+                {option.value === "system" ? (
+                  <PalettePreview className="palette-dark absolute inset-0 [clip-path:inset(0_0_0_50%)]" />
+                ) : null}
+              </TileRadio>
+            ))}
+          </div>
+        </div>
       </SettingsSection>
+
+      <section aria-label="Theme" className="flex flex-col gap-2.5">
+        <div>
+          <h2 className="text-[13px] font-medium text-foreground">Theme</h2>
+          <p className="mt-0.5 text-xs leading-5 text-muted-foreground">
+            Each theme has a light and a dark version that follows your mode.
+          </p>
+        </div>
+        <div
+          role="radiogroup"
+          aria-label="Theme"
+          className="grid grid-cols-3 gap-x-3 gap-y-4 rounded-lg border border-border/70 bg-card/40 p-4 sm:grid-cols-5"
+        >
+          {PALETTES.map((option) => (
+            <TileRadio
+              key={option.id}
+              name="palette"
+              label={option.label}
+              checked={palette === option.id}
+              onSelect={() => setPalette(option.id)}
+            >
+              <PalettePreview data-palette={option.id} />
+            </TileRadio>
+          ))}
+        </div>
+      </section>
 
       <InterfaceAndInputSettings />
 

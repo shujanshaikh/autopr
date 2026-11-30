@@ -32,7 +32,7 @@ export function Providers({ children }: { children: React.ReactNode }) {
       <ThemeProvider
         attribute="class"
         defaultTheme="dark"
-        enableSystem={false}
+        enableSystem
         disableTransitionOnChange
       >
         <ConvexProviderWithAuth client={convex} useAuth={useAuthFromAuthKit}>
