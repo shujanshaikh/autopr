@@ -256,9 +256,9 @@ function DriveBrowser({
       onError(`Each upload supports up to ${formatDriveBytes(uploadLimitBytes)} total. Split bigger sets into several uploads.`);
       return;
     }
+    setUploading(selected.length === 1 ? selected[0].name : `${selected.length} files`);
     try {
-      for (const file of selected) {
-        setUploading(file.name);
+      const results = await Promise.allSettled(selected.map(async (file) => {
         const path = at(file.name);
         const { url, key } = await generateUploadUrl({ drive, path, sizeBytes: file.size });
         const response = await fetch(url, {
@@ -268,9 +268,9 @@ function DriveBrowser({
         });
         if (!response.ok) throw new Error(`Upload of ${file.name} failed (${response.status}).`);
         await commitUpload({ drive, path, key });
-      }
-    } catch (error) {
-      onError(driveErrorMessage(error));
+      }));
+      const failure = results.find((result) => result.status === "rejected");
+      if (failure) onError(driveErrorMessage(failure.reason));
     } finally {
       setUploading(undefined);
       if (inputRef.current) inputRef.current.value = "";

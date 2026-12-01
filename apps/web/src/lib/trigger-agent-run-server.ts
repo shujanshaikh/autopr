@@ -61,7 +61,8 @@ export const lookupTriggerAgentRun = Effect.fn("lookupTriggerAgentRun")(function
 ) {
   const run = yield* TriggerRuns.use((triggerRuns) => triggerRuns.retrieve(runId));
   if (Option.isNone(run)) return { status: "not-found" } satisfies TriggerAgentRunLookup;
-  if (run.value.taskIdentifier !== AGENT_TASK_ID || agentRunTags(thread).some((tag) => !run.value.tags.includes(tag))) {
+  const runTags = new Set(run.value.tags);
+  if (run.value.taskIdentifier !== AGENT_TASK_ID || agentRunTags(thread).some((tag) => !runTags.has(tag))) {
     return { status: "mismatch" } satisfies TriggerAgentRunLookup;
   }
   return { status: "found", run: run.value } satisfies TriggerAgentRunLookup;

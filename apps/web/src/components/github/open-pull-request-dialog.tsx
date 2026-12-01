@@ -14,7 +14,7 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@
 import { useNavigate } from "@tanstack/react-router";
 import { useConvexAuth, useQuery } from "convex/react";
 import { ExternalLink, GitFork, GitPullRequest, Loader2 } from "lucide-react";
-import { useEffect, useMemo, useState } from "react";
+import { useMemo, useState } from "react";
 
 import { fetchJson } from "#/lib/fetch-json";
 
@@ -57,15 +57,18 @@ export function OpenGithubPullRequestDialog({
   const [isResolving, setIsResolving] = useState(false);
   const [isOpening, setIsOpening] = useState(false);
   const [error, setError] = useState<string>();
-
-  useEffect(() => {
-    if (!open) return;
-    setReference(initialReference);
-    setPreview(undefined);
-    setMode("create");
-    setThreadId("");
-    setError(undefined);
-  }, [initialReference, open]);
+  const [openedWith, setOpenedWith] = useState<string>();
+  const openReference = open ? initialReference : undefined;
+  if (openReference !== openedWith) {
+    setOpenedWith(openReference);
+    if (openReference !== undefined) {
+      setReference(openReference);
+      setPreview(undefined);
+      setMode("create");
+      setThreadId("");
+      setError(undefined);
+    }
+  }
 
   const compatibleThreads = useMemo(
     () => threads?.filter(isThreadCompatibleWithGithubPullRequest) ?? [],
@@ -151,7 +154,6 @@ export function OpenGithubPullRequestDialog({
               placeholder="https://github.com/owner/repo/pull/123"
               aria-label="GitHub pull request reference"
               className="h-9 min-w-0 flex-1 rounded-sm border border-border bg-background px-3 font-mono text-xs outline-none focus:border-ring"
-              autoFocus
             />
             <Button type="submit" variant="outline" disabled={!reference.trim() || isResolving || isOpening}>
               {isResolving ? <Loader2 className="size-4 animate-spin" aria-hidden="true" /> : "Preview"}

@@ -8,7 +8,7 @@ const POLL_INTERVAL_MS = 2500;
 
 export type ClientLoginStatus = LoginStatus | "loading" | "connecting";
 
-export interface UseLoginWithChatGPTOptions {
+interface UseLoginWithChatGPTOptions {
   onAuthenticated?: (user: ChatGPTUser | undefined) => void;
   onError?: (error: Error) => void;
 }
@@ -22,7 +22,7 @@ export interface LoginWithChatGPTState {
   error?: string;
 }
 
-export interface UseLoginWithChatGPTResult extends LoginWithChatGPTState {
+interface UseLoginWithChatGPTResult extends LoginWithChatGPTState {
   login: () => Promise<void>;
   logout: () => Promise<void>;
   copyCode: () => Promise<void>;

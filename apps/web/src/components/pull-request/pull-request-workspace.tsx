@@ -133,7 +133,7 @@ function PullList({
     <div className="flex min-h-0 flex-1 flex-col">
       <div className="shrink-0 space-y-2 px-3 pb-2 pt-2.5">
         {searchOpen ? (
-          <label className="flex h-8 items-center gap-2 rounded-md border border-border bg-background px-2.5 focus-within:border-[color:var(--cohere-form-focus)]">
+          <div className="flex h-8 items-center gap-2 rounded-md border border-border bg-background px-2.5 focus-within:border-[color:var(--cohere-form-focus)]">
             <Search className="size-3.5 shrink-0 text-muted-foreground" aria-hidden="true" />
             <input
               autoFocus
@@ -145,7 +145,7 @@ function PullList({
               className="min-w-0 flex-1 bg-transparent text-[13px] text-foreground outline-none placeholder:text-muted-foreground/60"
             />
             <button type="button" onClick={onCloseSearch} aria-label="Close search" className="text-muted-foreground hover:text-foreground"><X className="size-3.5" aria-hidden="true" /></button>
-          </label>
+          </div>
         ) : null}
         <div className="flex items-center gap-1.5 overflow-x-auto" role="group" aria-label="Filter pull requests">
           {FILTERS.map((item) => (
@@ -189,7 +189,7 @@ function PullList({
 export function PullRequestWorkspace({
   projectId,
   currentPullRequestNumber,
-  openPullRequestNumber,
+  initialPullRequestNumber,
   onSelectPullRequest,
   onFixChecks,
   fixChecksDisabled,
@@ -197,7 +197,7 @@ export function PullRequestWorkspace({
 }: {
   projectId: string;
   currentPullRequestNumber?: number;
-  openPullRequestNumber?: number;
+  initialPullRequestNumber?: number;
   onSelectPullRequest?: (number: number | undefined) => void;
   onFixChecks?: (pullRequestNumber: number, checkNames: string[]) => void;
   fixChecksDisabled?: boolean;
@@ -207,7 +207,7 @@ export function PullRequestWorkspace({
   const [filter, setFilter] = useState<Filter>("open");
   const [search, setSearch] = useState("");
   const [searchOpen, setSearchOpen] = useState(false);
-  const [selectedOverride, setSelectedOverride] = useState<number | null | undefined>(openPullRequestNumber);
+  const [selectedOverride, setSelectedOverride] = useState<number | null | undefined>(initialPullRequestNumber);
   const [openReference, setOpenReference] = useState<string>();
   const listQuery = useProjectPullRequests(projectId);
   const pulls = listQuery.data?.pulls ?? EMPTY_PULLS;

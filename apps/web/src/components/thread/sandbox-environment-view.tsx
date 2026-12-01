@@ -21,6 +21,7 @@ const THREAD_DESCRIPTION = "Only this thread's machine gets these, and they over
 type Scope = "project" | "thread";
 
 const inputClassName = "h-8 border-border bg-transparent font-mono text-xs dark:bg-transparent";
+const updatedDateFormat = new Intl.DateTimeFormat(undefined, { month: "short", day: "numeric", year: "numeric" });
 
 function emptyDraftVariable(id = "environment-variable-initial"): DraftEnvironmentVariable {
   return { id, envName: "", value: "" };
@@ -245,7 +246,7 @@ export function SandboxEnvironmentView({ projectId, threadId, header }: { projec
           const removing = removingName === variable.envName;
           const confirming = confirmRemoveName === variable.envName;
           const value = !threadScope && revealed?.name === variable.envName ? revealed.value : undefined;
-          const updated = `Updated ${new Date(variable.updatedAt).toLocaleDateString(undefined, { month: "short", day: "numeric", year: "numeric" })}`;
+          const updated = `Updated ${updatedDateFormat.format(variable.updatedAt)}`;
           return (
             <div key={variable.envName} className="flex min-h-14 items-center justify-between gap-3 py-2.5">
               <div className="min-w-0">

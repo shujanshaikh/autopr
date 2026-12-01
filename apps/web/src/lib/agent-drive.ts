@@ -91,8 +91,9 @@ export const makeAgentTurnDrive = Effect.fn("makeAgentTurnDrive")(function* (gra
         );
       }
       const skipped = new Set(result.conflicts);
+      const unstaged = new Set(result.unstagedKeys);
       yield* mounted.saved(
-        uploaded.filter((file) => !result.unstagedKeys.includes(file.key) && !skipped.has(file.path)),
+        uploaded.filter((file) => !unstaged.has(file.key) && !skipped.has(file.path)),
         result.deletesApplied ? committedDeletes.filter((file) => !skipped.has(file.path)) : [],
       );
       return uploaded.length === upserts.length && result.unstagedKeys.length === 0 && result.conflicts.length === 0;

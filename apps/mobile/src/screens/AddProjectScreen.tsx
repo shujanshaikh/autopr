@@ -6,7 +6,6 @@ import { memo, useCallback, useMemo, useState } from "react";
 import {
   FlatList,
   Pressable,
-  ScrollView,
   StyleSheet,
   Text,
   TextInput,
@@ -78,6 +77,41 @@ const RepositoryRow = memo(function RepositoryRow({
   );
 });
 
+const BranchChip = memo(function BranchChip({
+  name,
+  active,
+  onSelect,
+}: {
+  name: string;
+  active: boolean;
+  onSelect: (name: string) => void;
+}) {
+  const theme = useAppTheme();
+  const select = useCallback(() => onSelect(name), [name, onSelect]);
+
+  return (
+    <Pressable
+      accessibilityRole="button"
+      accessibilityState={{ selected: active }}
+      onPress={select}
+      style={[
+        styles.branchChip,
+        {
+          backgroundColor: active ? theme.accent : theme.surfaceSoft,
+          borderColor: active ? theme.accent : theme.line,
+        },
+      ]}
+    >
+      <Text
+        numberOfLines={1}
+        style={[styles.branchText, { color: active ? theme.accentInk : theme.muted }]}
+      >
+        {name}
+      </Text>
+    </Pressable>
+  );
+});
+
 export function AddProjectScreen({ navigation }: Props) {
   const theme = useAppTheme();
   const [search, setSearch] = useState("");
@@ -133,6 +167,13 @@ export function AddProjectScreen({ navigation }: Props) {
     );
     await repositories.refetch();
   };
+
+  const renderBranch = useCallback(
+    ({ item }: { item: { name: string } }) => (
+      <BranchChip active={branch === item.name} name={item.name} onSelect={setBranch} />
+    ),
+    [branch],
+  );
 
   if (repositories.isLoading) return <LoadingState label="Loading GitHub repositories…" />;
 
@@ -226,37 +267,14 @@ export function AddProjectScreen({ navigation }: Props) {
           ) : branches.error ? (
             <Text style={[styles.branchStatus, { color: theme.danger }]}>{branches.error.message}</Text>
           ) : (
-            <ScrollView
+            <FlatList
               contentContainerStyle={styles.branchRow}
+              data={branchOptions}
               horizontal
+              keyExtractor={(entry) => entry.name}
+              renderItem={renderBranch}
               showsHorizontalScrollIndicator={false}
-            >
-              {branchOptions.map((entry) => {
-                const active = branch === entry.name;
-                return (
-                  <Pressable
-                    accessibilityRole="button"
-                    accessibilityState={{ selected: active }}
-                    key={entry.name}
-                    onPress={() => setBranch(entry.name)}
-                    style={[
-                      styles.branchChip,
-                      {
-                        backgroundColor: active ? theme.accent : theme.surfaceSoft,
-                        borderColor: active ? theme.accent : theme.line,
-                      },
-                    ]}
-                  >
-                    <Text
-                      numberOfLines={1}
-                      style={[styles.branchText, { color: active ? theme.accentInk : theme.muted }]}
-                    >
-                      {entry.name}
-                    </Text>
-                  </Pressable>
-                );
-              })}
-            </ScrollView>
+            />
           )}
 
           {create.error ? <ErrorNotice message={create.error.message} /> : null}

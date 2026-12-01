@@ -55,29 +55,22 @@ export function ThreadTabs({
   const [tabs, setTabs] = useState<readonly ThreadTab[]>(readStoredTabs);
   const threadsById = useMemo(() => new Map((threads ?? []).map((thread) => [thread.threadId, thread] as const)), [threads]);
 
-  const updateTabs = (next: readonly ThreadTab[]) => {
-    setTabs(next);
-    storeTabs(next);
-  };
+  const [syncedFrom, setSyncedFrom] = useState<{ activeThreadId?: string; threads?: WorkspaceThread[] }>({});
+  if (syncedFrom.activeThreadId !== activeThreadId || syncedFrom.threads !== threads) {
+    let next = tabs;
+    if (activeProjectId && activeThreadId && syncedFrom.activeThreadId !== activeThreadId) {
+      next = withThreadTab(next, { projectId: activeProjectId, threadId: activeThreadId });
+    }
+    if (threads && syncedFrom.threads !== threads) {
+      next = knownThreadTabs(next, new Set(threads.map((thread) => thread.threadId)));
+    }
+    setSyncedFrom({ activeThreadId, threads });
+    if (next !== tabs) setTabs(next);
+  }
 
   useEffect(() => {
-    if (!activeProjectId || !activeThreadId) return;
-    setTabs((current) => {
-      const next = withThreadTab(current, { projectId: activeProjectId, threadId: activeThreadId });
-      if (next !== current) storeTabs(next);
-      return next;
-    });
-  }, [activeProjectId, activeThreadId]);
-
-  useEffect(() => {
-    if (!threads) return;
-    const ids = new Set(threads.map((thread) => thread.threadId));
-    setTabs((current) => {
-      const next = knownThreadTabs(current, ids);
-      if (next !== current) storeTabs(next);
-      return next;
-    });
-  }, [threads]);
+    storeTabs(tabs);
+  }, [tabs]);
 
   const newThreadProjectId = resolveNewThreadProjectId(projects ?? [], { activeProjectId });
   const openNewThread = () => {
@@ -87,7 +80,7 @@ export function ThreadTabs({
     void navigate({ to: "/project/$projectId/thread/$threadId", params: { projectId: tab.projectId, threadId: tab.threadId } });
   const closeTab = (tab: ThreadTab) => {
     const { tabs: next, neighbor } = withoutThreadTab(tabs, tab.threadId);
-    updateTabs(next);
+    setTabs(next);
     if (tab.threadId !== activeThreadId) return;
     if (neighbor) openTab(neighbor);
     else void navigate({ to: "/project/$projectId", params: { projectId: tab.projectId } });

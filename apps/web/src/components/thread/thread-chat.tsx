@@ -42,6 +42,7 @@ import {
 } from "react";
 
 import { FileTypeIcon } from "#/lib/file-type-icon";
+import { useLatestRef } from "#/lib/use-latest-ref";
 import { TriggerChatTransport } from "#/lib/trigger-chat-transport";
 import { UIMessageStreamProtocolTransport } from "#/lib/ui-message-stream-protocol";
 import {
@@ -585,8 +586,7 @@ function ThreadContextWindowIndicator({
 
 function useAgentSessionTokenRequest(agentApi: string) {
   const { getAccessToken } = useAccessToken();
-  const getAccessTokenRef = useRef(getAccessToken);
-  getAccessTokenRef.current = getAccessToken;
+  const getAccessTokenRef = useLatestRef(getAccessToken);
 
   return useCallback(
     async (
@@ -637,9 +637,19 @@ function ExistingSessionThreadChat(props: ThreadChatProps & ThreadChatQueueProps
 
   useEffect(() => {
     let cancelled = false;
-    let retryTimer: ReturnType<typeof setTimeout> | undefined;
+    const controller = new AbortController();
+    let wakeRetry: (() => void) | undefined;
 
-    const loadToken = async () => {
+    const waitForRetry = (delay: number) => new Promise<void>((resolve) => {
+      const retryTimer = setTimeout(resolve, delay);
+      wakeRetry = () => {
+        clearTimeout(retryTimer);
+        resolve();
+      };
+      controller.signal.addEventListener("abort", () => clearTimeout(retryTimer), { once: true });
+    });
+
+    const loadToken = async (): Promise<void> => {
       try {
         const token = await requestAgentSessionToken("access-token");
         if (!cancelled) {
@@ -647,37 +657,24 @@ function ExistingSessionThreadChat(props: ThreadChatProps & ThreadChatQueueProps
           setPublicAccessToken(token);
         }
       } catch (tokenError) {
-        if (cancelled) {
-          return;
-        }
-
+        if (cancelled) return;
         console.error("Failed to hydrate Trigger.dev chat session", tokenError);
         const delay = triggerSessionReconnectDelayMs(retryAttemptRef.current);
         retryAttemptRef.current += 1;
-        retryTimer = setTimeout(() => {
-          retryTimer = undefined;
-          void loadToken();
-        }, delay);
+        await waitForRetry(delay);
+        wakeRetry = undefined;
+        if (!cancelled) await loadToken();
       }
     };
 
-    const retryNow = () => {
-      if (retryTimer === undefined) {
-        return;
-      }
-      clearTimeout(retryTimer);
-      retryTimer = undefined;
-      void loadToken();
-    };
+    const retryNow = () => wakeRetry?.();
 
     void loadToken();
     globalThis.addEventListener?.("online", retryNow);
 
     return () => {
       cancelled = true;
-      if (retryTimer) {
-        clearTimeout(retryTimer);
-      }
+      controller.abort();
       globalThis.removeEventListener?.("online", retryNow);
     };
   }, [requestAgentSessionToken]);
@@ -775,14 +772,10 @@ function ThreadChatRuntime({
   const sessionReconnectAttemptRef = useRef(0);
   const sessionReconnectTimerRef = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
   const sessionWasLiveRef = useRef(Boolean(thread?.isLive));
-  const sessionThreadStateRef = useRef({
+  const sessionThreadStateRef = useLatestRef({
     isLive: Boolean(thread?.isLive),
     lastEventId: thread?.triggerSessionLastEventId as string | undefined,
   });
-  sessionThreadStateRef.current = {
-    isLive: Boolean(thread?.isLive),
-    lastEventId: thread?.triggerSessionLastEventId,
-  };
   const hasAutoSubmittedInitialPromptRef = useRef(false);
   const pendingStopRef = useRef<Promise<void> | null>(null);
   const pendingDemoSaveRef = useRef<Promise<boolean> | null>(null);
@@ -832,8 +825,7 @@ function ThreadChatRuntime({
   const selectedReasoningEffort = selectAgentReasoningEffort(selectedModel, selectedReasoningEffortChoice);
   const setDemoEnabled = useMutation(api.threads.setDemoEnabled);
   const { getAccessToken: getWorkOSAccessToken } = useAccessToken();
-  const getWorkOSAccessTokenRef = useRef(getWorkOSAccessToken);
-  getWorkOSAccessTokenRef.current = getWorkOSAccessToken;
+  const getWorkOSAccessTokenRef = useLatestRef(getWorkOSAccessToken);
 
   const handleModelSelectionChange = useCallback((value: string) => {
     const model = modelOptions.find((option) => option.key === value);
@@ -849,9 +841,11 @@ function ThreadChatRuntime({
     });
   }, [modelOptions, setAgentModelSelection, threadId]);
 
-  if (!usingSessionTransport && currentRunId) {
-    activeRunIdRef.current = currentRunId;
-  }
+  useLayoutEffect(() => {
+    if (!usingSessionTransport && currentRunId) {
+      activeRunIdRef.current = currentRunId;
+    }
+  });
 
   const agentApi = threadApi(projectId, threadId, "/agent");
 
@@ -1656,7 +1650,8 @@ function ThreadChatRuntime({
       return await preparePrompt(appendDiffPromptContexts(text, contexts), files, () => {
         if (!accept()) return false;
         accepted = true;
-        setDiffPromptContexts((current) => current.filter((context) => !contexts.includes(context)));
+        const sentContexts = new Set(contexts);
+        setDiffPromptContexts((current) => current.filter((context) => !sentContexts.has(context)));
         return true;
       });
     } catch (sendError) {
@@ -1676,10 +1671,8 @@ function ThreadChatRuntime({
 
   const runActive = busy || serverStreaming || sendingPrompt;
   const [pausedPromptId, setPausedPromptId] = useState<string>();
-  const queuedPromptsRef = useRef(queuedPrompts);
-  queuedPromptsRef.current = queuedPrompts;
-  const serverStreamingRef = useRef(serverStreaming);
-  serverStreamingRef.current = serverStreaming;
+  const queuedPromptsRef = useLatestRef(queuedPrompts);
+  const serverStreamingRef = useLatestRef(serverStreaming);
 
   const handleComposerSubmit = useCallback((message: PromptInputMessage, event: FormEvent<HTMLFormElement>) => {
     if (!message.text.trim() && message.files.length === 0 && diffPromptContexts.length === 0) {

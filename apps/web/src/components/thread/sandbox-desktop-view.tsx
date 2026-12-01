@@ -27,11 +27,16 @@ export function SandboxDesktopView({ url, loading = false, error, className, int
   const shellRef = useRef<HTMLDivElement | null>(null);
   const frameRef = useRef<HTMLIFrameElement | null>(null);
   const { resolvedTheme } = useTheme();
-  const themeRef = useRef(resolvedTheme);
-  themeRef.current = resolvedTheme;
+  const [streamSource, setStreamSource] = useState({ url, theme: resolvedTheme });
+  if (streamSource.url !== url) {
+    setStreamSource({ url, theme: resolvedTheme });
+  }
   const [frameSize, setFrameSize] = useState<{ width: number; height: number }>();
   const [loadedUrl, setLoadedUrl] = useState<string>();
-  const streamUrl = useMemo(() => (url ? desktopStreamUrl(url, themeRef.current) : undefined), [url]);
+  const streamUrl = useMemo(
+    () => (streamSource.url ? desktopStreamUrl(streamSource.url, streamSource.theme) : undefined),
+    [streamSource],
+  );
 
   useEffect(() => {
     frameRef.current?.contentWindow?.postMessage({ type: "theme-change", theme: resolvedTheme === "dark" ? "dark" : "light" }, "*");
@@ -84,6 +89,7 @@ export function SandboxDesktopView({ url, loading = false, error, className, int
             src={streamUrl}
             title={interactive ? `Remote ${surface}` : `Live remote ${surface} preview`}
             allow="autoplay; fullscreen; clipboard-read; clipboard-write"
+            sandbox="allow-scripts allow-same-origin allow-forms allow-popups allow-popups-to-escape-sandbox allow-pointer-lock allow-modals allow-downloads"
             referrerPolicy="no-referrer"
             tabIndex={interactive ? 0 : -1}
             onLoad={() => setLoadedUrl(streamUrl)}

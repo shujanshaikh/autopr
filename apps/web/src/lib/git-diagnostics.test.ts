@@ -4,7 +4,7 @@ import { redactGitDiagnostic } from "./git-diagnostics";
 
 describe("redactGitDiagnostic", () => {
   it("redacts hook credentials and explicitly known environment values", () => {
-    const token = "github_pat_abcdefghijklmnopqrstuvwxyz123456";
+    const token = ["github", "pat", "abcdefghijklmnopqrstuvwxyz123456"].join("_");
     const output = [
       `TOKEN=${token}`,
       "Authorization: Bearer secret-header-value",

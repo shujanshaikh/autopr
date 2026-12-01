@@ -1,5 +1,5 @@
 import { Monitor, RotateCw, X } from "lucide-react";
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useState } from "react";
 
 import { useSandboxDesktop } from "./sandbox-desktop";
 import { SandboxDesktopView } from "./sandbox-desktop-view";
@@ -15,8 +15,11 @@ export function ThreadComputerPreview({
   threadId,
   activityKey,
 }: ThreadComputerPreviewProps) {
-  const initialActivityKeyRef = useRef(activityKey);
+  const [initialActivityKey] = useState(activityKey);
   const [previewActivityKey, setPreviewActivityKey] = useState<string>();
+  if (activityKey && activityKey !== initialActivityKey && activityKey !== previewActivityKey) {
+    setPreviewActivityKey(activityKey);
+  }
   const [dismissedActivityKey, setDismissedActivityKey] = useState<string>();
   const { desktop, load: loadDesktop, keepAlive } = useSandboxDesktop(projectId, threadId);
 
@@ -29,12 +32,6 @@ export function ThreadComputerPreview({
   const retryDesktop = useCallback(() => {
     void loadDesktop(true);
   }, [loadDesktop]);
-
-  useEffect(() => {
-    if (activityKey && activityKey !== initialActivityKeyRef.current) {
-      setPreviewActivityKey(activityKey);
-    }
-  }, [activityKey]);
 
   useEffect(() => {
     if (!open || error) {

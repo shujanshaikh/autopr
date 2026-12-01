@@ -9,7 +9,7 @@ import {
   toolSlugFromPart,
 } from "@autopr/shared/tool-parts";
 
-export type ToolHeader = {
+type ToolHeader = {
   slug: string;
   label: string;
   summary: string;

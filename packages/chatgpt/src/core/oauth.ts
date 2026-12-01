@@ -27,7 +27,7 @@ export type DevicePollResult =
       readonly codeVerifier: Redacted.Redacted<string>;
     };
 
-export interface AuthorizationCodeGrant {
+interface AuthorizationCodeGrant {
   readonly code: Redacted.Redacted<string>;
   readonly codeVerifier: Redacted.Redacted<string>;
   readonly redirectUri: string;
