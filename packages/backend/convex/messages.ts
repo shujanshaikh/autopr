@@ -133,9 +133,9 @@ export const getOwnedR2UrlsInternal = internalQuery({
   handler: async (ctx, args) => {
     const uniqueKeys = Array.from(new Set(args.keys));
     const entries = await Promise.all(
-      uniqueKeys.map(async (key) => [key, await getOwnedR2Url(ctx, args.authorId, key)] as const),
+      uniqueKeys.map(async (key) => ({ key, url: await getOwnedR2Url(ctx, args.authorId, key) })),
     );
-    return Object.fromEntries(entries.filter((entry): entry is readonly [string, string] => entry[1] !== null));
+    return entries.flatMap(({ key, url }) => url === null ? [] : [{ key, url }]);
   },
 });
 
@@ -151,11 +151,11 @@ function collectR2FilePartKeys(partsList: ReadonlyArray<UIMessage["parts"]>) {
   return Array.from(keys);
 }
 
-function applyR2FilePartUrls(parts: UIMessage["parts"], urls: Readonly<Record<string, string>>): UIMessage["parts"] {
+function applyR2FilePartUrls(parts: UIMessage["parts"], urls: ReadonlyMap<string, string>): UIMessage["parts"] {
   return parts.map((part) => {
     if (part.type !== "file") return part;
     const key = uploadedImageKey(part);
-    const url = key ? urls[key] : undefined;
+    const url = key ? urls.get(key) : undefined;
     return url ? { ...part, url } : part;
   });
 }
@@ -178,11 +178,15 @@ async function refreshR2FilePartUrls(
   }));
 }
 
+const loadOwnedR2Urls = Effect.fnUntraced(function* (authorId: string, partsList: ReadonlyArray<UIMessage["parts"]>) {
+  const keys = collectR2FilePartKeys(partsList);
+  if (keys.length === 0) return new Map<string, string>();
+  const urls: Array<{ key: string; url: string }> = yield* runQuery(internal.messages.getOwnedR2UrlsInternal, { authorId, keys });
+  return new Map(urls.map(({ key, url }) => [key, url]));
+});
+
 const refreshR2FilePartUrlsFromAction = Effect.fnUntraced(function* (authorId: string, parts: UIMessage["parts"]) {
-  const keys = collectR2FilePartKeys([parts]);
-  if (keys.length === 0) return parts;
-  const urls: Record<string, string> = yield* runQuery(internal.messages.getOwnedR2UrlsInternal, { authorId, keys });
-  return applyR2FilePartUrls(parts, urls);
+  return applyR2FilePartUrls(parts, yield* loadOwnedR2Urls(authorId, [parts]));
 });
 
 export const listByThread = query({
@@ -341,10 +345,7 @@ const hydrateMessageDocs = Effect.fnUntraced(function* (authorId: string, messag
     (message) => readAssistantPartsForMessage(message),
     { concurrency: "unbounded" },
   );
-  const keys = collectR2FilePartKeys(hydratedParts);
-  const urls: Record<string, string> = keys.length > 0
-    ? yield* runQuery(internal.messages.getOwnedR2UrlsInternal, { authorId, keys })
-    : {};
+  const urls = yield* loadOwnedR2Urls(authorId, hydratedParts);
   return messages.map((message, index): HydratedMessageDoc => ({
     ...message,
     parts: applyR2FilePartUrls(hydratedParts[index]!, urls),

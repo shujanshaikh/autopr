@@ -84,15 +84,15 @@ const refreshR2FileUrlsForMessages = Effect.fnUntraced(function* (messages: Read
       return key ? [key] : [];
     }),
   )));
-  const urls = keys.length > 0
+  const urls = new Map((keys.length > 0
     ? yield* ConvexServer.use((convex) => convex.query(api.imageUploads.getUrls, { keys }))
-    : {};
+    : []).map(({ key, url }) => [key, url]));
   return messages.map((message) => ({
     ...message,
     parts: message.parts.map((part) => {
       const key = part.type === "file" ? r2KeyOf(part) : undefined;
       if (!key || part.type !== "file") return stripAutoprMetadata(part);
-      return stripAutoprMetadata({ ...part, url: urls[key] ?? part.url });
+      return stripAutoprMetadata({ ...part, url: urls.get(key) ?? part.url });
     }),
   }));
 });

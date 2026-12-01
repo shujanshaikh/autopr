@@ -65,7 +65,7 @@ export const getUrls = query({
   args: {
     keys: v.array(v.string()),
   },
-  returns: v.record(v.string(), v.string()),
+  returns: v.array(v.object({ key: v.string(), url: v.string() })),
   handler: async (ctx, args) => {
     const authorId = await requireUserId(ctx);
     const uniqueKeys = Array.from(new Set(args.keys));
@@ -82,9 +82,9 @@ export const getUrls = query({
       const url = await r2.getUrl(key, {
         expiresIn: SIGNED_URL_TTL_SECONDS,
       });
-      return [key, url] as const;
+      return { key, url };
     }));
 
-    return Object.fromEntries(entries);
+    return entries;
   },
 });
