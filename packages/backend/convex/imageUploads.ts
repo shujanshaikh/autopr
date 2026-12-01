@@ -60,3 +60,31 @@ export const getUrl = query({
     });
   },
 });
+
+export const getUrls = query({
+  args: {
+    keys: v.array(v.string()),
+  },
+  returns: v.record(v.string(), v.string()),
+  handler: async (ctx, args) => {
+    const authorId = await requireUserId(ctx);
+    const uniqueKeys = Array.from(new Set(args.keys));
+    const entries = await Promise.all(uniqueKeys.map(async (key) => {
+      const upload = await ctx.db
+        .query("uploadedImages")
+        .withIndex("by_key", (q) => q.eq("key", key))
+        .unique();
+
+      if (!upload || upload.authorId !== authorId) {
+        throw new ConvexError({ code: "NOT_FOUND" });
+      }
+
+      const url = await r2.getUrl(key, {
+        expiresIn: SIGNED_URL_TTL_SECONDS,
+      });
+      return [key, url] as const;
+    }));
+
+    return Object.fromEntries(entries);
+  },
+});

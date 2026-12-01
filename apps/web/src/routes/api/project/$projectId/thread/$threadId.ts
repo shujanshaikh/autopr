@@ -214,7 +214,7 @@ const readRecording = Effect.fn("readRecording")(function* (params: ThreadParams
   const convex = yield* ConvexServer;
   const [, messages] = yield* Effect.all([
     loadThread(params),
-    convex.action(api.messages.listByThreadHydrated, { threadId: params.threadId }),
+    convex.action(api.messages.listByThreadHydrated, { threadId: params.threadId, role: "assistant" }),
   ], { concurrency: "unbounded" });
 
   const recorded = messages.some((message: StoredMessageRow) =>
@@ -316,8 +316,10 @@ const generateTitle = Effect.fn("generateThreadTitle")(function* (
     const githubToken = yield* GithubApp.use((app) => app.repositoryToken(project.repoOwner, project.repoName));
     yield* convex.mutation(api.threads.reserveThreadSandbox, { threadId, sandboxId: sandbox.value.sandboxId });
     const repo = yield* openSandboxRepo({ ...sandbox.value, path: workspace.worktreePath });
-    const projectThreads = yield* convex.query(api.threads.listByProject, { projectId: project.projectId });
-    const takenBranches = projectThreads.flatMap((other) => other.threadId !== threadId && other.featureBranch ? [other.featureBranch] : []);
+    const takenBranches = yield* convex.query(api.threads.listFeatureBranchesByProject, {
+      projectId: project.projectId,
+      excludeThreadId: threadId,
+    });
     const renamed = yield* renameBranch(repo, { expectedBranch: workspace.featureBranch, preferredBranch, githubToken, takenBranches });
     const persisted = yield* convex.mutation(api.threads.updateGeneratedFeatureBranch, {
       threadId,

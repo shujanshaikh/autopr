@@ -48,6 +48,9 @@ export function fakeDb(seed: Record<string, Array<Record<string, unknown>>> = {}
       if (rows.length > 1) throw new Error("unique() matched more than one row");
       return rows[0] ?? null;
     },
+    [Symbol.asyncIterator]: async function* () {
+      for (const row of rows) yield row;
+    },
   });
 
   for (const [table, rows] of Object.entries(seed)) {

@@ -54,9 +54,15 @@ export async function loadRoleScorecard(ctx: Pick<QueryCtx, "db">, userId: strin
       lastFixes.set(row.threadId, { createdAt: row.createdAt, ...row.ciFix });
     }
   }
+  const entries = Array.from(lastFixes.entries());
+  const threads = await Promise.all(
+    entries.map(([threadId]) =>
+      ctx.db.query("threads").withIndex("by_thread_id", (q) => q.eq("threadId", threadId)).unique(),
+    ),
+  );
   const outcomes = new Map<string, ThreadCiOutcome>();
-  for (const [threadId, lastFix] of lastFixes) {
-    const thread = await ctx.db.query("threads").withIndex("by_thread_id", (q) => q.eq("threadId", threadId)).unique();
+  for (const [index, [threadId, lastFix]] of entries.entries()) {
+    const thread = threads[index] ?? null;
     const outcome = thread?.authorId === userId ? ciOutcome(thread, lastFix) : undefined;
     if (outcome) outcomes.set(threadId, outcome);
   }

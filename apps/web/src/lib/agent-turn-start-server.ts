@@ -76,14 +76,25 @@ const RunMetadata = Schema.Struct({
   assistantMessageId: Schema.optional(Schema.Unknown),
 });
 
-const refreshR2FileUrlsForModel = Effect.fnUntraced(function* (message: UIMessage) {
-  const convex = yield* ConvexServer;
-  const parts = yield* Effect.forEach(message.parts, (part) => {
-    const key = r2KeyOf(part);
-    if (!key || part.type !== "file") return Effect.succeed(stripAutoprMetadata(part));
-    return Effect.map(convex.query(api.imageUploads.getUrl, { key }), (url) => stripAutoprMetadata({ ...part, url }));
-  }, { concurrency: "unbounded" });
-  return { ...message, parts };
+const refreshR2FileUrlsForMessages = Effect.fnUntraced(function* (messages: ReadonlyArray<UIMessage>) {
+  const keys = Array.from(new Set(messages.flatMap((message) =>
+    message.parts.flatMap((part) => {
+      if (part.type !== "file") return [];
+      const key = r2KeyOf(part);
+      return key ? [key] : [];
+    }),
+  )));
+  const urls = keys.length > 0
+    ? yield* ConvexServer.use((convex) => convex.query(api.imageUploads.getUrls, { keys }))
+    : {};
+  return messages.map((message) => ({
+    ...message,
+    parts: message.parts.map((part) => {
+      const key = part.type === "file" ? r2KeyOf(part) : undefined;
+      if (!key || part.type !== "file") return stripAutoprMetadata(part);
+      return stripAutoprMetadata({ ...part, url: urls[key] ?? part.url });
+    }),
+  }));
 });
 
 const loadPilotRunContext = Effect.fn("loadPilotRunContext")(function* (thread: Doc<"threads">) {
@@ -193,7 +204,7 @@ export const startThreadAgentTurn = Effect.fn("startThreadAgentTurn")(function* 
         ? []
         : [{ id: assistantMessageId, role: "assistant" as const, parts: [] }]),
     ];
-    const messagesForModel = yield* Effect.forEach(modelInputMessages, refreshR2FileUrlsForModel, { concurrency: "unbounded" });
+    const messagesForModel = yield* refreshR2FileUrlsForMessages(modelInputMessages);
     const sanitizedMessagesForModel = messagesForModel
       .map(sanitizeMessageForModelConversion)
       .filter((message) => message.id !== assistantMessageId || message.parts.length > 0);
