@@ -15,7 +15,6 @@
     "@autopr/config": "workspace:*",
     "@opencoredev/sandbox-sdk": "1.4.0",
     "ai": "^7.0.183",
-    "diff": "^8.0.2",
     "effect": "catalog:",
     "sharp": "^0.35.3",
     "@autopr/shared": "workspace:*"
