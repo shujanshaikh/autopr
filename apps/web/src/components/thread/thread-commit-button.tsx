@@ -291,6 +291,7 @@ function GitActionMenu({ resolution, disabled, shipTone, onRunAction }: { resolu
 type GitActionDialogProps = {
   open: boolean;
   onOpenChange: (open: boolean) => void;
+  onCancel: () => void;
   activeAction: CommitDialogAction | null | undefined;
   dialogAction: CommitDialogAction | null;
   commitMessageDraft: string;
@@ -298,7 +299,7 @@ type GitActionDialogProps = {
   onSubmitCommit: () => void;
 };
 
-function GitActionDialog({ open, onOpenChange, activeAction, dialogAction, commitMessageDraft, onCommitMessageChange, onSubmitCommit }: GitActionDialogProps) {
+function GitActionDialog({ open, onOpenChange, onCancel, activeAction, dialogAction, commitMessageDraft, onCommitMessageChange, onSubmitCommit }: GitActionDialogProps) {
   const isCommitDialog = dialogAction === "commit" || dialogAction === "commit_push";
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
@@ -339,7 +340,7 @@ function GitActionDialog({ open, onOpenChange, activeAction, dialogAction, commi
             type="button"
             variant="outline"
             size="sm"
-            onClick={() => onOpenChange(false)}
+            onClick={onCancel}
           >
             Cancel
           </Button>
@@ -603,6 +604,7 @@ export function ThreadCommitButton({
       <GitActionDialog
         open={dialogOpen}
         onOpenChange={(open) => !busy && setDialogOpen(open)}
+        onCancel={() => setDialogOpen(false)}
         activeAction={activeAction}
         dialogAction={dialogAction}
         commitMessageDraft={commitMessageDraft}
