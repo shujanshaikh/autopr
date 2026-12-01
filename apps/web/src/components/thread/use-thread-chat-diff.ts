@@ -1,0 +1,217 @@
+import { api } from "@autopr/backend/convex/_generated/api";
+import { hasFinalToolState } from "@autopr/shared/assistant-parts";
+import { extractThreadDiffEntries, type ThreadDiffEntry, type ThreadDiffScope } from "@autopr/shared/thread-diff";
+import type { UIMessage } from "ai";
+import { useQuery as useConvexQuery } from "convex/react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+
+import { usePierreDiffPreferences } from "#/components/ai-elements/pierre-diff-view";
+import type { ThreadPullRequestLink } from "#/components/thread/thread-diff-panel";
+import { repositoryPullRequestNumber } from "#/lib/pull-request-link";
+import {
+  repoRelativePath,
+  type ThreadChangedFile,
+  type ThreadChangedFileSummary,
+  type ThreadDiffDeepLink,
+} from "#/lib/thread-diff";
+import { fetchThreadGitFileDiff } from "#/lib/thread-git-diff";
+import { useThreadDiff } from "#/lib/thread-git-status-query";
+
+function countFinishedToolCalls(messages: readonly UIMessage[]) {
+  let count = 0;
+  for (const message of messages) {
+    if (message.role !== "assistant") continue;
+    for (const part of message.parts) {
+      if (hasFinalToolState(part)) count += 1;
+    }
+  }
+  return count;
+}
+
+function useWorkspaceDiffSelection({
+  projectId,
+  threadId,
+  messages,
+  setDiffScope,
+  onDiffPanelOpenChange,
+}: {
+  projectId: string;
+  threadId: string;
+  messages: UIMessage[];
+  setDiffScope: (scope: ThreadDiffScope) => void;
+  onDiffPanelOpenChange: (open: boolean) => void;
+}) {
+  const changedFileRequestRef = useRef(0);
+  const workspaceDiffRequestRef = useRef(0);
+  const [workspaceDiffEntries, setWorkspaceDiffEntries] = useState<ThreadDiffEntry[]>([]);
+  const [workspaceDiffLoadingFile, setWorkspaceDiffLoadingFile] = useState<string>();
+  const [workspaceDiffError, setWorkspaceDiffError] = useState<Error>();
+  const [selectedDiffLink, setSelectedDiffLink] = useState<ThreadDiffDeepLink | undefined>();
+
+  const openChangedFile = useCallback((file: ThreadChangedFile) => {
+    changedFileRequestRef.current += 1;
+    setSelectedDiffLink({
+      entryId: file.entry.id,
+      file: file.entry.file,
+      requestId: changedFileRequestRef.current,
+    });
+    setDiffScope({ kind: "branch" });
+    onDiffPanelOpenChange(true);
+  }, [onDiffPanelOpenChange, setDiffScope]);
+  const handleSelectChangedFile = useCallback(async (file: ThreadChangedFileSummary) => {
+    if (file.changedFile) {
+      workspaceDiffRequestRef.current += 1;
+      setWorkspaceDiffLoadingFile(undefined);
+      openChangedFile(file.changedFile);
+      return;
+    }
+
+    const requestId = workspaceDiffRequestRef.current + 1;
+    workspaceDiffRequestRef.current = requestId;
+    setWorkspaceDiffLoadingFile(file.file);
+    setWorkspaceDiffError(undefined);
+
+    try {
+      const diff = await fetchThreadGitFileDiff({ projectId, threadId, file: file.file });
+      if (workspaceDiffRequestRef.current !== requestId) return;
+
+      const latestAssistantMessage = messages.findLast((message) => message.role === "assistant");
+      const entry: ThreadDiffEntry = {
+        id: `workspace:${diff.file}`,
+        messageId: latestAssistantMessage?.id ?? "workspace",
+        partIndex: -1,
+        turn: messages.length,
+        tool: "edit",
+        file: diff.file,
+        patch: diff.patch,
+        additions: file.additions,
+        deletions: file.deletions,
+        status: diff.status,
+        diff: {
+          renderer: "pierre",
+          patch: diff.patch,
+          patchOmitted: diff.patchOmitted,
+          status: diff.status,
+        },
+      };
+
+      setWorkspaceDiffEntries((current) => [
+        ...current.filter((candidate) => candidate.id !== entry.id),
+        entry,
+      ]);
+      openChangedFile({ entry, additions: file.additions, deletions: file.deletions });
+    } catch (diffError) {
+      if (workspaceDiffRequestRef.current !== requestId) return;
+      setWorkspaceDiffError(diffError instanceof Error
+        ? diffError
+        : new Error("Could not open the file diff."));
+    } finally {
+      if (workspaceDiffRequestRef.current === requestId) {
+        setWorkspaceDiffLoadingFile(undefined);
+      }
+    }
+  }, [messages, openChangedFile, projectId, threadId]);
+
+  return {
+    workspaceDiffEntries,
+    workspaceDiffLoadingFile,
+    workspaceDiffError,
+    selectedDiffLink,
+    handleSelectChangedFile,
+  };
+}
+
+export function useThreadChatDiff({
+  projectId,
+  threadId,
+  messages,
+  worktreePath,
+  gitStatusInvalidatedAt,
+  diffEnabled,
+  diffPanelOpen,
+  onDiffPanelOpenChange,
+  onDiffCountChange,
+}: {
+  projectId: string;
+  threadId: string;
+  messages: UIMessage[];
+  worktreePath?: string;
+  gitStatusInvalidatedAt?: number;
+  diffEnabled: boolean;
+  diffPanelOpen: boolean;
+  onDiffPanelOpenChange: (open: boolean) => void;
+  onDiffCountChange: (count: number) => void;
+}) {
+  const persistedDiffEntries = useMemo(() => extractThreadDiffEntries(messages).map((entry) => ({
+    ...entry,
+    file: repoRelativePath(entry.file, worktreePath),
+  })), [messages, worktreePath]);
+  const [diffScopeState, setDiffScopeState] = useState<{ threadId: string; scope: ThreadDiffScope }>();
+  const diffScope: ThreadDiffScope = diffScopeState?.threadId === threadId ? diffScopeState.scope : { kind: "branch" };
+  const setDiffScope = useCallback((scope: ThreadDiffScope) => setDiffScopeState({ threadId, scope }), [threadId]);
+  const workspaceDiff = useWorkspaceDiffSelection({ projectId, threadId, messages, setDiffScope, onDiffPanelOpenChange });
+  const { workspaceDiffEntries } = workspaceDiff;
+  const { autoRefresh: diffAutoRefresh } = usePierreDiffPreferences();
+  const finishedToolCalls = useMemo(() => countFinishedToolCalls(messages), [messages]);
+  const threadDiff = useThreadDiff({
+    projectId,
+    threadId,
+    scope: diffScope,
+    enabled: diffEnabled,
+    watching: diffPanelOpen,
+    autoRefresh: diffAutoRefresh,
+    changeKey: `${gitStatusInvalidatedAt ?? 0}:${finishedToolCalls}`,
+  });
+  const toolDiffEntries = useMemo(() => [
+    ...persistedDiffEntries,
+    ...workspaceDiffEntries.filter((workspaceEntry) =>
+      !persistedDiffEntries.some((entry) => entry.file === workspaceEntry.file)
+    ),
+  ], [persistedDiffEntries, workspaceDiffEntries]);
+  const scopedDiffEntries = threadDiff.diff?.entries;
+  const diffEntries = useMemo(() => {
+    if (diffScope.kind !== "branch") return scopedDiffEntries ?? [];
+    const branchEntries = scopedDiffEntries ?? [];
+    const branchFiles = new Set(branchEntries.map((entry) => entry.file));
+    return [...branchEntries, ...toolDiffEntries.filter((toolEntry) => !branchFiles.has(toolEntry.file))];
+  }, [diffScope.kind, scopedDiffEntries, toolDiffEntries]);
+
+  useEffect(() => {
+    onDiffCountChange(diffEntries.length);
+  }, [diffEntries.length, onDiffCountChange]);
+
+  return {
+    ...workspaceDiff,
+    threadDiff,
+    diffScope,
+    setDiffScope,
+    toolDiffEntries,
+    diffEntries,
+  };
+}
+
+export function usePullRequestLinkHandler({
+  projectId,
+  threadId,
+  sideThread,
+  onDiffPanelOpenChange,
+}: {
+  projectId: string;
+  threadId: string;
+  sideThread: boolean;
+  onDiffPanelOpenChange: (open: boolean) => void;
+}) {
+  const [pullRequestLinkState, setPullRequestLink] = useState<ThreadPullRequestLink & { threadId: string }>();
+  const pullRequestLink = pullRequestLinkState?.threadId === threadId ? pullRequestLinkState : undefined;
+  const project = useConvexQuery(api.projects.get, sideThread ? "skip" : { projectId });
+  const openMarkdownLink = useCallback((href: string) => {
+    if (!project || window.matchMedia("(max-width: 1023px)").matches) return false;
+    const number = repositoryPullRequestNumber(href, { owner: project.repoOwner, name: project.repoName });
+    if (number === undefined) return false;
+    setPullRequestLink({ number, requestId: Date.now(), threadId });
+    onDiffPanelOpenChange(true);
+    return true;
+  }, [onDiffPanelOpenChange, project, threadId]);
+
+  return { pullRequestLink, openMarkdownLink };
+}

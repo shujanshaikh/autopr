@@ -72,7 +72,10 @@ import {
   useEffectEvent,
   type CSSProperties,
   type KeyboardEvent as ReactKeyboardEvent,
+  type ComponentProps,
   type MouseEvent as ReactMouseEvent,
+  type ReactNode,
+  type RefObject,
 } from "react";
 
 import { WorkOSUserButton } from "#/components/auth/workos-user-button";
@@ -91,6 +94,7 @@ import {
   sidebarPullRequestSignal,
   sidebarThreadActivity,
   type SidebarPullRequestSignal,
+  type SidebarThreadActivity,
   sidebarShortcut,
   steppedThreadIndex,
   SETTLED_INITIAL_COUNT,
@@ -190,6 +194,449 @@ function PullRequestSignal({ signal }: { signal: SidebarPullRequestSignal }) {
   );
 }
 
+type ThreadRowProps = {
+  thread: WorkspaceThread;
+  project: WorkspaceProject | undefined;
+  active: boolean;
+  settled: boolean;
+  snoozed: boolean;
+  shortcut: string | undefined;
+  isRenaming: boolean;
+  isRegeneratingTitle: boolean;
+  snoozePresets: readonly SnoozePreset[];
+  renamingTitle: string;
+  onRenamingTitleChange: (title: string) => void;
+  onActivate: () => void;
+  onPrefetch: () => void;
+  onRename: () => void;
+  onCancelRename: () => void;
+  onCommitRename: () => void;
+  onPin: (pinned: boolean) => void;
+  onRegenerateTitle: () => void;
+  onMarkUnread: () => void;
+  onSnooze: (snoozedUntil: number) => void;
+  onWake: () => void;
+  onSettle: (settled: boolean) => void;
+  onDelete: () => void;
+  crew?: boolean;
+  moveTargets: ReadonlyArray<{ threadId: string; title: string }>;
+  onPromote?: () => void;
+  onMoveToPilot: (pilotThreadId: string) => void;
+  onRemoveFromCrew?: () => void;
+};
+
+function threadBranch(thread: WorkspaceThread, project: WorkspaceProject | undefined) {
+  return thread.featureBranch
+    ?? project?.currentBranch
+    ?? project?.repoBranch
+    ?? project?.defaultBranch
+    ?? "main";
+}
+
+function ThreadSnoozeMenuItem({
+  snoozed,
+  live,
+  snoozePresets,
+  onWake,
+  onSnooze,
+}: Pick<ThreadRowProps, "snoozed" | "snoozePresets" | "onWake" | "onSnooze"> & { live: boolean | undefined }) {
+  if (snoozed) {
+    return (
+      <DropdownMenuItem className={THREAD_MENU_ITEM} onClick={onWake}>
+        <Clock3 className={THREAD_MENU_ICON} />
+        Wake thread
+      </DropdownMenuItem>
+    );
+  }
+  return (
+    <DropdownMenuSub>
+      <DropdownMenuSubTrigger className={THREAD_MENU_ITEM} disabled={live}>
+        <Clock3 className={THREAD_MENU_ICON} />
+        Snooze
+      </DropdownMenuSubTrigger>
+      <DropdownMenuSubContent className="w-52 rounded-[var(--radius-xl)] p-1 shadow-lg">
+        {snoozePresets.map((preset) => (
+          <DropdownMenuItem
+            key={preset.id}
+            className={THREAD_MENU_ITEM}
+            onClick={() => onSnooze(preset.snoozedUntil)}
+          >
+            <span>{preset.label}</span>
+            <span className="ml-auto text-[11px] text-muted-foreground">
+              {preset.whenLabel}
+            </span>
+          </DropdownMenuItem>
+        ))}
+      </DropdownMenuSubContent>
+    </DropdownMenuSub>
+  );
+}
+
+function ThreadPilotMenuItems({
+  crew,
+  live,
+  moveTargets,
+  onPromote,
+  onMoveToPilot,
+  onRemoveFromCrew,
+}: Pick<ThreadRowProps, "crew" | "moveTargets" | "onPromote" | "onMoveToPilot" | "onRemoveFromCrew"> & { live: boolean | undefined }) {
+  return (
+    <>
+      {onPromote || onRemoveFromCrew || moveTargets.length > 0 ? <DropdownMenuSeparator className="mx-0 my-1" /> : null}
+      {onPromote ? (
+        <DropdownMenuItem className={THREAD_MENU_ITEM} disabled={live} onClick={onPromote}>
+          <Plane className={THREAD_MENU_ICON} />
+          Promote to Pilot
+        </DropdownMenuItem>
+      ) : null}
+      {moveTargets.length > 0 ? (
+        <DropdownMenuSub>
+          <DropdownMenuSubTrigger className={THREAD_MENU_ITEM}>
+            <ArrowRightLeft className={THREAD_MENU_ICON} />
+            {crew ? "Move to" : "Add to Pilot"}
+          </DropdownMenuSubTrigger>
+          <DropdownMenuSubContent className="w-52 rounded-[var(--radius-xl)] p-1 shadow-lg">
+            {moveTargets.map((target) => (
+              <DropdownMenuItem key={target.threadId} className={THREAD_MENU_ITEM} onClick={() => onMoveToPilot(target.threadId)}>
+                <span className="truncate">{target.title}</span>
+              </DropdownMenuItem>
+            ))}
+          </DropdownMenuSubContent>
+        </DropdownMenuSub>
+      ) : null}
+      {onRemoveFromCrew ? (
+        <DropdownMenuItem className={THREAD_MENU_ITEM} onClick={onRemoveFromCrew}>
+          <LogOut className={THREAD_MENU_ICON} />
+          Remove from crew
+        </DropdownMenuItem>
+      ) : null}
+    </>
+  );
+}
+
+function ThreadActionsMenu({
+  thread,
+  crew,
+  pinned,
+  settled,
+  snoozed,
+  snoozePresets,
+  isRegeneratingTitle,
+  moveTargets,
+  onPin,
+  onSettle,
+  onWake,
+  onSnooze,
+  onRename,
+  onRegenerateTitle,
+  onMarkUnread,
+  onPromote,
+  onMoveToPilot,
+  onRemoveFromCrew,
+  onDelete,
+}: Pick<
+  ThreadRowProps,
+  | "thread"
+  | "crew"
+  | "settled"
+  | "snoozed"
+  | "snoozePresets"
+  | "isRegeneratingTitle"
+  | "moveTargets"
+  | "onPin"
+  | "onSettle"
+  | "onWake"
+  | "onSnooze"
+  | "onRename"
+  | "onRegenerateTitle"
+  | "onMarkUnread"
+  | "onPromote"
+  | "onMoveToPilot"
+  | "onRemoveFromCrew"
+  | "onDelete"
+> & { pinned: boolean }) {
+  return (
+    <DropdownMenu>
+      <DropdownMenuTrigger
+        render={
+          <button
+            type="button"
+            aria-label={`Actions for ${thread.title ?? "thread"}`}
+            onClick={(event) => event.stopPropagation()}
+            className="pointer-events-auto inline-flex size-6 shrink-0 items-center justify-center rounded-[5px] text-sidebar-foreground/50 transition hover:bg-sidebar-foreground/10 hover:text-sidebar-foreground"
+          />
+        }
+      >
+        <MoreHorizontal className="size-3.5" aria-hidden="true" />
+      </DropdownMenuTrigger>
+      <DropdownMenuContent align="end" side="right" sideOffset={6} className="w-52 rounded-[var(--radius-xl)] p-1 shadow-lg">
+        {crew ? null : (
+          <DropdownMenuItem className={THREAD_MENU_ITEM} onClick={() => onPin(!pinned)}>
+            {pinned ? <PinOff className={THREAD_MENU_ICON} /> : <Pin className={THREAD_MENU_ICON} />}
+            {pinned ? "Unpin thread" : "Pin thread"}
+          </DropdownMenuItem>
+        )}
+        <DropdownMenuItem className={THREAD_MENU_ITEM} onClick={() => onSettle(!settled)}>
+          {settled ? <RotateCcw className={THREAD_MENU_ICON} /> : <Check className={THREAD_MENU_ICON} />}
+          {settled ? "Un-settle thread" : "Settle thread"}
+        </DropdownMenuItem>
+        {crew ? null : (
+          <ThreadSnoozeMenuItem
+            snoozed={snoozed}
+            live={thread.isLive}
+            snoozePresets={snoozePresets}
+            onWake={onWake}
+            onSnooze={onSnooze}
+          />
+        )}
+        <DropdownMenuSeparator className="mx-0 my-1" />
+        <DropdownMenuItem className={THREAD_MENU_ITEM} onClick={onRename}>
+          <Pencil className={THREAD_MENU_ICON} />
+          Rename thread
+        </DropdownMenuItem>
+        <DropdownMenuItem className={THREAD_MENU_ITEM} disabled={isRegeneratingTitle} onClick={onRegenerateTitle}>
+          <RefreshCw className={THREAD_MENU_ICON} />
+          {isRegeneratingTitle ? "Regenerating…" : "Regenerate title"}
+        </DropdownMenuItem>
+        <DropdownMenuItem className={THREAD_MENU_ITEM} onClick={onMarkUnread}>
+          <MailOpen className={THREAD_MENU_ICON} />
+          Mark unread
+        </DropdownMenuItem>
+        <ThreadPilotMenuItems
+          crew={crew}
+          live={thread.isLive}
+          moveTargets={moveTargets}
+          onPromote={onPromote}
+          onMoveToPilot={onMoveToPilot}
+          onRemoveFromCrew={onRemoveFromCrew}
+        />
+        <DropdownMenuSeparator className="mx-0 my-1" />
+        <DropdownMenuItem className={THREAD_MENU_ITEM} variant="destructive" onClick={onDelete}>
+          <Trash2 />
+          Delete
+        </DropdownMenuItem>
+      </DropdownMenuContent>
+    </DropdownMenu>
+  );
+}
+
+function ThreadOpenButton({
+  thread,
+  unread,
+  sandboxDescription,
+  className,
+  onActivate,
+  onPrefetch,
+  onDoubleClick,
+}: Pick<ThreadRowProps, "thread" | "onActivate" | "onPrefetch"> & {
+  unread: boolean;
+  sandboxDescription: string | undefined;
+  className: string;
+  onDoubleClick: (event: ReactMouseEvent) => void;
+}) {
+  return (
+    <button
+      type="button"
+      aria-label={`Open ${unread ? "unread " : ""}thread ${thread.title ?? thread.threadId}`}
+      aria-description={sandboxDescription}
+      title={sandboxDescription}
+      onClick={onActivate}
+      onPointerEnter={onPrefetch}
+      onFocus={onPrefetch}
+      onDoubleClick={onDoubleClick}
+      className={className}
+    />
+  );
+}
+
+function ThreadActivityStatus({
+  shortcut,
+  activity,
+  updatedAt,
+}: {
+  shortcut: string | undefined;
+  activity: SidebarThreadActivity;
+  updatedAt: number;
+}) {
+  if (shortcut) {
+    return (
+      <kbd className="rounded-[3px] bg-sidebar-foreground/[0.08] px-1 py-px font-mono text-[9px] text-sidebar-foreground/55">
+        {shortcut}
+      </kbd>
+    );
+  }
+  if (activity === "working") {
+    return (
+      <span className="inline-flex items-center gap-1 text-[11px] text-sidebar-foreground/65">
+        <Loader2 className="size-3 animate-spin" aria-hidden="true" />
+        Working
+      </span>
+    );
+  }
+  if (activity === "failed") {
+    return (
+      <span className="inline-flex items-center gap-1 text-[11px] text-destructive">
+        <CircleAlert className="size-3" aria-hidden="true" />
+        Failed
+      </span>
+    );
+  }
+  if (activity === "needs_you") {
+    return (
+      <span className="inline-flex items-center gap-1 text-[11px] font-medium text-amber-600 dark:text-amber-400">
+        <CircleAlert className="size-3" aria-hidden="true" />
+        Needs you
+      </span>
+    );
+  }
+  if (activity === "waiting") {
+    return (
+      <span className="inline-flex items-center gap-1 text-[11px] text-sidebar-foreground/55">
+        <Clock3 className="size-3" aria-hidden="true" />
+        Waiting
+      </span>
+    );
+  }
+  return (
+    <span className="text-[11px] tabular-nums text-sidebar-foreground/40">
+      {formatRelativeTime(updatedAt)}
+    </span>
+  );
+}
+
+type ThreadRowLayoutProps = Pick<ThreadRowProps, "thread" | "active" | "shortcut" | "onActivate" | "onPrefetch"> & {
+  unread: boolean;
+  repoName: string;
+  sandboxDescription: string | undefined;
+  title: ReactNode;
+  actions: ReactNode;
+  pullRequestLink: ReactNode;
+  onDoubleClick: (event: ReactMouseEvent) => void;
+};
+
+function ShelvedThreadRow({
+  thread,
+  active,
+  snoozed,
+  shortcut,
+  unread,
+  repoName,
+  sandboxDescription,
+  title,
+  actions,
+  pullRequestLink,
+  onActivate,
+  onPrefetch,
+  onDoubleClick,
+}: ThreadRowLayoutProps & { snoozed: boolean }) {
+  return (
+    <li className="group/thread relative list-none">
+      <div
+        className={cn(
+          "relative flex h-9 items-center gap-2 rounded-lg px-2.5 text-sidebar-foreground/50 transition-colors hover:bg-sidebar-accent/60 hover:text-sidebar-foreground",
+          active && "bg-sidebar-accent text-sidebar-foreground",
+        )}
+      >
+        {unread ? (
+          <span className="absolute inset-y-2 left-0 w-0.5 bg-sidebar-foreground" aria-hidden="true" />
+        ) : null}
+        <ThreadOpenButton
+          thread={thread}
+          unread={unread}
+          sandboxDescription={sandboxDescription}
+          onActivate={onActivate}
+          onPrefetch={onPrefetch}
+          onDoubleClick={onDoubleClick}
+          className="absolute inset-0 z-0 cursor-pointer rounded-[6px] outline-none focus-visible:ring-1 focus-visible:ring-sidebar-ring/50"
+        />
+        <div className="pointer-events-none relative z-10 flex min-w-0 flex-1 items-center gap-2">
+          {unread ? <span className="size-1.5 shrink-0 rounded-full bg-sidebar-foreground" aria-hidden="true" /> : null}
+          {snoozed ? (
+            <Clock3 className="size-3.5 shrink-0 opacity-70" aria-hidden="true" />
+          ) : (
+            <ProjectBadge name={repoName} />
+          )}
+          {title}
+          {pullRequestLink}
+          <span className="ml-auto shrink-0 text-[11px] tabular-nums text-sidebar-foreground/35 group-hover/thread:opacity-0 group-has-[:focus-visible]/thread:opacity-0 group-has-[[data-popup-open]]/thread:opacity-0">
+            {shortcut ?? (snoozed
+              ? formatSnoozeWake(thread.snoozedUntil)
+              : formatRelativeTime(thread.updatedAt))}
+          </span>
+          <span className="pointer-events-auto absolute right-0 opacity-0 transition-opacity group-hover/thread:opacity-100 group-has-[:focus-visible]/thread:opacity-100 has-[[data-popup-open]]:opacity-100">
+            {actions}
+          </span>
+        </div>
+      </div>
+    </li>
+  );
+}
+
+function ActiveThreadRow({
+  thread,
+  project,
+  active,
+  pinned,
+  shortcut,
+  unread,
+  repoName,
+  sandboxDescription,
+  title,
+  actions,
+  pullRequestLink,
+  onActivate,
+  onPrefetch,
+  onDoubleClick,
+}: ThreadRowLayoutProps & Pick<ThreadRowProps, "project"> & { pinned: boolean }) {
+  const activity = sidebarThreadActivity(thread);
+  const pullRequestSignal = activity === "working" ? undefined : sidebarPullRequestSignal(thread);
+  return (
+    <li className="group/thread relative list-none">
+      <div
+        className={cn(
+          "relative rounded-lg px-2.5 py-2 text-sidebar-foreground/70 transition-colors",
+          active
+            ? "bg-sidebar-accent text-sidebar-foreground"
+            : "hover:bg-sidebar-accent/60 hover:text-sidebar-foreground",
+        )}
+      >
+        {unread ? (
+          <span className="absolute inset-y-2.5 left-0 w-0.5 rounded-full bg-sidebar-foreground" aria-hidden="true" />
+        ) : null}
+        <ThreadOpenButton
+          thread={thread}
+          unread={unread}
+          sandboxDescription={sandboxDescription}
+          onActivate={onActivate}
+          onPrefetch={onPrefetch}
+          onDoubleClick={onDoubleClick}
+          className="absolute inset-0 z-0 cursor-pointer rounded-lg outline-none focus-visible:ring-1 focus-visible:ring-sidebar-ring/50"
+        />
+        <div className="pointer-events-none relative z-10 flex min-w-0 items-center gap-2">
+          {pinned ? <Pin className="size-3 shrink-0 text-sidebar-foreground/50" aria-hidden="true" /> : null}
+          {title}
+          <span className="relative flex shrink-0 items-center">
+            <span className="flex items-center transition-opacity group-hover/thread:opacity-0 group-has-[:focus-visible]/thread:opacity-0 group-has-[[data-popup-open]]/thread:opacity-0">
+              <ThreadActivityStatus shortcut={shortcut} activity={activity} updatedAt={thread.updatedAt} />
+            </span>
+            <span className="pointer-events-auto absolute right-[-4px] opacity-0 transition-opacity group-hover/thread:opacity-100 group-has-[:focus-visible]/thread:opacity-100 has-[[data-popup-open]]:opacity-100">
+              {actions}
+            </span>
+          </span>
+        </div>
+        <div className="pointer-events-none relative z-10 mt-1 flex min-w-0 items-center gap-1.5 text-[11.5px] text-sidebar-foreground/45">
+          {pullRequestSignal ? <PullRequestSignal signal={pullRequestSignal} /> : null}
+          <ProjectBadge name={repoName} />
+          <span className="min-w-0 max-w-[45%] shrink-0 truncate">{repoName}</span>
+          <GitBranch className="ml-0.5 size-3 shrink-0 opacity-70" aria-hidden="true" />
+          <span className="min-w-0 flex-1 truncate font-mono text-[10.5px]">{threadBranch(thread, project)}</span>
+          {pullRequestLink}
+        </div>
+      </div>
+    </li>
+  );
+}
+
 function ThreadRow({
   thread,
   project,
@@ -219,44 +666,8 @@ function ThreadRow({
   onPromote,
   onMoveToPilot,
   onRemoveFromCrew,
-}: {
-  thread: WorkspaceThread;
-  project: WorkspaceProject | undefined;
-  active: boolean;
-  settled: boolean;
-  snoozed: boolean;
-  shortcut: string | undefined;
-  isRenaming: boolean;
-  isRegeneratingTitle: boolean;
-  snoozePresets: readonly SnoozePreset[];
-  renamingTitle: string;
-  onRenamingTitleChange: (title: string) => void;
-  onActivate: () => void;
-  onPrefetch: () => void;
-  onRename: () => void;
-  onCancelRename: () => void;
-  onCommitRename: () => void;
-  onPin: (pinned: boolean) => void;
-  onRegenerateTitle: () => void;
-  onMarkUnread: () => void;
-  onSnooze: (snoozedUntil: number) => void;
-  onWake: () => void;
-  onSettle: (settled: boolean) => void;
-  onDelete: () => void;
-  crew?: boolean;
-  moveTargets: ReadonlyArray<{ threadId: string; title: string }>;
-  onPromote?: () => void;
-  onMoveToPilot: (pilotThreadId: string) => void;
-  onRemoveFromCrew?: () => void;
-}) {
+}: ThreadRowProps) {
   const renameCommittedRef = useRef(false);
-  const activity = sidebarThreadActivity(thread);
-  const pullRequestSignal = activity === "working" ? undefined : sidebarPullRequestSignal(thread);
-  const branch = thread.featureBranch
-    ?? project?.currentBranch
-    ?? project?.repoBranch
-    ?? project?.defaultBranch
-    ?? "main";
   const pullRequestLink = thread.pullRequestNumber ? <SidebarPullRequestLink thread={thread} number={thread.pullRequestNumber} /> : null;
   const pinned = Boolean(thread.pinnedAt);
   const unread = Boolean(thread.unreadAt);
@@ -312,228 +723,49 @@ function ThreadRow({
   };
 
   const actions = (
-    <DropdownMenu>
-      <DropdownMenuTrigger
-        render={
-          <button
-            type="button"
-            aria-label={`Actions for ${thread.title ?? "thread"}`}
-            onClick={(event) => event.stopPropagation()}
-            className="pointer-events-auto inline-flex size-6 shrink-0 items-center justify-center rounded-[5px] text-sidebar-foreground/50 transition hover:bg-sidebar-foreground/10 hover:text-sidebar-foreground"
-          />
-        }
-      >
-        <MoreHorizontal className="size-3.5" aria-hidden="true" />
-      </DropdownMenuTrigger>
-      <DropdownMenuContent align="end" side="right" sideOffset={6} className="w-52 rounded-[var(--radius-xl)] p-1 shadow-lg">
-        {crew ? null : (
-          <DropdownMenuItem className={THREAD_MENU_ITEM} onClick={() => onPin(!pinned)}>
-            {pinned ? <PinOff className={THREAD_MENU_ICON} /> : <Pin className={THREAD_MENU_ICON} />}
-            {pinned ? "Unpin thread" : "Pin thread"}
-          </DropdownMenuItem>
-        )}
-        <DropdownMenuItem className={THREAD_MENU_ITEM} onClick={() => onSettle(!settled)}>
-          {settled ? <RotateCcw className={THREAD_MENU_ICON} /> : <Check className={THREAD_MENU_ICON} />}
-          {settled ? "Un-settle thread" : "Settle thread"}
-        </DropdownMenuItem>
-        {crew ? null : snoozed ? (
-          <DropdownMenuItem className={THREAD_MENU_ITEM} onClick={onWake}>
-            <Clock3 className={THREAD_MENU_ICON} />
-            Wake thread
-          </DropdownMenuItem>
-        ) : (
-          <DropdownMenuSub>
-            <DropdownMenuSubTrigger className={THREAD_MENU_ITEM} disabled={thread.isLive}>
-              <Clock3 className={THREAD_MENU_ICON} />
-              Snooze
-            </DropdownMenuSubTrigger>
-            <DropdownMenuSubContent className="w-52 rounded-[var(--radius-xl)] p-1 shadow-lg">
-              {snoozePresets.map((preset) => (
-                <DropdownMenuItem
-                  key={preset.id}
-                  className={THREAD_MENU_ITEM}
-                  onClick={() => onSnooze(preset.snoozedUntil)}
-                >
-                  <span>{preset.label}</span>
-                  <span className="ml-auto text-[11px] text-muted-foreground">
-                    {preset.whenLabel}
-                  </span>
-                </DropdownMenuItem>
-              ))}
-            </DropdownMenuSubContent>
-          </DropdownMenuSub>
-        )}
-        <DropdownMenuSeparator className="mx-0 my-1" />
-        <DropdownMenuItem className={THREAD_MENU_ITEM} onClick={onRename}>
-          <Pencil className={THREAD_MENU_ICON} />
-          Rename thread
-        </DropdownMenuItem>
-        <DropdownMenuItem className={THREAD_MENU_ITEM} disabled={isRegeneratingTitle} onClick={onRegenerateTitle}>
-          <RefreshCw className={THREAD_MENU_ICON} />
-          {isRegeneratingTitle ? "Regenerating…" : "Regenerate title"}
-        </DropdownMenuItem>
-        <DropdownMenuItem className={THREAD_MENU_ITEM} onClick={onMarkUnread}>
-          <MailOpen className={THREAD_MENU_ICON} />
-          Mark unread
-        </DropdownMenuItem>
-        {onPromote || onRemoveFromCrew || moveTargets.length > 0 ? <DropdownMenuSeparator className="mx-0 my-1" /> : null}
-        {onPromote ? (
-          <DropdownMenuItem className={THREAD_MENU_ITEM} disabled={thread.isLive} onClick={onPromote}>
-            <Plane className={THREAD_MENU_ICON} />
-            Promote to Pilot
-          </DropdownMenuItem>
-        ) : null}
-        {moveTargets.length > 0 ? (
-          <DropdownMenuSub>
-            <DropdownMenuSubTrigger className={THREAD_MENU_ITEM}>
-              <ArrowRightLeft className={THREAD_MENU_ICON} />
-              {crew ? "Move to" : "Add to Pilot"}
-            </DropdownMenuSubTrigger>
-            <DropdownMenuSubContent className="w-52 rounded-[var(--radius-xl)] p-1 shadow-lg">
-              {moveTargets.map((target) => (
-                <DropdownMenuItem key={target.threadId} className={THREAD_MENU_ITEM} onClick={() => onMoveToPilot(target.threadId)}>
-                  <span className="truncate">{target.title}</span>
-                </DropdownMenuItem>
-              ))}
-            </DropdownMenuSubContent>
-          </DropdownMenuSub>
-        ) : null}
-        {onRemoveFromCrew ? (
-          <DropdownMenuItem className={THREAD_MENU_ITEM} onClick={onRemoveFromCrew}>
-            <LogOut className={THREAD_MENU_ICON} />
-            Remove from crew
-          </DropdownMenuItem>
-        ) : null}
-        <DropdownMenuSeparator className="mx-0 my-1" />
-        <DropdownMenuItem className={THREAD_MENU_ITEM} variant="destructive" onClick={onDelete}>
-          <Trash2 />
-          Delete
-        </DropdownMenuItem>
-      </DropdownMenuContent>
-    </DropdownMenu>
+    <ThreadActionsMenu
+      thread={thread}
+      crew={crew}
+      pinned={pinned}
+      settled={settled}
+      snoozed={snoozed}
+      snoozePresets={snoozePresets}
+      isRegeneratingTitle={isRegeneratingTitle}
+      moveTargets={moveTargets}
+      onPin={onPin}
+      onSettle={onSettle}
+      onWake={onWake}
+      onSnooze={onSnooze}
+      onRename={onRename}
+      onRegenerateTitle={onRegenerateTitle}
+      onMarkUnread={onMarkUnread}
+      onPromote={onPromote}
+      onMoveToPilot={onMoveToPilot}
+      onRemoveFromCrew={onRemoveFromCrew}
+      onDelete={onDelete}
+    />
   );
+
+  const layoutProps = {
+    thread,
+    active,
+    shortcut,
+    unread,
+    repoName,
+    sandboxDescription,
+    title,
+    actions,
+    pullRequestLink,
+    onActivate,
+    onPrefetch,
+    onDoubleClick: handleDoubleClick,
+  };
 
   if (settled || snoozed) {
-    return (
-      <li className="group/thread relative list-none">
-        <div
-          className={cn(
-            "relative flex h-9 items-center gap-2 rounded-lg px-2.5 text-sidebar-foreground/50 transition-colors hover:bg-sidebar-accent/60 hover:text-sidebar-foreground",
-            active && "bg-sidebar-accent text-sidebar-foreground",
-          )}
-        >
-          {unread ? (
-            <span className="absolute inset-y-2 left-0 w-0.5 bg-sidebar-foreground" aria-hidden="true" />
-          ) : null}
-          <button
-            type="button"
-            aria-label={`Open ${unread ? "unread " : ""}thread ${thread.title ?? thread.threadId}`}
-            aria-description={sandboxDescription}
-            title={sandboxDescription}
-            onClick={onActivate}
-            onPointerEnter={onPrefetch}
-            onFocus={onPrefetch}
-            onDoubleClick={handleDoubleClick}
-            className="absolute inset-0 z-0 cursor-pointer rounded-[6px] outline-none focus-visible:ring-1 focus-visible:ring-sidebar-ring/50"
-          />
-          <div className="pointer-events-none relative z-10 flex min-w-0 flex-1 items-center gap-2">
-            {unread ? <span className="size-1.5 shrink-0 rounded-full bg-sidebar-foreground" aria-hidden="true" /> : null}
-            {snoozed ? (
-              <Clock3 className="size-3.5 shrink-0 opacity-70" aria-hidden="true" />
-            ) : (
-              <ProjectBadge name={repoName} />
-            )}
-            {title}
-            {pullRequestLink}
-            <span className="ml-auto shrink-0 text-[11px] tabular-nums text-sidebar-foreground/35 group-hover/thread:opacity-0 group-has-[:focus-visible]/thread:opacity-0 group-has-[[data-popup-open]]/thread:opacity-0">
-              {shortcut ?? (snoozed
-                ? formatSnoozeWake(thread.snoozedUntil)
-                : formatRelativeTime(thread.updatedAt))}
-            </span>
-            <span className="pointer-events-auto absolute right-0 opacity-0 transition-opacity group-hover/thread:opacity-100 group-has-[:focus-visible]/thread:opacity-100 has-[[data-popup-open]]:opacity-100">
-              {actions}
-            </span>
-          </div>
-        </div>
-      </li>
-    );
+    return <ShelvedThreadRow {...layoutProps} snoozed={snoozed} />;
   }
 
-  return (
-    <li className="group/thread relative list-none">
-      <div
-        className={cn(
-          "relative rounded-lg px-2.5 py-2 text-sidebar-foreground/70 transition-colors",
-          active
-            ? "bg-sidebar-accent text-sidebar-foreground"
-            : "hover:bg-sidebar-accent/60 hover:text-sidebar-foreground",
-        )}
-      >
-        {unread ? (
-          <span className="absolute inset-y-2.5 left-0 w-0.5 rounded-full bg-sidebar-foreground" aria-hidden="true" />
-        ) : null}
-        <button
-          type="button"
-          aria-label={`Open ${unread ? "unread " : ""}thread ${thread.title ?? thread.threadId}`}
-          aria-description={sandboxDescription}
-          title={sandboxDescription}
-          onClick={onActivate}
-          onPointerEnter={onPrefetch}
-          onFocus={onPrefetch}
-          onDoubleClick={handleDoubleClick}
-          className="absolute inset-0 z-0 cursor-pointer rounded-lg outline-none focus-visible:ring-1 focus-visible:ring-sidebar-ring/50"
-        />
-        <div className="pointer-events-none relative z-10 flex min-w-0 items-center gap-2">
-          {pinned ? <Pin className="size-3 shrink-0 text-sidebar-foreground/50" aria-hidden="true" /> : null}
-          {title}
-          <span className="relative flex shrink-0 items-center">
-            <span className="flex items-center transition-opacity group-hover/thread:opacity-0 group-has-[:focus-visible]/thread:opacity-0 group-has-[[data-popup-open]]/thread:opacity-0">
-              {shortcut ? (
-                <kbd className="rounded-[3px] bg-sidebar-foreground/[0.08] px-1 py-px font-mono text-[9px] text-sidebar-foreground/55">
-                  {shortcut}
-                </kbd>
-              ) : activity === "working" ? (
-                <span className="inline-flex items-center gap-1 text-[11px] text-sidebar-foreground/65">
-                  <Loader2 className="size-3 animate-spin" aria-hidden="true" />
-                  Working
-                </span>
-              ) : activity === "failed" ? (
-                <span className="inline-flex items-center gap-1 text-[11px] text-destructive">
-                  <CircleAlert className="size-3" aria-hidden="true" />
-                  Failed
-                </span>
-              ) : activity === "needs_you" ? (
-                <span className="inline-flex items-center gap-1 text-[11px] font-medium text-amber-600 dark:text-amber-400">
-                  <CircleAlert className="size-3" aria-hidden="true" />
-                  Needs you
-                </span>
-              ) : activity === "waiting" ? (
-                <span className="inline-flex items-center gap-1 text-[11px] text-sidebar-foreground/55">
-                  <Clock3 className="size-3" aria-hidden="true" />
-                  Waiting
-                </span>
-              ) : (
-                <span className="text-[11px] tabular-nums text-sidebar-foreground/40">
-                  {formatRelativeTime(thread.updatedAt)}
-                </span>
-              )}
-            </span>
-            <span className="pointer-events-auto absolute right-[-4px] opacity-0 transition-opacity group-hover/thread:opacity-100 group-has-[:focus-visible]/thread:opacity-100 has-[[data-popup-open]]:opacity-100">
-              {actions}
-            </span>
-          </span>
-        </div>
-        <div className="pointer-events-none relative z-10 mt-1 flex min-w-0 items-center gap-1.5 text-[11.5px] text-sidebar-foreground/45">
-          {pullRequestSignal ? <PullRequestSignal signal={pullRequestSignal} /> : null}
-          <ProjectBadge name={repoName} />
-          <span className="min-w-0 max-w-[45%] shrink-0 truncate">{repoName}</span>
-          <GitBranch className="ml-0.5 size-3 shrink-0 opacity-70" aria-hidden="true" />
-          <span className="min-w-0 flex-1 truncate font-mono text-[10.5px]">{branch}</span>
-          {pullRequestLink}
-        </div>
-      </div>
-    </li>
-  );
+  return <ActiveThreadRow {...layoutProps} project={project} pinned={pinned} />;
 }
 
 function SidebarPageLinks({
@@ -596,6 +828,407 @@ function SidebarPageLinks({
       </button>
     );
   });
+}
+
+type ThreadRowOptions = {
+  settled: boolean;
+  snoozed: boolean;
+  shortcut?: string;
+  crew?: boolean;
+};
+
+function sidebarListState(
+  threads: WorkspaceThread[] | undefined,
+  projects: WorkspaceProject[] | undefined,
+  threadCount: number,
+) {
+  if (threads === undefined || projects === undefined) return "loading";
+  if (projects.length === 0) return "no-projects";
+  return threadCount === 0 ? "empty" : "ready";
+}
+
+function SidebarSearchField({
+  open,
+  query,
+  inputRef,
+  onQueryChange,
+  onClose,
+  onCollapse,
+}: {
+  open: boolean;
+  query: string;
+  inputRef: RefObject<HTMLInputElement | null>;
+  onQueryChange: (query: string) => void;
+  onClose: () => void;
+  onCollapse: () => void;
+}) {
+  if (!open && !query) return null;
+  return (
+    <div className="shrink-0 px-3 pb-1 pt-1">
+      <div className="relative flex h-9 items-center rounded-[8px] border border-sidebar-border bg-sidebar-accent/40 transition focus-within:border-sidebar-foreground/30">
+        <Search className="pointer-events-none absolute left-2.5 size-4 text-sidebar-foreground/45" aria-hidden="true" />
+        <input
+          ref={inputRef}
+          type="search"
+          value={query}
+          onChange={(event) => onQueryChange(event.target.value)}
+          onKeyDown={(event) => {
+            if (event.key === "Escape") {
+              onClose();
+              event.currentTarget.blur();
+            }
+          }}
+          onBlur={() => {
+            if (!query.trim()) onCollapse();
+          }}
+          placeholder="Search threads"
+          aria-label="Search threads"
+          className="h-full min-w-0 flex-1 bg-transparent pl-9 pr-8 text-[13px] text-sidebar-foreground outline-none placeholder:text-sidebar-foreground/45 [&::-webkit-search-cancel-button]:appearance-none"
+        />
+        <button
+          type="button"
+          onMouseDown={(event) => event.preventDefault()}
+          onClick={onClose}
+          aria-label="Close search"
+          className="absolute right-2 inline-flex size-5 items-center justify-center rounded-[4px] text-sidebar-foreground/40 transition hover:bg-sidebar-accent hover:text-sidebar-foreground"
+        >
+          <X className="size-3" aria-hidden="true" />
+        </button>
+      </div>
+    </div>
+  );
+}
+
+function SidebarPagesNav({
+  visible,
+  className,
+  pages,
+  pullsProjectId,
+  onPullsPage,
+  onOpenSettings,
+}: Omit<ComponentProps<typeof SidebarPageLinks>, "collapsed"> & { visible: boolean; className: string }) {
+  if (pages.length === 0 || !visible) return null;
+  return (
+    <nav aria-label="Pages" className={className}>
+      <SidebarPageLinks
+        pages={pages}
+        pullsProjectId={pullsProjectId}
+        onPullsPage={onPullsPage}
+        collapsed={false}
+        onOpenSettings={onOpenSettings}
+      />
+    </nav>
+  );
+}
+
+function SidebarPilotsSection({
+  count,
+  onCreatePilot,
+  children,
+}: {
+  count: number;
+  onCreatePilot: () => void;
+  children: ReactNode;
+}) {
+  return (
+    <section aria-label="Pilots" className="pb-1">
+      <div className="flex h-10 items-center gap-1.5 px-2">
+        <h2 className="min-w-0 flex-1 truncate text-[13px] font-medium text-sidebar-foreground">
+          Pilots
+          {count > 0 ? (
+            <span className="ml-1.5 text-[11px] font-normal tabular-nums text-sidebar-foreground/35">{count}</span>
+          ) : null}
+        </h2>
+        <button
+          type="button"
+          onClick={onCreatePilot}
+          aria-label="New Pilot"
+          title="New Pilot"
+          className="inline-flex size-6 shrink-0 items-center justify-center rounded-[5px] text-sidebar-foreground/50 transition hover:bg-sidebar-accent hover:text-sidebar-foreground focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-sidebar-ring/50"
+        >
+          <Plus className="size-3.5" aria-hidden="true" />
+        </button>
+      </div>
+      {count > 0 ? (
+        <ul className="space-y-1">
+          {children}
+        </ul>
+      ) : null}
+    </section>
+  );
+}
+
+function SidebarThreadsPlaceholder({
+  state,
+  searchQuery,
+  onCreateProject,
+  onStartThread,
+}: {
+  state: Exclude<ReturnType<typeof sidebarListState>, "ready">;
+  searchQuery: string;
+  onCreateProject: () => void;
+  onStartThread: () => void;
+}) {
+  if (state === "loading") {
+    return (
+      <div className="flex items-center gap-2 px-2 py-5 text-[12px] text-sidebar-foreground/40">
+        <Loader2 className="size-3.5 animate-spin" aria-hidden="true" />
+        Loading threads
+      </div>
+    );
+  }
+  if (state === "no-projects") {
+    return (
+      <div className="mx-1 border border-dashed border-sidebar-border px-3 py-6 text-center">
+        <p className="text-[12px] text-sidebar-foreground/45">Add a project to start a thread.</p>
+        <button type="button" onClick={onCreateProject} className="mt-3 text-[12px] font-medium text-sidebar-foreground/75 hover:text-sidebar-foreground">
+          Add project
+        </button>
+      </div>
+    );
+  }
+  return (
+    <div className="mx-1 border border-dashed border-sidebar-border px-3 py-6 text-center">
+      <p className="text-[12px] text-sidebar-foreground/45">
+        {searchQuery.trim() ? "No matching threads." : "No threads yet."}
+      </p>
+      {!searchQuery.trim() ? (
+        <button type="button" onClick={onStartThread} className="mt-3 text-[12px] font-medium text-sidebar-foreground/75 hover:text-sidebar-foreground">
+          Start a thread
+        </button>
+      ) : null}
+    </div>
+  );
+}
+
+function SidebarThreadList({
+  pinned,
+  active,
+  snoozed,
+  settled,
+  visibleSnoozed,
+  visibleSettled,
+  hiddenSettledCount,
+  showJumpHints,
+  nowTimestamp,
+  snoozedShelfExpanded,
+  settledExpanded,
+  onToggleSnoozedShelf,
+  onToggleSettled,
+  onShowMoreSettled,
+  renderThreadRow,
+}: {
+  pinned: WorkspaceThread[];
+  active: WorkspaceThread[];
+  snoozed: WorkspaceThread[];
+  settled: WorkspaceThread[];
+  visibleSnoozed: WorkspaceThread[];
+  visibleSettled: WorkspaceThread[];
+  hiddenSettledCount: number;
+  showJumpHints: boolean;
+  nowTimestamp: number;
+  snoozedShelfExpanded: boolean;
+  settledExpanded: boolean;
+  onToggleSnoozedShelf: () => void;
+  onToggleSettled: () => void;
+  onShowMoreSettled: () => void;
+  renderThreadRow: (thread: WorkspaceThread, options: ThreadRowOptions) => ReactNode;
+}) {
+  return (
+    <ul className="space-y-1">
+      {pinned.length > 0 ? (
+        <li aria-hidden="true" className="list-none">
+          <div className="mb-1 flex items-center gap-2 px-2.5">
+            <span className="text-[11.5px] font-medium text-sidebar-foreground/45">Pinned</span>
+            <span className="h-px flex-1 bg-sidebar-border/60" />
+          </div>
+        </li>
+      ) : null}
+      {pinned.map((thread, index) => renderThreadRow(thread, {
+        settled: false,
+        snoozed: false,
+        shortcut: showJumpHints && index < 9 ? `⌘${index + 1}` : undefined,
+      }))}
+      {pinned.length > 0 && active.length > 0 ? (
+        <li aria-hidden="true" className="list-none">
+          <div className="mx-2.5 mb-1 mt-3 h-px bg-sidebar-border/60" />
+        </li>
+      ) : null}
+      {active.map((thread, index) => {
+        const shortcutIndex = pinned.length + index;
+        return renderThreadRow(thread, {
+          settled: false,
+          snoozed: false,
+          shortcut: showJumpHints && shortcutIndex < 9
+            ? `⌘${shortcutIndex + 1}`
+            : undefined,
+        });
+      })}
+      {snoozed.length > 0 ? (
+        <li className="list-none">
+          <button
+            type="button"
+            onClick={onToggleSnoozedShelf}
+            aria-expanded={snoozedShelfExpanded}
+            className="mb-1 mt-3 flex w-full items-center gap-2 px-2.5 text-left"
+          >
+            <span className="text-[11.5px] font-medium text-sidebar-foreground/45">
+              Snoozed <span className="tabular-nums text-sidebar-foreground/30">{snoozed.length}</span>
+            </span>
+            <span className="h-px flex-1 bg-sidebar-border/60" />
+            {snoozedShelfExpanded ? (
+              <ChevronDown className="size-3 text-sidebar-foreground/35" aria-hidden="true" />
+            ) : (
+              <ChevronRight className="size-3 text-sidebar-foreground/35" aria-hidden="true" />
+            )}
+          </button>
+        </li>
+      ) : null}
+      {visibleSnoozed.map((thread, index) => {
+        const shortcutIndex = pinned.length + active.length + index;
+        return renderThreadRow(thread, {
+          settled: isThreadSettled(thread, nowTimestamp),
+          snoozed: true,
+          shortcut: showJumpHints && shortcutIndex < 9
+            ? `⌘${shortcutIndex + 1}`
+            : undefined,
+        });
+      })}
+      {settled.length > 0 ? (
+        <li className="list-none">
+          <button
+            type="button"
+            onClick={onToggleSettled}
+            aria-expanded={settledExpanded}
+            className="mt-3 flex h-7 w-full items-center gap-1.5 rounded-lg px-2.5 text-left text-[12px] text-sidebar-foreground/45 transition hover:bg-sidebar-accent/60 hover:text-sidebar-foreground focus-visible:ring-1 focus-visible:ring-sidebar-ring/50"
+          >
+            {settledExpanded ? (
+              <ChevronDown className="size-3" aria-hidden="true" />
+            ) : (
+              <ChevronRight className="size-3" aria-hidden="true" />
+            )}
+            <span>Settled</span>
+            <span className="text-[11px] tabular-nums text-sidebar-foreground/30">{settled.length}</span>
+          </button>
+        </li>
+      ) : null}
+      {visibleSettled.map((thread, index) => {
+        const shortcutIndex = pinned.length + active.length + visibleSnoozed.length + index;
+        return renderThreadRow(thread, {
+          settled: true,
+          snoozed: false,
+          shortcut: showJumpHints && shortcutIndex < 9
+            ? `⌘${shortcutIndex + 1}`
+            : undefined,
+        });
+      })}
+      {hiddenSettledCount > 0 ? (
+        <li className="list-none">
+          <button
+            type="button"
+            onClick={onShowMoreSettled}
+            className="mt-1 flex h-[30px] w-full items-center justify-center gap-1.5 rounded-[6px] border border-dashed border-sidebar-border font-mono text-[10px] text-sidebar-foreground/40 transition hover:border-sidebar-foreground/25 hover:bg-sidebar-accent/40 hover:text-sidebar-foreground"
+          >
+            Show {Math.min(hiddenSettledCount, SETTLED_PAGE_COUNT)} more
+            <span className="text-sidebar-foreground/25">
+              ({hiddenSettledCount} settled hidden)
+            </span>
+          </button>
+        </li>
+      ) : null}
+    </ul>
+  );
+}
+
+function DeleteThreadDialog({
+  thread,
+  error,
+  deleting,
+  onOpenChange,
+  onCancel,
+  onConfirm,
+}: {
+  thread: WorkspaceThread | null;
+  error: string | null;
+  deleting: boolean;
+  onOpenChange: (open: boolean) => void;
+  onCancel: () => void;
+  onConfirm: () => void;
+}) {
+  return (
+    <Dialog open={Boolean(thread)} onOpenChange={onOpenChange}>
+      <DialogContent className="max-w-[320px] gap-3 p-4" showCloseButton={false}>
+        <DialogHeader>
+          <DialogTitle className="text-sm">{thread?.pilot ? "Delete Pilot?" : "Delete thread?"}</DialogTitle>
+          <DialogDescription className="line-clamp-3 text-[12px]">
+            {thread?.title ?? thread?.threadId}
+            {thread?.pilot ? ". Its crew threads return to your thread list, and its Drive is deleted." : null}
+          </DialogDescription>
+        </DialogHeader>
+        {error ? <p className="text-xs text-destructive" role="alert">{error}</p> : null}
+        <DialogFooter className="flex-row justify-end gap-2">
+          <Button
+            type="button"
+            variant="outline"
+            size="sm"
+            disabled={deleting}
+            onClick={onCancel}
+          >
+            Cancel
+          </Button>
+          <Button
+            type="button"
+            variant="destructive"
+            size="sm"
+            disabled={deleting}
+            onClick={onConfirm}
+          >
+            {deleting ? <Loader2 className="size-3.5 animate-spin" aria-hidden="true" /> : null}
+            Delete
+          </Button>
+        </DialogFooter>
+      </DialogContent>
+    </Dialog>
+  );
+}
+
+function DemotePilotDialog({
+  pilot,
+  onOpenChange,
+  onCancel,
+  onConfirm,
+}: {
+  pilot: WorkspaceThread | null;
+  onOpenChange: (open: boolean) => void;
+  onCancel: () => void;
+  onConfirm: () => void;
+}) {
+  return (
+    <Dialog open={Boolean(pilot)} onOpenChange={onOpenChange}>
+      <DialogContent className="max-w-[320px] gap-3 p-4" showCloseButton={false}>
+        <DialogHeader>
+          <DialogTitle className="text-sm">Demote to thread?</DialogTitle>
+          <DialogDescription className="text-[12px]">
+            {pilot?.title} becomes a regular thread. Its crew threads return to your thread list, and its Drive
+            (plan, rules, digest, reports) is deleted.
+          </DialogDescription>
+        </DialogHeader>
+        <DialogFooter className="flex-row justify-end gap-2">
+          <Button type="button" variant="outline" size="sm" onClick={onCancel}>Cancel</Button>
+          <Button type="button" variant="destructive" size="sm" onClick={onConfirm}>Demote</Button>
+        </DialogFooter>
+      </DialogContent>
+    </Dialog>
+  );
+}
+
+function SidebarActionError({ error, hidden }: { error: string | null; hidden: boolean }) {
+  if (!error || hidden) return null;
+  return (
+    <div className="fixed bottom-4 left-1/2 z-50 -translate-x-1/2 border border-destructive/30 bg-popover px-3 py-2 text-xs text-destructive">
+      {error}
+    </div>
+  );
 }
 
 export function WorkspaceSidebar({
@@ -697,6 +1330,8 @@ export function WorkspaceSidebar({
     [snoozed, snoozedShelfExpanded],
   );
   const hiddenSettledCount = settledExpanded ? Math.max(0, settled.length - visibleSettled.length) : 0;
+  const threadCount = pinned.length + active.length + snoozed.length + settled.length;
+  const listState = sidebarListState(threads, projects, threadCount);
   const visibleThreads = useMemo(
     () => [...pinned, ...active, ...visibleSnoozed, ...visibleSettled],
     [active, pinned, visibleSettled, visibleSnoozed],
@@ -936,15 +1571,7 @@ export function WorkspaceSidebar({
     return runThreadAction(() => demotePilot({ threadId: pilot.threadId }), "Could not demote the Pilot.");
   };
 
-  const renderThreadRow = (
-    thread: WorkspaceThread,
-    options: {
-      settled: boolean;
-      snoozed: boolean;
-      shortcut?: string;
-      crew?: boolean;
-    },
-  ) => (
+  const renderThreadRow = (thread: WorkspaceThread, options: ThreadRowOptions) => (
     <ThreadRow
       key={thread.threadId}
       thread={thread}
@@ -1070,120 +1697,73 @@ export function WorkspaceSidebar({
           </div>
 
           <div className="flex min-h-0 flex-1 flex-col group-data-[collapsible=icon]:hidden">
-            {searchOpen || searchQuery ? (
-              <div className="shrink-0 px-3 pb-1 pt-1">
-                <div className="relative flex h-9 items-center rounded-[8px] border border-sidebar-border bg-sidebar-accent/40 transition focus-within:border-sidebar-foreground/30">
-                  <Search className="pointer-events-none absolute left-2.5 size-4 text-sidebar-foreground/45" aria-hidden="true" />
-                  <input
-                    ref={searchInputRef}
-                    type="search"
-                    value={searchQuery}
-                    onChange={(event) => {
-                      setSearchQuery(event.target.value);
-                      setSettledVisibleCount(SETTLED_INITIAL_COUNT);
-                    }}
-                    onKeyDown={(event) => {
-                      if (event.key === "Escape") {
-                        closeSearch();
-                        event.currentTarget.blur();
-                      }
-                    }}
-                    onBlur={() => {
-                      if (!searchQuery.trim()) setSearchOpen(false);
-                    }}
-                    placeholder="Search threads"
-                    aria-label="Search threads"
-                    className="h-full min-w-0 flex-1 bg-transparent pl-9 pr-8 text-[13px] text-sidebar-foreground outline-none placeholder:text-sidebar-foreground/45 [&::-webkit-search-cancel-button]:appearance-none"
-                  />
-                  <button
-                    type="button"
-                    onMouseDown={(event) => event.preventDefault()}
-                    onClick={closeSearch}
-                    aria-label="Close search"
-                    className="absolute right-2 inline-flex size-5 items-center justify-center rounded-[4px] text-sidebar-foreground/40 transition hover:bg-sidebar-accent hover:text-sidebar-foreground"
-                  >
-                    <X className="size-3" aria-hidden="true" />
-                  </button>
-                </div>
-              </div>
-            ) : null}
+            <SidebarSearchField
+              open={searchOpen}
+              query={searchQuery}
+              inputRef={searchInputRef}
+              onQueryChange={(query) => {
+                setSearchQuery(query);
+                setSettledVisibleCount(SETTLED_INITIAL_COUNT);
+              }}
+              onClose={closeSearch}
+              onCollapse={() => setSearchOpen(false)}
+            />
 
-            {sidebarPages.length > 0 && preferences.sidebarPagesAtTop ? (
-              <nav aria-label="Pages" className="shrink-0 px-2 pb-1 pt-1">
-                <SidebarPageLinks
-                  pages={sidebarPages}
-                  pullsProjectId={pullsProjectId}
-                  onPullsPage={onPullsPage}
-                  collapsed={false}
-                  onOpenSettings={onOpenSettings}
-                />
-              </nav>
-            ) : null}
+            <SidebarPagesNav
+              visible={preferences.sidebarPagesAtTop}
+              className="shrink-0 px-2 pb-1 pt-1"
+              pages={sidebarPages}
+              pullsProjectId={pullsProjectId}
+              onPullsPage={onPullsPage}
+              onOpenSettings={onOpenSettings}
+            />
 
             <div className="minimal-scrollbar min-h-0 flex-1 overflow-y-auto px-2 pb-3">
-              {threads !== undefined && projects !== undefined && projects.length > 0 ? (
-                <section aria-label="Pilots" className="pb-1">
-                  <div className="flex h-10 items-center gap-1.5 px-2">
-                    <h2 className="min-w-0 flex-1 truncate text-[13px] font-medium text-sidebar-foreground">
-                      Pilots
-                      {pilots.length > 0 ? (
-                        <span className="ml-1.5 text-[11px] font-normal tabular-nums text-sidebar-foreground/35">{pilots.length}</span>
-                      ) : null}
-                    </h2>
-                    <button
-                      type="button"
-                      onClick={() => setPilotDialog({ kind: "create", projectId: activeProjectId })}
-                      aria-label="New Pilot"
-                      title="New Pilot"
-                      className="inline-flex size-6 shrink-0 items-center justify-center rounded-[5px] text-sidebar-foreground/50 transition hover:bg-sidebar-accent hover:text-sidebar-foreground focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-sidebar-ring/50"
-                    >
-                      <Plus className="size-3.5" aria-hidden="true" />
-                    </button>
-                  </div>
-                  {pilots.length > 0 ? (
-                    <ul className="space-y-1">
-                      {pilots.map((pilot) => {
-                        const crew = crewByPilot.get(pilot.threadId);
-                        const visibleCrew = pilot.pilot?.archivedAt ? [] : crew?.visible ?? [];
-                        return (
-                          <PilotRow
-                            key={pilot.threadId}
-                            pilot={pilot}
-                            active={pilot.threadId === activeThreadId}
-                            expanded={!collapsedPilotIds.has(pilot.threadId)}
-                            crewCount={visibleCrew.length}
-                            workingCount={visibleCrew.filter((thread) => thread.isLive).length}
-                            isRenaming={renamingThreadId === pilot.threadId}
-                            renamingTitle={renamingThreadId === pilot.threadId ? renamingTitle : ""}
-                            onRenamingTitleChange={setRenamingTitle}
-                            onCommitRename={() => void commitRename(pilot)}
-                            onCancelRename={() => setRenamingThreadId(null)}
-                            onToggle={() => togglePilot(pilot.threadId)}
-                            onActivate={() => activateThread(pilot)}
-                            onPrefetch={() => prefetchThread(convex, pilot.threadId)}
-                            onRename={() => {
-                              setRenamingThreadId(pilot.threadId);
-                              setRenamingTitle(pilot.title ?? "");
-                            }}
-                            onArchive={(archived) => void runThreadAction(
-                              () => fetchJson(threadApi(pilot.projectId, pilot.threadId), {
-                                method: "POST",
-                                headers: { "content-type": "application/json" },
-                                body: JSON.stringify({ action: "set_pilot_archived", archived }),
-                                errorMessage: "Could not update the Pilot.",
-                              }),
-                              "Could not update the Pilot.",
-                            )}
-                            onDemote={() => setPendingDemotePilot(pilot)}
-                            onDelete={() => setPendingDeleteThread(pilot)}
-                          >
-                            {visibleCrew.map((thread) => renderThreadRow(thread, { settled: false, snoozed: false, crew: true }))}
-                          </PilotRow>
-                        );
-                      })}
-                    </ul>
-                  ) : null}
-                </section>
+              {listState === "empty" || listState === "ready" ? (
+                <SidebarPilotsSection
+                  count={pilots.length}
+                  onCreatePilot={() => setPilotDialog({ kind: "create", projectId: activeProjectId })}
+                >
+                  {pilots.map((pilot) => {
+                    const crew = crewByPilot.get(pilot.threadId);
+                    const visibleCrew = pilot.pilot?.archivedAt ? [] : crew?.visible ?? [];
+                    return (
+                      <PilotRow
+                        key={pilot.threadId}
+                        pilot={pilot}
+                        active={pilot.threadId === activeThreadId}
+                        expanded={!collapsedPilotIds.has(pilot.threadId)}
+                        crewCount={visibleCrew.length}
+                        workingCount={visibleCrew.filter((thread) => thread.isLive).length}
+                        isRenaming={renamingThreadId === pilot.threadId}
+                        renamingTitle={renamingThreadId === pilot.threadId ? renamingTitle : ""}
+                        onRenamingTitleChange={setRenamingTitle}
+                        onCommitRename={() => void commitRename(pilot)}
+                        onCancelRename={() => setRenamingThreadId(null)}
+                        onToggle={() => togglePilot(pilot.threadId)}
+                        onActivate={() => activateThread(pilot)}
+                        onPrefetch={() => prefetchThread(convex, pilot.threadId)}
+                        onRename={() => {
+                          setRenamingThreadId(pilot.threadId);
+                          setRenamingTitle(pilot.title ?? "");
+                        }}
+                        onArchive={(archived) => void runThreadAction(
+                          () => fetchJson(threadApi(pilot.projectId, pilot.threadId), {
+                            method: "POST",
+                            headers: { "content-type": "application/json" },
+                            body: JSON.stringify({ action: "set_pilot_archived", archived }),
+                            errorMessage: "Could not update the Pilot.",
+                          }),
+                          "Could not update the Pilot.",
+                        )}
+                        onDemote={() => setPendingDemotePilot(pilot)}
+                        onDelete={() => setPendingDeleteThread(pilot)}
+                      >
+                        {visibleCrew.map((thread) => renderThreadRow(thread, { settled: false, snoozed: false, crew: true }))}
+                      </PilotRow>
+                    );
+                  })}
+                </SidebarPilotsSection>
               ) : null}
 
               <div className="flex h-10 items-center gap-1.5 px-2">
@@ -1191,151 +1771,47 @@ export function WorkspaceSidebar({
                   Threads
                   {threads !== undefined ? (
                     <span className="ml-1.5 text-[11px] font-normal tabular-nums text-sidebar-foreground/35">
-                      {pinned.length + active.length + snoozed.length + settled.length}
+                      {threadCount}
                     </span>
                   ) : null}
                 </h2>
               </div>
 
-              {threads === undefined || projects === undefined ? (
-                <div className="flex items-center gap-2 px-2 py-5 text-[12px] text-sidebar-foreground/40">
-                  <Loader2 className="size-3.5 animate-spin" aria-hidden="true" />
-                  Loading threads
-                </div>
-              ) : projects.length === 0 ? (
-                <div className="mx-1 border border-dashed border-sidebar-border px-3 py-6 text-center">
-                  <p className="text-[12px] text-sidebar-foreground/45">Add a project to start a thread.</p>
-                  <button type="button" onClick={onCreateProject} className="mt-3 text-[12px] font-medium text-sidebar-foreground/75 hover:text-sidebar-foreground">
-                    Add project
-                  </button>
-                </div>
-              ) : pinned.length + active.length + snoozed.length + settled.length === 0 ? (
-                <div className="mx-1 border border-dashed border-sidebar-border px-3 py-6 text-center">
-                  <p className="text-[12px] text-sidebar-foreground/45">
-                    {searchQuery.trim() ? "No matching threads." : "No threads yet."}
-                  </p>
-                  {!searchQuery.trim() ? (
-                    <button type="button" onClick={() => openNewThread()} className="mt-3 text-[12px] font-medium text-sidebar-foreground/75 hover:text-sidebar-foreground">
-                      Start a thread
-                    </button>
-                  ) : null}
-                </div>
+              {listState === "ready" ? (
+                <SidebarThreadList
+                  pinned={pinned}
+                  active={active}
+                  snoozed={snoozed}
+                  settled={settled}
+                  visibleSnoozed={visibleSnoozed}
+                  visibleSettled={visibleSettled}
+                  hiddenSettledCount={hiddenSettledCount}
+                  showJumpHints={showJumpHints}
+                  nowTimestamp={nowTimestamp}
+                  snoozedShelfExpanded={snoozedShelfExpanded}
+                  settledExpanded={settledExpanded}
+                  onToggleSnoozedShelf={() => setSnoozedShelfExpanded((expanded) => !expanded)}
+                  onToggleSettled={() => setSettledExpanded((expanded) => !expanded)}
+                  onShowMoreSettled={() => setSettledVisibleCount((count) => count + SETTLED_PAGE_COUNT)}
+                  renderThreadRow={renderThreadRow}
+                />
               ) : (
-                <ul className="space-y-1">
-                  {pinned.length > 0 ? (
-                    <li aria-hidden="true" className="list-none">
-                      <div className="mb-1 flex items-center gap-2 px-2.5">
-                        <span className="text-[11.5px] font-medium text-sidebar-foreground/45">Pinned</span>
-                        <span className="h-px flex-1 bg-sidebar-border/60" />
-                      </div>
-                    </li>
-                  ) : null}
-                  {pinned.map((thread, index) => renderThreadRow(thread, {
-                    settled: false,
-                    snoozed: false,
-                    shortcut: showJumpHints && index < 9 ? `⌘${index + 1}` : undefined,
-                  }))}
-                  {pinned.length > 0 && active.length > 0 ? (
-                    <li aria-hidden="true" className="list-none">
-                      <div className="mx-2.5 mb-1 mt-3 h-px bg-sidebar-border/60" />
-                    </li>
-                  ) : null}
-                  {active.map((thread, index) => {
-                    const shortcutIndex = pinned.length + index;
-                    return renderThreadRow(thread, {
-                      settled: false,
-                      snoozed: false,
-                      shortcut: showJumpHints && shortcutIndex < 9
-                        ? `⌘${shortcutIndex + 1}`
-                        : undefined,
-                    });
-                  })}
-                  {snoozed.length > 0 ? (
-                    <li className="list-none">
-                      <button
-                        type="button"
-                        onClick={() => setSnoozedShelfExpanded((expanded) => !expanded)}
-                        aria-expanded={snoozedShelfExpanded}
-                        className="mb-1 mt-3 flex w-full items-center gap-2 px-2.5 text-left"
-                      >
-                        <span className="text-[11.5px] font-medium text-sidebar-foreground/45">
-                          Snoozed <span className="tabular-nums text-sidebar-foreground/30">{snoozed.length}</span>
-                        </span>
-                        <span className="h-px flex-1 bg-sidebar-border/60" />
-                        {snoozedShelfExpanded ? (
-                          <ChevronDown className="size-3 text-sidebar-foreground/35" aria-hidden="true" />
-                        ) : (
-                          <ChevronRight className="size-3 text-sidebar-foreground/35" aria-hidden="true" />
-                        )}
-                      </button>
-                    </li>
-                  ) : null}
-                  {visibleSnoozed.map((thread, index) => {
-                    const shortcutIndex = pinned.length + active.length + index;
-                    return renderThreadRow(thread, {
-                      settled: isThreadSettled(thread, nowTimestamp),
-                      snoozed: true,
-                      shortcut: showJumpHints && shortcutIndex < 9
-                        ? `⌘${shortcutIndex + 1}`
-                        : undefined,
-                    });
-                  })}
-                  {settled.length > 0 ? (
-                    <li className="list-none">
-                      <button
-                        type="button"
-                        onClick={() => setSettledExpanded((expanded) => !expanded)}
-                        aria-expanded={settledExpanded}
-                        className="mt-3 flex h-7 w-full items-center gap-1.5 rounded-lg px-2.5 text-left text-[12px] text-sidebar-foreground/45 transition hover:bg-sidebar-accent/60 hover:text-sidebar-foreground focus-visible:ring-1 focus-visible:ring-sidebar-ring/50"
-                      >
-                        {settledExpanded ? (
-                          <ChevronDown className="size-3" aria-hidden="true" />
-                        ) : (
-                          <ChevronRight className="size-3" aria-hidden="true" />
-                        )}
-                        <span>Settled</span>
-                        <span className="text-[11px] tabular-nums text-sidebar-foreground/30">{settled.length}</span>
-                      </button>
-                    </li>
-                  ) : null}
-                  {visibleSettled.map((thread, index) => {
-                    const shortcutIndex = pinned.length + active.length + visibleSnoozed.length + index;
-                    return renderThreadRow(thread, {
-                      settled: true,
-                      snoozed: false,
-                      shortcut: showJumpHints && shortcutIndex < 9
-                        ? `⌘${shortcutIndex + 1}`
-                        : undefined,
-                    });
-                  })}
-                  {hiddenSettledCount > 0 ? (
-                    <li className="list-none">
-                      <button
-                        type="button"
-                        onClick={() => setSettledVisibleCount((count) => count + SETTLED_PAGE_COUNT)}
-                        className="mt-1 flex h-[30px] w-full items-center justify-center gap-1.5 rounded-[6px] border border-dashed border-sidebar-border font-mono text-[10px] text-sidebar-foreground/40 transition hover:border-sidebar-foreground/25 hover:bg-sidebar-accent/40 hover:text-sidebar-foreground"
-                      >
-                        Show {Math.min(hiddenSettledCount, SETTLED_PAGE_COUNT)} more
-                        <span className="text-sidebar-foreground/25">
-                          ({hiddenSettledCount} settled hidden)
-                        </span>
-                      </button>
-                    </li>
-                  ) : null}
-                </ul>
+                <SidebarThreadsPlaceholder
+                  state={listState}
+                  searchQuery={searchQuery}
+                  onCreateProject={onCreateProject}
+                  onStartThread={() => openNewThread()}
+                />
               )}
             </div>
-            {sidebarPages.length > 0 && !preferences.sidebarPagesAtTop ? (
-              <nav aria-label="Pages" className="shrink-0 border-t border-sidebar-border/60 px-2 py-1.5">
-                <SidebarPageLinks
-                  pages={sidebarPages}
-                  pullsProjectId={pullsProjectId}
-                  onPullsPage={onPullsPage}
-                  collapsed={false}
-                  onOpenSettings={onOpenSettings}
-                />
-              </nav>
-            ) : null}
+            <SidebarPagesNav
+              visible={!preferences.sidebarPagesAtTop}
+              className="shrink-0 border-t border-sidebar-border/60 px-2 py-1.5"
+              pages={sidebarPages}
+              pullsProjectId={pullsProjectId}
+              onPullsPage={onPullsPage}
+              onOpenSettings={onOpenSettings}
+            />
           </div>
         </SidebarContent>
 
@@ -1387,62 +1863,25 @@ export function WorkspaceSidebar({
         onNewThread={openNewThread}
         onOpenSettings={() => onOpenSettings()}
       />
-      <Dialog
-        open={Boolean(pendingDeleteThread)}
+      <DeleteThreadDialog
+        thread={pendingDeleteThread}
+        error={actionError}
+        deleting={Boolean(deletingThreadId)}
         onOpenChange={(open) => {
           if (!open) {
             setPendingDeleteThread(null);
             setActionError(null);
           }
         }}
-      >
-        <DialogContent className="max-w-[320px] gap-3 p-4" showCloseButton={false}>
-          <DialogHeader>
-            <DialogTitle className="text-sm">{pendingDeleteThread?.pilot ? "Delete Pilot?" : "Delete thread?"}</DialogTitle>
-            <DialogDescription className="line-clamp-3 text-[12px]">
-              {pendingDeleteThread?.title ?? pendingDeleteThread?.threadId}
-              {pendingDeleteThread?.pilot ? ". Its crew threads return to your thread list, and its Drive is deleted." : null}
-            </DialogDescription>
-          </DialogHeader>
-          {actionError ? <p className="text-xs text-destructive" role="alert">{actionError}</p> : null}
-          <DialogFooter className="flex-row justify-end gap-2">
-            <Button
-              type="button"
-              variant="outline"
-              size="sm"
-              disabled={Boolean(deletingThreadId)}
-              onClick={() => setPendingDeleteThread(null)}
-            >
-              Cancel
-            </Button>
-            <Button
-              type="button"
-              variant="destructive"
-              size="sm"
-              disabled={Boolean(deletingThreadId)}
-              onClick={() => void confirmDeleteThread()}
-            >
-              {deletingThreadId ? <Loader2 className="size-3.5 animate-spin" aria-hidden="true" /> : null}
-              Delete
-            </Button>
-          </DialogFooter>
-        </DialogContent>
-      </Dialog>
-      <Dialog open={Boolean(pendingDemotePilot)} onOpenChange={(open) => { if (!open) setPendingDemotePilot(null); }}>
-        <DialogContent className="max-w-[320px] gap-3 p-4" showCloseButton={false}>
-          <DialogHeader>
-            <DialogTitle className="text-sm">Demote to thread?</DialogTitle>
-            <DialogDescription className="text-[12px]">
-              {pendingDemotePilot?.title} becomes a regular thread. Its crew threads return to your thread list, and its Drive
-              (plan, rules, digest, reports) is deleted.
-            </DialogDescription>
-          </DialogHeader>
-          <DialogFooter className="flex-row justify-end gap-2">
-            <Button type="button" variant="outline" size="sm" onClick={() => setPendingDemotePilot(null)}>Cancel</Button>
-            <Button type="button" variant="destructive" size="sm" onClick={() => void confirmDemotePilot()}>Demote</Button>
-          </DialogFooter>
-        </DialogContent>
-      </Dialog>
+        onCancel={() => setPendingDeleteThread(null)}
+        onConfirm={() => void confirmDeleteThread()}
+      />
+      <DemotePilotDialog
+        pilot={pendingDemotePilot}
+        onOpenChange={(open) => { if (!open) setPendingDemotePilot(null); }}
+        onCancel={() => setPendingDemotePilot(null)}
+        onConfirm={() => void confirmDemotePilot()}
+      />
       <PilotDialog
         target={pilotDialog}
         projects={projects ?? []}
@@ -1453,11 +1892,7 @@ export function WorkspaceSidebar({
           void navigate({ to: "/project/$projectId/thread/$threadId", params: { projectId, threadId } });
         }}
       />
-      {actionError && !pendingDeleteThread ? (
-        <div className="fixed bottom-4 left-1/2 z-50 -translate-x-1/2 border border-destructive/30 bg-popover px-3 py-2 text-xs text-destructive">
-          {actionError}
-        </div>
-      ) : null}
+      <SidebarActionError error={actionError} hidden={Boolean(pendingDeleteThread)} />
     </>
   );
 }

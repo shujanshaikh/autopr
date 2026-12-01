@@ -1,4 +1,5 @@
 import { api } from "@autopr/backend/convex/_generated/api";
+import type { Doc } from "@autopr/backend/convex/_generated/dataModel";
 import { isThreadCompatibleWithGithubPullRequest } from "@autopr/backend/convex/lib/githubPullRequest";
 import type { NativeStackScreenProps } from "@react-navigation/native-stack";
 import { useQuery } from "convex/react";
@@ -20,17 +21,44 @@ type Props = NativeStackScreenProps<RootStackParamList, "PullRequests">;
 
 type Filter = "all" | "open" | "draft" | "closed";
 
-export function PullRequestsScreen({ navigation, route }: Props) {
-  const { projectId } = route.params;
-  const theme = useAppTheme();
-  const [search, setSearch] = useState("");
-  const [filter, setFilter] = useState<Filter>("all");
+type OpenMode = "create" | "attach";
+
+type CompatibleThread = Doc<"threads">;
+
+function pullMatches(pull: PullRequest, filter: Filter, query: string) {
+  const variant = pull.draft ? "draft" : pull.state;
+  if (filter !== "all" && filter !== variant) return false;
+  return !query
+    || pull.title.toLowerCase().includes(query)
+    || pull.user.toLowerCase().includes(query)
+    || String(pull.number).includes(query)
+    || pull.headRef.toLowerCase().includes(query);
+}
+
+function previewUnavailableMessage(preview: PullRequestPreview | undefined) {
+  if (preview && preview.state !== "open") {
+    return `This pull request is ${preview.state}. Only open pull requests can be opened.`;
+  }
+  if (preview && !preview.head.branchAvailable) return "The pull request source branch is unavailable.";
+  return null;
+}
+
+function openResolvedInvalidMessage(preview: PullRequestPreview | undefined, mode: OpenMode, selectedThreadId: string) {
+  if (!preview) return "Preview a pull request first.";
+  if (mode === "attach" && !selectedThreadId) return "Choose a conversation to attach.";
+  return null;
+}
+
+function openResolvedLabel(pending: boolean, mode: OpenMode) {
+  if (pending) return "Preparing workspace…";
+  return mode === "attach" ? "Attach pull request" : "Create review conversation";
+}
+
+function usePullRequestsActions(projectId: string, navigation: Props["navigation"]) {
   const [reference, setReference] = useState("");
   const [preview, setPreview] = useState<PullRequestPreview>();
-  const [mode, setMode] = useState<"create" | "attach">("create");
+  const [mode, setMode] = useState<OpenMode>("create");
   const [selectedThreadId, setSelectedThreadId] = useState("");
-  const threads = useQuery(api.threads.listByProject, { projectId });
-  const pulls = useWebQuery(["pulls", projectId], projectApi(projectId, "/pulls"), PullsResponse);
   const postPulls = <S extends Schema.Decoder<unknown>>(body: object, schema: S) =>
     WebApi.use((api) => api.post(projectApi(projectId, "/pulls"), body, schema));
   const openListedPull = useWebMutation(
@@ -56,10 +84,8 @@ export function PullRequestsScreen({ navigation, route }: Props) {
   );
   const openResolved = useWebMutation(
     () => {
-      if (!preview) return Effect.fail(new InvalidInput({ message: "Preview a pull request first." }));
-      if (mode === "attach" && !selectedThreadId) {
-        return Effect.fail(new InvalidInput({ message: "Choose a conversation to attach." }));
-      }
+      const invalid = openResolvedInvalidMessage(preview, mode, selectedThreadId);
+      if (invalid) return Effect.fail(new InvalidInput({ message: invalid }));
       return postPulls({
         action: mode,
         reference,
@@ -75,6 +101,43 @@ export function PullRequestsScreen({ navigation, route }: Props) {
       }),
     },
   );
+  const changeReference = (value: string) => {
+    setReference(value);
+    setPreview(undefined);
+  };
+  return {
+    reference,
+    changeReference,
+    preview,
+    mode,
+    setMode,
+    selectedThreadId,
+    setSelectedThreadId,
+    openListedPull,
+    resolveReference,
+    openResolved,
+  };
+}
+
+export function PullRequestsScreen({ navigation, route }: Props) {
+  const { projectId } = route.params;
+  const theme = useAppTheme();
+  const [search, setSearch] = useState("");
+  const [filter, setFilter] = useState<Filter>("all");
+  const threads = useQuery(api.threads.listByProject, { projectId });
+  const pulls = useWebQuery(["pulls", projectId], projectApi(projectId, "/pulls"), PullsResponse);
+  const {
+    reference,
+    changeReference,
+    preview,
+    mode,
+    setMode,
+    selectedThreadId,
+    setSelectedThreadId,
+    openListedPull,
+    resolveReference,
+    openResolved,
+  } = usePullRequestsActions(projectId, navigation);
 
   const compatibleThreads = useMemo(
     () => (threads ?? []).filter(isThreadCompatibleWithGithubPullRequest),
@@ -83,22 +146,8 @@ export function PullRequestsScreen({ navigation, route }: Props) {
 
   const filtered = useMemo(() => {
     const query = search.trim().toLowerCase();
-    return (pulls.data?.pulls ?? []).filter((pull) => {
-      const variant = pull.draft ? "draft" : pull.state;
-      if (filter !== "all" && filter !== variant) return false;
-      return !query
-        || pull.title.toLowerCase().includes(query)
-        || pull.user.toLowerCase().includes(query)
-        || String(pull.number).includes(query)
-        || pull.headRef.toLowerCase().includes(query);
-    });
+    return (pulls.data?.pulls ?? []).filter((pull) => pullMatches(pull, filter, query));
   }, [filter, pulls.data?.pulls, search]);
-
-  const previewUnavailable = preview && preview.state !== "open"
-    ? `This pull request is ${preview.state}. Only open pull requests can be opened.`
-    : preview && !preview.head.branchAvailable
-      ? "The pull request source branch is unavailable."
-      : null;
 
   if (pulls.isLoading) return <LoadingState label="Loading pull requests…" />;
 
@@ -109,119 +158,26 @@ export function PullRequestsScreen({ navigation, route }: Props) {
     >
       {pulls.error ? <ErrorNotice message={pulls.error.message} /> : null}
       <View style={[styles.openCard, { backgroundColor: theme.surface, borderColor: theme.line }]}>
-        <View style={styles.openHeading}>
-          <View style={[styles.openIcon, { backgroundColor: theme.accentSoft }]}>
-            <GitPullRequest color={theme.accentOn} size={18} />
-          </View>
-          <View style={styles.openCopy}>
-            <Text style={[styles.openTitle, { color: theme.ink }]}>Open any GitHub PR</Text>
-            <Text style={[styles.openBody, { color: theme.muted }]}>Paste a PR URL, number, or gh pr checkout command.</Text>
-          </View>
-        </View>
-        <View style={styles.referenceRow}>
-          <TextInput
-            autoCapitalize="none"
-            autoCorrect={false}
-            onChangeText={(value) => {
-              setReference(value);
-              setPreview(undefined);
-            }}
-            onSubmitEditing={() => {
-              if (reference.trim()) resolveReference.mutate();
-            }}
-            placeholder="PR URL or #123"
-            placeholderTextColor={theme.faint}
-            returnKeyType="search"
-            value={reference}
-            style={[styles.referenceInput, { color: theme.ink, borderColor: theme.line }]}
-          />
-          <Pressable
-            disabled={!reference.trim() || resolveReference.isPending}
-            onPress={() => resolveReference.mutate()}
-            style={[
-              styles.previewButton,
-              { backgroundColor: theme.accent, opacity: !reference.trim() || resolveReference.isPending ? 0.4 : 1 },
-            ]}
-          >
-            <Text style={[styles.previewButtonText, { color: theme.accentInk }]}>
-              {resolveReference.isPending ? "Checking…" : "Preview"}
-            </Text>
-          </Pressable>
-        </View>
+        <OpenHeading />
+        <ReferenceRow
+          reference={reference}
+          onChangeReference={changeReference}
+          resolving={resolveReference.isPending}
+          onResolve={() => resolveReference.mutate()}
+        />
         {resolveReference.error ? <ErrorNotice message={resolveReference.error.message} /> : null}
         {preview ? (
-          <View style={[styles.preview, { backgroundColor: theme.surfaceSoft, borderColor: theme.line }]}>
-            <View style={styles.previewHeading}>
-              {preview.isFork
-                ? <GitFork color={theme.muted} size={17} />
-                : <GitPullRequest color={theme.success} size={17} />}
-              <View style={styles.previewCopy}>
-                <Text numberOfLines={2} style={[styles.previewTitle, { color: theme.ink }]}>#{preview.number} {preview.title}</Text>
-                <Text numberOfLines={1} style={[styles.previewMeta, { color: theme.muted }]}>
-                  {preview.head.repositoryFullName}:{preview.head.branch} → {preview.base.branch}
-                </Text>
-              </View>
-              <StatusPill label={preview.draft ? "draft" : preview.state} tone={preview.state === "open" ? "success" : "neutral"} />
-            </View>
-            {previewUnavailable ? <ErrorNotice message={previewUnavailable} /> : (
-              <>
-                <View style={styles.modeRow}>
-                  {(["create", "attach"] as const).map((value) => {
-                    const selected = mode === value;
-                    return (
-                      <Pressable
-                        disabled={value === "attach" && compatibleThreads.length === 0}
-                        key={value}
-                        onPress={() => setMode(value)}
-                        style={[
-                          styles.modeButton,
-                          {
-                            backgroundColor: selected ? theme.accentSoft : theme.surface,
-                            borderColor: selected ? theme.accentOn : theme.line,
-                            opacity: value === "attach" && compatibleThreads.length === 0 ? 0.4 : 1,
-                          },
-                        ]}
-                      >
-                        <Text style={[styles.modeText, { color: selected ? theme.ink : theme.muted }]}>
-                          {value === "create" ? "New conversation" : "Attach existing"}
-                        </Text>
-                      </Pressable>
-                    );
-                  })}
-                </View>
-                {mode === "attach" ? (
-                  <View style={styles.threadChoices}>
-                    {compatibleThreads.map((thread) => (
-                      <Pressable
-                        key={thread.threadId}
-                        onPress={() => setSelectedThreadId(thread.threadId)}
-                        style={[
-                          styles.threadChoice,
-                          {
-                            backgroundColor: selectedThreadId === thread.threadId ? theme.accentSoft : theme.surface,
-                            borderColor: selectedThreadId === thread.threadId ? theme.accentOn : theme.line,
-                          },
-                        ]}
-                      >
-                        <Text numberOfLines={1} style={[styles.threadChoiceText, { color: theme.ink }]}>{thread.title}</Text>
-                        {selectedThreadId === thread.threadId ? <Check color={theme.accentOn} size={15} /> : null}
-                      </Pressable>
-                    ))}
-                  </View>
-                ) : null}
-                {openResolved.error ? <ErrorNotice message={openResolved.error.message} /> : null}
-                <PrimaryButton
-                  icon={GitPullRequest}
-                  label={openResolved.isPending
-                    ? "Preparing workspace…"
-                    : mode === "attach" ? "Attach pull request" : "Create review conversation"}
-                  loading={openResolved.isPending}
-                  disabled={mode === "attach" && !selectedThreadId}
-                  onPress={() => openResolved.mutate()}
-                />
-              </>
-            )}
-          </View>
+          <PreviewCard
+            preview={preview}
+            compatibleThreads={compatibleThreads}
+            mode={mode}
+            onModeChange={setMode}
+            selectedThreadId={selectedThreadId}
+            onSelectThread={setSelectedThreadId}
+            openError={openResolved.error}
+            opening={openResolved.isPending}
+            onOpen={() => openResolved.mutate()}
+          />
         ) : null}
       </View>
       <View style={[styles.search, { backgroundColor: theme.surface, borderColor: theme.line }]}>
@@ -234,74 +190,313 @@ export function PullRequestsScreen({ navigation, route }: Props) {
           style={[styles.input, { color: theme.ink }]}
         />
       </View>
-      <View style={[styles.filters, { backgroundColor: theme.surfaceSoft }]}>
-        {(["all", "open", "draft", "closed"] as const).map((value) => (
-          <Pressable
-            accessibilityState={{ selected: filter === value }}
-            key={value}
-            onPress={() => setFilter(value)}
-            style={[
-              styles.filter,
-              filter === value && { backgroundColor: theme.surfaceRaised, borderColor: theme.line },
-            ]}
-          >
-            <Text style={[styles.filterText, { color: filter === value ? theme.ink : theme.muted }]}>{value}</Text>
-          </Pressable>
-        ))}
-      </View>
-
-      {filtered.length === 0 ? (
-        <View style={styles.empty}>
-          <EmptyState
-            icon={GitPullRequest}
-            title="No pull requests"
-            body="Open pull requests for this repository will appear here."
-          />
-        </View>
-      ) : (
-        <View style={[styles.list, { backgroundColor: theme.surface, borderColor: theme.line }]}>
-          {filtered.map((pull, index) => (
-            <Pressable
-              key={pull.id}
-              disabled={openListedPull.isPending}
-              onPress={() => {
-                if (pull.state === "open") openListedPull.mutate(pull);
-                else void openExternalUrl(pull.htmlUrl);
-              }}
-              onLongPress={() => void openExternalUrl(pull.htmlUrl)}
-              style={({ pressed }) => [
-                styles.row,
-                index > 0 && { borderTopWidth: StyleSheet.hairlineWidth, borderTopColor: theme.line },
-                { backgroundColor: pressed ? theme.surfaceSoft : theme.surface },
-              ]}
-            >
-              <View style={styles.numberColumn}>
-                <GitPullRequest
-                  color={pull.state === "open" ? theme.success : theme.faint}
-                  size={18}
-                />
-                <Text style={[styles.number, { color: theme.muted }]}>#{pull.number}</Text>
-              </View>
-              <View style={styles.copy}>
-                <Text numberOfLines={2} style={[styles.title, { color: theme.ink }]}>{pull.title}</Text>
-                <Text numberOfLines={1} style={[styles.meta, { color: theme.muted }]}>
-                  {pull.headRef} → {pull.baseRef} · {pull.user}
-                </Text>
-              </View>
-              <StatusPill
-                label={pull.draft ? "draft" : pull.state}
-                tone={pull.state === "open" && !pull.draft ? "success" : "neutral"}
-              />
-              <ChevronRight color={theme.faint} size={17} />
-            </Pressable>
-          ))}
-        </View>
-      )}
+      <FilterTabs filter={filter} onChange={setFilter} />
+      <PullList
+        pulls={filtered}
+        disabled={openListedPull.isPending}
+        onOpenPull={(pull) => openListedPull.mutate(pull)}
+      />
       {openListedPull.error ? <ErrorNotice message={openListedPull.error.message} /> : null}
       <Text style={[styles.hint, { color: theme.faint }]}>
         Tap an open pull request to create a review thread. Long-press to open it on GitHub.
       </Text>
     </ScrollView>
+  );
+}
+
+function OpenHeading() {
+  const theme = useAppTheme();
+  return (
+    <View style={styles.openHeading}>
+      <View style={[styles.openIcon, { backgroundColor: theme.accentSoft }]}>
+        <GitPullRequest color={theme.accentOn} size={18} />
+      </View>
+      <View style={styles.openCopy}>
+        <Text style={[styles.openTitle, { color: theme.ink }]}>Open any GitHub PR</Text>
+        <Text style={[styles.openBody, { color: theme.muted }]}>Paste a PR URL, number, or gh pr checkout command.</Text>
+      </View>
+    </View>
+  );
+}
+
+function ReferenceRow({
+  reference,
+  onChangeReference,
+  resolving,
+  onResolve,
+}: {
+  reference: string;
+  onChangeReference: (value: string) => void;
+  resolving: boolean;
+  onResolve: () => void;
+}) {
+  const theme = useAppTheme();
+  const previewDisabled = !reference.trim() || resolving;
+  return (
+    <View style={styles.referenceRow}>
+      <TextInput
+        autoCapitalize="none"
+        autoCorrect={false}
+        onChangeText={onChangeReference}
+        onSubmitEditing={() => {
+          if (reference.trim()) onResolve();
+        }}
+        placeholder="PR URL or #123"
+        placeholderTextColor={theme.faint}
+        returnKeyType="search"
+        value={reference}
+        style={[styles.referenceInput, { color: theme.ink, borderColor: theme.line }]}
+      />
+      <Pressable
+        disabled={previewDisabled}
+        onPress={onResolve}
+        style={[
+          styles.previewButton,
+          { backgroundColor: theme.accent, opacity: previewDisabled ? 0.4 : 1 },
+        ]}
+      >
+        <Text style={[styles.previewButtonText, { color: theme.accentInk }]}>
+          {resolving ? "Checking…" : "Preview"}
+        </Text>
+      </Pressable>
+    </View>
+  );
+}
+
+function PreviewCard({
+  preview,
+  compatibleThreads,
+  mode,
+  onModeChange,
+  selectedThreadId,
+  onSelectThread,
+  openError,
+  opening,
+  onOpen,
+}: {
+  preview: PullRequestPreview;
+  compatibleThreads: CompatibleThread[];
+  mode: OpenMode;
+  onModeChange: (mode: OpenMode) => void;
+  selectedThreadId: string;
+  onSelectThread: (threadId: string) => void;
+  openError: { message: string } | null;
+  opening: boolean;
+  onOpen: () => void;
+}) {
+  const theme = useAppTheme();
+  const previewUnavailable = previewUnavailableMessage(preview);
+  return (
+    <View style={[styles.preview, { backgroundColor: theme.surfaceSoft, borderColor: theme.line }]}>
+      <View style={styles.previewHeading}>
+        {preview.isFork
+          ? <GitFork color={theme.muted} size={17} />
+          : <GitPullRequest color={theme.success} size={17} />}
+        <View style={styles.previewCopy}>
+          <Text numberOfLines={2} style={[styles.previewTitle, { color: theme.ink }]}>#{preview.number} {preview.title}</Text>
+          <Text numberOfLines={1} style={[styles.previewMeta, { color: theme.muted }]}>
+            {preview.head.repositoryFullName}:{preview.head.branch} → {preview.base.branch}
+          </Text>
+        </View>
+        <StatusPill label={preview.draft ? "draft" : preview.state} tone={preview.state === "open" ? "success" : "neutral"} />
+      </View>
+      {previewUnavailable ? <ErrorNotice message={previewUnavailable} /> : (
+        <>
+          <View style={styles.modeRow}>
+            {(["create", "attach"] as const).map((value) => (
+              <ModeOption
+                key={value}
+                value={value}
+                selected={mode === value}
+                disabled={value === "attach" && compatibleThreads.length === 0}
+                onSelect={onModeChange}
+              />
+            ))}
+          </View>
+          {mode === "attach" ? (
+            <View style={styles.threadChoices}>
+              {compatibleThreads.map((thread) => (
+                <ThreadChoice
+                  key={thread.threadId}
+                  threadId={thread.threadId}
+                  title={thread.title}
+                  selected={selectedThreadId === thread.threadId}
+                  onSelect={onSelectThread}
+                />
+              ))}
+            </View>
+          ) : null}
+          {openError ? <ErrorNotice message={openError.message} /> : null}
+          <PrimaryButton
+            icon={GitPullRequest}
+            label={openResolvedLabel(opening, mode)}
+            loading={opening}
+            disabled={mode === "attach" && !selectedThreadId}
+            onPress={onOpen}
+          />
+        </>
+      )}
+    </View>
+  );
+}
+
+function ModeOption({
+  value,
+  selected,
+  disabled,
+  onSelect,
+}: {
+  value: OpenMode;
+  selected: boolean;
+  disabled: boolean;
+  onSelect: (mode: OpenMode) => void;
+}) {
+  const theme = useAppTheme();
+  return (
+    <Pressable
+      disabled={disabled}
+      onPress={() => onSelect(value)}
+      style={[
+        styles.modeButton,
+        {
+          backgroundColor: selected ? theme.accentSoft : theme.surface,
+          borderColor: selected ? theme.accentOn : theme.line,
+          opacity: disabled ? 0.4 : 1,
+        },
+      ]}
+    >
+      <Text style={[styles.modeText, { color: selected ? theme.ink : theme.muted }]}>
+        {value === "create" ? "New conversation" : "Attach existing"}
+      </Text>
+    </Pressable>
+  );
+}
+
+function ThreadChoice({
+  threadId,
+  title,
+  selected,
+  onSelect,
+}: {
+  threadId: string;
+  title: CompatibleThread["title"];
+  selected: boolean;
+  onSelect: (threadId: string) => void;
+}) {
+  const theme = useAppTheme();
+  return (
+    <Pressable
+      onPress={() => onSelect(threadId)}
+      style={[
+        styles.threadChoice,
+        {
+          backgroundColor: selected ? theme.accentSoft : theme.surface,
+          borderColor: selected ? theme.accentOn : theme.line,
+        },
+      ]}
+    >
+      <Text numberOfLines={1} style={[styles.threadChoiceText, { color: theme.ink }]}>{title}</Text>
+      {selected ? <Check color={theme.accentOn} size={15} /> : null}
+    </Pressable>
+  );
+}
+
+function FilterTabs({ filter, onChange }: { filter: Filter; onChange: (filter: Filter) => void }) {
+  const theme = useAppTheme();
+  return (
+    <View style={[styles.filters, { backgroundColor: theme.surfaceSoft }]}>
+      {(["all", "open", "draft", "closed"] as const).map((value) => (
+        <Pressable
+          accessibilityState={{ selected: filter === value }}
+          key={value}
+          onPress={() => onChange(value)}
+          style={[
+            styles.filter,
+            filter === value && { backgroundColor: theme.surfaceRaised, borderColor: theme.line },
+          ]}
+        >
+          <Text style={[styles.filterText, { color: filter === value ? theme.ink : theme.muted }]}>{value}</Text>
+        </Pressable>
+      ))}
+    </View>
+  );
+}
+
+function PullList({
+  pulls,
+  disabled,
+  onOpenPull,
+}: {
+  pulls: PullRequest[];
+  disabled: boolean;
+  onOpenPull: (pull: PullRequest) => void;
+}) {
+  const theme = useAppTheme();
+  if (pulls.length === 0) {
+    return (
+      <View style={styles.empty}>
+        <EmptyState
+          icon={GitPullRequest}
+          title="No pull requests"
+          body="Open pull requests for this repository will appear here."
+        />
+      </View>
+    );
+  }
+  return (
+    <View style={[styles.list, { backgroundColor: theme.surface, borderColor: theme.line }]}>
+      {pulls.map((pull, index) => (
+        <PullRow key={pull.id} pull={pull} index={index} disabled={disabled} onOpenPull={onOpenPull} />
+      ))}
+    </View>
+  );
+}
+
+function PullRow({
+  pull,
+  index,
+  disabled,
+  onOpenPull,
+}: {
+  pull: PullRequest;
+  index: number;
+  disabled: boolean;
+  onOpenPull: (pull: PullRequest) => void;
+}) {
+  const theme = useAppTheme();
+  return (
+    <Pressable
+      disabled={disabled}
+      onPress={() => {
+        if (pull.state === "open") onOpenPull(pull);
+        else void openExternalUrl(pull.htmlUrl);
+      }}
+      onLongPress={() => void openExternalUrl(pull.htmlUrl)}
+      style={({ pressed }) => [
+        styles.row,
+        index > 0 && { borderTopWidth: StyleSheet.hairlineWidth, borderTopColor: theme.line },
+        { backgroundColor: pressed ? theme.surfaceSoft : theme.surface },
+      ]}
+    >
+      <View style={styles.numberColumn}>
+        <GitPullRequest
+          color={pull.state === "open" ? theme.success : theme.faint}
+          size={18}
+        />
+        <Text style={[styles.number, { color: theme.muted }]}>#{pull.number}</Text>
+      </View>
+      <View style={styles.copy}>
+        <Text numberOfLines={2} style={[styles.title, { color: theme.ink }]}>{pull.title}</Text>
+        <Text numberOfLines={1} style={[styles.meta, { color: theme.muted }]}>
+          {pull.headRef} → {pull.baseRef} · {pull.user}
+        </Text>
+      </View>
+      <StatusPill
+        label={pull.draft ? "draft" : pull.state}
+        tone={pull.state === "open" && !pull.draft ? "success" : "neutral"}
+      />
+      <ChevronRight color={theme.faint} size={17} />
+    </Pressable>
   );
 }
 

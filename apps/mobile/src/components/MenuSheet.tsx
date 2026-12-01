@@ -70,6 +70,30 @@ const MenuRow = memo(function MenuRow({
   );
 });
 
+function menuPlacement(anchor: MenuAnchor, overlay: Frame, keyboardHeight: number) {
+  const local = { x: anchor.x - overlay.x, y: anchor.y - overlay.y, width: anchor.width, height: anchor.height };
+  const preferredLeft = local.x + local.width / 2 <= overlay.width / 2
+    ? local.x
+    : local.x + local.width - MENU_WIDTH;
+  const left = Math.min(
+    Math.max(preferredLeft, SCREEN_MARGIN),
+    Math.max(overlay.width - MENU_WIDTH - SCREEN_MARGIN, SCREEN_MARGIN),
+  );
+  const usableBottom = overlay.height - keyboardHeight;
+  const spaceBelow = usableBottom - (local.y + local.height) - ANCHOR_GAP - SCREEN_MARGIN;
+  const spaceAbove = local.y - ANCHOR_GAP - SCREEN_MARGIN;
+  const opensDown = spaceBelow >= MIN_DOWNWARD_SPACE || spaceBelow >= spaceAbove;
+  const maxHeight = Math.min(opensDown ? spaceBelow : spaceAbove, MAX_MENU_HEIGHT);
+
+  return {
+    left,
+    maxHeight,
+    ...(opensDown
+      ? { top: local.y + local.height + ANCHOR_GAP }
+      : { bottom: overlay.height - local.y + ANCHOR_GAP }),
+  };
+}
+
 export function MenuSheet({
   visible,
   title,
@@ -108,31 +132,7 @@ export function MenuSheet({
 
   if (!visible) return null;
 
-  const local = anchor && overlay
-    ? { x: anchor.x - overlay.x, y: anchor.y - overlay.y, width: anchor.width, height: anchor.height }
-    : null;
-
-  const preferredLeft = local && overlay
-    ? local.x + local.width / 2 <= overlay.width / 2
-      ? local.x
-      : local.x + local.width - MENU_WIDTH
-    : 0;
-  const left = overlay
-    ? Math.min(
-        Math.max(preferredLeft, SCREEN_MARGIN),
-        Math.max(overlay.width - MENU_WIDTH - SCREEN_MARGIN, SCREEN_MARGIN),
-      )
-    : SCREEN_MARGIN;
-
-  const usableBottom = overlay ? overlay.height - keyboardHeight : 0;
-  const spaceBelow = local
-    ? usableBottom - (local.y + local.height) - ANCHOR_GAP - SCREEN_MARGIN
-    : 0;
-  const spaceAbove = local ? local.y - ANCHOR_GAP - SCREEN_MARGIN : 0;
-  const opensDown = spaceBelow >= MIN_DOWNWARD_SPACE || spaceBelow >= spaceAbove;
-  const maxHeight = Math.min(opensDown ? spaceBelow : spaceAbove, MAX_MENU_HEIGHT);
-
-  const placeable = local !== null && overlay !== null;
+  const placement = anchor && overlay ? menuPlacement(anchor, overlay, keyboardHeight) : null;
 
   return (
     <View
@@ -145,19 +145,8 @@ export function MenuSheet({
         onPress={onClose}
         style={styles.backdrop}
       />
-      {placeable && local ? (
-        <View
-          style={[
-            styles.card,
-            {
-              left,
-              maxHeight,
-              ...(opensDown
-                ? { top: local.y + local.height + ANCHOR_GAP }
-                : { bottom: overlay.height - local.y + ANCHOR_GAP }),
-            },
-          ]}
-        >
+      {placement ? (
+        <View style={[styles.card, placement]}>
           <GlassSurface accessibilityRole="radiogroup" radius={MENU_RADIUS} style={styles.surface}>
             <Pressable
               accessibilityHint="Closes this menu"

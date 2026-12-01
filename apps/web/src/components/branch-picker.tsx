@@ -15,6 +15,28 @@ import type { GithubOAuthBranch } from "#/lib/github-api";
 
 export type BranchOption = GithubOAuthBranch & { localOnly?: boolean };
 
+const GHOST_LAYOUT = {
+  chevron: ChevronDown,
+  trigger: "group/branch-trigger inline-flex h-7 min-w-0 max-w-56 items-center gap-1.5 rounded-[var(--radius-md)] px-2 text-[13px] text-muted-foreground outline-none transition-colors hover:bg-muted/60 hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring/45 disabled:cursor-not-allowed disabled:opacity-45 aria-expanded:bg-muted/60 aria-expanded:text-foreground",
+  icon: "size-3.5",
+  label: "font-mono text-[12px]",
+  badge: false,
+  side: "top",
+  align: "end",
+  content: "w-[min(20rem,calc(100vw-2rem))]",
+} as const;
+
+const FIELD_LAYOUT = {
+  chevron: ChevronsUpDown,
+  trigger: "group/branch-trigger flex h-10 w-full items-center gap-2 rounded-md border border-border bg-background px-3 text-left text-sm text-foreground outline-none transition hover:border-foreground/30 focus-visible:ring-2 focus-visible:ring-ring disabled:cursor-not-allowed disabled:opacity-50 aria-expanded:border-foreground/30",
+  icon: "size-4 text-muted-foreground",
+  label: "font-mono text-[13px]",
+  badge: true,
+  side: "bottom",
+  align: "start",
+  content: "w-(--anchor-width)",
+} as const;
+
 export function BranchPicker({
   branches,
   selectedBranch,
@@ -45,8 +67,8 @@ export function BranchPicker({
     () => [...branches].sort((left, right) => Number(right.name === defaultBranch) - Number(left.name === defaultBranch)),
     [branches, defaultBranch],
   );
-  const ghost = variant === "ghost";
-  const TriggerChevron = ghost ? ChevronDown : ChevronsUpDown;
+  const layout = variant === "ghost" ? GHOST_LAYOUT : FIELD_LAYOUT;
+  const TriggerChevron = layout.chevron;
 
   return (
     <Popover open={open} onOpenChange={setOpen}>
@@ -54,26 +76,24 @@ export function BranchPicker({
         type="button"
         disabled={disabled}
         aria-label={selectedBranch ? `Branch, currently ${selectedBranch}` : "Choose a branch"}
-        className={ghost
-          ? "group/branch-trigger inline-flex h-7 min-w-0 max-w-56 items-center gap-1.5 rounded-[var(--radius-md)] px-2 text-[13px] text-muted-foreground outline-none transition-colors hover:bg-muted/60 hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring/45 disabled:cursor-not-allowed disabled:opacity-45 aria-expanded:bg-muted/60 aria-expanded:text-foreground"
-          : "group/branch-trigger flex h-10 w-full items-center gap-2 rounded-md border border-border bg-background px-3 text-left text-sm text-foreground outline-none transition hover:border-foreground/30 focus-visible:ring-2 focus-visible:ring-ring disabled:cursor-not-allowed disabled:opacity-50 aria-expanded:border-foreground/30"}
+        className={layout.trigger}
       >
-        <GitBranch className={cn("shrink-0", ghost ? "size-3.5" : "size-4 text-muted-foreground")} aria-hidden="true" />
+        <GitBranch className={cn("shrink-0", layout.icon)} aria-hidden="true" />
         <span className={cn(
           "min-w-0 flex-1 truncate",
-          selectedBranch ? (ghost ? "font-mono text-[12px]" : "font-mono text-[13px]") : "text-muted-foreground",
+          selectedBranch ? layout.label : "text-muted-foreground",
         )}>
           {isLoading ? "Loading branches…" : selectedBranch || emptyLabel}
         </span>
-        {!ghost && !isLoading && selectedBranch && selectedBranch === defaultBranch ? <DefaultBadge /> : null}
+        {layout.badge && !isLoading && selectedBranch && selectedBranch === defaultBranch ? <DefaultBadge /> : null}
         {status}
         <TriggerChevron className="size-3.5 shrink-0 opacity-60" aria-hidden="true" />
       </PopoverTrigger>
       <PopoverContent
-        side={ghost ? "top" : "bottom"}
-        align={ghost ? "end" : "start"}
+        side={layout.side}
+        align={layout.align}
         sideOffset={6}
-        className={cn("overflow-hidden p-0", ghost ? "w-[min(20rem,calc(100vw-2rem))]" : "w-(--anchor-width)")}
+        className={cn("overflow-hidden p-0", layout.content)}
       >
         <Command>
           <div className="p-1.5 pb-0">

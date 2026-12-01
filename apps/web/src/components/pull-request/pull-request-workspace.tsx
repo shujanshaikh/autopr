@@ -3,7 +3,7 @@ import { cn } from "@autopr/ui/lib/utils";
 import { formatRelativeTime } from "@autopr/shared/relative-time";
 import { useIsFetching, useQueryClient } from "@tanstack/react-query";
 import { ArrowUpRight, ChevronDown, GitPullRequest, Plus, RefreshCw, Search, X } from "lucide-react";
-import { useMemo, useRef, useState } from "react";
+import { useMemo, useRef, useState, type ReactNode } from "react";
 
 import { OpenGithubPullRequestDialog } from "#/components/github/open-pull-request-dialog";
 import { GitHubLogo } from "#/components/icons/github-logo";
@@ -186,6 +186,163 @@ function PullList({
   );
 }
 
+function ListState({
+  isPending,
+  error,
+  onRetry,
+  children,
+}: {
+  isPending: boolean;
+  error: Error | null;
+  onRetry: () => void;
+  children: ReactNode;
+}) {
+  if (isPending) return <div className="min-h-0 flex-1 overflow-hidden"><ListGhost /></div>;
+  if (error) {
+    return (
+      <div className="m-4 text-xs" role="alert"><p className="font-medium text-destructive">Could not load pull requests</p><p className="mt-1 text-muted-foreground">{error.message}</p><button type="button" onClick={onRetry} className="mt-2 text-foreground underline underline-offset-4">Retry</button></div>
+    );
+  }
+  return children;
+}
+
+function ListHeader({
+  page,
+  refreshing,
+  searchOpen,
+  githubUrl,
+  onToggleSearch,
+  onRefresh,
+  onOpenReference,
+}: {
+  page: boolean;
+  refreshing: boolean;
+  searchOpen: boolean;
+  githubUrl?: string;
+  onToggleSearch: () => void;
+  onRefresh: () => void;
+  onOpenReference: () => void;
+}) {
+  return (
+    <header className="flex h-14 shrink-0 items-center gap-1 border-b border-border pl-1.5 pr-2 md:h-11 md:px-3">
+      {page ? <MobileSidebarTrigger className="mr-1" /> : null}
+      <h1 className="min-w-0 flex-1 truncate text-sm font-medium text-foreground">Pull requests</h1>
+      {refreshing ? <span role="status" className="mr-1 text-[11px] text-muted-foreground">Refreshing…</span> : null}
+      <button type="button" onClick={onToggleSearch} aria-pressed={searchOpen} aria-label="Search pull requests" title="Search" className={cn(ICON_BUTTON, searchOpen && "bg-[color:var(--project-panel-soft)] text-foreground")}>
+        <Search className="size-4" aria-hidden="true" />
+      </button>
+      <button type="button" onClick={onRefresh} disabled={refreshing} className={ICON_BUTTON} aria-label="Refresh pull requests" title="Refresh">
+        <RefreshCw className="size-3.5" aria-hidden="true" />
+      </button>
+      <button type="button" onClick={onOpenReference} className={ICON_BUTTON} aria-label="Open a pull request by number or URL" title="Open a pull request in AutoPR">
+        <Plus className="size-4" aria-hidden="true" />
+      </button>
+      {page && githubUrl ? (
+        <a href={`${githubUrl}/pulls`} target="_blank" rel="noreferrer" className={ICON_BUTTON} aria-label="Open pull requests on GitHub" title="Open on GitHub">
+          <GitHubLogo className="size-3.5" aria-hidden="true" />
+        </a>
+      ) : null}
+    </header>
+  );
+}
+
+function PanelDetail({
+  projectId,
+  selectedNumber,
+  currentPullRequestNumber,
+  onFixChecks,
+  fixChecksDisabled,
+  onBack,
+  onOpenInAutoPR,
+}: {
+  projectId: string;
+  selectedNumber: number;
+  currentPullRequestNumber?: number;
+  onFixChecks?: (pullRequestNumber: number, checkNames: string[]) => void;
+  fixChecksDisabled?: boolean;
+  onBack: () => void;
+  onOpenInAutoPR: () => void;
+}) {
+  return (
+    <div className="min-h-0 flex-1">
+      <PullRequestDetail
+        key={selectedNumber}
+        projectId={projectId}
+        number={selectedNumber}
+        onBack={onBack}
+        onOpenInAutoPR={onOpenInAutoPR}
+        onFixChecks={onFixChecks && currentPullRequestNumber === selectedNumber
+          ? (checkNames) => onFixChecks(selectedNumber, checkNames)
+          : undefined}
+        fixChecksDisabled={fixChecksDisabled}
+      />
+    </div>
+  );
+}
+
+function PageLayout({
+  projectId,
+  selectedNumber,
+  hasPulls,
+  listHeader,
+  list,
+  onSelectPullRequest,
+  onOpenMostRecent,
+  onOpenInAutoPR,
+}: {
+  projectId: string;
+  selectedNumber?: number;
+  hasPulls: boolean;
+  listHeader: ReactNode;
+  list: ReactNode;
+  onSelectPullRequest: (number: number | undefined) => void;
+  onOpenMostRecent: () => void;
+  onOpenInAutoPR: (number: number) => void;
+}) {
+  return (
+    <div className="grid min-h-0 flex-1 grid-cols-1 md:grid-cols-[minmax(320px,0.9fr)_minmax(0,1.1fr)]">
+      <aside className={cn("flex min-h-0 flex-col border-r border-border max-md:border-r-0", selectedNumber !== undefined && "max-md:hidden")}>
+        {listHeader}
+        {list}
+      </aside>
+      <section className={cn("min-h-0", selectedNumber === undefined && "max-md:hidden")}>
+        {selectedNumber !== undefined ? (
+          <PullRequestDetail key={selectedNumber} projectId={projectId} number={selectedNumber} onBack={() => onSelectPullRequest(undefined)} backOnlyOnMobile onOpenInAutoPR={() => onOpenInAutoPR(selectedNumber)} />
+        ) : (
+          <EmptySelection hasPulls={hasPulls} onOpenMostRecent={onOpenMostRecent} />
+        )}
+      </section>
+    </div>
+  );
+}
+
+function EmptySelection({ hasPulls, onOpenMostRecent }: { hasPulls: boolean; onOpenMostRecent: () => void }) {
+  return (
+    <div className="grid h-full place-items-center px-8 text-center">
+      <div className="max-w-sm">
+        <GitPullRequest className="mx-auto size-6 text-muted-foreground/45" aria-hidden="true" />
+        <h2 className="mt-4 text-base font-medium text-foreground">Select a pull request to review</h2>
+        <p className="mt-1.5 text-sm leading-relaxed text-muted-foreground">Read the description, check CI, inspect every changed file, and merge without leaving AutoPR.</p>
+        {hasPulls ? <button type="button" onClick={onOpenMostRecent} className="mt-4 inline-flex h-8 items-center gap-1.5 rounded-md border border-border px-3 text-xs text-foreground hover:bg-[color:var(--project-panel-soft)]">Open most recent <ArrowUpRight className="size-3.5" aria-hidden="true" /></button> : null}
+      </div>
+    </div>
+  );
+}
+
+function usePullRequestSelection(
+  initialPullRequestNumber: number | undefined,
+  currentPullRequestNumber: number | undefined,
+  onSelectPullRequest: ((number: number | undefined) => void) | undefined,
+) {
+  const [selectedOverride, setSelectedOverride] = useState<number | null | undefined>(initialPullRequestNumber);
+  const selectedNumber = onSelectPullRequest || selectedOverride === undefined ? currentPullRequestNumber : selectedOverride ?? undefined;
+  const selectPullRequest = (number: number | undefined) => {
+    if (onSelectPullRequest) onSelectPullRequest(number);
+    else setSelectedOverride(number ?? null);
+  };
+  return { selectedNumber, selectPullRequest };
+}
+
 export function PullRequestWorkspace({
   projectId,
   currentPullRequestNumber,
@@ -207,15 +364,10 @@ export function PullRequestWorkspace({
   const [filter, setFilter] = useState<Filter>("open");
   const [search, setSearch] = useState("");
   const [searchOpen, setSearchOpen] = useState(false);
-  const [selectedOverride, setSelectedOverride] = useState<number | null | undefined>(initialPullRequestNumber);
+  const { selectedNumber, selectPullRequest } = usePullRequestSelection(initialPullRequestNumber, currentPullRequestNumber, onSelectPullRequest);
   const [openReference, setOpenReference] = useState<string>();
   const listQuery = useProjectPullRequests(projectId);
   const pulls = listQuery.data?.pulls ?? EMPTY_PULLS;
-  const selectedNumber = onSelectPullRequest || selectedOverride === undefined ? currentPullRequestNumber : selectedOverride ?? undefined;
-  const selectPullRequest = (number: number | undefined) => {
-    if (onSelectPullRequest) onSelectPullRequest(number);
-    else setSelectedOverride(number ?? null);
-  };
   const detailFetches = useIsFetching({
     queryKey: ["project", projectId, "pull", selectedNumber],
     predicate: (query) => query.getObserversCount() > 0,
@@ -232,87 +384,62 @@ export function PullRequestWorkspace({
     setSearchOpen(false);
   };
   const panelShowingDetail = variant === "panel" && selectedNumber !== undefined;
-  const githubUrl = listQuery.data?.project.githubUrl;
 
-  const list = listQuery.isPending ? <div className="min-h-0 flex-1 overflow-hidden"><ListGhost /></div> : listQuery.error ? (
-    <div className="m-4 text-xs" role="alert"><p className="font-medium text-destructive">Could not load pull requests</p><p className="mt-1 text-muted-foreground">{listQuery.error.message}</p><button type="button" onClick={refresh} className="mt-2 text-foreground underline underline-offset-4">Retry</button></div>
-  ) : (
-    <PullList
-      pulls={pulls}
-      repoFullName={listQuery.data?.project.repoFullName}
-      selectedNumber={selectedNumber}
-      filter={filter}
-      query={search}
-      searchOpen={searchOpen}
-      onFilter={setFilter}
-      onQuery={setSearch}
-      onCloseSearch={closeSearch}
-      onSelect={(pull) => selectPullRequest(pull.number)}
-      onIntent={(pull) => prefetchProjectPullRequest(queryClient, projectId, pull.number)}
-    />
+  const list = (
+    <ListState isPending={listQuery.isPending} error={listQuery.error} onRetry={refresh}>
+      <PullList
+        pulls={pulls}
+        repoFullName={listQuery.data?.project.repoFullName}
+        selectedNumber={selectedNumber}
+        filter={filter}
+        query={search}
+        searchOpen={searchOpen}
+        onFilter={setFilter}
+        onQuery={setSearch}
+        onCloseSearch={closeSearch}
+        onSelect={(pull) => selectPullRequest(pull.number)}
+        onIntent={(pull) => prefetchProjectPullRequest(queryClient, projectId, pull.number)}
+      />
+    </ListState>
   );
 
   const listHeader = (
-    <header className="flex h-14 shrink-0 items-center gap-1 border-b border-border pl-1.5 pr-2 md:h-11 md:px-3">
-      {variant === "page" ? <MobileSidebarTrigger className="mr-1" /> : null}
-      <h1 className="min-w-0 flex-1 truncate text-sm font-medium text-foreground">Pull requests</h1>
-      {refreshing ? <span role="status" className="mr-1 text-[11px] text-muted-foreground">Refreshing…</span> : null}
-      <button type="button" onClick={() => (searchOpen ? closeSearch() : setSearchOpen(true))} aria-pressed={searchOpen} aria-label="Search pull requests" title="Search" className={cn(ICON_BUTTON, searchOpen && "bg-[color:var(--project-panel-soft)] text-foreground")}>
-        <Search className="size-4" aria-hidden="true" />
-      </button>
-      <button type="button" onClick={refresh} disabled={refreshing} className={ICON_BUTTON} aria-label="Refresh pull requests" title="Refresh">
-        <RefreshCw className="size-3.5" aria-hidden="true" />
-      </button>
-      <button type="button" onClick={() => setOpenReference("")} className={ICON_BUTTON} aria-label="Open a pull request by number or URL" title="Open a pull request in AutoPR">
-        <Plus className="size-4" aria-hidden="true" />
-      </button>
-      {variant === "page" && githubUrl ? (
-        <a href={`${githubUrl}/pulls`} target="_blank" rel="noreferrer" className={ICON_BUTTON} aria-label="Open pull requests on GitHub" title="Open on GitHub">
-          <GitHubLogo className="size-3.5" aria-hidden="true" />
-        </a>
-      ) : null}
-    </header>
+    <ListHeader
+      page={variant === "page"}
+      refreshing={refreshing}
+      searchOpen={searchOpen}
+      githubUrl={listQuery.data?.project.githubUrl}
+      onToggleSearch={() => (searchOpen ? closeSearch() : setSearchOpen(true))}
+      onRefresh={refresh}
+      onOpenReference={() => setOpenReference("")}
+    />
   );
 
   return (
     <div className={cn("flex h-full min-h-0 flex-col bg-background text-foreground", variant === "page" && "pull-request-workspace")}>
       {variant === "panel" ? (
         panelShowingDetail ? (
-          <div className="min-h-0 flex-1">
-            <PullRequestDetail
-              key={selectedNumber}
-              projectId={projectId}
-              number={selectedNumber}
-              onBack={() => selectPullRequest(undefined)}
-              onOpenInAutoPR={() => setOpenReference(String(selectedNumber))}
-              onFixChecks={onFixChecks && currentPullRequestNumber === selectedNumber
-                ? (checkNames) => onFixChecks(selectedNumber, checkNames)
-                : undefined}
-              fixChecksDisabled={fixChecksDisabled}
-            />
-          </div>
+          <PanelDetail
+            projectId={projectId}
+            selectedNumber={selectedNumber}
+            currentPullRequestNumber={currentPullRequestNumber}
+            onFixChecks={onFixChecks}
+            fixChecksDisabled={fixChecksDisabled}
+            onBack={() => selectPullRequest(undefined)}
+            onOpenInAutoPR={() => setOpenReference(String(selectedNumber))}
+          />
         ) : <>{listHeader}{list}</>
       ) : (
-        <div className="grid min-h-0 flex-1 grid-cols-1 md:grid-cols-[minmax(320px,0.9fr)_minmax(0,1.1fr)]">
-          <aside className={cn("flex min-h-0 flex-col border-r border-border max-md:border-r-0", selectedNumber !== undefined && "max-md:hidden")}>
-            {listHeader}
-            {list}
-          </aside>
-          <section className={cn("min-h-0", selectedNumber === undefined && "max-md:hidden")}>
-            {selectedNumber !== undefined ? (
-              <PullRequestDetail key={selectedNumber} projectId={projectId} number={selectedNumber} onBack={() => selectPullRequest(undefined)} backOnlyOnMobile onOpenInAutoPR={() => setOpenReference(String(selectedNumber))} />
-            ) : (
-              <div className="grid h-full place-items-center px-8 text-center">
-                <div className="max-w-sm">
-                  <GitPullRequest className="mx-auto size-6 text-muted-foreground/45" aria-hidden="true" />
-                  <h2 className="mt-4 text-base font-medium text-foreground">Select a pull request to review</h2>
-                  <p className="mt-1.5 text-sm leading-relaxed text-muted-foreground">Read the description, check CI, inspect every changed file, and merge without leaving AutoPR.</p>
-                  {pulls.length > 0 ? <button type="button" onClick={() => selectPullRequest(pulls[0]?.number)} className="mt-4 inline-flex h-8 items-center gap-1.5 rounded-md border border-border px-3 text-xs text-foreground hover:bg-[color:var(--project-panel-soft)]">Open most recent <ArrowUpRight className="size-3.5" aria-hidden="true" /></button> : null}
-                </div>
-              </div>
-            )}
-          </section>
-        </div>
+        <PageLayout
+          projectId={projectId}
+          selectedNumber={selectedNumber}
+          hasPulls={pulls.length > 0}
+          listHeader={listHeader}
+          list={list}
+          onSelectPullRequest={selectPullRequest}
+          onOpenMostRecent={() => selectPullRequest(pulls[0]?.number)}
+          onOpenInAutoPR={(number) => setOpenReference(String(number))}
+        />
       )}
 
       <OpenGithubPullRequestDialog projectId={projectId} open={openReference !== undefined} onOpenChange={(open) => { if (!open) setOpenReference(undefined); }} initialReference={openReference ?? ""} />

@@ -5,6 +5,7 @@ import { Check, GitBranch, GitFork, Lock, Search, X } from "lucide-react-native"
 import { memo, useCallback, useMemo, useState } from "react";
 import {
   FlatList,
+  type ListRenderItem,
   Pressable,
   StyleSheet,
   Text,
@@ -18,6 +19,7 @@ import { mobileConfig } from "../config";
 import { useAppTheme } from "../hooks/useAppTheme";
 import { InvalidInput, useWebMutation, useWebQuery } from "../hooks/useWebQuery";
 import { BranchesResponse, CreatedProject, GitHubRepository, RepositoriesResponse } from "../api/schemas";
+import type { WebApiError } from "../api/http";
 import { WebApi } from "../api/WebApi";
 import type { RootStackParamList } from "../types";
 
@@ -112,6 +114,116 @@ const BranchChip = memo(function BranchChip({
   );
 });
 
+function ConnectGitHub({ onConnect, onRefetch }: { onConnect: () => void; onRefetch: () => void }) {
+  const theme = useAppTheme();
+  return (
+    <View style={[styles.connectScreen, { backgroundColor: theme.screen }]}>
+      <View style={[styles.githubMark, { backgroundColor: theme.surfaceSoft }]}>
+        <GitFork color={theme.ink} size={28} />
+      </View>
+      <Text style={[styles.connectTitle, { color: theme.ink }]}>Connect GitHub</Text>
+      <Text style={[styles.connectBody, { color: theme.muted }]}>
+        Authorize GitHub in the secure web flow, then return here to choose a repository.
+      </Text>
+      <PrimaryButton icon={GitFork} label="Connect GitHub" onPress={onConnect} />
+      <SecondaryButton label="I’ve connected it" onPress={onRefetch} />
+    </View>
+  );
+}
+
+function RepositorySearch({ value, onChange }: { value: string; onChange: (value: string) => void }) {
+  const theme = useAppTheme();
+  return (
+    <View style={styles.searchWrap}>
+      <View style={[styles.search, { backgroundColor: theme.surfaceRaised, borderColor: theme.line }]}>
+        <Search color={theme.muted} size={19} />
+        <TextInput
+          autoCapitalize="none"
+          autoCorrect={false}
+          onChangeText={onChange}
+          placeholder="Search repositories"
+          placeholderTextColor={theme.faint}
+          returnKeyType="search"
+          style={[styles.searchInput, { color: theme.ink }]}
+          value={value}
+        />
+        {value ? (
+          <Pressable accessibilityLabel="Clear search" hitSlop={8} onPress={() => onChange("")}>
+            <X color={theme.faint} size={17} />
+          </Pressable>
+        ) : null}
+      </View>
+    </View>
+  );
+}
+
+type BranchOption = { name: string };
+
+function RepositoryFooter({
+  repository,
+  branchesLoading,
+  branchesError,
+  branchOptions,
+  renderBranch,
+  canCreate,
+  createError,
+  creating,
+  onClear,
+  onCreate,
+}: {
+  repository: GitHubRepository;
+  branchesLoading: boolean;
+  branchesError: WebApiError | null;
+  branchOptions: readonly BranchOption[];
+  renderBranch: ListRenderItem<BranchOption>;
+  canCreate: boolean;
+  createError: WebApiError | InvalidInput | null;
+  creating: boolean;
+  onClear: () => void;
+  onCreate: () => void;
+}) {
+  const theme = useAppTheme();
+  return (
+    <View style={[styles.footer, { backgroundColor: theme.surfaceRaised, borderTopColor: theme.line }]}>
+      <View style={styles.footerHeading}>
+        <Text numberOfLines={1} style={[styles.footerTitle, { color: theme.ink }]}>
+          {repository.fullName}
+        </Text>
+        <Pressable
+          accessibilityLabel="Clear selected repository"
+          hitSlop={8}
+          onPress={onClear}
+        >
+          <X color={theme.faint} size={17} />
+        </Pressable>
+      </View>
+
+      {branchesLoading ? (
+        <Text style={[styles.branchStatus, { color: theme.muted }]}>Loading branches…</Text>
+      ) : branchesError ? (
+        <Text style={[styles.branchStatus, { color: theme.danger }]}>{branchesError.message}</Text>
+      ) : (
+        <FlatList
+          contentContainerStyle={styles.branchRow}
+          data={branchOptions}
+          horizontal
+          keyExtractor={(entry) => entry.name}
+          renderItem={renderBranch}
+          showsHorizontalScrollIndicator={false}
+        />
+      )}
+
+      {createError ? <ErrorNotice message={createError.message} /> : null}
+      <PrimaryButton
+        disabled={!canCreate}
+        label="Create workspace"
+        loading={creating}
+        onPress={onCreate}
+      />
+    </View>
+  );
+}
+
 export function AddProjectScreen({ navigation }: Props) {
   const theme = useAppTheme();
   const [search, setSearch] = useState("");
@@ -169,7 +281,7 @@ export function AddProjectScreen({ navigation }: Props) {
   };
 
   const renderBranch = useCallback(
-    ({ item }: { item: { name: string } }) => (
+    ({ item }: { item: BranchOption }) => (
       <BranchChip active={branch === item.name} name={item.name} onSelect={setBranch} />
     ),
     [branch],
@@ -179,44 +291,12 @@ export function AddProjectScreen({ navigation }: Props) {
 
   const failure = repositories.error?.reason;
   if (failure?._tag === "ErrorResponse" && failure.code === "GITHUB_NOT_CONNECTED") {
-    return (
-      <View style={[styles.connectScreen, { backgroundColor: theme.screen }]}>
-        <View style={[styles.githubMark, { backgroundColor: theme.surfaceSoft }]}>
-          <GitFork color={theme.ink} size={28} />
-        </View>
-        <Text style={[styles.connectTitle, { color: theme.ink }]}>Connect GitHub</Text>
-        <Text style={[styles.connectBody, { color: theme.muted }]}>
-          Authorize GitHub in the secure web flow, then return here to choose a repository.
-        </Text>
-        <PrimaryButton icon={GitFork} label="Connect GitHub" onPress={() => void connectGithub()} />
-        <SecondaryButton label="I’ve connected it" onPress={() => void repositories.refetch()} />
-      </View>
-    );
+    return <ConnectGitHub onConnect={() => void connectGithub()} onRefetch={() => void repositories.refetch()} />;
   }
 
-  const branchOptions = branches.data?.branches ?? [];
   return (
     <SafeAreaView edges={["bottom"]} style={[styles.screen, { backgroundColor: theme.screen }]}>
-      <View style={styles.searchWrap}>
-        <View style={[styles.search, { backgroundColor: theme.surfaceRaised, borderColor: theme.line }]}>
-          <Search color={theme.muted} size={19} />
-          <TextInput
-            autoCapitalize="none"
-            autoCorrect={false}
-            onChangeText={setSearch}
-            placeholder="Search repositories"
-            placeholderTextColor={theme.faint}
-            returnKeyType="search"
-            style={[styles.searchInput, { color: theme.ink }]}
-            value={search}
-          />
-          {search ? (
-            <Pressable accessibilityLabel="Clear search" hitSlop={8} onPress={() => setSearch("")}>
-              <X color={theme.faint} size={17} />
-            </Pressable>
-          ) : null}
-        </View>
-      </View>
+      <RepositorySearch onChange={setSearch} value={search} />
 
       {repositories.error ? (
         <View style={styles.notice}><ErrorNotice message={repositories.error.message} /></View>
@@ -245,46 +325,21 @@ export function AddProjectScreen({ navigation }: Props) {
       />
 
       {repository ? (
-        <View style={[styles.footer, { backgroundColor: theme.surfaceRaised, borderTopColor: theme.line }]}>
-          <View style={styles.footerHeading}>
-            <Text numberOfLines={1} style={[styles.footerTitle, { color: theme.ink }]}>
-              {repository.fullName}
-            </Text>
-            <Pressable
-              accessibilityLabel="Clear selected repository"
-              hitSlop={8}
-              onPress={() => {
-                setRepository(null);
-                setBranch(null);
-              }}
-            >
-              <X color={theme.faint} size={17} />
-            </Pressable>
-          </View>
-
-          {branches.isLoading ? (
-            <Text style={[styles.branchStatus, { color: theme.muted }]}>Loading branches…</Text>
-          ) : branches.error ? (
-            <Text style={[styles.branchStatus, { color: theme.danger }]}>{branches.error.message}</Text>
-          ) : (
-            <FlatList
-              contentContainerStyle={styles.branchRow}
-              data={branchOptions}
-              horizontal
-              keyExtractor={(entry) => entry.name}
-              renderItem={renderBranch}
-              showsHorizontalScrollIndicator={false}
-            />
-          )}
-
-          {create.error ? <ErrorNotice message={create.error.message} /> : null}
-          <PrimaryButton
-            disabled={!branch}
-            label="Create workspace"
-            loading={create.isPending}
-            onPress={() => create.mutate()}
-          />
-        </View>
+        <RepositoryFooter
+          branchesError={branches.error}
+          branchesLoading={branches.isLoading}
+          branchOptions={branches.data?.branches ?? []}
+          canCreate={Boolean(branch)}
+          createError={create.error}
+          creating={create.isPending}
+          onClear={() => {
+            setRepository(null);
+            setBranch(null);
+          }}
+          onCreate={() => create.mutate()}
+          renderBranch={renderBranch}
+          repository={repository}
+        />
       ) : null}
     </SafeAreaView>
   );

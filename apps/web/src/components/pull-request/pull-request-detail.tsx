@@ -32,7 +32,12 @@ import { lazy, startTransition, Suspense, useEffect, useState } from "react";
 
 import { MessageResponse } from "#/components/ai-elements/message";
 import { GitHubLogo } from "#/components/icons/github-logo";
-import type { GithubPullRequestActor, GithubPullRequestDetail, GithubPullRequestTimelineItem } from "#/lib/github-api";
+import type {
+  GithubMergeMethod,
+  GithubPullRequestActor,
+  GithubPullRequestDetail,
+  GithubPullRequestTimelineItem,
+} from "#/lib/github-api";
 import {
   prefetchProjectPullRequestFiles,
   useMergePullRequest,
@@ -184,10 +189,7 @@ function OverviewTab({ detail, projectId, onActivity, onDiff, onFixChecks, fixCh
   onFixChecks?: (checkNames: string[]) => void;
   fixChecksDisabled?: boolean;
 }) {
-  const [descriptionOpen, setDescriptionOpen] = useState(true);
-  const state = pullRequestState(detail);
   const comments = detail.comments + detail.reviewComments;
-  const hasConflicts = detail.mergeable === false || detail.mergeableState === "dirty";
 
   return (
     <div className="minimal-scrollbar h-full overflow-y-auto">
@@ -215,17 +217,7 @@ function OverviewTab({ detail, projectId, onActivity, onDiff, onFixChecks, fixCh
             </button>
           </PullRequestProperty>
 
-          <PullRequestProperty icon={GitPullRequest} label="Status">
-            <PullRequestStatus state={state} />
-            <span>{STATUS_LABEL[state]}</span>
-            {state === "merged" && detail.mergedAt ? <span className="text-muted-foreground" title={fullDate(detail.mergedAt)}>{formatRelativeTime(new Date(detail.mergedAt).getTime(), { suffix: true })}</span> : null}
-            {detail.state === "open" ? (
-              <span className={cn("inline-flex items-center gap-1", hasConflicts ? "text-destructive" : "text-muted-foreground")}>
-                {hasConflicts ? <CircleAlert className="size-3.5" aria-hidden="true" /> : null}
-                {hasConflicts ? `Conflicts with ${detail.baseRef}` : detail.mergeable === true ? "No conflicts" : "Checking mergeability…"}
-              </span>
-            ) : null}
-          </PullRequestProperty>
+          <StatusProperty detail={detail} />
 
           <PullRequestChecks
             projectId={projectId}
@@ -256,19 +248,48 @@ function OverviewTab({ detail, projectId, onActivity, onDiff, onFixChecks, fixCh
           ) : null}
         </div>
 
-        <section className="mt-8">
-          <button type="button" aria-expanded={descriptionOpen} onClick={() => setDescriptionOpen(!descriptionOpen)} className="inline-flex items-center gap-1 text-[13px] text-muted-foreground hover:text-foreground">
-            Description
-            <ChevronDown className={cn("size-3.5 transition-transform", !descriptionOpen && "-rotate-90")} aria-hidden="true" />
-          </button>
-          {descriptionOpen ? (
-            <div className="mt-3">
-              {detail.body.trim() ? <MessageResponse className="sd-render-soft !text-[14px] !leading-6 [&_p]:!text-[14px]">{detail.body}</MessageResponse> : <p className="text-[13px] text-muted-foreground">No description provided.</p>}
-            </div>
-          ) : null}
-        </section>
+        <DescriptionSection body={detail.body} />
       </div>
     </div>
+  );
+}
+
+function StatusProperty({ detail }: { detail: GithubPullRequestDetail }) {
+  const state = pullRequestState(detail);
+  return (
+    <PullRequestProperty icon={GitPullRequest} label="Status">
+      <PullRequestStatus state={state} />
+      <span>{STATUS_LABEL[state]}</span>
+      {state === "merged" && detail.mergedAt ? <span className="text-muted-foreground" title={fullDate(detail.mergedAt)}>{formatRelativeTime(new Date(detail.mergedAt).getTime(), { suffix: true })}</span> : null}
+      {detail.state === "open" ? <MergeabilityLabel detail={detail} /> : null}
+    </PullRequestProperty>
+  );
+}
+
+function MergeabilityLabel({ detail }: { detail: GithubPullRequestDetail }) {
+  const hasConflicts = detail.mergeable === false || detail.mergeableState === "dirty";
+  return (
+    <span className={cn("inline-flex items-center gap-1", hasConflicts ? "text-destructive" : "text-muted-foreground")}>
+      {hasConflicts ? <CircleAlert className="size-3.5" aria-hidden="true" /> : null}
+      {hasConflicts ? `Conflicts with ${detail.baseRef}` : detail.mergeable === true ? "No conflicts" : "Checking mergeability…"}
+    </span>
+  );
+}
+
+function DescriptionSection({ body }: { body: string }) {
+  const [descriptionOpen, setDescriptionOpen] = useState(true);
+  return (
+    <section className="mt-8">
+      <button type="button" aria-expanded={descriptionOpen} onClick={() => setDescriptionOpen(!descriptionOpen)} className="inline-flex items-center gap-1 text-[13px] text-muted-foreground hover:text-foreground">
+        Description
+        <ChevronDown className={cn("size-3.5 transition-transform", !descriptionOpen && "-rotate-90")} aria-hidden="true" />
+      </button>
+      {descriptionOpen ? (
+        <div className="mt-3">
+          {body.trim() ? <MessageResponse className="sd-render-soft !text-[14px] !leading-6 [&_p]:!text-[14px]">{body}</MessageResponse> : <p className="text-[13px] text-muted-foreground">No description provided.</p>}
+        </div>
+      ) : null}
+    </section>
   );
 }
 
@@ -330,6 +351,58 @@ function copyText(value: string) {
   void navigator.clipboard?.writeText(value).catch(() => undefined);
 }
 
+function DetailFailure({
+  message,
+  onBack,
+  backOnlyOnMobile,
+  onRetry,
+}: {
+  message: string;
+  onBack?: () => void;
+  backOnlyOnMobile: boolean;
+  onRetry: () => void;
+}) {
+  return (
+    <div className="flex h-full min-h-0 flex-col">
+      {onBack ? (
+        <div className={cn("flex h-11 shrink-0 items-center px-3", backOnlyOnMobile && "md:hidden")}>
+          <button type="button" onClick={onBack} aria-label="Back to pull requests" className={ICON_BUTTON}><ArrowLeft className="size-4" aria-hidden="true" /></button>
+        </div>
+      ) : null}
+      <QueryFailure message={message} onRetry={onRetry} />
+    </div>
+  );
+}
+
+function MergeOrState({
+  detail,
+  pending,
+  onMerge,
+}: {
+  detail: GithubPullRequestDetail;
+  pending: boolean;
+  onMerge: (method: GithubMergeMethod) => void;
+}) {
+  if (detail.state === "open") return <PullRequestMergeButton detail={detail} pending={pending} onMerge={onMerge} />;
+  const state = pullRequestState(detail);
+  return (
+    <span className={cn("inline-flex h-7 items-center gap-1.5 rounded-md border border-border px-2.5 text-xs", state === "merged" ? "text-violet-600 dark:text-violet-400" : "text-muted-foreground")}>
+      <PullRequestStatus state={state} />
+      {STATUS_LABEL[state]}
+    </span>
+  );
+}
+
+function MergeErrorBanner({ message, onDismiss }: { message: string; onDismiss: () => void }) {
+  return (
+    <div role="alert" className="flex items-start gap-2 border-t border-destructive/25 bg-destructive/[0.05] px-3 py-2 text-xs text-destructive">
+      <CircleAlert className="mt-px size-3.5 shrink-0" aria-hidden="true" />
+      <span className="min-w-0 flex-1">{message}</span>
+      <button type="button" onClick={onDismiss} className="shrink-0 text-muted-foreground hover:text-foreground">Dismiss</button>
+    </div>
+  );
+}
+
 export function PullRequestDetail({
   projectId,
   number,
@@ -365,18 +438,15 @@ export function PullRequestDetail({
   if (query.isPending) return <DetailGhost />;
   if (query.error || !detail) {
     return (
-      <div className="flex h-full min-h-0 flex-col">
-        {onBack ? (
-          <div className={cn("flex h-11 shrink-0 items-center px-3", backOnlyOnMobile && "md:hidden")}>
-            <button type="button" onClick={onBack} aria-label="Back to pull requests" className={ICON_BUTTON}><ArrowLeft className="size-4" aria-hidden="true" /></button>
-          </div>
-        ) : null}
-        <QueryFailure message={query.error?.message ?? "The pull request was unavailable."} onRetry={() => void query.refetch()} />
-      </div>
+      <DetailFailure
+        message={query.error?.message ?? "The pull request was unavailable."}
+        onBack={onBack}
+        backOnlyOnMobile={backOnlyOnMobile}
+        onRetry={() => void query.refetch()}
+      />
     );
   }
 
-  const state = pullRequestState(detail);
   const reference = `${repositoryName(detail.htmlUrl)}#${detail.number}`;
   const refresh = () => void queryClient.invalidateQueries({ queryKey: ["project", projectId, "pull", number] });
 
@@ -414,14 +484,7 @@ export function PullRequestDetail({
             <GitHubLogo className="size-3.5" aria-hidden="true" />
             <span className="hidden @[36rem]:inline">Open in GitHub</span>
           </a>
-          {detail.state === "open" ? (
-            <PullRequestMergeButton detail={detail} pending={merge.isPending} onMerge={(method) => merge.mutate({ method, headSha: detail.headSha })} />
-          ) : (
-            <span className={cn("inline-flex h-7 items-center gap-1.5 rounded-md border border-border px-2.5 text-xs", state === "merged" ? "text-violet-600 dark:text-violet-400" : "text-muted-foreground")}>
-              <PullRequestStatus state={state} />
-              {STATUS_LABEL[state]}
-            </span>
-          )}
+          <MergeOrState detail={detail} pending={merge.isPending} onMerge={(method) => merge.mutate({ method, headSha: detail.headSha })} />
           <DropdownMenu>
             <DropdownMenuTrigger render={<button type="button" aria-label="More pull request actions" className={ICON_BUTTON} />}>
               <MoreHorizontal className="size-4" aria-hidden="true" />
@@ -443,13 +506,7 @@ export function PullRequestDetail({
             </DropdownMenuContent>
           </DropdownMenu>
         </div>
-        {merge.error ? (
-          <div role="alert" className="flex items-start gap-2 border-t border-destructive/25 bg-destructive/[0.05] px-3 py-2 text-xs text-destructive">
-            <CircleAlert className="mt-px size-3.5 shrink-0" aria-hidden="true" />
-            <span className="min-w-0 flex-1">{merge.error.message}</span>
-            <button type="button" onClick={() => merge.reset()} className="shrink-0 text-muted-foreground hover:text-foreground">Dismiss</button>
-          </div>
-        ) : null}
+        {merge.error ? <MergeErrorBanner message={merge.error.message} onDismiss={() => merge.reset()} /> : null}
       </header>
 
       <div className="min-h-0 flex-1">

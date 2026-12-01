@@ -133,60 +133,117 @@ export function GrokConnectPanel({
   }
 
   const account = status?.connected ? status : undefined;
-  const identity = account?.email ?? account?.name ?? account?.subject;
+  const { title, description } = grokCopy(connected, flow);
 
   return (
     <div className="p-5 min-[420px]:p-6">
       <div className="space-y-1.5">
         <h2 className="flex items-center gap-2 text-lg font-medium tracking-tight text-foreground">
           <GrokLogo className="size-5" />
-          {connected ? "SuperGrok connected" : flow ? "Finish in Grok" : "Connect SuperGrok"}
+          {title}
         </h2>
         <p className="text-sm leading-relaxed text-muted-foreground">
-          {connected
-            ? "AutoPR can use the Grok models available through your xAI subscription."
-            : flow
-              ? "Authorize the public Grok CLI device code in your browser."
-              : "Use your SuperGrok subscription without creating an API key."}
+          {description}
         </p>
       </div>
 
       <div className="mt-5 space-y-4">
-        {connected ? (
-          <>
-            {identity ? <p className="truncate text-sm text-foreground">{identity}</p> : null}
-            {account?.models.length ? (
-              <p className="text-xs text-muted-foreground">{account.models.length} Grok models available</p>
-            ) : null}
-            <Button type="button" variant="outline" className="w-full" disabled={busy} onClick={() => void disconnect()}>
-              {busy ? <Loader2 className="size-3.5 animate-spin" /> : <Unplug className="size-3.5" />}
-              Disconnect
-            </Button>
-          </>
-        ) : flow ? (
-          <>
-            <div className="flex items-center justify-between gap-3 rounded-md bg-muted/50 px-3 py-2.5">
-              <code className="truncate font-mono text-base font-medium tracking-[0.14em]">{flow.userCode}</code>
-              <Button type="button" variant="ghost" size="icon" className="size-8" onClick={() => void copyCode()} aria-label={copied ? "Code copied" : "Copy code"}>
-                {copied ? <Check className="size-3.5" /> : <Copy className="size-3.5" />}
-              </Button>
-            </div>
-            <a href={flow.verificationUrl} target="connect-supergrok" rel="noreferrer" className={cn(buttonVariants(), "w-full")}>
-              <ExternalLink className="size-4" />
-              Open Grok
-            </a>
-            <p className="text-center text-xs text-muted-foreground">Waiting for authorization…</p>
-          </>
-        ) : (
-          <Button type="button" className="w-full" disabled={busy} onClick={() => void startConnection()}>
-            {busy ? <Loader2 className="size-4 animate-spin" /> : <GrokLogo className="size-4" />}
-            Connect Grok
-          </Button>
-        )}
+        <PanelBody
+          connected={connected}
+          flow={flow}
+          account={account}
+          busy={busy}
+          copied={copied}
+          onDisconnect={() => void disconnect()}
+          onCopy={() => void copyCode()}
+          onStart={() => void startConnection()}
+        />
       </div>
 
       {error ? <p role="alert" className="mt-3 text-xs leading-relaxed text-destructive">{error}</p> : null}
     </div>
+  );
+}
+
+function grokCopy(connected: boolean, flow: DeviceFlow | undefined) {
+  if (connected) {
+    return {
+      title: "SuperGrok connected",
+      description: "AutoPR can use the Grok models available through your xAI subscription.",
+    };
+  }
+  if (flow) {
+    return { title: "Finish in Grok", description: "Authorize the public Grok CLI device code in your browser." };
+  }
+  return { title: "Connect SuperGrok", description: "Use your SuperGrok subscription without creating an API key." };
+}
+
+function PanelBody({
+  connected,
+  flow,
+  account,
+  busy,
+  copied,
+  onDisconnect,
+  onCopy,
+  onStart,
+}: {
+  connected: boolean;
+  flow: DeviceFlow | undefined;
+  account: Extract<GrokStatus, { connected: true }> | undefined;
+  busy: boolean;
+  copied: boolean;
+  onDisconnect: () => void;
+  onCopy: () => void;
+  onStart: () => void;
+}) {
+  if (connected) return <ConnectedBody account={account} busy={busy} onDisconnect={onDisconnect} />;
+  if (flow) {
+    return (
+      <>
+        <div className="flex items-center justify-between gap-3 rounded-md bg-muted/50 px-3 py-2.5">
+          <code className="truncate font-mono text-base font-medium tracking-[0.14em]">{flow.userCode}</code>
+          <Button type="button" variant="ghost" size="icon" className="size-8" onClick={onCopy} aria-label={copied ? "Code copied" : "Copy code"}>
+            {copied ? <Check className="size-3.5" /> : <Copy className="size-3.5" />}
+          </Button>
+        </div>
+        <a href={flow.verificationUrl} target="connect-supergrok" rel="noreferrer" className={cn(buttonVariants(), "w-full")}>
+          <ExternalLink className="size-4" />
+          Open Grok
+        </a>
+        <p className="text-center text-xs text-muted-foreground">Waiting for authorization…</p>
+      </>
+    );
+  }
+  return (
+    <Button type="button" className="w-full" disabled={busy} onClick={onStart}>
+      {busy ? <Loader2 className="size-4 animate-spin" /> : <GrokLogo className="size-4" />}
+      Connect Grok
+    </Button>
+  );
+}
+
+function ConnectedBody({
+  account,
+  busy,
+  onDisconnect,
+}: {
+  account: Extract<GrokStatus, { connected: true }> | undefined;
+  busy: boolean;
+  onDisconnect: () => void;
+}) {
+  const identity = account?.email ?? account?.name ?? account?.subject;
+  return (
+    <>
+      {identity ? <p className="truncate text-sm text-foreground">{identity}</p> : null}
+      {account?.models.length ? (
+        <p className="text-xs text-muted-foreground">{account.models.length} Grok models available</p>
+      ) : null}
+      <Button type="button" variant="outline" className="w-full" disabled={busy} onClick={onDisconnect}>
+        {busy ? <Loader2 className="size-3.5 animate-spin" /> : <Unplug className="size-3.5" />}
+        Disconnect
+      </Button>
+    </>
   );
 }
 

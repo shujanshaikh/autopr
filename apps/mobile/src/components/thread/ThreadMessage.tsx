@@ -339,16 +339,45 @@ function ReasoningRow({ part, live }: { part: ReasoningPartView; live: boolean }
   );
 }
 
+function toolStatus(part: ToolPartView) {
+  if (part.failed) return "failed";
+  if (part.state === "approval-requested") return "awaiting approval";
+  return part.state === "output-denied" ? "denied" : "";
+}
+
+function ToolRowText({ part }: { part: ToolPartView }) {
+  const theme = useAppTheme();
+  const directory = part.path ? fileDirectoryLabel(part.path) : "";
+  const status = toolStatus(part);
+
+  return (
+    <>
+      {part.streaming ? (
+        <Shimmer style={[styles.workName, { color: theme.ink }]}>{part.label}</Shimmer>
+      ) : (
+        <Text numberOfLines={1} style={[styles.workName, { color: theme.ink }]}>{part.label}</Text>
+      )}
+      {part.summary ? (
+        <Text numberOfLines={1} style={[styles.workSummary, { color: theme.muted }]}>
+          {part.summary}
+        </Text>
+      ) : null}
+      {directory ? (
+        <Text numberOfLines={1} style={[styles.workPath, { color: theme.faint }]}>{directory}</Text>
+      ) : null}
+      {status ? (
+        <Text style={[styles.workStatus, { color: part.failed ? theme.danger : theme.faint }]}>
+          {status}
+        </Text>
+      ) : null}
+    </>
+  );
+}
+
 function ToolRow({ part }: { part: ToolPartView }) {
   const theme = useAppTheme();
   const [open, setOpen] = useState(false);
   const canExpand = Boolean(part.details);
-  const directory = part.path ? fileDirectoryLabel(part.path) : "";
-  const status = part.failed
-    ? "failed"
-    : part.state === "approval-requested"
-      ? "awaiting approval"
-      : part.state === "output-denied" ? "denied" : "";
 
   return (
     <View style={styles.workItem}>
@@ -360,24 +389,7 @@ function ToolRow({ part }: { part: ToolPartView }) {
         style={styles.workItemHeading}
       >
         {canExpand ? <Disclosure open={open} /> : <View style={styles.workChevronSpace} />}
-        {part.streaming ? (
-          <Shimmer style={[styles.workName, { color: theme.ink }]}>{part.label}</Shimmer>
-        ) : (
-          <Text numberOfLines={1} style={[styles.workName, { color: theme.ink }]}>{part.label}</Text>
-        )}
-        {part.summary ? (
-          <Text numberOfLines={1} style={[styles.workSummary, { color: theme.muted }]}>
-            {part.summary}
-          </Text>
-        ) : null}
-        {directory ? (
-          <Text numberOfLines={1} style={[styles.workPath, { color: theme.faint }]}>{directory}</Text>
-        ) : null}
-        {status ? (
-          <Text style={[styles.workStatus, { color: part.failed ? theme.danger : theme.faint }]}>
-            {status}
-          </Text>
-        ) : null}
+        <ToolRowText part={part} />
       </Pressable>
       {part.details && open ? (
         <View style={[styles.toolDetails, { backgroundColor: theme.code, borderColor: theme.codeLine }]}>
@@ -428,6 +440,75 @@ function ExploreRow({ parts }: { parts: ToolPartView[] }) {
   );
 }
 
+function useWorkDuration(live: boolean, startedAt: number | undefined, runDurationSeconds: number | undefined) {
+  const elapsedSeconds = useElapsedSeconds(live ? startedAt : undefined);
+  const [lastElapsedSeconds, setLastElapsedSeconds] = useState(elapsedSeconds);
+  if (elapsedSeconds !== undefined && elapsedSeconds !== lastElapsedSeconds) {
+    setLastElapsedSeconds(elapsedSeconds);
+  }
+  return live
+    ? elapsedSeconds
+    : runDurationSeconds ?? lastElapsedSeconds;
+}
+
+function workTitle(live: boolean, durationSeconds: number | undefined) {
+  const verb = live ? "Working" : "Worked";
+  return durationSeconds === undefined ? verb : `${verb} for ${formatRunDuration(durationSeconds)}`;
+}
+
+function WorkLogHeaderContent({
+  title,
+  live,
+  metrics,
+  expandable,
+  expanded,
+}: {
+  title: string;
+  live: boolean;
+  metrics: string[];
+  expandable: boolean;
+  expanded: boolean;
+}) {
+  const theme = useAppTheme();
+  return (
+    <>
+      {live
+        ? <Shimmer style={[styles.workTitle, { color: theme.muted }]}>{title}</Shimmer>
+        : <Text style={[styles.workTitle, { color: theme.muted }]}>{title}</Text>}
+      {metrics.map((metric) => (
+        <View key={metric} style={styles.workMetricGroup}>
+          <View style={[styles.workMetricDivider, { backgroundColor: theme.line }]} />
+          <Text style={[styles.workMetric, { color: theme.faint }]}>{metric}</Text>
+        </View>
+      ))}
+      {expandable ? <Disclosure open={expanded} /> : null}
+    </>
+  );
+}
+
+function WorkLogItems({ activities, live }: { activities: Activity[]; live: boolean }) {
+  const theme = useAppTheme();
+  return (
+    <View style={[styles.workItems, { borderLeftColor: theme.line }]}>
+      {keyed(activities, activityKey).map(({ item: activity, key }) => {
+        if (activity.kind === "reasoning") {
+          return (
+            <ReasoningRow
+              key={key}
+              live={live && activity === activities.at(-1)}
+              part={activity.part}
+            />
+          );
+        }
+        if (activity.kind === "explore") {
+          return <ExploreRow key={key} parts={activity.parts} />;
+        }
+        return <ToolRow key={key} part={activity.part} />;
+      })}
+    </View>
+  );
+}
+
 function WorkLog({
   parts,
   live,
@@ -439,42 +520,27 @@ function WorkLog({
   run: RunPresentation;
   startedAt?: number;
 }) {
-  const theme = useAppTheme();
   const activities = useMemo(() => toActivities(parts), [parts]);
   const [userExpanded, setUserExpanded] = useState<boolean>();
   const expanded = userExpanded ?? live;
-  const elapsedSeconds = useElapsedSeconds(live ? startedAt : undefined);
-  const [lastElapsedSeconds, setLastElapsedSeconds] = useState(elapsedSeconds);
-  if (elapsedSeconds !== undefined && elapsedSeconds !== lastElapsedSeconds) {
-    setLastElapsedSeconds(elapsedSeconds);
-  }
-  const durationSeconds = live
-    ? elapsedSeconds
-    : run.durationSeconds ?? lastElapsedSeconds;
+  const durationSeconds = useWorkDuration(live, startedAt, run.durationSeconds);
+  const expandable = activities.length > 0;
 
-  if (activities.length === 0 && durationSeconds === undefined && !live) return null;
+  if (!expandable && durationSeconds === undefined && !live) return null;
 
-  const title = durationSeconds === undefined
-    ? live ? "Working" : "Worked"
-    : `${live ? "Working" : "Worked"} for ${formatRunDuration(durationSeconds)}`;
   const headerContent = (
-    <>
-      {live
-        ? <Shimmer style={[styles.workTitle, { color: theme.muted }]}>{title}</Shimmer>
-        : <Text style={[styles.workTitle, { color: theme.muted }]}>{title}</Text>}
-      {run.metrics.map((metric) => (
-        <View key={metric} style={styles.workMetricGroup}>
-          <View style={[styles.workMetricDivider, { backgroundColor: theme.line }]} />
-          <Text style={[styles.workMetric, { color: theme.faint }]}>{metric}</Text>
-        </View>
-      ))}
-      {activities.length > 0 ? <Disclosure open={expanded} /> : null}
-    </>
+    <WorkLogHeaderContent
+      expandable={expandable}
+      expanded={expanded}
+      live={live}
+      metrics={run.metrics}
+      title={workTitle(live, durationSeconds)}
+    />
   );
 
   return (
     <View style={styles.workLog}>
-      {activities.length > 0 ? (
+      {expandable ? (
         <Pressable
           accessibilityRole="button"
           accessibilityState={{ expanded }}
@@ -486,25 +552,7 @@ function WorkLog({
       ) : (
         <View style={styles.workHeader}>{headerContent}</View>
       )}
-      {activities.length > 0 && expanded ? (
-        <View style={[styles.workItems, { borderLeftColor: theme.line }]}>
-          {keyed(activities, activityKey).map(({ item: activity, key }) => {
-            if (activity.kind === "reasoning") {
-              return (
-                <ReasoningRow
-                  key={key}
-                  live={live && activity === activities.at(-1)}
-                  part={activity.part}
-                />
-              );
-            }
-            if (activity.kind === "explore") {
-              return <ExploreRow key={key} parts={activity.parts} />;
-            }
-            return <ToolRow key={key} part={activity.part} />;
-          })}
-        </View>
-      ) : null}
+      {expandable && expanded ? <WorkLogItems activities={activities} live={live} /> : null}
     </View>
   );
 }
@@ -580,89 +628,115 @@ function RecordingCard({
   );
 }
 
-function ThreadMessageView({
+function messageContent(
+  parts: MessagePartView[],
+  metadata: ThreadDisplayMessage["metadata"],
+  updatedAt: ThreadDisplayMessage["updatedAt"],
+  createdAt: ThreadDisplayMessage["createdAt"],
+) {
+  const text = parts.filter((part) => part.kind === "text");
+  return {
+    textParts: text,
+    images: trustedImageParts(parts),
+    files: parts.filter((part) => part.kind === "file" && !part.mediaType.startsWith("image/")),
+    recordings: parts.filter((part) => part.kind === "recording"),
+    timestamp: timeLabel(updatedAt ?? createdAt),
+    assistantRun: runPresentation(metadata),
+    copyText: text.map((part) => part.kind === "text" ? part.text : "").join("\n\n"),
+  };
+}
+
+type MessageContent = ReturnType<typeof messageContent>;
+
+function UserMessage({ message, content }: { message: ThreadDisplayMessage; content: MessageContent }) {
+  const theme = useAppTheme();
+  const { textParts, images, files, timestamp, copyText } = content;
+
+  return (
+    <View style={styles.userMessage}>
+      <View style={[styles.userBubble, { backgroundColor: theme.accent }]}>
+        {keyed(textParts, (part) => part.kind === "text" ? part.text : part.kind).map(({ item: part, key }) => part.kind === "text"
+          ? <RichMessageText inverted key={`${message.messageId}:text:${key}`} onOpenLink={openExternalUrl} value={part.text} />
+          : null)}
+        {keyed(images, (part) => part.kind === "file" ? `${part.url}:${part.filename ?? ""}` : part.kind).map(({ item: part, key }) => part.kind === "file" ? (
+          <RemoteImage
+            accessibilityLabel={part.filename ?? "Attached image"}
+            key={`${message.messageId}:image:${key}`}
+            style={[styles.userImage, { backgroundColor: theme.surface }]}
+            url={part.url}
+          />
+        ) : null)}
+        {keyed(files, (part) => part.kind === "file" ? `${part.url}:${part.filename ?? ""}` : part.kind).map(({ item: part, key }) => part.kind === "file" ? (
+          <Pressable
+            accessibilityRole="link"
+            key={`${message.messageId}:file:${key}`}
+            onPress={() => void openExternalUrl(part.url)}
+            style={[styles.fileCard, { backgroundColor: theme.surface, borderColor: theme.line }]}
+          >
+            <FileText color={theme.muted} size={17} />
+            <Text numberOfLines={1} style={[styles.fileName, { color: theme.ink }]}>
+              {part.filename ?? part.mediaType}
+            </Text>
+            <ExternalLink color={theme.faint} size={14} />
+          </Pressable>
+        ) : null)}
+      </View>
+      <View style={styles.messageMeta}>
+        {isAutopilotWakeMetadata(message.metadata) ? (
+          <Text style={[styles.timestamp, { color: theme.faint }]}>Sent automatically by Autopr autopilot</Text>
+        ) : null}
+        {timestamp ? <Text style={[styles.timestamp, { color: theme.faint }]}>{timestamp}</Text> : null}
+        {copyText ? (
+          <Pressable accessibilityLabel="Copy message" onPress={() => void Clipboard.setStringAsync(copyText)} style={styles.copyButton}>
+            <Copy color={theme.faint} size={13} />
+          </Pressable>
+        ) : null}
+      </View>
+    </View>
+  );
+}
+
+function AssistantMeta({ timestamp, copyText }: { timestamp: string; copyText: string }) {
+  const theme = useAppTheme();
+  return (
+    <View style={[styles.messageMeta, styles.assistantMeta]}>
+      {copyText ? (
+        <Pressable accessibilityLabel="Copy response" onPress={() => void Clipboard.setStringAsync(copyText)} style={styles.copyButton}>
+          <Copy color={theme.faint} size={13} />
+        </Pressable>
+      ) : null}
+      {timestamp ? <Text style={[styles.timestamp, { color: theme.faint }]}>{timestamp}</Text> : null}
+    </View>
+  );
+}
+
+function AssistantMessage({
   message,
-  isLast,
-  isLive,
+  parts,
+  content,
+  live,
   runStartedAt,
   projectId,
   threadId,
 }: {
   message: ThreadDisplayMessage;
-  isLast: boolean;
-  isLive: boolean;
+  parts: MessagePartView[];
+  content: MessageContent;
+  live: boolean;
   runStartedAt?: number;
   projectId: string;
   threadId: string;
 }) {
   const theme = useAppTheme();
-  const parts = useMemo(() => messageParts(message.parts), [message.parts]);
-  const isUser = message.role === "user";
-  const { textParts, images, files, recordings, timestamp, assistantRun, copyText } = useMemo(() => {
-    const text = parts.filter((part) => part.kind === "text");
-    return {
-      textParts: text,
-      images: trustedImageParts(parts),
-      files: parts.filter((part) => part.kind === "file" && !part.mediaType.startsWith("image/")),
-      recordings: parts.filter((part) => part.kind === "recording"),
-      timestamp: timeLabel(message.updatedAt ?? message.createdAt),
-      assistantRun: runPresentation(message.metadata),
-      copyText: text.map((part) => part.kind === "text" ? part.text : "").join("\n\n"),
-    };
-  }, [message.createdAt, message.metadata, message.updatedAt, parts]);
-
-  if (isUser) {
-    return (
-      <View style={styles.userMessage}>
-        <View style={[styles.userBubble, { backgroundColor: theme.accent }]}>
-          {keyed(textParts, (part) => part.kind === "text" ? part.text : part.kind).map(({ item: part, key }) => part.kind === "text"
-            ? <RichMessageText inverted key={`${message.messageId}:text:${key}`} onOpenLink={openExternalUrl} value={part.text} />
-            : null)}
-          {keyed(images, (part) => part.kind === "file" ? `${part.url}:${part.filename ?? ""}` : part.kind).map(({ item: part, key }) => part.kind === "file" ? (
-            <RemoteImage
-              accessibilityLabel={part.filename ?? "Attached image"}
-              key={`${message.messageId}:image:${key}`}
-              style={[styles.userImage, { backgroundColor: theme.surface }]}
-              url={part.url}
-            />
-          ) : null)}
-          {keyed(files, (part) => part.kind === "file" ? `${part.url}:${part.filename ?? ""}` : part.kind).map(({ item: part, key }) => part.kind === "file" ? (
-            <Pressable
-              accessibilityRole="link"
-              key={`${message.messageId}:file:${key}`}
-              onPress={() => void openExternalUrl(part.url)}
-              style={[styles.fileCard, { backgroundColor: theme.surface, borderColor: theme.line }]}
-            >
-              <FileText color={theme.muted} size={17} />
-              <Text numberOfLines={1} style={[styles.fileName, { color: theme.ink }]}>
-                {part.filename ?? part.mediaType}
-              </Text>
-              <ExternalLink color={theme.faint} size={14} />
-            </Pressable>
-          ) : null)}
-        </View>
-        <View style={styles.messageMeta}>
-          {isAutopilotWakeMetadata(message.metadata) ? (
-            <Text style={[styles.timestamp, { color: theme.faint }]}>Sent automatically by Autopr autopilot</Text>
-          ) : null}
-          {timestamp ? <Text style={[styles.timestamp, { color: theme.faint }]}>{timestamp}</Text> : null}
-          {copyText ? (
-            <Pressable accessibilityLabel="Copy message" onPress={() => void Clipboard.setStringAsync(copyText)} style={styles.copyButton}>
-              <Copy color={theme.faint} size={13} />
-            </Pressable>
-          ) : null}
-        </View>
-      </View>
-    );
-  }
+  const { textParts, images, files, recordings, timestamp, assistantRun, copyText } = content;
 
   return (
     <View style={styles.assistantMessage}>
       <WorkLog
         run={assistantRun}
         parts={parts}
-        live={isLast && isLive}
-        startedAt={isLast && isLive ? runStartedAt : undefined}
+        live={live}
+        startedAt={live ? runStartedAt : undefined}
       />
       {keyed(textParts, (part) => part.kind === "text" ? part.text : part.kind).map(({ item: part, key }) => part.kind === "text"
         ? <RichMessageText key={`${message.messageId}:text:${key}`} value={part.text} />
@@ -697,17 +771,44 @@ function ThreadMessageView({
           threadId={threadId}
         />
       ) : null)}
-      {(timestamp || copyText) && !(isLast && isLive) ? (
-        <View style={[styles.messageMeta, styles.assistantMeta]}>
-          {copyText ? (
-            <Pressable accessibilityLabel="Copy response" onPress={() => void Clipboard.setStringAsync(copyText)} style={styles.copyButton}>
-              <Copy color={theme.faint} size={13} />
-            </Pressable>
-          ) : null}
-          {timestamp ? <Text style={[styles.timestamp, { color: theme.faint }]}>{timestamp}</Text> : null}
-        </View>
-      ) : null}
+      {(timestamp || copyText) && !live ? <AssistantMeta copyText={copyText} timestamp={timestamp} /> : null}
     </View>
+  );
+}
+
+function ThreadMessageView({
+  message,
+  isLast,
+  isLive,
+  runStartedAt,
+  projectId,
+  threadId,
+}: {
+  message: ThreadDisplayMessage;
+  isLast: boolean;
+  isLive: boolean;
+  runStartedAt?: number;
+  projectId: string;
+  threadId: string;
+}) {
+  const parts = useMemo(() => messageParts(message.parts), [message.parts]);
+  const content = useMemo(
+    () => messageContent(parts, message.metadata, message.updatedAt, message.createdAt),
+    [message.createdAt, message.metadata, message.updatedAt, parts],
+  );
+
+  if (message.role === "user") return <UserMessage content={content} message={message} />;
+
+  return (
+    <AssistantMessage
+      content={content}
+      live={isLast && isLive}
+      message={message}
+      parts={parts}
+      projectId={projectId}
+      runStartedAt={runStartedAt}
+      threadId={threadId}
+    />
   );
 }
 

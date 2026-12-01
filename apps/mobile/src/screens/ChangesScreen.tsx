@@ -13,7 +13,16 @@ import {
   MessageSquarePlus,
   WrapText,
 } from "lucide-react-native";
-import { memo, useCallback, useEffect, useLayoutEffect, useMemo, useState } from "react";
+import {
+  memo,
+  useCallback,
+  useEffect,
+  useLayoutEffect,
+  useMemo,
+  useState,
+  type Dispatch,
+  type SetStateAction,
+} from "react";
 import { FlatList, Platform, Pressable, ScrollView, StyleSheet, Text, View } from "react-native";
 
 import { EmptyState, ErrorNotice, LoadingState, PrimaryButton } from "../components/ui";
@@ -96,6 +105,48 @@ const HunkRow = memo(function HunkRow({ line, wrapped }: { line: DiffLine; wrapp
   );
 });
 
+type Theme = ReturnType<typeof useAppTheme>;
+
+function diffRowTone(type: DiffLine["type"], selected: boolean, theme: Theme) {
+  if (type === "add") {
+    return {
+      backgroundColor: selected ? theme.accentSoft : theme.addSoft,
+      textColor: theme.codeInk,
+      highlight: theme.add,
+      markerColor: theme.add,
+      marker: "+",
+    };
+  }
+  if (type === "delete") {
+    return {
+      backgroundColor: selected ? theme.accentSoft : theme.deleteSoft,
+      textColor: theme.codeInk,
+      highlight: theme.delete,
+      markerColor: theme.delete,
+      marker: "−",
+    };
+  }
+  return {
+    backgroundColor: selected ? theme.accentSoft : theme.code,
+    textColor: theme.codeMuted,
+    highlight: theme.delete,
+    markerColor: theme.codeMuted,
+    marker: " ",
+  };
+}
+
+function diffCodeContent(content: string, segments: DiffSegment[] | undefined, highlight: string) {
+  if (!segments) return visibleWhitespace(content || " ", true);
+  return segments.map((segment, index) => (
+    <Text
+      key={`${index}:${segment.text.length}`}
+      style={segment.highlight ? { backgroundColor: `${highlight}33` } : undefined}
+    >
+      {visibleWhitespace(segment.text, index === 0)}
+    </Text>
+  ));
+}
+
 const DiffRow = memo(function DiffRow({
   line,
   segments,
@@ -110,47 +161,31 @@ const DiffRow = memo(function DiffRow({
   onSelect: (line: DiffLine) => void;
 }) {
   const theme = useAppTheme();
-  const isAdd = line.type === "add";
-  const isDelete = line.type === "delete";
-  const backgroundColor = selected
-    ? theme.accentSoft
-    : isAdd ? theme.addSoft : isDelete ? theme.deleteSoft : theme.code;
-  const textColor = isAdd || isDelete ? theme.codeInk : theme.codeMuted;
-  const highlight = isAdd ? theme.add : theme.delete;
-  const content = line.content || " ";
+  const tone = diffRowTone(line.type, selected, theme);
 
   return (
     <Pressable
       onPress={() => onSelect(line)}
-      style={[styles.diffRow, wrapped && styles.diffRowWrapped, { backgroundColor }]}
+      style={[styles.diffRow, wrapped && styles.diffRowWrapped, { backgroundColor: tone.backgroundColor }]}
     >
       <ChangeBar type={line.type} />
       <Text style={[styles.lineNumber, { color: theme.codeMuted }]}>{line.oldLine ?? ""}</Text>
       <Text style={[styles.lineNumber, { color: theme.codeMuted }]}>{line.newLine ?? ""}</Text>
-      <Text style={[styles.marker, { color: isAdd ? theme.add : isDelete ? theme.delete : theme.codeMuted }]}>
-        {isAdd ? "+" : isDelete ? "−" : " "}
+      <Text style={[styles.marker, { color: tone.markerColor }]}>
+        {tone.marker}
       </Text>
       <Text
         numberOfLines={wrapped ? undefined : 1}
         selectable
-        style={[styles.code, { color: textColor }]}
+        style={[styles.code, { color: tone.textColor }]}
       >
-        {segments
-          ? segments.map((segment, index) => (
-            <Text
-              key={`${index}:${segment.text.length}`}
-              style={segment.highlight ? { backgroundColor: `${highlight}33` } : undefined}
-            >
-              {visibleWhitespace(segment.text, index === 0)}
-            </Text>
-          ))
-          : visibleWhitespace(content, true)}
+        {diffCodeContent(line.content, segments, tone.highlight)}
       </Text>
     </Pressable>
   );
 });
 
-function statusTone(status: ThreadDiffEntry["status"], theme: ReturnType<typeof useAppTheme>) {
+function statusTone(status: ThreadDiffEntry["status"], theme: Theme) {
   if (status === "added") return theme.add;
   if (status === "deleted") return theme.delete;
   return theme.warning;
@@ -283,6 +318,115 @@ function FileReview({
   );
 }
 
+function ReviewSummary({
+  entries,
+  viewed,
+  collapsedCount,
+  wrapped,
+  onReplaceViewed,
+  setCollapsed,
+  onToggleWrap,
+}: {
+  entries: ThreadDiffEntry[];
+  viewed: ReadonlySet<string>;
+  collapsedCount: number;
+  wrapped: boolean;
+  onReplaceViewed: (next: Set<string>) => void;
+  setCollapsed: Dispatch<SetStateAction<Set<string>>>;
+  onToggleWrap: () => void;
+}) {
+  const theme = useAppTheme();
+  const viewedCount = entries.filter((entry) => viewed.has(entry.id)).length;
+  const progress = entries.length > 0 ? viewedCount / entries.length : 0;
+  const allViewed = entries.length > 0 && viewedCount >= entries.length;
+
+  return (
+    <View style={[styles.reviewSummary, { backgroundColor: theme.surface, borderBottomColor: theme.line }]}>
+      <View style={styles.summaryTop}>
+        <View style={[styles.progressTrack, { backgroundColor: theme.surfaceSoft }]}>
+          <View style={[styles.progressFill, { backgroundColor: theme.accentOn, width: `${progress * 100}%` }]} />
+        </View>
+        <Text style={[styles.summaryMeta, { color: theme.muted }]}>
+          {viewedCount}/{entries.length} viewed
+        </Text>
+      </View>
+      <View style={styles.summaryActions}>
+        <Pressable
+          accessibilityRole="button"
+          onPress={() => {
+            const next = allViewed ? new Set<string>() : new Set(entries.map((entry) => entry.id));
+            onReplaceViewed(next);
+          }}
+          style={[styles.summaryButton, { backgroundColor: theme.surfaceSoft }]}
+        >
+          <CheckCheck color={theme.muted} size={14} />
+          <Text style={[styles.summaryButtonText, { color: theme.muted }]}>
+            {allViewed ? "Unview all" : "View all"}
+          </Text>
+        </Pressable>
+        <Pressable
+          accessibilityRole="button"
+          onPress={() => setCollapsed((current) =>
+            current.size >= entries.length
+              ? new Set()
+              : new Set(entries.map((entry) => entry.id)))}
+          style={[styles.summaryButton, { backgroundColor: theme.surfaceSoft }]}
+        >
+          <ChevronDown color={theme.muted} size={14} />
+          <Text style={[styles.summaryButtonText, { color: theme.muted }]}>
+            {collapsedCount >= entries.length ? "Expand all" : "Collapse all"}
+          </Text>
+        </Pressable>
+        <Pressable
+          accessibilityRole="button"
+          onPress={() => void Clipboard.setStringAsync(entries.map((entry) => entry.file).join("\n"))}
+          style={[styles.summaryButton, { backgroundColor: theme.surfaceSoft }]}
+        >
+          <Copy color={theme.muted} size={14} />
+          <Text style={[styles.summaryButtonText, { color: theme.muted }]}>Copy files</Text>
+        </Pressable>
+        <Pressable
+          accessibilityRole="button"
+          accessibilityState={{ selected: wrapped }}
+          onPress={onToggleWrap}
+          style={[
+            styles.summaryButton,
+            { backgroundColor: wrapped ? theme.accentSoft : theme.surfaceSoft },
+          ]}
+        >
+          <WrapText color={wrapped ? theme.accentOn : theme.muted} size={14} />
+          <Text style={[styles.summaryButtonText, { color: wrapped ? theme.ink : theme.muted }]}>Wrap</Text>
+        </Pressable>
+      </View>
+    </View>
+  );
+}
+
+function SelectionBar({ selection, onAsk }: { selection: Selection; onAsk: () => void }) {
+  const theme = useAppTheme();
+  return (
+    <View style={[styles.selectionBar, { backgroundColor: theme.surfaceRaised, borderTopColor: theme.line }]}>
+      <View style={styles.selectionCopy}>
+        <Text numberOfLines={1} style={[styles.selectionTitle, { color: theme.ink }]}>
+          {pathBasename(selection.entry.file)}
+          <Text style={{ color: theme.faint }}>
+            {`  ${selection.line.newLine ?? selection.line.oldLine}`}
+          </Text>
+        </Text>
+        <Text numberOfLines={1} style={[styles.selectionMeta, { color: theme.muted }]}>
+          {selection.line.content.trim() || "Blank line"}
+        </Text>
+      </View>
+      <PrimaryButton
+        compact
+        icon={MessageSquarePlus}
+        label="Ask agent"
+        onPress={onAsk}
+      />
+    </View>
+  );
+}
+
 export function ChangesScreen({ navigation, route }: Props) {
   const { projectId, threadId } = route.params;
   const theme = useAppTheme();
@@ -381,79 +525,32 @@ export function ChangesScreen({ navigation, route }: Props) {
     navigation.popTo("Thread", { projectId, threadId, reviewDraft: context }, { merge: true });
   };
 
+  const replaceViewed = (next: Set<string>) => {
+    setViewed(next);
+    saveViewed(next);
+  };
+
+  const toggleWrap = () => {
+    const next = !wrapped;
+    setWrapped(next);
+    runtime.runFork(Preferences.use((preferences) => preferences.setDiffWrap(next)).pipe(Effect.ignore));
+  };
+
   if (loading) return <LoadingState label="Preparing review…" />;
   if (!project || !thread) return <ErrorNotice message="This conversation was not found." />;
-
-  const viewedCount = entries.filter((entry) => viewed.has(entry.id)).length;
-  const progress = entries.length > 0 ? viewedCount / entries.length : 0;
-  const allViewed = entries.length > 0 && viewedCount >= entries.length;
 
   return (
     <View style={[styles.screen, { backgroundColor: theme.screen }]}>
       {entries.length > 0 ? (
-        <View style={[styles.reviewSummary, { backgroundColor: theme.surface, borderBottomColor: theme.line }]}>
-          <View style={styles.summaryTop}>
-            <View style={[styles.progressTrack, { backgroundColor: theme.surfaceSoft }]}>
-              <View style={[styles.progressFill, { backgroundColor: theme.accentOn, width: `${progress * 100}%` }]} />
-            </View>
-            <Text style={[styles.summaryMeta, { color: theme.muted }]}>
-              {viewedCount}/{entries.length} viewed
-            </Text>
-          </View>
-          <View style={styles.summaryActions}>
-            <Pressable
-              accessibilityRole="button"
-              onPress={() => {
-                const next = allViewed ? new Set<string>() : new Set(entries.map((entry) => entry.id));
-                setViewed(next);
-                saveViewed(next);
-              }}
-              style={[styles.summaryButton, { backgroundColor: theme.surfaceSoft }]}
-            >
-              <CheckCheck color={theme.muted} size={14} />
-              <Text style={[styles.summaryButtonText, { color: theme.muted }]}>
-                {allViewed ? "Unview all" : "View all"}
-              </Text>
-            </Pressable>
-            <Pressable
-              accessibilityRole="button"
-              onPress={() => setCollapsed((current) =>
-                current.size >= entries.length
-                  ? new Set()
-                  : new Set(entries.map((entry) => entry.id)))}
-              style={[styles.summaryButton, { backgroundColor: theme.surfaceSoft }]}
-            >
-              <ChevronDown color={theme.muted} size={14} />
-              <Text style={[styles.summaryButtonText, { color: theme.muted }]}>
-                {collapsed.size >= entries.length ? "Expand all" : "Collapse all"}
-              </Text>
-            </Pressable>
-            <Pressable
-              accessibilityRole="button"
-              onPress={() => void Clipboard.setStringAsync(entries.map((entry) => entry.file).join("\n"))}
-              style={[styles.summaryButton, { backgroundColor: theme.surfaceSoft }]}
-            >
-              <Copy color={theme.muted} size={14} />
-              <Text style={[styles.summaryButtonText, { color: theme.muted }]}>Copy files</Text>
-            </Pressable>
-            <Pressable
-              accessibilityRole="button"
-              accessibilityState={{ selected: wrapped }}
-              onPress={() => {
-                const next = !wrapped;
-                setWrapped(next);
-                runtime.runFork(Preferences.use((preferences) => preferences.setDiffWrap(next)).pipe(Effect.ignore));
-              }}
-              style={[
-                styles.summaryButton,
-                { backgroundColor: wrapped ? theme.accentSoft : theme.surfaceSoft },
-              ]}
-            >
-              <WrapText color={wrapped ? theme.accentOn : theme.muted} size={14} />
-              <Text style={[styles.summaryButtonText, { color: wrapped ? theme.ink : theme.muted }]}>Wrap</Text>
-            </Pressable>
-          </View>
-        </View>
+        <ReviewSummary
+          collapsedCount={collapsed.size}
+          entries={entries}
+          onReplaceViewed={replaceViewed}
+          onToggleWrap={toggleWrap}
+          setCollapsed={setCollapsed}
+          viewed={viewed}
+          wrapped={wrapped}
+        />
       ) : null}
 
       {hydrationError ? <View style={styles.error}><ErrorNotice message={hydrationError} /></View> : null}
@@ -476,27 +573,7 @@ export function ChangesScreen({ navigation, route }: Props) {
         />
       )}
 
-      {selection ? (
-        <View style={[styles.selectionBar, { backgroundColor: theme.surfaceRaised, borderTopColor: theme.line }]}>
-          <View style={styles.selectionCopy}>
-            <Text numberOfLines={1} style={[styles.selectionTitle, { color: theme.ink }]}>
-              {pathBasename(selection.entry.file)}
-              <Text style={{ color: theme.faint }}>
-                {`  ${selection.line.newLine ?? selection.line.oldLine}`}
-              </Text>
-            </Text>
-            <Text numberOfLines={1} style={[styles.selectionMeta, { color: theme.muted }]}>
-              {selection.line.content.trim() || "Blank line"}
-            </Text>
-          </View>
-          <PrimaryButton
-            compact
-            icon={MessageSquarePlus}
-            label="Ask agent"
-            onPress={askAboutSelection}
-          />
-        </View>
-      ) : null}
+      {selection ? <SelectionBar onAsk={askAboutSelection} selection={selection} /> : null}
     </View>
   );
 }

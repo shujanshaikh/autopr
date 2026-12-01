@@ -42,6 +42,17 @@ const rowIcons = {
   pull: CircleArrowDown,
 } as const;
 
+type ThreadGit = ReturnType<typeof useThreadGit>;
+
+function overviewRows(status: ThreadGit["status"]): GitOverviewRow[] {
+  return [
+    "commit",
+    "push",
+    "pr",
+    ...((status?.behindCount ?? 0) > 0 ? ["pull" as const] : []),
+  ];
+}
+
 export function GitActionsScreen({ navigation, route }: Props) {
   const { projectId, threadId } = route.params;
   const theme = useAppTheme();
@@ -136,14 +147,7 @@ export function GitActionsScreen({ navigation, route }: Props) {
 
   if (git.isLoading && !status) return <LoadingState label="Checking Git status…" />;
 
-  const rows: GitOverviewRow[] = [
-    "commit",
-    "push",
-    "pr",
-    ...((status?.behindCount ?? 0) > 0 ? ["pull" as const] : []),
-  ];
-  const showProgress = latestOperation
-    && (latestOperation.status === "running" || latestOperation.status === "failed");
+  const rows = overviewRows(status);
 
   return (
     <SafeAreaView edges={["bottom"]} style={[styles.screen, { backgroundColor: theme.screen }]}>
@@ -156,27 +160,18 @@ export function GitActionsScreen({ navigation, route }: Props) {
         {actionError ? <ErrorNotice message={actionError} /> : null}
 
         <SheetCard>
-          {rows.map((row, index) => {
-            const action = rowAction(row, resolution);
-            const availability = resolution.actions[action];
-            const pending = pendingRow === row;
-            const rowBlocked = Boolean(blockedReason) && action !== "view_pr";
-            return (
-              <SheetRow
-                disabled={rowBlocked || !availability.enabled || Boolean(pendingRow)}
-                first={index === 0}
-                icon={rowIcons[row]}
-                key={row}
-                onPress={() => void pressRow(row)}
-                subtitle={pending
-                  ? "Working…"
-                  : rowBlocked
-                    ? blockedReason
-                    : availability.reason ?? rowDetail(row, status)}
-                title={rowLabel(row, resolution)}
-              />
-            );
-          })}
+          {rows.map((row, index) => (
+            <GitActionRow
+              blockedReason={blockedReason}
+              first={index === 0}
+              key={row}
+              onPress={pressRow}
+              pendingRow={pendingRow}
+              resolution={resolution}
+              row={row}
+              status={status}
+            />
+          ))}
           <SheetRow
             icon={MessageSquareText}
             onPress={() => navigation.replace("Changes", {
@@ -189,42 +184,104 @@ export function GitActionsScreen({ navigation, route }: Props) {
           />
         </SheetCard>
 
-        {showProgress && latestOperation ? (
-          <View style={styles.progressSection}>
-            <SheetSectionTitle>
-              {latestOperation.status === "failed" ? "Failed operation" : "In progress"}
-            </SheetSectionTitle>
-            <View style={[styles.progressCard, { backgroundColor: theme.surface, borderColor: theme.line }]}>
-              <GitOperationProgress
-                operation={latestOperation}
-                retrying={pendingRow !== null}
-                onRetry={() => void retryOperation()}
-              />
-            </View>
-          </View>
-        ) : null}
+        <OperationProgressSection
+          latestOperation={latestOperation}
+          onRetry={() => void retryOperation()}
+          retrying={pendingRow !== null}
+        />
 
-        {status ? (
-          <View style={styles.metaSection}>
-            <SheetMetaCard label="Base branch" value={status.baseBranch} />
-            {status.pullRequest ? (
-              <Pressable
-                accessibilityRole="link"
-                onPress={() => void openExternalUrl(status.pullRequest?.url ?? "")}
-              >
-                <SheetMetaCard
-                  label={`Pull request · ${status.pullRequest.state}`}
-                  value={`#${status.pullRequest.number} ${status.pullRequest.title}`}
-                />
-              </Pressable>
-            ) : null}
-            {status.remoteError ? (
-              <SheetMetaCard label="Remote" tone="warning" value={status.remoteError.message} />
-            ) : null}
-          </View>
-        ) : null}
+        <GitMetaSection status={status} />
       </ScrollView>
     </SafeAreaView>
+  );
+}
+
+function GitActionRow({
+  blockedReason,
+  first,
+  onPress,
+  pendingRow,
+  resolution,
+  row,
+  status,
+}: {
+  blockedReason: ThreadGit["blockedReason"];
+  first: boolean;
+  onPress: (row: GitOverviewRow) => Promise<void>;
+  pendingRow: GitOverviewRow | null;
+  resolution: ThreadGit["resolution"];
+  row: GitOverviewRow;
+  status: ThreadGit["status"];
+}) {
+  const action = rowAction(row, resolution);
+  const availability = resolution.actions[action];
+  const pending = pendingRow === row;
+  const rowBlocked = Boolean(blockedReason) && action !== "view_pr";
+  return (
+    <SheetRow
+      disabled={rowBlocked || !availability.enabled || Boolean(pendingRow)}
+      first={first}
+      icon={rowIcons[row]}
+      onPress={() => void onPress(row)}
+      subtitle={pending
+        ? "Working…"
+        : rowBlocked
+          ? blockedReason
+          : availability.reason ?? rowDetail(row, status)}
+      title={rowLabel(row, resolution)}
+    />
+  );
+}
+
+function OperationProgressSection({
+  latestOperation,
+  onRetry,
+  retrying,
+}: {
+  latestOperation: ThreadGit["latestOperation"];
+  onRetry: () => void;
+  retrying: boolean;
+}) {
+  const theme = useAppTheme();
+  const showProgress = latestOperation
+    && (latestOperation.status === "running" || latestOperation.status === "failed");
+  if (!showProgress || !latestOperation) return null;
+  return (
+    <View style={styles.progressSection}>
+      <SheetSectionTitle>
+        {latestOperation.status === "failed" ? "Failed operation" : "In progress"}
+      </SheetSectionTitle>
+      <View style={[styles.progressCard, { backgroundColor: theme.surface, borderColor: theme.line }]}>
+        <GitOperationProgress
+          operation={latestOperation}
+          retrying={retrying}
+          onRetry={onRetry}
+        />
+      </View>
+    </View>
+  );
+}
+
+function GitMetaSection({ status }: { status: ThreadGit["status"] }) {
+  if (!status) return null;
+  return (
+    <View style={styles.metaSection}>
+      <SheetMetaCard label="Base branch" value={status.baseBranch} />
+      {status.pullRequest ? (
+        <Pressable
+          accessibilityRole="link"
+          onPress={() => void openExternalUrl(status.pullRequest?.url ?? "")}
+        >
+          <SheetMetaCard
+            label={`Pull request · ${status.pullRequest.state}`}
+            value={`#${status.pullRequest.number} ${status.pullRequest.title}`}
+          />
+        </Pressable>
+      ) : null}
+      {status.remoteError ? (
+        <SheetMetaCard label="Remote" tone="warning" value={status.remoteError.message} />
+      ) : null}
+    </View>
   );
 }
 

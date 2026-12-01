@@ -9,29 +9,15 @@ import { Image } from "expo-image";
 import * as ImagePicker from "expo-image-picker";
 import { useConvex, useMutation, useQuery } from "convex/react";
 import { Cause, Effect, Exit, Option, Schema, Stream, type Fiber } from "effect";
-import {
-  ArrowDown,
-  FileDiff,
-  MoreHorizontal,
-  Pencil,
-  RefreshCw,
-  Settings2,
-  TerminalSquare,
-  Video,
-  X,
-} from "lucide-react-native";
+import { FileDiff, MoreHorizontal, X } from "lucide-react-native";
 import { memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import {
   AppState,
   FlatList,
   InteractionManager,
-  KeyboardAvoidingView,
-  Modal,
-  Platform,
   Pressable,
   StyleSheet,
   Text,
-  TextInput,
   View,
 } from "react-native";
 
@@ -44,10 +30,9 @@ import { KeyboardAvoidingScreen } from "../components/KeyboardAvoidingScreen";
 import { GitHubIcon } from "../components/GitHubIcon";
 import { GitMenu } from "../components/git/GitMenu";
 import { GlassSurface } from "../components/GlassSurface";
-import { SheetCard, SheetRow } from "../components/SheetList";
 import type { MenuAnchor } from "../components/MenuSheet";
 import { ModelMenu, ReasoningMenu } from "../components/ModelMenu";
-import { AgentWorkingIndicator, ThreadMessage } from "../components/thread/ThreadMessage";
+import { ThreadMessage } from "../components/thread/ThreadMessage";
 import { useAppTheme } from "../hooks/useAppTheme";
 import { useThreadData } from "../hooks/useThreadData";
 import { useThreadGitStatus } from "../hooks/useThreadGit";
@@ -61,6 +46,7 @@ import {
   threadTitleRetryDelayMs,
 } from "@autopr/shared/thread-title";
 import {
+  type CodexReasoningEffort,
   DEFAULT_CODEX_REASONING_EFFORT,
   formatCodexModelLabel,
   formatReasoningEffort,
@@ -69,6 +55,13 @@ import { newId } from "../lib/newId";
 import { useAppRuntime } from "../runtime";
 import { ThreadStorage } from "../storage/ThreadStorage";
 import type { RootStackParamList } from "../types";
+import {
+  ConversationToolsModal,
+  GitOperationBanner,
+  MessageFeed,
+  RenameConversationModal,
+  ThreadErrorBanner,
+} from "./ThreadScreenParts";
 
 type Props = NativeStackScreenProps<RootStackParamList, "Thread">;
 
@@ -136,20 +129,127 @@ const ComposerAttachmentItem = memo(function ComposerAttachmentItem({
   );
 });
 
+type Thread = ReturnType<typeof useThreadData>["thread"];
+
+function initialSubmitPendingFor(messageCount: number, params: Props["route"]["params"]) {
+  return messageCount === 0 && Boolean(params.initialPrompt || params.initialFiles?.length);
+}
+
+function gitStatusEnabled(thread: Thread, initialSubmitPending: boolean) {
+  return Boolean(
+    thread?.sandboxRuntimeStatus === "started"
+    && !thread.isLive
+    && !initialSubmitPending
+  );
+}
+
+function threadModelPreference(thread: Thread) {
+  return thread?.agentModel ? {
+    modelId: thread.agentModel,
+    provider: thread.agentProvider ?? "openai-codex",
+    reasoningEffort: thread.agentReasoningEffort,
+  } : undefined;
+}
+
+function titleAttemptFor(titleGeneration: { threadId: string; attempt: number }, threadId: string) {
+  return titleGeneration.threadId === threadId
+    ? titleGeneration.attempt
+    : 0;
+}
+
+function agentActivity({
+  thread,
+  sending,
+  stopping,
+  streamStatus,
+  pendingRunStartedAt,
+  completedStreamRunId,
+  stoppedRunIds,
+  activeStreamRunId,
+  lastRole,
+}: {
+  thread: Thread;
+  sending: boolean;
+  stopping: boolean;
+  streamStatus: AgentStreamStatus;
+  pendingRunStartedAt: number | null;
+  completedStreamRunId: string | null;
+  stoppedRunIds: Set<string> | null;
+  activeStreamRunId: string | null;
+  lastRole: string | undefined;
+}) {
+  const currentRunCompletedLocally = Boolean(
+    thread?.currentRunId
+    && completedStreamRunId === thread.currentRunId,
+  );
+  const currentRunStoppedLocally = Boolean(
+    thread?.currentRunId
+    && stoppedRunIds?.has(thread.currentRunId),
+  );
+  const agentWorking = Boolean(
+    !stopping
+    && (
+      (sending && pendingRunStartedAt !== null)
+      || streamStatus !== "idle"
+      || (thread?.isLive && !currentRunCompletedLocally && !currentRunStoppedLocally)
+    ),
+  );
+  const running = Boolean(thread?.isLive || sending || stopping || streamStatus !== "idle");
+  const activeRunId = thread?.currentRunId ?? activeStreamRunId;
+  const canStop = Boolean(activeRunId && agentWorking);
+  const awaitingAssistant = agentWorking && lastRole !== "assistant";
+  return { agentWorking, running, canStop, awaitingAssistant };
+}
+
+function composerState({
+  modelConnected,
+  hasMessages,
+  prompt,
+  attachmentCount,
+  demoSaving,
+  running,
+  canStop,
+  stopping,
+  reasoningEffort,
+  hasReasoningOptions,
+  openReasoningMenu,
+}: {
+  modelConnected: boolean | undefined;
+  hasMessages: boolean;
+  prompt: string;
+  attachmentCount: number;
+  demoSaving: boolean;
+  running: boolean;
+  canStop: boolean;
+  stopping: boolean;
+  reasoningEffort: CodexReasoningEffort | undefined;
+  hasReasoningOptions: boolean;
+  openReasoningMenu: (anchor: MenuAnchor) => void;
+}) {
+  const canChat = Boolean(modelConnected);
+  const placeholder = canChat
+    ? hasMessages ? "Add a follow-up…" : "Describe a task…"
+    : modelConnected === false ? "Connect the model provider in Settings" : "Workspace unavailable";
+  const hasComposerContent = Boolean(prompt.trim()) || attachmentCount > 0;
+  return {
+    canChat,
+    placeholder,
+    canSend: hasComposerContent && canChat && !demoSaving && !running,
+    showStop: canStop || stopping,
+    reasoningLabel: reasoningEffort ? formatReasoningEffort(reasoningEffort) : "Default",
+    onPressReasoning: hasReasoningOptions ? openReasoningMenu : undefined,
+    selectedEffort: reasoningEffort ?? DEFAULT_CODEX_REASONING_EFFORT,
+  };
+}
+
 export function ThreadScreen({ navigation, route }: Props) {
   const { projectId, threadId } = route.params;
   const theme = useAppTheme();
   const runtime = useAppRuntime();
   const { project, thread, messages, loading, hydrationError } = useThreadData(projectId, threadId);
-  const initialSubmitPending = messages.length === 0 && Boolean(
-    route.params.initialPrompt || route.params.initialFiles?.length,
-  );
+  const initialSubmitPending = initialSubmitPendingFor(messages.length, route.params);
   const git = useThreadGitStatus(projectId, threadId, {
-    enabled: Boolean(
-      thread?.sandboxRuntimeStatus === "started"
-      && !thread.isLive
-      && !initialSubmitPending
-    ),
+    enabled: gitStatusEnabled(thread, initialSubmitPending),
   });
   const refetchGit = git.refetch;
   const updateTitle = useMutation(api.threads.updateTitle);
@@ -158,9 +258,9 @@ export function ThreadScreen({ navigation, route }: Props) {
   const latestGitOperation = useQuery(api.threads.getLatestGitOperation, { threadId });
   const uploadImage = useUploadFile(api.imageUploads);
   const convex = useConvex();
-  const [prompt, setPrompt] = useState(route.params.initialPrompt ?? "");
+  const [prompt, setPrompt] = useState(() => route.params.initialPrompt ?? "");
   const [pendingImages, setPendingImages] = useState<PendingImage[]>([]);
-  const [handoffFiles, setHandoffFiles] = useState<PromptFilePart[]>(route.params.initialFiles ?? []);
+  const [handoffFiles, setHandoffFiles] = useState<PromptFilePart[]>(() => route.params.initialFiles ?? []);
   const [optimisticMessage, setOptimisticMessage] = useState<OptimisticMessage | null>(null);
   const [streamingAssistant, setStreamingAssistant] = useState<StreamingAssistantMessage | null>(null);
   const [streamStatus, setStreamStatus] = useState<AgentStreamStatus>("idle");
@@ -211,11 +311,7 @@ export function ThreadScreen({ navigation, route }: Props) {
     connected: modelConnected,
     setModelChoice: setSelectedModelChoice,
     setReasoningChoice: setReasoningEffort,
-  } = useAgentModelChoice(thread?.agentModel ? {
-    modelId: thread.agentModel,
-    provider: thread.agentProvider ?? "openai-codex",
-    reasoningEffort: thread.agentReasoningEffort,
-  } : undefined);
+  } = useAgentModelChoice(threadModelPreference(thread));
   const displayMessages = useMemo(() => {
     return reconcileThreadMessages({
       persistedMessages: messages,
@@ -226,31 +322,19 @@ export function ThreadScreen({ navigation, route }: Props) {
   }, [messages, optimisticMessage, streamingAssistant, thread?.isLive]);
   const firstTitleMessage = useMemo(() => firstUserMessageForTitle(messages), [messages]);
   const [titleGeneration, setTitleGeneration] = useState({ threadId, attempt: 0 });
-  const titleGenerationAttempt = titleGeneration.threadId === threadId
-    ? titleGeneration.attempt
-    : 0;
+  const titleGenerationAttempt = titleAttemptFor(titleGeneration, threadId);
   const diffs = useMemo(() => extractDiffEntries(displayMessages), [displayMessages]);
-  const currentRunCompletedLocally = Boolean(
-    thread?.currentRunId
-    && completedStreamRunIdRef.current === thread.currentRunId,
-  );
-  const currentRunStoppedLocally = Boolean(
-    thread?.currentRunId
-    && stoppedRunIdsRef.current?.has(thread.currentRunId),
-  );
-  const agentWorking = Boolean(
-    !stopping
-    && (
-      (sending && pendingRunStartedAtRef.current !== null)
-      || streamStatus !== "idle"
-      || (thread?.isLive && !currentRunCompletedLocally && !currentRunStoppedLocally)
-    ),
-  );
-  const running = Boolean(thread?.isLive || sending || stopping || streamStatus !== "idle");
-  const activeRunId = thread?.currentRunId ?? activeStreamRunIdRef.current;
-  const canStop = Boolean(activeRunId && agentWorking);
-  const lastDisplayMessage = displayMessages.at(-1);
-  const awaitingAssistant = agentWorking && lastDisplayMessage?.role !== "assistant";
+  const { agentWorking, running, canStop, awaitingAssistant } = agentActivity({
+    thread,
+    sending,
+    stopping,
+    streamStatus,
+    pendingRunStartedAt: pendingRunStartedAtRef.current,
+    completedStreamRunId: completedStreamRunIdRef.current,
+    stoppedRunIds: stoppedRunIdsRef.current,
+    activeStreamRunId: activeStreamRunIdRef.current,
+    lastRole: displayMessages.at(-1)?.role,
+  });
   const composerAttachments = useMemo<ComposerAttachment[]>(() => [
     ...pendingImages.map((image) => ({
       key: `pending:${image.id}`,
@@ -816,70 +900,55 @@ export function ThreadScreen({ navigation, route }: Props) {
     return <ErrorNotice message="This conversation was not found." />;
   }
 
-  const canChat = Boolean(modelConnected);
-  const composerPlaceholder = canChat
-    ? messages.length > 0 ? "Add a follow-up…" : "Describe a task…"
-    : modelConnected === false ? "Connect the model provider in Settings" : "Workspace unavailable";
-  const hasComposerContent = Boolean(prompt.trim())
-    || pendingImages.length > 0
-    || handoffFiles.length > 0;
+  const {
+    canChat,
+    placeholder,
+    canSend,
+    showStop,
+    reasoningLabel,
+    onPressReasoning,
+    selectedEffort,
+  } = composerState({
+    modelConnected,
+    hasMessages: messages.length > 0,
+    prompt,
+    attachmentCount: pendingImages.length + handoffFiles.length,
+    demoSaving,
+    running,
+    canStop,
+    stopping,
+    reasoningEffort,
+    hasReasoningOptions: reasoningOptions.length > 0,
+    openReasoningMenu: setReasoningMenuAnchor,
+  });
+  const saveRename = () => {
+    setRenameSaving(true);
+    void updateTitle({ threadId, title: renameTitle.trim() })
+      .then(() => setRenameVisible(false))
+      .catch((cause) => setSendError(
+        cause instanceof Error ? cause.message : "Could not rename the conversation.",
+      ))
+      .finally(() => setRenameSaving(false));
+  };
   return (
     <KeyboardAvoidingScreen style={[styles.screen, { backgroundColor: theme.screen }]}>
-      {(hydrationError || sendError || thread.agentRunIssue?.message || thread.workflowIssue?.message || git.error) ? (
-        <View style={styles.errorWrap}>
-          <ErrorNotice message={
-            hydrationError
-              ?? sendError
-              ?? thread.agentRunIssue?.message
-              ?? thread.workflowIssue?.message
-              ?? git.error?.message
-              ?? "Something went wrong."
-          } />
-        </View>
-      ) : null}
+      <ThreadErrorBanner
+        gitError={git.error}
+        hydrationError={hydrationError}
+        sendError={sendError}
+        thread={thread}
+      />
 
-      {displayMessages.length === 0 ? (
-        <View style={styles.threadEmpty} />
-      ) : (
-        <View style={styles.feed}>
-          <FlatList
-            ref={listRef}
-            data={displayMessages}
-            keyExtractor={(message) => message.messageId}
-            contentContainerStyle={styles.messages}
-            keyboardDismissMode="interactive"
-            keyboardShouldPersistTaps="handled"
-            onContentSizeChange={() => {
-              if (!awayFromLatest) listRef.current?.scrollToEnd({ animated: false });
-            }}
-            onMomentumScrollEnd={({ nativeEvent }) => updateLatestPosition(nativeEvent)}
-            onScrollEndDrag={({ nativeEvent }) => updateLatestPosition(nativeEvent)}
-            renderItem={renderMessage}
-            ListFooterComponent={awaitingAssistant
-              ? <AgentWorkingIndicator startedAt={activeRunStartedAt} />
-              : null}
-          />
-          {awayFromLatest ? (
-            <Pressable
-              accessibilityLabel="Scroll to latest message"
-              onPress={() => {
-                listRef.current?.scrollToEnd({ animated: true });
-                setAwayFromLatest(false);
-              }}
-              style={[
-                styles.latestButton,
-                {
-                  backgroundColor: theme.surfaceRaised,
-                  borderColor: theme.line,
-                  boxShadow: "0 3px 8px rgba(0,0,0,0.12)",
-                },
-              ]}
-            >
-              <ArrowDown color={theme.ink} size={17} />
-            </Pressable>
-          ) : null}
-        </View>
-      )}
+      <MessageFeed
+        activeRunStartedAt={activeRunStartedAt}
+        awaitingAssistant={awaitingAssistant}
+        awayFromLatest={awayFromLatest}
+        listRef={listRef}
+        messages={displayMessages}
+        renderMessage={renderMessage}
+        setAwayFromLatest={setAwayFromLatest}
+        updateLatestPosition={updateLatestPosition}
+      />
 
       <View style={[styles.composerWrap, { backgroundColor: theme.screen }]}>
         <Composer
@@ -894,42 +963,24 @@ export function ThreadScreen({ navigation, route }: Props) {
               style={styles.attachmentList}
             />
           ) : null}
-          canSend={hasComposerContent && canChat && !demoSaving && !running}
+          canSend={canSend}
           editable={canChat}
           hasAttachments={composerAttachments.length > 0}
           modelLabel={formatCodexModelLabel(selectedModel)}
           onAddImage={() => void chooseImage()}
           onChangeText={setPrompt}
           onPressModel={setModelMenuAnchor}
-          onPressReasoning={reasoningOptions.length > 0 ? setReasoningMenuAnchor : undefined}
+          onPressReasoning={onPressReasoning}
           onSend={() => void send()}
           onStop={() => void stop()}
-          placeholder={composerPlaceholder}
-          reasoningLabel={reasoningEffort ? formatReasoningEffort(reasoningEffort) : "Default"}
+          placeholder={placeholder}
+          reasoningLabel={reasoningLabel}
           sending={sending}
-          showStop={canStop || stopping}
+          showStop={showStop}
           stopping={stopping}
           value={prompt}
         />
-        {latestGitOperation?.status === "running" || latestGitOperation?.status === "failed" ? (
-          <View style={[
-            styles.gitOperation,
-            { backgroundColor: latestGitOperation.status === "failed" ? theme.dangerSoft : theme.accentSoft },
-          ]}>
-            <View style={[
-              styles.gitOperationDot,
-              { backgroundColor: latestGitOperation.status === "failed" ? theme.danger : theme.accent },
-            ]} />
-            <Text numberOfLines={2} style={[
-              styles.gitOperationText,
-              { color: latestGitOperation.status === "failed" ? theme.danger : theme.ink },
-            ]}>
-              {latestGitOperation.status === "failed"
-                ? latestGitOperation.failure?.message ?? "Git operation failed"
-                : `${latestGitOperation.currentPhase?.replace(/_/g, " ") ?? latestGitOperation.requestedAction.replace(/_/g, " ")}…`}
-            </Text>
-          </View>
-        ) : null}
+        <GitOperationBanner operation={latestGitOperation} />
 
       </View>
       <GitMenu
@@ -955,182 +1006,31 @@ export function ThreadScreen({ navigation, route }: Props) {
         efforts={reasoningOptions}
         onClose={() => setReasoningMenuAnchor(null)}
         onSelectEffort={setReasoningEffort}
-        selectedEffort={reasoningEffort ?? DEFAULT_CODEX_REASONING_EFFORT}
+        selectedEffort={selectedEffort}
         visible={reasoningMenuAnchor !== null}
       />
-      <Modal
-        animationType="slide"
-        onRequestClose={() => setToolsVisible(false)}
-        transparent
+      <ConversationToolsModal
+        demoAvailable={userSettings?.demoRecordingExperimentEnabled}
+        demoEnabled={thread.demoEnabled}
+        onClose={() => setToolsVisible(false)}
+        onOpenEnvironment={() => navigation.navigate("Environment", { projectId, title: project?.repoName })}
+        onOpenTerminal={() => navigation.navigate("Terminal", { projectId, threadId, title: thread?.title })}
+        onRefreshGit={() => void refetchGit()}
+        onRename={() => InteractionManager.runAfterInteractions(() => {
+          setRenameTitle(thread?.title ?? "");
+          setRenameVisible(true);
+        })}
+        onToggleDemo={() => void toggleDemo()}
         visible={toolsVisible}
-      >
-        <View style={styles.modalBackdrop}>
-          <Pressable
-            accessibilityLabel="Close conversation tools"
-            onPress={() => setToolsVisible(false)}
-            style={StyleSheet.absoluteFill}
-          />
-          <View style={[styles.toolsCard, { backgroundColor: theme.surfaceRaised, borderColor: theme.line }]}>
-            <View style={styles.toolsHeading}>
-              <Text style={[styles.toolsTitle, { color: theme.ink }]}>Conversation tools</Text>
-              <Text style={[styles.toolsBody, { color: theme.muted }]}>
-                Manage this thread and its workspace.
-              </Text>
-            </View>
-            <SheetCard>
-              {[
-                {
-                  key: "rename",
-                  title: "Rename conversation",
-                  subtitle: "Give this thread a title that describes the outcome",
-                  icon: Pencil,
-                  onPress: () => {
-                    setToolsVisible(false);
-                    InteractionManager.runAfterInteractions(() => {
-                      setRenameTitle(thread?.title ?? "");
-                      setRenameVisible(true);
-                    });
-                  },
-                },
-                ...(userSettings?.demoRecordingExperimentEnabled ? [{
-                  key: "demo",
-                  title: thread?.demoEnabled ? "Disable demo recording" : "Enable demo recording",
-                  subtitle: thread?.demoEnabled
-                    ? "Stop capturing a screen walkthrough of this run"
-                    : "Capture a screen walkthrough while the agent works",
-                  icon: Video,
-                  onPress: () => {
-                    setToolsVisible(false);
-                    void toggleDemo();
-                  },
-                }] : []),
-                {
-                  key: "environment",
-                  title: "Environment variables",
-                  subtitle: "Review and rotate the values mounted in this sandbox",
-                  icon: Settings2,
-                  onPress: () => {
-                    setToolsVisible(false);
-                    navigation.navigate("Environment", { projectId, title: project?.repoName });
-                  },
-                }, {
-                  key: "terminal",
-                  title: "Open terminal",
-                  subtitle: "Run commands directly against the workspace",
-                  icon: TerminalSquare,
-                  onPress: () => {
-                    setToolsVisible(false);
-                    navigation.navigate("Terminal", { projectId, threadId, title: thread?.title });
-                  },
-                },
-                {
-                  key: "refresh",
-                  title: "Refresh Git status",
-                  subtitle: "Re-read the branch, remote, and working tree",
-                  icon: RefreshCw,
-                  onPress: () => {
-                    setToolsVisible(false);
-                    void refetchGit();
-                  },
-                },
-              ].map((action, index) => (
-                <SheetRow
-                  first={index === 0}
-                  icon={action.icon}
-                  key={action.key}
-                  onPress={action.onPress}
-                  subtitle={action.subtitle}
-                  title={action.title}
-                />
-              ))}
-            </SheetCard>
-            <Pressable
-              accessibilityRole="button"
-              onPress={() => setToolsVisible(false)}
-              style={[styles.toolsCancel, { backgroundColor: theme.surfaceSoft }]}
-            >
-              <Text style={[styles.toolsCancelText, { color: theme.muted }]}>Cancel</Text>
-            </Pressable>
-          </View>
-        </View>
-      </Modal>
-      <Modal
-        animationType="fade"
-        onRequestClose={() => setRenameVisible(false)}
-        transparent
+      />
+      <RenameConversationModal
+        onChangeTitle={setRenameTitle}
+        onClose={() => setRenameVisible(false)}
+        onSave={saveRename}
+        saving={renameSaving}
+        title={renameTitle}
         visible={renameVisible}
-      >
-        <KeyboardAvoidingView
-          behavior={Platform.OS === "ios" ? "padding" : undefined}
-          style={styles.modalBackdrop}
-        >
-          <Pressable
-            accessibilityLabel="Close rename conversation"
-            onPress={() => setRenameVisible(false)}
-            style={StyleSheet.absoluteFill}
-          />
-          <View style={[styles.renameCard, { backgroundColor: theme.surfaceRaised, borderColor: theme.line }]}>
-            <View style={styles.renameHeading}>
-              <View style={[styles.renameIcon, { backgroundColor: theme.accentSoft }]}>
-                <Pencil color={theme.accentOn} size={17} />
-              </View>
-              <View style={styles.renameCopy}>
-                <Text style={[styles.renameTitle, { color: theme.ink }]}>Rename conversation</Text>
-                <Text style={[styles.renameBody, { color: theme.muted }]}>Use a short title that describes the outcome.</Text>
-              </View>
-            </View>
-            <TextInput
-              accessibilityLabel="Conversation title"
-              autoFocus
-              maxLength={120}
-              onChangeText={setRenameTitle}
-              placeholder="Conversation title"
-              placeholderTextColor={theme.faint}
-              returnKeyType="done"
-              value={renameTitle}
-              onSubmitEditing={() => {
-                if (!renameTitle.trim() || renameSaving) return;
-                setRenameSaving(true);
-                void updateTitle({ threadId, title: renameTitle.trim() })
-                  .then(() => setRenameVisible(false))
-                  .catch((cause) => setSendError(
-                    cause instanceof Error ? cause.message : "Could not rename the conversation.",
-                  ))
-                  .finally(() => setRenameSaving(false));
-              }}
-              style={[styles.renameInput, { color: theme.ink, backgroundColor: theme.surface, borderColor: theme.strongLine }]}
-            />
-            <View style={styles.renameActions}>
-              <Pressable
-                onPress={() => setRenameVisible(false)}
-                style={[styles.renameButton, { backgroundColor: theme.surfaceSoft }]}
-              >
-                <Text style={[styles.renameButtonText, { color: theme.muted }]}>Cancel</Text>
-              </Pressable>
-              <Pressable
-                disabled={!renameTitle.trim() || renameSaving}
-                onPress={() => {
-                  setRenameSaving(true);
-                  void updateTitle({ threadId, title: renameTitle.trim() })
-                    .then(() => setRenameVisible(false))
-                    .catch((cause) => setSendError(
-                      cause instanceof Error ? cause.message : "Could not rename the conversation.",
-                    ))
-                    .finally(() => setRenameSaving(false));
-                }}
-                style={[
-                  styles.renameButton,
-                  { backgroundColor: theme.accent, opacity: !renameTitle.trim() || renameSaving ? 0.45 : 1 },
-                ]}
-              >
-                <Text style={[styles.renameButtonText, { color: theme.accentInk }]}>
-                  {renameSaving ? "Saving…" : "Save"}
-                </Text>
-              </Pressable>
-            </View>
-          </View>
-        </KeyboardAvoidingView>
-      </Modal>
+      />
     </KeyboardAvoidingScreen>
   );
 }
@@ -1154,45 +1054,10 @@ const styles = StyleSheet.create({
     justifyContent: "center",
   },
   headerBadgeText: { fontFamily: "DMSans_700Bold", fontSize: 8 },
-  errorWrap: { paddingHorizontal: 12, paddingTop: 10 },
-  threadEmpty: { flex: 1 },
-  feed: { flex: 1 },
-  messages: { paddingHorizontal: 20, paddingTop: 22, paddingBottom: 28 },
-  latestButton: {
-    position: "absolute",
-    right: 16,
-    bottom: 10,
-    width: 38,
-    height: 38,
-    borderRadius: 19,
-    borderWidth: 1,
-    alignItems: "center",
-    justifyContent: "center",
-  },
   composerWrap: { paddingHorizontal: 12, paddingTop: 7, paddingBottom: 8 },
   attachmentList: { flexGrow: 0 },
   attachments: { gap: 8, paddingRight: 4, paddingBottom: 11 },
   attachment: { marginRight: 2 },
   attachmentImage: { width: 64, height: 64, borderRadius: 8 },
   removeAttachment: { position: "absolute", right: -5, top: -5, width: 22, height: 22, borderRadius: 999, alignItems: "center", justifyContent: "center" },
-  gitOperation: { minHeight: 35, marginTop: 6, borderRadius: 8, paddingHorizontal: 10, flexDirection: "row", alignItems: "center", gap: 8 },
-  gitOperationDot: { width: 7, height: 7, borderRadius: 99 },
-  gitOperationText: { flex: 1, fontFamily: "DMSans_500Medium", fontSize: 10, textTransform: "capitalize" },
-  modalBackdrop: { flex: 1, justifyContent: "flex-end", backgroundColor: "rgba(0,0,0,0.38)", padding: 14 },
-  toolsCard: { borderWidth: 1, borderRadius: 22, padding: 12, gap: 10, marginBottom: 6 },
-  toolsHeading: { paddingHorizontal: 6, paddingTop: 4, paddingBottom: 2 },
-  toolsTitle: { fontFamily: "DMSans_700Bold", fontSize: 18, letterSpacing: -0.4 },
-  toolsBody: { fontFamily: "DMSans_400Regular", fontSize: 13, marginTop: 4 },
-  toolsCancel: { minHeight: 48, borderRadius: 18, alignItems: "center", justifyContent: "center" },
-  toolsCancelText: { fontFamily: "DMSans_500Medium", fontSize: 14 },
-  renameCard: { borderWidth: 1, borderRadius: 18, padding: 15, gap: 14, marginBottom: 6 },
-  renameHeading: { flexDirection: "row", alignItems: "center", gap: 10 },
-  renameIcon: { width: 38, height: 38, borderRadius: 11, alignItems: "center", justifyContent: "center" },
-  renameCopy: { flex: 1, minWidth: 0 },
-  renameTitle: { fontFamily: "DMSans_700Bold", fontSize: 14 },
-  renameBody: { fontFamily: "DMSans_400Regular", fontSize: 10, lineHeight: 15, marginTop: 3 },
-  renameInput: { height: 48, borderWidth: 1, borderRadius: 12, paddingHorizontal: 12, fontFamily: "DMSans_500Medium", fontSize: 13 },
-  renameActions: { flexDirection: "row", justifyContent: "flex-end", gap: 8 },
-  renameButton: { minWidth: 82, height: 40, borderRadius: 11, paddingHorizontal: 14, alignItems: "center", justifyContent: "center" },
-  renameButtonText: { fontFamily: "DMSans_500Medium", fontSize: 11 },
 });
