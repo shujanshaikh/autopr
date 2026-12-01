@@ -641,12 +641,15 @@ function ExistingSessionThreadChat(props: ThreadChatProps & ThreadChatQueueProps
     let wakeRetry: (() => void) | undefined;
 
     const waitForRetry = (delay: number) => new Promise<void>((resolve) => {
-      const retryTimer = setTimeout(resolve, delay);
-      wakeRetry = () => {
+      const settle = () => {
         clearTimeout(retryTimer);
+        controller.signal.removeEventListener("abort", settle);
+        wakeRetry = undefined;
         resolve();
       };
-      controller.signal.addEventListener("abort", () => clearTimeout(retryTimer), { once: true });
+      const retryTimer = setTimeout(settle, delay);
+      wakeRetry = settle;
+      controller.signal.addEventListener("abort", settle);
     });
 
     const loadToken = async (): Promise<void> => {
@@ -662,7 +665,6 @@ function ExistingSessionThreadChat(props: ThreadChatProps & ThreadChatQueueProps
         const delay = triggerSessionReconnectDelayMs(retryAttemptRef.current);
         retryAttemptRef.current += 1;
         await waitForRetry(delay);
-        wakeRetry = undefined;
         if (!cancelled) await loadToken();
       }
     };

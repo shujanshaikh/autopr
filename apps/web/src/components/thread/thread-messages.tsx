@@ -291,14 +291,18 @@ function AssistantRunTimerRow({
   startedAt?: number;
 }) {
   const elapsedSeconds = useElapsedSeconds(active ? startedAt : undefined);
-  const [lastElapsedSeconds, setLastElapsedSeconds] = useState(elapsedSeconds);
+  const [clientRun, setClientRun] = useState<{ startedAt?: number; durationSeconds?: number }>({});
 
-  if (elapsedSeconds !== undefined && elapsedSeconds !== lastElapsedSeconds) {
-    setLastElapsedSeconds(elapsedSeconds);
+  if (active && startedAt !== undefined && clientRun.startedAt !== startedAt) {
+    setClientRun({ startedAt });
+  }
+
+  if (!active && clientRun.startedAt !== undefined && clientRun.durationSeconds === undefined) {
+    setClientRun({ ...clientRun, durationSeconds: Math.max(0, Math.round((Date.now() - clientRun.startedAt) / 1000)) });
   }
 
   const persistedRun = readAssistantRunMetadata(metadata);
-  const durationSeconds = active ? elapsedSeconds : persistedRun?.durationSeconds ?? lastElapsedSeconds;
+  const durationSeconds = active ? elapsedSeconds : persistedRun?.durationSeconds ?? clientRun.durationSeconds;
   const tokenUsage = getAssistantRunUsage(metadata);
   const tokenCount = tokenUsage ? contextTokensFromUsage(tokenUsage) : undefined;
   const runCost = getAssistantRunCost(metadata);

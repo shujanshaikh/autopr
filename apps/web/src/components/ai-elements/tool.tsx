@@ -268,11 +268,13 @@ function DemoRecordingCard({
   recordingPlaybackBasePath?: string;
 }) {
   const [prepareAttempt, setPrepareAttempt] = useState(0);
-  const [playbackUrl, setPlaybackUrl] = useState<string | null>(null);
-  const [prepareFailed, setPrepareFailed] = useState(false);
+  const [playback, setPlayback] = useState<{ endpoint: string; url: string }>();
+  const [failedEndpoint, setFailedEndpoint] = useState<string>();
   const title = recordingDisplayTitle(recording);
   const metaLine = recordingMetaLine(recording);
   const previewEndpoint = recordingPlaybackUrl(recording, recordingPlaybackBasePath);
+  const playbackUrl = playback && playback.endpoint === previewEndpoint ? playback.url : null;
+  const prepareFailed = failedEndpoint !== undefined && failedEndpoint === previewEndpoint;
 
   useEffect(() => {
     if (!previewEndpoint) {
@@ -281,8 +283,13 @@ function DemoRecordingCard({
 
     const controller = new AbortController();
     const waitForRetry = (delay: number) => new Promise<void>((resolve) => {
-      const retryTimeout = setTimeout(resolve, delay);
-      controller.signal.addEventListener("abort", () => clearTimeout(retryTimeout), { once: true });
+      const settle = () => {
+        clearTimeout(retryTimeout);
+        controller.signal.removeEventListener("abort", settle);
+        resolve();
+      };
+      const retryTimeout = setTimeout(settle, delay);
+      controller.signal.addEventListener("abort", settle);
     });
 
     const prepareRecording = async () => {
@@ -297,15 +304,16 @@ function DemoRecordingCard({
             throw new Error("Recording is still preparing.");
           }
           if (controller.signal.aborted) return;
-          setPlaybackUrl(nextPlaybackUrl);
+          setPlayback({ endpoint: previewEndpoint, url: nextPlaybackUrl });
           return;
         } catch {
           if (controller.signal.aborted) return;
           if (attempt >= RECORDING_PREPARE_RETRY_LIMIT) {
-            setPrepareFailed(true);
+            setFailedEndpoint(previewEndpoint);
             return;
           }
           await waitForRetry(recordingPrepareDelay(attempt));
+          if (controller.signal.aborted) return;
         }
       }
     };
@@ -316,8 +324,8 @@ function DemoRecordingCard({
   }, [prepareAttempt, previewEndpoint]);
 
   const retryVideoLoad = useCallback(() => {
-    setPlaybackUrl(null);
-    setPrepareFailed(false);
+    setPlayback(undefined);
+    setFailedEndpoint(undefined);
     setPrepareAttempt((current) => current + 1);
   }, []);
 
