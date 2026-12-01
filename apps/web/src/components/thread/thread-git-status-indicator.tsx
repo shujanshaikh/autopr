@@ -3,6 +3,7 @@ import { cn } from "@autopr/ui/lib/utils";
 import { GitBranch, Loader2, RefreshCw } from "lucide-react";
 
 import { useProjectPullRequestChecks } from "#/lib/project-pull-requests";
+import type { GithubPullRequestChecks } from "#/lib/github-api";
 import { summarizePullRequestChecks } from "#/lib/pull-request-ci";
 import { resolveThreadBranchLabel, useThreadGitStatus } from "#/lib/thread-git-status-query";
 
@@ -73,6 +74,83 @@ function Divider() {
   return <span className="h-3 w-px shrink-0 bg-[color:var(--project-line)]" aria-hidden />;
 }
 
+function withLiveChecks(rawStatus: ThreadGitStatus | undefined, checks: GithubPullRequestChecks | undefined) {
+  return rawStatus?.pullRequest && checks
+    ? {
+        ...rawStatus,
+        pullRequest: {
+          ...rawStatus.pullRequest,
+          checks: summarizePullRequestChecks(checks),
+        },
+      }
+    : rawStatus;
+}
+
+function GitStatusPlaceholder({ fetching, errorMessage }: { fetching: boolean; errorMessage?: string }) {
+  return (
+    <div className={cn(shellClassName, "text-muted-foreground")}>
+      {fetching ? <Loader2 className="size-3.5 shrink-0 animate-spin" aria-hidden /> : <GitBranch className="size-3.5 shrink-0 opacity-70" aria-hidden />}
+      <span className="truncate">{errorMessage ?? "Reading Git status…"}</span>
+    </div>
+  );
+}
+
+function GitStatusCounts({ status }: { status: ThreadGitStatus }) {
+  const aheadCount = status.aheadCount ?? 0;
+  const behindCount = status.behindCount ?? 0;
+  const hasCounts = aheadCount > 0 || behindCount > 0 || status.hasWorkingTreeChanges;
+  if (!hasCounts) return null;
+  return (
+    <>
+      <Divider />
+      <span className="flex shrink-0 items-center gap-1.5 tabular-nums">
+        {aheadCount > 0 ? (
+          <span className="text-[color:var(--framer-accent-blue)]">↑{aheadCount}</span>
+        ) : null}
+        {behindCount > 0 ? (
+          <span className="text-[color:var(--framer-accent-blue)]">↓{behindCount}</span>
+        ) : null}
+        {status.hasWorkingTreeChanges ? (
+          <span className="text-[color:var(--framer-gradient-orange)]">
+            ~{status.changedFiles.length}{status.changedFilesTruncated ? "+" : ""}
+          </span>
+        ) : null}
+      </span>
+    </>
+  );
+}
+
+function GitStatusPullRequestChecks({ checks }: { checks: NonNullable<ThreadGitStatus["pullRequest"]>["checks"] }) {
+  if (checks && checks.failed > 0) {
+    return (
+      <span className="shrink-0 whitespace-nowrap tabular-nums text-[color:var(--framer-gradient-coral)]">
+        {checks.failed} failed
+      </span>
+    );
+  }
+  if (checks && checks.pending > 0) {
+    return (
+      <span className="shrink-0 whitespace-nowrap tabular-nums text-[color:var(--framer-gradient-orange)]">
+        {checks.pending} pending
+      </span>
+    );
+  }
+  return null;
+}
+
+function GitStatusPullRequest({ pullRequest }: { pullRequest: ThreadGitStatus["pullRequest"] }) {
+  if (!pullRequest) return null;
+  return (
+    <>
+      <Divider />
+      <span className="shrink-0 whitespace-nowrap tabular-nums text-[color:var(--framer-accent-blue)]">
+        PR #{pullRequest.number}
+      </span>
+      <GitStatusPullRequestChecks checks={pullRequest.checks} />
+    </>
+  );
+}
+
 export function ThreadGitStatusIndicator({
   projectId,
   threadId,
@@ -89,23 +167,10 @@ export function ThreadGitStatusIndicator({
     openPullRequest?.headSha,
     enabled && Boolean(openPullRequest?.headSha),
   );
-  const status = rawStatus?.pullRequest && checksQuery.data
-    ? {
-        ...rawStatus,
-        pullRequest: {
-          ...rawStatus.pullRequest,
-          checks: summarizePullRequestChecks(checksQuery.data),
-        },
-      }
-    : rawStatus;
+  const status = withLiveChecks(rawStatus, checksQuery.data);
 
   if (!status) {
-    return (
-      <div className={cn(shellClassName, "text-muted-foreground")}>
-        {query.isFetching ? <Loader2 className="size-3.5 shrink-0 animate-spin" aria-hidden /> : <GitBranch className="size-3.5 shrink-0 opacity-70" aria-hidden />}
-        <span className="truncate">{query.error?.message ?? "Reading Git status…"}</span>
-      </div>
-    );
+    return <GitStatusPlaceholder fetching={query.isFetching} errorMessage={query.error?.message} />;
   }
 
   const description = statusDescription(status);
@@ -116,9 +181,6 @@ export function ThreadGitStatusIndicator({
     invalidatedAt: thread.gitStatusInvalidatedAt,
     readFailed: query.isError,
   }) ?? "unknown branch";
-  const aheadCount = status.aheadCount ?? 0;
-  const behindCount = status.behindCount ?? 0;
-  const hasCounts = aheadCount > 0 || behindCount > 0 || status.hasWorkingTreeChanges;
 
   return (
     <button
@@ -141,42 +203,9 @@ export function ThreadGitStatusIndicator({
       />
       <span className="min-w-0 truncate font-medium text-foreground/85">{branch}</span>
 
-      {hasCounts ? (
-        <>
-          <Divider />
-          <span className="flex shrink-0 items-center gap-1.5 tabular-nums">
-            {aheadCount > 0 ? (
-              <span className="text-[color:var(--framer-accent-blue)]">↑{aheadCount}</span>
-            ) : null}
-            {behindCount > 0 ? (
-              <span className="text-[color:var(--framer-accent-blue)]">↓{behindCount}</span>
-            ) : null}
-            {status.hasWorkingTreeChanges ? (
-              <span className="text-[color:var(--framer-gradient-orange)]">
-                ~{status.changedFiles.length}{status.changedFilesTruncated ? "+" : ""}
-              </span>
-            ) : null}
-          </span>
-        </>
-      ) : null}
+      <GitStatusCounts status={status} />
 
-      {status.pullRequest ? (
-        <>
-          <Divider />
-          <span className="shrink-0 whitespace-nowrap tabular-nums text-[color:var(--framer-accent-blue)]">
-            PR #{status.pullRequest.number}
-          </span>
-          {status.pullRequest.checks && status.pullRequest.checks.failed > 0 ? (
-            <span className="shrink-0 whitespace-nowrap tabular-nums text-[color:var(--framer-gradient-coral)]">
-              {status.pullRequest.checks.failed} failed
-            </span>
-          ) : status.pullRequest.checks && status.pullRequest.checks.pending > 0 ? (
-            <span className="shrink-0 whitespace-nowrap tabular-nums text-[color:var(--framer-gradient-orange)]">
-              {status.pullRequest.checks.pending} pending
-            </span>
-          ) : null}
-        </>
-      ) : null}
+      <GitStatusPullRequest pullRequest={status.pullRequest} />
 
       <span className="hidden shrink-0 items-center gap-2 xl:flex">
         <Divider />

@@ -511,150 +511,218 @@ export type ToolHeaderProps = {
   output?: unknown;
 };
 
-export const ToolHeader = ({
+function toolHeaderLabel(slug: string, input: unknown, output: unknown, state: ToolPart["state"]) {
+  if (slug === "computer") return computerRecordingLabel(input, output, state);
+  return slug === "bash" ? bashHeaderLabel(input) : displayToolLabel(slug);
+}
+
+function toolHeaderSummary(slug: string, input: unknown) {
+  return slug === "bash" || slug === "edit" || slug === "write"
+    ? ""
+    : formatToolSummaryLine(slug, input);
+}
+
+function fileActionToneClassName(failed: boolean, streaming: boolean) {
+  if (failed) return "text-destructive";
+  return streaming ? "text-muted-foreground/70" : "text-muted-foreground/65";
+}
+
+function showsFileApprovalStatus(state: ToolPart["state"]) {
+  return state === "approval-requested" ||
+    state === "approval-responded" ||
+    state === "output-denied";
+}
+
+type ToolHeaderVariantProps = Omit<ToolHeaderProps, "input" | "output"> & { streaming: boolean };
+
+function BashToolHeader({
+  className,
+  slug,
+  state,
+  label,
+  streaming,
+  ...props
+}: ToolHeaderVariantProps & { label: string }) {
+  return (
+    <CollapsibleTrigger
+      className={cn(
+        "flex w-full cursor-pointer items-center gap-2 px-3 py-2 text-left outline-none",
+        "font-sans text-[13px] font-medium tracking-tight text-foreground/80",
+        "transition-colors hover:text-foreground",
+        "focus-visible:ring-1 focus-visible:ring-inset focus-visible:ring-ring",
+        "group-data-open:border-b group-data-open:border-border/60",
+        className
+      )}
+      {...props}
+    >
+      <ChevronRight
+        className="size-3.5 shrink-0 text-muted-foreground/60 transition-transform duration-200 group-data-open:rotate-90 motion-reduce:transition-none"
+        aria-hidden="true"
+      />
+      <span className="min-w-0 flex-1 overflow-hidden text-left">
+        {streaming ? (
+          <Shimmer
+            as="span"
+            className="block max-w-full truncate align-baseline"
+            duration={2}
+            spread={2}
+          >
+            {label}
+          </Shimmer>
+        ) : (
+          <span className="block truncate">{label}</span>
+        )}
+      </span>
+      <ToolStatusText state={state} />
+      <span className="sr-only">
+        {slug}, {statusLabel[state]}. Toggle for arguments and result.
+      </span>
+    </CollapsibleTrigger>
+  );
+}
+
+function FileToolHeaderName({
+  name,
+  displayDir,
+  streaming,
+}: {
+  name: string;
+  displayDir: string;
+  streaming: boolean;
+}) {
+  return (
+    <span className="min-w-0 flex-1 overflow-hidden">
+      {streaming ? (
+        <Shimmer
+          as="span"
+          className="flex min-w-0 items-baseline gap-1.5"
+          duration={2}
+          spread={2}
+        >
+          <span className="shrink-0 font-mono text-[12px] font-medium tracking-tight text-foreground/90">
+            {name}
+          </span>
+          {displayDir ? (
+            <span className="truncate font-mono text-[10px] text-muted-foreground/50">
+              {displayDir}
+            </span>
+          ) : null}
+        </Shimmer>
+      ) : (
+        <span className="flex min-w-0 items-baseline gap-1.5">
+          <span className="shrink-0 font-mono text-[12px] font-medium tracking-tight text-foreground/90">
+            {name}
+          </span>
+          {displayDir ? (
+            <span className="truncate font-mono text-[10px] text-muted-foreground/50">
+              {displayDir}
+            </span>
+          ) : null}
+        </span>
+      )}
+    </span>
+  );
+}
+
+function FileToolHeader({
   className,
   slug,
   state,
   input,
-  output,
+  streaming,
   ...props
-}: ToolHeaderProps) => {
-  const label = slug === "computer"
-    ? computerRecordingLabel(input, output, state)
-    : slug === "bash"
-      ? bashHeaderLabel(input)
-    : displayToolLabel(slug);
-  const summary = slug === "bash" || slug === "edit" || slug === "write"
-    ? ""
-    : formatToolSummaryLine(slug, input);
-  const streaming = isToolStreamingState(state);
+}: Omit<ToolHeaderVariantProps, "slug"> & { slug: "edit" | "write"; input: unknown }) {
+  const filePath = pathFromToolInput(input) ?? "";
+  const { name, dir } = pathParts(filePath || "file");
+  const displayDir = shortDirectory(dir);
+  const action = fileOperationLabel(slug, isToolStreamingState(state), state === "output-error");
+  const failed = state === "output-error";
+
+  return (
+    <CollapsibleTrigger
+      className={cn(
+        "flex w-full cursor-pointer items-center gap-2 px-3 py-2 text-left outline-none",
+        "transition-colors hover:bg-muted/15",
+        "focus-visible:ring-1 focus-visible:ring-inset focus-visible:ring-ring",
+        "group-data-open:border-b group-data-open:border-border/60",
+        className
+      )}
+      {...props}
+    >
+      <ChevronRight
+        className="size-3.5 shrink-0 text-muted-foreground/60 transition-transform duration-200 group-data-open:rotate-90 motion-reduce:transition-none"
+        aria-hidden="true"
+      />
+      {filePath ? (
+        <FileTypeIcon file={filePath} className="size-3.5 shrink-0 opacity-80" />
+      ) : null}
+      <FileToolHeaderName name={name} displayDir={displayDir} streaming={streaming} />
+      <span
+        className={cn(
+          "shrink-0 font-sans text-[11px] font-medium tracking-tight",
+          fileActionToneClassName(failed, streaming),
+        )}
+      >
+        {streaming ? (
+          <Shimmer as="span" duration={2} spread={2}>
+            {action}
+          </Shimmer>
+        ) : (
+          action
+        )}
+      </span>
+      {showsFileApprovalStatus(state) ? <ToolStatusText state={state} /> : null}
+      <span className="sr-only">
+        {action} {filePath || slug}, {statusLabel[state]}. Toggle for arguments and result.
+      </span>
+    </CollapsibleTrigger>
+  );
+}
+
+function ToolHeaderLine({
+  label,
+  summary,
+  recordingHeader,
+}: {
+  label: string;
+  summary: string;
+  recordingHeader: boolean;
+}) {
+  return (
+    <span className={cn(
+      "flex min-w-0 gap-1.5",
+      recordingHeader ? "items-center font-sans" : "items-baseline"
+    )}>
+      {recordingHeader ? (
+        <span
+          className="size-1.5 shrink-0 rounded-full bg-destructive/75"
+          aria-hidden="true"
+        />
+      ) : null}
+      <span className={cn(
+        "shrink-0 font-medium text-muted-foreground",
+        recordingHeader && "text-[12px] text-foreground/75"
+      )}>
+        {label}
+      </span>
+      {summary ? (
+        <span className="min-w-0 flex-1 truncate font-normal text-muted-foreground/70">{summary}</span>
+      ) : null}
+    </span>
+  );
+}
+
+function GenericToolHeader({
+  className,
+  slug,
+  state,
+  label,
+  summary,
+  streaming,
+  ...props
+}: ToolHeaderVariantProps & { label: string; summary: string }) {
   const recordingHeader = slug === "computer";
   const lineText = [label, summary].filter(Boolean).join(" ");
-  const status = <ToolStatusText state={state} />;
-
-  if (slug === "bash") {
-    return (
-      <CollapsibleTrigger
-        className={cn(
-          "flex w-full cursor-pointer items-center gap-2 px-3 py-2 text-left outline-none",
-          "font-sans text-[13px] font-medium tracking-tight text-foreground/80",
-          "transition-colors hover:text-foreground",
-          "focus-visible:ring-1 focus-visible:ring-inset focus-visible:ring-ring",
-          "group-data-open:border-b group-data-open:border-border/60",
-          className
-        )}
-        {...props}
-      >
-        <ChevronRight
-          className="size-3.5 shrink-0 text-muted-foreground/60 transition-transform duration-200 group-data-open:rotate-90 motion-reduce:transition-none"
-          aria-hidden="true"
-        />
-        <span className="min-w-0 flex-1 overflow-hidden text-left">
-          {streaming ? (
-            <Shimmer
-              as="span"
-              className="block max-w-full truncate align-baseline"
-              duration={2}
-              spread={2}
-            >
-              {label}
-            </Shimmer>
-          ) : (
-            <span className="block truncate">{label}</span>
-          )}
-        </span>
-        {status}
-        <span className="sr-only">
-          {slug}, {statusLabel[state]}. Toggle for arguments and result.
-        </span>
-      </CollapsibleTrigger>
-    );
-  }
-
-  if (slug === "edit" || slug === "write") {
-    const filePath = pathFromToolInput(input) ?? "";
-    const { name, dir } = pathParts(filePath || "file");
-    const displayDir = shortDirectory(dir);
-    const action = fileOperationLabel(slug, isToolStreamingState(state), state === "output-error");
-    const failed = state === "output-error";
-
-    return (
-      <CollapsibleTrigger
-        className={cn(
-          "flex w-full cursor-pointer items-center gap-2 px-3 py-2 text-left outline-none",
-          "transition-colors hover:bg-muted/15",
-          "focus-visible:ring-1 focus-visible:ring-inset focus-visible:ring-ring",
-          "group-data-open:border-b group-data-open:border-border/60",
-          className
-        )}
-        {...props}
-      >
-        <ChevronRight
-          className="size-3.5 shrink-0 text-muted-foreground/60 transition-transform duration-200 group-data-open:rotate-90 motion-reduce:transition-none"
-          aria-hidden="true"
-        />
-        {filePath ? (
-          <FileTypeIcon file={filePath} className="size-3.5 shrink-0 opacity-80" />
-        ) : null}
-        <span className="min-w-0 flex-1 overflow-hidden">
-          {streaming ? (
-            <Shimmer
-              as="span"
-              className="flex min-w-0 items-baseline gap-1.5"
-              duration={2}
-              spread={2}
-            >
-              <span className="shrink-0 font-mono text-[12px] font-medium tracking-tight text-foreground/90">
-                {name}
-              </span>
-              {displayDir ? (
-                <span className="truncate font-mono text-[10px] text-muted-foreground/50">
-                  {displayDir}
-                </span>
-              ) : null}
-            </Shimmer>
-          ) : (
-            <span className="flex min-w-0 items-baseline gap-1.5">
-              <span className="shrink-0 font-mono text-[12px] font-medium tracking-tight text-foreground/90">
-                {name}
-              </span>
-              {displayDir ? (
-                <span className="truncate font-mono text-[10px] text-muted-foreground/50">
-                  {displayDir}
-                </span>
-              ) : null}
-            </span>
-          )}
-        </span>
-        <span
-          className={cn(
-            "shrink-0 font-sans text-[11px] font-medium tracking-tight",
-            failed
-              ? "text-destructive"
-              : streaming
-                ? "text-muted-foreground/70"
-                : "text-muted-foreground/65",
-          )}
-        >
-          {streaming ? (
-            <Shimmer as="span" duration={2} spread={2}>
-              {action}
-            </Shimmer>
-          ) : (
-            action
-          )}
-        </span>
-        {state === "approval-requested" ||
-        state === "approval-responded" ||
-        state === "output-denied"
-          ? status
-          : null}
-        <span className="sr-only">
-          {action} {filePath || slug}, {statusLabel[state]}. Toggle for arguments and result.
-        </span>
-      </CollapsibleTrigger>
-    );
-  }
 
   return (
     <CollapsibleTrigger
@@ -681,33 +749,63 @@ export const ToolHeader = ({
             {lineText || label}
           </Shimmer>
         ) : (
-          <span className={cn(
-            "flex min-w-0 gap-1.5",
-            recordingHeader ? "items-center font-sans" : "items-baseline"
-          )}>
-            {recordingHeader ? (
-              <span
-                className="size-1.5 shrink-0 rounded-full bg-destructive/75"
-                aria-hidden="true"
-              />
-            ) : null}
-            <span className={cn(
-              "shrink-0 font-medium text-muted-foreground",
-              recordingHeader && "text-[12px] text-foreground/75"
-            )}>
-              {label}
-            </span>
-            {summary ? (
-              <span className="min-w-0 flex-1 truncate font-normal text-muted-foreground/70">{summary}</span>
-            ) : null}
-          </span>
+          <ToolHeaderLine label={label} summary={summary} recordingHeader={recordingHeader} />
         )}
       </span>
-      {status}
+      <ToolStatusText state={state} />
       <span className="sr-only">
         {slug}, {statusLabel[state]}. Toggle for arguments and result.
       </span>
     </CollapsibleTrigger>
+  );
+}
+
+export const ToolHeader = ({
+  className,
+  slug,
+  state,
+  input,
+  output,
+  ...props
+}: ToolHeaderProps) => {
+  const streaming = isToolStreamingState(state);
+
+  if (slug === "bash") {
+    return (
+      <BashToolHeader
+        className={className}
+        slug={slug}
+        state={state}
+        label={toolHeaderLabel(slug, input, output, state)}
+        streaming={streaming}
+        {...props}
+      />
+    );
+  }
+
+  if (slug === "edit" || slug === "write") {
+    return (
+      <FileToolHeader
+        className={className}
+        slug={slug}
+        state={state}
+        input={input}
+        streaming={streaming}
+        {...props}
+      />
+    );
+  }
+
+  return (
+    <GenericToolHeader
+      className={className}
+      slug={slug}
+      state={state}
+      label={toolHeaderLabel(slug, input, output, state)}
+      summary={toolHeaderSummary(slug, input)}
+      streaming={streaming}
+      {...props}
+    />
   );
 };
 
@@ -863,70 +961,63 @@ export type ToolInputProps = ComponentProps<"div"> & {
   slug: string;
 };
 
-export const ToolInput = ({
-  className,
-  input,
-  state,
-  slug,
-  ...props
-}: ToolInputProps) => {
-  if ((slug === "write" || slug === "edit") && state !== "output-available") {
-    const path = pathFromToolInput(input);
-    if (slug === "write") {
-      const content = writeContentFromInput(input);
+type ToolInputBodyProps = Omit<ToolInputProps, "state" | "slug">;
 
-      return content !== null ? (
-        <div className={className} {...props}>
-          <StreamingCodePreview
-            code={content}
-            language={languageFromPathOrCode(path, content)}
-            path={path}
-            title="Writing"
-          />
-        </div>
-      ) : null;
-    }
+function WriteToolInputPreview({ className, input, ...props }: ToolInputBodyProps) {
+  const path = pathFromToolInput(input);
+  const content = writeContentFromInput(input);
 
-    const editPreviews = editPreviewsFromInput(input);
+  return content !== null ? (
+    <div className={className} {...props}>
+      <StreamingCodePreview
+        code={content}
+        language={languageFromPathOrCode(path, content)}
+        path={path}
+        title="Writing"
+      />
+    </div>
+  ) : null;
+}
 
-    return editPreviews.length > 0 ? (
-      <div className={cn("space-y-3", className)} {...props}>
-        {editPreviews.map((preview) => (
-          <StreamingCodePreview
-            key={preview.index}
-            code={preview.code}
-            language={languageFromPathOrCode(path, preview.code)}
-            path={path}
-            title={preview.title}
-          />
-        ))}
-      </div>
-    ) : null;
-  }
+function EditToolInputPreview({ className, input, ...props }: ToolInputBodyProps) {
+  const path = pathFromToolInput(input);
+  const editPreviews = editPreviewsFromInput(input);
 
-  if (slug === "write" || slug === "edit" || slug === "computer") {
+  return editPreviews.length > 0 ? (
+    <div className={cn("space-y-3", className)} {...props}>
+      {editPreviews.map((preview) => (
+        <StreamingCodePreview
+          key={preview.index}
+          code={preview.code}
+          language={languageFromPathOrCode(path, preview.code)}
+          path={path}
+          title={preview.title}
+        />
+      ))}
+    </div>
+  ) : null;
+}
+
+function BashToolInput({ className, input, ...props }: ToolInputBodyProps) {
+  const command = bashCommandFromInput(input);
+
+  if (!command) {
     return null;
   }
 
-  if (slug === "bash") {
-    const command = bashCommandFromInput(input);
-
-    if (!command) {
-      return null;
-    }
-
-    return (
-      <div className={cn("px-3.5 pt-3", className)} {...props}>
-        <div className="flex min-w-0 items-start gap-2 font-mono text-[12px] leading-relaxed text-muted-foreground">
-          <span className="shrink-0 select-none text-muted-foreground/55">$</span>
-          <code className="min-w-0 flex-1 whitespace-pre-wrap break-words bg-transparent p-0 text-[inherit] leading-[inherit]">
-            {command}
-          </code>
-        </div>
+  return (
+    <div className={cn("px-3.5 pt-3", className)} {...props}>
+      <div className="flex min-w-0 items-start gap-2 font-mono text-[12px] leading-relaxed text-muted-foreground">
+        <span className="shrink-0 select-none text-muted-foreground/55">$</span>
+        <code className="min-w-0 flex-1 whitespace-pre-wrap break-words bg-transparent p-0 text-[inherit] leading-[inherit]">
+          {command}
+        </code>
       </div>
-    );
-  }
+    </div>
+  );
+}
 
+function GenericToolInput({ className, input, ...props }: ToolInputBodyProps) {
   const asRecord = Predicate.isObject(input) ? input : null;
   const useKv = asRecord && isShallowDisplayable(asRecord);
 
@@ -948,6 +1039,30 @@ export const ToolInput = ({
       )}
     </div>
   );
+}
+
+export const ToolInput = ({
+  className,
+  input,
+  state,
+  slug,
+  ...props
+}: ToolInputProps) => {
+  if ((slug === "write" || slug === "edit") && state !== "output-available") {
+    return slug === "write"
+      ? <WriteToolInputPreview className={className} input={input} {...props} />
+      : <EditToolInputPreview className={className} input={input} {...props} />;
+  }
+
+  if (slug === "write" || slug === "edit" || slug === "computer") {
+    return null;
+  }
+
+  if (slug === "bash") {
+    return <BashToolInput className={className} input={input} {...props} />;
+  }
+
+  return <GenericToolInput className={className} input={input} {...props} />;
 };
 
 export type ToolOutputProps = ComponentProps<"div"> & {
@@ -956,6 +1071,74 @@ export type ToolOutputProps = ComponentProps<"div"> & {
   slug: string;
   recordingPlaybackBasePath?: string;
 };
+
+function toolOutputToneClassName(slug: string, errorText: ToolPart["errorText"]) {
+  if (errorText) return "text-destructive";
+  return slug === "bash" ? "text-muted-foreground" : "text-foreground/80";
+}
+
+function ToolOutputBody({
+  output,
+  errorText,
+  slug,
+  computerContentDetails,
+  recordingPlaybackBasePath,
+}: Pick<ToolOutputProps, "output" | "errorText" | "slug" | "recordingPlaybackBasePath"> & {
+  computerContentDetails: ReturnType<typeof computerContentOutputToContentDetails> | null;
+}) {
+  if (errorText) {
+    return (
+      <div className="max-h-[min(40vh,320px)] overflow-auto whitespace-pre-wrap break-words py-0.5 text-[12px] leading-relaxed text-destructive">
+        {errorText}
+      </div>
+    );
+  }
+  if (slug === "bash" && !output) {
+    return <div className="font-sans text-[12px] leading-relaxed text-muted-foreground/60">No output</div>;
+  }
+  if (computerContentDetails) {
+    return (
+      <ContentDetailsBody
+        slug={slug}
+        content={computerContentDetails.content}
+        details={computerContentDetails.details}
+        recordingPlaybackBasePath={recordingPlaybackBasePath}
+      />
+    );
+  }
+  if (isContentDetailsOutput(output)) {
+    return (
+      <ContentDetailsBody
+        slug={slug}
+        content={output.content}
+        details={output.details}
+        recordingPlaybackBasePath={recordingPlaybackBasePath}
+      />
+    );
+  }
+  if (typeof output === "object" && !isValidElement(output)) {
+    return (
+      <div className="[&_pre]:rounded-none [&_pre]:border-0 [&_pre]:bg-transparent">
+        <CodeBlock code={JSON.stringify(output, null, 2)} language="json" />
+      </div>
+    );
+  }
+  if (typeof output === "string") {
+    return (
+      <div className="[&_pre]:rounded-none [&_pre]:border-0 [&_pre]:bg-transparent">
+        <CodeBlock
+          className={cn(
+            slug === "bash" &&
+              "rounded-none border-0 bg-transparent text-muted-foreground [&_pre]:!bg-transparent [&_pre]:!p-0 [&_pre]:!text-inherit [&_code]:!text-[12px] [&_code]:!leading-relaxed dark:[&_pre]:!bg-transparent dark:[&_pre]:!text-inherit"
+          )}
+          code={output}
+          language={slug === "bash" ? PLAIN_TEXT_LANG : "json"}
+        />
+      </div>
+    );
+  }
+  return <div>{output as ReactNode}</div>;
+}
 
 export const ToolOutput = ({
   className,
@@ -975,57 +1158,6 @@ export const ToolOutput = ({
     return null;
   }
 
-  let body: ReactNode;
-
-  if (errorText) {
-    body = (
-      <div className="max-h-[min(40vh,320px)] overflow-auto whitespace-pre-wrap break-words py-0.5 text-[12px] leading-relaxed text-destructive">
-        {errorText}
-      </div>
-    );
-  } else if (slug === "bash" && !output) {
-    body = <div className="font-sans text-[12px] leading-relaxed text-muted-foreground/60">No output</div>;
-  } else if (computerContentDetails) {
-    body = (
-      <ContentDetailsBody
-        slug={slug}
-        content={computerContentDetails.content}
-        details={computerContentDetails.details}
-        recordingPlaybackBasePath={recordingPlaybackBasePath}
-      />
-    );
-  } else if (isContentDetailsOutput(output)) {
-    body = (
-      <ContentDetailsBody
-        slug={slug}
-        content={output.content}
-        details={output.details}
-        recordingPlaybackBasePath={recordingPlaybackBasePath}
-      />
-    );
-  } else if (typeof output === "object" && !isValidElement(output)) {
-    body = (
-      <div className="[&_pre]:rounded-none [&_pre]:border-0 [&_pre]:bg-transparent">
-        <CodeBlock code={JSON.stringify(output, null, 2)} language="json" />
-      </div>
-    );
-  } else if (typeof output === "string") {
-    body = (
-      <div className="[&_pre]:rounded-none [&_pre]:border-0 [&_pre]:bg-transparent">
-        <CodeBlock
-          className={cn(
-            slug === "bash" &&
-              "rounded-none border-0 bg-transparent text-muted-foreground [&_pre]:!bg-transparent [&_pre]:!p-0 [&_pre]:!text-inherit [&_code]:!text-[12px] [&_code]:!leading-relaxed dark:[&_pre]:!bg-transparent dark:[&_pre]:!text-inherit"
-          )}
-          code={output}
-          language={slug === "bash" ? PLAIN_TEXT_LANG : "json"}
-        />
-      </div>
-    );
-  } else {
-    body = <div>{output as ReactNode}</div>;
-  }
-
   return (
     <div
       className={cn(
@@ -1040,10 +1172,16 @@ export const ToolOutput = ({
         className={cn(
           "overflow-x-auto [&_table]:w-full",
           slug === "bash" ? "text-[12px]" : "text-[13px]",
-          errorText ? "text-destructive" : slug === "bash" ? "text-muted-foreground" : "text-foreground/80",
+          toolOutputToneClassName(slug, errorText),
         )}
       >
-        {body}
+        <ToolOutputBody
+          output={output}
+          errorText={errorText}
+          slug={slug}
+          computerContentDetails={computerContentDetails}
+          recordingPlaybackBasePath={recordingPlaybackBasePath}
+        />
       </div>
     </div>
   );

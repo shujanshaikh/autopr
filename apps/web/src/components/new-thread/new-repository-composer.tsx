@@ -7,7 +7,7 @@ import { useMutation as useReactMutation } from "@tanstack/react-query";
 import { useNavigate } from "@tanstack/react-router";
 import { useConvexAuth, useMutation, useQuery } from "convex/react";
 import { ArrowUp, ExternalLink, Loader2 } from "lucide-react";
-import { useState, type FormEvent } from "react";
+import { useState, type ComponentProps, type FormEvent } from "react";
 
 import { AgentModelPicker } from "#/components/agent-model-picker";
 import { BranchPicker } from "#/components/branch-picker";
@@ -18,8 +18,8 @@ import { ProjectPicker } from "#/components/new-thread/project-picker";
 import { useRepositoryDraft } from "#/components/new-thread/repository-draft";
 import { ThreadStartPreview } from "#/components/thread/thread-start-preview";
 import { fetchJson } from "#/lib/fetch-json";
-import type { GithubOAuthBranch } from "#/lib/github-api";
-import { useGithubBranches } from "#/lib/github-branches";
+import type { GithubOAuthBranch, GithubOAuthRepository } from "#/lib/github-api";
+import { useGithubBranches, type GithubAppInstallation } from "#/lib/github-branches";
 import { useModelProviders } from "#/lib/model-providers";
 import { buildThreadStartNavigation } from "#/lib/thread-start-navigation";
 
@@ -43,11 +43,7 @@ export function NewRepositoryComposer() {
   const branchesQuery = useGithubBranches(repository, isAuthenticated);
   const branches = branchesQuery.data?.branches ?? EMPTY_BRANCHES;
   const githubApp = branchesQuery.data?.githubApp;
-  const defaultBranch = repository && branches.some((branch) => branch.name === repository.defaultBranch)
-    ? repository.defaultBranch
-    : branches[0]?.name ?? "";
-  const chosenBranch = branchChoice?.repository === repository?.fullName ? branchChoice?.branch : undefined;
-  const branch = chosenBranch && branches.some((option) => option.name === chosenBranch) ? chosenBranch : defaultBranch;
+  const branch = resolveBranch(repository, branches, branchChoice);
 
   const startThread = useReactMutation({
     mutationFn: async (text: string) => {
@@ -91,11 +87,17 @@ export function NewRepositoryComposer() {
     },
   });
 
-  const needsGithubApp = Boolean(repository && githubApp && !githubApp.installed);
-  const branchesError = branchesQuery.error instanceof Error ? branchesQuery.error.message : undefined;
-  const startError = startThread.error instanceof Error ? startThread.error.message : undefined;
-  const ready = Boolean(repository && branch && githubApp?.installed && modelProviders.connected && selectedModel);
-  const canSend = ready && prompt.trim().length > 0 && !startThread.isPending;
+  const branchesError = errorMessage(branchesQuery.error);
+  const startError = errorMessage(startThread.error);
+  const { needsGithubApp, canSend } = composerReadiness({
+    repository,
+    branch,
+    githubApp,
+    connected: modelProviders.connected,
+    selectedModel,
+    prompt,
+    starting: startThread.isPending,
+  });
 
   const submit = (event?: FormEvent) => {
     event?.preventDefault();
@@ -110,97 +112,228 @@ export function NewRepositoryComposer() {
     <NewThreadCanvas
       heading={{ kicker: repository?.fullName ?? "New repository", title: repository ? "What should we build first?" : "Pick a repository to start" }}
       toolbar={(
-        <>
-          <ProjectPicker
-            projects={projects}
-            draftRepoFullName={repository?.fullName}
-            defaultOpen={!repository}
-            onAddRepository={addRepository}
-            onProjectChosen={closeDraft}
-          />
-          <EnvironmentPicker />
-          {repository ? (
-            <div className="ml-auto flex min-w-0 items-center">
-              <BranchPicker
-                variant="ghost"
-                branches={branches}
-                selectedBranch={branch}
-                defaultBranch={repository.defaultBranch}
-                isLoading={branchesQuery.isPending}
-                emptyLabel="No branches available"
-                disabled={false}
-                onBranchChange={(next) => setBranchChoice({ repository: repository.fullName, branch: next })}
-              />
-            </div>
-          ) : null}
-        </>
+        <ComposerToolbar
+          projects={projects}
+          repository={repository}
+          branches={branches}
+          branch={branch}
+          branchesLoading={branchesQuery.isPending}
+          onAddRepository={addRepository}
+          onProjectChosen={closeDraft}
+          onBranchChoice={setBranchChoice}
+        />
       )}
       footer={(
-        <div className="space-y-2 pt-3 empty:hidden">
-          {needsGithubApp && githubApp ? (
-            <div className="flex items-center justify-between gap-3 rounded-[var(--radius-lg)] border border-border/70 bg-background/80 px-3 py-2 text-[13px] text-muted-foreground">
-              <span>
-                {githubApp.action === "configure"
-                  ? `Give the Autopr GitHub App access to ${repository?.fullName}.`
-                  : `Install the Autopr GitHub App on ${repository?.fullName}.`}
-              </span>
-              <a href={githubApp.installUrl} target="_blank" rel="noreferrer" className="inline-flex shrink-0 items-center gap-1.5 font-medium text-foreground underline-offset-4 hover:underline">
-                {githubApp.action === "configure" ? "Grant access" : "Install app"}
-                <ExternalLink className="size-3" aria-hidden="true" />
-              </a>
-            </div>
-          ) : null}
-          {startError ?? branchesError ? (
-            <p role="alert" className="rounded-[var(--radius-lg)] border border-destructive/25 px-3 py-2 text-[13px] text-destructive">
-              {startError ?? branchesError}
-            </p>
-          ) : null}
-        </div>
+        <ComposerFooter
+          githubApp={needsGithubApp ? githubApp : undefined}
+          repoFullName={repository?.fullName}
+          error={startError ?? branchesError}
+        />
       )}
     >
-      <form onSubmit={submit} className="autopr-chat-composer overflow-hidden rounded-[var(--radius-xl)] border shadow-[0_12px_40px_-24px_rgb(0_0_0/0.45)]">
-        <ModelConnectionNotice issue={repository ? modelProviders.issue : undefined} className="rounded-t-[var(--radius-xl)] border-b-border/40 bg-transparent px-3.5" />
-        <div className="px-4 pt-3.5">
-          <textarea
-            aria-label="Thread prompt"
-            value={prompt}
-            onChange={(event) => setPrompt(event.target.value)}
-            onKeyDown={(event) => {
-              if (event.key === "Enter" && !event.shiftKey) submit(event);
-            }}
-            disabled={!repository}
-            rows={2}
-            placeholder={repository ? `Ask anything about ${repository.name}…` : "Choose a repository, then ask anything…"}
-            className="w-full resize-none bg-transparent text-[14px] leading-relaxed text-foreground outline-none placeholder:text-muted-foreground/60 disabled:cursor-not-allowed"
-            style={{ minHeight: "52px", maxHeight: "200px" }}
-          />
-        </div>
-        <div className="flex items-center gap-2 px-2 pb-2 pt-1">
-          <AgentModelPicker
-            models={modelOptions}
-            value={selectedModel ? agentModelKey(selectedModel) : ""}
-            onValueChange={setModelChoice}
-            compact
-            triggerClassName="mr-auto max-w-[15rem]"
-            disabled={!repository || modelOptions.length === 0}
-            reasoning={{ efforts: reasoningEfforts, value: reasoningEffort, onValueChange: setReasoningChoice }}
-          />
-          {repository && branchesQuery.isPending ? (
-            <span className="inline-flex items-center gap-1.5 text-xs text-muted-foreground">
-              <Loader2 className="size-3 animate-spin" aria-hidden="true" />
-              Checking access
-            </span>
-          ) : null}
-          <button
-            type="submit"
-            aria-label="Start thread"
-            disabled={!canSend}
-            className="inline-flex size-8 shrink-0 items-center justify-center rounded-[var(--radius-md)] bg-primary text-primary-foreground transition-opacity hover:opacity-90 disabled:cursor-not-allowed disabled:opacity-30"
-          >
-            <ArrowUp className="size-4" aria-hidden="true" />
-          </button>
-        </div>
-      </form>
+      <ComposerForm
+        repository={repository}
+        issue={modelProviders.issue}
+        prompt={prompt}
+        onPromptChange={setPrompt}
+        onSubmit={submit}
+        models={modelOptions}
+        selectedModel={selectedModel}
+        onModelChange={setModelChoice}
+        reasoning={{ efforts: reasoningEfforts, value: reasoningEffort, onValueChange: setReasoningChoice }}
+        branchesLoading={branchesQuery.isPending}
+        canSend={canSend}
+      />
     </NewThreadCanvas>
+  );
+}
+
+function resolveBranch(
+  repository: GithubOAuthRepository | undefined,
+  branches: readonly GithubOAuthBranch[],
+  branchChoice: { repository: string; branch: string } | undefined,
+) {
+  const defaultBranch = repository && branches.some((branch) => branch.name === repository.defaultBranch)
+    ? repository.defaultBranch
+    : branches[0]?.name ?? "";
+  const chosenBranch = branchChoice?.repository === repository?.fullName ? branchChoice?.branch : undefined;
+  return chosenBranch && branches.some((option) => option.name === chosenBranch) ? chosenBranch : defaultBranch;
+}
+
+function composerReadiness({
+  repository,
+  branch,
+  githubApp,
+  connected,
+  selectedModel,
+  prompt,
+  starting,
+}: {
+  repository: GithubOAuthRepository | undefined;
+  branch: string;
+  githubApp: GithubAppInstallation | undefined;
+  connected: boolean;
+  selectedModel: ReturnType<typeof selectAgentModel>;
+  prompt: string;
+  starting: boolean;
+}) {
+  const needsGithubApp = Boolean(repository && githubApp && !githubApp.installed);
+  const ready = Boolean(repository && branch && githubApp?.installed && connected && selectedModel);
+  return { needsGithubApp, canSend: ready && prompt.trim().length > 0 && !starting };
+}
+
+function errorMessage(error: unknown) {
+  return error instanceof Error ? error.message : undefined;
+}
+
+function ComposerToolbar({
+  projects,
+  repository,
+  branches,
+  branch,
+  branchesLoading,
+  onAddRepository,
+  onProjectChosen,
+  onBranchChoice,
+}: {
+  projects: ComponentProps<typeof ProjectPicker>["projects"];
+  repository: GithubOAuthRepository | undefined;
+  branches: readonly GithubOAuthBranch[];
+  branch: string;
+  branchesLoading: boolean;
+  onAddRepository: (repository: GithubOAuthRepository) => void;
+  onProjectChosen: () => void;
+  onBranchChoice: (choice: { repository: string; branch: string }) => void;
+}) {
+  return (
+    <>
+      <ProjectPicker
+        projects={projects}
+        draftRepoFullName={repository?.fullName}
+        defaultOpen={!repository}
+        onAddRepository={onAddRepository}
+        onProjectChosen={onProjectChosen}
+      />
+      <EnvironmentPicker />
+      {repository ? (
+        <div className="ml-auto flex min-w-0 items-center">
+          <BranchPicker
+            variant="ghost"
+            branches={branches}
+            selectedBranch={branch}
+            defaultBranch={repository.defaultBranch}
+            isLoading={branchesLoading}
+            emptyLabel="No branches available"
+            disabled={false}
+            onBranchChange={(next) => onBranchChoice({ repository: repository.fullName, branch: next })}
+          />
+        </div>
+      ) : null}
+    </>
+  );
+}
+
+function ComposerFooter({
+  githubApp,
+  repoFullName,
+  error,
+}: {
+  githubApp: GithubAppInstallation | undefined;
+  repoFullName: string | undefined;
+  error: string | undefined;
+}) {
+  return (
+    <div className="space-y-2 pt-3 empty:hidden">
+      {githubApp ? (
+        <div className="flex items-center justify-between gap-3 rounded-[var(--radius-lg)] border border-border/70 bg-background/80 px-3 py-2 text-[13px] text-muted-foreground">
+          <span>
+            {githubApp.action === "configure"
+              ? `Give the Autopr GitHub App access to ${repoFullName}.`
+              : `Install the Autopr GitHub App on ${repoFullName}.`}
+          </span>
+          <a href={githubApp.installUrl} target="_blank" rel="noreferrer" className="inline-flex shrink-0 items-center gap-1.5 font-medium text-foreground underline-offset-4 hover:underline">
+            {githubApp.action === "configure" ? "Grant access" : "Install app"}
+            <ExternalLink className="size-3" aria-hidden="true" />
+          </a>
+        </div>
+      ) : null}
+      {error ? (
+        <p role="alert" className="rounded-[var(--radius-lg)] border border-destructive/25 px-3 py-2 text-[13px] text-destructive">
+          {error}
+        </p>
+      ) : null}
+    </div>
+  );
+}
+
+function ComposerForm({
+  repository,
+  issue,
+  prompt,
+  onPromptChange,
+  onSubmit,
+  models,
+  selectedModel,
+  onModelChange,
+  reasoning,
+  branchesLoading,
+  canSend,
+}: {
+  repository: GithubOAuthRepository | undefined;
+  issue: ComponentProps<typeof ModelConnectionNotice>["issue"];
+  prompt: string;
+  onPromptChange: (prompt: string) => void;
+  onSubmit: (event?: FormEvent) => void;
+  models: ComponentProps<typeof AgentModelPicker>["models"];
+  selectedModel: ReturnType<typeof selectAgentModel>;
+  onModelChange: (key: string) => void;
+  reasoning: ComponentProps<typeof AgentModelPicker>["reasoning"];
+  branchesLoading: boolean;
+  canSend: boolean;
+}) {
+  return (
+    <form onSubmit={onSubmit} className="autopr-chat-composer overflow-hidden rounded-[var(--radius-xl)] border shadow-[0_12px_40px_-24px_rgb(0_0_0/0.45)]">
+      <ModelConnectionNotice issue={repository ? issue : undefined} className="rounded-t-[var(--radius-xl)] border-b-border/40 bg-transparent px-3.5" />
+      <div className="px-4 pt-3.5">
+        <textarea
+          aria-label="Thread prompt"
+          value={prompt}
+          onChange={(event) => onPromptChange(event.target.value)}
+          onKeyDown={(event) => {
+            if (event.key === "Enter" && !event.shiftKey) onSubmit(event);
+          }}
+          disabled={!repository}
+          rows={2}
+          placeholder={repository ? `Ask anything about ${repository.name}…` : "Choose a repository, then ask anything…"}
+          className="w-full resize-none bg-transparent text-[14px] leading-relaxed text-foreground outline-none placeholder:text-muted-foreground/60 disabled:cursor-not-allowed"
+          style={{ minHeight: "52px", maxHeight: "200px" }}
+        />
+      </div>
+      <div className="flex items-center gap-2 px-2 pb-2 pt-1">
+        <AgentModelPicker
+          models={models}
+          value={selectedModel ? agentModelKey(selectedModel) : ""}
+          onValueChange={onModelChange}
+          compact
+          triggerClassName="mr-auto max-w-[15rem]"
+          disabled={!repository || models.length === 0}
+          reasoning={reasoning}
+        />
+        {repository && branchesLoading ? (
+          <span className="inline-flex items-center gap-1.5 text-xs text-muted-foreground">
+            <Loader2 className="size-3 animate-spin" aria-hidden="true" />
+            Checking access
+          </span>
+        ) : null}
+        <button
+          type="submit"
+          aria-label="Start thread"
+          disabled={!canSend}
+          className="inline-flex size-8 shrink-0 items-center justify-center rounded-[var(--radius-md)] bg-primary text-primary-foreground transition-opacity hover:opacity-90 disabled:cursor-not-allowed disabled:opacity-30"
+        >
+          <ArrowUp className="size-4" aria-hidden="true" />
+        </button>
+      </div>
+    </form>
   );
 }

@@ -39,6 +39,28 @@ export function matchSkills(skills: ReadonlyArray<Skill>, query: string) {
     .slice(0, MAX_MATCHES);
 }
 
+function skillPickerState({
+  value,
+  caret,
+  skills,
+  dismissed,
+  highlight,
+}: {
+  value: string;
+  caret: number | undefined;
+  skills: ReadonlyArray<Skill> | undefined;
+  dismissed: number | undefined;
+  highlight: { key: string; index: number };
+}) {
+  const trigger = caret === undefined ? undefined : skillTrigger(value, caret);
+  const matches = trigger && skills ? matchSkills(skills, trigger.query) : [];
+  const emptyHint = trigger?.trigger === "$" && !trigger.query && skills?.length === 0;
+  const open = Boolean(trigger) && trigger?.start !== dismissed && (matches.length > 0 || emptyHint);
+  const key = trigger ? `${trigger.start}:${trigger.query}` : "";
+  const active = highlight.key === key ? Math.min(highlight.index, Math.max(0, matches.length - 1)) : 0;
+  return { trigger, matches, open, key, active };
+}
+
 export function useSkillPicker({
   projectId,
   value,
@@ -55,13 +77,8 @@ export function useSkillPicker({
   const [caret, setCaret] = useState<number>();
   const [dismissed, setDismissed] = useState<number>();
   const [highlight, setHighlight] = useState({ key: "", index: 0 });
-  const trigger = caret === undefined ? undefined : skillTrigger(value, caret);
+  const { trigger, matches, open, key, active } = skillPickerState({ value, caret, skills, dismissed, highlight });
   if (!trigger && dismissed !== undefined) setDismissed(undefined);
-  const matches = trigger && skills ? matchSkills(skills, trigger.query) : [];
-  const emptyHint = trigger?.trigger === "$" && !trigger.query && skills?.length === 0;
-  const open = Boolean(trigger) && trigger?.start !== dismissed && (matches.length > 0 || emptyHint);
-  const key = trigger ? `${trigger.start}:${trigger.query}` : "";
-  const active = highlight.key === key ? Math.min(highlight.index, Math.max(0, matches.length - 1)) : 0;
   const [anchor, setAnchor] = useState<{ left: number; width: number; bottom: number }>();
 
   useLayoutEffect(() => {

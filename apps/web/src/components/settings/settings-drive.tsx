@@ -99,16 +99,7 @@ export function SettingsDrive() {
       {full ? <DriveFullNotice /> : null}
 
       <div className="flex flex-wrap items-center gap-2">
-        <Select value={drive} onValueChange={(value) => value && selectDrive(value)}>
-          <SelectTrigger size="sm" aria-label="Drive scope" className="h-8 min-w-52 max-w-full border-border/80 bg-transparent text-[13px] dark:bg-transparent">
-            <SelectValue>{selected?.label ?? "Personal"}</SelectValue>
-          </SelectTrigger>
-          <SelectContent align="start" alignItemWithTrigger={false}>
-            {(overview?.drives ?? [{ drive: "personal", label: "Personal", description: "" }]).map((item) => (
-              <SelectItem key={item.drive} value={item.drive}>{item.label}</SelectItem>
-            ))}
-          </SelectContent>
-        </Select>
+        <DriveScopeSelect drive={drive} drives={overview?.drives} label={selected?.label} onSelect={selectDrive} />
         <span className="min-w-0 flex-1" />
         <button type="button" className={buttonClassName} onClick={() => setMode({ kind: "skill" })}>
           <ScrollText className="size-3.5" aria-hidden="true" />
@@ -145,34 +136,95 @@ export function SettingsDrive() {
         </div>
       ) : null}
 
-      {mode.kind === "edit" ? (
-        <DriveEditor
-          key={`${drive}:${mode.path}`}
-          drive={drive}
-          path={mode.path}
-          isNew={mode.isNew}
-          onDone={() => setMode({ kind: "browse" })}
-        />
-      ) : mode.kind === "skill" ? (
-        <NewSkillForm
-          drive={drive}
-          existing={files ?? []}
-          onDone={(path) => setMode(path ? { kind: "edit", path, isNew: false } : { kind: "browse" })}
-        />
-      ) : mode.kind === "history" ? (
-        <DriveHistory drive={drive} onError={setError} />
-      ) : (
-        <DriveBrowser
-          drive={drive}
-          files={files}
-          folder={folder}
-          uploadLimitBytes={overview?.uploadLimitBytes}
-          onFolderChange={setFolder}
-          onOpen={(path) => setMode({ kind: "edit", path, isNew: false })}
-          onError={setError}
-        />
-      )}
+      <DriveModeView
+        mode={mode}
+        drive={drive}
+        files={files}
+        folder={folder}
+        uploadLimitBytes={overview?.uploadLimitBytes}
+        onModeChange={setMode}
+        onFolderChange={setFolder}
+        onError={setError}
+      />
     </div>
+  );
+}
+
+function DriveScopeSelect({
+  drive,
+  drives,
+  label,
+  onSelect,
+}: {
+  drive: string;
+  drives: ReadonlyArray<{ drive: string; label: string }> | undefined;
+  label: string | undefined;
+  onSelect: (drive: string) => void;
+}) {
+  return (
+    <Select value={drive} onValueChange={(value) => value && onSelect(value)}>
+      <SelectTrigger size="sm" aria-label="Drive scope" className="h-8 min-w-52 max-w-full border-border/80 bg-transparent text-[13px] dark:bg-transparent">
+        <SelectValue>{label ?? "Personal"}</SelectValue>
+      </SelectTrigger>
+      <SelectContent align="start" alignItemWithTrigger={false}>
+        {(drives ?? [{ drive: "personal", label: "Personal", description: "" }]).map((item) => (
+          <SelectItem key={item.drive} value={item.drive}>{item.label}</SelectItem>
+        ))}
+      </SelectContent>
+    </Select>
+  );
+}
+
+function DriveModeView({
+  mode,
+  drive,
+  files,
+  folder,
+  uploadLimitBytes,
+  onModeChange,
+  onFolderChange,
+  onError,
+}: {
+  mode: Mode;
+  drive: string;
+  files: DriveFileRow[] | undefined;
+  folder: string;
+  uploadLimitBytes: number | undefined;
+  onModeChange: (mode: Mode) => void;
+  onFolderChange: (folder: string) => void;
+  onError: (error: string | undefined) => void;
+}) {
+  if (mode.kind === "edit") {
+    return (
+      <DriveEditor
+        key={`${drive}:${mode.path}`}
+        drive={drive}
+        path={mode.path}
+        isNew={mode.isNew}
+        onDone={() => onModeChange({ kind: "browse" })}
+      />
+    );
+  }
+  if (mode.kind === "skill") {
+    return (
+      <NewSkillForm
+        drive={drive}
+        existing={files ?? []}
+        onDone={(path) => onModeChange(path ? { kind: "edit", path, isNew: false } : { kind: "browse" })}
+      />
+    );
+  }
+  if (mode.kind === "history") return <DriveHistory drive={drive} onError={onError} />;
+  return (
+    <DriveBrowser
+      drive={drive}
+      files={files}
+      folder={folder}
+      uploadLimitBytes={uploadLimitBytes}
+      onFolderChange={onFolderChange}
+      onOpen={(path) => onModeChange({ kind: "edit", path, isNew: false })}
+      onError={onError}
+    />
   );
 }
 

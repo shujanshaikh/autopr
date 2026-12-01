@@ -31,6 +31,15 @@ function FileRow({ file }: { file: GitChangedFile }) {
   );
 }
 
+type ThreadGit = ReturnType<typeof useThreadGit>;
+
+type ActionAvailability = ThreadGit["resolution"]["actions"]["commit"];
+
+function filesSummary(fileCount: number, totals: ReturnType<typeof changedFileTotals>) {
+  if (fileCount === 0) return "No working-tree changes";
+  return `${fileCount} file${fileCount === 1 ? "" : "s"} · +${totals.additions} / −${totals.deletions}`;
+}
+
 export function GitCommitScreen({ navigation, route }: Props) {
   const { projectId, threadId } = route.params;
   const theme = useAppTheme();
@@ -40,10 +49,6 @@ export function GitCommitScreen({ navigation, route }: Props) {
   const [actionError, setActionError] = useState<string | null>(null);
 
   const { status, resolution, blockedReason, run } = git;
-  const files = status?.changedFiles ?? [];
-  const totals = changedFileTotals(status);
-  const previewFiles = files.slice(0, FILE_PREVIEW_COUNT);
-  const hiddenFileCount = files.length - previewFiles.length;
 
   useLayoutEffect(() => {
     navigation.setOptions({ title: "Commit changes" });
@@ -89,99 +94,155 @@ export function GitCommitScreen({ navigation, route }: Props) {
 
           <SheetInlineMeta label="Branch" value={status?.currentBranch ?? "Detached HEAD"} />
 
-          <View style={[styles.filesCard, { backgroundColor: theme.surface, borderColor: theme.line }]}>
-            <View style={styles.filesHeading}>
-              <View style={styles.filesCopy}>
-                <Text style={[styles.filesTitle, { color: theme.ink }]}>Files</Text>
-                <Text style={[styles.filesMeta, { color: theme.muted }]}>
-                  {files.length === 0
-                    ? "No working-tree changes"
-                    : `${files.length} file${files.length === 1 ? "" : "s"} · +${totals.additions} / −${totals.deletions}`}
-                </Text>
-              </View>
-              <Pressable
-                accessibilityRole="button"
-                onPress={() => navigation.replace("Changes", {
-                  projectId,
-                  threadId,
-                  title: route.params.title,
-                })}
-                style={({ pressed }) => [
-                  styles.reviewChip,
-                  { backgroundColor: theme.surfaceSoft, opacity: pressed ? 0.6 : 1 },
-                ]}
-              >
-                <Text style={[styles.reviewChipText, { color: theme.ink }]}>Review</Text>
-              </Pressable>
-            </View>
+          <FilesCard
+            onReview={() => navigation.replace("Changes", {
+              projectId,
+              threadId,
+              title: route.params.title,
+            })}
+            status={status}
+          />
 
-            {files.length === 0 ? (
-              <Text style={[styles.filesEmpty, { color: theme.muted }]}>
-                There is nothing staged for this commit yet.
-              </Text>
-            ) : (
-              <View style={styles.fileList}>
-                {previewFiles.map((file) => <FileRow file={file} key={file.path} />)}
-                {hiddenFileCount > 0 ? (
-                  <Text style={[styles.moreFiles, { color: theme.muted }]}>
-                    +{hiddenFileCount} more file{hiddenFileCount === 1 ? "" : "s"}
-                  </Text>
-                ) : null}
-              </View>
-            )}
-            {status?.changedFilesTruncated ? (
-              <Text style={[styles.moreFiles, { color: theme.faint }]}>
-                The changed-file list was truncated by Git.
-              </Text>
-            ) : null}
-          </View>
+          <CommitMessageField onChange={setCommitMessage} value={commitMessage} />
 
-          <View style={styles.messageSection}>
-            <Text style={[styles.messageLabel, { color: theme.ink }]}>Commit message</Text>
-            <TextInput
-              accessibilityLabel="Commit message"
-              maxLength={COMMIT_MESSAGE_LIMIT}
-              multiline
-              onChangeText={setCommitMessage}
-              placeholder="Leave empty to auto-generate"
-              placeholderTextColor={theme.faint}
-              style={[
-                styles.messageInput,
-                { backgroundColor: theme.surface, borderColor: theme.line, color: theme.ink },
-              ]}
-              textAlignVertical="top"
-              value={commitMessage}
-            />
-            <Text style={[styles.messageHint, { color: theme.faint }]}>
-              {commitMessage.length}/{COMMIT_MESSAGE_LIMIT}
-            </Text>
-          </View>
-
-          <View style={styles.actions}>
-            <SheetActionButton
-              disabled={Boolean(blockedReason) || !commitAvailability.enabled || pendingAction !== null}
-              icon={CircleCheckBig}
-              label={threadGitActionLabels.commit}
-              loading={pendingAction === "commit"}
-              onPress={() => void runCommit("commit")}
-            />
-            <SheetActionButton
-              disabled={Boolean(blockedReason) || !shipAvailability.enabled || pendingAction !== null}
-              iconNode={<GitHubIcon color={theme.accentInk} size={15} />}
-              label={threadGitActionLabels[shipAction]}
-              loading={pendingAction === shipAction}
-              onPress={() => void runCommit(shipAction)}
-              tone="primary"
-            />
-          </View>
-          {!shipAvailability.enabled && shipAvailability.reason ? (
-            <Text style={[styles.actionReason, { color: theme.faint }]}>
-              {threadGitActionLabels[shipAction]}: {shipAvailability.reason}
-            </Text>
-          ) : null}
+          <CommitActions
+            blocked={Boolean(blockedReason)}
+            commitAvailability={commitAvailability}
+            onRun={(action) => void runCommit(action)}
+            pendingAction={pendingAction}
+            shipAction={shipAction}
+            shipAvailability={shipAvailability}
+          />
         </ScrollView>
       </KeyboardAvoidingScreen>
     </SafeAreaView>
+  );
+}
+
+function FilesCard({ onReview, status }: { onReview: () => void; status: ThreadGit["status"] }) {
+  const theme = useAppTheme();
+  const files = status?.changedFiles ?? [];
+  const totals = changedFileTotals(status);
+  return (
+    <View style={[styles.filesCard, { backgroundColor: theme.surface, borderColor: theme.line }]}>
+      <View style={styles.filesHeading}>
+        <View style={styles.filesCopy}>
+          <Text style={[styles.filesTitle, { color: theme.ink }]}>Files</Text>
+          <Text style={[styles.filesMeta, { color: theme.muted }]}>
+            {filesSummary(files.length, totals)}
+          </Text>
+        </View>
+        <Pressable
+          accessibilityRole="button"
+          onPress={onReview}
+          style={({ pressed }) => [
+            styles.reviewChip,
+            { backgroundColor: theme.surfaceSoft, opacity: pressed ? 0.6 : 1 },
+          ]}
+        >
+          <Text style={[styles.reviewChipText, { color: theme.ink }]}>Review</Text>
+        </Pressable>
+      </View>
+
+      {files.length === 0 ? (
+        <Text style={[styles.filesEmpty, { color: theme.muted }]}>
+          There is nothing staged for this commit yet.
+        </Text>
+      ) : (
+        <FilePreviewList files={files} />
+      )}
+      {status?.changedFilesTruncated ? (
+        <Text style={[styles.moreFiles, { color: theme.faint }]}>
+          The changed-file list was truncated by Git.
+        </Text>
+      ) : null}
+    </View>
+  );
+}
+
+function FilePreviewList({ files }: { files: readonly GitChangedFile[] }) {
+  const theme = useAppTheme();
+  const previewFiles = files.slice(0, FILE_PREVIEW_COUNT);
+  const hiddenFileCount = files.length - previewFiles.length;
+  return (
+    <View style={styles.fileList}>
+      {previewFiles.map((file) => <FileRow file={file} key={file.path} />)}
+      {hiddenFileCount > 0 ? (
+        <Text style={[styles.moreFiles, { color: theme.muted }]}>
+          +{hiddenFileCount} more file{hiddenFileCount === 1 ? "" : "s"}
+        </Text>
+      ) : null}
+    </View>
+  );
+}
+
+function CommitMessageField({ onChange, value }: { onChange: (value: string) => void; value: string }) {
+  const theme = useAppTheme();
+  return (
+    <View style={styles.messageSection}>
+      <Text style={[styles.messageLabel, { color: theme.ink }]}>Commit message</Text>
+      <TextInput
+        accessibilityLabel="Commit message"
+        maxLength={COMMIT_MESSAGE_LIMIT}
+        multiline
+        onChangeText={onChange}
+        placeholder="Leave empty to auto-generate"
+        placeholderTextColor={theme.faint}
+        style={[
+          styles.messageInput,
+          { backgroundColor: theme.surface, borderColor: theme.line, color: theme.ink },
+        ]}
+        textAlignVertical="top"
+        value={value}
+      />
+      <Text style={[styles.messageHint, { color: theme.faint }]}>
+        {value.length}/{COMMIT_MESSAGE_LIMIT}
+      </Text>
+    </View>
+  );
+}
+
+function CommitActions({
+  blocked,
+  commitAvailability,
+  onRun,
+  pendingAction,
+  shipAction,
+  shipAvailability,
+}: {
+  blocked: boolean;
+  commitAvailability: ActionAvailability;
+  onRun: (action: ThreadGitAction) => void;
+  pendingAction: ThreadGitAction | null;
+  shipAction: ThreadGitAction;
+  shipAvailability: ActionAvailability;
+}) {
+  const theme = useAppTheme();
+  return (
+    <>
+      <View style={styles.actions}>
+        <SheetActionButton
+          disabled={blocked || !commitAvailability.enabled || pendingAction !== null}
+          icon={CircleCheckBig}
+          label={threadGitActionLabels.commit}
+          loading={pendingAction === "commit"}
+          onPress={() => onRun("commit")}
+        />
+        <SheetActionButton
+          disabled={blocked || !shipAvailability.enabled || pendingAction !== null}
+          iconNode={<GitHubIcon color={theme.accentInk} size={15} />}
+          label={threadGitActionLabels[shipAction]}
+          loading={pendingAction === shipAction}
+          onPress={() => onRun(shipAction)}
+          tone="primary"
+        />
+      </View>
+      {!shipAvailability.enabled && shipAvailability.reason ? (
+        <Text style={[styles.actionReason, { color: theme.faint }]}>
+          {threadGitActionLabels[shipAction]}: {shipAvailability.reason}
+        </Text>
+      ) : null}
+    </>
   );
 }
 

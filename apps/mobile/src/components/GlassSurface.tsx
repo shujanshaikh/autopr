@@ -8,6 +8,16 @@ import { useAppTheme } from "../hooks/useAppTheme";
 const hasNativeGlassModule =
   Platform.OS === "ios" && requireOptionalNativeModule("ExpoGlassEffect") !== null;
 
+function nativeTint(translucent: boolean, dark: boolean) {
+  if (translucent) return dark ? "#1E1E2033" : "#FAFAFC38";
+  return dark ? "#181818B8" : "#FFFFFFA8";
+}
+
+function fallbackBackground(translucent: boolean, dark: boolean) {
+  if (translucent) return dark ? "rgba(30,30,32,0.88)" : "rgba(250,250,252,0.9)";
+  return dark ? "rgba(24,24,24,0.94)" : "rgba(255,255,255,0.94)";
+}
+
 type Props = PropsWithChildren<ViewProps & {
   radius?: number;
   interactive?: boolean;
@@ -38,9 +48,7 @@ export function GlassSurface({
         {...props}
         glassEffectStyle="regular"
         isInteractive={interactive}
-        tintColor={translucent
-          ? (dark ? "#1E1E2033" : "#FAFAFC38")
-          : (dark ? "#181818B8" : "#FFFFFFA8")}
+        tintColor={nativeTint(translucent, dark)}
         colorScheme={theme.mode}
         style={[chrome, style]}
       >
@@ -49,12 +57,8 @@ export function GlassSurface({
     );
   }
 
-  const fallbackBackground = translucent
-    ? dark ? "rgba(30,30,32,0.88)" : "rgba(250,250,252,0.9)"
-    : dark ? "rgba(24,24,24,0.94)" : "rgba(255,255,255,0.94)";
-
   return (
-    <View {...props} style={[chrome, { backgroundColor: fallbackBackground }, style]}>
+    <View {...props} style={[chrome, { backgroundColor: fallbackBackground(translucent, dark) }, style]}>
       {children}
     </View>
   );

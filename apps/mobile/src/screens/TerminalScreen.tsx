@@ -34,6 +34,78 @@ function terminalPageUrl(websocketUrl: string) {
   return url.toString();
 }
 
+function TerminalErrorBar({ error, onReconnect }: { error: string; onReconnect: () => void }) {
+  const theme = useAppTheme();
+  return (
+    <View
+      accessibilityRole="alert"
+      style={[styles.errorBar, { backgroundColor: theme.dangerSoft, borderBottomColor: theme.danger }]}
+    >
+      <Text numberOfLines={2} style={[styles.errorText, { color: theme.danger }]}>
+        {error}
+      </Text>
+      <Pressable accessibilityRole="button" onPress={onReconnect}>
+        <Text style={[styles.reconnectText, { color: theme.danger }]}>Reconnect</Text>
+      </Pressable>
+    </View>
+  );
+}
+
+function BrowserFallback({
+  openingBrowser,
+  onOpen,
+}: {
+  openingBrowser: boolean;
+  onOpen: () => Promise<void>;
+}) {
+  const theme = useAppTheme();
+  return (
+    <View style={styles.browserSurface}>
+      <Text style={[styles.browserTitle, { color: theme.codeInk }]}>Terminal ready</Text>
+      <Text style={[styles.browserDescription, { color: theme.codeMuted }]}>
+        This development client does not include the embedded browser module. Open the secure
+        terminal in your device browser instead.
+      </Text>
+      <Pressable
+        accessibilityLabel="Open terminal in browser"
+        accessibilityRole="button"
+        accessibilityState={{ disabled: openingBrowser }}
+        disabled={openingBrowser}
+        onPress={() => void onOpen()}
+        style={({ pressed }) => [
+          styles.browserButton,
+          {
+            backgroundColor: theme.accent,
+            opacity: pressed || openingBrowser ? 0.65 : 1,
+          },
+        ]}
+      >
+        {openingBrowser ? (
+          <ActivityIndicator color={theme.accentOn} size="small" />
+        ) : (
+          <ExternalLink color={theme.accentOn} size={16} />
+        )}
+        <Text style={[styles.browserButtonText, { color: theme.accentOn }]}>
+          {openingBrowser ? "Opening…" : "Open terminal"}
+        </Text>
+      </Pressable>
+    </View>
+  );
+}
+
+function LoadingSurface({ loading }: { loading: boolean }) {
+  const theme = useAppTheme();
+  return (
+    <View style={styles.loadingSurface}>
+      {loading ? (
+        <Text style={[styles.loadingText, { color: theme.codeMuted }]}>
+          Opening secure terminal…
+        </Text>
+      ) : null}
+    </View>
+  );
+}
+
 export function TerminalScreen({ route }: Props) {
   const { projectId, threadId, title } = route.params;
   const theme = useAppTheme();
@@ -149,19 +221,7 @@ export function TerminalScreen({ route }: Props) {
         </Pressable>
       </View>
 
-      {error ? (
-        <View
-          accessibilityRole="alert"
-          style={[styles.errorBar, { backgroundColor: theme.dangerSoft, borderBottomColor: theme.danger }]}
-        >
-          <Text numberOfLines={2} style={[styles.errorText, { color: theme.danger }]}>
-            {error}
-          </Text>
-          <Pressable accessibilityRole="button" onPress={reconnect}>
-            <Text style={[styles.reconnectText, { color: theme.danger }]}>Reconnect</Text>
-          </Pressable>
-        </View>
-      ) : null}
+      {error ? <TerminalErrorBar error={error} onReconnect={reconnect} /> : null}
 
       {previewUrl && previewOrigin && WebView ? (
         <WebView
@@ -193,44 +253,9 @@ export function TerminalScreen({ route }: Props) {
           thirdPartyCookiesEnabled={false}
         />
       ) : previewUrl ? (
-        <View style={styles.browserSurface}>
-          <Text style={[styles.browserTitle, { color: theme.codeInk }]}>Terminal ready</Text>
-          <Text style={[styles.browserDescription, { color: theme.codeMuted }]}>
-            This development client does not include the embedded browser module. Open the secure
-            terminal in your device browser instead.
-          </Text>
-          <Pressable
-            accessibilityLabel="Open terminal in browser"
-            accessibilityRole="button"
-            accessibilityState={{ disabled: openingBrowser }}
-            disabled={openingBrowser}
-            onPress={() => void openTerminalInBrowser()}
-            style={({ pressed }) => [
-              styles.browserButton,
-              {
-                backgroundColor: theme.accent,
-                opacity: pressed || openingBrowser ? 0.65 : 1,
-              },
-            ]}
-          >
-            {openingBrowser ? (
-              <ActivityIndicator color={theme.accentOn} size="small" />
-            ) : (
-              <ExternalLink color={theme.accentOn} size={16} />
-            )}
-            <Text style={[styles.browserButtonText, { color: theme.accentOn }]}>
-              {openingBrowser ? "Opening…" : "Open terminal"}
-            </Text>
-          </Pressable>
-        </View>
+        <BrowserFallback onOpen={openTerminalInBrowser} openingBrowser={openingBrowser} />
       ) : (
-        <View style={styles.loadingSurface}>
-          {loading ? (
-            <Text style={[styles.loadingText, { color: theme.codeMuted }]}>
-              Opening secure terminal…
-            </Text>
-          ) : null}
-        </View>
+        <LoadingSurface loading={loading} />
       )}
     </View>
   );

@@ -52,25 +52,10 @@ export function CodexConnectPanel({
     }
   }
 
-  const connectedUser = auth.isAuthenticated
-    ? auth.user
-    : auth.status === "loading" && status?.connected
-      ? status
-      : undefined;
+  const connectedUser = codexConnectedUser(auth, status);
   const connected = Boolean(connectedUser);
   const error = flowError ?? auth.error;
-  const title = connected
-    ? "ChatGPT connected"
-    : auth.isPending
-      ? "Finish in ChatGPT"
-      : "Connect ChatGPT";
-  const description = connected
-    ? "autopr can use Codex through your ChatGPT plan."
-    : auth.isPending
-      ? "Open ChatGPT and paste the one-time code."
-      : auth.status === "unauthenticated"
-        ? "Use the Codex models included with your ChatGPT plan."
-        : "Preparing a one-time code for your ChatGPT account.";
+  const { title, description } = codexCopy(connected, auth);
 
   return (
     <div className="p-5 pr-12 min-[420px]:p-6 min-[420px]:pr-12">
@@ -82,34 +67,14 @@ export function CodexConnectPanel({
       </div>
 
       <div className="mt-5">
-        {connected ? (
-          <ConnectedBody
-            user={connectedUser}
-            isDisconnecting={isDisconnecting}
-            onDisconnect={() => void disconnect()}
-          />
-        ) : auth.isPending ? (
-          <PendingBody
-            userCode={auth.userCode}
-            copied={auth.copied}
-            verificationUrl={auth.verificationUrl}
-            onCopy={() => void auth.copyCode()}
-          />
-        ) : error || auth.status === "expired" ? (
-          <Button type="button" variant="outline" className="w-full" onClick={retryLogin}>
-            Try again
-          </Button>
-        ) : auth.status === "unauthenticated" ? (
-          <Button type="button" className="w-full" onClick={retryLogin}>
-            <ChatGPTMark className="size-4" />
-            Connect ChatGPT
-          </Button>
-        ) : (
-          <div className="flex items-center gap-2 text-sm text-muted-foreground">
-            <Loader2 className="size-4 animate-spin" aria-hidden="true" />
-            Getting your code…
-          </div>
-        )}
+        <PanelBody
+          auth={auth}
+          connectedUser={connectedUser}
+          error={error}
+          isDisconnecting={isDisconnecting}
+          onDisconnect={() => void disconnect()}
+          onRetry={retryLogin}
+        />
       </div>
 
       {error ? (
@@ -117,6 +82,85 @@ export function CodexConnectPanel({
           {error}
         </p>
       ) : null}
+    </div>
+  );
+}
+
+type ChatGPTLogin = ReturnType<typeof useLoginWithChatGPT>;
+
+function codexConnectedUser(auth: ChatGPTLogin, status: CodexStatus | undefined) {
+  if (auth.isAuthenticated) return auth.user;
+  return auth.status === "loading" && status?.connected ? status : undefined;
+}
+
+function codexCopy(connected: boolean, auth: ChatGPTLogin) {
+  if (connected) {
+    return { title: "ChatGPT connected", description: "autopr can use Codex through your ChatGPT plan." };
+  }
+  if (auth.isPending) {
+    return { title: "Finish in ChatGPT", description: "Open ChatGPT and paste the one-time code." };
+  }
+  return {
+    title: "Connect ChatGPT",
+    description: auth.status === "unauthenticated"
+      ? "Use the Codex models included with your ChatGPT plan."
+      : "Preparing a one-time code for your ChatGPT account.",
+  };
+}
+
+function PanelBody({
+  auth,
+  connectedUser,
+  error,
+  isDisconnecting,
+  onDisconnect,
+  onRetry,
+}: {
+  auth: ChatGPTLogin;
+  connectedUser: ReturnType<typeof codexConnectedUser>;
+  error: string | undefined;
+  isDisconnecting: boolean;
+  onDisconnect: () => void;
+  onRetry: () => void;
+}) {
+  if (connectedUser) {
+    return (
+      <ConnectedBody
+        user={connectedUser}
+        isDisconnecting={isDisconnecting}
+        onDisconnect={onDisconnect}
+      />
+    );
+  }
+  if (auth.isPending) {
+    return (
+      <PendingBody
+        userCode={auth.userCode}
+        copied={auth.copied}
+        verificationUrl={auth.verificationUrl}
+        onCopy={() => void auth.copyCode()}
+      />
+    );
+  }
+  if (error || auth.status === "expired") {
+    return (
+      <Button type="button" variant="outline" className="w-full" onClick={onRetry}>
+        Try again
+      </Button>
+    );
+  }
+  if (auth.status === "unauthenticated") {
+    return (
+      <Button type="button" className="w-full" onClick={onRetry}>
+        <ChatGPTMark className="size-4" />
+        Connect ChatGPT
+      </Button>
+    );
+  }
+  return (
+    <div className="flex items-center gap-2 text-sm text-muted-foreground">
+      <Loader2 className="size-4 animate-spin" aria-hidden="true" />
+      Getting your code…
     </div>
   );
 }

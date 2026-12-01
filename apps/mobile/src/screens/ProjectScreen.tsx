@@ -4,6 +4,7 @@ import type { NativeStackScreenProps } from "@react-navigation/native-stack";
 import { Image } from "expo-image";
 import * as ImagePicker from "expo-image-picker";
 import { useAction, useConvex, useMutation, useQuery } from "convex/react";
+import type { FunctionReturnType } from "convex/server";
 import {
   Archive,
   ChevronDown,
@@ -17,7 +18,7 @@ import {
   Video,
   X,
 } from "lucide-react-native";
-import { memo, useCallback, useEffect, useMemo, useState } from "react";
+import { memo, useCallback, useEffect, useMemo, useState, type ReactElement } from "react";
 import {
   Alert,
   FlatList,
@@ -98,46 +99,53 @@ const PromptImageItem = memo(function PromptImageItem({
   );
 });
 
-export function ProjectScreen({ navigation, route }: Props) {
-  const { projectId } = route.params;
-  const theme = useAppTheme();
-  const appRuntime = useAppRuntime();
-  const project = useQuery(api.projects.get, { projectId });
-  const threads = useQuery(api.threads.listByProject, { projectId });
-  const createThread = useMutation(api.threads.create);
-  const setSettlement = useMutation(api.threads.setSettlement);
-  const markOpened = useMutation(api.projects.markOpened);
-  const removeProject = useAction(api.projectActions.removeWithSandbox);
-  const removeThread = useAction(api.projectActions.removeThreadWithWorktree);
-  const userSettings = useQuery(api.userSettings.get, {});
+type ProjectThread = FunctionReturnType<typeof api.threads.listByProject>[number];
+
+type ThreadFilter = "active" | "archived" | "all";
+
+type AgentModelChoice = ReturnType<typeof useAgentModelChoice>;
+
+type ThreadMenuTarget = {
+  threadId: string;
+  title: string;
+  archived: boolean;
+};
+
+function errorMessage(cause: unknown, fallback: string) {
+  return cause instanceof Error ? cause.message : fallback;
+}
+
+function threadMatches(thread: ProjectThread, threadFilter: ThreadFilter, query: string) {
+  const archived = isThreadSettled(thread);
+  const matchesFilter = threadFilter === "all"
+    || (threadFilter === "archived" ? archived : !archived);
+  const matchesSearch = !query || [
+    thread.title,
+    thread.featureBranch,
+    thread.baseBranch,
+  ].some((value) => value?.toLowerCase().includes(query));
+  return matchesFilter && matchesSearch;
+}
+
+function pendingImagesFromAssets(assets: ImagePicker.ImagePickerAsset[]) {
+  return assets.map((asset, index) => ({
+    id: `${Date.now()}:${index}:${asset.assetId ?? asset.uri}`,
+    uri: asset.uri,
+    fileName: asset.fileName ?? `image-${Date.now()}-${index + 1}.jpg`,
+    mediaType: asset.mimeType ?? "image/jpeg",
+  }));
+}
+
+function promptPlaceholderFor(modelConnected: boolean | undefined, repoName: string) {
+  return modelConnected === false
+    ? "Connect the model provider in Settings"
+    : `Ask ${repoName || "the agent"} anything…`;
+}
+
+function usePromptImages() {
   const uploadImage = useUploadFile(api.imageUploads);
   const convex = useConvex();
-  const [creating, setCreating] = useState(false);
-  const [error, setError] = useState<string | null>(null);
-  const [search, setSearch] = useState("");
-  const [threadFilter, setThreadFilter] = useState<"active" | "archived" | "all">("active");
-  const [prompt, setPrompt] = useState("");
   const [pendingImages, setPendingImages] = useState<PendingImage[]>([]);
-  const [demoChoice, setDemoEnabled] = useState<boolean>();
-  const demoEnabled = demoChoice ?? project?.agentSettings?.demoEnabled ?? false;
-  const [modelMenuAnchor, setModelMenuAnchor] = useState<MenuAnchor | null>(null);
-  const [reasoningMenuAnchor, setReasoningMenuAnchor] = useState<MenuAnchor | null>(null);
-  const [threadMenuTarget, setThreadMenuTarget] = useState<{
-    threadId: string;
-    title: string;
-    archived: boolean;
-  } | null>(null);
-
-  const {
-    provider: selectedProvider,
-    model: selectedModel,
-    modelOptions,
-    reasoningOptions,
-    reasoningEffort,
-    connected: modelConnected,
-    setModelChoice: setSelectedModelChoice,
-    setReasoningChoice: setReasoningEffort,
-  } = useAgentModelChoice(project?.agentSettings?.model);
   const removePromptImage = useCallback((imageId: string) => {
     setPendingImages((current) => current.filter((image) => image.id !== imageId));
   }, []);
@@ -145,31 +153,6 @@ export function ProjectScreen({ navigation, route }: Props) {
     ({ item }: { item: PendingImage }) => <PromptImageItem image={item} onRemove={removePromptImage} />,
     [removePromptImage],
   );
-
-  useEffect(() => {
-    if (project?.projectId) void markOpened({ projectId: project.projectId });
-  }, [markOpened, project?.projectId]);
-
-  const filteredThreads = useMemo(() => {
-    const query = search.trim().toLowerCase();
-    return (threads ?? []).filter((thread) => {
-      const archived = isThreadSettled(thread);
-      const matchesFilter = threadFilter === "all"
-        || (threadFilter === "archived" ? archived : !archived);
-      const matchesSearch = !query || [
-        thread.title,
-        thread.featureBranch,
-        thread.baseBranch,
-      ].some((value) => value?.toLowerCase().includes(query));
-      return matchesFilter && matchesSearch;
-    });
-  }, [search, threadFilter, threads]);
-
-  if (project === undefined || threads === undefined) return <LoadingState label="Opening project…" />;
-  if (!project) {
-    return <EmptyState icon={GitBranch} title="Project not found" body="This workspace may have been removed." />;
-  }
-  const branch = route.params.baseBranch ?? projectCheckedOutBranch(project) ?? "main";
 
   const chooseImages = async () => {
     const result = await ImagePicker.launchImageLibraryAsync({
@@ -181,12 +164,7 @@ export function ProjectScreen({ navigation, route }: Props) {
     if (result.canceled) return;
     setPendingImages((current) => [
       ...current,
-      ...result.assets.map((asset, index) => ({
-        id: `${Date.now()}:${index}:${asset.assetId ?? asset.uri}`,
-        uri: asset.uri,
-        fileName: asset.fileName ?? `image-${Date.now()}-${index + 1}.jpg`,
-        mediaType: asset.mimeType ?? "image/jpeg",
-      })),
+      ...pendingImagesFromAssets(result.assets),
     ].slice(0, 6));
   };
 
@@ -199,6 +177,59 @@ export function ProjectScreen({ navigation, route }: Props) {
     const url = await convex.query(api.imageUploads.getUrl, { key });
     return promptFilePart({ filename: image.fileName, mediaType: image.mediaType, url, r2Key: key });
   }));
+
+  return { pendingImages, setPendingImages, renderPromptImage, chooseImages, uploadPendingImages };
+}
+
+export function ProjectScreen({ navigation, route }: Props) {
+  const { projectId } = route.params;
+  const theme = useAppTheme();
+  const appRuntime = useAppRuntime();
+  const project = useQuery(api.projects.get, { projectId });
+  const threads = useQuery(api.threads.listByProject, { projectId });
+  const createThread = useMutation(api.threads.create);
+  const setSettlement = useMutation(api.threads.setSettlement);
+  const markOpened = useMutation(api.projects.markOpened);
+  const removeProject = useAction(api.projectActions.removeWithSandbox);
+  const removeThread = useAction(api.projectActions.removeThreadWithWorktree);
+  const userSettings = useQuery(api.userSettings.get, {});
+  const { pendingImages, setPendingImages, renderPromptImage, chooseImages, uploadPendingImages } = usePromptImages();
+  const [creating, setCreating] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const [search, setSearch] = useState("");
+  const [threadFilter, setThreadFilter] = useState<ThreadFilter>("active");
+  const [prompt, setPrompt] = useState("");
+  const [demoChoice, setDemoEnabled] = useState<boolean>();
+  const demoEnabled = demoChoice ?? project?.agentSettings?.demoEnabled ?? false;
+  const [modelMenuAnchor, setModelMenuAnchor] = useState<MenuAnchor | null>(null);
+  const [reasoningMenuAnchor, setReasoningMenuAnchor] = useState<MenuAnchor | null>(null);
+  const [threadMenuTarget, setThreadMenuTarget] = useState<ThreadMenuTarget | null>(null);
+
+  const {
+    provider: selectedProvider,
+    model: selectedModel,
+    modelOptions,
+    reasoningOptions,
+    reasoningEffort,
+    connected: modelConnected,
+    setModelChoice: setSelectedModelChoice,
+    setReasoningChoice: setReasoningEffort,
+  } = useAgentModelChoice(project?.agentSettings?.model);
+
+  useEffect(() => {
+    if (project?.projectId) void markOpened({ projectId: project.projectId });
+  }, [markOpened, project?.projectId]);
+
+  const filteredThreads = useMemo(() => {
+    const query = search.trim().toLowerCase();
+    return (threads ?? []).filter((thread) => threadMatches(thread, threadFilter, query));
+  }, [search, threadFilter, threads]);
+
+  if (project === undefined || threads === undefined) return <LoadingState label="Opening project…" />;
+  if (!project) {
+    return <EmptyState icon={GitBranch} title="Project not found" body="This workspace may have been removed." />;
+  }
+  const branch = route.params.baseBranch ?? projectCheckedOutBranch(project) ?? "main";
 
   const newThread = async (initialPrompt?: string) => {
     const text = (initialPrompt ?? prompt).trim();
@@ -225,7 +256,7 @@ export function ProjectScreen({ navigation, route }: Props) {
       setPrompt("");
       setPendingImages([]);
     } catch (nextError) {
-      setError(nextError instanceof Error ? nextError.message : "Could not create a thread.");
+      setError(errorMessage(nextError, "Could not create a thread."));
     } finally {
       setCreating(false);
     }
@@ -243,17 +274,51 @@ export function ProjectScreen({ navigation, route }: Props) {
           onPress: () => void removeThread({ projectId, threadId }).then(() => {
             void appRuntime.runPromise(ThreadStorage.use((storage) => storage.clear(threadId))).catch(() => undefined);
           }, (cause: unknown) => {
-            setError(cause instanceof Error ? cause.message : "Could not delete the conversation.");
+            setError(errorMessage(cause, "Could not delete the conversation."));
           }),
         },
       ],
     );
   };
 
-  const promptReady = modelConnected === true;
-  const promptPlaceholder = modelConnected === false
-    ? "Connect the model provider in Settings"
-    : `Ask ${project.repoName || "the agent"} anything…`;
+  const confirmRemoveProject = () => Alert.alert(
+    `Delete ${project.repoFullName}?`,
+    "The Boat sandbox, conversations, and project record will be removed.",
+    [
+      { text: "Cancel", style: "cancel" },
+      {
+        text: "Delete",
+        style: "destructive",
+        onPress: () => void removeProject({ projectId })
+          .then(() => navigation.popToTop())
+          .catch((cause) => {
+            setError(errorMessage(cause, "Could not delete the project."));
+          }),
+      },
+    ],
+  );
+
+  const openThread = (threadId: string, title: string) => navigation.navigate("Thread", {
+    projectId,
+    threadId,
+    title,
+  });
+
+  const toggleThreadArchive = (target: ThreadMenuTarget) => {
+    void setSettlement({
+      threadId: target.threadId,
+      settled: !target.archived,
+    }).catch((cause) => {
+      setError(errorMessage(cause, "Could not update the conversation."));
+    });
+  };
+
+  const deleteThreadAfterInteractions = (target: ThreadMenuTarget) => {
+    InteractionManager.runAfterInteractions(() => {
+      confirmRemoveThread(target.threadId, target.title);
+    });
+  };
+
   return (
     <SafeAreaView edges={["bottom"]} style={[styles.screen, { backgroundColor: theme.screen }]}>
       <ScrollView
@@ -273,83 +338,45 @@ export function ProjectScreen({ navigation, route }: Props) {
             </Text>
           </View>
 
-          <View style={styles.promptBox}>
-            <Composer
-              alwaysExpanded
-              attachments={pendingImages.length > 0 ? (
-                <FlatList
-                  horizontal
-                  data={pendingImages}
-                  keyExtractor={(image) => image.id}
-                  showsHorizontalScrollIndicator={false}
-                  contentContainerStyle={styles.promptImages}
-                  style={styles.promptImageList}
-                  renderItem={renderPromptImage}
-                />
-              ) : null}
-              autoFocus={Boolean(route.params.focusComposer)}
-              canSend={promptReady && !creating && (Boolean(prompt.trim()) || pendingImages.length > 0)}
-              editable={promptReady && !creating}
-              hasAttachments={pendingImages.length > 0}
-              modelLabel={formatCodexModelLabel(selectedModel)}
-              onAddImage={() => void chooseImages()}
-              onChangeText={setPrompt}
-              onPressModel={setModelMenuAnchor}
-              onPressReasoning={reasoningOptions.length > 0 ? setReasoningMenuAnchor : undefined}
-              onSend={() => void newThread()}
-              placeholder={promptPlaceholder}
-              reasoningLabel={reasoningEffort ? formatReasoningEffort(reasoningEffort) : "Default"}
-              sending={creating}
-              value={prompt}
-            />
-          </View>
+          <PromptComposer
+            autoFocus={Boolean(route.params.focusComposer)}
+            creating={creating}
+            hasReasoningOptions={reasoningOptions.length > 0}
+            modelConnected={modelConnected}
+            onAddImage={() => void chooseImages()}
+            onChangePrompt={setPrompt}
+            onPressModel={setModelMenuAnchor}
+            onPressReasoning={setReasoningMenuAnchor}
+            onSend={() => void newThread()}
+            pendingImages={pendingImages}
+            prompt={prompt}
+            reasoningEffort={reasoningEffort}
+            renderPromptImage={renderPromptImage}
+            repoName={project.repoName}
+            selectedModel={selectedModel}
+          />
 
-          <View style={styles.taskOptions}>
-            <Pressable
-              accessibilityRole="button"
-              accessibilityLabel={`Choose base branch. Current base branch ${branch}`}
-              onPress={() => navigation.navigate("Branches", {
-                projectId,
-                owner: project.repoOwner,
-                repo: project.repoName,
-                currentBranch: branch,
-              })}
-              style={({ pressed }) => [styles.taskOption, { opacity: pressed ? 0.55 : 1 }]}
-            >
-              <GitBranch color={theme.faint} size={13} />
-              <Text numberOfLines={1} style={[styles.taskOptionText, { color: theme.muted }]}>{branch}</Text>
-              <ChevronDown color={theme.faint} size={12} />
-            </Pressable>
-            {userSettings?.demoRecordingExperimentEnabled ? (
-              <Pressable
-                accessibilityRole="switch"
-                accessibilityState={{ checked: demoEnabled }}
-                onPress={() => setDemoEnabled(!demoEnabled)}
-                style={({ pressed }) => [styles.taskOption, { opacity: pressed ? 0.55 : 1 }]}
-              >
-                <Video color={demoEnabled ? theme.accentOn : theme.faint} size={13} />
-                <Text style={[styles.taskOptionText, { color: demoEnabled ? theme.ink : theme.muted }]}>
-                  Demo
-                </Text>
-              </Pressable>
-            ) : null}
-          </View>
+          <TaskOptions
+            branch={branch}
+            demoEnabled={demoEnabled}
+            onPressBranch={() => navigation.navigate("Branches", {
+              projectId,
+              owner: project.repoOwner,
+              repo: project.repoName,
+              currentBranch: branch,
+            })}
+            onToggleDemo={() => setDemoEnabled(!demoEnabled)}
+            showDemo={Boolean(userSettings?.demoRecordingExperimentEnabled)}
+          />
 
-          <View style={styles.quickActions}>
-            {QUICK_ACTIONS.map((action) => (
-              <Pressable
-                key={action}
-                disabled={!promptReady || creating}
-                onPress={() => {
-                  setPrompt(action);
-                  void newThread(action);
-                }}
-                style={[styles.quickAction, { borderColor: theme.line, opacity: promptReady ? 1 : 0.45 }]}
-              >
-                <Text style={[styles.quickActionText, { color: theme.muted }]}>{action}</Text>
-              </Pressable>
-            ))}
-          </View>
+          <QuickActions
+            creating={creating}
+            onAction={(action) => {
+              setPrompt(action);
+              void newThread(action);
+            }}
+            promptReady={modelConnected === true}
+          />
         </View>
 
         <Pressable
@@ -370,222 +397,36 @@ export function ProjectScreen({ navigation, route }: Props) {
         </View>
 
         {threads.length > 0 ? (
-          <>
-            <View style={[styles.threadSearch, { backgroundColor: theme.surfaceSoft, borderColor: theme.line }]}>
-              <Search color={theme.faint} size={15} />
-              <TextInput
-                autoCapitalize="none"
-                autoCorrect={false}
-                value={search}
-                onChangeText={setSearch}
-                placeholder="Search conversations"
-                placeholderTextColor={theme.faint}
-                style={[styles.threadSearchInput, { color: theme.ink }]}
-              />
-            </View>
-            <View style={[styles.filters, { backgroundColor: theme.surfaceSoft }]}>
-              {(["active", "archived", "all"] as const).map((filter) => {
-                const selected = threadFilter === filter;
-                return (
-                  <Pressable
-                    accessibilityRole="button"
-                    accessibilityState={{ selected }}
-                    key={filter}
-                    onPress={() => setThreadFilter(filter)}
-                    style={[
-                      styles.filter,
-                      selected && { backgroundColor: theme.surface, borderColor: theme.line },
-                    ]}
-                  >
-                    <Text style={[styles.filterText, { color: selected ? theme.ink : theme.muted }]}>
-                      {filter[0]?.toUpperCase()}{filter.slice(1)}
-                    </Text>
-                  </Pressable>
-                );
-              })}
-            </View>
-          </>
+          <ThreadFilters
+            onChangeSearch={setSearch}
+            onChangeFilter={setThreadFilter}
+            search={search}
+            threadFilter={threadFilter}
+          />
         ) : null}
 
-        {threads.length === 0 ? (
-          <View style={styles.emptyWrap}>
-            <EmptyState
-              icon={MessageSquare}
-              title="No conversations yet"
-              body="Describe a change in the box above and AutoPR will prepare a branch, run the agent, and collect the diff."
-            />
-          </View>
-        ) : filteredThreads.length === 0 ? (
-          <View style={styles.filteredEmpty}>
-            <Text style={[styles.filteredEmptyTitle, { color: theme.ink }]}>No matching conversations</Text>
-            <Text style={[styles.filteredEmptyBody, { color: theme.muted }]}>
-              Try another search or change the filter.
-            </Text>
-          </View>
-        ) : (
-          <View style={[styles.threadList, { borderColor: theme.line, backgroundColor: theme.surface }]}>
-            {filteredThreads.map((thread, index) => (
-              <Pressable
-                key={thread.threadId}
-                onPress={() => navigation.navigate("Thread", {
-                  projectId,
-                  threadId: thread.threadId,
-                  title: thread.title,
-                })}
-                onLongPress={() => confirmRemoveThread(thread.threadId, thread.title)}
-                style={({ pressed }) => [
-                  styles.threadRow,
-                  index > 0 && { borderTopWidth: StyleSheet.hairlineWidth, borderTopColor: theme.line },
-                  { backgroundColor: pressed ? theme.surfaceSoft : theme.surface },
-                ]}
-              >
-                <View style={styles.threadCopy}>
-                  <View style={styles.threadTitleLine}>
-                    {thread.isLive ? <View style={[styles.liveDot, { backgroundColor: theme.success }]} /> : null}
-                    <Text numberOfLines={1} style={[styles.threadTitle, { color: theme.ink }]}>{thread.title}</Text>
-                    {isThreadSettled(thread) ? <Archive color={theme.faint} size={13} /> : null}
-                  </View>
-                  <Text numberOfLines={1} style={[styles.threadMeta, { color: theme.muted }]}>
-                    {thread.featureBranch ?? thread.baseBranch ?? branch} · {formatRelativeTime(thread.updatedAt, { suffix: true })}
-                  </Text>
-                </View>
-                {thread.pullRequestNumber ? (
-                  <PullRequestPill autopilot={thread.autopilot} number={thread.pullRequestNumber} />
-                ) : thread.isLive ? (
-                  <StatusPill label="Agent working" tone="success" />
-                ) : null}
-                <Pressable
-                  accessibilityLabel={`Conversation actions for ${thread.title}`}
-                  onPress={(event) => {
-                    event.stopPropagation();
-                    setThreadMenuTarget({
-                      threadId: thread.threadId,
-                      title: thread.title,
-                      archived: isThreadSettled(thread),
-                    });
-                  }}
-                  style={styles.threadMenu}
-                >
-                  <MoreHorizontal color={theme.faint} size={18} />
-                </Pressable>
-              </Pressable>
-            ))}
-          </View>
-        )}
+        <ThreadList
+          branch={branch}
+          filteredThreads={filteredThreads}
+          onLongPressThread={confirmRemoveThread}
+          onOpenMenu={setThreadMenuTarget}
+          onOpenThread={openThread}
+          threadCount={threads.length}
+        />
         <SecondaryButton
           destructive
           icon={Trash2}
           label="Delete project"
-          onPress={() => Alert.alert(
-            `Delete ${project.repoFullName}?`,
-            "The Boat sandbox, conversations, and project record will be removed.",
-            [
-              { text: "Cancel", style: "cancel" },
-              {
-                text: "Delete",
-                style: "destructive",
-                onPress: () => void removeProject({ projectId })
-                  .then(() => navigation.popToTop())
-                  .catch((cause) => {
-                    setError(cause instanceof Error ? cause.message : "Could not delete the project.");
-                  }),
-              },
-            ],
-          )}
+          onPress={confirmRemoveProject}
         />
       </ScrollView>
-      <Modal
-        animationType="slide"
-        onRequestClose={() => setThreadMenuTarget(null)}
-        transparent
-        visible={Boolean(threadMenuTarget)}
-      >
-        <View style={styles.modalBackdrop}>
-          <Pressable
-            accessibilityLabel="Close conversation actions"
-            onPress={() => setThreadMenuTarget(null)}
-            style={StyleSheet.absoluteFill}
-          />
-          <View style={[styles.threadMenuCard, { backgroundColor: theme.surfaceRaised, borderColor: theme.line }]}>
-            <View style={styles.threadMenuHeading}>
-              <Text numberOfLines={1} style={[styles.threadMenuTitle, { color: theme.ink }]}>
-                {threadMenuTarget?.title}
-              </Text>
-              <Text style={[styles.threadMenuBody, { color: theme.muted }]}>
-                Manage this conversation.
-              </Text>
-            </View>
-            <Pressable
-              accessibilityRole="button"
-              onPress={() => {
-                if (!threadMenuTarget) return;
-                const target = threadMenuTarget;
-                setThreadMenuTarget(null);
-                navigation.navigate("Thread", {
-                  projectId,
-                  threadId: target.threadId,
-                  title: target.title,
-                });
-              }}
-              style={({ pressed }) => [
-                styles.threadMenuAction,
-                { backgroundColor: pressed ? theme.surfaceSoft : theme.surface, borderColor: theme.line },
-              ]}
-            >
-              <MessageSquare color={theme.ink} size={18} />
-              <Text style={[styles.threadMenuActionText, { color: theme.ink }]}>Open conversation</Text>
-            </Pressable>
-            <Pressable
-              accessibilityRole="button"
-              onPress={() => {
-                if (!threadMenuTarget) return;
-                const target = threadMenuTarget;
-                setThreadMenuTarget(null);
-                void setSettlement({
-                  threadId: target.threadId,
-                  settled: !target.archived,
-                }).catch((cause) => {
-                  setError(cause instanceof Error ? cause.message : "Could not update the conversation.");
-                });
-              }}
-              style={({ pressed }) => [
-                styles.threadMenuAction,
-                { backgroundColor: pressed ? theme.surfaceSoft : theme.surface, borderColor: theme.line },
-              ]}
-            >
-              <Archive color={theme.ink} size={18} />
-              <Text style={[styles.threadMenuActionText, { color: theme.ink }]}>
-                {threadMenuTarget?.archived ? "Restore conversation" : "Archive conversation"}
-              </Text>
-            </Pressable>
-            <Pressable
-              accessibilityRole="button"
-              onPress={() => {
-                if (!threadMenuTarget) return;
-                const target = threadMenuTarget;
-                setThreadMenuTarget(null);
-                InteractionManager.runAfterInteractions(() => {
-                  confirmRemoveThread(target.threadId, target.title);
-                });
-              }}
-              style={({ pressed }) => [
-                styles.threadMenuAction,
-                { backgroundColor: pressed ? theme.dangerSoft : theme.surface, borderColor: theme.line },
-              ]}
-            >
-              <Trash2 color={theme.danger} size={18} />
-              <Text style={[styles.threadMenuActionText, { color: theme.danger }]}>Delete conversation</Text>
-            </Pressable>
-            <Pressable
-              accessibilityRole="button"
-              onPress={() => setThreadMenuTarget(null)}
-              style={[styles.threadMenuCancel, { backgroundColor: theme.surfaceSoft }]}
-            >
-              <Text style={[styles.threadMenuCancelText, { color: theme.muted }]}>Cancel</Text>
-            </Pressable>
-          </View>
-        </View>
-      </Modal>
+      <ThreadMenuModal
+        onClose={() => setThreadMenuTarget(null)}
+        onDelete={deleteThreadAfterInteractions}
+        onOpen={(target) => openThread(target.threadId, target.title)}
+        onToggleArchive={toggleThreadArchive}
+        target={threadMenuTarget}
+      />
       <ModelMenu
         anchor={modelMenuAnchor}
         models={modelOptions}
@@ -603,6 +444,397 @@ export function ProjectScreen({ navigation, route }: Props) {
         visible={reasoningMenuAnchor !== null}
       />
     </SafeAreaView>
+  );
+}
+
+function PromptComposer({
+  autoFocus,
+  creating,
+  hasReasoningOptions,
+  modelConnected,
+  onAddImage,
+  onChangePrompt,
+  onPressModel,
+  onPressReasoning,
+  onSend,
+  pendingImages,
+  prompt,
+  reasoningEffort,
+  renderPromptImage,
+  repoName,
+  selectedModel,
+}: {
+  autoFocus: boolean;
+  creating: boolean;
+  hasReasoningOptions: boolean;
+  modelConnected: boolean | undefined;
+  onAddImage: () => void;
+  onChangePrompt: (prompt: string) => void;
+  onPressModel: (anchor: MenuAnchor) => void;
+  onPressReasoning: (anchor: MenuAnchor) => void;
+  onSend: () => void;
+  pendingImages: PendingImage[];
+  prompt: string;
+  reasoningEffort: AgentModelChoice["reasoningEffort"];
+  renderPromptImage: ({ item }: { item: PendingImage }) => ReactElement;
+  repoName: string;
+  selectedModel: AgentModelChoice["model"];
+}) {
+  const promptReady = modelConnected === true;
+  const hasImages = pendingImages.length > 0;
+  return (
+    <View style={styles.promptBox}>
+      <Composer
+        alwaysExpanded
+        attachments={hasImages ? (
+          <FlatList
+            horizontal
+            data={pendingImages}
+            keyExtractor={(image) => image.id}
+            showsHorizontalScrollIndicator={false}
+            contentContainerStyle={styles.promptImages}
+            style={styles.promptImageList}
+            renderItem={renderPromptImage}
+          />
+        ) : null}
+        autoFocus={autoFocus}
+        canSend={promptReady && !creating && (Boolean(prompt.trim()) || hasImages)}
+        editable={promptReady && !creating}
+        hasAttachments={hasImages}
+        modelLabel={formatCodexModelLabel(selectedModel)}
+        onAddImage={onAddImage}
+        onChangeText={onChangePrompt}
+        onPressModel={onPressModel}
+        onPressReasoning={hasReasoningOptions ? onPressReasoning : undefined}
+        onSend={onSend}
+        placeholder={promptPlaceholderFor(modelConnected, repoName)}
+        reasoningLabel={reasoningEffort ? formatReasoningEffort(reasoningEffort) : "Default"}
+        sending={creating}
+        value={prompt}
+      />
+    </View>
+  );
+}
+
+function TaskOptions({
+  branch,
+  demoEnabled,
+  onPressBranch,
+  onToggleDemo,
+  showDemo,
+}: {
+  branch: string;
+  demoEnabled: boolean;
+  onPressBranch: () => void;
+  onToggleDemo: () => void;
+  showDemo: boolean;
+}) {
+  const theme = useAppTheme();
+  return (
+    <View style={styles.taskOptions}>
+      <Pressable
+        accessibilityRole="button"
+        accessibilityLabel={`Choose base branch. Current base branch ${branch}`}
+        onPress={onPressBranch}
+        style={({ pressed }) => [styles.taskOption, { opacity: pressed ? 0.55 : 1 }]}
+      >
+        <GitBranch color={theme.faint} size={13} />
+        <Text numberOfLines={1} style={[styles.taskOptionText, { color: theme.muted }]}>{branch}</Text>
+        <ChevronDown color={theme.faint} size={12} />
+      </Pressable>
+      {showDemo ? (
+        <Pressable
+          accessibilityRole="switch"
+          accessibilityState={{ checked: demoEnabled }}
+          onPress={onToggleDemo}
+          style={({ pressed }) => [styles.taskOption, { opacity: pressed ? 0.55 : 1 }]}
+        >
+          <Video color={demoEnabled ? theme.accentOn : theme.faint} size={13} />
+          <Text style={[styles.taskOptionText, { color: demoEnabled ? theme.ink : theme.muted }]}>
+            Demo
+          </Text>
+        </Pressable>
+      ) : null}
+    </View>
+  );
+}
+
+function QuickActions({
+  creating,
+  onAction,
+  promptReady,
+}: {
+  creating: boolean;
+  onAction: (action: string) => void;
+  promptReady: boolean;
+}) {
+  const theme = useAppTheme();
+  return (
+    <View style={styles.quickActions}>
+      {QUICK_ACTIONS.map((action) => (
+        <Pressable
+          key={action}
+          disabled={!promptReady || creating}
+          onPress={() => onAction(action)}
+          style={[styles.quickAction, { borderColor: theme.line, opacity: promptReady ? 1 : 0.45 }]}
+        >
+          <Text style={[styles.quickActionText, { color: theme.muted }]}>{action}</Text>
+        </Pressable>
+      ))}
+    </View>
+  );
+}
+
+function ThreadFilters({
+  onChangeFilter,
+  onChangeSearch,
+  search,
+  threadFilter,
+}: {
+  onChangeFilter: (filter: ThreadFilter) => void;
+  onChangeSearch: (search: string) => void;
+  search: string;
+  threadFilter: ThreadFilter;
+}) {
+  const theme = useAppTheme();
+  return (
+    <>
+      <View style={[styles.threadSearch, { backgroundColor: theme.surfaceSoft, borderColor: theme.line }]}>
+        <Search color={theme.faint} size={15} />
+        <TextInput
+          autoCapitalize="none"
+          autoCorrect={false}
+          value={search}
+          onChangeText={onChangeSearch}
+          placeholder="Search conversations"
+          placeholderTextColor={theme.faint}
+          style={[styles.threadSearchInput, { color: theme.ink }]}
+        />
+      </View>
+      <View style={[styles.filters, { backgroundColor: theme.surfaceSoft }]}>
+        {(["active", "archived", "all"] as const).map((filter) => {
+          const selected = threadFilter === filter;
+          return (
+            <Pressable
+              accessibilityRole="button"
+              accessibilityState={{ selected }}
+              key={filter}
+              onPress={() => onChangeFilter(filter)}
+              style={[
+                styles.filter,
+                selected && { backgroundColor: theme.surface, borderColor: theme.line },
+              ]}
+            >
+              <Text style={[styles.filterText, { color: selected ? theme.ink : theme.muted }]}>
+                {filter[0]?.toUpperCase()}{filter.slice(1)}
+              </Text>
+            </Pressable>
+          );
+        })}
+      </View>
+    </>
+  );
+}
+
+function ThreadList({
+  branch,
+  filteredThreads,
+  onLongPressThread,
+  onOpenMenu,
+  onOpenThread,
+  threadCount,
+}: {
+  branch: string;
+  filteredThreads: ProjectThread[];
+  onLongPressThread: (threadId: string, title: string) => void;
+  onOpenMenu: (target: ThreadMenuTarget) => void;
+  onOpenThread: (threadId: string, title: string) => void;
+  threadCount: number;
+}) {
+  const theme = useAppTheme();
+  if (threadCount === 0) {
+    return (
+      <View style={styles.emptyWrap}>
+        <EmptyState
+          icon={MessageSquare}
+          title="No conversations yet"
+          body="Describe a change in the box above and AutoPR will prepare a branch, run the agent, and collect the diff."
+        />
+      </View>
+    );
+  }
+  if (filteredThreads.length === 0) {
+    return (
+      <View style={styles.filteredEmpty}>
+        <Text style={[styles.filteredEmptyTitle, { color: theme.ink }]}>No matching conversations</Text>
+        <Text style={[styles.filteredEmptyBody, { color: theme.muted }]}>
+          Try another search or change the filter.
+        </Text>
+      </View>
+    );
+  }
+  return (
+    <View style={[styles.threadList, { borderColor: theme.line, backgroundColor: theme.surface }]}>
+      {filteredThreads.map((thread, index) => (
+        <ThreadRow
+          key={thread.threadId}
+          branch={branch}
+          index={index}
+          onLongPress={onLongPressThread}
+          onOpenMenu={onOpenMenu}
+          onOpen={onOpenThread}
+          thread={thread}
+        />
+      ))}
+    </View>
+  );
+}
+
+function ThreadRow({
+  branch,
+  index,
+  onLongPress,
+  onOpenMenu,
+  onOpen,
+  thread,
+}: {
+  branch: string;
+  index: number;
+  onLongPress: (threadId: string, title: string) => void;
+  onOpenMenu: (target: ThreadMenuTarget) => void;
+  onOpen: (threadId: string, title: string) => void;
+  thread: ProjectThread;
+}) {
+  const theme = useAppTheme();
+  return (
+    <Pressable
+      onPress={() => onOpen(thread.threadId, thread.title)}
+      onLongPress={() => onLongPress(thread.threadId, thread.title)}
+      style={({ pressed }) => [
+        styles.threadRow,
+        index > 0 && { borderTopWidth: StyleSheet.hairlineWidth, borderTopColor: theme.line },
+        { backgroundColor: pressed ? theme.surfaceSoft : theme.surface },
+      ]}
+    >
+      <View style={styles.threadCopy}>
+        <View style={styles.threadTitleLine}>
+          {thread.isLive ? <View style={[styles.liveDot, { backgroundColor: theme.success }]} /> : null}
+          <Text numberOfLines={1} style={[styles.threadTitle, { color: theme.ink }]}>{thread.title}</Text>
+          {isThreadSettled(thread) ? <Archive color={theme.faint} size={13} /> : null}
+        </View>
+        <Text numberOfLines={1} style={[styles.threadMeta, { color: theme.muted }]}>
+          {thread.featureBranch ?? thread.baseBranch ?? branch} · {formatRelativeTime(thread.updatedAt, { suffix: true })}
+        </Text>
+      </View>
+      {thread.pullRequestNumber ? (
+        <PullRequestPill autopilot={thread.autopilot} number={thread.pullRequestNumber} />
+      ) : thread.isLive ? (
+        <StatusPill label="Agent working" tone="success" />
+      ) : null}
+      <Pressable
+        accessibilityLabel={`Conversation actions for ${thread.title}`}
+        onPress={(event) => {
+          event.stopPropagation();
+          onOpenMenu({
+            threadId: thread.threadId,
+            title: thread.title,
+            archived: isThreadSettled(thread),
+          });
+        }}
+        style={styles.threadMenu}
+      >
+        <MoreHorizontal color={theme.faint} size={18} />
+      </Pressable>
+    </Pressable>
+  );
+}
+
+function ThreadMenuModal({
+  onClose,
+  onDelete,
+  onOpen,
+  onToggleArchive,
+  target,
+}: {
+  onClose: () => void;
+  onDelete: (target: ThreadMenuTarget) => void;
+  onOpen: (target: ThreadMenuTarget) => void;
+  onToggleArchive: (target: ThreadMenuTarget) => void;
+  target: ThreadMenuTarget | null;
+}) {
+  const theme = useAppTheme();
+  const closeThen = (action: (target: ThreadMenuTarget) => void) => () => {
+    if (!target) return;
+    onClose();
+    action(target);
+  };
+  return (
+    <Modal
+      animationType="slide"
+      onRequestClose={onClose}
+      transparent
+      visible={Boolean(target)}
+    >
+      <View style={styles.modalBackdrop}>
+        <Pressable
+          accessibilityLabel="Close conversation actions"
+          onPress={onClose}
+          style={StyleSheet.absoluteFill}
+        />
+        <View style={[styles.threadMenuCard, { backgroundColor: theme.surfaceRaised, borderColor: theme.line }]}>
+          <View style={styles.threadMenuHeading}>
+            <Text numberOfLines={1} style={[styles.threadMenuTitle, { color: theme.ink }]}>
+              {target?.title}
+            </Text>
+            <Text style={[styles.threadMenuBody, { color: theme.muted }]}>
+              Manage this conversation.
+            </Text>
+          </View>
+          <Pressable
+            accessibilityRole="button"
+            onPress={closeThen(onOpen)}
+            style={({ pressed }) => [
+              styles.threadMenuAction,
+              { backgroundColor: pressed ? theme.surfaceSoft : theme.surface, borderColor: theme.line },
+            ]}
+          >
+            <MessageSquare color={theme.ink} size={18} />
+            <Text style={[styles.threadMenuActionText, { color: theme.ink }]}>Open conversation</Text>
+          </Pressable>
+          <Pressable
+            accessibilityRole="button"
+            onPress={closeThen(onToggleArchive)}
+            style={({ pressed }) => [
+              styles.threadMenuAction,
+              { backgroundColor: pressed ? theme.surfaceSoft : theme.surface, borderColor: theme.line },
+            ]}
+          >
+            <Archive color={theme.ink} size={18} />
+            <Text style={[styles.threadMenuActionText, { color: theme.ink }]}>
+              {target?.archived ? "Restore conversation" : "Archive conversation"}
+            </Text>
+          </Pressable>
+          <Pressable
+            accessibilityRole="button"
+            onPress={closeThen(onDelete)}
+            style={({ pressed }) => [
+              styles.threadMenuAction,
+              { backgroundColor: pressed ? theme.dangerSoft : theme.surface, borderColor: theme.line },
+            ]}
+          >
+            <Trash2 color={theme.danger} size={18} />
+            <Text style={[styles.threadMenuActionText, { color: theme.danger }]}>Delete conversation</Text>
+          </Pressable>
+          <Pressable
+            accessibilityRole="button"
+            onPress={onClose}
+            style={[styles.threadMenuCancel, { backgroundColor: theme.surfaceSoft }]}
+          >
+            <Text style={[styles.threadMenuCancelText, { color: theme.muted }]}>Cancel</Text>
+          </Pressable>
+        </View>
+      </View>
+    </Modal>
   );
 }
 

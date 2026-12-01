@@ -4,6 +4,7 @@ import { Image } from "expo-image";
 import { Schema } from "effect";
 import * as WebBrowser from "expo-web-browser";
 import { useMutation, useQuery } from "convex/react";
+import type { FunctionReturnType } from "convex/server";
 import {
   ChevronRight,
   FlaskConical,
@@ -53,16 +54,99 @@ function costLabel(row: CostRow) {
   return `$${cost.toFixed(4)}`;
 }
 
+type Projects = FunctionReturnType<typeof api.projects.list> | undefined;
+
+type Costs = FunctionReturnType<typeof api.sandboxCosts.listForCurrentUser> | undefined;
+
+function totalSpendFor(costs: Costs) {
+  return (costs ?? []).reduce((sum, row) => sum + (costFor(row) ?? 0), 0);
+}
+
 export function SettingsScreen({ navigation }: Props) {
   const theme = useAppTheme();
   const insets = useSafeAreaInsets();
-  const { preference, setPreference } = useAppThemePreference();
-  const { session, signOut } = useAuth();
-  const [failedProfilePictureUrl, setFailedProfilePictureUrl] = useState<string | null>(null);
-  const userSettings = useQuery(api.userSettings.get, {});
+  const { signOut } = useAuth();
   const projects = useQuery(api.projects.list, {});
   const costs = useQuery(api.sandboxCosts.listForCurrentUser, {});
-  const setLabs = useMutation(api.userSettings.setDemoRecordingExperimentEnabled);
+  const totalSpend = totalSpendFor(costs);
+
+  return (
+    <ScrollView
+      contentContainerStyle={[
+        styles.content,
+        { backgroundColor: theme.screen, paddingBottom: Math.max(insets.bottom, 12) + 28 },
+      ]}
+      showsVerticalScrollIndicator={false}
+    >
+      <ProfileCard />
+
+      <SheetSectionTitle>Connections</SheetSectionTitle>
+      <ConnectionsSection />
+
+      <SheetSectionTitle>Overview</SheetSectionTitle>
+      <OverviewStats projects={projects} costs={costs} totalSpend={totalSpend} />
+
+      <ProjectsGroup projects={projects} navigation={navigation} />
+
+      <SheetSectionTitle>Billing</SheetSectionTitle>
+      <BillingGroup costs={costs} totalSpend={totalSpend} />
+
+      <SheetSectionTitle>Appearance</SheetSectionTitle>
+      <AppearanceGroup />
+
+      <SheetSectionTitle>Experiments</SheetSectionTitle>
+      <ExperimentsGroup />
+
+      <Pressable
+        onPress={() => void signOut()}
+        style={({ pressed }) => [
+          styles.signOut,
+          { backgroundColor: pressed ? theme.dangerSoft : theme.surface, borderColor: theme.line },
+        ]}
+      >
+        <LogOut color={theme.danger} size={18} />
+        <Text style={[styles.signOutText, { color: theme.danger }]}>Sign out</Text>
+      </Pressable>
+    </ScrollView>
+  );
+}
+
+function ProfileCard() {
+  const theme = useAppTheme();
+  const { session } = useAuth();
+  const [failedProfilePictureUrl, setFailedProfilePictureUrl] = useState<string | null>(null);
+  const fullName = [session?.user.firstName, session?.user.lastName].filter(Boolean).join(" ");
+  const profilePictureUrl = session?.user.profilePictureUrl;
+  const showProfilePicture = Boolean(
+    profilePictureUrl && failedProfilePictureUrl !== profilePictureUrl,
+  );
+
+  return (
+    <View style={[styles.profile, { backgroundColor: theme.surface, borderColor: theme.line }]}>
+      <View style={[styles.avatar, { backgroundColor: theme.accentSoft }]}>
+        {profilePictureUrl && showProfilePicture ? (
+          <Image
+            accessibilityLabel={fullName || session?.user.email || "User profile"}
+            contentFit="cover"
+            onError={() => setFailedProfilePictureUrl(profilePictureUrl)}
+            source={{ uri: profilePictureUrl }}
+            style={styles.avatarImage}
+            transition={150}
+          />
+        ) : (
+          <UserRound color={theme.accentOn} size={23} />
+        )}
+      </View>
+      <View style={styles.profileCopy}>
+        <Text style={[styles.profileName, { color: theme.ink }]}>{fullName || "AutoPR user"}</Text>
+        <Text numberOfLines={1} style={[styles.profileEmail, { color: theme.muted }]}>{session?.user.email}</Text>
+      </View>
+    </View>
+  );
+}
+
+function ConnectionsSection() {
+  const theme = useAppTheme();
   const codex = useWebQuery(["codex", "status"], "/api/codex/status", ProviderStatus);
   const disconnectCodex = useWebMutation(
     () => WebApi.use((api) => api.post("/api/codex/disconnect", undefined, Schema.Unknown)),
@@ -76,80 +160,29 @@ export function SettingsScreen({ navigation }: Props) {
     await codex.refetch();
   };
 
-  const fullName = [session?.user.firstName, session?.user.lastName].filter(Boolean).join(" ");
-  const profilePictureUrl = session?.user.profilePictureUrl;
-  const showProfilePicture = Boolean(
-    profilePictureUrl && failedProfilePictureUrl !== profilePictureUrl,
-  );
-  const totalSpend = (costs ?? []).reduce((sum, row) => sum + (costFor(row) ?? 0), 0);
-  const activeMachines = (costs ?? []).filter((row) => row.status === "active").length;
+  const onCodexPress = () => {
+    if (!codex.data?.connected) {
+      void openWebFlow("/dashboard?settings=models");
+      return;
+    }
+    Alert.alert(
+      "Codex is connected",
+      codex.data.email ?? "Your ChatGPT subscription is available to AutoPR.",
+      [
+        { text: "Cancel", style: "cancel" },
+        {
+          text: "Disconnect",
+          style: "destructive",
+          onPress: () => disconnectCodex.mutate(),
+        },
+      ],
+    );
+  };
 
   return (
-    <ScrollView
-      contentContainerStyle={[
-        styles.content,
-        { backgroundColor: theme.screen, paddingBottom: Math.max(insets.bottom, 12) + 28 },
-      ]}
-      showsVerticalScrollIndicator={false}
-    >
-      <View style={[styles.profile, { backgroundColor: theme.surface, borderColor: theme.line }]}>
-        <View style={[styles.avatar, { backgroundColor: theme.accentSoft }]}>
-          {profilePictureUrl && showProfilePicture ? (
-            <Image
-              accessibilityLabel={fullName || session?.user.email || "User profile"}
-              contentFit="cover"
-              onError={() => setFailedProfilePictureUrl(profilePictureUrl)}
-              source={{ uri: profilePictureUrl }}
-              style={styles.avatarImage}
-              transition={150}
-            />
-          ) : (
-            <UserRound color={theme.accentOn} size={23} />
-          )}
-        </View>
-        <View style={styles.profileCopy}>
-          <Text style={[styles.profileName, { color: theme.ink }]}>{fullName || "AutoPR user"}</Text>
-          <Text numberOfLines={1} style={[styles.profileEmail, { color: theme.muted }]}>{session?.user.email}</Text>
-        </View>
-      </View>
-
-      <SheetSectionTitle>Connections</SheetSectionTitle>
+    <>
       <View style={[styles.group, { backgroundColor: theme.surface, borderColor: theme.line }]}>
-        <Pressable
-          onPress={() => {
-            if (!codex.data?.connected) {
-              void openWebFlow("/dashboard?settings=models");
-              return;
-            }
-            Alert.alert(
-              "Codex is connected",
-              codex.data.email ?? "Your ChatGPT subscription is available to AutoPR.",
-              [
-                { text: "Cancel", style: "cancel" },
-                {
-                  text: "Disconnect",
-                  style: "destructive",
-                  onPress: () => disconnectCodex.mutate(),
-                },
-              ],
-            );
-          }}
-          style={({ pressed }) => [styles.row, { backgroundColor: pressed ? theme.surfaceSoft : theme.surface }]}
-        >
-          <View style={[styles.rowIcon, { backgroundColor: theme.surfaceSoft }]}>
-            <OpenAIIcon size={19} />
-          </View>
-          <View style={styles.rowCopy}>
-            <Text style={[styles.rowTitle, { color: theme.ink }]}>Codex</Text>
-            <Text numberOfLines={1} style={[styles.rowBody, { color: theme.muted }]}>
-              {codex.data?.connected ? codex.data.email ?? "Connected" : "Connect your ChatGPT subscription"}
-            </Text>
-          </View>
-          <StatusPill label={codex.data?.connected ? "Connected" : "Connect"} tone={codex.data?.connected ? "success" : "warning"} />
-          {codex.data?.connected
-            ? <Unplug color={theme.faint} size={16} />
-            : <ChevronRight color={theme.faint} size={17} />}
-        </Pressable>
+        <CodexRow status={codex.data} onPress={onCodexPress} />
         <Pressable
           onPress={() => void openWebFlow("/api/github/authorize")}
           style={({ pressed }) => [
@@ -170,179 +203,224 @@ export function SettingsScreen({ navigation }: Props) {
       </View>
       {codex.error ? <ErrorNotice message={codex.error.message} /> : null}
       {disconnectCodex.error ? <ErrorNotice message={disconnectCodex.error.message} /> : null}
+    </>
+  );
+}
 
-      <SheetSectionTitle>Overview</SheetSectionTitle>
-      <View style={styles.stats}>
-        {[
-          ["Projects", projects?.length ?? "—"],
-          ["Machines", costs ? activeMachines : "—"],
-          ["Spend", costs ? `$${totalSpend.toFixed(2)}` : "—"],
-        ].map(([label, value]) => (
-          <View key={label} style={[styles.stat, { backgroundColor: theme.surface, borderColor: theme.line }]}>
-            <Text style={[styles.statLabel, { color: theme.faint }]}>{label}</Text>
-            <Text style={[styles.statValue, { color: theme.ink }]}>{value}</Text>
-          </View>
-        ))}
+function CodexRow({ status, onPress }: { status: ProviderStatus | undefined; onPress: () => void }) {
+  const theme = useAppTheme();
+  return (
+    <Pressable
+      onPress={onPress}
+      style={({ pressed }) => [styles.row, { backgroundColor: pressed ? theme.surfaceSoft : theme.surface }]}
+    >
+      <View style={[styles.rowIcon, { backgroundColor: theme.surfaceSoft }]}>
+        <OpenAIIcon size={19} />
       </View>
-
-      <View style={[styles.group, { backgroundColor: theme.surface, borderColor: theme.line }]}>
-        {projects === undefined ? (
-          <View style={styles.row}>
-            <Text style={[styles.rowBody, { color: theme.muted }]}>Loading projects…</Text>
-          </View>
-        ) : projects.slice(0, 8).map((project, index) => (
-          <Pressable
-            key={project.projectId}
-            onPress={() => {
-              navigation.replace("Project", { projectId: project.projectId, title: project.repoName });
-            }}
-            style={({ pressed }) => [
-              styles.row,
-              index > 0 && { borderTopWidth: StyleSheet.hairlineWidth, borderTopColor: theme.line },
-              { backgroundColor: pressed ? theme.surfaceSoft : theme.surface },
-            ]}
-          >
-            <View style={[styles.rowIcon, { backgroundColor: theme.surfaceSoft }]}>
-              <FolderGit2 color={theme.ink} size={18} />
-            </View>
-            <View style={styles.rowCopy}>
-              <Text numberOfLines={1} style={[styles.rowTitle, { color: theme.ink }]}>{project.repoFullName}</Text>
-              <Text numberOfLines={1} style={[styles.rowBody, { color: theme.muted }]}>
-                {projectCheckedOutBranch(project) ?? "branch"}
-              </Text>
-            </View>
-            <ChevronRight color={theme.faint} size={16} />
-          </Pressable>
-        ))}
+      <View style={styles.rowCopy}>
+        <Text style={[styles.rowTitle, { color: theme.ink }]}>Codex</Text>
+        <Text numberOfLines={1} style={[styles.rowBody, { color: theme.muted }]}>
+          {status?.connected ? status.email ?? "Connected" : "Connect your ChatGPT subscription"}
+        </Text>
       </View>
+      <StatusPill label={status?.connected ? "Connected" : "Connect"} tone={status?.connected ? "success" : "warning"} />
+      {status?.connected
+        ? <Unplug color={theme.faint} size={16} />
+        : <ChevronRight color={theme.faint} size={17} />}
+    </Pressable>
+  );
+}
 
-      <SheetSectionTitle>Billing</SheetSectionTitle>
-      <View style={[styles.group, { backgroundColor: theme.surface, borderColor: theme.line }]}>
-        {costs === undefined ? (
-          <View style={styles.row}>
-            <Text style={[styles.rowBody, { color: theme.muted }]}>Loading billing history…</Text>
-          </View>
-        ) : costs.length === 0 ? (
-          <View style={styles.row}>
-            <View style={[styles.rowIcon, { backgroundColor: theme.surfaceSoft }]}>
-              <ReceiptText color={theme.ink} size={18} />
-            </View>
-            <View style={styles.rowCopy}>
-              <Text style={[styles.rowTitle, { color: theme.ink }]}>No billing history yet</Text>
-              <Text style={[styles.rowBody, { color: theme.muted }]}>Costs appear after a sandbox becomes ready.</Text>
-            </View>
-          </View>
-        ) : (
-          <>
-            {costs.slice(0, BILLING_ROW_LIMIT).map((row, index) => (
-              <View
-                key={row._id}
-                style={[
-                  styles.billingRow,
-                  index > 0 && { borderTopWidth: StyleSheet.hairlineWidth, borderTopColor: theme.line },
-                ]}
-              >
-                <View style={styles.rowCopy}>
-                  <Text numberOfLines={1} style={[styles.rowTitle, { color: theme.ink }]}>
-                    {row.repoFullName ?? row.sandboxName ?? "Sandbox"}
-                  </Text>
-                  <Text style={[styles.rowBody, { color: theme.muted }]}>
-                    {row.status.replace(/_/g, " ")}
-                  </Text>
-                </View>
-                <Text style={[styles.billingValue, { color: theme.ink }]}>{costLabel(row)}</Text>
-              </View>
-            ))}
-            {costs.length > BILLING_ROW_LIMIT ? (
-              <View style={[styles.billingRow, { borderTopWidth: StyleSheet.hairlineWidth, borderTopColor: theme.line }]}>
-                <Text style={[styles.rowBody, { color: theme.muted, marginTop: 0 }]}>
-                  +{costs.length - BILLING_ROW_LIMIT} earlier sandbox
-                  {costs.length - BILLING_ROW_LIMIT === 1 ? "" : "es"} · ${totalSpend.toFixed(2)} total
-                </Text>
-              </View>
-            ) : null}
-          </>
-        )}
-      </View>
+function OverviewStats({ projects, costs, totalSpend }: { projects: Projects; costs: Costs; totalSpend: number }) {
+  const theme = useAppTheme();
+  const activeMachines = (costs ?? []).filter((row) => row.status === "active").length;
+  return (
+    <View style={styles.stats}>
+      {[
+        ["Projects", projects?.length ?? "—"],
+        ["Machines", costs ? activeMachines : "—"],
+        ["Spend", costs ? `$${totalSpend.toFixed(2)}` : "—"],
+      ].map(([label, value]) => (
+        <View key={label} style={[styles.stat, { backgroundColor: theme.surface, borderColor: theme.line }]}>
+          <Text style={[styles.statLabel, { color: theme.faint }]}>{label}</Text>
+          <Text style={[styles.statValue, { color: theme.ink }]}>{value}</Text>
+        </View>
+      ))}
+    </View>
+  );
+}
 
-      <SheetSectionTitle>Appearance</SheetSectionTitle>
-      <View style={[styles.appearanceGroup, { backgroundColor: theme.surface, borderColor: theme.line }]}>
-        <View style={styles.appearanceHeading}>
+function ProjectsGroup({ projects, navigation }: { projects: Projects; navigation: Props["navigation"] }) {
+  const theme = useAppTheme();
+  return (
+    <View style={[styles.group, { backgroundColor: theme.surface, borderColor: theme.line }]}>
+      {projects === undefined ? (
+        <View style={styles.row}>
+          <Text style={[styles.rowBody, { color: theme.muted }]}>Loading projects…</Text>
+        </View>
+      ) : projects.slice(0, 8).map((project, index) => (
+        <Pressable
+          key={project.projectId}
+          onPress={() => {
+            navigation.replace("Project", { projectId: project.projectId, title: project.repoName });
+          }}
+          style={({ pressed }) => [
+            styles.row,
+            index > 0 && { borderTopWidth: StyleSheet.hairlineWidth, borderTopColor: theme.line },
+            { backgroundColor: pressed ? theme.surfaceSoft : theme.surface },
+          ]}
+        >
           <View style={[styles.rowIcon, { backgroundColor: theme.surfaceSoft }]}>
-            <MoonStar color={theme.ink} size={18} />
+            <FolderGit2 color={theme.ink} size={18} />
           </View>
           <View style={styles.rowCopy}>
-            <Text style={[styles.rowTitle, { color: theme.ink }]}>Color mode</Text>
-            <Text style={[styles.rowBody, { color: theme.muted }]}>
-              Uses the same neutral and magenta palette as AutoPR web.
+            <Text numberOfLines={1} style={[styles.rowTitle, { color: theme.ink }]}>{project.repoFullName}</Text>
+            <Text numberOfLines={1} style={[styles.rowBody, { color: theme.muted }]}>
+              {projectCheckedOutBranch(project) ?? "branch"}
             </Text>
           </View>
-        </View>
-        <View style={[styles.themePicker, { backgroundColor: theme.surfaceSoft }]}>
-          {([
-            ["system", "System", Smartphone],
-            ["light", "Light", Sun],
-            ["dark", "Dark", MoonStar],
-          ] as const satisfies ReadonlyArray<readonly [ThemePreference, string, typeof Sun]>).map(
-            ([value, label, Icon]) => {
-              const selected = preference === value;
-              return (
-                <Pressable
-                  accessibilityRole="button"
-                  accessibilityState={{ selected }}
-                  key={value}
-                  onPress={() => void setPreference(value)}
-                  style={[
-                    styles.themeOption,
-                    selected && {
-                      backgroundColor: theme.surfaceRaised,
-                      borderColor: theme.line,
-                    },
-                  ]}
-                >
-                  <Icon color={selected ? theme.ink : theme.muted} size={14} />
-                  <Text style={[
-                    styles.themeOptionText,
-                    { color: selected ? theme.ink : theme.muted },
-                  ]}>
-                    {label}
-                  </Text>
-                </Pressable>
-              );
-            },
-          )}
-        </View>
-      </View>
+          <ChevronRight color={theme.faint} size={16} />
+        </Pressable>
+      ))}
+    </View>
+  );
+}
 
-      <SheetSectionTitle>Experiments</SheetSectionTitle>
-      <View style={[styles.group, { backgroundColor: theme.surface, borderColor: theme.line }]}>
+function BillingGroup({ costs, totalSpend }: { costs: Costs; totalSpend: number }) {
+  const theme = useAppTheme();
+  return (
+    <View style={[styles.group, { backgroundColor: theme.surface, borderColor: theme.line }]}>
+      {costs === undefined ? (
+        <View style={styles.row}>
+          <Text style={[styles.rowBody, { color: theme.muted }]}>Loading billing history…</Text>
+        </View>
+      ) : costs.length === 0 ? (
         <View style={styles.row}>
           <View style={[styles.rowIcon, { backgroundColor: theme.surfaceSoft }]}>
-            <FlaskConical color={theme.ink} size={18} />
+            <ReceiptText color={theme.ink} size={18} />
           </View>
           <View style={styles.rowCopy}>
-            <Text style={[styles.rowTitle, { color: theme.ink }]}>Demo recordings</Text>
-            <Text style={[styles.rowBody, { color: theme.muted }]}>Allow tasks to capture a shareable walkthrough</Text>
+            <Text style={[styles.rowTitle, { color: theme.ink }]}>No billing history yet</Text>
+            <Text style={[styles.rowBody, { color: theme.muted }]}>Costs appear after a sandbox becomes ready.</Text>
           </View>
-          <Switch
-            value={Boolean(userSettings?.demoRecordingExperimentEnabled)}
-            onValueChange={(value) => void setLabs({ enabled: value })}
-            trackColor={{ false: theme.strongLine, true: theme.accent }}
-          />
+        </View>
+      ) : (
+        <BillingRows costs={costs} totalSpend={totalSpend} />
+      )}
+    </View>
+  );
+}
+
+function BillingRows({ costs, totalSpend }: { costs: NonNullable<Costs>; totalSpend: number }) {
+  const theme = useAppTheme();
+  return (
+    <>
+      {costs.slice(0, BILLING_ROW_LIMIT).map((row, index) => (
+        <View
+          key={row._id}
+          style={[
+            styles.billingRow,
+            index > 0 && { borderTopWidth: StyleSheet.hairlineWidth, borderTopColor: theme.line },
+          ]}
+        >
+          <View style={styles.rowCopy}>
+            <Text numberOfLines={1} style={[styles.rowTitle, { color: theme.ink }]}>
+              {row.repoFullName ?? row.sandboxName ?? "Sandbox"}
+            </Text>
+            <Text style={[styles.rowBody, { color: theme.muted }]}>
+              {row.status.replace(/_/g, " ")}
+            </Text>
+          </View>
+          <Text style={[styles.billingValue, { color: theme.ink }]}>{costLabel(row)}</Text>
+        </View>
+      ))}
+      {costs.length > BILLING_ROW_LIMIT ? (
+        <View style={[styles.billingRow, { borderTopWidth: StyleSheet.hairlineWidth, borderTopColor: theme.line }]}>
+          <Text style={[styles.rowBody, { color: theme.muted, marginTop: 0 }]}>
+            +{costs.length - BILLING_ROW_LIMIT} earlier sandbox
+            {costs.length - BILLING_ROW_LIMIT === 1 ? "" : "es"} · ${totalSpend.toFixed(2)} total
+          </Text>
+        </View>
+      ) : null}
+    </>
+  );
+}
+
+function AppearanceGroup() {
+  const theme = useAppTheme();
+  const { preference, setPreference } = useAppThemePreference();
+  return (
+    <View style={[styles.appearanceGroup, { backgroundColor: theme.surface, borderColor: theme.line }]}>
+      <View style={styles.appearanceHeading}>
+        <View style={[styles.rowIcon, { backgroundColor: theme.surfaceSoft }]}>
+          <MoonStar color={theme.ink} size={18} />
+        </View>
+        <View style={styles.rowCopy}>
+          <Text style={[styles.rowTitle, { color: theme.ink }]}>Color mode</Text>
+          <Text style={[styles.rowBody, { color: theme.muted }]}>
+            Uses the same neutral and magenta palette as AutoPR web.
+          </Text>
         </View>
       </View>
+      <View style={[styles.themePicker, { backgroundColor: theme.surfaceSoft }]}>
+        {([
+          ["system", "System", Smartphone],
+          ["light", "Light", Sun],
+          ["dark", "Dark", MoonStar],
+        ] as const satisfies ReadonlyArray<readonly [ThemePreference, string, typeof Sun]>).map(
+          ([value, label, Icon]) => {
+            const selected = preference === value;
+            return (
+              <Pressable
+                accessibilityRole="button"
+                accessibilityState={{ selected }}
+                key={value}
+                onPress={() => void setPreference(value)}
+                style={[
+                  styles.themeOption,
+                  selected && {
+                    backgroundColor: theme.surfaceRaised,
+                    borderColor: theme.line,
+                  },
+                ]}
+              >
+                <Icon color={selected ? theme.ink : theme.muted} size={14} />
+                <Text style={[
+                  styles.themeOptionText,
+                  { color: selected ? theme.ink : theme.muted },
+                ]}>
+                  {label}
+                </Text>
+              </Pressable>
+            );
+          },
+        )}
+      </View>
+    </View>
+  );
+}
 
-      <Pressable
-        onPress={() => void signOut()}
-        style={({ pressed }) => [
-          styles.signOut,
-          { backgroundColor: pressed ? theme.dangerSoft : theme.surface, borderColor: theme.line },
-        ]}
-      >
-        <LogOut color={theme.danger} size={18} />
-        <Text style={[styles.signOutText, { color: theme.danger }]}>Sign out</Text>
-      </Pressable>
-    </ScrollView>
+function ExperimentsGroup() {
+  const theme = useAppTheme();
+  const userSettings = useQuery(api.userSettings.get, {});
+  const setLabs = useMutation(api.userSettings.setDemoRecordingExperimentEnabled);
+  return (
+    <View style={[styles.group, { backgroundColor: theme.surface, borderColor: theme.line }]}>
+      <View style={styles.row}>
+        <View style={[styles.rowIcon, { backgroundColor: theme.surfaceSoft }]}>
+          <FlaskConical color={theme.ink} size={18} />
+        </View>
+        <View style={styles.rowCopy}>
+          <Text style={[styles.rowTitle, { color: theme.ink }]}>Demo recordings</Text>
+          <Text style={[styles.rowBody, { color: theme.muted }]}>Allow tasks to capture a shareable walkthrough</Text>
+        </View>
+        <Switch
+          value={Boolean(userSettings?.demoRecordingExperimentEnabled)}
+          onValueChange={(value) => void setLabs({ enabled: value })}
+          trackColor={{ false: theme.strongLine, true: theme.accent }}
+        />
+      </View>
+    </View>
   );
 }
 

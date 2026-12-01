@@ -24,6 +24,97 @@ export interface SidebarPilot {
   pilot?: { face: string; archivedAt?: number; needsYou?: number };
 }
 
+function PilotStatus({
+  archived,
+  failed,
+  needsYou,
+  live,
+  workingCount,
+  crewCount,
+}: {
+  archived: boolean;
+  failed: boolean;
+  needsYou: number;
+  live: boolean | undefined;
+  workingCount: number;
+  crewCount: number;
+}) {
+  if (archived) return "Archived";
+  if (failed) {
+    return (
+      <span className="inline-flex items-center gap-1 text-destructive">
+        <CircleAlert className="size-3" aria-hidden="true" />
+        Failed
+      </span>
+    );
+  }
+  if (needsYou > 0) {
+    return (
+      <span className="inline-flex items-center gap-1 font-medium text-amber-600 dark:text-amber-400">
+        <CircleAlert className="size-3" aria-hidden="true" />
+        {needsYou === 1 ? "Needs you" : `${needsYou} need you`}
+      </span>
+    );
+  }
+  if (live) return "Working";
+  if (workingCount > 0) return `${workingCount} working`;
+  if (crewCount > 0) return `${crewCount} crew`;
+  return null;
+}
+
+function PilotActionsMenu({
+  title,
+  archived,
+  live,
+  onRename,
+  onArchive,
+  onDemote,
+  onDelete,
+}: {
+  title: string;
+  archived: boolean;
+  live: boolean | undefined;
+  onRename: () => void;
+  onArchive: (archived: boolean) => void;
+  onDemote: () => void;
+  onDelete: () => void;
+}) {
+  return (
+    <DropdownMenu>
+      <DropdownMenuTrigger
+        render={
+          <button
+            type="button"
+            aria-label={`Actions for Pilot ${title}`}
+            className="inline-flex size-6 shrink-0 items-center justify-center rounded-[5px] text-sidebar-foreground/50 transition hover:bg-sidebar-foreground/10 hover:text-sidebar-foreground"
+          />
+        }
+      >
+        <MoreHorizontal className="size-3.5" aria-hidden="true" />
+      </DropdownMenuTrigger>
+      <DropdownMenuContent align="end" side="right" sideOffset={6} className="w-52 rounded-[var(--radius-xl)] p-1 shadow-lg">
+        <DropdownMenuItem className={MENU_ITEM} onClick={onRename}>
+          <Pencil className={MENU_ICON} />
+          Rename Pilot
+        </DropdownMenuItem>
+        <DropdownMenuItem className={MENU_ITEM} disabled={!archived && live} onClick={() => onArchive(!archived)}>
+          {archived ? <ArchiveRestore className={MENU_ICON} /> : <Archive className={MENU_ICON} />}
+          {archived ? "Unarchive" : "Archive"}
+        </DropdownMenuItem>
+        <DropdownMenuItem className={MENU_ITEM} disabled={live} onClick={onDemote}>
+          <Undo2 className={MENU_ICON} />
+          Demote to thread
+        </DropdownMenuItem>
+        <DropdownMenuSeparator className="mx-0 my-1" />
+        <DropdownMenuItem className={MENU_ITEM} variant="destructive" onClick={onDelete}>
+          <Trash2 />
+          Delete
+        </DropdownMenuItem>
+      </DropdownMenuContent>
+    </DropdownMenu>
+  );
+}
+
 export function PilotRow({
   pilot,
   active,
@@ -127,51 +218,25 @@ export function PilotRow({
           )}
           <span className="relative flex shrink-0 items-center">
             <span className="flex items-center text-[11px] tabular-nums text-sidebar-foreground/45 transition-opacity group-hover/pilot:opacity-0 group-has-[[data-popup-open]]/pilot:opacity-0">
-              {archived ? "Archived" : pilot.agentRunIssue ? (
-                <span className="inline-flex items-center gap-1 text-destructive">
-                  <CircleAlert className="size-3" aria-hidden="true" />
-                  Failed
-                </span>
-              ) : needsYou > 0 ? (
-                <span className="inline-flex items-center gap-1 font-medium text-amber-600 dark:text-amber-400">
-                  <CircleAlert className="size-3" aria-hidden="true" />
-                  {needsYou === 1 ? "Needs you" : `${needsYou} need you`}
-                </span>
-              ) : pilot.isLive ? "Working" : workingCount > 0 ? `${workingCount} working` : crewCount > 0 ? `${crewCount} crew` : null}
+              <PilotStatus
+                archived={archived}
+                failed={Boolean(pilot.agentRunIssue)}
+                needsYou={needsYou}
+                live={pilot.isLive}
+                workingCount={workingCount}
+                crewCount={crewCount}
+              />
             </span>
             <span className="pointer-events-auto absolute right-[-4px] opacity-0 transition-opacity group-hover/pilot:opacity-100 group-has-[:focus-visible]/pilot:opacity-100 has-[[data-popup-open]]:opacity-100">
-              <DropdownMenu>
-                <DropdownMenuTrigger
-                  render={
-                    <button
-                      type="button"
-                      aria-label={`Actions for Pilot ${pilot.title}`}
-                      className="inline-flex size-6 shrink-0 items-center justify-center rounded-[5px] text-sidebar-foreground/50 transition hover:bg-sidebar-foreground/10 hover:text-sidebar-foreground"
-                    />
-                  }
-                >
-                  <MoreHorizontal className="size-3.5" aria-hidden="true" />
-                </DropdownMenuTrigger>
-                <DropdownMenuContent align="end" side="right" sideOffset={6} className="w-52 rounded-[var(--radius-xl)] p-1 shadow-lg">
-                  <DropdownMenuItem className={MENU_ITEM} onClick={onRename}>
-                    <Pencil className={MENU_ICON} />
-                    Rename Pilot
-                  </DropdownMenuItem>
-                  <DropdownMenuItem className={MENU_ITEM} disabled={!archived && pilot.isLive} onClick={() => onArchive(!archived)}>
-                    {archived ? <ArchiveRestore className={MENU_ICON} /> : <Archive className={MENU_ICON} />}
-                    {archived ? "Unarchive" : "Archive"}
-                  </DropdownMenuItem>
-                  <DropdownMenuItem className={MENU_ITEM} disabled={pilot.isLive} onClick={onDemote}>
-                    <Undo2 className={MENU_ICON} />
-                    Demote to thread
-                  </DropdownMenuItem>
-                  <DropdownMenuSeparator className="mx-0 my-1" />
-                  <DropdownMenuItem className={MENU_ITEM} variant="destructive" onClick={onDelete}>
-                    <Trash2 />
-                    Delete
-                  </DropdownMenuItem>
-                </DropdownMenuContent>
-              </DropdownMenu>
+              <PilotActionsMenu
+                title={pilot.title}
+                archived={archived}
+                live={pilot.isLive}
+                onRename={onRename}
+                onArchive={onArchive}
+                onDemote={onDemote}
+                onDelete={onDelete}
+              />
             </span>
           </span>
         </div>

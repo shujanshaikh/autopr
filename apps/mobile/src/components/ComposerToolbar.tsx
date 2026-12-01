@@ -3,6 +3,7 @@ import type { ReactNode } from "react";
 import { ActivityIndicator, Pressable, ScrollView, StyleSheet, Text, View } from "react-native";
 
 import { useAppTheme } from "../hooks/useAppTheme";
+import type { AppTheme } from "../theme";
 
 const TOOLBAR_CONTROL_HEIGHT = 44;
 
@@ -24,6 +25,31 @@ export function ComposerToolbarScroller({ children }: { children: ReactNode }) {
   );
 }
 
+type ToolbarVariant = "default" | "primary" | "danger";
+
+function toolbarColors(variant: ToolbarVariant, theme: AppTheme) {
+  if (variant === "primary") return { background: theme.accent, foreground: theme.accentInk };
+  if (variant === "danger") return { background: theme.dangerSoft, foreground: theme.danger };
+  return { background: theme.surfaceSoft, foreground: theme.ink };
+}
+
+function toolbarOpacity(disabled: boolean, pressed: boolean) {
+  if (disabled) return 0.42;
+  return pressed ? 0.72 : 1;
+}
+
+function toolbarLeading(
+  loading: boolean,
+  iconNode: ReactNode,
+  Icon: LucideIcon | undefined,
+  foreground: string,
+) {
+  if (loading) return <ActivityIndicator color={foreground} size="small" />;
+  if (iconNode) return <View style={styles.buttonIcon}>{iconNode}</View>;
+  if (Icon) return <Icon color={foreground} size={17} strokeWidth={2.1} />;
+  return null;
+}
+
 export function ComposerToolbarButton({
   icon: Icon,
   iconNode,
@@ -40,26 +66,22 @@ export function ComposerToolbarButton({
   label?: string;
   accessibilityLabel?: string;
   chevron?: boolean;
-  variant?: "default" | "primary" | "danger";
+  variant?: ToolbarVariant;
   disabled?: boolean;
   loading?: boolean;
   onPress: () => void;
 }) {
   const theme = useAppTheme();
   const isCircle = !label;
-  const background = variant === "primary"
-    ? theme.accent
-    : variant === "danger" ? theme.dangerSoft : theme.surfaceSoft;
-  const foreground = variant === "primary"
-    ? theme.accentInk
-    : variant === "danger" ? theme.danger : theme.ink;
+  const { background, foreground } = toolbarColors(variant, theme);
+  const inactive = disabled || loading;
 
   return (
     <Pressable
       accessibilityLabel={accessibilityLabel ?? label}
       accessibilityRole="button"
-      accessibilityState={{ disabled: disabled || loading }}
-      disabled={disabled || loading}
+      accessibilityState={{ disabled: inactive }}
+      disabled={inactive}
       onPress={onPress}
       style={({ pressed }) => [
         styles.button,
@@ -67,17 +89,11 @@ export function ComposerToolbarButton({
         {
           backgroundColor: background,
           borderColor: theme.mode === "dark" ? "rgba(255,255,255,0.09)" : "rgba(0,0,0,0.06)",
-          opacity: disabled ? 0.42 : pressed ? 0.72 : 1,
+          opacity: toolbarOpacity(disabled, pressed),
         },
       ]}
     >
-      {loading ? (
-        <ActivityIndicator color={foreground} size="small" />
-      ) : iconNode ? (
-        <View style={styles.buttonIcon}>{iconNode}</View>
-      ) : Icon ? (
-        <Icon color={foreground} size={17} strokeWidth={2.1} />
-      ) : null}
+      {toolbarLeading(loading, iconNode, Icon, foreground)}
       {label ? (
         <Text numberOfLines={1} style={[styles.buttonLabel, { color: foreground }]}>
           {label}

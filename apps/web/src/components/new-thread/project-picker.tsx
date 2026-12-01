@@ -26,6 +26,33 @@ function repoName(repoFullName: string) {
 const groupClassName = "p-0 **:[[cmdk-group-heading]]:px-2.5 **:[[cmdk-group-heading]]:pt-2 **:[[cmdk-group-heading]]:pb-1 **:[[cmdk-group-heading]]:text-[11px] **:[[cmdk-group-heading]]:font-normal **:[[cmdk-group-heading]]:text-muted-foreground";
 const itemClassName = "gap-2.5 rounded-md px-2.5 py-1.5 text-[13px]";
 
+function repositoryChoices(
+  projects: readonly PickerProject[] | undefined,
+  repositoriesQuery: ReturnType<typeof useGithubRepositories>,
+) {
+  const projectNames = new Set(projects?.map((project) => project.repoFullName));
+  const otherRepositories = repositoriesQuery.data?.repositories.filter((repository) => !projectNames.has(repository.fullName)) ?? [];
+  const repositoriesError = repositoriesQuery.isError && !repositoriesQuery.data
+    ? repositoriesQuery.error instanceof Error ? repositoriesQuery.error.message : "Could not load GitHub repositories."
+    : undefined;
+  return { otherRepositories, repositoriesError };
+}
+
+function triggerCopy(label: string | undefined) {
+  if (!label) {
+    return {
+      ariaLabel: "Choose a repository",
+      className: `${ghostPickerClassName} bg-muted/60 text-foreground`,
+      text: "Choose a repository",
+    };
+  }
+  return {
+    ariaLabel: `Repository, currently ${label}`,
+    className: `${ghostPickerClassName} max-w-56`,
+    text: repoName(label),
+  };
+}
+
 export function ProjectPicker({
   projects,
   activeProjectId,
@@ -49,11 +76,8 @@ export function ProjectPicker({
   const githubAccount = useGithubAccount();
   const activeProject = projects?.find((project) => project.projectId === activeProjectId);
   const label = activeProject?.repoFullName ?? draftRepoFullName;
-  const projectNames = new Set(projects?.map((project) => project.repoFullName));
-  const otherRepositories = repositoriesQuery.data?.repositories.filter((repository) => !projectNames.has(repository.fullName)) ?? [];
-  const repositoriesError = repositoriesQuery.isError && !repositoriesQuery.data
-    ? repositoriesQuery.error instanceof Error ? repositoriesQuery.error.message : "Could not load GitHub repositories."
-    : undefined;
+  const { otherRepositories, repositoriesError } = repositoryChoices(projects, repositoriesQuery);
+  const trigger = triggerCopy(label);
 
   const close = () => setOpen(false);
 
@@ -61,11 +85,11 @@ export function ProjectPicker({
     <Popover open={open} onOpenChange={setOpen}>
       <PopoverTrigger
         type="button"
-        aria-label={label ? `Repository, currently ${label}` : "Choose a repository"}
-        className={label ? `${ghostPickerClassName} max-w-56` : `${ghostPickerClassName} bg-muted/60 text-foreground`}
+        aria-label={trigger.ariaLabel}
+        className={trigger.className}
       >
         <FolderGit2 className="size-3.5 shrink-0" aria-hidden="true" />
-        <span className="min-w-0 truncate">{label ? repoName(label) : "Choose a repository"}</span>
+        <span className="min-w-0 truncate">{trigger.text}</span>
         <ChevronDown className="size-3.5 shrink-0 opacity-60" aria-hidden="true" />
       </PopoverTrigger>
       <PopoverContent side="bottom" align="start" sideOffset={6} className="w-[min(22rem,calc(100vw-2rem))] overflow-hidden p-0">
@@ -131,57 +155,87 @@ export function ProjectPicker({
               <p role="alert" className="px-2.5 py-2 text-[13px] text-muted-foreground">{repositoriesError}</p>
             ) : null}
             <div className="-mx-1.5 my-1 h-px bg-border" aria-hidden="true" />
-            <CommandGroup forceMount className="p-0">
-              {repositoriesError ? (
-                <CommandItem
-                  value="Connect GitHub"
-                  forceMount
-                  onSelect={() => window.location.assign(`/api/github/authorize?returnTo=${encodeURIComponent(window.location.href)}`)}
-                  className={itemClassName}
-                >
-                  <GitHubLogo className="size-3.5" aria-hidden="true" />
-                  Connect GitHub
-                </CommandItem>
-              ) : null}
-              {githubAccount.data?.installUrl ? (
-                <CommandItem
-                  value="Add repositories on GitHub"
-                  forceMount
-                  onSelect={() => window.open(githubAccount.data?.installUrl, "_blank", "noopener,noreferrer")}
-                  className={`${itemClassName} text-muted-foreground`}
-                >
-                  <GitHubLogo className="size-3.5" aria-hidden="true" />
-                  Add repositories on GitHub
-                </CommandItem>
-              ) : null}
-              <CommandItem
-                value="Refresh repositories"
-                forceMount
-                disabled={repositoriesQuery.isFetching}
-                onSelect={() => void repositoriesQuery.refetch()}
-                className={`${itemClassName} text-muted-foreground`}
-              >
-                <RefreshCw className={repositoriesQuery.isFetching ? "size-3.5 animate-spin" : "size-3.5"} aria-hidden="true" />
-                Refresh from GitHub
-              </CommandItem>
-              {activeProject && onDeleteProject ? (
-                <CommandItem
-                  value={`Delete ${activeProject.repoFullName}`}
-                  forceMount
-                  onSelect={() => {
-                    close();
-                    onDeleteProject(activeProject.projectId);
-                  }}
-                  className={`${itemClassName} text-destructive data-selected:text-destructive`}
-                >
-                  <Trash2 className="size-3.5" aria-hidden="true" />
-                  Delete {repoName(activeProject.repoFullName)}
-                </CommandItem>
-              ) : null}
-            </CommandGroup>
+            <RepositoryActions
+              repositoriesError={repositoriesError}
+              installUrl={githubAccount.data?.installUrl}
+              refreshing={repositoriesQuery.isFetching}
+              onRefresh={() => void repositoriesQuery.refetch()}
+              activeProject={activeProject}
+              onDeleteProject={onDeleteProject}
+              onClose={close}
+            />
           </CommandList>
         </Command>
       </PopoverContent>
     </Popover>
+  );
+}
+
+function RepositoryActions({
+  repositoriesError,
+  installUrl,
+  refreshing,
+  onRefresh,
+  activeProject,
+  onDeleteProject,
+  onClose,
+}: {
+  repositoriesError: string | undefined;
+  installUrl: string | undefined;
+  refreshing: boolean;
+  onRefresh: () => void;
+  activeProject: PickerProject | undefined;
+  onDeleteProject?: (projectId: string) => void;
+  onClose: () => void;
+}) {
+  return (
+    <CommandGroup forceMount className="p-0">
+      {repositoriesError ? (
+        <CommandItem
+          value="Connect GitHub"
+          forceMount
+          onSelect={() => window.location.assign(`/api/github/authorize?returnTo=${encodeURIComponent(window.location.href)}`)}
+          className={itemClassName}
+        >
+          <GitHubLogo className="size-3.5" aria-hidden="true" />
+          Connect GitHub
+        </CommandItem>
+      ) : null}
+      {installUrl ? (
+        <CommandItem
+          value="Add repositories on GitHub"
+          forceMount
+          onSelect={() => window.open(installUrl, "_blank", "noopener,noreferrer")}
+          className={`${itemClassName} text-muted-foreground`}
+        >
+          <GitHubLogo className="size-3.5" aria-hidden="true" />
+          Add repositories on GitHub
+        </CommandItem>
+      ) : null}
+      <CommandItem
+        value="Refresh repositories"
+        forceMount
+        disabled={refreshing}
+        onSelect={onRefresh}
+        className={`${itemClassName} text-muted-foreground`}
+      >
+        <RefreshCw className={refreshing ? "size-3.5 animate-spin" : "size-3.5"} aria-hidden="true" />
+        Refresh from GitHub
+      </CommandItem>
+      {activeProject && onDeleteProject ? (
+        <CommandItem
+          value={`Delete ${activeProject.repoFullName}`}
+          forceMount
+          onSelect={() => {
+            onClose();
+            onDeleteProject(activeProject.projectId);
+          }}
+          className={`${itemClassName} text-destructive data-selected:text-destructive`}
+        >
+          <Trash2 className="size-3.5" aria-hidden="true" />
+          Delete {repoName(activeProject.repoFullName)}
+        </CommandItem>
+      ) : null}
+    </CommandGroup>
   );
 }

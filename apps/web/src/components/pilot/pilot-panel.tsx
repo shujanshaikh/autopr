@@ -136,6 +136,54 @@ const crewStatusLabels = {
   idle: "Idle",
 } as const;
 
+type CrewPullRequest = { number: number; url: string; state: WorkspaceThread["githubPullRequestState"] };
+type CrewObservedStatus = ReturnType<typeof autopilotStatus>;
+type CrewPullRequestSignal = ReturnType<typeof sidebarPullRequestSignal>;
+
+function crewPullRequestTone(observed: CrewObservedStatus | undefined, signal: CrewPullRequestSignal) {
+  if (observed) return PR_TONES[observed.tone];
+  if (signal === "failing") return PR_TONES.danger;
+  return signal === "ready" ? PR_TONES.success : PR_TONES.neutral;
+}
+
+function crewPullRequestLabel(pullRequest: CrewPullRequest, observed: CrewObservedStatus | undefined, signal: CrewPullRequestSignal) {
+  if (pullRequest.state && pullRequest.state !== "open") return pullRequest.state;
+  if (observed) return observed.label;
+  return signal ? PR_SIGNAL_LABELS[signal] : null;
+}
+
+function crewActivityTone(activity: ReturnType<typeof sidebarThreadActivity>) {
+  if (activity === "failed") return "text-destructive";
+  return activity === "working" ? "text-foreground" : "text-muted-foreground";
+}
+
+function CrewPullRequestLink({
+  pullRequest,
+  observed,
+  signal,
+}: {
+  pullRequest: CrewPullRequest;
+  observed: CrewObservedStatus | undefined;
+  signal: CrewPullRequestSignal;
+}) {
+  const label = crewPullRequestLabel(pullRequest, observed, signal);
+  return (
+    <a
+      href={pullRequest.url}
+      target="_blank"
+      rel="noreferrer"
+      className={cn(
+        "inline-flex shrink-0 items-center gap-1 text-[12px] tabular-nums hover:underline",
+        crewPullRequestTone(observed, signal),
+      )}
+    >
+      <GitPullRequest className="size-3.5" aria-hidden="true" />
+      #{pullRequest.number}
+      {label === null ? null : <span>{label}</span>}
+    </a>
+  );
+}
+
 function CrewRow({ thread, onRemove }: { thread: WorkspaceThread; onRemove: () => void }) {
   const archived = isThreadSettled(thread);
   const activity = sidebarThreadActivity(thread);
@@ -156,33 +204,8 @@ function CrewRow({ thread, onRemove }: { thread: WorkspaceThread; onRemove: () =
         </Link>
         <p className="mt-0.5 truncate font-mono text-[11px] text-muted-foreground">{thread.featureBranch ?? "no branch"}</p>
       </div>
-      {pullRequest ? (
-        <a
-          href={pullRequest.url}
-          target="_blank"
-          rel="noreferrer"
-          className={cn(
-            "inline-flex shrink-0 items-center gap-1 text-[12px] tabular-nums hover:underline",
-            observed
-              ? PR_TONES[observed.tone]
-              : signal === "failing"
-                ? PR_TONES.danger
-                : signal === "ready" ? PR_TONES.success : PR_TONES.neutral,
-          )}
-        >
-          <GitPullRequest className="size-3.5" aria-hidden="true" />
-          #{pullRequest.number}
-          {pullRequest.state && pullRequest.state !== "open"
-            ? <span>{pullRequest.state}</span>
-            : observed ? <span>{observed.label}</span> : signal ? <span>{PR_SIGNAL_LABELS[signal]}</span> : null}
-        </a>
-      ) : null}
-      <span
-        className={cn(
-          "shrink-0 text-right text-[12px] sm:w-16",
-          activity === "failed" ? "text-destructive" : activity === "working" ? "text-foreground" : "text-muted-foreground",
-        )}
-      >
+      {pullRequest ? <CrewPullRequestLink pullRequest={pullRequest} observed={observed} signal={signal} /> : null}
+      <span className={cn("shrink-0 text-right text-[12px] sm:w-16", crewActivityTone(activity))}>
         {archived ? "Settled" : crewStatusLabels[activity]}
       </span>
       <span className="hidden w-14 shrink-0 text-right text-[11px] tabular-nums text-muted-foreground sm:inline">{formatRelativeTime(thread.updatedAt)}</span>
@@ -196,6 +219,70 @@ function CrewRow({ thread, onRemove }: { thread: WorkspaceThread; onRemove: () =
         <X className="size-3.5" aria-hidden="true" />
       </button>
     </li>
+  );
+}
+
+function crewSummary(crewCount: number, working: number) {
+  const crewText = crewCount === 0 ? "no crew yet" : `${crewCount} crew ${crewCount === 1 ? "thread" : "threads"}`;
+  return { crewText, workingText: working > 0 ? ` · ${working} working` : "" };
+}
+
+function PilotStateNotice({ archived, paused }: { archived: boolean; paused: boolean }) {
+  if (archived) {
+    return (
+      <p className="rounded-lg border border-border bg-muted/40 px-3 py-2 text-[12.5px] text-muted-foreground">
+        This Pilot is archived, so crew reports do not wake it. Send it a message or unarchive it to resume.
+      </p>
+    );
+  }
+  if (!paused) return null;
+  return (
+    <p className="flex items-start gap-2 rounded-lg border border-amber-500/30 bg-amber-500/[0.07] px-3 py-2 text-[12.5px] text-foreground/85">
+      <CircleAlert className="mt-0.5 size-3.5 shrink-0 text-amber-600 dark:text-amber-400" aria-hidden="true" />
+      Paused after {MAX_PILOT_AUTOMATIC_TURNS} turns without you. Send the Pilot a message to let it continue.
+    </p>
+  );
+}
+
+function digestStatusText(digest: PilotDigestState, idleText: string) {
+  if (digest.loading) return "Loading the digest…";
+  return digest.failed ? "Could not load the digest." : idleText;
+}
+
+function NeedsYouSection({
+  items,
+  total,
+  digest,
+  onViewChange,
+}: {
+  items: ReadonlyArray<string>;
+  total: number;
+  digest: PilotDigestState;
+  onViewChange: (view: PilotView) => void;
+}) {
+  return (
+    <PanelSection title="Needs you" aside={total > 0 ? `${total}` : undefined}>
+      {items.length > 0 ? (
+        <ul className="overflow-hidden rounded-lg border border-amber-500/30 bg-amber-500/[0.06]">
+          {items.map((item, index) => (
+            <li key={`${index}-${item}`} className="border-b border-amber-500/20 px-3 py-2 last:border-b-0">
+              <MessageResponse className="!text-[13px]">{item}</MessageResponse>
+            </li>
+          ))}
+        </ul>
+      ) : (
+        <p className="text-[13px] text-muted-foreground">{digestStatusText(digest, "Nothing needs you right now.")}</p>
+      )}
+      {items.length > 0 ? (
+        <p className="text-[12px] text-muted-foreground">
+          {total > items.length ? `And ${total - items.length} more in the digest. ` : null}
+          Answer in the Pilot's chat.{" "}
+          <button type="button" onClick={() => onViewChange("digest")} className="font-medium text-foreground/80 underline-offset-2 hover:underline">
+            Open the full digest
+          </button>
+        </p>
+      ) : null}
+    </PanelSection>
   );
 }
 
@@ -217,6 +304,7 @@ export function PilotOverview({
   const state = pilot.pilot;
   const paused = (state?.automaticTurns ?? 0) >= MAX_PILOT_AUTOMATIC_TURNS;
   const working = crew.filter((thread) => thread.isLive).length;
+  const { crewText, workingText } = crewSummary(crew.length, working);
 
   return (
     <div className="minimal-scrollbar min-h-0 flex-1 overflow-y-auto">
@@ -226,8 +314,8 @@ export function PilotOverview({
           <div className="min-w-0 flex-1">
             <h1 className="truncate text-[17px] font-semibold tracking-[-0.01em] text-foreground">{pilot.title}</h1>
             <p className="text-[12.5px] text-muted-foreground">
-              Pilot · {crew.length === 0 ? "no crew yet" : `${crew.length} crew ${crew.length === 1 ? "thread" : "threads"}`}
-              {working > 0 ? ` · ${working} working` : ""}
+              Pilot · {crewText}
+              {workingText}
             </p>
           </div>
           <button
@@ -245,41 +333,9 @@ export function PilotOverview({
           </button>
         </header>
 
-        {state?.archivedAt ? (
-          <p className="rounded-lg border border-border bg-muted/40 px-3 py-2 text-[12.5px] text-muted-foreground">
-            This Pilot is archived, so crew reports do not wake it. Send it a message or unarchive it to resume.
-          </p>
-        ) : paused ? (
-          <p className="flex items-start gap-2 rounded-lg border border-amber-500/30 bg-amber-500/[0.07] px-3 py-2 text-[12.5px] text-foreground/85">
-            <CircleAlert className="mt-0.5 size-3.5 shrink-0 text-amber-600 dark:text-amber-400" aria-hidden="true" />
-            Paused after {MAX_PILOT_AUTOMATIC_TURNS} turns without you. Send the Pilot a message to let it continue.
-          </p>
-        ) : null}
+        <PilotStateNotice archived={Boolean(state?.archivedAt)} paused={paused} />
 
-        <PanelSection title="Needs you" aside={needsYouTotal > 0 ? `${needsYouTotal}` : undefined}>
-          {needsYou.length > 0 ? (
-            <ul className="overflow-hidden rounded-lg border border-amber-500/30 bg-amber-500/[0.06]">
-              {needsYou.map((item, index) => (
-                <li key={`${index}-${item}`} className="border-b border-amber-500/20 px-3 py-2 last:border-b-0">
-                  <MessageResponse className="!text-[13px]">{item}</MessageResponse>
-                </li>
-              ))}
-            </ul>
-          ) : (
-            <p className="text-[13px] text-muted-foreground">
-              {digest.loading ? "Loading the digest…" : digest.failed ? "Could not load the digest." : "Nothing needs you right now."}
-            </p>
-          )}
-          {needsYou.length > 0 ? (
-            <p className="text-[12px] text-muted-foreground">
-              {needsYouTotal > needsYou.length ? `And ${needsYouTotal - needsYou.length} more in the digest. ` : null}
-              Answer in the Pilot's chat.{" "}
-              <button type="button" onClick={() => onViewChange("digest")} className="font-medium text-foreground/80 underline-offset-2 hover:underline">
-                Open the full digest
-              </button>
-            </p>
-          ) : null}
-        </PanelSection>
+        <NeedsYouSection items={needsYou} total={needsYouTotal} digest={digest} onViewChange={onViewChange} />
 
         <PanelSection title="Crew" aside={crew.length > 0 ? `${crew.length}` : undefined}>
           {crew.length > 0 ? (

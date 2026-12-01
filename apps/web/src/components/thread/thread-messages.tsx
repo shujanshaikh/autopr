@@ -277,19 +277,7 @@ function AwaitingAgentIndicator({ startedAt }: { startedAt?: number }) {
   );
 }
 
-function AssistantRunTimerRow({
-  active,
-  children,
-  detailsCount,
-  metadata,
-  startedAt,
-}: {
-  active: boolean;
-  children?: ReactNode;
-  detailsCount?: number;
-  metadata: unknown;
-  startedAt?: number;
-}) {
+function useRunDurationSeconds(active: boolean, startedAt: number | undefined, metadata: unknown) {
   const elapsedSeconds = useElapsedSeconds(active ? startedAt : undefined);
   const [clientRun, setClientRun] = useState<{ startedAt?: number; durationSeconds?: number }>({});
 
@@ -302,17 +290,15 @@ function AssistantRunTimerRow({
   }
 
   const persistedRun = readAssistantRunMetadata(metadata);
-  const durationSeconds = active ? elapsedSeconds : persistedRun?.durationSeconds ?? clientRun.durationSeconds;
+  return active ? elapsedSeconds : persistedRun?.durationSeconds ?? clientRun.durationSeconds;
+}
+
+function AssistantRunSummary({ active, durationSeconds, metadata }: { active: boolean; durationSeconds?: number; metadata: unknown }) {
   const tokenUsage = getAssistantRunUsage(metadata);
   const tokenCount = tokenUsage ? contextTokensFromUsage(tokenUsage) : undefined;
   const runCost = getAssistantRunCost(metadata);
-  const hasDetails = (detailsCount ?? 0) > 0;
 
-  if (durationSeconds === undefined && !hasDetails) {
-    return null;
-  }
-
-  const summary = (
+  return (
     <>
       <span className="tabular-nums">
         {durationSeconds === undefined
@@ -333,6 +319,29 @@ function AssistantRunTimerRow({
       ) : null}
     </>
   );
+}
+
+function AssistantRunTimerRow({
+  active,
+  children,
+  detailsCount,
+  metadata,
+  startedAt,
+}: {
+  active: boolean;
+  children?: ReactNode;
+  detailsCount?: number;
+  metadata: unknown;
+  startedAt?: number;
+}) {
+  const durationSeconds = useRunDurationSeconds(active, startedAt, metadata);
+  const hasDetails = (detailsCount ?? 0) > 0;
+
+  if (durationSeconds === undefined && !hasDetails) {
+    return null;
+  }
+
+  const summary = <AssistantRunSummary active={active} durationSeconds={durationSeconds} metadata={metadata} />;
 
   if (!hasDetails) {
     return (
