@@ -279,54 +279,46 @@ function DemoRecordingCard({
       return;
     }
 
-    let cancelled = false;
-    let retryTimeout: ReturnType<typeof setTimeout> | undefined;
     const controller = new AbortController();
-
-    const prepareRecording = async (attempt: number) => {
-      setPlaybackUrl(null);
-      setPrepareFailed(false);
-
-      try {
-        const data = await fetchJson<{ url?: unknown }>(
-          appendSearchParams(previewEndpoint, { prepare: "1" }),
-          { cache: "no-store", credentials: "same-origin", signal: controller.signal },
-        );
-        const nextPlaybackUrl = typeof data.url === "string" ? data.url.trim() : "";
-        if (!nextPlaybackUrl) {
-          throw new Error("Recording is still preparing.");
-        }
-
-        if (!cancelled) {
-          setPlaybackUrl(nextPlaybackUrl);
-          setPrepareFailed(false);
-        }
-      } catch {
-        if (cancelled || controller.signal.aborted) {
-          return;
-        }
-
-        if (attempt < RECORDING_PREPARE_RETRY_LIMIT) {
-          retryTimeout = setTimeout(() => {
-            void prepareRecording(attempt + 1);
-          }, recordingPrepareDelay(attempt));
-          return;
-        }
-
-        setPrepareFailed(true);
-      }
-    };
-
-    void prepareRecording(0);
-
-    return () => {
-      cancelled = true;
-      controller.abort();
-
-      if (retryTimeout) {
+    const waitForRetry = (delay: number) => new Promise<void>((resolve) => {
+      const settle = () => {
         clearTimeout(retryTimeout);
+        controller.signal.removeEventListener("abort", settle);
+        resolve();
+      };
+      const retryTimeout = setTimeout(settle, delay);
+      controller.signal.addEventListener("abort", settle);
+    });
+
+    const prepareRecording = async () => {
+      for (let attempt = 0; ; attempt += 1) {
+        try {
+          const data = await fetchJson<{ url?: unknown }>(
+            appendSearchParams(previewEndpoint, { prepare: "1" }),
+            { cache: "no-store", credentials: "same-origin", signal: controller.signal },
+          );
+          const nextPlaybackUrl = typeof data.url === "string" ? data.url.trim() : "";
+          if (!nextPlaybackUrl) {
+            throw new Error("Recording is still preparing.");
+          }
+          if (controller.signal.aborted) return;
+          setPlaybackUrl(nextPlaybackUrl);
+          return;
+        } catch {
+          if (controller.signal.aborted) return;
+          if (attempt >= RECORDING_PREPARE_RETRY_LIMIT) {
+            setPrepareFailed(true);
+            return;
+          }
+          await waitForRetry(recordingPrepareDelay(attempt));
+          if (controller.signal.aborted) return;
+        }
       }
     };
+
+    void prepareRecording();
+
+    return () => controller.abort();
   }, [prepareAttempt, previewEndpoint]);
 
   const retryVideoLoad = useCallback(() => {
@@ -471,7 +463,7 @@ export const ToolRecordingOutput = ({
       </h3>
       {demoRecordings.map((recording) => (
         <DemoRecordingCard
-          key={recording.id}
+          key={`${recording.id}:${recordingPlaybackUrl(recording, recordingPlaybackBasePath) ?? ""}`}
           recording={recording}
           recordingPlaybackBasePath={recordingPlaybackBasePath}
         />

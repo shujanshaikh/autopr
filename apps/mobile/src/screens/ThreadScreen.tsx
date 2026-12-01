@@ -360,10 +360,13 @@ export function ThreadScreen({ navigation, route }: Props) {
   }, [runtime, threadId]);
 
   const reviewDraft = route.params.reviewDraft;
+  const [appliedReviewDraft, setAppliedReviewDraft] = useState<string>();
+  if (reviewDraft !== appliedReviewDraft) {
+    setAppliedReviewDraft(reviewDraft);
+    if (reviewDraft) setPrompt((current) => current.trim() ? `${current}\n\n${reviewDraft}` : reviewDraft);
+  }
   useEffect(() => {
-    if (!reviewDraft) return;
-    setPrompt((current) => current.trim() ? `${current}\n\n${reviewDraft}` : reviewDraft);
-    navigation.setParams({ reviewDraft: undefined });
+    if (reviewDraft) navigation.setParams({ reviewDraft: undefined });
   }, [navigation, reviewDraft]);
 
   useEffect(() => {

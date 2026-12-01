@@ -153,7 +153,6 @@ export function ThreadDiffPanel({
   const panelRef = useRef<HTMLElement | null>(null);
   const panelWidthRef = useRef(panelWidth);
   const resizeCleanupRef = useRef<(() => void) | undefined>(undefined);
-  const panelResizeObserverRef = useRef<ResizeObserver | undefined>(undefined);
   const surfaceTabs = PANEL_TAB_KINDS.filter((item) => item.kind !== "terminal");
   const sideThreads = useQuery(api.threads.listSideThreads, { parentThreadId: threadId });
   const createSideThread = useMutation(api.threads.createSideThread);
@@ -204,25 +203,23 @@ export function ThreadDiffPanel({
     }
   }, [activeTabId, visibleTabs]);
 
-  const setPanelElement = useCallback((panel: HTMLElement | null) => {
-    panelResizeObserverRef.current?.disconnect();
-    panelResizeObserverRef.current = undefined;
+  const setPanelElement = useCallback((panel: HTMLElement) => {
     panelRef.current = panel;
+    const container = panel.parentElement;
+    const resizeObserver = container && typeof ResizeObserver !== "undefined"
+      ? new ResizeObserver(() => {
+          const nextWidth = Math.min(panelWidthRef.current, getMaxPanelWidth(panel));
+          panelWidthRef.current = nextWidth;
+          panel.style.setProperty("--thread-diff-width", `min(${nextWidth}px, calc(100% - ${DOCKED_MAIN_MIN_WIDTH}px))`);
+          setPanelWidth(nextWidth);
+        })
+      : undefined;
+    if (container) resizeObserver?.observe(container);
 
-    const container = panel?.parentElement;
-    if (!panel || !container || typeof ResizeObserver === "undefined") return;
-
-    const resizeObserver = new ResizeObserver(() => {
-      setPanelWidth((currentWidth) => {
-        const nextWidth = Math.min(currentWidth, getMaxPanelWidth(panel));
-        panelWidthRef.current = nextWidth;
-        panel.style.setProperty("--thread-diff-width", `min(${nextWidth}px, calc(100% - ${DOCKED_MAIN_MIN_WIDTH}px))`);
-        return nextWidth;
-      });
-    });
-
-    resizeObserver.observe(container);
-    panelResizeObserverRef.current = resizeObserver;
+    return () => {
+      resizeObserver?.disconnect();
+      panelRef.current = null;
+    };
   }, []);
 
   const totals = useMemo(() => {
@@ -304,7 +301,6 @@ export function ThreadDiffPanel({
   useEffect(
     () => () => {
       resizeCleanupRef.current?.();
-      panelResizeObserverRef.current?.disconnect();
     },
     [],
   );
@@ -388,16 +384,14 @@ export function ThreadDiffPanel({
   const removePanelTab = useCallback(
     (tabId: string) => {
       if (tabId === "pull-request") setLinkedPullRequest(undefined);
-      setVisibleTabs((current) => {
-        const removedIndex = current.findIndex((tab) => tab.id === tabId);
-        const next = current.filter((tab) => tab.id !== tabId);
-        if (activeTabId === tabId) {
-          setActiveTabId(next[Math.max(0, removedIndex - 1)]?.id ?? next[0]?.id ?? "");
-        }
-        return next;
-      });
+      const removedIndex = visibleTabs.findIndex((tab) => tab.id === tabId);
+      const next = visibleTabs.filter((tab) => tab.id !== tabId);
+      setVisibleTabs(next);
+      if (activeTabId === tabId) {
+        setActiveTabId(next[Math.max(0, removedIndex - 1)]?.id ?? next[0]?.id ?? "");
+      }
     },
-    [activeTabId],
+    [activeTabId, visibleTabs],
   );
 
   const chooseSurface = useCallback((run: () => void) => {
@@ -794,7 +788,7 @@ export function ThreadDiffPanel({
         {renderedActiveTab === "pull-request" ? (
           <PullRequestWorkspace
             key={linkedPullRequest?.requestId ?? "pull-requests"}
-            openPullRequestNumber={linkedPullRequest?.number}
+            initialPullRequestNumber={linkedPullRequest?.number}
             projectId={projectId}
             currentPullRequestNumber={pullRequestNumber}
             onFixChecks={onFixPullRequestChecks}

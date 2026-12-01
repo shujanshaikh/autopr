@@ -69,6 +69,5 @@ export const darkTheme = {
 } as const;
 
 export type AppTheme = typeof lightTheme | typeof darkTheme;
-export type ThemeMode = AppTheme["mode"];
 export const ThemePreference = Schema.Literals(["system", "light", "dark"]);
 export type ThemePreference = typeof ThemePreference.Type;

@@ -119,9 +119,13 @@ function ProjectOverviewPage() {
   const [promptValue, setPromptValue] = useState("");
   const { prompt: handedOffPrompt } = Route.useSearch();
   const textareaRef = useRef<HTMLTextAreaElement>(null);
+  const [appliedHandedOffPrompt, setAppliedHandedOffPrompt] = useState<string>();
+  if (handedOffPrompt !== appliedHandedOffPrompt) {
+    setAppliedHandedOffPrompt(handedOffPrompt);
+    if (handedOffPrompt) setPromptValue(handedOffPrompt);
+  }
   useEffect(() => {
     if (!handedOffPrompt) return;
-    setPromptValue(handedOffPrompt);
     textareaRef.current?.focus();
     void navigate({ to: "/project/$projectId", params: { projectId }, search: {}, replace: true });
   }, [handedOffPrompt, navigate, projectId]);

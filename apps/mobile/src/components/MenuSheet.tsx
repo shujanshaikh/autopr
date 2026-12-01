@@ -1,6 +1,6 @@
 import { Check, ChevronDown } from "lucide-react-native";
 import { memo, useCallback, useEffect, useRef, useState } from "react";
-import { Keyboard, Pressable, ScrollView, StyleSheet, Text, View } from "react-native";
+import { FlatList, Keyboard, Pressable, StyleSheet, Text, View } from "react-native";
 
 import { useAppTheme } from "../hooks/useAppTheme";
 import { GlassSurface } from "./GlassSurface";
@@ -101,6 +101,11 @@ export function MenuSheet({
     onClose();
   }, [onClose, onSelect]);
 
+  const renderOption = useCallback(
+    ({ item }: { item: MenuOption }) => <MenuRow onSelect={select} option={item} />,
+    [select],
+  );
+
   if (!visible) return null;
 
   const local = anchor && overlay
@@ -164,16 +169,15 @@ export function MenuSheet({
               <ChevronDown color={theme.muted} size={16} strokeWidth={2.4} />
             </Pressable>
             <View style={[styles.divider, { backgroundColor: theme.line }]} />
-            <ScrollView
+            <FlatList
               bounces={false}
               contentContainerStyle={styles.list}
+              data={options}
               keyboardShouldPersistTaps="always"
+              keyExtractor={(option) => option.id}
+              renderItem={renderOption}
               showsVerticalScrollIndicator={false}
-            >
-              {options.map((option) => (
-                <MenuRow key={option.id} onSelect={select} option={option} />
-              ))}
-            </ScrollView>
+            />
           </GlassSurface>
         </View>
       ) : null}

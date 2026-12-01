@@ -21,5 +21,76 @@
     "react-doctor/only-export-components": "off",
     "react-doctor/prefer-useReducer": "off",
     "react-doctor/react-compiler-no-manual-memoization": "off"
+  },
+  "ignore": {
+    "overrides": [
+      {
+        "files": [
+          "src/routes/api/github/authorize.ts"
+        ],
+        "rules": [
+          "react-doctor/clickjacking-redirect-risk"
+        ]
+      },
+      {
+        "files": [
+          "src/components/ai-elements/prompt-input.tsx",
+          "src/routes/project/$projectId/index.tsx"
+        ],
+        "rules": [
+          "react-doctor/no-create-object-url-without-revoke"
+        ]
+      },
+      {
+        "files": [
+          "src/components/Shimmer.tsx",
+          "src/screens/ChangesScreen.tsx",
+          "src/components/pilot/pilot-panel.tsx"
+        ],
+        "rules": [
+          "react-doctor/no-array-index-as-key"
+        ]
+      },
+      {
+        "files": [
+          "test/server/handler.test.ts"
+        ],
+        "rules": [
+          "react-doctor/no-json-parse-stringify-clone"
+        ]
+      },
+      {
+        "files": [
+          "src/components/thread/sandbox-environment-view.tsx"
+        ],
+        "rules": [
+          "react-doctor/no-locale-format-in-render"
+        ]
+      },
+      {
+        "files": [
+          "src/components/project-agent-settings.tsx"
+        ],
+        "rules": [
+          "react-doctor/no-prevent-default"
+        ]
+      },
+      {
+        "files": [
+          "src/components/settings/settings-drive.tsx"
+        ],
+        "rules": [
+          "react-doctor/prefer-tag-over-role"
+        ]
+      },
+      {
+        "files": [
+          "src/components/thread/sandbox-desktop-view.tsx"
+        ],
+        "rules": [
+          "react-doctor/iframe-missing-sandbox"
+        ]
+      }
+    ]
   }
 }

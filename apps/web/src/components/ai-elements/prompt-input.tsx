@@ -40,6 +40,9 @@ import {
 const convertBlobUrlToDataUrl = async (url: string): Promise<string | null> => {
   try {
     const response = await fetch(url);
+    if (!response.ok) {
+      return null;
+    }
     const blob = await response.blob();
     // oxlint-disable-next-line eslint-plugin-promise(avoid-new)
     return new Promise((resolve) => {
@@ -104,16 +107,14 @@ export const PromptInputProvider = ({ children }: PropsWithChildren) => {
       return;
     }
 
-    setAttachmentFiles((prev) => [
-      ...prev,
-      ...incoming.map((file) => ({
-        filename: file.name,
-        id: nanoid(),
-        mediaType: file.type,
-        type: "file" as const,
-        url: URL.createObjectURL(file),
-      })),
-    ]);
+    const added = incoming.map((file) => ({
+      filename: file.name,
+      id: nanoid(),
+      mediaType: file.type,
+      type: "file" as const,
+      url: URL.createObjectURL(file),
+    }));
+    setAttachmentFiles((prev) => [...prev, ...added]);
   }, []);
 
   const restore = useCallback((parts: FileUIPart[]) => {

@@ -7,7 +7,7 @@ import {
 } from "@autopr/shared/assistant-blob";
 import { r2KeyOf } from "@autopr/shared/prompt-file-part";
 import { type ConvexReactClient, useAction, useConvex, useQuery } from "convex/react";
-import { useEffect, useMemo, useReducer, useRef } from "react";
+import { useEffect, useMemo, useReducer, useRef, useState } from "react";
 
 import { toUIMessage, type StoredMessageRow } from "#/lib/chat-messages";
 
@@ -121,11 +121,12 @@ async function loadAssistantParts(
 ) {
   await prefetches.get(threadId);
   const missing = blobs.filter((blob) => cachedParts[assistantBlobKey(blob)] === undefined);
+  const missingSet = new Set(missing);
   const hydrated = missing.length > 0 ? await hydrate({ threadId, blobs: missing }) : [];
   rememberParts(hydrated);
   const cached = blobs.flatMap((blob) => {
     const parts = cachedParts[assistantBlobKey(blob)];
-    return parts && !missing.includes(blob) ? [{ ...blob, parts }] : [];
+    return parts && !missingSet.has(blob) ? [{ ...blob, parts }] : [];
   });
   return [...cached, ...hydrated];
 }
@@ -160,7 +161,7 @@ export function useThreadMessages(threadId: string, enabled: boolean, showCached
     }
     return view;
   }, [dbMessages, loadedParts]);
-  const lastCompleteMessagesRef = useRef<{ threadId: string; messages: StoredMessageRow[] }>(undefined);
+  const [lastComplete, setLastComplete] = useState<{ threadId: string; messages: StoredMessageRow[] }>();
   const missingBlobs = useMemo(
     () => missingAssistantBlobs(dbMessages ?? EMPTY_STORED_MESSAGES, partsByKey),
     [dbMessages, partsByKey],
@@ -170,15 +171,15 @@ export function useThreadMessages(threadId: string, enabled: boolean, showCached
     if (dbMessages.length === 0) return EMPTY_STORED_MESSAGES;
     return withStoredParts(dbMessages, partsByKey);
   }, [dbMessages, missingBlobs.length, partsByKey]);
-  if (completeMessages !== undefined && lastCompleteMessagesRef.current?.messages !== completeMessages) {
-    lastCompleteMessagesRef.current = { threadId, messages: completeMessages };
+  if (completeMessages !== undefined && lastComplete?.messages !== completeMessages) {
+    setLastComplete({ threadId, messages: completeMessages });
   }
   useEffect(() => {
     if (completeMessages !== undefined) rememberMessages(threadId, completeMessages);
   }, [completeMessages, threadId]);
 
   const displayMessages = completeMessages
-    ?? (lastCompleteMessagesRef.current?.threadId === threadId ? lastCompleteMessagesRef.current.messages : undefined)
+    ?? (lastComplete?.threadId === threadId ? lastComplete.messages : undefined)
     ?? (showCached ? cachedMessages.get(threadId) : undefined);
   const initialMessages = useMemo(() => displayMessages?.map(toUIMessage), [displayMessages]);
 

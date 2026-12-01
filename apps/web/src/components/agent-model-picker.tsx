@@ -67,6 +67,7 @@ export function AgentModelPicker({
   reasoning?: Reasoning;
 }) {
   const { favoriteKeys, toggleFavorite } = useFavoriteModels();
+  const favoriteKeySet = new Set(favoriteKeys);
   const selectedModel = models.find((model) => model.key === value);
   const favoriteModels = favoriteKeys.flatMap((key) => models.find((model) => model.key === key) ?? []);
   const availableProviders = AGENT_PROVIDERS.filter((provider) =>
@@ -183,7 +184,7 @@ export function AgentModelPicker({
                       model={model}
                       itemValue={model.key}
                       selected={model.key === value}
-                      favorite={favoriteKeys.includes(model.key)}
+                      favorite={favoriteKeySet.has(model.key)}
                       onSelect={selectModel}
                     />
                   ))}
@@ -197,9 +198,9 @@ export function AgentModelPicker({
           <ModelDetails
             model={activeModel}
             selected={activeModel.key === value}
-            favorite={favoriteKeys.includes(activeModel.key)}
+            favorite={favoriteKeySet.has(activeModel.key)}
             reasoning={activeModel.key === value ? reasoning : undefined}
-            onToggleFavorite={() => toggleFavorite(activeModel.key, !favoriteKeys.includes(activeModel.key))}
+            onToggleFavorite={() => toggleFavorite(activeModel.key, !favoriteKeySet.has(activeModel.key))}
           />
         ) : null}
       </PopoverContent>

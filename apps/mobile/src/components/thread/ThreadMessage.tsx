@@ -19,7 +19,7 @@ import {
   Play,
   Video,
 } from "lucide-react-native";
-import { memo, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { memo, useEffect, useMemo, useState, type ReactNode } from "react";
 import {
   ActivityIndicator,
   Pressable,
@@ -312,14 +312,15 @@ function Disclosure({ open }: { open: boolean }) {
 
 function ReasoningRow({ part, live }: { part: ReasoningPartView; live: boolean }) {
   const theme = useAppTheme();
-  const [open, setOpen] = useState(live);
+  const [userOpen, setUserOpen] = useState<boolean>();
+  const open = userOpen ?? live;
 
   return (
     <View style={styles.workItem}>
       <Pressable
         accessibilityRole="button"
         accessibilityState={{ expanded: open }}
-        onPress={() => setOpen((value) => !value)}
+        onPress={() => setUserOpen(!open)}
         style={styles.workItemHeading}
       >
         {live ? (
@@ -440,17 +441,16 @@ function WorkLog({
 }) {
   const theme = useAppTheme();
   const activities = useMemo(() => toActivities(parts), [parts]);
-  const [expanded, setExpanded] = useState(live);
+  const [userExpanded, setUserExpanded] = useState<boolean>();
+  const expanded = userExpanded ?? live;
   const elapsedSeconds = useElapsedSeconds(live ? startedAt : undefined);
-  const lastElapsedSecondsRef = useRef<number | undefined>(undefined);
-  useEffect(() => {
-    if (elapsedSeconds !== undefined) {
-      lastElapsedSecondsRef.current = elapsedSeconds;
-    }
-  }, [elapsedSeconds]);
+  const [lastElapsedSeconds, setLastElapsedSeconds] = useState(elapsedSeconds);
+  if (elapsedSeconds !== undefined && elapsedSeconds !== lastElapsedSeconds) {
+    setLastElapsedSeconds(elapsedSeconds);
+  }
   const durationSeconds = live
     ? elapsedSeconds
-    : run.durationSeconds ?? lastElapsedSecondsRef.current;
+    : run.durationSeconds ?? lastElapsedSeconds;
 
   if (activities.length === 0 && durationSeconds === undefined && !live) return null;
 
@@ -478,7 +478,7 @@ function WorkLog({
         <Pressable
           accessibilityRole="button"
           accessibilityState={{ expanded }}
-          onPress={() => setExpanded((value) => !value)}
+          onPress={() => setUserExpanded(!expanded)}
           style={styles.workHeader}
         >
           {headerContent}

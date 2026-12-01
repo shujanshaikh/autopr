@@ -89,7 +89,8 @@ export function pullRequestReviewOutcome(result: PullRequestReviewResult, files:
   const label = (severity: "blocking" | "nit") => severity === "blocking" ? "**Blocking**" : "Nit";
   const inline = findings.filter((finding) =>
     finding.path !== undefined && finding.line !== undefined && commentable.get(finding.path)?.has(finding.line));
-  const general = findings.filter((finding) => !inline.includes(finding));
+  const inlineSet = new Set(inline);
+  const general = findings.filter((finding) => !inlineSet.has(finding));
   const blocking = findings.filter((finding) => finding.severity === "blocking");
 
   const body = (bodyFindings: typeof findings) => marked([

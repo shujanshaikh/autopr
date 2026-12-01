@@ -12,9 +12,9 @@ export async function fetchJson<T>(
   { errorMessage = "Request failed.", ...init }: RequestInit & { errorMessage?: string } = {},
 ): Promise<T> {
   const response = await fetch(input, init);
-  const body: unknown = await response.json().catch(() => ({}));
   if (!response.ok) {
+    const body: unknown = await response.json().catch(() => ({}));
     throw new FetchJsonError(responseErrorMessage(body) ?? errorMessage, response.status);
   }
-  return body as T;
+  return (await response.json().catch(() => ({}))) as T;
 }

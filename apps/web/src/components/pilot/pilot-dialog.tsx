@@ -14,13 +14,17 @@ import { Label } from "@autopr/ui/components/label";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@autopr/ui/components/select";
 import { cn } from "@autopr/ui/lib/utils";
 import { useMutation } from "convex/react";
-import { type FormEvent, useEffect, useState } from "react";
+import { type FormEvent, useState } from "react";
 
 import { PilotFace } from "#/components/pilot/pilot-face";
 
 export type PilotDialogTarget =
   | { kind: "create"; projectId: string | undefined }
   | { kind: "promote"; threadId: string; projectId: string; title: string };
+
+function initialPilotName(target: PilotDialogTarget | null) {
+  return target?.kind === "promote" ? target.title.slice(0, MAX_PILOT_NAME_LENGTH) : "";
+}
 
 export function PilotDialog({
   target: requestedTarget,
@@ -33,23 +37,21 @@ export function PilotDialog({
   onClose: () => void;
   onDone: (pilot: { projectId: string; threadId: string }) => void;
 }) {
-  const [target, setTarget] = useState(requestedTarget);
-  if (requestedTarget && requestedTarget !== target) setTarget(requestedTarget);
   const createPilot = useMutation(api.pilots.create);
   const promoteThread = useMutation(api.pilots.promote);
-  const [name, setName] = useState("");
+  const [target, setTarget] = useState(requestedTarget);
+  const [name, setName] = useState(() => initialPilotName(requestedTarget));
   const [face, setFace] = useState<Face>(DEFAULT_PILOT_FACE);
-  const [projectId, setProjectId] = useState<string>();
+  const [projectId, setProjectId] = useState(requestedTarget?.projectId);
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
-
-  useEffect(() => {
-    if (!requestedTarget) return;
-    setName(requestedTarget.kind === "promote" ? requestedTarget.title.slice(0, MAX_PILOT_NAME_LENGTH) : "");
+  if (requestedTarget && requestedTarget !== target) {
+    setTarget(requestedTarget);
+    setName(initialPilotName(requestedTarget));
     setFace(DEFAULT_PILOT_FACE);
     setProjectId(requestedTarget.projectId);
     setError(null);
-  }, [requestedTarget]);
+  }
 
   const selectedProjectId = projects.some((project) => project.projectId === projectId)
     ? projectId

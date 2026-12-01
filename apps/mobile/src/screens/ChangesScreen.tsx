@@ -101,13 +101,13 @@ const DiffRow = memo(function DiffRow({
   segments,
   selected,
   wrapped,
-  onPress,
+  onSelect,
 }: {
   line: DiffLine;
   segments?: DiffSegment[];
   selected: boolean;
   wrapped: boolean;
-  onPress: () => void;
+  onSelect: (line: DiffLine) => void;
 }) {
   const theme = useAppTheme();
   const isAdd = line.type === "add";
@@ -121,7 +121,7 @@ const DiffRow = memo(function DiffRow({
 
   return (
     <Pressable
-      onPress={onPress}
+      onPress={() => onSelect(line)}
       style={[styles.diffRow, wrapped && styles.diffRowWrapped, { backgroundColor }]}
     >
       <ChangeBar type={line.type} />
@@ -173,9 +173,10 @@ function FileReview({
   wrapped: boolean;
   onViewed: () => void;
   onCollapsed: () => void;
-  onSelect: (line: DiffLine) => void;
+  onSelect: (entry: ThreadDiffEntry, line: DiffLine) => void;
 }) {
   const theme = useAppTheme();
+  const selectLine = useCallback((line: DiffLine) => onSelect(entry, line), [entry, onSelect]);
   const lines = useMemo(
     () => parseUnifiedDiff(fallbackPatch(entry)).flatMap((file) => file.lines),
     [entry],
@@ -255,7 +256,7 @@ function FileReview({
                   segments={segments.get(line.id)}
                   selected={selection?.entry.id === entry.id && selection.line.id === line.id}
                   wrapped={wrapped}
-                  onPress={() => onSelect(line)}
+                  onSelect={selectLine}
                 />
               )
             )) : (
@@ -346,6 +347,9 @@ export function ChangesScreen({ navigation, route }: Props) {
     saveViewed(next);
   }, [saveViewed, viewed]);
 
+  const selectLine = useCallback((entry: ThreadDiffEntry, line: DiffLine) => setSelection((current) =>
+    current?.entry.id === entry.id && current.line.id === line.id ? null : { entry, line }), []);
+
   const renderFileReview = useCallback(({ item: entry }: { item: ThreadDiffEntry }) => (
     <FileReview
       entry={entry}
@@ -360,10 +364,9 @@ export function ChangesScreen({ navigation, route }: Props) {
         else next.add(entry.id);
         return next;
       })}
-      onSelect={(line) => setSelection((current) =>
-        current?.entry.id === entry.id && current.line.id === line.id ? null : { entry, line })}
+      onSelect={selectLine}
     />
-  ), [collapsed, selection, updateViewed, viewed, wrapped]);
+  ), [collapsed, selectLine, selection, updateViewed, viewed, wrapped]);
 
   const askAboutSelection = () => {
     if (!selection) return;

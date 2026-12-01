@@ -16,7 +16,6 @@
     "trigger:deploy": "trigger deploy --config trigger.config.ts"
   },
   "dependencies": {
-    "@ai-sdk/openai": "^4.0.125",
     "@ai-sdk/react": "^4.0.188",
     "@autopr/agent": "workspace:*",
     "@autopr/backend": "workspace:*",
@@ -67,7 +66,6 @@
   },
   "devDependencies": {
     "@effect/vitest": "catalog:",
-    "@tailwindcss/typography": "^0.5.16",
     "@tanstack/devtools-vite": "latest",
     "@testing-library/dom": "^10.4.1",
     "@testing-library/react": "^16.3.0",

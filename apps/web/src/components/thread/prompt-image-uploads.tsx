@@ -4,7 +4,7 @@ import { useConvex } from "convex/react";
 import type { FileUIPart } from "ai";
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from "@autopr/ui/components/dropdown-menu";
 import { CircleAlert, ImagePlus, LoaderCircle, Plus, X } from "lucide-react";
-import { useCallback, useEffect, useRef, useState, type ReactNode, type RefObject } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode, type RefObject } from "react";
 
 import {
   type PromptInputMessage,
@@ -58,8 +58,7 @@ async function filePartToFile(part: FileUIPart) {
 export function usePromptImageUploadManager(): PromptImageUploadManager {
   const [imageUploadStates, setImageUploadStates] = useState<Record<string, PromptImageUploadState>>({});
   const imageUploadStatesRef = useRef<Record<string, PromptImageUploadState>>({});
-  const uploadPromisesRef = useRef<Map<string, Promise<void>>>(null!);
-  uploadPromisesRef.current ??= new Map<string, Promise<void>>();
+  const uploadPromisesRef = useRef(new Map<string, Promise<void>>());
   const convex = useConvex();
   const uploadImage = useUploadFile(api.imageUploads);
 
@@ -206,7 +205,10 @@ export function PromptImageAttachments({
   manager: PromptImageUploadManager;
 }) {
   const attachments = usePromptInputAttachments();
-  const imageFiles = attachments.files.filter((file) => file.mediaType.startsWith("image/"));
+  const imageFiles = useMemo(
+    () => attachments.files.filter((file) => file.mediaType.startsWith("image/")),
+    [attachments.files],
+  );
   const {
     imageUploadStates,
     removeImageUploadState,

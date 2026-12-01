@@ -291,26 +291,18 @@ function AssistantRunTimerRow({
   startedAt?: number;
 }) {
   const elapsedSeconds = useElapsedSeconds(active ? startedAt : undefined);
-  const clientStartedAtRef = useRef<number | undefined>(undefined);
-  const clientDurationSecondsRef = useRef<number | undefined>(undefined);
-  const wasActiveRef = useRef(false);
+  const [clientRun, setClientRun] = useState<{ startedAt?: number; durationSeconds?: number }>({});
 
-  if (active && startedAt !== undefined) {
-    clientStartedAtRef.current = startedAt;
+  if (active && startedAt !== undefined && clientRun.startedAt !== startedAt) {
+    setClientRun({ startedAt });
   }
 
-  if (elapsedSeconds !== undefined) {
-    clientDurationSecondsRef.current = elapsedSeconds;
+  if (!active && clientRun.startedAt !== undefined && clientRun.durationSeconds === undefined) {
+    setClientRun({ ...clientRun, durationSeconds: Math.max(0, Math.round((Date.now() - clientRun.startedAt) / 1000)) });
   }
-
-  if (!active && wasActiveRef.current && clientStartedAtRef.current !== undefined) {
-    clientDurationSecondsRef.current = Math.max(0, Math.round((Date.now() - clientStartedAtRef.current) / 1000));
-  }
-
-  wasActiveRef.current = active;
 
   const persistedRun = readAssistantRunMetadata(metadata);
-  const durationSeconds = active ? elapsedSeconds : persistedRun?.durationSeconds ?? clientDurationSecondsRef.current;
+  const durationSeconds = active ? elapsedSeconds : persistedRun?.durationSeconds ?? clientRun.durationSeconds;
   const tokenUsage = getAssistantRunUsage(metadata);
   const tokenCount = tokenUsage ? contextTokensFromUsage(tokenUsage) : undefined;
   const runCost = getAssistantRunCost(metadata);
