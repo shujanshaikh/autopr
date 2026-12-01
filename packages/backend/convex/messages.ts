@@ -125,15 +125,40 @@ async function getOwnedR2Url(ctx: QueryCtx, authorId: string, key: string) {
   });
 }
 
-export const getOwnedR2UrlInternal = internalQuery({
+export const getOwnedR2UrlsInternal = internalQuery({
   args: {
     authorId: v.string(),
-    key: v.string(),
+    keys: v.array(v.string()),
   },
   handler: async (ctx, args) => {
-    return await getOwnedR2Url(ctx, args.authorId, args.key);
+    const uniqueKeys = Array.from(new Set(args.keys));
+    const entries = await Promise.all(
+      uniqueKeys.map(async (key) => ({ key, url: await getOwnedR2Url(ctx, args.authorId, key) })),
+    );
+    return entries.flatMap(({ key, url }) => url === null ? [] : [{ key, url }]);
   },
 });
+
+function collectR2FilePartKeys(partsList: ReadonlyArray<UIMessage["parts"]>) {
+  const keys = new Set<string>();
+  for (const parts of partsList) {
+    for (const part of parts) {
+      if (part.type !== "file") continue;
+      const key = uploadedImageKey(part);
+      if (key) keys.add(key);
+    }
+  }
+  return Array.from(keys);
+}
+
+function applyR2FilePartUrls(parts: UIMessage["parts"], urls: ReadonlyMap<string, string>): UIMessage["parts"] {
+  return parts.map((part) => {
+    if (part.type !== "file") return part;
+    const key = uploadedImageKey(part);
+    const url = key ? urls.get(key) : undefined;
+    return url ? { ...part, url } : part;
+  });
+}
 
 async function refreshR2FilePartUrls(
   ctx: QueryCtx,
@@ -153,14 +178,16 @@ async function refreshR2FilePartUrls(
   }));
 }
 
-const refreshR2FilePartUrlsFromAction = (authorId: string, parts: UIMessage["parts"]) =>
-  Effect.forEach(parts, (part) => {
-    const key = uploadedImageKey(part);
-    if (!key || part.type !== "file") return Effect.succeed(part);
-    return runQuery(internal.messages.getOwnedR2UrlInternal, { authorId, key }).pipe(
-      Effect.map((url): UIMessage["parts"][number] => url ? { ...part, url } : part),
-    );
-  }, { concurrency: "unbounded" });
+const loadOwnedR2Urls = Effect.fnUntraced(function* (authorId: string, partsList: ReadonlyArray<UIMessage["parts"]>) {
+  const keys = collectR2FilePartKeys(partsList);
+  if (keys.length === 0) return new Map<string, string>();
+  const urls: Array<{ key: string; url: string }> = yield* runQuery(internal.messages.getOwnedR2UrlsInternal, { authorId, keys });
+  return new Map(urls.map(({ key, url }) => [key, url]));
+});
+
+const refreshR2FilePartUrlsFromAction = Effect.fnUntraced(function* (authorId: string, parts: UIMessage["parts"]) {
+  return applyR2FilePartUrls(parts, yield* loadOwnedR2Urls(authorId, [parts]));
+});
 
 export const listByThread = query({
   args: {
@@ -197,9 +224,8 @@ export const getFirstUserMessageForTitle = query({
 
     const messages = ctx.db
       .query("messages")
-      .withIndex("by_thread", (q) => q.eq("threadId", args.threadId))
-      .order("asc")
-      .filter((q) => q.eq(q.field("role"), "user"));
+      .withIndex("by_thread_role_created", (q) => q.eq("threadId", args.threadId).eq("role", "user"))
+      .order("asc");
 
     for await (const message of messages) {
       const text = firstUserMessageForTitle([message]);
@@ -214,10 +240,20 @@ export const listByThreadForHydrationInternal = internalQuery({
   args: {
     authorId: v.string(),
     threadId: v.string(),
+    role: v.optional(messageRoleValidator),
   },
   handler: async (ctx, args) => {
     if (!await findMessageAccess(ctx, args.threadId, args.authorId)) {
       return [];
+    }
+
+    const { role } = args;
+    if (role !== undefined) {
+      return await ctx.db
+        .query("messages")
+        .withIndex("by_thread_role_created", (q) => q.eq("threadId", args.threadId).eq("role", role))
+        .order("asc")
+        .collect();
     }
 
     return await ctx.db
@@ -303,19 +339,25 @@ const readAssistantPartsWithStatus = (message: MessageDoc) => {
 const readAssistantPartsForMessage = (message: MessageDoc) =>
   Effect.map(readAssistantPartsWithStatus(message), ({ parts }) => parts);
 
-const hydrateMessageDoc = Effect.fnUntraced(function* (authorId: string, message: MessageDoc) {
-  const parts = yield* readAssistantPartsForMessage(message);
-  return { ...message, parts: yield* refreshR2FilePartUrlsFromAction(authorId, parts) } satisfies HydratedMessageDoc;
+const hydrateMessageDocs = Effect.fnUntraced(function* (authorId: string, messages: MessageDoc[]) {
+  const hydratedParts = yield* Effect.forEach(
+    messages,
+    (message) => readAssistantPartsForMessage(message),
+    { concurrency: "unbounded" },
+  );
+  const urls = yield* loadOwnedR2Urls(authorId, hydratedParts);
+  return messages.map((message, index): HydratedMessageDoc => ({
+    ...message,
+    parts: applyR2FilePartUrls(hydratedParts[index]!, urls),
+  }));
 });
-
-const hydrateMessageDocs = (authorId: string, messages: MessageDoc[]) =>
-  Effect.forEach(messages, (message) => hydrateMessageDoc(authorId, message), { concurrency: "unbounded" });
 
 const currentIdentity = ActionContext.use(({ ctx }) => Effect.promise(() => ctx.auth.getUserIdentity()));
 
 export const listByThreadHydrated = action({
   args: {
     threadId: v.string(),
+    role: v.optional(messageRoleValidator),
   },
   handler: (ctx, args): Promise<HydratedMessageDoc[]> => runDefaultAction(ctx, Effect.gen(function* () {
     const identity = yield* currentIdentity;
@@ -324,6 +366,7 @@ export const listByThreadHydrated = action({
     const messages: MessageDoc[] = yield* runQuery(internal.messages.listByThreadForHydrationInternal, {
       authorId: identity.subject,
       threadId: args.threadId,
+      role: args.role,
     });
     return yield* hydrateMessageDocs(identity.subject, messages);
   })),
@@ -487,22 +530,31 @@ export const createTurn = mutation({
       throw new ConvexError({ code: "UNAUTHORIZED" });
     }
 
-    const threadMessages = await ctx.db
+    const existingUser = (await ctx.db
       .query("messages")
-      .withIndex("by_thread", (q) => q.eq("threadId", args.threadId))
-      .order("asc")
-      .collect();
-
-    const existingUser = threadMessages.find(
-      (message) => message.role === "user" && message.messageId === args.userMessage.messageId,
-    );
+      .withIndex("by_thread_message_id", (q) =>
+        q.eq("threadId", args.threadId).eq("messageId", args.userMessage.messageId),
+      )
+      .collect())
+      .find((message) => message.role === "user");
 
     const replayed = existingUser
-      ? threadMessages.find((message) => message.role === "assistant" && message.createdAt >= existingUser.createdAt)
-      : undefined;
-    const existingAssistant = replayed ?? threadMessages.find(
-      (message) => message.role === "assistant" && message.messageId === args.assistantMessageId,
-    );
+      ? await ctx.db
+          .query("messages")
+          .withIndex("by_thread_role_created", (q) =>
+            q.eq("threadId", args.threadId).eq("role", "assistant").gte("createdAt", existingUser.createdAt),
+          )
+          .order("asc")
+          .first()
+      : null;
+    const existingAssistant = replayed
+      ?? (await ctx.db
+        .query("messages")
+        .withIndex("by_thread_message_id", (q) =>
+          q.eq("threadId", args.threadId).eq("messageId", args.assistantMessageId),
+        )
+        .collect())
+        .find((message) => message.role === "assistant");
 
     if (existingAssistant) {
       return existingAssistant.messageId;
@@ -587,8 +639,10 @@ export const createTurn = mutation({
     });
 
     if (crewReport) {
-      for (const report of pilotMetadata?.reports ?? []) {
-        const member = await findOwnedThread(ctx, report.threadId, authorId);
+      const reports = pilotMetadata?.reports ?? [];
+      const members = await Promise.all(reports.map((report) => findOwnedThread(ctx, report.threadId, authorId)));
+      for (const [index, report] of reports.entries()) {
+        const member = members[index];
         if (member?.pilotThreadId === thread.threadId && member.crewReportAt === report.reportedAt) {
           await ctx.db.patch(member._id, { crewReportAt: undefined });
         }

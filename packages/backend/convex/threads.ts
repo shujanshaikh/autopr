@@ -219,10 +219,12 @@ export const createFromGithubPullRequest = mutation({
     const authorId = await requireUserId(ctx);
     const project = await requireOwnedProject(ctx, args.projectId, authorId);
 
-    const existing = (await ctx.db.query("threads")
-      .withIndex("by_author_project", (q) => q.eq("authorId", authorId).eq("projectId", args.projectId))
-      .collect())
-      .find((thread) => thread.pullRequestNumber === args.pullRequest.number);
+    const existing = await ctx.db
+      .query("threads")
+      .withIndex("by_author_project_pull_request", (q) =>
+        q.eq("authorId", authorId).eq("projectId", args.projectId).eq("pullRequestNumber", args.pullRequest.number),
+      )
+      .first();
     if (existing) return { threadId: existing.threadId, reused: true };
 
     const agentSettings = project.agentSettings ?? DEFAULT_PROJECT_SETTINGS;
@@ -608,6 +610,31 @@ export const markWorktreeCleanedInternal = internalMutation({
   },
 });
 
+export const listFeatureBranchesByProject = query({
+  args: {
+    projectId: v.string(),
+    excludeThreadId: v.optional(v.string()),
+  },
+  returns: v.array(v.string()),
+  handler: async (ctx, args) => {
+    const identity = await ctx.auth.getUserIdentity();
+    if (!identity || !await findOwnedProject(ctx, args.projectId, identity.subject)) {
+      return [];
+    }
+
+    const threads = await ctx.db
+      .query("threads")
+      .withIndex("by_author_project_feature_branch", (q) =>
+        q.eq("authorId", identity.subject).eq("projectId", args.projectId).gt("featureBranch", ""),
+      )
+      .collect();
+
+    return threads.flatMap((thread) =>
+      thread.threadId !== args.excludeThreadId && thread.featureBranch ? [thread.featureBranch] : [],
+    );
+  },
+});
+
 export const listByProject = query({
   args: {
     projectId: v.string(),
@@ -706,7 +733,9 @@ export const updateGeneratedFeatureBranch = mutation({
     }
     const siblings = await ctx.db
       .query("threads")
-      .withIndex("by_author_project", (q) => q.eq("authorId", thread.authorId).eq("projectId", thread.projectId))
+      .withIndex("by_author_project_feature_branch", (q) =>
+        q.eq("authorId", thread.authorId).eq("projectId", thread.projectId).gt("featureBranch", ""),
+      )
       .collect();
     if (siblings.some((other) => other._id !== thread._id && other.featureBranch?.toLowerCase() === featureBranch.toLowerCase())) {
       return false;
@@ -1581,13 +1610,26 @@ export const recordPullRequestCiOutcome = mutation({
     const authorId = await requireUserId(ctx);
     const ciOutcome = completedCiOutcome(args.number, args.checks, Date.now());
     if (!ciOutcome) return null;
-    const threads = await ctx.db.query("threads")
-      .withIndex("by_author_project", (q) => q.eq("authorId", authorId).eq("projectId", args.projectId))
-      .collect();
-    for (const thread of threads) {
-      if ((thread.pullRequestNumber ?? thread.gitStatus?.pullRequest?.number) === args.number) {
-        await ctx.db.patch(thread._id, { pullRequestCiOutcome: ciOutcome });
-      }
+    const [directMatches, discoveredMatches] = await Promise.all([
+      ctx.db
+        .query("threads")
+        .withIndex("by_author_project_pull_request", (q) =>
+          q.eq("authorId", authorId).eq("projectId", args.projectId).eq("pullRequestNumber", args.number),
+        )
+        .collect(),
+      ctx.db
+        .query("threads")
+        .withIndex("by_author_project_git_status_pull_request", (q) =>
+          q.eq("authorId", authorId).eq("projectId", args.projectId).eq("gitStatus.pullRequest.number", args.number),
+        )
+        .collect(),
+    ]);
+    const matching = [
+      ...directMatches,
+      ...discoveredMatches.filter((thread) => thread.pullRequestNumber === undefined),
+    ];
+    for (const thread of matching) {
+      await ctx.db.patch(thread._id, { pullRequestCiOutcome: ciOutcome });
     }
     return null;
   },

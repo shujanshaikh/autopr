@@ -2,18 +2,21 @@ import { describe, expect, it } from "vite-plus/test";
 
 import { hashAgentPersistenceToken } from "./lib/agentPersistence";
 import { fakeDb, handlerOf } from "./lib/fakeDb.test-helper";
-import { createTurn } from "./messages";
+import { createTurn, getFirstUserMessageForTitle } from "./messages";
 import {
   claimThreadMachineDeletionInternal,
   create,
+  createFromGithubPullRequest,
   createSideThread,
   listByProject,
+  listFeatureBranchesByProject,
   listForSidebar,
   listSideThreads,
   markRunFinished,
   markRunStarted,
   markSandboxAwakeFromAgentInternal,
   markTaskTurnStartedInternal,
+  recordPullRequestCiOutcome,
   removeInternal,
   setUnread,
   updateGeneratedFeatureBranch,
@@ -222,5 +225,81 @@ describe("unread threads", () => {
     expect(thread().unreadAt).toBe(200);
     await handlerOf(setUnread)(ctx, { threadId: "thread-1", unread: false, seenUnreadAt: 200 });
     expect(thread().unreadAt).toBeUndefined();
+  });
+});
+
+describe("indexed API query paths", () => {
+  it("reuses existing PR threads and records CI outcomes for direct and gitStatus PR matches", async () => {
+    const { db, rows } = fakeDb({
+      projects: [{ projectId: "project-1", authorId: "owner", repoName: "app", defaultBranch: "main" }],
+      threads: [
+        { threadId: "direct-pr", projectId: "project-1", authorId: "owner", pullRequestNumber: 42 },
+        { threadId: "discovered-pr", projectId: "project-1", authorId: "owner", gitStatus: { pullRequest: { number: 42 } } },
+        { threadId: "other-pr", projectId: "project-1", authorId: "owner", pullRequestNumber: 99, gitStatus: { pullRequest: { number: 42 } } },
+      ],
+    });
+    const ctx = { db, auth: { getUserIdentity: async () => ({ subject: "owner" }) } };
+
+    const reused = await handlerOf(createFromGithubPullRequest)(ctx, {
+      projectId: "project-1",
+      pullRequest: {
+        number: 42,
+        title: "Fix",
+        author: "octocat",
+        state: "open",
+        draft: false,
+        htmlUrl: "https://github.com/acme/app/pull/42",
+        head: { repositoryId: 1, repositoryFullName: "acme/app", cloneUrl: "https://github.com/acme/app.git", branch: "fix", sha: "a".repeat(40), branchAvailable: true, canPush: true },
+        base: { repositoryId: 1, repositoryFullName: "acme/app", cloneUrl: "https://github.com/acme/app.git", branch: "main", sha: "b".repeat(40) },
+        isFork: false,
+      },
+    });
+    expect(reused).toEqual({ threadId: "direct-pr", reused: true });
+
+    await handlerOf(recordPullRequestCiOutcome)(ctx, {
+      projectId: "project-1",
+      number: 42,
+      checks: { headSha: "c".repeat(40), total: 1, passed: 1, failed: 0, pending: 0, neutral: 0, truncated: false, failedNames: [] },
+    });
+    const byId = (threadId: string) => rows("threads").find((row) => row.threadId === threadId);
+    expect(byId("direct-pr")?.pullRequestCiOutcome).toMatchObject({ number: 42, green: true });
+    expect(byId("discovered-pr")?.pullRequestCiOutcome).toMatchObject({ number: 42, green: true });
+    expect(byId("other-pr")?.pullRequestCiOutcome).toBeUndefined();
+  });
+
+  it("lists sibling feature branches without reading messages and supports indexed turn replay and title lookup", async () => {
+    const queriedTables: string[] = [];
+    const { db } = fakeDb({
+      projects: [{ projectId: "project-1", authorId: "owner" }],
+      threads: [
+        { threadId: "t1", projectId: "project-1", authorId: "owner", featureBranch: "autopr/one" },
+        { threadId: "t2", projectId: "project-1", authorId: "owner", featureBranch: "autopr/two" },
+        { threadId: "side-1", projectId: "project-1", authorId: "owner", parentThreadId: "t1" },
+      ],
+      messages: [
+        { messageId: "s1", threadId: "t1", projectId: "project-1", authorId: "owner", role: "system", parts: [{ type: "text", text: "sys" }], createdAt: 10 },
+        { messageId: "u1", threadId: "t1", projectId: "project-1", authorId: "owner", role: "user", parts: [{ type: "text", text: "First prompt" }], createdAt: 20 },
+        { messageId: "a1", threadId: "t1", projectId: "project-1", authorId: "owner", role: "assistant", parts: [], createdAt: 20 },
+      ],
+    });
+    const trackedDb = {
+      ...db,
+      query: (table: string) => {
+        queriedTables.push(table);
+        return db.query(table);
+      },
+    };
+    const ctx = { db: trackedDb, auth: { getUserIdentity: async () => ({ subject: "owner" }) } };
+
+    expect(await handlerOf(listFeatureBranchesByProject)(ctx, { projectId: "project-1", excludeThreadId: "t1" })).toEqual(["autopr/two"]);
+    expect(queriedTables).not.toContain("messages");
+
+    expect(await handlerOf(getFirstUserMessageForTitle)(ctx, { threadId: "t1" })).toBe("First prompt");
+    expect(await handlerOf(createTurn)(ctx, {
+      projectId: "project-1",
+      threadId: "t1",
+      userMessage: { messageId: "u1", parts: [{ type: "text", text: "First prompt" }] },
+      assistantMessageId: "a-new",
+    })).toBe("a1");
   });
 });

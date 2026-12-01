@@ -249,6 +249,9 @@ export default defineSchema({
     .index("by_project", ["projectId"])
     .index("by_author", ["authorId"])
     .index("by_author_project", ["authorId", "projectId"])
+    .index("by_author_project_pull_request", ["authorId", "projectId", "pullRequestNumber"])
+    .index("by_author_project_git_status_pull_request", ["authorId", "projectId", "gitStatus.pullRequest.number"])
+    .index("by_author_project_feature_branch", ["authorId", "projectId", "featureBranch"])
     .index("by_sandbox_last_active", ["sandboxLastActiveAt"])
     .index("by_autopilot_pull_request", ["autopilot.pullRequestKey"]),
 
@@ -298,6 +301,8 @@ export default defineSchema({
     updatedAt: v.number(),
   })
     .index("by_thread", ["threadId"])
+    .index("by_thread_message_id", ["threadId", "messageId"])
+    .index("by_thread_role_created", ["threadId", "role", "createdAt"])
     .index("by_message_id", ["messageId"])
     .index("by_project", ["projectId"]),
 
