@@ -268,13 +268,11 @@ function DemoRecordingCard({
   recordingPlaybackBasePath?: string;
 }) {
   const [prepareAttempt, setPrepareAttempt] = useState(0);
-  const [playback, setPlayback] = useState<{ endpoint: string; url: string }>();
-  const [failedEndpoint, setFailedEndpoint] = useState<string>();
+  const [playbackUrl, setPlaybackUrl] = useState<string | null>(null);
+  const [prepareFailed, setPrepareFailed] = useState(false);
   const title = recordingDisplayTitle(recording);
   const metaLine = recordingMetaLine(recording);
   const previewEndpoint = recordingPlaybackUrl(recording, recordingPlaybackBasePath);
-  const playbackUrl = playback && playback.endpoint === previewEndpoint ? playback.url : null;
-  const prepareFailed = failedEndpoint !== undefined && failedEndpoint === previewEndpoint;
 
   useEffect(() => {
     if (!previewEndpoint) {
@@ -304,12 +302,12 @@ function DemoRecordingCard({
             throw new Error("Recording is still preparing.");
           }
           if (controller.signal.aborted) return;
-          setPlayback({ endpoint: previewEndpoint, url: nextPlaybackUrl });
+          setPlaybackUrl(nextPlaybackUrl);
           return;
         } catch {
           if (controller.signal.aborted) return;
           if (attempt >= RECORDING_PREPARE_RETRY_LIMIT) {
-            setFailedEndpoint(previewEndpoint);
+            setPrepareFailed(true);
             return;
           }
           await waitForRetry(recordingPrepareDelay(attempt));
@@ -324,8 +322,8 @@ function DemoRecordingCard({
   }, [prepareAttempt, previewEndpoint]);
 
   const retryVideoLoad = useCallback(() => {
-    setPlayback(undefined);
-    setFailedEndpoint(undefined);
+    setPlaybackUrl(null);
+    setPrepareFailed(false);
     setPrepareAttempt((current) => current + 1);
   }, []);
 
@@ -465,7 +463,7 @@ export const ToolRecordingOutput = ({
       </h3>
       {demoRecordings.map((recording) => (
         <DemoRecordingCard
-          key={recording.id}
+          key={`${recording.id}:${recordingPlaybackUrl(recording, recordingPlaybackBasePath) ?? ""}`}
           recording={recording}
           recordingPlaybackBasePath={recordingPlaybackBasePath}
         />
