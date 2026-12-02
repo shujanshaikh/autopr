@@ -77,6 +77,12 @@ describe("pilot reports", () => {
     expect(crewTranscript([], 6)).toBe("This thread has no messages yet.");
   });
 
+  it("lists a message's attachments with their download links", () => {
+    expect(crewTranscript([
+      { role: "user", parts: [{ type: "file", mediaType: "image/png", filename: "bug.png", url: "https://r2.test/bug.png" }] },
+    ], 1)).toBe("### User\nAttachment bug.png (image/png), download within an hour: https://r2.test/bug.png");
+  });
+
   it("describes an empty crew", () => {
     expect(formatRoster([])).toBe("Your crew is empty.");
     expect(formatRoster([thread])).toBe('Your crew (1):\n- t-1 "Fix login" | idle | branch autopr/fix-login-t1 | no PR | uncommitted changes');

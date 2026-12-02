@@ -22,6 +22,18 @@ function isToolPart(part: unknown) {
   return typeof type === "string" && (type.startsWith("tool-") || type === "dynamic-tool");
 }
 
+function attachmentLines(message: CrewMessage) {
+  return message.parts.flatMap((part) => {
+    if (typeof part !== "object" || part === null || Reflect.get(part, "type") !== "file") return [];
+    const url: unknown = Reflect.get(part, "url");
+    const mediaType: unknown = Reflect.get(part, "mediaType");
+    const filename: unknown = Reflect.get(part, "filename");
+    if (typeof url !== "string" || !/^https?:/.test(url)) return [];
+    const type = typeof mediaType === "string" ? mediaType : "file";
+    return [`Attachment ${typeof filename === "string" && filename ? filename : type} (${type}), download within an hour: ${url}`];
+  });
+}
+
 function messageText(message: CrewMessage) {
   return message.parts.flatMap((part) => partText(part) ?? []).join("\n\n");
 }
@@ -95,7 +107,9 @@ export function crewTranscript(messages: ReadonlyArray<CrewMessage>, count: numb
       ? "Thread"
       : pilotMessageOf(message.metadata)?.kind === "from_pilot" ? "You (Pilot)" : "User";
     const tools = message.parts.filter(isToolPart).length;
-    const text = messageText(message) || (tools > 0 ? "" : "(no text)");
-    return [`### ${speaker}${tools > 0 ? ` (${tools} tool calls)` : ""}`, clip(text, MAX_TRANSCRIPT_MESSAGE_CHARS)].filter(Boolean).join("\n");
+    const attachments = attachmentLines(message);
+    const text = messageText(message) || (tools > 0 || attachments.length > 0 ? "" : "(no text)");
+    return [`### ${speaker}${tools > 0 ? ` (${tools} tool calls)` : ""}`, clip(text, MAX_TRANSCRIPT_MESSAGE_CHARS), ...attachments]
+      .filter(Boolean).join("\n");
   }).join("\n\n");
 }
