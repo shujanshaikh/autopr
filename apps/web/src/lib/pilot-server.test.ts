@@ -258,7 +258,7 @@ describe("crew port", () => {
     harness({ "pilots:startCrewThread": () => "crew-9" });
     const result = yield* port(false).start({ title: "Fix login", prompt: "Fix the redirect." });
     expect(result).toContain("Started crew thread crew-9");
-    expect(result).toContain("could not be saved");
+    expect(result).toContain("save when the turn ends");
   }));
 
   it.effect("rejects a model it cannot run before creating a thread", () => Effect.gen(function* () {

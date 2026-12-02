@@ -212,7 +212,7 @@ export function threadMcpTools(thread: McpThread): McpTool[] {
     threadRead,
     ...(thread.subAgentsEnabled ? [delegateTask, taskWait] : []),
     ...(thread.pilot
-      ? crewMcpTools(makeCrewPort(owner, { projectId: thread.projectId, threadId: thread.threadId, name: thread.title }, Effect.succeed(true)))
+      ? crewMcpTools(makeCrewPort(owner, { projectId: thread.projectId, threadId: thread.threadId, name: thread.title }, Effect.succeed(false)))
       : []),
   ];
 }

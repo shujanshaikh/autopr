@@ -113,7 +113,7 @@ const openCrewPullRequest = Effect.fn("pilot.openCrewPullRequest")(function* (
     : `Pushed "${thread.title}". The Git operation status is ${Predicate.isString(status) ? status : "unknown"}.`;
 }, Effect.scoped);
 
-const UNSAVED_DRIVE = " Your Drive changes from this turn could not be saved, so this thread reads your Drive as it was before. Put any new rule it needs in a message to it.";
+const UNSAVED_DRIVE = " Drive changes you make in this turn save when the turn ends, so this thread reads your Drive as it was before them. Put any new rule it needs in a message to it.";
 
 export function makeCrewPort(owner: PilotOwner, pilot: PilotIdentity, saveDrive: Effect.Effect<boolean>): CrewPort {
   const run = <A, E>(
