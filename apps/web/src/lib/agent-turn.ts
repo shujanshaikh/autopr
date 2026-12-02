@@ -14,7 +14,6 @@ import {
   type SandboxSessionOptions,
   type SandboxSubAgentOptions,
 } from "@autopr/agent";
-import { getAgentContextLimit } from "@autopr/backend/convex/lib/agentModels";
 import { MAX_CREW_THREADS } from "@autopr/backend/convex/lib/pilot";
 import { threadArtifactsDir } from "@autopr/shared/workspace-artifacts";
 import {
@@ -126,7 +125,7 @@ const agentStreamOptions = Effect.fnUntraced(function* (options: {
 }) {
   const compactor = yield* makeAgentContextCompactor({
     pinnedLeadingMessages: SETUP_CONTEXT_MESSAGES,
-    contextWindow: getAgentContextLimit(options.selectedModel),
+    contextWindow: 272_000,
     systemPrompt: options.instructions,
     abortSignal: options.signal,
   });

@@ -18,12 +18,12 @@ import {
 } from "./lib/pilot";
 import { deleteDriveData, driveFile, pilotDrive } from "./lib/drive";
 import { insertNewThread } from "./lib/newThread";
-import { agentProviderValidator, reasoningEffortValidator } from "./lib/projectSettings";
+import { harnessValidator, requestedReasoningEffortValidator, storedAgentProvider, storedReasoningEffort } from "./lib/projectSettings";
 
 const modelArgs = {
-  agentProvider: v.optional(agentProviderValidator),
+  agentProvider: v.optional(harnessValidator),
   agentModel: v.optional(v.string()),
-  agentReasoningEffort: v.optional(reasoningEffortValidator),
+  agentReasoningEffort: v.optional(requestedReasoningEffortValidator),
 };
 
 export const create = mutation({
@@ -146,7 +146,7 @@ export const startCrewThread = mutation({
   args: {
     pilotThreadId: v.string(),
     title: v.string(),
-    agentProvider: v.optional(agentProviderValidator),
+    agentProvider: v.optional(harnessValidator),
     agentModel: v.optional(v.string()),
   },
   handler: async (ctx, args) => {
@@ -164,9 +164,9 @@ export const startCrewThread = mutation({
     return await insertNewThread(ctx, authorId, await requireOwnedProject(ctx, pilot.projectId, authorId), {
       title: args.title,
       demoEnabled: false,
-      agentProvider: ownModel ? pilot.agentProvider : args.agentProvider,
+      agentProvider: ownModel ? storedAgentProvider(pilot.agentProvider) : args.agentProvider,
       agentModel: ownModel ? pilot.agentModel : args.agentModel,
-      agentReasoningEffort: ownModel ? pilot.agentReasoningEffort : undefined,
+      agentReasoningEffort: ownModel ? storedReasoningEffort(pilot.agentReasoningEffort) : undefined,
       pilotThreadId: pilot.threadId,
     });
   },

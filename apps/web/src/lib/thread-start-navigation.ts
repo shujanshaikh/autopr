@@ -1,4 +1,4 @@
-import type { CodexReasoningEffort } from "@autopr/backend/convex/lib/codexModels";
+import { type ReasoningEffort } from "@autopr/backend/convex/lib/projectSettings";
 import { Option, Schema } from "effect";
 import type { FileUIPart } from "ai";
 import type { AgentProvider } from "@autopr/backend/convex/lib/projectSettings";
@@ -9,7 +9,7 @@ type ThreadStartNavigationOptions = {
   prompt?: string;
   provider?: AgentProvider;
   model?: string;
-  reasoningEffort?: CodexReasoningEffort;
+  reasoningEffort?: ReasoningEffort;
 };
 
 export function buildThreadStartNavigation({

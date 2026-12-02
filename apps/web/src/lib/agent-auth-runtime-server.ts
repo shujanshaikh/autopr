@@ -1,6 +1,6 @@
 import "@tanstack/react-start/server-only";
 
-import { isAgentReasoningEffortSupported } from "@autopr/backend/convex/lib/agentModels";
+import { isReasoningEffort } from "@autopr/backend/convex/lib/projectSettings";
 
 import { codexAgentGrants, createCodexResponsesModel } from "#/lib/codex-auth-runtime-server";
 import { createGrokResponsesModel, grokAgentGrants } from "#/lib/grok-auth-runtime-server";
@@ -24,7 +24,7 @@ export function agentProviderOptions(
   instructions: string,
 ): ProviderOptions {
   if (options.provider === "xai") {
-    const reasoningEffort = isAgentReasoningEffortSupported(options, options.reasoningEffort)
+    const reasoningEffort = isReasoningEffort(options.reasoningEffort)
       ? options.reasoningEffort
       : undefined;
     return {

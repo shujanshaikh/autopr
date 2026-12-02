@@ -55,18 +55,4 @@ describe("agent provider prompt routing", () => {
       xai: { reasoningEffort: "high", store: false },
     });
   });
-
-  it("drops a reasoning effort the Grok model does not support", () => {
-    const model: AgentModelOptions = {
-      provider: "xai",
-      modelId: "grok-4",
-      reasoningEffort: "high",
-      credentialsGrantId: "grant-1",
-      credentialsGrantContext: grantContext,
-    };
-
-    expect(agentProviderOptions(model, "system instructions")).toEqual({
-      xai: { reasoningEffort: undefined, store: false },
-    });
-  });
 });

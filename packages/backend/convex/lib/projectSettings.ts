@@ -1,16 +1,46 @@
 import { v, type Infer } from "convex/values";
 
-import { getCodexReasoningEfforts, REASONING_EFFORTS, type CodexReasoningEffort } from "./codexModels";
-import { getGrokReasoningEfforts } from "./grokModels";
 import { workspaceModeValidator } from "./threadWorktree";
 
-export const reasoningEffortValidator = v.union(...REASONING_EFFORTS.map((effort) => v.literal(effort)));
+export const REASONING_EFFORTS = ["none", "low", "medium", "high", "xhigh", "max"] as const;
 
-export const AGENT_PROVIDERS = ["openai-codex", "xai"] as const;
+export type ReasoningEffort = (typeof REASONING_EFFORTS)[number];
+
+const STORED_REASONING_EFFORTS = [...REASONING_EFFORTS, "ultra"] as const;
+
+export const reasoningEffortValidator = v.union(...STORED_REASONING_EFFORTS.map((effort) => v.literal(effort)));
+
+export const requestedReasoningEffortValidator = v.union(...REASONING_EFFORTS.map((effort) => v.literal(effort)));
+
+export const AGENT_PROVIDERS = ["claude-code", "codex"] as const;
 
 export type AgentProvider = (typeof AGENT_PROVIDERS)[number];
 
-export const agentProviderValidator = v.union(...AGENT_PROVIDERS.map((provider) => v.literal(provider)));
+const STORED_AGENT_PROVIDERS = [...AGENT_PROVIDERS, "openai-codex", "xai"] as const;
+
+export const agentProviderValidator = v.union(...STORED_AGENT_PROVIDERS.map((provider) => v.literal(provider)));
+
+export type StoredAgentProvider = Infer<typeof agentProviderValidator>;
+
+export const harnessValidator = v.union(...AGENT_PROVIDERS.map((provider) => v.literal(provider)));
+
+export function isAgentProvider(value: unknown): value is AgentProvider {
+  return typeof value === "string" && AGENT_PROVIDERS.includes(value as AgentProvider);
+}
+
+export function isReasoningEffort(value: unknown): value is ReasoningEffort {
+  return typeof value === "string" && REASONING_EFFORTS.includes(value as ReasoningEffort);
+}
+
+export function storedAgentProvider(value: string | undefined): AgentProvider | undefined {
+  if (isAgentProvider(value)) return value;
+  return value === "openai-codex" ? "codex" : undefined;
+}
+
+export function storedReasoningEffort(value: string | undefined): ReasoningEffort | undefined {
+  if (value === "ultra") return "max";
+  return isReasoningEffort(value) ? value : undefined;
+}
 
 export const MAX_MODEL_ID_LENGTH = 200;
 
@@ -42,9 +72,9 @@ export const DEFAULT_PROJECT_SETTINGS: ProjectSettings = {
   demoEnabled: false,
 };
 
-export function getProjectReasoningEfforts(model: ProjectSettings["model"]): readonly CodexReasoningEffort[] {
-  if (!model) return [];
-  return model.provider === "openai-codex"
-    ? getCodexReasoningEfforts(model.modelId.toLowerCase())
-    : getGrokReasoningEfforts(model.modelId);
+export function storedModelSelection(model: ProjectSettings["model"]) {
+  const provider = storedAgentProvider(model?.provider);
+  return model && provider
+    ? { provider, modelId: model.modelId, reasoningEffort: storedReasoningEffort(model.reasoningEffort) }
+    : undefined;
 }

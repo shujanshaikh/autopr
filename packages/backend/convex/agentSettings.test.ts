@@ -12,7 +12,7 @@ const setDemo = handlerOf(setDemoEnabled);
 const setModel = handlerOf(setAgentModelSelection);
 
 const settings: ProjectSettings = {
-  model: { provider: "openai-codex", modelId: "gpt-5.6-sol", reasoningEffort: "max" },
+  model: { provider: "codex", modelId: "gpt-5.6-sol", reasoningEffort: "max" },
   subAgentsEnabled: false, demoEnabled: false,
 };
 
@@ -40,7 +40,7 @@ describe("project agent settings", () => {
 
   it("saves a legacy Ultra choice as Max so old settings stay editable", async () => {
     const { ctx, project } = context();
-    const ultra = { provider: "openai-codex" as const, modelId: "gpt-5.6-sol", reasoningEffort: "ultra" as const };
+    const ultra = { provider: "codex" as const, modelId: "gpt-5.6-sol", reasoningEffort: "ultra" as const };
     await update(ctx, { projectId: "project-1", settings: { ...settings, model: ultra } });
     expect(project().agentSettings).toEqual(settings);
   });
@@ -49,7 +49,7 @@ describe("project agent settings", () => {
     const { ctx, threads } = context(settings);
     await createThread(ctx, { projectId: "project-1" });
     expect(threads()[0]).toMatchObject({
-      agentProvider: "openai-codex", agentModel: "gpt-5.6-sol", agentReasoningEffort: "max",
+      agentProvider: "codex", agentModel: "gpt-5.6-sol", agentReasoningEffort: "max",
       workspaceMode: "worktree", agentSettings: settings, demoEnabled: false,
     });
     await update(ctx, { projectId: "project-1", settings: DEFAULT_PROJECT_SETTINGS });
@@ -58,32 +58,8 @@ describe("project agent settings", () => {
     expect(threads()[1]).toMatchObject({ workspaceMode: "worktree", agentSettings: DEFAULT_PROJECT_SETTINGS });
   });
 
-  it("starts new threads on the best-scoring building model when the project picks Auto", async () => {
-    const { ctx, threads } = context({ ...settings, autoModel: true });
-    await createThread(ctx, { projectId: "project-1" });
-    expect(threads()[0]).toMatchObject({ agentProvider: "openai-codex", agentModel: "gpt-5.6-sol", agentReasoningEffort: "max" });
-
-    for (let index = 0; index < 5; index += 1) {
-      await ctx.db.insert("agentRunMetrics", {
-        userId: "owner", projectId: "project-1", threadId: "t", assistantMessageId: `m-${index}`, createdAt: index,
-        role: "builder", provider: "xai", modelId: "grok-4.3", durationMs: 1_000, modelCalls: 2,
-        inputTokens: 100, outputTokens: 10, fileReads: 1, fileEdits: 1, toolErrors: 0,
-      });
-    }
-    await createThread(ctx, { projectId: "project-1" });
-    expect(threads()[1]).toMatchObject({ agentProvider: "xai", agentModel: "grok-4.3" });
-    expect(threads()[1]?.agentReasoningEffort).toBeUndefined();
-  });
-
-  it("keeps the configured reasoning for pull request threads when Auto picks the configured model", async () => {
-    const { ctx, threads } = context({ ...settings, autoModel: true });
-    for (let index = 0; index < 5; index += 1) {
-      await ctx.db.insert("agentRunMetrics", {
-        userId: "owner", projectId: "project-1", threadId: "t", assistantMessageId: `m-${index}`, createdAt: index,
-        role: "builder", provider: "openai-codex", modelId: "gpt-5.6-sol", durationMs: 1_000, modelCalls: 2,
-        inputTokens: 100, outputTokens: 10, fileReads: 1, fileEdits: 1, toolErrors: 0,
-      });
-    }
+  it("starts pull request threads on the project's model and reasoning", async () => {
+    const { ctx, threads } = context(settings);
     const repository = { repositoryId: 1, repositoryFullName: "o/app", cloneUrl: "https://github.com/o/app.git", sha: "abc" };
     await createPullRequestThread(ctx, {
       projectId: "project-1",
@@ -92,21 +68,21 @@ describe("project agent settings", () => {
         head: { ...repository, branch: "fix", branchAvailable: true, canPush: true }, base: { ...repository, branch: "main" }, isFork: false,
       },
     });
-    expect(threads()[0]).toMatchObject({ agentProvider: "openai-codex", agentModel: "gpt-5.6-sol", agentReasoningEffort: "max" });
+    expect(threads()[0]).toMatchObject({ agentProvider: "codex", agentModel: "gpt-5.6-sol", agentReasoningEffort: "max" });
   });
 
   it("uses explicit thread overrides without carrying reasoning from a different project model", async () => {
     const { ctx, threads } = context(settings);
     await createThread(ctx, {
-      projectId: "project-1", agentProvider: "xai", agentModel: "grok-4.3",
+      projectId: "project-1", agentProvider: "claude-code", agentModel: "opus-5-5",
     });
-    expect(threads()[0]).toMatchObject({ agentProvider: "xai", agentModel: "grok-4.3" });
+    expect(threads()[0]).toMatchObject({ agentProvider: "claude-code", agentModel: "opus-5-5" });
     expect(threads()[0]?.agentReasoningEffort).toBeUndefined();
   });
 
   it("inherits reasoning when a client sends the project model without an effort", async () => {
     const { ctx, threads } = context(settings);
-    await createThread(ctx, { projectId: "project-1", agentProvider: "openai-codex", agentModel: "gpt-5.6-sol" });
+    await createThread(ctx, { projectId: "project-1", agentProvider: "codex", agentModel: "gpt-5.6-sol" });
     expect(threads()[0]?.agentReasoningEffort).toBe("max");
   });
 
@@ -124,11 +100,8 @@ describe("project agent settings", () => {
     expect(project().agentSettings).toBeUndefined();
   });
 
-  it("rejects unsupported reasoning and recording without Labs access", async () => {
+  it("rejects recording without Labs access", async () => {
     const { ctx, project, threads } = context(settings);
-    await expect(update(ctx, { projectId: "project-1", settings: {
-      ...settings, model: { provider: "xai", modelId: "grok-4.3", reasoningEffort: "ultra" },
-    } })).rejects.toThrow("INVALID_REASONING_EFFORT");
     await expect(update(ctx, { projectId: "project-1", settings: { ...settings, demoEnabled: true } })).rejects.toThrow("DEMO_RECORDING_EXPERIMENT_DISABLED");
     expect(project().agentSettings).toEqual(settings);
     const threadId = await createThread(ctx, { projectId: "project-1" });
@@ -156,16 +129,16 @@ describe("project agent settings", () => {
 });
 
 describe("per-turn model selection", () => {
-  it.each([
-    { provider: "openai-codex", model: "gpt-5.5", reasoningEffort: undefined },
-    { provider: "xai", model: "grok-4", reasoningEffort: undefined },
-    { provider: "openai-codex", model: "gpt-5.6-terra", reasoningEffort: "max" },
-  ] as const)("keeps saved reasoning compatible after switching to $model", async ({ provider, model, reasoningEffort }) => {
+  it("keeps a thread's reasoning only while its model stays the same", async () => {
     const { ctx, threads } = context({ ...settings, model: { provider: "openai-codex", modelId: "gpt-5.6-sol", reasoningEffort: "ultra" } });
     const threadId = await createThread(ctx, { projectId: "project-1" });
-    await setModel(ctx, { threadId, provider, model });
+    expect(threads()[0]).toMatchObject({ agentProvider: "codex", agentModel: "gpt-5.6-sol", agentReasoningEffort: "max" });
 
-    expect(threads()[0]).toMatchObject({ agentProvider: provider, agentModel: model });
-    expect(threads()[0]?.agentReasoningEffort).toBe(reasoningEffort);
+    await setModel(ctx, { threadId, provider: "codex", model: "gpt-5.6-sol" });
+    expect(threads()[0]?.agentReasoningEffort).toBe("max");
+
+    await setModel(ctx, { threadId, provider: "claude-code", model: "opus-5-5" });
+    expect(threads()[0]).toMatchObject({ agentProvider: "claude-code", agentModel: "opus-5-5" });
+    expect(threads()[0]?.agentReasoningEffort).toBeUndefined();
   });
 });

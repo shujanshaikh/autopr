@@ -71,6 +71,7 @@ export function fakeSandboxes(options: {
     create: () => notFaked("create"),
     start,
     stop: () => notFaked("stop"),
+    replaceEnv: () => notFaked("replaceEnv"),
     status: () => notFaked("status"),
     inspect: () => notFaked("inspect"),
     delete: () => notFaked("delete"),

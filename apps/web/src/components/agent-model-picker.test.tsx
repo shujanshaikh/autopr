@@ -3,7 +3,7 @@
 import { cleanup, fireEvent, render, screen, within } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vite-plus/test";
 
-import { getAgentModelOptions } from "@autopr/backend/convex/lib/agentModels";
+import { getAgentModelOptions, parseHarnessCatalog } from "@autopr/backend/convex/lib/agentModels";
 
 const favorites = vi.hoisted(() => ({ keys: [] as string[], toggle: vi.fn() }));
 
@@ -13,20 +13,21 @@ vi.mock("#/lib/favorite-models", () => ({
 
 const { AgentModelPicker } = await import("./agent-model-picker");
 
-const models = [
-  {
-    key: "openai-codex:gpt-5.6-sol",
-    provider: "openai-codex" as const,
-    modelId: "gpt-5.6-sol",
-    label: "GPT-5.6-Sol",
+const catalog = parseHarnessCatalog({
+  "claude-code": {
+    default: "sonnet",
+    models: [{ id: "sonnet", label: "Sonnet", credentialIds: ["anthropic-api-key"], reasoningEffort: { supported: ["low", "high"], default: "high" } }],
   },
-  {
-    key: "xai:grok-4",
-    provider: "xai" as const,
-    modelId: "grok-4",
-    label: "Grok-4",
+  codex: {
+    default: "gpt-6-sol",
+    models: ["gpt-6-sol", "gpt-6-astra", "gpt-6-luna"].map((id) => ({
+      id,
+      label: id.replace("gpt-6-", "GPT-6 ").replace(/ (\w)/, (letter) => letter.toUpperCase()),
+      credentialIds: ["openai-api-key"],
+    })),
   },
-];
+});
+const models = getAgentModelOptions(catalog);
 
 beforeEach(() => {
   vi.stubGlobal("ResizeObserver", class {
@@ -48,42 +49,30 @@ afterEach(() => {
 });
 
 describe("AgentModelPicker", () => {
-  it("shows all discovered GPT-6 models and selects Luna", async () => {
+  it("shows every Codex model and selects Luna", async () => {
     const onValueChange = vi.fn();
-    render(
-      <AgentModelPicker
-        models={getAgentModelOptions({ codexModels: ["gpt-6-sol", "gpt-6-astra", "gpt-6-luna"] })}
-        value="openai-codex:gpt-6-sol"
-        onValueChange={onValueChange}
-      />,
-    );
+    render(<AgentModelPicker models={models} value="codex:gpt-6-sol" onValueChange={onValueChange} />);
     fireEvent.click(screen.getByRole("button", { name: /choose model/i }));
-    expect(await screen.findByText("GPT-6-Astra")).toBeTruthy();
-    fireEvent.click(screen.getByText("GPT-6-Luna"));
-    expect(onValueChange).toHaveBeenCalledWith("openai-codex:gpt-6-luna");
+    expect(await screen.findByText("GPT-6 Astra")).toBeTruthy();
+    fireEvent.click(screen.getByText("GPT-6 Luna"));
+    expect(onValueChange).toHaveBeenCalledWith("codex:gpt-6-luna");
   });
 
-  it("lists every provider's models together and jumps between them from the rail", async () => {
+  it("lists both harnesses' models together and jumps between them from the rail", async () => {
     const onValueChange = vi.fn();
-    render(
-      <AgentModelPicker
-        models={models}
-        value="openai-codex:gpt-5.6-sol"
-        onValueChange={onValueChange}
-      />,
-    );
+    render(<AgentModelPicker models={models} value="codex:gpt-6-sol" onValueChange={onValueChange} />);
 
     fireEvent.click(screen.getByRole("button", { name: /choose model/i }));
-    expect(await screen.findByRole("option", { name: /GPT-5\.6-Sol/ })).toBeTruthy();
-    expect(screen.getByRole("option", { name: /Grok-4/ })).toBeTruthy();
+    expect(await screen.findByRole("option", { name: /GPT-6 Sol/ })).toBeTruthy();
+    expect(screen.getByRole("option", { name: /Sonnet/ })).toBeTruthy();
 
-    const grokRail = screen.getByRole("button", { name: "SuperGrok" });
-    fireEvent.click(grokRail);
-    expect(grokRail.getAttribute("aria-pressed")).toBe("true");
-    expect(screen.getByRole("region", { name: "Grok-4 details" })).toBeTruthy();
+    const claudeRail = screen.getByRole("button", { name: "Claude Code" });
+    fireEvent.click(claudeRail);
+    expect(claudeRail.getAttribute("aria-pressed")).toBe("true");
+    expect(screen.getByRole("region", { name: "Sonnet details" })).toBeTruthy();
 
-    fireEvent.click(screen.getByRole("option", { name: /Grok-4/ }));
-    expect(onValueChange).toHaveBeenCalledWith("xai:grok-4");
+    fireEvent.click(screen.getByRole("option", { name: /Sonnet/ }));
+    expect(onValueChange).toHaveBeenCalledWith("claude-code:sonnet");
   });
 
   it("shows reasoning effort inline and changes it from the picker", async () => {
@@ -91,13 +80,13 @@ describe("AgentModelPicker", () => {
     render(
       <AgentModelPicker
         models={models}
-        value="openai-codex:gpt-5.6-sol"
+        value="claude-code:sonnet"
         onValueChange={vi.fn()}
-        reasoning={{ efforts: ["low", "medium", "high"], value: "high", onValueChange: onEffortChange }}
+        reasoning={{ efforts: ["low", "high"], value: "high", onValueChange: onEffortChange }}
       />,
     );
 
-    const trigger = screen.getByRole("button", { name: "Choose model, currently GPT-5.6-Sol with High reasoning" });
+    const trigger = screen.getByRole("button", { name: "Choose model, currently Sonnet with High reasoning" });
     expect(trigger.textContent).toContain("High");
     fireEvent.click(trigger);
     fireEvent.click(await screen.findByRole("radio", { name: "Low" }));
@@ -107,19 +96,19 @@ describe("AgentModelPicker", () => {
 
   it("adds the highlighted model to favorites and lists favorites first", async () => {
     const { rerender } = render(
-      <AgentModelPicker models={models} value="openai-codex:gpt-5.6-sol" onValueChange={vi.fn()} />,
+      <AgentModelPicker models={models} value="codex:gpt-6-sol" onValueChange={vi.fn()} />,
     );
 
     fireEvent.click(screen.getByRole("button", { name: /choose model/i }));
-    const details = await screen.findByRole("region", { name: "GPT-5.6-Sol details" });
+    const details = await screen.findByRole("region", { name: "GPT-6 Sol details" });
     fireEvent.click(within(details).getByRole("button", { name: "Add to favorites" }));
-    expect(favorites.toggle).toHaveBeenCalledWith("openai-codex:gpt-5.6-sol", true);
+    expect(favorites.toggle).toHaveBeenCalledWith("codex:gpt-6-sol", true);
 
-    favorites.keys = ["xai:grok-4"];
-    rerender(<AgentModelPicker models={models} value="openai-codex:gpt-5.6-sol" onValueChange={vi.fn()} />);
+    favorites.keys = ["claude-code:sonnet"];
+    rerender(<AgentModelPicker models={models} value="codex:gpt-6-sol" onValueChange={vi.fn()} />);
 
     const options = screen.getAllByRole("option").map((option) => option.textContent);
-    expect(options[0]).toContain("Grok-4");
+    expect(options[0]).toContain("Sonnet");
     expect(screen.getByRole("button", { name: "Favorites" })).toBeTruthy();
   });
 });

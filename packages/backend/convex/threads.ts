@@ -8,7 +8,6 @@ import {
   requireAgentPersistenceGrant,
   requireAgentSessionPersistenceGrant,
 } from "./lib/agentPersistence";
-import { projectBuildingModel } from "./lib/agentMetrics";
 import { completedCiOutcome } from "./lib/modelScorecard";
 import { boundedRunIssue, endRun, machineThread, markThreadSandboxStarted, runIssueValidator, type RunIssue } from "./lib/agentRun";
 import {
@@ -46,13 +45,14 @@ import {
   githubPullRequestLocalBranch,
   isThreadCompatibleWithGithubPullRequest,
 } from "./lib/githubPullRequest";
-import { replaceLegacyUltra } from "./lib/codexModels";
 import {
-  agentProviderValidator,
   DEFAULT_PROJECT_SETTINGS,
-  getProjectReasoningEfforts,
+  harnessValidator,
   isValidModelId,
-  reasoningEffortValidator,
+  requestedReasoningEffortValidator,
+  storedAgentProvider,
+  storedModelSelection,
+  storedReasoningEffort,
 } from "./lib/projectSettings";
 import {
   DEFAULT_THREAD_TITLE,
@@ -79,9 +79,9 @@ export const create = mutation({
     title: v.optional(v.string()),
     demoEnabled: v.optional(v.boolean()),
     baseBranch: v.optional(v.string()),
-    agentProvider: v.optional(agentProviderValidator),
+    agentProvider: v.optional(harnessValidator),
     agentModel: v.optional(v.string()),
-    agentReasoningEffort: v.optional(reasoningEffortValidator),
+    agentReasoningEffort: v.optional(requestedReasoningEffortValidator),
   },
   handler: async (ctx, args) => {
     const authorId = await requireUserId(ctx);
@@ -229,8 +229,7 @@ export const createFromGithubPullRequest = mutation({
 
     const agentSettings = project.agentSettings ?? DEFAULT_PROJECT_SETTINGS;
     const userSettings = await getUserSettingsForAuthor(ctx, authorId);
-    const projectModel = await projectBuildingModel(ctx, authorId, agentSettings);
-    const usesProjectModel = projectModel?.provider === agentSettings.model?.provider && projectModel?.modelId === agentSettings.model?.modelId;
+    const projectModel = storedModelSelection(agentSettings.model);
 
     const now = Date.now();
     const threadId = crypto.randomUUID();
@@ -245,7 +244,7 @@ export const createFromGithubPullRequest = mutation({
       agentSettings,
       agentProvider: projectModel?.provider,
       agentModel: projectModel?.modelId,
-      agentReasoningEffort: usesProjectModel ? agentSettings.model?.reasoningEffort : undefined,
+      agentReasoningEffort: projectModel?.reasoningEffort,
       demoEnabled: projectDemoDefault(agentSettings, userSettings),
       workspaceMode: "worktree",
       baseBranch: args.pullRequest.base.branch,
@@ -384,7 +383,13 @@ export const reserveWorktreeInternal = internalMutation({
 });
 
 export const recordThreadMachineInternal = internalMutation({
-  args: { authorId: v.string(), threadId: v.string(), attemptId: v.string(), sandboxId: v.string() },
+  args: {
+    authorId: v.string(),
+    threadId: v.string(),
+    attemptId: v.string(),
+    sandboxId: v.string(),
+    harnessEnvHash: v.optional(v.string()),
+  },
   returns: v.boolean(),
   handler: async (ctx, args) => {
     const thread = await requireOwnedThread(ctx, args.threadId, args.authorId);
@@ -393,11 +398,23 @@ export const recordThreadMachineInternal = internalMutation({
     const now = Date.now();
     await ctx.db.patch(thread._id, {
       sandboxId: args.sandboxId,
+      harnessEnvHash: args.harnessEnvHash,
+      conversationId: undefined,
       worktreeUpdatedAt: now,
       sandboxRuntimeStatus: "started",
       sandboxLastActiveAt: now,
     });
     return true;
+  },
+});
+
+export const recordHarnessEnv = mutation({
+  args: { threadId: v.string(), sandboxId: v.string(), harnessEnvHash: v.string() },
+  returns: v.null(),
+  handler: async (ctx, args) => {
+    const thread = await requireOwnedThread(ctx, args.threadId);
+    if (thread.sandboxId === args.sandboxId) await ctx.db.patch(thread._id, { harnessEnvHash: args.harnessEnvHash });
+    return null;
   },
 });
 
@@ -484,6 +501,8 @@ async function forgetThreadMachine(ctx: MutationCtx, thread: Doc<"threads">) {
   const now = Date.now();
   await ctx.db.patch(thread._id, {
     sandboxId: undefined,
+    harnessEnvHash: undefined,
+    conversationId: undefined,
     sandboxDeletionClaim: undefined,
     sandboxRuntimeStatus: undefined,
     sandboxLastActiveAt: undefined,
@@ -861,7 +880,7 @@ export const setSettlement = mutation({
 export const setAgentModelSelection = mutation({
   args: {
     threadId: v.string(),
-    provider: agentProviderValidator,
+    provider: harnessValidator,
     model: v.string(),
   },
   returns: v.null(),
@@ -876,8 +895,9 @@ export const setAgentModelSelection = mutation({
     await ctx.db.patch(thread._id, {
       agentProvider: args.provider,
       agentModel: model,
-      agentReasoningEffort: getProjectReasoningEfforts({ provider: args.provider, modelId: model })
-        .find((effort) => effort === replaceLegacyUltra(thread.agentReasoningEffort)),
+      agentReasoningEffort: storedAgentProvider(thread.agentProvider) === args.provider && thread.agentModel === model
+        ? storedReasoningEffort(thread.agentReasoningEffort)
+        : undefined,
     });
     return null;
   },

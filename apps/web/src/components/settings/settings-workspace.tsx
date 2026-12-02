@@ -27,12 +27,9 @@ import { useTheme } from "next-themes";
 import { useState, type ComponentProps, type ReactNode } from "react";
 
 import { WorkOSUserButton } from "#/components/auth/workos-user-button";
-import { CodexConnectPanel } from "#/components/dashboard/codex-connect-panel";
-import { GrokConnectPanel } from "#/components/dashboard/grok-connect-panel";
 import { OpenAILogo } from "#/components/icons/openai-logo";
 import { SettingsGithub } from "#/components/settings/settings-github";
 import { SettingsRow, SettingsSection } from "#/components/settings/settings-section";
-import { useCodexStatus, useGrokStatus } from "#/lib/model-providers";
 import { PALETTES, setPalette, usePalette } from "#/lib/palette";
 import { SIDEBAR_PAGE_DISPLAY } from "#/lib/sidebar-pages";
 import { useUserPreferences } from "#/lib/user-preferences";
@@ -46,6 +43,7 @@ import {
 
 import { SettingsBilling } from "./settings-billing";
 import { SettingsDrive } from "./settings-drive";
+import { SettingsHarnessKeys } from "./settings-harness-keys";
 import { SettingsLabs } from "./settings-labs";
 import { SettingsProjects } from "./settings-projects";
 import { SettingsStats } from "./settings-stats";
@@ -76,8 +74,8 @@ const SETTINGS_TABS = [
     id: "models",
     label: "Models",
     group: "Agents",
-    description: "Connect the model providers Autopr can use.",
-    keywords: "chatgpt codex openai grok xai provider",
+    description: "Add the API keys Claude Code and Codex run on.",
+    keywords: "claude code codex anthropic openai api key harness model provider",
     icon: OpenAILogo,
   },
   {
@@ -535,24 +533,7 @@ function ProjectSettings() {
 }
 
 function ModelSettings() {
-  const codexStatusQuery = useCodexStatus(true);
-  const grokStatusQuery = useGrokStatus(true);
-  return (
-    <section aria-label="Model providers" className="flex flex-col gap-4">
-      <div className="overflow-hidden rounded-lg border border-border/70 bg-card/40">
-        <CodexConnectPanel
-          status={codexStatusQuery.data}
-          onStatusChange={() => void codexStatusQuery.refetch()}
-        />
-      </div>
-      <div className="overflow-hidden rounded-lg border border-border/70 bg-card/40">
-        <GrokConnectPanel
-          status={grokStatusQuery.data}
-          onStatusChange={() => void grokStatusQuery.refetch()}
-        />
-      </div>
-    </section>
-  );
+  return <SettingsHarnessKeys />;
 }
 
 function LabsSettings() {

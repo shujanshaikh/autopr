@@ -4,13 +4,13 @@ import { Effect, Schema } from "effect";
 const lenient = <S extends Schema.Constraint>(schema: S) =>
   Schema.optionalKey(schema).pipe(Schema.catchDecoding(() => Effect.succeedNone));
 
-export const ProviderStatus = Schema.Struct({
-  connected: Schema.Boolean,
-  email: lenient(Schema.String),
-  plan: lenient(Schema.String),
-  models: lenient(Schema.Array(Schema.String)),
+const HarnessKeyHint = lenient(Schema.Struct({ hint: Schema.String }));
+
+export const HarnessStatus = Schema.Struct({
+  keys: Schema.Struct({ anthropic: HarnessKeyHint, openai: HarnessKeyHint }),
+  catalog: Schema.Unknown,
 });
-export type ProviderStatus = typeof ProviderStatus.Type;
+export type HarnessStatus = typeof HarnessStatus.Type;
 
 export const GitHubRepository = Schema.Struct({
   id: Schema.Number,

@@ -162,6 +162,25 @@ export const startBoatSandbox = Effect.fnUntraced(function* (sandboxId: string) 
   return yield* waitUntilRunning(sandboxId);
 });
 
+const ConversationsResponse = Schema.Struct({
+  conversations: Schema.Array(Schema.Struct({ running: LenientOptional(Schema.Boolean) })),
+});
+
+export const replaceBoatSandboxEnv = Effect.fnUntraced(function* (sandboxId: string, env: Record<string, string>) {
+  const api = yield* BoatApi;
+  const { conversations } = yield* api.request("GET", "/sandboxes/{sandboxId}/conversations", { sandboxId }).pipe(
+    Effect.flatMap(decode(ConversationsResponse, sandboxId, "conversations")),
+  );
+  if (conversations.some((conversation) => conversation.running)) return false;
+  yield* stopBoatSandbox(sandboxId);
+  yield* api.request("POST", "/sandboxes/{sandboxId}/resume", { sandboxId, body: { ttlSeconds: SANDBOX_IDLE_SECONDS, env } });
+  yield* waitUntilRunning(sandboxId);
+  if (!env.OPENAI_API_KEY) {
+    yield* api.request("POST", "/sandboxes/{sandboxId}/commands", { sandboxId, body: { command: "rm -f ~/.codex/auth.json" } });
+  }
+  return true;
+});
+
 export const stopBoatSandbox = Effect.fnUntraced(function* (sandboxId: string) {
   const api = yield* BoatApi;
   let sandbox = yield* waitFor(sandboxId, (current) => !STARTING.has(current.state ?? ""), () =>

@@ -25,6 +25,8 @@ import { GithubApi, GithubApiError, GithubConnectionError } from "./github-api";
 import { GithubAccount, GithubApp } from "./github-oauth-server";
 import { environmentContext, latestBaseNote, prepareThreadMachine } from "./thread-machine-server";
 import { WorkOSSession } from "./workos-session";
+import { saveHarnessKey } from "./harness-keys-server";
+import { fakeWorkOSLayer, resetFakeVault } from "./workos-vault-store.fake";
 
 const roots: string[] = [];
 afterAll(() => {
@@ -79,7 +81,7 @@ const pending = {
 
 function harness(path: string, options: {
   thread?: Partial<Doc<"threads">>;
-  provision?: "claimed" | "provisioning";
+  provision?: "claimed" | "provisioning" | "ready";
   stall?: RegExp;
   noise?: RegExp;
   project?: Doc<"projects">;
@@ -92,14 +94,20 @@ function harness(path: string, options: {
   const commands: string[] = [];
   const removals: string[] = [];
   const resolved: string[] = [];
+  const replacedEnvs: Array<{ sandboxId: string; env: Record<string, string> }> = [];
   let current = { ...pending, ...options.thread } as Doc<"threads">;
   const answers: Record<string, (args: Record<string, unknown>) => unknown> = {
-    "projectActions:provisionThreadMachine": () => options.provision === "provisioning"
-      ? { status: "provisioning" }
-      : {
-          status: "claimed", attemptId: "attempt-1", sandboxId: "machine-1",
-          worktreePath: path, baseBranch: "main", featureBranch: current.featureBranch,
-        },
+    "projectActions:provisionThreadMachine": (args) => {
+      if (options.provision === "provisioning") return { status: "provisioning" };
+      if (options.provision === "ready") {
+        return { status: "ready", workspace: { worktreePath: path, baseBranch: "main", featureBranch: current.featureBranch, headSha: "abc" } };
+      }
+      current = { ...current, harnessEnvHash: (args.harness as { envHash: string }).envHash };
+      return {
+        status: "claimed", attemptId: "attempt-1", sandboxId: "machine-1",
+        worktreePath: path, baseBranch: "main", featureBranch: current.featureBranch,
+      };
+    },
     "threads:get": () => current,
     "projects:get": () => options.project,
     "threads:completeThreadMachineSetup": (args) => {
@@ -109,6 +117,7 @@ function harness(path: string, options: {
     },
     "threads:failThreadMachineSetup": () => null,
     "threads:reserveThreadSandbox": () => null,
+    "threads:recordHarnessEnv": () => null,
   };
   const call = (ref: FunctionReference<"query" | "mutation" | "action">, args: Record<string, unknown>) => Effect.suspend(() => {
     const name = getFunctionName(ref);
@@ -142,7 +151,12 @@ function harness(path: string, options: {
     Layer.succeed(ConvexServer, { query: call, mutation: call, action: call } as unknown as ConvexServer["Service"]),
     Layer.mock(Sandboxes)({
       connect: () => Effect.succeed({ sandbox, sdk }),
+      replaceEnv: (sandboxId: string, env: Record<string, string>) => Effect.sync(() => {
+        replacedEnvs.push({ sandboxId, env });
+        return true;
+      }),
     }),
+    fakeWorkOSLayer,
     Layer.mock(GithubApp)({ repositoryTokenForFullName: () => Effect.fail(new GithubConnectionError({ message: "App not installed" })) }),
     Layer.mock(GithubAccount)({
       oauthToken: () => options.signedIn ? Effect.succeed(Redacted.make("user-token")) : Effect.fail(new GithubConnectionError({ message: "No OAuth token" })),
@@ -155,10 +169,10 @@ function harness(path: string, options: {
           : Effect.succeed({ head: options.pullRequestHead } as never);
       },
     }),
-    WorkOSSession.layerTest(options.signedIn ? Option.some(auth as never) : Option.none()),
+    WorkOSSession.layerTest(Option.some(auth as never)),
     Layer.succeed(HttpServerRequest.HttpServerRequest, HttpServerRequest.fromWeb(new Request("http://autopr.test/"))),
   );
-  return { convexCalls, commands, removals, resolved, layer, completion: () => convexCalls.find((entry) => entry.name === "threads:completeThreadMachineSetup")?.args };
+  return { convexCalls, commands, removals, resolved, replacedEnvs, layer, completion: () => convexCalls.find((entry) => entry.name === "threads:completeThreadMachineSetup")?.args };
 }
 
 describe("environmentContext", () => {
@@ -264,6 +278,26 @@ describe("latestBaseNote", () => {
 });
 
 describe("prepareThreadMachine", () => {
+  beforeEach(() => resetFakeVault());
+
+  it.effect("creates the machine with the user's API keys and reloads them only once they change", () => {
+    const repo = remote();
+    const created = harness(repo.path);
+    const ready = harness(repo.path, { provision: "ready", thread: { sandboxId: "machine-1", worktreeStatus: "ready", harnessEnvHash: "old" } });
+    return Effect.gen(function* () {
+      yield* saveHarnessKey("owner", "anthropic", "sk-ant-first");
+      yield* prepareThreadMachine(project(repo.origin), pending).pipe(Effect.provide(created.layer));
+      const provision = created.convexCalls.find((call) => call.name === "projectActions:provisionThreadMachine")?.args;
+      expect(provision?.harness).toMatchObject({ env: { ANTHROPIC_API_KEY: "sk-ant-first" } });
+      expect(created.replacedEnvs).toEqual([]);
+
+      yield* saveHarnessKey("owner", "openai", "sk-second");
+      yield* prepareThreadMachine(project(repo.origin), pending).pipe(Effect.provide(ready.layer));
+      expect(ready.replacedEnvs).toEqual([{ sandboxId: "machine-1", env: { ANTHROPIC_API_KEY: "sk-ant-first", OPENAI_API_KEY: "sk-second" } }]);
+      expect(ready.convexCalls.find((call) => call.name === "threads:recordHarnessEnv")?.args).toMatchObject({ threadId: "thread-1", sandboxId: "machine-1" });
+    }).pipe(Effect.provide(fakeWorkOSLayer));
+  });
+
   it.effect("clones the base branch onto a fresh machine and starts the feature branch from it", () => {
     const repo = remote();
     const { layer, completion } = harness(repo.path);

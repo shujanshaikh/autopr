@@ -46,14 +46,12 @@ import {
 import { MobileSidebarTrigger } from "#/components/mobile-sidebar-trigger";
 import { ModelConnectionNotice } from "#/components/model-connection-notice";
 import { SandboxEnvironmentDialog } from "#/components/thread/sandbox-environment-view";
-import type { CodexReasoningEffort } from "@autopr/backend/convex/lib/codexModels";
+import { storedModelSelection, type ReasoningEffort } from "@autopr/backend/convex/lib/projectSettings";
 import {
   agentModelKey,
   selectAgentModel,
   selectAgentReasoningEffort,
 } from "@autopr/backend/convex/lib/agentModels";
-import { getProjectReasoningEfforts } from "@autopr/backend/convex/lib/projectSettings";
-import { defaultBuildingModel } from "@autopr/backend/convex/lib/modelScorecard";
 import { useGithubBranches } from "#/lib/github-branches";
 import { useModelProviders } from "#/lib/model-providers";
 import { buildThreadStartNavigation, writeThreadPromptHandoff } from "#/lib/thread-start-navigation";
@@ -116,7 +114,6 @@ function ProjectOverviewPage() {
     effectiveDemoEnabled,
   } = useProjectModelSelection({
     project,
-    isAuthenticated,
     modelOptions,
     selectedModelChoice,
     demoRecordingExperimentEnabled,
@@ -360,29 +357,25 @@ type OverviewProject = ReturnType<typeof useProjectRecord>["project"];
 
 function useProjectModelSelection({
   project,
-  isAuthenticated,
   modelOptions,
   selectedModelChoice,
   demoRecordingExperimentEnabled,
 }: {
   project: OverviewProject;
-  isAuthenticated: boolean;
   modelOptions: ReturnType<typeof useModelProviders>["modelOptions"];
   selectedModelChoice: string | undefined;
   demoRecordingExperimentEnabled: boolean;
 }) {
-  const scorecards = useQuery(api.agentMetrics.scorecards, isAuthenticated && project?.agentSettings?.autoModel ? {} : "skip");
-  const projectDefaultModel = defaultBuildingModel(project?.agentSettings, scorecards?.builder.recommended);
+  const projectDefaultModel = storedModelSelection(project?.agentSettings?.model);
   const selectedModel = useMemo(() => {
     const requested = modelOptions.find((option) => option.key === selectedModelChoice);
     return selectAgentModel(modelOptions, requested ?? projectDefaultModel);
   }, [modelOptions, selectedModelChoice, projectDefaultModel]);
-  const [selectedReasoningEffortChoice, setSelectedReasoningEffortChoice] = useState<CodexReasoningEffort>();
+  const [selectedReasoningEffortChoice, setSelectedReasoningEffortChoice] = useState<ReasoningEffort>();
   const [demoEnabled, setDemoEnabled] = useState<boolean>();
-  const selectedReasoningEfforts = useMemo(() => getProjectReasoningEfforts(selectedModel), [selectedModel]);
-  const projectModel = project?.agentSettings?.model;
-  const inheritedReasoning = projectModel && selectedModel && agentModelKey(projectModel) === agentModelKey(selectedModel)
-    ? projectModel.reasoningEffort : undefined;
+  const selectedReasoningEfforts = selectedModel?.reasoningEfforts ?? [];
+  const inheritedReasoning = projectDefaultModel && selectedModel && agentModelKey(projectDefaultModel) === agentModelKey(selectedModel)
+    ? projectDefaultModel.reasoningEffort : undefined;
   const selectedReasoningEffort = selectAgentReasoningEffort(selectedModel, selectedReasoningEffortChoice ?? inheritedReasoning);
   const effectiveDemoEnabled = demoRecordingExperimentEnabled && (demoEnabled ?? project?.agentSettings?.demoEnabled ?? false);
 

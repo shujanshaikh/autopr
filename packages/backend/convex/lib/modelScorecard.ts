@@ -1,6 +1,6 @@
 import { v, type Infer } from "convex/values";
 
-import { agentProviderValidator, reasoningEffortValidator, type AgentProvider, type ProjectSettings } from "./projectSettings";
+import { agentProviderValidator, reasoningEffortValidator, type StoredAgentProvider } from "./projectSettings";
 
 export const AGENT_METRIC_ROLES = ["planner", "builder", "subAgent"] as const;
 
@@ -50,7 +50,7 @@ export function completedCiOutcome(
 }
 
 export interface ModelScore {
-  provider: AgentProvider;
+  provider: StoredAgentProvider;
   modelId: string;
   samples: number;
   medianDurationMs: number;
@@ -66,7 +66,7 @@ export interface ModelScore {
 export interface RoleScorecard {
   role: AgentMetricRole;
   models: ModelScore[];
-  recommended?: { provider: AgentProvider; modelId: string };
+  recommended?: { provider: StoredAgentProvider; modelId: string };
 }
 
 type ScoreComponent = "latency" | "tokens" | "readsPerEdit" | "errors" | "convergence";
@@ -192,11 +192,4 @@ export function scoreRole(
     models,
     ...(top ? { recommended: { provider: top.provider, modelId: top.modelId } } : {}),
   };
-}
-
-export function defaultBuildingModel(
-  settings: Pick<ProjectSettings, "model" | "autoModel"> | undefined,
-  recommended: RoleScorecard["recommended"],
-): ProjectSettings["model"] {
-  return (settings?.autoModel ? recommended : undefined) ?? settings?.model;
 }

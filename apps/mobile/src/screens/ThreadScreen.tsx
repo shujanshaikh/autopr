@@ -36,7 +36,7 @@ import { ThreadMessage } from "../components/thread/ThreadMessage";
 import { useAppTheme } from "../hooks/useAppTheme";
 import { useThreadData } from "../hooks/useThreadData";
 import { useThreadGitStatus } from "../hooks/useThreadGit";
-import { useAgentModelChoice } from "../hooks/useAgentModelChoice";
+import { MODEL_ISSUE_COPY, useAgentModelChoice } from "../hooks/useAgentModelChoice";
 import { extractDiffEntries } from "../lib/diff";
 import { agentRunMessages, startAgentRun } from "../lib/agentStream";
 import { reconcileThreadMessages, shouldReconnectAfterStreamError } from "../lib/threadStreamState";
@@ -45,12 +45,8 @@ import {
   MAX_THREAD_TITLE_ATTEMPTS,
   threadTitleRetryDelayMs,
 } from "@autopr/shared/thread-title";
-import {
-  type CodexReasoningEffort,
-  DEFAULT_CODEX_REASONING_EFFORT,
-  formatCodexModelLabel,
-  formatReasoningEffort,
-} from "@autopr/backend/convex/lib/codexModels";
+import { type ReasoningEffort } from "@autopr/backend/convex/lib/projectSettings";
+import { formatReasoningEffort } from "@autopr/backend/convex/lib/agentModels";
 import { newId } from "../lib/newId";
 import { useAppRuntime } from "../runtime";
 import { ThreadStorage } from "../storage/ThreadStorage";
@@ -144,9 +140,9 @@ function gitStatusEnabled(thread: Thread, initialSubmitPending: boolean) {
 }
 
 function threadModelPreference(thread: Thread) {
-  return thread?.agentModel ? {
+  return thread?.agentModel && thread.agentProvider ? {
     modelId: thread.agentModel,
-    provider: thread.agentProvider ?? "openai-codex",
+    provider: thread.agentProvider,
     reasoningEffort: thread.agentReasoningEffort,
   } : undefined;
 }
@@ -203,6 +199,7 @@ function agentActivity({
 
 function composerState({
   modelConnected,
+  modelIssue,
   hasMessages,
   prompt,
   attachmentCount,
@@ -215,6 +212,7 @@ function composerState({
   openReasoningMenu,
 }: {
   modelConnected: boolean | undefined;
+  modelIssue: keyof typeof MODEL_ISSUE_COPY | undefined;
   hasMessages: boolean;
   prompt: string;
   attachmentCount: number;
@@ -222,14 +220,14 @@ function composerState({
   running: boolean;
   canStop: boolean;
   stopping: boolean;
-  reasoningEffort: CodexReasoningEffort | undefined;
+  reasoningEffort: ReasoningEffort | undefined;
   hasReasoningOptions: boolean;
   openReasoningMenu: (anchor: MenuAnchor) => void;
 }) {
   const canChat = Boolean(modelConnected);
   const placeholder = canChat
     ? hasMessages ? "Add a follow-up…" : "Describe a task…"
-    : modelConnected === false ? "Connect the model provider in Settings" : "Workspace unavailable";
+    : modelIssue ? MODEL_ISSUE_COPY[modelIssue] : "Workspace unavailable";
   const hasComposerContent = Boolean(prompt.trim()) || attachmentCount > 0;
   return {
     canChat,
@@ -238,7 +236,6 @@ function composerState({
     showStop: canStop || stopping,
     reasoningLabel: reasoningEffort ? formatReasoningEffort(reasoningEffort) : "Default",
     onPressReasoning: hasReasoningOptions ? openReasoningMenu : undefined,
-    selectedEffort: reasoningEffort ?? DEFAULT_CODEX_REASONING_EFFORT,
   };
 }
 
@@ -305,10 +302,14 @@ export function ThreadScreen({ navigation, route }: Props) {
   const {
     provider: selectedProvider,
     model: selectedModel,
+    modelKey: selectedModelKey,
+    modelLabel,
     modelOptions,
     reasoningOptions,
+    defaultReasoningEffort,
     reasoningEffort,
     connected: modelConnected,
+    issue: modelIssue,
     setModelChoice: setSelectedModelChoice,
     setReasoningChoice: setReasoningEffort,
   } = useAgentModelChoice(threadModelPreference(thread));
@@ -907,9 +908,9 @@ export function ThreadScreen({ navigation, route }: Props) {
     showStop,
     reasoningLabel,
     onPressReasoning,
-    selectedEffort,
   } = composerState({
     modelConnected,
+    modelIssue,
     hasMessages: messages.length > 0,
     prompt,
     attachmentCount: pendingImages.length + handoffFiles.length,
@@ -966,7 +967,7 @@ export function ThreadScreen({ navigation, route }: Props) {
           canSend={canSend}
           editable={canChat}
           hasAttachments={composerAttachments.length > 0}
-          modelLabel={formatCodexModelLabel(selectedModel)}
+          modelLabel={modelLabel}
           onAddImage={() => void chooseImage()}
           onChangeText={setPrompt}
           onPressModel={setModelMenuAnchor}
@@ -974,6 +975,7 @@ export function ThreadScreen({ navigation, route }: Props) {
           onSend={() => void send()}
           onStop={() => void stop()}
           placeholder={placeholder}
+          provider={selectedProvider}
           reasoningLabel={reasoningLabel}
           sending={sending}
           showStop={showStop}
@@ -998,15 +1000,16 @@ export function ThreadScreen({ navigation, route }: Props) {
         models={modelOptions}
         onClose={() => setModelMenuAnchor(null)}
         onSelectModel={setSelectedModelChoice}
-        selectedModel={selectedModel}
+        selectedModel={selectedModelKey}
         visible={modelMenuAnchor !== null}
       />
       <ReasoningMenu
         anchor={reasoningMenuAnchor}
+        defaultEffort={defaultReasoningEffort}
         efforts={reasoningOptions}
         onClose={() => setReasoningMenuAnchor(null)}
         onSelectEffort={setReasoningEffort}
-        selectedEffort={selectedEffort}
+        selectedEffort={reasoningEffort}
         visible={reasoningMenuAnchor !== null}
       />
       <ConversationToolsModal

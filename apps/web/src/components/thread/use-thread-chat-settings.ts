@@ -1,12 +1,10 @@
 import { api } from "@autopr/backend/convex/_generated/api";
 import {
   agentModelKey,
-  getAgentContextLimit,
   selectAgentModel,
   selectAgentReasoningEffort,
 } from "@autopr/backend/convex/lib/agentModels";
-import type { CodexReasoningEffort } from "@autopr/backend/convex/lib/codexModels";
-import { getProjectReasoningEfforts, type AgentProvider } from "@autopr/backend/convex/lib/projectSettings";
+import { storedAgentProvider, storedReasoningEffort, type ReasoningEffort } from "@autopr/backend/convex/lib/projectSettings";
 import { useMutation } from "convex/react";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 
@@ -20,24 +18,25 @@ export function useThreadModelSelection({
   initialReasoningEffort,
 }: {
   threadId: string;
-  initialProvider?: AgentProvider;
+  initialProvider?: string;
   initialModel?: string;
-  initialReasoningEffort?: CodexReasoningEffort;
+  initialReasoningEffort?: string;
 }) {
+  const initialHarness = storedAgentProvider(initialProvider);
   const { modelOptions, modelsLoaded } = useModelProviders(true);
   const [selectedModelChoice, setSelectedModelChoice] = useState<string | undefined>(() =>
-    initialProvider && initialModel ? agentModelKey({ provider: initialProvider, modelId: initialModel }) : undefined,
+    initialHarness && initialModel ? agentModelKey({ provider: initialHarness, modelId: initialModel }) : undefined,
   );
   const setAgentModelSelection = useMutation(api.threads.setAgentModelSelection);
   const selectedModel = useMemo(() => {
     const requested = modelOptions.find((option) => option.key === selectedModelChoice)
-      ?? (initialModel ? { provider: initialProvider ?? "openai-codex" as const, modelId: initialModel } : undefined);
+      ?? (initialHarness ? { provider: initialHarness, modelId: initialModel } : undefined);
     return selectAgentModel(modelOptions, requested);
-  }, [initialModel, initialProvider, modelOptions, selectedModelChoice]);
-  const [selectedReasoningEffortChoice, setSelectedReasoningEffortChoice] = useState<CodexReasoningEffort | undefined>(
-    initialReasoningEffort,
+  }, [initialHarness, initialModel, modelOptions, selectedModelChoice]);
+  const [selectedReasoningEffortChoice, setSelectedReasoningEffortChoice] = useState<ReasoningEffort | undefined>(
+    () => storedReasoningEffort(initialReasoningEffort),
   );
-  const selectedReasoningEfforts = useMemo(() => getProjectReasoningEfforts(selectedModel), [selectedModel]);
+  const selectedReasoningEfforts = selectedModel?.reasoningEfforts ?? [];
   const selectedReasoningEffort = selectAgentReasoningEffort(selectedModel, selectedReasoningEffortChoice);
 
   const handleModelSelectionChange = useCallback((value: string) => {
@@ -76,7 +75,6 @@ export function useThreadModelSelection({
     modelOptions,
     selectedModel,
     selectedModelKey: selectedModel ? agentModelKey(selectedModel) : "",
-    selectedModelContextLimit: getAgentContextLimit(selectedModel),
     selectedReasoningEfforts,
     selectedReasoningEffort,
     setSelectedReasoningEffortChoice,

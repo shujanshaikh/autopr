@@ -5,8 +5,7 @@ import { internalMutation, internalQuery, mutation, query, type QueryCtx } from 
 import { findOwnedProject, requireOwnedProject, requireOwnedThread, requireUserId } from "./lib/auth";
 import { deleteProjectData } from "./lib/cascadeDelete";
 import { mostRecentProject } from "./lib/projectRecency";
-import { replaceLegacyUltra } from "./lib/codexModels";
-import { getProjectReasoningEfforts, isValidModelId, projectSettingsValidator, type ProjectSettings } from "./lib/projectSettings";
+import { isValidModelId, projectSettingsValidator, type ProjectSettings, storedReasoningEffort } from "./lib/projectSettings";
 import {
   sandboxEnvironmentVariableValidator,
   sandboxRuntimeStatusValidator,
@@ -431,9 +430,6 @@ export const updateAgentSettings = mutation({
     if (model && !isValidModelId(model.modelId)) {
       throw new ConvexError({ code: "INVALID_AGENT_MODEL_SELECTION" });
     }
-    if (model?.reasoningEffort && !getProjectReasoningEfforts(model).includes(model.reasoningEffort)) {
-      throw new ConvexError({ code: "INVALID_REASONING_EFFORT" });
-    }
     if (settings?.demoEnabled) await requireDemoAllowed(ctx, authorId);
     await ctx.db.patch(project._id, { agentSettings: settings ?? undefined, updatedAt: Date.now() });
     return null;
@@ -441,5 +437,5 @@ export const updateAgentSettings = mutation({
 });
 
 function withoutLegacyUltra(model: ProjectSettings["model"]) {
-  return model && { ...model, reasoningEffort: replaceLegacyUltra(model.reasoningEffort) };
+  return model && { ...model, reasoningEffort: storedReasoningEffort(model.reasoningEffort) };
 }

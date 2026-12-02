@@ -1,94 +1,75 @@
-import { getAgentModelOptions } from "@autopr/backend/convex/lib/agentModels";
+import {
+  getAgentModelOptions,
+  HARNESS_KEYS,
+  type HarnessCatalog,
+  type HarnessKeyName,
+} from "@autopr/backend/convex/lib/agentModels";
+import { AGENT_PROVIDERS } from "@autopr/backend/convex/lib/projectSettings";
 import { useQuery } from "@tanstack/react-query";
-import type { Effect } from "effect";
 import { useAuth } from "@workos/authkit-tanstack-react-start/client";
 import { useEffect, useMemo } from "react";
 
-import type { getCodexConnectionStatus } from "#/lib/codex-auth-server";
 import { fetchJson } from "#/lib/fetch-json";
-import type { getAuthenticatedGrokConnectionStatus } from "#/lib/grok-auth-server";
 
-export type CodexStatus = Effect.Success<ReturnType<typeof getCodexConnectionStatus>>;
-export type GrokStatus = Effect.Success<typeof getAuthenticatedGrokConnectionStatus>;
+export type HarnessKeyHints = Partial<Record<HarnessKeyName, { hint: string }>>;
 
-export function useCodexStatus(enabled: boolean) {
-  return useQuery({
-    queryKey: ["codex", "status"],
-    enabled,
-    retry: false,
-    queryFn: () => fetchJson<CodexStatus>("/api/codex/status"),
-  });
-}
+export type HarnessStatus = {
+  keys: HarnessKeyHints;
+  catalog: HarnessCatalog | null;
+};
 
-export function useGrokStatus(enabled: boolean) {
-  return useQuery({
-    queryKey: ["grok", "status"],
-    enabled,
-    retry: false,
-    queryFn: () => fetchJson<GrokStatus>("/api/grok/status"),
-  });
-}
+export const HARNESS_STATUS_QUERY_KEY = ["harness", "status"] as const;
 
-export type ModelConnectionIssue = "disconnected" | "unavailable";
-
-type ProviderStatus = { connected: false } | { connected: true; models?: string[] };
-
-const providerStatus = (status: CodexStatus | GrokStatus): ProviderStatus =>
-  status.connected ? { connected: true, models: status.models ? [...status.models] : undefined } : { connected: false };
-
-function readLastStatus(key: string | undefined): ProviderStatus | undefined {
+function readLastStatus(key: string | undefined): HarnessStatus | undefined {
   if (!key) return undefined;
   try {
     const value: unknown = JSON.parse(window.localStorage.getItem(key) ?? "null");
-    return value && typeof value === "object" && "connected" in value ? value as ProviderStatus : undefined;
+    return value && typeof value === "object" && "keys" in value && "catalog" in value ? value as HarnessStatus : undefined;
   } catch {
     return undefined;
   }
 }
 
-function useLastKnownStatus(
-  query: { data?: CodexStatus | GrokStatus; isPending: boolean },
-  provider: "codex" | "grok",
-  userId: string | undefined,
-) {
-  const key = userId ? `autopr:model-provider:${provider}:${userId}` : undefined;
-  const last = useMemo(() => readLastStatus(key), [key]);
+export function useHarnessStatus(enabled: boolean) {
+  const userId = useAuth().user?.id;
+  const cacheKey = userId ? `autopr:harness-status:${userId}` : undefined;
+  const query = useQuery({
+    queryKey: [...HARNESS_STATUS_QUERY_KEY, userId],
+    enabled,
+    retry: false,
+    staleTime: 60_000,
+    placeholderData: () => readLastStatus(cacheKey),
+    queryFn: () => fetchJson<HarnessStatus>("/api/harness/status", { errorMessage: "Could not load your agent keys." }),
+  });
   useEffect(() => {
-    if (!key || !query.data) return;
+    if (!cacheKey || !query.data || query.isPlaceholderData) return;
     try {
-      window.localStorage.setItem(key, JSON.stringify(providerStatus(query.data)));
+      window.localStorage.setItem(cacheKey, JSON.stringify(query.data));
     } catch {
       return;
     }
-  }, [key, query.data]);
-  return query.data ? providerStatus(query.data) : query.isPending ? last : undefined;
+  }, [cacheKey, query.data, query.isPlaceholderData]);
+  return query;
 }
 
+export type ModelConnectionIssue = "missing-key" | "unavailable";
+
 export function useModelProviders(enabled: boolean) {
-  const userId = useAuth().user?.id;
-  const codexStatusQuery = useCodexStatus(enabled);
-  const grokStatusQuery = useGrokStatus(enabled);
-  const codexStatus = useLastKnownStatus(codexStatusQuery, "codex", userId);
-  const grokStatus = useLastKnownStatus(grokStatusQuery, "grok", userId);
-  const codexModels = codexStatus?.connected ? codexStatus.models : undefined;
-  const grokModels = grokStatus?.connected ? grokStatus.models : undefined;
-  const modelOptions = useMemo(
-    () => getAgentModelOptions({ codexModels, grokModels }),
-    [codexModels, grokModels],
-  );
-  const connected = codexStatus?.connected === true || grokStatus?.connected === true;
-  const issue: ModelConnectionIssue | undefined =
-    !connected && (codexStatusQuery.isError || grokStatusQuery.isError)
-      ? "unavailable"
-      : codexStatusQuery.data?.connected === false && grokStatusQuery.data?.connected === false
-        ? "disconnected"
-        : undefined;
+  const status = useHarnessStatus(enabled);
+  const keys = status.data?.keys;
+  const catalog = status.data?.catalog ?? undefined;
+  const harnesses = useMemo(() => AGENT_PROVIDERS.filter((harness) => keys?.[HARNESS_KEYS[harness].name]), [keys]);
+  const modelOptions = useMemo(() => getAgentModelOptions(catalog, harnesses), [catalog, harnesses]);
+  const issue: ModelConnectionIssue | undefined = status.isError || (status.data && !catalog)
+    ? "unavailable"
+    : status.data && harnesses.length === 0
+      ? "missing-key"
+      : undefined;
 
   return {
     modelOptions,
-    modelsLoaded: Boolean(codexStatusQuery.data?.connected && codexStatusQuery.data.models)
-      && Boolean(grokStatusQuery.data?.connected && grokStatusQuery.data.models),
-    connected,
+    modelsLoaded: Boolean(catalog) && !status.isPlaceholderData,
+    connected: harnesses.length > 0,
     issue,
   };
 }

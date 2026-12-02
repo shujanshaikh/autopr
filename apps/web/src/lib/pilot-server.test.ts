@@ -40,6 +40,11 @@ vi.mock("#/lib/thread-machine-server", () => ({ latestBaseNote: vi.fn() }));
 vi.mock("#/lib/sandbox-git-server", () => ({ openSandboxRepo: vi.fn() }));
 
 import { describe, expect, it } from "@effect/vitest";
+
+vi.stubGlobal("fetch", vi.fn(async () => Response.json({
+  "claude-code": { default: "sonnet", models: [{ id: "opus-5-5", label: "Opus 5.5", credentialIds: ["anthropic-api-key"] }] },
+  codex: { models: [] },
+})));
 import { getFunctionName, type FunctionReference } from "convex/server";
 import { ConvexError } from "convex/values";
 import { Cause, Effect, Exit, Fiber } from "effect";
@@ -232,11 +237,11 @@ describe("pilotBaseNote", () => {
 describe("crew port", () => {
   it.effect("starts a crew thread and sends it the brief as the Pilot", () => Effect.gen(function* () {
     const { turns, calls } = harness({ "pilots:startCrewThread": () => "crew-9" });
-    const result = yield* port().start({ title: "Fix login", prompt: "Fix the redirect.", model: "grok-4.5" });
+    const result = yield* port().start({ title: "Fix login", prompt: "Fix the redirect.", model: "opus-5-5" });
 
     expect(calls[0]).toEqual({
       name: "pilots:startCrewThread",
-      args: { pilotThreadId: "pilot-1", title: "Fix login", agentProvider: "xai", agentModel: "grok-4.5" },
+      args: { pilotThreadId: "pilot-1", title: "Fix login", agentProvider: "claude-code", agentModel: "opus-5-5" },
     });
     expect(turns).toEqual([{
       params: { projectId: "project-1", threadId: "crew-9" },

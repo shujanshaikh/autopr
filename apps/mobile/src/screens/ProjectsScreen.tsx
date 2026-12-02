@@ -22,6 +22,7 @@ import {
 } from "react-native";
 import { SafeAreaView, useSafeAreaInsets } from "react-native-safe-area-context";
 
+import { AnthropicIcon } from "../components/AnthropicIcon";
 import { OpenAIIcon } from "../components/OpenAIIcon";
 import { EmptyState, LoadingState, PrimaryButton } from "../components/ui";
 import { useAppTheme } from "../hooks/useAppTheme";
@@ -81,7 +82,9 @@ const ThreadRow = memo(function ThreadRow({
         <Text numberOfLines={1} style={[styles.branch, { color: theme.muted }]}>
           {branch}
         </Text>
-        {archived ? <Archive color={theme.faint} size={14} /> : <OpenAIIcon size={15} />}
+        {archived
+          ? <Archive color={theme.faint} size={14} />
+          : thread.agentProvider === "claude-code" ? <AnthropicIcon size={15} /> : <OpenAIIcon size={15} />}
       </View>
       <View style={[styles.separator, { backgroundColor: theme.line }]} />
     </Pressable>

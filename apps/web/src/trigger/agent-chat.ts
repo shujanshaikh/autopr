@@ -19,7 +19,7 @@ import {
   toUIMessage,
   type StoredMessageRow,
 } from "#/lib/chat-messages";
-import { isAgentReasoningEffortSupported } from "@autopr/backend/convex/lib/agentModels";
+import { isReasoningEffort } from "@autopr/backend/convex/lib/projectSettings";
 import { REASONING_EFFORTS } from "@autopr/backend/convex/lib/codexModels";
 import { GROK_REASONING_EFFORTS } from "@autopr/backend/convex/lib/grokModels";
 import {
@@ -114,7 +114,7 @@ const agentChatClientDataSchema = z.object({
         contextId: z.string().min(1),
       }),
     }).superRefine((model, context) => {
-      if (model.reasoningEffort && !isAgentReasoningEffortSupported(model, model.reasoningEffort)) {
+      if (model.reasoningEffort && !isReasoningEffort(model.reasoningEffort)) {
         context.addIssue({
           code: "custom",
           path: ["reasoningEffort"],

@@ -13,12 +13,14 @@ import { createAgentModelOptions } from "#/lib/agent-auth-server";
 import { revokeAgentModelGrant } from "#/lib/agent-auth-runtime-server";
 import { createAgentPersistenceGrant } from "#/lib/agent-persistence";
 import { ApiError, loadThread } from "#/lib/api-route-server";
+import { harnessesWithKeys, readHarnessKeys, requireHarnessKey } from "#/lib/harness-keys-server";
 import { formatRoster } from "#/lib/pilot-report";
 import { sanitizeMessageForModelConversion, type StoredMessageRow, toUIMessage } from "#/lib/chat-messages";
 import { ConvexCallError, ConvexServer } from "#/lib/convex-server";
 import { loadThreadPullRequestCiContext } from "#/lib/pull-request-ci-server";
 import { resolveThreadModelRequest } from "#/lib/thread-agent-settings";
 import { prepareThreadMachine } from "#/lib/thread-machine-server";
+import { WorkOSSession } from "#/lib/workos-session";
 import {
   AGENT_IDEMPOTENCY_KEY_TTL,
   AGENT_TASK_ID,
@@ -151,6 +153,17 @@ export const startThreadAgentTurn = Effect.fn("startThreadAgentTurn")(function* 
   const parentThreadId = thread.parentThreadId;
   const requestedAssistantMessageId = nanoid();
   const requestedModel = resolveThreadModelRequest(thread, input);
+  const auth = yield* WorkOSSession.use((session) => session.requireAuth);
+  const keys = yield* readHarnessKeys(auth.user.id);
+  const harness = requestedModel.provider ?? harnessesWithKeys(keys)[0];
+  if (!harness) {
+    return yield* new ApiError({
+      status: 409,
+      code: "HARNESS_KEY_MISSING",
+      message: "Add an Anthropic or OpenAI API key in Settings → Models before sending a prompt.",
+    });
+  }
+  yield* requireHarnessKey(keys, harness);
   const issuingModel = yield* Effect.forkChild(Effect.result(createAgentModelOptions(
     request,
     requestedModel.provider,

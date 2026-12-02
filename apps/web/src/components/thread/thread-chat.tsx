@@ -4,17 +4,6 @@ import { api } from "@autopr/backend/convex/_generated/api";
 import type { Doc } from "@autopr/backend/convex/_generated/dataModel";
 import type { GithubPullRequestSummary } from "@autopr/backend/convex/lib/gitStatus";
 import { DropdownMenuCheckboxItem } from "@autopr/ui/components/dropdown-menu";
-import {
-  Popover,
-  PopoverContent,
-  PopoverTrigger,
-} from "@autopr/ui/components/popover";
-import {
-  HoverCard,
-  HoverCardContent,
-  HoverCardTrigger,
-} from "@autopr/ui/components/hover-card";
-import { useMediaQuery } from "@autopr/ui/hooks/use-media-query";
 import { cn } from "@autopr/ui/lib/utils";
 import { useNavigate } from "@tanstack/react-router";
 import { useMutation } from "convex/react";
@@ -84,7 +73,6 @@ import {
 import {
   useMergePersistedMessages,
   useThreadTitleGeneration,
-  useThreadTokenUsage,
 } from "#/components/thread/use-thread-chat-messages";
 import { useDemoRecordingToggle, useThreadModelSelection } from "#/components/thread/use-thread-chat-settings";
 import { usePullRequestLinkHandler, useThreadChatDiff } from "#/components/thread/use-thread-chat-diff";
@@ -94,8 +82,6 @@ import {
   usePromptQueue,
   usePromptSender,
 } from "#/components/thread/use-thread-chat-prompts";
-import type { CodexReasoningEffort } from "@autopr/backend/convex/lib/codexModels";
-import type { AgentProvider } from "@autopr/backend/convex/lib/projectSettings";
 import {
   formatDiffPromptContextLabel,
   type DiffPromptContext,
@@ -103,11 +89,6 @@ import {
   type ThreadDiffDeepLink,
 } from "#/lib/thread-diff";
 import type { ThreadDiffEntry } from "@autopr/shared/thread-diff";
-import {
-  contextTokensFromUsage,
-  formatTokens,
-  type TokenUsage,
-} from "@autopr/shared/assistant-message-metadata";
 import { displayAgentError } from "#/lib/agent-run-issue";
 import { composerEnterAction, midRunPlaceholder } from "#/lib/composer-keys";
 import { useUserPreferences } from "#/lib/user-preferences";
@@ -126,9 +107,9 @@ type ThreadChatProps = {
   initialMessages: UIMessage[];
   lastReplyPersisted?: boolean;
   initialPrompt?: string;
-  initialProvider?: AgentProvider;
+  initialProvider?: string;
   initialModel?: string;
-  initialReasoningEffort?: CodexReasoningEffort;
+  initialReasoningEffort?: string;
   disabled: boolean;
   modelConnectionIssue?: ModelConnectionIssue;
   diffPanelOpen: boolean;
@@ -381,155 +362,6 @@ function PullRequestCiFailurePanel({
         <X className="size-3.5" aria-hidden="true" />
       </button>
     </div>
-  );
-}
-
-const CONTEXT_RING_RADIUS = 9;
-const CONTEXT_RING_CIRCUMFERENCE = 2 * Math.PI * CONTEXT_RING_RADIUS;
-function ContextWindowDetails({
-  contextTokens,
-  contextLimit,
-  percentageUsed,
-  totalProcessedTokens,
-}: {
-  contextTokens: number;
-  contextLimit: number;
-  percentageUsed: number;
-  totalProcessedTokens: number;
-}) {
-  return (
-    <>
-      <div className="flex items-baseline justify-between gap-3">
-        <h3 className="text-[13px] font-semibold text-foreground">Context window</h3>
-        <p className="shrink-0 text-[11px] tabular-nums text-muted-foreground">
-          {percentageUsed}% · {formatTokens(contextTokens)}/{formatTokens(contextLimit)}
-        </p>
-      </div>
-
-      <div
-        role="progressbar"
-        aria-label="Context window used"
-        aria-valuemin={0}
-        aria-valuemax={100}
-        aria-valuenow={percentageUsed}
-        className="mt-2 h-1.5 overflow-hidden rounded-full bg-muted"
-      >
-        <div
-          className="h-full rounded-full bg-[color:var(--framer-accent-blue)] transition-[width] duration-300 motion-reduce:transition-none"
-          style={{ width: `${percentageUsed}%` }}
-        />
-      </div>
-
-      <div className="mt-3 flex items-center justify-between gap-3 text-xs">
-        <span className="text-muted-foreground">Total processed</span>
-        <span className="font-medium tabular-nums text-foreground">
-          {formatTokens(totalProcessedTokens)}
-        </span>
-      </div>
-
-      <p className="mt-3 border-t border-border/60 pt-3 text-xs leading-5 text-muted-foreground">
-        Codex automatically compacts its context when needed.
-      </p>
-    </>
-  );
-}
-
-function ThreadContextWindowIndicator({
-  usage,
-  totalProcessedTokens,
-  contextLimit,
-}: {
-  usage: TokenUsage;
-  totalProcessedTokens: number;
-  contextLimit: number;
-}) {
-  const hasHoverCapablePointer = useMediaQuery("(hover: hover) and (pointer: fine)");
-
-  if (contextLimit <= 0) {
-    return null;
-  }
-
-  const contextTokens = contextTokensFromUsage(usage);
-  const remainingTokens = Math.max(0, contextLimit - contextTokens);
-  const percentageUsed = Math.min(100, Math.round((contextTokens / contextLimit) * 100));
-  const ringOffset = CONTEXT_RING_CIRCUMFERENCE * (1 - percentageUsed / 100);
-  const accessibleLabel = `Context window: ${percentageUsed}% used, ${formatTokens(remainingTokens)} remaining`;
-  const triggerContent = (
-    <svg viewBox="0 0 24 24" className="size-6 -rotate-90" aria-hidden="true">
-      <circle
-        cx="12"
-        cy="12"
-        r={CONTEXT_RING_RADIUS}
-        fill="none"
-        stroke="currentColor"
-        strokeWidth="3"
-        className="text-border/80"
-      />
-      <circle
-        cx="12"
-        cy="12"
-        r={CONTEXT_RING_RADIUS}
-        fill="none"
-        stroke="currentColor"
-        strokeWidth="3"
-        strokeLinecap="round"
-        strokeDasharray={CONTEXT_RING_CIRCUMFERENCE}
-        strokeDashoffset={ringOffset}
-        className="text-[color:var(--framer-accent-blue)] transition-[stroke-dashoffset] duration-300 motion-reduce:transition-none"
-      />
-    </svg>
-  );
-  const details = (
-    <ContextWindowDetails
-      contextTokens={contextTokens}
-      contextLimit={contextLimit}
-      percentageUsed={percentageUsed}
-      totalProcessedTokens={totalProcessedTokens}
-    />
-  );
-  const triggerClassName = "inline-flex size-8 shrink-0 items-center justify-center rounded-full text-muted-foreground transition-colors hover:bg-muted/60 hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/45";
-
-  if (hasHoverCapablePointer) {
-    return (
-      <HoverCard>
-        <HoverCardTrigger
-          render={<button type="button" />}
-          delay={120}
-          closeDelay={120}
-          aria-label={accessibleLabel}
-          className={triggerClassName}
-        >
-          {triggerContent}
-        </HoverCardTrigger>
-        <HoverCardContent
-          align="end"
-          side="top"
-          sideOffset={8}
-          className="w-[min(16.5rem,calc(100vw-1.5rem))] rounded-[var(--radius-lg)] p-3"
-        >
-          {details}
-        </HoverCardContent>
-      </HoverCard>
-    );
-  }
-
-  return (
-    <Popover>
-      <PopoverTrigger
-        aria-label={accessibleLabel}
-        className={triggerClassName}
-      >
-        {triggerContent}
-      </PopoverTrigger>
-      <PopoverContent
-        align="end"
-        side="top"
-        sideOffset={8}
-        className="w-[min(16.5rem,calc(100vw-1.5rem))] rounded-[var(--radius-lg)] p-3"
-      >
-        {details}
-      </PopoverContent>
-    </Popover>
   );
 }
 
@@ -963,17 +795,12 @@ function ThreadChatComposerStatus({
   thread,
   composerGitStatusQuery,
   composerGitStatus,
-  messages,
-  contextLimit,
 }: {
   sideThread: boolean;
   thread: ThreadDoc;
   composerGitStatusQuery: ThreadGitStatusQuery;
   composerGitStatus: ComposerGitStatus;
-  messages: UIMessage[];
-  contextLimit: number;
 }) {
-  const { currentContextUsage, threadTotalProcessedTokens } = useThreadTokenUsage(messages);
   const checkedOutBranch = resolveThreadBranchLabel({
     status: composerGitStatus,
     expectedBranch: thread?.featureBranch,
@@ -992,12 +819,6 @@ function ThreadChatComposerStatus({
           onRefresh={() => void composerGitStatusQuery.refetch()}
         />
       )}
-      <span className="min-w-0 flex-1" />
-      <ThreadContextWindowIndicator
-        usage={currentContextUsage}
-        totalProcessedTokens={threadTotalProcessedTokens}
-        contextLimit={contextLimit}
-      />
     </div>
   );
 }
@@ -1119,8 +940,6 @@ function ThreadChatComposerDock({
             thread={thread}
             composerGitStatusQuery={composerGitStatusQuery}
             composerGitStatus={composerGitStatus}
-            messages={messages}
-            contextLimit={model.selectedModelContextLimit}
           />
         </PromptInputProvider>
       </div>

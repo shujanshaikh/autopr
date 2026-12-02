@@ -4,9 +4,7 @@ import { CrewError, type CrewPort } from "@autopr/agent";
 import { keepSandboxAwake, Sandboxes } from "@autopr/agent/sandbox";
 import { api } from "@autopr/backend/convex/_generated/api";
 import { MAX_PILOT_WAKE_RETRIES, type PilotWake } from "@autopr/backend/convex/lib/pilot";
-import { getCodexModel } from "@autopr/backend/convex/lib/codexModels";
-import { GROK_FALLBACK_MODELS } from "@autopr/backend/convex/lib/grokModels";
-import type { AgentProvider } from "@autopr/backend/convex/lib/projectSettings";
+import { AGENT_PROVIDERS } from "@autopr/backend/convex/lib/projectSettings";
 import { pilotMessageMetadata } from "@autopr/shared/pilot";
 import { ConvexError } from "convex/values";
 import { Cause, Clock, Effect, Predicate, Schedule } from "effect";
@@ -14,6 +12,7 @@ import type { HttpServerRequest } from "effect/http";
 import { nanoid } from "nanoid";
 
 import { startThreadAgentTurn } from "#/lib/agent-turn-start-server";
+import { harnessCatalog } from "#/lib/harness-catalog-server";
 import { ApiError, failureCause, loadThread, resolveThreadWorkspace, threadSandbox } from "#/lib/api-route-server";
 import { asOwner } from "#/lib/autopilot-server";
 import { crewReportText, crewTranscript, describeCrewThread, formatRoster, reportedTurn } from "#/lib/pilot-report";
@@ -51,13 +50,13 @@ function failureMessage(failure: unknown, fallback: string): string {
   return fallback;
 }
 
-function resolveCrewModel(model: string | undefined): { agentProvider: AgentProvider; agentModel: string } | undefined | null {
+const resolveCrewModel = Effect.fnUntraced(function* (model: string | undefined) {
   const modelId = model?.trim();
   if (!modelId) return undefined;
-  if (getCodexModel(modelId)) return { agentProvider: "openai-codex", agentModel: modelId };
-  if (GROK_FALLBACK_MODELS.some((candidate) => candidate === modelId)) return { agentProvider: "xai", agentModel: modelId };
-  return null;
-}
+  const catalog = yield* harnessCatalog;
+  const agentProvider = AGENT_PROVIDERS.find((harness) => catalog[harness].models.some((candidate) => candidate.id === modelId));
+  return agentProvider ? { agentProvider, agentModel: modelId } : null;
+});
 
 const sendToThread = (pilot: PilotIdentity, threadId: string, text: string) =>
   startThreadAgentTurn(pilotRequest(), { projectId: pilot.projectId, threadId }, {
@@ -145,7 +144,7 @@ export function makeCrewPort(owner: PilotOwner, pilot: PilotIdentity, saveDrive:
     })),
 
     start: ({ title, prompt, model }) => run("Could not start the crew thread.", Effect.gen(function* () {
-      const crewModel = resolveCrewModel(model);
+      const crewModel = yield* resolveCrewModel(model);
       if (crewModel === null) {
         return yield* new ApiError({ status: 400, code: "UNKNOWN_MODEL", message: `"${model}" is not a model this workspace can run.` });
       }

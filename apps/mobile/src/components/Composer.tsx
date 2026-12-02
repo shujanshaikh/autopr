@@ -1,3 +1,4 @@
+import type { AgentProvider } from "@autopr/backend/convex/lib/projectSettings";
 import { ArrowUp, CircleStop, Plus, SlidersHorizontal } from "lucide-react-native";
 import { useCallback, useRef, useState, type ReactNode } from "react";
 import { Pressable, StyleSheet, TextInput, View } from "react-native";
@@ -10,6 +11,7 @@ import {
 } from "./ComposerToolbar";
 import { GlassSurface } from "./GlassSurface";
 import type { MenuAnchor } from "./MenuSheet";
+import { AnthropicIcon } from "./AnthropicIcon";
 import { OpenAIIcon } from "./OpenAIIcon";
 
 const COLLAPSED_RADIUS = 26;
@@ -24,6 +26,7 @@ type Props = {
   attachments?: ReactNode;
   hasAttachments?: boolean;
   modelLabel: string;
+  provider?: AgentProvider;
   reasoningLabel: string;
   onPressModel: (anchor: MenuAnchor) => void;
   onPressReasoning?: (anchor: MenuAnchor) => void;
@@ -46,6 +49,7 @@ export function Composer({
   attachments,
   hasAttachments = false,
   modelLabel,
+  provider,
   reasoningLabel,
   onPressModel,
   onPressReasoning,
@@ -157,7 +161,7 @@ export function Composer({
               <ComposerToolbarButton
                 accessibilityLabel="Select model"
                 chevron
-                iconNode={<OpenAIIcon size={16} />}
+                iconNode={provider === "claude-code" ? <AnthropicIcon size={16} /> : <OpenAIIcon size={16} />}
                 label={modelLabel}
                 onPress={() => openAnchoredMenu(modelPillRef.current, onPressModel)}
               />

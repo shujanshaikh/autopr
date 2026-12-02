@@ -24,8 +24,7 @@ import { ThreadCommitButton } from "#/components/thread/thread-commit-button";
 import { ThreadGitStatusIndicator } from "#/components/thread/thread-git-status-indicator";
 import { CHANGES_PANEL_SHORTCUT, isChangesPanelShortcut, ThreadHeaderMenu } from "#/components/thread/thread-header-menu";
 import { ThreadHeaderBar, ThreadHeaderTitle, ThreadStartPreview, ThreadViewTabs } from "#/components/thread/thread-start-preview";
-import type { AgentProvider } from "@autopr/backend/convex/lib/projectSettings";
-import { isAgentProvider, isAgentReasoningEffortSupported } from "@autopr/backend/convex/lib/agentModels";
+import { isAgentProvider, isReasoningEffort, type AgentProvider } from "@autopr/backend/convex/lib/projectSettings";
 import { useModelProviders } from "#/lib/model-providers";
 import { parseThreadDiffSearch, type ThreadDiffSearch } from "#/lib/thread-diff";
 import { useThreadMessages } from "#/lib/thread-messages-query";
@@ -42,10 +41,7 @@ function initialAgentSelection(search: ThreadSearch) {
     initialPrompt: search.prompt?.trim() || undefined,
     initialProvider,
     initialModel,
-    initialReasoningEffort: isAgentReasoningEffortSupported(
-      { provider: initialProvider ?? "openai-codex", modelId: initialModel ?? "" },
-      search.reasoningEffort,
-    ) ? search.reasoningEffort : undefined,
+    initialReasoningEffort: isReasoningEffort(search.reasoningEffort) ? search.reasoningEffort : undefined,
   };
 }
 

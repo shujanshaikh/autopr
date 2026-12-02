@@ -1,11 +1,11 @@
 import { useMemo } from "react";
 
 import {
-  DEFAULT_CODEX_REASONING_EFFORT,
-  formatCodexModelLabel,
   formatReasoningEffort,
-  type CodexReasoningEffort,
-} from "@autopr/backend/convex/lib/codexModels";
+  HARNESS_LABELS,
+  type AgentModelOption,
+} from "@autopr/backend/convex/lib/agentModels";
+import { type ReasoningEffort } from "@autopr/backend/convex/lib/projectSettings";
 import { MenuSheet, type MenuAnchor, type MenuOption } from "./MenuSheet";
 
 const AUTO_MODEL_ID = "auto";
@@ -19,7 +19,7 @@ export function ModelMenu({
   onClose,
 }: {
   visible: boolean;
-  models: readonly string[];
+  models: readonly AgentModelOption[];
   selectedModel: string | undefined;
   anchor?: MenuAnchor | null;
   onSelectModel: (model: string) => void;
@@ -30,9 +30,9 @@ export function ModelMenu({
       return [{ id: AUTO_MODEL_ID, label: "Auto model", selected: true }];
     }
     return models.map((model) => ({
-      id: model,
-      label: formatCodexModelLabel(model),
-      selected: model === selectedModel,
+      id: model.key,
+      label: `${model.label} · ${HARNESS_LABELS[model.provider]}`,
+      selected: model.key === selectedModel,
     }));
   }, [models, selectedModel]);
 
@@ -54,34 +54,36 @@ export function ModelMenu({
 export function ReasoningMenu({
   visible,
   efforts,
+  defaultEffort,
   selectedEffort,
   anchor,
   onSelectEffort,
   onClose,
 }: {
   visible: boolean;
-  efforts: readonly CodexReasoningEffort[];
-  selectedEffort: CodexReasoningEffort;
+  efforts: readonly ReasoningEffort[];
+  defaultEffort: ReasoningEffort | undefined;
+  selectedEffort: ReasoningEffort | undefined;
   anchor?: MenuAnchor | null;
-  onSelectEffort: (effort: CodexReasoningEffort) => void;
+  onSelectEffort: (effort: ReasoningEffort) => void;
   onClose: () => void;
 }) {
   const options = useMemo<MenuOption[]>(
     () => efforts.map((effort) => ({
       id: effort,
-      label: effort === DEFAULT_CODEX_REASONING_EFFORT
+      label: effort === defaultEffort
         ? `${formatReasoningEffort(effort)} (default)`
         : formatReasoningEffort(effort),
       selected: effort === selectedEffort,
     })),
-    [efforts, selectedEffort],
+    [defaultEffort, efforts, selectedEffort],
   );
 
   return (
     <MenuSheet
       anchor={anchor}
       onClose={onClose}
-      onSelect={(id) => onSelectEffort(id as CodexReasoningEffort)}
+      onSelect={(id) => onSelectEffort(id as ReasoningEffort)}
       options={options}
       title="Reasoning"
       visible={visible}

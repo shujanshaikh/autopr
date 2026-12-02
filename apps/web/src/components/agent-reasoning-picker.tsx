@@ -7,10 +7,8 @@ import {
 } from "@autopr/ui/components/select";
 import { Brain } from "lucide-react";
 
-import {
-  formatReasoningEffort as getCodexReasoningEffortLabel,
-  type CodexReasoningEffort,
-} from "@autopr/backend/convex/lib/codexModels";
+import { type ReasoningEffort } from "@autopr/backend/convex/lib/projectSettings";
+import { formatReasoningEffort as getCodexReasoningEffortLabel } from "@autopr/backend/convex/lib/agentModels";
 
 export function AgentReasoningPicker({
   efforts,
@@ -18,9 +16,9 @@ export function AgentReasoningPicker({
   onValueChange,
   disabled = false,
 }: {
-  efforts: readonly CodexReasoningEffort[];
-  value: CodexReasoningEffort | undefined;
-  onValueChange: (value: CodexReasoningEffort) => void;
+  efforts: readonly ReasoningEffort[];
+  value: ReasoningEffort | undefined;
+  onValueChange: (value: ReasoningEffort) => void;
   disabled?: boolean;
 }) {
   if (efforts.length === 0) return null;

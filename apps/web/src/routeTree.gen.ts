@@ -27,6 +27,8 @@ import { Route as ApiGithubRepositoriesRouteImport } from './routes/api/github/r
 import { Route as ApiGithubWebhookRouteImport } from './routes/api/github/webhook'
 import { Route as ApiGrokDisconnectRouteImport } from './routes/api/grok/disconnect'
 import { Route as ApiGrokStatusRouteImport } from './routes/api/grok/status'
+import { Route as ApiHarnessKeysRouteImport } from './routes/api/harness/keys'
+import { Route as ApiHarnessStatusRouteImport } from './routes/api/harness/status'
 import { Route as ApiMobileAuthRouteImport } from './routes/api/mobile/auth'
 import { Route as ApiProjectsFromGithubRouteImport } from './routes/api/projects/from-github'
 import { Route as ProjectProjectIdIndexRouteImport } from './routes/project/$projectId/index'
@@ -132,6 +134,16 @@ const ApiGrokStatusRoute = ApiGrokStatusRouteImport.update({
   path: '/api/grok/status',
   getParentRoute: () => rootRouteImport,
 } as any)
+const ApiHarnessKeysRoute = ApiHarnessKeysRouteImport.update({
+  id: '/api/harness/keys',
+  path: '/api/harness/keys',
+  getParentRoute: () => rootRouteImport,
+} as any)
+const ApiHarnessStatusRoute = ApiHarnessStatusRouteImport.update({
+  id: '/api/harness/status',
+  path: '/api/harness/status',
+  getParentRoute: () => rootRouteImport,
+} as any)
 const ApiMobileAuthRoute = ApiMobileAuthRouteImport.update({
   id: '/api/mobile/auth',
   path: '/api/mobile/auth',
@@ -230,6 +242,8 @@ export interface FileRoutesByFullPath {
   '/api/github/webhook': typeof ApiGithubWebhookRoute
   '/api/grok/disconnect': typeof ApiGrokDisconnectRoute
   '/api/grok/status': typeof ApiGrokStatusRoute
+  '/api/harness/keys': typeof ApiHarnessKeysRoute
+  '/api/harness/status': typeof ApiHarnessStatusRoute
   '/api/mobile/auth': typeof ApiMobileAuthRoute
   '/api/projects/from-github': typeof ApiProjectsFromGithubRoute
   '/project/$projectId/pulls': typeof ProjectProjectIdPullsRoute
@@ -263,6 +277,8 @@ export interface FileRoutesByTo {
   '/api/github/webhook': typeof ApiGithubWebhookRoute
   '/api/grok/disconnect': typeof ApiGrokDisconnectRoute
   '/api/grok/status': typeof ApiGrokStatusRoute
+  '/api/harness/keys': typeof ApiHarnessKeysRoute
+  '/api/harness/status': typeof ApiHarnessStatusRoute
   '/api/mobile/auth': typeof ApiMobileAuthRoute
   '/api/projects/from-github': typeof ApiProjectsFromGithubRoute
   '/project/$projectId/pulls': typeof ProjectProjectIdPullsRoute
@@ -298,6 +314,8 @@ export interface FileRoutesById {
   '/api/github/webhook': typeof ApiGithubWebhookRoute
   '/api/grok/disconnect': typeof ApiGrokDisconnectRoute
   '/api/grok/status': typeof ApiGrokStatusRoute
+  '/api/harness/keys': typeof ApiHarnessKeysRoute
+  '/api/harness/status': typeof ApiHarnessStatusRoute
   '/api/mobile/auth': typeof ApiMobileAuthRoute
   '/api/projects/from-github': typeof ApiProjectsFromGithubRoute
   '/project/$projectId/pulls': typeof ProjectProjectIdPullsRoute
@@ -334,6 +352,8 @@ export interface FileRouteTypes {
     | '/api/github/webhook'
     | '/api/grok/disconnect'
     | '/api/grok/status'
+    | '/api/harness/keys'
+    | '/api/harness/status'
     | '/api/mobile/auth'
     | '/api/projects/from-github'
     | '/project/$projectId/pulls'
@@ -367,6 +387,8 @@ export interface FileRouteTypes {
     | '/api/github/webhook'
     | '/api/grok/disconnect'
     | '/api/grok/status'
+    | '/api/harness/keys'
+    | '/api/harness/status'
     | '/api/mobile/auth'
     | '/api/projects/from-github'
     | '/project/$projectId/pulls'
@@ -401,6 +423,8 @@ export interface FileRouteTypes {
     | '/api/github/webhook'
     | '/api/grok/disconnect'
     | '/api/grok/status'
+    | '/api/harness/keys'
+    | '/api/harness/status'
     | '/api/mobile/auth'
     | '/api/projects/from-github'
     | '/project/$projectId/pulls'
@@ -435,6 +459,8 @@ export interface RootRouteChildren {
   ApiGithubWebhookRoute: typeof ApiGithubWebhookRoute
   ApiGrokDisconnectRoute: typeof ApiGrokDisconnectRoute
   ApiGrokStatusRoute: typeof ApiGrokStatusRoute
+  ApiHarnessKeysRoute: typeof ApiHarnessKeysRoute
+  ApiHarnessStatusRoute: typeof ApiHarnessStatusRoute
   ApiMobileAuthRoute: typeof ApiMobileAuthRoute
   ApiProjectsFromGithubRoute: typeof ApiProjectsFromGithubRoute
   ApiGrokDevicePollRoute: typeof ApiGrokDevicePollRoute
@@ -569,6 +595,20 @@ declare module '@tanstack/react-router' {
       path: '/api/grok/status'
       fullPath: '/api/grok/status'
       preLoaderRoute: typeof ApiGrokStatusRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    '/api/harness/keys': {
+      id: '/api/harness/keys'
+      path: '/api/harness/keys'
+      fullPath: '/api/harness/keys'
+      preLoaderRoute: typeof ApiHarnessKeysRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    '/api/harness/status': {
+      id: '/api/harness/status'
+      path: '/api/harness/status'
+      fullPath: '/api/harness/status'
+      preLoaderRoute: typeof ApiHarnessStatusRouteImport
       parentRoute: typeof rootRouteImport
     }
     '/api/mobile/auth': {
@@ -789,6 +829,8 @@ const rootRouteChildren: RootRouteChildren = {
   ApiGithubWebhookRoute: ApiGithubWebhookRoute,
   ApiGrokDisconnectRoute: ApiGrokDisconnectRoute,
   ApiGrokStatusRoute: ApiGrokStatusRoute,
+  ApiHarnessKeysRoute: ApiHarnessKeysRoute,
+  ApiHarnessStatusRoute: ApiHarnessStatusRoute,
   ApiMobileAuthRoute: ApiMobileAuthRoute,
   ApiProjectsFromGithubRoute: ApiProjectsFromGithubRoute,
   ApiGrokDevicePollRoute: ApiGrokDevicePollRoute,
