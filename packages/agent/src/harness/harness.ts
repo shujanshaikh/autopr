@@ -67,21 +67,39 @@ const failureDelay = (failures: number) => Duration.min(Duration.millis(500 * 2 
 export function harnessEvents(sandboxId: string, promptId: string): Stream.Stream<HarnessLine, SandboxError, BoatApi> {
   return Stream.suspend(() => {
     let failures = 0;
-    const connection = Stream.unwrap(BoatApi.use((api) =>
-      Effect.succeed(api.lines("/sandboxes/{sandboxId}/events/stream", { sandboxId, query: { promptId } })))).pipe(
-      Stream.map(parseHarnessLine),
-      Stream.filter((line): line is HarnessLine => line !== undefined),
-      Stream.mapEffect((line) => line.type === "error"
-        ? Effect.fail(new SandboxError({ sandboxId, reason: new SandboxProviderFailure({ message: line.message }) }))
-        : Effect.succeed(line)),
-      Stream.catch((error) => {
-        failures += 1;
-        return failures >= MAX_STREAM_FAILURES
-          ? Stream.fail(error)
-          : Stream.drain(Stream.fromEffect(Effect.sleep(failureDelay(failures))));
-      }),
-      Stream.concat(Stream.drain(Stream.fromEffect(Effect.sleep(RECONNECT_DELAY)))),
-    );
+    const failed = (error: SandboxError) => {
+      failures += 1;
+      return failures >= MAX_STREAM_FAILURES
+        ? Stream.fail(error)
+        : Stream.drain(Stream.fromEffect(Effect.sleep(failureDelay(failures))));
+    };
+    const connection = Stream.suspend(() => {
+      let received = false;
+      let errored = false;
+      return Stream.unwrap(BoatApi.use((api) =>
+        Effect.succeed(api.lines("/sandboxes/{sandboxId}/events/stream", { sandboxId, query: { promptId } })))).pipe(
+        Stream.map(parseHarnessLine),
+        Stream.filter((line): line is HarnessLine => line !== undefined),
+        Stream.mapEffect((line) => line.type === "error"
+          ? Effect.fail(new SandboxError({ sandboxId, reason: new SandboxProviderFailure({ message: line.message }) }))
+          : Effect.succeed(line)),
+        Stream.tap(() => Effect.sync(() => {
+          received = true;
+        })),
+        Stream.catch((error) => {
+          errored = true;
+          return failed(error);
+        }),
+        Stream.concat(Stream.suspend(() => {
+          if (errored) return Stream.empty;
+          if (received) return Stream.drain(Stream.fromEffect(Effect.sleep(RECONNECT_DELAY)));
+          return failed(new SandboxError({
+            sandboxId,
+            reason: new SandboxProviderFailure({ message: "Boat's event stream kept closing without sending any events." }),
+          }));
+        })),
+      );
+    });
     return connection.pipe(
       Stream.forever,
       Stream.takeUntil((line) => line.type === "done"),

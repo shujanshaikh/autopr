@@ -45,4 +45,15 @@ describe("harnessEvents", () => {
       expect(api.connections()).toBe(2);
     }).pipe(Effect.provide(api.layer));
   });
+
+  it.effect("gives up on a stream that keeps closing without sending anything", () => {
+    const api = boat(() => Stream.empty);
+    return Effect.gen(function* () {
+      const fiber = yield* Effect.forkChild(Effect.flip(Stream.runDrain(harnessEvents("sandbox-1", "prompt-1"))));
+      for (let tick = 0; tick < 60; tick += 1) yield* TestClock.adjust("10 seconds");
+      const error = yield* Fiber.join(fiber);
+      expect(error.message).toContain("kept closing without sending any events");
+      expect(api.connections()).toBe(30);
+    }).pipe(Effect.provide(api.layer));
+  });
 });

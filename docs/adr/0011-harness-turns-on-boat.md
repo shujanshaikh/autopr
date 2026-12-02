@@ -39,6 +39,22 @@ Autopr ran its own model loop: AI SDK `streamText` over ChatGPT Codex and SuperG
 - Fields stored documents still carry (`demoEnabled`, `computerUseEnabled`, `autoModel`, `planningModel`, `triggerSession*`, `currentRunTransport`, `agentSessionPersistenceTokenHashes`, `recordingArtifacts` rows) stay optional in the schema; nothing writes them.
 - Run metrics keep their shape, but Boat reports no token counts, so `inputTokens` and `outputTokens` are 0 and the scorecard shows tokens per call as unknown; file reads, edits, and tool errors are counted from the mapped parts (`apps/web/src/lib/harness-metrics.ts`).
 
+### 8. Boat stays the runner until a trigger says otherwise
+- A three-model review compared Boat's integrated agents with our own runner in the VM. That runner would use the official Claude Agent SDK and `codex app-server`, as T3 Code does. All three reviewers chose to keep Boat and switch a provider only on evidence. The deciding fact is that only a running Boat agent prompt pushes back a sandbox's auto-stop deadline. Detached commands and services do not ([auto-stop](https://docs.boat.dev/long-running-tasks/auto-stop)). An own runner would therefore need its own VM-lifetime management to keep "the turn outlives the worker", plus a sweep for VMs left running.
+- Switch one provider to an own runner when any of these happens:
+  - that provider's turns through Boat lose or duplicate output, or lose tool detail, in ways the event fold cannot fix;
+  - a Boat harness update breaks the mapping even with pinned versions;
+  - real token and cost reporting becomes a requirement;
+  - a vendor feature Boat does not pass through becomes necessary.
+- The smallest such runner:
+  - a pinned, bundled Node file in the setup snapshot, started as a detached command per turn with the keys in that command's environment;
+  - monotonic NDJSON read by byte offset;
+  - interrupt and steer as short commands;
+  - the same `/api/mcp` registration;
+  - a bounded TTL extension during the turn.
+- From T3 copy only the SDK message mapping and the app-server framing. Leave approvals, plan mode and history import.
+- The worker reaches Boat only through `promptHarness`, `harnessEvents`, `harnessPromptStatus` and `interruptHarness`. A second runner replaces those four functions and nothing else.
+
 ## Consequences
 
 - Autopr no longer maintains a model loop or provider transports; harness upgrades arrive through Boat.
