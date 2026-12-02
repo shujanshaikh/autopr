@@ -115,7 +115,7 @@ vi.mock("#/components/ai-elements/prompt-input", () => {
       />
     ),
     usePromptInputText: () => ({ value: "", setInput: mocks.textSetInput, clear: () => {} }),
-    PromptInputSubmit: ({ onStop }: { onStop: () => void }) => <button onClick={onStop}>Stop</button>,
+    PromptInputSubmit: ({ onStop, status }: { onStop: () => void; status: string }) => <button onClick={onStop} data-status={status}>Stop</button>,
   };
 });
 
@@ -201,6 +201,14 @@ describe("ThreadChat run timer lifecycle", () => {
     vi.mocked(Date.now).mockReturnValue(30_000);
     await act(async () => fireEvent.click(screen.getByText("Send message")));
     expectRunStart(30_000);
+  });
+
+  it("offers Stop while the server still runs the turn after the local stream ended", () => {
+    mocks.chat.status = "ready";
+    const { rerender } = render(<ThreadChat {...props} currentRunId="run-a" />);
+    expect(screen.getByText("Stop").dataset.status).toBe("streaming");
+    rerender(<ThreadChat {...props} />);
+    expect(screen.getByText("Stop").dataset.status).toBe("ready");
   });
 
   it("lets a follow-up be sent after a failed send without a reload", async () => {

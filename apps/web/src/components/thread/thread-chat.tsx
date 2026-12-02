@@ -570,6 +570,7 @@ function ThreadChatPromptInput({
   busy,
   status,
   runActive,
+  serverStreaming,
   pilotStart,
   modelConnectionIssue,
   diffPromptContexts,
@@ -585,6 +586,7 @@ function ThreadChatPromptInput({
   busy: boolean;
   status: ChatStatus;
   runActive: boolean;
+  serverStreaming: boolean;
   pilotStart: boolean;
   modelConnectionIssue?: ModelConnectionIssue;
   diffPromptContexts: DiffPromptContext[];
@@ -642,9 +644,9 @@ function ThreadChatPromptInput({
         </PromptInputTools>
         <PromptInputSubmit
           className="size-8 shrink-0 rounded-[10px]"
-          disabled={disabled && !busy}
+          disabled={disabled && !busy && !serverStreaming}
           onStop={onStop}
-          status={status === "error" ? "ready" : status}
+          status={serverStreaming && (status === "ready" || status === "error") ? "streaming" : status === "error" ? "ready" : status}
         />
       </PromptInputFooter>
     </PromptInput>
@@ -695,6 +697,7 @@ function ThreadChatComposerDock({
   busy,
   ready,
   runActive,
+  serverStreaming,
   disabled,
   actionsDisabled,
   composerGitStatusQuery,
@@ -719,6 +722,7 @@ function ThreadChatComposerDock({
   busy: boolean;
   ready: boolean;
   runActive: boolean;
+  serverStreaming: boolean;
   disabled: boolean;
   actionsDisabled: boolean;
   composerGitStatusQuery: ThreadGitStatusQuery;
@@ -781,6 +785,7 @@ function ThreadChatComposerDock({
             busy={busy}
             status={status}
             runActive={runActive}
+            serverStreaming={serverStreaming}
             pilotStart={pilotStart}
             modelConnectionIssue={modelConnectionIssue}
             diffPromptContexts={diffPromptContexts}
@@ -979,6 +984,7 @@ function ThreadChatRuntime({
           busy={busy}
           ready={ready}
           runActive={runActive}
+          serverStreaming={serverStreaming}
           disabled={disabled}
           actionsDisabled={actionsDisabled}
           composerGitStatusQuery={composerGitStatusQuery}
