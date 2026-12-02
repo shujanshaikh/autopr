@@ -1,7 +1,5 @@
 import { Effect, Option, Predicate, Schema } from "effect";
 
-import type { DemoRecordingMetadata } from "./agent-contract";
-
 const StoredNumber = Schema.optionalKey(Schema.Finite).pipe(Schema.catchDecoding(() => Effect.succeedNone));
 
 const StoredTokenCost = Schema.Struct({
@@ -182,40 +180,4 @@ export function formatRunDuration(totalSeconds: number) {
   }
 
   return `${minutes}m ${remainingSeconds}s`;
-}
-
-function cleanRecordingText(value: string | undefined): string | undefined {
-  const text = value?.replace(/\s+/g, " ").trim();
-  return text ? text : undefined;
-}
-
-function titleFromRecordingFileName(fileName: string | undefined): string | undefined {
-  const baseName = fileName?.split(/[\\/]/).pop()?.replace(/\.[^.]+$/, "") ?? "";
-  const words = baseName.replace(/[_-]+/g, " ").replace(/\s+/g, " ").trim();
-
-  if (!words || /^[a-f0-9]{8,}$/i.test(words.replace(/\s+/g, ""))) {
-    return undefined;
-  }
-
-  return words.replace(/\b([a-z])/g, (letter) => letter.toUpperCase());
-}
-
-export function recordingDisplayTitle(recording: Pick<DemoRecordingMetadata, "title" | "fileName">) {
-  return (
-    cleanRecordingText(recording.title) ??
-    titleFromRecordingFileName(recording.fileName) ??
-    "Demo Walkthrough"
-  );
-}
-
-export function formatRecordingDuration(seconds: number) {
-  const roundedSeconds = Math.max(1, Math.round(seconds));
-  const minutes = Math.floor(roundedSeconds / 60);
-  const remainingSeconds = roundedSeconds % 60;
-
-  if (minutes === 0) {
-    return `${remainingSeconds}s`;
-  }
-
-  return `${minutes}:${String(remainingSeconds).padStart(2, "0")}`;
 }

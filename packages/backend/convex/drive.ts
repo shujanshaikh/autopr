@@ -19,7 +19,6 @@ import {
 import {
   hashAgentPersistenceToken,
   requireAgentPersistenceGrant,
-  requireAgentSessionPersistenceGrant,
 } from "./lib/agentPersistence";
 import { findOwnedProject, findOwnedThread, requireUserId } from "./lib/auth";
 import { pilotDriveOwner, findPilot } from "./lib/pilot";
@@ -54,7 +53,7 @@ const scopeValidator = v.union(...DRIVE_SCOPES.map((scope) => v.literal(scope)))
 const agentGrantArgs = {
   threadId: v.string(),
   persistenceToken: v.string(),
-  assistantMessageId: v.optional(v.string()),
+  assistantMessageId: v.string(),
 };
 const upsertValidator = v.object({
   drive: v.string(),
@@ -142,7 +141,7 @@ async function discardStaged(ctx: ActionCtx, keys: string[]) {
   await Promise.all(orphaned.map((key) => r2.deleteObject(r2ActionCtx(ctx), key)));
 }
 
-async function agentGrant(ctx: ActionCtx, args: { threadId: string; persistenceToken: string; assistantMessageId?: string }): Promise<AgentGrant> {
+async function agentGrant(ctx: ActionCtx, args: { threadId: string; persistenceToken: string; assistantMessageId: string }): Promise<AgentGrant> {
   return await ctx.runQuery(internal.drive.agentGrantInternal, {
     threadId: args.threadId,
     tokenHash: await hashAgentPersistenceToken(args.persistenceToken),
@@ -483,11 +482,9 @@ export const commitInternal = internalMutation({
 });
 
 export const agentGrantInternal = internalQuery({
-  args: { threadId: v.string(), tokenHash: v.string(), assistantMessageId: v.optional(v.string()) },
+  args: { threadId: v.string(), tokenHash: v.string(), assistantMessageId: v.string() },
   handler: async (ctx, args): Promise<AgentGrant> => {
-    const { thread } = args.assistantMessageId
-      ? await requireAgentPersistenceGrant(ctx, { ...args, assistantMessageId: args.assistantMessageId })
-      : await requireAgentSessionPersistenceGrant(ctx, args);
+    const { thread } = await requireAgentPersistenceGrant(ctx, args);
     const pilot = await pilotDriveOwner(ctx, thread);
     return {
       authorId: thread.authorId,

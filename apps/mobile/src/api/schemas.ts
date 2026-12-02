@@ -156,6 +156,4 @@ export const GitActionResult = Schema.Struct({
 });
 export type GitActionResult = typeof GitActionResult.Type;
 
-export const PreparedRecording = Schema.Struct({ url: lenient(Schema.String), error: lenient(Schema.String) });
-
 export const GeneratedTitle = Schema.Struct({ title: lenient(Schema.String) });

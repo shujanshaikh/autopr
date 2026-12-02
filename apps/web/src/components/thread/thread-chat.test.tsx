@@ -1,7 +1,6 @@
 // @vitest-environment jsdom
 
 import { act, cleanup, fireEvent, render, screen } from "@testing-library/react";
-import type { ChatTransportEvent, useTriggerChatTransport } from "@trigger.dev/sdk/chat/react";
 import type { Doc } from "@autopr/backend/convex/_generated/dataModel";
 import type { ChatStatus, UIMessage } from "ai";
 import type { ComponentProps, FormEvent, KeyboardEvent, PropsWithChildren } from "react";
@@ -20,9 +19,7 @@ const mocks = vi.hoisted(() => ({
     stop: vi.fn(),
     clearError: vi.fn(),
   },
-  sessionOptions: vi.fn<(options: Parameters<typeof useTriggerChatTransport>[0]) => void>(),
   taskOptions: vi.fn<(options: ConstructorParameters<typeof TriggerChatTransport>[0]) => void>(),
-  sessionTransport: { stopGeneration: vi.fn().mockResolvedValue(undefined) },
   getAccessToken: vi.fn().mockResolvedValue("test-token"),
   mutation: vi.fn(),
   composerText: "Follow up",
@@ -42,12 +39,6 @@ const mocks = vi.hoisted(() => ({
 }));
 
 vi.mock("@ai-sdk/react", () => ({ useChat: () => mocks.chat }));
-vi.mock("@trigger.dev/sdk/chat/react", () => ({
-  useTriggerChatTransport: (options: Parameters<typeof useTriggerChatTransport>[0]) => {
-    mocks.sessionOptions(options);
-    return mocks.sessionTransport;
-  },
-}));
 vi.mock("#/lib/trigger-chat-transport", () => ({
   TriggerChatTransport: class {
     constructor(options: ConstructorParameters<typeof TriggerChatTransport>[0]) {
@@ -137,15 +128,10 @@ const props = {
   initialMessages: [],
   disabled: false,
   diffPanelOpen: false,
-  demoRecordingExperimentEnabled: false,
   gitStatusEnabled: false,
   onDiffPanelOpenChange: () => {},
   onDiffCountChange: () => {},
 } satisfies ComponentProps<typeof ThreadChat>;
-
-function emitSessionEvent(event: ChatTransportEvent) {
-  act(() => mocks.sessionOptions.mock.lastCall?.[0].onEvent?.(event));
-}
 
 function expectRunStart(timestamp: number | "idle") {
   expect(screen.getByTestId("run-start").textContent).toBe(String(timestamp));
@@ -165,7 +151,7 @@ beforeEach(() => {
     addEventListener: () => {},
     removeEventListener: () => {},
   }));
-  vi.stubGlobal("fetch", vi.fn().mockResolvedValue(Response.json({ publicAccessToken: "session-token" })));
+  vi.stubGlobal("fetch", vi.fn().mockResolvedValue(new Response(null)));
 });
 
 afterEach(() => {
@@ -216,28 +202,6 @@ describe("ThreadChat run timer lifecycle", () => {
     vi.mocked(Date.now).mockReturnValue(30_000);
     await act(async () => fireEvent.click(screen.getByText("Send message")));
     expectRunStart(30_000);
-  });
-
-  it("resets session turns, preserves reconnects, and clears completion and stop", async () => {
-    mocks.chat.status = "streaming";
-    await act(async () => {
-      render(<ThreadChat {...props} currentRunId="session-run" thread={{ currentRunTransport: "session", isLive: true } as Doc<"threads">} />);
-    });
-    emitSessionEvent({ type: "message-sent", chatId: props.threadId, source: "submit-message", timestamp: 12_000, durationMs: 0 });
-    expectRunStart(12_000);
-    emitSessionEvent({ type: "message-sent", chatId: props.threadId, source: "regenerate-message", timestamp: 30_000, durationMs: 0 });
-    expectRunStart(30_000);
-    emitSessionEvent({ type: "stream-connected", chatId: props.threadId, timestamp: 35_000, resumed: true });
-    emitSessionEvent({ type: "first-chunk", chatId: props.threadId, timestamp: 36_000 });
-    expectRunStart(30_000);
-    emitSessionEvent({ type: "turn-completed", chatId: props.threadId, timestamp: 40_000 });
-    expectRunStart("idle");
-
-    emitSessionEvent({ type: "message-sent", chatId: props.threadId, source: "submit-message", timestamp: 50_000, durationMs: 0 });
-    expectRunStart(50_000);
-    fireEvent.click(screen.getByText("Stop"));
-    expectRunStart("idle");
-    expect(mocks.sessionTransport.stopGeneration).toHaveBeenCalledWith(props.threadId);
   });
 
   it("lets a follow-up be sent after a failed send without a reload", async () => {

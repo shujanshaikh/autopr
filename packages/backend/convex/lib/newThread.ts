@@ -5,11 +5,9 @@ import type { MutationCtx } from "../_generated/server";
 import type { PilotState } from "./pilot";
 import { type AgentProvider, DEFAULT_PROJECT_SETTINGS, MAX_MODEL_ID_LENGTH, type ReasoningEffort, storedModelSelection } from "./projectSettings";
 import { createThreadFeatureBranch, DEFAULT_THREAD_TITLE, MAX_BRANCH_LENGTH, resolveThreadBaseBranch } from "./threadWorktree";
-import { getUserSettingsForAuthor, projectDemoDefault, requireDemoAllowed } from "./userSettings";
 
 export interface NewThread {
   title?: string;
-  demoEnabled?: boolean;
   baseBranch?: string;
   agentProvider?: AgentProvider;
   agentModel?: string;
@@ -20,10 +18,6 @@ export interface NewThread {
 
 export async function insertNewThread(ctx: MutationCtx, authorId: string, project: Doc<"projects">, args: NewThread) {
   const agentSettings = project.agentSettings ?? DEFAULT_PROJECT_SETTINGS;
-  const demoEnabled = args.demoEnabled
-    ?? projectDemoDefault(agentSettings, await getUserSettingsForAuthor(ctx, authorId));
-  if (demoEnabled) await requireDemoAllowed(ctx, authorId);
-
   const now = Date.now();
   const threadId = crypto.randomUUID();
   const title = args.title?.trim() || DEFAULT_THREAD_TITLE;
@@ -55,7 +49,6 @@ export async function insertNewThread(ctx: MutationCtx, authorId: string, projec
     createdAt: now,
     updatedAt: now,
     isLive: false,
-    demoEnabled,
     workspaceMode: "worktree",
     baseBranch,
     featureBranch: createThreadFeatureBranch(title, threadId),

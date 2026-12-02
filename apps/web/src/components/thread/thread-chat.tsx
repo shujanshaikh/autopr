@@ -1,20 +1,17 @@
-import { threadApi } from "@autopr/shared/web-api";
 import { useChat } from "@ai-sdk/react";
 import { api } from "@autopr/backend/convex/_generated/api";
 import type { Doc } from "@autopr/backend/convex/_generated/dataModel";
 import type { GithubPullRequestSummary } from "@autopr/backend/convex/lib/gitStatus";
-import { DropdownMenuCheckboxItem } from "@autopr/ui/components/dropdown-menu";
 import { cn } from "@autopr/ui/lib/utils";
 import { useNavigate } from "@tanstack/react-router";
 import { useMutation } from "convex/react";
 import type { ChatStatus, UIMessage } from "ai";
-import { CircleAlert, GitBranch, Loader2, Sailboat, Split, Video, X } from "lucide-react";
+import { CircleAlert, GitBranch, Loader2, Sailboat, Split, X } from "lucide-react";
 import {
   type Dispatch,
   type ReactNode,
   type SetStateAction,
   useCallback,
-  useEffect,
   useLayoutEffect,
   useMemo,
   useRef,
@@ -22,10 +19,6 @@ import {
 } from "react";
 
 import { FileTypeIcon } from "#/lib/file-type-icon";
-import {
-  shouldUseTriggerSessionTransport,
-  triggerSessionReconnectDelayMs,
-} from "#/lib/trigger-session-reconnect";
 
 import {
   PromptInput,
@@ -52,8 +45,6 @@ import { useSkillPicker } from "#/components/skill-picker";
 import { AgentModelPicker } from "#/components/agent-model-picker";
 import { ThreadDiffPanel } from "#/components/thread/thread-diff-panel";
 import { MarkdownLinkHandlerContext } from "#/components/ai-elements/markdown-components";
-import { activeThreadComputerActivityKey } from "#/components/thread/thread-computer-activity";
-import { ThreadComputerPreview } from "#/components/thread/thread-computer-preview";
 import { ThreadMessages } from "#/components/thread/thread-messages";
 import {
   latestSubAgentActivity,
@@ -62,19 +53,16 @@ import {
 import {
   isExpectedStreamAbort,
   useActiveRun,
-  useAgentSessionTokenRequest,
   useRunTimerSync,
-  useSessionRunRefs,
   useStopGeneration,
   useTaskRunResume,
   useThreadChatTransport,
-  useTriggerSessionReconnect,
-} from "#/components/thread/use-thread-chat-session";
+} from "#/components/thread/use-thread-chat-run";
 import {
   useMergePersistedMessages,
   useThreadTitleGeneration,
 } from "#/components/thread/use-thread-chat-messages";
-import { useDemoRecordingToggle, useThreadModelSelection } from "#/components/thread/use-thread-chat-settings";
+import { useThreadModelSelection } from "#/components/thread/use-thread-chat-settings";
 import { usePullRequestLinkHandler, useThreadChatDiff } from "#/components/thread/use-thread-chat-diff";
 import {
   useDiffPromptContexts,
@@ -114,7 +102,6 @@ type ThreadChatProps = {
   modelConnectionIssue?: ModelConnectionIssue;
   diffPanelOpen: boolean;
   diffDeepLink?: ThreadDiffDeepLink;
-  demoRecordingExperimentEnabled: boolean;
   onDiffPanelOpenChange: (open: boolean) => void;
   onDiffCountChange: (count: number) => void;
   thread?: Doc<"threads"> | null;
@@ -370,110 +357,19 @@ type ThreadChatQueueProps = {
   setQueuedPrompts: Dispatch<SetStateAction<QueuedPrompt[]>>;
 };
 
-function ExistingSessionThreadChat(props: ThreadChatProps & ThreadChatQueueProps) {
-  const agentApi = threadApi(props.projectId, props.threadId, "/agent");
-  const requestAgentSessionToken = useAgentSessionTokenRequest(agentApi);
-  const [publicAccessToken, setPublicAccessToken] = useState<string>();
-  const retryAttemptRef = useRef(0);
-
-  useEffect(() => {
-    let cancelled = false;
-    const controller = new AbortController();
-    let wakeRetry: (() => void) | undefined;
-
-    const waitForRetry = (delay: number) => new Promise<void>((resolve) => {
-      const settle = () => {
-        clearTimeout(retryTimer);
-        controller.signal.removeEventListener("abort", settle);
-        wakeRetry = undefined;
-        resolve();
-      };
-      const retryTimer = setTimeout(settle, delay);
-      wakeRetry = settle;
-      controller.signal.addEventListener("abort", settle);
-    });
-
-    const loadToken = async (): Promise<void> => {
-      try {
-        const token = await requestAgentSessionToken("access-token");
-        if (!cancelled) {
-          retryAttemptRef.current = 0;
-          setPublicAccessToken(token);
-        }
-      } catch (tokenError) {
-        if (cancelled) return;
-        console.error("Failed to hydrate Trigger.dev chat session", tokenError);
-        const delay = triggerSessionReconnectDelayMs(retryAttemptRef.current);
-        retryAttemptRef.current += 1;
-        await waitForRetry(delay);
-        if (!cancelled) await loadToken();
-      }
-    };
-
-    const retryNow = () => wakeRetry?.();
-
-    void loadToken();
-    globalThis.addEventListener?.("online", retryNow);
-
-    return () => {
-      cancelled = true;
-      controller.abort();
-      globalThis.removeEventListener?.("online", retryNow);
-    };
-  }, [requestAgentSessionToken]);
-
-  return (
-    <ThreadChatRuntime
-      key={publicAccessToken ?? "waiting-for-session-token"}
-      {...props}
-      disabled={props.disabled || !publicAccessToken}
-      initialSessionToken={publicAccessToken}
-      resumeSession={Boolean(publicAccessToken)}
-      usingSessionTransport
-    />
-  );
-}
-
 export function ThreadChat(threadChatProps: ThreadChatProps) {
   const [queuedPrompts, setQueuedPrompts] = useState<QueuedPrompt[]>([]);
-  const props = { ...threadChatProps, queuedPrompts, setQueuedPrompts };
-  const usingSessionTransport = shouldUseTriggerSessionTransport({
-    sessionCreatedAt: props.thread?.triggerSessionCreatedAt,
-    currentRunId: props.currentRunId,
-    currentRunTransport: props.thread?.currentRunTransport,
-  });
-
-  if (!usingSessionTransport) {
-    return (
-      <ThreadChatRuntime
-        key="task-transport"
-        {...props}
-        usingSessionTransport={false}
-      />
-    );
-  }
-
-  return <ExistingSessionThreadChat key="session-transport" {...props} />;
+  return <ThreadChatRuntime {...threadChatProps} queuedPrompts={queuedPrompts} setQueuedPrompts={setQueuedPrompts} />;
 }
-type ThreadChatRuntimeProps = ThreadChatProps & ThreadChatQueueProps & {
-  usingSessionTransport: boolean;
-  initialSessionToken?: string;
-  resumeSession?: boolean;
-};
+
+type ThreadChatRuntimeProps = ThreadChatProps & ThreadChatQueueProps;
 
 type ThreadDoc = Doc<"threads"> | null | undefined;
 type ThreadGitStatusQuery = ReturnType<typeof useThreadGitStatus>;
 type ComposerGitStatus = ThreadGitStatusQuery["data"];
 type ModelSelection = ReturnType<typeof useThreadModelSelection>;
-type DemoRecordingToggle = ReturnType<typeof useDemoRecordingToggle>;
 type PromptQueue = ReturnType<typeof usePromptQueue>;
 type SubmitMessage = (message: string | PromptInputMessage) => Promise<void>;
-
-function isServerStreaming(usingSessionTransport: boolean, isLive: boolean | undefined, currentRunId: string | undefined) {
-  return usingSessionTransport
-    ? Boolean(isLive)
-    : Boolean(currentRunId);
-}
 
 function hasPersistedLastAssistantReply(lastReplyPersisted: boolean | undefined, initialMessages: UIMessage[]) {
   const lastPersistedMessage = initialMessages.at(-1);
@@ -608,8 +504,6 @@ function ThreadChatPanel({
 }
 
 function ThreadChatMessagesPane({
-  projectId,
-  threadId,
   sideThread,
   pilotStart,
   messages,
@@ -627,8 +521,6 @@ function ThreadChatMessagesPane({
   onSelectChangedFile,
   openMarkdownLink,
 }: {
-  projectId: string;
-  threadId: string;
   sideThread: boolean;
   pilotStart: boolean;
   messages: UIMessage[];
@@ -646,12 +538,6 @@ function ThreadChatMessagesPane({
   onSelectChangedFile: (file: ThreadChangedFileSummary) => Promise<void>;
   openMarkdownLink: (href: string) => boolean;
 }) {
-  const activeComputerActivityKey = useMemo(
-    () => activeThreadComputerActivityKey(messages, activeAssistantMessageId),
-    [activeAssistantMessageId, messages],
-  );
-  const recordingPlaybackBasePath = threadApi(projectId, threadId);
-
   return (
     <div className="relative min-h-0 min-w-0 flex-1 overflow-hidden">
       <MarkdownLinkHandlerContext value={openMarkdownLink}>
@@ -663,7 +549,6 @@ function ThreadChatMessagesPane({
         awaitingAgentResponse={awaitingAgentResponse}
         activeAssistantMessageId={activeAssistantMessageId}
         activeRunStartedAt={activeRunStartedAt}
-        recordingPlaybackBasePath={recordingPlaybackBasePath}
         onSubmitMessage={onSubmitMessage}
         diffEntries={diffEntries}
         workspaceChangedFiles={composerGitStatus?.hasWorkingTreeChanges
@@ -674,14 +559,6 @@ function ThreadChatMessagesPane({
         emptyState={sideThread ? <SideThreadEmptyState /> : pilotStart ? <></> : undefined}
       />
       </MarkdownLinkHandlerContext>
-      {sideThread ? null : (
-        <ThreadComputerPreview
-          key={threadId}
-          projectId={projectId}
-          threadId={threadId}
-          activityKey={activeComputerActivityKey}
-        />
-      )}
     </div>
   );
 }
@@ -698,8 +575,6 @@ function ThreadChatPromptInput({
   diffPromptContexts,
   onRemoveDiffPromptContext,
   imageUploads,
-  demoRecordingExperimentEnabled,
-  demo,
   model,
   onSubmit,
   onStop,
@@ -715,8 +590,6 @@ function ThreadChatPromptInput({
   diffPromptContexts: DiffPromptContext[];
   onRemoveDiffPromptContext: (id: string) => void;
   imageUploads: PromptImageUploadManager;
-  demoRecordingExperimentEnabled: boolean;
-  demo: DemoRecordingToggle;
   model: ModelSelection;
   onSubmit: PromptQueue["handleComposerSubmit"];
   onStop: () => void;
@@ -752,19 +625,7 @@ function ThreadChatPromptInput({
       </PromptInputBody>
       <PromptInputFooter className="min-w-0 gap-1 px-2.5 pb-2.5">
         <PromptInputTools className="min-w-0 flex-1 gap-1">
-          <PromptAddMenu disabled={disabled}>
-            {demoRecordingExperimentEnabled ? (
-              <DropdownMenuCheckboxItem
-                checked={demo.optimisticDemoEnabled}
-                disabled={demo.demoSaving}
-                onCheckedChange={() => void demo.toggleDemoEnabled()}
-                className="rounded-[var(--radius-md)] py-2 text-sm"
-              >
-                <Video className="size-4 text-muted-foreground" aria-hidden="true" />
-                Record demo
-              </DropdownMenuCheckboxItem>
-            ) : null}
-          </PromptAddMenu>
+          <PromptAddMenu disabled={disabled} />
           <AgentModelPicker
             models={model.modelOptions}
             value={model.selectedModelKey}
@@ -846,8 +707,6 @@ function ThreadChatComposerDock({
   diffPromptContexts,
   removeDiffPromptContext,
   imageUploads,
-  demoRecordingExperimentEnabled,
-  demo,
   model,
 }: {
   projectId: string;
@@ -872,8 +731,6 @@ function ThreadChatComposerDock({
   diffPromptContexts: DiffPromptContext[];
   removeDiffPromptContext: (id: string) => void;
   imageUploads: PromptImageUploadManager;
-  demoRecordingExperimentEnabled: boolean;
-  demo: DemoRecordingToggle;
   model: ModelSelection;
 }) {
   const composerDockRef = useComposerDockHeight();
@@ -929,8 +786,6 @@ function ThreadChatComposerDock({
             diffPromptContexts={diffPromptContexts}
             onRemoveDiffPromptContext={removeDiffPromptContext}
             imageUploads={imageUploads}
-            demoRecordingExperimentEnabled={demoRecordingExperimentEnabled}
-            demo={demo}
             model={model}
             onSubmit={queue.handleComposerSubmit}
             onStop={stopGeneration}
@@ -961,21 +816,16 @@ function ThreadChatRuntime({
   modelConnectionIssue,
   diffPanelOpen,
   diffDeepLink,
-  demoRecordingExperimentEnabled,
   onDiffPanelOpenChange,
   onDiffCountChange,
   thread,
   gitStatusEnabled,
   variant = "main",
-  usingSessionTransport,
-  initialSessionToken,
-  resumeSession = false,
   queuedPrompts,
   setQueuedPrompts,
 }: ThreadChatRuntimeProps) {
   const sideThread = variant === "side";
-  const run = useActiveRun(currentRunId, usingSessionTransport);
-  const session = useSessionRunRefs(thread);
+  const run = useActiveRun(currentRunId);
   const { diffPromptContexts, setDiffPromptContexts, addDiffPromptContext, removeDiffPromptContext } = useDiffPromptContexts();
   const [diffPanelMaximized, setDiffPanelMaximized] = useState(false);
   const { pullRequestLink, openMarkdownLink } = usePullRequestLinkHandler({
@@ -991,28 +841,18 @@ function ThreadChatRuntime({
     enabled: gitStatusEnabled,
   });
   const model = useThreadModelSelection({ threadId, initialProvider, initialModel, initialReasoningEffort });
-  const demo = useDemoRecordingToggle({
-    threadId,
-    demoEnabled: thread?.demoEnabled,
-    demoRecordingExperimentEnabled,
-  });
   const imageUploads = usePromptImageUploadManager();
-  const { transport, sessionTransport, getRunApi } = useThreadChatTransport({
+  const { transport, getRunApi } = useThreadChatTransport({
     projectId,
     threadId,
-    lastEventId: thread?.triggerSessionLastEventId,
-    initialSessionToken,
-    usingSessionTransport,
-    sessionClientData: model.sessionClientData,
+    clientData: model.clientData,
     run,
-    session,
   });
 
   const chat = useChat<UIMessage>({
     id: threadId,
     messages: initialMessages,
     transport,
-    resume: usingSessionTransport && resumeSession,
     experimental_throttle: 50,
     onError: (chatError) => {
       if (!isExpectedStreamAbort(chatError)) {
@@ -1021,7 +861,7 @@ function ThreadChatRuntime({
     },
   });
   const { messages, setMessages, sendMessage, resumeStream, status, error, clearError } = chat;
-  const serverStreaming = isServerStreaming(usingSessionTransport, thread?.isLive, currentRunId);
+  const serverStreaming = Boolean(currentRunId);
   useThreadTitleGeneration({
     projectId,
     threadId,
@@ -1043,21 +883,8 @@ function ThreadChatRuntime({
     onDiffPanelOpenChange,
     onDiffCountChange,
   });
-  useTriggerSessionReconnect({
-    threadId,
-    isLive: thread?.isLive,
-    lastEventId: thread?.triggerSessionLastEventId,
-    usingSessionTransport,
-    resumeSession,
-    status,
-    initialMessages,
-    sessionTransport,
-    chat,
-    session,
-  });
   useTaskRunResume({
     currentRunId,
-    usingSessionTransport,
     status,
     hasPersistedLastAssistantMessage: hasPersistedLastAssistantReply(lastReplyPersisted, initialMessages),
     runningAssistantMessageId: thread?.harnessPrompt?.runId === currentRunId ? thread?.harnessPrompt?.assistantMessageId : undefined,
@@ -1067,16 +894,12 @@ function ThreadChatRuntime({
   });
 
   const { busy, ready } = chatRunState(status, disabled, serverStreaming);
-  useRunTimerSync({ currentRunId, serverStreaming, busy, usingSessionTransport, run });
+  useRunTimerSync({ currentRunId, serverStreaming, busy, run });
   const { stopGeneration, pendingStopRef } = useStopGeneration({
-    threadId,
     busy,
-    usingSessionTransport,
-    sessionTransport,
     getRunApi,
     chat,
     run,
-    session,
   });
   const { sendPrompt, sendingPrompt, submitMessage } = usePromptSender({
     disabled,
@@ -1087,7 +910,6 @@ function ThreadChatRuntime({
     sendMessage,
     startNewRun: run.startNewRun,
     pendingStopRef,
-    pendingDemoSaveRef: demo.pendingDemoSaveRef,
     diffPromptContexts,
     setDiffPromptContexts,
   });
@@ -1129,8 +951,6 @@ function ThreadChatRuntime({
     >
       <ThreadChatPanel sideThread={sideThread} diffPanelOpen={diffPanelOpen} maximized={showMaximizedDiffPanel}>
         <ThreadChatMessagesPane
-          projectId={projectId}
-          threadId={threadId}
           sideThread={sideThread}
           pilotStart={pilotStart}
           messages={messages}
@@ -1171,8 +991,6 @@ function ThreadChatRuntime({
           diffPromptContexts={diffPromptContexts}
           removeDiffPromptContext={removeDiffPromptContext}
           imageUploads={imageUploads}
-          demoRecordingExperimentEnabled={demoRecordingExperimentEnabled}
-          demo={demo}
           model={model}
         />
       </ThreadChatPanel>

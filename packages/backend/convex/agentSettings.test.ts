@@ -3,26 +3,24 @@ import { describe, expect, it } from "vite-plus/test";
 import { DEFAULT_PROJECT_SETTINGS, type ProjectSettings } from "./lib/projectSettings";
 import { fakeDb, handlerOf } from "./lib/fakeDb.test-helper";
 import { updateAgentSettings } from "./projects";
-import { create, createFromGithubPullRequest, setAgentModelSelection, setDemoEnabled } from "./threads";
+import { create, createFromGithubPullRequest, setAgentModelSelection } from "./threads";
 
 const update = handlerOf(updateAgentSettings);
 const createThread = handlerOf(create);
 const createPullRequestThread = handlerOf(createFromGithubPullRequest);
-const setDemo = handlerOf(setDemoEnabled);
 const setModel = handlerOf(setAgentModelSelection);
 
 const settings: ProjectSettings = {
   model: { provider: "codex", modelId: "gpt-5.6-sol", reasoningEffort: "max" },
-  subAgentsEnabled: false, demoEnabled: false,
+  subAgentsEnabled: false,
 };
 
-function context(agentSettings?: ProjectSettings, options: { labs?: boolean; signedInAs?: string } = {}) {
+function context(agentSettings?: ProjectSettings, options: { signedInAs?: string } = {}) {
   const { db, rows } = fakeDb({
     projects: [{
       projectId: "project-1", authorId: "owner",
       repoName: "app", currentBranch: "main", sandboxWorkDir: "/workspace/app", agentSettings,
     }],
-    userSettings: [{ authorId: "owner", demoRecordingExperimentEnabled: options.labs ?? false }],
   });
   const ctx = {
     db,
@@ -50,7 +48,7 @@ describe("project agent settings", () => {
     await createThread(ctx, { projectId: "project-1" });
     expect(threads()[0]).toMatchObject({
       agentProvider: "codex", agentModel: "gpt-5.6-sol", agentReasoningEffort: "max",
-      workspaceMode: "worktree", agentSettings: settings, demoEnabled: false,
+      workspaceMode: "worktree", agentSettings: settings,
     });
     await update(ctx, { projectId: "project-1", settings: DEFAULT_PROJECT_SETTINGS });
     await createThread(ctx, { projectId: "project-1" });
@@ -91,40 +89,13 @@ describe("project agent settings", () => {
     await update(ctx, { projectId: "project-1", settings: null });
     expect(project().agentSettings).toBeUndefined();
     await createThread(ctx, { projectId: "project-1" });
-    expect(threads()[0]).toMatchObject({ workspaceMode: "worktree", demoEnabled: false, agentSettings: DEFAULT_PROJECT_SETTINGS });
+    expect(threads()[0]).toMatchObject({ workspaceMode: "worktree", agentSettings: DEFAULT_PROJECT_SETTINGS });
   });
 
   it("only lets the project owner save defaults", async () => {
     const { ctx, project } = context(undefined, { signedInAs: "someone-else" });
     await expect(update(ctx, { projectId: "project-1", settings })).rejects.toThrow("UNAUTHORIZED");
     expect(project().agentSettings).toBeUndefined();
-  });
-
-  it("rejects recording without Labs access", async () => {
-    const { ctx, project, threads } = context(settings);
-    await expect(update(ctx, { projectId: "project-1", settings: { ...settings, demoEnabled: true } })).rejects.toThrow("DEMO_RECORDING_EXPERIMENT_DISABLED");
-    expect(project().agentSettings).toEqual(settings);
-    const threadId = await createThread(ctx, { projectId: "project-1" });
-    await expect(setDemo(ctx, { threadId, demoEnabled: true })).rejects.toThrow("DEMO_RECORDING_EXPERIMENT_DISABLED");
-    expect(threads()[0]?.demoEnabled).toBe(false);
-  });
-
-  it("records a demo for legacy projects that turned computer use off", async () => {
-    const { ctx, threads } = context({ ...settings, computerUseEnabled: false }, { labs: true });
-    const threadId = await createThread(ctx, { projectId: "project-1" });
-    await setDemo(ctx, { threadId, demoEnabled: true });
-    expect(threads()[0]?.demoEnabled).toBe(true);
-  });
-
-  it("records demos by default only while the author has Labs access", async () => {
-    const recording = { ...settings, demoEnabled: true };
-    const withLabs = context(recording, { labs: true });
-    await createThread(withLabs.ctx, { projectId: "project-1" });
-    expect(withLabs.threads()[0]?.demoEnabled).toBe(true);
-
-    const withoutLabs = context(recording);
-    await createThread(withoutLabs.ctx, { projectId: "project-1" });
-    expect(withoutLabs.threads()[0]?.demoEnabled).toBe(false);
   });
 });
 

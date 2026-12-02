@@ -1,5 +1,3 @@
-import { collectDemoRecordings, type DemoRecordingMetadata } from "@autopr/shared/agent-contract";
-import { recordingDisplayTitle } from "@autopr/shared/assistant-message-metadata";
 import { Predicate } from "effect";
 import { toLegacyToolPart } from "@autopr/shared/sandbox-tool-parts";
 import type { UIMessage } from "ai";
@@ -10,14 +8,6 @@ export type MessagePartView =
   | { kind: "text"; text: string }
   | { kind: "reasoning"; text: string }
   | { kind: "file"; url: string; mediaType: string; filename?: string }
-  | {
-      kind: "recording";
-      id: string;
-      title: string;
-      url?: string;
-      durationSeconds?: number;
-      status?: string;
-    }
   | {
       kind: "tool";
       name: string;
@@ -70,19 +60,6 @@ function readableToolDetails(input: unknown, output: unknown, errorText: unknown
   return value ? value.slice(0, 12_000) : undefined;
 }
 
-type RecordingPart = Extract<MessagePartView, { kind: "recording" }>;
-
-function recordingPart(recording: DemoRecordingMetadata): RecordingPart {
-  return {
-    kind: "recording",
-    id: recording.id,
-    title: recordingDisplayTitle(recording),
-    url: recording.url,
-    durationSeconds: recording.durationSeconds,
-    status: recording.status,
-  };
-}
-
 export function messageParts(parts: UIMessage["parts"]): MessagePartView[] {
   return parts.flatMap((part): MessagePartView[] => {
     const value: Record<string, unknown> & { type: string } = toLegacyToolPart(part);
@@ -117,21 +94,18 @@ export function messageParts(parts: UIMessage["parts"]): MessagePartView[] {
         streaming,
         failed,
       });
-      return [
-        {
-          kind: "tool",
-          name: header.slug,
-          label: header.label,
-          state,
-          summary: errorText ?? header.summary,
-          path: header.path,
-          streaming,
-          explore: header.explore,
-          details: readableToolDetails(value.input, value.output, errorText),
-          failed,
-        },
-        ...collectDemoRecordings(value.output).map(recordingPart),
-      ];
+      return [{
+        kind: "tool",
+        name: header.slug,
+        label: header.label,
+        state,
+        summary: errorText ?? header.summary,
+        path: header.path,
+        streaming,
+        explore: header.explore,
+        details: readableToolDetails(value.input, value.output, errorText),
+        failed,
+      }];
     }
     return [];
   });

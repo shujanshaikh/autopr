@@ -42,7 +42,6 @@ export function SideThreadView({ projectId, threadId }: { projectId: string; thr
       disabled={!modelProviders.connected}
       modelConnectionIssue={modelProviders.issue}
       diffPanelOpen={false}
-      demoRecordingExperimentEnabled={false}
       onDiffPanelOpenChange={ignore}
       onDiffCountChange={ignore}
       thread={thread}

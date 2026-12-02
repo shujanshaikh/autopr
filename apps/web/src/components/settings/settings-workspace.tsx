@@ -10,10 +10,9 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@
 import { Switch } from "@autopr/ui/components/switch";
 import { cn } from "@autopr/ui/lib/utils";
 import { useAuth } from "@workos/authkit-tanstack-react-start/client";
-import { useMutation, useQuery } from "convex/react";
+import { useQuery } from "convex/react";
 import {
   ArrowLeft,
-  FlaskConical,
   HardDrive,
   FolderGit2,
   LogOut,
@@ -44,11 +43,10 @@ import {
 import { SettingsBilling } from "./settings-billing";
 import { SettingsDrive } from "./settings-drive";
 import { SettingsHarnessKeys } from "./settings-harness-keys";
-import { SettingsLabs } from "./settings-labs";
 import { SettingsProjects } from "./settings-projects";
 import { SettingsStats } from "./settings-stats";
 
-export type SettingsTab = "general" | "models" | "drive" | "labs" | "projects" | "billing";
+export type SettingsTab = "general" | "models" | "drive" | "projects" | "billing";
 
 export const DEFAULT_SETTINGS_TAB: SettingsTab = "general";
 
@@ -85,14 +83,6 @@ const SETTINGS_TABS = [
     description: "Instructions, skills, and files every thread in a scope can use, outside Git.",
     keywords: "drive storage files skills instructions agents.md upload history",
     icon: HardDrive,
-  },
-  {
-    id: "labs",
-    label: "Labs",
-    group: "Agents",
-    description: "Try experimental features before they ship.",
-    keywords: "experiments demo recording",
-    icon: FlaskConical,
   },
   {
     id: "projects",
@@ -517,7 +507,6 @@ function SettingsPanel({ activeTab }: { activeTab: SettingsTab }) {
   if (activeTab === "projects") return <ProjectSettings />;
   if (activeTab === "models") return <ModelSettings />;
   if (activeTab === "drive") return <SettingsDrive />;
-  if (activeTab === "labs") return <LabsSettings />;
   return <BillingSettings />;
 }
 
@@ -534,36 +523,6 @@ function ProjectSettings() {
 
 function ModelSettings() {
   return <SettingsHarnessKeys />;
-}
-
-function LabsSettings() {
-  const userSettings = useQuery(api.userSettings.get, {});
-  const setDemoRecordingExperimentEnabled = useMutation(api.userSettings.setDemoRecordingExperimentEnabled);
-  const [saving, setSaving] = useState(false);
-  const [error, setError] = useState<string>();
-
-  const updateDemoRecordingExperimentEnabled = async (enabled: boolean) => {
-    setSaving(true);
-    setError(undefined);
-    try {
-      await setDemoRecordingExperimentEnabled({ enabled });
-    } catch (err) {
-      setError(err instanceof Error ? err.message : "Could not update settings.");
-    } finally {
-      setSaving(false);
-    }
-  };
-
-  return (
-    <section aria-label="Labs settings">
-      <SettingsLabs
-        userSettings={userSettings}
-        saving={saving}
-        error={error}
-        onDemoRecordingExperimentEnabledChange={updateDemoRecordingExperimentEnabled}
-      />
-    </section>
-  );
 }
 
 function BillingSettings() {

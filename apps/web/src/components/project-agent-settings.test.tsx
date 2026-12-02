@@ -9,18 +9,18 @@ vi.mock("#/lib/favorite-models", () => ({ useFavoriteModels: () => ({ favoriteKe
 describe("project settings form", () => {
   afterEach(cleanup);
 
-  it("has no computer use toggle and saves demo recording on its own", async () => {
+  it("has no computer use or demo recording toggles", async () => {
     const onSave = vi.fn().mockResolvedValue(undefined);
-    render(<ProjectAgentSettingsForm settings={DEFAULT_PROJECT_SETTINGS} models={[]} demoAvailable onSave={onSave} />);
+    render(<ProjectAgentSettingsForm settings={DEFAULT_PROJECT_SETTINGS} models={[]} onSave={onSave} />);
     expect(screen.queryByRole("switch", { name: "Computer use" })).toBeNull();
-    fireEvent.click(screen.getByRole("switch", { name: "Demo recording" }));
+    expect(screen.queryByRole("switch", { name: "Demo recording" })).toBeNull();
     fireEvent.click(screen.getByRole("button", { name: "Save settings" }));
-    await waitFor(() => expect(onSave).toHaveBeenCalledWith({ ...DEFAULT_PROJECT_SETTINGS, demoEnabled: true }));
+    await waitFor(() => expect(onSave).toHaveBeenCalledWith(DEFAULT_PROJECT_SETTINGS));
   });
 
   it("keeps edits visible after a failed save and supports resetting inherited defaults", async () => {
     const onSave = vi.fn().mockRejectedValueOnce(new Error("Could not save settings.")).mockResolvedValue(undefined);
-    render(<ProjectAgentSettingsForm settings={DEFAULT_PROJECT_SETTINGS} models={[]} demoAvailable={false} onSave={onSave} />);
+    render(<ProjectAgentSettingsForm settings={DEFAULT_PROJECT_SETTINGS} models={[]} onSave={onSave} />);
     fireEvent.click(screen.getByRole("switch", { name: "Subagents" }));
     fireEvent.click(screen.getByRole("button", { name: "Save settings" }));
     await screen.findByRole("alert");
@@ -39,7 +39,6 @@ describe("project settings form", () => {
       settings={DEFAULT_PROJECT_SETTINGS}
       models={[]}
       scorecards={{ builder: { role: "builder", models: [score], recommended: { provider: "claude-code", modelId: "opus-5-5" } } }}
-      demoAvailable={false}
       onSave={onSave}
     />);
     expect(screen.getByRole("list", { name: "Building model scorecard" }).textContent)

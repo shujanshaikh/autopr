@@ -7,11 +7,9 @@ import { cn } from "@autopr/ui/lib/utils";
 import { useControllableState } from "@radix-ui/react-use-controllable-state";
 import { ChevronRight } from "lucide-react";
 import type { ComponentProps, ReactNode } from "react";
-import { Fragment, isValidElement, useCallback, useEffect, useState } from "react";
+import { Fragment, isValidElement, useCallback } from "react";
 import type { BundledLanguage } from "shiki";
 
-import { collectDemoRecordings, type DemoRecordingMetadata } from "@autopr/shared/agent-contract";
-import { formatRecordingDuration, recordingDisplayTitle } from "@autopr/shared/assistant-message-metadata";
 import {
   bashCommandFromInput,
   bashHeaderLabel,
@@ -27,12 +25,9 @@ import {
   type ToolDiffPayload,
 } from "@autopr/shared/tool-parts";
 
-import { computerContentOutputToContentDetails } from "#/lib/chat-messages";
-import { fetchJson } from "#/lib/fetch-json";
 import { FileTypeIcon, pathParts } from "#/lib/file-type-icon";
 import { Predicate } from "effect";
 import {
-  computerRecordingLabel,
   languageFromPathOrCode,
   PLAIN_TEXT_LANG,
   type ToolPart,
@@ -205,177 +200,6 @@ function ToolDiffView({
   );
 }
 
-const RECORDING_PREPARE_RETRY_LIMIT = 18;
-const RECORDING_PREPARE_RETRY_MIN_MS = 1_500;
-const RECORDING_PREPARE_RETRY_MAX_MS = 7_000;
-
-function appendSearchParams(url: string, params: Record<string, string>) {
-  const hashIndex = url.indexOf("#");
-  const baseUrl = hashIndex === -1 ? url : url.slice(0, hashIndex);
-  const hash = hashIndex === -1 ? "" : url.slice(hashIndex);
-  const separator = baseUrl.includes("?") ? "&" : "?";
-
-  return `${baseUrl}${separator}${new URLSearchParams(params).toString()}${hash}`;
-}
-
-function recordingPrepareDelay(attempt: number) {
-  return Math.min(
-    RECORDING_PREPARE_RETRY_MIN_MS + attempt * 1_000,
-    RECORDING_PREPARE_RETRY_MAX_MS,
-  );
-}
-
-function cleanRecordingText(value: string | undefined): string | undefined {
-  const text = value?.replace(/\s+/g, " ").trim();
-  return text ? text : undefined;
-}
-
-function recordingMetaLine(recording: DemoRecordingMetadata) {
-  const details: string[] = [];
-
-  if (typeof recording.durationSeconds === "number") {
-    details.push(formatRecordingDuration(recording.durationSeconds));
-  }
-
-  if (recording.status && recording.status !== "completed") {
-    details.push(recording.status);
-  }
-
-  return details.length > 0 ? details.join(" - ") : null;
-}
-
-function recordingPlaybackUrl(recording: DemoRecordingMetadata, recordingPlaybackBasePath?: string) {
-  const explicitUrl = cleanRecordingText(recording.url);
-  if (explicitUrl) {
-    return explicitUrl;
-  }
-
-  const recordingId = cleanRecordingText(recording.id);
-  if (!recordingId || !recordingPlaybackBasePath) {
-    return undefined;
-  }
-
-  return appendSearchParams(recordingPlaybackBasePath, {
-    recordingId,
-  });
-}
-
-function DemoRecordingCard({
-  recording,
-  recordingPlaybackBasePath,
-}: {
-  recording: DemoRecordingMetadata;
-  recordingPlaybackBasePath?: string;
-}) {
-  const [prepareAttempt, setPrepareAttempt] = useState(0);
-  const [playbackUrl, setPlaybackUrl] = useState<string | null>(null);
-  const [prepareFailed, setPrepareFailed] = useState(false);
-  const title = recordingDisplayTitle(recording);
-  const metaLine = recordingMetaLine(recording);
-  const previewEndpoint = recordingPlaybackUrl(recording, recordingPlaybackBasePath);
-
-  useEffect(() => {
-    if (!previewEndpoint) {
-      return;
-    }
-
-    const controller = new AbortController();
-    const waitForRetry = (delay: number) => new Promise<void>((resolve) => {
-      const settle = () => {
-        clearTimeout(retryTimeout);
-        controller.signal.removeEventListener("abort", settle);
-        resolve();
-      };
-      const retryTimeout = setTimeout(settle, delay);
-      controller.signal.addEventListener("abort", settle);
-    });
-
-    const prepareRecording = async () => {
-      for (let attempt = 0; ; attempt += 1) {
-        try {
-          const data = await fetchJson<{ url?: unknown }>(
-            appendSearchParams(previewEndpoint, { prepare: "1" }),
-            { cache: "no-store", credentials: "same-origin", signal: controller.signal },
-          );
-          const nextPlaybackUrl = typeof data.url === "string" ? data.url.trim() : "";
-          if (!nextPlaybackUrl) {
-            throw new Error("Recording is still preparing.");
-          }
-          if (controller.signal.aborted) return;
-          setPlaybackUrl(nextPlaybackUrl);
-          return;
-        } catch {
-          if (controller.signal.aborted) return;
-          if (attempt >= RECORDING_PREPARE_RETRY_LIMIT) {
-            setPrepareFailed(true);
-            return;
-          }
-          await waitForRetry(recordingPrepareDelay(attempt));
-          if (controller.signal.aborted) return;
-        }
-      }
-    };
-
-    void prepareRecording();
-
-    return () => controller.abort();
-  }, [prepareAttempt, previewEndpoint]);
-
-  const retryVideoLoad = useCallback(() => {
-    setPlaybackUrl(null);
-    setPrepareFailed(false);
-    setPrepareAttempt((current) => current + 1);
-  }, []);
-
-  return (
-    <article className="overflow-hidden rounded-md border border-border/60 bg-background">
-      {previewEndpoint ? (
-        <div className="relative aspect-video w-full overflow-hidden bg-black">
-          {playbackUrl ? (
-            <video
-              key={playbackUrl}
-              aria-label={title}
-              className="size-full bg-black object-contain"
-              controls
-              controlsList="nodownload"
-              onError={retryVideoLoad}
-              playsInline
-              preload="auto"
-              src={playbackUrl}
-            />
-          ) : null}
-          <div className="pointer-events-none absolute left-3 right-3 top-3 z-10">
-            <h4 className="w-fit max-w-full truncate rounded bg-black/55 px-2 py-1 text-[12px] font-medium leading-none text-white/90 backdrop-blur-sm">
-              {title}
-            </h4>
-          </div>
-          {!playbackUrl ? (
-            <span className="sr-only">Preparing recording preview.</span>
-          ) : null}
-          {prepareFailed ? (
-            <button
-              type="button"
-              className="absolute bottom-3 right-3 z-10 rounded bg-black/55 px-2 py-1 font-sans text-[11px] leading-none text-white/75 backdrop-blur-sm transition-colors hover:bg-black/70 hover:text-white focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-white/70"
-              onClick={retryVideoLoad}
-            >
-              Retry preview
-            </button>
-          ) : null}
-        </div>
-      ) : (
-        <div className="px-3 py-2 font-sans text-[12px] leading-relaxed text-muted-foreground">
-          Recording metadata is available, but no playback URL was attached.
-        </div>
-      )}
-      {metaLine ? (
-        <p className="border-t border-border/50 px-3 py-2 font-sans text-[12px] leading-none text-muted-foreground/80">
-          {metaLine}
-        </p>
-      ) : null}
-    </article>
-  );
-}
-
 function ContentDetailsBody({
   slug,
   content,
@@ -384,7 +208,6 @@ function ContentDetailsBody({
   slug: string;
   content: string;
   details: Record<string, unknown>;
-  recordingPlaybackBasePath?: string;
 }) {
   const meta = formatDetailsMetaLine(slug, details);
   const pathLine =
@@ -394,10 +217,6 @@ function ContentDetailsBody({
       ? details.diff
       : null;
   const showMeta = !diffPayload;
-
-  if (slug === "computer") {
-    return null;
-  }
 
   if (slug === "bash") {
     return content.trim().length > 0 ? (
@@ -431,46 +250,6 @@ function ContentDetailsBody({
     </div>
   );
 }
-
-export type ToolRecordingOutputProps = ComponentProps<"div"> & {
-  output: ToolPart["output"];
-  recordingPlaybackBasePath?: string;
-};
-
-export const ToolRecordingOutput = ({
-  className,
-  output,
-  recordingPlaybackBasePath,
-  ...props
-}: ToolRecordingOutputProps) => {
-  const computerContentDetails = computerContentOutputToContentDetails(output);
-  const details = computerContentDetails?.details;
-
-  if (!details) {
-    return null;
-  }
-
-  const demoRecordings = collectDemoRecordings(details);
-
-  if (demoRecordings.length === 0) {
-    return null;
-  }
-
-  return (
-    <section className={cn("mt-1.5 space-y-1.5 font-sans", className)} {...props}>
-      <h3 className="text-[13px] font-medium leading-tight text-muted-foreground">
-        Walkthrough
-      </h3>
-      {demoRecordings.map((recording) => (
-        <DemoRecordingCard
-          key={`${recording.id}:${recordingPlaybackUrl(recording, recordingPlaybackBasePath) ?? ""}`}
-          recording={recording}
-          recordingPlaybackBasePath={recordingPlaybackBasePath}
-        />
-      ))}
-    </section>
-  );
-};
 
 const statusLabel: Record<ToolPart["state"], string> = {
   "approval-requested": "awaiting approval",
@@ -508,11 +287,9 @@ export type ToolHeaderProps = {
   state: ToolPart["state"];
   className?: string;
   input?: unknown;
-  output?: unknown;
 };
 
-function toolHeaderLabel(slug: string, input: unknown, output: unknown, state: ToolPart["state"]) {
-  if (slug === "computer") return computerRecordingLabel(input, output, state);
+function toolHeaderLabel(slug: string, input: unknown) {
   return slug === "bash" ? bashHeaderLabel(input) : displayToolLabel(slug);
 }
 
@@ -533,7 +310,7 @@ function showsFileApprovalStatus(state: ToolPart["state"]) {
     state === "output-denied";
 }
 
-type ToolHeaderVariantProps = Omit<ToolHeaderProps, "input" | "output"> & { streaming: boolean };
+type ToolHeaderVariantProps = Omit<ToolHeaderProps, "input"> & { streaming: boolean };
 
 function BashToolHeader({
   className,
@@ -682,27 +459,13 @@ function FileToolHeader({
 function ToolHeaderLine({
   label,
   summary,
-  recordingHeader,
 }: {
   label: string;
   summary: string;
-  recordingHeader: boolean;
 }) {
   return (
-    <span className={cn(
-      "flex min-w-0 gap-1.5",
-      recordingHeader ? "items-center font-sans" : "items-baseline"
-    )}>
-      {recordingHeader ? (
-        <span
-          className="size-1.5 shrink-0 rounded-full bg-destructive/75"
-          aria-hidden="true"
-        />
-      ) : null}
-      <span className={cn(
-        "shrink-0 font-medium text-muted-foreground",
-        recordingHeader && "text-[12px] text-foreground/75"
-      )}>
+    <span className="flex min-w-0 items-baseline gap-1.5">
+      <span className="shrink-0 font-medium text-muted-foreground">
         {label}
       </span>
       {summary ? (
@@ -721,16 +484,12 @@ function GenericToolHeader({
   streaming,
   ...props
 }: ToolHeaderVariantProps & { label: string; summary: string }) {
-  const recordingHeader = slug === "computer";
   const lineText = [label, summary].filter(Boolean).join(" ");
 
   return (
     <CollapsibleTrigger
       className={cn(
-        "flex w-full cursor-pointer items-center gap-2 text-left outline-none focus-visible:ring-1 focus-visible:ring-ring",
-        recordingHeader
-          ? "border-l border-destructive/35 bg-muted/15 px-3 py-2 transition-colors hover:bg-muted/25"
-          : "py-0.5",
+        "flex w-full cursor-pointer items-center gap-2 py-0.5 text-left outline-none focus-visible:ring-1 focus-visible:ring-ring",
         className
       )}
       {...props}
@@ -739,17 +498,14 @@ function GenericToolHeader({
         {streaming ? (
           <Shimmer
             as="span"
-            className={cn(
-              "block max-w-full truncate align-baseline text-[11px]",
-              recordingHeader && "font-sans text-[12px]"
-            )}
+            className="block max-w-full truncate align-baseline text-[11px]"
             duration={2}
             spread={2}
           >
             {lineText || label}
           </Shimmer>
         ) : (
-          <ToolHeaderLine label={label} summary={summary} recordingHeader={recordingHeader} />
+          <ToolHeaderLine label={label} summary={summary} />
         )}
       </span>
       <ToolStatusText state={state} />
@@ -765,7 +521,6 @@ export const ToolHeader = ({
   slug,
   state,
   input,
-  output,
   ...props
 }: ToolHeaderProps) => {
   const streaming = isToolStreamingState(state);
@@ -776,7 +531,7 @@ export const ToolHeader = ({
         className={className}
         slug={slug}
         state={state}
-        label={toolHeaderLabel(slug, input, output, state)}
+        label={toolHeaderLabel(slug, input)}
         streaming={streaming}
         {...props}
       />
@@ -801,7 +556,7 @@ export const ToolHeader = ({
       className={className}
       slug={slug}
       state={state}
-      label={toolHeaderLabel(slug, input, output, state)}
+      label={toolHeaderLabel(slug, input)}
       summary={toolHeaderSummary(slug, input)}
       streaming={streaming}
       {...props}
@@ -1054,7 +809,7 @@ export const ToolInput = ({
       : <EditToolInputPreview className={className} input={input} {...props} />;
   }
 
-  if (slug === "write" || slug === "edit" || slug === "computer") {
+  if (slug === "write" || slug === "edit") {
     return null;
   }
 
@@ -1069,7 +824,6 @@ export type ToolOutputProps = ComponentProps<"div"> & {
   output: ToolPart["output"];
   errorText: ToolPart["errorText"];
   slug: string;
-  recordingPlaybackBasePath?: string;
 };
 
 function toolOutputToneClassName(slug: string, errorText: ToolPart["errorText"]) {
@@ -1081,11 +835,7 @@ function ToolOutputBody({
   output,
   errorText,
   slug,
-  computerContentDetails,
-  recordingPlaybackBasePath,
-}: Pick<ToolOutputProps, "output" | "errorText" | "slug" | "recordingPlaybackBasePath"> & {
-  computerContentDetails: ReturnType<typeof computerContentOutputToContentDetails> | null;
-}) {
+}: Pick<ToolOutputProps, "output" | "errorText" | "slug">) {
   if (errorText) {
     return (
       <div className="max-h-[min(40vh,320px)] overflow-auto whitespace-pre-wrap break-words py-0.5 text-[12px] leading-relaxed text-destructive">
@@ -1096,23 +846,12 @@ function ToolOutputBody({
   if (slug === "bash" && !output) {
     return <div className="font-sans text-[12px] leading-relaxed text-muted-foreground/60">No output</div>;
   }
-  if (computerContentDetails) {
-    return (
-      <ContentDetailsBody
-        slug={slug}
-        content={computerContentDetails.content}
-        details={computerContentDetails.details}
-        recordingPlaybackBasePath={recordingPlaybackBasePath}
-      />
-    );
-  }
   if (isContentDetailsOutput(output)) {
     return (
       <ContentDetailsBody
         slug={slug}
         content={output.content}
         details={output.details}
-        recordingPlaybackBasePath={recordingPlaybackBasePath}
       />
     );
   }
@@ -1145,16 +884,9 @@ export const ToolOutput = ({
   output,
   errorText,
   slug,
-  recordingPlaybackBasePath,
   ...props
 }: ToolOutputProps) => {
   if (!(output || errorText) && slug !== "bash") {
-    return null;
-  }
-
-  const computerContentDetails = slug === "computer" ? computerContentOutputToContentDetails(output) : null;
-
-  if (!errorText && computerContentDetails) {
     return null;
   }
 
@@ -1179,8 +911,6 @@ export const ToolOutput = ({
           output={output}
           errorText={errorText}
           slug={slug}
-          computerContentDetails={computerContentDetails}
-          recordingPlaybackBasePath={recordingPlaybackBasePath}
         />
       </div>
     </div>

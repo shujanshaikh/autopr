@@ -38,7 +38,6 @@ async function context(threadState: Record<string, unknown> = {}) {
     threads: [{
       threadId: "thread-1", projectId: "project-1", authorId: "owner",
       workspaceMode: "worktree", sandboxId: "thread-machine-1", sandboxRuntimeStatus: "stopped",
-      agentSessionPersistenceTokenHashes: [tokenHash],
       ...threadState,
     }],
     messages: [{
@@ -71,18 +70,16 @@ describe("persisted sandbox runtime status around agent runs", () => {
     expect(thread()).toMatchObject({ sandboxRuntimeStatus: "stopped" });
   });
 
-  it("marks the thread machine started once a task or session worker has opened it, never the project", async () => {
-    for (const assistantMessageId of ["assistant-1", undefined]) {
-      const { ctx, tokenHash, project, thread } = await context();
-      await markAwake(ctx, { threadId: "thread-1", tokenHash, assistantMessageId });
-      expect(thread()).toMatchObject({ sandboxRuntimeStatus: "started", sandboxLastActiveAt: expect.any(Number) });
-      expect(project()).toMatchObject({ sandboxRuntimeStatus: "stopped" });
-    }
+  it("marks the thread machine started once the worker has opened it, never the project", async () => {
+    const { ctx, tokenHash, project, thread } = await context();
+    await markAwake(ctx, { threadId: "thread-1", tokenHash, assistantMessageId: "assistant-1" });
+    expect(thread()).toMatchObject({ sandboxRuntimeStatus: "started", sandboxLastActiveAt: expect.any(Number) });
+    expect(project()).toMatchObject({ sandboxRuntimeStatus: "stopped" });
   });
 
   it("rejects a worker without a valid grant", async () => {
     const { ctx, thread } = await context();
-    await expect(markAwake(ctx, { threadId: "thread-1", tokenHash: "wrong" })).rejects.toThrow();
+    await expect(markAwake(ctx, { threadId: "thread-1", tokenHash: "wrong", assistantMessageId: "assistant-1" })).rejects.toThrow();
     expect(thread()).toMatchObject({ sandboxRuntimeStatus: "stopped" });
   });
 });

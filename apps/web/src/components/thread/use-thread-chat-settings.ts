@@ -6,7 +6,7 @@ import {
 } from "@autopr/backend/convex/lib/agentModels";
 import { storedAgentProvider, storedReasoningEffort, type ReasoningEffort } from "@autopr/backend/convex/lib/projectSettings";
 import { useMutation } from "convex/react";
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useState } from "react";
 
 import { useModelProviders } from "#/lib/model-providers";
 import type { AgentChatClientInput } from "#/lib/trigger-agent-contract";
@@ -53,7 +53,7 @@ export function useThreadModelSelection({
     });
   }, [modelOptions, setAgentModelSelection, threadId]);
 
-  const sessionClientData = useMemo<AgentChatClientInput>(
+  const clientData = useMemo<AgentChatClientInput>(
     () => ({
       ...(selectedModel ? { provider: selectedModel.provider, model: selectedModel.modelId } : {}),
       ...(selectedReasoningEffort ? { reasoningEffort: selectedReasoningEffort } : {}),
@@ -79,58 +79,6 @@ export function useThreadModelSelection({
     selectedReasoningEffort,
     setSelectedReasoningEffortChoice,
     handleModelSelectionChange,
-    sessionClientData,
-  };
-}
-
-export function useDemoRecordingToggle({
-  threadId,
-  demoEnabled,
-  demoRecordingExperimentEnabled,
-}: {
-  threadId: string;
-  demoEnabled?: boolean;
-  demoRecordingExperimentEnabled: boolean;
-}) {
-  const [pendingDemoEnabled, setPendingDemoEnabled] = useState<boolean | undefined>();
-  const [demoSaving, setDemoSaving] = useState(false);
-  const pendingDemoSaveRef = useRef<Promise<boolean> | null>(null);
-  const setDemoEnabled = useMutation(api.threads.setDemoEnabled);
-
-  const toggleDemoEnabled = useCallback(async () => {
-    const optimisticDemoEnabled = pendingDemoEnabled ?? Boolean(demoEnabled);
-
-    if (!demoRecordingExperimentEnabled && !optimisticDemoEnabled) {
-      return;
-    }
-
-    const nextDemoEnabled = !optimisticDemoEnabled;
-    setPendingDemoEnabled(nextDemoEnabled);
-    setDemoSaving(true);
-
-    const savePromise = setDemoEnabled({ threadId, demoEnabled: nextDemoEnabled })
-      .then(() => true)
-      .catch((toggleError) => {
-        setPendingDemoEnabled(undefined);
-        console.error("Failed to update demo mode", toggleError);
-        return false;
-      });
-    pendingDemoSaveRef.current = savePromise;
-
-    try {
-      await savePromise;
-    } finally {
-      if (pendingDemoSaveRef.current === savePromise) {
-        pendingDemoSaveRef.current = null;
-      }
-      setDemoSaving(false);
-    }
-  }, [demoRecordingExperimentEnabled, pendingDemoEnabled, setDemoEnabled, demoEnabled, threadId]);
-
-  return {
-    optimisticDemoEnabled: pendingDemoEnabled ?? Boolean(demoEnabled),
-    demoSaving,
-    toggleDemoEnabled,
-    pendingDemoSaveRef,
+    clientData,
   };
 }

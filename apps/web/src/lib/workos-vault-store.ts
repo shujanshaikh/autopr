@@ -1,8 +1,6 @@
 import { Cache, Clock, Duration, Effect, Exit, Option, Schema } from "effect";
 import { Base64Url } from "effect/encoding";
-import { nanoid } from "nanoid";
 
-import { AGENT_GRANT_TTL_MS, type AgentGrantContext } from "#/lib/trigger-agent-contract";
 import { WorkOSClient, WorkOSError, type WorkOSVaultObject } from "#/lib/workos-client";
 
 const VAULT_CONFLICT_ATTEMPTS = 4;
@@ -160,37 +158,3 @@ export const cachedUntilFailure = <A, E, R>(effect: Effect.Effect<A, E, R>) =>
     }),
     (cache) => Cache.get(cache, undefined),
   );
-
-export const AgentGrantContextFields = {
-  userId: Schema.String,
-  taskId: Schema.Literals(["autopr-agent", "autopr-chat-agent"]),
-  contextId: Schema.String,
-};
-
-export function agentGrants<S extends Schema.Codec<unknown, unknown> & { readonly Type: AgentGrantContext }, E>(
-  scope: string,
-  schema: S,
-  options: { label: string; rejected: (message: string) => E },
-) {
-  const store = vaultStore(scope, schema);
-  const reject = (problem: string) =>
-    Effect.fail(options.rejected(`${options.label} credentials ${problem}. Send the message again to start a fresh run.`));
-
-  return {
-    create: Effect.fnUntraced(function* (grant: S["Type"]) {
-      const grantId = nanoid(32);
-      yield* store.set(grantId, grant, AGENT_GRANT_TTL_MS);
-      return grantId;
-    }),
-    revoke: (grantId: string) => store.delete(grantId),
-    take: Effect.fnUntraced(function* (grantId: string, expected: AgentGrantContext) {
-      const grant = yield* store.take(grantId);
-      if (Option.isNone(grant)) return yield* reject("for this run are missing or expired");
-      const { userId, taskId, contextId } = grant.value;
-      if (userId !== expected.userId || taskId !== expected.taskId || contextId !== expected.contextId) {
-        return yield* reject("do not match this agent run");
-      }
-      return grant.value;
-    }),
-  };
-}

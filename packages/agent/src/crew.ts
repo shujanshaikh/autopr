@@ -1,10 +1,7 @@
-import { tool, type ToolSet } from "ai";
 import { Effect, Schema } from "effect";
 
-import type { CrewToolName } from "@autopr/shared/agent-contract";
-import { TrimmedText } from "../internal/schema";
-import { mcpTool, type McpTool } from "../mcp";
-import { toTextModelOutput, truncateToolOutput } from "./format";
+import { TrimmedText } from "./internal/schema";
+import { mcpTool, type McpTool } from "./mcp";
 
 export class CrewError extends Schema.TaggedError<CrewError>()("CrewError", {
   message: Schema.String,
@@ -76,74 +73,6 @@ export interface CrewPort {
   readonly release: CrewAction<CrewReleaseInput>;
   readonly openPullRequest: CrewAction<CrewOpenPullRequestInput>;
 }
-
-const inputSchema = <S extends Schema.Top & { readonly DecodingServices: never; readonly EncodingServices: never }>(schema: S) =>
-  Schema.toStandardSchemaV1(Schema.toStandardJSONSchemaV1(schema));
-
-export const makeCrewTools = Effect.fn("makeCrewTools")(function* (port: CrewPort) {
-  const services = yield* Effect.context<never>();
-
-  const crewTool = <S extends Schema.Top & { readonly DecodingServices: never; readonly EncodingServices: never }>(
-    title: CrewToolName,
-    description: string,
-    schema: S,
-    action: CrewAction<S["Type"]>,
-  ) => tool<S["Type"], { content: string }, Record<string, never>>({
-    title,
-    description,
-    inputSchema: inputSchema(schema),
-    toModelOutput: ({ output }) => toTextModelOutput(output),
-    execute: (input, { abortSignal }) => Effect.runPromiseWith(services)(
-      Effect.map(action(input), (text) => ({ content: truncateToolOutput(text).text })),
-      { signal: abortSignal },
-    ),
-  });
-
-  return {
-    crew_list: crewTool(
-      "crew_list",
-      "List your crew threads with their status, branch, pull request, and checks.",
-      ListInput,
-      port.list,
-    ),
-    crew_start: crewTool(
-      "crew_start",
-      "Start a new crew thread on its own machine and branch with a first message. It works on its own; you get a crew report when it finishes a turn.",
-      StartInput,
-      port.start,
-    ),
-    crew_message: crewTool(
-      "crew_message",
-      "Send a follow-up message to an idle crew thread: feedback, an answer, or the next step. A working thread cannot take a message; wait for its report.",
-      MessageInput,
-      port.message,
-    ),
-    crew_read: crewTool(
-      "crew_read",
-      "Read a crew thread's status and its latest messages.",
-      ReadInput,
-      port.read,
-    ),
-    crew_add: crewTool(
-      "crew_add",
-      "Take an existing thread from your project into your crew.",
-      AddInput,
-      port.add,
-    ),
-    crew_release: crewTool(
-      "crew_release",
-      "Release a crew thread whose work is done, or archive it inside your crew. The thread keeps its history and pull request.",
-      ReleaseInput,
-      port.release,
-    ),
-    crew_open_pr: crewTool(
-      "crew_open_pr",
-      "Commit a crew thread's changes, push its branch, and open its pull request. Pushes new commits when the pull request already exists.",
-      OpenPullRequestInput,
-      port.openPullRequest,
-    ),
-  } satisfies Record<CrewToolName, unknown> as ToolSet;
-});
 
 export function crewMcpTools(port: CrewPort): McpTool[] {
   return [

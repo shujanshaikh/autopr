@@ -1,14 +1,7 @@
 "use node";
 
-import {
-  getRecording,
-  recordingVideoPath,
-  SANDBOX_HOME,
-  Sandboxes,
-  type SandboxError,
-  type SandboxSession,
-} from "@autopr/agent/sandbox";
-import { Context, Duration, Effect, Layer, Option, Schedule, Schema } from "effect";
+import { Sandboxes, type SandboxError } from "@autopr/agent/sandbox";
+import { Context, Effect, Layer, Schema } from "effect";
 
 import { internal } from "../_generated/api";
 import { type ActionContext, runMutation, runQuery } from "./action";
@@ -21,11 +14,6 @@ import {
   selectScreenshots,
 } from "./screenshotArtifacts";
 
-const RECORDING_READY_ATTEMPTS = 10;
-const RECORDING_READY_POLL = Duration.seconds(1);
-const MAX_RECORDING_BYTES = 250 * 1024 * 1024;
-const RECORDING_CONTENT_TYPE = "video/mp4";
-
 type ArtifactKey = { authorId: string; projectId: string; threadId: string; recordingId: string };
 
 export class RecordingUploadError extends Schema.TaggedError<RecordingUploadError>()("RecordingUploadError", {
@@ -37,13 +25,10 @@ const sandboxCall = <A>(evaluate: () => Promise<A>) => Effect.tryPromise({
   catch: (cause) => new RecordingUploadError({ message: errorMessage(cause) }),
 });
 
-const tooLarge = () => new RecordingUploadError({ message: "Recording exceeds the maximum upload size." });
-
 export type RecordingUploadFailure = ClientError | ConvexFailure | SandboxError | R2Error | RecordingUploadError;
 
-function safeFileName(recordingId: string, fileName?: string) {
-  const candidate = fileName?.trim() || `${recordingId}.mp4`;
-  return candidate.replace(/[^a-zA-Z0-9._ -]/g, "_").slice(0, 180) || `${recordingId}.mp4`;
+function safeFileName(fileName: string) {
+  return fileName.trim().replace(/[^a-zA-Z0-9._ -]/g, "_").slice(0, 180) || "screenshot";
 }
 
 function contentDisposition(fileName: string) {
@@ -51,44 +36,11 @@ function contentDisposition(fileName: string) {
   return `inline; filename="${fallback}"; filename*=UTF-8''${encodeURIComponent(fileName)}`;
 }
 
-function recordingObjectKey(authorId: string, threadId: string, recordingId: string) {
-  return [
-    "recordings",
-    safeObjectKeySegment(authorId),
-    safeObjectKeySegment(threadId),
-    `${safeObjectKeySegment(recordingId)}.mp4`,
-  ].join("/");
-}
-
 function screenshotObjectKey(authorId: string, threadId: string, screenshotId: string) {
   return ["screenshots", safeObjectKeySegment(authorId), safeObjectKeySegment(threadId), screenshotId].join("/");
 }
 
-const completedRecording = (session: SandboxSession, recordingId: string) =>
-  getRecording(session, recordingId).pipe(
-    Effect.flatMap((recording) => recording.status === "completed"
-      ? Effect.succeed(recording)
-      : Effect.fail(new RecordingUploadError({ message: "Recording is not ready for playback yet." }))),
-    Effect.retry({ schedule: Schedule.spaced(RECORDING_READY_POLL), times: RECORDING_READY_ATTEMPTS - 1 }),
-  );
-
-const readVideo = Effect.fnUntraced(function* (session: SandboxSession, recordingId: string) {
-  const path = yield* Option.match(recordingVideoPath(recordingId), {
-    onNone: () => Effect.fail(new RecordingUploadError({ message: "Invalid recording ID." })),
-    onSome: Effect.succeed,
-  });
-  const { size } = yield* sandboxCall(() => session.sdk.files.stat(path));
-  if (size > MAX_RECORDING_BYTES) return yield* tooLarge();
-  const bytes = yield* sandboxCall(() => session.sdk.files.read(path, { as: "bytes" }));
-  if (bytes.byteLength > MAX_RECORDING_BYTES) return yield* tooLarge();
-  return { blob: new Blob([bytes as Uint8Array<ArrayBuffer>], { type: RECORDING_CONTENT_TYPE }), sizeBytes: bytes.byteLength };
-});
-
 export class RecordingUploads extends Context.Service<RecordingUploads, {
-  ensureUploaded(
-    authorId: string,
-    recording: { projectId: string; threadId: string; recordingId: string },
-  ): Effect.Effect<{ status: "uploaded"; url: string }, RecordingUploadFailure, ActionContext>;
   uploadScreenshots(
     authorId: string,
     workspace: { projectId: string; threadId: string; worktreePath: string },
@@ -98,8 +50,6 @@ export class RecordingUploads extends Context.Service<RecordingUploads, {
     Layer.effect(RecordingUploads, Effect.gen(function* () {
     const sandboxes = yield* Sandboxes;
     const storage = yield* R2Storage;
-    const uploaded = (r2Key: string) =>
-      storage.url(r2Key).pipe(Effect.map((url) => ({ status: "uploaded" as const, url })));
 
     const storeArtifact = Effect.fnUntraced(function* (
       artifactKey: ArtifactKey,
@@ -158,36 +108,6 @@ export class RecordingUploads extends Context.Service<RecordingUploads, {
       );
     });
 
-    const ensureUploaded = Effect.fn("RecordingUploads.ensureUploaded")(function* (
-      authorId: string,
-      args: { projectId: string; threadId: string; recordingId: string },
-    ) {
-      const recordingKey = { authorId, ...args };
-      const existing = yield* runQuery(internal.recordingArtifacts.getForUploadInternal, recordingKey);
-      if (existing?.status === "uploaded" && existing.r2Key) return yield* uploaded(existing.r2Key);
-      const project = yield* runMutation(internal.projects.touchSandboxForPreviewInternal, {
-        authorId,
-        projectId: args.projectId,
-        threadId: args.threadId,
-      });
-
-      const { sandbox, sdk } = yield* sandboxes.connect({ sandboxId: project.sandboxId });
-      const session: SandboxSession = { sandbox, sdk, workDir: SANDBOX_HOME };
-      const recording = yield* completedRecording(session, args.recordingId);
-      if (typeof recording.sizeBytes === "number" && recording.sizeBytes > MAX_RECORDING_BYTES) {
-        return yield* tooLarge();
-      }
-
-      const r2Key = existing?.r2Key ?? recordingObjectKey(authorId, args.threadId, args.recordingId);
-      return yield* uploaded(yield* storeArtifact(recordingKey, {
-        r2Key,
-        fileName: safeFileName(args.recordingId, recording.fileName),
-        contentType: RECORDING_CONTENT_TYPE,
-        sizeBytes: recording.sizeBytes,
-        durationSeconds: recording.durationSeconds,
-      }, readVideo(session, args.recordingId)));
-    });
-
     const uploadScreenshots = Effect.fn("RecordingUploads.uploadScreenshots")(function* (
       authorId: string,
       args: { projectId: string; threadId: string; worktreePath: string },
@@ -213,7 +133,7 @@ export class RecordingUploads extends Context.Service<RecordingUploads, {
           { authorId, projectId: args.projectId, threadId: args.threadId, recordingId: screenshotRecordingId(screenshotId) },
           {
             r2Key: screenshotObjectKey(authorId, args.threadId, screenshotId),
-            fileName: safeFileName(screenshotId, screenshot.fileName),
+            fileName: safeFileName(screenshot.fileName),
             contentType: screenshot.contentType,
             sizeBytes: bytes.byteLength,
           },
@@ -228,6 +148,6 @@ export class RecordingUploads extends Context.Service<RecordingUploads, {
       return uploads.filter((upload) => upload !== undefined);
     });
 
-    return RecordingUploads.of({ ensureUploaded, uploadScreenshots });
+    return RecordingUploads.of({ uploadScreenshots });
   }));
 }

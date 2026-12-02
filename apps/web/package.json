@@ -19,9 +19,7 @@
     "@ai-sdk/react": "^4.0.188",
     "@autopr/agent": "workspace:*",
     "@autopr/backend": "workspace:*",
-    "@autopr/chatgpt": "workspace:*",
     "@autopr/config": "workspace:*",
-    "@autopr/grok": "workspace:*",
     "@autopr/shared": "workspace:*",
     "@autopr/ui": "workspace:*",
     "@convex-dev/r2": "^0.10.1",
@@ -58,11 +56,9 @@
     "nitro": "3.0.260522-beta",
     "react": "^19.2.0",
     "react-dom": "^19.2.0",
-    "sharp": "^0.35.3",
     "shiki": "^4.0.2",
     "streamdown": "^2.5.0",
-    "tailwindcss": "^4.1.18",
-    "zod": "catalog:"
+    "tailwindcss": "^4.1.18"
   },
   "devDependencies": {
     "@effect/vitest": "catalog:",

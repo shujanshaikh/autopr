@@ -9,7 +9,7 @@ import { AgentConvex } from "#/trigger/convex";
 export interface AgentDriveGrant {
   threadId: string;
   persistenceToken: string;
-  assistantMessageId?: string;
+  assistantMessageId: string;
 }
 
 export interface AgentTurnDrive {
@@ -30,7 +30,7 @@ export const makeAgentTurnDrive = Effect.fn("makeAgentTurnDrive")(function* (gra
   const args = {
     threadId: grant.threadId,
     persistenceToken: grant.persistenceToken,
-    ...(grant.assistantMessageId ? { assistantMessageId: grant.assistantMessageId } : {}),
+    assistantMessageId: grant.assistantMessageId,
   };
 
   const drive: AgentTurnDrive = {

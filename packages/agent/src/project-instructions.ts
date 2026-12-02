@@ -6,9 +6,7 @@ import { type DriveMount, mountScopes } from "./drive";
 import type { SandboxSession } from "./sandbox/handle";
 import { sdkCall } from "./sandbox/sdk-attach";
 import { shellQuote } from "./sandbox/shell";
-import type { ProjectInstructionFile } from "./system-prompt";
 
-const INSTRUCTION_FILENAMES = ["AGENTS.override.md", "AGENTS.md"];
 const MAX_INSTRUCTION_BYTES = 32 * 1024;
 const MISSING_FILE = "-";
 const UNREADABLE_FILE = "!";
@@ -17,6 +15,11 @@ export class ProjectInstructionsError extends Schema.TaggedError<ProjectInstruct
   "ProjectInstructionsError",
   { path: Schema.String, message: Schema.String },
 ) {}
+
+export interface DriveInstruction {
+  readonly path: string;
+  readonly content: string;
+}
 
 type InstructionFile =
   | { readonly status: "missing" }
@@ -70,25 +73,8 @@ export const loadDriveInstructions = Effect.fn("loadDriveInstructions")(function
   const relativePaths = mountScopes(mount).map((scope) =>
     `${driveSandboxDir(mount.root, scope)}/${scope === "pilot" ? pilotFile : DRIVE_INSTRUCTIONS_FILE}`);
   const files = yield* readInstructionFiles(session, relativePaths.map((path) => `${directory}/${path}`));
-  return relativePaths.flatMap((path, index): ProjectInstructionFile[] => {
+  return relativePaths.flatMap((path, index): DriveInstruction[] => {
     const content = instructionContent(files[index]);
     return content ? [{ path, content }] : [];
   });
-});
-
-export const loadProjectInstructions = Effect.fn("loadProjectInstructions")(function* (session: SandboxSession) {
-  const directory = session.workDir.replace(/\/+$/, "");
-  const paths = INSTRUCTION_FILENAMES.map((filename) => `${directory}/${filename}`);
-  const files = yield* readInstructionFiles(session, paths);
-  for (const [index, filename] of INSTRUCTION_FILENAMES.entries()) {
-    const file = files[index];
-    if (file?.status === "unreadable") {
-      return yield* new ProjectInstructionsError({ path: paths[index]!, message: `Could not read ${paths[index]}.` });
-    }
-    const content = instructionContent(file);
-    if (!content) continue;
-
-    return [{ path: filename, content }] satisfies ProjectInstructionFile[];
-  }
-  return [] satisfies ProjectInstructionFile[];
 });

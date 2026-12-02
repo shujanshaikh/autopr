@@ -62,14 +62,13 @@ export const projectSettingsValidator = v.object({
   workspaceMode: v.optional(workspaceModeValidator),
   computerUseEnabled: v.optional(v.boolean()),
   subAgentsEnabled: v.boolean(),
-  demoEnabled: v.boolean(),
+  demoEnabled: v.optional(v.boolean()),
 });
 
 export type ProjectSettings = Infer<typeof projectSettingsValidator>;
 
 export const DEFAULT_PROJECT_SETTINGS: ProjectSettings = {
   subAgentsEnabled: true,
-  demoEnabled: false,
 };
 
 export function storedModelSelection(model: ProjectSettings["model"]) {

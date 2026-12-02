@@ -120,7 +120,6 @@ function useThreadPageQueries(projectId: string, threadId: string) {
   const thread = loadedThread === undefined
     ? sidebarThreads?.find((entry) => entry.threadId === threadId)
     : loadedThread;
-  const userSettings = useQuery(api.userSettings.get, isAuthenticated ? {} : "skip");
   const modelProviders = useModelProviders(isAuthenticated);
 
   return {
@@ -128,7 +127,6 @@ function useThreadPageQueries(projectId: string, threadId: string) {
     project,
     thread,
     sidebarThreads,
-    demoRecordingExperimentEnabled: Boolean(userSettings?.demoRecordingExperimentEnabled),
     modelProviders,
   };
 }
@@ -456,7 +454,7 @@ function ProjectThreadPageContent() {
   const search = Route.useSearch();
   const selection = initialAgentSelection(search);
   const diffDeepLink = useThreadDiffDeepLink(search);
-  const { isAuthenticated, project, thread, sidebarThreads, demoRecordingExperimentEnabled, modelProviders } =
+  const { isAuthenticated, project, thread, sidebarThreads, modelProviders } =
     useThreadPageQueries(projectId, threadId);
   const pilot = usePilotState({ threadId, thread, sidebarThreads, isAuthenticated });
   const messages = useThreadMessages(
@@ -525,7 +523,6 @@ function ProjectThreadPageContent() {
               modelConnectionIssue={modelProviders.issue}
               diffPanelOpen={diffPanel.diffPanelOpen}
               diffDeepLink={diffDeepLink}
-              demoRecordingExperimentEnabled={demoRecordingExperimentEnabled}
               onDiffPanelOpenChange={diffPanel.handleDiffPanelOpenChange}
               onDiffCountChange={diffPanel.handleDiffCountChange}
               thread={thread}

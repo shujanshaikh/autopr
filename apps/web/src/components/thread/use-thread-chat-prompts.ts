@@ -66,7 +66,6 @@ export function usePromptSender({
   sendMessage,
   startNewRun,
   pendingStopRef,
-  pendingDemoSaveRef,
   diffPromptContexts,
   setDiffPromptContexts,
 }: {
@@ -78,7 +77,6 @@ export function usePromptSender({
   sendMessage: UseChatHelpers<UIMessage>["sendMessage"];
   startNewRun: (timestamp: number) => void;
   pendingStopRef: RefObject<Promise<void> | null>;
-  pendingDemoSaveRef: RefObject<Promise<boolean> | null>;
   diffPromptContexts: DiffPromptContext[];
   setDiffPromptContexts: Dispatch<SetStateAction<DiffPromptContext[]>>;
 }) {
@@ -96,11 +94,6 @@ export function usePromptSender({
 
     if (pendingStopRef.current) {
       await pendingStopRef.current;
-    }
-
-    const pendingDemoSave = pendingDemoSaveRef.current;
-    if (pendingDemoSave && !(await pendingDemoSave)) {
-      return "failed";
     }
 
     if (status !== "ready" && status !== "error") {

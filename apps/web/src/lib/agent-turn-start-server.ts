@@ -115,10 +115,7 @@ export const startThreadAgentTurn = Effect.fn("startThreadAgentTurn")(function* 
   const { projectId, threadId } = params;
   const convex = yield* ConvexServer;
 
-  const [{ project, thread }, userSettings] = yield* Effect.all([
-    loadThread(params),
-    convex.query(api.userSettings.get, {}),
-  ], { concurrency: "unbounded" });
+  const { project, thread } = yield* loadThread(params);
 
   if (thread.currentRunId) {
     const currentRunId = thread.currentRunId;
@@ -187,7 +184,6 @@ export const startThreadAgentTurn = Effect.fn("startThreadAgentTurn")(function* 
       options: {
         ...buildThreadRunContext({
           project,
-          userSettings,
           pullRequestCi,
           pilot,
           ...machine,

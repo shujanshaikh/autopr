@@ -10,22 +10,6 @@ import { RecordingUploads } from "./lib/recordingUploads";
 import { screenshotUrl } from "./lib/screenshotArtifacts";
 import { ThreadWorkspaces } from "./lib/threadWorkspaces";
 
-export const ensureUploaded = action({
-  args: {
-    projectId: v.string(),
-    threadId: v.string(),
-    recordingId: v.string(),
-  },
-  returns: v.object({
-    status: v.literal("uploaded"),
-    url: v.string(),
-  }),
-  handler: (ctx, args): Promise<{ status: "uploaded"; url: string }> => runNodeAction(ctx, Effect.gen(function* () {
-    const authorId = yield* currentUserId;
-    return yield* RecordingUploads.use((uploads) => uploads.ensureUploaded(authorId, args));
-  })),
-});
-
 export const uploadScreenshots = action({
   args: {
     projectId: v.string(),

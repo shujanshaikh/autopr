@@ -203,7 +203,6 @@ function composerState({
   hasMessages,
   prompt,
   attachmentCount,
-  demoSaving,
   running,
   canStop,
   stopping,
@@ -216,7 +215,6 @@ function composerState({
   hasMessages: boolean;
   prompt: string;
   attachmentCount: number;
-  demoSaving: boolean;
   running: boolean;
   canStop: boolean;
   stopping: boolean;
@@ -232,7 +230,7 @@ function composerState({
   return {
     canChat,
     placeholder,
-    canSend: hasComposerContent && canChat && !demoSaving && !running,
+    canSend: hasComposerContent && canChat && !running,
     showStop: canStop || stopping,
     reasoningLabel: reasoningEffort ? formatReasoningEffort(reasoningEffort) : "Default",
     onPressReasoning: hasReasoningOptions ? openReasoningMenu : undefined,
@@ -250,8 +248,6 @@ export function ThreadScreen({ navigation, route }: Props) {
   });
   const refetchGit = git.refetch;
   const updateTitle = useMutation(api.threads.updateTitle);
-  const setDemoEnabled = useMutation(api.threads.setDemoEnabled);
-  const userSettings = useQuery(api.userSettings.get, {});
   const latestGitOperation = useQuery(api.threads.getLatestGitOperation, { threadId });
   const uploadImage = useUploadFile(api.imageUploads);
   const convex = useConvex();
@@ -273,7 +269,6 @@ export function ThreadScreen({ navigation, route }: Props) {
   const [renameVisible, setRenameVisible] = useState(false);
   const [renameTitle, setRenameTitle] = useState("");
   const [renameSaving, setRenameSaving] = useState(false);
-  const [demoSaving, setDemoSaving] = useState(false);
   const [awayFromLatest, setAwayFromLatest] = useState(false);
   const listRef = useRef<FlatList>(null);
   const autoSubmitRef = useRef(false);
@@ -364,18 +359,6 @@ export function ThreadScreen({ navigation, route }: Props) {
       ));
     }
   }, []);
-  const toggleDemo = useCallback(async () => {
-    if (!thread || demoSaving) return;
-    setDemoSaving(true);
-    setSendError(null);
-    try {
-      await setDemoEnabled({ threadId, demoEnabled: !thread.demoEnabled });
-    } catch (cause) {
-      setSendError(cause instanceof Error ? cause.message : "Could not update demo recording.");
-    } finally {
-      setDemoSaving(false);
-    }
-  }, [demoSaving, setDemoEnabled, thread, threadId]);
   const renderComposerAttachment = useCallback(
     ({ item }: { item: ComposerAttachment }) => (
       <ComposerAttachmentItem attachment={item} onRemove={removeComposerAttachment} />
@@ -392,10 +375,8 @@ export function ThreadScreen({ navigation, route }: Props) {
       isLast={index === displayMessages.length - 1}
       isLive={agentWorking}
       runStartedAt={activeRunStartedAt}
-      projectId={projectId}
-      threadId={threadId}
     />
-  ), [activeRunStartedAt, agentWorking, displayMessages.length, projectId, threadId]);
+  ), [activeRunStartedAt, agentWorking, displayMessages.length]);
 
   const updateLatestPosition = useCallback((nativeEvent: {
     contentSize: { height: number };
@@ -774,7 +755,6 @@ export function ThreadScreen({ navigation, route }: Props) {
     if (
       (!text && attachedImages.length === 0 && initialFiles.length === 0)
       || running
-      || demoSaving
       || !thread
       || !project
     ) return;
@@ -914,7 +894,6 @@ export function ThreadScreen({ navigation, route }: Props) {
     hasMessages: messages.length > 0,
     prompt,
     attachmentCount: pendingImages.length + handoffFiles.length,
-    demoSaving,
     running,
     canStop,
     stopping,
@@ -1013,8 +992,6 @@ export function ThreadScreen({ navigation, route }: Props) {
         visible={reasoningMenuAnchor !== null}
       />
       <ConversationToolsModal
-        demoAvailable={userSettings?.demoRecordingExperimentEnabled}
-        demoEnabled={thread.demoEnabled}
         onClose={() => setToolsVisible(false)}
         onOpenEnvironment={() => navigation.navigate("Environment", { projectId, title: project?.repoName })}
         onOpenTerminal={() => navigation.navigate("Terminal", { projectId, threadId, title: thread?.title })}
@@ -1023,7 +1000,6 @@ export function ThreadScreen({ navigation, route }: Props) {
           setRenameTitle(thread?.title ?? "");
           setRenameVisible(true);
         })}
-        onToggleDemo={() => void toggleDemo()}
         visible={toolsVisible}
       />
       <RenameConversationModal

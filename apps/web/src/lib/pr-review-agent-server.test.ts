@@ -15,7 +15,6 @@ import { triggerAutopilotForThread, triggerPullRequestReview } from "./autopilot
 import { ConvexServer } from "./convex-server";
 import { GithubApi, GithubApiError, type GithubPullRequestFile } from "./github-api";
 import { GithubAccount, GithubApp } from "./github-oauth-server";
-import { GrokAccounts } from "./grok-auth-runtime-server";
 import { pullRequestReviewOutcome } from "./pr-review-agent";
 import { postPullRequestReview, runPullRequestReview } from "./pr-review-agent-server";
 import { WorkOSClient } from "./workos-client";
@@ -89,7 +88,6 @@ describe("review attempt recovery", () => {
         Layer.mock(WorkOSSession)({}),
         WorkOSClient.layerTest({}),
         Layer.mock(BoatApi)({}),
-        Layer.mock(GrokAccounts)({}),
         Layer.mock(GithubApi)({}),
         Layer.mock(GithubAccount)({}),
         Layer.mock(GithubApp)({}),

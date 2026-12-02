@@ -321,8 +321,13 @@ describe("pilots", () => {
     const tokenHash = await hashAgentPersistenceToken("token");
     const plainId = await startCrew(ctx, { pilotThreadId: pilotId, title: "Released" });
     await handlerOf(removeFromCrew)(ctx, { threadId: plainId });
-    for (const row of rows("threads")) await ctx.db.patch(row._id, { agentSessionPersistenceTokenHashes: [tokenHash] });
-    const grant = (threadId: string) => handlerOf(agentGrantInternal)(ctx as never, { threadId, tokenHash });
+    for (const row of rows("threads")) {
+      await ctx.db.insert("messages", {
+        threadId: row.threadId, projectId: row.projectId, authorId: row.authorId,
+        messageId: `assistant-${row.threadId}`, role: "assistant", agentPersistenceTokenHash: tokenHash,
+      });
+    }
+    const grant = (threadId: string) => handlerOf(agentGrantInternal)(ctx as never, { threadId, tokenHash, assistantMessageId: `assistant-${threadId}` });
 
     expect(await grant(pilotId)).toMatchObject({ pilotThreadId: pilotId, pilotRole: "pilot" });
     expect(await grant(crewId)).toMatchObject({ pilotThreadId: pilotId, pilotRole: "crew" });

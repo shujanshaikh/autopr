@@ -6,8 +6,8 @@ const sourceHref = "https://github.com/shujanshaikh/autoprdev";
 
 const reasons = [
   {
-    title: "Your subscription",
-    copy: "Sign in with ChatGPT or Grok. The agent runs on the plan you already pay for, with no markup on tokens.",
+    title: "Your own key",
+    copy: "Add an Anthropic or OpenAI API key and each thread runs Claude Code or Codex on it, with no markup on tokens.",
   },
   {
     title: "A computer for every thread",
@@ -70,7 +70,7 @@ function Hero() {
           </a>
         </div>
         <ul className="lp-facts">
-          <li>Runs on your ChatGPT or Grok plan</li>
+          <li>Claude Code or Codex, on your API key</li>
           <li>MIT licensed</li>
           <li>Web and mobile</li>
         </ul>

@@ -8,7 +8,6 @@ import { HttpServerRequest } from "effect/http";
 import { startThreadAgentTurn, type ThreadParams } from "#/lib/agent-turn-start-server";
 import { ApiError, runRoute } from "#/lib/api-route-server";
 import { AgentModelRequest } from "#/lib/trigger-agent-contract";
-import { handleAgentChatRequest, isAgentChatRequest } from "#/lib/trigger-agent-chat-server";
 
 const AgentRequest = Schema.Struct({
   ...AgentModelRequest.fields,
@@ -41,18 +40,15 @@ const startAgentRun = Effect.fn("startAgentRun")(function* (params: ThreadParams
   );
 });
 
-const start = Effect.fn("agentRoute")(function* (request: Request, params: ThreadParams) {
+const start = Effect.fn("agentRoute")(function* (params: ThreadParams) {
   const body = yield* HttpServerRequest.HttpServerRequest.use((serverRequest) => serverRequest.json).pipe(
     Effect.orElseSucceed(() => null),
   );
-  if (isAgentChatRequest(request, body)) {
-    return yield* handleAgentChatRequest({ request, body, projectId: params.projectId, threadId: params.threadId });
-  }
   return yield* startAgentRun(params, body);
 });
 
 export const Route = createFileRoute("/api/project/$projectId/thread/$threadId/agent")({
   server: {
-    handlers: { POST: ({ request, params }) => runRoute(request, start(request, params)) },
+    handlers: { POST: ({ request, params }) => runRoute(request, start(params)) },
   },
 });

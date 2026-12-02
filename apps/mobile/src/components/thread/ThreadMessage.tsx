@@ -1,7 +1,6 @@
 import { isAutopilotWakeMetadata } from "@autopr/backend/convex/lib/autopilot";
 import {
   contextTokensFromUsage,
-  formatRecordingDuration,
   formatRunCost,
   formatRunDuration,
   formatTokens,
@@ -16,12 +15,9 @@ import {
   Copy,
   ExternalLink,
   FileText,
-  Play,
-  Video,
 } from "lucide-react-native";
 import { memo, useEffect, useMemo, useState, type ReactNode } from "react";
 import {
-  ActivityIndicator,
   Pressable,
   ScrollView,
   StyleSheet,
@@ -29,10 +25,6 @@ import {
   View,
 } from "react-native";
 
-import { threadApi } from "@autopr/shared/web-api";
-import { PreparedRecording } from "../../api/schemas";
-import { WebApi } from "../../api/WebApi";
-import { useAppRuntime } from "../../runtime";
 import { useAppTheme } from "../../hooks/useAppTheme";
 import { messageParts, type MessagePartView } from "../../lib/messages";
 import type { ThreadDisplayMessage } from "../../lib/threadStreamState";
@@ -557,77 +549,6 @@ function WorkLog({
   );
 }
 
-function RecordingCard({
-  recording,
-  projectId,
-  threadId,
-}: {
-  recording: Extract<MessagePartView, { kind: "recording" }>;
-  projectId: string;
-  threadId: string;
-}) {
-  const theme = useAppTheme();
-  const runtime = useAppRuntime();
-  const [opening, setOpening] = useState(false);
-  const [error, setError] = useState<string>();
-
-  const open = async () => {
-    if (opening) return;
-    setOpening(true);
-    setError(undefined);
-    try {
-      if (recording.url) {
-        if (await openExternalUrl(recording.url)) return;
-        throw new Error("The recording link could not be opened.");
-      }
-      const result = await runtime.runPromise(WebApi.use((api) => api.get(
-        threadApi(projectId, threadId, `?recordingId=${encodeURIComponent(recording.id)}&prepare=1`),
-        PreparedRecording,
-      )));
-      if (!result.url) throw new Error(result.error ?? "The recording is still being prepared. Try again shortly.");
-      if (!(await openExternalUrl(result.url))) {
-        throw new Error("The recording link could not be opened.");
-      }
-    } catch (cause) {
-      setError(cause instanceof Error ? cause.message : "The recording could not be opened.");
-    } finally {
-      setOpening(false);
-    }
-  };
-
-  const duration = recording.durationSeconds === undefined ? null : formatRecordingDuration(recording.durationSeconds);
-
-  return (
-    <Pressable
-      accessibilityRole="button"
-      disabled={opening}
-      onPress={() => void open()}
-      style={({ pressed }) => [
-        styles.recording,
-        {
-          backgroundColor: pressed ? theme.surfaceSoft : theme.surface,
-          borderColor: error ? theme.danger : theme.line,
-        },
-      ]}
-    >
-      <View style={[styles.recordingIcon, { backgroundColor: theme.accentSoft }]}>
-        {opening
-          ? <ActivityIndicator color={theme.accentOn} size="small" />
-          : <Video color={theme.accentOn} size={19} />}
-      </View>
-      <View style={styles.recordingCopy}>
-        <Text numberOfLines={1} style={[styles.recordingTitle, { color: theme.ink }]}>
-          {recording.title}
-        </Text>
-        <Text numberOfLines={2} style={[styles.recordingMeta, { color: error ? theme.danger : theme.muted }]}>
-          {(error ?? [duration, recording.status].filter(Boolean).join(" · ")) || "Screen recording"}
-        </Text>
-      </View>
-      {opening ? null : <Play color={theme.muted} size={17} />}
-    </Pressable>
-  );
-}
-
 function messageContent(
   parts: MessagePartView[],
   metadata: ThreadDisplayMessage["metadata"],
@@ -639,7 +560,6 @@ function messageContent(
     textParts: text,
     images: trustedImageParts(parts),
     files: parts.filter((part) => part.kind === "file" && !part.mediaType.startsWith("image/")),
-    recordings: parts.filter((part) => part.kind === "recording"),
     timestamp: timeLabel(updatedAt ?? createdAt),
     assistantRun: runPresentation(metadata),
     copyText: text.map((part) => part.kind === "text" ? part.text : "").join("\n\n"),
@@ -716,19 +636,15 @@ function AssistantMessage({
   content,
   live,
   runStartedAt,
-  projectId,
-  threadId,
 }: {
   message: ThreadDisplayMessage;
   parts: MessagePartView[];
   content: MessageContent;
   live: boolean;
   runStartedAt?: number;
-  projectId: string;
-  threadId: string;
 }) {
   const theme = useAppTheme();
-  const { textParts, images, files, recordings, timestamp, assistantRun, copyText } = content;
+  const { textParts, images, files, timestamp, assistantRun, copyText } = content;
 
   return (
     <View style={styles.assistantMessage}>
@@ -763,14 +679,6 @@ function AssistantMessage({
           <ExternalLink color={theme.faint} size={14} />
         </Pressable>
       ) : null)}
-      {keyed(recordings, (part) => part.kind === "recording" ? part.id : part.kind).map(({ item: part, key }) => part.kind === "recording" ? (
-        <RecordingCard
-          key={`${message.messageId}:recording:${key}`}
-          recording={part}
-          projectId={projectId}
-          threadId={threadId}
-        />
-      ) : null)}
       {(timestamp || copyText) && !live ? <AssistantMeta copyText={copyText} timestamp={timestamp} /> : null}
     </View>
   );
@@ -781,15 +689,11 @@ function ThreadMessageView({
   isLast,
   isLive,
   runStartedAt,
-  projectId,
-  threadId,
 }: {
   message: ThreadDisplayMessage;
   isLast: boolean;
   isLive: boolean;
   runStartedAt?: number;
-  projectId: string;
-  threadId: string;
 }) {
   const parts = useMemo(() => messageParts(message.parts), [message.parts]);
   const content = useMemo(
@@ -805,9 +709,7 @@ function ThreadMessageView({
       live={isLast && isLive}
       message={message}
       parts={parts}
-      projectId={projectId}
       runStartedAt={runStartedAt}
-      threadId={threadId}
     />
   );
 }
@@ -868,9 +770,4 @@ const styles = StyleSheet.create({
   toolDetails: { borderWidth: 1, borderRadius: 8, padding: 9, marginTop: 5, marginLeft: 19 },
   fileCard: { minHeight: 48, borderRadius: 9, borderWidth: 1, paddingHorizontal: 11, flexDirection: "row", alignItems: "center", gap: 9 },
   fileName: { flex: 1, fontFamily: "DMSans_500Medium", fontSize: 11 },
-  recording: { minHeight: 66, borderRadius: 12, borderWidth: 1, padding: 11, flexDirection: "row", alignItems: "center", gap: 10 },
-  recordingIcon: { width: 40, height: 40, borderRadius: 11, alignItems: "center", justifyContent: "center" },
-  recordingCopy: { flex: 1, minWidth: 0 },
-  recordingTitle: { fontFamily: "DMSans_500Medium", fontSize: 12 },
-  recordingMeta: { fontFamily: "DMSans_400Regular", fontSize: 10, lineHeight: 15, marginTop: 4 },
 });

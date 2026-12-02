@@ -32,7 +32,7 @@ async function context(threads: Array<Record<string, unknown>> = [machineThread]
   const tokenHash = await hashAgentPersistenceToken("token");
   const { db, rows } = fakeDb({
     projects: [{ ...project, sandboxRuntimeStatus: "stopped" }],
-    threads: threads.map((thread) => ({ ...thread, agentSessionPersistenceTokenHashes: [tokenHash] })),
+    threads,
     messages: [{
       threadId: "thread-1", projectId: "project-1", authorId: "owner", messageId: "assistant-1",
       role: "assistant", agentPersistenceTokenHash: tokenHash,
@@ -123,7 +123,7 @@ describe("thread machine state", () => {
     await handlerOf(updateSandboxRuntimeStatusInternal)(ctx, {
       authorId: "owner", projectId: "project-1", threadId: "thread-1", sandboxRuntimeStatus: "stopped",
     });
-    await handlerOf(markSandboxAwakeFromAgentInternal)(ctx, { threadId: "thread-1", tokenHash });
+    await handlerOf(markSandboxAwakeFromAgentInternal)(ctx, { threadId: "thread-1", tokenHash, assistantMessageId: "assistant-1" });
     expect(thread()).toMatchObject({ sandboxRuntimeStatus: "started" });
     expect(thread().sandboxLastActiveAt).toEqual(expect.any(Number));
     expect(project()).toMatchObject({ sandboxRuntimeStatus: "stopped" });
@@ -188,7 +188,7 @@ describe("thread machine state", () => {
 
   it("does not index activity when the agent reports a machine that has already been deleted", async () => {
     const { ctx, tokenHash, thread } = await context([{ ...machineThread, sandboxId: undefined }]);
-    await handlerOf(markSandboxAwakeFromAgentInternal)(ctx, { threadId: "thread-1", tokenHash });
+    await handlerOf(markSandboxAwakeFromAgentInternal)(ctx, { threadId: "thread-1", tokenHash, assistantMessageId: "assistant-1" });
     expect(thread().sandboxLastActiveAt).toBeUndefined();
   });
 

@@ -2,11 +2,10 @@ import { api } from "@autopr/backend/convex/_generated/api";
 import type { NativeStackScreenProps } from "@react-navigation/native-stack";
 import { Image } from "expo-image";
 import * as WebBrowser from "expo-web-browser";
-import { useMutation, useQuery } from "convex/react";
+import { useQuery } from "convex/react";
 import type { FunctionReturnType } from "convex/server";
 import {
   ChevronRight,
-  FlaskConical,
   FolderGit2,
   LogOut,
   MoonStar,
@@ -16,7 +15,7 @@ import {
   UserRound,
 } from "lucide-react-native";
 import { useState } from "react";
-import { Pressable, ScrollView, StyleSheet, Switch, Text, View } from "react-native";
+import { Pressable, ScrollView, StyleSheet, Text, View } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 
 import { useAuth } from "../auth/AuthProvider";
@@ -92,9 +91,6 @@ export function SettingsScreen({ navigation }: Props) {
 
       <SheetSectionTitle>Appearance</SheetSectionTitle>
       <AppearanceGroup />
-
-      <SheetSectionTitle>Experiments</SheetSectionTitle>
-      <ExperimentsGroup />
 
       <Pressable
         onPress={() => void signOut()}
@@ -380,30 +376,6 @@ function AppearanceGroup() {
             );
           },
         )}
-      </View>
-    </View>
-  );
-}
-
-function ExperimentsGroup() {
-  const theme = useAppTheme();
-  const userSettings = useQuery(api.userSettings.get, {});
-  const setLabs = useMutation(api.userSettings.setDemoRecordingExperimentEnabled);
-  return (
-    <View style={[styles.group, { backgroundColor: theme.surface, borderColor: theme.line }]}>
-      <View style={styles.row}>
-        <View style={[styles.rowIcon, { backgroundColor: theme.surfaceSoft }]}>
-          <FlaskConical color={theme.ink} size={18} />
-        </View>
-        <View style={styles.rowCopy}>
-          <Text style={[styles.rowTitle, { color: theme.ink }]}>Demo recordings</Text>
-          <Text style={[styles.rowBody, { color: theme.muted }]}>Allow tasks to capture a shareable walkthrough</Text>
-        </View>
-        <Switch
-          value={Boolean(userSettings?.demoRecordingExperimentEnabled)}
-          onValueChange={(value) => void setLabs({ enabled: value })}
-          trackColor={{ false: theme.strongLine, true: theme.accent }}
-        />
       </View>
     </View>
   );

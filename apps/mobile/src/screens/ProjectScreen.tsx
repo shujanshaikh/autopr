@@ -15,7 +15,6 @@ import {
   MoreHorizontal,
   Search,
   Trash2,
-  Video,
   X,
 } from "lucide-react-native";
 import { memo, useCallback, useEffect, useMemo, useState, type ReactElement } from "react";
@@ -186,15 +185,12 @@ export function ProjectScreen({ navigation, route }: Props) {
   const markOpened = useMutation(api.projects.markOpened);
   const removeProject = useAction(api.projectActions.removeWithSandbox);
   const removeThread = useAction(api.projectActions.removeThreadWithWorktree);
-  const userSettings = useQuery(api.userSettings.get, {});
   const { pendingImages, setPendingImages, renderPromptImage, chooseImages, uploadPendingImages } = usePromptImages();
   const [creating, setCreating] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [search, setSearch] = useState("");
   const [threadFilter, setThreadFilter] = useState<ThreadFilter>("active");
   const [prompt, setPrompt] = useState("");
-  const [demoChoice, setDemoEnabled] = useState<boolean>();
-  const demoEnabled = demoChoice ?? project?.agentSettings?.demoEnabled ?? false;
   const [modelMenuAnchor, setModelMenuAnchor] = useState<MenuAnchor | null>(null);
   const [reasoningMenuAnchor, setReasoningMenuAnchor] = useState<MenuAnchor | null>(null);
   const [threadMenuTarget, setThreadMenuTarget] = useState<ThreadMenuTarget | null>(null);
@@ -242,7 +238,6 @@ export function ProjectScreen({ navigation, route }: Props) {
         agentProvider: selectedProvider,
         agentModel: selectedModel,
         agentReasoningEffort: reasoningEffort,
-        demoEnabled: Boolean(userSettings?.demoRecordingExperimentEnabled && demoEnabled),
       });
       navigation.navigate("Thread", {
         projectId,
@@ -358,15 +353,12 @@ export function ProjectScreen({ navigation, route }: Props) {
 
           <TaskOptions
             branch={branch}
-            demoEnabled={demoEnabled}
             onPressBranch={() => navigation.navigate("Branches", {
               projectId,
               owner: project.repoOwner,
               repo: project.repoName,
               currentBranch: branch,
             })}
-            onToggleDemo={() => setDemoEnabled(!demoEnabled)}
-            showDemo={Boolean(userSettings?.demoRecordingExperimentEnabled)}
           />
 
           <QuickActions
@@ -524,16 +516,10 @@ function PromptComposer({
 
 function TaskOptions({
   branch,
-  demoEnabled,
   onPressBranch,
-  onToggleDemo,
-  showDemo,
 }: {
   branch: string;
-  demoEnabled: boolean;
   onPressBranch: () => void;
-  onToggleDemo: () => void;
-  showDemo: boolean;
 }) {
   const theme = useAppTheme();
   return (
@@ -548,19 +534,6 @@ function TaskOptions({
         <Text numberOfLines={1} style={[styles.taskOptionText, { color: theme.muted }]}>{branch}</Text>
         <ChevronDown color={theme.faint} size={12} />
       </Pressable>
-      {showDemo ? (
-        <Pressable
-          accessibilityRole="switch"
-          accessibilityState={{ checked: demoEnabled }}
-          onPress={onToggleDemo}
-          style={({ pressed }) => [styles.taskOption, { opacity: pressed ? 0.55 : 1 }]}
-        >
-          <Video color={demoEnabled ? theme.accentOn : theme.faint} size={13} />
-          <Text style={[styles.taskOptionText, { color: demoEnabled ? theme.ink : theme.muted }]}>
-            Demo
-          </Text>
-        </Pressable>
-      ) : null}
     </View>
   );
 }

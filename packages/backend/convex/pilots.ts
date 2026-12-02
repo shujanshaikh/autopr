@@ -34,7 +34,6 @@ export const create = mutation({
     return await insertNewThread(ctx, authorId, await requireOwnedProject(ctx, projectId, authorId), {
       ...model,
       title: requirePilotName(name),
-      demoEnabled: false,
       pilot: {
         face: requirePilotFace(face ?? DEFAULT_PILOT_FACE),
         organizationId: await identityOrganizationId(ctx),
@@ -163,7 +162,6 @@ export const startCrewThread = mutation({
     const ownModel = args.agentProvider === undefined && args.agentModel === undefined;
     return await insertNewThread(ctx, authorId, await requireOwnedProject(ctx, pilot.projectId, authorId), {
       title: args.title,
-      demoEnabled: false,
       agentProvider: ownModel ? storedAgentProvider(pilot.agentProvider) : args.agentProvider,
       agentModel: ownModel ? pilot.agentModel : args.agentModel,
       agentReasoningEffort: ownModel ? storedReasoningEffort(pilot.agentReasoningEffort) : undefined,

@@ -19,7 +19,6 @@ import {
   ApiError,
   decodeBody,
   failureCause,
-  flatErrorResponse,
   loadThread,
   NO_STORE_HEADERS,
   orApiError,
@@ -28,7 +27,6 @@ import {
   threadSandbox,
   toApiError,
 } from "#/lib/api-route-server";
-import { findDemoRecordingMetadataInParts, type StoredMessageRow } from "#/lib/chat-messages";
 import { triggerAutopilotForPullRequest } from "#/lib/autopilot-trigger";
 import { triggerPilotWake } from "#/lib/pilot-trigger";
 import { ConvexServer } from "#/lib/convex-server";
@@ -61,7 +59,7 @@ const ThreadAction = Schema.Union([
   }),
 ]);
 
-const readThreadQuery = searchParams("gitStatus", "gitDiff", "branchDiff", "scope", "refresh", "recordingId", "prepare");
+const readThreadQuery = searchParams("gitStatus", "gitDiff", "branchDiff", "scope", "refresh");
 type ThreadQuery = Effect.Success<typeof readThreadQuery>;
 
 function storedPullRequest(thread: Doc<"threads">): GithubPullRequestSummary | undefined {
@@ -206,33 +204,6 @@ const readThreadGit = Effect.fn("readThreadGit")(function* (params: ThreadParams
   );
 });
 
-const readRecording = Effect.fn("readRecording")(function* (params: ThreadParams, query: ThreadQuery) {
-  const recordingId = query.recordingId?.trim();
-  const shouldPrepare = query.prepare === "1";
-  if (!recordingId) return yield* new ApiError({ status: 400, code: "MISSING_RECORDING_ID", message: "Missing recordingId." });
-
-  const convex = yield* ConvexServer;
-  const [, messages] = yield* Effect.all([
-    loadThread(params),
-    convex.action(api.messages.listByThreadHydrated, { threadId: params.threadId, role: "assistant" }),
-  ], { concurrency: "unbounded" });
-
-  const recorded = messages.some((message: StoredMessageRow) =>
-    message.role === "assistant" && findDemoRecordingMetadataInParts(message.parts, recordingId));
-  if (!recorded) return yield* new ApiError({ status: 404, code: "RECORDING_NOT_FOUND", message: "Recording not found on this thread." });
-
-  const upload = yield* Effect.result(convex.action(api.recordingArtifactActions.ensureUploaded, { ...params, recordingId }));
-  if (upload._tag === "Success") {
-    return shouldPrepare
-      ? Response.json({ status: upload.success.status, url: upload.success.url }, { headers: NO_STORE_HEADERS })
-      : new Response(null, { status: 307, headers: { Location: upload.success.url, ...NO_STORE_HEADERS } });
-  }
-  const message = safeErrorMessage(upload.failure, "Could not load recording.");
-  return shouldPrepare
-    ? Response.json({ status: "preparing", error: message }, { status: 202, headers: NO_STORE_HEADERS })
-    : flatErrorResponse(new ApiError({ status: 502, code: "RECORDING_UNAVAILABLE", message }));
-});
-
 const read = Effect.fn("readThread")(function* (params: ThreadParams) {
   const query = yield* readThreadQuery;
   if (query.gitStatus === "1" || query.gitDiff || query.branchDiff === "1") {
@@ -242,11 +213,7 @@ const read = Effect.fn("readThread")(function* (params: ThreadParams) {
       message: "Could not refresh thread Git status.",
     }));
   }
-  return yield* readRecording(params, query).pipe(orApiError({
-    status: 502,
-    code: "RECORDING_UNAVAILABLE",
-    message: "Could not load recording.",
-  }));
+  return yield* new ApiError({ status: 400, code: "UNSUPPORTED_THREAD_QUERY", message: "Ask for gitStatus, gitDiff, or branchDiff." });
 });
 
 const remove = Effect.fn("deleteThread")(function* (params: ThreadParams) {

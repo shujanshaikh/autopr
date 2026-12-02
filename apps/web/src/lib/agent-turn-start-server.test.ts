@@ -56,7 +56,6 @@ const message = {
 const answers: Record<string, (args: Record<string, unknown>) => unknown> = {
   "projects:get": () => project,
   "threads:get": () => thread,
-  "userSettings:get": () => null,
   "messages:createTurn": (args) => args.assistantMessageId,
   "threads:markRunStarted": () => null,
 };

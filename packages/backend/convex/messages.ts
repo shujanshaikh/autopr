@@ -15,12 +15,11 @@ import { runMutation, runQuery, ActionContext } from "./lib/action";
 import {
   hashAgentPersistenceToken,
   requireAgentPersistenceGrant,
-  requireAgentSessionPersistenceGrant,
   sha256Hex,
 } from "./lib/agentPersistence";
 import { recordAgentRunMetrics } from "./lib/agentMetrics";
 import { crewMemberActive, crewOf, MAX_CREW_THREADS, pilotPaused } from "./lib/pilot";
-import { boundedRunIssue, endRun, machineThread, messageRoleValidator, runIssueValidator, type RunIssue } from "./lib/agentRun";
+import { machineThread, messageRoleValidator } from "./lib/agentRun";
 import { findOwnedProject, findOwnedThread, requireOwnedProject, requireOwnedThread, requireUserId } from "./lib/auth";
 import { ClientError, type ConvexFailure } from "./lib/errors";
 import { isGitLeaseActive } from "./lib/gitWorkflow";
@@ -43,13 +42,6 @@ const assistantBlobRequestValidator = v.object({
   partsR2Key: v.string(),
   partsBlobSizeBytes: v.optional(v.number()),
   partsBlobSha256: v.optional(v.string()),
-});
-
-const agentUIMessageValidator = v.object({
-  id: v.string(),
-  role: messageRoleValidator,
-  parts: v.array(v.any()),
-  metadata: v.optional(v.any()),
 });
 
 function assistantPartsObjectKey(authorId: string, threadId: string, messageId: string, sha256: string) {
@@ -372,107 +364,6 @@ export const listByThreadHydrated = action({
   })),
 });
 
-export const upsertIncomingAgentSessionMessagesInternal = internalMutation({
-  args: {
-    threadId: v.string(),
-    tokenHash: v.string(),
-    messages: v.array(agentUIMessageValidator),
-  },
-  handler: async (ctx, args) => {
-    const { thread } = await requireAgentSessionPersistenceGrant(ctx, args);
-    const now = Date.now();
-
-    for (const message of args.messages) {
-      if (message.role === "assistant") {
-        continue;
-      }
-
-      const existing = await ctx.db
-        .query("messages")
-        .withIndex("by_message_id", (q) => q.eq("messageId", message.id))
-        .filter((q) => q.eq(q.field("threadId"), args.threadId))
-        .unique();
-
-      if (existing) {
-        if (existing.authorId !== thread.authorId || existing.projectId !== thread.projectId) {
-          throw new ConvexError({ code: "UNAUTHORIZED" });
-        }
-
-        await ctx.db.patch(existing._id, {
-          parts: message.parts,
-          metadata: message.metadata,
-          updatedAt: now,
-        });
-        continue;
-      }
-
-      await ctx.db.insert("messages", {
-        threadId: args.threadId,
-        projectId: thread.projectId,
-        authorId: thread.authorId,
-        messageId: message.id,
-        role: message.role,
-        parts: message.parts,
-        metadata: message.metadata,
-        createdAt: now,
-        updatedAt: now,
-      });
-    }
-
-    if (args.messages.length > 0) {
-      const hasUserActivity = args.messages.some((message) => message.role === "user");
-      await ctx.db.patch(thread._id, {
-        updatedAt: now,
-        ...(hasUserActivity ? { settledOverride: undefined, settledAt: undefined } : {}),
-      });
-    }
-
-    return null;
-  },
-});
-
-export const listByThreadForAgentSessionInternal = internalQuery({
-  args: {
-    threadId: v.string(),
-    tokenHash: v.string(),
-  },
-  handler: async (ctx, args) => {
-    const { thread } = await requireAgentSessionPersistenceGrant(ctx, args);
-    const messages = await ctx.db
-      .query("messages")
-      .withIndex("by_thread", (q) => q.eq("threadId", args.threadId))
-      .order("asc")
-      .collect();
-
-    return {
-      authorId: thread.authorId,
-      messages,
-    };
-  },
-});
-
-export const hydrateThreadFromAgentSession = action({
-  args: {
-    threadId: v.string(),
-    persistenceToken: v.string(),
-    incomingMessages: v.array(agentUIMessageValidator),
-  },
-  handler: (ctx, args): Promise<HydratedMessageDoc[]> => runDefaultAction(ctx, Effect.gen(function* () {
-    const tokenHash = yield* Effect.promise(() => hashAgentPersistenceToken(args.persistenceToken));
-    yield* runMutation(internal.messages.upsertIncomingAgentSessionMessagesInternal, {
-      threadId: args.threadId,
-      tokenHash,
-      messages: args.incomingMessages,
-    });
-
-    const result: { authorId: string; messages: MessageDoc[] } = yield* runQuery(
-      internal.messages.listByThreadForAgentSessionInternal,
-      { threadId: args.threadId, tokenHash },
-    );
-    return yield* hydrateMessageDocs(result.authorId, result.messages);
-  })),
-});
-
 export const hydrateAssistantParts = action({
   args: {
     threadId: v.string(),
@@ -696,20 +587,6 @@ export const getAssistantAgentPatchTargetInternal = internalQuery({
   },
 });
 
-export const getAgentSessionPersistenceTargetInternal = internalQuery({
-  args: {
-    threadId: v.string(),
-    tokenHash: v.string(),
-  },
-  handler: async (ctx, args) => {
-    const { thread } = await requireAgentSessionPersistenceGrant(ctx, args);
-    return {
-      authorId: thread.authorId,
-      projectId: thread.projectId,
-    };
-  },
-});
-
 export const patchAssistantInternal = internalMutation({
   args: {
     authorId: v.string(),
@@ -769,100 +646,6 @@ export const patchAssistantInternal = internalMutation({
   },
 });
 
-async function endSessionTurn(
-  ctx: MutationCtx,
-  thread: Doc<"threads">,
-  args: { tokenHash: string; lastEventId?: string; issue?: RunIssue },
-) {
-  const remainingGrants = thread.agentSessionPersistenceTokenHashes
-    ?.filter((tokenHash) => tokenHash !== args.tokenHash) ?? [];
-  await endRun(ctx, thread, {
-    triggerSessionCreatedAt: thread.triggerSessionCreatedAt ?? Date.now(),
-    triggerSessionLastEventId: args.lastEventId ?? thread.triggerSessionLastEventId,
-    agentSessionPersistenceTokenHashes: remainingGrants.length > 0 ? remainingGrants : undefined,
-    agentRunIssue: args.issue && boundedRunIssue(args.issue),
-    workflowIssue: undefined,
-  });
-}
-
-export const completeAgentSessionTurnInternal = internalMutation({
-  args: {
-    threadId: v.string(),
-    tokenHash: v.string(),
-    runId: v.string(),
-    lastEventId: v.optional(v.string()),
-    assistantMessageId: v.string(),
-    parts: v.array(v.any()),
-    partsR2Key: v.optional(v.string()),
-    partsBlobContentType: v.optional(v.string()),
-    partsBlobSizeBytes: v.optional(v.number()),
-    partsBlobSha256: v.optional(v.string()),
-    metadata: v.optional(v.any()),
-    issue: v.optional(runIssueValidator),
-  },
-  handler: async (ctx, args) => {
-    const { thread } = await requireAgentSessionPersistenceGrant(ctx, args);
-    const assistant = await ctx.db
-      .query("messages")
-      .withIndex("by_message_id", (q) => q.eq("messageId", args.assistantMessageId))
-      .filter((q) => q.eq(q.field("threadId"), args.threadId))
-      .unique();
-
-    if (
-      assistant &&
-      (assistant.authorId !== thread.authorId ||
-        assistant.projectId !== thread.projectId ||
-        assistant.role !== "assistant")
-    ) {
-      throw new ConvexError({ code: "UNAUTHORIZED" });
-    }
-
-    const now = Date.now();
-    const previousPartsR2Key = assistant?.partsR2Key;
-    const assistantPatch = {
-      parts: args.parts,
-      partsR2Key: args.partsR2Key,
-      partsBlobContentType: args.partsBlobContentType,
-      partsBlobSizeBytes: args.partsBlobSizeBytes,
-      partsBlobSha256: args.partsBlobSha256,
-      metadata: args.metadata,
-      updatedAt: now,
-    };
-
-    if (assistant) {
-      await ctx.db.patch(assistant._id, assistantPatch);
-    } else {
-      await ctx.db.insert("messages", {
-        threadId: args.threadId,
-        projectId: thread.projectId,
-        authorId: thread.authorId,
-        messageId: args.assistantMessageId,
-        role: "assistant",
-        ...assistantPatch,
-        createdAt: now,
-      });
-    }
-
-    await endSessionTurn(ctx, thread, args);
-    return { previousPartsR2Key };
-  },
-});
-
-export const settleAgentSessionTurnInternal = internalMutation({
-  args: {
-    threadId: v.string(),
-    tokenHash: v.string(),
-    runId: v.string(),
-    lastEventId: v.optional(v.string()),
-    issue: v.optional(runIssueValidator),
-  },
-  handler: async (ctx, args) => {
-    const { thread } = await requireAgentSessionPersistenceGrant(ctx, args);
-    await endSessionTurn(ctx, thread, args);
-    return null;
-  },
-});
-
 type PatchAssistantPartsArgs = {
   threadId: string;
   assistantMessageId: string;
@@ -870,12 +653,6 @@ type PatchAssistantPartsArgs = {
   metadata?: unknown;
   metrics?: AgentRunMetric[];
   agentPersistenceTokenHash?: string;
-  agentSessionCompletion?: {
-    tokenHash: string;
-    runId: string;
-    lastEventId?: string;
-    issue?: RunIssue;
-  };
 };
 
 const deleteAssistantPartsBlobBestEffort = (key: string) =>
@@ -913,20 +690,12 @@ const persistAssistantParts = Effect.fn("persistAssistantParts")(function* (
     partsBlobSha256: partsR2Key ? sha256 : undefined,
     metadata: args.metadata,
   };
-  const result: { previousPartsR2Key?: string } = yield* (args.agentSessionCompletion
-    ? runMutation(internal.messages.completeAgentSessionTurnInternal, {
-        ...storedParts,
-        tokenHash: args.agentSessionCompletion.tokenHash,
-        runId: args.agentSessionCompletion.runId,
-        lastEventId: args.agentSessionCompletion.lastEventId,
-        issue: args.agentSessionCompletion.issue,
-      })
-    : runMutation(internal.messages.patchAssistantInternal, {
-        ...storedParts,
-        authorId,
-        agentPersistenceTokenHash: args.agentPersistenceTokenHash,
-        metrics: args.metrics,
-      })).pipe(
+  const result: { previousPartsR2Key?: string } = yield* runMutation(internal.messages.patchAssistantInternal, {
+    ...storedParts,
+    authorId,
+    agentPersistenceTokenHash: args.agentPersistenceTokenHash,
+    metrics: args.metrics,
+  }).pipe(
     Effect.tapError(() => storedNewBlobKey ? deleteAssistantPartsBlobBestEffort(storedNewBlobKey) : Effect.void),
   );
 
@@ -973,41 +742,5 @@ export const patchAssistantFromAgent = action({
       tokenHash,
     });
     return yield* persistAssistantParts(target.authorId, { ...args, agentPersistenceTokenHash: tokenHash });
-  })),
-});
-
-export const completeAgentSessionTurnFromAgent = action({
-  args: {
-    threadId: v.string(),
-    persistenceToken: v.string(),
-    runId: v.string(),
-    lastEventId: v.optional(v.string()),
-    responseMessage: v.optional(agentUIMessageValidator),
-    issue: v.optional(runIssueValidator),
-  },
-  handler: (ctx, args): Promise<null> => runDefaultAction(ctx, Effect.gen(function* () {
-    const tokenHash = yield* Effect.promise(() => hashAgentPersistenceToken(args.persistenceToken));
-    const target: { authorId: string; projectId: string } = yield* runQuery(
-      internal.messages.getAgentSessionPersistenceTargetInternal,
-      { threadId: args.threadId, tokenHash },
-    );
-
-    if (!args.responseMessage || args.responseMessage.role !== "assistant") {
-      return yield* runMutation(internal.messages.settleAgentSessionTurnInternal, {
-        threadId: args.threadId,
-        tokenHash,
-        runId: args.runId,
-        lastEventId: args.lastEventId,
-        issue: args.issue,
-      });
-    }
-
-    return yield* persistAssistantParts(target.authorId, {
-      threadId: args.threadId,
-      assistantMessageId: args.responseMessage.id,
-      parts: args.responseMessage.parts,
-      metadata: args.responseMessage.metadata,
-      agentSessionCompletion: { tokenHash, runId: args.runId, lastEventId: args.lastEventId, issue: args.issue },
-    });
   })),
 });

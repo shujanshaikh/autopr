@@ -17,12 +17,11 @@ import {
   type AgentModelOption,
 } from "@autopr/backend/convex/lib/agentModels";
 
-export function ProjectAgentSettings({ projectId, repoFullName, settings, models, demoAvailable }: {
+export function ProjectAgentSettings({ projectId, repoFullName, settings, models }: {
   projectId: string;
   repoFullName: string;
   settings?: ProjectSettings;
   models: readonly AgentModelOption[];
-  demoAvailable: boolean;
 }) {
   const [open, setOpen] = useState(false);
   const updateSettings = useMutation(api.projects.updateAgentSettings);
@@ -46,7 +45,6 @@ export function ProjectAgentSettings({ projectId, repoFullName, settings, models
             settings={settings}
             models={models}
             scorecards={scorecards}
-            demoAvailable={demoAvailable}
             onSave={async (next) => {
               await updateSettings({ projectId, settings: next });
               setOpen(false);
@@ -58,11 +56,10 @@ export function ProjectAgentSettings({ projectId, repoFullName, settings, models
   );
 }
 
-export function ProjectAgentSettingsForm({ settings, models, scorecards, demoAvailable, onSave }: {
+export function ProjectAgentSettingsForm({ settings, models, scorecards, onSave }: {
   settings?: ProjectSettings;
   models: readonly AgentModelOption[];
   scorecards?: { builder: RoleScorecard };
-  demoAvailable: boolean;
   onSave: (settings: ProjectSettings | null) => Promise<void>;
 }) {
   const [draft, setDraft] = useState(settings ?? DEFAULT_PROJECT_SETTINGS);
@@ -84,7 +81,7 @@ export function ProjectAgentSettingsForm({ settings, models, scorecards, demoAva
   return (
     <form className="flex min-h-0 flex-1 flex-col" onSubmit={(event) => {
       event.preventDefault();
-      void save({ ...draft, demoEnabled: draft.demoEnabled && demoAvailable });
+      void save(draft);
     }}>
       <div className="minimal-scrollbar min-h-0 flex-1 space-y-6 overflow-y-auto px-5 py-5">
         <SettingsSection title="Model">
@@ -95,11 +92,6 @@ export function ProjectAgentSettingsForm({ settings, models, scorecards, demoAva
         <SettingsSection title="Agent">
           <SettingToggle label="Subagents" description="Let the agent delegate work to additional agents."
             checked={draft.subAgentsEnabled} disabled={saving} onChange={(subAgentsEnabled) => setDraft({ ...draft, subAgentsEnabled })} />
-          <SettingToggle label="Demo recording"
-            description={demoAvailable ? "Record a demo of the agent's work." : "Enable demo recording in Settings → Labs first."}
-            disabled={saving || !demoAvailable}
-            checked={draft.demoEnabled && demoAvailable}
-            onChange={(demoEnabled) => setDraft({ ...draft, demoEnabled })} />
         </SettingsSection>
         {error && <p role="alert" className="text-xs text-destructive">{error}</p>}
       </div>
