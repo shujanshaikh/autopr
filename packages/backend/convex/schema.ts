@@ -195,7 +195,12 @@ export default defineSchema({
     sandboxId: v.optional(v.string()),
     harnessEnvHash: v.optional(v.string()),
     conversationId: v.optional(v.string()),
-    harnessPrompt: v.optional(v.object({ promptId: v.string(), assistantMessageId: v.string(), runId: v.string() })),
+    harnessPrompt: v.optional(v.object({
+      promptId: v.string(),
+      assistantMessageId: v.string(),
+      runId: v.string(),
+      recoveries: v.optional(v.number()),
+    })),
     sandboxRuntimeStatus: v.optional(sandboxRuntimeStatusValidator),
     sandboxLastActiveAt: v.optional(v.number()),
     sandboxDeletionClaim: v.optional(v.object({

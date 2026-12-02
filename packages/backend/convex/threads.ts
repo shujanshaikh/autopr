@@ -9,7 +9,7 @@ import {
   requireAgentSessionPersistenceGrant,
 } from "./lib/agentPersistence";
 import { completedCiOutcome } from "./lib/modelScorecard";
-import { boundedRunIssue, endRun, machineThread, markThreadSandboxStarted, runIssueValidator, type RunIssue } from "./lib/agentRun";
+import { boundedRunIssue, endRun, machineThread, markThreadSandboxStarted, MAX_HARNESS_RECOVERIES, runIssueValidator, type RunIssue } from "./lib/agentRun";
 import {
   findOwnedProject,
   findOwnedThread,
@@ -1156,6 +1156,58 @@ export const recordHarnessPromptFromAgent = action({
       ...prompt,
       tokenHash: await hashAgentPersistenceToken(persistenceToken),
     });
+  },
+});
+
+async function handOverHarnessRun(
+  ctx: MutationCtx,
+  thread: Doc<"threads">,
+  args: { fromRunId: string; toRunId: string; recovery: boolean },
+) {
+  const prompt = thread.harnessPrompt;
+  const runs = new Set([args.fromRunId, args.toRunId]);
+  if (!prompt || !runs.has(prompt.runId) || (thread.currentRunId && !runs.has(thread.currentRunId))) return false;
+  const recoveries = (prompt.recoveries ?? 0) + (args.recovery && prompt.runId === args.fromRunId ? 1 : 0);
+  if (recoveries > MAX_HARNESS_RECOVERIES) return false;
+  await ctx.db.patch(thread._id, {
+    currentRunId: args.toRunId,
+    currentRunTransport: "task",
+    isLive: true,
+    harnessPrompt: { ...prompt, runId: args.toRunId, recoveries },
+    updatedAt: Date.now(),
+  });
+  return true;
+}
+
+const handOverArgs = { fromRunId: v.string(), toRunId: v.string(), recovery: v.boolean() };
+
+export const handOverRunFromAgentInternal = internalMutation({
+  args: { threadId: v.string(), assistantMessageId: v.string(), tokenHash: v.string(), ...handOverArgs },
+  returns: v.boolean(),
+  handler: async (ctx, args) => {
+    const { thread } = await requireAgentPersistenceGrant(ctx, args);
+    return await handOverHarnessRun(ctx, thread, args);
+  },
+});
+
+export const handOverRunFromAgent = action({
+  args: { threadId: v.string(), assistantMessageId: v.string(), persistenceToken: v.string(), ...handOverArgs },
+  returns: v.boolean(),
+  handler: async (ctx, args): Promise<boolean> => {
+    const { persistenceToken, ...handover } = args;
+    return await ctx.runMutation(internal.threads.handOverRunFromAgentInternal, {
+      ...handover,
+      tokenHash: await hashAgentPersistenceToken(persistenceToken),
+    });
+  },
+});
+
+export const recoverHarnessRun = mutation({
+  args: { threadId: v.string(), fromRunId: v.string(), toRunId: v.string() },
+  returns: v.boolean(),
+  handler: async (ctx, args) => {
+    const thread = await requireOwnedThread(ctx, args.threadId);
+    return await handOverHarnessRun(ctx, thread, { ...args, recovery: true });
   },
 });
 

@@ -1060,7 +1060,9 @@ function ThreadChatRuntime({
     usingSessionTransport,
     status,
     hasPersistedLastAssistantMessage: hasPersistedLastAssistantReply(lastReplyPersisted, initialMessages),
+    runningAssistantMessageId: thread?.harnessPrompt?.runId === currentRunId ? thread?.harnessPrompt?.assistantMessageId : undefined,
     resumeStream,
+    setMessages,
     run,
   });
 

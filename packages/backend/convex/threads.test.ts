@@ -8,6 +8,7 @@ import {
   create,
   createFromGithubPullRequest,
   createSideThread,
+  handOverRunFromAgentInternal,
   listByProject,
   listFeatureBranchesByProject,
   listForSidebar,
@@ -16,7 +17,9 @@ import {
   markRunStarted,
   markSandboxAwakeFromAgentInternal,
   markTaskTurnStartedInternal,
+  recordHarnessPromptFromAgentInternal,
   recordPullRequestCiOutcome,
+  recoverHarnessRun,
   removeInternal,
   setUnread,
   updateGeneratedFeatureBranch,
@@ -301,5 +304,46 @@ describe("indexed API query paths", () => {
       userMessage: { messageId: "u1", parts: [{ type: "text", text: "First prompt" }] },
       assistantMessageId: "a-new",
     })).toBe("a1");
+  });
+});
+
+describe("harness turns that outlive their worker", () => {
+  const prompt = { promptId: "prompt-1", assistantMessageId: "assistant-1", runId: "run-1" };
+
+  it("records the running prompt and its conversation for the run that posted it", async () => {
+    const { ctx, tokenHash, thread } = await context({ currentRunId: "run-1", isLive: true });
+    await handlerOf(recordHarnessPromptFromAgentInternal)(ctx, {
+      threadId: "thread-1", assistantMessageId: "assistant-1", tokenHash, runId: "run-1", promptId: "prompt-1", conversationId: "conversation-1",
+    });
+    expect(thread()).toMatchObject({ conversationId: "conversation-1", harnessPrompt: prompt });
+  });
+
+  it("moves the run to the worker that takes over, and only from the run that owns the prompt", async () => {
+    const { ctx, tokenHash, thread } = await context({ currentRunId: "run-1", isLive: true, harnessPrompt: prompt });
+    const handOver = handlerOf(handOverRunFromAgentInternal);
+    const args = { threadId: "thread-1", assistantMessageId: "assistant-1", tokenHash };
+    expect(await handOver(ctx, { ...args, fromRunId: "run-other", toRunId: "run-2", recovery: false })).toBe(false);
+    expect(await handOver(ctx, { ...args, fromRunId: "run-1", toRunId: "run-2", recovery: false })).toBe(true);
+    expect(thread()).toMatchObject({ currentRunId: "run-2", isLive: true, harnessPrompt: { ...prompt, runId: "run-2", recoveries: 0 } });
+    expect(await handOver(ctx, { ...args, fromRunId: "run-1", toRunId: "run-2", recovery: false })).toBe(true);
+  });
+
+  it("accepts a recovery worker that already marked itself started", async () => {
+    const { ctx, thread } = await context({ currentRunId: "run-2", isLive: true, harnessPrompt: prompt });
+    expect(await handlerOf(recoverHarnessRun)(ctx, { threadId: "thread-1", fromRunId: "run-1", toRunId: "run-2" })).toBe(true);
+    expect(thread().harnessPrompt).toMatchObject({ runId: "run-2", recoveries: 1 });
+  });
+
+  it("stops recovering a turn whose workers keep dying", async () => {
+    const { ctx, thread } = await context({ currentRunId: "run-4", isLive: true, harnessPrompt: { ...prompt, runId: "run-4", recoveries: 3 } });
+    expect(await handlerOf(recoverHarnessRun)(ctx, { threadId: "thread-1", fromRunId: "run-4", toRunId: "run-5" })).toBe(false);
+    expect(thread().currentRunId).toBe("run-4");
+  });
+
+  it("forgets the prompt when the run ends", async () => {
+    const { ctx, thread } = await context({ currentRunId: "run-1", isLive: true, harnessPrompt: prompt });
+    await markFinished(ctx, { threadId: "thread-1", runId: "run-1" });
+    expect(thread().harnessPrompt).toBeUndefined();
+    expect(thread().currentRunId).toBeUndefined();
   });
 });

@@ -6,8 +6,14 @@ import { describe, expect, vi } from "vite-plus/test";
 
 import type { AgentTaskOptions } from "#/lib/trigger-agent-contract";
 
+const triggered = vi.hoisted(() => [] as Array<{ id: string; payload: unknown; options: unknown }>);
 vi.mock("@trigger.dev/sdk", () => ({
   task: <T>(definition: T) => definition,
+  tasks: { trigger: async (id: string, payload: unknown, options: unknown) => {
+    triggered.push({ id, payload, options });
+    return { id: "run-next" };
+  } },
+  idempotencyKeys: { create: async (parts: string[]) => parts.join(":") },
   streams: { define: () => ({}) },
   logger: { debug: vi.fn(), info: vi.fn(), warn: vi.fn(), error: vi.fn() },
 }));
@@ -16,7 +22,14 @@ vi.mock("#/lib/pilot-trigger", () => ({ triggerPilotWake: async (wake: unknown) 
 
 import { AgentConvex, AgentConvexError, PersistenceGrantInvalid } from "#/trigger/convex";
 import { AgentStreamError, AgentUIStream } from "#/trigger/streams";
-import { settleAgentRun } from "./agent";
+import { readFileSync } from "node:fs";
+
+import { HarnessTurn, harnessMessageParts, parseHarnessLine } from "@autopr/agent";
+import { BoatApi, Sandboxes, SandboxError, SandboxProviderFailure } from "@autopr/agent/sandbox";
+import { Stream } from "effect";
+import { TestClock } from "effect/testing";
+
+import { settleAgentRun, streamHarnessTurn } from "./agent";
 
 const options = {
   threadId: "thread-1",
@@ -43,7 +56,9 @@ function runServices(answer: ConvexAnswer = () => Effect.succeed(null)) {
       append: (chunk: UIMessageChunk) => Effect.sync(() => {
         chunks.push(chunk.type);
       }),
-      pipe: () => Effect.void,
+      pipe: (stream) => Effect.promise(async () => {
+        for await (const chunk of stream) chunks.push(chunk.type);
+      }),
     })),
   );
   return { layer, chunks, convexNames: () => convexCalls.map((call) => call.name), convexCalls };
@@ -182,6 +197,81 @@ describe("settleAgentRun", () => {
       expect(yield* Effect.flip(settleAgentRun(options, run, Effect.fail(aborted)))).toBe(aborted);
       expect(services.chunks).toEqual(["start"]);
       expect(services.convexNames()).toEqual(["threads:markRunFinishedFromAgent"]);
+    }).pipe(Effect.provide(services.layer));
+  });
+});
+
+const fixtureLines = (name: string) =>
+  readFileSync(new URL(`../../../../packages/agent/src/harness/fixtures/${name}`, import.meta.url), "utf8")
+    .split("\n").filter(Boolean).map((line): unknown => JSON.parse(line));
+
+function harnessServices(lines: unknown[], promptStatus: string) {
+  const services = runServices((name) => Effect.succeed(name === "threads:handOverRunFromAgent" ? true : null));
+  const unavailable = Effect.fail(new SandboxError({ reason: new SandboxProviderFailure({ message: "no machine in this test" }) }));
+  const layer = Layer.mergeAll(
+    services.layer,
+    Layer.succeed(BoatApi, BoatApi.of({
+      request: (_method, path) => path.includes("/prompts/")
+        ? Effect.succeed({ promptRun: { status: promptStatus, done: promptStatus !== "running" } })
+        : Effect.succeed({}),
+      lines: () => Stream.fromIterable(lines).pipe(Stream.concat(Stream.drain(Stream.fromEffect(Effect.sleep("1 minute"))))),
+      connect: () => unavailable,
+      destroy: () => Effect.void,
+    })),
+    Layer.mock(Sandboxes)({ session: () => unavailable }),
+  );
+  return { ...services, layer };
+}
+
+describe("streamHarnessTurn", () => {
+  const resumed = {
+    options: {
+      ...options,
+      projectId: "project-1",
+      sandboxId: "machine-1",
+      sandboxCacheKey: "cache",
+      sandboxWorkDir: "/home/user/widget",
+      userId: "owner",
+      startedAt: 0,
+      harness: { provider: "claude-code" as const },
+    },
+    prompt: { text: "Fix it", files: [] },
+    resume: { promptId: "prompt-1", conversationId: "conversation-1" },
+  };
+
+  it.effect("lets a recovery worker settle the running prompt with every part exactly once", () => {
+    const lines = fixtureLines("claude-tools.ndjson");
+    const services = harnessServices(lines, "finished");
+    const expected = new HarnessTurn();
+    lines.flatMap((line) => parseHarnessLine(line) ?? []).forEach((line) => expected.apply(line));
+    return Effect.gen(function* () {
+      yield* settleAgentRun(resumed.options, { runId: "run-2", attempt: 1 }, streamHarnessTurn(resumed, "run-2"));
+      expect(services.convexNames()).not.toContain("threads:recordHarnessPromptFromAgent");
+      const persisted = services.convexCalls.filter((call) => call.name === "messages:patchAssistantFromAgent").at(-1);
+      expect(persisted?.args.parts).toEqual(harnessMessageParts(expected.parts(true)));
+      expect(services.chunks[0]).toBe("start");
+      expect(services.chunks.at(-1)).toBe("finish");
+      expect(services.chunks.filter((chunk) => chunk === "tool-input-available")).toHaveLength(6);
+      expect(services.convexCalls.at(-1)).toMatchObject({ name: "threads:markRunFinishedFromAgent", args: { outcome: "succeeded" } });
+    }).pipe(Effect.provide(services.layer));
+  });
+
+  it.effect("hands the turn to a new worker when its stream ends while the prompt still runs", () => {
+    const lines = fixtureLines("claude-tools.ndjson").slice(0, 6);
+    const services = harnessServices(lines, "running");
+    triggered.length = 0;
+    return Effect.gen(function* () {
+      const running = yield* Effect.forkChild(settleAgentRun(resumed.options, { runId: "run-2", attempt: 1 }, streamHarnessTurn(resumed, "run-2")));
+      yield* TestClock.adjust("51 minutes");
+      yield* Fiber.join(running);
+      expect(triggered).toEqual([expect.objectContaining({
+        payload: expect.objectContaining({ resume: { promptId: "prompt-1", conversationId: "conversation-1" } }),
+        options: expect.objectContaining({ idempotencyKey: "agent-handover:run-2" }),
+      })]);
+      expect(services.convexCalls.find((call) => call.name === "threads:handOverRunFromAgent")?.args)
+        .toMatchObject({ fromRunId: "run-2", toRunId: "run-next", recovery: false });
+      expect(services.convexNames()).not.toContain("threads:markRunFinishedFromAgent");
+      expect(services.chunks).not.toContain("finish");
     }).pipe(Effect.provide(services.layer));
   });
 });

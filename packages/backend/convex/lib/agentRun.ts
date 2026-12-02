@@ -19,6 +19,8 @@ export const runIssueValidator = v.object({
 
 export type RunIssue = Infer<typeof runIssueValidator>;
 
+export const MAX_HARNESS_RECOVERIES = 3;
+
 export function boundedRunIssue(issue: RunIssue): RunIssue {
   return {
     ...issue,

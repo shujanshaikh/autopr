@@ -458,14 +458,18 @@ export function useTaskRunResume({
   usingSessionTransport,
   status,
   hasPersistedLastAssistantMessage,
+  runningAssistantMessageId,
   resumeStream,
+  setMessages,
   run,
 }: {
   currentRunId?: string;
   usingSessionTransport: boolean;
   status: ChatStatus;
   hasPersistedLastAssistantMessage: boolean;
+  runningAssistantMessageId?: string;
   resumeStream: ChatHelpers["resumeStream"];
+  setMessages: ChatHelpers["setMessages"];
   run: ActiveRun;
 }) {
   const { activeRunIdRef, resumedRunIds } = run;
@@ -482,7 +486,11 @@ export function useTaskRunResume({
 
     resumedRunIds.add(currentRunId);
 
-    if (hasPersistedLastAssistantMessage) {
+    if (runningAssistantMessageId) {
+      activeRunIdRef.current = currentRunId;
+      setMessages((messages) => messages.map((message) =>
+        message.id === runningAssistantMessageId ? { ...message, parts: [] } : message));
+    } else if (hasPersistedLastAssistantMessage) {
       activeRunIdRef.current = undefined;
       return;
     }
@@ -491,7 +499,9 @@ export function useTaskRunResume({
   }, [
     currentRunId,
     hasPersistedLastAssistantMessage,
+    runningAssistantMessageId,
     resumeStream,
+    setMessages,
     status,
     usingSessionTransport,
   ]);

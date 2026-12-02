@@ -24,6 +24,7 @@ export { harnessHomeCommand, prepareTurnMachine, type TurnMachine } from "./harn
 export { turnSnapshotCommand, type TurnSnapshot } from "./turn-snapshot";
 export { pilotInstructions } from "./pilot-prompt";
 export {
+  attachDrive,
   DriveSyncError,
   sha256Hex,
   type DriveChanges,

@@ -119,20 +119,58 @@ const prepareScript = (root: string, scopes: ReadonlyArray<DriveScope>) => [
 
 const sandboxPath = (session: SandboxSession, relative: string) => `${session.workDir.replace(/\/+$/, "")}/${relative}`;
 
+const writeDriveState = (session: SandboxSession, root: string, state: ReadonlyMap<string, FileState>) =>
+  sdkCall(session.sandbox.id, () =>
+    session.sdk.files.write(sandboxPath(session, stateFile(root)), JSON.stringify(Object.fromEntries(state))),
+  ).pipe(Effect.mapError(failure("Could not record the Drive state.")));
+
+const listDrive = (session: SandboxSession, mount: DriveMount) =>
+  Effect.map(runScript(session, listScript(mount.root, mountScopes(mount)), "list Drive files"), parseDriveListing);
+
+function attachedDrive(session: SandboxSession, mount: DriveMount, state: Map<string, FileState>): MountedDrive {
+  const absolutePath = (id: string) => sandboxPath(session, `${mount.root}/${id}`);
+  return {
+    mount,
+    changes: Effect.map(listDrive(session, mount), (files) => ({
+      upserts: [...files].flatMap(([id, file]) => {
+        const ref = refOf(id);
+        const saved = state.get(id);
+        if (!ref || saved?.sha256 === file.sha256) return [];
+        return [{
+          ...ref,
+          ...file,
+          ...(saved ? { baseKey: saved.key } : {}),
+          read: sdkCall(session.sandbox.id, () => session.sdk.files.read(absolutePath(id), { as: "bytes" }))
+            .pipe(Effect.mapError(failure(`Could not read ${id} for Drive.`))),
+        }];
+      }),
+      deletes: [...state].flatMap(([id, saved]) => files.has(id) ? [] : [{ ...refOf(id)!, baseKey: saved.key }]),
+    })),
+    saved: (files, deletes) => Effect.suspend(() => {
+      for (const file of files) state.set(refId(file), { key: file.key, sha256: file.sha256 });
+      for (const file of deletes) state.delete(refId(file));
+      return writeDriveState(session, mount.root, state);
+    }),
+  };
+}
+
+export const attachDrive = Effect.fn("attachDrive")(function* (session: SandboxSession, mount: DriveMount) {
+  const saved = decodeState(yield* runScript(session, `cat ${shellQuote(stateFile(mount.root))} 2>/dev/null || true`, "read the Drive state"));
+  return attachedDrive(session, mount, Option.match(saved, {
+    onNone: () => new Map<string, FileState>(),
+    onSome: (value) => new Map(Object.entries(value)),
+  }));
+});
+
 export const mountDrive = Effect.fn("mountDrive")(function* (session: SandboxSession, mount: DriveMount) {
   const { root } = mount;
   const scopes = mountScopes(mount);
   const absolutePath = (id: string) => sandboxPath(session, `${root}/${id}`);
-  const listLocal = Effect.map(runScript(session, listScript(root, scopes), "list Drive files"), parseDriveListing);
-  const writeState = (state: ReadonlyMap<string, FileState>) =>
-    sdkCall(session.sandbox.id, () =>
-      session.sdk.files.write(sandboxPath(session, stateFile(root)), JSON.stringify(Object.fromEntries(state))),
-    ).pipe(Effect.mapError(failure("Could not record the Drive state.")));
   const savedState = Option.match(decodeState(yield* runScript(session, prepareScript(root, scopes), "prepare Drive")), {
     onNone: () => new Map<string, FileState>(),
     onSome: (value) => new Map(Object.entries(value)),
   });
-  const local = yield* listLocal;
+  const local = yield* listDrive(session, mount);
   const remote = new Map(mount.files.flatMap((file) =>
     scopes.includes(file.scope) && refOf(refId(file)) ? [[refId(file), file] as const] : []));
   const state = new Map<string, FileState>();
@@ -158,30 +196,7 @@ export const mountDrive = Effect.fn("mountDrive")(function* (session: SandboxSes
       .pipe(Effect.mapError(failure(`Could not write ${id} from Drive.`)));
     state.set(id, { key: file.key, sha256: sha256Hex(bytes) });
   }), { concurrency: 4, discard: true });
-  yield* writeState(state);
+  yield* writeDriveState(session, root, state);
 
-  const mounted: MountedDrive = {
-    mount,
-    changes: Effect.map(listLocal, (files) => ({
-      upserts: [...files].flatMap(([id, file]) => {
-        const ref = refOf(id);
-        const saved = state.get(id);
-        if (!ref || saved?.sha256 === file.sha256) return [];
-        return [{
-          ...ref,
-          ...file,
-          ...(saved ? { baseKey: saved.key } : {}),
-          read: sdkCall(session.sandbox.id, () => session.sdk.files.read(absolutePath(id), { as: "bytes" }))
-            .pipe(Effect.mapError(failure(`Could not read ${id} for Drive.`))),
-        }];
-      }),
-      deletes: [...state].flatMap(([id, saved]) => files.has(id) ? [] : [{ ...refOf(id)!, baseKey: saved.key }]),
-    })),
-    saved: (files, deletes) => Effect.suspend(() => {
-      for (const file of files) state.set(refId(file), { key: file.key, sha256: file.sha256 });
-      for (const file of deletes) state.delete(refId(file));
-      return writeState(state);
-    }),
-  };
-  return mounted;
+  return attachedDrive(session, mount, state);
 });

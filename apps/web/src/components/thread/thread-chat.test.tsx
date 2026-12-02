@@ -281,6 +281,26 @@ describe("ThreadChat run timer lifecycle", () => {
     expect(mocks.chat.resumeStream).toHaveBeenCalledOnce();
   });
 
+  it("rebuilds a still-running turn from its stream even though progress was already saved", () => {
+    const user = { id: "u1", role: "user" as const, parts: [{ type: "text" as const, text: "hi" }] };
+    const partial = { id: "a1", role: "assistant" as const, parts: [{ type: "text" as const, text: "Working on" }] };
+    mocks.chat.messages = [user, partial];
+    const running = { harnessPrompt: { promptId: "prompt-1", assistantMessageId: "a1", runId: "run-live" } } as unknown as Doc<"threads">;
+    render(<ThreadChat {...props} thread={running} currentRunId="run-live" initialMessages={[user, partial]} lastReplyPersisted />);
+
+    expect(mocks.chat.resumeStream).toHaveBeenCalledOnce();
+    const update = mocks.chat.setMessages.mock.calls.at(-1)?.[0] as (messages: UIMessage[]) => UIMessage[];
+    expect(update([user, partial])).toEqual([user, { ...partial, parts: [] }]);
+  });
+
+  it("leaves a settled reply alone when its run id is still on the thread", () => {
+    const user = { id: "u1", role: "user" as const, parts: [{ type: "text" as const, text: "hi" }] };
+    const reply = { id: "a1", role: "assistant" as const, parts: [{ type: "text" as const, text: "done" }] };
+    mocks.chat.messages = [user, reply];
+    render(<ThreadChat {...props} currentRunId="run-old" initialMessages={[user, reply]} lastReplyPersisted />);
+    expect(mocks.chat.resumeStream).not.toHaveBeenCalled();
+  });
+
   it("shows failing PR CI checks above the composer and feeds them into the thread on click", async () => {
     const threadWithFailingCi = {
       pullRequestNumber: 42,
