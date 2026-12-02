@@ -77,6 +77,12 @@ describe("pilot reports", () => {
     expect(crewTranscript([], 6)).toBe("This thread has no messages yet.");
   });
 
+  it("shortens long messages in a transcript but returns one message in full", () => {
+    const long = { role: "assistant", parts: [{ type: "text", text: "x".repeat(5_000) }] };
+    expect(crewTranscript([long, long], 2)).toContain("1000 more characters; read this message on its own (messages 1)");
+    expect(crewTranscript([long], 1)).toBe(`### Thread\n${"x".repeat(5_000)}`);
+  });
+
   it("lists a message's attachments with their download links", () => {
     expect(crewTranscript([
       { role: "user", parts: [{ type: "file", mediaType: "image/png", filename: "bug.png", url: "https://r2.test/bug.png" }] },

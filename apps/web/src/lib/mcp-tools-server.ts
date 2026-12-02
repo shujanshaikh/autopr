@@ -50,7 +50,7 @@ const ThreadReadInput = Schema.Struct({
   threadId: Schema.optional(Schema.String.annotate({
     description: "The thread to read: the thread that owns this machine (the default) or one of its side threads.",
   })),
-  messages: Schema.Finite.annotate({ description: "How many messages to read (1-20, default 10)." })
+  messages: Schema.Finite.annotate({ description: "How many messages to read (1-20, default 10). Long messages are shortened unless you read one message at a time." })
     .pipe(Schema.withDecodingDefaultKey(Effect.succeed(10))),
   skip: Schema.Finite.annotate({ description: "How many of the latest messages to skip, to page back through older history (default 0)." })
     .pipe(Schema.withDecodingDefaultKey(Effect.succeed(0))),
