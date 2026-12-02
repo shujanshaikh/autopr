@@ -16,7 +16,7 @@ vi.mock("#/lib/pilot-trigger", () => ({ triggerPilotWake: async (wake: unknown) 
 
 import { AgentConvex, AgentConvexError, PersistenceGrantInvalid } from "#/trigger/convex";
 import { AgentStreamError, AgentUIStream } from "#/trigger/streams";
-import { ModelStreamError, settleAgentRun } from "./agent";
+import { settleAgentRun } from "./agent";
 
 const options = {
   threadId: "thread-1",
@@ -24,6 +24,7 @@ const options = {
   persistenceToken: "token-1",
 } as AgentTaskOptions;
 const run = { runId: "run-1", attempt: 1 };
+const finishedTurn = Effect.succeed({ status: "finished" as const });
 
 type ConvexAnswer = (name: string, args: Record<string, unknown>) => Effect.Effect<unknown, AgentConvexError | PersistenceGrantInvalid>;
 
@@ -55,7 +56,7 @@ describe("settleAgentRun", () => {
   it.effect("marks a streamed run finished once", () => {
     const services = runServices();
     return Effect.gen(function* () {
-      yield* settleAgentRun(options, run, Effect.void);
+      yield* settleAgentRun(options, run, finishedTurn);
       expect(services.chunks).toEqual(["start"]);
       expect(services.convexNames()).toEqual(["threads:markRunFinishedFromAgent"]);
       expect(wakes).toEqual([]);
@@ -65,12 +66,12 @@ describe("settleAgentRun", () => {
   it.effect("wakes the Pilot when a crew thread's turn ends, finished or failed", () => {
     const crew = {
       ...options,
-      model: { credentialsGrantContext: { userId: "owner" } },
+      userId: "owner",
       pilot: { role: "crew", threadId: "pilot-1", name: "Mobile", organizationId: "org-1" },
     } as AgentTaskOptions;
     const wake = { pilotThreadId: "pilot-1", authorId: "owner", organizationId: "org-1" };
     return Effect.gen(function* () {
-      yield* settleAgentRun(crew, run, Effect.void).pipe(Effect.provide(runServices().layer));
+      yield* settleAgentRun(crew, run, finishedTurn).pipe(Effect.provide(runServices().layer));
       expect(wakes).toEqual([wake]);
       yield* Effect.exit(settleAgentRun(crew, run, Effect.fail(failure))).pipe(Effect.provide(runServices().layer));
       expect(wakes).toEqual([wake, wake]);
@@ -81,7 +82,7 @@ describe("settleAgentRun", () => {
   it.effect("succeeds when the run already settled and its grant was consumed", () => {
     const services = runServices(() => Effect.fail(new PersistenceGrantInvalid()));
     return Effect.gen(function* () {
-      yield* settleAgentRun(options, run, Effect.void);
+      yield* settleAgentRun(options, run, finishedTurn);
       expect(services.chunks).toEqual(["start"]);
       expect(services.convexNames()).toEqual(["threads:markRunFinishedFromAgent"]);
     }).pipe(Effect.provide(services.layer));
@@ -97,14 +98,21 @@ describe("settleAgentRun", () => {
     }).pipe(Effect.provide(services.layer));
   });
 
-  it.effect("describes a wrapped provider failure by the provider's own message", () => {
+  it.effect("records the harness's own reason when the turn fails in the sandbox, without failing the run", () => {
     const services = runServices();
-    const providerFailure = new AgentStreamError({
-      cause: new ModelStreamError({ cause: { error: { message: "Your input exceeds the context window." } } }),
-    });
     return Effect.gen(function* () {
-      yield* Effect.flip(settleAgentRun(options, run, Effect.fail(providerFailure)));
-      expect(services.convexCalls[0]?.args.issue).toMatchObject({ message: "Your input exceeds the context window." });
+      yield* settleAgentRun(options, run, Effect.succeed({ status: "failed" as const, error: "OpenAI rejected the API key this sandbox uses for Codex." }));
+      expect(services.chunks).toEqual(["start"]);
+      expect(services.convexNames()).toEqual(["threads:recordAgentRunIssueFromAgent"]);
+      expect(services.convexCalls[0]?.args.issue).toMatchObject({ message: "OpenAI rejected the API key this sandbox uses for Codex." });
+    }).pipe(Effect.provide(services.layer));
+  });
+
+  it.effect("marks a stopped turn cancelled", () => {
+    const services = runServices();
+    return Effect.gen(function* () {
+      yield* settleAgentRun(options, run, Effect.succeed({ status: "interrupted" as const }));
+      expect(services.convexCalls).toMatchObject([{ name: "threads:markRunFinishedFromAgent", args: { outcome: "cancelled" } }]);
     }).pipe(Effect.provide(services.layer));
   });
 
@@ -141,7 +149,7 @@ describe("settleAgentRun", () => {
     const services = runServices((name) =>
       name === "threads:markRunFinishedFromAgent" ? Effect.fail(unreachable) : Effect.succeed(null));
     return Effect.gen(function* () {
-      expect(yield* Effect.flip(settleAgentRun(options, run, Effect.void))).toBe(unreachable);
+      expect(yield* Effect.flip(settleAgentRun(options, run, finishedTurn))).toBe(unreachable);
       expect(services.chunks).toEqual(["start"]);
       expect(services.convexNames()).toEqual([
         "threads:markRunFinishedFromAgent",

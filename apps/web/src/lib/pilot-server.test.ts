@@ -75,7 +75,7 @@ function harness(answers: Record<string, (args: Record<string, unknown>) => unkn
     return Effect.try({ try: () => answer(args), catch: (cause) => ConvexCallError.fromCause(cause) });
   });
   fakes.convex = { query: call, mutation: call, action: call };
-  fakes.startTurn = (_request: Request, params: Turn["params"], input: { message: Turn["message"] }) => Effect.sync(() => {
+  fakes.startTurn = (params: Turn["params"], input: { message: Turn["message"] }) => Effect.sync(() => {
     events.push(`turn ${params.threadId}`);
     turns.push({ params, message: input.message });
     return { runId: "run-1", assistantMessageId: "assistant-1" };

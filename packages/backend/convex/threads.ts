@@ -1119,6 +1119,46 @@ export const markTaskTurnStartedInternal = internalMutation({
   },
 });
 
+export const recordHarnessPromptFromAgentInternal = internalMutation({
+  args: {
+    threadId: v.string(),
+    assistantMessageId: v.string(),
+    tokenHash: v.string(),
+    runId: v.string(),
+    promptId: v.string(),
+    conversationId: v.string(),
+  },
+  returns: v.null(),
+  handler: async (ctx, args) => {
+    const { thread } = await requireAgentPersistenceGrant(ctx, args);
+    if (thread.currentRunId && thread.currentRunId !== args.runId) return null;
+    await ctx.db.patch(thread._id, {
+      conversationId: args.conversationId,
+      harnessPrompt: { promptId: args.promptId, assistantMessageId: args.assistantMessageId, runId: args.runId },
+    });
+    return null;
+  },
+});
+
+export const recordHarnessPromptFromAgent = action({
+  args: {
+    threadId: v.string(),
+    assistantMessageId: v.string(),
+    persistenceToken: v.string(),
+    runId: v.string(),
+    promptId: v.string(),
+    conversationId: v.string(),
+  },
+  returns: v.null(),
+  handler: async (ctx, args): Promise<null> => {
+    const { persistenceToken, ...prompt } = args;
+    return await ctx.runMutation(internal.threads.recordHarnessPromptFromAgentInternal, {
+      ...prompt,
+      tokenHash: await hashAgentPersistenceToken(persistenceToken),
+    });
+  },
+});
+
 export const markTaskTurnStartedFromAgent = action({
   args: {
     threadId: v.string(),

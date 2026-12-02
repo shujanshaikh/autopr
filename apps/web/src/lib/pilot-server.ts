@@ -59,7 +59,7 @@ const resolveCrewModel = Effect.fnUntraced(function* (model: string | undefined)
 });
 
 const sendToThread = (pilot: PilotIdentity, threadId: string, text: string) =>
-  startThreadAgentTurn(pilotRequest(), { projectId: pilot.projectId, threadId }, {
+  startThreadAgentTurn({ projectId: pilot.projectId, threadId }, {
     message: {
       id: nanoid(),
       role: "user",
@@ -214,9 +214,7 @@ export const runPilotWake = Effect.fn("runPilotWake")(function* (wake: PilotWake
       Effect.map((turn) => ({ ...report, ...turn })),
     ), { concurrency: 4 });
   const messageId = nanoid();
-  const started = yield* Effect.result(startThreadAgentTurn(
-    pilotRequest(),
-    { projectId: pending.pilot.projectId, threadId: wake.pilotThreadId },
+  const started = yield* Effect.result(startThreadAgentTurn({ projectId: pending.pilot.projectId, threadId: wake.pilotThreadId },
     {
       message: {
         id: messageId,

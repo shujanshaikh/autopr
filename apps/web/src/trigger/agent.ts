@@ -1,24 +1,38 @@
+import {
+  harnessChunks,
+  harnessEvents,
+  harnessMessageParts,
+  harnessOutcome,
+  harnessPromptStatus,
+  HarnessTurn,
+  interruptHarness,
+  prepareTurnMachine,
+  promptHarness,
+  writeSandboxFile,
+  type EmittedParts,
+  type HarnessOutcome,
+} from "@autopr/agent";
+import { BoatApi, SANDBOX_HOME, Sandboxes } from "@autopr/agent/sandbox";
 import { api } from "@autopr/backend/convex/_generated/api";
 import type { RunOutcome } from "@autopr/backend/convex/lib/autopilot";
+import { threadArtifactsDir } from "@autopr/shared/workspace-artifacts";
 import { task } from "@trigger.dev/sdk";
-import { streamText } from "ai";
-import { Cause, Duration, Effect, Exit, Predicate, Ref, Schedule, Schema, Semaphore, Stream } from "effect";
+import type { UIMessageChunk } from "ai";
+import { Cause, Clock, Duration, Effect, Exit, Predicate, Schedule, Schema, Stream } from "effect";
 
-import { revokeAgentModelGrant } from "#/lib/agent-auth-runtime-server";
-import { type AutopilotRunFinished, releaseAutopilotPublishAs } from "#/lib/autopilot-server";
-import { triggerAutopilotAfterRun } from "#/lib/autopilot-trigger";
-import { makeCrewPort, pilotBaseNote } from "#/lib/pilot-server";
-import { triggerPilotWake } from "#/lib/pilot-trigger";
 import { makeAgentTurnDrive } from "#/lib/agent-drive";
 import { agentRunIssueFromError } from "#/lib/agent-run-issue";
-import { makeAgentTurn, makeAgentTurnTools } from "#/lib/agent-turn";
-import { finalizeAgentUIMessageStream } from "#/lib/agent-ui-stream";
-import { cachedUntilFailure } from "#/lib/workos-vault-store";
-import { responseMessagesToAssistantParts } from "#/lib/chat-messages";
+import { type AutopilotRunFinished, releaseAutopilotPublishAs } from "#/lib/autopilot-server";
+import { triggerAutopilotAfterRun } from "#/lib/autopilot-trigger";
+import { harnessPromptText } from "#/lib/harness-prompt";
+import { pilotBaseNote } from "#/lib/pilot-server";
+import { triggerPilotWake } from "#/lib/pilot-trigger";
+import { formatPullRequestCiContext } from "#/lib/pull-request-ci";
 import { type SandboxGithubLogin, githubTurnContext, holdGithubLogin, signInSandboxToGithub, signOutSandboxFromGithub } from "#/lib/sandbox-github-signin-server";
 import { ServerRuntime, type ServerServices } from "#/lib/server-runtime";
 import {
   AGENT_TASK_ID,
+  type AgentPromptFile,
   type AgentTaskOptions,
   type AgentTaskPayload,
 } from "#/lib/trigger-agent-contract";
@@ -26,13 +40,9 @@ import { AgentConvex } from "#/trigger/convex";
 import { WorkerRuntime } from "#/trigger/runtime";
 import { AgentStreamError, AgentUIStream } from "#/trigger/streams";
 
-export class ModelStreamError extends Schema.TaggedError<ModelStreamError>()("ModelStreamError", {
-  cause: Schema.Defect(),
-}) {
-  override get message() {
-    return this.cause instanceof Error ? this.cause.message : String(this.cause);
-  }
-}
+export class HarnessTurnFailed extends Schema.TaggedError<HarnessTurnFailed>()("HarnessTurnFailed", {
+  message: Schema.String,
+}) {}
 
 export interface AgentRunAttempt {
   readonly runId: string;
@@ -47,11 +57,11 @@ const isAbortError = (error: unknown, depth = 0): boolean =>
 
 const isCancellation = (cause: Cause.Cause<unknown>) => Cause.hasInterrupts(cause) || isAbortError(Cause.squash(cause));
 
-const wakePilot = ({ pilot, model }: AgentTaskOptions) =>
+const wakePilot = ({ pilot, userId }: AgentTaskOptions) =>
   pilot
     ? Effect.tryPromise(() => triggerPilotWake({
         pilotThreadId: pilot.threadId,
-        authorId: model.credentialsGrantContext.userId,
+        authorId: userId,
         organizationId: pilot.organizationId,
       })).pipe(
         Effect.retry({ times: 3, schedule: Schedule.exponential("1 second") }),
@@ -81,7 +91,7 @@ const markRunFinished = (options: AgentTaskOptions, runId: string, outcome: RunO
   );
 
 const describedFailure = (error: unknown): unknown =>
-  error instanceof AgentStreamError || error instanceof ModelStreamError ? describedFailure(error.cause) : error;
+  error instanceof AgentStreamError ? describedFailure(error.cause) : error;
 
 const recordRunIssue = Effect.fn("recordRunIssue")(function* (options: AgentTaskOptions, error: unknown, run: AgentRunAttempt) {
   const issue = yield* agentRunIssueFromError(describedFailure(error), run.runId, run.attempt);
@@ -101,14 +111,18 @@ const closeStream = (failureMessage: string) =>
   );
 
 export const settleAgentRun = Effect.fn("settleAgentRun")(
-  function* <E, R>(options: AgentTaskOptions, run: AgentRunAttempt, turn: Effect.Effect<void, E, R>) {
+  function* <E, R>(options: AgentTaskOptions, run: AgentRunAttempt, turn: Effect.Effect<HarnessOutcome, E, R>) {
     yield* AgentUIStream.use((stream) => stream.append({ type: "start", messageId: options.assistantMessageId }));
     return yield* Effect.uninterruptibleMask((restore) => Effect.gen(function* () {
       let streamed = false;
       const finished = yield* Effect.exit(restore(Effect.gen(function* () {
-        yield* turn;
+        const outcome = yield* turn;
         streamed = true;
-        yield* markRunFinished(options, run.runId, "succeeded");
+        if (outcome.status !== "failed") {
+          return yield* markRunFinished(options, run.runId, outcome.status === "interrupted" ? "cancelled" : "succeeded");
+        }
+        const recorded = yield* recordRunIssue(options, new HarnessTurnFailed({ message: outcome.error ?? "The agent's turn failed." }), run);
+        if (!recorded) yield* markRunFinished(options, run.runId, "failed");
       })));
       if (Exit.isSuccess(finished)) return;
 
@@ -125,66 +139,25 @@ export const settleAgentRun = Effect.fn("settleAgentRun")(
   },
 );
 
-const streamAgentTurn = Effect.fn("streamAgentTurn")(function* ({ messages, options }: AgentTaskPayload, runId: string) {
-  const convex = yield* AgentConvex;
-  const pilot = options.pilot?.role === "pilot"
-    ? {
-        owner: { authorId: options.model.credentialsGrantContext.userId, organizationId: options.pilot.organizationId },
-        identity: { projectId: options.projectId, threadId: options.threadId, name: options.pilot.name },
-      }
-    : undefined;
-  yield* convex.action(api.threads.markTaskTurnStartedFromAgent, { ...grantArgs(options), runId, sandboxId: options.sandboxId });
-  const [github, latestBase] = yield* Effect.all([
-    options.sandboxId
-      ? Effect.map(signInForTurn({ sandboxId: options.sandboxId, holder: runId, userId: options.model.credentialsGrantContext.userId }), githubTurnContext)
-      : Effect.succeed(undefined),
-    pilot ? pilotBaseNote(pilot.owner, pilot.identity) : Effect.succeed(undefined),
-  ], { concurrency: "unbounded" });
-  const abort = yield* Effect.acquireRelease(
-    Effect.sync(() => new AbortController()),
-    (controller) => Effect.sync(() => controller.abort()),
-  );
-  const saveDrive = yield* Ref.make(Effect.succeed(true));
-  const savingDrive = yield* Semaphore.make(1);
-  const turnTools = yield* makeAgentTurnTools(options, pilot
-    ? makeCrewPort(pilot.owner, pilot.identity, Effect.flatten(Ref.get(saveDrive)).pipe(savingDrive.withPermits(1)))
-    : undefined);
-  const turn = yield* makeAgentTurn({
-    context: { ...options, machineContext: [options.machineContext, github, latestBase].filter(Boolean).join("\n") || undefined },
-    turnTools,
-    transport: "task",
-    messages,
-    signal: abort.signal,
-    onSandboxReady: convex.action(api.threads.markSandboxAwakeFromAgent, grantArgs(options)).pipe(
-      Effect.catch((error) => Effect.logWarning("Could not record that the sandbox is awake", error)),
-    ),
-    drive: yield* makeAgentTurnDrive(grantArgs(options)),
-  });
-  yield* Ref.set(saveDrive, turn.saveDrive);
-  const result = streamText(turn.options);
-  const modelResult = <A>(evaluate: () => PromiseLike<A>) =>
-    Effect.tryPromise({ try: evaluate, catch: (cause) => new ModelStreamError({ cause }) });
+const SAFE_FILE_NAME = /[^A-Za-z0-9._-]+/g;
 
-  const uiStream = finalizeAgentUIMessageStream(
-    Stream.fromReadableStream({
-      evaluate: () => result.toUIMessageStream({ sendStart: false, sendFinish: false }),
-      onError: (cause) => new ModelStreamError({ cause }),
-    }),
-    Effect.flatMap(modelResult(() => result.steps), turn.usage),
-    (metadata) => Effect.flatMap(Effect.all([
-      modelResult(() => result.responseMessages),
-      Effect.flatMap(modelResult(() => result.steps), turn.metrics),
-    ]), ([responseMessages, metrics]) =>
-      AgentConvex.use((convex) => convex.action(api.messages.patchAssistantFromAgent, {
-        ...grantArgs(options),
-        metrics,
-        parts: responseMessagesToAssistantParts(responseMessages),
-        metadata,
-      }))),
-  );
-  const readable = Stream.toReadableStreamWith(uiStream, yield* Effect.context<AgentConvex>(), { signal: abort.signal });
-  yield* AgentUIStream.use((stream) => stream.pipe(readable)).pipe(Effect.ensuring(Effect.asVoid(turn.saveDrive).pipe(savingDrive.withPermits(1))));
-}, Effect.scoped);
+const writeAttachments = Effect.fn("writeAttachments")(function* (sandboxId: string, threadId: string, files: readonly AgentPromptFile[]) {
+  const batch = yield* Clock.currentTimeMillis;
+  return yield* Effect.forEach(files, (file, index) => Effect.gen(function* () {
+    const bytes = yield* Effect.tryPromise({
+      try: async (signal) => {
+        const response = await fetch(file.url, { signal });
+        if (!response.ok) throw new Error(`Could not download ${file.filename ?? "an attachment"} (${response.status}).`);
+        return new Uint8Array(await response.arrayBuffer());
+      },
+      catch: (cause) => new HarnessTurnFailed({ message: cause instanceof Error ? cause.message : "Could not download an attachment." }),
+    });
+    const name = (file.filename ?? `attachment-${index + 1}`).replace(SAFE_FILE_NAME, "-").slice(-120) || `attachment-${index + 1}`;
+    const path = `${SANDBOX_HOME}/attachments/${threadId}/${batch}-${index + 1}-${name}`;
+    yield* writeSandboxFile(sandboxId, path, bytes);
+    return path;
+  }), { concurrency: 4 });
+});
 
 const GITHUB_TOKEN_SYNC = Duration.minutes(2);
 
@@ -197,16 +170,109 @@ const signInForTurn = (login: SandboxGithubLogin) => holdGithubLogin({
   every: GITHUB_TOKEN_SYNC,
 });
 
-const grantReleases = new WeakMap<AgentTaskPayload, Effect.Effect<void, unknown>>();
+const postPrompt = Effect.fn("postHarnessPrompt")(function* (payload: AgentTaskPayload, runId: string, sandboxId: string, github: string) {
+  const { options, prompt } = payload;
+  const convex = yield* AgentConvex;
+  const pilotNote = options.pilot?.role === "pilot"
+    ? yield* pilotBaseNote(
+        { authorId: options.userId, organizationId: options.pilot.organizationId },
+        { projectId: options.projectId, threadId: options.threadId, name: options.pilot.name },
+      )
+    : undefined;
+  const session = yield* Sandboxes.use((sandboxes) => sandboxes.session({
+    cacheKey: options.sandboxCacheKey,
+    sandboxId,
+    workDir: options.sandboxWorkDir,
+  }));
+  yield* convex.action(api.threads.markSandboxAwakeFromAgent, grantArgs(options)).pipe(
+    Effect.catch((error) => Effect.logWarning("Could not record that the sandbox is awake", error)),
+  );
+  const drive = yield* makeAgentTurnDrive(grantArgs(options));
+  const machine = yield* prepareTurnMachine(session, { threadId: options.threadId, label: prompt.text }, drive.load);
+  yield* Effect.forkScoped(drive.recordSkills(machine.skills));
+  const attachments = yield* writeAttachments(sandboxId, options.threadId, prompt.files);
+  const text = harnessPromptText({
+    text: prompt.text,
+    attachments,
+    workDir: options.sandboxWorkDir,
+    repository: options.repository,
+    branch: options.repoBranch,
+    baseBranch: options.repoBaseBranch,
+    sideThread: options.sideThread,
+    notes: [
+      options.machineContext,
+      github,
+      options.pullRequestCi ? formatPullRequestCiContext(options.pullRequestCi) : undefined,
+      pilotNote,
+      options.pilot?.roster,
+    ],
+    machine,
+    artifactsDir: `${options.sandboxWorkDir}/${threadArtifactsDir(options.threadId)}`,
+  });
+  const posted = yield* promptHarness(sandboxId, { ...options.harness, prompt: text, conversationId: options.conversationId });
+  yield* convex.action(api.threads.recordHarnessPromptFromAgent, {
+    ...grantArgs(options),
+    runId,
+    promptId: posted.promptId,
+    conversationId: posted.conversationId,
+  });
+  return {
+    promptId: posted.promptId,
+    conversationId: posted.conversationId,
+    saveDrive: machine.drive ? drive.save(machine.drive) : Effect.succeed(true),
+  };
+});
 
-const releaseModelGrant = Effect.fnUntraced(function* (payload: AgentTaskPayload) {
-  let release = grantReleases.get(payload);
-  if (!release) {
-    release = yield* cachedUntilFailure(revokeAgentModelGrant(payload.options.model));
-    grantReleases.set(payload, release);
-  }
-  yield* release;
-}, Effect.catch((error) => Effect.logError("Failed to revoke the model credential grant", error)));
+const pipeHarnessTurn = Effect.fn("pipeHarnessTurn")(function* (sandboxId: string, promptId: string) {
+  const turn = new HarnessTurn();
+  const emitted: EmittedParts = new Map();
+  const chunks = harnessEvents(sandboxId, promptId).pipe(
+    Stream.flatMap((line): Stream.Stream<UIMessageChunk> =>
+      Stream.fromIterable(turn.apply(line) ? harnessChunks(turn.parts(), emitted) : [])),
+    Stream.concat(Stream.suspend(() => Stream.fromIterable(harnessChunks(turn.parts(true), emitted)))),
+  );
+  const readable = Stream.toReadableStreamWith(chunks, yield* Effect.context<BoatApi>());
+  yield* AgentUIStream.use((stream) => stream.pipe(readable));
+  const outcome = turn.outcome ?? harnessOutcome((yield* harnessPromptStatus(sandboxId, promptId)).status);
+  if (!outcome) return yield* new HarnessTurnFailed({ message: "The agent's event stream ended before its turn did." });
+  return { turn, outcome };
+});
+
+export const streamHarnessTurn = Effect.fn("streamHarnessTurn")(function* (payload: AgentTaskPayload, runId: string) {
+  const { options } = payload;
+  const convex = yield* AgentConvex;
+  const sandboxId = options.sandboxId;
+  if (!sandboxId) return yield* new HarnessTurnFailed({ message: "This thread has no machine to run on." });
+  yield* convex.action(api.threads.markTaskTurnStartedFromAgent, { ...grantArgs(options), runId, sandboxId });
+  const github = githubTurnContext(yield* signInForTurn({ sandboxId, holder: runId, userId: options.userId }));
+  const started = payload.resume
+    ? { promptId: payload.resume.promptId, conversationId: options.conversationId, saveDrive: Effect.succeed(true) }
+    : yield* postPrompt(payload, runId, sandboxId, github);
+  const { turn, outcome } = yield* pipeHarnessTurn(sandboxId, started.promptId).pipe(
+    Effect.onInterrupt(() => started.conversationId
+      ? interruptHarness(sandboxId, started.conversationId).pipe(
+          Effect.catch((error) => Effect.logWarning("Could not stop the agent in the sandbox", error)),
+        )
+      : Effect.void),
+  );
+  const completedAt = yield* Clock.currentTimeMillis;
+  const metadata = {
+    run: {
+      startedAt: options.startedAt,
+      completedAt,
+      durationSeconds: Math.max(0, Math.round((completedAt - options.startedAt) / 1_000)),
+    },
+  };
+  yield* convex.action(api.messages.patchAssistantFromAgent, {
+    ...grantArgs(options),
+    parts: harnessMessageParts(turn.parts(true)),
+    metadata,
+  });
+  yield* started.saveDrive;
+  yield* AgentUIStream.use((stream) => stream.append({ type: "message-metadata", messageMetadata: metadata }));
+  yield* AgentUIStream.use((stream) => stream.append({ type: "finish" }));
+  return outcome;
+}, Effect.scoped);
 
 const finishCancelledRun = (options: AgentTaskOptions, runId: string) =>
   Effect.all([
@@ -228,14 +294,11 @@ export const agentTask = task<typeof AGENT_TASK_ID, AgentTaskPayload, { ok: true
   onFailure: ({ payload, error, ctx, signal }) => WorkerRuntime.runPromise(Effect.gen(function* () {
     if (signal.aborted || isAbortError(error)) return;
     yield* recordRunIssue(payload.options, error, attemptOf(ctx));
-  }).pipe(Effect.ensuring(releaseModelGrant(payload)))),
-  onCancel: ({ payload, ctx }) => WorkerRuntime.runPromise(
-    finishCancelledRun(payload.options, ctx.run.id).pipe(Effect.ensuring(releaseModelGrant(payload))),
-  ),
+  })),
+  onCancel: ({ payload, ctx }) => WorkerRuntime.runPromise(finishCancelledRun(payload.options, ctx.run.id)),
   run: (payload: AgentTaskPayload, { ctx, signal }) => WorkerRuntime.runPromise(
-    settleAgentRun(payload.options, attemptOf(ctx), streamAgentTurn(payload, ctx.run.id)).pipe(
+    settleAgentRun(payload.options, attemptOf(ctx), streamHarnessTurn(payload, ctx.run.id)).pipe(
       Effect.as({ ok: true as const }),
-      Effect.ensuring(releaseModelGrant(payload)),
     ),
     { signal },
   ),

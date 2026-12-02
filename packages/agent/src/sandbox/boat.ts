@@ -1,6 +1,6 @@
 import { connectSandbox } from "@opencoredev/sandbox-sdk";
 import { boat, type BoatProvider } from "@opencoredev/sandbox-sdk/boat";
-import { Clock, Context, Effect, Layer, Option, Schedule, Schema } from "effect";
+import { Clock, Context, Effect, Layer, Option, Schedule, Schema, Stream } from "effect";
 
 import { LenientOptional } from "../internal/schema";
 import { SandboxError, SandboxProviderFailure, SandboxRuntimeNotStartedError, SandboxTimeout } from "./errors";
@@ -75,8 +75,50 @@ export function attachableBoat(base: BoatProvider): BoatProvider {
   };
 }
 
+const BOAT_API_BASE = "https://boat.dev/api/v1";
+
+function boatUrl(path: string, options: BoatRequest) {
+  const params: Record<string, string> = { ...(options.sandboxId ? { sandboxId: options.sandboxId } : {}), ...options.params };
+  const filled = path.replace(/\{(\w+)\}/g, (_match, name: string) => encodeURIComponent(params[name] ?? ""));
+  const url = new URL(`${(process.env.BOAT_API_BASE ?? BOAT_API_BASE).replace(/\/+$/, "")}${filled}`);
+  for (const [name, value] of Object.entries(options.query ?? {})) url.searchParams.set(name, value);
+  return url;
+}
+
+const streamFailure = (sandboxId: string | undefined, message: string, cause?: unknown) =>
+  new SandboxError({ sandboxId, reason: new SandboxProviderFailure({ message, cause }) });
+
+const boatLines = (path: string, options: BoatRequest): Stream.Stream<unknown, SandboxError> =>
+  Stream.unwrap(Effect.gen(function* () {
+    const response = yield* Effect.tryPromise({
+      try: (signal) => fetch(boatUrl(path, options), {
+        headers: { Authorization: `Bearer ${process.env.BOAT_API_KEY ?? ""}`, Accept: "application/x-ndjson" },
+        signal,
+      }),
+      catch: (cause) => streamFailure(options.sandboxId, "Could not reach Boat's event stream.", cause),
+    });
+    const { body } = response;
+    if (!response.ok || !body) {
+      const detail = yield* Effect.promise(() => response.text().catch(() => ""));
+      return yield* streamFailure(options.sandboxId, `Boat's event stream answered ${response.status}: ${detail.slice(0, 300)}`);
+    }
+    return Stream.fromReadableStream({
+      evaluate: () => body,
+      onError: (cause) => streamFailure(options.sandboxId, "Boat's event stream broke off.", cause),
+    }).pipe(
+      Stream.decodeText(),
+      Stream.splitLines,
+      Stream.filter((line) => line.trim().length > 0),
+      Stream.mapEffect((line) => Effect.try({
+        try: (): unknown => JSON.parse(line),
+        catch: (cause) => streamFailure(options.sandboxId, "Boat sent an event line that is not JSON.", cause),
+      })),
+    );
+  }));
+
 export class BoatApi extends Context.Service<BoatApi, {
   request(method: BoatMethod, path: string, options?: BoatRequest): Effect.Effect<unknown, SandboxError>;
+  lines(path: string, options?: BoatRequest): Stream.Stream<unknown, SandboxError>;
   connect(sandboxId: string): Effect.Effect<SdkSandboxHandle, SandboxError>;
   destroy(sandboxId: string): Effect.Effect<void, SandboxError>;
 }>()("@autopr/agent/sandbox/BoatApi") {
@@ -90,6 +132,7 @@ export class BoatApi extends Context.Service<BoatApi, {
           query: options.query,
           body: options.body,
         })),
+      lines: (path, options = {}) => boatLines(path, options),
       connect: (sandboxId) =>
         sdkCall(sandboxId, () => connectSandbox(bashProvider(provider()), sandboxId, { recoverSecrets: false })),
       destroy: (sandboxId) => sdkCall(sandboxId, () => provider().destroy(sandboxId)),

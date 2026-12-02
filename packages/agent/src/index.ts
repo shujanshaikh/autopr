@@ -1,4 +1,26 @@
 export { makeAgentRun, type AgentRunPrompt } from "./agent-run";
+export {
+  AUTOPR_MCP_SERVER,
+  harnessChunks,
+  harnessMessageParts,
+  harnessOutcome,
+  HarnessTurn,
+  parseHarnessLine,
+  type EmittedParts,
+  type HarnessLine,
+  type HarnessOutcome,
+  type HarnessPart,
+} from "./harness/events";
+export {
+  harnessEvents,
+  harnessPromptStatus,
+  interruptHarness,
+  promptHarness,
+  writeSandboxFile,
+  type HarnessPrompt,
+  type HarnessProvider,
+} from "./harness/harness";
+export { harnessHomeCommand, prepareTurnMachine, type TurnMachine } from "./harness/turn-machine";
 export { turnSnapshotCommand, type TurnSnapshot } from "./turn-snapshot";
 export { pilotInstructions } from "./pilot-prompt";
 export {

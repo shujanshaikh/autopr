@@ -1,5 +1,7 @@
 import { createFileRoute } from "@tanstack/react-router";
+import { interruptHarness } from "@autopr/agent";
 import { api } from "@autopr/backend/convex/_generated/api";
+import type { Doc } from "@autopr/backend/convex/_generated/dataModel";
 import type { UIMessage } from "ai";
 import { Effect, Exit, Option, Schema } from "effect";
 import { HttpServerRequest } from "effect/http";
@@ -17,13 +19,29 @@ const CancelRunRequest = Schema.Struct({
   })),
 });
 
+const interruptHarnessTurn = Effect.fn("interruptHarnessTurn")(function* (
+  params: { projectId: string },
+  thread: Doc<"threads">,
+  runId: string,
+) {
+  const { conversationId, harnessPrompt } = thread;
+  if (!conversationId || harnessPrompt?.runId !== runId) return false;
+  const machine = thread.parentThreadId ? (yield* loadThread({ projectId: params.projectId, threadId: thread.parentThreadId })).thread : thread;
+  if (!machine.sandboxId) return false;
+  return yield* interruptHarness(machine.sandboxId, conversationId).pipe(
+    Effect.as(true),
+    Effect.catch((error) => Effect.as(Effect.logWarning("Could not stop the agent in its sandbox; cancelling the run instead", error), false)),
+  );
+});
+
 const cancelRun = Effect.fn("cancelAgentRun")(function* (params: { projectId: string; threadId: string; runId: string }) {
   const body = yield* HttpServerRequest.HttpServerRequest.use((request) => request.json).pipe(Effect.orElseSucceed(() => ({})));
   const parsed = Schema.decodeUnknownOption(CancelRunRequest)(body);
   if (Option.isNone(parsed)) return yield* new ApiError({ status: 400, code: "INVALID_CANCEL_REQUEST", message: "Invalid cancel request." });
 
   const { threadId, runId } = params;
-  yield* loadThread(params);
+  const { thread } = yield* loadThread(params);
+  if (yield* interruptHarnessTurn(params, thread, runId)) return Response.json({ ok: true, interrupted: true });
   const lookup = yield* lookupTriggerAgentRun(runId, params);
 
   if (lookup.status === "mismatch") {

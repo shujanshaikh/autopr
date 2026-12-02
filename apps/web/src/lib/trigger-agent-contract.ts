@@ -1,7 +1,6 @@
 import type { PilotRole } from "@autopr/shared/pilot";
-import type { ModelMessage } from "ai";
 import { Schema } from "effect";
-import { AGENT_PROVIDERS } from "@autopr/backend/convex/lib/projectSettings";
+import { AGENT_PROVIDERS, type AgentProvider, type ReasoningEffort } from "@autopr/backend/convex/lib/projectSettings";
 import type { Doc } from "@autopr/backend/convex/_generated/dataModel";
 import type { CodexReasoningEffort } from "@autopr/backend/convex/lib/codexModels";
 import type { GrokReasoningEffort } from "@autopr/backend/convex/lib/grokModels";
@@ -113,15 +112,33 @@ export function buildThreadRunContext(options: {
   };
 }
 
+export interface HarnessSelection {
+  provider: AgentProvider;
+  model?: string;
+  reasoningEffort?: ReasoningEffort;
+}
+
 export interface AgentTaskOptions extends ThreadRunContext {
   assistantMessageId: string;
   persistenceToken: string;
-  model: AgentModelOptions<typeof AGENT_TASK_ID>;
+  userId: string;
+  startedAt: number;
+  harness: HarnessSelection;
+  conversationId?: string;
+  repository?: string;
+  sideThread?: boolean;
+}
+
+export interface AgentPromptFile {
+  url: string;
+  mediaType: string;
+  filename?: string;
 }
 
 export interface AgentTaskPayload {
-  messages: ModelMessage[];
   options: AgentTaskOptions;
+  prompt: { text: string; files: AgentPromptFile[] };
+  resume?: { promptId: string };
 }
 
 export const AgentModelRequest = Schema.Struct({
