@@ -174,12 +174,12 @@ export function threadMcpTools(thread: McpThread): McpTool[] {
       if (!isDone(status)) return `Task ${taskId} is still running. Call task_wait again.`;
       const sandboxes = yield* Sandboxes;
       const discarded = head !== undefined && status.status !== "finished";
-      if (discarded) yield* sandboxes.delete(sandboxId).pipe(Effect.ignore);
       const turn = new HarnessTurn();
       yield* harnessEvents(sandboxId, promptId).pipe(
         Stream.runForEach((line) => Effect.sync(() => void turn.apply(line))),
         Effect.timeout("30 seconds"),
         Effect.catch((error) => Effect.logWarning("Could not read the task's reply", error)),
+        Effect.ensuring(discarded ? sandboxes.delete(sandboxId).pipe(Effect.ignore) : Effect.void),
       );
       const reply = turn.outcome?.status === "failed"
         ? `The task failed: ${turn.outcome.error ?? "no reason given"}`

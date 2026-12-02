@@ -249,7 +249,7 @@ const postPrompt = Effect.fn("postHarnessPrompt")(function* (
       promptId: accepted.promptId,
       conversationId: accepted.conversationId,
       conversationKey: harnessConversationKey(options.harness.provider, sandboxId),
-    });
+    }).pipe(Effect.onError(() => stopHarness(sandboxId, accepted.conversationId)));
     return accepted;
   }));
   return {

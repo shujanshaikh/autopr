@@ -65,7 +65,13 @@ export function harnessOutcome(status: string, error?: string): HarnessOutcome |
   return undefined;
 }
 
-type StoredEvent = { key: string; seq: number; event: HarnessEvent; streamedMessageIds: readonly string[] };
+type StoredEvent = {
+  key: string;
+  seq: number;
+  event: HarnessEvent;
+  streamedMessageIds: readonly string[];
+  replayedId: string | undefined;
+};
 
 export class HarnessTurn {
   private readonly records = new Map<string, StoredEvent>();
@@ -87,11 +93,13 @@ export class HarnessTurn {
         const key = `${line.event.timestamp}:${line.event.id}`;
         const existing = this.records.get(key);
         if (line.event.type === "prompt") this.error = text(line.event.data.error) ?? this.error;
+        const streamedMessageIds = line.streamedMessageIds.length > 0 ? line.streamedMessageIds : existing?.streamedMessageIds ?? [];
         this.records.set(key, {
           key,
           seq: existing?.seq ?? this.records.size,
           event: line.event,
-          streamedMessageIds: line.streamedMessageIds.length > 0 ? line.streamedMessageIds : existing?.streamedMessageIds ?? [],
+          streamedMessageIds,
+          replayedId: existing ? existing.replayedId : streamedMessageIds.length === 0 ? this.streamingReplyOf(line.event) : undefined,
         });
         return true;
       }
@@ -103,22 +111,26 @@ export class HarnessTurn {
     }
   }
 
+  private claimed() {
+    return new Set([...this.records.values()].flatMap((record) =>
+      record.replayedId ? [...record.streamedMessageIds, record.replayedId] : record.streamedMessageIds));
+  }
+
+  private streamingReplyOf(event: HarnessEvent) {
+    const content = event.type === "response" && event.data.is_reverted !== true ? text(event.data.content) : undefined;
+    if (!content) return undefined;
+    const claimed = this.claimed();
+    return [...this.deltas].find(([messageId, value]) => value && !claimed.has(messageId) && content.startsWith(value))?.[0];
+  }
+
   parts(final = false): HarnessPart[] {
     const records = [...this.records.values()].sort((left, right) =>
       left.event.timestamp - right.event.timestamp || left.seq - right.seq);
-    const recorded = new Set(records.flatMap((record) => record.streamedMessageIds));
-    const outstanding = [...this.deltas].filter(([messageId, value]) => value && !recorded.has(messageId));
-    const replayed = new Map<string, string>();
-    for (const { key, event, streamedMessageIds } of records) {
-      const content = event.type === "response" && streamedMessageIds.length === 0 ? text(event.data.content) : undefined;
-      const match = content && outstanding.find(([messageId, value]) => !replayed.has(messageId) && content.startsWith(value));
-      if (match) replayed.set(match[0], key);
-    }
-    const replyIds = new Map([...replayed].map(([messageId, key]) => [key, messageId]));
-    const live = outstanding.flatMap(([messageId, value]): HarnessPart[] => replayed.has(messageId)
-      ? []
-      : [{ id: messageId, part: { type: "text", text: value, state: final ? "done" : "streaming" } }]);
-    const parts = [...records.flatMap((record) => eventParts(record, replyIds.get(record.key))), ...live];
+    const claimed = this.claimed();
+    const live = [...this.deltas].flatMap(([messageId, value]): HarnessPart[] => value && !claimed.has(messageId)
+      ? [{ id: messageId, part: { type: "text", text: value, state: final ? "done" : "streaming" } }]
+      : []);
+    const parts = [...records.flatMap(eventParts), ...live];
     return final ? parts.map(stopUnfinishedTool) : parts;
   }
 }
@@ -129,7 +141,7 @@ function stopUnfinishedTool(entry: HarnessPart): HarnessPart {
   return { ...entry, part: { ...part, state: "output-error", errorText: "Stopped before it finished." } as ToolUIPart | DynamicToolUIPart };
 }
 
-function eventParts({ key, event, streamedMessageIds }: StoredEvent, replayedId?: string): HarnessPart[] {
+function eventParts({ key, event, streamedMessageIds, replayedId }: StoredEvent): HarnessPart[] {
   if (event.type !== "response" || event.data.is_reverted === true) return [];
   const content = text(event.data.content);
   const reply: HarnessPart[] = content

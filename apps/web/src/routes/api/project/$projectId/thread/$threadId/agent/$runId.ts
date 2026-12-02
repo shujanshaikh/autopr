@@ -27,12 +27,12 @@ const interruptHarnessTurn = Effect.fn("interruptHarnessTurn")(function* (
   runId: string,
 ) {
   const { conversationId, harnessPrompt } = thread;
-  if (!conversationId || harnessPrompt?.runId !== runId) return false;
+  if (!conversationId || harnessPrompt?.runId !== runId) return "untracked" as const;
   const machine = thread.parentThreadId ? (yield* loadThread({ projectId: params.projectId, threadId: thread.parentThreadId })).thread : thread;
-  if (!machine.sandboxId) return false;
+  if (!machine.sandboxId) return "untracked" as const;
   return yield* interruptHarness(machine.sandboxId, conversationId).pipe(
-    Effect.as(true),
-    Effect.catch((error) => Effect.as(Effect.logWarning("Could not stop the agent in its sandbox; cancelling the run instead", error), false)),
+    Effect.as("interrupted" as const),
+    Effect.catch((error) => Effect.as(Effect.logWarning("Could not stop the agent in its sandbox", error), "failed" as const)),
   );
 });
 
@@ -43,9 +43,13 @@ const cancelRun = Effect.fn("cancelAgentRun")(function* (params: { projectId: st
 
   const { threadId, runId } = params;
   const { thread } = yield* loadThread(params);
-  const interrupted = yield* interruptHarnessTurn(params, thread, runId);
+  const interrupt = yield* interruptHarnessTurn(params, thread, runId);
   const lookup = yield* lookupTriggerAgentRun(runId, params);
-  if (interrupted && lookup.status === "found" && !lookup.run.isCompleted) return Response.json({ ok: true, interrupted: true });
+  const workerAlive = lookup.status === "found" && !lookup.run.isCompleted;
+  if (interrupt === "interrupted" && workerAlive) return Response.json({ ok: true, interrupted: true });
+  if (interrupt === "failed" && !workerAlive) {
+    return yield* new ApiError({ status: 503, code: "AGENT_STOP_FAILED", message: "Could not stop the agent in its machine. Try again." });
+  }
 
   if (lookup.status === "mismatch") {
     yield* reconcileThreadWithTriggerRun(threadId, runId, null, NO_RECOVERY);

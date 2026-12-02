@@ -137,4 +137,17 @@ describe("a stream that drops mid-reply", () => {
     expect(chunks.filter((chunk) => chunk.type === "text-start")).toHaveLength(1);
     expect((await clientMessage(chunks))?.parts.filter((part) => part.type === "text")).toHaveLength(1);
   });
+
+  it("does not let a new message that starts like an earlier replayed reply take that reply's place", async () => {
+    const replay = fixture("claude-tools-resumed.ndjson").filter((line) => line.type !== "done");
+    const next: HarnessLine[] = [
+      { type: "text_delta", messageId: "next-message", offset: 0, text: "The file now" },
+      { type: "text_delta", messageId: "next-message", offset: 12, text: " looks right." },
+    ];
+    const { turn, chunks } = streamChunks([...replay, ...next]);
+    const texts = harnessMessageParts(turn.parts(true)).flatMap((part) => part.type === "text" ? [part.text] : []);
+    expect(texts).toHaveLength(2);
+    expect(texts[1]).toBe("The file now looks right.");
+    expect((await clientMessage(chunks))?.parts.filter((part) => part.type === "text")).toHaveLength(2);
+  });
 });
