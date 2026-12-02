@@ -89,6 +89,7 @@ function harness(path: string, options: {
   completed?: boolean;
   signedIn?: boolean;
   pullRequestHead?: { repositoryFullName: string; branch: string; branchAvailable: boolean } | "gone";
+  machineBusy?: boolean;
 } = {}) {
   const convexCalls: Array<{ name: string; args: Record<string, unknown> }> = [];
   const commands: string[] = [];
@@ -153,7 +154,7 @@ function harness(path: string, options: {
       connect: () => Effect.succeed({ sandbox, sdk }),
       replaceEnv: (sandboxId: string, env: Record<string, string>) => Effect.sync(() => {
         replacedEnvs.push({ sandboxId, env });
-        return true;
+        return !options.machineBusy;
       }),
     }),
     fakeWorkOSLayer,
@@ -295,6 +296,21 @@ describe("prepareThreadMachine", () => {
       yield* prepareThreadMachine(project(repo.origin), pending).pipe(Effect.provide(ready.layer));
       expect(ready.replacedEnvs).toEqual([{ sandboxId: "machine-1", env: { BASH_ENV: "/home/user/.autopr/env", ANTHROPIC_API_KEY: "sk-ant-first", OPENAI_API_KEY: "sk-second" } }]);
       expect(ready.convexCalls.find((call) => call.name === "threads:recordHarnessEnv")?.args).toMatchObject({ threadId: "thread-1", sandboxId: "machine-1" });
+    }).pipe(Effect.provide(fakeWorkOSLayer));
+  });
+
+  it.effect("refuses to start a turn on stale keys while the machine is too busy to load new ones", () => {
+    const repo = remote();
+    const busy = harness(repo.path, {
+      provision: "ready",
+      machineBusy: true,
+      thread: { sandboxId: "machine-1", worktreeStatus: "ready", harnessEnvHash: "old" },
+    });
+    return Effect.gen(function* () {
+      yield* saveHarnessKey("owner", "anthropic", "sk-ant-first");
+      const error = yield* Effect.flip(prepareThreadMachine(project(repo.origin), pending).pipe(Effect.provide(busy.layer)));
+      expect(error).toMatchObject({ status: 409, code: "THREAD_MACHINE_KEYS_PENDING" });
+      expect(busy.convexCalls.some((call) => call.name === "threads:recordHarnessEnv")).toBe(false);
     }).pipe(Effect.provide(fakeWorkOSLayer));
   });
 

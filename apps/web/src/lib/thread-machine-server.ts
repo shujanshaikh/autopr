@@ -41,9 +41,16 @@ const currentHarnessEnv = Effect.gen(function* () {
 const applyHarnessEnv = Effect.fnUntraced(function* (thread: Doc<"threads">, sandboxId: string, harness: HarnessEnv) {
   if (thread.harnessEnvHash === harness.envHash) return;
   const replaced = yield* Sandboxes.use((sandboxes) => sandboxes.replaceEnv(sandboxId, harness.env)).pipe(
-    Effect.catch((error) => Effect.as(Effect.logWarning("Could not load the new agent keys into the thread machine", error), false)),
+    Effect.tapError((error) => Effect.logWarning("Could not load the new agent keys into the thread machine", error)),
+    Effect.orElseSucceed(() => false),
   );
-  if (!replaced) return;
+  if (!replaced) {
+    return yield* new ApiError({
+      status: 409,
+      code: "THREAD_MACHINE_KEYS_PENDING",
+      message: "This thread's machine could not load your new agent keys yet; it may be running another turn. Try again in a moment.",
+    });
+  }
   yield* ConvexServer.use((convex) =>
     convex.mutation(api.threads.recordHarnessEnv, { threadId: thread.threadId, sandboxId, harnessEnvHash: harness.envHash }));
 });
