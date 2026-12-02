@@ -5,7 +5,7 @@ import { internalMutation, internalQuery, mutation, query, type QueryCtx } from 
 import { findOwnedProject, requireOwnedProject, requireOwnedThread, requireUserId } from "./lib/auth";
 import { deleteProjectData } from "./lib/cascadeDelete";
 import { mostRecentProject } from "./lib/projectRecency";
-import { isValidModelId, projectSettingsValidator, type ProjectSettings, storedReasoningEffort } from "./lib/projectSettings";
+import { isValidModelId, projectSettingsValidator, storedModelSelection } from "./lib/projectSettings";
 import {
   sandboxEnvironmentVariableValidator,
   sandboxRuntimeStatusValidator,
@@ -424,7 +424,7 @@ export const updateAgentSettings = mutation({
   handler: async (ctx, args) => {
     const authorId = await requireUserId(ctx);
     const project = await requireOwnedProject(ctx, args.projectId, authorId);
-    const settings = args.settings && { ...args.settings, model: withoutLegacyUltra(args.settings.model) };
+    const settings = args.settings && { ...args.settings, model: storedModelSelection(args.settings.model) };
     const model = settings?.model;
     if (model && !isValidModelId(model.modelId)) {
       throw new ConvexError({ code: "INVALID_AGENT_MODEL_SELECTION" });
@@ -434,6 +434,3 @@ export const updateAgentSettings = mutation({
   },
 });
 
-function withoutLegacyUltra(model: ProjectSettings["model"]) {
-  return model && { ...model, reasoningEffort: storedReasoningEffort(model.reasoningEffort) };
-}

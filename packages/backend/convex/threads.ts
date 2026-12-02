@@ -394,6 +394,7 @@ export const recordThreadMachineInternal = internalMutation({
       harnessEnvHash: args.harnessEnvHash,
       mcpTokenHash: undefined,
       conversationId: undefined,
+      conversationKey: undefined,
       worktreeUpdatedAt: now,
       sandboxRuntimeStatus: "started",
       sandboxLastActiveAt: now,
@@ -498,6 +499,7 @@ async function forgetThreadMachine(ctx: MutationCtx, thread: Doc<"threads">) {
     harnessEnvHash: undefined,
     mcpTokenHash: undefined,
     conversationId: undefined,
+    conversationKey: undefined,
     sandboxDeletionClaim: undefined,
     sandboxRuntimeStatus: undefined,
     sandboxLastActiveAt: undefined,
@@ -1075,6 +1077,7 @@ export const recordHarnessPromptFromAgentInternal = internalMutation({
     runId: v.string(),
     promptId: v.string(),
     conversationId: v.string(),
+    conversationKey: v.string(),
   },
   returns: v.null(),
   handler: async (ctx, args) => {
@@ -1082,6 +1085,7 @@ export const recordHarnessPromptFromAgentInternal = internalMutation({
     if (thread.currentRunId && thread.currentRunId !== args.runId) return null;
     await ctx.db.patch(thread._id, {
       conversationId: args.conversationId,
+      conversationKey: args.conversationKey,
       harnessPrompt: { promptId: args.promptId, assistantMessageId: args.assistantMessageId, runId: args.runId },
     });
     return null;
@@ -1096,6 +1100,7 @@ export const recordHarnessPromptFromAgent = action({
     runId: v.string(),
     promptId: v.string(),
     conversationId: v.string(),
+    conversationKey: v.string(),
   },
   returns: v.null(),
   handler: async (ctx, args): Promise<null> => {
@@ -1112,6 +1117,7 @@ async function handOverHarnessRun(
   thread: Doc<"threads">,
   args: { fromRunId: string; toRunId: string; recovery: boolean },
 ) {
+  if (thread.lastFinishedRunId === args.toRunId) return true;
   const prompt = thread.harnessPrompt;
   const runs = new Set([args.fromRunId, args.toRunId]);
   if (!prompt || !runs.has(prompt.runId) || (thread.currentRunId && !runs.has(thread.currentRunId))) return false;
@@ -1217,7 +1223,9 @@ export const recordAgentRunIssueFromAgentInternal = internalMutation({
     const result = await applyRunIssue(ctx, thread, args.issue, {
       replaceSameRun: true,
     });
-    await ctx.db.patch(assistant._id, { agentPersistenceTokenHash: undefined });
+    if (!thread.currentRunId || thread.currentRunId === args.issue.runId) {
+      await ctx.db.patch(assistant._id, { agentPersistenceTokenHash: undefined });
+    }
     return result;
   },
 });
@@ -1310,7 +1318,9 @@ export const markRunFinishedFromAgentInternal = internalMutation({
       outcome: args.outcome,
       assistantMessageId: args.assistantMessageId,
     });
-    await ctx.db.patch(assistant._id, { agentPersistenceTokenHash: undefined });
+    if (!thread.currentRunId || thread.currentRunId === args.runId) {
+      await ctx.db.patch(assistant._id, { agentPersistenceTokenHash: undefined });
+    }
     return result;
   },
 });

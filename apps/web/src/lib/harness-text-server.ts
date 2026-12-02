@@ -1,6 +1,6 @@
 import "@tanstack/react-start/server-only";
 
-import { harnessEvents, harnessMessageParts, HarnessTurn, promptHarness } from "@autopr/agent";
+import { harnessEvents, harnessMessageParts, HarnessTurn, interruptHarness, promptHarness } from "@autopr/agent";
 import { Sandboxes } from "@autopr/agent/sandbox";
 import { api } from "@autopr/backend/convex/_generated/api";
 import { storedAgentProvider } from "@autopr/backend/convex/lib/projectSettings";
@@ -9,6 +9,7 @@ import { Effect, Option, Schema, Stream } from "effect";
 
 import { ConvexServer } from "#/lib/convex-server";
 import { harnessCatalog } from "#/lib/harness-catalog-server";
+import { harnessesWithKeys, readHarnessKeys } from "#/lib/harness-keys-server";
 
 export class TextGenerationError extends Schema.TaggedError<TextGenerationError>()("TextGenerationError", {
   message: Schema.String,
@@ -33,7 +34,9 @@ export const generateHarnessText = Effect.fn("generateHarnessText")(function* (o
   const target = threadMachineTarget(machine);
   if (!target) return yield* new ThreadMachinePreparing();
   yield* Sandboxes.use((sandboxes) => sandboxes.start(target.sandboxId));
-  const provider = storedAgentProvider(thread.agentProvider) ?? "claude-code";
+  const provider = storedAgentProvider(thread.agentProvider)
+    ?? harnessesWithKeys(yield* readHarnessKeys(thread.authorId))[0]
+    ?? "claude-code";
   const catalog = yield* Effect.option(harnessCatalog);
   const model = Option.getOrUndefined(Option.map(catalog, (models) => models[provider].utilityModel));
   const posted = yield* promptHarness(target.sandboxId, { provider, model, prompt: `${NO_TOOLS}\n\n${options.prompt}` });
@@ -41,6 +44,7 @@ export const generateHarnessText = Effect.fn("generateHarnessText")(function* (o
   yield* harnessEvents(target.sandboxId, posted.promptId).pipe(
     Stream.runForEach((line) => Effect.sync(() => void turn.apply(line))),
     Effect.timeout(GENERATION_TIMEOUT),
+    Effect.onError(() => interruptHarness(target.sandboxId, posted.conversationId).pipe(Effect.ignore)),
   );
   const text = harnessMessageParts(turn.parts(true)).flatMap((part) => part.type === "text" ? [part.text] : []).join("\n").trim();
   if (turn.outcome?.status !== "finished" || !text) {

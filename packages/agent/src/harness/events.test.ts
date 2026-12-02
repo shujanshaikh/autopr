@@ -106,6 +106,7 @@ describe("Claude Code turn events", () => {
       input: { command: "sleep 120 && touch /home/user/notes/should-not-exist" },
     });
     expect(fold(lines).outcome).toEqual({ status: "interrupted" });
+    expect(harnessMessageParts(running.parts(true)).at(-1)).toMatchObject({ type: "tool-bash", state: "output-error" });
   });
 
   it("keeps the work a steer added to the running turn without showing the steer prompt", () => {
@@ -122,5 +123,15 @@ describe("failed turns", () => {
     expect(turn.outcome?.status).toBe("failed");
     expect(turn.outcome?.error).toContain("OpenAI rejected the API key");
     expect(turn.parts(true)).toEqual([]);
+  });
+});
+
+describe("a stream that drops mid-reply", () => {
+  it("keeps one copy of the reply when the replay records it without its streamed message id", () => {
+    const first = fixture("claude-tools.ndjson");
+    const finalResponse = first.findLastIndex((line) => line.type === "event" && line.event.type === "response");
+    const turn = fold(first.slice(0, finalResponse));
+    for (const line of fixture("claude-tools-resumed.ndjson")) turn.apply(line);
+    expect(harnessMessageParts(turn.parts(true)).filter((part) => part.type === "text")).toHaveLength(1);
   });
 });

@@ -65,17 +65,21 @@ const STREAM_RETRIES = Schedule.min([Schedule.exponential("500 millis"), Schedul
   Schedule.while(({ attempt }) => attempt < 30),
 );
 
-const settledLine = (line: HarnessLine) => line.type === "done" || line.type === "error";
+const RECONNECT_DELAY = "1 second";
 
 export function harnessEvents(sandboxId: string, promptId: string): Stream.Stream<HarnessLine, SandboxError, BoatApi> {
   const connection = Stream.unwrap(BoatApi.use((api) =>
     Effect.succeed(api.lines("/sandboxes/{sandboxId}/events/stream", { sandboxId, query: { promptId } })))).pipe(
     Stream.map(parseHarnessLine),
     Stream.filter((line): line is HarnessLine => line !== undefined),
+    Stream.mapEffect((line) => line.type === "error"
+      ? Effect.fail(new SandboxError({ sandboxId, reason: new SandboxProviderFailure({ message: line.message }) }))
+      : Effect.succeed(line)),
+    Stream.concat(Stream.drain(Stream.fromEffect(Effect.sleep(RECONNECT_DELAY)))),
   );
   return connection.pipe(
     Stream.forever,
-    Stream.takeUntil(settledLine),
+    Stream.takeUntil((line) => line.type === "done"),
     Stream.retry(STREAM_RETRIES),
   );
 }

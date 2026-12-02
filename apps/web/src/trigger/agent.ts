@@ -20,8 +20,9 @@ import { api } from "@autopr/backend/convex/_generated/api";
 import { hashAgentPersistenceToken } from "@autopr/backend/convex/lib/agentPersistence";
 import type { RunOutcome } from "@autopr/backend/convex/lib/autopilot";
 import { MAX_CREW_THREADS } from "@autopr/backend/convex/lib/pilot";
+import { harnessConversationKey } from "@autopr/backend/convex/lib/threadMachine";
 import { threadArtifactsDir } from "@autopr/shared/workspace-artifacts";
-import { idempotencyKeys, task, tasks } from "@trigger.dev/sdk";
+import { idempotencyKeys, runs, task, tasks } from "@trigger.dev/sdk";
 import type { UIMessageChunk } from "ai";
 import { Cause, Clock, Duration, Effect, Exit, Fiber, Option, Predicate, Schedule, Schema, Stream } from "effect";
 
@@ -187,7 +188,13 @@ const registerMcp = (options: AgentTaskOptions, session: SandboxSession, url: st
     Effect.catch((error) => Effect.logWarning("Could not give the harness Autopr's tools", error)),
   );
 
-const postPrompt = Effect.fn("postHarnessPrompt")(function* (payload: AgentTaskPayload, runId: string, sandboxId: string, github: string) {
+const postPrompt = Effect.fn("postHarnessPrompt")(function* (
+  payload: AgentTaskPayload,
+  runId: string,
+  sandboxId: string,
+  github: string,
+  active: { conversationId?: string | undefined },
+) {
   const { options, prompt } = payload;
   const convex = yield* AgentConvex;
   const pilotNote = options.pilot?.role === "pilot"
@@ -233,19 +240,30 @@ const postPrompt = Effect.fn("postHarnessPrompt")(function* (payload: AgentTaskP
     machine,
     artifactsDir: `${options.sandboxWorkDir}/${threadArtifactsDir(options.threadId)}`,
   });
-  const posted = yield* promptHarness(sandboxId, { ...options.harness, prompt: text, conversationId: options.conversationId });
-  yield* convex.action(api.threads.recordHarnessPromptFromAgent, {
-    ...grantArgs(options),
-    runId,
-    promptId: posted.promptId,
-    conversationId: posted.conversationId,
-  });
+  const posted = yield* Effect.uninterruptible(Effect.gen(function* () {
+    const accepted = yield* promptHarness(sandboxId, { ...options.harness, prompt: text, conversationId: options.conversationId });
+    active.conversationId = accepted.conversationId;
+    yield* convex.action(api.threads.recordHarnessPromptFromAgent, {
+      ...grantArgs(options),
+      runId,
+      promptId: accepted.promptId,
+      conversationId: accepted.conversationId,
+      conversationKey: harnessConversationKey(options.harness.provider, sandboxId),
+    });
+    return accepted;
+  }));
   return {
     promptId: posted.promptId,
     conversationId: posted.conversationId,
     saveDrive: machine.drive ? drive.save(machine.drive) : Effect.succeed(true),
   };
 });
+
+const stopHarness = (sandboxId: string, conversationId: string | undefined) => conversationId
+  ? interruptHarness(sandboxId, conversationId).pipe(
+      Effect.catch((error) => Effect.logWarning("Could not stop the agent in the sandbox", error)),
+    )
+  : Effect.void;
 
 const PERSIST_EVERY = Duration.seconds(5);
 const HAND_OVER_AFTER = Duration.minutes(50);
@@ -254,7 +272,7 @@ type PipedTurn =
   | { readonly status: "settled"; readonly turn: HarnessTurn; readonly outcome: HarnessOutcome }
   | { readonly status: "unsettled"; readonly turn: HarnessTurn };
 
-const pipeHarnessTurn = Effect.fn("pipeHarnessTurn")(function* (options: AgentTaskOptions, sandboxId: string, promptId: string) {
+const pipeHarnessTurn = Effect.fn("pipeHarnessTurn")(function* (options: AgentTaskOptions, sandboxId: string, promptId: string, handOverAt: number) {
   const convex = yield* AgentConvex;
   const turn = new HarnessTurn();
   const emitted: EmittedParts = new Map();
@@ -276,7 +294,7 @@ const pipeHarnessTurn = Effect.fn("pipeHarnessTurn")(function* (options: AgentTa
   );
   const saving = yield* Effect.forkScoped(Effect.repeat(Effect.andThen(Effect.sleep(PERSIST_EVERY), persist), Schedule.forever));
   const chunks = harnessEvents(sandboxId, promptId).pipe(
-    Stream.interruptWhen(Effect.sleep(HAND_OVER_AFTER)),
+    Stream.interruptWhen(Effect.flatMap(Clock.currentTimeMillis, (now) => Effect.sleep(Duration.millis(Math.max(0, handOverAt - now))))),
     Stream.flatMap((line): Stream.Stream<UIMessageChunk> => {
       if (!turn.apply(line)) return Stream.empty;
       version += 1;
@@ -311,6 +329,7 @@ const handOverTurn = Effect.fn("handOverTurn")(function* (
   const moved = yield* AgentConvex.use((convex) =>
     convex.action(api.threads.handOverRunFromAgent, { ...grantArgs(options), fromRunId: runId, toRunId: next.id, recovery }));
   if (!moved) {
+    yield* Effect.tryPromise(() => runs.cancel(next.id)).pipe(Effect.ignore);
     return yield* new HarnessTurnFailed({ message: "The agent kept running in its machine, but Autopr lost track of it after several worker restarts." });
   }
   yield* Effect.logInfo("Handed the running turn to a new worker").pipe(Effect.annotateLogs({ from: runId, to: next.id, recovery }));
@@ -335,27 +354,29 @@ export const streamHarnessTurn = Effect.fn("streamHarnessTurn")(function* (paylo
   const convex = yield* AgentConvex;
   const sandboxId = options.sandboxId;
   if (!sandboxId) return yield* new HarnessTurnFailed({ message: "This thread has no machine to run on." });
+  const handOverAt = (yield* Clock.currentTimeMillis) + Duration.toMillis(HAND_OVER_AFTER);
   yield* convex.action(api.threads.markTaskTurnStartedFromAgent, { ...grantArgs(options), runId, sandboxId });
   const github = githubTurnContext(yield* signInForTurn({ sandboxId, holder: runId, userId: options.userId }));
-  const started = payload.resume
-    ? { ...payload.resume, saveDrive: yield* resumeHarnessTurn(options, sandboxId) }
-    : yield* postPrompt(payload, runId, sandboxId, github);
-  const resume = { promptId: started.promptId, ...(started.conversationId ? { conversationId: started.conversationId } : {}) };
-  const piped = yield* pipeHarnessTurn(options, sandboxId, started.promptId).pipe(
-    Effect.onInterrupt(() => started.conversationId
-      ? interruptHarness(sandboxId, started.conversationId).pipe(
-          Effect.catch((error) => Effect.logWarning("Could not stop the agent in the sandbox", error)),
-        )
-      : Effect.void),
-    Effect.catchIf(
-      (error) => !(error instanceof HarnessTurnFailed) && !isAbortError(error),
-      (error) => Effect.logWarning("The worker lost the running turn; handing it to a new worker", error).pipe(
-        Effect.andThen(handOverTurn(payload, runId, resume, true)),
+  const active = { conversationId: payload.resume?.conversationId };
+  const [started, piped] = yield* Effect.gen(function* () {
+    const started = payload.resume
+      ? { ...payload.resume, saveDrive: yield* resumeHarnessTurn(options, sandboxId) }
+      : yield* postPrompt(payload, runId, sandboxId, github, active);
+    const resume = { promptId: started.promptId, ...(started.conversationId ? { conversationId: started.conversationId } : {}) };
+    const piped = yield* pipeHarnessTurn(options, sandboxId, started.promptId, handOverAt).pipe(
+      Effect.catchIf(
+        (error) => !(error instanceof HarnessTurnFailed) && !isAbortError(error),
+        (error) => Effect.logWarning("The worker lost the running turn; handing it to a new worker", error).pipe(
+          Effect.andThen(handOverTurn(payload, runId, resume, true)),
+        ),
       ),
-    ),
-  );
+      Effect.flatMap((result) => result !== "handed-over" && result.status === "unsettled"
+        ? handOverTurn(payload, runId, resume, false)
+        : Effect.succeed(result)),
+    );
+    return [started, piped] as const;
+  }).pipe(Effect.onError(() => stopHarness(sandboxId, active.conversationId)));
   if (piped === "handed-over") return piped;
-  if (piped.status === "unsettled") return yield* handOverTurn(payload, runId, resume, false);
   const { turn, outcome } = piped;
   const completedAt = yield* Clock.currentTimeMillis;
   const metadata = {

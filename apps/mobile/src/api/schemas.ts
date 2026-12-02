@@ -1,4 +1,5 @@
 import type { ThreadGitStatus as BackendThreadGitStatus } from "@autopr/backend/convex/lib/gitStatus";
+import { REASONING_EFFORTS } from "@autopr/backend/convex/lib/projectSettings";
 import { Effect, Schema } from "effect";
 
 const lenient = <S extends Schema.Constraint>(schema: S) =>
@@ -6,9 +7,22 @@ const lenient = <S extends Schema.Constraint>(schema: S) =>
 
 const HarnessKeyHint = lenient(Schema.Struct({ hint: Schema.String }));
 
+const Effort = Schema.Literals(REASONING_EFFORTS);
+
+const HarnessModels = Schema.Struct({
+  defaultModel: Schema.optionalKey(Schema.String),
+  utilityModel: Schema.optionalKey(Schema.String),
+  models: Schema.Array(Schema.Struct({
+    id: Schema.String,
+    label: Schema.String,
+    reasoningEfforts: Schema.Array(Effort),
+    defaultReasoningEffort: Schema.optionalKey(Effort),
+  })),
+});
+
 export const HarnessStatus = Schema.Struct({
   keys: Schema.Struct({ anthropic: HarnessKeyHint, openai: HarnessKeyHint }),
-  catalog: Schema.Unknown,
+  catalog: Schema.NullOr(Schema.Struct({ "claude-code": HarnessModels, codex: HarnessModels })),
 });
 export type HarnessStatus = typeof HarnessStatus.Type;
 

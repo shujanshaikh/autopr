@@ -24,7 +24,7 @@ import type { HttpServerRequest } from "effect/http";
 import { asOwner } from "#/lib/autopilot-server";
 import { ConvexServer } from "#/lib/convex-server";
 import { makeCrewPort } from "#/lib/pilot-server";
-import { harnessEnv, readHarnessKeys } from "#/lib/harness-keys-server";
+import { harnessEnv, harnessesWithKeys, readHarnessKeys } from "#/lib/harness-keys-server";
 import { crewTranscript } from "#/lib/pilot-report";
 import { ServerRuntime, type ServerServices } from "#/lib/server-runtime";
 
@@ -83,18 +83,25 @@ const ACCESS_RULES = {
 
 const applyingPatches = Semaphore.makeUnsafe(1);
 
-function sign(token: string, payload: string) {
-  return createHmac("sha256", token).update(payload).digest("base64url");
+const taskSigningKey = (threadId: string) => {
+  const secret = process.env.AUTOPR_SERVER_JWT_PRIVATE_KEY?.trim();
+  return secret
+    ? Effect.succeed(`${secret}\0${threadId}`)
+    : Effect.fail(new McpToolError({ message: "Set AUTOPR_SERVER_JWT_PRIVATE_KEY to delegate tasks." }));
+};
+
+function sign(key: string, payload: string) {
+  return createHmac("sha256", key).update(payload).digest("base64url");
 }
 
-function encodeTask(token: string, claim: typeof TaskClaim.Type) {
+function encodeTask(key: string, claim: typeof TaskClaim.Type) {
   const payload = Buffer.from(JSON.stringify(claim)).toString("base64url");
-  return `${payload}.${sign(token, payload)}`;
+  return `${payload}.${sign(key, payload)}`;
 }
 
-function decodeTask(token: string, taskId: string) {
+function decodeTask(key: string, taskId: string) {
   const [payload = "", signature = ""] = taskId.trim().split(".");
-  const expected = Buffer.from(sign(token, payload));
+  const expected = Buffer.from(sign(key, payload));
   const given = Buffer.from(signature);
   if (expected.length !== given.length || !timingSafeEqual(expected, given)) return Option.none();
   return Schema.decodeUnknownOption(Schema.fromJsonString(TaskClaim))(Buffer.from(payload, "base64url").toString("utf8"));
@@ -106,15 +113,14 @@ const isDone = (run: { status: string; done?: boolean | undefined }) => run.done
 const lastReply = (turn: HarnessTurn) =>
   harnessMessageParts(turn.parts(true)).flatMap((part) => part.type === "text" ? [part.text] : []).at(-1) ?? "";
 
-export function threadMcpTools(thread: McpThread, token: string): McpTool[] {
+export function threadMcpTools(thread: McpThread): McpTool[] {
   const owner = { authorId: thread.authorId, organizationId: thread.organizationId };
   const run = <A>(fallback: string, effect: Effect.Effect<A, unknown, ServerServices | HttpServerRequest.HttpServerRequest>) => Effect.tryPromise({
     try: (signal) => ServerRuntime.runPromise(effect.pipe(asOwner(owner)), { signal }),
     catch: (cause) => new McpToolError({ message: cause instanceof Error && cause.message ? `${fallback} ${cause.message}` : fallback }),
   });
   const machine = Sandboxes.use((sandboxes) => sandboxes.session({ sandboxId: thread.sandboxId, workDir: thread.worktreePath }));
-  const provider = storedAgentProvider(thread.agentProvider) ?? "claude-code";
-  const model = storedAgentProvider(thread.agentProvider) ? thread.agentModel : undefined;
+  const savedHarness = storedAgentProvider(thread.agentProvider);
 
   const threadRead = mcpTool(
     "thread_read",
@@ -137,14 +143,15 @@ export function threadMcpTools(thread: McpThread, token: string): McpTool[] {
     DelegateInput,
     ({ description, prompt, access }) => run("Could not start the task.", Effect.gen(function* () {
       const parent = yield* machine;
-      const fork = access === "write" ? yield* forkWorkspace(parent, harnessEnv(yield* readHarnessKeys(thread.authorId))) : undefined;
+      const keys = yield* readHarnessKeys(thread.authorId);
+      const fork = access === "write" ? yield* forkWorkspace(parent, harnessEnv(keys)) : undefined;
       const sandboxId = fork?.session.sandbox.id ?? thread.sandboxId;
       const posted = yield* promptHarness(sandboxId, {
-        provider,
-        model,
+        provider: savedHarness ?? harnessesWithKeys(keys)[0] ?? "claude-code",
+        model: savedHarness ? thread.agentModel : undefined,
         prompt: `${ACCESS_RULES[access]}\nWork in ${thread.worktreePath}.\n\nTask: ${description}\n\n${prompt}`,
-      });
-      const taskId = encodeTask(token, { sandboxId, promptId: posted.promptId, ...(fork ? { head: fork.head } : {}) });
+      }).pipe(Effect.onError(() => fork ? Sandboxes.use((sandboxes) => sandboxes.delete(sandboxId)).pipe(Effect.ignore) : Effect.void));
+      const taskId = encodeTask(yield* taskSigningKey(thread.threadId), { sandboxId, promptId: posted.promptId, ...(fork ? { head: fork.head } : {}) });
       return `Started "${description}" as task ${taskId}. Call task_wait with this ID to get its result.`;
     })),
   );
@@ -154,7 +161,7 @@ export function threadMcpTools(thread: McpThread, token: string): McpTool[] {
     "Wait for a task that delegate_task started and return its result. Changes from a write task are applied to this workspace once, when it finishes.",
     WaitInput,
     ({ taskId, seconds }) => run("Could not check the task.", Effect.gen(function* () {
-      const claim = decodeTask(token, taskId);
+      const claim = decodeTask(yield* taskSigningKey(thread.threadId), taskId);
       if (Option.isNone(claim)) return "That is not a task ID from this machine.";
       const { sandboxId, promptId, head } = claim.value;
       const deadline = (yield* Clock.currentTimeMillis) + Math.min(45, Math.max(1, seconds)) * 1_000;
@@ -165,7 +172,10 @@ export function threadMcpTools(thread: McpThread, token: string): McpTool[] {
       }
       if (!isDone(status)) return `Task ${taskId} is still running. Call task_wait again.`;
       const turn = new HarnessTurn();
-      yield* harnessEvents(sandboxId, promptId).pipe(Stream.runForEach((line) => Effect.sync(() => void turn.apply(line))));
+      yield* harnessEvents(sandboxId, promptId).pipe(
+        Stream.runForEach((line) => Effect.sync(() => void turn.apply(line))),
+        Effect.timeout("30 seconds"),
+      );
       const reply = turn.outcome?.status === "failed"
         ? `The task failed: ${turn.outcome.error ?? "no reason given"}`
         : lastReply(turn) || "The task finished without a reply.";
@@ -173,6 +183,10 @@ export function threadMcpTools(thread: McpThread, token: string): McpTool[] {
       const sandboxes = yield* Sandboxes;
       const fork = yield* Effect.option(sandboxes.session({ sandboxId, workDir: thread.worktreePath }));
       if (Option.isNone(fork)) return `Task finished (${status.status}); its changes were already collected.\n\n${reply}`;
+      if (status.status !== "finished") {
+        yield* sandboxes.delete(sandboxId).pipe(Effect.ignore);
+        return `Task ended (${status.status}); its partial changes were discarded.\n\n${reply}`;
+      }
       const changes = yield* applyForkChanges(yield* machine, fork.value, head, applyingPatches);
       yield* sandboxes.delete(sandboxId).pipe(Effect.ignore);
       return [`Task finished (${status.status}).`, describeChanges(changes), reply].filter(Boolean).join("\n\n");

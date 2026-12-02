@@ -1,4 +1,4 @@
-import { getAgentModelOptions, HARNESS_KEYS, parseHarnessCatalog } from "@autopr/backend/convex/lib/agentModels";
+import { getAgentModelOptions, HARNESS_KEYS } from "@autopr/backend/convex/lib/agentModels";
 import { AGENT_PROVIDERS, type ProjectSettings, type ReasoningEffort } from "@autopr/backend/convex/lib/projectSettings";
 import { useMemo, useState } from "react";
 
@@ -23,7 +23,7 @@ export function useAgentModelChoice(savedModel: ProjectSettings["model"]) {
   const catalog = status.data?.catalog;
   const harnesses = useMemo(() => AGENT_PROVIDERS.filter((harness) => keys?.[HARNESS_KEYS[harness].name]), [keys]);
   const options = useMemo(
-    () => catalog ? getAgentModelOptions(parseHarnessCatalog(catalog), harnesses) : [],
+    () => catalog ? getAgentModelOptions(catalog, harnesses) : [],
     [catalog, harnesses],
   );
   const issue: keyof typeof MODEL_ISSUE_COPY | undefined = status.isError || (status.data && !catalog)

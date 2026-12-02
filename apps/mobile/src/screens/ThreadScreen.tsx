@@ -683,9 +683,13 @@ export function ThreadScreen({ navigation, route }: Props) {
         { timeout: null },
       )).pipe(
         Effect.map((body) => body.title ? "titled" : "retry"),
-        Effect.catchTag("WebApiError", (error) => Effect.succeed(error.retryable ? "retry" : "give-up")),
+        Effect.catchTag("WebApiError", (error) => Effect.succeed(
+          error.reason._tag === "ErrorResponse" && error.reason.code === "THREAD_MACHINE_PREPARING"
+            ? "machine-preparing"
+            : error.retryable ? "retry" : "give-up",
+        )),
       );
-      if (outcome === "titled") return;
+      if (outcome === "titled" || outcome === "machine-preparing") return;
       yield* Effect.sync(() => setTitleGeneration({
         threadId,
         attempt: outcome === "retry" ? titleGenerationAttempt + 1 : MAX_THREAD_TITLE_ATTEMPTS,
@@ -698,6 +702,7 @@ export function ThreadScreen({ navigation, route }: Props) {
     projectId,
     runtime,
     thread?.title,
+    thread?.worktreeStatus,
     threadId,
     titleGenerationAttempt,
   ]);

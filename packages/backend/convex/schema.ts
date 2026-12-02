@@ -185,6 +185,7 @@ export default defineSchema({
     harnessEnvHash: v.optional(v.string()),
     mcpTokenHash: v.optional(v.string()),
     conversationId: v.optional(v.string()),
+    conversationKey: v.optional(v.string()),
     harnessPrompt: v.optional(v.object({
       promptId: v.string(),
       assistantMessageId: v.string(),

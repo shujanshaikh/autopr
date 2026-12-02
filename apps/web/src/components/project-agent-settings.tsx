@@ -87,7 +87,7 @@ export function ProjectAgentSettingsForm({ settings, models, scorecards, onSave 
         <SettingsSection title="Model">
           <BuildingModelRows model={draft.model} models={models} disabled={saving}
             scorecard={scorecards?.builder}
-            onChange={(model) => setDraft({ ...draft, model, autoModel: undefined })} />
+            onChange={(model) => setDraft({ ...draft, model })} />
         </SettingsSection>
         <SettingsSection title="Agent">
           <SettingToggle label="Subagents" description="Let the agent delegate work to additional agents."

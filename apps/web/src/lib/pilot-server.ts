@@ -40,9 +40,6 @@ const pilotRequest = () => new Request("https://autopr.invalid/pilot");
 function failureMessage(failure: unknown, fallback: string): string {
   const error = failureCause(failure);
   if (error instanceof ApiError || error instanceof WorkOSError) return error.message;
-  if (Predicate.isTagged(error, "AgentModelUnavailable") && Predicate.hasProperty(error, "cause") && error.cause instanceof Error) {
-    return error.cause.message;
-  }
   const convexError = error instanceof ConvexCallError ? error.cause : error;
   if (convexError instanceof ConvexError && Predicate.hasProperty(convexError.data, "message") && Predicate.isString(convexError.data.message)) {
     return convexError.data.message;

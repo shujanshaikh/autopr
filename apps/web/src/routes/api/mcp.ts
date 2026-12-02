@@ -24,7 +24,7 @@ const handle = (request: Request) => Effect.runPromise(Effect.gen(function* () {
   const thread = yield* Effect.promise(() => fetchQuery(api.threads.mcpThread, { tokenHash }, { url: url.value }));
   if (!thread) return unauthorized();
   const body: unknown = yield* Effect.promise(() => request.json().catch(() => undefined));
-  const tools = threadMcpTools(thread, token);
+  const tools = threadMcpTools(thread);
   const messages = Array.isArray(body) ? body : [body];
   const replies = (yield* Effect.forEach(messages, (message) => handleMcpMessage(message, tools, SERVER), { concurrency: "unbounded" }))
     .filter((reply) => reply !== undefined);

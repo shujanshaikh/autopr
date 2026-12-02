@@ -18,7 +18,7 @@ import { HttpServerRequest } from "effect/http";
 import { describe, expect } from "vite-plus/test";
 
 import { ConvexServer } from "./convex-server";
-import { reconcileThreadWithTriggerRun, triggerRunFailureMessage } from "./trigger-agent-run-server";
+import { reconcileThreadWithTriggerRun, TriggerRuns, triggerRunFailureMessage } from "./trigger-agent-run-server";
 
 describe("Trigger run error display", () => {
   it("uses the root stack exception instead of Trigger's generic wrapper", () => {
@@ -85,6 +85,7 @@ describe("reconciling a run whose worker died", () => {
       layer: Layer.mergeAll(
         Layer.succeed(ConvexServer, { query: call, mutation: call, action: call } as never),
         Layer.succeed(HttpServerRequest.HttpServerRequest, HttpServerRequest.fromWeb(new Request("https://autopr.test/"))),
+        Layer.succeed(TriggerRuns, { cancel: () => Effect.void } as never),
       ),
     };
   }

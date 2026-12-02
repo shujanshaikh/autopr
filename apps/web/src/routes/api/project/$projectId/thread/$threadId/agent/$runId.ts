@@ -41,8 +41,9 @@ const cancelRun = Effect.fn("cancelAgentRun")(function* (params: { projectId: st
 
   const { threadId, runId } = params;
   const { thread } = yield* loadThread(params);
-  if (yield* interruptHarnessTurn(params, thread, runId)) return Response.json({ ok: true, interrupted: true });
+  const interrupted = yield* interruptHarnessTurn(params, thread, runId);
   const lookup = yield* lookupTriggerAgentRun(runId, params);
+  if (interrupted && lookup.status === "found" && !lookup.run.isCompleted) return Response.json({ ok: true, interrupted: true });
 
   if (lookup.status === "mismatch") {
     yield* reconcileThreadWithTriggerRun(threadId, runId, null);

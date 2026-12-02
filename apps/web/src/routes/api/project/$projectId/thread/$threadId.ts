@@ -11,7 +11,6 @@ import {
   readyThreadWorktree,
   resolveThreadBaseBranch,
 } from "@autopr/backend/convex/lib/threadWorktree";
-import { APICallError } from "ai";
 import { Sandboxes, type SandboxRuntimeNotStartedError } from "@autopr/agent/sandbox";
 import { Clock, Effect, Option, Redacted, Schema } from "effect";
 
@@ -30,7 +29,6 @@ import {
 import { triggerAutopilotForPullRequest } from "#/lib/autopilot-trigger";
 import { triggerPilotWake } from "#/lib/pilot-trigger";
 import { ConvexServer } from "#/lib/convex-server";
-import { TextGenerationError } from "#/lib/harness-text-server";
 import { generateBranchName, generateThreadTitle } from "#/lib/generated-git-metadata";
 import { GithubApi } from "#/lib/github-api";
 import { currentUserGithubToken, GithubApp, safeErrorMessage } from "#/lib/github-oauth-server";
@@ -316,11 +314,7 @@ function titleFailure(error: unknown) {
   if (cause instanceof ThreadGitMutationConflictError) {
     return new ApiError({ status: 425, code: "GIT_OPERATION_CONFLICT", message: cause.message });
   }
-  const upstream = cause instanceof TextGenerationError ? cause.cause : cause;
-  const status = APICallError.isInstance(upstream) && upstream.statusCode && upstream.statusCode >= 400 && upstream.statusCode <= 599
-    ? upstream.statusCode
-    : 500;
-  return toApiError(error, { status, code: "TITLE_GENERATION_FAILED", message: "Could not generate the thread title." });
+  return toApiError(error, { status: 500, code: "TITLE_GENERATION_FAILED", message: "Could not generate the thread title." });
 }
 
 const act = Effect.fn("threadAction")(function* (request: Request, params: ThreadParams) {

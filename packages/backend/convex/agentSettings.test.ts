@@ -43,6 +43,14 @@ describe("project agent settings", () => {
     expect(project().agentSettings).toEqual(settings);
   });
 
+  it("saves a legacy ChatGPT model as Codex and drops a retired Grok model", async () => {
+    const { ctx, project } = context();
+    await update(ctx, { projectId: "project-1", settings: { ...settings, model: { provider: "openai-codex", modelId: "gpt-5.6-sol" } } });
+    expect(project().agentSettings).toMatchObject({ model: { provider: "codex", modelId: "gpt-5.6-sol" } });
+    await update(ctx, { projectId: "project-1", settings: { ...settings, model: { provider: "xai", modelId: "grok-4" } } });
+    expect((project().agentSettings as ProjectSettings).model).toBeUndefined();
+  });
+
   it("copies project defaults into new threads and preserves existing threads after settings change", async () => {
     const { ctx, threads } = context(settings);
     await createThread(ctx, { projectId: "project-1" });

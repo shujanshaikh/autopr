@@ -35,7 +35,7 @@ import { fakeWorkOSLayer, resetFakeVault } from "./workos-vault-store.fake";
 const project = { projectId: "project-1", repoFullName: "acme/widget", cloneUrl: "https://github.com/acme/widget.git" } as Doc<"projects">;
 const thread = {
   threadId: "thread-1", projectId: "project-1", title: "Fix",
-  agentProvider: "claude-code", agentModel: "opus-5-5", conversationId: "conversation-1",
+  agentProvider: "claude-code", agentModel: "opus-5-5", conversationId: "conversation-1", conversationKey: "claude-code@machine-1",
 } as Doc<"threads">;
 const machine = {
   thread,
@@ -49,7 +49,11 @@ const message = {
   role: "user" as const,
   parts: [
     { type: "text" as const, text: "Fix it" },
-    { type: "file" as const, mediaType: "image/png", filename: "bug.png", url: "https://files.test/bug.png" },
+    {
+      type: "file" as const, mediaType: "image/png", filename: "bug.png", url: "https://stale.test/bug.png",
+      providerMetadata: { autopr: { r2Key: "uploads/bug.png" } },
+    },
+    { type: "file" as const, mediaType: "text/plain", filename: "notes.txt", url: "http://169.254.169.254/latest/meta-data" },
   ],
 };
 
@@ -58,6 +62,7 @@ const answers: Record<string, (args: Record<string, unknown>) => unknown> = {
   "threads:get": () => thread,
   "messages:createTurn": (args) => args.assistantMessageId,
   "threads:markRunStarted": () => null,
+  "imageUploads:getUrls": () => [{ key: "uploads/bug.png", url: "https://r2.test/bug.png" }],
 };
 
 const convex = (() => {
@@ -112,8 +117,17 @@ describe("startThreadAgentTurn", () => {
         repository: "acme/widget",
         sideThread: false,
       }),
-      prompt: { text: "Fix it", files: [{ url: "https://files.test/bug.png", mediaType: "image/png", filename: "bug.png" }] },
+      prompt: { text: "Fix it", files: [{ url: "https://r2.test/bug.png", mediaType: "image/png", filename: "bug.png" }] },
     })]);
     expect(JSON.stringify(fakes.triggered)).not.toContain("messages");
+  }));
+
+  it.effect("starts a new conversation when the saved one belongs to another machine or harness", () => Effect.gen(function* () {
+    yield* withAnthropicKey;
+    fakes.machine = Effect.succeed({ ...machine, sandbox: { sandboxId: "machine-2" } });
+    answers["messages:listByThreadHydrated"] = () => [];
+    yield* (startTurn as Effect.Effect<unknown, unknown>);
+    expect(fakes.triggered[0]).toMatchObject({ options: expect.not.objectContaining({ conversationId: expect.anything() }) });
+    delete answers["messages:listByThreadHydrated"];
   }));
 });

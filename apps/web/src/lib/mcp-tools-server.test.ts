@@ -15,17 +15,27 @@ const thread = {
 
 describe("threadMcpTools", () => {
   it("gives every thread its history and delegation, and only a Pilot its crew", () => {
-    expect(threadMcpTools(thread, "token").map((tool) => tool.name)).toEqual(["thread_read", "delegate_task", "task_wait"]);
-    expect(threadMcpTools({ ...thread, subAgentsEnabled: false }, "token").map((tool) => tool.name)).toEqual(["thread_read"]);
-    expect(threadMcpTools({ ...thread, pilot: true }, "token").map((tool) => tool.name)).toEqual([
+    expect(threadMcpTools(thread).map((tool) => tool.name)).toEqual(["thread_read", "delegate_task", "task_wait"]);
+    expect(threadMcpTools({ ...thread, subAgentsEnabled: false }).map((tool) => tool.name)).toEqual(["thread_read"]);
+    expect(threadMcpTools({ ...thread, pilot: true }).map((tool) => tool.name)).toEqual([
       "thread_read", "delegate_task", "task_wait",
       "crew_list", "crew_start", "crew_message", "crew_read", "crew_add", "crew_release", "crew_open_pr",
     ]);
   });
 
-  it.effect("refuses a task ID that another machine's token signed", () => Effect.gen(function* () {
-    const wait = threadMcpTools(thread, "token-a").find((tool) => tool.name === "task_wait")!;
+  it.effect("refuses a task ID the server did not sign for this thread", () => Effect.gen(function* () {
+    vi.stubEnv("AUTOPR_SERVER_JWT_PRIVATE_KEY", "server-secret");
+    const wait = threadMcpTools(thread).find((tool) => tool.name === "task_wait")!;
     const forged = `${Buffer.from(JSON.stringify({ sandboxId: "someone-else", promptId: "p" })).toString("base64url")}.bad`;
     expect(yield* wait.call({ taskId: forged })).toBe("That is not a task ID from this machine.");
+    vi.unstubAllEnvs();
+  }));
+
+  it.effect("cannot check tasks without a server signing key", () => Effect.gen(function* () {
+    vi.stubEnv("AUTOPR_SERVER_JWT_PRIVATE_KEY", "");
+    const wait = threadMcpTools(thread).find((tool) => tool.name === "task_wait")!;
+    const failure = yield* Effect.flip(wait.call({ taskId: "anything.sig" }));
+    expect(failure).toMatchObject({ message: expect.stringContaining("AUTOPR_SERVER_JWT_PRIVATE_KEY") });
+    vi.unstubAllEnvs();
   }));
 });

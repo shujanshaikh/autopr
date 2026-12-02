@@ -103,21 +103,24 @@ export class HarnessTurn {
     }
   }
 
-  settle(status: string) {
-    this.outcome ??= harnessOutcome(status, this.error);
-    return this.outcome;
-  }
-
   parts(final = false): HarnessPart[] {
     const records = [...this.records.values()].sort((left, right) =>
       left.event.timestamp - right.event.timestamp || left.seq - right.seq);
     const recorded = new Set(records.flatMap((record) => record.streamedMessageIds));
+    const replies = records.flatMap(({ event }) => event.type === "response" ? text(event.data.content) ?? [] : []);
     const live = [...this.deltas].flatMap(([messageId, value]): HarnessPart[] =>
-      value && !recorded.has(messageId)
+      value && !recorded.has(messageId) && !replies.some((reply) => reply.startsWith(value))
         ? [{ id: messageId, part: { type: "text", text: value, state: final ? "done" : "streaming" } }]
         : []);
-    return [...records.flatMap(eventParts), ...live];
+    const parts = [...records.flatMap(eventParts), ...live];
+    return final ? parts.map(stopUnfinishedTool) : parts;
   }
+}
+
+function stopUnfinishedTool(entry: HarnessPart): HarnessPart {
+  const { part } = entry;
+  if (part.type === "text" || part.state !== "input-available") return entry;
+  return { ...entry, part: { ...part, state: "output-error", errorText: "Stopped before it finished." } as ToolUIPart | DynamicToolUIPart };
 }
 
 function eventParts({ key, event, streamedMessageIds }: StoredEvent): HarnessPart[] {

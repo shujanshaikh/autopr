@@ -1,11 +1,11 @@
 import { spawnSync } from "node:child_process";
-import { mkdirSync, mkdtempSync, readFileSync, readlinkSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, readlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
 import { describe, expect, it } from "vite-plus/test";
 
-import { autoprMcpCommand, harnessHomeCommand } from "./turn-machine";
+import { autoprMcpCommand, FORGET_AUTOPR_MCP_COMMAND, harnessHomeCommand } from "./turn-machine";
 
 describe("harnessHomeCommand", () => {
   it("points Claude Code and Codex in the home directory at the repository's instructions", () => {
@@ -46,5 +46,10 @@ describe("autoprMcpCommand", () => {
     expect(readFileSync(join(home, "claude.log"), "utf8")).toContain(
       `mcp add --scope user --transport http autopr https://autopr.test/api/mcp --header Authorization: Bearer ${first.stdout}`,
     );
+
+    expect(spawnSync("bash", ["-c", FORGET_AUTOPR_MCP_COMMAND], { env: { HOME: home, PATH: `${bin}:/usr/bin:/bin` } }).status).toBe(0);
+    expect(existsSync(join(home, ".config", "autopr", "mcp-token"))).toBe(false);
+    expect(readFileSync(join(home, ".codex", "config.toml"), "utf8")).not.toContain("autopr");
+    expect(readFileSync(join(home, "claude.log"), "utf8").trim().split("\n").at(-1)).toBe("mcp remove --scope user autopr");
   });
 });

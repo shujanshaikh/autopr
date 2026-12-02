@@ -72,7 +72,6 @@ vi.mock("./thread-messages", () => ({
     </>
   ),
 }));
-vi.mock("./thread-computer-preview", () => ({ ThreadComputerPreview: () => null }));
 vi.mock("./thread-diff-panel", () => ({ ThreadDiffPanel: () => null }));
 vi.mock("#/components/ai-elements/pierre-diff-view", () => ({ usePierreDiffPreferences: () => ({ autoRefresh: true }) }));
 vi.mock("./thread-sub-agent-activity", () => ({

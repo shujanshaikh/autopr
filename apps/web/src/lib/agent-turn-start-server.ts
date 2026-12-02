@@ -4,8 +4,9 @@ import { api } from "@autopr/backend/convex/_generated/api";
 import type { Doc } from "@autopr/backend/convex/_generated/dataModel";
 import { isReasoningEffort } from "@autopr/backend/convex/lib/projectSettings";
 import { r2KeyOf, stripAutoprMetadata } from "@autopr/shared/prompt-file-part";
+import { harnessConversationKey } from "@autopr/backend/convex/lib/threadMachine";
 import { idempotencyKeys, tasks } from "@trigger.dev/sdk";
-import type { FileUIPart, UIMessage } from "ai";
+import type { UIMessage } from "ai";
 import { ConvexError } from "convex/values";
 import { Clock, Effect, Option, Schema } from "effect";
 import { nanoid } from "nanoid";
@@ -158,7 +159,7 @@ export const startThreadAgentTurn = Effect.fn("startThreadAgentTurn")(function* 
 
   const userMessage = input.message;
   const persistenceGrant = yield* createAgentPersistenceGrant;
-  const [assistantMessageId, [promptMessage], idempotencyKey, startedAt] = yield* Effect.all([
+  const [assistantMessageId, [promptMessage], startedAt] = yield* Effect.all([
     convex.mutation(api.messages.createTurn, {
       projectId,
       threadId,
@@ -168,11 +169,14 @@ export const startThreadAgentTurn = Effect.fn("startThreadAgentTurn")(function* 
       automatic: input.automatic,
     }).pipe(Effect.mapError(turnConflict)),
     refreshR2FileUrlsForMessages([userMessage]),
-    triggerCall(() => idempotencyKeys.create(["agent", threadId, requestedAssistantMessageId], { scope: "global" })),
     Clock.currentTimeMillis,
   ], { concurrency: "unbounded" });
+  const idempotencyKey = yield* triggerCall(() => idempotencyKeys.create(["agent", threadId, assistantMessageId], { scope: "global" }));
   const reserved = yield* convex.query(api.threads.get, { threadId });
-  const conversationId = (reserved ?? thread).conversationId;
+  const current = reserved ?? thread;
+  const conversationId = current.conversationKey === harnessConversationKey(harness, machine.sandbox.sandboxId)
+    ? current.conversationId
+    : undefined;
   const [pilot, historyNote] = yield* Effect.all([
     loadPilotRunContext(reserved ?? thread),
     conversationId ? Effect.succeed(undefined) : newConversationNote(threadId, parentThreadId, [userMessage.id, assistantMessageId]),
@@ -208,7 +212,7 @@ export const startThreadAgentTurn = Effect.fn("startThreadAgentTurn")(function* 
       },
       prompt: {
         text: promptText(promptMessage ?? userMessage),
-        files: promptFiles(promptMessage ?? userMessage),
+        files: promptFiles(userMessage, promptMessage),
       },
     },
     {
@@ -249,10 +253,11 @@ function promptText(message: UIMessage) {
   return message.parts.flatMap((part) => part.type === "text" ? [part.text] : []).join("\n\n");
 }
 
-function promptFiles(message: UIMessage) {
-  return message.parts.flatMap((part): FileUIPart[] => part.type === "file" ? [part] : []).map((part) => ({
-    url: part.url,
-    mediaType: part.mediaType,
-    ...(part.filename ? { filename: part.filename } : {}),
-  }));
+function promptFiles(sent: UIMessage, signed: UIMessage | undefined) {
+  return sent.parts.flatMap((part, index) => {
+    const url = r2KeyOf(part) ? signed?.parts[index] : undefined;
+    return part.type === "file" && url?.type === "file"
+      ? [{ url: url.url, mediaType: part.mediaType, ...(part.filename ? { filename: part.filename } : {}) }]
+      : [];
+  });
 }

@@ -160,11 +160,12 @@ export const startCrewThread = mutation({
       });
     }
     const ownModel = args.agentProvider === undefined && args.agentModel === undefined;
+    const pilotHarness = storedAgentProvider(pilot.agentProvider);
     return await insertNewThread(ctx, authorId, await requireOwnedProject(ctx, pilot.projectId, authorId), {
       title: args.title,
-      agentProvider: ownModel ? storedAgentProvider(pilot.agentProvider) : args.agentProvider,
-      agentModel: ownModel ? pilot.agentModel : args.agentModel,
-      agentReasoningEffort: ownModel ? storedReasoningEffort(pilot.agentReasoningEffort) : undefined,
+      agentProvider: ownModel ? pilotHarness : args.agentProvider,
+      agentModel: ownModel ? pilotHarness && pilot.agentModel : args.agentModel,
+      agentReasoningEffort: ownModel && pilotHarness ? storedReasoningEffort(pilot.agentReasoningEffort) : undefined,
       pilotThreadId: pilot.threadId,
     });
   },

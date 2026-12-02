@@ -93,8 +93,12 @@ const recoverHarnessTurn = Effect.fn("recoverHarnessTurn")(function* (threadId: 
     metadata: { projectId: options.projectId, threadId, assistantMessageId: options.assistantMessageId },
   }));
   const moved = yield* convex.mutation(api.threads.recoverHarnessRun, { threadId, fromRunId: runId, toRunId: next.id });
-  if (moved) yield* Effect.logInfo("Started a worker to recover a turn whose worker died").pipe(Effect.annotateLogs({ from: runId, to: next.id }));
-  return moved;
+  if (!moved) {
+    yield* TriggerRuns.use((triggerRuns) => triggerRuns.cancel(next.id)).pipe(Effect.ignore);
+    return false;
+  }
+  yield* Effect.logInfo("Started a worker to recover a turn whose worker died").pipe(Effect.annotateLogs({ from: runId, to: next.id }));
+  return true;
 });
 
 export const reconcileThreadWithTriggerRun = Effect.fn("reconcileThreadWithTriggerRun")(function* (

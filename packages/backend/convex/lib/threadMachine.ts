@@ -37,4 +37,8 @@ export function setupSnapshotStale(project: { setupSnapshot?: SetupSnapshot }, s
   return !snapshot || snapshot.setupHash !== setupHash || now - snapshot.createdAt > SETUP_SNAPSHOT_MAX_AGE_MS;
 }
 
+export function harnessConversationKey(harness: string, sandboxId: string) {
+  return `${harness}@${sandboxId}`;
+}
+
 export const THREAD_MACHINE_CONTEXT = "Machine: this thread has its own VM. The repository's main checkout is on this thread's feature branch.";

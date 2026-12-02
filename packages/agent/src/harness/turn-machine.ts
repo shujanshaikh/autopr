@@ -19,6 +19,14 @@ export function harnessHomeCommand(workDir: string) {
 
 export const AUTOPR_MCP_TOKEN_FILE = ".config/autopr/mcp-token";
 
+const CODEX_AUTOPR_BLOCK = `sed -i '/^# >>> autopr >>>$/,/^# <<< autopr <<<$/d' "$HOME/.codex/config.toml"`;
+
+export const FORGET_AUTOPR_MCP_COMMAND = [
+  `rm -f "$HOME/${AUTOPR_MCP_TOKEN_FILE}"`,
+  "claude mcp remove --scope user autopr >/dev/null 2>&1 || true",
+  `[ ! -f "$HOME/.codex/config.toml" ] || ${CODEX_AUTOPR_BLOCK}`,
+].join("; ");
+
 export function autoprMcpCommand(url: string) {
   return [
     "set -e",
@@ -30,7 +38,7 @@ export function autoprMcpCommand(url: string) {
     `claude mcp add --scope user --transport http autopr ${shellQuote(url)} --header "Authorization: Bearer $token" >/dev/null`,
     `config="$HOME/.codex/config.toml"`,
     `mkdir -p "$HOME/.codex" && touch "$config"`,
-    `sed -i '/^# >>> autopr >>>$/,/^# <<< autopr <<<$/d' "$config"`,
+    CODEX_AUTOPR_BLOCK,
     `printf '\n# >>> autopr >>>\n[mcp_servers.autopr]\nurl = "%s"\nhttp_headers = { Authorization = "Bearer %s" }\n# <<< autopr <<<\n' ${shellQuote(url)} "$token" >> "$config"`,
     `printf '%s' "$token"`,
   ].join("\n");
