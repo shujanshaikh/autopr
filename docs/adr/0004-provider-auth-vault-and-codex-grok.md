@@ -1,6 +1,6 @@
 # ADR 0004: Provider Auth, WorkOS Vault, Codex, and Grok Protocols
 
-**Status:** Accepted
+**Status:** Accepted. The ChatGPT and Grok logins (§1–2) are removed and superseded by [ADR 0011](0011-harness-turns-on-boat.md): turns run on the user's Anthropic or OpenAI API key. The WorkOS Vault and GitHub decisions still hold.
 
 ## Context
 

@@ -16,6 +16,7 @@ Non-obvious architectural, protocol, security, platform, and operational decisio
 | [0008](0008-tooling-testing-and-build-configuration.md) | Tooling, Testing, Build Configuration, and Comment Policy |
 | [0009](0009-model-run-metrics-and-scorecards.md) | Model Run Metrics and Scorecards |
 | [0010](0010-pilots-and-crews.md) | Pilots and Crews |
+| [0011](0011-harness-turns-on-boat.md) | Claude Code and Codex Turns on Boat |
 
 ## Adding a new ADR
 

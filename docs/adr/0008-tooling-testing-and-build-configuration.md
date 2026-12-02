@@ -21,11 +21,6 @@ The monorepo uses `vite-plus` (`vp check`, `vp test`, `vp fmt`), TanStack Start 
 - **Minimal Vitest plugins in `apps/web/vite.config.ts`:** When `process.env.VITEST === "true"`, only `viteReact()` is loaded; loading Nitro and TanStack Start during tests inlines React's CJS entry as ESM and leaves a Vite server handle open after tests exit.
 - **Vite file watcher ignore:** `apps/web/vite.config.ts` ignores `**/.trigger/**` because Trigger.dev mutates `active-runs.json` on run start/finish, which would otherwise trigger dev reloads and sever live streams.
 
-### 4. Trigger.dev bundling and crypto compatibility tests
-- **Trigger.dev externals:** `apps/web/trigger.config.ts` externalizes `sharp` because its native binary fails if bundled into Trigger's JS output.
-- **Zod schema retention:** `apps/web/src/trigger/agent-chat.ts` keeps `agentChatClientDataSchema` in Zod rather than Effect `Schema` because Trigger.dev's `chat.agent` runtime consumes Zod directly.
-- **Cipher compatibility test oracle:** `packages/chatgpt/test/server/cipher.test.ts` retains a raw WebCrypto reference implementation to guarantee `effect/crypto` preserves wire compatibility with previously persisted session cookies and encrypted tokens.
-
 ## Consequences
 
 - `vp check` prevents new comment drift automatically while keeping architectural rationale centralized and discoverable in `docs/adr/`.

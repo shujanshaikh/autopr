@@ -1,6 +1,6 @@
 # ADR 0003: Agent Runtime, Durable Streaming, Tools, and Compaction
 
-**Status:** Accepted
+**Status:** Accepted. The Session transport (§1–2), in-task model execution (§3), prompt caching and compaction (§4), and tool execution and sub-agents (§5) are superseded by [ADR 0011](0011-harness-turns-on-boat.md). The POST-then-indexed-stream transport, reconnect semantics, monotonic merge, and R2 offloading still hold.
 
 ## Context
 
