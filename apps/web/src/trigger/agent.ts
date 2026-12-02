@@ -45,7 +45,7 @@ import {
   type AgentTaskOptions,
   type AgentTaskPayload,
 } from "#/lib/trigger-agent-contract";
-import { AgentConvex, type AgentConvexError, type PersistenceGrantInvalid } from "#/trigger/convex";
+import { AgentConvex, type AgentConvexError, PersistenceGrantInvalid } from "#/trigger/convex";
 import { WorkerRuntime } from "#/trigger/runtime";
 import { AgentStreamError, AgentUIStream } from "#/trigger/streams";
 
@@ -306,7 +306,7 @@ const pipeHarnessTurn = Effect.fn("pipeHarnessTurn")(function* (options: AgentTa
   yield* Fiber.interrupt(saving);
   const outcome = turn.outcome ?? harnessOutcome((yield* harnessPromptStatus(sandboxId, promptId)).status);
   if (!outcome) return { status: "unsettled", turn } satisfies PipedTurn;
-  yield* AgentUIStream.use((stream) => Effect.forEach(harnessChunks(turn.parts(true), emitted), stream.append, { discard: true }));
+  yield* AgentUIStream.use((stream) => Effect.forEach(harnessChunks(turn.parts(true), emitted), (chunk) => stream.append(chunk), { discard: true }));
   return { status: "settled", turn, outcome } satisfies PipedTurn;
 });
 
@@ -327,7 +327,9 @@ const handOverTurn = Effect.fn("handOverTurn")(function* (
     catch: (cause) => new HarnessTurnFailed({ message: `Could not hand the running turn to a new worker: ${cause instanceof Error ? cause.message : String(cause)}` }),
   });
   const moved = yield* AgentConvex.use((convex) =>
-    convex.action(api.threads.handOverRunFromAgent, { ...grantArgs(options), fromRunId: runId, toRunId: next.id, recovery }));
+    convex.action(api.threads.handOverRunFromAgent, { ...grantArgs(options), fromRunId: runId, toRunId: next.id, recovery })).pipe(
+    Effect.catchTag("PersistenceGrantInvalid", () => Effect.succeed(true)),
+  );
   if (!moved) {
     yield* Effect.tryPromise(() => runs.cancel(next.id)).pipe(Effect.ignore);
     return yield* new HarnessTurnFailed({ message: "The agent kept running in its machine, but Autopr lost track of it after several worker restarts." });
@@ -355,10 +357,10 @@ export const streamHarnessTurn = Effect.fn("streamHarnessTurn")(function* (paylo
   const sandboxId = options.sandboxId;
   if (!sandboxId) return yield* new HarnessTurnFailed({ message: "This thread has no machine to run on." });
   const handOverAt = (yield* Clock.currentTimeMillis) + Duration.toMillis(HAND_OVER_AFTER);
-  yield* convex.action(api.threads.markTaskTurnStartedFromAgent, { ...grantArgs(options), runId, sandboxId });
-  const github = githubTurnContext(yield* signInForTurn({ sandboxId, holder: runId, userId: options.userId }));
   const active = { conversationId: payload.resume?.conversationId };
   const [started, piped] = yield* Effect.gen(function* () {
+    yield* convex.action(api.threads.markTaskTurnStartedFromAgent, { ...grantArgs(options), runId, sandboxId });
+    const github = githubTurnContext(yield* signInForTurn({ sandboxId, holder: runId, userId: options.userId }));
     const started = payload.resume
       ? { ...payload.resume, saveDrive: yield* resumeHarnessTurn(options, sandboxId) }
       : yield* postPrompt(payload, runId, sandboxId, github, active);
@@ -375,7 +377,9 @@ export const streamHarnessTurn = Effect.fn("streamHarnessTurn")(function* (paylo
         : Effect.succeed(result)),
     );
     return [started, piped] as const;
-  }).pipe(Effect.onError(() => stopHarness(sandboxId, active.conversationId)));
+  }).pipe(Effect.onError((cause) => Cause.squash(cause) instanceof PersistenceGrantInvalid
+    ? Effect.void
+    : stopHarness(sandboxId, active.conversationId)));
   if (piped === "handed-over") return piped;
   const { turn, outcome } = piped;
   const completedAt = yield* Clock.currentTimeMillis;

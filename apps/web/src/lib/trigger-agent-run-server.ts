@@ -105,9 +105,10 @@ export const reconcileThreadWithTriggerRun = Effect.fn("reconcileThreadWithTrigg
   threadId: string,
   runId: string,
   run: TriggerAgentRun | null,
+  options: { readonly recover: boolean } = { recover: true },
 ) {
   const convex = yield* ConvexServer;
-  if (run?.isFailed && !run.isCancelled && (yield* recoverHarnessTurn(threadId, runId, run).pipe(
+  if (options.recover && run?.isFailed && !run.isCancelled && (yield* recoverHarnessTurn(threadId, runId, run).pipe(
     Effect.catch((error) => Effect.as(Effect.logError("Could not recover the turn of a worker that died", error), false)),
   ))) {
     return;

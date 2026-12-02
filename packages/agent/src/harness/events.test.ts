@@ -127,11 +127,14 @@ describe("failed turns", () => {
 });
 
 describe("a stream that drops mid-reply", () => {
-  it("keeps one copy of the reply when the replay records it without its streamed message id", () => {
+  it("keeps one copy of the reply when the replay records it without its streamed message id", async () => {
     const first = fixture("claude-tools.ndjson");
     const finalResponse = first.findLastIndex((line) => line.type === "event" && line.event.type === "response");
-    const turn = fold(first.slice(0, finalResponse));
-    for (const line of fixture("claude-tools-resumed.ndjson")) turn.apply(line);
-    expect(harnessMessageParts(turn.parts(true)).filter((part) => part.type === "text")).toHaveLength(1);
+    const before = streamChunks(first.slice(0, finalResponse));
+    const after = streamChunks(fixture("claude-tools-resumed.ndjson"), before.turn, before.emitted);
+    expect(harnessMessageParts(after.turn.parts(true)).filter((part) => part.type === "text")).toHaveLength(1);
+    const chunks = [...before.chunks, ...after.chunks];
+    expect(chunks.filter((chunk) => chunk.type === "text-start")).toHaveLength(1);
+    expect((await clientMessage(chunks))?.parts.filter((part) => part.type === "text")).toHaveLength(1);
   });
 });

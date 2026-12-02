@@ -19,6 +19,8 @@ const CancelRunRequest = Schema.Struct({
   })),
 });
 
+const NO_RECOVERY = { recover: false };
+
 const interruptHarnessTurn = Effect.fn("interruptHarnessTurn")(function* (
   params: { projectId: string },
   thread: Doc<"threads">,
@@ -46,15 +48,15 @@ const cancelRun = Effect.fn("cancelAgentRun")(function* (params: { projectId: st
   if (interrupted && lookup.status === "found" && !lookup.run.isCompleted) return Response.json({ ok: true, interrupted: true });
 
   if (lookup.status === "mismatch") {
-    yield* reconcileThreadWithTriggerRun(threadId, runId, null);
+    yield* reconcileThreadWithTriggerRun(threadId, runId, null, NO_RECOVERY);
     return yield* new ApiError({ status: 404, code: "AGENT_RUN_NOT_FOUND", message: "Agent run not found." });
   }
   if (lookup.status === "not-found") {
-    yield* reconcileThreadWithTriggerRun(threadId, runId, null);
+    yield* reconcileThreadWithTriggerRun(threadId, runId, null, NO_RECOVERY);
     return Response.json({ ok: true, alreadyCompleted: true });
   }
   if (lookup.run.isCompleted) {
-    yield* reconcileThreadWithTriggerRun(threadId, runId, lookup.run);
+    yield* reconcileThreadWithTriggerRun(threadId, runId, lookup.run, NO_RECOVERY);
     return Response.json({ ok: true, alreadyCompleted: true });
   }
 
@@ -71,7 +73,7 @@ const cancelRun = Effect.fn("cancelAgentRun")(function* (params: { projectId: st
         metadata: assistantMessage.metadata,
       }))
     : Effect.void);
-  yield* reconcileThreadWithTriggerRun(threadId, runId, latestRun);
+  yield* reconcileThreadWithTriggerRun(threadId, runId, latestRun, NO_RECOVERY);
   if (Exit.isFailure(saved)) return yield* Effect.failCause(saved.cause);
 
   return Response.json({ ok: true, alreadyCompleted: Boolean(latestRun?.isCompleted && !latestRun.isCancelled) });

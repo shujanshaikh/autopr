@@ -142,6 +142,7 @@ export function threadMcpTools(thread: McpThread): McpTool[] {
     "Start a bounded subtask on another agent and return a task ID right away; call task_wait to get the result. Use access write for changes: they are made on a copy of this machine at the current HEAD (uncommitted work is not there) and applied here by task_wait. Start independent tasks together and give writers disjoint file scopes.",
     DelegateInput,
     ({ description, prompt, access }) => run("Could not start the task.", Effect.gen(function* () {
+      const signingKey = yield* taskSigningKey(thread.threadId);
       const parent = yield* machine;
       const keys = yield* readHarnessKeys(thread.authorId);
       const fork = access === "write" ? yield* forkWorkspace(parent, harnessEnv(keys)) : undefined;
@@ -151,7 +152,7 @@ export function threadMcpTools(thread: McpThread): McpTool[] {
         model: savedHarness ? thread.agentModel : undefined,
         prompt: `${ACCESS_RULES[access]}\nWork in ${thread.worktreePath}.\n\nTask: ${description}\n\n${prompt}`,
       }).pipe(Effect.onError(() => fork ? Sandboxes.use((sandboxes) => sandboxes.delete(sandboxId)).pipe(Effect.ignore) : Effect.void));
-      const taskId = encodeTask(yield* taskSigningKey(thread.threadId), { sandboxId, promptId: posted.promptId, ...(fork ? { head: fork.head } : {}) });
+      const taskId = encodeTask(signingKey, { sandboxId, promptId: posted.promptId, ...(fork ? { head: fork.head } : {}) });
       return `Started "${description}" as task ${taskId}. Call task_wait with this ID to get its result.`;
     })),
   );
@@ -171,22 +172,22 @@ export function threadMcpTools(thread: McpThread): McpTool[] {
         status = yield* harnessPromptStatus(sandboxId, promptId);
       }
       if (!isDone(status)) return `Task ${taskId} is still running. Call task_wait again.`;
+      const sandboxes = yield* Sandboxes;
+      const discarded = head !== undefined && status.status !== "finished";
+      if (discarded) yield* sandboxes.delete(sandboxId).pipe(Effect.ignore);
       const turn = new HarnessTurn();
       yield* harnessEvents(sandboxId, promptId).pipe(
         Stream.runForEach((line) => Effect.sync(() => void turn.apply(line))),
         Effect.timeout("30 seconds"),
+        Effect.catch((error) => Effect.logWarning("Could not read the task's reply", error)),
       );
       const reply = turn.outcome?.status === "failed"
         ? `The task failed: ${turn.outcome.error ?? "no reason given"}`
         : lastReply(turn) || "The task finished without a reply.";
       if (head === undefined) return `Task finished (${status.status}).\n\n${reply}`;
-      const sandboxes = yield* Sandboxes;
+      if (discarded) return `Task ended (${status.status}); its partial changes were discarded.\n\n${reply}`;
       const fork = yield* Effect.option(sandboxes.session({ sandboxId, workDir: thread.worktreePath }));
       if (Option.isNone(fork)) return `Task finished (${status.status}); its changes were already collected.\n\n${reply}`;
-      if (status.status !== "finished") {
-        yield* sandboxes.delete(sandboxId).pipe(Effect.ignore);
-        return `Task ended (${status.status}); its partial changes were discarded.\n\n${reply}`;
-      }
       const changes = yield* applyForkChanges(yield* machine, fork.value, head, applyingPatches);
       yield* sandboxes.delete(sandboxId).pipe(Effect.ignore);
       return [`Task finished (${status.status}).`, describeChanges(changes), reply].filter(Boolean).join("\n\n");

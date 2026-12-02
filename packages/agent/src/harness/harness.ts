@@ -1,5 +1,5 @@
 import { type HarnessLine, parseHarnessLine } from "./events";
-import { Effect, Schedule, Schema, Stream } from "effect";
+import { Duration, Effect, Schema, Stream } from "effect";
 
 import { LenientOptional } from "../internal/schema";
 import { BoatApi } from "../sandbox/boat";
@@ -60,26 +60,31 @@ export const writeSandboxFile = (sandboxId: string, path: string, bytes: Uint8Ar
       body: { path, content: Buffer.from(bytes).toString("base64"), encoding: "base64" },
     })).pipe(Effect.asVoid);
 
-const STREAM_RETRIES = Schedule.min([Schedule.exponential("500 millis"), Schedule.spaced("5 seconds")]).pipe(
-  Schedule.setInputType<SandboxError>(),
-  Schedule.while(({ attempt }) => attempt < 30),
-);
-
-const RECONNECT_DELAY = "1 second";
+const MAX_STREAM_FAILURES = 30;
+const RECONNECT_DELAY = Duration.seconds(1);
+const failureDelay = (failures: number) => Duration.min(Duration.millis(500 * 2 ** Math.min(failures, 4)), Duration.seconds(5));
 
 export function harnessEvents(sandboxId: string, promptId: string): Stream.Stream<HarnessLine, SandboxError, BoatApi> {
-  const connection = Stream.unwrap(BoatApi.use((api) =>
-    Effect.succeed(api.lines("/sandboxes/{sandboxId}/events/stream", { sandboxId, query: { promptId } })))).pipe(
-    Stream.map(parseHarnessLine),
-    Stream.filter((line): line is HarnessLine => line !== undefined),
-    Stream.mapEffect((line) => line.type === "error"
-      ? Effect.fail(new SandboxError({ sandboxId, reason: new SandboxProviderFailure({ message: line.message }) }))
-      : Effect.succeed(line)),
-    Stream.concat(Stream.drain(Stream.fromEffect(Effect.sleep(RECONNECT_DELAY)))),
-  );
-  return connection.pipe(
-    Stream.forever,
-    Stream.takeUntil((line) => line.type === "done"),
-    Stream.retry(STREAM_RETRIES),
-  );
+  return Stream.suspend(() => {
+    let failures = 0;
+    const connection = Stream.unwrap(BoatApi.use((api) =>
+      Effect.succeed(api.lines("/sandboxes/{sandboxId}/events/stream", { sandboxId, query: { promptId } })))).pipe(
+      Stream.map(parseHarnessLine),
+      Stream.filter((line): line is HarnessLine => line !== undefined),
+      Stream.mapEffect((line) => line.type === "error"
+        ? Effect.fail(new SandboxError({ sandboxId, reason: new SandboxProviderFailure({ message: line.message }) }))
+        : Effect.succeed(line)),
+      Stream.catch((error) => {
+        failures += 1;
+        return failures >= MAX_STREAM_FAILURES
+          ? Stream.fail(error)
+          : Stream.drain(Stream.fromEffect(Effect.sleep(failureDelay(failures))));
+      }),
+      Stream.concat(Stream.drain(Stream.fromEffect(Effect.sleep(RECONNECT_DELAY)))),
+    );
+    return connection.pipe(
+      Stream.forever,
+      Stream.takeUntil((line) => line.type === "done"),
+    );
+  });
 }
