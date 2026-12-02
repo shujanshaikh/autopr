@@ -292,6 +292,7 @@ export function useStopGeneration({
         }
       })
       .catch((cancelError) => {
+        activeRunIdRef.current ??= runId;
         console.error("Failed to cancel Trigger.dev run", cancelError);
       })
       .finally(() => {

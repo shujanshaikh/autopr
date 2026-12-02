@@ -32,7 +32,9 @@ const interruptHarnessTurn = Effect.fn("interruptHarnessTurn")(function* (
   if (!machine.sandboxId) return "untracked" as const;
   return yield* interruptHarness(machine.sandboxId, conversationId).pipe(
     Effect.as("interrupted" as const),
-    Effect.catch((error) => Effect.as(Effect.logWarning("Could not stop the agent in its sandbox", error), "failed" as const)),
+    Effect.catch((error) => error.reason._tag === "SandboxNotFound"
+      ? Effect.succeed("untracked" as const)
+      : Effect.as(Effect.logWarning("Could not stop the agent in its sandbox", error), "failed" as const)),
   );
 });
 
