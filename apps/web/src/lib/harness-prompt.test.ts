@@ -12,7 +12,7 @@ describe("harnessPromptText", () => {
       branch: "autopr/fix",
       baseBranch: "main",
       notes: ["Machine: this thread has its own VM.", undefined, "Pull request: #7 (open)"],
-      machine: { drive: undefined, driveInstructions: [], workspaceSetup: { status: "failed", exitCode: 2, logPath: "/tmp/setup.log", output: "" } },
+      machine: { drive: undefined, driveInstructions: [], skills: [], workspaceSetup: { status: "failed", exitCode: 2, logPath: "/tmp/setup.log", output: "" } },
       artifactsDir: "/home/user/widget/.autopr/artifacts/thread-1",
     });
     expect(text).toBe([
@@ -38,5 +38,23 @@ describe("harnessPromptText", () => {
   it("tells a side thread it shares the main thread's machine", () => {
     expect(harnessPromptText({ text: "Why?", attachments: [], workDir: "/w", sideThread: true, notes: [], artifactsDir: "/w/a" }))
       .toContain("This is a side thread");
+  });
+
+  it("lists the machine's skills by name, path and description", () => {
+    const text = harnessPromptText({
+      text: "Ship it",
+      attachments: [],
+      workDir: "/w",
+      notes: [],
+      artifactsDir: "/w/a",
+      machine: {
+        drive: undefined,
+        driveInstructions: [],
+        workspaceSetup: { status: "none" },
+        skills: [{ name: "release", path: "/w/.autopr/drive/project/skills/release/SKILL.md", description: "Cut a release", source: "drive" }],
+      },
+    });
+    expect(text).toContain("read that SKILL.md before acting");
+    expect(text).toContain("- release (/w/.autopr/drive/project/skills/release/SKILL.md): Cut a release");
   });
 });
