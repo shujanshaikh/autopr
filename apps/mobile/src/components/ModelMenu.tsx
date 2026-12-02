@@ -8,7 +8,7 @@ import {
 import { type ReasoningEffort } from "@autopr/backend/convex/lib/projectSettings";
 import { MenuSheet, type MenuAnchor, type MenuOption } from "./MenuSheet";
 
-const AUTO_MODEL_ID = "auto";
+const NO_MODEL_ID = "none";
 
 export function ModelMenu({
   visible,
@@ -27,7 +27,7 @@ export function ModelMenu({
 }) {
   const options = useMemo<MenuOption[]>(() => {
     if (models.length === 0) {
-      return [{ id: AUTO_MODEL_ID, label: "Auto model", selected: true }];
+      return [{ id: NO_MODEL_ID, label: "No model", selected: true }];
     }
     return models.map((model) => ({
       id: model.key,
@@ -41,7 +41,7 @@ export function ModelMenu({
       anchor={anchor}
       onClose={onClose}
       onSelect={(id) => {
-        if (id === AUTO_MODEL_ID && models.length === 0) return;
+        if (id === NO_MODEL_ID && models.length === 0) return;
         onSelectModel(id);
       }}
       options={options}

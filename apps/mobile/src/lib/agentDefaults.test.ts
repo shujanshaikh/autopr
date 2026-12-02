@@ -72,6 +72,6 @@ describe("mobile agent defaults", () => {
 
   it("selects nothing while no harness has a key", () => {
     expect(resolveAgentDefaults({ savedModel: { provider: "claude-code", modelId: "opus" }, options: [] }))
-      .toMatchObject({ provider: undefined, model: undefined, modelLabel: "Auto model", reasoningOptions: [] });
+      .toMatchObject({ provider: undefined, model: undefined, modelLabel: "No model", reasoningOptions: [] });
   });
 });

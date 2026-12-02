@@ -99,7 +99,7 @@ export function AgentModelPicker({
           triggerClassName,
         )}
       >
-        <ProviderLogo provider={selectedModel?.provider} className="size-4 shrink-0" />
+        {selectedModel ? <ProviderLogo provider={selectedModel.provider} className="size-4 shrink-0" /> : null}
         <span className="min-w-0 truncate text-foreground/90">{selectedLabel}</span>
         {reasoningLabel ? <span className="shrink-0 text-muted-foreground/70">{reasoningLabel}</span> : null}
         <ChevronDown

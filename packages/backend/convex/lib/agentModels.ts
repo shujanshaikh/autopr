@@ -119,7 +119,7 @@ export function selectAgentReasoningEffort(
 }
 
 export function formatAgentModelLabel(option: Pick<AgentModelOption, "label" | "provider"> | undefined) {
-  return option ? option.label : "Auto model";
+  return option ? option.label : "No model";
 }
 
 export function formatReasoningEffort(value: ReasoningEffort) {
