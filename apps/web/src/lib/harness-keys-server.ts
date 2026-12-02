@@ -2,6 +2,7 @@ import "@tanstack/react-start/server-only";
 
 import { createHash } from "node:crypto";
 
+import { SANDBOX_ENV_FILE } from "@autopr/agent/sandbox";
 import { HARNESS_KEYS, type HarnessKeyName } from "@autopr/backend/convex/lib/agentModels";
 import { AGENT_PROVIDERS, type AgentProvider } from "@autopr/backend/convex/lib/projectSettings";
 import { Effect, Option, Schema } from "effect";
@@ -56,10 +57,13 @@ export function harnessKeyHints(keys: HarnessKeys) {
 }
 
 export function harnessEnv(keys: HarnessKeys): Record<string, string> {
-  return Object.fromEntries(AGENT_PROVIDERS.flatMap((harness) => {
-    const key = keys[HARNESS_KEYS[harness].name];
-    return key ? [[HARNESS_KEYS[harness].env, key]] : [];
-  }));
+  return {
+    BASH_ENV: SANDBOX_ENV_FILE,
+    ...Object.fromEntries(AGENT_PROVIDERS.flatMap((harness) => {
+      const key = keys[HARNESS_KEYS[harness].name];
+      return key ? [[HARNESS_KEYS[harness].env, key]] : [];
+    })),
+  };
 }
 
 export function harnessEnvHash(env: Record<string, string>) {

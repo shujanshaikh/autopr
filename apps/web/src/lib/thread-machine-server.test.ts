@@ -293,7 +293,7 @@ describe("prepareThreadMachine", () => {
 
       yield* saveHarnessKey("owner", "openai", "sk-second");
       yield* prepareThreadMachine(project(repo.origin), pending).pipe(Effect.provide(ready.layer));
-      expect(ready.replacedEnvs).toEqual([{ sandboxId: "machine-1", env: { ANTHROPIC_API_KEY: "sk-ant-first", OPENAI_API_KEY: "sk-second" } }]);
+      expect(ready.replacedEnvs).toEqual([{ sandboxId: "machine-1", env: { BASH_ENV: "/home/user/.autopr/env", ANTHROPIC_API_KEY: "sk-ant-first", OPENAI_API_KEY: "sk-second" } }]);
       expect(ready.convexCalls.find((call) => call.name === "threads:recordHarnessEnv")?.args).toMatchObject({ threadId: "thread-1", sandboxId: "machine-1" });
     }).pipe(Effect.provide(fakeWorkOSLayer));
   });

@@ -6,7 +6,7 @@ import { it } from "@effect/vitest";
 import { Effect } from "effect";
 import { describe, expect } from "vite-plus/test";
 
-import { threadMcpTools } from "./mcp-tools-server";
+import { threadHistory, threadMcpTools } from "./mcp-tools-server";
 
 const thread = {
   threadId: "thread-1", projectId: "project-1", authorId: "owner", title: "Widget",
@@ -38,4 +38,20 @@ describe("threadMcpTools", () => {
     expect(failure).toMatchObject({ message: expect.stringContaining("AUTOPR_SERVER_JWT_PRIVATE_KEY") });
     vi.unstubAllEnvs();
   }));
+
+  it("pages back through a long thread's history", () => {
+    const rows = Array.from({ length: 30 }, (_, index) => ({
+      messageId: `m${index}`, role: index % 2 ? "assistant" : "user", parts: [{ type: "text", text: `message ${index}` }],
+    })) as never;
+    const latest = threadHistory("Thread", rows, 10, 0);
+    expect(latest).toContain("30 messages, showing 10 that end 0 before the latest");
+    expect(latest).toContain("message 29");
+    expect(latest).not.toContain("message 19\n");
+    expect(latest).toContain("call thread_read with skip 10");
+    const oldest = threadHistory("Thread", rows, 20, 20);
+    expect(oldest).toContain("message 0");
+    expect(oldest).toContain("message 9");
+    expect(oldest).not.toContain("message 10");
+    expect(oldest).not.toContain("older messages remain");
+  });
 });

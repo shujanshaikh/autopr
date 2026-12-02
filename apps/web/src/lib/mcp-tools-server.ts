@@ -50,8 +50,10 @@ const ThreadReadInput = Schema.Struct({
   threadId: Schema.optional(Schema.String.annotate({
     description: "The thread to read: the thread that owns this machine (the default) or one of its side threads.",
   })),
-  messages: Schema.Finite.annotate({ description: "How many of the latest messages to read (1-20, default 10)." })
+  messages: Schema.Finite.annotate({ description: "How many messages to read (1-20, default 10)." })
     .pipe(Schema.withDecodingDefaultKey(Effect.succeed(10))),
+  skip: Schema.Finite.annotate({ description: "How many of the latest messages to skip, to page back through older history (default 0)." })
+    .pipe(Schema.withDecodingDefaultKey(Effect.succeed(0))),
 });
 
 const DelegateInput = Schema.Struct({
@@ -113,6 +115,18 @@ const isDone = (run: { status: string; done?: boolean | undefined }) => run.done
 const lastReply = (turn: HarnessTurn) =>
   harnessMessageParts(turn.parts(true)).flatMap((part) => part.type === "text" ? [part.text] : []).at(-1) ?? "";
 
+export function threadHistory(heading: string, rows: Parameters<typeof crewTranscript>[0], messages: number, skip: number) {
+  const skipped = Math.min(rows.length, Math.max(0, Math.floor(skip)));
+  const page = rows.slice(0, rows.length - skipped);
+  const shown = Math.min(page.length, 20, Math.max(1, Math.floor(messages)));
+  const older = page.length - shown;
+  return [
+    `${heading}: ${rows.length} messages, showing ${shown} that end ${skipped} before the latest.`,
+    crewTranscript(page, messages),
+    older > 0 ? `${older} older messages remain; call thread_read with skip ${skipped + shown} to read them.` : undefined,
+  ].filter(Boolean).join("\n\n");
+}
+
 export function threadMcpTools(thread: McpThread): McpTool[] {
   const owner = { authorId: thread.authorId, organizationId: thread.organizationId };
   const run = <A>(fallback: string, effect: Effect.Effect<A, unknown, ServerServices | HttpServerRequest.HttpServerRequest>) => Effect.tryPromise({
@@ -124,16 +138,16 @@ export function threadMcpTools(thread: McpThread): McpTool[] {
 
   const threadRead = mcpTool(
     "thread_read",
-    "Read the Autopr thread's conversation as the user sees it: their messages and the replies. Use it when this conversation started without the thread's earlier history, or to read the main thread from a side thread.",
+    "Read the Autopr thread's conversation as the user sees it: their messages and the replies, newest last. Page back through older history with skip. Use it when this conversation started without the thread's earlier history, or to read the main thread from a side thread.",
     ThreadReadInput,
-    ({ threadId, messages }) => run("Could not read the thread.", Effect.gen(function* () {
+    ({ threadId, messages, skip }) => run("Could not read the thread.", Effect.gen(function* () {
       const convex = yield* ConvexServer;
       const target = yield* convex.query(api.threads.get, { threadId: threadId ?? thread.threadId });
       if (!target || (target.threadId !== thread.threadId && target.parentThreadId !== thread.threadId)) {
         return `There is no thread ${threadId} on this machine. Leave threadId out to read this machine's thread.`;
       }
       const rows = yield* convex.action(api.messages.listByThreadHydrated, { threadId: target.threadId });
-      return `Thread "${target.title}" (${target.threadId})\n\n${crewTranscript(rows, messages)}`;
+      return threadHistory(`Thread "${target.title}" (${target.threadId})`, rows, messages, skip);
     })),
   );
 

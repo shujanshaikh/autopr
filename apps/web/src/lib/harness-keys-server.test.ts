@@ -24,7 +24,7 @@ describe("harness keys", () => {
     expect(keys).toEqual({ anthropic: "sk-ant-api03-abcd1234" });
     expect(harnessesWithKeys(keys)).toEqual(["claude-code"]);
     expect(harnessKeyHints(keys)).toEqual({ anthropic: { hint: "1234" } });
-    expect(harnessEnv(keys)).toEqual({ ANTHROPIC_API_KEY: "sk-ant-api03-abcd1234" });
+    expect(harnessEnv(keys)).toEqual({ BASH_ENV: "/home/user/.autopr/env", ANTHROPIC_API_KEY: "sk-ant-api03-abcd1234" });
 
     yield* saveHarnessKey("user-1", "openai", "sk-proj-5678");
     yield* removeHarnessKey("user-1", "anthropic");
