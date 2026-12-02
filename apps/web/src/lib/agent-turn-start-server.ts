@@ -13,7 +13,7 @@ import { nanoid } from "nanoid";
 import { createAgentPersistenceGrant } from "#/lib/agent-persistence";
 import { ApiError, loadThread } from "#/lib/api-route-server";
 import { harnessesWithKeys, readHarnessKeys, requireHarnessKey } from "#/lib/harness-keys-server";
-import { formatRoster } from "#/lib/pilot-report";
+import { crewTranscript, formatRoster } from "#/lib/pilot-report";
 import { ConvexCallError, ConvexServer } from "#/lib/convex-server";
 import { loadThreadPullRequestCiContext } from "#/lib/pull-request-ci-server";
 import { resolveThreadModelRequest } from "#/lib/thread-agent-settings";
@@ -175,7 +175,12 @@ export const startThreadAgentTurn = Effect.fn("startThreadAgentTurn")(function* 
     Clock.currentTimeMillis,
   ], { concurrency: "unbounded" });
   const reserved = yield* convex.query(api.threads.get, { threadId });
-  const pilot = yield* loadPilotRunContext(reserved ?? thread);
+  const conversationId = (reserved ?? thread).conversationId;
+  const [pilot, historyNote] = yield* Effect.all([
+    loadPilotRunContext(reserved ?? thread),
+    conversationId ? Effect.succeed(undefined) : newConversationNote(threadId, parentThreadId, [userMessage.id, assistantMessageId]),
+  ], { concurrency: "unbounded" });
+  const mcpUrl = autoprMcpUrl();
   const started = yield* triggerCall(() => tasks.trigger<typeof agentTask>(
     AGENT_TASK_ID,
     {
@@ -199,9 +204,11 @@ export const startThreadAgentTurn = Effect.fn("startThreadAgentTurn")(function* 
             ? { reasoningEffort: requestedModel.reasoningEffort }
             : {}),
         },
-        ...((reserved ?? thread).conversationId ? { conversationId: (reserved ?? thread).conversationId } : {}),
+        ...(conversationId ? { conversationId } : {}),
         repository: project.repoFullName,
         sideThread: Boolean(parentThreadId),
+        ...(mcpUrl ? { mcpUrl } : {}),
+        ...(historyNote ? { historyNote } : {}),
       },
       prompt: {
         text: promptText(promptMessage ?? userMessage),
@@ -221,6 +228,26 @@ export const startThreadAgentTurn = Effect.fn("startThreadAgentTurn")(function* 
   );
   return { runId: started.id, assistantMessageId };
 });
+
+const MAX_HISTORY_NOTE_CHARS = 2_000;
+
+const newConversationNote = Effect.fnUntraced(function* (threadId: string, parentThreadId: string | undefined, current: readonly string[]) {
+  const rows = yield* ConvexServer.use((convex) => convex.action(api.messages.listByThreadHydrated, { threadId: parentThreadId ?? threadId })).pipe(
+    Effect.map((messages) => messages.filter((message) => !current.includes(message.messageId))),
+    Effect.catch((error) => Effect.as(Effect.logWarning("Could not summarize the thread for a new conversation", error), [])),
+  );
+  if (rows.length === 0) return undefined;
+  const latest = crewTranscript(rows, 2).slice(0, MAX_HISTORY_NOTE_CHARS);
+  return parentThreadId
+    ? `The main thread's latest exchange:\n${latest}\nUse the autopr thread_read tool to read more of the main thread.`
+    : `This conversation is new on this machine, but the thread has ${rows.length} earlier messages. The latest:\n${latest}\nUse the autopr thread_read tool to read the rest when it matters.`;
+});
+
+function autoprMcpUrl() {
+  const production = process.env.VERCEL_PROJECT_PRODUCTION_URL?.trim();
+  const base = process.env.AUTOPR_APP_URL?.trim() || (production ? `https://${production}` : undefined);
+  return base ? `${base.replace(/\/+$/, "")}/api/mcp` : undefined;
+}
 
 function promptText(message: UIMessage) {
   return message.parts.flatMap((part) => part.type === "text" ? [part.text] : []).join("\n\n");

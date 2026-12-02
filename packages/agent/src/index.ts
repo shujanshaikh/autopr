@@ -20,7 +20,7 @@ export {
   type HarnessPrompt,
   type HarnessProvider,
 } from "./harness/harness";
-export { harnessHomeCommand, prepareTurnMachine, type TurnMachine } from "./harness/turn-machine";
+export { autoprMcpCommand, harnessHomeCommand, prepareTurnMachine, registerAutoprMcp, type TurnMachine } from "./harness/turn-machine";
 export { turnSnapshotCommand, type TurnSnapshot } from "./turn-snapshot";
 export { pilotInstructions } from "./pilot-prompt";
 export {
@@ -52,5 +52,12 @@ export {
   type SandboxSubAgentOptions,
 } from "./tools";
 export { ComputerActionError } from "./tools/computer-observation";
-export { CrewError, type CrewPort } from "./tools/crew";
-export { SubAgentError, type SubAgentRunResult } from "./tools/sub-agent";
+export { CrewError, crewMcpTools, type CrewPort } from "./tools/crew";
+export { handleMcpMessage, MCP_PROTOCOL_VERSION, mcpTool, type McpTool } from "./mcp";
+export {
+  applyForkChanges,
+  describeChanges,
+  forkWorkspace,
+  SubAgentError,
+  type SubAgentRunResult,
+} from "./tools/sub-agent";

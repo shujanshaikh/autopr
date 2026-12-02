@@ -255,7 +255,7 @@ export const createBoatSandbox = Effect.fnUntraced(function* (body: Record<strin
   return yield* runningOrDestroyed(response, undefined, "create");
 });
 
-export const forkBoatSandbox = Effect.fnUntraced(function* (sandboxId: string) {
+export const forkBoatSandbox = Effect.fnUntraced(function* (sandboxId: string, env?: Record<string, string>) {
   const api = yield* BoatApi;
   const requestedAt = yield* Clock.currentTimeMillis;
   const deadline = requestedAt + LIFECYCLE_TIMEOUT_MS;
@@ -272,7 +272,7 @@ export const forkBoatSandbox = Effect.fnUntraced(function* (sandboxId: string) {
   }
   const response = yield* api.request("POST", "/sandboxes/{sandboxId}/fork", {
     sandboxId,
-    body: { noEnv: true, visibility: "private", monitoring: false, ttlSeconds: SANDBOX_IDLE_SECONDS },
+    body: { noEnv: true, ...(env ? { env } : {}), visibility: "private", monitoring: false, ttlSeconds: SANDBOX_IDLE_SECONDS },
   });
   return yield* runningOrDestroyed(response, sandboxId, "fork");
 });

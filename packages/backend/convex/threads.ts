@@ -399,6 +399,7 @@ export const recordThreadMachineInternal = internalMutation({
     await ctx.db.patch(thread._id, {
       sandboxId: args.sandboxId,
       harnessEnvHash: args.harnessEnvHash,
+      mcpTokenHash: undefined,
       conversationId: undefined,
       worktreeUpdatedAt: now,
       sandboxRuntimeStatus: "started",
@@ -502,6 +503,7 @@ async function forgetThreadMachine(ctx: MutationCtx, thread: Doc<"threads">) {
   await ctx.db.patch(thread._id, {
     sandboxId: undefined,
     harnessEnvHash: undefined,
+    mcpTokenHash: undefined,
     conversationId: undefined,
     sandboxDeletionClaim: undefined,
     sandboxRuntimeStatus: undefined,
@@ -1116,6 +1118,50 @@ export const markTaskTurnStartedInternal = internalMutation({
     const { thread } = await requireAgentPersistenceGrant(ctx, args);
     await requireCurrentThreadSandbox(ctx, thread, args.sandboxId);
     return await setTaskRunStarted(ctx, thread, args);
+  },
+});
+
+export const registerMcpTokenFromAgentInternal = internalMutation({
+  args: { threadId: v.string(), assistantMessageId: v.string(), tokenHash: v.string(), mcpTokenHash: v.string() },
+  returns: v.null(),
+  handler: async (ctx, args) => {
+    const { thread } = await requireAgentPersistenceGrant(ctx, args);
+    const machine = await machineThread(ctx, thread);
+    if (machine.mcpTokenHash !== args.mcpTokenHash) await ctx.db.patch(machine._id, { mcpTokenHash: args.mcpTokenHash });
+    return null;
+  },
+});
+
+export const registerMcpTokenFromAgent = action({
+  args: { threadId: v.string(), assistantMessageId: v.string(), persistenceToken: v.string(), mcpTokenHash: v.string() },
+  returns: v.null(),
+  handler: async (ctx, args): Promise<null> => {
+    const { persistenceToken, ...registration } = args;
+    return await ctx.runMutation(internal.threads.registerMcpTokenFromAgentInternal, {
+      ...registration,
+      tokenHash: await hashAgentPersistenceToken(persistenceToken),
+    });
+  },
+});
+
+export const mcpThread = query({
+  args: { tokenHash: v.string() },
+  handler: async (ctx, args) => {
+    const thread = await ctx.db.query("threads").withIndex("by_mcp_token_hash", (q) => q.eq("mcpTokenHash", args.tokenHash)).first();
+    if (!thread?.sandboxId || !thread.worktreePath || thread.sandboxDeletionClaim) return null;
+    return {
+      threadId: thread.threadId,
+      projectId: thread.projectId,
+      authorId: thread.authorId,
+      title: thread.title,
+      sandboxId: thread.sandboxId,
+      worktreePath: thread.worktreePath,
+      ...(thread.agentProvider ? { agentProvider: thread.agentProvider } : {}),
+      ...(thread.agentModel ? { agentModel: thread.agentModel } : {}),
+      pilot: Boolean(thread.pilot),
+      subAgentsEnabled: thread.agentSettings?.subAgentsEnabled ?? true,
+      ...(thread.pilot?.organizationId ? { organizationId: thread.pilot.organizationId } : {}),
+    };
   },
 });
 

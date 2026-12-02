@@ -3,6 +3,7 @@ import { Effect, Schema } from "effect";
 
 import type { CrewToolName } from "@autopr/shared/agent-contract";
 import { TrimmedText } from "../internal/schema";
+import { mcpTool, type McpTool } from "../mcp";
 import { toTextModelOutput, truncateToolOutput } from "./format";
 
 export class CrewError extends Schema.TaggedError<CrewError>()("CrewError", {
@@ -37,7 +38,7 @@ const MessageInput = Schema.Struct({
 
 const ReadInput = Schema.Struct({
   threadId: ThreadId,
-  messages: Schema.Number.annotate({ description: "How many of the latest messages to read (1-20, default 6)." })
+  messages: Schema.Finite.annotate({ description: "How many of the latest messages to read (1-20, default 6)." })
     .pipe(Schema.withDecodingDefaultKey(Effect.succeed(6))),
 });
 
@@ -143,3 +144,35 @@ export const makeCrewTools = Effect.fn("makeCrewTools")(function* (port: CrewPor
     ),
   } satisfies Record<CrewToolName, unknown> as ToolSet;
 });
+
+export function crewMcpTools(port: CrewPort): McpTool[] {
+  return [
+    mcpTool("crew_list", "List your crew threads with their status, branch, pull request, and checks.", ListInput, port.list),
+    mcpTool(
+      "crew_start",
+      "Start a new crew thread on its own machine and branch with a first message. It works on its own; you get a crew report when it finishes a turn.",
+      StartInput,
+      port.start,
+    ),
+    mcpTool(
+      "crew_message",
+      "Send a follow-up message to an idle crew thread: feedback, an answer, or the next step. A working thread cannot take a message; wait for its report.",
+      MessageInput,
+      port.message,
+    ),
+    mcpTool("crew_read", "Read a crew thread's status and its latest messages.", ReadInput, port.read),
+    mcpTool("crew_add", "Take an existing thread from your project into your crew.", AddInput, port.add),
+    mcpTool(
+      "crew_release",
+      "Release a crew thread whose work is done, or archive it inside your crew. The thread keeps its history and pull request.",
+      ReleaseInput,
+      port.release,
+    ),
+    mcpTool(
+      "crew_open_pr",
+      "Commit a crew thread's changes, push its branch, and open its pull request. Pushes new commits when the pull request already exists.",
+      OpenPullRequestInput,
+      port.openPullRequest,
+    ),
+  ];
+}

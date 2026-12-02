@@ -15,6 +15,7 @@ import { Route as DashboardRouteImport } from './routes/dashboard'
 import { Route as GithubConnectRouteImport } from './routes/github-connect'
 import { Route as SettingsRouteImport } from './routes/settings'
 import { Route as SignUpRouteImport } from './routes/sign-up'
+import { Route as ApiMcpRouteImport } from './routes/api/mcp'
 import { Route as ProjectProjectIdRouteRouteImport } from './routes/project/$projectId/route'
 import { Route as SettingsSectionRouteImport } from './routes/settings.$section'
 import { Route as ApiAuthSignInRouteImport } from './routes/api/auth/sign-in'
@@ -72,6 +73,11 @@ const SettingsRoute = SettingsRouteImport.update({
 const SignUpRoute = SignUpRouteImport.update({
   id: '/sign-up',
   path: '/sign-up',
+  getParentRoute: () => rootRouteImport,
+} as any)
+const ApiMcpRoute = ApiMcpRouteImport.update({
+  id: '/api/mcp',
+  path: '/api/mcp',
   getParentRoute: () => rootRouteImport,
 } as any)
 const ProjectProjectIdRouteRoute = ProjectProjectIdRouteRouteImport.update({
@@ -231,6 +237,7 @@ export interface FileRoutesByFullPath {
   '/settings': typeof SettingsRouteWithChildren
   '/sign-up': typeof SignUpRoute
   '/project/$projectId': typeof ProjectProjectIdRouteRouteWithChildren
+  '/api/mcp': typeof ApiMcpRoute
   '/settings/$section': typeof SettingsSectionRoute
   '/api/auth/sign-in': typeof ApiAuthSignInRoute
   '/api/chatgpt/$lwc': typeof ApiChatgptLwcRoute
@@ -266,6 +273,7 @@ export interface FileRoutesByTo {
   '/github-connect': typeof GithubConnectRoute
   '/settings': typeof SettingsRouteWithChildren
   '/sign-up': typeof SignUpRoute
+  '/api/mcp': typeof ApiMcpRoute
   '/settings/$section': typeof SettingsSectionRoute
   '/api/auth/sign-in': typeof ApiAuthSignInRoute
   '/api/chatgpt/$lwc': typeof ApiChatgptLwcRoute
@@ -303,6 +311,7 @@ export interface FileRoutesById {
   '/settings': typeof SettingsRouteWithChildren
   '/sign-up': typeof SignUpRoute
   '/project/$projectId': typeof ProjectProjectIdRouteRouteWithChildren
+  '/api/mcp': typeof ApiMcpRoute
   '/settings/$section': typeof SettingsSectionRoute
   '/api/auth/sign-in': typeof ApiAuthSignInRoute
   '/api/chatgpt/$lwc': typeof ApiChatgptLwcRoute
@@ -341,6 +350,7 @@ export interface FileRouteTypes {
     | '/settings'
     | '/sign-up'
     | '/project/$projectId'
+    | '/api/mcp'
     | '/settings/$section'
     | '/api/auth/sign-in'
     | '/api/chatgpt/$lwc'
@@ -376,6 +386,7 @@ export interface FileRouteTypes {
     | '/github-connect'
     | '/settings'
     | '/sign-up'
+    | '/api/mcp'
     | '/settings/$section'
     | '/api/auth/sign-in'
     | '/api/chatgpt/$lwc'
@@ -412,6 +423,7 @@ export interface FileRouteTypes {
     | '/settings'
     | '/sign-up'
     | '/project/$projectId'
+    | '/api/mcp'
     | '/settings/$section'
     | '/api/auth/sign-in'
     | '/api/chatgpt/$lwc'
@@ -449,6 +461,7 @@ export interface RootRouteChildren {
   SettingsRoute: typeof SettingsRouteWithChildren
   SignUpRoute: typeof SignUpRoute
   ProjectProjectIdRouteRoute: typeof ProjectProjectIdRouteRouteWithChildren
+  ApiMcpRoute: typeof ApiMcpRoute
   ApiAuthSignInRoute: typeof ApiAuthSignInRoute
   ApiChatgptLwcRoute: typeof ApiChatgptLwcRoute
   ApiCodexDisconnectRoute: typeof ApiCodexDisconnectRoute
@@ -511,6 +524,13 @@ declare module '@tanstack/react-router' {
       path: '/sign-up'
       fullPath: '/sign-up'
       preLoaderRoute: typeof SignUpRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    '/api/mcp': {
+      id: '/api/mcp'
+      path: '/api/mcp'
+      fullPath: '/api/mcp'
+      preLoaderRoute: typeof ApiMcpRouteImport
       parentRoute: typeof rootRouteImport
     }
     '/project/$projectId': {
@@ -819,6 +839,7 @@ const rootRouteChildren: RootRouteChildren = {
   SettingsRoute: SettingsRouteWithChildren,
   SignUpRoute: SignUpRoute,
   ProjectProjectIdRouteRoute: ProjectProjectIdRouteRouteWithChildren,
+  ApiMcpRoute: ApiMcpRoute,
   ApiAuthSignInRoute: ApiAuthSignInRoute,
   ApiChatgptLwcRoute: ApiChatgptLwcRoute,
   ApiCodexDisconnectRoute: ApiCodexDisconnectRoute,

@@ -127,6 +127,8 @@ export interface AgentTaskOptions extends ThreadRunContext {
   conversationId?: string;
   repository?: string;
   sideThread?: boolean;
+  mcpUrl?: string;
+  historyNote?: string;
 }
 
 export interface AgentPromptFile {

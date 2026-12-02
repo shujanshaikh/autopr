@@ -17,9 +17,11 @@ import {
   markRunStarted,
   markSandboxAwakeFromAgentInternal,
   markTaskTurnStartedInternal,
+  mcpThread,
   recordHarnessPromptFromAgentInternal,
   recordPullRequestCiOutcome,
   recoverHarnessRun,
+  registerMcpTokenFromAgentInternal,
   removeInternal,
   setUnread,
   updateGeneratedFeatureBranch,
@@ -345,5 +347,18 @@ describe("harness turns that outlive their worker", () => {
     await markFinished(ctx, { threadId: "thread-1", runId: "run-1" });
     expect(thread().harnessPrompt).toBeUndefined();
     expect(thread().currentRunId).toBeUndefined();
+  });
+});
+
+describe("the machine's Autopr tools token", () => {
+  it("is registered on the machine's thread and finds that thread, and is forgotten with the machine", async () => {
+    const { ctx, tokenHash, thread } = await context({ worktreePath: "/home/user/app", agentProvider: "claude-code", agentModel: "opus-5-5" });
+    await handlerOf(registerMcpTokenFromAgentInternal)(ctx, { threadId: "thread-1", assistantMessageId: "assistant-1", tokenHash, mcpTokenHash: "mcp-hash" });
+    expect(thread().mcpTokenHash).toBe("mcp-hash");
+    expect(await handlerOf(mcpThread)(ctx, { tokenHash: "mcp-hash" })).toMatchObject({
+      threadId: "thread-1", sandboxId: "thread-machine-1", worktreePath: "/home/user/app",
+      agentProvider: "claude-code", agentModel: "opus-5-5", pilot: false, subAgentsEnabled: true,
+    });
+    expect(await handlerOf(mcpThread)(ctx, { tokenHash: "other" })).toBeNull();
   });
 });

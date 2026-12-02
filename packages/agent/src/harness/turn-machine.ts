@@ -17,6 +17,34 @@ export function harnessHomeCommand(workDir: string) {
   ].join("\n");
 }
 
+export const AUTOPR_MCP_TOKEN_FILE = ".config/autopr/mcp-token";
+
+export function autoprMcpCommand(url: string) {
+  return [
+    "set -e",
+    `file="$HOME/${AUTOPR_MCP_TOKEN_FILE}"`,
+    `mkdir -p "$(dirname "$file")"`,
+    `[ -s "$file" ] || (umask 077 && head -c 32 /dev/urandom | od -An -tx1 | tr -d ' \n' > "$file")`,
+    `token=$(cat "$file")`,
+    "claude mcp remove --scope user autopr >/dev/null 2>&1 || true",
+    `claude mcp add --scope user --transport http autopr ${shellQuote(url)} --header "Authorization: Bearer $token" >/dev/null`,
+    `config="$HOME/.codex/config.toml"`,
+    `mkdir -p "$HOME/.codex" && touch "$config"`,
+    `sed -i '/^# >>> autopr >>>$/,/^# <<< autopr <<<$/d' "$config"`,
+    `printf '\n# >>> autopr >>>\n[mcp_servers.autopr]\nurl = "%s"\nhttp_headers = { Authorization = "Bearer %s" }\n# <<< autopr <<<\n' ${shellQuote(url)} "$token" >> "$config"`,
+    `printf '%s' "$token"`,
+  ].join("\n");
+}
+
+export const registerAutoprMcp = Effect.fn("registerAutoprMcp")(function* (session: SandboxSession, url: string) {
+  const result = yield* sdkCall(session.sandbox.id, () => session.sdk.run(autoprMcpCommand(url), { cwd: session.workDir, timeoutMs: 60_000 }));
+  const token = result.stdout.trim();
+  if (result.exitCode !== 0 || !/^[0-9a-f]{64}$/.test(token)) {
+    return yield* Effect.fail(new Error(`Could not register Autopr's tools with the harness: ${result.stderr.trim().slice(0, 300)}`));
+  }
+  return token;
+});
+
 const pointHarnessAtRepository = (session: SandboxSession) =>
   sdkCall(session.sandbox.id, () => session.sdk.run(harnessHomeCommand(session.workDir), { cwd: session.workDir, timeoutMs: 30_000 })).pipe(
     Effect.flatMap((result) => result.exitCode === 0

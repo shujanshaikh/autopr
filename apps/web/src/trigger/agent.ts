@@ -9,13 +9,17 @@ import {
   interruptHarness,
   prepareTurnMachine,
   promptHarness,
+  pilotInstructions,
+  registerAutoprMcp,
   writeSandboxFile,
   type EmittedParts,
   type HarnessOutcome,
 } from "@autopr/agent";
-import { BoatApi, SANDBOX_HOME, Sandboxes } from "@autopr/agent/sandbox";
+import { BoatApi, SANDBOX_HOME, Sandboxes, type SandboxSession } from "@autopr/agent/sandbox";
 import { api } from "@autopr/backend/convex/_generated/api";
+import { hashAgentPersistenceToken } from "@autopr/backend/convex/lib/agentPersistence";
 import type { RunOutcome } from "@autopr/backend/convex/lib/autopilot";
+import { MAX_CREW_THREADS } from "@autopr/backend/convex/lib/pilot";
 import { threadArtifactsDir } from "@autopr/shared/workspace-artifacts";
 import { idempotencyKeys, task, tasks } from "@trigger.dev/sdk";
 import type { UIMessageChunk } from "ai";
@@ -174,6 +178,14 @@ const signInForTurn = (login: SandboxGithubLogin) => holdGithubLogin({
   every: GITHUB_TOKEN_SYNC,
 });
 
+const registerMcp = (options: AgentTaskOptions, session: SandboxSession, url: string) =>
+  registerAutoprMcp(session, url).pipe(
+    Effect.flatMap((token) => Effect.promise(() => hashAgentPersistenceToken(token))),
+    Effect.flatMap((mcpTokenHash) => AgentConvex.use((convex) =>
+      convex.action(api.threads.registerMcpTokenFromAgent, { ...grantArgs(options), mcpTokenHash }))),
+    Effect.catch((error) => Effect.logWarning("Could not give the harness Autopr's tools", error)),
+  );
+
 const postPrompt = Effect.fn("postHarnessPrompt")(function* (payload: AgentTaskPayload, runId: string, sandboxId: string, github: string) {
   const { options, prompt } = payload;
   const convex = yield* AgentConvex;
@@ -192,7 +204,10 @@ const postPrompt = Effect.fn("postHarnessPrompt")(function* (payload: AgentTaskP
     Effect.catch((error) => Effect.logWarning("Could not record that the sandbox is awake", error)),
   );
   const drive = yield* makeAgentTurnDrive(grantArgs(options));
-  const machine = yield* prepareTurnMachine(session, { threadId: options.threadId, label: prompt.text }, drive.load);
+  const [machine] = yield* Effect.all([
+    prepareTurnMachine(session, { threadId: options.threadId, label: prompt.text }, drive.load),
+    options.mcpUrl ? registerMcp(options, session, options.mcpUrl) : Effect.void,
+  ], { concurrency: "unbounded" });
   yield* Effect.forkScoped(drive.recordSkills(machine.skills));
   const attachments = yield* writeAttachments(sandboxId, options.threadId, prompt.files);
   const text = harnessPromptText({
@@ -204,6 +219,10 @@ const postPrompt = Effect.fn("postHarnessPrompt")(function* (payload: AgentTaskP
     baseBranch: options.repoBaseBranch,
     sideThread: options.sideThread,
     notes: [
+      options.pilot
+        ? pilotInstructions({ role: options.pilot.role, name: options.pilot.name, threadId: options.threadId, maxCrewThreads: MAX_CREW_THREADS })
+        : undefined,
+      options.historyNote,
       options.machineContext,
       github,
       options.pullRequestCi ? formatPullRequestCiContext(options.pullRequestCi) : undefined,

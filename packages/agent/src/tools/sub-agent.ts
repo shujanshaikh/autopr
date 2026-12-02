@@ -80,33 +80,29 @@ const applyCommand = (patch: string) => [
   "exit $code",
 ].join("\n");
 
-export const runOnForkedMachine = Effect.fn("runOnForkedMachine")(function* (
-  parent: SandboxSession,
-  applyPatches: Semaphore.Semaphore,
-  run: (session: SandboxSession) => Effect.Effect<SubAgentRunResult, SubAgentError>,
-) {
+export const forkWorkspace = Effect.fn("forkWorkspace")(function* (parent: SandboxSession, env?: Record<string, string>) {
   const sandboxes = yield* Sandboxes;
-  const machine = yield* Effect.acquireRelease(
-    sandboxes.fork(parent.sandbox.id).pipe(Effect.mapError(onMachine("Could not fork the parent machine"))),
-    (machine) => sandboxes.delete(machine.id).pipe(
-      Effect.tapCause((cause) => Effect.logWarning("Could not delete the sub-agent machine.", cause)),
-      Effect.ignore,
-    ),
-  );
+  const machine = yield* sandboxes.fork(parent.sandbox.id, env).pipe(Effect.mapError(onMachine("Could not fork the parent machine")));
+  return yield* Effect.gen(function* () {
+    const sdk = yield* machine.attach.pipe(Effect.mapError(onMachine("Could not connect to the sub-agent machine")));
+    const session: SandboxSession = { sandbox: machine, sdk, workDir: parent.workDir };
+    const [head] = lines(yield* git(session, "Could not check out a clean workspace", RESET_COMMAND));
+    if (!head) return yield* new SubAgentError({ message: "Could not read the workspace HEAD." });
+    return { session, head };
+  }).pipe(Effect.onError(() => sandboxes.delete(machine.id).pipe(Effect.ignore)));
+});
 
-  yield* keepSandboxAwake(machine);
-  const sdk = yield* machine.attach.pipe(Effect.mapError(onMachine("Could not connect to the sub-agent machine")));
-  const session: SandboxSession = { sandbox: machine, sdk, workDir: parent.workDir };
-  const [head] = lines(yield* git(session, "Could not check out a clean workspace", RESET_COMMAND));
-  if (!head) return yield* new SubAgentError({ message: "Could not read the workspace HEAD." });
+export const applyForkChanges = Effect.fn("applyForkChanges")(function* (
+  parent: SandboxSession,
+  fork: SandboxSession,
+  head: string,
+  applyPatches: Semaphore.Semaphore,
+) {
+  const patch = `/tmp/autopr-sub-agent-${fork.sandbox.id}.patch`;
+  const files = lines(yield* git(fork, "Could not collect the sub-agent's changes", diffCommand(head, patch)));
+  if (files.length === 0) return { status: "applied", files } satisfies SubAgentChanges;
 
-  const result = yield* run(session);
-
-  const patch = `/tmp/autopr-sub-agent-${machine.id}.patch`;
-  const files = lines(yield* git(session, "Could not collect the sub-agent's changes", diffCommand(head, patch)));
-  if (files.length === 0) return { ...result, changes: { status: "applied", files } } satisfies SubAgentRunResult;
-
-  const bytes = yield* sdkCall(machine.id, () => sdk.files.read(patch, { as: "bytes" })).pipe(
+  const bytes = yield* sdkCall(fork.sandbox.id, () => fork.sdk.files.read(patch, { as: "bytes" })).pipe(
     Effect.mapError(onMachine("Could not read the sub-agent's patch")),
   );
   yield* sdkCall(parent.sandbox.id, () => parent.sdk.files.write(patch, bytes)).pipe(
@@ -119,10 +115,26 @@ export const runOnForkedMachine = Effect.fn("runOnForkedMachine")(function* (
   const changes: SubAgentChanges = applied.exitCode === 0
     ? { status: "applied", files }
     : { status: "conflict", files, patch, output: (applied.output || applied.stdout || "").trim().slice(-APPLY_OUTPUT_BYTES) };
-  return { ...result, changes } satisfies SubAgentRunResult;
+  return changes;
+});
+
+export const runOnForkedMachine = Effect.fn("runOnForkedMachine")(function* (
+  parent: SandboxSession,
+  applyPatches: Semaphore.Semaphore,
+  run: (session: SandboxSession) => Effect.Effect<SubAgentRunResult, SubAgentError>,
+) {
+  const sandboxes = yield* Sandboxes;
+  const { session, head } = yield* Effect.acquireRelease(forkWorkspace(parent), ({ session: fork }) =>
+    sandboxes.delete(fork.sandbox.id).pipe(
+      Effect.tapCause((cause) => Effect.logWarning("Could not delete the sub-agent machine.", cause)),
+      Effect.ignore,
+    ));
+  yield* keepSandboxAwake(session.sandbox);
+  const result = yield* run(session);
+  return { ...result, changes: yield* applyForkChanges(parent, session, head, applyPatches) } satisfies SubAgentRunResult;
 }, Effect.scoped);
 
-function describeChanges(changes: SubAgentChanges | undefined) {
+export function describeChanges(changes: SubAgentChanges | undefined) {
   if (!changes) return undefined;
   if (changes.status === "conflict") {
     return [

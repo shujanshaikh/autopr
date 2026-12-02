@@ -194,6 +194,7 @@ export default defineSchema({
     worktreeProvisionAttemptId: v.optional(v.string()),
     sandboxId: v.optional(v.string()),
     harnessEnvHash: v.optional(v.string()),
+    mcpTokenHash: v.optional(v.string()),
     conversationId: v.optional(v.string()),
     harnessPrompt: v.optional(v.object({
       promptId: v.string(),
@@ -252,6 +253,7 @@ export default defineSchema({
     crewReportAt: v.optional(v.number()),
   })
     .index("by_thread_id", ["threadId"])
+    .index("by_mcp_token_hash", ["mcpTokenHash"])
     .index("by_parent", ["parentThreadId"])
     .index("by_pilot", ["pilotThreadId"])
     .index("by_project", ["projectId"])
