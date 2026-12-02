@@ -54,7 +54,7 @@ export interface ModelScore {
   modelId: string;
   samples: number;
   medianDurationMs: number;
-  tokensPerCall: number;
+  tokensPerCall?: number;
   readsPerEdit?: number;
   toolErrorsPerCall: number;
   fixLoops: number;
@@ -119,7 +119,9 @@ function summarize(
     modelId: first.modelId,
     samples: rows.length,
     medianDurationMs: median(rows.map((row) => row.durationMs)),
-    tokensPerCall: total(rows, (row) => row.inputTokens + row.outputTokens) / calls,
+    ...(total(rows, (row) => row.inputTokens + row.outputTokens) > 0
+      ? { tokensPerCall: total(rows, (row) => row.inputTokens + row.outputTokens) / calls }
+      : {}),
     ...(edits > 0 ? { readsPerEdit: total(rows, (row) => row.fileReads) / edits } : {}),
     toolErrorsPerCall: total(rows, (row) => row.toolErrors) / calls,
     fixLoops: loops.length,

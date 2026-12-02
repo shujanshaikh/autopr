@@ -32,7 +32,7 @@ import { findDemoRecordingMetadataInParts, type StoredMessageRow } from "#/lib/c
 import { triggerAutopilotForPullRequest } from "#/lib/autopilot-trigger";
 import { triggerPilotWake } from "#/lib/pilot-trigger";
 import { ConvexServer } from "#/lib/convex-server";
-import { TextGenerationError } from "#/lib/generate-codex-text";
+import { TextGenerationError } from "#/lib/harness-text-server";
 import { generateBranchName, generateThreadTitle } from "#/lib/generated-git-metadata";
 import { GithubApi } from "#/lib/github-api";
 import { currentUserGithubToken, GithubApp, safeErrorMessage } from "#/lib/github-oauth-server";
@@ -268,7 +268,6 @@ function provisionalThreadWorkspace(thread: Doc<"threads">) {
 }
 
 const generateTitle = Effect.fn("generateThreadTitle")(function* (
-  request: Request,
   context: { project: Doc<"projects">; thread: Doc<"threads"> },
   input: { message?: string },
 ) {
@@ -282,14 +281,16 @@ const generateTitle = Effect.fn("generateThreadTitle")(function* (
   }
 
   const shouldGenerateTitle = regenerating || thread.title === DEFAULT_THREAD_TITLE;
-  const metadataRequest = () => new Request(request.url, { headers: new Headers(request.headers) });
   const metadataContext = { projectId: project.projectId, threadId };
   const title = shouldGenerateTitle
     ? yield* generateThreadTitle({
         ...metadataContext,
-        request: metadataRequest(),
         message: message.slice(0, MAX_THREAD_TITLE_MESSAGE_LENGTH),
-      })
+      }).pipe(Effect.catchTag("ThreadMachinePreparing", () => Effect.fail(new ApiError({
+        status: 409,
+        code: "THREAD_MACHINE_PREPARING",
+        message: "The thread's machine is still being prepared; the title is generated once it is ready.",
+      }))))
     : thread.title;
   const updated = regenerating
     ? yield* convex.mutation(api.threads.updateRegeneratedTitle, { threadId, title, expectedTitle: thread.title })
@@ -304,7 +305,7 @@ const generateTitle = Effect.fn("generateThreadTitle")(function* (
   const sandbox = yield* Effect.option(threadSandbox(latestThread));
   if (Option.isNone(sandbox)) return Response.json({ title, updated });
 
-  const preferredBranch = yield* generateBranchName({ ...metadataContext, request: metadataRequest(), message });
+  const preferredBranch = yield* generateBranchName({ ...metadataContext, message });
   const branch = yield* Effect.scoped(Effect.gen(function* () {
     yield* threadGitLock(threadId, "rename_branch");
     const currentThread = yield* convex.query(api.threads.get, { threadId });
@@ -360,7 +361,7 @@ const act = Effect.fn("threadAction")(function* (request: Request, params: Threa
 
   if (input.action === "generate_title" || input.action === "regenerate_title") {
     return yield* Effect.flatMap(loadThread(params), (context) =>
-      generateTitle(request, context, { message: input.action === "generate_title" ? input.message : undefined })).pipe(
+      generateTitle(context, { message: input.action === "generate_title" ? input.message : undefined })).pipe(
       Effect.mapError(titleFailure),
     );
   }

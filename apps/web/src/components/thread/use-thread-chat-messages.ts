@@ -135,6 +135,7 @@ export function useThreadTitleGeneration({
         signal: controller.signal,
       }).catch((titleError) => {
         if (controller.signal.aborted) return;
+        if (titleError instanceof ThreadTitleRequestError && titleError.machinePreparing) return;
 
         console.error("Could not generate the thread title", {
           message: titleError instanceof Error ? titleError.message : String(titleError),

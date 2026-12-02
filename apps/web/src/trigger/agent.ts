@@ -29,6 +29,7 @@ import { makeAgentTurnDrive } from "#/lib/agent-drive";
 import { agentRunIssueFromError } from "#/lib/agent-run-issue";
 import { type AutopilotRunFinished, releaseAutopilotPublishAs } from "#/lib/autopilot-server";
 import { triggerAutopilotAfterRun } from "#/lib/autopilot-trigger";
+import { harnessRunMetrics } from "#/lib/harness-metrics";
 import { harnessPromptText } from "#/lib/harness-prompt";
 import { pilotBaseNote } from "#/lib/pilot-server";
 import { triggerPilotWake } from "#/lib/pilot-trigger";
@@ -364,10 +365,12 @@ export const streamHarnessTurn = Effect.fn("streamHarnessTurn")(function* (paylo
       durationSeconds: Math.max(0, Math.round((completedAt - options.startedAt) / 1_000)),
     },
   };
+  const parts = harnessMessageParts(turn.parts(true));
   yield* convex.action(api.messages.patchAssistantFromAgent, {
     ...grantArgs(options),
-    parts: harnessMessageParts(turn.parts(true)),
+    parts,
     metadata,
+    metrics: harnessRunMetrics(options, parts, completedAt - options.startedAt),
   });
   yield* started.saveDrive;
   yield* AgentUIStream.use((stream) => stream.append({ type: "message-metadata", messageMetadata: metadata }));

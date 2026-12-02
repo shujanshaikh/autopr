@@ -5,11 +5,13 @@ import { DEFAULT_THREAD_TITLE, isTemporaryThreadFeatureBranch } from "@autopr/ba
 
 export class ThreadTitleRequestError extends Error {
   readonly retryable: boolean;
+  readonly machinePreparing: boolean;
 
-  constructor(message: string, status: number) {
+  constructor(message: string, status: number, code?: string) {
     super(message);
     this.name = "ThreadTitleRequestError";
     this.retryable = isRetryableStatus(status);
+    this.machinePreparing = code === "THREAD_MACHINE_PREPARING";
   }
 }
 
@@ -45,9 +47,11 @@ export async function requestGeneratedThreadTitle(options: {
   );
   if (!response.ok) {
     const payload: unknown = await response.json().catch(() => null);
+    const code = payload !== null && typeof payload === "object" && "code" in payload && typeof payload.code === "string" ? payload.code : undefined;
     throw new ThreadTitleRequestError(
       responseErrorMessage(payload) ?? `Thread title generation failed with status ${response.status}.`,
       response.status,
+      code,
     );
   }
 

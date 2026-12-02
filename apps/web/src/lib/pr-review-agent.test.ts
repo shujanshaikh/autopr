@@ -2,7 +2,7 @@ import { Option } from "effect";
 import { describe, expect, it } from "vite-plus/test";
 
 import type { GithubPullRequestFile } from "#/lib/github-api";
-import { buildPullRequestDiff, newFileLines, numberedFilePage, parsePullRequestReview, pullRequestReviewOutcome } from "#/lib/pr-review-agent";
+import { buildPullRequestDiff, newFileLines, parsePullRequestReview, pullRequestReviewOutcome } from "#/lib/pr-review-agent";
 
 const patch = ["@@ -10,3 +10,4 @@ function f() {", " a", "-b", "+c", "+d", " e"].join("\n");
 const file: GithubPullRequestFile = { filename: "src/app.ts", status: "modified", additions: 2, deletions: 1, changes: 3, patch, blobUrl: "u" };
@@ -65,14 +65,5 @@ describe("pullRequestReviewOutcome", () => {
 
   it("is clean when only nits remain", () => {
     expect(pullRequestReviewOutcome({ summary: "Fine.", findings: [{ severity: "nit", body: "x" }] }, [file], "abc").status).toBe("clean");
-  });
-});
-
-describe("numberedFilePage", () => {
-  it("numbers lines and points at the next page", () => {
-    const text = Array.from({ length: 450 }, (_, index) => `line ${index + 1}`).join("\n");
-    expect(numberedFilePage(text).split("\n")[0]).toBe("1: line 1");
-    expect(numberedFilePage(text)).toContain("nextOffset: 401");
-    expect(numberedFilePage(text, 401)).toMatch(/^401: line 401[\s\S]*450: line 450$/);
   });
 });

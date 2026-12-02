@@ -2,8 +2,7 @@ import { vi } from "vite-plus/test";
 
 vi.mock("@tanstack/react-start/server-only", () => ({}));
 
-import { ChatGPTHandler } from "@autopr/chatgpt/server";
-import { Sandboxes, type SandboxHandle, type SdkSandboxHandle } from "@autopr/agent/sandbox";
+import { BoatApi, Sandboxes, type SandboxHandle, type SdkSandboxHandle } from "@autopr/agent/sandbox";
 import type { Doc } from "@autopr/backend/convex/_generated/dataModel";
 import { assert, describe, it } from "@effect/vitest";
 import { getFunctionName, type FunctionReference } from "convex/server";
@@ -128,7 +127,7 @@ const runCommit = runThreadGitWorkflow({
   Effect.provideService(HttpServerRequest.HttpServerRequest, request),
   Effect.provide(Layer.mergeAll(
     WorkOSClient.layerTest({}),
-    Layer.succeed(ChatGPTHandler, {} as ChatGPTHandler["Service"]),
+    Layer.succeed(BoatApi, {} as BoatApi["Service"]),
   )),
 );
 
@@ -222,7 +221,7 @@ describe("publishAutomaticTurn", () => {
     Effect.provide(
       Layer.mergeAll(
         WorkOSClient.layerTest({}),
-        Layer.succeed(ChatGPTHandler, {} as ChatGPTHandler["Service"]),
+        Layer.succeed(BoatApi, {} as BoatApi["Service"]),
       ),
     ),
   );
@@ -344,7 +343,7 @@ const runCreatePr = (uploadScreenshots: () => unknown) => {
     Effect.provide(Layer.mergeAll(
       layer,
       WorkOSClient.layerTest({}),
-      Layer.succeed(ChatGPTHandler, {} as ChatGPTHandler["Service"]),
+      Layer.succeed(BoatApi, {} as BoatApi["Service"]),
     )),
   );
 };

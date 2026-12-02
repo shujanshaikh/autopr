@@ -177,7 +177,7 @@ export function modelScoreSummary(score: ModelScore) {
   return [
     `${score.samples} ${score.samples === 1 ? "run" : "runs"}`,
     formatSeconds(score.medianDurationMs),
-    `${formatTokens(score.tokensPerCall)} tok/call`,
+    score.tokensPerCall === undefined ? undefined : `${formatTokens(score.tokensPerCall)} tok/call`,
     score.readsPerEdit === undefined ? undefined : `${score.readsPerEdit.toFixed(1)} reads/edit`,
     score.fixLoops > 0 ? `${score.convergedFixLoops}/${score.fixLoops} fix loops green` : undefined,
   ].filter(Boolean).join(" · ");
