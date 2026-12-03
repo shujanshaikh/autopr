@@ -1,19 +1,6 @@
 # autopr
 
-This project was created with [Better-T-Stack](https://github.com/AmanVarshney01/create-better-t-stack), a modern TypeScript stack that combines TanStack Start, Convex, and more.
-
-## Features
-
-- **TypeScript** - For type safety and improved developer experience
-- **TanStack Start** - Full-stack React framework
-- **TailwindCSS** - Utility-first CSS for rapid UI development
-- **Shared UI package** - shadcn/ui primitives live in `packages/ui`
-- **Convex** - Reactive backend-as-a-service platform
-- **Authentication** - WorkOS AuthKit
-- **Vite+** - Vite, Vitest, Oxlint, and Oxfmt through the `vp` CLI
-- **Turborepo** - Optimized monorepo build system
-- **[Boat](https://boat.dev)** - Every sandbox: an Ubuntu VM with a desktop, Chrome, and hosted ports
-- **[Sandbox SDK](https://github.com/opencoredev/sandbox-sdk)** - Commands, files, git, and the agent's sandbox tools on Boat, by [OpenCore](https://github.com/opencoredev) (MIT)
+An open-source, bring-your-own-key cloud coding agent: web and mobile clients on Convex, with each thread's turns running Claude Code or Codex in its own [Boat](https://boat.dev) VM. Architecture decisions live in [`docs/adr`](docs/adr/README.md).
 
 ## Getting Started
 
@@ -90,7 +77,7 @@ For production deploys, configure Vercel with:
 - `CONVEX_DEPLOY_KEY`: a production deploy key from the Convex dashboard.
 - `WORKOS_CLIENT_ID`, `WORKOS_API_KEY`, `WORKOS_COOKIE_PASSWORD`, and `WORKOS_REDIRECT_URI`: the WorkOS values for the same WorkOS environment used by the Convex deployment.
 - `TRIGGER_SECRET_KEY`: the Trigger.dev environment secret used by the Vercel routes to start, inspect, stream, and cancel agent runs.
-- Any app runtime secrets such as `AI_GATEWAY_API_KEY` and `BOAT_API_KEY`.
+- `BOAT_API_KEY`.
 - `GITHUB_APP_ID` and `GITHUB_APP_PRIVATE_KEY`: the **Autopr** GitHub App with repository Contents read/write access, plus read access to Checks, Commit statuses, Actions and Issues and read/write access to Pull requests for PR autopilot and its review agent. Configure it for installation on any account and see [PR autopilot](#pr-autopilot) for its webhook. The private key may be GitHub's downloaded PKCS#1 PEM, PKCS#8 PEM, escaped-newline PEM, or base64-encoded PEM. Users install or configure Autopr from the GitHub connection and sandbox screens, selecting only the repositories they want Autopr to open. Sandbox Git commands use one-repository installation tokens instead of the user's broad OAuth token.
 - `GITHUB_APP_CLIENT_ID` and `GITHUB_APP_CLIENT_SECRET`: the same GitHub App's client ID and a client secret. Users connect GitHub once in Settings, and the agent pushes and opens pull requests as them. In the App settings, add `https://<your-app>/api/github/authorize/callback` as a Callback URL, keep **Expire user authorization tokens** on, and leave **Request user authorization (OAuth) during installation** off.
 
@@ -98,7 +85,7 @@ Also make sure the Convex deployment itself has `WORKOS_CLIENT_ID`, `BOAT_API_KE
 
 ### PR autopilot
 
-Threads that open a pull request keep working on it until CI is green, review is clean and there are no conflicts ([ADR 0005](docs/adr/0005-git-worktrees-and-pull-request-workflows.md)). To turn it on:
+Threads that open a pull request keep working on it until CI is green, review is clean and there are no conflicts ([ADR 0005](docs/adr/0005-git-github-access-and-pull-requests.md)). To turn it on:
 
 1. Generate the server signing key once:
 
@@ -124,7 +111,7 @@ Set `TRIGGER_PROJECT_REF` while running the Trigger.dev CLI. Configure the follo
 
 #### Boat sandboxes
 
-Every thread runs on its own [Boat](https://boat.dev) sandbox, so `BOAT_API_KEY` must be set in Trigger.dev, Convex, and the web app. Boat's stock image already has the desktop (Xorg on `:0`), Chrome, `xdotool`, `scrot`, and `ffmpeg`, so there is no image to build. The repository lives under `/home/user`, which Boat keeps across stop and resume. Sandboxes are created without the account's Boat environment, so your Boat GitHub and agent credentials never reach a thread VM. Project environment variables are encrypted in Convex with `AUTOPR_ENV_SECRET`, which must be set on the Convex deployment before anyone saves a variable. Saved setup snapshots need a paid Boat plan; on the trial, thread machines boot from the stock image. See [ADR 0001](docs/adr/0001-boat-sandboxes-and-lifecycle.md) and [ADR 0002](docs/adr/0002-desktop-computer-use-and-terminal.md).
+Every thread runs on its own [Boat](https://boat.dev) sandbox, so `BOAT_API_KEY` must be set in Trigger.dev, Convex, and the web app. Boat's stock image already has the desktop (Xorg on `:0`), Chrome, `xdotool`, `scrot`, and `ffmpeg`, so there is no image to build. The repository lives under `/home/user`, which Boat keeps across stop and resume. Sandboxes are created without the account's Boat environment, so your Boat GitHub and agent credentials never reach a thread VM. Project environment variables are encrypted in Convex with `AUTOPR_ENV_SECRET`, which must be set on the Convex deployment before anyone saves a variable. Saved setup snapshots need a paid Boat plan; on the trial, thread machines boot from the stock image. See [ADR 0001](docs/adr/0001-boat-sandboxes-and-lifecycle.md) and [ADR 0002](docs/adr/0002-desktop-preview-and-terminal.md).
 
 The root development command starts the web app, Convex, and the Trigger.dev task worker together:
 
@@ -156,51 +143,10 @@ pnpm install --frozen-lockfile
 
 Before a thread's first step, Autopr runs it with `bash` from the repository root and records the result in that workspace's Git directory. Later turns skip it until the script changes, and the agent is told setup already ran instead of reinstalling dependencies. A failed setup is retried on the next turn, and its log tail is shown to the agent. Setup has a 15-minute limit.
 
-## UI Customization
+## Shared UI
 
-React web apps in this stack share shadcn/ui primitives through `packages/ui`.
-
-- Change design tokens and global styles in `packages/ui/src/styles/globals.css`
-- Update shared primitives in `packages/ui/src/components/*`
-- Adjust shadcn aliases or style config in `packages/ui/components.json` and `apps/web/components.json`
-
-### Add more shared components
-
-Run this from the project root to add more primitives to the shared UI package:
+shadcn/ui primitives and design tokens live in `packages/ui`. Add a shared primitive from the repository root:
 
 ```bash
-npx shadcn@latest add accordion dialog popover sheet table -c packages/ui
+npx shadcn@latest add <component> -c packages/ui
 ```
-
-Import shared components like this:
-
-```tsx
-import { Button } from "@autopr/ui/components/button";
-```
-
-### Add app-specific blocks
-
-If you want to add app-specific blocks instead of shared primitives, run the shadcn CLI from `apps/web`.
-
-## Project Structure
-
-```
-autopr/
-├── apps/
-│   ├── web/         # Frontend application (TanStack Start)
-├── packages/
-│   ├── ui/          # Shared shadcn/ui components and styles
-│   ├── backend/     # Convex backend functions and schema
-│   │   ├── convex/    # Convex functions and schema
-│   │   └── .env.local # Convex environment variables
-```
-
-## Available Scripts
-
-- `pnpm run dev`: Start all applications in development mode
-- `pnpm run build`: Build all applications
-- `pnpm run dev:web`: Start only the web application
-- `pnpm run dev:setup`: Setup and configure your Convex project
-- `pnpm run check-types`: Check TypeScript types across all apps
-- `pnpm --filter web run trigger:dev`: Run the Trigger.dev agent worker locally
-- `pnpm --filter web run trigger:deploy`: Deploy the Trigger.dev agent task
