@@ -63,7 +63,10 @@ describe("Claude Code turn events", () => {
       input: { command: "ls -la /home/user | head -5" },
       output: { content: expect.stringContaining(".base-apt-packages.txt") },
     });
-    expect(parts[2]).toMatchObject({ input: { path: "/home/user/notes/hello-claude.txt", content: "hello from claude" } });
+    expect(parts[2]).toMatchObject({
+      input: { path: "/home/user/notes/hello-claude.txt", content: "hello from claude" },
+      output: { details: { path: "/home/user/notes/hello-claude.txt", diff: { renderer: "pierre", newContent: "hello from claude", patch: expect.stringContaining("+hello from claude") } } },
+    });
     expect(parts[3]).toMatchObject({
       input: { path: "/home/user/notes/hello-claude.txt", edits: [{ oldText: "hello from claude", newText: "goodbye from claude" }] },
       output: { details: { path: "/home/user/notes/hello-claude.txt", diff: { renderer: "pierre", patch: expect.stringContaining("+goodbye from claude") } } },

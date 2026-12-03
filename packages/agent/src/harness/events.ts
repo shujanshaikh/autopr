@@ -285,7 +285,12 @@ function slugOutput(slug: string, input: Fields, payload: Fields) {
       : undefined;
     return { content: "", details: { ...(path ? { path } : {}), ...(diff ? { diff } : {}) } };
   }
-  if (slug === "write" || slug === "read") return { content: "", details: path ? { path } : {} };
+  if (slug === "write") {
+    const content = text(input.content);
+    const diff = path && content !== undefined ? toolDiffPayload({ path, oldContent: "", newContent: content }) : undefined;
+    return { content: "", details: { ...(path ? { path } : {}), ...(diff ? { diff } : {}) } };
+  }
+  if (slug === "read") return { content: "", details: path ? { path } : {} };
   if (CREW_TOOLS.has(slug)) return outputText(payload.output) ?? text(payload.content) ?? "";
   return { content: outputText(payload.content) ?? outputText(payload.output) ?? "", details: {} };
 }
