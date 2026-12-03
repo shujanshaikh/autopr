@@ -282,7 +282,7 @@ export const runThreadGitWorkflow = Effect.fn("runThreadGitWorkflow")(function* 
     const baseBranch = workspace.baseBranch;
     const fallbackTitle = thread.title && thread.title !== DEFAULT_THREAD_TITLE ? thread.title : "Update project changes";
     const phases = phasesForGitWorkflowAction(input.action);
-    const metadataContext = { request: options.request, projectId, threadId };
+    const metadataContext = { projectId, threadId };
     const github = yield* GithubApi;
 
     const handlers: GitWorkflowPhaseHandlers<unknown, HttpServerRequest.HttpServerRequest | MetadataServices> = {

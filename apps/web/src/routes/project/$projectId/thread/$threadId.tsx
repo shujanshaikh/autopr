@@ -24,8 +24,7 @@ import { ThreadCommitButton } from "#/components/thread/thread-commit-button";
 import { ThreadGitStatusIndicator } from "#/components/thread/thread-git-status-indicator";
 import { CHANGES_PANEL_SHORTCUT, isChangesPanelShortcut, ThreadHeaderMenu } from "#/components/thread/thread-header-menu";
 import { ThreadHeaderBar, ThreadHeaderTitle, ThreadStartPreview, ThreadViewTabs } from "#/components/thread/thread-start-preview";
-import type { AgentProvider } from "@autopr/backend/convex/lib/projectSettings";
-import { isAgentProvider, isAgentReasoningEffortSupported } from "@autopr/backend/convex/lib/agentModels";
+import { isAgentProvider, isReasoningEffort, type AgentProvider } from "@autopr/backend/convex/lib/projectSettings";
 import { useModelProviders } from "#/lib/model-providers";
 import { parseThreadDiffSearch, type ThreadDiffSearch } from "#/lib/thread-diff";
 import { useThreadMessages } from "#/lib/thread-messages-query";
@@ -42,10 +41,7 @@ function initialAgentSelection(search: ThreadSearch) {
     initialPrompt: search.prompt?.trim() || undefined,
     initialProvider,
     initialModel,
-    initialReasoningEffort: isAgentReasoningEffortSupported(
-      { provider: initialProvider ?? "openai-codex", modelId: initialModel ?? "" },
-      search.reasoningEffort,
-    ) ? search.reasoningEffort : undefined,
+    initialReasoningEffort: isReasoningEffort(search.reasoningEffort) ? search.reasoningEffort : undefined,
   };
 }
 
@@ -124,7 +120,6 @@ function useThreadPageQueries(projectId: string, threadId: string) {
   const thread = loadedThread === undefined
     ? sidebarThreads?.find((entry) => entry.threadId === threadId)
     : loadedThread;
-  const userSettings = useQuery(api.userSettings.get, isAuthenticated ? {} : "skip");
   const modelProviders = useModelProviders(isAuthenticated);
 
   return {
@@ -132,7 +127,6 @@ function useThreadPageQueries(projectId: string, threadId: string) {
     project,
     thread,
     sidebarThreads,
-    demoRecordingExperimentEnabled: Boolean(userSettings?.demoRecordingExperimentEnabled),
     modelProviders,
   };
 }
@@ -460,7 +454,7 @@ function ProjectThreadPageContent() {
   const search = Route.useSearch();
   const selection = initialAgentSelection(search);
   const diffDeepLink = useThreadDiffDeepLink(search);
-  const { isAuthenticated, project, thread, sidebarThreads, demoRecordingExperimentEnabled, modelProviders } =
+  const { isAuthenticated, project, thread, sidebarThreads, modelProviders } =
     useThreadPageQueries(projectId, threadId);
   const pilot = usePilotState({ threadId, thread, sidebarThreads, isAuthenticated });
   const messages = useThreadMessages(
@@ -529,7 +523,6 @@ function ProjectThreadPageContent() {
               modelConnectionIssue={modelProviders.issue}
               diffPanelOpen={diffPanel.diffPanelOpen}
               diffDeepLink={diffDeepLink}
-              demoRecordingExperimentEnabled={demoRecordingExperimentEnabled}
               onDiffPanelOpenChange={diffPanel.handleDiffPanelOpenChange}
               onDiffCountChange={diffPanel.handleDiffCountChange}
               thread={thread}

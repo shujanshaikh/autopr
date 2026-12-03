@@ -61,7 +61,7 @@ function world() {
 
   const runs = new Map<string, { runId: string; assistantMessageId: string }>();
   let turnCount = 0;
-  fakes.startTurn = (_request: Request, params: { projectId: string; threadId: string }, input: { message: { id: string; parts: unknown[]; metadata?: unknown } }) =>
+  fakes.startTurn = (params: { projectId: string; threadId: string }, input: { message: { id: string; parts: unknown[]; metadata?: unknown } }) =>
     Effect.tryPromise({
       try: async () => {
         turnCount += 1;

@@ -5,8 +5,7 @@ import { internalMutation, internalQuery, mutation, query, type QueryCtx } from 
 import { findOwnedProject, requireOwnedProject, requireOwnedThread, requireUserId } from "./lib/auth";
 import { deleteProjectData } from "./lib/cascadeDelete";
 import { mostRecentProject } from "./lib/projectRecency";
-import { replaceLegacyUltra } from "./lib/codexModels";
-import { getProjectReasoningEfforts, isValidModelId, projectSettingsValidator, type ProjectSettings } from "./lib/projectSettings";
+import { isValidModelId, projectSettingsValidator, storedModelSelection } from "./lib/projectSettings";
 import {
   sandboxEnvironmentVariableValidator,
   sandboxRuntimeStatusValidator,
@@ -15,7 +14,6 @@ import { requireThreadMachineAvailable, setupSnapshotValidator } from "./lib/thr
 import { machineThread } from "./lib/agentRun";
 import { nextSandboxEnvironmentRevision } from "./lib/sandboxEnvironment";
 import { requireServer } from "./lib/serverIdentity";
-import { requireDemoAllowed } from "./lib/userSettings";
 
 const desktopSandboxValidator = v.object({
   sandboxId: v.string(),
@@ -426,20 +424,13 @@ export const updateAgentSettings = mutation({
   handler: async (ctx, args) => {
     const authorId = await requireUserId(ctx);
     const project = await requireOwnedProject(ctx, args.projectId, authorId);
-    const settings = args.settings && { ...args.settings, model: withoutLegacyUltra(args.settings.model) };
+    const settings = args.settings && { ...args.settings, model: storedModelSelection(args.settings.model) };
     const model = settings?.model;
     if (model && !isValidModelId(model.modelId)) {
       throw new ConvexError({ code: "INVALID_AGENT_MODEL_SELECTION" });
     }
-    if (model?.reasoningEffort && !getProjectReasoningEfforts(model).includes(model.reasoningEffort)) {
-      throw new ConvexError({ code: "INVALID_REASONING_EFFORT" });
-    }
-    if (settings?.demoEnabled) await requireDemoAllowed(ctx, authorId);
     await ctx.db.patch(project._id, { agentSettings: settings ?? undefined, updatedAt: Date.now() });
     return null;
   },
 });
 
-function withoutLegacyUltra(model: ProjectSettings["model"]) {
-  return model && { ...model, reasoningEffort: replaceLegacyUltra(model.reasoningEffort) };
-}

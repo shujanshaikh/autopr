@@ -1,9 +1,9 @@
 import { expect, vi } from "vite-plus/test";
+import { BoatApi } from "@autopr/agent/sandbox";
 
 vi.mock("@tanstack/react-start/server-only", () => ({}));
 vi.mock("./autopilot-trigger", { spy: true });
 
-import { ChatGPTHandler } from "@autopr/chatgpt/server";
 import { Sandboxes } from "@autopr/agent/sandbox";
 import { describe, it } from "@effect/vitest";
 import { getFunctionName, type FunctionReference } from "convex/server";
@@ -15,7 +15,6 @@ import { triggerAutopilotForThread, triggerPullRequestReview } from "./autopilot
 import { ConvexServer } from "./convex-server";
 import { GithubApi, GithubApiError, type GithubPullRequestFile } from "./github-api";
 import { GithubAccount, GithubApp } from "./github-oauth-server";
-import { GrokAccounts } from "./grok-auth-runtime-server";
 import { pullRequestReviewOutcome } from "./pr-review-agent";
 import { postPullRequestReview, runPullRequestReview } from "./pr-review-agent-server";
 import { WorkOSClient } from "./workos-client";
@@ -71,6 +70,7 @@ describe("review attempt recovery", () => {
     vi.mocked(triggerAutopilotForThread).mockResolvedValueOnce({} as never);
     yield* dispatchClaimedReview(claim).pipe(
       Effect.provide(layer),
+      Effect.provideService(BoatApi, {} as BoatApi["Service"]),
       Effect.provideService(HttpServerRequest.HttpServerRequest, request),
     );
     expect(call.mock.calls.map(([ref, args]) => [getFunctionName(ref), args])).toEqual([["autopilot:recordReview", failed]]);
@@ -87,8 +87,7 @@ describe("review attempt recovery", () => {
         Layer.mock(Sandboxes)({}),
         Layer.mock(WorkOSSession)({}),
         WorkOSClient.layerTest({}),
-        Layer.mock(ChatGPTHandler)({}),
-        Layer.mock(GrokAccounts)({}),
+        Layer.mock(BoatApi)({}),
         Layer.mock(GithubApi)({}),
         Layer.mock(GithubAccount)({}),
         Layer.mock(GithubApp)({}),

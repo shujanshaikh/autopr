@@ -1,38 +1,36 @@
 import { api } from "@autopr/backend/convex/_generated/api";
 import type { NativeStackScreenProps } from "@react-navigation/native-stack";
 import { Image } from "expo-image";
-import { Schema } from "effect";
 import * as WebBrowser from "expo-web-browser";
-import { useMutation, useQuery } from "convex/react";
+import { useQuery } from "convex/react";
 import type { FunctionReturnType } from "convex/server";
 import {
   ChevronRight,
-  FlaskConical,
   FolderGit2,
   LogOut,
   MoonStar,
   ReceiptText,
   Smartphone,
   Sun,
-  Unplug,
   UserRound,
 } from "lucide-react-native";
 import { useState } from "react";
-import { Alert, Pressable, ScrollView, StyleSheet, Switch, Text, View } from "react-native";
+import { Pressable, ScrollView, StyleSheet, Text, View } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 
 import { useAuth } from "../auth/AuthProvider";
+import { AnthropicIcon } from "../components/AnthropicIcon";
 import { GitHubIcon } from "../components/GitHubIcon";
 import { OpenAIIcon } from "../components/OpenAIIcon";
 import { SheetSectionTitle } from "../components/SheetList";
 import { ErrorNotice, StatusPill } from "../components/ui";
 import { mobileConfig } from "../config";
 import { useAppTheme, useAppThemePreference } from "../hooks/useAppTheme";
-import { useWebMutation, useWebQuery } from "../hooks/useWebQuery";
 import type { ThemePreference } from "../theme";
-import { ProviderStatus } from "../api/schemas";
-import { WebApi } from "../api/WebApi";
+import { useHarnessStatus } from "../hooks/useAgentModelChoice";
 import type { RootStackParamList } from "../types";
+import { HARNESS_KEYS, HARNESS_LABELS } from "@autopr/backend/convex/lib/agentModels";
+import { AGENT_PROVIDERS, type AgentProvider } from "@autopr/backend/convex/lib/projectSettings";
 import { projectCheckedOutBranch } from "@autopr/backend/convex/lib/threadWorktree";
 
 type Props = NativeStackScreenProps<RootStackParamList, "Settings">;
@@ -94,9 +92,6 @@ export function SettingsScreen({ navigation }: Props) {
       <SheetSectionTitle>Appearance</SheetSectionTitle>
       <AppearanceGroup />
 
-      <SheetSectionTitle>Experiments</SheetSectionTitle>
-      <ExperimentsGroup />
-
       <Pressable
         onPress={() => void signOut()}
         style={({ pressed }) => [
@@ -147,42 +142,26 @@ function ProfileCard() {
 
 function ConnectionsSection() {
   const theme = useAppTheme();
-  const codex = useWebQuery(["codex", "status"], "/api/codex/status", ProviderStatus);
-  const disconnectCodex = useWebMutation(
-    () => WebApi.use((api) => api.post("/api/codex/disconnect", undefined, Schema.Unknown)),
-    { invalidateQueryKeys: [["codex", "status"]] },
-  );
+  const harness = useHarnessStatus();
 
   const openWebFlow = async (returnTo: string) => {
     await WebBrowser.openBrowserAsync(
       `${mobileConfig.webUrl}/api/auth/sign-in?returnTo=${encodeURIComponent(returnTo)}`,
-    );
-    await codex.refetch();
-  };
-
-  const onCodexPress = () => {
-    if (!codex.data?.connected) {
-      void openWebFlow("/dashboard?settings=models");
-      return;
-    }
-    Alert.alert(
-      "Codex is connected",
-      codex.data.email ?? "Your ChatGPT subscription is available to AutoPR.",
-      [
-        { text: "Cancel", style: "cancel" },
-        {
-          text: "Disconnect",
-          style: "destructive",
-          onPress: () => disconnectCodex.mutate(),
-        },
-      ],
     );
   };
 
   return (
     <>
       <View style={[styles.group, { backgroundColor: theme.surface, borderColor: theme.line }]}>
-        <CodexRow status={codex.data} onPress={onCodexPress} />
+        {AGENT_PROVIDERS.map((provider, index) => (
+          <HarnessRow
+            hint={harness.data?.keys[HARNESS_KEYS[provider].name]?.hint}
+            key={provider}
+            loading={harness.isPending}
+            provider={provider}
+            separated={index > 0}
+          />
+        ))}
         <Pressable
           onPress={() => void openWebFlow("/api/github/authorize")}
           style={({ pressed }) => [
@@ -201,33 +180,35 @@ function ConnectionsSection() {
           <ChevronRight color={theme.faint} size={17} />
         </Pressable>
       </View>
-      {codex.error ? <ErrorNotice message={codex.error.message} /> : null}
-      {disconnectCodex.error ? <ErrorNotice message={disconnectCodex.error.message} /> : null}
+      {harness.error ? <ErrorNotice message={harness.error.message} /> : null}
     </>
   );
 }
 
-function CodexRow({ status, onPress }: { status: ProviderStatus | undefined; onPress: () => void }) {
+function HarnessRow({ provider, hint, loading, separated }: {
+  provider: AgentProvider;
+  hint: string | undefined;
+  loading: boolean;
+  separated: boolean;
+}) {
   const theme = useAppTheme();
+  const body = hint ? `Key ending in ${hint}` : loading ? "Checking key…" : "No key — add one in Settings → Models on the web";
   return (
-    <Pressable
-      onPress={onPress}
-      style={({ pressed }) => [styles.row, { backgroundColor: pressed ? theme.surfaceSoft : theme.surface }]}
+    <View
+      style={[
+        styles.row,
+        separated ? { borderTopWidth: StyleSheet.hairlineWidth, borderTopColor: theme.line } : null,
+      ]}
     >
       <View style={[styles.rowIcon, { backgroundColor: theme.surfaceSoft }]}>
-        <OpenAIIcon size={19} />
+        {provider === "claude-code" ? <AnthropicIcon size={19} /> : <OpenAIIcon size={19} />}
       </View>
       <View style={styles.rowCopy}>
-        <Text style={[styles.rowTitle, { color: theme.ink }]}>Codex</Text>
-        <Text numberOfLines={1} style={[styles.rowBody, { color: theme.muted }]}>
-          {status?.connected ? status.email ?? "Connected" : "Connect your ChatGPT subscription"}
-        </Text>
+        <Text style={[styles.rowTitle, { color: theme.ink }]}>{HARNESS_LABELS[provider]}</Text>
+        <Text numberOfLines={1} style={[styles.rowBody, { color: theme.muted }]}>{body}</Text>
       </View>
-      <StatusPill label={status?.connected ? "Connected" : "Connect"} tone={status?.connected ? "success" : "warning"} />
-      {status?.connected
-        ? <Unplug color={theme.faint} size={16} />
-        : <ChevronRight color={theme.faint} size={17} />}
-    </Pressable>
+      {loading ? null : <StatusPill label={hint ? "Ready" : "No key"} tone={hint ? "success" : "warning"} />}
+    </View>
   );
 }
 
@@ -395,30 +376,6 @@ function AppearanceGroup() {
             );
           },
         )}
-      </View>
-    </View>
-  );
-}
-
-function ExperimentsGroup() {
-  const theme = useAppTheme();
-  const userSettings = useQuery(api.userSettings.get, {});
-  const setLabs = useMutation(api.userSettings.setDemoRecordingExperimentEnabled);
-  return (
-    <View style={[styles.group, { backgroundColor: theme.surface, borderColor: theme.line }]}>
-      <View style={styles.row}>
-        <View style={[styles.rowIcon, { backgroundColor: theme.surfaceSoft }]}>
-          <FlaskConical color={theme.ink} size={18} />
-        </View>
-        <View style={styles.rowCopy}>
-          <Text style={[styles.rowTitle, { color: theme.ink }]}>Demo recordings</Text>
-          <Text style={[styles.rowBody, { color: theme.muted }]}>Allow tasks to capture a shareable walkthrough</Text>
-        </View>
-        <Switch
-          value={Boolean(userSettings?.demoRecordingExperimentEnabled)}
-          onValueChange={(value) => void setLabs({ enabled: value })}
-          trackColor={{ false: theme.strongLine, true: theme.accent }}
-        />
       </View>
     </View>
   );

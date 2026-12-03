@@ -1,6 +1,6 @@
 # ADR 0009: Model Run Metrics and Scorecards
 
-**Status:** Accepted
+**Status:** Accepted. Since [ADR 0011](0011-harness-turns-on-boat.md) metrics come from harness events (`apps/web/src/lib/harness-metrics.ts`): one builder row per turn, no token counts, and no sub-agent rows.
 
 ## Context
 

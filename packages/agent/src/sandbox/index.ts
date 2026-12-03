@@ -1,11 +1,5 @@
 export { BoatApi, SANDBOX_IDLE_SECONDS, type SandboxStreamSurface } from "./boat";
 export {
-  DesktopRecording,
-  getRecording,
-  recordingVideoPath,
-  waitForDesktop,
-} from "./desktop";
-export {
   isProjectEnvName,
   readSandboxEnvironment,
   readSandboxEnvironmentRevision,
@@ -13,7 +7,6 @@ export {
   writeSandboxEnvironment,
 } from "./environment";
 export {
-  ComputerUseNotReadyError,
   SandboxError,
   SandboxNotFound,
   SandboxProviderFailure,

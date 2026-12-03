@@ -54,10 +54,9 @@ import {
   ToolHeader,
   ToolInput,
   ToolOutput,
-  ToolRecordingOutput,
   ExploreToolRow,
 } from "#/components/ai-elements/tool";
-import { isComputerRecordingTool, type ToolPart } from "#/lib/tool-parts";
+import type { ToolPart } from "#/lib/tool-parts";
 import { useUserPreferences } from "#/lib/user-preferences";
 import { isContentDetailsOutput, isExploreTool, PLAN_TOOL_NAME } from "@autopr/shared/tool-parts";
 import { ThreadChangedFiles } from "./thread-changed-files";
@@ -378,7 +377,6 @@ export function ThreadMessages({
   awaitingAgentResponse,
   activeAssistantMessageId,
   activeRunStartedAt,
-  recordingPlaybackBasePath,
   onSubmitMessage,
   diffEntries,
   workspaceChangedFiles,
@@ -393,7 +391,6 @@ export function ThreadMessages({
   awaitingAgentResponse: boolean;
   activeAssistantMessageId?: string;
   activeRunStartedAt?: number;
-  recordingPlaybackBasePath?: string;
   onSubmitMessage: (text: string) => void;
   diffEntries: ThreadDiffEntry[];
   workspaceChangedFiles: GitChangedFile[];
@@ -511,24 +508,11 @@ export function ThreadMessages({
       const messageText = isUser ? getTextParts(message.parts) : "";
       const isImageFileItem = (item: GroupedItem) =>
         item.kind === "single" && isFileUIPart(item.part) && item.part.mediaType.startsWith("image/");
-      const isComputerRecordingItem = (item: GroupedItem) => {
-        if (item.kind !== "single" || !isToolUIPart(item.part)) {
-          return false;
-        }
-
-        return getToolName(item.part) === "computer"
-          && isComputerRecordingTool(item.part.input, item.part.output, getToolState(item.part));
-      };
       const imageFileItems = isUser ? grouped.filter(isImageFileItem) : [];
       const displayGrouped = isUser
         ? grouped.filter((item) => !isImageFileItem(item))
         : grouped;
-      const recordingItems = !isUser ? displayGrouped.filter(isComputerRecordingItem) : [];
       const isVisibleRunDetailItem = (item: GroupedItem) => {
-        if (isComputerRecordingItem(item)) {
-          return false;
-        }
-
         if (item.kind === "explore-group") {
           return true;
         }
@@ -541,36 +525,13 @@ export function ThreadMessages({
           return false;
         }
 
-        const toolName = getToolName(part);
-        if (toolName === PLAN_TOOL_NAME) {
-          return false;
-        }
-        return toolName !== "computer"
-          || isComputerRecordingTool(part.input, part.output, getToolState(part));
+        return getToolName(part) !== PLAN_TOOL_NAME;
       };
       const runDetailItems = !isUser ? displayGrouped.filter(isVisibleRunDetailItem) : [];
       const mainDisplayGrouped =
-        runDetailItems.length > 0 || recordingItems.length > 0
-          ? displayGrouped.filter(
-              (item) => !isVisibleRunDetailItem(item) && !isComputerRecordingItem(item)
-            )
+        runDetailItems.length > 0
+          ? displayGrouped.filter((item) => !isVisibleRunDetailItem(item))
           : displayGrouped;
-      const renderRecordingItem = (item: GroupedItem) => {
-        if (item.kind !== "single" || !isToolUIPart(item.part)) {
-          return null;
-        }
-
-        const output = "output" in item.part ? item.part.output : undefined;
-
-        return (
-          <ToolRecordingOutput
-            key={`${message.id}-recording-${item.stableKey}`}
-            className="mb-2"
-            output={output}
-            recordingPlaybackBasePath={recordingPlaybackBasePath}
-          />
-        );
-      };
       const renderGroupedItem = (item: GroupedItem, location: "main" | "run-details") => {
         const keyScope = `${message.id}-${location}`;
 
@@ -657,18 +618,12 @@ export function ThreadMessages({
           const { input, output, errorText } = part;
           const toolSlug = getToolName(part);
 
-          if (
-            toolSlug === "computer" &&
-            !isComputerRecordingTool(input, output, partState)
-          ) {
-            return null;
-          }
           const defaultToolOpen = partState !== "output-available";
 
           if (toolSlug === PLAN_TOOL_NAME) {
             return (
               <Tool key={`${keyScope}-tool-${stableKey}`} className="my-1.5" data-tool={toolSlug} defaultOpen={defaultToolOpen}>
-                <ToolHeader input={input} output={output} state={partState} slug={toolSlug} />
+                <ToolHeader input={input} state={partState} slug={toolSlug} />
                 <ToolContent>
                   <MessageResponse className="mt-2 border-l border-border/70 pl-3">
                     {isContentDetailsOutput(output) ? output.content : ""}
@@ -688,7 +643,7 @@ export function ThreadMessages({
               data-tool={toolSlug}
               defaultOpen={defaultToolOpen}
             >
-              <ToolHeader input={input} output={output} state={partState} slug={toolSlug} />
+              <ToolHeader input={input} state={partState} slug={toolSlug} />
               <ToolContent>
                 {input !== undefined ? (
                   <ToolInput
@@ -700,7 +655,6 @@ export function ThreadMessages({
                 <ToolOutput
                   errorText={errorText}
                   output={output}
-                  recordingPlaybackBasePath={recordingPlaybackBasePath}
                   slug={toolSlug}
                 />
               </ToolContent>
@@ -795,7 +749,6 @@ export function ThreadMessages({
                         </AssistantRunTimerRow>
                       </MessageHeader>
                     ) : null}
-                    {!isUser ? recordingItems.map(renderRecordingItem) : null}
                     {mainDisplayGrouped.map((item) => renderGroupedItem(item, "main"))}
                     {!isUser && onSelectChangedFile ? (
                       <ThreadChangedFiles

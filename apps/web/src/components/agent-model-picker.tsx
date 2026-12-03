@@ -15,38 +15,24 @@ import { cn } from "@autopr/ui/lib/utils";
 import { ChevronDown, Plus, Star } from "lucide-react";
 import { useRef, useState, type KeyboardEvent } from "react";
 
+import { AnthropicLogo } from "#/components/icons/anthropic-logo";
 import { OpenAILogo } from "#/components/icons/openai-logo";
-import { GrokLogo } from "#/components/icons/grok-logo";
 import { useFavoriteModels } from "#/lib/favorite-models";
 import {
   formatAgentModelLabel,
-  getAgentContextLimit,
+  formatReasoningEffort,
+  HARNESS_LABELS,
   type AgentModelOption,
 } from "@autopr/backend/convex/lib/agentModels";
-import { AGENT_PROVIDERS, getProjectReasoningEfforts, type AgentProvider } from "@autopr/backend/convex/lib/projectSettings";
-import {
-  formatReasoningEffort,
-  type CodexReasoningEffort,
-} from "@autopr/backend/convex/lib/codexModels";
-
-const PROVIDER_DETAILS = {
-  "openai-codex": {
-    label: "ChatGPT / Codex",
-    shortLabel: "Codex",
-  },
-  xai: {
-    label: "SuperGrok",
-    shortLabel: "Grok",
-  },
-} satisfies Record<AgentProvider, { label: string; shortLabel: string }>;
+import { AGENT_PROVIDERS, type AgentProvider, type ReasoningEffort } from "@autopr/backend/convex/lib/projectSettings";
 
 const FAVORITE_PREFIX = "favorite:";
 const groupHeadingClassName = "p-0 pt-1 **:[[cmdk-group-heading]]:flex **:[[cmdk-group-heading]]:items-center **:[[cmdk-group-heading]]:gap-1.5 **:[[cmdk-group-heading]]:px-2 **:[[cmdk-group-heading]]:pb-1 **:[[cmdk-group-heading]]:pt-2 **:[[cmdk-group-heading]]:text-xs **:[[cmdk-group-heading]]:font-normal **:[[cmdk-group-heading]]:text-muted-foreground";
 
 type Reasoning = {
-  efforts: readonly CodexReasoningEffort[];
-  value: CodexReasoningEffort | undefined;
-  onValueChange: (value: CodexReasoningEffort) => void;
+  efforts: readonly ReasoningEffort[];
+  value: ReasoningEffort | undefined;
+  onValueChange: (value: ReasoningEffort) => void;
 };
 
 export function AgentModelPicker({
@@ -113,7 +99,7 @@ export function AgentModelPicker({
           triggerClassName,
         )}
       >
-        <ProviderLogo provider={selectedModel?.provider} className="size-4 shrink-0" />
+        {selectedModel ? <ProviderLogo provider={selectedModel.provider} className="size-4 shrink-0" /> : null}
         <span className="min-w-0 truncate text-foreground/90">{selectedLabel}</span>
         {reasoningLabel ? <span className="shrink-0 text-muted-foreground/70">{reasoningLabel}</span> : null}
         <ChevronDown
@@ -138,7 +124,7 @@ export function AgentModelPicker({
             {availableProviders.map((provider) => (
               <RailButton
                 key={provider}
-                label={PROVIDER_DETAILS[provider].label}
+                label={HARNESS_LABELS[provider]}
                 active={activeSection === provider}
                 onClick={() => jumpTo(provider)}
               >
@@ -175,7 +161,7 @@ export function AgentModelPicker({
                 <CommandGroup
                   key={provider}
                   data-model-section={provider}
-                  heading={<><ProviderLogo provider={provider} className="size-3" />{PROVIDER_DETAILS[provider].label}</>}
+                  heading={<><ProviderLogo provider={provider} className="size-3" />{HARNESS_LABELS[provider]}</>}
                   className={groupHeadingClassName}
                 >
                   {models.filter((model) => model.provider === provider).map((model) => (
@@ -242,7 +228,7 @@ function ModelRow({
   return (
     <CommandItem
       value={itemValue}
-      keywords={[model.label, model.modelId, PROVIDER_DETAILS[model.provider].label]}
+      keywords={[model.label, model.modelId, HARNESS_LABELS[model.provider]]}
       data-checked={selected ? "true" : "false"}
       onSelect={() => onSelect(model)}
       className="h-9 gap-2.5 rounded-lg px-2 text-[13px] data-selected:bg-muted/80"
@@ -267,7 +253,7 @@ function ModelDetails({
   reasoning?: Reasoning;
   onToggleFavorite: () => void;
 }) {
-  const efforts = getProjectReasoningEfforts(model);
+  const efforts = model.reasoningEfforts;
 
   return (
     <section
@@ -282,8 +268,8 @@ function ModelDetails({
           {selected ? <span className="shrink-0 text-[11px] text-muted-foreground">In use</span> : null}
         </div>
         <dl className="space-y-1.5 text-[13px]">
-          <DetailRow label="Provider" value={PROVIDER_DETAILS[model.provider].label} />
-          <DetailRow label="Context" value={formatContextLimit(getAgentContextLimit(model))} />
+          <DetailRow label="Harness" value={HARNESS_LABELS[model.provider]} />
+          <DetailRow label="Model ID" value={model.modelId} />
           {efforts.length > 0 && !(reasoning && reasoning.efforts.length > 0) ? (
             <DetailRow
               label="Reasoning"
@@ -386,12 +372,6 @@ function ProviderLogo({
   provider?: AgentProvider;
   className?: string;
 }) {
-  if (provider === "xai") return <GrokLogo className={className} />;
+  if (provider === "claude-code") return <AnthropicLogo className={className} />;
   return <OpenAILogo className={className} />;
-}
-
-function formatContextLimit(limit: number) {
-  return limit >= 1_000_000
-    ? `${Math.round(limit / 100_000) / 10}M`
-    : `${Math.round(limit / 1000)}K`;
 }

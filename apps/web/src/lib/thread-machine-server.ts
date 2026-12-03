@@ -10,6 +10,7 @@ import { Cause, Clock, Duration, Effect, Fiber, Option } from "effect";
 import { ApiError, loadThread, orApiError, resolveThreadWorkspace, threadSandbox } from "#/lib/api-route-server";
 import { ConvexServer } from "#/lib/convex-server";
 import { GithubApi } from "#/lib/github-api";
+import { harnessEnv, harnessEnvHash, readHarnessKeys } from "#/lib/harness-keys-server";
 import { currentUserGithubToken, GithubApp, safeErrorMessage } from "#/lib/github-oauth-server";
 import { openSandboxRepo, SandboxGitCommandError, type SandboxRepo } from "#/lib/sandbox-git-server";
 import { SETUP_SNAPSHOT_TASK_ID } from "#/lib/trigger-agent-contract";
@@ -26,8 +27,33 @@ const PREPARED_BRANCH = "autopr.threadBranch";
 
 const text = (result: { output: string }) => result.output.trim();
 
-const provisionThreadMachine = (projectId: string, threadId: string) =>
-  ConvexServer.use((convex) => convex.action(api.projectActions.provisionThreadMachine, { projectId, threadId }));
+type HarnessEnv = { env: Record<string, string>; envHash: string };
+
+const provisionThreadMachine = (projectId: string, threadId: string, harness: HarnessEnv) =>
+  ConvexServer.use((convex) => convex.action(api.projectActions.provisionThreadMachine, { projectId, threadId, harness }));
+
+const currentHarnessEnv = Effect.gen(function* () {
+  const auth = yield* WorkOSSession.use((session) => session.requireAuth);
+  const env = harnessEnv(yield* readHarnessKeys(auth.user.id));
+  return { env, envHash: harnessEnvHash(env) } satisfies HarnessEnv;
+});
+
+const applyHarnessEnv = Effect.fnUntraced(function* (thread: Doc<"threads">, sandboxId: string, harness: HarnessEnv) {
+  if (thread.harnessEnvHash === harness.envHash) return;
+  const replaced = yield* Sandboxes.use((sandboxes) => sandboxes.replaceEnv(sandboxId, harness.env)).pipe(
+    Effect.tapError((error) => Effect.logWarning("Could not load the new agent keys into the thread machine", error)),
+    Effect.orElseSucceed(() => false),
+  );
+  if (!replaced) {
+    return yield* new ApiError({
+      status: 409,
+      code: "THREAD_MACHINE_KEYS_PENDING",
+      message: "This thread's machine could not load your new agent keys yet; it may be running another turn. Try again in a moment.",
+    });
+  }
+  yield* ConvexServer.use((convex) =>
+    convex.mutation(api.threads.recordHarnessEnv, { threadId: thread.threadId, sandboxId, harnessEnvHash: harness.envHash }));
+});
 
 const repositoryToken = (fullName: string) =>
   Effect.option(GithubApp.use((app) => app.repositoryTokenForFullName(fullName)).pipe(
@@ -205,9 +231,9 @@ const requestSetupSnapshot = Effect.fnUntraced(function* (project: Doc<"projects
   }));
 });
 
-const prepareOwnedMachine = Effect.fnUntraced(function* (project: Doc<"projects">, thread: Doc<"threads">) {
+const prepareOwnedMachine = Effect.fnUntraced(function* (project: Doc<"projects">, thread: Doc<"threads">, harness: HarnessEnv) {
   const convex = yield* ConvexServer;
-  const provisioned = yield* provisionThreadMachine(project.projectId, thread.threadId);
+  const provisioned = yield* provisionThreadMachine(project.projectId, thread.threadId, harness);
   if (provisioned.status === "ready") return { workspace: provisioned.workspace, note: undefined };
   if (provisioned.status === "provisioning") {
     return yield* new ApiError({
@@ -274,7 +300,8 @@ export const prepareThreadMachine = Effect.fn("prepareThreadMachine")(function* 
   const initial = requested.parentThreadId
     ? (yield* convex.query(api.threads.get, { threadId: requested.parentThreadId })) ?? requested
     : requested;
-  const prepared = yield* prepareOwnedMachine(project, initial).pipe(orApiError({
+  const harness = yield* currentHarnessEnv;
+  const prepared = yield* prepareOwnedMachine(project, initial, harness).pipe(orApiError({
     status: 409,
     code: "THREAD_MACHINE_NOT_READY",
     message: "Could not prepare this thread's machine. Try again.",
@@ -282,6 +309,7 @@ export const prepareThreadMachine = Effect.fn("prepareThreadMachine")(function* 
   const thread = (yield* convex.query(api.threads.get, { threadId: initial.threadId })) ?? initial;
   const sandbox = threadMachineTarget(thread);
   if (!sandbox) return yield* new ApiError({ status: 409, code: "THREAD_MACHINE_NOT_READY", message: "The thread machine is not ready." });
+  yield* applyHarnessEnv(thread, sandbox.sandboxId, harness);
   yield* convex.mutation(api.threads.reserveThreadSandbox, { threadId: thread.threadId, sandboxId: sandbox.sandboxId }).pipe(orApiError({
     status: 409,
     code: "THREAD_MACHINE_UNAVAILABLE",

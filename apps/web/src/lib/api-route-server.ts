@@ -4,15 +4,12 @@ import { api } from "@autopr/backend/convex/_generated/api";
 import type { Doc } from "@autopr/backend/convex/_generated/dataModel";
 import { threadMachineTarget } from "@autopr/backend/convex/lib/threadMachine";
 import { readyThreadWorktree } from "@autopr/backend/convex/lib/threadWorktree";
-import { GrokOAuthError } from "@autopr/grok/core";
 import { Cause, Effect, Schema } from "effect";
 import { HttpServerRequest } from "effect/http";
 
-import { CodexConnectionError } from "#/lib/codex-auth-runtime-server";
 import { ConvexServer } from "#/lib/convex-server";
 import { GithubConnectionError } from "#/lib/github-api";
 import { safeErrorMessage } from "#/lib/github-oauth-server";
-import { GrokConnectionError } from "#/lib/grok-auth-runtime-server";
 import { type ServerServices, ServerRuntime } from "#/lib/server-runtime";
 import { Unauthorized } from "#/lib/workos-session";
 
@@ -40,34 +37,18 @@ export const edge = <A>(evaluate: () => PromiseLike<A>) =>
 
 export type ApiFallback = { status: number; code: string; message: string };
 
-function grokOAuthStatus(error: GrokOAuthError) {
-  switch (error.reason._tag) {
-    case "ErrorResponse":
-      return error.reason.status;
-    case "InvalidResponse":
-    case "TransportError":
-      return 502;
-    default:
-      return 400;
-  }
-}
-
-function classifiedApiError(failure: unknown, code: string): ApiError | undefined {
+function classifiedApiError(failure: unknown): ApiError | undefined {
   const error = failureCause(failure);
   if (error instanceof ApiError) return error;
   if (error instanceof Unauthorized) return new ApiError({ status: 401, code: "UNAUTHORIZED", message: error.message });
   if (error instanceof GithubConnectionError) {
     return new ApiError({ status: 401, code: "GITHUB_NOT_CONNECTED", message: error.message });
   }
-  if (error instanceof CodexConnectionError || error instanceof GrokConnectionError) {
-    return new ApiError({ status: error.status, code, message: error.message });
-  }
-  if (error instanceof GrokOAuthError) return new ApiError({ status: grokOAuthStatus(error), code, message: error.message });
   return undefined;
 }
 
 export function toApiError(error: unknown, fallback: ApiFallback) {
-  return classifiedApiError(error, fallback.code)
+  return classifiedApiError(error)
     ?? new ApiError({ ...fallback, message: safeErrorMessage(failureCause(error), fallback.message) });
 }
 
@@ -97,7 +78,7 @@ export function runRoute<E>(
   fallback?: ApiFallback,
 ): Promise<Response> {
   const respond = (failure: unknown) => {
-    const apiError = fallback ? toApiError(failure, fallback) : classifiedApiError(failure, "REQUEST_FAILED");
+    const apiError = fallback ? toApiError(failure, fallback) : classifiedApiError(failure);
     return apiError ? Effect.succeed(flatErrorResponse(apiError)) : Effect.die(failure);
   };
   return ServerRuntime.runPromise(program.pipe(

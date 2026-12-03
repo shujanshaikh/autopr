@@ -8,6 +8,7 @@ import {
   create,
   createFromGithubPullRequest,
   createSideThread,
+  handOverRunFromAgentInternal,
   listByProject,
   listFeatureBranchesByProject,
   listForSidebar,
@@ -16,7 +17,11 @@ import {
   markRunStarted,
   markSandboxAwakeFromAgentInternal,
   markTaskTurnStartedInternal,
+  mcpThread,
+  recordHarnessPromptFromAgentInternal,
   recordPullRequestCiOutcome,
+  recoverHarnessRun,
+  registerMcpTokenFromAgentInternal,
   removeInternal,
   setUnread,
   updateGeneratedFeatureBranch,
@@ -33,7 +38,6 @@ async function context(threadState: Record<string, unknown> = {}) {
     threads: [{
       threadId: "thread-1", projectId: "project-1", authorId: "owner",
       workspaceMode: "worktree", sandboxId: "thread-machine-1", sandboxRuntimeStatus: "stopped",
-      agentSessionPersistenceTokenHashes: [tokenHash],
       ...threadState,
     }],
     messages: [{
@@ -66,18 +70,16 @@ describe("persisted sandbox runtime status around agent runs", () => {
     expect(thread()).toMatchObject({ sandboxRuntimeStatus: "stopped" });
   });
 
-  it("marks the thread machine started once a task or session worker has opened it, never the project", async () => {
-    for (const assistantMessageId of ["assistant-1", undefined]) {
-      const { ctx, tokenHash, project, thread } = await context();
-      await markAwake(ctx, { threadId: "thread-1", tokenHash, assistantMessageId });
-      expect(thread()).toMatchObject({ sandboxRuntimeStatus: "started", sandboxLastActiveAt: expect.any(Number) });
-      expect(project()).toMatchObject({ sandboxRuntimeStatus: "stopped" });
-    }
+  it("marks the thread machine started once the worker has opened it, never the project", async () => {
+    const { ctx, tokenHash, project, thread } = await context();
+    await markAwake(ctx, { threadId: "thread-1", tokenHash, assistantMessageId: "assistant-1" });
+    expect(thread()).toMatchObject({ sandboxRuntimeStatus: "started", sandboxLastActiveAt: expect.any(Number) });
+    expect(project()).toMatchObject({ sandboxRuntimeStatus: "stopped" });
   });
 
   it("rejects a worker without a valid grant", async () => {
     const { ctx, thread } = await context();
-    await expect(markAwake(ctx, { threadId: "thread-1", tokenHash: "wrong" })).rejects.toThrow();
+    await expect(markAwake(ctx, { threadId: "thread-1", tokenHash: "wrong", assistantMessageId: "assistant-1" })).rejects.toThrow();
     expect(thread()).toMatchObject({ sandboxRuntimeStatus: "stopped" });
   });
 });
@@ -301,5 +303,59 @@ describe("indexed API query paths", () => {
       userMessage: { messageId: "u1", parts: [{ type: "text", text: "First prompt" }] },
       assistantMessageId: "a-new",
     })).toBe("a1");
+  });
+});
+
+describe("harness turns that outlive their worker", () => {
+  const prompt = { promptId: "prompt-1", assistantMessageId: "assistant-1", runId: "run-1" };
+
+  it("records the running prompt and its conversation for the run that posted it", async () => {
+    const { ctx, tokenHash, thread } = await context({ currentRunId: "run-1", isLive: true });
+    await handlerOf(recordHarnessPromptFromAgentInternal)(ctx, {
+      threadId: "thread-1", assistantMessageId: "assistant-1", tokenHash, runId: "run-1", promptId: "prompt-1", conversationId: "conversation-1",
+    });
+    expect(thread()).toMatchObject({ conversationId: "conversation-1", harnessPrompt: prompt });
+  });
+
+  it("moves the run to the worker that takes over, and only from the run that owns the prompt", async () => {
+    const { ctx, tokenHash, thread } = await context({ currentRunId: "run-1", isLive: true, harnessPrompt: prompt });
+    const handOver = handlerOf(handOverRunFromAgentInternal);
+    const args = { threadId: "thread-1", assistantMessageId: "assistant-1", tokenHash };
+    expect(await handOver(ctx, { ...args, fromRunId: "run-other", toRunId: "run-2", recovery: false })).toBe(false);
+    expect(await handOver(ctx, { ...args, fromRunId: "run-1", toRunId: "run-2", recovery: false })).toBe(true);
+    expect(thread()).toMatchObject({ currentRunId: "run-2", isLive: true, harnessPrompt: { ...prompt, runId: "run-2", recoveries: 0 } });
+    expect(await handOver(ctx, { ...args, fromRunId: "run-1", toRunId: "run-2", recovery: false })).toBe(true);
+  });
+
+  it("accepts a recovery worker that already marked itself started", async () => {
+    const { ctx, thread } = await context({ currentRunId: "run-2", isLive: true, harnessPrompt: prompt });
+    expect(await handlerOf(recoverHarnessRun)(ctx, { threadId: "thread-1", fromRunId: "run-1", toRunId: "run-2" })).toBe(true);
+    expect(thread().harnessPrompt).toMatchObject({ runId: "run-2", recoveries: 1 });
+  });
+
+  it("stops recovering a turn whose workers keep dying", async () => {
+    const { ctx, thread } = await context({ currentRunId: "run-4", isLive: true, harnessPrompt: { ...prompt, runId: "run-4", recoveries: 3 } });
+    expect(await handlerOf(recoverHarnessRun)(ctx, { threadId: "thread-1", fromRunId: "run-4", toRunId: "run-5" })).toBe(false);
+    expect(thread().currentRunId).toBe("run-4");
+  });
+
+  it("forgets the prompt when the run ends", async () => {
+    const { ctx, thread } = await context({ currentRunId: "run-1", isLive: true, harnessPrompt: prompt });
+    await markFinished(ctx, { threadId: "thread-1", runId: "run-1" });
+    expect(thread().harnessPrompt).toBeUndefined();
+    expect(thread().currentRunId).toBeUndefined();
+  });
+});
+
+describe("the machine's Autopr tools token", () => {
+  it("is registered on the machine's thread and finds that thread, and is forgotten with the machine", async () => {
+    const { ctx, tokenHash, thread } = await context({ worktreePath: "/home/user/app", agentProvider: "claude-code", agentModel: "opus-5-5" });
+    await handlerOf(registerMcpTokenFromAgentInternal)(ctx, { threadId: "thread-1", assistantMessageId: "assistant-1", tokenHash, mcpTokenHash: "mcp-hash" });
+    expect(thread().mcpTokenHash).toBe("mcp-hash");
+    expect(await handlerOf(mcpThread)(ctx, { tokenHash: "mcp-hash" })).toMatchObject({
+      threadId: "thread-1", sandboxId: "thread-machine-1", worktreePath: "/home/user/app",
+      agentProvider: "claude-code", agentModel: "opus-5-5", pilot: false, subAgentsEnabled: true,
+    });
+    expect(await handlerOf(mcpThread)(ctx, { tokenHash: "other" })).toBeNull();
   });
 });

@@ -109,7 +109,7 @@ export function sandboxToolFileChange(slug: string, input: unknown): SandboxTool
   );
 }
 
-function toolDiffPayload(change: SandboxToolFileChange): ToolDiffPayload {
+export function toolDiffPayload(change: SandboxToolFileChange): ToolDiffPayload {
   const base = {
     renderer: "pierre" as const,
     fileName: change.path,

@@ -8,11 +8,6 @@ import { HttpServerRequest } from "effect/http";
 import { startThreadAgentTurn, type ThreadParams } from "#/lib/agent-turn-start-server";
 import { ApiError, runRoute } from "#/lib/api-route-server";
 import { AgentModelRequest } from "#/lib/trigger-agent-contract";
-import {
-  handleAgentChatRequest,
-  isAgentChatRequest,
-  modelCredentialsErrorResponse,
-} from "#/lib/trigger-agent-chat-server";
 
 const AgentRequest = Schema.Struct({
   ...AgentModelRequest.fields,
@@ -34,30 +29,26 @@ function acceptedAgentRunResponse(runId: string, assistantMessageId?: string) {
   });
 }
 
-const startAgentRun = Effect.fn("startAgentRun")(function* (request: Request, params: ThreadParams, body: unknown) {
+const startAgentRun = Effect.fn("startAgentRun")(function* (params: ThreadParams, body: unknown) {
   const decoded = Schema.decodeUnknownOption(AgentRequest)(body);
   if (Option.isNone(decoded)) {
     return yield* new ApiError({ status: 400, code: "INVALID_AGENT_REQUEST", message: "Send the latest UI message." });
   }
   const { message, ...modelRequest } = decoded.value;
-  return yield* startThreadAgentTurn(request, params, { ...modelRequest, message: message as UIMessage }).pipe(
+  return yield* startThreadAgentTurn(params, { ...modelRequest, message: message as UIMessage }).pipe(
     Effect.map(({ runId, assistantMessageId }) => acceptedAgentRunResponse(runId, assistantMessageId)),
-    Effect.catchTag("AgentModelUnavailable", (error) => Effect.succeed(modelCredentialsErrorResponse(error.cause))),
   );
 });
 
-const start = Effect.fn("agentRoute")(function* (request: Request, params: ThreadParams) {
+const start = Effect.fn("agentRoute")(function* (params: ThreadParams) {
   const body = yield* HttpServerRequest.HttpServerRequest.use((serverRequest) => serverRequest.json).pipe(
     Effect.orElseSucceed(() => null),
   );
-  if (isAgentChatRequest(request, body)) {
-    return yield* handleAgentChatRequest({ request, body, projectId: params.projectId, threadId: params.threadId });
-  }
-  return yield* startAgentRun(request, params, body);
+  return yield* startAgentRun(params, body);
 });
 
 export const Route = createFileRoute("/api/project/$projectId/thread/$threadId/agent")({
   server: {
-    handlers: { POST: ({ request, params }) => runRoute(request, start(request, params)) },
+    handlers: { POST: ({ request, params }) => runRoute(request, start(params)) },
   },
 });

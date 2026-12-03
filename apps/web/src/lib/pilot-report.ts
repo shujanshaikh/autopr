@@ -3,6 +3,7 @@ import { pilotMessageOf } from "@autopr/shared/pilot";
 
 const MAX_REPORT_MESSAGE_CHARS = 3_000;
 const MAX_TRANSCRIPT_MESSAGE_CHARS = 4_000;
+const MAX_SINGLE_MESSAGE_CHARS = 100_000;
 
 export interface CrewMessage {
   role: string;
@@ -22,12 +23,24 @@ function isToolPart(part: unknown) {
   return typeof type === "string" && (type.startsWith("tool-") || type === "dynamic-tool");
 }
 
+function attachmentLines(message: CrewMessage) {
+  return message.parts.flatMap((part) => {
+    if (typeof part !== "object" || part === null || Reflect.get(part, "type") !== "file") return [];
+    const url: unknown = Reflect.get(part, "url");
+    const mediaType: unknown = Reflect.get(part, "mediaType");
+    const filename: unknown = Reflect.get(part, "filename");
+    if (typeof url !== "string" || !/^https?:/.test(url)) return [];
+    const type = typeof mediaType === "string" ? mediaType : "file";
+    return [`Attachment ${typeof filename === "string" && filename ? filename : type} (${type}), download within an hour: ${url}`];
+  });
+}
+
 function messageText(message: CrewMessage) {
   return message.parts.flatMap((part) => partText(part) ?? []).join("\n\n");
 }
 
-function clip(text: string, limit: number) {
-  return text.length <= limit ? text : `${text.slice(0, limit)}\n[${text.length - limit} more characters; use crew_read for the full message]`;
+function clip(text: string, limit: number, hint: string) {
+  return text.length <= limit ? text : `${text.slice(0, limit)}\n[${text.length - limit} more characters; ${hint}]`;
 }
 
 export function lastAssistantText(messages: ReadonlyArray<CrewMessage>) {
@@ -80,7 +93,7 @@ export function crewReportText(reports: ReadonlyArray<CrewSummary & { lastMessag
     ...reports.map((report) => [
       `**${report.title}** (thread \`${report.threadId}\`): ${crewThreadFacts(report)}`,
       report.lastMessage
-        ? clip(report.lastMessage, MAX_REPORT_MESSAGE_CHARS)
+        ? clip(report.lastMessage, MAX_REPORT_MESSAGE_CHARS, "use crew_read for the full message")
         : report.movedOn ? undefined : "The thread ended its turn without a message.",
       report.movedOn ? MOVED_ON : undefined,
     ].filter(Boolean).join("\n\n")),
@@ -90,12 +103,15 @@ export function crewReportText(reports: ReadonlyArray<CrewSummary & { lastMessag
 export function crewTranscript(messages: ReadonlyArray<CrewMessage>, count: number) {
   const latest = messages.slice(-Math.min(20, Math.max(1, Math.floor(count))));
   if (latest.length === 0) return "This thread has no messages yet.";
+  const limit = latest.length === 1 ? MAX_SINGLE_MESSAGE_CHARS : MAX_TRANSCRIPT_MESSAGE_CHARS;
   return latest.map((message) => {
     const speaker = message.role === "assistant"
       ? "Thread"
       : pilotMessageOf(message.metadata)?.kind === "from_pilot" ? "You (Pilot)" : "User";
     const tools = message.parts.filter(isToolPart).length;
-    const text = messageText(message) || (tools > 0 ? "" : "(no text)");
-    return [`### ${speaker}${tools > 0 ? ` (${tools} tool calls)` : ""}`, clip(text, MAX_TRANSCRIPT_MESSAGE_CHARS)].filter(Boolean).join("\n");
+    const attachments = attachmentLines(message);
+    const text = messageText(message) || (tools > 0 || attachments.length > 0 ? "" : "(no text)");
+    return [`### ${speaker}${tools > 0 ? ` (${tools} tool calls)` : ""}`, clip(text, limit, "read this message on its own (messages 1) for the rest"), ...attachments]
+      .filter(Boolean).join("\n");
   }).join("\n\n");
 }

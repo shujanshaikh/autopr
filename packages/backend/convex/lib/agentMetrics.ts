@@ -1,7 +1,6 @@
 import type { Doc } from "../_generated/dataModel";
-import type { ProjectSettings } from "./projectSettings";
 import type { MutationCtx, QueryCtx } from "../_generated/server";
-import { defaultBuildingModel, scoreRole, type AgentMetricRole, type AgentRunMetric, type ThreadCiOutcome } from "./modelScorecard";
+import { scoreRole, type AgentMetricRole, type AgentRunMetric, type ThreadCiOutcome } from "./modelScorecard";
 
 export const SCORECARD_WINDOW = 200;
 
@@ -67,9 +66,4 @@ export async function loadRoleScorecard(ctx: Pick<QueryCtx, "db">, userId: strin
     if (outcome) outcomes.set(threadId, outcome);
   }
   return scoreRole(role, rows, outcomes);
-}
-
-export async function projectBuildingModel(ctx: Pick<QueryCtx, "db">, userId: string, settings: ProjectSettings) {
-  if (!settings.autoModel) return settings.model;
-  return defaultBuildingModel(settings, (await loadRoleScorecard(ctx, userId, "builder")).recommended);
 }

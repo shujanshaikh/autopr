@@ -16,7 +16,6 @@
     "@opencoredev/sandbox-sdk": "1.4.0",
     "ai": "^7.0.183",
     "effect": "catalog:",
-    "sharp": "^0.35.3",
     "@autopr/shared": "workspace:*"
   },
   "devDependencies": {

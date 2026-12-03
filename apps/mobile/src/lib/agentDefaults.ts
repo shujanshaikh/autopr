@@ -1,26 +1,32 @@
-import { selectAgentReasoningEffort } from "@autopr/backend/convex/lib/agentModels";
-import { normalizeCodexModelList, selectCodexModel } from "@autopr/backend/convex/lib/codexModels";
-import { getProjectReasoningEfforts, type ProjectSettings } from "@autopr/backend/convex/lib/projectSettings";
+import {
+  agentModelKey,
+  selectAgentModel,
+  selectAgentReasoningEffort,
+  type AgentModelOption,
+} from "@autopr/backend/convex/lib/agentModels";
+import { storedModelSelection, type ProjectSettings } from "@autopr/backend/convex/lib/projectSettings";
 
-function getCodexModelOptions(availableModels: readonly string[] | undefined, selected?: string) {
-  const models = normalizeCodexModelList(availableModels);
-  return selected && !models.includes(selected) ? [selected, ...models] : models;
-}
-
-export function resolveAgentDefaults({ savedModel, modelChoice, reasoningChoice, codexModels }: {
+export function resolveAgentDefaults({ savedModel, modelChoice, reasoningChoice, options }: {
   savedModel?: ProjectSettings["model"];
   modelChoice?: string;
   reasoningChoice?: string;
-  codexModels?: readonly string[];
+  options: readonly AgentModelOption[];
 }) {
-  const provider = !modelChoice || modelChoice === savedModel?.modelId
-    ? savedModel?.provider ?? "openai-codex" : "openai-codex";
-  const model = provider === "xai" ? savedModel?.modelId
-    : selectCodexModel(codexModels, modelChoice ?? savedModel?.modelId);
-  const requestedReasoning = reasoningChoice ?? (model === savedModel?.modelId ? savedModel?.reasoningEffort : undefined);
-  const selection = model ? { provider, modelId: model } : undefined;
-  const reasoningOptions = getProjectReasoningEfforts(selection);
-  const reasoningEffort = selectAgentReasoningEffort(selection, requestedReasoning);
-  const modelOptions = getCodexModelOptions(getCodexModelOptions(codexModels, savedModel?.modelId), model);
-  return { provider, model, modelOptions, reasoningOptions, reasoningEffort };
+  const saved = storedModelSelection(savedModel);
+  const selected = selectAgentModel(options, options.find((option) => option.key === modelChoice) ?? saved);
+  const isSaved = Boolean(saved && selected && agentModelKey(saved) === selected.key);
+  const reasoningEffort = selectAgentReasoningEffort(
+    selected,
+    reasoningChoice ?? (isSaved ? saved?.reasoningEffort : undefined),
+  );
+  return {
+    provider: selected?.provider,
+    model: selected?.modelId,
+    modelKey: selected?.key,
+    modelLabel: selected?.label ?? "No model",
+    modelOptions: options,
+    reasoningOptions: selected?.reasoningEfforts ?? [],
+    defaultReasoningEffort: selected?.defaultReasoningEffort,
+    reasoningEffort,
+  };
 }

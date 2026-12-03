@@ -58,11 +58,6 @@ export class SandboxError extends Schema.TaggedError<SandboxError>()("SandboxErr
   }
 }
 
-export class ComputerUseNotReadyError extends Schema.TaggedError<ComputerUseNotReadyError>()(
-  "ComputerUseNotReadyError",
-  { message: Schema.String },
-) {}
-
 export function underlyingFailure(error: unknown): unknown {
   if (!(error instanceof SandboxError)) return error;
   const reason = error.reason;

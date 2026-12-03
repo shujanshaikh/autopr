@@ -11,7 +11,6 @@ import {
   readyThreadWorktree,
   resolveThreadBaseBranch,
 } from "@autopr/backend/convex/lib/threadWorktree";
-import { APICallError } from "ai";
 import { Sandboxes, type SandboxRuntimeNotStartedError } from "@autopr/agent/sandbox";
 import { Clock, Effect, Option, Redacted, Schema } from "effect";
 
@@ -19,7 +18,6 @@ import {
   ApiError,
   decodeBody,
   failureCause,
-  flatErrorResponse,
   loadThread,
   NO_STORE_HEADERS,
   orApiError,
@@ -28,11 +26,9 @@ import {
   threadSandbox,
   toApiError,
 } from "#/lib/api-route-server";
-import { findDemoRecordingMetadataInParts, type StoredMessageRow } from "#/lib/chat-messages";
 import { triggerAutopilotForPullRequest } from "#/lib/autopilot-trigger";
 import { triggerPilotWake } from "#/lib/pilot-trigger";
 import { ConvexServer } from "#/lib/convex-server";
-import { TextGenerationError } from "#/lib/generate-codex-text";
 import { generateBranchName, generateThreadTitle } from "#/lib/generated-git-metadata";
 import { GithubApi } from "#/lib/github-api";
 import { currentUserGithubToken, GithubApp, safeErrorMessage } from "#/lib/github-oauth-server";
@@ -61,7 +57,7 @@ const ThreadAction = Schema.Union([
   }),
 ]);
 
-const readThreadQuery = searchParams("gitStatus", "gitDiff", "branchDiff", "scope", "refresh", "recordingId", "prepare");
+const readThreadQuery = searchParams("gitStatus", "gitDiff", "branchDiff", "scope", "refresh");
 type ThreadQuery = Effect.Success<typeof readThreadQuery>;
 
 function storedPullRequest(thread: Doc<"threads">): GithubPullRequestSummary | undefined {
@@ -206,33 +202,6 @@ const readThreadGit = Effect.fn("readThreadGit")(function* (params: ThreadParams
   );
 });
 
-const readRecording = Effect.fn("readRecording")(function* (params: ThreadParams, query: ThreadQuery) {
-  const recordingId = query.recordingId?.trim();
-  const shouldPrepare = query.prepare === "1";
-  if (!recordingId) return yield* new ApiError({ status: 400, code: "MISSING_RECORDING_ID", message: "Missing recordingId." });
-
-  const convex = yield* ConvexServer;
-  const [, messages] = yield* Effect.all([
-    loadThread(params),
-    convex.action(api.messages.listByThreadHydrated, { threadId: params.threadId, role: "assistant" }),
-  ], { concurrency: "unbounded" });
-
-  const recorded = messages.some((message: StoredMessageRow) =>
-    message.role === "assistant" && findDemoRecordingMetadataInParts(message.parts, recordingId));
-  if (!recorded) return yield* new ApiError({ status: 404, code: "RECORDING_NOT_FOUND", message: "Recording not found on this thread." });
-
-  const upload = yield* Effect.result(convex.action(api.recordingArtifactActions.ensureUploaded, { ...params, recordingId }));
-  if (upload._tag === "Success") {
-    return shouldPrepare
-      ? Response.json({ status: upload.success.status, url: upload.success.url }, { headers: NO_STORE_HEADERS })
-      : new Response(null, { status: 307, headers: { Location: upload.success.url, ...NO_STORE_HEADERS } });
-  }
-  const message = safeErrorMessage(upload.failure, "Could not load recording.");
-  return shouldPrepare
-    ? Response.json({ status: "preparing", error: message }, { status: 202, headers: NO_STORE_HEADERS })
-    : flatErrorResponse(new ApiError({ status: 502, code: "RECORDING_UNAVAILABLE", message }));
-});
-
 const read = Effect.fn("readThread")(function* (params: ThreadParams) {
   const query = yield* readThreadQuery;
   if (query.gitStatus === "1" || query.gitDiff || query.branchDiff === "1") {
@@ -242,11 +211,7 @@ const read = Effect.fn("readThread")(function* (params: ThreadParams) {
       message: "Could not refresh thread Git status.",
     }));
   }
-  return yield* readRecording(params, query).pipe(orApiError({
-    status: 502,
-    code: "RECORDING_UNAVAILABLE",
-    message: "Could not load recording.",
-  }));
+  return yield* new ApiError({ status: 400, code: "UNSUPPORTED_THREAD_QUERY", message: "Ask for gitStatus, gitDiff, or branchDiff." });
 });
 
 const remove = Effect.fn("deleteThread")(function* (params: ThreadParams) {
@@ -268,7 +233,6 @@ function provisionalThreadWorkspace(thread: Doc<"threads">) {
 }
 
 const generateTitle = Effect.fn("generateThreadTitle")(function* (
-  request: Request,
   context: { project: Doc<"projects">; thread: Doc<"threads"> },
   input: { message?: string },
 ) {
@@ -282,14 +246,16 @@ const generateTitle = Effect.fn("generateThreadTitle")(function* (
   }
 
   const shouldGenerateTitle = regenerating || thread.title === DEFAULT_THREAD_TITLE;
-  const metadataRequest = () => new Request(request.url, { headers: new Headers(request.headers) });
   const metadataContext = { projectId: project.projectId, threadId };
   const title = shouldGenerateTitle
     ? yield* generateThreadTitle({
         ...metadataContext,
-        request: metadataRequest(),
         message: message.slice(0, MAX_THREAD_TITLE_MESSAGE_LENGTH),
-      })
+      }).pipe(Effect.catchTag("ThreadMachinePreparing", () => Effect.fail(new ApiError({
+        status: 409,
+        code: "THREAD_MACHINE_PREPARING",
+        message: "The thread's machine is still being prepared; the title is generated once it is ready.",
+      }))))
     : thread.title;
   const updated = regenerating
     ? yield* convex.mutation(api.threads.updateRegeneratedTitle, { threadId, title, expectedTitle: thread.title })
@@ -304,7 +270,7 @@ const generateTitle = Effect.fn("generateThreadTitle")(function* (
   const sandbox = yield* Effect.option(threadSandbox(latestThread));
   if (Option.isNone(sandbox)) return Response.json({ title, updated });
 
-  const preferredBranch = yield* generateBranchName({ ...metadataContext, request: metadataRequest(), message });
+  const preferredBranch = yield* generateBranchName({ ...metadataContext, message });
   const branch = yield* Effect.scoped(Effect.gen(function* () {
     yield* threadGitLock(threadId, "rename_branch");
     const currentThread = yield* convex.query(api.threads.get, { threadId });
@@ -348,11 +314,7 @@ function titleFailure(error: unknown) {
   if (cause instanceof ThreadGitMutationConflictError) {
     return new ApiError({ status: 425, code: "GIT_OPERATION_CONFLICT", message: cause.message });
   }
-  const upstream = cause instanceof TextGenerationError ? cause.cause : cause;
-  const status = APICallError.isInstance(upstream) && upstream.statusCode && upstream.statusCode >= 400 && upstream.statusCode <= 599
-    ? upstream.statusCode
-    : 500;
-  return toApiError(error, { status, code: "TITLE_GENERATION_FAILED", message: "Could not generate the thread title." });
+  return toApiError(error, { status: 500, code: "TITLE_GENERATION_FAILED", message: "Could not generate the thread title." });
 }
 
 const act = Effect.fn("threadAction")(function* (request: Request, params: ThreadParams) {
@@ -360,7 +322,7 @@ const act = Effect.fn("threadAction")(function* (request: Request, params: Threa
 
   if (input.action === "generate_title" || input.action === "regenerate_title") {
     return yield* Effect.flatMap(loadThread(params), (context) =>
-      generateTitle(request, context, { message: input.action === "generate_title" ? input.message : undefined })).pipe(
+      generateTitle(context, { message: input.action === "generate_title" ? input.message : undefined })).pipe(
       Effect.mapError(titleFailure),
     );
   }

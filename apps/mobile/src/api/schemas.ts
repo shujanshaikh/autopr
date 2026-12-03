@@ -1,16 +1,30 @@
 import type { ThreadGitStatus as BackendThreadGitStatus } from "@autopr/backend/convex/lib/gitStatus";
+import { REASONING_EFFORTS } from "@autopr/backend/convex/lib/projectSettings";
 import { Effect, Schema } from "effect";
 
 const lenient = <S extends Schema.Constraint>(schema: S) =>
   Schema.optionalKey(schema).pipe(Schema.catchDecoding(() => Effect.succeedNone));
 
-export const ProviderStatus = Schema.Struct({
-  connected: Schema.Boolean,
-  email: lenient(Schema.String),
-  plan: lenient(Schema.String),
-  models: lenient(Schema.Array(Schema.String)),
+const HarnessKeyHint = lenient(Schema.Struct({ hint: Schema.String }));
+
+const Effort = Schema.Literals(REASONING_EFFORTS);
+
+const HarnessModels = Schema.Struct({
+  defaultModel: Schema.optionalKey(Schema.String),
+  utilityModel: Schema.optionalKey(Schema.String),
+  models: Schema.Array(Schema.Struct({
+    id: Schema.String,
+    label: Schema.String,
+    reasoningEfforts: Schema.Array(Effort),
+    defaultReasoningEffort: Schema.optionalKey(Effort),
+  })),
 });
-export type ProviderStatus = typeof ProviderStatus.Type;
+
+export const HarnessStatus = Schema.Struct({
+  keys: Schema.Struct({ anthropic: HarnessKeyHint, openai: HarnessKeyHint }),
+  catalog: Schema.NullOr(Schema.Struct({ "claude-code": HarnessModels, codex: HarnessModels })),
+});
+export type HarnessStatus = typeof HarnessStatus.Type;
 
 export const GitHubRepository = Schema.Struct({
   id: Schema.Number,
@@ -155,7 +169,5 @@ export const GitActionResult = Schema.Struct({
   number: lenient(Schema.Number),
 });
 export type GitActionResult = typeof GitActionResult.Type;
-
-export const PreparedRecording = Schema.Struct({ url: lenient(Schema.String), error: lenient(Schema.String) });
 
 export const GeneratedTitle = Schema.Struct({ title: lenient(Schema.String) });

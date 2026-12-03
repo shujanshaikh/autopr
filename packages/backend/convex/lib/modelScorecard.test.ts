@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vite-plus/test";
 
-import { completedCiOutcome, defaultBuildingModel, MIN_SCORECARD_SAMPLES, scoreRole, type ScorecardRow } from "./modelScorecard";
+import { completedCiOutcome, MIN_SCORECARD_SAMPLES, scoreRole, type ScorecardRow } from "./modelScorecard";
 
 function rows(count: number, row: Partial<ScorecardRow> & Pick<ScorecardRow, "modelId">): ScorecardRow[] {
   return Array.from({ length: count }, (_, index) => ({
@@ -78,17 +78,5 @@ describe("completedCiOutcome", () => {
     expect(completedCiOutcome(7, { headSha: "abc", total: 3, failed: 1, pending: 0, truncated: false }, 1)).toEqual({ number: 7, headSha: "abc", green: false, observedAt: 1 });
     expect(completedCiOutcome(7, { headSha: "abc", total: 3, failed: 0, pending: 0, truncated: false }, 1)?.green).toBe(true);
     expect(completedCiOutcome(7, { headSha: "abc", total: 3, failed: 0, pending: 0, truncated: true }, 1)).toBeUndefined();
-  });
-});
-
-describe("defaultBuildingModel", () => {
-  const configured = { provider: "openai-codex", modelId: "gpt-5.5", reasoningEffort: "high" } as const;
-  const recommended = { provider: "xai", modelId: "grok-4.3" } as const;
-
-  it("uses the recommendation only when Auto is on and one exists", () => {
-    expect(defaultBuildingModel({ model: configured, autoModel: true }, recommended)).toEqual(recommended);
-    expect(defaultBuildingModel({ model: configured, autoModel: true }, undefined)).toEqual(configured);
-    expect(defaultBuildingModel({ model: configured }, recommended)).toEqual(configured);
-    expect(defaultBuildingModel(undefined, recommended)).toBeUndefined();
   });
 });

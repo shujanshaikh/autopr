@@ -15,7 +15,7 @@ vi.mock("convex/nextjs", async (importOriginal) => ({
 import { getFunctionName, type FunctionReference } from "convex/server";
 import { Effect } from "effect";
 
-import { Route as GrokStatusRoute } from "#/routes/api/grok/status";
+import { Route as HarnessStatusRoute } from "#/routes/api/harness/status";
 import { Route as ThreadRoute } from "#/routes/api/project/$projectId/thread/$threadId";
 import { EdgeCallFailed, loadThread, runRoute, searchParams, toApiError } from "./api-route-server";
 import { WORKOS_ACCESS_TOKEN_HEADER } from "./workos-access-token";
@@ -55,9 +55,9 @@ describe("signed-out requests", () => {
   });
 
   it("answer 401 from the model provider routes", async () => {
-    const handlers = GrokStatusRoute.options.server?.handlers;
+    const handlers = HarnessStatusRoute.options.server?.handlers;
     if (!handlers || typeof handlers === "function") throw new Error("Expected GET handlers.");
-    expect(await handlers.GET?.({ request: new Request("http://autopr.test/api/grok/status") } as never))
+    expect(await handlers.GET?.({ request: new Request("http://autopr.test/api/harness/status") } as never))
       .toMatchObject({ status: 401 });
   });
 

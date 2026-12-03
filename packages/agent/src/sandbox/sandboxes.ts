@@ -14,6 +14,7 @@ import {
   createBoatSandbox,
   forkBoatSandbox,
   isRunning,
+  replaceBoatSandboxEnv,
   sandboxStatus,
   saveBoatSnapshot,
   startBoatSandbox,
@@ -40,11 +41,12 @@ export interface SandboxConnection {
 
 export class Sandboxes extends Context.Service<Sandboxes, {
   create(options: CreateSandboxOptions): Effect.Effect<SandboxHandle, SandboxError>;
-  fork(sandboxId: string): Effect.Effect<SandboxHandle, SandboxError>;
+  fork(sandboxId: string, env?: Record<string, string>): Effect.Effect<SandboxHandle, SandboxError>;
   snapshot(sandboxId: string, name: string): Effect.Effect<string, SandboxError>;
   deleteSnapshot(name: string): Effect.Effect<void, SandboxError>;
   start(sandboxId: string): Effect.Effect<SandboxHandle, SandboxError>;
   stop(sandboxId: string): Effect.Effect<void, SandboxError>;
+  replaceEnv(sandboxId: string, env: Record<string, string>): Effect.Effect<boolean, SandboxError>;
   status(sandboxId: string): Effect.Effect<SandboxStatus, SandboxError>;
   inspect(sandboxId: string): Effect.Effect<SandboxHandle, SandboxError>;
   delete(sandboxId: string): Effect.Effect<void, SandboxError>;
@@ -69,7 +71,7 @@ export class Sandboxes extends Context.Service<Sandboxes, {
     const create = (options: CreateSandboxOptions) =>
       options.sandboxId
         ? start(options.sandboxId)
-        : withApi(createBoatSandbox({ name: options.name, labels: options.labels, from: options.snapshot })).pipe(
+        : withApi(createBoatSandbox({ name: options.name, labels: options.labels, from: options.snapshot, env: options.env })).pipe(
           Effect.flatMap(handleOrDestroy),
         );
 
@@ -109,7 +111,7 @@ export class Sandboxes extends Context.Service<Sandboxes, {
 
     return Sandboxes.of({
       create: (options) => create(options).pipe(Effect.withSpan("Sandboxes.create")),
-      fork: (sandboxId) => withApi(forkBoatSandbox(sandboxId)).pipe(Effect.flatMap(handleOrDestroy), Effect.withSpan("Sandboxes.fork")),
+      fork: (sandboxId, env) => withApi(forkBoatSandbox(sandboxId, env)).pipe(Effect.flatMap(handleOrDestroy), Effect.withSpan("Sandboxes.fork")),
       snapshot: (sandboxId, name) => withApi(saveBoatSnapshot(sandboxId, name)).pipe(Effect.withSpan("Sandboxes.snapshot")),
       deleteSnapshot: (name) =>
         api.request("DELETE", "/saved-snapshots/{name}", { params: { name } }).pipe(
@@ -121,6 +123,10 @@ export class Sandboxes extends Context.Service<Sandboxes, {
       stop: (sandboxId) => withApi(stopBoatSandbox(sandboxId)).pipe(
         Effect.ensuring(forget(sandboxId)),
         Effect.withSpan("Sandboxes.stop"),
+      ),
+      replaceEnv: (sandboxId, env) => withApi(replaceBoatSandboxEnv(sandboxId, env)).pipe(
+        Effect.ensuring(forget(sandboxId)),
+        Effect.withSpan("Sandboxes.replaceEnv"),
       ),
       status: (sandboxId) => withApi(boatState(sandboxId)).pipe(Effect.map(sandboxStatus), Effect.withSpan("Sandboxes.status")),
       inspect: (sandboxId) => inspect(sandboxId).pipe(Effect.withSpan("Sandboxes.inspect")),

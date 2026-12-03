@@ -1,0 +1,92 @@
+{
+ "events": [
+  {
+   "id": "70d35af8-5b64-47b1-9cd3-462b3c8635f7",
+   "type": "prompt",
+   "timestamp": 1796232103946,
+   "taskId": "62ce1a32-7fca-49c0-ae9f-e80d5db24e4a",
+   "conversationId": "5066a740-d4e8-45e0-a48a-c09f7f74ebc6",
+   "data": {
+    "prompt": "Use your shell tool to run exactly `sleep 60 && echo first`, then run `date > /home/user/notes/after-stop.txt`, then reply 'finished after stop'.",
+    "status": "failed",
+    "is_reverted": false,
+    "error": "The box moved to a new machine while this prompt was running. Send it again."
+   }
+  },
+  {
+   "id": "342d72c6-00b9-42f7-904a-b9c7d60b6f93",
+   "type": "response",
+   "timestamp": 1796232106895,
+   "taskId": "62ce1a32-7fca-49c0-ae9f-e80d5db24e4a",
+   "data": {
+    "content": "",
+    "model": "claude-sonnet-5",
+    "tools": [
+     {
+      "use": {
+       "id": "toolu_01D4CARfZpHJ5jFMGU56sUWM",
+       "name": "Bash",
+       "type": "tool_use",
+       "input": {
+        "command": "sleep 60 && echo first",
+        "timeout": 70000,
+        "description": "Sleep 60 seconds then print first"
+       }
+      },
+      "result": {
+       "type": "tool_result",
+       "content": "{\"type\":\"bash_output\",\"pending\":false,\"command\":\"sleep 60 && echo first\",\"description\":\"Sleep 60 seconds then print first\",\"content\":\"first\",\"error\":false}",
+       "is_error": false,
+       "tool_use_id": "toolu_01D4CARfZpHJ5jFMGU56sUWM"
+      }
+     }
+    ],
+    "is_reverted": false
+   },
+   "conversationId": "5066a740-d4e8-45e0-a48a-c09f7f74ebc6"
+  },
+  {
+   "id": "42549302-2264-4d0d-be1e-f072ccbd90fe",
+   "type": "response",
+   "timestamp": 1796232168421,
+   "taskId": "62ce1a32-7fca-49c0-ae9f-e80d5db24e4a",
+   "data": {
+    "content": "",
+    "model": "claude-sonnet-5",
+    "tools": [
+     {
+      "use": {
+       "id": "toolu_01LmfBurDCw52mnApoxd4dTx",
+       "name": "Bash",
+       "type": "tool_use",
+       "input": {
+        "command": "mkdir -p /home/user/notes && date > /home/user/notes/after-stop.txt",
+        "description": "Write current date to after-stop.txt"
+       }
+      },
+      "result": {
+       "type": "tool_result",
+       "content": "{\"type\":\"bash_output\",\"pending\":false,\"command\":\"mkdir -p /home/user/notes && date > /home/user/notes/after-stop.txt\",\"description\":\"Write current date to after-stop.txt\",\"content\":\"(Bash completed with no output)\",\"error\":false}",
+       "is_error": false,
+       "tool_use_id": "toolu_01LmfBurDCw52mnApoxd4dTx"
+      }
+     }
+    ],
+    "is_reverted": false
+   },
+   "conversationId": "5066a740-d4e8-45e0-a48a-c09f7f74ebc6"
+  },
+  {
+   "id": "780a4080-4202-4bc6-928f-101eed30005a",
+   "type": "response",
+   "timestamp": 1796232169116,
+   "taskId": "62ce1a32-7fca-49c0-ae9f-e80d5db24e4a",
+   "data": {
+    "content": "finished after stop",
+    "model": "claude-sonnet-5",
+    "is_reverted": false
+   },
+   "conversationId": "5066a740-d4e8-45e0-a48a-c09f7f74ebc6"
+  }
+ ]
+}

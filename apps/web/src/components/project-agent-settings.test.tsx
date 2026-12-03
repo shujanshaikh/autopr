@@ -9,18 +9,18 @@ vi.mock("#/lib/favorite-models", () => ({ useFavoriteModels: () => ({ favoriteKe
 describe("project settings form", () => {
   afterEach(cleanup);
 
-  it("has no computer use toggle and saves demo recording on its own", async () => {
+  it("has no computer use or demo recording toggles", async () => {
     const onSave = vi.fn().mockResolvedValue(undefined);
-    render(<ProjectAgentSettingsForm settings={DEFAULT_PROJECT_SETTINGS} models={[]} demoAvailable onSave={onSave} />);
+    render(<ProjectAgentSettingsForm settings={DEFAULT_PROJECT_SETTINGS} models={[]} onSave={onSave} />);
     expect(screen.queryByRole("switch", { name: "Computer use" })).toBeNull();
-    fireEvent.click(screen.getByRole("switch", { name: "Demo recording" }));
+    expect(screen.queryByRole("switch", { name: "Demo recording" })).toBeNull();
     fireEvent.click(screen.getByRole("button", { name: "Save settings" }));
-    await waitFor(() => expect(onSave).toHaveBeenCalledWith({ ...DEFAULT_PROJECT_SETTINGS, demoEnabled: true }));
+    await waitFor(() => expect(onSave).toHaveBeenCalledWith(DEFAULT_PROJECT_SETTINGS));
   });
 
   it("keeps edits visible after a failed save and supports resetting inherited defaults", async () => {
     const onSave = vi.fn().mockRejectedValueOnce(new Error("Could not save settings.")).mockResolvedValue(undefined);
-    render(<ProjectAgentSettingsForm settings={DEFAULT_PROJECT_SETTINGS} models={[]} demoAvailable={false} onSave={onSave} />);
+    render(<ProjectAgentSettingsForm settings={DEFAULT_PROJECT_SETTINGS} models={[]} onSave={onSave} />);
     fireEvent.click(screen.getByRole("switch", { name: "Subagents" }));
     fireEvent.click(screen.getByRole("button", { name: "Save settings" }));
     await screen.findByRole("alert");
@@ -29,24 +29,20 @@ describe("project settings form", () => {
     await waitFor(() => expect(onSave).toHaveBeenLastCalledWith(null));
   });
 
-  it("explains Auto with the user's own scorecard and saves it", async () => {
+  it("shows the user's own scorecard for the building model", () => {
     const onSave = vi.fn().mockResolvedValue(undefined);
     const score = {
-      provider: "xai", modelId: "grok-4.3", samples: 6, medianDurationMs: 12_400, tokensPerCall: 3_420,
+      provider: "claude-code", modelId: "opus-5-5", samples: 6, medianDurationMs: 12_400, tokensPerCall: 3_420,
       readsPerEdit: 2, toolErrorsPerCall: 0, fixLoops: 3, convergedFixLoops: 2, eligible: true, score: 1,
     } as const;
     render(<ProjectAgentSettingsForm
       settings={DEFAULT_PROJECT_SETTINGS}
       models={[]}
-      scorecards={{ builder: { role: "builder", models: [score], recommended: { provider: "xai", modelId: "grok-4.3" } } }}
-      demoAvailable={false}
+      scorecards={{ builder: { role: "builder", models: [score], recommended: { provider: "claude-code", modelId: "opus-5-5" } } }}
       onSave={onSave}
     />);
     expect(screen.getByRole("list", { name: "Building model scorecard" }).textContent)
       .toContain("6 runs · 12s · 3.4k tok/call · 2.0 reads/edit · 2/3 fix loops green");
-    fireEvent.click(screen.getByRole("switch", { name: "Auto" }));
-    expect(screen.getByText("Picks grok-4.3 from your runs.")).toBeTruthy();
-    fireEvent.click(screen.getByRole("button", { name: "Save settings" }));
-    await waitFor(() => expect(onSave).toHaveBeenCalledWith({ ...DEFAULT_PROJECT_SETTINGS, autoModel: true }));
+    expect(screen.queryByRole("switch", { name: "Auto" })).toBeNull();
   });
 });

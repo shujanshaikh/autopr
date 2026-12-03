@@ -1,14 +1,12 @@
 import { api } from "@autopr/backend/convex/_generated/api";
 import {
   agentModelKey,
-  getAgentContextLimit,
   selectAgentModel,
   selectAgentReasoningEffort,
 } from "@autopr/backend/convex/lib/agentModels";
-import type { CodexReasoningEffort } from "@autopr/backend/convex/lib/codexModels";
-import { getProjectReasoningEfforts, type AgentProvider } from "@autopr/backend/convex/lib/projectSettings";
+import { storedAgentProvider, storedReasoningEffort, type ReasoningEffort } from "@autopr/backend/convex/lib/projectSettings";
 import { useMutation } from "convex/react";
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useState } from "react";
 
 import { useModelProviders } from "#/lib/model-providers";
 import type { AgentChatClientInput } from "#/lib/trigger-agent-contract";
@@ -20,24 +18,25 @@ export function useThreadModelSelection({
   initialReasoningEffort,
 }: {
   threadId: string;
-  initialProvider?: AgentProvider;
+  initialProvider?: string;
   initialModel?: string;
-  initialReasoningEffort?: CodexReasoningEffort;
+  initialReasoningEffort?: string;
 }) {
+  const initialHarness = storedAgentProvider(initialProvider);
   const { modelOptions, modelsLoaded } = useModelProviders(true);
   const [selectedModelChoice, setSelectedModelChoice] = useState<string | undefined>(() =>
-    initialProvider && initialModel ? agentModelKey({ provider: initialProvider, modelId: initialModel }) : undefined,
+    initialHarness && initialModel ? agentModelKey({ provider: initialHarness, modelId: initialModel }) : undefined,
   );
   const setAgentModelSelection = useMutation(api.threads.setAgentModelSelection);
   const selectedModel = useMemo(() => {
     const requested = modelOptions.find((option) => option.key === selectedModelChoice)
-      ?? (initialModel ? { provider: initialProvider ?? "openai-codex" as const, modelId: initialModel } : undefined);
+      ?? (initialHarness ? { provider: initialHarness, modelId: initialModel } : undefined);
     return selectAgentModel(modelOptions, requested);
-  }, [initialModel, initialProvider, modelOptions, selectedModelChoice]);
-  const [selectedReasoningEffortChoice, setSelectedReasoningEffortChoice] = useState<CodexReasoningEffort | undefined>(
-    initialReasoningEffort,
+  }, [initialHarness, initialModel, modelOptions, selectedModelChoice]);
+  const [selectedReasoningEffortChoice, setSelectedReasoningEffortChoice] = useState<ReasoningEffort | undefined>(
+    () => storedReasoningEffort(initialReasoningEffort),
   );
-  const selectedReasoningEfforts = useMemo(() => getProjectReasoningEfforts(selectedModel), [selectedModel]);
+  const selectedReasoningEfforts = selectedModel?.reasoningEfforts ?? [];
   const selectedReasoningEffort = selectAgentReasoningEffort(selectedModel, selectedReasoningEffortChoice);
 
   const handleModelSelectionChange = useCallback((value: string) => {
@@ -54,7 +53,7 @@ export function useThreadModelSelection({
     });
   }, [modelOptions, setAgentModelSelection, threadId]);
 
-  const sessionClientData = useMemo<AgentChatClientInput>(
+  const clientData = useMemo<AgentChatClientInput>(
     () => ({
       ...(selectedModel ? { provider: selectedModel.provider, model: selectedModel.modelId } : {}),
       ...(selectedReasoningEffort ? { reasoningEffort: selectedReasoningEffort } : {}),
@@ -76,63 +75,10 @@ export function useThreadModelSelection({
     modelOptions,
     selectedModel,
     selectedModelKey: selectedModel ? agentModelKey(selectedModel) : "",
-    selectedModelContextLimit: getAgentContextLimit(selectedModel),
     selectedReasoningEfforts,
     selectedReasoningEffort,
     setSelectedReasoningEffortChoice,
     handleModelSelectionChange,
-    sessionClientData,
-  };
-}
-
-export function useDemoRecordingToggle({
-  threadId,
-  demoEnabled,
-  demoRecordingExperimentEnabled,
-}: {
-  threadId: string;
-  demoEnabled?: boolean;
-  demoRecordingExperimentEnabled: boolean;
-}) {
-  const [pendingDemoEnabled, setPendingDemoEnabled] = useState<boolean | undefined>();
-  const [demoSaving, setDemoSaving] = useState(false);
-  const pendingDemoSaveRef = useRef<Promise<boolean> | null>(null);
-  const setDemoEnabled = useMutation(api.threads.setDemoEnabled);
-
-  const toggleDemoEnabled = useCallback(async () => {
-    const optimisticDemoEnabled = pendingDemoEnabled ?? Boolean(demoEnabled);
-
-    if (!demoRecordingExperimentEnabled && !optimisticDemoEnabled) {
-      return;
-    }
-
-    const nextDemoEnabled = !optimisticDemoEnabled;
-    setPendingDemoEnabled(nextDemoEnabled);
-    setDemoSaving(true);
-
-    const savePromise = setDemoEnabled({ threadId, demoEnabled: nextDemoEnabled })
-      .then(() => true)
-      .catch((toggleError) => {
-        setPendingDemoEnabled(undefined);
-        console.error("Failed to update demo mode", toggleError);
-        return false;
-      });
-    pendingDemoSaveRef.current = savePromise;
-
-    try {
-      await savePromise;
-    } finally {
-      if (pendingDemoSaveRef.current === savePromise) {
-        pendingDemoSaveRef.current = null;
-      }
-      setDemoSaving(false);
-    }
-  }, [demoRecordingExperimentEnabled, pendingDemoEnabled, setDemoEnabled, demoEnabled, threadId]);
-
-  return {
-    optimisticDemoEnabled: pendingDemoEnabled ?? Boolean(demoEnabled),
-    demoSaving,
-    toggleDemoEnabled,
-    pendingDemoSaveRef,
+    clientData,
   };
 }

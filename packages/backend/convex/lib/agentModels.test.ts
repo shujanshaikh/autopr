@@ -3,64 +3,68 @@ import { describe, expect, it } from "vite-plus/test";
 import {
   agentModelKey,
   getAgentModelOptions,
-  getAgentContextLimit,
-  selectAgentReasoningEffort,
+  parseHarnessCatalog,
   selectAgentModel,
+  selectAgentReasoningEffort,
 } from "./agentModels";
-import { getProjectReasoningEfforts } from "./projectSettings";
+
+const catalog = parseHarnessCatalog({
+  "claude-code": {
+    default: "sonnet",
+    utility: "haiku",
+    models: [
+      { id: "opus-5-5", label: "Opus 5.5", credentialIds: ["claude-subscription", "anthropic-api-key"], reasoningEffort: { supported: ["low", "high", "max"], default: "high" } },
+      { id: "sonnet", label: "Sonnet", credentialIds: ["anthropic-api-key"], reasoningEffort: { supported: ["low", "high"], default: "high" } },
+      { id: "haiku", label: "Haiku", credentialIds: ["anthropic-api-key"] },
+      { id: "us.anthropic.claude-opus-5", label: "Opus 5 (Bedrock)", credentialIds: ["claude-bedrock"] },
+    ],
+  },
+  codex: {
+    default: "gpt-5.6-terra",
+    models: [
+      { id: "gpt-5.6-terra", label: "GPT-5.6 Terra", credentialIds: ["chatgpt-subscription", "openai-api-key"], reasoningEffort: { supported: ["none", "low", "ultra"], default: "none" } },
+      { id: "deepseek-flash", label: "DeepSeek", credentialIds: ["deepseek-api-key"] },
+    ],
+  },
+  pi: { models: [{ id: "x", credentialIds: ["anthropic-api-key"] }] },
+});
+
+describe("harness model catalog", () => {
+  it("keeps only models that run on an Anthropic or OpenAI API key", () => {
+    expect(catalog["claude-code"].models.map((model) => model.id)).toEqual(["opus-5-5", "sonnet", "haiku"]);
+    expect(catalog.codex.models.map((model) => model.id)).toEqual(["gpt-5.6-terra"]);
+    expect(catalog.codex.models[0]?.reasoningEfforts).toEqual(["none", "low"]);
+    expect(catalog["claude-code"]).toMatchObject({ defaultModel: "sonnet", utilityModel: "haiku" });
+  });
+
+  it("tolerates a malformed catalog", () => {
+    expect(parseHarnessCatalog(null)).toEqual({
+      "claude-code": { defaultModel: undefined, utilityModel: undefined, models: [] },
+      codex: { defaultModel: undefined, utilityModel: undefined, models: [] },
+    });
+  });
+
+  it("lists models only for the harnesses the user has a key for", () => {
+    expect(getAgentModelOptions(catalog, ["codex"]).map((option) => option.key)).toEqual(["codex:gpt-5.6-terra"]);
+  });
+});
 
 describe("agent model selection", () => {
-  const options = getAgentModelOptions({
-    codexModels: ["gpt-5.6-sol"],
-    grokModels: ["grok-4", "grok-code-fast-1", "grok-4.5", "grok-4"],
+  const options = getAgentModelOptions(catalog);
+
+  it("keeps an exact choice and otherwise uses the harness default", () => {
+    expect(agentModelKey(selectAgentModel(options, { provider: "claude-code", modelId: "opus-5-5" })!)).toBe("claude-code:opus-5-5");
+    expect(agentModelKey(selectAgentModel(options, { provider: "claude-code", modelId: "retired" })!)).toBe("claude-code:sonnet");
+    expect(agentModelKey(selectAgentModel(options, { provider: "codex" })!)).toBe("codex:gpt-5.6-terra");
+    expect(agentModelKey(selectAgentModel(options)!)).toBe("claude-code:sonnet");
+    expect(selectAgentModel([], { provider: "codex" })).toBeUndefined();
   });
 
-  it("keeps provider identity when combining account-discovered models", () => {
-    expect(options.map((option) => option.key)).toEqual([
-      "openai-codex:gpt-5.6-sol",
-      "xai:grok-4",
-      "xai:grok-code-fast-1",
-      "xai:grok-4.5",
-    ]);
-  });
-
-  it("selects the requested provider model and defaults Grok to its latest frontier model", () => {
-    expect(selectAgentModel(options, { provider: "xai" })).toEqual({
-      provider: "xai",
-      modelId: "grok-4.5",
-    });
-    expect(agentModelKey(selectAgentModel(options, {
-      provider: "xai",
-      modelId: "grok-4",
-    })!)).toBe("xai:grok-4");
-  });
-
-  it("exposes the reasoning efforts supported by each Grok family", () => {
-    expect(getProjectReasoningEfforts({ provider: "xai", modelId: "grok-4" })).toEqual([]);
-    expect(getProjectReasoningEfforts({ provider: "xai", modelId: "grok-4.5" })).toEqual(["low", "medium", "high"]);
-    expect(getProjectReasoningEfforts({ provider: "xai", modelId: "grok-4.20-0309-non-reasoning" })).toEqual([]);
-    expect(getProjectReasoningEfforts({ provider: "xai", modelId: "grok-3-mini" })).toEqual(["low", "high"]);
-  });
-
-  it("defaults capable Grok models to high reasoning while preserving an explicit choice", () => {
-    const selection = { provider: "xai" as const, modelId: "grok-4.5" };
-    expect(selectAgentReasoningEffort(selection, undefined)).toBe("high");
-    expect(selectAgentReasoningEffort(selection, "medium")).toBe("medium");
-  });
-
-  it("runs a saved Ultra choice at Max, the highest level the API accepts", () => {
-    expect(selectAgentReasoningEffort({ provider: "openai-codex", modelId: "gpt-6-sol" }, "ultra")).toBe("max");
-  });
-
-  it("uses provider-specific context windows", () => {
-    expect(getAgentContextLimit({ provider: "openai-codex", modelId: "gpt-5.6-sol" })).toBe(272_000);
-    expect(getAgentContextLimit({ provider: "openai-codex", modelId: "gpt-5.6-terra" })).toBe(272_000);
-    expect(getAgentContextLimit({ provider: "openai-codex", modelId: "gpt-5.6-luna" })).toBe(272_000);
-    expect(getAgentContextLimit({ provider: "xai", modelId: "grok-4.5" })).toBe(500_000);
-    expect(getAgentContextLimit({ provider: "xai", modelId: "grok-build-latest" })).toBe(500_000);
-    expect(getAgentContextLimit({ provider: "xai", modelId: "grok-4.20-multi-agent-beta" })).toBe(1_000_000);
-    expect(getAgentContextLimit({ provider: "xai", modelId: "grok-4.3" })).toBe(1_000_000);
-    expect(getAgentContextLimit({ provider: "xai", modelId: "grok-build-0.1" })).toBe(256_000);
-    expect(getAgentContextLimit({ provider: "xai", modelId: "grok-4" })).toBe(256_000);
+  it("keeps a supported reasoning effort and otherwise uses the model default", () => {
+    const opus = selectAgentModel(options, { provider: "claude-code", modelId: "opus-5-5" });
+    expect(selectAgentReasoningEffort(opus, "max")).toBe("max");
+    expect(selectAgentReasoningEffort(opus, "medium")).toBe("high");
+    expect(selectAgentReasoningEffort(opus, "ultra")).toBe("max");
+    expect(selectAgentReasoningEffort(selectAgentModel(options, { provider: "claude-code", modelId: "haiku" }), "high")).toBeUndefined();
   });
 });

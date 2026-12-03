@@ -4,9 +4,7 @@ import { CrewError, type CrewPort } from "@autopr/agent";
 import { keepSandboxAwake, Sandboxes } from "@autopr/agent/sandbox";
 import { api } from "@autopr/backend/convex/_generated/api";
 import { MAX_PILOT_WAKE_RETRIES, type PilotWake } from "@autopr/backend/convex/lib/pilot";
-import { getCodexModel } from "@autopr/backend/convex/lib/codexModels";
-import { GROK_FALLBACK_MODELS } from "@autopr/backend/convex/lib/grokModels";
-import type { AgentProvider } from "@autopr/backend/convex/lib/projectSettings";
+import { AGENT_PROVIDERS } from "@autopr/backend/convex/lib/projectSettings";
 import { pilotMessageMetadata } from "@autopr/shared/pilot";
 import { ConvexError } from "convex/values";
 import { Cause, Clock, Effect, Predicate, Schedule } from "effect";
@@ -14,6 +12,7 @@ import type { HttpServerRequest } from "effect/http";
 import { nanoid } from "nanoid";
 
 import { startThreadAgentTurn } from "#/lib/agent-turn-start-server";
+import { harnessCatalog } from "#/lib/harness-catalog-server";
 import { ApiError, failureCause, loadThread, resolveThreadWorkspace, threadSandbox } from "#/lib/api-route-server";
 import { asOwner } from "#/lib/autopilot-server";
 import { crewReportText, crewTranscript, describeCrewThread, formatRoster, reportedTurn } from "#/lib/pilot-report";
@@ -41,9 +40,6 @@ const pilotRequest = () => new Request("https://autopr.invalid/pilot");
 function failureMessage(failure: unknown, fallback: string): string {
   const error = failureCause(failure);
   if (error instanceof ApiError || error instanceof WorkOSError) return error.message;
-  if (Predicate.isTagged(error, "AgentModelUnavailable") && Predicate.hasProperty(error, "cause") && error.cause instanceof Error) {
-    return error.cause.message;
-  }
   const convexError = error instanceof ConvexCallError ? error.cause : error;
   if (convexError instanceof ConvexError && Predicate.hasProperty(convexError.data, "message") && Predicate.isString(convexError.data.message)) {
     return convexError.data.message;
@@ -51,16 +47,16 @@ function failureMessage(failure: unknown, fallback: string): string {
   return fallback;
 }
 
-function resolveCrewModel(model: string | undefined): { agentProvider: AgentProvider; agentModel: string } | undefined | null {
+const resolveCrewModel = Effect.fnUntraced(function* (model: string | undefined) {
   const modelId = model?.trim();
   if (!modelId) return undefined;
-  if (getCodexModel(modelId)) return { agentProvider: "openai-codex", agentModel: modelId };
-  if (GROK_FALLBACK_MODELS.some((candidate) => candidate === modelId)) return { agentProvider: "xai", agentModel: modelId };
-  return null;
-}
+  const catalog = yield* harnessCatalog;
+  const agentProvider = AGENT_PROVIDERS.find((harness) => catalog[harness].models.some((candidate) => candidate.id === modelId));
+  return agentProvider ? { agentProvider, agentModel: modelId } : null;
+});
 
 const sendToThread = (pilot: PilotIdentity, threadId: string, text: string) =>
-  startThreadAgentTurn(pilotRequest(), { projectId: pilot.projectId, threadId }, {
+  startThreadAgentTurn({ projectId: pilot.projectId, threadId }, {
     message: {
       id: nanoid(),
       role: "user",
@@ -117,7 +113,7 @@ const openCrewPullRequest = Effect.fn("pilot.openCrewPullRequest")(function* (
     : `Pushed "${thread.title}". The Git operation status is ${Predicate.isString(status) ? status : "unknown"}.`;
 }, Effect.scoped);
 
-const UNSAVED_DRIVE = " Your Drive changes from this turn could not be saved, so this thread reads your Drive as it was before. Put any new rule it needs in a message to it.";
+const UNSAVED_DRIVE = " Drive changes you make in this turn save when the turn ends, so this thread reads your Drive as it was before them. Put any new rule it needs in a message to it.";
 
 export function makeCrewPort(owner: PilotOwner, pilot: PilotIdentity, saveDrive: Effect.Effect<boolean>): CrewPort {
   const run = <A, E>(
@@ -145,7 +141,7 @@ export function makeCrewPort(owner: PilotOwner, pilot: PilotIdentity, saveDrive:
     })),
 
     start: ({ title, prompt, model }) => run("Could not start the crew thread.", Effect.gen(function* () {
-      const crewModel = resolveCrewModel(model);
+      const crewModel = yield* resolveCrewModel(model);
       if (crewModel === null) {
         return yield* new ApiError({ status: 400, code: "UNKNOWN_MODEL", message: `"${model}" is not a model this workspace can run.` });
       }
@@ -215,9 +211,7 @@ export const runPilotWake = Effect.fn("runPilotWake")(function* (wake: PilotWake
       Effect.map((turn) => ({ ...report, ...turn })),
     ), { concurrency: 4 });
   const messageId = nanoid();
-  const started = yield* Effect.result(startThreadAgentTurn(
-    pilotRequest(),
-    { projectId: pending.pilot.projectId, threadId: wake.pilotThreadId },
+  const started = yield* Effect.result(startThreadAgentTurn({ projectId: pending.pilot.projectId, threadId: wake.pilotThreadId },
     {
       message: {
         id: messageId,

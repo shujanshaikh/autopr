@@ -127,17 +127,6 @@ export default defineSchema({
     .index("by_author_status", ["authorId", "status"])
     .index("by_next_sync", ["nextSyncAt"]),
 
-  codexCredentials: defineTable({
-    authorId: v.string(),
-    vaultObjectId: v.string(),
-    vaultVersionId: v.optional(v.string()),
-    accountId: v.optional(v.string()),
-    email: v.optional(v.string()),
-    expiresAt: v.optional(v.number()),
-    connectedAt: v.number(),
-    updatedAt: v.number(),
-  }).index("by_author", ["authorId"]),
-
   userSettings: defineTable({
     authorId: v.string(),
     demoRecordingExperimentEnabled: v.optional(v.boolean()),
@@ -193,6 +182,16 @@ export default defineSchema({
     worktreeUpdatedAt: v.optional(v.number()),
     worktreeProvisionAttemptId: v.optional(v.string()),
     sandboxId: v.optional(v.string()),
+    harnessEnvHash: v.optional(v.string()),
+    mcpTokenHash: v.optional(v.string()),
+    conversationId: v.optional(v.string()),
+    conversationKey: v.optional(v.string()),
+    harnessPrompt: v.optional(v.object({
+      promptId: v.string(),
+      assistantMessageId: v.string(),
+      runId: v.string(),
+      recoveries: v.optional(v.number()),
+    })),
     sandboxRuntimeStatus: v.optional(sandboxRuntimeStatusValidator),
     sandboxLastActiveAt: v.optional(v.number()),
     sandboxDeletionClaim: v.optional(v.object({
@@ -244,6 +243,7 @@ export default defineSchema({
     crewReportAt: v.optional(v.number()),
   })
     .index("by_thread_id", ["threadId"])
+    .index("by_mcp_token_hash", ["mcpTokenHash"])
     .index("by_parent", ["parentThreadId"])
     .index("by_pilot", ["pilotThreadId"])
     .index("by_project", ["projectId"])

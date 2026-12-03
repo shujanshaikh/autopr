@@ -10,11 +10,6 @@ import {
   DropdownMenuSeparator,
   DropdownMenuTrigger,
 } from "@autopr/ui/components/dropdown-menu";
-import {
-  Tooltip,
-  TooltipContent,
-  TooltipTrigger,
-} from "@autopr/ui/components/tooltip";
 import { useConvexAuth, useMutation, useQuery } from "convex/react";
 import type { FileUIPart } from "ai";
 import {
@@ -23,7 +18,6 @@ import {
   ImagePlus,
   Loader2,
   Plus,
-  Video,
   X,
 } from "lucide-react";
 import { useNavigate, useRouter } from "@tanstack/react-router";
@@ -46,14 +40,12 @@ import {
 import { MobileSidebarTrigger } from "#/components/mobile-sidebar-trigger";
 import { ModelConnectionNotice } from "#/components/model-connection-notice";
 import { SandboxEnvironmentDialog } from "#/components/thread/sandbox-environment-view";
-import type { CodexReasoningEffort } from "@autopr/backend/convex/lib/codexModels";
+import { storedModelSelection, type ReasoningEffort } from "@autopr/backend/convex/lib/projectSettings";
 import {
   agentModelKey,
   selectAgentModel,
   selectAgentReasoningEffort,
 } from "@autopr/backend/convex/lib/agentModels";
-import { getProjectReasoningEfforts } from "@autopr/backend/convex/lib/projectSettings";
-import { defaultBuildingModel } from "@autopr/backend/convex/lib/modelScorecard";
 import { useGithubBranches } from "#/lib/github-branches";
 import { useModelProviders } from "#/lib/model-providers";
 import { buildThreadStartNavigation, writeThreadPromptHandoff } from "#/lib/thread-start-navigation";
@@ -96,7 +88,6 @@ function ProjectOverviewPage() {
   const { projects, project } = useProjectRecord(projectId, isAuthenticated);
   const { addRepository } = useRepositoryDraft();
   const deleteProject = useDeleteProject();
-  const userSettings = useQuery(api.userSettings.get, isAuthenticated ? {} : "skip");
   const modelProviders = useModelProviders(isAuthenticated);
   const { modelOptions } = modelProviders;
   const createThread = useMutation(api.threads.create);
@@ -106,20 +97,15 @@ function ProjectOverviewPage() {
   const [error, setError] = useState<string | undefined>();
   const [selectedBranchChoice, setSelectedBranch] = useState<string>();
   const [selectedModelChoice, setSelectedModelChoice] = useState<string | undefined>();
-  const demoRecordingExperimentEnabled = Boolean(userSettings?.demoRecordingExperimentEnabled);
   const {
     selectedModel,
     setSelectedReasoningEffortChoice,
-    setDemoEnabled,
     selectedReasoningEfforts,
     selectedReasoningEffort,
-    effectiveDemoEnabled,
   } = useProjectModelSelection({
     project,
-    isAuthenticated,
     modelOptions,
     selectedModelChoice,
-    demoRecordingExperimentEnabled,
   });
   const [promptValue, setPromptValue] = useState("");
   const { prompt: handedOffPrompt } = Route.useSearch();
@@ -175,7 +161,6 @@ function ProjectOverviewPage() {
       const threadId = await createThread({
         projectId,
         title: DEFAULT_THREAD_TITLE,
-        demoEnabled: effectiveDemoEnabled,
         baseBranch: selectedBranch,
         agentProvider: selectedModel?.provider,
         agentModel: selectedModel?.modelId,
@@ -203,7 +188,6 @@ function ProjectOverviewPage() {
   }, [
     clearPromptImages,
     createThread,
-    effectiveDemoEnabled,
     navigate,
     project,
     projectId,
@@ -244,8 +228,7 @@ function ProjectOverviewPage() {
           <>
             <SandboxEnvironmentDialog projectId={projectId} repoFullName={project.repoFullName} />
             <ProjectAgentSettings projectId={projectId} repoFullName={project.repoFullName}
-              settings={project.agentSettings} models={modelOptions}
-              demoAvailable={Boolean(userSettings?.demoRecordingExperimentEnabled)} />
+              settings={project.agentSettings} models={modelOptions} />
           </>
         )}
         toolbar={(
@@ -326,9 +309,6 @@ function ProjectOverviewPage() {
                 value: selectedReasoningEffort,
                 onValueChange: setSelectedReasoningEffortChoice,
               }}
-              demoAvailable={demoRecordingExperimentEnabled}
-              demoEnabled={effectiveDemoEnabled}
-              onDemoToggle={() => setDemoEnabled(!effectiveDemoEnabled)}
               onAddPhotos={() => promptImageInputRef.current?.click()}
               onQuickAction={(action) => {
                 setPromptValue(action);
@@ -360,39 +340,29 @@ type OverviewProject = ReturnType<typeof useProjectRecord>["project"];
 
 function useProjectModelSelection({
   project,
-  isAuthenticated,
   modelOptions,
   selectedModelChoice,
-  demoRecordingExperimentEnabled,
 }: {
   project: OverviewProject;
-  isAuthenticated: boolean;
   modelOptions: ReturnType<typeof useModelProviders>["modelOptions"];
   selectedModelChoice: string | undefined;
-  demoRecordingExperimentEnabled: boolean;
 }) {
-  const scorecards = useQuery(api.agentMetrics.scorecards, isAuthenticated && project?.agentSettings?.autoModel ? {} : "skip");
-  const projectDefaultModel = defaultBuildingModel(project?.agentSettings, scorecards?.builder.recommended);
+  const projectDefaultModel = storedModelSelection(project?.agentSettings?.model);
   const selectedModel = useMemo(() => {
     const requested = modelOptions.find((option) => option.key === selectedModelChoice);
     return selectAgentModel(modelOptions, requested ?? projectDefaultModel);
   }, [modelOptions, selectedModelChoice, projectDefaultModel]);
-  const [selectedReasoningEffortChoice, setSelectedReasoningEffortChoice] = useState<CodexReasoningEffort>();
-  const [demoEnabled, setDemoEnabled] = useState<boolean>();
-  const selectedReasoningEfforts = useMemo(() => getProjectReasoningEfforts(selectedModel), [selectedModel]);
-  const projectModel = project?.agentSettings?.model;
-  const inheritedReasoning = projectModel && selectedModel && agentModelKey(projectModel) === agentModelKey(selectedModel)
-    ? projectModel.reasoningEffort : undefined;
+  const [selectedReasoningEffortChoice, setSelectedReasoningEffortChoice] = useState<ReasoningEffort>();
+  const selectedReasoningEfforts = selectedModel?.reasoningEfforts ?? [];
+  const inheritedReasoning = projectDefaultModel && selectedModel && agentModelKey(projectDefaultModel) === agentModelKey(selectedModel)
+    ? projectDefaultModel.reasoningEffort : undefined;
   const selectedReasoningEffort = selectAgentReasoningEffort(selectedModel, selectedReasoningEffortChoice ?? inheritedReasoning);
-  const effectiveDemoEnabled = demoRecordingExperimentEnabled && (demoEnabled ?? project?.agentSettings?.demoEnabled ?? false);
 
   return {
     selectedModel,
     setSelectedReasoningEffortChoice,
-    setDemoEnabled,
     selectedReasoningEfforts,
     selectedReasoningEffort,
-    effectiveDemoEnabled,
   };
 }
 
@@ -664,9 +634,6 @@ function ComposerControls({
   selectedModel,
   onModelChange,
   reasoning,
-  demoAvailable,
-  demoEnabled,
-  onDemoToggle,
   onAddPhotos,
   onQuickAction,
 }: {
@@ -676,9 +643,6 @@ function ComposerControls({
   selectedModel: ReturnType<typeof selectAgentModel>;
   onModelChange: (value: string) => void;
   reasoning: ComponentProps<typeof AgentModelPicker>["reasoning"];
-  demoAvailable: boolean;
-  demoEnabled: boolean;
-  onDemoToggle: () => void;
   onAddPhotos: () => void;
   onQuickAction: (action: string) => void;
 }) {
@@ -721,34 +685,6 @@ function ComposerControls({
           disabled={disabled || models.length === 0}
           reasoning={reasoning}
         />
-        {demoAvailable ? (
-          <Tooltip>
-            <TooltipTrigger
-              render={
-                <button
-                  type="button"
-                  role="switch"
-                  aria-checked={demoEnabled}
-                  onClick={onDemoToggle}
-                  disabled={disabled}
-                  className={`inline-flex h-7 shrink-0 items-center gap-1 rounded-[var(--radius-pill)] px-1.5 text-xs font-medium transition-colors disabled:cursor-not-allowed disabled:opacity-40 ${
-                    demoEnabled
-                      ? "text-primary hover:text-primary"
-                      : "text-muted-foreground hover:text-foreground"
-                  }`}
-                >
-                  <Video className="size-3.5" aria-hidden="true" />
-                  <span>Demo</span>
-                </button>
-              }
-            />
-            <TooltipContent side="top" align="start" className="max-w-64 rounded-[var(--radius-md)]">
-              {demoEnabled
-                ? "Experimental: new threads will record a sandbox browser demo and may fail."
-                : "Allow the agent to record an experimental sandbox browser demo for new threads."}
-            </TooltipContent>
-          </Tooltip>
-        ) : null}
       </div>
       <button
         type="submit"

@@ -1,13 +1,14 @@
 import "@tanstack/react-start/server-only";
 
 import { api } from "@autopr/backend/convex/_generated/api";
-import { runs, type AnyRetrieveRunResult } from "@trigger.dev/sdk";
+import { idempotencyKeys, runs, tasks, type AnyRetrieveRunResult } from "@trigger.dev/sdk";
+import { MAX_HARNESS_RECOVERIES } from "@autopr/backend/convex/lib/agentRun";
 import { Clock, Context, Effect, Layer, Option, Predicate, Schedule, Schema } from "effect";
 
 import { triggerAutopilotAfterRun } from "#/lib/autopilot-trigger";
 import { triggerPilotWake } from "#/lib/pilot-trigger";
 import { ConvexServer } from "#/lib/convex-server";
-import { AGENT_TASK_ID, agentRunTags } from "#/lib/trigger-agent-contract";
+import { AGENT_IDEMPOTENCY_KEY_TTL, AGENT_TASK_ID, agentRunTags } from "#/lib/trigger-agent-contract";
 
 export type TriggerAgentRun = AnyRetrieveRunResult;
 
@@ -68,12 +69,50 @@ export const lookupTriggerAgentRun = Effect.fn("lookupTriggerAgentRun")(function
   return { status: "found", run: run.value } satisfies TriggerAgentRunLookup;
 });
 
+const RecoverableRun = Schema.Struct({
+  options: Schema.Struct({ threadId: Schema.String, assistantMessageId: Schema.String, projectId: Schema.String }),
+});
+
+const recoverHarnessTurn = Effect.fn("recoverHarnessTurn")(function* (threadId: string, runId: string, run: TriggerAgentRun) {
+  const convex = yield* ConvexServer;
+  const thread = yield* convex.query(api.threads.get, { threadId });
+  const prompt = thread?.harnessPrompt;
+  if (!prompt || prompt.runId !== runId || (prompt.recoveries ?? 0) >= MAX_HARNESS_RECOVERIES) return false;
+  const payload: unknown = run.payload;
+  const recoverable = Schema.decodeUnknownOption(RecoverableRun)(payload);
+  if (Option.isNone(recoverable) || !Predicate.isObject(payload)) return false;
+  const { options } = recoverable.value;
+  if (options.threadId !== threadId || options.assistantMessageId !== prompt.assistantMessageId) return false;
+  const next = yield* triggerCall(async () => tasks.trigger(AGENT_TASK_ID, {
+    ...payload,
+    resume: { promptId: prompt.promptId, ...(thread.conversationId ? { conversationId: thread.conversationId } : {}) },
+  }, {
+    idempotencyKey: await idempotencyKeys.create(["agent-recovery", runId], { scope: "global" }),
+    idempotencyKeyTTL: AGENT_IDEMPOTENCY_KEY_TTL,
+    tags: agentRunTags({ projectId: options.projectId, threadId }),
+    metadata: { projectId: options.projectId, threadId, assistantMessageId: options.assistantMessageId },
+  }));
+  const moved = yield* convex.mutation(api.threads.recoverHarnessRun, { threadId, fromRunId: runId, toRunId: next.id });
+  if (!moved) {
+    yield* TriggerRuns.use((triggerRuns) => triggerRuns.cancel(next.id)).pipe(Effect.ignore);
+    return false;
+  }
+  yield* Effect.logInfo("Started a worker to recover a turn whose worker died").pipe(Effect.annotateLogs({ from: runId, to: next.id }));
+  return true;
+});
+
 export const reconcileThreadWithTriggerRun = Effect.fn("reconcileThreadWithTriggerRun")(function* (
   threadId: string,
   runId: string,
   run: TriggerAgentRun | null,
+  options: { readonly recover: boolean } = { recover: true },
 ) {
   const convex = yield* ConvexServer;
+  if (options.recover && run?.isFailed && !run.isCancelled && (yield* recoverHarnessTurn(threadId, runId, run).pipe(
+    Effect.catch((error) => Effect.as(Effect.logError("Could not recover the turn of a worker that died", error), false)),
+  ))) {
+    return;
+  }
   const assistantMessageId = run?.metadata?.assistantMessageId;
   const followUp =
     run?.isFailed && !run.isCancelled

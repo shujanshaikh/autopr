@@ -6,11 +6,9 @@ import { action, internalMutation, internalQuery, mutation, query, type Mutation
 import {
   hashAgentPersistenceToken,
   requireAgentPersistenceGrant,
-  requireAgentSessionPersistenceGrant,
 } from "./lib/agentPersistence";
-import { projectBuildingModel } from "./lib/agentMetrics";
 import { completedCiOutcome } from "./lib/modelScorecard";
-import { boundedRunIssue, endRun, machineThread, markThreadSandboxStarted, runIssueValidator, type RunIssue } from "./lib/agentRun";
+import { boundedRunIssue, endRun, machineThread, markThreadSandboxStarted, MAX_HARNESS_RECOVERIES, runIssueValidator, type RunIssue } from "./lib/agentRun";
 import {
   findOwnedProject,
   findOwnedThread,
@@ -46,13 +44,14 @@ import {
   githubPullRequestLocalBranch,
   isThreadCompatibleWithGithubPullRequest,
 } from "./lib/githubPullRequest";
-import { replaceLegacyUltra } from "./lib/codexModels";
 import {
-  agentProviderValidator,
   DEFAULT_PROJECT_SETTINGS,
-  getProjectReasoningEfforts,
+  harnessValidator,
   isValidModelId,
-  reasoningEffortValidator,
+  requestedReasoningEffortValidator,
+  storedAgentProvider,
+  storedModelSelection,
+  storedReasoningEffort,
 } from "./lib/projectSettings";
 import {
   DEFAULT_THREAD_TITLE,
@@ -65,11 +64,9 @@ import {
   threadMachineTarget,
   THREAD_MACHINE_DELETION_LEASE_MS,
 } from "./lib/threadMachine";
-import { getUserSettingsForAuthor, projectDemoDefault, requireDemoAllowed } from "./lib/userSettings";
 
 type AutopilotFollowUp = ReturnType<typeof autopilotFollowUp>;
 
-const MAX_AGENT_SESSION_PERSISTENCE_GRANTS = 16;
 const MAX_THREAD_TITLE_LENGTH = 200;
 const WORKTREE_PROVISION_LEASE_MS = 10 * 60_000;
 
@@ -77,11 +74,10 @@ export const create = mutation({
   args: {
     projectId: v.string(),
     title: v.optional(v.string()),
-    demoEnabled: v.optional(v.boolean()),
     baseBranch: v.optional(v.string()),
-    agentProvider: v.optional(agentProviderValidator),
+    agentProvider: v.optional(harnessValidator),
     agentModel: v.optional(v.string()),
-    agentReasoningEffort: v.optional(reasoningEffortValidator),
+    agentReasoningEffort: v.optional(requestedReasoningEffortValidator),
   },
   handler: async (ctx, args) => {
     const authorId = await requireUserId(ctx);
@@ -137,7 +133,6 @@ export const createSideThread = mutation({
       createdAt: now,
       updatedAt: now,
       isLive: false,
-      demoEnabled: false,
       parentThreadId: parent.threadId,
     });
 
@@ -228,9 +223,7 @@ export const createFromGithubPullRequest = mutation({
     if (existing) return { threadId: existing.threadId, reused: true };
 
     const agentSettings = project.agentSettings ?? DEFAULT_PROJECT_SETTINGS;
-    const userSettings = await getUserSettingsForAuthor(ctx, authorId);
-    const projectModel = await projectBuildingModel(ctx, authorId, agentSettings);
-    const usesProjectModel = projectModel?.provider === agentSettings.model?.provider && projectModel?.modelId === agentSettings.model?.modelId;
+    const projectModel = storedModelSelection(agentSettings.model);
 
     const now = Date.now();
     const threadId = crypto.randomUUID();
@@ -245,8 +238,7 @@ export const createFromGithubPullRequest = mutation({
       agentSettings,
       agentProvider: projectModel?.provider,
       agentModel: projectModel?.modelId,
-      agentReasoningEffort: usesProjectModel ? agentSettings.model?.reasoningEffort : undefined,
-      demoEnabled: projectDemoDefault(agentSettings, userSettings),
+      agentReasoningEffort: projectModel?.reasoningEffort,
       workspaceMode: "worktree",
       baseBranch: args.pullRequest.base.branch,
       featureBranch: githubPullRequestLocalBranch(args.pullRequest.number, args.pullRequest.head.sha),
@@ -384,7 +376,13 @@ export const reserveWorktreeInternal = internalMutation({
 });
 
 export const recordThreadMachineInternal = internalMutation({
-  args: { authorId: v.string(), threadId: v.string(), attemptId: v.string(), sandboxId: v.string() },
+  args: {
+    authorId: v.string(),
+    threadId: v.string(),
+    attemptId: v.string(),
+    sandboxId: v.string(),
+    harnessEnvHash: v.optional(v.string()),
+  },
   returns: v.boolean(),
   handler: async (ctx, args) => {
     const thread = await requireOwnedThread(ctx, args.threadId, args.authorId);
@@ -393,11 +391,25 @@ export const recordThreadMachineInternal = internalMutation({
     const now = Date.now();
     await ctx.db.patch(thread._id, {
       sandboxId: args.sandboxId,
+      harnessEnvHash: args.harnessEnvHash,
+      mcpTokenHash: undefined,
+      conversationId: undefined,
+      conversationKey: undefined,
       worktreeUpdatedAt: now,
       sandboxRuntimeStatus: "started",
       sandboxLastActiveAt: now,
     });
     return true;
+  },
+});
+
+export const recordHarnessEnv = mutation({
+  args: { threadId: v.string(), sandboxId: v.string(), harnessEnvHash: v.string() },
+  returns: v.null(),
+  handler: async (ctx, args) => {
+    const thread = await requireOwnedThread(ctx, args.threadId);
+    if (thread.sandboxId === args.sandboxId) await ctx.db.patch(thread._id, { harnessEnvHash: args.harnessEnvHash });
+    return null;
   },
 });
 
@@ -484,6 +496,10 @@ async function forgetThreadMachine(ctx: MutationCtx, thread: Doc<"threads">) {
   const now = Date.now();
   await ctx.db.patch(thread._id, {
     sandboxId: undefined,
+    harnessEnvHash: undefined,
+    mcpTokenHash: undefined,
+    conversationId: undefined,
+    conversationKey: undefined,
     sandboxDeletionClaim: undefined,
     sandboxRuntimeStatus: undefined,
     sandboxLastActiveAt: undefined,
@@ -861,7 +877,7 @@ export const setSettlement = mutation({
 export const setAgentModelSelection = mutation({
   args: {
     threadId: v.string(),
-    provider: agentProviderValidator,
+    provider: harnessValidator,
     model: v.string(),
   },
   returns: v.null(),
@@ -876,8 +892,9 @@ export const setAgentModelSelection = mutation({
     await ctx.db.patch(thread._id, {
       agentProvider: args.provider,
       agentModel: model,
-      agentReasoningEffort: getProjectReasoningEfforts({ provider: args.provider, modelId: model })
-        .find((effort) => effort === replaceLegacyUltra(thread.agentReasoningEffort)),
+      agentReasoningEffort: storedAgentProvider(thread.agentProvider) === args.provider && thread.agentModel === model
+        ? storedReasoningEffort(thread.agentReasoningEffort)
+        : undefined,
     });
     return null;
   },
@@ -890,47 +907,6 @@ export const get = query({
   handler: async (ctx, args) => {
     const identity = await ctx.auth.getUserIdentity();
     return identity ? await findOwnedThread(ctx, args.threadId, identity.subject) : null;
-  },
-});
-
-export const addAgentSessionPersistenceGrant = mutation({
-  args: {
-    threadId: v.string(),
-    tokenHash: v.string(),
-  },
-  handler: async (ctx, args) => {
-    const thread = await requireOwnedThread(ctx, args.threadId);
-
-    const tokenHashes = [
-      ...(thread.agentSessionPersistenceTokenHashes ?? []).filter(
-        (tokenHash) => tokenHash !== args.tokenHash,
-      ),
-      args.tokenHash,
-    ].slice(-MAX_AGENT_SESSION_PERSISTENCE_GRANTS);
-
-    await ctx.db.patch(thread._id, {
-      agentSessionPersistenceTokenHashes: tokenHashes,
-      updatedAt: Date.now(),
-    });
-
-    return null;
-  },
-});
-
-export const markAgentSessionCreated = mutation({
-  args: {
-    threadId: v.string(),
-  },
-  handler: async (ctx, args) => {
-    const thread = await requireOwnedThread(ctx, args.threadId);
-
-    const now = Date.now();
-    await ctx.db.patch(thread._id, {
-      triggerSessionCreatedAt: thread.triggerSessionCreatedAt ?? now,
-      updatedAt: now,
-    });
-
-    return null;
   },
 });
 
@@ -954,63 +930,14 @@ export const reserveThreadSandbox = mutation({
   },
 });
 
-export const markAgentSessionTurnStartedInternal = internalMutation({
-  args: {
-    threadId: v.string(),
-    tokenHash: v.string(),
-    runId: v.string(),
-    sandboxId: v.optional(v.string()),
-  },
-  handler: async (ctx, args) => {
-    const { thread } = await requireAgentSessionPersistenceGrant(ctx, args);
-    await requireCurrentThreadSandbox(ctx, thread, args.sandboxId);
-    const now = Date.now();
-
-    await ctx.db.patch(thread._id, {
-      currentRunId: args.runId,
-      currentRunTransport: "session",
-      isLive: true,
-      ...(thread.sandboxId ? { sandboxLastActiveAt: now } : {}),
-      snoozedUntil: undefined,
-      settledOverride: undefined,
-      settledAt: undefined,
-      triggerSessionCreatedAt: thread.triggerSessionCreatedAt ?? now,
-      agentRunIssue: undefined,
-      workflowIssue: undefined,
-      updatedAt: now,
-    });
-
-    return null;
-  },
-});
-
-export const markAgentSessionTurnStartedFromAgent = action({
-  args: {
-    threadId: v.string(),
-    persistenceToken: v.string(),
-    runId: v.string(),
-    sandboxId: v.optional(v.string()),
-  },
-  handler: async (ctx, args): Promise<null> => {
-    return await ctx.runMutation(internal.threads.markAgentSessionTurnStartedInternal, {
-      threadId: args.threadId,
-      tokenHash: await hashAgentPersistenceToken(args.persistenceToken),
-      runId: args.runId,
-      sandboxId: args.sandboxId,
-    });
-  },
-});
-
 export const markSandboxAwakeFromAgentInternal = internalMutation({
   args: {
     threadId: v.string(),
     tokenHash: v.string(),
-    assistantMessageId: v.optional(v.string()),
+    assistantMessageId: v.string(),
   },
   handler: async (ctx, args) => {
-    const { thread } = args.assistantMessageId
-      ? await requireAgentPersistenceGrant(ctx, { ...args, assistantMessageId: args.assistantMessageId })
-      : await requireAgentSessionPersistenceGrant(ctx, args);
+    const { thread } = await requireAgentPersistenceGrant(ctx, args);
     await markThreadSandboxStarted(ctx, thread, Date.now());
     return null;
   },
@@ -1020,7 +947,7 @@ export const markSandboxAwakeFromAgent = action({
   args: {
     threadId: v.string(),
     persistenceToken: v.string(),
-    assistantMessageId: v.optional(v.string()),
+    assistantMessageId: v.string(),
   },
   handler: async (ctx, args): Promise<null> => {
     return await ctx.runMutation(internal.threads.markSandboxAwakeFromAgentInternal, {
@@ -1059,7 +986,6 @@ async function setTaskRunStarted(
   await ctx.db.patch(thread._id, {
     ...(ownReservation ? { runReservation: undefined } : {}),
     currentRunId: runId,
-    currentRunTransport: "task",
     isLive: true,
     ...(thread.sandboxId && !thread.sandboxDeletionClaim ? { sandboxLastActiveAt: now } : {}),
     snoozedUntil: undefined,
@@ -1096,6 +1022,145 @@ export const markTaskTurnStartedInternal = internalMutation({
     const { thread } = await requireAgentPersistenceGrant(ctx, args);
     await requireCurrentThreadSandbox(ctx, thread, args.sandboxId);
     return await setTaskRunStarted(ctx, thread, args);
+  },
+});
+
+export const registerMcpTokenFromAgentInternal = internalMutation({
+  args: { threadId: v.string(), assistantMessageId: v.string(), tokenHash: v.string(), mcpTokenHash: v.string() },
+  returns: v.null(),
+  handler: async (ctx, args) => {
+    const { thread } = await requireAgentPersistenceGrant(ctx, args);
+    const machine = await machineThread(ctx, thread);
+    if (machine.mcpTokenHash !== args.mcpTokenHash) await ctx.db.patch(machine._id, { mcpTokenHash: args.mcpTokenHash });
+    return null;
+  },
+});
+
+export const registerMcpTokenFromAgent = action({
+  args: { threadId: v.string(), assistantMessageId: v.string(), persistenceToken: v.string(), mcpTokenHash: v.string() },
+  returns: v.null(),
+  handler: async (ctx, args): Promise<null> => {
+    const { persistenceToken, ...registration } = args;
+    return await ctx.runMutation(internal.threads.registerMcpTokenFromAgentInternal, {
+      ...registration,
+      tokenHash: await hashAgentPersistenceToken(persistenceToken),
+    });
+  },
+});
+
+export const mcpThread = query({
+  args: { tokenHash: v.string() },
+  handler: async (ctx, args) => {
+    const thread = await ctx.db.query("threads").withIndex("by_mcp_token_hash", (q) => q.eq("mcpTokenHash", args.tokenHash)).first();
+    if (!thread?.sandboxId || !thread.worktreePath || thread.sandboxDeletionClaim) return null;
+    return {
+      threadId: thread.threadId,
+      projectId: thread.projectId,
+      authorId: thread.authorId,
+      title: thread.title,
+      sandboxId: thread.sandboxId,
+      worktreePath: thread.worktreePath,
+      ...(thread.agentProvider ? { agentProvider: thread.agentProvider } : {}),
+      ...(thread.agentModel ? { agentModel: thread.agentModel } : {}),
+      pilot: Boolean(thread.pilot),
+      subAgentsEnabled: thread.agentSettings?.subAgentsEnabled ?? true,
+      ...(thread.pilot?.organizationId ? { organizationId: thread.pilot.organizationId } : {}),
+    };
+  },
+});
+
+export const recordHarnessPromptFromAgentInternal = internalMutation({
+  args: {
+    threadId: v.string(),
+    assistantMessageId: v.string(),
+    tokenHash: v.string(),
+    runId: v.string(),
+    promptId: v.string(),
+    conversationId: v.string(),
+    conversationKey: v.string(),
+  },
+  returns: v.null(),
+  handler: async (ctx, args) => {
+    const { thread } = await requireAgentPersistenceGrant(ctx, args);
+    if (thread.currentRunId && thread.currentRunId !== args.runId) return null;
+    await ctx.db.patch(thread._id, {
+      conversationId: args.conversationId,
+      conversationKey: args.conversationKey,
+      harnessPrompt: { promptId: args.promptId, assistantMessageId: args.assistantMessageId, runId: args.runId },
+    });
+    return null;
+  },
+});
+
+export const recordHarnessPromptFromAgent = action({
+  args: {
+    threadId: v.string(),
+    assistantMessageId: v.string(),
+    persistenceToken: v.string(),
+    runId: v.string(),
+    promptId: v.string(),
+    conversationId: v.string(),
+    conversationKey: v.string(),
+  },
+  returns: v.null(),
+  handler: async (ctx, args): Promise<null> => {
+    const { persistenceToken, ...prompt } = args;
+    return await ctx.runMutation(internal.threads.recordHarnessPromptFromAgentInternal, {
+      ...prompt,
+      tokenHash: await hashAgentPersistenceToken(persistenceToken),
+    });
+  },
+});
+
+async function handOverHarnessRun(
+  ctx: MutationCtx,
+  thread: Doc<"threads">,
+  args: { fromRunId: string; toRunId: string; recovery: boolean },
+) {
+  if (thread.lastFinishedRunId === args.toRunId) return true;
+  const prompt = thread.harnessPrompt;
+  const runs = new Set([args.fromRunId, args.toRunId]);
+  if (!prompt || !runs.has(prompt.runId) || (thread.currentRunId && !runs.has(thread.currentRunId))) return false;
+  const recoveries = (prompt.recoveries ?? 0) + (args.recovery && prompt.runId === args.fromRunId ? 1 : 0);
+  if (recoveries > MAX_HARNESS_RECOVERIES) return false;
+  await ctx.db.patch(thread._id, {
+    currentRunId: args.toRunId,
+    isLive: true,
+    harnessPrompt: { ...prompt, runId: args.toRunId, recoveries },
+    updatedAt: Date.now(),
+  });
+  return true;
+}
+
+const handOverArgs = { fromRunId: v.string(), toRunId: v.string(), recovery: v.boolean() };
+
+export const handOverRunFromAgentInternal = internalMutation({
+  args: { threadId: v.string(), assistantMessageId: v.string(), tokenHash: v.string(), ...handOverArgs },
+  returns: v.boolean(),
+  handler: async (ctx, args) => {
+    const { thread } = await requireAgentPersistenceGrant(ctx, args);
+    return await handOverHarnessRun(ctx, thread, args);
+  },
+});
+
+export const handOverRunFromAgent = action({
+  args: { threadId: v.string(), assistantMessageId: v.string(), persistenceToken: v.string(), ...handOverArgs },
+  returns: v.boolean(),
+  handler: async (ctx, args): Promise<boolean> => {
+    const { persistenceToken, ...handover } = args;
+    return await ctx.runMutation(internal.threads.handOverRunFromAgentInternal, {
+      ...handover,
+      tokenHash: await hashAgentPersistenceToken(persistenceToken),
+    });
+  },
+});
+
+export const recoverHarnessRun = mutation({
+  args: { threadId: v.string(), fromRunId: v.string(), toRunId: v.string() },
+  returns: v.boolean(),
+  handler: async (ctx, args) => {
+    const thread = await requireOwnedThread(ctx, args.threadId);
+    return await handOverHarnessRun(ctx, thread, { ...args, recovery: true });
   },
 });
 
@@ -1158,7 +1223,9 @@ export const recordAgentRunIssueFromAgentInternal = internalMutation({
     const result = await applyRunIssue(ctx, thread, args.issue, {
       replaceSameRun: true,
     });
-    await ctx.db.patch(assistant._id, { agentPersistenceTokenHash: undefined });
+    if (!thread.currentRunId || thread.currentRunId === args.issue.runId) {
+      await ctx.db.patch(assistant._id, { agentPersistenceTokenHash: undefined });
+    }
     return result;
   },
 });
@@ -1251,7 +1318,9 @@ export const markRunFinishedFromAgentInternal = internalMutation({
       outcome: args.outcome,
       assistantMessageId: args.assistantMessageId,
     });
-    await ctx.db.patch(assistant._id, { agentPersistenceTokenHash: undefined });
+    if (!thread.currentRunId || thread.currentRunId === args.runId) {
+      await ctx.db.patch(assistant._id, { agentPersistenceTokenHash: undefined });
+    }
     return result;
   },
 });
@@ -1272,25 +1341,6 @@ export const markRunFinishedFromAgent = action({
       runId: args.runId,
       outcome: args.outcome,
     });
-  },
-});
-
-export const setDemoEnabled = mutation({
-  args: {
-    threadId: v.string(),
-    demoEnabled: v.boolean(),
-  },
-  handler: async (ctx, args) => {
-    const thread = await requireOwnedThread(ctx, args.threadId);
-
-    if (args.demoEnabled) await requireDemoAllowed(ctx, thread.authorId);
-
-    await ctx.db.patch(thread._id, {
-      demoEnabled: args.demoEnabled,
-      updatedAt: Date.now(),
-    });
-
-    return null;
   },
 });
 

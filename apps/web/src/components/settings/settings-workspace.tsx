@@ -10,10 +10,9 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@
 import { Switch } from "@autopr/ui/components/switch";
 import { cn } from "@autopr/ui/lib/utils";
 import { useAuth } from "@workos/authkit-tanstack-react-start/client";
-import { useMutation, useQuery } from "convex/react";
+import { useQuery } from "convex/react";
 import {
   ArrowLeft,
-  FlaskConical,
   HardDrive,
   FolderGit2,
   LogOut,
@@ -27,12 +26,9 @@ import { useTheme } from "next-themes";
 import { useState, type ComponentProps, type ReactNode } from "react";
 
 import { WorkOSUserButton } from "#/components/auth/workos-user-button";
-import { CodexConnectPanel } from "#/components/dashboard/codex-connect-panel";
-import { GrokConnectPanel } from "#/components/dashboard/grok-connect-panel";
 import { OpenAILogo } from "#/components/icons/openai-logo";
 import { SettingsGithub } from "#/components/settings/settings-github";
 import { SettingsRow, SettingsSection } from "#/components/settings/settings-section";
-import { useCodexStatus, useGrokStatus } from "#/lib/model-providers";
 import { PALETTES, setPalette, usePalette } from "#/lib/palette";
 import { SIDEBAR_PAGE_DISPLAY } from "#/lib/sidebar-pages";
 import { useUserPreferences } from "#/lib/user-preferences";
@@ -46,11 +42,11 @@ import {
 
 import { SettingsBilling } from "./settings-billing";
 import { SettingsDrive } from "./settings-drive";
-import { SettingsLabs } from "./settings-labs";
+import { SettingsHarnessKeys } from "./settings-harness-keys";
 import { SettingsProjects } from "./settings-projects";
 import { SettingsStats } from "./settings-stats";
 
-export type SettingsTab = "general" | "models" | "drive" | "labs" | "projects" | "billing";
+export type SettingsTab = "general" | "models" | "drive" | "projects" | "billing";
 
 export const DEFAULT_SETTINGS_TAB: SettingsTab = "general";
 
@@ -76,8 +72,8 @@ const SETTINGS_TABS = [
     id: "models",
     label: "Models",
     group: "Agents",
-    description: "Connect the model providers Autopr can use.",
-    keywords: "chatgpt codex openai grok xai provider",
+    description: "Add the API keys Claude Code and Codex run on.",
+    keywords: "claude code codex anthropic openai api key harness model provider",
     icon: OpenAILogo,
   },
   {
@@ -87,14 +83,6 @@ const SETTINGS_TABS = [
     description: "Instructions, skills, and files every thread in a scope can use, outside Git.",
     keywords: "drive storage files skills instructions agents.md upload history",
     icon: HardDrive,
-  },
-  {
-    id: "labs",
-    label: "Labs",
-    group: "Agents",
-    description: "Try experimental features before they ship.",
-    keywords: "experiments demo recording",
-    icon: FlaskConical,
   },
   {
     id: "projects",
@@ -519,7 +507,6 @@ function SettingsPanel({ activeTab }: { activeTab: SettingsTab }) {
   if (activeTab === "projects") return <ProjectSettings />;
   if (activeTab === "models") return <ModelSettings />;
   if (activeTab === "drive") return <SettingsDrive />;
-  if (activeTab === "labs") return <LabsSettings />;
   return <BillingSettings />;
 }
 
@@ -535,54 +522,7 @@ function ProjectSettings() {
 }
 
 function ModelSettings() {
-  const codexStatusQuery = useCodexStatus(true);
-  const grokStatusQuery = useGrokStatus(true);
-  return (
-    <section aria-label="Model providers" className="flex flex-col gap-4">
-      <div className="overflow-hidden rounded-lg border border-border/70 bg-card/40">
-        <CodexConnectPanel
-          status={codexStatusQuery.data}
-          onStatusChange={() => void codexStatusQuery.refetch()}
-        />
-      </div>
-      <div className="overflow-hidden rounded-lg border border-border/70 bg-card/40">
-        <GrokConnectPanel
-          status={grokStatusQuery.data}
-          onStatusChange={() => void grokStatusQuery.refetch()}
-        />
-      </div>
-    </section>
-  );
-}
-
-function LabsSettings() {
-  const userSettings = useQuery(api.userSettings.get, {});
-  const setDemoRecordingExperimentEnabled = useMutation(api.userSettings.setDemoRecordingExperimentEnabled);
-  const [saving, setSaving] = useState(false);
-  const [error, setError] = useState<string>();
-
-  const updateDemoRecordingExperimentEnabled = async (enabled: boolean) => {
-    setSaving(true);
-    setError(undefined);
-    try {
-      await setDemoRecordingExperimentEnabled({ enabled });
-    } catch (err) {
-      setError(err instanceof Error ? err.message : "Could not update settings.");
-    } finally {
-      setSaving(false);
-    }
-  };
-
-  return (
-    <section aria-label="Labs settings">
-      <SettingsLabs
-        userSettings={userSettings}
-        saving={saving}
-        error={error}
-        onDemoRecordingExperimentEnabledChange={updateDemoRecordingExperimentEnabled}
-      />
-    </section>
-  );
+  return <SettingsHarnessKeys />;
 }
 
 function BillingSettings() {

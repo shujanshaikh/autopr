@@ -1,28 +1,77 @@
+import { getAgentModelOptions, parseHarnessCatalog } from "@autopr/backend/convex/lib/agentModels";
 import { describe, expect, it } from "vite-plus/test";
 import { resolveAgentDefaults } from "./agentDefaults";
 
-describe("mobile project defaults", () => {
-  it("inherits the project model and reasoning after project data loads", () => {
-    const result = resolveAgentDefaults({
-      savedModel: { provider: "openai-codex", modelId: "gpt-5.6-terra", reasoningEffort: "max" },
-      codexModels: ["gpt-5.6-sol", "gpt-5.6-terra"],
-    });
-    expect(result).toMatchObject({ provider: "openai-codex", model: "gpt-5.6-terra", reasoningEffort: "max" });
-  });
+const model = (id: string, credential: string, supported: string[], effort?: string) => ({
+  id,
+  label: id.toUpperCase(),
+  credentialIds: [credential],
+  reasoningEffort: { supported, default: effort },
+});
 
-  it("keeps a saved Grok provider and lets a user override it with Codex", () => {
-    const savedModel = { provider: "xai", modelId: "grok-4.3", reasoningEffort: "high" } as const;
-    expect(resolveAgentDefaults({ savedModel })).toMatchObject({ provider: "xai", model: "grok-4.3", reasoningEffort: "high" });
-    expect(resolveAgentDefaults({ savedModel, modelChoice: "gpt-5.5", codexModels: ["gpt-5.5"] }))
-      .toMatchObject({ provider: "openai-codex", model: "gpt-5.5", reasoningEffort: "low" });
-  });
+const options = getAgentModelOptions(parseHarnessCatalog({
+  "claude-code": {
+    default: "sonnet",
+    models: [
+      model("sonnet", "anthropic-api-key", ["low", "medium", "high", "max"], "medium"),
+      model("opus", "anthropic-api-key", ["low", "high", "max"], "high"),
+    ],
+  },
+  codex: {
+    default: "gpt-5.5",
+    models: [model("gpt-5.5", "openai-api-key", ["low", "medium", "high"], "low")],
+  },
+}));
 
-  it("drops unsupported reasoning when a model changes or has no reasoning control", () => {
+describe("mobile agent defaults", () => {
+  it("inherits the saved model and reasoning", () => {
     expect(resolveAgentDefaults({
-      savedModel: { provider: "openai-codex", modelId: "gpt-5.6-sol", reasoningEffort: "ultra" },
-      modelChoice: "gpt-5.5", reasoningChoice: "ultra", codexModels: ["gpt-5.5"],
+      savedModel: { provider: "claude-code", modelId: "opus", reasoningEffort: "max" },
+      options,
+    })).toMatchObject({
+      provider: "claude-code",
+      model: "opus",
+      modelKey: "claude-code:opus",
+      modelLabel: "OPUS",
+      reasoningOptions: ["low", "high", "max"],
+      reasoningEffort: "max",
+    });
+  });
+
+  it("maps a legacy Codex model and effort onto the Codex harness", () => {
+    expect(resolveAgentDefaults({
+      savedModel: { provider: "openai-codex", modelId: "gpt-5.5", reasoningEffort: "high" },
+      options,
+    })).toMatchObject({ provider: "codex", model: "gpt-5.5", reasoningEffort: "high" });
+    expect(resolveAgentDefaults({
+      savedModel: { provider: "claude-code", modelId: "opus", reasoningEffort: "ultra" },
+      options,
+    }).reasoningEffort).toBe("max");
+  });
+
+  it("falls back to the default model when the saved harness is gone", () => {
+    expect(resolveAgentDefaults({
+      savedModel: { provider: "xai", modelId: "grok-4.3", reasoningEffort: "high" },
+      options,
+    })).toMatchObject({ provider: "claude-code", model: "sonnet", reasoningEffort: "medium" });
+  });
+
+  it("uses the chosen model's default reasoning instead of the saved effort", () => {
+    expect(resolveAgentDefaults({
+      savedModel: { provider: "claude-code", modelId: "opus", reasoningEffort: "max" },
+      modelChoice: "codex:gpt-5.5",
+      options,
+    })).toMatchObject({ provider: "codex", model: "gpt-5.5", reasoningEffort: "low" });
+    expect(resolveAgentDefaults({
+      savedModel: { provider: "claude-code", modelId: "opus" },
+      modelChoice: "codex:gpt-5.5",
+      reasoningChoice: "max",
+      options,
     }).reasoningEffort).toBe("low");
-    expect(resolveAgentDefaults({ savedModel: { provider: "xai", modelId: "grok-4" } }))
-      .toMatchObject({ reasoningOptions: [], reasoningEffort: undefined });
+  });
+
+  it("selects nothing while no harness has a key", () => {
+    expect(resolveAgentDefaults({ savedModel: { provider: "claude-code", modelId: "opus" }, options: [] }))
+      .toMatchObject({ provider: undefined, model: undefined, modelLabel: "No model", reasoningOptions: [] });
   });
 });

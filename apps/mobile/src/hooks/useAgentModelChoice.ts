@@ -1,28 +1,38 @@
-import type { CodexReasoningEffort } from "@autopr/backend/convex/lib/codexModels";
-import type { ProjectSettings } from "@autopr/backend/convex/lib/projectSettings";
-import { useState } from "react";
+import { getAgentModelOptions, HARNESS_KEYS } from "@autopr/backend/convex/lib/agentModels";
+import { AGENT_PROVIDERS, type ProjectSettings, type ReasoningEffort } from "@autopr/backend/convex/lib/projectSettings";
+import { useMemo, useState } from "react";
 
+import { HarnessStatus } from "../api/schemas";
 import { resolveAgentDefaults } from "../lib/agentDefaults";
-import { ProviderStatus } from "../api/schemas";
 import { useWebQuery } from "./useWebQuery";
+
+export const MODEL_ISSUE_COPY = {
+  "missing-key": "Add an Anthropic or OpenAI API key in Settings → Models on the web",
+  unavailable: "Could not load your agent keys or the model list",
+} as const;
+
+export function useHarnessStatus() {
+  return useWebQuery(["harness", "status"], "/api/harness/status", HarnessStatus, { staleTime: 60_000 });
+}
 
 export function useAgentModelChoice(savedModel: ProjectSettings["model"]) {
   const [modelChoice, setModelChoice] = useState<string>();
-  const [reasoningChoice, setReasoningChoice] = useState<CodexReasoningEffort>();
-  const codex = useWebQuery(["codex", "status"], "/api/codex/status", ProviderStatus, { staleTime: 60_000 });
-  const defaults = resolveAgentDefaults({
-    savedModel,
-    modelChoice,
-    reasoningChoice,
-    codexModels: codex.data?.models,
-  });
-  const grok = useWebQuery(["grok", "status"], "/api/grok/status", ProviderStatus, {
-    enabled: defaults.provider === "xai",
-    staleTime: 60_000,
-  });
+  const [reasoningChoice, setReasoningChoice] = useState<ReasoningEffort>();
+  const status = useHarnessStatus();
+  const keys = status.data?.keys;
+  const catalog = status.data?.catalog;
+  const harnesses = useMemo(() => AGENT_PROVIDERS.filter((harness) => keys?.[HARNESS_KEYS[harness].name]), [keys]);
+  const options = useMemo(
+    () => catalog ? getAgentModelOptions(catalog, harnesses) : [],
+    [catalog, harnesses],
+  );
+  const issue: keyof typeof MODEL_ISSUE_COPY | undefined = status.isError || (status.data && !catalog)
+    ? "unavailable"
+    : status.data && harnesses.length === 0 ? "missing-key" : undefined;
   return {
-    ...defaults,
-    connected: defaults.provider === "xai" ? grok.data?.connected : codex.data?.connected,
+    ...resolveAgentDefaults({ savedModel, modelChoice, reasoningChoice, options }),
+    connected: status.data ? harnesses.length > 0 : undefined,
+    issue,
     setModelChoice,
     setReasoningChoice,
   };

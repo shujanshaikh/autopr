@@ -8,6 +8,7 @@ export interface CreateSandboxOptions {
   name?: string;
   labels?: Record<string, string>;
   snapshot?: string;
+  env?: Record<string, string>;
 }
 
 export interface SandboxSessionOptions {

@@ -1,6 +1,6 @@
 import { v, type Infer } from "convex/values";
 
-import { agentProviderValidator, reasoningEffortValidator, type AgentProvider, type ProjectSettings } from "./projectSettings";
+import { agentProviderValidator, reasoningEffortValidator, type StoredAgentProvider } from "./projectSettings";
 
 export const AGENT_METRIC_ROLES = ["planner", "builder", "subAgent"] as const;
 
@@ -50,11 +50,11 @@ export function completedCiOutcome(
 }
 
 export interface ModelScore {
-  provider: AgentProvider;
+  provider: StoredAgentProvider;
   modelId: string;
   samples: number;
   medianDurationMs: number;
-  tokensPerCall: number;
+  tokensPerCall?: number;
   readsPerEdit?: number;
   toolErrorsPerCall: number;
   fixLoops: number;
@@ -66,7 +66,7 @@ export interface ModelScore {
 export interface RoleScorecard {
   role: AgentMetricRole;
   models: ModelScore[];
-  recommended?: { provider: AgentProvider; modelId: string };
+  recommended?: { provider: StoredAgentProvider; modelId: string };
 }
 
 type ScoreComponent = "latency" | "tokens" | "readsPerEdit" | "errors" | "convergence";
@@ -119,7 +119,9 @@ function summarize(
     modelId: first.modelId,
     samples: rows.length,
     medianDurationMs: median(rows.map((row) => row.durationMs)),
-    tokensPerCall: total(rows, (row) => row.inputTokens + row.outputTokens) / calls,
+    ...(total(rows, (row) => row.inputTokens + row.outputTokens) > 0
+      ? { tokensPerCall: total(rows, (row) => row.inputTokens + row.outputTokens) / calls }
+      : {}),
     ...(edits > 0 ? { readsPerEdit: total(rows, (row) => row.fileReads) / edits } : {}),
     toolErrorsPerCall: total(rows, (row) => row.toolErrors) / calls,
     fixLoops: loops.length,
@@ -192,11 +194,4 @@ export function scoreRole(
     models,
     ...(top ? { recommended: { provider: top.provider, modelId: top.modelId } } : {}),
   };
-}
-
-export function defaultBuildingModel(
-  settings: Pick<ProjectSettings, "model" | "autoModel"> | undefined,
-  recommended: RoleScorecard["recommended"],
-): ProjectSettings["model"] {
-  return (settings?.autoModel ? recommended : undefined) ?? settings?.model;
 }

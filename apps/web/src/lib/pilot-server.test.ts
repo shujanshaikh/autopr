@@ -40,6 +40,11 @@ vi.mock("#/lib/thread-machine-server", () => ({ latestBaseNote: vi.fn() }));
 vi.mock("#/lib/sandbox-git-server", () => ({ openSandboxRepo: vi.fn() }));
 
 import { describe, expect, it } from "@effect/vitest";
+
+vi.stubGlobal("fetch", vi.fn(async () => Response.json({
+  "claude-code": { default: "sonnet", models: [{ id: "opus-5-5", label: "Opus 5.5", credentialIds: ["anthropic-api-key"] }] },
+  codex: { models: [] },
+})));
 import { getFunctionName, type FunctionReference } from "convex/server";
 import { ConvexError } from "convex/values";
 import { Cause, Effect, Exit, Fiber } from "effect";
@@ -70,7 +75,7 @@ function harness(answers: Record<string, (args: Record<string, unknown>) => unkn
     return Effect.try({ try: () => answer(args), catch: (cause) => ConvexCallError.fromCause(cause) });
   });
   fakes.convex = { query: call, mutation: call, action: call };
-  fakes.startTurn = (_request: Request, params: Turn["params"], input: { message: Turn["message"] }) => Effect.sync(() => {
+  fakes.startTurn = (params: Turn["params"], input: { message: Turn["message"] }) => Effect.sync(() => {
     events.push(`turn ${params.threadId}`);
     turns.push({ params, message: input.message });
     return { runId: "run-1", assistantMessageId: "assistant-1" };
@@ -232,11 +237,11 @@ describe("pilotBaseNote", () => {
 describe("crew port", () => {
   it.effect("starts a crew thread and sends it the brief as the Pilot", () => Effect.gen(function* () {
     const { turns, calls } = harness({ "pilots:startCrewThread": () => "crew-9" });
-    const result = yield* port().start({ title: "Fix login", prompt: "Fix the redirect.", model: "grok-4.5" });
+    const result = yield* port().start({ title: "Fix login", prompt: "Fix the redirect.", model: "opus-5-5" });
 
     expect(calls[0]).toEqual({
       name: "pilots:startCrewThread",
-      args: { pilotThreadId: "pilot-1", title: "Fix login", agentProvider: "xai", agentModel: "grok-4.5" },
+      args: { pilotThreadId: "pilot-1", title: "Fix login", agentProvider: "claude-code", agentModel: "opus-5-5" },
     });
     expect(turns).toEqual([{
       params: { projectId: "project-1", threadId: "crew-9" },
@@ -253,7 +258,7 @@ describe("crew port", () => {
     harness({ "pilots:startCrewThread": () => "crew-9" });
     const result = yield* port(false).start({ title: "Fix login", prompt: "Fix the redirect." });
     expect(result).toContain("Started crew thread crew-9");
-    expect(result).toContain("could not be saved");
+    expect(result).toContain("save when the turn ends");
   }));
 
   it.effect("rejects a model it cannot run before creating a thread", () => Effect.gen(function* () {

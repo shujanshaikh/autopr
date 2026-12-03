@@ -8,14 +8,14 @@ describe("buildThreadStartNavigation", () => {
       projectId: "project_123",
       threadId: "thread_456",
       prompt: "Fix the first-load refresh",
-      provider: "xai",
-      model: "grok-4",
+      provider: "claude-code",
+      model: "sonnet",
     });
 
     expect(navigation.search).toEqual({
       prompt: "Fix the first-load refresh",
-      provider: "xai",
-      model: "grok-4",
+      provider: "claude-code",
+      model: "sonnet",
     });
     expect(navigation.mask).toEqual({
       to: "/project/$projectId/thread/$threadId",

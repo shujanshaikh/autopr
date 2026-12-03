@@ -1,6 +1,6 @@
 # ADR 0002: Desktop, Computer Use, Recordings, and Terminal
 
-**Status:** Accepted
+**Status:** Accepted. §1–2 and the computer-use mini preview in §3 are superseded by [ADR 0011](0011-harness-turns-on-boat.md): the `computer` tool and recordings are removed.
 
 ## Context
 

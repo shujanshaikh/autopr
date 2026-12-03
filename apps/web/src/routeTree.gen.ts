@@ -15,25 +15,21 @@ import { Route as DashboardRouteImport } from './routes/dashboard'
 import { Route as GithubConnectRouteImport } from './routes/github-connect'
 import { Route as SettingsRouteImport } from './routes/settings'
 import { Route as SignUpRouteImport } from './routes/sign-up'
+import { Route as ApiMcpRouteImport } from './routes/api/mcp'
 import { Route as ProjectProjectIdRouteRouteImport } from './routes/project/$projectId/route'
 import { Route as SettingsSectionRouteImport } from './routes/settings.$section'
 import { Route as ApiAuthSignInRouteImport } from './routes/api/auth/sign-in'
-import { Route as ApiChatgptLwcRouteImport } from './routes/api/chatgpt/$lwc'
-import { Route as ApiCodexDisconnectRouteImport } from './routes/api/codex/disconnect'
-import { Route as ApiCodexStatusRouteImport } from './routes/api/codex/status'
 import { Route as ApiGithubAccountRouteImport } from './routes/api/github/account'
 import { Route as ApiGithubAuthorizeRouteImport } from './routes/api/github/authorize'
 import { Route as ApiGithubRepositoriesRouteImport } from './routes/api/github/repositories'
 import { Route as ApiGithubWebhookRouteImport } from './routes/api/github/webhook'
-import { Route as ApiGrokDisconnectRouteImport } from './routes/api/grok/disconnect'
-import { Route as ApiGrokStatusRouteImport } from './routes/api/grok/status'
+import { Route as ApiHarnessKeysRouteImport } from './routes/api/harness/keys'
+import { Route as ApiHarnessStatusRouteImport } from './routes/api/harness/status'
 import { Route as ApiMobileAuthRouteImport } from './routes/api/mobile/auth'
 import { Route as ApiProjectsFromGithubRouteImport } from './routes/api/projects/from-github'
 import { Route as ProjectProjectIdIndexRouteImport } from './routes/project/$projectId/index'
 import { Route as ProjectProjectIdPullsRouteImport } from './routes/project/$projectId/pulls'
 import { Route as ApiGithubAuthorizeCallbackRouteImport } from './routes/api/github/authorize/callback'
-import { Route as ApiGrokDevicePollRouteImport } from './routes/api/grok/device/poll'
-import { Route as ApiGrokDeviceStartRouteImport } from './routes/api/grok/device/start'
 import { Route as ApiProjectProjectIdPullsRouteImport } from './routes/api/project/$projectId/pulls'
 import { Route as ProjectProjectIdThreadThreadIdRouteImport } from './routes/project/$projectId/thread/$threadId'
 import { Route as ApiProjectProjectIdThreadThreadIdRouteImport } from './routes/api/project/$projectId/thread/$threadId'
@@ -72,6 +68,11 @@ const SignUpRoute = SignUpRouteImport.update({
   path: '/sign-up',
   getParentRoute: () => rootRouteImport,
 } as any)
+const ApiMcpRoute = ApiMcpRouteImport.update({
+  id: '/api/mcp',
+  path: '/api/mcp',
+  getParentRoute: () => rootRouteImport,
+} as any)
 const ProjectProjectIdRouteRoute = ProjectProjectIdRouteRouteImport.update({
   id: '/project/$projectId',
   path: '/project/$projectId',
@@ -85,21 +86,6 @@ const SettingsSectionRoute = SettingsSectionRouteImport.update({
 const ApiAuthSignInRoute = ApiAuthSignInRouteImport.update({
   id: '/api/auth/sign-in',
   path: '/api/auth/sign-in',
-  getParentRoute: () => rootRouteImport,
-} as any)
-const ApiChatgptLwcRoute = ApiChatgptLwcRouteImport.update({
-  id: '/api/chatgpt/$lwc',
-  path: '/api/chatgpt/$lwc',
-  getParentRoute: () => rootRouteImport,
-} as any)
-const ApiCodexDisconnectRoute = ApiCodexDisconnectRouteImport.update({
-  id: '/api/codex/disconnect',
-  path: '/api/codex/disconnect',
-  getParentRoute: () => rootRouteImport,
-} as any)
-const ApiCodexStatusRoute = ApiCodexStatusRouteImport.update({
-  id: '/api/codex/status',
-  path: '/api/codex/status',
   getParentRoute: () => rootRouteImport,
 } as any)
 const ApiGithubAccountRoute = ApiGithubAccountRouteImport.update({
@@ -122,14 +108,14 @@ const ApiGithubWebhookRoute = ApiGithubWebhookRouteImport.update({
   path: '/api/github/webhook',
   getParentRoute: () => rootRouteImport,
 } as any)
-const ApiGrokDisconnectRoute = ApiGrokDisconnectRouteImport.update({
-  id: '/api/grok/disconnect',
-  path: '/api/grok/disconnect',
+const ApiHarnessKeysRoute = ApiHarnessKeysRouteImport.update({
+  id: '/api/harness/keys',
+  path: '/api/harness/keys',
   getParentRoute: () => rootRouteImport,
 } as any)
-const ApiGrokStatusRoute = ApiGrokStatusRouteImport.update({
-  id: '/api/grok/status',
-  path: '/api/grok/status',
+const ApiHarnessStatusRoute = ApiHarnessStatusRouteImport.update({
+  id: '/api/harness/status',
+  path: '/api/harness/status',
   getParentRoute: () => rootRouteImport,
 } as any)
 const ApiMobileAuthRoute = ApiMobileAuthRouteImport.update({
@@ -158,16 +144,6 @@ const ApiGithubAuthorizeCallbackRoute =
     path: '/callback',
     getParentRoute: () => ApiGithubAuthorizeRoute,
   } as any)
-const ApiGrokDevicePollRoute = ApiGrokDevicePollRouteImport.update({
-  id: '/api/grok/device/poll',
-  path: '/api/grok/device/poll',
-  getParentRoute: () => rootRouteImport,
-} as any)
-const ApiGrokDeviceStartRoute = ApiGrokDeviceStartRouteImport.update({
-  id: '/api/grok/device/start',
-  path: '/api/grok/device/start',
-  getParentRoute: () => rootRouteImport,
-} as any)
 const ApiProjectProjectIdPullsRoute =
   ApiProjectProjectIdPullsRouteImport.update({
     id: '/api/project/$projectId/pulls',
@@ -219,24 +195,20 @@ export interface FileRoutesByFullPath {
   '/settings': typeof SettingsRouteWithChildren
   '/sign-up': typeof SignUpRoute
   '/project/$projectId': typeof ProjectProjectIdRouteRouteWithChildren
+  '/api/mcp': typeof ApiMcpRoute
   '/settings/$section': typeof SettingsSectionRoute
   '/api/auth/sign-in': typeof ApiAuthSignInRoute
-  '/api/chatgpt/$lwc': typeof ApiChatgptLwcRoute
-  '/api/codex/disconnect': typeof ApiCodexDisconnectRoute
-  '/api/codex/status': typeof ApiCodexStatusRoute
   '/api/github/account': typeof ApiGithubAccountRoute
   '/api/github/authorize': typeof ApiGithubAuthorizeRouteWithChildren
   '/api/github/repositories': typeof ApiGithubRepositoriesRouteWithChildren
   '/api/github/webhook': typeof ApiGithubWebhookRoute
-  '/api/grok/disconnect': typeof ApiGrokDisconnectRoute
-  '/api/grok/status': typeof ApiGrokStatusRoute
+  '/api/harness/keys': typeof ApiHarnessKeysRoute
+  '/api/harness/status': typeof ApiHarnessStatusRoute
   '/api/mobile/auth': typeof ApiMobileAuthRoute
   '/api/projects/from-github': typeof ApiProjectsFromGithubRoute
   '/project/$projectId/pulls': typeof ProjectProjectIdPullsRoute
   '/project/$projectId/': typeof ProjectProjectIdIndexRoute
   '/api/github/authorize/callback': typeof ApiGithubAuthorizeCallbackRoute
-  '/api/grok/device/poll': typeof ApiGrokDevicePollRoute
-  '/api/grok/device/start': typeof ApiGrokDeviceStartRoute
   '/api/project/$projectId/pulls': typeof ApiProjectProjectIdPullsRoute
   '/project/$projectId/thread/$threadId': typeof ProjectProjectIdThreadThreadIdRoute
   '/api/project/$projectId/thread/$threadId': typeof ApiProjectProjectIdThreadThreadIdRouteWithChildren
@@ -252,24 +224,20 @@ export interface FileRoutesByTo {
   '/github-connect': typeof GithubConnectRoute
   '/settings': typeof SettingsRouteWithChildren
   '/sign-up': typeof SignUpRoute
+  '/api/mcp': typeof ApiMcpRoute
   '/settings/$section': typeof SettingsSectionRoute
   '/api/auth/sign-in': typeof ApiAuthSignInRoute
-  '/api/chatgpt/$lwc': typeof ApiChatgptLwcRoute
-  '/api/codex/disconnect': typeof ApiCodexDisconnectRoute
-  '/api/codex/status': typeof ApiCodexStatusRoute
   '/api/github/account': typeof ApiGithubAccountRoute
   '/api/github/authorize': typeof ApiGithubAuthorizeRouteWithChildren
   '/api/github/repositories': typeof ApiGithubRepositoriesRouteWithChildren
   '/api/github/webhook': typeof ApiGithubWebhookRoute
-  '/api/grok/disconnect': typeof ApiGrokDisconnectRoute
-  '/api/grok/status': typeof ApiGrokStatusRoute
+  '/api/harness/keys': typeof ApiHarnessKeysRoute
+  '/api/harness/status': typeof ApiHarnessStatusRoute
   '/api/mobile/auth': typeof ApiMobileAuthRoute
   '/api/projects/from-github': typeof ApiProjectsFromGithubRoute
   '/project/$projectId/pulls': typeof ProjectProjectIdPullsRoute
   '/project/$projectId': typeof ProjectProjectIdIndexRoute
   '/api/github/authorize/callback': typeof ApiGithubAuthorizeCallbackRoute
-  '/api/grok/device/poll': typeof ApiGrokDevicePollRoute
-  '/api/grok/device/start': typeof ApiGrokDeviceStartRoute
   '/api/project/$projectId/pulls': typeof ApiProjectProjectIdPullsRoute
   '/project/$projectId/thread/$threadId': typeof ProjectProjectIdThreadThreadIdRoute
   '/api/project/$projectId/thread/$threadId': typeof ApiProjectProjectIdThreadThreadIdRouteWithChildren
@@ -287,24 +255,20 @@ export interface FileRoutesById {
   '/settings': typeof SettingsRouteWithChildren
   '/sign-up': typeof SignUpRoute
   '/project/$projectId': typeof ProjectProjectIdRouteRouteWithChildren
+  '/api/mcp': typeof ApiMcpRoute
   '/settings/$section': typeof SettingsSectionRoute
   '/api/auth/sign-in': typeof ApiAuthSignInRoute
-  '/api/chatgpt/$lwc': typeof ApiChatgptLwcRoute
-  '/api/codex/disconnect': typeof ApiCodexDisconnectRoute
-  '/api/codex/status': typeof ApiCodexStatusRoute
   '/api/github/account': typeof ApiGithubAccountRoute
   '/api/github/authorize': typeof ApiGithubAuthorizeRouteWithChildren
   '/api/github/repositories': typeof ApiGithubRepositoriesRouteWithChildren
   '/api/github/webhook': typeof ApiGithubWebhookRoute
-  '/api/grok/disconnect': typeof ApiGrokDisconnectRoute
-  '/api/grok/status': typeof ApiGrokStatusRoute
+  '/api/harness/keys': typeof ApiHarnessKeysRoute
+  '/api/harness/status': typeof ApiHarnessStatusRoute
   '/api/mobile/auth': typeof ApiMobileAuthRoute
   '/api/projects/from-github': typeof ApiProjectsFromGithubRoute
   '/project/$projectId/pulls': typeof ProjectProjectIdPullsRoute
   '/project/$projectId/': typeof ProjectProjectIdIndexRoute
   '/api/github/authorize/callback': typeof ApiGithubAuthorizeCallbackRoute
-  '/api/grok/device/poll': typeof ApiGrokDevicePollRoute
-  '/api/grok/device/start': typeof ApiGrokDeviceStartRoute
   '/api/project/$projectId/pulls': typeof ApiProjectProjectIdPullsRoute
   '/project/$projectId/thread/$threadId': typeof ProjectProjectIdThreadThreadIdRoute
   '/api/project/$projectId/thread/$threadId': typeof ApiProjectProjectIdThreadThreadIdRouteWithChildren
@@ -323,24 +287,20 @@ export interface FileRouteTypes {
     | '/settings'
     | '/sign-up'
     | '/project/$projectId'
+    | '/api/mcp'
     | '/settings/$section'
     | '/api/auth/sign-in'
-    | '/api/chatgpt/$lwc'
-    | '/api/codex/disconnect'
-    | '/api/codex/status'
     | '/api/github/account'
     | '/api/github/authorize'
     | '/api/github/repositories'
     | '/api/github/webhook'
-    | '/api/grok/disconnect'
-    | '/api/grok/status'
+    | '/api/harness/keys'
+    | '/api/harness/status'
     | '/api/mobile/auth'
     | '/api/projects/from-github'
     | '/project/$projectId/pulls'
     | '/project/$projectId/'
     | '/api/github/authorize/callback'
-    | '/api/grok/device/poll'
-    | '/api/grok/device/start'
     | '/api/project/$projectId/pulls'
     | '/project/$projectId/thread/$threadId'
     | '/api/project/$projectId/thread/$threadId'
@@ -356,24 +316,20 @@ export interface FileRouteTypes {
     | '/github-connect'
     | '/settings'
     | '/sign-up'
+    | '/api/mcp'
     | '/settings/$section'
     | '/api/auth/sign-in'
-    | '/api/chatgpt/$lwc'
-    | '/api/codex/disconnect'
-    | '/api/codex/status'
     | '/api/github/account'
     | '/api/github/authorize'
     | '/api/github/repositories'
     | '/api/github/webhook'
-    | '/api/grok/disconnect'
-    | '/api/grok/status'
+    | '/api/harness/keys'
+    | '/api/harness/status'
     | '/api/mobile/auth'
     | '/api/projects/from-github'
     | '/project/$projectId/pulls'
     | '/project/$projectId'
     | '/api/github/authorize/callback'
-    | '/api/grok/device/poll'
-    | '/api/grok/device/start'
     | '/api/project/$projectId/pulls'
     | '/project/$projectId/thread/$threadId'
     | '/api/project/$projectId/thread/$threadId'
@@ -390,24 +346,20 @@ export interface FileRouteTypes {
     | '/settings'
     | '/sign-up'
     | '/project/$projectId'
+    | '/api/mcp'
     | '/settings/$section'
     | '/api/auth/sign-in'
-    | '/api/chatgpt/$lwc'
-    | '/api/codex/disconnect'
-    | '/api/codex/status'
     | '/api/github/account'
     | '/api/github/authorize'
     | '/api/github/repositories'
     | '/api/github/webhook'
-    | '/api/grok/disconnect'
-    | '/api/grok/status'
+    | '/api/harness/keys'
+    | '/api/harness/status'
     | '/api/mobile/auth'
     | '/api/projects/from-github'
     | '/project/$projectId/pulls'
     | '/project/$projectId/'
     | '/api/github/authorize/callback'
-    | '/api/grok/device/poll'
-    | '/api/grok/device/start'
     | '/api/project/$projectId/pulls'
     | '/project/$projectId/thread/$threadId'
     | '/api/project/$projectId/thread/$threadId'
@@ -425,20 +377,16 @@ export interface RootRouteChildren {
   SettingsRoute: typeof SettingsRouteWithChildren
   SignUpRoute: typeof SignUpRoute
   ProjectProjectIdRouteRoute: typeof ProjectProjectIdRouteRouteWithChildren
+  ApiMcpRoute: typeof ApiMcpRoute
   ApiAuthSignInRoute: typeof ApiAuthSignInRoute
-  ApiChatgptLwcRoute: typeof ApiChatgptLwcRoute
-  ApiCodexDisconnectRoute: typeof ApiCodexDisconnectRoute
-  ApiCodexStatusRoute: typeof ApiCodexStatusRoute
   ApiGithubAccountRoute: typeof ApiGithubAccountRoute
   ApiGithubAuthorizeRoute: typeof ApiGithubAuthorizeRouteWithChildren
   ApiGithubRepositoriesRoute: typeof ApiGithubRepositoriesRouteWithChildren
   ApiGithubWebhookRoute: typeof ApiGithubWebhookRoute
-  ApiGrokDisconnectRoute: typeof ApiGrokDisconnectRoute
-  ApiGrokStatusRoute: typeof ApiGrokStatusRoute
+  ApiHarnessKeysRoute: typeof ApiHarnessKeysRoute
+  ApiHarnessStatusRoute: typeof ApiHarnessStatusRoute
   ApiMobileAuthRoute: typeof ApiMobileAuthRoute
   ApiProjectsFromGithubRoute: typeof ApiProjectsFromGithubRoute
-  ApiGrokDevicePollRoute: typeof ApiGrokDevicePollRoute
-  ApiGrokDeviceStartRoute: typeof ApiGrokDeviceStartRoute
   ApiProjectProjectIdPullsRoute: typeof ApiProjectProjectIdPullsRoute
   ApiProjectProjectIdThreadThreadIdRoute: typeof ApiProjectProjectIdThreadThreadIdRouteWithChildren
 }
@@ -487,6 +435,13 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof SignUpRouteImport
       parentRoute: typeof rootRouteImport
     }
+    '/api/mcp': {
+      id: '/api/mcp'
+      path: '/api/mcp'
+      fullPath: '/api/mcp'
+      preLoaderRoute: typeof ApiMcpRouteImport
+      parentRoute: typeof rootRouteImport
+    }
     '/project/$projectId': {
       id: '/project/$projectId'
       path: '/project/$projectId'
@@ -506,27 +461,6 @@ declare module '@tanstack/react-router' {
       path: '/api/auth/sign-in'
       fullPath: '/api/auth/sign-in'
       preLoaderRoute: typeof ApiAuthSignInRouteImport
-      parentRoute: typeof rootRouteImport
-    }
-    '/api/chatgpt/$lwc': {
-      id: '/api/chatgpt/$lwc'
-      path: '/api/chatgpt/$lwc'
-      fullPath: '/api/chatgpt/$lwc'
-      preLoaderRoute: typeof ApiChatgptLwcRouteImport
-      parentRoute: typeof rootRouteImport
-    }
-    '/api/codex/disconnect': {
-      id: '/api/codex/disconnect'
-      path: '/api/codex/disconnect'
-      fullPath: '/api/codex/disconnect'
-      preLoaderRoute: typeof ApiCodexDisconnectRouteImport
-      parentRoute: typeof rootRouteImport
-    }
-    '/api/codex/status': {
-      id: '/api/codex/status'
-      path: '/api/codex/status'
-      fullPath: '/api/codex/status'
-      preLoaderRoute: typeof ApiCodexStatusRouteImport
       parentRoute: typeof rootRouteImport
     }
     '/api/github/account': {
@@ -557,18 +491,18 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof ApiGithubWebhookRouteImport
       parentRoute: typeof rootRouteImport
     }
-    '/api/grok/disconnect': {
-      id: '/api/grok/disconnect'
-      path: '/api/grok/disconnect'
-      fullPath: '/api/grok/disconnect'
-      preLoaderRoute: typeof ApiGrokDisconnectRouteImport
+    '/api/harness/keys': {
+      id: '/api/harness/keys'
+      path: '/api/harness/keys'
+      fullPath: '/api/harness/keys'
+      preLoaderRoute: typeof ApiHarnessKeysRouteImport
       parentRoute: typeof rootRouteImport
     }
-    '/api/grok/status': {
-      id: '/api/grok/status'
-      path: '/api/grok/status'
-      fullPath: '/api/grok/status'
-      preLoaderRoute: typeof ApiGrokStatusRouteImport
+    '/api/harness/status': {
+      id: '/api/harness/status'
+      path: '/api/harness/status'
+      fullPath: '/api/harness/status'
+      preLoaderRoute: typeof ApiHarnessStatusRouteImport
       parentRoute: typeof rootRouteImport
     }
     '/api/mobile/auth': {
@@ -605,20 +539,6 @@ declare module '@tanstack/react-router' {
       fullPath: '/api/github/authorize/callback'
       preLoaderRoute: typeof ApiGithubAuthorizeCallbackRouteImport
       parentRoute: typeof ApiGithubAuthorizeRoute
-    }
-    '/api/grok/device/poll': {
-      id: '/api/grok/device/poll'
-      path: '/api/grok/device/poll'
-      fullPath: '/api/grok/device/poll'
-      preLoaderRoute: typeof ApiGrokDevicePollRouteImport
-      parentRoute: typeof rootRouteImport
-    }
-    '/api/grok/device/start': {
-      id: '/api/grok/device/start'
-      path: '/api/grok/device/start'
-      fullPath: '/api/grok/device/start'
-      preLoaderRoute: typeof ApiGrokDeviceStartRouteImport
-      parentRoute: typeof rootRouteImport
     }
     '/api/project/$projectId/pulls': {
       id: '/api/project/$projectId/pulls'
@@ -779,20 +699,16 @@ const rootRouteChildren: RootRouteChildren = {
   SettingsRoute: SettingsRouteWithChildren,
   SignUpRoute: SignUpRoute,
   ProjectProjectIdRouteRoute: ProjectProjectIdRouteRouteWithChildren,
+  ApiMcpRoute: ApiMcpRoute,
   ApiAuthSignInRoute: ApiAuthSignInRoute,
-  ApiChatgptLwcRoute: ApiChatgptLwcRoute,
-  ApiCodexDisconnectRoute: ApiCodexDisconnectRoute,
-  ApiCodexStatusRoute: ApiCodexStatusRoute,
   ApiGithubAccountRoute: ApiGithubAccountRoute,
   ApiGithubAuthorizeRoute: ApiGithubAuthorizeRouteWithChildren,
   ApiGithubRepositoriesRoute: ApiGithubRepositoriesRouteWithChildren,
   ApiGithubWebhookRoute: ApiGithubWebhookRoute,
-  ApiGrokDisconnectRoute: ApiGrokDisconnectRoute,
-  ApiGrokStatusRoute: ApiGrokStatusRoute,
+  ApiHarnessKeysRoute: ApiHarnessKeysRoute,
+  ApiHarnessStatusRoute: ApiHarnessStatusRoute,
   ApiMobileAuthRoute: ApiMobileAuthRoute,
   ApiProjectsFromGithubRoute: ApiProjectsFromGithubRoute,
-  ApiGrokDevicePollRoute: ApiGrokDevicePollRoute,
-  ApiGrokDeviceStartRoute: ApiGrokDeviceStartRoute,
   ApiProjectProjectIdPullsRoute: ApiProjectProjectIdPullsRoute,
   ApiProjectProjectIdThreadThreadIdRoute:
     ApiProjectProjectIdThreadThreadIdRouteWithChildren,

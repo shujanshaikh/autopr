@@ -1,7 +1,6 @@
 import { api } from "@autopr/backend/convex/_generated/api";
 import { agentModelKey, selectAgentModel, selectAgentReasoningEffort } from "@autopr/backend/convex/lib/agentModels";
-import type { CodexReasoningEffort } from "@autopr/backend/convex/lib/codexModels";
-import { getProjectReasoningEfforts } from "@autopr/backend/convex/lib/projectSettings";
+import type { ReasoningEffort } from "@autopr/backend/convex/lib/projectSettings";
 import { DEFAULT_THREAD_TITLE } from "@autopr/backend/convex/lib/threadWorktree";
 import { useMutation as useReactMutation } from "@tanstack/react-query";
 import { useNavigate } from "@tanstack/react-router";
@@ -34,10 +33,10 @@ export function NewRepositoryComposer() {
   const { repository, addRepository, closeDraft } = useRepositoryDraft();
   const [prompt, setPrompt] = useState("");
   const [modelChoice, setModelChoice] = useState<string>();
-  const [reasoningChoice, setReasoningChoice] = useState<CodexReasoningEffort>();
+  const [reasoningChoice, setReasoningChoice] = useState<ReasoningEffort>();
   const { modelOptions } = modelProviders;
   const selectedModel = selectAgentModel(modelOptions, modelOptions.find((option) => option.key === modelChoice));
-  const reasoningEfforts = getProjectReasoningEfforts(selectedModel);
+  const reasoningEfforts = selectedModel?.reasoningEfforts ?? [];
   const reasoningEffort = selectAgentReasoningEffort(selectedModel, reasoningChoice);
   const [branchChoice, setBranchChoice] = useState<{ repository: string; branch: string }>();
   const branchesQuery = useGithubBranches(repository, isAuthenticated);

@@ -55,7 +55,7 @@ export function toolHeader({
 
   return {
     slug,
-    label: slug === "computer" ? "Screen recording" : displayToolLabel(slug),
+    label: displayToolLabel(slug),
     summary: formatToolSummaryLine(slug, input),
     path,
     explore: isExploreTool(type, toolName),

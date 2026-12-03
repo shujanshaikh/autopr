@@ -1,6 +1,6 @@
 import { api } from "@autopr/backend/convex/_generated/api";
 import type { FunctionReturnType } from "convex/server";
-import { ArrowDown, Pencil, RefreshCw, Settings2, TerminalSquare, Video } from "lucide-react-native";
+import { ArrowDown, Pencil, RefreshCw, Settings2, TerminalSquare } from "lucide-react-native";
 import type { RefObject } from "react";
 import {
   FlatList,
@@ -146,20 +146,14 @@ export function GitOperationBanner({ operation }: { operation: GitOperation | un
 export function ConversationToolsModal({
   visible,
   onClose,
-  demoAvailable,
-  demoEnabled,
   onRename,
-  onToggleDemo,
   onOpenEnvironment,
   onOpenTerminal,
   onRefreshGit,
 }: {
   visible: boolean;
   onClose: () => void;
-  demoAvailable: boolean | undefined;
-  demoEnabled: boolean | undefined;
   onRename: () => void;
-  onToggleDemo: () => void;
   onOpenEnvironment: () => void;
   onOpenTerminal: () => void;
   onRefreshGit: () => void;
@@ -197,18 +191,6 @@ export function ConversationToolsModal({
                   onRename();
                 },
               },
-              ...(demoAvailable ? [{
-                key: "demo",
-                title: demoEnabled ? "Disable demo recording" : "Enable demo recording",
-                subtitle: demoEnabled
-                  ? "Stop capturing a screen walkthrough of this run"
-                  : "Capture a screen walkthrough while the agent works",
-                icon: Video,
-                onPress: () => {
-                  onClose();
-                  onToggleDemo();
-                },
-              }] : []),
               {
                 key: "environment",
                 title: "Environment variables",

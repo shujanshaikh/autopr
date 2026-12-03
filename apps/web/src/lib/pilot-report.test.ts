@@ -77,6 +77,18 @@ describe("pilot reports", () => {
     expect(crewTranscript([], 6)).toBe("This thread has no messages yet.");
   });
 
+  it("shortens long messages in a transcript but returns one message in full", () => {
+    const long = { role: "assistant", parts: [{ type: "text", text: "x".repeat(5_000) }] };
+    expect(crewTranscript([long, long], 2)).toContain("1000 more characters; read this message on its own (messages 1)");
+    expect(crewTranscript([long], 1)).toBe(`### Thread\n${"x".repeat(5_000)}`);
+  });
+
+  it("lists a message's attachments with their download links", () => {
+    expect(crewTranscript([
+      { role: "user", parts: [{ type: "file", mediaType: "image/png", filename: "bug.png", url: "https://r2.test/bug.png" }] },
+    ], 1)).toBe("### User\nAttachment bug.png (image/png), download within an hour: https://r2.test/bug.png");
+  });
+
   it("describes an empty crew", () => {
     expect(formatRoster([])).toBe("Your crew is empty.");
     expect(formatRoster([thread])).toBe('Your crew (1):\n- t-1 "Fix login" | idle | branch autopr/fix-login-t1 | no PR | uncommitted changes');

@@ -3,8 +3,8 @@ import { cn } from "@autopr/ui/lib/utils";
 import type { ModelConnectionIssue } from "#/lib/model-providers";
 
 const labels: Record<ModelConnectionIssue, string> = {
-  disconnected: "Connect ChatGPT or Grok before sending a prompt.",
-  unavailable: "Could not verify a model connection.",
+  "missing-key": "Add an Anthropic or OpenAI API key in Settings → Models before sending a prompt.",
+  unavailable: "Could not load your agent keys or the model list.",
 };
 
 export function ModelConnectionNotice({

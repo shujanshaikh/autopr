@@ -36,7 +36,7 @@ import { ThreadMessage } from "../components/thread/ThreadMessage";
 import { useAppTheme } from "../hooks/useAppTheme";
 import { useThreadData } from "../hooks/useThreadData";
 import { useThreadGitStatus } from "../hooks/useThreadGit";
-import { useAgentModelChoice } from "../hooks/useAgentModelChoice";
+import { MODEL_ISSUE_COPY, useAgentModelChoice } from "../hooks/useAgentModelChoice";
 import { extractDiffEntries } from "../lib/diff";
 import { agentRunMessages, startAgentRun } from "../lib/agentStream";
 import { reconcileThreadMessages, shouldReconnectAfterStreamError } from "../lib/threadStreamState";
@@ -45,12 +45,8 @@ import {
   MAX_THREAD_TITLE_ATTEMPTS,
   threadTitleRetryDelayMs,
 } from "@autopr/shared/thread-title";
-import {
-  type CodexReasoningEffort,
-  DEFAULT_CODEX_REASONING_EFFORT,
-  formatCodexModelLabel,
-  formatReasoningEffort,
-} from "@autopr/backend/convex/lib/codexModels";
+import { type ReasoningEffort } from "@autopr/backend/convex/lib/projectSettings";
+import { formatReasoningEffort } from "@autopr/backend/convex/lib/agentModels";
 import { newId } from "../lib/newId";
 import { useAppRuntime } from "../runtime";
 import { ThreadStorage } from "../storage/ThreadStorage";
@@ -144,9 +140,9 @@ function gitStatusEnabled(thread: Thread, initialSubmitPending: boolean) {
 }
 
 function threadModelPreference(thread: Thread) {
-  return thread?.agentModel ? {
+  return thread?.agentModel && thread.agentProvider ? {
     modelId: thread.agentModel,
-    provider: thread.agentProvider ?? "openai-codex",
+    provider: thread.agentProvider,
     reasoningEffort: thread.agentReasoningEffort,
   } : undefined;
 }
@@ -203,10 +199,10 @@ function agentActivity({
 
 function composerState({
   modelConnected,
+  modelIssue,
   hasMessages,
   prompt,
   attachmentCount,
-  demoSaving,
   running,
   canStop,
   stopping,
@@ -215,30 +211,29 @@ function composerState({
   openReasoningMenu,
 }: {
   modelConnected: boolean | undefined;
+  modelIssue: keyof typeof MODEL_ISSUE_COPY | undefined;
   hasMessages: boolean;
   prompt: string;
   attachmentCount: number;
-  demoSaving: boolean;
   running: boolean;
   canStop: boolean;
   stopping: boolean;
-  reasoningEffort: CodexReasoningEffort | undefined;
+  reasoningEffort: ReasoningEffort | undefined;
   hasReasoningOptions: boolean;
   openReasoningMenu: (anchor: MenuAnchor) => void;
 }) {
   const canChat = Boolean(modelConnected);
   const placeholder = canChat
     ? hasMessages ? "Add a follow-up…" : "Describe a task…"
-    : modelConnected === false ? "Connect the model provider in Settings" : "Workspace unavailable";
+    : modelIssue ? MODEL_ISSUE_COPY[modelIssue] : "Workspace unavailable";
   const hasComposerContent = Boolean(prompt.trim()) || attachmentCount > 0;
   return {
     canChat,
     placeholder,
-    canSend: hasComposerContent && canChat && !demoSaving && !running,
+    canSend: hasComposerContent && canChat && !running,
     showStop: canStop || stopping,
     reasoningLabel: reasoningEffort ? formatReasoningEffort(reasoningEffort) : "Default",
     onPressReasoning: hasReasoningOptions ? openReasoningMenu : undefined,
-    selectedEffort: reasoningEffort ?? DEFAULT_CODEX_REASONING_EFFORT,
   };
 }
 
@@ -253,8 +248,6 @@ export function ThreadScreen({ navigation, route }: Props) {
   });
   const refetchGit = git.refetch;
   const updateTitle = useMutation(api.threads.updateTitle);
-  const setDemoEnabled = useMutation(api.threads.setDemoEnabled);
-  const userSettings = useQuery(api.userSettings.get, {});
   const latestGitOperation = useQuery(api.threads.getLatestGitOperation, { threadId });
   const uploadImage = useUploadFile(api.imageUploads);
   const convex = useConvex();
@@ -276,7 +269,6 @@ export function ThreadScreen({ navigation, route }: Props) {
   const [renameVisible, setRenameVisible] = useState(false);
   const [renameTitle, setRenameTitle] = useState("");
   const [renameSaving, setRenameSaving] = useState(false);
-  const [demoSaving, setDemoSaving] = useState(false);
   const [awayFromLatest, setAwayFromLatest] = useState(false);
   const listRef = useRef<FlatList>(null);
   const autoSubmitRef = useRef(false);
@@ -305,10 +297,14 @@ export function ThreadScreen({ navigation, route }: Props) {
   const {
     provider: selectedProvider,
     model: selectedModel,
+    modelKey: selectedModelKey,
+    modelLabel,
     modelOptions,
     reasoningOptions,
+    defaultReasoningEffort,
     reasoningEffort,
     connected: modelConnected,
+    issue: modelIssue,
     setModelChoice: setSelectedModelChoice,
     setReasoningChoice: setReasoningEffort,
   } = useAgentModelChoice(threadModelPreference(thread));
@@ -363,18 +359,6 @@ export function ThreadScreen({ navigation, route }: Props) {
       ));
     }
   }, []);
-  const toggleDemo = useCallback(async () => {
-    if (!thread || demoSaving) return;
-    setDemoSaving(true);
-    setSendError(null);
-    try {
-      await setDemoEnabled({ threadId, demoEnabled: !thread.demoEnabled });
-    } catch (cause) {
-      setSendError(cause instanceof Error ? cause.message : "Could not update demo recording.");
-    } finally {
-      setDemoSaving(false);
-    }
-  }, [demoSaving, setDemoEnabled, thread, threadId]);
   const renderComposerAttachment = useCallback(
     ({ item }: { item: ComposerAttachment }) => (
       <ComposerAttachmentItem attachment={item} onRemove={removeComposerAttachment} />
@@ -391,10 +375,8 @@ export function ThreadScreen({ navigation, route }: Props) {
       isLast={index === displayMessages.length - 1}
       isLive={agentWorking}
       runStartedAt={activeRunStartedAt}
-      projectId={projectId}
-      threadId={threadId}
     />
-  ), [activeRunStartedAt, agentWorking, displayMessages.length, projectId, threadId]);
+  ), [activeRunStartedAt, agentWorking, displayMessages.length]);
 
   const updateLatestPosition = useCallback((nativeEvent: {
     contentSize: { height: number };
@@ -701,9 +683,13 @@ export function ThreadScreen({ navigation, route }: Props) {
         { timeout: null },
       )).pipe(
         Effect.map((body) => body.title ? "titled" : "retry"),
-        Effect.catchTag("WebApiError", (error) => Effect.succeed(error.retryable ? "retry" : "give-up")),
+        Effect.catchTag("WebApiError", (error) => Effect.succeed(
+          error.reason._tag === "ErrorResponse" && error.reason.code === "THREAD_MACHINE_PREPARING"
+            ? "machine-preparing"
+            : error.retryable ? "retry" : "give-up",
+        )),
       );
-      if (outcome === "titled") return;
+      if (outcome === "titled" || outcome === "machine-preparing") return;
       yield* Effect.sync(() => setTitleGeneration({
         threadId,
         attempt: outcome === "retry" ? titleGenerationAttempt + 1 : MAX_THREAD_TITLE_ATTEMPTS,
@@ -716,6 +702,7 @@ export function ThreadScreen({ navigation, route }: Props) {
     projectId,
     runtime,
     thread?.title,
+    thread?.worktreeStatus,
     threadId,
     titleGenerationAttempt,
   ]);
@@ -773,7 +760,6 @@ export function ThreadScreen({ navigation, route }: Props) {
     if (
       (!text && attachedImages.length === 0 && initialFiles.length === 0)
       || running
-      || demoSaving
       || !thread
       || !project
     ) return;
@@ -907,13 +893,12 @@ export function ThreadScreen({ navigation, route }: Props) {
     showStop,
     reasoningLabel,
     onPressReasoning,
-    selectedEffort,
   } = composerState({
     modelConnected,
+    modelIssue,
     hasMessages: messages.length > 0,
     prompt,
     attachmentCount: pendingImages.length + handoffFiles.length,
-    demoSaving,
     running,
     canStop,
     stopping,
@@ -966,7 +951,7 @@ export function ThreadScreen({ navigation, route }: Props) {
           canSend={canSend}
           editable={canChat}
           hasAttachments={composerAttachments.length > 0}
-          modelLabel={formatCodexModelLabel(selectedModel)}
+          modelLabel={modelLabel}
           onAddImage={() => void chooseImage()}
           onChangeText={setPrompt}
           onPressModel={setModelMenuAnchor}
@@ -974,6 +959,7 @@ export function ThreadScreen({ navigation, route }: Props) {
           onSend={() => void send()}
           onStop={() => void stop()}
           placeholder={placeholder}
+          provider={selectedProvider}
           reasoningLabel={reasoningLabel}
           sending={sending}
           showStop={showStop}
@@ -998,20 +984,19 @@ export function ThreadScreen({ navigation, route }: Props) {
         models={modelOptions}
         onClose={() => setModelMenuAnchor(null)}
         onSelectModel={setSelectedModelChoice}
-        selectedModel={selectedModel}
+        selectedModel={selectedModelKey}
         visible={modelMenuAnchor !== null}
       />
       <ReasoningMenu
         anchor={reasoningMenuAnchor}
+        defaultEffort={defaultReasoningEffort}
         efforts={reasoningOptions}
         onClose={() => setReasoningMenuAnchor(null)}
         onSelectEffort={setReasoningEffort}
-        selectedEffort={selectedEffort}
+        selectedEffort={reasoningEffort}
         visible={reasoningMenuAnchor !== null}
       />
       <ConversationToolsModal
-        demoAvailable={userSettings?.demoRecordingExperimentEnabled}
-        demoEnabled={thread.demoEnabled}
         onClose={() => setToolsVisible(false)}
         onOpenEnvironment={() => navigation.navigate("Environment", { projectId, title: project?.repoName })}
         onOpenTerminal={() => navigation.navigate("Terminal", { projectId, threadId, title: thread?.title })}
@@ -1020,7 +1005,6 @@ export function ThreadScreen({ navigation, route }: Props) {
           setRenameTitle(thread?.title ?? "");
           setRenameVisible(true);
         })}
-        onToggleDemo={() => void toggleDemo()}
         visible={toolsVisible}
       />
       <RenameConversationModal

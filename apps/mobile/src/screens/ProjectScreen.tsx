@@ -15,7 +15,6 @@ import {
   MoreHorizontal,
   Search,
   Trash2,
-  Video,
   X,
 } from "lucide-react-native";
 import { memo, useCallback, useEffect, useMemo, useState, type ReactElement } from "react";
@@ -38,14 +37,10 @@ import type { MenuAnchor } from "../components/MenuSheet";
 import { ModelMenu, ReasoningMenu } from "../components/ModelMenu";
 import { EmptyState, ErrorNotice, LoadingState, SecondaryButton, StatusPill } from "../components/ui";
 import { useAppTheme } from "../hooks/useAppTheme";
-import { useAgentModelChoice } from "../hooks/useAgentModelChoice";
+import { MODEL_ISSUE_COPY, useAgentModelChoice } from "../hooks/useAgentModelChoice";
 import { useAppRuntime } from "../runtime";
 import { ThreadStorage } from "../storage/ThreadStorage";
-import {
-  DEFAULT_CODEX_REASONING_EFFORT,
-  formatCodexModelLabel,
-  formatReasoningEffort,
-} from "@autopr/backend/convex/lib/codexModels";
+import { formatReasoningEffort } from "@autopr/backend/convex/lib/agentModels";
 import type { RootStackParamList } from "../types";
 import { promptFilePart, type PromptFilePart } from "@autopr/shared/prompt-file-part";
 import { formatRelativeTime } from "@autopr/shared/relative-time";
@@ -136,10 +131,8 @@ function pendingImagesFromAssets(assets: ImagePicker.ImagePickerAsset[]) {
   }));
 }
 
-function promptPlaceholderFor(modelConnected: boolean | undefined, repoName: string) {
-  return modelConnected === false
-    ? "Connect the model provider in Settings"
-    : `Ask ${repoName || "the agent"} anything…`;
+function promptPlaceholderFor(modelIssue: AgentModelChoice["issue"], repoName: string) {
+  return modelIssue ? MODEL_ISSUE_COPY[modelIssue] : `Ask ${repoName || "the agent"} anything…`;
 }
 
 function usePromptImages() {
@@ -192,15 +185,12 @@ export function ProjectScreen({ navigation, route }: Props) {
   const markOpened = useMutation(api.projects.markOpened);
   const removeProject = useAction(api.projectActions.removeWithSandbox);
   const removeThread = useAction(api.projectActions.removeThreadWithWorktree);
-  const userSettings = useQuery(api.userSettings.get, {});
   const { pendingImages, setPendingImages, renderPromptImage, chooseImages, uploadPendingImages } = usePromptImages();
   const [creating, setCreating] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [search, setSearch] = useState("");
   const [threadFilter, setThreadFilter] = useState<ThreadFilter>("active");
   const [prompt, setPrompt] = useState("");
-  const [demoChoice, setDemoEnabled] = useState<boolean>();
-  const demoEnabled = demoChoice ?? project?.agentSettings?.demoEnabled ?? false;
   const [modelMenuAnchor, setModelMenuAnchor] = useState<MenuAnchor | null>(null);
   const [reasoningMenuAnchor, setReasoningMenuAnchor] = useState<MenuAnchor | null>(null);
   const [threadMenuTarget, setThreadMenuTarget] = useState<ThreadMenuTarget | null>(null);
@@ -208,10 +198,14 @@ export function ProjectScreen({ navigation, route }: Props) {
   const {
     provider: selectedProvider,
     model: selectedModel,
+    modelKey: selectedModelKey,
+    modelLabel,
     modelOptions,
     reasoningOptions,
+    defaultReasoningEffort,
     reasoningEffort,
     connected: modelConnected,
+    issue: modelIssue,
     setModelChoice: setSelectedModelChoice,
     setReasoningChoice: setReasoningEffort,
   } = useAgentModelChoice(project?.agentSettings?.model);
@@ -244,7 +238,6 @@ export function ProjectScreen({ navigation, route }: Props) {
         agentProvider: selectedProvider,
         agentModel: selectedModel,
         agentReasoningEffort: reasoningEffort,
-        demoEnabled: Boolean(userSettings?.demoRecordingExperimentEnabled && demoEnabled),
       });
       navigation.navigate("Thread", {
         projectId,
@@ -343,6 +336,8 @@ export function ProjectScreen({ navigation, route }: Props) {
             creating={creating}
             hasReasoningOptions={reasoningOptions.length > 0}
             modelConnected={modelConnected}
+            modelIssue={modelIssue}
+            modelLabel={modelLabel}
             onAddImage={() => void chooseImages()}
             onChangePrompt={setPrompt}
             onPressModel={setModelMenuAnchor}
@@ -350,23 +345,20 @@ export function ProjectScreen({ navigation, route }: Props) {
             onSend={() => void newThread()}
             pendingImages={pendingImages}
             prompt={prompt}
+            provider={selectedProvider}
             reasoningEffort={reasoningEffort}
             renderPromptImage={renderPromptImage}
             repoName={project.repoName}
-            selectedModel={selectedModel}
           />
 
           <TaskOptions
             branch={branch}
-            demoEnabled={demoEnabled}
             onPressBranch={() => navigation.navigate("Branches", {
               projectId,
               owner: project.repoOwner,
               repo: project.repoName,
               currentBranch: branch,
             })}
-            onToggleDemo={() => setDemoEnabled(!demoEnabled)}
-            showDemo={Boolean(userSettings?.demoRecordingExperimentEnabled)}
           />
 
           <QuickActions
@@ -432,15 +424,16 @@ export function ProjectScreen({ navigation, route }: Props) {
         models={modelOptions}
         onClose={() => setModelMenuAnchor(null)}
         onSelectModel={setSelectedModelChoice}
-        selectedModel={selectedModel}
+        selectedModel={selectedModelKey}
         visible={modelMenuAnchor !== null}
       />
       <ReasoningMenu
         anchor={reasoningMenuAnchor}
+        defaultEffort={defaultReasoningEffort}
         efforts={reasoningOptions}
         onClose={() => setReasoningMenuAnchor(null)}
         onSelectEffort={setReasoningEffort}
-        selectedEffort={reasoningEffort ?? DEFAULT_CODEX_REASONING_EFFORT}
+        selectedEffort={reasoningEffort}
         visible={reasoningMenuAnchor !== null}
       />
     </SafeAreaView>
@@ -452,6 +445,8 @@ function PromptComposer({
   creating,
   hasReasoningOptions,
   modelConnected,
+  modelIssue,
+  modelLabel,
   onAddImage,
   onChangePrompt,
   onPressModel,
@@ -459,15 +454,17 @@ function PromptComposer({
   onSend,
   pendingImages,
   prompt,
+  provider,
   reasoningEffort,
   renderPromptImage,
   repoName,
-  selectedModel,
 }: {
   autoFocus: boolean;
   creating: boolean;
   hasReasoningOptions: boolean;
   modelConnected: boolean | undefined;
+  modelIssue: AgentModelChoice["issue"];
+  modelLabel: string;
   onAddImage: () => void;
   onChangePrompt: (prompt: string) => void;
   onPressModel: (anchor: MenuAnchor) => void;
@@ -475,10 +472,10 @@ function PromptComposer({
   onSend: () => void;
   pendingImages: PendingImage[];
   prompt: string;
+  provider: AgentModelChoice["provider"];
   reasoningEffort: AgentModelChoice["reasoningEffort"];
   renderPromptImage: ({ item }: { item: PendingImage }) => ReactElement;
   repoName: string;
-  selectedModel: AgentModelChoice["model"];
 }) {
   const promptReady = modelConnected === true;
   const hasImages = pendingImages.length > 0;
@@ -501,13 +498,14 @@ function PromptComposer({
         canSend={promptReady && !creating && (Boolean(prompt.trim()) || hasImages)}
         editable={promptReady && !creating}
         hasAttachments={hasImages}
-        modelLabel={formatCodexModelLabel(selectedModel)}
+        modelLabel={modelLabel}
         onAddImage={onAddImage}
         onChangeText={onChangePrompt}
         onPressModel={onPressModel}
         onPressReasoning={hasReasoningOptions ? onPressReasoning : undefined}
         onSend={onSend}
-        placeholder={promptPlaceholderFor(modelConnected, repoName)}
+        placeholder={promptPlaceholderFor(modelIssue, repoName)}
+        provider={provider}
         reasoningLabel={reasoningEffort ? formatReasoningEffort(reasoningEffort) : "Default"}
         sending={creating}
         value={prompt}
@@ -518,16 +516,10 @@ function PromptComposer({
 
 function TaskOptions({
   branch,
-  demoEnabled,
   onPressBranch,
-  onToggleDemo,
-  showDemo,
 }: {
   branch: string;
-  demoEnabled: boolean;
   onPressBranch: () => void;
-  onToggleDemo: () => void;
-  showDemo: boolean;
 }) {
   const theme = useAppTheme();
   return (
@@ -542,19 +534,6 @@ function TaskOptions({
         <Text numberOfLines={1} style={[styles.taskOptionText, { color: theme.muted }]}>{branch}</Text>
         <ChevronDown color={theme.faint} size={12} />
       </Pressable>
-      {showDemo ? (
-        <Pressable
-          accessibilityRole="switch"
-          accessibilityState={{ checked: demoEnabled }}
-          onPress={onToggleDemo}
-          style={({ pressed }) => [styles.taskOption, { opacity: pressed ? 0.55 : 1 }]}
-        >
-          <Video color={demoEnabled ? theme.accentOn : theme.faint} size={13} />
-          <Text style={[styles.taskOptionText, { color: demoEnabled ? theme.ink : theme.muted }]}>
-            Demo
-          </Text>
-        </Pressable>
-      ) : null}
     </View>
   );
 }

@@ -177,7 +177,7 @@ const attemptWake = Effect.fn("autopilot.attemptWake")(function* (threadId: stri
   }
 
   const metadata: AutopilotWakeMetadata = { autopilot: { kind: wake.kind, headSha: observed.headSha } };
-  const started = yield* startThreadAgentTurn(autopilotRequest(), { projectId: thread.projectId, threadId }, {
+  const started = yield* startThreadAgentTurn({ projectId: thread.projectId, threadId }, {
     message: {
       id: nanoid(),
       role: "user",

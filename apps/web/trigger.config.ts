@@ -7,9 +7,6 @@ export default defineConfig({
   dirs: ["./src/trigger"],
   machine: "small-1x",
   maxDuration: 3_600,
-  build: {
-    external: ["sharp"],
-  },
   retries: {
     enabledInDev: false,
     default: {

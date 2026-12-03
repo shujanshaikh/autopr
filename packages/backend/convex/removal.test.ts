@@ -1,7 +1,6 @@
 import { describe, expect, it, vi } from "vite-plus/test";
 
 import { fakeDb, handlerOf } from "./lib/fakeDb.test-helper";
-import { settleAgentSessionTurnInternal } from "./messages";
 import { markFailedInternal, markUploadedInternal, markUploadingInternal } from "./recordingArtifacts";
 import { removeInternal as removeProject } from "./projects";
 import { removeInternal as removeThread } from "./threads";
@@ -65,26 +64,6 @@ describe("removing a project", () => {
     }
     expect(rows("uploadedImages").map((image) => image.key)).toEqual(["image-1", "image-unrelated"]);
     expect(deletedObjects()).toEqual(["parts-1", "video-1"]);
-  });
-});
-
-describe("ending a session-transport turn", () => {
-  it("marks git status stale like a task-transport turn", async () => {
-    const { db, rows } = fakeDb({
-      threads: [{
-        ...owner, threadId: "thread-1", currentRunId: "run-1", currentRunTransport: "session", isLive: true,
-        agentSessionPersistenceTokenHashes: ["grant-1"],
-      }],
-    });
-
-    await handlerOf(settleAgentSessionTurnInternal)({ db }, { threadId: "thread-1", tokenHash: "grant-1", runId: "run-1" });
-
-    expect(rows("threads")[0]).toMatchObject({
-      currentRunId: undefined,
-      isLive: false,
-      gitStatusInvalidationReason: "agent_changes",
-      agentSessionPersistenceTokenHashes: undefined,
-    });
   });
 });
 

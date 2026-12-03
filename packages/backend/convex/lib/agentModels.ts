@@ -1,107 +1,129 @@
 import {
-  DEFAULT_CODEX_REASONING_EFFORT,
-  formatCodexModelLabel,
-  getCodexContextLimit,
-  normalizeCodexModelList,
-  replaceLegacyUltra,
-  selectCodexModel,
-  type CodexReasoningEffort,
-} from "./codexModels";
-import { formatGrokModelLabel, getGrokContextLimit, normalizeGrokModelList, selectGrokModel } from "./grokModels";
-import { AGENT_PROVIDERS, getProjectReasoningEfforts, type AgentProvider } from "./projectSettings";
+  AGENT_PROVIDERS,
+  isAgentProvider,
+  isReasoningEffort,
+  type AgentProvider,
+  type ReasoningEffort,
+} from "./projectSettings";
+
+export const HARNESS_LABELS: Record<AgentProvider, string> = {
+  "claude-code": "Claude Code",
+  codex: "Codex",
+};
+
+export const HARNESS_KEYS = {
+  "claude-code": { name: "anthropic", env: "ANTHROPIC_API_KEY", label: "Anthropic" },
+  codex: { name: "openai", env: "OPENAI_API_KEY", label: "OpenAI" },
+} as const satisfies Record<AgentProvider, { name: string; env: string; label: string }>;
+
+export type HarnessKeyName = (typeof HARNESS_KEYS)[AgentProvider]["name"];
+
+const API_KEY_CREDENTIALS: Record<AgentProvider, string> = {
+  "claude-code": "anthropic-api-key",
+  codex: "openai-api-key",
+};
+
+export type HarnessModel = {
+  id: string;
+  label: string;
+  reasoningEfforts: readonly ReasoningEffort[];
+  defaultReasoningEffort?: ReasoningEffort;
+};
+
+export type HarnessModels = {
+  defaultModel?: string;
+  utilityModel?: string;
+  models: readonly HarnessModel[];
+};
+
+export type HarnessCatalog = Record<AgentProvider, HarnessModels>;
 
 export type AgentModelSelection = {
   provider: AgentProvider;
   modelId: string;
 };
 
-export type AgentModelOption = AgentModelSelection & {
+export type AgentModelOption = AgentModelSelection & HarnessModel & {
   key: string;
-  label: string;
+  isDefault: boolean;
 };
 
-export function isAgentProvider(value: unknown): value is AgentProvider {
-  return typeof value === "string" && AGENT_PROVIDERS.includes(value as AgentProvider);
+const record = (value: unknown): Record<string, unknown> | undefined =>
+  value && typeof value === "object" && !Array.isArray(value) ? value as Record<string, unknown> : undefined;
+
+const text = (value: unknown) => typeof value === "string" && value.trim() ? value.trim() : undefined;
+
+function parseModel(value: unknown, credential: string): HarnessModel | undefined {
+  const model = record(value);
+  const id = text(model?.id);
+  const credentials = Array.isArray(model?.credentialIds) ? model.credentialIds : [];
+  if (!id || !credentials.includes(credential)) return undefined;
+  const effort = record(model?.reasoningEffort);
+  const supported = Array.isArray(effort?.supported) ? effort.supported.filter(isReasoningEffort) : [];
+  return {
+    id,
+    label: text(model?.label) ?? id,
+    reasoningEfforts: supported,
+    ...(isReasoningEffort(effort?.default) && supported.includes(effort.default) ? { defaultReasoningEffort: effort.default } : {}),
+  };
+}
+
+export function parseHarnessCatalog(value: unknown): HarnessCatalog {
+  const providers = record(value);
+  const parse = (provider: AgentProvider): HarnessModels => {
+    const entry = record(providers?.[provider]);
+    const models = (Array.isArray(entry?.models) ? entry.models : [])
+      .flatMap((model) => parseModel(model, API_KEY_CREDENTIALS[provider]) ?? []);
+    const known = (id: unknown) => models.some((model) => model.id === id) ? text(id) : undefined;
+    return { defaultModel: known(entry?.default) ?? models[0]?.id, utilityModel: known(entry?.utility), models };
+  };
+  return { "claude-code": parse("claude-code"), codex: parse("codex") };
 }
 
 export function agentModelKey(selection: AgentModelSelection) {
   return `${selection.provider}:${selection.modelId}`;
 }
 
-export function getAgentModelOptions(options: {
-  codexModels?: readonly string[];
-  grokModels?: readonly string[];
-}) {
-  return [
-    ...normalizeCodexModelList(options.codexModels).map((modelId) => modelOption("openai-codex", modelId)),
-    ...normalizeGrokModelList(options.grokModels).map((modelId) => modelOption("xai", modelId)),
-  ];
+export function getAgentModelOptions(catalog: HarnessCatalog | undefined, harnesses: readonly AgentProvider[] = AGENT_PROVIDERS) {
+  if (!catalog) return [];
+  return AGENT_PROVIDERS.filter((provider) => harnesses.includes(provider)).flatMap((provider) =>
+    catalog[provider].models.map((model): AgentModelOption => ({
+      ...model,
+      provider,
+      modelId: model.id,
+      key: agentModelKey({ provider, modelId: model.id }),
+      isDefault: model.id === catalog[provider].defaultModel,
+    })));
 }
 
 export function selectAgentModel(
   options: readonly AgentModelOption[],
   requested?: Partial<AgentModelSelection>,
-): AgentModelSelection | undefined {
-  const exact = requested?.provider && requested.modelId
-    ? options.find((option) => option.provider === requested.provider && option.modelId === requested.modelId)
-    : undefined;
-  if (exact) return { provider: exact.provider, modelId: exact.modelId };
-
-  if (requested?.provider) {
-    const providerDefault = selectProviderModel(options, requested.provider);
-    if (providerDefault) return providerDefault;
-  }
-
-  const codexDefault = selectProviderModel(options, "openai-codex");
-  return codexDefault ?? selectProviderModel(options, "xai");
+): AgentModelOption | undefined {
+  const harness = (provider: AgentProvider | undefined) => options.filter((option) => option.provider === provider);
+  const fromHarness = (candidates: readonly AgentModelOption[]) =>
+    candidates.find((option) => option.isDefault) ?? candidates[0];
+  return options.find((option) => option.provider === requested?.provider && option.modelId === requested.modelId)
+    ?? fromHarness(harness(requested?.provider))
+    ?? fromHarness(options);
 }
 
 export function selectAgentReasoningEffort(
-  selection: AgentModelSelection | undefined,
+  option: Pick<AgentModelOption, "reasoningEfforts" | "defaultReasoningEffort"> | undefined,
   requested: string | undefined,
-): CodexReasoningEffort | undefined {
-  const efforts = getProjectReasoningEfforts(selection);
-  const effort = replaceLegacyUltra(requested);
-  if (isAgentReasoningEffortSupported(selection, effort)) return effort;
-  if (selection?.provider === "xai" && efforts.includes("high")) return "high";
-  return efforts.includes(DEFAULT_CODEX_REASONING_EFFORT) ? DEFAULT_CODEX_REASONING_EFFORT : efforts[0];
+): ReasoningEffort | undefined {
+  const effort = requested === "ultra" ? "max" : requested;
+  if (!option) return isReasoningEffort(effort) ? effort : undefined;
+  if (isReasoningEffort(effort) && option.reasoningEfforts.includes(effort)) return effort;
+  return option.defaultReasoningEffort;
 }
 
-export function isAgentReasoningEffortSupported(
-  selection: AgentModelSelection | undefined,
-  requested: unknown,
-): requested is CodexReasoningEffort {
-  return typeof requested === "string"
-    && getProjectReasoningEfforts(selection).includes(requested as CodexReasoningEffort);
+export function formatAgentModelLabel(option: Pick<AgentModelOption, "label" | "provider"> | undefined) {
+  return option ? option.label : "No model";
 }
 
-export function getAgentContextLimit(selection: AgentModelSelection | undefined) {
-  if (!selection) return 128_000;
-  return selection.provider === "openai-codex"
-    ? getCodexContextLimit(selection.modelId)
-    : getGrokContextLimit(selection.modelId);
+export function formatReasoningEffort(value: ReasoningEffort) {
+  return value === "xhigh" ? "Extra high" : value.charAt(0).toUpperCase() + value.slice(1);
 }
 
-export function formatAgentModelLabel(selection: AgentModelSelection | undefined) {
-  if (!selection) return "Auto model";
-  return selection.provider === "openai-codex"
-    ? formatCodexModelLabel(selection.modelId)
-    : formatGrokModelLabel(selection.modelId);
-}
-
-function modelOption(provider: AgentProvider, modelId: string): AgentModelOption {
-  const selection = { provider, modelId };
-  return {
-    ...selection,
-    key: agentModelKey(selection),
-    label: formatAgentModelLabel(selection),
-  };
-}
-
-function selectProviderModel(options: readonly AgentModelOption[], provider: AgentProvider) {
-  const providerOptions = options.filter((option) => option.provider === provider);
-  if (providerOptions.length === 0) return undefined;
-  const modelIds = providerOptions.map((option) => option.modelId);
-  const selectedModel = provider === "openai-codex" ? selectCodexModel(modelIds) : selectGrokModel(modelIds);
-  return selectedModel ? { provider, modelId: selectedModel } : undefined;
-}
+export { isAgentProvider };

@@ -1,7 +1,6 @@
 // @vitest-environment jsdom
 
 import { act, cleanup, fireEvent, render, screen } from "@testing-library/react";
-import type { ChatTransportEvent, useTriggerChatTransport } from "@trigger.dev/sdk/chat/react";
 import type { Doc } from "@autopr/backend/convex/_generated/dataModel";
 import type { ChatStatus, UIMessage } from "ai";
 import type { ComponentProps, FormEvent, KeyboardEvent, PropsWithChildren } from "react";
@@ -20,9 +19,7 @@ const mocks = vi.hoisted(() => ({
     stop: vi.fn(),
     clearError: vi.fn(),
   },
-  sessionOptions: vi.fn<(options: Parameters<typeof useTriggerChatTransport>[0]) => void>(),
   taskOptions: vi.fn<(options: ConstructorParameters<typeof TriggerChatTransport>[0]) => void>(),
-  sessionTransport: { stopGeneration: vi.fn().mockResolvedValue(undefined) },
   getAccessToken: vi.fn().mockResolvedValue("test-token"),
   mutation: vi.fn(),
   composerText: "Follow up",
@@ -42,12 +39,6 @@ const mocks = vi.hoisted(() => ({
 }));
 
 vi.mock("@ai-sdk/react", () => ({ useChat: () => mocks.chat }));
-vi.mock("@trigger.dev/sdk/chat/react", () => ({
-  useTriggerChatTransport: (options: Parameters<typeof useTriggerChatTransport>[0]) => {
-    mocks.sessionOptions(options);
-    return mocks.sessionTransport;
-  },
-}));
 vi.mock("#/lib/trigger-chat-transport", () => ({
   TriggerChatTransport: class {
     constructor(options: ConstructorParameters<typeof TriggerChatTransport>[0]) {
@@ -81,7 +72,6 @@ vi.mock("./thread-messages", () => ({
     </>
   ),
 }));
-vi.mock("./thread-computer-preview", () => ({ ThreadComputerPreview: () => null }));
 vi.mock("./thread-diff-panel", () => ({ ThreadDiffPanel: () => null }));
 vi.mock("#/components/ai-elements/pierre-diff-view", () => ({ usePierreDiffPreferences: () => ({ autoRefresh: true }) }));
 vi.mock("./thread-sub-agent-activity", () => ({
@@ -125,7 +115,7 @@ vi.mock("#/components/ai-elements/prompt-input", () => {
       />
     ),
     usePromptInputText: () => ({ value: "", setInput: mocks.textSetInput, clear: () => {} }),
-    PromptInputSubmit: ({ onStop }: { onStop: () => void }) => <button onClick={onStop}>Stop</button>,
+    PromptInputSubmit: ({ onStop, status }: { onStop: () => void; status: string }) => <button onClick={onStop} data-status={status}>Stop</button>,
   };
 });
 
@@ -137,15 +127,10 @@ const props = {
   initialMessages: [],
   disabled: false,
   diffPanelOpen: false,
-  demoRecordingExperimentEnabled: false,
   gitStatusEnabled: false,
   onDiffPanelOpenChange: () => {},
   onDiffCountChange: () => {},
 } satisfies ComponentProps<typeof ThreadChat>;
-
-function emitSessionEvent(event: ChatTransportEvent) {
-  act(() => mocks.sessionOptions.mock.lastCall?.[0].onEvent?.(event));
-}
 
 function expectRunStart(timestamp: number | "idle") {
   expect(screen.getByTestId("run-start").textContent).toBe(String(timestamp));
@@ -165,7 +150,7 @@ beforeEach(() => {
     addEventListener: () => {},
     removeEventListener: () => {},
   }));
-  vi.stubGlobal("fetch", vi.fn().mockResolvedValue(Response.json({ publicAccessToken: "session-token" })));
+  vi.stubGlobal("fetch", vi.fn().mockResolvedValue(new Response(null)));
 });
 
 afterEach(() => {
@@ -218,26 +203,12 @@ describe("ThreadChat run timer lifecycle", () => {
     expectRunStart(30_000);
   });
 
-  it("resets session turns, preserves reconnects, and clears completion and stop", async () => {
-    mocks.chat.status = "streaming";
-    await act(async () => {
-      render(<ThreadChat {...props} currentRunId="session-run" thread={{ currentRunTransport: "session", isLive: true } as Doc<"threads">} />);
-    });
-    emitSessionEvent({ type: "message-sent", chatId: props.threadId, source: "submit-message", timestamp: 12_000, durationMs: 0 });
-    expectRunStart(12_000);
-    emitSessionEvent({ type: "message-sent", chatId: props.threadId, source: "regenerate-message", timestamp: 30_000, durationMs: 0 });
-    expectRunStart(30_000);
-    emitSessionEvent({ type: "stream-connected", chatId: props.threadId, timestamp: 35_000, resumed: true });
-    emitSessionEvent({ type: "first-chunk", chatId: props.threadId, timestamp: 36_000 });
-    expectRunStart(30_000);
-    emitSessionEvent({ type: "turn-completed", chatId: props.threadId, timestamp: 40_000 });
-    expectRunStart("idle");
-
-    emitSessionEvent({ type: "message-sent", chatId: props.threadId, source: "submit-message", timestamp: 50_000, durationMs: 0 });
-    expectRunStart(50_000);
-    fireEvent.click(screen.getByText("Stop"));
-    expectRunStart("idle");
-    expect(mocks.sessionTransport.stopGeneration).toHaveBeenCalledWith(props.threadId);
+  it("offers Stop while the server still runs the turn after the local stream ended", () => {
+    mocks.chat.status = "ready";
+    const { rerender } = render(<ThreadChat {...props} currentRunId="run-a" />);
+    expect(screen.getByText("Stop").dataset.status).toBe("streaming");
+    rerender(<ThreadChat {...props} />);
+    expect(screen.getByText("Stop").dataset.status).toBe("ready");
   });
 
   it("lets a follow-up be sent after a failed send without a reload", async () => {
@@ -279,6 +250,26 @@ describe("ThreadChat run timer lifecycle", () => {
 
     rerender(<ThreadChat {...props} currentRunId="run-hydrating" initialMessages={[user, reply]} lastReplyPersisted={false} />);
     expect(mocks.chat.resumeStream).toHaveBeenCalledOnce();
+  });
+
+  it("rebuilds a still-running turn from its stream even though progress was already saved", () => {
+    const user = { id: "u1", role: "user" as const, parts: [{ type: "text" as const, text: "hi" }] };
+    const partial = { id: "a1", role: "assistant" as const, parts: [{ type: "text" as const, text: "Working on" }] };
+    mocks.chat.messages = [user, partial];
+    const running = { harnessPrompt: { promptId: "prompt-1", assistantMessageId: "a1", runId: "run-live" } } as unknown as Doc<"threads">;
+    render(<ThreadChat {...props} thread={running} currentRunId="run-live" initialMessages={[user, partial]} lastReplyPersisted />);
+
+    expect(mocks.chat.resumeStream).toHaveBeenCalledOnce();
+    const update = mocks.chat.setMessages.mock.calls.at(-1)?.[0] as (messages: UIMessage[]) => UIMessage[];
+    expect(update([user, partial])).toEqual([user, { ...partial, parts: [] }]);
+  });
+
+  it("leaves a settled reply alone when its run id is still on the thread", () => {
+    const user = { id: "u1", role: "user" as const, parts: [{ type: "text" as const, text: "hi" }] };
+    const reply = { id: "a1", role: "assistant" as const, parts: [{ type: "text" as const, text: "done" }] };
+    mocks.chat.messages = [user, reply];
+    render(<ThreadChat {...props} currentRunId="run-old" initialMessages={[user, reply]} lastReplyPersisted />);
+    expect(mocks.chat.resumeStream).not.toHaveBeenCalled();
   });
 
   it("shows failing PR CI checks above the composer and feeds them into the thread on click", async () => {

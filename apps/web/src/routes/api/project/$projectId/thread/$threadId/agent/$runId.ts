@@ -1,5 +1,7 @@
 import { createFileRoute } from "@tanstack/react-router";
+import { interruptHarness } from "@autopr/agent";
 import { api } from "@autopr/backend/convex/_generated/api";
+import type { Doc } from "@autopr/backend/convex/_generated/dataModel";
 import type { UIMessage } from "ai";
 import { Effect, Exit, Option, Schema } from "effect";
 import { HttpServerRequest } from "effect/http";
@@ -17,25 +19,50 @@ const CancelRunRequest = Schema.Struct({
   })),
 });
 
+const NO_RECOVERY = { recover: false };
+
+const interruptHarnessTurn = Effect.fn("interruptHarnessTurn")(function* (
+  params: { projectId: string },
+  thread: Doc<"threads">,
+  runId: string,
+) {
+  const { conversationId, harnessPrompt } = thread;
+  if (!conversationId || harnessPrompt?.runId !== runId) return "untracked" as const;
+  const machine = thread.parentThreadId ? (yield* loadThread({ projectId: params.projectId, threadId: thread.parentThreadId })).thread : thread;
+  if (!machine.sandboxId) return "untracked" as const;
+  return yield* interruptHarness(machine.sandboxId, conversationId).pipe(
+    Effect.as("interrupted" as const),
+    Effect.catch((error) => error.reason._tag === "SandboxNotFound"
+      ? Effect.succeed("untracked" as const)
+      : Effect.as(Effect.logWarning("Could not stop the agent in its sandbox", error), "failed" as const)),
+  );
+});
+
 const cancelRun = Effect.fn("cancelAgentRun")(function* (params: { projectId: string; threadId: string; runId: string }) {
   const body = yield* HttpServerRequest.HttpServerRequest.use((request) => request.json).pipe(Effect.orElseSucceed(() => ({})));
   const parsed = Schema.decodeUnknownOption(CancelRunRequest)(body);
   if (Option.isNone(parsed)) return yield* new ApiError({ status: 400, code: "INVALID_CANCEL_REQUEST", message: "Invalid cancel request." });
 
   const { threadId, runId } = params;
-  yield* loadThread(params);
+  const { thread } = yield* loadThread(params);
+  const interrupt = yield* interruptHarnessTurn(params, thread, runId);
   const lookup = yield* lookupTriggerAgentRun(runId, params);
+  const workerAlive = lookup.status === "found" && !lookup.run.isCompleted;
+  if (interrupt === "interrupted" && workerAlive) return Response.json({ ok: true, interrupted: true });
+  if (interrupt === "failed" && !workerAlive) {
+    return yield* new ApiError({ status: 503, code: "AGENT_STOP_FAILED", message: "Could not stop the agent in its machine. Try again." });
+  }
 
   if (lookup.status === "mismatch") {
-    yield* reconcileThreadWithTriggerRun(threadId, runId, null);
+    yield* reconcileThreadWithTriggerRun(threadId, runId, null, NO_RECOVERY);
     return yield* new ApiError({ status: 404, code: "AGENT_RUN_NOT_FOUND", message: "Agent run not found." });
   }
   if (lookup.status === "not-found") {
-    yield* reconcileThreadWithTriggerRun(threadId, runId, null);
+    yield* reconcileThreadWithTriggerRun(threadId, runId, null, NO_RECOVERY);
     return Response.json({ ok: true, alreadyCompleted: true });
   }
   if (lookup.run.isCompleted) {
-    yield* reconcileThreadWithTriggerRun(threadId, runId, lookup.run);
+    yield* reconcileThreadWithTriggerRun(threadId, runId, lookup.run, NO_RECOVERY);
     return Response.json({ ok: true, alreadyCompleted: true });
   }
 
@@ -52,7 +79,7 @@ const cancelRun = Effect.fn("cancelAgentRun")(function* (params: { projectId: st
         metadata: assistantMessage.metadata,
       }))
     : Effect.void);
-  yield* reconcileThreadWithTriggerRun(threadId, runId, latestRun);
+  yield* reconcileThreadWithTriggerRun(threadId, runId, latestRun, NO_RECOVERY);
   if (Exit.isFailure(saved)) return yield* Effect.failCause(saved.cause);
 
   return Response.json({ ok: true, alreadyCompleted: Boolean(latestRun?.isCompleted && !latestRun.isCancelled) });

@@ -1,11 +1,9 @@
 import "@tanstack/react-start/server-only";
 
 import { createSemanticFeatureBranch, DEFAULT_THREAD_TITLE } from "@autopr/backend/convex/lib/threadWorktree";
-import { DEFAULT_CODEX_REASONING_EFFORT } from "@autopr/backend/convex/lib/codexModels";
 import { Effect, Option, Schema, SchemaTransformation } from "effect";
 
-import { createAuthenticatedCodexResponsesModel } from "#/lib/codex-auth-server";
-import { generateCodexText } from "#/lib/generate-codex-text";
+import { generateHarnessText } from "#/lib/harness-text-server";
 
 const MAX_PROMPT_PATCH_CHARS = 40_000;
 
@@ -29,7 +27,7 @@ function stripWrappingQuotes(value: string) {
 
 export class InvalidGeneratedMetadata extends Schema.TaggedError<InvalidGeneratedMetadata>()("InvalidGeneratedMetadata", {}) {
   override get message() {
-    return "Codex returned invalid generated metadata.";
+    return "The agent returned invalid generated metadata.";
   }
 }
 
@@ -140,41 +138,14 @@ export function createPullRequestFallback(options: {
   };
 }
 
-function promptCacheKey(kind: string, projectId: string, threadId: string) {
-  const stableSegment = `${projectId}-${threadId}`.replace(/[^a-zA-Z0-9_-]/g, "-").slice(0, 100);
-  return `autopr-${kind}-${stableSegment}`;
-}
-
-const metadataModel = (request: Request, disconnectedMessage: string) =>
-  createAuthenticatedCodexResponsesModel({
-    request,
-    reasoningEffort: DEFAULT_CODEX_REASONING_EFFORT,
-    disconnectedMessage,
-  });
-
-const sharedGenerationOptions = {
-  maxRetries: 1,
-  timeout: { totalMs: 60_000, chunkMs: 30_000 },
-} as const;
-
-const openaiOptions = (kind: string, projectId: string, threadId: string) => ({
-  openai: {
-    store: false,
-    promptCacheKey: promptCacheKey(kind, projectId, threadId),
-    reasoningEffort: DEFAULT_CODEX_REASONING_EFFORT,
-  },
-});
-
 interface MetadataContext {
-  request: Request;
   projectId: string;
   threadId: string;
 }
 
 export const generateThreadTitle = Effect.fn("generateThreadTitle")(function* (options: MetadataContext & { message: string }) {
-  const model = yield* metadataModel(options.request, "Connect Codex before generating a thread title.");
-  const text = yield* generateCodexText({
-    model,
+  const text = yield* generateHarnessText({
+    threadId: options.threadId,
     prompt: [
       "You write concise thread titles for coding conversations.",
       "Return a JSON object with key: title.",
@@ -186,18 +157,14 @@ export const generateThreadTitle = Effect.fn("generateThreadTitle")(function* (o
       "User message:",
       limitPromptSection(options.message, 8_000),
     ].join("\n"),
-    maxOutputTokens: 80,
-    ...sharedGenerationOptions,
-    providerOptions: openaiOptions("thread-title", options.projectId, options.threadId),
   });
   const generated = yield* parseGeneratedMetadata(text, Schema.Struct({ title: NonEmptyTrimmed }));
   return normalizeGeneratedThreadTitle(generated.title, options.message);
 });
 
 export const generateBranchName = Effect.fn("generateBranchName")(function* (options: MetadataContext & { message: string }) {
-  const model = yield* metadataModel(options.request, "Connect Codex before generating a branch name.");
-  const text = yield* generateCodexText({
-    model,
+  const text = yield* generateHarnessText({
+    threadId: options.threadId,
     prompt: [
       "You generate concise Git branch names.",
       "Return a JSON object with key: branch.",
@@ -208,9 +175,6 @@ export const generateBranchName = Effect.fn("generateBranchName")(function* (opt
       "Requested work:",
       limitPromptSection(options.message, 8_000),
     ].join("\n"),
-    maxOutputTokens: 64,
-    ...sharedGenerationOptions,
-    providerOptions: openaiOptions("branch", options.projectId, options.threadId),
   });
   const generated = yield* parseGeneratedMetadata(text, Schema.Struct({ branch: Schema.String }));
   return createSemanticFeatureBranch(generated.branch);
@@ -223,9 +187,8 @@ type CommitPromptInput = MetadataContext & {
 };
 
 const generateCommitText = Effect.fnUntraced(function* (options: CommitPromptInput) {
-  const model = yield* metadataModel(options.request, "Connect Codex before generating Git metadata.");
-  return yield* generateCodexText({
-    model,
+  return yield* generateHarnessText({
+    threadId: options.threadId,
     prompt: [
       "You write concise Git metadata for repository changes.",
       "Return a JSON object with key: subject.",
@@ -240,9 +203,6 @@ const generateCommitText = Effect.fnUntraced(function* (options: CommitPromptInp
       "Staged changes:",
       limitPromptSection(options.diff),
     ].join("\n"),
-    maxOutputTokens: 120,
-    ...sharedGenerationOptions,
-    providerOptions: openaiOptions("commit", options.projectId, options.threadId),
   });
 });
 
@@ -261,10 +221,9 @@ export const generatePullRequestContent = Effect.fn("generatePullRequestContent"
   template?: string;
 }) {
   const fallback = createPullRequestFallback(options);
-  const model = yield* metadataModel(options.request, "Connect Codex before generating pull request details.");
   const template = options.template?.trim();
-  const text = yield* generateCodexText({
-    model,
+  const text = yield* generateHarnessText({
+    threadId: options.threadId,
     prompt: [
       "You write source-control pull request content from the actual repository changes.",
       "Return a JSON object with keys: title, body.",
@@ -294,9 +253,6 @@ export const generatePullRequestContent = Effect.fn("generatePullRequestContent"
       "Diff patch:",
       limitPromptSection(options.diffPatch),
     ].join("\n"),
-    maxOutputTokens: 1_200,
-    ...sharedGenerationOptions,
-    providerOptions: openaiOptions("pull-request", options.projectId, options.threadId),
   });
   const generated = yield* parseGeneratedMetadata(text, Schema.Struct({ title: Schema.String, body: Schema.String }));
   const title = stripWrappingQuotes(firstMeaningfulLine(generated.title)).slice(0, 180).trim();

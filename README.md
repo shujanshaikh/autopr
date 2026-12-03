@@ -118,7 +118,7 @@ Set `TRIGGER_PROJECT_REF` while running the Trigger.dev CLI. Configure the follo
 
 - `VITE_CONVEX_URL`
 - `WORKOS_CLIENT_ID`, `WORKOS_API_KEY`, `WORKOS_COOKIE_PASSWORD`, and `WORKOS_REDIRECT_URI`
-- `LWC_SECRET` (or `LOGIN_WITH_CHATGPT_SECRET`) and any other Login with ChatGPT settings used by the web app
+- `AUTOPR_APP_URL`: the public web app URL the harness reaches the Autopr MCP server at (defaults to `VERCEL_PROJECT_PRODUCTION_URL`)
 - `BOAT_API_KEY`
 - `AUTOPR_SERVER_JWT_PRIVATE_KEY` (see [PR autopilot](#pr-autopilot)): Pilots' crew tools and PR autopilot act as the thread's owner with it
 

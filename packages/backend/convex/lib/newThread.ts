@@ -2,39 +2,31 @@ import { ConvexError } from "convex/values";
 
 import type { Doc } from "../_generated/dataModel";
 import type { MutationCtx } from "../_generated/server";
-import { projectBuildingModel } from "./agentMetrics";
-import type { CodexReasoningEffort } from "./codexModels";
 import type { PilotState } from "./pilot";
-import { type AgentProvider, DEFAULT_PROJECT_SETTINGS, MAX_MODEL_ID_LENGTH } from "./projectSettings";
+import { type AgentProvider, DEFAULT_PROJECT_SETTINGS, MAX_MODEL_ID_LENGTH, type ReasoningEffort, storedModelSelection } from "./projectSettings";
 import { createThreadFeatureBranch, DEFAULT_THREAD_TITLE, MAX_BRANCH_LENGTH, resolveThreadBaseBranch } from "./threadWorktree";
-import { getUserSettingsForAuthor, projectDemoDefault, requireDemoAllowed } from "./userSettings";
 
 export interface NewThread {
   title?: string;
-  demoEnabled?: boolean;
   baseBranch?: string;
   agentProvider?: AgentProvider;
   agentModel?: string;
-  agentReasoningEffort?: CodexReasoningEffort;
+  agentReasoningEffort?: ReasoningEffort;
   pilot?: PilotState;
   pilotThreadId?: string;
 }
 
 export async function insertNewThread(ctx: MutationCtx, authorId: string, project: Doc<"projects">, args: NewThread) {
   const agentSettings = project.agentSettings ?? DEFAULT_PROJECT_SETTINGS;
-  const demoEnabled = args.demoEnabled
-    ?? projectDemoDefault(agentSettings, await getUserSettingsForAuthor(ctx, authorId));
-  if (demoEnabled) await requireDemoAllowed(ctx, authorId);
-
   const now = Date.now();
   const threadId = crypto.randomUUID();
   const title = args.title?.trim() || DEFAULT_THREAD_TITLE;
   const hasModelOverride = args.agentProvider !== undefined || args.agentModel !== undefined;
-  const projectModel = hasModelOverride ? undefined : await projectBuildingModel(ctx, authorId, agentSettings);
+  const projectModel = storedModelSelection(agentSettings.model);
   const agentProvider = hasModelOverride ? args.agentProvider : projectModel?.provider;
   const agentModel = hasModelOverride ? args.agentModel?.trim() : projectModel?.modelId;
-  const usesProjectModel = agentProvider === agentSettings.model?.provider && agentModel === agentSettings.model?.modelId;
-  const agentReasoningEffort = args.agentReasoningEffort ?? (usesProjectModel ? agentSettings.model?.reasoningEffort : undefined);
+  const usesProjectModel = agentProvider === projectModel?.provider && agentModel === projectModel?.modelId;
+  const agentReasoningEffort = args.agentReasoningEffort ?? (usesProjectModel ? projectModel?.reasoningEffort : undefined);
   if (
     (agentProvider && !agentModel) ||
     (!agentProvider && agentModel) ||
@@ -57,7 +49,6 @@ export async function insertNewThread(ctx: MutationCtx, authorId: string, projec
     createdAt: now,
     updatedAt: now,
     isLive: false,
-    demoEnabled,
     workspaceMode: "worktree",
     baseBranch,
     featureBranch: createThreadFeatureBranch(title, threadId),
