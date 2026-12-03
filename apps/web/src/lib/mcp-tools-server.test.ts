@@ -23,6 +23,13 @@ describe("threadMcpTools", () => {
     ]);
   });
 
+  it("gives every tool an object schema with finite numbers, which Claude Code requires", () => {
+    for (const tool of threadMcpTools({ ...thread, pilot: true })) {
+      expect(tool.inputSchema, tool.name).toMatchObject({ type: "object" });
+      expect(JSON.stringify(tool.inputSchema), tool.name).not.toMatch(/"(NaN|-?Infinity)"/);
+    }
+  });
+
   it.effect("refuses a task ID the server did not sign for this thread", () => Effect.gen(function* () {
     vi.stubEnv("AUTOPR_SERVER_JWT_PRIVATE_KEY", "server-secret");
     const wait = threadMcpTools(thread).find((tool) => tool.name === "task_wait")!;

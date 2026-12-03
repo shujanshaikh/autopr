@@ -1,4 +1,5 @@
-import { createContext, use, type ComponentProps, type ComponentType } from "react";
+import { createContext, use, type ComponentProps } from "react";
+import type { Components } from "streamdown";
 
 import { cn } from "@autopr/ui/lib/utils";
 
@@ -122,7 +123,7 @@ export const MarkdownLink = ({
   );
 };
 
-export const markdownComponents: Record<string, ComponentType<any>> = {
+export const markdownComponents = {
   a: MarkdownLink,
   table: MarkdownTable,
   thead: MarkdownThead,
@@ -130,4 +131,4 @@ export const markdownComponents: Record<string, ComponentType<any>> = {
   tr: MarkdownTr,
   th: MarkdownTh,
   td: MarkdownTd,
-};
+} satisfies Components;

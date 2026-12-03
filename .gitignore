@@ -56,3 +56,6 @@ temp
 snapshots
 .plans
 .vercel
+
+# PR-only evidence is uploaded to GitHub, never committed
+.github/pr-assets
