@@ -86,6 +86,7 @@ export interface AgentTaskOptions extends ThreadRunContext {
   repository?: string;
   sideThread?: boolean;
   mcpUrl?: string;
+  llmUrl?: string;
   historyNote?: string;
 }
 
@@ -98,7 +99,7 @@ export interface AgentPromptFile {
 export interface AgentTaskPayload {
   options: AgentTaskOptions;
   prompt: { text: string; files: AgentPromptFile[] };
-  resume?: { promptId: string; conversationId?: string };
+  resume?: { promptId: string; conversationId?: string; llmTokenHash?: string };
 }
 
 export const AgentModelRequest = Schema.Struct({

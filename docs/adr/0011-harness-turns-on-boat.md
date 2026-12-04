@@ -5,7 +5,11 @@
 ## Decisions
 
 - Turns run Claude Code or Codex through Boat on the user's own API keys, because vendor terms forbid hosting a user's subscription token and keeping parity with the vendors' own coding agents is a losing race.
-- Boat's `PATCH` cannot change a sandbox's environment, so a key change stops and resumes the VM with the new keys (`replaceBoatSandboxEnv`), and forks get the keys passed explicitly.
+- The user's API keys stay in WorkOS Vault and never enter the VM, Boat or Convex. Each machine holds a random token, and its harness config points Claude Code and Codex at the web app's `/api/llm` route, which swaps the token for the owner's key and forwards the request to the provider (`llm-proxy-server.ts`, `llm-route.ts`).
+- The token works only while a turn, a review or a text generation holds a lease on it (`llmLeases`), renewed every two minutes and lapsing after five. So a new key applies on the next request with no VM restart, and a token copied out of a VM stops working when the turn ends.
+- A fork copies its parent's token, so a write task runs under its parent turn's lease.
+- The proxy forwards only the paths and headers the harnesses use, and adds the tokens each provider reports to the lease; the turn's metrics carry them.
+- Every resume sets the VM's environment to the key-free one, which also drops the keys from machines created before the proxy.
 - The turn writes `~/CLAUDE.md` importing the repository's `AGENTS.md` and `CLAUDE.md`, because the harness's working directory is `/home/user`, not the repository (`harnessHomeCommand`).
 - The worker replays a prompt's event stream from the start every time, because event ids repeat and a cursor resume misses later updates to earlier events.
 - Harness events fold into the existing UI chunk wire format, so web and mobile render harness turns with no change.
@@ -22,7 +26,7 @@
 - Switch one provider to an own runner when any of these happens:
   - that provider's turns through Boat lose or duplicate output, or lose tool detail, in ways the event fold cannot fix;
   - a Boat harness update breaks the mapping even with pinned versions;
-  - real token and cost reporting becomes a requirement;
+  - real cost reporting becomes a requirement (token counts already come from the model proxy);
   - a vendor feature Boat does not pass through becomes necessary.
 - The smallest such runner:
   - a pinned, bundled Node file in the setup snapshot, started as a detached command per turn with the keys in that command's environment;

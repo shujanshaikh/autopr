@@ -381,7 +381,6 @@ export const recordThreadMachineInternal = internalMutation({
     threadId: v.string(),
     attemptId: v.string(),
     sandboxId: v.string(),
-    harnessEnvHash: v.optional(v.string()),
   },
   returns: v.boolean(),
   handler: async (ctx, args) => {
@@ -391,7 +390,6 @@ export const recordThreadMachineInternal = internalMutation({
     const now = Date.now();
     await ctx.db.patch(thread._id, {
       sandboxId: args.sandboxId,
-      harnessEnvHash: args.harnessEnvHash,
       mcpTokenHash: undefined,
       conversationId: undefined,
       conversationKey: undefined,
@@ -400,16 +398,6 @@ export const recordThreadMachineInternal = internalMutation({
       sandboxLastActiveAt: now,
     });
     return true;
-  },
-});
-
-export const recordHarnessEnv = mutation({
-  args: { threadId: v.string(), sandboxId: v.string(), harnessEnvHash: v.string() },
-  returns: v.null(),
-  handler: async (ctx, args) => {
-    const thread = await requireOwnedThread(ctx, args.threadId);
-    if (thread.sandboxId === args.sandboxId) await ctx.db.patch(thread._id, { harnessEnvHash: args.harnessEnvHash });
-    return null;
   },
 });
 

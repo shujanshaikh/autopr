@@ -24,7 +24,7 @@ import type { HttpServerRequest } from "effect/http";
 import { asOwner } from "#/lib/autopilot-server";
 import { ConvexServer } from "#/lib/convex-server";
 import { makeCrewPort } from "#/lib/pilot-server";
-import { harnessEnv, harnessesWithKeys, readHarnessKeys } from "#/lib/harness-keys-server";
+import { harnessesWithKeys, readHarnessKeys } from "#/lib/harness-keys-server";
 import { crewTranscript } from "#/lib/pilot-report";
 import { ServerRuntime, type ServerServices } from "#/lib/server-runtime";
 
@@ -159,7 +159,7 @@ export function threadMcpTools(thread: McpThread): McpTool[] {
       const signingKey = yield* taskSigningKey(thread.threadId);
       const parent = yield* machine;
       const keys = yield* readHarnessKeys(thread.authorId);
-      const fork = access === "write" ? yield* forkWorkspace(parent, harnessEnv(keys)) : undefined;
+      const fork = access === "write" ? yield* forkWorkspace(parent) : undefined;
       const sandboxId = fork?.session.sandbox.id ?? thread.sandboxId;
       const posted = yield* promptHarness(sandboxId, {
         provider: savedHarness ?? harnessesWithKeys(keys)[0] ?? "claude-code",

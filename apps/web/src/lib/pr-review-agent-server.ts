@@ -14,7 +14,8 @@ import { triggerAutopilotForThread } from "#/lib/autopilot-trigger";
 import { ConvexServer } from "#/lib/convex-server";
 import { GithubApi } from "#/lib/github-api";
 import { GithubApp } from "#/lib/github-oauth-server";
-import { harnessEnv, readHarnessKeys } from "#/lib/harness-keys-server";
+import { harnessesWithKeys, readHarnessKeys } from "#/lib/harness-keys-server";
+import { withModelLease } from "#/lib/llm-lease-server";
 import {
   buildPullRequestDiff,
   parsePullRequestReview,
@@ -43,15 +44,17 @@ export const reviewOnFork = Effect.fn("pullRequestReview.onFork")(function* (
   const sandboxes = yield* Sandboxes;
   yield* sandboxes.start(target.sandboxId);
   const parent = yield* sandboxes.session({ sandboxId: target.sandboxId, workDir });
-  const env = harnessEnv(yield* readHarnessKeys(thread.authorId));
-  const { session } = yield* Effect.acquireRelease(forkWorkspace(parent, env), ({ session: fork }) =>
+  const { session } = yield* Effect.acquireRelease(forkWorkspace(parent), ({ session: fork }) =>
     sandboxes.delete(fork.sandbox.id).pipe(Effect.ignore));
+  yield* withModelLease(session, { threadId: thread.threadId, holder: `review:${pullRequest.headSha}` });
   const repo = yield* openSandboxRepo({ sandboxId: session.sandbox.id, path: workDir });
   const ref = `refs/remotes/origin/autopr-review-${pullRequest.number}`;
   yield* repo.withGitAuth(token, (gitEnv) =>
     repo.git(`fetch --no-tags --force origin ${shellQuote(`+refs/pull/${pullRequest.number}/head:${ref}`)}`, { env: gitEnv }));
   yield* repo.git(`checkout -q --detach ${shellQuote(pullRequest.headSha)}`);
-  const provider = storedAgentProvider(thread.agentProvider) ?? (env.ANTHROPIC_API_KEY ? "claude-code" : "codex");
+  const provider = storedAgentProvider(thread.agentProvider)
+    ?? harnessesWithKeys(yield* readHarnessKeys(thread.authorId))[0]
+    ?? "claude-code";
   const posted = yield* promptHarness(session.sandbox.id, {
     provider,
     model: storedAgentProvider(thread.agentProvider) ? thread.agentModel : undefined,

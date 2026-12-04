@@ -25,6 +25,7 @@ import { Route as ApiGithubRepositoriesRouteImport } from './routes/api/github/r
 import { Route as ApiGithubWebhookRouteImport } from './routes/api/github/webhook'
 import { Route as ApiHarnessKeysRouteImport } from './routes/api/harness/keys'
 import { Route as ApiHarnessStatusRouteImport } from './routes/api/harness/status'
+import { Route as ApiLlmSplatRouteImport } from './routes/api/llm/$'
 import { Route as ApiMobileAuthRouteImport } from './routes/api/mobile/auth'
 import { Route as ApiProjectsFromGithubRouteImport } from './routes/api/projects/from-github'
 import { Route as ProjectProjectIdIndexRouteImport } from './routes/project/$projectId/index'
@@ -118,6 +119,11 @@ const ApiHarnessStatusRoute = ApiHarnessStatusRouteImport.update({
   path: '/api/harness/status',
   getParentRoute: () => rootRouteImport,
 } as any)
+const ApiLlmSplatRoute = ApiLlmSplatRouteImport.update({
+  id: '/api/llm/$',
+  path: '/api/llm/$',
+  getParentRoute: () => rootRouteImport,
+} as any)
 const ApiMobileAuthRoute = ApiMobileAuthRouteImport.update({
   id: '/api/mobile/auth',
   path: '/api/mobile/auth',
@@ -204,6 +210,7 @@ export interface FileRoutesByFullPath {
   '/api/github/webhook': typeof ApiGithubWebhookRoute
   '/api/harness/keys': typeof ApiHarnessKeysRoute
   '/api/harness/status': typeof ApiHarnessStatusRoute
+  '/api/llm/$': typeof ApiLlmSplatRoute
   '/api/mobile/auth': typeof ApiMobileAuthRoute
   '/api/projects/from-github': typeof ApiProjectsFromGithubRoute
   '/project/$projectId/pulls': typeof ProjectProjectIdPullsRoute
@@ -233,6 +240,7 @@ export interface FileRoutesByTo {
   '/api/github/webhook': typeof ApiGithubWebhookRoute
   '/api/harness/keys': typeof ApiHarnessKeysRoute
   '/api/harness/status': typeof ApiHarnessStatusRoute
+  '/api/llm/$': typeof ApiLlmSplatRoute
   '/api/mobile/auth': typeof ApiMobileAuthRoute
   '/api/projects/from-github': typeof ApiProjectsFromGithubRoute
   '/project/$projectId/pulls': typeof ProjectProjectIdPullsRoute
@@ -264,6 +272,7 @@ export interface FileRoutesById {
   '/api/github/webhook': typeof ApiGithubWebhookRoute
   '/api/harness/keys': typeof ApiHarnessKeysRoute
   '/api/harness/status': typeof ApiHarnessStatusRoute
+  '/api/llm/$': typeof ApiLlmSplatRoute
   '/api/mobile/auth': typeof ApiMobileAuthRoute
   '/api/projects/from-github': typeof ApiProjectsFromGithubRoute
   '/project/$projectId/pulls': typeof ProjectProjectIdPullsRoute
@@ -296,6 +305,7 @@ export interface FileRouteTypes {
     | '/api/github/webhook'
     | '/api/harness/keys'
     | '/api/harness/status'
+    | '/api/llm/$'
     | '/api/mobile/auth'
     | '/api/projects/from-github'
     | '/project/$projectId/pulls'
@@ -325,6 +335,7 @@ export interface FileRouteTypes {
     | '/api/github/webhook'
     | '/api/harness/keys'
     | '/api/harness/status'
+    | '/api/llm/$'
     | '/api/mobile/auth'
     | '/api/projects/from-github'
     | '/project/$projectId/pulls'
@@ -355,6 +366,7 @@ export interface FileRouteTypes {
     | '/api/github/webhook'
     | '/api/harness/keys'
     | '/api/harness/status'
+    | '/api/llm/$'
     | '/api/mobile/auth'
     | '/api/projects/from-github'
     | '/project/$projectId/pulls'
@@ -385,6 +397,7 @@ export interface RootRouteChildren {
   ApiGithubWebhookRoute: typeof ApiGithubWebhookRoute
   ApiHarnessKeysRoute: typeof ApiHarnessKeysRoute
   ApiHarnessStatusRoute: typeof ApiHarnessStatusRoute
+  ApiLlmSplatRoute: typeof ApiLlmSplatRoute
   ApiMobileAuthRoute: typeof ApiMobileAuthRoute
   ApiProjectsFromGithubRoute: typeof ApiProjectsFromGithubRoute
   ApiProjectProjectIdPullsRoute: typeof ApiProjectProjectIdPullsRoute
@@ -503,6 +516,13 @@ declare module '@tanstack/react-router' {
       path: '/api/harness/status'
       fullPath: '/api/harness/status'
       preLoaderRoute: typeof ApiHarnessStatusRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    '/api/llm/$': {
+      id: '/api/llm/$'
+      path: '/api/llm/$'
+      fullPath: '/api/llm/$'
+      preLoaderRoute: typeof ApiLlmSplatRouteImport
       parentRoute: typeof rootRouteImport
     }
     '/api/mobile/auth': {
@@ -707,6 +727,7 @@ const rootRouteChildren: RootRouteChildren = {
   ApiGithubWebhookRoute: ApiGithubWebhookRoute,
   ApiHarnessKeysRoute: ApiHarnessKeysRoute,
   ApiHarnessStatusRoute: ApiHarnessStatusRoute,
+  ApiLlmSplatRoute: ApiLlmSplatRoute,
   ApiMobileAuthRoute: ApiMobileAuthRoute,
   ApiProjectsFromGithubRoute: ApiProjectsFromGithubRoute,
   ApiProjectProjectIdPullsRoute: ApiProjectProjectIdPullsRoute,

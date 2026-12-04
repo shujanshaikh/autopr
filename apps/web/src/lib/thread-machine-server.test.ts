@@ -89,21 +89,18 @@ function harness(path: string, options: {
   completed?: boolean;
   signedIn?: boolean;
   pullRequestHead?: { repositoryFullName: string; branch: string; branchAvailable: boolean } | "gone";
-  machineBusy?: boolean;
 } = {}) {
   const convexCalls: Array<{ name: string; args: Record<string, unknown> }> = [];
   const commands: string[] = [];
   const removals: string[] = [];
   const resolved: string[] = [];
-  const replacedEnvs: Array<{ sandboxId: string; env: Record<string, string> }> = [];
   let current = { ...pending, ...options.thread } as Doc<"threads">;
   const answers: Record<string, (args: Record<string, unknown>) => unknown> = {
-    "projectActions:provisionThreadMachine": (args) => {
+    "projectActions:provisionThreadMachine": () => {
       if (options.provision === "provisioning") return { status: "provisioning" };
       if (options.provision === "ready") {
         return { status: "ready", workspace: { worktreePath: path, baseBranch: "main", featureBranch: current.featureBranch, headSha: "abc" } };
       }
-      current = { ...current, harnessEnvHash: (args.harness as { envHash: string }).envHash };
       return {
         status: "claimed", attemptId: "attempt-1", sandboxId: "machine-1",
         worktreePath: path, baseBranch: "main", featureBranch: current.featureBranch,
@@ -118,7 +115,6 @@ function harness(path: string, options: {
     },
     "threads:failThreadMachineSetup": () => null,
     "threads:reserveThreadSandbox": () => null,
-    "threads:recordHarnessEnv": () => null,
   };
   const call = (ref: FunctionReference<"query" | "mutation" | "action">, args: Record<string, unknown>) => Effect.suspend(() => {
     const name = getFunctionName(ref);
@@ -152,10 +148,6 @@ function harness(path: string, options: {
     Layer.succeed(ConvexServer, { query: call, mutation: call, action: call } as unknown as ConvexServer["Service"]),
     Layer.mock(Sandboxes)({
       connect: () => Effect.succeed({ sandbox, sdk }),
-      replaceEnv: (sandboxId: string, env: Record<string, string>) => Effect.sync(() => {
-        replacedEnvs.push({ sandboxId, env });
-        return !options.machineBusy;
-      }),
     }),
     fakeWorkOSLayer,
     Layer.mock(GithubApp)({ repositoryTokenForFullName: () => Effect.fail(new GithubConnectionError({ message: "App not installed" })) }),
@@ -173,7 +165,7 @@ function harness(path: string, options: {
     WorkOSSession.layerTest(Option.some(auth as never)),
     Layer.succeed(HttpServerRequest.HttpServerRequest, HttpServerRequest.fromWeb(new Request("http://autopr.test/"))),
   );
-  return { convexCalls, commands, removals, resolved, replacedEnvs, layer, completion: () => convexCalls.find((entry) => entry.name === "threads:completeThreadMachineSetup")?.args };
+  return { convexCalls, commands, removals, resolved, layer, completion: () => convexCalls.find((entry) => entry.name === "threads:completeThreadMachineSetup")?.args };
 }
 
 describe("latestBaseNote", () => {
@@ -248,36 +240,21 @@ describe("latestBaseNote", () => {
 describe("prepareThreadMachine", () => {
   beforeEach(() => resetFakeVault());
 
-  it.effect("creates the machine with the user's API keys and reloads them only once they change", () => {
+  it.effect("prepares the machine without handing the user's API keys to Convex or the machine", () => {
     const repo = remote();
     const created = harness(repo.path);
-    const ready = harness(repo.path, { provision: "ready", thread: { sandboxId: "machine-1", worktreeStatus: "ready", harnessEnvHash: "old" } });
+    const ready = harness(repo.path, { provision: "ready", thread: { sandboxId: "machine-1", worktreeStatus: "ready" } });
     return Effect.gen(function* () {
       yield* saveHarnessKey("owner", "anthropic", "sk-ant-first");
       yield* prepareThreadMachine(project(repo.origin), pending).pipe(Effect.provide(created.layer));
-      const provision = created.convexCalls.find((call) => call.name === "projectActions:provisionThreadMachine")?.args;
-      expect(provision?.harness).toMatchObject({ env: { ANTHROPIC_API_KEY: "sk-ant-first" } });
-      expect(created.replacedEnvs).toEqual([]);
-
       yield* saveHarnessKey("owner", "openai", "sk-second");
       yield* prepareThreadMachine(project(repo.origin), pending).pipe(Effect.provide(ready.layer));
-      expect(ready.replacedEnvs).toEqual([{ sandboxId: "machine-1", env: { BASH_ENV: "/home/user/.autopr/env", ANTHROPIC_API_KEY: "sk-ant-first", OPENAI_API_KEY: "sk-second" } }]);
-      expect(ready.convexCalls.find((call) => call.name === "threads:recordHarnessEnv")?.args).toMatchObject({ threadId: "thread-1", sandboxId: "machine-1" });
-    }).pipe(Effect.provide(fakeWorkOSLayer));
-  });
 
-  it.effect("refuses to start a turn on stale keys while the machine is too busy to load new ones", () => {
-    const repo = remote();
-    const busy = harness(repo.path, {
-      provision: "ready",
-      machineBusy: true,
-      thread: { sandboxId: "machine-1", worktreeStatus: "ready", harnessEnvHash: "old" },
-    });
-    return Effect.gen(function* () {
-      yield* saveHarnessKey("owner", "anthropic", "sk-ant-first");
-      const error = yield* Effect.flip(prepareThreadMachine(project(repo.origin), pending).pipe(Effect.provide(busy.layer)));
-      expect(error).toMatchObject({ status: 409, code: "THREAD_MACHINE_KEYS_PENDING" });
-      expect(busy.convexCalls.some((call) => call.name === "threads:recordHarnessEnv")).toBe(false);
+      const sent = JSON.stringify([created.convexCalls, ready.convexCalls, created.commands, ready.commands]);
+      expect(sent).not.toContain("sk-ant-first");
+      expect(sent).not.toContain("sk-second");
+      expect(created.convexCalls.find((call) => call.name === "projectActions:provisionThreadMachine")?.args)
+        .toEqual({ projectId: "project-1", threadId: "thread-1" });
     }).pipe(Effect.provide(fakeWorkOSLayer));
   });
 

@@ -105,13 +105,13 @@ Set `TRIGGER_PROJECT_REF` while running the Trigger.dev CLI. Configure the follo
 
 - `VITE_CONVEX_URL`
 - `WORKOS_CLIENT_ID`, `WORKOS_API_KEY`, `WORKOS_COOKIE_PASSWORD`, and `WORKOS_REDIRECT_URI`
-- `AUTOPR_APP_URL`: the public web app URL the harness reaches the Autopr MCP server at (defaults to `VERCEL_PROJECT_PRODUCTION_URL`)
+- `AUTOPR_APP_URL`: the public web app URL thread machines reach Autopr's model proxy and MCP server at (defaults to `VERCEL_PROJECT_PRODUCTION_URL`). Turns cannot call a model without it, so in local development point it at a tunnel to the web app.
 - `BOAT_API_KEY`
 - `AUTOPR_SERVER_JWT_PRIVATE_KEY` (see [PR autopilot](#pr-autopilot)): Pilots' crew tools and PR autopilot act as the thread's owner with it
 
 #### Boat sandboxes
 
-Every thread runs on its own [Boat](https://boat.dev) sandbox, so `BOAT_API_KEY` must be set in Trigger.dev, Convex, and the web app. Boat's stock image already has the desktop (Xorg on `:0`), Chrome, `xdotool`, `scrot`, and `ffmpeg`, so there is no image to build. The repository lives under `/home/user`, which Boat keeps across stop and resume. Sandboxes are created without the account's Boat environment, so your Boat GitHub and agent credentials never reach a thread VM. Project environment variables are encrypted in Convex with `AUTOPR_ENV_SECRET`, which must be set on the Convex deployment before anyone saves a variable. Saved setup snapshots need a paid Boat plan; on the trial, thread machines boot from the stock image. See [ADR 0001](docs/adr/0001-boat-sandboxes-and-lifecycle.md) and [ADR 0002](docs/adr/0002-desktop-preview-and-terminal.md).
+Every thread runs on its own [Boat](https://boat.dev) sandbox, so `BOAT_API_KEY` must be set in Trigger.dev, Convex, and the web app. Boat's stock image already has the desktop (Xorg on `:0`), Chrome, `xdotool`, `scrot`, and `ffmpeg`, so there is no image to build. The repository lives under `/home/user`, which Boat keeps across stop and resume. Sandboxes are created without the account's Boat environment, so your Boat GitHub and agent credentials never reach a thread VM. A user's Anthropic and OpenAI API keys never reach it either: Claude Code and Codex call the web app's `/api/llm` route with a per-machine token that works only while a turn is running, and the route forwards the request with the key from WorkOS Vault ([ADR 0011](docs/adr/0011-harness-turns-on-boat.md)). Project environment variables are encrypted in Convex with `AUTOPR_ENV_SECRET`, which must be set on the Convex deployment before anyone saves a variable. Saved setup snapshots need a paid Boat plan; on the trial, thread machines boot from the stock image. See [ADR 0001](docs/adr/0001-boat-sandboxes-and-lifecycle.md) and [ADR 0002](docs/adr/0002-desktop-preview-and-terminal.md).
 
 The root development command starts the web app, Convex, and the Trigger.dev task worker together:
 

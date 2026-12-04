@@ -14,6 +14,7 @@ import { nanoid } from "nanoid";
 import { createAgentPersistenceGrant } from "#/lib/agent-persistence";
 import { ApiError, loadThread } from "#/lib/api-route-server";
 import { harnessesWithKeys, readHarnessKeys, requireHarnessKey } from "#/lib/harness-keys-server";
+import { autoprAppUrl, llmProxyUrl } from "#/lib/llm-lease-server";
 import { crewTranscript, formatRoster } from "#/lib/pilot-report";
 import { ConvexCallError, ConvexServer } from "#/lib/convex-server";
 import { loadThreadPullRequestCiContext } from "#/lib/pull-request-ci-server";
@@ -182,6 +183,7 @@ export const startThreadAgentTurn = Effect.fn("startThreadAgentTurn")(function* 
     conversationId ? Effect.succeed(undefined) : newConversationNote(threadId, parentThreadId, [userMessage.id, assistantMessageId]),
   ], { concurrency: "unbounded" });
   const mcpUrl = autoprMcpUrl();
+  const llmUrl = llmProxyUrl();
   const started = yield* triggerCall(() => tasks.trigger<typeof agentTask>(
     AGENT_TASK_ID,
     {
@@ -208,6 +210,7 @@ export const startThreadAgentTurn = Effect.fn("startThreadAgentTurn")(function* 
         repository: project.repoFullName,
         sideThread: Boolean(parentThreadId),
         ...(mcpUrl ? { mcpUrl } : {}),
+        ...(llmUrl ? { llmUrl } : {}),
         ...(historyNote ? { historyNote } : {}),
       },
       prompt: {
@@ -244,9 +247,8 @@ const newConversationNote = Effect.fnUntraced(function* (threadId: string, paren
 });
 
 function autoprMcpUrl() {
-  const production = process.env.VERCEL_PROJECT_PRODUCTION_URL?.trim();
-  const base = process.env.AUTOPR_APP_URL?.trim() || (production ? `https://${production}` : undefined);
-  return base ? `${base.replace(/\/+$/, "")}/api/mcp` : undefined;
+  const base = autoprAppUrl();
+  return base ? `${base}/api/mcp` : undefined;
 }
 
 function promptText(message: UIMessage) {

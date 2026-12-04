@@ -48,9 +48,9 @@ const applyCommand = (patch: string) => [
   "exit $code",
 ].join("\n");
 
-export const forkWorkspace = Effect.fn("forkWorkspace")(function* (parent: SandboxSession, env?: Record<string, string>) {
+export const forkWorkspace = Effect.fn("forkWorkspace")(function* (parent: SandboxSession) {
   const sandboxes = yield* Sandboxes;
-  const machine = yield* sandboxes.fork(parent.sandbox.id, env).pipe(Effect.mapError(onMachine("Could not fork the parent machine")));
+  const machine = yield* sandboxes.fork(parent.sandbox.id).pipe(Effect.mapError(onMachine("Could not fork the parent machine")));
   return yield* Effect.gen(function* () {
     const sdk = yield* machine.attach.pipe(Effect.mapError(onMachine("Could not connect to the sub-agent machine")));
     const session: SandboxSession = { sandbox: machine, sdk, workDir: parent.workDir };

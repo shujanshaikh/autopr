@@ -7,8 +7,11 @@ import { SandboxError, SandboxProviderFailure, SandboxRuntimeNotStartedError, Sa
 import type { SandboxHandle, SandboxStatus, SandboxUsage, SdkSandboxHandle } from "./handle";
 import { SANDBOX_IDLE_MINUTES } from "./repo-path";
 import { bashProvider, sdkCall } from "./sdk-attach";
+import { SANDBOX_ENV_FILE } from "./shell";
 
 export const SANDBOX_IDLE_SECONDS = SANDBOX_IDLE_MINUTES * 60;
+
+const MACHINE_ENV = { BASH_ENV: SANDBOX_ENV_FILE };
 
 const LIFECYCLE_TIMEOUT_MS = 5 * 60_000;
 const LIFECYCLE_POLL_MS = 2_000;
@@ -200,28 +203,12 @@ export const startBoatSandbox = Effect.fnUntraced(function* (sandboxId: string) 
     return sandbox;
   }
   if (!STARTING.has(sandbox.state ?? "")) {
-    yield* api.request("POST", "/sandboxes/{sandboxId}/resume", { sandboxId, body: { ttlSeconds: SANDBOX_IDLE_SECONDS } });
+    yield* api.request("POST", "/sandboxes/{sandboxId}/resume", {
+      sandboxId,
+      body: { ttlSeconds: SANDBOX_IDLE_SECONDS, env: MACHINE_ENV },
+    });
   }
   return yield* waitUntilRunning(sandboxId);
-});
-
-const ConversationsResponse = Schema.Struct({
-  conversations: Schema.Array(Schema.Struct({ running: LenientOptional(Schema.Boolean) })),
-});
-
-export const replaceBoatSandboxEnv = Effect.fnUntraced(function* (sandboxId: string, env: Record<string, string>) {
-  const api = yield* BoatApi;
-  const { conversations } = yield* api.request("GET", "/sandboxes/{sandboxId}/conversations", { sandboxId }).pipe(
-    Effect.flatMap(decode(ConversationsResponse, sandboxId, "conversations")),
-  );
-  if (conversations.some((conversation) => conversation.running)) return false;
-  yield* stopBoatSandbox(sandboxId);
-  yield* api.request("POST", "/sandboxes/{sandboxId}/resume", { sandboxId, body: { ttlSeconds: SANDBOX_IDLE_SECONDS, env } });
-  yield* waitUntilRunning(sandboxId);
-  if (!env.OPENAI_API_KEY) {
-    yield* api.request("POST", "/sandboxes/{sandboxId}/commands", { sandboxId, body: { command: "rm -f ~/.codex/auth.json" } });
-  }
-  return true;
 });
 
 export const stopBoatSandbox = Effect.fnUntraced(function* (sandboxId: string) {
@@ -250,12 +237,12 @@ const runningOrDestroyed = Effect.fnUntraced(function* (response: unknown, sourc
 export const createBoatSandbox = Effect.fnUntraced(function* (body: Record<string, unknown>) {
   const api = yield* BoatApi;
   const response = yield* api.request("POST", "/sandboxes", {
-    body: { noEnv: true, visibility: "private", monitoring: false, snapshots: true, ttlSeconds: SANDBOX_IDLE_SECONDS, ...body },
+    body: { noEnv: true, env: MACHINE_ENV, visibility: "private", monitoring: false, snapshots: true, ttlSeconds: SANDBOX_IDLE_SECONDS, ...body },
   });
   return yield* runningOrDestroyed(response, undefined, "create");
 });
 
-export const forkBoatSandbox = Effect.fnUntraced(function* (sandboxId: string, env?: Record<string, string>) {
+export const forkBoatSandbox = Effect.fnUntraced(function* (sandboxId: string) {
   const api = yield* BoatApi;
   const requestedAt = yield* Clock.currentTimeMillis;
   const deadline = requestedAt + LIFECYCLE_TIMEOUT_MS;
@@ -272,7 +259,7 @@ export const forkBoatSandbox = Effect.fnUntraced(function* (sandboxId: string, e
   }
   const response = yield* api.request("POST", "/sandboxes/{sandboxId}/fork", {
     sandboxId,
-    body: { noEnv: true, ...(env ? { env } : {}), visibility: "private", monitoring: false, ttlSeconds: SANDBOX_IDLE_SECONDS },
+    body: { noEnv: true, env: MACHINE_ENV, visibility: "private", monitoring: false, ttlSeconds: SANDBOX_IDLE_SECONDS },
   });
   return yield* runningOrDestroyed(response, sandboxId, "fork");
 });

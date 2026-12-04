@@ -101,6 +101,20 @@ export default defineSchema({
     .index("by_user_role_created", ["userId", "role", "createdAt"])
     .index("by_assistant_message", ["assistantMessageId"]),
 
+  llmLeases: defineTable({
+    tokenHash: v.string(),
+    holder: v.string(),
+    authorId: v.string(),
+    threadId: v.string(),
+    expiresAt: v.number(),
+    requests: v.number(),
+    inputTokens: v.number(),
+    outputTokens: v.number(),
+  })
+    .index("by_token_hash", ["tokenHash"])
+    .index("by_thread_holder", ["threadId", "holder"])
+    .index("by_expiry", ["expiresAt"]),
+
   sandboxCosts: defineTable({
     authorId: v.string(),
     projectId: v.string(),

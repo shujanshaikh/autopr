@@ -1,7 +1,7 @@
 import "@tanstack/react-start/server-only";
 
 import { harnessEvents, harnessMessageParts, HarnessTurn, interruptHarness, promptHarness } from "@autopr/agent";
-import { Sandboxes } from "@autopr/agent/sandbox";
+import { SANDBOX_HOME, Sandboxes } from "@autopr/agent/sandbox";
 import { api } from "@autopr/backend/convex/_generated/api";
 import { storedAgentProvider } from "@autopr/backend/convex/lib/projectSettings";
 import { threadMachineTarget } from "@autopr/backend/convex/lib/threadMachine";
@@ -10,6 +10,7 @@ import { Effect, Option, Schema, Stream } from "effect";
 import { ConvexServer } from "#/lib/convex-server";
 import { harnessCatalog } from "#/lib/harness-catalog-server";
 import { harnessesWithKeys, readHarnessKeys } from "#/lib/harness-keys-server";
+import { withModelLease } from "#/lib/llm-lease-server";
 
 export class TextGenerationError extends Schema.TaggedError<TextGenerationError>()("TextGenerationError", {
   message: Schema.String,
@@ -33,7 +34,10 @@ export const generateHarnessText = Effect.fn("generateHarnessText")(function* (o
   const machine = thread.parentThreadId ? (yield* convex.query(api.threads.get, { threadId: thread.parentThreadId })) ?? thread : thread;
   const target = threadMachineTarget(machine);
   if (!target) return yield* new ThreadMachinePreparing();
-  yield* Sandboxes.use((sandboxes) => sandboxes.start(target.sandboxId));
+  const sandboxes = yield* Sandboxes;
+  yield* sandboxes.start(target.sandboxId);
+  const session = yield* sandboxes.session({ sandboxId: target.sandboxId, workDir: machine.worktreePath ?? SANDBOX_HOME });
+  yield* withModelLease(session, { threadId: machine.threadId, holder: `text:${crypto.randomUUID()}` });
   const provider = storedAgentProvider(thread.agentProvider)
     ?? harnessesWithKeys(yield* readHarnessKeys(thread.authorId))[0]
     ?? "claude-code";
@@ -51,6 +55,6 @@ export const generateHarnessText = Effect.fn("generateHarnessText")(function* (o
     return yield* new TextGenerationError({ message: turn.outcome?.error ?? "The harness returned no text." });
   }
   return text;
-}, Effect.mapError((error) => error instanceof ThreadMachinePreparing || error instanceof TextGenerationError
+}, Effect.scoped, Effect.mapError((error) => error instanceof ThreadMachinePreparing || error instanceof TextGenerationError
   ? error
   : new TextGenerationError({ message: error instanceof Error ? error.message : String(error), cause: error })));

@@ -19,6 +19,7 @@ export {
   type HarnessPrompt,
   type HarnessProvider,
 } from "./harness/harness";
+export { llmRouteCommand, ModelRouteError, routeHarnessModels } from "./harness/llm-route";
 export { autoprMcpCommand, harnessHomeCommand, prepareTurnMachine, registerAutoprMcp, type TurnMachine } from "./harness/turn-machine";
 export { turnSnapshotCommand, type TurnSnapshot } from "./turn-snapshot";
 export { pilotInstructions } from "./pilot-prompt";

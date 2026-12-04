@@ -31,6 +31,7 @@ import { agentRunIssueFromError } from "#/lib/agent-run-issue";
 import { type AutopilotRunFinished, releaseAutopilotPublishAs } from "#/lib/autopilot-server";
 import { triggerAutopilotAfterRun } from "#/lib/autopilot-trigger";
 import { harnessRunMetrics } from "#/lib/harness-metrics";
+import { renewing, routeMachineModels } from "#/lib/llm-lease-server";
 import { harnessPromptText } from "#/lib/harness-prompt";
 import { pilotBaseNote } from "#/lib/pilot-server";
 import { triggerPilotWake } from "#/lib/pilot-trigger";
@@ -188,6 +189,15 @@ const registerMcp = (options: AgentTaskOptions, session: SandboxSession, url: st
     Effect.catch((error) => Effect.logWarning("Could not give the harness Autopr's tools", error)),
   );
 
+const holdModelLease = (options: AgentTaskOptions, llmTokenHash: string) =>
+  AgentConvex.use((convex) => convex.action(api.llmLeases.holdFromAgent, { ...grantArgs(options), llmTokenHash }));
+
+const releaseModelLease = (options: AgentTaskOptions) =>
+  AgentConvex.use((convex) => convex.action(api.llmLeases.releaseFromAgent, grantArgs(options))).pipe(
+    Effect.map(Option.some),
+    Effect.catch((error) => Effect.as(Effect.logWarning("Could not release the machine's model lease", error), Option.none())),
+  );
+
 const postPrompt = Effect.fn("postHarnessPrompt")(function* (
   payload: AgentTaskPayload,
   runId: string,
@@ -212,9 +222,12 @@ const postPrompt = Effect.fn("postHarnessPrompt")(function* (
     Effect.catch((error) => Effect.logWarning("Could not record that the sandbox is awake", error)),
   );
   const drive = yield* makeAgentTurnDrive(grantArgs(options));
-  const [machine] = yield* Effect.all([
+  const [machine, llmTokenHash] = yield* Effect.all([
     prepareTurnMachine(session, { threadId: options.threadId, label: prompt.text }, drive.load),
-    options.mcpUrl ? registerMcp(options, session, options.mcpUrl) : Effect.void,
+    routeMachineModels(session, options.llmUrl).pipe(
+      Effect.tap((tokenHash) => holdModelLease(options, tokenHash)),
+      Effect.tap(() => options.mcpUrl ? registerMcp(options, session, options.mcpUrl) : Effect.void),
+    ),
   ], { concurrency: "unbounded" });
   yield* Effect.forkScoped(drive.recordSkills(machine.skills));
   const attachments = yield* writeAttachments(sandboxId, options.threadId, prompt.files);
@@ -255,6 +268,7 @@ const postPrompt = Effect.fn("postHarnessPrompt")(function* (
   return {
     promptId: posted.promptId,
     conversationId: posted.conversationId,
+    llmTokenHash,
     saveDrive: machine.drive ? drive.save(machine.drive) : Effect.succeed(true),
   };
 });
@@ -358,13 +372,26 @@ export const streamHarnessTurn = Effect.fn("streamHarnessTurn")(function* (paylo
   if (!sandboxId) return yield* new HarnessTurnFailed({ message: "This thread has no machine to run on." });
   const handOverAt = (yield* Clock.currentTimeMillis) + Duration.toMillis(HAND_OVER_AFTER);
   const active = { conversationId: payload.resume?.conversationId };
+  let renewal: Fiber.Fiber<unknown, unknown> | undefined;
+  const endModelLease = Effect.suspend(() => renewal ? Fiber.interrupt(renewal) : Effect.void).pipe(
+    Effect.andThen(releaseModelLease(options)),
+  );
   const [started, piped] = yield* Effect.gen(function* () {
     yield* convex.action(api.threads.markTaskTurnStartedFromAgent, { ...grantArgs(options), runId, sandboxId });
     const github = githubTurnContext(yield* signInForTurn({ sandboxId, holder: runId, userId: options.userId }));
     const started = payload.resume
       ? { ...payload.resume, saveDrive: yield* resumeHarnessTurn(options, sandboxId) }
       : yield* postPrompt(payload, runId, sandboxId, github, active);
-    const resume = { promptId: started.promptId, ...(started.conversationId ? { conversationId: started.conversationId } : {}) };
+    const { llmTokenHash } = started;
+    if (llmTokenHash) {
+      if (payload.resume) yield* holdModelLease(options, llmTokenHash);
+      renewal = yield* renewing(holdModelLease(options, llmTokenHash));
+    }
+    const resume = {
+      promptId: started.promptId,
+      ...(started.conversationId ? { conversationId: started.conversationId } : {}),
+      ...(llmTokenHash ? { llmTokenHash } : {}),
+    };
     const piped = yield* pipeHarnessTurn(options, sandboxId, started.promptId, handOverAt).pipe(
       Effect.catchIf(
         (error) => !(error instanceof HarnessTurnFailed) && !isAbortError(error),
@@ -379,9 +406,10 @@ export const streamHarnessTurn = Effect.fn("streamHarnessTurn")(function* (paylo
     return [started, piped] as const;
   }).pipe(Effect.onError((cause) => Cause.squash(cause) instanceof PersistenceGrantInvalid
     ? Effect.void
-    : stopHarness(sandboxId, active.conversationId)));
+    : Effect.andThen(stopHarness(sandboxId, active.conversationId), endModelLease)));
   if (piped === "handed-over") return piped;
   const { turn, outcome } = piped;
+  const usage = yield* endModelLease;
   const completedAt = yield* Clock.currentTimeMillis;
   const metadata = {
     run: {
@@ -395,7 +423,7 @@ export const streamHarnessTurn = Effect.fn("streamHarnessTurn")(function* (paylo
     ...grantArgs(options),
     parts,
     metadata,
-    metrics: harnessRunMetrics(options, parts, completedAt - options.startedAt),
+    metrics: harnessRunMetrics(options, parts, completedAt - options.startedAt, Option.getOrUndefined(usage)),
   });
   yield* started.saveDrive;
   yield* AgentUIStream.use((stream) => stream.append({ type: "message-metadata", messageMetadata: metadata }));
