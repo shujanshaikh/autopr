@@ -19,21 +19,21 @@ export interface LlmProxyPorts {
 const UPSTREAMS: Record<LlmProvider, {
   origin: string;
   label: string;
-  paths: readonly string[];
+  routes: readonly string[];
   metered: string;
   auth: (key: string) => Record<string, string>;
 }> = {
   anthropic: {
     origin: "https://api.anthropic.com",
     label: "Anthropic",
-    paths: ["v1/messages", "v1/models"],
+    routes: ["POST v1/messages", "POST v1/messages/count_tokens", "GET v1/models"],
     metered: "v1/messages",
     auth: (key) => ({ "x-api-key": key }),
   },
   openai: {
     origin: "https://api.openai.com",
     label: "OpenAI",
-    paths: ["v1/responses", "v1/models"],
+    routes: ["POST v1/responses", "POST v1/responses/compact", "GET v1/models"],
     metered: "v1/responses",
     auth: (key) => ({ authorization: `Bearer ${key}` }),
   },
@@ -160,7 +160,7 @@ export async function proxyLlmRequest(request: Request, route: string, ports: Ll
   if (!isProvider(providerName)) return refusal(undefined, 404, "Autopr's model proxy does not serve this path.");
   const provider = providerName;
   const upstream = UPSTREAMS[provider];
-  if (!upstream.paths.some((allowed) => path === allowed || path.startsWith(`${allowed}/`))) {
+  if (!upstream.routes.includes(`${request.method} ${path}`)) {
     return refusal(provider, 404, "Autopr's model proxy does not serve this path.");
   }
 
@@ -179,11 +179,10 @@ export async function proxyLlmRequest(request: Request, route: string, ports: Ll
     if (forwarded(name.toLowerCase())) headers.set(name, value);
   });
   for (const [name, value] of Object.entries(upstream.auth(key))) headers.set(name, value);
-  const hasBody = request.method !== "GET" && request.method !== "HEAD";
   const response = await ports.fetch(`${upstream.origin}/${path}${new URL(request.url).search}`, {
     method: request.method,
     headers,
-    body: hasBody ? await request.arrayBuffer() : undefined,
+    body: request.method === "POST" ? await request.arrayBuffer() : undefined,
     signal: request.signal,
     redirect: "manual",
   }).catch(() => undefined);
@@ -191,7 +190,7 @@ export async function proxyLlmRequest(request: Request, route: string, ports: Ll
 
   const responseHeaders = new Headers(response.headers);
   for (const name of DROPPED_RESPONSE_HEADERS) responseHeaders.delete(name);
-  const body = response.body && response.ok && request.method === "POST" && path === upstream.metered
+  const body = response.body && response.ok && path === upstream.metered
     ? metered(
         response.body,
         (response.headers.get("content-type") ?? "").includes("text/event-stream"),

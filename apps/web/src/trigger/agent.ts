@@ -189,8 +189,8 @@ const registerMcp = (options: AgentTaskOptions, session: SandboxSession, url: st
     Effect.catch((error) => Effect.logWarning("Could not give the harness Autopr's tools", error)),
   );
 
-const holdModelLease = (options: AgentTaskOptions, llmTokenHash: string) =>
-  AgentConvex.use((convex) => convex.action(api.llmLeases.holdFromAgent, { ...grantArgs(options), llmTokenHash }));
+const holdModelLease = (options: AgentTaskOptions, llmTokenHash?: string) =>
+  AgentConvex.use((convex) => convex.action(api.llmLeases.holdFromAgent, { ...grantArgs(options), ...(llmTokenHash ? { llmTokenHash } : {}) }));
 
 const releaseModelLease = (options: AgentTaskOptions) =>
   AgentConvex.use((convex) => convex.action(api.llmLeases.releaseFromAgent, grantArgs(options))).pipe(
@@ -225,7 +225,6 @@ const postPrompt = Effect.fn("postHarnessPrompt")(function* (
   const [machine, llmTokenHash] = yield* Effect.all([
     prepareTurnMachine(session, { threadId: options.threadId, label: prompt.text }, drive.load),
     routeMachineModels(session, options.llmUrl).pipe(
-      Effect.tap((tokenHash) => holdModelLease(options, tokenHash)),
       Effect.tap(() => options.mcpUrl ? registerMcp(options, session, options.mcpUrl) : Effect.void),
     ),
   ], { concurrency: "unbounded" });
@@ -253,6 +252,7 @@ const postPrompt = Effect.fn("postHarnessPrompt")(function* (
     machine,
     artifactsDir: `${options.sandboxWorkDir}/${threadArtifactsDir(options.threadId)}`,
   });
+  yield* holdModelLease(options, llmTokenHash);
   const posted = yield* Effect.uninterruptible(Effect.gen(function* () {
     const accepted = yield* promptHarness(sandboxId, { ...options.harness, prompt: text, conversationId: options.conversationId });
     active.conversationId = accepted.conversationId;
@@ -268,7 +268,6 @@ const postPrompt = Effect.fn("postHarnessPrompt")(function* (
   return {
     promptId: posted.promptId,
     conversationId: posted.conversationId,
-    llmTokenHash,
     saveDrive: machine.drive ? drive.save(machine.drive) : Effect.succeed(true),
   };
 });
@@ -353,6 +352,7 @@ const handOverTurn = Effect.fn("handOverTurn")(function* (
 });
 
 const resumeHarnessTurn = Effect.fn("resumeHarnessTurn")(function* (options: AgentTaskOptions, sandboxId: string) {
+  yield* holdModelLease(options);
   const drive = yield* makeAgentTurnDrive(grantArgs(options));
   const attached = yield* Effect.option(Effect.gen(function* () {
     const session = yield* Sandboxes.use((sandboxes) => sandboxes.session({
@@ -382,16 +382,8 @@ export const streamHarnessTurn = Effect.fn("streamHarnessTurn")(function* (paylo
     const started = payload.resume
       ? { ...payload.resume, saveDrive: yield* resumeHarnessTurn(options, sandboxId) }
       : yield* postPrompt(payload, runId, sandboxId, github, active);
-    const { llmTokenHash } = started;
-    if (llmTokenHash) {
-      if (payload.resume) yield* holdModelLease(options, llmTokenHash);
-      renewal = yield* renewing(holdModelLease(options, llmTokenHash));
-    }
-    const resume = {
-      promptId: started.promptId,
-      ...(started.conversationId ? { conversationId: started.conversationId } : {}),
-      ...(llmTokenHash ? { llmTokenHash } : {}),
-    };
+    renewal = yield* renewing(holdModelLease(options));
+    const resume = { promptId: started.promptId, ...(started.conversationId ? { conversationId: started.conversationId } : {}) };
     const piped = yield* pipeHarnessTurn(options, sandboxId, started.promptId, handOverAt).pipe(
       Effect.catchIf(
         (error) => !(error instanceof HarnessTurnFailed) && !isAbortError(error),

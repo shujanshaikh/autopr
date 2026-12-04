@@ -109,8 +109,12 @@ describe("proxyLlmRequest", () => {
       headers: { authorization: `Bearer ${TOKEN}` },
     }), "openai/v1/files", ports);
     const unknown = await proxyLlmRequest(messages(), "gemini/v1/messages", ports);
+    const batches = await proxyLlmRequest(messages(), "anthropic/v1/messages/batches", ports);
+    const stored = await proxyLlmRequest(new Request("https://autopr.test/api/llm/openai/v1/responses/resp_1", {
+      headers: { authorization: `Bearer ${TOKEN}` },
+    }), "openai/v1/responses/resp_1", ports);
 
-    expect([none.status, realKey.status, files.status, unknown.status]).toEqual([401, 401, 404, 404]);
+    expect([none.status, realKey.status, files.status, unknown.status, batches.status, stored.status]).toEqual([401, 401, 404, 404, 404, 404]);
     expect(await files.json()).toMatchObject({ error: { type: "not_found_error" } });
     expect(leaseLookups).toEqual([]);
     expect(calls).toEqual([]);

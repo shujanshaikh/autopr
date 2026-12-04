@@ -24,6 +24,6 @@ function handle({ request }: { request: Request }) {
 
 export const Route = createFileRoute("/api/llm/$")({
   server: {
-    handlers: { GET: handle, POST: handle, HEAD: handle },
+    handlers: { GET: handle, POST: handle },
   },
 });

@@ -18,15 +18,15 @@ const heldBy = (ctx: MutationCtx, lease: Lease) =>
     .withIndex("by_thread_holder", (q) => q.eq("threadId", lease.threadId).eq("holder", lease.holder))
     .collect();
 
-async function holdLease(ctx: MutationCtx, lease: Lease & { authorId: string; tokenHash: string }) {
+async function holdLease(ctx: MutationCtx, { tokenHash, ...lease }: Lease & { authorId: string; tokenHash?: string }) {
   const expiresAt = Date.now() + LLM_LEASE_MS;
   const [current, ...stale] = await heldBy(ctx, lease);
   await Promise.all(stale.map((row) => ctx.db.delete(row._id)));
   if (current) {
-    await ctx.db.patch(current._id, { tokenHash: lease.tokenHash, expiresAt });
-    return null;
+    await ctx.db.patch(current._id, { expiresAt, ...(tokenHash ? { tokenHash } : {}) });
+  } else if (tokenHash) {
+    await ctx.db.insert("llmLeases", { ...lease, tokenHash, expiresAt, requests: 0, inputTokens: 0, outputTokens: 0 });
   }
-  await ctx.db.insert("llmLeases", { ...lease, expiresAt, requests: 0, inputTokens: 0, outputTokens: 0 });
   return null;
 }
 
@@ -41,7 +41,7 @@ async function releaseLease(ctx: MutationCtx, lease: Lease) {
 }
 
 export const hold = mutation({
-  args: { threadId: v.string(), holder: v.string(), tokenHash: v.string() },
+  args: { threadId: v.string(), holder: v.string(), tokenHash: v.optional(v.string()) },
   returns: v.null(),
   handler: async (ctx, args) => {
     const thread = await requireOwnedThread(ctx, args.threadId);
@@ -61,7 +61,7 @@ export const release = mutation({
 const grantArgs = { threadId: v.string(), assistantMessageId: v.string() };
 
 export const holdFromAgentInternal = internalMutation({
-  args: { ...grantArgs, tokenHash: v.string(), llmTokenHash: v.string() },
+  args: { ...grantArgs, tokenHash: v.string(), llmTokenHash: v.optional(v.string()) },
   returns: v.null(),
   handler: async (ctx, args) => {
     const { thread } = await requireAgentPersistenceGrant(ctx, args);
@@ -75,7 +75,7 @@ export const holdFromAgentInternal = internalMutation({
 });
 
 export const holdFromAgent = action({
-  args: { ...grantArgs, persistenceToken: v.string(), llmTokenHash: v.string() },
+  args: { ...grantArgs, persistenceToken: v.string(), llmTokenHash: v.optional(v.string()) },
   returns: v.null(),
   handler: async (ctx, { persistenceToken, ...args }): Promise<null> =>
     await ctx.runMutation(internal.llmLeases.holdFromAgentInternal, {

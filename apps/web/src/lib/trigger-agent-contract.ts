@@ -99,7 +99,7 @@ export interface AgentPromptFile {
 export interface AgentTaskPayload {
   options: AgentTaskOptions;
   prompt: { text: string; files: AgentPromptFile[] };
-  resume?: { promptId: string; conversationId?: string; llmTokenHash?: string };
+  resume?: { promptId: string; conversationId?: string };
 }
 
 export const AgentModelRequest = Schema.Struct({

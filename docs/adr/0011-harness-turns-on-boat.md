@@ -8,6 +8,7 @@
 - The user's API keys stay in WorkOS Vault and never enter the VM, Boat or Convex. Each machine holds a random token, and its harness config points Claude Code and Codex at the web app's `/api/llm` route, which swaps the token for the owner's key and forwards the request to the provider (`llm-proxy-server.ts`, `llm-route.ts`).
 - The token works only while a turn, a review or a text generation holds a lease on it (`llmLeases`), renewed every two minutes and lapsing after five. So a new key applies on the next request with no VM restart, and a token copied out of a VM stops working when the turn ends.
 - A fork copies its parent's token, so a write task runs under its parent turn's lease.
+- The worker is what keeps a turn's lease alive, so a turn whose worker dies loses the model five minutes later unless a recovery worker takes it over first.
 - The proxy forwards only the paths and headers the harnesses use, and adds the tokens each provider reports to the lease; the turn's metrics carry them.
 - Every resume sets the VM's environment to the key-free one, which also drops the keys from machines created before the proxy.
 - The turn writes `~/CLAUDE.md` importing the repository's `AGENTS.md` and `CLAUDE.md`, because the harness's working directory is `/home/user`, not the repository (`harnessHomeCommand`).

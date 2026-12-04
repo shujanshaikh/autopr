@@ -185,6 +185,10 @@ describe("streamHarnessTurn", () => {
       expect(services.chunks.at(-1)).toBe("finish");
       expect(services.chunks.filter((chunk) => chunk === "tool-input-available")).toHaveLength(6);
       expect(services.convexCalls.at(-1)).toMatchObject({ name: "threads:markRunFinishedFromAgent", args: { outcome: "succeeded" } });
+      const names = services.convexNames();
+      expect(services.convexCalls.find((call) => call.name === "llmLeases:holdFromAgent")?.args).not.toHaveProperty("llmTokenHash");
+      expect(names.indexOf("llmLeases:holdFromAgent")).toBeLessThan(names.indexOf("llmLeases:releaseFromAgent"));
+      expect(names.filter((name) => name === "llmLeases:releaseFromAgent")).toHaveLength(1);
     }).pipe(Effect.provide(services.layer));
   });
 
@@ -203,6 +207,8 @@ describe("streamHarnessTurn", () => {
       expect(services.convexCalls.find((call) => call.name === "threads:handOverRunFromAgent")?.args)
         .toMatchObject({ fromRunId: "run-2", toRunId: "run-next", recovery: false });
       expect(services.convexNames()).not.toContain("threads:markRunFinishedFromAgent");
+      expect(services.convexNames()).toContain("llmLeases:holdFromAgent");
+      expect(services.convexNames()).not.toContain("llmLeases:releaseFromAgent");
       expect(services.chunks).not.toContain("finish");
     }).pipe(Effect.provide(services.layer));
   });

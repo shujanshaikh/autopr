@@ -59,6 +59,21 @@ describe("model leases", () => {
     expect(await handlerOf(active)(ctx, { tokenHash: "machine" })).toBeNull();
   });
 
+  it("renews a lease without its token, and does not bring a released lease back when a renewal lands late", async () => {
+    const { ctx, rows } = context();
+    await handlerOf(holdFromAgentInternal)(ctx, { ...turn, llmTokenHash: "machine" });
+    vi.advanceTimersByTime(4 * MINUTE);
+    await handlerOf(holdFromAgentInternal)(ctx, turn);
+    vi.advanceTimersByTime(4 * MINUTE);
+    expect(await handlerOf(active)(ctx, { tokenHash: "machine" })).toEqual({ authorId: "owner" });
+    await handlerOf(releaseFromAgentInternal)(ctx, turn);
+
+    await handlerOf(holdFromAgentInternal)(ctx, turn);
+    await handlerOf(hold)(ctx, { threadId: "thread-1", holder: "review:abc" });
+
+    expect(rows("llmLeases")).toEqual([]);
+  });
+
   it("refuses a lease without the turn's grant or for a thread the caller does not own", async () => {
     const { ctx, rows } = context();
 

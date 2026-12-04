@@ -46,5 +46,5 @@ export const withModelLease = Effect.fn("withModelLease")(function* (session: Sa
   yield* Effect.acquireRelease(hold, () => convex.mutation(api.llmLeases.release, lease).pipe(
     Effect.catch((error) => Effect.logWarning("Could not release the machine's model lease", error)),
   ));
-  yield* renewing(hold);
+  yield* renewing(convex.mutation(api.llmLeases.hold, lease));
 });
