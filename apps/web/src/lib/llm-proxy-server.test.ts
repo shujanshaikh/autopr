@@ -164,11 +164,15 @@ describe("proxyLlmRequest", () => {
       method: "POST", headers: { authorization: `Bearer ${TOKEN}` }, body: "{}",
     });
 
+    const compacted = await proxy({ upstream: () => Response.json({ object: "response.compaction", output: [], usage: { input_tokens: 5000, output_tokens: 200 } }) });
+
     await (await proxyLlmRequest(request(), "openai/v1/responses", stream.ports)).text();
     await (await proxyLlmRequest(messages(), "anthropic/v1/messages", whole.ports)).text();
+    await (await proxyLlmRequest(request(), "openai/v1/responses/compact", compacted.ports)).text();
 
     expect(stream.recorded.map((entry) => entry.usage)).toEqual([{ inputTokens: 900, outputTokens: 30 }]);
     expect(whole.recorded.map((entry) => entry.usage)).toEqual([{ inputTokens: 3, outputTokens: 4 }]);
+    expect(compacted.recorded.map((entry) => entry.usage)).toEqual([{ inputTokens: 5000, outputTokens: 200 }]);
   });
 
   it("passes a provider error through and records nothing for it, for token counting, or when recording fails", async () => {

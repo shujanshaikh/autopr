@@ -23,7 +23,7 @@ function machine(config?: string) {
 
 describe("llmRouteCommand", () => {
   it("makes Autopr's proxy Codex's model provider, ahead of every table, with the machine's token as its key", () => {
-    const { home, bash, config } = machine('model = "gpt-5"\n  model_provider = "openai"\n\n[mcp_servers.computer]\ncommand = "x"\n');
+    const { home, bash, config } = machine('model = "gpt-5"\n  model_provider = "openai"\n\n  [profiles.work]\n  model_provider = "azure"\n\n[mcp_servers.computer]\ncommand = "x"\n');
     writeFileSync(join(home, ".codex", "auth.json"), '{"OPENAI_API_KEY":"sk-real"}');
 
     const first = bash(llmRouteCommand(URL));
@@ -37,7 +37,8 @@ describe("llmRouteCommand", () => {
     expect(existsSync(join(home, ".codex", "auth.json"))).toBe(false);
     const written = config();
     expect(written.slice(0, written.indexOf("["))).toContain('model_provider = "autopr"');
-    expect(written.match(/^\s*model_provider\s*=/gm)).toHaveLength(1);
+    expect(written.match(/^\s*model_provider\s*=/gm)).toHaveLength(2);
+    expect(written).toContain('  [profiles.work]\n  model_provider = "azure"');
     expect(written).toContain('model = "gpt-5"');
     expect(written).toContain("[mcp_servers.computer]");
     expect(written).toContain([

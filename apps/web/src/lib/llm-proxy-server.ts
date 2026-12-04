@@ -20,21 +20,21 @@ const UPSTREAMS: Record<LlmProvider, {
   origin: string;
   label: string;
   routes: readonly string[];
-  metered: string;
+  metered: readonly string[];
   auth: (key: string) => Record<string, string>;
 }> = {
   anthropic: {
     origin: "https://api.anthropic.com",
     label: "Anthropic",
     routes: ["POST v1/messages", "POST v1/messages/count_tokens", "GET v1/models"],
-    metered: "v1/messages",
+    metered: ["v1/messages"],
     auth: (key) => ({ "x-api-key": key }),
   },
   openai: {
     origin: "https://api.openai.com",
     label: "OpenAI",
     routes: ["POST v1/responses", "POST v1/responses/compact", "GET v1/models"],
-    metered: "v1/responses",
+    metered: ["v1/responses", "v1/responses/compact"],
     auth: (key) => ({ authorization: `Bearer ${key}` }),
   },
 };
@@ -190,7 +190,7 @@ export async function proxyLlmRequest(request: Request, route: string, ports: Ll
 
   const responseHeaders = new Headers(response.headers);
   for (const name of DROPPED_RESPONSE_HEADERS) responseHeaders.delete(name);
-  const body = response.body && response.ok && path === upstream.metered
+  const body = response.body && response.ok && upstream.metered.includes(path)
     ? metered(
         response.body,
         (response.headers.get("content-type") ?? "").includes("text/event-stream"),

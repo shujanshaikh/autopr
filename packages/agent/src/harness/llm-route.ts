@@ -40,7 +40,7 @@ export function llmRouteCommand(url: string) {
     `rm -f "$HOME/.codex/auth.json"`,
     `touch "$config"`,
     `if ! grep -qxF 'model_provider = "autopr"' "$config" || ! grep -qxF "base_url = \\"$base\\"" "$config" || ! grep -qxF "args = [\\"$file\\"]" "$config"; then`,
-    `  sed -i -e '/^${OPEN}$/,/^${CLOSE}$/d' -e '0,/^\\[/{/^[[:space:]]*model_provider[[:space:]]*=/d}' "$config"`,
+    `  sed -i -e '/^${OPEN}$/,/^${CLOSE}$/d' -e '0,/^[[:space:]]*\\[/{/^[[:space:]]*model_provider[[:space:]]*=/d}' "$config"`,
     `  { printf '${OPEN}\\nmodel_provider = "autopr"\\n${CLOSE}\\n'; cat "$config"; printf '${provider}' "$base" "$file"; } > "$config.autopr"`,
     `  mv "$config.autopr" "$config"`,
     "fi",
