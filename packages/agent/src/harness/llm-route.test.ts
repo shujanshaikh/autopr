@@ -1,4 +1,4 @@
-import { spawnSync } from "node:child_process";
+import { spawn, spawnSync } from "node:child_process";
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, statSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -62,6 +62,20 @@ describe("llmRouteCommand", () => {
 
     expect(second.stdout).toBe(first.stdout);
     expect(config()).toBe(routed);
+  });
+
+  it("gives turns that start together on a new machine the same token and one provider", async () => {
+    const { home, config } = machine();
+    const tokens = await Promise.all(Array.from({ length: 12 }, () => new Promise<string>((resolve) => {
+      const child = spawn("bash", ["-c", llmRouteCommand(URL)], { env: { HOME: home, PATH: "/usr/bin:/bin" } });
+      let stdout = "";
+      child.stdout.on("data", (chunk: Buffer) => void (stdout += chunk.toString()));
+      child.on("close", () => resolve(stdout.split("\n")[0] ?? ""));
+    })));
+
+    expect(new Set(tokens)).toEqual(new Set([readFileSync(join(home, ".config", "autopr", "llm-token"), "utf8")]));
+    expect(config().match(/\[model_providers\.autopr\]/g)).toHaveLength(1);
+    expect(config().match(/^model_provider\s*=/gm)).toHaveLength(1);
   });
 
   it("re-routes once when the proxy's address changes, and survives Autopr's MCP registration", () => {

@@ -36,6 +36,8 @@ export function llmRouteCommand(url: string) {
     `base=${shellQuote(`${url}/openai/v1`)}`,
     `config="$HOME/.codex/config.toml"`,
     `mkdir -p "$(dirname "$file")" "$HOME/.codex" "$HOME/.claude"`,
+    `exec 9>"$file.lock"`,
+    "flock 9",
     `[ -s "$file" ] || (umask 077 && head -c 32 /dev/urandom | od -An -tx1 | tr -d ' \n' > "$file")`,
     `rm -f "$HOME/.codex/auth.json"`,
     `touch "$config"`,
