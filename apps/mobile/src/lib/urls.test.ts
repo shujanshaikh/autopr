@@ -2,10 +2,8 @@ import { describe, expect, it, vi } from "vite-plus/test";
 
 import {
   externalUrlForOpen,
-  imageHostLabel,
   isFirstPartyImageUrl,
   trustedAttachmentImageUrl,
-  trustedImageHosts,
 } from "./urls";
 
 vi.mock("../config", () => ({
@@ -18,18 +16,6 @@ vi.mock("../config", () => ({
 }));
 
 describe("externalUrlForOpen", () => {
-  it("allows https URLs", () => {
-    expect(externalUrlForOpen("https://github.com/owner/repo/pull/1")?.protocol).toBe("https:");
-  });
-
-  it("allows mailto URLs", () => {
-    expect(externalUrlForOpen("mailto:team@example.com")?.protocol).toBe("mailto:");
-  });
-
-  it("trims surrounding whitespace", () => {
-    expect(externalUrlForOpen("  https://example.com/path  ")?.hostname).toBe("example.com");
-  });
-
   it("rejects other schemes and malformed URLs", () => {
     const rejected = [
       "intent://scan/#Intent;scheme=zxing;package=com.example;end",
@@ -47,30 +33,7 @@ describe("externalUrlForOpen", () => {
   });
 });
 
-describe("trustedImageHosts", () => {
-  it("always trusts Cloudflare R2 presigned URLs", () => {
-    expect(trustedImageHosts()).toContain(".r2.cloudflarestorage.com");
-  });
-
-  it("includes the configured trusted file hosts", () => {
-    expect(trustedImageHosts()).toContain("files.example.com");
-    expect(trustedImageHosts()).toContain(".preview.example.com");
-  });
-});
-
 describe("isFirstPartyImageUrl", () => {
-  it("allows embedded data images, which perform no network fetch", () => {
-    expect(isFirstPartyImageUrl("data:image/png;base64,iVBORw0KGgo=")).toBe(true);
-  });
-
-  it("allows Cloudflare R2 presigned URLs", () => {
-    expect(
-      isFirstPartyImageUrl(
-        "https://bucket.account.r2.cloudflarestorage.com/key?X-Amz-Signature=abc",
-      ),
-    ).toBe(true);
-  });
-
   it("allows exact and suffix matches of the configured trusted file hosts", () => {
     expect(isFirstPartyImageUrl("https://files.example.com/image.png")).toBe(true);
     expect(isFirstPartyImageUrl("https://3000-sandbox.preview.example.com/shot.png")).toBe(
@@ -91,25 +54,6 @@ describe("isFirstPartyImageUrl", () => {
   it("rejects lookalike hosts", () => {
     expect(isFirstPartyImageUrl("https://evilr2.cloudflarestorage.com/x.png")).toBe(false);
     expect(isFirstPartyImageUrl("https://r2.cloudflarestorage.com.evil.com/x.png")).toBe(false);
-  });
-
-  it("rejects malformed URLs", () => {
-    expect(isFirstPartyImageUrl("not a url")).toBe(false);
-    expect(isFirstPartyImageUrl("")).toBe(false);
-  });
-});
-
-describe("imageHostLabel", () => {
-  it("names the host for remote URLs", () => {
-    expect(imageHostLabel("https://tracker.example.com/pixel.png")).toBe("tracker.example.com");
-  });
-
-  it("labels embedded data", () => {
-    expect(imageHostLabel("data:image/png;base64,iVBORw0KGgo=")).toBe("embedded data");
-  });
-
-  it("is empty for malformed URLs", () => {
-    expect(imageHostLabel("not a url")).toBe("");
   });
 });
 

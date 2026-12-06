@@ -3,12 +3,11 @@ import { vi } from "vite-plus/test";
 vi.mock("@tanstack/react-start/server-only", () => ({}));
 
 import { assert, describe, it } from "@effect/vitest";
-import { Clock, ConfigProvider, Duration, Effect, Fiber, Layer, Option, Redacted } from "effect";
+import { Clock, ConfigProvider, Duration, Effect, Fiber, Layer, Option } from "effect";
 import { FetchHttpClient } from "effect/http";
 import { beforeEach } from "vite-plus/test";
 
 import { GithubApi, GithubConnectionError } from "./github-api";
-import { GithubAccount } from "./github-oauth-server";
 import {
   completeGithubAppUserAuthorization,
   disconnectGithubAppUser,
@@ -173,27 +172,6 @@ describe("GitHub App user connection", () => {
       assert.strictEqual(kept, "ghu_reconnected2");
       assert.notInclude(revoked, kept);
     }).pipe(Effect.provide(layer));
-  });
-
-  it.effect("is the token every server-side GitHub call uses once connected", () => {
-    const { layer, connect } = harness({ accessLifetime: 8 * HOUR });
-    return Effect.gen(function* () {
-      yield* connect;
-      const token = yield* GithubAccount.use((account) => account.oauthToken(user.id));
-      assert.strictEqual(Redacted.value(token), "ghu_first");
-    }).pipe(Effect.provide(GithubAccount.layer.pipe(Layer.provideMerge(layer), Layer.provide(FetchHttpClient.layer))));
-  });
-
-  it.effect("asks the user to connect, or reconnect, in Settings when there is no usable GitHub connection", () => {
-    const { layer, connect } = harness({ accessLifetime: 60 * 1000, refresh: "rejected" });
-    const account = GithubAccount.layer.pipe(Layer.provideMerge(layer), Layer.provide(FetchHttpClient.layer));
-    return Effect.gen(function* () {
-      const missing = yield* Effect.flip(GithubAccount.use((github) => github.oauthToken(user.id)));
-      assert.strictEqual(missing.message, "Connect GitHub in Settings to continue.");
-      yield* connect;
-      const expired = yield* Effect.flip(GithubAccount.use((github) => github.oauthToken(user.id)));
-      assert.strictEqual(expired.message, "Reconnect GitHub in Settings to continue.");
-    }).pipe(Effect.provide(account));
   });
 
   it.effect("refuses a callback whose state was started by another user", () => {

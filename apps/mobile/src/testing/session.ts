@@ -1,20 +1,18 @@
-import { Deferred, Effect, Layer, Option, Schema, Stream } from "effect";
+import { Deferred, Effect, Layer, Option, Stream } from "effect";
 
 import { WebUrl } from "../api/http";
 import { AuthBrowser } from "../auth/AuthBrowser";
 import { SecureStorage, SecureStorageError } from "../auth/SecureStorage";
-import { MobileSession, Session, SESSION_KEY, type AuthState } from "../auth/Session";
+import { Session, SESSION_KEY, type AuthState } from "../auth/Session";
 import { layerFakeWeb, type FakeHandler } from "./fakeWeb";
 
-export const TEST_WEB_URL = "https://web.test";
+const TEST_WEB_URL = "https://web.test";
 
 export const sessionJson = (name: string, accessToken = `access-token-${name}`) => ({
   accessToken,
   refreshToken: `refresh-token-${name}`,
   user: { id: `user-${name}`, email: `${name}@example.com`, firstName: null, lastName: null, profilePictureUrl: null },
 });
-
-export const encodeSession = Schema.encodeSync(MobileSession);
 
 export const jwt = (exp: number) => `header.${btoa(JSON.stringify({ exp })).replace(/=+$/, "")}.signature`;
 

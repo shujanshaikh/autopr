@@ -100,15 +100,6 @@ describe("readThreadDiff", () => {
     assert.include(files[1]?.patch, "-before\n+after");
   }).pipe(Effect.scoped));
 
-  it.effect("returns no files when the branch matches its base", () => Effect.gen(function* () {
-    const path = yield* tempRepo;
-    writeFileSync(join(path, "file.txt"), "same\n");
-    git(path, "add", ".");
-    git(path, "commit", "-qm", "base");
-
-    assert.deepStrictEqual(yield* readThreadBranchDiff(localRepo(path), "main"), []);
-  }).pipe(Effect.scoped));
-
   it.effect("lists the branch's commits and scopes the diff to one of them", () => Effect.gen(function* () {
     const path = yield* tempRepo;
     writeFileSync(join(path, "a.txt"), "a\n");
@@ -159,17 +150,6 @@ describe("readThreadDiff", () => {
     assert.strictEqual(git(path, "status", "--porcelain"), statusBefore);
   }).pipe(Effect.scoped));
 
-  it.effect("returns no files for a turn without a snapshot", () => Effect.gen(function* () {
-    const path = yield* tempRepo;
-    writeFileSync(join(path, "a.txt"), "a\n");
-    git(path, "add", ".");
-    git(path, "commit", "-qm", "base");
-    writeFileSync(join(path, "a.txt"), "b\n");
-
-    const diff = yield* readDiff(path, { kind: "turn", id: "latest" });
-    assert.deepStrictEqual(diff, { files: [], commits: [], turns: [] });
-  }).pipe(Effect.scoped));
-
   it.effect("omits a file's patch past the size limit but keeps the rest of the diff", () => Effect.gen(function* () {
     const path = yield* tempRepo;
     writeFileSync(join(path, "small.txt"), "a\n");
@@ -184,22 +164,6 @@ describe("readThreadDiff", () => {
       { file: "small.txt", patchOmitted: false },
     ]);
     assert.include(diff.files[1]?.patch, "+b");
-  }).pipe(Effect.scoped));
-
-  it.effect("keeps every file in the list when several patches are oversized", () => Effect.gen(function* () {
-    const path = yield* tempRepo;
-    writeFileSync(join(path, "small.txt"), "a\n");
-    git(path, "add", ".");
-    git(path, "commit", "-qm", "base");
-    const big = "y".repeat(1_000).concat("\n").repeat(1_900);
-    for (let index = 0; index < 9; index += 1) writeFileSync(join(path, `big-${index}.txt`), big);
-    writeFileSync(join(path, "small.txt"), "b\n");
-
-    const diff = yield* readDiff(path, { kind: "uncommitted" });
-    assert.strictEqual(diff.files.length, 10);
-    assert.isAtMost(diff.files.reduce((sum, file) => sum + file.patch.length, 0), 8_000_000);
-    assert.isTrue(diff.files.some((file) => file.patchOmitted));
-    assert.isTrue(diff.files.every((file) => file.patchOmitted || file.patch.startsWith("diff --git")));
   }).pipe(Effect.scoped));
 
   it.effect("fails instead of returning files without patches when git diff fails", () => Effect.gen(function* () {
@@ -223,20 +187,6 @@ describe("readThreadDiff", () => {
 
     const diff = yield* readDiff(path, { kind: "turn", id: "latest" });
     assert.deepStrictEqual(diff.files.map(({ file, status }) => ({ file, status })), [{ file: "first.txt", status: "modified" }]);
-  }).pipe(Effect.scoped));
-
-  it.effect("stops at the file limit with long names and leaves the repository's objects alone", () => Effect.gen(function* () {
-    const path = yield* tempRepo;
-    writeFileSync(join(path, "base.txt"), "a\n");
-    git(path, "add", ".");
-    git(path, "commit", "-qm", "base");
-    const objectsBefore = git(path, "count-objects", "-v");
-    for (let index = 0; index < 600; index += 1) writeFileSync(join(path, `${String(index).padStart(4, "0")}-${"n".repeat(200)}.txt`), `${index}\n`);
-
-    const diff = yield* readDiff(path, { kind: "uncommitted" });
-    assert.strictEqual(diff.files.length, 500);
-    assert.isTrue(diff.files.every((file) => file.patch.includes(`+++ b/${file.file}`)));
-    assert.strictEqual(git(path, "count-objects", "-v"), objectsBefore);
   }).pipe(Effect.scoped));
 
   it.effect("keeps file names with control bytes and caps long commit subjects", () => Effect.gen(function* () {

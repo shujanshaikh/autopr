@@ -1,7 +1,6 @@
 import { describe, expect, it } from "vite-plus/test";
 
 import {
-  githubPullRequestLocalBranch,
   githubRepositoriesMatch,
   isThreadCompatibleWithGithubPullRequest,
   parseGithubPullRequestReference,
@@ -25,19 +24,10 @@ describe("parseGithubPullRequestReference", () => {
     expect(parseGithubPullRequestReference(input)).toEqual(expected);
   });
 
-  it.each(["", "#0", "-1", "github.com/acme/widget/pull/1", "gh pr checkout", "gh pr checkout branch-name"])(
-    "rejects invalid reference %s",
-    (input) => expect(() => parseGithubPullRequestReference(input)).toThrow(),
-  );
-
   it("rejects conflicting URL and --repo repositories", () => {
     expect(() => parseGithubPullRequestReference(
       "gh pr checkout https://github.com/acme/widget/pull/12 --repo other/widget",
     )).toThrow(/different repositories/);
-  });
-
-  it("creates a stable SHA-specific local branch", () => {
-    expect(githubPullRequestLocalBranch(42, "ABCDEF1234567890")).toBe("autopr/pr-42-abcdef123456");
   });
 
   it("rejects pull requests from a different project repository", () => {

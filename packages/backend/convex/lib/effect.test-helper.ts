@@ -7,7 +7,6 @@ import {
 } from "@autopr/agent/sandbox";
 import { getFunctionName } from "convex/server";
 import { ConfigProvider, Effect, Layer } from "effect";
-import { HttpClient, HttpClientError, type HttpClientRequest, HttpClientResponse } from "effect/http";
 import { vi } from "vite-plus/test";
 
 import type { ActionCtx } from "../_generated/server";
@@ -35,16 +34,6 @@ export const mutationNames = (ctx: ReturnType<typeof fakeActionCtx>) =>
   ctx.runMutation.mock.calls.map(([reference]) => getFunctionName(reference));
 
 export const testConfig = (env: Record<string, string> = {}) => ConfigProvider.layer(ConfigProvider.fromUnknown(env));
-
-export function fakeHttpClient(
-  respond: (url: URL, request: HttpClientRequest.HttpClientRequest) => Response | Promise<Response>,
-) {
-  return Layer.succeed(HttpClient.HttpClient, HttpClient.make((request, url) =>
-    Effect.tryPromise({
-      try: async () => HttpClientResponse.fromWeb(request, await respond(url, request)),
-      catch: (cause) => new HttpClientError.HttpClientError({ reason: new HttpClientError.TransportError({ request, cause }) }),
-    })));
-}
 
 const notFaked = (operation: string) =>
   Effect.fail(new SandboxError({ reason: new SandboxRefused({ message: `${operation} is not faked.` }) }));

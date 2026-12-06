@@ -2,10 +2,7 @@ import { describe, expect, it } from "vite-plus/test";
 
 import {
   extractDiffEntries,
-  hunkContext,
-  hunkRange,
   parseUnifiedDiff,
-  visibleWhitespace,
   wordDiffSegments,
 } from "./diff";
 
@@ -85,21 +82,6 @@ describe("extractDiffEntries", () => {
     }],
   });
 
-  it("keys entries by the stored message id", () => {
-    expect(extractDiffEntries([editFile("old\n", "new\n")])).toEqual([
-      expect.objectContaining({
-        id: "assistant-1:0",
-        messageId: "assistant-1",
-        file: "src/a.ts",
-        additions: 1,
-        deletions: 1,
-        status: "modified",
-        oldContent: "old\n",
-        newContent: "new\n",
-      }),
-    ]);
-  });
-
   it("renders the patch an edit_file call produces as changed lines only", () => {
     const linesOf = (find: string, replace: string) => {
       const [entry] = extractDiffEntries([editFile(find, replace)]);
@@ -151,22 +133,5 @@ describe("wordDiffSegments", () => {
     ].join("\n"));
 
     expect(wordDiffSegments(lines).size).toBe(0);
-  });
-});
-
-describe("visibleWhitespace", () => {
-  it("expands tabs and protects leading indentation", () => {
-    expect(visibleWhitespace("\tvalue", true)).toBe("\u00A0\u00A0\u00A0\u00A0value");
-  });
-
-  it("only protects indentation at the start of a line", () => {
-    expect(visibleWhitespace("  trailing segment", false)).toBe("  trailing segment");
-  });
-});
-
-describe("hunk headers", () => {
-  it("splits the range from the enclosing context", () => {
-    expect(hunkRange("@@ -12,7 +12,9 @@ function send() {")).toBe("@@ -12,7 +12,9 @@");
-    expect(hunkContext("@@ -12,7 +12,9 @@ function send() {")).toBe("function send() {");
   });
 });

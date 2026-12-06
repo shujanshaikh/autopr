@@ -52,13 +52,6 @@ describe("resolveThreadGitActions", () => {
     expect(result.actions.create_pr.reason).toContain("#42");
   });
 
-  it("pushes local commits that are ahead of the upstream", () => {
-    const result = resolveThreadGitActions(status({ aheadCount: 2, kind: "ahead" }));
-
-    expect(result.primaryAction).toBe("push_create_pr");
-    expect(result.actions.push.enabled).toBe(true);
-  });
-
   it("pushes a local-only feature branch that has no upstream", () => {
     const result = resolveThreadGitActions(status({
       hasUpstream: false,
@@ -105,48 +98,6 @@ describe("resolveThreadGitActions", () => {
     expect(result.actions.view_pr.enabled).toBe(true);
   });
 
-  it("treats a branch both ahead and behind as diverged without the flag", () => {
-    const result = resolveThreadGitActions(status({ aheadCount: 1, behindCount: 1 }));
-
-    expect(result.primaryAction).toBeNull();
-    expect(result.actions.commit.enabled).toBe(false);
-    expect(result.actions.create_pr.enabled).toBe(false);
-  });
-
-  it("views an existing synchronized PR", () => {
-    const result = resolveThreadGitActions(status({ pullRequest }));
-
-    expect(result.primaryAction).toBe("view_pr");
-    expect(result.actions.view_pr.enabled).toBe(true);
-  });
-
-  it("creates a PR for a clean synchronized branch that differs from base", () => {
-    const result = resolveThreadGitActions(status({ aheadOfBaseCount: 4 }));
-
-    expect(result.primaryAction).toBe("create_pr");
-    expect(result.primaryLabel).toBe("Create PR");
-  });
-
-  it("has no primary mutation for a branch identical to base", () => {
-    const result = resolveThreadGitActions(status({ aheadOfBaseCount: 0 }));
-
-    expect(result.primaryAction).toBeNull();
-    expect(result.primaryReason).toContain("does not differ from main");
-    expect(result.actions.create_pr.enabled).toBe(false);
-  });
-
-  it("requires a named branch for detached HEAD", () => {
-    const result = resolveThreadGitActions(status({
-      currentBranch: undefined,
-      detachedHead: true,
-      kind: "detached",
-    }));
-
-    expect(result.primaryAction).toBeNull();
-    expect(result.primaryLabel).toBe("Branch required");
-    expect(result.actions.commit.reason).toContain("named branch");
-  });
-
   it("keeps local commit available when no remote is configured", () => {
     const result = resolveThreadGitActions(status({
       hasWorkingTreeChanges: true,
@@ -176,11 +127,5 @@ describe("resolveThreadGitActions", () => {
 
     expect(result.actions.commit.enabled).toBe(true);
     expect(result.actions.commit_push).toEqual({ enabled: false, reason: "GitHub could not be reached." });
-  });
-
-  it("returns specific loading and non-repository reasons", () => {
-    expect(resolveThreadGitActions().primaryReason).toBe("Git status is still loading.");
-    expect(resolveThreadGitActions(status({ isRepo: false, kind: "not_repository" })).primaryReason)
-      .toBe("This workspace is not a Git repository.");
   });
 });

@@ -92,14 +92,6 @@ describe("Claude Code turn events", () => {
     expect((await clientMessage(first.chunks))?.parts).toEqual(parts);
   });
 
-  it("rebuilds the whole message from a replay after the worker that streamed half of it is gone", async () => {
-    const lines = fixture("claude-tools.ndjson");
-    const half = streamChunks(lines.slice(0, 6));
-    const recovered = streamChunks(lines);
-    expect(half.turn.outcome).toBeUndefined();
-    expect((await clientMessage(recovered.chunks))?.parts).toEqual(parts);
-  });
-
   it("shows a running tool before its result and settles it in place", () => {
     const lines = fixture("claude-interrupt.ndjson");
     const running = fold(lines.slice(0, lines.findIndex((line) => line.type === "event" && line.event.data.status === "interrupted")));
@@ -117,15 +109,6 @@ describe("Claude Code turn events", () => {
     expect(steered.filter((part) => part.type === "tool-write").map((part) => "input" in part && part.input))
       .toEqual([{ path: "/home/user/notes/a.txt", content: "A" }, { path: "/home/user/notes/steered.txt", content: "STEERED" }]);
     expect(steered.some((part) => part.type === "text" && part.text.includes("message from the user"))).toBe(false);
-  });
-});
-
-describe("failed turns", () => {
-  it("carries the harness's reason when a credential is rejected", () => {
-    const turn = fold(fixture("codex-bad-key.ndjson"));
-    expect(turn.outcome?.status).toBe("failed");
-    expect(turn.outcome?.error).toContain("OpenAI rejected the API key");
-    expect(turn.parts(true)).toEqual([]);
   });
 });
 

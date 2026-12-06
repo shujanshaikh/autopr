@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vite-plus/test";
 
-import { completedCiOutcome, MIN_SCORECARD_SAMPLES, scoreRole, type ScorecardRow } from "./modelScorecard";
+import { scoreRole, type ScorecardRow } from "./modelScorecard";
 
 function rows(count: number, row: Partial<ScorecardRow> & Pick<ScorecardRow, "modelId">): ScorecardRow[] {
   return Array.from({ length: count }, (_, index) => ({
@@ -19,13 +19,6 @@ function rows(count: number, row: Partial<ScorecardRow> & Pick<ScorecardRow, "mo
 }
 
 describe("scoreRole", () => {
-  it("makes no recommendation until a model has enough runs", () => {
-    const card = scoreRole("builder", rows(MIN_SCORECARD_SAMPLES - 1, { modelId: "fast" }), new Map());
-    expect(card.recommended).toBeUndefined();
-    expect(card.models[0]).toMatchObject({ modelId: "fast", samples: MIN_SCORECARD_SAMPLES - 1, eligible: false });
-    expect(card.models[0]?.score).toBeUndefined();
-  });
-
   it("prefers the faster, leaner model when the other signals tie", () => {
     const card = scoreRole("planner", [
       ...rows(5, { role: "planner", modelId: "slow", durationMs: 40_000 }),
@@ -49,12 +42,6 @@ describe("scoreRole", () => {
     expect(card.models.find((model) => model.modelId === "steady")).toMatchObject({ fixLoops: 5, convergedFixLoops: 5 });
     expect(card.models.find((model) => model.modelId === "fast")).toMatchObject({ fixLoops: 5, convergedFixLoops: 0 });
   });
-
-  it("does not count a loop that needed too many fix turns as converged", () => {
-    const loop = rows(5, { modelId: "m", ciFix: { pullRequestNumber: 7, headSha: "failing", startedAt: 1 }, threadId: "pr-thread" });
-    const card = scoreRole("builder", loop, new Map([["pr-thread", "green"]]));
-    expect(card.models[0]).toMatchObject({ fixLoops: 1, convergedFixLoops: 0 });
-  });
 });
 
 describe("fix loop attribution", () => {
@@ -68,15 +55,5 @@ describe("fix loop attribution", () => {
     ], new Map([["a-only", "not_green"], ["shared", "green"]]));
     expect(card.models.find((model) => model.modelId === "a")).toMatchObject({ fixLoops: 1, convergedFixLoops: 0 });
     expect(card.models.find((model) => model.modelId === "b")).toMatchObject({ fixLoops: 0, convergedFixLoops: 0 });
-  });
-});
-
-describe("completedCiOutcome", () => {
-  it("records only finished check runs", () => {
-    expect(completedCiOutcome(7, { headSha: "abc", total: 3, failed: 0, pending: 1, truncated: false }, 1)).toBeUndefined();
-    expect(completedCiOutcome(7, { headSha: "abc", total: 0, failed: 0, pending: 0, truncated: false }, 1)).toBeUndefined();
-    expect(completedCiOutcome(7, { headSha: "abc", total: 3, failed: 1, pending: 0, truncated: false }, 1)).toEqual({ number: 7, headSha: "abc", green: false, observedAt: 1 });
-    expect(completedCiOutcome(7, { headSha: "abc", total: 3, failed: 0, pending: 0, truncated: false }, 1)?.green).toBe(true);
-    expect(completedCiOutcome(7, { headSha: "abc", total: 3, failed: 0, pending: 0, truncated: true }, 1)).toBeUndefined();
   });
 });

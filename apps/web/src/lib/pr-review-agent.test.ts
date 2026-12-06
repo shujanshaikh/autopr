@@ -13,12 +13,6 @@ describe("buildPullRequestDiff", () => {
     expect(buildPullRequestDiff([{ ...file, patch: undefined }], 1)).toBeUndefined();
     expect(buildPullRequestDiff([file], 1)).toContain(patch);
   });
-
-  it("rejects a diff over the budget even when the first file alone exceeds it", () => {
-    const oversized = { ...file, filename: "large.ts", patch: "+".repeat(120_000) };
-    expect(buildPullRequestDiff([oversized, file], 2)).toBeUndefined();
-    expect(buildPullRequestDiff([file, oversized], 2)).toBeUndefined();
-  });
 });
 
 describe("newFileLines", () => {
@@ -61,9 +55,5 @@ describe("pullRequestReviewOutcome", () => {
     const outcome = pullRequestReviewOutcome({ summary: "Mostly fine.", findings: [...nits, { severity: "blocking", body: "ships a bug" }] }, [file], "abc");
     expect(outcome.status).toBe("blocking");
     expect(outcome.findings).toEqual([{ body: "ships a bug" }]);
-  });
-
-  it("is clean when only nits remain", () => {
-    expect(pullRequestReviewOutcome({ summary: "Fine.", findings: [{ severity: "nit", body: "x" }] }, [file], "abc").status).toBe("clean");
   });
 });

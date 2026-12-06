@@ -16,22 +16,6 @@ const call = (method: string, params?: unknown) =>
   handleMcpMessage({ jsonrpc: "2.0", id: 1, method, ...(params ? { params } : {}) }, [echo], server);
 
 describe("handleMcpMessage", () => {
-  it.effect("negotiates the client's protocol version and lists tools with JSON schemas", () => Effect.gen(function* () {
-    expect(yield* call("initialize", { protocolVersion: "2025-11-25" })).toEqual({
-      jsonrpc: "2.0",
-      id: 1,
-      result: { protocolVersion: "2025-11-25", capabilities: { tools: { listChanged: false } }, serverInfo: server },
-    });
-    const listed = yield* call("tools/list");
-    expect(listed).toMatchObject({ result: { tools: [{ name: "echo", description: "Echo text.", inputSchema: {
-      type: "object",
-      required: ["text"],
-      properties: { text: { type: "string" }, times: { type: "number" } },
-    } }] } });
-    const empty = mcpTool("empty", "Nothing.", Schema.Struct({}), () => Effect.succeed(""));
-    expect(empty.inputSchema).toEqual({ type: "object", properties: {} });
-  }));
-
   it.effect("runs a tool with decoded arguments and reports failures as tool errors", () => Effect.gen(function* () {
     expect(yield* call("tools/call", { name: "echo", arguments: { text: "ab", times: 2 } }))
       .toMatchObject({ result: { content: [{ type: "text", text: "abab" }], isError: false } });

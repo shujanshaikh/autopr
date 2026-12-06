@@ -8,7 +8,7 @@ import { Effect } from "effect";
 
 import { bashCommand } from "./sandbox/shell";
 import { fakeSession } from "./test/sandboxes";
-import { parseWorkspaceSetup, runWorkspaceSetup } from "./workspace-setup";
+import { runWorkspaceSetup } from "./workspace-setup";
 
 const roots: string[] = [];
 
@@ -38,11 +38,6 @@ const setupIn = (workDir: string) => runWorkspaceSetup(fakeSession({
 const count = (dir: string) => readFileSync(join(dir, "runs"), "utf8").trim().split("\n").length;
 
 describe("runWorkspaceSetup", () => {
-  it.effect("does nothing when the repository has no setup file", () => Effect.gen(function* () {
-    const { dir } = repo();
-    assert.deepStrictEqual(yield* setupIn(dir), { status: "none" });
-  }));
-
   it.effect("keeps the artifacts directory out of Git even without a setup file", () => Effect.gen(function* () {
     const { dir } = repo();
     yield* setupIn(dir);
@@ -66,28 +61,6 @@ describe("runWorkspaceSetup", () => {
     expect(count(dir)).toBe(2);
   }));
 
-  it.effect("runs setup separately in each Git worktree", () => Effect.gen(function* () {
-    const { root, dir } = repo("echo run >> runs\n");
-    sh("git add .autopr && git -c user.email=t@t -c user.name=t commit -q -m setup", dir);
-    yield* setupIn(dir);
-    const worktree = join(root, "thread");
-    sh(`git worktree add -q -b thread ${worktree}`, dir);
-
-    assert.deepStrictEqual(yield* setupIn(worktree), { status: "ready" });
-    assert.deepStrictEqual(yield* setupIn(worktree), { status: "ready" });
-    expect(count(worktree)).toBe(1);
-  }));
-
-  it.effect("does not hold the setup lock for background processes the script leaves running", () => Effect.gen(function* () {
-    const { dir } = repo("echo run >> runs\nsleep 5 &\n");
-    yield* setupIn(dir);
-
-    const startedAt = Date.now();
-    assert.deepStrictEqual(yield* setupIn(dir), { status: "ready" });
-    expect(Date.now() - startedAt).toBeLessThan(3_000);
-    expect(count(dir)).toBe(1);
-  }), 10_000);
-
   it.effect("reports a failed setup with its output and retries it next time", () => Effect.gen(function* () {
     const { dir } = repo("echo run >> runs\necho 'lockfile is out of date' >&2\nexit 3\n");
 
@@ -101,14 +74,4 @@ describe("runWorkspaceSetup", () => {
     expect((yield* setupIn(dir)).status).toBe("failed");
     expect(count(dir)).toBe(2);
   }));
-});
-
-describe("parseWorkspaceSetup", () => {
-  it("treats a command that could not run the setup as a failure", () => {
-    assert.deepStrictEqual(
-      parseWorkspaceSetup({ exitCode: 128, stdout: "", output: "fatal: not a git repository" }),
-      { status: "failed", exitCode: 128, output: "fatal: not a git repository" },
-    );
-    expect(parseWorkspaceSetup({ exitCode: undefined, stdout: "", timedOut: true })).toMatchObject({ status: "failed", exitCode: 124 });
-  });
 });

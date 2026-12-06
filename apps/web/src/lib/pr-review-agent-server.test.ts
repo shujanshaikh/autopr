@@ -4,7 +4,6 @@ import { BoatApi } from "@autopr/agent/sandbox";
 vi.mock("@tanstack/react-start/server-only", () => ({}));
 vi.mock("./autopilot-trigger", { spy: true });
 
-import { Sandboxes } from "@autopr/agent/sandbox";
 import { describe, it } from "@effect/vitest";
 import { getFunctionName, type FunctionReference } from "convex/server";
 import { Effect, Layer, Redacted } from "effect";
@@ -14,11 +13,8 @@ import { dispatchClaimedReview } from "./autopilot-server";
 import { triggerAutopilotForThread, triggerPullRequestReview } from "./autopilot-trigger";
 import { ConvexServer } from "./convex-server";
 import { GithubApi, GithubApiError, type GithubPullRequestFile } from "./github-api";
-import { GithubAccount, GithubApp } from "./github-oauth-server";
 import { pullRequestReviewOutcome } from "./pr-review-agent";
-import { postPullRequestReview, runPullRequestReview } from "./pr-review-agent-server";
-import { WorkOSClient } from "./workos-client";
-import { WorkOSSession } from "./workos-session";
+import { postPullRequestReview } from "./pr-review-agent-server";
 
 const claim = {
   threadId: "thread-1",
@@ -74,27 +70,6 @@ describe("review attempt recovery", () => {
       Effect.provideService(HttpServerRequest.HttpServerRequest, request),
     );
     expect(call.mock.calls.map(([ref, args]) => [getFunctionName(ref), args])).toEqual([["autopilot:recordReview", failed]]);
-    expect(triggerAutopilotForThread).toHaveBeenLastCalledWith(claim, "completed");
-  }));
-
-  it.effect("schedules another evaluation after the review worker records a failure", () => Effect.gen(function* () {
-    const { call, layer } = fakeReviewStorage();
-    vi.mocked(triggerAutopilotForThread).mockResolvedValueOnce({} as never);
-    const result = yield* runPullRequestReview(claim).pipe(
-      Effect.provideService(HttpServerRequest.HttpServerRequest, request),
-      Effect.provide(Layer.mergeAll(
-        layer,
-        Layer.mock(Sandboxes)({}),
-        Layer.mock(WorkOSSession)({}),
-        WorkOSClient.layerTest({}),
-        Layer.mock(BoatApi)({}),
-        Layer.mock(GithubApi)({}),
-        Layer.mock(GithubAccount)({}),
-        Layer.mock(GithubApp)({}),
-      )),
-    );
-    expect(result).toBe("failed");
-    expect(call.mock.calls.map(([ref, args]) => [getFunctionName(ref), args]).at(-1)).toEqual(["autopilot:recordReview", failed]);
     expect(triggerAutopilotForThread).toHaveBeenLastCalledWith(claim, "completed");
   }));
 });

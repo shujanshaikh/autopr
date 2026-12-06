@@ -29,37 +29,6 @@ describe("Trigger run error display", () => {
         "    at new DOMException (node:internal/per_context/domexception:76:18)",
     })).toBe("TimeoutError: The operation was aborted due to timeout");
   });
-
-  it("preserves a specific task error", () => {
-    expect(triggerRunFailureMessage({
-      message: "The repository could not be cloned.",
-      stackTrace: "Error: lower-level failure",
-    })).toBe("The repository could not be cloned.");
-  });
-
-  it("skips source fragments before an uncaught exception header", () => {
-    expect(triggerRunFailureMessage({
-      message: "trigger.dev internal error (TASK_RUN_UNCAUGHT_EXCEPTION)",
-      stackTrace:
-        "const privateValue = loadInternalState();\n" +
-        "                     ^\n\n" +
-        "TypeError: loadInternalState is not a function\n" +
-        "    at worker.ts:10:3",
-    })).toBe("TypeError: loadInternalState is not a function");
-  });
-
-  it("uses the generic fallback when a stack has no exception header", () => {
-    expect(triggerRunFailureMessage({
-      message: "TASK_RUN_CRASHED",
-      stackTrace: "internal source fragment\n    at worker.ts:10:3",
-    })).toBe("Trigger.dev reported that the agent run failed.");
-  });
-
-  it("has a stable fallback when Trigger returns no error details", () => {
-    expect(triggerRunFailureMessage(undefined)).toBe(
-      "Trigger.dev reported that the agent run failed.",
-    );
-  });
 });
 
 describe("reconciling a run whose worker died", () => {

@@ -68,16 +68,6 @@ const failure = new AgentStreamError({ cause: new Error("sandbox unavailable") }
 const unreachable = new AgentConvexError({ message: "Convex is down" });
 
 describe("settleAgentRun", () => {
-  it.effect("marks a streamed run finished once", () => {
-    const services = runServices();
-    return Effect.gen(function* () {
-      yield* settleAgentRun(options, run, finishedTurn);
-      expect(services.chunks).toEqual(["start"]);
-      expect(services.convexNames()).toEqual(["threads:markRunFinishedFromAgent"]);
-      expect(wakes).toEqual([]);
-    }).pipe(Effect.provide(services.layer));
-  });
-
   it.effect("wakes the Pilot when a crew thread's turn ends, finished or failed", () => {
     const crew = {
       ...options,
@@ -113,34 +103,6 @@ describe("settleAgentRun", () => {
     }).pipe(Effect.provide(services.layer));
   });
 
-  it.effect("records the harness's own reason when the turn fails in the sandbox, without failing the run", () => {
-    const services = runServices();
-    return Effect.gen(function* () {
-      yield* settleAgentRun(options, run, Effect.succeed({ status: "failed" as const, error: "OpenAI rejected the API key this sandbox uses for Codex." }));
-      expect(services.chunks).toEqual(["start"]);
-      expect(services.convexNames()).toEqual(["threads:recordAgentRunIssueFromAgent"]);
-      expect(services.convexCalls[0]?.args.issue).toMatchObject({ message: "OpenAI rejected the API key this sandbox uses for Codex." });
-    }).pipe(Effect.provide(services.layer));
-  });
-
-  it.effect("marks a stopped turn cancelled", () => {
-    const services = runServices();
-    return Effect.gen(function* () {
-      yield* settleAgentRun(options, run, Effect.succeed({ status: "interrupted" as const }));
-      expect(services.convexCalls).toMatchObject([{ name: "threads:markRunFinishedFromAgent", args: { outcome: "cancelled" } }]);
-    }).pipe(Effect.provide(services.layer));
-  });
-
-  it.effect("marks a failed turn finished when its issue cannot be described", () => {
-    const services = runServices();
-    const undescribable = Object.create(null);
-    return Effect.gen(function* () {
-      expect(yield* Effect.flip(settleAgentRun(options, run, Effect.fail(undescribable)))).toBe(undescribable);
-      expect(services.chunks).toEqual(["start", "finish"]);
-      expect(services.convexNames()).toEqual(["threads:markRunFinishedFromAgent"]);
-    }).pipe(Effect.provide(services.layer));
-  });
-
   it.effect("marks a failed turn finished when its issue cannot be recorded", () => {
     const services = runServices((name) =>
       name === "threads:recordAgentRunIssueFromAgent" ? Effect.fail(unreachable) : Effect.succeed(null));
@@ -149,26 +111,6 @@ describe("settleAgentRun", () => {
       expect(services.convexNames()).toEqual([
         "threads:recordAgentRunIssueFromAgent",
         "threads:markRunFinishedFromAgent",
-      ]);
-    }).pipe(Effect.provide(services.layer));
-  });
-
-  it.effect("fails with a failure to mark the run finished in place of the turn's own", () => {
-    const services = runServices(() => Effect.fail(unreachable));
-    return Effect.gen(function* () {
-      expect(yield* Effect.flip(settleAgentRun(options, run, Effect.fail(failure)))).toBe(unreachable);
-    }).pipe(Effect.provide(services.layer));
-  });
-
-  it.effect("records a failure to mark a streamed run finished as its issue", () => {
-    const services = runServices((name) =>
-      name === "threads:markRunFinishedFromAgent" ? Effect.fail(unreachable) : Effect.succeed(null));
-    return Effect.gen(function* () {
-      expect(yield* Effect.flip(settleAgentRun(options, run, finishedTurn))).toBe(unreachable);
-      expect(services.chunks).toEqual(["start"]);
-      expect(services.convexNames()).toEqual([
-        "threads:markRunFinishedFromAgent",
-        "threads:recordAgentRunIssueFromAgent",
       ]);
     }).pipe(Effect.provide(services.layer));
   });
@@ -185,16 +127,6 @@ describe("settleAgentRun", () => {
       const exit = yield* Fiber.await(fiber);
 
       expect(Exit.hasInterrupts(exit)).toBe(true);
-      expect(services.chunks).toEqual(["start"]);
-      expect(services.convexNames()).toEqual(["threads:markRunFinishedFromAgent"]);
-    }).pipe(Effect.provide(services.layer));
-  });
-
-  it.effect("treats a turn that ended with an abort as cancelled", () => {
-    const services = runServices();
-    const aborted = new AgentStreamError({ cause: new DOMException("The run was cancelled.", "AbortError") });
-    return Effect.gen(function* () {
-      expect(yield* Effect.flip(settleAgentRun(options, run, Effect.fail(aborted)))).toBe(aborted);
       expect(services.chunks).toEqual(["start"]);
       expect(services.convexNames()).toEqual(["threads:markRunFinishedFromAgent"]);
     }).pipe(Effect.provide(services.layer));

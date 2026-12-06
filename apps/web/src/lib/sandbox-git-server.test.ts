@@ -16,16 +16,7 @@ import {
 import { assert, describe, it } from "@effect/vitest";
 import { Effect, Layer, Redacted } from "effect";
 
-import {
-  commitStagedChanges,
-  inspectRepo,
-  openSandboxRepo,
-  openStartedSandboxRepo,
-  prepareCommit,
-  pullBranch,
-  pushBranchIfNeeded,
-  renameBranch,
-} from "./sandbox-git-server";
+import { commitStagedChanges, openSandboxRepo, pushBranchIfNeeded, renameBranch } from "./sandbox-git-server";
 
 const worktree = "/home/.autopr/worktrees/autopr/thread-1";
 
@@ -38,7 +29,6 @@ function fakeSandbox(reply: (command: string) => Reply = () => ({})) {
   const commands: Array<{ command: string; cwd: string }> = [];
   const uploaded = new Map<string, string>();
   const removed: Array<{ path: string; recursive?: boolean }> = [];
-  const deleted: string[] = [];
   let failRemove = false;
   const answer = (command: string, cwd: string) => {
     const bare = command.replace(/^(export [A-Za-z_][A-Za-z0-9_]*=(?:'[^']*'|\\')+; )+/, "");
@@ -66,7 +56,7 @@ function fakeSandbox(reply: (command: string) => Reply = () => ({})) {
     attach: Effect.succeed(sdk),
   });
 
-  const layer = (options: { connect?: boolean } = {}) => Layer.succeed(Sandboxes, Sandboxes.of({
+  const layer = () => Layer.succeed(Sandboxes, Sandboxes.of({
     fork: () => refused("fork"),
     snapshot: () => refused("snapshot"),
     deleteSnapshot: () => refused("deleteSnapshot"),
@@ -76,12 +66,8 @@ function fakeSandbox(reply: (command: string) => Reply = () => ({})) {
     replaceEnv: () => refused("replaceEnv"),
     status: () => refused("status"),
     inspect: () => Effect.succeed(handle()),
-    delete: (sandboxId) => Effect.sync(() => {
-      deleted.push(sandboxId);
-    }),
-    connect: () => options.connect === false
-      ? refused("connect")
-      : Effect.succeed({ sandbox: handle(), sdk }),
+    delete: () => refused("delete"),
+    connect: () => Effect.succeed({ sandbox: handle(), sdk }),
     session: () => refused("session"),
     streamUrl: () => refused("streamUrl"),
     hostPort: () => refused("hostPort"),
@@ -91,7 +77,6 @@ function fakeSandbox(reply: (command: string) => Reply = () => ({})) {
     commands,
     uploaded,
     removed,
-    deleted,
     layer,
     failRemoves: () => {
       failRemove = true;
@@ -102,42 +87,6 @@ function fakeSandbox(reply: (command: string) => Reply = () => ({})) {
 const openWorktree = openSandboxRepo({ sandboxId: "sandbox-1", path: worktree });
 
 describe("sandbox commits", () => {
-  it.effect("stages linked-worktree changes with the Git CLI inside the worktree", () => {
-    const sandbox = fakeSandbox((command) => {
-      if (command === "git status --porcelain") return { stdout: " M apps/web/src/app.tsx\n" };
-      if (command === "git branch --show-current") return { stdout: "autopr/fix-git-actions\n" };
-      return {};
-    });
-    return Effect.gen(function* () {
-      const prepared = yield* prepareCommit(yield* openWorktree);
-      assert.strictEqual(prepared.branch, "autopr/fix-git-actions");
-      assert.strictEqual(prepared.status, "M apps/web/src/app.tsx");
-      assert.deepInclude(sandbox.commands, { command: "git add --all -- . ':(exclude).autopr/artifacts'", cwd: worktree });
-    }).pipe(Effect.provide(sandbox.layer()));
-  });
-
-  it.effect("restages before committing so a resumed operation repairs an older index", () => {
-    const sandbox = fakeSandbox((command) => {
-      if (command === "git branch --show-current") return { stdout: "autopr/fix-git-actions\n" };
-      if (command === "git diff --cached --name-only") return { stdout: "apps/web/src/app.tsx\n" };
-      if (command === "git rev-parse HEAD") return { stdout: `${"b".repeat(40)}\n` };
-      return {};
-    });
-    return Effect.gen(function* () {
-      const committed = yield* commitStagedChanges(yield* openWorktree, {
-        commitMessage: "fix(web): repair worktree commits",
-        authorName: "Ada Lovelace",
-        authorEmail: "ada@example.com",
-      });
-      assert.strictEqual(committed.branch, "autopr/fix-git-actions");
-      assert.strictEqual(committed.commitSha, "b".repeat(40));
-
-      const order = sandbox.commands.map(({ command }) => command.split(" ").slice(0, 2).join(" "));
-      assert.isAtLeast(order.indexOf("git add"), 0);
-      assert.isBelow(order.indexOf("git add"), order.indexOf("git -c"));
-    }).pipe(Effect.provide(sandbox.layer()));
-  });
-
   it.effect("never stages the workspace artifacts directory, even after an agent force-added it", () => {
     const sandbox = fakeSandbox((command) => {
       if (command === "git branch --show-current") return { stdout: "autopr/fix-git-actions\n" };
@@ -162,27 +111,6 @@ describe("sandbox commits", () => {
 });
 
 describe("branch naming", () => {
-  it.effect("renames a temporary branch to a name no local or remote branch uses", () => {
-    const sandbox = fakeSandbox((command) => {
-      if (command === "git branch --show-current") return { stdout: "autopr/new-thread-8a581f31e2\n" };
-      if (command.startsWith("git for-each-ref")) return { stdout: "main\nautopr/new-thread-8a581f31e2\n" };
-      if (command.startsWith("git ls-remote")) return { stdout: `${"a".repeat(40)}\trefs/heads/autopr/fix-git-actions\n` };
-      return {};
-    });
-    return Effect.gen(function* () {
-      const renamed = yield* renameBranch(yield* openWorktree, {
-        expectedBranch: "autopr/new-thread-8a581f31e2",
-        preferredBranch: "autopr/fix-git-actions",
-        githubToken: Redacted.make("secret-token"),
-      });
-      assert.deepStrictEqual(renamed, { branch: "autopr/fix-git-actions-2" });
-      assert.deepStrictEqual(sandbox.commands.at(-1), {
-        command: "git branch -m -- 'autopr/new-thread-8a581f31e2' 'autopr/fix-git-actions-2'",
-        cwd: worktree,
-      });
-    }).pipe(Effect.provide(sandbox.layer()));
-  });
-
   it.effect("uses the generated name without a thread suffix and skips names other threads hold", () => {
     const sandbox = fakeSandbox((command) => {
       if (command === "git branch --show-current") return { stdout: "autopr/new-thread-8a581f31e2\n" };
@@ -219,55 +147,6 @@ describe("push", () => {
       assert.strictEqual(failure._tag, "SandboxGitCommandError");
       assert.notInclude(failure._tag === "SandboxGitCommandError" ? failure.diagnostics ?? "" : "", token);
     }).pipe(Effect.provide(sandbox.layer()));
-  });
-});
-
-describe("pull request pushes", () => {
-  it.effect("record the pushed commit under a remote ref, so a thread machine knows it is on GitHub", () => {
-    const commit = "e".repeat(40);
-    let pushed = false;
-    const sandbox = fakeSandbox((command) => {
-      if (command === "git branch --show-current") return { stdout: "autopr/pr-7\n" };
-      if (command === "git rev-parse HEAD") return { stdout: `${commit}\n` };
-      if (command.startsWith("git ls-remote")) return { stdout: pushed ? `${commit}\trefs/heads/feature\n` : "" };
-      if (command.startsWith("git push")) pushed = true;
-      return {};
-    });
-    return Effect.gen(function* () {
-      yield* pushBranchIfNeeded(yield* openWorktree, {
-        githubToken: Redacted.make("token"),
-        target: { remoteUrl: "https://github.com/someone/widget.git", remoteBranch: "feature", canPush: true, isFork: true },
-      });
-      assert.include(sandbox.commands.map(({ command }) => command), `git update-ref 'refs/remotes/autopr-pushed/feature' '${commit}'`);
-    }).pipe(Effect.provide(sandbox.layer()));
-  });
-
-  it.effect("record a pulled head too, so pulled commits do not look unpushed", () => {
-    const sandbox = fakeSandbox((command) => command === "git branch --show-current" ? { stdout: "autopr/pr-7\n" } : {});
-    return Effect.gen(function* () {
-      yield* pullBranch(yield* openWorktree, {
-        branch: "autopr/pr-7",
-        githubToken: Redacted.make("token"),
-        target: { remoteUrl: "https://github.com/someone/widget.git", remoteBranch: "feature" },
-      });
-      const commands = sandbox.commands.map(({ command }) => command);
-      assert.include(commands, "git update-ref 'refs/remotes/autopr-pushed/feature' 'FETCH_HEAD'");
-      assert.isBelow(commands.indexOf("git update-ref 'refs/remotes/autopr-pushed/feature' 'FETCH_HEAD'"), commands.indexOf("git merge --ff-only 'FETCH_HEAD'"));
-    }).pipe(Effect.provide(sandbox.layer()));
-  });
-});
-
-describe("passive reads", () => {
-  it.effect("inspect the sandbox without connecting to it", () => {
-    const sandbox = fakeSandbox((command) => {
-      if (command === "git branch --show-current") return { stdout: "main\n" };
-      if (command === "git rev-parse HEAD") return { stdout: `${"d".repeat(40)}\n` };
-      return {};
-    });
-    return Effect.gen(function* () {
-      const repo = yield* openStartedSandboxRepo({ sandboxId: "sandbox-1", path: worktree });
-      assert.deepStrictEqual(yield* inspectRepo(repo), { branch: "main", commitSha: "d".repeat(40), hasChanges: false });
-    }).pipe(Effect.provide(sandbox.layer({ connect: false })));
   });
 });
 

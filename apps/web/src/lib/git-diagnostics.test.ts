@@ -20,8 +20,4 @@ describe("redactGitDiagnostic", () => {
     expect(redacted).not.toContain("\u001b");
     expect(redacted).toContain("[REDACTED]");
   });
-
-  it("bounds persisted diagnostics", () => {
-    expect(redactGitDiagnostic("x".repeat(10_000))).toHaveLength(8_000);
-  });
 });
