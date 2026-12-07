@@ -57,6 +57,17 @@ describe("applyFileDiff", () => {
     expect(applyFileDiff("a\r\nb\r\n", "@@\n b\n+c\n*** End of File")).toBe("a\r\nb\r\nc\r\n");
   });
 
+  it("finds an @@ line in a file with Windows line endings instead of a looser match elsewhere", () => {
+    const file = "  work\r\n  return 1\r\nwork\r\n  return 1\r\n";
+    expect(applyFileDiff(file, "@@ work\n-  return 1\n+  return 2")).toBe("  work\r\n  return 1\r\nwork\r\n  return 2\r\n");
+  });
+
+  it("appends to a file that has no final newline without changing how it ends", () => {
+    expect(applyFileDiff("a\r\nb", "@@\n b\n+c")).toBe("a\r\nb\r\nc");
+    expect(applyFileDiff("a\nb", "@@\n-b\n+B")).toBe("a\nB");
+    expect(applyFileDiff("", "@@\n+a")).toBe("a\n");
+  });
+
   it("leaves every untouched line's ending as it was in a file that mixes line endings", () => {
     expect(applyFileDiff("a\r\nb\nc\r\nd\n", "@@\n a\n-b\n+B\n@@\n-c\n+C")).toBe("a\r\nB\nC\r\nd\n");
   });

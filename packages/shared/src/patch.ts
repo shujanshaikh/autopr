@@ -78,10 +78,8 @@ export function createdFileContent(diff: string): string {
   return lines.length > 0 ? `${lines.join("\n")}\n` : "";
 }
 
-const endsWithCarriageReturn = (line: string | undefined) => line?.endsWith("\r") ?? false;
-
 const COMPARISONS: ReadonlyArray<(line: string) => string> = [
-  (line) => endsWithCarriageReturn(line) ? line.slice(0, -1) : line,
+  (line) => line,
   (line) => line.trimEnd(),
   (line) => line.trim(),
 ];
@@ -91,16 +89,15 @@ function matchesAt(file: readonly string[], wanted: readonly string[], at: numbe
 }
 
 function locate(file: readonly string[], wanted: readonly string[], from: number, endOfFile: boolean) {
-  const end = file.at(-1) === "" ? file.length - 1 : file.length;
-  if (wanted.length === 0) return endOfFile ? end : from;
-  const last = end - wanted.length;
+  if (wanted.length === 0) return endOfFile ? file.length : from;
+  const last = file.length - wanted.length;
   if (endOfFile && last >= from) {
     for (const compare of COMPARISONS) {
       if (matchesAt(file, wanted, last, compare)) return last;
     }
   }
   for (const compare of COMPARISONS) {
-    for (let at = from; at + wanted.length <= file.length; at += 1) {
+    for (let at = from; at <= last; at += 1) {
       if (matchesAt(file, wanted, at, compare)) return at;
     }
   }
@@ -114,8 +111,25 @@ function afterAnchor(file: readonly string[], anchor: string, from: number) {
   return loose >= 0 ? loose + 1 : from;
 }
 
+function splitLines(original: string) {
+  const pieces = original.split("\n");
+  const unterminated = pieces.pop() ?? "";
+  const text = pieces.map((piece) => piece.endsWith("\r") ? piece.slice(0, -1) : piece);
+  const endings = pieces.map((piece) => piece.endsWith("\r") ? "\r\n" : "\n");
+  if (unterminated === "") return { text, endings, endsWithNewline: true };
+  return { text: [...text, unterminated], endings: [...endings, ""], endsWithNewline: false };
+}
+
+function joinLines(text: readonly string[], endings: readonly string[], endsWithNewline: boolean) {
+  let inherited = endings.find(Boolean) ?? "\n";
+  return text.map((line, index) => {
+    if (endings[index]) inherited = endings[index]!;
+    return index === text.length - 1 && !endsWithNewline ? line : `${line}${inherited}`;
+  }).join("");
+}
+
 export function applyFileDiff(original: string, diff: string): string {
-  const file = original.split("\n");
+  const { text: file, endings, endsWithNewline } = splitLines(original);
   let cursor = 0;
   for (const section of sections(diff)) {
     for (const anchor of section.anchors) cursor = afterAnchor(file, anchor, cursor);
@@ -126,17 +140,25 @@ export function applyFileDiff(original: string, diff: string): string {
       throw new PatchError(`These lines were not found in the file${after}:\n${before.join("\n")}`);
     }
     let read = at;
-    const neighbour = file[at] === "" && at === file.length - 1 ? file[at - 1] : file[at];
-    let ending = endsWithCarriageReturn(neighbour) ? "\r" : "";
-    const replacement = section.lines.flatMap((line) => {
-      if (line.kind === "+") return [`${line.text}${ending}`];
-      const existing = file[read];
+    let ending = endings[at] || endings[at - 1] || "";
+    const lines: string[] = [];
+    const lineEndings: string[] = [];
+    for (const line of section.lines) {
+      if (line.kind === "+") {
+        lines.push(line.text);
+        lineEndings.push(ending);
+        continue;
+      }
+      ending = endings[read] || ending;
+      if (line.kind === " ") {
+        lines.push(file[read] ?? line.text);
+        lineEndings.push(endings[read] ?? "");
+      }
       read += 1;
-      if (existing !== undefined) ending = endsWithCarriageReturn(existing) ? "\r" : "";
-      return line.kind === " " ? [existing ?? line.text] : [];
-    });
-    file.splice(at, before.length, ...replacement);
-    cursor = at + replacement.length;
+    }
+    file.splice(at, before.length, ...lines);
+    endings.splice(at, before.length, ...lineEndings);
+    cursor = at + lines.length;
   }
-  return file.join("\n");
+  return joinLines(file, endings, endsWithNewline || original === "");
 }
