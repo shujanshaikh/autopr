@@ -64,24 +64,40 @@ describe("streamHarnessTurn", () => {
     expect(await turn.end()).toMatchObject({ status: "failed", error: { message: expect.stringContaining("cut off") } });
   });
 
-  it("keeps old tool output out of every later request once the conversation was pruned", async () => {
+  it("sends the whole conversation on every step and leaves trimming to the provider, so earlier reasoning stays valid", async () => {
     const session = await machine();
     const calls = Array.from({ length: 8 }, (_, index) => ({
       tool: "run",
       id: `call-${index + 1}`,
       input: { command: `echo marker-${index + 1}` },
-      ...(index === 6 ? { inputTokens: 130_000 } : {}),
+      ...(index === 6 ? { inputTokens: 900_000 } : {}),
     }));
     const model = scriptedModel(...calls, { text: "Done." });
     const turn = streamHarnessTurn({ model: { model }, instructions: "", messages: ask("Go"), tools: machineTools(session) });
     await drain(turn.stream);
 
     expect(await turn.end()).toEqual({ status: "finished" });
-    expect(promptText(model, 6)).toContain("marker-1");
-    expect(promptText(model, 7)).not.toContain("marker-1");
-    expect(promptText(model, 7)).toContain("marker-2");
-    expect(promptText(model, 8)).not.toContain("marker-1");
+    expect(promptText(model, 7)).toContain("marker-1");
+    expect(promptText(model, 8)).toContain("marker-1");
     expect(promptText(model, 8)).toContain("marker-8");
+  });
+
+  it("sends the instructions with the model's cache settings and the model's own options", async () => {
+    const model = scriptedModel({ text: "Done." });
+    const turn = streamHarnessTurn({
+      model: {
+        model,
+        providerOptions: { anthropic: { effort: "high" } },
+        instructionOptions: { anthropic: { cacheControl: { type: "ephemeral", ttl: "1h" } } },
+      },
+      instructions: "Be brief.",
+      messages: ask("Go"),
+      tools: {},
+    });
+    await drain(turn.stream);
+    const call = model.doStreamCalls[0]!;
+    expect(call.prompt[0]).toMatchObject({ role: "system", content: "Be brief.", providerOptions: { anthropic: { cacheControl: { ttl: "1h" } } } });
+    expect(call.providerOptions).toMatchObject({ anthropic: { effort: "high" } });
   });
 
   it("fails a turn that reaches its step limit", async () => {

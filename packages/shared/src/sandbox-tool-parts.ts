@@ -3,6 +3,7 @@ import { isToolUIPart, type ToolUIPart, type UIMessage } from "ai";
 import { Option, Predicate, Schema } from "effect";
 
 import type { AgentToolName } from "./agent-contract";
+import { createdFileContent, patchHunks } from "./patch";
 import type { ToolDiffPayload } from "./tool-parts";
 
 type LegacyToolSlug = "bash" | "read" | "write" | "edit" | "process";
@@ -17,8 +18,10 @@ const LEGACY_TOOL_SLUGS: Record<string, LegacyToolSlug> = {
   stop_process: "process",
 } satisfies Partial<Record<AgentToolName, LegacyToolSlug>>;
 
+const PATCH_TOOL: AgentToolName = "apply_patch";
+
 export function isSandboxSdkToolName(name: string): boolean {
-  return name in LEGACY_TOOL_SLUGS;
+  return name in LEGACY_TOOL_SLUGS || name === PATCH_TOOL;
 }
 
 const PROCESS_ACTIONS: Record<string, string> = {
@@ -164,6 +167,56 @@ function legacyOutput(slug: string, input: unknown, result: SandboxToolResult) {
   };
 }
 
+const PatchInput = Schema.Struct({
+  operation: Schema.Struct({
+    type: Schema.Literals(["create_file", "update_file", "delete_file"]),
+    path: Schema.String,
+    diff: Schema.optional(Schema.String),
+  }),
+});
+const decodePatchInput = Schema.decodeUnknownOption(PatchInput);
+
+const PatchOutput = Schema.Struct({ status: Schema.Literals(["completed", "failed"]), output: Schema.optional(Schema.String) });
+const decodePatchOutput = Schema.decodeUnknownOption(PatchOutput);
+
+function patchDisplay(operation: (typeof PatchInput.Type)["operation"]): { type: "tool-write" | "tool-edit"; input: unknown; change?: SandboxToolFileChange } {
+  const { path, diff = "" } = operation;
+  try {
+    if (operation.type === "create_file") return { type: "tool-write", input: { path, content: createdFileContent(diff) } };
+    if (operation.type === "delete_file") return { type: "tool-edit", input: { path, edits: [] } };
+    const edits = patchHunks(diff);
+    return {
+      type: "tool-edit",
+      input: { path, edits },
+      change: { path, oldContent: edits.map((edit) => edit.oldText).join("\n"), newContent: edits.map((edit) => edit.newText).join("\n") },
+    };
+  } catch {
+    return { type: operation.type === "create_file" ? "tool-write" : "tool-edit", input: { path } };
+  }
+}
+
+function patchLegacyPart(part: ToolUIPart | Extract<UIMessage["parts"][number], { type: "dynamic-tool" }>): ToolUIPart | undefined {
+  const decoded = Option.getOrUndefined(decodePatchInput(part.input));
+  if (!decoded) return undefined;
+  const { type, input, change } = patchDisplay(decoded.operation);
+  if (part.state !== "output-available") return { ...withoutToolName(part), type, input } as ToolUIPart;
+  const result = Option.getOrUndefined(decodePatchOutput(part.output));
+  if (!result) return { ...withoutToolName(part), type, input } as ToolUIPart;
+  if (result.status === "failed") {
+    return { type, toolCallId: part.toolCallId, state: "output-error", input, errorText: result.output || "The patch could not be applied." };
+  }
+  return {
+    type,
+    toolCallId: part.toolCallId,
+    state: "output-available",
+    input,
+    output: {
+      content: result.output ?? "",
+      details: { path: decoded.operation.path, ...(change ? { diff: toolDiffPayload(change) } : {}) },
+    },
+  };
+}
+
 const legacyPartCache = new WeakMap<object, ToolUIPart>();
 
 function withoutToolName<T extends object>(part: T): Omit<T, "toolName"> {
@@ -177,14 +230,21 @@ export function toLegacyToolPart(part: UIMessage["parts"][number]): UIMessage["p
   }
 
   const slug = part.type === "dynamic-tool" ? part.toolName : part.type.slice("tool-".length);
-  const legacySlug = LEGACY_TOOL_SLUGS[slug];
-  if (!legacySlug) {
-    return part;
-  }
-
   const cached = legacyPartCache.get(part);
   if (cached) {
     return cached;
+  }
+
+  if (slug === PATCH_TOOL) {
+    const patched = patchLegacyPart(part);
+    if (!patched) return part;
+    legacyPartCache.set(part, patched);
+    return patched;
+  }
+
+  const legacySlug = LEGACY_TOOL_SLUGS[slug];
+  if (!legacySlug) {
+    return part;
   }
 
   const type = `tool-${legacySlug}` as const;

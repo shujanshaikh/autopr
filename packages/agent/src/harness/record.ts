@@ -99,7 +99,8 @@ export class TurnRecorder {
         break;
       }
       default:
-        return;
+        if (!chunk.type.startsWith("data-")) return;
+        this.add({ type: chunk.type, data: (chunk as { data: unknown }).data });
     }
     this.version += 1;
   }

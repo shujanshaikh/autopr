@@ -666,6 +666,20 @@ export function ThreadMessages({
           return null;
         }
 
+        if (part.type === "data-compaction") {
+          return (
+            <div
+              key={`${keyScope}-part-${stableKey}`}
+              className="my-2 flex items-center gap-3 text-xs text-muted-foreground"
+              data-part="compaction"
+            >
+              <span className="h-px flex-1 bg-border/60" />
+              Earlier steps summarized to free up context
+              <span className="h-px flex-1 bg-border/60" />
+            </div>
+          );
+        }
+
         return (
           <div
             key={`${keyScope}-part-${stableKey}`}

@@ -117,20 +117,53 @@ describe("resuming a turn on a new worker", () => {
     expect(JSON.parse(JSON.stringify(record(chunks).parts))).toEqual(saved);
   });
 
-  it("sends a resumed turn's latest tool traffic and only the text of its older steps, as pruning would have left them", async () => {
+  it("shows a resumed model every saved step, without the reasoning that only the old conversation could replay", async () => {
     const { tools } = await turnChunks();
     const saved = Array.from({ length: 12 }, (_, index): Part[] => [
       { type: "step-start" },
+      { type: "reasoning", text: `thought ${index}`, state: "done", providerMetadata: { anthropic: { signature: `sig-${index}` } } },
       { type: "text", text: `step ${index}`, state: "done" },
       { type: "tool-run", toolCallId: `call-${index}`, state: "output-available", input: { command: "cat log" }, output: { text: `[${index}] output` } } as Part,
     ]).flat();
     const messages = await resumeMessages(saved, tools);
     const sent = JSON.stringify(messages);
-    expect(sent).toContain("step 0");
-    expect(sent).not.toContain("[5] output");
-    expect(sent).toContain("[6] output");
+    expect(sent).toContain("[0] output");
     expect(sent).toContain("[11] output");
+    expect(sent).not.toContain("thought");
+    expect(sent).not.toContain("sig-");
     expect(messages.at(-1)).toEqual({ role: "user", content: RESUME_NOTE });
+  });
+
+  it("drops the old tool traffic of a resumed turn only when the saved turn is very large", async () => {
+    const { tools } = await turnChunks();
+    const saved = Array.from({ length: 12 }, (_, index): Part[] => [
+      { type: "step-start" },
+      { type: "text", text: `step ${index}`, state: "done" },
+      { type: "tool-run", toolCallId: `call-${index}`, state: "output-available", input: { command: "cat log" }, output: { text: `[${index}] ${"x".repeat(60_000)}` } } as Part,
+    ]).flat();
+    const sent = JSON.stringify(await resumeMessages(saved, tools));
+    expect(sent).toContain("step 0");
+    expect(sent).not.toContain("[5] x");
+    expect(sent).toContain("[11] x");
+  });
+
+  it("resumes from the provider's summary when the turn was compacted, and replays the notice to the stream", async () => {
+    const { tools } = await turnChunks();
+    const saved: Part[] = [
+      { type: "step-start" },
+      { type: "tool-run", toolCallId: "call-old", state: "output-available", input: { command: "cat log" }, output: { text: "old output" } } as Part,
+      { type: "data-compaction", data: { summary: "Fixed sum(); tests still fail in parse.js." } } as Part,
+      { type: "step-start" },
+      { type: "tool-run", toolCallId: "call-new", state: "output-available", input: { command: "node --test" }, output: { text: "new output" } } as Part,
+    ];
+    const sent = JSON.stringify(await resumeMessages(saved, tools));
+    expect(sent).toContain("Fixed sum(); tests still fail in parse.js.");
+    expect(sent).toContain("new output");
+    expect(sent).not.toContain("old output");
+
+    const recorder = new TurnRecorder();
+    for (const chunk of replayChunks(saved)) recorder.apply(chunk);
+    expect(recorder.parts).toEqual(saved);
   });
 
   it("has nothing to resume when the old worker saved nothing", async () => {

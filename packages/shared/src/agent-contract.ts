@@ -15,6 +15,7 @@ export const AGENT_TOOL_NAMES = [
   "read_file",
   "write_file",
   "edit_file",
+  "apply_patch",
   "start_process",
   "process_logs",
   "stop_process",

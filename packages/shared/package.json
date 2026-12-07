@@ -10,6 +10,7 @@
     "./assistant-parts": "./src/assistant-parts.ts",
     "./drive": "./src/drive.ts",
     "./env-file": "./src/env-file.ts",
+    "./patch": "./src/patch.ts",
     "./pilot": "./src/pilot.ts",
     "./prompt-file-part": "./src/prompt-file-part.ts",
     "./relative-time": "./src/relative-time.ts",

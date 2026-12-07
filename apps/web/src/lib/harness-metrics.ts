@@ -32,7 +32,7 @@ export function turnRunMetrics(options: AgentTaskOptions, parts: readonly Part[]
       inputTokens: totals.inputTokens,
       outputTokens: totals.outputTokens,
       fileReads: parts.filter((part) => part.type === "tool-read_file").length,
-      fileEdits: parts.filter((part) => part.type === "tool-edit_file" || part.type === "tool-write_file").length,
+      fileEdits: parts.filter((part) => part.type === "tool-edit_file" || part.type === "tool-write_file" || part.type === "tool-apply_patch").length,
       toolErrors: parts.filter((part) => isTool(part) && "state" in part && part.state === "output-error").length,
       ...(ci?.state === "open" && ci.checks.failed > 0
         ? { ciFix: { pullRequestNumber: ci.number, headSha: ci.headSha, startedAt: options.startedAt } }

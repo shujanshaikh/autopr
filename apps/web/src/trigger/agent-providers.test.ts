@@ -100,6 +100,15 @@ const openaiTool = (id: string, name: string, input: unknown) => {
     { type: "response.completed", response: openaiResponse({ status: "completed", output: [item], usage: openaiUsage }) },
   ];
 };
+const openaiPatch = (id: string, operation: Record<string, unknown>) => {
+  const item = { type: "apply_patch_call", id: `apc_${id}`, call_id: id, status: "completed", operation };
+  return [
+    { type: "response.created", response: openaiResponse() },
+    { type: "response.output_item.added", output_index: 0, item: { ...item, status: "in_progress", operation: { ...operation, diff: "" } } },
+    { type: "response.output_item.done", output_index: 0, item },
+    { type: "response.completed", response: openaiResponse({ status: "completed", output: [item], usage: openaiUsage }) },
+  ];
+};
 const openaiText = (text: string) => {
   const item = { type: "message", id: "msg_1", role: "assistant", status: "completed", content: [{ type: "output_text", text, annotations: [] }] };
   return [
@@ -238,9 +247,19 @@ describe("a turn against each provider's API", () => {
       model: "claude-opus-5-5",
       stream: true,
       cache_control: { type: "ephemeral" },
-      thinking: { block_binding: { prefix_mismatch_behavior: "drop_block" } },
+      thinking: { type: "adaptive", display: "summarized", block_binding: { prefix_mismatch_behavior: "drop_block" } },
+      output_config: { effort: "high" },
+      context_management: { edits: [{ type: "compact_20260112", trigger: { type: "input_tokens", value: 200_000 } }] },
+      fallbacks: "default",
     });
-    expect(seen[0]!.headers["anthropic-beta"]).toContain("thinking-binding-controls-2026-08-01");
+    expect((first.system as Array<{ cache_control?: unknown }>).at(-1)?.cache_control).toEqual({ type: "ephemeral", ttl: "1h" });
+    for (const beta of ["thinking-binding-controls-2026-08-01", "compact-2026-01-12", "server-side-fallback-2026-07-01"]) {
+      expect(seen[0]!.headers["anthropic-beta"]).toContain(beta);
+    }
+    expect(JSON.stringify(first.system)).toContain("Do not stop while you still owe work the user asked for");
+    expect(seen.map((request) => JSON.stringify(request.body.system))).toEqual(Array.from({ length: 4 }, () => JSON.stringify(first.system)));
+    expect(seen.map((request) => JSON.stringify(request.body.tools))).toEqual(Array.from({ length: 4 }, () => JSON.stringify(first.tools)));
+    expect(JSON.stringify(seen[3]!.body.messages).startsWith(JSON.stringify(seen[2]!.body.messages).slice(0, -1))).toBe(true);
     expect(JSON.stringify(first.system)).toContain("You are Autopr, a coding agent");
     expect(JSON.stringify(first.messages)).toContain("Run `node --test` before you finish.");
     expect((first.tools as Array<{ name: string }>).map((tool) => tool.name)).toEqual(expect.arrayContaining(["run", "read_file", "write_file", "edit_file", "thread_read", "sub-agent"]));
@@ -267,7 +286,7 @@ describe("a turn against each provider's API", () => {
     const session = yield* Effect.promise(() => hostSession(repo));
     yield* saveHarnessKey("owner", "openai", "sk-test-openai-0002").pipe(Effect.provide(fakeWorkOSLayer));
     scripts.openai = [
-      openaiTool("call_1", "edit_file", fix),
+      openaiPatch("call_1", { type: "update_file", path: "src/sum.js", diff: "@@\n-export const sum = (a, b) => a - b;\n+export const sum = (a, b) => a + b;" }),
       openaiTool("call_2", "run", { command: "node --test 2>&1 | tail -8" }),
       openaiText("Fixed sum(); the test passes."),
     ];
@@ -279,7 +298,25 @@ describe("a turn against each provider's API", () => {
     expect(readFileSync(join(repo, "src/sum.js"), "utf8")).toBe("export const sum = (a, b) => a + b;\n");
     expect(seen).toHaveLength(3);
     expect(seen.every((request) => request.path === "/v1/responses" && request.headers.authorization === "Bearer sk-test-openai-0002")).toBe(true);
-    expect(seen[0]!.body).toMatchObject({ model: "gpt-5.6-terra", store: false, stream: true, reasoning: { effort: "low" } });
+    expect(seen[0]!.body).toMatchObject({
+      model: "gpt-5.6-terra",
+      store: false,
+      stream: true,
+      reasoning: { effort: "low" },
+      prompt_cache_key: "thread-1",
+      context_management: [{ type: "compaction", compact_threshold: 200_000 }],
+      include: ["reasoning.encrypted_content"],
+    });
+    const offered = (seen[0]!.body.tools as Array<{ type: string; name?: string }>).map((tool) => tool.name ?? tool.type);
+    expect(offered).toEqual(expect.arrayContaining(["apply_patch", "run", "read_file"]));
+    expect(offered).not.toContain("edit_file");
+    expect(offered).not.toContain("write_file");
+    expect(JSON.stringify(seen[0]!.body.input)).toContain("persist until you have completed the task");
+    expect(JSON.stringify(seen[0]!.body.input)).toContain("Use apply_patch to create, update and delete files");
+    expect(seen[1]!.body.input).toEqual(expect.arrayContaining([
+      expect.objectContaining({ type: "apply_patch_call", call_id: "call_1" }),
+      { type: "apply_patch_call_output", call_id: "call_1", status: "completed", output: "Updated src/sum.js." },
+    ]));
     expect(JSON.stringify(seen[2]!.body.input)).toContain("function_call_output");
     expect(JSON.stringify(seen[2]!.body.input)).not.toContain("item_reference");
     expect(JSON.stringify(seen[2]!.body.input)).toContain("pass 1");

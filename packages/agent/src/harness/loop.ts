@@ -1,3 +1,4 @@
+import type { PatchOperation } from "@autopr/shared/patch";
 import {
   generateText,
   isStepCount,
@@ -7,8 +8,13 @@ import {
   type LanguageModelUsage,
   type ModelMessage,
   type StopCondition,
+  type Tool,
   type ToolSet,
 } from "ai";
+
+import { replyText } from "./compaction";
+import type { PatchResult } from "./patch";
+import type { ModelFamily } from "./system-prompt";
 
 export type ReasoningLevel = "none" | "low" | "medium" | "high" | "xhigh" | "max";
 
@@ -16,8 +22,12 @@ type ProviderOptions = NonNullable<Parameters<typeof streamText>[0]["providerOpt
 
 export interface HarnessModel {
   readonly model: LanguageModel;
+  readonly family?: ModelFamily | undefined;
   readonly reasoning?: ReasoningLevel | undefined;
   readonly providerOptions?: ProviderOptions | undefined;
+  readonly instructionOptions?: ProviderOptions | undefined;
+  readonly patchTool?: ((apply: (operation: PatchOperation) => Promise<PatchResult>) => Tool) | undefined;
+  readonly withEffort?: ((effort: ReasoningLevel) => HarnessModel) | undefined;
 }
 
 export interface HarnessLoopOptions {
@@ -46,7 +56,6 @@ export type HarnessLoopEnd =
 
 export const MAX_TURN_STEPS = 400;
 export const MAX_HELPER_STEPS = 100;
-const PRUNE_ABOVE_INPUT_TOKENS = 120_000;
 const RECENT_MESSAGES = 12;
 
 const CUT_SHORT: Record<string, string> = {
@@ -94,7 +103,9 @@ function loopSettings(options: HarnessLoopOptions, usage: LoopUsage) {
   const outOfTime: StopCondition<ToolSet> = () => stopAt !== undefined && Date.now() >= stopAt;
   return {
     model: options.model.model,
-    instructions: options.instructions,
+    instructions: options.model.instructionOptions
+      ? { role: "system" as const, content: options.instructions, providerOptions: options.model.instructionOptions }
+      : options.instructions,
     messages: options.messages,
     tools: options.tools,
     ...(options.model.reasoning ? { reasoning: options.model.reasoning } : {}),
@@ -102,8 +113,6 @@ function loopSettings(options: HarnessLoopOptions, usage: LoopUsage) {
     ...(options.signal ? { abortSignal: options.signal } : {}),
     maxRetries: 2,
     stopWhen: [isStepCount(options.maxSteps ?? MAX_TURN_STEPS), outOfTime],
-    prepareStep: ({ messages, steps }: { messages: ModelMessage[]; steps: ReadonlyArray<{ usage: LanguageModelUsage }> }) =>
-      (steps.at(-1)?.usage.inputTokens ?? 0) > PRUNE_ABOVE_INPUT_TOKENS ? { messages: pruneToolTraffic(messages) } : undefined,
     onStepEnd: (step: { usage: LanguageModelUsage }) => addStep(usage, step.usage),
   };
 }
@@ -152,7 +161,7 @@ export async function runHelperLoop(options: HarnessLoopOptions) {
   const usage = emptyUsage();
   const result = await generateText(loopSettings({ ...options, maxSteps: options.maxSteps ?? MAX_HELPER_STEPS }, usage));
   return {
-    text: result.text.trim(),
+    text: replyText(result.content),
     usage,
     complete: result.stoppedBy !== "stop-condition",
   };

@@ -11,6 +11,12 @@ const MAX_MESSAGE_CHARS = 24_000;
 export const INTERRUPTED_TOOL_CALL =
   "The worker running this turn restarted before this call finished, so its result is unknown. Check the workspace before you rely on it or repeat it.";
 
+export const COMPACTION_PART = "data-compaction";
+
+const MAX_RESUME_CHARS = 600_000;
+
+const SUMMARY_HEADING = "[Autopr] Summary of the earlier work in this turn:";
+
 export const RESUME_NOTE =
   "[Autopr] This turn moved to a new worker. Continue the task from where you left off, and do not repeat work that is already done.";
 
@@ -61,11 +67,27 @@ export function resumableParts(parts: readonly Part[]): Part[] {
   return settled;
 }
 
+function summaryOf(part: Part) {
+  if (part.type !== COMPACTION_PART) return undefined;
+  const { data } = part as { data?: { summary?: unknown } };
+  return typeof data?.summary === "string" && data.summary.trim() ? data.summary.trim() : undefined;
+}
+
+function sinceLastSummary(parts: readonly Part[]): Part[] {
+  const last = parts.findLastIndex((part) => summaryOf(part) !== undefined);
+  const summary = last >= 0 ? summaryOf(parts[last]!) : undefined;
+  const kept = parts.slice(last + 1).filter((part) => part.type !== "reasoning" && part.type !== COMPACTION_PART);
+  return summary ? [{ type: "text", text: `${SUMMARY_HEADING}\n${summary}`, state: "done" }, ...kept] : kept;
+}
+
 export async function resumeMessages(parts: readonly Part[], tools: ToolSet): Promise<ModelMessage[]> {
-  if (parts.length === 0) return [];
-  const converted = await convertToModelMessages([{ role: "assistant", parts: [...parts] }], { tools, ignoreIncompleteToolCalls: true });
+  const replayed = sinceLastSummary(parts);
+  while (replayed.at(-1)?.type === "step-start") replayed.pop();
+  if (replayed.length === 0) return [];
+  const converted = await convertToModelMessages([{ role: "assistant", parts: replayed }], { tools, ignoreIncompleteToolCalls: true });
   if (converted.length === 0) return [];
-  return [...pruneToolTraffic(converted), { role: "user", content: RESUME_NOTE }];
+  const sized = JSON.stringify(converted).length > MAX_RESUME_CHARS ? pruneToolTraffic(converted) : converted;
+  return [...sized, { role: "user", content: RESUME_NOTE }];
 }
 
 export function replayChunks(parts: readonly Part[]): UIMessageChunk[] {
@@ -80,6 +102,8 @@ export function replayChunks(parts: readonly Part[]): UIMessageChunk[] {
     } else if (part.type === "text") {
       const metadata = part.providerMetadata ? { providerMetadata: part.providerMetadata } : {};
       chunks.push({ type: "text-start", id, ...metadata }, { type: "text-delta", id, delta: part.text }, { type: "text-end", id, ...metadata });
+    } else if (part.type === COMPACTION_PART) {
+      chunks.push({ type: COMPACTION_PART, data: (part as { data: unknown }).data });
     } else if (part.type === "reasoning") {
       const metadata = part.providerMetadata ? { providerMetadata: part.providerMetadata } : {};
       chunks.push({ type: "reasoning-start", id, ...metadata }, { type: "reasoning-delta", id, delta: part.text }, { type: "reasoning-end", id, ...metadata });
