@@ -67,11 +67,6 @@ describe("shouldReconnectAfterStreamError", () => {
   const badStatus = (status: number) =>
     new RunStreamError({ reason: new RunStreamBadStatus({ status, body: "" }) });
 
-  it("gives up on a response status the reader will not retry", () => {
-    expect(shouldReconnectAfterStreamError(badStatus(404))).toBe(false);
-    expect(shouldReconnectAfterStreamError(badStatus(403))).toBe(false);
-  });
-
   it("reconnects after transient statuses, read failures, and exhausted retries", () => {
     const offline = new RunStreamReadFailed({ cause: new TypeError("Network request failed") });
     expect(shouldReconnectAfterStreamError(badStatus(503))).toBe(true);

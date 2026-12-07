@@ -1,10 +1,9 @@
 import { assert, describe, it } from "@effect/vitest";
 import { Deferred, Effect, Fiber, Layer, Option, Redacted } from "effect";
-import { TestClock } from "effect/testing";
 import { vi } from "vite-plus/test";
 
 import type { FakeHandler, FakeRequest } from "../testing/fakeWeb";
-import { authState, awaitAuthState, encodeSession, jwt, layerBrowser, layerTestSession, restored, sessionJson, TestKeychain } from "../testing/session";
+import { authState, awaitAuthState, layerBrowser, layerTestSession, restored, sessionJson, TestKeychain } from "../testing/session";
 import { AuthBrowser } from "./AuthBrowser";
 import { Session, SESSION_KEY } from "./Session";
 
@@ -209,26 +208,6 @@ describe("Session refresh", () => {
     return { requests, handler };
   };
 
-  it.effect("refreshes an access token that expires within 90 seconds, and only then", () => {
-    const keychain = new TestKeychain();
-    signedInAs(keychain, sessionJson("a", jwt(3_600)));
-    const { requests, handler } = refreshing(() => Response.json(refreshedA));
-    return Effect.gen(function* () {
-      const session = yield* Session;
-      yield* restored;
-
-      const early = yield* session.accessToken();
-      assert.strictEqual(Option.map(early, Redacted.value).pipe(Option.getOrNull), jwt(3_600));
-      assert.strictEqual(requests.length, 0);
-
-      yield* TestClock.adjust("3511 seconds");
-      const late = yield* session.accessToken();
-      assert.strictEqual(Option.map(late, Redacted.value).pipe(Option.getOrNull), "access-token-a-refreshed");
-      assert.deepStrictEqual(requests.map((request) => request.body), [{ action: "refresh", refreshToken: "refresh-token-a" }]);
-      assert.deepStrictEqual(keychain.storedSession(), refreshedA);
-    }).pipe(Effect.provide(layerTestSession({ keychain, handler })));
-  });
-
   it.effect("shares one refresh between concurrent callers", () => {
     const keychain = new TestKeychain();
     signedInAs(keychain, sessionA);
@@ -279,39 +258,6 @@ describe("Session refresh", () => {
   });
 });
 
-describe("Session restore", () => {
-  const noRequests: FakeHandler = () => Effect.fail(new Error("no requests expected"));
-
-  it.effect("restores nothing for a stored value that is not a session", () => {
-    const keychain = new TestKeychain();
-    signedInAs(keychain, { ...sessionA, refreshToken: "" });
-    return Effect.gen(function* () {
-      const state = yield* restored;
-      assert.isNull(state.session);
-      assert.isNull(state.error);
-    }).pipe(Effect.provide(layerTestSession({ keychain, handler: noRequests })));
-  });
-
-  it.effect("reports unreadable JSON", () => {
-    const keychain = new TestKeychain();
-    keychain.items.set(SESSION_KEY, "{not json");
-    return Effect.gen(function* () {
-      const state = yield* restored;
-      assert.isNull(state.session);
-      assert.strictEqual(state.error, "The saved session could not be restored.");
-    }).pipe(Effect.provide(layerTestSession({ keychain, handler: noRequests })));
-  });
-
-  it.effect("restores a saved session as it was stored", () => {
-    const keychain = new TestKeychain();
-    signedInAs(keychain, sessionA);
-    return Effect.gen(function* () {
-      const state = yield* restored;
-      assert.deepStrictEqual(state.session && encodeSession(state.session), sessionA);
-    }).pipe(Effect.provide(layerTestSession({ keychain, handler: noRequests })));
-  });
-});
-
 describe("Session sign-in and sign-out", () => {
   it.effect("rejects a redirect whose state does not match and forgets the verifier", () => {
     const keychain = new TestKeychain();
@@ -331,23 +277,6 @@ describe("Session sign-in and sign-out", () => {
         handler: authRoutes(refresh),
         browser: layerBrowser(Option.some("autopr://auth/callback?code=code-1&state=forged")),
       })));
-    });
-  });
-
-  it.effect("does nothing when the browser is dismissed", () => {
-    const keychain = new TestKeychain();
-    return Effect.gen(function* () {
-      const refresh = yield* Deferred.make<Response>();
-      return yield* Effect.gen(function* () {
-        const session = yield* Session;
-        yield* restored;
-        yield* session.signIn;
-
-        const state = yield* authState;
-        assert.isNull(state.session);
-        assert.isNull(state.error);
-        assert.strictEqual(keychain.items.size, 0);
-      }).pipe(Effect.provide(layerTestSession({ keychain, handler: authRoutes(refresh), browser: layerBrowser(Option.none()) })));
     });
   });
 

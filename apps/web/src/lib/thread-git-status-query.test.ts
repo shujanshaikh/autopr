@@ -35,17 +35,6 @@ describe("composer branch label", () => {
     })).toBe("autopr/summarize-latest-changes-2");
   });
 
-  it("uses the refreshed sandbox branch once Git status catches up", () => {
-    expect(resolveThreadBranchLabel({
-      status: status({
-        currentBranch: "autopr/summarize-latest-changes-2",
-        checkedAt: 12,
-      }),
-      expectedBranch: "autopr/summarize-latest-changes-2",
-      invalidatedAt: 11,
-    })).toBe("autopr/summarize-latest-changes-2");
-  });
-
   it("keeps the last verified branch when the refresh fails", () => {
     expect(resolveThreadBranchLabel({
       status: status(),

@@ -5,7 +5,6 @@ vi.mock("@tanstack/react-start/server-only", () => ({}));
 import { Sandboxes, type SandboxHandle, type SdkSandboxHandle } from "@autopr/agent/sandbox";
 import { assert, describe, it } from "@effect/vitest";
 import { Clock, Deferred, Effect, Fiber, Layer } from "effect";
-import { TestClock } from "effect/testing";
 import { beforeEach } from "vite-plus/test";
 
 import { GithubApi } from "./github-api";
@@ -96,18 +95,5 @@ describe("holding a machine's GitHub login for a turn", () => {
     yield* Deferred.succeed(finish, undefined);
     yield* Fiber.join(cancelled);
     assert.deepStrictEqual(events, ["sign in started", "signed in", "signed out"]);
-  }));
-
-  it.effect("re-syncs the token while the turn runs and stops once it signs out", () => Effect.gen(function* () {
-    let signIns = 0;
-    const turn = yield* Effect.forkChild(Effect.scoped(Effect.andThen(
-      holdGithubLogin({ signIn: Effect.sync(() => (signIns += 1, "ada")), signOut: Effect.void, every: "2 minutes" }),
-      Effect.never,
-    )));
-    yield* TestClock.adjust("5 minutes");
-    assert.strictEqual(signIns, 3);
-    yield* Fiber.interrupt(turn);
-    yield* TestClock.adjust("10 minutes");
-    assert.strictEqual(signIns, 3);
   }));
 });

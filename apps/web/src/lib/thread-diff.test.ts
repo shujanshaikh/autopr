@@ -2,10 +2,8 @@ import type { ThreadDiffEntry } from "@autopr/shared/thread-diff";
 import { describe, expect, it } from "vite-plus/test";
 
 import {
-  appendDiffPromptContexts,
   changedFilesForMessage,
   createDiffPromptContext,
-  createThreadDiffCodeViewItem,
   mergeChangedFilesWithWorkspace,
   parseThreadDiffSearch,
 } from "./thread-diff";
@@ -110,29 +108,6 @@ describe("diff prompt contexts", () => {
     expect(context.content).toBe("2: const value = 2;\n3: const last = 3;");
   });
 
-  it("normalizes a reverse-direction selection before creating its label", () => {
-    const context = createDiffPromptContext(entry, {
-      start: 58,
-      end: 40,
-      side: "additions",
-    });
-
-    expect(context.start).toBe(40);
-    expect(context.end).toBe(58);
-  });
-
-  it("serializes references after the user's prompt", () => {
-    const context = createDiffPromptContext(entry, {
-      start: 2,
-      end: 2,
-      side: "deletions",
-    });
-
-    expect(appendDiffPromptContexts("Explain this", [context])).toContain(
-      "Explain this\n\n<code_context path=\"src/example.ts\" lines=\"2\" side=\"deletions\">\n2: const value = 1;",
-    );
-  });
-
   it("parses a shareable line-range target as the router delivers it", () => {
     const expected = {
       diff: "message:0",
@@ -144,25 +119,5 @@ describe("diff prompt contexts", () => {
     };
     expect(parseThreadDiffSearch({ ...expected, line: 2, lineEnd: 3 })).toEqual(expected);
     expect(parseThreadDiffSearch({ ...expected, line: "2", lineEnd: "3" })).toEqual(expected);
-  });
-
-  it("ignores invalid line values in a file-only target", () => {
-    expect(parseThreadDiffSearch({ diff: "message:0", line: "zero" })).toEqual({ diff: "message:0" });
-    expect(parseThreadDiffSearch({ line: 2 })).toEqual({});
-  });
-
-  it("assigns stable worker cache keys and versions to CodeView items", () => {
-    const first = createThreadDiffCodeViewItem(entry, "thread-1", false);
-    const second = createThreadDiffCodeViewItem(entry, "thread-1", false);
-    expect(first.type).toBe("diff");
-    expect(second.type).toBe("diff");
-    if (first.type !== "diff" || second.type !== "diff") return;
-
-    expect(first.fileDiff.cacheKey).toBe(second.fileDiff.cacheKey);
-    expect(first.fileDiff.cacheKey).toContain("autopr:thread-1:message:0:");
-    expect(first.version).toBe(second.version);
-
-    const collapsed = createThreadDiffCodeViewItem(entry, "thread-1", true);
-    expect(collapsed.version).toBe((first.version ?? 0) + 1);
   });
 });

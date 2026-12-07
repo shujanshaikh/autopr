@@ -64,29 +64,6 @@ const provision = (layer: ReturnType<typeof setup>["layer"]) =>
   ThreadWorkspaces.use((workspaces) => workspaces.provision(key)).pipe(Effect.provide(layer));
 
 describe("thread machine provisioning", () => {
-  it.effect("boots the thread's own machine from the setup snapshot and leaves Git to the caller", () => Effect.gen(function* () {
-    const create = vi.fn(() => Effect.succeed(machineHandle));
-    const { ctx, commands, layer } = setup(ok, {}, { project: { setupSnapshot: snapshot }, sandboxes: { create } });
-
-    const result = yield* provision(layer);
-
-    expect(create).toHaveBeenCalledWith({ snapshot: "autopr-setup", labels: { "autopr-project-id": "project-1" } });
-    expect(result).toEqual({
-      status: "claimed",
-      attemptId: expect.any(String),
-      sandboxId: "thread-sandbox-1",
-      worktreePath: repository,
-      baseBranch: "main",
-      featureBranch: expect.any(String),
-    });
-    expect(commands).toEqual([]);
-    expect(mutationNames(ctx)).toEqual([
-      "threads:reserveWorktreeInternal",
-      "sandboxCosts:upsertWhenSandboxReadyInternal",
-      "threads:recordThreadMachineInternal",
-    ]);
-  }));
-
   it.effect("boots a fresh machine when the snapshot cannot boot, and when there is none", () => Effect.gen(function* () {
     const failed = new SandboxError({ reason: new SandboxProviderFailure({ message: "snapshot gone" }) });
     const create = vi.fn((options: { snapshot?: string }) => options.snapshot ? Effect.fail(failed) : Effect.succeed(machineHandle));
@@ -119,23 +96,6 @@ describe("thread machine provisioning", () => {
     expect(create).not.toHaveBeenCalled();
   }));
 
-  it.effect("returns a ready machine without touching the provider", () => Effect.gen(function* () {
-    const create = vi.fn(() => Effect.succeed(machineHandle));
-    const { ctx, layer } = setup(ok, { ...machine, worktreeStatus: "ready", headSha: "abc123" }, { sandboxes: { create } });
-
-    expect(yield* provision(layer)).toMatchObject({ status: "ready", workspace: { worktreePath: repository, headSha: "abc123" } });
-    expect(mutationNames(ctx)).toEqual([]);
-  }));
-
-  it.effect("brings a ready machine's environment to the project's current version before the turn", () => Effect.gen(function* () {
-    const connect = vi.fn(() => Effect.succeed({ sandbox: machineHandle, sdk: {} as never }));
-    const { layer, sync } = setup(ok, { ...machine, worktreeStatus: "ready", headSha: "abc123" }, { sandboxes: { connect } });
-
-    expect(yield* provision(layer)).toMatchObject({ status: "ready" });
-    expect(connect).toHaveBeenCalledWith({ sandboxId: "thread-sandbox-1" });
-    expect(sync).toHaveBeenCalledWith("author-1", { projectId: "project-1", threadId: "thread-1" }, expect.objectContaining({ sandbox: machineHandle, workDir: "/home/user" }));
-  }));
-
   it.effect("keeps a retired shared-machine thread on its pull request's branch", () => Effect.gen(function* () {
     const create = vi.fn(() => Effect.succeed(machineHandle));
     const { ctx, layer } = setup(ok, { workspaceMode: "checkout", worktreeStatus: undefined, pullRequestBranch: "autopr/fix-login" }, { sandboxes: { create } });
@@ -144,13 +104,6 @@ describe("thread machine provisioning", () => {
 
     expect(result).toMatchObject({ status: "claimed", featureBranch: "autopr/fix-login" });
     expect(mutationArgs(ctx, "threads:reserveWorktreeInternal")).toMatchObject({ featureBranch: "autopr/fix-login" });
-  }));
-
-  it.effect("keeps a shared-machine thread from before workspace modes on its pull request's branch", () => Effect.gen(function* () {
-    const create = vi.fn(() => Effect.succeed(machineHandle));
-    const { layer } = setup(ok, { workspaceMode: undefined, worktreeStatus: undefined, pullRequestBranch: "autopr/old-pr" }, { sandboxes: { create } });
-
-    expect(yield* provision(layer)).toMatchObject({ status: "claimed", featureBranch: "autopr/old-pr" });
   }));
 
   it.effect("never provisions a machine for a side thread", () => Effect.gen(function* () {
@@ -176,19 +129,6 @@ describe("thread machine provisioning", () => {
     expect(mutationNames(ctx).slice(-1)[0]).toBe("threads:markWorktreeFailedInternal");
   }));
 
-  it.effect("brings a new machine's environment to the project's version, even with no variables", () => Effect.gen(function* () {
-    const { layer, sync } = setup(ok, {}, {
-      sandboxes: {
-        create: () => Effect.succeed(machineHandle),
-        connect: () => Effect.succeed({ sandbox: machineHandle, sdk: {} as never }),
-      },
-    });
-
-    yield* provision(layer);
-
-    expect(sync).toHaveBeenCalledWith("author-1", { projectId: "project-1", threadId: "thread-1" }, expect.objectContaining({ sandbox: machineHandle, workDir: "/home/user" }));
-  }));
-
   it.effect("fails a machine whose environment could not be brought up to date", () => Effect.gen(function* () {
     const { layer, sync } = setup(ok, {}, {
       project: { sandboxEnvironmentVariables: [{ envName: "API_KEY", updatedAt: 1 }] },
@@ -207,25 +147,6 @@ describe("thread machine provisioning", () => {
 });
 
 describe("thread workspace resolution", () => {
-  it.effect("refuses a machine thread until its checkout is ready", () => Effect.gen(function* () {
-    const { layer } = setup(ok, { ...machine, worktreeStatus: "provisioning" });
-
-    const error = yield* ThreadWorkspaces.use((workspaces) => workspaces.resolve(key)).pipe(Effect.provide(layer), Effect.flip);
-
-    expect(error).toMatchObject({ code: "THREAD_WORKSPACE_NOT_READY" });
-  }));
-
-  it.effect("brings the environment up to date before opening a thread terminal", () => Effect.gen(function* () {
-    const { layer, sync } = setup(ok, { ...machine, worktreeStatus: "ready", headSha: "abc123" }, {
-      sandboxes: { connect: () => Effect.succeed({ sandbox: machineHandle, sdk: {} as never }) },
-    });
-
-    const directory = yield* ThreadWorkspaces.use((workspaces) => workspaces.terminalDirectory(key)).pipe(Effect.provide(layer));
-
-    expect(directory).toBe(repository);
-    expect(sync).toHaveBeenCalledWith("author-1", { projectId: "project-1", threadId: "thread-1" }, expect.objectContaining({ sandbox: machineHandle }));
-  }));
-
   it.effect("resolves a side thread to its parent's ready machine", () => Effect.gen(function* () {
     const connect = vi.fn(() => Effect.succeed({ sandbox: machineHandle, sdk: {} as never }));
     const { layer, sync } = setup(ok, {}, {

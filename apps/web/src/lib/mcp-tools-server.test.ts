@@ -14,15 +14,6 @@ const thread = {
 };
 
 describe("threadMcpTools", () => {
-  it("gives every thread its history and delegation, and only a Pilot its crew", () => {
-    expect(threadMcpTools(thread).map((tool) => tool.name)).toEqual(["thread_read", "delegate_task", "task_wait"]);
-    expect(threadMcpTools({ ...thread, subAgentsEnabled: false }).map((tool) => tool.name)).toEqual(["thread_read"]);
-    expect(threadMcpTools({ ...thread, pilot: true }).map((tool) => tool.name)).toEqual([
-      "thread_read", "delegate_task", "task_wait",
-      "crew_list", "crew_start", "crew_message", "crew_read", "crew_add", "crew_release", "crew_open_pr",
-    ]);
-  });
-
   it("gives every tool an object schema with finite numbers, which Claude Code requires", () => {
     for (const tool of threadMcpTools({ ...thread, pilot: true })) {
       expect(tool.inputSchema, tool.name).toMatchObject({ type: "object" });

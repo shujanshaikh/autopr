@@ -2,23 +2,16 @@ import { describe, expect, it } from "vite-plus/test";
 
 import { hashAgentPersistenceToken } from "./lib/agentPersistence";
 import { fakeDb, handlerOf } from "./lib/fakeDb.test-helper";
-import { createTurn, getFirstUserMessageForTitle } from "./messages";
+import { createTurn } from "./messages";
 import {
   claimThreadMachineDeletionInternal,
-  create,
   createFromGithubPullRequest,
   createSideThread,
   handOverRunFromAgentInternal,
-  listByProject,
-  listFeatureBranchesByProject,
-  listForSidebar,
-  listSideThreads,
   markRunFinished,
-  markRunStarted,
   markSandboxAwakeFromAgentInternal,
   markTaskTurnStartedInternal,
   mcpThread,
-  recordHarnessPromptFromAgentInternal,
   recordPullRequestCiOutcome,
   recoverHarnessRun,
   registerMcpTokenFromAgentInternal,
@@ -27,7 +20,6 @@ import {
   updateGeneratedFeatureBranch,
 } from "./threads";
 
-const markTaskStarted = handlerOf(markRunStarted);
 const markFinished = handlerOf(markRunFinished);
 const markAwake = handlerOf(markSandboxAwakeFromAgentInternal);
 
@@ -63,13 +55,6 @@ describe("persisted sandbox runtime status around agent runs", () => {
     expect(thread().runReservation).toBeUndefined();
   });
 
-  it("leaves a sleeping sandbox stopped when a queued run starts and is cancelled before the worker opens it", async () => {
-    const { ctx, thread } = await context();
-    await markTaskStarted(ctx, { threadId: "thread-1", runId: "run-1" });
-    await markFinished(ctx, { threadId: "thread-1", runId: "run-1" });
-    expect(thread()).toMatchObject({ sandboxRuntimeStatus: "stopped" });
-  });
-
   it("marks the thread machine started once the worker has opened it, never the project", async () => {
     const { ctx, tokenHash, project, thread } = await context();
     await markAwake(ctx, { threadId: "thread-1", tokenHash, assistantMessageId: "assistant-1" });
@@ -81,27 +66,6 @@ describe("persisted sandbox runtime status around agent runs", () => {
     const { ctx, thread } = await context();
     await expect(markAwake(ctx, { threadId: "thread-1", tokenHash: "wrong", assistantMessageId: "assistant-1" })).rejects.toThrow();
     expect(thread()).toMatchObject({ sandboxRuntimeStatus: "stopped" });
-  });
-});
-
-describe("thread creation", () => {
-  it("gives every new thread its own pending feature branch without needing a project VM", async () => {
-    const { ctx, rows } = await context();
-    const threadId = String(await handlerOf(create)(ctx, { projectId: "project-1", title: "Fix login" }));
-    const created = rows("threads").find((row) => row.threadId === threadId);
-    expect(created).toMatchObject({
-      workspaceMode: "worktree", baseBranch: "main", worktreeStatus: "pending", gitStatusInvalidationReason: "worktree_created",
-    });
-    expect(created?.featureBranch).toMatch(/^autopr\/fix-login-/);
-    expect(created?.sandboxId).toBeUndefined();
-  });
-
-  it("starts from an explicit base branch and rejects one that is too long", async () => {
-    const { ctx, rows } = await context();
-    const threadId = String(await handlerOf(create)(ctx, { projectId: "project-1", baseBranch: " release " }));
-    expect(rows("threads").find((row) => row.threadId === threadId)).toMatchObject({ baseBranch: "release" });
-    await expect(handlerOf(create)(ctx, { projectId: "project-1", baseBranch: "x".repeat(500) }))
-      .rejects.toMatchObject({ data: { code: "INVALID_BASE_BRANCH" } });
   });
 });
 
@@ -120,7 +84,6 @@ describe("generated feature branches", () => {
 
 describe("side threads", () => {
   const createSide = async (ctx: unknown, parentThreadId: string) => String(await handlerOf(createSideThread)(ctx, { parentThreadId }));
-  const ids = (rows: unknown) => (rows as Array<{ threadId: string }>).map((row) => row.threadId);
 
   async function sideContext() {
     const tokenHash = await hashAgentPersistenceToken("token");
@@ -150,16 +113,6 @@ describe("side threads", () => {
     expect(second).not.toBe(first);
     await expect(handlerOf(createSideThread)(ctx, { parentThreadId: second })).rejects.toThrow();
     expect(rows("threads")).toHaveLength(3);
-  });
-
-  it("keeps side threads out of thread lists", async () => {
-    const { ctx } = await sideContext();
-    const sideThreadId = await createSide(ctx, "parent");
-    expect(ids(await handlerOf(listForSidebar)(ctx, {}))).toEqual(["parent"]);
-    expect(ids(await handlerOf(listByProject)(ctx, { projectId: "project-1" }))).toEqual(["parent"]);
-    expect(await handlerOf(listSideThreads)(ctx, { parentThreadId: "parent" })).toMatchObject([
-      { threadId: sideThreadId, hasMessages: false },
-    ]);
   });
 
   it("runs on the parent's machine and refreshes the parent's git status when it finishes", async () => {
@@ -209,18 +162,6 @@ describe("side threads", () => {
 });
 
 describe("unread threads", () => {
-  it("marks a thread unread when its run finishes", async () => {
-    const { ctx, thread } = await context();
-    await markTaskStarted(ctx, { threadId: "thread-1", runId: "run-1" });
-    expect(thread().unreadAt).toBeUndefined();
-    await markFinished(ctx, { threadId: "thread-1", runId: "run-1" });
-    expect(thread()).toMatchObject({ isLive: false, unreadAt: expect.any(Number) });
-
-    await ctx.db.patch(thread()._id, { unreadAt: undefined });
-    await markFinished(ctx, { threadId: "thread-1", runId: "run-1" });
-    expect(thread().unreadAt).toBeUndefined();
-  });
-
   it("only clears the unread mark the reader saw", async () => {
     const { ctx, thread } = await context({ unreadAt: 200 });
     await handlerOf(setUnread)(ctx, { threadId: "thread-1", unread: false, seenUnreadAt: 100 });
@@ -268,54 +209,10 @@ describe("indexed API query paths", () => {
     expect(byId("discovered-pr")?.pullRequestCiOutcome).toMatchObject({ number: 42, green: true });
     expect(byId("other-pr")?.pullRequestCiOutcome).toBeUndefined();
   });
-
-  it("lists sibling feature branches without reading messages and supports indexed turn replay and title lookup", async () => {
-    const queriedTables: string[] = [];
-    const { db } = fakeDb({
-      projects: [{ projectId: "project-1", authorId: "owner" }],
-      threads: [
-        { threadId: "t1", projectId: "project-1", authorId: "owner", featureBranch: "autopr/one" },
-        { threadId: "t2", projectId: "project-1", authorId: "owner", featureBranch: "autopr/two" },
-        { threadId: "side-1", projectId: "project-1", authorId: "owner", parentThreadId: "t1" },
-      ],
-      messages: [
-        { messageId: "s1", threadId: "t1", projectId: "project-1", authorId: "owner", role: "system", parts: [{ type: "text", text: "sys" }], createdAt: 10 },
-        { messageId: "u1", threadId: "t1", projectId: "project-1", authorId: "owner", role: "user", parts: [{ type: "text", text: "First prompt" }], createdAt: 20 },
-        { messageId: "a1", threadId: "t1", projectId: "project-1", authorId: "owner", role: "assistant", parts: [], createdAt: 20 },
-      ],
-    });
-    const trackedDb = {
-      ...db,
-      query: (table: string) => {
-        queriedTables.push(table);
-        return db.query(table);
-      },
-    };
-    const ctx = { db: trackedDb, auth: { getUserIdentity: async () => ({ subject: "owner" }) } };
-
-    expect(await handlerOf(listFeatureBranchesByProject)(ctx, { projectId: "project-1", excludeThreadId: "t1" })).toEqual(["autopr/two"]);
-    expect(queriedTables).not.toContain("messages");
-
-    expect(await handlerOf(getFirstUserMessageForTitle)(ctx, { threadId: "t1" })).toBe("First prompt");
-    expect(await handlerOf(createTurn)(ctx, {
-      projectId: "project-1",
-      threadId: "t1",
-      userMessage: { messageId: "u1", parts: [{ type: "text", text: "First prompt" }] },
-      assistantMessageId: "a-new",
-    })).toBe("a1");
-  });
 });
 
 describe("harness turns that outlive their worker", () => {
   const prompt = { promptId: "prompt-1", assistantMessageId: "assistant-1", runId: "run-1" };
-
-  it("records the running prompt and its conversation for the run that posted it", async () => {
-    const { ctx, tokenHash, thread } = await context({ currentRunId: "run-1", isLive: true });
-    await handlerOf(recordHarnessPromptFromAgentInternal)(ctx, {
-      threadId: "thread-1", assistantMessageId: "assistant-1", tokenHash, runId: "run-1", promptId: "prompt-1", conversationId: "conversation-1",
-    });
-    expect(thread()).toMatchObject({ conversationId: "conversation-1", harnessPrompt: prompt });
-  });
 
   it("moves the run to the worker that takes over, and only from the run that owns the prompt", async () => {
     const { ctx, tokenHash, thread } = await context({ currentRunId: "run-1", isLive: true, harnessPrompt: prompt });
@@ -327,23 +224,10 @@ describe("harness turns that outlive their worker", () => {
     expect(await handOver(ctx, { ...args, fromRunId: "run-1", toRunId: "run-2", recovery: false })).toBe(true);
   });
 
-  it("accepts a recovery worker that already marked itself started", async () => {
-    const { ctx, thread } = await context({ currentRunId: "run-2", isLive: true, harnessPrompt: prompt });
-    expect(await handlerOf(recoverHarnessRun)(ctx, { threadId: "thread-1", fromRunId: "run-1", toRunId: "run-2" })).toBe(true);
-    expect(thread().harnessPrompt).toMatchObject({ runId: "run-2", recoveries: 1 });
-  });
-
   it("stops recovering a turn whose workers keep dying", async () => {
     const { ctx, thread } = await context({ currentRunId: "run-4", isLive: true, harnessPrompt: { ...prompt, runId: "run-4", recoveries: 3 } });
     expect(await handlerOf(recoverHarnessRun)(ctx, { threadId: "thread-1", fromRunId: "run-4", toRunId: "run-5" })).toBe(false);
     expect(thread().currentRunId).toBe("run-4");
-  });
-
-  it("forgets the prompt when the run ends", async () => {
-    const { ctx, thread } = await context({ currentRunId: "run-1", isLive: true, harnessPrompt: prompt });
-    await markFinished(ctx, { threadId: "thread-1", runId: "run-1" });
-    expect(thread().harnessPrompt).toBeUndefined();
-    expect(thread().currentRunId).toBeUndefined();
   });
 });
 

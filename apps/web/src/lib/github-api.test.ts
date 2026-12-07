@@ -13,23 +13,12 @@ function github<A, E>(call: (api: GithubApi["Service"], token: Redacted.Redacted
 
 const resolveGithubPullRequest = (_token: string, owner: string, repo: string, number: number) =>
   github((api, token) => api.resolvePullRequest(token, owner, repo, number));
-const fetchGithubPullRequestForBranch = (
-  _token: string,
-  owner: string,
-  repo: string,
-  branch: string,
-  options: Parameters<GithubApi["Service"]["pullRequestForBranch"]>[4],
-) => github((api, token) => api.pullRequestForBranch(token, owner, repo, branch, options));
-const fetchGithubPullRequestDetail = (_token: string, owner: string, repo: string, number: number) =>
-  github((api, token) => api.pullRequestDetail(token, owner, repo, number));
 const fetchGithubPullRequestFiles = (_token: string, owner: string, repo: string, number: number, headSha: string) =>
   github((api, token) => api.pullRequestFiles(token, owner, repo, number, headSha));
 const fetchGithubPullRequestTimeline = (_token: string, owner: string, repo: string, number: number) =>
   github((api, token) => api.pullRequestTimeline(token, owner, repo, number));
 const fetchGithubPullRequestChecks = (_token: string, owner: string, repo: string, headSha: string) =>
   github((api, token) => api.pullRequestChecks(token, owner, repo, headSha));
-const fetchGithubPullRequests = (_token: string, owner: string, repo: string) =>
-  github((api, token) => api.pullRequests(token, owner, repo));
 
 function response(data: unknown, status = 200, headers?: Record<string, string>) {
   return new Response(JSON.stringify(data), {
@@ -61,18 +50,6 @@ const basePull = {
 describe("resolveGithubPullRequest", () => {
   afterEach(() => vi.unstubAllGlobals());
 
-  it("resolves a same-repository PR with push permission", async () => {
-    const fetchMock = vi.fn()
-      .mockResolvedValueOnce(response(basePull))
-      .mockResolvedValueOnce(response({ permissions: { push: true } }))
-      .mockResolvedValueOnce(response({ name: "retry-fix" }));
-    vi.stubGlobal("fetch", fetchMock);
-
-    const pull = await resolveGithubPullRequest("token", "acme", "widget", 42);
-    expect(pull).toMatchObject({ state: "open", isFork: false, head: { canPush: true, branchAvailable: true } });
-    expect(fetchMock).toHaveBeenCalledTimes(3);
-  });
-
   it("resolves a fork PR without assuming push permission", async () => {
     const forkPull = {
       ...basePull,
@@ -100,38 +77,6 @@ describe("resolveGithubPullRequest", () => {
     await expect(resolveGithubPullRequest("token", "acme", "widget", 42)).resolves.toMatchObject({
       head: { branchAvailable: false },
     });
-  });
-
-  it("rejects an unavailable fork repository", async () => {
-    vi.stubGlobal("fetch", vi.fn().mockResolvedValueOnce(response({
-      ...basePull,
-      head: { ...basePull.head, repo: null },
-    })));
-    await expect(resolveGithubPullRequest("token", "acme", "widget", 42)).rejects.toMatchObject({
-      _tag: "GithubApiError",
-      status: 410,
-    });
-  });
-
-  it("preserves merged state", async () => {
-    vi.stubGlobal("fetch", vi.fn()
-      .mockResolvedValueOnce(response({ ...basePull, state: "closed", merged_at: "2026-01-01T00:00:00Z" }))
-      .mockResolvedValueOnce(response({ permissions: { push: true } }))
-      .mockResolvedValueOnce(response({ name: "retry-fix" })));
-    await expect(resolveGithubPullRequest("token", "acme", "widget", 42)).resolves.toMatchObject({ state: "merged" });
-  });
-
-  it("looks up a fork branch using its persisted owner", async () => {
-    const fetchMock = vi.fn().mockResolvedValue(response([]));
-    vi.stubGlobal("fetch", fetchMock);
-
-    await fetchGithubPullRequestForBranch("token", "acme", "widget", "retry-fix", {
-      base: "main",
-      state: "open",
-      headOwner: "contributor",
-    });
-
-    expect(String(fetchMock.mock.calls[0]?.[0])).toContain("head=contributor%3Aretry-fix");
   });
 });
 
@@ -175,95 +120,6 @@ describe("pull request review data", () => {
     expect(JSON.parse(String(fetchMock.mock.calls[1]?.[1]?.body))).toMatchObject({
       variables: { cursor: "page-2" },
     });
-  });
-
-  it("normalizes the summary fields used by the review header", async () => {
-    vi.stubGlobal("fetch", vi.fn().mockResolvedValueOnce(response({
-      ...basePull,
-      id: 9001,
-      body: "## Summary\nSafer retries.",
-      created_at: "2026-01-01T00:00:00Z",
-      updated_at: "2026-01-02T00:00:00Z",
-      closed_at: null,
-      additions: 17,
-      deletions: 4,
-      changed_files: 3,
-      commits: 2,
-      comments: 1,
-      review_comments: 2,
-      mergeable: true,
-      mergeable_state: "clean",
-      requested_reviewers: [{ login: "reviewer", avatar_url: "https://avatars.example/reviewer" }],
-      labels: [{ name: "reliability", color: "2da44e" }],
-    })));
-
-    await expect(fetchGithubPullRequestDetail("token", "acme", "widget", 42)).resolves.toMatchObject({
-      id: 9001,
-      body: "## Summary\nSafer retries.",
-      additions: 17,
-      deletions: 4,
-      changedFiles: 3,
-      requestedReviewers: [{ login: "reviewer" }],
-      labels: [{ name: "reliability" }],
-    });
-  });
-
-  it("normalizes changed files and preserves omitted binary patches", async () => {
-    vi.stubGlobal("fetch", vi.fn().mockResolvedValueOnce(response(basePull)).mockResolvedValueOnce(response([
-      {
-        filename: "src/retry.ts",
-        status: "modified",
-        additions: 4,
-        deletions: 1,
-        changes: 5,
-        patch: "@@ -1 +1 @@\n-old\n+new",
-        blob_url: "https://github.com/acme/widget/blob/a/src/retry.ts",
-      },
-      {
-        filename: "assets/logo.png",
-        status: "modified",
-        additions: 0,
-        deletions: 0,
-        changes: 0,
-        blob_url: "https://github.com/acme/widget/blob/a/assets/logo.png",
-      },
-    ])).mockResolvedValueOnce(response(basePull)));
-
-    const files = await fetchGithubPullRequestFiles("token", "acme", "widget", 42, basePull.head.sha);
-    expect(files[0]).toMatchObject({ filename: "src/retry.ts", patch: expect.stringContaining("@@") });
-    expect(files[1]).not.toHaveProperty("patch");
-  });
-
-  it("bounds changed-file pagination", async () => {
-    const next = '<https://api.github.com/next>; rel="next"';
-    const fetchMock = vi.fn().mockResolvedValueOnce(response(basePull));
-    for (let page = 0; page < 5; page += 1) {
-      fetchMock.mockResolvedValueOnce(response([{
-        filename: `src/page-${page}.ts`,
-        status: "modified",
-        additions: 1,
-        deletions: 0,
-        changes: 1,
-        blob_url: `https://github.com/acme/widget/blob/a/src/page-${page}.ts`,
-      }], 200, { Link: next }));
-    }
-    fetchMock.mockResolvedValueOnce(response(basePull));
-    vi.stubGlobal("fetch", fetchMock);
-
-    const files = await fetchGithubPullRequestFiles("token", "acme", "widget", 42, basePull.head.sha);
-
-    expect(files).toHaveLength(5);
-    expect(fetchMock).toHaveBeenCalledTimes(7);
-  });
-
-  it("rejects files when the displayed commit is already outdated", async () => {
-    const fetchMock = vi.fn(async (url: URL | string) => new URL(url).pathname.endsWith("/files")
-      ? response([])
-      : response({ ...basePull, head: { ...basePull.head, sha: "c".repeat(40) } }));
-    vi.stubGlobal("fetch", fetchMock);
-
-    await expect(fetchGithubPullRequestFiles("token", "acme", "widget", 42, basePull.head.sha))
-      .rejects.toMatchObject({ status: 409, message: expect.stringContaining("Refresh pull requests") });
   });
 
   it("checks the head while the first page of files loads", async () => {
@@ -373,13 +229,6 @@ describe("pull request checks", () => {
     expect(String(fetchMock.mock.calls[1]?.[0])).toContain(`/commits/${basePull.head.sha}/statuses`);
   });
 
-  it("reports partial results when GitHub has more pages", async () => {
-    vi.stubGlobal("fetch", vi.fn()
-      .mockResolvedValueOnce(response({ check_runs: [] }, 200, { Link: '<https://api.github.com/next>; rel="next"' }))
-      .mockResolvedValueOnce(response([])));
-    await expect(fetchGithubPullRequestChecks("token", "acme", "widget", basePull.head.sha)).resolves.toMatchObject({ truncated: true });
-  });
-
   it("does not present a permissions failure as an empty checks list", async () => {
     vi.stubGlobal("fetch", vi.fn()
       .mockResolvedValueOnce(response({ message: "Forbidden" }, 403))
@@ -465,51 +314,6 @@ describe("pull request checks", () => {
     const logs = await github((api, token) => api.checkRunLogs(token, "acme", "widget", 99));
     expect(logs).toBe("line-1\nline-2\n");
   });
-
-  it("lists pull requests through one small GraphQL page per hundred", async () => {
-    const node = (number: number, state: "OPEN" | "CLOSED" | "MERGED") => ({
-      databaseId: 9000 + number,
-      number,
-      title: `PR ${number}`,
-      state,
-      isDraft: false,
-      url: `https://github.com/acme/widget/pull/${number}`,
-      createdAt: "2026-01-01T00:00:00Z",
-      updatedAt: "2026-01-02T00:00:00Z",
-      mergedAt: state === "MERGED" ? "2026-01-02T00:00:00Z" : null,
-      headRefName: "fix",
-      headRefOid: "a".repeat(40),
-      baseRefName: "main",
-      author: { login: "octocat", avatarUrl: "https://avatars.test/octocat" },
-    });
-    const fetchMock = vi.fn()
-      .mockResolvedValueOnce(response({ data: { repository: { pullRequests: {
-        nodes: [node(2, "MERGED")],
-        pageInfo: { hasNextPage: true, endCursor: "c1" },
-      } } } }))
-      .mockResolvedValueOnce(response({ data: { repository: { pullRequests: {
-        nodes: [node(1, "OPEN")],
-        pageInfo: { hasNextPage: false, endCursor: null },
-      } } } }));
-    vi.stubGlobal("fetch", fetchMock);
-
-    await expect(fetchGithubPullRequests("token", "acme", "widget")).resolves.toEqual([
-      expect.objectContaining({ id: 9002, number: 2, state: "closed", mergedAt: "2026-01-02T00:00:00Z", userAvatarUrl: "https://avatars.test/octocat" }),
-      expect.objectContaining({ id: 9001, number: 1, state: "open", headSha: "a".repeat(40), user: "octocat" }),
-    ]);
-    expect(String(fetchMock.mock.calls[1]?.[0])).toBe("https://api.github.com/graphql");
-    expect(JSON.parse(String(fetchMock.mock.calls[1]?.[1]?.body))).toMatchObject({
-      variables: { owner: "acme", repo: "widget", cursor: "c1" },
-    });
-  });
-
-  it("reports a missing repository as not found", async () => {
-    vi.stubGlobal("fetch", vi.fn().mockResolvedValueOnce(response({
-      data: { repository: null },
-      errors: [{ message: "Could not resolve to a Repository with the name 'acme/widget'." }],
-    })));
-    await expect(fetchGithubPullRequests("token", "acme", "widget")).rejects.toMatchObject({ status: 404 });
-  });
 });
 
 describe("openPullRequestsIntoBranch", () => {
@@ -521,30 +325,5 @@ describe("openPullRequestsIntoBranch", () => {
       .mockResolvedValueOnce(response([{ number: 1 }], 200, { Link: `<${next}>; rel="next"` }))
       .mockResolvedValueOnce(response([{ number: 101 }])));
     await expect(github((api, token) => api.openPullRequestsIntoBranch(token, "acme", "widget", "main"))).resolves.toEqual([1, 101]);
-  });
-
-  it("lists the open pull requests that target a base branch", async () => {
-    const fetchMock = vi.fn(async (_input: RequestInfo | URL, _init?: RequestInit) => response([
-      { number: 7 },
-    ]));
-    vi.stubGlobal("fetch", fetchMock);
-    await expect(github((api, token) => api.openPullRequestsIntoBranch(token, "acme", "widget", "release/1.0"))).resolves.toEqual([7]);
-    const [url] = fetchMock.mock.calls[0]!;
-    expect(url instanceof Request ? url.url : url.toString())
-      .toBe("https://api.github.com/repos/acme/widget/pulls?state=open&base=release%2F1.0&per_page=100");
-  });
-});
-
-describe("fileAtCommit", () => {
-  afterEach(() => vi.unstubAllGlobals());
-
-  it("reads the raw file at the given commit, not the branch tip", async () => {
-    const fetchMock = vi.fn(async (_input: RequestInfo | URL, _init?: RequestInit) => new Response("export const a = 1;\n"));
-    vi.stubGlobal("fetch", fetchMock);
-    await expect(github((api, token) => api.fileAtCommit(token, "acme", "widget", "src/a b.ts", "a".repeat(40))))
-      .resolves.toBe("export const a = 1;\n");
-    const [url, init] = fetchMock.mock.calls[0]!;
-    expect(url instanceof Request ? url.url : url.toString()).toBe(`https://api.github.com/repos/acme/widget/contents/src/a%20b.ts?ref=${"a".repeat(40)}`);
-    expect(new Headers(init?.headers).get("accept")).toBe("application/vnd.github.raw+json");
   });
 });

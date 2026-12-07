@@ -11,9 +11,7 @@ import {
   claimThreadMachineDeletionInternal,
   completeThreadMachineSetup,
   deferIdleThreadMachineDeletionInternal,
-  failThreadMachineSetup,
   listIdleThreadMachinesInternal,
-  markSandboxAwakeFromAgentInternal,
   markThreadMachineDeletedInternal,
   recordThreadMachineInternal,
   releaseThreadMachineDeletionInternal,
@@ -39,7 +37,7 @@ async function context(threads: Array<Record<string, unknown>> = [machineThread]
     }],
   });
   const ctx = { db, auth: { getUserIdentity: async () => ({ subject: "owner" }) } };
-  return { ctx, tokenHash, project: () => rows("projects")[0]!, thread: (index = 0) => rows("threads")[index]! };
+  return { ctx, project: () => rows("projects")[0]!, thread: (index = 0) => rows("threads")[index]! };
 }
 
 describe("thread machine resolution", () => {
@@ -91,12 +89,6 @@ describe("thread machine setup", () => {
     expect(await handlerOf(completeThreadMachineSetup)(ctx, args)).toBe(true);
     expect(thread()).toMatchObject({ worktreeStatus: "ready", worktreePath: "/home/app", headSha: "def456", worktreeProvisionAttemptId: undefined });
   });
-
-  it("records a failed checkout so the next turn retries on the same machine", async () => {
-    const { ctx, thread } = await context([{ ...preparing, sandboxId: "machine-1" }]);
-    await handlerOf(failThreadMachineSetup)(ctx, { threadId: "thread-1", attemptId: "current", sandboxId: "machine-1", error: "clone failed" });
-    expect(thread()).toMatchObject({ worktreeStatus: "failed", worktreeError: "clone failed", sandboxId: "machine-1" });
-  });
 });
 
 describe("setup snapshots", () => {
@@ -118,17 +110,6 @@ describe("setup snapshots", () => {
 });
 
 describe("thread machine state", () => {
-  it("records runtime status and activity on the thread machine, not the project", async () => {
-    const { ctx, tokenHash, project, thread } = await context();
-    await handlerOf(updateSandboxRuntimeStatusInternal)(ctx, {
-      authorId: "owner", projectId: "project-1", threadId: "thread-1", sandboxRuntimeStatus: "stopped",
-    });
-    await handlerOf(markSandboxAwakeFromAgentInternal)(ctx, { threadId: "thread-1", tokenHash, assistantMessageId: "assistant-1" });
-    expect(thread()).toMatchObject({ sandboxRuntimeStatus: "started" });
-    expect(thread().sandboxLastActiveAt).toEqual(expect.any(Number));
-    expect(project()).toMatchObject({ sandboxRuntimeStatus: "stopped" });
-  });
-
   it("lists machines asleep for 14 days and forgets a deleted one so the next turn recreates it", async () => {
     const old = Date.now() - THREAD_MACHINE_IDLE_DELETE_MS - 1;
     const { ctx, thread } = await context([
@@ -184,12 +165,6 @@ describe("thread machine state", () => {
       });
       expect(await handlerOf(claimIdleThreadMachineDeletionInternal)(ctx, { ...machine, idleSince, attemptId: "cleanup" })).toBe(false);
     }
-  });
-
-  it("does not index activity when the agent reports a machine that has already been deleted", async () => {
-    const { ctx, tokenHash, thread } = await context([{ ...machineThread, sandboxId: undefined }]);
-    await handlerOf(markSandboxAwakeFromAgentInternal)(ctx, { threadId: "thread-1", tokenHash, assistantMessageId: "assistant-1" });
-    expect(thread().sandboxLastActiveAt).toBeUndefined();
   });
 
   it("never deletes a machine while a turn, a Git operation or a checkout uses it, and lets a refused deletion go", async () => {

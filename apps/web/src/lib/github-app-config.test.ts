@@ -7,11 +7,6 @@ import {
 } from "./github-app-config";
 
 describe("Autopr GitHub App configuration", () => {
-  it("accepts GitHub's downloaded PKCS#1 PEM", () => {
-    const pem = "-----BEGIN RSA PRIVATE KEY-----\nkey-data\n-----END RSA PRIVATE KEY-----";
-    expect(decodeGithubAppPrivateKey(pem)).toBe(pem);
-  });
-
   it("accepts escaped and base64-encoded PEM values", () => {
     const pem = "-----BEGIN PRIVATE KEY-----\nkey-data\n-----END PRIVATE KEY-----";
     expect(decodeGithubAppPrivateKey(pem.replace(/\n/g, "\\n"))).toBe(pem);

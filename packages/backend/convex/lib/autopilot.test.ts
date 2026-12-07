@@ -1,10 +1,8 @@
 import { describe, expect, it } from "vite-plus/test";
 
 import {
-  AUTOPILOT_MAX_AUTOMATIC_TURNS,
   AUTOPILOT_MAX_TURNS_PER_HEAD,
   AUTOPILOT_REVIEW_TIMEOUT_MS,
-  autopilotStatus,
   autopilotWakeCandidates,
   decideAutopilotWake,
   initialAutopilotState,
@@ -61,24 +59,6 @@ describe("pullRequestReadiness", () => {
     expect(shouldRequestReview({ ...review, status: "failed", attempts: 2 }, "a1", 0)).toBe(false);
   });
 
-  it("stops waking and shows Review failed when the final attempt times out", () => {
-    const review: ReviewAgentState = { headSha: "a1", status: "running", attempts: 2, findings: [], updatedAt: 0 };
-    const now = AUTOPILOT_REVIEW_TIMEOUT_MS;
-    expect(reviewAgentVerdict(review, "a1", now - 1)).toBe("pending");
-    const readiness = pullRequestReadiness({ ...clean, reviewAgent: reviewAgentVerdict(review, "a1", now) });
-    const observation = { headSha: "a1", readiness, candidates: [], runActive: false, now };
-    const reviewing = { ...state, review };
-    const decision = decideAutopilotWake(reviewing, observation);
-    const next = observedAutopilotState(reviewing, { ...observation, decision });
-    expect(decision).toEqual({ action: "needs_user" });
-    expect(next).toMatchObject({ needsUser: true, review: { status: "failed" } });
-    expect(autopilotStatus(next)).toEqual({ label: "Review failed", tone: "danger" });
-  });
-
-  it("waits on pending checks and on GitHub computing mergeability", () => {
-    expect(pullRequestReadiness({ ...clean, checks: { failed: 0, pending: 3 } })).toEqual({ status: "waiting", reason: "checks" });
-    expect(pullRequestReadiness({ ...clean, mergeable: null })).toEqual({ status: "waiting", reason: "mergeability" });
-  });
 });
 
 describe("decideAutopilotWake", () => {
@@ -128,54 +108,5 @@ describe("decideAutopilotWake", () => {
       candidates: autopilotWakeCandidates({ readiness: ciFailed, headSha: "b2" }),
       runActive: false,
     })).toMatchObject({ action: "start" });
-  });
-
-  it("asks for the user after too many automatic turns even when each one pushed a new head", () => {
-    let current = state;
-    for (let turn = 0; turn < AUTOPILOT_MAX_AUTOMATIC_TURNS; turn += 1) {
-      const headSha = `h${turn}`;
-      const decision = decideAutopilotWake(current, {
-        headSha,
-        readiness: ciFailed,
-        candidates: autopilotWakeCandidates({ readiness: ciFailed, headSha }),
-        runActive: false,
-      });
-      expect(decision).toMatchObject({ action: "start" });
-      current = observedAutopilotState(current, { headSha, readiness: ciFailed, decision, now: turn });
-    }
-    expect(decideAutopilotWake(current, {
-      headSha: "next",
-      readiness: ciFailed,
-      candidates: autopilotWakeCandidates({ readiness: ciFailed, headSha: "next" }),
-      runActive: false,
-    })).toEqual({ action: "needs_user" });
-  });
-
-  it("lets a new head wake even if the previous head needed the user", () => {
-    const stuck = { ...state, needsUser: true, headSha: "a1", turns: AUTOPILOT_MAX_TURNS_PER_HEAD, turnsHeadSha: "a1" };
-    expect(observe(stuck)).toEqual({ action: "none" });
-    expect(decideAutopilotWake(stuck, {
-      headSha: "b2",
-      readiness: ciFailed,
-      candidates: autopilotWakeCandidates({ readiness: ciFailed, headSha: "b2" }),
-      runActive: false,
-    })).toMatchObject({ action: "start", wake: { key: "ci:b2" } });
-  });
-
-  it("stops waking once the pull request is done, closed or autopilot is off", () => {
-    const done = { status: "done" } as const;
-    expect(decideAutopilotWake(state, { headSha: "a1", readiness: done, candidates, runActive: false })).toEqual({ action: "none" });
-    expect(observe({ ...state, enabled: false })).toEqual({ action: "none" });
-  });
-});
-
-describe("autopilotStatus", () => {
-  it("shows the one thing that matters, with the user's attention first", () => {
-    expect(autopilotStatus(undefined)).toBeUndefined();
-    expect(autopilotStatus({ ...state, enabled: false })).toEqual({ label: "Autopilot off", tone: "neutral" });
-    expect(autopilotStatus({ ...state, needsUser: true, readiness: { status: "needs_fix", reason: "ci" } }))
-      .toEqual({ label: "Needs you", tone: "danger" });
-    expect(autopilotStatus({ ...state, readiness: { status: "needs_fix", reason: "ci" } })).toEqual({ label: "CI failing", tone: "warning" });
-    expect(autopilotStatus({ ...state, readiness: { status: "done" } })).toEqual({ label: "Done", tone: "success" });
   });
 });

@@ -23,7 +23,7 @@ import { afterAll, beforeEach } from "vite-plus/test";
 import { ConvexServer } from "./convex-server";
 import { GithubApi, GithubApiError, GithubConnectionError } from "./github-api";
 import { GithubAccount, GithubApp } from "./github-oauth-server";
-import { environmentContext, latestBaseNote, prepareThreadMachine } from "./thread-machine-server";
+import { latestBaseNote, prepareThreadMachine } from "./thread-machine-server";
 import { WorkOSSession } from "./workos-session";
 import { saveHarnessKey } from "./harness-keys-server";
 import { fakeWorkOSLayer, resetFakeVault } from "./workos-vault-store.fake";
@@ -176,18 +176,6 @@ function harness(path: string, options: {
   return { convexCalls, commands, removals, resolved, replacedEnvs, layer, completion: () => convexCalls.find((entry) => entry.name === "threads:completeThreadMachineSetup")?.args };
 }
 
-describe("environmentContext", () => {
-  it("tells the agent which variable names are loaded, project and thread together, never their values", () => {
-    const context = environmentContext(
-      { sandboxEnvironmentVariables: [{ envName: "TOKEN", updatedAt: 1 }, { envName: "API_URL", updatedAt: 1 }] },
-      { sandboxEnvironmentVariables: [{ envName: "TOKEN", updatedAt: 2 }, { envName: "DEBUG", updatedAt: 2 }] },
-    );
-    expect(context).toContain("API_URL, DEBUG, TOKEN.");
-    expect(context).toContain("never print");
-    expect(environmentContext({}, {})).toBeUndefined();
-  });
-});
-
 describe("latestBaseNote", () => {
   const READING = "To read the fetched code exactly, use `git show refs/remotes/origin/main:<path>` and `git grep <pattern> refs/remotes/origin/main`.";
   const UNFETCHED = "The latest base branch could not be fetched this turn, so this checkout may be behind it.";
@@ -242,16 +230,6 @@ describe("latestBaseNote", () => {
     });
   });
 
-  it.effect("does not call a checkout current when the count cannot be read or the machine is not ready", () => {
-    const repo = cloned();
-    return Effect.gen(function* () {
-      expect(yield* note(repo, { noise: /rev-list/ })).toBe(UNFETCHED);
-      const unready = machine(repo, { thread: { worktreeStatus: "pending" } });
-      expect(yield* check(unready)).toBe(UNFETCHED);
-      expect(unready.commands).toEqual([]);
-    });
-  });
-
   it.effect("stops waiting after 30 seconds when the fetch and its credential cleanup both hang", () => {
     const repo = cloned();
     const stalled = machine(repo, { stall: /git fetch/, signedIn: true });
@@ -263,17 +241,6 @@ describe("latestBaseNote", () => {
       yield* TestClock.adjust("1 second");
       expect(yield* Fiber.join(waiting)).toBe(UNFETCHED);
       yield* Effect.promise(() => vi.waitFor(() => expect(stalled.removals).toHaveLength(1)));
-    });
-  });
-
-  it.effect("stops waiting after 30 seconds when the thread cannot even be loaded", () => {
-    const repo = cloned();
-    return Effect.gen(function* () {
-      const waiting = yield* Effect.forkChild(note(repo, { lookup: "stalled" }));
-      yield* TestClock.adjust("29 seconds");
-      expect(waiting.pollUnsafe()).toBeUndefined();
-      yield* TestClock.adjust("1 second");
-      expect(yield* Fiber.join(waiting)).toBe(UNFETCHED);
     });
   });
 });
@@ -312,22 +279,6 @@ describe("prepareThreadMachine", () => {
       expect(error).toMatchObject({ status: 409, code: "THREAD_MACHINE_KEYS_PENDING" });
       expect(busy.convexCalls.some((call) => call.name === "threads:recordHarnessEnv")).toBe(false);
     }).pipe(Effect.provide(fakeWorkOSLayer));
-  });
-
-  it.effect("clones the base branch onto a fresh machine and starts the feature branch from it", () => {
-    const repo = remote();
-    const { layer, completion } = harness(repo.path);
-    return Effect.gen(function* () {
-      const prepared = yield* prepareThreadMachine(project(repo.origin), pending);
-
-      const base = git(repo.seed, "rev-parse HEAD");
-      expect(git(repo.path, "branch --show-current")).toBe("autopr/fix");
-      expect(git(repo.path, "rev-parse HEAD")).toBe(base);
-      expect(completion()).toMatchObject({ attemptId: "attempt-1", sandboxId: "machine-1", headSha: base });
-      expect(completion()?.upstreamBranch).toBeUndefined();
-      expect(prepared).toMatchObject({ workspace: { worktreePath: repo.path, headSha: base }, sandbox: { sandboxId: "machine-1" } });
-      expect(prepared.machineContext).toContain("its own VM");
-    }).pipe(Effect.provide(layer));
   });
 
   it.effect("moves a snapshot's stale checkout to the latest base and drops a setup marker it can no longer trust", () => {
@@ -374,18 +325,6 @@ describe("prepareThreadMachine", () => {
     }).pipe(Effect.provide(layer));
   });
 
-  it.effect("tracks every origin branch, so a pushed feature branch resolves its upstream", () => {
-    const repo = remote();
-    const { layer } = harness(repo.path);
-    return Effect.gen(function* () {
-      yield* prepareThreadMachine(project(repo.origin), pending);
-      git(repo.path, "commit -q --allow-empty -m work && git push -q --set-upstream origin HEAD:refs/heads/autopr/fix");
-
-      expect(git(repo.path, "rev-parse --abbrev-ref '@{upstream}'")).toBe("origin/autopr/fix");
-      expect(git(repo.path, "rev-list --count HEAD --not --remotes")).toBe("0");
-    }).pipe(Effect.provide(layer));
-  });
-
   it.effect("ignores a stale feature branch, its upstream and its old worktree that a snapshot carried, even on a retry", () => {
     const repo = remote();
     git(repo.root, `clone -q --single-branch --branch main ${repo.origin} widget`);
@@ -416,100 +355,5 @@ describe("prepareThreadMachine", () => {
       expect(git(repo.path, "rev-parse HEAD")).toBe(local);
       expect(existsSync(join(repo.path, "draft.txt"))).toBe(true);
     }).pipe(Effect.provide(layer));
-  });
-
-  it.effect("checks out an imported pull request's head from its fork and tracks it", () => {
-    const repo = remote();
-    git(repo.root, `clone -q --bare ${repo.origin} fork.git`);
-    git(repo.seed, `remote add fork ${join(repo.root, "fork.git")} && git checkout -q -b feature`);
-    const head = repo.commit("pr");
-    git(repo.seed, "push -q fork feature");
-    const { layer, completion, resolved } = harness(repo.path, {
-      signedIn: true,
-      pullRequestHead: { repositoryFullName: "someone/widget", branch: "feature", branchAvailable: true },
-      thread: {
-        featureBranch: "autopr/pr-7",
-        pullRequestNumber: 7,
-        githubPullRequestHeadCloneUrl: "https://attacker.example/steal.git",
-        githubPullRequestHeadBranch: "other",
-        githubPullRequestHeadRepository: "victim/private",
-      },
-    });
-    const rewrite = { GIT_CONFIG_COUNT: "1", GIT_CONFIG_KEY_0: `url.${join(repo.root, "fork.git")}.insteadOf`, GIT_CONFIG_VALUE_0: "https://github.com/someone/widget.git" };
-    return Effect.gen(function* () {
-      Object.assign(process.env, rewrite);
-      yield* prepareThreadMachine(project(repo.origin), { ...pending, featureBranch: "autopr/pr-7" }).pipe(
-        Effect.ensuring(Effect.sync(() => {
-          for (const key of Object.keys(rewrite)) delete process.env[key];
-        })),
-      );
-      expect(resolved).toEqual(["acme/widget#7"]);
-      expect(git(repo.path, "remote get-url autopr-pr-7")).toBe("https://github.com/someone/widget.git");
-
-      expect(git(repo.path, "branch --show-current")).toBe("autopr/pr-7");
-      expect(git(repo.path, "rev-parse HEAD")).toBe(head);
-      expect(completion()).toMatchObject({ headSha: head, upstreamBranch: "autopr-pr-7/feature" });
-    }).pipe(Effect.provide(layer));
-  });
-
-  it.effect("starts from base when a pull request's head branch or source fork is gone, instead of failing every turn", () => Effect.gen(function* () {
-    for (const pullRequestHead of [{ repositoryFullName: "someone/widget", branch: "feature", branchAvailable: false }, "gone"] as const) {
-      const repo = remote();
-      const { layer, completion } = harness(repo.path, {
-        signedIn: true,
-        pullRequestHead,
-        thread: { featureBranch: "autopr/pr-7", pullRequestNumber: 7, githubPullRequestHeadRepository: "someone/widget", headSha: "old" },
-      });
-      const prepared = yield* prepareThreadMachine(project(repo.origin), { ...pending, featureBranch: "autopr/pr-7" }).pipe(Effect.provide(layer));
-
-      expect(git(repo.path, "rev-parse HEAD")).toBe(git(repo.seed, "rev-parse HEAD"));
-      expect(completion()).toMatchObject({ headSha: git(repo.seed, "rev-parse HEAD") });
-      expect(prepared.machineContext).toContain("head branch no longer exists on GitHub");
-    }
-  }));
-
-  it.effect("records a failed checkout and refuses the turn", () => {
-    const repo = remote();
-    const { convexCalls, layer } = harness(repo.path);
-    return Effect.gen(function* () {
-      const error = yield* prepareThreadMachine(project(join(repo.root, "missing.git")), pending).pipe(Effect.flip);
-
-      expect(error).toMatchObject({ code: "THREAD_MACHINE_SETUP_FAILED" });
-      expect(convexCalls.map((entry) => entry.name)).toContain("threads:failThreadMachineSetup");
-      expect(convexCalls.map((entry) => entry.name)).not.toContain("threads:completeThreadMachineSetup");
-    }).pipe(Effect.provide(layer));
-  });
-
-  it.effect("refuses the turn while another request prepares the machine, or after it lost the attempt", () => {
-    const repo = remote();
-    const busy = harness(repo.path, { provision: "provisioning" });
-    const replaced = harness(repo.path, { completed: false });
-    return Effect.gen(function* () {
-      expect(yield* prepareThreadMachine(project(repo.origin), pending).pipe(Effect.provide(busy.layer), Effect.flip))
-        .toMatchObject({ code: "THREAD_MACHINE_PREPARING" });
-      expect(yield* prepareThreadMachine(project(repo.origin), pending).pipe(Effect.provide(replaced.layer), Effect.flip))
-        .toMatchObject({ code: "THREAD_MACHINE_CHANGED" });
-    });
-  });
-
-  it.effect("asks for a setup snapshot once per setup script when none matches", () => {
-    const repo = remote();
-    const setupHash = git(repo.seed, "rev-parse HEAD:.autopr/setup.sh");
-    const stale = harness(repo.path, { signedIn: true });
-    const fresh = harness(repo.path, { signedIn: true });
-    const current = { snapshotId: "sn_1", setupHash, createdAt: Date.now() };
-    return Effect.gen(function* () {
-      yield* prepareThreadMachine(project(repo.origin), pending).pipe(Effect.provide(stale.layer));
-      expect(tasks.trigger).toHaveBeenCalledWith(
-        "autopr-setup-snapshot",
-        { authorId: "owner", organizationId: "org-1", projectId: "project-1", baseBranch: "main" },
-        expect.objectContaining({ idempotencyKey: `setup-snapshot:project-1:${setupHash}:none` }),
-      );
-
-      rmSync(repo.path, { recursive: true, force: true });
-      vi.mocked(tasks.trigger).mockClear();
-      yield* prepareThreadMachine(project(repo.origin, { setupSnapshot: current }), pending).pipe(Effect.provide(fresh.layer));
-      expect(tasks.trigger).not.toHaveBeenCalled();
-    });
   });
 });

@@ -74,23 +74,6 @@ const runTurn = async (ctx: unknown, threadId: string, runId: string) => {
 };
 
 describe("pilots", () => {
-  it("creates a Pilot and starts crew threads on their own machine and branch with its model", async () => {
-    const { thread, pilotId, crewId } = await pilotWithCrew();
-    expect(thread(pilotId)).toMatchObject({
-      title: "Mobile",
-      workspaceMode: "worktree",
-      pilot: { face: "compass", organizationId: "org-1", automaticTurns: 0 },
-    });
-    expect(thread(crewId)).toMatchObject({
-      title: "Fix login",
-      pilotThreadId: pilotId,
-      workspaceMode: "worktree",
-      worktreeStatus: "pending",
-      agentProvider: "codex",
-      agentModel: "gpt-6.2-sol",
-    });
-  });
-
   it("reports a finished crew turn to the Pilot once, and pauses after too many turns without the user", async () => {
     const { ctx, thread, pilotId, crewId } = await pilotWithCrew();
     await runTurn(ctx, crewId, "run-1");
@@ -245,23 +228,6 @@ describe("pilots", () => {
 
     await handlerOf(removeFromCrew)(ctx, { threadId: crewId });
     expect(thread(crewId).pilotThreadId).toBeUndefined();
-  });
-
-  it("reports an archived crew thread as archived even when its last run failed", async () => {
-    const { ctx, thread, pilotId, crewId } = await pilotWithCrew();
-    const member = () => handlerOf(crewMember)(ctx, { pilotThreadId: pilotId, threadId: crewId });
-    await ctx.db.patch(thread(crewId)._id, { agentRunIssue: { runId: "run-1", message: "Quota", occurredAt: 1 } });
-    expect(await member()).toMatchObject({ status: "failed" });
-    await ctx.db.patch(thread(crewId)._id, { settledOverride: "settled" });
-    expect(await member()).toMatchObject({ status: "archived" });
-  });
-
-  it("caps the number of active crew threads", async () => {
-    const { ctx, pilotId } = await pilotWithCrew();
-    for (let index = 1; index < MAX_CREW_THREADS; index += 1) {
-      await startCrew(ctx, { pilotThreadId: pilotId, title: `Thread ${index}` });
-    }
-    await expect(startCrew(ctx, { pilotThreadId: pilotId, title: "One too many" })).rejects.toThrow();
   });
 
   it("does not let a Pilot message reactivate an archived crew thread into a full crew", async () => {

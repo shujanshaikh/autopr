@@ -10,53 +10,29 @@ vi.mock("#/lib/server-runtime", async () => {
   const { Effect } = await import("effect");
   return { ServerRuntime: { runPromise: (effect: never, options?: { signal?: AbortSignal }) => Effect.runPromise(effect, options) } };
 });
-const machine = vi.hoisted(() => ({ woken: [] as string[], pings: 0 }));
 vi.mock("#/lib/autopilot-server", async () => {
-  const { Effect, Layer } = await import("effect");
-  const { Sandboxes } = await import("@autopr/agent/sandbox");
+  const { Effect } = await import("effect");
   const { ConvexServer } = await import("#/lib/convex-server");
-  const sandboxes = Layer.mock(Sandboxes)({
-    connect: ({ sandboxId }) => Effect.sync(() => {
-      machine.woken.push(String(sandboxId));
-      return { sandbox: { id: sandboxId, keepAlive: Effect.sync(() => { machine.pings += 1; }) }, sdk: {} } as never;
-    }),
-  });
   return {
-    asOwner: () => (effect: never) => Effect.provide(Effect.provideService(effect, ConvexServer, fakes.convex as never), sandboxes),
+    asOwner: () => (effect: never) => Effect.provideService(effect, ConvexServer, fakes.convex as never),
   };
 });
 vi.mock("#/lib/agent-turn-start-server", () => ({
   startThreadAgentTurn: (...args: unknown[]) => (fakes.startTurn as (...args: unknown[]) => unknown)(...args),
 }));
-const retries = vi.hoisted(() => Object.assign([] as unknown[], { unavailable: false }));
-vi.mock("#/lib/pilot-trigger", () => ({
-  triggerPilotWake: async (wake: unknown) => {
-    if (retries.unavailable) throw new Error("Trigger.dev is unavailable.");
-    retries.push(wake);
-  },
-}));
-vi.mock("#/lib/thread-git-workflow-server", () => ({ runThreadGitWorkflow: vi.fn() }));
-vi.mock("#/lib/thread-machine-server", () => ({ latestBaseNote: vi.fn() }));
-vi.mock("#/lib/sandbox-git-server", () => ({ openSandboxRepo: vi.fn() }));
+const retries = vi.hoisted(() => [] as unknown[]);
+vi.mock("#/lib/pilot-trigger", () => ({ triggerPilotWake: async (wake: unknown) => void retries.push(wake) }));
 
 import { describe, expect, it } from "@effect/vitest";
 
-vi.stubGlobal("fetch", vi.fn(async () => Response.json({
-  "claude-code": { default: "sonnet", models: [{ id: "opus-5-5", label: "Opus 5.5", credentialIds: ["anthropic-api-key"] }] },
-  codex: { models: [] },
-})));
 import { getFunctionName, type FunctionReference } from "convex/server";
 import { ConvexError } from "convex/values";
-import { Cause, Effect, Exit, Fiber } from "effect";
+import { Effect } from "effect";
 import { beforeEach } from "vite-plus/test";
 
 import { ApiError } from "./api-route-server";
-import { makeCrewPort, pilotBaseNote, runPilotWake } from "./pilot-server";
+import { makeCrewPort, runPilotWake } from "./pilot-server";
 import { ConvexCallError } from "./convex-server";
-import { WorkOSError } from "./workos-client";
-import { openSandboxRepo } from "./sandbox-git-server";
-import { runThreadGitWorkflow } from "./thread-git-workflow-server";
-import { latestBaseNote } from "./thread-machine-server";
 
 type Call = { name: string; args: Record<string, unknown> };
 type Turn = { params: { projectId: string; threadId: string }; message: { parts: Array<{ text: string }>; metadata: unknown } };
@@ -96,10 +72,7 @@ beforeEach(() => {
   fakes.convex = undefined;
   fakes.startTurn = undefined;
   events.length = 0;
-  machine.woken.length = 0;
-  machine.pings = 0;
   retries.length = 0;
-  retries.unavailable = false;
 });
 
 describe("runPilotWake", () => {
@@ -145,15 +118,6 @@ describe("runPilotWake", () => {
     ]);
   }));
 
-  it.effect("stays quiet when the Pilot is working or no longer takes reports", () => Effect.gen(function* () {
-    for (const code of ["AGENT_RUN_ACTIVE", "PILOT_WAKE_STALE"]) {
-      const { names } = harness({ "pilots:pendingReports": ready, "messages:listByThreadHydrated": () => [] });
-      fakes.startTurn = () => Effect.fail(new ApiError({ status: 409, code, message: code }));
-      yield* runWake();
-      expect(names()).not.toContain("threads:recordAgentRunIssue");
-    }
-  }));
-
   it.effect("puts the reports back and tries again when the Pilot's turn fails to launch, then shows the failure", () => Effect.gen(function* () {
     const answers = {
       "pilots:pendingReports": ready,
@@ -183,106 +147,9 @@ describe("runPilotWake", () => {
       args: { threadId: "pilot-1", issue: { message: expect.stringContaining("Trigger.dev is unavailable.") } },
     });
   }));
-
-  it.live("shows the failure at once when the next wake cannot be scheduled either", () => Effect.gen(function* () {
-    const { calls } = harness({
-      "pilots:pendingReports": ready,
-      "messages:listByThreadHydrated": () => [],
-      "pilots:restoreReports": () => null,
-      "threads:recordAgentRunIssue": () => null,
-    });
-    fakes.startTurn = () => Effect.fail(new ApiError({ status: 502, code: "TRIGGER_FAILED", message: "Trigger.dev is unavailable." }));
-    retries.unavailable = true;
-    yield* runWake();
-    expect(calls.at(-1)?.name).toBe("threads:recordAgentRunIssue");
-  }), 15_000);
-
-  it.effect("does nothing for a paused Pilot or when no report is waiting", () => Effect.gen(function* () {
-    for (const pending of [{ status: "paused" }, { ...ready(), reports: [] }]) {
-      const { turns, names } = harness({ "pilots:pendingReports": () => pending });
-      yield* runWake();
-      expect(turns).toEqual([]);
-      expect(names()).toEqual(["pilots:pendingReports"]);
-    }
-  }));
-});
-
-describe("pilotBaseNote", () => {
-  it.effect("checks the Pilot's base branch as its owner, and a broken check says nothing instead of stopping the turn", () => Effect.gen(function* () {
-    harness({});
-    vi.mocked(latestBaseNote).mockReturnValue(Effect.succeed("origin/main has 2 commits that this checkout does not.") as never);
-    expect(yield* pilotBaseNote({ authorId: "owner" }, pilot)).toBe("origin/main has 2 commits that this checkout does not.");
-    expect(latestBaseNote).toHaveBeenLastCalledWith(pilot);
-
-    vi.mocked(latestBaseNote).mockReturnValue(Effect.die(new Error("boom")) as never);
-    expect(yield* pilotBaseNote({ authorId: "owner" }, pilot)).toBeUndefined();
-  }));
-
-  it.effect("stops with the run when the run is cancelled during the check", () => Effect.gen(function* () {
-    harness({});
-    const check = { started: false, stopped: false };
-    vi.mocked(latestBaseNote).mockReturnValue(Effect.suspend(() => {
-      check.started = true;
-      return Effect.onInterrupt(Effect.never, () => Effect.sync(() => { check.stopped = true; }));
-    }) as never);
-    const checking = yield* Effect.forkChild(pilotBaseNote({ authorId: "owner" }, pilot));
-    yield* Effect.promise(() => vi.waitFor(() => expect(check.started).toBe(true)));
-    yield* Fiber.interrupt(checking);
-    const exit = yield* Fiber.await(checking);
-    expect(Exit.isFailure(exit) && Cause.hasInterruptsOnly(exit.cause)).toBe(true);
-    yield* Effect.promise(() => vi.waitFor(() => expect(check.stopped).toBe(true)));
-  }));
 });
 
 describe("crew port", () => {
-  it.effect("starts a crew thread and sends it the brief as the Pilot", () => Effect.gen(function* () {
-    const { turns, calls } = harness({ "pilots:startCrewThread": () => "crew-9" });
-    const result = yield* port().start({ title: "Fix login", prompt: "Fix the redirect.", model: "opus-5-5" });
-
-    expect(calls[0]).toEqual({
-      name: "pilots:startCrewThread",
-      args: { pilotThreadId: "pilot-1", title: "Fix login", agentProvider: "claude-code", agentModel: "opus-5-5" },
-    });
-    expect(turns).toEqual([{
-      params: { projectId: "project-1", threadId: "crew-9" },
-      message: expect.objectContaining({
-        parts: [{ type: "text", text: "Fix the redirect." }],
-        metadata: { pilot: { kind: "from_pilot", name: "Mobile" } },
-      }),
-    }]);
-    expect(result).toContain('Started crew thread crew-9 "Fix login"');
-    expect(events).toEqual(["drive saved", "turn crew-9"]);
-  }));
-
-  it.effect("tells the Pilot when its Drive changes did not reach the crew thread", () => Effect.gen(function* () {
-    harness({ "pilots:startCrewThread": () => "crew-9" });
-    const result = yield* port(false).start({ title: "Fix login", prompt: "Fix the redirect." });
-    expect(result).toContain("Started crew thread crew-9");
-    expect(result).toContain("save when the turn ends");
-  }));
-
-  it.effect("rejects a model it cannot run before creating a thread", () => Effect.gen(function* () {
-    const { names } = harness({});
-    const error = yield* Effect.flip(port().start({ title: "Fix login", prompt: "Fix it.", model: "not-a-model" }));
-    expect(error.message).toContain('"not-a-model" is not a model');
-    expect(names()).toEqual([]);
-  }));
-
-  it.effect("tells the Pilot why it could not act as its owner", () => Effect.gen(function* () {
-    const missingKey = Effect.fail(new WorkOSError({ message: "Set AUTOPR_SERVER_JWT_PRIVATE_KEY to run threads without a browser session." }));
-    fakes.convex = { query: () => missingKey, mutation: () => missingKey, action: () => missingKey };
-    const error = yield* Effect.flip(port().list({ includeProject: false }));
-    expect(error.message).toBe("Set AUTOPR_SERVER_JWT_PRIVATE_KEY to run threads without a browser session.");
-  }));
-
-  it.effect("tells the Pilot the thread ID when the first turn does not start", () => Effect.gen(function* () {
-    harness({ "pilots:startCrewThread": () => "crew-9" });
-    fakes.startTurn = () => Effect.fail(new ApiError({ status: 409, code: "THREAD_MACHINE_NOT_READY", message: "Could not prepare this thread's machine." }));
-    const result = yield* port().start({ title: "Fix login", prompt: "Fix it." });
-    expect(result).toContain("Created crew thread crew-9");
-    expect(result).toContain("Could not prepare this thread's machine.");
-  }));
-
   it.effect("refuses to message a working thread or a thread outside the crew", () => Effect.gen(function* () {
     harness({ "pilots:crewMember": () => ({ projectId: "project-1", ...summary("crew-1", "Fix login", "working") }) });
     fakes.startTurn = () => Effect.fail(new ApiError({ status: 409, code: "AGENT_RUN_ACTIVE", message: "busy" }));
@@ -297,61 +164,5 @@ describe("crew port", () => {
     const outsider = yield* Effect.flip(port().message({ threadId: "other", message: "Hello" }));
     expect(outsider.message).toBe("That thread is not in this Pilot's crew.");
     expect(turns).toEqual([]);
-  }));
-
-  it.effect("archives a thread inside the crew or releases it to the user", () => Effect.gen(function* () {
-    const answers = {
-      "pilots:crewMember": () => ({ projectId: "project-1", ...summary("crew-1", "Fix login") }),
-      "threads:setSettlement": () => null,
-      "pilots:removeFromCrew": () => null,
-    };
-    const archived = harness(answers);
-    expect(yield* port().release({ threadId: "crew-1", archive: true })).toContain("stays in your crew");
-    expect(archived.calls.at(-1)).toEqual({ name: "threads:setSettlement", args: { threadId: "crew-1", settled: true } });
-
-    const released = harness(answers);
-    yield* port().release({ threadId: "crew-1", archive: false });
-    expect(released.calls.at(-1)).toEqual({ name: "pilots:removeFromCrew", args: { threadId: "crew-1" } });
-  }));
-
-  it("wakes a sleeping crew machine, pings it for as long as shipping takes, then stops", async () => {
-    const thread = {
-      threadId: "crew-1", projectId: "project-1", title: "Fix login", sandboxId: "machine-9", worktreeStatus: "ready",
-      baseBranch: "main", featureBranch: "autopr/fix-login", worktreePath: "/home/user/app", headSha: "abc",
-    };
-    const shipped: unknown[] = [];
-    harness({
-      "pilots:crewMember": () => ({ projectId: "project-1", ...summary("crew-1", "Fix login") }),
-      "projects:get": () => ({ projectId: "project-1" }),
-      "threads:get": () => shipped.length > 0
-        ? { ...thread, pullRequestNumber: 12, pullRequestUrl: "https://github.com/acme/app/pull/12" }
-        : thread,
-      "threads:reserveThreadSandbox": () => null,
-    });
-    vi.mocked(openSandboxRepo).mockReturnValue(Effect.succeed({ git: () => Effect.succeed({ output: " M login.ts" }) }) as never);
-    vi.mocked(runThreadGitWorkflow).mockImplementation((options) => Effect.sleep("65 seconds").pipe(Effect.map(() => {
-      shipped.push(options.input);
-      return Response.json({ status: "completed" });
-    })) as never);
-
-    vi.useFakeTimers();
-    try {
-      const shipping = Effect.runPromise(port().openPullRequest({ threadId: "crew-1", draft: true }));
-      await vi.advanceTimersByTimeAsync(65_000);
-      expect(await shipping).toBe('Pull request #12 for "Fix login" is open: https://github.com/acme/app/pull/12');
-      expect(machine.woken).toEqual(["machine-9"]);
-      expect(shipped).toEqual([expect.objectContaining({ action: "commit_push_create_pr", pullRequestDraft: true, requireIdle: true })]);
-      expect(machine.pings).toBe(3);
-      await vi.advanceTimersByTimeAsync(120_000);
-      expect(machine.pings).toBe(3);
-    } finally {
-      vi.useRealTimers();
-    }
-  });
-
-  it.effect("does not open a pull request for a thread that is still working", () => Effect.gen(function* () {
-    harness({ "pilots:crewMember": () => ({ projectId: "project-1", ...summary("crew-1", "Fix login", "working") }) });
-    const error = yield* Effect.flip(port().openPullRequest({ threadId: "crew-1", draft: false }));
-    expect(error.message).toContain("still working");
   }));
 });

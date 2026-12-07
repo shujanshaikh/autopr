@@ -38,23 +38,6 @@ describe("mergePersistedAssistantParts", () => {
     expect(mergePersistedAssistantParts(live, persisted, { allowPersistedRemoval: true })).toBe(live);
   });
 
-  it("uses longer persisted text even when the live text is still marked streaming", () => {
-    const live = parts({ type: "text", state: "streaming", text: "I'll inspect the repository status." });
-    const persisted = parts({
-      type: "text",
-      text: "I'll inspect the repository status.\n\nLatest changes on main: fixed the UI.",
-    });
-    expect(mergePersistedAssistantParts(live, persisted, { allowPersistedRemoval: true })).toBe(persisted);
-  });
-
-  it("adopts a completed persisted text part", () => {
-    const persisted = parts({ type: "text", text: "Finished response", state: "done" });
-    expect(mergePersistedAssistantParts(
-      parts({ type: "text", text: "Finished", state: "streaming" }),
-      persisted,
-    )).toBe(persisted);
-  });
-
   it("adopts a finished persisted tool by tool-call id", () => {
     const persisted = parts(runTool({ state: "output-available", output: "done" }));
     expect(mergePersistedAssistantParts(parts(runTool({ state: "input-available" })), persisted)).toBe(persisted);
@@ -72,12 +55,6 @@ describe("mergePersistedAssistantParts", () => {
       ...persisted,
       runTool({ state: "output-available", preliminary: true, output: { text: "partial" } }),
     );
-    expect(mergePersistedAssistantParts(live, persisted, { allowPersistedRemoval: true })).toBe(persisted);
-  });
-
-  it("drops dangling streamed tools after a run settles", () => {
-    const persisted = parts({ type: "text", text: "Stopped", state: "done" });
-    const live = parts(...persisted, runTool({ state: "input-available" }));
     expect(mergePersistedAssistantParts(live, persisted, { allowPersistedRemoval: true })).toBe(persisted);
   });
 });

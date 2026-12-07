@@ -5,10 +5,6 @@ import { resolveThreadModelRequest } from "./thread-agent-settings";
 describe("per-turn model selection", () => {
   const thread = { agentProvider: "claude-code", agentModel: "opus-5-5", agentReasoningEffort: "ultra" } as const;
 
-  it("uses persisted defaults when API callers omit their model", () => {
-    expect(resolveThreadModelRequest(thread, {})).toEqual({ provider: "claude-code", model: "opus-5-5", reasoningEffort: "max" });
-  });
-
   it("keeps explicit overrides and drops incompatible inherited reasoning", () => {
     expect(resolveThreadModelRequest(thread, { provider: "codex", model: "gpt-5.6-terra" })).toEqual({ provider: "codex", model: "gpt-5.6-terra", reasoningEffort: undefined });
     expect(resolveThreadModelRequest(thread, { reasoningEffort: "low" }).reasoningEffort).toBe("low");

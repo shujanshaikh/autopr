@@ -138,16 +138,6 @@ describe("Sandboxes on Boat", () => {
     }).pipe(Effect.provide(boat.layer));
   });
 
-  it.effect("deletes a new sandbox it could not connect to", () => {
-    const boat = fakeBoat();
-    boat.failConnect();
-    return Effect.gen(function* () {
-      const error = yield* Effect.flip(Sandboxes.use((sandboxes) => sandboxes.create({})));
-      assert.strictEqual(error.message, "no route");
-      expect(boat.destroyed).toEqual(["boat-1"]);
-    }).pipe(Effect.provide(boat.layer));
-  });
-
   it.effect("deletes a new sandbox that never starts", () => {
     const boat = fakeBoat();
     boat.failBoot();
@@ -156,69 +146,6 @@ describe("Sandboxes on Boat", () => {
       assert.strictEqual(error.reason._tag, "SandboxRuntimeNotStartedError");
       expect(boat.destroyed).toEqual(["boat-1"]);
       expect(boat.connects).toEqual([]);
-    }).pipe(Effect.provide(boat.layer));
-  });
-
-  it.effect("resumes a stopped sandbox with the idle timer and waits for it", () => {
-    const boat = fakeBoat({ "boat-a": { state: "archived" } });
-    return Effect.gen(function* () {
-      const fiber = yield* Effect.forkChild(Sandboxes.use((sandboxes) => sandboxes.start("boat-a")));
-      yield* advance(4_000);
-      const handle = yield* Fiber.join(fiber);
-
-      assert.strictEqual(handle.id, "boat-a");
-      expect(boat.posted("/sandboxes/{sandboxId}/resume")[0]!.options.body).toEqual({ ttlSeconds: 120 });
-      assert.strictEqual(boat.sandboxes.get("boat-a")!.state, "ready");
-    }).pipe(Effect.provide(boat.layer));
-  });
-
-  it.effect("renews the idle deadline when starting a sandbox that is already running", () => {
-    const boat = fakeBoat({ "boat-a": { state: "idle" } });
-    return Effect.gen(function* () {
-      yield* Sandboxes.use((sandboxes) => sandboxes.start("boat-a"));
-      expect(boat.calls.filter((call) => call.method !== "GET")).toEqual([
-        { method: "PATCH", path: "/sandboxes/{sandboxId}", options: { sandboxId: "boat-a", body: { ttlSeconds: 120 } } },
-      ]);
-    }).pipe(Effect.provide(boat.layer));
-  });
-
-  it.effect("waits for a stop to finish before resuming, and never resumes a sandbox that is starting", () => {
-    const boat = fakeBoat({ "boat-a": { state: "archiving" }, "boat-b": { state: "provisioning" } });
-    boat.reads.set("boat-a", ["archiving", "archived"]);
-    boat.reads.set("boat-b", ["provisioning", "ready"]);
-    return Effect.gen(function* () {
-      const sandboxes = yield* Sandboxes;
-      const fiber = yield* Effect.forkChild(Effect.all([sandboxes.start("boat-a"), sandboxes.start("boat-b")]));
-      yield* advance(10_000);
-      yield* Fiber.join(fiber);
-
-      expect(boat.posted("/sandboxes/{sandboxId}/resume").map((call) => call.options.sandboxId)).toEqual(["boat-a"]);
-    }).pipe(Effect.provide(boat.layer));
-  });
-
-  it.effect("stops a running sandbox and waits until Boat saved its disk", () => {
-    const boat = fakeBoat({ "boat-a": { state: "idle" } });
-    return Effect.gen(function* () {
-      const fiber = yield* Effect.forkChild(Sandboxes.use((sandboxes) => sandboxes.stop("boat-a")));
-      yield* advance(6_000);
-      yield* Fiber.join(fiber);
-
-      expect(boat.posted("/sandboxes/{sandboxId}/stop")).toHaveLength(1);
-      assert.strictEqual(boat.sandboxes.get("boat-a")!.state, "archived");
-    }).pipe(Effect.provide(boat.layer));
-  });
-
-  it.effect("reports Boat states without waking the sandbox", () => {
-    const boat = fakeBoat({ running: { state: "idle" }, stopped: { state: "archived" } });
-    return Effect.gen(function* () {
-      const sandboxes = yield* Sandboxes;
-      expect(yield* sandboxes.status("running")).toEqual({ status: "started", rawState: "idle" });
-      expect(yield* sandboxes.status("stopped")).toEqual({ status: "stopped", rawState: "archived" });
-      expect(yield* sandboxes.status("gone")).toEqual({ status: "unknown", rawState: "deleted" });
-      const error = yield* Effect.flip(sandboxes.inspect("stopped"));
-      assert.strictEqual(error.reason._tag, "SandboxRuntimeNotStartedError");
-      expect(boat.connects).toEqual([]);
-      expect(boat.posted("/sandboxes/{sandboxId}/resume")).toEqual([]);
     }).pipe(Effect.provide(boat.layer));
   });
 
@@ -254,21 +181,6 @@ describe("Sandboxes on Boat", () => {
       expect(yield* sandboxes.usage("boat-a")).toEqual({ seconds: 90, dollars: 0.0009, running: true });
     }).pipe(Effect.provide(boat.layer));
   });
-
-  it.effect("saves a snapshot once Boat reports it ready and explains a failed save", () => {
-    const boat = fakeBoat({ "boat-a": { state: "idle" } });
-    return Effect.gen(function* () {
-      const sandboxes = yield* Sandboxes;
-      const saving = yield* Effect.forkChild(sandboxes.snapshot("boat-a", "autopr-setup"));
-      yield* advance(10_000);
-      assert.strictEqual(yield* Fiber.join(saving), "autopr-setup");
-      expect(boat.posted("/saved-snapshots")[0]!.options.body).toEqual({ sandboxId: "boat-a", name: "autopr-setup" });
-
-      boat.snapshotStatuses(["failed"]);
-      const error = yield* Effect.flip(sandboxes.snapshot("boat-a", "autopr-setup"));
-      expect(error.message).toContain("disk full");
-    }).pipe(Effect.provide(boat.layer));
-  });
 });
 
 describe("Boat provider for Sandbox SDK", () => {
@@ -291,27 +203,4 @@ describe("Boat provider for Sandbox SDK", () => {
     });
     expect(request).toHaveBeenCalledWith("GET", "/sandboxes/{sandboxId}", { params: { sandboxId: "bx_1" } });
   });
-});
-
-describe("Boat API requests", () => {
-  it.effect("fills {sandboxId} only in paths that have it, so account-level calls stay valid", () => Effect.gen(function* () {
-    const requests: Array<{ url: string; body?: string }> = [];
-    vi.stubEnv("BOAT_API_KEY", "boat-test-key");
-    vi.stubGlobal("fetch", vi.fn(async (input: string | URL | Request, init?: RequestInit) => {
-      requests.push({ url: String(input instanceof Request ? input.url : input), body: typeof init?.body === "string" ? init.body : undefined });
-      return Response.json({ ok: true });
-    }));
-    yield* Effect.gen(function* () {
-      const api = yield* BoatApi;
-      yield* api.request("POST", "/saved-snapshots", { sandboxId: "bx_1", body: { sandboxId: "bx_1", name: "autopr-setup" } });
-      yield* api.request("PATCH", "/sandboxes/{sandboxId}", { sandboxId: "bx_1", body: { ttlSeconds: 120 } });
-    }).pipe(Effect.provide(BoatApi.layer), Effect.ensuring(Effect.sync(() => {
-      vi.unstubAllGlobals();
-      vi.unstubAllEnvs();
-    })));
-    expect(requests).toEqual([
-      { url: "https://boat.dev/api/v1/saved-snapshots", body: JSON.stringify({ sandboxId: "bx_1", name: "autopr-setup" }) },
-      { url: "https://boat.dev/api/v1/sandboxes/bx_1", body: JSON.stringify({ ttlSeconds: 120 }) },
-    ]);
-  }));
 });

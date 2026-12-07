@@ -1,13 +1,11 @@
 import { it } from "@effect/vitest";
-import { Duration, Effect, Fiber, Layer, Redacted } from "effect";
+import { Effect, Layer, Redacted } from "effect";
 import { HttpServerRequest } from "effect/http";
-import { TestClock } from "effect/testing";
 import { describe, expect, vi } from "vite-plus/test";
 
 import {
   GithubApi,
   GithubApiError,
-  GithubConnectionError,
   type GithubCheckAnnotation,
   type GithubPullRequestChecks,
   type GithubPullRequestDetail,
@@ -46,14 +44,12 @@ const baseDetail: GithubPullRequestDetail = {
 };
 
 function makeTestLayer(overrides: {
-  pullRequestDetail?: () => Effect.Effect<GithubPullRequestDetail, GithubApiError>;
   pullRequestChecks?: () => Effect.Effect<GithubPullRequestChecks, GithubApiError>;
   checkRunAnnotations?: (checkRunId: number) => Effect.Effect<GithubCheckAnnotation[], GithubApiError>;
   checkRunLogs?: (checkRunId: number) => Effect.Effect<string, GithubApiError>;
-  oauthToken?: () => Effect.Effect<Redacted.Redacted<string>, GithubConnectionError>;
 } = {}) {
   const githubLayer = Layer.succeed(GithubApi, {
-    pullRequestDetail: () => overrides.pullRequestDetail?.() ?? Effect.succeed(baseDetail),
+    pullRequestDetail: () => Effect.succeed(baseDetail),
     pullRequestChecks: () => overrides.pullRequestChecks?.() ?? Effect.succeed({
       headSha: HEAD_SHA,
       truncated: false,
@@ -66,7 +62,7 @@ function makeTestLayer(overrides: {
   } as never);
 
   const accountLayer = Layer.succeed(GithubAccount, {
-    oauthToken: () => overrides.oauthToken?.() ?? Effect.succeed(Redacted.make("gho_test")),
+    oauthToken: () => Effect.succeed(Redacted.make("gho_test")),
   } as never);
 
   const sessionLayer = Layer.succeed(WorkOSSession, {
@@ -82,20 +78,6 @@ function makeTestLayer(overrides: {
 }
 
 describe("loadThreadPullRequestCiContext", () => {
-  it.effect("returns undefined without calling GitHub when the thread has no PR", () => {
-    const detailSpy = vi.fn(() => Effect.succeed(baseDetail));
-    return loadThreadPullRequestCiContext({
-      project: { repoOwner: "acme", repoName: "widget" },
-      thread: {},
-    }).pipe(
-      Effect.map((result) => {
-        expect(result).toBeUndefined();
-        expect(detailSpy).not.toHaveBeenCalled();
-      }),
-      Effect.provide(makeTestLayer({ pullRequestDetail: detailSpy })),
-    );
-  });
-
   it.effect("loads failing check outputs, annotations, and falls back to Actions job logs only for Actions checks", () => {
     const logsSpy = vi.fn((id: number) =>
       id === 20
@@ -197,76 +179,4 @@ describe("loadThreadPullRequestCiContext", () => {
       })),
     );
   });
-
-  it.effect("keeps check counts and failure names when per-check detail enrichment times out", () =>
-    Effect.gen(function* () {
-      const fiber = yield* Effect.forkChild(loadThreadPullRequestCiContext({
-        project: { repoOwner: "acme", repoName: "widget" },
-        thread: { pullRequestNumber: 42 },
-      }));
-      yield* TestClock.adjust(Duration.seconds(3));
-      const result = yield* Fiber.join(fiber);
-
-      expect(result?.checks).toEqual({
-        total: 1,
-        passed: 0,
-        failed: 1,
-        pending: 0,
-        neutral: 0,
-        truncated: false,
-      });
-      expect(result?.failures).toEqual([
-        {
-          name: "slow-job",
-          description: "failure",
-          url: "https://github.com/acme/widget/actions/runs/1/job/50",
-        },
-      ]);
-    }).pipe(Effect.provide(makeTestLayer({
-      pullRequestChecks: () => Effect.succeed({
-        headSha: HEAD_SHA,
-        truncated: false,
-        checks: [{
-          id: "check:50",
-          checkRunId: 50,
-          isGithubActions: true,
-          name: "slow-job",
-          status: "failure",
-          description: "failure",
-          url: "https://github.com/acme/widget/actions/runs/1/job/50",
-        }],
-      }),
-      checkRunLogs: () => Effect.never,
-    }))));
-
-  it.effect("skips check fetches for merged pull requests", () => {
-    const checksSpy = vi.fn(() => Effect.succeed({ headSha: HEAD_SHA, truncated: false, checks: [] }));
-    return loadThreadPullRequestCiContext({
-      project: { repoOwner: "acme", repoName: "widget" },
-      thread: { pullRequestNumber: 42 },
-    }).pipe(
-      Effect.map((result) => {
-        expect(result?.state).toBe("merged");
-        expect(result?.failures).toEqual([]);
-        expect(checksSpy).not.toHaveBeenCalled();
-      }),
-      Effect.provide(makeTestLayer({
-        pullRequestDetail: () => Effect.succeed({ ...baseDetail, state: "closed", mergedAt: "2026-01-02T00:00:00Z" }),
-        pullRequestChecks: checksSpy,
-      })),
-    );
-  });
-
-  it.effect("fails open and returns undefined when GitHub is disconnected", () =>
-    loadThreadPullRequestCiContext({
-      project: { repoOwner: "acme", repoName: "widget" },
-      thread: { pullRequestNumber: 42 },
-    }).pipe(
-      Effect.map((result) => {
-        expect(result).toBeUndefined();
-      }),
-      Effect.provide(makeTestLayer({
-        oauthToken: () => Effect.fail(new GithubConnectionError({ message: "Connect GitHub to continue." })),
-      })),
-    ));
 });

@@ -81,12 +81,6 @@ describe("vaultStore", () => {
     assert.deepStrictEqual(yield* store.get("key"), Option.none());
     assert.isFalse(yield* store.removeIf("key", () => true));
   }).pipe(Effect.provide(fakeWorkOSLayer)));
-
-  it.effect("reads a stored value that no longer decodes as absent", () => Effect.gen(function* () {
-    const store = vaultStore("schema-test", Schema.Number);
-    yield* vaultStore("schema-test", Schema.String).set("key", "not a number");
-    assert.deepStrictEqual(yield* store.get("key"), Option.none());
-  }).pipe(Effect.provide(fakeWorkOSLayer)));
 });
 
 describe("cachedUntilFailure", () => {

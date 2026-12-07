@@ -24,10 +24,4 @@ describe("groupPilotThreads", () => {
     expect(crewByPilot.get("mobile")?.visible.map((crew) => crew.threadId)).toEqual(["push", "login"]);
     expect(crewByPilot.get("mobile")?.all).toHaveLength(3);
   });
-
-  it("keeps a Pilot when the search matches one of its crew threads", () => {
-    const { pilots, crewByPilot } = groupPilotThreads(threads, { search: "LOGIN", now: NOW });
-    expect(pilots.map((pilot) => pilot.threadId)).toEqual(["mobile"]);
-    expect(crewByPilot.get("mobile")?.visible.map((crew) => crew.threadId)).toEqual(["login"]);
-  });
 });

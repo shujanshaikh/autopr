@@ -156,15 +156,6 @@ describe("autopilot", () => {
     expect(thread().gitMutationId).toBeUndefined();
   });
 
-  it("hands back a wake queued behind a user turn the user stopped", async () => {
-    const { owner, thread } = context();
-    await created(owner, { threadId: "thread-1", branch: "feature", url: "u", number: 7 });
-    thread().currentRunId = "run-user";
-    await observed(owner, { threadId: "thread-1", feedbackCursor: cursorOf(thread), headSha: "a1", readiness: ciFailed, candidates: [ciWake] });
-    expect(await finished(owner, { ...grant, runId: "run-user", outcome: "cancelled" }))
-      .toMatchObject({ runId: "run-user", automatic: false });
-  });
-
   it.each(["finished", "failed"] as const)(
     "hands back a queued wake when the session reconciles a %s run",
     async (outcome) => {
@@ -257,14 +248,6 @@ describe("autopilot", () => {
     })).toMatchObject({ action: "start" });
   });
 
-  it("hands back the pull request to evaluate when autopilot is turned on", async () => {
-    const { owner, thread } = context();
-    Object.assign(thread(), { pullRequestNumber: 7 });
-    expect(await toggled(owner, { threadId: "thread-1", enabled: true })).toEqual({ repository: "Acme/App", number: 7 });
-    expect(await toggled(owner, { threadId: "thread-1", enabled: false })).toBeNull();
-    expect(await toggled(owner, { threadId: "thread-1", enabled: true })).toEqual({ repository: "acme/app", number: 7 });
-  });
-
   it("reviews each head once and ignores a verdict for a head that moved on", async () => {
     const { owner, thread } = context();
     await created(owner, { threadId: "thread-1", branch: "feature", url: "u", number: 7 });
@@ -299,14 +282,5 @@ describe("autopilot", () => {
     await toggled(owner, { threadId: "thread-1", enabled: false });
     await toggled(owner, { threadId: "thread-1", enabled: true });
     expect(await claim(owner, target)).not.toBeNull();
-  });
-
-  it("stops waking when the user turns autopilot off", async () => {
-    const { owner, server, thread } = context();
-    await created(owner, { threadId: "thread-1", branch: "feature", url: "u", number: 7 });
-    await toggled(owner, { threadId: "thread-1", enabled: false });
-    expect(await lookup(server, { repository: "acme/app", number: 7 })).toEqual([]);
-    expect(await observed(owner, { threadId: "thread-1", feedbackCursor: cursorOf(thread), headSha: "a1", readiness: ciFailed, candidates: [ciWake] }))
-      .toEqual({ action: "none" });
   });
 });

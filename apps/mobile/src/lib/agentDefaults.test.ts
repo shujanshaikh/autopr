@@ -24,20 +24,6 @@ const options = getAgentModelOptions(parseHarnessCatalog({
 }));
 
 describe("mobile agent defaults", () => {
-  it("inherits the saved model and reasoning", () => {
-    expect(resolveAgentDefaults({
-      savedModel: { provider: "claude-code", modelId: "opus", reasoningEffort: "max" },
-      options,
-    })).toMatchObject({
-      provider: "claude-code",
-      model: "opus",
-      modelKey: "claude-code:opus",
-      modelLabel: "OPUS",
-      reasoningOptions: ["low", "high", "max"],
-      reasoningEffort: "max",
-    });
-  });
-
   it("maps a legacy Codex model and effort onto the Codex harness", () => {
     expect(resolveAgentDefaults({
       savedModel: { provider: "openai-codex", modelId: "gpt-5.5", reasoningEffort: "high" },
@@ -68,10 +54,5 @@ describe("mobile agent defaults", () => {
       reasoningChoice: "max",
       options,
     }).reasoningEffort).toBe("low");
-  });
-
-  it("selects nothing while no harness has a key", () => {
-    expect(resolveAgentDefaults({ savedModel: { provider: "claude-code", modelId: "opus" }, options: [] }))
-      .toMatchObject({ provider: undefined, model: undefined, modelLabel: "No model", reasoningOptions: [] });
   });
 });

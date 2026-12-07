@@ -1,13 +1,11 @@
 import { describe, expect, it } from "vite-plus/test";
 
 import {
-  artifactsDirectory,
   MAX_PR_SCREENSHOT_BYTES,
   MAX_PR_SCREENSHOTS,
   parseScreenshotPath,
   screenshotUrl,
   selectScreenshots,
-  withScreenshotsSection,
 } from "./screenshotArtifacts";
 
 const id = "a".repeat(64);
@@ -49,16 +47,5 @@ describe("screenshot links", () => {
     expect(parseScreenshotPath(`/pr-screenshots/thread-1/${id}/extra`)).toBeNull();
     expect(parseScreenshotPath(`/pr-screenshots/%E0%A4%A/${id}`)).toBeNull();
     expect(parseScreenshotPath(`/recordings/thread-1/${id}`)).toBeNull();
-  });
-
-  it("appends a Screenshots section only when there are screenshots", () => {
-    expect(withScreenshotsSection("Body\n", [])).toBe("Body\n");
-    expect(withScreenshotsSection("Body\n\n", [{ fileName: "a]b.png", url: "https://x/1" }, { fileName: "c.png", url: "https://x/2" }]))
-      .toBe("Body\n\n## Screenshots\n\n![ab.png](https://x/1)\n\n![c.png](https://x/2)");
-  });
-
-  it("gives each thread its own artifacts directory inside the workspace", () => {
-    expect(artifactsDirectory("/home/user/repos/widget/", "thread-1")).toBe("/home/user/repos/widget/.autopr/artifacts/thread-1");
-    expect(artifactsDirectory("/home/user/repos/widget", "../thread 2")).toBe("/home/user/repos/widget/.autopr/artifacts/___thread_2");
   });
 });

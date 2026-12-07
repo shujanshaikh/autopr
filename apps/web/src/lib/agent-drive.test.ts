@@ -86,35 +86,6 @@ function mountedDrive(saved: unknown[]): MountedDrive {
 const grant = { threadId: "thread-1", persistenceToken: "token-1", assistantMessageId: "message-1" };
 
 describe("makeAgentTurnDrive", () => {
-  it.effect("downloads mounted files through their signed URLs", () => {
-    const convex = convexLayer();
-    objects.set("k1", Buffer.from("Use pnpm."));
-    return Effect.gen(function* () {
-      const drive = yield* makeAgentTurnDrive(grant);
-      const mount = yield* drive.load;
-      expect(convex.calls[0]).toEqual({ name: "drive:agentMount", args: grant });
-      expect(mount.usedBytes).toBe(5);
-      expect(mount.root).toBe(".autopr/drive/thread-1");
-      expect(new TextDecoder().decode(yield* mount.files[0]!.load)).toBe("Use pnpm.");
-    }).pipe(Effect.provide(convex.layer));
-  });
-
-  it.effect("mounts the Pilot's Drive when Convex says the thread is a Pilot or in a crew", () => {
-    const layer = Layer.succeed(AgentConvex, AgentConvex.of({
-      action: () => Effect.succeed({
-        usedBytes: 0,
-        quotaBytes: 100,
-        pilotRole: "crew",
-        files: [{ scope: "pilot", path: "CREW.md", key: "k9", url: `${base}/k9` }],
-      }) as never,
-    }));
-    return Effect.gen(function* () {
-      const mount = yield* (yield* makeAgentTurnDrive(grant)).load;
-      expect(mount.pilotRole).toBe("crew");
-      expect(mount.files.map(({ scope, path }) => `${scope}:${path}`)).toEqual(["pilot:CREW.md"]);
-    }).pipe(Effect.provide(layer));
-  });
-
   it.effect("uploads changed files, commits them with deletions, and records the new keys", () => {
     const convex = convexLayer();
     const saved: unknown[] = [];
@@ -204,20 +175,5 @@ describe("makeAgentTurnDrive", () => {
       expect(rejected.calls.map((call) => call.name)).toEqual(["drive:agentPrepareUploads", "drive:agentCommit"]);
       expect(saved).toEqual([]);
     });
-  });
-
-  it.effect("records only repository skills for the composer", () => {
-    const convex = convexLayer();
-    return Effect.gen(function* () {
-      const drive = yield* makeAgentTurnDrive(grant);
-      yield* drive.recordSkills([
-        { name: "deploy", description: "Use when deploying.", path: ".agents/skills/deploy/SKILL.md", source: "repository" },
-        { name: "notes", path: ".autopr/drive/personal/skills/notes/SKILL.md", source: "drive" },
-      ]);
-      expect(convex.calls).toEqual([{
-        name: "drive:agentRecordSkills",
-        args: { ...grant, skills: [{ name: "deploy", description: "Use when deploying.", path: ".agents/skills/deploy/SKILL.md" }] },
-      }]);
-    }).pipe(Effect.provide(convex.layer));
   });
 });

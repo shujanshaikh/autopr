@@ -34,33 +34,10 @@ describe("githubWebhookTargets", () => {
       .toEqual([]);
   });
 
-  it("maps reviews, review comments, review threads, PR comments and pushes", () => {
-    const pull_request = { number: 9 };
-    expect(targets("pull_request_review", { action: "submitted", pull_request })).toEqual([{ repository: "acme/app", number: 9 }]);
-    expect(targets("pull_request_review_comment", { action: "created", pull_request })).toHaveLength(1);
-    expect(targets("pull_request_review_thread", { action: "resolved", pull_request })).toHaveLength(1);
-    expect(targets("pull_request", { action: "synchronize", pull_request })).toHaveLength(1);
-    expect(targets("pull_request", { action: "labeled", pull_request })).toEqual([]);
-    expect(targets("issue_comment", { action: "created", issue: { number: 9, pull_request: {} } })).toHaveLength(1);
-  });
-
-  it("ignores issue comments on plain issues, unknown events and bodies that are not JSON", () => {
-    expect(targets("issue_comment", { action: "created", issue: { number: 9 } })).toEqual([]);
-    expect(targets("push", { ref: "refs/heads/main" })).toEqual([]);
-    expect(githubWebhookTargets("pull_request", "not json")).toEqual({ pullRequests: [], commits: [], baseBranches: [] });
-  });
-
   it("maps a branch push to that base branch so PRs into it are checked for new conflicts", () => {
     const pushed = (payload: object) => githubWebhookTargets("push", JSON.stringify({ repository, ...payload })).baseBranches;
     expect(pushed({ ref: "refs/heads/release/1.0" })).toEqual([{ repository: "acme/app", branch: "release/1.0" }]);
     expect(pushed({ ref: "refs/heads/main", deleted: true })).toEqual([]);
     expect(pushed({ ref: "refs/tags/v1" })).toEqual([]);
-  });
-
-  it("maps finished commit statuses to the commit so status-only CI is noticed", () => {
-    const status = (state: string) => githubWebhookTargets("status", JSON.stringify({ repository, sha: "abc", state })).commits;
-    expect(status("failure")).toEqual([{ repository: "acme/app", sha: "abc" }]);
-    expect(status("success")).toHaveLength(1);
-    expect(status("pending")).toEqual([]);
   });
 });

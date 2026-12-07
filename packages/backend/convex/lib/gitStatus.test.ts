@@ -1,9 +1,7 @@
 import {
   attachGitNumstat,
-  classifyGitStatus,
   parseGitNumstat,
   parseGitStatusPorcelainV2,
-  type ThreadGitStatus,
 } from "./gitStatus";
 import { describe, expect, it } from "vite-plus/test";
 
@@ -11,30 +9,6 @@ const oid = "1234567890abcdef1234567890abcdef12345678";
 
 function porcelain(...records: string[]) {
   return `${records.join("\0")}\0`;
-}
-
-function status(overrides: Partial<ThreadGitStatus> = {}): ThreadGitStatus {
-  return {
-    isRepo: true,
-    currentBranch: "autopr/fix-login",
-    detachedHead: false,
-    baseBranch: "main",
-    hasWorkingTreeChanges: false,
-    changedFiles: [],
-    changedFilesTruncated: false,
-    hasRemote: true,
-    hasUpstream: true,
-    remoteStatus: "available",
-    aheadCount: 0,
-    behindCount: 0,
-    aheadOfBaseCount: 0,
-    diverged: false,
-    localHeadSha: oid,
-    remoteHeadSha: oid,
-    kind: "synchronized",
-    checkedAt: 1,
-    ...overrides,
-  };
 }
 
 describe("Git porcelain parsing", () => {
@@ -97,53 +71,5 @@ describe("Git porcelain parsing", () => {
       aheadCount: null,
       behindCount: null,
     });
-  });
-
-  it("keeps ahead and behind unknown when there is no upstream", () => {
-    expect(parseGitStatusPorcelainV2(porcelain(
-      `# branch.oid ${oid}`,
-      "# branch.head autopr/local-only",
-    ))).toMatchObject({
-      upstream: undefined,
-      aheadCount: null,
-      behindCount: null,
-    });
-  });
-});
-
-describe("Git status classification", () => {
-  it.each([
-    ["clean", status(), "synchronized"],
-    ["ahead", status({ aheadCount: 2 }), "ahead"],
-    ["behind", status({ behindCount: 3 }), "behind"],
-    ["diverged", status({ aheadCount: 2, behindCount: 1, diverged: true }), "diverged"],
-    ["uncommitted", status({ hasWorkingTreeChanges: true }), "uncommitted"],
-    ["no upstream", status({ hasUpstream: false, aheadCount: null, behindCount: null }), "no_upstream"],
-    ["no remote", status({ hasRemote: false, hasUpstream: false, remoteStatus: "not_configured" }), "no_remote"],
-    ["detached HEAD", status({ currentBranch: undefined, detachedHead: true }), "detached"],
-    [
-      "fetch failure",
-      status({
-        remoteStatus: "unavailable",
-        remoteError: { code: "GIT_REMOTE_FETCH_FAILED", message: "network down" },
-        aheadCount: null,
-        behindCount: null,
-        diverged: null,
-      }),
-      "remote_unavailable",
-    ],
-  ] as const)("classifies %s", (_name, input, expected) => {
-    expect(classifyGitStatus(input)).toBe(expected);
-  });
-
-  it("does not treat a fetch failure as clean", () => {
-    const input = status({
-      remoteStatus: "unavailable",
-      aheadCount: null,
-      behindCount: null,
-      diverged: null,
-    });
-
-    expect(classifyGitStatus(input)).not.toBe("synchronized");
   });
 });

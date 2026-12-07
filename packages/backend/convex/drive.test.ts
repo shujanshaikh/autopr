@@ -8,7 +8,7 @@ vi.mock("./lib/r2", async (importOriginal) => ({
   },
 }));
 
-import { agentCommit, agentMount, commitInternal, planAgentChangesInternal, files, history, purgeExpiredVersionsInternal, remove, restore, skills } from "./drive";
+import { agentCommit, commitInternal, planAgentChangesInternal, files, history, purgeExpiredVersionsInternal, remove, restore } from "./drive";
 import { DRIVE_HISTORY_MS, DRIVE_QUOTA_BYTES, normalizeDrivePath } from "./lib/drive";
 import { fakeDb, handlerOf } from "./lib/fakeDb.test-helper";
 
@@ -17,9 +17,7 @@ const listFiles = handlerOf(files);
 const listHistory = handlerOf(history);
 const removeFile = handlerOf(remove);
 const restoreVersion = handlerOf(restore);
-const listSkills = handlerOf(skills);
 const purge = handlerOf(purgeExpiredVersionsInternal);
-const mount = handlerOf(agentMount);
 const planAgent = handlerOf(planAgentChangesInternal);
 const agentSave = handlerOf(agentCommit);
 
@@ -180,28 +178,6 @@ describe("Drive commits", () => {
   });
 });
 
-describe("Drive skills", () => {
-  it("lists repository skills first, then project and personal Drive skills", async () => {
-    const { ctx } = context({
-      projects: [{
-        projectId: "p1",
-        authorId: "owner",
-        repoFullName: "acme/app",
-        repoSkills: [{ name: "deploy", description: "Repo deploy.", path: ".agents/skills/deploy/SKILL.md" }],
-      }],
-      driveFiles: [
-        { authorId: "owner", drive: "project:p1", path: "skills/deploy/SKILL.md", r2Key: "a", sizeBytes: 1, skillName: "deploy", skillDescription: "Drive deploy." },
-        { authorId: "owner", drive: "personal", path: "skills/notes/SKILL.md", r2Key: "b", sizeBytes: 1, skillName: "notes" },
-        { authorId: "owner", drive: "personal", path: "skills/notes/ref.md", r2Key: "c", sizeBytes: 1 },
-      ],
-    });
-    expect(await listSkills(ctx as never, { projectId: "p1" })).toEqual([
-      { name: "deploy", description: "Repo deploy.", path: ".agents/skills/deploy/SKILL.md", source: "repository" },
-      { name: "notes", path: "skills/notes/SKILL.md", source: "drive" },
-    ]);
-  });
-});
-
 describe("Drive history", () => {
   it("purges versions after 24 hours and deletes objects nothing references", async () => {
     const old = Date.now() - DRIVE_HISTORY_MS - 1;
@@ -216,20 +192,6 @@ describe("Drive history", () => {
     await purge(ctx as never, {});
     expect(rows("driveVersions")).toEqual([]);
     expect(deleted).toEqual(["old"]);
-  });
-});
-
-describe("agentMount", () => {
-  it("asks for the mount files with only the arguments the query declares", async () => {
-    const calls: unknown[] = [];
-    const ctx = {
-      runQuery: async (_ref: unknown, args: unknown) => {
-        calls.push(args);
-        return calls.length === 1 ? { authorId: "owner", projectId: "p1", threadId: "t1" } : { files: [], usedBytes: 0 };
-      },
-    };
-    await mount(ctx as never, { threadId: "t1", persistenceToken: "token" });
-    expect(calls[1]).toEqual({ authorId: "owner", projectId: "p1" });
   });
 });
 

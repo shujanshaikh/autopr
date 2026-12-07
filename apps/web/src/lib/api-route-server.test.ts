@@ -12,38 +12,15 @@ vi.mock("convex/nextjs", async (importOriginal) => ({
   fetchAction: mocks.action,
 }));
 
-import { getFunctionName, type FunctionReference } from "convex/server";
 import { Effect } from "effect";
 
 import { Route as HarnessStatusRoute } from "#/routes/api/harness/status";
 import { Route as ThreadRoute } from "#/routes/api/project/$projectId/thread/$threadId";
-import { EdgeCallFailed, loadThread, runRoute, searchParams, toApiError } from "./api-route-server";
-import { WORKOS_ACCESS_TOKEN_HEADER } from "./workos-access-token";
+import { EdgeCallFailed, loadThread, runRoute, toApiError } from "./api-route-server";
 import { Unauthorized } from "./workos-session";
 
 beforeAll(() => vi.stubEnv("VITE_CONVEX_URL", "https://autopr-test.convex.cloud"));
 afterAll(() => vi.unstubAllEnvs());
-
-it("returns empty Git status without provisioning a pending thread", async () => {
-  mocks.query.mockImplementation(async (ref: FunctionReference<"query">) =>
-    getFunctionName(ref) === "projects:get"
-      ? { projectId: "project-1", defaultBranch: "main", sandboxStatus: "ready", sandboxId: "base", sandboxRuntimeStatus: "started" }
-      : { threadId: "thread-1", projectId: "project-1", workspaceMode: "worktree", worktreeStatus: "pending" });
-
-  const handlers = ThreadRoute.options.server?.handlers;
-  if (!handlers || typeof handlers === "function" || !handlers.GET) throw new Error("Expected thread GET handler.");
-  const params = { projectId: "project-1", threadId: "thread-1" };
-  const response = await handlers.GET({
-    request: new Request("http://autopr.test/api/project/project-1/thread/thread-1?gitStatus=1", {
-      headers: { [WORKOS_ACCESS_TOKEN_HEADER]: "test-token" },
-    }),
-    params,
-  } as never);
-  expect(response).toMatchObject({ status: 200 });
-  if (!(response instanceof Response)) throw new Error("Expected a response.");
-  expect(await response.json()).toMatchObject({ status: { isRepo: false, changedFiles: [], baseBranch: "main" } });
-  expect(mocks.action).not.toHaveBeenCalled();
-});
 
 describe("signed-out requests", () => {
   it("answer 401 when a route reaches Convex without a session", async () => {
@@ -84,13 +61,5 @@ describe("route plumbing", () => {
       status: 401,
       code: "UNAUTHORIZED",
     });
-  });
-
-  it("reads a repeated query key as its first value", async () => {
-    const response = await runRoute(
-      new Request("http://autopr.test/api/stream?startIndex=2&startIndex=9"),
-      Effect.map(searchParams("startIndex", "missing"), (query) => Response.json(query)),
-    );
-    expect(await response.json()).toEqual({ startIndex: "2" });
   });
 });

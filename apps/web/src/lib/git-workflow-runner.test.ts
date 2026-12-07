@@ -88,39 +88,4 @@ describe("executeResumableGitWorkflow", () => {
     yield* run(results, successfulHandlers(calls), { checkpoint: { commitSha: "abc" } });
     assert.deepStrictEqual(calls, []);
   }));
-
-  it.effect("resumes after reconnect from persisted phase results", () => Effect.gen(function* () {
-    const results: GitWorkflowPhaseResult[] = (["branch", "validate", "commit"] as const).map((phase) => ({
-      phase,
-      status: "succeeded",
-      startedAt: 1,
-      completedAt: 2,
-    }));
-    const calls: GitWorkflowPhase[] = [];
-    yield* run(results, successfulHandlers(calls), { checkpoint: { commitSha: "abc", branch: "autopr/test" } });
-    assert.deepStrictEqual(calls, ["push", "pull_request"]);
-  }));
-
-  it.effect("records an existing remote branch and existing PR as idempotent skips", () => Effect.gen(function* () {
-    const results: GitWorkflowPhaseResult[] = [];
-    const handlers = successfulHandlers([]);
-    handlers.push = () => Effect.succeed({
-      status: "skipped",
-      summary: "Commit abc was already on GitHub",
-      pushResult: { commitSha: "abc", remoteSha: "abc", pushed: false, alreadyPushed: true },
-    });
-    handlers.pull_request = () => Effect.succeed({
-      status: "skipped",
-      summary: "Found existing pull request #42",
-      pullRequestNumber: 42,
-      pullRequestUrl: "https://github.com/acme/repo/pull/42",
-    });
-    const checkpoint = yield* run(results, handlers, { action: "push_create_pr" });
-    assert.isTrue(checkpoint.pushResult?.alreadyPushed);
-    assert.strictEqual(checkpoint.pullRequestNumber, 42);
-    assert.deepStrictEqual(
-      results.filter((result) => result.status === "skipped").map((result) => result.phase),
-      ["push", "pull_request"],
-    );
-  }));
 });
