@@ -15,7 +15,7 @@ export class PatchError extends Error {
 type Line = { readonly kind: " " | "+" | "-"; readonly text: string };
 
 interface Section {
-  anchor: string | undefined;
+  readonly anchors: string[];
   endOfFile: boolean;
   readonly lines: Line[];
 }
@@ -33,14 +33,18 @@ function sections(diff: string): Section[] {
   const found: Section[] = [];
   let current: Section | undefined;
   const open = () => {
-    current ??= { anchor: undefined, endOfFile: false, lines: [] };
+    current ??= { anchors: [], endOfFile: false, lines: [] };
     if (found.at(-1) !== current) found.push(current);
     return current;
   };
   for (const line of diffLines(diff)) {
     if (line.startsWith("@@")) {
-      current = { anchor: line.slice(2).trim() || undefined, endOfFile: false, lines: [] };
-      found.push(current);
+      if (!current || current.lines.length > 0 || current.endOfFile) {
+        current = { anchors: [], endOfFile: false, lines: [] };
+        found.push(current);
+      }
+      const anchor = line.slice(2).trim();
+      if (anchor) current.anchors.push(anchor);
     } else if (line === END_OF_FILE) {
       open().endOfFile = true;
     } else if (line === "") {
@@ -87,8 +91,13 @@ function matchesAt(file: readonly string[], wanted: readonly string[], at: numbe
 function locate(file: readonly string[], wanted: readonly string[], from: number, endOfFile: boolean) {
   const end = file.at(-1) === "" ? file.length - 1 : file.length;
   if (wanted.length === 0) return endOfFile ? end : from;
+  const last = end - wanted.length;
+  if (endOfFile && last >= from) {
+    for (const compare of COMPARISONS) {
+      if (matchesAt(file, wanted, last, compare)) return last;
+    }
+  }
   for (const compare of COMPARISONS) {
-    if (endOfFile && end - wanted.length >= from && matchesAt(file, wanted, end - wanted.length, compare)) return end - wanted.length;
     for (let at = from; at + wanted.length <= file.length; at += 1) {
       if (matchesAt(file, wanted, at, compare)) return at;
     }
@@ -104,14 +113,16 @@ function afterAnchor(file: readonly string[], anchor: string, from: number) {
 }
 
 export function applyFileDiff(original: string, diff: string): string {
-  const file = original.split("\n");
+  const lineEnding = original.includes("\r\n") ? "\r\n" : "\n";
+  const file = original.split(/\r?\n/);
   let cursor = 0;
   for (const section of sections(diff)) {
-    if (section.anchor) cursor = afterAnchor(file, section.anchor, cursor);
+    for (const anchor of section.anchors) cursor = afterAnchor(file, anchor, cursor);
     const { before } = sides(section);
     const at = locate(file, before, cursor, section.endOfFile);
     if (at < 0) {
-      throw new PatchError(`These lines were not found in the file${section.anchor ? ` after "${section.anchor}"` : ""}:\n${before.join("\n")}`);
+      const after = section.anchors.length > 0 ? ` after "${section.anchors.join('" and "')}"` : "";
+      throw new PatchError(`These lines were not found in the file${after}:\n${before.join("\n")}`);
     }
     let read = at;
     const replacement = section.lines.flatMap((line) => {
@@ -123,5 +134,5 @@ export function applyFileDiff(original: string, diff: string): string {
     file.splice(at, before.length, ...replacement);
     cursor = at + replacement.length;
   }
-  return file.join("\n");
+  return file.join(lineEnding);
 }

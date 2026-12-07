@@ -166,6 +166,44 @@ describe("resuming a turn on a new worker", () => {
     expect(recorder.parts).toEqual(saved);
   });
 
+  it("resumes an OpenAI turn from its compaction item, sent back unchanged", async () => {
+    const { tools } = await turnChunks();
+    const item = { type: "custom", kind: "openai.compaction", providerMetadata: { openai: { type: "compaction", itemId: "cmp_1", encryptedContent: "enc" } } } as Part;
+    const saved: Part[] = [
+      { type: "step-start" },
+      { type: "tool-run", toolCallId: "call-old", state: "output-available", input: { command: "cat log" }, output: { text: "old output" } } as Part,
+      item,
+      { type: "step-start" },
+      { type: "tool-run", toolCallId: "call-new", state: "output-available", input: { command: "node --test" }, output: { text: "new output" } } as Part,
+    ];
+    const messages = await resumeMessages(saved, tools);
+    const sent = JSON.stringify(messages);
+    expect(sent).not.toContain("old output");
+    expect(sent).toContain("new output");
+    expect(messages[0]).toMatchObject({
+      role: "assistant",
+      content: expect.arrayContaining([expect.objectContaining({ type: "custom", kind: "openai.compaction", providerOptions: { openai: expect.objectContaining({ itemId: "cmp_1", encryptedContent: "enc" }) } })]),
+    });
+
+    const recorder = new TurnRecorder();
+    for (const chunk of replayChunks(saved)) recorder.apply(chunk);
+    expect(recorder.parts).toEqual(saved);
+  });
+
+  it("gives an interrupted patch the failed result its protocol requires, not an error text", () => {
+    const [part] = resumableParts([
+      { type: "tool-apply_patch", toolCallId: "call-1", state: "input-available", input: { callId: "call-1", operation: { type: "delete_file", path: "a.txt" } }, callProviderMetadata: { openai: { itemId: "apc_1" } } } as unknown as Part,
+    ]);
+    expect(part).toEqual({
+      type: "tool-apply_patch",
+      toolCallId: "call-1",
+      state: "output-available",
+      input: { callId: "call-1", operation: { type: "delete_file", path: "a.txt" } },
+      callProviderMetadata: { openai: { itemId: "apc_1" } },
+      output: { status: "failed", output: INTERRUPTED_TOOL_CALL },
+    });
+  });
+
   it("has nothing to resume when the old worker saved nothing", async () => {
     expect(await resumeMessages([], {})).toEqual([]);
     expect(replayChunks([])).toEqual([]);

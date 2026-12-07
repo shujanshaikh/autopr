@@ -27,11 +27,16 @@ describe("compactionNotices", () => {
     ]);
   });
 
-  it("marks an OpenAI compaction, whose content is not readable, and drops other provider parts", () => {
+  it("keeps OpenAI's compaction item, which the next request must send back, and drops other provider parts", () => {
+    const item = { type: "custom" as const, kind: "openai.compaction" as const, providerMetadata: { openai: { itemId: "cmp_1", encryptedContent: "enc" } } };
+    expect(through([item, { type: "custom", kind: "openai.other" }])).toEqual([item]);
+  });
+
+  it("shows no notice for a summary block that came back empty", () => {
     expect(through([
-      { type: "custom", kind: "openai.compaction" },
-      { type: "custom", kind: "openai.other" },
-    ])).toEqual([{ type: "data-compaction", data: {} }]);
+      { type: "text-start", id: "a", providerMetadata: { anthropic: { type: "compaction" } } },
+      { type: "text-end", id: "a" },
+    ])).toEqual([]);
   });
 });
 

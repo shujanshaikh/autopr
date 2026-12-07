@@ -28,7 +28,12 @@ export function machineTools(
     limits: LIMITS,
     ...(access === "read" || patches ? { allow: READ_ONLY_TOOLS } : {}),
   });
-  return patches
-    ? { ...tools, [PATCH_TOOL]: patches((operation: PatchOperation) => applyPatchOperation(session, operation)) }
-    : tools;
+  if (!patches) return tools;
+  let earlier: Promise<unknown> = Promise.resolve();
+  const inOrder = (operation: PatchOperation) => {
+    const applied = earlier.then(() => applyPatchOperation(session, operation));
+    earlier = applied.catch(() => undefined);
+    return applied;
+  };
+  return { ...tools, [PATCH_TOOL]: patches(inOrder) };
 }

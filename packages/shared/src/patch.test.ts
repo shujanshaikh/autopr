@@ -46,6 +46,20 @@ describe("applyFileDiff", () => {
     expect(applyFileDiff("a\n\nb\n", "*** Begin Patch\n*** Update File: x\n@@\n a\n\n-b\n+c\n*** End Patch")).toBe("a\n\nc\n");
   });
 
+  it("follows several @@ lines in order to reach a block nested in another", () => {
+    const modules = "module one\n  fn work\n    return 1\nmodule two\n  fn work\n    return 1\n";
+    expect(applyFileDiff(modules, "@@ module two\n@@ fn work\n-    return 1\n+    return 2"))
+      .toBe("module one\n  fn work\n    return 1\nmodule two\n  fn work\n    return 2\n");
+  });
+
+  it("keeps a file's Windows line endings", () => {
+    expect(applyFileDiff("a\r\nb\r\n", "@@\n-b\n+c")).toBe("a\r\nc\r\n");
+  });
+
+  it("matches an end-of-file hunk at the end before an identical line earlier in the file", () => {
+    expect(applyFileDiff("a\nb\na \n", "@@\n-a\n+z\n*** End of File")).toBe("a\nb\nz\n");
+  });
+
   it("refuses a diff whose lines are not in the file, or that is not a diff", () => {
     expect(() => applyFileDiff(file, "@@\n-    return 9;\n+    return 2;")).toThrow(PatchError);
     expect(() => applyFileDiff(file, "@@\nreturn 1;")).toThrow(/must start with a space/);

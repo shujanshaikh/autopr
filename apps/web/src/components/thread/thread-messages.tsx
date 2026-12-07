@@ -67,6 +67,10 @@ import {
 } from "#/lib/thread-diff";
 import type { ThreadDiffEntry } from "@autopr/shared/thread-diff";
 
+function isCompactionNotice(part: UIMessage["parts"][number]) {
+  return part.type === "data-compaction" || (part.type === "custom" && part.kind === "openai.compaction");
+}
+
 function getPartState(part: object) {
   return "state" in part ? part.state : undefined;
 }
@@ -518,7 +522,7 @@ export function ThreadMessages({
         }
 
         const { part } = item;
-        if (isReasoningUIPart(part) || part.type === "data-compaction") {
+        if (isReasoningUIPart(part) || isCompactionNotice(part)) {
           return true;
         }
         if (!isToolUIPart(part)) {
@@ -666,7 +670,7 @@ export function ThreadMessages({
           return null;
         }
 
-        if (part.type === "data-compaction") {
+        if (isCompactionNotice(part)) {
           return (
             <div
               key={`${keyScope}-part-${stableKey}`}

@@ -43,6 +43,19 @@ describe("applyPatchOperation", () => {
 });
 
 describe("machineTools", () => {
+  it("applies patches the model sent together one after another, so two edits of one file both land", async () => {
+    const { dir, session } = await workspace();
+    writeFileSync(join(dir, "two.txt"), "one\ntwo\n");
+    const tools = machineTools(session, "write", { patchTool: (apply) => ({ execute: apply }) as never });
+    const apply = (tools.apply_patch as unknown as { execute: (operation: unknown) => Promise<{ status: string }> }).execute;
+    const results = await Promise.all([
+      apply({ type: "update_file", path: "two.txt", diff: "@@\n-one\n+1" }),
+      apply({ type: "update_file", path: "two.txt", diff: "@@\n-two\n+2" }),
+    ]);
+    expect(results.map((result) => result.status)).toEqual(["completed", "completed"]);
+    expect(readFileSync(join(dir, "two.txt"), "utf8")).toBe("1\n2\n");
+  });
+
   it("gives a model that edits with patches the patch tool instead of the find-and-replace tools", async () => {
     const { session } = await workspace();
     const patchTool = () => ({ description: "patch" }) as never;
