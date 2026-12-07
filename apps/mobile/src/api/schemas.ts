@@ -14,7 +14,6 @@ const HarnessModels = Schema.Struct({
   utilityModel: Schema.optionalKey(Schema.String),
   models: Schema.Array(Schema.Struct({
     id: Schema.String,
-    apiId: Schema.String,
     label: Schema.String,
     reasoningEfforts: Schema.Array(Effort),
     defaultReasoningEffort: Schema.optionalKey(Effort),

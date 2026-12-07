@@ -9,5 +9,6 @@ crons.interval("delete thread machines asleep for 14 days", { hours: 1 }, intern
 crons.interval("finalize deleted sandbox costs", { minutes: 5 }, internal.sandboxCostActions.finalizePendingDeletedSandboxCosts);
 
 crons.interval("purge Drive history older than 24 hours", { hours: 1 }, internal.drive.purgeExpiredVersionsInternal);
+crons.interval("drop vendor harness state", { hours: 1 }, internal.migrations.dropVendorHarnessState, {});
 
 export default crons;

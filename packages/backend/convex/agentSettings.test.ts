@@ -58,21 +58,9 @@ describe("project agent settings", () => {
   });
 });
 
-describe("project defaults saved before Autopr ran its own harness", () => {
-  it("start new threads on the provider behind the Claude Code or Codex harness they named", async () => {
-    const claudeCode = context({ ...settings, model: { provider: "claude-code", modelId: "sonnet" } });
-    await createThread(claudeCode.ctx, { projectId: "project-1" });
-    expect(claudeCode.threads()[0]).toMatchObject({ agentProvider: "anthropic", agentModel: "sonnet" });
-
-    const codex = context({ ...settings, model: { provider: "codex", modelId: "gpt-5.5" } });
-    await createThread(codex.ctx, { projectId: "project-1" });
-    expect(codex.threads()[0]).toMatchObject({ agentProvider: "openai", agentModel: "gpt-5.5" });
-  });
-});
-
 describe("per-turn model selection", () => {
   it("keeps a thread's reasoning only while its model stays the same", async () => {
-    const { ctx, threads } = context({ ...settings, model: { provider: "openai-codex", modelId: "gpt-5.6-sol", reasoningEffort: "ultra" } });
+    const { ctx, threads } = context(settings);
     const threadId = await createThread(ctx, { projectId: "project-1" });
     expect(threads()[0]).toMatchObject({ agentProvider: "openai", agentModel: "gpt-5.6-sol", agentReasoningEffort: "max" });
 

@@ -5,7 +5,7 @@
 ## Decisions
 
 - Metrics measure each model on the user's own repositories, because public reputation says nothing about how a model behaves there.
-- Token counts come from the provider's own usage report for each model call. Rows from 2026-12-03 to 2026-12-07 have 0 tokens, because Boat's prompt API reported none, and they carry the provider ids `claude-code` and `codex` (`apps/web/src/lib/harness-metrics.ts`).
+- Token counts come from the provider's own usage report for each model call (`apps/web/src/lib/harness-metrics.ts`). Rows measured on the vendor harnesses and on the earlier subscription providers were deleted, because they scored other agents.
 - A turn is a CI-fix turn when it starts while the thread's pull request has failed checks the server observed, so no client flag is trusted.
 - Git status refreshes never write the CI outcome, because they read checks before slower sandbox work and would replace a newer result with one for a superseded head.
 - A fix loop that straddles the scoring window edge can look shorter or single-model; the window is large compared with a loop, so this is accepted.

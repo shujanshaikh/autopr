@@ -41,7 +41,7 @@ const reviewModel = Effect.fn("pullRequestReview.model")(function* (thread: Doc<
   if (!provider) return yield* new ReviewUnavailable({ message: "The thread's owner has no model API key." });
   const model = catalogModel(yield* modelCatalog, provider, provider === saved ? thread.agentModel : undefined);
   if (!model) return yield* new ReviewUnavailable({ message: "The thread's model is not in the model list." });
-  return yield* userModel(thread.authorId, { provider, model: model.apiId });
+  return yield* userModel(thread.authorId, { provider, model: model.id });
 });
 
 export const reviewOnFork = Effect.fn("pullRequestReview.onFork")(function* (

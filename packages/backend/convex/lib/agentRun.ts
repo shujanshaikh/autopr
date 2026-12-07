@@ -51,7 +51,6 @@ export async function endRun(
   await ctx.db.patch(thread._id, {
     currentRunId: undefined,
     currentRunTransport: undefined,
-    harnessPrompt: undefined,
     activeTurn: undefined,
     isLive: false,
     ...(ended ? { unreadAt: now } : {}),

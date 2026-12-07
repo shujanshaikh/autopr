@@ -19,10 +19,7 @@ function readLastStatus(key: string | undefined): HarnessStatus | undefined {
   if (!key) return undefined;
   try {
     const value: unknown = JSON.parse(window.localStorage.getItem(key) ?? "null");
-    if (!value || typeof value !== "object" || !("keys" in value) || !("catalog" in value)) return undefined;
-    const { catalog } = value;
-    const current = catalog === null || (typeof catalog === "object" && AGENT_PROVIDERS.every((provider) => provider in catalog));
-    return current ? value as HarnessStatus : undefined;
+    return value && typeof value === "object" && "keys" in value && "catalog" in value ? value as HarnessStatus : undefined;
   } catch {
     return undefined;
   }
@@ -30,7 +27,7 @@ function readLastStatus(key: string | undefined): HarnessStatus | undefined {
 
 export function useHarnessStatus(enabled: boolean) {
   const userId = useAuth().user?.id;
-  const cacheKey = userId ? `autopr:harness-status:${userId}` : undefined;
+  const cacheKey = userId ? `autopr:model-status:${userId}` : undefined;
   const query = useQuery({
     queryKey: [...HARNESS_STATUS_QUERY_KEY, userId],
     enabled,

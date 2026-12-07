@@ -45,5 +45,5 @@ export const utilityModel = Effect.fn("utilityModel")(function* (userId: string,
   const catalog = yield* modelCatalog;
   const model = catalogModel(catalog, provider, catalog[provider].utilityModel);
   const key = keys[provider];
-  return model && key ? Option.some(providerModel({ provider, model: model.apiId }, key)) : Option.none<HarnessModel>();
+  return model && key ? Option.some(providerModel({ provider, model: model.id }, key)) : Option.none<HarnessModel>();
 });

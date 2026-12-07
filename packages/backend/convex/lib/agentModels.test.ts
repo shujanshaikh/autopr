@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vite-plus/test";
 
-import { catalogModel, parseModelCatalog, storedModelKey } from "./agentModels";
+import { catalogModel, parseModelCatalog } from "./agentModels";
 
 const catalog = parseModelCatalog({
   "claude-code": {
@@ -26,29 +26,19 @@ const catalog = parseModelCatalog({
 });
 
 describe("model catalog", () => {
-  it("keeps only models an Anthropic or OpenAI API key can call, with the name each API knows them by", () => {
-    expect(catalog.anthropic.models.map((model) => [model.id, model.apiId])).toEqual([
-      ["opus-5-5", "claude-opus-5-5"],
-      ["sonnet", "claude-sonnet-5"],
-      ["claude-haiku-5-5", "claude-haiku-5-5"],
-      ["haiku", "claude-haiku-4-5-20251001"],
+  it("keeps only models an Anthropic or OpenAI API key can call, under the name each API knows them by", () => {
+    expect(catalog.anthropic.models.map((model) => model.id)).toEqual([
+      "claude-opus-5-5", "claude-sonnet-5", "claude-haiku-5-5", "claude-haiku-4-5-20251001",
     ]);
-    expect(catalog.openai.models.map((model) => [model.id, model.apiId])).toEqual([["gpt-5.6-terra", "gpt-5.6-terra"]]);
+    expect(catalog.openai.models.map((model) => model.id)).toEqual(["gpt-5.6-terra"]);
     expect(catalog.openai.models[0]?.reasoningEfforts).toEqual(["none", "low"]);
-    expect(catalog.anthropic).toMatchObject({ defaultModel: "sonnet", utilityModel: "haiku" });
+    expect(catalog.anthropic).toMatchObject({ defaultModel: "claude-sonnet-5", utilityModel: "claude-haiku-4-5-20251001" });
   });
 
   it("finds a provider's chosen model, or its default when none is chosen", () => {
-    expect(catalogModel(catalog, "anthropic", "opus-5-5")?.apiId).toBe("claude-opus-5-5");
-    expect(catalogModel(catalog, "anthropic", undefined)?.id).toBe("sonnet");
+    expect(catalogModel(catalog, "anthropic", "claude-opus-5-5")?.label).toBe("Opus 5.5");
+    expect(catalogModel(catalog, "anthropic", undefined)?.id).toBe("claude-sonnet-5");
     expect(catalogModel(catalog, "openai", "retired-model")).toBeUndefined();
     expect(catalogModel(undefined, "openai", undefined)).toBeUndefined();
-  });
-
-  it("reads favorites saved under the Claude Code and Codex names as their provider's models", () => {
-    expect(storedModelKey("claude-code:opus-5-5")).toBe("anthropic:opus-5-5");
-    expect(storedModelKey("codex:gpt-5.6-terra")).toBe("openai:gpt-5.6-terra");
-    expect(storedModelKey("openai:gpt-5.6-terra")).toBe("openai:gpt-5.6-terra");
-    expect(storedModelKey("xai:grok-4")).toBe("xai:grok-4");
   });
 });

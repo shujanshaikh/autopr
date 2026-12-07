@@ -2,7 +2,6 @@ import {
   AGENT_PROVIDERS,
   isAgentProvider,
   isReasoningEffort,
-  storedAgentProvider,
   type AgentProvider,
   type ReasoningEffort,
 } from "./projectSettings";
@@ -12,14 +11,13 @@ export const PROVIDER_LABELS: Record<AgentProvider, string> = {
   openai: "OpenAI",
 };
 
-const CATALOG_SOURCES: Record<AgentProvider, { key: string; credential: string; apiIdPrefix: string }> = {
-  anthropic: { key: "claude-code", credential: "anthropic-api-key", apiIdPrefix: "claude-" },
-  openai: { key: "codex", credential: "openai-api-key", apiIdPrefix: "" },
+const CATALOG_SOURCES: Record<AgentProvider, { key: string; credential: string; idPrefix: string }> = {
+  anthropic: { key: "claude-code", credential: "anthropic-api-key", idPrefix: "claude-" },
+  openai: { key: "codex", credential: "openai-api-key", idPrefix: "" },
 };
 
 export type CatalogModel = {
   id: string;
-  apiId: string;
   label: string;
   reasoningEfforts: readonly ReasoningEffort[];
   defaultReasoningEffort?: ReasoningEffort;
@@ -48,20 +46,22 @@ const record = (value: unknown): Record<string, unknown> | undefined =>
 
 const text = (value: unknown) => typeof value === "string" && value.trim() ? value.trim() : undefined;
 
-function parseModel(value: unknown, source: (typeof CATALOG_SOURCES)[AgentProvider]): CatalogModel | undefined {
-  const model = record(value);
-  const id = text(model?.id);
-  const apiId = text(model?.sdkId) ?? id;
-  const credentials = Array.isArray(model?.credentialIds) ? model.credentialIds : [];
-  if (!id || !apiId?.startsWith(source.apiIdPrefix) || !credentials.includes(source.credential)) return undefined;
-  const effort = record(model?.reasoningEffort);
+function parseModel(value: unknown, source: (typeof CATALOG_SOURCES)[AgentProvider]): { listedAs: string; model: CatalogModel } | undefined {
+  const entry = record(value);
+  const listedAs = text(entry?.id);
+  const id = text(entry?.sdkId) ?? listedAs;
+  const credentials = Array.isArray(entry?.credentialIds) ? entry.credentialIds : [];
+  if (!listedAs || !id?.startsWith(source.idPrefix) || !credentials.includes(source.credential)) return undefined;
+  const effort = record(entry?.reasoningEffort);
   const supported = Array.isArray(effort?.supported) ? effort.supported.filter(isReasoningEffort) : [];
   return {
-    id,
-    apiId,
-    label: text(model?.label) ?? id,
-    reasoningEfforts: supported,
-    ...(isReasoningEffort(effort?.default) && supported.includes(effort.default) ? { defaultReasoningEffort: effort.default } : {}),
+    listedAs,
+    model: {
+      id,
+      label: text(entry?.label) ?? id,
+      reasoningEfforts: supported,
+      ...(isReasoningEffort(effort?.default) && supported.includes(effort.default) ? { defaultReasoningEffort: effort.default } : {}),
+    },
   };
 }
 
@@ -70,9 +70,10 @@ export function parseModelCatalog(value: unknown): ModelCatalog {
   const parse = (provider: AgentProvider): ProviderModels => {
     const source = CATALOG_SOURCES[provider];
     const entry = record(providers?.[source.key]);
-    const models = (Array.isArray(entry?.models) ? entry.models : []).flatMap((model) => parseModel(model, source) ?? []);
-    const known = (id: unknown) => models.some((model) => model.id === id) ? text(id) : undefined;
-    return { defaultModel: known(entry?.default) ?? models[0]?.id, utilityModel: known(entry?.utility), models };
+    const listed = (Array.isArray(entry?.models) ? entry.models : []).flatMap((model) => parseModel(model, source) ?? []);
+    const models = listed.map(({ model }) => model).filter((model, index, all) => all.findIndex((other) => other.id === model.id) === index);
+    const idOf = (listedAs: unknown) => listed.find((candidate) => candidate.listedAs === listedAs)?.model.id;
+    return { defaultModel: idOf(entry?.default) ?? models[0]?.id, utilityModel: idOf(entry?.utility), models };
   };
   return { anthropic: parse("anthropic"), openai: parse("openai") };
 }
@@ -84,12 +85,6 @@ export function catalogModel(catalog: ModelCatalog | undefined, provider: AgentP
 
 export function agentModelKey(selection: AgentModelSelection) {
   return `${selection.provider}:${selection.modelId}`;
-}
-
-export function storedModelKey(key: string) {
-  const separator = key.indexOf(":");
-  const provider = separator > 0 ? storedAgentProvider(key.slice(0, separator)) : undefined;
-  return provider ? `${provider}:${key.slice(separator + 1)}` : key;
 }
 
 export function getAgentModelOptions(catalog: ModelCatalog | undefined, providers: readonly AgentProvider[] = AGENT_PROVIDERS) {
@@ -120,9 +115,8 @@ export function selectAgentReasoningEffort(
   option: Pick<AgentModelOption, "reasoningEfforts" | "defaultReasoningEffort"> | undefined,
   requested: string | undefined,
 ): ReasoningEffort | undefined {
-  const effort = requested === "ultra" ? "max" : requested;
-  if (!option) return isReasoningEffort(effort) ? effort : undefined;
-  if (isReasoningEffort(effort) && option.reasoningEfforts.includes(effort)) return effort;
+  if (!option) return isReasoningEffort(requested) ? requested : undefined;
+  if (isReasoningEffort(requested) && option.reasoningEfforts.includes(requested)) return requested;
   return option.defaultReasoningEffort;
 }
 

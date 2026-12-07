@@ -225,7 +225,7 @@ describe("a turn against each provider's API", () => {
       anthropicText("Fixed sum() in src/sum.js; node --test passes."),
     ];
     const run = services(session, rows);
-    const turn = payload(repo, { provider: "anthropic", modelId: "opus-5-5", apiModel: "claude-opus-5-5", reasoningEffort: "high" });
+    const turn = payload(repo, { provider: "anthropic", modelId: "claude-opus-5-5", reasoningEffort: "high" });
 
     yield* settleAgentRun(turn.options, { runId: "run-1", attempt: 1 }, streamAgentTurn(turn, "run-1")).pipe(Effect.provide(run.layer));
 
@@ -266,7 +266,7 @@ describe("a turn against each provider's API", () => {
       openaiText("Fixed sum(); the test passes."),
     ];
     const run = services(session, rows);
-    const turn = payload(repo, { provider: "openai", modelId: "gpt-5.6-terra", apiModel: "gpt-5.6-terra", reasoningEffort: "low" });
+    const turn = payload(repo, { provider: "openai", modelId: "gpt-5.6-terra", reasoningEffort: "low" });
 
     yield* settleAgentRun(turn.options, { runId: "run-1", attempt: 1 }, streamAgentTurn(turn, "run-1")).pipe(Effect.provide(run.layer));
 
@@ -291,7 +291,7 @@ describe("a turn against each provider's API", () => {
     yield* saveHarnessKey("owner", "anthropic", "sk-ant-revoked-0003").pipe(Effect.provide(fakeWorkOSLayer));
     scripts.anthropic = [];
     const run = services(session, rows);
-    const turn = payload(repo, { provider: "anthropic", modelId: "opus-5-5", apiModel: "claude-opus-5-5" });
+    const turn = payload(repo, { provider: "anthropic", modelId: "claude-opus-5-5" });
 
     yield* settleAgentRun(turn.options, { runId: "run-1", attempt: 1 }, streamAgentTurn(turn, "run-1")).pipe(Effect.provide(run.layer));
 
@@ -304,7 +304,7 @@ describe("a turn against each provider's API", () => {
     resetFakeVault();
     seen.length = 0;
     yield* saveHarnessKey("owner", "anthropic", "sk-ant-test-key-0004").pipe(Effect.provide(fakeWorkOSLayer));
-    const convex = { query: () => Effect.succeed({ threadId: "thread-1", authorId: "owner", agentProvider: "claude-code" }) };
+    const convex = { query: () => Effect.succeed({ threadId: "thread-1", authorId: "owner", agentProvider: "anthropic" }) };
 
     const text = yield* generateHarnessText({ threadId: "thread-1", prompt: "Write a title for: fix sum" }).pipe(
       Effect.provide(Layer.succeed(ConvexServer, convex as unknown as ConvexServer["Service"])),

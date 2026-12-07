@@ -90,7 +90,7 @@ describe("side threads", () => {
       threads: [{
         threadId: "parent", projectId: "project-1", authorId: "owner", title: "Main",
         workspaceMode: "worktree", sandboxId: "parent-machine", featureBranch: "feature",
-        agentProvider: "openai-codex", agentModel: "gpt-5",
+        agentProvider: "openai", agentModel: "gpt-5",
       }],
     });
     const ctx = { db, auth: { getUserIdentity: async () => ({ subject: "owner" }) } };
@@ -101,7 +101,7 @@ describe("side threads", () => {
   it("creates a child without a machine of its own that keeps the parent's model and reuses an unused one", async () => {
     const { ctx, rows, thread } = await sideContext();
     const first = await createSide(ctx, "parent");
-    expect(thread(first)).toMatchObject({ parentThreadId: "parent", agentProvider: "openai-codex", agentModel: "gpt-5" });
+    expect(thread(first)).toMatchObject({ parentThreadId: "parent", agentProvider: "openai", agentModel: "gpt-5" });
     expect(thread(first)?.sandboxId).toBeUndefined();
     expect(thread(first)?.workspaceMode).toBeUndefined();
     expect(await createSide(ctx, "parent")).toBe(first);

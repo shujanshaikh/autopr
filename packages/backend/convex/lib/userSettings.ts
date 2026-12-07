@@ -1,5 +1,4 @@
 import type { QueryCtx } from "../_generated/server";
-import { storedModelKey } from "./agentModels";
 import { userPreferencesFrom } from "./userPreferences";
 
 type UserSettingsCtx = Pick<QueryCtx, "db">;
@@ -11,7 +10,7 @@ export async function getUserSettingsForAuthor(ctx: UserSettingsCtx, authorId: s
     .unique();
 
   return {
-    favoriteModelKeys: [...new Set((settings?.favoriteModelKeys ?? []).map(storedModelKey))],
+    favoriteModelKeys: settings?.favoriteModelKeys ?? [],
     ...userPreferencesFrom(settings),
   };
 }

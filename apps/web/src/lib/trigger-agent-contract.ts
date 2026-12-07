@@ -73,7 +73,6 @@ export function buildThreadRunContext(options: {
 export interface TurnModel {
   provider: AgentProvider;
   modelId: string;
-  apiModel: string;
   reasoningEffort?: ReasoningEffort;
 }
 

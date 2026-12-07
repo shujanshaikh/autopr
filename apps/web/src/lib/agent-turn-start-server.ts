@@ -234,7 +234,7 @@ const turnModel = Effect.fn("turnModel")(function* (
     return yield* new ApiError({ status: 503, code: "MODEL_CATALOG_UNAVAILABLE", message: "Could not load the model list. Try again in a moment." });
   }
   const reasoningEffort = selectAgentReasoningEffort(entry, requested.reasoningEffort);
-  return { provider, modelId, apiModel: entry?.apiId ?? modelId, ...(reasoningEffort ? { reasoningEffort } : {}) } satisfies TurnModel;
+  return { provider, modelId, ...(reasoningEffort ? { reasoningEffort } : {}) } satisfies TurnModel;
 });
 
 const mainThreadExchange = Effect.fnUntraced(function* (parentThreadId: string) {

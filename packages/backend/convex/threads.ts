@@ -481,10 +481,6 @@ async function forgetThreadMachine(ctx: MutationCtx, thread: Doc<"threads">) {
   const now = Date.now();
   await ctx.db.patch(thread._id, {
     sandboxId: undefined,
-    harnessEnvHash: undefined,
-    mcpTokenHash: undefined,
-    conversationId: undefined,
-    conversationKey: undefined,
     sandboxDeletionClaim: undefined,
     sandboxRuntimeStatus: undefined,
     sandboxLastActiveAt: undefined,

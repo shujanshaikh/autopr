@@ -50,7 +50,7 @@ import { fakeWorkOSLayer, resetFakeVault } from "./workos-vault-store.fake";
 const project = { projectId: "project-1", repoFullName: "acme/widget", cloneUrl: "https://github.com/acme/widget.git" } as Doc<"projects">;
 const thread = {
   threadId: "thread-1", projectId: "project-1", title: "Fix",
-  agentProvider: "claude-code", agentModel: "opus-5-5",
+  agentProvider: "anthropic", agentModel: "claude-opus-5-5",
 } as Doc<"threads">;
 const machine = {
   thread,
@@ -118,7 +118,7 @@ describe("startThreadAgentTurn", () => {
     expect(Exit.isFailure(exit) && Cause.squash(exit.cause)).toMatchObject({ code: "HARNESS_KEY_MISSING", message: expect.stringContaining("Anthropic") });
   }));
 
-  it.effect("sends the worker the new message, its files and the model's API name, and never the key", () => Effect.gen(function* () {
+  it.effect("sends the worker the new message, its files and the model, and never the key", () => Effect.gen(function* () {
     yield* withAnthropicKey;
     fakes.machine = Effect.succeed(machine);
     expect(yield* (startTurn as Effect.Effect<unknown, unknown>)).toMatchObject({ runId: "run-1" });
@@ -127,7 +127,7 @@ describe("startThreadAgentTurn", () => {
         threadId: "thread-1",
         userId: "user-1",
         userMessageId: "user-1",
-        model: { provider: "anthropic", modelId: "opus-5-5", apiModel: "claude-opus-5-5", reasoningEffort: "high" },
+        model: { provider: "anthropic", modelId: "claude-opus-5-5", reasoningEffort: "high" },
         sandboxId: "machine-1",
         sandboxWorkDir: "/home/user/widget",
         repository: "acme/widget",
@@ -143,6 +143,6 @@ describe("startThreadAgentTurn", () => {
     fakes.machine = Effect.succeed(machine);
     fakes.catalogDown = true;
     yield* (startTurn as Effect.Effect<unknown, unknown>);
-    expect(fakes.triggered[0]).toMatchObject({ options: { model: { provider: "anthropic", modelId: "opus-5-5", apiModel: "opus-5-5" } } });
+    expect(fakes.triggered[0]).toMatchObject({ options: { model: { provider: "anthropic", modelId: "claude-opus-5-5" } } });
   }));
 });

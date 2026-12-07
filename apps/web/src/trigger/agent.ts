@@ -284,7 +284,7 @@ const prepareTurn = Effect.fn("prepareAgentTurn")(function* (payload: AgentTaskP
   const drive = yield* makeAgentTurnDrive(grantArgs(options));
   const [machine, model, conversation, attachments] = yield* Effect.all([
     prepareTurnMachine(session, resumed ? "resumed" : { threadId: options.threadId, label: prompt.text }, drive.load),
-    userModel(options.userId, { provider: options.model.provider, model: options.model.apiModel, reasoningEffort: options.model.reasoningEffort }),
+    userModel(options.userId, { provider: options.model.provider, model: options.model.modelId, reasoningEffort: options.model.reasoningEffort }),
     loadConversation(options),
     writeAttachments(session, options, prompt.files, resumed),
   ], { concurrency: "unbounded" });

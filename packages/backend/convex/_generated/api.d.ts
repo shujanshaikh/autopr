@@ -56,6 +56,7 @@ import type * as lib_threadWorktree from "../lib/threadWorktree.js";
 import type * as lib_userPreferences from "../lib/userPreferences.js";
 import type * as lib_userSettings from "../lib/userSettings.js";
 import type * as messages from "../messages.js";
+import type * as migrations from "../migrations.js";
 import type * as projectActions from "../projectActions.js";
 import type * as projects from "../projects.js";
 import type * as recordingArtifactActions from "../recordingArtifactActions.js";
@@ -121,6 +122,7 @@ declare const fullApi: ApiFromModules<{
   "lib/userPreferences": typeof lib_userPreferences;
   "lib/userSettings": typeof lib_userSettings;
   messages: typeof messages;
+  migrations: typeof migrations;
   projectActions: typeof projectActions;
   projects: typeof projects;
   recordingArtifactActions: typeof recordingArtifactActions;

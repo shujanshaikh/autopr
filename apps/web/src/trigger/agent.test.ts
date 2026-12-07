@@ -218,7 +218,7 @@ const payload = (resume?: AgentTaskPayload["resume"]): AgentTaskPayload => ({
     startedAt: 1_000,
     repository: "acme/widget",
     repoBranch: "autopr/fix",
-    model: { provider: "anthropic", modelId: "opus-5-5", apiModel: "claude-opus-5-5", reasoningEffort: "high" },
+    model: { provider: "anthropic", modelId: "claude-opus-5-5", reasoningEffort: "high" },
   },
   prompt: { text: "Add the note and run the tests", files: [] },
   ...(resume ? { resume } : {}),
@@ -282,7 +282,7 @@ describe("streamAgentTurn", () => {
     ]);
     expect(saved?.metadata).toMatchObject({ usage: { inputTokens: 300, outputTokens: 60, cachedInputTokens: 120 }, run: { startedAt: 1_000 } });
     expect(saved?.metrics).toEqual([expect.objectContaining({
-      role: "builder", provider: "anthropic", modelId: "opus-5-5", reasoningEffort: "high",
+      role: "builder", provider: "anthropic", modelId: "claude-opus-5-5", reasoningEffort: "high",
       modelCalls: 3, inputTokens: 300, outputTokens: 60, fileEdits: 1, toolErrors: 0,
     })]);
     expect(services.convexCalls.at(-1)).toMatchObject({ name: "threads:markRunFinishedFromAgent", args: { outcome: "succeeded" } });

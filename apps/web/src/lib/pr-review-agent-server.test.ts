@@ -141,7 +141,7 @@ describe("reviewOnFork", () => {
     );
     reviewer.model = model;
     yield* saveHarnessKey("owner", "anthropic", "sk-ant-review-0001").pipe(Effect.provide(fakeWorkOSLayer));
-    const thread = { threadId: "thread-1", authorId: "owner", sandboxId: "machine-1", worktreePath: "/workspace", agentProvider: "claude-code", agentModel: "sonnet" } as Doc<"threads">;
+    const thread = { threadId: "thread-1", authorId: "owner", sandboxId: "machine-1", worktreePath: "/workspace", agentProvider: "anthropic", agentModel: "claude-sonnet-5" } as Doc<"threads">;
 
     const reply = yield* reviewOnFork(thread, undefined, { number: 7, headSha: "def456" }, "Diff:\n+new line").pipe(
       Effect.provide(Layer.mock(Sandboxes)({
