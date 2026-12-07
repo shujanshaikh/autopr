@@ -1009,11 +1009,11 @@ export const markTaskTurnStartedInternal = internalMutation({
 
 async function handOverRun(ctx: MutationCtx, thread: Doc<"threads">, args: { fromRunId: string; toRunId: string }) {
   if (thread.lastFinishedRunId === args.toRunId) return true;
-  if (thread.lastFinishedRunId === args.fromRunId) return false;
+  if (thread.lastFinishedRunId === args.fromRunId || !thread.activeTurn) return false;
   if (thread.currentRunId !== args.fromRunId && thread.currentRunId !== args.toRunId) return false;
   await ctx.db.patch(thread._id, {
     currentRunId: args.toRunId,
-    ...(thread.activeTurn ? { activeTurn: { ...thread.activeTurn, runId: args.toRunId } } : {}),
+    activeTurn: { ...thread.activeTurn, runId: args.toRunId },
     isLive: true,
     updatedAt: Date.now(),
   });
@@ -1049,6 +1049,18 @@ export const recoverRun = mutation({
   handler: async (ctx, args) => {
     const thread = await requireOwnedThread(ctx, args.threadId);
     return await handOverRun(ctx, thread, args);
+  },
+});
+
+export const stopActiveTurn = mutation({
+  args: { threadId: v.string(), runId: v.string(), assistantMessageId: v.optional(v.string()) },
+  returns: v.union(v.string(), v.null()),
+  handler: async (ctx, args) => {
+    const thread = await requireOwnedThread(ctx, args.threadId);
+    const turn = thread.activeTurn;
+    if (!turn || (turn.runId !== args.runId && turn.assistantMessageId !== args.assistantMessageId)) return null;
+    await ctx.db.patch(thread._id, { activeTurn: undefined });
+    return turn.runId;
   },
 });
 

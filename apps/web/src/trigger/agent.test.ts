@@ -381,6 +381,7 @@ describe("streamAgentTurn", () => {
     const names = services.convexNames();
     expect(names.at(-1)).toBe("threads:markRunFinishedFromAgent");
     expect(names.lastIndexOf("messages:patchAssistantFromAgent")).toBe(names.length - 2);
+    expect(services.saves().at(-1)?.metadata).toMatchObject({ usage: { inputTokens: 100 }, run: { startedAt: 1_000, durationSeconds: expect.any(Number) } });
     expect(services.convexCalls.at(-1)?.args).toMatchObject({ outcome: "cancelled" });
   }));
 

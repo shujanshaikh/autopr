@@ -7,7 +7,6 @@ type Part = UIMessage["parts"][number];
 
 const MAX_HISTORY_CHARS = 160_000;
 const MAX_MESSAGE_CHARS = 24_000;
-const MAX_RESUME_CHARS = 400_000;
 
 export const INTERRUPTED_TOOL_CALL =
   "The worker running this turn restarted before this call finished, so its result is unknown. Check the workspace before you rely on it or repeat it.";
@@ -66,8 +65,7 @@ export async function resumeMessages(parts: readonly Part[], tools: ToolSet): Pr
   if (parts.length === 0) return [];
   const converted = await convertToModelMessages([{ role: "assistant", parts: [...parts] }], { tools, ignoreIncompleteToolCalls: true });
   if (converted.length === 0) return [];
-  const fitting = JSON.stringify(converted).length > MAX_RESUME_CHARS ? pruneToolTraffic(converted) : converted;
-  return [...fitting, { role: "user", content: RESUME_NOTE }];
+  return [...pruneToolTraffic(converted), { role: "user", content: RESUME_NOTE }];
 }
 
 export function replayChunks(parts: readonly Part[]): UIMessageChunk[] {

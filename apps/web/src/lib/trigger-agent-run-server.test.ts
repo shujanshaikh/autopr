@@ -18,7 +18,7 @@ import { HttpServerRequest } from "effect/http";
 import { describe, expect } from "vite-plus/test";
 
 import { ConvexServer } from "./convex-server";
-import { reconcileThreadWithTriggerRun, stopReplacementWorker, TriggerRuns, triggerRunFailureMessage } from "./trigger-agent-run-server";
+import { reconcileThreadWithTriggerRun, cancelTurnWorker, TriggerRuns, triggerRunFailureMessage } from "./trigger-agent-run-server";
 
 describe("Trigger run error display", () => {
   it("uses the root stack exception instead of Trigger's generic wrapper", () => {
@@ -87,15 +87,13 @@ describe("reconciling a run whose worker died", () => {
   });
 });
 
-describe("stopping a turn while it moves to a new worker", () => {
-  const stopped = { projectId: "project-1", threadId: "thread-1", runId: "run-1" };
-
-  function services(thread: Record<string, unknown>) {
+describe("cancelling a turn's worker", () => {
+  it.effect("cancels the run and marks the thread's turn cancelled", () => {
     const cancelled: string[] = [];
     const finished: Array<Record<string, unknown>> = [];
     const call = (ref: FunctionReference<"query" | "mutation" | "action">, args: Record<string, unknown>) => Effect.sync(() => {
       const name = getFunctionName(ref);
-      if (name === "threads:get") return { threadId: "thread-1", ...thread };
+      if (name === "threads:get") return { threadId: "thread-1" };
       if (name === "threads:markRunFinished") finished.push(args);
       return null;
     });
@@ -108,27 +106,11 @@ describe("stopping a turn while it moves to a new worker", () => {
         retrieve: () => Effect.succeed(Option.some(run)),
       } as never),
     );
-    return { cancelled, finished, layer };
-  }
-
-  it.effect("also stops the worker that took the same turn over", () => {
-    const moved = services({ currentRunId: "run-2", activeTurn: { runId: "run-2", assistantMessageId: "assistant-1" } });
     return Effect.gen(function* () {
-      yield* stopReplacementWorker(stopped, "assistant-1", { recover: false });
-      expect(moved.cancelled).toEqual(["run-2"]);
-      expect(moved.finished).toEqual([{ threadId: "thread-1", runId: "run-2", cancelledAssistantMessageId: "assistant-1" }]);
-    }).pipe(Effect.provide(moved.layer));
-  });
-
-  it.effect("leaves the thread alone when nothing took the turn over or a later turn is running", () => {
-    const same = services({ currentRunId: "run-1", activeTurn: { runId: "run-1", assistantMessageId: "assistant-1" } });
-    const later = services({ currentRunId: "run-9", activeTurn: { runId: "run-9", assistantMessageId: "assistant-2" } });
-    const idle = services({});
-    return Effect.gen(function* () {
-      yield* stopReplacementWorker(stopped, "assistant-1", { recover: false }).pipe(Effect.provide(same.layer));
-      yield* stopReplacementWorker(stopped, "assistant-1", { recover: false }).pipe(Effect.provide(later.layer));
-      yield* stopReplacementWorker(stopped, "assistant-1", { recover: false }).pipe(Effect.provide(idle.layer));
-      expect([...same.cancelled, ...later.cancelled, ...idle.cancelled]).toEqual([]);
-    });
+      const result = yield* cancelTurnWorker({ projectId: "project-1", threadId: "thread-1" }, "run-2", { recover: false });
+      expect(result).toMatchObject({ isCancelled: true });
+      expect(cancelled).toEqual(["run-2"]);
+      expect(finished).toEqual([{ threadId: "thread-1", runId: "run-2", cancelledAssistantMessageId: "assistant-1" }]);
+    }).pipe(Effect.provide(layer));
   });
 });

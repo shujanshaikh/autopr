@@ -41,6 +41,8 @@ const ThreadReadInput = Schema.Struct({
     .pipe(Schema.withDecodingDefaultKey(Effect.succeed(0))),
 });
 
+const MAX_THREAD_READ_SKIP = 400;
+
 export function threadHistory(heading: string, page: Parameters<typeof crewTranscript>[0], skip: number, older: boolean) {
   return [
     `${heading}: showing ${page.length} messages that end ${skip} before the latest.`,
@@ -56,6 +58,7 @@ export function turnAgentTools(context: TurnToolsContext): AgentTool<AgentConvex
     ThreadReadInput,
     ({ threadId, messages, skip }) => Effect.gen(function* () {
       const from = Math.max(0, Math.floor(skip));
+      if (from > MAX_THREAD_READ_SKIP) return `thread_read reaches ${MAX_THREAD_READ_SKIP} messages back; older history is not available here.`;
       const found = yield* AgentConvex.use((convex) => convex.action(api.messages.listThreadFromAgent, {
         ...context.grant,
         ...(threadId ? { targetThreadId: threadId } : {}),

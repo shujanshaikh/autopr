@@ -54,7 +54,7 @@ describe("dropVendorHarnessState", () => {
   });
 
   it("walks every table a page at a time and leaves current rows untouched", async () => {
-    const threads = Array.from({ length: 250 }, (_, index) => ({ threadId: `t-${index}`, agentProvider: "openai", agentModel: "gpt-5.6-terra" }));
+    const threads = Array.from({ length: 60 }, (_, index) => ({ threadId: `t-${index}`, agentProvider: "openai", agentModel: "gpt-5.6-terra" }));
     const { rows, calls } = await runToEnd({ threads });
     expect(calls).toBe(6);
     expect(rows("threads").map(stripped)).toEqual(threads);

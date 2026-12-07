@@ -117,20 +117,19 @@ describe("resuming a turn on a new worker", () => {
     expect(JSON.parse(JSON.stringify(record(chunks).parts))).toEqual(saved);
   });
 
-  it("drops older tool traffic when the saved turn is too large to send again in full", async () => {
+  it("sends a resumed turn's latest tool traffic and only the text of its older steps, as pruning would have left them", async () => {
     const { tools } = await turnChunks();
-    const big = "x".repeat(60_000);
     const saved = Array.from({ length: 12 }, (_, index): Part[] => [
       { type: "step-start" },
       { type: "text", text: `step ${index}`, state: "done" },
-      { type: "tool-run", toolCallId: `call-${index}`, state: "output-available", input: { command: "cat big" }, output: { text: `[${index}] ${big}` } } as Part,
+      { type: "tool-run", toolCallId: `call-${index}`, state: "output-available", input: { command: "cat log" }, output: { text: `[${index}] output` } } as Part,
     ]).flat();
     const messages = await resumeMessages(saved, tools);
     const sent = JSON.stringify(messages);
-    expect(sent.length).toBeLessThan(450_000);
     expect(sent).toContain("step 0");
-    expect(sent).not.toContain(`[0] ${big.slice(0, 20)}`);
-    expect(sent).toContain(`[11] ${big.slice(0, 20)}`);
+    expect(sent).not.toContain("[5] output");
+    expect(sent).toContain("[6] output");
+    expect(sent).toContain("[11] output");
     expect(messages.at(-1)).toEqual({ role: "user", content: RESUME_NOTE });
   });
 

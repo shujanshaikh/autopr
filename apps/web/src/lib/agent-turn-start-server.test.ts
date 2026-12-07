@@ -138,6 +138,16 @@ describe("startThreadAgentTurn", () => {
     expect(JSON.stringify(fakes.triggered)).not.toContain("sk-ant-test-1234");
   }));
 
+  it.effect("runs the provider's default model when the saved one is not in the model list", () => Effect.gen(function* () {
+    yield* withAnthropicKey;
+    fakes.machine = Effect.succeed(machine);
+    const saved = answers["threads:get"]!;
+    answers["threads:get"] = () => ({ ...thread, agentModel: "sonnet", agentReasoningEffort: "high" });
+    yield* (startTurn as Effect.Effect<unknown, unknown>);
+    answers["threads:get"] = saved;
+    expect(fakes.triggered[0]).toMatchObject({ options: { model: { provider: "anthropic", modelId: "claude-sonnet-5" } } });
+  }));
+
   it.effect("runs the saved model by its own name when the model list cannot be loaded", () => Effect.gen(function* () {
     yield* withAnthropicKey;
     fakes.machine = Effect.succeed(machine);

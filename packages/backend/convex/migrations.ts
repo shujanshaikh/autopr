@@ -9,7 +9,7 @@ const TABLES = ["threads", "projects", "agentRunMetrics", "userSettings"] as con
 type Table = (typeof TABLES)[number];
 type Change<T extends Table> = Partial<Doc<T>> | "delete" | undefined;
 
-const PAGE_SIZE = 100;
+const PAGE_SIZE = 25;
 
 const VENDOR_HARNESS_FIELDS = {
   harnessEnvHash: undefined,

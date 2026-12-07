@@ -200,7 +200,7 @@ const signInForTurn = (login: SandboxGithubLogin) => holdGithubLogin({
 const PERSIST_EVERY = Duration.seconds(5);
 const HAND_OVER_AFTER = Duration.minutes(45);
 const MAX_HANDOVERS = 8;
-const HISTORY_MESSAGES = 100;
+const HISTORY_MESSAGES = 50;
 const RUN_STOP_GRACE = Duration.seconds(15);
 
 type Resume = NonNullable<AgentTaskPayload["resume"]>;
@@ -366,6 +366,12 @@ function tokenTotals(prepared: PreparedTurn, usage: LoopUsage) {
   };
 }
 
+const finishedRun = (options: AgentTaskOptions, completedAt: number) => ({
+  startedAt: options.startedAt,
+  completedAt,
+  durationSeconds: Math.max(0, Math.round((completedAt - options.startedAt) / 1_000)),
+});
+
 const runTurn = Effect.fn("runAgentTurn")(function* (options: AgentTaskOptions, prepared: PreparedTurn, stopAt: number) {
   const convex = yield* AgentConvex;
   const stream = yield* AgentUIStream;
@@ -411,7 +417,11 @@ const runTurn = Effect.fn("runAgentTurn")(function* (options: AgentTaskOptions, 
     Effect.catchIf((error) => !isAbortError(error), (error) => Effect.succeed(error)),
     Effect.onInterrupt(() => Effect.sync(() => abort.abort()).pipe(
       Effect.andThen(Fiber.interrupt(saving)),
-      Effect.andThen(save(sanitizeStoppedAssistantParts(recorder.parts), interim())),
+      Effect.andThen(Clock.currentTimeMillis),
+      Effect.flatMap((stoppedAt) => save(sanitizeStoppedAssistantParts(recorder.parts), {
+        usage: tokenTotals(prepared, turn.usage),
+        run: finishedRun(options, stoppedAt),
+      })),
       Effect.timeout("10 seconds"),
       Effect.ignore,
     )),
@@ -447,15 +457,7 @@ export const streamAgentTurn = Effect.fn("streamAgentTurn")(function* (payload: 
     yield* save(lost ? resumableParts(recorder.parts) : recorder.parts, { usage: tokens, run: { startedAt: options.startedAt } });
     return yield* handOverTurn(payload, runId, lost);
   }
-  const metadata = {
-    usage: tokens,
-    contextUsage: { totalTokens: usage.contextTokens },
-    run: {
-      startedAt: options.startedAt,
-      completedAt,
-      durationSeconds: Math.max(0, Math.round((completedAt - options.startedAt) / 1_000)),
-    },
-  };
+  const metadata = { usage: tokens, contextUsage: { totalTokens: usage.contextTokens }, run: finishedRun(options, completedAt) };
   const parts = sanitizeStoppedAssistantParts(recorder.parts);
   yield* save(parts, metadata, {
     metrics: turnRunMetrics(options, parts, { durationMs: completedAt - options.startedAt, ...tokens, helpers: prepared.helpers }),

@@ -157,17 +157,16 @@ export const reconcileThreadWithTriggerRun = Effect.fn("reconcileThreadWithTrigg
   }
 });
 
-export const stopReplacementWorker = Effect.fn("stopReplacementWorker")(function* (
-  stopped: { projectId: string; threadId: string; runId: string },
-  assistantMessageId: unknown,
+export const cancelTurnWorker = Effect.fn("cancelTurnWorker")(function* (
+  thread: { projectId: string; threadId: string },
+  runId: string,
   options: { readonly recover: boolean },
 ) {
-  const thread = yield* ConvexServer.use((convex) => convex.query(api.threads.get, { threadId: stopped.threadId }));
-  const turn = thread?.activeTurn;
-  if (!turn || turn.runId === stopped.runId || turn.assistantMessageId !== assistantMessageId) return;
-  yield* TriggerRuns.use((triggerRuns) => triggerRuns.cancel(turn.runId));
-  const lookup = yield* lookupTriggerAgentRun(turn.runId, stopped);
-  yield* reconcileThreadWithTriggerRun(stopped.threadId, turn.runId, lookup.status === "found" ? lookup.run : null, options);
+  yield* TriggerRuns.use((triggerRuns) => triggerRuns.cancel(runId));
+  const lookup = yield* lookupTriggerAgentRun(runId, thread);
+  const run = lookup.status === "found" ? lookup.run : null;
+  yield* reconcileThreadWithTriggerRun(thread.threadId, runId, run, options);
+  return run;
 });
 
 type TriggerRunError = {

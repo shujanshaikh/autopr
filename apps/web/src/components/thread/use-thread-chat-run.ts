@@ -271,21 +271,7 @@ export function useStopGeneration({
 
     activeRunIdRef.current = undefined;
 
-    const stopPromise = fetch(getRunApi(runId), {
-      method: "POST",
-      headers: {
-        "Content-Type": "application/json",
-      },
-      body: JSON.stringify({
-        assistantMessage: assistantMessage
-          ? {
-              id: assistantMessage.id,
-              parts: assistantMessage.parts,
-              metadata: assistantMetadata,
-            }
-          : undefined,
-      }),
-    })
+    const stopPromise = fetch(getRunApi(runId), { method: "POST" })
       .then((response) => {
         if (!response.ok) {
           throw new Error(`Failed to cancel Trigger.dev run: ${response.status}`);

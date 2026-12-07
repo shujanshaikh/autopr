@@ -13,6 +13,7 @@ import {
   markTaskTurnStartedInternal,
   recordPullRequestCiOutcome,
   recoverRun,
+  stopActiveTurn,
   removeInternal,
   setUnread,
   updateGeneratedFeatureBranch,
@@ -227,6 +228,19 @@ describe("turns that outlive their worker", () => {
     expect(await handOver(ctx, { ...args, tokenHash, fromRunId: "run-1", toRunId: "run-2" })).toBe(true);
     expect(thread()).toMatchObject({ currentRunId: "run-2", isLive: true, activeTurn: { runId: "run-2", assistantMessageId: "assistant-1" } });
     expect(await handOver(ctx, { ...args, tokenHash, fromRunId: "run-1", toRunId: "run-2" })).toBe(true);
+  });
+
+  it("lets no worker take over a turn once the user stopped it, whichever run the stop named", async () => {
+    const { ctx, tokenHash, thread } = await context({
+      currentRunId: "run-2", isLive: true, activeTurn: { runId: "run-2", assistantMessageId: "assistant-1" },
+    });
+    const stop = handlerOf(stopActiveTurn);
+    expect(await stop(ctx, { threadId: "thread-1", runId: "run-9", assistantMessageId: "another-reply" })).toBeNull();
+    expect(await stop(ctx, { threadId: "thread-1", runId: "run-1", assistantMessageId: "assistant-1" })).toBe("run-2");
+    expect(thread().activeTurn).toBeUndefined();
+    expect(await handlerOf(handOverRunFromAgentInternal)(ctx, { ...args, tokenHash, fromRunId: "run-2", toRunId: "run-3" })).toBe(false);
+    expect(await handlerOf(recoverRun)(ctx, { threadId: "thread-1", fromRunId: "run-2", toRunId: "run-3" })).toBe(false);
+    expect(thread().currentRunId).toBe("run-2");
   });
 
   it("does not revive a run that already finished, and forgets the turn when it ends", async () => {

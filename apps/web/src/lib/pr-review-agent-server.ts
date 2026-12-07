@@ -39,8 +39,9 @@ const reviewModel = Effect.fn("pullRequestReview.model")(function* (thread: Doc<
   const saved = storedAgentProvider(thread.agentProvider);
   const provider = saved && withKeys.includes(saved) ? saved : withKeys[0];
   if (!provider) return yield* new ReviewUnavailable({ message: "The thread's owner has no model API key." });
-  const model = catalogModel(yield* modelCatalog, provider, provider === saved ? thread.agentModel : undefined);
-  if (!model) return yield* new ReviewUnavailable({ message: "The thread's model is not in the model list." });
+  const catalog = yield* modelCatalog;
+  const model = catalogModel(catalog, provider, provider === saved ? thread.agentModel : undefined) ?? catalogModel(catalog, provider, undefined);
+  if (!model) return yield* new ReviewUnavailable({ message: "The model list has no model for the thread's provider." });
   return yield* userModel(thread.authorId, { provider, model: model.id });
 });
 
