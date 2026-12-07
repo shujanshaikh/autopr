@@ -92,8 +92,8 @@ export function pruneToolTraffic(messages: readonly ModelMessage[], keep = RECEN
   const older = messages.slice(0, boundary).flatMap((message): ModelMessage[] => {
     if (message.role === "tool") return [];
     if (message.role !== "assistant" || typeof message.content === "string") return [message];
-    const text = message.content.filter((part) => part.type === "text");
-    return text.length > 0 ? [{ ...message, content: text }] : [];
+    const kept = message.content.filter((part) => part.type === "text" || part.type === "custom");
+    return kept.length > 0 ? [{ ...message, content: kept }] : [];
   });
   return [...older, ...messages.slice(boundary)];
 }

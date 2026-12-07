@@ -78,8 +78,10 @@ export function createdFileContent(diff: string): string {
   return lines.length > 0 ? `${lines.join("\n")}\n` : "";
 }
 
+const endsWithCarriageReturn = (line: string | undefined) => line?.endsWith("\r") ?? false;
+
 const COMPARISONS: ReadonlyArray<(line: string) => string> = [
-  (line) => line,
+  (line) => endsWithCarriageReturn(line) ? line.slice(0, -1) : line,
   (line) => line.trimEnd(),
   (line) => line.trim(),
 ];
@@ -113,8 +115,7 @@ function afterAnchor(file: readonly string[], anchor: string, from: number) {
 }
 
 export function applyFileDiff(original: string, diff: string): string {
-  const lineEnding = original.includes("\r\n") ? "\r\n" : "\n";
-  const file = original.split(/\r?\n/);
+  const file = original.split("\n");
   let cursor = 0;
   for (const section of sections(diff)) {
     for (const anchor of section.anchors) cursor = afterAnchor(file, anchor, cursor);
@@ -125,14 +126,17 @@ export function applyFileDiff(original: string, diff: string): string {
       throw new PatchError(`These lines were not found in the file${after}:\n${before.join("\n")}`);
     }
     let read = at;
+    const neighbour = file[at] === "" && at === file.length - 1 ? file[at - 1] : file[at];
+    let ending = endsWithCarriageReturn(neighbour) ? "\r" : "";
     const replacement = section.lines.flatMap((line) => {
-      if (line.kind === "+") return [line.text];
-      const kept = file[read] ?? line.text;
+      if (line.kind === "+") return [`${line.text}${ending}`];
+      const existing = file[read];
       read += 1;
-      return line.kind === " " ? [kept] : [];
+      if (existing !== undefined) ending = endsWithCarriageReturn(existing) ? "\r" : "";
+      return line.kind === " " ? [existing ?? line.text] : [];
     });
     file.splice(at, before.length, ...replacement);
     cursor = at + replacement.length;
   }
-  return file.join(lineEnding);
+  return file.join("\n");
 }

@@ -190,6 +190,22 @@ describe("resuming a turn on a new worker", () => {
     expect(recorder.parts).toEqual(saved);
   });
 
+  it("still sends OpenAI's compaction item when a very large resumed turn loses its old tool traffic", async () => {
+    const { tools } = await turnChunks();
+    const saved: Part[] = [
+      { type: "custom", kind: "openai.compaction", providerMetadata: { openai: { type: "compaction", itemId: "cmp_1", encryptedContent: "enc" } } } as Part,
+      ...Array.from({ length: 12 }, (_, index): Part[] => [
+        { type: "step-start" },
+        { type: "tool-run", toolCallId: `call-${index}`, state: "output-available", input: { command: "cat log" }, output: { text: `[${index}] ${"x".repeat(60_000)}` } } as Part,
+      ]).flat(),
+    ];
+    const sent = JSON.stringify(await resumeMessages(saved, tools));
+    expect(sent).not.toContain("[2] x");
+    expect(sent).toContain("[11] x");
+    expect(sent).toContain('"kind":"openai.compaction"');
+    expect(sent).toContain("cmp_1");
+  });
+
   it("gives an interrupted patch the failed result its protocol requires, not an error text", () => {
     const [part] = resumableParts([
       { type: "tool-apply_patch", toolCallId: "call-1", state: "input-available", input: { callId: "call-1", operation: { type: "delete_file", path: "a.txt" } }, callProviderMetadata: { openai: { itemId: "apc_1" } } } as unknown as Part,

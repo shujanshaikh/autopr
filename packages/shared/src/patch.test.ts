@@ -54,6 +54,11 @@ describe("applyFileDiff", () => {
 
   it("keeps a file's Windows line endings", () => {
     expect(applyFileDiff("a\r\nb\r\n", "@@\n-b\n+c")).toBe("a\r\nc\r\n");
+    expect(applyFileDiff("a\r\nb\r\n", "@@\n b\n+c\n*** End of File")).toBe("a\r\nb\r\nc\r\n");
+  });
+
+  it("leaves every untouched line's ending as it was in a file that mixes line endings", () => {
+    expect(applyFileDiff("a\r\nb\nc\r\nd\n", "@@\n a\n-b\n+B\n@@\n-c\n+C")).toBe("a\r\nB\nC\r\nd\n");
   });
 
   it("matches an end-of-file hunk at the end before an identical line earlier in the file", () => {
