@@ -107,8 +107,10 @@ function locate(file: readonly string[], wanted: readonly string[], from: number
 function afterAnchor(file: readonly string[], anchor: string, from: number) {
   const exact = file.indexOf(anchor, from);
   if (exact >= 0) return exact + 1;
-  const loose = file.findIndex((line, index) => index >= from && line.trim() === anchor);
-  return loose >= 0 ? loose + 1 : from;
+  const trimmed = file.findIndex((line, index) => index >= from && line.trim() === anchor);
+  if (trimmed >= 0) return trimmed + 1;
+  const within = file.findIndex((line, index) => index >= from && line.includes(anchor));
+  return within >= 0 ? within + 1 : undefined;
 }
 
 function splitLines(original: string) {
@@ -132,12 +134,20 @@ export function applyFileDiff(original: string, diff: string): string {
   const { text: file, endings, endsWithNewline } = splitLines(original);
   let cursor = 0;
   for (const section of sections(diff)) {
-    for (const anchor of section.anchors) cursor = afterAnchor(file, anchor, cursor);
+    const missing: string[] = [];
+    for (const anchor of section.anchors) {
+      const next = afterAnchor(file, anchor, cursor);
+      if (next === undefined) missing.push(anchor);
+      else cursor = next;
+    }
     const { before } = sides(section);
     const at = locate(file, before, cursor, section.endOfFile);
     if (at < 0) {
       const after = section.anchors.length > 0 ? ` after "${section.anchors.join('" and "')}"` : "";
       throw new PatchError(`These lines were not found in the file${after}:\n${before.join("\n")}`);
+    }
+    if (missing.length > 0 && (before.length === 0 || locate(file, before, at + 1, false) >= 0)) {
+      throw new PatchError(`No line in the file contains "${missing.join('" or "')}", and without it these lines could be in more than one place:\n${before.join("\n")}`);
     }
     let read = at;
     let ending = endings[at] || endings[at - 1] || "";

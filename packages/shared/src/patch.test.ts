@@ -52,6 +52,17 @@ describe("applyFileDiff", () => {
       .toBe("module one\n  fn work\n    return 1\nmodule two\n  fn work\n    return 2\n");
   });
 
+  it("finds an @@ line that names only part of the file's line", () => {
+    const updated = applyFileDiff(file, "@@ bye()\n-    return 1;\n+    return 3;");
+    expect(updated).toContain("hello() {\n    return 1;");
+    expect(updated).toContain("bye() {\n    return 3;");
+  });
+
+  it("refuses a hunk whose @@ line is not in the file when its lines could be in more than one place", () => {
+    expect(() => applyFileDiff(file, "@@ missing() {\n-    return 1;\n+    return 3;")).toThrow(/could be in more than one place/);
+    expect(applyFileDiff(file, "@@ missing() {\n   bye() {\n-    return 1;\n+    return 3;")).toContain("bye() {\n    return 3;");
+  });
+
   it("keeps a file's Windows line endings", () => {
     expect(applyFileDiff("a\r\nb\r\n", "@@\n-b\n+c")).toBe("a\r\nc\r\n");
     expect(applyFileDiff("a\r\nb\r\n", "@@\n b\n+c\n*** End of File")).toBe("a\r\nb\r\nc\r\n");
