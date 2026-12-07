@@ -10,6 +10,7 @@ type Table = (typeof TABLES)[number];
 type Change<T extends Table> = Partial<Doc<T>> | "delete" | undefined;
 
 const PAGE_SIZE = 25;
+const PAGE_BYTES = 6 * 1_024 * 1_024;
 
 const VENDOR_HARNESS_FIELDS = {
   harnessEnvHash: undefined,
@@ -66,7 +67,7 @@ function userSettingsChange(settings: Doc<"userSettings">): Change<"userSettings
 }
 
 async function sweep<T extends Table>(ctx: MutationCtx, table: T, cursor: string | null, changeOf: (row: Doc<T>) => Change<T>) {
-  const { page, isDone, continueCursor } = await ctx.db.query(table).paginate({ cursor, numItems: PAGE_SIZE });
+  const { page, isDone, continueCursor } = await ctx.db.query(table).paginate({ cursor, numItems: PAGE_SIZE, maximumBytesRead: PAGE_BYTES });
   for (const row of page as Doc<T>[]) {
     const change = changeOf(row);
     if (change === "delete") await ctx.db.delete(row._id);

@@ -237,7 +237,8 @@ describe("turns that outlive their worker", () => {
     const stop = handlerOf(stopActiveTurn);
     expect(await stop(ctx, { threadId: "thread-1", runId: "run-9", assistantMessageId: "another-reply" })).toBeNull();
     expect(await stop(ctx, { threadId: "thread-1", runId: "run-1", assistantMessageId: "assistant-1" })).toBe("run-2");
-    expect(thread().activeTurn).toBeUndefined();
+    expect(await stop(ctx, { threadId: "thread-1", runId: "run-1", assistantMessageId: "assistant-1" })).toBe("run-2");
+    expect(thread().activeTurn).toEqual({ runId: "run-2", assistantMessageId: "assistant-1", stopped: true });
     expect(await handlerOf(handOverRunFromAgentInternal)(ctx, { ...args, tokenHash, fromRunId: "run-2", toRunId: "run-3" })).toBe(false);
     expect(await handlerOf(recoverRun)(ctx, { threadId: "thread-1", fromRunId: "run-2", toRunId: "run-3" })).toBe(false);
     expect(thread().currentRunId).toBe("run-2");

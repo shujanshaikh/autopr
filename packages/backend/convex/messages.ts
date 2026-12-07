@@ -365,7 +365,7 @@ export const listByThreadHydrated = action({
 });
 
 const MAX_AGENT_HISTORY_MESSAGES = 50;
-const MAX_AGENT_HISTORY_SKIP = 400;
+const MAX_AGENT_HISTORY_SKIP = 200;
 const AGENT_HISTORY_HYDRATION = 6;
 
 const agentHistoryArgs = {

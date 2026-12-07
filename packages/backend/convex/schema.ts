@@ -187,7 +187,7 @@ export default defineSchema({
     conversationId: v.optional(v.any()),
     conversationKey: v.optional(v.any()),
     harnessPrompt: v.optional(v.any()),
-    activeTurn: v.optional(v.object({ runId: v.string(), assistantMessageId: v.string() })),
+    activeTurn: v.optional(v.object({ runId: v.string(), assistantMessageId: v.string(), stopped: v.optional(v.boolean()) })),
     sandboxRuntimeStatus: v.optional(sandboxRuntimeStatusValidator),
     sandboxLastActiveAt: v.optional(v.number()),
     sandboxDeletionClaim: v.optional(v.object({

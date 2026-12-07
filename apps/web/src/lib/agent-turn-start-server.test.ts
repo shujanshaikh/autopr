@@ -148,6 +148,17 @@ describe("startThreadAgentTurn", () => {
     expect(fakes.triggered[0]).toMatchObject({ options: { model: { provider: "anthropic", modelId: "claude-sonnet-5" } } });
   }));
 
+  it.effect("refuses the turn when the loaded model list has no model for the provider, instead of sending a stale name", () => Effect.gen(function* () {
+    yield* saveHarnessKey("user-1", "openai", "sk-test-1234").pipe(Effect.provide(fakeWorkOSLayer));
+    fakes.machine = Effect.succeed(machine);
+    const saved = answers["threads:get"]!;
+    answers["threads:get"] = () => ({ ...thread, agentProvider: "openai", agentModel: "gpt-retired" });
+    const exit = yield* Effect.exit(startTurn as Effect.Effect<unknown, unknown>);
+    answers["threads:get"] = saved;
+    expect(Exit.isFailure(exit) && Cause.squash(exit.cause)).toMatchObject({ code: "MODEL_CATALOG_UNAVAILABLE" });
+    expect(fakes.triggered).toEqual([]);
+  }));
+
   it.effect("runs the saved model by its own name when the model list cannot be loaded", () => Effect.gen(function* () {
     yield* withAnthropicKey;
     fakes.machine = Effect.succeed(machine);

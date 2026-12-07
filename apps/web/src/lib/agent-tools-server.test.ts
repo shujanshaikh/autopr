@@ -65,5 +65,6 @@ describe("turnAgentTools", () => {
     expect(latest).toContain("message 9");
     expect(latest).toContain("call thread_read with skip 10");
     expect(threadHistory("Thread", rows, 20, false)).not.toContain("Older messages remain");
+    expect(threadHistory("Thread", rows, 195, true)).toContain("thread_read reaches only 200 messages back");
   });
 });

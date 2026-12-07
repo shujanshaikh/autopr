@@ -388,7 +388,7 @@ const runTurn = Effect.fn("runAgentTurn")(function* (options: AgentTaskOptions, 
   });
   const interim = () => ({ usage: tokenTotals(prepared, turn.usage), run: { startedAt: options.startedAt } });
   const save = (parts: UIMessage["parts"], metadata: unknown, extra: { metrics?: ReturnType<typeof turnRunMetrics> } = {}) =>
-    convex.action(api.messages.patchAssistantFromAgent, { ...grantArgs(options), parts, metadata, ...extra });
+    convex.action(api.messages.patchAssistantFromAgent, { ...grantArgs(options), parts, metadata, ...extra }).pipe(Effect.uninterruptible);
 
   let saved = -1;
   const saveProgress = Effect.suspend(() => {
@@ -397,10 +397,7 @@ const runTurn = Effect.fn("runAgentTurn")(function* (options: AgentTaskOptions, 
     return save(recorder.parts, interim()).pipe(Effect.tap(() => Effect.sync(() => {
       saved = current;
     })));
-  }).pipe(
-    Effect.catch((error) => Effect.logWarning("Could not save the turn's progress", error)),
-    Effect.uninterruptible,
-  );
+  }).pipe(Effect.catch((error) => Effect.logWarning("Could not save the turn's progress", error)));
   const saving = yield* Effect.forkScoped(Effect.repeat(Effect.andThen(Effect.sleep(PERSIST_EVERY), saveProgress), Schedule.forever));
 
   yield* Effect.forEach(replayChunks(prepared.partial), (chunk) => stream.append(chunk), { discard: true });
