@@ -234,7 +234,13 @@ describe("a turn against each provider's API", () => {
     expect(seen).toHaveLength(4);
     expect(seen.every((request) => request.path === "/v1/messages" && request.headers["x-api-key"] === "sk-ant-test-key-0001")).toBe(true);
     const first = seen[0]!.body;
-    expect(first).toMatchObject({ model: "claude-opus-5-5", stream: true, cache_control: { type: "ephemeral" } });
+    expect(first).toMatchObject({
+      model: "claude-opus-5-5",
+      stream: true,
+      cache_control: { type: "ephemeral" },
+      thinking: { block_binding: { prefix_mismatch_behavior: "drop_block" } },
+    });
+    expect(seen[0]!.headers["anthropic-beta"]).toContain("thinking-binding-controls-2026-08-01");
     expect(JSON.stringify(first.system)).toContain("You are Autopr, a coding agent");
     expect(JSON.stringify(first.messages)).toContain("Run `node --test` before you finish.");
     expect((first.tools as Array<{ name: string }>).map((tool) => tool.name)).toEqual(expect.arrayContaining(["run", "read_file", "write_file", "edit_file", "thread_read", "sub-agent"]));
@@ -316,6 +322,7 @@ describe("a turn against each provider's API", () => {
     expect(seen).toHaveLength(1);
     expect(seen[0]!.headers["x-api-key"]).toBe("sk-ant-test-key-0004");
     expect(seen[0]!.body).toMatchObject({ model: "claude-haiku-4-5-20251001" });
+    expect(seen[0]!.body).not.toHaveProperty("thinking");
     expect(JSON.stringify(seen[0]!.body.messages)).toContain("Write a title for: fix sum");
   }), 60_000);
 });

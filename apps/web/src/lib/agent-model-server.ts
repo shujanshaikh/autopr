@@ -16,13 +16,22 @@ export interface ModelSelection {
   readonly reasoningEffort?: ReasoningEffort | undefined;
 }
 
+const BINDS_THINKING_TO_HISTORY = /^claude-(?:(?:fable|mythos)-5-[1-9]|(?:opus|sonnet|haiku)-5-5)/;
+
 export function providerModel(selection: ModelSelection, apiKey: string): HarnessModel {
   const reasoning = selection.reasoningEffort ? { reasoning: selection.reasoningEffort } : {};
   if (selection.provider === "anthropic") {
     return {
       model: createAnthropic({ apiKey })(selection.model),
       ...reasoning,
-      providerOptions: { anthropic: { cacheControl: { type: "ephemeral" } } },
+      providerOptions: {
+        anthropic: {
+          cacheControl: { type: "ephemeral" },
+          ...(BINDS_THINKING_TO_HISTORY.test(selection.model)
+            ? { thinking: { blockBinding: { prefixMismatchBehavior: "drop_block" as const } } }
+            : {}),
+        },
+      },
     };
   }
   return {
