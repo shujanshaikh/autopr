@@ -18,10 +18,10 @@ import {
 } from "./lib/pilot";
 import { deleteDriveData, driveFile, pilotDrive } from "./lib/drive";
 import { insertNewThread } from "./lib/newThread";
-import { harnessValidator, requestedReasoningEffortValidator, storedAgentProvider, storedReasoningEffort } from "./lib/projectSettings";
+import { requestedAgentProviderValidator, requestedReasoningEffortValidator, storedAgentProvider, storedReasoningEffort } from "./lib/projectSettings";
 
 const modelArgs = {
-  agentProvider: v.optional(harnessValidator),
+  agentProvider: v.optional(requestedAgentProviderValidator),
   agentModel: v.optional(v.string()),
   agentReasoningEffort: v.optional(requestedReasoningEffortValidator),
 };
@@ -145,7 +145,7 @@ export const startCrewThread = mutation({
   args: {
     pilotThreadId: v.string(),
     title: v.string(),
-    agentProvider: v.optional(harnessValidator),
+    agentProvider: v.optional(requestedAgentProviderValidator),
     agentModel: v.optional(v.string()),
   },
   handler: async (ctx, args) => {

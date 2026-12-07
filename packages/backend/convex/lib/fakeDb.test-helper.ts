@@ -44,6 +44,11 @@ export function fakeDb(seed: Record<string, Array<Record<string, unknown>>> = {}
     collect: async () => rows,
     first: async () => rows[0] ?? null,
     take: async (count: number) => rows.slice(0, count),
+    paginate: async ({ cursor, numItems }: { cursor: string | null; numItems: number }) => {
+      const start = Number(cursor ?? 0);
+      const end = start + numItems;
+      return { page: rows.slice(start, end), isDone: end >= rows.length, continueCursor: String(end) };
+    },
     unique: async () => {
       if (rows.length > 1) throw new Error("unique() matched more than one row");
       return rows[0] ?? null;
@@ -59,6 +64,7 @@ export function fakeDb(seed: Record<string, Array<Record<string, unknown>>> = {}
 
   const db = {
     query: (table: string) => ({
+      ...results(rowsOf(table)),
       withIndex: (_index: string, range?: (q: Range) => Range) => {
         const conditions: Array<(row: Row) => boolean> = [];
         const compare = (field: string, value: number | string, accept: (order: number) => boolean) => {

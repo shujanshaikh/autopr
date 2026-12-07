@@ -10,7 +10,7 @@ const createThread = handlerOf(create);
 const setModel = handlerOf(setAgentModelSelection);
 
 const settings: ProjectSettings = {
-  model: { provider: "codex", modelId: "gpt-5.6-sol", reasoningEffort: "max" },
+  model: { provider: "openai", modelId: "gpt-5.6-sol", reasoningEffort: "max" },
   subAgentsEnabled: false,
 };
 
@@ -33,7 +33,7 @@ describe("project agent settings", () => {
     const { ctx, threads } = context(settings);
     await createThread(ctx, { projectId: "project-1" });
     expect(threads()[0]).toMatchObject({
-      agentProvider: "codex", agentModel: "gpt-5.6-sol", agentReasoningEffort: "max",
+      agentProvider: "openai", agentModel: "gpt-5.6-sol", agentReasoningEffort: "max",
       workspaceMode: "worktree", agentSettings: settings,
     });
     await update(ctx, { projectId: "project-1", settings: DEFAULT_PROJECT_SETTINGS });
@@ -45,9 +45,9 @@ describe("project agent settings", () => {
   it("uses explicit thread overrides without carrying reasoning from a different project model", async () => {
     const { ctx, threads } = context(settings);
     await createThread(ctx, {
-      projectId: "project-1", agentProvider: "claude-code", agentModel: "opus-5-5",
+      projectId: "project-1", agentProvider: "anthropic", agentModel: "opus-5-5",
     });
-    expect(threads()[0]).toMatchObject({ agentProvider: "claude-code", agentModel: "opus-5-5" });
+    expect(threads()[0]).toMatchObject({ agentProvider: "anthropic", agentModel: "opus-5-5" });
     expect(threads()[0]?.agentReasoningEffort).toBeUndefined();
   });
 
@@ -60,15 +60,15 @@ describe("project agent settings", () => {
 
 describe("per-turn model selection", () => {
   it("keeps a thread's reasoning only while its model stays the same", async () => {
-    const { ctx, threads } = context({ ...settings, model: { provider: "openai-codex", modelId: "gpt-5.6-sol", reasoningEffort: "ultra" } });
+    const { ctx, threads } = context(settings);
     const threadId = await createThread(ctx, { projectId: "project-1" });
-    expect(threads()[0]).toMatchObject({ agentProvider: "codex", agentModel: "gpt-5.6-sol", agentReasoningEffort: "max" });
+    expect(threads()[0]).toMatchObject({ agentProvider: "openai", agentModel: "gpt-5.6-sol", agentReasoningEffort: "max" });
 
-    await setModel(ctx, { threadId, provider: "codex", model: "gpt-5.6-sol" });
+    await setModel(ctx, { threadId, provider: "openai", model: "gpt-5.6-sol" });
     expect(threads()[0]?.agentReasoningEffort).toBe("max");
 
-    await setModel(ctx, { threadId, provider: "claude-code", model: "opus-5-5" });
-    expect(threads()[0]).toMatchObject({ agentProvider: "claude-code", agentModel: "opus-5-5" });
+    await setModel(ctx, { threadId, provider: "anthropic", model: "opus-5-5" });
+    expect(threads()[0]).toMatchObject({ agentProvider: "anthropic", agentModel: "opus-5-5" });
     expect(threads()[0]?.agentReasoningEffort).toBeUndefined();
   });
 });

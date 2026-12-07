@@ -1,5 +1,5 @@
 import { assert, describe, expect, it } from "@effect/vitest";
-import { Clock, Effect, Fiber, Layer, Stream } from "effect";
+import { Clock, Effect, Fiber, Layer } from "effect";
 import { vi } from "vite-plus/test";
 
 import { advance } from "../test/sandboxes";
@@ -80,7 +80,6 @@ function fakeBoat(initial: Record<string, { state: string; labels?: Record<strin
 
   const layer = Sandboxes.layerNoDeps.pipe(Layer.provide(Layer.succeed(BoatApi, BoatApi.of({
     request,
-    lines: () => Stream.empty,
     connect: (sandboxId) => Effect.suspend(() => {
       connects.push(sandboxId);
       if (failConnect) return Effect.fail(new SandboxError({ sandboxId, reason: new SandboxProviderFailure({ message: "no route" }) }));

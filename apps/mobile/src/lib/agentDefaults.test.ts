@@ -1,4 +1,4 @@
-import { getAgentModelOptions, parseHarnessCatalog } from "@autopr/backend/convex/lib/agentModels";
+import { getAgentModelOptions, parseModelCatalog } from "@autopr/backend/convex/lib/agentModels";
 import { describe, expect, it } from "vite-plus/test";
 import { resolveAgentDefaults } from "./agentDefaults";
 
@@ -9,12 +9,12 @@ const model = (id: string, credential: string, supported: string[], effort?: str
   reasoningEffort: { supported, default: effort },
 });
 
-const options = getAgentModelOptions(parseHarnessCatalog({
+const options = getAgentModelOptions(parseModelCatalog({
   "claude-code": {
-    default: "sonnet",
+    default: "claude-sonnet-5",
     models: [
-      model("sonnet", "anthropic-api-key", ["low", "medium", "high", "max"], "medium"),
-      model("opus", "anthropic-api-key", ["low", "high", "max"], "high"),
+      model("claude-sonnet-5", "anthropic-api-key", ["low", "medium", "high", "max"], "medium"),
+      model("claude-opus-5", "anthropic-api-key", ["low", "high", "max"], "high"),
     ],
   },
   codex: {
@@ -24,33 +24,29 @@ const options = getAgentModelOptions(parseHarnessCatalog({
 }));
 
 describe("mobile agent defaults", () => {
-  it("maps a legacy Codex model and effort onto the Codex harness", () => {
+  it("keeps a saved model and effort the catalog still offers", () => {
     expect(resolveAgentDefaults({
-      savedModel: { provider: "openai-codex", modelId: "gpt-5.5", reasoningEffort: "high" },
+      savedModel: { provider: "openai", modelId: "gpt-5.5", reasoningEffort: "high" },
       options,
-    })).toMatchObject({ provider: "codex", model: "gpt-5.5", reasoningEffort: "high" });
-    expect(resolveAgentDefaults({
-      savedModel: { provider: "claude-code", modelId: "opus", reasoningEffort: "ultra" },
-      options,
-    }).reasoningEffort).toBe("max");
+    })).toMatchObject({ provider: "openai", model: "gpt-5.5", reasoningEffort: "high" });
   });
 
-  it("falls back to the default model when the saved harness is gone", () => {
+  it("falls back to the default model when the saved provider is gone", () => {
     expect(resolveAgentDefaults({
-      savedModel: { provider: "xai", modelId: "grok-4.3", reasoningEffort: "high" },
+      savedModel: { provider: "claude-code", modelId: "sonnet", reasoningEffort: "high" },
       options,
-    })).toMatchObject({ provider: "claude-code", model: "sonnet", reasoningEffort: "medium" });
+    })).toMatchObject({ provider: "anthropic", model: "claude-sonnet-5", reasoningEffort: "medium" });
   });
 
   it("uses the chosen model's default reasoning instead of the saved effort", () => {
     expect(resolveAgentDefaults({
-      savedModel: { provider: "claude-code", modelId: "opus", reasoningEffort: "max" },
-      modelChoice: "codex:gpt-5.5",
+      savedModel: { provider: "anthropic", modelId: "claude-opus-5", reasoningEffort: "max" },
+      modelChoice: "openai:gpt-5.5",
       options,
-    })).toMatchObject({ provider: "codex", model: "gpt-5.5", reasoningEffort: "low" });
+    })).toMatchObject({ provider: "openai", model: "gpt-5.5", reasoningEffort: "low" });
     expect(resolveAgentDefaults({
-      savedModel: { provider: "claude-code", modelId: "opus" },
-      modelChoice: "codex:gpt-5.5",
+      savedModel: { provider: "anthropic", modelId: "claude-opus-5" },
+      modelChoice: "openai:gpt-5.5",
       reasoningChoice: "max",
       options,
     }).reasoningEffort).toBe("low");

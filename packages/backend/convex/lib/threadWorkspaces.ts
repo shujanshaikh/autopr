@@ -69,7 +69,6 @@ export class WorktreeSetupError extends Schema.TaggedError<WorktreeSetupError>()
 
 type ThreadKey = { authorId: string; projectId: string; threadId: string };
 
-type HarnessEnv = { env: Record<string, string>; envHash: string };
 
 export type WorkspaceError = ClientError | ConvexFailure | SandboxError | SandboxCommandFailed | WorktreeSetupError;
 
@@ -79,7 +78,7 @@ const notReady = new ClientError({
 });
 
 export class ThreadWorkspaces extends Context.Service<ThreadWorkspaces, {
-  provision(thread: ThreadKey, harness?: HarnessEnv): Effect.Effect<ThreadMachineProvision, WorkspaceError, ActionContext>;
+  provision(thread: ThreadKey): Effect.Effect<ThreadMachineProvision, WorkspaceError, ActionContext>;
   resolve(thread: ThreadKey): Effect.Effect<ThreadWorkspaceResult, WorkspaceError, ActionContext>;
   terminalDirectory(thread: ThreadKey): Effect.Effect<string, WorkspaceError, ActionContext>;
   cleanup(thread: ThreadKey): Effect.Effect<{ removed: boolean; branchPreserved: boolean }, WorkspaceError, ActionContext>;
@@ -98,9 +97,9 @@ export class ThreadWorkspaces extends Context.Service<ThreadWorkspaces, {
     const repositoryPath = (project: Doc<"projects">) =>
       Effect.try({ try: () => projectRepositoryPath(project), catch: (cause) => new WorktreeSetupError({ message: errorMessage(cause) }) });
 
-    const createMachine = Effect.fnUntraced(function* (key: ThreadKey, project: Doc<"projects">, harness?: HarnessEnv) {
+    const createMachine = Effect.fnUntraced(function* (key: ThreadKey, project: Doc<"projects">) {
       const create = (snapshot?: string) =>
-        sandboxes.create({ snapshot, labels: autoprSandboxLabels(project.projectId), env: harness?.env });
+        sandboxes.create({ snapshot, labels: autoprSandboxLabels(project.projectId) });
       const snapshot = project.setupSnapshot;
       const handle = snapshot
         ? yield* create(snapshot.snapshotId).pipe(Effect.catch((error) =>
@@ -122,7 +121,7 @@ export class ThreadWorkspaces extends Context.Service<ThreadWorkspaces, {
       Effect.flatMap(connect(machine), (session) =>
         environment.sync(key.authorId, { projectId: key.projectId, threadId: key.threadId }, { ...session, workDir: SANDBOX_HOME }));
 
-    const provision = Effect.fn("ThreadWorkspaces.provision")(function* (key: ThreadKey, harness?: HarnessEnv) {
+    const provision = Effect.fn("ThreadWorkspaces.provision")(function* (key: ThreadKey) {
       const { project, thread } = yield* worktreeContext(key);
       yield* convexRule(() => requireThreadMachineAvailable(thread));
       if (thread.parentThreadId) return yield* new ClientError({ code: "THREAD_WORKTREE_NOT_ENABLED" });
@@ -158,14 +157,14 @@ export class ThreadWorkspaces extends Context.Service<ThreadWorkspaces, {
       if (!reservation.acquired) return { status: "provisioning" } satisfies ThreadMachineProvision;
 
       return yield* Effect.gen(function* () {
-        const machine = reservation.sandboxId ? { sandboxId: reservation.sandboxId } : yield* createMachine(key, project, harness);
+        const machine = reservation.sandboxId ? { sandboxId: reservation.sandboxId } : yield* createMachine(key, project);
         if (!reservation.sandboxId) {
           const discard = deleteMachine({ ...key, ...machine, repoFullName: project.repoFullName }).pipe(
             Effect.catch(() => sandboxes.delete(machine.sandboxId)),
             Effect.ignore,
           );
           yield* runMutation(internal.threads.recordThreadMachineInternal, {
-            authorId: key.authorId, threadId: key.threadId, attemptId, ...machine, harnessEnvHash: harness?.envHash,
+            authorId: key.authorId, threadId: key.threadId, attemptId, ...machine,
           }).pipe(
             Effect.tapError(() => discard),
             Effect.flatMap((recorded) => recorded ? Effect.void : discard.pipe(

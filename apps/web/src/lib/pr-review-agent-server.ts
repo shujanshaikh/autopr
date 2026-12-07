@@ -2,19 +2,22 @@ import "@tanstack/react-start/server-only";
 
 import { api } from "@autopr/backend/convex/_generated/api";
 import { isCurrentReviewClaim, parsePullRequestKey } from "@autopr/backend/convex/lib/autopilot";
-import { forkWorkspace, harnessEvents, harnessMessageParts, HarnessTurn, promptHarness } from "@autopr/agent";
+import { forkWorkspace, runHelper } from "@autopr/agent";
 import { Sandboxes, shellQuote } from "@autopr/agent/sandbox";
 import type { Doc } from "@autopr/backend/convex/_generated/dataModel";
+import { catalogModel } from "@autopr/backend/convex/lib/agentModels";
 import { storedAgentProvider } from "@autopr/backend/convex/lib/projectSettings";
 import { threadMachineTarget } from "@autopr/backend/convex/lib/threadMachine";
-import { Cause, Effect, Option, type Redacted, Schema, Stream } from "effect";
+import { Cause, Clock, Duration, Effect, Option, type Redacted, Schema } from "effect";
 
 import { authorizeAutopilotPullRequest } from "#/lib/autopilot-pull-request";
 import { triggerAutopilotForThread } from "#/lib/autopilot-trigger";
 import { ConvexServer } from "#/lib/convex-server";
 import { GithubApi } from "#/lib/github-api";
 import { GithubApp } from "#/lib/github-oauth-server";
-import { harnessEnv, readHarnessKeys } from "#/lib/harness-keys-server";
+import { userModel } from "#/lib/agent-model-server";
+import { modelCatalog } from "#/lib/harness-catalog-server";
+import { providersWithKeys, readHarnessKeys } from "#/lib/harness-keys-server";
 import {
   buildPullRequestDiff,
   parsePullRequestReview,
@@ -29,7 +32,18 @@ export class ReviewUnavailable extends Schema.TaggedError<ReviewUnavailable>()("
   message: Schema.String,
 }) {}
 
-const REVIEW_TIMEOUT = "15 minutes";
+const REVIEW_TIMEOUT = Duration.minutes(15);
+
+const reviewModel = Effect.fn("pullRequestReview.model")(function* (thread: Doc<"threads">) {
+  const withKeys = providersWithKeys(yield* readHarnessKeys(thread.authorId));
+  const saved = storedAgentProvider(thread.agentProvider);
+  const provider = saved && withKeys.includes(saved) ? saved : withKeys[0];
+  if (!provider) return yield* new ReviewUnavailable({ message: "The thread's owner has no model API key." });
+  const catalog = yield* modelCatalog;
+  const model = catalogModel(catalog, provider, provider === saved ? thread.agentModel : undefined) ?? catalogModel(catalog, provider, undefined);
+  if (!model) return yield* new ReviewUnavailable({ message: "The model list has no model for the thread's provider." });
+  return yield* userModel(thread.authorId, { provider, model: model.id });
+});
 
 export const reviewOnFork = Effect.fn("pullRequestReview.onFork")(function* (
   thread: Doc<"threads">,
@@ -43,26 +57,21 @@ export const reviewOnFork = Effect.fn("pullRequestReview.onFork")(function* (
   const sandboxes = yield* Sandboxes;
   yield* sandboxes.start(target.sandboxId);
   const parent = yield* sandboxes.session({ sandboxId: target.sandboxId, workDir });
-  const env = harnessEnv(yield* readHarnessKeys(thread.authorId));
-  const { session } = yield* Effect.acquireRelease(forkWorkspace(parent, env), ({ session: fork }) =>
+  const model = yield* reviewModel(thread);
+  const { session } = yield* Effect.acquireRelease(forkWorkspace(parent), ({ session: fork }) =>
     sandboxes.delete(fork.sandbox.id).pipe(Effect.ignore));
   const repo = yield* openSandboxRepo({ sandboxId: session.sandbox.id, path: workDir });
   const ref = `refs/remotes/origin/autopr-review-${pullRequest.number}`;
   yield* repo.withGitAuth(token, (gitEnv) =>
     repo.git(`fetch --no-tags --force origin ${shellQuote(`+refs/pull/${pullRequest.number}/head:${ref}`)}`, { env: gitEnv }));
   yield* repo.git(`checkout -q --detach ${shellQuote(pullRequest.headSha)}`);
-  const provider = storedAgentProvider(thread.agentProvider) ?? (env.ANTHROPIC_API_KEY ? "claude-code" : "codex");
-  const posted = yield* promptHarness(session.sandbox.id, {
-    provider,
-    model: storedAgentProvider(thread.agentProvider) ? thread.agentModel : undefined,
-    prompt: `${PR_REVIEW_SYSTEM_PROMPT}\n\nThe reviewed commit is checked out at ${workDir}. Read files there with your own tools; do not change anything.\n\n${prompt}`,
-  });
-  const turn = new HarnessTurn();
-  yield* harnessEvents(session.sandbox.id, posted.promptId).pipe(
-    Stream.runForEach((line) => Effect.sync(() => void turn.apply(line))),
-    Effect.timeout(REVIEW_TIMEOUT),
-  );
-  return harnessMessageParts(turn.parts(true)).flatMap((part) => part.type === "text" ? [part.text] : []).at(-1) ?? "";
+  return yield* runHelper(session, {
+    model,
+    access: "read",
+    rules: PR_REVIEW_SYSTEM_PROMPT,
+    prompt: `The reviewed commit is checked out here. Read files with your tools; do not change anything.\n\n${prompt}`,
+    stopAt: (yield* Clock.currentTimeMillis) + Duration.toMillis(REVIEW_TIMEOUT),
+  }).pipe(Effect.timeout(Duration.sum(REVIEW_TIMEOUT, Duration.minutes(10))));
 }, Effect.scoped);
 
 export interface PullRequestReviewRequest {

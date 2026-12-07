@@ -15,8 +15,8 @@ vi.mock("#/lib/fetch-json", () => ({ fetchJson: () => server.status }));
 const { useModelProviders } = await import("./model-providers");
 
 const catalog = {
-  "claude-code": { defaultModel: "sonnet", models: [{ id: "sonnet", label: "Sonnet", reasoningEfforts: ["high"] }] },
-  codex: { defaultModel: "gpt-5.6-terra", models: [{ id: "gpt-5.6-terra", label: "GPT-5.6 Terra", reasoningEfforts: [] }] },
+  anthropic: { defaultModel: "claude-sonnet-5", models: [{ id: "claude-sonnet-5", label: "Sonnet", reasoningEfforts: ["high"] }] },
+  openai: { defaultModel: "gpt-5.6-terra", models: [{ id: "gpt-5.6-terra", label: "GPT-5.6 Terra", reasoningEfforts: [] }] },
 };
 
 const wrapper = ({ children }: { children: ReactNode }) => (
@@ -39,7 +39,7 @@ describe("useModelProviders", () => {
     server.status = new Promise(() => {});
     const reload = renderHook(() => useModelProviders(true), { wrapper });
     expect(reload.result.current.connected).toBe(true);
-    expect(reload.result.current.modelOptions.map((option) => option.key)).toEqual(["codex:gpt-5.6-terra"]);
+    expect(reload.result.current.modelOptions.map((option) => option.key)).toEqual(["openai:gpt-5.6-terra"]);
     expect(reload.result.current.modelsLoaded).toBe(false);
     reload.unmount();
 

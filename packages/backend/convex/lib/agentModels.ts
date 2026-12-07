@@ -6,44 +6,37 @@ import {
   type ReasoningEffort,
 } from "./projectSettings";
 
-export const HARNESS_LABELS: Record<AgentProvider, string> = {
-  "claude-code": "Claude Code",
-  codex: "Codex",
+export const PROVIDER_LABELS: Record<AgentProvider, string> = {
+  anthropic: "Anthropic",
+  openai: "OpenAI",
 };
 
-export const HARNESS_KEYS = {
-  "claude-code": { name: "anthropic", env: "ANTHROPIC_API_KEY", label: "Anthropic" },
-  codex: { name: "openai", env: "OPENAI_API_KEY", label: "OpenAI" },
-} as const satisfies Record<AgentProvider, { name: string; env: string; label: string }>;
-
-export type HarnessKeyName = (typeof HARNESS_KEYS)[AgentProvider]["name"];
-
-const API_KEY_CREDENTIALS: Record<AgentProvider, string> = {
-  "claude-code": "anthropic-api-key",
-  codex: "openai-api-key",
+const CATALOG_SOURCES: Record<AgentProvider, { key: string; credential: string; idPrefix: string }> = {
+  anthropic: { key: "claude-code", credential: "anthropic-api-key", idPrefix: "claude-" },
+  openai: { key: "codex", credential: "openai-api-key", idPrefix: "" },
 };
 
-export type HarnessModel = {
+export type CatalogModel = {
   id: string;
   label: string;
   reasoningEfforts: readonly ReasoningEffort[];
   defaultReasoningEffort?: ReasoningEffort;
 };
 
-export type HarnessModels = {
+export type ProviderModels = {
   defaultModel?: string;
   utilityModel?: string;
-  models: readonly HarnessModel[];
+  models: readonly CatalogModel[];
 };
 
-export type HarnessCatalog = Record<AgentProvider, HarnessModels>;
+export type ModelCatalog = Record<AgentProvider, ProviderModels>;
 
 export type AgentModelSelection = {
   provider: AgentProvider;
   modelId: string;
 };
 
-export type AgentModelOption = AgentModelSelection & HarnessModel & {
+export type AgentModelOption = AgentModelSelection & CatalogModel & {
   key: string;
   isDefault: boolean;
 };
@@ -53,40 +46,50 @@ const record = (value: unknown): Record<string, unknown> | undefined =>
 
 const text = (value: unknown) => typeof value === "string" && value.trim() ? value.trim() : undefined;
 
-function parseModel(value: unknown, credential: string): HarnessModel | undefined {
-  const model = record(value);
-  const id = text(model?.id);
-  const credentials = Array.isArray(model?.credentialIds) ? model.credentialIds : [];
-  if (!id || !credentials.includes(credential)) return undefined;
-  const effort = record(model?.reasoningEffort);
+function parseModel(value: unknown, source: (typeof CATALOG_SOURCES)[AgentProvider]): { listedAs: string; model: CatalogModel } | undefined {
+  const entry = record(value);
+  const listedAs = text(entry?.id);
+  const id = text(entry?.sdkId) ?? listedAs;
+  const credentials = Array.isArray(entry?.credentialIds) ? entry.credentialIds : [];
+  if (!listedAs || !id?.startsWith(source.idPrefix) || !credentials.includes(source.credential)) return undefined;
+  const effort = record(entry?.reasoningEffort);
   const supported = Array.isArray(effort?.supported) ? effort.supported.filter(isReasoningEffort) : [];
   return {
-    id,
-    label: text(model?.label) ?? id,
-    reasoningEfforts: supported,
-    ...(isReasoningEffort(effort?.default) && supported.includes(effort.default) ? { defaultReasoningEffort: effort.default } : {}),
+    listedAs,
+    model: {
+      id,
+      label: text(entry?.label) ?? id,
+      reasoningEfforts: supported,
+      ...(isReasoningEffort(effort?.default) && supported.includes(effort.default) ? { defaultReasoningEffort: effort.default } : {}),
+    },
   };
 }
 
-export function parseHarnessCatalog(value: unknown): HarnessCatalog {
+export function parseModelCatalog(value: unknown): ModelCatalog {
   const providers = record(value);
-  const parse = (provider: AgentProvider): HarnessModels => {
-    const entry = record(providers?.[provider]);
-    const models = (Array.isArray(entry?.models) ? entry.models : [])
-      .flatMap((model) => parseModel(model, API_KEY_CREDENTIALS[provider]) ?? []);
-    const known = (id: unknown) => models.some((model) => model.id === id) ? text(id) : undefined;
-    return { defaultModel: known(entry?.default) ?? models[0]?.id, utilityModel: known(entry?.utility), models };
+  const parse = (provider: AgentProvider): ProviderModels => {
+    const source = CATALOG_SOURCES[provider];
+    const entry = record(providers?.[source.key]);
+    const listed = (Array.isArray(entry?.models) ? entry.models : []).flatMap((model) => parseModel(model, source) ?? []);
+    const models = listed.map(({ model }) => model).filter((model, index, all) => all.findIndex((other) => other.id === model.id) === index);
+    const idOf = (listedAs: unknown) => listed.find((candidate) => candidate.listedAs === listedAs)?.model.id;
+    return { defaultModel: idOf(entry?.default) ?? models[0]?.id, utilityModel: idOf(entry?.utility), models };
   };
-  return { "claude-code": parse("claude-code"), codex: parse("codex") };
+  return { anthropic: parse("anthropic"), openai: parse("openai") };
+}
+
+export function catalogModel(catalog: ModelCatalog | undefined, provider: AgentProvider, modelId: string | undefined) {
+  const models = catalog?.[provider];
+  return models?.models.find((model) => model.id === (modelId ?? models.defaultModel));
 }
 
 export function agentModelKey(selection: AgentModelSelection) {
   return `${selection.provider}:${selection.modelId}`;
 }
 
-export function getAgentModelOptions(catalog: HarnessCatalog | undefined, harnesses: readonly AgentProvider[] = AGENT_PROVIDERS) {
+export function getAgentModelOptions(catalog: ModelCatalog | undefined, providers: readonly AgentProvider[] = AGENT_PROVIDERS) {
   if (!catalog) return [];
-  return AGENT_PROVIDERS.filter((provider) => harnesses.includes(provider)).flatMap((provider) =>
+  return AGENT_PROVIDERS.filter((provider) => providers.includes(provider)).flatMap((provider) =>
     catalog[provider].models.map((model): AgentModelOption => ({
       ...model,
       provider,
@@ -100,21 +103,20 @@ export function selectAgentModel(
   options: readonly AgentModelOption[],
   requested?: Partial<AgentModelSelection>,
 ): AgentModelOption | undefined {
-  const harness = (provider: AgentProvider | undefined) => options.filter((option) => option.provider === provider);
-  const fromHarness = (candidates: readonly AgentModelOption[]) =>
+  const ofProvider = (provider: AgentProvider | undefined) => options.filter((option) => option.provider === provider);
+  const preferred = (candidates: readonly AgentModelOption[]) =>
     candidates.find((option) => option.isDefault) ?? candidates[0];
   return options.find((option) => option.provider === requested?.provider && option.modelId === requested.modelId)
-    ?? fromHarness(harness(requested?.provider))
-    ?? fromHarness(options);
+    ?? preferred(ofProvider(requested?.provider))
+    ?? preferred(options);
 }
 
 export function selectAgentReasoningEffort(
   option: Pick<AgentModelOption, "reasoningEfforts" | "defaultReasoningEffort"> | undefined,
   requested: string | undefined,
 ): ReasoningEffort | undefined {
-  const effort = requested === "ultra" ? "max" : requested;
-  if (!option) return isReasoningEffort(effort) ? effort : undefined;
-  if (isReasoningEffort(effort) && option.reasoningEfforts.includes(effort)) return effort;
+  if (!option) return isReasoningEffort(requested) ? requested : undefined;
+  if (isReasoningEffort(requested) && option.reasoningEfforts.includes(requested)) return requested;
   return option.defaultReasoningEffort;
 }
 

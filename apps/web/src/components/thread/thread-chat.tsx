@@ -892,7 +892,7 @@ function ThreadChatRuntime({
     currentRunId,
     status,
     hasPersistedLastAssistantMessage: hasPersistedLastAssistantReply(lastReplyPersisted, initialMessages),
-    runningAssistantMessageId: thread?.harnessPrompt?.runId === currentRunId ? thread?.harnessPrompt?.assistantMessageId : undefined,
+    runningAssistantMessageId: thread?.activeTurn?.runId === currentRunId ? thread?.activeTurn?.assistantMessageId : undefined,
     resumeStream,
     setMessages,
     run,

@@ -1,6 +1,6 @@
 import { v, type Infer } from "convex/values";
 
-import { agentProviderValidator, reasoningEffortValidator, type StoredAgentProvider } from "./projectSettings";
+import { agentProviderValidator, reasoningEffortValidator } from "./projectSettings";
 
 export const AGENT_METRIC_ROLES = ["planner", "builder", "subAgent"] as const;
 
@@ -50,7 +50,7 @@ export function completedCiOutcome(
 }
 
 export interface ModelScore {
-  provider: StoredAgentProvider;
+  provider: string;
   modelId: string;
   samples: number;
   medianDurationMs: number;
@@ -66,7 +66,7 @@ export interface ModelScore {
 export interface RoleScorecard {
   role: AgentMetricRole;
   models: ModelScore[];
-  recommended?: { provider: StoredAgentProvider; modelId: string };
+  recommended?: { provider: string; modelId: string };
 }
 
 type ScoreComponent = "latency" | "tokens" | "readsPerEdit" | "errors" | "convergence";

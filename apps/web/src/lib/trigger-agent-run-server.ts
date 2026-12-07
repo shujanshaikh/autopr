@@ -2,7 +2,7 @@ import "@tanstack/react-start/server-only";
 
 import { api } from "@autopr/backend/convex/_generated/api";
 import { idempotencyKeys, runs, tasks, type AnyRetrieveRunResult } from "@trigger.dev/sdk";
-import { MAX_HARNESS_RECOVERIES } from "@autopr/backend/convex/lib/agentRun";
+import { MAX_RUN_RECOVERIES } from "@autopr/backend/convex/lib/agentRun";
 import { Clock, Context, Effect, Layer, Option, Predicate, Schedule, Schema } from "effect";
 
 import { triggerAutopilotAfterRun } from "#/lib/autopilot-trigger";
@@ -71,33 +71,35 @@ export const lookupTriggerAgentRun = Effect.fn("lookupTriggerAgentRun")(function
 
 const RecoverableRun = Schema.Struct({
   options: Schema.Struct({ threadId: Schema.String, assistantMessageId: Schema.String, projectId: Schema.String }),
+  resume: Schema.optional(Schema.Struct({ from: Schema.String, handovers: Schema.Number, recoveries: Schema.Number })),
 });
 
-const recoverHarnessTurn = Effect.fn("recoverHarnessTurn")(function* (threadId: string, runId: string, run: TriggerAgentRun) {
+const recoverTurn = Effect.fn("recoverTurn")(function* (threadId: string, runId: string, run: TriggerAgentRun) {
   const convex = yield* ConvexServer;
   const thread = yield* convex.query(api.threads.get, { threadId });
-  const prompt = thread?.harnessPrompt;
-  if (!prompt || prompt.runId !== runId || (prompt.recoveries ?? 0) >= MAX_HARNESS_RECOVERIES) return false;
   const payload: unknown = run.payload;
   const recoverable = Schema.decodeUnknownOption(RecoverableRun)(payload);
-  if (Option.isNone(recoverable) || !Predicate.isObject(payload)) return false;
-  const { options } = recoverable.value;
-  if (options.threadId !== threadId || options.assistantMessageId !== prompt.assistantMessageId) return false;
+  if (thread?.currentRunId !== runId || Option.isNone(recoverable) || !Predicate.isObject(payload)) return false;
+  const { options, resume } = recoverable.value;
+  const recoveries = (resume?.recoveries ?? 0) + 1;
+  if (options.threadId !== threadId || thread.activeTurn?.assistantMessageId !== options.assistantMessageId || recoveries > MAX_RUN_RECOVERIES) {
+    return false;
+  }
   const next = yield* triggerCall(async () => tasks.trigger(AGENT_TASK_ID, {
     ...payload,
-    resume: { promptId: prompt.promptId, ...(thread.conversationId ? { conversationId: thread.conversationId } : {}) },
+    resume: { from: runId, handovers: resume?.handovers ?? 0, recoveries },
   }, {
     idempotencyKey: await idempotencyKeys.create(["agent-recovery", runId], { scope: "global" }),
     idempotencyKeyTTL: AGENT_IDEMPOTENCY_KEY_TTL,
     tags: agentRunTags({ projectId: options.projectId, threadId }),
     metadata: { projectId: options.projectId, threadId, assistantMessageId: options.assistantMessageId },
   }));
-  const moved = yield* convex.mutation(api.threads.recoverHarnessRun, { threadId, fromRunId: runId, toRunId: next.id });
+  const moved = yield* convex.mutation(api.threads.recoverRun, { threadId, fromRunId: runId, toRunId: next.id });
   if (!moved) {
     yield* TriggerRuns.use((triggerRuns) => triggerRuns.cancel(next.id)).pipe(Effect.ignore);
     return false;
   }
-  yield* Effect.logInfo("Started a worker to recover a turn whose worker died").pipe(Effect.annotateLogs({ from: runId, to: next.id }));
+  yield* Effect.logInfo("Started a worker to continue a turn whose worker died").pipe(Effect.annotateLogs({ from: runId, to: next.id }));
   return true;
 });
 
@@ -108,7 +110,7 @@ export const reconcileThreadWithTriggerRun = Effect.fn("reconcileThreadWithTrigg
   options: { readonly recover: boolean } = { recover: true },
 ) {
   const convex = yield* ConvexServer;
-  if (options.recover && run?.isFailed && !run.isCancelled && (yield* recoverHarnessTurn(threadId, runId, run).pipe(
+  if (options.recover && run?.isFailed && !run.isCancelled && (yield* recoverTurn(threadId, runId, run).pipe(
     Effect.catch((error) => Effect.as(Effect.logError("Could not recover the turn of a worker that died", error), false)),
   ))) {
     return;
@@ -153,6 +155,18 @@ export const reconcileThreadWithTriggerRun = Effect.fn("reconcileThreadWithTrigg
       Effect.catch((error) => Effect.logError("Failed to wake the Pilot after run reconciliation", error)),
     );
   }
+});
+
+export const cancelTurnWorker = Effect.fn("cancelTurnWorker")(function* (
+  thread: { projectId: string; threadId: string },
+  runId: string,
+  options: { readonly recover: boolean },
+) {
+  yield* TriggerRuns.use((triggerRuns) => triggerRuns.cancel(runId));
+  const lookup = yield* lookupTriggerAgentRun(runId, thread);
+  const run = lookup.status === "found" ? lookup.run : null;
+  yield* reconcileThreadWithTriggerRun(thread.threadId, runId, run, options);
+  return run;
 });
 
 type TriggerRunError = {

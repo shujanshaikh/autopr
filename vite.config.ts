@@ -59,17 +59,10 @@ export default defineConfig({
           "no-restricted-imports": [
             "error",
             {
-              paths: [
-                {
-                  name: "ai",
-                  importNames: ["streamText", "generateText", "streamObject", "generateObject", "ToolLoopAgent"],
-                  message: "Autopr runs no model loop: the harness on Boat owns it (docs/adr/0011).",
-                },
-              ],
               patterns: [
                 {
                   group: ["@ai-sdk/*"],
-                  message: "Autopr runs no model loop: the harness on Boat owns it (docs/adr/0011).",
+                  message: "packages/agent takes a LanguageModel: provider packages and API keys stay in apps/web.",
                 },
               ],
             },

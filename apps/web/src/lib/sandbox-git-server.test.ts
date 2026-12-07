@@ -63,7 +63,6 @@ function fakeSandbox(reply: (command: string) => Reply = () => ({})) {
     create: () => refused("create"),
     start: () => refused("start"),
     stop: () => refused("stop"),
-    replaceEnv: () => refused("replaceEnv"),
     status: () => refused("status"),
     inspect: () => Effect.succeed(handle()),
     delete: () => refused("delete"),

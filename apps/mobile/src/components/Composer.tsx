@@ -161,7 +161,7 @@ export function Composer({
               <ComposerToolbarButton
                 accessibilityLabel="Select model"
                 chevron
-                iconNode={provider === "claude-code" ? <AnthropicIcon size={16} /> : <OpenAIIcon size={16} />}
+                iconNode={provider === "anthropic" ? <AnthropicIcon size={16} /> : <OpenAIIcon size={16} />}
                 label={modelLabel}
                 onPress={() => openAnchoredMenu(modelPillRef.current, onPressModel)}
               />

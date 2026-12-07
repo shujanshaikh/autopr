@@ -6,23 +6,17 @@ export const REASONING_EFFORTS = ["none", "low", "medium", "high", "xhigh", "max
 
 export type ReasoningEffort = (typeof REASONING_EFFORTS)[number];
 
-const STORED_REASONING_EFFORTS = [...REASONING_EFFORTS, "ultra"] as const;
-
-export const reasoningEffortValidator = v.union(...STORED_REASONING_EFFORTS.map((effort) => v.literal(effort)));
+export const reasoningEffortValidator = v.string();
 
 export const requestedReasoningEffortValidator = v.union(...REASONING_EFFORTS.map((effort) => v.literal(effort)));
 
-export const AGENT_PROVIDERS = ["claude-code", "codex"] as const;
+export const AGENT_PROVIDERS = ["anthropic", "openai"] as const;
 
 export type AgentProvider = (typeof AGENT_PROVIDERS)[number];
 
-const STORED_AGENT_PROVIDERS = [...AGENT_PROVIDERS, "openai-codex", "xai"] as const;
+export const agentProviderValidator = v.string();
 
-export const agentProviderValidator = v.union(...STORED_AGENT_PROVIDERS.map((provider) => v.literal(provider)));
-
-export type StoredAgentProvider = Infer<typeof agentProviderValidator>;
-
-export const harnessValidator = v.union(...AGENT_PROVIDERS.map((provider) => v.literal(provider)));
+export const requestedAgentProviderValidator = v.union(...AGENT_PROVIDERS.map((provider) => v.literal(provider)));
 
 export function isAgentProvider(value: unknown): value is AgentProvider {
   return typeof value === "string" && AGENT_PROVIDERS.includes(value as AgentProvider);
@@ -33,12 +27,10 @@ export function isReasoningEffort(value: unknown): value is ReasoningEffort {
 }
 
 export function storedAgentProvider(value: string | undefined): AgentProvider | undefined {
-  if (isAgentProvider(value)) return value;
-  return value === "openai-codex" ? "codex" : undefined;
+  return isAgentProvider(value) ? value : undefined;
 }
 
 export function storedReasoningEffort(value: string | undefined): ReasoningEffort | undefined {
-  if (value === "ultra") return "max";
   return isReasoningEffort(value) ? value : undefined;
 }
 

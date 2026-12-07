@@ -3,12 +3,11 @@ import { Effect, Exit } from "effect";
 import { beforeEach, expect } from "vite-plus/test";
 
 import {
-  harnessEnv,
-  harnessEnvHash,
-  harnessesWithKeys,
   harnessKeyHints,
+  providersWithKeys,
   readHarnessKeys,
   removeHarnessKey,
+  requireHarnessKey,
   saveHarnessKey,
 } from "./harness-keys-server";
 import { fakeWorkOSLayer, resetFakeVault } from "./workos-vault-store.fake";
@@ -16,15 +15,16 @@ import { fakeWorkOSLayer, resetFakeVault } from "./workos-vault-store.fake";
 beforeEach(() => resetFakeVault());
 
 describe("harness keys", () => {
-  it.effect("saves each user's keys apart and hands the machine only the keys it has", () => Effect.gen(function* () {
+  it.effect("saves each user's keys apart and shows only a hint of them", () => Effect.gen(function* () {
     yield* saveHarnessKey("user-1", "anthropic", "  sk-ant-api03-abcd1234  ");
     yield* saveHarnessKey("user-2", "openai", "sk-proj-zzzz9999");
 
     const keys = yield* readHarnessKeys("user-1");
     expect(keys).toEqual({ anthropic: "sk-ant-api03-abcd1234" });
-    expect(harnessesWithKeys(keys)).toEqual(["claude-code"]);
+    expect(providersWithKeys(keys)).toEqual(["anthropic"]);
     expect(harnessKeyHints(keys)).toEqual({ anthropic: { hint: "1234" } });
-    expect(harnessEnv(keys)).toEqual({ BASH_ENV: "/home/user/.autopr/env", ANTHROPIC_API_KEY: "sk-ant-api03-abcd1234" });
+    expect(yield* requireHarnessKey(keys, "anthropic")).toBe("sk-ant-api03-abcd1234");
+    expect(Exit.isFailure(yield* Effect.exit(requireHarnessKey(keys, "openai")))).toBe(true);
 
     yield* saveHarnessKey("user-1", "openai", "sk-proj-5678");
     yield* removeHarnessKey("user-1", "anthropic");
@@ -38,10 +38,4 @@ describe("harness keys", () => {
     expect(Exit.isFailure(wrongPrefix) && Exit.isFailure(anthropicAsOpenAI)).toBe(true);
     expect(yield* readHarnessKeys("user-1")).toEqual({});
   }).pipe(Effect.provide(fakeWorkOSLayer)));
-
-  it("changes the env hash when a key changes and ignores key order", () => {
-    const first = harnessEnvHash({ ANTHROPIC_API_KEY: "a", OPENAI_API_KEY: "b" });
-    expect(harnessEnvHash({ OPENAI_API_KEY: "b", ANTHROPIC_API_KEY: "a" })).toBe(first);
-    expect(harnessEnvHash({ ANTHROPIC_API_KEY: "a", OPENAI_API_KEY: "c" })).not.toBe(first);
-  });
 });

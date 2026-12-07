@@ -3,6 +3,7 @@ import { vi } from "vite-plus/test";
 const fakes = vi.hoisted(() => ({
   machine: undefined as unknown,
   triggered: [] as unknown[],
+  catalogDown: false,
 }));
 
 vi.mock("@tanstack/react-start/server-only", () => ({}));
@@ -16,6 +17,20 @@ vi.mock("@trigger.dev/sdk", () => ({
 vi.mock("#/lib/thread-machine-server", () => ({
   prepareThreadMachine: () => fakes.machine,
 }));
+vi.mock("#/lib/harness-catalog-server", async () => {
+  const { Effect } = await import("effect");
+  const { parseModelCatalog } = await import("@autopr/backend/convex/lib/agentModels");
+  const catalog = parseModelCatalog({
+    "claude-code": {
+      default: "sonnet",
+      models: [
+        { id: "opus-5-5", sdkId: "claude-opus-5-5", label: "Opus 5.5", credentialIds: ["anthropic-api-key"], reasoningEffort: { supported: ["low", "high"], default: "high" } },
+        { id: "sonnet", sdkId: "claude-sonnet-5", label: "Sonnet", credentialIds: ["anthropic-api-key"] },
+      ],
+    },
+  });
+  return { modelCatalog: Effect.suspend(() => fakes.catalogDown ? Effect.fail(new Error("catalog down")) : Effect.succeed(catalog)) };
+});
 vi.mock("#/lib/pull-request-ci-server", async () => {
   const { Effect } = await import("effect");
   return { loadThreadPullRequestCiContext: () => Effect.succeed(undefined) };
@@ -35,7 +50,7 @@ import { fakeWorkOSLayer, resetFakeVault } from "./workos-vault-store.fake";
 const project = { projectId: "project-1", repoFullName: "acme/widget", cloneUrl: "https://github.com/acme/widget.git" } as Doc<"projects">;
 const thread = {
   threadId: "thread-1", projectId: "project-1", title: "Fix",
-  agentProvider: "claude-code", agentModel: "opus-5-5", conversationId: "conversation-1", conversationKey: "claude-code@machine-1",
+  agentProvider: "anthropic", agentModel: "claude-opus-5-5",
 } as Doc<"threads">;
 const machine = {
   thread,
@@ -83,6 +98,7 @@ const startTurn = startThreadAgentTurn({ projectId: "project-1", threadId: "thre
 
 beforeEach(() => {
   fakes.triggered.length = 0;
+  fakes.catalogDown = false;
   resetFakeVault();
 });
 
@@ -95,14 +111,14 @@ describe("startThreadAgentTurn", () => {
     expect(Exit.isFailure(exit) && Cause.squash(exit.cause)).toMatchObject({ code: "HARNESS_KEY_MISSING" });
   }));
 
-  it.effect("asks for the selected harness's key even when the user has the other one", () => Effect.gen(function* () {
+  it.effect("asks for the selected model's provider key even when the user has the other one", () => Effect.gen(function* () {
     yield* saveHarnessKey("user-1", "openai", "sk-test-1234").pipe(Effect.provide(fakeWorkOSLayer));
     fakes.machine = Effect.die(new Error("prepared a machine without a key"));
     const exit = yield* Effect.exit(startTurn as Effect.Effect<unknown, unknown>);
     expect(Exit.isFailure(exit) && Cause.squash(exit.cause)).toMatchObject({ code: "HARNESS_KEY_MISSING", message: expect.stringContaining("Anthropic") });
   }));
 
-  it.effect("sends the harness only the new message, its files, and the thread's conversation", () => Effect.gen(function* () {
+  it.effect("sends the worker the new message, its files and the model, and never the key", () => Effect.gen(function* () {
     yield* withAnthropicKey;
     fakes.machine = Effect.succeed(machine);
     expect(yield* (startTurn as Effect.Effect<unknown, unknown>)).toMatchObject({ runId: "run-1" });
@@ -110,8 +126,8 @@ describe("startThreadAgentTurn", () => {
       options: expect.objectContaining({
         threadId: "thread-1",
         userId: "user-1",
-        harness: { provider: "claude-code", model: "opus-5-5" },
-        conversationId: "conversation-1",
+        userMessageId: "user-1",
+        model: { provider: "anthropic", modelId: "claude-opus-5-5", reasoningEffort: "high" },
         sandboxId: "machine-1",
         sandboxWorkDir: "/home/user/widget",
         repository: "acme/widget",
@@ -119,15 +135,35 @@ describe("startThreadAgentTurn", () => {
       }),
       prompt: { text: "Fix it", files: [{ url: "https://r2.test/bug.png", mediaType: "image/png", filename: "bug.png" }] },
     })]);
-    expect(JSON.stringify(fakes.triggered)).not.toContain("messages");
+    expect(JSON.stringify(fakes.triggered)).not.toContain("sk-ant-test-1234");
   }));
 
-  it.effect("starts a new conversation when the saved one belongs to another machine or harness", () => Effect.gen(function* () {
+  it.effect("runs the provider's default model when the saved one is not in the model list", () => Effect.gen(function* () {
     yield* withAnthropicKey;
-    fakes.machine = Effect.succeed({ ...machine, sandbox: { sandboxId: "machine-2" } });
-    answers["messages:listByThreadHydrated"] = () => [];
+    fakes.machine = Effect.succeed(machine);
+    const saved = answers["threads:get"]!;
+    answers["threads:get"] = () => ({ ...thread, agentModel: "sonnet", agentReasoningEffort: "high" });
     yield* (startTurn as Effect.Effect<unknown, unknown>);
-    expect(fakes.triggered[0]).toMatchObject({ options: expect.not.objectContaining({ conversationId: expect.anything() }) });
-    delete answers["messages:listByThreadHydrated"];
+    answers["threads:get"] = saved;
+    expect(fakes.triggered[0]).toMatchObject({ options: { model: { provider: "anthropic", modelId: "claude-sonnet-5" } } });
+  }));
+
+  it.effect("refuses the turn when the loaded model list has no model for the provider, instead of sending a stale name", () => Effect.gen(function* () {
+    yield* saveHarnessKey("user-1", "openai", "sk-test-1234").pipe(Effect.provide(fakeWorkOSLayer));
+    fakes.machine = Effect.succeed(machine);
+    const saved = answers["threads:get"]!;
+    answers["threads:get"] = () => ({ ...thread, agentProvider: "openai", agentModel: "gpt-retired" });
+    const exit = yield* Effect.exit(startTurn as Effect.Effect<unknown, unknown>);
+    answers["threads:get"] = saved;
+    expect(Exit.isFailure(exit) && Cause.squash(exit.cause)).toMatchObject({ code: "MODEL_CATALOG_UNAVAILABLE" });
+    expect(fakes.triggered).toEqual([]);
+  }));
+
+  it.effect("runs the saved model by its own name when the model list cannot be loaded", () => Effect.gen(function* () {
+    yield* withAnthropicKey;
+    fakes.machine = Effect.succeed(machine);
+    fakes.catalogDown = true;
+    yield* (startTurn as Effect.Effect<unknown, unknown>);
+    expect(fakes.triggered[0]).toMatchObject({ options: { model: { provider: "anthropic", modelId: "claude-opus-5-5" } } });
   }));
 });

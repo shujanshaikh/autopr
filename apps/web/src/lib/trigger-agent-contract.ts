@@ -70,23 +70,22 @@ export function buildThreadRunContext(options: {
   };
 }
 
-export interface HarnessSelection {
+export interface TurnModel {
   provider: AgentProvider;
-  model?: string;
+  modelId: string;
   reasoningEffort?: ReasoningEffort;
 }
 
 export interface AgentTaskOptions extends ThreadRunContext {
+  userMessageId: string;
   assistantMessageId: string;
   persistenceToken: string;
   userId: string;
   startedAt: number;
-  harness: HarnessSelection;
-  conversationId?: string;
+  model: TurnModel;
   repository?: string;
   sideThread?: boolean;
-  mcpUrl?: string;
-  historyNote?: string;
+  mainThreadNote?: string;
 }
 
 export interface AgentPromptFile {
@@ -98,7 +97,7 @@ export interface AgentPromptFile {
 export interface AgentTaskPayload {
   options: AgentTaskOptions;
   prompt: { text: string; files: AgentPromptFile[] };
-  resume?: { promptId: string; conversationId?: string };
+  resume?: { from: string; handovers: number; recoveries: number };
 }
 
 export const AgentModelRequest = Schema.Struct({

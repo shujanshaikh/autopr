@@ -182,16 +182,12 @@ export default defineSchema({
     worktreeUpdatedAt: v.optional(v.number()),
     worktreeProvisionAttemptId: v.optional(v.string()),
     sandboxId: v.optional(v.string()),
-    harnessEnvHash: v.optional(v.string()),
-    mcpTokenHash: v.optional(v.string()),
-    conversationId: v.optional(v.string()),
-    conversationKey: v.optional(v.string()),
-    harnessPrompt: v.optional(v.object({
-      promptId: v.string(),
-      assistantMessageId: v.string(),
-      runId: v.string(),
-      recoveries: v.optional(v.number()),
-    })),
+    harnessEnvHash: v.optional(v.any()),
+    mcpTokenHash: v.optional(v.any()),
+    conversationId: v.optional(v.any()),
+    conversationKey: v.optional(v.any()),
+    harnessPrompt: v.optional(v.any()),
+    activeTurn: v.optional(v.object({ runId: v.string(), assistantMessageId: v.string(), stopped: v.optional(v.boolean()) })),
     sandboxRuntimeStatus: v.optional(sandboxRuntimeStatusValidator),
     sandboxLastActiveAt: v.optional(v.number()),
     sandboxDeletionClaim: v.optional(v.object({
@@ -243,7 +239,6 @@ export default defineSchema({
     crewReportAt: v.optional(v.number()),
   })
     .index("by_thread_id", ["threadId"])
-    .index("by_mcp_token_hash", ["mcpTokenHash"])
     .index("by_parent", ["parentThreadId"])
     .index("by_pilot", ["pilotThreadId"])
     .index("by_project", ["projectId"])

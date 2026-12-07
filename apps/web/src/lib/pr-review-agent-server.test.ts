@@ -3,6 +3,25 @@ import { BoatApi } from "@autopr/agent/sandbox";
 
 vi.mock("@tanstack/react-start/server-only", () => ({}));
 vi.mock("./autopilot-trigger", { spy: true });
+const reviewer = vi.hoisted(() => ({ model: undefined as unknown, selection: undefined as unknown }));
+vi.mock("./agent-model-server", async () => {
+  const { Effect } = await import("effect");
+  return {
+    userModel: (_userId: string, selection: unknown) => {
+      reviewer.selection = selection;
+      return Effect.succeed({ model: reviewer.model });
+    },
+  };
+});
+vi.mock("./harness-catalog-server", async () => {
+  const { Effect } = await import("effect");
+  const { parseModelCatalog } = await import("@autopr/backend/convex/lib/agentModels");
+  return {
+    modelCatalog: Effect.succeed(parseModelCatalog({
+      "claude-code": { default: "sonnet", models: [{ id: "sonnet", sdkId: "claude-sonnet-5", label: "Sonnet", credentialIds: ["anthropic-api-key"] }] },
+    })),
+  };
+});
 
 import { describe, it } from "@effect/vitest";
 import { getFunctionName, type FunctionReference } from "convex/server";
@@ -14,7 +33,12 @@ import { triggerAutopilotForThread, triggerPullRequestReview } from "./autopilot
 import { ConvexServer } from "./convex-server";
 import { GithubApi, GithubApiError, type GithubPullRequestFile } from "./github-api";
 import { pullRequestReviewOutcome } from "./pr-review-agent";
-import { postPullRequestReview } from "./pr-review-agent-server";
+import { postPullRequestReview, reviewOnFork } from "./pr-review-agent-server";
+import { saveHarnessKey } from "./harness-keys-server";
+import { fakeWorkOSLayer, resetFakeVault } from "./workos-vault-store.fake";
+import { Sandboxes, type SandboxHandle } from "@autopr/agent/sandbox";
+import { memorySession, promptText, scriptedModel } from "@autopr/agent/testing";
+import type { Doc } from "@autopr/backend/convex/_generated/dataModel";
 
 const claim = {
   threadId: "thread-1",
@@ -95,5 +119,51 @@ describe("postPullRequestReview", () => {
     expect(fallback).toMatchObject({ commitId: claim.headSha, comments: [] });
     expect(fallback?.body).toContain("`src/app.ts:1`: Dereferences null.");
     expect(fallback?.body).toContain("Simplify the return.");
+  }));
+});
+
+describe("reviewOnFork", () => {
+  it.live("reviews the pull request's head on a copy of the machine with read-only tools, then deletes the copy", () => Effect.gen(function* () {
+    resetFakeVault();
+    const commands: string[] = [];
+    const git = ({ args, stdout }: { args: string[]; stdout: (text: string) => void }) => {
+      commands.push(`git ${args.join(" ")}`);
+      if (args[0] === "rev-parse") stdout("abc123\n");
+      return 0;
+    };
+    const parent = yield* Effect.promise(() => memorySession({ workDir: "/workspace" }));
+    const copy = yield* Effect.promise(() => memorySession({ handlers: { set: () => 0, git }, workDir: "/workspace" }));
+    const fork: SandboxHandle = { ...copy.sandbox, id: "fork-1" };
+    const deleted: string[] = [];
+    const model = scriptedModel(
+      { tool: "run", id: "call-1", input: { command: "git show --stat HEAD" } },
+      { text: '{"summary":"Looks right","findings":[]}' },
+    );
+    reviewer.model = model;
+    yield* saveHarnessKey("owner", "anthropic", "sk-ant-review-0001").pipe(Effect.provide(fakeWorkOSLayer));
+    const thread = { threadId: "thread-1", authorId: "owner", sandboxId: "machine-1", worktreePath: "/workspace", agentProvider: "anthropic", agentModel: "claude-sonnet-5" } as Doc<"threads">;
+
+    const reply = yield* reviewOnFork(thread, undefined, { number: 7, headSha: "def456" }, "Diff:\n+new line").pipe(
+      Effect.provide(Layer.mock(Sandboxes)({
+        start: () => Effect.succeed(parent.sandbox),
+        session: () => Effect.succeed(parent),
+        fork: () => Effect.succeed(fork),
+        connect: () => Effect.succeed({ sandbox: fork, sdk: copy.sdk }),
+        delete: (sandboxId) => Effect.sync(() => void deleted.push(sandboxId)),
+      })),
+      Effect.provide(fakeWorkOSLayer),
+    );
+
+    expect(reply).toBe('{"summary":"Looks right","findings":[]}');
+    expect(reviewer.selection).toEqual({ provider: "anthropic", model: "claude-sonnet-5" });
+    expect(commands).toEqual(expect.arrayContaining([
+      expect.stringContaining("fetch --no-tags --force origin +refs/pull/7/head:refs/remotes/origin/autopr-review-7"),
+      "git checkout -q --detach def456",
+      "git show --stat HEAD",
+    ]));
+    expect(promptText(model, 0)).toContain("You are Autopr's pull request reviewer");
+    expect(promptText(model, 0)).toContain("+new line");
+    expect(model.doGenerateCalls[0]?.tools?.map((tool) => tool.name)).not.toContain("edit_file");
+    expect(deleted).toEqual(["fork-1"]);
   }));
 });

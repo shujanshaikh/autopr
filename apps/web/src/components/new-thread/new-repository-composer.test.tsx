@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 
-import { getAgentModelOptions, parseHarnessCatalog } from "@autopr/backend/convex/lib/agentModels";
+import { getAgentModelOptions, parseModelCatalog } from "@autopr/backend/convex/lib/agentModels";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { act, cleanup, fireEvent, render, screen } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vite-plus/test";
@@ -24,7 +24,7 @@ vi.mock("#/lib/model-providers", () => ({
   useModelProviders: () => ({
     connected: mocks.connected,
     issue: mocks.connected ? undefined : "missing-key",
-    modelOptions: mocks.connected ? getAgentModelOptions(parseHarnessCatalog({
+    modelOptions: mocks.connected ? getAgentModelOptions(parseModelCatalog({
       codex: { default: "gpt-6.2-sol", models: [{ id: "gpt-6.2-sol", label: "GPT-6.2 Sol", credentialIds: ["openai-api-key"], reasoningEffort: { supported: ["low", "high"], default: "low" } }] },
     })) : [],
   }),

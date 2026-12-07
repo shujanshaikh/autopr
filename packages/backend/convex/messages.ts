@@ -3,7 +3,7 @@ import { isThreadSettled } from "@autopr/shared/thread-settled";
 import type { AssistantBlobRequest } from "@autopr/shared/assistant-blob";
 import { firstUserMessageForTitle } from "@autopr/shared/thread-title";
 import { ConvexError, v } from "convex/values";
-import type { UIMessage } from "ai";
+import { isToolUIPart, type UIMessage } from "ai";
 import { Effect, Schema } from "effect";
 import { HttpClient } from "effect/http";
 
@@ -21,7 +21,7 @@ import { recordAgentRunMetrics } from "./lib/agentMetrics";
 import { crewMemberActive, crewOf, MAX_CREW_THREADS, pilotPaused } from "./lib/pilot";
 import { machineThread, messageRoleValidator } from "./lib/agentRun";
 import { findOwnedProject, findOwnedThread, requireOwnedProject, requireOwnedThread, requireUserId } from "./lib/auth";
-import { ClientError, type ConvexFailure } from "./lib/errors";
+import type { ConvexFailure } from "./lib/errors";
 import { isGitLeaseActive } from "./lib/gitWorkflow";
 import { requireThreadMachineAvailable } from "./lib/threadMachine";
 import { agentRunMetricValidator, type AgentRunMetric } from "./lib/modelScorecard";
@@ -364,6 +364,80 @@ export const listByThreadHydrated = action({
   })),
 });
 
+const MAX_AGENT_HISTORY_MESSAGES = 50;
+const MAX_AGENT_HISTORY_SKIP = 200;
+const AGENT_HISTORY_HYDRATION = 6;
+
+const agentHistoryArgs = {
+  threadId: v.string(),
+  assistantMessageId: v.string(),
+  targetThreadId: v.optional(v.string()),
+  limit: v.number(),
+  skip: v.optional(v.number()),
+};
+
+export const listThreadForAgentInternal = internalQuery({
+  args: { ...agentHistoryArgs, tokenHash: v.string() },
+  handler: async (ctx, args) => {
+    const { thread } = await requireAgentPersistenceGrant(ctx, args);
+    if (thread.activeTurn?.assistantMessageId !== args.assistantMessageId) return null;
+    const machine = await machineThread(ctx, thread);
+    const target = args.targetThreadId && args.targetThreadId !== thread.threadId
+      ? await findOwnedThread(ctx, args.targetThreadId, thread.authorId)
+      : thread;
+    const reachable = target
+      && (target.threadId === thread.threadId || target.threadId === machine.threadId || target.parentThreadId === machine.threadId);
+    if (!target || !reachable) return null;
+    const limit = Math.min(MAX_AGENT_HISTORY_MESSAGES, Math.max(1, Math.floor(args.limit)));
+    const skip = Math.min(MAX_AGENT_HISTORY_SKIP, Math.max(0, Math.floor(args.skip ?? 0)));
+    const latest = await ctx.db
+      .query("messages")
+      .withIndex("by_thread", (q) => q.eq("threadId", target.threadId))
+      .order("desc")
+      .take(skip + limit + 1);
+    return {
+      authorId: thread.authorId,
+      threadId: target.threadId,
+      title: target.title,
+      messages: latest.slice(skip, skip + limit).reverse(),
+      older: latest.length > skip + limit,
+    };
+  },
+});
+
+function spokenParts(parts: UIMessage["parts"]): UIMessage["parts"] {
+  return parts.flatMap((part): UIMessage["parts"] => {
+    if (part.type === "text" || part.type === "file") return [part];
+    return isToolUIPart(part) ? [{ type: part.type, toolCallId: part.toolCallId, state: part.state } as UIMessage["parts"][number]] : [];
+  });
+}
+
+type AgentHistory = { threadId: string; title: string; older: boolean; messages: HydratedMessageDoc[] };
+
+export const listThreadFromAgent = action({
+  args: { ...agentHistoryArgs, persistenceToken: v.string() },
+  handler: (ctx, { persistenceToken, ...args }): Promise<AgentHistory | null> =>
+    runDefaultAction(ctx, Effect.gen(function* () {
+      const tokenHash = yield* Effect.promise(() => hashAgentPersistenceToken(persistenceToken));
+      const found: (Omit<AgentHistory, "messages"> & { authorId: string; messages: MessageDoc[] }) | null = yield* runQuery(
+        internal.messages.listThreadForAgentInternal,
+        { ...args, tokenHash },
+      );
+      if (!found) return null;
+      const parts = yield* Effect.forEach(found.messages, (message) =>
+        Effect.map(readAssistantPartsForMessage(message), (hydrated) =>
+          message.messageId === args.assistantMessageId ? hydrated : spokenParts(hydrated)),
+      { concurrency: AGENT_HISTORY_HYDRATION });
+      const urls = yield* loadOwnedR2Urls(found.authorId, parts);
+      return {
+        threadId: found.threadId,
+        title: found.title,
+        older: found.older,
+        messages: found.messages.map((message, index): HydratedMessageDoc => ({ ...message, parts: applyR2FilePartUrls(parts[index]!, urls) })),
+      };
+    })),
+});
+
 export const hydrateAssistantParts = action({
   args: {
     threadId: v.string(),
@@ -544,34 +618,6 @@ export const createTurn = mutation({
   },
 });
 
-export const getAssistantPatchTargetInternal = internalQuery({
-  args: {
-    authorId: v.string(),
-    threadId: v.string(),
-    assistantMessageId: v.string(),
-  },
-  handler: async (ctx, args) => {
-    await requireMessageAccess(ctx, args.threadId, args.authorId);
-    const assistant = await ctx.db
-      .query("messages")
-      .withIndex("by_message_id", (q) => q.eq("messageId", args.assistantMessageId))
-      .first();
-
-    if (
-      !assistant ||
-      assistant.authorId !== args.authorId ||
-      assistant.threadId !== args.threadId ||
-      assistant.role !== "assistant"
-    ) {
-      throw new ConvexError({ code: "NOT_FOUND" });
-    }
-
-    return {
-      projectId: assistant.projectId,
-    };
-  },
-});
-
 export const getAssistantAgentPatchTargetInternal = internalQuery({
   args: {
     threadId: v.string(),
@@ -703,26 +749,6 @@ const persistAssistantParts = Effect.fn("persistAssistantParts")(function* (
     yield* deleteAssistantPartsBlobBestEffort(result.previousPartsR2Key);
   }
   return null;
-});
-
-export const patchAssistant = action({
-  args: {
-    threadId: v.string(),
-    assistantMessageId: v.string(),
-    parts: v.array(v.any()),
-    metadata: v.optional(v.any()),
-  },
-  handler: (ctx, args): Promise<null> => runDefaultAction(ctx, Effect.gen(function* () {
-    const identity = yield* currentIdentity;
-    if (!identity) return yield* new ClientError({ code: "UNAUTHORIZED" });
-
-    yield* runQuery(internal.messages.getAssistantPatchTargetInternal, {
-      authorId: identity.subject,
-      threadId: args.threadId,
-      assistantMessageId: args.assistantMessageId,
-    });
-    return yield* persistAssistantParts(identity.subject, args);
-  })),
 });
 
 export const patchAssistantFromAgent = action({

@@ -16,6 +16,8 @@
     "trigger:deploy": "trigger deploy --config trigger.config.ts"
   },
   "dependencies": {
+    "@ai-sdk/anthropic": "^4.0.115",
+    "@ai-sdk/openai": "^4.0.130",
     "@ai-sdk/react": "^4.0.188",
     "@autopr/agent": "workspace:*",
     "@autopr/backend": "workspace:*",

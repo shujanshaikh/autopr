@@ -1,4 +1,4 @@
-import { HARNESS_KEYS, HARNESS_LABELS, type HarnessKeyName } from "@autopr/backend/convex/lib/agentModels";
+import { PROVIDER_LABELS } from "@autopr/backend/convex/lib/agentModels";
 import { AGENT_PROVIDERS, type AgentProvider } from "@autopr/backend/convex/lib/projectSettings";
 import { Button } from "@autopr/ui/components/button";
 import { Input } from "@autopr/ui/components/input";
@@ -10,7 +10,7 @@ import { OpenAILogo } from "#/components/icons/openai-logo";
 import { fetchJson } from "#/lib/fetch-json";
 import { HARNESS_STATUS_QUERY_KEY, useHarnessStatus, type HarnessKeyHints, type HarnessStatus } from "#/lib/model-providers";
 
-const KEY_PAGES: Record<HarnessKeyName, string> = {
+const KEY_PAGES: Record<AgentProvider, string> = {
   anthropic: "https://platform.claude.com/settings/keys",
   openai: "https://platform.openai.com/api-keys",
 };
@@ -20,12 +20,12 @@ export function SettingsHarnessKeys() {
   return (
     <section aria-label="Agent keys" className="flex flex-col gap-4">
       <p className="text-sm leading-relaxed text-muted-foreground">
-        Each thread runs Claude Code or Codex in its own machine on your API key. Keys are stored encrypted, only go to your
-        own machines, and are never shown again.
+        Autopr's agent calls Claude and GPT models with your API key and works in each thread's own machine. Keys are stored
+        encrypted, never enter a machine, and are never shown again.
       </p>
-      {AGENT_PROVIDERS.map((harness) => (
-        <div key={harness} className="overflow-hidden rounded-lg border border-border/70 bg-card/40">
-          <HarnessKeyRow harness={harness} keys={status.data?.keys} loading={status.isPending} />
+      {AGENT_PROVIDERS.map((provider) => (
+        <div key={provider} className="overflow-hidden rounded-lg border border-border/70 bg-card/40">
+          <HarnessKeyRow provider={provider} keys={status.data?.keys} loading={status.isPending} />
         </div>
       ))}
       {status.isError ? <p role="alert" className="text-xs text-destructive">{status.error.message}</p> : null}
@@ -33,9 +33,11 @@ export function SettingsHarnessKeys() {
   );
 }
 
-function HarnessKeyRow({ harness, keys, loading }: { harness: AgentProvider; keys?: HarnessKeyHints; loading: boolean }) {
-  const key = HARNESS_KEYS[harness];
-  const saved = keys?.[key.name];
+const MODEL_FAMILIES: Record<AgentProvider, string> = { anthropic: "Claude models", openai: "GPT models" };
+
+function HarnessKeyRow({ provider, keys, loading }: { provider: AgentProvider; keys?: HarnessKeyHints; loading: boolean }) {
+  const label = PROVIDER_LABELS[provider];
+  const saved = keys?.[provider];
   const queryClient = useQueryClient();
   const [value, setValue] = useState("");
   const [busy, setBusy] = useState(false);
@@ -64,22 +66,22 @@ function HarnessKeyRow({ harness, keys, loading }: { harness: AgentProvider; key
 
   function save(event: FormEvent) {
     event.preventDefault();
-    if (value.trim()) void send("PUT", { name: key.name, key: value });
+    if (value.trim()) void send("PUT", { name: provider, key: value });
   }
 
-  const Logo = harness === "claude-code" ? AnthropicLogo : OpenAILogo;
+  const Logo = provider === "anthropic" ? AnthropicLogo : OpenAILogo;
   return (
     <form onSubmit={save} className="space-y-4 p-5">
       <div className="flex items-start gap-3">
         <Logo className="mt-0.5 size-5 shrink-0 text-foreground" />
         <div className="min-w-0 space-y-1">
-          <h2 className="text-base font-medium tracking-tight text-foreground">{HARNESS_LABELS[harness]}</h2>
+          <h2 className="text-base font-medium tracking-tight text-foreground">{label}</h2>
           <p className="text-sm text-muted-foreground">
             {saved
-              ? `Runs on your ${key.label} key ending in ${saved.hint}.`
+              ? `${MODEL_FAMILIES[provider]} run on your key ending in ${saved.hint}.`
               : loading
                 ? "Checking for a saved key."
-                : <>Needs an {key.label} API key. <a className="underline underline-offset-2" href={KEY_PAGES[key.name]} target="_blank" rel="noreferrer">Get one</a>.</>}
+                : <>{MODEL_FAMILIES[provider]} need an {label} API key. <a className="underline underline-offset-2" href={KEY_PAGES[provider]} target="_blank" rel="noreferrer">Get one</a>.</>}
           </p>
         </div>
       </div>
@@ -88,8 +90,8 @@ function HarnessKeyRow({ harness, keys, loading }: { harness: AgentProvider; key
           type="password"
           autoComplete="off"
           spellCheck={false}
-          aria-label={`${key.label} API key`}
-          placeholder={saved ? "Paste a new key to replace it" : key.name === "anthropic" ? "sk-ant-…" : "sk-…"}
+          aria-label={`${label} API key`}
+          placeholder={saved ? "Paste a new key to replace it" : provider === "anthropic" ? "sk-ant-…" : "sk-…"}
           value={value}
           onChange={(event) => setValue(event.target.value)}
           disabled={busy}
@@ -98,7 +100,7 @@ function HarnessKeyRow({ harness, keys, loading }: { harness: AgentProvider; key
         <div className="flex gap-2">
           <Button type="submit" disabled={busy || !value.trim()}>{saved ? "Replace" : "Save"}</Button>
           {saved ? (
-            <Button type="button" variant="outline" disabled={busy} onClick={() => void send("DELETE", { name: key.name })}>
+            <Button type="button" variant="outline" disabled={busy} onClick={() => void send("DELETE", { name: provider })}>
               Remove
             </Button>
           ) : null}

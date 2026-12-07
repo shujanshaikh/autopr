@@ -1,25 +1,19 @@
+export { earlierTurns, replayChunks, resumableParts, resumeMessages } from "./harness/history";
 export {
-  AUTOPR_MCP_SERVER,
-  harnessChunks,
-  harnessMessageParts,
-  harnessOutcome,
-  HarnessTurn,
-  parseHarnessLine,
-  type EmittedParts,
-  type HarnessLine,
-  type HarnessOutcome,
-  type HarnessPart,
-} from "./harness/events";
-export {
-  harnessEvents,
-  harnessPromptStatus,
-  interruptHarness,
-  promptHarness,
-  writeSandboxFile,
-  type HarnessPrompt,
-  type HarnessProvider,
-} from "./harness/harness";
-export { autoprMcpCommand, harnessHomeCommand, prepareTurnMachine, registerAutoprMcp, type TurnMachine } from "./harness/turn-machine";
+  addUsage,
+  emptyUsage,
+  runHelperLoop,
+  streamHarnessTurn,
+  type HarnessLoopEnd,
+  type HarnessModel,
+  type LoopUsage,
+  type ReasoningLevel,
+} from "./harness/loop";
+export { TurnRecorder } from "./harness/record";
+export { runHelper, SUB_AGENT_TOOL, SubAgentError, subAgentTool } from "./harness/sub-agent";
+export { harnessSystemPrompt, HELPER_RULES } from "./harness/system-prompt";
+export { machineTools } from "./harness/tools";
+export { prepareTurnMachine, type TurnMachine } from "./harness/turn-machine";
 export { turnSnapshotCommand, type TurnSnapshot } from "./turn-snapshot";
 export { pilotInstructions } from "./pilot-prompt";
 export {
@@ -35,6 +29,6 @@ export {
 } from "./drive";
 export { AgentLayer } from "./layer";
 export { type SandboxSessionOptions } from "./sandbox";
-export { CrewError, crewMcpTools, type CrewPort } from "./crew";
-export { handleMcpMessage, MCP_PROTOCOL_VERSION, mcpTool, type McpTool } from "./mcp";
+export { CrewError, crewTools, type CrewPort } from "./crew";
+export { agentTool, modelTools, type AgentTool } from "./tool";
 export { applyForkChanges, describeChanges, ForkError, forkWorkspace, type ForkChanges } from "./fork";

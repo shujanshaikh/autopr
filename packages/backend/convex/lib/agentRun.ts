@@ -19,7 +19,7 @@ export const runIssueValidator = v.object({
 
 export type RunIssue = Infer<typeof runIssueValidator>;
 
-export const MAX_HARNESS_RECOVERIES = 3;
+export const MAX_RUN_RECOVERIES = 3;
 
 export function boundedRunIssue(issue: RunIssue): RunIssue {
   return {
@@ -51,7 +51,7 @@ export async function endRun(
   await ctx.db.patch(thread._id, {
     currentRunId: undefined,
     currentRunTransport: undefined,
-    harnessPrompt: undefined,
+    activeTurn: undefined,
     isLive: false,
     ...(ended ? { unreadAt: now } : {}),
     ...(thread.pilotThreadId && (ended || (patch.lastFinishedRunId && patch.lastFinishedRunId !== thread.lastFinishedRunId))

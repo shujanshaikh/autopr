@@ -5,7 +5,7 @@ import { scoreRole, type ScorecardRow } from "./modelScorecard";
 function rows(count: number, row: Partial<ScorecardRow> & Pick<ScorecardRow, "modelId">): ScorecardRow[] {
   return Array.from({ length: count }, (_, index) => ({
     role: "builder",
-    provider: "openai-codex",
+    provider: "openai",
     durationMs: 10_000,
     modelCalls: 10,
     inputTokens: 9_000,
@@ -25,7 +25,7 @@ describe("scoreRole", () => {
       ...rows(5, { role: "planner", modelId: "fast", durationMs: 8_000, inputTokens: 4_000 }),
       ...rows(9, { modelId: "builder-only" }),
     ], new Map());
-    expect(card.recommended).toEqual({ provider: "openai-codex", modelId: "fast" });
+    expect(card.recommended).toEqual({ provider: "openai", modelId: "fast" });
     expect(card.models.map((model) => model.modelId)).toEqual(["fast", "slow"]);
     expect(card.models[0]).toMatchObject({ medianDurationMs: 8_000, tokensPerCall: 500, readsPerEdit: 2 });
   });

@@ -251,11 +251,7 @@ const generateTitle = Effect.fn("generateThreadTitle")(function* (
     ? yield* generateThreadTitle({
         ...metadataContext,
         message: message.slice(0, MAX_THREAD_TITLE_MESSAGE_LENGTH),
-      }).pipe(Effect.catchTag("ThreadMachinePreparing", () => Effect.fail(new ApiError({
-        status: 409,
-        code: "THREAD_MACHINE_PREPARING",
-        message: "The thread's machine is still being prepared; the title is generated once it is ready.",
-      }))))
+      })
     : thread.title;
   const updated = regenerating
     ? yield* convex.mutation(api.threads.updateRegeneratedTitle, { threadId, title, expectedTitle: thread.title })

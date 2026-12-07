@@ -1,6 +1,6 @@
 # ADR 0003: Run streaming and forks
 
-**Status:** Accepted. Turns run Claude Code and Codex on Boat ([ADR 0011](0011-harness-turns-on-boat.md)).
+**Status:** Accepted. Turns run Autopr's own harness in the worker ([ADR 0011](0011-own-harness-outside-the-vm.md)).
 
 ## Decisions
 

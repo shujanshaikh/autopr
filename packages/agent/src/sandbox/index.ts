@@ -15,7 +15,7 @@ export {
   SandboxRuntimeNotStartedError,
   SandboxTimeout,
 } from "./errors";
-export { runSandboxCommand, type SandboxCommandResult } from "./execute";
+export { runSandboxCommand, type SandboxCommandResult, writeSandboxFile } from "./execute";
 export {
   githubCredentialHelper,
   installGithubCredentials,
