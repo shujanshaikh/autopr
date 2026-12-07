@@ -337,7 +337,10 @@ describe("streamAgentTurn", () => {
       { type: "step-start" },
       { type: "tool-run", toolCallId: "call-2", state: "input-available", input: { command: "pnpm test" } },
     ];
-    const rows = [...earlier.slice(0, 3), stored("message-1", "assistant", saved, { usage: { inputTokens: 200, outputTokens: 40 } })];
+    const rows = [...earlier.slice(0, 3), stored("message-1", "assistant", saved, {
+      usage: { inputTokens: 200, outputTokens: 40 },
+      helpers: { usage: { modelCalls: 4, inputTokens: 900, outputTokens: 70, cachedInputTokens: 0, cacheWriteTokens: 0, contextTokens: 0 }, durationMs: 12_000 },
+    })];
     const services = turnServices(session, rows, { "threads:handOverRunFromAgent": true });
 
     yield* settleAgentRun(payload().options, { runId: "run-2", attempt: 1 }, streamAgentTurn(payload({ from: "run-1", handovers: 0, recoveries: 1 }), "run-2"))
@@ -362,7 +365,10 @@ describe("streamAgentTurn", () => {
       ["text", "done"],
     ]);
     expect(final?.metadata).toMatchObject({ usage: { inputTokens: 300, outputTokens: 60 } });
-    expect(final?.metrics).toEqual([expect.objectContaining({ modelCalls: 3 })]);
+    expect(final?.metrics).toEqual([
+      expect.objectContaining({ role: "builder", modelCalls: 3 }),
+      expect.objectContaining({ role: "subAgent", modelCalls: 4, inputTokens: 900, outputTokens: 70, durationMs: 12_000 }),
+    ]);
     expect(services.convexCalls.at(-1)).toMatchObject({ name: "threads:markRunFinishedFromAgent", args: { outcome: "succeeded" } });
   }));
 

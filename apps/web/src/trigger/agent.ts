@@ -259,6 +259,16 @@ const loadConversation = Effect.fn("loadConversation")(function* (options: Agent
   };
 });
 
+function storedHelpers(metadata: unknown): { usage: LoopUsage; durationMs: number } {
+  const stored = (metadata as { helpers?: { usage?: Record<string, unknown>; durationMs?: unknown } } | null | undefined)?.helpers;
+  const usage = emptyUsage();
+  for (const key of Object.keys(usage) as Array<keyof LoopUsage>) {
+    const value = stored?.usage?.[key];
+    if (typeof value === "number" && Number.isFinite(value)) usage[key] = value;
+  }
+  return { usage, durationMs: typeof stored?.durationMs === "number" && Number.isFinite(stored.durationMs) ? stored.durationMs : 0 };
+}
+
 const today = Effect.map(Clock.currentTimeMillis, (now) => new Date(now).toISOString().slice(0, 10));
 
 const prepareTurn = Effect.fn("prepareAgentTurn")(function* (payload: AgentTaskPayload, runId: string, sandboxId: string, stopAt: number) {
@@ -291,7 +301,7 @@ const prepareTurn = Effect.fn("prepareAgentTurn")(function* (payload: AgentTaskP
   yield* Effect.forkScoped(drive.recordSkills(machine.skills));
   const savingDrive = yield* Semaphore.make(1);
   const saveDrive = (machine.drive ? drive.save(machine.drive) : Effect.succeed(true)).pipe(savingDrive.withPermits(1));
-  const helpers = { usage: emptyUsage(), durationMs: 0 };
+  const helpers = storedHelpers(conversation.metadata);
   const tools: ToolSet = {
     ...machineTools(session),
     ...(yield* turnTools({
@@ -386,7 +396,7 @@ const runTurn = Effect.fn("runAgentTurn")(function* (options: AgentTaskOptions, 
     signal: abort.signal,
     stopAt,
   });
-  const interim = () => ({ usage: tokenTotals(prepared, turn.usage), run: { startedAt: options.startedAt } });
+  const interim = () => ({ usage: tokenTotals(prepared, turn.usage), helpers: prepared.helpers, run: { startedAt: options.startedAt } });
   const save = (parts: UIMessage["parts"], metadata: unknown, extra: { metrics?: ReturnType<typeof turnRunMetrics> } = {}) =>
     convex.action(api.messages.patchAssistantFromAgent, { ...grantArgs(options), parts, metadata, ...extra }).pipe(Effect.uninterruptible);
 
@@ -451,7 +461,7 @@ export const streamAgentTurn = Effect.fn("streamAgentTurn")(function* (payload: 
   if (end.status === "out-of-time" || end.status === "lost") {
     const lost = end.status === "lost";
     if (lost) yield* Effect.logWarning("The worker lost the turn's stream; moving the turn to a new worker", end.error);
-    yield* save(lost ? resumableParts(recorder.parts) : recorder.parts, { usage: tokens, run: { startedAt: options.startedAt } });
+    yield* save(lost ? resumableParts(recorder.parts) : recorder.parts, { usage: tokens, helpers: prepared.helpers, run: { startedAt: options.startedAt } });
     return yield* handOverTurn(payload, runId, lost);
   }
   const metadata = { usage: tokens, contextUsage: { totalTokens: usage.contextTokens }, run: finishedRun(options, completedAt) };
