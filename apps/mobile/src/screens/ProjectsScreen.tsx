@@ -1,5 +1,6 @@
 import { api } from "@autopr/backend/convex/_generated/api";
 import type { Doc } from "@autopr/backend/convex/_generated/dataModel";
+import { storedAgentProvider } from "@autopr/backend/convex/lib/projectSettings";
 import { formatRelativeTime } from "@autopr/shared/relative-time";
 import { isThreadSettled } from "@autopr/shared/thread-settled";
 import type { NativeStackScreenProps } from "@react-navigation/native-stack";
@@ -84,7 +85,7 @@ const ThreadRow = memo(function ThreadRow({
         </Text>
         {archived
           ? <Archive color={theme.faint} size={14} />
-          : thread.agentProvider === "claude-code" ? <AnthropicIcon size={15} /> : <OpenAIIcon size={15} />}
+          : storedAgentProvider(thread.agentProvider) === "anthropic" ? <AnthropicIcon size={15} /> : <OpenAIIcon size={15} />}
       </View>
       <View style={[styles.separator, { backgroundColor: theme.line }]} />
     </Pressable>

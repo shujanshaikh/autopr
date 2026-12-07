@@ -1,7 +1,7 @@
 import { Effect, Schema } from "effect";
 
 import { TrimmedText } from "./internal/schema";
-import { mcpTool, type McpTool } from "./mcp";
+import { agentTool, type AgentTool } from "./tool";
 
 export class CrewError extends Schema.TaggedError<CrewError>()("CrewError", {
   message: Schema.String,
@@ -74,30 +74,30 @@ export interface CrewPort {
   readonly openPullRequest: CrewAction<CrewOpenPullRequestInput>;
 }
 
-export function crewMcpTools(port: CrewPort): McpTool[] {
+export function crewTools(port: CrewPort): AgentTool[] {
   return [
-    mcpTool("crew_list", "List your crew threads with their status, branch, pull request, and checks.", ListInput, port.list),
-    mcpTool(
+    agentTool("crew_list", "List your crew threads with their status, branch, pull request, and checks.", ListInput, port.list),
+    agentTool(
       "crew_start",
       "Start a new crew thread on its own machine and branch with a first message. It works on its own; you get a crew report when it finishes a turn.",
       StartInput,
       port.start,
     ),
-    mcpTool(
+    agentTool(
       "crew_message",
       "Send a follow-up message to an idle crew thread: feedback, an answer, or the next step. A working thread cannot take a message; wait for its report.",
       MessageInput,
       port.message,
     ),
-    mcpTool("crew_read", "Read a crew thread's status and its latest messages.", ReadInput, port.read),
-    mcpTool("crew_add", "Take an existing thread from your project into your crew.", AddInput, port.add),
-    mcpTool(
+    agentTool("crew_read", "Read a crew thread's status and its latest messages.", ReadInput, port.read),
+    agentTool("crew_add", "Take an existing thread from your project into your crew.", AddInput, port.add),
+    agentTool(
       "crew_release",
       "Release a crew thread whose work is done, or archive it inside your crew. The thread keeps its history and pull request.",
       ReleaseInput,
       port.release,
     ),
-    mcpTool(
+    agentTool(
       "crew_open_pr",
       "Commit a crew thread's changes, push its branch, and open its pull request. Pushes new commits when the pull request already exists.",
       OpenPullRequestInput,

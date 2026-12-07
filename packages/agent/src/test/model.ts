@@ -1,0 +1,97 @@
+import { createSandbox } from "@opencoredev/sandbox-sdk";
+import { memory } from "@opencoredev/sandbox-sdk/memory";
+import { convertArrayToReadableStream, MockLanguageModelV4 } from "ai/test";
+import { Effect } from "effect";
+
+import type { SandboxSession, SdkSandboxHandle } from "../sandbox/handle";
+
+type StreamResult = Extract<NonNullable<ConstructorParameters<typeof MockLanguageModelV4>[0]>["doStream"], readonly unknown[]>[number];
+type GenerateResult = Extract<NonNullable<ConstructorParameters<typeof MockLanguageModelV4>[0]>["doGenerate"], readonly unknown[]>[number];
+
+const usage = {
+  inputTokens: { total: 100, noCache: 60, cacheRead: 40, cacheWrite: 0 },
+  outputTokens: { total: 20, text: 20, reasoning: 0 },
+};
+
+export type ScriptedStep =
+  | { readonly tool: string; readonly id: string; readonly input: unknown }
+  | { readonly text: string }
+  | { readonly error: Error };
+
+function streamed(step: ScriptedStep): StreamResult {
+  if ("error" in step) {
+    return { stream: convertArrayToReadableStream([{ type: "stream-start", warnings: [] }, { type: "error", error: step.error }]) };
+  }
+  if ("text" in step) {
+    return {
+      stream: convertArrayToReadableStream([
+        { type: "stream-start", warnings: [] },
+        { type: "text-start", id: "text" },
+        { type: "text-delta", id: "text", delta: step.text },
+        { type: "text-end", id: "text" },
+        { type: "finish", finishReason: { unified: "stop", raw: "end_turn" }, usage },
+      ]),
+    };
+  }
+  const input = JSON.stringify(step.input);
+  return {
+    stream: convertArrayToReadableStream([
+      { type: "stream-start", warnings: [] },
+      { type: "tool-input-start", id: step.id, toolName: step.tool },
+      { type: "tool-input-delta", id: step.id, delta: input },
+      { type: "tool-input-end", id: step.id },
+      { type: "tool-call", toolCallId: step.id, toolName: step.tool, input },
+      { type: "finish", finishReason: { unified: "tool-calls", raw: "tool_use" }, usage },
+    ]),
+  };
+}
+
+function generated(step: ScriptedStep): GenerateResult {
+  if ("error" in step) throw step.error;
+  return "text" in step
+    ? { content: [{ type: "text", text: step.text }], finishReason: { unified: "stop", raw: "end_turn" }, usage, warnings: [] }
+    : {
+        content: [{ type: "tool-call", toolCallId: step.id, toolName: step.tool, input: JSON.stringify(step.input) }],
+        finishReason: { unified: "tool-calls", raw: "tool_use" },
+        usage,
+        warnings: [],
+      };
+}
+
+export function scriptedModel(...steps: ScriptedStep[]) {
+  let next = 0;
+  const step = () => {
+    const current = steps[next];
+    next += 1;
+    if (!current) throw new Error("The scripted model was asked for more steps than the test wrote.");
+    return current;
+  };
+  return new MockLanguageModelV4({ doStream: async () => streamed(step()), doGenerate: async () => generated(step()) });
+}
+
+export function promptText(model: MockLanguageModelV4, call: number) {
+  return JSON.stringify((model.doStreamCalls[call] ?? model.doGenerateCalls[call])?.prompt);
+}
+
+export type MemoryCommand = (context: { args: string[]; stdout: (text: string) => void }) => number;
+
+export async function memorySession(options: {
+  readonly handlers?: Record<string, MemoryCommand>;
+  readonly scripts?: (command: string) => string | undefined;
+  readonly workDir?: string;
+} = {}): Promise<SandboxSession> {
+  const provider = memory({ handlers: options.handlers ?? {} });
+  const exec = provider.exec.bind(provider);
+  provider.exec = async (id, input) => {
+    const stdout = options.scripts?.(input.command);
+    if (stdout === undefined) return exec(id, input);
+    if (stdout) input.onChunk({ stream: "stdout", text: stdout });
+    return { exitCode: 0, timedOut: false };
+  };
+  const sdk = await createSandbox(provider) as unknown as SdkSandboxHandle;
+  return {
+    sandbox: { id: "machine-1", name: undefined, labels: {}, keepAlive: Effect.void, attach: Effect.succeed(sdk) },
+    sdk,
+    workDir: options.workDir ?? "/workspace",
+  };
+}

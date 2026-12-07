@@ -12,7 +12,7 @@ import type { HttpServerRequest } from "effect/http";
 import { nanoid } from "nanoid";
 
 import { startThreadAgentTurn } from "#/lib/agent-turn-start-server";
-import { harnessCatalog } from "#/lib/harness-catalog-server";
+import { modelCatalog } from "#/lib/harness-catalog-server";
 import { ApiError, failureCause, loadThread, resolveThreadWorkspace, threadSandbox } from "#/lib/api-route-server";
 import { asOwner } from "#/lib/autopilot-server";
 import { crewReportText, crewTranscript, describeCrewThread, formatRoster, reportedTurn } from "#/lib/pilot-report";
@@ -50,8 +50,8 @@ function failureMessage(failure: unknown, fallback: string): string {
 const resolveCrewModel = Effect.fnUntraced(function* (model: string | undefined) {
   const modelId = model?.trim();
   if (!modelId) return undefined;
-  const catalog = yield* harnessCatalog;
-  const agentProvider = AGENT_PROVIDERS.find((harness) => catalog[harness].models.some((candidate) => candidate.id === modelId));
+  const catalog = yield* modelCatalog;
+  const agentProvider = AGENT_PROVIDERS.find((provider) => catalog[provider].models.some((candidate) => candidate.id === modelId));
   return agentProvider ? { agentProvider, agentModel: modelId } : null;
 });
 

@@ -2,7 +2,7 @@ import { describe, expect, it } from "vite-plus/test";
 
 import { hashAgentPersistenceToken } from "./lib/agentPersistence";
 import { fakeDb, handlerOf } from "./lib/fakeDb.test-helper";
-import { createTurn } from "./messages";
+import { createTurn, listThreadForAgentInternal } from "./messages";
 import {
   claimThreadMachineDeletionInternal,
   createFromGithubPullRequest,
@@ -11,10 +11,8 @@ import {
   markRunFinished,
   markSandboxAwakeFromAgentInternal,
   markTaskTurnStartedInternal,
-  mcpThread,
   recordPullRequestCiOutcome,
-  recoverHarnessRun,
-  registerMcpTokenFromAgentInternal,
+  recoverRun,
   removeInternal,
   setUnread,
   updateGeneratedFeatureBranch,
@@ -211,35 +209,80 @@ describe("indexed API query paths", () => {
   });
 });
 
-describe("harness turns that outlive their worker", () => {
-  const prompt = { promptId: "prompt-1", assistantMessageId: "assistant-1", runId: "run-1" };
+describe("turns that outlive their worker", () => {
+  const args = { threadId: "thread-1", assistantMessageId: "assistant-1" };
 
-  it("moves the run to the worker that takes over, and only from the run that owns the prompt", async () => {
-    const { ctx, tokenHash, thread } = await context({ currentRunId: "run-1", isLive: true, harnessPrompt: prompt });
-    const handOver = handlerOf(handOverRunFromAgentInternal);
-    const args = { threadId: "thread-1", assistantMessageId: "assistant-1", tokenHash };
-    expect(await handOver(ctx, { ...args, fromRunId: "run-other", toRunId: "run-2", recovery: false })).toBe(false);
-    expect(await handOver(ctx, { ...args, fromRunId: "run-1", toRunId: "run-2", recovery: false })).toBe(true);
-    expect(thread()).toMatchObject({ currentRunId: "run-2", isLive: true, harnessPrompt: { ...prompt, runId: "run-2", recoveries: 0 } });
-    expect(await handOver(ctx, { ...args, fromRunId: "run-1", toRunId: "run-2", recovery: false })).toBe(true);
+  it("records which message a run streams when the run starts", async () => {
+    const { ctx, tokenHash, thread } = await context();
+    await handlerOf(markTaskTurnStartedInternal)(ctx, { ...args, tokenHash, runId: "run-1", sandboxId: "thread-machine-1" });
+    expect(thread()).toMatchObject({ currentRunId: "run-1", isLive: true, activeTurn: { runId: "run-1", assistantMessageId: "assistant-1" } });
   });
 
-  it("stops recovering a turn whose workers keep dying", async () => {
-    const { ctx, thread } = await context({ currentRunId: "run-4", isLive: true, harnessPrompt: { ...prompt, runId: "run-4", recoveries: 3 } });
-    expect(await handlerOf(recoverHarnessRun)(ctx, { threadId: "thread-1", fromRunId: "run-4", toRunId: "run-5" })).toBe(false);
-    expect(thread().currentRunId).toBe("run-4");
+  it("moves the run to the worker that takes over, and only from the run that owns the turn", async () => {
+    const { ctx, tokenHash, thread } = await context({
+      currentRunId: "run-1", isLive: true, activeTurn: { runId: "run-1", assistantMessageId: "assistant-1" },
+    });
+    const handOver = handlerOf(handOverRunFromAgentInternal);
+    expect(await handOver(ctx, { ...args, tokenHash, fromRunId: "run-other", toRunId: "run-2" })).toBe(false);
+    expect(await handOver(ctx, { ...args, tokenHash, fromRunId: "run-1", toRunId: "run-2" })).toBe(true);
+    expect(thread()).toMatchObject({ currentRunId: "run-2", isLive: true, activeTurn: { runId: "run-2", assistantMessageId: "assistant-1" } });
+    expect(await handOver(ctx, { ...args, tokenHash, fromRunId: "run-1", toRunId: "run-2" })).toBe(true);
+  });
+
+  it("does not revive a run that already finished, and forgets the turn when it ends", async () => {
+    const { ctx, thread } = await context({
+      currentRunId: "run-1", isLive: true, activeTurn: { runId: "run-1", assistantMessageId: "assistant-1" },
+    });
+    await markFinished(ctx, { threadId: "thread-1", runId: "run-1" });
+    expect(thread().activeTurn).toBeUndefined();
+    expect(await handlerOf(recoverRun)(ctx, { threadId: "thread-1", fromRunId: "run-1", toRunId: "run-2" })).toBe(false);
+    expect(thread().currentRunId).toBeUndefined();
   });
 });
 
-describe("the machine's Autopr tools token", () => {
-  it("is registered on the machine's thread and finds that thread, and is forgotten with the machine", async () => {
-    const { ctx, tokenHash, thread } = await context({ worktreePath: "/home/user/app", agentProvider: "claude-code", agentModel: "opus-5-5" });
-    await handlerOf(registerMcpTokenFromAgentInternal)(ctx, { threadId: "thread-1", assistantMessageId: "assistant-1", tokenHash, mcpTokenHash: "mcp-hash" });
-    expect(thread().mcpTokenHash).toBe("mcp-hash");
-    expect(await handlerOf(mcpThread)(ctx, { tokenHash: "mcp-hash" })).toMatchObject({
-      threadId: "thread-1", sandboxId: "thread-machine-1", worktreePath: "/home/user/app",
-      agentProvider: "claude-code", agentModel: "opus-5-5", pilot: false, subAgentsEnabled: true,
+describe("the history a running turn may read", () => {
+  const seed = async () => {
+    const tokenHash = await hashAgentPersistenceToken("token");
+    const thread = (threadId: string, extra: Record<string, unknown> = {}) =>
+      ({ threadId, projectId: "project-1", authorId: "owner", title: threadId, ...extra });
+    const said = (threadId: string, messageId: string, extra: Record<string, unknown> = {}) =>
+      ({ messageId, threadId, projectId: "project-1", authorId: "owner", role: "user", parts: [], ...extra });
+    const { db } = fakeDb({
+      threads: [
+        thread("main"),
+        thread("side", { parentThreadId: "main" }),
+        thread("sibling", { parentThreadId: "main" }),
+        thread("unrelated"),
+        thread("stranger", { authorId: "someone-else" }),
+      ],
+      messages: [
+        said("main", "main-1"),
+        said("side", "side-1"),
+        said("side", "side-reply", { role: "assistant", agentPersistenceTokenHash: tokenHash }),
+        said("sibling", "sibling-1"),
+        said("unrelated", "unrelated-1"),
+        said("stranger", "stranger-1", { authorId: "someone-else" }),
+      ],
     });
-    expect(await handlerOf(mcpThread)(ctx, { tokenHash: "other" })).toBeNull();
+    const read = (targetThreadId?: string, hash = tokenHash) => handlerOf(listThreadForAgentInternal)({ db }, {
+      threadId: "side", assistantMessageId: "side-reply", tokenHash: hash, ...(targetThreadId ? { targetThreadId } : {}),
+    });
+    return { read };
+  };
+  const ids = (found: unknown) => (found as { messages: Array<{ messageId: string }> } | null)?.messages.map((message) => message.messageId);
+
+  it("is its own thread, the main thread and that thread's side threads, and nothing else", async () => {
+    const { read } = await seed();
+    expect(ids(await read())).toEqual(["side-1", "side-reply"]);
+    expect(ids(await read("main"))).toEqual(["main-1"]);
+    expect(ids(await read("sibling"))).toEqual(["sibling-1"]);
+    expect(await read("unrelated")).toBeNull();
+    expect(await read("stranger")).toBeNull();
+    expect(await read("missing")).toBeNull();
+  });
+
+  it("needs the turn's own grant", async () => {
+    const { read } = await seed();
+    await expect(read(undefined, "forged")).rejects.toThrow();
   });
 });

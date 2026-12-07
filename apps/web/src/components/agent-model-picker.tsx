@@ -21,7 +21,7 @@ import { useFavoriteModels } from "#/lib/favorite-models";
 import {
   formatAgentModelLabel,
   formatReasoningEffort,
-  HARNESS_LABELS,
+  PROVIDER_LABELS,
   type AgentModelOption,
 } from "@autopr/backend/convex/lib/agentModels";
 import { AGENT_PROVIDERS, type AgentProvider, type ReasoningEffort } from "@autopr/backend/convex/lib/projectSettings";
@@ -124,7 +124,7 @@ export function AgentModelPicker({
             {availableProviders.map((provider) => (
               <RailButton
                 key={provider}
-                label={HARNESS_LABELS[provider]}
+                label={PROVIDER_LABELS[provider]}
                 active={activeSection === provider}
                 onClick={() => jumpTo(provider)}
               >
@@ -161,7 +161,7 @@ export function AgentModelPicker({
                 <CommandGroup
                   key={provider}
                   data-model-section={provider}
-                  heading={<><ProviderLogo provider={provider} className="size-3" />{HARNESS_LABELS[provider]}</>}
+                  heading={<><ProviderLogo provider={provider} className="size-3" />{PROVIDER_LABELS[provider]}</>}
                   className={groupHeadingClassName}
                 >
                   {models.filter((model) => model.provider === provider).map((model) => (
@@ -228,7 +228,7 @@ function ModelRow({
   return (
     <CommandItem
       value={itemValue}
-      keywords={[model.label, model.modelId, HARNESS_LABELS[model.provider]]}
+      keywords={[model.label, model.modelId, PROVIDER_LABELS[model.provider]]}
       data-checked={selected ? "true" : "false"}
       onSelect={() => onSelect(model)}
       className="h-9 gap-2.5 rounded-lg px-2 text-[13px] data-selected:bg-muted/80"
@@ -268,7 +268,7 @@ function ModelDetails({
           {selected ? <span className="shrink-0 text-[11px] text-muted-foreground">In use</span> : null}
         </div>
         <dl className="space-y-1.5 text-[13px]">
-          <DetailRow label="Harness" value={HARNESS_LABELS[model.provider]} />
+          <DetailRow label="Provider" value={PROVIDER_LABELS[model.provider]} />
           <DetailRow label="Model ID" value={model.modelId} />
           {efforts.length > 0 && !(reasoning && reasoning.efforts.length > 0) ? (
             <DetailRow
@@ -372,6 +372,6 @@ function ProviderLogo({
   provider?: AgentProvider;
   className?: string;
 }) {
-  if (provider === "claude-code") return <AnthropicLogo className={className} />;
+  if (provider === "anthropic") return <AnthropicLogo className={className} />;
   return <OpenAILogo className={className} />;
 }

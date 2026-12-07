@@ -8,8 +8,8 @@
 - A crew thread starts from the project's base branch; stacking on another crew thread's branch is not built, because GitHub deletes a merged branch and a thread's base branch is fixed. The Pilot runs dependent work in sequence instead.
 - A Pilot's checkout is a reading copy. The agent task, not the request that starts the turn, fetches the base branch and tells the Pilot what its checkout lacks, so a refused turn never fetches. The fetch never moves the working tree, which a side thread may be using, and a failed fetch never stops the turn (`pilotBaseNote`, `apps/web/src/lib/pilot-server.ts`).
 - Crew reports are state on the thread (`crewReportAt`) and the wake is only a hint, so nothing polls and a lost trigger delays a report without losing it.
-- Crew tools (`packages/agent/src/crew.ts`) run in the MCP route bound to the token's thread, and Convex checks crew membership on every call, so a prompt-injected thread ID cannot reach outside the crew.
-- The Pilot's Drive saves when its turn ends, so `crew_start` and `crew_message` tell the Pilot to put new rules in the message.
+- Crew tools (`packages/agent/src/crew.ts`) run in the Pilot's own turn as its owner, and Convex checks crew membership on every call, so a prompt-injected thread ID cannot reach outside the crew.
+- `crew_start` and `crew_message` save the Pilot's Drive first, so the crew thread reads the Pilot's latest rules. When that save fails they tell the Pilot to put the rule in the message.
 - The crew cap (`MAX_CREW_THREADS`) and the automatic-turn budget (`MAX_PILOT_AUTOMATIC_TURNS`) both guard the user's model and machine spend.
 - A working thread cannot join a crew, because a turn that mounted one Pilot's Drive would save those files into another's.
 - Not built: Slack routing, organization sharing, schedules and automations, and a public API.

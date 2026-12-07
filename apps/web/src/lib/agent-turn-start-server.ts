@@ -2,9 +2,9 @@ import "@tanstack/react-start/server-only";
 
 import { api } from "@autopr/backend/convex/_generated/api";
 import type { Doc } from "@autopr/backend/convex/_generated/dataModel";
-import { isReasoningEffort } from "@autopr/backend/convex/lib/projectSettings";
+import { catalogModel, PROVIDER_LABELS, selectAgentReasoningEffort } from "@autopr/backend/convex/lib/agentModels";
+import type { AgentProvider } from "@autopr/backend/convex/lib/projectSettings";
 import { r2KeyOf, stripAutoprMetadata } from "@autopr/shared/prompt-file-part";
-import { harnessConversationKey } from "@autopr/backend/convex/lib/threadMachine";
 import { idempotencyKeys, tasks } from "@trigger.dev/sdk";
 import type { UIMessage } from "ai";
 import { ConvexError } from "convex/values";
@@ -13,7 +13,8 @@ import { nanoid } from "nanoid";
 
 import { createAgentPersistenceGrant } from "#/lib/agent-persistence";
 import { ApiError, loadThread } from "#/lib/api-route-server";
-import { harnessesWithKeys, readHarnessKeys, requireHarnessKey } from "#/lib/harness-keys-server";
+import { modelCatalog } from "#/lib/harness-catalog-server";
+import { providersWithKeys, readHarnessKeys } from "#/lib/harness-keys-server";
 import { crewTranscript, formatRoster } from "#/lib/pilot-report";
 import { ConvexCallError, ConvexServer } from "#/lib/convex-server";
 import { loadThreadPullRequestCiContext } from "#/lib/pull-request-ci-server";
@@ -27,6 +28,7 @@ import {
   agentRunTags,
   buildThreadRunContext,
   type PilotRunContext,
+  type TurnModel,
 } from "#/lib/trigger-agent-contract";
 import { lookupTriggerAgentRun, reconcileThreadWithTriggerRun, triggerCall } from "#/lib/trigger-agent-run-server";
 import type { agentTask } from "#/trigger/agent";
@@ -134,16 +136,18 @@ export const startThreadAgentTurn = Effect.fn("startThreadAgentTurn")(function* 
 
   const requestedModel = resolveThreadModelRequest(thread, input);
   const auth = yield* WorkOSSession.use((session) => session.requireAuth);
-  const keys = yield* readHarnessKeys(auth.user.id);
-  const harness = requestedModel.provider ?? harnessesWithKeys(keys)[0];
-  if (!harness) {
+  const withKeys = providersWithKeys(yield* readHarnessKeys(auth.user.id));
+  const provider = requestedModel.provider ?? withKeys[0];
+  if (!provider || !withKeys.includes(provider)) {
     return yield* new ApiError({
       status: 409,
       code: "HARNESS_KEY_MISSING",
-      message: "Add an Anthropic or OpenAI API key in Settings → Models before sending a prompt.",
+      message: provider
+        ? `Add an ${PROVIDER_LABELS[provider]} API key in Settings → Models to run this model.`
+        : "Add an Anthropic or OpenAI API key in Settings → Models before sending a prompt.",
     });
   }
-  yield* requireHarnessKey(keys, harness);
+  const model = yield* turnModel(provider, requestedModel.provider === provider ? requestedModel : {});
 
   const parentThreadId = thread.parentThreadId;
   const requestedAssistantMessageId = nanoid();
@@ -173,15 +177,10 @@ export const startThreadAgentTurn = Effect.fn("startThreadAgentTurn")(function* 
   ], { concurrency: "unbounded" });
   const idempotencyKey = yield* triggerCall(() => idempotencyKeys.create(["agent", threadId, assistantMessageId], { scope: "global" }));
   const reserved = yield* convex.query(api.threads.get, { threadId });
-  const current = reserved ?? thread;
-  const conversationId = current.conversationKey === harnessConversationKey(harness, machine.sandbox.sandboxId)
-    ? current.conversationId
-    : undefined;
-  const [pilot, historyNote] = yield* Effect.all([
+  const [pilot, mainThreadNote] = yield* Effect.all([
     loadPilotRunContext(reserved ?? thread),
-    conversationId ? Effect.succeed(undefined) : newConversationNote(threadId, parentThreadId, [userMessage.id, assistantMessageId]),
+    parentThreadId ? mainThreadExchange(parentThreadId) : Effect.succeed(undefined),
   ], { concurrency: "unbounded" });
-  const mcpUrl = autoprMcpUrl();
   const started = yield* triggerCall(() => tasks.trigger<typeof agentTask>(
     AGENT_TASK_ID,
     {
@@ -193,22 +192,15 @@ export const startThreadAgentTurn = Effect.fn("startThreadAgentTurn")(function* 
           ...machine,
           thread: parentThreadId ? thread : machine.thread,
         }),
+        userMessageId: userMessage.id,
         assistantMessageId,
         persistenceToken: persistenceGrant.token,
         userId: auth.user.id,
         startedAt,
-        harness: {
-          provider: harness,
-          ...(requestedModel.provider === harness && requestedModel.model ? { model: requestedModel.model } : {}),
-          ...(requestedModel.provider === harness && isReasoningEffort(requestedModel.reasoningEffort)
-            ? { reasoningEffort: requestedModel.reasoningEffort }
-            : {}),
-        },
-        ...(conversationId ? { conversationId } : {}),
+        model,
         repository: project.repoFullName,
         sideThread: Boolean(parentThreadId),
-        ...(mcpUrl ? { mcpUrl } : {}),
-        ...(historyNote ? { historyNote } : {}),
+        ...(mainThreadNote ? { mainThreadNote } : {}),
       },
       prompt: {
         text: promptText(promptMessage ?? userMessage),
@@ -229,25 +221,31 @@ export const startThreadAgentTurn = Effect.fn("startThreadAgentTurn")(function* 
   return { runId: started.id, assistantMessageId };
 });
 
-const MAX_HISTORY_NOTE_CHARS = 2_000;
+const MAX_MAIN_THREAD_NOTE_CHARS = 2_000;
 
-const newConversationNote = Effect.fnUntraced(function* (threadId: string, parentThreadId: string | undefined, current: readonly string[]) {
-  const rows = yield* ConvexServer.use((convex) => convex.action(api.messages.listByThreadHydrated, { threadId: parentThreadId ?? threadId })).pipe(
-    Effect.map((messages) => messages.filter((message) => !current.includes(message.messageId))),
-    Effect.catch((error) => Effect.as(Effect.logWarning("Could not summarize the thread for a new conversation", error), [])),
-  );
-  if (rows.length === 0) return undefined;
-  const latest = crewTranscript(rows, 2).slice(0, MAX_HISTORY_NOTE_CHARS);
-  return parentThreadId
-    ? `The main thread's latest exchange:\n${latest}\nUse the autopr thread_read tool to read more of the main thread.`
-    : `This conversation is new on this machine, but the thread has ${rows.length} earlier messages. The latest:\n${latest}\nUse the autopr thread_read tool to read the rest when it matters.`;
+const turnModel = Effect.fn("turnModel")(function* (
+  provider: AgentProvider,
+  requested: { readonly model?: string | undefined; readonly reasoningEffort?: string | undefined },
+) {
+  const catalog = yield* Effect.option(modelCatalog);
+  const entry = catalogModel(Option.getOrUndefined(catalog), provider, requested.model)
+    ?? (requested.model ? undefined : catalogModel(Option.getOrUndefined(catalog), provider, undefined));
+  const modelId = entry?.id ?? requested.model;
+  if (!modelId) {
+    return yield* new ApiError({ status: 503, code: "MODEL_CATALOG_UNAVAILABLE", message: "Could not load the model list. Try again in a moment." });
+  }
+  const reasoningEffort = selectAgentReasoningEffort(entry, requested.reasoningEffort);
+  return { provider, modelId, apiModel: entry?.apiId ?? modelId, ...(reasoningEffort ? { reasoningEffort } : {}) } satisfies TurnModel;
 });
 
-function autoprMcpUrl() {
-  const production = process.env.VERCEL_PROJECT_PRODUCTION_URL?.trim();
-  const base = process.env.AUTOPR_APP_URL?.trim() || (production ? `https://${production}` : undefined);
-  return base ? `${base.replace(/\/+$/, "")}/api/mcp` : undefined;
-}
+const mainThreadExchange = Effect.fnUntraced(function* (parentThreadId: string) {
+  const rows = yield* ConvexServer.use((convex) => convex.action(api.messages.listByThreadHydrated, { threadId: parentThreadId })).pipe(
+    Effect.catch((error) => Effect.as(Effect.logWarning("Could not read the main thread for a side thread", error), [])),
+  );
+  if (rows.length === 0) return undefined;
+  const latest = crewTranscript(rows, 2).slice(0, MAX_MAIN_THREAD_NOTE_CHARS);
+  return `The main thread's latest exchange:\n${latest}\nUse thread_read with the main thread's ID ${parentThreadId} to read more of it.`;
+});
 
 function promptText(message: UIMessage) {
   return message.parts.flatMap((part) => part.type === "text" ? [part.text] : []).join("\n\n");

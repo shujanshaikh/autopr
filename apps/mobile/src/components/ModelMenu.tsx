@@ -2,7 +2,7 @@ import { useMemo } from "react";
 
 import {
   formatReasoningEffort,
-  HARNESS_LABELS,
+  PROVIDER_LABELS,
   type AgentModelOption,
 } from "@autopr/backend/convex/lib/agentModels";
 import { type ReasoningEffort } from "@autopr/backend/convex/lib/projectSettings";
@@ -31,7 +31,7 @@ export function ModelMenu({
     }
     return models.map((model) => ({
       id: model.key,
-      label: `${model.label} · ${HARNESS_LABELS[model.provider]}`,
+      label: `${model.label} · ${PROVIDER_LABELS[model.provider]}`,
       selected: model.key === selectedModel,
     }));
   }, [models, selectedModel]);

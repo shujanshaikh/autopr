@@ -1,0 +1,99 @@
+import { hasFinalToolState } from "@autopr/shared/assistant-parts";
+import { convertToModelMessages, isToolUIPart, type ModelMessage, type ToolSet, type UIMessage, type UIMessageChunk } from "ai";
+
+type Part = UIMessage["parts"][number];
+
+const MAX_HISTORY_CHARS = 160_000;
+const MAX_MESSAGE_CHARS = 24_000;
+
+export const INTERRUPTED_TOOL_CALL =
+  "The worker running this turn restarted before this call finished, so its result is unknown. Check the workspace before you rely on it or repeat it.";
+
+export const RESUME_NOTE =
+  "[Autopr] This turn moved to a new worker. Continue the task from where you left off, and do not repeat work that is already done.";
+
+function clip(text: string) {
+  if (text.length <= MAX_MESSAGE_CHARS) return text;
+  const half = MAX_MESSAGE_CHARS / 2;
+  return `${text.slice(0, half)}\n[${text.length - MAX_MESSAGE_CHARS} characters left out]\n${text.slice(-half)}`;
+}
+
+function messageText(message: UIMessage) {
+  const lines = message.parts.flatMap((part) => {
+    if (part.type === "text") return part.text.trim() ? [part.text.trim()] : [];
+    if (part.type === "file" && message.role === "user") return [`[Attached file: ${part.filename ?? part.mediaType}]`];
+    return [];
+  });
+  return clip(lines.join("\n\n"));
+}
+
+export function earlierTurns(messages: readonly UIMessage[]): { messages: ModelMessage[]; omitted: number } {
+  const spoken = messages.flatMap((message): Array<{ role: "user" | "assistant"; content: string }> => {
+    if (message.role === "system") return [];
+    const content = messageText(message);
+    return content ? [{ role: message.role, content }] : [];
+  });
+  let start = spoken.length;
+  let length = 0;
+  while (start > 0 && length + spoken[start - 1]!.content.length <= MAX_HISTORY_CHARS) {
+    start -= 1;
+    length += spoken[start]!.content.length;
+  }
+  while (start < spoken.length && spoken[start]!.role === "assistant") start += 1;
+  return { messages: spoken.slice(start), omitted: start };
+}
+
+export function resumableParts(parts: readonly Part[]): Part[] {
+  const settled = parts.flatMap((part): Part[] => {
+    if (isToolUIPart(part)) {
+      if (hasFinalToolState(part)) return [part];
+      if (part.state === "input-streaming" || part.input === undefined) return [];
+      const { type, toolCallId, input } = part;
+      const interrupted = { toolCallId, input, state: "output-error" as const, errorText: INTERRUPTED_TOOL_CALL };
+      return [part.type === "dynamic-tool" ? { ...interrupted, type: "dynamic-tool", toolName: part.toolName } : { ...interrupted, type } as Part];
+    }
+    if ((part.type === "text" || part.type === "reasoning") && part.state === "streaming") return [{ ...part, state: "done" }];
+    return [part];
+  });
+  while (settled.at(-1)?.type === "step-start") settled.pop();
+  return settled;
+}
+
+export async function resumeMessages(parts: readonly Part[], tools: ToolSet): Promise<ModelMessage[]> {
+  if (parts.length === 0) return [];
+  const converted = await convertToModelMessages([{ role: "assistant", parts: [...parts] }], { tools, ignoreIncompleteToolCalls: true });
+  return converted.length > 0 ? [...converted, { role: "user", content: RESUME_NOTE }] : [];
+}
+
+export function replayChunks(parts: readonly Part[]): UIMessageChunk[] {
+  const chunks: UIMessageChunk[] = [];
+  let stepOpen = false;
+  parts.forEach((part, index) => {
+    const id = `replay-${index}`;
+    if (part.type === "step-start") {
+      if (stepOpen) chunks.push({ type: "finish-step" });
+      chunks.push({ type: "start-step" });
+      stepOpen = true;
+    } else if (part.type === "text") {
+      const metadata = part.providerMetadata ? { providerMetadata: part.providerMetadata } : {};
+      chunks.push({ type: "text-start", id, ...metadata }, { type: "text-delta", id, delta: part.text }, { type: "text-end", id, ...metadata });
+    } else if (part.type === "reasoning") {
+      const metadata = part.providerMetadata ? { providerMetadata: part.providerMetadata } : {};
+      chunks.push({ type: "reasoning-start", id, ...metadata }, { type: "reasoning-delta", id, delta: part.text }, { type: "reasoning-end", id, ...metadata });
+    } else if (isToolUIPart(part) && hasFinalToolState(part)) {
+      const dynamic = part.type === "dynamic-tool";
+      const call = { toolCallId: part.toolCallId, ...(dynamic ? { dynamic } : {}) };
+      chunks.push({
+        type: "tool-input-available",
+        ...call,
+        toolName: dynamic ? part.toolName : part.type.slice("tool-".length),
+        input: part.input,
+        ...(part.callProviderMetadata ? { providerMetadata: part.callProviderMetadata } : {}),
+      });
+      if (part.state === "output-available") chunks.push({ type: "tool-output-available", ...call, output: part.output });
+      else if (part.state === "output-error") chunks.push({ type: "tool-output-error", ...call, errorText: part.errorText });
+    }
+  });
+  if (stepOpen) chunks.push({ type: "finish-step" });
+  return chunks;
+}

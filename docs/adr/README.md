@@ -14,4 +14,4 @@ Each ADR keeps only what the code cannot say: why a subsystem works the way it d
 | [0008](0008-tooling-testing-and-build-configuration.md) | Tooling, testing, and build configuration |
 | [0009](0009-model-run-metrics-and-scorecards.md) | Model run metrics and scorecards |
 | [0010](0010-pilots-and-crews.md) | Pilots and crews |
-| [0011](0011-harness-turns-on-boat.md) | Claude Code and Codex turns on Boat |
+| [0011](0011-own-harness-outside-the-vm.md) | Autopr's own harness, outside the VM |

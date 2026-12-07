@@ -4,6 +4,7 @@ import { mutation, query } from "./_generated/server";
 import { requireUserId } from "./lib/auth";
 import { userPreferencesPatchFields, userPreferencesValidator } from "./lib/userPreferences";
 import { getUserSettingsForAuthor } from "./lib/userSettings";
+import { storedModelKey } from "./lib/agentModels";
 
 const userSettingsValidator = v.object({
   favoriteModelKeys: v.array(v.string()),
@@ -35,7 +36,7 @@ export const setFavoriteModel = mutation({
       .query("userSettings")
       .withIndex("by_author", (q) => q.eq("authorId", authorId))
       .unique();
-    const current = existing?.favoriteModelKeys ?? [];
+    const current = (existing?.favoriteModelKeys ?? []).map(storedModelKey);
     const favoriteModelKeys = args.favorite
       ? [...current.filter((key) => key !== args.modelKey), args.modelKey].slice(-MAX_FAVORITE_MODELS)
       : current.filter((key) => key !== args.modelKey);

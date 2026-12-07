@@ -32,13 +32,14 @@ describe("Trigger run error display", () => {
 });
 
 describe("reconciling a run whose worker died", () => {
-  const prompt = { promptId: "prompt-1", assistantMessageId: "assistant-1", runId: "run-1" };
-  const deadRun = {
+  const activeTurn = { assistantMessageId: "assistant-1", runId: "run-1" };
+  const options = { threadId: "thread-1", projectId: "project-1", assistantMessageId: "assistant-1", persistenceToken: "token" };
+  const deadRun = (resume?: { handovers: number; recoveries: number }) => ({
     isFailed: true,
     isCancelled: false,
     attemptCount: 1,
-    payload: { options: { threadId: "thread-1", projectId: "project-1", assistantMessageId: "assistant-1", persistenceToken: "token" } },
-  } as never;
+    payload: { options, ...(resume ? { resume } : {}) },
+  }) as never;
 
   function convexWith(thread: Record<string, unknown>) {
     const calls: Array<{ name: string; args: Record<string, unknown> }> = [];
@@ -46,7 +47,7 @@ describe("reconciling a run whose worker died", () => {
       const name = getFunctionName(ref);
       calls.push({ name, args });
       if (name === "threads:get") return { threadId: "thread-1", ...thread };
-      if (name === "threads:recoverHarnessRun") return true;
+      if (name === "threads:recoverRun") return true;
       return null;
     });
     return {
@@ -59,28 +60,28 @@ describe("reconciling a run whose worker died", () => {
     };
   }
 
-  it.effect("starts a worker that resumes the running prompt instead of recording a failure", () => {
-    const convex = convexWith({ harnessPrompt: prompt, conversationId: "conversation-1" });
+  it.effect("starts a worker that continues the turn instead of recording a failure", () => {
+    const convex = convexWith({ currentRunId: "run-1", activeTurn });
     triggered.length = 0;
     return Effect.gen(function* () {
-      yield* reconcileThreadWithTriggerRun("thread-1", "run-1", deadRun);
+      yield* reconcileThreadWithTriggerRun("thread-1", "run-1", deadRun({ handovers: 2, recoveries: 1 }));
       expect(triggered).toEqual([expect.objectContaining({
-        payload: expect.objectContaining({ resume: { promptId: "prompt-1", conversationId: "conversation-1" } }),
+        payload: expect.objectContaining({ options, resume: { handovers: 2, recoveries: 2 } }),
         options: expect.objectContaining({ idempotencyKey: "agent-recovery:run-1", tags: ["project:project-1", "thread:thread-1"] }),
       })]);
-      expect(convex.calls.map((call) => call.name)).toEqual(["threads:get", "threads:recoverHarnessRun"]);
+      expect(convex.calls.map((call) => call.name)).toEqual(["threads:get", "threads:recoverRun"]);
     }).pipe(Effect.provide(convex.layer));
   });
 
-  it.effect("records the failure when the dead run had not posted a prompt or used up its recoveries", () => {
-    const fresh = convexWith({});
-    const exhausted = convexWith({ harnessPrompt: { ...prompt, recoveries: 3 } });
+  it.effect("records the failure when the thread moved on or the turn used up its recoveries", () => {
+    const settled = convexWith({});
+    const exhausted = convexWith({ currentRunId: "run-1", activeTurn });
     triggered.length = 0;
     return Effect.gen(function* () {
-      yield* reconcileThreadWithTriggerRun("thread-1", "run-1", deadRun).pipe(Effect.provide(fresh.layer));
-      yield* reconcileThreadWithTriggerRun("thread-1", "run-1", deadRun).pipe(Effect.provide(exhausted.layer));
+      yield* reconcileThreadWithTriggerRun("thread-1", "run-1", deadRun()).pipe(Effect.provide(settled.layer));
+      yield* reconcileThreadWithTriggerRun("thread-1", "run-1", deadRun({ handovers: 0, recoveries: 3 })).pipe(Effect.provide(exhausted.layer));
       expect(triggered).toEqual([]);
-      expect(fresh.calls.map((call) => call.name)).toContain("threads:recordAgentRunIssue");
+      expect(settled.calls.map((call) => call.name)).toContain("threads:recordAgentRunIssue");
       expect(exhausted.calls.map((call) => call.name)).toContain("threads:recordAgentRunIssue");
     });
   });

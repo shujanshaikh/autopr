@@ -14,6 +14,7 @@ const HarnessModels = Schema.Struct({
   utilityModel: Schema.optionalKey(Schema.String),
   models: Schema.Array(Schema.Struct({
     id: Schema.String,
+    apiId: Schema.String,
     label: Schema.String,
     reasoningEfforts: Schema.Array(Effort),
     defaultReasoningEffort: Schema.optionalKey(Effort),
@@ -22,7 +23,7 @@ const HarnessModels = Schema.Struct({
 
 export const HarnessStatus = Schema.Struct({
   keys: Schema.Struct({ anthropic: HarnessKeyHint, openai: HarnessKeyHint }),
-  catalog: Schema.NullOr(Schema.Struct({ "claude-code": HarnessModels, codex: HarnessModels })),
+  catalog: Schema.NullOr(Schema.Struct({ anthropic: HarnessModels, openai: HarnessModels })),
 });
 export type HarnessStatus = typeof HarnessStatus.Type;
 

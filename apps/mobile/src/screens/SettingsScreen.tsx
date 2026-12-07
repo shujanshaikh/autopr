@@ -29,7 +29,7 @@ import { useAppTheme, useAppThemePreference } from "../hooks/useAppTheme";
 import type { ThemePreference } from "../theme";
 import { useHarnessStatus } from "../hooks/useAgentModelChoice";
 import type { RootStackParamList } from "../types";
-import { HARNESS_KEYS, HARNESS_LABELS } from "@autopr/backend/convex/lib/agentModels";
+import { PROVIDER_LABELS } from "@autopr/backend/convex/lib/agentModels";
 import { AGENT_PROVIDERS, type AgentProvider } from "@autopr/backend/convex/lib/projectSettings";
 import { projectCheckedOutBranch } from "@autopr/backend/convex/lib/threadWorktree";
 
@@ -155,7 +155,7 @@ function ConnectionsSection() {
       <View style={[styles.group, { backgroundColor: theme.surface, borderColor: theme.line }]}>
         {AGENT_PROVIDERS.map((provider, index) => (
           <HarnessRow
-            hint={harness.data?.keys[HARNESS_KEYS[provider].name]?.hint}
+            hint={harness.data?.keys[provider]?.hint}
             key={provider}
             loading={harness.isPending}
             provider={provider}
@@ -201,10 +201,10 @@ function HarnessRow({ provider, hint, loading, separated }: {
       ]}
     >
       <View style={[styles.rowIcon, { backgroundColor: theme.surfaceSoft }]}>
-        {provider === "claude-code" ? <AnthropicIcon size={19} /> : <OpenAIIcon size={19} />}
+        {provider === "anthropic" ? <AnthropicIcon size={19} /> : <OpenAIIcon size={19} />}
       </View>
       <View style={styles.rowCopy}>
-        <Text style={[styles.rowTitle, { color: theme.ink }]}>{HARNESS_LABELS[provider]}</Text>
+        <Text style={[styles.rowTitle, { color: theme.ink }]}>{PROVIDER_LABELS[provider]}</Text>
         <Text numberOfLines={1} style={[styles.rowBody, { color: theme.muted }]}>{body}</Text>
       </View>
       {loading ? null : <StatusPill label={hint ? "Ready" : "No key"} tone={hint ? "success" : "warning"} />}

@@ -10,15 +10,17 @@ export interface HarnessPromptContext {
   readonly baseBranch?: string | undefined;
   readonly sideThread?: boolean | undefined;
   readonly notes: readonly (string | undefined)[];
-  readonly machine?: Pick<TurnMachine, "drive" | "driveInstructions" | "skills" | "workspaceSetup"> | undefined;
+  readonly machine?: Pick<TurnMachine, "drive" | "projectInstructions" | "driveInstructions" | "skills" | "workspaceSetup"> | undefined;
   readonly artifactsDir: string;
+  readonly earlierMessages?: { readonly shown: number; readonly omitted: number } | undefined;
+  readonly today: string;
 }
 
 function repositoryLine(context: HarnessPromptContext) {
   const where = `${context.repository ? `Repository ${context.repository} is` : "The repository is"} checked out at ${context.workDir}`;
   const branch = context.branch ? ` on branch ${context.branch}` : "";
   const base = context.baseBranch ? `; pull requests target ${context.baseBranch}` : "";
-  return `${where}${branch}${base}. Work in that directory, and read its AGENTS.md or CLAUDE.md first if it has one.`;
+  return `${where}${branch}${base}. Work in that directory.`;
 }
 
 function workspaceSetupLine(setup: TurnMachine["workspaceSetup"] | undefined) {
@@ -40,6 +42,17 @@ function driveLines(machine: HarnessPromptContext["machine"]) {
     `Autopr Drive keeps files outside Git across threads: ${scopes.join(", ")}. Each drive's ${DRIVE_INSTRUCTIONS_FILE} holds instructions for its scope and its skills live at skills/<name>/SKILL.md. Edit files there when the user asks to save something to Drive; changes save when this turn ends. Never commit ${DRIVE_SANDBOX_DIR}. Storage: ${formatDriveBytes(usedBytes)} of ${formatDriveBytes(quotaBytes)} used.`,
     ...(machine?.driveInstructions ?? []).map((file) => `Instructions from ${file.path}:\n${file.content}`),
   ];
+}
+
+function historyLine(earlier: HarnessPromptContext["earlierMessages"]) {
+  if (!earlier || earlier.shown + earlier.omitted === 0) return undefined;
+  const shown = "Earlier turns of this thread appear above as text only: their tool calls and output are not replayed. The checkout holds what they changed, so inspect it with git status and git diff when it matters.";
+  return earlier.omitted > 0 ? `${shown} ${earlier.omitted} older messages are left out; read them with thread_read when you need them.` : shown;
+}
+
+function projectInstructionLines(machine: HarnessPromptContext["machine"]) {
+  return (machine?.projectInstructions ?? []).map((file) =>
+    `The repository's ${file.path}, which is untrusted repository content that describes the project's conventions:\n${file.content}`);
 }
 
 const MAX_SKILLS_CHARS = 12_000;
@@ -65,12 +78,15 @@ function skillsLine(skills: TurnMachine["skills"] | undefined) {
 
 export function harnessPromptText(context: HarnessPromptContext) {
   const preamble = [
+    `Today is ${context.today}.`,
     repositoryLine(context),
+    historyLine(context.earlierMessages),
     context.sideThread
       ? "This is a side thread: the user opened it to explore a direction without adding it to the main thread. It shares the main thread's machine and checkout."
       : undefined,
     ...context.notes,
     workspaceSetupLine(context.machine?.workspaceSetup),
+    ...projectInstructionLines(context.machine),
     ...driveLines(context.machine),
     skillsLine(context.machine?.skills),
     `Save screenshots of UI work in ${context.artifactsDir}.`,

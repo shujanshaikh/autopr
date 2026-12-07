@@ -1,6 +1,6 @@
 # Autopr
 
-Autopr is an open-source, bring-your-own-key cloud coding agent platform with web and mobile clients. Each thread's turns run Claude Code or Codex in that thread's own Boat VM; Convex holds the live read model.
+Autopr is an open-source, bring-your-own-key cloud coding agent platform with web and mobile clients. Autopr's own model loop runs each turn in a Trigger.dev worker and calls its tools in that thread's own Boat VM; Convex holds the live read model.
 
 Work is done when `pnpm check` (lint, types, comment ban, import boundaries) and `pnpm test` pass.
 

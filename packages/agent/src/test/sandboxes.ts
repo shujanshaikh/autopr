@@ -47,7 +47,6 @@ export function sandboxesWithSession(
     deleteSnapshot: () => unsupported("deleteSnapshot"),
     start: () => unsupported("start"),
     stop: () => unsupported("stop"),
-    replaceEnv: () => unsupported("replaceEnv"),
     status: () => unsupported("status"),
     inspect: () => unsupported("inspect"),
     delete: () => unsupported("delete"),

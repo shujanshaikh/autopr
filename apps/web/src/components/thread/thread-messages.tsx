@@ -540,7 +540,7 @@ export function ThreadMessages({
           const counts: Record<string, number> = {};
           for (const t of tools) {
             const slug = getToolName(t.part);
-            const label = slug === "find" ? "glob" : slug;
+            const label = slug === "find" ? "glob" : slug.replace(/_/g, " ");
             counts[label] = (counts[label] ?? 0) + 1;
           }
           const summaryParts = Object.entries(counts).map(

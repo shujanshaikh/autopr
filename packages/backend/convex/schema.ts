@@ -192,6 +192,7 @@ export default defineSchema({
       runId: v.string(),
       recoveries: v.optional(v.number()),
     })),
+    activeTurn: v.optional(v.object({ runId: v.string(), assistantMessageId: v.string() })),
     sandboxRuntimeStatus: v.optional(sandboxRuntimeStatusValidator),
     sandboxLastActiveAt: v.optional(v.number()),
     sandboxDeletionClaim: v.optional(v.object({
@@ -243,7 +244,6 @@ export default defineSchema({
     crewReportAt: v.optional(v.number()),
   })
     .index("by_thread_id", ["threadId"])
-    .index("by_mcp_token_hash", ["mcpTokenHash"])
     .index("by_parent", ["parentThreadId"])
     .index("by_pilot", ["pilotThreadId"])
     .index("by_project", ["projectId"])

@@ -40,6 +40,7 @@ const CREW_TOOL_LABELS: Record<string, string> = {
 
 export function displayToolLabel(slug: string): string {
   if (slug === "find") return "Glob";
+  if (slug === "thread_read") return "Read thread";
   if (!slug) return "Tool";
   const crewLabel = CREW_TOOL_LABELS[slug];
   if (crewLabel) return crewLabel;
@@ -116,7 +117,10 @@ export function formatToolSummaryLine(slug: string, input: unknown): string {
       return Predicate.isString(input.goal) ? input.goal : "";
     case "computer":
     case "sandboxInfo":
+    case "thread_read":
       return "";
+    case "sub-agent":
+      return Predicate.isString(input.description) ? input.description : "";
     case "crew_start":
       return Predicate.isString(input.title) ? input.title : "";
     case "crew_message":

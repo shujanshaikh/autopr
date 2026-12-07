@@ -16,7 +16,7 @@ export class ProjectInstructionsError extends Schema.TaggedError<ProjectInstruct
   { path: Schema.String, message: Schema.String },
 ) {}
 
-export interface DriveInstruction {
+export interface ProjectInstruction {
   readonly path: string;
   readonly content: string;
 }
@@ -73,8 +73,19 @@ export const loadDriveInstructions = Effect.fn("loadDriveInstructions")(function
   const relativePaths = mountScopes(mount).map((scope) =>
     `${driveSandboxDir(mount.root, scope)}/${scope === "pilot" ? pilotFile : DRIVE_INSTRUCTIONS_FILE}`);
   const files = yield* readInstructionFiles(session, relativePaths.map((path) => `${directory}/${path}`));
-  return relativePaths.flatMap((path, index): DriveInstruction[] => {
+  return relativePaths.flatMap((path, index): ProjectInstruction[] => {
     const content = instructionContent(files[index]);
     return content ? [{ path, content }] : [];
   });
+});
+
+const INSTRUCTION_FILENAMES = ["AGENTS.md", "CLAUDE.md"];
+
+export const loadProjectInstructions = Effect.fn("loadProjectInstructions")(function* (session: SandboxSession) {
+  const directory = session.workDir.replace(/\/+$/, "");
+  const files = yield* readInstructionFiles(session, INSTRUCTION_FILENAMES.map((filename) => `${directory}/${filename}`));
+  return INSTRUCTION_FILENAMES.flatMap((path, index): ProjectInstruction[] => {
+    const content = instructionContent(files[index]);
+    return content ? [{ path, content }] : [];
+  }).slice(0, 1);
 });

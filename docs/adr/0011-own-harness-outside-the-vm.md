@@ -1,0 +1,27 @@
+# ADR 0011: Autopr's Own Harness Runs Outside the VM
+
+**Status:** Accepted. Replaces running Claude Code and Codex inside the VM through Boat's prompt API, which was the design from 2026-12-03 to 2026-12-07.
+
+## Decisions
+
+- Turns run Autopr's own model loop in the Trigger.dev worker, and the thread's Boat VM only runs the tools the loop calls. The project owner chose to own the harness instead of driving a vendor's: the loop no longer depends on Boat's prompt API or on a vendor's event format, token counts are real, and the user's API key never enters the VM.
+- The worker reads the user's Anthropic or OpenAI key from WorkOS Vault for each turn and calls the provider directly. Machines created under the previous design still hold the key in their environment until they are deleted.
+- `packages/agent` takes a `LanguageModel` and never imports a provider package; provider packages and keys stay in `apps/web` (lint rule in `vite.config.ts`).
+- The model catalog still comes from Boat's public `provider-models` list, because it carries labels, reasoning levels and defaults that neither provider's API returns. Its `sdkId` is the name the provider's API knows a model by, and entries without a real API name are dropped (`packages/backend/convex/lib/agentModels.ts`).
+- Provider ids are `anthropic` and `openai`. Stored `claude-code`, `codex` and `openai-codex` values read as those providers, so no document was migrated.
+- Earlier turns reach the model as text only: what the user and the agent said, without tool calls or their output. The checkout holds what those turns changed, a new turn stays cheap, and tool parts saved by older harnesses never have to be replayed to a provider. `thread_read` pages through the full history.
+- Inside a long turn, tool calls older than the latest twelve messages are dropped once a model call's input passes 120,000 tokens, because no provider's context is unlimited and the catalog does not state each model's limit.
+- OpenAI calls set `store: false`, so a turn never depends on response items OpenAI keeps for a limited time. Anthropic calls ask for automatic prompt caching.
+- A turn moves to a new worker at a step boundary after 45 minutes, because Trigger.dev stops a run at 60 and one tool call may take ten. The new worker rebuilds the conversation from the parts saved in Convex and replays them to its own stream, because the client clears the message when the run changes.
+- A worker that dies is replaced the same way when someone next opens the thread. The call that was running is shown to the model as interrupted with an unknown result, because the worker cannot know whether the command finished. A turn stops after three such recoveries or eight hand-overs.
+- A failed provider call is never streamed as an error chunk. It is recorded as the run's issue, which is the one place clients show a failed turn.
+- Stop cancels the Trigger.dev run, which aborts the model call and the running tool.
+- The worker keeps the VM awake during a turn, because only Boat's own agent prompts push back a sandbox's auto-stop deadline ([auto-stop](https://docs.boat.dev/long-running-tasks/auto-stop)).
+- A write sub-agent runs on a fork of the machine and its patch is applied to the parent when it finishes; the tool call blocks until then, so no task ID has to outlive a request.
+- Tool input schemas are top-level objects and numbers use `Schema.Finite`, because both providers reject the whole tool list otherwise.
+
+## Rejected
+
+- Claude Code and Codex inside the VM through Boat's prompt API: shipped on 2026-12-03 and replaced by this design. It put the user's key in the VM, reported no token counts, and tied turn streaming to Boat's event format.
+- Autopr's own runner inside the VM, using the Claude Agent SDK and `codex app-server` as T3 Code does: the loop and the keys would still live in the VM.
+- A T3 Code server in every VM: T3 is the reference for the experience, not a dependency.

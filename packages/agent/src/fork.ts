@@ -1,6 +1,5 @@
 import { Effect, Schema, Semaphore } from "effect";
 
-import { FORGET_AUTOPR_MCP_COMMAND } from "./harness/turn-machine";
 import type { SandboxError } from "./sandbox/errors";
 import { runSandboxCommand } from "./sandbox/execute";
 import type { SandboxSession } from "./sandbox/handle";
@@ -32,7 +31,7 @@ const git = (session: SandboxSession, step: string, command: string) =>
 
 const lines = (text: string) => text.split("\n").map((line) => line.trim()).filter(Boolean);
 
-const RESET_COMMAND = `set -e; git rev-parse HEAD; git reset -q --hard HEAD; git clean -fdq; ${FORGET_AUTOPR_MCP_COMMAND}`;
+const RESET_COMMAND = "set -e; git rev-parse HEAD; git reset -q --hard HEAD; git clean -fdq";
 
 const diffCommand = (head: string, patch: string) =>
   `set -e; git add -A; git diff --cached --binary ${shellQuote(head)} > ${shellQuote(patch)}; git diff --cached --name-only ${shellQuote(head)}`;
@@ -48,9 +47,9 @@ const applyCommand = (patch: string) => [
   "exit $code",
 ].join("\n");
 
-export const forkWorkspace = Effect.fn("forkWorkspace")(function* (parent: SandboxSession, env?: Record<string, string>) {
+export const forkWorkspace = Effect.fn("forkWorkspace")(function* (parent: SandboxSession) {
   const sandboxes = yield* Sandboxes;
-  const machine = yield* sandboxes.fork(parent.sandbox.id, env).pipe(Effect.mapError(onMachine("Could not fork the parent machine")));
+  const machine = yield* sandboxes.fork(parent.sandbox.id).pipe(Effect.mapError(onMachine("Could not fork the parent machine")));
   return yield* Effect.gen(function* () {
     const sdk = yield* machine.attach.pipe(Effect.mapError(onMachine("Could not connect to the sub-agent machine")));
     const session: SandboxSession = { sandbox: machine, sdk, workDir: parent.workDir };

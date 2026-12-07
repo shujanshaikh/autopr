@@ -364,6 +364,46 @@ export const listByThreadHydrated = action({
   })),
 });
 
+const agentHistoryArgs = {
+  threadId: v.string(),
+  assistantMessageId: v.string(),
+  targetThreadId: v.optional(v.string()),
+};
+
+export const listThreadForAgentInternal = internalQuery({
+  args: { ...agentHistoryArgs, tokenHash: v.string() },
+  handler: async (ctx, args) => {
+    const { thread } = await requireAgentPersistenceGrant(ctx, args);
+    const machine = await machineThread(ctx, thread);
+    const target = args.targetThreadId && args.targetThreadId !== thread.threadId
+      ? await findOwnedThread(ctx, args.targetThreadId, thread.authorId)
+      : thread;
+    const reachable = target
+      && (target.threadId === thread.threadId || target.threadId === machine.threadId || target.parentThreadId === machine.threadId);
+    if (!target || !reachable) return null;
+    const messages = await ctx.db
+      .query("messages")
+      .withIndex("by_thread", (q) => q.eq("threadId", target.threadId))
+      .order("asc")
+      .collect();
+    return { authorId: thread.authorId, threadId: target.threadId, title: target.title, messages };
+  },
+});
+
+export const listThreadFromAgent = action({
+  args: { ...agentHistoryArgs, persistenceToken: v.string() },
+  handler: (ctx, { persistenceToken, ...args }): Promise<{ threadId: string; title: string; messages: HydratedMessageDoc[] } | null> =>
+    runDefaultAction(ctx, Effect.gen(function* () {
+      const tokenHash = yield* Effect.promise(() => hashAgentPersistenceToken(persistenceToken));
+      const found: { authorId: string; threadId: string; title: string; messages: MessageDoc[] } | null = yield* runQuery(
+        internal.messages.listThreadForAgentInternal,
+        { ...args, tokenHash },
+      );
+      if (!found) return null;
+      return { threadId: found.threadId, title: found.title, messages: yield* hydrateMessageDocs(found.authorId, found.messages) };
+    })),
+});
+
 export const hydrateAssistantParts = action({
   args: {
     threadId: v.string(),

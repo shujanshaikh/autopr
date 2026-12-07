@@ -1,36 +1,37 @@
 import {
-  attachDrive,
-  harnessChunks,
-  harnessEvents,
-  harnessMessageParts,
-  harnessOutcome,
-  harnessPromptStatus,
-  HarnessTurn,
-  interruptHarness,
-  prepareTurnMachine,
-  promptHarness,
+  earlierTurns,
+  emptyUsage,
+  addUsage,
+  harnessSystemPrompt,
+  machineTools,
   pilotInstructions,
-  registerAutoprMcp,
-  writeSandboxFile,
-  type EmittedParts,
-  type HarnessOutcome,
+  prepareTurnMachine,
+  replayChunks,
+  resumableParts,
+  resumeMessages,
+  streamHarnessTurn,
+  TurnRecorder,
+  type LoopUsage,
 } from "@autopr/agent";
-import { BoatApi, SANDBOX_HOME, Sandboxes, type SandboxSession } from "@autopr/agent/sandbox";
+import { keepSandboxAwake, SANDBOX_HOME, type SandboxError, Sandboxes, writeSandboxFile, type SandboxSession } from "@autopr/agent/sandbox";
 import { api } from "@autopr/backend/convex/_generated/api";
-import { hashAgentPersistenceToken } from "@autopr/backend/convex/lib/agentPersistence";
+import { MAX_RUN_RECOVERIES } from "@autopr/backend/convex/lib/agentRun";
 import type { RunOutcome } from "@autopr/backend/convex/lib/autopilot";
 import { MAX_CREW_THREADS } from "@autopr/backend/convex/lib/pilot";
-import { harnessConversationKey } from "@autopr/backend/convex/lib/threadMachine";
+import { getAssistantRunUsage } from "@autopr/shared/assistant-message-metadata";
 import { threadArtifactsDir } from "@autopr/shared/workspace-artifacts";
 import { idempotencyKeys, runs, task, tasks } from "@trigger.dev/sdk";
-import type { UIMessageChunk } from "ai";
-import { Cause, Clock, Duration, Effect, Exit, Fiber, Option, Predicate, Schedule, Schema, Stream } from "effect";
+import { toUIMessageStream, type ModelMessage, type ToolSet, type UIMessage, type UIMessageChunk } from "ai";
+import { Cause, Clock, Duration, Effect, Exit, Fiber, Predicate, Schedule, Schema, Semaphore } from "effect";
 
 import { makeAgentTurnDrive } from "#/lib/agent-drive";
-import { agentRunIssueFromError } from "#/lib/agent-run-issue";
+import { userModel } from "#/lib/agent-model-server";
+import { agentRunIssueFromError, displayAgentError } from "#/lib/agent-run-issue";
+import { turnTools } from "#/lib/agent-tools-server";
 import { type AutopilotRunFinished, releaseAutopilotPublishAs } from "#/lib/autopilot-server";
 import { triggerAutopilotAfterRun } from "#/lib/autopilot-trigger";
-import { harnessRunMetrics } from "#/lib/harness-metrics";
+import { sanitizeStoppedAssistantParts, toUIMessage } from "#/lib/chat-messages";
+import { turnRunMetrics } from "#/lib/harness-metrics";
 import { harnessPromptText } from "#/lib/harness-prompt";
 import { pilotBaseNote } from "#/lib/pilot-server";
 import { triggerPilotWake } from "#/lib/pilot-trigger";
@@ -49,9 +50,11 @@ import { AgentConvex, type AgentConvexError, PersistenceGrantInvalid } from "#/t
 import { WorkerRuntime } from "#/trigger/runtime";
 import { AgentStreamError, AgentUIStream } from "#/trigger/streams";
 
-export class HarnessTurnFailed extends Schema.TaggedError<HarnessTurnFailed>()("HarnessTurnFailed", {
+export class AgentTurnFailed extends Schema.TaggedError<AgentTurnFailed>()("AgentTurnFailed", {
   message: Schema.String,
 }) {}
+
+export type TurnOutcome = { readonly status: "finished" } | { readonly status: "failed"; readonly error: unknown };
 
 export interface AgentRunAttempt {
   readonly runId: string;
@@ -120,7 +123,7 @@ const closeStream = (failureMessage: string) =>
   );
 
 export const settleAgentRun = Effect.fn("settleAgentRun")(
-  function* <E, R>(options: AgentTaskOptions, run: AgentRunAttempt, turn: Effect.Effect<HarnessOutcome | "handed-over", E, R>) {
+  function* <E, R>(options: AgentTaskOptions, run: AgentRunAttempt, turn: Effect.Effect<TurnOutcome | "handed-over", E, R>) {
     yield* AgentUIStream.use((stream) => stream.append({ type: "start", messageId: options.assistantMessageId }));
     return yield* Effect.uninterruptibleMask((restore) => Effect.gen(function* () {
       let streamed = false;
@@ -128,10 +131,8 @@ export const settleAgentRun = Effect.fn("settleAgentRun")(
         const outcome = yield* turn;
         streamed = true;
         if (outcome === "handed-over") return;
-        if (outcome.status !== "failed") {
-          return yield* markRunFinished(options, run.runId, outcome.status === "interrupted" ? "cancelled" : "succeeded");
-        }
-        const recorded = yield* recordRunIssue(options, new HarnessTurnFailed({ message: outcome.error ?? "The agent's turn failed." }), run);
+        if (outcome.status === "finished") return yield* markRunFinished(options, run.runId, "succeeded");
+        const recorded = yield* recordRunIssue(options, outcome.error, run);
         if (!recorded) yield* markRunFinished(options, run.runId, "failed");
       })));
       if (Exit.isSuccess(finished)) return;
@@ -150,23 +151,39 @@ export const settleAgentRun = Effect.fn("settleAgentRun")(
 );
 
 const SAFE_FILE_NAME = /[^A-Za-z0-9._-]+/g;
+const MAX_INLINE_IMAGE_BYTES = 4 * 1_024 * 1_024;
 
-const writeAttachments = Effect.fn("writeAttachments")(function* (sandboxId: string, threadId: string, files: readonly AgentPromptFile[]) {
-  const batch = yield* Clock.currentTimeMillis;
-  return yield* Effect.forEach(files, (file, index) => Effect.gen(function* () {
-    const bytes = yield* Effect.tryPromise({
-      try: async (signal) => {
-        const response = await fetch(file.url, { signal });
-        if (!response.ok) throw new Error(`Could not download ${file.filename ?? "an attachment"} (${response.status}).`);
-        return new Uint8Array(await response.arrayBuffer());
-      },
-      catch: (cause) => new HarnessTurnFailed({ message: cause instanceof Error ? cause.message : "Could not download an attachment." }),
-    });
+interface Attachment {
+  readonly path: string;
+  readonly image?: { readonly mediaType: string; readonly data: Uint8Array } | undefined;
+}
+
+const writeAttachment = Effect.fnUntraced(function* (session: SandboxSession, path: string, file: AgentPromptFile) {
+  const downloaded = yield* Effect.tryPromise({
+    try: async (signal) => {
+      const response = await fetch(file.url, { signal });
+      if (!response.ok) throw new Error(`Could not download ${file.filename ?? "an attachment"} (${response.status}).`);
+      return new Uint8Array(await response.arrayBuffer());
+    },
+    catch: (cause) => new AgentTurnFailed({ message: cause instanceof Error ? cause.message : "Could not download an attachment." }),
+  });
+  yield* writeSandboxFile(session, path, downloaded);
+  const inline = file.mediaType.startsWith("image/") && downloaded.byteLength <= MAX_INLINE_IMAGE_BYTES;
+  return { path, ...(inline ? { image: { mediaType: file.mediaType, data: downloaded } } : {}) } satisfies Attachment;
+});
+
+const writeAttachments = Effect.fn("writeAttachments")(function* (session: SandboxSession, options: AgentTaskOptions, files: readonly AgentPromptFile[], resumed: boolean) {
+  const prefix = `${SANDBOX_HOME}/attachments/${options.threadId}/${options.startedAt}`;
+  return yield* Effect.forEach(files, (file, index): Effect.Effect<Attachment, AgentTurnFailed | SandboxError> => {
     const name = (file.filename ?? `attachment-${index + 1}`).replace(SAFE_FILE_NAME, "-").slice(-120) || `attachment-${index + 1}`;
-    const path = `${SANDBOX_HOME}/attachments/${threadId}/${batch}-${index + 1}-${name}`;
-    yield* writeSandboxFile(sandboxId, path, bytes);
-    return path;
-  }), { concurrency: 4 });
+    const path = `${prefix}-${index + 1}-${name}`;
+    return writeAttachment(session, path, file).pipe(
+      Effect.catchIf(() => resumed, (error) => Effect.as(
+        Effect.logWarning("Could not fetch an attachment again for the resumed turn", error),
+        { path } satisfies Attachment,
+      )),
+    );
+  }, { concurrency: 4 });
 });
 
 const GITHUB_TOKEN_SYNC = Duration.minutes(2);
@@ -180,24 +197,67 @@ const signInForTurn = (login: SandboxGithubLogin) => holdGithubLogin({
   every: GITHUB_TOKEN_SYNC,
 });
 
-const registerMcp = (options: AgentTaskOptions, session: SandboxSession, url: string) =>
-  registerAutoprMcp(session, url).pipe(
-    Effect.flatMap((token) => Effect.promise(() => hashAgentPersistenceToken(token))),
-    Effect.flatMap((mcpTokenHash) => AgentConvex.use((convex) =>
-      convex.action(api.threads.registerMcpTokenFromAgent, { ...grantArgs(options), mcpTokenHash }))),
-    Effect.catch((error) => Effect.logWarning("Could not give the harness Autopr's tools", error)),
-  );
+const PERSIST_EVERY = Duration.seconds(5);
+const HAND_OVER_AFTER = Duration.minutes(45);
+const MAX_HANDOVERS = 8;
 
-const postPrompt = Effect.fn("postHarnessPrompt")(function* (
+type Resume = NonNullable<AgentTaskPayload["resume"]>;
+
+const handOverTurn = Effect.fn("handOverTurn")(function* (
   payload: AgentTaskPayload,
   runId: string,
-  sandboxId: string,
-  github: string,
-  active: { conversationId?: string | undefined },
-) {
+  recovery: boolean,
+): Effect.fn.Return<"handed-over", AgentTurnFailed | AgentConvexError | PersistenceGrantInvalid, AgentConvex> {
+  const { options } = payload;
+  const resume: Resume = {
+    handovers: (payload.resume?.handovers ?? 0) + (recovery ? 0 : 1),
+    recoveries: (payload.resume?.recoveries ?? 0) + (recovery ? 1 : 0),
+  };
+  if (resume.recoveries > MAX_RUN_RECOVERIES) {
+    return yield* new AgentTurnFailed({ message: "The agent's worker kept failing, so the turn stopped. Send a message to continue." });
+  }
+  if (resume.handovers > MAX_HANDOVERS) {
+    return yield* new AgentTurnFailed({ message: "The turn ran for six hours without finishing, so it stopped. Send a message to continue." });
+  }
+  const next = yield* Effect.tryPromise({
+    try: async (): Promise<{ id: string }> => tasks.trigger<typeof agentTask>(AGENT_TASK_ID, { ...payload, resume }, {
+      idempotencyKey: await idempotencyKeys.create(["agent-handover", runId], { scope: "global" }),
+      idempotencyKeyTTL: AGENT_IDEMPOTENCY_KEY_TTL,
+      tags: agentRunTags(options),
+      metadata: { projectId: options.projectId, threadId: options.threadId, assistantMessageId: options.assistantMessageId },
+    }),
+    catch: (cause) => new AgentTurnFailed({ message: `Could not move the running turn to a new worker: ${cause instanceof Error ? cause.message : String(cause)}` }),
+  });
+  const moved = yield* AgentConvex.use((convex) =>
+    convex.action(api.threads.handOverRunFromAgent, { ...grantArgs(options), fromRunId: runId, toRunId: next.id })).pipe(
+    Effect.catchTag("PersistenceGrantInvalid", () => Effect.succeed(true)),
+  );
+  if (!moved) {
+    yield* Effect.tryPromise(() => runs.cancel(next.id)).pipe(Effect.ignore);
+    return yield* new AgentTurnFailed({ message: "The turn could not move to a new worker because the thread moved on." });
+  }
+  yield* Effect.logInfo("Moved the running turn to a new worker").pipe(Effect.annotateLogs({ from: runId, to: next.id, recovery }));
+  return "handed-over" as const;
+});
+
+const loadConversation = Effect.fn("loadConversation")(function* (options: AgentTaskOptions) {
+  const found = yield* AgentConvex.use((convex) => convex.action(api.messages.listThreadFromAgent, grantArgs(options)));
+  const rows = (found?.messages ?? []).map(toUIMessage);
+  const current = rows.findIndex((row) => row.id === options.userMessageId);
+  const before = (current >= 0 ? rows.slice(0, current) : rows)
+    .filter((row) => row.id !== options.userMessageId && row.id !== options.assistantMessageId);
+  const assistant = rows.find((row) => row.id === options.assistantMessageId);
+  return { earlier: earlierTurns(before), partial: resumableParts(assistant?.parts ?? []), metadata: assistant?.metadata };
+});
+
+const today = Effect.map(Clock.currentTimeMillis, (now) => new Date(now).toISOString().slice(0, 10));
+
+const prepareTurn = Effect.fn("prepareAgentTurn")(function* (payload: AgentTaskPayload, runId: string, sandboxId: string, stopAt: number) {
   const { options, prompt } = payload;
   const convex = yield* AgentConvex;
-  const pilotNote = options.pilot?.role === "pilot"
+  const resumed = payload.resume !== undefined;
+  const github = githubTurnContext(yield* signInForTurn({ sandboxId, holder: runId, userId: options.userId }));
+  const pilotNote = options.pilot?.role === "pilot" && !resumed
     ? yield* pilotBaseNote(
         { authorId: options.userId, organizationId: options.pilot.organizationId },
         { projectId: options.projectId, threadId: options.threadId, name: options.pilot.name },
@@ -208,29 +268,49 @@ const postPrompt = Effect.fn("postHarnessPrompt")(function* (
     sandboxId,
     workDir: options.sandboxWorkDir,
   }));
+  yield* keepSandboxAwake(session.sandbox);
   yield* convex.action(api.threads.markSandboxAwakeFromAgent, grantArgs(options)).pipe(
     Effect.catch((error) => Effect.logWarning("Could not record that the sandbox is awake", error)),
   );
   const drive = yield* makeAgentTurnDrive(grantArgs(options));
-  const [machine] = yield* Effect.all([
-    prepareTurnMachine(session, { threadId: options.threadId, label: prompt.text }, drive.load),
-    options.mcpUrl ? registerMcp(options, session, options.mcpUrl) : Effect.void,
+  const [machine, model, conversation, attachments] = yield* Effect.all([
+    prepareTurnMachine(session, resumed ? "resumed" : { threadId: options.threadId, label: prompt.text }, drive.load),
+    userModel(options.userId, { provider: options.model.provider, model: options.model.apiModel, reasoningEffort: options.model.reasoningEffort }),
+    loadConversation(options),
+    writeAttachments(session, options, prompt.files, resumed),
   ], { concurrency: "unbounded" });
   yield* Effect.forkScoped(drive.recordSkills(machine.skills));
-  const attachments = yield* writeAttachments(sandboxId, options.threadId, prompt.files);
+  const savingDrive = yield* Semaphore.make(1);
+  const saveDrive = (machine.drive ? drive.save(machine.drive) : Effect.succeed(true)).pipe(savingDrive.withPermits(1));
+  const helpers = { usage: emptyUsage(), durationMs: 0 };
+  const tools: ToolSet = {
+    ...machineTools(session),
+    ...(yield* turnTools({
+      grant: grantArgs(options),
+      projectId: options.projectId,
+      userId: options.userId,
+      session,
+      model,
+      stopAt,
+      subAgents: options.subAgentsEnabled !== false,
+      pilot: options.pilot?.role === "pilot" ? options.pilot : undefined,
+      saveDrive,
+      onHelperUsage: (usage: LoopUsage, durationMs: number) => {
+        addUsage(helpers.usage, usage);
+        helpers.durationMs += durationMs;
+      },
+    })),
+  };
   const text = harnessPromptText({
     text: prompt.text,
-    attachments,
+    attachments: attachments.map((attachment) => attachment.path),
     workDir: options.sandboxWorkDir,
     repository: options.repository,
     branch: options.repoBranch,
     baseBranch: options.repoBaseBranch,
     sideThread: options.sideThread,
     notes: [
-      options.pilot
-        ? pilotInstructions({ role: options.pilot.role, name: options.pilot.name, threadId: options.threadId, maxCrewThreads: MAX_CREW_THREADS })
-        : undefined,
-      options.historyNote,
+      options.mainThreadNote,
       options.machineContext,
       github,
       options.pullRequestCi ? formatPullRequestCiContext(options.pullRequestCi) : undefined,
@@ -239,168 +319,133 @@ const postPrompt = Effect.fn("postHarnessPrompt")(function* (
     ],
     machine,
     artifactsDir: `${options.sandboxWorkDir}/${threadArtifactsDir(options.threadId)}`,
+    earlierMessages: { shown: conversation.earlier.messages.length, omitted: conversation.earlier.omitted },
+    today: yield* today,
   });
-  const posted = yield* Effect.uninterruptible(Effect.gen(function* () {
-    const accepted = yield* promptHarness(sandboxId, { ...options.harness, prompt: text, conversationId: options.conversationId });
-    active.conversationId = accepted.conversationId;
-    yield* convex.action(api.threads.recordHarnessPromptFromAgent, {
-      ...grantArgs(options),
-      runId,
-      promptId: accepted.promptId,
-      conversationId: accepted.conversationId,
-      conversationKey: harnessConversationKey(options.harness.provider, sandboxId),
-    }).pipe(Effect.onError(() => stopHarness(sandboxId, accepted.conversationId)));
-    return accepted;
-  }));
-  return {
-    promptId: posted.promptId,
-    conversationId: posted.conversationId,
-    saveDrive: machine.drive ? drive.save(machine.drive) : Effect.succeed(true),
-  };
+  const messages: ModelMessage[] = [
+    ...conversation.earlier.messages,
+    {
+      role: "user",
+      content: [
+        { type: "text", text },
+        ...attachments.flatMap(({ image }) => image ? [{ type: "file" as const, mediaType: image.mediaType, data: image.data }] : []),
+      ],
+    },
+    ...(yield* Effect.promise(() => resumeMessages(conversation.partial, tools))),
+  ];
+  const instructions = harnessSystemPrompt({
+    toolNames: Object.keys(tools),
+    rules: options.pilot
+      ? pilotInstructions({ role: options.pilot.role, name: options.pilot.name, threadId: options.threadId, maxCrewThreads: MAX_CREW_THREADS })
+      : undefined,
+  });
+  return { model, tools, messages, instructions, saveDrive, helpers, partial: conversation.partial, storedUsage: getAssistantRunUsage(conversation.metadata) };
 });
 
-const stopHarness = (sandboxId: string, conversationId: string | undefined) => conversationId
-  ? interruptHarness(sandboxId, conversationId).pipe(
-      Effect.catch((error) => Effect.logWarning("Could not stop the agent in the sandbox", error)),
-    )
-  : Effect.void;
+type PreparedTurn = Effect.Success<ReturnType<typeof prepareTurn>>;
 
-const PERSIST_EVERY = Duration.seconds(5);
-const HAND_OVER_AFTER = Duration.minutes(50);
+function tokenTotals(prepared: PreparedTurn, usage: LoopUsage) {
+  const stored = prepared.storedUsage;
+  const inputTokens = (stored?.inputTokens ?? 0) + usage.inputTokens;
+  const outputTokens = (stored?.outputTokens ?? 0) + usage.outputTokens;
+  return {
+    inputTokens,
+    outputTokens,
+    totalTokens: inputTokens + outputTokens,
+    cachedInputTokens: (stored?.cachedInputTokens ?? 0) + usage.cachedInputTokens,
+    cacheWriteTokens: (stored?.cacheWriteTokens ?? 0) + usage.cacheWriteTokens,
+  };
+}
 
-type PipedTurn =
-  | { readonly status: "settled"; readonly turn: HarnessTurn; readonly outcome: HarnessOutcome }
-  | { readonly status: "unsettled"; readonly turn: HarnessTurn };
-
-const pipeHarnessTurn = Effect.fn("pipeHarnessTurn")(function* (options: AgentTaskOptions, sandboxId: string, promptId: string, handOverAt: number) {
+const runTurn = Effect.fn("runAgentTurn")(function* (options: AgentTaskOptions, prepared: PreparedTurn, stopAt: number) {
   const convex = yield* AgentConvex;
-  const turn = new HarnessTurn();
-  const emitted: EmittedParts = new Map();
-  let version = 0;
-  let saved = 0;
-  const persist = Effect.suspend(() => {
-    const current = version;
+  const stream = yield* AgentUIStream;
+  const recorder = new TurnRecorder(prepared.partial);
+  const abort = new AbortController();
+  yield* Effect.addFinalizer(() => Effect.sync(() => abort.abort()));
+  const turn = streamHarnessTurn({
+    model: prepared.model,
+    instructions: prepared.instructions,
+    messages: prepared.messages,
+    tools: prepared.tools,
+    signal: abort.signal,
+    stopAt,
+  });
+  const interim = () => ({ usage: tokenTotals(prepared, turn.usage), run: { startedAt: options.startedAt } });
+  const save = (parts: UIMessage["parts"], metadata: unknown, extra: { metrics?: ReturnType<typeof turnRunMetrics> } = {}) =>
+    convex.action(api.messages.patchAssistantFromAgent, { ...grantArgs(options), parts, metadata, ...extra });
+
+  let saved = -1;
+  const saveProgress = Effect.suspend(() => {
+    const current = recorder.version;
     if (current === saved) return Effect.void;
-    return convex.action(api.messages.patchAssistantFromAgent, {
-      ...grantArgs(options),
-      parts: harnessMessageParts(turn.parts()),
-      metadata: { run: { startedAt: options.startedAt } },
-    }).pipe(Effect.tap(() => Effect.sync(() => {
+    return save(recorder.parts, interim()).pipe(Effect.tap(() => Effect.sync(() => {
       saved = current;
     })));
   }).pipe(
     Effect.catch((error) => Effect.logWarning("Could not save the turn's progress", error)),
     Effect.uninterruptible,
   );
-  const saving = yield* Effect.forkScoped(Effect.repeat(Effect.andThen(Effect.sleep(PERSIST_EVERY), persist), Schedule.forever));
-  const chunks = harnessEvents(sandboxId, promptId).pipe(
-    Stream.interruptWhen(Effect.flatMap(Clock.currentTimeMillis, (now) => Effect.sleep(Duration.millis(Math.max(0, handOverAt - now))))),
-    Stream.flatMap((line): Stream.Stream<UIMessageChunk> => {
-      if (!turn.apply(line)) return Stream.empty;
-      version += 1;
-      return Stream.fromIterable(harnessChunks(turn.parts(), emitted));
-    }),
-  );
-  const readable = Stream.toReadableStreamWith(chunks, yield* Effect.context<BoatApi>());
-  yield* AgentUIStream.use((stream) => stream.pipe(readable));
-  yield* Fiber.interrupt(saving);
-  const outcome = turn.outcome ?? harnessOutcome((yield* harnessPromptStatus(sandboxId, promptId)).status);
-  if (!outcome) return { status: "unsettled", turn } satisfies PipedTurn;
-  yield* AgentUIStream.use((stream) => Effect.forEach(harnessChunks(turn.parts(true), emitted), (chunk) => stream.append(chunk), { discard: true }));
-  return { status: "settled", turn, outcome } satisfies PipedTurn;
-});
+  const saving = yield* Effect.forkScoped(Effect.repeat(Effect.andThen(Effect.sleep(PERSIST_EVERY), saveProgress), Schedule.forever));
 
-const handOverTurn = Effect.fn("handOverTurn")(function* (
-  payload: AgentTaskPayload,
-  runId: string,
-  resume: NonNullable<AgentTaskPayload["resume"]>,
-  recovery: boolean,
-): Effect.fn.Return<"handed-over", HarnessTurnFailed | AgentConvexError | PersistenceGrantInvalid, AgentConvex> {
-  const { options } = payload;
-  const next = yield* Effect.tryPromise({
-    try: async (): Promise<{ id: string }> => tasks.trigger<typeof agentTask>(AGENT_TASK_ID, { ...payload, resume }, {
-      idempotencyKey: await idempotencyKeys.create(["agent-handover", runId], { scope: "global" }),
-      idempotencyKeyTTL: AGENT_IDEMPOTENCY_KEY_TTL,
-      tags: agentRunTags(options),
-      metadata: { projectId: options.projectId, threadId: options.threadId, assistantMessageId: options.assistantMessageId },
-    }),
-    catch: (cause) => new HarnessTurnFailed({ message: `Could not hand the running turn to a new worker: ${cause instanceof Error ? cause.message : String(cause)}` }),
-  });
-  const moved = yield* AgentConvex.use((convex) =>
-    convex.action(api.threads.handOverRunFromAgent, { ...grantArgs(options), fromRunId: runId, toRunId: next.id, recovery })).pipe(
-    Effect.catchTag("PersistenceGrantInvalid", () => Effect.succeed(true)),
-  );
-  if (!moved) {
-    yield* Effect.tryPromise(() => runs.cancel(next.id)).pipe(Effect.ignore);
-    return yield* new HarnessTurnFailed({ message: "The agent kept running in its machine, but Autopr lost track of it after several worker restarts." });
-  }
-  yield* Effect.logInfo("Handed the running turn to a new worker").pipe(Effect.annotateLogs({ from: runId, to: next.id, recovery }));
-  return "handed-over" as const;
-});
-
-const resumeHarnessTurn = Effect.fn("resumeHarnessTurn")(function* (options: AgentTaskOptions, sandboxId: string) {
-  const drive = yield* makeAgentTurnDrive(grantArgs(options));
-  const attached = yield* Effect.option(Effect.gen(function* () {
-    const session = yield* Sandboxes.use((sandboxes) => sandboxes.session({
-      cacheKey: options.sandboxCacheKey,
-      sandboxId,
-      workDir: options.sandboxWorkDir,
+  yield* Effect.forEach(replayChunks(prepared.partial), (chunk) => stream.append(chunk), { discard: true });
+  const chunks = toUIMessageStream({ stream: turn.stream, tools: prepared.tools, sendStart: false, sendFinish: false, onError: displayAgentError })
+    .pipeThrough(new TransformStream<UIMessageChunk, UIMessageChunk>({
+      transform(chunk, controller) {
+        if (chunk.type === "error" || chunk.type === "abort" || chunk.type === "custom") return;
+        recorder.apply(chunk);
+        controller.enqueue(chunk);
+      },
     }));
-    return yield* attachDrive(session, yield* drive.load);
-  }).pipe(Effect.tapError((error) => Effect.logWarning("Could not reattach Drive; this turn's Drive changes will not be saved", error))));
-  return Option.match(attached, { onNone: () => Effect.succeed(true), onSome: drive.save });
+  const lost = yield* stream.pipe(chunks).pipe(
+    Effect.as(undefined),
+    Effect.catchIf((error) => !isAbortError(error), (error) => Effect.succeed(error)),
+    Effect.onInterrupt(() => Effect.sync(() => abort.abort()).pipe(
+      Effect.andThen(save(sanitizeStoppedAssistantParts(recorder.parts), interim())),
+      Effect.timeout("10 seconds"),
+      Effect.ignore,
+    )),
+  );
+  if (lost) abort.abort();
+  yield* Fiber.interrupt(saving);
+  const end = lost ? { status: "lost" as const, error: lost } : yield* Effect.promise(() => turn.end());
+  return { end, recorder, usage: turn.usage, save };
 });
 
-export const streamHarnessTurn = Effect.fn("streamHarnessTurn")(function* (payload: AgentTaskPayload, runId: string) {
+export const streamAgentTurn = Effect.fn("streamAgentTurn")(function* (payload: AgentTaskPayload, runId: string) {
   const { options } = payload;
   const convex = yield* AgentConvex;
   const sandboxId = options.sandboxId;
-  if (!sandboxId) return yield* new HarnessTurnFailed({ message: "This thread has no machine to run on." });
-  const handOverAt = (yield* Clock.currentTimeMillis) + Duration.toMillis(HAND_OVER_AFTER);
-  const active = { conversationId: payload.resume?.conversationId };
-  const [started, piped] = yield* Effect.gen(function* () {
-    yield* convex.action(api.threads.markTaskTurnStartedFromAgent, { ...grantArgs(options), runId, sandboxId });
-    const github = githubTurnContext(yield* signInForTurn({ sandboxId, holder: runId, userId: options.userId }));
-    const started = payload.resume
-      ? { ...payload.resume, saveDrive: yield* resumeHarnessTurn(options, sandboxId) }
-      : yield* postPrompt(payload, runId, sandboxId, github, active);
-    const resume = { promptId: started.promptId, ...(started.conversationId ? { conversationId: started.conversationId } : {}) };
-    const piped = yield* pipeHarnessTurn(options, sandboxId, started.promptId, handOverAt).pipe(
-      Effect.catchIf(
-        (error) => !(error instanceof HarnessTurnFailed) && !isAbortError(error),
-        (error) => Effect.logWarning("The worker lost the running turn; handing it to a new worker", error).pipe(
-          Effect.andThen(handOverTurn(payload, runId, resume, true)),
-        ),
-      ),
-      Effect.flatMap((result) => result !== "handed-over" && result.status === "unsettled"
-        ? handOverTurn(payload, runId, resume, false)
-        : Effect.succeed(result)),
-    );
-    return [started, piped] as const;
-  }).pipe(Effect.onError((cause) => Cause.squash(cause) instanceof PersistenceGrantInvalid
-    ? Effect.void
-    : stopHarness(sandboxId, active.conversationId)));
-  if (piped === "handed-over") return piped;
-  const { turn, outcome } = piped;
+  if (!sandboxId) return yield* new AgentTurnFailed({ message: "This thread has no machine to run on." });
+  const stopAt = (yield* Clock.currentTimeMillis) + Duration.toMillis(HAND_OVER_AFTER);
+  yield* convex.action(api.threads.markTaskTurnStartedFromAgent, { ...grantArgs(options), runId, sandboxId });
+  const prepared = yield* prepareTurn(payload, runId, sandboxId, stopAt);
+  const { end, recorder, usage, save } = yield* runTurn(options, prepared, stopAt);
   const completedAt = yield* Clock.currentTimeMillis;
+  const tokens = tokenTotals(prepared, usage);
+  if (end.status === "out-of-time" || end.status === "lost") {
+    const lost = end.status === "lost";
+    if (lost) yield* Effect.logWarning("The worker lost the turn's stream; moving the turn to a new worker", end.error);
+    yield* save(lost ? resumableParts(recorder.parts) : recorder.parts, { usage: tokens, run: { startedAt: options.startedAt } });
+    return yield* handOverTurn(payload, runId, lost);
+  }
   const metadata = {
+    usage: tokens,
+    contextUsage: { totalTokens: usage.contextTokens },
     run: {
       startedAt: options.startedAt,
       completedAt,
       durationSeconds: Math.max(0, Math.round((completedAt - options.startedAt) / 1_000)),
     },
   };
-  const parts = harnessMessageParts(turn.parts(true));
-  yield* convex.action(api.messages.patchAssistantFromAgent, {
-    ...grantArgs(options),
-    parts,
-    metadata,
-    metrics: harnessRunMetrics(options, parts, completedAt - options.startedAt),
+  const parts = sanitizeStoppedAssistantParts(recorder.parts);
+  yield* save(parts, metadata, {
+    metrics: turnRunMetrics(options, parts, { durationMs: completedAt - options.startedAt, ...tokens, helpers: prepared.helpers }),
   });
-  yield* started.saveDrive;
+  yield* prepared.saveDrive;
   yield* AgentUIStream.use((stream) => stream.append({ type: "message-metadata", messageMetadata: metadata }));
   yield* AgentUIStream.use((stream) => stream.append({ type: "finish" }));
-  return outcome;
+  return end.status === "failed" ? { status: "failed", error: end.error } satisfies TurnOutcome : { status: "finished" } satisfies TurnOutcome;
 }, Effect.scoped);
 
 const finishCancelledRun = (options: AgentTaskOptions, runId: string) =>
@@ -426,7 +471,7 @@ export const agentTask = task<typeof AGENT_TASK_ID, AgentTaskPayload, { ok: true
   })),
   onCancel: ({ payload, ctx }) => WorkerRuntime.runPromise(finishCancelledRun(payload.options, ctx.run.id)),
   run: (payload: AgentTaskPayload, { ctx, signal }) => WorkerRuntime.runPromise(
-    settleAgentRun(payload.options, attemptOf(ctx), streamHarnessTurn(payload, ctx.run.id)).pipe(
+    settleAgentRun(payload.options, attemptOf(ctx), streamAgentTurn(payload, ctx.run.id)).pipe(
       Effect.as({ ok: true as const }),
     ),
     { signal },

@@ -7,7 +7,7 @@ const sourceHref = "https://github.com/shujanshaikh/autoprdev";
 const reasons = [
   {
     title: "Your own key",
-    copy: "Add an Anthropic or OpenAI API key and each thread runs Claude Code or Codex on it, with no markup on tokens.",
+    copy: "Add an Anthropic or OpenAI API key and each thread's agent runs Claude or GPT models on it, with no markup on tokens.",
   },
   {
     title: "A computer for every thread",
@@ -70,7 +70,7 @@ function Hero() {
           </a>
         </div>
         <ul className="lp-facts">
-          <li>Claude Code or Codex, on your API key</li>
+          <li>Claude or GPT models, on your API key</li>
           <li>MIT licensed</li>
           <li>Web and mobile</li>
         </ul>

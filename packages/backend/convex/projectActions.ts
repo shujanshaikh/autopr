@@ -64,13 +64,12 @@ export const provisionThreadMachine = action({
   args: {
     projectId: v.string(),
     threadId: v.string(),
-    harness: v.optional(v.object({ env: v.record(v.string(), v.string()), envHash: v.string() })),
   },
   returns: threadMachineProvisionValidator,
-  handler: (ctx, { harness, ...args }): Promise<ThreadMachineProvision> => runNodeAction(ctx, Effect.gen(function* () {
+  handler: (ctx, args): Promise<ThreadMachineProvision> => runNodeAction(ctx, Effect.gen(function* () {
     const authorId = yield* currentUserId;
     yield* forgetMissingMachine(authorId, args);
-    return yield* ThreadWorkspaces.use((workspaces) => workspaces.provision({ authorId, ...args }, harness));
+    return yield* ThreadWorkspaces.use((workspaces) => workspaces.provision({ authorId, ...args }));
   })),
 });
 
