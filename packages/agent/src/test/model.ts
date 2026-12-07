@@ -8,13 +8,14 @@ import type { SandboxSession, SdkSandboxHandle } from "../sandbox/handle";
 type StreamResult = Extract<NonNullable<ConstructorParameters<typeof MockLanguageModelV4>[0]>["doStream"], readonly unknown[]>[number];
 type GenerateResult = Extract<NonNullable<ConstructorParameters<typeof MockLanguageModelV4>[0]>["doGenerate"], readonly unknown[]>[number];
 
-const usage = {
-  inputTokens: { total: 100, noCache: 60, cacheRead: 40, cacheWrite: 0 },
+const usageOf = (inputTokens = 100) => ({
+  inputTokens: { total: inputTokens, noCache: inputTokens - 40, cacheRead: 40, cacheWrite: 0 },
   outputTokens: { total: 20, text: 20, reasoning: 0 },
-};
+});
+const usage = usageOf();
 
 export type ScriptedStep =
-  | { readonly tool: string; readonly id: string; readonly input: unknown }
+  | { readonly tool: string; readonly id: string; readonly input: unknown; readonly inputTokens?: number }
   | { readonly text: string; readonly cutOff?: boolean }
   | { readonly error: Error }
   | { readonly hang: true };
@@ -43,7 +44,7 @@ function streamed(step: ScriptedStep): StreamResult {
       { type: "tool-input-delta", id: step.id, delta: input },
       { type: "tool-input-end", id: step.id },
       { type: "tool-call", toolCallId: step.id, toolName: step.tool, input },
-      { type: "finish", finishReason: { unified: "tool-calls", raw: "tool_use" }, usage },
+      { type: "finish", finishReason: { unified: "tool-calls", raw: "tool_use" }, usage: usageOf(step.inputTokens) },
     ]),
   };
 }

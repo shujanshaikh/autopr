@@ -64,6 +64,26 @@ describe("streamHarnessTurn", () => {
     expect(await turn.end()).toMatchObject({ status: "failed", error: { message: expect.stringContaining("cut off") } });
   });
 
+  it("keeps old tool output out of every later request once the conversation was pruned", async () => {
+    const session = await machine();
+    const calls = Array.from({ length: 8 }, (_, index) => ({
+      tool: "run",
+      id: `call-${index + 1}`,
+      input: { command: `echo marker-${index + 1}` },
+      ...(index === 6 ? { inputTokens: 130_000 } : {}),
+    }));
+    const model = scriptedModel(...calls, { text: "Done." });
+    const turn = streamHarnessTurn({ model: { model }, instructions: "", messages: ask("Go"), tools: machineTools(session) });
+    await drain(turn.stream);
+
+    expect(await turn.end()).toEqual({ status: "finished" });
+    expect(promptText(model, 6)).toContain("marker-1");
+    expect(promptText(model, 7)).not.toContain("marker-1");
+    expect(promptText(model, 7)).toContain("marker-2");
+    expect(promptText(model, 8)).not.toContain("marker-1");
+    expect(promptText(model, 8)).toContain("marker-8");
+  });
+
   it("fails a turn that reaches its step limit", async () => {
     const session = await machine();
     const model = scriptedModel({ tool: "run", id: "call-1", input: { command: "echo one" } }, { text: "never asked" });
