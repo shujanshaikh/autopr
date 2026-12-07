@@ -179,6 +179,11 @@ const decodePatchInput = Schema.decodeUnknownOption(PatchInput);
 const PatchOutput = Schema.Struct({ status: Schema.Literals(["completed", "failed"]), output: Schema.optional(Schema.String) });
 const decodePatchOutput = Schema.decodeUnknownOption(PatchOutput);
 
+const hunkLines = (hunks: readonly string[]) => {
+  const text = hunks.filter(Boolean).join("\n");
+  return text ? `${text}\n` : "";
+};
+
 function patchDisplay(operation: (typeof PatchInput.Type)["operation"]): { type: "tool-write" | "tool-edit"; input: unknown; change?: SandboxToolFileChange } {
   const { path, diff = "" } = operation;
   try {
@@ -188,7 +193,7 @@ function patchDisplay(operation: (typeof PatchInput.Type)["operation"]): { type:
     return {
       type: "tool-edit",
       input: { path, edits },
-      change: { path, oldContent: edits.map((edit) => edit.oldText).join("\n"), newContent: edits.map((edit) => edit.newText).join("\n") },
+      change: { path, oldContent: hunkLines(edits.map((edit) => edit.oldText)), newContent: hunkLines(edits.map((edit) => edit.newText)) },
     };
   } catch {
     return { type: operation.type === "create_file" ? "tool-write" : "tool-edit", input: { path } };

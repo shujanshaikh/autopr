@@ -518,7 +518,7 @@ export function ThreadMessages({
         }
 
         const { part } = item;
-        if (isReasoningUIPart(part)) {
+        if (isReasoningUIPart(part) || part.type === "data-compaction") {
           return true;
         }
         if (!isToolUIPart(part)) {

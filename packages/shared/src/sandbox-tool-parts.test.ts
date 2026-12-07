@@ -86,7 +86,7 @@ describe("toLegacyToolPart for apply_patch", () => {
       type: "tool-edit",
       state: "output-available",
       input: { path: "src/sum.js", edits: [{ oldText: "return a - b;", newText: "return a + b;" }] },
-      output: { content: "Updated src/sum.js.", details: { path: "src/sum.js", diff: { fileName: "src/sum.js", oldContent: "return a - b;", newContent: "return a + b;" } } },
+      output: { content: "Updated src/sum.js.", details: { path: "src/sum.js", diff: { fileName: "src/sum.js", oldContent: "return a - b;\n", newContent: "return a + b;\n" } } },
     });
   });
 
