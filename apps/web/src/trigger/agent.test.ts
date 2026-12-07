@@ -74,8 +74,13 @@ function runServices(answer: ConvexAnswer = () => Effect.succeed(null)) {
       append: (chunk: UIMessageChunk) => Effect.sync(() => {
         sent.push(chunk);
       }),
-      pipe: (stream) => Effect.promise(async () => {
-        for await (const chunk of stream) sent.push(chunk);
+      pipe: (stream) => Effect.tryPromise({
+        try: async (signal) => {
+          const reader = stream.getReader();
+          signal.addEventListener("abort", () => void reader.cancel(), { once: true });
+          for (let next = await reader.read(); !next.done; next = await reader.read()) sent.push(next.value);
+        },
+        catch: (cause) => new AgentStreamError({ cause }),
       }),
     })),
   );
@@ -192,7 +197,7 @@ const stored = (messageId: string, role: "user" | "assistant", parts: unknown[],
 function turnServices(session: SandboxSession, rows: unknown[], overrides: Record<string, unknown> = {}) {
   const services = runServices((name) => {
     if (name === "drive:agentMount") return Effect.fail(new AgentConvexError({ message: "no Drive in this test" }));
-    if (name === "messages:listThreadFromAgent") return Effect.succeed({ threadId: "thread-1", title: "Widget", messages: rows });
+    if (name === "messages:listThreadFromAgent") return Effect.succeed({ threadId: "thread-1", title: "Widget", older: false, messages: rows });
     return Effect.succeed(name in overrides ? overrides[name] : null);
   });
   const layer = Layer.mergeAll(services.layer, Layer.mock(Sandboxes)({ session: () => Effect.succeed(session) }), fakeWorkOSLayer);
@@ -313,7 +318,7 @@ describe("streamAgentTurn", () => {
     expect(model.doStreamCalls).toHaveLength(1);
     expect(services.savedParts().at(-1)).toMatchObject({ type: "tool-run", state: "output-available" });
     expect(triggered).toEqual([expect.objectContaining({
-      payload: expect.objectContaining({ resume: { handovers: 1, recoveries: 0 } }),
+      payload: expect.objectContaining({ resume: { from: "run-1", handovers: 1, recoveries: 0 } }),
       options: expect.objectContaining({ idempotencyKey: "agent-handover:run-1" }),
     })]);
     expect(services.convexCalls.find((call) => call.name === "threads:handOverRunFromAgent")?.args)
@@ -333,11 +338,13 @@ describe("streamAgentTurn", () => {
       { type: "tool-run", toolCallId: "call-2", state: "input-available", input: { command: "pnpm test" } },
     ];
     const rows = [...earlier.slice(0, 3), stored("message-1", "assistant", saved, { usage: { inputTokens: 200, outputTokens: 40 } })];
-    const services = turnServices(session, rows);
+    const services = turnServices(session, rows, { "threads:handOverRunFromAgent": true });
 
-    yield* settleAgentRun(payload().options, { runId: "run-2", attempt: 1 }, streamAgentTurn(payload({ handovers: 0, recoveries: 1 }), "run-2"))
+    yield* settleAgentRun(payload().options, { runId: "run-2", attempt: 1 }, streamAgentTurn(payload({ from: "run-1", handovers: 0, recoveries: 1 }), "run-2"))
       .pipe(Effect.provide(services.layer));
 
+    expect(services.convexCalls[0]).toMatchObject({ name: "threads:handOverRunFromAgent", args: { fromRunId: "run-1", toRunId: "run-2" } });
+    expect(services.convexNames()).not.toContain("threads:markTaskTurnStartedFromAgent");
     const prompt = promptText(model, 0);
     expect(prompt).toContain("File written.");
     expect(prompt).toContain("restarted before this call finished");
@@ -359,16 +366,48 @@ describe("streamAgentTurn", () => {
     expect(services.convexCalls.at(-1)).toMatchObject({ name: "threads:markRunFinishedFromAgent", args: { outcome: "succeeded" } });
   }));
 
+  it.live("saves what a stopped turn had done before it marks the run cancelled", () => Effect.gen(function* () {
+    const session = yield* Effect.promise(machine);
+    scripted.model = scriptedModel({ tool: "run", id: "call-1", input: { command: "pnpm test" } }, { hang: true });
+    const services = turnServices(session, earlier);
+
+    const running = yield* Effect.forkChild(
+      settleAgentRun(payload().options, run, streamAgentTurn(payload(), "run-1")).pipe(Effect.provide(services.layer)),
+    );
+    yield* Effect.sleep("20 millis").pipe(Effect.repeat({ until: () => services.chunks().includes("finish-step") }));
+    yield* Fiber.interrupt(running);
+
+    expect(services.savedParts().map((part) => [part.type, part.state])).toEqual([["step-start", undefined], ["tool-run", "output-available"]]);
+    const names = services.convexNames();
+    expect(names.at(-1)).toBe("threads:markRunFinishedFromAgent");
+    expect(names.lastIndexOf("messages:patchAssistantFromAgent")).toBe(names.length - 2);
+    expect(services.convexCalls.at(-1)?.args).toMatchObject({ outcome: "cancelled" });
+  }));
+
+  it.live("does nothing on a replacement worker when the turn was stopped before it could take over", () => Effect.gen(function* () {
+    const session = yield* Effect.promise(machine);
+    const model = scriptedModel({ text: "never asked" });
+    scripted.model = model;
+    const services = turnServices(session, earlier, { "threads:handOverRunFromAgent": false });
+
+    yield* settleAgentRun(payload().options, { runId: "run-2", attempt: 1 }, streamAgentTurn(payload({ from: "run-1", handovers: 1, recoveries: 0 }), "run-2"))
+      .pipe(Effect.provide(services.layer));
+
+    expect(model.doStreamCalls).toHaveLength(0);
+    expect(services.convexNames()).toEqual(["threads:handOverRunFromAgent"]);
+    expect(services.chunks()).toEqual(["start"]);
+  }));
+
   it.effect("stops a turn whose worker keeps failing instead of starting another one", () => Effect.gen(function* () {
     const session = yield* Effect.promise(machine);
     scripted.model = scriptedModel({ tool: "run", id: "call-1", input: { command: "pnpm test" } });
-    const services = turnServices(session, earlier);
+    const services = turnServices(session, earlier, { "threads:handOverRunFromAgent": true });
     const broken = Layer.succeed(AgentUIStream, AgentUIStream.of({
       append: () => Effect.void,
       pipe: () => Effect.fail(new AgentStreamError({ cause: new Error("stream service down") })),
     }));
 
-    const exit = yield* Effect.exit(streamAgentTurn(payload({ handovers: 0, recoveries: 3 }), "run-4").pipe(
+    const exit = yield* Effect.exit(streamAgentTurn(payload({ from: "run-3", handovers: 0, recoveries: 3 }), "run-4").pipe(
       Effect.provide(Layer.merge(services.layer, broken)),
     ));
     expect(Exit.isFailure(exit)).toBe(true);

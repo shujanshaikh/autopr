@@ -106,6 +106,34 @@ describe("resuming a turn on a new worker", () => {
     expect(JSON.parse(JSON.stringify(again.parts))).toEqual(saved);
   });
 
+  it("replays a call whose input the model got wrong as the same failed call", () => {
+    const failed = record([
+      { type: "start-step" },
+      { type: "tool-input-error", toolCallId: "call-1", toolName: "run", input: "{\"command\":", errorText: "Invalid input for tool run." },
+    ]);
+    const saved = JSON.parse(JSON.stringify(failed.parts)) as Part[];
+    const chunks = JSON.parse(JSON.stringify(replayChunks(saved))) as UIMessageChunk[];
+    expect(chunks[1]).toEqual({ type: "tool-input-error", toolCallId: "call-1", toolName: "run", input: "{\"command\":", errorText: "Invalid input for tool run." });
+    expect(JSON.parse(JSON.stringify(record(chunks).parts))).toEqual(saved);
+  });
+
+  it("drops older tool traffic when the saved turn is too large to send again in full", async () => {
+    const { tools } = await turnChunks();
+    const big = "x".repeat(60_000);
+    const saved = Array.from({ length: 12 }, (_, index): Part[] => [
+      { type: "step-start" },
+      { type: "text", text: `step ${index}`, state: "done" },
+      { type: "tool-run", toolCallId: `call-${index}`, state: "output-available", input: { command: "cat big" }, output: { text: `[${index}] ${big}` } } as Part,
+    ]).flat();
+    const messages = await resumeMessages(saved, tools);
+    const sent = JSON.stringify(messages);
+    expect(sent.length).toBeLessThan(450_000);
+    expect(sent).toContain("step 0");
+    expect(sent).not.toContain(`[0] ${big.slice(0, 20)}`);
+    expect(sent).toContain(`[11] ${big.slice(0, 20)}`);
+    expect(messages.at(-1)).toEqual({ role: "user", content: RESUME_NOTE });
+  });
+
   it("has nothing to resume when the old worker saved nothing", async () => {
     expect(await resumeMessages([], {})).toEqual([]);
     expect(replayChunks([])).toEqual([]);

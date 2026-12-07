@@ -71,7 +71,7 @@ export const lookupTriggerAgentRun = Effect.fn("lookupTriggerAgentRun")(function
 
 const RecoverableRun = Schema.Struct({
   options: Schema.Struct({ threadId: Schema.String, assistantMessageId: Schema.String, projectId: Schema.String }),
-  resume: Schema.optional(Schema.Struct({ handovers: Schema.Number, recoveries: Schema.Number })),
+  resume: Schema.optional(Schema.Struct({ from: Schema.String, handovers: Schema.Number, recoveries: Schema.Number })),
 });
 
 const recoverTurn = Effect.fn("recoverTurn")(function* (threadId: string, runId: string, run: TriggerAgentRun) {
@@ -87,7 +87,7 @@ const recoverTurn = Effect.fn("recoverTurn")(function* (threadId: string, runId:
   }
   const next = yield* triggerCall(async () => tasks.trigger(AGENT_TASK_ID, {
     ...payload,
-    resume: { handovers: resume?.handovers ?? 0, recoveries },
+    resume: { from: runId, handovers: resume?.handovers ?? 0, recoveries },
   }, {
     idempotencyKey: await idempotencyKeys.create(["agent-recovery", runId], { scope: "global" }),
     idempotencyKeyTTL: AGENT_IDEMPOTENCY_KEY_TTL,
@@ -155,6 +155,19 @@ export const reconcileThreadWithTriggerRun = Effect.fn("reconcileThreadWithTrigg
       Effect.catch((error) => Effect.logError("Failed to wake the Pilot after run reconciliation", error)),
     );
   }
+});
+
+export const stopReplacementWorker = Effect.fn("stopReplacementWorker")(function* (
+  stopped: { projectId: string; threadId: string; runId: string },
+  assistantMessageId: unknown,
+  options: { readonly recover: boolean },
+) {
+  const thread = yield* ConvexServer.use((convex) => convex.query(api.threads.get, { threadId: stopped.threadId }));
+  const turn = thread?.activeTurn;
+  if (!turn || turn.runId === stopped.runId || turn.assistantMessageId !== assistantMessageId) return;
+  yield* TriggerRuns.use((triggerRuns) => triggerRuns.cancel(turn.runId));
+  const lookup = yield* lookupTriggerAgentRun(turn.runId, stopped);
+  yield* reconcileThreadWithTriggerRun(stopped.threadId, turn.runId, lookup.status === "found" ? lookup.run : null, options);
 });
 
 type TriggerRunError = {

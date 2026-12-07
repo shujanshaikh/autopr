@@ -3,7 +3,7 @@ import { isThreadSettled } from "@autopr/shared/thread-settled";
 import type { AssistantBlobRequest } from "@autopr/shared/assistant-blob";
 import { firstUserMessageForTitle } from "@autopr/shared/thread-title";
 import { ConvexError, v } from "convex/values";
-import type { UIMessage } from "ai";
+import { isToolUIPart, type UIMessage } from "ai";
 import { Effect, Schema } from "effect";
 import { HttpClient } from "effect/http";
 
@@ -364,16 +364,21 @@ export const listByThreadHydrated = action({
   })),
 });
 
+const MAX_AGENT_HISTORY_MESSAGES = 100;
+
 const agentHistoryArgs = {
   threadId: v.string(),
   assistantMessageId: v.string(),
   targetThreadId: v.optional(v.string()),
+  limit: v.number(),
+  skip: v.optional(v.number()),
 };
 
 export const listThreadForAgentInternal = internalQuery({
   args: { ...agentHistoryArgs, tokenHash: v.string() },
   handler: async (ctx, args) => {
     const { thread } = await requireAgentPersistenceGrant(ctx, args);
+    if (thread.activeTurn?.assistantMessageId !== args.assistantMessageId) return null;
     const machine = await machineThread(ctx, thread);
     const target = args.targetThreadId && args.targetThreadId !== thread.threadId
       ? await findOwnedThread(ctx, args.targetThreadId, thread.authorId)
@@ -381,26 +386,50 @@ export const listThreadForAgentInternal = internalQuery({
     const reachable = target
       && (target.threadId === thread.threadId || target.threadId === machine.threadId || target.parentThreadId === machine.threadId);
     if (!target || !reachable) return null;
-    const messages = await ctx.db
+    const limit = Math.min(MAX_AGENT_HISTORY_MESSAGES, Math.max(1, Math.floor(args.limit)));
+    const skip = Math.max(0, Math.floor(args.skip ?? 0));
+    const latest = await ctx.db
       .query("messages")
       .withIndex("by_thread", (q) => q.eq("threadId", target.threadId))
-      .order("asc")
-      .collect();
-    return { authorId: thread.authorId, threadId: target.threadId, title: target.title, messages };
+      .order("desc")
+      .take(skip + limit + 1);
+    return {
+      authorId: thread.authorId,
+      threadId: target.threadId,
+      title: target.title,
+      messages: latest.slice(skip, skip + limit).reverse(),
+      older: latest.length > skip + limit,
+    };
   },
 });
 
+function spokenParts(parts: UIMessage["parts"]): UIMessage["parts"] {
+  return parts.flatMap((part): UIMessage["parts"] => {
+    if (part.type === "text" || part.type === "file") return [part];
+    return isToolUIPart(part) ? [{ type: part.type, toolCallId: part.toolCallId, state: part.state } as UIMessage["parts"][number]] : [];
+  });
+}
+
+type AgentHistory = { threadId: string; title: string; older: boolean; messages: HydratedMessageDoc[] };
+
 export const listThreadFromAgent = action({
   args: { ...agentHistoryArgs, persistenceToken: v.string() },
-  handler: (ctx, { persistenceToken, ...args }): Promise<{ threadId: string; title: string; messages: HydratedMessageDoc[] } | null> =>
+  handler: (ctx, { persistenceToken, ...args }): Promise<AgentHistory | null> =>
     runDefaultAction(ctx, Effect.gen(function* () {
       const tokenHash = yield* Effect.promise(() => hashAgentPersistenceToken(persistenceToken));
-      const found: { authorId: string; threadId: string; title: string; messages: MessageDoc[] } | null = yield* runQuery(
+      const found: (Omit<AgentHistory, "messages"> & { authorId: string; messages: MessageDoc[] }) | null = yield* runQuery(
         internal.messages.listThreadForAgentInternal,
         { ...args, tokenHash },
       );
       if (!found) return null;
-      return { threadId: found.threadId, title: found.title, messages: yield* hydrateMessageDocs(found.authorId, found.messages) };
+      const hydrated = yield* hydrateMessageDocs(found.authorId, found.messages);
+      return {
+        threadId: found.threadId,
+        title: found.title,
+        older: found.older,
+        messages: hydrated.map((message) =>
+          message.messageId === args.assistantMessageId ? message : { ...message, parts: spokenParts(message.parts) }),
+      };
     })),
 });
 

@@ -1,10 +1,13 @@
 import { hasFinalToolState } from "@autopr/shared/assistant-parts";
 import { convertToModelMessages, isToolUIPart, type ModelMessage, type ToolSet, type UIMessage, type UIMessageChunk } from "ai";
 
+import { pruneToolTraffic } from "./loop";
+
 type Part = UIMessage["parts"][number];
 
 const MAX_HISTORY_CHARS = 160_000;
 const MAX_MESSAGE_CHARS = 24_000;
+const MAX_RESUME_CHARS = 400_000;
 
 export const INTERRUPTED_TOOL_CALL =
   "The worker running this turn restarted before this call finished, so its result is unknown. Check the workspace before you rely on it or repeat it.";
@@ -62,7 +65,9 @@ export function resumableParts(parts: readonly Part[]): Part[] {
 export async function resumeMessages(parts: readonly Part[], tools: ToolSet): Promise<ModelMessage[]> {
   if (parts.length === 0) return [];
   const converted = await convertToModelMessages([{ role: "assistant", parts: [...parts] }], { tools, ignoreIncompleteToolCalls: true });
-  return converted.length > 0 ? [...converted, { role: "user", content: RESUME_NOTE }] : [];
+  if (converted.length === 0) return [];
+  const fitting = JSON.stringify(converted).length > MAX_RESUME_CHARS ? pruneToolTraffic(converted) : converted;
+  return [...fitting, { role: "user", content: RESUME_NOTE }];
 }
 
 export function replayChunks(parts: readonly Part[]): UIMessageChunk[] {
@@ -83,10 +88,15 @@ export function replayChunks(parts: readonly Part[]): UIMessageChunk[] {
     } else if (isToolUIPart(part) && hasFinalToolState(part)) {
       const dynamic = part.type === "dynamic-tool";
       const call = { toolCallId: part.toolCallId, ...(dynamic ? { dynamic } : {}) };
+      const toolName = dynamic ? part.toolName : part.type.slice("tool-".length);
+      if (part.state === "output-error" && part.input === undefined) {
+        chunks.push({ type: "tool-input-error", ...call, toolName, input: "rawInput" in part ? part.rawInput : null, errorText: part.errorText });
+        return;
+      }
       chunks.push({
         type: "tool-input-available",
         ...call,
-        toolName: dynamic ? part.toolName : part.type.slice("tool-".length),
+        toolName,
         input: part.input,
         ...(part.callProviderMetadata ? { providerMetadata: part.callProviderMetadata } : {}),
       });

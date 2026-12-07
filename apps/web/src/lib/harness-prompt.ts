@@ -12,7 +12,7 @@ export interface HarnessPromptContext {
   readonly notes: readonly (string | undefined)[];
   readonly machine?: Pick<TurnMachine, "drive" | "projectInstructions" | "driveInstructions" | "skills" | "workspaceSetup"> | undefined;
   readonly artifactsDir: string;
-  readonly earlierMessages?: { readonly shown: number; readonly omitted: number } | undefined;
+  readonly earlierMessages?: { readonly shown: number; readonly omitted: boolean } | undefined;
   readonly today: string;
 }
 
@@ -45,9 +45,9 @@ function driveLines(machine: HarnessPromptContext["machine"]) {
 }
 
 function historyLine(earlier: HarnessPromptContext["earlierMessages"]) {
-  if (!earlier || earlier.shown + earlier.omitted === 0) return undefined;
+  if (!earlier || (earlier.shown === 0 && !earlier.omitted)) return undefined;
   const shown = "Earlier turns of this thread appear above as text only: their tool calls and output are not replayed. The checkout holds what they changed, so inspect it with git status and git diff when it matters.";
-  return earlier.omitted > 0 ? `${shown} ${earlier.omitted} older messages are left out; read them with thread_read when you need them.` : shown;
+  return earlier.omitted ? `${shown} Older messages are left out; read them with thread_read when you need them.` : shown;
 }
 
 function projectInstructionLines(machine: HarnessPromptContext["machine"]) {

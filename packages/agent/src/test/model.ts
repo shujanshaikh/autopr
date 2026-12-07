@@ -15,10 +15,12 @@ const usage = {
 
 export type ScriptedStep =
   | { readonly tool: string; readonly id: string; readonly input: unknown }
-  | { readonly text: string }
-  | { readonly error: Error };
+  | { readonly text: string; readonly cutOff?: boolean }
+  | { readonly error: Error }
+  | { readonly hang: true };
 
 function streamed(step: ScriptedStep): StreamResult {
+  if ("hang" in step) return { stream: new ReadableStream({ start: (controller) => controller.enqueue({ type: "stream-start", warnings: [] }) }) };
   if ("error" in step) {
     return { stream: convertArrayToReadableStream([{ type: "stream-start", warnings: [] }, { type: "error", error: step.error }]) };
   }
@@ -29,7 +31,7 @@ function streamed(step: ScriptedStep): StreamResult {
         { type: "text-start", id: "text" },
         { type: "text-delta", id: "text", delta: step.text },
         { type: "text-end", id: "text" },
-        { type: "finish", finishReason: { unified: "stop", raw: "end_turn" }, usage },
+        { type: "finish", finishReason: step.cutOff ? { unified: "length", raw: "max_tokens" } : { unified: "stop", raw: "end_turn" }, usage },
       ]),
     };
   }
@@ -47,6 +49,7 @@ function streamed(step: ScriptedStep): StreamResult {
 }
 
 function generated(step: ScriptedStep): GenerateResult {
+  if ("hang" in step) throw new Error("A hanging step needs a streamed call.");
   if ("error" in step) throw step.error;
   return "text" in step
     ? { content: [{ type: "text", text: step.text }], finishReason: { unified: "stop", raw: "end_turn" }, usage, warnings: [] }

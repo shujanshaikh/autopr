@@ -58,6 +58,12 @@ describe("streamHarnessTurn", () => {
     expect(await turn.end()).toMatchObject({ status: "failed", error: { message: "invalid x-api-key" } });
   });
 
+  it("fails a turn whose reply was cut off at the output limit instead of calling it done", async () => {
+    const turn = streamHarnessTurn({ model: { model: scriptedModel({ text: "I will now edit", cutOff: true }) }, instructions: "", messages: ask("Go"), tools: {} });
+    await drain(turn.stream);
+    expect(await turn.end()).toMatchObject({ status: "failed", error: { message: expect.stringContaining("cut off") } });
+  });
+
   it("fails a turn that reaches its step limit", async () => {
     const session = await machine();
     const model = scriptedModel({ tool: "run", id: "call-1", input: { command: "echo one" } }, { text: "never asked" });

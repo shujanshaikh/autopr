@@ -13,12 +13,12 @@ vi.mock("@trigger.dev/sdk", () => ({
 
 import { it } from "@effect/vitest";
 import { getFunctionName, type FunctionReference } from "convex/server";
-import { Effect, Layer } from "effect";
+import { Effect, Layer, Option } from "effect";
 import { HttpServerRequest } from "effect/http";
 import { describe, expect } from "vite-plus/test";
 
 import { ConvexServer } from "./convex-server";
-import { reconcileThreadWithTriggerRun, TriggerRuns, triggerRunFailureMessage } from "./trigger-agent-run-server";
+import { reconcileThreadWithTriggerRun, stopReplacementWorker, TriggerRuns, triggerRunFailureMessage } from "./trigger-agent-run-server";
 
 describe("Trigger run error display", () => {
   it("uses the root stack exception instead of Trigger's generic wrapper", () => {
@@ -34,7 +34,7 @@ describe("Trigger run error display", () => {
 describe("reconciling a run whose worker died", () => {
   const activeTurn = { assistantMessageId: "assistant-1", runId: "run-1" };
   const options = { threadId: "thread-1", projectId: "project-1", assistantMessageId: "assistant-1", persistenceToken: "token" };
-  const deadRun = (resume?: { handovers: number; recoveries: number }) => ({
+  const deadRun = (resume?: { from: string; handovers: number; recoveries: number }) => ({
     isFailed: true,
     isCancelled: false,
     attemptCount: 1,
@@ -64,9 +64,9 @@ describe("reconciling a run whose worker died", () => {
     const convex = convexWith({ currentRunId: "run-1", activeTurn });
     triggered.length = 0;
     return Effect.gen(function* () {
-      yield* reconcileThreadWithTriggerRun("thread-1", "run-1", deadRun({ handovers: 2, recoveries: 1 }));
+      yield* reconcileThreadWithTriggerRun("thread-1", "run-1", deadRun({ from: "run-0", handovers: 2, recoveries: 1 }));
       expect(triggered).toEqual([expect.objectContaining({
-        payload: expect.objectContaining({ options, resume: { handovers: 2, recoveries: 2 } }),
+        payload: expect.objectContaining({ options, resume: { from: "run-1", handovers: 2, recoveries: 2 } }),
         options: expect.objectContaining({ idempotencyKey: "agent-recovery:run-1", tags: ["project:project-1", "thread:thread-1"] }),
       })]);
       expect(convex.calls.map((call) => call.name)).toEqual(["threads:get", "threads:recoverRun"]);
@@ -79,10 +79,56 @@ describe("reconciling a run whose worker died", () => {
     triggered.length = 0;
     return Effect.gen(function* () {
       yield* reconcileThreadWithTriggerRun("thread-1", "run-1", deadRun()).pipe(Effect.provide(settled.layer));
-      yield* reconcileThreadWithTriggerRun("thread-1", "run-1", deadRun({ handovers: 0, recoveries: 3 })).pipe(Effect.provide(exhausted.layer));
+      yield* reconcileThreadWithTriggerRun("thread-1", "run-1", deadRun({ from: "run-0", handovers: 0, recoveries: 3 })).pipe(Effect.provide(exhausted.layer));
       expect(triggered).toEqual([]);
       expect(settled.calls.map((call) => call.name)).toContain("threads:recordAgentRunIssue");
       expect(exhausted.calls.map((call) => call.name)).toContain("threads:recordAgentRunIssue");
+    });
+  });
+});
+
+describe("stopping a turn while it moves to a new worker", () => {
+  const stopped = { projectId: "project-1", threadId: "thread-1", runId: "run-1" };
+
+  function services(thread: Record<string, unknown>) {
+    const cancelled: string[] = [];
+    const finished: Array<Record<string, unknown>> = [];
+    const call = (ref: FunctionReference<"query" | "mutation" | "action">, args: Record<string, unknown>) => Effect.sync(() => {
+      const name = getFunctionName(ref);
+      if (name === "threads:get") return { threadId: "thread-1", ...thread };
+      if (name === "threads:markRunFinished") finished.push(args);
+      return null;
+    });
+    const run = { taskIdentifier: "autopr-agent", tags: ["project:project-1", "thread:thread-1"], isCancelled: true, isFailed: false, isCompleted: true, metadata: { assistantMessageId: "assistant-1" } };
+    const layer = Layer.mergeAll(
+      Layer.succeed(ConvexServer, { query: call, mutation: call, action: call } as never),
+      Layer.succeed(HttpServerRequest.HttpServerRequest, HttpServerRequest.fromWeb(new Request("https://autopr.test/"))),
+      Layer.succeed(TriggerRuns, {
+        cancel: (runId: string) => Effect.sync(() => void cancelled.push(runId)),
+        retrieve: () => Effect.succeed(Option.some(run)),
+      } as never),
+    );
+    return { cancelled, finished, layer };
+  }
+
+  it.effect("also stops the worker that took the same turn over", () => {
+    const moved = services({ currentRunId: "run-2", activeTurn: { runId: "run-2", assistantMessageId: "assistant-1" } });
+    return Effect.gen(function* () {
+      yield* stopReplacementWorker(stopped, "assistant-1", { recover: false });
+      expect(moved.cancelled).toEqual(["run-2"]);
+      expect(moved.finished).toEqual([{ threadId: "thread-1", runId: "run-2", cancelledAssistantMessageId: "assistant-1" }]);
+    }).pipe(Effect.provide(moved.layer));
+  });
+
+  it.effect("leaves the thread alone when nothing took the turn over or a later turn is running", () => {
+    const same = services({ currentRunId: "run-1", activeTurn: { runId: "run-1", assistantMessageId: "assistant-1" } });
+    const later = services({ currentRunId: "run-9", activeTurn: { runId: "run-9", assistantMessageId: "assistant-2" } });
+    const idle = services({});
+    return Effect.gen(function* () {
+      yield* stopReplacementWorker(stopped, "assistant-1", { recover: false }).pipe(Effect.provide(same.layer));
+      yield* stopReplacementWorker(stopped, "assistant-1", { recover: false }).pipe(Effect.provide(later.layer));
+      yield* stopReplacementWorker(stopped, "assistant-1", { recover: false }).pipe(Effect.provide(idle.layer));
+      expect([...same.cancelled, ...later.cancelled, ...idle.cancelled]).toEqual([]);
     });
   });
 });

@@ -39,7 +39,7 @@ describe("turnAgentTools", () => {
 
   it("reads a thread's history with the turn's own grant, and says so when the thread is out of reach", async () => {
     const asked: unknown[] = [];
-    const history = { threadId: "main-1", title: "Widget", messages: [{ role: "user", parts: [{ type: "text", text: "Fix the login bug" }] }] };
+    const history = { threadId: "main-1", title: "Widget", older: false, messages: [{ role: "user", parts: [{ type: "text", text: "Fix the login bug" }] }] };
     const convex = Layer.succeed(AgentConvex, AgentConvex.of({
       action: (_ref, args) => {
         asked.push(args);
@@ -50,25 +50,20 @@ describe("turnAgentTools", () => {
       Effect.provide(Layer.merge(convex, Layer.mock(Sandboxes)({}))),
     ));
 
-    expect(await read({ threadId: "main-1", messages: 5 })).toContain('Thread "Widget" (main-1): 1 messages');
+    expect(await read({ threadId: "main-1", messages: 5, skip: 2 })).toContain('Thread "Widget" (main-1): showing 1 messages that end 2 before the latest');
     expect(await read({ threadId: "main-1" })).toContain("Fix the login bug");
     expect(await read({ threadId: "elsewhere" })).toContain("There is no thread elsewhere");
-    expect(asked[0]).toEqual({ threadId: "thread-1", assistantMessageId: "assistant-1", persistenceToken: "token", targetThreadId: "main-1" });
+    expect(asked[0]).toEqual({ threadId: "thread-1", assistantMessageId: "assistant-1", persistenceToken: "token", targetThreadId: "main-1", limit: 5, skip: 2 });
   });
 
-  it("pages back through a long thread's history", () => {
-    const rows = Array.from({ length: 30 }, (_, index) => ({
+  it("says how to page back when older messages remain", () => {
+    const rows = Array.from({ length: 10 }, (_, index) => ({
       messageId: `m${index}`, role: index % 2 ? "assistant" : "user", parts: [{ type: "text", text: `message ${index}` }],
     })) as never;
-    const latest = threadHistory("Thread", rows, 10, 0);
-    expect(latest).toContain("30 messages, showing 10 that end 0 before the latest");
-    expect(latest).toContain("message 29");
-    expect(latest).not.toContain("message 19\n");
+    const latest = threadHistory("Thread", rows, 0, true);
+    expect(latest).toContain("showing 10 messages that end 0 before the latest");
+    expect(latest).toContain("message 9");
     expect(latest).toContain("call thread_read with skip 10");
-    const oldest = threadHistory("Thread", rows, 20, 20);
-    expect(oldest).toContain("message 0");
-    expect(oldest).toContain("message 9");
-    expect(oldest).not.toContain("message 10");
-    expect(oldest).not.toContain("older messages remain");
+    expect(threadHistory("Thread", rows, 20, false)).not.toContain("Older messages remain");
   });
 });

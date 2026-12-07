@@ -98,7 +98,7 @@ export interface AgentPromptFile {
 export interface AgentTaskPayload {
   options: AgentTaskOptions;
   prompt: { text: string; files: AgentPromptFile[] };
-  resume?: { handovers: number; recoveries: number };
+  resume?: { from: string; handovers: number; recoveries: number };
 }
 
 export const AgentModelRequest = Schema.Struct({

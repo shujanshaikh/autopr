@@ -200,6 +200,8 @@ const signInForTurn = (login: SandboxGithubLogin) => holdGithubLogin({
 const PERSIST_EVERY = Duration.seconds(5);
 const HAND_OVER_AFTER = Duration.minutes(45);
 const MAX_HANDOVERS = 8;
+const HISTORY_MESSAGES = 100;
+const RUN_STOP_GRACE = Duration.seconds(15);
 
 type Resume = NonNullable<AgentTaskPayload["resume"]>;
 
@@ -210,6 +212,7 @@ const handOverTurn = Effect.fn("handOverTurn")(function* (
 ): Effect.fn.Return<"handed-over", AgentTurnFailed | AgentConvexError | PersistenceGrantInvalid, AgentConvex> {
   const { options } = payload;
   const resume: Resume = {
+    from: runId,
     handovers: (payload.resume?.handovers ?? 0) + (recovery ? 0 : 1),
     recoveries: (payload.resume?.recoveries ?? 0) + (recovery ? 1 : 0),
   };
@@ -241,13 +244,19 @@ const handOverTurn = Effect.fn("handOverTurn")(function* (
 });
 
 const loadConversation = Effect.fn("loadConversation")(function* (options: AgentTaskOptions) {
-  const found = yield* AgentConvex.use((convex) => convex.action(api.messages.listThreadFromAgent, grantArgs(options)));
+  const found = yield* AgentConvex.use((convex) =>
+    convex.action(api.messages.listThreadFromAgent, { ...grantArgs(options), limit: HISTORY_MESSAGES }));
   const rows = (found?.messages ?? []).map(toUIMessage);
   const current = rows.findIndex((row) => row.id === options.userMessageId);
   const before = (current >= 0 ? rows.slice(0, current) : rows)
     .filter((row) => row.id !== options.userMessageId && row.id !== options.assistantMessageId);
   const assistant = rows.find((row) => row.id === options.assistantMessageId);
-  return { earlier: earlierTurns(before), partial: resumableParts(assistant?.parts ?? []), metadata: assistant?.metadata };
+  const earlier = earlierTurns(before);
+  return {
+    earlier: { messages: earlier.messages, omitted: earlier.omitted > 0 || Boolean(found?.older) },
+    partial: resumableParts(assistant?.parts ?? []),
+    metadata: assistant?.metadata,
+  };
 });
 
 const today = Effect.map(Clock.currentTimeMillis, (now) => new Date(now).toISOString().slice(0, 10));
@@ -401,6 +410,7 @@ const runTurn = Effect.fn("runAgentTurn")(function* (options: AgentTaskOptions, 
     Effect.as(undefined),
     Effect.catchIf((error) => !isAbortError(error), (error) => Effect.succeed(error)),
     Effect.onInterrupt(() => Effect.sync(() => abort.abort()).pipe(
+      Effect.andThen(Fiber.interrupt(saving)),
       Effect.andThen(save(sanitizeStoppedAssistantParts(recorder.parts), interim())),
       Effect.timeout("10 seconds"),
       Effect.ignore,
@@ -418,7 +428,15 @@ export const streamAgentTurn = Effect.fn("streamAgentTurn")(function* (payload: 
   const sandboxId = options.sandboxId;
   if (!sandboxId) return yield* new AgentTurnFailed({ message: "This thread has no machine to run on." });
   const stopAt = (yield* Clock.currentTimeMillis) + Duration.toMillis(HAND_OVER_AFTER);
-  yield* convex.action(api.threads.markTaskTurnStartedFromAgent, { ...grantArgs(options), runId, sandboxId });
+  if (payload.resume) {
+    const claimed = yield* convex.action(api.threads.handOverRunFromAgent, { ...grantArgs(options), fromRunId: payload.resume.from, toRunId: runId });
+    if (!claimed) {
+      yield* Effect.logInfo("The turn ended before this worker could continue it").pipe(Effect.annotateLogs({ from: payload.resume.from, runId }));
+      return "handed-over" as const;
+    }
+  } else {
+    yield* convex.action(api.threads.markTaskTurnStartedFromAgent, { ...grantArgs(options), runId, sandboxId });
+  }
   const prepared = yield* prepareTurn(payload, runId, sandboxId, stopAt);
   const { end, recorder, usage, save } = yield* runTurn(options, prepared, stopAt);
   const completedAt = yield* Clock.currentTimeMillis;
@@ -469,7 +487,13 @@ export const agentTask = task<typeof AGENT_TASK_ID, AgentTaskPayload, { ok: true
     if (signal.aborted || isAbortError(error)) return;
     yield* recordRunIssue(payload.options, error, attemptOf(ctx));
   })),
-  onCancel: ({ payload, ctx }) => WorkerRuntime.runPromise(finishCancelledRun(payload.options, ctx.run.id)),
+  onCancel: ({ payload, ctx, runPromise }) => WorkerRuntime.runPromise(
+    Effect.promise(() => runPromise.then(() => undefined, () => undefined)).pipe(
+      Effect.timeout(RUN_STOP_GRACE),
+      Effect.ignore,
+      Effect.andThen(finishCancelledRun(payload.options, ctx.run.id)),
+    ),
+  ),
   run: (payload: AgentTaskPayload, { ctx, signal }) => WorkerRuntime.runPromise(
     settleAgentRun(payload.options, attemptOf(ctx), streamAgentTurn(payload, ctx.run.id)).pipe(
       Effect.as({ ok: true as const }),

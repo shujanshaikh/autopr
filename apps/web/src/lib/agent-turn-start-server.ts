@@ -228,8 +228,7 @@ const turnModel = Effect.fn("turnModel")(function* (
   requested: { readonly model?: string | undefined; readonly reasoningEffort?: string | undefined },
 ) {
   const catalog = yield* Effect.option(modelCatalog);
-  const entry = catalogModel(Option.getOrUndefined(catalog), provider, requested.model)
-    ?? (requested.model ? undefined : catalogModel(Option.getOrUndefined(catalog), provider, undefined));
+  const entry = catalogModel(Option.getOrUndefined(catalog), provider, requested.model);
   const modelId = entry?.id ?? requested.model;
   if (!modelId) {
     return yield* new ApiError({ status: 503, code: "MODEL_CATALOG_UNAVAILABLE", message: "Could not load the model list. Try again in a moment." });

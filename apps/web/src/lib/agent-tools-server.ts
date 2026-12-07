@@ -41,15 +41,11 @@ const ThreadReadInput = Schema.Struct({
     .pipe(Schema.withDecodingDefaultKey(Effect.succeed(0))),
 });
 
-export function threadHistory(heading: string, rows: Parameters<typeof crewTranscript>[0], messages: number, skip: number) {
-  const skipped = Math.min(rows.length, Math.max(0, Math.floor(skip)));
-  const page = rows.slice(0, rows.length - skipped);
-  const shown = Math.min(page.length, 20, Math.max(1, Math.floor(messages)));
-  const older = page.length - shown;
+export function threadHistory(heading: string, page: Parameters<typeof crewTranscript>[0], skip: number, older: boolean) {
   return [
-    `${heading}: ${rows.length} messages, showing ${shown} that end ${skipped} before the latest.`,
-    crewTranscript(page, messages),
-    older > 0 ? `${older} older messages remain; call thread_read with skip ${skipped + shown} to read them.` : undefined,
+    `${heading}: showing ${page.length} messages that end ${skip} before the latest.`,
+    crewTranscript(page, page.length),
+    older ? `Older messages remain; call thread_read with skip ${skip + page.length} to read them.` : undefined,
   ].filter(Boolean).join("\n\n");
 }
 
@@ -59,12 +55,15 @@ export function turnAgentTools(context: TurnToolsContext): AgentTool<AgentConvex
     "Read an Autopr thread's conversation as the user sees it: their messages and the replies, newest last. Page back through older history with skip. Use it for history that is not in this conversation, or to read the main thread from a side thread.",
     ThreadReadInput,
     ({ threadId, messages, skip }) => Effect.gen(function* () {
+      const from = Math.max(0, Math.floor(skip));
       const found = yield* AgentConvex.use((convex) => convex.action(api.messages.listThreadFromAgent, {
         ...context.grant,
         ...(threadId ? { targetThreadId: threadId } : {}),
+        limit: Math.min(20, Math.max(1, Math.floor(messages))),
+        skip: from,
       }));
       if (!found) return `There is no thread ${threadId} on this machine. Leave threadId out to read this thread.`;
-      return threadHistory(`Thread "${found.title}" (${found.threadId})`, found.messages, messages, skip);
+      return threadHistory(`Thread "${found.title}" (${found.threadId})`, found.messages, from, found.older);
     }),
   );
   const { pilot } = context;

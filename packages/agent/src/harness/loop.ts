@@ -49,6 +49,12 @@ export const MAX_HELPER_STEPS = 100;
 const PRUNE_ABOVE_INPUT_TOKENS = 120_000;
 const RECENT_MESSAGES = 12;
 
+const CUT_SHORT: Record<string, string> = {
+  error: "The model ended its reply with an error.",
+  length: "The model's reply was cut off at its output limit before it finished. Send a message to continue.",
+  "content-filter": "The provider's content filter stopped the model's reply.",
+};
+
 export const emptyUsage = (): LoopUsage =>
   ({ modelCalls: 0, inputTokens: 0, outputTokens: 0, cachedInputTokens: 0, cacheWriteTokens: 0, contextTokens: 0 });
 
@@ -112,8 +118,8 @@ function loopEnd(
       ? { status: "failed", error: new Error(`The agent stopped after ${limit} steps without finishing. Send a message to continue.`) }
       : { status: "out-of-time" };
   }
-  if (ended.finishReason === "error") return { status: "failed", error: new Error("The model ended its reply with an error.") };
-  return { status: "finished" };
+  const cutShort = CUT_SHORT[ended.finishReason];
+  return cutShort ? { status: "failed", error: new Error(cutShort) } : { status: "finished" };
 }
 
 export function streamHarnessTurn(options: HarnessLoopOptions) {

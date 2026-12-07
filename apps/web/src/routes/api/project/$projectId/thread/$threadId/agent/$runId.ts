@@ -7,7 +7,7 @@ import { HttpServerRequest } from "effect/http";
 import { ApiError, loadThread, runRoute } from "#/lib/api-route-server";
 import { sanitizeStoppedAssistantParts } from "#/lib/chat-messages";
 import { ConvexServer } from "#/lib/convex-server";
-import { lookupTriggerAgentRun, reconcileThreadWithTriggerRun, TriggerRuns } from "#/lib/trigger-agent-run-server";
+import { lookupTriggerAgentRun, reconcileThreadWithTriggerRun, stopReplacementWorker, TriggerRuns } from "#/lib/trigger-agent-run-server";
 
 const CancelRunRequest = Schema.Struct({
   assistantMessage: Schema.optional(Schema.Struct({
@@ -36,8 +36,10 @@ const cancelRun = Effect.fn("cancelAgentRun")(function* (params: { projectId: st
     yield* reconcileThreadWithTriggerRun(threadId, runId, null, NO_RECOVERY);
     return Response.json({ ok: true, alreadyCompleted: true });
   }
+  const turnMessageId = lookup.run.metadata?.assistantMessageId;
   if (lookup.run.isCompleted) {
     yield* reconcileThreadWithTriggerRun(threadId, runId, lookup.run, NO_RECOVERY);
+    yield* stopReplacementWorker(params, turnMessageId, NO_RECOVERY);
     return Response.json({ ok: true, alreadyCompleted: true });
   }
 
@@ -55,6 +57,7 @@ const cancelRun = Effect.fn("cancelAgentRun")(function* (params: { projectId: st
       }))
     : Effect.void);
   yield* reconcileThreadWithTriggerRun(threadId, runId, latestRun, NO_RECOVERY);
+  yield* stopReplacementWorker(params, turnMessageId, NO_RECOVERY);
   if (Exit.isFailure(saved)) return yield* Effect.failCause(saved.cause);
 
   return Response.json({ ok: true, alreadyCompleted: Boolean(latestRun?.isCompleted && !latestRun.isCancelled) });

@@ -241,7 +241,7 @@ describe("turns that outlive their worker", () => {
 });
 
 describe("the history a running turn may read", () => {
-  const seed = async () => {
+  const seed = async (side: Record<string, unknown> = { activeTurn: { runId: "run-1", assistantMessageId: "side-reply" } }) => {
     const tokenHash = await hashAgentPersistenceToken("token");
     const thread = (threadId: string, extra: Record<string, unknown> = {}) =>
       ({ threadId, projectId: "project-1", authorId: "owner", title: threadId, ...extra });
@@ -250,13 +250,15 @@ describe("the history a running turn may read", () => {
     const { db } = fakeDb({
       threads: [
         thread("main"),
-        thread("side", { parentThreadId: "main" }),
+        thread("side", { parentThreadId: "main", ...side }),
         thread("sibling", { parentThreadId: "main" }),
         thread("unrelated"),
         thread("stranger", { authorId: "someone-else" }),
       ],
       messages: [
         said("main", "main-1"),
+        said("main", "main-2"),
+        said("main", "main-3"),
         said("side", "side-1"),
         said("side", "side-reply", { role: "assistant", agentPersistenceTokenHash: tokenHash }),
         said("sibling", "sibling-1"),
@@ -264,25 +266,34 @@ describe("the history a running turn may read", () => {
         said("stranger", "stranger-1", { authorId: "someone-else" }),
       ],
     });
-    const read = (targetThreadId?: string, hash = tokenHash) => handlerOf(listThreadForAgentInternal)({ db }, {
-      threadId: "side", assistantMessageId: "side-reply", tokenHash: hash, ...(targetThreadId ? { targetThreadId } : {}),
-    });
+    const read = (target: { targetThreadId?: string; limit?: number; skip?: number } = {}, hash = tokenHash) =>
+      handlerOf(listThreadForAgentInternal)({ db }, { threadId: "side", assistantMessageId: "side-reply", tokenHash: hash, limit: 10, ...target });
     return { read };
   };
-  const ids = (found: unknown) => (found as { messages: Array<{ messageId: string }> } | null)?.messages.map((message) => message.messageId);
+  const page = (found: unknown) => {
+    const history = found as { older: boolean; messages: Array<{ messageId: string }> } | null;
+    return history && { ids: history.messages.map((message) => message.messageId), older: history.older };
+  };
 
   it("is its own thread, the main thread and that thread's side threads, and nothing else", async () => {
     const { read } = await seed();
-    expect(ids(await read())).toEqual(["side-1", "side-reply"]);
-    expect(ids(await read("main"))).toEqual(["main-1"]);
-    expect(ids(await read("sibling"))).toEqual(["sibling-1"]);
-    expect(await read("unrelated")).toBeNull();
-    expect(await read("stranger")).toBeNull();
-    expect(await read("missing")).toBeNull();
+    expect(page(await read())).toEqual({ ids: ["side-1", "side-reply"], older: false });
+    expect(page(await read({ targetThreadId: "main" }))?.ids).toEqual(["main-1", "main-2", "main-3"]);
+    expect(page(await read({ targetThreadId: "sibling" }))?.ids).toEqual(["sibling-1"]);
+    expect(await read({ targetThreadId: "unrelated" })).toBeNull();
+    expect(await read({ targetThreadId: "stranger" })).toBeNull();
+    expect(await read({ targetThreadId: "missing" })).toBeNull();
   });
 
-  it("needs the turn's own grant", async () => {
+  it("is read a page at a time, newest first, so a long thread never comes back whole", async () => {
     const { read } = await seed();
-    await expect(read(undefined, "forged")).rejects.toThrow();
+    expect(page(await read({ targetThreadId: "main", limit: 2 }))).toEqual({ ids: ["main-2", "main-3"], older: true });
+    expect(page(await read({ targetThreadId: "main", limit: 2, skip: 2 }))).toEqual({ ids: ["main-1"], older: false });
+  });
+
+  it("needs the grant of the turn the thread is running now", async () => {
+    await expect((await seed()).read({}, "forged")).rejects.toThrow();
+    expect(await (await seed({})).read()).toBeNull();
+    expect(await (await seed({ activeTurn: { runId: "run-2", assistantMessageId: "a-later-reply" } })).read()).toBeNull();
   });
 });
