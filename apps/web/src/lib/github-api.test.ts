@@ -327,3 +327,39 @@ describe("openPullRequestsIntoBranch", () => {
     await expect(github((api, token) => api.openPullRequestsIntoBranch(token, "acme", "widget", "main"))).resolves.toEqual([1, 101]);
   });
 });
+
+describe("repositoryResource", () => {
+  afterEach(() => vi.unstubAllGlobals());
+
+  const read = (path: string) => github((api, token) => api.repositoryResource(token, "acme", "widget", path));
+
+  it("reads JSON and text inside the repository, and reports GitHub's refusal", async () => {
+    const asked: string[] = [];
+    vi.stubGlobal("fetch", vi.fn(async (url: URL | string) => {
+      asked.push(String(url));
+      if (String(url).endsWith("/logs")) return new Response("line 1\nline 2", { headers: { "Content-Type": "text/plain" } });
+      return String(url).includes("missing") ? response({ message: "Not Found" }, 404) : response({ check_runs: [] });
+    }));
+    expect(await read("/commits/main/check-runs?per_page=5")).toEqual({ check_runs: [] });
+    expect(await read("actions/jobs/7/logs")).toBe("line 1\nline 2");
+    vi.mocked(fetch).mockResolvedValueOnce(response("x".repeat(5 * 1_024 * 1_024)));
+    await expect(read("/git/blobs/huge")).rejects.toThrow("larger than 4 MB");
+    await expect(read("/missing")).rejects.toMatchObject({ status: 404, message: "Not Found" });
+    expect(asked.slice(0, 2)).toEqual([
+      "https://api.github.com/repos/acme/widget/commits/main/check-runs?per_page=5",
+      "https://api.github.com/repos/acme/widget/actions/jobs/7/logs",
+    ]);
+  });
+
+  it("never leaves the repository", async () => {
+    const fetched = vi.fn(async () => response({}));
+    vi.stubGlobal("fetch", fetched);
+    for (const path of ["/../other/contents", "../../../user", "/%2e%2e/other", "..\\other", "/..%2f..%2fuser", "/issues/..%2F..%2Fother"]) {
+      await expect(read(path), path).rejects.toThrow("not a path inside acme/widget");
+    }
+    expect(fetched).not.toHaveBeenCalled();
+    await read("/branches/feat%2Flogin");
+    await read("/compare/main...feat%2Flogin");
+    expect(fetched).toHaveBeenCalledTimes(2);
+  });
+});

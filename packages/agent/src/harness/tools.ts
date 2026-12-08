@@ -15,7 +15,7 @@ const LIMITS: SandboxToolsOptions["limits"] = {
   process_logs: { maxOutputBytes: OUTPUT_BYTES },
 };
 
-const READ_ONLY_TOOLS = ["run", "read_file", "start_process", "process_logs", "stop_process"] as const;
+export const READ_ONLY_TOOLS = ["run", "read_file", "start_process", "process_logs", "stop_process"] as const;
 
 export function machineTools(
   session: SandboxSession,

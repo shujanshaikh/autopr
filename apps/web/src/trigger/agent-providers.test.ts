@@ -279,7 +279,7 @@ describe("a turn against each provider's API", () => {
 
   }), 60_000);
 
-  it.live("calls OpenAI's Responses API without stored items", () => Effect.gen(function* () {
+  it.live("calls OpenAI's Responses API without stored items, and runs code over the turn's tools", () => Effect.gen(function* () {
     resetFakeVault();
     seen.length = 0;
     const repo = repository();
@@ -287,7 +287,7 @@ describe("a turn against each provider's API", () => {
     yield* saveHarnessKey("owner", "openai", "sk-test-openai-0002").pipe(Effect.provide(fakeWorkOSLayer));
     scripts.openai = [
       openaiPatch("call_1", { type: "update_file", path: "src/sum.js", diff: "@@\n-export const sum = (a, b) => a - b;\n+export const sum = (a, b) => a + b;" }),
-      openaiTool("call_2", "run", { command: "node --test 2>&1 | tail -8" }),
+      openaiTool("call_2", "execute", { code: 'const { output } = await tools.run({ command: "node --test 2>&1" }); return output.match(/pass \\d+/)[0]' }),
       openaiText("Fixed sum(); the test passes."),
     ];
     const run = services(session, rows);

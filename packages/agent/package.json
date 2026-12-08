@@ -5,6 +5,7 @@
   "type": "module",
   "exports": {
     ".": "./src/index.ts",
+    "./code-mode": "./src/code-mode.ts",
     "./sandbox": "./src/sandbox/index.ts",
     "./testing": "./src/test/index.ts"
   },
@@ -14,10 +15,12 @@
   },
   "dependencies": {
     "@autopr/config": "workspace:*",
+    "@autopr/shared": "workspace:*",
+    "@jitl/quickjs-singlefile-mjs-release-sync": "0.32.0",
     "@opencoredev/sandbox-sdk": "1.4.0",
     "ai": "^7.0.183",
     "effect": "catalog:",
-    "@autopr/shared": "workspace:*"
+    "quickjs-emscripten-core": "0.32.0"
   },
   "devDependencies": {
     "@effect/vitest": "catalog:",

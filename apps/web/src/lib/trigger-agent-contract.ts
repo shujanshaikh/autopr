@@ -6,6 +6,8 @@ import type { Doc } from "@autopr/backend/convex/_generated/dataModel";
 import type { ThreadPullRequestCiContext } from "#/lib/pull-request-ci";
 
 export const AGENT_TASK_ID = "autopr-agent";
+export const AUTOMATION_TASK_ID = "autopr-automation";
+export const AUTOMATION_CLOCK_TASK_ID = "autopr-automation-clock";
 export const AUTOPILOT_TASK_ID = "autopr-autopilot";
 export const PILOT_TASK_ID = "autopr-pilot";
 export const PR_REVIEW_TASK_ID = "autopr-pr-review";

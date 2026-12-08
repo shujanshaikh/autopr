@@ -2,6 +2,7 @@ import { defineSchema, defineTable } from "convex/server";
 import { v } from "convex/values";
 
 import { messageRoleValidator, runIssueValidator } from "./lib/agentRun";
+import { automationRunValidator, automationStatusValidator, automationTriggerValidator } from "./lib/automation";
 import { autopilotStateValidator } from "./lib/autopilot";
 import { pilotStateValidator } from "./lib/pilot";
 import { driveVersionActionValidator, repoSkillValidator } from "./lib/driveValidators";
@@ -249,6 +250,34 @@ export default defineSchema({
     .index("by_author_project_feature_branch", ["authorId", "projectId", "featureBranch"])
     .index("by_sandbox_last_active", ["sandboxLastActiveAt"])
     .index("by_autopilot_pull_request", ["autopilot.pullRequestKey"]),
+
+  automations: defineTable({
+    automationId: v.string(),
+    threadId: v.string(),
+    projectId: v.string(),
+    authorId: v.string(),
+    name: v.string(),
+    trigger: automationTriggerValidator,
+    timezone: v.string(),
+    expiresAt: v.optional(v.number()),
+    code: v.string(),
+    status: automationStatusValidator,
+    revision: v.number(),
+    state: v.string(),
+    nextRunAt: v.optional(v.number()),
+    pausedReason: v.optional(v.string()),
+    pending: v.optional(v.object({ prompt: v.string(), done: v.boolean() })),
+    runCount: v.number(),
+    failures: v.number(),
+    promptedAt: v.array(v.number()),
+    runs: v.array(automationRunValidator),
+    createdAt: v.number(),
+  })
+    .index("by_automation_id", ["automationId"])
+    .index("by_thread", ["threadId"])
+    .index("by_project", ["projectId"])
+    .index("by_author", ["authorId"])
+    .index("by_next_run", ["nextRunAt"]),
 
   gitOperations: defineTable({
     operationId: v.string(),

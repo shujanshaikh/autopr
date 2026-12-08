@@ -18,6 +18,7 @@ import {
   usePilotDigest,
 } from "#/components/pilot/pilot-panel";
 import Loader from "#/components/loader";
+import { ThreadAutomationsStatus } from "#/components/thread/thread-automations-status";
 import { ThreadAutopilotStatus } from "#/components/thread/thread-autopilot-status";
 import { ThreadChat } from "#/components/thread/thread-chat";
 import { ThreadCommitButton } from "#/components/thread/thread-commit-button";
@@ -356,6 +357,8 @@ function ThreadPageHeader({
       />
 
       {thread && !coordinatorOnly ? <ThreadAutopilotStatus thread={thread} compact /> : null}
+
+      {thread ? <ThreadAutomationsStatus threadId={threadId} /> : null}
 
       {coordinatorOnly ? null : (
         <ThreadCommitButton

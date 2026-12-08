@@ -4,7 +4,6 @@ import {
   emptyUsage,
   addUsage,
   harnessSystemPrompt,
-  machineTools,
   pilotInstructions,
   prepareTurnMachine,
   replayChunks,
@@ -308,24 +307,21 @@ const prepareTurn = Effect.fn("prepareAgentTurn")(function* (payload: AgentTaskP
   const savingDrive = yield* Semaphore.make(1);
   const saveDrive = (machine.drive ? drive.save(machine.drive) : Effect.succeed(true)).pipe(savingDrive.withPermits(1));
   const helpers = storedHelpers(conversation.metadata);
-  const tools: ToolSet = {
-    ...machineTools(session, "write", model),
-    ...(yield* turnTools({
-      grant: grantArgs(options),
-      projectId: options.projectId,
-      userId: options.userId,
-      session,
-      model,
-      stopAt,
-      subAgents: options.subAgentsEnabled !== false,
-      pilot: options.pilot?.role === "pilot" ? options.pilot : undefined,
-      saveDrive,
-      onHelperUsage: (usage: LoopUsage, durationMs: number) => {
-        addUsage(helpers.usage, usage);
-        helpers.durationMs += durationMs;
-      },
-    })),
-  };
+  const tools: ToolSet = yield* turnTools({
+    grant: grantArgs(options),
+    projectId: options.projectId,
+    userId: options.userId,
+    session,
+    model,
+    stopAt,
+    subAgents: options.subAgentsEnabled !== false,
+    pilot: options.pilot?.role === "pilot" ? options.pilot : undefined,
+    saveDrive,
+    onHelperUsage: (usage: LoopUsage, durationMs: number) => {
+      addUsage(helpers.usage, usage);
+      helpers.durationMs += durationMs;
+    },
+  });
   const text = harnessPromptText({
     text: prompt.text,
     attachments: attachments.map((attachment) => attachment.path),

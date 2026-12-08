@@ -470,6 +470,15 @@ export function githubRequest(token: Redacted.Redacted<string> | string) {
   );
 }
 
+const ENCODED_PARENT = /\.\.%(2f|5c)|%(2f|5c)\.\./i;
+
+function repositoryUrl(root: string, path: string) {
+  const requested = `${root}/${path.replace(/^\/+/, "")}`;
+  if (!URL.canParse(requested)) return undefined;
+  const { href } = new URL(requested);
+  return href.startsWith(`${root}/`) && !ENCODED_PARENT.test(href) ? href.replace(/\/$/, "") : undefined;
+}
+
 const repoPath = (owner: string, repo: string) => `${GITHUB_API}/repos/${encodeURIComponent(owner)}/${encodeURIComponent(repo)}`;
 
 function httpUrl(value: string | null) {
@@ -541,6 +550,8 @@ function normalizeCheckOutput(output: typeof CheckRunOutputBody.Type | null | un
 
 const MAX_CHECK_LOG_TAIL_BYTES = 64 * 1_024;
 
+const MAX_RESOURCE_BYTES = 4 * 1_024 * 1_024;
+
 function appendTailBytes(current: Uint8Array<ArrayBuffer>, chunk: Uint8Array, maxBytes: number): Uint8Array<ArrayBuffer> {
   if (chunk.byteLength >= maxBytes) {
     const next = new Uint8Array(maxBytes);
@@ -577,6 +588,7 @@ export class GithubApi extends Context.Service<GithubApi, {
   pullRequestDetail(token: Token, owner: string, repo: string, number: number): Effect.Effect<GithubPullRequestDetail, GithubApiError | GithubRequestError>;
   pullRequestChecks(token: Token, owner: string, repo: string, headSha: string): Effect.Effect<GithubPullRequestChecks, GithubApiError | GithubRequestError>;
   checkRunAnnotations(token: Token, owner: string, repo: string, checkRunId: number): Effect.Effect<GithubCheckAnnotation[], GithubApiError | GithubRequestError>;
+  repositoryResource(token: Token, owner: string, repo: string, path: string): Effect.Effect<unknown, GithubApiError | GithubRequestError>;
   checkRunLogs(token: Token, owner: string, repo: string, checkRunId: number): Effect.Effect<string, GithubApiError | GithubRequestError>;
   pullRequestFiles(token: Token, owner: string, repo: string, number: number, headSha: string): Effect.Effect<GithubPullRequestFile[], GithubApiError | GithubRequestError>;
   pullRequestTimeline(token: Token, owner: string, repo: string, number: number): Effect.Effect<GithubPullRequestTimelineItem[], GithubApiError | GithubRequestError>;
@@ -630,19 +642,30 @@ export class GithubApi extends Context.Service<GithubApi, {
         Effect.mapError((cause) => new GithubRequestError({ message: "GitHub returned an unexpected response.", cause })),
       );
 
+    const accepted = Effect.fnUntraced(function* (response: HttpClientResponse.HttpClientResponse) {
+      if (response.status >= 200 && response.status < 300) return response;
+      const body = yield* HttpClientResponse.schemaBodyJson(ErrorBody)(response).pipe(Effect.option);
+      return yield* new GithubApiError({
+        status: response.status,
+        message: Option.match(body, { onNone: () => "GitHub request failed.", onSome: ({ message }) => message }),
+      });
+    });
+
+    const tail = (response: HttpClientResponse.HttpClientResponse, maxBytes: number) => Stream.runFold(
+      response.stream,
+      () => new Uint8Array(0),
+      (buffer, chunk) => appendTailBytes(buffer, chunk, maxBytes),
+    ).pipe(Effect.mapError((cause) => new GithubRequestError({ message: "Could not read GitHub's response.", cause })));
+
+    const textTail = (response: HttpClientResponse.HttpClientResponse) =>
+      Effect.map(tail(response, MAX_CHECK_LOG_TAIL_BYTES), (bytes) => new TextDecoder().decode(bytes));
+
     const json = Effect.fnUntraced(function* <S extends Schema.Decoder<unknown>>(
       token: Token,
       request: HttpClientRequest.HttpClientRequest,
       schema: S,
     ) {
-      const response = yield* send(token, request);
-      if (response.status < 200 || response.status >= 300) {
-        const body = yield* HttpClientResponse.schemaBodyJson(ErrorBody)(response).pipe(Effect.option);
-        return yield* new GithubApiError({
-          status: response.status,
-          message: Option.match(body, { onNone: () => "GitHub request failed.", onSome: ({ message }) => message }),
-        });
-      }
+      const response = yield* accepted(yield* send(token, request));
       const data: S["Type"] = yield* decode(schema)(response);
       return { data, next: parseNextLink(response.headers.link) };
     });
@@ -910,22 +933,28 @@ export class GithubApi extends Context.Service<GithubApi, {
       repo: string,
       checkRunId: number,
     ) {
-      const response = yield* send(token, HttpClientRequest.get(`${repoPath(owner, repo)}/actions/jobs/${checkRunId}/logs`));
-      if (response.status < 200 || response.status >= 300) {
-        const body = yield* HttpClientResponse.schemaBodyJson(ErrorBody)(response).pipe(Effect.option);
-        return yield* new GithubApiError({
-          status: response.status,
-          message: Option.match(body, { onNone: () => "GitHub request failed.", onSome: ({ message }) => message }),
-        });
+      return yield* textTail(yield* accepted(yield* send(token, HttpClientRequest.get(`${repoPath(owner, repo)}/actions/jobs/${checkRunId}/logs`))));
+    });
+
+    const repositoryResource = Effect.fn("GithubApi.repositoryResource")(function* (
+      token: Token,
+      owner: string,
+      repo: string,
+      path: string,
+    ) {
+      const root = repoPath(owner, repo);
+      const url = repositoryUrl(root, path);
+      if (!url) return yield* new GithubRequestError({ message: `"${path}" is not a path inside ${owner}/${repo}. Use one such as /commits/main/check-runs.` });
+      const response = yield* accepted(yield* send(token, HttpClientRequest.get(url)));
+      if (!response.headers["content-type"]?.includes("json")) return yield* textTail(response);
+      const body = yield* tail(response, MAX_RESOURCE_BYTES + 1);
+      if (body.byteLength > MAX_RESOURCE_BYTES) {
+        return yield* new GithubRequestError({ message: "GitHub's response is larger than 4 MB. Ask for less, for example with per_page." });
       }
-      const tail = yield* Stream.runFold(
-        response.stream,
-        () => new Uint8Array(0),
-        (buffer, chunk) => appendTailBytes(buffer, chunk, MAX_CHECK_LOG_TAIL_BYTES),
-      ).pipe(
-        Effect.mapError((cause) => new GithubRequestError({ message: "Could not read GitHub Actions job logs.", cause })),
-      );
-      return new TextDecoder("utf-8", { fatal: false }).decode(tail);
+      return yield* Effect.try({
+        try: (): unknown => JSON.parse(new TextDecoder().decode(body)),
+        catch: (cause) => new GithubRequestError({ message: "GitHub returned an unexpected response.", cause }),
+      });
     });
 
     const pullRequestFiles = Effect.fn("GithubApi.pullRequestFiles")(function* (
@@ -1234,6 +1263,7 @@ export class GithubApi extends Context.Service<GithubApi, {
       pullRequestChecks,
       checkRunAnnotations,
       checkRunLogs,
+      repositoryResource,
       pullRequestFiles,
       pullRequestTimeline,
       unresolvedReviewThreads,

@@ -29,6 +29,7 @@ const TOOL_GUIDELINES: Record<string, readonly string[]> = {
     "Use access read to investigate and access write for changes. Give each writer its own file scope, and review the changes it applied before you rely on them.",
     "Call sub-agent several times in one response to run independent tasks at the same time.",
   ],
+  execute: ["Use execute when a step needs many tool calls or only a small part of their output. Call a tool directly for a single call, and edit files with the editing tools."],
   thread_read: ["Use thread_read when you need a part of the thread's history that is not in this conversation."],
 };
 

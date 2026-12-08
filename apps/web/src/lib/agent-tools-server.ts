@@ -3,17 +3,20 @@ import "@tanstack/react-start/server-only";
 import {
   agentTool,
   crewTools,
+  machineTools,
   modelTools,
   subAgentTool,
   type AgentTool,
   type HarnessModel,
   type LoopUsage,
 } from "@autopr/agent";
+import { automationTools, executeTool } from "@autopr/agent/code-mode";
 import { Sandboxes, type SandboxSession } from "@autopr/agent/sandbox";
 import { api } from "@autopr/backend/convex/_generated/api";
 import type { ToolSet } from "ai";
 import { Effect, Schema } from "effect";
 
+import { githubCodeTool, makeAutomationPort } from "#/lib/automation-server";
 import { makeCrewPort } from "#/lib/pilot-server";
 import { crewTranscript } from "#/lib/pilot-report";
 import { AgentConvex } from "#/trigger/convex";
@@ -76,6 +79,7 @@ export function turnAgentTools(context: TurnToolsContext): AgentTool<AgentConvex
   const { pilot } = context;
   return [
     threadRead,
+    ...automationTools(makeAutomationPort({ authorId: context.userId }, { projectId: context.projectId, threadId: context.grant.threadId })),
     ...(context.subAgents
       ? [subAgentTool({ session: context.session, model: context.model, stopAt: context.stopAt, onUsage: context.onHelperUsage })]
       : []),
@@ -91,7 +95,11 @@ export function turnAgentTools(context: TurnToolsContext): AgentTool<AgentConvex
 
 export const turnTools = Effect.fnUntraced(function* (context: TurnToolsContext) {
   const services = yield* Effect.context<AgentConvex | Sandboxes>();
-  const tools: ToolSet = modelTools(turnAgentTools(context), (effect, signal) =>
-    Effect.runPromiseWith(services)(effect, signal ? { signal } : undefined));
-  return tools;
+  const tools: ToolSet = {
+    ...machineTools(context.session, "write", context.model),
+    ...modelTools(turnAgentTools(context), (effect, signal) =>
+      Effect.runPromiseWith(services)(effect, signal ? { signal } : undefined)),
+  };
+  const github = githubCodeTool({ authorId: context.userId }, { projectId: context.projectId, threadId: context.grant.threadId });
+  return { ...tools, ...executeTool(tools, { github }) } satisfies ToolSet;
 });

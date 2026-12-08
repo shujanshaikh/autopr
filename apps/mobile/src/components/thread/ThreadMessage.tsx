@@ -8,6 +8,7 @@ import {
   getAssistantRunUsage,
   readAssistantRunMetadata,
 } from "@autopr/shared/assistant-message-metadata";
+import { automationMessageOf } from "@autopr/shared/automation";
 import * as Clipboard from "expo-clipboard";
 import {
   ChevronDown,
@@ -571,6 +572,7 @@ type MessageContent = ReturnType<typeof messageContent>;
 function UserMessage({ message, content }: { message: ThreadDisplayMessage; content: MessageContent }) {
   const theme = useAppTheme();
   const { textParts, images, files, timestamp, copyText } = content;
+  const automation = automationMessageOf(message.metadata);
 
   return (
     <View style={styles.userMessage}>
@@ -602,6 +604,9 @@ function UserMessage({ message, content }: { message: ThreadDisplayMessage; cont
         ) : null)}
       </View>
       <View style={styles.messageMeta}>
+        {automation ? (
+          <Text style={[styles.timestamp, { color: theme.faint }]}>Sent by the automation {automation.name}</Text>
+        ) : null}
         {isAutopilotWakeMetadata(message.metadata) ? (
           <Text style={[styles.timestamp, { color: theme.faint }]}>Sent automatically by Autopr autopilot</Text>
         ) : null}
