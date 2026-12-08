@@ -8,12 +8,12 @@ import {
   View,
   type StyleProp,
   type TextStyle,
-  type ViewStyle,
 } from "react-native";
 
 const DIM_OPACITY = 0.42;
 const SPREAD = 0.4;
-const DEFAULT_DURATION = 1_600;
+const SHIMMER_DURATION = 1_600;
+const MAX_LABEL_LENGTH = 72;
 
 function useReduceMotion() {
   const [reduceMotion, setReduceMotion] = useState(false);
@@ -60,24 +60,20 @@ function useLoopedProgress(enabled: boolean, duration: number) {
   return progress;
 }
 
-function truncate(value: string, maxLength: number) {
-  return value.length > maxLength ? `${value.slice(0, maxLength - 1)}…` : value;
+function truncate(value: string) {
+  return value.length > MAX_LABEL_LENGTH ? `${value.slice(0, MAX_LABEL_LENGTH - 1)}…` : value;
 }
 
 export function Shimmer({
   children,
   style,
-  duration = DEFAULT_DURATION,
-  maxLength = 72,
 }: {
   children: string;
   style?: StyleProp<TextStyle>;
-  duration?: number;
-  maxLength?: number;
 }) {
   const reduceMotion = useReduceMotion();
-  const label = truncate(children, maxLength);
-  const progress = useLoopedProgress(!reduceMotion, duration);
+  const label = truncate(children);
+  const progress = useLoopedProgress(!reduceMotion, SHIMMER_DURATION);
   const glyphs = useMemo(() => [...label], [label]);
 
   if (reduceMotion || glyphs.length === 0) {
@@ -119,17 +115,15 @@ export function Shimmer({
 export function PulsingDots({
   color,
   size = 6,
-  style,
 }: {
   color: string;
   size?: number;
-  style?: StyleProp<ViewStyle>;
 }) {
   const reduceMotion = useReduceMotion();
   const progress = useLoopedProgress(!reduceMotion, 1_100);
 
   return (
-    <View style={[styles.dots, style]}>
+    <View style={styles.dots}>
       {[0, 1, 2].map((index) => {
         const crest = 0.2 + index * 0.2;
         return (

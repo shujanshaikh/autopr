@@ -54,14 +54,12 @@ export function SecondaryButton({
   label,
   icon: Icon,
   destructive = false,
-  compact = false,
   style,
   ...props
 }: PressableProps & {
   label: string;
   icon?: LucideIcon;
   destructive?: boolean;
-  compact?: boolean;
 }) {
   const theme = useAppTheme();
   const color = destructive ? theme.danger : theme.ink;
@@ -70,7 +68,6 @@ export function SecondaryButton({
       accessibilityRole="button"
       style={({ pressed }) => [
         styles.secondaryButton,
-        compact && styles.buttonCompact,
         {
           backgroundColor: pressed ? theme.surfaceSoft : theme.surface,
           borderColor: theme.line,

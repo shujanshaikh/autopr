@@ -10,14 +10,6 @@ export function getWorkOSAccessTokenVerificationOptions(clientId: string) {
   };
 }
 
-export function setWorkOSAccessTokenHeader(
-  headers: Headers,
-  accessToken: string | null | undefined,
-) {
-  headers.set(WORKOS_ACCESS_TOKEN_HEADER, accessToken?.trim() ?? "");
-  return headers;
-}
-
 export function resolveWorkOSRequestAccessToken(options: {
   dedicatedHeader: string | null | undefined;
   authorization: string | null | undefined;

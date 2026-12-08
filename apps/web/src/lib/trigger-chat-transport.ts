@@ -21,7 +21,6 @@ interface SendMessagesOptions<UI_MESSAGE extends UIMessage> {
 interface ReconnectToStreamOptions {
   chatId: string;
   abortSignal?: AbortSignal;
-  startIndex?: number;
 }
 
 interface TriggerChatTransportOptions<UI_MESSAGE extends UIMessage> {
@@ -31,8 +30,7 @@ interface TriggerChatTransportOptions<UI_MESSAGE extends UIMessage> {
     response: Response,
     options: SendMessagesOptions<UI_MESSAGE>,
   ) => void | Promise<void>;
-  onChatEnd?: (options: { chatId: string; chunkIndex: number }) => void | Promise<void>;
-  maxConsecutiveErrors?: number;
+  onChatEnd?: () => void | Promise<void>;
   reconnectDelayInMs?: number;
   prepareSendMessagesRequest?: PrepareSendMessagesRequest<UI_MESSAGE>;
   prepareReconnectToStreamRequest?: PrepareReconnectToStreamRequest;
@@ -50,7 +48,6 @@ export class TriggerChatTransport<UI_MESSAGE extends UIMessage>
   implements ChatTransport<UI_MESSAGE>
 {
   private readonly httpClient: Layer.Layer<HttpClient.HttpClient>;
-  private readonly maxConsecutiveErrors: number;
   private readonly reconnectDelayInMs: number;
 
   constructor(private readonly options: TriggerChatTransportOptions<UI_MESSAGE>) {
@@ -59,9 +56,6 @@ export class TriggerChatTransport<UI_MESSAGE extends UIMessage>
       Layer.provide(Layer.succeed(FetchHttpClient.Fetch, fetchImpl)),
       Layer.provide(Layer.succeed(HttpClient.TracerPropagationEnabled, false)),
     );
-    this.maxConsecutiveErrors = options.maxConsecutiveErrors === undefined
-      ? Number.POSITIVE_INFINITY
-      : Math.max(1, Math.floor(options.maxConsecutiveErrors));
     this.reconnectDelayInMs = Math.max(0, options.reconnectDelayInMs ?? 250);
   }
 
@@ -129,7 +123,7 @@ export class TriggerChatTransport<UI_MESSAGE extends UIMessage>
 
   private runStream(options: ReconnectToStreamOptions & ChatRequestOptions, runId?: string) {
     const { api, prepareReconnectToStreamRequest: prepare, onChatEnd: onEnd } = this.options;
-    const { maxConsecutiveErrors, reconnectDelayInMs } = this;
+    const { reconnectDelayInMs } = this;
     return Stream.unwrap(Effect.gen(function* () {
       const defaultApi = `${api}/${encodeURIComponent(runId ?? options.chatId)}/stream`;
       const requestConfig = prepare
@@ -143,7 +137,7 @@ export class TriggerChatTransport<UI_MESSAGE extends UIMessage>
           }))
         : undefined;
       const baseUrl = requestConfig?.api ?? defaultApi;
-      const progress = yield* Ref.make({ chunkIndex: Math.max(0, options.startIndex ?? 0), finished: false });
+      const finished = yield* Ref.make(false);
 
       const chunks = runChunks({
         request: (startIndex) => {
@@ -153,20 +147,14 @@ export class TriggerChatTransport<UI_MESSAGE extends UIMessage>
             Effect.provideService(FetchHttpClient.RequestInit, { credentials: requestConfig?.credentials }),
           );
         },
-        startIndex: options.startIndex,
-        maxConsecutiveErrors,
         reconnectDelay: reconnectDelayInMs,
       }).pipe(
         Stream.mapError((error) => error.reason),
-        Stream.tap((chunk) => Ref.update(progress, ({ chunkIndex, finished }) => ({
-          chunkIndex: chunkIndex + 1,
-          finished: finished || chunk.type === "finish",
-        }))),
+        Stream.tap((chunk) => chunk.type === "finish" ? Ref.set(finished, true) : Effect.void),
       );
 
       return onEnd
-        ? chunks.pipe(Stream.onEnd(Effect.flatMap(Ref.get(progress), ({ chunkIndex, finished }) =>
-            finished ? callback(() => onEnd({ chatId: options.chatId, chunkIndex })) : Effect.void)))
+        ? chunks.pipe(Stream.onEnd(Effect.flatMap(Ref.get(finished), (ended) => ended ? callback(() => onEnd()) : Effect.void)))
         : chunks;
     }));
   }

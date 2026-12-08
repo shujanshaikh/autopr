@@ -13,7 +13,6 @@
   },
   "dependencies": {
     "@autopr/agent": "workspace:*",
-    "@autopr/config": "workspace:*",
     "@autopr/shared": "workspace:*",
     "@convex-dev/r2": "^0.10.1",
     "ai": "^7.0.183",

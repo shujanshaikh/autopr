@@ -28,20 +28,8 @@ export class RunStreamReadFailed extends Schema.TaggedError<RunStreamReadFailed>
   }
 }
 
-export class RunStreamRetriesExhausted extends Schema.TaggedError<RunStreamRetriesExhausted>()(
-  "RunStreamRetriesExhausted",
-  {
-    attempts: Schema.Number,
-    last: Schema.Union([RunStreamBadStatus, RunStreamReadFailed]),
-  },
-) {
-  override get message() {
-    return `Failed to reconnect after ${this.attempts} consecutive errors. Last error: ${this.last.message}`;
-  }
-}
-
 export class RunStreamError extends Schema.TaggedError<RunStreamError>()("RunStreamError", {
-  reason: Schema.Union([RunStreamBadStatus, RunStreamReadFailed, RunStreamRetriesExhausted]),
+  reason: Schema.Union([RunStreamBadStatus, RunStreamReadFailed]),
 }) {
   override get message() {
     return this.reason.message;
@@ -59,8 +47,6 @@ const isRetryable = (error: RunStreamError | EmptyRead) =>
 
 export interface RunChunksOptions<E, R> {
   readonly request: (startIndex: number) => Effect.Effect<HttpClientResponse.HttpClientResponse, E, R>;
-  readonly startIndex?: number;
-  readonly maxConsecutiveErrors?: number;
   readonly reconnectDelay?: Duration.Input;
   readonly onStatus?: (status: RunStreamStatus) => Effect.Effect<void>;
 }
@@ -73,7 +59,6 @@ const responseChunks = (response: HttpClientResponse.HttpClientResponse) =>
   }).pipe(Stream.mapEffect((chunk) => (chunk.success ? Effect.succeed(chunk.value) : Effect.fail(readFailed(chunk.error)))));
 
 export const runChunks = <E, R>(options: RunChunksOptions<E, R>): Stream.Stream<UIMessageChunk, RunStreamError, R> => {
-  const maxConsecutiveErrors = options.maxConsecutiveErrors ?? Number.POSITIVE_INFINITY;
   const onStatus = options.onStatus ?? (() => Effect.void);
 
   const backoff = Schedule.min([Schedule.exponential(options.reconnectDelay ?? 250), Schedule.spaced("2 seconds")]).pipe(
@@ -84,12 +69,11 @@ export const runChunks = <E, R>(options: RunChunksOptions<E, R>): Stream.Stream<
         ? Effect.void
         : Effect.logError("Failed to read Trigger.dev agent stream", input),
     ),
-    Schedule.while(({ input, attempt }) => input._tag === "EmptyRead" || attempt < maxConsecutiveErrors),
   );
 
   return Stream.unwrap(
     Effect.gen(function* () {
-      const chunkIndex = yield* Ref.make(Math.max(0, options.startIndex ?? 0));
+      const chunkIndex = yield* Ref.make(0);
       const firstRead = yield* Ref.make(true);
 
       const openRead = Effect.gen(function* () {
@@ -113,13 +97,6 @@ export const runChunks = <E, R>(options: RunChunksOptions<E, R>): Stream.Stream<
         Stream.takeUntil((chunk) => chunk.type === "finish"),
         Stream.retry(backoff),
         Stream.catchTag("EmptyRead", (error) => Stream.die(error)),
-        Stream.mapError((error) =>
-          isRetryable(error) && error.reason._tag !== "RunStreamRetriesExhausted"
-            ? new RunStreamError({
-                reason: new RunStreamRetriesExhausted({ attempts: maxConsecutiveErrors, last: error.reason }),
-              })
-            : error,
-        ),
       );
     }),
   );

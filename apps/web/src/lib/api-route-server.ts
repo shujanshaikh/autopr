@@ -21,24 +21,9 @@ export class ApiError extends Schema.TaggedError<ApiError>()("ApiError", {
   message: Schema.String,
 }) {}
 
-export class EdgeCallFailed extends Schema.TaggedError<EdgeCallFailed>()("EdgeCallFailed", {
-  cause: Schema.Defect(),
-}) {
-  override get message() {
-    return safeErrorMessage(this.cause, "Something went wrong.");
-  }
-}
-
-export const failureCause = (failure: unknown): unknown =>
-  failure instanceof EdgeCallFailed ? failureCause(failure.cause) : failure;
-
-export const edge = <A>(evaluate: () => PromiseLike<A>) =>
-  Effect.tryPromise({ try: evaluate, catch: (cause) => new EdgeCallFailed({ cause }) });
-
 export type ApiFallback = { status: number; code: string; message: string };
 
-function classifiedApiError(failure: unknown): ApiError | undefined {
-  const error = failureCause(failure);
+function classifiedApiError(error: unknown): ApiError | undefined {
   if (error instanceof ApiError) return error;
   if (error instanceof Unauthorized) return new ApiError({ status: 401, code: "UNAUTHORIZED", message: error.message });
   if (error instanceof GithubConnectionError) {
@@ -49,15 +34,15 @@ function classifiedApiError(failure: unknown): ApiError | undefined {
 
 export function toApiError(error: unknown, fallback: ApiFallback) {
   return classifiedApiError(error)
-    ?? new ApiError({ ...fallback, message: safeErrorMessage(failureCause(error), fallback.message) });
+    ?? new ApiError({ ...fallback, message: safeErrorMessage(error, fallback.message) });
 }
 
 export const orApiError = (fallback: ApiFallback) =>
   <A, E, R>(self: Effect.Effect<A, E, R>): Effect.Effect<A, ApiError, R> =>
     Effect.mapError(self, (error) => toApiError(error, fallback));
 
-export function flatErrorResponse(error: ApiError, extra?: Record<string, unknown>) {
-  return Response.json({ ...extra, code: error.code, error: error.message }, { status: error.status });
+export function flatErrorResponse(error: ApiError) {
+  return Response.json({ code: error.code, error: error.message }, { status: error.status });
 }
 
 export const decodeBody = <A, RD>(schema: Schema.ConstraintDecoder<A, RD>, invalid: ApiError) =>

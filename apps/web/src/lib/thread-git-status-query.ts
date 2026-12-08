@@ -66,14 +66,10 @@ export function useThreadGitStatus(options: {
 const diffEntries = (files: ThreadGitFileDiff[]) => files.map((diff): ThreadDiffEntry => ({
   id: `branch:${diff.file}:${stringHash(diff.patch).toString(36)}`,
   messageId: "branch",
-  partIndex: -1,
-  turn: 1,
-  tool: "edit",
   file: diff.file,
   patch: diff.patch,
   ...countPatchLines(diff.patch),
   status: diff.status,
-  diff: { renderer: "pierre", patch: diff.patch, patchOmitted: diff.patchOmitted, status: diff.status },
 }));
 
 const withEntries = <Diff extends { files: ThreadGitFileDiff[] }>(diff: Diff) => ({ ...diff, entries: diffEntries(diff.files) });

@@ -11,9 +11,6 @@ import {
 const entry: ThreadDiffEntry = {
   id: "message:0",
   messageId: "message",
-  partIndex: 0,
-  turn: 1,
-  tool: "edit",
   file: "src/example.ts",
   patch: [
     "--- src/example.ts\tbefore",
@@ -27,7 +24,6 @@ const entry: ThreadDiffEntry = {
   additions: 1,
   deletions: 1,
   status: "modified",
-  diff: { renderer: "pierre", patch: "patch", status: "modified" },
 };
 
 describe("diff prompt contexts", () => {
@@ -35,7 +31,6 @@ describe("diff prompt contexts", () => {
     const secondChange = {
       ...entry,
       id: "message:1",
-      partIndex: 1,
       additions: 3,
       deletions: 2,
     };

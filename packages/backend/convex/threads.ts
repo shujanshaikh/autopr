@@ -432,20 +432,24 @@ export const completeThreadMachineSetup = mutation({
   },
 });
 
+async function failWorktree(ctx: MutationCtx, thread: Doc<"threads">, error: string) {
+  const now = Date.now();
+  await ctx.db.patch(thread._id, {
+    worktreeStatus: "failed",
+    worktreeProvisionAttemptId: undefined,
+    worktreeError: boundedError(error),
+    worktreeUpdatedAt: now,
+    updatedAt: now,
+  });
+}
+
 export const failThreadMachineSetup = mutation({
   args: { ...machineSetupArgs, error: v.string() },
   returns: v.null(),
   handler: async (ctx, args) => {
     const thread = await requireMachineSetupAttempt(ctx, args);
     if (!thread) return null;
-    const now = Date.now();
-    await ctx.db.patch(thread._id, {
-      worktreeStatus: "failed",
-      worktreeProvisionAttemptId: undefined,
-      worktreeError: boundedError(args.error),
-      worktreeUpdatedAt: now,
-      updatedAt: now,
-    });
+    await failWorktree(ctx, thread, args.error);
     return null;
   },
 });
@@ -465,14 +469,7 @@ export const markWorktreeFailedInternal = internalMutation({
     ) {
       return false;
     }
-    const now = Date.now();
-    await ctx.db.patch(thread._id, {
-      worktreeStatus: "failed",
-      worktreeProvisionAttemptId: undefined,
-      worktreeError: boundedError(args.error),
-      worktreeUpdatedAt: now,
-      updatedAt: now,
-    });
+    await failWorktree(ctx, thread, args.error);
     return true;
   },
 });

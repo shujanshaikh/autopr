@@ -4,10 +4,9 @@ import {
   CollapsibleTrigger,
 } from "@autopr/ui/components/collapsible";
 import { cn } from "@autopr/ui/lib/utils";
-import { useControllableState } from "@radix-ui/react-use-controllable-state";
 import { ChevronRight } from "lucide-react";
 import type { ComponentProps, ReactNode } from "react";
-import { Fragment, isValidElement, useCallback } from "react";
+import { Fragment, isValidElement, useState } from "react";
 import type { BundledLanguage } from "shiki";
 
 import {
@@ -38,27 +37,14 @@ import { Shimmer } from "./shimmer";
 
 const STREAMING_CODE_PREVIEW_MAX_CHARS = 80_000;
 
-export type ToolProps = ComponentProps<typeof Collapsible>;
+export type ToolProps = Omit<ComponentProps<typeof Collapsible>, "open" | "onOpenChange">;
 
 export const Tool = ({
   className,
-  defaultOpen,
-  onOpenChange,
-  open: openProp,
+  defaultOpen = false,
   ...props
 }: ToolProps) => {
-  const [open, setOpen] = useControllableState({
-    defaultProp: defaultOpen ?? false,
-    prop: openProp,
-  });
-
-  const handleOpenChange = useCallback<NonNullable<ToolProps["onOpenChange"]>>(
-    (nextOpen, eventDetails) => {
-      setOpen(nextOpen);
-      onOpenChange?.(nextOpen, eventDetails);
-    },
-    [onOpenChange, setOpen]
-  );
+  const [open, setOpen] = useState(defaultOpen);
 
   return (
     <Collapsible
@@ -66,7 +52,7 @@ export const Tool = ({
         "group w-full min-w-0 overflow-hidden text-left font-mono text-[11px] leading-tight text-muted-foreground/70",
         className
       )}
-      onOpenChange={handleOpenChange}
+      onOpenChange={setOpen}
       open={open}
       {...props}
     />
@@ -136,11 +122,9 @@ function ToolDiffPartialNotice() {
 function ToolDiffView({
   diff,
   pathLine,
-  onAddLineContext,
 }: {
   diff: ToolDiffPayload;
   pathLine?: string;
-  onAddLineContext?: (range: import("@pierre/diffs").SelectedLineRange) => void;
 }) {
   const { diffStyle, lineDiffType } = usePierreDiffPreferences();
 
@@ -176,7 +160,6 @@ function ToolDiffView({
           newContent={diff.newContent}
           diffStyle={diffStyle}
           lineDiffType={lineDiffType}
-          onAddLineContext={onAddLineContext}
         />
       </div>
     );
@@ -193,7 +176,6 @@ function ToolDiffView({
           newContent={diff.newContent}
           diffStyle={diffStyle}
           lineDiffType={lineDiffType}
-          onAddLineContext={onAddLineContext}
         />
       </div>
     </div>
@@ -619,13 +601,11 @@ function streamingPreviewCode(code: string) {
 }
 
 function StreamingCodePreview({
-  className,
   code,
   language,
   path,
   title,
 }: {
-  className?: string;
   code: string;
   language: BundledLanguage;
   path?: string;
@@ -634,12 +614,7 @@ function StreamingCodePreview({
   const preview = streamingPreviewCode(code);
 
   return (
-    <section
-      className={cn(
-        "overflow-hidden border border-border/60 bg-card text-foreground",
-        className
-      )}
-    >
+    <section className="overflow-hidden border border-border/60 bg-card text-foreground">
       <div className="flex min-w-0 items-baseline gap-2 border-b border-border/50 bg-muted/20 px-2.5 py-1.5 font-sans">
         <h4 className="shrink-0 text-[11px] font-medium leading-none text-muted-foreground">
           {title}

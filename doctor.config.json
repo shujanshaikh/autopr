@@ -53,14 +53,6 @@
       },
       {
         "files": [
-          "test/server/handler.test.ts"
-        ],
-        "rules": [
-          "react-doctor/no-json-parse-stringify-clone"
-        ]
-      },
-      {
-        "files": [
           "src/components/thread/sandbox-environment-view.tsx"
         ],
         "rules": [

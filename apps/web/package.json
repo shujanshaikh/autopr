@@ -21,12 +21,10 @@
     "@ai-sdk/react": "^4.0.188",
     "@autopr/agent": "workspace:*",
     "@autopr/backend": "workspace:*",
-    "@autopr/config": "workspace:*",
     "@autopr/shared": "workspace:*",
     "@autopr/ui": "workspace:*",
     "@convex-dev/r2": "^0.10.1",
     "@pierre/diffs": "^1.7.2",
-    "@radix-ui/react-use-controllable-state": "^1.2.2",
     "@shadcn/react": "^0.1.0",
     "@streamdown/cjk": "^1.0.3",
     "@streamdown/code": "^1.1.1",
@@ -77,11 +75,5 @@
     "typescript": "catalog:",
     "vite": "catalog:",
     "vite-plus": "catalog:"
-  },
-  "pnpm": {
-    "onlyBuiltDependencies": [
-      "esbuild",
-      "lightningcss"
-    ]
   }
 }

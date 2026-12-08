@@ -6,7 +6,7 @@ import {
   useWorkerPool,
   type FileContents,
 } from "@pierre/diffs/react";
-import { DEFAULT_THEMES, type FileDiffOptions, type SelectedLineRange, type ThemeTypes } from "@pierre/diffs";
+import { DEFAULT_THEMES, type FileDiffOptions, type ThemeTypes } from "@pierre/diffs";
 import { useTheme } from "next-themes";
 import { createContext, use, useCallback, useEffect, useMemo, useState, type ReactNode } from "react";
 
@@ -182,8 +182,6 @@ export function PierreDiffView({
   newContent,
   diffStyle = "unified",
   lineDiffType = "none",
-  wordWrap = true,
-  onAddLineContext,
 }: {
   patch?: string;
   fileName?: string;
@@ -191,8 +189,6 @@ export function PierreDiffView({
   newContent?: string;
   diffStyle?: PierreDiffStyle;
   lineDiffType?: PierreLineDiffType;
-  wordWrap?: boolean;
-  onAddLineContext?: (range: SelectedLineRange) => void;
 }) {
   const { resolvedTheme } = useTheme();
   const themeType: ThemeTypes = resolvedTheme === "light" ? "light" : "dark";
@@ -206,13 +202,12 @@ export function PierreDiffView({
       theme: DEFAULT_THEMES,
       themeType,
       disableLineNumbers: false,
-      overflow: wordWrap ? "wrap" : "scroll",
+      overflow: "wrap",
       diffStyle,
       diffIndicators: "bars",
       lineHoverHighlight: "both",
-      enableLineSelection: Boolean(onAddLineContext),
-      enableGutterUtility: Boolean(onAddLineContext),
-      onGutterUtilityClick: onAddLineContext,
+      enableLineSelection: false,
+      enableGutterUtility: false,
       disableBackground: false,
       expansionLineCount: 20,
       hunkSeparators: "line-info-basic",
@@ -221,7 +216,7 @@ export function PierreDiffView({
       tokenizeMaxLineLength: 1000,
       disableFileHeader: true,
     }),
-    [diffStyle, lineDiffType, onAddLineContext, themeType, wordWrap],
+    [diffStyle, lineDiffType, themeType],
   );
 
   if (requiresOptIn && !optedIn) {

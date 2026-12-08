@@ -21,7 +21,6 @@ export const BoatSandbox = Schema.Struct({
   name: LenientOptional(Schema.String),
   state: LenientOptional(Schema.String),
   labels: LenientOptional(Schema.Record(Schema.String, Schema.String)),
-  stop: LenientOptional(Schema.Struct({ status: LenientOptional(Schema.String) })),
 });
 export type BoatSandbox = typeof BoatSandbox.Type;
 
@@ -160,23 +159,6 @@ export const startBoatSandbox = Effect.fnUntraced(function* (sandboxId: string) 
     yield* api.request("POST", "/sandboxes/{sandboxId}/resume", { sandboxId, body: { ttlSeconds: SANDBOX_IDLE_SECONDS } });
   }
   return yield* waitUntilRunning(sandboxId);
-});
-
-export const stopBoatSandbox = Effect.fnUntraced(function* (sandboxId: string) {
-  const api = yield* BoatApi;
-  let sandbox = yield* waitFor(sandboxId, (current) => !STARTING.has(current.state ?? ""), () =>
-    `Boat did not finish starting the sandbox within ${LIFECYCLE_TIMEOUT_MS / 60_000} minutes.`);
-  if (isRunning(sandbox.state)) {
-    yield* api.request("POST", "/sandboxes/{sandboxId}/stop", { sandboxId });
-    sandbox = { ...sandbox, state: "archiving" };
-  }
-  if (sandbox.state !== "archiving") return;
-  yield* waitFor(
-    sandboxId,
-    (current) => current.state === "archived" || current.state === "error" || current.stop?.status === "completed",
-    (current) => `Boat did not stop the sandbox within ${LIFECYCLE_TIMEOUT_MS / 60_000} minutes.`
-      + (current.stop?.status === "failing" ? " Boat is still retrying the disk save." : ""),
-  );
 });
 
 const runningOrDestroyed = Effect.fnUntraced(function* (response: unknown, sourceId: string | undefined, what: string) {

@@ -30,7 +30,6 @@ import type * as lib_errors from "../lib/errors.js";
 import type * as lib_gitStatus from "../lib/gitStatus.js";
 import type * as lib_gitWorkflow from "../lib/gitWorkflow.js";
 import type * as lib_githubPullRequest from "../lib/githubPullRequest.js";
-import type * as lib_keyed from "../lib/keyed.js";
 import type * as lib_modelScorecard from "../lib/modelScorecard.js";
 import type * as lib_newThread from "../lib/newThread.js";
 import type * as lib_nodeRuntime from "../lib/nodeRuntime.js";
@@ -96,7 +95,6 @@ declare const fullApi: ApiFromModules<{
   "lib/gitStatus": typeof lib_gitStatus;
   "lib/gitWorkflow": typeof lib_gitWorkflow;
   "lib/githubPullRequest": typeof lib_githubPullRequest;
-  "lib/keyed": typeof lib_keyed;
   "lib/modelScorecard": typeof lib_modelScorecard;
   "lib/newThread": typeof lib_newThread;
   "lib/nodeRuntime": typeof lib_nodeRuntime;

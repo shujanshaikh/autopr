@@ -36,5 +36,3 @@ export const WorkerLayer = Layer.mergeAll(AgentLayer, AgentConvex.layer, AgentUI
 );
 
 export const WorkerRuntime = ManagedRuntime.make(WorkerLayer, { memoMap: appMemoMap });
-
-export type WorkerServices = Layer.Success<typeof WorkerLayer>;

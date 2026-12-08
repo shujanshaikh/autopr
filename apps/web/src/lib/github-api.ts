@@ -564,11 +564,6 @@ function appendTailBytes(current: Uint8Array<ArrayBuffer>, chunk: Uint8Array, ma
 type Token = Redacted.Redacted<string>;
 
 export class GithubApi extends Context.Service<GithubApi, {
-  json<S extends Schema.Decoder<unknown>>(
-    token: Token,
-    request: HttpClientRequest.HttpClientRequest,
-    schema: S,
-  ): Effect.Effect<{ readonly data: S["Type"]; readonly next: string | undefined }, GithubApiError | GithubRequestError>;
   repositories(token: Token): Effect.Effect<GithubOAuthRepository[], GithubApiError | GithubRequestError>;
   repository(token: Token, owner: string, repo: string): Effect.Effect<GithubOAuthRepository, GithubApiError | GithubRequestError>;
   branches(token: Token, owner: string, repo: string): Effect.Effect<GithubOAuthBranch[], GithubApiError | GithubRequestError>;
@@ -583,7 +578,6 @@ export class GithubApi extends Context.Service<GithubApi, {
   unresolvedReviewThreads(token: Token, owner: string, repo: string, number: number): Effect.Effect<number, GithubApiError | GithubRequestError>;
   commitPullRequests(token: Token, owner: string, repo: string, sha: string): Effect.Effect<number[], GithubApiError | GithubRequestError>;
   openPullRequestsIntoBranch(token: Token, owner: string, repo: string, branch: string): Effect.Effect<number[], GithubApiError | GithubRequestError>;
-  fileAtCommit(token: Token, owner: string, repo: string, path: string, sha: string): Effect.Effect<string, GithubApiError | GithubRequestError>;
   createPullRequestReview(
     token: Token,
     owner: string,
@@ -879,29 +873,6 @@ export class GithubApi extends Context.Service<GithubApi, {
         message: annotation.message,
         ...(annotation.title ? { title: annotation.title } : {}),
       }));
-    });
-
-    const fileAtCommit = Effect.fn("GithubApi.fileAtCommit")(function* (
-      token: Token,
-      owner: string,
-      repo: string,
-      path: string,
-      sha: string,
-    ) {
-      const url = `${repoPath(owner, repo)}/contents/${path.split("/").map(encodeURIComponent).join("/")}?ref=${encodeURIComponent(sha)}`;
-      const response = yield* client.execute(githubRequest(token)(HttpClientRequest.get(url)).pipe(
-        HttpClientRequest.setHeader("Accept", "application/vnd.github.raw+json"),
-      )).pipe(Effect.mapError((cause) => new GithubRequestError({ message: cause.message, cause })));
-      if (response.status < 200 || response.status >= 300) {
-        const body = yield* HttpClientResponse.schemaBodyJson(ErrorBody)(response).pipe(Effect.option);
-        return yield* new GithubApiError({
-          status: response.status,
-          message: Option.match(body, { onNone: () => "GitHub request failed.", onSome: ({ message }) => message }),
-        });
-      }
-      return yield* response.text.pipe(
-        Effect.mapError((cause) => new GithubRequestError({ message: "Could not read the file from GitHub.", cause })),
-      );
     });
 
     const checkRunLogs = Effect.fn("GithubApi.checkRunLogs")(function* (
@@ -1224,7 +1195,6 @@ export class GithubApi extends Context.Service<GithubApi, {
     });
 
     return GithubApi.of({
-      json,
       repositories,
       repository,
       branches,
@@ -1240,7 +1210,6 @@ export class GithubApi extends Context.Service<GithubApi, {
       commitPullRequests,
       openPullRequestsIntoBranch,
       createPullRequestReview,
-      fileAtCommit,
       pullRequestForBranch,
       createPullRequest,
       mergePullRequest,

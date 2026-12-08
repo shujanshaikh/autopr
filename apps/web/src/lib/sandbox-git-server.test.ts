@@ -62,7 +62,6 @@ function fakeSandbox(reply: (command: string) => Reply = () => ({})) {
     deleteSnapshot: () => refused("deleteSnapshot"),
     create: () => refused("create"),
     start: () => refused("start"),
-    stop: () => refused("stop"),
     status: () => refused("status"),
     inspect: () => Effect.succeed(handle()),
     delete: () => refused("delete"),

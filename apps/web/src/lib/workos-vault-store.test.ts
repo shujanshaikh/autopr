@@ -1,9 +1,9 @@
 import { assert, describe, it } from "@effect/vitest";
-import { Effect, Exit, Option, Schema } from "effect";
+import { Effect, Option, Schema } from "effect";
 import { beforeEach, expect, vi } from "vite-plus/test";
 
 import { fakeVault, fakeWorkOSLayer, resetFakeVault, vaultObjectsByName } from "./workos-vault-store.fake";
-import { cachedUntilFailure, vaultObjectName, vaultStore } from "./workos-vault-store";
+import { vaultObjectName, vaultStore } from "./workos-vault-store";
 
 beforeEach(() => {
   resetFakeVault();
@@ -81,18 +81,4 @@ describe("vaultStore", () => {
     assert.deepStrictEqual(yield* store.get("key"), Option.none());
     assert.isFalse(yield* store.removeIf("key", () => true));
   }).pipe(Effect.provide(fakeWorkOSLayer)));
-});
-
-describe("cachedUntilFailure", () => {
-  it.effect("shares one load and retries after a failure", () => Effect.gen(function* () {
-    let calls = 0;
-    const load = yield* cachedUntilFailure(Effect.suspend(() => {
-      calls += 1;
-      return calls === 1 ? Effect.fail("transient") : Effect.succeed("ok");
-    }));
-
-    assert.isTrue(Exit.isFailure(yield* Effect.exit(load)));
-    assert.deepStrictEqual(yield* Effect.all([load, load], { concurrency: "unbounded" }), ["ok", "ok"]);
-    assert.strictEqual(calls, 2);
-  }));
 });

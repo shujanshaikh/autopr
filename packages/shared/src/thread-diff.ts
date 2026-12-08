@@ -12,9 +12,6 @@ import {
 export type ThreadDiffEntry = {
   id: string;
   messageId: string;
-  partIndex: number;
-  turn: number;
-  tool: "edit" | "write";
   file: string;
   patch: string;
   additions: number;
@@ -22,7 +19,6 @@ export type ThreadDiffEntry = {
   status: "added" | "deleted" | "modified";
   oldContent?: string | null;
   newContent?: string;
-  diff: ToolDiffPayload;
 };
 
 export function countPatchLines(patch: string): { additions: number; deletions: number } {
@@ -59,7 +55,6 @@ function diffStatus(diff: ToolDiffPayload): ThreadDiffEntry["status"] {
 
 export function extractThreadDiffEntries(messages: readonly Pick<UIMessage, "id" | "parts">[]): ThreadDiffEntry[] {
   const entries: ThreadDiffEntry[] = [];
-  const fileTurns = new Map<string, number>();
 
   for (const message of messages) {
     for (let index = 0; index < message.parts.length; index += 1) {
@@ -82,15 +77,10 @@ export function extractThreadDiffEntries(messages: readonly Pick<UIMessage, "id"
         ? output.details.path
         : diff.fileName ?? "Changed file";
       const { additions, deletions } = countPatchLines(patch);
-      const turn = (fileTurns.get(file) ?? 0) + 1;
-      fileTurns.set(file, turn);
 
       entries.push({
         id: `${message.id}:${index}`,
         messageId: message.id,
-        partIndex: index,
-        turn,
-        tool: slug,
         file,
         patch,
         additions,
@@ -98,7 +88,6 @@ export function extractThreadDiffEntries(messages: readonly Pick<UIMessage, "id"
         status: diffStatus(diff),
         oldContent: diff.oldContent,
         newContent: diff.newContent,
-        diff,
       });
     }
   }

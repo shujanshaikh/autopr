@@ -1,7 +1,6 @@
 import "@tanstack/react-start/server-only";
 
 import {
-  projectRepositoryPath,
   runSandboxCommand,
   SandboxError,
   Sandboxes,
@@ -197,17 +196,6 @@ export const openSandboxRepo = Effect.fn("openSandboxRepo")(function* (location:
 export const openInspectedSandboxRepo = Effect.fn("openInspectedSandboxRepo")(function* (sandbox: SandboxHandle, path: string) {
   return sandboxRepo(path, connectedShell({ sandbox, sdk: yield* sandbox.attach }));
 });
-
-export const openStartedSandboxRepo = Effect.fn("openStartedSandboxRepo")(function* (location: SandboxRepoLocation) {
-  const sandbox = yield* Sandboxes.use((sandboxes) => sandboxes.inspect(location.sandboxId));
-  return yield* openInspectedSandboxRepo(sandbox, location.path);
-});
-
-export const projectRepoPath = (project: Parameters<typeof projectRepositoryPath>[0]) =>
-  Effect.try({
-    try: () => projectRepositoryPath(project),
-    catch: (cause) => new SandboxGitError({ message: cause instanceof Error ? cause.message : "Invalid repository name." }),
-  });
 
 const currentBranch = (repo: SandboxRepo) =>
   Effect.map(repo.git("branch --show-current"), (result) => result.output.trim());

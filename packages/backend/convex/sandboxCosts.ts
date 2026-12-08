@@ -1,7 +1,7 @@
 import { v } from "convex/values";
 
 import { internal } from "./_generated/api";
-import { internalMutation, internalQuery, query } from "./_generated/server";
+import { internalMutation, internalQuery, query, type QueryCtx } from "./_generated/server";
 import { requireUserId } from "./lib/auth";
 import { boundedError } from "./lib/errors";
 
@@ -11,6 +11,13 @@ const FINALIZATION_WINDOW_MS = 24 * 60 * 60_000;
 
 function nextFinalizationDelay(attempts: number) {
   return FINALIZATION_DELAYS_MS[Math.min(attempts, FINALIZATION_DELAYS_MS.length - 1)] ?? 60 * 60_000;
+}
+
+function findBySandboxId(ctx: Pick<QueryCtx, "db">, sandboxId: string) {
+  return ctx.db
+    .query("sandboxCosts")
+    .withIndex("by_sandbox_id", (q) => q.eq("sandboxId", sandboxId))
+    .unique();
 }
 
 export const upsertWhenSandboxReadyInternal = internalMutation({
@@ -26,10 +33,7 @@ export const upsertWhenSandboxReadyInternal = internalMutation({
   returns: v.null(),
   handler: async (ctx, args) => {
     const now = Date.now();
-    const existing = await ctx.db
-      .query("sandboxCosts")
-      .withIndex("by_sandbox_id", (q) => q.eq("sandboxId", args.sandboxId))
-      .unique();
+    const existing = await findBySandboxId(ctx, args.sandboxId);
 
     if (existing) {
       await ctx.db.patch(existing._id, {
@@ -71,11 +75,7 @@ export const upsertWhenSandboxReadyInternal = internalMutation({
 
 export const getBySandboxIdInternal = internalQuery({
   args: { sandboxId: v.string() },
-  handler: async (ctx, args) =>
-    await ctx.db
-      .query("sandboxCosts")
-      .withIndex("by_sandbox_id", (q) => q.eq("sandboxId", args.sandboxId))
-      .unique(),
+  handler: (ctx, args) => findBySandboxId(ctx, args.sandboxId),
 });
 
 export const listDueInternal = internalQuery({
@@ -97,10 +97,7 @@ export const recordSyncSuccessInternal = internalMutation({
   },
   returns: v.null(),
   handler: async (ctx, args) => {
-    const row = await ctx.db
-      .query("sandboxCosts")
-      .withIndex("by_sandbox_id", (q) => q.eq("sandboxId", args.sandboxId))
-      .unique();
+    const row = await findBySandboxId(ctx, args.sandboxId);
     if (!row || row.status === "finalized") return null;
     const now = Date.now();
     const totalPrice = args.totalPrice ?? row.latestTotalPrice ?? 0;
@@ -134,10 +131,7 @@ export const recordSyncFailureInternal = internalMutation({
   },
   returns: v.null(),
   handler: async (ctx, args) => {
-    const row = await ctx.db
-      .query("sandboxCosts")
-      .withIndex("by_sandbox_id", (q) => q.eq("sandboxId", args.sandboxId))
-      .unique();
+    const row = await findBySandboxId(ctx, args.sandboxId);
     if (!row || row.status === "finalized" || (args.finalize && row.status !== "pending_finalization")) return null;
     const now = Date.now();
     const attempts = args.finalize ? row.finalizationAttempts + 1 : row.finalizationAttempts;
@@ -168,10 +162,7 @@ export const markPendingFinalizationInternal = internalMutation({
   },
   returns: v.null(),
   handler: async (ctx, args) => {
-    const row = await ctx.db
-      .query("sandboxCosts")
-      .withIndex("by_sandbox_id", (q) => q.eq("sandboxId", args.sandboxId))
-      .unique();
+    const row = await findBySandboxId(ctx, args.sandboxId);
     const now = Date.now();
     if (!row) {
       await ctx.db.insert("sandboxCosts", {

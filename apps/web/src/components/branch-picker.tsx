@@ -9,11 +9,9 @@ import {
 import { Popover, PopoverContent, PopoverTrigger } from "@autopr/ui/components/popover";
 import { cn } from "@autopr/ui/lib/utils";
 import { ChevronDown, ChevronsUpDown, GitBranch, GitPullRequest, Lock } from "lucide-react";
-import { useMemo, useState, type ReactNode } from "react";
+import { useMemo, useState } from "react";
 
 import type { GithubOAuthBranch } from "#/lib/github-api";
-
-export type BranchOption = GithubOAuthBranch & { localOnly?: boolean };
 
 const GHOST_LAYOUT = {
   chevron: ChevronDown,
@@ -46,11 +44,10 @@ export function BranchPicker({
   emptyLabel,
   variant = "field",
   branchesDisabled = false,
-  status,
   onBranchChange,
   onOpenPullRequest,
 }: {
-  branches: readonly BranchOption[];
+  branches: readonly GithubOAuthBranch[];
   selectedBranch: string;
   defaultBranch?: string;
   isLoading: boolean;
@@ -58,7 +55,6 @@ export function BranchPicker({
   emptyLabel: string;
   variant?: "field" | "ghost";
   branchesDisabled?: boolean;
-  status?: ReactNode;
   onBranchChange: (value: string) => void;
   onOpenPullRequest?: () => void;
 }) {
@@ -86,7 +82,6 @@ export function BranchPicker({
           {isLoading ? "Loading branches…" : selectedBranch || emptyLabel}
         </span>
         {layout.badge && !isLoading && selectedBranch && selectedBranch === defaultBranch ? <DefaultBadge /> : null}
-        {status}
         <TriggerChevron className="size-3.5 shrink-0 opacity-60" aria-hidden="true" />
       </PopoverTrigger>
       <PopoverContent
@@ -117,7 +112,6 @@ export function BranchPicker({
                   <GitBranch className="size-3.5 text-muted-foreground" aria-hidden="true" />
                   <span className="min-w-0 flex-1 truncate font-mono text-[13px]">{branch.name}</span>
                   {branch.name === defaultBranch ? <DefaultBadge /> : null}
-                  {branch.localOnly ? <Badge>checked out</Badge> : null}
                   {branch.protected ? (
                     <Lock className="size-3.5 text-muted-foreground" aria-label="Protected" />
                   ) : null}
@@ -150,14 +144,10 @@ export function BranchPicker({
   );
 }
 
-function Badge({ children }: { children: ReactNode }) {
+function DefaultBadge() {
   return (
     <span className="shrink-0 rounded-sm border border-border px-1.5 py-0.5 text-[10px] font-medium leading-none text-muted-foreground">
-      {children}
+      default
     </span>
   );
-}
-
-function DefaultBadge() {
-  return <Badge>default</Badge>;
 }

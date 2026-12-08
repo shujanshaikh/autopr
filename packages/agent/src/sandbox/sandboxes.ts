@@ -17,7 +17,6 @@ import {
   sandboxStatus,
   saveBoatSnapshot,
   startBoatSandbox,
-  stopBoatSandbox,
 } from "./boat";
 import { SandboxError, SandboxRuntimeNotStartedError } from "./errors";
 import type {
@@ -44,7 +43,6 @@ export class Sandboxes extends Context.Service<Sandboxes, {
   snapshot(sandboxId: string, name: string): Effect.Effect<string, SandboxError>;
   deleteSnapshot(name: string): Effect.Effect<void, SandboxError>;
   start(sandboxId: string): Effect.Effect<SandboxHandle, SandboxError>;
-  stop(sandboxId: string): Effect.Effect<void, SandboxError>;
   status(sandboxId: string): Effect.Effect<SandboxStatus, SandboxError>;
   inspect(sandboxId: string): Effect.Effect<SandboxHandle, SandboxError>;
   delete(sandboxId: string): Effect.Effect<void, SandboxError>;
@@ -118,10 +116,6 @@ export class Sandboxes extends Context.Service<Sandboxes, {
           Effect.withSpan("Sandboxes.deleteSnapshot"),
         ),
       start: (sandboxId) => start(sandboxId).pipe(Effect.withSpan("Sandboxes.start")),
-      stop: (sandboxId) => withApi(stopBoatSandbox(sandboxId)).pipe(
-        Effect.ensuring(forget(sandboxId)),
-        Effect.withSpan("Sandboxes.stop"),
-      ),
       status: (sandboxId) => withApi(boatState(sandboxId)).pipe(Effect.map(sandboxStatus), Effect.withSpan("Sandboxes.status")),
       inspect: (sandboxId) => inspect(sandboxId).pipe(Effect.withSpan("Sandboxes.inspect")),
       delete: (sandboxId) => api.destroy(sandboxId).pipe(Effect.ensuring(forget(sandboxId)), Effect.withSpan("Sandboxes.delete")),

@@ -13,7 +13,7 @@ import { nanoid } from "nanoid";
 
 import { startThreadAgentTurn } from "#/lib/agent-turn-start-server";
 import { modelCatalog } from "#/lib/harness-catalog-server";
-import { ApiError, failureCause, loadThread, resolveThreadWorkspace, threadSandbox } from "#/lib/api-route-server";
+import { ApiError, loadThread, resolveThreadWorkspace, threadSandbox } from "#/lib/api-route-server";
 import { asOwner } from "#/lib/autopilot-server";
 import { crewReportText, crewTranscript, describeCrewThread, formatRoster, reportedTurn } from "#/lib/pilot-report";
 import { ConvexCallError, ConvexServer } from "#/lib/convex-server";
@@ -37,8 +37,7 @@ export interface PilotIdentity {
 
 const pilotRequest = () => new Request("https://autopr.invalid/pilot");
 
-function failureMessage(failure: unknown, fallback: string): string {
-  const error = failureCause(failure);
+function failureMessage(error: unknown, fallback: string): string {
   if (error instanceof ApiError || error instanceof WorkOSError) return error.message;
   const convexError = error instanceof ConvexCallError ? error.cause : error;
   if (convexError instanceof ConvexError && Predicate.hasProperty(convexError.data, "message") && Predicate.isString(convexError.data.message)) {
