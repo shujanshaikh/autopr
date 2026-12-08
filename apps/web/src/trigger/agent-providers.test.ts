@@ -31,6 +31,14 @@ vi.mock("#/lib/sandbox-github-signin-server", async () => {
   };
 });
 
+vi.mock("#/lib/model-price-server", async (importOriginal) => {
+  const { Effect } = await import("effect");
+  return {
+    ...await importOriginal<typeof import("#/lib/model-price-server")>(),
+    modelPrice: () => Effect.succeed({ input: 4, output: 20, cache_read: 0.2, cache_write: 5 }),
+  };
+});
+
 vi.mock("#/lib/harness-catalog-server", async () => {
   const { Effect } = await import("effect");
   const { parseModelCatalog } = await import("@autopr/backend/convex/lib/agentModels");
@@ -270,7 +278,7 @@ describe("a turn against each provider's API", () => {
     expect(((saved?.parts ?? []) as Array<{ type: string }>).map((part) => part.type)).toEqual([
       "step-start", "tool-read_file", "step-start", "tool-edit_file", "step-start", "tool-run", "step-start", "text",
     ]);
-    expect(saved?.metadata).toMatchObject({ usage: { inputTokens: 3_820, outputTokens: 102, cachedInputTokens: 940, cacheWriteTokens: 2_700 } });
+    expect(saved?.metadata).toMatchObject({ usage: { inputTokens: 3_820, outputTokens: 102, cachedInputTokens: 940, cacheWriteTokens: 2_700, cost: { total: expect.closeTo(0.016448, 8) } } });
     expect(run.convexCalls.at(-1)).toMatchObject({ name: "threads:markRunFinishedFromAgent", args: { outcome: "succeeded" } });
     expect(JSON.stringify(run.convexCalls)).not.toContain("sk-ant-test-key-0001");
     expect(JSON.stringify(run.sent)).not.toContain("sk-ant-test-key-0001");

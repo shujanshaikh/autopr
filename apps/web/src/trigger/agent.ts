@@ -5,6 +5,7 @@ import {
   addUsage,
   harnessSystemPrompt,
   machineTools,
+  meteredModel,
   pilotInstructions,
   prepareTurnMachine,
   replayChunks,
@@ -19,7 +20,7 @@ import { api } from "@autopr/backend/convex/_generated/api";
 import { MAX_RUN_RECOVERIES } from "@autopr/backend/convex/lib/agentRun";
 import type { RunOutcome } from "@autopr/backend/convex/lib/autopilot";
 import { MAX_CREW_THREADS } from "@autopr/backend/convex/lib/pilot";
-import { getAssistantRunUsage } from "@autopr/shared/assistant-message-metadata";
+import { getAssistantRunCost, getAssistantRunUsage } from "@autopr/shared/assistant-message-metadata";
 import { threadArtifactsDir } from "@autopr/shared/workspace-artifacts";
 import { idempotencyKeys, runs, task, tasks } from "@trigger.dev/sdk";
 import { toUIMessageStream, type ModelMessage, type ToolSet, type UIMessage, type UIMessageChunk } from "ai";
@@ -34,6 +35,7 @@ import { triggerAutopilotAfterRun } from "#/lib/autopilot-trigger";
 import { sanitizeStoppedAssistantParts, toUIMessage } from "#/lib/chat-messages";
 import { turnRunMetrics } from "#/lib/harness-metrics";
 import { harnessPromptText } from "#/lib/harness-prompt";
+import { modelPrice, stepCost } from "#/lib/model-price-server";
 import { pilotBaseNote } from "#/lib/pilot-server";
 import { triggerPilotWake } from "#/lib/pilot-trigger";
 import { formatPullRequestCiContext } from "#/lib/pull-request-ci";
@@ -293,7 +295,7 @@ const prepareTurn = Effect.fn("prepareAgentTurn")(function* (payload: AgentTaskP
     Effect.catch((error) => Effect.logWarning("Could not record that the sandbox is awake", error)),
   );
   const drive = yield* makeAgentTurnDrive(grantArgs(options));
-  const [machine, model, conversation, attachments] = yield* Effect.all([
+  const [machine, unmetered, conversation, attachments, price] = yield* Effect.all([
     prepareTurnMachine(session, resumed ? "resumed" : { threadId: options.threadId, label: prompt.text }, drive.load),
     userModel(options.userId, {
       provider: options.model.provider,
@@ -303,11 +305,19 @@ const prepareTurn = Effect.fn("prepareAgentTurn")(function* (payload: AgentTaskP
     }),
     loadConversation(options),
     writeAttachments(session, options, prompt.files, resumed),
+    modelPrice(options.model.provider, options.model.modelId),
   ], { concurrency: "unbounded" });
   yield* Effect.forkScoped(drive.recordSkills(machine.skills));
   const savingDrive = yield* Semaphore.make(1);
   const saveDrive = (machine.drive ? drive.save(machine.drive) : Effect.succeed(true)).pipe(savingDrive.withPermits(1));
   const helpers = storedHelpers(conversation.metadata);
+  const storedCost = getAssistantRunCost(conversation.metadata)?.total;
+  const spent = { cost: storedCost ?? (price ? 0 : undefined) };
+  const model = price
+    ? meteredModel(unmetered, (usage) => {
+        spent.cost = (spent.cost ?? 0) + stepCost(price, usage);
+      })
+    : unmetered;
   const tools: ToolSet = {
     ...machineTools(session, "write", model),
     ...(yield* turnTools({
@@ -365,7 +375,7 @@ const prepareTurn = Effect.fn("prepareAgentTurn")(function* (payload: AgentTaskP
       ? pilotInstructions({ role: options.pilot.role, name: options.pilot.name, threadId: options.threadId, maxCrewThreads: MAX_CREW_THREADS })
       : undefined,
   });
-  return { model, tools, messages, instructions, saveDrive, helpers, partial: conversation.partial, storedUsage: getAssistantRunUsage(conversation.metadata) };
+  return { model, tools, messages, instructions, saveDrive, helpers, spent, partial: conversation.partial, storedUsage: getAssistantRunUsage(conversation.metadata) };
 });
 
 type PreparedTurn = Effect.Success<ReturnType<typeof prepareTurn>>;
@@ -380,6 +390,7 @@ function tokenTotals(prepared: PreparedTurn, usage: LoopUsage) {
     totalTokens: inputTokens + outputTokens,
     cachedInputTokens: (stored?.cachedInputTokens ?? 0) + usage.cachedInputTokens,
     cacheWriteTokens: (stored?.cacheWriteTokens ?? 0) + usage.cacheWriteTokens,
+    ...(prepared.spent.cost === undefined ? {} : { cost: { total: prepared.spent.cost } }),
   };
 }
 
@@ -407,9 +418,9 @@ const runTurn = Effect.fn("runAgentTurn")(function* (options: AgentTaskOptions, 
   const save = (parts: UIMessage["parts"], metadata: unknown, extra: { metrics?: ReturnType<typeof turnRunMetrics> } = {}) =>
     convex.action(api.messages.patchAssistantFromAgent, { ...grantArgs(options), parts, metadata, ...extra }).pipe(Effect.uninterruptible);
 
-  let saved = -1;
+  let saved: string | undefined;
   const saveProgress = Effect.suspend(() => {
-    const current = recorder.version;
+    const current = `${recorder.version}:${prepared.spent.cost ?? 0}`;
     if (current === saved) return Effect.void;
     return save(recorder.parts, interim()).pipe(Effect.tap(() => Effect.sync(() => {
       saved = current;

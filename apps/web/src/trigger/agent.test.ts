@@ -30,6 +30,14 @@ vi.mock("#/lib/agent-model-server", async () => {
     },
   };
 });
+vi.mock("@tanstack/react-start/server-only", () => ({}));
+vi.mock("#/lib/model-price-server", async (importOriginal) => {
+  const { Effect } = await import("effect");
+  return {
+    ...await importOriginal<typeof import("#/lib/model-price-server")>(),
+    modelPrice: () => Effect.succeed({ input: 10, output: 50, cache_read: 1 }),
+  };
+});
 vi.mock("#/lib/sandbox-github-signin-server", async () => {
   const { Effect } = await import("effect");
   return {
@@ -338,7 +346,7 @@ describe("streamAgentTurn", () => {
       { type: "tool-run", toolCallId: "call-2", state: "input-available", input: { command: "pnpm test" } },
     ];
     const rows = [...earlier.slice(0, 3), stored("message-1", "assistant", saved, {
-      usage: { inputTokens: 200, outputTokens: 40 },
+      usage: { inputTokens: 200, outputTokens: 40, cost: { total: 0.5 } },
       helpers: { usage: { modelCalls: 4, inputTokens: 900, outputTokens: 70, cachedInputTokens: 0, cacheWriteTokens: 0, contextTokens: 0 }, durationMs: 12_000 },
     })];
     const services = turnServices(session, rows, { "threads:handOverRunFromAgent": true });
@@ -364,7 +372,7 @@ describe("streamAgentTurn", () => {
       ["step-start", undefined],
       ["text", "done"],
     ]);
-    expect(final?.metadata).toMatchObject({ usage: { inputTokens: 300, outputTokens: 60 } });
+    expect(final?.metadata).toMatchObject({ usage: { inputTokens: 300, outputTokens: 60, cost: { total: expect.closeTo(0.50164, 8) } } });
     expect(final?.metrics).toEqual([
       expect.objectContaining({ role: "builder", modelCalls: 3 }),
       expect.objectContaining({ role: "subAgent", modelCalls: 4, inputTokens: 900, outputTokens: 70, durationMs: 12_000 }),
@@ -387,7 +395,7 @@ describe("streamAgentTurn", () => {
     const names = services.convexNames();
     expect(names.at(-1)).toBe("threads:markRunFinishedFromAgent");
     expect(names.lastIndexOf("messages:patchAssistantFromAgent")).toBe(names.length - 2);
-    expect(services.saves().at(-1)?.metadata).toMatchObject({ usage: { inputTokens: 100 }, run: { startedAt: 1_000, durationSeconds: expect.any(Number) } });
+    expect(services.saves().at(-1)?.metadata).toMatchObject({ usage: { inputTokens: 100, cost: { total: expect.closeTo(0.00164, 8) } }, run: { startedAt: 1_000, durationSeconds: expect.any(Number) } });
     expect(services.convexCalls.at(-1)?.args).toMatchObject({ outcome: "cancelled" });
   }));
 

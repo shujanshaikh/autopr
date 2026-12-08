@@ -1,8 +1,8 @@
-import type { ModelMessage } from "ai";
+import { jsonSchema, tool, type ModelMessage } from "ai";
 import { describe, expect, it } from "vite-plus/test";
 
 import { memorySession, promptText, scriptedModel } from "../test/model";
-import { pruneToolTraffic, runHelperLoop, streamHarnessTurn } from "./loop";
+import { meteredModel, pruneToolTraffic, runHelperLoop, streamHarnessTurn } from "./loop";
 import { machineTools } from "./tools";
 
 const machine = () => memorySession({
@@ -39,6 +39,31 @@ describe("streamHarnessTurn", () => {
     expect(promptText(model, 1)).toContain("notes.txt");
     expect(promptText(model, 2)).toContain("done");
     expect(turn.usage).toMatchObject({ modelCalls: 3, inputTokens: 300, outputTokens: 60, cachedInputTokens: 120, contextTokens: 120 });
+  });
+
+  it("meters a model call as soon as it replies, while its tool still runs", async () => {
+    const metered: Array<number | undefined> = [];
+    const meteredWhenToolRan: number[] = [];
+    const base = { model: scriptedModel({ tool: "slow", id: "call-1", input: {} }, { text: "Done." }) };
+    const turn = streamHarnessTurn({
+      model: meteredModel(base, ({ inputTokens }) => void metered.push(inputTokens)),
+      instructions: "",
+      messages: ask("Go"),
+      tools: {
+        slow: tool({
+          inputSchema: jsonSchema<object>({ type: "object" }),
+          execute: async () => {
+            await new Promise((resolve) => setTimeout(resolve, 50));
+            meteredWhenToolRan.push(metered.length);
+            return "ok";
+          },
+        }),
+      },
+    });
+    await drain(turn.stream);
+
+    expect(meteredWhenToolRan).toEqual([1]);
+    expect(metered).toEqual([100, 100]);
   });
 
   it("stops at a step boundary when its time is up, so a new worker can continue", async () => {
