@@ -50,19 +50,19 @@ body:has(.lp) {
 
 .lp-wordmark {
   display: inline-flex;
+  flex: none;
   align-items: center;
   gap: 0.6rem;
-  font-family: var(--lp-display);
-  font-size: 1.05rem;
-  font-weight: 700;
-  letter-spacing: -0.01em;
 }
 
-.lp-wordmark img {
+.lp-wordmark-icon {
   width: 32px;
   height: 32px;
-  border-radius: 8px;
-  box-shadow: 0 0 0 1px var(--lp-line);
+}
+
+.lp-wordmark-text {
+  width: auto;
+  height: 24px;
 }
 
 .lp-header {
