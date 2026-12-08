@@ -98,9 +98,9 @@ function HarnessKeyRow({ provider, keys, loading }: { provider: AgentProvider; k
           className="min-w-0 flex-1 font-mono text-sm"
         />
         <div className="flex gap-2">
-          <Button type="submit" disabled={busy || !value.trim()}>{saved ? "Replace" : "Save"}</Button>
+          <Button type="submit" className="h-9 px-4" disabled={busy || !value.trim()}>{saved ? "Replace" : "Save"}</Button>
           {saved ? (
-            <Button type="button" variant="outline" disabled={busy} onClick={() => void send("DELETE", { name: provider })}>
+            <Button type="button" variant="outline" className="h-9 px-4" disabled={busy} onClick={() => void send("DELETE", { name: provider })}>
               Remove
             </Button>
           ) : null}
