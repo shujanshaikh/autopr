@@ -1099,7 +1099,11 @@ async function applyRunIssue(
     return null;
   }
 
-  await endRun(ctx, thread, { agentRunIssue: boundedRunIssue(issue), workflowIssue: undefined, lastFinishedRunId: issue.runId });
+  await endRun(ctx, thread, {
+    agentRunIssue: boundedRunIssue(issue),
+    workflowIssue: undefined,
+    ...(neverLaunched ? {} : { lastFinishedRunId: issue.runId }),
+  });
   return autopilotFollowUp(thread, { runId: issue.runId, outcome: "failed", canPublish: false });
 }
 

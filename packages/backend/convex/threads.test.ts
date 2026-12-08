@@ -273,23 +273,21 @@ describe("a run that reports after a newer run ended", () => {
     ["its worker failing it", (ctx, tokenHash) => handlerOf(recordAgentRunIssueFromAgentInternal)(ctx, { ...agent, tokenHash, issue })],
   ];
 
-  it.each(late)("changes nothing: %s", async (_, report) => {
+  it.each(late.flatMap(([name, report]) => [
+    { name, report, when: "while the thread is idle", runReservation: undefined },
+    { name, report, when: "while the next turn is starting", runReservation: { assistantMessageId: "assistant-3", expiresAt: Date.now() + 60_000 } },
+  ]))("changes nothing: $name $when", async ({ report, runReservation }) => {
     const { ctx, tokenHash, thread } = await context({ pilotThreadId: "pilot-1" });
     for (const [runId, assistantMessageId] of [["run-old", "assistant-1"], ["run-new", "assistant-2"]] as const) {
       await handlerOf(markRunStarted)(ctx, { threadId: "thread-1", runId, assistantMessageId });
       await markFinished(ctx, { threadId: "thread-1", runId });
     }
-    await ctx.db.patch(thread()._id, { crewReportAt: undefined });
+    await ctx.db.patch(thread()._id, { crewReportAt: undefined, runReservation });
     const before = structuredClone(thread());
     expect(before).toMatchObject({ lastFinishedRunId: "run-new" });
 
     expect(await report(ctx, tokenHash)).toBeNull();
     expect(thread()).toEqual(before);
-
-    await ctx.db.patch(thread()._id, { runReservation: { assistantMessageId: "assistant-3", expiresAt: Date.now() + 60_000 } });
-    const reserved = structuredClone(thread());
-    expect(await Promise.resolve(report(ctx, tokenHash)).catch(() => null)).toBeNull();
-    expect(thread()).toEqual(reserved);
   });
 
   it("is told apart from a run that failed before its start was recorded", async () => {
@@ -303,7 +301,7 @@ describe("a run that reports after a newer run ended", () => {
   it("is told apart from a turn that could not launch a run", async () => {
     const { ctx, thread } = await context({ lastFinishedRunId: "run-new" });
     await handlerOf(recordAgentRunIssue)(ctx, { threadId: "thread-1", issue: { ...issue, runId: "pilot-wake-1" }, neverLaunched: true });
-    expect(thread()).toMatchObject({ agentRunIssue: { runId: "pilot-wake-1" } });
+    expect(thread()).toMatchObject({ agentRunIssue: { runId: "pilot-wake-1" }, lastFinishedRunId: "run-new" });
   });
 });
 
