@@ -1,3 +1,4 @@
+import { activeRun, queuedRun } from "@autopr/shared/thread-run";
 import { v, type Infer } from "convex/values";
 
 import type { Doc } from "../_generated/dataModel";
@@ -18,6 +19,13 @@ export const runIssueValidator = v.object({
 });
 
 export type RunIssue = Infer<typeof runIssueValidator>;
+
+export const threadRunValidator = v.union(
+  v.object({ status: v.literal("queued"), assistantMessageId: v.string(), expiresAt: v.number() }),
+  v.object({ status: v.literal("running"), runId: v.string(), assistantMessageId: v.string(), stopped: v.optional(v.boolean()) }),
+);
+
+export const lastRunValidator = v.object({ runId: v.string(), issue: v.optional(runIssueValidator) });
 
 export const MAX_RUN_RECOVERIES = 3;
 
@@ -44,19 +52,19 @@ export async function markThreadSandboxStarted(ctx: MutationCtx, sourceThread: D
 export async function endRun(
   ctx: MutationCtx,
   thread: Doc<"threads">,
+  finished: { runId?: string; issue?: RunIssue; assistantMessageId?: string },
   patch: Partial<Doc<"threads">> = {},
 ) {
   const now = Date.now();
-  const ended = !thread.parentThreadId && Boolean(thread.currentRunId || thread.isLive);
+  const { lastRun } = thread;
+  const { runId } = finished;
+  const queued = queuedRun(thread);
+  const ended = !thread.parentThreadId && Boolean(activeRun(thread));
   await ctx.db.patch(thread._id, {
-    currentRunId: undefined,
-    currentRunTransport: undefined,
-    activeTurn: undefined,
-    isLive: false,
+    run: queued?.assistantMessageId === finished.assistantMessageId ? undefined : queued,
+    ...(runId ? { lastRun: { runId, issue: finished.issue ?? lastRun?.issue } } : {}),
     ...(ended ? { unreadAt: now } : {}),
-    ...(thread.pilotThreadId && (ended || (patch.lastFinishedRunId && patch.lastFinishedRunId !== thread.lastFinishedRunId))
-      ? { crewReportAt: now }
-      : {}),
+    ...(thread.pilotThreadId && (ended || (runId && runId !== lastRun?.runId)) ? { crewReportAt: now } : {}),
     gitStatusInvalidatedAt: now,
     gitStatusInvalidationReason: "agent_changes",
     updatedAt: now,

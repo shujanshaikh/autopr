@@ -1,3 +1,4 @@
+import { activeRun, type ThreadRun } from "@autopr/shared/thread-run";
 import "@tanstack/react-start/server-only";
 
 import { createUIMessageStreamResponse, type UIMessageChunk } from "ai";
@@ -19,11 +20,11 @@ const REALTIME_REQUEST_TIMEOUT_SECONDS = 55;
 const TRIGGER_RUN_VISIBILITY_GRACE_MS = 30_000;
 
 export function isTriggerRunVisibilityPending(
-  thread: { currentRunId?: string; updatedAt: number },
+  thread: { run?: ThreadRun; updatedAt: number },
   runId: string,
   now: number,
 ) {
-  return thread.currentRunId === runId && now - thread.updatedAt < TRIGGER_RUN_VISIBILITY_GRACE_MS;
+  return activeRun(thread)?.runId === runId && now - thread.updatedAt < TRIGGER_RUN_VISIBILITY_GRACE_MS;
 }
 
 export const ensureTerminalRunFinishes = <E, R, E2, R2>(
@@ -52,7 +53,7 @@ export const ensureTerminalRunFinishes = <E, R, E2, R2>(
 const finishedUIMessageStream = () => createUIMessageStreamResponse({ stream: Stream.toReadableStream(Stream.make({ type: "finish" })) });
 const emptyUIMessageStream = () => createUIMessageStreamResponse({ stream: Stream.toReadableStream(Stream.empty) });
 
-type StreamThread = { projectId: string; threadId: string; currentRunId?: string; updatedAt: number };
+type StreamThread = { projectId: string; threadId: string; run?: ThreadRun; updatedAt: number };
 
 const unreadableRunResponse = Effect.fnUntraced(function* (thread: StreamThread, runId: string, lookup: TriggerAgentRunLookup) {
   if (

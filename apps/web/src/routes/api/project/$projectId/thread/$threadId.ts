@@ -60,16 +60,16 @@ const readThreadQuery = searchParams("gitStatus", "gitDiff", "branchDiff", "scop
 type ThreadQuery = Effect.Success<typeof readThreadQuery>;
 
 function storedPullRequest(thread: Doc<"threads">): GithubPullRequestSummary | undefined {
-  return thread.pullRequestNumber && thread.pullRequestUrl
-    ? {
-        number: thread.pullRequestNumber,
-        title: thread.githubPullRequestTitle ?? thread.title,
-        url: thread.pullRequestUrl,
-        state: thread.githubPullRequestState ?? "unknown",
-        draft: thread.githubPullRequestDraft ?? false,
-        ...(thread.githubPullRequestHeadSha ? { headSha: thread.githubPullRequestHeadSha } : {}),
-      }
-    : undefined;
+  if (!thread.pullRequest) return undefined;
+  const { number, url, imported } = thread.pullRequest;
+  return {
+    number,
+    title: imported?.title ?? thread.title,
+    url,
+    state: imported?.state ?? "unknown",
+    draft: imported?.draft ?? false,
+    ...(imported ? { headSha: imported.headSha } : {}),
+  };
 }
 
 const readThreadGit = Effect.fn("readThreadGit")(function* (params: ThreadParams, query: ThreadQuery) {
@@ -145,12 +145,12 @@ const readThreadGit = Effect.fn("readThreadGit")(function* (params: ThreadParams
           draft: existing.draft,
           ...(existing.headSha ? { headSha: existing.headSha } : {}),
         };
-      } else if (thread.pullRequestNumber) {
+      } else if (thread.pullRequest) {
         const detail = yield* github.pullRequestDetail(
           oauthToken,
           project.repoOwner,
           project.repoName,
-          thread.pullRequestNumber,
+          thread.pullRequest.number,
         ).pipe(Effect.orElseSucceed(() => undefined));
         if (detail) {
           discoveredPullRequest = {
@@ -270,7 +270,7 @@ const generateTitle = Effect.fn("generateThreadTitle")(function* (
     yield* threadGitLock(threadId, "rename_branch");
     const currentThread = yield* convex.query(api.threads.get, { threadId });
     const workspace = currentThread ? provisionalThreadWorkspace(currentThread) : null;
-    if (!currentThread || !workspace || currentThread.commitStatus !== undefined || currentThread.pullRequestNumber !== undefined) {
+    if (!currentThread || !workspace || currentThread.committedAt !== undefined || currentThread.pullRequest) {
       return currentThread?.featureBranch;
     }
 

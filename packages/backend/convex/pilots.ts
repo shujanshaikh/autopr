@@ -1,4 +1,5 @@
 import { DEFAULT_PILOT_FACE, PILOT_DIGEST_FILE } from "@autopr/shared/pilot";
+import { activeRun, isThreadBusy } from "@autopr/shared/thread-run";
 import { isThreadSettled } from "@autopr/shared/thread-settled";
 import { ConvexError, v } from "convex/values";
 
@@ -83,7 +84,7 @@ export const setArchived = mutation({
   args: { threadId: v.string(), archived: v.boolean() },
   handler: async (ctx, args) => {
     const pilot = await requirePilot(ctx, args.threadId, await requireUserId(ctx));
-    if (args.archived && pilot.isLive) {
+    if (args.archived && activeRun(pilot)) {
       throw new ConvexError({ code: "THREAD_IS_RUNNING", message: "A working Pilot cannot be archived." });
     }
     const now = Date.now();
@@ -109,7 +110,7 @@ export const addToCrew = mutation({
     }
     if (thread.pilotThreadId === pilot.threadId) return null;
     const now = Date.now();
-    if (thread.isLive || thread.currentRunId || (thread.runReservation && thread.runReservation.expiresAt > now)) {
+    if (isThreadBusy(thread, now)) {
       throw new ConvexError({
         code: "THREAD_IS_RUNNING",
         message: "Wait for the thread to finish its turn before adding it to a crew.",

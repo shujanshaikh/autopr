@@ -1,3 +1,4 @@
+import { activeRun } from "@autopr/shared/thread-run";
 import { api } from "@autopr/backend/convex/_generated/api";
 import { autopilotStatus } from "@autopr/backend/convex/lib/autopilot";
 import { MAX_PILOT_AUTOMATIC_TURNS } from "@autopr/backend/convex/lib/pilot";
@@ -136,7 +137,7 @@ const crewStatusLabels = {
   idle: "Idle",
 } as const;
 
-type CrewPullRequest = { number: number; url: string; state: WorkspaceThread["githubPullRequestState"] };
+type CrewPullRequest = { number: number; url: string; state: NonNullable<NonNullable<WorkspaceThread["pullRequest"]>["imported"]>["state"] | undefined };
 type CrewObservedStatus = ReturnType<typeof autopilotStatus>;
 type CrewPullRequestSignal = ReturnType<typeof sidebarPullRequestSignal>;
 
@@ -187,8 +188,8 @@ function CrewPullRequestLink({
 function CrewRow({ thread, onRemove }: { thread: WorkspaceThread; onRemove: () => void }) {
   const archived = isThreadSettled(thread);
   const activity = sidebarThreadActivity(thread);
-  const pullRequest = thread.pullRequestNumber && thread.pullRequestUrl
-    ? { number: thread.pullRequestNumber, url: thread.pullRequestUrl, state: thread.githubPullRequestState }
+  const pullRequest = thread.pullRequest
+    ? { number: thread.pullRequest.number, url: thread.pullRequest.url, state: thread.pullRequest.imported?.state }
     : undefined;
   const signal = activity === "working" ? undefined : sidebarPullRequestSignal(thread);
   const observed = thread.autopilot?.enabled ? autopilotStatus(thread.autopilot) : undefined;
@@ -303,7 +304,7 @@ export function PilotOverview({
   const needsYouTotal = Math.max(needsYou.length, pilot.pilot?.needsYou ?? 0);
   const state = pilot.pilot;
   const paused = (state?.automaticTurns ?? 0) >= MAX_PILOT_AUTOMATIC_TURNS;
-  const working = crew.filter((thread) => thread.isLive).length;
+  const working = crew.filter((thread) => activeRun(thread)).length;
   const { crewText, workingText } = crewSummary(crew.length, working);
 
   return (

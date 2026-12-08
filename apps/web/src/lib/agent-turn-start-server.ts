@@ -1,3 +1,4 @@
+import { activeRun } from "@autopr/shared/thread-run";
 import "@tanstack/react-start/server-only";
 
 import { api } from "@autopr/backend/convex/_generated/api";
@@ -120,8 +121,8 @@ export const startThreadAgentTurn = Effect.fn("startThreadAgentTurn")(function* 
 
   const { project, thread } = yield* loadThread(params);
 
-  if (thread.currentRunId) {
-    const currentRunId = thread.currentRunId;
+  const currentRunId = activeRun(thread)?.runId;
+  if (currentRunId) {
     const lookup = yield* lookupTriggerAgentRun(currentRunId, params);
     if (lookup.status === "found" && !lookup.run.isCompleted) {
       const metadata = Schema.decodeUnknownOption(RunMetadata)(lookup.run.metadata ?? {});

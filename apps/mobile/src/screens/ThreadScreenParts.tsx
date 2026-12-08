@@ -39,7 +39,7 @@ export function ThreadErrorBanner({
   thread: Thread;
   gitError: ReturnType<typeof useThreadGitStatus>["error"];
 }) {
-  if (!(hydrationError || sendError || thread.agentRunIssue?.message || thread.workflowIssue?.message || gitError)) {
+  if (!(hydrationError || sendError || thread.lastRun?.issue?.message || gitError)) {
     return null;
   }
   return (
@@ -47,8 +47,7 @@ export function ThreadErrorBanner({
       <ErrorNotice message={
         hydrationError
           ?? sendError
-          ?? thread.agentRunIssue?.message
-          ?? thread.workflowIssue?.message
+          ?? thread.lastRun?.issue?.message
           ?? gitError?.message
           ?? "Something went wrong."
       } />

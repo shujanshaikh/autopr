@@ -81,7 +81,7 @@ const openCrewPullRequest = Effect.fn("pilot.openCrewPullRequest")(function* (
   yield* keepSandboxAwake(machine.sandbox);
   const repo = yield* openSandboxRepo({ ...sandbox, path: workspace.worktreePath });
   const dirty = Boolean((yield* repo.git("status --porcelain")).output.trim());
-  const hasPullRequest = thread.pullRequestNumber !== undefined;
+  const hasPullRequest = thread.pullRequest !== undefined;
   const response = yield* runThreadGitWorkflow({
     request: pilotRequest(),
     project,
@@ -107,8 +107,8 @@ const openCrewPullRequest = Effect.fn("pilot.openCrewPullRequest")(function* (
   }
   const latest = yield* convex.query(api.threads.get, { threadId: thread.threadId });
   const status = field("status");
-  return latest?.pullRequestUrl
-    ? `Pull request #${latest.pullRequestNumber} for "${thread.title}" is ${hasPullRequest ? "updated" : "open"}: ${latest.pullRequestUrl}`
+  return latest?.pullRequest
+    ? `Pull request #${latest.pullRequest.number} for "${thread.title}" is ${hasPullRequest ? "updated" : "open"}: ${latest.pullRequest.url}`
     : `Pushed "${thread.title}". The Git operation status is ${Predicate.isString(status) ? status : "unknown"}.`;
 }, Effect.scoped);
 

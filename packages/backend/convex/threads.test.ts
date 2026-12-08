@@ -32,7 +32,7 @@ async function context(threadState: Record<string, unknown> = {}) {
     projects: [{ projectId: "project-1", authorId: "owner", repoName: "app", defaultBranch: "main", sandboxRuntimeStatus: "stopped" }],
     threads: [{
       threadId: "thread-1", projectId: "project-1", authorId: "owner",
-      workspaceMode: "worktree", sandboxId: "thread-machine-1", sandboxRuntimeStatus: "stopped",
+      sandboxId: "thread-machine-1", sandboxRuntimeStatus: "stopped",
       ...threadState,
     }],
     messages: [{
@@ -47,15 +47,13 @@ async function context(threadState: Record<string, unknown> = {}) {
 describe("persisted sandbox runtime status around agent runs", () => {
   it("consumes the turn reservation and records activity when the worker starts first on a thread machine", async () => {
     const { ctx, tokenHash, thread } = await context({
-      workspaceMode: "worktree",
       sandboxId: "thread-machine-1",
-      runReservation: { assistantMessageId: "assistant-1", expiresAt: Date.now() + 60_000 },
+      run: { status: "queued", assistantMessageId: "assistant-1", expiresAt: Date.now() + 60_000 },
     });
     await handlerOf(markTaskTurnStartedInternal)(ctx, {
       threadId: "thread-1", assistantMessageId: "assistant-1", tokenHash, runId: "run-1", sandboxId: "thread-machine-1",
     });
-    expect(thread()).toMatchObject({ currentRunId: "run-1", isLive: true, sandboxLastActiveAt: expect.any(Number) });
-    expect(thread().runReservation).toBeUndefined();
+    expect(thread()).toMatchObject({ run: { status: "running", runId: "run-1", assistantMessageId: "assistant-1" }, sandboxLastActiveAt: expect.any(Number) });
   });
 
   it("marks the thread machine started once the worker has opened it, never the project", async () => {
@@ -94,7 +92,7 @@ describe("side threads", () => {
       projects: [{ projectId: "project-1", authorId: "owner" }],
       threads: [{
         threadId: "parent", projectId: "project-1", authorId: "owner", title: "Main",
-        workspaceMode: "worktree", sandboxId: "parent-machine", featureBranch: "feature",
+        sandboxId: "parent-machine", featureBranch: "feature",
         agentProvider: "openai", agentModel: "gpt-5",
       }],
     });
@@ -108,7 +106,6 @@ describe("side threads", () => {
     const first = await createSide(ctx, "parent");
     expect(thread(first)).toMatchObject({ parentThreadId: "parent", agentProvider: "openai", agentModel: "gpt-5" });
     expect(thread(first)?.sandboxId).toBeUndefined();
-    expect(thread(first)?.workspaceMode).toBeUndefined();
     expect(await createSide(ctx, "parent")).toBe(first);
 
     await ctx.db.insert("messages", { messageId: "m1", threadId: first, projectId: "project-1", authorId: "owner", role: "user" });
@@ -129,7 +126,7 @@ describe("side threads", () => {
     await handlerOf(markTaskTurnStartedInternal)(ctx, {
       threadId: sideThreadId, assistantMessageId: "assistant-1", tokenHash, runId: "run-1", sandboxId: "parent-machine",
     });
-    expect(thread(sideThreadId)).toMatchObject({ currentRunId: "run-1", isLive: true });
+    expect(thread(sideThreadId)).toMatchObject({ run: { status: "running", runId: "run-1", assistantMessageId: "assistant-1" } });
 
     await markFinished(ctx, { threadId: sideThreadId, runId: "run-1" });
     expect(thread("parent")).toMatchObject({ gitStatusInvalidationReason: "agent_changes" });
@@ -140,17 +137,17 @@ describe("side threads", () => {
     const { ctx, thread } = await sideContext();
     const sideThreadId = await createSide(ctx, "parent");
     const parent = thread("parent")!;
-    await ctx.db.patch(parent._id, { gitMutationId: "git-1", gitMutationStartedAt: Date.now() });
+    await ctx.db.patch(parent._id, { gitLease: { operationId: "git-1", action: "commit", startedAt: Date.now() } });
     await expect(handlerOf(createTurn)(ctx, {
       projectId: "project-1", threadId: sideThreadId, userMessage: { messageId: "u1", parts: [] }, assistantMessageId: "a1",
     })).rejects.toMatchObject({ data: { code: "GIT_OPERATION_ACTIVE" } });
 
-    await ctx.db.patch(parent._id, { gitMutationId: undefined, gitMutationStartedAt: undefined });
-    await ctx.db.patch(thread(sideThreadId)!._id, { isLive: true });
+    await ctx.db.patch(parent._id, { gitLease: undefined });
+    await ctx.db.patch(thread(sideThreadId)!._id, { run: { status: "running", runId: "run-1", assistantMessageId: "assistant-1" } });
     expect(await handlerOf(claimThreadMachineDeletionInternal)(ctx, {
       threadId: "parent", sandboxId: "parent-machine", attemptId: "delete-1",
     })).toBe(false);
-    await ctx.db.patch(thread(sideThreadId)!._id, { isLive: false });
+    await ctx.db.patch(thread(sideThreadId)!._id, { run: undefined });
     expect(await handlerOf(claimThreadMachineDeletionInternal)(ctx, {
       threadId: "parent", sandboxId: "parent-machine", attemptId: "delete-1",
     })).toBe(true);
@@ -179,9 +176,9 @@ describe("indexed API query paths", () => {
     const { db, rows } = fakeDb({
       projects: [{ projectId: "project-1", authorId: "owner", repoName: "app", defaultBranch: "main" }],
       threads: [
-        { threadId: "direct-pr", projectId: "project-1", authorId: "owner", pullRequestNumber: 42 },
+        { threadId: "direct-pr", projectId: "project-1", authorId: "owner", pullRequest: { number: 42 } },
         { threadId: "discovered-pr", projectId: "project-1", authorId: "owner", gitStatus: { pullRequest: { number: 42 } } },
-        { threadId: "other-pr", projectId: "project-1", authorId: "owner", pullRequestNumber: 99, gitStatus: { pullRequest: { number: 42 } } },
+        { threadId: "other-pr", projectId: "project-1", authorId: "owner", pullRequest: { number: 99 }, gitStatus: { pullRequest: { number: 42 } } },
       ],
     });
     const ctx = { db, auth: { getUserIdentity: async () => ({ subject: "owner" }) } };
@@ -220,42 +217,45 @@ describe("turns that outlive their worker", () => {
   it("records which message a run streams when the run starts", async () => {
     const { ctx, tokenHash, thread } = await context();
     await handlerOf(markTaskTurnStartedInternal)(ctx, { ...args, tokenHash, runId: "run-1", sandboxId: "thread-machine-1" });
-    expect(thread()).toMatchObject({ currentRunId: "run-1", isLive: true, activeTurn: { runId: "run-1", assistantMessageId: "assistant-1" } });
+    expect(thread().run).toEqual({ status: "running", runId: "run-1", assistantMessageId: "assistant-1" });
   });
 
   it("moves the run to the worker that takes over, and only from the run that owns the turn", async () => {
-    const { ctx, tokenHash, thread } = await context({
-      currentRunId: "run-1", isLive: true, activeTurn: { runId: "run-1", assistantMessageId: "assistant-1" },
-    });
+    const { ctx, tokenHash, thread } = await context({ run: { status: "running", runId: "run-1", assistantMessageId: "assistant-1" } });
     const handOver = handlerOf(handOverRunFromAgentInternal);
     expect(await handOver(ctx, { ...args, tokenHash, fromRunId: "run-other", toRunId: "run-2" })).toBe(false);
     expect(await handOver(ctx, { ...args, tokenHash, fromRunId: "run-1", toRunId: "run-2" })).toBe(true);
-    expect(thread()).toMatchObject({ currentRunId: "run-2", isLive: true, activeTurn: { runId: "run-2", assistantMessageId: "assistant-1" } });
+    expect(thread()).toMatchObject({ run: { status: "running", runId: "run-2", assistantMessageId: "assistant-1" } });
     expect(await handOver(ctx, { ...args, tokenHash, fromRunId: "run-1", toRunId: "run-2" })).toBe(true);
   });
 
   it("lets no worker take over a turn once the user stopped it, whichever run the stop named", async () => {
-    const { ctx, tokenHash, thread } = await context({
-      currentRunId: "run-2", isLive: true, activeTurn: { runId: "run-2", assistantMessageId: "assistant-1" },
-    });
+    const { ctx, tokenHash, thread } = await context({ run: { status: "running", runId: "run-2", assistantMessageId: "assistant-1" } });
     const stop = handlerOf(stopActiveTurn);
     expect(await stop(ctx, { threadId: "thread-1", runId: "run-9", assistantMessageId: "another-reply" })).toBeNull();
     expect(await stop(ctx, { threadId: "thread-1", runId: "run-1", assistantMessageId: "assistant-1" })).toBe("run-2");
     expect(await stop(ctx, { threadId: "thread-1", runId: "run-1", assistantMessageId: "assistant-1" })).toBe("run-2");
-    expect(thread().activeTurn).toEqual({ runId: "run-2", assistantMessageId: "assistant-1", stopped: true });
+    expect(thread().run).toEqual({ status: "running", runId: "run-2", assistantMessageId: "assistant-1", stopped: true });
     expect(await handlerOf(handOverRunFromAgentInternal)(ctx, { ...args, tokenHash, fromRunId: "run-2", toRunId: "run-3" })).toBe(false);
     expect(await handlerOf(recoverRun)(ctx, { threadId: "thread-1", fromRunId: "run-2", toRunId: "run-3" })).toBe(false);
-    expect(thread().currentRunId).toBe("run-2");
+    expect(thread().run).toMatchObject({ runId: "run-2" });
+  });
+
+  it("keeps the last failure on show until a new run starts", async () => {
+    const issue = { runId: "run-2", message: "Failed", occurredAt: 1 };
+    const { ctx, tokenHash, thread } = await context({ lastRun: { runId: "run-2", issue } });
+    await markFinished(ctx, { threadId: "thread-1", runId: "run-1" });
+    expect(thread().lastRun).toEqual({ runId: "run-2", issue });
+    await handlerOf(markTaskTurnStartedInternal)(ctx, { ...args, tokenHash, runId: "run-3", sandboxId: "thread-machine-1" });
+    expect(thread().lastRun).toEqual({ runId: "run-2" });
   });
 
   it("does not revive a run that already finished, and forgets the turn when it ends", async () => {
-    const { ctx, thread } = await context({
-      currentRunId: "run-1", isLive: true, activeTurn: { runId: "run-1", assistantMessageId: "assistant-1" },
-    });
+    const { ctx, thread } = await context({ run: { status: "running", runId: "run-1", assistantMessageId: "assistant-1" } });
     await markFinished(ctx, { threadId: "thread-1", runId: "run-1" });
-    expect(thread().activeTurn).toBeUndefined();
+    expect(thread().run).toBeUndefined();
     expect(await handlerOf(recoverRun)(ctx, { threadId: "thread-1", fromRunId: "run-1", toRunId: "run-2" })).toBe(false);
-    expect(thread().currentRunId).toBeUndefined();
+    expect(thread()).toMatchObject({ run: undefined, lastRun: { runId: "run-1" } });
   });
 });
 
@@ -274,17 +274,17 @@ describe("a run that reports after a newer run ended", () => {
   ];
 
   it.each(late.flatMap(([name, report]) => [
-    { name, report, when: "while the thread is idle", runReservation: undefined },
-    { name, report, when: "while the next turn is starting", runReservation: { assistantMessageId: "assistant-3", expiresAt: Date.now() + 60_000 } },
-  ]))("changes nothing: $name $when", async ({ report, runReservation }) => {
+    { name, report, when: "while the thread is idle", run: undefined },
+    { name, report, when: "while the next turn is starting", run: { status: "queued", assistantMessageId: "assistant-3", expiresAt: Date.now() + 60_000 } },
+  ]))("changes nothing: $name $when", async ({ report, run }) => {
     const { ctx, tokenHash, thread } = await context({ pilotThreadId: "pilot-1" });
     for (const [runId, assistantMessageId] of [["run-old", "assistant-1"], ["run-new", "assistant-2"]] as const) {
       await handlerOf(markRunStarted)(ctx, { threadId: "thread-1", runId, assistantMessageId });
       await markFinished(ctx, { threadId: "thread-1", runId });
     }
-    await ctx.db.patch(thread()._id, { crewReportAt: undefined, runReservation });
+    await ctx.db.patch(thread()._id, { crewReportAt: undefined, run });
     const before = structuredClone(thread());
-    expect(before).toMatchObject({ lastFinishedRunId: "run-new" });
+    expect(before).toMatchObject({ lastRun: { runId: "run-new" } });
 
     expect(await report(ctx, tokenHash)).toBeNull();
     expect(thread()).toEqual(before);
@@ -292,21 +292,21 @@ describe("a run that reports after a newer run ended", () => {
 
   it("is told apart from a run that failed before its start was recorded", async () => {
     const { ctx, thread } = await context({
-      lastFinishedRunId: "run-new", runReservation: { assistantMessageId: "assistant-3", expiresAt: Date.now() + 60_000 },
+      lastRun: { runId: "run-new" }, run: { status: "queued", assistantMessageId: "assistant-3", expiresAt: Date.now() + 60_000 },
     });
     await handlerOf(recordAgentRunIssue)(ctx, { threadId: "thread-1", issue: { ...issue, runId: "run-3" }, assistantMessageId: "assistant-3" });
-    expect(thread()).toMatchObject({ lastFinishedRunId: "run-3", agentRunIssue: { runId: "run-3" } });
+    expect(thread()).toMatchObject({ run: undefined, lastRun: { runId: "run-3", issue: { runId: "run-3" } } });
   });
 
   it("is told apart from a turn that could not launch a run", async () => {
-    const { ctx, thread } = await context({ lastFinishedRunId: "run-new" });
+    const { ctx, thread } = await context({ lastRun: { runId: "run-new" } });
     await handlerOf(recordAgentRunIssue)(ctx, { threadId: "thread-1", issue: { ...issue, runId: "pilot-wake-1" }, neverLaunched: true });
-    expect(thread()).toMatchObject({ agentRunIssue: { runId: "pilot-wake-1" }, lastFinishedRunId: "run-new" });
+    expect(thread()).toMatchObject({ lastRun: { runId: "run-new", issue: { runId: "pilot-wake-1" } } });
   });
 });
 
 describe("the history a running turn may read", () => {
-  const seed = async (side: Record<string, unknown> = { activeTurn: { runId: "run-1", assistantMessageId: "side-reply" } }) => {
+  const seed = async (side: Record<string, unknown> = { run: { status: "running", runId: "run-1", assistantMessageId: "side-reply" } }) => {
     const tokenHash = await hashAgentPersistenceToken("token");
     const thread = (threadId: string, extra: Record<string, unknown> = {}) =>
       ({ threadId, projectId: "project-1", authorId: "owner", title: threadId, ...extra });
@@ -359,6 +359,6 @@ describe("the history a running turn may read", () => {
   it("needs the grant of the turn the thread is running now", async () => {
     await expect((await seed()).read({}, "forged")).rejects.toThrow();
     expect(await (await seed({})).read()).toBeNull();
-    expect(await (await seed({ activeTurn: { runId: "run-2", assistantMessageId: "a-later-reply" } })).read()).toBeNull();
+    expect(await (await seed({ run: { status: "running", runId: "run-2", assistantMessageId: "a-later-reply" } })).read()).toBeNull();
   });
 });

@@ -1,3 +1,4 @@
+import { activeRun } from "@autopr/shared/thread-run";
 import { api } from "@autopr/backend/convex/_generated/api";
 import { Button } from "@autopr/ui/components/button";
 import {
@@ -166,9 +167,8 @@ function formatSnoozeWake(timestamp?: number) {
 
 function SidebarPullRequestLink({ thread, number }: { thread: WorkspaceThread; number: number }) {
   const { setOpenMobile } = useSidebar();
-  const state = thread.githubPullRequestState === "merged" || thread.githubPullRequestState === "closed"
-      ? thread.githubPullRequestState
-      : thread.githubPullRequestDraft ? "draft" : thread.githubPullRequestState ?? "unknown";
+  const imported = thread.pullRequest?.imported;
+  const state = imported?.state === "open" && imported.draft ? "draft" : imported?.state ?? "unknown";
   return (
     <Link
       to="/project/$projectId/pulls"
@@ -380,7 +380,7 @@ function ThreadActionsMenu({
         {crew ? null : (
           <ThreadSnoozeMenuItem
             snoozed={snoozed}
-            live={thread.isLive}
+            live={Boolean(activeRun(thread))}
             snoozePresets={snoozePresets}
             onWake={onWake}
             onSnooze={onSnooze}
@@ -401,7 +401,7 @@ function ThreadActionsMenu({
         </DropdownMenuItem>
         <ThreadPilotMenuItems
           crew={crew}
-          live={thread.isLive}
+          live={Boolean(activeRun(thread))}
           moveTargets={moveTargets}
           onPromote={onPromote}
           onMoveToPilot={onMoveToPilot}
@@ -663,7 +663,7 @@ function ThreadRow({
   onRemoveFromCrew,
 }: ThreadRowProps) {
   const renameCommittedRef = useRef(false);
-  const pullRequestLink = thread.pullRequestNumber ? <SidebarPullRequestLink thread={thread} number={thread.pullRequestNumber} /> : null;
+  const pullRequestLink = thread.pullRequest ? <SidebarPullRequestLink thread={thread} number={thread.pullRequest.number} /> : null;
   const pinned = Boolean(thread.pinnedAt);
   const unread = Boolean(thread.unreadAt);
   const sandboxDescription = project
@@ -1721,7 +1721,7 @@ export function WorkspaceSidebar({
                         active={pilot.threadId === activeThreadId}
                         expanded={!collapsedPilotIds.has(pilot.threadId)}
                         crewCount={visibleCrew.length}
-                        workingCount={visibleCrew.filter((thread) => thread.isLive).length}
+                        workingCount={visibleCrew.filter((thread) => activeRun(thread)).length}
                         isRenaming={renamingThreadId === pilot.threadId}
                         renamingTitle={renamingThreadId === pilot.threadId ? renamingTitle : ""}
                         onRenamingTitleChange={setRenamingTitle}

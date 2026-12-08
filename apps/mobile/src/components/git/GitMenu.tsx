@@ -187,7 +187,7 @@ function GitMenuBody({
             title={resolution.primaryLabel}
           />
 
-          {thread?.pullRequestNumber !== undefined ? (
+          {thread?.pullRequest ? (
             <MenuRow
               disabled={pending}
               icon={Bot}

@@ -1,4 +1,5 @@
 import { api } from "@autopr/backend/convex/_generated/api";
+import { activeRun } from "@autopr/shared/thread-run";
 import { useQuery } from "convex/react";
 
 import Loader from "#/components/loader";
@@ -15,7 +16,7 @@ export function SideThreadView({ projectId, threadId }: { projectId: string; thr
   const { initialMessages, lastReplyPersisted, messageLoadError } = useThreadMessages(
     threadId,
     true,
-    Boolean(thread && !thread.currentRunId),
+    Boolean(thread && !activeRun(thread)),
   );
 
   if (thread === null || project === null) {
@@ -33,7 +34,7 @@ export function SideThreadView({ projectId, threadId }: { projectId: string; thr
       variant="side"
       projectId={projectId}
       threadId={threadId}
-      currentRunId={thread.currentRunId}
+      currentRunId={activeRun(thread)?.runId}
       initialMessages={initialMessages}
       lastReplyPersisted={lastReplyPersisted}
       initialProvider={thread.agentProvider}

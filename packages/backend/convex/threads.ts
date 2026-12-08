@@ -1,3 +1,4 @@
+import { activeRun, isThreadBusy, queuedRun } from "@autopr/shared/thread-run";
 import { ConvexError, v, type Infer } from "convex/values";
 
 import { internal } from "./_generated/api";
@@ -43,6 +44,7 @@ import {
 import {
   githubPullRequestLocalBranch,
   isThreadCompatibleWithGithubPullRequest,
+  pullRequestStateValidator,
 } from "./lib/githubPullRequest";
 import {
   DEFAULT_PROJECT_SETTINGS,
@@ -114,7 +116,7 @@ export const createSideThread = mutation({
     }
 
     for (const sideThread of await listOwnedSideThreads(ctx, parent)) {
-      if (!sideThread.currentRunId && !await hasMessages(ctx, sideThread.threadId)) {
+      if (!activeRun(sideThread) && !await hasMessages(ctx, sideThread.threadId)) {
         return sideThread.threadId;
       }
     }
@@ -132,7 +134,6 @@ export const createSideThread = mutation({
       agentSettings: parent.agentSettings,
       createdAt: now,
       updatedAt: now,
-      isLive: false,
       parentThreadId: parent.threadId,
     });
 
@@ -162,7 +163,7 @@ const githubPullRequestInputValidator = v.object({
   number: v.number(),
   title: v.string(),
   author: v.string(),
-  state: v.union(v.literal("open"), v.literal("closed"), v.literal("merged")),
+  state: pullRequestStateValidator,
   draft: v.boolean(),
   htmlUrl: v.string(),
   head: v.object({
@@ -184,27 +185,23 @@ const githubPullRequestInputValidator = v.object({
   isFork: v.boolean(),
 });
 
-function githubPullRequestPatch(pullRequest: Infer<typeof githubPullRequestInputValidator>) {
+function importedPullRequest({ head, ...pullRequest }: Infer<typeof githubPullRequestInputValidator>): Doc<"threads">["pullRequest"] {
   return {
-    pullRequestStatus: "created" as const,
-    pullRequestUrl: pullRequest.htmlUrl,
-    pullRequestNumber: pullRequest.number,
-    pullRequestBranch: pullRequest.head.branch,
-    githubPullRequestTitle: pullRequest.title,
-    githubPullRequestAuthor: pullRequest.author,
-    githubPullRequestState: pullRequest.state,
-    githubPullRequestDraft: pullRequest.draft,
-    githubPullRequestHeadRepositoryId: pullRequest.head.repositoryId,
-    githubPullRequestHeadRepository: pullRequest.head.repositoryFullName,
-    githubPullRequestHeadCloneUrl: pullRequest.head.cloneUrl,
-    githubPullRequestHeadBranch: pullRequest.head.branch,
-    githubPullRequestHeadSha: pullRequest.head.sha,
-    githubPullRequestHeadCanPush: pullRequest.head.canPush,
-    githubPullRequestBaseRepositoryId: pullRequest.base.repositoryId,
-    githubPullRequestBaseRepository: pullRequest.base.repositoryFullName,
-    githubPullRequestBaseCloneUrl: pullRequest.base.cloneUrl,
-    githubPullRequestBaseBranch: pullRequest.base.branch,
-    githubPullRequestIsFork: pullRequest.isFork,
+    number: pullRequest.number,
+    url: pullRequest.htmlUrl,
+    branch: head.branch,
+    imported: {
+      title: pullRequest.title,
+      state: pullRequest.state,
+      draft: pullRequest.draft,
+      headRepository: head.repositoryFullName,
+      headCloneUrl: head.cloneUrl,
+      headBranch: head.branch,
+      headSha: head.sha,
+      headCanPush: head.canPush,
+      baseRepository: pullRequest.base.repositoryFullName,
+      isFork: pullRequest.isFork,
+    },
   };
 }
 
@@ -217,7 +214,7 @@ export const createFromGithubPullRequest = mutation({
     const existing = await ctx.db
       .query("threads")
       .withIndex("by_author_project_pull_request", (q) =>
-        q.eq("authorId", authorId).eq("projectId", args.projectId).eq("pullRequestNumber", args.pullRequest.number),
+        q.eq("authorId", authorId).eq("projectId", args.projectId).eq("pullRequest.number", args.pullRequest.number),
       )
       .first();
     if (existing) return { threadId: existing.threadId, reused: true };
@@ -234,19 +231,17 @@ export const createFromGithubPullRequest = mutation({
       title: args.pullRequest.title,
       createdAt: now,
       updatedAt: now,
-      isLive: false,
       agentSettings,
       agentProvider: projectModel?.provider,
       agentModel: projectModel?.modelId,
       agentReasoningEffort: projectModel?.reasoningEffort,
-      workspaceMode: "worktree",
       baseBranch: args.pullRequest.base.branch,
       featureBranch: githubPullRequestLocalBranch(args.pullRequest.number, args.pullRequest.head.sha),
       worktreeStatus: "pending",
       worktreeUpdatedAt: now,
       gitStatusInvalidatedAt: now,
       gitStatusInvalidationReason: "worktree_created",
-      ...githubPullRequestPatch(args.pullRequest),
+      pullRequest: importedPullRequest(args.pullRequest),
     });
     return { threadId, reused: false };
   },
@@ -258,10 +253,10 @@ export const attachGithubPullRequest = mutation({
     const { thread } = await requireOwnedThreadInProject(
       ctx, args.projectId, args.threadId, await requireUserId(ctx),
     );
-    if (thread.pullRequestNumber === args.pullRequest.number) {
+    if (thread.pullRequest?.number === args.pullRequest.number) {
       return { threadId: thread.threadId, reused: true };
     }
-    if (thread.pullRequestNumber) {
+    if (thread.pullRequest) {
       throw new ConvexError({ code: "THREAD_ALREADY_HAS_PULL_REQUEST" });
     }
     const existingMessage = await ctx.db
@@ -281,7 +276,6 @@ export const attachGithubPullRequest = mutation({
     const now = Date.now();
     await ctx.db.patch(thread._id, {
       title: thread.title === DEFAULT_THREAD_TITLE ? args.pullRequest.title : thread.title,
-      workspaceMode: "worktree",
       baseBranch: args.pullRequest.base.branch,
       featureBranch: githubPullRequestLocalBranch(args.pullRequest.number, args.pullRequest.head.sha),
       worktreeStatus: "pending",
@@ -290,7 +284,7 @@ export const attachGithubPullRequest = mutation({
       gitStatusInvalidatedAt: now,
       gitStatusInvalidationReason: "worktree_created",
       updatedAt: now,
-      ...githubPullRequestPatch(args.pullRequest),
+      pullRequest: importedPullRequest(args.pullRequest),
     });
     return { threadId: thread.threadId, reused: false };
   },
@@ -358,7 +352,6 @@ export const reserveWorktreeInternal = internalMutation({
     }
     const shouldInvalidate = thread.worktreeStatus !== "ready";
     await ctx.db.patch(thread._id, {
-      workspaceMode: "worktree",
       baseBranch: thread.baseBranch ?? args.baseBranch,
       featureBranch: thread.featureBranch ?? args.featureBranch,
       worktreeStatus: "provisioning",
@@ -513,7 +506,7 @@ export const claimIdleThreadMachineDeletionInternal = internalMutation({
   handler: async (ctx, args) => {
     const thread = await machineThreadRow(ctx, args.threadId);
     const now = Date.now();
-    if (!thread || thread.sandboxId !== args.sandboxId || thread.isLive || (thread.sandboxLastActiveAt ?? 0) >= args.idleSince
+    if (!thread || thread.sandboxId !== args.sandboxId || activeRun(thread) || (thread.sandboxLastActiveAt ?? 0) >= args.idleSince
       || (thread.sandboxDeletionClaim && thread.sandboxDeletionClaim.expiresAt > now)) return false;
     await ctx.db.patch(thread._id, { sandboxDeletionClaim: { attemptId: args.attemptId, expiresAt: now + THREAD_MACHINE_DELETION_LEASE_MS } });
     return true;
@@ -529,9 +522,9 @@ export const claimThreadMachineDeletionInternal = internalMutation({
     const thread = await machineThreadRow(ctx, args.threadId);
     const now = Date.now();
     if (!thread || thread.sandboxId !== args.sandboxId || thread.worktreeStatus !== args.worktreeStatus
-      || thread.isLive || (thread.runReservation && thread.runReservation.expiresAt > now)
+      || isThreadBusy(thread, now)
       || isGitLeaseActive(thread, now)
-      || (await listOwnedSideThreads(ctx, thread)).some((side) => side.isLive || (side.runReservation && side.runReservation.expiresAt > now))
+      || (await listOwnedSideThreads(ctx, thread)).some((side) => isThreadBusy(side, now))
       || (thread.worktreeStatus === "provisioning" && now - (thread.worktreeUpdatedAt ?? 0) < WORKTREE_PROVISION_LEASE_MS)
       || (thread.sandboxDeletionClaim && thread.sandboxDeletionClaim.expiresAt > now)) return false;
     await ctx.db.patch(thread._id, { sandboxDeletionClaim: { attemptId: args.attemptId, expiresAt: now + THREAD_MACHINE_DELETION_LEASE_MS } });
@@ -715,8 +708,8 @@ export const updateGeneratedFeatureBranch = mutation({
     if (
       thread.worktreeStatus !== "ready"
       || thread.featureBranch !== args.expectedBranch
-      || thread.commitStatus !== undefined
-      || thread.pullRequestNumber !== undefined
+      || thread.committedAt !== undefined
+      || thread.pullRequest !== undefined
     ) {
       return false;
     }
@@ -805,7 +798,7 @@ export const setSnoozedUntil = mutation({
   handler: async (ctx, args) => {
     const thread = await requireOwnedThread(ctx, args.threadId);
 
-    if (args.snoozedUntil !== null && thread.isLive) {
+    if (args.snoozedUntil !== null && activeRun(thread)) {
       throw new ConvexError({
         code: "THREAD_IS_RUNNING",
         message: "A running thread cannot be snoozed.",
@@ -833,7 +826,7 @@ export const setSettlement = mutation({
   handler: async (ctx, args) => {
     const thread = await requireOwnedThread(ctx, args.threadId);
 
-    if (args.settled && thread.isLive) {
+    if (args.settled && activeRun(thread)) {
       throw new ConvexError({
         code: "THREAD_IS_RUNNING",
         message: "A running thread cannot be settled.",
@@ -939,39 +932,23 @@ export const markSandboxAwakeFromAgent = action({
 async function setTaskRunStarted(
   ctx: MutationCtx,
   thread: Doc<"threads">,
-  { runId, assistantMessageId }: { runId: string; assistantMessageId?: string },
+  { runId, assistantMessageId }: { runId: string; assistantMessageId: string },
 ) {
   const now = Date.now();
-  const ownReservation = assistantMessageId !== undefined && thread.runReservation?.assistantMessageId === assistantMessageId;
-  if (thread.lastFinishedRunId === runId) {
-    if (ownReservation) await ctx.db.patch(thread._id, { runReservation: undefined });
+  const queued = queuedRun(thread);
+  if (thread.lastRun?.runId === runId) {
+    if (queued?.assistantMessageId === assistantMessageId) await ctx.db.patch(thread._id, { run: undefined });
     return null;
   }
-  const existingIssueRunId = thread.agentRunIssue?.runId ?? thread.workflowIssue?.workflowRunId;
-  if (existingIssueRunId === runId) {
-    await ctx.db.patch(thread._id, {
-      currentRunId: undefined,
-      currentRunTransport: undefined,
-      isLive: false,
-      updatedAt: now,
-    });
-    return null;
-  }
-  if (thread.currentRunId === runId && thread.isLive) {
-    if (ownReservation) await ctx.db.patch(thread._id, { runReservation: undefined });
-    return null;
-  }
+  if (activeRun(thread)?.runId === runId) return null;
+  if (queued && queued.assistantMessageId !== assistantMessageId && queued.expiresAt > now) return null;
   await ctx.db.patch(thread._id, {
-    ...(ownReservation ? { runReservation: undefined } : {}),
-    currentRunId: runId,
-    ...(assistantMessageId ? { activeTurn: { runId, assistantMessageId } } : {}),
-    isLive: true,
+    run: { status: "running", runId, assistantMessageId },
+    lastRun: thread.lastRun && { runId: thread.lastRun.runId },
     ...(thread.sandboxId && !thread.sandboxDeletionClaim ? { sandboxLastActiveAt: now } : {}),
     snoozedUntil: undefined,
     settledOverride: undefined,
     settledAt: undefined,
-    agentRunIssue: undefined,
-    workflowIssue: undefined,
     updatedAt: now,
   });
   return null;
@@ -981,7 +958,7 @@ export const markRunStarted = mutation({
   args: {
     threadId: v.string(),
     runId: v.string(),
-    assistantMessageId: v.optional(v.string()),
+    assistantMessageId: v.string(),
   },
   handler: async (ctx, args) => {
     const thread = await requireOwnedThread(ctx, args.threadId);
@@ -1005,15 +982,11 @@ export const markTaskTurnStartedInternal = internalMutation({
 });
 
 async function handOverRun(ctx: MutationCtx, thread: Doc<"threads">, args: { fromRunId: string; toRunId: string }) {
-  if (thread.lastFinishedRunId === args.toRunId) return true;
-  if (thread.lastFinishedRunId === args.fromRunId || !thread.activeTurn || thread.activeTurn.stopped) return false;
-  if (thread.currentRunId !== args.fromRunId && thread.currentRunId !== args.toRunId) return false;
-  await ctx.db.patch(thread._id, {
-    currentRunId: args.toRunId,
-    activeTurn: { ...thread.activeTurn, runId: args.toRunId },
-    isLive: true,
-    updatedAt: Date.now(),
-  });
+  if (thread.lastRun?.runId === args.toRunId) return true;
+  const run = activeRun(thread);
+  if (thread.lastRun?.runId === args.fromRunId || !run || run.stopped) return false;
+  if (run.runId !== args.fromRunId && run.runId !== args.toRunId) return false;
+  await ctx.db.patch(thread._id, { run: { ...run, runId: args.toRunId }, updatedAt: Date.now() });
   return true;
 }
 
@@ -1054,10 +1027,10 @@ export const stopActiveTurn = mutation({
   returns: v.union(v.string(), v.null()),
   handler: async (ctx, args) => {
     const thread = await requireOwnedThread(ctx, args.threadId);
-    const turn = thread.activeTurn;
-    if (!turn || (turn.runId !== args.runId && turn.assistantMessageId !== args.assistantMessageId)) return null;
-    if (!turn.stopped) await ctx.db.patch(thread._id, { activeTurn: { ...turn, stopped: true } });
-    return turn.runId;
+    const run = activeRun(thread);
+    if (!run || (run.runId !== args.runId && run.assistantMessageId !== args.assistantMessageId)) return null;
+    if (!run.stopped) await ctx.db.patch(thread._id, { run: { ...run, stopped: true } });
+    return run.runId;
   },
 });
 
@@ -1078,10 +1051,17 @@ export const markTaskTurnStartedFromAgent = action({
   },
 });
 
+function anotherRunActive(thread: Doc<"threads">, runId: string) {
+  const run = activeRun(thread);
+  return run !== undefined && run.runId !== runId;
+}
+
 function isLatestRun(thread: Doc<"threads">, run: { runId: string; assistantMessageId?: string }) {
-  if (thread.currentRunId) return thread.currentRunId === run.runId;
-  if (thread.runReservation) return thread.runReservation.assistantMessageId === run.assistantMessageId;
-  return thread.lastFinishedRunId === run.runId;
+  const active = activeRun(thread);
+  if (active) return active.runId === run.runId;
+  const queued = queuedRun(thread);
+  if (queued) return queued.assistantMessageId === run.assistantMessageId;
+  return thread.lastRun?.runId === run.runId;
 }
 
 async function applyRunIssue(
@@ -1091,18 +1071,18 @@ async function applyRunIssue(
   options: { assistantMessageId?: string; neverLaunched?: boolean; replaceSameRun?: boolean } = {},
 ) {
   const { assistantMessageId, neverLaunched } = options;
-  if (neverLaunched ? thread.currentRunId : !isLatestRun(thread, { runId: issue.runId, assistantMessageId })) {
+  if (neverLaunched ? activeRun(thread) : !isLatestRun(thread, { runId: issue.runId, assistantMessageId })) {
     return null;
   }
 
-  if (thread.agentRunIssue?.runId === issue.runId && !options.replaceSameRun) {
+  if (thread.lastRun?.issue?.runId === issue.runId && !options.replaceSameRun) {
     return null;
   }
 
   await endRun(ctx, thread, {
-    agentRunIssue: boundedRunIssue(issue),
-    workflowIssue: undefined,
-    ...(neverLaunched ? {} : { lastFinishedRunId: issue.runId }),
+    runId: neverLaunched ? thread.lastRun?.runId ?? issue.runId : issue.runId,
+    issue: boundedRunIssue(issue),
+    assistantMessageId,
   });
   return autopilotFollowUp(thread, { runId: issue.runId, outcome: "failed", canPublish: false });
 }
@@ -1137,7 +1117,7 @@ export const recordAgentRunIssueFromAgentInternal = internalMutation({
       assistantMessageId: args.assistantMessageId,
       replaceSameRun: true,
     });
-    if (!thread.currentRunId || thread.currentRunId === args.issue.runId) {
+    if (!anotherRunActive(thread, args.issue.runId)) {
       await ctx.db.patch(assistant._id, { agentPersistenceTokenHash: undefined });
     }
     return result;
@@ -1174,15 +1154,9 @@ async function applyRunFinished(
   const followUp = run
     ? autopilotFollowUp(thread, { ...run, outcome: run.outcome ?? "failed", canPublish: !isGitLeaseActive(thread, now) })
     : null;
-  await endRun(ctx, thread, {
-    ...(run ? { lastFinishedRunId: run.runId } : {}),
-    ...(run?.assistantMessageId && thread.runReservation?.assistantMessageId === run.assistantMessageId
-      ? { runReservation: undefined }
-      : {}),
-    ...(followUp?.automatic
-      ? { gitMutationId: autopilotPublishOperationId(followUp.runId), gitMutationAction: "commit_push" as const, gitMutationStartedAt: now }
-      : {}),
-  });
+  await endRun(ctx, thread, run ?? {}, followUp?.automatic
+    ? { gitLease: { operationId: autopilotPublishOperationId(followUp.runId), action: "commit_push", startedAt: now } }
+    : {});
   return followUp;
 }
 
@@ -1224,7 +1198,7 @@ export const markRunFinishedFromAgentInternal = internalMutation({
       outcome: args.outcome,
       assistantMessageId: args.assistantMessageId,
     });
-    if (!thread.currentRunId || thread.currentRunId === args.runId) {
+    if (!anotherRunActive(thread, args.runId)) {
       await ctx.db.patch(assistant._id, { agentPersistenceTokenHash: undefined });
     }
     return result;
@@ -1258,11 +1232,9 @@ const gitOperationInputValidator = {
 };
 
 async function releaseGitLease(ctx: MutationCtx, thread: Doc<"threads">, operationId: string, now = Date.now()) {
-  if (thread.gitMutationId !== operationId) return;
+  if (thread.gitLease?.operationId !== operationId) return;
   await ctx.db.patch(thread._id, {
-    gitMutationId: undefined,
-    gitMutationAction: undefined,
-    gitMutationStartedAt: undefined,
+    gitLease: undefined,
     updatedAt: now,
   });
 }
@@ -1287,14 +1259,12 @@ export const beginGitMutation = mutation({
     if (isGitLeaseActive(thread, now)) {
       return {
         acquired: false as const,
-        activeAction: thread.gitMutationAction,
+        activeAction: thread.gitLease?.action,
       };
     }
 
     await ctx.db.patch(thread._id, {
-      gitMutationId: args.mutationId,
-      gitMutationAction: args.action,
-      gitMutationStartedAt: now,
+      gitLease: { operationId: args.mutationId, action: args.action, startedAt: now },
       updatedAt: now,
     });
 
@@ -1355,9 +1325,7 @@ export const beginGitOperation = mutation({
     requireThreadMachineAvailable(thread);
 
     const now = Date.now();
-    const working = (candidate: Doc<"threads">) =>
-      Boolean(candidate.isLive || candidate.currentRunId || (candidate.runReservation && candidate.runReservation.expiresAt > now));
-    if (args.requireIdle && (working(thread) || (await listOwnedSideThreads(ctx, thread)).some(working))) {
+    if (args.requireIdle && [thread, ...await listOwnedSideThreads(ctx, thread)].some((candidate) => isThreadBusy(candidate, now))) {
       return { acquired: false as const, reason: "busy" as const, activeAction: undefined, operation: null };
     }
     const existing = await ctx.db
@@ -1377,11 +1345,11 @@ export const beginGitOperation = mutation({
       return { acquired: false as const, reason: "completed" as const, operation: existing };
     }
 
-    if (isGitLeaseActive(thread, now) && (existing || thread.gitMutationId !== args.operationId)) {
+    if (isGitLeaseActive(thread, now) && (existing || thread.gitLease?.operationId !== args.operationId)) {
       return {
         acquired: false as const,
-        reason: thread.gitMutationId === args.operationId ? "running" as const : "conflict" as const,
-        activeAction: thread.gitMutationAction,
+        reason: thread.gitLease?.operationId === args.operationId ? "running" as const : "conflict" as const,
+        activeAction: thread.gitLease?.action,
         operation: existing ?? null,
       };
     }
@@ -1419,9 +1387,7 @@ export const beginGitOperation = mutation({
     }
 
     await ctx.db.patch(thread._id, {
-      gitMutationId: args.operationId,
-      gitMutationAction: args.action,
-      gitMutationStartedAt: now,
+      gitLease: { operationId: args.operationId, action: args.action, startedAt: now },
       updatedAt: now,
     });
     return { acquired: true as const, operation };
@@ -1570,7 +1536,7 @@ export const recordPullRequestCiOutcome = mutation({
       ctx.db
         .query("threads")
         .withIndex("by_author_project_pull_request", (q) =>
-          q.eq("authorId", authorId).eq("projectId", args.projectId).eq("pullRequestNumber", args.number),
+          q.eq("authorId", authorId).eq("projectId", args.projectId).eq("pullRequest.number", args.number),
         )
         .collect(),
       ctx.db
@@ -1582,7 +1548,7 @@ export const recordPullRequestCiOutcome = mutation({
     ]);
     const matching = [
       ...directMatches,
-      ...discoveredMatches.filter((thread) => thread.pullRequestNumber === undefined),
+      ...discoveredMatches.filter((thread) => thread.pullRequest === undefined),
     ];
     for (const thread of matching) {
       await ctx.db.patch(thread._id, { pullRequestCiOutcome: ciOutcome });
@@ -1609,25 +1575,6 @@ export const invalidateGitStatus = mutation({
   },
 });
 
-export const markPullRequestCreating = mutation({
-  args: {
-    threadId: v.string(),
-    branch: v.string(),
-  },
-  handler: async (ctx, args) => {
-    const thread = await requireOwnedThread(ctx, args.threadId);
-
-    await ctx.db.patch(thread._id, {
-      pullRequestStatus: "creating",
-      pullRequestBranch: args.branch,
-      pullRequestError: undefined,
-      updatedAt: Date.now(),
-    });
-
-    return null;
-  },
-});
-
 export const markPullRequestCreated = mutation({
   args: {
     threadId: v.string(),
@@ -1641,7 +1588,7 @@ export const markPullRequestCreated = mutation({
     const now = Date.now();
     const autopilot = initialAutopilotState({
       enabled: true,
-      repository: thread.githubPullRequestBaseRepository ?? project.repoFullName,
+      repository: thread.pullRequest?.imported?.baseRepository ?? project.repoFullName,
       pullRequestNumber: args.number,
       organizationId: await identityOrganizationId(ctx),
       now,
@@ -1649,33 +1596,10 @@ export const markPullRequestCreated = mutation({
 
     await ctx.db.patch(thread._id, {
       autopilot: thread.autopilot?.pullRequestKey === autopilot.pullRequestKey ? thread.autopilot : autopilot,
-      pullRequestStatus: "created",
-      pullRequestUrl: args.url,
-      pullRequestNumber: args.number,
-      pullRequestBranch: args.branch,
-      pullRequestError: undefined,
-      pullRequestCreatedAt: now,
+      pullRequest: { ...thread.pullRequest, number: args.number, url: args.url, branch: args.branch },
       gitStatusInvalidatedAt: now,
       gitStatusInvalidationReason: "pull_request",
       updatedAt: now,
-    });
-
-    return null;
-  },
-});
-
-export const markPullRequestFailed = mutation({
-  args: {
-    threadId: v.string(),
-    error: v.string(),
-  },
-  handler: async (ctx, args) => {
-    const thread = await requireOwnedThread(ctx, args.threadId);
-
-    await ctx.db.patch(thread._id, {
-      pullRequestStatus: "failed",
-      pullRequestError: boundedError(args.error),
-      updatedAt: Date.now(),
     });
 
     return null;
@@ -1688,17 +1612,12 @@ export const markChangesCommitted = mutation({
     status: v.union(v.literal("committed"), v.literal("pushed")),
     branch: v.string(),
     commitSha: v.string(),
-    commitMessage: v.string(),
   },
   handler: async (ctx, args) => {
     const thread = await requireOwnedThread(ctx, args.threadId);
     const now = Date.now();
 
     await ctx.db.patch(thread._id, {
-      commitStatus: args.status,
-      commitBranch: args.branch,
-      commitSha: args.commitSha,
-      commitMessage: args.commitMessage,
       headSha: args.commitSha,
       upstreamBranch: args.status === "pushed" ? `origin/${args.branch}` : thread.upstreamBranch,
       committedAt: now,

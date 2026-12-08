@@ -1,4 +1,5 @@
 import { pilotMessageOf } from "@autopr/shared/pilot";
+import { activeRun, isThreadBusy } from "@autopr/shared/thread-run";
 import { isThreadSettled } from "@autopr/shared/thread-settled";
 import type { AssistantBlobRequest } from "@autopr/shared/assistant-blob";
 import { firstUserMessageForTitle } from "@autopr/shared/thread-title";
@@ -380,7 +381,7 @@ export const listThreadForAgentInternal = internalQuery({
   args: { ...agentHistoryArgs, tokenHash: v.string() },
   handler: async (ctx, args) => {
     const { thread } = await requireAgentPersistenceGrant(ctx, args);
-    if (thread.activeTurn?.assistantMessageId !== args.assistantMessageId) return null;
+    if (activeRun(thread)?.assistantMessageId !== args.assistantMessageId) return null;
     const machine = await machineThread(ctx, thread);
     const target = args.targetThreadId && args.targetThreadId !== thread.threadId
       ? await findOwnedThread(ctx, args.targetThreadId, thread.authorId)
@@ -526,7 +527,7 @@ export const createTurn = mutation({
     }
 
     const now = Date.now();
-    if (thread.currentRunId || (thread.runReservation && thread.runReservation.expiresAt > now)) {
+    if (isThreadBusy(thread, now)) {
       throw new ConvexError({ code: "AGENT_RUN_ACTIVE" });
     }
     const machine = await machineThread(ctx, thread);
@@ -597,7 +598,7 @@ export const createTurn = mutation({
       ...(thread.pilot && crewReport
         ? { pilot: { ...thread.pilot, automaticTurns: thread.pilot.automaticTurns + 1 } }
         : {}),
-      runReservation: { assistantMessageId: args.assistantMessageId, expiresAt: now + RUN_RESERVATION_MS },
+      run: { status: "queued", assistantMessageId: args.assistantMessageId, expiresAt: now + RUN_RESERVATION_MS },
       updatedAt: now,
       settledOverride: undefined,
       settledAt: undefined,

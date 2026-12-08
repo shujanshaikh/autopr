@@ -151,11 +151,15 @@ export function gitConflictResponse(error: ThreadGitMutationConflictError) {
 }
 
 function threadRemote(project: Doc<"projects">, thread: Doc<"threads">) {
+  const imported = thread.pullRequest?.imported;
   return {
-    repository: thread.githubPullRequestHeadRepository ?? `${project.repoOwner}/${project.repoName}`,
-    target: thread.githubPullRequestHeadCloneUrl && thread.githubPullRequestHeadBranch
-      ? { remoteUrl: thread.githubPullRequestHeadCloneUrl, remoteBranch: thread.githubPullRequestHeadBranch }
-      : undefined,
+    repository: imported?.headRepository ?? `${project.repoOwner}/${project.repoName}`,
+    target: imported && {
+      remoteUrl: imported.headCloneUrl,
+      remoteBranch: imported.headBranch,
+      canPush: imported.headCanPush,
+      isFork: imported.isFork,
+    },
   };
 }
 
@@ -204,8 +208,8 @@ const resolveGitAccess = Effect.fn("resolveGitAccess")(function* (
     author,
     token,
     repositoryToken,
-    pushToken: thread.githubPullRequestHeadRepository
-      ? yield* app.repositoryTokenForFullName(thread.githubPullRequestHeadRepository)
+    pushToken: thread.pullRequest?.imported
+      ? yield* app.repositoryTokenForFullName(thread.pullRequest.imported.headRepository)
       : repositoryToken,
   } satisfies GitAccess;
 });
@@ -335,7 +339,7 @@ export const runThreadGitWorkflow = Effect.fn("runThreadGitWorkflow")(function* 
           diagnostics = result.diagnostics;
           status = "succeeded";
         }
-        yield* convex.mutation(api.threads.markChangesCommitted, { threadId, status: "committed", branch, commitSha, commitMessage });
+        yield* convex.mutation(api.threads.markChangesCommitted, { threadId, status: "committed", branch, commitSha });
         return {
           status,
           branch,
@@ -350,18 +354,13 @@ export const runThreadGitWorkflow = Effect.fn("runThreadGitWorkflow")(function* 
         const { target } = threadRemote(project, thread);
         const pushResult = yield* pushBranchIfNeeded(repo, {
           githubToken: access.pushToken,
-          target: target && {
-            ...target,
-            canPush: Boolean(thread.githubPullRequestHeadCanPush),
-            isFork: Boolean(thread.githubPullRequestIsFork),
-          },
+          target,
         });
         yield* convex.mutation(api.threads.markChangesCommitted, {
           threadId,
           status: "pushed",
           branch: checkpoint.branch ?? expectedBranch,
           commitSha: pushResult.commitSha,
-          commitMessage: checkpoint.commitMessage ?? operation.commitMessage ?? thread.commitMessage ?? "Push thread branch",
         });
         return {
           status: pushResult.alreadyPushed ? "skipped" : "succeeded",
@@ -390,10 +389,9 @@ export const runThreadGitWorkflow = Effect.fn("runThreadGitWorkflow")(function* 
         const head = resolveGithubPullRequestHead({
           baseOwner: project.repoOwner,
           localBranch: checkpoint.branch ?? expectedBranch,
-          importedHeadBranch: thread.githubPullRequestHeadBranch,
-          importedHeadRepository: thread.githubPullRequestHeadRepository,
+          importedHeadBranch: thread.pullRequest?.imported?.headBranch,
+          importedHeadRepository: thread.pullRequest?.imported?.headRepository,
         });
-        yield* convex.mutation(api.threads.markPullRequestCreating, { threadId, branch: head.branch });
         const findOpenPullRequest = github.pullRequestForBranch(
           token,
           project.repoOwner,
@@ -401,8 +399,8 @@ export const runThreadGitWorkflow = Effect.fn("runThreadGitWorkflow")(function* 
           head.branch,
           { base: prBaseBranch, state: "open", headOwner: head.owner },
         );
-        let pull: { number: number; htmlUrl: string } | undefined = thread.pullRequestNumber && thread.pullRequestUrl
-          ? { number: thread.pullRequestNumber, htmlUrl: thread.pullRequestUrl }
+        let pull: { number: number; htmlUrl: string } | undefined = thread.pullRequest
+          ? { number: thread.pullRequest.number, htmlUrl: thread.pullRequest.url }
           : yield* findOpenPullRequest;
         let status: "succeeded" | "skipped" = "skipped";
         if (!pull) {
@@ -457,14 +455,7 @@ export const runThreadGitWorkflow = Effect.fn("runThreadGitWorkflow")(function* 
         phaseStarted: (phase) => convex.mutation(api.threads.startGitOperationPhase, { threadId, operationId, phase }),
         phaseCompleted: (result, checkpoint) =>
           convex.mutation(api.threads.completeGitOperationPhase, { threadId, operationId, result, ...checkpoint }),
-        phaseFailed: (result, failure) => Effect.gen(function* () {
-          yield* convex.mutation(api.threads.failGitOperation, { threadId, operationId, result, failure });
-          if (failure.phase === "pull_request") {
-            yield* convex.mutation(api.threads.markPullRequestFailed, { threadId, error: failure.message }).pipe(
-              Effect.catch((error) => Effect.logError("Could not record the pull request failure", error)),
-            );
-          }
-        }),
+        phaseFailed: (result, failure) => convex.mutation(api.threads.failGitOperation, { threadId, operationId, result, failure }),
       },
     });
     yield* convex.mutation(api.threads.completeGitOperation, { threadId, operationId });

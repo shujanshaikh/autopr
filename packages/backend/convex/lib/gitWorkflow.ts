@@ -3,14 +3,10 @@ import { type Infer, v } from "convex/values";
 export const GIT_MUTATION_LEASE_MS = 30 * 60 * 1_000;
 
 export function isGitLeaseActive(
-  thread: { gitMutationId?: string; gitMutationStartedAt?: number },
+  thread: { gitLease?: { startedAt: number } },
   now: number,
 ) {
-  return Boolean(
-    thread.gitMutationId &&
-    thread.gitMutationStartedAt &&
-    thread.gitMutationStartedAt > now - GIT_MUTATION_LEASE_MS,
-  );
+  return thread.gitLease !== undefined && thread.gitLease.startedAt > now - GIT_MUTATION_LEASE_MS;
 }
 
 export const gitWorkflowActionValidator = v.union(
@@ -32,6 +28,12 @@ export const gitMutationActionValidator = v.union(
   v.literal("create_pr"),
   v.literal("rename_branch"),
 );
+
+export const gitLeaseValidator = v.object({
+  operationId: v.string(),
+  action: gitMutationActionValidator,
+  startedAt: v.number(),
+});
 
 export const gitWorkflowPhaseValidator = v.union(
   v.literal("branch"),

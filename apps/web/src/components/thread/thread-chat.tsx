@@ -2,6 +2,7 @@ import { useChat } from "@ai-sdk/react";
 import { api } from "@autopr/backend/convex/_generated/api";
 import type { Doc } from "@autopr/backend/convex/_generated/dataModel";
 import type { GithubPullRequestSummary } from "@autopr/backend/convex/lib/gitStatus";
+import { activeRun } from "@autopr/shared/thread-run";
 import { cn } from "@autopr/ui/lib/utils";
 import { useNavigate } from "@tanstack/react-router";
 import { useMutation } from "convex/react";
@@ -755,7 +756,7 @@ function ThreadChatComposerDock({
       )}
     >
       <div className="pointer-events-auto mx-auto w-full min-w-0 max-w-4xl">
-        <AgentRunIssuePanel issue={thread?.agentRunIssue ?? thread?.workflowIssue} />
+        <AgentRunIssuePanel issue={thread?.lastRun?.issue} />
         {thread?.driveFullAt ? <ThreadDriveFullPanel threadId={threadId} /> : null}
         <PullRequestCiFailureNotice
           projectId={projectId}
@@ -895,7 +896,7 @@ function ThreadChatRuntime({
     currentRunId,
     status,
     hasPersistedLastAssistantMessage: hasPersistedLastAssistantReply(lastReplyPersisted, initialMessages),
-    runningAssistantMessageId: thread?.activeTurn?.runId === currentRunId ? thread?.activeTurn?.assistantMessageId : undefined,
+    runningAssistantMessageId: activeRun(thread)?.assistantMessageId,
     resumeStream,
     setMessages,
     run,
@@ -1012,7 +1013,7 @@ function ThreadChatRuntime({
         onDiffScopeChange={diff.setDiffScope}
         projectId={projectId}
         threadId={threadId}
-        pullRequestNumber={thread?.pullRequestNumber ?? composerGitStatus?.pullRequest?.number}
+        pullRequestNumber={thread?.pullRequest?.number ?? composerGitStatus?.pullRequest?.number}
         maximized={showMaximizedDiffPanel}
         onMaximizedChange={setDiffPanelMaximized}
         onAddPromptContext={addDiffPromptContext}

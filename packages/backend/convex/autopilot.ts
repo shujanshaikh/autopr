@@ -1,3 +1,4 @@
+import { activeRun, isThreadBusy } from "@autopr/shared/thread-run";
 import { ConvexError, v } from "convex/values";
 
 import { mutation, query } from "./_generated/server";
@@ -57,7 +58,7 @@ export const observe = mutation({
       || (state.review?.headSha === args.headSha && state.review.updatedAt !== args.reviewUpdatedAt)) {
       return { action: "none" as const };
     }
-    const decision = decideAutopilotWake(state, { ...args, runActive: Boolean(thread.currentRunId) });
+    const decision = decideAutopilotWake(state, { ...args, runActive: Boolean(activeRun(thread)) });
     await ctx.db.patch(thread._id, {
       autopilot: observedAutopilotState(state, { ...args, decision, now: Date.now() }),
     });
@@ -89,9 +90,7 @@ export const settleWake = mutation({
     await ctx.db.patch(thread._id, { autopilot });
     const gitBusy = isGitLeaseActive(thread, now);
     return {
-      idle: !thread.currentRunId
-        && !(thread.runReservation && thread.runReservation.expiresAt > now)
-        && !gitBusy,
+      idle: !isThreadBusy(thread, now) && !gitBusy,
       gitBusy,
     };
   },
@@ -175,20 +174,20 @@ export const setEnabled = mutation({
       return args.enabled ? parsePullRequestKey(thread.autopilot.pullRequestKey) : null;
     }
     if (!args.enabled) return null;
-    if (thread.pullRequestNumber === undefined) {
+    if (!thread.pullRequest) {
       throw new ConvexError({ code: "THREAD_HAS_NO_PULL_REQUEST", message: "Open a pull request before turning on autopilot." });
     }
     const project = await requireOwnedProject(ctx, thread.projectId, thread.authorId);
-    const repository = thread.githubPullRequestBaseRepository ?? project.repoFullName;
+    const repository = thread.pullRequest.imported?.baseRepository ?? project.repoFullName;
     await ctx.db.patch(thread._id, {
       autopilot: initialAutopilotState({
         enabled: true,
         repository,
-        pullRequestNumber: thread.pullRequestNumber,
+        pullRequestNumber: thread.pullRequest.number,
         organizationId,
         now,
       }),
     });
-    return { repository, number: thread.pullRequestNumber };
+    return { repository, number: thread.pullRequest.number };
   },
 });

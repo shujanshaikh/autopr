@@ -1,4 +1,27 @@
+import { activeRun, type ThreadRun } from "@autopr/shared/thread-run";
+import { v } from "convex/values";
+
 import type { WorktreeStatus } from "./threadWorktree";
+
+export const pullRequestStateValidator = v.union(v.literal("open"), v.literal("closed"), v.literal("merged"));
+
+export const threadPullRequestValidator = v.object({
+  number: v.number(),
+  url: v.string(),
+  branch: v.string(),
+  imported: v.optional(v.object({
+    title: v.string(),
+    state: pullRequestStateValidator,
+    draft: v.boolean(),
+    headRepository: v.string(),
+    headCloneUrl: v.string(),
+    headBranch: v.string(),
+    headSha: v.string(),
+    headCanPush: v.boolean(),
+    baseRepository: v.string(),
+    isFork: v.boolean(),
+  })),
+});
 
 export interface ParsedGithubPullRequestReference {
   number: number;
@@ -113,17 +136,13 @@ export function resolveGithubPullRequestHead(options: {
 }
 
 export function isThreadCompatibleWithGithubPullRequest(thread: {
-  pullRequestNumber?: number;
-  isLive?: boolean;
-  currentRunId?: string;
-  triggerSessionCreatedAt?: number;
+  pullRequest?: object;
+  run?: ThreadRun;
   hasMessages?: boolean;
   worktreeStatus?: WorktreeStatus;
 }) {
-  return !thread.pullRequestNumber &&
-    !thread.isLive &&
-    !thread.currentRunId &&
-    !thread.triggerSessionCreatedAt &&
+  return !thread.pullRequest &&
+    !activeRun(thread) &&
     !thread.hasMessages &&
     (thread.worktreeStatus === undefined || thread.worktreeStatus === "pending" || thread.worktreeStatus === "cleaned");
 }

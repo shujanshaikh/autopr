@@ -5,6 +5,7 @@ import { cn } from "@autopr/ui/lib/utils";
 import { useSidebar } from "@autopr/ui/components/sidebar";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@autopr/ui/components/tooltip";
 import { useConvexAuth, useMutation, useQuery } from "convex/react";
+import { activeRun } from "@autopr/shared/thread-run";
 import { isThreadSettled } from "@autopr/shared/thread-settled";
 import { PanelRight, Plus } from "lucide-react";
 import { type ReactNode, Suspense, useCallback, useEffect, useEffectEvent, useMemo, useState } from "react";
@@ -85,10 +86,10 @@ function threadPageStatus({
     startingPrompt: initialPrompt && (dbMessages === undefined || dbMessages.length === 0) ? initialPrompt : undefined,
     messageLoadFailed: Boolean(messageLoadError && initialMessages === undefined),
     notFound: !loading && (!project || !thread || thread.projectId !== projectId),
-    coordinatorOnly: Boolean(thread?.pilot && !thread.pullRequestNumber && !thread.gitStatus?.hasWorkingTreeChanges),
+    coordinatorOnly: Boolean(thread?.pilot && !thread.pullRequest && !thread.gitStatus?.hasWorkingTreeChanges),
     gitStatusEnabled: thread?.sandboxRuntimeStatus === "started"
       && !shouldAutoSubmitInitialPrompt
-      && !thread?.isLive,
+      && !activeRun(thread),
   };
 }
 
@@ -468,7 +469,7 @@ function ProjectThreadPageContent() {
   const messages = useThreadMessages(
     threadId,
     isAuthenticated,
-    Boolean(thread && !thread.currentRunId),
+    Boolean(thread && !activeRun(thread)),
   );
   const diffPanel = useThreadDiffPanel({
     diffDeepLink,
@@ -528,7 +529,7 @@ function ProjectThreadPageContent() {
             <ThreadChat
               projectId={projectId}
               threadId={threadId}
-              currentRunId={thread?.currentRunId}
+              currentRunId={activeRun(thread)?.runId}
               initialMessages={messages.initialMessages ?? []}
               lastReplyPersisted={messages.lastReplyPersisted}
               initialPrompt={status.shouldAutoSubmitInitialPrompt ? selection.initialPrompt : undefined}

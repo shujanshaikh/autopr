@@ -2,6 +2,7 @@ import { api } from "@autopr/backend/convex/_generated/api";
 import { DEFAULT_THREAD_TITLE } from "@autopr/backend/convex/lib/threadWorktree";
 import { promptFilePart, type PromptFilePart } from "@autopr/shared/prompt-file-part";
 import type { RunStreamError } from "@autopr/shared/run-stream";
+import { activeRun } from "@autopr/shared/thread-run";
 import { useUploadFile } from "@convex-dev/r2/react";
 import type { NativeStackScreenProps } from "@react-navigation/native-stack";
 import type { UIMessage } from "ai";
@@ -134,7 +135,7 @@ function initialSubmitPendingFor(messageCount: number, params: Props["route"]["p
 function gitStatusEnabled(thread: Thread, initialSubmitPending: boolean) {
   return Boolean(
     thread?.sandboxRuntimeStatus === "started"
-    && !thread.isLive
+    && !activeRun(thread)
     && !initialSubmitPending
   );
 }
@@ -174,24 +175,19 @@ function agentActivity({
   activeStreamRunId: string | null;
   lastRole: string | undefined;
 }) {
-  const currentRunCompletedLocally = Boolean(
-    thread?.currentRunId
-    && completedStreamRunId === thread.currentRunId,
-  );
-  const currentRunStoppedLocally = Boolean(
-    thread?.currentRunId
-    && stoppedRunIds?.has(thread.currentRunId),
-  );
+  const currentRunId = activeRun(thread)?.runId;
+  const currentRunCompletedLocally = Boolean(currentRunId && completedStreamRunId === currentRunId);
+  const currentRunStoppedLocally = Boolean(currentRunId && stoppedRunIds?.has(currentRunId));
   const agentWorking = Boolean(
     !stopping
     && (
       (sending && pendingRunStartedAt !== null)
       || streamStatus !== "idle"
-      || (thread?.isLive && !currentRunCompletedLocally && !currentRunStoppedLocally)
+      || (currentRunId && !currentRunCompletedLocally && !currentRunStoppedLocally)
     ),
   );
-  const running = Boolean(thread?.isLive || sending || stopping || streamStatus !== "idle");
-  const activeRunId = thread?.currentRunId ?? activeStreamRunId;
+  const running = Boolean(currentRunId || sending || stopping || streamStatus !== "idle");
+  const activeRunId = currentRunId ?? activeStreamRunId;
   const canStop = Boolean(activeRunId && agentWorking);
   const awaitingAssistant = agentWorking && lastRole !== "assistant";
   return { agentWorking, running, canStop, awaitingAssistant };
@@ -290,10 +286,8 @@ export function ThreadScreen({ navigation, route }: Props) {
   const pendingStreamMessageRef = useRef<StreamingAssistantMessage | null>(null);
   const streamRenderTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const streamReconnectTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
-  const threadRunStateRef = useRef({
-    currentRunId: thread?.currentRunId,
-    isLive: Boolean(thread?.isLive),
-  });
+  const currentRunId = activeRun(thread)?.runId;
+  const currentRunIdRef = useRef(currentRunId);
   const {
     provider: selectedProvider,
     model: selectedModel,
@@ -313,9 +307,9 @@ export function ThreadScreen({ navigation, route }: Props) {
       persistedMessages: messages,
       optimisticUserMessage: optimisticMessage,
       streamingAssistantMessage: streamingAssistant,
-      allowPersistedPartRemoval: !thread?.isLive,
+      allowPersistedPartRemoval: !currentRunId,
     });
-  }, [messages, optimisticMessage, streamingAssistant, thread?.isLive]);
+  }, [messages, optimisticMessage, streamingAssistant, currentRunId]);
   const firstTitleMessage = useMemo(() => firstUserMessageForTitle(messages), [messages]);
   const [titleGeneration, setTitleGeneration] = useState({ threadId, attempt: 0 });
   const titleGenerationAttempt = titleAttemptFor(titleGeneration, threadId);
@@ -394,21 +388,17 @@ export function ThreadScreen({ navigation, route }: Props) {
   }, [messages]);
 
   useLayoutEffect(() => {
-    threadRunStateRef.current = {
-      currentRunId: thread?.currentRunId,
-      isLive: Boolean(thread?.isLive),
-    };
-  }, [thread?.currentRunId, thread?.isLive]);
+    currentRunIdRef.current = currentRunId;
+  }, [currentRunId]);
 
   useEffect(() => {
-    const currentRunId = thread?.currentRunId;
     for (const runId of stoppedRunIdsRef.current ?? []) {
       if (runId !== currentRunId) stoppedRunIdsRef.current?.delete(runId);
     }
     for (const runId of assistantMessageIdsByRunRef.current?.keys() ?? []) {
       if (runId !== currentRunId) assistantMessageIdsByRunRef.current?.delete(runId);
     }
-  }, [thread?.currentRunId]);
+  }, [currentRunId]);
 
   useEffect(() => {
     const fiber = runtime.runFork(ThreadStorage.use((storage) => storage.draft(threadId)).pipe(
@@ -619,8 +609,7 @@ export function ThreadScreen({ navigation, route }: Props) {
           && failedStreamRunIdRef.current !== runId
           && !stoppedRunIdsRef.current?.has(runId)
           && appIsActiveRef.current
-          && threadRunStateRef.current.isLive
-          && threadRunStateRef.current.currentRunId === runId
+          && currentRunIdRef.current === runId
         );
         streamRef.current = null;
         activeStreamRunIdRef.current = null;
@@ -636,32 +625,29 @@ export function ThreadScreen({ navigation, route }: Props) {
   }, [projectId, publishStreamingMessage, runtime, stopAgentStream, threadId]);
 
   useEffect(() => {
-    if (thread?.isLive && thread.currentRunId) {
+    if (thread && currentRunId) {
       if (!appIsActiveRef.current) return;
       if (streamReconnectTimerRef.current) return;
-      beginAgentStream(thread.currentRunId, thread.updatedAt);
+      beginAgentStream(currentRunId, thread.updatedAt);
       return;
     }
-    if (!thread?.isLive) {
-      if (activeStreamRunIdRef.current) return;
-      stopAgentStream();
-      activeStreamRunIdRef.current = null;
-      setStreamStatus("idle");
-      if (!sending && !stopping) {
-        timedRunIdRef.current = null;
-        pendingRunStartedAtRef.current = null;
-        setActiveRunStartedAt(undefined);
-      }
+    if (activeStreamRunIdRef.current) return;
+    stopAgentStream();
+    activeStreamRunIdRef.current = null;
+    setStreamStatus("idle");
+    if (!sending && !stopping) {
+      timedRunIdRef.current = null;
+      pendingRunStartedAtRef.current = null;
+      setActiveRunStartedAt(undefined);
     }
   }, [
     beginAgentStream,
+    currentRunId,
     sending,
     stopAgentStream,
     stopping,
     streamReconnectTick,
     streamStatus,
-    thread?.currentRunId,
-    thread?.isLive,
     thread?.updatedAt,
   ]);
 
@@ -711,7 +697,7 @@ export function ThreadScreen({ navigation, route }: Props) {
     const subscription = AppState.addEventListener("change", (state) => {
       const isActive = state === "active";
       appIsActiveRef.current = isActive;
-      if (isActive && thread?.isLive && thread.currentRunId) {
+      if (isActive && currentRunId) {
         failedStreamRunIdRef.current = null;
         setStreamReconnectTick((value) => value + 1);
         return;
@@ -723,7 +709,7 @@ export function ThreadScreen({ navigation, route }: Props) {
       }
     });
     return () => subscription.remove();
-  }, [stopAgentStream, thread?.currentRunId, thread?.isLive]);
+  }, [currentRunId, stopAgentStream]);
 
   useEffect(() => () => {
     stopAgentStream();
@@ -822,7 +808,7 @@ export function ThreadScreen({ navigation, route }: Props) {
   };
 
   const stop = async () => {
-    const runId = thread?.currentRunId ?? activeStreamRunIdRef.current;
+    const runId = currentRunId ?? activeStreamRunIdRef.current;
     if (!runId || stopping) return;
     setStopping(true);
     setSendError(null);
@@ -851,7 +837,7 @@ export function ThreadScreen({ navigation, route }: Props) {
       )));
     } catch (error) {
       stoppedRunIdsRef.current?.delete(runId);
-      if (thread?.isLive) {
+      if (currentRunId) {
         beginAgentStream(runId, activeRunStartedAt);
       }
       setSendError(error instanceof Error ? error.message : "The active run could not be stopped.");

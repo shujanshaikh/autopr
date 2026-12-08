@@ -253,7 +253,7 @@ export const publishAutomaticTurn = Effect.fn("autopilot.publishAutomaticTurn")(
   const operationId = autopilotPublishOperationId(finished.runId);
   const thread = yield* convex.query(api.threads.get, { threadId: finished.threadId });
   const project = thread && (yield* convex.query(api.projects.get, { projectId: thread.projectId }));
-  if (!thread || thread.gitMutationId !== operationId || !isGitLeaseActive(thread, Date.now())) return;
+  if (!thread || thread.gitLease?.operationId !== operationId || !isGitLeaseActive(thread, Date.now())) return;
   if (!project || !thread.autopilot?.enabled || thread.autopilot.automaticAssistantMessageId !== finished.assistantMessageId) {
     return yield* convex.mutation(api.threads.endGitMutation, { threadId: finished.threadId, mutationId: operationId });
   }

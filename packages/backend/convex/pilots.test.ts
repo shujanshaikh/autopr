@@ -69,7 +69,7 @@ async function pilotWithCrew() {
 }
 
 const runTurn = async (ctx: unknown, threadId: string, runId: string) => {
-  await started(ctx, { threadId, runId });
+  await started(ctx, { threadId, runId, assistantMessageId: `reply-${runId}` });
   return await finished(ctx, { threadId, runId });
 };
 
@@ -116,7 +116,7 @@ describe("pilots", () => {
     expect(thread(crewId).crewReportAt).toBe(first);
     expect(thread(pilotId).pilot).toMatchObject({ automaticTurns: 0 });
 
-    await ctx.db.patch(thread(pilotId)._id, { runReservation: undefined });
+    await ctx.db.patch(thread(pilotId)._id, { run: undefined });
     await deliver(ctx, pilotId, [{ threadId: crewId, reportedAt: first }], "second");
     await ctx.db.patch(thread(crewId)._id, { crewReportAt: first + 9 });
     await restore("user-second");
@@ -165,14 +165,14 @@ describe("pilots", () => {
     const begin = () => handlerOf(beginGitOperation)(ctx, {
       threadId: crewId, projectId: "p1", operationId: "op-1", action: "commit_push_create_pr", requireIdle: true,
     });
-    await started(ctx, { threadId: crewId, runId: "run-1" });
+    await started(ctx, { threadId: crewId, runId: "run-1", assistantMessageId: "reply-1" });
     expect(await begin()).toMatchObject({ acquired: false, reason: "busy" });
     await finished(ctx, { threadId: crewId, runId: "run-1" });
 
     const sideId = String(await handlerOf(createSideThread)(ctx, { parentThreadId: crewId }));
-    await started(ctx, { threadId: sideId, runId: "run-side" });
+    await started(ctx, { threadId: sideId, runId: "run-side", assistantMessageId: "reply-side" });
     expect(await begin()).toMatchObject({ acquired: false, reason: "busy" });
-    await finished(ctx, { threadId: sideId, runId: "run-side" });
+    await finished(ctx, { threadId: sideId, runId: "run-side", assistantMessageId: "reply-side" });
     expect(await begin()).toMatchObject({ acquired: true });
   });
 
@@ -188,7 +188,7 @@ describe("pilots", () => {
     await turn(ctx, message("report", report));
     expect(thread(pilotId).pilot).toMatchObject({ automaticTurns: 8 });
 
-    await ctx.db.patch(thread(pilotId)._id, { runReservation: undefined });
+    await ctx.db.patch(thread(pilotId)._id, { run: undefined });
     await handlerOf(setArchived)(ctx, { threadId: pilotId, archived: true });
     await expect(turn(ctx, message("stale", report))).rejects.toThrow();
 
@@ -218,11 +218,11 @@ describe("pilots", () => {
     await expect(add(ctx, { pilotThreadId: foreignPilot, threadId: crewId })).rejects.toThrow();
     await expect(handlerOf(promote)(ctx, { threadId: crewId, name: "Nested" })).rejects.toThrow();
 
-    await started(ctx, { threadId: crewId, runId: "run-busy" });
+    await started(ctx, { threadId: crewId, runId: "run-busy", assistantMessageId: "reply-busy" });
     await expect(add(ctx, { pilotThreadId: otherPilot, threadId: crewId })).rejects.toThrow();
     await handlerOf(removeFromCrew)(ctx, { threadId: crewId });
     await expect(add(ctx, { pilotThreadId: otherPilot, threadId: crewId })).rejects.toThrow();
-    await finished(ctx, { threadId: crewId, runId: "run-busy" });
+    await finished(ctx, { threadId: crewId, runId: "run-busy", assistantMessageId: "reply-busy" });
     await add(ctx, { pilotThreadId: pilotId, threadId: crewId });
 
     await add(ctx, { pilotThreadId: otherPilot, threadId: crewId });
@@ -253,7 +253,7 @@ describe("pilots", () => {
   it("counts a reserved turn toward the crew limit, even for a thread whose pull request is merged", async () => {
     const { ctx, thread, pilotId, crewId } = await pilotWithCrew();
     const otherId = await startCrew(ctx, { pilotThreadId: pilotId, title: "Add push" });
-    for (const merged of [crewId, otherId]) await ctx.db.patch(thread(merged)._id, { githubPullRequestState: "merged" });
+    for (const merged of [crewId, otherId]) await ctx.db.patch(thread(merged)._id, { pullRequest: { imported: { state: "merged" } } });
     for (let index = 0; index < MAX_CREW_THREADS - 1; index += 1) {
       await startCrew(ctx, { pilotThreadId: pilotId, title: `Thread ${index}` });
     }

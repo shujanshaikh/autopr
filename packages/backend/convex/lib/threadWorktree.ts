@@ -9,13 +9,11 @@ export const worktreeStatusValidator = v.union(
   v.literal("cleaned"),
 );
 
-export type ThreadWorkspaceMode = Infer<typeof workspaceModeValidator>;
 export type WorktreeStatus = Infer<typeof worktreeStatusValidator>;
 
 export const DEFAULT_THREAD_TITLE = "New thread";
 
 export interface ThreadBranchMetadata {
-  workspaceMode?: ThreadWorkspaceMode;
   baseBranch?: string;
   featureBranch?: string;
   worktreePath?: string;

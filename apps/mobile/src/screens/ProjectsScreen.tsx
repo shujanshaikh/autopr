@@ -1,3 +1,4 @@
+import { activeRun } from "@autopr/shared/thread-run";
 import { api } from "@autopr/backend/convex/_generated/api";
 import type { Doc } from "@autopr/backend/convex/_generated/dataModel";
 import { storedAgentProvider } from "@autopr/backend/convex/lib/projectSettings";
@@ -67,7 +68,7 @@ const ThreadRow = memo(function ThreadRow({
         <Text numberOfLines={1} style={[styles.projectName, { color: theme.muted }]}>
           {project?.repoFullName ?? project?.repoName ?? "Project"}
         </Text>
-        {thread.isLive ? (
+        {activeRun(thread) ? (
           <Text style={[styles.liveLabel, { color: theme.success }]}>Working</Text>
         ) : (
           <Text style={[styles.time, { color: theme.faint }]}>{formatRelativeTime(thread.updatedAt)}</Text>

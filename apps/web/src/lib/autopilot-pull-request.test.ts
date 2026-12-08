@@ -14,7 +14,7 @@ import { GithubAccount } from "./github-oauth-server";
 import { type WorkOSAuth, WorkOSSession } from "./workos-session";
 
 const project = { projectId: "project-1", repoFullName: "Acme/App" } as Doc<"projects">;
-const thread = { pullRequestNumber: 7, featureBranch: "feature" } as Doc<"threads">;
+const thread = { pullRequest: { number: 7, url: "u", branch: "feature" }, featureBranch: "feature" } as Doc<"threads">;
 const token = Redacted.make("owner-oauth-token");
 const session = WorkOSSession.layerTest(Option.some({
   user: { id: "thread-owner", email: "owner@example.com" } as WorkOSAuth["user"],
