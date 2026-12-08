@@ -1,4 +1,3 @@
-import { AUTOMATION_CLAIM_LIMIT } from "@autopr/backend/convex/lib/automation";
 import { schedules, task } from "@trigger.dev/sdk";
 
 import { type AutomationWake, claimDueAutomations, runAutomation } from "#/lib/automation-server";
@@ -26,13 +25,13 @@ export const automationClockTask = schedules.task({
   retry: { maxAttempts: 1 },
   run: async (_payload, { signal }) => {
     if (!process.env.AUTOPR_SERVER_JWT_PRIVATE_KEY) return;
-    let claimed: number;
-    do {
-      const due = await ServerRuntime.runPromise(claimDueAutomations, { signal });
-      claimed = due.length;
-      if (claimed > 0) {
-        await automationTask.batchTrigger(due.map((payload) => ({ payload, options: { concurrencyKey: payload.automationId } })));
+    let more = true;
+    while (more) {
+      const claimed = await ServerRuntime.runPromise(claimDueAutomations, { signal });
+      more = claimed.more;
+      if (claimed.wakes.length > 0) {
+        await automationTask.batchTrigger(claimed.wakes.map((payload) => ({ payload, options: { concurrencyKey: payload.automationId } })));
       }
-    } while (claimed === AUTOMATION_CLAIM_LIMIT);
+    }
   },
 });

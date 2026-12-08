@@ -233,6 +233,18 @@ describe("automations, end to end over the real Convex functions and the real Co
     expect(automation().nextRunAt).toBe(START + 14 * 86_400_000);
   });
 
+  it("never sends a saved prompt after the automation expired", async () => {
+    const { tick, create, prompts, automation, patchThread } = world();
+    await create('return { send: { prompt: "Still failing." } }', { every: "5 minutes", expires: "in 12 minutes" });
+    await patchThread({ currentRunId: "run-user", isLive: true });
+    await tick(5);
+    expect(automation()).toMatchObject({ pending: { prompt: "Still failing." } });
+    await patchThread({ currentRunId: undefined, isLive: false });
+    expect(await tick(10)).toBe(0);
+    expect(prompts()).toEqual([]);
+    expect(automation()).toMatchObject({ status: "done", pending: undefined, nextRunAt: undefined });
+  });
+
   it("drops wakes that queued up behind a slow delivery instead of running the code early", async () => {
     const { github, claim, tick, create, prompts, automation, patchThread } = world();
     await create(CI_WATCH, { every: "1 hour" });

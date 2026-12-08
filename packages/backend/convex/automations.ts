@@ -5,6 +5,7 @@ import { mutation, type MutationCtx, query, type QueryCtx } from "./_generated/s
 import { findOwnedThread, requireOwnedThread, requireUserId } from "./lib/auth";
 import {
   AUTOMATION_CLAIM_LIMIT,
+  AUTOMATION_EXPIRY_GRACE_MS,
   AUTOMATION_PROMPT_RETRY_MS,
   AUTOMATION_PROMPT_WINDOW_MS,
   AUTOMATION_UNFINISHED_RETRY_MS,
@@ -181,14 +182,19 @@ export const claimDue = mutation({
       .query("automations")
       .withIndex("by_next_run", (q) => q.gt("nextRunAt", 0).lt("nextRunAt", now + 1))
       .take(AUTOMATION_CLAIM_LIMIT);
+    const expired = (automation: Doc<"automations">) =>
+      automation.expiresAt !== undefined && now > automation.expiresAt + AUTOMATION_EXPIRY_GRACE_MS;
     for (const automation of due) {
-      await ctx.db.patch(automation._id, {
+      await ctx.db.patch(automation._id, expired(automation) ? { status: "done", nextRunAt: undefined, pending: undefined } : {
         nextRunAt: automation.pending
           ? now + AUTOMATION_PROMPT_RETRY_MS
           : nextAutomationRun(automation, now) ?? now + AUTOMATION_UNFINISHED_RETRY_MS,
       });
     }
-    return due.map(({ automationId, authorId, revision }) => ({ automationId, authorId, revision }));
+    return {
+      more: due.length === AUTOMATION_CLAIM_LIMIT,
+      wakes: due.filter((automation) => !expired(automation)).map(({ automationId, authorId, revision }) => ({ automationId, authorId, revision })),
+    };
   },
 });
 
