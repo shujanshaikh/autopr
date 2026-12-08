@@ -28,6 +28,7 @@ export interface HarnessModel {
   readonly instructionOptions?: ProviderOptions | undefined;
   readonly patchTool?: ((apply: (operation: PatchOperation) => Promise<PatchResult>) => Tool) | undefined;
   readonly withEffort?: ((effort: ReasoningLevel) => HarnessModel) | undefined;
+  readonly onUsage?: ((usage: LanguageModelUsage) => void) | undefined;
 }
 
 export interface HarnessLoopOptions {
@@ -86,6 +87,15 @@ export function addUsage(total: LoopUsage, other: LoopUsage) {
   total.cacheWriteTokens += other.cacheWriteTokens;
 }
 
+export function meteredModel(model: HarnessModel, onUsage: (usage: LanguageModelUsage) => void): HarnessModel {
+  const { withEffort } = model;
+  return {
+    ...model,
+    onUsage,
+    ...(withEffort ? { withEffort: (effort: ReasoningLevel) => meteredModel(withEffort(effort), onUsage) } : {}),
+  };
+}
+
 export function pruneToolTraffic(messages: readonly ModelMessage[], keep = RECENT_MESSAGES): ModelMessage[] {
   let boundary = Math.max(0, messages.length - keep);
   while (boundary > 0 && messages[boundary]?.role === "tool") boundary -= 1;
@@ -113,6 +123,7 @@ function loopSettings(options: HarnessLoopOptions, usage: LoopUsage) {
     ...(options.signal ? { abortSignal: options.signal } : {}),
     maxRetries: 2,
     stopWhen: [isStepCount(options.maxSteps ?? MAX_TURN_STEPS), outOfTime],
+    onLanguageModelCallEnd: (call: { usage: LanguageModelUsage }) => options.model.onUsage?.(call.usage),
     onStepEnd: (step: { usage: LanguageModelUsage }) => addStep(usage, step.usage),
   };
 }

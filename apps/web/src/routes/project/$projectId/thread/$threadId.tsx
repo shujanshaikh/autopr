@@ -25,6 +25,7 @@ import { ThreadGitStatusIndicator } from "#/components/thread/thread-git-status-
 import { CHANGES_PANEL_SHORTCUT, isChangesPanelShortcut, ThreadHeaderMenu } from "#/components/thread/thread-header-menu";
 import { ThreadHeaderBar, ThreadHeaderTitle, ThreadStartPreview, ThreadViewTabs } from "#/components/thread/thread-start-preview";
 import { isAgentProvider, isReasoningEffort, type AgentProvider } from "@autopr/backend/convex/lib/projectSettings";
+import { ThreadCost } from "#/components/thread/thread-cost";
 import { useModelProviders } from "#/lib/model-providers";
 import { parseThreadDiffSearch, type ThreadDiffSearch } from "#/lib/thread-diff";
 import { useThreadMessages } from "#/lib/thread-messages-query";
@@ -366,6 +367,8 @@ function ThreadPageHeader({
           thread={thread}
         />
       )}
+
+      {thread ? <ThreadCost threadId={threadId} /> : null}
 
       {thread ? (
         <ThreadHeaderMenu

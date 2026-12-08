@@ -2,6 +2,7 @@ export { earlierTurns, replayChunks, resumableParts, resumeMessages } from "./ha
 export {
   addUsage,
   emptyUsage,
+  meteredModel,
   runHelperLoop,
   streamHarnessTurn,
   type HarnessLoopEnd,

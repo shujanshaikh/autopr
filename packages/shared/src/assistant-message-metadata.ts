@@ -103,6 +103,23 @@ export function getAssistantRunCost(metadata: unknown): TokenCost | null {
   );
 }
 
+export function threadModelCost(messages: ReadonlyArray<{ role: string; metadata?: unknown }>) {
+  let total = 0;
+  let pricedTurns = 0;
+  let unpricedTurns = 0;
+  for (const { role, metadata } of messages) {
+    if (role !== "assistant") continue;
+    const cost = getAssistantRunCost(metadata);
+    if (cost) {
+      total += cost.total;
+      pricedTurns += 1;
+    } else if (getAssistantRunUsage(metadata)) {
+      unpricedTurns += 1;
+    }
+  }
+  return pricedTurns === 0 && unpricedTurns > 0 ? undefined : { total, unpricedTurns };
+}
+
 export function readAssistantRunMetadata(metadata: unknown): AssistantRunMetadata | null {
   return decodeMetadata(metadata).pipe(
     Option.flatMapNullishOr(({ run }) => {
@@ -147,23 +164,7 @@ export function formatTokens(value: number) {
 }
 
 export function formatRunCost(value: number) {
-  if (!Number.isFinite(value) || value <= 0) {
-    return "$0.0000";
-  }
-
-  if (value < 0.0001) {
-    return "<$0.0001";
-  }
-
-  if (value < 1) {
-    return `$${value.toFixed(4)}`;
-  }
-
-  if (value < 10) {
-    return `$${value.toFixed(3)}`;
-  }
-
-  return `$${value.toFixed(2)}`;
+  return value > 0 && value < 0.005 ? "<$0.01" : `$${value.toFixed(2)}`;
 }
 
 export function formatRunDuration(totalSeconds: number) {
