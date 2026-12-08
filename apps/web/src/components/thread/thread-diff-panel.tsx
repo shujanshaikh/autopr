@@ -33,6 +33,8 @@ import type { ThreadDiffEntry, ThreadDiffScope } from "@autopr/shared/thread-dif
 
 export type { ThreadDiffPanelTabKind, ThreadPanelTabDefinition } from "./thread-diff-panel-tabs";
 
+export type ThreadSideThreadLink = { threadId: string };
+
 export type ThreadPullRequestLink = { number: number; requestId: number };
 
 export type ThreadDiffPanelProps = {
@@ -52,6 +54,7 @@ export type ThreadDiffPanelProps = {
   fixPullRequestChecksDisabled?: boolean;
   deepLink?: ThreadDiffDeepLink;
   pullRequestLink?: ThreadPullRequestLink;
+  sideThreadLink?: ThreadSideThreadLink;
 };
 
 const MIN_PANEL_WIDTH = 380;
@@ -118,11 +121,20 @@ function panelClassName(isResizingPanel: boolean, panelMaximized: boolean, open:
   );
 }
 
-function usePanelTabs(deepLink: ThreadDiffDeepLink | undefined, pullRequestLink: ThreadPullRequestLink | undefined) {
+function sideThreadTab(threadId: string): ThreadDiffPanelVisibleTab {
+  return { id: `side-thread:${threadId}`, kind: "side-thread", threadId };
+}
+
+function usePanelTabs(
+  deepLink: ThreadDiffDeepLink | undefined,
+  pullRequestLink: ThreadPullRequestLink | undefined,
+  sideThreadLink: ThreadSideThreadLink | undefined,
+) {
   const [visibleTabs, setVisibleTabs] = useState<ThreadDiffPanelVisibleTab[]>(() => [OVERVIEW_TAB, DIFF_TAB]);
   const [activeTabId, setActiveTabId] = useState(DIFF_TAB.id);
   const [handledDeepLink, setHandledDeepLink] = useState(deepLink);
   const [handledPullRequestLink, setHandledPullRequestLink] = useState(pullRequestLink);
+  const [handledSideThreadLink, setHandledSideThreadLink] = useState<ThreadSideThreadLink>();
   const [linkedPullRequest, setLinkedPullRequest] = useState(pullRequestLink);
   const [overviewDeepLink, setOverviewDeepLink] = useState<ThreadDiffDeepLink>();
 
@@ -143,6 +155,15 @@ function usePanelTabs(deepLink: ThreadDiffDeepLink | undefined, pullRequestLink:
         ? current
         : [...current, { id: "pull-request", kind: "pull-request" }]);
       setActiveTabId("pull-request");
+    }
+  }
+
+  if (sideThreadLink !== handledSideThreadLink) {
+    setHandledSideThreadLink(sideThreadLink);
+    if (sideThreadLink) {
+      const tab = sideThreadTab(sideThreadLink.threadId);
+      setVisibleTabs((current) => (current.some(({ id }) => id === tab.id) ? current : [...current, tab]));
+      setActiveTabId(tab.id);
     }
   }
 
@@ -243,6 +264,7 @@ export function ThreadDiffPanel({
   fixPullRequestChecksDisabled,
   deepLink,
   pullRequestLink,
+  sideThreadLink,
 }: ThreadDiffPanelProps) {
   const [panelWidth, setPanelWidth] = useState(() => getMaxPanelWidth());
   const [isResizingPanel, setIsResizingPanel] = useState(false);
@@ -257,7 +279,7 @@ export function ThreadDiffPanel({
     setLinkedPullRequest,
     overviewDeepLink,
     setOverviewDeepLink,
-  } = usePanelTabs(deepLink, pullRequestLink);
+  } = usePanelTabs(deepLink, pullRequestLink, sideThreadLink);
   const { sandboxStatusLoading, sandboxRuntimeStatus, sandboxStatusError, refreshSandboxStatus, ensureSandboxStatus } = useSandboxRuntimeStatus(projectId, threadId);
   const [surfaceMenuOpen, setSurfaceMenuOpen] = useState(false);
   const diffPreferences = usePierreDiffPreferences();
@@ -384,11 +406,9 @@ export function ThreadDiffPanel({
   const panelMaximized = open && maximized;
 
   const openSideThread = useCallback((sideThreadId: string) => {
-    const tabId = `side-thread:${sideThreadId}`;
-    setVisibleTabs((current) => (
-      current.some((tab) => tab.id === tabId) ? current : [...current, { id: tabId, kind: "side-thread", threadId: sideThreadId }]
-    ));
-    setActiveTabId(tabId);
+    const tab = sideThreadTab(sideThreadId);
+    setVisibleTabs((current) => (current.some(({ id }) => id === tab.id) ? current : [...current, tab]));
+    setActiveTabId(tab.id);
   }, [setActiveTabId, setVisibleTabs]);
 
   const startSideThread = useCallback(() => {

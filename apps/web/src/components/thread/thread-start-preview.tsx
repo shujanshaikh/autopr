@@ -19,8 +19,8 @@ const ignore = () => undefined;
 export function ThreadHeaderTitle({ title, subtitle, icon }: { title: string; subtitle?: string; icon?: ReactNode }) {
   return (
     <>
-      <p className="truncate text-[15px] font-medium leading-5 text-foreground lg:hidden xl:inline-flex xl:h-8 xl:min-w-24 xl:max-w-[22rem] xl:shrink-[100] xl:items-center xl:gap-2 xl:rounded-[8px] xl:bg-[color:var(--project-panel-soft)] xl:px-2.5 xl:text-[13px] xl:font-normal xl:leading-normal">
-        {icon ?? <MessageSquare className="hidden size-3.5 shrink-0 opacity-70 xl:block" aria-hidden="true" />}
+      <p className="truncate text-[15px] font-medium leading-5 text-foreground lg:inline-flex lg:h-8 lg:min-w-24 lg:max-w-[26rem] lg:items-center lg:gap-2 lg:rounded-[8px] lg:bg-foreground/[0.08] lg:px-2.5 lg:text-[13px]">
+        {icon ?? <MessageSquare className="hidden size-3.5 shrink-0 opacity-70 lg:block" aria-hidden="true" />}
         <span className="min-w-0 truncate">{title}</span>
       </p>
       {subtitle ? (
@@ -127,7 +127,7 @@ export function ThreadStartPreview({ prompt, header }: { prompt: string; header?
         </ThreadHeaderBar>
       ) : null}
       {header ? <ThreadViewTabs changesOpen={false} disabled onChangesOpenChange={ignore} /> : null}
-      <section aria-busy="true" className="relative flex min-h-0 w-full min-w-0 flex-1 flex-col overflow-hidden">
+      <section aria-busy="true" className="relative flex min-h-0 w-full min-w-0 flex-1 flex-col overflow-hidden [--chat-gutter:0.75rem] sm:[--chat-gutter:2rem]">
         <div className="relative min-h-0 min-w-0 flex-1 overflow-hidden">
           <ThreadMessages
             messages={NO_MESSAGES}
@@ -141,8 +141,8 @@ export function ThreadStartPreview({ prompt, header }: { prompt: string; header?
             onSelectChangedFile={ignore}
           />
         </div>
-        <div ref={dockRef} className="autopr-composer-dock pointer-events-none absolute inset-x-0 bottom-0 z-20 min-w-0 px-3 pb-[max(0.5rem,env(safe-area-inset-bottom))] pt-10 sm:px-8 sm:pb-[max(0.75rem,env(safe-area-inset-bottom))]">
-          <div className="mx-auto w-full min-w-0 max-w-3xl">
+        <div ref={dockRef} className="autopr-composer-dock pointer-events-none absolute inset-x-0 bottom-0 z-20 min-w-0 px-(--chat-gutter) pb-[max(0.5rem,env(safe-area-inset-bottom))] pt-10 sm:pb-[max(0.75rem,env(safe-area-inset-bottom))]">
+          <div className="mx-auto w-full min-w-0 max-w-4xl">
             <PromptInputProvider>
               <PromptInput className="autopr-chat-composer relative z-10 min-w-0 max-w-full" onSubmit={ignore}>
                 <PromptInputBody>

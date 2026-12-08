@@ -587,19 +587,22 @@ export function ThreadCommitButton({
   const primaryModel = primaryButtonModel(resolution, status, disabled, busy);
   const busyAction = mutation.isPending ? mutation.variables?.action : activeOperation?.requestedAction;
   const progressAction = activeOperation?.requestedAction ?? activeAction;
+  const hasAction = busy || threadGitActions.some((action) => resolution.actions[action].enabled);
   const progressVisible = progressOpen && hasOperationActivity(activeOperation, busy, result, error);
 
   return (
     <>
-      <ButtonGroup className="mr-1 h-9 self-center lg:h-8">
-        <PrimaryGitActionButton
-          model={primaryModel}
-          busy={busy}
-          busyAction={busyAction}
-          onClick={() => resolution.primaryAction && runAction(resolution.primaryAction)}
-        />
-        <GitActionMenu resolution={resolution} disabled={disabled || busy} shipTone={primaryModel.shipTone} onRunAction={runAction} />
-      </ButtonGroup>
+      {hasAction ? (
+        <ButtonGroup className="mr-1 h-9 self-center lg:h-8">
+          <PrimaryGitActionButton
+            model={primaryModel}
+            busy={busy}
+            busyAction={busyAction}
+            onClick={() => resolution.primaryAction && runAction(resolution.primaryAction)}
+          />
+          <GitActionMenu resolution={resolution} disabled={disabled || busy} shipTone={primaryModel.shipTone} onRunAction={runAction} />
+        </ButtonGroup>
+      ) : null}
 
       <GitActionDialog
         open={dialogOpen}

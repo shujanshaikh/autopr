@@ -188,8 +188,8 @@ export const ConversationMessageNavigation = ({
                 >
                   <span
                     className={cn(
-                      "h-0.5 rounded-full bg-muted-foreground/35 transition-[width,background-color] duration-150 motion-reduce:transition-none group-hover:bg-muted-foreground/70",
-                      isCurrent ? "w-6 bg-foreground/60" : "w-3.5",
+                      "h-0.5 w-2.5 rounded-full bg-muted-foreground/35 transition-colors duration-150 motion-reduce:transition-none group-hover:bg-muted-foreground/70",
+                      isCurrent && "bg-foreground/80",
                     )}
                   />
                 </button>

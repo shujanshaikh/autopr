@@ -174,8 +174,9 @@ export function PilotRow({
     <li className="group/pilot list-none">
       <div
         className={cn(
-          "relative flex h-9 items-center gap-1.5 rounded-lg pl-1 pr-2 text-sidebar-foreground/75 transition-colors",
+          "relative flex h-9 items-center gap-1.5 rounded-lg pr-2 text-sidebar-foreground/75 transition-colors",
           active ? "bg-sidebar-accent text-sidebar-foreground" : "hover:bg-sidebar-accent/60 hover:text-sidebar-foreground",
+          crewCount > 0 ? "pl-1" : "pl-2.5",
           archived && !active && "text-sidebar-foreground/45",
         )}
       >
@@ -187,16 +188,17 @@ export function PilotRow({
           onFocus={onPrefetch}
           className="absolute inset-0 z-0 cursor-pointer rounded-lg outline-none focus-visible:ring-1 focus-visible:ring-sidebar-ring/50"
         />
-        <button
-          type="button"
-          aria-label={expanded ? `Hide ${pilot.title}'s crew` : `Show ${pilot.title}'s crew`}
-          aria-expanded={expanded}
-          disabled={crewCount === 0}
-          onClick={onToggle}
-          className="relative z-10 inline-flex size-5 shrink-0 items-center justify-center rounded-[5px] text-sidebar-foreground/45 outline-none transition hover:bg-sidebar-foreground/10 hover:text-sidebar-foreground focus-visible:ring-1 focus-visible:ring-sidebar-ring/50 disabled:opacity-0"
-        >
-          <Chevron className="size-3" aria-hidden="true" />
-        </button>
+        {crewCount > 0 ? (
+          <button
+            type="button"
+            aria-label={expanded ? `Hide ${pilot.title}'s crew` : `Show ${pilot.title}'s crew`}
+            aria-expanded={expanded}
+            onClick={onToggle}
+            className="relative z-10 inline-flex size-5 shrink-0 items-center justify-center rounded-[5px] text-sidebar-foreground/45 outline-none transition hover:bg-sidebar-foreground/10 hover:text-sidebar-foreground focus-visible:ring-1 focus-visible:ring-sidebar-ring/50"
+          >
+            <Chevron className="size-3" aria-hidden="true" />
+          </button>
+        ) : null}
         <div className="pointer-events-none relative z-10 flex min-w-0 flex-1 items-center gap-2">
           <PilotFace face={pilot.pilot?.face} name={pilot.title} className={cn(archived && "opacity-60")} />
           {isRenaming ? (

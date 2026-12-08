@@ -28,6 +28,12 @@
   background: color-mix(in srgb, var(--muted-foreground) 45%, transparent);
 }
 
+.fade-truncate {
+  overflow: hidden;
+  white-space: nowrap;
+  mask-image: linear-gradient(to right, black calc(100% - 1.5rem), transparent);
+}
+
 .surface-tabs-scroll {
   scrollbar-width: none;
 }
@@ -153,20 +159,20 @@
   --project-muted: var(--framer-ink-muted);
   --project-selected: var(--framer-surface-2);
   --project-selected-strong: var(--framer-accent-blue);
-  --sidebar: oklch(0.1640 0 0);
+  --sidebar: #09090a;
   --sidebar-foreground: var(--framer-ink);
-  --sidebar-accent: oklch(0.2250 0 0);
+  --sidebar-accent: #1a1a1b;
   --sidebar-accent-foreground: var(--framer-ink);
-  --sidebar-border: oklch(0.2000 0 0);
+  --sidebar-border: #1a1a1b;
 }
 
 .dark .project-shell .workspace-panel {
-  --background: oklch(0.2178 0 0);
-  --card: oklch(0.2178 0 0);
-  --muted: oklch(0.2450 0 0);
-  --input: oklch(0.2450 0 0);
-  --accent: oklch(0.2750 0 0);
-  --border: oklch(0.2850 0 0);
+  --background: #121213;
+  --card: #121213;
+  --muted: #1a1a1b;
+  --input: #1a1a1b;
+  --accent: #222223;
+  --border: #232324;
   --framer-canvas: var(--background);
   --framer-surface-1: var(--card);
   --framer-surface-2: var(--muted);

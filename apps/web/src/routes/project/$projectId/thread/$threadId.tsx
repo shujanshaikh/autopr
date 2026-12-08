@@ -4,9 +4,9 @@ import { DEFAULT_THREAD_TITLE } from "@autopr/backend/convex/lib/threadWorktree"
 import { cn } from "@autopr/ui/lib/utils";
 import { useSidebar } from "@autopr/ui/components/sidebar";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@autopr/ui/components/tooltip";
-import { useConvexAuth, useQuery } from "convex/react";
+import { useConvexAuth, useMutation, useQuery } from "convex/react";
 import { isThreadSettled } from "@autopr/shared/thread-settled";
-import { PanelRight } from "lucide-react";
+import { PanelRight, Plus } from "lucide-react";
 import { type ReactNode, Suspense, useCallback, useEffect, useEffectEvent, useMemo, useState } from "react";
 
 import { PilotFace } from "#/components/pilot/pilot-face";
@@ -18,10 +18,9 @@ import {
   usePilotDigest,
 } from "#/components/pilot/pilot-panel";
 import Loader from "#/components/loader";
-import { ThreadAutopilotStatus } from "#/components/thread/thread-autopilot-status";
 import { ThreadChat } from "#/components/thread/thread-chat";
 import { ThreadCommitButton } from "#/components/thread/thread-commit-button";
-import { ThreadGitStatusIndicator } from "#/components/thread/thread-git-status-indicator";
+import type { ThreadSideThreadLink } from "#/components/thread/thread-diff-panel";
 import { CHANGES_PANEL_SHORTCUT, isChangesPanelShortcut, ThreadHeaderMenu } from "#/components/thread/thread-header-menu";
 import { ThreadHeaderBar, ThreadHeaderTitle, ThreadStartPreview, ThreadViewTabs } from "#/components/thread/thread-start-preview";
 import { isAgentProvider, isReasoningEffort, type AgentProvider } from "@autopr/backend/convex/lib/projectSettings";
@@ -232,21 +231,17 @@ function PilotCrewLink({ pilot }: { pilot: PilotState["pilotOfThread"] }) {
 }
 
 function ThreadPageHeaderSummary({
-  projectId,
   threadId,
   thread,
   startingPrompt,
   pilotOfThread,
-  coordinatorOnly,
-  gitStatusEnabled,
+  onOpenSideThread,
 }: {
-  projectId: string;
   threadId: string;
   thread: ThreadPageData["thread"];
   startingPrompt?: string;
   pilotOfThread: PilotState["pilotOfThread"];
-  coordinatorOnly: boolean;
-  gitStatusEnabled: boolean;
+  onOpenSideThread: (sideThreadId: string) => void;
 }) {
   return (
     <div className="min-w-0 flex-1 px-1.5 md:pl-3 lg:flex lg:items-center lg:gap-1 lg:pl-2.5">
@@ -254,23 +249,35 @@ function ThreadPageHeaderSummary({
         title={thread?.title ?? (startingPrompt ? DEFAULT_THREAD_TITLE : "Untitled conversation")}
         subtitle={thread?.featureBranch}
         icon={thread?.pilot
-          ? <PilotFace face={thread.pilot.face} name={thread.title} className="hidden size-4 rounded-[5px] xl:inline-flex" />
+          ? <PilotFace face={thread.pilot.face} name={thread.title} className="hidden size-4 rounded-[5px] lg:inline-flex" />
           : undefined}
       />
+      {thread ? <NewSideThreadButton threadId={threadId} onOpen={onOpenSideThread} /> : null}
       <PilotCrewLink pilot={pilotOfThread} />
-      {thread && !coordinatorOnly ? (
-        <>
-          <ThreadGitStatusIndicator
-            projectId={projectId}
-            threadId={threadId}
-            thread={thread}
-            expectedBranch={thread.featureBranch}
-            enabled={gitStatusEnabled}
-          />
-          <ThreadAutopilotStatus thread={thread} />
-        </>
-      ) : null}
     </div>
+  );
+}
+
+function NewSideThreadButton({ threadId, onOpen }: { threadId: string; onOpen: (sideThreadId: string) => void }) {
+  const createSideThread = useMutation(api.threads.createSideThread);
+  return (
+    <Tooltip>
+      <TooltipTrigger
+        render={
+          <button
+            type="button"
+            aria-label="New side thread"
+            onClick={() => void createSideThread({ parentThreadId: threadId }).then(onOpen, (error) => {
+              console.error("Could not start a side thread", error);
+            })}
+            className="hidden size-8 shrink-0 items-center justify-center rounded-[8px] text-muted-foreground outline-none transition-colors hover:bg-[color:var(--project-panel-soft)] hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring/45 lg:inline-flex"
+          >
+            <Plus className="size-4" aria-hidden="true" />
+          </button>
+        }
+      />
+      <TooltipContent side="bottom" sideOffset={8}>New side thread</TooltipContent>
+    </Tooltip>
   );
 }
 
@@ -330,6 +337,7 @@ function ThreadPageHeader({
   diffVisible,
   diffCount,
   onDiffPanelOpenChange,
+  onOpenSideThread,
 }: {
   projectId: string;
   threadId: string;
@@ -342,20 +350,17 @@ function ThreadPageHeader({
   diffVisible: boolean;
   diffCount: number;
   onDiffPanelOpenChange: (open: boolean) => void;
+  onOpenSideThread: (sideThreadId: string) => void;
 }) {
   return (
     <ThreadHeaderBar>
       <ThreadPageHeaderSummary
-        projectId={projectId}
         threadId={threadId}
         thread={thread}
         startingPrompt={startingPrompt}
         pilotOfThread={pilotOfThread}
-        coordinatorOnly={coordinatorOnly}
-        gitStatusEnabled={gitStatusEnabled}
+        onOpenSideThread={onOpenSideThread}
       />
-
-      {thread && !coordinatorOnly ? <ThreadAutopilotStatus thread={thread} compact /> : null}
 
       {coordinatorOnly ? null : (
         <ThreadCommitButton
@@ -470,6 +475,11 @@ function ProjectThreadPageContent() {
   });
   const status = threadPageStatus({ projectId, project, thread, initialPrompt: selection.initialPrompt, messages });
   const projectDisabled = !project;
+  const [sideThreadLink, setSideThreadLink] = useState<ThreadSideThreadLink>();
+  const openSideThread = (sideThreadId: string) => {
+    setSideThreadLink({ threadId: sideThreadId });
+    diffPanel.handleDiffPanelOpenChange(true);
+  };
 
   return (
     <div className="flex min-w-0 flex-1 flex-col overflow-hidden">
@@ -485,6 +495,7 @@ function ProjectThreadPageContent() {
         diffVisible={diffPanel.diffVisible}
         diffCount={diffPanel.diffCount}
         onDiffPanelOpenChange={diffPanel.handleDiffPanelOpenChange}
+        onOpenSideThread={openSideThread}
       />
 
       {pilot.isPilot ? (
@@ -523,6 +534,7 @@ function ProjectThreadPageContent() {
               modelConnectionIssue={modelProviders.issue}
               diffPanelOpen={diffPanel.diffPanelOpen}
               diffDeepLink={diffDeepLink}
+              sideThreadLink={sideThreadLink}
               onDiffPanelOpenChange={diffPanel.handleDiffPanelOpenChange}
               onDiffCountChange={diffPanel.handleDiffCountChange}
               thread={thread}
