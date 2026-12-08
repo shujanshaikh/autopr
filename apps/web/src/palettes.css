@@ -8,11 +8,11 @@
   --pl-primary: oklch(0.8546 0.117 334.7771);
   --pl-on-primary: oklch(0.2174 0.0841 327.9991);
   --pd-bg: oklch(0.145 0 0);
-  --pd-panel: oklch(0.2178 0 0);
-  --pd-sidebar: oklch(0.164 0 0);
+  --pd-panel: #121213;
+  --pd-sidebar: #09090a;
   --pd-fg: oklch(0.93 0 0);
   --pd-muted: oklch(0.68 0 0);
-  --pd-border: oklch(0.285 0 0);
+  --pd-border: #232324;
   --pd-primary: oklch(0.56 0.19 268);
   --pd-on-primary: oklch(0.985 0 0);
 }

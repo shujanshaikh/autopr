@@ -15,7 +15,7 @@ import {
 } from "@autopr/ui/components/dialog";
 import { cn } from "@autopr/ui/lib/utils";
 import { getToolName, isFileUIPart, isReasoningUIPart, isTextUIPart, isToolUIPart, type UIMessage } from "ai";
-import { Bot, Check, ChevronDown, Copy } from "lucide-react";
+import { Check, ChevronDown, Copy } from "lucide-react";
 import { type ReactNode, useCallback, useEffect, useMemo, useRef, useState } from "react";
 
 import {
@@ -268,7 +268,7 @@ function AwaitingAgentIndicator({ startedAt }: { startedAt?: number }) {
 
   return (
     <output aria-live="polite" aria-label="Agent is thinking">
-      <div className="mx-auto max-w-[680px] px-6 py-2.5 sm:px-8">
+      <div className="mx-auto w-full max-w-4xl px-4 py-2.5">
         <div className="flex items-center gap-1.5 text-[13px]">
           <Shimmer as="span" duration={1.4}>Thinking</Shimmer>
           {elapsedSeconds !== undefined ? (
@@ -296,32 +296,18 @@ function useRunDurationSeconds(active: boolean, startedAt: number | undefined, m
   return active ? elapsedSeconds : persistedRun?.durationSeconds ?? clientRun.durationSeconds;
 }
 
-function AssistantRunSummary({ active, durationSeconds, metadata }: { active: boolean; durationSeconds?: number; metadata: unknown }) {
-  const tokenUsage = getAssistantRunUsage(metadata);
-  const tokenCount = tokenUsage ? contextTokensFromUsage(tokenUsage) : undefined;
-  const runCost = getAssistantRunCost(metadata);
+function runLabel(active: boolean, durationSeconds: number | undefined) {
+  const verb = active ? "Working" : "Worked";
+  return durationSeconds === undefined ? verb : `${verb} for ${formatRunDuration(durationSeconds)}`;
+}
 
-  return (
-    <>
-      <span className="tabular-nums">
-        {durationSeconds === undefined
-          ? active ? "Working" : "Worked"
-          : `${active ? "Working" : "Worked"} for ${formatRunDuration(durationSeconds)}`}
-      </span>
-      {tokenCount !== undefined ? (
-        <>
-          <span aria-hidden="true" className="h-3 w-px bg-border/70" />
-          <span className="tabular-nums">{formatTokens(tokenCount)} tokens</span>
-        </>
-      ) : null}
-      {runCost && runCost.total > 0 ? (
-        <>
-          <span aria-hidden="true" className="h-3 w-px bg-border/70" />
-          <span className="tabular-nums">{formatRunCost(runCost.total)}</span>
-        </>
-      ) : null}
-    </>
-  );
+function runUsageLabel(metadata: unknown) {
+  const tokenUsage = getAssistantRunUsage(metadata);
+  const runCost = getAssistantRunCost(metadata);
+  return [
+    ...(tokenUsage ? [`${formatTokens(contextTokensFromUsage(tokenUsage))} tokens`] : []),
+    ...(runCost && runCost.total > 0 ? [formatRunCost(runCost.total)] : []),
+  ].join(" · ") || undefined;
 }
 
 function AssistantRunTimerRow({
@@ -338,36 +324,45 @@ function AssistantRunTimerRow({
   startedAt?: number;
 }) {
   const durationSeconds = useRunDurationSeconds(active, startedAt, metadata);
-  const hasDetails = (detailsCount ?? 0) > 0;
+  const usage = runUsageLabel(metadata);
+  const hasSteps = (detailsCount ?? 0) > 0;
 
-  if (durationSeconds === undefined && !hasDetails) {
+  if (durationSeconds === undefined && !hasSteps && !usage) {
     return null;
   }
 
-  const summary = <AssistantRunSummary active={active} durationSeconds={durationSeconds} metadata={metadata} />;
+  const label = runLabel(active, durationSeconds);
 
-  if (!hasDetails) {
+  if (!hasSteps && !usage) {
     return (
-      <div className="mb-2.5 flex w-full flex-wrap items-center gap-x-2 gap-y-1 text-xs font-medium text-muted-foreground/75">
-        {summary}
-      </div>
+      <p className="mb-5 mt-1 w-full text-center text-[13px] font-normal tabular-nums text-muted-foreground/75">
+        {label}
+      </p>
     );
   }
 
   return (
-    <Collapsible className="group mb-2.5 w-full" defaultOpen={false}>
-      <CollapsibleTrigger className="flex w-full cursor-pointer flex-wrap items-center gap-x-2 gap-y-1 text-left text-xs font-medium text-muted-foreground/75 outline-none transition-colors hover:text-foreground/85 focus-visible:ring-1 focus-visible:ring-ring/40">
-        <ChevronDown
-          className="size-3.5 shrink-0 text-muted-foreground/60 transition-transform duration-200 group-data-[state=open]:rotate-180"
-          aria-hidden="true"
-        />
-        {summary}
+    <Collapsible className="group mb-5 mt-1 w-full" defaultOpen={false}>
+      <CollapsibleTrigger
+        title={usage}
+        className="group/run flex w-full cursor-pointer items-center justify-center text-[13px] font-normal tabular-nums text-muted-foreground/75 outline-none transition-colors hover:text-foreground/85 focus-visible:ring-1 focus-visible:ring-ring/40"
+      >
+        <span className="relative">
+          {label}
+          <ChevronDown
+            className="absolute left-full top-1/2 ml-1.5 size-3.5 -translate-y-1/2 opacity-0 transition-[opacity,rotate] duration-200 group-hover/run:opacity-60 group-focus-visible/run:opacity-60 group-data-panel-open/run:rotate-180 group-data-panel-open/run:opacity-60 pointer-coarse:opacity-60"
+            aria-hidden="true"
+          />
+        </span>
         <span className="sr-only">Toggle run details</span>
       </CollapsibleTrigger>
-      <CollapsibleContent className="overflow-hidden pt-2 data-[state=closed]:animate-out data-[state=closed]:fade-out-0 data-[state=closed]:slide-out-to-top-1 data-[state=open]:animate-in data-[state=open]:fade-in-0 data-[state=open]:slide-in-from-top-1">
-        <div className="space-y-1.5 border-l border-border/25 pl-3">
-          {children}
-        </div>
+      <CollapsibleContent className="overflow-hidden pt-3 data-[state=closed]:animate-out data-[state=closed]:fade-out-0 data-[state=closed]:slide-out-to-top-1 data-[state=open]:animate-in data-[state=open]:fade-in-0 data-[state=open]:slide-in-from-top-1">
+        {usage ? <p className="mb-1 text-center text-xs font-normal tabular-nums text-muted-foreground/75">{usage}</p> : null}
+        {hasSteps ? (
+          <div className="space-y-1.5 border-l border-border/25 pl-3">
+            {children}
+          </div>
+        ) : null}
       </CollapsibleContent>
     </Collapsible>
   );
@@ -432,12 +427,12 @@ export function ThreadMessages({
 
   return (
   <Conversation autoScroll={!scrollMessagesToTop} className="minimal-scrollbar h-full min-h-0">
-    <ConversationContent className="pb-[var(--composer-dock-height,10.5rem)]">
+    <ConversationContent className="px-(--chat-gutter) pb-[var(--composer-dock-height,10.5rem)]">
     {displayedMessages !== messages
       ? <div aria-hidden="true" className="h-16 shrink-0" />
       : keyedMessages.length > 0 ? <div aria-hidden="true" className="min-h-0 flex-1" /> : null}
     {keyedMessages.length === 0 && emptyState ? emptyState : keyedMessages.length === 0 ? (
-      <ConversationEmptyState className="mx-auto max-w-[680px] items-start px-6 py-10 text-left sm:px-8" icon={<Bot className="size-6 text-muted-foreground" />}>
+      <ConversationEmptyState className="mx-auto max-w-4xl items-start px-4 py-10 text-left">
         <div className="max-w-xl">
           <p className="text-[11px] font-medium uppercase tracking-[0.16em] text-muted-foreground">
             Repository thread
@@ -705,7 +700,7 @@ export function ThreadMessages({
               from={message.role}
               align={crewReport ? "start" : undefined}
               className={cn(
-                "mx-auto w-full min-w-0 max-w-[680px] px-6 py-3 sm:px-8",
+                "mx-auto w-full min-w-0 max-w-4xl px-4",
                 isUser ? "py-2.5" : "py-3.5",
                 messageKey === keyedMessages[0]?.messageKey && "animate-none!",
               )}
@@ -751,7 +746,7 @@ export function ThreadMessages({
                     className={cn(
                       "min-w-0 max-w-full",
                       isUser
-                        ? "rounded-[var(--radius-xxl)] border border-border/45 bg-muted/45 px-3.5 py-2.5 text-[14px] leading-[1.65] text-foreground [overflow-wrap:anywhere] dark:bg-muted/30"
+                        ? "rounded-[var(--radius-xl)] bg-foreground/[0.06] px-3.5 py-2.5 text-[14px] leading-[1.65] text-foreground [overflow-wrap:anywhere]"
                         : "w-full",
                     )}
                   >
@@ -787,7 +782,7 @@ export function ThreadMessages({
   
     {error ? (
       <div className="w-full min-w-0 max-w-full" role="alert">
-        <div className="mx-auto w-full min-w-0 max-w-[680px] px-6 py-3 sm:px-8">
+        <div className="mx-auto w-full min-w-0 max-w-4xl px-4 py-3">
           <div className="rounded-[var(--radius-lg)] border border-destructive/25 bg-destructive/5 px-3.5 py-2.5">
             <p className="break-words text-[13px] text-destructive [overflow-wrap:anywhere]">{error.message}</p>
           </div>

@@ -43,7 +43,7 @@ import { ModelConnectionNotice } from "#/components/model-connection-notice";
 import { DriveFullNotice } from "#/components/settings/settings-drive";
 import { useSkillPicker } from "#/components/skill-picker";
 import { AgentModelPicker } from "#/components/agent-model-picker";
-import { ThreadDiffPanel } from "#/components/thread/thread-diff-panel";
+import { ThreadDiffPanel, type ThreadSideThreadLink } from "#/components/thread/thread-diff-panel";
 import { MarkdownLinkHandlerContext } from "#/components/ai-elements/markdown-components";
 import { ThreadMessages } from "#/components/thread/thread-messages";
 import {
@@ -102,6 +102,7 @@ type ThreadChatProps = {
   modelConnectionIssue?: ModelConnectionIssue;
   diffPanelOpen: boolean;
   diffDeepLink?: ThreadDiffDeepLink;
+  sideThreadLink?: ThreadSideThreadLink;
   onDiffPanelOpenChange: (open: boolean) => void;
   onDiffCountChange: (count: number) => void;
   thread?: Doc<"threads"> | null;
@@ -493,6 +494,8 @@ function ThreadChatPanel({
       id={sideThread ? undefined : "thread-chat-panel"}
       className={cn(
         "relative h-full min-h-0 min-w-0 flex-1 flex-col overflow-hidden transition-opacity duration-200 ease-out motion-reduce:transition-none",
+        "[--chat-gutter:0.75rem]",
+        sideThread ? "sm:[--chat-gutter:1rem]" : "sm:[--chat-gutter:2rem]",
         diffPanelOpen ? "hidden lg:flex" : "flex",
         maximized && "lg:pointer-events-none lg:opacity-0",
       )}
@@ -605,7 +608,7 @@ function ThreadChatPromptInput({
     >
       <ModelConnectionNotice
         issue={modelConnectionIssue}
-        className="rounded-t-[var(--radius-xxl)] border-b-border/40 bg-transparent px-3.5"
+        className="rounded-t-[var(--radius-xl)] border-b-border/40 bg-transparent px-3.5"
       />
       <PromptInputHeader className="autopr-composer-attachments">
         <DiffPromptContextChips
@@ -747,12 +750,11 @@ function ThreadChatComposerDock({
     <div
       ref={composerDockRef}
       className={cn(
-        "pointer-events-none absolute z-20 min-w-0 px-3 pb-[max(0.5rem,env(safe-area-inset-bottom))] pt-10 sm:px-4 sm:pb-[max(0.75rem,env(safe-area-inset-bottom))]",
+        "pointer-events-none absolute z-20 min-w-0 px-(--chat-gutter) pb-[max(0.5rem,env(safe-area-inset-bottom))] pt-10 sm:pb-[max(0.75rem,env(safe-area-inset-bottom))]",
         pilotStart ? "inset-x-0 top-1/2 -translate-y-1/2" : "autopr-composer-dock inset-x-0 bottom-0",
-        !sideThread && "sm:px-8",
       )}
     >
-      <div className="pointer-events-auto mx-auto w-full min-w-0 max-w-3xl">
+      <div className="pointer-events-auto mx-auto w-full min-w-0 max-w-4xl">
         <AgentRunIssuePanel issue={thread?.agentRunIssue ?? thread?.workflowIssue} />
         {thread?.driveFullAt ? <ThreadDriveFullPanel threadId={threadId} /> : null}
         <PullRequestCiFailureNotice
@@ -821,6 +823,7 @@ function ThreadChatRuntime({
   modelConnectionIssue,
   diffPanelOpen,
   diffDeepLink,
+  sideThreadLink,
   onDiffPanelOpenChange,
   onDiffCountChange,
   thread,
@@ -1017,6 +1020,7 @@ function ThreadChatRuntime({
         fixPullRequestChecksDisabled={actionsDisabled}
         deepLink={diffDeepLink ?? diff.selectedDiffLink}
         pullRequestLink={pullRequestLink}
+        sideThreadLink={sideThreadLink}
       />}
     </section>
   );

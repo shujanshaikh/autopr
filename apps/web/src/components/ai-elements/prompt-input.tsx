@@ -393,7 +393,7 @@ export const PromptInput = ({
       >
         <InputGroup
           className={cn(
-            "h-auto overflow-hidden rounded-[var(--radius-xxl)] border-border/55 bg-muted/35 shadow-none transition-[border-color,background-color,box-shadow] duration-200",
+            "h-auto overflow-hidden rounded-[var(--radius-xl)] border-border/55 bg-muted/35 shadow-none transition-[border-color,background-color,box-shadow] duration-200",
             "has-[[data-slot=input-group-control]:focus-visible]:border-border/80 has-[[data-slot=input-group-control]:focus-visible]:bg-muted/45 has-[[data-slot=input-group-control]:focus-visible]:ring-0",
             "dark:bg-muted/20 dark:has-[[data-slot=input-group-control]:focus-visible]:bg-muted/30",
             className,

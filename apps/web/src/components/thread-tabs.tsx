@@ -34,9 +34,9 @@ function storeTabs(tabs: readonly ThreadTab[]) {
   }
 }
 
-const tabClassName = "group/tab relative flex h-8 min-w-0 max-w-[220px] flex-1 basis-[180px] items-center gap-2 rounded-[8px] border pl-2.5 pr-1.5 text-[13px] transition-colors";
-const activeTabClassName = "border-[color:var(--project-strong-line)] bg-[color:var(--project-panel-soft)] text-foreground";
-const idleTabClassName = "border-transparent bg-[color:var(--project-panel-soft)]/55 text-muted-foreground hover:bg-[color:var(--project-panel-soft)] hover:text-foreground";
+const tabClassName = "group/tab relative flex h-8 min-w-0 max-w-56 flex-1 basis-56 items-center gap-2 rounded-[8px] border px-2.5 text-[13px] transition-colors";
+const activeTabClassName = "border-foreground/[0.06] bg-foreground/[0.1] text-foreground";
+const idleTabClassName = "border-transparent bg-foreground/[0.04] text-muted-foreground hover:bg-foreground/[0.07] hover:text-foreground";
 
 export function ThreadTabs({
   projects,
@@ -118,7 +118,7 @@ export function ThreadTabs({
                 <span className="absolute -right-0.5 -top-0.5 size-1.5 rounded-full bg-[color:var(--framer-success)]" aria-label="Working" />
               ) : null}
             </span>
-            <span className="pointer-events-none relative min-w-0 flex-1 truncate">{title}</span>
+            <span className="fade-truncate pointer-events-none relative min-w-0 flex-1">{title}</span>
             <Tooltip>
               <TooltipTrigger
                 render={
@@ -126,10 +126,7 @@ export function ThreadTabs({
                     type="button"
                     onClick={() => closeTab(tab)}
                     aria-label={`Close ${title}`}
-                    className={cn(
-                      "relative inline-flex size-5 shrink-0 items-center justify-center rounded-[4px] text-muted-foreground transition hover:bg-[color:var(--project-panel)] hover:text-foreground focus-visible:opacity-100",
-                      active ? "opacity-100" : "opacity-0 group-hover/tab:opacity-100",
-                    )}
+                    className="absolute right-1.5 inline-flex size-5 items-center justify-center rounded-[4px] bg-sidebar-accent text-muted-foreground opacity-0 transition hover:text-foreground focus-visible:opacity-100 group-hover/tab:opacity-100 pointer-coarse:opacity-100"
                   />
                 }
               >

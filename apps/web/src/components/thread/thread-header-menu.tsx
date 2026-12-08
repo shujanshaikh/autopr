@@ -1,3 +1,4 @@
+import { autopilotStatus, type AutopilotState } from "@autopr/backend/convex/lib/autopilot";
 import type { ThreadGitStatus } from "@autopr/backend/convex/lib/gitStatus";
 import {
   DropdownMenu,
@@ -8,14 +9,37 @@ import {
   DropdownMenuSeparator,
   DropdownMenuTrigger,
 } from "@autopr/ui/components/dropdown-menu";
-import { Check, ExternalLink, GitCompareArrows, MoreHorizontal, RefreshCw } from "lucide-react";
+import { threadApi } from "@autopr/shared/web-api";
+import { Check, ExternalLink, Eye, GitCompareArrows, MoreHorizontal, RefreshCw } from "lucide-react";
 
+import { fetchJson } from "#/lib/fetch-json";
 import { resolveThreadBranchLabel, useThreadGitStatus } from "#/lib/thread-git-status-query";
 
 export const CHANGES_PANEL_SHORTCUT = "⇧⌘G";
 
 export function isChangesPanelShortcut(event: KeyboardEvent) {
   return (event.metaKey || event.ctrlKey) && event.shiftKey && !event.altKey && event.key.toLowerCase() === "g";
+}
+
+const kindLabels: Record<ThreadGitStatus["kind"], string> = {
+  not_repository: "Not a Git repository",
+  synchronized: "Clean and synchronized",
+  uncommitted: "Uncommitted changes",
+  ahead: "Ahead of upstream",
+  behind: "Behind upstream",
+  diverged: "Diverged from upstream",
+  detached: "Detached HEAD",
+  no_upstream: "No upstream",
+  no_remote: "No remote",
+  remote_unavailable: "Remote unavailable",
+};
+
+function statusDescription(status: ThreadGitStatus) {
+  const pieces = [kindLabels[status.kind]];
+  if (status.aheadCount) pieces.push(`${status.aheadCount} ahead`);
+  if (status.behindCount) pieces.push(`${status.behindCount} behind`);
+  if (status.remoteError?.message) pieces.push(status.remoteError.message);
+  return pieces.join(" · ");
 }
 
 function changeSummary(status: ThreadGitStatus | undefined) {
@@ -33,6 +57,25 @@ function changeSummary(status: ThreadGitStatus | undefined) {
   return { additions, deletions };
 }
 
+function AutopilotMenuItem({ projectId, threadId, autopilot }: { projectId: string; threadId: string; autopilot?: AutopilotState }) {
+  const enabled = Boolean(autopilot?.enabled);
+  return (
+    <DropdownMenuItem
+      onClick={() => void fetchJson(threadApi(projectId, threadId), {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ action: "set_autopilot", enabled: !enabled }),
+        errorMessage: "Could not change autopilot.",
+      }).catch(() => undefined)}
+      className="gap-2.5 px-2.5"
+    >
+      <Eye className="size-4 text-muted-foreground" aria-hidden="true" />
+      <span className="flex-1">{enabled ? "Turn off autopilot" : "Turn on autopilot"}</span>
+      {enabled ? <span className="text-[11px] text-muted-foreground">{autopilotStatus(autopilot)?.label}</span> : null}
+    </DropdownMenuItem>
+  );
+}
+
 export function ThreadHeaderMenu({
   projectId,
   threadId,
@@ -45,7 +88,7 @@ export function ThreadHeaderMenu({
 }: {
   projectId: string;
   threadId: string;
-  thread: { gitStatus?: ThreadGitStatus; gitStatusInvalidatedAt?: number };
+  thread: { gitStatus?: ThreadGitStatus; gitStatusInvalidatedAt?: number; autopilot?: AutopilotState; pullRequestNumber?: number };
   title: string;
   expectedBranch?: string;
   gitStatusEnabled: boolean;
@@ -81,6 +124,11 @@ export function ThreadHeaderMenu({
           <DropdownMenuLabel className="px-2.5 pb-1.5 pt-2">
             <span className="block truncate text-[13px] font-medium text-foreground">{title}</span>
             {branch ? <span className="mt-0.5 block truncate font-mono text-[11px] text-muted-foreground">{branch}</span> : null}
+            {status || query.error ? (
+              <span className="mt-0.5 block text-[11px] text-muted-foreground">
+                {status ? statusDescription(status) : query.error?.message}
+              </span>
+            ) : null}
           </DropdownMenuLabel>
         </DropdownMenuGroup>
         <DropdownMenuSeparator />
@@ -109,6 +157,9 @@ export function ThreadHeaderMenu({
           <RefreshCw className="size-4 text-muted-foreground" aria-hidden="true" />
           <span className="flex-1">Refresh Git status</span>
         </DropdownMenuItem>
+        {thread.pullRequestNumber === undefined ? null : (
+          <AutopilotMenuItem projectId={projectId} threadId={threadId} autopilot={thread.autopilot} />
+        )}
         {pullRequest ? (
           <>
             <DropdownMenuSeparator />

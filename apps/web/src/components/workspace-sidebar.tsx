@@ -44,7 +44,6 @@ import {
   CircleDashed,
   CircleX,
   Clock3,
-  GitBranch,
   Loader2,
   LogOut,
   MailOpen,
@@ -79,6 +78,8 @@ import {
 } from "react";
 
 import { WorkOSUserButton } from "#/components/auth/workos-user-button";
+import { AnthropicLogo } from "#/components/icons/anthropic-logo";
+import { OpenAILogo } from "#/components/icons/openai-logo";
 import { ModeToggle } from "#/components/mode-toggle";
 import { deleteThreadWithCleanup } from "#/lib/delete-thread";
 import { fetchJson } from "#/lib/fetch-json";
@@ -107,6 +108,7 @@ import { PullRequestStatus } from "#/components/pull-request/pull-request-status
 import type { SettingsTab } from "#/components/settings/settings-workspace";
 import { SIDEBAR_PAGE_DISPLAY } from "#/lib/sidebar-pages";
 import { useUserPreferences } from "#/lib/user-preferences";
+import { isAgentProvider, type AgentProvider } from "@autopr/backend/convex/lib/projectSettings";
 import { orderedSidebarPages, type SidebarPage } from "@autopr/backend/convex/lib/userPreferences";
 
 const THREAD_MENU_ITEM = "gap-2.5 rounded-md px-2 py-1.5 text-[13px]";
@@ -116,6 +118,13 @@ export type WorkspaceThread = FunctionReturnType<typeof api.threads.listForSideb
 export type WorkspaceProject = FunctionReturnType<typeof api.projects.list>[number];
 
 const sidebarIconButtonClassName = "inline-flex size-8 shrink-0 items-center justify-center rounded-[6px] text-sidebar-foreground/60 transition hover:bg-sidebar-accent hover:text-sidebar-foreground focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-sidebar-ring/50 disabled:cursor-not-allowed disabled:opacity-35";
+
+const sectionActionClassName = "inline-flex size-6 shrink-0 items-center justify-center rounded-[5px] text-sidebar-foreground/50 transition hover:bg-sidebar-accent hover:text-sidebar-foreground focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-sidebar-ring/50 disabled:cursor-not-allowed disabled:opacity-35";
+
+function ProviderLogo({ provider }: { provider: AgentProvider }) {
+  const Logo = provider === "anthropic" ? AnthropicLogo : OpenAILogo;
+  return <Logo className="size-3 shrink-0 opacity-70" />;
+}
 
 function projectName(repoFullName: string) {
   const parts = repoFullName.split("/");
@@ -224,14 +233,6 @@ type ThreadRowProps = {
   onMoveToPilot: (pilotThreadId: string) => void;
   onRemoveFromCrew?: () => void;
 };
-
-function threadBranch(thread: WorkspaceThread, project: WorkspaceProject | undefined) {
-  return thread.featureBranch
-    ?? project?.currentBranch
-    ?? project?.repoBranch
-    ?? project?.defaultBranch
-    ?? "main";
-}
 
 function ThreadSnoozeMenuItem({
   snoozed,
@@ -574,7 +575,6 @@ function ShelvedThreadRow({
 
 function ActiveThreadRow({
   thread,
-  project,
   active,
   pinned,
   shortcut,
@@ -587,7 +587,7 @@ function ActiveThreadRow({
   onActivate,
   onPrefetch,
   onDoubleClick,
-}: ThreadRowLayoutProps & Pick<ThreadRowProps, "project"> & { pinned: boolean }) {
+}: ThreadRowLayoutProps & { pinned: boolean }) {
   const activity = sidebarThreadActivity(thread);
   const pullRequestSignal = activity === "working" ? undefined : sidebarPullRequestSignal(thread);
   return (
@@ -627,9 +627,8 @@ function ActiveThreadRow({
         <div className="pointer-events-none relative z-10 mt-1 flex min-w-0 items-center gap-1.5 text-[11.5px] text-sidebar-foreground/45">
           {pullRequestSignal ? <PullRequestSignal signal={pullRequestSignal} /> : null}
           <ProjectBadge name={repoName} />
-          <span className="min-w-0 max-w-[45%] shrink-0 truncate">{repoName}</span>
-          <GitBranch className="ml-0.5 size-3 shrink-0 opacity-70" aria-hidden="true" />
-          <span className="min-w-0 flex-1 truncate font-mono text-[10.5px]">{threadBranch(thread, project)}</span>
+          <span className="fade-truncate min-w-0 flex-1">{repoName}</span>
+          {isAgentProvider(thread.agentProvider) ? <ProviderLogo provider={thread.agentProvider} /> : null}
           {pullRequestLink}
         </div>
       </div>
@@ -709,7 +708,7 @@ function ThreadRow({
     />
   ) : (
     <span className={cn(
-      "min-w-0 flex-1 truncate text-[13px] leading-[1.35]",
+      "fade-truncate min-w-0 flex-1 text-[13px] leading-[1.35]",
       unread ? "font-semibold text-sidebar-foreground" : "font-medium",
     )}>
       {thread.title ?? "Untitled thread"}
@@ -765,7 +764,7 @@ function ThreadRow({
     return <ShelvedThreadRow {...layoutProps} snoozed={snoozed} />;
   }
 
-  return <ActiveThreadRow {...layoutProps} project={project} pinned={pinned} />;
+  return <ActiveThreadRow {...layoutProps} pinned={pinned} />;
 }
 
 function SidebarPageLinks({
@@ -935,16 +934,13 @@ function SidebarPilotsSection({
       <div className="flex h-10 items-center gap-1.5 px-2">
         <h2 className="min-w-0 flex-1 truncate text-[13px] font-medium text-sidebar-foreground">
           Pilots
-          {count > 0 ? (
-            <span className="ml-1.5 text-[11px] font-normal tabular-nums text-sidebar-foreground/35">{count}</span>
-          ) : null}
         </h2>
         <button
           type="button"
           onClick={onCreatePilot}
           aria-label="New Pilot"
           title="New Pilot"
-          className="inline-flex size-6 shrink-0 items-center justify-center rounded-[5px] text-sidebar-foreground/50 transition hover:bg-sidebar-accent hover:text-sidebar-foreground focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-sidebar-ring/50"
+          className={sectionActionClassName}
         >
           <Plus className="size-3.5" aria-hidden="true" />
         </button>
@@ -1102,13 +1098,9 @@ function SidebarThreadList({
             aria-expanded={settledExpanded}
             className="mt-3 flex h-7 w-full items-center gap-1.5 rounded-lg px-2.5 text-left text-[12px] text-sidebar-foreground/45 transition hover:bg-sidebar-accent/60 hover:text-sidebar-foreground focus-visible:ring-1 focus-visible:ring-sidebar-ring/50"
           >
-            {settledExpanded ? (
-              <ChevronDown className="size-3" aria-hidden="true" />
-            ) : (
-              <ChevronRight className="size-3" aria-hidden="true" />
-            )}
             <span>Settled</span>
             <span className="text-[11px] tabular-nums text-sidebar-foreground/30">{settled.length}</span>
+            <ChevronRight className={cn("ml-auto size-3 transition-transform", settledExpanded && "rotate-90")} aria-hidden="true" />
           </button>
         </li>
       ) : null}
@@ -1769,12 +1761,17 @@ export function WorkspaceSidebar({
               <div className="flex h-10 items-center gap-1.5 px-2">
                 <h2 className="min-w-0 flex-1 truncate text-[13px] font-medium text-sidebar-foreground">
                   Threads
-                  {threads !== undefined ? (
-                    <span className="ml-1.5 text-[11px] font-normal tabular-nums text-sidebar-foreground/35">
-                      {threadCount}
-                    </span>
-                  ) : null}
                 </h2>
+                <button
+                  type="button"
+                  onClick={() => openNewThread()}
+                  disabled={!orderedProjects?.length}
+                  aria-label="New thread"
+                  title="New thread (⌘⇧O)"
+                  className={sectionActionClassName}
+                >
+                  <Plus className="size-3.5" aria-hidden="true" />
+                </button>
               </div>
 
               {listState === "ready" ? (
@@ -1804,23 +1801,26 @@ export function WorkspaceSidebar({
                 />
               )}
             </div>
-            <SidebarPagesNav
-              visible={!preferences.sidebarPagesAtTop}
-              className="shrink-0 border-t border-sidebar-border/60 px-2 py-1.5"
-              pages={sidebarPages}
-              pullsProjectId={pullsProjectId}
-              onPullsPage={onPullsPage}
-              onOpenSettings={onOpenSettings}
-            />
           </div>
         </SidebarContent>
 
         <SidebarFooter className="border-t border-sidebar-border/70 p-2">
           <SidebarMenu>
             <SidebarMenuItem>
-              <div className="flex h-9 items-center gap-1 px-1 group-data-[collapsible=icon]:flex-col group-data-[collapsible=icon]:h-auto group-data-[collapsible=icon]:px-0">
+              <div className="flex h-9 items-center gap-0.5 px-1 [&_:is(a,button)]:size-7 group-data-[collapsible=icon]:flex-col group-data-[collapsible=icon]:h-auto group-data-[collapsible=icon]:px-0">
                 <WorkOSUserButton className="size-8 group-data-[collapsible=icon]:hidden" />
                 <span className="flex-1 group-data-[collapsible=icon]:hidden" />
+                {preferences.sidebarPagesAtTop ? null : (
+                  <nav aria-label="Pages" className="flex items-center gap-0.5 group-data-[collapsible=icon]:hidden">
+                    <SidebarPageLinks
+                      pages={sidebarPages}
+                      pullsProjectId={pullsProjectId}
+                      onPullsPage={onPullsPage}
+                      collapsed
+                      onOpenSettings={onOpenSettings}
+                    />
+                  </nav>
+                )}
                 <button
                   type="button"
                   onClick={() => onOpenSettings()}
