@@ -22,14 +22,9 @@ import {
   sandboxRuntimeStatusValidator,
   sandboxStatusValidator,
 } from "./lib/sandboxStatus";
-import { RETIRED_FIELDS, type RetiredTable } from "./lib/retiredFields";
 import { setupSnapshotValidator } from "./lib/threadMachine";
 import { worktreeStatusValidator } from "./lib/threadWorktree";
 import { userPreferencesPatchFields } from "./lib/userPreferences";
-
-function retired<T extends RetiredTable>(table: T) {
-  return Object.fromEntries(RETIRED_FIELDS[table].map((field) => [field, v.optional(v.any())])) as Record<never, never>;
-}
 
 export default defineSchema({
   projects: defineTable({
@@ -63,7 +58,6 @@ export default defineSchema({
     createdAt: v.number(),
     updatedAt: v.number(),
     lastOpenedAt: v.optional(v.number()),
-    ...retired("projects"),
   })
     .index("by_author", ["authorId"])
     .index("by_author_repo", ["authorId", "repoFullName"])
@@ -112,7 +106,6 @@ export default defineSchema({
     nextSyncAt: v.optional(v.number()),
     createdAt: v.number(),
     updatedAt: v.number(),
-    ...retired("sandboxCosts"),
   })
     .index("by_author", ["authorId"])
     .index("by_sandbox_id", ["sandboxId"])
@@ -125,7 +118,6 @@ export default defineSchema({
     ...userPreferencesPatchFields,
     createdAt: v.number(),
     updatedAt: v.number(),
-    ...retired("userSettings"),
   }).index("by_author", ["authorId"]),
 
   threads: defineTable({
@@ -177,7 +169,6 @@ export default defineSchema({
     pilot: v.optional(pilotStateValidator),
     pilotThreadId: v.optional(v.string()),
     crewReportAt: v.optional(v.number()),
-    ...retired("threads"),
   })
     .index("by_thread_id", ["threadId"])
     .index("by_parent", ["parentThreadId"])
