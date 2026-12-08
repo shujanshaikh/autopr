@@ -10,6 +10,7 @@ import {
   use,
   useMemo,
   useState,
+  type CSSProperties,
   type ReactNode,
 } from "react";
 
@@ -26,6 +27,7 @@ import {
   SettingsDialog,
   type SettingsTab,
 } from "#/components/settings/settings-workspace";
+import { SidebarResizeHandle, sidebarWidthValue, useSidebarWidth } from "#/components/sidebar-resize-handle";
 import { ThreadTabs } from "#/components/thread-tabs";
 import { WorkspaceSidebar } from "#/components/workspace-sidebar";
 import type { GithubOAuthRepository } from "#/lib/github-api";
@@ -116,9 +118,14 @@ export function WorkspaceShell({
   const openSettings = useCallback((tab?: SettingsTab) => selectSettingsTab(tab ?? DEFAULT_SETTINGS_TAB), [selectSettingsTab]);
   const closeSettings = useCallback(() => selectSettingsTab(undefined), [selectSettingsTab]);
 
+  const [sidebarWidth, setSidebarWidth] = useSidebarWidth();
+
   return (
     <TooltipProvider>
-      <SidebarProvider className="project-shell h-dvh max-h-dvh overflow-hidden">
+      <SidebarProvider
+        className="project-shell h-dvh max-h-dvh overflow-hidden"
+        style={{ "--sidebar-width": sidebarWidthValue(sidebarWidth) } as CSSProperties}
+      >
         <WorkspaceSidebar
           projects={projects}
           threads={threads}
@@ -127,6 +134,7 @@ export function WorkspaceShell({
           onCreateProject={() => addRepository()}
           onOpenSettings={openSettings}
         />
+        <SidebarResizeHandle width={sidebarWidth} onWidthChange={setSidebarWidth} />
         <SidebarInset className="min-w-0 overflow-hidden md:peer-data-[variant=inset]:m-0 md:peer-data-[variant=inset]:rounded-none md:peer-data-[variant=inset]:border-0 md:peer-data-[variant=inset]:shadow-none">
           <ThreadTabs
             projects={projects}
