@@ -5,11 +5,11 @@ import { LandingPage } from "#/components/landing/landing-page";
 export const Route = createFileRoute("/")({
   head: () => ({
     meta: [
-      { title: "AutoPR | Your autonomous code companion" },
+      { title: "Autopr | Close the laptop. The work keeps going." },
       {
         name: "description",
         content:
-          "AutoPR reviews, refactors, and ships pull requests so your team stays in flow while focused agents handle the busywork.",
+          "Autopr is a coding agent that runs on its own cloud computer. Describe a change, go outside, and come back to a pull request.",
       },
     ],
   }),

@@ -1,55 +1,26 @@
-import { Link } from "@tanstack/react-router";
-import { ArrowUp, GitPullRequest } from "lucide-react";
+import { type ReactNode, type RefObject, useEffect, useRef } from "react";
+
 import { AutoprIcon, AutoprWordmark } from "#/components/icons/autopr-logo";
+import { Mascot, useMascotEyes } from "#/components/landing/mascot";
 
 const signInHref = "/api/auth/sign-in?returnTo=%2Fdashboard";
-const sourceHref = "https://github.com/shujanshaikh/autoprdev";
-
-const reasons = [
-  {
-    title: "Your own key",
-    copy: "Add an Anthropic or OpenAI API key and each thread's agent runs Claude or GPT models on it, with no markup on tokens.",
-  },
-  {
-    title: "A computer for every thread",
-    copy: "A thread can get its own VM on its own branch, booted from a snapshot taken after your setup script ran. The agent can run your app and click through it, not just the tests.",
-  },
-  {
-    title: "Steer it from your phone",
-    copy: "The mobile app reads the same live threads, so you can check on a run or send the next message from anywhere.",
-  },
-  {
-    title: "Open source",
-    copy: "MIT licensed. Read the code, fork it, change it.",
-  },
-] as const;
-
-function Wordmark() {
-  return (
-    <a href="#top" className="lp-wordmark" aria-label="AutoPR home">
-      <AutoprIcon className="lp-wordmark-icon" />
-      <AutoprWordmark className="lp-wordmark-text" />
-    </a>
-  );
-}
+const sourceHref = "https://github.com/shujanshaikh/autopr";
 
 function Header() {
   return (
     <header className="lp-header">
-      <Wordmark />
+      <a href="#top" className="lp-wordmark" aria-label="Autopr home">
+        <AutoprIcon className="lp-wordmark-icon" />
+        <AutoprWordmark className="lp-wordmark-text" />
+      </a>
       <nav className="lp-nav" aria-label="Primary">
         <a href="#how">How it works</a>
-        <a href="#why">Why AutoPR</a>
         <a href={sourceHref}>GitHub</a>
+        <a href={signInHref}>Sign in</a>
       </nav>
-      <div className="lp-header-actions">
-        <a href={signInHref} className="lp-signin">
-          Sign in
-        </a>
-        <a href={signInHref} className="lp-btn lp-btn-ink lp-btn-sm">
-          Get started
-        </a>
-      </div>
+      <a href={signInHref} className="lp-btn lp-btn-white lp-btn-sm">
+        Start with a repo
+      </a>
     </header>
   );
 }
@@ -57,33 +28,32 @@ function Header() {
 function Hero() {
   return (
     <section className="lp-hero">
-      <div className="lp-hero-copy">
-        <h1 className="lp-h1">Describe the change. Get the pull request.</h1>
-        <p className="lp-lede">
-          AutoPR gives every thread its own cloud computer. The agent edits and tests your code there, then opens a pull request on GitHub.
-        </p>
-        <div className="lp-ctas">
-          <a href={signInHref} className="lp-btn lp-btn-coral">
-            Start with a repo
-          </a>
-          <a href={sourceHref} className="lp-btn lp-btn-line">
-            Read the source
-          </a>
-        </div>
-        <ul className="lp-facts">
-          <li>Claude or GPT models, on your API key</li>
-          <li>MIT licensed</li>
-          <li>Web and mobile</li>
-        </ul>
+      <h1 className="lp-h1">
+        Close the laptop.
+        <br />
+        The work keeps going.
+      </h1>
+      <p className="lp-lede">
+        Autopr is a coding agent that runs on its own cloud computer. Describe a change, go outside, and come back to a pull request.
+      </p>
+      <div className="lp-ctas">
+        <a href={signInHref} className="lp-btn">
+          Start with a repo
+        </a>
+        <a href={sourceHref} className="lp-btn lp-btn-white">
+          Read the source
+        </a>
       </div>
-      <div className="lp-hero-art">
-        <img className="lp-peek" src="/images/landing/hero-peek.png" alt="" width={247} height={211} />
-        <div className="lp-shot">
+      <div className="lp-stage">
+        <div className="lp-perch">
+          <Mascot />
+        </div>
+        <div className="lp-window">
           <img
             src="/images/landing/app-thread.webp"
-            alt="An AutoPR thread: the agent adds rate limiting to an upload endpoint, runs the tests, and shows the diff next to the conversation."
-            width={2880}
-            height={1800}
+            alt="An Autopr thread. The agent has rate limited an upload endpoint, tested it and opened pull request 214. The diff is open beside the conversation."
+            width={2400}
+            height={1500}
           />
         </div>
       </div>
@@ -91,126 +61,127 @@ function Hero() {
   );
 }
 
-function PromptPanel() {
+function Walk() {
   return (
-    <div className="lp-panel">
-      <p className="lp-panel-ask">Someone hammered POST /api/upload with 40k requests last night. Rate-limit it per user (20/min), return 429 with Retry-After, and add a test.</p>
-      <div className="lp-panel-bar">
-        <span>acme/web</span>
-        <span>Boat</span>
-        <span className="lp-panel-send" aria-hidden="true">
-          <ArrowUp className="size-3.5" />
-        </span>
+    <section id="how" className="lp-scene lp-walk">
+      <div className="lp-scene-text">
+        <h2 className="lp-h2">You go for a walk.</h2>
+        <p>Autopr reads your code, writes the change and runs the tests on its own computer.</p>
       </div>
-    </div>
-  );
-}
-
-function WorkPanel() {
-  return (
-    <div className="lp-panel">
-      <ul className="lp-log">
-        <li>
-          Read <code>upload.ts</code> and <code>lib/rate-limit.ts</code>
-        </li>
-        <li>
-          Edited <code>apps/api/upload.ts</code> <ins>+8</ins> <del>−1</del>
-        </li>
-        <li>
-          Edited <code>apps/api/upload.test.ts</code> <ins>+9</ins>
-        </li>
-        <li>
-          Ran the tests <ins>all passed</ins>
-        </li>
-      </ul>
-    </div>
-  );
-}
-
-function PullRequestPanel() {
-  return (
-    <div className="lp-panel">
-      <div className="lp-pr">
-        <GitPullRequest aria-hidden="true" className="size-5 text-[#3fb950]" />
-        <div>
-          <p className="lp-pr-title">Add rate limiting to the upload endpoint</p>
-          <p className="lp-pr-meta">
-            #214 · autopr/upload-rate-limit into main · <ins>+17</ins> <del>−1</del>
-          </p>
+      <div className="lp-stage">
+        <div className="lp-perch">
+          <Mascot accessory="glasses" />
+        </div>
+        <div className="lp-window">
+          <img
+            src="/images/landing/app-steps.webp"
+            alt="A thread listing the files the agent read and edited, the tests it ran and the pull request it opened."
+            width={1696}
+            height={1280}
+            loading="lazy"
+          />
         </div>
       </div>
-    </div>
-  );
-}
-
-const steps = [
-  {
-    time: "2:14 pm",
-    title: "Describe the change",
-    copy: "Write it the way you would in an issue. Pick the repository and branch, and send.",
-    panel: <PromptPanel />,
-  },
-  {
-    time: "2:15 pm",
-    title: "The agent works in its own sandbox",
-    copy: "It reads the code, edits files, and runs your tests on a cloud computer. Watch it live or close the tab.",
-    panel: <WorkPanel />,
-  },
-  {
-    time: "2:21 pm",
-    title: "Review the pull request",
-    copy: "Read the diff in the thread, ask for changes if you need them, then commit, push, and open the pull request.",
-    panel: <PullRequestPanel />,
-  },
-] as const;
-
-function HowItWorks() {
-  return (
-    <section id="how" className="lp-section">
-      <h2 className="lp-h2">How a thread becomes a pull request</h2>
-      <ol className="lp-steps">
-        {steps.map((step) => (
-          <li key={step.title} className="lp-step">
-            <div className="lp-step-text">
-              <p className="lp-step-time">{step.time}</p>
-              <h3>{step.title}</h3>
-              <p>{step.copy}</p>
-            </div>
-            {step.panel}
-          </li>
-        ))}
-      </ol>
     </section>
   );
 }
 
-function Reasons() {
+function Lunch() {
   return (
-    <section id="why" className="lp-section lp-why">
-      <h2 className="lp-h2">Why AutoPR</h2>
-      <dl className="lp-reasons">
-        {reasons.map((reason) => (
-          <div key={reason.title} className="lp-reason">
-            <dt>{reason.title}</dt>
-            <dd>{reason.copy}</dd>
-          </div>
-        ))}
-      </dl>
+    <section className="lp-scene lp-lunch">
+      <div className="lp-scene-text">
+        <h2 className="lp-h2">You get lunch.</h2>
+        <p>It opens your app in a real browser and clicks around until it’s sure the change works.</p>
+      </div>
+      <div className="lp-stage">
+        <div className="lp-perch">
+          <Mascot accessory="hardHat" />
+        </div>
+        <div className="lp-window">
+          <picture>
+            <source media="(max-width: 899px)" srcSet="/images/landing/app-browser-small.webp" width={1600} height={900} />
+            <img
+              src="/images/landing/app-browser.webp"
+              alt="The agent using a lunch shop’s checkout in its own browser, about to press Pay."
+              width={2400}
+              height={1200}
+              loading="lazy"
+            />
+          </picture>
+        </div>
+      </div>
     </section>
   );
 }
 
-function Closing() {
+function Sunset({ ref }: { ref: RefObject<HTMLElement | null> }) {
   return (
-    <section className="lp-closing">
-      <h2 className="lp-h2">Your next pull request starts with one sentence.</h2>
-      <a href={signInHref} className="lp-composer">
-        <span className="lp-composer-text">Add rate limiting to the upload endpoint</span>
-        <span className="lp-composer-send">
-          Start
-          <ArrowUp aria-hidden="true" className="size-4" />
-        </span>
-      </a>
+    <section ref={ref} className="lp-scene lp-sunset">
+      <div className="lp-scene-text">
+        <h2 className="lp-h2">You watch the sunset.</h2>
+        <p>Your phone has the same live threads. The pull request is ready whenever you want to look.</p>
+      </div>
+      <div className="lp-stage">
+        <div className="lp-perch">
+          <Mascot accessory="sunglasses" />
+        </div>
+        <div className="lp-window">
+          <img
+            src="/images/landing/app-phone.webp"
+            alt="The finished thread on a phone, saying the tests pass and pull request 214 is open."
+            width={780}
+            height={1688}
+            loading="lazy"
+          />
+        </div>
+      </div>
+    </section>
+  );
+}
+
+function Balloon({ slot, label, envelope, stripe, pilot }: { slot: string; label: string; envelope: string; stripe: string; pilot?: ReactNode }) {
+  return (
+    <figure className={`lp-balloon lp-balloon-${slot}`}>
+      <svg viewBox={pilot ? "0 0 200 290" : "0 0 200 262"} aria-hidden="true">
+        <path d="M100 6C158 6 194 50 194 98 194 148 144 186 128 206H72C56 186 6 148 6 98 6 50 42 6 100 6Z" fill={envelope} />
+        <path d="M100 6C128 6 144 50 144 98 144 148 120 186 112 206H88C80 186 56 148 56 98 56 50 72 6 100 6Z" fill={stripe} />
+        {pilot ? (
+          <path d="M76 206 82 244M124 206 118 244" stroke="#5b3a1e" strokeWidth={3} />
+        ) : (
+          <>
+            <path d="M76 206 82 232M124 206 118 232" stroke="#5b3a1e" strokeWidth={3} />
+            <rect x={78} y={230} width={44} height={30} rx={6} fill="#a8652f" />
+          </>
+        )}
+      </svg>
+      {pilot ? (
+        <>
+          <div className="lp-balloon-pilot">{pilot}</div>
+          <svg className="lp-balloon-basket" viewBox="0 0 200 60" aria-hidden="true">
+            <path d="M60 4H140L132 52C131 57 127 60 122 60H78C73 60 69 57 68 52Z" fill="#a8652f" />
+            <path d="M56 4H144" stroke="#7d4719" strokeWidth={9} strokeLinecap="round" />
+            <path d="M66 22H134M68 38H132" stroke="#8d5224" strokeWidth={3} />
+          </svg>
+        </>
+      ) : null}
+      <figcaption>{label}</figcaption>
+    </figure>
+  );
+}
+
+function Crew() {
+  return (
+    <section className="lp-scene lp-crew">
+      <div className="lp-scene-text">
+        <h2 className="lp-h2">Bring a whole crew.</h2>
+        <p>Make one thread the Pilot. It starts other threads, reads what they did, and tells you only what needs you.</p>
+      </div>
+      <div className="lp-air">
+        <Balloon slot="captain" label="Release captain" envelope="#8257fb" stripe="#ffe04a" pilot={<Mascot accessory="goggles" />} />
+        <Balloon slot="notes" label="Cut the 4.2 release notes" envelope="#ff5f9e" stripe="#ffd3e4" />
+        <Balloon slot="build" label="Bump the build number" envelope="#1f9bff" stripe="#fff" />
+        <Balloon slot="checkout" label="Fix flaky checkout test" envelope="#12b981" stripe="#ffe04a" />
+      </div>
     </section>
   );
 }
@@ -218,28 +189,71 @@ function Closing() {
 function Footer() {
   return (
     <footer className="lp-footer">
-      <Wordmark />
-      <nav className="lp-footer-links" aria-label="Footer">
-        <Link to="/dashboard">Open app</Link>
-        <a href={sourceHref}>GitHub</a>
-        <a href={signInHref}>Sign in</a>
-      </nav>
-      <p>© 2026 AutoPR. MIT licensed.</p>
+      <div className="lp-footer-mascot">
+        <Mascot paws={false} />
+      </div>
+      <svg className="lp-footer-ridge" viewBox="0 0 1440 110" preserveAspectRatio="none" aria-hidden="true">
+        <path fill="currentColor" d="M0 78C220 20 420 96 700 84 960 72 1110 6 1290 14 1360 18 1410 34 1440 44V110H0Z" />
+      </svg>
+      <div className="lp-footer-ground">
+        <h2 className="lp-h2">What should it do first?</h2>
+        <a href={signInHref} className="lp-btn">
+          Start with a repo
+        </a>
+        <div className="lp-footer-row">
+          <p>Runs on your own Anthropic or OpenAI key. MIT licensed.</p>
+          <nav aria-label="Footer">
+            <a href={sourceHref}>GitHub</a>
+            <a href={signInHref}>Sign in</a>
+          </nav>
+        </div>
+      </div>
     </footer>
   );
 }
 
+function useDusk(duskRef: RefObject<HTMLElement | null>, sunsetRef: RefObject<HTMLElement | null>) {
+  useEffect(() => {
+    const updateDusk = () => {
+      if (!duskRef.current || !sunsetRef.current) return;
+      const top = sunsetRef.current.getBoundingClientRect().top;
+      const progress = (window.innerHeight * 0.8 - top) / (window.innerHeight * 0.6);
+      duskRef.current.style.opacity = String(Math.min(1, Math.max(0, progress)));
+    };
+    updateDusk();
+    window.addEventListener("scroll", updateDusk, { passive: true });
+    window.addEventListener("resize", updateDusk);
+    return () => {
+      window.removeEventListener("scroll", updateDusk);
+      window.removeEventListener("resize", updateDusk);
+    };
+  }, [duskRef, sunsetRef]);
+}
+
 export function LandingPage() {
+  const rootRef = useRef<HTMLDivElement>(null);
+  const duskRef = useRef<HTMLImageElement>(null);
+  const sunsetRef = useRef<HTMLElement>(null);
+  useMascotEyes(rootRef);
+  useDusk(duskRef, sunsetRef);
+
   return (
-    <div id="top" className="lp">
-      <Header />
-      <main>
-        <Hero />
-        <HowItWorks />
-        <Reasons />
-        <Closing />
-      </main>
-      <Footer />
+    <div ref={rootRef} id="top" className="lp">
+      <div className="lp-sky" aria-hidden="true">
+        <img src="/images/landing/sky-day.webp" alt="" fetchPriority="high" />
+        <img ref={duskRef} className="lp-sky-dusk" src="/images/landing/sky-dusk.webp" alt="" />
+      </div>
+      <div className="lp-content">
+        <Header />
+        <main>
+          <Hero />
+          <Walk />
+          <Lunch />
+          <Sunset ref={sunsetRef} />
+          <Crew />
+        </main>
+        <Footer />
+      </div>
     </div>
   );
 }
