@@ -12,4 +12,4 @@
 - `crew_start` and `crew_message` save the Pilot's Drive first, so the crew thread reads the Pilot's latest rules. When that save fails they tell the Pilot to put the rule in the message.
 - The crew cap (`MAX_CREW_THREADS`) and the automatic-turn budget (`MAX_PILOT_AUTOMATIC_TURNS`) both guard the user's model and machine spend.
 - A working thread cannot join a crew, because a turn that mounted one Pilot's Drive would save those files into another's.
-- Not built: Slack routing, organization sharing, schedules and automations, and a public API.
+- Not built: Slack routing, organization sharing, and a public API.

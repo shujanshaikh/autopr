@@ -20,6 +20,7 @@ import {
   Receipt,
   Search,
   Settings2,
+  Timer,
   type LucideIcon,
 } from "lucide-react";
 import { useTheme } from "next-themes";
@@ -40,13 +41,14 @@ import {
   type UserPreferences,
 } from "@autopr/backend/convex/lib/userPreferences";
 
+import { SettingsAutomations } from "./settings-automations";
 import { SettingsBilling } from "./settings-billing";
 import { SettingsDrive } from "./settings-drive";
 import { SettingsHarnessKeys } from "./settings-harness-keys";
 import { SettingsProjects } from "./settings-projects";
 import { SettingsStats } from "./settings-stats";
 
-export type SettingsTab = "general" | "models" | "drive" | "projects" | "billing";
+export type SettingsTab = "general" | "models" | "automations" | "drive" | "projects" | "billing";
 
 export const DEFAULT_SETTINGS_TAB: SettingsTab = "general";
 
@@ -75,6 +77,14 @@ const SETTINGS_TABS = [
     description: "Add the API keys the agent calls models with.",
     keywords: "claude gpt anthropic openai api key model provider",
     icon: OpenAILogo,
+  },
+  {
+    id: "automations",
+    label: "Automations",
+    group: "Agents",
+    description: "Code that runs on a schedule and wakes the agent only when there is work.",
+    keywords: "automation schedule cron script recurring watch ci",
+    icon: Timer,
   },
   {
     id: "drive",
@@ -506,6 +516,7 @@ function SettingsPanel({ activeTab }: { activeTab: SettingsTab }) {
   if (activeTab === "general") return <GeneralSettings />;
   if (activeTab === "projects") return <ProjectSettings />;
   if (activeTab === "models") return <ModelSettings />;
+  if (activeTab === "automations") return <SettingsAutomations />;
   if (activeTab === "drive") return <SettingsDrive />;
   return <BillingSettings />;
 }

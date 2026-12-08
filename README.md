@@ -97,6 +97,10 @@ Threads that open a pull request keep working on it until CI is green, review is
 2. In the GitHub App settings, enable the webhook with URL `https://<your-app>/api/github/webhook`, a random secret, and these events: Check suite, Check run, Status, Pull request, Pull request review, Pull request review comment, Pull request review thread, Issue comment, Push. Set the same secret as `GITHUB_WEBHOOK_SECRET` in Vercel.
 3. Give the Trigger.dev environment `GITHUB_APP_ID`, `GITHUB_APP_PRIVATE_KEY`, `GITHUB_APP_CLIENT_ID` and `GITHUB_APP_CLIENT_SECRET` too: the autopilot task reads the PR, pushes fixes and starts turns from there, and agent turns sign their machine in to GitHub as the user.
 
+### Automations
+
+The agent's `execute` tool runs JavaScript over its own tools. An automation is that same code on a timer: ask the agent in any thread to "check CI on main every 5 minutes and fix it if it breaks", and it writes the code. A run costs no tokens unless the code sends a prompt, which starts a turn in the thread. See them in Settings → Automations and [ADR 0012](docs/adr/0012-code-mode-automations.md). They need the server signing key from [PR autopilot](#pr-autopilot).
+
 ### Trigger.dev agent runtime
 
 The frontend and authenticated API routes stay on Vercel. Agent-start routes persist the turn in Convex, call Trigger.dev, and return `202` immediately with the Trigger.dev run ID. The browser then consumes the task's indexed realtime stream and can reconnect from its last chunk.
@@ -106,7 +110,7 @@ Set `TRIGGER_PROJECT_REF` while running the Trigger.dev CLI. Configure the follo
 - `VITE_CONVEX_URL`
 - `WORKOS_CLIENT_ID`, `WORKOS_API_KEY`, `WORKOS_COOKIE_PASSWORD`, and `WORKOS_REDIRECT_URI`
 - `BOAT_API_KEY`
-- `AUTOPR_SERVER_JWT_PRIVATE_KEY` (see [PR autopilot](#pr-autopilot)): Pilots' crew tools and PR autopilot act as the thread's owner with it
+- `AUTOPR_SERVER_JWT_PRIVATE_KEY` (see [PR autopilot](#pr-autopilot)): Pilots' crew tools, automations and PR autopilot act as the thread's owner with it
 
 #### Boat sandboxes
 

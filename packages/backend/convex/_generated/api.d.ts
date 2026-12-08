@@ -9,6 +9,7 @@
  */
 
 import type * as agentMetrics from "../agentMetrics.js";
+import type * as automations from "../automations.js";
 import type * as autopilot from "../autopilot.js";
 import type * as pilots from "../pilots.js";
 import type * as crons from "../crons.js";
@@ -21,6 +22,7 @@ import type * as lib_agentModels from "../lib/agentModels.js";
 import type * as lib_agentPersistence from "../lib/agentPersistence.js";
 import type * as lib_agentRun from "../lib/agentRun.js";
 import type * as lib_auth from "../lib/auth.js";
+import type * as lib_automation from "../lib/automation.js";
 import type * as lib_autopilot from "../lib/autopilot.js";
 import type * as lib_pilot from "../lib/pilot.js";
 import type * as lib_cascadeDelete from "../lib/cascadeDelete.js";
@@ -75,6 +77,7 @@ import type {
 
 declare const fullApi: ApiFromModules<{
   agentMetrics: typeof agentMetrics;
+  automations: typeof automations;
   autopilot: typeof autopilot;
   pilots: typeof pilots;
   crons: typeof crons;
@@ -87,6 +90,7 @@ declare const fullApi: ApiFromModules<{
   "lib/agentPersistence": typeof lib_agentPersistence;
   "lib/agentRun": typeof lib_agentRun;
   "lib/auth": typeof lib_auth;
+  "lib/automation": typeof lib_automation;
   "lib/autopilot": typeof lib_autopilot;
   "lib/pilot": typeof lib_pilot;
   "lib/cascadeDelete": typeof lib_cascadeDelete;

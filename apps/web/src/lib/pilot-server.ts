@@ -37,7 +37,7 @@ export interface PilotIdentity {
 
 const pilotRequest = () => new Request("https://autopr.invalid/pilot");
 
-function failureMessage(failure: unknown, fallback: string): string {
+export function failureMessage(failure: unknown, fallback: string): string {
   const error = failureCause(failure);
   if (error instanceof ApiError || error instanceof WorkOSError) return error.message;
   const convexError = error instanceof ConvexCallError ? error.cause : error;

@@ -1,3 +1,4 @@
+import { automationMessageOf } from "@autopr/shared/automation";
 import { pilotMessageOf } from "@autopr/shared/pilot";
 import { isThreadSettled } from "@autopr/shared/thread-settled";
 import type { AssistantBlobRequest } from "@autopr/shared/assistant-blob";
@@ -544,7 +545,7 @@ export const createTurn = mutation({
     if (crewReport && (!thread.pilot || thread.pilot.archivedAt || pilotPaused(thread.pilot))) {
       throw new ConvexError({ code: "PILOT_WAKE_STALE" });
     }
-    const fromUser = !automatic && !pilotMessage;
+    const fromUser = !automatic && !pilotMessage && !automationMessageOf(args.userMessage.metadata);
     if (pilotMessage === "from_pilot" && thread.pilotThreadId && isThreadSettled(thread, now)) {
       const crew = await crewOf(ctx, { threadId: thread.pilotThreadId, authorId });
       if (crew.filter((member) => crewMemberActive(member, now)).length >= MAX_CREW_THREADS) {

@@ -23,10 +23,11 @@ const context: TurnToolsContext = {
 };
 
 describe("turnAgentTools", () => {
-  it("gives a thread its history and helpers, and only a Pilot the crew tools", () => {
+  it("gives a thread its history, automations and helpers, and only a Pilot the crew tools", () => {
+    const every = ["thread_read", "automation_create", "automation_list", "automation_pause", "automation_resume", "automation_delete"];
     const names = (tools: ReturnType<typeof turnAgentTools>) => tools.map((tool) => tool.name);
-    expect(names(turnAgentTools(context))).toEqual(["thread_read", "sub-agent"]);
-    expect(names(turnAgentTools({ ...context, subAgents: false }))).toEqual(["thread_read"]);
+    expect(names(turnAgentTools(context))).toEqual([...every, "sub-agent"]);
+    expect(names(turnAgentTools({ ...context, subAgents: false }))).toEqual(every);
     expect(names(turnAgentTools({ ...context, pilot: { name: "Pilot" } }))).toEqual(expect.arrayContaining(["crew_start", "crew_open_pr"]));
   });
 
