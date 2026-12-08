@@ -59,7 +59,6 @@ export function fakeSandboxes(options: {
   const layer = Layer.succeed(Sandboxes, Sandboxes.of({
     create: () => notFaked("create"),
     start,
-    stop: () => notFaked("stop"),
     status: () => notFaked("status"),
     inspect: () => notFaked("inspect"),
     delete: () => notFaked("delete"),

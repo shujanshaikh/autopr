@@ -66,10 +66,6 @@ function fakeBoat(initial: Record<string, { state: string; labels?: Record<strin
       reads.set(id, ["provisioning", "ready"]);
       return Effect.succeed({ ok: true });
     }
-    if (method === "POST" && path === "/sandboxes/{sandboxId}/stop") {
-      reads.set(id, ["archiving", "archived"]);
-      return Effect.succeed({ ok: true });
-    }
     if (method === "PATCH") return Effect.succeed({ ok: true });
     if (method === "GET" && path === "/sandboxes/{sandboxId}/usage") return Effect.succeed({ seconds: 90, dollars: 0.0009, running: true });
     if (method === "POST" && path === "/sandboxes/{sandboxId}/host") {

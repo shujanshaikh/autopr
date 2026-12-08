@@ -79,20 +79,11 @@ function useWorkspaceDiffSelection({
       const entry: ThreadDiffEntry = {
         id: `workspace:${diff.file}`,
         messageId: latestAssistantMessage?.id ?? "workspace",
-        partIndex: -1,
-        turn: messages.length,
-        tool: "edit",
         file: diff.file,
         patch: diff.patch,
         additions: file.additions,
         deletions: file.deletions,
         status: diff.status,
-        diff: {
-          renderer: "pierre",
-          patch: diff.patch,
-          patchOmitted: diff.patchOmitted,
-          status: diff.status,
-        },
       };
 
       setWorkspaceDiffEntries((current) => [

@@ -1,6 +1,6 @@
 import { ConvexError, v } from "convex/values";
 
-import { internalMutation, internalQuery } from "./_generated/server";
+import { internalMutation, internalQuery, type QueryCtx } from "./_generated/server";
 import { requireOwnedProject, requireOwnedThread } from "./lib/auth";
 import { boundedError } from "./lib/errors";
 import { screenshotRecordingId } from "./lib/screenshotArtifacts";
@@ -10,6 +10,24 @@ const uploadStatusValidator = v.union(
   v.literal("uploaded"),
   v.literal("failed"),
 );
+
+function findArtifact(ctx: Pick<QueryCtx, "db">, threadId: string, recordingId: string) {
+  return ctx.db
+    .query("recordingArtifacts")
+    .withIndex("by_thread_recording", (q) => q.eq("threadId", threadId).eq("recordingId", recordingId))
+    .first();
+}
+
+async function findOwnedArtifact(
+  ctx: Pick<QueryCtx, "db">,
+  owner: { authorId: string; projectId: string; threadId: string; recordingId: string },
+) {
+  const artifact = await findArtifact(ctx, owner.threadId, owner.recordingId);
+  if (artifact && (artifact.authorId !== owner.authorId || artifact.projectId !== owner.projectId)) {
+    throw new ConvexError({ code: "UNAUTHORIZED" });
+  }
+  return artifact;
+}
 
 export const getForUploadInternal = internalQuery({
   args: {
@@ -31,17 +49,10 @@ export const getForUploadInternal = internalQuery({
     if (thread.projectId !== args.projectId) throw new ConvexError({ code: "UNAUTHORIZED" });
     await requireOwnedProject(ctx, args.projectId, args.authorId);
 
-    const artifact = await ctx.db
-      .query("recordingArtifacts")
-      .withIndex("by_thread_recording", (q) => q.eq("threadId", args.threadId).eq("recordingId", args.recordingId))
-      .first();
+    const artifact = await findOwnedArtifact(ctx, args);
 
     if (!artifact) {
       return null;
-    }
-
-    if (artifact.authorId !== args.authorId || artifact.projectId !== args.projectId) {
-      throw new ConvexError({ code: "UNAUTHORIZED" });
     }
 
     return {
@@ -59,11 +70,7 @@ export const getScreenshotKeyInternal = internalQuery({
   },
   returns: v.union(v.string(), v.null()),
   handler: async (ctx, args) => {
-    const artifact = await ctx.db
-      .query("recordingArtifacts")
-      .withIndex("by_thread_recording", (q) =>
-        q.eq("threadId", args.threadId).eq("recordingId", screenshotRecordingId(args.screenshotId)))
-      .first();
+    const artifact = await findArtifact(ctx, args.threadId, screenshotRecordingId(args.screenshotId));
     return artifact?.status === "uploaded" && artifact.r2Key ? artifact.r2Key : null;
   },
 });
@@ -90,16 +97,9 @@ export const markUploadingInternal = internalMutation({
     const thread = await requireOwnedThread(ctx, args.threadId, args.authorId);
     if (thread.projectId !== args.projectId) throw new ConvexError({ code: "UNAUTHORIZED" });
     const now = Date.now();
-    const existing = await ctx.db
-      .query("recordingArtifacts")
-      .withIndex("by_thread_recording", (q) => q.eq("threadId", args.threadId).eq("recordingId", args.recordingId))
-      .first();
+    const existing = await findOwnedArtifact(ctx, args);
 
     if (existing) {
-      if (existing.authorId !== args.authorId || existing.projectId !== args.projectId) {
-        throw new ConvexError({ code: "UNAUTHORIZED" });
-      }
-
       if (existing.status === "uploaded" && existing.r2Key) {
         return { r2Key: existing.r2Key, status: "uploaded" as const, uploadAttemptId: undefined };
       }
@@ -158,15 +158,9 @@ export const markUploadedInternal = internalMutation({
   },
   returns: v.object({ applied: v.boolean(), deleted: v.optional(v.boolean()) }),
   handler: async (ctx, args) => {
-    const artifact = await ctx.db
-      .query("recordingArtifacts")
-      .withIndex("by_thread_recording", (q) => q.eq("threadId", args.threadId).eq("recordingId", args.recordingId))
-      .first();
+    const artifact = await findOwnedArtifact(ctx, args);
 
     if (!artifact) return { applied: false, deleted: true };
-    if (artifact.authorId !== args.authorId || artifact.projectId !== args.projectId) {
-      throw new ConvexError({ code: "UNAUTHORIZED" });
-    }
     if (artifact.status !== "uploading" || artifact.uploadAttemptId !== args.uploadAttemptId) {
       return { applied: false };
     }
@@ -200,15 +194,9 @@ export const markFailedInternal = internalMutation({
   },
   returns: v.object({ deleted: v.boolean() }),
   handler: async (ctx, args) => {
-    const artifact = await ctx.db
-      .query("recordingArtifacts")
-      .withIndex("by_thread_recording", (q) => q.eq("threadId", args.threadId).eq("recordingId", args.recordingId))
-      .first();
+    const artifact = await findOwnedArtifact(ctx, args);
 
     if (!artifact) return { deleted: true };
-    if (artifact.authorId !== args.authorId || artifact.projectId !== args.projectId) {
-      throw new ConvexError({ code: "UNAUTHORIZED" });
-    }
     if (artifact.status !== "uploading" || artifact.uploadAttemptId !== args.uploadAttemptId) {
       return { deleted: false };
     }

@@ -88,7 +88,6 @@ export const gitStatusInvalidationReasonValidator = v.union(
   v.literal("manual"),
 );
 
-export type GitRemoteStatus = Infer<typeof gitRemoteStatusValidator>;
 export type GitStatusKind = Infer<typeof gitStatusKindValidator>;
 export type GitChangedFile = Infer<typeof gitChangedFileValidator>;
 export type GithubPullRequestChecksSummary = Infer<typeof githubPullRequestChecksSummaryValidator>;

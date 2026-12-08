@@ -103,6 +103,7 @@ import {
   SETTLED_PAGE_COUNT,
   type SnoozePreset,
 } from "#/lib/workspace-sidebar";
+import { nameHue } from "#/lib/name-hue";
 import { groupPilotThreads } from "#/lib/pilot-threads";
 
 import { PullRequestStatus } from "#/components/pull-request/pull-request-status";
@@ -138,17 +139,11 @@ function projectInitials(name: string) {
   return initials.toUpperCase();
 }
 
-function projectHue(name: string) {
-  let hash = 0;
-  for (const char of name) hash = (hash * 31 + char.charCodeAt(0)) >>> 0;
-  return hash % 360;
-}
-
 function ProjectBadge({ name }: { name: string }) {
   return (
     <span
       aria-hidden="true"
-      style={{ "--badge-hue": projectHue(name) } as CSSProperties}
+      style={{ "--badge-hue": nameHue(name) } as CSSProperties}
       className="inline-flex h-4 min-w-4 shrink-0 items-center justify-center rounded-[4px] bg-[oklch(0.6_0.12_var(--badge-hue)/0.14)] px-[3px] text-[8.5px] font-semibold leading-none tracking-[0.02em] text-[oklch(0.5_0.13_var(--badge-hue))] dark:text-[oklch(0.78_0.1_var(--badge-hue))]"
     >
       {projectInitials(name)}
@@ -1718,8 +1713,7 @@ export function WorkspaceSidebar({
                   onCreatePilot={() => setPilotDialog({ kind: "create", projectId: activeProjectId })}
                 >
                   {pilots.map((pilot) => {
-                    const crew = crewByPilot.get(pilot.threadId);
-                    const visibleCrew = pilot.pilot?.archivedAt ? [] : crew?.visible ?? [];
+                    const visibleCrew = pilot.pilot?.archivedAt ? [] : crewByPilot.get(pilot.threadId) ?? [];
                     return (
                       <PilotRow
                         key={pilot.threadId}

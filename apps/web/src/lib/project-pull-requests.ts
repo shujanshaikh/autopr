@@ -69,10 +69,10 @@ export function useProjectPullRequestFiles(projectId: string, number: number, he
   return useQuery(pullRequestFilesQuery(projectId, number, headSha));
 }
 
-export function useProjectPullRequestTimeline(projectId: string, number?: number, enabled = true) {
+export function useProjectPullRequestTimeline(projectId: string, number?: number) {
   return useQuery({
     queryKey: ["project", projectId, "pull", number, "timeline"],
-    enabled: number !== undefined && enabled,
+    enabled: number !== undefined,
     queryFn: () => fetchJson<{ timeline: GithubPullRequestTimelineItem[] }>(pullRequestUrl(projectId, number!, "timeline")),
   });
 }

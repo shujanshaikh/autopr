@@ -14,11 +14,11 @@ function matchesSearch(thread: SidebarThreadRecord, search: string) {
 export function groupPilotThreads<T extends PilotThreadRecord>(
   threads: readonly T[],
   options: { search: string; now?: number },
-): { pilots: T[]; crewByPilot: Map<string, { all: T[]; visible: T[] }>; plainThreads: T[] } {
+): { pilots: T[]; crewByPilot: Map<string, T[]>; plainThreads: T[] } {
   const search = options.search.trim().toLocaleLowerCase();
-  const crewByPilot = new Map<string, { all: T[]; visible: T[] }>();
+  const crewByPilot = new Map<string, T[]>();
   for (const thread of threads) {
-    if (thread.pilot) crewByPilot.set(thread.threadId, { all: [], visible: [] });
+    if (thread.pilot) crewByPilot.set(thread.threadId, []);
   }
   const plainThreads: T[] = [];
   for (const thread of threads) {
@@ -28,15 +28,14 @@ export function groupPilotThreads<T extends PilotThreadRecord>(
       plainThreads.push(thread);
       continue;
     }
-    crew.all.push(thread);
-    if (!isThreadSettled(thread, options.now) && matchesSearch(thread, search)) crew.visible.push(thread);
+    if (!isThreadSettled(thread, options.now) && matchesSearch(thread, search)) crew.push(thread);
   }
   for (const crew of crewByPilot.values()) {
-    crew.visible.sort((left, right) => left.createdAt - right.createdAt || left.threadId.localeCompare(right.threadId));
+    crew.sort((left, right) => left.createdAt - right.createdAt || left.threadId.localeCompare(right.threadId));
   }
   const pilots = threads
     .filter((thread) => thread.pilot
-      && (matchesSearch(thread, search) || (crewByPilot.get(thread.threadId)?.visible.length ?? 0) > 0))
+      && (matchesSearch(thread, search) || (crewByPilot.get(thread.threadId)?.length ?? 0) > 0))
     .sort((left, right) =>
       Number(Boolean(left.pilot?.archivedAt)) - Number(Boolean(right.pilot?.archivedAt))
       || right.createdAt - left.createdAt

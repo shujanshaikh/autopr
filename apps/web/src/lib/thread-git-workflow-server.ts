@@ -15,7 +15,6 @@ import type { HttpServerRequest } from "effect/http";
 
 import {
   ApiError,
-  failureCause,
   flatErrorResponse,
   orApiError,
   type ReadySandbox,
@@ -70,8 +69,7 @@ class GitWorkflowNotStarted extends Schema.TaggedError<GitWorkflowNotStarted>()(
   failure: GitWorkflowPhaseError,
 }) {}
 
-function toPhaseError(failure: unknown, phase: GitWorkflowPhase) {
-  const error = failureCause(failure);
+function toPhaseError(error: unknown, phase: GitWorkflowPhase) {
   if (error instanceof GitWorkflowPhaseError) return error;
   if (error instanceof SandboxNoChangesError) {
     return new GitWorkflowPhaseError({

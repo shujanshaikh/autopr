@@ -16,8 +16,7 @@ import { Effect } from "effect";
 
 import { Route as HarnessStatusRoute } from "#/routes/api/harness/status";
 import { Route as ThreadRoute } from "#/routes/api/project/$projectId/thread/$threadId";
-import { EdgeCallFailed, loadThread, runRoute, toApiError } from "./api-route-server";
-import { Unauthorized } from "./workos-session";
+import { loadThread, runRoute } from "./api-route-server";
 
 beforeAll(() => vi.stubEnv("VITE_CONVEX_URL", "https://autopr-test.convex.cloud"));
 afterAll(() => vi.unstubAllEnvs());
@@ -51,15 +50,5 @@ describe("signed-out requests", () => {
       request: request({ action: "generate_title", message: "Fix the login flow" }),
       params,
     } as never)).toMatchObject({ status: 401 });
-  });
-});
-
-describe("route plumbing", () => {
-  it("classifies a failure nested in edge calls by what it is", () => {
-    const nested = new EdgeCallFailed({ cause: new EdgeCallFailed({ cause: new Unauthorized() }) });
-    expect(toApiError(nested, { status: 500, code: "FALLBACK", message: "Fallback." })).toMatchObject({
-      status: 401,
-      code: "UNAUTHORIZED",
-    });
   });
 });

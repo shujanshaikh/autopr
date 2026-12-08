@@ -10,17 +10,10 @@ const DESKTOP_WIDTH = 1920;
 const DESKTOP_HEIGHT = 1080;
 const DESKTOP_ASPECT_RATIO = DESKTOP_WIDTH / DESKTOP_HEIGHT;
 
-function capitalize(value: string) {
-  return `${value.charAt(0).toUpperCase()}${value.slice(1)}`;
-}
-
 type SandboxDesktopViewProps = {
   url?: string;
-  loading?: boolean;
-  error?: string;
   className?: string;
-  interactive?: boolean;
-  surface?: SandboxStreamSurface;
+  surface: SandboxStreamSurface;
 };
 
 type FrameSize = { width: number; height: number };
@@ -58,9 +51,8 @@ function useFrameSize(shellRef: RefObject<HTMLDivElement | null>) {
   return frameSize;
 }
 
-function overlayPresentation(surface: SandboxStreamSurface, error: string | undefined, streamUrl: string | undefined, loading: boolean) {
-  if (error) return { title: `${capitalize(surface)} connection failed`, detail: error, progress: "0%" };
-  if (!streamUrl || loading) return { title: `Starting ${surface}`, detail: `Starting the secure ${surface} session`, progress: "25%" };
+function overlayPresentation(surface: SandboxStreamSurface, streamUrl: string | undefined) {
+  if (!streamUrl) return { title: `Starting ${surface}`, detail: `Starting the secure ${surface} session`, progress: "25%" };
   return { title: `Connecting to ${surface}`, detail: `Opening the secure ${surface} stream`, progress: "52%" };
 }
 
@@ -97,7 +89,7 @@ function SandboxDesktopOverlay({ show, surface, presentation }: { show: boolean;
   );
 }
 
-export function SandboxDesktopView({ url, loading = false, error, className, interactive = true, surface = "desktop" }: SandboxDesktopViewProps) {
+export function SandboxDesktopView({ url, className, surface }: SandboxDesktopViewProps) {
   const shellRef = useRef<HTMLDivElement | null>(null);
   const frameRef = useRef<HTMLIFrameElement | null>(null);
   const { resolvedTheme } = useTheme();
@@ -117,8 +109,8 @@ export function SandboxDesktopView({ url, loading = false, error, className, int
 
   const frameSize = useFrameSize(shellRef);
 
-  const showOverlay = Boolean(error) || !streamUrl || loadedUrl !== streamUrl;
-  const presentation = overlayPresentation(surface, error, streamUrl, loading);
+  const showOverlay = !streamUrl || loadedUrl !== streamUrl;
+  const presentation = overlayPresentation(surface, streamUrl);
 
   return (
     <div
@@ -126,18 +118,18 @@ export function SandboxDesktopView({ url, loading = false, error, className, int
       className={cn("relative flex h-full w-full items-center justify-center overflow-hidden bg-background", className)}
     >
       <div className="shrink-0 overflow-hidden bg-black" style={frameStyleFor(frameSize)}>
-        {streamUrl && !error ? (
+        {streamUrl ? (
           <iframe
             ref={frameRef}
             key={streamUrl}
             src={streamUrl}
-            title={interactive ? `Remote ${surface}` : `Live remote ${surface} preview`}
+            title={`Remote ${surface}`}
             allow="autoplay; fullscreen; clipboard-read; clipboard-write"
             sandbox="allow-scripts allow-same-origin allow-forms allow-popups allow-popups-to-escape-sandbox allow-pointer-lock allow-modals allow-downloads"
             referrerPolicy="no-referrer"
-            tabIndex={interactive ? 0 : -1}
+            tabIndex={0}
             onLoad={() => setLoadedUrl(streamUrl)}
-            className={cn("h-full w-full border-0", !interactive && "pointer-events-none select-none")}
+            className="h-full w-full border-0"
           />
         ) : null}
       </div>

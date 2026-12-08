@@ -17,10 +17,6 @@ export function agentRunTags(thread: { projectId: string; threadId: string }) {
   return [`project:${thread.projectId}`, `thread:${thread.threadId}`];
 }
 
-export function agentUserTag(userId: string) {
-  return `user:${userId}`;
-}
-
 export interface PilotRunContext {
   role: PilotRole;
   threadId: string;
@@ -36,7 +32,6 @@ export interface ThreadRunContext {
   sandboxId?: string;
   sandboxWorkDir: string;
   machineContext?: string;
-  repoUrl?: string;
   repoBranch?: string;
   repoBaseBranch?: string;
   subAgentsEnabled?: boolean;
@@ -61,7 +56,6 @@ export function buildThreadRunContext(options: {
     sandboxId: options.sandbox.sandboxId,
     sandboxWorkDir: options.workspace.worktreePath,
     machineContext: options.machineContext,
-    repoUrl: project.cloneUrl,
     repoBranch: options.workspace.featureBranch,
     repoBaseBranch: options.workspace.baseBranch,
     subAgentsEnabled: thread.agentSettings?.subAgentsEnabled ?? true,

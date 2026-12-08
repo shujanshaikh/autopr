@@ -21,7 +21,6 @@ describe("groupPilotThreads", () => {
     const { pilots, crewByPilot, plainThreads } = groupPilotThreads(threads, { search: "", now: NOW });
     expect(pilots.map((pilot) => pilot.threadId)).toEqual(["mobile", "old-pilot"]);
     expect(plainThreads.map((plain) => plain.threadId)).toEqual(["plain", "orphan"]);
-    expect(crewByPilot.get("mobile")?.visible.map((crew) => crew.threadId)).toEqual(["push", "login"]);
-    expect(crewByPilot.get("mobile")?.all).toHaveLength(3);
+    expect(crewByPilot.get("mobile")?.map((crew) => crew.threadId)).toEqual(["push", "login"]);
   });
 });

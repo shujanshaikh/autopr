@@ -4,7 +4,6 @@ import { describe, expect, it } from "vite-plus/test";
 import {
   getWorkOSAccessTokenVerificationOptions,
   resolveWorkOSRequestAccessToken,
-  setWorkOSAccessTokenHeader,
   WORKOS_ACCESS_TOKEN_HEADER,
 } from "./workos-access-token";
 
@@ -54,13 +53,11 @@ describe("WorkOS access token issuer verification", () => {
 
 describe("WorkOS request token routing", () => {
   it("keeps the WorkOS token separate from another protocol's bearer token", () => {
-    const headers = setWorkOSAccessTokenHeader(
-      new Headers({ Authorization: "Bearer trigger-session-token" }),
-      "workos-access-token",
-    );
+    const headers = new Headers({
+      Authorization: "Bearer trigger-session-token",
+      [WORKOS_ACCESS_TOKEN_HEADER]: "workos-access-token",
+    });
 
-    expect(headers.get("Authorization")).toBe("Bearer trigger-session-token");
-    expect(headers.get(WORKOS_ACCESS_TOKEN_HEADER)).toBe("workos-access-token");
     expect(
       resolveWorkOSRequestAccessToken({
         dedicatedHeader: headers.get(WORKOS_ACCESS_TOKEN_HEADER),

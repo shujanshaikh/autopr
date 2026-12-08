@@ -30,13 +30,4 @@ export class SecureStorage extends Context.Service<SecureStorage, {
       catch: (cause) => new SecureStorageError({ method: "remove", key, cause }),
     }),
   }));
-
-  static readonly layerMemory = Layer.sync(SecureStorage)(() => {
-    const store = new Map<string, string>();
-    return SecureStorage.of({
-      get: (key) => Effect.sync(() => store.get(key) ?? null),
-      set: (key, value) => Effect.sync(() => void store.set(key, value)),
-      remove: (key) => Effect.sync(() => void store.delete(key)),
-    });
-  });
 }

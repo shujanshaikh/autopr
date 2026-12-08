@@ -31,8 +31,6 @@ describe("extractThreadDiffEntries", () => {
       expect.objectContaining({
         id: "assistant-1:0",
         file: "src/a.ts",
-        tool: "edit",
-        turn: 1,
         additions: 1,
         deletions: 1,
         status: "modified",
@@ -53,14 +51,13 @@ describe("extractThreadDiffEntries", () => {
     expect(entries).toEqual([
       expect.objectContaining({
         file: "src/a.ts",
-        turn: 1,
         additions: 2,
         deletions: 1,
         status: "modified",
         oldContent: "old\n",
         newContent: "new\nmore\n",
       }),
-      expect.objectContaining({ file: "src/a.ts", turn: 2, additions: 1, deletions: 1, partIndex: 4 }),
+      expect.objectContaining({ file: "src/a.ts", id: "assistant-1:4", additions: 1, deletions: 1 }),
     ]);
   });
 

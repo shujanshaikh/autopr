@@ -46,13 +46,15 @@ import {
   selectAgentModel,
   selectAgentReasoningEffort,
 } from "@autopr/backend/convex/lib/agentModels";
+import type { GithubOAuthBranch } from "#/lib/github-api";
 import { useGithubBranches } from "#/lib/github-branches";
 import { useModelProviders } from "#/lib/model-providers";
 import { buildThreadStartNavigation, writeThreadPromptHandoff } from "#/lib/thread-start-navigation";
 import { OpenGithubPullRequestDialog } from "#/components/github/open-pull-request-dialog";
 import { ProjectAgentSettings } from "#/components/project-agent-settings";
+import { revokeObjectUrl } from "#/components/ai-elements/prompt-input";
 import { AgentModelPicker } from "#/components/agent-model-picker";
-import { BranchPicker, type BranchOption } from "#/components/branch-picker";
+import { BranchPicker } from "#/components/branch-picker";
 import { EnvironmentPicker } from "#/components/new-thread/environment-picker";
 import { NewThreadCanvas } from "#/components/new-thread/new-thread-canvas";
 import { ProjectPicker } from "#/components/new-thread/project-picker";
@@ -72,13 +74,7 @@ type ProjectPromptImage = {
   uploadState: PromptImageUploadState;
 };
 
-const EMPTY_BRANCHES: BranchOption[] = [];
-
-const revokeObjectUrl = (url: string | undefined) => {
-  if (url?.startsWith("blob:")) {
-    URL.revokeObjectURL(url);
-  }
-};
+const EMPTY_BRANCHES: GithubOAuthBranch[] = [];
 
 function ProjectOverviewPage() {
   const { projectId } = Route.useParams();

@@ -82,13 +82,6 @@ function readTokenCost(cost: typeof StoredTokenCost.Type | undefined): TokenCost
   };
 }
 
-export function getAssistantContextUsage(metadata: unknown): TokenUsage | null {
-  return decodeMetadata(metadata).pipe(
-    Option.flatMapNullishOr((value) => readTokenUsage(value.contextUsage) ?? readTokenUsage(value.usage)),
-    Option.getOrNull,
-  );
-}
-
 export function getAssistantRunUsage(metadata: unknown): TokenUsage | null {
   return decodeMetadata(metadata).pipe(
     Option.flatMapNullishOr((value) => readTokenUsage(value.usage) ?? readTokenUsage(value.contextUsage)),

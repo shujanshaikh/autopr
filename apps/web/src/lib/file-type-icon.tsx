@@ -12,10 +12,6 @@ export function pathParts(path: string): { name: string; dir: string } {
   };
 }
 
-export function getFileTypeIconName(file: string) {
-  return getIcon(pathParts(file).name).name;
-}
-
 export function FileTypeIcon({ file, className }: { file: string; className?: string }) {
   const icon = getIcon(pathParts(file).name);
 

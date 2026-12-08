@@ -9,17 +9,15 @@ const STATES = {
   unknown: { label: "Pull request", Icon: GitPullRequest, tone: "text-muted-foreground" },
 };
 
-export function PullRequestStatus({ state, number, showLabel = false, className }: {
+export function PullRequestStatus({ state, number }: {
   state: keyof typeof STATES;
   number?: number;
-  showLabel?: boolean;
-  className?: string;
 }) {
   const { label, Icon, tone } = STATES[state];
   return (
-    <span title={label} className={cn("inline-flex shrink-0 items-center gap-1.5", tone, className)}>
+    <span title={label} className={cn("inline-flex shrink-0 items-center gap-1.5", tone)}>
       <Icon className="size-3.5 shrink-0" aria-hidden="true" />
-      <span className={showLabel ? undefined : "sr-only"}>{label}</span>
+      <span className="sr-only">{label}</span>
       {number !== undefined ? <span className="font-mono tabular-nums">#{number}</span> : null}
     </span>
   );

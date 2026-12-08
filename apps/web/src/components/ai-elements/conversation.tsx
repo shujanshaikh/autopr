@@ -10,7 +10,7 @@ import {
   useMessageScrollerVisibility,
 } from "@shadcn/react/message-scroller";
 import { ArrowDownIcon } from "lucide-react";
-import type { ComponentProps, ReactNode } from "react";
+import type { ComponentProps } from "react";
 import { useCallback, useMemo } from "react";
 
 export type ConversationProps = ComponentProps<typeof MessageScroller.Root> & {
@@ -60,18 +60,10 @@ export const ConversationMessage = ({
   <MessageScroller.Item className={cn("w-full min-w-0 max-w-full", className)} {...props} />
 );
 
-export type ConversationEmptyStateProps = ComponentProps<"div"> & {
-  title?: string;
-  description?: string;
-  icon?: ReactNode;
-};
+export type ConversationEmptyStateProps = ComponentProps<"div">;
 
 export const ConversationEmptyState = ({
   className,
-  title = "No messages yet",
-  description = "Start a conversation to see messages here",
-  icon,
-  children,
   ...props
 }: ConversationEmptyStateProps) => (
   <div
@@ -80,31 +72,16 @@ export const ConversationEmptyState = ({
       className
     )}
     {...props}
-  >
-    {children ?? (
-      <>
-        {icon && <div className="text-muted-foreground/45">{icon}</div>}
-        <div className="space-y-1.5">
-          <h3 className="text-sm font-medium text-foreground/90">{title}</h3>
-          {description && (
-            <p className="max-w-xs text-sm text-muted-foreground/80">{description}</p>
-          )}
-        </div>
-      </>
-    )}
-  </div>
+  />
 );
 
 export type ConversationScrollButtonProps = Omit<
   ComponentProps<typeof MessageScroller.Button>,
   "children" | "direction" | "render"
-> & {
-  children?: ReactNode;
-};
+>;
 
 export const ConversationScrollButton = ({
   className,
-  children,
   ...props
 }: ConversationScrollButtonProps) => {
   return (
@@ -117,12 +94,8 @@ export const ConversationScrollButton = ({
       )}
       {...props}
     >
-      {children ?? (
-        <>
-          <ArrowDownIcon className="size-3.5" aria-hidden="true" />
-          Scroll to end
-        </>
-      )}
+      <ArrowDownIcon className="size-3.5" aria-hidden="true" />
+      Scroll to end
     </MessageScroller.Button>
   );
 };

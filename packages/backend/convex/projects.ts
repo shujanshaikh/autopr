@@ -28,7 +28,6 @@ const sandboxEnvironmentValidator = v.object({
   ciphertext: v.optional(v.string()),
   legacySandboxId: v.optional(v.string()),
 });
-export type SandboxEnvironment = Infer<typeof sandboxEnvironmentValidator>;
 
 export const ensureForGithubSelection = mutation({
   args: {

@@ -17,7 +17,6 @@ import { Clock, Effect, Option, Redacted, Schema } from "effect";
 import {
   ApiError,
   decodeBody,
-  failureCause,
   loadThread,
   NO_STORE_HEADERS,
   orApiError,
@@ -306,9 +305,8 @@ const generateTitle = Effect.fn("generateThreadTitle")(function* (
 });
 
 function titleFailure(error: unknown) {
-  const cause = failureCause(error);
-  if (cause instanceof ThreadGitMutationConflictError) {
-    return new ApiError({ status: 425, code: "GIT_OPERATION_CONFLICT", message: cause.message });
+  if (error instanceof ThreadGitMutationConflictError) {
+    return new ApiError({ status: 425, code: "GIT_OPERATION_CONFLICT", message: error.message });
   }
   return toApiError(error, { status: 500, code: "TITLE_GENERATION_FAILED", message: "Could not generate the thread title." });
 }

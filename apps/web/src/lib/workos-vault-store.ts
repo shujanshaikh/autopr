@@ -1,4 +1,4 @@
-import { Cache, Clock, Duration, Effect, Exit, Option, Schema } from "effect";
+import { Clock, Duration, Effect, Option, Schema } from "effect";
 import { Base64Url } from "effect/encoding";
 
 import { WorkOSClient, WorkOSError, type WorkOSVaultObject } from "#/lib/workos-client";
@@ -104,13 +104,6 @@ export function vaultStore<S extends Schema.Codec<unknown, unknown>>(scope: stri
 
   const set = (key: string, value: A, ttl?: Duration.Input) => Effect.asVoid(update(key, () => Effect.succeed({ value, ttl })));
 
-  const remove = Effect.fnUntraced(function* (key: string) {
-    const existing = yield* readObject(vaultObjectName(scope, key));
-    if (Option.isSome(existing)) {
-      yield* WorkOSClient.use((client) => client.vault((vault) => vault.deleteObject({ id: existing.value.id })));
-    }
-  });
-
   const removeIf = Effect.fnUntraced(function* (key: string, matches: (value: A) => boolean) {
     const attempt = Effect.gen(function* () {
       const object = yield* readObject(vaultObjectName(scope, key));
@@ -147,14 +140,5 @@ export function vaultStore<S extends Schema.Codec<unknown, unknown>>(scope: stri
     return yield* Effect.retry(attempt, retryConflicts);
   });
 
-  return { get, set, update, delete: remove, removeIf, take };
+  return { get, set, update, removeIf, take };
 }
-
-export const cachedUntilFailure = <A, E, R>(effect: Effect.Effect<A, E, R>) =>
-  Effect.map(
-    Cache.makeWith(() => effect, {
-      capacity: 1,
-      timeToLive: Exit.match({ onFailure: () => Duration.zero, onSuccess: () => Duration.infinity }),
-    }),
-    (cache) => Cache.get(cache, undefined),
-  );
