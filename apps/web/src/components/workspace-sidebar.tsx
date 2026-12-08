@@ -31,6 +31,7 @@ import { cn } from "@autopr/ui/lib/utils";
 import { PilotDialog, type PilotDialogTarget } from "#/components/pilot/pilot-dialog";
 import { PilotRow } from "#/components/pilot/pilot-row";
 import { CommandPalette } from "#/components/command-palette";
+import { AutoprIcon } from "#/components/icons/autopr-logo";
 import { Link, useNavigate, useRouter, useRouterState } from "@tanstack/react-router";
 import { useConvex, useMutation } from "convex/react";
 import type { FunctionReturnType } from "convex/server";
@@ -1632,7 +1633,7 @@ export function WorkspaceSidebar({
               title="Toggle sidebar (⌘B)"
               className="inline-flex size-8 shrink-0 items-center justify-center rounded-[6px] transition hover:bg-sidebar-accent focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-sidebar-ring/50"
             >
-              <img src="/images/landing/autopr-icon.png" alt="" className="size-6 rounded-[5px]" />
+              <AutoprIcon className="size-6 text-sidebar-foreground" />
             </button>
             <span className="flex-1 group-data-[collapsible=icon]:hidden" />
             <button

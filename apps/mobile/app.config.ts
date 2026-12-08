@@ -15,6 +15,10 @@ const config: ExpoConfig = {
   },
   android: {
     package: "com.shujanshaikh.autopr",
+    adaptiveIcon: {
+      foregroundImage: "./assets/adaptive-icon.png",
+      backgroundColor: "#0a0a0a",
+    },
     predictiveBackGestureEnabled: true,
   },
   plugins: [

@@ -3,6 +3,7 @@ import { ActivityIndicator, Pressable, StyleSheet, Text, View } from "react-nati
 import { SafeAreaView } from "react-native-safe-area-context";
 
 import { useAuth } from "../auth/AuthProvider";
+import { AutoprLogo } from "../components/AutoprLogo";
 import { ErrorNotice } from "../components/ui";
 import { useAppTheme } from "../hooks/useAppTheme";
 
@@ -24,7 +25,7 @@ export function SignInScreen() {
     <SafeAreaView style={[styles.screen, { backgroundColor: theme.screen }]}>
       <View style={styles.content}>
         <View style={styles.welcome}>
-          <Text style={[styles.wordmark, { color: theme.ink }]}>Autopr</Text>
+          <AutoprLogo />
           <View style={styles.headline}>
             <Text style={[styles.title, { color: theme.ink }]}>Welcome to Autopr</Text>
             <Text style={[styles.subtitle, { color: theme.muted }]}>
@@ -65,7 +66,6 @@ const styles = StyleSheet.create({
   screen: { flex: 1, paddingHorizontal: 24 },
   content: { flex: 1, width: "100%", maxWidth: 440, alignSelf: "center" },
   welcome: { flex: 1, justifyContent: "center", paddingBottom: 18 },
-  wordmark: { fontFamily: "DMSans_500Medium", fontSize: 18, lineHeight: 24, letterSpacing: -0.7 },
   headline: { marginTop: 26, gap: 2 },
   title: { fontFamily: "DMSans_400Regular", fontSize: 32, lineHeight: 40, letterSpacing: -1.25 },
   subtitle: { fontFamily: "DMSans_400Regular", fontSize: 25, lineHeight: 33, letterSpacing: -0.85 },

@@ -1,5 +1,6 @@
 import { Link } from "@tanstack/react-router";
 import { ArrowUp, GitPullRequest } from "lucide-react";
+import { AutoprIcon, AutoprWordmark } from "#/components/icons/autopr-logo";
 
 const signInHref = "/api/auth/sign-in?returnTo=%2Fdashboard";
 const sourceHref = "https://github.com/shujanshaikh/autoprdev";
@@ -26,8 +27,8 @@ const reasons = [
 function Wordmark() {
   return (
     <a href="#top" className="lp-wordmark" aria-label="AutoPR home">
-      <img src="/images/landing/autopr-icon.png" alt="" width={32} height={32} />
-      <span>autopr</span>
+      <AutoprIcon className="lp-wordmark-icon" />
+      <AutoprWordmark className="lp-wordmark-text" />
     </a>
   );
 }
