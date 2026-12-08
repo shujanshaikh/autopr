@@ -3,9 +3,12 @@ import { devtools } from "@tanstack/devtools-vite";
 import type { PluginOption } from "vite-plus";
 import { tanstackStart } from "@tanstack/react-start/plugin/vite";
 
-import viteReact from "@vitejs/plugin-react";
+import babel from "@rolldown/plugin-babel";
+import viteReact, { reactCompilerPreset } from "@vitejs/plugin-react";
 import tailwindcss from "@tailwindcss/vite";
 import { nitro } from "nitro/vite";
+
+const react = () => [viteReact(), babel({ presets: [reactCompilerPreset()] })];
 
 const config = defineConfig({
   resolve: {
@@ -20,7 +23,7 @@ const config = defineConfig({
   test: { server: { deps: { inline: ["@effect/vitest"] } } },
   plugins:
     process.env.VITEST === "true"
-      ? [viteReact()]
+      ? react()
       : [
           devtools(),
           nitro({
@@ -28,7 +31,7 @@ const config = defineConfig({
           }) as PluginOption,
           tailwindcss(),
           tanstackStart(),
-          viteReact(),
+          react(),
         ],
 });
 
