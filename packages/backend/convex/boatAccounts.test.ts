@@ -199,7 +199,7 @@ describe("Boat OAuth client", () => {
     Layer.provide([fakeHttpClient(respond), testConfig({ BOAT_OAUTH_CLIENT_ID: "boatapp_1", BOAT_OAUTH_CLIENT_SECRET: "secret" })]),
   );
 
-  it.effect("asks for the sandbox scopes with PKCE", () => Effect.gen(function* () {
+  it.effect("asks for every scope Autopr's Boat calls need, with PKCE", () => Effect.gen(function* () {
     const url = new URL(yield* BoatOAuth.use((oauth) =>
       oauth.authorizationUrl({ redirectUri: "https://autopr.dev/api/boat/callback", state: "state-1", codeChallenge: "challenge" })));
     assert.strictEqual(url.origin + url.pathname, "https://boat.dev/api/boat/oauth2/authorize");
@@ -211,7 +211,9 @@ describe("Boat OAuth client", () => {
       code_challenge: "challenge",
       code_challenge_method: "S256",
     });
-    expect(url.searchParams.get("scope")?.split(" ")).toEqual(expect.arrayContaining(["sandbox.create", "exec", "sandbox.delete-own"]));
+    expect(url.searchParams.get("scope")?.split(" ")).toEqual(expect.arrayContaining([
+      "sandbox.create", "sandbox.fork", "sandbox.delete-own", "exec", "desktop", "host", "snapshot.read", "snapshot.write",
+    ]));
   }).pipe(Effect.provide(boat(() => new Response(null, { status: 500 })))));
 
   it.effect("exchanges the code with the verifier and client credentials", () => {

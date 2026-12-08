@@ -6,12 +6,17 @@ export const BOAT_SCOPES = [
   "sandbox.read",
   "sandbox.create",
   "sandbox.resume",
+  "sandbox.fork",
   "sandbox.update",
   "sandbox.stop",
   "sandbox.delete-own",
   "exec",
   "file.read",
   "file.write",
+  "desktop",
+  "host",
+  "snapshot.read",
+  "snapshot.write",
 ] as const;
 
 export const BOAT_REQUIRED_SCOPES = BOAT_SCOPES.filter((scope) => scope !== "account.read");
