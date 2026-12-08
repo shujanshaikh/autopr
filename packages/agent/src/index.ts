@@ -9,9 +9,11 @@ export {
   type LoopUsage,
   type ReasoningLevel,
 } from "./harness/loop";
+export { compactionNotices } from "./harness/compaction";
+export { applyPatchOperation, PATCH_TOOL, type PatchResult } from "./harness/patch";
 export { TurnRecorder } from "./harness/record";
 export { runHelper, SUB_AGENT_TOOL, SubAgentError, subAgentTool } from "./harness/sub-agent";
-export { harnessSystemPrompt, HELPER_RULES } from "./harness/system-prompt";
+export { harnessSystemPrompt, HELPER_RULES, type ModelFamily } from "./harness/system-prompt";
 export { machineTools } from "./harness/tools";
 export { prepareTurnMachine, type TurnMachine } from "./harness/turn-machine";
 export { turnSnapshotCommand, type TurnSnapshot } from "./turn-snapshot";

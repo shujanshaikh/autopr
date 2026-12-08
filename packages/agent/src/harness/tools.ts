@@ -1,7 +1,10 @@
+import type { PatchOperation } from "@autopr/shared/patch";
 import { sandboxTools, type SandboxToolsOptions } from "@opencoredev/sandbox-sdk/ai";
 import type { ToolSet } from "ai";
 
 import type { SandboxSession } from "../sandbox/handle";
+import type { HarnessModel } from "./loop";
+import { applyPatchOperation, PATCH_TOOL } from "./patch";
 import { RUN_TIMEOUT_MINUTES } from "./system-prompt";
 
 const OUTPUT_BYTES = 50 * 1_024;
@@ -14,10 +17,23 @@ const LIMITS: SandboxToolsOptions["limits"] = {
 
 const READ_ONLY_TOOLS = ["run", "read_file", "start_process", "process_logs", "stop_process"] as const;
 
-export function machineTools(session: SandboxSession, access: "read" | "write" = "write"): ToolSet {
-  return sandboxTools(session.sdk, {
+export function machineTools(
+  session: SandboxSession,
+  access: "read" | "write" = "write",
+  model?: Pick<HarnessModel, "patchTool">,
+): ToolSet {
+  const patches = access === "write" ? model?.patchTool : undefined;
+  const tools = sandboxTools(session.sdk, {
     root: session.workDir,
     limits: LIMITS,
-    ...(access === "read" ? { allow: READ_ONLY_TOOLS } : {}),
+    ...(access === "read" || patches ? { allow: READ_ONLY_TOOLS } : {}),
   });
+  if (!patches) return tools;
+  let earlier: Promise<unknown> = Promise.resolve();
+  const inOrder = (operation: PatchOperation) => {
+    const applied = earlier.then(() => applyPatchOperation(session, operation));
+    earlier = applied.catch(() => undefined);
+    return applied;
+  };
+  return { ...tools, [PATCH_TOOL]: patches(inOrder) };
 }

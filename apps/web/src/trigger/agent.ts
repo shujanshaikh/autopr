@@ -1,4 +1,5 @@
 import {
+  compactionNotices,
   earlierTurns,
   emptyUsage,
   addUsage,
@@ -294,7 +295,12 @@ const prepareTurn = Effect.fn("prepareAgentTurn")(function* (payload: AgentTaskP
   const drive = yield* makeAgentTurnDrive(grantArgs(options));
   const [machine, model, conversation, attachments] = yield* Effect.all([
     prepareTurnMachine(session, resumed ? "resumed" : { threadId: options.threadId, label: prompt.text }, drive.load),
-    userModel(options.userId, { provider: options.model.provider, model: options.model.modelId, reasoningEffort: options.model.reasoningEffort }),
+    userModel(options.userId, {
+      provider: options.model.provider,
+      model: options.model.modelId,
+      reasoningEffort: options.model.reasoningEffort,
+      cacheKey: options.threadId,
+    }),
     loadConversation(options),
     writeAttachments(session, options, prompt.files, resumed),
   ], { concurrency: "unbounded" });
@@ -303,7 +309,7 @@ const prepareTurn = Effect.fn("prepareAgentTurn")(function* (payload: AgentTaskP
   const saveDrive = (machine.drive ? drive.save(machine.drive) : Effect.succeed(true)).pipe(savingDrive.withPermits(1));
   const helpers = storedHelpers(conversation.metadata);
   const tools: ToolSet = {
-    ...machineTools(session),
+    ...machineTools(session, "write", model),
     ...(yield* turnTools({
       grant: grantArgs(options),
       projectId: options.projectId,
@@ -354,6 +360,7 @@ const prepareTurn = Effect.fn("prepareAgentTurn")(function* (payload: AgentTaskP
   ];
   const instructions = harnessSystemPrompt({
     toolNames: Object.keys(tools),
+    family: model.family,
     rules: options.pilot
       ? pilotInstructions({ role: options.pilot.role, name: options.pilot.name, threadId: options.threadId, maxCrewThreads: MAX_CREW_THREADS })
       : undefined,
@@ -411,12 +418,15 @@ const runTurn = Effect.fn("runAgentTurn")(function* (options: AgentTaskOptions, 
   const saving = yield* Effect.forkScoped(Effect.repeat(Effect.andThen(Effect.sleep(PERSIST_EVERY), saveProgress), Schedule.forever));
 
   yield* Effect.forEach(replayChunks(prepared.partial), (chunk) => stream.append(chunk), { discard: true });
+  const notices = compactionNotices();
   const chunks = toUIMessageStream({ stream: turn.stream, tools: prepared.tools, sendStart: false, sendFinish: false, onError: displayAgentError })
     .pipeThrough(new TransformStream<UIMessageChunk, UIMessageChunk>({
-      transform(chunk, controller) {
-        if (chunk.type === "error" || chunk.type === "abort" || chunk.type === "custom") return;
-        recorder.apply(chunk);
-        controller.enqueue(chunk);
+      transform(received, controller) {
+        if (received.type === "error" || received.type === "abort") return;
+        for (const chunk of notices(received)) {
+          recorder.apply(chunk);
+          controller.enqueue(chunk);
+        }
       },
     }));
   const lost = yield* stream.pipe(chunks).pipe(

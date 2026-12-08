@@ -251,7 +251,7 @@ describe("streamAgentTurn", () => {
 
     yield* settleAgentRun(payload().options, run, streamAgentTurn(payload(), "run-1")).pipe(Effect.provide(services.layer));
 
-    expect(scripted.selection).toEqual({ provider: "anthropic", model: "claude-opus-5-5", reasoningEffort: "high" });
+    expect(scripted.selection).toEqual({ provider: "anthropic", model: "claude-opus-5-5", reasoningEffort: "high", cacheKey: "thread-1" });
     expect(new TextDecoder().decode(yield* Effect.promise(() => session.sdk.files.read("/workspace/notes.txt", { as: "bytes" })))).toBe("remember\n");
 
     const first = promptText(model, 0);

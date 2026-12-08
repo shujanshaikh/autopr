@@ -67,6 +67,10 @@ import {
 } from "#/lib/thread-diff";
 import type { ThreadDiffEntry } from "@autopr/shared/thread-diff";
 
+function isCompactionNotice(part: UIMessage["parts"][number]) {
+  return part.type === "data-compaction" || (part.type === "custom" && part.kind === "openai.compaction");
+}
+
 function getPartState(part: object) {
   return "state" in part ? part.state : undefined;
 }
@@ -518,7 +522,7 @@ export function ThreadMessages({
         }
 
         const { part } = item;
-        if (isReasoningUIPart(part)) {
+        if (isReasoningUIPart(part) || isCompactionNotice(part)) {
           return true;
         }
         if (!isToolUIPart(part)) {
@@ -664,6 +668,20 @@ export function ThreadMessages({
 
         if (part.type === "step-start") {
           return null;
+        }
+
+        if (isCompactionNotice(part)) {
+          return (
+            <div
+              key={`${keyScope}-part-${stableKey}`}
+              className="my-2 flex items-center gap-3 text-xs text-muted-foreground"
+              data-part="compaction"
+            >
+              <span className="h-px flex-1 bg-border/60" />
+              Earlier steps summarized to free up context
+              <span className="h-px flex-1 bg-border/60" />
+            </div>
+          );
         }
 
         return (

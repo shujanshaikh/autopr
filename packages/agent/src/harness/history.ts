@@ -1,7 +1,9 @@
 import { hasFinalToolState } from "@autopr/shared/assistant-parts";
 import { convertToModelMessages, isToolUIPart, type ModelMessage, type ToolSet, type UIMessage, type UIMessageChunk } from "ai";
 
+import { COMPACTION_PART, PROVIDER_COMPACTION } from "./compaction";
 import { pruneToolTraffic } from "./loop";
+import { PATCH_TOOL } from "./patch";
 
 type Part = UIMessage["parts"][number];
 
@@ -10,6 +12,10 @@ const MAX_MESSAGE_CHARS = 24_000;
 
 export const INTERRUPTED_TOOL_CALL =
   "The worker running this turn restarted before this call finished, so its result is unknown. Check the workspace before you rely on it or repeat it.";
+
+const MAX_RESUME_CHARS = 600_000;
+
+const SUMMARY_HEADING = "[Autopr] Summary of the earlier work in this turn:";
 
 export const RESUME_NOTE =
   "[Autopr] This turn moved to a new worker. Continue the task from where you left off, and do not repeat work that is already done.";
@@ -51,7 +57,11 @@ export function resumableParts(parts: readonly Part[]): Part[] {
       if (hasFinalToolState(part)) return [part];
       if (part.state === "input-streaming" || part.input === undefined) return [];
       const { type, toolCallId, input } = part;
-      const interrupted = { toolCallId, input, state: "output-error" as const, errorText: INTERRUPTED_TOOL_CALL };
+      const call = { toolCallId, input, ...(part.callProviderMetadata ? { callProviderMetadata: part.callProviderMetadata } : {}) };
+      if (type === `tool-${PATCH_TOOL}`) {
+        return [{ ...call, type, state: "output-available", output: { status: "failed", output: INTERRUPTED_TOOL_CALL } } as Part];
+      }
+      const interrupted = { ...call, state: "output-error" as const, errorText: INTERRUPTED_TOOL_CALL };
       return [part.type === "dynamic-tool" ? { ...interrupted, type: "dynamic-tool", toolName: part.toolName } : { ...interrupted, type } as Part];
     }
     if ((part.type === "text" || part.type === "reasoning") && part.state === "streaming") return [{ ...part, state: "done" }];
@@ -61,11 +71,29 @@ export function resumableParts(parts: readonly Part[]): Part[] {
   return settled;
 }
 
+function summaryOf(part: Part) {
+  if (part.type !== COMPACTION_PART) return undefined;
+  const { data } = part as { data?: { summary?: unknown } };
+  return typeof data?.summary === "string" && data.summary.trim() ? data.summary.trim() : undefined;
+}
+
+const isProviderCompaction = (part: Part) => part.type === "custom" && part.kind === PROVIDER_COMPACTION;
+
+function sinceLastCompaction(parts: readonly Part[]): Part[] {
+  const last = parts.findLastIndex((part) => summaryOf(part) !== undefined || isProviderCompaction(part));
+  const summary = last >= 0 ? summaryOf(parts[last]!) : undefined;
+  const kept = parts.slice(summary ? last + 1 : Math.max(last, 0)).filter((part) => part.type !== "reasoning" && part.type !== COMPACTION_PART);
+  return summary ? [{ type: "text", text: `${SUMMARY_HEADING}\n${summary}`, state: "done" }, ...kept] : kept;
+}
+
 export async function resumeMessages(parts: readonly Part[], tools: ToolSet): Promise<ModelMessage[]> {
-  if (parts.length === 0) return [];
-  const converted = await convertToModelMessages([{ role: "assistant", parts: [...parts] }], { tools, ignoreIncompleteToolCalls: true });
+  const replayed = sinceLastCompaction(parts);
+  while (replayed.at(-1)?.type === "step-start") replayed.pop();
+  if (replayed.length === 0) return [];
+  const converted = await convertToModelMessages([{ role: "assistant", parts: replayed }], { tools, ignoreIncompleteToolCalls: true });
   if (converted.length === 0) return [];
-  return [...pruneToolTraffic(converted), { role: "user", content: RESUME_NOTE }];
+  const sized = JSON.stringify(converted).length > MAX_RESUME_CHARS ? pruneToolTraffic(converted) : converted;
+  return [...sized, { role: "user", content: RESUME_NOTE }];
 }
 
 export function replayChunks(parts: readonly Part[]): UIMessageChunk[] {
@@ -80,6 +108,10 @@ export function replayChunks(parts: readonly Part[]): UIMessageChunk[] {
     } else if (part.type === "text") {
       const metadata = part.providerMetadata ? { providerMetadata: part.providerMetadata } : {};
       chunks.push({ type: "text-start", id, ...metadata }, { type: "text-delta", id, delta: part.text }, { type: "text-end", id, ...metadata });
+    } else if (part.type === COMPACTION_PART) {
+      chunks.push({ type: COMPACTION_PART, data: (part as { data: unknown }).data });
+    } else if (part.type === "custom") {
+      chunks.push({ type: "custom", kind: part.kind, ...(part.providerMetadata ? { providerMetadata: part.providerMetadata } : {}) });
     } else if (part.type === "reasoning") {
       const metadata = part.providerMetadata ? { providerMetadata: part.providerMetadata } : {};
       chunks.push({ type: "reasoning-start", id, ...metadata }, { type: "reasoning-delta", id, delta: part.text }, { type: "reasoning-end", id, ...metadata });

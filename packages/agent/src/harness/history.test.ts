@@ -117,20 +117,107 @@ describe("resuming a turn on a new worker", () => {
     expect(JSON.parse(JSON.stringify(record(chunks).parts))).toEqual(saved);
   });
 
-  it("sends a resumed turn's latest tool traffic and only the text of its older steps, as pruning would have left them", async () => {
+  it("shows a resumed model every saved step, without the reasoning that only the old conversation could replay", async () => {
     const { tools } = await turnChunks();
     const saved = Array.from({ length: 12 }, (_, index): Part[] => [
       { type: "step-start" },
+      { type: "reasoning", text: `thought ${index}`, state: "done", providerMetadata: { anthropic: { signature: `sig-${index}` } } },
       { type: "text", text: `step ${index}`, state: "done" },
       { type: "tool-run", toolCallId: `call-${index}`, state: "output-available", input: { command: "cat log" }, output: { text: `[${index}] output` } } as Part,
     ]).flat();
     const messages = await resumeMessages(saved, tools);
     const sent = JSON.stringify(messages);
-    expect(sent).toContain("step 0");
-    expect(sent).not.toContain("[5] output");
-    expect(sent).toContain("[6] output");
+    expect(sent).toContain("[0] output");
     expect(sent).toContain("[11] output");
+    expect(sent).not.toContain("thought");
+    expect(sent).not.toContain("sig-");
     expect(messages.at(-1)).toEqual({ role: "user", content: RESUME_NOTE });
+  });
+
+  it("drops the old tool traffic of a resumed turn only when the saved turn is very large", async () => {
+    const { tools } = await turnChunks();
+    const saved = Array.from({ length: 12 }, (_, index): Part[] => [
+      { type: "step-start" },
+      { type: "text", text: `step ${index}`, state: "done" },
+      { type: "tool-run", toolCallId: `call-${index}`, state: "output-available", input: { command: "cat log" }, output: { text: `[${index}] ${"x".repeat(60_000)}` } } as Part,
+    ]).flat();
+    const sent = JSON.stringify(await resumeMessages(saved, tools));
+    expect(sent).toContain("step 0");
+    expect(sent).not.toContain("[5] x");
+    expect(sent).toContain("[11] x");
+  });
+
+  it("resumes from the provider's summary when the turn was compacted, and replays the notice to the stream", async () => {
+    const { tools } = await turnChunks();
+    const saved: Part[] = [
+      { type: "step-start" },
+      { type: "tool-run", toolCallId: "call-old", state: "output-available", input: { command: "cat log" }, output: { text: "old output" } } as Part,
+      { type: "data-compaction", data: { summary: "Fixed sum(); tests still fail in parse.js." } } as Part,
+      { type: "step-start" },
+      { type: "tool-run", toolCallId: "call-new", state: "output-available", input: { command: "node --test" }, output: { text: "new output" } } as Part,
+    ];
+    const sent = JSON.stringify(await resumeMessages(saved, tools));
+    expect(sent).toContain("Fixed sum(); tests still fail in parse.js.");
+    expect(sent).toContain("new output");
+    expect(sent).not.toContain("old output");
+
+    const recorder = new TurnRecorder();
+    for (const chunk of replayChunks(saved)) recorder.apply(chunk);
+    expect(recorder.parts).toEqual(saved);
+  });
+
+  it("resumes an OpenAI turn from its compaction item, sent back unchanged", async () => {
+    const { tools } = await turnChunks();
+    const item = { type: "custom", kind: "openai.compaction", providerMetadata: { openai: { type: "compaction", itemId: "cmp_1", encryptedContent: "enc" } } } as Part;
+    const saved: Part[] = [
+      { type: "step-start" },
+      { type: "tool-run", toolCallId: "call-old", state: "output-available", input: { command: "cat log" }, output: { text: "old output" } } as Part,
+      item,
+      { type: "step-start" },
+      { type: "tool-run", toolCallId: "call-new", state: "output-available", input: { command: "node --test" }, output: { text: "new output" } } as Part,
+    ];
+    const messages = await resumeMessages(saved, tools);
+    const sent = JSON.stringify(messages);
+    expect(sent).not.toContain("old output");
+    expect(sent).toContain("new output");
+    expect(messages[0]).toMatchObject({
+      role: "assistant",
+      content: expect.arrayContaining([expect.objectContaining({ type: "custom", kind: "openai.compaction", providerOptions: { openai: expect.objectContaining({ itemId: "cmp_1", encryptedContent: "enc" }) } })]),
+    });
+
+    const recorder = new TurnRecorder();
+    for (const chunk of replayChunks(saved)) recorder.apply(chunk);
+    expect(recorder.parts).toEqual(saved);
+  });
+
+  it("still sends OpenAI's compaction item when a very large resumed turn loses its old tool traffic", async () => {
+    const { tools } = await turnChunks();
+    const saved: Part[] = [
+      { type: "custom", kind: "openai.compaction", providerMetadata: { openai: { type: "compaction", itemId: "cmp_1", encryptedContent: "enc" } } } as Part,
+      ...Array.from({ length: 12 }, (_, index): Part[] => [
+        { type: "step-start" },
+        { type: "tool-run", toolCallId: `call-${index}`, state: "output-available", input: { command: "cat log" }, output: { text: `[${index}] ${"x".repeat(60_000)}` } } as Part,
+      ]).flat(),
+    ];
+    const sent = JSON.stringify(await resumeMessages(saved, tools));
+    expect(sent).not.toContain("[2] x");
+    expect(sent).toContain("[11] x");
+    expect(sent).toContain('"kind":"openai.compaction"');
+    expect(sent).toContain("cmp_1");
+  });
+
+  it("gives an interrupted patch the failed result its protocol requires, not an error text", () => {
+    const [part] = resumableParts([
+      { type: "tool-apply_patch", toolCallId: "call-1", state: "input-available", input: { callId: "call-1", operation: { type: "delete_file", path: "a.txt" } }, callProviderMetadata: { openai: { itemId: "apc_1" } } } as unknown as Part,
+    ]);
+    expect(part).toEqual({
+      type: "tool-apply_patch",
+      toolCallId: "call-1",
+      state: "output-available",
+      input: { callId: "call-1", operation: { type: "delete_file", path: "a.txt" } },
+      callProviderMetadata: { openai: { itemId: "apc_1" } },
+      output: { status: "failed", output: INTERRUPTED_TOOL_CALL },
+    });
   });
 
   it("has nothing to resume when the old worker saved nothing", async () => {
