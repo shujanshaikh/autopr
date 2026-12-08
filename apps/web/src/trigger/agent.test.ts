@@ -380,6 +380,19 @@ describe("streamAgentTurn", () => {
     expect(services.convexCalls.at(-1)).toMatchObject({ name: "threads:markRunFinishedFromAgent", args: { outcome: "succeeded" } });
   }));
 
+  it.live("leaves a turn unpriced when an earlier worker could not price its part", () => Effect.gen(function* () {
+    const session = yield* Effect.promise(machine);
+    scripted.model = scriptedModel({ text: "Done." });
+    const rows = [...earlier.slice(0, 3), stored("message-1", "assistant", [], { usage: { inputTokens: 200, outputTokens: 40 } })];
+    const services = turnServices(session, rows, { "threads:handOverRunFromAgent": true });
+
+    yield* settleAgentRun(payload().options, { runId: "run-2", attempt: 1 }, streamAgentTurn(payload({ from: "run-1", handovers: 1, recoveries: 0 }), "run-2"))
+      .pipe(Effect.provide(services.layer));
+
+    expect(services.saves().at(-1)?.metadata).toMatchObject({ usage: { inputTokens: 300 } });
+    expect(services.saves().at(-1)?.metadata).not.toHaveProperty("usage.cost");
+  }));
+
   it.live("saves what a stopped turn had done before it marks the run cancelled", () => Effect.gen(function* () {
     const session = yield* Effect.promise(machine);
     scripted.model = scriptedModel({ tool: "run", id: "call-1", input: { command: "pnpm test" } }, { hang: true });

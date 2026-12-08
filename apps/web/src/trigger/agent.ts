@@ -311,11 +311,12 @@ const prepareTurn = Effect.fn("prepareAgentTurn")(function* (payload: AgentTaskP
   const savingDrive = yield* Semaphore.make(1);
   const saveDrive = (machine.drive ? drive.save(machine.drive) : Effect.succeed(true)).pipe(savingDrive.withPermits(1));
   const helpers = storedHelpers(conversation.metadata);
-  const storedCost = getAssistantRunCost(conversation.metadata)?.total;
-  const spent = { cost: storedCost ?? (price ? 0 : undefined) };
+  const storedUsage = getAssistantRunUsage(conversation.metadata);
+  const storedCost = storedUsage ? getAssistantRunCost(conversation.metadata)?.total : 0;
+  const spent = { cost: price ? storedCost : undefined };
   const model = price
     ? meteredModel(unmetered, (usage) => {
-        spent.cost = (spent.cost ?? 0) + stepCost(price, usage);
+        if (spent.cost !== undefined) spent.cost += stepCost(price, usage);
       })
     : unmetered;
   const tools: ToolSet = {
@@ -375,7 +376,7 @@ const prepareTurn = Effect.fn("prepareAgentTurn")(function* (payload: AgentTaskP
       ? pilotInstructions({ role: options.pilot.role, name: options.pilot.name, threadId: options.threadId, maxCrewThreads: MAX_CREW_THREADS })
       : undefined,
   });
-  return { model, tools, messages, instructions, saveDrive, helpers, spent, partial: conversation.partial, storedUsage: getAssistantRunUsage(conversation.metadata) };
+  return { model, tools, messages, instructions, saveDrive, helpers, spent, partial: conversation.partial, storedUsage };
 });
 
 type PreparedTurn = Effect.Success<ReturnType<typeof prepareTurn>>;
