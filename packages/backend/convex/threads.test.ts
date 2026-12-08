@@ -11,6 +11,10 @@ import {
   markRunFinished,
   markSandboxAwakeFromAgentInternal,
   markTaskTurnStartedInternal,
+  markRunFinishedFromAgentInternal,
+  markRunStarted,
+  recordAgentRunIssue,
+  recordAgentRunIssueFromAgentInternal,
   recordPullRequestCiOutcome,
   recoverRun,
   stopActiveTurn,
@@ -252,6 +256,54 @@ describe("turns that outlive their worker", () => {
     expect(thread().activeTurn).toBeUndefined();
     expect(await handlerOf(recoverRun)(ctx, { threadId: "thread-1", fromRunId: "run-1", toRunId: "run-2" })).toBe(false);
     expect(thread().currentRunId).toBeUndefined();
+  });
+});
+
+describe("a run that reports after a newer run ended", () => {
+  const issue = { runId: "run-old", message: "The old worker failed", occurredAt: 1 };
+  const agent = { threadId: "thread-1", assistantMessageId: "assistant-1" };
+  type Ctx = Awaited<ReturnType<typeof context>>["ctx"];
+  const late: Array<[string, (ctx: Ctx, tokenHash: string) => unknown]> = [
+    ["a client finishing it", (ctx) => markFinished(ctx, { threadId: "thread-1", runId: "run-old" })],
+    ["a client cancelling it", (ctx) => markFinished(ctx, { threadId: "thread-1", runId: "run-old", cancelledAssistantMessageId: "assistant-1" })],
+    ["a client failing it", (ctx) => handlerOf(recordAgentRunIssue)(ctx, { threadId: "thread-1", issue, assistantMessageId: "assistant-1" })],
+    ["a client failing it without knowing its reply", (ctx) => handlerOf(recordAgentRunIssue)(ctx, { threadId: "thread-1", issue })],
+    ["its worker finishing it", (ctx, tokenHash) =>
+      handlerOf(markRunFinishedFromAgentInternal)(ctx, { ...agent, tokenHash, runId: "run-old", outcome: "succeeded" })],
+    ["its worker failing it", (ctx, tokenHash) => handlerOf(recordAgentRunIssueFromAgentInternal)(ctx, { ...agent, tokenHash, issue })],
+  ];
+
+  it.each(late)("changes nothing: %s", async (_, report) => {
+    const { ctx, tokenHash, thread } = await context({ pilotThreadId: "pilot-1" });
+    for (const [runId, assistantMessageId] of [["run-old", "assistant-1"], ["run-new", "assistant-2"]] as const) {
+      await handlerOf(markRunStarted)(ctx, { threadId: "thread-1", runId, assistantMessageId });
+      await markFinished(ctx, { threadId: "thread-1", runId });
+    }
+    await ctx.db.patch(thread()._id, { crewReportAt: undefined });
+    const before = structuredClone(thread());
+    expect(before).toMatchObject({ lastFinishedRunId: "run-new" });
+
+    expect(await report(ctx, tokenHash)).toBeNull();
+    expect(thread()).toEqual(before);
+
+    await ctx.db.patch(thread()._id, { runReservation: { assistantMessageId: "assistant-3", expiresAt: Date.now() + 60_000 } });
+    const reserved = structuredClone(thread());
+    expect(await Promise.resolve(report(ctx, tokenHash)).catch(() => null)).toBeNull();
+    expect(thread()).toEqual(reserved);
+  });
+
+  it("is told apart from a run that failed before its start was recorded", async () => {
+    const { ctx, thread } = await context({
+      lastFinishedRunId: "run-new", runReservation: { assistantMessageId: "assistant-3", expiresAt: Date.now() + 60_000 },
+    });
+    await handlerOf(recordAgentRunIssue)(ctx, { threadId: "thread-1", issue: { ...issue, runId: "run-3" }, assistantMessageId: "assistant-3" });
+    expect(thread()).toMatchObject({ lastFinishedRunId: "run-3", agentRunIssue: { runId: "run-3" } });
+  });
+
+  it("is told apart from a turn that could not launch a run", async () => {
+    const { ctx, thread } = await context({ lastFinishedRunId: "run-new" });
+    await handlerOf(recordAgentRunIssue)(ctx, { threadId: "thread-1", issue: { ...issue, runId: "pilot-wake-1" }, neverLaunched: true });
+    expect(thread()).toMatchObject({ agentRunIssue: { runId: "pilot-wake-1" } });
   });
 });
 

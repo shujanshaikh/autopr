@@ -245,6 +245,7 @@ export const runPilotWake = Effect.fn("runPilotWake")(function* (wake: PilotWake
     if (rescheduled) return;
     yield* convex.mutation(api.threads.recordAgentRunIssue, {
       threadId: wake.pilotThreadId,
+      neverLaunched: true,
       issue: {
         runId: `pilot-wake-${nanoid()}`,
         message: `Crew reports are waiting, but the Pilot could not start a turn: ${failureMessage(started.failure, "check its model connection and its machine.")}`,
