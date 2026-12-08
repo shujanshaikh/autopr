@@ -9,9 +9,10 @@ import type { ComponentProps, ReactNode } from "react";
 import { Fragment, isValidElement, useState } from "react";
 import type { BundledLanguage } from "shiki";
 
+import { fileToolInput, type FileToolInput } from "@autopr/shared/machine-tool-parts";
 import {
-  bashCommandFromInput,
-  bashHeaderLabel,
+  commandFromInput,
+  commandLabel,
   displayToolLabel,
   fileOperationLabel,
   formatPrimitive,
@@ -22,6 +23,7 @@ import {
   shallowEntries,
   shortDirectory,
   type ToolDiffPayload,
+  toolKind,
 } from "@autopr/shared/tool-parts";
 
 import { FileTypeIcon, pathParts } from "#/lib/file-type-icon";
@@ -61,52 +63,6 @@ export const Tool = ({
 
 function isToolStreamingState(state: ToolPart["state"]): boolean {
   return state === "input-streaming" || state === "input-available";
-}
-
-function formatReadDetailsMeta(d: Record<string, unknown>): string | null {
-  const parts: string[] = [];
-  if (typeof d.bytes === "number") {
-    parts.push(`${d.bytes} B`);
-  }
-  if (
-    typeof d.lineOffset === "number" &&
-    typeof d.linesReturned === "number" &&
-    typeof d.totalLines === "number"
-  ) {
-    const hi = d.lineOffset + d.linesReturned - 1;
-    parts.push(`lines ${d.lineOffset}–${hi} of ${d.totalLines}`);
-  }
-  if (d.truncated === true) {
-    parts.push("truncated");
-  }
-  if (d.isBinary === true) {
-    parts.push("binary");
-  }
-  return parts.length > 0 ? parts.join(" · ") : null;
-}
-
-function formatLsDetailsMeta(d: Record<string, unknown>): string | null {
-  const parts: string[] = [];
-  if (typeof d.entries === "number") {
-    parts.push(`${d.entries} entries`);
-  }
-  if (d.truncated === true) {
-    parts.push("truncated");
-  }
-  return parts.length > 0 ? parts.join(" · ") : null;
-}
-
-function formatDetailsMetaLine(slug: string, details: Record<string, unknown>): string | null {
-  if (slug === "read") {
-    return formatReadDetailsMeta(details);
-  }
-  if (slug === "ls") {
-    return formatLsDetailsMeta(details);
-  }
-  if (typeof details.path === "string") {
-    return details.path;
-  }
-  return null;
 }
 
 function ToolDiffPartialNotice() {
@@ -191,16 +147,9 @@ function ContentDetailsBody({
   content: string;
   details: Record<string, unknown>;
 }) {
-  const meta = formatDetailsMetaLine(slug, details);
-  const pathLine =
-    typeof details.path === "string" ? (details.path as string) : undefined;
-  const diffPayload =
-    (slug === "write" || slug === "edit") && isToolDiffPayload(details.diff)
-      ? details.diff
-      : null;
-  const showMeta = !diffPayload;
+  const path = typeof details.path === "string" ? details.path : undefined;
 
-  if (slug === "bash") {
+  if (toolKind(slug) === "command") {
     return content.trim().length > 0 ? (
       <div className="max-h-[min(40vh,320px)] overflow-auto">
         <CodeBlock
@@ -214,21 +163,16 @@ function ContentDetailsBody({
     );
   }
 
+  if (isToolDiffPayload(details.diff)) {
+    return <ToolDiffView diff={details.diff} pathLine={path} />;
+  }
+
   return (
     <div className="space-y-1.5">
-      {showMeta && pathLine ? (
-        <p className="break-all text-[10px] leading-snug text-muted-foreground/80">{pathLine}</p>
-      ) : null}
-      {showMeta && meta && (!pathLine || meta !== pathLine) ? (
-        <p className="text-[10px] leading-snug text-muted-foreground/80">{meta}</p>
-      ) : null}
-      {diffPayload ? (
-        <ToolDiffView diff={diffPayload} pathLine={pathLine} />
-      ) : (
-        <div className="max-h-[min(55vh,520px)] overflow-auto border border-border/50">
-          <CodeBlock code={content} language={PLAIN_TEXT_LANG} />
-        </div>
-      )}
+      {path ? <p className="break-all text-[10px] leading-snug text-muted-foreground/80">{path}</p> : null}
+      <div className="max-h-[min(55vh,520px)] overflow-auto border border-border/50">
+        <CodeBlock code={content} language={PLAIN_TEXT_LANG} />
+      </div>
     </div>
   );
 }
@@ -271,16 +215,6 @@ export type ToolHeaderProps = {
   input?: unknown;
 };
 
-function toolHeaderLabel(slug: string, input: unknown) {
-  return slug === "bash" ? bashHeaderLabel(input) : displayToolLabel(slug);
-}
-
-function toolHeaderSummary(slug: string, input: unknown) {
-  return slug === "bash" || slug === "edit" || slug === "write"
-    ? ""
-    : formatToolSummaryLine(slug, input);
-}
-
 function fileActionToneClassName(failed: boolean, streaming: boolean) {
   if (failed) return "text-destructive";
   return streaming ? "text-muted-foreground/70" : "text-muted-foreground/65";
@@ -294,7 +228,7 @@ function showsFileApprovalStatus(state: ToolPart["state"]) {
 
 type ToolHeaderVariantProps = Omit<ToolHeaderProps, "input"> & { streaming: boolean };
 
-function BashToolHeader({
+function CommandToolHeader({
   className,
   slug,
   state,
@@ -387,14 +321,14 @@ function FileToolHeader({
   className,
   slug,
   state,
-  input,
+  file,
   streaming,
   ...props
-}: Omit<ToolHeaderVariantProps, "slug"> & { slug: "edit" | "write"; input: unknown }) {
-  const filePath = pathFromToolInput(input) ?? "";
+}: ToolHeaderVariantProps & { file: FileToolInput }) {
+  const filePath = file.path ?? "";
   const { name, dir } = pathParts(filePath || "file");
   const displayDir = shortDirectory(dir);
-  const action = fileOperationLabel(slug, isToolStreamingState(state), state === "output-error");
+  const action = fileOperationLabel(file.created, isToolStreamingState(state), state === "output-error");
   const failed = state === "output-error";
 
   return (
@@ -507,26 +441,28 @@ export const ToolHeader = ({
 }: ToolHeaderProps) => {
   const streaming = isToolStreamingState(state);
 
-  if (slug === "bash") {
+  const file = fileToolInput(slug, input);
+
+  if (toolKind(slug) === "command") {
     return (
-      <BashToolHeader
+      <CommandToolHeader
         className={className}
         slug={slug}
         state={state}
-        label={toolHeaderLabel(slug, input)}
+        label={commandLabel(input)}
         streaming={streaming}
         {...props}
       />
     );
   }
 
-  if (slug === "edit" || slug === "write") {
+  if (file) {
     return (
       <FileToolHeader
         className={className}
         slug={slug}
         state={state}
-        input={input}
+        file={file}
         streaming={streaming}
         {...props}
       />
@@ -538,8 +474,8 @@ export const ToolHeader = ({
       className={className}
       slug={slug}
       state={state}
-      label={toolHeaderLabel(slug, input)}
-      summary={toolHeaderSummary(slug, input)}
+      label={displayToolLabel(slug)}
+      summary={formatToolSummaryLine(slug, input)}
       streaming={streaming}
       {...props}
     />
@@ -554,9 +490,8 @@ export const ToolContent = ({ className, ...props }: ToolContentProps) => (
       "mt-1 pt-1.5 text-[11px] text-muted-foreground/70 outline-none",
       "data-closed:animate-out data-closed:fade-out-0 data-closed:slide-out-to-top-1",
       "data-open:animate-in data-open:slide-in-from-top-1",
-      "group-data-[tool=bash]:m-0 group-data-[tool=bash]:space-y-0 group-data-[tool=bash]:p-0",
-      "group-data-[tool=edit]:m-0 group-data-[tool=edit]:p-0 group-data-[tool=edit]:pt-0",
-      "group-data-[tool=write]:m-0 group-data-[tool=write]:p-0 group-data-[tool=write]:pt-0",
+      "group-data-[tool=command]:m-0 group-data-[tool=command]:space-y-0 group-data-[tool=command]:p-0",
+      "group-data-[tool=file]:m-0 group-data-[tool=file]:p-0 group-data-[tool=file]:pt-0",
       "motion-reduce:animate-none",
       className
     )}
@@ -645,46 +580,6 @@ function StreamingCodePreview({
   );
 }
 
-function writeContentFromInput(input: unknown): string | null {
-  if (!Predicate.isObject(input) || typeof input.content !== "string") {
-    return null;
-  }
-
-  return input.content;
-}
-
-function pathFromToolInput(input: unknown): string | undefined {
-  if (!Predicate.isObject(input) || typeof input.path !== "string") {
-    return undefined;
-  }
-
-  return input.path;
-}
-
-function editPreviewsFromInput(input: unknown) {
-  if (!Predicate.isObject(input) || !Array.isArray(input.edits)) {
-    return [];
-  }
-
-  return input.edits.flatMap((edit, index) => {
-    if (!Predicate.isObject(edit)) {
-      return [];
-    }
-
-    if (typeof edit.newText === "string") {
-      return [
-        {
-          code: edit.newText,
-          index,
-          title: `Replacement ${index + 1}`,
-        },
-      ];
-    }
-
-    return [];
-  });
-}
-
 export type ToolInputProps = ComponentProps<"div"> & {
   input: ToolPart["input"];
   state: ToolPart["state"];
@@ -693,43 +588,24 @@ export type ToolInputProps = ComponentProps<"div"> & {
 
 type ToolInputBodyProps = Omit<ToolInputProps, "state" | "slug">;
 
-function WriteToolInputPreview({ className, input, ...props }: ToolInputBodyProps) {
-  const path = pathFromToolInput(input);
-  const content = writeContentFromInput(input);
-
-  return content !== null ? (
-    <div className={className} {...props}>
-      <StreamingCodePreview
-        code={content}
-        language={languageFromPathOrCode(path, content)}
-        path={path}
-        title="Writing"
-      />
-    </div>
-  ) : null;
-}
-
-function EditToolInputPreview({ className, input, ...props }: ToolInputBodyProps) {
-  const path = pathFromToolInput(input);
-  const editPreviews = editPreviewsFromInput(input);
-
-  return editPreviews.length > 0 ? (
+function FileToolInputPreview({ className, file, ...props }: Omit<ToolInputBodyProps, "input"> & { file: FileToolInput }) {
+  return file.contents.length > 0 ? (
     <div className={cn("space-y-3", className)} {...props}>
-      {editPreviews.map((preview) => (
+      {file.contents.map((code, index) => (
         <StreamingCodePreview
-          key={preview.index}
-          code={preview.code}
-          language={languageFromPathOrCode(path, preview.code)}
-          path={path}
-          title={preview.title}
+          key={index}
+          code={code}
+          language={languageFromPathOrCode(file.path, code)}
+          path={file.path}
+          title={file.created ? "Writing" : `Replacement ${index + 1}`}
         />
       ))}
     </div>
   ) : null;
 }
 
-function BashToolInput({ className, input, ...props }: ToolInputBodyProps) {
-  const command = bashCommandFromInput(input);
+function CommandToolInput({ className, input, ...props }: ToolInputBodyProps) {
+  const command = commandFromInput(input);
 
   if (!command) {
     return null;
@@ -778,18 +654,16 @@ export const ToolInput = ({
   slug,
   ...props
 }: ToolInputProps) => {
-  if ((slug === "write" || slug === "edit") && state !== "output-available") {
-    return slug === "write"
-      ? <WriteToolInputPreview className={className} input={input} {...props} />
-      : <EditToolInputPreview className={className} input={input} {...props} />;
+  const file = fileToolInput(slug, input);
+
+  if (file) {
+    return state === "output-available"
+      ? null
+      : <FileToolInputPreview className={className} file={file} {...props} />;
   }
 
-  if (slug === "write" || slug === "edit") {
-    return null;
-  }
-
-  if (slug === "bash") {
-    return <BashToolInput className={className} input={input} {...props} />;
+  if (toolKind(slug) === "command") {
+    return <CommandToolInput className={className} input={input} {...props} />;
   }
 
   return <GenericToolInput className={className} input={input} {...props} />;
@@ -803,7 +677,7 @@ export type ToolOutputProps = ComponentProps<"div"> & {
 
 function toolOutputToneClassName(slug: string, errorText: ToolPart["errorText"]) {
   if (errorText) return "text-destructive";
-  return slug === "bash" ? "text-muted-foreground" : "text-foreground/80";
+  return toolKind(slug) === "command" ? "text-muted-foreground" : "text-foreground/80";
 }
 
 function ToolOutputBody({
@@ -818,7 +692,7 @@ function ToolOutputBody({
       </div>
     );
   }
-  if (slug === "bash" && !output) {
+  if (toolKind(slug) === "command" && !output) {
     return <div className="font-sans text-[12px] leading-relaxed text-muted-foreground/60">No output</div>;
   }
   if (isContentDetailsOutput(output)) {
@@ -842,11 +716,11 @@ function ToolOutputBody({
       <div className="[&_pre]:rounded-none [&_pre]:border-0 [&_pre]:bg-transparent">
         <CodeBlock
           className={cn(
-            slug === "bash" &&
+            toolKind(slug) === "command" &&
               "rounded-none border-0 bg-transparent text-muted-foreground [&_pre]:!bg-transparent [&_pre]:!p-0 [&_pre]:!text-inherit [&_code]:!text-[12px] [&_code]:!leading-relaxed dark:[&_pre]:!bg-transparent dark:[&_pre]:!text-inherit"
           )}
           code={output}
-          language={slug === "bash" ? PLAIN_TEXT_LANG : "json"}
+          language={toolKind(slug) === "command" ? PLAIN_TEXT_LANG : "json"}
         />
       </div>
     );
@@ -861,7 +735,7 @@ export const ToolOutput = ({
   slug,
   ...props
 }: ToolOutputProps) => {
-  if (!(output || errorText) && slug !== "bash") {
+  if (!(output || errorText) && toolKind(slug) !== "command") {
     return null;
   }
 
@@ -869,8 +743,8 @@ export const ToolOutput = ({
     <div
       className={cn(
         "mt-1.5 space-y-0.5 pt-1",
-        slug === "bash" && "m-0 px-3.5 pb-3 pt-2.5",
-        (slug === "edit" || slug === "write") && "m-0 p-0",
+        toolKind(slug) === "command" && "m-0 px-3.5 pb-3 pt-2.5",
+        toolKind(slug) === "file" && "m-0 p-0",
         className,
       )}
       {...props}
@@ -878,7 +752,7 @@ export const ToolOutput = ({
       <div
         className={cn(
           "overflow-x-auto [&_table]:w-full",
-          slug === "bash" ? "text-[12px]" : "text-[13px]",
+          toolKind(slug) === "command" ? "text-[12px]" : "text-[13px]",
           toolOutputToneClassName(slug, errorText),
         )}
       >

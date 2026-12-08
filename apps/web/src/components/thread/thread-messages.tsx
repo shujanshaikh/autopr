@@ -47,7 +47,7 @@ import {
   getAssistantRunUsage,
   readAssistantRunMetadata,
 } from "@autopr/shared/assistant-message-metadata";
-import { toLegacyToolPart } from "@autopr/shared/sandbox-tool-parts";
+import { readMachineToolPart } from "@autopr/shared/machine-tool-parts";
 import {
   Tool,
   ToolContent,
@@ -58,7 +58,7 @@ import {
 } from "#/components/ai-elements/tool";
 import type { ToolPart } from "#/lib/tool-parts";
 import { useUserPreferences } from "#/lib/user-preferences";
-import { isContentDetailsOutput, isExploreTool, PLAN_TOOL_NAME } from "@autopr/shared/tool-parts";
+import { toolKind } from "@autopr/shared/tool-parts";
 import { ThreadChangedFiles } from "./thread-changed-files";
 import {
   changedFilesForMessage,
@@ -462,7 +462,7 @@ export function ThreadMessages({
     ) : null}
   
     {keyedMessages.map(({ message, messageKey }) => {
-      const filteredParts = message.parts.filter(Boolean).map(toLegacyToolPart);
+      const filteredParts = message.parts.filter(Boolean).map(readMachineToolPart);
       type GroupedItem =
         | { kind: "single"; part: (typeof filteredParts)[number]; stableKey: string }
         | { kind: "explore-group"; tools: { part: ToolPart; stableKey: string }[] };
@@ -480,7 +480,7 @@ export function ThreadMessages({
         const keyCount = partKeyCounts.get(keyBase) ?? 0;
         partKeyCounts.set(keyBase, keyCount + 1);
         const stableKey = `${keyBase}-${keyCount}`;
-        if (isToolUIPart(part) && isExploreTool(part.type, getToolName(part))) {
+        if (isToolUIPart(part) && toolKind(getToolName(part)) === "other") {
           const last = grouped[grouped.length - 1];
           if (last && last.kind === "explore-group") {
             last.tools.push({ part, stableKey });
@@ -517,14 +517,7 @@ export function ThreadMessages({
         }
 
         const { part } = item;
-        if (isReasoningUIPart(part) || isCompactionNotice(part)) {
-          return true;
-        }
-        if (!isToolUIPart(part)) {
-          return false;
-        }
-
-        return getToolName(part) !== PLAN_TOOL_NAME;
+        return isReasoningUIPart(part) || isCompactionNotice(part) || isToolUIPart(part);
       };
       const runDetailItems = !isUser ? displayGrouped.filter(isVisibleRunDetailItem) : [];
       const mainDisplayGrouped =
@@ -539,7 +532,7 @@ export function ThreadMessages({
           const counts: Record<string, number> = {};
           for (const t of tools) {
             const slug = getToolName(t.part);
-            const label = slug === "find" ? "glob" : slug.replace(/_/g, " ");
+            const label = slug === "read_file" ? "read" : slug.replace(/_/g, " ");
             counts[label] = (counts[label] ?? 0) + 1;
           }
           const summaryParts = Object.entries(counts).map(
@@ -619,27 +612,14 @@ export function ThreadMessages({
 
           const defaultToolOpen = partState !== "output-available";
 
-          if (toolSlug === PLAN_TOOL_NAME) {
-            return (
-              <Tool key={`${keyScope}-tool-${stableKey}`} className="my-1.5" data-tool={toolSlug} defaultOpen={defaultToolOpen}>
-                <ToolHeader input={input} state={partState} slug={toolSlug} />
-                <ToolContent>
-                  <MessageResponse className="mt-2 border-l border-border/70 pl-3">
-                    {isContentDetailsOutput(output) ? output.content : ""}
-                  </MessageResponse>
-                </ToolContent>
-              </Tool>
-            );
-          }
-
           return (
             <Tool
               key={`${keyScope}-tool-${stableKey}`}
               className={cn(
-                (toolSlug === "bash" || toolSlug === "edit" || toolSlug === "write") &&
+                toolKind(toolSlug) !== "other" &&
                   "my-1.5 overflow-hidden rounded-lg border border-border/70 bg-card text-muted-foreground shadow-none",
               )}
-              data-tool={toolSlug}
+              data-tool={toolKind(toolSlug)}
               defaultOpen={defaultToolOpen}
             >
               <ToolHeader input={input} state={partState} slug={toolSlug} />

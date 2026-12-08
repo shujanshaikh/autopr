@@ -1,11 +1,12 @@
+import { fileToolInput } from "@autopr/shared/machine-tool-parts";
 import {
-  bashHeaderLabel,
+  commandLabel,
   displayToolLabel,
   fileOperationLabel,
   formatToolSummaryLine,
-  isExploreTool,
   pathBasename,
   shortDirectory,
+  toolKind,
   toolSlugFromPart,
 } from "@autopr/shared/tool-parts";
 
@@ -35,30 +36,32 @@ export function toolHeader({
   failed: boolean;
 }): ToolHeader {
   const slug = toolSlugFromPart(type, toolName);
-  const path = typeof input === "object" && input !== null && "path" in input && typeof input.path === "string"
-    ? input.path
-    : undefined;
+  const file = fileToolInput(slug, input);
 
-  if (slug === "edit" || slug === "write") {
+  if (file) {
     return {
       slug,
-      label: fileOperationLabel(slug, streaming, failed),
-      summary: path ? pathBasename(path) : "",
-      path,
+      label: fileOperationLabel(file.created, streaming, failed),
+      summary: file.path ? pathBasename(file.path) : "",
+      path: file.path,
       explore: false,
     };
   }
 
-  if (slug === "bash") {
-    return { slug, label: bashHeaderLabel(input), summary: formatToolSummaryLine(slug, input), explore: false };
+  if (toolKind(slug) === "command") {
+    return { slug, label: commandLabel(input), summary: formatToolSummaryLine(slug, input), explore: false };
   }
+
+  const path = typeof input === "object" && input !== null && "path" in input && typeof input.path === "string"
+    ? input.path
+    : undefined;
 
   return {
     slug,
     label: displayToolLabel(slug),
     summary: formatToolSummaryLine(slug, input),
     path,
-    explore: isExploreTool(type, toolName),
+    explore: true,
   };
 }
 
