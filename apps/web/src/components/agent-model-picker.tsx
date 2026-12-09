@@ -13,7 +13,7 @@ import {
 } from "@autopr/ui/components/popover";
 import { cn } from "@autopr/ui/lib/utils";
 import { ChevronDown, Plus, Star } from "lucide-react";
-import { useEffect, useRef, useState, type KeyboardEvent, type PointerEvent } from "react";
+import { useEffect, useRef, useState, type KeyboardEvent, type PointerEvent, type Ref, type RefObject } from "react";
 
 import { AnthropicLogo } from "#/components/icons/anthropic-logo";
 import { OpenAILogo } from "#/components/icons/openai-logo";
@@ -90,7 +90,8 @@ export function AgentModelPicker({
     if (model.reasoningEfforts.length === 1) setOpen(false);
   }
 
-  const rowHover = useRowHoverIntent(setHighlighted);
+  const cardRef = useRef<HTMLElement>(null);
+  const rowHover = useRowHoverIntent(setHighlighted, cardRef);
 
   function jumpTo(section: AgentProvider | "favorites") {
     const first = section === "favorites"
@@ -195,6 +196,7 @@ export function AgentModelPicker({
 
         {activeModel ? (
           <ModelDetails
+            ref={cardRef}
             model={activeModel}
             selected={activeModel.key === value}
             favorite={favoriteKeySet.has(activeModel.key)}
@@ -211,7 +213,7 @@ export function AgentModelPicker({
   );
 }
 
-function useRowHoverIntent(highlight: (itemValue: string) => void) {
+function useRowHoverIntent(highlight: (itemValue: string) => void, cardRef: RefObject<HTMLElement | null>) {
   const lastPoint = useRef<{ x: number; y: number }>(undefined);
   const timer = useRef<ReturnType<typeof setTimeout>>(undefined);
   useEffect(() => () => clearTimeout(timer.current), []);
@@ -222,11 +224,11 @@ function useRowHoverIntent(highlight: (itemValue: string) => void) {
       : undefined;
     if (!itemValue) return;
     const last = lastPoint.current;
-    lastPoint.current = { x: event.clientX, y: event.clientY };
+    const point = { x: event.clientX, y: event.clientY };
+    lastPoint.current = point;
     clearTimeout(timer.current);
-    const dx = last ? event.clientX - last.x : 0;
-    const dy = last ? event.clientY - last.y : 0;
-    if (dx > 0 && dx >= Math.abs(dy)) timer.current = setTimeout(() => highlight(itemValue), AIM_DELAY_MS);
+    const card = cardRef.current?.getBoundingClientRect();
+    if (last && card && headsInto(last, point, card)) timer.current = setTimeout(() => highlight(itemValue), AIM_DELAY_MS);
     else highlight(itemValue);
   }
 
@@ -236,6 +238,22 @@ function useRowHoverIntent(highlight: (itemValue: string) => void) {
   }
 
   return { onPointerMove, onPointerLeave: cancel };
+}
+
+function headsInto(from: { x: number; y: number }, to: { x: number; y: number }, rect: DOMRect) {
+  let near = 0;
+  let far = Infinity;
+  for (const [start, step, low, high] of [[to.x, to.x - from.x, rect.left, rect.right], [to.y, to.y - from.y, rect.top, rect.bottom]] as const) {
+    if (step === 0) {
+      if (start < low || start > high) return false;
+      continue;
+    }
+    const enter = (low - start) / step;
+    const exit = (high - start) / step;
+    near = Math.max(near, Math.min(enter, exit));
+    far = Math.min(far, Math.max(enter, exit));
+  }
+  return far !== Infinity && near <= far;
 }
 
 function RailButton({ label, active, onClick, children }: { label: string; active: boolean; onClick: () => void; children: React.ReactNode }) {
@@ -285,12 +303,14 @@ function ModelRow({
 }
 
 function ModelDetails({
+  ref,
   model,
   selected,
   favorite,
   reasoning,
   onToggleFavorite,
 }: {
+  ref: Ref<HTMLElement>;
   model: AgentModelOption;
   selected: boolean;
   favorite: boolean;
@@ -301,6 +321,7 @@ function ModelDetails({
 
   return (
     <section
+      ref={ref}
       aria-label={`${model.label} details`}
       className="relative w-[min(24rem,calc(100vw-1.5rem))] shrink-0 overflow-hidden rounded-[var(--radius-xl)] border border-border/70 bg-popover shadow-xl md:w-72"
     >
