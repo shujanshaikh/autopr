@@ -262,7 +262,7 @@ function DiffPromptContextChips({
   return contexts.map((context) => (
     <span
       key={context.id}
-      className="inline-flex h-7 max-w-full items-center gap-1 rounded-[var(--radius-pill)] border border-[color:color-mix(in_srgb,var(--framer-accent-blue)_24%,transparent)] bg-[color:color-mix(in_srgb,var(--framer-accent-blue)_10%,transparent)] pl-2.5 pr-1 text-[color:var(--framer-accent-blue)]"
+      className="inline-flex h-7 max-w-full items-center gap-1 rounded-[var(--radius-pill)] border border-[color:color-mix(in_srgb,var(--framer-accent-blue)_24%,transparent)] bg-[color:color-mix(in_srgb,var(--framer-accent-blue)_10%,transparent)] pl-2.5 pr-1 text-[color:var(--primary-text)]"
       title={`${context.file}:${context.start}-${context.end}`}
     >
       <FileTypeIcon file={context.file} className="size-3.5 shrink-0" />
