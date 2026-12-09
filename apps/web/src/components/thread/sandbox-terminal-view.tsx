@@ -1,5 +1,5 @@
-import { FitAddon } from "@xterm/addon-fit";
-import { Terminal, type ITheme } from "@xterm/xterm";
+import type { FitAddon } from "@xterm/addon-fit";
+import type { ITheme, Terminal } from "@xterm/xterm";
 import "@xterm/xterm/css/xterm.css";
 import { api } from "@autopr/backend/convex/_generated/api";
 import { useAction } from "convex/react";
@@ -17,6 +17,13 @@ type SandboxTerminalViewProps = {
 };
 
 const TERMINAL_OPEN_TIMEOUT_MS = 30_000;
+
+async function loadXterm() {
+  const [{ Terminal }, { FitAddon }] = await Promise.all([import("@xterm/xterm"), import("@xterm/addon-fit")]);
+  return { Terminal, FitAddon };
+}
+
+type Xterm = Awaited<ReturnType<typeof loadXterm>>;
 
 const LIGHT_ANSI = {
   black: "#24292f",
@@ -59,7 +66,7 @@ export function SandboxTerminalView({ projectId, threadId, active }: SandboxTerm
   const refreshDesktopActivity = useAction(api.projectActions.refreshDesktopActivity);
   const { resolvedTheme } = useTheme();
   const palette = usePalette();
-  const [connection, setConnection] = useState<{ websocketUrl: string; attempt: number }>();
+  const [connection, setConnection] = useState<{ websocketUrl: string; attempt: number; xterm: Xterm }>();
   const [loading, setLoading] = useState(false);
   const [connected, setConnected] = useState(false);
   const [error, setError] = useState<string>();
@@ -82,12 +89,12 @@ export function SandboxTerminalView({ projectId, threadId, active }: SandboxTerm
       setError("The terminal took too long to open. Reconnect to try again.");
     }, TERMINAL_OPEN_TIMEOUT_MS);
 
-    void getTerminalPreview({ projectId, threadId })
-      .then((preview) => {
+    void Promise.all([getTerminalPreview({ projectId, threadId }), loadXterm()])
+      .then(([preview, xterm]) => {
         if (!current) return;
         clearTimeout(requestTimer);
         loadedAttemptRef.current = connectionAttempt;
-        setConnection({ websocketUrl: preview.websocketUrl, attempt: connectionAttempt });
+        setConnection({ websocketUrl: preview.websocketUrl, attempt: connectionAttempt, xterm });
       })
       .catch((cause) => {
         if (!current) return;
@@ -109,6 +116,7 @@ export function SandboxTerminalView({ projectId, threadId, active }: SandboxTerm
 
     let disposed = false;
     const encoder = new TextEncoder();
+    const { Terminal, FitAddon } = connection.xterm;
     const terminal = new Terminal({
       cursorBlink: true,
       fontFamily: getComputedStyle(container).getPropertyValue("--font-mono").trim() || "monospace",
