@@ -363,6 +363,7 @@
   --border: var(--p-border);
 }
 
-:root[data-palette]:not([data-palette="autopr"]) .sd-render a:hover {
+:root:not(.dark) .sd-render a:hover,
+:root.dark[data-palette]:not([data-palette="autopr"]) .sd-render a:hover {
   opacity: 1;
 }
