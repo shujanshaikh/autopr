@@ -94,7 +94,7 @@ export class ThreadWorkspaces extends Context.Service<ThreadWorkspaces, {
     const repositoryPath = (project: Doc<"projects">) =>
       Effect.try({ try: () => projectRepositoryPath(project), catch: (cause) => new WorktreeSetupError({ message: errorMessage(cause) }) });
 
-    const createMachine = Effect.fnUntraced(function* (key: ThreadKey, project: Doc<"projects">) {
+    const createMachine = Effect.fnUntraced(function* (project: Doc<"projects">) {
       const create = (snapshot?: string) =>
         sandboxes.create({ snapshot, labels: autoprSandboxLabels(project.projectId) });
       const snapshot = project.setupSnapshot;
@@ -147,7 +147,7 @@ export class ThreadWorkspaces extends Context.Service<ThreadWorkspaces, {
       if (!reservation.acquired) return { status: "provisioning" } satisfies ThreadMachineProvision;
 
       return yield* Effect.gen(function* () {
-        const machine = reservation.sandboxId ? { sandboxId: reservation.sandboxId } : yield* createMachine(key, project);
+        const machine = reservation.sandboxId ? { sandboxId: reservation.sandboxId } : yield* createMachine(project);
         if (!reservation.sandboxId) {
           const discard = sandboxes.delete(machine.sandboxId).pipe(Effect.ignore);
           yield* runMutation(internal.threads.recordThreadMachineInternal, {

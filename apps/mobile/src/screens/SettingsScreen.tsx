@@ -5,6 +5,7 @@ import * as WebBrowser from "expo-web-browser";
 import { useQuery } from "convex/react";
 import type { FunctionReturnType } from "convex/server";
 import {
+  Box,
   ChevronRight,
   FolderGit2,
   LogOut,
@@ -112,6 +113,7 @@ function ProfileCard() {
 function ConnectionsSection() {
   const theme = useAppTheme();
   const harness = useHarnessStatus();
+  const boat = useQuery(api.boatAccounts.status, {});
 
   const openWebFlow = async (returnTo: string) => {
     await WebBrowser.openBrowserAsync(
@@ -147,6 +149,27 @@ function ConnectionsSection() {
             <Text style={[styles.rowBody, { color: theme.muted }]}>Repositories and pull requests</Text>
           </View>
           <ChevronRight color={theme.faint} size={17} />
+        </Pressable>
+        <Pressable
+          onPress={() => void openWebFlow("/api/boat/connect")}
+          style={({ pressed }) => [
+            styles.row,
+            { borderTopWidth: StyleSheet.hairlineWidth, borderTopColor: theme.line },
+            { backgroundColor: pressed ? theme.surfaceSoft : theme.surface },
+          ]}
+        >
+          <View style={[styles.rowIcon, { backgroundColor: theme.surfaceSoft }]}>
+            <Box color={theme.ink} size={18} />
+          </View>
+          <View style={styles.rowCopy}>
+            <Text style={[styles.rowTitle, { color: theme.ink }]}>Boat</Text>
+            <Text numberOfLines={1} style={[styles.rowBody, { color: theme.muted }]}>
+              {boat?.connected ? boat.email ?? boat.login ?? "Sandboxes run on your account" : "Connect the account your sandboxes run on"}
+            </Text>
+          </View>
+          {boat === undefined ? null : (
+            <StatusPill label={boat.connected ? "Connected" : "Not connected"} tone={boat.connected ? "success" : "warning"} />
+          )}
         </Pressable>
       </View>
       {harness.error ? <ErrorNotice message={harness.error.message} /> : null}
