@@ -573,10 +573,15 @@ export function ThreadMessages({
 
         if (isTextUIPart(part)) {
           const partState = getPartState(part);
-          return (
+          const response = (
             <MessageResponse key={`${keyScope}-text-${stableKey}`} isAnimating={partState === "streaming"}>
               {part.text}
             </MessageResponse>
+          );
+          return isUser ? response : (
+            <div key={`${keyScope}-text-${stableKey}`} data-quote-source="">
+              {response}
+            </div>
           );
         }
 

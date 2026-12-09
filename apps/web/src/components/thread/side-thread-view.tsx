@@ -3,13 +3,14 @@ import { activeRun } from "@autopr/shared/thread-run";
 import { useQuery } from "convex/react";
 
 import Loader from "#/components/loader";
+import type { ComposerInsert } from "#/lib/composer-quote";
 import { useModelProviders } from "#/lib/model-providers";
 import { useThreadMessages } from "#/lib/thread-messages-query";
 import { ThreadChat } from "./thread-chat";
 
 const ignore = () => {};
 
-export function SideThreadView({ projectId, threadId }: { projectId: string; threadId: string }) {
+export function SideThreadView({ projectId, threadId, draft }: { projectId: string; threadId: string; draft?: ComposerInsert }) {
   const project = useQuery(api.projects.get, { projectId });
   const thread = useQuery(api.threads.get, { threadId });
   const modelProviders = useModelProviders(true);
@@ -47,6 +48,7 @@ export function SideThreadView({ projectId, threadId }: { projectId: string; thr
       onDiffCountChange={ignore}
       thread={thread}
       gitStatusEnabled={false}
+      composerDraft={draft}
     />
   );
 }

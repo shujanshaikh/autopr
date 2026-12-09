@@ -3,6 +3,7 @@ import { api } from "@autopr/backend/convex/_generated/api";
 import type { Doc } from "@autopr/backend/convex/_generated/dataModel";
 import type { GithubPullRequestSummary } from "@autopr/backend/convex/lib/gitStatus";
 import { activeRun } from "@autopr/shared/thread-run";
+import { useMediaQuery } from "@autopr/ui/hooks/use-media-query";
 import { cn } from "@autopr/ui/lib/utils";
 import { useNavigate } from "@tanstack/react-router";
 import { useMutation } from "convex/react";
@@ -11,8 +12,10 @@ import { CircleAlert, GitBranch, Loader2, Sailboat, Split, X } from "lucide-reac
 import {
   type Dispatch,
   type ReactNode,
+  type RefObject,
   type SetStateAction,
   useCallback,
+  useEffect,
   useLayoutEffect,
   useMemo,
   useRef,
@@ -47,6 +50,7 @@ import { AgentModelPicker } from "#/components/agent-model-picker";
 import { ThreadDiffPanel, type ThreadSideThreadLink } from "#/components/thread/thread-diff-panel";
 import { MarkdownLinkHandlerContext } from "#/components/ai-elements/markdown-components";
 import { ThreadMessages } from "#/components/thread/thread-messages";
+import { ThreadSelectionToolbar } from "#/components/thread/thread-selection-toolbar";
 import {
   latestSubAgentActivity,
   ThreadSubAgentActivityPanel,
@@ -79,6 +83,8 @@ import {
 } from "#/lib/thread-diff";
 import type { ThreadDiffEntry } from "@autopr/shared/thread-diff";
 import { displayAgentError } from "#/lib/agent-run-issue";
+import { appendQuote, composerQuote, type ComposerInsert } from "#/lib/composer-quote";
+import { useLatestRef } from "#/lib/use-latest-ref";
 import { composerEnterAction, midRunPlaceholder } from "#/lib/composer-keys";
 import { useUserPreferences } from "#/lib/user-preferences";
 import { useProjectPullRequestChecks } from "#/lib/project-pull-requests";
@@ -104,6 +110,8 @@ type ThreadChatProps = {
   diffPanelOpen: boolean;
   diffDeepLink?: ThreadDiffDeepLink;
   sideThreadLink?: ThreadSideThreadLink;
+  onOpenSideThread?: (sideThreadId: string, draft?: ComposerInsert) => void;
+  composerDraft?: ComposerInsert;
   onDiffPanelOpenChange: (open: boolean) => void;
   onDiffCountChange: (count: number) => void;
   thread?: Doc<"threads"> | null;
@@ -120,20 +128,45 @@ function insertNewline(textarea: HTMLTextAreaElement, setInput: (value: string) 
   requestAnimationFrame(() => textarea.setSelectionRange(selectionStart + 1, selectionStart + 1));
 }
 
+function useComposerInsert(
+  insert: ComposerInsert | undefined,
+  text: ReturnType<typeof usePromptInputText>,
+  textareaRef: RefObject<HTMLTextAreaElement | null>,
+) {
+  const textRef = useLatestRef(text);
+  const appliedInsertIdRef = useRef<string | undefined>(undefined);
+  useEffect(() => {
+    if (!insert || appliedInsertIdRef.current === insert.id) return;
+    appliedInsertIdRef.current = insert.id;
+    const next = appendQuote(textRef.current.value, insert.text);
+    textRef.current.setInput(next);
+    requestAnimationFrame(() => {
+      const textarea = textareaRef.current;
+      if (!textarea) return;
+      textarea.focus({ preventScroll: true });
+      textarea.setSelectionRange(next.length, next.length);
+      textarea.scrollTop = textarea.scrollHeight;
+    });
+  }, [insert, textRef, textareaRef]);
+}
+
 function ThreadChatTextarea({
   disabled,
   runActive,
   projectId,
+  insert,
   idlePlaceholder = "Ask anything, or describe the next change",
 }: {
   disabled: boolean;
   runActive: boolean;
   projectId: string;
+  insert?: ComposerInsert;
   idlePlaceholder?: string;
 }) {
   const textareaRef = useRef<HTMLTextAreaElement>(null);
   const interruptButtonRef = useRef<HTMLButtonElement>(null);
   const text = usePromptInputText();
+  useComposerInsert(insert, text, textareaRef);
   const skillPicker = useSkillPicker({ projectId, value: text.value, onValueChange: text.setInput, textareaRef });
   const { preferences } = useUserPreferences();
 
@@ -524,6 +557,8 @@ function ThreadChatMessagesPane({
   workspaceDiffLoadingFile,
   onSelectChangedFile,
   openMarkdownLink,
+  onCite,
+  onAskInSideThread,
 }: {
   sideThread: boolean;
   pilotStart: boolean;
@@ -541,9 +576,13 @@ function ThreadChatMessagesPane({
   workspaceDiffLoadingFile?: string;
   onSelectChangedFile: (file: ThreadChangedFileSummary) => Promise<void>;
   openMarkdownLink: (href: string) => boolean;
+  onCite: (text: string) => void;
+  onAskInSideThread?: (text: string) => void;
 }) {
+  const paneRef = useRef<HTMLDivElement>(null);
   return (
-    <div className="relative min-h-0 min-w-0 flex-1 overflow-hidden">
+    <div ref={paneRef} className="relative min-h-0 min-w-0 flex-1 overflow-hidden">
+      <ThreadSelectionToolbar containerRef={paneRef} onCite={onCite} onAskInSideThread={onAskInSideThread} />
       <MarkdownLinkHandlerContext value={openMarkdownLink}>
       <ThreadMessages
         messages={messages}
@@ -581,6 +620,7 @@ function ThreadChatPromptInput({
   onRemoveDiffPromptContext,
   imageUploads,
   model,
+  composerInsert,
   onSubmit,
   onStop,
 }: {
@@ -597,6 +637,7 @@ function ThreadChatPromptInput({
   onRemoveDiffPromptContext: (id: string) => void;
   imageUploads: PromptImageUploadManager;
   model: ModelSelection;
+  composerInsert?: ComposerInsert;
   onSubmit: PromptQueue["handleComposerSubmit"];
   onStop: () => void;
 }) {
@@ -626,6 +667,7 @@ function ThreadChatPromptInput({
           disabled={disabled}
           runActive={runActive}
           projectId={projectId}
+          insert={composerInsert}
           idlePlaceholder={pilotStart ? "Tell the Pilot its purpose" : undefined}
         />
       </PromptInputBody>
@@ -715,6 +757,7 @@ function ThreadChatComposerDock({
   removeDiffPromptContext,
   imageUploads,
   model,
+  composerInsert,
 }: {
   projectId: string;
   threadId: string;
@@ -740,6 +783,7 @@ function ThreadChatComposerDock({
   removeDiffPromptContext: (id: string) => void;
   imageUploads: PromptImageUploadManager;
   model: ModelSelection;
+  composerInsert?: ComposerInsert;
 }) {
   const composerDockRef = useComposerDockHeight();
   const subAgentActivity = useMemo(
@@ -795,6 +839,7 @@ function ThreadChatComposerDock({
             onRemoveDiffPromptContext={removeDiffPromptContext}
             imageUploads={imageUploads}
             model={model}
+            composerInsert={composerInsert}
             onSubmit={queue.handleComposerSubmit}
             onStop={stopGeneration}
           />
@@ -808,6 +853,41 @@ function ThreadChatComposerDock({
       </div>
     </div>
   );
+}
+
+function useSelectionQuote({
+  threadId,
+  sideThread,
+  thread,
+  composerDraft,
+  onOpenSideThread,
+}: {
+  threadId: string;
+  sideThread: boolean;
+  thread: ThreadDoc;
+  composerDraft?: ComposerInsert;
+  onOpenSideThread?: (sideThreadId: string, draft?: ComposerInsert) => void;
+}) {
+  const [composerInsert, setComposerInsert] = useState(composerDraft);
+  const [seenComposerDraft, setSeenComposerDraft] = useState(composerDraft);
+  if (composerDraft !== seenComposerDraft) {
+    setSeenComposerDraft(composerDraft);
+    if (composerDraft) setComposerInsert(composerDraft);
+  }
+  const createSideThread = useMutation(api.threads.createSideThread);
+  const sidePanelHidden = useMediaQuery("(max-width: 1023px)");
+
+  const cite = useCallback((text: string) => setComposerInsert(composerQuote(text)), []);
+  const askInSideThread = useCallback((text: string) => {
+    if (!onOpenSideThread) return;
+    void createSideThread({ parentThreadId: threadId }).then(
+      (sideThreadId) => onOpenSideThread(sideThreadId, composerQuote(text)),
+      (error) => console.error("Could not start a side thread", error),
+    );
+  }, [createSideThread, onOpenSideThread, threadId]);
+
+  const canAskInSideThread = !sideThread && !sidePanelHidden && Boolean(thread) && Boolean(onOpenSideThread);
+  return { composerInsert, cite, askInSideThread: canAskInSideThread ? askInSideThread : undefined };
 }
 
 function ThreadChatRuntime({
@@ -825,6 +905,8 @@ function ThreadChatRuntime({
   diffPanelOpen,
   diffDeepLink,
   sideThreadLink,
+  onOpenSideThread,
+  composerDraft,
   onDiffPanelOpenChange,
   onDiffCountChange,
   thread,
@@ -953,6 +1035,7 @@ function ThreadChatRuntime({
   });
   const actionsDisabled = !ready || runActive;
   const showMaximizedDiffPanel = diffPanelOpen && diffPanelMaximized;
+  const quote = useSelectionQuote({ threadId, sideThread, thread, composerDraft, onOpenSideThread });
 
   return (
     <section
@@ -976,6 +1059,8 @@ function ThreadChatRuntime({
           workspaceDiffLoadingFile={diff.workspaceDiffLoadingFile}
           onSelectChangedFile={diff.handleSelectChangedFile}
           openMarkdownLink={openMarkdownLink}
+          onCite={quote.cite}
+          onAskInSideThread={quote.askInSideThread}
         />
         <ThreadChatComposerDock
           projectId={projectId}
@@ -1002,6 +1087,7 @@ function ThreadChatRuntime({
           removeDiffPromptContext={removeDiffPromptContext}
           imageUploads={imageUploads}
           model={model}
+          composerInsert={quote.composerInsert}
         />
       </ThreadChatPanel>
       {sideThread ? null : <ThreadDiffPanel

@@ -11,6 +11,7 @@ import type { ReactNode } from "react";
 
 import type { SandboxRuntimeStatus } from "./sandbox-stream-tab";
 import { DiffTotals } from "./thread-diff-panel-states";
+import type { ComposerInsert } from "#/lib/composer-quote";
 
 export type ThreadDiffPanelTabKind = "overview" | "diff" | "pull-request" | "desktop" | "browser" | "terminal" | "environment" | "side-thread";
 
@@ -18,6 +19,7 @@ export type ThreadDiffPanelVisibleTab = {
   id: string;
   kind: ThreadDiffPanelTabKind;
   threadId?: string;
+  draft?: ComposerInsert;
 };
 
 export const OVERVIEW_TAB: ThreadDiffPanelVisibleTab = { id: "overview", kind: "overview" };
