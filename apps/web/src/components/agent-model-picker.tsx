@@ -13,7 +13,7 @@ import {
 } from "@autopr/ui/components/popover";
 import { cn } from "@autopr/ui/lib/utils";
 import { ChevronDown, Plus, Star } from "lucide-react";
-import { useRef, useState, type KeyboardEvent } from "react";
+import { useEffect, useRef, useState, type KeyboardEvent, type PointerEvent, type Ref, type RefObject } from "react";
 
 import { AnthropicLogo } from "#/components/icons/anthropic-logo";
 import { OpenAILogo } from "#/components/icons/openai-logo";
@@ -22,11 +22,13 @@ import {
   formatAgentModelLabel,
   formatReasoningEffort,
   PROVIDER_LABELS,
+  selectAgentReasoningEffort,
   type AgentModelOption,
 } from "@autopr/backend/convex/lib/agentModels";
 import { AGENT_PROVIDERS, type AgentProvider, type ReasoningEffort } from "@autopr/backend/convex/lib/projectSettings";
 
 const FAVORITE_PREFIX = "favorite:";
+const AIM_DELAY_MS = 250;
 const groupHeadingClassName = "p-0 pt-1 **:[[cmdk-group-heading]]:flex **:[[cmdk-group-heading]]:items-center **:[[cmdk-group-heading]]:gap-1.5 **:[[cmdk-group-heading]]:px-2 **:[[cmdk-group-heading]]:pb-1 **:[[cmdk-group-heading]]:pt-2 **:[[cmdk-group-heading]]:text-xs **:[[cmdk-group-heading]]:font-normal **:[[cmdk-group-heading]]:text-muted-foreground";
 
 type Reasoning = {
@@ -74,10 +76,22 @@ export function AgentModelPicker({
     if (nextOpen) setHighlighted(value);
   }
 
-  function selectModel(model: AgentModelOption) {
-    onValueChange(model.key);
-    setOpen(false);
+  function reasoningFor(model: AgentModelOption) {
+    return selectAgentReasoningEffort(model, reasoning?.value);
   }
+
+  function chooseModel(model: AgentModelOption, effort = reasoningFor(model)) {
+    if (model.key !== value) onValueChange(model.key);
+    if (!reasoning || model.reasoningEfforts.length === 0) {
+      setOpen(false);
+      return;
+    }
+    if (effort) reasoning.onValueChange(effort);
+    if (model.reasoningEfforts.length === 1) setOpen(false);
+  }
+
+  const cardRef = useRef<HTMLElement>(null);
+  const rowHover = useRowHoverIntent(setHighlighted, cardRef);
 
   function jumpTo(section: AgentProvider | "favorites") {
     const first = section === "favorites"
@@ -133,11 +147,11 @@ export function AgentModelPicker({
             ))}
           </div>
 
-          <Command value={highlighted} onValueChange={setHighlighted} className="min-w-0 flex-1 rounded-none bg-transparent">
+          <Command value={highlighted} onValueChange={setHighlighted} onKeyDown={rowHover.cancel} disablePointerSelection className="min-w-0 flex-1 rounded-none bg-transparent">
             <div className="border-b border-border/70 p-1.5">
               <CommandInput placeholder="Search models" className="h-8 text-sm" />
             </div>
-            <CommandList ref={listRef} className="minimal-scrollbar max-h-none min-h-0 flex-1 px-1.5 pb-1.5">
+            <CommandList ref={listRef} onPointerMove={rowHover.onPointerMove} onPointerLeave={rowHover.cancel} className="minimal-scrollbar max-h-none min-h-0 flex-1 px-1.5 pb-1.5">
               <CommandEmpty className="px-4 py-10 text-center text-sm text-muted-foreground">No matching models</CommandEmpty>
               {favoriteModels.length > 0 ? (
                 <CommandGroup
@@ -152,7 +166,7 @@ export function AgentModelPicker({
                       itemValue={`${FAVORITE_PREFIX}${model.key}`}
                       selected={model.key === value}
                       favorite
-                      onSelect={selectModel}
+                      onSelect={chooseModel}
                     />
                   ))}
                 </CommandGroup>
@@ -171,7 +185,7 @@ export function AgentModelPicker({
                       itemValue={model.key}
                       selected={model.key === value}
                       favorite={favoriteKeySet.has(model.key)}
-                      onSelect={selectModel}
+                      onSelect={chooseModel}
                     />
                   ))}
                 </CommandGroup>
@@ -182,16 +196,64 @@ export function AgentModelPicker({
 
         {activeModel ? (
           <ModelDetails
+            ref={cardRef}
             model={activeModel}
             selected={activeModel.key === value}
             favorite={favoriteKeySet.has(activeModel.key)}
-            reasoning={activeModel.key === value ? reasoning : undefined}
+            reasoning={reasoning && activeModel.reasoningEfforts.length > 0 ? {
+              efforts: activeModel.reasoningEfforts,
+              value: reasoningFor(activeModel),
+              onValueChange: (effort) => chooseModel(activeModel, effort),
+            } : undefined}
             onToggleFavorite={() => toggleFavorite(activeModel.key, !favoriteKeySet.has(activeModel.key))}
           />
         ) : null}
       </PopoverContent>
     </Popover>
   );
+}
+
+function useRowHoverIntent(highlight: (itemValue: string) => void, cardRef: RefObject<HTMLElement | null>) {
+  const lastPoint = useRef<{ x: number; y: number }>(undefined);
+  const timer = useRef<ReturnType<typeof setTimeout>>(undefined);
+  useEffect(() => () => clearTimeout(timer.current), []);
+
+  function onPointerMove(event: PointerEvent<HTMLElement>) {
+    const itemValue = event.pointerType === "mouse"
+      ? (event.target as Element).closest("[cmdk-item]")?.getAttribute("data-value")
+      : undefined;
+    if (!itemValue) return;
+    const last = lastPoint.current;
+    const point = { x: event.clientX, y: event.clientY };
+    lastPoint.current = point;
+    clearTimeout(timer.current);
+    const card = cardRef.current?.getBoundingClientRect();
+    if (last && card && headsInto(last, point, card)) timer.current = setTimeout(() => highlight(itemValue), AIM_DELAY_MS);
+    else highlight(itemValue);
+  }
+
+  function cancel() {
+    clearTimeout(timer.current);
+    lastPoint.current = undefined;
+  }
+
+  return { onPointerMove, cancel };
+}
+
+function headsInto(from: { x: number; y: number }, to: { x: number; y: number }, rect: DOMRect) {
+  let near = 0;
+  let far = Infinity;
+  for (const [start, step, low, high] of [[to.x, to.x - from.x, rect.left, rect.right], [to.y, to.y - from.y, rect.top, rect.bottom]] as const) {
+    if (step === 0) {
+      if (start < low || start > high) return false;
+      continue;
+    }
+    const enter = (low - start) / step;
+    const exit = (high - start) / step;
+    near = Math.max(near, Math.min(enter, exit));
+    far = Math.min(far, Math.max(enter, exit));
+  }
+  return far !== Infinity && near <= far;
 }
 
 function RailButton({ label, active, onClick, children }: { label: string; active: boolean; onClick: () => void; children: React.ReactNode }) {
@@ -241,12 +303,14 @@ function ModelRow({
 }
 
 function ModelDetails({
+  ref,
   model,
   selected,
   favorite,
   reasoning,
   onToggleFavorite,
 }: {
+  ref: Ref<HTMLElement>;
   model: AgentModelOption;
   selected: boolean;
   favorite: boolean;
@@ -257,6 +321,7 @@ function ModelDetails({
 
   return (
     <section
+      ref={ref}
       aria-label={`${model.label} details`}
       className="relative w-[min(24rem,calc(100vw-1.5rem))] shrink-0 overflow-hidden rounded-[var(--radius-xl)] border border-border/70 bg-popover shadow-xl md:w-72"
     >
