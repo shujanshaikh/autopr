@@ -533,12 +533,9 @@ export function ThreadMessages({
         return isReasoningUIPart(part) || isCompactionNotice(part) || isToolUIPart(part);
       };
       const isTextItem = (item: GroupedItem) => item.kind === "single" && isTextUIPart(item.part) && item.part.text.trim() !== "";
-      const lastTextIndex = displayGrouped.findLastIndex(isTextItem);
-      const replyStartIndex = lastTextIndex < 0
-        ? 0
-        : displayGrouped.slice(0, lastTextIndex).findLastIndex(isRunStepItem) + 1;
+      const replyStartIndex = displayGrouped.slice(0, displayGrouped.findLastIndex(isTextItem)).findLastIndex(isRunStepItem) + 1;
       const isRunDetailItem = (item: GroupedItem, index: number) =>
-        !isUser && (isRunStepItem(item) || (index < replyStartIndex && isTextItem(item)));
+        isRunStepItem(item) || (index < replyStartIndex && isTextItem(item));
       const runDetailItems = displayGrouped.filter(isRunDetailItem);
       const mainDisplayGrouped = displayGrouped.filter((item, index) => !isRunDetailItem(item, index));
       const renderGroupedItem = (item: GroupedItem, location: "main" | "run-details") => {
@@ -601,11 +598,7 @@ export function ThreadMessages({
             </MessageResponse>
           );
           return isUser ? response : (
-            <div
-              key={`${keyScope}-text-${stableKey}`}
-              className={cn(location === "main" && "[[data-quote-source]+&]:mt-4.5")}
-              data-quote-source=""
-            >
+            <div key={`${keyScope}-text-${stableKey}`} data-quote-source="">
               {response}
             </div>
           );
