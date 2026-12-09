@@ -7,7 +7,9 @@ import { useEffect, useMemo, useState } from "react";
 export function useThreadData(projectId: string, threadId: string) {
   const project = useQuery(api.projects.get, { projectId });
   const thread = useQuery(api.threads.get, { threadId });
-  const stored = useQuery(api.messages.listByThread, { threadId });
+  const earlier = useQuery(api.messages.listEarlierTurns, { threadId });
+  const latest = useQuery(api.messages.listLatestTurn, { threadId });
+  const stored = useMemo(() => earlier && latest ? [...earlier, ...latest] : undefined, [earlier, latest]);
   const hydrate = useAction(api.messages.hydrateAssistantParts);
   const [hydrated, setHydrated] = useState<Record<string, UIMessage["parts"]>>({});
   const [hydrationError, setHydrationError] = useState<string | null>(null);

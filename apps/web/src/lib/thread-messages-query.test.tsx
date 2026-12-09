@@ -1,15 +1,29 @@
 // @vitest-environment jsdom
 
 import { cleanup, renderHook, waitFor } from "@testing-library/react";
+import { type FunctionReference, getFunctionName } from "convex/server";
 import { afterEach, describe, expect, it, vi } from "vite-plus/test";
 
+type Rows = Array<{ role: string; [key: string]: unknown }>;
+
 const mocks = vi.hoisted(() => ({
-  rows: undefined as unknown,
+  rows: undefined as Rows | undefined,
+  turns: new WeakMap<Rows, { earlier: Rows; latest: Rows }>(),
   hydrate: vi.fn(async () => [] as unknown[]),
 }));
 
 vi.mock("convex/react", () => ({
-  useQuery: () => mocks.rows,
+  useQuery: (query: FunctionReference<"query">) => {
+    const rows = mocks.rows;
+    if (rows === undefined) return undefined;
+    let turns = mocks.turns.get(rows);
+    if (!turns) {
+      const turnStart = rows.findLastIndex((row) => row.role === "user");
+      turns = { earlier: rows.slice(0, turnStart), latest: rows.slice(turnStart) };
+      mocks.turns.set(rows, turns);
+    }
+    return getFunctionName(query) === "messages:listLatestTurn" ? turns.latest : turns.earlier;
+  },
   useAction: () => mocks.hydrate,
 }));
 
@@ -48,6 +62,18 @@ describe("useThreadMessages", () => {
     revisit.rerender();
     expect(revisit.result.current.initialMessages?.[1]?.parts).toEqual(assistantParts);
     expect(mocks.hydrate).toHaveBeenCalledOnce();
+  });
+
+  it("shows earlier turns before the latest turn", () => {
+    mocks.rows = [
+      { messageId: "u2", role: "user", parts: [{ type: "text", text: "first" }], updatedAt: 1 },
+      { messageId: "a2", role: "assistant", parts: [{ type: "text", text: "done" }], updatedAt: 2 },
+      { messageId: "u3", role: "user", parts: [{ type: "text", text: "second" }], updatedAt: 3 },
+      { messageId: "a3", role: "assistant", parts: [{ type: "text", text: "working" }], updatedAt: 4 },
+    ];
+    const { result } = renderHook(() => useThreadMessages("t2", true, false));
+    expect(result.current.initialMessages?.map((message) => message.id)).toEqual(["u2", "a2", "u3", "a3"]);
+    expect(result.current.lastReplyPersisted).toBe(true);
   });
 
   it("retries a stored reply that failed to load instead of caching the failure", async () => {
