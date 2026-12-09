@@ -1,10 +1,14 @@
-import { type ReactNode, type RefObject, useEffect, useRef } from "react";
+import { type ReactNode, type RefObject, useEffect, useRef, useState } from "react";
 
 import { AutoprIcon, AutoprWordmark } from "#/components/icons/autopr-logo";
 import { Mascot, useMascotEyes } from "#/components/landing/mascot";
 
 const signInHref = "/api/auth/sign-in?returnTo=%2Fdashboard";
 const sourceHref = "https://github.com/shujanshaikh/autopr";
+
+function landingSrcSet(name: string, widths: number[]) {
+  return widths.map((width) => `/images/landing/${name}-${width}.avif ${width}w`).join(", ");
+}
 
 function Header() {
   return (
@@ -49,12 +53,19 @@ function Hero() {
           <Mascot />
         </div>
         <div className="lp-window">
-          <img
-            src="/images/landing/app-thread.webp"
-            alt="An Autopr thread. The agent has rate limited an upload endpoint, tested it and opened pull request 214. The diff is open beside the conversation."
-            width={2400}
-            height={1500}
-          />
+          <picture>
+            <source
+              type="image/avif"
+              srcSet={landingSrcSet("app-thread", [1200, 1920, 2400])}
+              sizes="(max-width: 700px) 161vw, min(74vw, 1500px)"
+            />
+            <img
+              src="/images/landing/app-thread.webp"
+              alt="An Autopr thread. The agent has rate limited an upload endpoint, tested it and opened pull request 214. The diff is open beside the conversation."
+              width={2400}
+              height={1500}
+            />
+          </picture>
         </div>
       </div>
     </section>
@@ -73,13 +84,16 @@ function Walk() {
           <Mascot accessory="glasses" />
         </div>
         <div className="lp-window">
-          <img
-            src="/images/landing/app-steps.webp"
-            alt="A thread listing the files the agent read and edited, the tests it ran and the pull request it opened."
-            width={1696}
-            height={1280}
-            loading="lazy"
-          />
+          <picture>
+            <source type="image/avif" srcSet={landingSrcSet("app-steps", [848, 1272, 1696])} sizes="(max-width: 899px) 92vw, 55vw" />
+            <img
+              src="/images/landing/app-steps.webp"
+              alt="A thread listing the files the agent read and edited, the tests it ran and the pull request it opened."
+              width={1696}
+              height={1280}
+              loading="lazy"
+            />
+          </picture>
         </div>
       </div>
     </section>
@@ -99,6 +113,15 @@ function Lunch() {
         </div>
         <div className="lp-window">
           <picture>
+            <source
+              type="image/avif"
+              media="(max-width: 899px)"
+              srcSet={landingSrcSet("app-browser-small", [800, 1200, 1600])}
+              sizes="92vw"
+              width={1600}
+              height={900}
+            />
+            <source type="image/avif" srcSet={landingSrcSet("app-browser", [1200, 1800, 2400])} sizes="63vw" />
             <source media="(max-width: 899px)" srcSet="/images/landing/app-browser-small.webp" width={1600} height={900} />
             <img
               src="/images/landing/app-browser.webp"
@@ -126,13 +149,16 @@ function Sunset({ ref }: { ref: RefObject<HTMLElement | null> }) {
           <Mascot accessory="sunglasses" />
         </div>
         <div className="lp-window">
-          <img
-            src="/images/landing/app-phone.webp"
-            alt="The finished thread on a phone, saying the tests pass and pull request 214 is open."
-            width={780}
-            height={1688}
-            loading="lazy"
-          />
+          <picture>
+            <source type="image/avif" srcSet={landingSrcSet("app-phone", [585, 780])} sizes="min(274px, 72vw - 22px)" />
+            <img
+              src="/images/landing/app-phone.webp"
+              alt="The finished thread on a phone, saying the tests pass and pull request 214 is open."
+              width={780}
+              height={1688}
+              loading="lazy"
+            />
+          </picture>
         </div>
       </div>
     </section>
@@ -212,7 +238,34 @@ function Footer() {
   );
 }
 
+function SkyImage({ name, fetchPriority }: { name: string; fetchPriority?: "high" }) {
+  return (
+    <picture>
+      <source type="image/avif" media="(max-width: 700px) and (max-aspect-ratio: 3/4)" srcSet={`/images/landing/${name}-portrait.avif`} />
+      <source type="image/avif" srcSet={`/images/landing/${name}.avif`} />
+      <img src={`/images/landing/${name}.webp`} alt="" fetchPriority={fetchPriority} />
+    </picture>
+  );
+}
+
 function useDusk(duskRef: RefObject<HTMLElement | null>, sunsetRef: RefObject<HTMLElement | null>) {
+  const [duskNear, setDuskNear] = useState(false);
+
+  useEffect(() => {
+    const sunset = sunsetRef.current;
+    if (!sunset) return;
+    const observer = new IntersectionObserver(
+      (entries) => {
+        if (!entries.some((entry) => entry.isIntersecting)) return;
+        setDuskNear(true);
+        observer.disconnect();
+      },
+      { rootMargin: "150% 0px" },
+    );
+    observer.observe(sunset);
+    return () => observer.disconnect();
+  }, [sunsetRef]);
+
   useEffect(() => {
     const updateDusk = () => {
       if (!duskRef.current || !sunsetRef.current) return;
@@ -228,20 +281,24 @@ function useDusk(duskRef: RefObject<HTMLElement | null>, sunsetRef: RefObject<HT
       window.removeEventListener("resize", updateDusk);
     };
   }, [duskRef, sunsetRef]);
+
+  return duskNear;
 }
 
 export function LandingPage() {
   const rootRef = useRef<HTMLDivElement>(null);
-  const duskRef = useRef<HTMLImageElement>(null);
+  const duskRef = useRef<HTMLDivElement>(null);
   const sunsetRef = useRef<HTMLElement>(null);
   useMascotEyes(rootRef);
-  useDusk(duskRef, sunsetRef);
+  const duskNear = useDusk(duskRef, sunsetRef);
 
   return (
     <div ref={rootRef} id="top" className="lp">
       <div className="lp-sky" aria-hidden="true">
-        <img src="/images/landing/sky-day.webp" alt="" fetchPriority="high" />
-        <img ref={duskRef} className="lp-sky-dusk" src="/images/landing/sky-dusk.webp" alt="" />
+        <SkyImage name="sky-day" fetchPriority="high" />
+        <div ref={duskRef} className="lp-sky-dusk">
+          {duskNear ? <SkyImage name="sky-dusk" /> : null}
+        </div>
       </div>
       <div className="lp-content">
         <Header />
