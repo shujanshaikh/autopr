@@ -524,7 +524,7 @@ export function ThreadMessages({
       const displayGrouped = isUser
         ? grouped.filter((item) => !isImageFileItem(item))
         : grouped;
-      const isVisibleRunDetailItem = (item: GroupedItem) => {
+      const isRunStepItem = (item: GroupedItem) => {
         if (item.kind === "explore-group") {
           return true;
         }
@@ -532,11 +532,12 @@ export function ThreadMessages({
         const { part } = item;
         return isReasoningUIPart(part) || isCompactionNotice(part) || isToolUIPart(part);
       };
-      const runDetailItems = !isUser ? displayGrouped.filter(isVisibleRunDetailItem) : [];
-      const mainDisplayGrouped =
-        runDetailItems.length > 0
-          ? displayGrouped.filter((item) => !isVisibleRunDetailItem(item))
-          : displayGrouped;
+      const isTextItem = (item: GroupedItem) => item.kind === "single" && isTextUIPart(item.part) && item.part.text.trim() !== "";
+      const replyStartIndex = displayGrouped.slice(0, displayGrouped.findLastIndex(isTextItem)).findLastIndex(isRunStepItem) + 1;
+      const isRunDetailItem = (item: GroupedItem, index: number) =>
+        isRunStepItem(item) || (index < replyStartIndex && isTextItem(item));
+      const runDetailItems = displayGrouped.filter(isRunDetailItem);
+      const mainDisplayGrouped = displayGrouped.filter((item, index) => !isRunDetailItem(item, index));
       const renderGroupedItem = (item: GroupedItem, location: "main" | "run-details") => {
         const keyScope = `${message.id}-${location}`;
 
@@ -588,7 +589,11 @@ export function ThreadMessages({
         if (isTextUIPart(part)) {
           const partState = getPartState(part);
           const response = (
-            <MessageResponse key={`${keyScope}-text-${stableKey}`} isAnimating={partState === "streaming"}>
+            <MessageResponse
+              key={`${keyScope}-text-${stableKey}`}
+              className={cn(location === "run-details" && "!text-muted-foreground")}
+              isAnimating={partState === "streaming"}
+            >
               {part.text}
             </MessageResponse>
           );
