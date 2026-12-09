@@ -1,14 +1,15 @@
 import { defineSchema, defineTable } from "convex/server";
 import { v } from "convex/values";
 
-import { messageRoleValidator, runIssueValidator } from "./lib/agentRun";
+import { lastRunValidator, messageRoleValidator, threadRunValidator } from "./lib/agentRun";
 import { autopilotStateValidator } from "./lib/autopilot";
 import { pilotStateValidator } from "./lib/pilot";
 import { driveVersionActionValidator, repoSkillValidator } from "./lib/driveValidators";
 import { gitStatusInvalidationReasonValidator, threadGitStatusValidator } from "./lib/gitStatus";
 import { agentRunMetricValidator, pullRequestCiOutcomeValidator } from "./lib/modelScorecard";
+import { threadPullRequestValidator } from "./lib/githubPullRequest";
 import {
-  gitMutationActionValidator,
+  gitLeaseValidator,
   gitWorkflowActionValidator,
   gitWorkflowFailureValidator,
   gitWorkflowPhaseResultValidator,
@@ -21,9 +22,14 @@ import {
   sandboxRuntimeStatusValidator,
   sandboxStatusValidator,
 } from "./lib/sandboxStatus";
+import { RETIRED_FIELDS, type RetiredTable } from "./lib/retiredFields";
 import { setupSnapshotValidator } from "./lib/threadMachine";
-import { workspaceModeValidator, worktreeStatusValidator } from "./lib/threadWorktree";
+import { worktreeStatusValidator } from "./lib/threadWorktree";
 import { userPreferencesPatchFields } from "./lib/userPreferences";
+
+function retired<T extends RetiredTable>(table: T) {
+  return Object.fromEntries(RETIRED_FIELDS[table].map((field) => [field, v.optional(v.any())])) as Record<never, never>;
+}
 
 export default defineSchema({
   projects: defineTable({
@@ -40,38 +46,24 @@ export default defineSchema({
     githubRepositoryId: v.optional(v.number()),
     defaultBranch: v.optional(v.string()),
     currentBranch: v.optional(v.string()),
-    branchSwitchStatus: v.optional(v.union(v.literal("idle"), v.literal("switching"), v.literal("failed"))),
-    branchSwitchError: v.optional(v.string()),
-    branchSwitchedAt: v.optional(v.number()),
     sandboxCacheKey: v.string(),
     sandboxId: v.optional(v.string()),
     sandboxName: v.optional(v.string()),
     sandboxWorkDir: v.optional(v.string()),
     sandboxStatus: v.optional(sandboxStatusValidator),
     sandboxRuntimeStatus: v.optional(sandboxRuntimeStatusValidator),
-    sandboxRuntimeCheckedAt: v.optional(v.number()),
-    sandboxError: v.optional(v.string()),
     sandboxEnvironmentVariables: v.optional(v.array(sandboxEnvironmentVariableValidator)),
     sandboxEnvironmentRevision: v.optional(v.number()),
-    sandboxEnvironmentUpdateLock: v.optional(v.object({
-      operationId: v.string(),
-      expiresAt: v.number(),
-    })),
-    baseMachineLeases: v.optional(v.record(v.string(), v.number())),
     setupSnapshot: v.optional(v.object({
       ...setupSnapshotValidator.fields,
       baseBranch: v.optional(v.string()),
       baseSha: v.optional(v.string()),
     })),
-    setupSnapshotCheckedAt: v.optional(v.number()),
-    setupSnapshotBuild: v.optional(v.object({
-      attemptId: v.string(),
-      startedAt: v.number(),
-    })),
     repoSkills: v.optional(v.array(repoSkillValidator)),
     createdAt: v.number(),
     updatedAt: v.number(),
     lastOpenedAt: v.optional(v.number()),
+    ...retired("projects"),
   })
     .index("by_author", ["authorId"])
     .index("by_author_repo", ["authorId", "repoFullName"])
@@ -111,7 +103,6 @@ export default defineSchema({
     status: v.union(v.literal("active"), v.literal("pending_finalization"), v.literal("finalized")),
     latestTotalPrice: v.optional(v.number()),
     finalTotalPrice: v.optional(v.number()),
-    currency: v.optional(v.string()),
     sandboxCreatedAt: v.number(),
     deletedAt: v.optional(v.number()),
     lastSyncedAt: v.optional(v.number()),
@@ -121,6 +112,7 @@ export default defineSchema({
     nextSyncAt: v.optional(v.number()),
     createdAt: v.number(),
     updatedAt: v.number(),
+    ...retired("sandboxCosts"),
   })
     .index("by_author", ["authorId"])
     .index("by_sandbox_id", ["sandboxId"])
@@ -129,11 +121,11 @@ export default defineSchema({
 
   userSettings: defineTable({
     authorId: v.string(),
-    demoRecordingExperimentEnabled: v.optional(v.boolean()),
     favoriteModelKeys: v.optional(v.array(v.string())),
     ...userPreferencesPatchFields,
     createdAt: v.number(),
     updatedAt: v.number(),
+    ...retired("userSettings"),
   }).index("by_author", ["authorId"]),
 
   threads: defineTable({
@@ -150,28 +142,12 @@ export default defineSchema({
     snoozedUntil: v.optional(v.number()),
     settledOverride: v.optional(v.union(v.literal("settled"), v.literal("active"))),
     settledAt: v.optional(v.number()),
-    currentRunId: v.optional(v.string()),
-    currentRunTransport: v.optional(v.union(v.literal("task"), v.literal("session"))),
+    run: v.optional(threadRunValidator),
+    lastRun: v.optional(lastRunValidator),
     agentProvider: v.optional(agentProviderValidator),
     agentModel: v.optional(v.string()),
     agentReasoningEffort: v.optional(reasoningEffortValidator),
     agentSettings: v.optional(projectSettingsValidator),
-    isLive: v.optional(v.boolean()),
-    triggerSessionCreatedAt: v.optional(v.number()),
-    triggerSessionLastEventId: v.optional(v.string()),
-    agentSessionPersistenceTokenHashes: v.optional(v.array(v.string())),
-    agentRunIssue: v.optional(runIssueValidator),
-    workflowIssue: v.optional(v.object({
-      workflowRunId: v.string(),
-      stepName: v.optional(v.string()),
-      attempt: v.optional(v.number()),
-      retryCount: v.optional(v.number()),
-      message: v.string(),
-      errorStack: v.optional(v.string()),
-      occurredAt: v.number(),
-    })),
-    demoEnabled: v.optional(v.boolean()),
-    workspaceMode: v.optional(workspaceModeValidator),
     baseBranch: v.optional(v.string()),
     featureBranch: v.optional(v.string()),
     worktreePath: v.optional(v.string()),
@@ -182,61 +158,26 @@ export default defineSchema({
     worktreeUpdatedAt: v.optional(v.number()),
     worktreeProvisionAttemptId: v.optional(v.string()),
     sandboxId: v.optional(v.string()),
-    harnessEnvHash: v.optional(v.any()),
-    mcpTokenHash: v.optional(v.any()),
-    conversationId: v.optional(v.any()),
-    conversationKey: v.optional(v.any()),
-    harnessPrompt: v.optional(v.any()),
-    activeTurn: v.optional(v.object({ runId: v.string(), assistantMessageId: v.string(), stopped: v.optional(v.boolean()) })),
     sandboxRuntimeStatus: v.optional(sandboxRuntimeStatusValidator),
     sandboxLastActiveAt: v.optional(v.number()),
     sandboxDeletionClaim: v.optional(v.object({
       attemptId: v.string(),
       expiresAt: v.number(),
     })),
-    sandboxSyncClaimedAt: v.optional(v.number()),
-    sandboxSync: v.optional(v.union(v.literal("base"), v.literal("restore"))),
-    pullRequestStatus: v.optional(v.union(v.literal("idle"), v.literal("creating"), v.literal("created"), v.literal("failed"))),
-    pullRequestUrl: v.optional(v.string()),
-    pullRequestNumber: v.optional(v.number()),
-    pullRequestBranch: v.optional(v.string()),
-    pullRequestError: v.optional(v.string()),
-    pullRequestCreatedAt: v.optional(v.number()),
+    pullRequest: v.optional(threadPullRequestValidator),
     pullRequestCiOutcome: v.optional(pullRequestCiOutcomeValidator),
-    githubPullRequestTitle: v.optional(v.string()),
-    githubPullRequestAuthor: v.optional(v.string()),
-    githubPullRequestState: v.optional(v.union(v.literal("open"), v.literal("closed"), v.literal("merged"))),
-    githubPullRequestDraft: v.optional(v.boolean()),
-    githubPullRequestHeadRepositoryId: v.optional(v.number()),
-    githubPullRequestHeadRepository: v.optional(v.string()),
-    githubPullRequestHeadCloneUrl: v.optional(v.string()),
-    githubPullRequestHeadBranch: v.optional(v.string()),
-    githubPullRequestHeadSha: v.optional(v.string()),
-    githubPullRequestHeadCanPush: v.optional(v.boolean()),
-    githubPullRequestBaseRepositoryId: v.optional(v.number()),
-    githubPullRequestBaseRepository: v.optional(v.string()),
-    githubPullRequestBaseCloneUrl: v.optional(v.string()),
-    githubPullRequestBaseBranch: v.optional(v.string()),
-    githubPullRequestIsFork: v.optional(v.boolean()),
-    commitStatus: v.optional(v.union(v.literal("committed"), v.literal("pushed"))),
-    commitBranch: v.optional(v.string()),
-    commitSha: v.optional(v.string()),
-    commitMessage: v.optional(v.string()),
     committedAt: v.optional(v.number()),
-    gitMutationId: v.optional(v.string()),
-    gitMutationAction: v.optional(gitMutationActionValidator),
-    gitMutationStartedAt: v.optional(v.number()),
+    gitLease: v.optional(gitLeaseValidator),
     gitStatus: v.optional(threadGitStatusValidator),
     gitStatusInvalidatedAt: v.optional(v.number()),
     gitStatusInvalidationReason: v.optional(gitStatusInvalidationReasonValidator),
     autopilot: v.optional(autopilotStateValidator),
-    runReservation: v.optional(v.object({ assistantMessageId: v.string(), expiresAt: v.number() })),
-    lastFinishedRunId: v.optional(v.string()),
     parentThreadId: v.optional(v.string()),
     driveFullAt: v.optional(v.number()),
     pilot: v.optional(pilotStateValidator),
     pilotThreadId: v.optional(v.string()),
     crewReportAt: v.optional(v.number()),
+    ...retired("threads"),
   })
     .index("by_thread_id", ["threadId"])
     .index("by_parent", ["parentThreadId"])
@@ -244,7 +185,7 @@ export default defineSchema({
     .index("by_project", ["projectId"])
     .index("by_author", ["authorId"])
     .index("by_author_project", ["authorId", "projectId"])
-    .index("by_author_project_pull_request", ["authorId", "projectId", "pullRequestNumber"])
+    .index("by_author_project_pull_request", ["authorId", "projectId", "pullRequest.number"])
     .index("by_author_project_git_status_pull_request", ["authorId", "projectId", "gitStatus.pullRequest.number"])
     .index("by_author_project_feature_branch", ["authorId", "projectId", "featureBranch"])
     .index("by_sandbox_last_active", ["sandboxLastActiveAt"])

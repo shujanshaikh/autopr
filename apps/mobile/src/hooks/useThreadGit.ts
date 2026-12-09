@@ -1,3 +1,4 @@
+import { activeRun } from "@autopr/shared/thread-run";
 import { api } from "@autopr/backend/convex/_generated/api";
 import { resolveThreadGitActions, type ThreadGitAction } from "@autopr/backend/convex/lib/threadGitActions";
 import { useQueryClient } from "@tanstack/react-query";
@@ -47,7 +48,7 @@ export function useThreadGit(projectId: string, threadId: string) {
 
   const status = statusQuery.data?.status;
   const resolution = useMemo(() => resolveThreadGitActions(status), [status]);
-  const agentRunning = Boolean(thread?.isLive);
+  const agentRunning = Boolean(activeRun(thread));
   const busy = operationRunning || agentRunning;
   const blockedReason = agentRunning
     ? "Wait for the agent to finish before committing or changing this branch."

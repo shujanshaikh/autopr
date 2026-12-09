@@ -108,7 +108,7 @@ describe("a Pilot and its crew, end to end over the real Convex functions", () =
 
     expect(yield* port.start({ title: "Fix login", prompt: "Fix the OAuth redirect loop." })).toContain("Started crew thread");
     const [crewId] = crewIds(pilotId);
-    expect(thread(crewId!)).toMatchObject({ title: "Fix login", workspaceMode: "worktree", isLive: true });
+    expect(thread(crewId!)).toMatchObject({ title: "Fix login", worktreeStatus: "pending", run: { status: "running" } });
     expect(messagesOf(crewId!)[0]).toMatchObject({ role: "user", metadata: { pilot: { kind: "from_pilot", name: "Mobile" } } });
     expect(yield* Effect.flip(port.message({ threadId: crewId!, message: "Also add a test." }))).toMatchObject({
       message: expect.stringContaining("still working"),
@@ -121,7 +121,7 @@ describe("a Pilot and its crew, end to end over the real Convex functions", () =
     expect(text(report!)).toContain("**Fix login**");
     expect(text(report!)).toContain("Redirect fixed; tests pass.");
     expect(thread(crewId!).crewReportAt).toBeUndefined();
-    expect(thread(pilotId)).toMatchObject({ isLive: true, pilot: { automaticTurns: 1 } });
+    expect(thread(pilotId)).toMatchObject({ run: { status: "running" }, pilot: { automaticTurns: 1 } });
 
     yield* wakePilot(pilotId);
     expect(messagesOf(pilotId).filter((message) => message.role === "user")).toHaveLength(1);
@@ -145,6 +145,6 @@ describe("a Pilot and its crew, end to end over the real Convex functions", () =
     yield* Effect.promise(() => finishTurn(crewId!, "Done."));
     yield* wakePilot(pilotId);
     expect(messagesOf(pilotId).filter((message) => message.role === "user")).toHaveLength(2);
-    expect(thread(pilotId).agentRunIssue).toBeUndefined();
+    expect(thread(pilotId).lastRun).not.toMatchObject({ issue: expect.anything() });
   }));
 });

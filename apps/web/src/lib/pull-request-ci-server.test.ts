@@ -86,7 +86,7 @@ describe("loadThreadPullRequestCiContext", () => {
 
     return loadThreadPullRequestCiContext({
       project: { repoOwner: "acme", repoName: "widget" },
-      thread: { pullRequestNumber: 42 },
+      thread: { pullRequest: { number: 42, url: "u", branch: "fix" } },
     }).pipe(
       Effect.map((result) => {
         expect(result).toBeDefined();

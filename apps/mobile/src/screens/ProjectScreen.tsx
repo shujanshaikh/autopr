@@ -1,3 +1,4 @@
+import { activeRun } from "@autopr/shared/thread-run";
 import { api } from "@autopr/backend/convex/_generated/api";
 import { useUploadFile } from "@convex-dev/r2/react";
 import type { NativeStackScreenProps } from "@react-navigation/native-stack";
@@ -697,7 +698,7 @@ function ThreadRow({
     >
       <View style={styles.threadCopy}>
         <View style={styles.threadTitleLine}>
-          {thread.isLive ? <View style={[styles.liveDot, { backgroundColor: theme.success }]} /> : null}
+          {activeRun(thread) ? <View style={[styles.liveDot, { backgroundColor: theme.success }]} /> : null}
           <Text numberOfLines={1} style={[styles.threadTitle, { color: theme.ink }]}>{thread.title}</Text>
           {isThreadSettled(thread) ? <Archive color={theme.faint} size={13} /> : null}
         </View>
@@ -705,9 +706,9 @@ function ThreadRow({
           {thread.featureBranch ?? thread.baseBranch ?? branch} · {formatRelativeTime(thread.updatedAt, { suffix: true })}
         </Text>
       </View>
-      {thread.pullRequestNumber ? (
-        <PullRequestPill autopilot={thread.autopilot} number={thread.pullRequestNumber} />
-      ) : thread.isLive ? (
+      {thread.pullRequest ? (
+        <PullRequestPill autopilot={thread.autopilot} number={thread.pullRequest.number} />
+      ) : activeRun(thread) ? (
         <StatusPill label="Agent working" tone="success" />
       ) : null}
       <Pressable

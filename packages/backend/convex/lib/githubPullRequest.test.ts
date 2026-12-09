@@ -53,10 +53,8 @@ describe("parseGithubPullRequestReference", () => {
     expect(isThreadCompatibleWithGithubPullRequest({ worktreeStatus: "cleaned" })).toBe(true);
     expect(isThreadCompatibleWithGithubPullRequest({ worktreeStatus: "ready" })).toBe(false);
     expect(isThreadCompatibleWithGithubPullRequest({ worktreeStatus: "failed" })).toBe(false);
-    expect(isThreadCompatibleWithGithubPullRequest({ isLive: true })).toBe(false);
-    expect(isThreadCompatibleWithGithubPullRequest({ currentRunId: "run-1" })).toBe(false);
-    expect(isThreadCompatibleWithGithubPullRequest({ triggerSessionCreatedAt: 1 })).toBe(false);
+    expect(isThreadCompatibleWithGithubPullRequest({ run: { status: "running", runId: "run-1", assistantMessageId: "assistant-1" } })).toBe(false);
     expect(isThreadCompatibleWithGithubPullRequest({ hasMessages: true })).toBe(false);
-    expect(isThreadCompatibleWithGithubPullRequest({ pullRequestNumber: 42 })).toBe(false);
+    expect(isThreadCompatibleWithGithubPullRequest({ pullRequest: {} })).toBe(false);
   });
 });

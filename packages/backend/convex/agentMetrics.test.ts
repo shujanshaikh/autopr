@@ -15,7 +15,7 @@ const checks = (failed: number, pending = 0, headSha = "abc") => ({
 function context() {
   const { db, rows } = fakeDb({
     projects: [{ projectId: "project-1", authorId: "owner" }],
-    threads: [{ ...owner, pullRequestNumber: 7 }],
+    threads: [{ ...owner, pullRequest: { number: 7 } }],
   });
   const ctx = { db, auth: { getUserIdentity: async () => ({ subject: "owner" }) } };
   return { ctx, rows };

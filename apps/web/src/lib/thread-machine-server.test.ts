@@ -73,7 +73,6 @@ const project = (origin: string, extra: Partial<Doc<"projects">> = {}) => ({
 const pending = {
   threadId: "thread-1",
   projectId: "project-1",
-  workspaceMode: "worktree",
   worktreeStatus: "pending",
   baseBranch: "main",
   featureBranch: "autopr/fix",

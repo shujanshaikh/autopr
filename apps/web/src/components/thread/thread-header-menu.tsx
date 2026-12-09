@@ -88,7 +88,7 @@ export function ThreadHeaderMenu({
 }: {
   projectId: string;
   threadId: string;
-  thread: { gitStatus?: ThreadGitStatus; gitStatusInvalidatedAt?: number; autopilot?: AutopilotState; pullRequestNumber?: number };
+  thread: { gitStatus?: ThreadGitStatus; gitStatusInvalidatedAt?: number; autopilot?: AutopilotState; pullRequest?: object };
   title: string;
   expectedBranch?: string;
   gitStatusEnabled: boolean;
@@ -157,7 +157,7 @@ export function ThreadHeaderMenu({
           <RefreshCw className="size-4 text-muted-foreground" aria-hidden="true" />
           <span className="flex-1">Refresh Git status</span>
         </DropdownMenuItem>
-        {thread.pullRequestNumber === undefined ? null : (
+        {!thread.pullRequest ? null : (
           <AutopilotMenuItem projectId={projectId} threadId={threadId} autopilot={thread.autopilot} />
         )}
         {pullRequest ? (

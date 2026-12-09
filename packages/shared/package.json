@@ -19,6 +19,7 @@
     "./run-stream": "./src/run-stream.ts",
     "./skills": "./src/skills.ts",
     "./thread-diff": "./src/thread-diff.ts",
+    "./thread-run": "./src/thread-run.ts",
     "./thread-settled": "./src/thread-settled.ts",
     "./thread-title": "./src/thread-title.ts",
     "./tool-parts": "./src/tool-parts.ts",

@@ -24,9 +24,9 @@ const MAX_ANNOTATIONS_PER_CHECK = 10;
 const GENERIC_EXIT_CODE_RE = /^process completed with exit code \d+\.?$/i;
 
 export function resolveThreadPullRequestNumber(
-  thread: Pick<Doc<"threads">, "pullRequestNumber" | "gitStatus">,
+  thread: Pick<Doc<"threads">, "pullRequest" | "gitStatus">,
 ): number | undefined {
-  return thread.pullRequestNumber ?? thread.gitStatus?.pullRequest?.number;
+  return thread.pullRequest?.number ?? thread.gitStatus?.pullRequest?.number;
 }
 
 function formatAnnotation(annotation: GithubCheckAnnotation): string {
@@ -119,7 +119,7 @@ export const loadPullRequestChecksSummary = Effect.fn("loadPullRequestChecksSumm
 
 export const loadThreadPullRequestCiContext = Effect.fn("loadThreadPullRequestCiContext")(function* (options: {
   project: Pick<Doc<"projects">, "repoOwner" | "repoName">;
-  thread: Pick<Doc<"threads">, "pullRequestNumber" | "gitStatus">;
+  thread: Pick<Doc<"threads">, "pullRequest" | "gitStatus">;
 }) {
   const prNumber = resolveThreadPullRequestNumber(options.thread);
   if (prNumber === undefined) return undefined;

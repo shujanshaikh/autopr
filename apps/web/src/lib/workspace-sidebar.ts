@@ -1,3 +1,4 @@
+import { activeRun, type ThreadRun } from "@autopr/shared/thread-run";
 import { isThreadSettled } from "@autopr/shared/thread-settled";
 
 export const SETTLED_INITIAL_COUNT = 10;
@@ -9,13 +10,13 @@ export interface SidebarThreadRecord {
   title?: string;
   createdAt: number;
   updatedAt: number;
-  isLive?: boolean;
+  run?: ThreadRun;
   pinnedAt?: number;
   unreadAt?: number;
   snoozedUntil?: number;
   settledOverride?: "settled" | "active";
   settledAt?: number;
-  githubPullRequestState?: "open" | "closed" | "merged";
+  pullRequest?: { imported?: { state: "open" | "closed" | "merged" } };
 }
 
 export function partitionSidebarThreads<T extends SidebarThreadRecord>(
@@ -39,7 +40,7 @@ export function partitionSidebarThreads<T extends SidebarThreadRecord>(
 
   for (const thread of visible) {
     if (
-      !thread.isLive
+      !activeRun(thread)
       && thread.snoozedUntil
       && thread.snoozedUntil > (options.now ?? Date.now())
     ) {
@@ -160,13 +161,12 @@ export function resolveNewThreadProjectId(
 export type SidebarThreadActivity = "working" | "failed" | "needs_you" | "waiting" | "idle";
 
 export function sidebarThreadActivity(thread: {
-  isLive?: boolean;
-  agentRunIssue?: unknown;
-  workflowIssue?: unknown;
+  run?: ThreadRun;
+  lastRun?: { issue?: unknown };
   autopilot?: { enabled: boolean; needsUser?: boolean; readiness?: { status: string } };
 }): SidebarThreadActivity {
-  if (thread.isLive) return "working";
-  if (thread.agentRunIssue || thread.workflowIssue) return "failed";
+  if (activeRun(thread)) return "working";
+  if (thread.lastRun?.issue) return "failed";
   if (!thread.autopilot?.enabled) return "idle";
   if (thread.autopilot.needsUser) return "needs_you";
   return thread.autopilot.readiness?.status === "waiting" ? "waiting" : "idle";
@@ -175,7 +175,7 @@ export function sidebarThreadActivity(thread: {
 export type SidebarPullRequestSignal = "checks" | "failing" | "ready";
 
 export function sidebarPullRequestSignal(thread: {
-  githubPullRequestState?: "open" | "closed" | "merged";
+  pullRequest?: { imported?: { state: "open" | "closed" | "merged" } };
   gitStatusInvalidatedAt?: number;
   gitStatus?: {
     checkedAt: number;
@@ -188,7 +188,7 @@ export function sidebarPullRequestSignal(thread: {
 }): SidebarPullRequestSignal | undefined {
   const status = thread.gitStatus;
   const pullRequest = status?.pullRequest;
-  if (!status || pullRequest?.state !== "open" || (thread.githubPullRequestState && thread.githubPullRequestState !== "open")) {
+  if (!status || pullRequest?.state !== "open" || (thread.pullRequest?.imported && thread.pullRequest.imported.state !== "open")) {
     return undefined;
   }
   if ((thread.gitStatusInvalidatedAt ?? 0) > status.checkedAt) return undefined;

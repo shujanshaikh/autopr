@@ -1,4 +1,5 @@
 import type { ThreadDiffEntry } from "@autopr/shared/thread-diff";
+import { activeRun } from "@autopr/shared/thread-run";
 import { pathBasename } from "@autopr/shared/tool-parts";
 import type { NativeStackScreenProps } from "@react-navigation/native-stack";
 import { Effect } from "effect";
@@ -559,7 +560,7 @@ export function ChangesScreen({ navigation, route }: Props) {
         <EmptyState
           icon={FileDiff}
           title="No changes yet"
-          body={thread.isLive
+          body={activeRun(thread)
             ? "The agent is working. File changes will appear here as soon as edits are persisted."
             : "Start a task in the conversation to create a reviewable diff."}
         />

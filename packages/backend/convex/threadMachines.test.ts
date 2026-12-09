@@ -22,7 +22,7 @@ import {
 
 const project = { projectId: "project-1", authorId: "owner", sandboxStatus: "ready", sandboxId: "base-1", repoName: "app" };
 const machineThread = {
-  threadId: "thread-1", projectId: "project-1", authorId: "owner", workspaceMode: "worktree",
+  threadId: "thread-1", projectId: "project-1", authorId: "owner",
   sandboxId: "machine-1", sandboxRuntimeStatus: "stopped", worktreeStatus: "ready",
 } as const;
 
@@ -170,9 +170,9 @@ describe("thread machine state", () => {
   it("never deletes a machine while a turn, a Git operation or a checkout uses it, and lets a refused deletion go", async () => {
     const machine = { threadId: "thread-1", sandboxId: "machine-1", attemptId: "delete-1" };
     for (const busy of [
-      { isLive: true },
-      { runReservation: { assistantMessageId: "queued", expiresAt: Date.now() + 60_000 } },
-      { gitMutationId: "git-1", gitMutationStartedAt: Date.now() },
+      { run: { status: "running", runId: "run-1", assistantMessageId: "reply" } },
+      { run: { status: "queued", assistantMessageId: "queued", expiresAt: Date.now() + 60_000 } },
+      { gitLease: { operationId: "git-1", action: "commit", startedAt: Date.now() } },
       { worktreeStatus: "provisioning", worktreeProvisionAttemptId: "attempt", worktreeUpdatedAt: Date.now() },
     ]) {
       const row = { ...machineThread, ...busy };

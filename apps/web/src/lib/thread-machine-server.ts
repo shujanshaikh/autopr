@@ -49,7 +49,7 @@ const startingPoint = Effect.fnUntraced(function* (
 ) {
   const base = { start: `refs/remotes/origin/${baseBranch}`, upstream: undefined, note: undefined };
   const { featureBranch } = thread;
-  if (!featureBranch || (!thread.headSha && !thread.upstreamBranch && thread.pullRequestBranch !== featureBranch)) return base;
+  if (!featureBranch || (!thread.headSha && !thread.upstreamBranch && thread.pullRequest?.branch !== featureBranch)) return base;
   const remote = yield* repo.git(`ls-remote --exit-code --heads origin ${shellQuote(`refs/heads/${featureBranch}`)}`, { env, allowFailure: true });
   if (remote.exitCode === 2) {
     return { ...base, note: `The branch ${featureBranch} was never pushed, so this machine starts it again from ${baseBranch} without that work. Tell the user.` };
@@ -64,8 +64,8 @@ const startingPoint = Effect.fnUntraced(function* (
 });
 
 const pullRequestStartingPoint = Effect.fnUntraced(function* (project: Doc<"projects">, repo: SandboxRepo, thread: Doc<"threads">, baseBranch: string) {
-  const { pullRequestNumber } = thread;
-  if (!pullRequestNumber || !thread.githubPullRequestHeadRepository) return undefined;
+  if (!thread.pullRequest?.imported) return undefined;
+  const pullRequestNumber = thread.pullRequest.number;
   const userToken = yield* currentUserGithubToken;
   const pullRequest = yield* GithubApi.use((github) => github.resolvePullRequest(userToken, project.repoOwner, project.repoName, pullRequestNumber)).pipe(
     Effect.map(Option.some),

@@ -13,7 +13,7 @@ const project = {
   repoName: "repo",
   defaultBranch: "main",
 };
-const thread = { threadId: "thread-1", title: "Fix bug", workspaceMode: "worktree", baseBranch: "main", worktreeStatus: "pending" };
+const thread = { threadId: "thread-1", title: "Fix bug", baseBranch: "main", worktreeStatus: "pending" };
 const key = { authorId: "author-1", projectId: "project-1", threadId: "thread-1" };
 
 const repository = "/home/user/repo";
@@ -98,7 +98,7 @@ describe("thread machine provisioning", () => {
 
   it.effect("keeps a retired shared-machine thread on its pull request's branch", () => Effect.gen(function* () {
     const create = vi.fn(() => Effect.succeed(machineHandle));
-    const { ctx, layer } = setup(ok, { workspaceMode: "checkout", worktreeStatus: undefined, pullRequestBranch: "autopr/fix-login" }, { sandboxes: { create } });
+    const { ctx, layer } = setup(ok, { worktreeStatus: undefined, pullRequest: { number: 7, url: "u", branch: "autopr/fix-login" } }, { sandboxes: { create } });
 
     const result = yield* provision(layer);
 
@@ -161,7 +161,6 @@ describe("thread workspace resolution", () => {
     const directory = yield* ThreadWorkspaces.use((workspaces) => workspaces.terminalDirectory(key)).pipe(Effect.provide(layer));
 
     expect(workspace).toMatchObject({ worktreePath: repository, featureBranch: "x", headSha: "abc123" });
-    expect(workspace).not.toHaveProperty("workspaceMode");
     expect(directory).toBe(repository);
     expect(connect).toHaveBeenCalledWith({ sandboxId: "thread-sandbox-1" });
     expect(sync).toHaveBeenCalledWith("author-1", { projectId: "project-1", threadId: "parent-1" }, expect.anything());

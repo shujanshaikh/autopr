@@ -34,12 +34,12 @@ describe("project agent settings", () => {
     await createThread(ctx, { projectId: "project-1" });
     expect(threads()[0]).toMatchObject({
       agentProvider: "openai", agentModel: "gpt-5.6-sol", agentReasoningEffort: "max",
-      workspaceMode: "worktree", agentSettings: settings,
+      worktreeStatus: "pending", agentSettings: settings,
     });
     await update(ctx, { projectId: "project-1", settings: DEFAULT_PROJECT_SETTINGS });
     await createThread(ctx, { projectId: "project-1" });
     expect(threads()[0]?.agentSettings).toEqual(settings);
-    expect(threads()[1]).toMatchObject({ workspaceMode: "worktree", agentSettings: DEFAULT_PROJECT_SETTINGS });
+    expect(threads()[1]).toMatchObject({ worktreeStatus: "pending", agentSettings: DEFAULT_PROJECT_SETTINGS });
   });
 
   it("uses explicit thread overrides without carrying reasoning from a different project model", async () => {

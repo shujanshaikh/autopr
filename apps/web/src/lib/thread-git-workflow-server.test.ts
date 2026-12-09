@@ -69,7 +69,6 @@ const thread = {
   threadId: "thread-1",
   projectId: "project-1",
   title: "Fix the widget",
-  workspaceMode: "worktree",
   worktreeStatus: "ready",
   baseBranch: "main",
   featureBranch: "autopr/fix-widget",

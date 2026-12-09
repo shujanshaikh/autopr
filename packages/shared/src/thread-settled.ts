@@ -1,18 +1,21 @@
+import { activeRun, type ThreadRun } from "./thread-run";
+
 export const THREAD_AUTO_SETTLE_DAYS = 3;
 
 const DAY_MS = 24 * 60 * 60 * 1_000;
 
 type SettleableThread = {
   updatedAt: number;
-  isLive?: boolean;
+  run?: ThreadRun;
   settledOverride?: "settled" | "active";
-  githubPullRequestState?: "open" | "closed" | "merged";
+  pullRequest?: { imported?: { state: "open" | "closed" | "merged" } };
 };
 
 export function isThreadSettled(thread: SettleableThread, now = Date.now()): boolean {
-  if (thread.isLive) return false;
+  if (activeRun(thread)) return false;
   if (thread.settledOverride === "settled") return true;
   if (thread.settledOverride === "active") return false;
-  if (thread.githubPullRequestState === "closed" || thread.githubPullRequestState === "merged") return true;
+  const pullRequestState = thread.pullRequest?.imported?.state;
+  if (pullRequestState === "closed" || pullRequestState === "merged") return true;
   return thread.updatedAt < now - THREAD_AUTO_SETTLE_DAYS * DAY_MS;
 }

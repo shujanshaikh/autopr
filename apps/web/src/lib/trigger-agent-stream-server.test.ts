@@ -21,9 +21,9 @@ describe("Trigger agent stream settlement", () => {
   it("keeps a newly started run attached while Trigger read visibility catches up", () => {
     const now = Date.parse("2026-08-23T12:00:00Z");
 
-    expect(isTriggerRunVisibilityPending({ currentRunId: "run-new", updatedAt: now - 5_000 }, "run-new", now)).toBe(true);
-    expect(isTriggerRunVisibilityPending({ currentRunId: "run-new", updatedAt: now - 30_000 }, "run-new", now)).toBe(false);
-    expect(isTriggerRunVisibilityPending({ currentRunId: "run-other", updatedAt: now }, "run-new", now)).toBe(false);
+    expect(isTriggerRunVisibilityPending({ run: { status: "running", runId: "run-new", assistantMessageId: "assistant-1" }, updatedAt: now - 5_000 }, "run-new", now)).toBe(true);
+    expect(isTriggerRunVisibilityPending({ run: { status: "running", runId: "run-new", assistantMessageId: "assistant-1" }, updatedAt: now - 30_000 }, "run-new", now)).toBe(false);
+    expect(isTriggerRunVisibilityPending({ run: { status: "running", runId: "run-other", assistantMessageId: "assistant-1" }, updatedAt: now }, "run-new", now)).toBe(false);
   });
 
   it.effect("emits finish before settling and closes even when the upstream stays open", () => Effect.gen(function* () {

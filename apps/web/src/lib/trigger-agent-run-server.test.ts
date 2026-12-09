@@ -32,7 +32,7 @@ describe("Trigger run error display", () => {
 });
 
 describe("reconciling a run whose worker died", () => {
-  const activeTurn = { assistantMessageId: "assistant-1", runId: "run-1" };
+  const run = { status: "running", assistantMessageId: "assistant-1", runId: "run-1" };
   const options = { threadId: "thread-1", projectId: "project-1", assistantMessageId: "assistant-1", persistenceToken: "token" };
   const deadRun = (resume?: { from: string; handovers: number; recoveries: number }) => ({
     isFailed: true,
@@ -61,7 +61,7 @@ describe("reconciling a run whose worker died", () => {
   }
 
   it.effect("starts a worker that continues the turn instead of recording a failure", () => {
-    const convex = convexWith({ currentRunId: "run-1", activeTurn });
+    const convex = convexWith({ run });
     triggered.length = 0;
     return Effect.gen(function* () {
       yield* reconcileThreadWithTriggerRun("thread-1", "run-1", deadRun({ from: "run-0", handovers: 2, recoveries: 1 }));
@@ -75,7 +75,7 @@ describe("reconciling a run whose worker died", () => {
 
   it.effect("records the failure when the thread moved on or the turn used up its recoveries", () => {
     const settled = convexWith({});
-    const exhausted = convexWith({ currentRunId: "run-1", activeTurn });
+    const exhausted = convexWith({ run });
     triggered.length = 0;
     return Effect.gen(function* () {
       yield* reconcileThreadWithTriggerRun("thread-1", "run-1", deadRun()).pipe(Effect.provide(settled.layer));

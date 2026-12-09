@@ -1,3 +1,4 @@
+import { activeRun } from "@autopr/shared/thread-run";
 import "@tanstack/react-start/server-only";
 
 import { api } from "@autopr/backend/convex/_generated/api";
@@ -77,12 +78,13 @@ const RecoverableRun = Schema.Struct({
 const recoverTurn = Effect.fn("recoverTurn")(function* (threadId: string, runId: string, run: TriggerAgentRun) {
   const convex = yield* ConvexServer;
   const thread = yield* convex.query(api.threads.get, { threadId });
+  const threadRun = activeRun(thread);
   const payload: unknown = run.payload;
   const recoverable = Schema.decodeUnknownOption(RecoverableRun)(payload);
-  if (thread?.currentRunId !== runId || Option.isNone(recoverable) || !Predicate.isObject(payload)) return false;
+  if (threadRun?.runId !== runId || Option.isNone(recoverable) || !Predicate.isObject(payload)) return false;
   const { options, resume } = recoverable.value;
   const recoveries = (resume?.recoveries ?? 0) + 1;
-  if (options.threadId !== threadId || thread.activeTurn?.assistantMessageId !== options.assistantMessageId || recoveries > MAX_RUN_RECOVERIES) {
+  if (options.threadId !== threadId || threadRun.assistantMessageId !== options.assistantMessageId || recoveries > MAX_RUN_RECOVERIES) {
     return false;
   }
   const next = yield* triggerCall(async () => tasks.trigger(AGENT_TASK_ID, {

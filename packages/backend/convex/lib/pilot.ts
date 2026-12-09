@@ -1,4 +1,5 @@
 import { isPilotFace, MAX_PILOT_NAME_LENGTH } from "@autopr/shared/pilot";
+import { activeRun, isThreadBusy } from "@autopr/shared/thread-run";
 import { isThreadSettled } from "@autopr/shared/thread-settled";
 import { ConvexError, type Infer, v } from "convex/values";
 
@@ -81,16 +82,15 @@ export async function releaseCrew(ctx: MutationCtx, pilot: Doc<"threads">) {
 }
 
 export function crewMemberActive(thread: Doc<"threads">, now: number) {
-  const reserved = thread.runReservation !== undefined && thread.runReservation.expiresAt > now;
-  return Boolean(thread.currentRunId) || reserved || !isThreadSettled(thread, now);
+  return isThreadBusy(thread, now) || !isThreadSettled(thread, now);
 }
 
 export type CrewStatus = "working" | "failed" | "idle" | "archived";
 
 export function crewStatus(thread: Doc<"threads">, now: number): CrewStatus {
-  if (thread.isLive || thread.currentRunId) return "working";
+  if (activeRun(thread)) return "working";
   if (isThreadSettled(thread, now)) return "archived";
-  return thread.agentRunIssue || thread.workflowIssue ? "failed" : "idle";
+  return thread.lastRun?.issue ? "failed" : "idle";
 }
 
 export function crewSummary(thread: Doc<"threads">, now: number) {
@@ -103,13 +103,13 @@ export function crewSummary(thread: Doc<"threads">, now: number) {
     updatedAt: thread.updatedAt,
     branch: thread.featureBranch,
     model: thread.agentModel,
-    issue: thread.agentRunIssue?.message ?? thread.workflowIssue?.message,
+    issue: thread.lastRun?.issue?.message,
     uncommittedChanges: thread.gitStatus?.hasWorkingTreeChanges,
-    pullRequest: thread.pullRequestNumber === undefined ? undefined : {
-      number: thread.pullRequestNumber,
-      url: thread.pullRequestUrl,
-      state: thread.githubPullRequestState ?? thread.gitStatus?.pullRequest?.state,
-      draft: thread.githubPullRequestDraft ?? thread.gitStatus?.pullRequest?.draft,
+    pullRequest: thread.pullRequest && {
+      number: thread.pullRequest.number,
+      url: thread.pullRequest.url,
+      state: thread.pullRequest.imported?.state ?? thread.gitStatus?.pullRequest?.state,
+      draft: thread.pullRequest.imported?.draft ?? thread.gitStatus?.pullRequest?.draft,
       autopilot: observed,
       checks: checks && !observed ? { passed: checks.passed, failed: checks.failed, pending: checks.pending } : undefined,
     },

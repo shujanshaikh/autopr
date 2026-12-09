@@ -1,3 +1,4 @@
+import { activeRun, type ThreadRun } from "@autopr/shared/thread-run";
 import { MAX_PILOT_NAME_LENGTH } from "@autopr/shared/pilot";
 import {
   DropdownMenu,
@@ -18,9 +19,9 @@ const MENU_ICON = "size-4 text-muted-foreground";
 export interface SidebarPilot {
   threadId: string;
   title: string;
-  isLive?: boolean;
+  run?: ThreadRun;
   unreadAt?: number;
-  agentRunIssue?: unknown;
+  lastRun?: { issue?: unknown };
   pilot?: { face: string; archivedAt?: number; needsYou?: number };
 }
 
@@ -222,9 +223,9 @@ export function PilotRow({
             <span className="flex items-center text-[11px] tabular-nums text-sidebar-foreground/45 transition-opacity group-hover/pilot:opacity-0 group-has-[[data-popup-open]]/pilot:opacity-0">
               <PilotStatus
                 archived={archived}
-                failed={Boolean(pilot.agentRunIssue)}
+                failed={Boolean(pilot.lastRun?.issue)}
                 needsYou={needsYou}
-                live={pilot.isLive}
+                live={Boolean(activeRun(pilot))}
                 workingCount={workingCount}
                 crewCount={crewCount}
               />
@@ -233,7 +234,7 @@ export function PilotRow({
               <PilotActionsMenu
                 title={pilot.title}
                 archived={archived}
-                live={pilot.isLive}
+                live={Boolean(activeRun(pilot))}
                 onRename={onRename}
                 onArchive={onArchive}
                 onDemote={onDemote}

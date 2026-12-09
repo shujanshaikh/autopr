@@ -27,7 +27,7 @@ describe("workspace sidebar thread partition", () => {
   it("keeps live work active and auto-settles inactive history", () => {
     const result = partitionSidebarThreads(
       [
-        thread({ threadId: "live", isLive: true, updatedAt: NOW - 10 * DAY_MS }),
+        thread({ threadId: "live", run: { status: "running", runId: "run-1", assistantMessageId: "assistant-1" }, updatedAt: NOW - 10 * DAY_MS }),
         thread({
           threadId: "old",
           createdAt: NOW - 8 * DAY_MS,
@@ -51,7 +51,7 @@ describe("workspace sidebar thread partition", () => {
           settledOverride: "active",
           updatedAt: NOW - 30 * DAY_MS,
         }),
-        thread({ threadId: "merged", githubPullRequestState: "merged" }),
+        thread({ threadId: "merged", pullRequest: { imported: { state: "merged" } } }),
       ],
       { search: "", now: NOW },
     );
@@ -106,7 +106,7 @@ describe("sidebarPullRequestSignal", () => {
     expect(sidebarPullRequestSignal(openPullRequest(checks({ total: 0 })))).toBeUndefined();
     expect(sidebarPullRequestSignal(openPullRequest(checks({ passed: 0 })))).toBeUndefined();
     expect(sidebarPullRequestSignal(openPullRequest(checks({ passed: 2, truncated: true })))).toBeUndefined();
-    expect(sidebarPullRequestSignal({ ...openPullRequest(checks({ failed: 1 })), githubPullRequestState: "merged" })).toBeUndefined();
+    expect(sidebarPullRequestSignal({ ...openPullRequest(checks({ failed: 1 })), pullRequest: { imported: { state: "merged" } } })).toBeUndefined();
     expect(sidebarPullRequestSignal({ ...openPullRequest(checks({ passed: 3 })), gitStatusInvalidatedAt: 200 })).toBeUndefined();
     expect(sidebarPullRequestSignal({})).toBeUndefined();
   });

@@ -48,8 +48,6 @@ export async function insertNewThread(ctx: MutationCtx, authorId: string, projec
     agentSettings,
     createdAt: now,
     updatedAt: now,
-    isLive: false,
-    workspaceMode: "worktree",
     baseBranch,
     featureBranch: createThreadFeatureBranch(title, threadId),
     worktreeStatus: "pending",
