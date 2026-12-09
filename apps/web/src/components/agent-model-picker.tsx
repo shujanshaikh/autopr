@@ -13,7 +13,7 @@ import {
 } from "@autopr/ui/components/popover";
 import { cn } from "@autopr/ui/lib/utils";
 import { ChevronDown, Plus, Star } from "lucide-react";
-import { useRef, useState, type KeyboardEvent } from "react";
+import { useEffect, useRef, useState, type KeyboardEvent, type PointerEvent } from "react";
 
 import { AnthropicLogo } from "#/components/icons/anthropic-logo";
 import { OpenAILogo } from "#/components/icons/openai-logo";
@@ -22,11 +22,13 @@ import {
   formatAgentModelLabel,
   formatReasoningEffort,
   PROVIDER_LABELS,
+  selectAgentReasoningEffort,
   type AgentModelOption,
 } from "@autopr/backend/convex/lib/agentModels";
 import { AGENT_PROVIDERS, type AgentProvider, type ReasoningEffort } from "@autopr/backend/convex/lib/projectSettings";
 
 const FAVORITE_PREFIX = "favorite:";
+const AIM_DELAY_MS = 250;
 const groupHeadingClassName = "p-0 pt-1 **:[[cmdk-group-heading]]:flex **:[[cmdk-group-heading]]:items-center **:[[cmdk-group-heading]]:gap-1.5 **:[[cmdk-group-heading]]:px-2 **:[[cmdk-group-heading]]:pb-1 **:[[cmdk-group-heading]]:pt-2 **:[[cmdk-group-heading]]:text-xs **:[[cmdk-group-heading]]:font-normal **:[[cmdk-group-heading]]:text-muted-foreground";
 
 type Reasoning = {
@@ -74,10 +76,21 @@ export function AgentModelPicker({
     if (nextOpen) setHighlighted(value);
   }
 
-  function selectModel(model: AgentModelOption) {
-    onValueChange(model.key);
-    setOpen(false);
+  function reasoningFor(model: AgentModelOption) {
+    return selectAgentReasoningEffort(model, reasoning?.value);
   }
+
+  function chooseModel(model: AgentModelOption, effort = reasoningFor(model)) {
+    if (model.key !== value) onValueChange(model.key);
+    if (!reasoning || model.reasoningEfforts.length === 0) {
+      setOpen(false);
+      return;
+    }
+    if (effort) reasoning.onValueChange(effort);
+    if (model.reasoningEfforts.length === 1) setOpen(false);
+  }
+
+  const rowHover = useRowHoverIntent(setHighlighted);
 
   function jumpTo(section: AgentProvider | "favorites") {
     const first = section === "favorites"
@@ -133,11 +146,11 @@ export function AgentModelPicker({
             ))}
           </div>
 
-          <Command value={highlighted} onValueChange={setHighlighted} className="min-w-0 flex-1 rounded-none bg-transparent">
+          <Command value={highlighted} onValueChange={setHighlighted} disablePointerSelection className="min-w-0 flex-1 rounded-none bg-transparent">
             <div className="border-b border-border/70 p-1.5">
               <CommandInput placeholder="Search models" className="h-8 text-sm" />
             </div>
-            <CommandList ref={listRef} className="minimal-scrollbar max-h-none min-h-0 flex-1 px-1.5 pb-1.5">
+            <CommandList ref={listRef} {...rowHover} className="minimal-scrollbar max-h-none min-h-0 flex-1 px-1.5 pb-1.5">
               <CommandEmpty className="px-4 py-10 text-center text-sm text-muted-foreground">No matching models</CommandEmpty>
               {favoriteModels.length > 0 ? (
                 <CommandGroup
@@ -152,7 +165,7 @@ export function AgentModelPicker({
                       itemValue={`${FAVORITE_PREFIX}${model.key}`}
                       selected={model.key === value}
                       favorite
-                      onSelect={selectModel}
+                      onSelect={chooseModel}
                     />
                   ))}
                 </CommandGroup>
@@ -171,7 +184,7 @@ export function AgentModelPicker({
                       itemValue={model.key}
                       selected={model.key === value}
                       favorite={favoriteKeySet.has(model.key)}
-                      onSelect={selectModel}
+                      onSelect={chooseModel}
                     />
                   ))}
                 </CommandGroup>
@@ -185,13 +198,44 @@ export function AgentModelPicker({
             model={activeModel}
             selected={activeModel.key === value}
             favorite={favoriteKeySet.has(activeModel.key)}
-            reasoning={activeModel.key === value ? reasoning : undefined}
+            reasoning={reasoning && activeModel.reasoningEfforts.length > 0 ? {
+              efforts: activeModel.reasoningEfforts,
+              value: reasoningFor(activeModel),
+              onValueChange: (effort) => chooseModel(activeModel, effort),
+            } : undefined}
             onToggleFavorite={() => toggleFavorite(activeModel.key, !favoriteKeySet.has(activeModel.key))}
           />
         ) : null}
       </PopoverContent>
     </Popover>
   );
+}
+
+function useRowHoverIntent(highlight: (itemValue: string) => void) {
+  const lastPoint = useRef<{ x: number; y: number }>(undefined);
+  const timer = useRef<ReturnType<typeof setTimeout>>(undefined);
+  useEffect(() => () => clearTimeout(timer.current), []);
+
+  function onPointerMove(event: PointerEvent<HTMLElement>) {
+    const itemValue = event.pointerType === "mouse"
+      ? (event.target as Element).closest("[cmdk-item]")?.getAttribute("data-value")
+      : undefined;
+    if (!itemValue) return;
+    const last = lastPoint.current;
+    lastPoint.current = { x: event.clientX, y: event.clientY };
+    clearTimeout(timer.current);
+    const dx = last ? event.clientX - last.x : 0;
+    const dy = last ? event.clientY - last.y : 0;
+    if (dx > 0 && dx >= Math.abs(dy)) timer.current = setTimeout(() => highlight(itemValue), AIM_DELAY_MS);
+    else highlight(itemValue);
+  }
+
+  function cancel() {
+    clearTimeout(timer.current);
+    lastPoint.current = undefined;
+  }
+
+  return { onPointerMove, onPointerLeave: cancel };
 }
 
 function RailButton({ label, active, onClick, children }: { label: string; active: boolean; onClick: () => void; children: React.ReactNode }) {
