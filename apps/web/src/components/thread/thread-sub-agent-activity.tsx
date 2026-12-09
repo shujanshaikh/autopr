@@ -1,5 +1,6 @@
 import { cn } from "@autopr/ui/lib/utils";
-import { getToolName, isToolUIPart, type UIMessage } from "ai";
+import { getToolName, isToolUIPart } from "@autopr/shared/ui-message-parts";
+import type { UIMessage } from "ai";
 import {
   Check,
   ChevronDown,

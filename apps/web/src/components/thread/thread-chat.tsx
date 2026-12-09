@@ -1,4 +1,3 @@
-import { useChat } from "@ai-sdk/react";
 import { api } from "@autopr/backend/convex/_generated/api";
 import type { Doc } from "@autopr/backend/convex/_generated/dataModel";
 import type { GithubPullRequestSummary } from "@autopr/backend/convex/lib/gitStatus";
@@ -64,6 +63,7 @@ import {
   useTaskRunResume,
   useThreadChatTransport,
 } from "#/components/thread/use-thread-chat-run";
+import { useDeferredChat } from "#/components/thread/use-deferred-chat";
 import {
   useMergePersistedMessages,
   useThreadTitleGeneration,
@@ -947,11 +947,11 @@ function ThreadChatRuntime({
     run,
   });
 
-  const chat = useChat<UIMessage>({
+  const chat = useDeferredChat<UIMessage>({
     id: threadId,
     messages: initialMessages,
     transport,
-    experimental_throttle: 50,
+    throttle: 50,
     onError: (chatError) => {
       if (!isExpectedStreamAbort(chatError)) {
         console.error("Agent chat stream failed", chatError);

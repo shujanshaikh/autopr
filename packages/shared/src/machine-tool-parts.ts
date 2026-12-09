@@ -1,10 +1,11 @@
 import { createTwoFilesPatch } from "diff";
-import { getToolName, isToolUIPart, type DynamicToolUIPart, type ToolUIPart, type UIMessage } from "ai";
+import type { DynamicToolUIPart, ToolUIPart, UIMessage } from "ai";
 import { Option, Predicate, Schema } from "effect";
 
 import type { AgentToolName } from "./agent-contract";
 import { createdFileContent, patchHunks } from "./patch";
 import { toolKind, type ToolDiffPayload } from "./tool-parts";
+import { getToolName, isToolUIPart } from "./ui-message-parts";
 
 type Part = UIMessage["parts"][number];
 type ToolPart = ToolUIPart | DynamicToolUIPart;

@@ -1,6 +1,7 @@
 import { hasFinalToolState } from "@autopr/shared/assistant-parts";
 import type { Doc } from "@autopr/backend/convex/_generated/dataModel";
-import { isToolUIPart, type UIMessage } from "ai";
+import { isToolUIPart } from "@autopr/shared/ui-message-parts";
+import type { UIMessage } from "ai";
 
 export type StoredMessageRow = Pick<
   Doc<"messages">,
