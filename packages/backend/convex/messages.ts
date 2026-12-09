@@ -1,7 +1,7 @@
 import { pilotMessageOf } from "@autopr/shared/pilot";
 import { activeRun, isThreadBusy } from "@autopr/shared/thread-run";
 import { isThreadSettled } from "@autopr/shared/thread-settled";
-import type { AssistantBlobRequest } from "@autopr/shared/assistant-blob";
+import { assistantPieces, type AssistantPieceRequest, type AssistantSaveResult } from "@autopr/shared/assistant-pieces";
 import { firstUserMessageForTitle } from "@autopr/shared/thread-title";
 import { v } from "convex/values";
 import { isToolUIPart, type UIMessage } from "ai";
@@ -18,6 +18,14 @@ import {
   sha256Hex,
 } from "./lib/agentPersistence";
 import { recordAgentRunMetrics } from "./lib/agentMetrics";
+import {
+  assistantPieceObjectKey,
+  assistantPieceObjectKeys,
+  assistantPieceSha256,
+  extendablePieces,
+  planAssistantSave,
+  samePieces,
+} from "./lib/assistantPieces";
 import { crewMemberActive, crewOf, MAX_CREW_THREADS, pilotPaused } from "./lib/pilot";
 import { machineThread, messageRoleValidator } from "./lib/agentRun";
 import { findOwnedProject, findOwnedThread, requireOwnedProject, requireOwnedThread } from "./lib/auth";
@@ -40,43 +48,22 @@ import { runDefaultAction } from "./lib/runtime";
 
 const ASSISTANT_PARTS_CONTENT_TYPE = "application/json; charset=utf-8";
 const ASSISTANT_PARTS_URL_EXPIRES_IN_SECONDS = 60;
-const ASSISTANT_PARTS_INLINE_MAX_BYTES = 32 * 1024;
 
 type MessageDoc = Doc<"messages">;
 type HydratedMessageDoc = MessageDoc & {
   parts: UIMessage["parts"];
 };
 
-const assistantBlobRequestValidator = v.object({
+const assistantPieceRequestValidator = v.object({
   messageId: v.string(),
-  partsR2Key: v.string(),
-  partsBlobSizeBytes: v.optional(v.number()),
-  partsBlobSha256: v.optional(v.string()),
+  piece: v.string(),
 });
-
-function assistantPartsObjectKey(authorId: string, threadId: string, messageId: string, sha256: string) {
-  return [
-    "assistant-message-parts",
-    safeObjectKeySegment(authorId),
-    safeObjectKeySegment(threadId),
-    safeObjectKeySegment(messageId),
-    `${sha256}.json`,
-  ].join("/");
-}
-
-function encodeAssistantParts(parts: UIMessage["parts"]) {
-  const bytes = new TextEncoder().encode(JSON.stringify(parts));
-  return {
-    bytes,
-    sizeBytes: bytes.byteLength,
-  };
-}
 
 const decodeAssistantParts = Schema.decodeUnknownEffect(Schema.fromJsonString(Schema.Array(Schema.Unknown)));
 
 class AssistantPartsBlobError extends Schema.TaggedError<AssistantPartsBlobError>()("AssistantPartsBlobError", {
   key: Schema.String,
-  problem: Schema.Literals(["not_found", "size_mismatch", "hash_mismatch"]),
+  problem: Schema.Literals(["not_found", "hash_mismatch"]),
   status: Schema.optional(Schema.Number),
 }) {
   override get message() {
@@ -92,13 +79,7 @@ function assistantPartsUnavailable(): UIMessage["parts"] {
 }
 
 function fallbackAssistantParts(message: MessageDoc): UIMessage["parts"] {
-  return message.parts.length > 0
-    ? message.parts as UIMessage["parts"]
-    : assistantPartsUnavailable();
-}
-
-function shouldStoreAssistantPartsInline(sizeBytes: number) {
-  return sizeBytes <= ASSISTANT_PARTS_INLINE_MAX_BYTES;
+  return [...assistantPartsUnavailable(), ...message.parts as UIMessage["parts"]];
 }
 
 const requireMessageAccess = Effect.fnUntraced(function* (threadId: string, authorId: string) {
@@ -260,70 +241,52 @@ export const listByThreadForHydrationInternal = internalQuery({
   })),
 });
 
-export const listAssistantBlobMessagesForHydrationInternal = internalQuery({
+export const listAssistantPieceMessagesForHydrationInternal = internalQuery({
   args: {
     authorId: v.string(),
     threadId: v.string(),
-    blobs: v.array(assistantBlobRequestValidator),
+    messageIds: v.array(v.string()),
   },
   handler: (ctx, args) => runQueryHandler(ctx, Effect.gen(function* () {
     if (!(yield* findMessageAccess(args.threadId, args.authorId))) {
       return null;
     }
 
-    const requestedByMessageId = new Map(args.blobs.map((blob: AssistantBlobRequest) => [blob.messageId, blob]));
+    const requested = new Set(args.messageIds);
     const messages = yield* dbRead((db) => db
       .query("messages")
       .withIndex("by_thread", (q) => q.eq("threadId", args.threadId))
       .collect());
 
-    return messages.filter((message) => {
-      const requested = requestedByMessageId.get(message.messageId);
-
-      return (
-        requested !== undefined &&
-        message.role === "assistant" &&
-        message.authorId === args.authorId &&
-        message.partsR2Key === requested.partsR2Key &&
-        message.partsBlobSizeBytes === requested.partsBlobSizeBytes &&
-        message.partsBlobSha256 === requested.partsBlobSha256
-      );
-    });
+    return messages.filter((message) =>
+      requested.has(message.messageId) && message.role === "assistant" && message.authorId === args.authorId);
   })),
 });
 
-const readAssistantPartsBlob = Effect.fnUntraced(function* (blob: {
-  key: string;
-  expectedSizeBytes?: number;
-  expectedSha256?: string;
-}) {
-  const url = yield* R2Storage.use((storage) => storage.url(blob.key, ASSISTANT_PARTS_URL_EXPIRES_IN_SECONDS));
+const readAssistantPiece = Effect.fnUntraced(function* (message: MessageDoc, piece: string) {
+  const key = assistantPieceObjectKey(message, piece);
+  const expectedSha256 = assistantPieceSha256(message, piece);
+  const url = yield* R2Storage.use((storage) => storage.url(key, ASSISTANT_PARTS_URL_EXPIRES_IN_SECONDS));
   const response = yield* HttpClient.get(url);
   if (response.status < 200 || response.status >= 300) {
-    return yield* new AssistantPartsBlobError({ key: blob.key, problem: "not_found", status: response.status });
+    return yield* new AssistantPartsBlobError({ key, problem: "not_found", status: response.status });
   }
 
   const bytes = new Uint8Array(yield* response.arrayBuffer);
-  if (blob.expectedSizeBytes !== undefined && bytes.byteLength !== blob.expectedSizeBytes) {
-    return yield* new AssistantPartsBlobError({ key: blob.key, problem: "size_mismatch" });
-  }
-  if (blob.expectedSha256 && (yield* sha256Hex(bytes)) !== blob.expectedSha256) {
-    return yield* new AssistantPartsBlobError({ key: blob.key, problem: "hash_mismatch" });
+  if (expectedSha256 && (yield* sha256Hex(bytes)) !== expectedSha256) {
+    return yield* new AssistantPartsBlobError({ key, problem: "hash_mismatch" });
   }
 
   return (yield* decodeAssistantParts(new TextDecoder().decode(bytes))) as UIMessage["parts"];
 });
 
 const readAssistantPartsWithStatus = (message: MessageDoc) => {
-  if (message.role !== "assistant" || !message.partsR2Key) {
+  const pieces = assistantPieces(message);
+  if (pieces.length === 0) {
     return Effect.succeed({ parts: message.parts as UIMessage["parts"], unavailable: false });
   }
-  return readAssistantPartsBlob({
-    key: message.partsR2Key,
-    expectedSizeBytes: message.partsBlobSizeBytes,
-    expectedSha256: message.partsBlobSha256,
-  }).pipe(
-    Effect.map((parts) => ({ parts, unavailable: false })),
+  return Effect.forEach(pieces, (piece) => readAssistantPiece(message, piece), { concurrency: "unbounded" }).pipe(
+    Effect.map((loaded) => ({ parts: [...loaded.flat(), ...message.parts as UIMessage["parts"]], unavailable: false })),
     Effect.catch((error) =>
       Effect.logWarning("Failed to hydrate assistant message parts").pipe(
         Effect.annotateLogs({ messageId: message.messageId, error: error.message }),
@@ -443,32 +406,41 @@ export const listThreadFromAgent = action({
 export const hydrateAssistantParts = action({
   args: {
     threadId: v.string(),
-    blobs: v.array(assistantBlobRequestValidator),
+    pieces: v.array(assistantPieceRequestValidator),
   },
-  handler: (ctx, args): Promise<Array<AssistantBlobRequest & { parts: UIMessage["parts"]; unavailable?: boolean }>> =>
+  handler: (ctx, args): Promise<Array<AssistantPieceRequest & { parts: UIMessage["parts"]; unavailable?: boolean }>> =>
     runDefaultAction(ctx, Effect.gen(function* () {
       const identity = yield* currentIdentity;
-      if (!identity || args.blobs.length === 0) return [];
+      if (!identity || args.pieces.length === 0) return [];
 
       const messages: MessageDoc[] | null = yield* runQuery(
-        internal.messages.listAssistantBlobMessagesForHydrationInternal,
-        { authorId: identity.subject, threadId: args.threadId, blobs: args.blobs },
+        internal.messages.listAssistantPieceMessagesForHydrationInternal,
+        {
+          authorId: identity.subject,
+          threadId: args.threadId,
+          messageIds: Array.from(new Set(args.pieces.map((request) => request.messageId))),
+        },
       );
       if (!messages) return [];
 
       const messagesById = new Map(messages.map((message) => [message.messageId, message]));
-      return yield* Effect.forEach(args.blobs, Effect.fnUntraced(function* (blob) {
-        const message = messagesById.get(blob.messageId);
-        if (!message) return { ...blob, parts: assistantPartsUnavailable(), unavailable: true };
+      return yield* Effect.forEach(args.pieces, Effect.fnUntraced(function* (request) {
+        const message = messagesById.get(request.messageId);
+        if (!message || !assistantPieces(message).includes(request.piece)) {
+          return { ...request, parts: assistantPartsUnavailable(), unavailable: true };
+        }
 
-        const { parts, unavailable } = yield* readAssistantPartsWithStatus(message);
+        const loaded = yield* readAssistantPiece(message, request.piece).pipe(
+          Effect.map((parts) => ({ parts, unavailable: false })),
+          Effect.catch((error) => Effect.logWarning("Failed to hydrate an assistant message piece").pipe(
+            Effect.annotateLogs({ messageId: request.messageId, error: error.message }),
+            Effect.as({ parts: assistantPartsUnavailable(), unavailable: true }),
+          )),
+        );
         return {
-          messageId: message.messageId,
-          partsR2Key: message.partsR2Key ?? blob.partsR2Key,
-          partsBlobSizeBytes: message.partsBlobSizeBytes,
-          partsBlobSha256: message.partsBlobSha256,
-          parts: yield* refreshR2FilePartUrlsFromAction(identity.subject, parts),
-          unavailable,
+          ...request,
+          parts: yield* refreshR2FilePartUrlsFromAction(identity.subject, loaded.parts),
+          unavailable: loaded.unavailable,
         };
       }), { concurrency: "unbounded" });
     })),
@@ -633,6 +605,7 @@ export const getAssistantAgentPatchTargetInternal = internalQuery({
 
     return {
       authorId: assistant.authorId,
+      pieces: extendablePieces(assistant) ?? null,
     };
   })),
 });
@@ -642,11 +615,10 @@ export const patchAssistantInternal = internalMutation({
     authorId: v.string(),
     threadId: v.string(),
     assistantMessageId: v.string(),
+    base: v.array(v.string()),
+    piece: v.optional(v.string()),
+    openPiece: v.optional(v.string()),
     parts: v.array(v.any()),
-    partsR2Key: v.optional(v.string()),
-    partsBlobContentType: v.optional(v.string()),
-    partsBlobSizeBytes: v.optional(v.number()),
-    partsBlobSha256: v.optional(v.string()),
     agentPersistenceTokenHash: v.optional(v.string()),
     metadata: v.optional(v.any()),
     metrics: v.optional(v.array(agentRunMetricValidator)),
@@ -672,15 +644,25 @@ export const patchAssistantInternal = internalMutation({
     ) {
       return yield* new ClientError({ code: "NOT_FOUND" });
     }
+    if (args.base.length > 0 && !samePieces(extendablePieces(assistant), args.base)) {
+      return { status: "conflict" as const };
+    }
 
-    const previousPartsR2Key = assistant.partsR2Key;
+    const pieces = args.piece ? [...args.base, args.piece] : args.base;
+    const stored = {
+      partsPieces: pieces.length > 0 ? pieces : undefined,
+      partsOpenPiece: args.openPiece,
+      partsR2Key: undefined,
+    };
+    const kept = new Set(assistantPieceObjectKeys({ ...assistant, ...stored }));
+    const removedKeys = assistantPieceObjectKeys(assistant).filter((key) => !kept.has(key));
     const now = yield* Clock.currentTimeMillis;
     yield* dbWrite((db) => db.patch(assistant._id, {
+      ...stored,
       parts: args.parts,
-      partsR2Key: args.partsR2Key,
-      partsBlobContentType: args.partsBlobContentType,
-      partsBlobSizeBytes: args.partsBlobSizeBytes,
-      partsBlobSha256: args.partsBlobSha256,
+      partsBlobContentType: undefined,
+      partsBlobSizeBytes: undefined,
+      partsBlobSha256: undefined,
       metadata: args.metadata,
       updatedAt: now,
     }));
@@ -692,67 +674,78 @@ export const patchAssistantInternal = internalMutation({
       yield* recordAgentRunMetrics(thread, args.assistantMessageId, args.metrics);
     }
 
-    return { previousPartsR2Key };
+    return {
+      status: "saved" as const,
+      pieces,
+      removedKeys,
+    };
   })),
 });
 
 type PatchAssistantPartsArgs = {
   threadId: string;
   assistantMessageId: string;
+  pieces: string[];
   parts: unknown[];
   metadata?: unknown;
   metrics?: AgentRunMetric[];
   agentPersistenceTokenHash?: string;
 };
 
+type PatchAssistantResult =
+  | { status: "saved"; pieces: string[]; removedKeys: string[] }
+  | { status: "conflict" };
+
 const deleteAssistantPartsBlobBestEffort = (key: string) =>
   R2Storage.use((storage) => storage.delete(key)).pipe(
     Effect.catch((error) => Effect.logWarning("Failed to delete assistant message parts blob", error)),
   );
 
+const storeAssistantPiece = Effect.fnUntraced(function* (owner: { authorId: string; threadId: string; messageId: string }, bytes: Uint8Array) {
+  const piece = yield* sha256Hex(bytes);
+  const key = assistantPieceObjectKey({ ...owner, role: "assistant" }, piece);
+  const fresh = yield* R2Storage.use((storage) => storage.store(key, bytes, {
+    type: ASSISTANT_PARTS_CONTENT_TYPE,
+    disposition: `attachment; filename="${safeObjectKeySegment(owner.messageId)}.json"`,
+    cacheControl: "private, max-age=31536000, immutable",
+  })).pipe(Effect.as(true), Effect.catchTag("R2ObjectExists", () => Effect.succeed(false)));
+  return { piece, key, fresh };
+});
+
 const persistAssistantParts = Effect.fn("persistAssistantParts")(function* (
   authorId: string,
   args: PatchAssistantPartsArgs,
-): Effect.fn.Return<null, R2Error | ConvexFailure, R2Storage | ActionContext> {
-  const parts = args.parts as UIMessage["parts"];
-  const encoded = encodeAssistantParts(parts);
-  const sha256 = yield* sha256Hex(encoded.bytes);
-  const shouldStoreInline = shouldStoreAssistantPartsInline(encoded.sizeBytes);
-  const partsR2Key = shouldStoreInline
-    ? undefined
-    : assistantPartsObjectKey(authorId, args.threadId, args.assistantMessageId, sha256);
-
-  const storedNewBlobKey = partsR2Key
-    ? yield* R2Storage.use((storage) => storage.store(partsR2Key, encoded.bytes, {
-        type: ASSISTANT_PARTS_CONTENT_TYPE,
-        disposition: `attachment; filename="${safeObjectKeySegment(args.assistantMessageId)}.json"`,
-        cacheControl: "private, max-age=31536000, immutable",
-      })).pipe(Effect.as(partsR2Key), Effect.catchTag("R2ObjectExists", () => Effect.void))
-    : undefined;
-
-  const storedParts = {
+): Effect.fn.Return<AssistantSaveResult, R2Error | ConvexFailure, R2Storage | ActionContext> {
+  const owner = { authorId, threadId: args.threadId, messageId: args.assistantMessageId };
+  const plan = planAssistantSave(args.parts as UIMessage["parts"], args.pieces.length > 0);
+  const stored = yield* Effect.all({
+    piece: plan.piece ? storeAssistantPiece(owner, plan.piece) : Effect.succeed(undefined),
+    open: plan.open ? storeAssistantPiece(owner, plan.open) : Effect.succeed(undefined),
+  }, { concurrency: "unbounded" });
+  const discardFresh = Effect.forEach(
+    [stored.piece, stored.open].flatMap((object) => object?.fresh ? [object.key] : []),
+    deleteAssistantPartsBlobBestEffort,
+    { discard: true },
+  );
+  const result: PatchAssistantResult = yield* runMutation(internal.messages.patchAssistantInternal, {
+    authorId,
     threadId: args.threadId,
     assistantMessageId: args.assistantMessageId,
-    parts: shouldStoreInline ? parts : [],
-    partsR2Key,
-    partsBlobContentType: partsR2Key ? ASSISTANT_PARTS_CONTENT_TYPE : undefined,
-    partsBlobSizeBytes: partsR2Key ? encoded.sizeBytes : undefined,
-    partsBlobSha256: partsR2Key ? sha256 : undefined,
+    base: args.pieces,
+    piece: stored.piece?.piece,
+    openPiece: stored.open?.piece,
+    parts: plan.inline,
     metadata: args.metadata,
-  };
-  const result: { previousPartsR2Key?: string } = yield* runMutation(internal.messages.patchAssistantInternal, {
-    ...storedParts,
-    authorId,
     agentPersistenceTokenHash: args.agentPersistenceTokenHash,
     metrics: args.metrics,
-  }).pipe(
-    Effect.tapError(() => storedNewBlobKey ? deleteAssistantPartsBlobBestEffort(storedNewBlobKey) : Effect.void),
-  );
+  }).pipe(Effect.tapError(() => discardFresh));
 
-  if (result.previousPartsR2Key && result.previousPartsR2Key !== partsR2Key) {
-    yield* deleteAssistantPartsBlobBestEffort(result.previousPartsR2Key);
+  if (result.status === "conflict") {
+    yield* discardFresh;
+    return result;
   }
-  return null;
+  yield* Effect.forEach(result.removedKeys, deleteAssistantPartsBlobBestEffort, { discard: true, concurrency: "unbounded" });
+  return { status: "saved", pieces: result.pieces, flushed: plan.flushed };
 });
 
 export const patchAssistantFromAgent = action({
@@ -760,17 +753,21 @@ export const patchAssistantFromAgent = action({
     threadId: v.string(),
     assistantMessageId: v.string(),
     persistenceToken: v.string(),
+    pieces: v.array(v.string()),
     parts: v.array(v.any()),
     metadata: v.optional(v.any()),
     metrics: v.optional(v.array(agentRunMetricValidator)),
   },
-  handler: (ctx, args): Promise<null> => runDefaultAction(ctx, Effect.gen(function* () {
+  handler: (ctx, args): Promise<AssistantSaveResult> => runDefaultAction(ctx, Effect.gen(function* () {
     const tokenHash = yield* hashAgentPersistenceToken(args.persistenceToken);
-    const target: { authorId: string } = yield* runQuery(internal.messages.getAssistantAgentPatchTargetInternal, {
+    const target: { authorId: string; pieces: string[] | null } = yield* runQuery(internal.messages.getAssistantAgentPatchTargetInternal, {
       threadId: args.threadId,
       assistantMessageId: args.assistantMessageId,
       tokenHash,
     });
+    if (args.pieces.length > 0 && !samePieces(target.pieces ?? undefined, args.pieces)) {
+      return { status: "conflict" as const };
+    }
     return yield* persistAssistantParts(target.authorId, { ...args, agentPersistenceTokenHash: tokenHash });
   })),
 });

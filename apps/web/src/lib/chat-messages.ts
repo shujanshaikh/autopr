@@ -4,7 +4,7 @@ import { isToolUIPart, type UIMessage } from "ai";
 
 export type StoredMessageRow = Pick<
   Doc<"messages">,
-  "messageId" | "role" | "partsR2Key" | "partsBlobContentType" | "partsBlobSizeBytes" | "partsBlobSha256" | "metadata" | "updatedAt"
+  "messageId" | "role" | "partsPieces" | "partsOpenPiece" | "partsR2Key" | "partsBlobSha256" | "metadata" | "updatedAt"
 > & { parts: UIMessage["parts"] };
 
 export function toUIMessage(row: StoredMessageRow): UIMessage {

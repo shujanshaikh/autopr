@@ -51,6 +51,7 @@ import {
 } from "#/lib/trigger-agent-contract";
 import { AgentConvex, type AgentConvexError, PersistenceGrantInvalid, withAgentBoat } from "#/trigger/convex";
 import { WorkerRuntime } from "#/trigger/runtime";
+import { replySaves } from "#/trigger/reply-saves";
 import { AgentStreamError, AgentUIStream } from "#/trigger/streams";
 
 export class AgentTurnFailed extends Schema.TaggedError<AgentTurnFailed>()("AgentTurnFailed", {
@@ -418,8 +419,10 @@ const runTurn = Effect.fn("runAgentTurn")(function* (options: AgentTaskOptions, 
     stopAt,
   });
   const interim = () => ({ usage: tokenTotals(prepared, turn.usage), helpers: prepared.helpers, run: { startedAt: options.startedAt } });
+  const saveReply = replySaves();
   const save = (parts: UIMessage["parts"], metadata: unknown, extra: { metrics?: ReturnType<typeof turnRunMetrics> } = {}) =>
-    convex.action(api.messages.patchAssistantFromAgent, { ...grantArgs(options), parts, metadata, ...extra }).pipe(Effect.uninterruptible);
+    saveReply(parts, (slice) => convex.action(api.messages.patchAssistantFromAgent, { ...grantArgs(options), ...slice, metadata, ...extra }))
+      .pipe(Effect.uninterruptible);
 
   let saved: string | undefined;
   const saveProgress = Effect.suspend(() => {

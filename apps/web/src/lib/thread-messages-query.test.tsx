@@ -15,10 +15,9 @@ vi.mock("convex/react", () => ({
 
 const { useThreadMessages } = await import("./thread-messages-query");
 
-const blob = { partsR2Key: "r2/a", partsBlobSizeBytes: 10, partsBlobSha256: "abc" };
 const rows = [
   { messageId: "u1", role: "user", parts: [{ type: "text", text: "hi" }], updatedAt: 1 },
-  { messageId: "a1", role: "assistant", parts: [], ...blob, updatedAt: 2 },
+  { messageId: "a1", role: "assistant", parts: [], partsPieces: ["abc"], updatedAt: 2 },
 ];
 const assistantParts = [{ type: "text", text: "hello from storage" }];
 
@@ -30,7 +29,7 @@ afterEach(() => {
 describe("useThreadMessages", () => {
   it("shows a revisited thread's messages before its query returns", async () => {
     mocks.rows = rows;
-    mocks.hydrate.mockResolvedValueOnce([{ messageId: "a1", ...blob, parts: assistantParts }]);
+    mocks.hydrate.mockResolvedValueOnce([{ messageId: "a1", piece: "abc", parts: assistantParts }]);
     const first = renderHook(() => useThreadMessages("t1", true, true));
     await waitFor(() => expect(first.result.current.initialMessages?.[1]?.parts).toEqual(assistantParts));
     first.unmount();
@@ -52,9 +51,9 @@ describe("useThreadMessages", () => {
 
   it("retries a stored reply that failed to load instead of caching the failure", async () => {
     const failedRows = rows.map((row) => row.role === "assistant"
-      ? { ...row, messageId: "a7", partsR2Key: "r2/g", partsBlobSha256: "g" }
+      ? { ...row, messageId: "a7", partsPieces: ["g"] }
       : { ...row, messageId: "u7" });
-    const blobG = { messageId: "a7", partsR2Key: "r2/g", partsBlobSizeBytes: 10, partsBlobSha256: "g" };
+    const blobG = { messageId: "a7", piece: "g" };
     const unavailable = [{ type: "text", text: "Assistant response content is unavailable" }];
     mocks.rows = failedRows;
     mocks.hydrate.mockResolvedValueOnce([{ ...blobG, parts: unavailable, unavailable: true }]);
@@ -70,6 +69,31 @@ describe("useThreadMessages", () => {
     const retry = renderHook(() => useThreadMessages("t7", true, true));
     await waitFor(() => expect(retry.result.current.initialMessages?.[1]?.parts).toEqual(assistantParts));
     expect(mocks.hydrate).toHaveBeenCalledTimes(2);
+  });
+
+  it("loads only the new piece when a running reply saves again, and keeps its inline tail", async () => {
+    const reply = (pieces: string[], tail: string) =>
+      [rows[0], { ...rows[1], messageId: "a9", partsPieces: pieces, parts: [{ type: "text", text: tail }] }];
+    mocks.rows = reply(["p1"], "tail 1");
+    mocks.hydrate.mockResolvedValueOnce([{ messageId: "a9", piece: "p1", parts: [{ type: "text", text: "one" }] }]);
+    const view = renderHook(() => useThreadMessages("t9", true, true));
+    await waitFor(() => expect(view.result.current.initialMessages?.[1]?.parts).toEqual([
+      { type: "text", text: "one" },
+      { type: "text", text: "tail 1" },
+    ]));
+
+    mocks.rows = reply(["p1", "p2"], "tail 2");
+    mocks.hydrate.mockResolvedValueOnce([{ messageId: "a9", piece: "p2", parts: [{ type: "text", text: "two" }] }]);
+    view.rerender();
+    await waitFor(() => expect(view.result.current.initialMessages?.[1]?.parts).toEqual([
+      { type: "text", text: "one" },
+      { type: "text", text: "two" },
+      { type: "text", text: "tail 2" },
+    ]));
+    expect(mocks.hydrate.mock.calls.map((call) => (call as unknown[])[0])).toEqual([
+      { threadId: "t9", pieces: [{ messageId: "a9", piece: "p1" }] },
+      { threadId: "t9", pieces: [{ messageId: "a9", piece: "p2" }] },
+    ]);
   });
 
   it("does not cache a thread with uploaded files whose links expire", async () => {

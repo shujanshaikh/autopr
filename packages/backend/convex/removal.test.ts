@@ -17,6 +17,7 @@ function seededContext() {
         parts: [{ type: "text", text: "Fix it" }, { type: "file", providerMetadata: { autopr: { r2Key: "image-1" } } }],
       },
       { ...owner, threadId: "thread-1", messageId: "assistant-1", role: "assistant", parts: [], partsR2Key: "parts-1" },
+      { ...owner, threadId: "thread-1", messageId: "assistant-2", role: "assistant", parts: [], partsPieces: ["p1"], partsOpenPiece: "p2" },
       { ...owner, threadId: "thread-2", messageId: "user-2", role: "user", parts: [] },
     ],
     uploadedImages: [{ authorId: "author-1", key: "image-1" }, { authorId: "author-1", key: "image-unrelated" }],
@@ -42,7 +43,12 @@ describe("removing a thread", () => {
     expect(rows("gitOperations").map((operation) => operation.operationId)).toEqual(["operation-2"]);
     expect(rows("recordingArtifacts")).toEqual([]);
     expect(rows("uploadedImages").map((image) => image.key)).toEqual(["image-1", "image-unrelated"]);
-    expect(deletedObjects()).toEqual(["parts-1", "video-1"]);
+    expect(deletedObjects()).toEqual([
+      "assistant-message-parts/author-1/thread-1/assistant-2/p1.json",
+      "assistant-message-parts/author-1/thread-1/assistant-2/p2.json",
+      "parts-1",
+      "video-1",
+    ]);
   });
 
   it("refuses another author's thread", async () => {
@@ -63,7 +69,12 @@ describe("removing a project", () => {
       expect(rows(table)).toEqual([]);
     }
     expect(rows("uploadedImages").map((image) => image.key)).toEqual(["image-1", "image-unrelated"]);
-    expect(deletedObjects()).toEqual(["parts-1", "video-1"]);
+    expect(deletedObjects()).toEqual([
+      "assistant-message-parts/author-1/thread-1/assistant-2/p1.json",
+      "assistant-message-parts/author-1/thread-1/assistant-2/p2.json",
+      "parts-1",
+      "video-1",
+    ]);
   });
 });
 

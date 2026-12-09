@@ -212,6 +212,8 @@ export default defineSchema({
     messageId: v.string(),
     role: messageRoleValidator,
     parts: v.array(v.any()),
+    partsPieces: v.optional(v.array(v.string())),
+    partsOpenPiece: v.optional(v.string()),
     partsR2Key: v.optional(v.string()),
     partsBlobContentType: v.optional(v.string()),
     partsBlobSizeBytes: v.optional(v.number()),

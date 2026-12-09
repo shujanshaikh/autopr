@@ -5,7 +5,7 @@
   "type": "module",
   "exports": {
     "./agent-contract": "./src/agent-contract.ts",
-    "./assistant-blob": "./src/assistant-blob.ts",
+    "./assistant-pieces": "./src/assistant-pieces.ts",
     "./assistant-message-metadata": "./src/assistant-message-metadata.ts",
     "./assistant-parts": "./src/assistant-parts.ts",
     "./drive": "./src/drive.ts",
