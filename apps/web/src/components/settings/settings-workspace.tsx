@@ -10,9 +10,10 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@
 import { Switch } from "@autopr/ui/components/switch";
 import { cn } from "@autopr/ui/lib/utils";
 import { useAuth } from "@workos/authkit-tanstack-react-start/client";
-import { useQuery } from "convex/react";
+import { useAction, useMutation, useQuery } from "convex/react";
 import {
   ArrowLeft,
+  Box,
   HardDrive,
   FolderGit2,
   LogOut,
@@ -44,9 +45,10 @@ import { SettingsBilling } from "./settings-billing";
 import { SettingsDrive } from "./settings-drive";
 import { SettingsHarnessKeys } from "./settings-harness-keys";
 import { SettingsProjects } from "./settings-projects";
+import { SandboxAccountSettings } from "./settings-sandboxes";
 import { SettingsStats } from "./settings-stats";
 
-export type SettingsTab = "general" | "models" | "drive" | "projects" | "billing";
+export type SettingsTab = "general" | "models" | "sandboxes" | "drive" | "projects" | "billing";
 
 export const DEFAULT_SETTINGS_TAB: SettingsTab = "general";
 
@@ -75,6 +77,14 @@ const SETTINGS_TABS = [
     description: "Add the API keys the agent calls models with.",
     keywords: "claude gpt anthropic openai api key model provider",
     icon: OpenAILogo,
+  },
+  {
+    id: "sandboxes",
+    label: "Sandboxes",
+    group: "Agents",
+    description: "Choose which Boat account runs your sandboxes.",
+    keywords: "boat sandbox account api key connect bring your own",
+    icon: Box,
   },
   {
     id: "drive",
@@ -506,6 +516,7 @@ function SettingsPanel({ activeTab }: { activeTab: SettingsTab }) {
   if (activeTab === "general") return <GeneralSettings />;
   if (activeTab === "projects") return <ProjectSettings />;
   if (activeTab === "models") return <ModelSettings />;
+  if (activeTab === "sandboxes") return <SandboxSettings />;
   if (activeTab === "drive") return <SettingsDrive />;
   return <BillingSettings />;
 }
@@ -523,6 +534,36 @@ function ProjectSettings() {
 
 function ModelSettings() {
   return <SettingsHarnessKeys />;
+}
+
+function SandboxSettings() {
+  const boatStatus = useQuery(api.boatAccounts.status, {});
+  const setPreferServer = useMutation(api.boatAccounts.setPreferServer);
+  const disconnectBoat = useAction(api.boatAccounts.disconnect);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string>();
+
+  const run = async (change: () => Promise<unknown>, failure: string) => {
+    setBusy(true);
+    setError(undefined);
+    try {
+      await change();
+    } catch (err) {
+      setError(err instanceof Error ? err.message : failure);
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  return (
+    <SandboxAccountSettings
+      status={boatStatus}
+      busy={busy}
+      error={error}
+      onPreferServer={(preferServer) => void run(() => setPreferServer({ preferServer }), "Could not switch Boat accounts.")}
+      onDisconnect={() => void run(() => disconnectBoat({}), "Could not disconnect Boat.")}
+    />
+  );
 }
 
 function BillingSettings() {

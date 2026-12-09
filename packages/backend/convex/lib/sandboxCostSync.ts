@@ -6,10 +6,12 @@ import { Context, Effect, Layer, Option } from "effect";
 import { internal } from "../_generated/api";
 import type { Doc } from "../_generated/dataModel";
 import { type ActionContext, runMutation, runQuery } from "./action";
+import { asBoatOwner } from "./boatCredentials";
+import type { BoatOAuth } from "./boatOAuth";
 import type { ConvexFailure } from "./errors";
 
 export class SandboxCostSync extends Context.Service<SandboxCostSync, {
-  syncOne(sandboxId: string, finalize: boolean): Effect.Effect<boolean, ConvexFailure, ActionContext>;
+  syncOne(sandboxId: string, finalize: boolean): Effect.Effect<boolean, ConvexFailure, ActionContext | BoatOAuth>;
 }>()("@autopr/backend/SandboxCostSync") {
   static readonly layer: Layer.Layer<SandboxCostSync, never, Sandboxes> = Layer.effect(SandboxCostSync, Effect.gen(function* () {
     const sandboxes = yield* Sandboxes;
@@ -30,7 +32,7 @@ export class SandboxCostSync extends Context.Service<SandboxCostSync, {
           onNone: () => ({ sandboxId, finalize: true }),
         }));
         return true;
-      }).pipe(Effect.catchTag("SandboxError", (error) =>
+      }).pipe(asBoatOwner(row.authorId), Effect.catchTag("SandboxError", (error) =>
         runMutation(internal.sandboxCosts.recordSyncFailureInternal, {
           sandboxId,
           error: error.message || "Sandbox cost sync failed.",

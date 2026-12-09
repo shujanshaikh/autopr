@@ -38,12 +38,18 @@ vi.mock("#/lib/model-price-server", async (importOriginal) => {
     modelPrice: () => Effect.succeed({ input: 10, output: 50, cache_read: 1 }),
   };
 });
+const signInBoatTokens = vi.hoisted(() => [] as unknown[]);
 vi.mock("#/lib/sandbox-github-signin-server", async () => {
-  const { Effect } = await import("effect");
+  const { Effect, Option } = await import("effect");
+  const { BoatCredentials } = await import("@autopr/agent/sandbox");
   return {
     githubTurnContext: () => "GitHub: git and gh are signed in as @octocat for this turn.",
-    holdGithubLogin: () => Effect.succeed("octocat"),
-    signInSandboxToGithub: () => Effect.succeed("octocat"),
+    holdGithubLogin: ({ signIn }: { signIn: Effect.Effect<string> }) => signIn,
+    signInSandboxToGithub: () => Effect.gen(function* () {
+      const boat = yield* Effect.service(BoatCredentials);
+      signInBoatTokens.push(Option.isSome(boat) ? Option.getOrNull(yield* boat.value)?.accessToken : undefined);
+      return "octocat";
+    }),
     signOutSandboxFromGithub: () => Effect.void,
   };
 });
@@ -52,7 +58,7 @@ import { Sandboxes, type SandboxSession } from "@autopr/agent/sandbox";
 import { memorySession, promptText, scriptedModel } from "@autopr/agent/testing";
 
 import { fakeWorkOSLayer } from "#/lib/workos-vault-store.fake";
-import { AgentConvex, AgentConvexError, PersistenceGrantInvalid } from "#/trigger/convex";
+import { AgentConvex, AgentConvexError, PersistenceGrantInvalid, withAgentBoat } from "#/trigger/convex";
 import { AgentStreamError, AgentUIStream } from "#/trigger/streams";
 
 import { settleAgentRun, streamAgentTurn } from "./agent";
@@ -296,6 +302,19 @@ describe("streamAgentTurn", () => {
     })]);
     expect(services.convexCalls.at(-1)).toMatchObject({ name: "threads:markRunFinishedFromAgent", args: { outcome: "succeeded" } });
     expect(triggered).toEqual([]);
+  }));
+
+  it.live("signs the machine in to GitHub on the Boat account the thread's owner connected", () => Effect.gen(function* () {
+    signInBoatTokens.length = 0;
+    const session = yield* Effect.promise(machine);
+    scripted.model = scriptedModel({ text: "Done." });
+    const services = turnServices(session, earlier, {
+      "boatAccounts:accessTokenFromAgent": { accessToken: "boat_user", expiresAt: Date.now() + 3_600_000, preferServer: false },
+    });
+
+    yield* streamAgentTurn(payload(), "run-1").pipe(withAgentBoat(options), Effect.provide(services.layer));
+
+    expect(signInBoatTokens).toEqual(["boat_user"]);
   }));
 
   it.live("saves what the turn did and records the provider's error when the model call fails", () => Effect.gen(function* () {

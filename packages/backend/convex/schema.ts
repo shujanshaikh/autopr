@@ -112,6 +112,26 @@ export default defineSchema({
     .index("by_author_status", ["authorId", "status"])
     .index("by_next_sync", ["nextSyncAt"]),
 
+  boatAccounts: defineTable({
+    authorId: v.string(),
+    tokens: v.optional(v.object({
+      accessToken: v.string(),
+      refreshToken: v.string(),
+      expiresAt: v.number(),
+      scope: v.string(),
+    })),
+    login: v.optional(v.string()),
+    email: v.optional(v.string()),
+    refreshLease: v.optional(v.object({ id: v.string(), expiresAt: v.number() })),
+    preferServer: v.optional(v.boolean()),
+    updatedAt: v.number(),
+  }).index("by_author", ["authorId"]),
+
+  boatConnectCodes: defineTable({
+    codeHash: v.string(),
+    claimedAt: v.number(),
+  }).index("by_code_hash", ["codeHash"]).index("by_claimed_at", ["claimedAt"]),
+
   userSettings: defineTable({
     authorId: v.string(),
     favoriteModelKeys: v.optional(v.array(v.string())),

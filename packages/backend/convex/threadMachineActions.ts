@@ -8,13 +8,15 @@ import { internal } from "./_generated/api";
 import { internalAction } from "./_generated/server";
 import { type ActionContext, runMutation, runQuery } from "./lib/action";
 import type { ConvexFailure } from "./lib/errors";
+import { asBoatOwner } from "./lib/boatCredentials";
+import type { BoatOAuth } from "./lib/boatOAuth";
 import { runNodeAction } from "./lib/nodeRuntime";
 import { deleteSandbox } from "./lib/projectSandbox";
 import { isMissingSandbox, THREAD_MACHINE_IDLE_DELETE_MS } from "./lib/threadMachine";
 
 const IDLE_CLEANUP_BATCH = 50;
 
-export const cleanupIdleThreadMachines: Effect.Effect<null, ConvexFailure, ActionContext | Sandboxes> = Effect.gen(function* () {
+export const cleanupIdleThreadMachines: Effect.Effect<null, ConvexFailure, ActionContext | BoatOAuth | Sandboxes> = Effect.gen(function* () {
   const idleSince = (yield* Clock.currentTimeMillis) - THREAD_MACHINE_IDLE_DELETE_MS;
   const idle = yield* runQuery(internal.threads.listIdleThreadMachinesInternal, { idleSince, limit: IDLE_CLEANUP_BATCH });
   yield* Effect.forEach(idle, (machine) => Effect.gen(function* () {
@@ -46,7 +48,10 @@ export const cleanupIdleThreadMachines: Effect.Effect<null, ConvexFailure, Actio
       Effect.tapError(() => defer(idleSince - 1, attempt.attemptId)),
     );
     yield* runMutation(internal.threads.markThreadMachineDeletedInternal, attempt);
-  }).pipe(Effect.catch((error) => Effect.logWarning("Could not delete an idle thread machine", error))), {
+  }).pipe(
+    asBoatOwner(machine.sandboxId === null ? undefined : machine.authorId),
+    Effect.catch((error) => Effect.logWarning("Could not delete an idle thread machine", error)),
+  ), {
     concurrency: 4,
     discard: true,
   });

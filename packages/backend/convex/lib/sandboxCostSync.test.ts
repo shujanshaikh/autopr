@@ -2,7 +2,7 @@ import { SandboxError, SandboxNotFound, SandboxProviderFailure } from "@autopr/a
 import { describe, expect, it } from "@effect/vitest";
 import { Effect, Layer } from "effect";
 
-import { actionContext, fakeActionCtx, fakeSandboxes, mutationNames } from "./effect.test-helper";
+import { actionContext, fakeActionCtx, fakeBoatOAuth, fakeSandboxes, mutationNames } from "./effect.test-helper";
 import { SandboxCostSync } from "./sandboxCostSync";
 
 function setup(row: Record<string, unknown>, usage: () => Effect.Effect<{ seconds: number; dollars: number; running: boolean }, SandboxError>) {
@@ -11,7 +11,7 @@ function setup(row: Record<string, unknown>, usage: () => Effect.Effect<{ second
     Layer.provide(fakeSandboxes({ overrides: { usage } }).layer),
     Layer.provideMerge(actionContext(ctx)),
   );
-  const sync = (finalize = false) => SandboxCostSync.use((costs) => costs.syncOne("sandbox-1", finalize)).pipe(Effect.provide(layer));
+  const sync = (finalize = false) => SandboxCostSync.use((costs) => costs.syncOne("sandbox-1", finalize)).pipe(Effect.provide([layer, fakeBoatOAuth()]));
   return { ctx, sync, args: () => ctx.runMutation.mock.calls[0]![1]! };
 }
 

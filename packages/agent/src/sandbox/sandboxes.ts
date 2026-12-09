@@ -110,7 +110,7 @@ export class Sandboxes extends Context.Service<Sandboxes, {
       fork: (sandboxId) => withApi(forkBoatSandbox(sandboxId)).pipe(Effect.flatMap(handleOrDestroy), Effect.withSpan("Sandboxes.fork")),
       snapshot: (sandboxId, name) => withApi(saveBoatSnapshot(sandboxId, name)).pipe(Effect.withSpan("Sandboxes.snapshot")),
       deleteSnapshot: (name) =>
-        api.request("DELETE", "/saved-snapshots/{name}", { params: { name } }).pipe(
+        api.request("DELETE", "/saved-snapshots/{name}", { params: { name }, savedSnapshot: name }).pipe(
           Effect.asVoid,
           Effect.catchReason("SandboxError", "SandboxNotFound", () => Effect.void),
           Effect.withSpan("Sandboxes.deleteSnapshot"),
