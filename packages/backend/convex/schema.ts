@@ -24,7 +24,7 @@ import {
 } from "./lib/sandboxStatus";
 import { setupSnapshotValidator } from "./lib/threadMachine";
 import { worktreeStatusValidator } from "./lib/threadWorktree";
-import { storedUserPreferencesFields } from "./lib/userPreferences";
+import { userPreferencesPatchFields } from "./lib/userPreferences";
 
 export default defineSchema({
   projects: defineTable({
@@ -98,7 +98,6 @@ export default defineSchema({
     login: v.optional(v.string()),
     email: v.optional(v.string()),
     refreshLease: v.optional(v.object({ id: v.string(), expiresAt: v.number() })),
-    preferServer: v.optional(v.boolean()),
     updatedAt: v.number(),
   }).index("by_author", ["authorId"]),
 
@@ -110,7 +109,7 @@ export default defineSchema({
   userSettings: defineTable({
     authorId: v.string(),
     favoriteModelKeys: v.optional(v.array(v.string())),
-    ...storedUserPreferencesFields,
+    ...userPreferencesPatchFields,
     createdAt: v.number(),
     updatedAt: v.number(),
   }).index("by_author", ["authorId"]),

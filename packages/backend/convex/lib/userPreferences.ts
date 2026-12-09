@@ -22,11 +22,6 @@ export const userPreferencesPatchFields = {
   altEnterBehavior: v.optional(sendBehaviorValidator),
 };
 
-export const storedUserPreferencesFields = {
-  ...userPreferencesPatchFields,
-  sidebarPages: v.optional(v.array(v.union(sidebarPageValidator, v.literal("usage")))),
-};
-
 export type UserPreferences = Infer<typeof userPreferencesValidator>;
 export type SidebarPage = Infer<typeof sidebarPageValidator>;
 export type EnterBehavior = Infer<typeof enterBehaviorValidator>;
@@ -43,11 +38,9 @@ export const DEFAULT_USER_PREFERENCES: UserPreferences = {
   altEnterBehavior: "queue",
 };
 
-type StoredUserPreferences = Partial<Omit<UserPreferences, "sidebarPages">> & { sidebarPages?: readonly string[] };
-
-export function userPreferencesFrom(row: StoredUserPreferences | null | undefined): UserPreferences {
+export function userPreferencesFrom(row: Partial<UserPreferences> | null | undefined): UserPreferences {
   return {
-    sidebarPages: row?.sidebarPages ? orderedSidebarPages(row.sidebarPages) : DEFAULT_USER_PREFERENCES.sidebarPages,
+    sidebarPages: row?.sidebarPages ?? DEFAULT_USER_PREFERENCES.sidebarPages,
     sidebarPagesAtTop: row?.sidebarPagesAtTop ?? DEFAULT_USER_PREFERENCES.sidebarPagesAtTop,
     scrollMessagesToTop: row?.scrollMessagesToTop ?? DEFAULT_USER_PREFERENCES.scrollMessagesToTop,
     enterBehavior: row?.enterBehavior ?? DEFAULT_USER_PREFERENCES.enterBehavior,
@@ -56,6 +49,6 @@ export function userPreferencesFrom(row: StoredUserPreferences | null | undefine
   };
 }
 
-export function orderedSidebarPages(pages: readonly string[]) {
+export function orderedSidebarPages(pages: readonly SidebarPage[]) {
   return SIDEBAR_PAGES.filter((page) => pages.includes(page));
 }
