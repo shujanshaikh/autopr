@@ -1,12 +1,15 @@
 import { describe, expect, it, vi } from "vite-plus/test";
 
 const deleted = vi.hoisted(() => [] as string[]);
-vi.mock("./lib/r2", async (importOriginal) => ({
-  ...await importOriginal<typeof import("./lib/r2")>(),
-  deleteR2Objects: async (_ctx: unknown, keys: string[]) => {
-    deleted.push(...keys);
-  },
-}));
+vi.mock("./lib/r2", async (importOriginal) => {
+  const { Effect } = await import("effect");
+  return {
+    ...await importOriginal<typeof import("./lib/r2")>(),
+    deleteR2Objects: (keys: ReadonlyArray<string>) => Effect.sync(() => {
+      deleted.push(...keys);
+    }),
+  };
+});
 
 import { agentCommit, commitInternal, planAgentChangesInternal, files, history, purgeExpiredVersionsInternal, remove, restore } from "./drive";
 import { DRIVE_HISTORY_MS, DRIVE_QUOTA_BYTES, normalizeDrivePath } from "./lib/drive";

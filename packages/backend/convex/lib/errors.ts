@@ -27,8 +27,6 @@ export class ConvexFailure extends Schema.TaggedError<ConvexFailure>()("ConvexFa
   }
 }
 
-export const convexRule = <A>(rule: () => A) => Effect.try({ try: rule, catch: (cause) => ConvexFailure.fromCause(cause) });
-
 function isClientFacing(error: unknown) {
   return error instanceof ClientError || (error instanceof ConvexFailure && error.cause instanceof ConvexError);
 }

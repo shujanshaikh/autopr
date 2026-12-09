@@ -11,6 +11,7 @@ import { vi } from "vite-plus/test";
 
 import type { ActionCtx } from "../_generated/server";
 import { ActionContext } from "./action";
+import { ConvexAuth } from "./functions";
 
 type Reference = Parameters<typeof getFunctionName>[0];
 type Handler = (name: string, args: Record<string, unknown>) => unknown;
@@ -27,8 +28,10 @@ export function fakeActionCtx(handle: Handler = () => null, subject: string | nu
   };
 }
 
-export const actionContext = (ctx: ReturnType<typeof fakeActionCtx>) =>
-  Layer.succeed(ActionContext, { ctx: ctx as unknown as ActionCtx });
+export const actionContext = (ctx: ReturnType<typeof fakeActionCtx>) => Layer.mergeAll(
+  Layer.succeed(ActionContext, { ctx: ctx as unknown as ActionCtx }),
+  Layer.succeed(ConvexAuth, { auth: ctx.auth as unknown as ConvexAuth["Service"]["auth"] }),
+);
 
 export const mutationNames = (ctx: ReturnType<typeof fakeActionCtx>) =>
   ctx.runMutation.mock.calls.map(([reference]) => getFunctionName(reference));

@@ -1,9 +1,11 @@
 import { activeRun, isThreadBusy, queuedRun } from "@autopr/shared/thread-run";
-import { ConvexError, v, type Infer } from "convex/values";
+import { v, type Infer } from "convex/values";
+import { Clock, Effect } from "effect";
 
 import { internal } from "./_generated/api";
 import type { Doc } from "./_generated/dataModel";
-import { action, internalMutation, internalQuery, mutation, query, type MutationCtx, type QueryCtx } from "./_generated/server";
+import { action, internalMutation, internalQuery, mutation, query } from "./_generated/server";
+import { runMutation } from "./lib/action";
 import {
   hashAgentPersistenceToken,
   requireAgentPersistenceGrant,
@@ -16,7 +18,6 @@ import {
   identityOrganizationId,
   requireOwnedProject,
   requireOwnedThread,
-  requireUserId,
 } from "./lib/auth";
 import { deleteThreadData } from "./lib/cascadeDelete";
 import {
@@ -28,7 +29,8 @@ import {
 } from "./lib/autopilot";
 import { releaseCrew } from "./lib/pilot";
 import { pilotDrive, deleteDriveData } from "./lib/drive";
-import { boundedError } from "./lib/errors";
+import { boundedError, ClientError } from "./lib/errors";
+import { currentIdentity, currentUserId, dbRead, dbWrite, runMutationHandler, runQueryHandler } from "./lib/functions";
 import { insertNewThread } from "./lib/newThread";
 import { githubPullRequestChecksSummaryValidator, gitStatusInvalidationReasonValidator, threadGitStatusValidator } from "./lib/gitStatus";
 import {
@@ -55,6 +57,7 @@ import {
   storedModelSelection,
   storedReasoningEffort,
 } from "./lib/projectSettings";
+import { runDefaultAction } from "./lib/runtime";
 import {
   DEFAULT_THREAD_TITLE,
   MAX_BRANCH_LENGTH,
@@ -81,49 +84,46 @@ export const create = mutation({
     agentModel: v.optional(v.string()),
     agentReasoningEffort: v.optional(requestedReasoningEffortValidator),
   },
-  handler: async (ctx, args) => {
-    const authorId = await requireUserId(ctx);
+  handler: (ctx, args) => runMutationHandler(ctx, Effect.gen(function* () {
+    const authorId = yield* currentUserId;
     const { projectId, ...thread } = args;
-    return await insertNewThread(ctx, authorId, await requireOwnedProject(ctx, projectId, authorId), thread);
-  },
+    return yield* insertNewThread(authorId, yield* requireOwnedProject(projectId, authorId), thread);
+  })),
 });
 
-async function hasMessages(ctx: QueryCtx, threadId: string) {
-  const message = await ctx.db
-    .query("messages")
-    .withIndex("by_thread", (q) => q.eq("threadId", threadId))
-    .first();
+const hasMessages = Effect.fnUntraced(function* (threadId: string) {
+  const message = yield* dbRead((db) => db.query("messages").withIndex("by_thread", (q) => q.eq("threadId", threadId)).first());
   return message !== null;
-}
+});
 
-async function listOwnedSideThreads(ctx: QueryCtx, parent: Doc<"threads">) {
-  const threads = await ctx.db
+const listOwnedSideThreads = Effect.fnUntraced(function* (parent: Doc<"threads">) {
+  const threads = yield* dbRead((db) => db
     .query("threads")
     .withIndex("by_parent", (q) => q.eq("parentThreadId", parent.threadId))
     .order("desc")
-    .collect();
+    .collect());
   return threads.filter((thread) => thread.authorId === parent.authorId);
-}
+});
 
 export const createSideThread = mutation({
   args: {
     parentThreadId: v.string(),
   },
-  handler: async (ctx, args) => {
-    const parent = await requireOwnedThread(ctx, args.parentThreadId);
+  handler: (ctx, args) => runMutationHandler(ctx, Effect.gen(function* () {
+    const parent = yield* requireOwnedThread(args.parentThreadId);
     if (parent.parentThreadId) {
-      throw new ConvexError({ code: "SIDE_THREAD_NESTING" });
+      return yield* new ClientError({ code: "SIDE_THREAD_NESTING" });
     }
 
-    for (const sideThread of await listOwnedSideThreads(ctx, parent)) {
-      if (!activeRun(sideThread) && !await hasMessages(ctx, sideThread.threadId)) {
+    for (const sideThread of yield* listOwnedSideThreads(parent)) {
+      if (!activeRun(sideThread) && !(yield* hasMessages(sideThread.threadId))) {
         return sideThread.threadId;
       }
     }
 
-    const now = Date.now();
+    const now = yield* Clock.currentTimeMillis;
     const threadId = crypto.randomUUID();
-    await ctx.db.insert("threads", {
+    yield* dbWrite((db) => db.insert("threads", {
       threadId,
       projectId: parent.projectId,
       authorId: parent.authorId,
@@ -135,28 +135,29 @@ export const createSideThread = mutation({
       createdAt: now,
       updatedAt: now,
       parentThreadId: parent.threadId,
-    });
+    }));
 
     return threadId;
-  },
+  })),
 });
 
 export const listSideThreads = query({
   args: {
     parentThreadId: v.string(),
   },
-  handler: async (ctx, args) => {
-    const identity = await ctx.auth.getUserIdentity();
-    const parent = identity ? await findOwnedThread(ctx, args.parentThreadId, identity.subject) : null;
+  handler: (ctx, args) => runQueryHandler(ctx, Effect.gen(function* () {
+    const identity = yield* currentIdentity;
+    const parent = identity ? yield* findOwnedThread(args.parentThreadId, identity.subject) : null;
     if (!parent) return [];
 
-    return await Promise.all((await listOwnedSideThreads(ctx, parent)).map(async (thread) => ({
-      threadId: thread.threadId,
-      title: thread.title,
-      createdAt: thread.createdAt,
-      hasMessages: await hasMessages(ctx, thread.threadId),
-    })));
-  },
+    return yield* Effect.forEach(yield* listOwnedSideThreads(parent), (thread) =>
+      Effect.map(hasMessages(thread.threadId), (threadHasMessages) => ({
+        threadId: thread.threadId,
+        title: thread.title,
+        createdAt: thread.createdAt,
+        hasMessages: threadHasMessages,
+      })), { concurrency: "unbounded" });
+  })),
 });
 
 const githubPullRequestInputValidator = v.object({
@@ -207,24 +208,24 @@ function importedPullRequest({ head, ...pullRequest }: Infer<typeof githubPullRe
 
 export const createFromGithubPullRequest = mutation({
   args: { projectId: v.string(), pullRequest: githubPullRequestInputValidator },
-  handler: async (ctx, args) => {
-    const authorId = await requireUserId(ctx);
-    const project = await requireOwnedProject(ctx, args.projectId, authorId);
+  handler: (ctx, args) => runMutationHandler(ctx, Effect.gen(function* () {
+    const authorId = yield* currentUserId;
+    const project = yield* requireOwnedProject(args.projectId, authorId);
 
-    const existing = await ctx.db
+    const existing = yield* dbRead((db) => db
       .query("threads")
       .withIndex("by_author_project_pull_request", (q) =>
         q.eq("authorId", authorId).eq("projectId", args.projectId).eq("pullRequest.number", args.pullRequest.number),
       )
-      .first();
+      .first());
     if (existing) return { threadId: existing.threadId, reused: true };
 
     const agentSettings = project.agentSettings ?? DEFAULT_PROJECT_SETTINGS;
     const projectModel = storedModelSelection(agentSettings.model);
 
-    const now = Date.now();
+    const now = yield* Clock.currentTimeMillis;
     const threadId = crypto.randomUUID();
-    await ctx.db.insert("threads", {
+    yield* dbWrite((db) => db.insert("threads", {
       threadId,
       projectId: args.projectId,
       authorId,
@@ -242,39 +243,37 @@ export const createFromGithubPullRequest = mutation({
       gitStatusInvalidatedAt: now,
       gitStatusInvalidationReason: "worktree_created",
       pullRequest: importedPullRequest(args.pullRequest),
-    });
+    }));
     return { threadId, reused: false };
-  },
+  })),
 });
 
 export const attachGithubPullRequest = mutation({
   args: { projectId: v.string(), threadId: v.string(), pullRequest: githubPullRequestInputValidator },
-  handler: async (ctx, args) => {
-    const { thread } = await requireOwnedThreadInProject(
-      ctx, args.projectId, args.threadId, await requireUserId(ctx),
-    );
+  handler: (ctx, args) => runMutationHandler(ctx, Effect.gen(function* () {
+    const { thread } = yield* requireOwnedThreadInProject(args.projectId, args.threadId, yield* currentUserId);
     if (thread.pullRequest?.number === args.pullRequest.number) {
       return { threadId: thread.threadId, reused: true };
     }
     if (thread.pullRequest) {
-      throw new ConvexError({ code: "THREAD_ALREADY_HAS_PULL_REQUEST" });
+      return yield* new ClientError({ code: "THREAD_ALREADY_HAS_PULL_REQUEST" });
     }
-    const existingMessage = await ctx.db
+    const existingMessage = yield* dbRead((db) => db
       .query("messages")
       .withIndex("by_thread", (q) => q.eq("threadId", args.threadId))
-      .first();
+      .first());
     if (!isThreadCompatibleWithGithubPullRequest({
       ...thread,
       hasMessages: Boolean(existingMessage),
     })) {
-      throw new ConvexError({
+      return yield* new ClientError({
         code: "THREAD_NOT_COMPATIBLE",
         message: "Choose a thread that has not started and does not have a materialized worktree.",
       });
     }
 
-    const now = Date.now();
-    await ctx.db.patch(thread._id, {
+    const now = yield* Clock.currentTimeMillis;
+    yield* dbWrite((db) => db.patch(thread._id, {
       title: thread.title === DEFAULT_THREAD_TITLE ? args.pullRequest.title : thread.title,
       baseBranch: args.pullRequest.base.branch,
       featureBranch: githubPullRequestLocalBranch(args.pullRequest.number, args.pullRequest.head.sha),
@@ -285,9 +284,9 @@ export const attachGithubPullRequest = mutation({
       gitStatusInvalidationReason: "worktree_created",
       updatedAt: now,
       pullRequest: importedPullRequest(args.pullRequest),
-    });
+    }));
     return { threadId: thread.threadId, reused: false };
-  },
+  })),
 });
 
 export const getWorktreeContextInternal = internalQuery({
@@ -296,24 +295,17 @@ export const getWorktreeContextInternal = internalQuery({
     projectId: v.string(),
     threadId: v.string(),
   },
-  handler: async (ctx, args) => {
-    return await requireOwnedThreadInProject(ctx, args.projectId, args.threadId, args.authorId);
-  },
+  handler: (ctx, args) => runQueryHandler(ctx, requireOwnedThreadInProject(args.projectId, args.threadId, args.authorId)),
 });
 
-async function requireOwnedThreadInProject(
-  ctx: QueryCtx,
-  projectId: string,
-  threadId: string,
-  authorId: string,
-) {
-  const [project, thread] = await Promise.all([
-    requireOwnedProject(ctx, projectId, authorId),
-    requireOwnedThread(ctx, threadId, authorId),
-  ]);
-  if (thread.projectId !== projectId) throw new ConvexError({ code: "UNAUTHORIZED" });
+const requireOwnedThreadInProject = Effect.fnUntraced(function* (projectId: string, threadId: string, authorId: string) {
+  const [project, thread] = yield* Effect.all([
+    requireOwnedProject(projectId, authorId),
+    requireOwnedThread(threadId, authorId),
+  ], { concurrency: "unbounded" });
+  if (thread.projectId !== projectId) return yield* new ClientError({ code: "UNAUTHORIZED" });
   return { project, thread };
-}
+});
 
 export const reserveWorktreeInternal = internalMutation({
   args: {
@@ -328,21 +320,21 @@ export const reserveWorktreeInternal = internalMutation({
     ready: v.optional(v.boolean()),
     sandboxId: v.optional(v.string()),
   }),
-  handler: async (ctx, args) => {
-    const thread = await requireOwnedThread(ctx, args.threadId, args.authorId);
-    requireThreadMachineAvailable(thread);
+  handler: (ctx, args) => runMutationHandler(ctx, Effect.gen(function* () {
+    const thread = yield* requireOwnedThread(args.threadId, args.authorId);
+    yield* requireThreadMachineAvailable(thread);
     if (readyThreadWorktree(thread)) return { acquired: false, ready: true };
     if (thread.parentThreadId) {
-      throw new ConvexError({ code: "THREAD_WORKTREE_NOT_ENABLED" });
+      return yield* new ClientError({ code: "THREAD_WORKTREE_NOT_ENABLED" });
     }
     if (
       (thread.baseBranch && thread.baseBranch !== args.baseBranch) ||
       (thread.featureBranch && thread.featureBranch !== args.featureBranch)
     ) {
-      throw new ConvexError({ code: "THREAD_WORKTREE_METADATA_CONFLICT" });
+      return yield* new ClientError({ code: "THREAD_WORKTREE_METADATA_CONFLICT" });
     }
 
-    const now = Date.now();
+    const now = yield* Clock.currentTimeMillis;
     if (
       thread.worktreeStatus === "provisioning"
       && thread.worktreeUpdatedAt
@@ -351,7 +343,7 @@ export const reserveWorktreeInternal = internalMutation({
       return { acquired: false };
     }
     const shouldInvalidate = thread.worktreeStatus !== "ready";
-    await ctx.db.patch(thread._id, {
+    yield* dbWrite((db) => db.patch(thread._id, {
       baseBranch: thread.baseBranch ?? args.baseBranch,
       featureBranch: thread.featureBranch ?? args.featureBranch,
       worktreeStatus: "provisioning",
@@ -363,9 +355,9 @@ export const reserveWorktreeInternal = internalMutation({
         gitStatusInvalidationReason: "worktree_created" as const,
       } : {}),
       updatedAt: now,
-    });
+    }));
     return { acquired: true, sandboxId: thread.sandboxId };
-  },
+  })),
 });
 
 export const recordThreadMachineInternal = internalMutation({
@@ -376,40 +368,40 @@ export const recordThreadMachineInternal = internalMutation({
     sandboxId: v.string(),
   },
   returns: v.boolean(),
-  handler: async (ctx, args) => {
-    const thread = await requireOwnedThread(ctx, args.threadId, args.authorId);
+  handler: (ctx, args) => runMutationHandler(ctx, Effect.gen(function* () {
+    const thread = yield* requireOwnedThread(args.threadId, args.authorId);
     if (thread.worktreeStatus !== "provisioning" || thread.worktreeProvisionAttemptId !== args.attemptId
       || thread.sandboxId || thread.sandboxDeletionClaim) return false;
-    const now = Date.now();
-    await ctx.db.patch(thread._id, {
+    const now = yield* Clock.currentTimeMillis;
+    yield* dbWrite((db) => db.patch(thread._id, {
       sandboxId: args.sandboxId,
       worktreeUpdatedAt: now,
       sandboxRuntimeStatus: "started",
       sandboxLastActiveAt: now,
-    });
+    }));
     return true;
-  },
+  })),
 });
 
 const machineSetupArgs = { threadId: v.string(), attemptId: v.string(), sandboxId: v.string() };
 
-async function requireMachineSetupAttempt(ctx: MutationCtx, args: { threadId: string; attemptId: string; sandboxId: string }) {
-  const thread = await requireOwnedThread(ctx, args.threadId);
+const requireMachineSetupAttempt = Effect.fnUntraced(function* (args: { threadId: string; attemptId: string; sandboxId: string }) {
+  const thread = yield* requireOwnedThread(args.threadId);
   const current = thread.worktreeStatus === "provisioning"
     && thread.worktreeProvisionAttemptId === args.attemptId
     && thread.sandboxId === args.sandboxId
     && !thread.sandboxDeletionClaim;
   return current ? thread : null;
-}
+});
 
 export const completeThreadMachineSetup = mutation({
   args: { ...machineSetupArgs, worktreePath: v.string(), headSha: v.string(), upstreamBranch: v.optional(v.string()) },
   returns: v.boolean(),
-  handler: async (ctx, args) => {
-    const thread = await requireMachineSetupAttempt(ctx, args);
+  handler: (ctx, args) => runMutationHandler(ctx, Effect.gen(function* () {
+    const thread = yield* requireMachineSetupAttempt(args);
     if (!thread) return false;
-    const now = Date.now();
-    await ctx.db.patch(thread._id, {
+    const now = yield* Clock.currentTimeMillis;
+    yield* dbWrite((db) => db.patch(thread._id, {
       worktreePath: args.worktreePath,
       headSha: args.headSha,
       upstreamBranch: args.upstreamBranch,
@@ -420,31 +412,31 @@ export const completeThreadMachineSetup = mutation({
       gitStatusInvalidatedAt: now,
       gitStatusInvalidationReason: "worktree_created",
       updatedAt: now,
-    });
+    }));
     return true;
-  },
+  })),
 });
 
-async function failWorktree(ctx: MutationCtx, thread: Doc<"threads">, error: string) {
-  const now = Date.now();
-  await ctx.db.patch(thread._id, {
+const failWorktree = Effect.fnUntraced(function* (thread: Doc<"threads">, error: string) {
+  const now = yield* Clock.currentTimeMillis;
+  yield* dbWrite((db) => db.patch(thread._id, {
     worktreeStatus: "failed",
     worktreeProvisionAttemptId: undefined,
     worktreeError: boundedError(error),
     worktreeUpdatedAt: now,
     updatedAt: now,
-  });
-}
+  }));
+});
 
 export const failThreadMachineSetup = mutation({
   args: { ...machineSetupArgs, error: v.string() },
   returns: v.null(),
-  handler: async (ctx, args) => {
-    const thread = await requireMachineSetupAttempt(ctx, args);
+  handler: (ctx, args) => runMutationHandler(ctx, Effect.gen(function* () {
+    const thread = yield* requireMachineSetupAttempt(args);
     if (!thread) return null;
-    await failWorktree(ctx, thread, args.error);
+    yield* failWorktree(thread, args.error);
     return null;
-  },
+  })),
 });
 
 export const markWorktreeFailedInternal = internalMutation({
@@ -454,22 +446,22 @@ export const markWorktreeFailedInternal = internalMutation({
     attemptId: v.string(),
     error: v.string(),
   },
-  handler: async (ctx, args) => {
-    const thread = await requireOwnedThread(ctx, args.threadId, args.authorId);
+  handler: (ctx, args) => runMutationHandler(ctx, Effect.gen(function* () {
+    const thread = yield* requireOwnedThread(args.threadId, args.authorId);
     if (
       thread.worktreeStatus !== "provisioning"
       || thread.worktreeProvisionAttemptId !== args.attemptId
     ) {
       return false;
     }
-    await failWorktree(ctx, thread, args.error);
+    yield* failWorktree(thread, args.error);
     return true;
-  },
+  })),
 });
 
-async function forgetThreadMachine(ctx: MutationCtx, thread: Doc<"threads">) {
-  const now = Date.now();
-  await ctx.db.patch(thread._id, {
+const forgetThreadMachine = Effect.fnUntraced(function* (thread: Doc<"threads">) {
+  const now = yield* Clock.currentTimeMillis;
+  yield* dbWrite((db) => db.patch(thread._id, {
     sandboxId: undefined,
     sandboxDeletionClaim: undefined,
     sandboxRuntimeStatus: undefined,
@@ -480,37 +472,38 @@ async function forgetThreadMachine(ctx: MutationCtx, thread: Doc<"threads">) {
     gitStatusInvalidatedAt: now,
     gitStatusInvalidationReason: "worktree_created",
     updatedAt: now,
-  });
-}
+  }));
+});
 
-function machineThreadRow(ctx: MutationCtx, threadId: string) {
-  return ctx.db.query("threads").withIndex("by_thread_id", (q) => q.eq("threadId", threadId)).unique();
-}
+const machineThreadRow = (threadId: string) =>
+  dbRead((db) => db.query("threads").withIndex("by_thread_id", (q) => q.eq("threadId", threadId)).unique());
 
 const machineKeyArgs = { threadId: v.string(), sandboxId: v.string() };
 
 export const markThreadMachineDeletedInternal = internalMutation({
   args: { ...machineKeyArgs, attemptId: v.optional(v.string()) },
   returns: v.boolean(),
-  handler: async (ctx, args) => {
-    const thread = await machineThreadRow(ctx, args.threadId);
+  handler: (ctx, args) => runMutationHandler(ctx, Effect.gen(function* () {
+    const thread = yield* machineThreadRow(args.threadId);
     if (!thread || thread.sandboxId !== args.sandboxId || thread.sandboxDeletionClaim?.attemptId !== args.attemptId) return false;
-    await forgetThreadMachine(ctx, thread);
+    yield* forgetThreadMachine(thread);
     return true;
-  },
+  })),
 });
 
 export const claimIdleThreadMachineDeletionInternal = internalMutation({
   args: { ...machineKeyArgs, idleSince: v.number(), attemptId: v.string() },
   returns: v.boolean(),
-  handler: async (ctx, args) => {
-    const thread = await machineThreadRow(ctx, args.threadId);
-    const now = Date.now();
+  handler: (ctx, args) => runMutationHandler(ctx, Effect.gen(function* () {
+    const thread = yield* machineThreadRow(args.threadId);
+    const now = yield* Clock.currentTimeMillis;
     if (!thread || thread.sandboxId !== args.sandboxId || activeRun(thread) || (thread.sandboxLastActiveAt ?? 0) >= args.idleSince
       || (thread.sandboxDeletionClaim && thread.sandboxDeletionClaim.expiresAt > now)) return false;
-    await ctx.db.patch(thread._id, { sandboxDeletionClaim: { attemptId: args.attemptId, expiresAt: now + THREAD_MACHINE_DELETION_LEASE_MS } });
+    yield* dbWrite((db) => db.patch(thread._id, {
+      sandboxDeletionClaim: { attemptId: args.attemptId, expiresAt: now + THREAD_MACHINE_DELETION_LEASE_MS },
+    }));
     return true;
-  },
+  })),
 });
 
 const deletionClaimArgs = { threadId: v.string(), sandboxId: v.optional(v.string()), attemptId: v.string() };
@@ -518,83 +511,87 @@ const deletionClaimArgs = { threadId: v.string(), sandboxId: v.optional(v.string
 export const claimThreadMachineDeletionInternal = internalMutation({
   args: { ...deletionClaimArgs, worktreeStatus: v.optional(worktreeStatusValidator) },
   returns: v.boolean(),
-  handler: async (ctx, args) => {
-    const thread = await machineThreadRow(ctx, args.threadId);
-    const now = Date.now();
+  handler: (ctx, args) => runMutationHandler(ctx, Effect.gen(function* () {
+    const thread = yield* machineThreadRow(args.threadId);
+    const now = yield* Clock.currentTimeMillis;
     if (!thread || thread.sandboxId !== args.sandboxId || thread.worktreeStatus !== args.worktreeStatus
       || isThreadBusy(thread, now)
       || isGitLeaseActive(thread, now)
-      || (await listOwnedSideThreads(ctx, thread)).some((side) => isThreadBusy(side, now))
+      || (yield* listOwnedSideThreads(thread)).some((side) => isThreadBusy(side, now))
       || (thread.worktreeStatus === "provisioning" && now - (thread.worktreeUpdatedAt ?? 0) < WORKTREE_PROVISION_LEASE_MS)
       || (thread.sandboxDeletionClaim && thread.sandboxDeletionClaim.expiresAt > now)) return false;
-    await ctx.db.patch(thread._id, { sandboxDeletionClaim: { attemptId: args.attemptId, expiresAt: now + THREAD_MACHINE_DELETION_LEASE_MS } });
+    yield* dbWrite((db) => db.patch(thread._id, {
+      sandboxDeletionClaim: { attemptId: args.attemptId, expiresAt: now + THREAD_MACHINE_DELETION_LEASE_MS },
+    }));
     return true;
-  },
+  })),
 });
 
 export const releaseThreadMachineDeletionInternal = internalMutation({
   args: deletionClaimArgs,
   returns: v.null(),
-  handler: async (ctx, args) => {
-    const thread = await machineThreadRow(ctx, args.threadId);
+  handler: (ctx, args) => runMutationHandler(ctx, Effect.gen(function* () {
+    const thread = yield* machineThreadRow(args.threadId);
     if (thread && thread.sandboxId === args.sandboxId && thread.sandboxDeletionClaim?.attemptId === args.attemptId) {
-      await ctx.db.patch(thread._id, { sandboxDeletionClaim: undefined });
+      yield* dbWrite((db) => db.patch(thread._id, { sandboxDeletionClaim: undefined }));
     }
     return null;
-  },
+  })),
 });
 
 export const deferIdleThreadMachineDeletionInternal = internalMutation({
   args: { threadId: v.string(), sandboxId: v.optional(v.string()), idleSince: v.number(), attemptId: v.optional(v.string()), activeAt: v.optional(v.number()) },
   returns: v.null(),
-  handler: async (ctx, args) => {
-    const thread = await machineThreadRow(ctx, args.threadId);
+  handler: (ctx, args) => runMutationHandler(ctx, Effect.gen(function* () {
+    const thread = yield* machineThreadRow(args.threadId);
     if (!thread || thread.sandboxId !== args.sandboxId || (thread.sandboxLastActiveAt ?? 0) >= args.idleSince) return null;
     const claim = thread.sandboxDeletionClaim;
-    if (args.attemptId ? claim?.attemptId !== args.attemptId : claim && claim.expiresAt > Date.now()) return null;
-    await ctx.db.patch(thread._id, { sandboxLastActiveAt: args.activeAt, sandboxDeletionClaim: undefined });
+    const now = yield* Clock.currentTimeMillis;
+    if (args.attemptId ? claim?.attemptId !== args.attemptId : claim && claim.expiresAt > now) return null;
+    yield* dbWrite((db) => db.patch(thread._id, { sandboxLastActiveAt: args.activeAt, sandboxDeletionClaim: undefined }));
     return null;
-  },
+  })),
 });
 
 export const touchThreadMachineInternal = internalMutation({
   args: machineKeyArgs,
   returns: v.boolean(),
-  handler: async (ctx, args) => {
-    const thread = await machineThreadRow(ctx, args.threadId);
+  handler: (ctx, args) => runMutationHandler(ctx, Effect.gen(function* () {
+    const thread = yield* machineThreadRow(args.threadId);
     if (thread?.sandboxId !== args.sandboxId || thread.sandboxDeletionClaim) return false;
-    await ctx.db.patch(thread._id, { sandboxLastActiveAt: Date.now() });
+    const now = yield* Clock.currentTimeMillis;
+    yield* dbWrite((db) => db.patch(thread._id, { sandboxLastActiveAt: now }));
     return true;
-  },
+  })),
 });
 
 export const listIdleThreadMachinesInternal = internalQuery({
   args: { idleSince: v.number(), limit: v.number() },
-  handler: async (ctx, args) => {
-    const threads = await ctx.db
+  handler: (ctx, args) => runQueryHandler(ctx, Effect.gen(function* () {
+    const threads = yield* dbRead((db) => db
       .query("threads")
       .withIndex("by_sandbox_last_active", (q) => q.gt("sandboxLastActiveAt", 0).lt("sandboxLastActiveAt", args.idleSince))
-      .take(args.limit);
+      .take(args.limit));
     return threads.map((thread) => thread.sandboxId
       ? { authorId: thread.authorId, projectId: thread.projectId, threadId: thread.threadId, sandboxId: thread.sandboxId }
       : { threadId: thread.threadId, sandboxId: null });
-  },
+  })),
 });
 
 export const markWorktreeCleanedInternal = internalMutation({
   args: { authorId: v.string(), threadId: v.string() },
-  handler: async (ctx, args) => {
-    const thread = await requireOwnedThread(ctx, args.threadId, args.authorId);
-    const now = Date.now();
-    await ctx.db.patch(thread._id, {
+  handler: (ctx, args) => runMutationHandler(ctx, Effect.gen(function* () {
+    const thread = yield* requireOwnedThread(args.threadId, args.authorId);
+    const now = yield* Clock.currentTimeMillis;
+    yield* dbWrite((db) => db.patch(thread._id, {
       worktreeStatus: "cleaned",
       worktreeProvisionAttemptId: undefined,
       worktreeError: undefined,
       worktreeUpdatedAt: now,
       updatedAt: now,
-    });
+    }));
     return null;
-  },
+  })),
 });
 
 export const listFeatureBranchesByProject = query({
@@ -603,76 +600,78 @@ export const listFeatureBranchesByProject = query({
     excludeThreadId: v.optional(v.string()),
   },
   returns: v.array(v.string()),
-  handler: async (ctx, args) => {
-    const identity = await ctx.auth.getUserIdentity();
-    if (!identity || !await findOwnedProject(ctx, args.projectId, identity.subject)) {
+  handler: (ctx, args) => runQueryHandler(ctx, Effect.gen(function* () {
+    const identity = yield* currentIdentity;
+    if (!identity || !(yield* findOwnedProject(args.projectId, identity.subject))) {
       return [];
     }
 
-    const threads = await ctx.db
+    const threads = yield* dbRead((db) => db
       .query("threads")
       .withIndex("by_author_project_feature_branch", (q) =>
         q.eq("authorId", identity.subject).eq("projectId", args.projectId).gt("featureBranch", ""),
       )
-      .collect();
+      .collect());
 
     return threads.flatMap((thread) =>
       thread.threadId !== args.excludeThreadId && thread.featureBranch ? [thread.featureBranch] : [],
     );
-  },
+  })),
 });
 
 export const listByProject = query({
   args: {
     projectId: v.string(),
   },
-  handler: async (ctx, args) => {
-    const identity = await ctx.auth.getUserIdentity();
-    if (!identity || !await findOwnedProject(ctx, args.projectId, identity.subject)) {
+  handler: (ctx, args) => runQueryHandler(ctx, Effect.gen(function* () {
+    const identity = yield* currentIdentity;
+    if (!identity || !(yield* findOwnedProject(args.projectId, identity.subject))) {
       return [];
     }
 
-    const threads = await ctx.db
+    const threads = yield* dbRead((db) => db
       .query("threads")
       .withIndex("by_author_project", (q) => q.eq("authorId", identity.subject).eq("projectId", args.projectId))
       .order("desc")
-      .collect();
+      .collect());
 
-    return await Promise.all(threads.filter((thread) => !thread.parentThreadId).map(async (thread) => ({ ...thread, hasMessages: await hasMessages(ctx, thread.threadId) })));
-  },
+    return yield* Effect.forEach(
+      threads.filter((thread) => !thread.parentThreadId),
+      (thread) => Effect.map(hasMessages(thread.threadId), (threadHasMessages) => ({ ...thread, hasMessages: threadHasMessages })),
+      { concurrency: "unbounded" },
+    );
+  })),
 });
 
 export const listForSidebar = query({
   args: {},
-  handler: async (ctx) => {
-    const identity = await ctx.auth.getUserIdentity();
+  handler: (ctx) => runQueryHandler(ctx, Effect.gen(function* () {
+    const identity = yield* currentIdentity;
     if (!identity) {
       return [];
     }
 
-    const threads = await ctx.db
+    const threads = yield* dbRead((db) => db
       .query("threads")
       .withIndex("by_author", (q) => q.eq("authorId", identity.subject))
       .order("desc")
-      .collect();
+      .collect());
     return threads.filter((thread) => !thread.parentThreadId);
-  },
+  })),
 });
 
-async function setThreadTitle(
-  ctx: MutationCtx,
-  args: { threadId: string; title: string; expectedTitle?: string },
-) {
-  const thread = await requireOwnedThread(ctx, args.threadId);
+const setThreadTitle = Effect.fnUntraced(function* (args: { threadId: string; title: string; expectedTitle?: string }) {
+  const thread = yield* requireOwnedThread(args.threadId);
   const title = args.title.trim();
   if (!title || title.length > MAX_THREAD_TITLE_LENGTH) {
-    throw new ConvexError({ code: "INVALID_THREAD_TITLE" });
+    return yield* new ClientError({ code: "INVALID_THREAD_TITLE" });
   }
   if (args.expectedTitle !== undefined && thread.title !== args.expectedTitle) return false;
 
-  await ctx.db.patch(thread._id, { title, updatedAt: Date.now() });
+  const now = yield* Clock.currentTimeMillis;
+  yield* dbWrite((db) => db.patch(thread._id, { title, updatedAt: now }));
   return true;
-}
+});
 
 export const updateTitle = mutation({
   args: {
@@ -680,10 +679,7 @@ export const updateTitle = mutation({
     title: v.string(),
   },
   returns: v.null(),
-  handler: async (ctx, args) => {
-    await setThreadTitle(ctx, args);
-    return null;
-  },
+  handler: (ctx, args) => runMutationHandler(ctx, Effect.as(setThreadTitle(args), null)),
 });
 
 export const updateGeneratedTitle = mutation({
@@ -692,7 +688,7 @@ export const updateGeneratedTitle = mutation({
     title: v.string(),
   },
   returns: v.boolean(),
-  handler: async (ctx, args) => await setThreadTitle(ctx, { ...args, expectedTitle: DEFAULT_THREAD_TITLE }),
+  handler: (ctx, args) => runMutationHandler(ctx, setThreadTitle({ ...args, expectedTitle: DEFAULT_THREAD_TITLE })),
 });
 
 export const updateGeneratedFeatureBranch = mutation({
@@ -702,8 +698,8 @@ export const updateGeneratedFeatureBranch = mutation({
     featureBranch: v.string(),
   },
   returns: v.boolean(),
-  handler: async (ctx, args) => {
-    const thread = await requireOwnedThread(ctx, args.threadId);
+  handler: (ctx, args) => runMutationHandler(ctx, Effect.gen(function* () {
+    const thread = yield* requireOwnedThread(args.threadId);
 
     if (
       thread.worktreeStatus !== "ready"
@@ -716,26 +712,26 @@ export const updateGeneratedFeatureBranch = mutation({
 
     const featureBranch = args.featureBranch.trim();
     if (!featureBranch || featureBranch.length > MAX_BRANCH_LENGTH) {
-      throw new ConvexError({ code: "INVALID_FEATURE_BRANCH" });
+      return yield* new ClientError({ code: "INVALID_FEATURE_BRANCH" });
     }
-    const siblings = await ctx.db
+    const siblings = yield* dbRead((db) => db
       .query("threads")
       .withIndex("by_author_project_feature_branch", (q) =>
         q.eq("authorId", thread.authorId).eq("projectId", thread.projectId).gt("featureBranch", ""),
       )
-      .collect();
+      .collect());
     if (siblings.some((other) => other._id !== thread._id && other.featureBranch?.toLowerCase() === featureBranch.toLowerCase())) {
       return false;
     }
-    const now = Date.now();
-    await ctx.db.patch(thread._id, {
+    const now = yield* Clock.currentTimeMillis;
+    yield* dbWrite((db) => db.patch(thread._id, {
       featureBranch,
       gitStatusInvalidatedAt: now,
       gitStatusInvalidationReason: "manual",
       updatedAt: now,
-    });
+    }));
     return true;
-  },
+  })),
 });
 
 export const updateRegeneratedTitle = mutation({
@@ -745,7 +741,7 @@ export const updateRegeneratedTitle = mutation({
     expectedTitle: v.string(),
   },
   returns: v.boolean(),
-  handler: async (ctx, args) => await setThreadTitle(ctx, args),
+  handler: (ctx, args) => runMutationHandler(ctx, setThreadTitle(args)),
 });
 
 export const setPinned = mutation({
@@ -754,11 +750,11 @@ export const setPinned = mutation({
     pinned: v.boolean(),
   },
   returns: v.null(),
-  handler: async (ctx, args) => {
-    const thread = await requireOwnedThread(ctx, args.threadId);
+  handler: (ctx, args) => runMutationHandler(ctx, Effect.gen(function* () {
+    const thread = yield* requireOwnedThread(args.threadId);
 
-    const now = Date.now();
-    await ctx.db.patch(thread._id, {
+    const now = yield* Clock.currentTimeMillis;
+    yield* dbWrite((db) => db.patch(thread._id, {
       pinnedAt: args.pinned ? now : undefined,
       ...(args.pinned ? {
         settledOverride: undefined,
@@ -766,9 +762,9 @@ export const setPinned = mutation({
         snoozedUntil: undefined,
         updatedAt: now,
       } : {}),
-    });
+    }));
     return null;
-  },
+  })),
 });
 
 export const setUnread = mutation({
@@ -778,15 +774,14 @@ export const setUnread = mutation({
     seenUnreadAt: v.optional(v.number()),
   },
   returns: v.null(),
-  handler: async (ctx, args) => {
-    const thread = await requireOwnedThread(ctx, args.threadId);
+  handler: (ctx, args) => runMutationHandler(ctx, Effect.gen(function* () {
+    const thread = yield* requireOwnedThread(args.threadId);
     if (args.seenUnreadAt !== undefined && thread.unreadAt !== args.seenUnreadAt) return null;
 
-    await ctx.db.patch(thread._id, {
-      unreadAt: args.unread ? Date.now() : undefined,
-    });
+    const unreadAt = args.unread ? yield* Clock.currentTimeMillis : undefined;
+    yield* dbWrite((db) => db.patch(thread._id, { unreadAt }));
     return null;
-  },
+  })),
 });
 
 export const setSnoozedUntil = mutation({
@@ -795,26 +790,26 @@ export const setSnoozedUntil = mutation({
     snoozedUntil: v.union(v.number(), v.null()),
   },
   returns: v.null(),
-  handler: async (ctx, args) => {
-    const thread = await requireOwnedThread(ctx, args.threadId);
+  handler: (ctx, args) => runMutationHandler(ctx, Effect.gen(function* () {
+    const thread = yield* requireOwnedThread(args.threadId);
 
     if (args.snoozedUntil !== null && activeRun(thread)) {
-      throw new ConvexError({
+      return yield* new ClientError({
         code: "THREAD_IS_RUNNING",
         message: "A running thread cannot be snoozed.",
       });
     }
 
-    const now = Date.now();
+    const now = yield* Clock.currentTimeMillis;
     if (args.snoozedUntil !== null && args.snoozedUntil <= now) {
-      throw new ConvexError({ code: "INVALID_SNOOZE_TIME" });
+      return yield* new ClientError({ code: "INVALID_SNOOZE_TIME" });
     }
 
-    await ctx.db.patch(thread._id, {
+    yield* dbWrite((db) => db.patch(thread._id, {
       snoozedUntil: args.snoozedUntil ?? undefined,
-    });
+    }));
     return null;
-  },
+  })),
 });
 
 export const setSettlement = mutation({
@@ -823,26 +818,26 @@ export const setSettlement = mutation({
     settled: v.boolean(),
   },
   returns: v.null(),
-  handler: async (ctx, args) => {
-    const thread = await requireOwnedThread(ctx, args.threadId);
+  handler: (ctx, args) => runMutationHandler(ctx, Effect.gen(function* () {
+    const thread = yield* requireOwnedThread(args.threadId);
 
     if (args.settled && activeRun(thread)) {
-      throw new ConvexError({
+      return yield* new ClientError({
         code: "THREAD_IS_RUNNING",
         message: "A running thread cannot be settled.",
       });
     }
 
-    const now = Date.now();
-    await ctx.db.patch(thread._id, {
+    const now = yield* Clock.currentTimeMillis;
+    yield* dbWrite((db) => db.patch(thread._id, {
       settledOverride: args.settled ? "settled" : "active",
       settledAt: args.settled ? now : undefined,
       pinnedAt: args.settled ? undefined : thread.pinnedAt,
       snoozedUntil: undefined,
       updatedAt: now,
-    });
+    }));
     return null;
-  },
+  })),
 });
 
 export const setAgentModelSelection = mutation({
@@ -852,53 +847,56 @@ export const setAgentModelSelection = mutation({
     model: v.string(),
   },
   returns: v.null(),
-  handler: async (ctx, args) => {
-    const thread = await requireOwnedThread(ctx, args.threadId);
+  handler: (ctx, args) => runMutationHandler(ctx, Effect.gen(function* () {
+    const thread = yield* requireOwnedThread(args.threadId);
 
     const model = args.model.trim();
     if (!isValidModelId(model)) {
-      throw new ConvexError({ code: "INVALID_AGENT_MODEL_SELECTION" });
+      return yield* new ClientError({ code: "INVALID_AGENT_MODEL_SELECTION" });
     }
 
-    await ctx.db.patch(thread._id, {
+    yield* dbWrite((db) => db.patch(thread._id, {
       agentProvider: args.provider,
       agentModel: model,
       agentReasoningEffort: storedAgentProvider(thread.agentProvider) === args.provider && thread.agentModel === model
         ? storedReasoningEffort(thread.agentReasoningEffort)
         : undefined,
-    });
+    }));
     return null;
-  },
+  })),
 });
 
 export const get = query({
   args: {
     threadId: v.string(),
   },
-  handler: async (ctx, args) => {
-    const identity = await ctx.auth.getUserIdentity();
-    return identity ? await findOwnedThread(ctx, args.threadId, identity.subject) : null;
-  },
+  handler: (ctx, args) => runQueryHandler(ctx, Effect.gen(function* () {
+    const identity = yield* currentIdentity;
+    return identity ? yield* findOwnedThread(args.threadId, identity.subject) : null;
+  })),
 });
 
-async function requireCurrentThreadSandbox(ctx: MutationCtx, sourceThread: Doc<"threads">, sandboxId?: string) {
-  const thread = await machineThread(ctx, sourceThread);
-  await requireOwnedProject(ctx, thread.projectId, thread.authorId);
-  requireThreadMachineAvailable(thread);
+const requireCurrentThreadSandbox = Effect.fnUntraced(function* (sourceThread: Doc<"threads">, sandboxId?: string) {
+  const thread = yield* machineThread(sourceThread);
+  yield* requireOwnedProject(thread.projectId, thread.authorId);
+  yield* requireThreadMachineAvailable(thread);
   if (sandboxId && threadMachineTarget(thread)?.sandboxId !== sandboxId) {
-    throw new ConvexError({ code: "THREAD_MACHINE_CHANGED", message: "The thread machine changed. Try again." });
+    return yield* new ClientError({ code: "THREAD_MACHINE_CHANGED", message: "The thread machine changed. Try again." });
   }
-}
+});
 
 export const reserveThreadSandbox = mutation({
   args: machineKeyArgs,
   returns: v.null(),
-  handler: async (ctx, args) => {
-    const thread = await requireOwnedThread(ctx, args.threadId);
-    await requireCurrentThreadSandbox(ctx, thread, args.sandboxId);
-    if (thread.sandboxId) await ctx.db.patch(thread._id, { sandboxLastActiveAt: Date.now() });
+  handler: (ctx, args) => runMutationHandler(ctx, Effect.gen(function* () {
+    const thread = yield* requireOwnedThread(args.threadId);
+    yield* requireCurrentThreadSandbox(thread, args.sandboxId);
+    if (thread.sandboxId) {
+      const now = yield* Clock.currentTimeMillis;
+      yield* dbWrite((db) => db.patch(thread._id, { sandboxLastActiveAt: now }));
+    }
     return null;
-  },
+  })),
 });
 
 export const markSandboxAwakeFromAgentInternal = internalMutation({
@@ -907,11 +905,11 @@ export const markSandboxAwakeFromAgentInternal = internalMutation({
     tokenHash: v.string(),
     assistantMessageId: v.string(),
   },
-  handler: async (ctx, args) => {
-    const { thread } = await requireAgentPersistenceGrant(ctx, args);
-    await markThreadSandboxStarted(ctx, thread, Date.now());
+  handler: (ctx, args) => runMutationHandler(ctx, Effect.gen(function* () {
+    const { thread } = yield* requireAgentPersistenceGrant(args);
+    yield* markThreadSandboxStarted(thread, yield* Clock.currentTimeMillis);
     return null;
-  },
+  })),
 });
 
 export const markSandboxAwakeFromAgent = action({
@@ -920,29 +918,28 @@ export const markSandboxAwakeFromAgent = action({
     persistenceToken: v.string(),
     assistantMessageId: v.string(),
   },
-  handler: async (ctx, args): Promise<null> => {
-    return await ctx.runMutation(internal.threads.markSandboxAwakeFromAgentInternal, {
+  handler: (ctx, args): Promise<null> => runDefaultAction(ctx, Effect.gen(function* () {
+    return yield* runMutation(internal.threads.markSandboxAwakeFromAgentInternal, {
       threadId: args.threadId,
-      tokenHash: await hashAgentPersistenceToken(args.persistenceToken),
+      tokenHash: yield* hashAgentPersistenceToken(args.persistenceToken),
       assistantMessageId: args.assistantMessageId,
     });
-  },
+  })),
 });
 
-async function setTaskRunStarted(
-  ctx: MutationCtx,
+const setTaskRunStarted = Effect.fnUntraced(function* (
   thread: Doc<"threads">,
   { runId, assistantMessageId }: { runId: string; assistantMessageId: string },
 ) {
-  const now = Date.now();
+  const now = yield* Clock.currentTimeMillis;
   const queued = queuedRun(thread);
   if (thread.lastRun?.runId === runId) {
-    if (queued?.assistantMessageId === assistantMessageId) await ctx.db.patch(thread._id, { run: undefined });
+    if (queued?.assistantMessageId === assistantMessageId) yield* dbWrite((db) => db.patch(thread._id, { run: undefined }));
     return null;
   }
   if (activeRun(thread)?.runId === runId) return null;
   if (queued && queued.assistantMessageId !== assistantMessageId && queued.expiresAt > now) return null;
-  await ctx.db.patch(thread._id, {
+  yield* dbWrite((db) => db.patch(thread._id, {
     run: { status: "running", runId, assistantMessageId },
     lastRun: thread.lastRun && { runId: thread.lastRun.runId },
     ...(thread.sandboxId && !thread.sandboxDeletionClaim ? { sandboxLastActiveAt: now } : {}),
@@ -950,9 +947,9 @@ async function setTaskRunStarted(
     settledOverride: undefined,
     settledAt: undefined,
     updatedAt: now,
-  });
+  }));
   return null;
-}
+});
 
 export const markRunStarted = mutation({
   args: {
@@ -960,10 +957,10 @@ export const markRunStarted = mutation({
     runId: v.string(),
     assistantMessageId: v.string(),
   },
-  handler: async (ctx, args) => {
-    const thread = await requireOwnedThread(ctx, args.threadId);
-    return await setTaskRunStarted(ctx, thread, args);
-  },
+  handler: (ctx, args) => runMutationHandler(ctx, Effect.gen(function* () {
+    const thread = yield* requireOwnedThread(args.threadId);
+    return yield* setTaskRunStarted(thread, args);
+  })),
 });
 
 export const markTaskTurnStartedInternal = internalMutation({
@@ -974,64 +971,65 @@ export const markTaskTurnStartedInternal = internalMutation({
     runId: v.string(),
     sandboxId: v.optional(v.string()),
   },
-  handler: async (ctx, args) => {
-    const { thread } = await requireAgentPersistenceGrant(ctx, args);
-    await requireCurrentThreadSandbox(ctx, thread, args.sandboxId);
-    return await setTaskRunStarted(ctx, thread, args);
-  },
+  handler: (ctx, args) => runMutationHandler(ctx, Effect.gen(function* () {
+    const { thread } = yield* requireAgentPersistenceGrant(args);
+    yield* requireCurrentThreadSandbox(thread, args.sandboxId);
+    return yield* setTaskRunStarted(thread, args);
+  })),
 });
 
-async function handOverRun(ctx: MutationCtx, thread: Doc<"threads">, args: { fromRunId: string; toRunId: string }) {
+const handOverRun = Effect.fnUntraced(function* (thread: Doc<"threads">, args: { fromRunId: string; toRunId: string }) {
   if (thread.lastRun?.runId === args.toRunId) return true;
   const run = activeRun(thread);
   if (thread.lastRun?.runId === args.fromRunId || !run || run.stopped) return false;
   if (run.runId !== args.fromRunId && run.runId !== args.toRunId) return false;
-  await ctx.db.patch(thread._id, { run: { ...run, runId: args.toRunId }, updatedAt: Date.now() });
+  const now = yield* Clock.currentTimeMillis;
+  yield* dbWrite((db) => db.patch(thread._id, { run: { ...run, runId: args.toRunId }, updatedAt: now }));
   return true;
-}
+});
 
 const handOverArgs = { fromRunId: v.string(), toRunId: v.string() };
 
 export const handOverRunFromAgentInternal = internalMutation({
   args: { threadId: v.string(), assistantMessageId: v.string(), tokenHash: v.string(), ...handOverArgs },
   returns: v.boolean(),
-  handler: async (ctx, args) => {
-    const { thread } = await requireAgentPersistenceGrant(ctx, args);
-    return await handOverRun(ctx, thread, args);
-  },
+  handler: (ctx, args) => runMutationHandler(ctx, Effect.gen(function* () {
+    const { thread } = yield* requireAgentPersistenceGrant(args);
+    return yield* handOverRun(thread, args);
+  })),
 });
 
 export const handOverRunFromAgent = action({
   args: { threadId: v.string(), assistantMessageId: v.string(), persistenceToken: v.string(), ...handOverArgs },
   returns: v.boolean(),
-  handler: async (ctx, args): Promise<boolean> => {
+  handler: (ctx, args): Promise<boolean> => runDefaultAction(ctx, Effect.gen(function* () {
     const { persistenceToken, ...handover } = args;
-    return await ctx.runMutation(internal.threads.handOverRunFromAgentInternal, {
+    return yield* runMutation(internal.threads.handOverRunFromAgentInternal, {
       ...handover,
-      tokenHash: await hashAgentPersistenceToken(persistenceToken),
+      tokenHash: yield* hashAgentPersistenceToken(persistenceToken),
     });
-  },
+  })),
 });
 
 export const recoverRun = mutation({
   args: { threadId: v.string(), ...handOverArgs },
   returns: v.boolean(),
-  handler: async (ctx, args) => {
-    const thread = await requireOwnedThread(ctx, args.threadId);
-    return await handOverRun(ctx, thread, args);
-  },
+  handler: (ctx, args) => runMutationHandler(ctx, Effect.gen(function* () {
+    const thread = yield* requireOwnedThread(args.threadId);
+    return yield* handOverRun(thread, args);
+  })),
 });
 
 export const stopActiveTurn = mutation({
   args: { threadId: v.string(), runId: v.string(), assistantMessageId: v.optional(v.string()) },
   returns: v.union(v.string(), v.null()),
-  handler: async (ctx, args) => {
-    const thread = await requireOwnedThread(ctx, args.threadId);
+  handler: (ctx, args) => runMutationHandler(ctx, Effect.gen(function* () {
+    const thread = yield* requireOwnedThread(args.threadId);
     const run = activeRun(thread);
     if (!run || (run.runId !== args.runId && run.assistantMessageId !== args.assistantMessageId)) return null;
-    if (!run.stopped) await ctx.db.patch(thread._id, { run: { ...run, stopped: true } });
+    if (!run.stopped) yield* dbWrite((db) => db.patch(thread._id, { run: { ...run, stopped: true } }));
     return run.runId;
-  },
+  })),
 });
 
 export const markTaskTurnStartedFromAgent = action({
@@ -1042,13 +1040,13 @@ export const markTaskTurnStartedFromAgent = action({
     runId: v.string(),
     sandboxId: v.optional(v.string()),
   },
-  handler: async (ctx, args): Promise<null> => {
+  handler: (ctx, args): Promise<null> => runDefaultAction(ctx, Effect.gen(function* () {
     const { persistenceToken, ...turn } = args;
-    return await ctx.runMutation(internal.threads.markTaskTurnStartedInternal, {
+    return yield* runMutation(internal.threads.markTaskTurnStartedInternal, {
       ...turn,
-      tokenHash: await hashAgentPersistenceToken(persistenceToken),
+      tokenHash: yield* hashAgentPersistenceToken(persistenceToken),
     });
-  },
+  })),
 });
 
 function anotherRunActive(thread: Doc<"threads">, runId: string) {
@@ -1064,8 +1062,7 @@ function isLatestRun(thread: Doc<"threads">, run: { runId: string; assistantMess
   return thread.lastRun?.runId === run.runId;
 }
 
-async function applyRunIssue(
-  ctx: MutationCtx,
+const applyRunIssue = Effect.fnUntraced(function* (
   thread: Doc<"threads">,
   issue: RunIssue,
   options: { assistantMessageId?: string; neverLaunched?: boolean; replaceSameRun?: boolean } = {},
@@ -1079,13 +1076,13 @@ async function applyRunIssue(
     return null;
   }
 
-  await endRun(ctx, thread, {
+  yield* endRun(thread, {
     runId: neverLaunched ? thread.lastRun?.runId ?? issue.runId : issue.runId,
     issue: boundedRunIssue(issue),
     assistantMessageId,
   });
   return autopilotFollowUp(thread, { runId: issue.runId, outcome: "failed", canPublish: false });
-}
+});
 
 export const recordAgentRunIssue = mutation({
   args: {
@@ -1094,14 +1091,14 @@ export const recordAgentRunIssue = mutation({
     assistantMessageId: v.optional(v.string()),
     neverLaunched: v.optional(v.boolean()),
   },
-  handler: async (ctx, args) => {
-    const thread = await requireOwnedThread(ctx, args.threadId);
+  handler: (ctx, args) => runMutationHandler(ctx, Effect.gen(function* () {
+    const thread = yield* requireOwnedThread(args.threadId);
 
-    return await applyRunIssue(ctx, thread, args.issue, {
+    return yield* applyRunIssue(thread, args.issue, {
       assistantMessageId: args.assistantMessageId,
       neverLaunched: args.neverLaunched,
     });
-  },
+  })),
 });
 
 export const recordAgentRunIssueFromAgentInternal = internalMutation({
@@ -1111,17 +1108,17 @@ export const recordAgentRunIssueFromAgentInternal = internalMutation({
     tokenHash: v.string(),
     issue: runIssueValidator,
   },
-  handler: async (ctx, args) => {
-    const { thread, assistant } = await requireAgentPersistenceGrant(ctx, args);
-    const result = await applyRunIssue(ctx, thread, args.issue, {
+  handler: (ctx, args) => runMutationHandler(ctx, Effect.gen(function* () {
+    const { thread, assistant } = yield* requireAgentPersistenceGrant(args);
+    const result = yield* applyRunIssue(thread, args.issue, {
       assistantMessageId: args.assistantMessageId,
       replaceSameRun: true,
     });
     if (!anotherRunActive(thread, args.issue.runId)) {
-      await ctx.db.patch(assistant._id, { agentPersistenceTokenHash: undefined });
+      yield* dbWrite((db) => db.patch(assistant._id, { agentPersistenceTokenHash: undefined }));
     }
     return result;
-  },
+  })),
 });
 
 export const recordAgentRunIssueFromAgent = action({
@@ -1131,18 +1128,17 @@ export const recordAgentRunIssueFromAgent = action({
     persistenceToken: v.string(),
     issue: runIssueValidator,
   },
-  handler: async (ctx, args): Promise<AutopilotFollowUp> => {
-    return await ctx.runMutation(internal.threads.recordAgentRunIssueFromAgentInternal, {
+  handler: (ctx, args): Promise<AutopilotFollowUp> => runDefaultAction(ctx, Effect.gen(function* () {
+    return yield* runMutation(internal.threads.recordAgentRunIssueFromAgentInternal, {
       threadId: args.threadId,
       assistantMessageId: args.assistantMessageId,
-      tokenHash: await hashAgentPersistenceToken(args.persistenceToken),
+      tokenHash: yield* hashAgentPersistenceToken(args.persistenceToken),
       issue: args.issue,
     });
-  },
+  })),
 });
 
-async function applyRunFinished(
-  ctx: MutationCtx,
+const applyRunFinished = Effect.fnUntraced(function* (
   thread: Doc<"threads">,
   run?: { runId: string; outcome?: RunOutcome; assistantMessageId?: string },
 ) {
@@ -1150,15 +1146,15 @@ async function applyRunFinished(
     return null;
   }
 
-  const now = Date.now();
+  const now = yield* Clock.currentTimeMillis;
   const followUp = run
     ? autopilotFollowUp(thread, { ...run, outcome: run.outcome ?? "failed", canPublish: !isGitLeaseActive(thread, now) })
     : null;
-  await endRun(ctx, thread, run ?? {}, followUp?.automatic
+  yield* endRun(thread, run ?? {}, followUp?.automatic
     ? { gitLease: { operationId: autopilotPublishOperationId(followUp.runId), action: "commit_push", startedAt: now } }
     : {});
   return followUp;
-}
+});
 
 export const markRunFinished = mutation({
   args: {
@@ -1166,11 +1162,10 @@ export const markRunFinished = mutation({
     runId: v.optional(v.string()),
     cancelledAssistantMessageId: v.optional(v.string()),
   },
-  handler: async (ctx, args) => {
-    const thread = await requireOwnedThread(ctx, args.threadId);
+  handler: (ctx, args) => runMutationHandler(ctx, Effect.gen(function* () {
+    const thread = yield* requireOwnedThread(args.threadId);
 
-    return await applyRunFinished(
-      ctx,
+    return yield* applyRunFinished(
       thread,
       args.runId
         ? {
@@ -1180,7 +1175,7 @@ export const markRunFinished = mutation({
           }
         : undefined,
     );
-  },
+  })),
 });
 
 export const markRunFinishedFromAgentInternal = internalMutation({
@@ -1191,18 +1186,18 @@ export const markRunFinishedFromAgentInternal = internalMutation({
     runId: v.string(),
     outcome: v.optional(runOutcomeValidator),
   },
-  handler: async (ctx, args) => {
-    const { thread, assistant } = await requireAgentPersistenceGrant(ctx, args);
-    const result = await applyRunFinished(ctx, thread, {
+  handler: (ctx, args) => runMutationHandler(ctx, Effect.gen(function* () {
+    const { thread, assistant } = yield* requireAgentPersistenceGrant(args);
+    const result = yield* applyRunFinished(thread, {
       runId: args.runId,
       outcome: args.outcome,
       assistantMessageId: args.assistantMessageId,
     });
     if (!anotherRunActive(thread, args.runId)) {
-      await ctx.db.patch(assistant._id, { agentPersistenceTokenHash: undefined });
+      yield* dbWrite((db) => db.patch(assistant._id, { agentPersistenceTokenHash: undefined }));
     }
     return result;
-  },
+  })),
 });
 
 export const markRunFinishedFromAgent = action({
@@ -1213,15 +1208,15 @@ export const markRunFinishedFromAgent = action({
     runId: v.string(),
     outcome: v.optional(runOutcomeValidator),
   },
-  handler: async (ctx, args): Promise<AutopilotFollowUp> => {
-    return await ctx.runMutation(internal.threads.markRunFinishedFromAgentInternal, {
+  handler: (ctx, args): Promise<AutopilotFollowUp> => runDefaultAction(ctx, Effect.gen(function* () {
+    return yield* runMutation(internal.threads.markRunFinishedFromAgentInternal, {
       threadId: args.threadId,
       assistantMessageId: args.assistantMessageId,
-      tokenHash: await hashAgentPersistenceToken(args.persistenceToken),
+      tokenHash: yield* hashAgentPersistenceToken(args.persistenceToken),
       runId: args.runId,
       outcome: args.outcome,
     });
-  },
+  })),
 });
 
 const gitOperationInputValidator = {
@@ -1231,20 +1226,21 @@ const gitOperationInputValidator = {
   pullRequestDraft: v.optional(v.boolean()),
 };
 
-async function releaseGitLease(ctx: MutationCtx, thread: Doc<"threads">, operationId: string, now = Date.now()) {
+const releaseGitLease = Effect.fnUntraced(function* (thread: Doc<"threads">, operationId: string, at?: number) {
+  const now = at ?? (yield* Clock.currentTimeMillis);
   if (thread.gitLease?.operationId !== operationId) return;
-  await ctx.db.patch(thread._id, {
+  yield* dbWrite((db) => db.patch(thread._id, {
     gitLease: undefined,
     updatedAt: now,
-  });
-}
+  }));
+});
 
-async function requireGitOperation(ctx: MutationCtx, threadId: string, operationId: string) {
-  const operation = await ctx.db.query("gitOperations")
-    .withIndex("by_operation_id", (q) => q.eq("operationId", operationId)).unique();
-  if (!operation || operation.threadId !== threadId) throw new ConvexError({ code: "OPERATION_NOT_FOUND" });
+const requireGitOperation = Effect.fnUntraced(function* (threadId: string, operationId: string) {
+  const operation = yield* dbRead((db) => db.query("gitOperations")
+    .withIndex("by_operation_id", (q) => q.eq("operationId", operationId)).unique());
+  if (!operation || operation.threadId !== threadId) return yield* new ClientError({ code: "OPERATION_NOT_FOUND" });
   return operation;
-}
+});
 
 export const beginGitMutation = mutation({
   args: {
@@ -1252,10 +1248,10 @@ export const beginGitMutation = mutation({
     mutationId: v.string(),
     action: gitMutationActionValidator,
   },
-  handler: async (ctx, args) => {
-    const thread = await requireOwnedThread(ctx, args.threadId);
-    requireThreadMachineAvailable(thread);
-    const now = Date.now();
+  handler: (ctx, args) => runMutationHandler(ctx, Effect.gen(function* () {
+    const thread = yield* requireOwnedThread(args.threadId);
+    yield* requireThreadMachineAvailable(thread);
+    const now = yield* Clock.currentTimeMillis;
     if (isGitLeaseActive(thread, now)) {
       return {
         acquired: false as const,
@@ -1263,13 +1259,13 @@ export const beginGitMutation = mutation({
       };
     }
 
-    await ctx.db.patch(thread._id, {
+    yield* dbWrite((db) => db.patch(thread._id, {
       gitLease: { operationId: args.mutationId, action: args.action, startedAt: now },
       updatedAt: now,
-    });
+    }));
 
     return { acquired: true as const };
-  },
+  })),
 });
 
 export const endGitMutation = mutation({
@@ -1278,34 +1274,34 @@ export const endGitMutation = mutation({
     mutationId: v.string(),
   },
   returns: v.null(),
-  handler: async (ctx, args) => {
-    await releaseGitLease(ctx, await requireOwnedThread(ctx, args.threadId), args.mutationId);
+  handler: (ctx, args) => runMutationHandler(ctx, Effect.gen(function* () {
+    yield* releaseGitLease(yield* requireOwnedThread(args.threadId), args.mutationId);
     return null;
-  },
+  })),
 });
 
 export const getGitOperation = query({
   args: { threadId: v.string(), operationId: v.string() },
-  handler: async (ctx, args) => {
-    const thread = await requireOwnedThread(ctx, args.threadId);
-    const operation = await ctx.db
+  handler: (ctx, args) => runQueryHandler(ctx, Effect.gen(function* () {
+    const thread = yield* requireOwnedThread(args.threadId);
+    const operation = yield* dbRead((db) => db
       .query("gitOperations")
       .withIndex("by_operation_id", (q) => q.eq("operationId", args.operationId))
-      .unique();
+      .unique());
     return operation?.threadId === thread.threadId ? operation : null;
-  },
+  })),
 });
 
 export const getLatestGitOperation = query({
   args: { threadId: v.string() },
-  handler: async (ctx, args) => {
-    await requireOwnedThread(ctx, args.threadId);
-    return ctx.db
+  handler: (ctx, args) => runQueryHandler(ctx, Effect.gen(function* () {
+    yield* requireOwnedThread(args.threadId);
+    return yield* dbRead((db) => db
       .query("gitOperations")
       .withIndex("by_thread_created", (q) => q.eq("threadId", args.threadId))
       .order("desc")
-      .first();
-  },
+      .first());
+  })),
 });
 
 export const beginGitOperation = mutation({
@@ -1317,28 +1313,28 @@ export const beginGitOperation = mutation({
     requireIdle: v.optional(v.boolean()),
     ...gitOperationInputValidator,
   },
-  handler: async (ctx, args) => {
-    const thread = await requireOwnedThread(ctx, args.threadId);
+  handler: (ctx, args) => runMutationHandler(ctx, Effect.gen(function* () {
+    const thread = yield* requireOwnedThread(args.threadId);
     if (thread.projectId !== args.projectId) {
-      throw new ConvexError({ code: "THREAD_NOT_FOUND" });
+      return yield* new ClientError({ code: "THREAD_NOT_FOUND" });
     }
-    requireThreadMachineAvailable(thread);
+    yield* requireThreadMachineAvailable(thread);
 
-    const now = Date.now();
-    if (args.requireIdle && [thread, ...await listOwnedSideThreads(ctx, thread)].some((candidate) => isThreadBusy(candidate, now))) {
+    const now = yield* Clock.currentTimeMillis;
+    if (args.requireIdle && [thread, ...yield* listOwnedSideThreads(thread)].some((candidate) => isThreadBusy(candidate, now))) {
       return { acquired: false as const, reason: "busy" as const, activeAction: undefined, operation: null };
     }
-    const existing = await ctx.db
+    const existing = yield* dbRead((db) => db
       .query("gitOperations")
       .withIndex("by_operation_id", (q) => q.eq("operationId", args.operationId))
-      .unique();
+      .unique());
 
     if (existing && (
       existing.threadId !== args.threadId ||
       existing.authorId !== thread.authorId ||
       existing.requestedAction !== args.action
     )) {
-      throw new ConvexError({ code: "OPERATION_ID_CONFLICT" });
+      return yield* new ClientError({ code: "OPERATION_ID_CONFLICT" });
     }
 
     if (existing?.status === "succeeded") {
@@ -1354,44 +1350,41 @@ export const beginGitOperation = mutation({
       };
     }
 
-    let operation;
+    const operationId = existing?._id ?? (yield* dbWrite((db) => db.insert("gitOperations", {
+      operationId: args.operationId,
+      threadId: args.threadId,
+      projectId: args.projectId,
+      authorId: thread.authorId,
+      requestedAction: args.action,
+      status: "running",
+      currentPhase: nextGitWorkflowPhase(args.action, []),
+      phaseResults: [],
+      commitMessage: args.commitMessage,
+      pullRequestTitle: args.pullRequestTitle,
+      pullRequestBody: args.pullRequestBody,
+      pullRequestDraft: args.pullRequestDraft,
+      attempt: 1,
+      createdAt: now,
+      updatedAt: now,
+    })));
     if (existing) {
-      await ctx.db.patch(existing._id, {
+      yield* dbWrite((db) => db.patch(existing._id, {
         status: "running",
         currentPhase: nextGitWorkflowPhase(existing.requestedAction, existing.phaseResults),
         failure: undefined,
         attempt: existing.attempt + 1,
         updatedAt: now,
         completedAt: undefined,
-      });
-      operation = await ctx.db.get(existing._id);
-    } else {
-      const id = await ctx.db.insert("gitOperations", {
-        operationId: args.operationId,
-        threadId: args.threadId,
-        projectId: args.projectId,
-        authorId: thread.authorId,
-        requestedAction: args.action,
-        status: "running",
-        currentPhase: nextGitWorkflowPhase(args.action, []),
-        phaseResults: [],
-        commitMessage: args.commitMessage,
-        pullRequestTitle: args.pullRequestTitle,
-        pullRequestBody: args.pullRequestBody,
-        pullRequestDraft: args.pullRequestDraft,
-        attempt: 1,
-        createdAt: now,
-        updatedAt: now,
-      });
-      operation = await ctx.db.get(id);
+      }));
     }
+    const operation = yield* dbRead((db) => db.get(operationId));
 
-    await ctx.db.patch(thread._id, {
+    yield* dbWrite((db) => db.patch(thread._id, {
       gitLease: { operationId: args.operationId, action: args.action, startedAt: now },
       updatedAt: now,
-    });
+    }));
     return { acquired: true as const, operation };
-  },
+  })),
 });
 
 type StoredGitPhaseResult = Doc<"gitOperations">["phaseResults"][number];
@@ -1409,19 +1402,19 @@ export const startGitOperationPhase = mutation({
     operationId: v.string(),
     phase: gitWorkflowPhaseValidator,
   },
-  handler: async (ctx, args) => {
-    await requireOwnedThread(ctx, args.threadId);
-    const operation = await requireGitOperation(ctx, args.threadId, args.operationId);
-    const now = Date.now();
+  handler: (ctx, args) => runMutationHandler(ctx, Effect.gen(function* () {
+    yield* requireOwnedThread(args.threadId);
+    const operation = yield* requireGitOperation(args.threadId, args.operationId);
+    const now = yield* Clock.currentTimeMillis;
     const result = { phase: args.phase, status: "running" as const, startedAt: now };
-    await ctx.db.patch(operation._id, {
+    yield* dbWrite((db) => db.patch(operation._id, {
       status: "running",
       currentPhase: args.phase,
       phaseResults: replacePhaseResult(operation.phaseResults, result),
       updatedAt: now,
-    });
+    }));
     return null;
-  },
+  })),
 });
 
 export const completeGitOperationPhase = mutation({
@@ -1437,11 +1430,12 @@ export const completeGitOperationPhase = mutation({
     pullRequestNumber: v.optional(v.number()),
     pullRequestUrl: v.optional(v.string()),
   },
-  handler: async (ctx, args) => {
-    await requireOwnedThread(ctx, args.threadId);
-    const operation = await requireGitOperation(ctx, args.threadId, args.operationId);
+  handler: (ctx, args) => runMutationHandler(ctx, Effect.gen(function* () {
+    yield* requireOwnedThread(args.threadId);
+    const operation = yield* requireGitOperation(args.threadId, args.operationId);
     const phaseResults = replacePhaseResult(operation.phaseResults, args.result);
-    await ctx.db.patch(operation._id, {
+    const now = yield* Clock.currentTimeMillis;
+    yield* dbWrite((db) => db.patch(operation._id, {
       phaseResults,
       currentPhase: nextGitWorkflowPhase(operation.requestedAction, phaseResults),
       branch: args.branch ?? operation.branch,
@@ -1452,10 +1446,10 @@ export const completeGitOperationPhase = mutation({
       pullRequestNumber: args.pullRequestNumber ?? operation.pullRequestNumber,
       pullRequestUrl: args.pullRequestUrl ?? operation.pullRequestUrl,
       failure: undefined,
-      updatedAt: Date.now(),
-    });
+      updatedAt: now,
+    }));
     return null;
-  },
+  })),
 });
 
 export const failGitOperation = mutation({
@@ -1465,47 +1459,47 @@ export const failGitOperation = mutation({
     result: gitWorkflowPhaseResultValidator,
     failure: gitWorkflowFailureValidator,
   },
-  handler: async (ctx, args) => {
-    const thread = await requireOwnedThread(ctx, args.threadId);
-    const operation = await requireGitOperation(ctx, args.threadId, args.operationId);
-    const now = Date.now();
-    await ctx.db.patch(operation._id, {
+  handler: (ctx, args) => runMutationHandler(ctx, Effect.gen(function* () {
+    const thread = yield* requireOwnedThread(args.threadId);
+    const operation = yield* requireGitOperation(args.threadId, args.operationId);
+    const now = yield* Clock.currentTimeMillis;
+    yield* dbWrite((db) => db.patch(operation._id, {
       status: "failed",
       currentPhase: args.failure.phase,
       phaseResults: replacePhaseResult(operation.phaseResults, args.result),
       failure: args.failure,
       updatedAt: now,
       completedAt: now,
-    });
-    await releaseGitLease(ctx, thread, args.operationId, now);
+    }));
+    yield* releaseGitLease(thread, args.operationId, now);
     return null;
-  },
+  })),
 });
 
 export const completeGitOperation = mutation({
   args: { threadId: v.string(), operationId: v.string() },
-  handler: async (ctx, args) => {
-    const thread = await requireOwnedThread(ctx, args.threadId);
-    const operation = await requireGitOperation(ctx, args.threadId, args.operationId);
-    const now = Date.now();
-    await ctx.db.patch(operation._id, {
+  handler: (ctx, args) => runMutationHandler(ctx, Effect.gen(function* () {
+    const thread = yield* requireOwnedThread(args.threadId);
+    const operation = yield* requireGitOperation(args.threadId, args.operationId);
+    const now = yield* Clock.currentTimeMillis;
+    yield* dbWrite((db) => db.patch(operation._id, {
       status: "succeeded",
       currentPhase: undefined,
       failure: undefined,
       updatedAt: now,
       completedAt: now,
-    });
-    await releaseGitLease(ctx, thread, args.operationId, now);
+    }));
+    yield* releaseGitLease(thread, args.operationId, now);
     return null;
-  },
+  })),
 });
 
 export const releaseGitOperationLease = mutation({
   args: { threadId: v.string(), operationId: v.string() },
-  handler: async (ctx, args) => {
-    await releaseGitLease(ctx, await requireOwnedThread(ctx, args.threadId), args.operationId);
+  handler: (ctx, args) => runMutationHandler(ctx, Effect.gen(function* () {
+    yield* releaseGitLease(yield* requireOwnedThread(args.threadId), args.operationId);
     return null;
-  },
+  })),
 });
 
 export const updateGitStatus = mutation({
@@ -1514,11 +1508,12 @@ export const updateGitStatus = mutation({
     status: threadGitStatusValidator,
   },
   returns: v.null(),
-  handler: async (ctx, args) => {
-    const thread = await requireOwnedThread(ctx, args.threadId);
-    await ctx.db.patch(thread._id, { gitStatus: args.status, updatedAt: Date.now() });
+  handler: (ctx, args) => runMutationHandler(ctx, Effect.gen(function* () {
+    const thread = yield* requireOwnedThread(args.threadId);
+    const now = yield* Clock.currentTimeMillis;
+    yield* dbWrite((db) => db.patch(thread._id, { gitStatus: args.status, updatedAt: now }));
     return null;
-  },
+  })),
 });
 
 export const recordPullRequestCiOutcome = mutation({
@@ -1528,33 +1523,33 @@ export const recordPullRequestCiOutcome = mutation({
     checks: githubPullRequestChecksSummaryValidator,
   },
   returns: v.null(),
-  handler: async (ctx, args) => {
-    const authorId = await requireUserId(ctx);
-    const ciOutcome = completedCiOutcome(args.number, args.checks, Date.now());
+  handler: (ctx, args) => runMutationHandler(ctx, Effect.gen(function* () {
+    const authorId = yield* currentUserId;
+    const ciOutcome = completedCiOutcome(args.number, args.checks, yield* Clock.currentTimeMillis);
     if (!ciOutcome) return null;
-    const [directMatches, discoveredMatches] = await Promise.all([
-      ctx.db
+    const [directMatches, discoveredMatches] = yield* Effect.all([
+      dbRead((db) => db
         .query("threads")
         .withIndex("by_author_project_pull_request", (q) =>
           q.eq("authorId", authorId).eq("projectId", args.projectId).eq("pullRequest.number", args.number),
         )
-        .collect(),
-      ctx.db
+        .collect()),
+      dbRead((db) => db
         .query("threads")
         .withIndex("by_author_project_git_status_pull_request", (q) =>
           q.eq("authorId", authorId).eq("projectId", args.projectId).eq("gitStatus.pullRequest.number", args.number),
         )
-        .collect(),
-    ]);
+        .collect()),
+    ], { concurrency: "unbounded" });
     const matching = [
       ...directMatches,
       ...discoveredMatches.filter((thread) => thread.pullRequest === undefined),
     ];
     for (const thread of matching) {
-      await ctx.db.patch(thread._id, { pullRequestCiOutcome: ciOutcome });
+      yield* dbWrite((db) => db.patch(thread._id, { pullRequestCiOutcome: ciOutcome }));
     }
     return null;
-  },
+  })),
 });
 
 export const invalidateGitStatus = mutation({
@@ -1563,16 +1558,16 @@ export const invalidateGitStatus = mutation({
     reason: gitStatusInvalidationReasonValidator,
   },
   returns: v.null(),
-  handler: async (ctx, args) => {
-    const thread = await requireOwnedThread(ctx, args.threadId);
-    const now = Date.now();
-    await ctx.db.patch(thread._id, {
+  handler: (ctx, args) => runMutationHandler(ctx, Effect.gen(function* () {
+    const thread = yield* requireOwnedThread(args.threadId);
+    const now = yield* Clock.currentTimeMillis;
+    yield* dbWrite((db) => db.patch(thread._id, {
       gitStatusInvalidatedAt: now,
       gitStatusInvalidationReason: args.reason,
       updatedAt: now,
-    });
+    }));
     return null;
-  },
+  })),
 });
 
 export const markPullRequestCreated = mutation({
@@ -1582,28 +1577,28 @@ export const markPullRequestCreated = mutation({
     url: v.string(),
     number: v.number(),
   },
-  handler: async (ctx, args) => {
-    const thread = await requireOwnedThread(ctx, args.threadId);
-    const project = await requireOwnedProject(ctx, thread.projectId, thread.authorId);
-    const now = Date.now();
+  handler: (ctx, args) => runMutationHandler(ctx, Effect.gen(function* () {
+    const thread = yield* requireOwnedThread(args.threadId);
+    const project = yield* requireOwnedProject(thread.projectId, thread.authorId);
+    const now = yield* Clock.currentTimeMillis;
     const autopilot = initialAutopilotState({
       enabled: true,
       repository: thread.pullRequest?.imported?.baseRepository ?? project.repoFullName,
       pullRequestNumber: args.number,
-      organizationId: await identityOrganizationId(ctx),
+      organizationId: yield* identityOrganizationId,
       now,
     });
 
-    await ctx.db.patch(thread._id, {
+    yield* dbWrite((db) => db.patch(thread._id, {
       autopilot: thread.autopilot?.pullRequestKey === autopilot.pullRequestKey ? thread.autopilot : autopilot,
       pullRequest: { ...thread.pullRequest, number: args.number, url: args.url, branch: args.branch },
       gitStatusInvalidatedAt: now,
       gitStatusInvalidationReason: "pull_request",
       updatedAt: now,
-    });
+    }));
 
     return null;
-  },
+  })),
 });
 
 export const markChangesCommitted = mutation({
@@ -1613,21 +1608,21 @@ export const markChangesCommitted = mutation({
     branch: v.string(),
     commitSha: v.string(),
   },
-  handler: async (ctx, args) => {
-    const thread = await requireOwnedThread(ctx, args.threadId);
-    const now = Date.now();
+  handler: (ctx, args) => runMutationHandler(ctx, Effect.gen(function* () {
+    const thread = yield* requireOwnedThread(args.threadId);
+    const now = yield* Clock.currentTimeMillis;
 
-    await ctx.db.patch(thread._id, {
+    yield* dbWrite((db) => db.patch(thread._id, {
       headSha: args.commitSha,
       upstreamBranch: args.status === "pushed" ? `origin/${args.branch}` : thread.upstreamBranch,
       committedAt: now,
       gitStatusInvalidatedAt: now,
       gitStatusInvalidationReason: args.status === "pushed" ? "push" : "commit",
       updatedAt: now,
-    });
+    }));
 
     return null;
-  },
+  })),
 });
 
 export const removeInternal = internalMutation({
@@ -1635,16 +1630,16 @@ export const removeInternal = internalMutation({
     authorId: v.string(),
     threadId: v.string(),
   },
-  handler: async (ctx, args) => {
-    const thread = await requireOwnedThread(ctx, args.threadId, args.authorId);
-    for (const sideThread of await listOwnedSideThreads(ctx, thread)) {
-      await deleteThreadData(ctx, sideThread);
+  handler: (ctx, args) => runMutationHandler(ctx, Effect.gen(function* () {
+    const thread = yield* requireOwnedThread(args.threadId, args.authorId);
+    for (const sideThread of yield* listOwnedSideThreads(thread)) {
+      yield* deleteThreadData(sideThread);
     }
     if (thread.pilot) {
-      await releaseCrew(ctx, thread);
-      await deleteDriveData(ctx, thread.authorId, pilotDrive(thread.threadId));
+      yield* releaseCrew(thread);
+      yield* deleteDriveData(thread.authorId, pilotDrive(thread.threadId));
     }
-    await deleteThreadData(ctx, thread);
+    yield* deleteThreadData(thread);
     return { projectId: thread.projectId };
-  },
+  })),
 });

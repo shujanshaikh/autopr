@@ -13,7 +13,7 @@ import { Clock, Context, Effect, Layer, Schema } from "effect";
 import { internal } from "../_generated/api";
 import type { Doc } from "../_generated/dataModel";
 import { type ActionContext, runMutation, runQuery } from "./action";
-import { ClientError, convexRule, type ConvexFailure, errorMessage, thrownMessage } from "./errors";
+import { ClientError, type ConvexFailure, errorMessage, thrownMessage } from "./errors";
 import {
   connectProjectSandbox,
   deleteSandbox,
@@ -123,7 +123,7 @@ export class ThreadWorkspaces extends Context.Service<ThreadWorkspaces, {
 
     const provision = Effect.fn("ThreadWorkspaces.provision")(function* (key: ThreadKey) {
       const { project, thread } = yield* worktreeContext(key);
-      yield* convexRule(() => requireThreadMachineAvailable(thread));
+      yield* requireThreadMachineAvailable(thread);
       if (thread.parentThreadId) return yield* new ClientError({ code: "THREAD_WORKTREE_NOT_ENABLED" });
       const ready = readyThreadWorktree(thread);
       if (ready) {

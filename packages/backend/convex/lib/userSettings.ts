@@ -1,20 +1,15 @@
-import type { QueryCtx } from "../_generated/server";
+import { Effect } from "effect";
+
+import { dbRead } from "./functions";
 import { userPreferencesFrom } from "./userPreferences";
 
-type UserSettingsCtx = Pick<QueryCtx, "db">;
+export const findUserSettings = (authorId: string) =>
+  dbRead((db) => db.query("userSettings").withIndex("by_author", (q) => q.eq("authorId", authorId)).unique());
 
-export function findUserSettings(ctx: UserSettingsCtx, authorId: string) {
-  return ctx.db
-    .query("userSettings")
-    .withIndex("by_author", (q) => q.eq("authorId", authorId))
-    .unique();
-}
-
-export async function getUserSettingsForAuthor(ctx: UserSettingsCtx, authorId: string) {
-  const settings = await findUserSettings(ctx, authorId);
-
+export const getUserSettingsForAuthor = Effect.fnUntraced(function* (authorId: string) {
+  const settings = yield* findUserSettings(authorId);
   return {
     favoriteModelKeys: settings?.favoriteModelKeys ?? [],
     ...userPreferencesFrom(settings),
   };
-}
+});

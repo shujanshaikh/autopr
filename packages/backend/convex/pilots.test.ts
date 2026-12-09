@@ -1,8 +1,9 @@
+import { Effect } from "effect";
 import { describe, expect, it, vi } from "vite-plus/test";
 
 vi.mock("./lib/r2", async (importOriginal) => ({
   ...await importOriginal<typeof import("./lib/r2")>(),
-  deleteR2Objects: async () => {},
+  deleteR2Objects: () => Effect.void,
 }));
 
 import {
@@ -287,7 +288,7 @@ describe("pilots", () => {
 
   it("mounts the Pilot's Drive for the Pilot and its crew only", async () => {
     const { ctx, rows, pilotId, crewId } = await pilotWithCrew();
-    const tokenHash = await hashAgentPersistenceToken("token");
+    const tokenHash = await Effect.runPromise(hashAgentPersistenceToken("token"));
     const plainId = await startCrew(ctx, { pilotThreadId: pilotId, title: "Released" });
     await handlerOf(removeFromCrew)(ctx, { threadId: plainId });
     for (const row of rows("threads")) {

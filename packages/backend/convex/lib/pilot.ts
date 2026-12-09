@@ -1,12 +1,14 @@
 import { isPilotFace, MAX_PILOT_NAME_LENGTH } from "@autopr/shared/pilot";
 import { activeRun, isThreadBusy } from "@autopr/shared/thread-run";
 import { isThreadSettled } from "@autopr/shared/thread-settled";
-import { ConvexError, type Infer, v } from "convex/values";
+import { type Infer, v } from "convex/values";
+import { Effect } from "effect";
 
 import type { Doc } from "../_generated/dataModel";
-import type { MutationCtx, QueryCtx } from "../_generated/server";
 import { findOwnedThread } from "./auth";
 import { autopilotStatus } from "./autopilot";
+import { ClientError } from "./errors";
+import { dbRead, dbWrite } from "./functions";
 
 export const MAX_CREW_THREADS = 12;
 export const MAX_PILOT_AUTOMATIC_TURNS = 30;
@@ -30,56 +32,51 @@ export interface PilotWake {
   retry?: number;
 }
 
-type DbCtx = Pick<QueryCtx, "db">;
-
-export function requirePilotName(input: string) {
+export const requirePilotName = Effect.fnUntraced(function* (input: string) {
   const name = input.trim();
   if (!name || name.length > MAX_PILOT_NAME_LENGTH) {
-    throw new ConvexError({ code: "INVALID_PILOT_NAME", message: `Name the Pilot in 1 to ${MAX_PILOT_NAME_LENGTH} characters.` });
+    return yield* new ClientError({ code: "INVALID_PILOT_NAME", message: `Name the Pilot in 1 to ${MAX_PILOT_NAME_LENGTH} characters.` });
   }
   return name;
-}
+});
 
-export function requirePilotFace(face: string) {
-  if (!isPilotFace(face)) throw new ConvexError({ code: "INVALID_PILOT_FACE" });
+export const requirePilotFace = Effect.fnUntraced(function* (face: string) {
+  if (!isPilotFace(face)) return yield* new ClientError({ code: "INVALID_PILOT_FACE" });
   return face;
-}
+});
 
 export function pilotPaused(pilot: PilotState) {
   return pilot.automaticTurns >= MAX_PILOT_AUTOMATIC_TURNS;
 }
 
-export async function findPilot(ctx: DbCtx, pilotThreadId: string, authorId: string) {
-  const thread = await findOwnedThread(ctx, pilotThreadId, authorId);
+export const findPilot = Effect.fnUntraced(function* (pilotThreadId: string, authorId: string) {
+  const thread = yield* findOwnedThread(pilotThreadId, authorId);
   return thread?.pilot ? { ...thread, pilot: thread.pilot } : null;
-}
+});
 
-export async function requirePilot(ctx: DbCtx, pilotThreadId: string, authorId: string) {
-  const pilot = await findPilot(ctx, pilotThreadId, authorId);
-  if (!pilot) throw new ConvexError({ code: "PILOT_NOT_FOUND", message: "That Pilot no longer exists." });
+export const requirePilot = Effect.fnUntraced(function* (pilotThreadId: string, authorId: string) {
+  const pilot = yield* findPilot(pilotThreadId, authorId);
+  if (!pilot) return yield* new ClientError({ code: "PILOT_NOT_FOUND", message: "That Pilot no longer exists." });
   return pilot;
-}
+});
 
-export async function crewOf(ctx: DbCtx, pilot: Pick<Doc<"threads">, "threadId" | "authorId">) {
-  const threads = await ctx.db
-    .query("threads")
-    .withIndex("by_pilot", (q) => q.eq("pilotThreadId", pilot.threadId))
-    .collect();
+export const crewOf = Effect.fnUntraced(function* (pilot: Pick<Doc<"threads">, "threadId" | "authorId">) {
+  const threads = yield* dbRead((db) => db.query("threads").withIndex("by_pilot", (q) => q.eq("pilotThreadId", pilot.threadId)).collect());
   return threads.filter((thread) => thread.authorId === pilot.authorId);
-}
+});
 
-export async function pilotDriveOwner(ctx: DbCtx, thread: Doc<"threads">) {
+export const pilotDriveOwner = Effect.fnUntraced(function* (thread: Doc<"threads">) {
   if (thread.pilot) return { pilotThreadId: thread.threadId, role: "pilot" as const };
   if (!thread.pilotThreadId) return null;
-  const pilot = await findPilot(ctx, thread.pilotThreadId, thread.authorId);
+  const pilot = yield* findPilot(thread.pilotThreadId, thread.authorId);
   return pilot ? { pilotThreadId: pilot.threadId, role: "crew" as const } : null;
-}
+});
 
-export async function releaseCrew(ctx: MutationCtx, pilot: Doc<"threads">) {
-  for (const member of await crewOf(ctx, pilot)) {
-    await ctx.db.patch(member._id, { pilotThreadId: undefined, crewReportAt: undefined });
+export const releaseCrew = Effect.fnUntraced(function* (pilot: Doc<"threads">) {
+  for (const member of yield* crewOf(pilot)) {
+    yield* dbWrite((db) => db.patch(member._id, { pilotThreadId: undefined, crewReportAt: undefined }));
   }
-}
+});
 
 export function crewMemberActive(thread: Doc<"threads">, now: number) {
   return isThreadBusy(thread, now) || !isThreadSettled(thread, now);

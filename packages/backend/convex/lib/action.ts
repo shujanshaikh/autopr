@@ -2,7 +2,8 @@ import type { FunctionReference, FunctionReturnType, OptionalRestArgs } from "co
 import { Context, Effect, type ManagedRuntime } from "effect";
 
 import type { ActionCtx } from "../_generated/server";
-import { ClientError, ConvexFailure, toThrown } from "./errors";
+import { ConvexFailure, toThrown } from "./errors";
+import { ConvexAuth } from "./functions";
 
 interface CurrentAction {
   readonly ctx: ActionCtx;
@@ -41,15 +42,13 @@ export const runAfter = <Action extends FunctionReference<"action" | "mutation",
   ...args: OptionalRestArgs<Action>
 ) => call((ctx) => ctx.scheduler.runAfter(delayMs, action, ...args));
 
-export const currentUserId = Effect.gen(function* () {
-  const identity = yield* call((ctx) => ctx.auth.getUserIdentity());
-  if (!identity) return yield* new ClientError({ code: "UNAUTHORIZED" });
-  return identity.subject;
-});
-
-export type ActionRunner<R> = <A, E>(ctx: ActionCtx, program: Effect.Effect<A, E, R | ActionContext>) => Promise<A>;
+export type ActionRunner<R> = <A, E>(ctx: ActionCtx, program: Effect.Effect<A, E, R | ActionContext | ConvexAuth>) => Promise<A>;
 
 export function makeActionRunner<R, ER>(runtime: ManagedRuntime.ManagedRuntime<R, ER>): ActionRunner<R> {
   return (ctx, program) =>
-    runtime.runPromise(program.pipe(Effect.provideService(ActionContext, { ctx }), Effect.mapError(toThrown)));
+    runtime.runPromise(program.pipe(
+      Effect.provideService(ActionContext, { ctx }),
+      Effect.provideService(ConvexAuth, { auth: ctx.auth }),
+      Effect.mapError(toThrown),
+    ));
 }

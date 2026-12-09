@@ -5,6 +5,7 @@ import { components } from "../_generated/api";
 import type { ActionCtx } from "../_generated/server";
 import { ActionContext } from "./action";
 import { errorMessage } from "./errors";
+import { convexPromise, withMutationCtx } from "./functions";
 
 export const r2 = new R2(components.r2);
 
@@ -18,10 +19,15 @@ export function safeObjectKeySegment(value: string) {
   return value.replace(/[^a-zA-Z0-9._-]/g, "_").slice(0, 160) || "unknown";
 }
 
-export async function deleteR2Objects(ctx: Parameters<typeof r2.deleteObject>[0], keys: string[]) {
-  const uniqueKeys = Array.from(new Set(keys.filter(Boolean)));
-  await Promise.all(uniqueKeys.map((key) => r2.deleteObject(ctx, key)));
-}
+export const signedR2Url = (key: string, expiresInSeconds: number) =>
+  convexPromise(() => r2.getUrl(key, { expiresIn: expiresInSeconds }));
+
+export const deleteR2Objects = (keys: ReadonlyArray<string>) =>
+  Effect.forEach(
+    new Set(keys.filter(Boolean)),
+    (key) => withMutationCtx((ctx) => r2.deleteObject(ctx, key)),
+    { concurrency: "unbounded", discard: true },
+  );
 
 const UploadedFilePart = Schema.Struct({
   type: Schema.Literal("file"),

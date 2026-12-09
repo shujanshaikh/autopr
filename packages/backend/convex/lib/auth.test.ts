@@ -2,7 +2,7 @@ import { Effect } from "effect";
 import { describe, expect, it } from "vite-plus/test";
 
 import { setPreferences } from "../userSettings";
-import { currentUserId } from "./action";
+import { currentUserId } from "./functions";
 import { actionContext, fakeActionCtx } from "./effect.test-helper";
 import { fakeDb, handlerOf } from "./fakeDb.test-helper";
 

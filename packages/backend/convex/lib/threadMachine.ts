@@ -1,4 +1,7 @@
-import { ConvexError, type Infer, v } from "convex/values";
+import { type Infer, v } from "convex/values";
+import { Effect } from "effect";
+
+import { ClientError } from "./errors";
 
 export const THREAD_MACHINE_IDLE_DELETE_MS = 14 * 24 * 60 * 60_000;
 export const THREAD_MACHINE_DELETION_LEASE_MS = 15 * 60_000;
@@ -22,11 +25,10 @@ export function isMissingSandbox(rawState?: string) {
   return state === "deleted" || state === "destroyed" || state === "destroying";
 }
 
-export function requireThreadMachineAvailable(thread: Pick<ThreadMachine, "sandboxDeletionClaim">) {
-  if (thread.sandboxDeletionClaim) {
-    throw new ConvexError({ code: "THREAD_MACHINE_DELETING", message: "The thread machine is being deleted. Try again shortly." });
-  }
-}
+export const requireThreadMachineAvailable = (thread: Pick<ThreadMachine, "sandboxDeletionClaim">) =>
+  thread.sandboxDeletionClaim
+    ? Effect.fail(new ClientError({ code: "THREAD_MACHINE_DELETING", message: "The thread machine is being deleted. Try again shortly." }))
+    : Effect.void;
 
 export function threadMachineTarget(thread: ThreadMachine) {
   return thread.sandboxId && !thread.sandboxDeletionClaim ? { sandboxId: thread.sandboxId } : undefined;

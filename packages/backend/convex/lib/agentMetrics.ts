@@ -1,32 +1,33 @@
+import { Clock, Effect } from "effect";
+
 import type { Doc } from "../_generated/dataModel";
-import type { MutationCtx, QueryCtx } from "../_generated/server";
+import { dbRead, dbWrite } from "./functions";
 import { scoreRole, type AgentMetricRole, type AgentRunMetric, type ThreadCiOutcome } from "./modelScorecard";
 
 export const SCORECARD_WINDOW = 200;
 
-export async function recordAgentRunMetrics(
-  ctx: Pick<MutationCtx, "db">,
+export const recordAgentRunMetrics = Effect.fnUntraced(function* (
   thread: Doc<"threads">,
   assistantMessageId: string,
   metrics: readonly AgentRunMetric[],
 ) {
   if (metrics.length === 0) return;
-  const existing = await ctx.db.query("agentRunMetrics")
+  const existing = yield* dbRead((db) => db.query("agentRunMetrics")
     .withIndex("by_assistant_message", (q) => q.eq("assistantMessageId", assistantMessageId))
-    .first();
+    .first());
   if (existing) return;
-  const createdAt = Date.now();
+  const createdAt = yield* Clock.currentTimeMillis;
   for (const metric of metrics) {
-    await ctx.db.insert("agentRunMetrics", {
+    yield* dbWrite((db) => db.insert("agentRunMetrics", {
       ...metric,
       userId: thread.authorId,
       projectId: thread.projectId,
       threadId: thread.threadId,
       assistantMessageId,
       createdAt,
-    });
+    }));
   }
-}
+});
 
 type LastFix = { createdAt: number; pullRequestNumber: number; headSha: string; startedAt: number };
 
@@ -41,11 +42,11 @@ function ciOutcome(thread: Doc<"threads"> | null, lastFix: LastFix): ThreadCiOut
   return outcome.green ? "green" : "not_green";
 }
 
-export async function loadRoleScorecard(ctx: Pick<QueryCtx, "db">, userId: string, role: AgentMetricRole) {
-  const rows = await ctx.db.query("agentRunMetrics")
+export const loadRoleScorecard = Effect.fnUntraced(function* (userId: string, role: AgentMetricRole) {
+  const rows = yield* dbRead((db) => db.query("agentRunMetrics")
     .withIndex("by_user_role_created", (q) => q.eq("userId", userId).eq("role", role))
     .order("desc")
-    .take(SCORECARD_WINDOW);
+    .take(SCORECARD_WINDOW));
   const lastFixes = new Map<string, LastFix>();
   for (const row of rows) {
     const previous = lastFixes.get(row.threadId);
@@ -54,11 +55,10 @@ export async function loadRoleScorecard(ctx: Pick<QueryCtx, "db">, userId: strin
     }
   }
   const entries = Array.from(lastFixes.entries());
-  const threads = await Promise.all(
-    entries.map(([threadId]) =>
-      ctx.db.query("threads").withIndex("by_thread_id", (q) => q.eq("threadId", threadId)).unique(),
-    ),
-  );
+  const threads = yield* Effect.forEach(entries, ([threadId]) =>
+    dbRead((db) => db.query("threads").withIndex("by_thread_id", (q) => q.eq("threadId", threadId)).unique()), {
+    concurrency: "unbounded",
+  });
   const outcomes = new Map<string, ThreadCiOutcome>();
   for (const [index, [threadId, lastFix]] of entries.entries()) {
     const thread = threads[index] ?? null;
@@ -66,4 +66,4 @@ export async function loadRoleScorecard(ctx: Pick<QueryCtx, "db">, userId: strin
     if (outcome) outcomes.set(threadId, outcome);
   }
   return scoreRole(role, rows, outcomes);
-}
+});
