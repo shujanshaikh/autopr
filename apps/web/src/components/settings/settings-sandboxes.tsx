@@ -2,6 +2,7 @@ import type { api } from "@autopr/backend/convex/_generated/api";
 import type { FunctionReturnType } from "convex/server";
 import { Loader2 } from "lucide-react";
 
+import { BoatLogo } from "#/components/icons/boat-logo";
 import { SettingsRow, SettingsSection } from "#/components/settings/settings-section";
 
 export type BoatStatus = FunctionReturnType<typeof api.boatAccounts.status>;
@@ -32,7 +33,15 @@ export function SandboxAccountSettings({
   return (
     <div className="flex flex-col gap-3">
       <SettingsSection title="Boat account">
-        <SettingsRow label="Your Boat account" description={status ? accountDescription(status) : undefined}>
+        <SettingsRow
+          label="Your Boat account"
+          description={status ? accountDescription(status) : undefined}
+          icon={(
+            <span className="flex size-9 shrink-0 items-center justify-center rounded-lg bg-[#263FA9] text-white">
+              <BoatLogo className="size-[18px]" />
+            </span>
+          )}
+        >
           {status === undefined ? null : status.connected ? (
             <button type="button" className={buttonClass} disabled={busy} onClick={onDisconnect}>
               {busy ? <Loader2 className="size-3.5 animate-spin" aria-hidden="true" /> : null}

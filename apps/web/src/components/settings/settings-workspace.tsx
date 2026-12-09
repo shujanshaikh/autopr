@@ -13,7 +13,6 @@ import { useAuth } from "@workos/authkit-tanstack-react-start/client";
 import { useAction, useQuery } from "convex/react";
 import {
   ArrowLeft,
-  Box,
   HardDrive,
   FolderGit2,
   LogOut,
@@ -26,6 +25,7 @@ import { useTheme } from "next-themes";
 import { useState, type ComponentProps, type ReactNode } from "react";
 
 import { WorkOSUserButton } from "#/components/auth/workos-user-button";
+import { BoatLogo } from "#/components/icons/boat-logo";
 import { OpenAILogo } from "#/components/icons/openai-logo";
 import { SettingsGithub } from "#/components/settings/settings-github";
 import { SettingsRow, SettingsSection } from "#/components/settings/settings-section";
@@ -55,7 +55,7 @@ interface SettingsTabDefinition {
   group: string;
   description: string;
   keywords: string;
-  icon: LucideIcon | typeof OpenAILogo;
+  icon: LucideIcon | typeof OpenAILogo | typeof BoatLogo;
 }
 
 const SETTINGS_TABS = [
@@ -81,7 +81,7 @@ const SETTINGS_TABS = [
     group: "Agents",
     description: "Connect the Boat account your sandboxes run on.",
     keywords: "boat sandbox account connect sign in bring your own",
-    icon: Box,
+    icon: BoatLogo,
   },
   {
     id: "drive",

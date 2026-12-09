@@ -5,7 +5,6 @@ import * as WebBrowser from "expo-web-browser";
 import { useQuery } from "convex/react";
 import type { FunctionReturnType } from "convex/server";
 import {
-  Box,
   ChevronRight,
   FolderGit2,
   LogOut,
@@ -20,6 +19,7 @@ import { useSafeAreaInsets } from "react-native-safe-area-context";
 
 import { useAuth } from "../auth/AuthProvider";
 import { AnthropicIcon } from "../components/AnthropicIcon";
+import { BoatIcon } from "../components/BoatIcon";
 import { GitHubIcon } from "../components/GitHubIcon";
 import { OpenAIIcon } from "../components/OpenAIIcon";
 import { SheetSectionTitle } from "../components/SheetList";
@@ -159,7 +159,7 @@ function ConnectionsSection() {
           ]}
         >
           <View style={[styles.rowIcon, { backgroundColor: theme.surfaceSoft }]}>
-            <Box color={theme.ink} size={18} />
+            <BoatIcon size={18} />
           </View>
           <View style={styles.rowCopy}>
             <Text style={[styles.rowTitle, { color: theme.ink }]}>Boat</Text>
