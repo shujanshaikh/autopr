@@ -200,11 +200,25 @@ export const listByThread = query({
       .collect());
 
     return yield* Effect.forEach(messages, (message) =>
-      Effect.map(refreshR2FilePartUrls(identity.subject, message.parts), (parts) => ({ ...message, parts })), {
+      Effect.map(refreshR2FilePartUrls(identity.subject, message.parts), (parts) => ({ ...messageRow(message), parts })), {
       concurrency: "unbounded",
     });
   })),
 });
+
+function messageRow(message: MessageDoc) {
+  return {
+    messageId: message.messageId,
+    role: message.role,
+    partsR2Key: message.partsR2Key,
+    partsBlobContentType: message.partsBlobContentType,
+    partsBlobSizeBytes: message.partsBlobSizeBytes,
+    partsBlobSha256: message.partsBlobSha256,
+    metadata: message.metadata,
+    createdAt: message.createdAt,
+    updatedAt: message.updatedAt,
+  };
+}
 
 export const getFirstUserMessageForTitle = query({
   args: {
