@@ -111,10 +111,8 @@ function refreshingBoat(base: BoatProvider, ensureFresh: () => Promise<void>): B
   };
 }
 
-type BoatAccountName = "owner" | "server";
-
 interface BoatAccount {
-  readonly name: BoatAccountName;
+  readonly name: "owner" | "server";
   readonly client: BoatProvider;
 }
 
@@ -158,12 +156,8 @@ const findHolder = Effect.fn("BoatApi.findHolder")(function* (
 ) {
   const holder = (yield* holds(first, probe)) ? first : (yield* holds(second, probe)) ? second : undefined;
   yield* Effect.annotateCurrentSpan({ "boat.lookup": probe.key, "boat.holder": holder?.name ?? "none" });
-  if (!holder) {
-    yield* Effect.logDebug("Neither Boat account holds this resource; using the first").pipe(Effect.annotateLogs({ lookup: probe.key }));
-    return first;
-  }
-  owner.holders.set(probe.key, holder);
-  return holder;
+  if (holder) owner.holders.set(probe.key, holder);
+  return holder ?? first;
 });
 
 export class BoatApi extends Context.Service<BoatApi, {
@@ -172,14 +166,10 @@ export class BoatApi extends Context.Service<BoatApi, {
   destroy(sandboxId: string): Effect.Effect<void, SandboxError>;
 }>()("@autopr/agent/sandbox/BoatApi") {
   static readonly layer = Layer.sync(BoatApi, () => {
-    const servers = new Map<string, BoatAccount>();
+    let shared: BoatAccount | undefined;
     const owners = new WeakMap<BoatTokenSource, Option.Option<OwnerAccount>>();
 
-    const server = (apiKey: string) => {
-      let account = servers.get(apiKey);
-      if (!account) servers.set(apiKey, account = { name: "server", client: attachableBoat(boat({ snapshots: true, apiKey })) });
-      return account;
-    };
+    const server = (apiKey: string) => (shared ??= { name: "server", client: attachableBoat(boat({ snapshots: true, apiKey })) });
 
     const owner = Effect.fnUntraced(function* (source: BoatTokenSource) {
       const known = owners.get(source);
@@ -208,10 +198,10 @@ export class BoatApi extends Context.Service<BoatApi, {
       }
       const { own, preferServer } = account.value;
       if (Option.isNone(key)) return own;
-      const shared = server(key.value);
-      const preferred = preferServer ? [shared, own] as const : [own, shared] as const;
+      const serverAccount = server(key.value);
+      const preferred = preferServer ? [serverAccount, own] as const : [own, serverAccount] as const;
       if (sandboxId !== undefined) {
-        return yield* lookup(account.value, [own, shared], {
+        return yield* lookup(account.value, [own, serverAccount], {
           key: `sandbox:${sandboxId}`,
           path: "/sandboxes/{sandboxId}",
           params: { sandboxId },

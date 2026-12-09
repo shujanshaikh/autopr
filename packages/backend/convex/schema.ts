@@ -124,7 +124,6 @@ export default defineSchema({
     email: v.optional(v.string()),
     refreshLease: v.optional(v.object({ id: v.string(), expiresAt: v.number() })),
     preferServer: v.optional(v.boolean()),
-    connectedAt: v.number(),
     updatedAt: v.number(),
   }).index("by_author", ["authorId"]),
 

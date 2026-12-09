@@ -42,8 +42,6 @@ export const status = query({
       preferServer: v.boolean(),
       login: v.optional(v.string()),
       email: v.optional(v.string()),
-      scope: v.string(),
-      connectedAt: v.number(),
     }),
   ),
   handler: (ctx) => runQueryHandler(ctx, Effect.gen(function* () {
@@ -56,8 +54,6 @@ export const status = query({
       preferServer: server && account.preferServer === true,
       login: account.login,
       email: account.email,
-      scope: account.tokens.scope,
-      connectedAt: account.connectedAt,
     };
   })),
 });
@@ -79,11 +75,6 @@ const revokeQuietly = (refreshToken: string) =>
     Effect.catch((error) => Effect.logWarning("Could not revoke the Boat connection", error)),
   );
 
-const missingScopes = (scope: string) => {
-  const granted = new Set(scope.split(" "));
-  return BOAT_REQUIRED_SCOPES.filter((required) => !granted.has(required));
-};
-
 const connectAccount = Effect.fn("BoatAccounts.connect")(function* (
   authorId: string,
   args: { code: string; codeVerifier: string; redirectUri: string },
@@ -95,7 +86,8 @@ const connectAccount = Effect.fn("BoatAccounts.connect")(function* (
   }
   const oauth = yield* BoatOAuth;
   const tokens = yield* oauth.exchangeCode(args);
-  const missing = missingScopes(tokens.scope);
+  const granted = new Set(tokens.scope.split(" "));
+  const missing = BOAT_REQUIRED_SCOPES.filter((scope) => !granted.has(scope));
   if (missing.length > 0) {
     yield* Effect.logWarning("Boat granted fewer permissions than Autopr needs").pipe(Effect.annotateLogs({ missing: missing.join(" ") }));
     yield* revokeQuietly(tokens.refreshToken);
@@ -199,7 +191,7 @@ export const saveConnectionInternal = internalMutation({
   handler: (ctx, { authorId, tokens, login, email }) => runMutationHandler(ctx, Effect.gen(function* () {
     const existing = yield* findAccount(authorId);
     const now = yield* Clock.currentTimeMillis;
-    const fields = { tokens, login, email, refreshLease: undefined, preferServer: undefined, connectedAt: now, updatedAt: now };
+    const fields = { tokens, login, email, refreshLease: undefined, preferServer: undefined, updatedAt: now };
     if (!existing) {
       yield* dbWrite((db) => db.insert("boatAccounts", { authorId, ...fields }));
       return null;

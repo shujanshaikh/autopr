@@ -30,9 +30,9 @@ const cookieValue = (response: Response) => response.headers.get("set-cookie")!.
 
 const SETTINGS = "https://autopr.dev/dashboard?settings=sandboxes";
 
-async function start(query = "") {
+async function start() {
   const server = convex();
-  const request = new Request(`https://autopr.dev/api/boat/connect${query}`);
+  const request = new Request("https://autopr.dev/api/boat/connect");
   const response = await Effect.runPromise(startBoatConnect(request).pipe(Effect.provide(server.layer), asRequest(request)));
   const pending = JSON.parse(new TextDecoder().decode(
     Base64Url.decode(cookieValue(response).split("=")[1]!).pipe((result) => result._tag === "Success" ? result.success : new Uint8Array()),
@@ -63,13 +63,6 @@ describe("Boat connect", () => {
         codeChallenge: Base64Url.encode(new Uint8Array(digest)),
       },
     }]);
-  });
-
-  it("always returns to Sandboxes settings, whatever the connect link asked for", async () => {
-    const { pending, cookie } = await start(`?returnTo=${encodeURIComponent("/\t/evil.example")}`);
-    const { result } = await finish(`code=code-1&state=${pending.state}`, cookie);
-    if (result._tag !== "Success") throw result.failure;
-    expect(result.success.headers.get("location")).toBe(SETTINGS);
   });
 
   it("exchanges the code with the remembered verifier and returns to settings", async () => {

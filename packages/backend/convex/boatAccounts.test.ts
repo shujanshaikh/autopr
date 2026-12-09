@@ -31,7 +31,7 @@ const mutations: Record<string, (ctx: unknown, args: never) => unknown> = {
 function boatStore(tokens?: Record<string, unknown> | null) {
   const { db, rows } = fakeDb({
     boatAccounts: tokens === undefined ? [] : [{
-      authorId: "owner", connectedAt: 1, updatedAt: 1,
+      authorId: "owner", updatedAt: 1,
       ...(tokens && { tokens: { scope: "exec", accessToken: "boat_old", refreshToken: "boatrt_old", ...tokens } }),
     }],
   });
@@ -100,7 +100,7 @@ describe("Boat token refresh", () => {
     expect(yield* statusOf(boatStore())).toEqual({ connected: false, revoked: false, serverAvailable: true });
     expect(yield* statusOf(boatStore(null))).toEqual({ connected: false, revoked: true, serverAvailable: true });
     vi.stubEnv("BOAT_API_KEY", "");
-    expect(yield* statusOf(boatStore({ expiresAt: 1 }))).toMatchObject({ connected: true, serverAvailable: false, scope: "exec" });
+    expect(yield* statusOf(boatStore({ expiresAt: 1 }))).toMatchObject({ connected: true, serverAvailable: false });
     vi.unstubAllEnvs();
   }));
 
