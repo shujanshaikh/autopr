@@ -31,8 +31,6 @@ export const GitHubRepository = Schema.Struct({
   fullName: Schema.String,
   owner: Schema.String,
   name: Schema.String,
-  htmlUrl: Schema.String,
-  cloneUrl: Schema.String,
   defaultBranch: Schema.String,
   private: lenient(Schema.Boolean),
 });

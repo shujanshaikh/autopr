@@ -17,7 +17,7 @@ import { ProjectPicker } from "#/components/new-thread/project-picker";
 import { useRepositoryDraft } from "#/components/new-thread/repository-draft";
 import { ThreadStartPreview } from "#/components/thread/thread-start-preview";
 import { fetchJson } from "#/lib/fetch-json";
-import type { GithubOAuthBranch, GithubOAuthRepository } from "#/lib/github-api";
+import type { GithubOAuthBranch, GithubRepositoryChoice } from "#/lib/github-api";
 import { useGithubBranches, type GithubAppInstallation } from "#/lib/github-branches";
 import { useModelProviders } from "#/lib/model-providers";
 import { buildThreadStartNavigation } from "#/lib/thread-start-navigation";
@@ -56,8 +56,6 @@ export function NewRepositoryComposer() {
             fullName: repository.fullName,
             owner: repository.owner,
             name: repository.name,
-            htmlUrl: repository.htmlUrl,
-            cloneUrl: repository.cloneUrl,
             defaultBranch: repository.defaultBranch,
           },
           branch,
@@ -148,7 +146,7 @@ export function NewRepositoryComposer() {
 }
 
 function resolveBranch(
-  repository: GithubOAuthRepository | undefined,
+  repository: GithubRepositoryChoice | undefined,
   branches: readonly GithubOAuthBranch[],
   branchChoice: { repository: string; branch: string } | undefined,
 ) {
@@ -168,7 +166,7 @@ function composerReadiness({
   prompt,
   starting,
 }: {
-  repository: GithubOAuthRepository | undefined;
+  repository: GithubRepositoryChoice | undefined;
   branch: string;
   githubApp: GithubAppInstallation | undefined;
   connected: boolean;
@@ -196,11 +194,11 @@ function ComposerToolbar({
   onBranchChoice,
 }: {
   projects: ComponentProps<typeof ProjectPicker>["projects"];
-  repository: GithubOAuthRepository | undefined;
+  repository: GithubRepositoryChoice | undefined;
   branches: readonly GithubOAuthBranch[];
   branch: string;
   branchesLoading: boolean;
-  onAddRepository: (repository: GithubOAuthRepository) => void;
+  onAddRepository: (repository: GithubRepositoryChoice) => void;
   onProjectChosen: () => void;
   onBranchChoice: (choice: { repository: string; branch: string }) => void;
 }) {
@@ -278,7 +276,7 @@ function ComposerForm({
   branchesLoading,
   canSend,
 }: {
-  repository: GithubOAuthRepository | undefined;
+  repository: GithubRepositoryChoice | undefined;
   issue: ComponentProps<typeof ModelConnectionNotice>["issue"];
   prompt: string;
   onPromptChange: (prompt: string) => void;

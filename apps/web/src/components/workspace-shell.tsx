@@ -30,7 +30,7 @@ import {
 import { SidebarResizeHandle, sidebarWidthValue, useSidebarWidth } from "#/components/sidebar-resize-handle";
 import { ThreadTabs } from "#/components/thread-tabs";
 import { WorkspaceSidebar } from "#/components/workspace-sidebar";
-import type { GithubOAuthRepository } from "#/lib/github-api";
+import type { GithubRepositoryChoice } from "#/lib/github-api";
 import { useWarmRecentThreads } from "#/lib/thread-messages-query";
 
 const DeleteProjectContext = createContext<(projectId: string) => void>(() => undefined);
@@ -65,7 +65,7 @@ export function WorkspaceShell({
   const [projectIdToDelete, setProjectIdToDelete] = useState<string | undefined>();
   const [isDeletingProject, setIsDeletingProject] = useState(false);
   const [deleteError, setDeleteError] = useState<string | undefined>();
-  const addRepository = useCallback((repository?: GithubOAuthRepository) => {
+  const addRepository = useCallback((repository?: GithubRepositoryChoice) => {
     setDraft((current) => ({ ...current, repository, pathname }));
   }, [pathname]);
   const closeDraft = useCallback(() => {
