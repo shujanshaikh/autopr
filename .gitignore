@@ -3,6 +3,9 @@ node_modules
 .pnp
 .pnp.js
 
+# Library sources for agents to read, cloned by scripts/vendor-repos.mjs
+repos
+
 # Build outputs
 dist
 build
