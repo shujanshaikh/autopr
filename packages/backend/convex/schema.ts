@@ -1,7 +1,7 @@
 import { defineSchema, defineTable } from "convex/server";
 import { v } from "convex/values";
 
-import { lastRunValidator, messageRoleValidator, threadRunValidator } from "./lib/agentRun";
+import { agentSaveValidator, lastRunValidator, messageRoleValidator, threadRunValidator } from "./lib/agentRun";
 import { autopilotStateValidator } from "./lib/autopilot";
 import { pilotStateValidator } from "./lib/pilot";
 import { driveVersionActionValidator, repoSkillValidator } from "./lib/driveValidators";
@@ -180,6 +180,7 @@ export default defineSchema({
     .index("by_author_project_git_status_pull_request", ["authorId", "projectId", "gitStatus.pullRequest.number"])
     .index("by_author_project_feature_branch", ["authorId", "projectId", "featureBranch"])
     .index("by_sandbox_last_active", ["sandboxLastActiveAt"])
+    .index("by_run_stale_at", ["run.staleAt"])
     .index("by_autopilot_pull_request", ["autopilot.pullRequestKey"]),
 
   gitOperations: defineTable({
@@ -223,6 +224,7 @@ export default defineSchema({
     partsBlobSizeBytes: v.optional(v.number()),
     partsBlobSha256: v.optional(v.string()),
     agentPersistenceTokenHash: v.optional(v.string()),
+    agentSave: v.optional(agentSaveValidator),
     metadata: v.optional(v.any()),
     createdAt: v.number(),
     updatedAt: v.number(),

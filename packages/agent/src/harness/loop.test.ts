@@ -1,8 +1,8 @@
-import { jsonSchema, tool, type ModelMessage } from "ai";
+import { APICallError, jsonSchema, RetryError, StreamProviderError, tool, type ModelMessage } from "ai";
 import { describe, expect, it } from "vite-plus/test";
 
 import { memorySession, promptText, scriptedModel } from "../test/model";
-import { meteredModel, pruneToolTraffic, runHelperLoop, streamHarnessTurn } from "./loop";
+import { isRetryableModelError, meteredModel, ModelStreamStalled, pruneToolTraffic, runHelperLoop, streamHarnessTurn } from "./loop";
 import { machineTools } from "./tools";
 
 const machine = () => memorySession({
@@ -83,6 +83,28 @@ describe("streamHarnessTurn", () => {
     expect(await turn.end()).toMatchObject({ status: "failed", error: { message: "invalid x-api-key" } });
   });
 
+  it("gives up on a model that stops sending its reply, so the turn can be retried", async () => {
+    const turn = streamHarnessTurn({
+      model: { model: scriptedModel({ hang: true }) },
+      instructions: "",
+      messages: ask("Go"),
+      tools: {},
+      stallTimeouts: { firstChunkMs: 20, chunkMs: 20 },
+    });
+    await drain(turn.stream);
+    const end = await turn.end();
+    expect(end).toMatchObject({ status: "interrupted" });
+    expect(end.status === "interrupted" && end.error).toBeInstanceOf(ModelStreamStalled);
+  });
+
+  it("treats a stop the caller asked for as neither a stall nor a failure to retry", async () => {
+    const abort = new AbortController();
+    const turn = streamHarnessTurn({ model: { model: scriptedModel({ hang: true }) }, instructions: "", messages: ask("Go"), tools: {}, signal: abort.signal });
+    setTimeout(() => abort.abort(), 20);
+    await drain(turn.stream);
+    expect((await turn.end()).status).toBe("failed");
+  });
+
   it("fails a turn whose reply was cut off at the output limit instead of calling it done", async () => {
     const turn = streamHarnessTurn({ model: { model: scriptedModel({ text: "I will now edit", cutOff: true }) }, instructions: "", messages: ask("Go"), tools: {} });
     await drain(turn.stream);
@@ -131,6 +153,28 @@ describe("streamHarnessTurn", () => {
     const turn = streamHarnessTurn({ model: { model }, instructions: "", messages: ask("Go"), tools: machineTools(session), maxSteps: 1 });
     await drain(turn.stream);
     expect(await turn.end()).toMatchObject({ status: "failed", error: { message: expect.stringContaining("1 steps") } });
+  });
+});
+
+describe("isRetryableModelError", () => {
+  const apiError = (statusCode: number) =>
+    new APICallError({ message: `HTTP ${statusCode}`, url: "https://api.example.com", requestBodyValues: {}, statusCode });
+
+  it("retries rate limits, server errors, dropped connections and stalls", () => {
+    expect(isRetryableModelError(apiError(429))).toBe(true);
+    expect(isRetryableModelError(apiError(503))).toBe(true);
+    expect(isRetryableModelError(new RetryError({ message: "gave up", reason: "maxRetriesExceeded", errors: [apiError(429)] }))).toBe(true);
+    expect(isRetryableModelError(new TypeError("fetch failed", { cause: Object.assign(new Error("socket hang up"), { code: "ECONNRESET" }) }))).toBe(true);
+    expect(isRetryableModelError(new TypeError("terminated"))).toBe(true);
+    expect(isRetryableModelError(new ModelStreamStalled("silent"))).toBe(true);
+  });
+
+  it("does not retry errors that would fail the same way again", () => {
+    expect(isRetryableModelError(apiError(401))).toBe(false);
+    expect(isRetryableModelError(apiError(400))).toBe(false);
+    expect(isRetryableModelError(new StreamProviderError({ message: "invalid_request_error" }))).toBe(false);
+    expect(isRetryableModelError(new Error("Your credit balance is too low."))).toBe(false);
+    expect(isRetryableModelError("boom")).toBe(false);
   });
 });
 

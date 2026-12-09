@@ -18,7 +18,7 @@ import { HttpServerRequest } from "effect/http";
 import { describe, expect } from "vite-plus/test";
 
 import { ConvexServer } from "./convex-server";
-import { reconcileThreadWithTriggerRun, cancelTurnWorker, TriggerRuns, triggerRunFailureMessage } from "./trigger-agent-run-server";
+import { reconcileThreadWithTriggerRun, cancelTurnWorker, settleStaleRun, TriggerRuns, triggerRunFailureMessage } from "./trigger-agent-run-server";
 
 describe("Trigger run error display", () => {
   it("uses the root stack exception instead of Trigger's generic wrapper", () => {
@@ -112,5 +112,45 @@ describe("cancelling a turn's worker", () => {
       expect(cancelled).toEqual(["run-2"]);
       expect(finished).toEqual([{ threadId: "thread-1", runId: "run-2", cancelledAssistantMessageId: "assistant-1" }]);
     }).pipe(Effect.provide(layer));
+  });
+});
+
+describe("settling a run whose worker stopped beating", () => {
+  const stale = { projectId: "project-1", threadId: "thread-1", runId: "run-1" };
+  const tags = ["project:project-1", "thread:thread-1"];
+
+  function services(run: Record<string, unknown> | null) {
+    const calls: string[] = [];
+    const call = (ref: FunctionReference<"query" | "mutation" | "action">) => Effect.sync(() => {
+      const name = getFunctionName(ref);
+      calls.push(name);
+      if (name === "threads:get") return { threadId: "thread-1", run: { status: "running", runId: "run-1", assistantMessageId: "assistant-1" } };
+      return null;
+    });
+    const layer = Layer.mergeAll(
+      Layer.succeed(ConvexServer, { query: call, mutation: call, action: call } as never),
+      Layer.succeed(HttpServerRequest.HttpServerRequest, HttpServerRequest.fromWeb(new Request("https://autopr.test/"))),
+      Layer.succeed(TriggerRuns, {
+        cancel: () => Effect.void,
+        retrieve: () => Effect.succeed(Option.fromNullishOr(run)),
+      } as never),
+    );
+    return { calls, layer };
+  }
+
+  it.effect("leaves a run alone while Trigger.dev still has it", () => {
+    const alive = services({ taskIdentifier: "autopr-agent", tags, isCompleted: false, isFailed: false, isCancelled: false });
+    return Effect.gen(function* () {
+      expect(yield* settleStaleRun(stale)).toBe("alive");
+      expect(alive.calls).toEqual([]);
+    }).pipe(Effect.provide(alive.layer));
+  });
+
+  it.effect("ends the turn when Trigger.dev no longer knows the run", () => {
+    const missing = services(null);
+    return Effect.gen(function* () {
+      expect(yield* settleStaleRun(stale)).toBe("settled");
+      expect(missing.calls).toContain("threads:markRunFinished");
+    }).pipe(Effect.provide(missing.layer));
   });
 });

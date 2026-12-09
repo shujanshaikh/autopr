@@ -2,7 +2,7 @@ import { AGENT_PERSISTENCE_GRANT_INVALID } from "@autopr/backend/convex/lib/agen
 import { fetchAction } from "convex/nextjs";
 import type { FunctionArgs, FunctionReference, FunctionReturnType } from "convex/server";
 import { ConvexError } from "convex/values";
-import { Context, Effect, Layer, Option, Schema } from "effect";
+import { Context, Duration, Effect, Layer, Option, Schedule, Schema } from "effect";
 
 import { optionalEnv } from "#/lib/workos-client";
 
@@ -24,6 +24,22 @@ const failure = (cause: unknown) =>
     ? new PersistenceGrantInvalid()
     : new AgentConvexError({ message: cause instanceof Error ? cause.message : String(cause), cause });
 
+const CALL_TIMEOUT = Duration.seconds(30);
+const CALL_RETRIES = 5;
+
+export const resilientConvexCall = <A>(call: Effect.Effect<A, AgentConvexError | PersistenceGrantInvalid>) =>
+  call.pipe(
+    Effect.timeoutOrElse({
+      duration: CALL_TIMEOUT,
+      orElse: () => Effect.fail(new AgentConvexError({ message: "Convex did not answer within 30 seconds." })),
+    }),
+    Effect.retry({
+      while: (error) => error._tag === "AgentConvexError" && !(error.cause instanceof ConvexError),
+      times: CALL_RETRIES,
+      schedule: Schedule.exponential("500 millis").pipe(Schedule.jittered),
+    }),
+  );
+
 export class AgentConvex extends Context.Service<AgentConvex, {
   action<Ref extends FunctionReference<"action">>(
     ref: Ref,
@@ -38,7 +54,7 @@ export class AgentConvex extends Context.Service<AgentConvex, {
     return AgentConvex.of({
       action: (ref, args) =>
         Effect.flatMap(url, (url) =>
-          Effect.tryPromise({ try: () => fetchAction(ref, args, { url }), catch: failure })).pipe(
+          resilientConvexCall(Effect.tryPromise({ try: () => fetchAction(ref, args, { url }), catch: failure }))).pipe(
           Effect.withSpan("AgentConvex.action"),
         ),
     });

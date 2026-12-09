@@ -3,7 +3,8 @@ import { describe, expect, it } from "vite-plus/test";
 
 import { hashAgentPersistenceToken } from "./lib/agentPersistence";
 import { fakeDb, handlerOf } from "./lib/fakeDb.test-helper";
-import { createTurn, listThreadForAgentInternal } from "./messages";
+import { AUTOPR_SERVER_ISSUER, AUTOPR_SERVER_SUBJECT } from "./lib/serverIdentity";
+import { createTurn, listThreadForAgentInternal, patchAssistantInternal } from "./messages";
 import {
   claimThreadMachineDeletionInternal,
   createFromGithubPullRequest,
@@ -17,6 +18,9 @@ import {
   recordAgentRunIssue,
   recordAgentRunIssueFromAgentInternal,
   recordPullRequestCiOutcome,
+  deferStaleRun,
+  listStaleRuns,
+  recordRunHeartbeatFromAgentInternal,
   recoverRun,
   stopActiveTurn,
   removeInternal,
@@ -218,7 +222,45 @@ describe("turns that outlive their worker", () => {
   it("records which message a run streams when the run starts", async () => {
     const { ctx, tokenHash, thread } = await context();
     await handlerOf(markTaskTurnStartedInternal)(ctx, { ...args, tokenHash, runId: "run-1", sandboxId: "thread-machine-1" });
-    expect(thread().run).toEqual({ status: "running", runId: "run-1", assistantMessageId: "assistant-1" });
+    expect(thread().run).toEqual({ status: "running", runId: "run-1", assistantMessageId: "assistant-1", staleAt: expect.any(Number) });
+  });
+
+  it("keeps the heartbeat of the run that owns the turn, and restarts it when a new worker takes over", async () => {
+    const { ctx, tokenHash, thread } = await context({ run: { status: "running", runId: "run-1", assistantMessageId: "assistant-1", staleAt: 1 } });
+    const beat = handlerOf(recordRunHeartbeatFromAgentInternal);
+    await beat(ctx, { ...args, tokenHash, runId: "run-other" });
+    expect(thread().run).toMatchObject({ runId: "run-1", staleAt: 1 });
+    await beat(ctx, { ...args, tokenHash, runId: "run-1" });
+    expect((thread().run as { staleAt: number }).staleAt).toBeGreaterThan(Date.now());
+
+    await ctx.db.patch(thread()._id, { run: { status: "running", runId: "run-1", assistantMessageId: "assistant-1", staleAt: 1 } });
+    await handlerOf(handOverRunFromAgentInternal)(ctx, { ...args, tokenHash, fromRunId: "run-1", toRunId: "run-2" });
+    expect(thread().run).toMatchObject({ runId: "run-2" });
+    expect((thread().run as { staleAt: number }).staleAt).toBeGreaterThan(Date.now());
+  });
+
+  it("keeps a save that lands late, or from a worker that lost the turn, from overwriting newer progress", async () => {
+    const { ctx, rows, tokenHash } = await context({ run: { status: "running", runId: "run-1", assistantMessageId: "assistant-1" } });
+    const patch = handlerOf(patchAssistantInternal);
+    const parts = () => rows("messages")[0]!.parts;
+    const save = (runId: string, seq: number) => patch(ctx, {
+      ...args,
+      authorId: "owner",
+      agentPersistenceTokenHash: tokenHash,
+      parts: [{ type: "text", text: `${runId}:${seq}` }],
+      agentSave: { runId, seq },
+    });
+
+    expect(await save("run-1", 2)).toMatchObject({ applied: true });
+    expect(await save("run-1", 1)).toMatchObject({ applied: false });
+    expect(await save("run-1", 2)).toMatchObject({ applied: false });
+    expect(await save("run-0", 9)).toMatchObject({ applied: false });
+    expect(parts()).toEqual([{ type: "text", text: "run-1:2" }]);
+
+    await handlerOf(handOverRunFromAgentInternal)(ctx, { ...args, tokenHash, fromRunId: "run-1", toRunId: "run-2" });
+    expect(await save("run-2", 1)).toMatchObject({ applied: true });
+    expect(await save("run-1", 3)).toMatchObject({ applied: false });
+    expect(parts()).toEqual([{ type: "text", text: "run-2:1" }]);
   });
 
   it("moves the run to the worker that takes over, and only from the run that owns the turn", async () => {
@@ -257,6 +299,44 @@ describe("turns that outlive their worker", () => {
     expect(thread().run).toBeUndefined();
     expect(await handlerOf(recoverRun)(ctx, { threadId: "thread-1", fromRunId: "run-1", toRunId: "run-2" })).toBe(false);
     expect(thread()).toMatchObject({ run: undefined, lastRun: { runId: "run-1" } });
+  });
+
+  const running = (runId: string, staleAt?: number) => ({ status: "running", runId, assistantMessageId: `${runId}-reply`, staleAt });
+  const asServer = { getUserIdentity: async () => ({ issuer: AUTOPR_SERVER_ISSUER, subject: AUTOPR_SERVER_SUBJECT }) };
+  const asOwner = { getUserIdentity: async () => ({ subject: "owner" }) };
+
+  it("lists only runs whose worker stopped beating, and only to the server", async () => {
+    const now = Date.now();
+    const { db } = fakeDb({
+      threads: [
+        { threadId: "silent", projectId: "project-1", authorId: "owner", run: running("run-silent", now - 60_000) },
+        { threadId: "beating", projectId: "project-1", authorId: "owner", run: running("run-beating", now + 60_000) },
+        { threadId: "legacy", projectId: "project-1", authorId: "owner", run: running("run-legacy") },
+        { threadId: "queued", projectId: "project-1", authorId: "owner", run: { status: "queued", assistantMessageId: "q", expiresAt: 1 } },
+        { threadId: "idle", projectId: "project-1", authorId: "owner" },
+      ],
+    });
+    const list = handlerOf(listStaleRuns);
+    expect(await list({ db, auth: asServer }, { now })).toEqual([{ threadId: "silent", projectId: "project-1", authorId: "owner", runId: "run-silent" }]);
+    expect(await list({ db, auth: asServer }, { now: now + 10 * 60_000 })).toHaveLength(2);
+    await expect(list({ db, auth: asOwner }, { now })).rejects.toThrow();
+  });
+
+  it("pushes back a checked run that is still stale, so the sweep reaches the runs behind it", async () => {
+    const now = Date.now();
+    const { db, rows } = fakeDb({
+      threads: [
+        { threadId: "checked", projectId: "project-1", authorId: "owner", run: running("run-checked", now - 60_000) },
+      ],
+    });
+    const runOf = (threadId: string) => rows("threads").find((row) => row.threadId === threadId)?.run as { runId: string; staleAt: number };
+    const defer = handlerOf(deferStaleRun);
+    await defer({ db, auth: asServer }, { threadId: "checked", runId: "run-other" });
+    expect(runOf("checked").staleAt).toBe(now - 60_000);
+    await defer({ db, auth: asServer }, { threadId: "checked", runId: "run-checked" });
+    expect(runOf("checked").staleAt).toBeGreaterThan(now);
+    expect(await handlerOf(listStaleRuns)({ db, auth: asServer }, { now })).toEqual([]);
+    await expect(defer({ db, auth: asOwner }, { threadId: "checked", runId: "run-checked" })).rejects.toThrow();
   });
 });
 

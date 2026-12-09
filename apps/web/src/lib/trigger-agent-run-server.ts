@@ -158,6 +158,17 @@ export const reconcileThreadWithTriggerRun = Effect.fn("reconcileThreadWithTrigg
   }
 });
 
+export const settleStaleRun = Effect.fn("settleStaleRun")(function* (stale: {
+  projectId: string;
+  threadId: string;
+  runId: string;
+}) {
+  const lookup = yield* lookupTriggerAgentRun(stale.runId, stale);
+  if (lookup.status === "found" && !lookup.run.isCompleted) return "alive" as const;
+  yield* reconcileThreadWithTriggerRun(stale.threadId, stale.runId, lookup.status === "found" ? lookup.run : null);
+  return "settled" as const;
+});
+
 export const cancelTurnWorker = Effect.fn("cancelTurnWorker")(function* (
   thread: { projectId: string; threadId: string },
   runId: string,

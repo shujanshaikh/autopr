@@ -23,12 +23,29 @@ export type RunIssue = Infer<typeof runIssueValidator>;
 
 export const threadRunValidator = v.union(
   v.object({ status: v.literal("queued"), assistantMessageId: v.string(), expiresAt: v.number() }),
-  v.object({ status: v.literal("running"), runId: v.string(), assistantMessageId: v.string(), stopped: v.optional(v.boolean()) }),
+  v.object({
+    status: v.literal("running"),
+    runId: v.string(),
+    assistantMessageId: v.string(),
+    stopped: v.optional(v.boolean()),
+    staleAt: v.optional(v.number()),
+  }),
 );
+
+export const agentSaveValidator = v.object({ runId: v.string(), seq: v.number() });
+export type AgentSave = Infer<typeof agentSaveValidator>;
+
+export function supersedesAgentSave(next: AgentSave | undefined, stored: AgentSave | undefined, currentRunId: string | undefined) {
+  if (!next || !stored) return true;
+  if (next.runId === stored.runId) return next.seq > stored.seq;
+  return next.runId === currentRunId;
+}
 
 export const lastRunValidator = v.object({ runId: v.string(), issue: v.optional(runIssueValidator) });
 
 export const MAX_RUN_RECOVERIES = 3;
+export const RUN_HEARTBEAT_EVERY_MS = 60_000;
+export const RUN_HEARTBEAT_STALE_MS = 5 * 60_000;
 
 export function boundedRunIssue(issue: RunIssue): RunIssue {
   return {

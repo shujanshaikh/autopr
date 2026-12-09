@@ -1,8 +1,11 @@
 import type { PatchOperation } from "@autopr/shared/patch";
 import {
+  APICallError,
   generateText,
   isStepCount,
+  RetryError,
   smoothStream,
+  StreamProviderError,
   streamText,
   type LanguageModel,
   type LanguageModelUsage,
@@ -39,6 +42,7 @@ export interface HarnessLoopOptions {
   readonly signal?: AbortSignal | undefined;
   readonly stopAt?: number | undefined;
   readonly maxSteps?: number | undefined;
+  readonly stallTimeouts?: { readonly firstChunkMs: number; readonly chunkMs: number } | undefined;
 }
 
 export interface LoopUsage {
@@ -53,11 +57,41 @@ export interface LoopUsage {
 export type HarnessLoopEnd =
   | { readonly status: "finished" }
   | { readonly status: "out-of-time" }
+  | { readonly status: "interrupted"; readonly error: unknown }
   | { readonly status: "failed"; readonly error: unknown };
 
 export const MAX_TURN_STEPS = 400;
 export const MAX_HELPER_STEPS = 100;
 const RECENT_MESSAGES = 12;
+const FIRST_CHUNK_TIMEOUT_MS = 15 * 60_000;
+const CHUNK_TIMEOUT_MS = 5 * 60_000;
+
+export class ModelStreamStalled extends Error {
+  override readonly name = "ModelStreamStalled";
+}
+
+const NETWORK_ERROR_CODES = new Set([
+  "ECONNRESET",
+  "ECONNREFUSED",
+  "ETIMEDOUT",
+  "EPIPE",
+  "EAI_AGAIN",
+  "UND_ERR_SOCKET",
+  "UND_ERR_CONNECT_TIMEOUT",
+  "UND_ERR_HEADERS_TIMEOUT",
+  "UND_ERR_BODY_TIMEOUT",
+]);
+
+export function isRetryableModelError(error: unknown, depth = 0): boolean {
+  if (depth > 5 || !(error instanceof Error)) return false;
+  if (error instanceof ModelStreamStalled) return true;
+  if (APICallError.isInstance(error) || StreamProviderError.isInstance(error)) return error.isRetryable;
+  if (RetryError.isInstance(error)) return error.reason === "maxRetriesExceeded";
+  const code = (error as { code?: unknown }).code;
+  if (typeof code === "string" && NETWORK_ERROR_CODES.has(code)) return true;
+  if (error.name === "TypeError" && /fetch failed|terminated|network/i.test(error.message)) return true;
+  return isRetryableModelError(error.cause, depth + 1);
+}
 
 const CUT_SHORT: Record<string, string> = {
   error: "The model ended its reply with an error.",
@@ -149,8 +183,12 @@ export function streamHarnessTurn(options: HarnessLoopOptions) {
   const result = streamText({
     ...loopSettings(options, usage),
     experimental_transform: smoothStream({ chunking: "word", delayInMs: null }),
+    timeout: options.stallTimeouts ?? { firstChunkMs: FIRST_CHUNK_TIMEOUT_MS, chunkMs: CHUNK_TIMEOUT_MS },
     onError: ({ error }) => {
       failure ??= { error };
+    },
+    onAbort: () => {
+      if (!options.signal?.aborted) failure ??= { error: new ModelStreamStalled("The model stopped sending its reply.") };
     },
     onEnd: (event) => {
       ended = { stoppedBy: event.stoppedBy, finishReason: event.finishReason, steps: event.steps.length };
@@ -161,7 +199,7 @@ export function streamHarnessTurn(options: HarnessLoopOptions) {
     usage,
     end: async (): Promise<HarnessLoopEnd> => {
       await result.consumeStream();
-      if (failure) return { status: "failed", error: failure.error };
+      if (failure) return isRetryableModelError(failure.error) ? { status: "interrupted", error: failure.error } : { status: "failed", error: failure.error };
       if (!ended) return { status: "failed", error: new Error("The model's reply ended without a result.") };
       return loopEnd(options, ended);
     },
