@@ -1,11 +1,10 @@
-import { getToolName, isToolUIPart, type UIMessage } from "ai";
+import { isToolUIPart, type UIMessage } from "ai";
 import { parsePatch } from "diff";
 
-import { toLegacyToolPart } from "./sandbox-tool-parts";
+import { readMachineToolPart } from "./machine-tool-parts";
 import {
   isContentDetailsOutput,
   isToolDiffPayload,
-  toolSlugFromPart,
   type ToolDiffPayload,
 } from "./tool-parts";
 
@@ -59,15 +58,8 @@ export function extractThreadDiffEntries(messages: readonly Pick<UIMessage, "id"
   for (const message of messages) {
     for (let index = 0; index < message.parts.length; index += 1) {
       const rawPart = message.parts[index];
-      const part = rawPart ? toLegacyToolPart(rawPart) : undefined;
+      const part = rawPart ? readMachineToolPart(rawPart) : undefined;
       if (!part || !isToolUIPart(part)) continue;
-
-      const slug = toolSlugFromPart(
-        part.type,
-        part.type === "dynamic-tool" ? getToolName(part) : undefined,
-      );
-      if (slug !== "edit" && slug !== "write") continue;
-
       const output = "output" in part ? part.output : undefined;
       if (!isContentDetailsOutput(output) || !isToolDiffPayload(output.details.diff)) continue;
 

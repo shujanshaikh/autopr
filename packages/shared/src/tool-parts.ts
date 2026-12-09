@@ -1,6 +1,6 @@
 import { Predicate, Schema } from "effect";
 
-import type { CrewToolName } from "./agent-contract";
+import type { AgentToolName, CrewToolName } from "./agent-contract";
 
 export function toolSlugFromPart(type: string, toolName?: string): string {
   if (type === "dynamic-tool" && toolName) return toolName;
@@ -9,12 +9,17 @@ export function toolSlugFromPart(type: string, toolName?: string): string {
   return parts.slice(1).join("-") || type;
 }
 
-export const PLAN_TOOL_NAME = "plan";
+export type ToolKind = "command" | "file" | "other";
 
-const PRIMARY_TOOL_SLUGS = new Set(["edit", "write", "bash", "computer", PLAN_TOOL_NAME]);
+const TOOL_KINDS: Record<string, ToolKind> = {
+  run: "command",
+  write_file: "file",
+  edit_file: "file",
+  apply_patch: "file",
+} satisfies Partial<Record<AgentToolName, ToolKind>>;
 
-export function isExploreTool(type: string, toolName?: string): boolean {
-  return !PRIMARY_TOOL_SLUGS.has(toolSlugFromPart(type, toolName));
+export function toolKind(slug: string): ToolKind {
+  return Object.hasOwn(TOOL_KINDS, slug) ? TOOL_KINDS[slug]! : "other";
 }
 
 export function pathBasename(path: string): string {
@@ -28,7 +33,11 @@ export function shortDirectory(dir: string): string {
   return segments.length <= 2 ? segments.join("/") : segments.slice(-2).join("/");
 }
 
-const CREW_TOOL_LABELS: Record<string, string> = {
+const TOOL_LABELS: Record<string, string> = {
+  read_file: "Read",
+  start_process: "Start process",
+  process_logs: "Process logs",
+  stop_process: "Stop process",
   crew_list: "Crew",
   crew_start: "Start crew thread",
   crew_message: "Message crew thread",
@@ -36,23 +45,22 @@ const CREW_TOOL_LABELS: Record<string, string> = {
   crew_add: "Add to crew",
   crew_release: "Release crew thread",
   crew_open_pr: "Open crew pull request",
-} satisfies Record<CrewToolName, string>;
+} satisfies Partial<Record<AgentToolName, string>> & Record<CrewToolName, string>;
 
 export function displayToolLabel(slug: string): string {
-  if (slug === "find") return "Glob";
   if (slug === "thread_read") return "Read thread";
   if (!slug) return "Tool";
-  const crewLabel = CREW_TOOL_LABELS[slug];
-  if (crewLabel) return crewLabel;
+  const label = TOOL_LABELS[slug];
+  if (label) return label;
   return slug.charAt(0).toUpperCase() + slug.slice(1);
 }
 
-export function bashCommandFromInput(input: unknown): string {
+export function commandFromInput(input: unknown): string {
   return Predicate.isObject(input) && Predicate.isString(input.command) ? input.command.trim() : "";
 }
 
-export function bashHeaderLabel(input: unknown): string {
-  const normalized = bashCommandFromInput(input).replace(/\s+/g, " ").trim();
+export function commandLabel(input: unknown): string {
+  const normalized = commandFromInput(input).replace(/\s+/g, " ").trim();
   if (!normalized) return "Run shell command";
   if (/\b(vite|dev)\b/.test(normalized) && /\b(run|npm|pnpm|bun|yarn)\b/.test(normalized)) {
     return "Start dev server";
@@ -65,8 +73,8 @@ export function bashHeaderLabel(input: unknown): string {
   return "Run shell command";
 }
 
-export function fileOperationLabel(slug: "edit" | "write", streaming: boolean, failed: boolean): string {
-  if (slug === "write") {
+export function fileOperationLabel(created: boolean, streaming: boolean, failed: boolean): string {
+  if (created) {
     if (streaming) return "Writing";
     return failed ? "Write failed" : "Created";
   }
@@ -96,27 +104,10 @@ export function isShallowDisplayable(data: Record<string, unknown>): boolean {
 export function formatToolSummaryLine(slug: string, input: unknown): string {
   if (!Predicate.isObject(input)) return "";
   switch (slug) {
-    case "read":
-    case "write":
-    case "edit":
+    case "read_file":
       return Predicate.isString(input.path) ? pathBasename(input.path) : "";
-    case "ls":
-      if (!Predicate.isString(input.path) || input.path === "" || input.path === ".") return ".";
-      return pathBasename(input.path) || input.path;
-    case "grep":
-    case "find": {
-      const bits: string[] = [];
-      if (Predicate.isString(input.path)) bits.push(input.path);
-      if (Predicate.isString(input.pattern)) bits.push(`pattern=${input.pattern}`);
-      if (slug === "grep" && Predicate.isString(input.glob)) bits.push(`include=${input.glob}`);
-      return bits.join(" ");
-    }
-    case "bash":
-      return bashCommandFromInput(input).replace(/\s+/g, " ").trim();
-    case PLAN_TOOL_NAME:
-      return Predicate.isString(input.goal) ? input.goal : "";
-    case "computer":
-    case "sandboxInfo":
+    case "run":
+      return commandFromInput(input).replace(/\s+/g, " ").trim();
     case "thread_read":
       return "";
     case "sub-agent":

@@ -1,5 +1,5 @@
 import { Predicate } from "effect";
-import { toLegacyToolPart } from "@autopr/shared/sandbox-tool-parts";
+import { readMachineToolPart } from "@autopr/shared/machine-tool-parts";
 import type { UIMessage } from "ai";
 
 import { toolHeader } from "./toolPresentation";
@@ -62,7 +62,7 @@ function readableToolDetails(input: unknown, output: unknown, errorText: unknown
 
 export function messageParts(parts: UIMessage["parts"]): MessagePartView[] {
   return parts.flatMap((part): MessagePartView[] => {
-    const value: Record<string, unknown> & { type: string } = toLegacyToolPart(part);
+    const value: Record<string, unknown> & { type: string } = readMachineToolPart(part);
     if (value.type === "text" && typeof value.text === "string" && value.text.trim()) {
       return [{ kind: "text", text: value.text }];
     }
