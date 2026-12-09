@@ -147,11 +147,11 @@ export function AgentModelPicker({
             ))}
           </div>
 
-          <Command value={highlighted} onValueChange={setHighlighted} disablePointerSelection className="min-w-0 flex-1 rounded-none bg-transparent">
+          <Command value={highlighted} onValueChange={setHighlighted} onKeyDown={rowHover.cancel} disablePointerSelection className="min-w-0 flex-1 rounded-none bg-transparent">
             <div className="border-b border-border/70 p-1.5">
               <CommandInput placeholder="Search models" className="h-8 text-sm" />
             </div>
-            <CommandList ref={listRef} {...rowHover} className="minimal-scrollbar max-h-none min-h-0 flex-1 px-1.5 pb-1.5">
+            <CommandList ref={listRef} onPointerMove={rowHover.onPointerMove} onPointerLeave={rowHover.cancel} className="minimal-scrollbar max-h-none min-h-0 flex-1 px-1.5 pb-1.5">
               <CommandEmpty className="px-4 py-10 text-center text-sm text-muted-foreground">No matching models</CommandEmpty>
               {favoriteModels.length > 0 ? (
                 <CommandGroup
@@ -237,7 +237,7 @@ function useRowHoverIntent(highlight: (itemValue: string) => void, cardRef: RefO
     lastPoint.current = undefined;
   }
 
-  return { onPointerMove, onPointerLeave: cancel };
+  return { onPointerMove, cancel };
 }
 
 function headsInto(from: { x: number; y: number }, to: { x: number; y: number }, rect: DOMRect) {
