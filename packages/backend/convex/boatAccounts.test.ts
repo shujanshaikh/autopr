@@ -1,4 +1,4 @@
-import { afterEach, assert, describe, expect, it } from "@effect/vitest";
+import { afterEach, assert, beforeEach, describe, expect, it } from "@effect/vitest";
 import { Deferred, Effect, Fiber, Layer, Option } from "effect";
 
 import { vi } from "vite-plus/test";
@@ -16,7 +16,7 @@ import {
 } from "./boatAccounts";
 import { freshBoatToken } from "./lib/boatAccount";
 import { BoatOAuth, BoatOAuthError, type BoatTokens } from "./lib/boatOAuth";
-import { actionContext, fakeActionCtx, fakeBoatOAuth, fakeHttpClient, testConfig } from "./lib/effect.test-helper";
+import { actionContext, fakeActionCtx, fakeBoatOAuth, fakeHttpClient } from "./lib/effect.test-helper";
 import { fakeDb, handlerOf } from "./lib/fakeDb.test-helper";
 
 const mutations: Record<string, (ctx: unknown, args: never) => unknown> = {
@@ -195,9 +195,13 @@ describe("Boat connect codes", () => {
 });
 
 describe("Boat OAuth client", () => {
-  const boat = (respond: Parameters<typeof fakeHttpClient>[0]) => BoatOAuth.layer.pipe(
-    Layer.provide([fakeHttpClient(respond), testConfig({ BOAT_OAUTH_CLIENT_ID: "boatapp_1", BOAT_OAUTH_CLIENT_SECRET: "secret" })]),
-  );
+  beforeEach(() => {
+    vi.stubEnv("BOAT_OAUTH_CLIENT_ID", "boatapp_1");
+    vi.stubEnv("BOAT_OAUTH_CLIENT_SECRET", "secret");
+  });
+  afterEach(() => vi.unstubAllEnvs());
+
+  const boat = (respond: Parameters<typeof fakeHttpClient>[0]) => BoatOAuth.layer.pipe(Layer.provide(fakeHttpClient(respond)));
 
   it.effect("asks for every scope Autopr's Boat calls need, with PKCE", () => Effect.gen(function* () {
     const url = new URL(yield* BoatOAuth.use((oauth) =>

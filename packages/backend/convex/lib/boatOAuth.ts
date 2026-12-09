@@ -1,4 +1,4 @@
-import { Clock, Config, Context, Duration, Effect, Layer, Option, Redacted, Schema } from "effect";
+import { Clock, Context, Duration, Effect, Layer, Option, Schema } from "effect";
 import { HttpClient, HttpClientRequest, HttpClientResponse } from "effect/http";
 
 export const BOAT_SCOPES = [
@@ -62,13 +62,11 @@ export class BoatOAuth extends Context.Service<BoatOAuth, {
   profile(accessToken: string): Effect.Effect<{ login?: string; email?: string }, BoatOAuthError>;
 }>()("@autopr/backend/BoatOAuth") {
   static readonly layer = Layer.effect(BoatOAuth, Effect.gen(function* () {
-    const clientId = yield* Config.option(Config.String("BOAT_OAUTH_CLIENT_ID"));
-    const clientSecret = yield* Config.option(Config.Redacted("BOAT_OAUTH_CLIENT_SECRET"));
     const client = yield* HttpClient.HttpClient;
 
-    const requireClientId = Option.match(clientId, {
-      onNone: () => Effect.fail(failure("Boat sign-in is not set up on this server. Set BOAT_OAUTH_CLIENT_ID.")),
-      onSome: Effect.succeed,
+    const requireClientId = Effect.suspend(() => {
+      const id = process.env.BOAT_OAUTH_CLIENT_ID;
+      return id ? Effect.succeed(id) : Effect.fail(failure("Boat sign-in is not set up on this server. Set BOAT_OAUTH_CLIENT_ID."));
     });
 
     const send = <A>(request: HttpClientRequest.HttpClientRequest, read: (response: HttpClientResponse.HttpClientResponse) => Effect.Effect<A, BoatOAuthError>) =>
@@ -99,7 +97,7 @@ export class BoatOAuth extends Context.Service<BoatOAuth, {
       const body = {
         ...grant,
         client_id: id,
-        ...Option.match(clientSecret, { onNone: () => ({}), onSome: (secret) => ({ client_secret: Redacted.value(secret) }) }),
+        ...(process.env.BOAT_OAUTH_CLIENT_SECRET && { client_secret: process.env.BOAT_OAUTH_CLIENT_SECRET }),
       };
       const requestedAt = yield* Clock.currentTimeMillis;
       return yield* send(
