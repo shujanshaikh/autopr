@@ -196,8 +196,8 @@ export const MessageResponse = memo(
   ({ className, children, ...props }: MessageResponseProps) => (
     <Streamdown
       className={cn(
-        "sd-render w-full min-w-0 text-foreground !text-[14px] !leading-[1.55] [&>*+*]:!mt-4.5 [&>*:first-child]:!mt-0 [&>*:last-child]:!mb-0",
-        "[&_p]:!my-0 [&_p]:!text-[14px] [&_p]:!leading-[1.55] [&_p+p]:!mt-4.5 [&_:is(ul,ol)]:!list-outside [&_:is(ul,ol)]:!pl-5 [&_li]:!my-1 [&_li]:!py-0 [&_li]:!pl-0 [&_li_:is(ul,ol)]:!my-1",
+        "sd-render w-full min-w-0 !text-foreground/85 !text-[14px] !leading-[1.7] [&>*+*]:!mt-5.5 [&>*:first-child]:!mt-0 [&>*:last-child]:!mb-0 [&_:is(h1,h2,h3,h4,h5,h6)]:!font-semibold [&_:is(h1,h2,h3,h4,h5,h6)]:!tracking-normal [&>*+:is(h1,h2,h3,h4,h5,h6)]:!mt-8 [&_[data-streamdown=strong]]:[color:oklch(from_currentColor_l_c_h_/_1)]",
+        "[&_p]:!my-0 [&_p]:!text-[14px] [&_p]:!leading-[1.7] [&_p+p]:!mt-5.5 [&_:is(ul,ol)]:!list-outside [&_:is(ul,ol)]:!pl-5 [&_li]:!my-2 [&_li]:!py-0 [&_li]:!pl-1 [&_li_:is(ul,ol)]:!my-2",
         "[&_code]:!rounded-[var(--radius-sm)] [&_code]:!bg-foreground/[0.09] [&_code]:!px-1 [&_code]:!py-0.5 [&_code]:!text-[0.86em]",
         "[&_[data-streamdown=inline-code]]:!text-[0.86em]",
         "[&_[data-streamdown=code-block]]:!my-3 [&_[data-streamdown=code-block]]:!gap-0 [&_[data-streamdown=code-block]]:!overflow-hidden",
