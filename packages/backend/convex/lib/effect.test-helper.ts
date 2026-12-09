@@ -6,7 +6,7 @@ import {
   type SdkSandboxHandle,
 } from "@autopr/agent/sandbox";
 import { getFunctionName } from "convex/server";
-import { ConfigProvider, Effect, Layer } from "effect";
+import { Effect, Layer } from "effect";
 import { HttpClient, HttpClientError, type HttpClientRequest, HttpClientResponse } from "effect/http";
 import { vi } from "vite-plus/test";
 
@@ -37,8 +37,6 @@ export const actionContext = (ctx: ReturnType<typeof fakeActionCtx>) => Layer.me
 
 export const mutationNames = (ctx: ReturnType<typeof fakeActionCtx>) =>
   ctx.runMutation.mock.calls.map(([reference]) => getFunctionName(reference));
-
-export const testConfig = (env: Record<string, string> = {}) => ConfigProvider.layer(ConfigProvider.fromUnknown(env));
 
 export function fakeHttpClient(
   respond: (url: URL, request: HttpClientRequest.HttpClientRequest) => Response | Promise<Response>,
