@@ -1078,13 +1078,20 @@ export const markTaskTurnStartedFromAgent = action({
   },
 });
 
+function isLatestRun(thread: Doc<"threads">, run: { runId: string; assistantMessageId?: string }) {
+  if (thread.currentRunId) return thread.currentRunId === run.runId;
+  if (thread.runReservation) return thread.runReservation.assistantMessageId === run.assistantMessageId;
+  return thread.lastFinishedRunId === run.runId;
+}
+
 async function applyRunIssue(
   ctx: MutationCtx,
   thread: Doc<"threads">,
   issue: RunIssue,
-  options: { replaceSameRun?: boolean } = {},
+  options: { assistantMessageId?: string; neverLaunched?: boolean; replaceSameRun?: boolean } = {},
 ) {
-  if (thread.currentRunId && thread.currentRunId !== issue.runId) {
+  const { assistantMessageId, neverLaunched } = options;
+  if (neverLaunched ? thread.currentRunId : !isLatestRun(thread, { runId: issue.runId, assistantMessageId })) {
     return null;
   }
 
@@ -1092,7 +1099,11 @@ async function applyRunIssue(
     return null;
   }
 
-  await endRun(ctx, thread, { agentRunIssue: boundedRunIssue(issue), workflowIssue: undefined, lastFinishedRunId: issue.runId });
+  await endRun(ctx, thread, {
+    agentRunIssue: boundedRunIssue(issue),
+    workflowIssue: undefined,
+    ...(neverLaunched ? {} : { lastFinishedRunId: issue.runId }),
+  });
   return autopilotFollowUp(thread, { runId: issue.runId, outcome: "failed", canPublish: false });
 }
 
@@ -1100,11 +1111,16 @@ export const recordAgentRunIssue = mutation({
   args: {
     threadId: v.string(),
     issue: runIssueValidator,
+    assistantMessageId: v.optional(v.string()),
+    neverLaunched: v.optional(v.boolean()),
   },
   handler: async (ctx, args) => {
     const thread = await requireOwnedThread(ctx, args.threadId);
 
-    return await applyRunIssue(ctx, thread, args.issue);
+    return await applyRunIssue(ctx, thread, args.issue, {
+      assistantMessageId: args.assistantMessageId,
+      neverLaunched: args.neverLaunched,
+    });
   },
 });
 
@@ -1118,6 +1134,7 @@ export const recordAgentRunIssueFromAgentInternal = internalMutation({
   handler: async (ctx, args) => {
     const { thread, assistant } = await requireAgentPersistenceGrant(ctx, args);
     const result = await applyRunIssue(ctx, thread, args.issue, {
+      assistantMessageId: args.assistantMessageId,
       replaceSameRun: true,
     });
     if (!thread.currentRunId || thread.currentRunId === args.issue.runId) {
@@ -1149,15 +1166,7 @@ async function applyRunFinished(
   thread: Doc<"threads">,
   run?: { runId: string; outcome?: RunOutcome; assistantMessageId?: string },
 ) {
-  if (run && thread.currentRunId && thread.currentRunId !== run.runId) {
-    return null;
-  }
-  if (
-    run?.assistantMessageId
-    && !thread.currentRunId
-    && thread.runReservation
-    && thread.runReservation.assistantMessageId !== run.assistantMessageId
-  ) {
+  if (run && !isLatestRun(thread, run)) {
     return null;
   }
 

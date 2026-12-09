@@ -115,11 +115,13 @@ export const reconcileThreadWithTriggerRun = Effect.fn("reconcileThreadWithTrigg
   ))) {
     return;
   }
-  const assistantMessageId = run?.metadata?.assistantMessageId;
+  const metadataMessageId = run?.metadata?.assistantMessageId;
+  const assistantMessageId = typeof metadataMessageId === "string" ? metadataMessageId : undefined;
   const followUp =
     run?.isFailed && !run.isCancelled
       ? yield* convex.mutation(api.threads.recordAgentRunIssue, {
           threadId,
+          assistantMessageId,
           issue: {
             runId,
             attempt: run.attemptCount > 0 ? run.attemptCount : undefined,
@@ -132,10 +134,7 @@ export const reconcileThreadWithTriggerRun = Effect.fn("reconcileThreadWithTrigg
       : yield* convex.mutation(api.threads.markRunFinished, {
           threadId,
           runId,
-          cancelledAssistantMessageId:
-            run?.isCancelled && typeof assistantMessageId === "string"
-              ? assistantMessageId
-              : undefined,
+          cancelledAssistantMessageId: run?.isCancelled ? assistantMessageId : undefined,
         });
   if (followUp) {
     yield* triggerCall(() => triggerAutopilotAfterRun(followUp)).pipe(

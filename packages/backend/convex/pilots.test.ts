@@ -132,7 +132,10 @@ describe("pilots", () => {
     await finished(ctx, { threadId: crewId, runId: "run-1" });
     expect(thread(crewId).crewReportAt).toBeUndefined();
 
-    await handlerOf(recordAgentRunIssue)(ctx, { threadId: crewId, issue: { runId: "run-2", message: "Could not start", occurredAt: 1 } });
+    await turn(ctx, { projectId: "p1", threadId: crewId, assistantMessageId: "assistant-2", userMessage: { messageId: "user-2", parts: [] } });
+    await handlerOf(recordAgentRunIssue)(ctx, {
+      threadId: crewId, assistantMessageId: "assistant-2", issue: { runId: "run-2", message: "Could not start", occurredAt: 1 },
+    });
     expect(thread(crewId).crewReportAt).toEqual(expect.any(Number));
     expect(await pending(ctx, { pilotThreadId: pilotId })).toMatchObject({ reports: [{ threadId: crewId, status: "failed" }] });
   });
