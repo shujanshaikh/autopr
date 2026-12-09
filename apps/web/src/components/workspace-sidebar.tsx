@@ -114,7 +114,7 @@ import { useUserPreferences } from "#/lib/user-preferences";
 import { isAgentProvider, type AgentProvider } from "@autopr/backend/convex/lib/projectSettings";
 import { orderedSidebarPages, type SidebarPage } from "@autopr/backend/convex/lib/userPreferences";
 
-const MOBILE_PREFETCH_THREADS = 8;
+const MOBILE_PREFETCH_THREADS = 10;
 const THREAD_MENU_ITEM = "gap-2.5 rounded-md px-2 py-1.5 text-[13px]";
 const THREAD_MENU_ICON = "size-4 text-muted-foreground";
 
@@ -1353,11 +1353,18 @@ export function WorkspaceSidebar({
   }, [isMobile, navigate, setOpenMobile]);
 
   const prefetchMobileThreads = useEffectEvent(() => {
-    for (const thread of visibleThreads.slice(0, MOBILE_PREFETCH_THREADS)) prefetchThread(convex, thread.threadId);
+    const pilotRows = pilots.flatMap((pilot) => [
+      pilot,
+      ...(collapsedPilotIds.has(pilot.threadId) || pilot.pilot?.archivedAt ? [] : crewByPilot.get(pilot.threadId) ?? []),
+    ]);
+    for (const thread of [...pilotRows, ...visibleThreads].slice(0, MOBILE_PREFETCH_THREADS)) {
+      prefetchThread(convex, thread.threadId);
+    }
   });
+  const threadsLoaded = threads !== undefined;
   useEffect(() => {
-    if (isMobile && openMobile) prefetchMobileThreads();
-  }, [isMobile, openMobile]);
+    if (isMobile && openMobile && threadsLoaded) prefetchMobileThreads();
+  }, [isMobile, openMobile, threadsLoaded]);
 
   const keptUnreadThreadIdRef = useRef<string | undefined>(undefined);
   const activeThreadUnreadAt = threads?.find((thread) => thread.threadId === activeThreadId)?.unreadAt;
