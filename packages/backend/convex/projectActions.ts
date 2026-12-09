@@ -6,7 +6,8 @@ import { Clock, Effect } from "effect";
 
 import { internal } from "./_generated/api";
 import { action } from "./_generated/server";
-import { currentUserId, runMutation, runQuery } from "./lib/action";
+import { runMutation, runQuery } from "./lib/action";
+import { currentUserId } from "./lib/functions";
 import { reportAs, ClientError } from "./lib/errors";
 import { runNodeAction } from "./lib/nodeRuntime";
 import { deleteSandbox } from "./lib/projectSandbox";

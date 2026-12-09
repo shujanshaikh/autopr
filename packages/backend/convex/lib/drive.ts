@@ -1,9 +1,10 @@
 import { pilotDriveId, type DriveScope } from "@autopr/shared/drive";
 import { SKILL_FILE } from "@autopr/shared/skills";
-import { ConvexError } from "convex/values";
+import { Effect } from "effect";
 
 import type { Doc } from "../_generated/dataModel";
-import type { MutationCtx, QueryCtx } from "../_generated/server";
+import { ClientError } from "./errors";
+import { dbRead, dbWrite } from "./functions";
 import { deleteR2Objects } from "./r2";
 
 export const DRIVE_QUOTA_BYTES = 50 * 1024 * 1024;
@@ -16,7 +17,6 @@ export const PERSONAL_DRIVE = "personal";
 const MAX_PATH_CHARS = 512;
 const MAX_SEGMENT_CHARS = 255;
 
-type DbCtx = Pick<QueryCtx, "db">;
 
 export function projectDrive(projectId: string) {
   return `project:${projectId}`;
@@ -64,11 +64,11 @@ export function normalizeDrivePath(input: string): string | undefined {
   return path;
 }
 
-export function requireDrivePath(input: string) {
+export const requireDrivePath = Effect.fnUntraced(function* (input: string) {
   const path = normalizeDrivePath(input);
-  if (!path) throw new ConvexError({ code: "INVALID_DRIVE_PATH", message: `"${input}" is not a valid Drive path.` });
+  if (!path) return yield* new ClientError({ code: "INVALID_DRIVE_PATH", message: `"${input}" is not a valid Drive path.` });
   return path;
-}
+});
 
 export function driveSkillName(path: string) {
   const match = /^skills\/([^/]+)\/([^/]+)$/.exec(path);
@@ -83,17 +83,16 @@ export function isDriveObjectKeyFor(authorId: string, key: string) {
   return key.startsWith(driveObjectKey(authorId, ""));
 }
 
-export async function driveUsage(ctx: DbCtx, authorId: string) {
-  const files = await ctx.db.query("driveFiles").withIndex("by_author_drive_path", (q) => q.eq("authorId", authorId)).collect();
+export const driveUsage = Effect.fnUntraced(function* (authorId: string) {
+  const files = yield* dbRead((db) => db.query("driveFiles").withIndex("by_author_drive_path", (q) => q.eq("authorId", authorId)).collect());
   return files.reduce((total, file) => total + file.sizeBytes, 0);
-}
+});
 
-export function driveFile(ctx: DbCtx, authorId: string, drive: string, path: string) {
-  return ctx.db
+export const driveFile = (authorId: string, drive: string, path: string) =>
+  dbRead((db) => db
     .query("driveFiles")
     .withIndex("by_author_drive_path", (q) => q.eq("authorId", authorId).eq("drive", drive).eq("path", path))
-    .unique();
-}
+    .unique());
 
 export interface DriveUpsert {
   drive: string;
@@ -115,20 +114,18 @@ export interface DriveDelete {
 const matchesBase = (baseKey: string | null | undefined, existing: Doc<"driveFiles"> | null) =>
   baseKey === undefined || baseKey === (existing?.r2Key ?? null);
 
-export async function planDriveChanges<File extends { drive: string; path: string; sizeBytes: number; baseKey?: string | null }>(
-  ctx: DbCtx,
+const withExisting = <File extends { drive: string; path: string }>(authorId: string, files: ReadonlyArray<File>) =>
+  Effect.forEach(files, (file) => Effect.map(driveFile(authorId, file.drive, file.path), (existing) => ({ file, existing })), {
+    concurrency: "unbounded",
+  });
+
+export const planDriveChanges = <File extends { drive: string; path: string; sizeBytes: number; baseKey?: string | null }>(
   authorId: string,
   upserts: ReadonlyArray<File>,
   deletes: ReadonlyArray<DriveDelete>,
-) {
-  const candidates = await Promise.all(upserts.map(async (file) => ({
-    file,
-    existing: await driveFile(ctx, authorId, file.drive, file.path),
-  })));
-  const removals = await Promise.all(deletes.map(async (file) => ({
-    file,
-    existing: await driveFile(ctx, authorId, file.drive, file.path),
-  })));
+) => Effect.gen(function* () {
+  const candidates = yield* withExisting(authorId, upserts);
+  const removals = yield* withExisting(authorId, deletes);
   const planned = candidates.filter(({ file, existing }) => matchesBase(file.baseKey, existing));
   const upsertConflicts = candidates.filter(({ file, existing }) => !matchesBase(file.baseKey, existing));
   const removable = upsertConflicts.length === 0 ? removals : [];
@@ -139,7 +136,7 @@ export async function planDriveChanges<File extends { drive: string; path: strin
   ].map(({ file }) => file.path);
   const delta = planned.reduce((total, { file, existing }) => total + file.sizeBytes - (existing?.sizeBytes ?? 0), 0)
     - removed.reduce((total, file) => total + file.sizeBytes, 0);
-  const usedBytes = await driveUsage(ctx, authorId);
+  const usedBytes = yield* driveUsage(authorId);
   return {
     upserts: planned,
     deletes: removed,
@@ -148,10 +145,9 @@ export async function planDriveChanges<File extends { drive: string; path: strin
     usedBytes,
     fits: delta <= 0 || usedBytes + delta <= DRIVE_QUOTA_BYTES,
   };
-}
+});
 
-async function requireNoPathCollisions(
-  ctx: DbCtx,
+const requireNoPathCollisions = Effect.fnUntraced(function* (
   authorId: string,
   upserts: ReadonlyArray<{ drive: string; path: string }>,
   deleting: ReadonlyArray<Doc<"driveFiles">>,
@@ -160,15 +156,15 @@ async function requireNoPathCollisions(
   for (const { drive, path } of upserts) {
     const segments = path.split("/");
     const ancestors = segments.slice(0, -1).map((_, index) => segments.slice(0, index + 1).join("/"));
-    const blockingFile = (await Promise.all(ancestors.map((ancestor) => driveFile(ctx, authorId, drive, ancestor))))
+    const blockingFile = (yield* Effect.forEach(ancestors, (ancestor) => driveFile(authorId, drive, ancestor), { concurrency: "unbounded" }))
       .find((file) => file && !removed.has(`${drive}:${file.path}`));
-    const nested = (await ctx.db
+    const nested = (yield* dbRead((db) => db
       .query("driveFiles")
       .withIndex("by_author_drive_path", (q) => q.eq("authorId", authorId).eq("drive", drive).gte("path", `${path}/`).lt("path", `${path}0`))
-      .collect())
+      .collect()))
       .some((file) => !removed.has(`${drive}:${file.path}`));
     if (blockingFile || nested) {
-      throw new ConvexError({
+      return yield* new ClientError({
         code: "DRIVE_PATH_CONFLICT",
         message: blockingFile
           ? `${blockingFile.path} is a file, so ${path} cannot be saved inside it.`
@@ -176,26 +172,23 @@ async function requireNoPathCollisions(
       });
     }
   }
-}
+});
 
-export async function commitDriveChanges(
-  ctx: MutationCtx,
-  options: {
-    authorId: string;
-    upserts: ReadonlyArray<DriveUpsert>;
-    deletes: ReadonlyArray<DriveDelete>;
-    threadId?: string;
-    restored?: boolean;
-    now: number;
-  },
-) {
+export const commitDriveChanges = Effect.fnUntraced(function* (options: {
+  authorId: string;
+  upserts: ReadonlyArray<DriveUpsert>;
+  deletes: ReadonlyArray<DriveDelete>;
+  threadId?: string;
+  restored?: boolean;
+  now: number;
+}) {
   const { authorId, now } = options;
-  const { upserts, deletes, conflicts, delta, usedBytes, fits } = await planDriveChanges(ctx, authorId, options.upserts, options.deletes);
+  const { upserts, deletes, conflicts, delta, usedBytes, fits } = yield* planDriveChanges(authorId, options.upserts, options.deletes);
   if (!fits) return { status: "full" as const, usedBytes, conflicts };
-  await requireNoPathCollisions(ctx, authorId, upserts.map(({ file }) => file), deletes);
+  yield* requireNoPathCollisions(authorId, upserts.map(({ file }) => file), deletes);
 
   const version = (drive: string, path: string, action: Doc<"driveVersions">["action"], r2Key: string, sizeBytes: number) =>
-    ctx.db.insert("driveVersions", {
+    dbWrite((db) => db.insert("driveVersions", {
       authorId,
       drive,
       path,
@@ -204,7 +197,7 @@ export async function commitDriveChanges(
       sizeBytes,
       ...(options.threadId ? { threadId: options.threadId } : {}),
       createdAt: now,
-    });
+    }));
 
   for (const { file, existing } of upserts) {
     const fields = {
@@ -216,37 +209,39 @@ export async function commitDriveChanges(
       updatedByThreadId: options.threadId,
       updatedAt: now,
     };
-    const outgoingUnversioned = existing && existing.r2Key !== file.r2Key && !await ctx.db
+    const outgoingUnversioned = existing && existing.r2Key !== file.r2Key && !(yield* dbRead((db) => db
       .query("driveVersions")
       .withIndex("by_r2_key", (q) => q.eq("r2Key", existing.r2Key))
-      .first();
-    if (outgoingUnversioned) await version(file.drive, file.path, "replaced", existing.r2Key, existing.sizeBytes);
-    if (existing) await ctx.db.patch(existing._id, fields);
-    else await ctx.db.insert("driveFiles", { authorId, drive: file.drive, path: file.path, ...fields, createdAt: now });
-    await version(file.drive, file.path, options.restored ? "restored" : existing ? "updated" : "created", file.r2Key, file.sizeBytes);
+      .first()));
+    if (outgoingUnversioned) yield* version(file.drive, file.path, "replaced", existing.r2Key, existing.sizeBytes);
+    if (existing) yield* dbWrite((db) => db.patch(existing._id, fields));
+    else yield* dbWrite((db) => db.insert("driveFiles", { authorId, drive: file.drive, path: file.path, ...fields, createdAt: now }));
+    yield* version(file.drive, file.path, options.restored ? "restored" : existing ? "updated" : "created", file.r2Key, file.sizeBytes);
   }
   for (const file of deletes) {
-    await ctx.db.delete(file._id);
-    await version(file.drive, file.path, "deleted", file.r2Key, file.sizeBytes);
+    yield* dbWrite((db) => db.delete(file._id));
+    yield* version(file.drive, file.path, "deleted", file.r2Key, file.sizeBytes);
   }
   return { status: "saved" as const, usedBytes: usedBytes + delta, conflicts };
-}
+});
 
-export async function isDriveObjectReferenced(ctx: DbCtx, key: string) {
-  const [file, version] = await Promise.all([
-    ctx.db.query("driveFiles").withIndex("by_r2_key", (q) => q.eq("r2Key", key)).first(),
-    ctx.db.query("driveVersions").withIndex("by_r2_key", (q) => q.eq("r2Key", key)).first(),
-  ]);
+export const isDriveObjectReferenced = Effect.fnUntraced(function* (key: string) {
+  const [file, version] = yield* Effect.all([
+    dbRead((db) => db.query("driveFiles").withIndex("by_r2_key", (q) => q.eq("r2Key", key)).first()),
+    dbRead((db) => db.query("driveVersions").withIndex("by_r2_key", (q) => q.eq("r2Key", key)).first()),
+  ], { concurrency: "unbounded" });
   return Boolean(file || version);
-}
+});
 
-export async function deleteDriveData(ctx: MutationCtx, authorId: string, drive: string) {
-  const [files, versions] = await Promise.all([
-    ctx.db.query("driveFiles").withIndex("by_author_drive_path", (q) => q.eq("authorId", authorId).eq("drive", drive)).collect(),
-    ctx.db.query("driveVersions").withIndex("by_author_drive_created", (q) => q.eq("authorId", authorId).eq("drive", drive)).collect(),
-  ]);
-  await Promise.all([...files, ...versions].map((row) => ctx.db.delete(row._id)));
+export const deleteDriveData = Effect.fnUntraced(function* (authorId: string, drive: string) {
+  const [files, versions] = yield* Effect.all([
+    dbRead((db) => db.query("driveFiles").withIndex("by_author_drive_path", (q) => q.eq("authorId", authorId).eq("drive", drive)).collect()),
+    dbRead((db) => db.query("driveVersions").withIndex("by_author_drive_created", (q) => q.eq("authorId", authorId).eq("drive", drive)).collect()),
+  ], { concurrency: "unbounded" });
+  yield* Effect.forEach([...files, ...versions], (row) => dbWrite((db) => db.delete(row._id)), { concurrency: "unbounded", discard: true });
   const keys = Array.from(new Set([...files, ...versions].map((row) => row.r2Key)));
-  const orphaned = (await Promise.all(keys.map(async (key) => await isDriveObjectReferenced(ctx, key) ? [] : [key]))).flat();
-  await deleteR2Objects(ctx, orphaned);
-}
+  const orphaned = yield* Effect.filter(keys, (key) => Effect.map(isDriveObjectReferenced(key), (referenced) => !referenced), {
+    concurrency: "unbounded",
+  });
+  yield* deleteR2Objects(orphaned);
+});

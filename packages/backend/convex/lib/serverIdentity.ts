@@ -1,13 +1,15 @@
-import type { Auth } from "convex/server";
-import { ConvexError } from "convex/values";
+import { Effect } from "effect";
+
+import { ClientError } from "./errors";
+import { currentIdentity } from "./functions";
 
 export const AUTOPR_SERVER_ISSUER = "https://autopr.invalid";
 export const AUTOPR_SERVER_AUDIENCE = "autopr-server";
 export const AUTOPR_SERVER_SUBJECT = "autopr:server";
 
-export async function requireServer(ctx: { auth: Auth }) {
-  const identity = await ctx.auth.getUserIdentity();
+export const requireServer = Effect.gen(function* () {
+  const identity = yield* currentIdentity;
   if (identity?.issuer !== AUTOPR_SERVER_ISSUER || identity.subject !== AUTOPR_SERVER_SUBJECT) {
-    throw new ConvexError({ code: "UNAUTHORIZED" });
+    return yield* new ClientError({ code: "UNAUTHORIZED" });
   }
-}
+});

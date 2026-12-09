@@ -1,3 +1,4 @@
+import { Effect } from "effect";
 import { describe, expect, it } from "vite-plus/test";
 
 import { hashAgentPersistenceToken } from "./lib/agentPersistence";
@@ -27,7 +28,7 @@ const machineThread = {
 } as const;
 
 async function context(threads: Array<Record<string, unknown>> = [machineThread]) {
-  const tokenHash = await hashAgentPersistenceToken("token");
+  const tokenHash = await Effect.runPromise(hashAgentPersistenceToken("token"));
   const { db, rows } = fakeDb({
     projects: [{ ...project, sandboxRuntimeStatus: "stopped" }],
     threads,

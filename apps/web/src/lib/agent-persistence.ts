@@ -4,5 +4,5 @@ import { nanoid } from "nanoid";
 
 export const createAgentPersistenceGrant = Effect.suspend(() => {
   const token = nanoid(48);
-  return Effect.map(Effect.promise(() => hashAgentPersistenceToken(token)), (tokenHash) => ({ token, tokenHash }));
+  return Effect.map(hashAgentPersistenceToken(token), (tokenHash) => ({ token, tokenHash }));
 });

@@ -1,3 +1,4 @@
+import { Effect } from "effect";
 import { describe, expect, it } from "vite-plus/test";
 
 import { hashAgentPersistenceToken } from "./lib/agentPersistence";
@@ -27,7 +28,7 @@ const markFinished = handlerOf(markRunFinished);
 const markAwake = handlerOf(markSandboxAwakeFromAgentInternal);
 
 async function context(threadState: Record<string, unknown> = {}) {
-  const tokenHash = await hashAgentPersistenceToken("token");
+  const tokenHash = await Effect.runPromise(hashAgentPersistenceToken("token"));
   const { db, rows } = fakeDb({
     projects: [{ projectId: "project-1", authorId: "owner", repoName: "app", defaultBranch: "main", sandboxRuntimeStatus: "stopped" }],
     threads: [{
@@ -87,7 +88,7 @@ describe("side threads", () => {
   const createSide = async (ctx: unknown, parentThreadId: string) => String(await handlerOf(createSideThread)(ctx, { parentThreadId }));
 
   async function sideContext() {
-    const tokenHash = await hashAgentPersistenceToken("token");
+    const tokenHash = await Effect.runPromise(hashAgentPersistenceToken("token"));
     const { db, rows } = fakeDb({
       projects: [{ projectId: "project-1", authorId: "owner" }],
       threads: [{
@@ -307,7 +308,7 @@ describe("a run that reports after a newer run ended", () => {
 
 describe("the history a running turn may read", () => {
   const seed = async (side: Record<string, unknown> = { run: { status: "running", runId: "run-1", assistantMessageId: "side-reply" } }) => {
-    const tokenHash = await hashAgentPersistenceToken("token");
+    const tokenHash = await Effect.runPromise(hashAgentPersistenceToken("token"));
     const thread = (threadId: string, extra: Record<string, unknown> = {}) =>
       ({ threadId, projectId: "project-1", authorId: "owner", title: threadId, ...extra });
     const said = (threadId: string, messageId: string, extra: Record<string, unknown> = {}) =>

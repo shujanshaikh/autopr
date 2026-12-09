@@ -1,19 +1,22 @@
-import { ConvexError, v, type Infer } from "convex/values";
+import { v } from "convex/values";
+import { Clock, Effect } from "effect";
 
 import type { Doc } from "./_generated/dataModel";
-import { internalMutation, internalQuery, mutation, query, type QueryCtx } from "./_generated/server";
-import { findOwnedProject, requireOwnedProject, requireOwnedThread, requireUserId } from "./lib/auth";
+import { internalMutation, internalQuery, mutation, query } from "./_generated/server";
+import { machineThread } from "./lib/agentRun";
+import { findOwnedProject, requireOwnedProject, requireOwnedThread } from "./lib/auth";
 import { deleteProjectData } from "./lib/cascadeDelete";
+import { ClientError } from "./lib/errors";
+import { currentIdentity, currentUserId, dbRead, dbWrite, runMutationHandler, runQueryHandler } from "./lib/functions";
 import { mostRecentProject } from "./lib/projectRecency";
 import { isValidModelId, projectSettingsValidator, storedModelSelection } from "./lib/projectSettings";
+import { nextSandboxEnvironmentRevision } from "./lib/sandboxEnvironment";
 import {
   sandboxEnvironmentVariableValidator,
   sandboxRuntimeStatusValidator,
 } from "./lib/sandboxStatus";
-import { requireThreadMachineAvailable, setupSnapshotValidator } from "./lib/threadMachine";
-import { machineThread } from "./lib/agentRun";
-import { nextSandboxEnvironmentRevision } from "./lib/sandboxEnvironment";
 import { requireServer } from "./lib/serverIdentity";
+import { requireThreadMachineAvailable, setupSnapshotValidator } from "./lib/threadMachine";
 
 const desktopSandboxValidator = v.object({
   sandboxId: v.string(),
@@ -41,9 +44,9 @@ export const ensureForGithubSelection = mutation({
     repoBranch: v.string(),
   },
   returns: v.object({ projectId: v.string() }),
-  handler: async (ctx, args) => {
-    const authorId = await requireUserId(ctx);
-    const now = Date.now();
+  handler: (ctx, args) => runMutationHandler(ctx, Effect.gen(function* () {
+    const authorId = yield* currentUserId;
+    const now = yield* Clock.currentTimeMillis;
     const repoFullName = `${args.repoOwner}/${args.repoName}`.toLowerCase();
     const githubUrl = `https://github.com/${args.repoOwner}/${args.repoName}`;
     const cloneUrl = `${githubUrl}.git`;
@@ -55,16 +58,16 @@ export const ensureForGithubSelection = mutation({
       !args.defaultBranch.trim() ||
       !args.repoBranch.trim()
     ) {
-      throw new ConvexError({ code: "INVALID_GITHUB_REPOSITORY" });
+      return yield* new ClientError({ code: "INVALID_GITHUB_REPOSITORY" });
     }
 
-    const existing = await ctx.db
+    const existing = yield* dbRead((db) => db
       .query("projects")
       .withIndex("by_author_repo", (q) => q.eq("authorId", authorId).eq("repoFullName", args.repoFullName))
-      .unique();
+      .unique());
 
     if (existing) {
-      await ctx.db.patch(existing._id, {
+      yield* dbWrite((db) => db.patch(existing._id, {
         githubProvider: "oauth",
         githubRepositoryId: args.githubRepositoryId,
         githubUrl: args.githubUrl,
@@ -76,13 +79,13 @@ export const ensureForGithubSelection = mutation({
         currentBranch: args.repoBranch,
         lastOpenedAt: now,
         updatedAt: now,
-      });
+      }));
 
       return { projectId: existing.projectId };
     }
 
     const projectId = crypto.randomUUID();
-    await ctx.db.insert("projects", {
+    yield* dbWrite((db) => db.insert("projects", {
       projectId,
       authorId,
       githubUrl: args.githubUrl,
@@ -99,53 +102,52 @@ export const ensureForGithubSelection = mutation({
       createdAt: now,
       updatedAt: now,
       lastOpenedAt: now,
-    });
+    }));
 
     return { projectId };
-  },
+  })),
 });
 
 export const get = query({
   args: {
     projectId: v.string(),
   },
-  handler: async (ctx, args) => {
-    const identity = await ctx.auth.getUserIdentity();
-    return identity ? await findOwnedProject(ctx, args.projectId, identity.subject) : null;
-  },
+  handler: (ctx, args) => runQueryHandler(ctx, Effect.gen(function* () {
+    const identity = yield* currentIdentity;
+    return identity ? yield* findOwnedProject(args.projectId, identity.subject) : null;
+  })),
 });
+
+const authorProjects = (authorId: string) =>
+  dbRead((db) => db.query("projects").withIndex("by_author", (q) => q.eq("authorId", authorId)).order("desc").collect());
 
 export const latest = query({
   args: {},
-  handler: async (ctx) => {
-    const identity = await ctx.auth.getUserIdentity();
+  handler: (ctx) => runQueryHandler(ctx, Effect.gen(function* () {
+    const identity = yield* currentIdentity;
     if (!identity) {
       return null;
     }
 
-    const projects = await ctx.db
+    const projects = yield* dbRead((db) => db
       .query("projects")
       .withIndex("by_author", (q) => q.eq("authorId", identity.subject))
-      .collect();
+      .collect());
 
     return mostRecentProject(projects) ?? null;
-  },
+  })),
 });
 
 export const list = query({
   args: {},
-  handler: async (ctx) => {
-    const identity = await ctx.auth.getUserIdentity();
+  handler: (ctx) => runQueryHandler(ctx, Effect.gen(function* () {
+    const identity = yield* currentIdentity;
     if (!identity) {
       return [];
     }
 
-    return await ctx.db
-      .query("projects")
-      .withIndex("by_author", (q) => q.eq("authorId", identity.subject))
-      .order("desc")
-      .collect();
-  },
+    return yield* authorProjects(identity.subject);
+  })),
 });
 
 export const markOpened = mutation({
@@ -153,27 +155,27 @@ export const markOpened = mutation({
     projectId: v.string(),
   },
   returns: v.null(),
-  handler: async (ctx, args) => {
-    const project = await requireOwnedProject(ctx, args.projectId);
+  handler: (ctx, args) => runMutationHandler(ctx, Effect.gen(function* () {
+    const project = yield* requireOwnedProject(args.projectId);
+    const lastOpenedAt = yield* Clock.currentTimeMillis;
 
-    await ctx.db.patch(project._id, {
-      lastOpenedAt: Date.now(),
-    });
+    yield* dbWrite((db) => db.patch(project._id, {
+      lastOpenedAt,
+    }));
 
     return null;
-  },
+  })),
 });
 
-async function ownedThreadMachine(
-  ctx: QueryCtx,
+const ownedThreadMachine = Effect.fnUntraced(function* (
   project: Doc<"projects">,
   threadId: string,
   authorId: string,
 ) {
-  const thread = await requireOwnedThread(ctx, threadId, authorId);
-  if (thread.projectId !== project.projectId) throw new ConvexError({ code: "UNAUTHORIZED" });
-  return await machineThread(ctx, thread);
-}
+  const thread = yield* requireOwnedThread(threadId, authorId);
+  if (thread.projectId !== project.projectId) return yield* new ClientError({ code: "UNAUTHORIZED" });
+  return yield* machineThread(thread);
+});
 
 export const updateSandboxRuntimeStatusInternal = internalMutation({
   args: {
@@ -183,16 +185,17 @@ export const updateSandboxRuntimeStatusInternal = internalMutation({
     sandboxRuntimeStatus: sandboxRuntimeStatusValidator,
   },
   returns: v.null(),
-  handler: async (ctx, args) => {
-    const project = await requireOwnedProject(ctx, args.projectId, args.authorId);
-    const thread = await ownedThreadMachine(ctx, project, args.threadId, args.authorId);
+  handler: (ctx, args) => runMutationHandler(ctx, Effect.gen(function* () {
+    const project = yield* requireOwnedProject(args.projectId, args.authorId);
+    const thread = yield* ownedThreadMachine(project, args.threadId, args.authorId);
     if (!thread.sandboxId || thread.sandboxDeletionClaim) return null;
-    await ctx.db.patch(thread._id, {
+    const now = yield* Clock.currentTimeMillis;
+    yield* dbWrite((db) => db.patch(thread._id, {
       sandboxRuntimeStatus: args.sandboxRuntimeStatus,
-      ...(args.sandboxRuntimeStatus === "started" ? { sandboxLastActiveAt: Date.now() } : {}),
-    });
+      ...(args.sandboxRuntimeStatus === "started" ? { sandboxLastActiveAt: now } : {}),
+    }));
     return null;
-  },
+  })),
 });
 
 const sandboxLookupArgs = {
@@ -201,10 +204,13 @@ const sandboxLookupArgs = {
   threadId: v.string(),
 };
 
-function sandboxForPreview(project: Doc<"projects">, thread: Doc<"threads">) {
-  requireThreadMachineAvailable(thread);
+const sandboxForPreview = Effect.fnUntraced(function* (project: Doc<"projects">, thread: Doc<"threads">) {
+  yield* requireThreadMachineAvailable(thread);
   if (!thread.sandboxId || thread.worktreeStatus !== "ready") {
-    throw new ConvexError({ code: "THREAD_MACHINE_NOT_READY", message: "This thread's machine is not ready yet. Send a message to prepare it." });
+    return yield* new ClientError({
+      code: "THREAD_MACHINE_NOT_READY",
+      message: "This thread's machine is not ready yet. Send a message to prepare it.",
+    });
   }
   return {
     sandboxId: thread.sandboxId,
@@ -212,54 +218,51 @@ function sandboxForPreview(project: Doc<"projects">, thread: Doc<"threads">) {
     sandboxWorkDir: project.sandboxWorkDir,
     sandboxRuntimeStatus: thread.sandboxRuntimeStatus,
   };
-}
+});
 
 export const getDesktopSandboxInternal = internalQuery({
   args: sandboxLookupArgs,
   returns: desktopSandboxValidator,
-  handler: async (ctx, args) => {
-    const project = await requireOwnedProject(ctx, args.projectId, args.authorId);
-    const thread = await ownedThreadMachine(ctx, project, args.threadId, args.authorId);
-    return sandboxForPreview(project, thread);
-  },
+  handler: (ctx, args) => runQueryHandler(ctx, Effect.gen(function* () {
+    const project = yield* requireOwnedProject(args.projectId, args.authorId);
+    const thread = yield* ownedThreadMachine(project, args.threadId, args.authorId);
+    return yield* sandboxForPreview(project, thread);
+  })),
 });
 
 export const touchSandboxForPreviewInternal = internalMutation({
   args: sandboxLookupArgs,
   returns: desktopSandboxValidator,
-  handler: async (ctx, args) => {
-    const project = await requireOwnedProject(ctx, args.projectId, args.authorId);
-    const thread = await ownedThreadMachine(ctx, project, args.threadId, args.authorId);
-    const sandbox = sandboxForPreview(project, thread);
-    if (thread) await ctx.db.patch(thread._id, { sandboxLastActiveAt: Date.now() });
+  handler: (ctx, args) => runMutationHandler(ctx, Effect.gen(function* () {
+    const project = yield* requireOwnedProject(args.projectId, args.authorId);
+    const thread = yield* ownedThreadMachine(project, args.threadId, args.authorId);
+    const sandbox = yield* sandboxForPreview(project, thread);
+    const now = yield* Clock.currentTimeMillis;
+    yield* dbWrite((db) => db.patch(thread._id, { sandboxLastActiveAt: now }));
     return sandbox;
-  },
+  })),
 });
 
-async function projectEnvironment(ctx: QueryCtx, projectId: string) {
-  return await ctx.db
-    .query("projectEnvironments")
-    .withIndex("by_project_id", (q) => q.eq("projectId", projectId))
-    .unique();
-}
+const projectEnvironment = (projectId: string) =>
+  dbRead((db) => db.query("projectEnvironments").withIndex("by_project_id", (q) => q.eq("projectId", projectId)).unique());
 
-export const getSandboxEnvironmentInternal = internalQuery({
-  args: { authorId: v.string(), projectId: v.string() },
-  returns: sandboxEnvironmentValidator,
-  handler: (ctx, args) => readProjectEnvironment(ctx, args),
-});
-
-async function readProjectEnvironment(ctx: QueryCtx, args: { authorId: string; projectId: string }) {
-  const project = await requireOwnedProject(ctx, args.projectId, args.authorId);
+const readProjectEnvironment = Effect.fnUntraced(function* (args: { authorId: string; projectId: string }) {
+  const project = yield* requireOwnedProject(args.projectId, args.authorId);
   const variables = project.sandboxEnvironmentVariables ?? [];
-  const stored = await projectEnvironment(ctx, project.projectId);
+  const stored = yield* projectEnvironment(project.projectId);
   return {
     revision: project.sandboxEnvironmentRevision ?? 0,
     variables,
     ciphertext: stored?.ciphertext,
     legacySandboxId: !stored && variables.length > 0 ? project.sandboxId : undefined,
   };
-}
+});
+
+export const getSandboxEnvironmentInternal = internalQuery({
+  args: { authorId: v.string(), projectId: v.string() },
+  returns: sandboxEnvironmentValidator,
+  handler: (ctx, args) => runQueryHandler(ctx, readProjectEnvironment(args)),
+});
 
 export const writeSandboxEnvironmentInternal = internalMutation({
   args: {
@@ -271,23 +274,23 @@ export const writeSandboxEnvironmentInternal = internalMutation({
     bumpRevision: v.boolean(),
   },
   returns: v.boolean(),
-  handler: async (ctx, args) => {
-    const project = await requireOwnedProject(ctx, args.projectId, args.authorId);
+  handler: (ctx, args) => runMutationHandler(ctx, Effect.gen(function* () {
+    const project = yield* requireOwnedProject(args.projectId, args.authorId);
     if ((project.sandboxEnvironmentRevision ?? 0) !== args.expectedRevision) return false;
-    const stored = await projectEnvironment(ctx, project.projectId);
+    const stored = yield* projectEnvironment(project.projectId);
     if (stored && !args.bumpRevision) return false;
-    if (stored) await ctx.db.patch(stored._id, { ciphertext: args.ciphertext });
-    else await ctx.db.insert("projectEnvironments", { projectId: project.projectId, ciphertext: args.ciphertext });
+    if (stored) yield* dbWrite((db) => db.patch(stored._id, { ciphertext: args.ciphertext }));
+    else yield* dbWrite((db) => db.insert("projectEnvironments", { projectId: project.projectId, ciphertext: args.ciphertext }));
     if (args.bumpRevision) {
-      const now = Date.now();
-      await ctx.db.patch(project._id, {
+      const now = yield* Clock.currentTimeMillis;
+      yield* dbWrite((db) => db.patch(project._id, {
         sandboxEnvironmentVariables: args.variables,
         sandboxEnvironmentRevision: nextSandboxEnvironmentRevision(project.sandboxEnvironmentRevision, now),
         updatedAt: now,
-      });
+      }));
     }
     return true;
-  },
+  })),
 });
 
 const threadEnvironmentValidator = v.object({
@@ -296,47 +299,43 @@ const threadEnvironmentValidator = v.object({
   ciphertext: v.optional(v.string()),
 });
 
-async function ownedMachineThread(ctx: QueryCtx, args: { authorId: string; projectId: string; threadId: string }) {
-  const thread = await requireOwnedThread(ctx, args.threadId, args.authorId);
-  if (thread.projectId !== args.projectId) throw new ConvexError({ code: "UNAUTHORIZED" });
+const ownedMachineThread = Effect.fnUntraced(function* (args: { authorId: string; projectId: string; threadId: string }) {
+  const thread = yield* requireOwnedThread(args.threadId, args.authorId);
+  if (thread.projectId !== args.projectId) return yield* new ClientError({ code: "UNAUTHORIZED" });
   if (thread.parentThreadId) {
-    throw new ConvexError({ code: "SIDE_THREAD_ENVIRONMENT", message: "Side threads use their parent thread's variables." });
+    return yield* new ClientError({ code: "SIDE_THREAD_ENVIRONMENT", message: "Side threads use their parent thread's variables." });
   }
   return thread;
-}
+});
 
-async function threadEnvironment(ctx: QueryCtx, threadId: string) {
-  return await ctx.db
-    .query("threadEnvironments")
-    .withIndex("by_thread_id", (q) => q.eq("threadId", threadId))
-    .unique();
-}
+const threadEnvironment = (threadId: string) =>
+  dbRead((db) => db.query("threadEnvironments").withIndex("by_thread_id", (q) => q.eq("threadId", threadId)).unique());
+
+const readThreadEnvironment = Effect.fnUntraced(function* (args: { authorId: string; projectId: string; threadId: string }) {
+  const thread = yield* ownedMachineThread(args);
+  return {
+    revision: thread.sandboxEnvironmentRevision ?? 0,
+    variables: thread.sandboxEnvironmentVariables ?? [],
+    ciphertext: (yield* threadEnvironment(thread.threadId))?.ciphertext,
+  };
+});
 
 export const getThreadEnvironmentInternal = internalQuery({
   args: { authorId: v.string(), projectId: v.string(), threadId: v.string() },
   returns: threadEnvironmentValidator,
-  handler: (ctx, args) => readThreadEnvironment(ctx, args),
+  handler: (ctx, args) => runQueryHandler(ctx, readThreadEnvironment(args)),
 });
-
-async function readThreadEnvironment(ctx: QueryCtx, args: { authorId: string; projectId: string; threadId: string }) {
-  const thread = await ownedMachineThread(ctx, args);
-  return {
-    revision: thread.sandboxEnvironmentRevision ?? 0,
-    variables: thread.sandboxEnvironmentVariables ?? [],
-    ciphertext: (await threadEnvironment(ctx, thread.threadId))?.ciphertext,
-  };
-}
 
 export const getMachineEnvironmentInternal = internalQuery({
   args: { authorId: v.string(), projectId: v.string(), threadId: v.optional(v.string()) },
   returns: v.object({ project: sandboxEnvironmentValidator, thread: v.optional(threadEnvironmentValidator) }),
-  handler: async (ctx, args) => {
+  handler: (ctx, args) => runQueryHandler(ctx, Effect.gen(function* () {
     const { threadId } = args;
     return {
-      project: await readProjectEnvironment(ctx, args),
-      thread: threadId ? await readThreadEnvironment(ctx, { ...args, threadId }) : undefined,
+      project: yield* readProjectEnvironment(args),
+      thread: threadId ? yield* readThreadEnvironment({ ...args, threadId }) : undefined,
     };
-  },
+  })),
 });
 
 export const writeThreadEnvironmentInternal = internalMutation({
@@ -349,19 +348,22 @@ export const writeThreadEnvironmentInternal = internalMutation({
     variables: v.array(sandboxEnvironmentVariableValidator),
   },
   returns: v.boolean(),
-  handler: async (ctx, args) => {
-    const thread = await ownedMachineThread(ctx, args);
+  handler: (ctx, args) => runMutationHandler(ctx, Effect.gen(function* () {
+    const thread = yield* ownedMachineThread(args);
     if ((thread.sandboxEnvironmentRevision ?? 0) !== args.expectedRevision) return false;
-    const stored = await threadEnvironment(ctx, thread.threadId);
-    if (stored) await ctx.db.patch(stored._id, { ciphertext: args.ciphertext });
-    else await ctx.db.insert("threadEnvironments", { threadId: thread.threadId, projectId: thread.projectId, ciphertext: args.ciphertext });
-    const now = Date.now();
-    await ctx.db.patch(thread._id, {
+    const stored = yield* threadEnvironment(thread.threadId);
+    if (stored) yield* dbWrite((db) => db.patch(stored._id, { ciphertext: args.ciphertext }));
+    else {
+      yield* dbWrite((db) =>
+        db.insert("threadEnvironments", { threadId: thread.threadId, projectId: thread.projectId, ciphertext: args.ciphertext }));
+    }
+    const now = yield* Clock.currentTimeMillis;
+    yield* dbWrite((db) => db.patch(thread._id, {
       sandboxEnvironmentVariables: args.variables,
       sandboxEnvironmentRevision: nextSandboxEnvironmentRevision(thread.sandboxEnvironmentRevision, now),
-    });
+    }));
     return true;
-  },
+  })),
 });
 
 export const getForRemovalInternal = internalQuery({
@@ -369,8 +371,12 @@ export const getForRemovalInternal = internalQuery({
     authorId: v.string(),
     projectId: v.string(),
   },
-  handler: async (ctx, args) => {
-    const project = await requireOwnedProject(ctx, args.projectId, args.authorId);
+  handler: (ctx, args) => runQueryHandler(ctx, Effect.gen(function* () {
+    const project = yield* requireOwnedProject(args.projectId, args.authorId);
+    const threads = yield* dbRead((db) => db
+      .query("threads")
+      .withIndex("by_project", (q) => q.eq("projectId", project.projectId))
+      .collect());
 
     return {
       projectId: project.projectId,
@@ -379,31 +385,28 @@ export const getForRemovalInternal = internalQuery({
       repoFullName: project.repoFullName,
       createdAt: project.createdAt,
       setupSnapshot: project.setupSnapshot,
-      threadMachines: (await ctx.db
-        .query("threads")
-        .withIndex("by_project", (q) => q.eq("projectId", project.projectId))
-        .collect())
-        .flatMap((thread) => thread.sandboxId && thread.authorId === args.authorId
-          ? [{ threadId: thread.threadId, sandboxId: thread.sandboxId }]
-          : []),
+      threadMachines: threads.flatMap((thread) => thread.sandboxId && thread.authorId === args.authorId
+        ? [{ threadId: thread.threadId, sandboxId: thread.sandboxId }]
+        : []),
     };
-  },
+  })),
 });
 
 export const recordSetupSnapshot = mutation({
   args: { authorId: v.string(), projectId: v.string(), snapshot: setupSnapshotValidator },
   returns: v.union(setupSnapshotValidator, v.null()),
-  handler: async (ctx, args) => {
-    await requireServer(ctx);
-    const project = await findOwnedProject(ctx, args.projectId, args.authorId);
+  handler: (ctx, args) => runMutationHandler(ctx, Effect.gen(function* () {
+    yield* requireServer;
+    const project = yield* findOwnedProject(args.projectId, args.authorId);
     const current = project?.setupSnapshot;
     if (current?.snapshotId === args.snapshot.snapshotId) return null;
     if (!project || (current && current.createdAt >= args.snapshot.createdAt)) return args.snapshot;
-    await ctx.db.patch(project._id, { setupSnapshot: args.snapshot, updatedAt: Date.now() });
+    const updatedAt = yield* Clock.currentTimeMillis;
+    yield* dbWrite((db) => db.patch(project._id, { setupSnapshot: args.snapshot, updatedAt }));
     if (!current) return null;
     const { snapshotId, setupHash, createdAt } = current;
     return { snapshotId, setupHash, createdAt };
-  },
+  })),
 });
 
 export const removeInternal = internalMutation({
@@ -411,25 +414,25 @@ export const removeInternal = internalMutation({
     authorId: v.string(),
     projectId: v.string(),
   },
-  handler: async (ctx, args) => {
-    const project = await requireOwnedProject(ctx, args.projectId, args.authorId);
-    await deleteProjectData(ctx, project);
+  handler: (ctx, args) => runMutationHandler(ctx, Effect.gen(function* () {
+    const project = yield* requireOwnedProject(args.projectId, args.authorId);
+    yield* deleteProjectData(project);
     return project.setupSnapshot?.snapshotId ?? null;
-  },
+  })),
 });
 
 export const updateAgentSettings = mutation({
   args: { projectId: v.string(), settings: v.union(projectSettingsValidator, v.null()) },
-  handler: async (ctx, args) => {
-    const authorId = await requireUserId(ctx);
-    const project = await requireOwnedProject(ctx, args.projectId, authorId);
+  handler: (ctx, args) => runMutationHandler(ctx, Effect.gen(function* () {
+    const authorId = yield* currentUserId;
+    const project = yield* requireOwnedProject(args.projectId, authorId);
     const settings = args.settings && { ...args.settings, model: storedModelSelection(args.settings.model) };
     const model = settings?.model;
     if (model && !isValidModelId(model.modelId)) {
-      throw new ConvexError({ code: "INVALID_AGENT_MODEL_SELECTION" });
+      return yield* new ClientError({ code: "INVALID_AGENT_MODEL_SELECTION" });
     }
-    await ctx.db.patch(project._id, { agentSettings: settings ?? undefined, updatedAt: Date.now() });
+    const updatedAt = yield* Clock.currentTimeMillis;
+    yield* dbWrite((db) => db.patch(project._id, { agentSettings: settings ?? undefined, updatedAt }));
     return null;
-  },
+  })),
 });
-

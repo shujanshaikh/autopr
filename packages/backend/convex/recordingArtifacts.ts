@@ -1,8 +1,10 @@
-import { ConvexError, v } from "convex/values";
+import { v } from "convex/values";
+import { Clock, Effect } from "effect";
 
-import { internalMutation, internalQuery, type QueryCtx } from "./_generated/server";
+import { internalMutation, internalQuery } from "./_generated/server";
 import { requireOwnedProject, requireOwnedThread } from "./lib/auth";
-import { boundedError } from "./lib/errors";
+import { boundedError, ClientError } from "./lib/errors";
+import { dbRead, dbWrite, runMutationHandler, runQueryHandler } from "./lib/functions";
 import { screenshotRecordingId } from "./lib/screenshotArtifacts";
 
 const uploadStatusValidator = v.union(
@@ -11,23 +13,21 @@ const uploadStatusValidator = v.union(
   v.literal("failed"),
 );
 
-function findArtifact(ctx: Pick<QueryCtx, "db">, threadId: string, recordingId: string) {
-  return ctx.db
+const findArtifact = (threadId: string, recordingId: string) =>
+  dbRead((db) => db
     .query("recordingArtifacts")
     .withIndex("by_thread_recording", (q) => q.eq("threadId", threadId).eq("recordingId", recordingId))
-    .first();
-}
+    .first());
 
-async function findOwnedArtifact(
-  ctx: Pick<QueryCtx, "db">,
+const findOwnedArtifact = Effect.fnUntraced(function* (
   owner: { authorId: string; projectId: string; threadId: string; recordingId: string },
 ) {
-  const artifact = await findArtifact(ctx, owner.threadId, owner.recordingId);
+  const artifact = yield* findArtifact(owner.threadId, owner.recordingId);
   if (artifact && (artifact.authorId !== owner.authorId || artifact.projectId !== owner.projectId)) {
-    throw new ConvexError({ code: "UNAUTHORIZED" });
+    return yield* new ClientError({ code: "UNAUTHORIZED" });
   }
   return artifact;
-}
+});
 
 export const getForUploadInternal = internalQuery({
   args: {
@@ -44,12 +44,12 @@ export const getForUploadInternal = internalQuery({
     }),
     v.null(),
   ),
-  handler: async (ctx, args) => {
-    const thread = await requireOwnedThread(ctx, args.threadId, args.authorId);
-    if (thread.projectId !== args.projectId) throw new ConvexError({ code: "UNAUTHORIZED" });
-    await requireOwnedProject(ctx, args.projectId, args.authorId);
+  handler: (ctx, args) => runQueryHandler(ctx, Effect.gen(function* () {
+    const thread = yield* requireOwnedThread(args.threadId, args.authorId);
+    if (thread.projectId !== args.projectId) return yield* new ClientError({ code: "UNAUTHORIZED" });
+    yield* requireOwnedProject(args.projectId, args.authorId);
 
-    const artifact = await findOwnedArtifact(ctx, args);
+    const artifact = yield* findOwnedArtifact(args);
 
     if (!artifact) {
       return null;
@@ -60,7 +60,7 @@ export const getForUploadInternal = internalQuery({
       r2Key: artifact.r2Key,
       error: artifact.error,
     };
-  },
+  })),
 });
 
 export const getScreenshotKeyInternal = internalQuery({
@@ -69,10 +69,10 @@ export const getScreenshotKeyInternal = internalQuery({
     screenshotId: v.string(),
   },
   returns: v.union(v.string(), v.null()),
-  handler: async (ctx, args) => {
-    const artifact = await findArtifact(ctx, args.threadId, screenshotRecordingId(args.screenshotId));
+  handler: (ctx, args) => runQueryHandler(ctx, Effect.gen(function* () {
+    const artifact = yield* findArtifact(args.threadId, screenshotRecordingId(args.screenshotId));
     return artifact?.status === "uploaded" && artifact.r2Key ? artifact.r2Key : null;
-  },
+  })),
 });
 
 export const markUploadingInternal = internalMutation({
@@ -93,18 +93,18 @@ export const markUploadingInternal = internalMutation({
     status: uploadStatusValidator,
     uploadAttemptId: v.optional(v.string()),
   }),
-  handler: async (ctx, args) => {
-    const thread = await requireOwnedThread(ctx, args.threadId, args.authorId);
-    if (thread.projectId !== args.projectId) throw new ConvexError({ code: "UNAUTHORIZED" });
-    const now = Date.now();
-    const existing = await findOwnedArtifact(ctx, args);
+  handler: (ctx, args) => runMutationHandler(ctx, Effect.gen(function* () {
+    const thread = yield* requireOwnedThread(args.threadId, args.authorId);
+    if (thread.projectId !== args.projectId) return yield* new ClientError({ code: "UNAUTHORIZED" });
+    const now = yield* Clock.currentTimeMillis;
+    const existing = yield* findOwnedArtifact(args);
 
     if (existing) {
       if (existing.status === "uploaded" && existing.r2Key) {
         return { r2Key: existing.r2Key, status: "uploaded" as const, uploadAttemptId: undefined };
       }
 
-      await ctx.db.patch(existing._id, {
+      yield* dbWrite((db) => db.patch(existing._id, {
         r2Key: existing.r2Key ?? args.r2Key,
         sourceFileName: args.sourceFileName ?? existing.sourceFileName,
         contentType: args.contentType ?? existing.contentType,
@@ -114,7 +114,7 @@ export const markUploadingInternal = internalMutation({
         error: undefined,
         updatedAt: now,
         uploadAttemptId: args.uploadAttemptId,
-      });
+      }));
 
       return {
         r2Key: existing.r2Key ?? args.r2Key,
@@ -123,7 +123,7 @@ export const markUploadingInternal = internalMutation({
       };
     }
 
-    await ctx.db.insert("recordingArtifacts", {
+    yield* dbWrite((db) => db.insert("recordingArtifacts", {
       authorId: args.authorId,
       projectId: args.projectId,
       threadId: args.threadId,
@@ -137,10 +137,10 @@ export const markUploadingInternal = internalMutation({
       createdAt: now,
       updatedAt: now,
       uploadAttemptId: args.uploadAttemptId,
-    });
+    }));
 
     return { r2Key: args.r2Key, status: "uploading" as const, uploadAttemptId: args.uploadAttemptId };
-  },
+  })),
 });
 
 export const markUploadedInternal = internalMutation({
@@ -157,16 +157,16 @@ export const markUploadedInternal = internalMutation({
     uploadAttemptId: v.string(),
   },
   returns: v.object({ applied: v.boolean(), deleted: v.optional(v.boolean()) }),
-  handler: async (ctx, args) => {
-    const artifact = await findOwnedArtifact(ctx, args);
+  handler: (ctx, args) => runMutationHandler(ctx, Effect.gen(function* () {
+    const artifact = yield* findOwnedArtifact(args);
 
     if (!artifact) return { applied: false, deleted: true };
     if (artifact.status !== "uploading" || artifact.uploadAttemptId !== args.uploadAttemptId) {
       return { applied: false };
     }
 
-    const now = Date.now();
-    await ctx.db.patch(artifact._id, {
+    const now = yield* Clock.currentTimeMillis;
+    yield* dbWrite((db) => db.patch(artifact._id, {
       r2Key: args.r2Key,
       sourceFileName: args.sourceFileName ?? artifact.sourceFileName,
       contentType: args.contentType ?? artifact.contentType,
@@ -177,10 +177,10 @@ export const markUploadedInternal = internalMutation({
       uploadedAt: now,
       updatedAt: now,
       uploadAttemptId: undefined,
-    });
+    }));
 
     return { applied: true };
-  },
+  })),
 });
 
 export const markFailedInternal = internalMutation({
@@ -193,21 +193,22 @@ export const markFailedInternal = internalMutation({
     error: v.string(),
   },
   returns: v.object({ deleted: v.boolean() }),
-  handler: async (ctx, args) => {
-    const artifact = await findOwnedArtifact(ctx, args);
+  handler: (ctx, args) => runMutationHandler(ctx, Effect.gen(function* () {
+    const artifact = yield* findOwnedArtifact(args);
 
     if (!artifact) return { deleted: true };
     if (artifact.status !== "uploading" || artifact.uploadAttemptId !== args.uploadAttemptId) {
       return { deleted: false };
     }
 
-    await ctx.db.patch(artifact._id, {
+    const now = yield* Clock.currentTimeMillis;
+    yield* dbWrite((db) => db.patch(artifact._id, {
       status: "failed",
       error: boundedError(args.error),
-      updatedAt: Date.now(),
+      updatedAt: now,
       uploadAttemptId: undefined,
-    });
+    }));
 
     return { deleted: false };
-  },
+  })),
 });

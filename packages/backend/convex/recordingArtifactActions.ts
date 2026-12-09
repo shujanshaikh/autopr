@@ -4,7 +4,7 @@ import { v } from "convex/values";
 import { Effect } from "effect";
 
 import { action } from "./_generated/server";
-import { currentUserId } from "./lib/action";
+import { currentUserId } from "./lib/functions";
 import { runNodeAction } from "./lib/nodeRuntime";
 import { RecordingUploads } from "./lib/recordingUploads";
 import { screenshotUrl } from "./lib/screenshotArtifacts";

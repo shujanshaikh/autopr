@@ -1,10 +1,11 @@
 import { activeRun, queuedRun } from "@autopr/shared/thread-run";
 import { v, type Infer } from "convex/values";
+import { Clock, Effect } from "effect";
 
 import type { Doc } from "../_generated/dataModel";
-import type { MutationCtx, QueryCtx } from "../_generated/server";
 import { findOwnedThread } from "./auth";
 import { boundedError } from "./errors";
+import { dbWrite } from "./functions";
 
 export const messageRoleValidator = v.union(v.literal("system"), v.literal("user"), v.literal("assistant"));
 
@@ -37,30 +38,29 @@ export function boundedRunIssue(issue: RunIssue): RunIssue {
   };
 }
 
-export async function machineThread(ctx: QueryCtx, thread: Doc<"threads">) {
+export const machineThread = Effect.fnUntraced(function* (thread: Doc<"threads">) {
   if (!thread.parentThreadId) return thread;
-  return await findOwnedThread(ctx, thread.parentThreadId, thread.authorId) ?? thread;
-}
+  return (yield* findOwnedThread(thread.parentThreadId, thread.authorId)) ?? thread;
+});
 
-export async function markThreadSandboxStarted(ctx: MutationCtx, sourceThread: Doc<"threads">, now: number) {
-  const thread = await machineThread(ctx, sourceThread);
+export const markThreadSandboxStarted = Effect.fnUntraced(function* (sourceThread: Doc<"threads">, now: number) {
+  const thread = yield* machineThread(sourceThread);
   if (thread.sandboxId && !thread.sandboxDeletionClaim) {
-    await ctx.db.patch(thread._id, { sandboxRuntimeStatus: "started", sandboxLastActiveAt: now });
+    yield* dbWrite((db) => db.patch(thread._id, { sandboxRuntimeStatus: "started", sandboxLastActiveAt: now }));
   }
-}
+});
 
-export async function endRun(
-  ctx: MutationCtx,
+export const endRun = Effect.fnUntraced(function* (
   thread: Doc<"threads">,
   finished: { runId?: string; issue?: RunIssue; assistantMessageId?: string },
   patch: Partial<Doc<"threads">> = {},
 ) {
-  const now = Date.now();
+  const now = yield* Clock.currentTimeMillis;
   const { lastRun } = thread;
   const { runId } = finished;
   const queued = queuedRun(thread);
   const ended = !thread.parentThreadId && Boolean(activeRun(thread));
-  await ctx.db.patch(thread._id, {
+  yield* dbWrite((db) => db.patch(thread._id, {
     run: queued?.assistantMessageId === finished.assistantMessageId ? undefined : queued,
     ...(runId ? { lastRun: { runId, issue: finished.issue ?? lastRun?.issue } } : {}),
     ...(ended ? { unreadAt: now } : {}),
@@ -69,9 +69,9 @@ export async function endRun(
     gitStatusInvalidationReason: "agent_changes",
     updatedAt: now,
     ...patch,
-  });
-  const machine = await machineThread(ctx, thread);
+  }));
+  const machine = yield* machineThread(thread);
   if (machine !== thread) {
-    await ctx.db.patch(machine._id, { gitStatusInvalidatedAt: now, gitStatusInvalidationReason: "agent_changes" });
+    yield* dbWrite((db) => db.patch(machine._id, { gitStatusInvalidatedAt: now, gitStatusInvalidationReason: "agent_changes" }));
   }
-}
+});
