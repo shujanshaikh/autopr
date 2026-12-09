@@ -1,8 +1,7 @@
 import { activeRun } from "@autopr/shared/thread-run";
 import { api } from "@autopr/backend/convex/_generated/api";
 import { autopilotStatus } from "@autopr/backend/convex/lib/autopilot";
-import { MAX_PILOT_AUTOMATIC_TURNS } from "@autopr/backend/convex/lib/pilot";
-import { PILOT_DIGEST_FILE, digestNeedsYou } from "@autopr/shared/pilot";
+import { MAX_PILOT_AUTOMATIC_TURNS, PILOT_DIGEST_FILE, digestNeedsYou } from "@autopr/shared/pilot";
 import { pilotDriveId } from "@autopr/shared/drive";
 import { formatRelativeTime } from "@autopr/shared/relative-time";
 import { isThreadSettled } from "@autopr/shared/thread-settled";
