@@ -1,11 +1,14 @@
-import { Clock, Effect, Schema, Semaphore } from "effect";
+import type { SubAgentStatus } from "@autopr/shared/sub-agent";
+import type { UIMessage, UIMessageChunk } from "ai";
+import { Clock, Duration, Effect, Exit, Fiber, Schedule, Schema, Semaphore } from "effect";
 
 import { applyForkChanges, describeChanges, forkWorkspace } from "../fork";
 import { TrimmedText } from "../internal/schema";
 import type { SandboxSession } from "../sandbox/handle";
 import { keepSandboxAwake } from "../sandbox/keep-awake";
 import { Sandboxes } from "../sandbox/sandboxes";
-import { agentTool, type AgentTool } from "../tool";
+import { agentTool, type AgentTool, type ToolCallContext } from "../tool";
+import { TurnRecorder } from "./record";
 import { runHelperLoop, type HarnessModel, type LoopUsage, type ReasoningLevel } from "./loop";
 import { harnessSystemPrompt, HELPER_RULES } from "./system-prompt";
 import { machineTools } from "./tools";
@@ -13,6 +16,9 @@ import { machineTools } from "./tools";
 const MAX_CONCURRENT_SUB_AGENTS = 4;
 const MAX_REPLY_CHARS = 40_000;
 const READ_HELPER_EFFORT: ReasoningLevel = "low";
+const SAVE_EVERY = Duration.seconds(5);
+const LIVE_DRAIN = Duration.seconds(10);
+const SAVE_TIMEOUT = Duration.seconds(10);
 
 export const SUB_AGENT_TOOL = "sub-agent";
 
@@ -33,12 +39,99 @@ export class SubAgentError extends Schema.TaggedError<SubAgentError>()("SubAgent
   cause: Schema.optional(Schema.Defect()),
 }) {}
 
-export interface SubAgentOptions {
+export interface SubAgentTranscript {
+  readonly toolCallId: string;
+  readonly description: string;
+  readonly status: SubAgentStatus;
+  readonly parts: UIMessage["parts"];
+}
+
+export interface SubAgentWatch<R = never> {
+  readonly stream: (toolCallId: string, chunks: ReadableStream<UIMessageChunk>) => Effect.Effect<void, unknown, R>;
+  readonly save: (transcript: SubAgentTranscript) => Effect.Effect<void, unknown, R>;
+}
+
+export interface SubAgentOptions<R = never> {
   readonly session: SandboxSession;
   readonly model: HarnessModel;
   readonly stopAt?: number | undefined;
   readonly onUsage?: ((usage: LoopUsage, durationMs: number) => void) | undefined;
+  readonly watch?: SubAgentWatch<R> | undefined;
 }
+
+type OnChunk = (chunk: UIMessageChunk) => void;
+
+function liveChunks() {
+  let controller: ReadableStreamDefaultController<UIMessageChunk> | undefined;
+  let open = true;
+  const stream = new ReadableStream<UIMessageChunk>({
+    start: (opened) => {
+      controller = opened;
+    },
+    cancel: () => {
+      open = false;
+    },
+  });
+  const push = (chunk: UIMessageChunk) => {
+    if (!open) return;
+    try {
+      controller?.enqueue(chunk);
+    } catch {
+      open = false;
+    }
+  };
+  const close = () => {
+    if (!open) return;
+    open = false;
+    try {
+      controller?.close();
+    } catch {
+      return;
+    }
+  };
+  return { stream, push, close };
+}
+
+const watched = <A, E, R, W>(
+  watch: SubAgentWatch<W> | undefined,
+  toolCallId: string | undefined,
+  description: string,
+  run: (onChunk?: OnChunk) => Effect.Effect<A, E, R>,
+): Effect.Effect<A, E, R | W> => {
+  if (!watch || !toolCallId) return run();
+  return Effect.gen(function* () {
+    const recorder = new TurnRecorder();
+    const live = liveChunks();
+    const save = (status: SubAgentStatus) => Effect.suspend(() =>
+      watch.save({ toolCallId, description, status, parts: recorder.parts })).pipe(
+      Effect.timeout(SAVE_TIMEOUT),
+      Effect.catchCause((cause) => Effect.logWarning("Could not save the sub-agent's transcript", cause)),
+    );
+    let saved = 0;
+    const saveProgress = Effect.suspend(() => {
+      if (recorder.version === saved) return Effect.void;
+      saved = recorder.version;
+      return save("running");
+    });
+    const streaming = yield* Effect.forkChild(watch.stream(toolCallId, live.stream).pipe(
+      Effect.catchCause((cause) => Effect.logWarning("Could not stream the sub-agent's activity", cause)),
+    ));
+    live.push({ type: "start" });
+    yield* save("running");
+    const saving = yield* Effect.forkChild(Effect.repeat(Effect.andThen(Effect.sleep(SAVE_EVERY), saveProgress), Schedule.forever));
+    const onChunk: OnChunk = (chunk) => {
+      recorder.apply(chunk);
+      live.push(chunk);
+    };
+    return yield* run(onChunk).pipe(Effect.onExit((exit) => Effect.gen(function* () {
+      yield* Fiber.interrupt(saving);
+      yield* save(Exit.isSuccess(exit) ? "completed" : "failed");
+      live.push({ type: "finish" });
+      live.close();
+      yield* Fiber.join(streaming).pipe(Effect.timeout(LIVE_DRAIN), Effect.ignore);
+    })));
+  });
+};
 
 export const runHelper = Effect.fn("runHelper")(function* (
   session: SandboxSession,
@@ -47,6 +140,7 @@ export const runHelper = Effect.fn("runHelper")(function* (
     readonly rules: string;
     readonly prompt: string;
     readonly effort?: ReasoningLevel | undefined;
+    readonly onChunk?: OnChunk | undefined;
   },
 ) {
   const started = yield* Clock.currentTimeMillis;
@@ -60,6 +154,7 @@ export const runHelper = Effect.fn("runHelper")(function* (
       tools,
       signal,
       stopAt: options.stopAt,
+      onChunk: options.onChunk,
     }),
     catch: (cause) => new SubAgentError({ message: cause instanceof Error ? cause.message : String(cause), cause }),
   });
@@ -68,20 +163,24 @@ export const runHelper = Effect.fn("runHelper")(function* (
   return reply.length > MAX_REPLY_CHARS ? `[Earlier output left out.]\n${reply.slice(-MAX_REPLY_CHARS)}` : reply;
 });
 
-export function subAgentTool(options: SubAgentOptions): AgentTool<Sandboxes> {
+export function subAgentTool<R = never>(options: SubAgentOptions<R>): AgentTool<Sandboxes | R> {
   const slots = Semaphore.makeUnsafe(MAX_CONCURRENT_SUB_AGENTS);
   const applying = Semaphore.makeUnsafe(1);
   const task = (input: typeof SubAgentInput.Type) => `Task: ${input.description}\n\n${input.prompt}`;
+  const helper = { model: options.model, stopAt: options.stopAt, onUsage: options.onUsage };
 
-  const write = Effect.fnUntraced(function* (input: typeof SubAgentInput.Type) {
+  const write = Effect.fnUntraced(function* (input: typeof SubAgentInput.Type, onChunk?: OnChunk) {
     const sandboxes = yield* Sandboxes;
     const fork = yield* Effect.acquireRelease(forkWorkspace(options.session), ({ session }) =>
       sandboxes.delete(session.sandbox.id).pipe(Effect.ignore));
     yield* keepSandboxAwake(fork.session.sandbox);
-    const reply = yield* runHelper(fork.session, { ...options, access: "write", rules: HELPER_RULES.write, prompt: task(input) });
+    const reply = yield* runHelper(fork.session, { ...helper, access: "write", rules: HELPER_RULES.write, prompt: task(input), onChunk });
     const changes = yield* applyForkChanges(options.session, fork.session, fork.head, applying);
     return [describeChanges(changes), reply].filter(Boolean).join("\n\n");
   }, Effect.scoped);
+
+  const read = (input: typeof SubAgentInput.Type, onChunk?: OnChunk) =>
+    runHelper(options.session, { ...helper, access: "read", rules: HELPER_RULES.read, prompt: task(input), effort: READ_HELPER_EFFORT, onChunk });
 
   return agentTool(
     SUB_AGENT_TOOL,
@@ -92,9 +191,7 @@ export function subAgentTool(options: SubAgentOptions): AgentTool<Sandboxes> {
       `Call this several times in one response to run independent tasks together, giving writers separate file scopes; at most ${MAX_CONCURRENT_SUB_AGENTS} run at once.`,
     ].join(" "),
     SubAgentInput,
-    (input) => (input.access === "write"
-      ? write(input)
-      : runHelper(options.session, { ...options, access: "read", rules: HELPER_RULES.read, prompt: task(input), effort: READ_HELPER_EFFORT })
-    ).pipe(slots.withPermits(1)),
+    (input, context: ToolCallContext) => watched(options.watch, context.toolCallId, input.description, (onChunk) =>
+      input.access === "write" ? write(input, onChunk) : read(input, onChunk)).pipe(slots.withPermits(1)),
   );
 }

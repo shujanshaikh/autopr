@@ -233,6 +233,23 @@ export default defineSchema({
     .index("by_message_id", ["messageId"])
     .index("by_project", ["projectId"]),
 
+  subAgents: defineTable({
+    threadId: v.string(),
+    projectId: v.string(),
+    authorId: v.string(),
+    assistantMessageId: v.string(),
+    runId: v.string(),
+    toolCallId: v.string(),
+    description: v.string(),
+    status: v.union(v.literal("running"), v.literal("completed"), v.literal("failed")),
+    parts: v.array(v.any()),
+    omittedParts: v.number(),
+    createdAt: v.number(),
+    updatedAt: v.number(),
+  })
+    .index("by_thread_tool_call", ["threadId", "toolCallId"])
+    .index("by_project", ["projectId"]),
+
   uploadedImages: defineTable({
     authorId: v.string(),
     key: v.string(),

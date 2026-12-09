@@ -10,7 +10,7 @@ export {
 } from "./harness/loop";
 export { compactionNotices } from "./harness/compaction";
 export { TurnRecorder } from "./harness/record";
-export { runHelper, subAgentTool } from "./harness/sub-agent";
+export { runHelper, subAgentTool, type SubAgentTranscript, type SubAgentWatch } from "./harness/sub-agent";
 export { harnessSystemPrompt } from "./harness/system-prompt";
 export { machineTools } from "./harness/tools";
 export { prepareTurnMachine, type TurnMachine } from "./harness/turn-machine";
@@ -23,5 +23,5 @@ export {
 } from "./drive";
 export { AgentLayer } from "./layer";
 export { CrewError, crewTools, type CrewPort } from "./crew";
-export { agentTool, modelTools, type AgentTool } from "./tool";
+export { agentTool, modelTools, type AgentTool, type ToolCallContext } from "./tool";
 export { forkWorkspace } from "./fork";

@@ -12,10 +12,17 @@ import { useState } from "react";
 
 import { toolSlugFromPart } from "@autopr/shared/tool-parts";
 
-export type ThreadSubAgentTask = {
-  id: string;
+export type ThreadSubAgentLink = {
+  toolCallId: string;
+  assistantMessageId: string;
+  runId?: string;
   description: string;
+  prompt: string;
   status: "running" | "completed" | "failed";
+};
+
+export type ThreadSubAgentTask = ThreadSubAgentLink & {
+  inputReady: boolean;
 };
 
 export type ThreadSubAgentActivity = {
@@ -29,18 +36,23 @@ function subAgentTaskStatus(state: string): ThreadSubAgentTask["status"] {
   return "running";
 }
 
-function subAgentDescription(input: unknown) {
-  if (
-    typeof input === "object" &&
-    input !== null &&
-    "description" in input &&
-    typeof input.description === "string" &&
-    input.description.trim()
-  ) {
-    return input.description.trim();
-  }
+function inputText(input: unknown, key: "description" | "prompt") {
+  if (typeof input !== "object" || input === null || !(key in input)) return "";
+  const value = (input as Record<string, unknown>)[key];
+  return typeof value === "string" ? value.trim() : "";
+}
 
-  return "Starting sub-agent";
+export function subAgentLinkFromPart(
+  part: { toolCallId: string; input?: unknown; state: string },
+  assistantMessageId: string,
+): ThreadSubAgentLink {
+  return {
+    toolCallId: part.toolCallId,
+    assistantMessageId,
+    description: inputText(part.input, "description") || "Starting sub-agent",
+    prompt: inputText(part.input, "prompt"),
+    status: subAgentTaskStatus(part.state),
+  };
 }
 
 export function latestSubAgentActivity(
@@ -49,18 +61,15 @@ export function latestSubAgentActivity(
   const latestAssistant = messages.findLast((message) => message.role === "assistant");
   if (!latestAssistant) return undefined;
 
-  const tasks = latestAssistant.parts.flatMap((part, index) => {
+  const tasks = latestAssistant.parts.flatMap((part) => {
     if (!isToolUIPart(part)) return [];
 
     const toolName = part.type === "dynamic-tool" ? getToolName(part) : undefined;
     if (toolSlugFromPart(part.type, toolName) !== "sub-agent") return [];
 
     return [{
-      id: "toolCallId" in part
-        ? part.toolCallId
-        : `${latestAssistant.id}:${index}`,
-      description: subAgentDescription("input" in part ? part.input : undefined),
-      status: subAgentTaskStatus(part.state),
+      ...subAgentLinkFromPart(part, latestAssistant.id),
+      inputReady: part.state !== "input-streaming",
     } satisfies ThreadSubAgentTask];
   });
 
@@ -81,8 +90,10 @@ function TaskStatusIcon({ status }: { status: ThreadSubAgentTask["status"] }) {
 
 export function ThreadSubAgentActivityPanel({
   activity,
+  onOpen,
 }: {
   activity: ThreadSubAgentActivity;
+  onOpen?: (subAgent: ThreadSubAgentLink) => void;
 }) {
   const [expandedOverride, setExpandedOverride] = useState<boolean>();
   const [dismissed, setDismissed] = useState(false);
@@ -138,27 +149,42 @@ export function ThreadSubAgentActivityPanel({
 
       {expanded ? (
         <ul className="max-h-36 list-none overflow-y-auto border-t border-border/45 px-3 py-1.5">
-          {activity.tasks.map((task) => (
-            <li
-              key={task.id}
-              className="flex min-h-7 items-center gap-2 font-mono text-[11px]"
-            >
-              <TaskStatusIcon status={task.status} />
-              <span
-                className={cn(
-                  "min-w-0 flex-1 truncate",
-                  task.status === "running"
-                    ? "text-foreground/90"
-                    : "text-muted-foreground/65",
+          {activity.tasks.map((task) => {
+            const row = (
+              <>
+                <TaskStatusIcon status={task.status} />
+                <span
+                  className={cn(
+                    "min-w-0 flex-1 truncate",
+                    task.status === "running"
+                      ? "text-foreground/90"
+                      : "text-muted-foreground/65",
+                  )}
+                >
+                  {task.description}
+                </span>
+                <span className="shrink-0 text-[10px] text-muted-foreground/55">
+                  {task.status === "running" ? "working" : task.status === "completed" ? "done" : "failed"}
+                </span>
+              </>
+            );
+            return (
+              <li key={task.toolCallId} className="font-mono text-[11px]">
+                {onOpen && task.inputReady ? (
+                  <button
+                    type="button"
+                    title={`Open ${task.description}`}
+                    className="-mx-1.5 flex min-h-7 w-[calc(100%+0.75rem)] items-center gap-2 rounded-[var(--radius-md)] px-1.5 text-left transition-colors hover:bg-muted/45 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring/45"
+                    onClick={() => onOpen({ toolCallId: task.toolCallId, assistantMessageId: task.assistantMessageId, description: task.description, prompt: task.prompt, status: task.status })}
+                  >
+                    {row}
+                  </button>
+                ) : (
+                  <div className="flex min-h-7 items-center gap-2">{row}</div>
                 )}
-              >
-                {task.description}
-              </span>
-              <span className="shrink-0 text-[10px] text-muted-foreground/55">
-                {task.status === "running" ? "working" : task.status === "completed" ? "done" : "failed"}
-              </span>
-            </li>
-          ))}
+              </li>
+            );
+          })}
         </ul>
       ) : null}
     </div>

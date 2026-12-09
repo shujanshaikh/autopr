@@ -37,7 +37,7 @@ describe("latestSubAgentActivity", () => {
 
     expect(latestSubAgentActivity(messages)).toEqual({
       messageId: "assistant-2",
-      tasks: [{ id: "failed-call", description: "Check build", status: "failed" }],
+      tasks: [{ toolCallId: "failed-call", assistantMessageId: "assistant-2", description: "Check build", prompt: "", status: "failed", inputReady: true }],
     });
   });
 });

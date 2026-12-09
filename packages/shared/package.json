@@ -18,6 +18,7 @@
     "./retryable-status": "./src/retryable-status.ts",
     "./run-stream": "./src/run-stream.ts",
     "./skills": "./src/skills.ts",
+    "./sub-agent": "./src/sub-agent.ts",
     "./thread-diff": "./src/thread-diff.ts",
     "./thread-run": "./src/thread-run.ts",
     "./thread-settled": "./src/thread-settled.ts",

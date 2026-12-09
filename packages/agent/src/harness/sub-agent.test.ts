@@ -1,4 +1,5 @@
 import { it } from "@effect/vitest";
+import type { UIMessageChunk } from "ai";
 import { Effect } from "effect";
 import { describe, expect } from "vite-plus/test";
 
@@ -6,7 +7,7 @@ import type { SandboxHandle, SdkSandboxHandle } from "../sandbox/handle";
 import { memorySession, promptText, scriptedModel } from "../test/model";
 import { fakeHandle, fakeSession, sandboxesWithSession } from "../test/sandboxes";
 import { emptyUsage, type LoopUsage } from "./loop";
-import { subAgentTool } from "./sub-agent";
+import { subAgentTool, type SubAgentTranscript } from "./sub-agent";
 
 const gitOutput: Record<string, string> = {
   "rev-parse": "abc123\n",
@@ -41,8 +42,69 @@ describe("subAgentTool", () => {
     expect(reply).toBe("The handler is in src/app.ts.");
     expect(promptText(model, 0)).toContain("read-only helper");
     expect(promptText(model, 0)).toContain("Task: Find the handler");
-    expect(model.doGenerateCalls[0]?.tools?.map((tool) => tool.name)).not.toContain("write_file");
+    expect(model.doStreamCalls[0]?.tools?.map((tool) => tool.name)).not.toContain("write_file");
     expect(used.modelCalls).toBe(1);
+  }).pipe(Effect.provide(sandboxesWithSession(fakeSession({})))));
+
+  it.effect("streams the helper's work live and saves its transcript under the tool call", () => Effect.gen(function* () {
+    const session = fakeSession(yield* Effect.promise(() => box([], "parent")), { workDir: "/workspace" });
+    const model = scriptedModel(
+      { tool: "read_file", id: "call-1", input: { path: "src/app.ts" } },
+      { text: "The handler is in src/app.ts." },
+    );
+    const streamed: Array<{ toolCallId: string; chunks: UIMessageChunk[] }> = [];
+    const saved: SubAgentTranscript[] = [];
+    const tool = subAgentTool({
+      session,
+      model: { model },
+      watch: {
+        stream: (toolCallId, chunks) => Effect.promise(async () => {
+          const received: UIMessageChunk[] = [];
+          streamed.push({ toolCallId, chunks: received });
+          for await (const chunk of chunks) received.push(chunk);
+        }),
+        save: (transcript) => Effect.sync(() => void saved.push({ ...transcript, parts: structuredClone(transcript.parts) })),
+      },
+    });
+
+    const reply = yield* tool.call({ description: "Find the handler", prompt: "Where is the request handler?" }, { toolCallId: "helper-1" });
+
+    expect(reply).toBe("The handler is in src/app.ts.");
+    expect(streamed.map((entry) => entry.toolCallId)).toEqual(["helper-1"]);
+    const types = streamed[0]!.chunks.map((chunk) => chunk.type);
+    expect(types[0]).toBe("start");
+    expect(types.at(-1)).toBe("finish");
+    expect(types).toEqual(expect.arrayContaining(["tool-input-available", "tool-output-available", "text-delta"]));
+    expect(saved[0]).toMatchObject({ toolCallId: "helper-1", description: "Find the handler", status: "running", parts: [] });
+    const final = saved.at(-1);
+    expect(final?.status).toBe("completed");
+    expect(final?.parts.map((part) => part.type)).toEqual(["step-start", "tool-read_file", "step-start", "text"]);
+    expect(final?.parts.at(-1)).toMatchObject({ type: "text", text: "The handler is in src/app.ts.", state: "done" });
+  }).pipe(Effect.provide(sandboxesWithSession(fakeSession({})))));
+
+  it.effect("marks a helper that fails as failed and still closes its live stream", () => Effect.gen(function* () {
+    const session = fakeSession(yield* Effect.promise(() => box([], "parent")), { workDir: "/workspace" });
+    const model = scriptedModel({ error: new Error("provider is down") });
+    const closed: string[] = [];
+    const saved: SubAgentTranscript[] = [];
+    const tool = subAgentTool({
+      session,
+      model: { model },
+      watch: {
+        stream: (toolCallId, chunks) => Effect.promise(async () => {
+          const types: string[] = [];
+          for await (const chunk of chunks) types.push(chunk.type);
+          closed.push(`${toolCallId}:${types.at(-1)}`);
+        }),
+        save: (transcript) => Effect.sync(() => void saved.push(transcript)),
+      },
+    });
+
+    const exit = yield* Effect.exit(tool.call({ description: "Look", prompt: "Look around." }, { toolCallId: "helper-2" }));
+
+    expect(exit._tag).toBe("Failure");
+    expect(closed).toEqual(["helper-2:finish"]);
+    expect(saved.at(-1)?.status).toBe("failed");
   }).pipe(Effect.provide(sandboxesWithSession(fakeSession({})))));
 
   it.effect("runs a writer on a fork, applies its changes to the parent, and deletes the fork", () => {

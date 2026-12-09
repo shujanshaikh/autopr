@@ -192,6 +192,7 @@ function services(session: SandboxSession, rows: unknown[]) {
       pipe: (stream) => Effect.promise(async () => {
         for await (const chunk of stream) sent.push(chunk);
       }),
+      pipeSubAgent: () => Effect.void,
     })),
     Layer.mock(Sandboxes)({ session: () => Effect.succeed(session) }),
     fakeWorkOSLayer,

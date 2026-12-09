@@ -2,13 +2,7 @@ import { createFileRoute } from "@tanstack/react-router";
 import { Effect } from "effect";
 
 import { ApiError, loadThread, runRoute, searchParams } from "#/lib/api-route-server";
-import { agentRunStreamResponse } from "#/lib/trigger-agent-stream-server";
-
-function parseStartIndex(value: string | undefined) {
-  if (value === undefined) return 0;
-  const startIndex = Number.parseInt(value, 10);
-  return Number.isSafeInteger(startIndex) && startIndex >= 0 ? startIndex : null;
-}
+import { agentRunStreamResponse, parseStartIndex } from "#/lib/trigger-agent-stream-server";
 
 const streamRun = Effect.fn("streamAgentRun")(function* (
   request: Request,

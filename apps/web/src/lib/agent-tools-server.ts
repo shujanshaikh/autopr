@@ -8,6 +8,7 @@ import {
   type AgentTool,
   type HarnessModel,
   type LoopUsage,
+  type SubAgentWatch,
 } from "@autopr/agent";
 import { Sandboxes, type SandboxSession } from "@autopr/agent/sandbox";
 import { api } from "@autopr/backend/convex/_generated/api";
@@ -17,9 +18,11 @@ import { Effect, Schema } from "effect";
 import { makeCrewPort } from "#/lib/pilot-server";
 import { crewTranscript } from "#/lib/pilot-report";
 import { AgentConvex } from "#/trigger/convex";
+import { AgentUIStream } from "#/trigger/streams";
 
 export interface TurnToolsContext {
   readonly grant: { readonly threadId: string; readonly assistantMessageId: string; readonly persistenceToken: string };
+  readonly runId: string;
   readonly projectId: string;
   readonly userId: string;
   readonly session: SandboxSession;
@@ -55,7 +58,14 @@ export function threadHistory(heading: string, page: Parameters<typeof crewTrans
   ].filter(Boolean).join("\n\n");
 }
 
-export function turnAgentTools(context: TurnToolsContext): AgentTool<AgentConvex | Sandboxes>[] {
+type TurnToolServices = AgentConvex | AgentUIStream | Sandboxes;
+
+const subAgentWatch = (grant: TurnToolsContext["grant"], runId: string): SubAgentWatch<AgentConvex | AgentUIStream> => ({
+  stream: (toolCallId, chunks) => AgentUIStream.use((stream) => stream.pipeSubAgent(toolCallId, chunks)),
+  save: (transcript) => AgentConvex.use((convex) => convex.action(api.subAgents.saveFromAgent, { ...grant, ...transcript, runId })),
+});
+
+export function turnAgentTools(context: TurnToolsContext): AgentTool<TurnToolServices>[] {
   const threadRead = agentTool(
     "thread_read",
     "Read an Autopr thread's conversation as the user sees it: their messages and the replies, newest last. Page back through older history with skip. Use it for history that is not in this conversation, or to read the main thread from a side thread.",
@@ -77,7 +87,13 @@ export function turnAgentTools(context: TurnToolsContext): AgentTool<AgentConvex
   return [
     threadRead,
     ...(context.subAgents
-      ? [subAgentTool({ session: context.session, model: context.model, stopAt: context.stopAt, onUsage: context.onHelperUsage })]
+      ? [subAgentTool({
+          session: context.session,
+          model: context.model,
+          stopAt: context.stopAt,
+          onUsage: context.onHelperUsage,
+          watch: subAgentWatch(context.grant, context.runId),
+        })]
       : []),
     ...(pilot
       ? crewTools(makeCrewPort(
@@ -90,7 +106,7 @@ export function turnAgentTools(context: TurnToolsContext): AgentTool<AgentConvex
 }
 
 export const turnTools = Effect.fnUntraced(function* (context: TurnToolsContext) {
-  const services = yield* Effect.context<AgentConvex | Sandboxes>();
+  const services = yield* Effect.context<TurnToolServices>();
   const tools: ToolSet = modelTools(turnAgentTools(context), (effect, signal) =>
     Effect.runPromiseWith(services)(effect, signal ? { signal } : undefined));
   return tools;
