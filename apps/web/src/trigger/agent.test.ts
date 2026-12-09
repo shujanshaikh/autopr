@@ -1,19 +1,21 @@
 import { it } from "@effect/vitest";
 import { getFunctionName } from "convex/server";
 import { Deferred, Effect, Exit, Fiber, Layer } from "effect";
-import type { UIMessageChunk } from "ai";
+import { TestClock } from "effect/testing";
+import { StreamProviderError, type UIMessageChunk } from "ai";
 import { beforeEach, describe, expect, vi } from "vite-plus/test";
 
 import type { AgentTaskOptions, AgentTaskPayload } from "#/lib/trigger-agent-contract";
 
 const triggered = vi.hoisted(() => [] as Array<{ id: string; payload: unknown; options: unknown }>);
+const cancelled = vi.hoisted(() => [] as string[]);
 vi.mock("@trigger.dev/sdk", () => ({
   task: <T>(definition: T) => definition,
   tasks: { trigger: async (id: string, payload: unknown, options: unknown) => {
     triggered.push({ id, payload, options });
     return { id: "run-next" };
   } },
-  runs: { cancel: async () => undefined },
+  runs: { cancel: async (runId: string) => void cancelled.push(runId) },
   idempotencyKeys: { create: async (parts: string[]) => parts.join(":") },
   streams: { define: () => ({}) },
   logger: { debug: vi.fn(), info: vi.fn(), warn: vi.fn(), error: vi.fn() },
@@ -244,7 +246,12 @@ const earlier = [
 
 beforeEach(() => {
   triggered.length = 0;
+  cancelled.length = 0;
 });
+
+const realPause = Effect.promise(() => new Promise((resolve) => setTimeout(resolve, 10)));
+const waitUntil = (done: () => boolean) => realPause.pipe(Effect.repeat({ until: done }));
+const overloaded = () => new StreamProviderError({ message: "Overloaded", statusCode: 529 });
 
 describe("streamAgentTurn", () => {
   it.live("runs the model loop from the worker: tools act on the machine, and the reply is streamed and saved", () => Effect.gen(function* () {
@@ -440,5 +447,124 @@ describe("streamAgentTurn", () => {
     ));
     expect(Exit.isFailure(exit)).toBe(true);
     expect(triggered).toEqual([]);
+  }));
+
+  it.live("retries a turn on a new worker after a short wait when the provider fails mid-turn in a way a retry may fix", () => Effect.gen(function* () {
+    const session = yield* Effect.promise(machine);
+    scripted.model = scriptedModel({ tool: "run", id: "call-1", input: { command: "pnpm test" } }, { error: overloaded() });
+    const services = turnServices(session, earlier, { "threads:handOverRunFromAgent": true });
+
+    yield* settleAgentRun(payload().options, run, streamAgentTurn({ ...payload(), resume: undefined }, "run-1")).pipe(Effect.provide(services.layer));
+
+    expect(services.savedParts().map((part) => [part.type, part.state])).toEqual([["step-start", undefined], ["tool-run", "output-available"]]);
+    expect(triggered).toEqual([expect.objectContaining({
+      payload: expect.objectContaining({ resume: { from: "run-1", handovers: 0, recoveries: 1 } }),
+      options: expect.objectContaining({ idempotencyKey: "agent-handover:run-1", delay: "15s" }),
+    })]);
+    expect(services.convexNames()).not.toContain("threads:recordAgentRunIssueFromAgent");
+    expect(services.convexNames()).not.toContain("threads:markRunFinishedFromAgent");
+  }));
+
+  it.live("records the provider's error once the turn has used up its retries", () => Effect.gen(function* () {
+    const session = yield* Effect.promise(machine);
+    scripted.model = scriptedModel({ error: overloaded() });
+    const services = turnServices(session, earlier, { "threads:handOverRunFromAgent": true });
+    const resumed = payload({ from: "run-3", handovers: 0, recoveries: 3 });
+
+    yield* settleAgentRun(resumed.options, { runId: "run-4", attempt: 1 }, streamAgentTurn(resumed, "run-4")).pipe(Effect.provide(services.layer));
+
+    expect(triggered).toEqual([]);
+    expect(services.convexCalls.find((call) => call.name === "threads:recordAgentRunIssueFromAgent")?.args.issue)
+      .toMatchObject({ runId: "run-4", message: "Overloaded" });
+  }));
+
+  it.effect("cancels the new worker when the thread cannot be pointed at it", () => Effect.gen(function* () {
+    const session = yield* Effect.promise(machine);
+    scripted.model = scriptedModel({ tool: "run", id: "call-1", input: { command: "pnpm test" } }, { text: "never asked" });
+    const services = turnServices(session, earlier);
+    const failing = Layer.succeed(AgentConvex, AgentConvex.of({
+      action: (ref, args) => {
+        const name = getFunctionName(ref);
+        services.convexCalls.push({ name, args: args as Record<string, unknown> });
+        if (name === "threads:handOverRunFromAgent") return Effect.fail(unreachable) as never;
+        if (name === "messages:listThreadFromAgent") return Effect.succeed({ threadId: "thread-1", older: false, messages: earlier }) as never;
+        if (name === "drive:agentMount") return Effect.fail(new AgentConvexError({ message: "no Drive in this test" })) as never;
+        return Effect.succeed(null) as never;
+      },
+    }));
+
+    const exit = yield* Effect.exit(streamAgentTurn(payload(), "run-1").pipe(Effect.provide(Layer.merge(services.layer, failing))));
+
+    expect(Exit.isFailure(exit)).toBe(true);
+    expect(triggered).toHaveLength(1);
+    expect(cancelled).toEqual(["run-next"]);
+  }));
+
+  it.effect("stops spending on a turn once the thread has moved on from it", () => Effect.gen(function* () {
+    const session = yield* Effect.promise(machine);
+    const model = scriptedModel({ tool: "run", id: "call-1", input: { command: "pnpm test" } }, { hang: true });
+    scripted.model = model;
+    const services = turnServices(session, earlier);
+    const movedOn = Layer.succeed(AgentConvex, AgentConvex.of({
+      action: (ref, args) => {
+        const name = getFunctionName(ref);
+        services.convexCalls.push({ name, args: args as Record<string, unknown> });
+        if (name === "messages:patchAssistantFromAgent") return Effect.fail(new PersistenceGrantInvalid()) as never;
+        if (name === "messages:listThreadFromAgent") return Effect.succeed({ threadId: "thread-1", older: false, messages: earlier }) as never;
+        if (name === "drive:agentMount") return Effect.fail(new AgentConvexError({ message: "no Drive in this test" })) as never;
+        return Effect.succeed(null) as never;
+      },
+    }));
+    const fresh = payload();
+    yield* TestClock.setTime(Date.now());
+
+    const running = yield* Effect.forkChild(
+      settleAgentRun(fresh.options, run, streamAgentTurn(fresh, "run-1")).pipe(Effect.provide(Layer.merge(services.layer, movedOn))),
+    );
+    yield* waitUntil(() => model.doStreamCalls.length === 2);
+    yield* TestClock.adjust("5 seconds");
+    yield* Fiber.join(running);
+
+    expect(services.chunks().at(-1)).toBe("finish");
+    expect(services.convexNames()).not.toContain("threads:recordAgentRunIssueFromAgent");
+    expect(services.convexNames()).not.toContain("threads:markRunFinishedFromAgent");
+  }));
+
+  it.effect("stops a turn whose progress cannot be saved several times in a row, and says why", () => Effect.gen(function* () {
+    const session = yield* Effect.promise(machine);
+    const model = scriptedModel({ tool: "run", id: "call-1", input: { command: "pnpm test" } }, { hang: true });
+    scripted.model = model;
+    const services = turnServices(session, earlier);
+    let failedSaves = 0;
+    const flaky = Layer.succeed(AgentConvex, AgentConvex.of({
+      action: (ref, args) => {
+        const name = getFunctionName(ref);
+        services.convexCalls.push({ name, args: args as Record<string, unknown> });
+        if (name === "messages:patchAssistantFromAgent" && failedSaves < 6) {
+          failedSaves += 1;
+          return Effect.fail(unreachable) as never;
+        }
+        if (name === "messages:listThreadFromAgent") return Effect.succeed({ threadId: "thread-1", older: false, messages: earlier }) as never;
+        if (name === "drive:agentMount") return Effect.fail(new AgentConvexError({ message: "no Drive in this test" })) as never;
+        return Effect.succeed(null) as never;
+      },
+    }));
+    const fresh = payload();
+    yield* TestClock.setTime(Date.now());
+
+    const running = yield* Effect.forkChild(
+      settleAgentRun(fresh.options, run, streamAgentTurn(fresh, "run-1")).pipe(Effect.provide(Layer.merge(services.layer, flaky))),
+    );
+    yield* waitUntil(() => model.doStreamCalls.length === 2);
+    for (let tick = 0; tick < 6; tick += 1) {
+      yield* TestClock.adjust("5 seconds");
+      yield* realPause;
+    }
+    yield* Fiber.join(running);
+
+    expect(failedSaves).toBe(6);
+    expect(services.savedParts().map((part) => part.type)).toEqual(["step-start", "tool-run"]);
+    expect(services.convexCalls.find((call) => call.name === "threads:recordAgentRunIssueFromAgent")?.args.issue)
+      .toMatchObject({ message: expect.stringContaining("could not save its progress") });
   }));
 });

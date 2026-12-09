@@ -3,6 +3,7 @@ import { describe, expect, it } from "vite-plus/test";
 
 import { hashAgentPersistenceToken } from "./lib/agentPersistence";
 import { fakeDb, handlerOf } from "./lib/fakeDb.test-helper";
+import { AUTOPR_SERVER_ISSUER, AUTOPR_SERVER_SUBJECT } from "./lib/serverIdentity";
 import { createTurn, listThreadForAgentInternal } from "./messages";
 import {
   claimThreadMachineDeletionInternal,
@@ -17,6 +18,8 @@ import {
   recordAgentRunIssue,
   recordAgentRunIssueFromAgentInternal,
   recordPullRequestCiOutcome,
+  listStaleRuns,
+  recordRunHeartbeatFromAgentInternal,
   recoverRun,
   stopActiveTurn,
   removeInternal,
@@ -218,7 +221,21 @@ describe("turns that outlive their worker", () => {
   it("records which message a run streams when the run starts", async () => {
     const { ctx, tokenHash, thread } = await context();
     await handlerOf(markTaskTurnStartedInternal)(ctx, { ...args, tokenHash, runId: "run-1", sandboxId: "thread-machine-1" });
-    expect(thread().run).toEqual({ status: "running", runId: "run-1", assistantMessageId: "assistant-1" });
+    expect(thread().run).toEqual({ status: "running", runId: "run-1", assistantMessageId: "assistant-1", heartbeatAt: expect.any(Number) });
+  });
+
+  it("keeps the heartbeat of the run that owns the turn, and restarts it when a new worker takes over", async () => {
+    const { ctx, tokenHash, thread } = await context({ run: { status: "running", runId: "run-1", assistantMessageId: "assistant-1", heartbeatAt: 1 } });
+    const beat = handlerOf(recordRunHeartbeatFromAgentInternal);
+    await beat(ctx, { ...args, tokenHash, runId: "run-other" });
+    expect(thread().run).toMatchObject({ runId: "run-1", heartbeatAt: 1 });
+    await beat(ctx, { ...args, tokenHash, runId: "run-1" });
+    expect((thread().run as { heartbeatAt: number }).heartbeatAt).toBeGreaterThan(1);
+
+    await ctx.db.patch(thread()._id, { run: { status: "running", runId: "run-1", assistantMessageId: "assistant-1", heartbeatAt: 1 } });
+    await handlerOf(handOverRunFromAgentInternal)(ctx, { ...args, tokenHash, fromRunId: "run-1", toRunId: "run-2" });
+    expect(thread().run).toMatchObject({ runId: "run-2" });
+    expect((thread().run as { heartbeatAt: number }).heartbeatAt).toBeGreaterThan(1);
   });
 
   it("moves the run to the worker that takes over, and only from the run that owns the turn", async () => {
@@ -257,6 +274,25 @@ describe("turns that outlive their worker", () => {
     expect(thread().run).toBeUndefined();
     expect(await handlerOf(recoverRun)(ctx, { threadId: "thread-1", fromRunId: "run-1", toRunId: "run-2" })).toBe(false);
     expect(thread()).toMatchObject({ run: undefined, lastRun: { runId: "run-1" } });
+  });
+
+  it("lists only runs whose worker stopped beating, and only to the server", async () => {
+    const now = Date.now();
+    const running = (runId: string, heartbeatAt?: number) => ({ status: "running", runId, assistantMessageId: `${runId}-reply`, heartbeatAt });
+    const { db } = fakeDb({
+      threads: [
+        { threadId: "silent", projectId: "project-1", authorId: "owner", run: running("run-silent", now - 10 * 60_000) },
+        { threadId: "beating", projectId: "project-1", authorId: "owner", run: running("run-beating", now - 30_000) },
+        { threadId: "legacy", projectId: "project-1", authorId: "owner", run: running("run-legacy") },
+        { threadId: "queued", projectId: "project-1", authorId: "owner", run: { status: "queued", assistantMessageId: "q", expiresAt: 1 } },
+        { threadId: "idle", projectId: "project-1", authorId: "owner" },
+      ],
+    });
+    const list = handlerOf(listStaleRuns);
+    const server = { db, auth: { getUserIdentity: async () => ({ issuer: AUTOPR_SERVER_ISSUER, subject: AUTOPR_SERVER_SUBJECT }) } };
+    expect(await list(server, { now })).toEqual([{ threadId: "silent", projectId: "project-1", authorId: "owner", runId: "run-silent" }]);
+    expect(await list(server, { now: now + 10 * 60_000 })).toHaveLength(2);
+    await expect(list({ db, auth: { getUserIdentity: async () => ({ subject: "owner" }) } }, { now })).rejects.toThrow();
   });
 });
 

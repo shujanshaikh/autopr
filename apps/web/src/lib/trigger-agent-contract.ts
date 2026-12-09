@@ -10,6 +10,7 @@ export const AUTOPILOT_TASK_ID = "autopr-autopilot";
 export const PILOT_TASK_ID = "autopr-pilot";
 export const PR_REVIEW_TASK_ID = "autopr-pr-review";
 export const SETUP_SNAPSHOT_TASK_ID = "autopr-setup-snapshot";
+export const STALE_RUNS_TASK_ID = "autopr-stale-runs";
 export const AGENT_STREAM_ID = "assistant-ui";
 export const AGENT_IDEMPOTENCY_KEY_TTL = "2h";
 

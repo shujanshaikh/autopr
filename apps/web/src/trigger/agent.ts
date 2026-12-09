@@ -17,7 +17,7 @@ import {
 } from "@autopr/agent";
 import { keepSandboxAwake, SANDBOX_HOME, type SandboxError, Sandboxes, writeSandboxFile, type SandboxSession } from "@autopr/agent/sandbox";
 import { api } from "@autopr/backend/convex/_generated/api";
-import { MAX_RUN_RECOVERIES } from "@autopr/backend/convex/lib/agentRun";
+import { MAX_RUN_RECOVERIES, RUN_HEARTBEAT_EVERY_MS } from "@autopr/backend/convex/lib/agentRun";
 import type { RunOutcome } from "@autopr/backend/convex/lib/autopilot";
 import { MAX_CREW_THREADS } from "@autopr/backend/convex/lib/pilot";
 import { getAssistantRunCost, getAssistantRunUsage } from "@autopr/shared/assistant-message-metadata";
@@ -126,14 +126,14 @@ const closeStream = (failureMessage: string) =>
   );
 
 export const settleAgentRun = Effect.fn("settleAgentRun")(
-  function* <E, R>(options: AgentTaskOptions, run: AgentRunAttempt, turn: Effect.Effect<TurnOutcome | "handed-over", E, R>) {
+  function* <E, R>(options: AgentTaskOptions, run: AgentRunAttempt, turn: Effect.Effect<TurnOutcome | "handed-over" | "moved-on", E, R>) {
     yield* AgentUIStream.use((stream) => stream.append({ type: "start", messageId: options.assistantMessageId }));
     return yield* Effect.uninterruptibleMask((restore) => Effect.gen(function* () {
       let streamed = false;
       const finished = yield* Effect.exit(restore(Effect.gen(function* () {
         const outcome = yield* turn;
         streamed = true;
-        if (outcome === "handed-over") return;
+        if (outcome === "handed-over" || outcome === "moved-on") return;
         if (outcome.status === "finished") return yield* markRunFinished(options, run.runId, "succeeded");
         const recorded = yield* recordRunIssue(options, outcome.error, run);
         if (!recorded) yield* markRunFinished(options, run.runId, "failed");
@@ -201,6 +201,9 @@ const signInForTurn = (login: SandboxGithubLogin) => holdGithubLogin({
 });
 
 const PERSIST_EVERY = Duration.seconds(5);
+const MAX_FAILED_SAVES = 6;
+const HEARTBEAT_EVERY = Duration.millis(RUN_HEARTBEAT_EVERY_MS);
+const RETRY_DELAY_SECONDS = 15;
 const HAND_OVER_AFTER = Duration.minutes(45);
 const MAX_HANDOVERS = 8;
 const HISTORY_MESSAGES = 50;
@@ -212,6 +215,7 @@ const handOverTurn = Effect.fn("handOverTurn")(function* (
   payload: AgentTaskPayload,
   runId: string,
   recovery: boolean,
+  delaySeconds?: number,
 ): Effect.fn.Return<"handed-over", AgentTurnFailed | AgentConvexError | PersistenceGrantInvalid, AgentConvex> {
   const { options } = payload;
   const resume: Resume = {
@@ -231,20 +235,28 @@ const handOverTurn = Effect.fn("handOverTurn")(function* (
       idempotencyKeyTTL: AGENT_IDEMPOTENCY_KEY_TTL,
       tags: agentRunTags(options),
       metadata: { projectId: options.projectId, threadId: options.threadId, assistantMessageId: options.assistantMessageId },
+      ...(delaySeconds ? { delay: `${delaySeconds}s` } : {}),
     }),
     catch: (cause) => new AgentTurnFailed({ message: `Could not move the running turn to a new worker: ${cause instanceof Error ? cause.message : String(cause)}` }),
   });
+  const cancelNext = Effect.tryPromise(() => runs.cancel(next.id)).pipe(Effect.ignore);
   const moved = yield* AgentConvex.use((convex) =>
     convex.action(api.threads.handOverRunFromAgent, { ...grantArgs(options), fromRunId: runId, toRunId: next.id })).pipe(
     Effect.catchTag("PersistenceGrantInvalid", () => Effect.succeed(true)),
+    Effect.onError(() => cancelNext),
   );
   if (!moved) {
-    yield* Effect.tryPromise(() => runs.cancel(next.id)).pipe(Effect.ignore);
+    yield* cancelNext;
     return yield* new AgentTurnFailed({ message: "The turn could not move to a new worker because the thread moved on." });
   }
   yield* Effect.logInfo("Moved the running turn to a new worker").pipe(Effect.annotateLogs({ from: runId, to: next.id, recovery }));
   return "handed-over" as const;
 });
+
+const heartbeat = (options: AgentTaskOptions, runId: string) =>
+  AgentConvex.use((convex) => convex.action(api.threads.recordRunHeartbeatFromAgent, { ...grantArgs(options), runId })).pipe(
+    Effect.catch((error) => Effect.logWarning("Could not record that the turn's worker is alive", error)),
+  );
 
 const loadConversation = Effect.fn("loadConversation")(function* (options: AgentTaskOptions) {
   const found = yield* AgentConvex.use((convex) =>
@@ -401,6 +413,8 @@ const finishedRun = (options: AgentTaskOptions, completedAt: number) => ({
   durationSeconds: Math.max(0, Math.round((completedAt - options.startedAt) / 1_000)),
 });
 
+type HaltedTurn = { readonly status: "moved-on" } | { readonly status: "failed"; readonly error: unknown };
+
 const runTurn = Effect.fn("runAgentTurn")(function* (options: AgentTaskOptions, prepared: PreparedTurn, stopAt: number) {
   const convex = yield* AgentConvex;
   const stream = yield* AgentUIStream;
@@ -420,13 +434,33 @@ const runTurn = Effect.fn("runAgentTurn")(function* (options: AgentTaskOptions, 
     convex.action(api.messages.patchAssistantFromAgent, { ...grantArgs(options), parts, metadata, ...extra }).pipe(Effect.uninterruptible);
 
   let saved: string | undefined;
+  const progress: { failedSaves: number; halted?: HaltedTurn } = { failedSaves: 0 };
+  const halt = (halted: HaltedTurn) => Effect.sync(() => {
+    progress.halted ??= halted;
+    abort.abort();
+  });
   const saveProgress = Effect.suspend(() => {
     const current = `${recorder.version}:${prepared.spent.cost ?? 0}`;
     if (current === saved) return Effect.void;
     return save(recorder.parts, interim()).pipe(Effect.tap(() => Effect.sync(() => {
       saved = current;
+      progress.failedSaves = 0;
     })));
-  }).pipe(Effect.catch((error) => Effect.logWarning("Could not save the turn's progress", error)));
+  }).pipe(
+    Effect.catchTag("PersistenceGrantInvalid", () =>
+      Effect.andThen(Effect.logWarning("The thread moved on from this turn, so the turn stops"), halt({ status: "moved-on" }))),
+    Effect.catch((error) => Effect.suspend(() => {
+      progress.failedSaves += 1;
+      if (progress.failedSaves < MAX_FAILED_SAVES) return Effect.logWarning("Could not save the turn's progress", error);
+      return Effect.andThen(
+        Effect.logError("Could not save the turn's progress several times in a row, so the turn stops", error),
+        halt({
+          status: "failed",
+          error: new AgentTurnFailed({ message: "The agent could not save its progress, so the turn stopped. Send a message to continue." }),
+        }),
+      );
+    })),
+  );
   const saving = yield* Effect.forkScoped(Effect.repeat(Effect.andThen(Effect.sleep(PERSIST_EVERY), saveProgress), Schedule.forever));
 
   yield* Effect.forEach(replayChunks(prepared.partial), (chunk) => stream.append(chunk), { discard: true });
@@ -457,8 +491,8 @@ const runTurn = Effect.fn("runAgentTurn")(function* (options: AgentTaskOptions, 
   );
   if (lost) abort.abort();
   yield* Fiber.interrupt(saving);
-  const end = lost ? { status: "lost" as const, error: lost } : yield* Effect.promise(() => turn.end());
-  return { end, recorder, usage: turn.usage, save };
+  const ended = lost ? { status: "lost" as const, error: lost } : yield* Effect.promise(() => turn.end());
+  return { end: progress.halted ?? ended, recorder, usage: turn.usage, save };
 });
 
 export const streamAgentTurn = Effect.fn("streamAgentTurn")(function* (payload: AgentTaskPayload, runId: string) {
@@ -476,15 +510,23 @@ export const streamAgentTurn = Effect.fn("streamAgentTurn")(function* (payload: 
   } else {
     yield* convex.action(api.threads.markTaskTurnStartedFromAgent, { ...grantArgs(options), runId, sandboxId });
   }
+  yield* Effect.forkScoped(Effect.repeat(Effect.andThen(Effect.sleep(HEARTBEAT_EVERY), heartbeat(options, runId)), Schedule.forever));
   const prepared = yield* prepareTurn(payload, runId, sandboxId, stopAt);
   const { end, recorder, usage, save } = yield* runTurn(options, prepared, stopAt);
+  if (end.status === "moved-on") {
+    yield* closeStream("Failed to close the stream of a turn the thread moved on from");
+    return "moved-on" as const;
+  }
   const completedAt = yield* Clock.currentTimeMillis;
   const tokens = tokenTotals(prepared, usage);
-  if (end.status === "out-of-time" || end.status === "lost") {
-    const lost = end.status === "lost";
-    if (lost) yield* Effect.logWarning("The worker lost the turn's stream; moving the turn to a new worker", end.error);
-    yield* save(lost ? resumableParts(recorder.parts) : recorder.parts, { usage: tokens, helpers: prepared.helpers, run: { startedAt: options.startedAt } });
-    return yield* handOverTurn(payload, runId, lost);
+  const recoveries = payload.resume?.recoveries ?? 0;
+  const recover = end.status === "lost" || (end.status === "interrupted" && recoveries < MAX_RUN_RECOVERIES);
+  if (end.status === "out-of-time" || recover) {
+    if (end.status === "lost") yield* Effect.logWarning("The worker lost the turn's stream; moving the turn to a new worker", end.error);
+    if (end.status === "interrupted") yield* Effect.logWarning("The model call failed in a way a retry may get past; moving the turn to a new worker", end.error);
+    yield* save(recover ? resumableParts(recorder.parts) : recorder.parts, { usage: tokens, helpers: prepared.helpers, run: { startedAt: options.startedAt } });
+    const delaySeconds = end.status === "interrupted" ? RETRY_DELAY_SECONDS * 2 ** recoveries : undefined;
+    return yield* handOverTurn(payload, runId, recover, delaySeconds);
   }
   const metadata = { usage: tokens, contextUsage: { totalTokens: usage.contextTokens }, run: finishedRun(options, completedAt) };
   const parts = sanitizeStoppedAssistantParts(recorder.parts);
@@ -494,7 +536,9 @@ export const streamAgentTurn = Effect.fn("streamAgentTurn")(function* (payload: 
   yield* prepared.saveDrive;
   yield* AgentUIStream.use((stream) => stream.append({ type: "message-metadata", messageMetadata: metadata }));
   yield* AgentUIStream.use((stream) => stream.append({ type: "finish" }));
-  return end.status === "failed" ? { status: "failed", error: end.error } satisfies TurnOutcome : { status: "finished" } satisfies TurnOutcome;
+  return end.status === "failed" || end.status === "interrupted"
+    ? { status: "failed", error: end.error } satisfies TurnOutcome
+    : { status: "finished" } satisfies TurnOutcome;
 }, Effect.scoped);
 
 const finishCancelledRun = (options: AgentTaskOptions, runId: string) =>

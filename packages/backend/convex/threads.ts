@@ -11,7 +11,15 @@ import {
   requireAgentPersistenceGrant,
 } from "./lib/agentPersistence";
 import { completedCiOutcome } from "./lib/modelScorecard";
-import { boundedRunIssue, endRun, machineThread, markThreadSandboxStarted, runIssueValidator, type RunIssue } from "./lib/agentRun";
+import {
+  boundedRunIssue,
+  endRun,
+  machineThread,
+  markThreadSandboxStarted,
+  RUN_HEARTBEAT_STALE_MS,
+  runIssueValidator,
+  type RunIssue,
+} from "./lib/agentRun";
 import {
   findOwnedProject,
   findOwnedThread,
@@ -58,6 +66,7 @@ import {
   storedReasoningEffort,
 } from "./lib/projectSettings";
 import { runDefaultAction } from "./lib/runtime";
+import { requireServer } from "./lib/serverIdentity";
 import {
   DEFAULT_THREAD_TITLE,
   MAX_BRANCH_LENGTH,
@@ -940,7 +949,7 @@ const setTaskRunStarted = Effect.fnUntraced(function* (
   if (activeRun(thread)?.runId === runId) return null;
   if (queued && queued.assistantMessageId !== assistantMessageId && queued.expiresAt > now) return null;
   yield* dbWrite((db) => db.patch(thread._id, {
-    run: { status: "running", runId, assistantMessageId },
+    run: { status: "running", runId, assistantMessageId, heartbeatAt: now },
     lastRun: thread.lastRun && { runId: thread.lastRun.runId },
     ...(thread.sandboxId && !thread.sandboxDeletionClaim ? { sandboxLastActiveAt: now } : {}),
     snoozedUntil: undefined,
@@ -984,7 +993,7 @@ const handOverRun = Effect.fnUntraced(function* (thread: Doc<"threads">, args: {
   if (thread.lastRun?.runId === args.fromRunId || !run || run.stopped) return false;
   if (run.runId !== args.fromRunId && run.runId !== args.toRunId) return false;
   const now = yield* Clock.currentTimeMillis;
-  yield* dbWrite((db) => db.patch(thread._id, { run: { ...run, runId: args.toRunId }, updatedAt: now }));
+  yield* dbWrite((db) => db.patch(thread._id, { run: { ...run, runId: args.toRunId, heartbeatAt: now }, updatedAt: now }));
   return true;
 });
 
@@ -1017,6 +1026,50 @@ export const recoverRun = mutation({
   handler: (ctx, args) => runMutationHandler(ctx, Effect.gen(function* () {
     const thread = yield* requireOwnedThread(args.threadId);
     return yield* handOverRun(thread, args);
+  })),
+});
+
+export const recordRunHeartbeatFromAgentInternal = internalMutation({
+  args: { threadId: v.string(), assistantMessageId: v.string(), tokenHash: v.string(), runId: v.string() },
+  returns: v.null(),
+  handler: (ctx, args) => runMutationHandler(ctx, Effect.gen(function* () {
+    const { thread } = yield* requireAgentPersistenceGrant(args);
+    const run = activeRun(thread);
+    if (run?.runId === args.runId) {
+      const heartbeatAt = yield* Clock.currentTimeMillis;
+      yield* dbWrite((db) => db.patch(thread._id, { run: { ...run, heartbeatAt } }));
+    }
+    return null;
+  })),
+});
+
+export const recordRunHeartbeatFromAgent = action({
+  args: { threadId: v.string(), assistantMessageId: v.string(), persistenceToken: v.string(), runId: v.string() },
+  returns: v.null(),
+  handler: (ctx, args): Promise<null> => runDefaultAction(ctx, Effect.gen(function* () {
+    const { persistenceToken, ...heartbeat } = args;
+    return yield* runMutation(internal.threads.recordRunHeartbeatFromAgentInternal, {
+      ...heartbeat,
+      tokenHash: yield* hashAgentPersistenceToken(persistenceToken),
+    });
+  })),
+});
+
+const STALE_RUN_BATCH = 50;
+
+export const listStaleRuns = query({
+  args: { now: v.number() },
+  handler: (ctx, args) => runQueryHandler(ctx, Effect.gen(function* () {
+    yield* requireServer;
+    const staleBefore = args.now - RUN_HEARTBEAT_STALE_MS;
+    const threads = yield* dbRead((db) => db
+      .query("threads")
+      .withIndex("by_run_heartbeat", (q) => q.gt("run.heartbeatAt", 0).lt("run.heartbeatAt", staleBefore))
+      .take(STALE_RUN_BATCH));
+    return threads.flatMap((thread) => {
+      const run = activeRun(thread);
+      return run ? [{ threadId: thread.threadId, projectId: thread.projectId, authorId: thread.authorId, runId: run.runId }] : [];
+    });
   })),
 });
 
