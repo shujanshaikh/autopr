@@ -814,7 +814,7 @@ function SidebarPageLinks({
         type="button"
         onClick={() => {
           setOpenMobile(false);
-          onOpenSettings(page === "drive" ? "drive" : "billing");
+          onOpenSettings("drive");
         }}
         aria-label={collapsed ? label : undefined}
         title={collapsed ? label : undefined}

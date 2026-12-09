@@ -11,7 +11,6 @@ import type { ConvexFailure } from "./lib/errors";
 import { asBoatOwner } from "./lib/boatCredentials";
 import type { BoatOAuth } from "./lib/boatOAuth";
 import { runNodeAction } from "./lib/nodeRuntime";
-import { deleteSandbox } from "./lib/projectSandbox";
 import { isMissingSandbox, THREAD_MACHINE_IDLE_DELETE_MS } from "./lib/threadMachine";
 
 const IDLE_CLEANUP_BATCH = 50;
@@ -44,9 +43,11 @@ export const cleanupIdleThreadMachines: Effect.Effect<null, ConvexFailure, Actio
       yield* defer(idleSince - 1);
       return;
     }
-    yield* deleteSandbox(machine, { alreadyDeleting }).pipe(
-      Effect.tapError(() => defer(idleSince - 1, attempt.attemptId)),
-    );
+    if (!alreadyDeleting) {
+      yield* Sandboxes.use((sandboxes) => sandboxes.delete(sandboxId)).pipe(
+        Effect.tapError(() => defer(idleSince - 1, attempt.attemptId)),
+      );
+    }
     yield* runMutation(internal.threads.markThreadMachineDeletedInternal, attempt);
   }).pipe(
     asBoatOwner(machine.sandboxId === null ? undefined : machine.authorId),

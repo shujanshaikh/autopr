@@ -7,10 +7,9 @@ import {
   Sandboxes,
   type SandboxSession,
 } from "@autopr/agent/sandbox";
-import { Clock, Effect, Schema } from "effect";
+import { Effect, Schema } from "effect";
 
-import { internal } from "../_generated/api";
-import { type ActionContext, runAfter, runMutation } from "./action";
+import type { ActionContext } from "./action";
 import type { ConvexFailure } from "./errors";
 import { sandboxCommandText } from "./sandboxCommandOutput";
 
@@ -43,36 +42,4 @@ export const runGit = Effect.fnUntraced(function* (
     });
   }
   return result;
-});
-
-export const deleteSandbox = Effect.fnUntraced(function* (machine: {
-  authorId: string;
-  projectId: string;
-  sandboxId: string;
-  sandboxName?: string;
-  repoFullName?: string;
-  sandboxCreatedAt?: number;
-}, { alreadyDeleting = false } = {}): Effect.fn.Return<void, SandboxError | ConvexFailure, Sandboxes | ActionContext> {
-  const latestTotalPrice = yield* Sandboxes.use((sandboxes) => sandboxes.usage(machine.sandboxId)).pipe(
-    Effect.map((usage) => usage.dollars),
-    Effect.catchReason("SandboxError", "SandboxNotFound", () => Effect.succeed(undefined)),
-  );
-  if (latestTotalPrice !== undefined) {
-    yield* runMutation(internal.sandboxCosts.recordSyncSuccessInternal, {
-      sandboxId: machine.sandboxId,
-      totalPrice: latestTotalPrice,
-      finalize: false,
-    });
-  }
-  if (!alreadyDeleting) yield* Sandboxes.use((sandboxes) => sandboxes.delete(machine.sandboxId));
-  yield* runMutation(internal.sandboxCosts.markPendingFinalizationInternal, {
-    authorId: machine.authorId,
-    projectId: machine.projectId,
-    sandboxId: machine.sandboxId,
-    sandboxName: machine.sandboxName,
-    repoFullName: machine.repoFullName,
-    sandboxCreatedAt: machine.sandboxCreatedAt ?? (yield* Clock.currentTimeMillis),
-    latestTotalPrice,
-  });
-  yield* runAfter(0, internal.sandboxCostActions.syncOneSandboxCost, { sandboxId: machine.sandboxId, finalize: true });
 });

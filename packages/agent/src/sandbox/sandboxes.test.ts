@@ -67,7 +67,6 @@ function fakeBoat(initial: Record<string, { state: string; labels?: Record<strin
       return Effect.succeed({ ok: true });
     }
     if (method === "PATCH") return Effect.succeed({ ok: true });
-    if (method === "GET" && path === "/sandboxes/{sandboxId}/usage") return Effect.succeed({ seconds: 90, dollars: 0.0009, running: true });
     if (method === "POST" && path === "/sandboxes/{sandboxId}/host") {
       return Effect.succeed({ url: `https://${id}-${String(body.port)}.on.boat.dev?_token=secret` });
     }
@@ -173,7 +172,6 @@ describe("Sandboxes on Boat", () => {
       assert.strictEqual(fork.id, "boat-a-fork");
       expect(boat.posted("/sandboxes/{sandboxId}/fork")[0]!.options.body).toEqual({ noEnv: true, visibility: "private", monitoring: false, ttlSeconds: 120 });
       assert.strictEqual(yield* sandboxes.hostPort("boat-a", 7681), "https://boat-a-7681.on.boat.dev?_token=secret");
-      expect(yield* sandboxes.usage("boat-a")).toEqual({ seconds: 90, dollars: 0.0009, running: true });
     }).pipe(Effect.provide(boat.layer));
   });
 });

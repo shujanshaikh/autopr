@@ -69,7 +69,6 @@ function fakeSandbox(reply: (command: string) => Reply = () => ({})) {
     session: () => refused("session"),
     streamUrl: () => refused("streamUrl"),
     hostPort: () => refused("hostPort"),
-    usage: () => refused("usage"),
   }));
   return {
     commands,

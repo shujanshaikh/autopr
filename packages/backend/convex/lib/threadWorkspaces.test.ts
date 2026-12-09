@@ -50,7 +50,7 @@ function setup(
   };
   const sync = vi.fn(() => Effect.void);
   const layer = ThreadWorkspaces.layer.pipe(
-    Layer.provide(fakeSandboxes({ sdk: sdk as never, overrides: { usage: () => Effect.succeed({ seconds: 0, dollars: 0, running: false }), ...options.sandboxes } }).layer),
+    Layer.provide(fakeSandboxes({ sdk: sdk as never, overrides: { ...options.sandboxes } }).layer),
     Layer.provide(Layer.mock(SandboxEnvironmentUpdates)({ sync })),
     Layer.provideMerge(actionContext(ctx)),
   );
@@ -117,15 +117,14 @@ describe("thread machine provisioning", () => {
     expect(ctx.runMutation).not.toHaveBeenCalled();
   }));
 
-  it.effect("deletes the new machine and stops its cost row when the thread can no longer record it", () => Effect.gen(function* () {
+  it.effect("deletes the new machine when the thread can no longer record it", () => Effect.gen(function* () {
     const remove = vi.fn(() => Effect.void);
     const { ctx, layer } = setup(ok, {}, { recorded: false, sandboxes: { create: () => Effect.succeed(machineHandle), delete: remove } });
 
     const error = yield* provision(layer).pipe(Effect.flip);
 
     expect(error).toMatchObject({ code: "THREAD_WORKTREE_PROVISION_FAILED" });
-    expect(remove).toHaveBeenCalledWith("thread-sandbox-1");
-    expect(mutationNames(ctx)).toContain("sandboxCosts:markPendingFinalizationInternal");
+    expect(remove).toHaveBeenCalledExactlyOnceWith("thread-sandbox-1");
     expect(mutationNames(ctx).slice(-1)[0]).toBe("threads:markWorktreeFailedInternal");
   }));
 
@@ -170,10 +169,10 @@ describe("thread workspace resolution", () => {
 describe("thread machine deletion", () => {
   const ready = { ...machine, worktreeStatus: "ready", headSha: "abc123" };
 
-  it.effect("claims, checks and deletes a clean thread machine after recording its final cost", () => Effect.gen(function* () {
+  it.effect("claims, checks and deletes a clean thread machine", () => Effect.gen(function* () {
     const remove = vi.fn(() => Effect.void);
     const { ctx, layer } = setup((command) => ({ exitCode: 0, stdout: command.includes("rev-list") ? "0\n" : "" }), ready, {
-      sandboxes: { delete: remove, usage: () => Effect.succeed({ seconds: 60, dollars: 0.0006, running: false }) },
+      sandboxes: { delete: remove },
     });
 
     const result = yield* ThreadWorkspaces.use((workspaces) => workspaces.cleanup(key)).pipe(Effect.provide(layer));
@@ -182,19 +181,8 @@ describe("thread machine deletion", () => {
     expect(remove).toHaveBeenCalledWith("thread-sandbox-1");
     expect(mutationNames(ctx)).toEqual([
       "threads:claimThreadMachineDeletionInternal",
-      "sandboxCosts:recordSyncSuccessInternal",
-      "sandboxCosts:markPendingFinalizationInternal",
       "threads:markWorktreeCleanedInternal",
     ]);
-    expect(mutationArgs(ctx, "sandboxCosts:recordSyncSuccessInternal")).toEqual({
-      sandboxId: "thread-sandbox-1",
-      totalPrice: 0.0006,
-      finalize: false,
-    });
-    expect(mutationArgs(ctx, "sandboxCosts:markPendingFinalizationInternal")).toMatchObject({
-      sandboxId: "thread-sandbox-1",
-      latestTotalPrice: 0.0006,
-    });
   }));
 
   it.effect("refuses uncommitted or unpushed work and releases its claim", () => Effect.gen(function* () {
@@ -220,32 +208,6 @@ describe("thread machine deletion", () => {
 
     expect(mutationNames(ctx)).toEqual(["threads:claimThreadMachineDeletionInternal", "threads:markWorktreeCleanedInternal"]);
     expect(mutationArgs(ctx, "threads:claimThreadMachineDeletionInternal")).toMatchObject({ threadId: "thread-1", sandboxId: undefined });
-  }));
-
-  it.effect("still deletes an unrecorded new machine when Boat cannot report its usage", () => Effect.gen(function* () {
-    const remove = vi.fn(() => Effect.void);
-    const { layer } = setup(ok, {}, { recorded: false, sandboxes: {
-      create: () => Effect.succeed(machineHandle),
-      delete: remove,
-      usage: () => Effect.fail(new SandboxError({ reason: new SandboxProviderFailure({ message: "Boat request failed (503)" }) })),
-    } });
-
-    yield* provision(layer).pipe(Effect.flip);
-
-    expect(remove).toHaveBeenCalledExactlyOnceWith("thread-sandbox-1");
-  }));
-
-  it.effect("keeps a machine whose usage Boat cannot report, so its final cost is not lost", () => Effect.gen(function* () {
-    const remove = vi.fn(() => Effect.void);
-    const { ctx, layer } = setup(ok, { ...machine, worktreeStatus: "failed" }, { sandboxes: {
-      delete: remove,
-      usage: () => Effect.fail(new SandboxError({ reason: new SandboxProviderFailure({ message: "Boat request failed (503)" }) })),
-    } });
-
-    yield* ThreadWorkspaces.use((workspaces) => workspaces.cleanup(key)).pipe(Effect.provide(layer), Effect.flip);
-
-    expect(remove).not.toHaveBeenCalled();
-    expect(mutationNames(ctx)).not.toContain("sandboxCosts:markPendingFinalizationInternal");
   }));
 
   it.effect("deletes a machine whose checkout never became ready without reading Git", () => Effect.gen(function* () {

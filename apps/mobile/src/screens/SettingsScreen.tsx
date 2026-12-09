@@ -9,7 +9,6 @@ import {
   FolderGit2,
   LogOut,
   MoonStar,
-  ReceiptText,
   Smartphone,
   Sun,
   UserRound,
@@ -20,6 +19,7 @@ import { useSafeAreaInsets } from "react-native-safe-area-context";
 
 import { useAuth } from "../auth/AuthProvider";
 import { AnthropicIcon } from "../components/AnthropicIcon";
+import { BoatIcon } from "../components/BoatIcon";
 import { GitHubIcon } from "../components/GitHubIcon";
 import { OpenAIIcon } from "../components/OpenAIIcon";
 import { SheetSectionTitle } from "../components/SheetList";
@@ -35,38 +35,13 @@ import { projectCheckedOutBranch } from "@autopr/backend/convex/lib/threadWorktr
 
 type Props = NativeStackScreenProps<RootStackParamList, "Settings">;
 
-const BILLING_ROW_LIMIT = 5;
-
-type CostRow = {
-  finalTotalPrice?: number;
-  latestTotalPrice?: number;
-};
-
-function costFor(row: CostRow) {
-  return row.finalTotalPrice ?? row.latestTotalPrice;
-}
-
-function costLabel(row: CostRow) {
-  const cost = costFor(row);
-  if (cost === undefined) return "Unknown";
-  return `$${cost.toFixed(4)}`;
-}
-
 type Projects = FunctionReturnType<typeof api.projects.list> | undefined;
-
-type Costs = FunctionReturnType<typeof api.sandboxCosts.listForCurrentUser> | undefined;
-
-function totalSpendFor(costs: Costs) {
-  return (costs ?? []).reduce((sum, row) => sum + (costFor(row) ?? 0), 0);
-}
 
 export function SettingsScreen({ navigation }: Props) {
   const theme = useAppTheme();
   const insets = useSafeAreaInsets();
   const { signOut } = useAuth();
   const projects = useQuery(api.projects.list, {});
-  const costs = useQuery(api.sandboxCosts.listForCurrentUser, {});
-  const totalSpend = totalSpendFor(costs);
 
   return (
     <ScrollView
@@ -81,13 +56,8 @@ export function SettingsScreen({ navigation }: Props) {
       <SheetSectionTitle>Connections</SheetSectionTitle>
       <ConnectionsSection />
 
-      <SheetSectionTitle>Overview</SheetSectionTitle>
-      <OverviewStats projects={projects} costs={costs} totalSpend={totalSpend} />
-
+      <SheetSectionTitle>Projects</SheetSectionTitle>
       <ProjectsGroup projects={projects} navigation={navigation} />
-
-      <SheetSectionTitle>Billing</SheetSectionTitle>
-      <BillingGroup costs={costs} totalSpend={totalSpend} />
 
       <SheetSectionTitle>Appearance</SheetSectionTitle>
       <AppearanceGroup />
@@ -143,6 +113,7 @@ function ProfileCard() {
 function ConnectionsSection() {
   const theme = useAppTheme();
   const harness = useHarnessStatus();
+  const boat = useQuery(api.boatAccounts.status, {});
 
   const openWebFlow = async (returnTo: string) => {
     await WebBrowser.openBrowserAsync(
@@ -179,6 +150,27 @@ function ConnectionsSection() {
           </View>
           <ChevronRight color={theme.faint} size={17} />
         </Pressable>
+        <Pressable
+          onPress={() => void openWebFlow("/api/boat/connect")}
+          style={({ pressed }) => [
+            styles.row,
+            { borderTopWidth: StyleSheet.hairlineWidth, borderTopColor: theme.line },
+            { backgroundColor: pressed ? theme.surfaceSoft : theme.surface },
+          ]}
+        >
+          <View style={[styles.rowIcon, { backgroundColor: theme.surfaceSoft }]}>
+            <BoatIcon size={18} />
+          </View>
+          <View style={styles.rowCopy}>
+            <Text style={[styles.rowTitle, { color: theme.ink }]}>Boat</Text>
+            <Text numberOfLines={1} style={[styles.rowBody, { color: theme.muted }]}>
+              {boat?.connected ? boat.email ?? boat.login ?? "Sandboxes run on your account" : "Connect the account your sandboxes run on"}
+            </Text>
+          </View>
+          {boat === undefined ? null : (
+            <StatusPill label={boat.connected ? "Connected" : "Not connected"} tone={boat.connected ? "success" : "warning"} />
+          )}
+        </Pressable>
       </View>
       {harness.error ? <ErrorNotice message={harness.error.message} /> : null}
     </>
@@ -208,25 +200,6 @@ function HarnessRow({ provider, hint, loading, separated }: {
         <Text numberOfLines={1} style={[styles.rowBody, { color: theme.muted }]}>{body}</Text>
       </View>
       {loading ? null : <StatusPill label={hint ? "Ready" : "No key"} tone={hint ? "success" : "warning"} />}
-    </View>
-  );
-}
-
-function OverviewStats({ projects, costs, totalSpend }: { projects: Projects; costs: Costs; totalSpend: number }) {
-  const theme = useAppTheme();
-  const activeMachines = (costs ?? []).filter((row) => row.status === "active").length;
-  return (
-    <View style={styles.stats}>
-      {[
-        ["Projects", projects?.length ?? "—"],
-        ["Machines", costs ? activeMachines : "—"],
-        ["Spend", costs ? `$${totalSpend.toFixed(2)}` : "—"],
-      ].map(([label, value]) => (
-        <View key={label} style={[styles.stat, { backgroundColor: theme.surface, borderColor: theme.line }]}>
-          <Text style={[styles.statLabel, { color: theme.faint }]}>{label}</Text>
-          <Text style={[styles.statValue, { color: theme.ink }]}>{value}</Text>
-        </View>
-      ))}
     </View>
   );
 }
@@ -264,66 +237,6 @@ function ProjectsGroup({ projects, navigation }: { projects: Projects; navigatio
         </Pressable>
       ))}
     </View>
-  );
-}
-
-function BillingGroup({ costs, totalSpend }: { costs: Costs; totalSpend: number }) {
-  const theme = useAppTheme();
-  return (
-    <View style={[styles.group, { backgroundColor: theme.surface, borderColor: theme.line }]}>
-      {costs === undefined ? (
-        <View style={styles.row}>
-          <Text style={[styles.rowBody, { color: theme.muted }]}>Loading billing history…</Text>
-        </View>
-      ) : costs.length === 0 ? (
-        <View style={styles.row}>
-          <View style={[styles.rowIcon, { backgroundColor: theme.surfaceSoft }]}>
-            <ReceiptText color={theme.ink} size={18} />
-          </View>
-          <View style={styles.rowCopy}>
-            <Text style={[styles.rowTitle, { color: theme.ink }]}>No billing history yet</Text>
-            <Text style={[styles.rowBody, { color: theme.muted }]}>Costs appear after a sandbox becomes ready.</Text>
-          </View>
-        </View>
-      ) : (
-        <BillingRows costs={costs} totalSpend={totalSpend} />
-      )}
-    </View>
-  );
-}
-
-function BillingRows({ costs, totalSpend }: { costs: NonNullable<Costs>; totalSpend: number }) {
-  const theme = useAppTheme();
-  return (
-    <>
-      {costs.slice(0, BILLING_ROW_LIMIT).map((row, index) => (
-        <View
-          key={row._id}
-          style={[
-            styles.billingRow,
-            index > 0 && { borderTopWidth: StyleSheet.hairlineWidth, borderTopColor: theme.line },
-          ]}
-        >
-          <View style={styles.rowCopy}>
-            <Text numberOfLines={1} style={[styles.rowTitle, { color: theme.ink }]}>
-              {row.repoFullName ?? row.sandboxName ?? "Sandbox"}
-            </Text>
-            <Text style={[styles.rowBody, { color: theme.muted }]}>
-              {row.status.replace(/_/g, " ")}
-            </Text>
-          </View>
-          <Text style={[styles.billingValue, { color: theme.ink }]}>{costLabel(row)}</Text>
-        </View>
-      ))}
-      {costs.length > BILLING_ROW_LIMIT ? (
-        <View style={[styles.billingRow, { borderTopWidth: StyleSheet.hairlineWidth, borderTopColor: theme.line }]}>
-          <Text style={[styles.rowBody, { color: theme.muted, marginTop: 0 }]}>
-            +{costs.length - BILLING_ROW_LIMIT} earlier sandbox
-            {costs.length - BILLING_ROW_LIMIT === 1 ? "" : "es"} · ${totalSpend.toFixed(2)} total
-          </Text>
-        </View>
-      ) : null}
-    </>
   );
 }
 
@@ -390,17 +303,11 @@ const styles = StyleSheet.create({
   profileName: { fontFamily: "DMSans_700Bold", fontSize: 17, letterSpacing: -0.3 },
   profileEmail: { fontFamily: "DMSans_400Regular", fontSize: 13, marginTop: 3 },
   group: { borderWidth: StyleSheet.hairlineWidth, borderRadius: 22, overflow: "hidden", marginBottom: 6 },
-  stats: { flexDirection: "row", flexWrap: "wrap", gap: 8, marginBottom: 4 },
-  stat: { width: "48%", flexGrow: 1, minHeight: 74, borderWidth: StyleSheet.hairlineWidth, borderRadius: 18, padding: 13, justifyContent: "space-between" },
-  statLabel: { fontFamily: "DMSans_700Bold", fontSize: 10, letterSpacing: 0.9, textTransform: "uppercase" },
-  statValue: { fontFamily: "DMSans_700Bold", fontSize: 20 },
   row: { minHeight: 62, paddingHorizontal: 14, paddingVertical: 11, flexDirection: "row", alignItems: "center", gap: 12 },
   rowIcon: { width: 36, height: 36, borderRadius: 18, alignItems: "center", justifyContent: "center" },
   rowCopy: { flex: 1, minWidth: 0 },
   rowTitle: { fontFamily: "DMSans_700Bold", fontSize: 16, letterSpacing: -0.3 },
   rowBody: { fontFamily: "DMSans_400Regular", fontSize: 13, marginTop: 2 },
-  billingRow: { minHeight: 54, paddingHorizontal: 14, paddingVertical: 10, flexDirection: "row", alignItems: "center", gap: 10 },
-  billingValue: { fontFamily: "DMSans_500Medium", fontSize: 13, fontVariant: ["tabular-nums"] },
   appearanceGroup: { borderWidth: StyleSheet.hairlineWidth, borderRadius: 22, padding: 14, gap: 13, marginBottom: 6 },
   appearanceHeading: { flexDirection: "row", alignItems: "center", gap: 12 },
   themePicker: { borderRadius: 16, padding: 3, flexDirection: "row", gap: 3 },
