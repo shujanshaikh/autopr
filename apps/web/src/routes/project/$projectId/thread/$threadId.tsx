@@ -119,9 +119,7 @@ function useThreadPageQueries(projectId: string, threadId: string) {
   const project = loadedProject === undefined
     ? projects?.find((entry) => entry.projectId === projectId)
     : loadedProject;
-  const thread = loadedThread === undefined
-    ? sidebarThreads?.find((entry) => entry.threadId === threadId)
-    : loadedThread;
+  const thread = loadedThread;
   const modelProviders = useModelProviders(isAuthenticated);
 
   return {

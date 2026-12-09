@@ -88,16 +88,13 @@ import { fetchJson } from "#/lib/fetch-json";
 import { formatRelativeTime } from "@autopr/shared/relative-time";
 import { threadApi } from "@autopr/shared/web-api";
 import { isThreadSettled } from "@autopr/shared/thread-settled";
+import type { PullRequestSignal, ThreadActivity } from "@autopr/backend/convex/lib/threadListRow";
 import { prefetchThread } from "#/lib/thread-messages-query";
 import { requestGeneratedThreadTitle } from "#/lib/thread-title-generation";
 import {
   partitionSidebarThreads,
   resolveSnoozePresets,
   resolveNewThreadProjectId,
-  sidebarPullRequestSignal,
-  sidebarThreadActivity,
-  type SidebarPullRequestSignal,
-  type SidebarThreadActivity,
   sidebarShortcut,
   steppedThreadIndex,
   SETTLED_INITIAL_COUNT,
@@ -188,9 +185,9 @@ const pullRequestSignalDisplay = {
   checks: { label: "Checks", Icon: CircleDashed, className: "text-sidebar-foreground/60" },
   failing: { label: "PR failing", Icon: CircleX, className: "text-destructive" },
   ready: { label: "PR ready", Icon: CircleCheck, className: "text-emerald-600 dark:text-emerald-400" },
-} satisfies Record<SidebarPullRequestSignal, { label: string; Icon: typeof CircleX; className: string }>;
+} satisfies Record<PullRequestSignal, { label: string; Icon: typeof CircleX; className: string }>;
 
-function PullRequestSignal({ signal }: { signal: SidebarPullRequestSignal }) {
+function PullRequestSignalBadge({ signal }: { signal: PullRequestSignal }) {
   const { label, Icon, className } = pullRequestSignalDisplay[signal];
   return (
     <span className={cn("inline-flex shrink-0 items-center gap-1 font-medium", className)}>
@@ -453,7 +450,7 @@ function ThreadActivityStatus({
   updatedAt,
 }: {
   shortcut: string | undefined;
-  activity: SidebarThreadActivity;
+  activity: ThreadActivity;
   updatedAt: number;
 }) {
   if (shortcut) {
@@ -585,8 +582,7 @@ function ActiveThreadRow({
   onPrefetch,
   onDoubleClick,
 }: ThreadRowLayoutProps & { pinned: boolean }) {
-  const activity = sidebarThreadActivity(thread);
-  const pullRequestSignal = activity === "working" ? undefined : sidebarPullRequestSignal(thread);
+  const { activity, pullRequestSignal } = thread;
   return (
     <li className="group/thread relative list-none">
       <div
@@ -622,7 +618,7 @@ function ActiveThreadRow({
           </span>
         </div>
         <div className="pointer-events-none relative z-10 mt-1 flex min-w-0 items-center gap-1.5 text-[11.5px] text-sidebar-foreground/45">
-          {pullRequestSignal ? <PullRequestSignal signal={pullRequestSignal} /> : null}
+          {pullRequestSignal ? <PullRequestSignalBadge signal={pullRequestSignal} /> : null}
           <ProjectBadge name={repoName} />
           <span className="fade-truncate min-w-0 flex-1">{repoName}</span>
           {isAgentProvider(thread.agentProvider) ? <ProviderLogo provider={thread.agentProvider} /> : null}
