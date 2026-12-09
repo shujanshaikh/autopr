@@ -27,6 +27,7 @@ import { ThreadHeaderBar, ThreadHeaderTitle, ThreadStartPreview, ThreadViewTabs 
 import { isAgentProvider, isReasoningEffort, type AgentProvider } from "@autopr/backend/convex/lib/projectSettings";
 import { ThreadCost } from "#/components/thread/thread-cost";
 import { useModelProviders } from "#/lib/model-providers";
+import type { ComposerInsert } from "#/lib/composer-quote";
 import { parseThreadDiffSearch, type ThreadDiffSearch } from "#/lib/thread-diff";
 import { useThreadMessages } from "#/lib/thread-messages-query";
 
@@ -480,8 +481,8 @@ function ProjectThreadPageContent() {
   const status = threadPageStatus({ projectId, project, thread, initialPrompt: selection.initialPrompt, messages });
   const projectDisabled = !project;
   const [sideThreadLink, setSideThreadLink] = useState<ThreadSideThreadLink>();
-  const openSideThread = (sideThreadId: string) => {
-    setSideThreadLink({ threadId: sideThreadId });
+  const openSideThread = (sideThreadId: string, draft?: ComposerInsert) => {
+    setSideThreadLink({ threadId: sideThreadId, draft });
     diffPanel.handleDiffPanelOpenChange(true);
   };
 
@@ -539,6 +540,7 @@ function ProjectThreadPageContent() {
               diffPanelOpen={diffPanel.diffPanelOpen}
               diffDeepLink={diffDeepLink}
               sideThreadLink={sideThreadLink}
+              onOpenSideThread={openSideThread}
               onDiffPanelOpenChange={diffPanel.handleDiffPanelOpenChange}
               onDiffCountChange={diffPanel.handleDiffCountChange}
               thread={thread}

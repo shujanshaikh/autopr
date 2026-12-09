@@ -27,13 +27,14 @@ import {
 } from "./thread-diff-panel-tabs";
 import { threadDiffScopeLabel } from "./thread-diff-scope-menu";
 import { ThreadDiffToolbar } from "./thread-diff-toolbar";
+import type { ComposerInsert } from "#/lib/composer-quote";
 import type { DiffPromptContext, ThreadDiffDeepLink } from "#/lib/thread-diff";
 import type { ThreadDiffState } from "#/lib/thread-git-status-query";
 import type { ThreadDiffEntry, ThreadDiffScope } from "@autopr/shared/thread-diff";
 
 export type { ThreadDiffPanelTabKind, ThreadPanelTabDefinition } from "./thread-diff-panel-tabs";
 
-export type ThreadSideThreadLink = { threadId: string };
+export type ThreadSideThreadLink = { threadId: string; draft?: ComposerInsert };
 
 export type ThreadPullRequestLink = { number: number; requestId: number };
 
@@ -121,8 +122,8 @@ function panelClassName(isResizingPanel: boolean, panelMaximized: boolean, open:
   );
 }
 
-function sideThreadTab(threadId: string): ThreadDiffPanelVisibleTab {
-  return { id: `side-thread:${threadId}`, kind: "side-thread", threadId };
+function sideThreadTab(threadId: string, draft?: ComposerInsert): ThreadDiffPanelVisibleTab {
+  return { id: `side-thread:${threadId}`, kind: "side-thread", threadId, draft };
 }
 
 function usePanelTabs(
@@ -161,8 +162,10 @@ function usePanelTabs(
   if (sideThreadLink !== handledSideThreadLink) {
     setHandledSideThreadLink(sideThreadLink);
     if (sideThreadLink) {
-      const tab = sideThreadTab(sideThreadLink.threadId);
-      setVisibleTabs((current) => (current.some(({ id }) => id === tab.id) ? current : [...current, tab]));
+      const tab = sideThreadTab(sideThreadLink.threadId, sideThreadLink.draft);
+      setVisibleTabs((current) => (current.some(({ id }) => id === tab.id)
+        ? current.map((existing) => (existing.id === tab.id && tab.draft ? tab : existing))
+        : [...current, tab]));
       setActiveTabId(tab.id);
     }
   }
@@ -301,7 +304,7 @@ export function ThreadDiffPanel({
 
   const terminalTabs = useMemo(() => visibleTabs.filter((tab) => tab.kind === "terminal"), [visibleTabs]);
   const sideThreadTabs = useMemo(() => visibleTabs.flatMap((tab) => (
-    tab.kind === "side-thread" && tab.threadId ? [{ id: tab.id, threadId: tab.threadId }] : []
+    tab.kind === "side-thread" && tab.threadId ? [{ id: tab.id, threadId: tab.threadId, draft: tab.draft }] : []
   )), [visibleTabs]);
 
   useEffect(() => {
@@ -585,7 +588,7 @@ export function ThreadDiffPanel({
               renderedActiveTab === "side-thread" && activeTabId === sideThreadTab.id ? "flex" : "hidden",
             )}
           >
-            <SideThreadView projectId={projectId} threadId={sideThreadTab.threadId} />
+            <SideThreadView projectId={projectId} threadId={sideThreadTab.threadId} draft={sideThreadTab.draft} />
           </div>
         ))}
 
