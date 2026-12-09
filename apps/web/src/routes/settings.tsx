@@ -1,6 +1,6 @@
 import { createFileRoute, redirect } from "@tanstack/react-router";
 
-import { DEFAULT_SETTINGS_TAB, isSettingsTab } from "#/components/settings/settings-workspace";
+import { DEFAULT_SETTINGS_TAB, isSettingsTab } from "#/components/settings/settings-tab";
 
 export const Route = createFileRoute("/settings")({
   beforeLoad: ({ location }) => {
