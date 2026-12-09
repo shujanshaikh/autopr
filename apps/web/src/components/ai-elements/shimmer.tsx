@@ -1,5 +1,4 @@
 import { cn } from "@autopr/ui/lib/utils";
-import { domAnimation, LazyMotion, m } from "motion/react";
 import type { CSSProperties, ElementType, ReactNode } from "react";
 import { memo, useMemo } from "react";
 
@@ -22,34 +21,24 @@ const ShimmerComponent = ({
     () => (typeof children === "string" || Array.isArray(children) ? children.length : 0) * spread,
     [children, spread]
   );
-  const motionProps = {
-    animate: { backgroundPosition: "0% center" },
-    className: cn(
-      "relative inline-block bg-[length:250%_100%,auto] bg-clip-text text-transparent",
-      "[--bg:linear-gradient(90deg,#0000_calc(50%-var(--spread)),var(--color-background),#0000_calc(50%+var(--spread)))] [background-repeat:no-repeat,padding-box]",
-      className
-    ),
-    initial: { backgroundPosition: "100% center" },
-    style: {
-      "--spread": `${dynamicSpread}px`,
-      backgroundImage:
-        "var(--bg), linear-gradient(var(--color-muted-foreground), var(--color-muted-foreground))",
-    } as CSSProperties,
-    transition: {
-      duration,
-      ease: "linear",
-      repeat: Number.POSITIVE_INFINITY,
-    },
-  } as const;
+  const Tag = Component === "span" ? "span" : "p";
 
   return (
-    <LazyMotion features={domAnimation}>
-      {Component === "span" ? (
-        <m.span {...motionProps}>{children}</m.span>
-      ) : (
-        <m.p {...motionProps}>{children}</m.p>
+    <Tag
+      className={cn(
+        "relative inline-block bg-[length:250%_100%,auto] bg-clip-text text-transparent",
+        "[--bg:linear-gradient(90deg,#0000_calc(50%-var(--spread)),var(--color-background),#0000_calc(50%+var(--spread)))] [background-repeat:no-repeat,padding-box]",
+        className
       )}
-    </LazyMotion>
+      style={{
+        "--spread": `${dynamicSpread}px`,
+        animation: `text-shimmer ${duration}s linear infinite`,
+        backgroundImage:
+          "var(--bg), linear-gradient(var(--color-muted-foreground), var(--color-muted-foreground))",
+      } as CSSProperties}
+    >
+      {children}
+    </Tag>
   );
 };
 
