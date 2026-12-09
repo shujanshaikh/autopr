@@ -532,7 +532,7 @@ export function ThreadMessages({
         const { part } = item;
         return isReasoningUIPart(part) || isCompactionNotice(part) || isToolUIPart(part);
       };
-      const isTextItem = (item: GroupedItem) => item.kind === "single" && isTextUIPart(item.part);
+      const isTextItem = (item: GroupedItem) => item.kind === "single" && isTextUIPart(item.part) && item.part.text.trim() !== "";
       const lastTextIndex = displayGrouped.findLastIndex(isTextItem);
       const replyStartIndex = lastTextIndex < 0
         ? 0

@@ -60,13 +60,16 @@ describe("ThreadMessages progress notes", () => {
     expect(screen.queryByText("The checks pass. I'll commit it.")).toBeNull();
 
     fireEvent.click(screen.getByRole("button", { name: /Toggle run details/ }));
-    expect(screen.getByText("I'll read the diff first.")).toBeTruthy();
-    expect(screen.getByText("The checks pass. I'll commit it.")).toBeTruthy();
+    const [firstTool, secondTool] = screen.getAllByText("command=pnpm test");
+    const inOrder = [screen.getByText("I'll read the diff first."), firstTool, screen.getByText("The checks pass. I'll commit it."), secondTool];
+    for (let i = 1; i < inOrder.length; i++) {
+      expect(inOrder[i - 1].compareDocumentPosition(inOrder[i]) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    }
   });
 
   it("keeps the latest note in view while a tool runs after it", () => {
     const running = turn.map((message) => message.id === "assistant-1"
-      ? { ...message, parts: message.parts.slice(0, 4) }
+      ? { ...message, parts: [...message.parts.slice(0, 4), { type: "text" as const, text: "", state: "streaming" as const }] }
       : message);
     renderTurn(running, "assistant-1");
 
