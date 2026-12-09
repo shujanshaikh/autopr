@@ -202,7 +202,6 @@ const signInForTurn = (login: SandboxGithubLogin) => holdGithubLogin({
 
 const PERSIST_EVERY = Duration.seconds(5);
 const MAX_FAILED_SAVES = 6;
-const HEARTBEAT_EVERY = Duration.millis(RUN_HEARTBEAT_EVERY_MS);
 const RETRY_DELAY_SECONDS = 15;
 const HAND_OVER_AFTER = Duration.minutes(45);
 const MAX_HANDOVERS = 8;
@@ -252,11 +251,6 @@ const handOverTurn = Effect.fn("handOverTurn")(function* (
   yield* Effect.logInfo("Moved the running turn to a new worker").pipe(Effect.annotateLogs({ from: runId, to: next.id, recovery }));
   return "handed-over" as const;
 });
-
-const heartbeat = (options: AgentTaskOptions, runId: string) =>
-  AgentConvex.use((convex) => convex.action(api.threads.recordRunHeartbeatFromAgent, { ...grantArgs(options), runId })).pipe(
-    Effect.catch((error) => Effect.logWarning("Could not record that the turn's worker is alive", error)),
-  );
 
 const loadConversation = Effect.fn("loadConversation")(function* (options: AgentTaskOptions) {
   const found = yield* AgentConvex.use((convex) =>
@@ -432,13 +426,8 @@ const runTurn = Effect.fn("runAgentTurn")(function* (options: AgentTaskOptions, 
   const interim = () => ({ usage: tokenTotals(prepared, turn.usage), helpers: prepared.helpers, run: { startedAt: options.startedAt } });
   let saveSeq = 0;
   const save = (parts: UIMessage["parts"], metadata: unknown, extra: { metrics?: ReturnType<typeof turnRunMetrics> } = {}) =>
-    Effect.suspend(() => convex.action(api.messages.patchAssistantFromAgent, {
-      ...grantArgs(options),
-      parts,
-      metadata,
-      ...extra,
-      agentSave: { runId, seq: ++saveSeq },
-    })).pipe(Effect.uninterruptible);
+    convex.action(api.messages.patchAssistantFromAgent, { ...grantArgs(options), parts, metadata, ...extra, agentSave: { runId, seq: ++saveSeq } })
+      .pipe(Effect.uninterruptible);
 
   let saved: string | undefined;
   const progress: { failedSaves: number; halted?: HaltedTurn } = { failedSaves: 0 };
@@ -517,7 +506,10 @@ export const streamAgentTurn = Effect.fn("streamAgentTurn")(function* (payload: 
   } else {
     yield* convex.action(api.threads.markTaskTurnStartedFromAgent, { ...grantArgs(options), runId, sandboxId });
   }
-  yield* Effect.forkScoped(Effect.repeat(Effect.andThen(Effect.sleep(HEARTBEAT_EVERY), heartbeat(options, runId)), Schedule.forever));
+  const heartbeat = convex.action(api.threads.recordRunHeartbeatFromAgent, { ...grantArgs(options), runId }).pipe(
+    Effect.catch((error) => Effect.logWarning("Could not record that the turn's worker is alive", error)),
+  );
+  yield* Effect.forkScoped(Effect.repeat(Effect.andThen(Effect.sleep(Duration.millis(RUN_HEARTBEAT_EVERY_MS)), heartbeat), Schedule.forever));
   const prepared = yield* prepareTurn(payload, runId, sandboxId, stopAt);
   const { end, recorder, usage, save } = yield* runTurn(options, runId, prepared, stopAt);
   if (end.status === "moved-on") {

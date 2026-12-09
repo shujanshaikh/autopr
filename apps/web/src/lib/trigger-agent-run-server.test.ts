@@ -117,7 +117,6 @@ describe("cancelling a turn's worker", () => {
 
 describe("settling a run whose worker stopped beating", () => {
   const stale = { projectId: "project-1", threadId: "thread-1", runId: "run-1" };
-  const options = { threadId: "thread-1", projectId: "project-1", assistantMessageId: "assistant-1", persistenceToken: "token" };
   const tags = ["project:project-1", "thread:thread-1"];
 
   function services(run: Record<string, unknown> | null) {
@@ -126,7 +125,6 @@ describe("settling a run whose worker stopped beating", () => {
       const name = getFunctionName(ref);
       calls.push(name);
       if (name === "threads:get") return { threadId: "thread-1", run: { status: "running", runId: "run-1", assistantMessageId: "assistant-1" } };
-      if (name === "threads:recoverRun") return true;
       return null;
     });
     const layer = Layer.mergeAll(
@@ -146,16 +144,6 @@ describe("settling a run whose worker stopped beating", () => {
       expect(yield* settleStaleRun(stale)).toBe("alive");
       expect(alive.calls).toEqual([]);
     }).pipe(Effect.provide(alive.layer));
-  });
-
-  it.effect("continues the turn of a worker that died", () => {
-    const dead = services({ taskIdentifier: "autopr-agent", tags, isCompleted: true, isFailed: true, isCancelled: false, attemptCount: 1, payload: { options } });
-    triggered.length = 0;
-    return Effect.gen(function* () {
-      expect(yield* settleStaleRun(stale)).toBe("settled");
-      expect(triggered).toHaveLength(1);
-      expect(dead.calls).toEqual(["threads:get", "threads:recoverRun"]);
-    }).pipe(Effect.provide(dead.layer));
   });
 
   it.effect("ends the turn when Trigger.dev no longer knows the run", () => {

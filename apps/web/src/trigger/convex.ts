@@ -15,11 +15,7 @@ export class PersistenceGrantInvalid extends Schema.TaggedError<PersistenceGrant
 export class AgentConvexError extends Schema.TaggedError<AgentConvexError>()("AgentConvexError", {
   message: Schema.String,
   cause: Schema.optional(Schema.Defect()),
-}) {
-  get transient() {
-    return !(this.cause instanceof ConvexError);
-  }
-}
+}) {}
 
 const isGrantInvalid = Schema.is(Schema.Struct({ code: Schema.Literal(AGENT_PERSISTENCE_GRANT_INVALID) }));
 
@@ -38,7 +34,7 @@ export const resilientConvexCall = <A>(call: Effect.Effect<A, AgentConvexError |
       orElse: () => Effect.fail(new AgentConvexError({ message: "Convex did not answer within 30 seconds." })),
     }),
     Effect.retry({
-      while: (error) => error._tag === "AgentConvexError" && error.transient,
+      while: (error) => error._tag === "AgentConvexError" && !(error.cause instanceof ConvexError),
       times: CALL_RETRIES,
       schedule: Schedule.exponential("500 millis").pipe(Schedule.jittered),
     }),

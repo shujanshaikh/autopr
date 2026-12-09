@@ -1082,8 +1082,8 @@ export const deferStaleRun = mutation({
       .withIndex("by_thread_id", (q) => q.eq("threadId", args.threadId))
       .unique());
     const run = activeRun(thread);
-    const now = yield* Clock.currentTimeMillis;
-    if (thread && run?.runId === args.runId && run.staleAt !== undefined && run.staleAt <= now) {
+    if (thread && run?.runId === args.runId) {
+      const now = yield* Clock.currentTimeMillis;
       yield* dbWrite((db) => db.patch(thread._id, { run: { ...run, staleAt: now + RUN_HEARTBEAT_STALE_MS } }));
     }
     return null;

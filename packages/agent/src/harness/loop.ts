@@ -86,9 +86,7 @@ export function isRetryableModelError(error: unknown, depth = 0): boolean {
   if (depth > 5 || !(error instanceof Error)) return false;
   if (error instanceof ModelStreamStalled) return true;
   if (APICallError.isInstance(error) || StreamProviderError.isInstance(error)) return error.isRetryable;
-  if (RetryError.isInstance(error)) {
-    return error.reason === "maxRetriesExceeded" || isRetryableModelError(error.lastError, depth + 1);
-  }
+  if (RetryError.isInstance(error)) return error.reason === "maxRetriesExceeded";
   const code = (error as { code?: unknown }).code;
   if (typeof code === "string" && NETWORK_ERROR_CODES.has(code)) return true;
   if (error.name === "TypeError" && /fetch failed|terminated|network/i.test(error.message)) return true;

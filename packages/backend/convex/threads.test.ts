@@ -327,7 +327,6 @@ describe("turns that outlive their worker", () => {
     const { db, rows } = fakeDb({
       threads: [
         { threadId: "checked", projectId: "project-1", authorId: "owner", run: running("run-checked", now - 60_000) },
-        { threadId: "beating", projectId: "project-1", authorId: "owner", run: running("run-beating", now + 60_000) },
       ],
     });
     const runOf = (threadId: string) => rows("threads").find((row) => row.threadId === threadId)?.run as { runId: string; staleAt: number };
@@ -337,8 +336,6 @@ describe("turns that outlive their worker", () => {
     await defer({ db, auth: asServer }, { threadId: "checked", runId: "run-checked" });
     expect(runOf("checked").staleAt).toBeGreaterThan(now);
     expect(await handlerOf(listStaleRuns)({ db, auth: asServer }, { now })).toEqual([]);
-    await defer({ db, auth: asServer }, { threadId: "beating", runId: "run-beating" });
-    expect(runOf("beating").staleAt).toBe(now + 60_000);
     await expect(defer({ db, auth: asOwner }, { threadId: "checked", runId: "run-checked" })).rejects.toThrow();
   });
 });

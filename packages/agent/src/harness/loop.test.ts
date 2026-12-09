@@ -83,17 +83,6 @@ describe("streamHarnessTurn", () => {
     expect(await turn.end()).toMatchObject({ status: "failed", error: { message: "invalid x-api-key" } });
   });
 
-  it("reports a provider error that a later attempt could get past as an interruption, not a failure", async () => {
-    const session = await machine();
-    const model = scriptedModel(
-      { tool: "run", id: "call-1", input: { command: "echo one" } },
-      { error: new StreamProviderError({ message: "Overloaded", statusCode: 529 }) },
-    );
-    const turn = streamHarnessTurn({ model: { model }, instructions: "", messages: ask("Go"), tools: machineTools(session) });
-    await drain(turn.stream);
-    expect(await turn.end()).toMatchObject({ status: "interrupted", error: { message: "Overloaded" } });
-  });
-
   it("gives up on a model that stops sending its reply, so the turn can be retried", async () => {
     const turn = streamHarnessTurn({
       model: { model: scriptedModel({ hang: true }) },
