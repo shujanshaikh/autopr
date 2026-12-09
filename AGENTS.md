@@ -12,3 +12,11 @@ Work is done when `pnpm check` (lint, types, comment ban, import boundaries) and
 - UI changes carry before/after images; motion or timing carries a short video. Upload them to GitHub.
 - One concern per pull request. If the description says "also", split it.
 - Plans, research notes, and agent scratch stay outside the worktree; the merged pull request is the record.
+
+## Vendored repositories
+
+`pnpm install` clones read-only copies of libraries this project uses into `repos/` (gitignored), pinned to the installed version. Application code still imports from the installed packages.
+
+- Before writing Effect code, read `repos/effect/LLMS.md`, then check `repos/effect/` for idiomatic usage, tests, and API design. Treat it as the source of truth over memory or web search.
+- Do not edit or import anything under `repos/` unless asked.
+- If `repos/effect` is missing or stale, run `pnpm vendor-repos`.
