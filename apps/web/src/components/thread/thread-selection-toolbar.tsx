@@ -17,7 +17,7 @@ function quoteSourceOf(node: Node | null, container: HTMLElement) {
 
 function readSelection(container: HTMLElement): SelectionSnapshot | null {
   const selection = window.getSelection();
-  if (!selection || selection.isCollapsed || selection.rangeCount === 0) return null;
+  if (!selection || selection.isCollapsed || selection.rangeCount !== 1) return null;
   const source = quoteSourceOf(selection.anchorNode, container);
   if (!source || source !== quoteSourceOf(selection.focusNode, container)) return null;
   const text = selection.toString();
