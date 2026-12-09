@@ -4,10 +4,6 @@ import {
   CollapsibleTrigger,
 } from "@autopr/ui/components/collapsible";
 import { cn } from "@autopr/ui/lib/utils";
-import { cjk } from "@streamdown/cjk";
-import { code } from "@streamdown/code";
-import { math } from "@streamdown/math";
-import { mermaid } from "@streamdown/mermaid";
 import type { ComponentProps } from "react";
 import {
   createContext,
@@ -22,6 +18,7 @@ import { Streamdown } from "streamdown";
 
 import { MarkdownLink } from "./markdown-components";
 import { Shimmer } from "./shimmer";
+import { useStreamdownPlugins } from "./streamdown-plugins";
 
 interface ReasoningContextValue {
   isStreaming: boolean;
@@ -195,10 +192,13 @@ export type ReasoningContentProps = ComponentProps<
 };
 
 const reasoningComponents = { a: MarkdownLink };
-const streamdownPlugins = { cjk, code, math, mermaid };
 
 export const ReasoningContent = memo(
-  ({ className, children, ...props }: ReasoningContentProps) => (
+  ({ className, children, ...props }: ReasoningContentProps) => {
+    const { key, plugins } = useStreamdownPlugins(children, {
+      diagrams: true,
+    });
+    return (
     <CollapsibleContent
       className={cn(
         "mt-2 overflow-hidden",
@@ -208,12 +208,13 @@ export const ReasoningContent = memo(
       {...props}
     >
       <div className="border-l border-border/50 pl-3">
-        <Streamdown className="sd-render sd-render-soft" components={reasoningComponents} plugins={streamdownPlugins}>
+        <Streamdown key={key} className="sd-render sd-render-soft" components={reasoningComponents} plugins={plugins}>
           {children}
         </Streamdown>
       </div>
     </CollapsibleContent>
-  )
+    );
+  }
 );
 
 Reasoning.displayName = "Reasoning";
