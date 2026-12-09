@@ -86,6 +86,7 @@ import type { ThreadDiffEntry } from "@autopr/shared/thread-diff";
 import { displayAgentError } from "#/lib/agent-run-issue";
 import { appendQuote, composerQuote, type ComposerInsert } from "#/lib/composer-quote";
 import { useLatestRef } from "#/lib/use-latest-ref";
+import { useStreamingReply } from "#/lib/thread-messages-query";
 import { composerEnterAction, midRunPlaceholder } from "#/lib/composer-keys";
 import { useUserPreferences } from "#/lib/user-preferences";
 import { useProjectPullRequestChecks } from "#/lib/project-pull-requests";
@@ -969,6 +970,7 @@ function ThreadChatRuntime({
     messages,
   });
   useMergePersistedMessages(initialMessages, status === "ready" && !serverStreaming, setMessages);
+  useStreamingReply(threadId, status === "streaming" ? activeRun(thread)?.assistantMessageId : undefined);
   const composerGitStatus = composerGitStatusQuery.data ?? thread?.gitStatus;
   const diff = useThreadChatDiff({
     projectId,

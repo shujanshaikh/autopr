@@ -7,7 +7,7 @@ import {
 } from "@autopr/shared/assistant-blob";
 import { r2KeyOf } from "@autopr/shared/prompt-file-part";
 import { type ConvexReactClient, useAction, useConvex, useQuery } from "convex/react";
-import { useEffect, useMemo, useReducer, useRef, useState } from "react";
+import { useEffect, useMemo, useReducer, useRef, useState, useSyncExternalStore } from "react";
 
 import { toUIMessage, type StoredMessageRow } from "#/lib/chat-messages";
 
@@ -34,6 +34,34 @@ const cachedParts: PartsCache = {};
 const cachedMessages = new Map<string, StoredMessageRow[]>();
 const prefetchedAt = new Map<string, number>();
 const prefetches = new Map<string, Promise<void>>();
+
+const streamingReplies = new Map<string, string>();
+const streamingListeners = new Set<() => void>();
+
+function subscribeStreamingReplies(listener: () => void) {
+  streamingListeners.add(listener);
+  return () => {
+    streamingListeners.delete(listener);
+  };
+}
+
+function setStreamingReply(threadId: string, messageId: string | undefined) {
+  if (streamingReplies.get(threadId) === messageId) return;
+  if (messageId === undefined) streamingReplies.delete(threadId);
+  else streamingReplies.set(threadId, messageId);
+  for (const listener of streamingListeners) listener();
+}
+
+export function useStreamingReply(threadId: string, messageId: string | undefined) {
+  useEffect(() => {
+    setStreamingReply(threadId, messageId);
+    return () => setStreamingReply(threadId, undefined);
+  }, [threadId, messageId]);
+}
+
+function useStreamingReplyId(threadId: string) {
+  return useSyncExternalStore(subscribeStreamingReplies, () => streamingReplies.get(threadId), () => undefined);
+}
 
 const hasUploadedFiles = (parts: StoredMessageRow["parts"]) => parts.some((part) => r2KeyOf(part) !== null);
 
@@ -67,8 +95,11 @@ function rememberMessages(threadId: string, messages: StoredMessageRow[]) {
   }
 }
 
-function withStoredParts(rows: StoredMessageRow[], partsByKey: PartsCache) {
-  if (missingAssistantBlobs(rows, partsByKey).length > 0) return undefined;
+const hydratedRows = (rows: StoredMessageRow[], streamingReplyId?: string) =>
+  streamingReplyId === undefined ? rows : rows.filter((row) => row.messageId !== streamingReplyId);
+
+function withStoredParts(rows: StoredMessageRow[], partsByKey: PartsCache, streamingReplyId?: string) {
+  if (missingAssistantBlobs(hydratedRows(rows, streamingReplyId), partsByKey).length > 0) return undefined;
   return rows.map((row) => {
     const blob = assistantBlobRequest(row);
     return blob ? { ...row, parts: partsByKey[assistantBlobKey(blob)] ?? row.parts } : row;
@@ -149,6 +180,7 @@ function messageLoadReducer(state: MessageLoadState, action: MessageLoadAction):
 export function useThreadMessages(threadId: string, enabled: boolean, showCached: boolean) {
   const dbMessages = useQuery(api.messages.listByThread, enabled ? { threadId } : "skip");
   const hydrateAssistantParts = useAction(api.messages.hydrateAssistantParts);
+  const streamingReplyId = useStreamingReplyId(threadId);
   const [{ partsByKey: loadedParts, error }, dispatch] = useReducer(messageLoadReducer, INITIAL_MESSAGE_LOAD_STATE);
   const partsByKey = useMemo(() => {
     const view: PartsCache = { ...loadedParts };
@@ -163,14 +195,14 @@ export function useThreadMessages(threadId: string, enabled: boolean, showCached
   }, [dbMessages, loadedParts]);
   const [lastComplete, setLastComplete] = useState<{ threadId: string; messages: StoredMessageRow[] }>();
   const missingBlobs = useMemo(
-    () => missingAssistantBlobs(dbMessages ?? EMPTY_STORED_MESSAGES, partsByKey),
-    [dbMessages, partsByKey],
+    () => missingAssistantBlobs(hydratedRows(dbMessages ?? EMPTY_STORED_MESSAGES, streamingReplyId), partsByKey),
+    [dbMessages, partsByKey, streamingReplyId],
   );
   const completeMessages = useMemo(() => {
     if (dbMessages === undefined || missingBlobs.length > 0) return undefined;
     if (dbMessages.length === 0) return EMPTY_STORED_MESSAGES;
-    return withStoredParts(dbMessages, partsByKey);
-  }, [dbMessages, missingBlobs.length, partsByKey]);
+    return withStoredParts(dbMessages, partsByKey, streamingReplyId);
+  }, [dbMessages, missingBlobs.length, partsByKey, streamingReplyId]);
   if (completeMessages !== undefined && lastComplete?.messages !== completeMessages) {
     setLastComplete({ threadId, messages: completeMessages });
   }

@@ -13,7 +13,7 @@ vi.mock("convex/react", () => ({
   useAction: () => mocks.hydrate,
 }));
 
-const { useThreadMessages } = await import("./thread-messages-query");
+const { useStreamingReply, useThreadMessages } = await import("./thread-messages-query");
 
 const blob = { partsR2Key: "r2/a", partsBlobSizeBytes: 10, partsBlobSha256: "abc" };
 const rows = [
@@ -85,5 +85,24 @@ describe("useThreadMessages", () => {
 
     mocks.rows = undefined;
     expect(renderHook(() => useThreadMessages("t8", true, true)).result.current.initialMessages).toBeUndefined();
+  });
+
+  it("leaves the reply its live stream is delivering to the stream, and loads it once the stream ends", async () => {
+    const streamedRows = rows.map((row) => ({ ...row, messageId: `${row.messageId}-9`, ...(row.role === "assistant" ? { partsR2Key: "r2/s", partsBlobSha256: "s" } : {}) }));
+    const blobS = { messageId: "a1-9", partsR2Key: "r2/s", partsBlobSizeBytes: 10, partsBlobSha256: "s" };
+    mocks.rows = streamedRows;
+    const stream = renderHook(({ messageId }: { messageId?: string }) => useStreamingReply("t9", messageId), {
+      initialProps: { messageId: "a1-9" } as { messageId?: string },
+    });
+    const view = renderHook(() => useThreadMessages("t9", true, false));
+
+    await waitFor(() => expect(view.result.current.initialMessages?.map((message) => message.id)).toEqual(["u1-9", "a1-9"]));
+    expect(view.result.current.initialMessages?.[1]?.parts).toEqual([]);
+    expect(mocks.hydrate).not.toHaveBeenCalled();
+
+    mocks.hydrate.mockResolvedValueOnce([{ ...blobS, parts: assistantParts }]);
+    stream.rerender({ messageId: undefined });
+    await waitFor(() => expect(view.result.current.initialMessages?.[1]?.parts).toEqual(assistantParts));
+    expect(mocks.hydrate).toHaveBeenCalledOnce();
   });
 });
