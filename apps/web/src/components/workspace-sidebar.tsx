@@ -114,6 +114,7 @@ import { useUserPreferences } from "#/lib/user-preferences";
 import { isAgentProvider, type AgentProvider } from "@autopr/backend/convex/lib/projectSettings";
 import { orderedSidebarPages, type SidebarPage } from "@autopr/backend/convex/lib/userPreferences";
 
+const MOBILE_PREFETCH_THREADS = 8;
 const THREAD_MENU_ITEM = "gap-2.5 rounded-md px-2 py-1.5 text-[13px]";
 const THREAD_MENU_ICON = "size-4 text-muted-foreground";
 
@@ -560,7 +561,7 @@ function ShelvedThreadRow({
               ? formatSnoozeWake(thread.snoozedUntil)
               : formatRelativeTime(thread.updatedAt))}
           </span>
-          <span className="pointer-events-auto absolute right-0 opacity-0 transition-opacity group-hover/thread:opacity-100 group-has-[:focus-visible]/thread:opacity-100 has-[[data-popup-open]]:opacity-100">
+          <span className="pointer-events-auto absolute right-0 opacity-0 transition-opacity group-hover/thread:opacity-100 group-has-[:focus-visible]/thread:opacity-100 has-[[data-popup-open]]:opacity-100 pointer-coarse:static pointer-coarse:-my-1 pointer-coarse:opacity-100">
             {actions}
           </span>
         </div>
@@ -615,7 +616,7 @@ function ActiveThreadRow({
             <span className="flex items-center transition-opacity group-hover/thread:opacity-0 group-has-[:focus-visible]/thread:opacity-0 group-has-[[data-popup-open]]/thread:opacity-0">
               <ThreadActivityStatus shortcut={shortcut} activity={activity} updatedAt={thread.updatedAt} />
             </span>
-            <span className="pointer-events-auto absolute right-[-4px] opacity-0 transition-opacity group-hover/thread:opacity-100 group-has-[:focus-visible]/thread:opacity-100 has-[[data-popup-open]]:opacity-100">
+            <span className="pointer-events-auto absolute right-[-4px] opacity-0 transition-opacity group-hover/thread:opacity-100 group-has-[:focus-visible]/thread:opacity-100 has-[[data-popup-open]]:opacity-100 pointer-coarse:static pointer-coarse:-my-1 pointer-coarse:-mr-1 pointer-coarse:ml-1 pointer-coarse:opacity-100">
               {actions}
             </span>
           </span>
@@ -1239,7 +1240,7 @@ export function WorkspaceSidebar({
   const sidebarPages = preferencesLoaded ? orderedSidebarPages(preferences.sidebarPages) : [];
   const convex = useConvex();
   const router = useRouter();
-  const { isMobile, setOpenMobile, toggleSidebar } = useSidebar();
+  const { isMobile, openMobile, setOpenMobile, toggleSidebar } = useSidebar();
   const updateTitle = useMutation(api.threads.updateTitle);
   const setPinned = useMutation(api.threads.setPinned);
   const setUnread = useMutation(api.threads.setUnread);
@@ -1350,6 +1351,13 @@ export function WorkspaceSidebar({
       params: { projectId: thread.projectId, threadId: thread.threadId },
     });
   }, [isMobile, navigate, setOpenMobile]);
+
+  const prefetchMobileThreads = useEffectEvent(() => {
+    for (const thread of visibleThreads.slice(0, MOBILE_PREFETCH_THREADS)) prefetchThread(convex, thread.threadId);
+  });
+  useEffect(() => {
+    if (isMobile && openMobile) prefetchMobileThreads();
+  }, [isMobile, openMobile]);
 
   const keptUnreadThreadIdRef = useRef<string | undefined>(undefined);
   const activeThreadUnreadAt = threads?.find((thread) => thread.threadId === activeThreadId)?.unreadAt;
