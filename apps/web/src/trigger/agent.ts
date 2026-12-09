@@ -415,7 +415,7 @@ const finishedRun = (options: AgentTaskOptions, completedAt: number) => ({
 
 type HaltedTurn = { readonly status: "moved-on" } | { readonly status: "failed"; readonly error: unknown };
 
-const runTurn = Effect.fn("runAgentTurn")(function* (options: AgentTaskOptions, prepared: PreparedTurn, stopAt: number) {
+const runTurn = Effect.fn("runAgentTurn")(function* (options: AgentTaskOptions, runId: string, prepared: PreparedTurn, stopAt: number) {
   const convex = yield* AgentConvex;
   const stream = yield* AgentUIStream;
   const recorder = new TurnRecorder(prepared.partial);
@@ -430,8 +430,15 @@ const runTurn = Effect.fn("runAgentTurn")(function* (options: AgentTaskOptions, 
     stopAt,
   });
   const interim = () => ({ usage: tokenTotals(prepared, turn.usage), helpers: prepared.helpers, run: { startedAt: options.startedAt } });
+  let saveSeq = 0;
   const save = (parts: UIMessage["parts"], metadata: unknown, extra: { metrics?: ReturnType<typeof turnRunMetrics> } = {}) =>
-    convex.action(api.messages.patchAssistantFromAgent, { ...grantArgs(options), parts, metadata, ...extra }).pipe(Effect.uninterruptible);
+    Effect.suspend(() => convex.action(api.messages.patchAssistantFromAgent, {
+      ...grantArgs(options),
+      parts,
+      metadata,
+      ...extra,
+      agentSave: { runId, seq: ++saveSeq },
+    })).pipe(Effect.uninterruptible);
 
   let saved: string | undefined;
   const progress: { failedSaves: number; halted?: HaltedTurn } = { failedSaves: 0 };
@@ -512,7 +519,7 @@ export const streamAgentTurn = Effect.fn("streamAgentTurn")(function* (payload: 
   }
   yield* Effect.forkScoped(Effect.repeat(Effect.andThen(Effect.sleep(HEARTBEAT_EVERY), heartbeat(options, runId)), Schedule.forever));
   const prepared = yield* prepareTurn(payload, runId, sandboxId, stopAt);
-  const { end, recorder, usage, save } = yield* runTurn(options, prepared, stopAt);
+  const { end, recorder, usage, save } = yield* runTurn(options, runId, prepared, stopAt);
   if (end.status === "moved-on") {
     yield* closeStream("Failed to close the stream of a turn the thread moved on from");
     return "moved-on" as const;

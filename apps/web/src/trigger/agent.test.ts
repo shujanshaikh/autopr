@@ -563,6 +563,9 @@ describe("streamAgentTurn", () => {
     yield* Fiber.join(running);
 
     expect(failedSaves).toBe(6);
+    expect(services.saves().map((save) => save.agentSave)).toEqual(
+      services.saves().map((_, index) => ({ runId: "run-1", seq: index + 1 })),
+    );
     expect(services.savedParts().map((part) => part.type)).toEqual(["step-start", "tool-run"]);
     expect(services.convexCalls.find((call) => call.name === "threads:recordAgentRunIssueFromAgent")?.args.issue)
       .toMatchObject({ message: expect.stringContaining("could not save its progress") });

@@ -8,10 +8,16 @@ import { ServerRuntime } from "#/lib/server-runtime";
 import { STALE_RUNS_TASK_ID } from "#/lib/trigger-agent-contract";
 import { settleStaleRun } from "#/lib/trigger-agent-run-server";
 
-const sweepStaleRuns = Effect.fn("sweepStaleRuns")(function* () {
-  const now = yield* Clock.currentTimeMillis;
-  const stale = yield* ConvexServer.use((convex) => convex.query(api.threads.listStaleRuns, { now })).pipe(asServer);
-  const results = yield* Effect.forEach(stale, (run) => settleStaleRun(run).pipe(
+type StaleRun = { projectId: string; threadId: string; authorId: string; runId: string };
+
+const deferStaleRun = (run: StaleRun) =>
+  ConvexServer.use((convex) => convex.mutation(api.threads.deferStaleRun, { threadId: run.threadId, runId: run.runId })).pipe(
+    asServer,
+    Effect.catch((error) => Effect.logWarning("Could not move a checked run to the back of the stale-run queue", error)),
+  );
+
+const checkStaleRun = (run: StaleRun) =>
+  settleStaleRun(run).pipe(
     asOwner(run),
     Effect.catchCause((cause) => Cause.hasInterruptsOnly(cause)
       ? Effect.failCause(cause)
@@ -21,7 +27,13 @@ const sweepStaleRuns = Effect.fn("sweepStaleRuns")(function* () {
           ),
           "failed" as const,
         )),
-  ), { concurrency: 4 });
+    Effect.tap(() => deferStaleRun(run)),
+  );
+
+export const sweepStaleRuns = Effect.fn("sweepStaleRuns")(function* () {
+  const now = yield* Clock.currentTimeMillis;
+  const stale = yield* ConvexServer.use((convex) => convex.query(api.threads.listStaleRuns, { now })).pipe(asServer);
+  const results = yield* Effect.forEach(stale, checkStaleRun, { concurrency: 4 });
   const count = (result: (typeof results)[number]) => results.filter((each) => each === result).length;
   yield* Effect.logInfo("Checked runs whose worker stopped beating").pipe(
     Effect.annotateLogs({ stale: stale.length, settled: count("settled"), alive: count("alive"), failed: count("failed") }),

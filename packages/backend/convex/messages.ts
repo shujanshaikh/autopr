@@ -19,7 +19,7 @@ import {
 } from "./lib/agentPersistence";
 import { recordAgentRunMetrics } from "./lib/agentMetrics";
 import { crewMemberActive, crewOf, MAX_CREW_THREADS, pilotPaused } from "./lib/pilot";
-import { machineThread, messageRoleValidator } from "./lib/agentRun";
+import { agentSaveValidator, machineThread, messageRoleValidator, supersedesAgentSave, type AgentSave } from "./lib/agentRun";
 import { findOwnedProject, findOwnedThread, requireOwnedProject, requireOwnedThread } from "./lib/auth";
 import { ClientError, type ConvexFailure } from "./lib/errors";
 import {
@@ -648,6 +648,7 @@ export const patchAssistantInternal = internalMutation({
     partsBlobSizeBytes: v.optional(v.number()),
     partsBlobSha256: v.optional(v.string()),
     agentPersistenceTokenHash: v.optional(v.string()),
+    agentSave: v.optional(agentSaveValidator),
     metadata: v.optional(v.any()),
     metrics: v.optional(v.array(agentRunMetricValidator)),
   },
@@ -674,8 +675,12 @@ export const patchAssistantInternal = internalMutation({
     }
 
     const previousPartsR2Key = assistant.partsR2Key;
+    if (!supersedesAgentSave(args.agentSave, assistant.agentSave, activeRun(thread)?.runId)) {
+      return { applied: false, currentPartsR2Key: previousPartsR2Key };
+    }
     const now = yield* Clock.currentTimeMillis;
     yield* dbWrite((db) => db.patch(assistant._id, {
+      ...(args.agentSave ? { agentSave: args.agentSave } : {}),
       parts: args.parts,
       partsR2Key: args.partsR2Key,
       partsBlobContentType: args.partsBlobContentType,
@@ -692,7 +697,7 @@ export const patchAssistantInternal = internalMutation({
       yield* recordAgentRunMetrics(thread, args.assistantMessageId, args.metrics);
     }
 
-    return { previousPartsR2Key };
+    return { applied: true, previousPartsR2Key };
   })),
 });
 
@@ -703,6 +708,7 @@ type PatchAssistantPartsArgs = {
   metadata?: unknown;
   metrics?: AgentRunMetric[];
   agentPersistenceTokenHash?: string;
+  agentSave?: AgentSave;
 };
 
 const deleteAssistantPartsBlobBestEffort = (key: string) =>
@@ -740,15 +746,23 @@ const persistAssistantParts = Effect.fn("persistAssistantParts")(function* (
     partsBlobSha256: partsR2Key ? sha256 : undefined,
     metadata: args.metadata,
   };
-  const result: { previousPartsR2Key?: string } = yield* runMutation(internal.messages.patchAssistantInternal, {
-    ...storedParts,
-    authorId,
-    agentPersistenceTokenHash: args.agentPersistenceTokenHash,
-    metrics: args.metrics,
-  }).pipe(
+  const result: { applied: boolean; previousPartsR2Key?: string; currentPartsR2Key?: string } = yield* runMutation(
+    internal.messages.patchAssistantInternal,
+    {
+      ...storedParts,
+      authorId,
+      agentPersistenceTokenHash: args.agentPersistenceTokenHash,
+      agentSave: args.agentSave,
+      metrics: args.metrics,
+    },
+  ).pipe(
     Effect.tapError(() => storedNewBlobKey ? deleteAssistantPartsBlobBestEffort(storedNewBlobKey) : Effect.void),
   );
 
+  if (!result.applied) {
+    if (storedNewBlobKey && storedNewBlobKey !== result.currentPartsR2Key) yield* deleteAssistantPartsBlobBestEffort(storedNewBlobKey);
+    return null;
+  }
   if (result.previousPartsR2Key && result.previousPartsR2Key !== partsR2Key) {
     yield* deleteAssistantPartsBlobBestEffort(result.previousPartsR2Key);
   }
@@ -763,6 +777,7 @@ export const patchAssistantFromAgent = action({
     parts: v.array(v.any()),
     metadata: v.optional(v.any()),
     metrics: v.optional(v.array(agentRunMetricValidator)),
+    agentSave: v.optional(agentSaveValidator),
   },
   handler: (ctx, args): Promise<null> => runDefaultAction(ctx, Effect.gen(function* () {
     const tokenHash = yield* hashAgentPersistenceToken(args.persistenceToken);

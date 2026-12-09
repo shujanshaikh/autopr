@@ -28,9 +28,18 @@ export const threadRunValidator = v.union(
     runId: v.string(),
     assistantMessageId: v.string(),
     stopped: v.optional(v.boolean()),
-    heartbeatAt: v.optional(v.number()),
+    staleAt: v.optional(v.number()),
   }),
 );
+
+export const agentSaveValidator = v.object({ runId: v.string(), seq: v.number() });
+export type AgentSave = Infer<typeof agentSaveValidator>;
+
+export function supersedesAgentSave(next: AgentSave | undefined, stored: AgentSave | undefined, currentRunId: string | undefined) {
+  if (!next || !stored) return true;
+  if (next.runId === stored.runId) return next.seq > stored.seq;
+  return next.runId === currentRunId;
+}
 
 export const lastRunValidator = v.object({ runId: v.string(), issue: v.optional(runIssueValidator) });
 
