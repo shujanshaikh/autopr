@@ -18,9 +18,10 @@ function quoteSourceOf(node: Node | null, container: HTMLElement) {
 function readSelection(container: HTMLElement): SelectionSnapshot | null {
   const selection = window.getSelection();
   if (!selection || selection.isCollapsed || selection.rangeCount === 0) return null;
-  if (!quoteSourceOf(selection.anchorNode, container) || !quoteSourceOf(selection.focusNode, container)) return null;
-  const text = selection.toString().trim();
-  if (!text) return null;
+  const source = quoteSourceOf(selection.anchorNode, container);
+  if (!source || source !== quoteSourceOf(selection.focusNode, container)) return null;
+  const text = selection.toString();
+  if (!text.trim()) return null;
   const rect = selection.getRangeAt(0).getBoundingClientRect();
   const bounds = container.getBoundingClientRect();
   if (rect.bottom < bounds.top || rect.top > bounds.bottom) return null;
@@ -64,6 +65,7 @@ function useQuotableSelection(containerRef: RefObject<HTMLElement | null>) {
 
     container.addEventListener("pointerdown", onPointerDown);
     document.addEventListener("pointerup", onPointerUp);
+    document.addEventListener("pointercancel", onPointerUp);
     document.addEventListener("selectionchange", onSelectionChange);
     document.addEventListener("keydown", onKeyDown);
     container.addEventListener("scroll", update, true);
@@ -71,6 +73,7 @@ function useQuotableSelection(containerRef: RefObject<HTMLElement | null>) {
     return () => {
       container.removeEventListener("pointerdown", onPointerDown);
       document.removeEventListener("pointerup", onPointerUp);
+      document.removeEventListener("pointercancel", onPointerUp);
       document.removeEventListener("selectionchange", onSelectionChange);
       document.removeEventListener("keydown", onKeyDown);
       container.removeEventListener("scroll", update, true);
