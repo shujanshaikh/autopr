@@ -21,12 +21,8 @@ import {
   type RepositoryDraft,
   type RepositoryDraftControls,
 } from "#/components/new-thread/repository-draft";
-import {
-  DEFAULT_SETTINGS_TAB,
-  isSettingsTab,
-  SettingsDialog,
-  type SettingsTab,
-} from "#/components/settings/settings-workspace";
+import { SettingsDialog } from "#/components/settings/settings-workspace";
+import { DEFAULT_SETTINGS_TAB, isSettingsTab, type SettingsTab } from "#/lib/settings-tabs";
 import { SidebarResizeHandle, sidebarWidthValue, useSidebarWidth } from "#/components/sidebar-resize-handle";
 import { ThreadTabs } from "#/components/thread-tabs";
 import { WorkspaceSidebar } from "#/components/workspace-sidebar";

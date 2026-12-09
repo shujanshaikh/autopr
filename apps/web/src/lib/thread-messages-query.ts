@@ -146,6 +146,8 @@ function messageLoadReducer(state: MessageLoadState, action: MessageLoadAction):
   }
 }
 
+export type ThreadMessagesState = ReturnType<typeof useThreadMessages>;
+
 export function useThreadMessages(threadId: string, enabled: boolean, showCached: boolean) {
   const dbMessages = useQuery(api.messages.listByThread, enabled ? { threadId } : "skip");
   const hydrateAssistantParts = useAction(api.messages.hydrateAssistantParts);

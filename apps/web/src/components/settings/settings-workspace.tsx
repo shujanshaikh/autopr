@@ -30,6 +30,7 @@ import { OpenAILogo } from "#/components/icons/openai-logo";
 import { SettingsGithub } from "#/components/settings/settings-github";
 import { SettingsRow, SettingsSection } from "#/components/settings/settings-section";
 import { PALETTES, setPalette, usePalette } from "#/lib/palette";
+import { DEFAULT_SETTINGS_TAB, type SettingsTab } from "#/lib/settings-tabs";
 import { SIDEBAR_PAGE_DISPLAY } from "#/lib/sidebar-pages";
 import { useUserPreferences } from "#/lib/user-preferences";
 import {
@@ -44,10 +45,6 @@ import { SettingsDrive } from "./settings-drive";
 import { SettingsHarnessKeys } from "./settings-harness-keys";
 import { SettingsProjects } from "./settings-projects";
 import { SandboxAccountSettings } from "./settings-sandboxes";
-
-export type SettingsTab = "general" | "models" | "sandboxes" | "drive" | "projects";
-
-export const DEFAULT_SETTINGS_TAB: SettingsTab = "general";
 
 interface SettingsTabDefinition {
   id: SettingsTab;
@@ -102,10 +99,6 @@ const SETTINGS_TABS = [
 ] as const satisfies readonly SettingsTabDefinition[];
 
 const SETTINGS_GROUPS = ["Account", "Agents", "Workspace"] as const;
-
-export function isSettingsTab(value: unknown): value is SettingsTab {
-  return SETTINGS_TABS.some((tab) => tab.id === value);
-}
 
 export function SettingsDialog({
   activeTab,

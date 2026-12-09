@@ -108,7 +108,7 @@ import { nameHue } from "#/lib/name-hue";
 import { groupPilotThreads } from "#/lib/pilot-threads";
 
 import { PullRequestStatus } from "#/components/pull-request/pull-request-status";
-import type { SettingsTab } from "#/components/settings/settings-workspace";
+import type { SettingsTab } from "#/lib/settings-tabs";
 import { SIDEBAR_PAGE_DISPLAY } from "#/lib/sidebar-pages";
 import { useUserPreferences } from "#/lib/user-preferences";
 import { isAgentProvider, type AgentProvider } from "@autopr/backend/convex/lib/projectSettings";
