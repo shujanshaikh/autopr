@@ -489,7 +489,7 @@
 }
 
 .sd-render a {
-  color: var(--framer-accent-blue);
+  color: var(--primary-text);
   text-decoration: none;
   font-weight: 500;
   transition: opacity 120ms ease;
@@ -500,8 +500,7 @@
   opacity: 0.8;
 }
 
-.dark .sd-render a,
-.dark .text-primary {
+.text-primary {
   color: var(--primary-text);
 }
 

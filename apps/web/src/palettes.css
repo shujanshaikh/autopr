@@ -5,8 +5,8 @@
   --pl-fg: oklch(0.2178 0 0);
   --pl-muted: oklch(0.5103 0 0);
   --pl-border: oklch(0.9219 0 0);
-  --pl-primary: oklch(0.8546 0.117 334.7771);
-  --pl-on-primary: oklch(0.2174 0.0841 327.9991);
+  --pl-primary: oklch(0.52 0.19 268);
+  --pl-on-primary: oklch(0.985 0 0);
   --pd-bg: oklch(0.145 0 0);
   --pd-panel: #121213;
   --pd-sidebar: #09090a;
@@ -313,13 +313,13 @@
   --foreground: var(--p-fg);
   --card: var(--p-panel);
   --card-foreground: var(--p-fg);
-  --popover: var(--p-panel);
+  --popover: color-mix(in oklab, white 50%, var(--p-panel));
   --popover-foreground: var(--p-fg);
   --primary: var(--p-primary);
   --primary-foreground: var(--p-on-primary);
-  --primary-text: color-mix(in oklab, var(--p-primary) 75%, white);
+  --primary-text: color-mix(in oklab, var(--p-primary) 70%, black);
   --secondary: color-mix(in oklab, var(--p-primary) 18%, var(--p-bg));
-  --secondary-foreground: color-mix(in oklab, var(--p-primary) 75%, var(--p-fg));
+  --secondary-foreground: color-mix(in oklab, var(--primary-text) 75%, var(--p-fg));
   --muted: color-mix(in oklab, var(--p-fg) 6%, var(--p-panel));
   --muted-foreground: var(--p-muted);
   --accent: color-mix(in oklab, var(--p-fg) 9%, var(--p-panel));
@@ -344,6 +344,8 @@
 
 :root.dark[data-palette]:not([data-palette="autopr"]) {
   --popover: color-mix(in oklab, var(--p-fg) 7%, var(--p-panel));
+  --primary-text: color-mix(in oklab, var(--p-primary) 75%, white);
+  --secondary-foreground: color-mix(in oklab, var(--p-primary) 75%, var(--p-fg));
 }
 
 :root[data-palette]:not([data-palette="autopr"]) .project-shell {
@@ -361,6 +363,7 @@
   --border: var(--p-border);
 }
 
+:root:not(.dark) .sd-render a:hover,
 :root.dark[data-palette]:not([data-palette="autopr"]) .sd-render a:hover {
   opacity: 1;
 }
