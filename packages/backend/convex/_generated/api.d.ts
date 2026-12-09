@@ -61,6 +61,7 @@ import type * as recordingArtifactActions from "../recordingArtifactActions.js";
 import type * as recordingArtifacts from "../recordingArtifacts.js";
 import type * as sandboxCostActions from "../sandboxCostActions.js";
 import type * as sandboxCosts from "../sandboxCosts.js";
+import type * as subAgents from "../subAgents.js";
 import type * as threadMachineActions from "../threadMachineActions.js";
 import type * as threads from "../threads.js";
 import type * as userSettings from "../userSettings.js";
@@ -125,6 +126,7 @@ declare const fullApi: ApiFromModules<{
   recordingArtifacts: typeof recordingArtifacts;
   sandboxCostActions: typeof sandboxCostActions;
   sandboxCosts: typeof sandboxCosts;
+  subAgents: typeof subAgents;
   threadMachineActions: typeof threadMachineActions;
   threads: typeof threads;
   userSettings: typeof userSettings;

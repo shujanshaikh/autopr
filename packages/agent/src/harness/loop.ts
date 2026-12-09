@@ -1,15 +1,16 @@
 import type { PatchOperation } from "@autopr/shared/patch";
 import {
-  generateText,
   isStepCount,
   smoothStream,
   streamText,
+  toUIMessageStream,
   type LanguageModel,
   type LanguageModelUsage,
   type ModelMessage,
   type StopCondition,
   type Tool,
   type ToolSet,
+  type UIMessageChunk,
 } from "ai";
 
 import { replyText } from "./compaction";
@@ -168,12 +169,28 @@ export function streamHarnessTurn(options: HarnessLoopOptions) {
   };
 }
 
-export async function runHelperLoop(options: HarnessLoopOptions) {
+export interface HelperLoopOptions extends HarnessLoopOptions {
+  readonly onChunk?: ((chunk: UIMessageChunk) => void) | undefined;
+}
+
+export async function runHelperLoop(options: HelperLoopOptions) {
   const usage = emptyUsage();
-  const result = await generateText(loopSettings({ ...options, maxSteps: options.maxSteps ?? MAX_HELPER_STEPS }, usage));
+  let failure: { error: unknown } | undefined;
+  const result = streamText({
+    ...loopSettings({ ...options, maxSteps: options.maxSteps ?? MAX_HELPER_STEPS }, usage),
+    onError: ({ error }) => {
+      failure ??= { error };
+    },
+  });
+  const chunks = toUIMessageStream({ stream: result.stream, tools: options.tools, sendStart: false, sendFinish: false });
+  for await (const chunk of chunks) {
+    if (chunk.type !== "error" && chunk.type !== "abort") options.onChunk?.(chunk);
+  }
+  if (failure) throw failure.error;
+  const [content, stoppedBy] = await Promise.all([result.content, result.stoppedBy]);
   return {
-    text: replyText(result.content),
+    text: replyText(content),
     usage,
-    complete: result.stoppedBy !== "stop-condition",
+    complete: stoppedBy !== "stop-condition",
   };
 }

@@ -90,6 +90,7 @@ function runServices(answer: ConvexAnswer = () => Effect.succeed(null)) {
         },
         catch: (cause) => new AgentStreamError({ cause }),
       }),
+      pipeSubAgent: () => Effect.void,
     })),
   );
   return {
@@ -433,6 +434,7 @@ describe("streamAgentTurn", () => {
     const broken = Layer.succeed(AgentUIStream, AgentUIStream.of({
       append: () => Effect.void,
       pipe: () => Effect.fail(new AgentStreamError({ cause: new Error("stream service down") })),
+      pipeSubAgent: () => Effect.void,
     }));
 
     const exit = yield* Effect.exit(streamAgentTurn(payload({ from: "run-3", handovers: 0, recoveries: 3 }), "run-4").pipe(

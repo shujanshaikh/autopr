@@ -163,7 +163,7 @@ describe("reviewOnFork", () => {
     ]));
     expect(promptText(model, 0)).toContain("You are Autopr's pull request reviewer");
     expect(promptText(model, 0)).toContain("+new line");
-    expect(model.doGenerateCalls[0]?.tools?.map((tool) => tool.name)).not.toContain("edit_file");
+    expect(model.doStreamCalls[0]?.tools?.map((tool) => tool.name)).not.toContain("edit_file");
     expect(deleted).toEqual(["fork-1"]);
   }));
 });

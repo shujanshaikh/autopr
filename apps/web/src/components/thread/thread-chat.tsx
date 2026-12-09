@@ -54,6 +54,7 @@ import { ThreadSelectionToolbar } from "#/components/thread/thread-selection-too
 import {
   latestSubAgentActivity,
   ThreadSubAgentActivityPanel,
+  type ThreadSubAgentLink,
 } from "#/components/thread/thread-sub-agent-activity";
 import {
   isExpectedStreamAbort,
@@ -556,6 +557,7 @@ function ThreadChatMessagesPane({
   composerGitStatus,
   workspaceDiffLoadingFile,
   onSelectChangedFile,
+  onOpenSubAgent,
   openMarkdownLink,
   onCite,
   onAskInSideThread,
@@ -575,6 +577,7 @@ function ThreadChatMessagesPane({
   composerGitStatus: ComposerGitStatus;
   workspaceDiffLoadingFile?: string;
   onSelectChangedFile: (file: ThreadChangedFileSummary) => Promise<void>;
+  onOpenSubAgent?: (subAgent: ThreadSubAgentLink) => void;
   openMarkdownLink: (href: string) => boolean;
   onCite: (text: string) => void;
   onAskInSideThread?: (text: string) => void;
@@ -599,6 +602,7 @@ function ThreadChatMessagesPane({
           : []}
         workspaceDiffLoadingFile={workspaceDiffLoadingFile}
         onSelectChangedFile={sideThread ? undefined : onSelectChangedFile}
+        onOpenSubAgent={onOpenSubAgent}
         emptyState={sideThread ? <SideThreadEmptyState /> : pilotStart ? <></> : undefined}
       />
       </MarkdownLinkHandlerContext>
@@ -758,6 +762,7 @@ function ThreadChatComposerDock({
   imageUploads,
   model,
   composerInsert,
+  onOpenSubAgent,
 }: {
   projectId: string;
   threadId: string;
@@ -784,6 +789,7 @@ function ThreadChatComposerDock({
   imageUploads: PromptImageUploadManager;
   model: ModelSelection;
   composerInsert?: ComposerInsert;
+  onOpenSubAgent?: (subAgent: ThreadSubAgentLink) => void;
 }) {
   const composerDockRef = useComposerDockHeight();
   const subAgentActivity = useMemo(
@@ -813,6 +819,7 @@ function ThreadChatComposerDock({
             <ThreadSubAgentActivityPanel
               key={subAgentActivity.messageId}
               activity={subAgentActivity}
+              onOpen={onOpenSubAgent}
             />
           ) : null}
           <ThreadQueuedMessages
@@ -1036,6 +1043,14 @@ function ThreadChatRuntime({
   const actionsDisabled = !ready || runActive;
   const showMaximizedDiffPanel = diffPanelOpen && diffPanelMaximized;
   const quote = useSelectionQuote({ threadId, sideThread, thread, composerDraft, onOpenSideThread });
+  const [subAgentLink, setSubAgentLink] = useState<ThreadSubAgentLink>();
+  const panelTabsHidden = useMediaQuery("(max-width: 1023px)");
+  const openSubAgent = useCallback((subAgent: ThreadSubAgentLink) => {
+    const run = activeRun(thread);
+    setSubAgentLink({ ...subAgent, runId: run?.assistantMessageId === subAgent.assistantMessageId ? run.runId : undefined });
+    onDiffPanelOpenChange(true);
+  }, [onDiffPanelOpenChange, thread]);
+  const onOpenSubAgent = sideThread || panelTabsHidden ? undefined : openSubAgent;
 
   return (
     <section
@@ -1058,6 +1073,7 @@ function ThreadChatRuntime({
           composerGitStatus={composerGitStatus}
           workspaceDiffLoadingFile={diff.workspaceDiffLoadingFile}
           onSelectChangedFile={diff.handleSelectChangedFile}
+          onOpenSubAgent={onOpenSubAgent}
           openMarkdownLink={openMarkdownLink}
           onCite={quote.cite}
           onAskInSideThread={quote.askInSideThread}
@@ -1088,6 +1104,7 @@ function ThreadChatRuntime({
           imageUploads={imageUploads}
           model={model}
           composerInsert={quote.composerInsert}
+          onOpenSubAgent={onOpenSubAgent}
         />
       </ThreadChatPanel>
       {sideThread ? null : <ThreadDiffPanel
@@ -1108,6 +1125,7 @@ function ThreadChatRuntime({
         deepLink={diffDeepLink ?? diff.selectedDiffLink}
         pullRequestLink={pullRequestLink}
         sideThreadLink={sideThreadLink}
+        subAgentLink={subAgentLink}
       />}
     </section>
   );

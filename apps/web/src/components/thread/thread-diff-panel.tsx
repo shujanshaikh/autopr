@@ -11,6 +11,7 @@ import { SandboxEnvironmentView } from "./sandbox-environment-view";
 import { SandboxStreamTab, type SandboxRuntimeStatus } from "./sandbox-stream-tab";
 import { SandboxTerminalView } from "./sandbox-terminal-view";
 import { SideThreadView } from "./side-thread-view";
+import { SubAgentView } from "./sub-agent-view";
 import { ThreadDiffCodeView } from "./thread-diff-code-view";
 import { ThreadDiffEmptyState, ThreadDiffErrorState, ThreadDiffLoadingList, ThreadPanelOverview } from "./thread-diff-panel-states";
 import {
@@ -28,6 +29,7 @@ import {
 import { threadDiffScopeLabel } from "./thread-diff-scope-menu";
 import { ThreadDiffToolbar } from "./thread-diff-toolbar";
 import type { ComposerInsert } from "#/lib/composer-quote";
+import type { ThreadSubAgentLink } from "./thread-sub-agent-activity";
 import type { DiffPromptContext, ThreadDiffDeepLink } from "#/lib/thread-diff";
 import type { ThreadDiffState } from "#/lib/thread-git-status-query";
 import type { ThreadDiffEntry, ThreadDiffScope } from "@autopr/shared/thread-diff";
@@ -56,6 +58,7 @@ export type ThreadDiffPanelProps = {
   deepLink?: ThreadDiffDeepLink;
   pullRequestLink?: ThreadPullRequestLink;
   sideThreadLink?: ThreadSideThreadLink;
+  subAgentLink?: ThreadSubAgentLink;
 };
 
 const MIN_PANEL_WIDTH = 380;
@@ -126,16 +129,22 @@ function sideThreadTab(threadId: string, draft?: ComposerInsert): ThreadDiffPane
   return { id: `side-thread:${threadId}`, kind: "side-thread", threadId, draft };
 }
 
+function subAgentTab(subAgent: ThreadSubAgentLink): ThreadDiffPanelVisibleTab {
+  return { id: `sub-agent:${subAgent.toolCallId}`, kind: "sub-agent", subAgent };
+}
+
 function usePanelTabs(
   deepLink: ThreadDiffDeepLink | undefined,
   pullRequestLink: ThreadPullRequestLink | undefined,
   sideThreadLink: ThreadSideThreadLink | undefined,
+  subAgentLink: ThreadSubAgentLink | undefined,
 ) {
   const [visibleTabs, setVisibleTabs] = useState<ThreadDiffPanelVisibleTab[]>(() => [OVERVIEW_TAB, DIFF_TAB]);
   const [activeTabId, setActiveTabId] = useState(DIFF_TAB.id);
   const [handledDeepLink, setHandledDeepLink] = useState(deepLink);
   const [handledPullRequestLink, setHandledPullRequestLink] = useState(pullRequestLink);
   const [handledSideThreadLink, setHandledSideThreadLink] = useState<ThreadSideThreadLink>();
+  const [handledSubAgentLink, setHandledSubAgentLink] = useState<ThreadSubAgentLink>();
   const [linkedPullRequest, setLinkedPullRequest] = useState(pullRequestLink);
   const [overviewDeepLink, setOverviewDeepLink] = useState<ThreadDiffDeepLink>();
 
@@ -165,6 +174,17 @@ function usePanelTabs(
       const tab = sideThreadTab(sideThreadLink.threadId, sideThreadLink.draft);
       setVisibleTabs((current) => (current.some(({ id }) => id === tab.id)
         ? current.map((existing) => (existing.id === tab.id && tab.draft ? tab : existing))
+        : [...current, tab]));
+      setActiveTabId(tab.id);
+    }
+  }
+
+  if (subAgentLink !== handledSubAgentLink) {
+    setHandledSubAgentLink(subAgentLink);
+    if (subAgentLink) {
+      const tab = subAgentTab(subAgentLink);
+      setVisibleTabs((current) => (current.some(({ id }) => id === tab.id)
+        ? current.map((open) => (open.id === tab.id ? tab : open))
         : [...current, tab]));
       setActiveTabId(tab.id);
     }
@@ -268,6 +288,7 @@ export function ThreadDiffPanel({
   deepLink,
   pullRequestLink,
   sideThreadLink,
+  subAgentLink,
 }: ThreadDiffPanelProps) {
   const [panelWidth, setPanelWidth] = useState(() => getMaxPanelWidth());
   const [isResizingPanel, setIsResizingPanel] = useState(false);
@@ -282,7 +303,7 @@ export function ThreadDiffPanel({
     setLinkedPullRequest,
     overviewDeepLink,
     setOverviewDeepLink,
-  } = usePanelTabs(deepLink, pullRequestLink, sideThreadLink);
+  } = usePanelTabs(deepLink, pullRequestLink, sideThreadLink, subAgentLink);
   const { sandboxStatusLoading, sandboxRuntimeStatus, sandboxStatusError, refreshSandboxStatus, ensureSandboxStatus } = useSandboxRuntimeStatus(projectId, threadId);
   const [surfaceMenuOpen, setSurfaceMenuOpen] = useState(false);
   const diffPreferences = usePierreDiffPreferences();
@@ -305,6 +326,9 @@ export function ThreadDiffPanel({
   const terminalTabs = useMemo(() => visibleTabs.filter((tab) => tab.kind === "terminal"), [visibleTabs]);
   const sideThreadTabs = useMemo(() => visibleTabs.flatMap((tab) => (
     tab.kind === "side-thread" && tab.threadId ? [{ id: tab.id, threadId: tab.threadId, draft: tab.draft }] : []
+  )), [visibleTabs]);
+  const subAgentTabs = useMemo(() => visibleTabs.flatMap((tab) => (
+    tab.kind === "sub-agent" && tab.subAgent ? [{ id: tab.id, subAgent: tab.subAgent }] : []
   )), [visibleTabs]);
 
   useEffect(() => {
@@ -589,6 +613,18 @@ export function ThreadDiffPanel({
             )}
           >
             <SideThreadView projectId={projectId} threadId={sideThreadTab.threadId} draft={sideThreadTab.draft} />
+          </div>
+        ))}
+
+        {subAgentTabs.map((tab) => (
+          <div
+            key={tab.id}
+            className={cn(
+              "min-h-0 flex-1 flex-col overflow-hidden bg-background",
+              renderedActiveTab === "sub-agent" && activeTabId === tab.id ? "flex" : "hidden",
+            )}
+          >
+            <SubAgentView projectId={projectId} threadId={threadId} subAgent={tab.subAgent} />
           </div>
         ))}
 

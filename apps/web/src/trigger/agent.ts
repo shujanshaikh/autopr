@@ -323,6 +323,7 @@ const prepareTurn = Effect.fn("prepareAgentTurn")(function* (payload: AgentTaskP
     ...machineTools(session, "write", model),
     ...(yield* turnTools({
       grant: grantArgs(options),
+      runId,
       projectId: options.projectId,
       userId: options.userId,
       session,

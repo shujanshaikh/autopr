@@ -60,6 +60,7 @@ import type { ToolPart } from "#/lib/tool-parts";
 import { useUserPreferences } from "#/lib/user-preferences";
 import { toolKind } from "@autopr/shared/tool-parts";
 import { ThreadChangedFiles } from "./thread-changed-files";
+import { subAgentLinkFromPart, type ThreadSubAgentLink } from "./thread-sub-agent-activity";
 import {
   changedFilesForMessage,
   mergeChangedFilesWithWorkspace,
@@ -221,12 +222,14 @@ function ExploreToolGroup({
   tools,
   summaryParts,
   anyStreaming,
+  onOpenSubAgent,
 }: {
   defaultOpen?: boolean;
   messageId: string;
   tools: { part: ToolPart; stableKey: string }[];
   summaryParts: string[];
   anyStreaming: boolean;
+  onOpenSubAgent?: (subAgent: ThreadSubAgentLink) => void;
 }) {
   const [isOpen, setIsOpen] = useState(defaultOpen);
 
@@ -248,12 +251,16 @@ function ExploreToolGroup({
       {isOpen ? (
         <div className="ml-4 border-l border-border/20 pl-2.5">
           {tools.map((t) => {
+            const slug = getToolName(t.part);
             return (
               <ExploreToolRow
                 key={`${messageId}-explore-row-${t.stableKey}`}
-                slug={getToolName(t.part)}
+                slug={slug}
                 input={t.part.input}
                 state={getToolState(t.part)}
+                onOpen={slug === "sub-agent" && onOpenSubAgent && t.part.state !== "input-streaming"
+                  ? () => onOpenSubAgent(subAgentLinkFromPart(t.part, messageId))
+                  : undefined}
               />
             );
           })}
@@ -314,12 +321,14 @@ function AssistantRunTimerRow({
   active,
   children,
   detailsCount,
+  detailsOpen = false,
   metadata,
   startedAt,
 }: {
   active: boolean;
   children?: ReactNode;
   detailsCount?: number;
+  detailsOpen?: boolean;
   metadata: unknown;
   startedAt?: number;
 }) {
@@ -342,7 +351,7 @@ function AssistantRunTimerRow({
   }
 
   return (
-    <Collapsible className="group mb-5 mt-1 w-full" defaultOpen={false}>
+    <Collapsible className="group mb-5 mt-1 w-full" defaultOpen={detailsOpen}>
       <CollapsibleTrigger
         title={usage}
         className="group/run flex w-full cursor-pointer items-center justify-center text-[13px] font-normal tabular-nums text-muted-foreground/75 outline-none transition-colors hover:text-foreground/85 focus-visible:ring-1 focus-visible:ring-ring/40"
@@ -381,6 +390,8 @@ export function ThreadMessages({
   workspaceChangedFiles,
   workspaceDiffLoadingFile,
   onSelectChangedFile,
+  onOpenSubAgent,
+  runDetailsOpen,
   emptyState,
 }: {
   messages: UIMessage[];
@@ -395,6 +406,8 @@ export function ThreadMessages({
   workspaceChangedFiles: GitChangedFile[];
   workspaceDiffLoadingFile?: string;
   onSelectChangedFile?: (file: ThreadChangedFileSummary) => void;
+  onOpenSubAgent?: (subAgent: ThreadSubAgentLink) => void;
+  runDetailsOpen?: boolean;
   emptyState?: ReactNode;
 }) {
   const { scrollMessagesToTop } = useUserPreferences().preferences;
@@ -551,6 +564,7 @@ export function ThreadMessages({
               summaryParts={summaryParts}
               anyStreaming={anyStreaming}
               defaultOpen={location === "run-details"}
+              onOpenSubAgent={onOpenSubAgent}
             />
           );
         }
@@ -740,6 +754,7 @@ export function ThreadMessages({
                         <AssistantRunTimerRow
                           active={message.id === activeAssistantMessageId}
                           detailsCount={runDetailItems.length}
+                          detailsOpen={runDetailsOpen}
                           metadata={message.metadata}
                           startedAt={activeRunStartedAt}
                         >

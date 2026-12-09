@@ -7,11 +7,13 @@ import { Effect, Layer } from "effect";
 import { describe, expect, it } from "vite-plus/test";
 
 import { AgentConvex } from "#/trigger/convex";
+import { AgentUIStream } from "#/trigger/streams";
 
 import { threadHistory, turnAgentTools, type TurnToolsContext } from "./agent-tools-server";
 
 const context: TurnToolsContext = {
   grant: { threadId: "thread-1", assistantMessageId: "assistant-1", persistenceToken: "token" },
+  runId: "run-1",
   projectId: "project-1",
   userId: "owner",
   session: { workDir: "/home/user/widget" } as SandboxSession,
@@ -47,7 +49,7 @@ describe("turnAgentTools", () => {
       },
     }));
     const read = (input: unknown) => Effect.runPromise(turnAgentTools(context)[0]!.call(input).pipe(
-      Effect.provide(Layer.merge(convex, Layer.mock(Sandboxes)({}))),
+      Effect.provide(Layer.mergeAll(convex, Layer.mock(Sandboxes)({}), Layer.mock(AgentUIStream)({}))),
     ));
 
     expect(await read({ threadId: "main-1", messages: 5, skip: 2 })).toContain('Thread "Widget" (main-1): showing 1 messages that end 2 before the latest');

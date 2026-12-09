@@ -770,15 +770,16 @@ export type ExploreToolRowProps = {
   slug: string;
   input?: unknown;
   state: ToolPart["state"];
+  onOpen?: () => void;
 };
 
-export const ExploreToolRow = ({ slug, input, state }: ExploreToolRowProps) => {
+export const ExploreToolRow = ({ slug, input, state, onOpen }: ExploreToolRowProps) => {
   const label = displayToolLabel(slug);
   const summary = formatToolSummaryLine(slug, input);
   const streaming = isToolStreamingState(state);
-
-  return (
-    <div className="flex items-center gap-2 py-0.5 font-mono text-[11px] leading-tight text-muted-foreground/60">
+  const className = "flex w-full items-center gap-2 py-0.5 font-mono text-[11px] leading-tight text-muted-foreground/60";
+  const content = (
+    <>
       {streaming ? (
         <Shimmer as="span" className="block max-w-full truncate align-baseline" duration={2} spread={2}>
           {[label, summary].filter(Boolean).join(" ")}
@@ -792,6 +793,22 @@ export const ExploreToolRow = ({ slug, input, state }: ExploreToolRowProps) => {
         </span>
       )}
       <ToolStatusText state={state} />
-    </div>
+    </>
+  );
+
+  return onOpen ? (
+    <button
+      type="button"
+      title={`Open ${summary || label}`}
+      onClick={onOpen}
+      className={cn(
+        className,
+        "-mx-1 w-[calc(100%+0.5rem)] cursor-pointer rounded-sm px-1 text-left outline-none transition-colors hover:bg-foreground/[0.05] focus-visible:ring-1 focus-visible:ring-ring",
+      )}
+    >
+      {content}
+    </button>
+  ) : (
+    <div className={className}>{content}</div>
   );
 };

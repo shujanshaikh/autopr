@@ -6,20 +6,22 @@ import { Popover, PopoverContent, PopoverTrigger } from "@autopr/ui/components/p
 import { Tooltip, TooltipContent, TooltipTrigger } from "@autopr/ui/components/tooltip";
 import { cn } from "@autopr/ui/lib/utils";
 import type { FunctionReturnType } from "convex/server";
-import { GitBranch, GitPullRequest, Globe, KeyRound, List, Maximize2, Minimize2, Monitor, PanelRight, Plus, Split, Terminal, X } from "lucide-react";
+import { GitBranch, GitPullRequest, Globe, KeyRound, List, Maximize2, Minimize2, Monitor, Network, PanelRight, Plus, Split, Terminal, X } from "lucide-react";
 import type { ReactNode } from "react";
 
 import type { SandboxRuntimeStatus } from "./sandbox-stream-tab";
 import { DiffTotals } from "./thread-diff-panel-states";
 import type { ComposerInsert } from "#/lib/composer-quote";
+import type { ThreadSubAgentLink } from "./thread-sub-agent-activity";
 
-export type ThreadDiffPanelTabKind = "overview" | "diff" | "pull-request" | "desktop" | "browser" | "terminal" | "environment" | "side-thread";
+export type ThreadDiffPanelTabKind = "overview" | "diff" | "pull-request" | "desktop" | "browser" | "terminal" | "environment" | "side-thread" | "sub-agent";
 
 export type ThreadDiffPanelVisibleTab = {
   id: string;
   kind: ThreadDiffPanelTabKind;
   threadId?: string;
   draft?: ComposerInsert;
+  subAgent?: ThreadSubAgentLink;
 };
 
 export const OVERVIEW_TAB: ThreadDiffPanelVisibleTab = { id: "overview", kind: "overview" };
@@ -58,6 +60,14 @@ export const SIDE_THREAD_TAB: ThreadPanelTabDefinition = {
   description: "Explore without adding to this chat",
 };
 
+const SUB_AGENT_TAB: ThreadPanelTabDefinition = {
+  kind: "sub-agent",
+  label: "Sub-agent",
+  menuLabel: "Sub-agent",
+  icon: Network,
+  description: "Follow a sub-agent's work",
+};
+
 const SURFACE_TABS = PANEL_TAB_KINDS.filter((item) => item.kind !== "terminal");
 
 type SideThreads = FunctionReturnType<typeof api.threads.listSideThreads> | undefined;
@@ -67,15 +77,17 @@ function sideThreadLabel(title?: string) {
 }
 
 function tabDefinitionFor(visibleTab: ThreadDiffPanelVisibleTab) {
-  return visibleTab.kind === "side-thread"
-    ? SIDE_THREAD_TAB
-    : PANEL_TAB_KINDS.find((candidate) => candidate.kind === visibleTab.kind);
+  if (visibleTab.kind === "side-thread") return SIDE_THREAD_TAB;
+  if (visibleTab.kind === "sub-agent") return SUB_AGENT_TAB;
+  return PANEL_TAB_KINDS.find((candidate) => candidate.kind === visibleTab.kind);
 }
 
 function tabLabelFor(visibleTab: ThreadDiffPanelVisibleTab, tabDefinition: ThreadPanelTabDefinition, sideThreads: SideThreads) {
-  return visibleTab.kind === "side-thread"
-    ? sideThreadLabel(sideThreads?.find((sideThread) => sideThread.threadId === visibleTab.threadId)?.title)
-    : tabDefinition.label;
+  if (visibleTab.kind === "side-thread") {
+    return sideThreadLabel(sideThreads?.find((sideThread) => sideThread.threadId === visibleTab.threadId)?.title);
+  }
+  if (visibleTab.kind === "sub-agent") return visibleTab.subAgent?.description ?? tabDefinition.label;
+  return tabDefinition.label;
 }
 
 type PanelTabProps = {

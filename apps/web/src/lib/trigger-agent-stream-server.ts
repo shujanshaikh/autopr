@@ -14,9 +14,15 @@ import {
   type TriggerAgentRunLookup,
   TriggerRuns,
 } from "#/lib/trigger-agent-run-server";
-import { agentUIStream } from "#/trigger/streams";
+import { agentUIStream, subAgentUIStream } from "#/trigger/streams";
 
 const REALTIME_REQUEST_TIMEOUT_SECONDS = 55;
+
+export function parseStartIndex(value: string | undefined) {
+  if (value === undefined) return 0;
+  const startIndex = Number.parseInt(value, 10);
+  return Number.isSafeInteger(startIndex) && startIndex >= 0 ? startIndex : null;
+}
 const TRIGGER_RUN_VISIBILITY_GRACE_MS = 30_000;
 
 export function isTriggerRunVisibilityPending(
@@ -55,7 +61,16 @@ const emptyUIMessageStream = () => createUIMessageStreamResponse({ stream: Strea
 
 type StreamThread = { projectId: string; threadId: string; run?: ThreadRun; updatedAt: number };
 
-const unreadableRunResponse = Effect.fnUntraced(function* (thread: StreamThread, runId: string, lookup: TriggerAgentRunLookup) {
+type Reconcile = (threadId: string, runId: string, run: TriggerAgentRun | null) => ReturnType<typeof reconcileThreadWithTriggerRun>;
+
+const readOnly: Reconcile = () => Effect.void;
+
+const unreadableRunResponse = Effect.fnUntraced(function* (
+  thread: StreamThread,
+  runId: string,
+  lookup: TriggerAgentRunLookup,
+  reconcile: Reconcile,
+) {
   if (
     (lookup.status === "found" && !lookup.run.isCompleted)
     || (lookup.status === "not-found" && isTriggerRunVisibilityPending(thread, runId, yield* Clock.currentTimeMillis))
@@ -63,7 +78,7 @@ const unreadableRunResponse = Effect.fnUntraced(function* (thread: StreamThread,
     return emptyUIMessageStream();
   }
 
-  yield* reconcileThreadWithTriggerRun(thread.threadId, runId, lookup.status === "found" ? lookup.run : null);
+  yield* reconcile(thread.threadId, runId, lookup.status === "found" ? lookup.run : null);
   if (lookup.status === "mismatch") {
     return flatErrorResponse(new ApiError({ status: 404, code: "AGENT_RUN_NOT_FOUND", message: "Agent run not found." }));
   }
@@ -75,23 +90,26 @@ export const agentRunStreamResponse = Effect.fn("agentRunStreamResponse")(functi
   runId: string;
   startIndex: number;
   signal: AbortSignal;
+  subAgentToolCallId?: string;
 }) {
   const { thread, runId } = options;
+  const subAgent = options.subAgentToolCallId;
+  const reconcile = subAgent === undefined ? reconcileThreadWithTriggerRun : readOnly;
   const lookup = yield* lookupTriggerAgentRun(runId, thread);
-  if (lookup.status !== "found") return yield* unreadableRunResponse(thread, runId, lookup);
+  if (lookup.status !== "found") return yield* unreadableRunResponse(thread, runId, lookup, reconcile);
 
-  const read = yield* triggerCall(() => agentUIStream.read(runId, {
+  const stream = subAgent === undefined ? agentUIStream : subAgentUIStream(subAgent);
+  const read = yield* triggerCall(() => stream.read(runId, {
     startIndex: options.startIndex,
     timeoutInSeconds: REALTIME_REQUEST_TIMEOUT_SECONDS,
     signal: options.signal,
   })).pipe(Effect.map(Option.some), Effect.catchIf((error) => error.notFound, () => Effect.succeedNone));
-  if (Option.isNone(read)) return yield* triggerNotFound(thread, runId);
+  if (Option.isNone(read)) return yield* triggerNotFound(thread, runId, reconcile);
 
   const chunks = Stream.fromReadableStream({ evaluate: () => read.value, onError: (cause) => TriggerError.fromCause(cause) });
-  const settled = ensureTerminalRunFinishes(chunks, runId, (terminalRun) =>
-    reconcileThreadWithTriggerRun(thread.threadId, runId, terminalRun));
+  const settled = ensureTerminalRunFinishes(chunks, runId, (terminalRun) => reconcile(thread.threadId, runId, terminalRun));
   return createUIMessageStreamResponse({ stream: yield* Stream.toReadableStreamEffect(settled) });
 });
 
-const triggerNotFound = (thread: StreamThread, runId: string) =>
-  Effect.flatMap(lookupTriggerAgentRun(runId, thread), (lookup) => unreadableRunResponse(thread, runId, lookup));
+const triggerNotFound = (thread: StreamThread, runId: string, reconcile: Reconcile) =>
+  Effect.flatMap(lookupTriggerAgentRun(runId, thread), (lookup) => unreadableRunResponse(thread, runId, lookup, reconcile));
