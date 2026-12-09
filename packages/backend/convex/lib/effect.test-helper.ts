@@ -82,7 +82,6 @@ export function fakeSandboxes(options: {
     deleteSnapshot: () => notFaked("deleteSnapshot"),
     streamUrl: () => notFaked("streamUrl"),
     hostPort: () => notFaked("hostPort"),
-    usage: () => notFaked("usage"),
     ...options.overrides,
   }));
   return { layer, connect, start };

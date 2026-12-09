@@ -11,7 +11,6 @@ import {
   removeInternal,
   saveConnectionInternal,
   saveRefreshedInternal,
-  setPreferServer,
   status,
 } from "./boatAccounts";
 import { freshBoatToken } from "./lib/boatAccount";
@@ -93,30 +92,12 @@ describe("Boat token refresh", () => {
     assert.isTrue(Option.isNone(yield* freshBoatToken("owner").pipe(Effect.provide([store.context, fakeBoatOAuth()]))));
   }));
 
-  it.effect("shows whether the server has its own Boat key and whether Boat revoked the user's connection", () => Effect.gen(function* () {
+  it.effect("shows whether the user connected Boat and whether Boat revoked the connection", () => Effect.gen(function* () {
     const statusOf = (store: ReturnType<typeof boatStore>) =>
       Effect.promise(async () => handlerOf(status)({ db: store.db, auth: store.ctx.auth } as never, {}));
-    vi.stubEnv("BOAT_API_KEY", "boat_server");
-    expect(yield* statusOf(boatStore())).toEqual({ connected: false, revoked: false, serverAvailable: true });
-    expect(yield* statusOf(boatStore(null))).toEqual({ connected: false, revoked: true, serverAvailable: true });
-    vi.stubEnv("BOAT_API_KEY", "");
-    expect(yield* statusOf(boatStore({ expiresAt: 1 }))).toMatchObject({ connected: true, serverAvailable: false });
-    vi.unstubAllEnvs();
-  }));
-
-  it.effect("keeps the connection when the user switches new sandboxes back to the server's account", () => Effect.gen(function* () {
-    const store = boatStore({ expiresAt: Date.now() + 3_600_000 });
-    const asOwner = { db: store.db, auth: store.ctx.auth } as never;
-    vi.stubEnv("BOAT_API_KEY", "boat_server");
-    yield* Effect.promise(async () => handlerOf(setPreferServer)(asOwner, { preferServer: true }));
-    expect(yield* Effect.promise(async () => handlerOf(status)(asOwner, {}))).toMatchObject({ connected: true, preferServer: true });
-    const token = yield* freshBoatToken("owner").pipe(Effect.provide([store.context, fakeBoatOAuth()]));
-    expect(Option.getOrThrow(token)).toMatchObject({ accessToken: "boat_old", preferServer: true });
-    expect(store.account()?.tokens).toMatchObject({ refreshToken: "boatrt_old" });
-
-    yield* Effect.promise(async () => handlerOf(setPreferServer)(asOwner, { preferServer: false }));
-    expect(Option.getOrThrow(yield* freshBoatToken("owner").pipe(Effect.provide([store.context, fakeBoatOAuth()])))).toMatchObject({ preferServer: false });
-    vi.unstubAllEnvs();
+    expect(yield* statusOf(boatStore())).toEqual({ connected: false, revoked: false });
+    expect(yield* statusOf(boatStore(null))).toEqual({ connected: false, revoked: true });
+    expect(yield* statusOf(boatStore({ expiresAt: 1 }))).toMatchObject({ connected: true });
   }));
 
   it.effect("repeats a refresh whose answer was lost once, with the same token, and keeps the lease if that fails too", () => Effect.gen(function* () {

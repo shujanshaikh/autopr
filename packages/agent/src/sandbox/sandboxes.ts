@@ -10,7 +10,6 @@ import {
   boatSandbox,
   boatState,
   boatStreamUrl,
-  boatUsage,
   createBoatSandbox,
   forkBoatSandbox,
   isRunning,
@@ -25,7 +24,6 @@ import type {
   SandboxSession,
   SandboxSessionOptions,
   SandboxStatus,
-  SandboxUsage,
   SdkSandboxHandle,
 } from "./handle";
 
@@ -50,7 +48,6 @@ export class Sandboxes extends Context.Service<Sandboxes, {
   session(options: SandboxSessionOptions): Effect.Effect<SandboxSession, SandboxError>;
   streamUrl(sandboxId: string, surface: SandboxStreamSurface): Effect.Effect<string, SandboxError>;
   hostPort(sandboxId: string, port: number): Effect.Effect<string, SandboxError>;
-  usage(sandboxId: string): Effect.Effect<SandboxUsage, SandboxError>;
 }>()("@autopr/agent/sandbox/Sandboxes") {
   static readonly layerNoDeps = Layer.effect(Sandboxes, Effect.gen(function* () {
     const api = yield* BoatApi;
@@ -110,7 +107,7 @@ export class Sandboxes extends Context.Service<Sandboxes, {
       fork: (sandboxId) => withApi(forkBoatSandbox(sandboxId)).pipe(Effect.flatMap(handleOrDestroy), Effect.withSpan("Sandboxes.fork")),
       snapshot: (sandboxId, name) => withApi(saveBoatSnapshot(sandboxId, name)).pipe(Effect.withSpan("Sandboxes.snapshot")),
       deleteSnapshot: (name) =>
-        api.request("DELETE", "/saved-snapshots/{name}", { params: { name }, savedSnapshot: name }).pipe(
+        api.request("DELETE", "/saved-snapshots/{name}", { params: { name } }).pipe(
           Effect.asVoid,
           Effect.catchReason("SandboxError", "SandboxNotFound", () => Effect.void),
           Effect.withSpan("Sandboxes.deleteSnapshot"),
@@ -123,7 +120,6 @@ export class Sandboxes extends Context.Service<Sandboxes, {
       session: (options) => session(options).pipe(Effect.withSpan("Sandboxes.session")),
       streamUrl: (sandboxId, surface) => withApi(boatStreamUrl(sandboxId, surface)).pipe(Effect.withSpan("Sandboxes.streamUrl")),
       hostPort: (sandboxId, port) => withApi(boatHostPort(sandboxId, port)).pipe(Effect.withSpan("Sandboxes.hostPort")),
-      usage: (sandboxId) => withApi(boatUsage(sandboxId)).pipe(Effect.withSpan("Sandboxes.usage")),
     });
   }));
 

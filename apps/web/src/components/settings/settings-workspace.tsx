@@ -10,7 +10,7 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@
 import { Switch } from "@autopr/ui/components/switch";
 import { cn } from "@autopr/ui/lib/utils";
 import { useAuth } from "@workos/authkit-tanstack-react-start/client";
-import { useAction, useMutation, useQuery } from "convex/react";
+import { useAction, useQuery } from "convex/react";
 import {
   ArrowLeft,
   Box,
@@ -18,7 +18,6 @@ import {
   FolderGit2,
   LogOut,
   Pencil,
-  Receipt,
   Search,
   Settings2,
   type LucideIcon,
@@ -41,14 +40,12 @@ import {
   type UserPreferences,
 } from "@autopr/backend/convex/lib/userPreferences";
 
-import { SettingsBilling } from "./settings-billing";
 import { SettingsDrive } from "./settings-drive";
 import { SettingsHarnessKeys } from "./settings-harness-keys";
 import { SettingsProjects } from "./settings-projects";
 import { SandboxAccountSettings } from "./settings-sandboxes";
-import { SettingsStats } from "./settings-stats";
 
-export type SettingsTab = "general" | "models" | "sandboxes" | "drive" | "projects" | "billing";
+export type SettingsTab = "general" | "models" | "sandboxes" | "drive" | "projects";
 
 export const DEFAULT_SETTINGS_TAB: SettingsTab = "general";
 
@@ -82,8 +79,8 @@ const SETTINGS_TABS = [
     id: "sandboxes",
     label: "Sandboxes",
     group: "Agents",
-    description: "Choose which Boat account runs your sandboxes.",
-    keywords: "boat sandbox account api key connect bring your own",
+    description: "Connect the Boat account your sandboxes run on.",
+    keywords: "boat sandbox account connect sign in bring your own",
     icon: Box,
   },
   {
@@ -101,14 +98,6 @@ const SETTINGS_TABS = [
     description: "Your repositories and their sandboxes.",
     keywords: "repositories sandboxes overview",
     icon: FolderGit2,
-  },
-  {
-    id: "billing",
-    label: "Usage & billing",
-    group: "Workspace",
-    description: "Sandbox usage and what it costs.",
-    keywords: "costs spend boat sandbox",
-    icon: Receipt,
   },
 ] as const satisfies readonly SettingsTabDefinition[];
 
@@ -517,16 +506,13 @@ function SettingsPanel({ activeTab }: { activeTab: SettingsTab }) {
   if (activeTab === "projects") return <ProjectSettings />;
   if (activeTab === "models") return <ModelSettings />;
   if (activeTab === "sandboxes") return <SandboxSettings />;
-  if (activeTab === "drive") return <SettingsDrive />;
-  return <BillingSettings />;
+  return <SettingsDrive />;
 }
 
 function ProjectSettings() {
   const projects = useQuery(api.projects.list, {});
-  const sandboxCosts = useQuery(api.sandboxCosts.listForCurrentUser, {});
   return (
     <section aria-label="Projects" className="flex flex-col gap-4">
-      <SettingsStats projects={projects} sandboxCosts={sandboxCosts} />
       <SettingsProjects projects={projects} />
     </section>
   );
@@ -538,7 +524,6 @@ function ModelSettings() {
 
 function SandboxSettings() {
   const boatStatus = useQuery(api.boatAccounts.status, {});
-  const setPreferServer = useMutation(api.boatAccounts.setPreferServer);
   const disconnectBoat = useAction(api.boatAccounts.disconnect);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string>();
@@ -560,17 +545,7 @@ function SandboxSettings() {
       status={boatStatus}
       busy={busy}
       error={error}
-      onPreferServer={(preferServer) => void run(() => setPreferServer({ preferServer }), "Could not switch Boat accounts.")}
       onDisconnect={() => void run(() => disconnectBoat({}), "Could not disconnect Boat.")}
     />
-  );
-}
-
-function BillingSettings() {
-  const sandboxCosts = useQuery(api.sandboxCosts.listForCurrentUser, {});
-  return (
-    <section aria-label="Billing settings">
-      <SettingsBilling sandboxCosts={sandboxCosts} />
-    </section>
   );
 }

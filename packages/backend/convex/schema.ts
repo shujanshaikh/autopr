@@ -24,7 +24,7 @@ import {
 } from "./lib/sandboxStatus";
 import { setupSnapshotValidator } from "./lib/threadMachine";
 import { worktreeStatusValidator } from "./lib/threadWorktree";
-import { userPreferencesPatchFields } from "./lib/userPreferences";
+import { storedUserPreferencesFields } from "./lib/userPreferences";
 
 export default defineSchema({
   projects: defineTable({
@@ -87,31 +87,6 @@ export default defineSchema({
     .index("by_user_role_created", ["userId", "role", "createdAt"])
     .index("by_assistant_message", ["assistantMessageId"]),
 
-  sandboxCosts: defineTable({
-    authorId: v.string(),
-    projectId: v.string(),
-    threadId: v.optional(v.string()),
-    sandboxId: v.string(),
-    sandboxName: v.optional(v.string()),
-    repoFullName: v.optional(v.string()),
-    status: v.union(v.literal("active"), v.literal("pending_finalization"), v.literal("finalized")),
-    latestTotalPrice: v.optional(v.number()),
-    finalTotalPrice: v.optional(v.number()),
-    sandboxCreatedAt: v.number(),
-    deletedAt: v.optional(v.number()),
-    lastSyncedAt: v.optional(v.number()),
-    finalizedAt: v.optional(v.number()),
-    syncError: v.optional(v.string()),
-    finalizationAttempts: v.number(),
-    nextSyncAt: v.optional(v.number()),
-    createdAt: v.number(),
-    updatedAt: v.number(),
-  })
-    .index("by_author", ["authorId"])
-    .index("by_sandbox_id", ["sandboxId"])
-    .index("by_author_status", ["authorId", "status"])
-    .index("by_next_sync", ["nextSyncAt"]),
-
   boatAccounts: defineTable({
     authorId: v.string(),
     tokens: v.optional(v.object({
@@ -135,7 +110,7 @@ export default defineSchema({
   userSettings: defineTable({
     authorId: v.string(),
     favoriteModelKeys: v.optional(v.array(v.string())),
-    ...userPreferencesPatchFields,
+    ...storedUserPreferencesFields,
     createdAt: v.number(),
     updatedAt: v.number(),
   }).index("by_author", ["authorId"]),

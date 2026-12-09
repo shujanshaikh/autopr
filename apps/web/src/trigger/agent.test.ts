@@ -309,7 +309,7 @@ describe("streamAgentTurn", () => {
     const session = yield* Effect.promise(machine);
     scripted.model = scriptedModel({ text: "Done." });
     const services = turnServices(session, earlier, {
-      "boatAccounts:accessTokenFromAgent": { accessToken: "boat_user", expiresAt: Date.now() + 3_600_000, preferServer: false },
+      "boatAccounts:accessTokenFromAgent": { accessToken: "boat_user", expiresAt: Date.now() + 3_600_000 },
     });
 
     yield* streamAgentTurn(payload(), "run-1").pipe(withAgentBoat(options), Effect.provide(services.layer));

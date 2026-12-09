@@ -1,6 +1,6 @@
 import { v, type Infer } from "convex/values";
 
-const sidebarPageValidator = v.union(v.literal("pulls"), v.literal("drive"), v.literal("usage"));
+const sidebarPageValidator = v.union(v.literal("pulls"), v.literal("drive"));
 const enterBehaviorValidator = v.union(v.literal("queue"), v.literal("interrupt"), v.literal("newline"));
 const sendBehaviorValidator = v.union(v.literal("queue"), v.literal("interrupt"));
 
@@ -22,12 +22,17 @@ export const userPreferencesPatchFields = {
   altEnterBehavior: v.optional(sendBehaviorValidator),
 };
 
+export const storedUserPreferencesFields = {
+  ...userPreferencesPatchFields,
+  sidebarPages: v.optional(v.array(v.union(sidebarPageValidator, v.literal("usage")))),
+};
+
 export type UserPreferences = Infer<typeof userPreferencesValidator>;
 export type SidebarPage = Infer<typeof sidebarPageValidator>;
 export type EnterBehavior = Infer<typeof enterBehaviorValidator>;
 export type SendBehavior = Infer<typeof sendBehaviorValidator>;
 
-export const SIDEBAR_PAGES: readonly SidebarPage[] = ["pulls", "drive", "usage"];
+export const SIDEBAR_PAGES: readonly SidebarPage[] = ["pulls", "drive"];
 
 export const DEFAULT_USER_PREFERENCES: UserPreferences = {
   sidebarPages: ["pulls"],
@@ -38,9 +43,11 @@ export const DEFAULT_USER_PREFERENCES: UserPreferences = {
   altEnterBehavior: "queue",
 };
 
-export function userPreferencesFrom(row: Partial<UserPreferences> | null | undefined): UserPreferences {
+type StoredUserPreferences = Partial<Omit<UserPreferences, "sidebarPages">> & { sidebarPages?: readonly string[] };
+
+export function userPreferencesFrom(row: StoredUserPreferences | null | undefined): UserPreferences {
   return {
-    sidebarPages: row?.sidebarPages ?? DEFAULT_USER_PREFERENCES.sidebarPages,
+    sidebarPages: row?.sidebarPages ? orderedSidebarPages(row.sidebarPages) : DEFAULT_USER_PREFERENCES.sidebarPages,
     sidebarPagesAtTop: row?.sidebarPagesAtTop ?? DEFAULT_USER_PREFERENCES.sidebarPagesAtTop,
     scrollMessagesToTop: row?.scrollMessagesToTop ?? DEFAULT_USER_PREFERENCES.scrollMessagesToTop,
     enterBehavior: row?.enterBehavior ?? DEFAULT_USER_PREFERENCES.enterBehavior,
@@ -49,6 +56,6 @@ export function userPreferencesFrom(row: Partial<UserPreferences> | null | undef
   };
 }
 
-export function orderedSidebarPages(pages: readonly SidebarPage[]) {
+export function orderedSidebarPages(pages: readonly string[]) {
   return SIDEBAR_PAGES.filter((page) => pages.includes(page));
 }

@@ -1,13 +1,10 @@
 import { afterEach, assert, describe, expect, it } from "@effect/vitest";
-import { ConfigProvider, Effect, Layer, Option } from "effect";
+import { Effect, Option } from "effect";
 import { vi } from "vite-plus/test";
 
 import { BoatApi } from "./boat";
 import { liveBoatApiKey, withBoatCredentials, type BoatAccessToken } from "./boat-credentials";
 import { SandboxError, SandboxProviderFailure } from "./errors";
-
-const config = (env: Record<string, string>) => ConfigProvider.layer(ConfigProvider.fromUnknown(env));
-const boatApi = (env: Record<string, string>) => BoatApi.layer.pipe(Layer.provideMerge(config(env)));
 
 type Responder = (path: string, key: string) => Response;
 
@@ -29,96 +26,39 @@ const neverConnected = Effect.succeed(Option.none<BoatAccessToken>());
 const read = (sandboxId: string) => BoatApi.use((api) => api.request("GET", "/sandboxes/{sandboxId}", { sandboxId }));
 const create = BoatApi.use((api) => api.request("POST", "/sandboxes", { body: {} }));
 
-describe("Boat account choice", () => {
+describe("Boat account", () => {
   afterEach(() => {
     vi.unstubAllGlobals();
   });
 
-  it.live("runs on the Boat key this server is set up with for users who did not bring their own", () => Effect.gen(function* () {
-    const calls = stubBoat(() => Response.json({ sandbox: { id: "bx_1" } }));
-    yield* create.pipe(withBoatCredentials(neverConnected));
-    yield* create;
-    assert.deepStrictEqual(calls, ["POST /sandboxes boat_server", "POST /sandboxes boat_server"]);
-  }).pipe(Effect.provide(boatApi({ BOAT_API_KEY: "boat_server" }))));
-
-  it.live("creates sandboxes on the user's own Boat account once they connect it", () => Effect.gen(function* () {
-    const calls = stubBoat(() => Response.json({ sandbox: { id: "bx_1" } }));
-    yield* create.pipe(withBoatCredentials(connected("boat_user")));
-    assert.deepStrictEqual(calls, ["POST /sandboxes boat_user"]);
-  }).pipe(Effect.provide(boatApi({ BOAT_API_KEY: "boat_server" }))));
-
-  it.live("starts new sandboxes on the server's account after the user switches back, and still reaches the ones on their own", () => Effect.gen(function* () {
-    const calls = stubBoat((path, key) =>
-      path.startsWith("/sandboxes/mine-1") && key === "boat_user" ? found("mine-1") : Response.json({ sandbox: { id: "bx_2" } }));
+  it.live("runs every Boat call on the user's own Boat account", () => Effect.gen(function* () {
+    const calls = stubBoat((path) => path === "/sandboxes" ? Response.json({ sandbox: { id: "bx_1" } }) : found("bx_1"));
     yield* Effect.gen(function* () {
       yield* create;
-      yield* read("mine-1");
-    }).pipe(withBoatCredentials(Effect.succeed(Option.some({ accessToken: "boat_user", expiresAt: Date.now() + 3_600_000, preferServer: true }))));
-    assert.deepStrictEqual(calls, ["POST /sandboxes boat_server", "GET /sandboxes/mine-1 boat_user", "GET /sandboxes/mine-1 boat_user"]);
-  }).pipe(Effect.provide(boatApi({ BOAT_API_KEY: "boat_server" }))));
+      yield* read("bx_1");
+      yield* BoatApi.use((api) => api.destroy("bx_1"));
+    }).pipe(withBoatCredentials(connected("boat_user")));
+    assert.deepStrictEqual(calls, ["POST /sandboxes boat_user", "GET /sandboxes/bx_1 boat_user", "DELETE /sandboxes/bx_1 boat_user"]);
+  }).pipe(Effect.provide(BoatApi.layer)));
 
-  it.live("deletes and boots from a saved snapshot on whichever account holds it", () => Effect.gen(function* () {
-    const calls = stubBoat((path, key) => {
-      if (path === "/saved-snapshots/setup-1" && key === "boat_user") return Response.json({ snapshot: { name: "setup-1" } });
-      if (path === "/sandboxes") return Response.json({ sandbox: { id: "bx_3" } });
-      return Response.json({ error: "not_found" }, { status: 404 });
-    });
-    yield* Effect.gen(function* () {
-      yield* BoatApi.use((api) => api.request("POST", "/sandboxes", { savedSnapshot: "setup-1", body: { from: "setup-1" } }));
-      yield* BoatApi.use((api) =>
-        api.request("DELETE", "/saved-snapshots/{name}", { params: { name: "setup-1" }, savedSnapshot: "setup-1" }));
-    }).pipe(withBoatCredentials(Effect.succeed(Option.some({ accessToken: "boat_user", expiresAt: Date.now() + 3_600_000, preferServer: true }))));
-    assert.deepStrictEqual(calls, [
-      "GET /saved-snapshots/setup-1 boat_server",
-      "GET /saved-snapshots/setup-1 boat_user",
-      "POST /sandboxes boat_user",
-      "DELETE /saved-snapshots/setup-1 boat_user",
-    ]);
-  }).pipe(Effect.provide(boatApi({ BOAT_API_KEY: "boat_server" }))));
-
-  it.live("asks the user to connect Boat when this server has no Boat key", () => Effect.gen(function* () {
+  it.live("asks the user to connect Boat when they have not, without calling Boat", () => Effect.gen(function* () {
     const calls = stubBoat();
-    const error = yield* Effect.flip(create.pipe(withBoatCredentials(neverConnected)));
-    assert.strictEqual(error.message, "Connect your Boat account in Settings to use Boat sandboxes.");
+    const never = yield* Effect.flip(create.pipe(withBoatCredentials(neverConnected)));
+    const anonymous = yield* Effect.flip(create);
+    assert.strictEqual(never.message, "Connect your Boat account in Settings to use Boat sandboxes.");
+    assert.strictEqual(anonymous.reason._tag, "SandboxRefused");
     assert.deepStrictEqual(calls, []);
-  }).pipe(Effect.provide(boatApi({}))));
+  }).pipe(Effect.provide(BoatApi.layer)));
 
-  it.live("keeps reaching sandboxes the server key made before the user connected, and never reads a failed lookup as deleted", () => Effect.gen(function* () {
-    let serverDown = false;
-    const calls = stubBoat((path, key) => {
-      if (key === "boat_server" && serverDown) return Response.json({ error: "internal" }, { status: 400 });
-      if (path.startsWith("/sandboxes/old-1") && key === "boat_server") return found("old-1");
-      if (path.startsWith("/sandboxes/new-1") && key === "boat_user") return found("new-1");
-      return Response.json({ error: "sandbox_not_found" }, { status: 404 });
-    });
-    const user = connected("boat_user");
-    yield* Effect.gen(function* () {
-      yield* read("old-1");
-      yield* BoatApi.use((api) => api.request("POST", "/sandboxes/{sandboxId}/stop", { sandboxId: "old-1" }));
-      yield* BoatApi.use((api) => api.destroy("old-1"));
-      yield* read("new-1");
-      const gone = yield* Effect.flip(read("gone-1"));
-      assert.strictEqual(gone.reason._tag, "SandboxNotFound");
-    }).pipe(withBoatCredentials(user));
-    serverDown = true;
+  it.live("reports a missing sandbox as not found and a failed lookup as a provider failure", () => Effect.gen(function* () {
+    stubBoat((path) => path.startsWith("/sandboxes/gone-1")
+      ? Response.json({ error: "sandbox_not_found" }, { status: 404 })
+      : Response.json({ error: "internal" }, { status: 400 }));
+    const gone = yield* Effect.flip(read("gone-1").pipe(withBoatCredentials(connected("boat_user"))));
     const unsure = yield* Effect.flip(read("flaky-1").pipe(withBoatCredentials(connected("boat_user"))));
+    assert.strictEqual(gone.reason._tag, "SandboxNotFound");
     assert.notStrictEqual(unsure.reason._tag, "SandboxNotFound");
-
-    assert.deepStrictEqual(calls, [
-      "GET /sandboxes/old-1 boat_user",
-      "GET /sandboxes/old-1 boat_server",
-      "GET /sandboxes/old-1 boat_server",
-      "POST /sandboxes/old-1/stop boat_server",
-      "DELETE /sandboxes/old-1 boat_server",
-      "GET /sandboxes/new-1 boat_user",
-      "GET /sandboxes/new-1 boat_user",
-      "GET /sandboxes/gone-1 boat_user",
-      "GET /sandboxes/gone-1 boat_server",
-      "GET /sandboxes/gone-1 boat_user",
-      "GET /sandboxes/flaky-1 boat_user",
-      "GET /sandboxes/flaky-1 boat_server",
-    ]);
-  }).pipe(Effect.provide(boatApi({ BOAT_API_KEY: "boat_server" }))));
+  }).pipe(Effect.provide(BoatApi.layer)));
 
   it.live("picks up a token another worker rotated before the next Boat call near expiry", () => Effect.gen(function* () {
     const calls = stubBoat(() => Response.json({ sandbox: { id: "bx_1" } }));
@@ -134,7 +74,7 @@ describe("Boat account choice", () => {
     expect(calls[0]).toBe("POST /sandboxes boat_old");
     expect(calls[1]).toBe("GET /sandboxes/bx_1 boat_rotated");
     expect(calls.at(-1)).toBe("POST /sandboxes boat_rotated_again");
-  }).pipe(Effect.provide(boatApi({}))));
+  }).pipe(Effect.provide(BoatApi.layer)));
 
   it("asks the token store only near expiry, shares one request, and keeps the token when the store fails", async () => {
     let now = 0;
