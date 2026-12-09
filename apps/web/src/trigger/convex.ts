@@ -57,6 +57,6 @@ const latestGrants = new Map<string, AgentGrant>();
 
 export const withAgentBoat = (grant: AgentGrant) => {
   latestGrants.set(grant.threadId, grant);
-  return actingWithBoat(AgentConvex.use((convex) => Effect.suspend(() =>
+  return actingWithBoat("agent", AgentConvex.use((convex) => Effect.suspend(() =>
     convex.action(api.boatAccounts.accessTokenFromAgent, latestGrants.get(grant.threadId) ?? grant))));
 };

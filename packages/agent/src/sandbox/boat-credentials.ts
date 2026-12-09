@@ -28,16 +28,19 @@ export interface BoatApiKey {
 export function liveBoatApiKey(source: BoatTokenSource, initial: BoatAccessToken, now = Date.now): BoatApiKey {
   let token = initial;
   let pending: Promise<void> | undefined;
+  const refresh = source.pipe(
+    Effect.tap((next) => Effect.sync(() => {
+      if (Option.isSome(next)) token = next.value;
+    })),
+    Effect.catchCause((cause) => Effect.logWarning("Could not refresh the user's Boat token; using the current one", cause)),
+    Effect.asVoid,
+    Effect.withSpan("BoatCredentials.refresh"),
+  );
   return {
     current: () => token.accessToken,
     ensureFresh: () => {
       if (token.expiresAt - now() >= CONSULT_WINDOW_MS) return Promise.resolve();
-      pending ??= Effect.runPromise(source).then(
-        (next) => {
-          if (Option.isSome(next)) token = next.value;
-        },
-        () => undefined,
-      ).finally(() => {
+      pending ??= Effect.runPromise(refresh).finally(() => {
         pending = undefined;
       });
       return pending;

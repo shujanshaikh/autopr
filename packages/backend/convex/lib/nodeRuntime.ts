@@ -7,6 +7,7 @@ import { FetchHttpClient } from "effect/http";
 import { type ActionRunner, makeActionRunner } from "./action";
 import { asBoatOwner } from "./boatCredentials";
 import { BoatOAuth } from "./boatOAuth";
+import { currentIdentity } from "./functions";
 import { R2Storage } from "./r2";
 import { RecordingUploads } from "./recordingUploads";
 import { SandboxCostSync } from "./sandboxCostSync";
@@ -41,7 +42,4 @@ const runtime = ManagedRuntime.make(NodeActionLayer);
 const runAction = makeActionRunner(runtime);
 
 export const runNodeAction: ActionRunner<NodeActionServices> = (ctx, program) =>
-  runAction(ctx, Effect.flatMap(
-    Effect.promise(() => ctx.auth.getUserIdentity()),
-    (identity) => program.pipe(asBoatOwner(identity?.subject)),
-  ));
+  runAction(ctx, Effect.flatMap(currentIdentity, (identity) => program.pipe(asBoatOwner(identity?.subject))));

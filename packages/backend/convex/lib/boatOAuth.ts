@@ -78,6 +78,22 @@ export class BoatOAuth extends Context.Service<BoatOAuth, {
         Effect.catchTag("HttpClientError", (cause) => Effect.fail(failure(`Could not reach Boat: ${cause.message}`, cause))),
       );
 
+    const rejectedToken = (response: HttpClientResponse.HttpClientResponse) => response.json.pipe(
+      Effect.option,
+      Effect.map(Option.flatMap(decodeError)),
+      Effect.map(Option.getOrUndefined),
+      Effect.flatMap((error) => {
+        const code = error?.error;
+        const description = error?.error_description;
+        return Effect.annotateCurrentSpan({ "http.status": response.status, "oauth.error": code ?? "none" }).pipe(
+          Effect.andThen(Effect.fail(new BoatOAuthError({
+            message: description ?? `Boat rejected the token request (${code ?? response.status}).`,
+            revoked: code === "invalid_grant",
+          }))),
+        );
+      }),
+    );
+
     const tokenRequest = Effect.fnUntraced(function* (grant: Record<string, string>) {
       const id = yield* requireClientId;
       const body = {
@@ -98,23 +114,12 @@ export class BoatOAuth extends Context.Service<BoatOAuth, {
               })),
               Effect.mapError((cause) => failure("Boat returned an unexpected token response.", cause)),
             )
-          : response.json.pipe(
-              Effect.option,
-              Effect.flatMap((json) => {
-                const error = Option.flatMap(json, decodeError);
-                const code = Option.match(error, { onNone: () => undefined, onSome: (value) => value.error });
-                const description = Option.match(error, { onNone: () => undefined, onSome: (value) => value.error_description });
-                return Effect.fail(new BoatOAuthError({
-                  message: description ?? `Boat rejected the token request (${code ?? response.status}).`,
-                  revoked: code === "invalid_grant",
-                }));
-              }),
-            ),
+          : rejectedToken(response),
       );
     });
 
     return BoatOAuth.of({
-      authorizationUrl: Effect.fnUntraced(function* ({ redirectUri, state, codeChallenge }) {
+      authorizationUrl: Effect.fn("BoatOAuth.authorizationUrl")(function* ({ redirectUri, state, codeChallenge }) {
         const url = new URL(`${BOAT_ORIGIN}/api/boat/oauth2/authorize`);
         url.search = new URLSearchParams({
           response_type: "code",
@@ -128,14 +133,17 @@ export class BoatOAuth extends Context.Service<BoatOAuth, {
         return url.toString();
       }),
       exchangeCode: ({ code, codeVerifier, redirectUri }) =>
-        tokenRequest({ grant_type: "authorization_code", code, code_verifier: codeVerifier, redirect_uri: redirectUri }),
-      refresh: (refreshToken) => tokenRequest({ grant_type: "refresh_token", refresh_token: refreshToken }),
+        tokenRequest({ grant_type: "authorization_code", code, code_verifier: codeVerifier, redirect_uri: redirectUri }).pipe(
+          Effect.withSpan("BoatOAuth.exchangeCode"),
+        ),
+      refresh: (refreshToken) =>
+        tokenRequest({ grant_type: "refresh_token", refresh_token: refreshToken }).pipe(Effect.withSpan("BoatOAuth.refresh")),
       revoke: (refreshToken) => send(
         HttpClientRequest.post(`${BOAT_ORIGIN}/api/boat/oauth2/revoke`).pipe(HttpClientRequest.bodyUrlParams({ token: refreshToken })),
         (response) => response.status >= 200 && response.status < 300
           ? Effect.void
           : Effect.fail(failure(`Boat could not revoke the connection (${response.status}).`)),
-      ),
+      ).pipe(Effect.withSpan("BoatOAuth.revoke")),
       profile: (accessToken) => send(
         HttpClientRequest.get(`${BOAT_ORIGIN}/api/v1/me`).pipe(HttpClientRequest.bearerToken(accessToken)),
         (response) => response.status >= 200 && response.status < 300
@@ -144,7 +152,7 @@ export class BoatOAuth extends Context.Service<BoatOAuth, {
               Effect.mapError((cause) => failure("Boat returned an unexpected profile.", cause)),
             )
           : Effect.fail(failure(`Boat could not load the account profile (${response.status}).`)),
-      ),
+      ).pipe(Effect.withSpan("BoatOAuth.profile")),
     });
   }));
 }

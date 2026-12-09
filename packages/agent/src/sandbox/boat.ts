@@ -111,10 +111,24 @@ function refreshingBoat(base: BoatProvider, ensureFresh: () => Promise<void>): B
   };
 }
 
-interface OwnerAccount {
+type BoatAccountName = "owner" | "server";
+
+interface BoatAccount {
+  readonly name: BoatAccountName;
   readonly client: BoatProvider;
+}
+
+interface OwnerAccount {
+  readonly own: BoatAccount;
   readonly preferServer: boolean;
-  readonly accounts: Map<string, BoatProvider>;
+  readonly holders: Map<string, BoatAccount>;
+}
+
+interface HolderProbe {
+  readonly key: string;
+  readonly path: string;
+  readonly params: Record<string, string>;
+  readonly sandboxId?: string;
 }
 
 const notConnected = new SandboxError({
@@ -128,56 +142,63 @@ const serverKey = Config.option(Config.String("BOAT_API_KEY")).pipe(Effect.orDie
 const ownerClient = (key: BoatApiKey) =>
   attachableBoat(refreshingBoat(boat({ snapshots: true, get apiKey() { return key.current(); } }), key.ensureFresh));
 
+const holds = (account: BoatAccount, probe: HolderProbe) =>
+  sdkCall(probe.sandboxId, () => account.client.api.request("GET", probe.path, { params: probe.params }).then(
+    () => true,
+    (error: unknown) => {
+      if (isNotFound(error)) return false;
+      throw error;
+    },
+  ));
+
+const findHolder = Effect.fn("BoatApi.findHolder")(function* (
+  owner: OwnerAccount,
+  [first, second]: readonly [BoatAccount, BoatAccount],
+  probe: HolderProbe,
+) {
+  const holder = (yield* holds(first, probe)) ? first : (yield* holds(second, probe)) ? second : undefined;
+  yield* Effect.annotateCurrentSpan({ "boat.lookup": probe.key, "boat.holder": holder?.name ?? "none" });
+  if (!holder) {
+    yield* Effect.logDebug("Neither Boat account holds this resource; using the first").pipe(Effect.annotateLogs({ lookup: probe.key }));
+    return first;
+  }
+  owner.holders.set(probe.key, holder);
+  return holder;
+});
+
 export class BoatApi extends Context.Service<BoatApi, {
   request(method: BoatMethod, path: string, options?: BoatRequest): Effect.Effect<unknown, SandboxError>;
   connect(sandboxId: string): Effect.Effect<SdkSandboxHandle, SandboxError>;
   destroy(sandboxId: string): Effect.Effect<void, SandboxError>;
 }>()("@autopr/agent/sandbox/BoatApi") {
   static readonly layer = Layer.sync(BoatApi, () => {
-    const servers = new Map<string, BoatProvider>();
+    const servers = new Map<string, BoatAccount>();
     const owners = new WeakMap<BoatTokenSource, Option.Option<OwnerAccount>>();
 
     const server = (apiKey: string) => {
-      let client = servers.get(apiKey);
-      if (!client) servers.set(apiKey, client = attachableBoat(boat({ snapshots: true, apiKey })));
-      return client;
+      let account = servers.get(apiKey);
+      if (!account) servers.set(apiKey, account = { name: "server", client: attachableBoat(boat({ snapshots: true, apiKey })) });
+      return account;
     };
 
     const owner = Effect.fnUntraced(function* (source: BoatTokenSource) {
       const known = owners.get(source);
       if (known) return known;
       const account = Option.map(yield* source, (token): OwnerAccount => ({
-        client: ownerClient(liveBoatApiKey(source, token)),
+        own: { name: "owner", client: ownerClient(liveBoatApiKey(source, token)) },
         preferServer: token.preferServer === true,
-        accounts: new Map(),
+        holders: new Map(),
       }));
       owners.set(source, account);
       return account;
     });
 
-    const holder = (
-      account: OwnerAccount,
-      [first, second]: readonly [BoatProvider, BoatProvider],
-      probe: { readonly key: string; readonly path: string; readonly params: Record<string, string>; readonly sandboxId?: string },
-    ) => {
-      const known = account.accounts.get(probe.key);
-      if (known) return Effect.succeed(known);
-      const has = (client: BoatProvider) =>
-        sdkCall(probe.sandboxId, () => client.api.request("GET", probe.path, { params: probe.params }).then(
-          () => true,
-          (error: unknown) => {
-            if (isNotFound(error)) return false;
-            throw error;
-          },
-        ));
-      return Effect.gen(function* () {
-        const found = (yield* has(first)) ? first : (yield* has(second)) ? second : undefined;
-        if (found) account.accounts.set(probe.key, found);
-        return found ?? first;
-      });
+    const lookup = (owner: OwnerAccount, order: readonly [BoatAccount, BoatAccount], probe: HolderProbe) => {
+      const known = owner.holders.get(probe.key);
+      return known ? Effect.succeed(known) : findHolder(owner, order, probe);
     };
 
-    const clientFor = Effect.fnUntraced(function* ({ sandboxId, savedSnapshot }: Pick<BoatRequest, "sandboxId" | "savedSnapshot">) {
+    const pick = Effect.fnUntraced(function* ({ sandboxId, savedSnapshot }: Pick<BoatRequest, "sandboxId" | "savedSnapshot">) {
       const source = yield* BoatCredentials;
       const account = Option.isSome(source) ? yield* owner(source.value) : Option.none<OwnerAccount>();
       const key = yield* serverKey;
@@ -185,11 +206,12 @@ export class BoatApi extends Context.Service<BoatApi, {
         if (Option.isNone(key)) return yield* notConnected;
         return server(key.value);
       }
-      if (Option.isNone(key)) return account.value.client;
-      const own = account.value.client;
-      const preferred = account.value.preferServer ? [server(key.value), own] as const : [own, server(key.value)] as const;
+      const { own, preferServer } = account.value;
+      if (Option.isNone(key)) return own;
+      const shared = server(key.value);
+      const preferred = preferServer ? [shared, own] as const : [own, shared] as const;
       if (sandboxId !== undefined) {
-        return yield* holder(account.value, [own, server(key.value)], {
+        return yield* lookup(account.value, [own, shared], {
           key: `sandbox:${sandboxId}`,
           path: "/sandboxes/{sandboxId}",
           params: { sandboxId },
@@ -197,7 +219,7 @@ export class BoatApi extends Context.Service<BoatApi, {
         });
       }
       if (savedSnapshot !== undefined) {
-        return yield* holder(account.value, preferred, {
+        return yield* lookup(account.value, preferred, {
           key: `snapshot:${savedSnapshot}`,
           path: "/saved-snapshots/{name}",
           params: { name: savedSnapshot },
@@ -205,6 +227,9 @@ export class BoatApi extends Context.Service<BoatApi, {
       }
       return preferred[0];
     });
+
+    const clientFor = (target: Pick<BoatRequest, "sandboxId" | "savedSnapshot">) =>
+      pick(target).pipe(Effect.tap((account) => Effect.annotateCurrentSpan("boat.account", account.name)), Effect.map((account) => account.client));
 
     return BoatApi.of({
       request: (method, path, options = {}) =>

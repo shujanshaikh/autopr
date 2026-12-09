@@ -75,7 +75,11 @@ export const finishBoatConnect = Effect.fn("finishBoatConnect")(function* (reque
     });
   }
   const done = redirect(`${url.origin}${SETTINGS_PATH}`, cookie(url, "", 0));
-  if (url.searchParams.has("error")) return done;
+  const declined = url.searchParams.get("error");
+  if (declined !== null) {
+    yield* Effect.logInfo("Boat sign-in ended without a connection").pipe(Effect.annotateLogs({ error: declined }));
+    return done;
+  }
   const code = url.searchParams.get("code");
   if (!code) {
     return yield* new ApiError({ status: 400, code: "BOAT_CONNECT_FAILED", message: "Boat did not return an authorization code." });

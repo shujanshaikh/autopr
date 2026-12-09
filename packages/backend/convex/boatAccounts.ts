@@ -1,15 +1,14 @@
-import { ConvexError, v } from "convex/values";
-import { Effect, Option } from "effect";
+import { v } from "convex/values";
+import { Clock, Effect, Option } from "effect";
 
 import { internal } from "./_generated/api";
-import type { Doc } from "./_generated/dataModel";
-import { action, internalMutation, internalQuery, mutation, query, type QueryCtx } from "./_generated/server";
-import { currentUserId, runMutation, runQuery } from "./lib/action";
+import { action, internalMutation, internalQuery, mutation, query } from "./_generated/server";
+import { runMutation, runQuery } from "./lib/action";
 import { hashAgentPersistenceToken, requireAgentPersistenceGrant, sha256Hex } from "./lib/agentPersistence";
-import { requireUserId } from "./lib/auth";
 import { BOAT_REFRESH_LEASE_MS, BOAT_REFRESH_MARGIN_MS, type BoatAccessToken, freshBoatToken } from "./lib/boatAccount";
 import { BOAT_REQUIRED_SCOPES, BoatOAuth } from "./lib/boatOAuth";
 import { ClientError, reportAs } from "./lib/errors";
+import { currentUserId, dbRead, dbWrite, runMutationHandler, runQueryHandler } from "./lib/functions";
 import { runDefaultAction } from "./lib/runtime";
 
 const tokensValidator = v.object({
@@ -21,8 +20,15 @@ const tokensValidator = v.object({
 
 const accessTokenValidator = v.union(v.null(), v.object({ accessToken: v.string(), expiresAt: v.number(), preferServer: v.boolean() }));
 
-const findAccount = (ctx: Pick<QueryCtx, "db">, authorId: string) =>
-  ctx.db.query("boatAccounts").withIndex("by_author", (q) => q.eq("authorId", authorId)).unique();
+const findAccount = (authorId: string) =>
+  dbRead((db) => db.query("boatAccounts").withIndex("by_author", (q) => q.eq("authorId", authorId)).unique());
+
+const findWithRefreshToken = Effect.fnUntraced(function* (authorId: string, refreshToken: string) {
+  const account = yield* findAccount(authorId);
+  return account?.tokens?.refreshToken === refreshToken ? account : null;
+});
+
+const serverAvailable = Effect.sync(() => Boolean(process.env.BOAT_API_KEY));
 
 const reportBoat = reportAs("BOAT_CONNECTION_FAILED");
 
@@ -40,32 +46,97 @@ export const status = query({
       connectedAt: v.number(),
     }),
   ),
-  handler: async (ctx) => {
-    const account = await findAccount(ctx, await requireUserId(ctx));
-    const serverAvailable = Boolean(process.env.BOAT_API_KEY);
-    if (!account?.tokens) return { connected: false as const, revoked: Boolean(account), serverAvailable };
+  handler: (ctx) => runQueryHandler(ctx, Effect.gen(function* () {
+    const account = yield* findAccount(yield* currentUserId);
+    const server = yield* serverAvailable;
+    if (!account?.tokens) return { connected: false as const, revoked: Boolean(account), serverAvailable: server };
     return {
       connected: true as const,
-      serverAvailable,
-      preferServer: serverAvailable && account.preferServer === true,
+      serverAvailable: server,
+      preferServer: server && account.preferServer === true,
       login: account.login,
       email: account.email,
       scope: account.tokens.scope,
       connectedAt: account.connectedAt,
     };
-  },
+  })),
 });
 
 export const setPreferServer = mutation({
   args: { preferServer: v.boolean() },
   returns: v.null(),
-  handler: async (ctx, { preferServer }) => {
-    const account = await findAccount(ctx, await requireUserId(ctx));
-    if (!account?.tokens) throw new ConvexError({ code: "BOAT_NOT_CONNECTED", message: "Connect your Boat account first." });
-    await ctx.db.patch(account._id, { preferServer: preferServer || undefined, updatedAt: Date.now() });
+  handler: (ctx, { preferServer }) => runMutationHandler(ctx, Effect.gen(function* () {
+    const account = yield* findAccount(yield* currentUserId);
+    if (!account?.tokens) return yield* new ClientError({ code: "BOAT_NOT_CONNECTED", message: "Connect your Boat account first." });
+    const updatedAt = yield* Clock.currentTimeMillis;
+    yield* dbWrite((db) => db.patch(account._id, { preferServer: preferServer || undefined, updatedAt }));
     return null;
-  },
+  })),
 });
+
+const revokeQuietly = (refreshToken: string) =>
+  BoatOAuth.use((oauth) => oauth.revoke(refreshToken)).pipe(
+    Effect.catch((error) => Effect.logWarning("Could not revoke the Boat connection", error)),
+  );
+
+const missingScopes = (scope: string) => {
+  const granted = new Set(scope.split(" "));
+  return BOAT_REQUIRED_SCOPES.filter((required) => !granted.has(required));
+};
+
+const connectAccount = Effect.fn("BoatAccounts.connect")(function* (
+  authorId: string,
+  args: { code: string; codeVerifier: string; redirectUri: string },
+) {
+  const codeHash = yield* sha256Hex(new TextEncoder().encode(args.code));
+  if (!(yield* runMutation(internal.boatAccounts.claimConnectCodeInternal, { codeHash }))) {
+    yield* Effect.logInfo("Ignored a Boat sign-in callback that was already used");
+    return yield* new ClientError({ code: "BOAT_CONNECT_USED", message: "This Boat sign-in was already used. Check Settings to see whether Boat is connected." });
+  }
+  const oauth = yield* BoatOAuth;
+  const tokens = yield* oauth.exchangeCode(args);
+  const missing = missingScopes(tokens.scope);
+  if (missing.length > 0) {
+    yield* Effect.logWarning("Boat granted fewer permissions than Autopr needs").pipe(Effect.annotateLogs({ missing: missing.join(" ") }));
+    yield* revokeQuietly(tokens.refreshToken);
+    return yield* new ClientError({
+      code: "BOAT_SCOPES_MISSING",
+      message: `Autopr needs every Boat permission it asks for. Connect again and allow: ${missing.join(", ")}.`,
+    });
+  }
+  const profile = yield* oauth.profile(tokens.accessToken).pipe(
+    Effect.tapError((error) => Effect.logWarning("Could not load the Boat profile", error)),
+    Effect.option,
+  );
+  const replaced = yield* runMutation(internal.boatAccounts.saveConnectionInternal, {
+    authorId,
+    tokens,
+    ...Option.getOrElse(profile, () => ({})),
+  });
+  if (replaced) yield* revokeQuietly(replaced);
+  yield* Effect.logInfo("Connected a Boat account").pipe(Effect.annotateLogs({ replaced: Boolean(replaced) }));
+  return null;
+}, (effect, authorId) => Effect.annotateLogs(effect, { authorId }));
+
+const disconnectAccount = Effect.fn("BoatAccounts.disconnect")(function* (authorId: string) {
+  const removed = yield* runMutation(internal.boatAccounts.removeInternal, { authorId });
+  if (removed) yield* revokeQuietly(removed);
+  yield* Effect.logInfo("Disconnected a Boat account").pipe(Effect.annotateLogs({ hadTokens: Boolean(removed) }));
+  return null;
+}, (effect, authorId) => Effect.annotateLogs(effect, { authorId }));
+
+const agentAccessToken = Effect.fn("BoatAccounts.accessTokenFromAgent")(function* (args: {
+  threadId: string;
+  persistenceToken: string;
+  assistantMessageId: string;
+}) {
+  const authorId = yield* runQuery(internal.boatAccounts.agentAuthorInternal, {
+    threadId: args.threadId,
+    assistantMessageId: args.assistantMessageId,
+    tokenHash: yield* hashAgentPersistenceToken(args.persistenceToken),
+  });
+  return Option.getOrNull(yield* freshBoatToken(authorId));
+}, (effect, args) => Effect.annotateLogs(effect, { threadId: args.threadId }));
 
 export const authorizationUrl = action({
   args: { redirectUri: v.string(), state: v.string(), codeChallenge: v.string() },
@@ -79,61 +150,26 @@ export const authorizationUrl = action({
 export const connect = action({
   args: { code: v.string(), codeVerifier: v.string(), redirectUri: v.string() },
   returns: v.null(),
-  handler: (ctx, args): Promise<null> => runDefaultAction(ctx, Effect.gen(function* () {
-    const authorId = yield* currentUserId;
-    const codeHash = yield* Effect.promise(() => sha256Hex(new TextEncoder().encode(args.code)));
-    if (!(yield* runMutation(internal.boatAccounts.claimConnectCodeInternal, { codeHash }))) {
-      return yield* new ClientError({ code: "BOAT_CONNECT_USED", message: "This Boat sign-in was already used. Check Settings to see whether Boat is connected." });
-    }
-    const oauth = yield* BoatOAuth;
-    const tokens = yield* oauth.exchangeCode(args);
-    const granted = new Set(tokens.scope.split(" "));
-    const missing = BOAT_REQUIRED_SCOPES.filter((scope) => !granted.has(scope));
-    if (missing.length > 0) {
-      yield* revokeQuietly(tokens.refreshToken);
-      return yield* new ClientError({
-        code: "BOAT_SCOPES_MISSING",
-        message: `Autopr needs every Boat permission it asks for. Connect again and allow: ${missing.join(", ")}.`,
-      });
-    }
-    const profile = yield* oauth.profile(tokens.accessToken).pipe(
-      Effect.tapError((error) => Effect.logWarning("Could not load the Boat profile", error)),
-      Effect.option,
-    );
-    const replaced = yield* runMutation(internal.boatAccounts.saveConnectionInternal, {
-      authorId,
-      tokens,
-      ...Option.getOrElse(profile, () => ({})),
-    });
-    if (replaced) yield* revokeQuietly(replaced);
-    return null;
-  }).pipe(reportBoat)),
+  handler: (ctx, args): Promise<null> => runDefaultAction(ctx, currentUserId.pipe(
+    Effect.flatMap((authorId) => connectAccount(authorId, args)),
+    reportBoat,
+  )),
 });
 
 export const disconnect = action({
   args: {},
   returns: v.null(),
-  handler: (ctx): Promise<null> => runDefaultAction(ctx, Effect.gen(function* () {
-    const authorId = yield* currentUserId;
-    const removed = yield* runMutation(internal.boatAccounts.removeInternal, { authorId });
-    if (removed) yield* revokeQuietly(removed);
-    return null;
-  }).pipe(reportBoat)),
+  handler: (ctx): Promise<null> => runDefaultAction(ctx, currentUserId.pipe(Effect.flatMap(disconnectAccount), reportBoat)),
 });
-
-const revokeQuietly = (refreshToken: string) =>
-  BoatOAuth.use((oauth) => oauth.revoke(refreshToken)).pipe(
-    Effect.catch((error) => Effect.logWarning("Could not revoke the Boat connection", error)),
-  );
-
-const tokenOrNull = (token: Option.Option<BoatAccessToken>) => Option.getOrNull(token);
 
 export const accessToken = action({
   args: {},
   returns: accessTokenValidator,
-  handler: (ctx): Promise<BoatAccessToken | null> => runDefaultAction(ctx, Effect.gen(function* () {
-    return tokenOrNull(yield* freshBoatToken(yield* currentUserId));
-  }).pipe(reportBoat)),
+  handler: (ctx): Promise<BoatAccessToken | null> => runDefaultAction(ctx, currentUserId.pipe(
+    Effect.flatMap(freshBoatToken),
+    Effect.map(Option.getOrNull),
+    reportBoat,
+  )),
 });
 
 export const accessTokenFromAgent = action({
@@ -143,23 +179,13 @@ export const accessTokenFromAgent = action({
     assistantMessageId: v.string(),
   },
   returns: accessTokenValidator,
-  handler: (ctx, args): Promise<BoatAccessToken | null> => runDefaultAction(ctx, Effect.gen(function* () {
-    const authorId = yield* runQuery(internal.boatAccounts.agentAuthorInternal, {
-      threadId: args.threadId,
-      assistantMessageId: args.assistantMessageId,
-      tokenHash: yield* Effect.promise(() => hashAgentPersistenceToken(args.persistenceToken)),
-    });
-    return tokenOrNull(yield* freshBoatToken(authorId));
-  }).pipe(reportBoat)),
+  handler: (ctx, args): Promise<BoatAccessToken | null> => runDefaultAction(ctx, agentAccessToken(args).pipe(reportBoat)),
 });
 
 export const agentAuthorInternal = internalQuery({
   args: { threadId: v.string(), tokenHash: v.string(), assistantMessageId: v.string() },
   returns: v.string(),
-  handler: async (ctx, args) => {
-    const { thread } = await requireAgentPersistenceGrant(ctx, args);
-    return thread.authorId;
-  },
+  handler: (ctx, args) => runQueryHandler(ctx, Effect.map(requireAgentPersistenceGrant(args), ({ thread }) => thread.authorId)),
 });
 
 export const saveConnectionInternal = internalMutation({
@@ -170,18 +196,18 @@ export const saveConnectionInternal = internalMutation({
     email: v.optional(v.string()),
   },
   returns: v.union(v.string(), v.null()),
-  handler: async (ctx, { authorId, tokens, login, email }) => {
-    const existing = await findAccount(ctx, authorId);
-    const now = Date.now();
+  handler: (ctx, { authorId, tokens, login, email }) => runMutationHandler(ctx, Effect.gen(function* () {
+    const existing = yield* findAccount(authorId);
+    const now = yield* Clock.currentTimeMillis;
     const fields = { tokens, login, email, refreshLease: undefined, preferServer: undefined, connectedAt: now, updatedAt: now };
-    if (existing) {
-      const replaced = existing.tokens?.refreshToken;
-      await ctx.db.patch(existing._id, fields);
-      return replaced && replaced !== tokens.refreshToken ? replaced : null;
+    if (!existing) {
+      yield* dbWrite((db) => db.insert("boatAccounts", { authorId, ...fields }));
+      return null;
     }
-    await ctx.db.insert("boatAccounts", { authorId, ...fields });
-    return null;
-  },
+    yield* dbWrite((db) => db.patch(existing._id, fields));
+    const replaced = existing.tokens?.refreshToken;
+    return replaced && replaced !== tokens.refreshToken ? replaced : null;
+  })),
 });
 
 const CONNECT_CODE_RETENTION_MS = 60 * 60_000;
@@ -189,36 +215,29 @@ const CONNECT_CODE_RETENTION_MS = 60 * 60_000;
 export const claimConnectCodeInternal = internalMutation({
   args: { codeHash: v.string() },
   returns: v.boolean(),
-  handler: async (ctx, { codeHash }) => {
-    const now = Date.now();
-    const expired = await ctx.db.query("boatConnectCodes")
+  handler: (ctx, { codeHash }) => runMutationHandler(ctx, Effect.gen(function* () {
+    const now = yield* Clock.currentTimeMillis;
+    const expired = yield* dbRead((db) => db.query("boatConnectCodes")
       .withIndex("by_claimed_at", (q) => q.lt("claimedAt", now - CONNECT_CODE_RETENTION_MS))
-      .take(20);
-    await Promise.all(expired.map((claim) => ctx.db.delete(claim._id)));
-    const claimed = await ctx.db.query("boatConnectCodes").withIndex("by_code_hash", (q) => q.eq("codeHash", codeHash)).unique();
+      .take(20));
+    yield* Effect.forEach(expired, (claim) => dbWrite((db) => db.delete(claim._id)), { discard: true });
+    const claimed = yield* dbRead((db) => db.query("boatConnectCodes").withIndex("by_code_hash", (q) => q.eq("codeHash", codeHash)).unique());
     if (claimed) return false;
-    await ctx.db.insert("boatConnectCodes", { codeHash, claimedAt: now });
+    yield* dbWrite((db) => db.insert("boatConnectCodes", { codeHash, claimedAt: now }));
     return true;
-  },
+  })),
 });
 
 export const removeInternal = internalMutation({
   args: { authorId: v.string() },
   returns: v.union(v.string(), v.null()),
-  handler: async (ctx, { authorId }) => {
-    const existing = await findAccount(ctx, authorId);
+  handler: (ctx, { authorId }) => runMutationHandler(ctx, Effect.gen(function* () {
+    const existing = yield* findAccount(authorId);
     if (!existing) return null;
-    await ctx.db.delete(existing._id);
+    yield* dbWrite((db) => db.delete(existing._id));
     return existing.tokens?.refreshToken ?? null;
-  },
+  })),
 });
-
-type RefreshClaim =
-  | { status: "never" }
-  | { status: "disconnected" }
-  | { status: "busy" }
-  | { status: "fresh"; accessToken: string; expiresAt: number; preferServer: boolean }
-  | { status: "claimed"; refreshToken: string; preferServer: boolean };
 
 export const claimRefreshInternal = internalMutation({
   args: { authorId: v.string(), leaseId: v.string() },
@@ -229,45 +248,41 @@ export const claimRefreshInternal = internalMutation({
     v.object({ status: v.literal("fresh"), accessToken: v.string(), expiresAt: v.number(), preferServer: v.boolean() }),
     v.object({ status: v.literal("claimed"), refreshToken: v.string(), preferServer: v.boolean() }),
   ),
-  handler: async (ctx, { authorId, leaseId }): Promise<RefreshClaim> => {
-    const account = await findAccount(ctx, authorId);
-    if (!account) return { status: "never" };
+  handler: (ctx, { authorId, leaseId }) => runMutationHandler(ctx, Effect.gen(function* () {
+    const account = yield* findAccount(authorId);
+    if (!account) return { status: "never" as const };
     const tokens = account.tokens;
-    if (!tokens) return { status: "disconnected" };
-    const now = Date.now();
+    if (!tokens) return { status: "disconnected" as const };
+    const now = yield* Clock.currentTimeMillis;
     const preferServer = account.preferServer === true;
     if (tokens.expiresAt - now > BOAT_REFRESH_MARGIN_MS) {
-      return { status: "fresh", accessToken: tokens.accessToken, expiresAt: tokens.expiresAt, preferServer };
+      return { status: "fresh" as const, accessToken: tokens.accessToken, expiresAt: tokens.expiresAt, preferServer };
     }
-    if (account.refreshLease && account.refreshLease.id !== leaseId && account.refreshLease.expiresAt > now) {
-      return { status: "busy" };
-    }
-    await ctx.db.patch(account._id, { refreshLease: { id: leaseId, expiresAt: now + BOAT_REFRESH_LEASE_MS } });
-    return { status: "claimed", refreshToken: tokens.refreshToken, preferServer };
-  },
+    const lease = account.refreshLease;
+    if (lease && lease.id !== leaseId && lease.expiresAt > now) return { status: "busy" as const };
+    yield* dbWrite((db) => db.patch(account._id, { refreshLease: { id: leaseId, expiresAt: now + BOAT_REFRESH_LEASE_MS } }));
+    return { status: "claimed" as const, refreshToken: tokens.refreshToken, preferServer };
+  })),
 });
-
-const withRefreshToken = async (ctx: Pick<QueryCtx, "db">, authorId: string, refreshToken: string): Promise<Doc<"boatAccounts"> | null> => {
-  const account = await findAccount(ctx, authorId);
-  return account?.tokens?.refreshToken === refreshToken ? account : null;
-};
 
 export const saveRefreshedInternal = internalMutation({
   args: { authorId: v.string(), refreshToken: v.string(), tokens: tokensValidator },
   returns: v.null(),
-  handler: async (ctx, { authorId, refreshToken, tokens }) => {
-    const account = await withRefreshToken(ctx, authorId, refreshToken);
-    if (account) await ctx.db.patch(account._id, { tokens, refreshLease: undefined, updatedAt: Date.now() });
+  handler: (ctx, { authorId, refreshToken, tokens }) => runMutationHandler(ctx, Effect.gen(function* () {
+    const account = yield* findWithRefreshToken(authorId, refreshToken);
+    const updatedAt = yield* Clock.currentTimeMillis;
+    if (account) yield* dbWrite((db) => db.patch(account._id, { tokens, refreshLease: undefined, updatedAt }));
     return null;
-  },
+  })),
 });
 
 export const forgetRevokedInternal = internalMutation({
   args: { authorId: v.string(), refreshToken: v.string() },
   returns: v.null(),
-  handler: async (ctx, { authorId, refreshToken }) => {
-    const account = await withRefreshToken(ctx, authorId, refreshToken);
-    if (account) await ctx.db.patch(account._id, { tokens: undefined, refreshLease: undefined, updatedAt: Date.now() });
+  handler: (ctx, { authorId, refreshToken }) => runMutationHandler(ctx, Effect.gen(function* () {
+    const account = yield* findWithRefreshToken(authorId, refreshToken);
+    const updatedAt = yield* Clock.currentTimeMillis;
+    if (account) yield* dbWrite((db) => db.patch(account._id, { tokens: undefined, refreshLease: undefined, updatedAt }));
     return null;
-  },
+  })),
 });

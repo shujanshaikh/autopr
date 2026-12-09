@@ -1,4 +1,4 @@
-import { Duration, Effect, Option } from "effect";
+import { Duration, Effect, Option, Schedule } from "effect";
 
 import { internal } from "../_generated/api";
 import { type ActionContext, runMutation } from "./action";
@@ -18,33 +18,39 @@ export interface BoatAccessToken {
 
 const disconnected = new BoatOAuthError({ message: "Boat is disconnected. Connect Boat again in Settings.", revoked: true });
 
-const refreshClaimed = Effect.fnUntraced(function* (authorId: string, refreshToken: string, preferServer: boolean) {
+const refreshClaimed = Effect.fn("BoatAccount.refresh")(function* (authorId: string, refreshToken: string, preferServer: boolean) {
   const tokens = yield* BoatOAuth.use((oauth) => oauth.refresh(refreshToken)).pipe(
     Effect.retry({ times: 1, while: (error) => !error.revoked }),
     Effect.tapError((error) => error.revoked
-      ? runMutation(internal.boatAccounts.forgetRevokedInternal, { authorId, refreshToken }).pipe(Effect.ignore)
-      : Effect.void),
-    Effect.mapError((error) => error.revoked
-      ? disconnected
-      : error),
+      ? Effect.logWarning("Boat revoked the user's connection").pipe(
+          Effect.andThen(runMutation(internal.boatAccounts.forgetRevokedInternal, { authorId, refreshToken })),
+          Effect.ignore,
+        )
+      : Effect.logWarning("Could not refresh the user's Boat token", error)),
+    Effect.mapError((error) => error.revoked ? disconnected : error),
   );
   yield* runMutation(internal.boatAccounts.saveRefreshedInternal, { authorId, refreshToken, tokens });
   return { accessToken: tokens.accessToken, expiresAt: tokens.expiresAt, preferServer } satisfies BoatAccessToken;
 });
 
-export const freshBoatToken = Effect.fnUntraced(function* (
+export const freshBoatToken = Effect.fn("BoatAccount.freshToken")(function* (
   authorId: string,
 ): Effect.fn.Return<Option.Option<BoatAccessToken>, BoatOAuthError | ConvexFailure, ActionContext | BoatOAuth> {
   const leaseId = crypto.randomUUID();
-  for (let poll = 0; poll < MAX_REFRESH_POLLS; poll += 1) {
-    const claim = yield* runMutation(internal.boatAccounts.claimRefreshInternal, { authorId, leaseId });
-    if (claim.status === "never") return Option.none();
-    if (claim.status === "disconnected") return yield* disconnected;
-    if (claim.status === "fresh") {
+  const claim = yield* runMutation(internal.boatAccounts.claimRefreshInternal, { authorId, leaseId }).pipe(
+    Effect.repeat({ until: (claim) => claim.status !== "busy", schedule: Schedule.spaced(REFRESH_POLL), times: MAX_REFRESH_POLLS }),
+  );
+  yield* Effect.annotateCurrentSpan("boat.token", claim.status);
+  switch (claim.status) {
+    case "never":
+      return Option.none();
+    case "disconnected":
+      return yield* disconnected;
+    case "fresh":
       return Option.some({ accessToken: claim.accessToken, expiresAt: claim.expiresAt, preferServer: claim.preferServer });
-    }
-    if (claim.status === "claimed") return Option.some(yield* refreshClaimed(authorId, claim.refreshToken, claim.preferServer));
-    yield* Effect.sleep(REFRESH_POLL);
+    case "claimed":
+      return Option.some(yield* refreshClaimed(authorId, claim.refreshToken, claim.preferServer));
+    case "busy":
+      return yield* new BoatOAuthError({ message: "Timed out waiting for the Boat token to refresh.", revoked: false });
   }
-  return yield* new BoatOAuthError({ message: "Timed out waiting for the Boat token to refresh.", revoked: false });
-});
+}, (effect, authorId) => Effect.annotateLogs(effect, { authorId }));
