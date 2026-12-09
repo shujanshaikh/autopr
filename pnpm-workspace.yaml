@@ -21,8 +21,10 @@ catalog:
   vite-plus: 1.1.0
   effect: ^4.1.6
   "@effect/vitest": ^4.1.6
+  shiki: ^4.0.2
 overrides:
   vite@*: "catalog:"
+  "@streamdown/code>shiki": "catalog:"
 peerDependencyRules:
   allowAny:
     - vite
