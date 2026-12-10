@@ -6,7 +6,7 @@ import type { Doc } from "../_generated/dataModel";
 import { findOwnedThread } from "./auth";
 import { boundedError } from "./errors";
 import { dbWrite } from "./functions";
-import { machineOwnerId, subagentsOf, type SubagentState } from "./subagent";
+import { machineOwnerId, subagentDescendants, type SubagentState } from "./subagent";
 
 export const messageRoleValidator = v.union(v.literal("system"), v.literal("user"), v.literal("assistant"));
 
@@ -65,7 +65,7 @@ export const endRun = Effect.fnUntraced(function* (
   const ended = !thread.parentThreadId && Boolean(running);
   const settled = Boolean(running) || Boolean(runId && runId !== lastRun?.runId);
   const subagent = thread.subagent?.startedAt && settled
-    ? subagentAtRest(thread.subagent, running?.stopped === true, yield* childrenOutstanding(thread, now), now)
+    ? subagentAtRest(thread.subagent, running?.stopped === true, yield* descendantsOutstanding(thread, now), now)
     : undefined;
   yield* dbWrite((db) => db.patch(thread._id, {
     run: queued?.assistantMessageId === finished.assistantMessageId ? undefined : queued,
@@ -84,9 +84,9 @@ export const endRun = Effect.fnUntraced(function* (
   }
 });
 
-const childrenOutstanding = Effect.fnUntraced(function* (thread: Doc<"threads">, now: number) {
-  const children = yield* subagentsOf(thread);
-  return children.some((child) => isThreadBusy(child, now) || child.subagent?.reportAt !== undefined);
+const descendantsOutstanding = Effect.fnUntraced(function* (thread: Doc<"threads">, now: number) {
+  const descendants = yield* subagentDescendants(thread);
+  return descendants.some((descendant) => isThreadBusy(descendant, now) || descendant.subagent?.reportAt !== undefined);
 });
 
 function subagentAtRest(state: SubagentState, stopped: boolean, holdReport: boolean, now: number): SubagentState {

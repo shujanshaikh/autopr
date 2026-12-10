@@ -166,6 +166,22 @@ describe("subagents", () => {
     expect(thread(child.threadId).subagent?.reportAt).toEqual(expect.any(Number));
   });
 
+  it("holds a report while any deeper subagent is still working", async () => {
+    const { ctx, thread } = context();
+    const child = await draftChild(ctx, "parent");
+    await placed(ctx, { threadId: child.threadId, placement: "shared" });
+    const nested = await draftChild(ctx, child.threadId, "Check the edge cases");
+    await placed(ctx, { threadId: nested.threadId, placement: "shared" });
+    const deepest = await draftChild(ctx, nested.threadId, "Fuzz the parser");
+    await placed(ctx, { threadId: deepest.threadId, placement: "shared" });
+    await message(ctx, deepest.threadId, "deepest");
+
+    await runTurn(ctx, nested.threadId, "nested");
+    await runTurn(ctx, child.threadId, "child");
+    expect(thread(nested.threadId).subagent?.reportAt).toBeUndefined();
+    expect(thread(child.threadId).subagent?.reportAt).toBeUndefined();
+  });
+
   it("does not restart a stopped thread for reports that are still waiting", async () => {
     const { ctx, thread } = context();
     const child = await draftChild(ctx, "parent");
