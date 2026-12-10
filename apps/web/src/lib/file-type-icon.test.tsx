@@ -5,12 +5,10 @@ import { getAllIcons, getIcon } from "material-file-icons";
 import { renderToString } from "react-dom/server";
 import { afterEach, describe, expect, it } from "vite-plus/test";
 
-import * as lookup from "./file-icons/lookup.gen";
+import * as lookup from "virtual:file-icons";
 import { FileTypeIcon, iconNameFor } from "./file-type-icon";
 
 afterEach(cleanup);
-
-const shippedSvgs = import.meta.glob<string>("./file-icons/svg/*.svg", { query: "?raw", import: "default", eager: true });
 
 describe("FileTypeIcon", () => {
   it("renders an empty slot on the server so hydration matches", () => {
@@ -26,12 +24,6 @@ describe("FileTypeIcon", () => {
     expected.innerHTML = getIcon("package.json").svg;
     expect(span?.innerHTML).toBe(expected.innerHTML);
     expect(span?.className).toBe("size-3.5");
-  });
-
-  it("ships every material-file-icons SVG unchanged", () => {
-    const icons = getAllIcons();
-    expect(Object.keys(shippedSvgs)).toHaveLength(icons.length);
-    for (const icon of icons) expect(shippedSvgs[`./file-icons/svg/${icon.name}.svg`], icon.name).toBe(icon.svg);
   });
 
   it("picks the same icon as material-file-icons for every name it knows", () => {

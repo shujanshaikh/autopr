@@ -1,6 +1,6 @@
 import { useCallback, useSyncExternalStore } from "react";
 
-type Lookup = typeof import("./file-icons/load");
+type Lookup = typeof import("virtual:file-icons");
 type Icon = { name: string; svg: string };
 
 let lookup: Lookup | undefined;
@@ -9,40 +9,24 @@ const icons = new Map<string, Icon>();
 const iconsLoading = new Set<string>();
 const subscribers = new Map<() => void, string>();
 
-function ownValue(map: Record<string, string>, key: string) {
-  return Object.hasOwn(map, key) ? map[key] : undefined;
-}
-
-export function iconNameFor(
-  fileName: string,
-  { DEFAULT_ICON, ICON_BY_EXTENSION, ICON_BY_FILE }: Pick<Lookup, "DEFAULT_ICON" | "ICON_BY_EXTENSION" | "ICON_BY_FILE">,
-) {
+export function iconNameFor(fileName: string, { DEFAULT_ICON, ICON_BY_EXTENSION, ICON_BY_FILE }: Omit<Lookup, "svgLoaders">) {
   const lowerCaseName = fileName.toLowerCase();
-  const byFile = ownValue(ICON_BY_FILE, lowerCaseName);
+  const byFile = ICON_BY_FILE.get(lowerCaseName);
   if (byFile) return byFile;
   for (let dot = lowerCaseName.indexOf("."); dot !== -1; dot = lowerCaseName.indexOf(".", dot + 1)) {
-    const extension = lowerCaseName.slice(dot + 1);
-    const byExtension = extension ? ownValue(ICON_BY_EXTENSION, extension) : undefined;
+    const byExtension = ICON_BY_EXTENSION.get(lowerCaseName.slice(dot + 1));
     if (byExtension) return byExtension;
   }
   return DEFAULT_ICON;
 }
 
 function loadIcon({ svgLoaders }: Lookup, name: string) {
-  if (icons.has(name) || iconsLoading.has(name)) return;
-  const loadSvg = svgLoaders[`./svg/${name}.svg`];
-  if (!loadSvg) return;
+  if (iconsLoading.has(name)) return;
   iconsLoading.add(name);
-  loadSvg().then(
-    (svg) => {
-      iconsLoading.delete(name);
-      icons.set(name, { name, svg });
-      for (const listener of subscribers.keys()) listener();
-    },
-    () => {
-      iconsLoading.delete(name);
-    },
-  );
+  void svgLoaders[name]().then(({ default: svg }) => {
+    icons.set(name, { name, svg });
+    for (const listener of subscribers.keys()) listener();
+  });
 }
 
 function requestIcon(fileName: string) {
@@ -50,15 +34,10 @@ function requestIcon(fileName: string) {
     loadIcon(lookup, iconNameFor(fileName, lookup));
     return;
   }
-  lookupLoading ??= import("./file-icons/load").then(
-    (module) => {
-      lookup = module;
-      for (const subscribedName of new Set(subscribers.values())) requestIcon(subscribedName);
-    },
-    () => {
-      lookupLoading = undefined;
-    },
-  );
+  lookupLoading ??= import("virtual:file-icons").then((module) => {
+    lookup = module;
+    for (const subscribedName of new Set(subscribers.values())) requestIcon(subscribedName);
+  });
 }
 
 export function pathParts(path: string): { name: string; dir: string } {
