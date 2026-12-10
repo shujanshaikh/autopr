@@ -90,12 +90,14 @@ export function ThreadSubagentsPanel({ subagents, onOpen }: { subagents: Readonl
   const working = subagents.filter((subagent) => subagent.status === "working" || subagent.status === "waiting").length;
   const done = subagents.filter((subagent) => subagent.status === "done").length;
   const failed = subagents.filter((subagent) => subagent.status === "failed").length;
+  const drafts = subagents.filter((subagent) => subagent.status === "draft").length;
   const expanded = expandedOverride ?? working > 0;
   const current = subagents.find((subagent) => subagent.status === "working") ?? subagents.at(-1);
   const summary = [
     working > 0 ? `${working} working` : undefined,
     done > 0 ? `${done} done` : undefined,
     failed > 0 ? `${failed} failed` : undefined,
+    drafts > 0 ? `${drafts} ${drafts === 1 ? "draft" : "drafts"}` : undefined,
   ].filter(Boolean).join(", ") || `${subagents.length} at rest`;
 
   if (dismissed && working === 0) return null;
