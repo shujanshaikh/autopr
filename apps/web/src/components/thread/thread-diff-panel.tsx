@@ -2,7 +2,7 @@ import { api } from "@autopr/backend/convex/_generated/api";
 import { useMediaQuery } from "@autopr/ui/hooks/use-media-query";
 import { cn } from "@autopr/ui/lib/utils";
 import { useAction, useMutation, useQuery } from "convex/react";
-import { useCallback, useEffect, useMemo, useRef, useState, type CSSProperties, type PointerEvent as ReactPointerEvent } from "react";
+import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState, type CSSProperties, type PointerEvent as ReactPointerEvent } from "react";
 
 import { usePierreDiffPreferences } from "#/components/ai-elements/pierre-diff-view";
 import { PullRequestWorkspace } from "#/components/pull-request/pull-request-workspace";
@@ -12,7 +12,6 @@ import { SandboxStreamTab, type SandboxRuntimeStatus } from "./sandbox-stream-ta
 import { SandboxTerminalView } from "./sandbox-terminal-view";
 import { SideThreadView } from "./side-thread-view";
 import { SubAgentView } from "./sub-agent-view";
-import { ThreadDiffCodeView } from "./thread-diff-code-view";
 import { ThreadDiffEmptyState, ThreadDiffErrorState, ThreadDiffLoadingList, ThreadPanelOverview } from "./thread-diff-panel-states";
 import {
   createTerminalTab,
@@ -33,6 +32,9 @@ import type { ThreadSubAgentLink } from "./thread-sub-agent-activity";
 import type { DiffPromptContext, ThreadDiffDeepLink } from "#/lib/thread-diff";
 import type { ThreadDiffState } from "#/lib/thread-git-status-query";
 import type { ThreadDiffEntry, ThreadDiffScope } from "@autopr/shared/thread-diff";
+
+const loadCodeView = () => import("./thread-diff-code-view");
+const ThreadDiffCodeView = lazy(() => loadCodeView().then((module) => ({ default: module.ThreadDiffCodeView })));
 
 export type { ThreadDiffPanelTabKind, ThreadPanelTabDefinition } from "./thread-diff-panel-tabs";
 
@@ -259,14 +261,16 @@ function ThreadDiffTabBody({ listState, diff, diffScope, entries, threadId, view
   }
   if (listState.showLoadingList) return <ThreadDiffLoadingList />;
   return (
-    <ThreadDiffCodeView
-      entries={entries}
-      threadId={threadId}
-      viewedEntryIds={viewedEntryIds}
-      deepLink={deepLink}
-      onViewedChange={onViewedChange}
-      onAddPromptContext={onAddPromptContext}
-    />
+    <Suspense fallback={<ThreadDiffLoadingList />}>
+      <ThreadDiffCodeView
+        entries={entries}
+        threadId={threadId}
+        viewedEntryIds={viewedEntryIds}
+        deepLink={deepLink}
+        onViewedChange={onViewedChange}
+        onAddPromptContext={onAddPromptContext}
+      />
+    </Suspense>
   );
 }
 
@@ -313,6 +317,10 @@ export function ThreadDiffPanel({
   const resizeCleanupRef = useRef<(() => void) | undefined>(undefined);
   const sideThreads = useQuery(api.threads.listSideThreads, { parentThreadId: threadId });
   const createSideThread = useMutation(api.threads.createSideThread);
+
+  useEffect(() => {
+    if (open) loadCodeView().catch(() => undefined);
+  }, [open]);
 
   const setEntryViewed = useCallback((entryId: string, viewed: boolean) => {
     setViewedEntryIds((current) => {
