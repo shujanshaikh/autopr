@@ -183,7 +183,39 @@ const refreshR2FilePartUrlsFromAction = Effect.fnUntraced(function* (authorId: s
   return applyR2FilePartUrls(parts, yield* loadOwnedR2Urls(authorId, [parts]));
 });
 
-export const listByThread = query({
+const latestUserMessage = (threadId: string) => dbRead((db) => db
+  .query("messages")
+  .withIndex("by_thread_role_created", (q) => q.eq("threadId", threadId).eq("role", "user"))
+  .order("desc")
+  .first());
+
+const withFreshFileUrls = (authorId: string, messages: MessageDoc[]) =>
+  Effect.forEach(messages, (message) =>
+    Effect.map(refreshR2FilePartUrls(authorId, message.parts), (parts) => ({ ...message, parts })), {
+    concurrency: "unbounded",
+  });
+
+export const listEarlierTurns = query({
+  args: {
+    threadId: v.string(),
+  },
+  handler: (ctx, args) => runQueryHandler(ctx, Effect.gen(function* () {
+    const identity = yield* currentIdentity;
+    const latestUser = identity ? yield* latestUserMessage(args.threadId) : null;
+    if (!identity || !latestUser || latestUser.authorId !== identity.subject) {
+      return [];
+    }
+
+    const messages = yield* dbRead((db) => db
+      .query("messages")
+      .withIndex("by_thread_created", (q) => q.eq("threadId", args.threadId).lt("createdAt", latestUser.createdAt))
+      .collect());
+
+    return yield* withFreshFileUrls(identity.subject, messages);
+  })),
+});
+
+export const listLatestTurn = query({
   args: {
     threadId: v.string(),
   },
@@ -193,16 +225,15 @@ export const listByThread = query({
       return [];
     }
 
+    const latestUser = yield* latestUserMessage(args.threadId);
     const messages = yield* dbRead((db) => db
       .query("messages")
-      .withIndex("by_thread", (q) => q.eq("threadId", args.threadId))
-      .order("asc")
+      .withIndex("by_thread_created", (q) => latestUser
+        ? q.eq("threadId", args.threadId).gte("createdAt", latestUser.createdAt)
+        : q.eq("threadId", args.threadId))
       .collect());
 
-    return yield* Effect.forEach(messages, (message) =>
-      Effect.map(refreshR2FilePartUrls(identity.subject, message.parts), (parts) => ({ ...message, parts })), {
-      concurrency: "unbounded",
-    });
+    return yield* withFreshFileUrls(identity.subject, messages);
   })),
 });
 
