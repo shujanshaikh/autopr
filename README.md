@@ -1,6 +1,6 @@
 # autopr
 
-An open-source, bring-your-own-key cloud coding agent: web and mobile clients on Convex, with Autopr's own coding agent working in each thread's own [Boat](https://boat.dev) VM. Architecture decisions live in [`docs/adr`](docs/adr/README.md).
+An open-source, bring-your-own-key cloud coding agent: web and mobile clients on Convex, with Autopr's own coding agent working in each thread's own [Boat](https://boat.dev) VM.
 
 ## Getting Started
 
@@ -84,7 +84,7 @@ Also make sure the Convex deployment itself has `WORKOS_CLIENT_ID`, `BOAT_OAUTH_
 
 ### PR autopilot
 
-Threads that open a pull request keep working on it until CI is green, review is clean and there are no conflicts ([ADR 0005](docs/adr/0005-git-github-access-and-pull-requests.md)). To turn it on:
+Threads that open a pull request keep working on it until CI is green, review is clean and there are no conflicts. To turn it on:
 
 1. Generate the server signing key once:
 
@@ -108,7 +108,7 @@ Set `TRIGGER_PROJECT_REF` while running the Trigger.dev CLI. Configure the follo
 
 #### Boat sandboxes
 
-Every thread runs on its own [Boat](https://boat.dev) sandbox on the user's own Boat account, which Boat bills directly. Autopr has no Boat account of its own: each user connects theirs in Settings → Sandboxes before starting a thread. Register an OAuth app with `boat app create "Autopr" --redirect-uri https://<your-app>/api/boat/callback` and set `BOAT_OAUTH_CLIENT_ID` and `BOAT_OAUTH_CLIENT_SECRET` in Convex. Boat's stock image already has the desktop (Xorg on `:0`), Chrome, `xdotool`, `scrot`, and `ffmpeg`, so there is no image to build. The repository lives under `/home/user`, which Boat keeps across stop and resume. Sandboxes are created without the account's Boat environment, so your Boat GitHub and agent credentials never reach a thread VM. Project environment variables are encrypted in Convex with `AUTOPR_ENV_SECRET`, which must be set on the Convex deployment before anyone saves a variable. Saved setup snapshots need a paid Boat plan; on the trial, thread machines boot from the stock image. See [ADR 0001](docs/adr/0001-boat-sandboxes-and-lifecycle.md) and [ADR 0002](docs/adr/0002-desktop-preview-and-terminal.md).
+Every thread runs on its own [Boat](https://boat.dev) sandbox on the user's own Boat account, which Boat bills directly. Autopr has no Boat account of its own: each user connects theirs in Settings → Sandboxes before starting a thread. Register an OAuth app with `boat app create "Autopr" --redirect-uri https://<your-app>/api/boat/callback` and set `BOAT_OAUTH_CLIENT_ID` and `BOAT_OAUTH_CLIENT_SECRET` in Convex. Boat's stock image already has the desktop (Xorg on `:0`), Chrome, `xdotool`, `scrot`, and `ffmpeg`, so there is no image to build. The repository lives under `/home/user`, which Boat keeps across stop and resume. Sandboxes are created without the account's Boat environment, so your Boat GitHub and agent credentials never reach a thread VM. Project environment variables are encrypted in Convex with `AUTOPR_ENV_SECRET`, which must be set on the Convex deployment before anyone saves a variable. Saved setup snapshots need a paid Boat plan; on the trial, thread machines boot from the stock image.
 
 The root development command starts the web app, Convex, and the Trigger.dev task worker together:
 
