@@ -43,7 +43,7 @@ import {
   type PromptImageUploadManager,
 } from "#/components/thread/prompt-image-uploads";
 import { ModelConnectionNotice } from "#/components/model-connection-notice";
-import { DriveFullNotice } from "#/components/settings/settings-drive";
+import { DriveFullNotice } from "#/components/settings/drive-full-notice";
 import { useSkillPicker } from "#/components/skill-picker";
 import { AgentModelPicker } from "#/components/agent-model-picker";
 import { ThreadDiffPanel, type ThreadSideThreadLink } from "#/components/thread/thread-diff-panel";

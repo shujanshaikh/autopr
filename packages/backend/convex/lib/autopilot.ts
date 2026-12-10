@@ -265,7 +265,7 @@ const readinessLabels = {
   review: { label: "Review open", tone: "warning" },
 } satisfies Record<string, { label: string; tone: AutopilotStatusTone }>;
 
-export function autopilotStatus(autopilot: AutopilotState | undefined): { label: string; tone: AutopilotStatusTone } | undefined {
+export function autopilotStatus(autopilot: Pick<AutopilotState, "enabled" | "needsUser" | "readiness"> | undefined): { label: string; tone: AutopilotStatusTone } | undefined {
   if (!autopilot) return undefined;
   if (!autopilot.enabled) return { label: "Autopilot off", tone: "neutral" };
   const readiness = autopilot.readiness;

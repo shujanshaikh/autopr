@@ -1,6 +1,6 @@
 import { createTwoFilesPatch } from "diff";
 import type { DynamicToolUIPart, ToolUIPart, UIMessage } from "ai";
-import { Option, Predicate, Schema } from "effect";
+import { Predicate } from "effect";
 
 import type { AgentToolName } from "./agent-contract";
 import { createdFileContent, patchHunks } from "./patch";
@@ -69,17 +69,7 @@ function toolDiffPayload(change: FileChange): ToolDiffPayload {
   };
 }
 
-const PatchInput = Schema.Struct({
-  operation: Schema.Struct({
-    type: Schema.Literals(["create_file", "update_file", "delete_file"]),
-    path: Schema.String,
-    diff: Schema.optional(Schema.String),
-  }),
-});
-const decodePatchInput = Schema.decodeUnknownOption(PatchInput);
-
-const PatchOutput = Schema.Struct({ status: Schema.Literals(["completed", "failed"]), output: Schema.optional(Schema.String) });
-const decodePatchOutput = Schema.decodeUnknownOption(PatchOutput);
+const PATCH_OPERATIONS: ReadonlySet<unknown> = new Set(["create_file", "update_file", "delete_file"]);
 
 const hunkLines = (hunks: readonly string[]) => {
   const text = hunks.filter(Boolean).join("\n");
@@ -87,13 +77,13 @@ const hunkLines = (hunks: readonly string[]) => {
 };
 
 function patchToolInput(input: unknown): FileToolInput {
-  const operation = Option.getOrUndefined(decodePatchInput(input))?.operation;
-  if (!operation) return { created: false, contents: [] };
-  const { path, diff = "" } = operation;
-  const created = operation.type === "create_file";
+  const operation = Predicate.isObject(input) && Predicate.isObject(input.operation) ? input.operation : {};
+  const { type, path, diff = "" } = operation;
+  if (!PATCH_OPERATIONS.has(type) || !Predicate.isString(path) || !Predicate.isString(diff)) return { created: false, contents: [] };
+  const created = type === "create_file";
   try {
     if (created) return { path, created, contents: [createdFileContent(diff)] };
-    if (operation.type === "delete_file") return { path, created, contents: [] };
+    if (type === "delete_file") return { path, created, contents: [] };
     const hunks = patchHunks(diff);
     return {
       path,
@@ -127,12 +117,10 @@ export function fileToolInput(slug: string, input: unknown): FileToolInput | und
 
 function toolResult(slug: string, output: unknown): ToolResult | null {
   if (slug !== "apply_patch") return parseMachineToolText(output);
-  return decodePatchOutput(output).pipe(
-    Option.map(({ status, output: body }) => status === "completed"
-      ? { ok: true, body: body ?? "" }
-      : { ok: false, body: body || "The patch could not be applied." }),
-    Option.getOrNull,
-  );
+  if (!Predicate.isObject(output)) return null;
+  const { status, output: body = "" } = output;
+  if ((status !== "completed" && status !== "failed") || !Predicate.isString(body)) return null;
+  return status === "completed" ? { ok: true, body } : { ok: false, body: body || "The patch could not be applied." };
 }
 
 function shownDetails(slug: string, input: unknown) {

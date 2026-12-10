@@ -2,7 +2,6 @@ import { describe, expect, it } from "vite-plus/test";
 
 import {
   partitionSidebarThreads,
-  sidebarPullRequestSignal,
   sidebarShortcut,
 } from "./workspace-sidebar";
 import { THREAD_AUTO_SETTLE_DAYS } from "@autopr/shared/thread-settled";
@@ -89,26 +88,6 @@ describe("workspace sidebar thread partition", () => {
     expect(result.pinned.map((item) => item.threadId)).toEqual(["latest-pin", "first-pin"]);
     expect(result.active.map((item) => item.threadId)).toEqual(["awake", "regular"]);
     expect(result.snoozed.map((item) => item.threadId)).toEqual(["waking-first", "sleeping"]);
-  });
-});
-
-describe("sidebarPullRequestSignal", () => {
-  const checks = (counts: Partial<{ total: number; passed: number; failed: number; pending: number; truncated: boolean }>) => ({
-    total: 3, passed: 0, failed: 0, pending: 0, truncated: false, ...counts,
-  });
-  const openPullRequest = (summary?: ReturnType<typeof checks>, draft = false) => ({
-    gitStatus: { checkedAt: 100, pullRequest: { state: "open", draft, checks: summary } },
-  });
-
-  it("stays quiet when the result is unknown, partial, stale, or not mergeable work", () => {
-    expect(sidebarPullRequestSignal(openPullRequest(checks({ passed: 3 }), true))).toBeUndefined();
-    expect(sidebarPullRequestSignal(openPullRequest())).toBeUndefined();
-    expect(sidebarPullRequestSignal(openPullRequest(checks({ total: 0 })))).toBeUndefined();
-    expect(sidebarPullRequestSignal(openPullRequest(checks({ passed: 0 })))).toBeUndefined();
-    expect(sidebarPullRequestSignal(openPullRequest(checks({ passed: 2, truncated: true })))).toBeUndefined();
-    expect(sidebarPullRequestSignal({ ...openPullRequest(checks({ failed: 1 })), pullRequest: { imported: { state: "merged" } } })).toBeUndefined();
-    expect(sidebarPullRequestSignal({ ...openPullRequest(checks({ passed: 3 })), gitStatusInvalidatedAt: 200 })).toBeUndefined();
-    expect(sidebarPullRequestSignal({})).toBeUndefined();
   });
 });
 

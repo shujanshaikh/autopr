@@ -1,15 +1,17 @@
 // @vitest-environment jsdom
 
 import { cleanup, renderHook, waitFor } from "@testing-library/react";
+import { type FunctionReference, getFunctionName } from "convex/server";
 import { afterEach, describe, expect, it, vi } from "vite-plus/test";
 
 const mocks = vi.hoisted(() => ({
   rows: undefined as unknown,
+  earlier: [],
   hydrate: vi.fn(async () => [] as unknown[]),
 }));
 
 vi.mock("convex/react", () => ({
-  useQuery: () => mocks.rows,
+  useQuery: (query: FunctionReference<"query">) => getFunctionName(query) === "messages:listLatestTurn" ? mocks.rows : mocks.earlier,
   useAction: () => mocks.hydrate,
 }));
 
