@@ -3,7 +3,7 @@
 import { cleanup, render, waitFor } from "@testing-library/react";
 import { getAllIcons, getIcon } from "material-file-icons";
 import { renderToString } from "react-dom/server";
-import { afterEach, describe, expect, it } from "vite-plus/test";
+import { afterEach, describe, expect, it, vi } from "vite-plus/test";
 
 import * as lookup from "virtual:file-icons";
 import { FileTypeIcon, iconNameFor } from "./file-type-icon";
@@ -46,5 +46,38 @@ describe("FileTypeIcon", () => {
       }
     }
     for (const name of names) expect(iconNameFor(name, lookup), name).toBe(getIcon(name).name);
+  });
+
+  it("tries again on the next mount after the lookup or an icon fails to download", async () => {
+    let lookupAttempts = 0;
+    let svgAttempts = 0;
+    vi.resetModules();
+    vi.doMock("virtual:file-icons", async (importOriginal) => {
+      lookupAttempts += 1;
+      if (lookupAttempts === 1) throw new Error("network error");
+      const actual = await importOriginal<typeof lookup>();
+      return {
+        ...actual,
+        svgLoaders: new Proxy(actual.svgLoaders, {
+          get: (loaders, name: string) => () => {
+            svgAttempts += 1;
+            return svgAttempts === 1 ? Promise.reject(new Error("network error")) : loaders[name]();
+          },
+        }),
+      };
+    });
+    const { FileTypeIcon: FreshFileTypeIcon } = await import("./file-type-icon");
+
+    render(<FreshFileTypeIcon file="package.json" />);
+    await waitFor(() => expect(lookupAttempts).toBe(1));
+    cleanup();
+
+    render(<FreshFileTypeIcon file="package.json" />);
+    await waitFor(() => expect(svgAttempts).toBe(1));
+    cleanup();
+
+    const { container } = render(<FreshFileTypeIcon file="package.json" />);
+    await waitFor(() => expect(container.querySelector("span")?.dataset.fileIcon).toBe(getIcon("package.json").name));
+    vi.doUnmock("virtual:file-icons");
   });
 });

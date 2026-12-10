@@ -23,10 +23,13 @@ export function iconNameFor(fileName: string, { DEFAULT_ICON, ICON_BY_EXTENSION,
 function loadIcon({ svgLoaders }: Lookup, name: string) {
   if (iconsLoading.has(name)) return;
   iconsLoading.add(name);
-  void svgLoaders[name]().then(({ default: svg }) => {
-    icons.set(name, { name, svg });
-    for (const listener of subscribers.keys()) listener();
-  });
+  void svgLoaders[name]().then(
+    ({ default: svg }) => {
+      icons.set(name, { name, svg });
+      for (const listener of subscribers.keys()) listener();
+    },
+    () => iconsLoading.delete(name),
+  );
 }
 
 function requestIcon(fileName: string) {
@@ -34,10 +37,15 @@ function requestIcon(fileName: string) {
     loadIcon(lookup, iconNameFor(fileName, lookup));
     return;
   }
-  lookupLoading ??= import("virtual:file-icons").then((module) => {
-    lookup = module;
-    for (const subscribedName of new Set(subscribers.values())) requestIcon(subscribedName);
-  });
+  lookupLoading ??= import("virtual:file-icons").then(
+    (module) => {
+      lookup = module;
+      for (const subscribedName of new Set(subscribers.values())) requestIcon(subscribedName);
+    },
+    () => {
+      lookupLoading = undefined;
+    },
+  );
 }
 
 export function pathParts(path: string): { name: string; dir: string } {
