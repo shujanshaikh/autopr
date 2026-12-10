@@ -1,6 +1,5 @@
 import type { GitChangedFile } from "@autopr/backend/convex/lib/gitStatus";
 import type { ThreadDiffEntry } from "@autopr/shared/thread-diff";
-import { parseDiffFromFile, parsePatchFiles, type CodeViewItem } from "@pierre/diffs";
 import { parsePatch } from "diff";
 
 export type DiffCodeEntry = Pick<ThreadDiffEntry, "id" | "file" | "patch" | "oldContent" | "newContent">;
@@ -115,56 +114,6 @@ export function stringHash(value: string) {
     hash = Math.imul(hash, 16777619);
   }
   return hash >>> 0;
-}
-
-export function createThreadDiffCodeViewItem(
-  entry: DiffCodeEntry,
-  threadId: string,
-  collapsed: boolean,
-): CodeViewItem<undefined> {
-  const source = entry.patch || `${entry.oldContent ?? ""}\0${entry.newContent ?? ""}`;
-  const contentHash = stringHash(source);
-  const cacheKey = `autopr:${threadId}:${entry.id}:${contentHash.toString(36)}`;
-  const version = contentHash * 2 + (collapsed ? 1 : 0);
-
-  if (entry.patch) {
-    try {
-      const fileDiff = parsePatchFiles(entry.patch, { cacheKeyPrefix: cacheKey, throwOnError: true })[0]?.files[0];
-      if (fileDiff) {
-        return { id: entry.id, type: "diff", fileDiff, collapsed, version };
-      }
-    } catch {
-    }
-  }
-
-  if (typeof entry.newContent === "string") {
-    const fileDiff = parseDiffFromFile(
-      {
-        name: entry.file,
-        contents: entry.oldContent ?? "",
-        cacheKey: `${cacheKey}:before`,
-      },
-      {
-        name: entry.file,
-        contents: entry.newContent,
-        cacheKey: `${cacheKey}:after`,
-      },
-    );
-    fileDiff.cacheKey = cacheKey;
-    return { id: entry.id, type: "diff", fileDiff, collapsed, version };
-  }
-
-  return {
-    id: entry.id,
-    type: "file",
-    file: {
-      name: entry.file,
-      contents: "Diff content is unavailable for this stored change.",
-      cacheKey,
-    },
-    collapsed,
-    version,
-  };
 }
 
 type SelectedLineRange = import("@pierre/diffs").SelectedLineRange;

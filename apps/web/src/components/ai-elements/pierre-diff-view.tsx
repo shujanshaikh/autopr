@@ -1,18 +1,11 @@
-import {
-  MultiFileDiff,
-  PatchDiff,
-  Virtualizer,
-  WorkerPoolContextProvider,
-  useWorkerPool,
-  type FileContents,
-} from "@pierre/diffs/react";
-import { DEFAULT_THEMES, type FileDiffOptions, type ThemeTypes } from "@pierre/diffs";
-import { useTheme } from "next-themes";
-import { createContext, use, useCallback, useEffect, useMemo, useState, type ReactNode } from "react";
+import { createContext, lazy, Suspense, use, useCallback, useEffect, useMemo, useState, type ReactNode } from "react";
 
 const DEFERRED_RENDER_CHANGED_LINES = 500;
 const MAX_AUTO_RENDERED_CHANGED_LINES = 5_000;
 const DIFF_PREFERENCES_STORAGE_KEY = "autopr.diff.preferences.v1";
+const DIFF_LINE_HEIGHT_PX = 19;
+const DIFF_HUNK_SEPARATOR_PX = 32;
+const DIFF_PADDING_PX = 8;
 
 export type PierreDiffStyle = "unified" | "split";
 export type PierreLineDiffType = "word-alt" | "none";
@@ -64,31 +57,15 @@ function readStoredDiffPreferences(): PierreDiffPreferenceState {
   }
 }
 
-const DIFF_WORKER_POOL_OPTIONS = {
-  workerFactory: () =>
-    new Worker(new URL("@pierre/diffs/worker/worker.js", import.meta.url), {
-      type: "module",
-    }),
-  poolSize: 2,
-};
+let terminateWorkerPool: (() => void) | undefined;
 
-const DIFF_HIGHLIGHTER_OPTIONS = {
-  theme: DEFAULT_THEMES,
-  preferredHighlighter: "shiki-js" as const,
-  lineDiffType: "none" as const,
-  maxLineDiffLength: 1000,
-  tokenizeMaxLineLength: 1000,
-};
-
-function WorkerRenderOptionsSync({ lineDiffType }: { lineDiffType: PierreLineDiffType }) {
-  const workerPool = useWorkerPool();
-
-  useEffect(() => {
-    void workerPool?.setRenderOptions({ lineDiffType });
-  }, [lineDiffType, workerPool]);
-
-  return null;
+export function registerPierreDiffWorkerPoolTermination(terminate: () => void) {
+  terminateWorkerPool = terminate;
 }
+
+const LazyPierreDiffRenderer = lazy(() =>
+  import("./pierre-diff-renderer").then((module) => ({ default: module.PierreDiffRenderer })),
+);
 
 export function PierreDiffWorkerPoolProvider({ children }: { children: ReactNode }) {
   const [preferences, setPreferences] = useState<PierreDiffPreferenceState>(readStoredDiffPreferences);
@@ -99,6 +76,8 @@ export function PierreDiffWorkerPoolProvider({ children }: { children: ReactNode
     } catch {
     }
   }, [preferences]);
+
+  useEffect(() => () => terminateWorkerPool?.(), []);
 
   const setDiffStyle = useCallback((diffStyle: PierreDiffStyle) => {
     setPreferences((current) => ({ ...current, diffStyle }));
@@ -128,14 +107,7 @@ export function PierreDiffWorkerPoolProvider({ children }: { children: ReactNode
     [preferences, setAutoRefresh, setDiffStyle, setSimilarChanges, setWordWrap],
   );
 
-  return (
-    <WorkerPoolContextProvider poolOptions={DIFF_WORKER_POOL_OPTIONS} highlighterOptions={DIFF_HIGHLIGHTER_OPTIONS}>
-      <WorkerRenderOptionsSync lineDiffType={preferences.lineDiffType} />
-      <PierreDiffPreferencesContext.Provider value={preferenceValue}>
-        {children}
-      </PierreDiffPreferencesContext.Provider>
-    </WorkerPoolContextProvider>
-  );
+  return <PierreDiffPreferencesContext.Provider value={preferenceValue}>{children}</PierreDiffPreferencesContext.Provider>;
 }
 
 export function usePierreDiffPreferences(): PierreDiffPreferences {
@@ -152,6 +124,40 @@ function changedLineCount(patch?: string): number {
     if (line.startsWith("-") && !line.startsWith("---")) count += 1;
   }
   return count;
+}
+
+function estimatedDiffHeight(patch: string | undefined, newContent: string | undefined, diffStyle: PierreDiffStyle): number {
+  if (!patch) {
+    const contentLines = (newContent ?? "").replace(/\n$/, "").split("\n").length;
+    return DIFF_PADDING_PX + contentLines * DIFF_LINE_HEIGHT_PX;
+  }
+
+  let rows = 0;
+  let separators = 0;
+  let additions = 0;
+  let deletions = 0;
+  let inHunk = false;
+  const flushChanges = () => {
+    rows += diffStyle === "split" ? Math.max(additions, deletions) : additions + deletions;
+    additions = 0;
+    deletions = 0;
+  };
+  for (const line of patch.split("\n")) {
+    if (line.startsWith("diff ")) inHunk = false;
+    else if (line.startsWith("@@")) {
+      flushChanges();
+      if (!/^@@ -[01][, ]/.test(line)) separators += 1;
+      inHunk = true;
+    } else if (!inHunk) continue;
+    else if (line.startsWith("+")) additions += 1;
+    else if (line.startsWith("-")) deletions += 1;
+    else if (line.startsWith(" ")) {
+      flushChanges();
+      rows += 1;
+    }
+  }
+  flushChanges();
+  return DIFF_PADDING_PX + rows * DIFF_LINE_HEIGHT_PX + separators * DIFF_HUNK_SEPARATOR_PX;
 }
 
 function useIdleMount(defer: boolean): boolean {
@@ -189,34 +195,10 @@ export function PierreDiffView({
   diffStyle?: PierreDiffStyle;
   lineDiffType?: PierreLineDiffType;
 }) {
-  const { resolvedTheme } = useTheme();
-  const themeType: ThemeTypes = resolvedTheme === "light" ? "light" : "dark";
   const changes = changedLineCount(patch);
   const requiresOptIn = changes > MAX_AUTO_RENDERED_CHANGED_LINES;
   const [optedIn, setOptedIn] = useState(false);
   const idleReady = useIdleMount(changes > DEFERRED_RENDER_CHANGED_LINES && !requiresOptIn);
-
-  const diffOptions = useMemo<FileDiffOptions<undefined, undefined>>(
-    () => ({
-      theme: DEFAULT_THEMES,
-      themeType,
-      disableLineNumbers: false,
-      overflow: "wrap",
-      diffStyle,
-      diffIndicators: "bars",
-      lineHoverHighlight: "both",
-      enableLineSelection: false,
-      enableGutterUtility: false,
-      disableBackground: false,
-      expansionLineCount: 20,
-      hunkSeparators: "line-info-basic",
-      lineDiffType,
-      maxLineDiffLength: 1000,
-      tokenizeMaxLineLength: 1000,
-      disableFileHeader: true,
-    }),
-    [diffStyle, lineDiffType, themeType],
-  );
 
   if (requiresOptIn && !optedIn) {
     return (
@@ -246,27 +228,24 @@ export function PierreDiffView({
     );
   }
 
-  const before = {
-    name: fileName ?? "before.txt",
-    contents: oldContent ?? "",
-  } satisfies FileContents;
-  const after = {
-    name: fileName ?? "after.txt",
-    contents: newContent ?? "",
-  } satisfies FileContents;
-
   return (
-    <Virtualizer
-      className="pierre-diff-virtualizer minimal-scrollbar max-h-[min(65vh,620px)] min-h-0 overflow-auto overscroll-contain bg-background [contain:layout_paint_style] [overflow-anchor:none] [will-change:scroll-position]"
-      contentClassName="min-w-0"
+    <Suspense
+      fallback={
+        <div
+          aria-hidden="true"
+          className="max-h-[min(65vh,620px)] bg-background"
+          style={{ height: estimatedDiffHeight(patch, newContent, diffStyle) }}
+        />
+      }
     >
-      <div className="pierre-diff-view min-w-0">
-        {patch ? (
-          <PatchDiff patch={patch} options={diffOptions} />
-        ) : (
-          <MultiFileDiff oldFile={before} newFile={after} options={diffOptions} />
-        )}
-      </div>
-    </Virtualizer>
+      <LazyPierreDiffRenderer
+        patch={patch}
+        fileName={fileName}
+        oldContent={oldContent}
+        newContent={newContent}
+        diffStyle={diffStyle}
+        lineDiffType={lineDiffType}
+      />
+    </Suspense>
   );
 }
