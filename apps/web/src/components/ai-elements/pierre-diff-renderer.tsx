@@ -4,7 +4,12 @@ import { getOrCreateWorkerPoolSingleton, terminateWorkerPoolSingleton } from "@p
 import { useTheme } from "next-themes";
 import { useEffect, useMemo, useState, type ReactNode } from "react";
 
-import { usePierreDiffPreferences, type PierreDiffStyle, type PierreLineDiffType } from "./pierre-diff-view";
+import {
+  registerPierreDiffWorkerPoolTermination,
+  usePierreDiffPreferences,
+  type PierreDiffStyle,
+  type PierreLineDiffType,
+} from "./pierre-diff-view";
 
 const DIFF_WORKER_POOL_OPTIONS = {
   workerFactory: () =>
@@ -23,7 +28,7 @@ const DIFF_HIGHLIGHTER_OPTIONS = {
   tokenizeMaxLineLength: 1000,
 };
 
-export const terminatePierreDiffWorkerPool = terminateWorkerPoolSingleton;
+registerPierreDiffWorkerPoolTermination(terminateWorkerPoolSingleton);
 
 export function PierreDiffWorkerPool({ children }: { children: ReactNode }) {
   const { lineDiffType } = usePierreDiffPreferences();

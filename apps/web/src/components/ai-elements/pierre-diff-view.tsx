@@ -57,14 +57,14 @@ function readStoredDiffPreferences(): PierreDiffPreferenceState {
   }
 }
 
-let loadedRenderer: typeof import("./pierre-diff-renderer") | undefined;
+let terminateWorkerPool: (() => void) | undefined;
 
-function loadPierreDiffRenderer() {
-  return import("./pierre-diff-renderer").then((module) => (loadedRenderer = module));
+export function registerPierreDiffWorkerPoolTermination(terminate: () => void) {
+  terminateWorkerPool = terminate;
 }
 
 const LazyPierreDiffRenderer = lazy(() =>
-  loadPierreDiffRenderer().then((module) => ({ default: module.PierreDiffRenderer })),
+  import("./pierre-diff-renderer").then((module) => ({ default: module.PierreDiffRenderer })),
 );
 
 export function PierreDiffWorkerPoolProvider({ children }: { children: ReactNode }) {
@@ -77,7 +77,7 @@ export function PierreDiffWorkerPoolProvider({ children }: { children: ReactNode
     }
   }, [preferences]);
 
-  useEffect(() => () => loadedRenderer?.terminatePierreDiffWorkerPool(), []);
+  useEffect(() => () => terminateWorkerPool?.(), []);
 
   const setDiffStyle = useCallback((diffStyle: PierreDiffStyle) => {
     setPreferences((current) => ({ ...current, diffStyle }));
