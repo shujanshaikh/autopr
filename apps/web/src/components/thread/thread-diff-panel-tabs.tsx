@@ -12,7 +12,7 @@ import type { ReactNode } from "react";
 import type { SandboxRuntimeStatus } from "./sandbox-stream-tab";
 import { DiffTotals } from "./thread-diff-panel-states";
 import type { ComposerInsert } from "#/lib/composer-quote";
-import { SubagentStatusDot, type ThreadSubagent, type ThreadSubagentLink } from "./thread-subagents";
+import { SubagentStatusMark, type ThreadSubagent, type ThreadSubagentLink } from "./thread-subagents";
 
 export type ThreadDiffPanelTabKind = "overview" | "diff" | "pull-request" | "desktop" | "browser" | "terminal" | "environment" | "side-thread" | "subagent";
 
@@ -299,7 +299,7 @@ export function SurfaceMenu({
                       onSelect={() => onChoose(() => onOpenSubagent({ threadId: subagent.threadId, path: subagent.path, title: subagent.title }))}
                       icon={<Network className="size-4 text-muted-foreground" aria-hidden="true" />}
                     >
-                      <SubagentStatusDot status={subagent.status} />
+                      <SubagentStatusMark status={subagent.status} />
                     </SurfaceMenuItem>
                   ))}
                 </CommandGroup>

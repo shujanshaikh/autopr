@@ -42,7 +42,7 @@ export interface ThreadRunContext {
   machineContext?: string;
   repoBranch?: string;
   repoBaseBranch?: string;
-  canStartSubagents?: boolean;
+  canStartSubagents: boolean;
   pullRequestCi?: ThreadPullRequestCiContext;
   pilot?: PilotRunContext;
   subagent?: SubagentRunContext;

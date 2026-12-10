@@ -1,12 +1,14 @@
-import { MAX_SUBAGENT_REPORT_TURNS, subagentReportMetadata, type SubagentReportEntry } from "@autopr/shared/subagent";
+import { fromParentMetadata, MAX_SUBAGENT_REPORT_TURNS, subagentReportMetadata, type SubagentReportEntry } from "@autopr/shared/subagent";
+import { Effect } from "effect";
 import { describe, expect, it } from "vite-plus/test";
 
 import type { Doc } from "./_generated/dataModel";
 import { fakeDb, handlerOf } from "./lib/fakeDb.test-helper";
+import { hashAgentPersistenceToken } from "./lib/agentPersistence";
 import { machineOwnerId } from "./lib/subagent";
 import { createTurn } from "./messages";
-import { draft, list, pendingReports, place, restoreReports, revise, wakeTargets } from "./subagents";
-import { markRunFinished, markRunStarted, removeInternal } from "./threads";
+import { draft, list, pendingReports, place, restoreReports, revise, tree, wakeTargets } from "./subagents";
+import { markRunFinished, markRunFinishedFromAgentInternal, markRunStarted, removeInternal, type RunFinishedFromAgent } from "./threads";
 
 const drafted = handlerOf(draft);
 const placed = handlerOf(place);
@@ -140,12 +142,65 @@ describe("subagents", () => {
     expect(thread(child.threadId).subagent?.reportAt).toBeUndefined();
   });
 
-  it("stops taking subagent reports after too many turns without the user", async () => {
+  it("holds a subagent's report until its own subagents are done", async () => {
+    const { ctx, thread } = context();
+    const child = await draftChild(ctx, "parent");
+    await placed(ctx, { threadId: child.threadId, placement: "shared" });
+    const nested = await draftChild(ctx, child.threadId, "Check the edge cases");
+    await placed(ctx, { threadId: nested.threadId, placement: "shared" });
+    await message(ctx, nested.threadId, "nested");
+
+    await runTurn(ctx, child.threadId, "first");
+    expect(thread(child.threadId).subagent).toMatchObject({ rest: "done" });
+    expect(thread(child.threadId).subagent?.reportAt).toBeUndefined();
+    const summaries = await handlerOf(tree)(ctx, { threadId: "parent" }) as Array<{ path: string; status: string }>;
+    expect(summaries.map(({ path, status }) => [path, status])).toEqual([["1", "waiting"], ["1.1", "working"]]);
+
+    await started(ctx, { threadId: nested.threadId, runId: "run-nested", assistantMessageId: "assistant-nested" });
+    await finished(ctx, { threadId: nested.threadId, runId: "run-nested" });
+    expect(await handlerOf(wakeTargets)(ctx, { threadId: nested.threadId })).toMatchObject({ threadIds: [child.threadId] });
+    const pending = await handlerOf(pendingReports)(ctx, { threadId: child.threadId }) as { reports: Array<SubagentReportEntry & { reportedAt: number }> };
+    await message(ctx, child.threadId, "report", subagentReportMetadata(pending.reports));
+    await started(ctx, { threadId: child.threadId, runId: "run-report", assistantMessageId: "assistant-report" });
+    await finished(ctx, { threadId: child.threadId, runId: "run-report" });
+    expect(thread(child.threadId).subagent?.reportAt).toEqual(expect.any(Number));
+  });
+
+  it("does not restart a stopped thread for reports that are still waiting", async () => {
+    const { ctx, thread } = context();
+    const child = await draftChild(ctx, "parent");
+    await placed(ctx, { threadId: child.threadId, placement: "shared" });
+    await runTurn(ctx, child.threadId, "child");
+    const tokenHash = await Effect.runPromise(hashAgentPersistenceToken("token"));
+    const finishFromAgent = async (id: string, stop: boolean) => {
+      await turn(ctx, {
+        projectId: "p1", threadId: "parent", assistantMessageId: `assistant-${id}`, agentPersistenceTokenHash: tokenHash,
+        userMessage: { messageId: `user-${id}`, parts: [{ type: "text", text: "Go" }] },
+      });
+      await started(ctx, { threadId: "parent", runId: `run-${id}`, assistantMessageId: `assistant-${id}` });
+      if (stop) await ctx.db.patch(thread("parent")._id, { run: { ...thread("parent").run!, stopped: true } });
+      const result = await handlerOf(markRunFinishedFromAgentInternal)(ctx, {
+        threadId: "parent", assistantMessageId: `assistant-${id}`, tokenHash, runId: `run-${id}`,
+      }) as RunFinishedFromAgent;
+      return result.wake;
+    };
+
+    expect(await finishFromAgent("stopped", true)).toEqual([]);
+    expect(await finishFromAgent("finished", false)).toEqual(["parent"]);
+  });
+
+  it("stops taking subagent reports after too many turns without the user or the parent", async () => {
     const { ctx, thread } = context();
     await ctx.db.patch(thread("parent")._id, { subagentReportTurns: MAX_SUBAGENT_REPORT_TURNS });
     await expect(message(ctx, "parent", "report", subagentReportMetadata([]))).rejects.toThrow();
     await message(ctx, "parent", "user");
     expect(thread("parent").subagentReportTurns).toBe(0);
+
+    const child = await draftChild(ctx, "parent");
+    await placed(ctx, { threadId: child.threadId, placement: "shared" });
+    await ctx.db.patch(thread(child.threadId)._id, { subagentReportTurns: MAX_SUBAGENT_REPORT_TURNS });
+    await message(ctx, child.threadId, "from-parent", fromParentMetadata("1"));
+    expect(thread(child.threadId).subagentReportTurns).toBe(0);
   });
 
   it("removes a thread's subagents with it", async () => {

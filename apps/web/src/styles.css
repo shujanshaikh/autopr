@@ -306,6 +306,28 @@
   box-shadow: inset 0 1px color-mix(in srgb, white 16%, transparent);
 }
 
+@keyframes subagent-working {
+  0%,
+  100% {
+    opacity: 0.25;
+  }
+
+  50% {
+    opacity: 1;
+  }
+}
+
+.autopr-subagent-working > span {
+  animation: subagent-working 1.4s ease-in-out infinite;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .autopr-subagent-working > span {
+    animation: none;
+    opacity: 0.8;
+  }
+}
+
 .dark .autopr-sub-agent-activity {
   border-color: color-mix(in srgb, white 8%, transparent);
   background: color-mix(in srgb, var(--project-panel-soft, var(--card)) 94%, white 2%);

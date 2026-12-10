@@ -69,6 +69,7 @@ export function subagentSummary(thread: Doc<"threads">, children: ReadonlyArray<
     status: subagentStatus(thread, children, now),
     placement: state?.placement,
     prompt: state?.prompt ?? "",
+    provider: thread.agentProvider,
     model: thread.agentModel,
     sandboxId: state?.placement === "fresh" ? thread.sandboxId : undefined,
     baseBranch: state?.placement === "fresh" ? thread.baseBranch : undefined,

@@ -69,6 +69,22 @@ export const list = query({
   })),
 });
 
+export const tree = query({
+  args: { threadId: v.string() },
+  handler: (ctx, args) => runQueryHandler(ctx, Effect.gen(function* () {
+    const identity = yield* currentIdentity;
+    const root = identity ? yield* findOwnedThread(args.threadId, identity.subject) : null;
+    if (!root) return [];
+    const now = yield* Clock.currentTimeMillis;
+    const descendants = yield* subagentDescendants(root);
+    return descendants.map((thread) => subagentSummary(
+      thread,
+      descendants.filter((child) => child.subagent?.parentThreadId === thread.threadId),
+      now,
+    ));
+  })),
+});
+
 export const draft = mutation({
   args: {
     parentThreadId: v.string(),

@@ -336,7 +336,7 @@ const prepareTurn = Effect.fn("prepareAgentTurn")(function* (payload: AgentTaskP
       userId: options.userId,
       organizationId: options.organizationId,
       sandboxId,
-      subagents: options.canStartSubagents === false ? undefined : { path: options.subagent?.path },
+      subagents: options.canStartSubagents ? { path: options.subagent?.path } : undefined,
       pilot: options.pilot?.role === "pilot" ? options.pilot : undefined,
       saveDrive,
     })),
@@ -381,7 +381,7 @@ const prepareTurn = Effect.fn("prepareAgentTurn")(function* (payload: AgentTaskP
         ? pilotInstructions({ role: options.pilot.role, name: options.pilot.name, threadId: options.threadId, maxCrewThreads: MAX_CREW_THREADS })
         : undefined,
       options.subagent
-        ? subagentInstructions({ path: options.subagent.path, placement: options.subagent.placement, canSpawn: options.canStartSubagents !== false })
+        ? subagentInstructions({ path: options.subagent.path, placement: options.subagent.placement, canSpawn: options.canStartSubagents })
         : undefined,
     ].filter(Boolean).join("\n\n") || undefined,
   });

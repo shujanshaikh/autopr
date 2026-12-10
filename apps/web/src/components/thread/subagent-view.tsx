@@ -8,7 +8,7 @@ import { useState } from "react";
 
 import Loader from "#/components/loader";
 import { SideThreadView } from "./side-thread-view";
-import { SubagentStatusDot, subagentStatusLabel, type ThreadSubagent, type ThreadSubagentLink } from "./thread-subagents";
+import { SubagentStatusMark, subagentStatusLabel, type ThreadSubagent, type ThreadSubagentLink } from "./thread-subagents";
 
 function placementLabel(subagent: ThreadSubagent) {
   if (!subagent.placement) return "Not placed yet";
@@ -80,7 +80,7 @@ export function SubagentView({
         {subagent ? (
           <>
             <span className="inline-flex shrink-0 items-center gap-1.5 text-muted-foreground">
-              <SubagentStatusDot status={subagent.status} />
+              <SubagentStatusMark status={subagent.status} />
               {subagentStatusLabel(subagent.status)}
             </span>
             <span className="min-w-0 truncate text-muted-foreground/70" title={subagent.branch}>

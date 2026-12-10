@@ -204,7 +204,7 @@ function services(session: SandboxSession, rows: unknown[]) {
 const payload = (repo: string, model: AgentTaskPayload["options"]["model"]): AgentTaskPayload => ({
   options: {
     projectId: "project-1", threadId: "thread-1", userMessageId: "user-1", assistantMessageId: "assistant-1",
-    persistenceToken: "grant", sandboxCacheKey: "cache", sandboxId: "host-1", sandboxWorkDir: repo,
+    persistenceToken: "grant", sandboxCacheKey: "cache", sandboxId: "host-1", sandboxWorkDir: repo, canStartSubagents: true,
     userId: "owner", startedAt: 1_000, repository: "acme/widget", repoBranch: "autopr/fix-sum", repoBaseBranch: "main", model,
   },
   prompt: { text: "sum() subtracts. Fix it and run the tests.", files: [] },

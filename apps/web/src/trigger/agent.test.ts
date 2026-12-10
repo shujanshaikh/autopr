@@ -246,6 +246,7 @@ const payload = (resume?: AgentTaskPayload["resume"]): AgentTaskPayload => ({
     sandboxId: "machine-1",
     sandboxCacheKey: "cache",
     sandboxWorkDir: "/workspace",
+    canStartSubagents: true,
     userId: "owner",
     startedAt: 1_000,
     repository: "acme/widget",
