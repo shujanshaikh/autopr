@@ -1,11 +1,10 @@
 import {
-  ASSISTANT_MESSAGE_ID_HEADER,
   runChunks,
   RunStreamError,
   RunStreamReadFailed,
-  TRIGGER_RUN_ID_HEADER,
   type RunStreamStatus,
 } from "@autopr/shared/run-stream";
+import { ASSISTANT_MESSAGE_ID_HEADER, TRIGGER_RUN_ID_HEADER } from "@autopr/shared/run-stream-headers";
 import { threadApi } from "@autopr/shared/web-api";
 import { readUIMessageStream, type UIMessage } from "ai";
 import { Effect, Option, Schema, Stream } from "effect";

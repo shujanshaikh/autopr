@@ -1,6 +1,6 @@
 import type { UseChatHelpers } from "@ai-sdk/react";
 import { withAssistantRunMetadata } from "@autopr/shared/assistant-message-metadata";
-import { TRIGGER_RUN_ID_HEADER } from "@autopr/shared/run-stream";
+import { TRIGGER_RUN_ID_HEADER } from "@autopr/shared/run-stream-headers";
 import { threadApi } from "@autopr/shared/web-api";
 import { useAccessToken } from "@workos/authkit-tanstack-react-start/client";
 import type { ChatStatus, PrepareReconnectToStreamRequest, UIMessage } from "ai";
@@ -15,7 +15,7 @@ import {
 
 import { useActiveRunTimer } from "#/components/thread/use-active-run-timer";
 import type { AgentChatClientInput } from "#/lib/trigger-agent-contract";
-import { TriggerChatTransport } from "#/lib/trigger-chat-transport";
+import { DeferredChatTransport } from "#/lib/chat-runtime-loader";
 import { UIMessageStreamProtocolTransport } from "#/lib/ui-message-stream-protocol";
 
 type ChatHelpers = UseChatHelpers<UIMessage>;
@@ -101,7 +101,8 @@ export function useThreadChatTransport({
   );
 
   const transport = useMemo(
-    () => new UIMessageStreamProtocolTransport<UIMessage>(new TriggerChatTransport<UIMessage>({
+    () => new UIMessageStreamProtocolTransport<UIMessage>(new DeferredChatTransport<UIMessage>(
+      (runtime) => new runtime.TriggerChatTransport<UIMessage>({
         api: agentApi,
         onChatSendMessage: handleChatSendMessage,
         onChatEnd: handleChatEnd,
@@ -119,7 +120,8 @@ export function useThreadChatTransport({
           };
         },
         prepareReconnectToStreamRequest,
-      })),
+      }),
+    )),
     [
       agentApi,
       handleChatEnd,

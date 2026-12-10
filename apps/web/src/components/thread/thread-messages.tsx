@@ -14,7 +14,14 @@ import {
   DialogTrigger,
 } from "@autopr/ui/components/dialog";
 import { cn } from "@autopr/ui/lib/utils";
-import { getToolName, isFileUIPart, isReasoningUIPart, isTextUIPart, isToolUIPart, type UIMessage } from "ai";
+import {
+  getToolName,
+  isFileUIPart,
+  isReasoningUIPart,
+  isTextUIPart,
+  isToolUIPart,
+} from "@autopr/shared/ui-message-parts";
+import type { UIMessage } from "ai";
 import { Check, ChevronDown, Copy } from "lucide-react";
 import { type ReactNode, useCallback, useEffect, useMemo, useRef, useState } from "react";
 

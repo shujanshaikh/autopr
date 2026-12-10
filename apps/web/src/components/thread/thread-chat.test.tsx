@@ -5,7 +5,6 @@ import type { ChatStatus, UIMessage } from "ai";
 import type { ComponentProps, FormEvent, KeyboardEvent, PropsWithChildren } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vite-plus/test";
 
-import type { TriggerChatTransport } from "#/lib/trigger-chat-transport";
 import type { ThreadMessages } from "./thread-messages";
 
 const mocks = vi.hoisted(() => ({
@@ -18,7 +17,6 @@ const mocks = vi.hoisted(() => ({
     stop: vi.fn(),
     clearError: vi.fn(),
   },
-  taskOptions: vi.fn<(options: ConstructorParameters<typeof TriggerChatTransport>[0]) => void>(),
   getAccessToken: vi.fn().mockResolvedValue("test-token"),
   mutation: vi.fn(),
   composerText: "Follow up",
@@ -37,14 +35,7 @@ const mocks = vi.hoisted(() => ({
   pullRequestChecks: { data: undefined as undefined | { headSha: string; truncated: boolean; checks: Array<{ id: string; name: string; status: "success" | "failure" | "pending" | "neutral"; description: string; url: string | null }> } },
 }));
 
-vi.mock("@ai-sdk/react", () => ({ useChat: () => mocks.chat }));
-vi.mock("#/lib/trigger-chat-transport", () => ({
-  TriggerChatTransport: class {
-    constructor(options: ConstructorParameters<typeof TriggerChatTransport>[0]) {
-      mocks.taskOptions(options);
-    }
-  },
-}));
+vi.mock("#/components/thread/use-deferred-chat", () => ({ useDeferredChat: () => mocks.chat }));
 vi.mock("@workos/authkit-tanstack-react-start/client", () => ({
   useAccessToken: () => ({ getAccessToken: mocks.getAccessToken }),
 }));
@@ -177,6 +168,35 @@ describe("ThreadChat follow-ups while the agent runs", () => {
     await act(async () => fireEvent.click(screen.getByRole("button", { name: "Send queued message now" })));
     expect(mocks.chat.sendMessage).toHaveBeenCalledExactlyOnceWith({ text: "Follow up", files: [image] });
     expect(screen.queryByRole("region", { name: "Queued messages" })).toBeNull();
+  });
+
+  it("keeps a queued message whose send fails and retries it on Send now", async () => {
+    mocks.chat.status = "streaming";
+    mocks.chat.sendMessage = vi.fn()
+      .mockRejectedValueOnce(new Error("Failed to fetch dynamically imported module"))
+      .mockResolvedValue(undefined);
+    const { rerender } = render(<ThreadChat {...props} />);
+    await pressEnter();
+
+    mocks.chat.status = "ready";
+    await act(async () => rerender(<ThreadChat {...props} />));
+    expect(mocks.chat.sendMessage).toHaveBeenCalledOnce();
+    expect(queuedText()).toContain("Follow up");
+    expect(queuedText()).toContain("Couldn't send");
+
+    await act(async () => fireEvent.click(screen.getByRole("button", { name: "Send queued message now" })));
+    expect(mocks.chat.sendMessage).toHaveBeenCalledTimes(2);
+    expect(mocks.chat.sendMessage).toHaveBeenLastCalledWith({ text: "Follow up" });
+    expect(screen.queryByRole("region", { name: "Queued messages" })).toBeNull();
+  });
+
+  it("keeps a new thread's first prompt when its send fails", async () => {
+    mocks.chat.sendMessage = vi.fn().mockRejectedValueOnce(new Error("Failed to fetch dynamically imported module"));
+    await act(async () => render(<ThreadChat {...props} threadId="thread-first-prompt" initialPrompt="Build the thing" />));
+
+    expect(mocks.chat.sendMessage).toHaveBeenCalledExactlyOnceWith({ text: "Build the thing" });
+    expect(queuedText()).toContain("Build the thing");
+    expect(queuedText()).toContain("Couldn't send");
   });
 
   it("keeps a queued message when another client starts a run while its images upload", async () => {
