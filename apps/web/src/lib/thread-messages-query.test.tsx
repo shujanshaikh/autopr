@@ -114,7 +114,8 @@ describe("useThreadMessages", () => {
   });
 
   it("leaves the reply its live stream is delivering to the stream, and loads it once the stream ends", async () => {
-    const streamedRows = rows.map((row) => ({ ...row, messageId: `${row.messageId}-9`, ...(row.role === "assistant" ? { partsPieces: ["s"] } : {}) }));
+    const tail = { type: "text", text: "unassembled tail" };
+    const streamedRows = rows.map((row) => ({ ...row, messageId: `${row.messageId}-9`, ...(row.role === "assistant" ? { parts: [tail], partsPieces: ["s"] } : {}) }));
     const pieceS = { messageId: "a1-9", piece: "s" };
     mocks.rows = streamedRows;
     const stream = renderHook(({ messageId }: { messageId?: string }) => useStreamingReply("t9", messageId, undefined), {
@@ -128,7 +129,7 @@ describe("useThreadMessages", () => {
 
     mocks.hydrate.mockResolvedValueOnce([{ ...pieceS, parts: assistantParts }]);
     stream.rerender({ messageId: undefined });
-    await waitFor(() => expect(view.result.current.initialMessages?.[1]?.parts).toEqual(assistantParts));
+    await waitFor(() => expect(view.result.current.initialMessages?.[1]?.parts).toEqual([...assistantParts, tail]));
     expect(mocks.hydrate).toHaveBeenCalledOnce();
   });
 

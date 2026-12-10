@@ -101,7 +101,7 @@ function withStoredParts(rows: StoredMessageRow[], partsByKey: PartsCache, strea
   for (const row of rows) {
     const parts = assembleAssistantParts(row, partsByKey);
     if (parts === undefined && row.messageId !== streamingReplyId) return undefined;
-    assembled.push(parts === undefined || parts === row.parts ? row : { ...row, parts });
+    assembled.push(parts === row.parts ? row : { ...row, parts: parts ?? [] });
   }
   return assembled;
 }
