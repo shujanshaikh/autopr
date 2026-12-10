@@ -35,6 +35,7 @@ const cachedMessages = new Map<string, StoredMessageRow[]>();
 const prefetchedAt = new Map<string, number>();
 const prefetches = new Map<string, Promise<void>>();
 
+const STALLED_STREAM_MS = 6_000;
 const streamingReplies = new Map<string, string>();
 const streamingListeners = new Set<() => void>();
 
@@ -51,11 +52,14 @@ function setStreamingReply(threadId: string, messageId: string | undefined) {
   for (const listener of streamingListeners) listener();
 }
 
-export function useStreamingReply(threadId: string, messageId: string | undefined) {
+export function useStreamingReply(threadId: string, messageId: string | undefined, delivered: unknown) {
   useEffect(() => {
+    if (messageId === undefined) return;
     setStreamingReply(threadId, messageId);
-    return () => setStreamingReply(threadId, undefined);
-  }, [threadId, messageId]);
+    const stalled = setTimeout(() => setStreamingReply(threadId, undefined), STALLED_STREAM_MS);
+    return () => clearTimeout(stalled);
+  }, [threadId, messageId, delivered]);
+  useEffect(() => () => setStreamingReply(threadId, undefined), [threadId, messageId]);
 }
 
 const hasUploadedFiles = (parts: StoredMessageRow["parts"]) => parts.some((part) => r2KeyOf(part) !== null);

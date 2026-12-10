@@ -970,7 +970,7 @@ function ThreadChatRuntime({
     messages,
   });
   useMergePersistedMessages(initialMessages, status === "ready" && !serverStreaming, setMessages);
-  useStreamingReply(threadId, status === "streaming" ? activeRun(thread)?.assistantMessageId : undefined);
+  useStreamingReply(threadId, status === "streaming" ? activeRun(thread)?.assistantMessageId : undefined, messages);
   const composerGitStatus = composerGitStatusQuery.data ?? thread?.gitStatus;
   const diff = useThreadChatDiff({
     projectId,
