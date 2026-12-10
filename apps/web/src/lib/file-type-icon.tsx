@@ -6,21 +6,12 @@ let getIcon: GetIcon | undefined;
 let loading: Promise<void> | undefined;
 const listeners = new Set<() => void>();
 
-function loadIcons() {
-  loading ??= import("material-file-icons").then(
-    (icons) => {
-      getIcon = icons.getIcon;
-      for (const listener of listeners) listener();
-    },
-    () => {
-      loading = undefined;
-    },
-  );
-}
-
 function subscribe(listener: () => void) {
   listeners.add(listener);
-  loadIcons();
+  loading ??= import("material-file-icons").then((icons) => {
+    getIcon = icons.getIcon;
+    for (const notify of listeners) notify();
+  });
   return () => {
     listeners.delete(listener);
   };
