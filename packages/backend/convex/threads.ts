@@ -526,6 +526,7 @@ export const claimThreadMachineDeletionInternal = internalMutation({
       || isThreadBusy(thread, now)
       || isGitLeaseActive(thread, now)
       || (yield* listOwnedSideThreads(thread)).some((side) => isThreadBusy(side, now))
+      || (yield* subagentDescendants(thread)).some((subagent) => machineOwnerId(subagent) === thread.threadId && isThreadBusy(subagent, now))
       || (thread.worktreeStatus === "provisioning" && now - (thread.worktreeUpdatedAt ?? 0) < WORKTREE_PROVISION_LEASE_MS)
       || (thread.sandboxDeletionClaim && thread.sandboxDeletionClaim.expiresAt > now)) return false;
     yield* dbWrite((db) => db.patch(thread._id, {

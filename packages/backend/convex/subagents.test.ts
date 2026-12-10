@@ -8,7 +8,7 @@ import { hashAgentPersistenceToken } from "./lib/agentPersistence";
 import { machineOwnerId } from "./lib/subagent";
 import { createTurn } from "./messages";
 import { draft, list, pendingReports, place, restoreReports, revise, tree, wakeTargets } from "./subagents";
-import { createSideThread, markRunFinished, markRunFinishedFromAgentInternal, markRunStarted, removeInternal, type RunFinishedFromAgent } from "./threads";
+import { claimThreadMachineDeletionInternal, createSideThread, markRunFinished, markRunFinishedFromAgentInternal, markRunStarted, removeInternal, type RunFinishedFromAgent } from "./threads";
 
 const drafted = handlerOf(draft);
 const placed = handlerOf(place);
@@ -108,6 +108,18 @@ describe("subagents", () => {
     const fresh = await draftChild(ctx, "parent", "Fix the limiter");
     await placed(ctx, { threadId: fresh.threadId, placement: "fresh" });
     expect(await handlerOf(createSideThread)(ctx, { parentThreadId: fresh.threadId })).toEqual(expect.any(String));
+  });
+
+  it("keeps a machine while a shared subagent is working on it", async () => {
+    const { ctx } = context();
+    const shared = await draftChild(ctx, "parent");
+    await placed(ctx, { threadId: shared.threadId, placement: "shared" });
+    await message(ctx, shared.threadId, "busy");
+    const claim = () => handlerOf(claimThreadMachineDeletionInternal)(ctx, { threadId: "parent", attemptId: "delete-1", sandboxId: "machine-parent" });
+    expect(await claim()).toBe(false);
+    await started(ctx, { threadId: shared.threadId, runId: "run-busy", assistantMessageId: "assistant-busy" });
+    await finished(ctx, { threadId: shared.threadId, runId: "run-busy" });
+    expect(await claim()).toBe(true);
   });
 
   it("stacks a fresh subagent only on a sibling whose branch is on GitHub", async () => {
