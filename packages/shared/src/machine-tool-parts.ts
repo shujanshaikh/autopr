@@ -68,30 +68,7 @@ function toolDiffPayload(change: FileChange): ToolDiffPayload {
   };
 }
 
-type PatchOperation = { type: "create_file" | "update_file" | "delete_file"; path: string; diff?: string };
-
 const PATCH_OPERATIONS: ReadonlySet<unknown> = new Set(["create_file", "update_file", "delete_file"]);
-
-const isPatchOperationType = (value: unknown): value is PatchOperation["type"] => PATCH_OPERATIONS.has(value);
-
-const isOptionalString = (value: unknown): value is string | undefined => value === undefined || Predicate.isString(value);
-
-function patchOperation(input: unknown): PatchOperation | undefined {
-  const operation = Predicate.isObject(input) ? input.operation : undefined;
-  if (!Predicate.isObject(operation)) return undefined;
-  const { type, path, diff } = operation;
-  if (!isPatchOperationType(type) || !Predicate.isString(path) || !isOptionalString(diff)) return undefined;
-  return { type, path, diff };
-}
-
-function patchResult(output: unknown): ToolResult | null {
-  if (!Predicate.isObject(output)) return null;
-  const { status, output: body } = output;
-  if ((status !== "completed" && status !== "failed") || !isOptionalString(body)) return null;
-  return status === "completed"
-    ? { ok: true, body: body ?? "" }
-    : { ok: false, body: body || "The patch could not be applied." };
-}
 
 const hunkLines = (hunks: readonly string[]) => {
   const text = hunks.filter(Boolean).join("\n");
@@ -99,13 +76,13 @@ const hunkLines = (hunks: readonly string[]) => {
 };
 
 function patchToolInput(input: unknown): FileToolInput {
-  const operation = patchOperation(input);
-  if (!operation) return { created: false, contents: [] };
-  const { path, diff = "" } = operation;
-  const created = operation.type === "create_file";
+  const operation = Predicate.isObject(input) && Predicate.isObject(input.operation) ? input.operation : {};
+  const { type, path, diff = "" } = operation;
+  if (!PATCH_OPERATIONS.has(type) || !Predicate.isString(path) || !Predicate.isString(diff)) return { created: false, contents: [] };
+  const created = type === "create_file";
   try {
     if (created) return { path, created, contents: [createdFileContent(diff)] };
-    if (operation.type === "delete_file") return { path, created, contents: [] };
+    if (type === "delete_file") return { path, created, contents: [] };
     const hunks = patchHunks(diff);
     return {
       path,
@@ -139,7 +116,10 @@ export function fileToolInput(slug: string, input: unknown): FileToolInput | und
 
 function toolResult(slug: string, output: unknown): ToolResult | null {
   if (slug !== "apply_patch") return parseMachineToolText(output);
-  return patchResult(output);
+  if (!Predicate.isObject(output)) return null;
+  const { status, output: body = "" } = output;
+  if ((status !== "completed" && status !== "failed") || !Predicate.isString(body)) return null;
+  return status === "completed" ? { ok: true, body } : { ok: false, body: body || "The patch could not be applied." };
 }
 
 function shownDetails(slug: string, input: unknown) {

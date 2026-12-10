@@ -58,15 +58,6 @@ const isHandoffFilePart = (value: unknown): value is FileUIPart =>
   && Predicate.isString(value.mediaType)
   && (value.filename === undefined || Predicate.isString(value.filename));
 
-function parseHandoffJson(raw: string) {
-  try {
-    const parsed: unknown = JSON.parse(raw);
-    return Predicate.isObject(parsed) ? parsed : undefined;
-  } catch {
-    return undefined;
-  }
-}
-
 export function readThreadPromptHandoff(threadId: string): ThreadPromptHandoff | null {
   if (typeof window === "undefined") {
     return null;
@@ -77,8 +68,13 @@ export function readThreadPromptHandoff(threadId: string): ThreadPromptHandoff |
     return null;
   }
 
-  const parsed = parseHandoffJson(raw);
-  if (!parsed) {
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(raw);
+  } catch {
+    return null;
+  }
+  if (!Predicate.isObject(parsed)) {
     return null;
   }
 
