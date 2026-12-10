@@ -9,11 +9,12 @@ export default defineConfig({
     ignorePatterns: ["repos/**", "**/convex/_generated/**", "**/routeTree.gen.ts"],
     jsPlugins: [
       { name: "vite-plus", specifier: "vite-plus/oxlint-plugin" },
-      { name: "autopr", specifier: "./lint/no-comments-plugin.mjs" },
+      { name: "autopr", specifier: "./lint/plugin.mjs" },
     ],
     rules: {
       "vite-plus/prefer-vite-plus-imports": "error",
       "autopr/no-comments": "error",
+      "autopr/no-vendored-imports": "error",
       "typescript/no-explicit-any": "error",
     },
     overrides: [
@@ -78,6 +79,15 @@ export default defineConfig({
       {
         files: ["apps/web/src/**/*-server.ts", "apps/web/src/**/*.test.{ts,tsx}", "apps/web/src/trigger/**"],
         rules: { "no-restricted-imports": "off" },
+      },
+      {
+        files: ["apps/mobile/**"],
+        rules: {
+          "autopr/no-restricted-keys": [
+            "error",
+            [{ name: "experimental_backgroundImage", message: "React Native 0.85 smears these gradients in dark mode. Fade edges another way." }],
+          ],
+        },
       },
       {
         files: ["packages/agent/**"],

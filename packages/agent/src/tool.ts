@@ -21,9 +21,13 @@ export function agentTool<S extends ToolSchema, R>(
   action: (input: S["Type"], context: ToolCallContext) => Effect.Effect<string, unknown, R>,
 ): AgentTool<R> {
   const document = Schema.toJsonSchemaDocument(schema);
-  const root: Record<string, unknown> = Predicate.isObject(document.schema) && document.schema.type === "object"
-    ? { ...document.schema }
-    : { type: "object", properties: {} };
+  if (!Predicate.isObject(document.schema) || document.schema.type !== "object") {
+    throw new Error(`Tool ${name}: the input schema must be a Schema.Struct, because Anthropic and OpenAI reject a tool list whose input is not a top-level object.`);
+  }
+  if (JSON.stringify(document).includes("\"NaN\"")) {
+    throw new Error(`Tool ${name}: use Schema.Finite instead of Schema.Number, because Anthropic and OpenAI reject a tool list whose numbers may be NaN or Infinity.`);
+  }
+  const root: Record<string, unknown> = { ...document.schema };
   return {
     name,
     description,

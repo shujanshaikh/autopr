@@ -56,10 +56,75 @@ const noCommentsRule = defineRule({
   },
 });
 
+const VENDORED_RE = /(?:^|\/)repos\//;
+
+const noVendoredImportsRule = defineRule({
+  meta: {
+    type: "problem",
+    docs: {
+      description: "Ban imports from the read-only library sources in repos/.",
+    },
+    schema: [],
+  },
+  create(context) {
+    const check = (source) => {
+      if (source?.type === "Literal" && typeof source.value === "string" && VENDORED_RE.test(source.value)) {
+        context.report({
+          node: source,
+          message: "repos/ holds library sources to read, pinned to the installed version. Import the installed package instead.",
+        });
+      }
+    };
+    return {
+      ImportDeclaration: (node) => check(node.source),
+      ExportNamedDeclaration: (node) => check(node.source),
+      ExportAllDeclaration: (node) => check(node.source),
+      ImportExpression: (node) => check(node.source),
+    };
+  },
+});
+
+const noRestrictedKeysRule = defineRule({
+  meta: {
+    type: "problem",
+    docs: {
+      description: "Ban object keys, JSX props and member names that are known to misbehave.",
+    },
+    schema: [
+      {
+        type: "array",
+        items: {
+          type: "object",
+          properties: { name: { type: "string" }, message: { type: "string" } },
+          required: ["name", "message"],
+        },
+      },
+    ],
+  },
+  create(context) {
+    const banned = new Map((context.options[0] ?? []).map(({ name, message }) => [name, message]));
+    const check = (node, name) => {
+      const message = banned.get(name);
+      if (message) context.report({ node, message: `${name}: ${message}` });
+    };
+    return {
+      Property: (node) => {
+        if (!node.computed) check(node.key, node.key.name ?? node.key.value);
+      },
+      JSXAttribute: (node) => check(node.name, node.name.name),
+      MemberExpression: (node) => {
+        if (!node.computed) check(node.property, node.property.name);
+      },
+    };
+  },
+});
+
 const plugin = definePlugin({
   meta: { name: "autopr" },
   rules: {
     "no-comments": noCommentsRule,
+    "no-vendored-imports": noVendoredImportsRule,
+    "no-restricted-keys": noRestrictedKeysRule,
   },
 });
 

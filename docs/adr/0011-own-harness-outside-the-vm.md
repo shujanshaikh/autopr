@@ -6,9 +6,8 @@
 
 - Turns run Autopr's own model loop in the Trigger.dev worker, and the thread's Boat VM only runs the tools the loop calls. The project owner chose to own the harness instead of driving a vendor's: the loop no longer depends on Boat's prompt API or on a vendor's event format, token counts are real, and the user's API key never enters the VM.
 - The worker reads the user's Anthropic or OpenAI key from WorkOS Vault for each turn and calls the provider directly. Machines created under the previous design still hold the key in their environment until they are deleted.
-- `packages/agent` takes a `LanguageModel` and never imports a provider package; provider packages and keys stay in `apps/web` (lint rule in `vite.config.ts`).
 - The model catalog still comes from Boat's public `provider-models` list, because it carries labels, reasoning levels and defaults that neither provider's API returns. A model's id is the name its provider's API knows it by (the list's `sdkId`), and entries without one are dropped (`packages/backend/convex/lib/agentModels.ts`).
-- Provider ids are `anthropic` and `openai`, and nothing translates what earlier designs stored: a model choice or favourite that names another provider or an alias is ignored and the default model runs. `migrations.dropVendorHarnessState` clears those values, the thread fields the vendor harnesses wrote, and run metrics measured on other agents. It runs hourly until the follow-up change removes it together with the five leftover thread fields in the schema, which stay optional until then only because Convex refuses a schema that existing documents do not match.
+- Provider ids are `anthropic` and `openai`, and nothing translates what earlier designs stored: a model choice or favourite that names another provider or an alias is ignored and the default model runs.
 - Earlier turns reach the model as text only: what the user and the agent said, without tool calls or their output. The checkout holds what those turns changed, a new turn stays cheap, and tool parts saved by older harnesses never have to be replayed to a provider. `thread_read` pages through the full history.
 - The worker reads a thread's history a page at a time and Convex strips earlier messages to their text before returning them, because a Convex function returns at most 16 MiB and a long thread's tool output is larger than that.
 - The loop never edits a conversation it has already sent. Claude models from Fable 5.1 on bind each thinking block to the messages before it and reject a request that replays one after an edit, OpenAI drops its reasoning after one, and both lose their prompt cache. The provider trims instead: Claude summarizes the conversation above 200,000 input tokens (models without compaction clear old tool results above 120,000) and OpenAI compacts at the same size. Claude requests also ask the API to drop a mismatched thinking block instead of failing, as a net under bugs.
@@ -23,7 +22,6 @@
 - A reply the provider cut off at its output limit or content filter fails the turn, because a tool call may have been lost with it.
 - The worker keeps the VM awake during a turn, because only Boat's own agent prompts push back a sandbox's auto-stop deadline ([auto-stop](https://docs.boat.dev/long-running-tasks/auto-stop)).
 - A write sub-agent runs on a fork of the machine and its patch is applied to the parent when it finishes; the tool call blocks until then, so no task ID has to outlive a request.
-- Tool input schemas are top-level objects and numbers use `Schema.Finite`, because both providers reject the whole tool list otherwise.
 
 ## Rejected
 

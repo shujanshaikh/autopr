@@ -21,7 +21,7 @@
 - The setup marker lives in Git's directory (`autopr-setup.done`), so it never shows in `git status`.
 - Convex runs no Git. The web route holds the GitHub token and prepares the checkout.
 - Saved snapshots need a paid Boat plan. On the trial the save fails and threads boot from Boat's stock image.
-- Passive reads (status, Git inspection) never wake a stopped VM (`packages/agent/src/sandbox/sandboxes.test.ts`).
+- Passive reads (status, Git inspection) never wake a stopped VM.
 - Each user's sandboxes run on their own Boat account, connected with OAuth. The deployment has no Boat account, so a user who has not connected one, or whose connection Boat revoked, gets "Connect your Boat account" instead of a sandbox. Autopr does not track what sandboxes cost; Boat bills the user.
 - Boat tokens live in Convex, not Vault, because Convex actions and crons call Boat themselves.
 - Boat ends a connection when two refreshes overlap or an old refresh token is replayed after a minute, so a refresh holds a lease in Convex. A failed refresh is repeated once with the same token and keeps its lease until it expires.
