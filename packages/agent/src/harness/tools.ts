@@ -15,15 +15,6 @@ const LIMITS: SandboxToolsOptions["limits"] = {
   process_logs: { maxOutputBytes: OUTPUT_BYTES },
 };
 
-function finalResultTools(session: SandboxSession, options: SandboxToolsOptions): ToolSet {
-  return Object.fromEntries(createSandboxTools(session.sdk, options).map((definition) => [definition.name, tool<ToolParameters, ToolResult, Record<string, never>>({
-    description: definition.description,
-    inputSchema: definition.inputSchema,
-    execute: (input, { abortSignal }) => definition.execute(input, undefined, abortSignal),
-    toModelOutput: ({ output }) => ({ type: "text", value: output.text }),
-  })]));
-}
-
 const READ_ONLY_TOOLS = ["run", "read_file", "start_process", "process_logs", "stop_process"] as const;
 
 export function machineTools(
@@ -32,11 +23,16 @@ export function machineTools(
   model?: Pick<HarnessModel, "patchTool">,
 ): ToolSet {
   const patches = access === "write" ? model?.patchTool : undefined;
-  const tools = finalResultTools(session, {
+  const tools: ToolSet = Object.fromEntries(createSandboxTools(session.sdk, {
     root: session.workDir,
     limits: LIMITS,
     ...(access === "read" || patches ? { allow: READ_ONLY_TOOLS } : {}),
-  });
+  }).map((definition) => [definition.name, tool<ToolParameters, ToolResult, Record<string, never>>({
+    description: definition.description,
+    inputSchema: definition.inputSchema,
+    execute: (input, { abortSignal }) => definition.execute(input, undefined, abortSignal),
+    toModelOutput: ({ output }) => ({ type: "text", value: output.text }),
+  })]));
   if (!patches) return tools;
   let earlier: Promise<unknown> = Promise.resolve();
   const inOrder = (operation: PatchOperation) => {
