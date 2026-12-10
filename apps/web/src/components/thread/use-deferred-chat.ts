@@ -147,7 +147,6 @@ export function useDeferredChat<UI_MESSAGE extends UIMessage>({
           }
           return;
         }
-        if (session.closed) return;
       }
       return run(chat);
     };
@@ -168,7 +167,9 @@ export function useDeferredChat<UI_MESSAGE extends UIMessage>({
       withChat((chat) => chat.sendMessage(...args));
 
     const resumeStream: DeferredChatHelpers<UI_MESSAGE>["resumeStream"] = (...args) =>
-      withChat((chat) => chat.resumeStream(...args));
+      withChat(async (chat) => {
+        if (!session.closed) await chat.resumeStream(...args);
+      });
 
     const stop: DeferredChatHelpers<UI_MESSAGE>["stop"] = () => withChat((chat) => chat.stop());
 

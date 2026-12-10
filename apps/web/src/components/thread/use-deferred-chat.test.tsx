@@ -66,6 +66,20 @@ describe("useDeferredChat", () => {
     expect(textOf(result.current.messages[1])).toBe("hello back");
   });
 
+  it("still sends a message queued before the runtime loads when the chat unmounts first", async () => {
+    vi.resetModules();
+    const { useDeferredChat: useFreshDeferredChat } = await import("./use-deferred-chat");
+    const transport = replyTransport("unused");
+    const { result, unmount } = renderHook(() =>
+      useFreshDeferredChat<UIMessage>({ id: "thread-5", messages: [], transport }));
+
+    const sent = result.current.sendMessage({ text: "first prompt" });
+    unmount();
+    await sent;
+
+    expect(transport.sendMessages).toHaveBeenCalledOnce();
+  });
+
   it("starts a fresh chat when the thread changes", async () => {
     const transport = replyTransport("unused");
     const { result, rerender } = renderHook(
