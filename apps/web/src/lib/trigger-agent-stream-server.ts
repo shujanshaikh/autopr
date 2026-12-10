@@ -14,7 +14,7 @@ import {
   type TriggerAgentRunLookup,
   TriggerRuns,
 } from "#/lib/trigger-agent-run-server";
-import { agentUIStream, subAgentUIStream } from "#/trigger/streams";
+import { agentUIStream } from "#/trigger/streams";
 
 const REALTIME_REQUEST_TIMEOUT_SECONDS = 55;
 
@@ -63,8 +63,6 @@ type StreamThread = { projectId: string; threadId: string; run?: ThreadRun; upda
 
 type Reconcile = (threadId: string, runId: string, run: TriggerAgentRun | null) => ReturnType<typeof reconcileThreadWithTriggerRun>;
 
-const readOnly: Reconcile = () => Effect.void;
-
 const unreadableRunResponse = Effect.fnUntraced(function* (
   thread: StreamThread,
   runId: string,
@@ -90,16 +88,13 @@ export const agentRunStreamResponse = Effect.fn("agentRunStreamResponse")(functi
   runId: string;
   startIndex: number;
   signal: AbortSignal;
-  subAgentToolCallId?: string;
 }) {
   const { thread, runId } = options;
-  const subAgent = options.subAgentToolCallId;
-  const reconcile = subAgent === undefined ? reconcileThreadWithTriggerRun : readOnly;
+  const reconcile: Reconcile = reconcileThreadWithTriggerRun;
   const lookup = yield* lookupTriggerAgentRun(runId, thread);
   if (lookup.status !== "found") return yield* unreadableRunResponse(thread, runId, lookup, reconcile);
 
-  const stream = subAgent === undefined ? agentUIStream : subAgentUIStream(subAgent);
-  const read = yield* triggerCall(() => stream.read(runId, {
+  const read = yield* triggerCall(() => agentUIStream.read(runId, {
     startIndex: options.startIndex,
     timeoutInSeconds: REALTIME_REQUEST_TIMEOUT_SECONDS,
     signal: options.signal,

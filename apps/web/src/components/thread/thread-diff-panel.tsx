@@ -11,7 +11,7 @@ import { SandboxEnvironmentView } from "./sandbox-environment-view";
 import { SandboxStreamTab, type SandboxRuntimeStatus } from "./sandbox-stream-tab";
 import { SandboxTerminalView } from "./sandbox-terminal-view";
 import { SideThreadView } from "./side-thread-view";
-import { SubAgentView } from "./sub-agent-view";
+import { SubagentView } from "./subagent-view";
 import { ThreadDiffEmptyState, ThreadDiffErrorState, ThreadDiffLoadingList, ThreadPanelOverview } from "./thread-diff-panel-states";
 import {
   createTerminalTab,
@@ -21,6 +21,7 @@ import {
   PanelTabStrip,
   PanelWindowActions,
   SIDE_THREAD_TAB,
+  subagentTabId,
   SurfaceMenu,
   type ThreadDiffPanelTabKind,
   type ThreadDiffPanelVisibleTab,
@@ -28,7 +29,7 @@ import {
 import { threadDiffScopeLabel } from "./thread-diff-scope-menu";
 import { ThreadDiffToolbar } from "./thread-diff-toolbar";
 import type { ComposerInsert } from "#/lib/composer-quote";
-import type { ThreadSubAgentLink } from "./thread-sub-agent-activity";
+import { useThreadSubagents, type ThreadSubagentLink } from "./thread-subagents";
 import type { DiffPromptContext, ThreadDiffDeepLink } from "#/lib/thread-diff";
 import type { ThreadDiffState } from "#/lib/thread-git-status-query";
 import type { ThreadDiffEntry, ThreadDiffScope } from "@autopr/shared/thread-diff";
@@ -60,7 +61,7 @@ export type ThreadDiffPanelProps = {
   deepLink?: ThreadDiffDeepLink;
   pullRequestLink?: ThreadPullRequestLink;
   sideThreadLink?: ThreadSideThreadLink;
-  subAgentLink?: ThreadSubAgentLink;
+  subagentLink?: ThreadSubagentLink;
 };
 
 const MIN_PANEL_WIDTH = 380;
@@ -131,22 +132,22 @@ function sideThreadTab(threadId: string, draft?: ComposerInsert): ThreadDiffPane
   return { id: `side-thread:${threadId}`, kind: "side-thread", threadId, draft };
 }
 
-function subAgentTab(subAgent: ThreadSubAgentLink): ThreadDiffPanelVisibleTab {
-  return { id: `sub-agent:${subAgent.toolCallId}`, kind: "sub-agent", subAgent };
+function subagentTab(subagent: ThreadSubagentLink): ThreadDiffPanelVisibleTab {
+  return { id: subagentTabId(subagent.threadId), kind: "subagent", subagent };
 }
 
 function usePanelTabs(
   deepLink: ThreadDiffDeepLink | undefined,
   pullRequestLink: ThreadPullRequestLink | undefined,
   sideThreadLink: ThreadSideThreadLink | undefined,
-  subAgentLink: ThreadSubAgentLink | undefined,
+  subagentLink: ThreadSubagentLink | undefined,
 ) {
   const [visibleTabs, setVisibleTabs] = useState<ThreadDiffPanelVisibleTab[]>(() => [OVERVIEW_TAB, DIFF_TAB]);
   const [activeTabId, setActiveTabId] = useState(DIFF_TAB.id);
   const [handledDeepLink, setHandledDeepLink] = useState(deepLink);
   const [handledPullRequestLink, setHandledPullRequestLink] = useState(pullRequestLink);
   const [handledSideThreadLink, setHandledSideThreadLink] = useState<ThreadSideThreadLink>();
-  const [handledSubAgentLink, setHandledSubAgentLink] = useState<ThreadSubAgentLink>();
+  const [handledSubagentLink, setHandledSubagentLink] = useState<ThreadSubagentLink>();
   const [linkedPullRequest, setLinkedPullRequest] = useState(pullRequestLink);
   const [overviewDeepLink, setOverviewDeepLink] = useState<ThreadDiffDeepLink>();
 
@@ -181,10 +182,10 @@ function usePanelTabs(
     }
   }
 
-  if (subAgentLink !== handledSubAgentLink) {
-    setHandledSubAgentLink(subAgentLink);
-    if (subAgentLink) {
-      const tab = subAgentTab(subAgentLink);
+  if (subagentLink !== handledSubagentLink) {
+    setHandledSubagentLink(subagentLink);
+    if (subagentLink) {
+      const tab = subagentTab(subagentLink);
       setVisibleTabs((current) => (current.some(({ id }) => id === tab.id)
         ? current.map((open) => (open.id === tab.id ? tab : open))
         : [...current, tab]));
@@ -292,7 +293,7 @@ export function ThreadDiffPanel({
   deepLink,
   pullRequestLink,
   sideThreadLink,
-  subAgentLink,
+  subagentLink,
 }: ThreadDiffPanelProps) {
   const [panelWidth, setPanelWidth] = useState(() => getMaxPanelWidth());
   const [isResizingPanel, setIsResizingPanel] = useState(false);
@@ -307,7 +308,7 @@ export function ThreadDiffPanel({
     setLinkedPullRequest,
     overviewDeepLink,
     setOverviewDeepLink,
-  } = usePanelTabs(deepLink, pullRequestLink, sideThreadLink, subAgentLink);
+  } = usePanelTabs(deepLink, pullRequestLink, sideThreadLink, subagentLink);
   const { sandboxStatusLoading, sandboxRuntimeStatus, sandboxStatusError, refreshSandboxStatus, ensureSandboxStatus } = useSandboxRuntimeStatus(projectId, threadId);
   const [surfaceMenuOpen, setSurfaceMenuOpen] = useState(false);
   const diffPreferences = usePierreDiffPreferences();
@@ -317,6 +318,7 @@ export function ThreadDiffPanel({
   const resizeCleanupRef = useRef<(() => void) | undefined>(undefined);
   const sideThreads = useQuery(api.threads.listSideThreads, { parentThreadId: threadId });
   const createSideThread = useMutation(api.threads.createSideThread);
+  const subagents = useThreadSubagents(threadId, open);
 
   useEffect(() => {
     if (open) loadCodeView().catch(() => undefined);
@@ -335,8 +337,8 @@ export function ThreadDiffPanel({
   const sideThreadTabs = useMemo(() => visibleTabs.flatMap((tab) => (
     tab.kind === "side-thread" && tab.threadId ? [{ id: tab.id, threadId: tab.threadId, draft: tab.draft }] : []
   )), [visibleTabs]);
-  const subAgentTabs = useMemo(() => visibleTabs.flatMap((tab) => (
-    tab.kind === "sub-agent" && tab.subAgent ? [{ id: tab.id, subAgent: tab.subAgent }] : []
+  const subagentTabs = useMemo(() => visibleTabs.flatMap((tab) => (
+    tab.kind === "subagent" && tab.subagent ? [{ id: tab.id, subagent: tab.subagent }] : []
   )), [visibleTabs]);
 
   useEffect(() => {
@@ -446,6 +448,12 @@ export function ThreadDiffPanel({
     setActiveTabId(tab.id);
   }, [setActiveTabId, setVisibleTabs]);
 
+  const openSubagent = useCallback((subagent: ThreadSubagentLink) => {
+    const tab = subagentTab(subagent);
+    setVisibleTabs((current) => (current.some(({ id }) => id === tab.id) ? current : [...current, tab]));
+    setActiveTabId(tab.id);
+  }, [setActiveTabId, setVisibleTabs]);
+
   const startSideThread = useCallback(() => {
     void createSideThread({ parentThreadId: threadId }).then(openSideThread, (error) => {
       console.error("Could not start a side thread", error);
@@ -542,12 +550,14 @@ export function ThreadDiffPanel({
               hasEntries={entries.length > 0}
               totals={totals}
               sideThreads={sideThreads}
+              subagents={subagents}
               sandboxRuntimeStatus={sandboxRuntimeStatus}
               sandboxStatusLoading={sandboxStatusLoading}
               onChoose={chooseSurface}
               onOpenTab={openPanelTab}
               onStartSideThread={startSideThread}
               onOpenSideThread={openSideThread}
+              onOpenSubagent={openSubagent}
             />
 
             <PanelWindowActions panelMaximized={panelMaximized} onMaximizedChange={onMaximizedChange} onClose={() => onOpenChange(false)} />
@@ -575,8 +585,10 @@ export function ThreadDiffPanel({
             loading={listState.showLoadingList}
             pullRequestNumber={pullRequestNumber}
             tools={[...PANEL_TAB_KINDS.filter((tab) => tab.kind !== "overview" && tab.kind !== "diff"), SIDE_THREAD_TAB]}
+            subagents={subagents}
             onOpenFile={openFileDiff}
             onOpenTab={openPanelTab}
+            onOpenSubagent={openSubagent}
           />
         ) : null}
 
@@ -624,15 +636,19 @@ export function ThreadDiffPanel({
           </div>
         ))}
 
-        {subAgentTabs.map((tab) => (
+        {subagentTabs.map((tab) => (
           <div
             key={tab.id}
             className={cn(
               "min-h-0 flex-1 flex-col overflow-hidden bg-background",
-              renderedActiveTab === "sub-agent" && activeTabId === tab.id ? "flex" : "hidden",
+              renderedActiveTab === "subagent" && activeTabId === tab.id ? "flex" : "hidden",
             )}
           >
-            <SubAgentView projectId={projectId} threadId={threadId} subAgent={tab.subAgent} />
+            <SubagentView
+              projectId={projectId}
+              link={tab.subagent}
+              subagent={subagents === undefined ? undefined : subagents.find((subagent) => subagent.threadId === tab.subagent.threadId) ?? null}
+            />
           </div>
         ))}
 

@@ -64,9 +64,9 @@ vi.mock("./thread-messages", () => ({
 }));
 vi.mock("./thread-diff-panel", () => ({ ThreadDiffPanel: () => null }));
 vi.mock("#/components/ai-elements/pierre-diff-view", () => ({ usePierreDiffPreferences: () => ({ autoRefresh: true }) }));
-vi.mock("./thread-sub-agent-activity", () => ({
-  latestSubAgentActivity: () => undefined,
-  ThreadSubAgentActivityPanel: () => null,
+vi.mock("./thread-subagents", () => ({
+  useThreadSubagents: () => undefined,
+  ThreadSubagentsPanel: () => null,
 }));
 vi.mock("#/components/agent-model-picker", () => ({ AgentModelPicker: () => null }));
 vi.mock("./prompt-image-uploads", () => ({

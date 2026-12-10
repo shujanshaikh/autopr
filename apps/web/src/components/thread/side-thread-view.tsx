@@ -10,7 +10,7 @@ import { ThreadChat } from "./thread-chat";
 
 const ignore = () => {};
 
-export function SideThreadView({ projectId, threadId, draft }: { projectId: string; threadId: string; draft?: ComposerInsert }) {
+export function SideThreadView({ projectId, threadId, draft, missing = "This side thread no longer exists." }: { projectId: string; threadId: string; draft?: ComposerInsert; missing?: string }) {
   const project = useQuery(api.projects.get, { projectId });
   const thread = useQuery(api.threads.get, { threadId });
   const modelProviders = useModelProviders(true);
@@ -21,10 +21,10 @@ export function SideThreadView({ projectId, threadId, draft }: { projectId: stri
   );
 
   if (thread === null || project === null) {
-    return <p className="p-5 text-sm text-muted-foreground">This side thread no longer exists.</p>;
+    return <p className="p-5 text-sm text-muted-foreground">{missing}</p>;
   }
   if (messageLoadError && initialMessages === undefined) {
-    return <p className="p-5 text-sm text-muted-foreground">Could not load side thread messages.</p>;
+    return <p className="p-5 text-sm text-muted-foreground">Could not load messages.</p>;
   }
   if (project === undefined || thread === undefined || initialMessages === undefined) {
     return <Loader />;

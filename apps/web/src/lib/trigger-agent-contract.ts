@@ -1,4 +1,5 @@
 import type { PilotRole } from "@autopr/shared/pilot";
+import { MAX_SUBAGENT_DEPTH, subagentDepth, type SubagentPlacement } from "@autopr/shared/subagent";
 import { Schema } from "effect";
 import { AGENT_PROVIDERS, type AgentProvider, type ReasoningEffort } from "@autopr/backend/convex/lib/projectSettings";
 import type { Doc } from "@autopr/backend/convex/_generated/dataModel";
@@ -8,6 +9,7 @@ import type { ThreadPullRequestCiContext } from "#/lib/pull-request-ci";
 export const AGENT_TASK_ID = "autopr-agent";
 export const AUTOPILOT_TASK_ID = "autopr-autopilot";
 export const PILOT_TASK_ID = "autopr-pilot";
+export const SUBAGENT_WAKE_TASK_ID = "autopr-subagent-wake";
 export const PR_REVIEW_TASK_ID = "autopr-pr-review";
 export const SETUP_SNAPSHOT_TASK_ID = "autopr-setup-snapshot";
 export const AGENT_STREAM_ID = "assistant-ui";
@@ -34,9 +36,10 @@ export interface ThreadRunContext {
   machineContext?: string;
   repoBranch?: string;
   repoBaseBranch?: string;
-  subAgentsEnabled?: boolean;
+  canStartSubagents: boolean;
   pullRequestCi?: ThreadPullRequestCiContext;
   pilot?: PilotRunContext;
+  subagent?: { path: string; placement: SubagentPlacement };
 }
 
 export function buildThreadRunContext(options: {
@@ -47,8 +50,10 @@ export function buildThreadRunContext(options: {
   machineContext: string;
   pullRequestCi?: ThreadPullRequestCiContext;
   pilot?: PilotRunContext;
+  sideThread?: boolean;
 }): ThreadRunContext {
   const { project, thread } = options;
+  const { subagent } = thread;
   return {
     projectId: project.projectId,
     threadId: thread.threadId,
@@ -58,9 +63,13 @@ export function buildThreadRunContext(options: {
     machineContext: options.machineContext,
     repoBranch: options.workspace.featureBranch,
     repoBaseBranch: options.workspace.baseBranch,
-    subAgentsEnabled: thread.agentSettings?.subAgentsEnabled ?? true,
+    canStartSubagents: (thread.agentSettings?.subAgentsEnabled ?? true)
+      && !thread.pilot
+      && !options.sideThread
+      && subagentDepth(subagent?.path) < MAX_SUBAGENT_DEPTH,
     ...(options.pullRequestCi ? { pullRequestCi: options.pullRequestCi } : {}),
     ...(options.pilot ? { pilot: options.pilot } : {}),
+    ...(subagent?.placement ? { subagent: { path: subagent.path, placement: subagent.placement } } : {}),
   };
 }
 
@@ -75,6 +84,7 @@ export interface AgentTaskOptions extends ThreadRunContext {
   assistantMessageId: string;
   persistenceToken: string;
   userId: string;
+  organizationId?: string;
   startedAt: number;
   model: TurnModel;
   repository?: string;

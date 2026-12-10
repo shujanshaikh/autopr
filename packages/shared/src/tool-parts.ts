@@ -1,6 +1,6 @@
 import { Predicate } from "effect";
 
-import type { AgentToolName, CrewToolName } from "./agent-contract";
+import type { AgentToolName, CrewToolName, SubagentToolName } from "./agent-contract";
 
 export function toolSlugFromPart(type: string, toolName?: string): string {
   if (type === "dynamic-tool" && toolName) return toolName;
@@ -45,7 +45,15 @@ const TOOL_LABELS: Record<string, string> = {
   crew_add: "Add to crew",
   crew_release: "Release crew thread",
   crew_open_pr: "Open crew pull request",
-} satisfies Partial<Record<AgentToolName, string>> & Record<CrewToolName, string>;
+  subagent_draft: "Draft subagent",
+  subagent_start: "Start subagent",
+  subagent_message: "Message subagent",
+  subagent_read: "Read subagent",
+  subagent_list: "Subagents",
+  subagent_stop: "Stop subagent",
+  subagent_diff: "Subagent diff",
+  subagent_open_pr: "Open subagent pull request",
+} satisfies Partial<Record<AgentToolName, string>> & Record<CrewToolName | SubagentToolName, string>;
 
 export function displayToolLabel(slug: string): string {
   if (slug === "thread_read") return "Read thread";
@@ -110,8 +118,21 @@ export function formatToolSummaryLine(slug: string, input: unknown): string {
       return commandFromInput(input).replace(/\s+/g, " ").trim();
     case "thread_read":
       return "";
-    case "sub-agent":
-      return Predicate.isString(input.description) ? input.description : "";
+    case "subagent_draft":
+      return Predicate.isString(input.title) ? input.title : "";
+    case "subagent_start":
+    case "subagent_read":
+    case "subagent_stop":
+    case "subagent_diff":
+    case "subagent_open_pr":
+      return Predicate.isString(input.subagent) ? `Subagent ${input.subagent}` : "";
+    case "subagent_message":
+      return [
+        Predicate.isString(input.subagent) ? `Subagent ${input.subagent}` : "",
+        Predicate.isString(input.message) ? input.message.replace(/\s+/g, " ").trim().slice(0, 120) : "",
+      ].filter(Boolean).join(": ");
+    case "subagent_list":
+      return "";
     case "crew_start":
       return Predicate.isString(input.title) ? input.title : "";
     case "crew_message":

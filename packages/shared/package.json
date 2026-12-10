@@ -19,7 +19,7 @@
     "./run-stream": "./src/run-stream.ts",
     "./run-stream-headers": "./src/run-stream-headers.ts",
     "./skills": "./src/skills.ts",
-    "./sub-agent": "./src/sub-agent.ts",
+    "./subagent": "./src/subagent.ts",
     "./thread-diff": "./src/thread-diff.ts",
     "./thread-run": "./src/thread-run.ts",
     "./thread-settled": "./src/thread-settled.ts",

@@ -3,9 +3,11 @@ import { describe, expect, it } from "vite-plus/test";
 import { displayToolLabel, formatToolSummaryLine, isContentDetailsOutput, isToolDiffPayload } from "./tool-parts";
 
 describe("tool rows for the agent's own tools", () => {
-  it("names a helper by its task and a history read without its paging numbers", () => {
-    expect(displayToolLabel("sub-agent")).toBe("Sub-agent");
-    expect(formatToolSummaryLine("sub-agent", { description: "Check other callers", prompt: "a long brief", access: "read" })).toBe("Check other callers");
+  it("names subagents by title or number and a history read without its paging numbers", () => {
+    expect(displayToolLabel("subagent_draft")).toBe("Draft subagent");
+    expect(formatToolSummaryLine("subagent_draft", { title: "Check other callers", prompt: "a long brief" })).toBe("Check other callers");
+    expect(formatToolSummaryLine("subagent_start", { subagent: "1.2", placement: "fresh" })).toBe("Subagent 1.2");
+    expect(formatToolSummaryLine("subagent_message", { subagent: "2", message: "Use  the\nnew API" })).toBe("Subagent 2: Use the new API");
     expect(displayToolLabel("thread_read")).toBe("Read thread");
     expect(formatToolSummaryLine("thread_read", { messages: 5, skip: 0 })).toBe("");
   });

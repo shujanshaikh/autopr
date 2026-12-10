@@ -8,6 +8,7 @@ import { Clock, Context, Effect, Layer, Option, Predicate, Schedule, Schema } fr
 
 import { triggerAutopilotAfterRun } from "#/lib/autopilot-trigger";
 import { triggerPilotWake } from "#/lib/pilot-trigger";
+import { triggerSubagentWake } from "#/lib/subagent-trigger";
 import { ConvexServer } from "#/lib/convex-server";
 import { AGENT_IDEMPOTENCY_KEY_TTL, AGENT_TASK_ID, agentRunTags } from "#/lib/trigger-agent-contract";
 
@@ -155,6 +156,17 @@ export const reconcileThreadWithTriggerRun = Effect.fn("reconcileThreadWithTrigg
     yield* triggerCall(() => triggerPilotWake(wake)).pipe(
       Effect.catch((error) => Effect.logError("Failed to wake the Pilot after run reconciliation", error)),
     );
+  }
+  const subagentWake = run?.isCancelled ? null : yield* convex.query(api.subagents.wakeTargets, { threadId });
+  if (subagentWake) {
+    const { authorId, organizationId } = subagentWake;
+    yield* Effect.forEach(subagentWake.threadIds, (target) => triggerCall(() => triggerSubagentWake({
+      threadId: target,
+      authorId,
+      ...(organizationId ? { organizationId } : {}),
+    })).pipe(
+      Effect.catch((error) => Effect.logError("Failed to wake a thread for its subagent reports after run reconciliation", error)),
+    ), { discard: true });
   }
 });
 

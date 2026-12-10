@@ -57,7 +57,7 @@ export const promote = mutation({
   args: { threadId: v.string(), name: v.string(), face: v.optional(v.string()) },
   handler: (ctx, args) => runMutationHandler(ctx, Effect.gen(function* () {
     const thread = yield* requireOwnedThread(args.threadId);
-    if (thread.pilot || thread.pilotThreadId || thread.parentThreadId) {
+    if (thread.pilot || thread.pilotThreadId || thread.parentThreadId || thread.subagent) {
       return yield* new ClientError({ code: "THREAD_CANNOT_BE_PILOT", message: "Only a thread outside a crew can become a Pilot." });
     }
     const now = yield* Clock.currentTimeMillis;
@@ -114,7 +114,7 @@ export const addToCrew = mutation({
     const authorId = yield* currentUserId;
     const pilot = yield* requirePilot(args.pilotThreadId, authorId);
     const thread = yield* findOwnedThread(args.threadId, authorId);
-    if (!thread || thread.pilot || thread.parentThreadId || thread.projectId !== pilot.projectId) {
+    if (!thread || thread.pilot || thread.parentThreadId || thread.subagent || thread.projectId !== pilot.projectId) {
       return yield* new ClientError({
         code: "THREAD_CANNOT_JOIN_CREW",
         message: "A crew thread must be a regular thread in the Pilot's project.",
@@ -193,7 +193,7 @@ export const roster = query({
     return {
       crew,
       others: project
-        .filter((thread) => !thread.pilot && !thread.parentThreadId && !thread.pilotThreadId)
+        .filter((thread) => !thread.pilot && !thread.parentThreadId && !thread.subagent && !thread.pilotThreadId)
         .filter((thread) => !isThreadSettled(thread, now))
         .map((thread) => crewSummary(thread, now)),
     };

@@ -22,6 +22,7 @@ import {
   sandboxRuntimeStatusValidator,
   sandboxStatusValidator,
 } from "./lib/sandboxStatus";
+import { subagentStateValidator } from "./lib/subagent";
 import { setupSnapshotValidator } from "./lib/threadMachine";
 import { worktreeStatusValidator } from "./lib/threadWorktree";
 import { userPreferencesPatchFields } from "./lib/userPreferences";
@@ -163,10 +164,13 @@ export default defineSchema({
     pilot: v.optional(pilotStateValidator),
     pilotThreadId: v.optional(v.string()),
     crewReportAt: v.optional(v.number()),
+    subagent: v.optional(subagentStateValidator),
+    subagentReportTurns: v.optional(v.number()),
   })
     .index("by_thread_id", ["threadId"])
     .index("by_parent", ["parentThreadId"])
     .index("by_pilot", ["pilotThreadId"])
+    .index("by_subagent_parent", ["subagent.parentThreadId"])
     .index("by_project", ["projectId"])
     .index("by_author", ["authorId"])
     .index("by_author_project", ["authorId", "projectId"])
@@ -224,23 +228,6 @@ export default defineSchema({
     .index("by_thread_message_id", ["threadId", "messageId"])
     .index("by_thread_role_created", ["threadId", "role", "createdAt"])
     .index("by_message_id", ["messageId"])
-    .index("by_project", ["projectId"]),
-
-  subAgents: defineTable({
-    threadId: v.string(),
-    projectId: v.string(),
-    authorId: v.string(),
-    assistantMessageId: v.string(),
-    runId: v.string(),
-    toolCallId: v.string(),
-    description: v.string(),
-    status: v.union(v.literal("running"), v.literal("completed"), v.literal("failed")),
-    parts: v.array(v.any()),
-    omittedParts: v.number(),
-    createdAt: v.number(),
-    updatedAt: v.number(),
-  })
-    .index("by_thread_tool_call", ["threadId", "toolCallId"])
     .index("by_project", ["projectId"]),
 
   uploadedImages: defineTable({

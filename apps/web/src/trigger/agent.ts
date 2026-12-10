@@ -1,8 +1,6 @@
 import {
   compactionNotices,
   earlierTurns,
-  emptyUsage,
-  addUsage,
   harnessSystemPrompt,
   machineTools,
   meteredModel,
@@ -12,6 +10,7 @@ import {
   resumableParts,
   resumeMessages,
   streamHarnessTurn,
+  subagentInstructions,
   TurnRecorder,
   type LoopUsage,
 } from "@autopr/agent";
@@ -23,6 +22,7 @@ import { MAX_CREW_THREADS } from "@autopr/backend/convex/lib/pilot";
 import { getAssistantRunCost, getAssistantRunUsage } from "@autopr/shared/assistant-message-metadata";
 import { threadArtifactsDir } from "@autopr/shared/workspace-artifacts";
 import { idempotencyKeys, runs, task, tasks } from "@trigger.dev/sdk";
+import type { FunctionReturnType } from "convex/server";
 import { toUIMessageStream, type ModelMessage, type ToolSet, type UIMessage, type UIMessageChunk } from "ai";
 import { Cause, Clock, Duration, Effect, Exit, Fiber, Predicate, Schedule, Schema, Semaphore } from "effect";
 
@@ -39,6 +39,7 @@ import { harnessPromptText } from "#/lib/harness-prompt";
 import { modelPrice, stepCost } from "#/lib/model-price-server";
 import { pilotBaseNote } from "#/lib/pilot-server";
 import { triggerPilotWake } from "#/lib/pilot-trigger";
+import { triggerSubagentWake } from "#/lib/subagent-trigger";
 import { formatPullRequestCiContext } from "#/lib/pull-request-ci";
 import { type SandboxGithubLogin, githubTurnContext, holdGithubLogin, signInSandboxToGithub, signOutSandboxFromGithub } from "#/lib/sandbox-github-signin-server";
 import { ServerRuntime, type ServerServices } from "#/lib/server-runtime";
@@ -86,6 +87,24 @@ const wakePilot = ({ pilot, userId }: AgentTaskOptions) =>
       )
     : Effect.void;
 
+const wakeSubagentThreads = ({ userId, organizationId }: AgentTaskOptions, threadIds: ReadonlyArray<string>) =>
+  Effect.forEach(threadIds, (threadId) => Effect.tryPromise(() => triggerSubagentWake({
+    threadId,
+    authorId: userId,
+    ...(organizationId ? { organizationId } : {}),
+  })).pipe(
+    Effect.retry({ times: 3, schedule: Schedule.exponential("1 second") }),
+    Effect.catch((error) => Effect.logError("Failed to wake a thread for its subagent reports", error)),
+  ), { discard: true });
+
+type RunFinishedFromAgent = FunctionReturnType<typeof api.threads.markRunFinishedFromAgent>;
+
+const afterRun = (options: AgentTaskOptions) => (finished: RunFinishedFromAgent) =>
+  continueAutopilot(finished.autopilot).pipe(
+    Effect.andThen(wakePilot(options)),
+    Effect.andThen(wakeSubagentThreads(options, finished.wake)),
+  );
+
 const continueAutopilot = (followUp: AutopilotRunFinished | null) =>
   followUp
     ? Effect.tryPromise(() => triggerAutopilotAfterRun(followUp)).pipe(
@@ -102,8 +121,7 @@ const continueAutopilot = (followUp: AutopilotRunFinished | null) =>
 
 const markRunFinished = (options: AgentTaskOptions, runId: string, outcome: RunOutcome) =>
   AgentConvex.use((convex) => convex.action(api.threads.markRunFinishedFromAgent, { ...grantArgs(options), runId, outcome })).pipe(
-    Effect.flatMap(continueAutopilot),
-    Effect.andThen(wakePilot(options)),
+    Effect.flatMap(afterRun(options)),
     Effect.catchTag("PersistenceGrantInvalid", () => Effect.void),
   );
 
@@ -113,8 +131,7 @@ const describedFailure = (error: unknown): unknown =>
 const recordRunIssue = Effect.fn("recordRunIssue")(function* (options: AgentTaskOptions, error: unknown, run: AgentRunAttempt) {
   const issue = yield* agentRunIssueFromError(describedFailure(error), run.runId, run.attempt);
   return yield* AgentConvex.use((convex) => convex.action(api.threads.recordAgentRunIssueFromAgent, { ...grantArgs(options), issue })).pipe(
-    Effect.flatMap(continueAutopilot),
-    Effect.andThen(wakePilot(options)),
+    Effect.flatMap(afterRun(options)),
     Effect.as(true),
     Effect.catchTag("PersistenceGrantInvalid", () => Effect.succeed(false)),
   );
@@ -265,19 +282,9 @@ const loadConversation = Effect.fn("loadConversation")(function* (options: Agent
   };
 });
 
-function storedHelpers(metadata: unknown): { usage: LoopUsage; durationMs: number } {
-  const stored = (metadata as { helpers?: { usage?: Record<string, unknown>; durationMs?: unknown } } | null | undefined)?.helpers;
-  const usage = emptyUsage();
-  for (const key of Object.keys(usage) as Array<keyof LoopUsage>) {
-    const value = stored?.usage?.[key];
-    if (typeof value === "number" && Number.isFinite(value)) usage[key] = value;
-  }
-  return { usage, durationMs: typeof stored?.durationMs === "number" && Number.isFinite(stored.durationMs) ? stored.durationMs : 0 };
-}
-
 const today = Effect.map(Clock.currentTimeMillis, (now) => new Date(now).toISOString().slice(0, 10));
 
-const prepareTurn = Effect.fn("prepareAgentTurn")(function* (payload: AgentTaskPayload, runId: string, sandboxId: string, stopAt: number) {
+const prepareTurn = Effect.fn("prepareAgentTurn")(function* (payload: AgentTaskPayload, runId: string, sandboxId: string) {
   const { options, prompt } = payload;
   const convex = yield* AgentConvex;
   const resumed = payload.resume !== undefined;
@@ -313,7 +320,6 @@ const prepareTurn = Effect.fn("prepareAgentTurn")(function* (payload: AgentTaskP
   yield* Effect.forkScoped(drive.recordSkills(machine.skills));
   const savingDrive = yield* Semaphore.make(1);
   const saveDrive = (machine.drive ? drive.save(machine.drive) : Effect.succeed(true)).pipe(savingDrive.withPermits(1));
-  const helpers = storedHelpers(conversation.metadata);
   const storedUsage = getAssistantRunUsage(conversation.metadata);
   const storedCost = storedUsage ? getAssistantRunCost(conversation.metadata)?.total : 0;
   const spent = { cost: price ? storedCost : undefined };
@@ -323,22 +329,16 @@ const prepareTurn = Effect.fn("prepareAgentTurn")(function* (payload: AgentTaskP
       })
     : unmetered;
   const tools: ToolSet = {
-    ...machineTools(session, "write", model),
+    ...machineTools(session, options.subagent?.placement === "shared" ? "read" : "write", model),
     ...(yield* turnTools({
       grant: grantArgs(options),
-      runId,
       projectId: options.projectId,
       userId: options.userId,
-      session,
-      model,
-      stopAt,
-      subAgents: options.subAgentsEnabled !== false,
+      organizationId: options.organizationId,
+      sandboxId,
+      subagents: options.canStartSubagents ? { path: options.subagent?.path } : undefined,
       pilot: options.pilot?.role === "pilot" ? options.pilot : undefined,
       saveDrive,
-      onHelperUsage: (usage: LoopUsage, durationMs: number) => {
-        addUsage(helpers.usage, usage);
-        helpers.durationMs += durationMs;
-      },
     })),
   };
   const text = harnessPromptText({
@@ -376,11 +376,16 @@ const prepareTurn = Effect.fn("prepareAgentTurn")(function* (payload: AgentTaskP
   const instructions = harnessSystemPrompt({
     toolNames: Object.keys(tools),
     family: model.family,
-    rules: options.pilot
-      ? pilotInstructions({ role: options.pilot.role, name: options.pilot.name, threadId: options.threadId, maxCrewThreads: MAX_CREW_THREADS })
-      : undefined,
+    rules: [
+      options.pilot
+        ? pilotInstructions({ role: options.pilot.role, name: options.pilot.name, threadId: options.threadId, maxCrewThreads: MAX_CREW_THREADS })
+        : undefined,
+      options.subagent
+        ? subagentInstructions({ path: options.subagent.path, placement: options.subagent.placement, canSpawn: options.canStartSubagents })
+        : undefined,
+    ].filter(Boolean).join("\n\n") || undefined,
   });
-  return { model, tools, messages, instructions, saveDrive, helpers, spent, partial: conversation.partial, storedUsage };
+  return { model, tools, messages, instructions, saveDrive, spent, partial: conversation.partial, storedUsage };
 });
 
 type PreparedTurn = Effect.Success<ReturnType<typeof prepareTurn>>;
@@ -419,7 +424,7 @@ const runTurn = Effect.fn("runAgentTurn")(function* (options: AgentTaskOptions, 
     signal: abort.signal,
     stopAt,
   });
-  const interim = () => ({ usage: tokenTotals(prepared, turn.usage), helpers: prepared.helpers, run: { startedAt: options.startedAt } });
+  const interim = () => ({ usage: tokenTotals(prepared, turn.usage), run: { startedAt: options.startedAt } });
   const saveReply = replySaves();
   const save = (parts: UIMessage["parts"], metadata: unknown, extra: { metrics?: ReturnType<typeof turnRunMetrics> } = {}) =>
     saveReply(parts, (slice) => convex.action(api.messages.patchAssistantFromAgent, { ...grantArgs(options), ...slice, metadata, ...extra }))
@@ -482,20 +487,20 @@ export const streamAgentTurn = Effect.fn("streamAgentTurn")(function* (payload: 
   } else {
     yield* convex.action(api.threads.markTaskTurnStartedFromAgent, { ...grantArgs(options), runId, sandboxId });
   }
-  const prepared = yield* prepareTurn(payload, runId, sandboxId, stopAt);
+  const prepared = yield* prepareTurn(payload, runId, sandboxId);
   const { end, recorder, usage, save } = yield* runTurn(options, prepared, stopAt);
   const completedAt = yield* Clock.currentTimeMillis;
   const tokens = tokenTotals(prepared, usage);
   if (end.status === "out-of-time" || end.status === "lost") {
     const lost = end.status === "lost";
     if (lost) yield* Effect.logWarning("The worker lost the turn's stream; moving the turn to a new worker", end.error);
-    yield* save(lost ? resumableParts(recorder.parts) : recorder.parts, { usage: tokens, helpers: prepared.helpers, run: { startedAt: options.startedAt } });
+    yield* save(lost ? resumableParts(recorder.parts) : recorder.parts, { usage: tokens, run: { startedAt: options.startedAt } });
     return yield* handOverTurn(payload, runId, lost);
   }
   const metadata = { usage: tokens, contextUsage: { totalTokens: usage.contextTokens }, run: finishedRun(options, completedAt) };
   const parts = sanitizeStoppedAssistantParts(recorder.parts);
   yield* save(parts, metadata, {
-    metrics: turnRunMetrics(options, parts, { durationMs: completedAt - options.startedAt, ...tokens, helpers: prepared.helpers }),
+    metrics: turnRunMetrics(options, parts, { durationMs: completedAt - options.startedAt, ...tokens }),
   });
   yield* prepared.saveDrive;
   yield* AgentUIStream.use((stream) => stream.append({ type: "message-metadata", messageMetadata: metadata }));

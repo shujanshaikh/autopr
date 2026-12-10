@@ -37,7 +37,7 @@ export interface PilotIdentity {
 
 const pilotRequest = () => new Request("https://autopr.invalid/pilot");
 
-function failureMessage(error: unknown, fallback: string): string {
+export function failureMessage(error: unknown, fallback: string): string {
   if (error instanceof ApiError || error instanceof WorkOSError) return error.message;
   const convexError = error instanceof ConvexCallError ? error.cause : error;
   if (convexError instanceof ConvexError && Predicate.hasProperty(convexError.data, "message") && Predicate.isString(convexError.data.message)) {
@@ -46,7 +46,7 @@ function failureMessage(error: unknown, fallback: string): string {
   return fallback;
 }
 
-const resolveCrewModel = Effect.fnUntraced(function* (model: string | undefined) {
+export const resolveModelChoice = Effect.fnUntraced(function* (model: string | undefined) {
   const modelId = model?.trim();
   if (!modelId) return undefined;
   const catalog = yield* modelCatalog;
@@ -73,7 +73,15 @@ const openCrewPullRequest = Effect.fn("pilot.openCrewPullRequest")(function* (
   if (member.status === "working") {
     return yield* new ApiError({ status: 409, code: "AGENT_RUN_ACTIVE", message: "That thread is still working. Wait for its crew report." });
   }
-  const { project, thread } = yield* loadThread({ projectId: pilot.projectId, threadId: input.threadId });
+  return yield* shipThreadPullRequest({ projectId: pilot.projectId, threadId: input.threadId }, input.draft);
+});
+
+export const shipThreadPullRequest = Effect.fn("shipThreadPullRequest")(function* (
+  params: { projectId: string; threadId: string },
+  draft: boolean,
+) {
+  const convex = yield* ConvexServer;
+  const { project, thread } = yield* loadThread(params);
   const sandbox = yield* threadSandbox(thread);
   yield* convex.mutation(api.threads.reserveThreadSandbox, { threadId: thread.threadId, sandboxId: sandbox.sandboxId });
   const workspace = yield* resolveThreadWorkspace(thread);
@@ -92,7 +100,7 @@ const openCrewPullRequest = Effect.fn("pilot.openCrewPullRequest")(function* (
       action: hasPullRequest
         ? dirty ? "commit_push" : "push"
         : dirty ? "commit_push_create_pr" : "push_create_pr",
-      pullRequestDraft: input.draft,
+      pullRequestDraft: draft,
       requireIdle: true,
     },
   });
@@ -140,7 +148,7 @@ export function makeCrewPort(owner: PilotOwner, pilot: PilotIdentity, saveDrive:
     })),
 
     start: ({ title, prompt, model }) => run("Could not start the crew thread.", Effect.gen(function* () {
-      const crewModel = yield* resolveCrewModel(model);
+      const crewModel = yield* resolveModelChoice(model);
       if (crewModel === null) {
         return yield* new ApiError({ status: 400, code: "UNKNOWN_MODEL", message: `"${model}" is not a model this workspace can run.` });
       }

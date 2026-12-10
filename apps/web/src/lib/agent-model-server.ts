@@ -2,7 +2,7 @@ import "@tanstack/react-start/server-only";
 
 import { anthropicModelCapabilities, createAnthropic, type AnthropicLanguageModelOptions } from "@ai-sdk/anthropic";
 import { createOpenAI, type OpenAILanguageModelResponsesOptions } from "@ai-sdk/openai";
-import type { HarnessModel, ReasoningLevel } from "@autopr/agent";
+import type { HarnessModel } from "@autopr/agent";
 import { catalogModel } from "@autopr/backend/convex/lib/agentModels";
 import type { AgentProvider, ReasoningEffort } from "@autopr/backend/convex/lib/projectSettings";
 import type { Tool } from "ai";
@@ -83,7 +83,6 @@ function anthropicModel(selection: ModelSelection, apiKey: string, use: ModelUse
     ...(effort && !options.effort ? { reasoning: effort } : {}),
     providerOptions: { anthropic: forProvider(options) },
     instructionOptions: { anthropic: { cacheControl: { type: "ephemeral", ttl: "1h" } } },
-    withEffort: (level: ReasoningLevel) => anthropicModel({ ...selection, reasoningEffort: level === "none" ? "low" : level }, apiKey, use),
   };
 }
 
@@ -105,7 +104,6 @@ function openaiModel(selection: ModelSelection, apiKey: string, use: ModelUse): 
     ...(EDITS_WITH_PATCHES.test(selection.model)
       ? { patchTool: (apply) => provider.tools.applyPatch({ execute: ({ operation }) => apply(operation) }) as unknown as Tool }
       : {}),
-    withEffort: (level: ReasoningLevel) => openaiModel({ ...selection, reasoningEffort: level === "none" ? "low" : level }, apiKey, use),
   };
 }
 

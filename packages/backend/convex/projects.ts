@@ -16,6 +16,7 @@ import {
   sandboxRuntimeStatusValidator,
 } from "./lib/sandboxStatus";
 import { requireServer } from "./lib/serverIdentity";
+import { machineOwnerId } from "./lib/subagent";
 import { requireThreadMachineAvailable, setupSnapshotValidator } from "./lib/threadMachine";
 
 const desktopSandboxValidator = v.object({
@@ -302,8 +303,8 @@ const threadEnvironmentValidator = v.object({
 const ownedMachineThread = Effect.fnUntraced(function* (args: { authorId: string; projectId: string; threadId: string }) {
   const thread = yield* requireOwnedThread(args.threadId, args.authorId);
   if (thread.projectId !== args.projectId) return yield* new ClientError({ code: "UNAUTHORIZED" });
-  if (thread.parentThreadId) {
-    return yield* new ClientError({ code: "SIDE_THREAD_ENVIRONMENT", message: "Side threads use their parent thread's variables." });
+  if (machineOwnerId(thread)) {
+    return yield* new ClientError({ code: "SIDE_THREAD_ENVIRONMENT", message: "Side threads and shared subagents use their parent thread's variables." });
   }
   return thread;
 });

@@ -28,6 +28,7 @@ import {
   runOutcomeValidator,
 } from "./lib/autopilot";
 import { releaseCrew } from "./lib/pilot";
+import { hasOwnMachine, machineOwnerId, subagentDescendants, subagentWakeTargets } from "./lib/subagent";
 import { threadListRow } from "./lib/threadListRow";
 import { pilotDrive, deleteDriveData } from "./lib/drive";
 import { boundedError, ClientError } from "./lib/errors";
@@ -114,6 +115,12 @@ export const createSideThread = mutation({
     const parent = yield* requireOwnedThread(args.parentThreadId);
     if (parent.parentThreadId) {
       return yield* new ClientError({ code: "SIDE_THREAD_NESTING" });
+    }
+    if (machineOwnerId(parent)) {
+      return yield* new ClientError({
+        code: "SIDE_THREAD_SHARED_SUBAGENT",
+        message: "A shared subagent runs on its parent's machine. Start the side thread from the thread that owns that machine.",
+      });
     }
 
     for (const sideThread of yield* listOwnedSideThreads(parent)) {
@@ -325,7 +332,7 @@ export const reserveWorktreeInternal = internalMutation({
     const thread = yield* requireOwnedThread(args.threadId, args.authorId);
     yield* requireThreadMachineAvailable(thread);
     if (readyThreadWorktree(thread)) return { acquired: false, ready: true };
-    if (thread.parentThreadId) {
+    if (!hasOwnMachine(thread)) {
       return yield* new ClientError({ code: "THREAD_WORKTREE_NOT_ENABLED" });
     }
     if (
@@ -519,6 +526,7 @@ export const claimThreadMachineDeletionInternal = internalMutation({
       || isThreadBusy(thread, now)
       || isGitLeaseActive(thread, now)
       || (yield* listOwnedSideThreads(thread)).some((side) => isThreadBusy(side, now))
+      || (yield* subagentDescendants(thread)).some((subagent) => machineOwnerId(subagent) === thread.threadId && isThreadBusy(subagent, now))
       || (thread.worktreeStatus === "provisioning" && now - (thread.worktreeUpdatedAt ?? 0) < WORKTREE_PROVISION_LEASE_MS)
       || (thread.sandboxDeletionClaim && thread.sandboxDeletionClaim.expiresAt > now)) return false;
     yield* dbWrite((db) => db.patch(thread._id, {
@@ -637,7 +645,7 @@ export const listByProject = query({
       .collect());
 
     return yield* Effect.forEach(
-      threads.filter((thread) => !thread.parentThreadId),
+      threads.filter((thread) => !thread.parentThreadId && !thread.subagent),
       (thread) => Effect.map(hasMessages(thread.threadId), (threadHasMessages) => ({ ...threadListRow(thread), hasMessages: threadHasMessages })),
       { concurrency: "unbounded" },
     );
@@ -657,7 +665,7 @@ export const listForSidebar = query({
       .withIndex("by_author", (q) => q.eq("authorId", identity.subject))
       .order("desc")
       .collect());
-    return threads.flatMap((thread) => thread.parentThreadId ? [] : [threadListRow(thread)]);
+    return threads.flatMap((thread) => thread.parentThreadId || thread.subagent ? [] : [threadListRow(thread)]);
   })),
 });
 
@@ -1102,6 +1110,17 @@ export const recordAgentRunIssue = mutation({
   })),
 });
 
+export interface RunFinishedFromAgent {
+  readonly autopilot: AutopilotFollowUp;
+  readonly wake: string[];
+}
+
+const wakeAfterRun = Effect.fnUntraced(function* (thread: Doc<"threads">, stopped: boolean) {
+  const latest = yield* dbRead((db) => db.get(thread._id));
+  const targets = latest ? yield* subagentWakeTargets(latest) : [];
+  return stopped ? targets.filter((target) => target !== thread.threadId) : targets;
+});
+
 export const recordAgentRunIssueFromAgentInternal = internalMutation({
   args: {
     threadId: v.string(),
@@ -1111,14 +1130,15 @@ export const recordAgentRunIssueFromAgentInternal = internalMutation({
   },
   handler: (ctx, args) => runMutationHandler(ctx, Effect.gen(function* () {
     const { thread, assistant } = yield* requireAgentPersistenceGrant(args);
-    const result = yield* applyRunIssue(thread, args.issue, {
+    const stopped = activeRun(thread)?.stopped === true;
+    const autopilot = yield* applyRunIssue(thread, args.issue, {
       assistantMessageId: args.assistantMessageId,
       replaceSameRun: true,
     });
     if (!anotherRunActive(thread, args.issue.runId)) {
       yield* dbWrite((db) => db.patch(assistant._id, { agentPersistenceTokenHash: undefined }));
     }
-    return result;
+    return { autopilot, wake: yield* wakeAfterRun(thread, stopped) };
   })),
 });
 
@@ -1129,7 +1149,7 @@ export const recordAgentRunIssueFromAgent = action({
     persistenceToken: v.string(),
     issue: runIssueValidator,
   },
-  handler: (ctx, args): Promise<AutopilotFollowUp> => runDefaultAction(ctx, Effect.gen(function* () {
+  handler: (ctx, args): Promise<RunFinishedFromAgent> => runDefaultAction(ctx, Effect.gen(function* () {
     return yield* runMutation(internal.threads.recordAgentRunIssueFromAgentInternal, {
       threadId: args.threadId,
       assistantMessageId: args.assistantMessageId,
@@ -1189,7 +1209,8 @@ export const markRunFinishedFromAgentInternal = internalMutation({
   },
   handler: (ctx, args) => runMutationHandler(ctx, Effect.gen(function* () {
     const { thread, assistant } = yield* requireAgentPersistenceGrant(args);
-    const result = yield* applyRunFinished(thread, {
+    const stopped = activeRun(thread)?.stopped === true;
+    const autopilot = yield* applyRunFinished(thread, {
       runId: args.runId,
       outcome: args.outcome,
       assistantMessageId: args.assistantMessageId,
@@ -1197,7 +1218,7 @@ export const markRunFinishedFromAgentInternal = internalMutation({
     if (!anotherRunActive(thread, args.runId)) {
       yield* dbWrite((db) => db.patch(assistant._id, { agentPersistenceTokenHash: undefined }));
     }
-    return result;
+    return { autopilot, wake: yield* wakeAfterRun(thread, stopped) };
   })),
 });
 
@@ -1209,7 +1230,7 @@ export const markRunFinishedFromAgent = action({
     runId: v.string(),
     outcome: v.optional(runOutcomeValidator),
   },
-  handler: (ctx, args): Promise<AutopilotFollowUp> => runDefaultAction(ctx, Effect.gen(function* () {
+  handler: (ctx, args): Promise<RunFinishedFromAgent> => runDefaultAction(ctx, Effect.gen(function* () {
     return yield* runMutation(internal.threads.markRunFinishedFromAgentInternal, {
       threadId: args.threadId,
       assistantMessageId: args.assistantMessageId,
@@ -1641,8 +1662,11 @@ export const removeInternal = internalMutation({
   },
   handler: (ctx, args) => runMutationHandler(ctx, Effect.gen(function* () {
     const thread = yield* requireOwnedThread(args.threadId, args.authorId);
-    for (const sideThread of yield* listOwnedSideThreads(thread)) {
-      yield* deleteThreadData(sideThread);
+    for (const owner of [thread, ...(yield* subagentDescendants(thread))]) {
+      for (const sideThread of yield* listOwnedSideThreads(owner)) {
+        yield* deleteThreadData(sideThread);
+      }
+      if (owner !== thread) yield* deleteThreadData(owner);
     }
     if (thread.pilot) {
       yield* releaseCrew(thread);

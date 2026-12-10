@@ -1,37 +1,24 @@
 import "@tanstack/react-start/server-only";
 
-import {
-  agentTool,
-  crewTools,
-  modelTools,
-  subAgentTool,
-  type AgentTool,
-  type HarnessModel,
-  type LoopUsage,
-  type SubAgentWatch,
-} from "@autopr/agent";
-import { Sandboxes, type SandboxSession } from "@autopr/agent/sandbox";
+import { agentTool, crewTools, modelTools, subagentTools, type AgentTool } from "@autopr/agent";
 import { api } from "@autopr/backend/convex/_generated/api";
 import type { ToolSet } from "ai";
 import { Effect, Schema } from "effect";
 
 import { makeCrewPort } from "#/lib/pilot-server";
 import { crewTranscript } from "#/lib/pilot-report";
+import { makeSubagentPort } from "#/lib/subagent-server";
 import { AgentConvex } from "#/trigger/convex";
-import { AgentUIStream } from "#/trigger/streams";
 
 export interface TurnToolsContext {
   readonly grant: { readonly threadId: string; readonly assistantMessageId: string; readonly persistenceToken: string };
-  readonly runId: string;
   readonly projectId: string;
   readonly userId: string;
-  readonly session: SandboxSession;
-  readonly model: HarnessModel;
-  readonly stopAt: number;
-  readonly subAgents: boolean;
+  readonly organizationId?: string | undefined;
+  readonly sandboxId: string;
+  readonly subagents?: { readonly path?: string | undefined } | undefined;
   readonly pilot?: { readonly name: string; readonly organizationId?: string | undefined } | undefined;
   readonly saveDrive: Effect.Effect<boolean>;
-  readonly onHelperUsage: (usage: LoopUsage, durationMs: number) => void;
 }
 
 const ThreadReadInput = Schema.Struct({
@@ -58,14 +45,7 @@ export function threadHistory(heading: string, page: Parameters<typeof crewTrans
   ].filter(Boolean).join("\n\n");
 }
 
-type TurnToolServices = AgentConvex | AgentUIStream | Sandboxes;
-
-const subAgentWatch = (grant: TurnToolsContext["grant"], runId: string): SubAgentWatch<AgentConvex | AgentUIStream> => ({
-  stream: (toolCallId, chunks) => AgentUIStream.use((stream) => stream.pipeSubAgent(toolCallId, chunks)),
-  save: (transcript) => AgentConvex.use((convex) => convex.action(api.subAgents.saveFromAgent, { ...grant, ...transcript, runId })),
-});
-
-export function turnAgentTools(context: TurnToolsContext): AgentTool<TurnToolServices>[] {
+export function turnAgentTools(context: TurnToolsContext): AgentTool<AgentConvex>[] {
   const threadRead = agentTool(
     "thread_read",
     "Read an Autopr thread's conversation as the user sees it: their messages and the replies, newest last. Page back through older history with skip. Use it for history that is not in this conversation, or to read the main thread from a side thread.",
@@ -83,17 +63,14 @@ export function turnAgentTools(context: TurnToolsContext): AgentTool<TurnToolSer
       return threadHistory(`Thread "${found.title}" (${found.threadId})`, found.messages, from, found.older);
     }),
   );
-  const { pilot } = context;
+  const { pilot, subagents } = context;
   return [
     threadRead,
-    ...(context.subAgents
-      ? [subAgentTool({
-          session: context.session,
-          model: context.model,
-          stopAt: context.stopAt,
-          onUsage: context.onHelperUsage,
-          watch: subAgentWatch(context.grant, context.runId),
-        })]
+    ...(subagents
+      ? subagentTools(makeSubagentPort(
+          { authorId: context.userId, organizationId: context.organizationId },
+          { projectId: context.projectId, threadId: context.grant.threadId, path: subagents.path, sandboxId: context.sandboxId },
+        ))
       : []),
     ...(pilot
       ? crewTools(makeCrewPort(
@@ -106,7 +83,7 @@ export function turnAgentTools(context: TurnToolsContext): AgentTool<TurnToolSer
 }
 
 export const turnTools = Effect.fnUntraced(function* (context: TurnToolsContext) {
-  const services = yield* Effect.context<TurnToolServices>();
+  const services = yield* Effect.context<AgentConvex>();
   const tools: ToolSet = modelTools(turnAgentTools(context), (effect, signal) =>
     Effect.runPromiseWith(services)(effect, signal ? { signal } : undefined));
   return tools;

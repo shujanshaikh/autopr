@@ -3,6 +3,7 @@ import "@tanstack/react-start/server-only";
 import { keepSandboxAwake, SANDBOX_HOME, Sandboxes, shellQuote } from "@autopr/agent/sandbox";
 import { api } from "@autopr/backend/convex/_generated/api";
 import type { Doc } from "@autopr/backend/convex/_generated/dataModel";
+import { machineOwnerId } from "@autopr/backend/convex/lib/subagent";
 import { setupSnapshotStale, THREAD_MACHINE_CONTEXT, threadMachineTarget } from "@autopr/backend/convex/lib/threadMachine";
 import { idempotencyKeys, tasks } from "@trigger.dev/sdk";
 import { Cause, Clock, Duration, Effect, Fiber, Option } from "effect";
@@ -271,9 +272,8 @@ export function environmentContext(
 
 export const prepareThreadMachine = Effect.fn("prepareThreadMachine")(function* (project: Doc<"projects">, requested: Doc<"threads">) {
   const convex = yield* ConvexServer;
-  const initial = requested.parentThreadId
-    ? (yield* convex.query(api.threads.get, { threadId: requested.parentThreadId })) ?? requested
-    : requested;
+  const ownerId = machineOwnerId(requested);
+  const initial = ownerId ? (yield* convex.query(api.threads.get, { threadId: ownerId })) ?? requested : requested;
   const prepared = yield* prepareOwnedMachine(project, initial).pipe(orApiError({
     status: 409,
     code: "THREAD_MACHINE_NOT_READY",

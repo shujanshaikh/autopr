@@ -2,33 +2,37 @@ import { vi } from "vite-plus/test";
 
 vi.mock("@tanstack/react-start/server-only", () => ({}));
 
-import { Sandboxes, type SandboxSession } from "@autopr/agent/sandbox";
 import { Effect, Layer } from "effect";
 import { describe, expect, it } from "vite-plus/test";
 
 import { AgentConvex } from "#/trigger/convex";
-import { AgentUIStream } from "#/trigger/streams";
 
 import { threadHistory, turnAgentTools, type TurnToolsContext } from "./agent-tools-server";
 
 const context: TurnToolsContext = {
   grant: { threadId: "thread-1", assistantMessageId: "assistant-1", persistenceToken: "token" },
-  runId: "run-1",
   projectId: "project-1",
   userId: "owner",
-  session: { workDir: "/home/user/widget" } as SandboxSession,
-  model: { model: "anthropic/test" },
-  stopAt: 0,
-  subAgents: true,
+  sandboxId: "sandbox-1",
+  subagents: {},
   saveDrive: Effect.succeed(true),
-  onHelperUsage: () => undefined,
 };
 
 describe("turnAgentTools", () => {
-  it("gives a thread its history and helpers, and only a Pilot the crew tools", () => {
+  it("gives a thread its history and subagents, and only a Pilot the crew tools", () => {
     const names = (tools: ReturnType<typeof turnAgentTools>) => tools.map((tool) => tool.name);
-    expect(names(turnAgentTools(context))).toEqual(["thread_read", "sub-agent"]);
-    expect(names(turnAgentTools({ ...context, subAgents: false }))).toEqual(["thread_read"]);
+    expect(names(turnAgentTools(context))).toEqual([
+      "thread_read",
+      "subagent_draft",
+      "subagent_start",
+      "subagent_message",
+      "subagent_read",
+      "subagent_list",
+      "subagent_stop",
+      "subagent_diff",
+      "subagent_open_pr",
+    ]);
+    expect(names(turnAgentTools({ ...context, subagents: undefined }))).toEqual(["thread_read"]);
     expect(names(turnAgentTools({ ...context, pilot: { name: "Pilot" } }))).toEqual(expect.arrayContaining(["crew_start", "crew_open_pr"]));
   });
 
@@ -49,7 +53,7 @@ describe("turnAgentTools", () => {
       },
     }));
     const read = (input: unknown) => Effect.runPromise(turnAgentTools(context)[0]!.call(input).pipe(
-      Effect.provide(Layer.mergeAll(convex, Layer.mock(Sandboxes)({}), Layer.mock(AgentUIStream)({}))),
+      Effect.provide(convex),
     ));
 
     expect(await read({ threadId: "main-1", messages: 5, skip: 2 })).toContain('Thread "Widget" (main-1): showing 1 messages that end 2 before the latest');

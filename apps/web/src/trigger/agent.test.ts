@@ -20,6 +20,8 @@ vi.mock("@trigger.dev/sdk", () => ({
 }));
 const wakes = vi.hoisted(() => [] as unknown[]);
 vi.mock("#/lib/pilot-trigger", () => ({ triggerPilotWake: async (wake: unknown) => void wakes.push(wake) }));
+const subagentWakes = vi.hoisted(() => [] as unknown[]);
+vi.mock("#/lib/subagent-trigger", () => ({ triggerSubagentWake: async (wake: unknown) => void subagentWakes.push(wake) }));
 const scripted = vi.hoisted(() => ({ model: undefined as unknown, selection: undefined as unknown }));
 vi.mock("#/lib/agent-model-server", async () => {
   const { Effect } = await import("effect");
@@ -73,7 +75,10 @@ const finishedTurn = Effect.succeed({ status: "finished" as const });
 
 type ConvexAnswer = (name: string, args: Record<string, unknown>) => Effect.Effect<unknown, AgentConvexError | PersistenceGrantInvalid>;
 
-function runServices(answer: ConvexAnswer = () => Effect.succeed(null)) {
+const RUN_ENDS = new Set(["threads:markRunFinishedFromAgent", "threads:recordAgentRunIssueFromAgent"]);
+const settled = (wake: string[] = []): ConvexAnswer => (name) => Effect.succeed(RUN_ENDS.has(name) ? { autopilot: null, wake } : null);
+
+function runServices(answer: ConvexAnswer = settled()) {
   const convexCalls: Array<{ name: string; args: Record<string, unknown> }> = [];
   const sent: UIMessageChunk[] = [];
   const layer = Layer.mergeAll(
@@ -96,7 +101,6 @@ function runServices(answer: ConvexAnswer = () => Effect.succeed(null)) {
         },
         catch: (cause) => new AgentStreamError({ cause }),
       }),
-      pipeSubAgent: () => Effect.void,
     })),
   );
   return {
@@ -127,6 +131,18 @@ describe("settleAgentRun", () => {
       yield* Effect.exit(settleAgentRun(crew, run, Effect.fail(failure))).pipe(Effect.provide(runServices().layer));
       expect(wakes).toEqual([wake, wake]);
       wakes.length = 0;
+    });
+  });
+
+  it.effect("wakes every thread the finished turn owes a subagent report", () => {
+    const owner = { ...options, userId: "owner", organizationId: "org-1" } as AgentTaskOptions;
+    return Effect.gen(function* () {
+      yield* settleAgentRun(owner, run, finishedTurn).pipe(Effect.provide(runServices(settled(["parent-1", "thread-1"])).layer));
+      expect(subagentWakes).toEqual([
+        { threadId: "parent-1", authorId: "owner", organizationId: "org-1" },
+        { threadId: "thread-1", authorId: "owner", organizationId: "org-1" },
+      ]);
+      subagentWakes.length = 0;
     });
   });
 
@@ -161,7 +177,7 @@ describe("settleAgentRun", () => {
 
   it.effect("marks a failed turn finished when its issue cannot be recorded", () => {
     const services = runServices((name) =>
-      name === "threads:recordAgentRunIssueFromAgent" ? Effect.fail(unreachable) : Effect.succeed(null));
+      name === "threads:recordAgentRunIssueFromAgent" ? Effect.fail(unreachable) : settled()(name, {}));
     return Effect.gen(function* () {
       expect(yield* Effect.flip(settleAgentRun(options, run, Effect.fail(failure)))).toBe(failure);
       expect(services.convexNames()).toEqual([
@@ -214,7 +230,7 @@ function turnServices(session: SandboxSession, rows: unknown[], overrides: Recor
     if (name === "drive:agentMount") return Effect.fail(new AgentConvexError({ message: "no Drive in this test" }));
     if (name === "messages:listThreadFromAgent") return Effect.succeed({ threadId: "thread-1", title: "Widget", older: false, messages: rows });
     if (name === "messages:patchAssistantFromAgent") return Effect.succeed({ status: "saved", pieces: [], flushed: 0 });
-    return Effect.succeed(name in overrides ? overrides[name] : null);
+    return name in overrides ? Effect.succeed(overrides[name]) : settled()(name, {});
   });
   const layer = Layer.mergeAll(services.layer, Layer.mock(Sandboxes)({ session: () => Effect.succeed(session) }), fakeWorkOSLayer);
   const saves = () => services.convexCalls.filter((call) => call.name === "messages:patchAssistantFromAgent").map((call) => call.args);
@@ -230,6 +246,7 @@ const payload = (resume?: AgentTaskPayload["resume"]): AgentTaskPayload => ({
     sandboxId: "machine-1",
     sandboxCacheKey: "cache",
     sandboxWorkDir: "/workspace",
+    canStartSubagents: true,
     userId: "owner",
     startedAt: 1_000,
     repository: "acme/widget",
@@ -279,7 +296,7 @@ describe("streamAgentTurn", () => {
     expect(first).toContain(AGENTS_MD);
     expect(first).toContain("signed in as @octocat");
     expect(first).toContain("Add the note and run the tests");
-    expect(model.doStreamCalls[0]?.tools?.map((tool) => tool.name)).toEqual(expect.arrayContaining(["run", "read_file", "edit_file", "thread_read", "sub-agent"]));
+    expect(model.doStreamCalls[0]?.tools?.map((tool) => tool.name)).toEqual(expect.arrayContaining(["run", "read_file", "edit_file", "thread_read", "subagent_draft"]));
     expect(promptText(model, 2)).toContain("3 passed");
 
     expect(services.chunks()[0]).toBe("start");
@@ -368,7 +385,6 @@ describe("streamAgentTurn", () => {
     ];
     const rows = [...earlier.slice(0, 3), stored("message-1", "assistant", saved, {
       usage: { inputTokens: 200, outputTokens: 40, cost: { total: 0.5 } },
-      helpers: { usage: { modelCalls: 4, inputTokens: 900, outputTokens: 70, cachedInputTokens: 0, cacheWriteTokens: 0, contextTokens: 0 }, durationMs: 12_000 },
     })];
     const services = turnServices(session, rows, { "threads:handOverRunFromAgent": true });
 
@@ -394,10 +410,7 @@ describe("streamAgentTurn", () => {
       ["text", "done"],
     ]);
     expect(final?.metadata).toMatchObject({ usage: { inputTokens: 300, outputTokens: 60, cost: { total: expect.closeTo(0.50164, 8) } } });
-    expect(final?.metrics).toEqual([
-      expect.objectContaining({ role: "builder", modelCalls: 3 }),
-      expect.objectContaining({ role: "subAgent", modelCalls: 4, inputTokens: 900, outputTokens: 70, durationMs: 12_000 }),
-    ]);
+    expect(final?.metrics).toEqual([expect.objectContaining({ role: "builder", modelCalls: 3 })]);
     expect(services.convexCalls.at(-1)).toMatchObject({ name: "threads:markRunFinishedFromAgent", args: { outcome: "succeeded" } });
   }));
 
@@ -454,7 +467,6 @@ describe("streamAgentTurn", () => {
     const broken = Layer.succeed(AgentUIStream, AgentUIStream.of({
       append: () => Effect.void,
       pipe: () => Effect.fail(new AgentStreamError({ cause: new Error("stream service down") })),
-      pipeSubAgent: () => Effect.void,
     }));
 
     const exit = yield* Effect.exit(streamAgentTurn(payload({ from: "run-3", handovers: 0, recoveries: 3 }), "run-4").pipe(

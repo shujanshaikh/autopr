@@ -12,16 +12,16 @@ import type { ReactNode } from "react";
 import type { SandboxRuntimeStatus } from "./sandbox-stream-tab";
 import { DiffTotals } from "./thread-diff-panel-states";
 import type { ComposerInsert } from "#/lib/composer-quote";
-import type { ThreadSubAgentLink } from "./thread-sub-agent-activity";
+import { SubagentStatusMark, type ThreadSubagent, type ThreadSubagentLink } from "./thread-subagents";
 
-export type ThreadDiffPanelTabKind = "overview" | "diff" | "pull-request" | "desktop" | "browser" | "terminal" | "environment" | "side-thread" | "sub-agent";
+export type ThreadDiffPanelTabKind = "overview" | "diff" | "pull-request" | "desktop" | "browser" | "terminal" | "environment" | "side-thread" | "subagent";
 
 export type ThreadDiffPanelVisibleTab = {
   id: string;
   kind: ThreadDiffPanelTabKind;
   threadId?: string;
   draft?: ComposerInsert;
-  subAgent?: ThreadSubAgentLink;
+  subagent?: ThreadSubagentLink;
 };
 
 export const OVERVIEW_TAB: ThreadDiffPanelVisibleTab = { id: "overview", kind: "overview" };
@@ -60,13 +60,17 @@ export const SIDE_THREAD_TAB: ThreadPanelTabDefinition = {
   description: "Explore without adding to this chat",
 };
 
-const SUB_AGENT_TAB: ThreadPanelTabDefinition = {
-  kind: "sub-agent",
-  label: "Sub-agent",
-  menuLabel: "Sub-agent",
+const SUBAGENT_TAB: ThreadPanelTabDefinition = {
+  kind: "subagent",
+  label: "Subagent",
+  menuLabel: "Subagent",
   icon: Network,
-  description: "Follow a sub-agent's work",
+  description: "Follow a subagent's work",
 };
+
+export function subagentTabId(threadId: string) {
+  return `subagent:${threadId}`;
+}
 
 const SURFACE_TABS = PANEL_TAB_KINDS.filter((item) => item.kind !== "terminal");
 
@@ -78,7 +82,7 @@ function sideThreadLabel(title?: string) {
 
 function tabDefinitionFor(visibleTab: ThreadDiffPanelVisibleTab) {
   if (visibleTab.kind === "side-thread") return SIDE_THREAD_TAB;
-  if (visibleTab.kind === "sub-agent") return SUB_AGENT_TAB;
+  if (visibleTab.kind === "subagent") return SUBAGENT_TAB;
   return PANEL_TAB_KINDS.find((candidate) => candidate.kind === visibleTab.kind);
 }
 
@@ -86,7 +90,7 @@ function tabLabelFor(visibleTab: ThreadDiffPanelVisibleTab, tabDefinition: Threa
   if (visibleTab.kind === "side-thread") {
     return sideThreadLabel(sideThreads?.find((sideThread) => sideThread.threadId === visibleTab.threadId)?.title);
   }
-  if (visibleTab.kind === "sub-agent") return visibleTab.subAgent?.description ?? tabDefinition.label;
+  if (visibleTab.kind === "subagent" && visibleTab.subagent) return `${visibleTab.subagent.path} · ${visibleTab.subagent.title}`;
   return tabDefinition.label;
 }
 
@@ -208,12 +212,14 @@ type SurfaceMenuProps = {
   hasEntries: boolean;
   totals: { additions: number; deletions: number };
   sideThreads: SideThreads;
+  subagents?: ReadonlyArray<ThreadSubagent> | undefined;
   sandboxRuntimeStatus?: SandboxRuntimeStatus;
   sandboxStatusLoading: boolean;
   onChoose: (run: () => void) => void;
   onOpenTab: (kind: ThreadDiffPanelTabKind) => void;
   onStartSideThread: () => void;
   onOpenSideThread: (sideThreadId: string) => void;
+  onOpenSubagent: (subagent: ThreadSubagentLink) => void;
 };
 
 export function SurfaceMenu({
@@ -223,12 +229,14 @@ export function SurfaceMenu({
   hasEntries,
   totals,
   sideThreads,
+  subagents,
   sandboxRuntimeStatus,
   sandboxStatusLoading,
   onChoose,
   onOpenTab,
   onStartSideThread,
   onOpenSideThread,
+  onOpenSubagent,
 }: SurfaceMenuProps) {
   return (
     <Popover open={open} onOpenChange={onOpenChange}>
@@ -278,6 +286,25 @@ export function SurfaceMenu({
                 />
               ))}
             </CommandGroup>
+            {subagents && subagents.length > 0 ? (
+              <>
+                <CommandSeparator className="my-1 bg-foreground/10" />
+                <CommandGroup heading="Subagents">
+                  {subagents.map((subagent) => (
+                    <SurfaceMenuItem
+                      key={subagent.threadId}
+                      value={subagentTabId(subagent.threadId)}
+                      label={`${subagent.path} · ${subagent.title}`}
+                      checked={openTabIds.has(subagentTabId(subagent.threadId))}
+                      onSelect={() => onChoose(() => onOpenSubagent({ threadId: subagent.threadId, path: subagent.path, title: subagent.title }))}
+                      icon={<Network className="size-4 text-muted-foreground" aria-hidden="true" />}
+                    >
+                      <SubagentStatusMark status={subagent.status} />
+                    </SurfaceMenuItem>
+                  ))}
+                </CommandGroup>
+              </>
+            ) : null}
             <CommandSeparator className="my-1 bg-foreground/10" />
             <CommandGroup
               heading={(

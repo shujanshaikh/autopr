@@ -5,6 +5,7 @@ import { useMemo, type ReactNode } from "react";
 
 import { FileTypeIcon, pathParts } from "#/lib/file-type-icon";
 import type { ThreadDiffPanelTabKind, ThreadPanelTabDefinition } from "./thread-diff-panel";
+import { ThreadSubagentList, type OpenSubagent, type ThreadSubagent } from "./thread-subagents";
 
 export function DiffTotals({ additions, deletions, className }: { additions: number; deletions: number; className?: string }) {
   return (
@@ -84,15 +85,19 @@ export function ThreadPanelOverview({
   loading,
   pullRequestNumber,
   tools,
+  subagents,
   onOpenFile,
   onOpenTab,
+  onOpenSubagent,
 }: {
   entries: ThreadDiffEntry[];
   loading: boolean;
   pullRequestNumber?: number;
   tools: ThreadPanelTabDefinition[];
+  subagents?: ReadonlyArray<ThreadSubagent> | undefined;
   onOpenFile: (entry: ThreadDiffEntry) => void;
   onOpenTab: (kind: ThreadDiffPanelTabKind) => void;
+  onOpenSubagent?: OpenSubagent | undefined;
 }) {
   const files = useMemo(() => groupEntriesByFile(entries), [entries]);
   const additions = files.reduce((sum, file) => sum + file.additions, 0);
@@ -155,6 +160,17 @@ export function ThreadPanelOverview({
               <span className="min-w-0 flex-1 truncate text-[13px] text-foreground/90">Pull request #{pullRequestNumber}</span>
               <ChevronRight className="size-3.5 shrink-0 text-muted-foreground/50 group-hover:text-foreground" aria-hidden="true" />
             </button>
+          </section>
+        ) : null}
+
+        {subagents && subagents.length > 0 ? (
+          <section aria-label="Subagents">
+            <OverviewSectionHeading title="Subagents">
+              <span className="text-xs tabular-nums text-muted-foreground">{subagents.length}</span>
+            </OverviewSectionHeading>
+            <div className="rounded-lg border border-border/70 px-3 py-1">
+              <ThreadSubagentList subagents={subagents} onOpen={onOpenSubagent} />
+            </div>
           </section>
         ) : null}
 
