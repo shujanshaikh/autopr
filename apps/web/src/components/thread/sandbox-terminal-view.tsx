@@ -18,13 +18,6 @@ type SandboxTerminalViewProps = {
 
 const TERMINAL_OPEN_TIMEOUT_MS = 30_000;
 
-async function loadXterm() {
-  const [{ Terminal }, { FitAddon }] = await Promise.all([import("@xterm/xterm"), import("@xterm/addon-fit")]);
-  return { Terminal, FitAddon };
-}
-
-type Xterm = Awaited<ReturnType<typeof loadXterm>>;
-
 const LIGHT_ANSI = {
   black: "#24292f",
   red: "#cf222e",
@@ -66,7 +59,7 @@ export function SandboxTerminalView({ projectId, threadId, active }: SandboxTerm
   const refreshDesktopActivity = useAction(api.projectActions.refreshDesktopActivity);
   const { resolvedTheme } = useTheme();
   const palette = usePalette();
-  const [connection, setConnection] = useState<{ websocketUrl: string; attempt: number; xterm: Xterm }>();
+  const [connection, setConnection] = useState<{ websocketUrl: string; attempt: number; xterm: typeof import("@xterm/xterm"); fit: typeof import("@xterm/addon-fit") }>();
   const [loading, setLoading] = useState(false);
   const [connected, setConnected] = useState(false);
   const [error, setError] = useState<string>();
@@ -89,12 +82,12 @@ export function SandboxTerminalView({ projectId, threadId, active }: SandboxTerm
       setError("The terminal took too long to open. Reconnect to try again.");
     }, TERMINAL_OPEN_TIMEOUT_MS);
 
-    void Promise.all([getTerminalPreview({ projectId, threadId }), loadXterm()])
-      .then(([preview, xterm]) => {
+    void Promise.all([getTerminalPreview({ projectId, threadId }), import("@xterm/xterm"), import("@xterm/addon-fit")])
+      .then(([preview, xterm, fit]) => {
         if (!current) return;
         clearTimeout(requestTimer);
         loadedAttemptRef.current = connectionAttempt;
-        setConnection({ websocketUrl: preview.websocketUrl, attempt: connectionAttempt, xterm });
+        setConnection({ websocketUrl: preview.websocketUrl, attempt: connectionAttempt, xterm, fit });
       })
       .catch((cause) => {
         if (!current) return;
@@ -116,15 +109,14 @@ export function SandboxTerminalView({ projectId, threadId, active }: SandboxTerm
 
     let disposed = false;
     const encoder = new TextEncoder();
-    const { Terminal, FitAddon } = connection.xterm;
-    const terminal = new Terminal({
+    const terminal = new connection.xterm.Terminal({
       cursorBlink: true,
       fontFamily: getComputedStyle(container).getPropertyValue("--font-mono").trim() || "monospace",
       fontSize: 13,
       scrollback: 5_000,
       theme: terminalTheme(container),
     });
-    const fitAddon = new FitAddon();
+    const fitAddon = new connection.fit.FitAddon();
     terminal.loadAddon(fitAddon);
     terminal.open(container);
     fitAddon.fit();
