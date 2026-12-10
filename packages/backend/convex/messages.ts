@@ -685,9 +685,9 @@ export const patchAssistantInternal = internalMutation({
       updatedAt: now,
     }));
 
-    yield* dbWrite((db) => db.patch(thread._id, {
-      updatedAt: now,
-    }));
+    if (!activeRun(thread)) {
+      yield* dbWrite((db) => db.patch(thread._id, { updatedAt: now }));
+    }
     if (args.agentPersistenceTokenHash && args.metrics) {
       yield* recordAgentRunMetrics(thread, args.assistantMessageId, args.metrics);
     }
