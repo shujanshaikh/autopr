@@ -15,7 +15,6 @@ import type { ReactNode } from "react";
 import { MessageResponse } from "#/components/ai-elements/message";
 import { PilotFace } from "#/components/pilot/pilot-face";
 import type { WorkspaceThread } from "#/components/workspace-sidebar";
-import { sidebarPullRequestSignal, sidebarThreadActivity } from "#/lib/workspace-sidebar";
 
 export type PilotView = "chat" | "overview" | "digest";
 
@@ -138,7 +137,7 @@ const crewStatusLabels = {
 
 type CrewPullRequest = { number: number; url: string; state: NonNullable<NonNullable<WorkspaceThread["pullRequest"]>["imported"]>["state"] | undefined };
 type CrewObservedStatus = ReturnType<typeof autopilotStatus>;
-type CrewPullRequestSignal = ReturnType<typeof sidebarPullRequestSignal>;
+type CrewPullRequestSignal = WorkspaceThread["pullRequestSignal"];
 
 function crewPullRequestTone(observed: CrewObservedStatus | undefined, signal: CrewPullRequestSignal) {
   if (observed) return PR_TONES[observed.tone];
@@ -152,7 +151,7 @@ function crewPullRequestLabel(pullRequest: CrewPullRequest, observed: CrewObserv
   return signal ? PR_SIGNAL_LABELS[signal] : null;
 }
 
-function crewActivityTone(activity: ReturnType<typeof sidebarThreadActivity>) {
+function crewActivityTone(activity: WorkspaceThread["activity"]) {
   if (activity === "failed") return "text-destructive";
   return activity === "working" ? "text-foreground" : "text-muted-foreground";
 }
@@ -186,11 +185,10 @@ function CrewPullRequestLink({
 
 function CrewRow({ thread, onRemove }: { thread: WorkspaceThread; onRemove: () => void }) {
   const archived = isThreadSettled(thread);
-  const activity = sidebarThreadActivity(thread);
+  const { activity, pullRequestSignal: signal } = thread;
   const pullRequest = thread.pullRequest
     ? { number: thread.pullRequest.number, url: thread.pullRequest.url, state: thread.pullRequest.imported?.state }
     : undefined;
-  const signal = activity === "working" ? undefined : sidebarPullRequestSignal(thread);
   const observed = thread.autopilot?.enabled ? autopilotStatus(thread.autopilot) : undefined;
   return (
     <li className="group/crew flex min-h-11 items-center gap-3 border-b border-border/60 px-3 py-2 last:border-b-0">
@@ -292,7 +290,7 @@ export function PilotOverview({
   digest,
   onViewChange,
 }: {
-  pilot: WorkspaceThread;
+  pilot: { threadId: string; title: string; pilot?: { face: string; archivedAt?: number; needsYou?: number; automaticTurns: number } };
   crew: ReadonlyArray<WorkspaceThread>;
   digest: PilotDigestState;
   onViewChange: (view: PilotView) => void;
