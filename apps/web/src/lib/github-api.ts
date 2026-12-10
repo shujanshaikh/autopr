@@ -173,11 +173,7 @@ export interface GithubPullRequestChecks {
 
 export type GithubPullRequestCheckView = Pick<GithubPullRequestCheck, "id" | "name" | "status" | "description" | "url">;
 
-export interface GithubPullRequestChecksView {
-  checks: GithubPullRequestCheckView[];
-  truncated: boolean;
-  headSha: string;
-}
+export type GithubPullRequestChecksView = Omit<GithubPullRequestChecks, "checks"> & { checks: GithubPullRequestCheckView[] };
 
 export function pullRequestChecksView({ checks, truncated, headSha }: GithubPullRequestChecks): GithubPullRequestChecksView {
   return {
