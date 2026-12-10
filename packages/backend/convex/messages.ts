@@ -171,10 +171,6 @@ const withFreshFileUrls = (authorId: string, messages: MessageDoc[]) =>
       parts,
       partsPieces: message.partsPieces,
       partsOpenPiece: message.partsOpenPiece,
-      partsR2Key: message.partsR2Key,
-      partsBlobContentType: message.partsBlobContentType,
-      partsBlobSizeBytes: message.partsBlobSizeBytes,
-      partsBlobSha256: message.partsBlobSha256,
       metadata: message.metadata,
       createdAt: message.createdAt,
       updatedAt: message.updatedAt,
@@ -302,7 +298,6 @@ export const listAssistantPieceMessagesForHydrationInternal = internalQuery({
 
 const readAssistantPiece = Effect.fnUntraced(function* (message: MessageDoc, piece: string) {
   const key = assistantPieceObjectKey(message, piece);
-  const expectedSha256 = message.partsR2Key ? message.partsBlobSha256 : piece;
   const url = yield* R2Storage.use((storage) => storage.url(key, ASSISTANT_PARTS_URL_EXPIRES_IN_SECONDS));
   const response = yield* HttpClient.get(url);
   if (response.status < 200 || response.status >= 300) {
@@ -310,7 +305,7 @@ const readAssistantPiece = Effect.fnUntraced(function* (message: MessageDoc, pie
   }
 
   const bytes = new Uint8Array(yield* response.arrayBuffer);
-  if (expectedSha256 && (yield* sha256Hex(bytes)) !== expectedSha256) {
+  if ((yield* sha256Hex(bytes)) !== piece) {
     return yield* new AssistantPartsBlobError({ key, problem: "hash_mismatch" });
   }
 
@@ -680,7 +675,7 @@ export const patchAssistantInternal = internalMutation({
     ) {
       return yield* new ClientError({ code: "NOT_FOUND" });
     }
-    if (args.base.length > 0 && (assistant.partsR2Key || (assistant.partsPieces ?? []).join() !== args.base.join())) {
+    if (args.base.length > 0 && (assistant.partsPieces ?? []).join() !== args.base.join()) {
       return { status: "conflict" as const };
     }
 
@@ -688,7 +683,6 @@ export const patchAssistantInternal = internalMutation({
     const stored = {
       partsPieces: pieces.length > 0 ? pieces : undefined,
       partsOpenPiece: args.openPiece,
-      partsR2Key: undefined,
     };
     const kept = new Set(assistantPieceObjectKeys({ ...assistant, ...stored }));
     const removedKeys = assistantPieceObjectKeys(assistant).filter((key) => !kept.has(key));
@@ -696,9 +690,6 @@ export const patchAssistantInternal = internalMutation({
     yield* dbWrite((db) => db.patch(assistant._id, {
       ...stored,
       parts: args.parts,
-      partsBlobContentType: undefined,
-      partsBlobSizeBytes: undefined,
-      partsBlobSha256: undefined,
       metadata: args.metadata,
       updatedAt: now,
     }));

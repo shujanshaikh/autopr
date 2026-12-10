@@ -72,12 +72,12 @@ describe("saving an assistant reply", () => {
     expect(message()).toMatchObject({ partsPieces: ["a", "b"] });
   });
 
-  it("replaces every stored piece, including a reply stored as one blob, when the worker sends the whole reply", async () => {
-    const { ctx, message } = seeded({ partsR2Key: "old/blob.json", partsBlobSha256: "old", partsBlobSizeBytes: 10 });
+  it("replaces every stored piece when the worker sends the whole reply", async () => {
+    const { ctx, message } = seeded({ partsPieces: ["a", "b"], partsOpenPiece: "open" });
 
     const result = await handlerOf(patchAssistantInternal)(ctx, { ...save, base: [], piece: "c", parts: [] });
 
-    expect(result).toEqual({ status: "saved", pieces: ["c"], removedKeys: ["old/blob.json"] });
-    expect(message()).toMatchObject({ partsPieces: ["c"], partsR2Key: undefined, partsBlobSha256: undefined });
+    expect(result).toEqual({ status: "saved", pieces: ["c"], removedKeys: [key("a"), key("b"), key("open")] });
+    expect(message()).toMatchObject({ partsPieces: ["c"], partsOpenPiece: undefined });
   });
 });

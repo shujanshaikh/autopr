@@ -5,13 +5,13 @@ import type { Doc } from "../_generated/dataModel";
 import { safeObjectKeySegment } from "./r2";
 
 type Parts = UIMessage["parts"];
-type PieceOwner = Pick<Doc<"messages">, "role" | "authorId" | "threadId" | "messageId" | "partsPieces" | "partsOpenPiece" | "partsR2Key" | "partsBlobSha256">;
+type PieceOwner = Pick<Doc<"messages">, "role" | "authorId" | "threadId" | "messageId" | "partsPieces" | "partsOpenPiece">;
 
 export const ASSISTANT_PARTS_INLINE_MAX_BYTES = 32 * 1024;
 export const ASSISTANT_PIECE_MIN_BYTES = 8 * 1024;
 
 export function assistantPieceObjectKey(message: PieceOwner, piece: string) {
-  return message.partsR2Key ?? [
+  return [
     "assistant-message-parts",
     safeObjectKeySegment(message.authorId),
     safeObjectKeySegment(message.threadId),

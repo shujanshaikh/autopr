@@ -5,7 +5,7 @@ import type { UIMessage } from "ai";
 
 export type StoredMessageRow = Pick<
   Doc<"messages">,
-  "messageId" | "role" | "partsPieces" | "partsOpenPiece" | "partsR2Key" | "partsBlobSha256" | "metadata" | "updatedAt"
+  "messageId" | "role" | "partsPieces" | "partsOpenPiece" | "metadata" | "updatedAt"
 > & { parts: UIMessage["parts"] };
 
 export function toUIMessage(row: StoredMessageRow): UIMessage {

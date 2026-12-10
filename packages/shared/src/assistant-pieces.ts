@@ -10,8 +10,6 @@ export type StoredAssistantMessage = {
   parts: readonly unknown[];
   partsPieces?: readonly string[];
   partsOpenPiece?: string;
-  partsR2Key?: string;
-  partsBlobSha256?: string;
 };
 
 export type AssistantPieceRequest = { messageId: string; piece: string };
@@ -20,7 +18,6 @@ export type PieceCache<P> = Readonly<Record<string, P>>;
 
 export function assistantPieces(message: Omit<StoredAssistantMessage, "parts">): string[] {
   if (message.role !== "assistant") return [];
-  if (message.partsR2Key) return [message.partsBlobSha256 ?? message.partsR2Key];
   return [...(message.partsPieces ?? []), ...(message.partsOpenPiece ? [message.partsOpenPiece] : [])];
 }
 

@@ -1,7 +1,7 @@
 import type { UIMessage } from "ai";
 import { describe, expect, it } from "vite-plus/test";
 
-import { assembleAssistantParts, assistantPieces, missingAssistantPieces, pieceCacheKey, settledPartsCount } from "./assistant-pieces";
+import { assembleAssistantParts, missingAssistantPieces, pieceCacheKey, settledPartsCount } from "./assistant-pieces";
 
 type Parts = UIMessage["parts"];
 
@@ -25,10 +25,6 @@ describe("assistant pieces", () => {
     expect(assembleAssistantParts(message, cache)).toBeUndefined();
     expect(assembleAssistantParts(message, { ...cache, "m1/c": [{ type: "text", text: "3" }] })?.map((part) => (part as { text: string }).text))
       .toEqual(["1", "2", "3", "tail"]);
-  });
-
-  it("reads a reply stored as one blob as a single piece", () => {
-    expect(assistantPieces({ role: "assistant", messageId: "m1", partsR2Key: "old/key.json", partsBlobSha256: "abc" })).toEqual(["abc"]);
   });
 
   it("counts the finished parts before the first unfinished one, without a trailing step start", () => {
