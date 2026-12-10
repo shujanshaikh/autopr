@@ -28,7 +28,8 @@ import { Cause, Clock, Duration, Effect, Exit, Fiber, Predicate, Schedule, Schem
 
 import { makeAgentTurnDrive } from "#/lib/agent-drive";
 import { userModel } from "#/lib/agent-model-server";
-import { agentRunIssueFromError, displayAgentError } from "#/lib/agent-run-issue";
+import { displayAgentError } from "#/lib/agent-run-issue";
+import { agentRunIssueFromError } from "#/lib/agent-run-issue-server";
 import { turnTools } from "#/lib/agent-tools-server";
 import { type AutopilotRunFinished, releaseAutopilotPublishAs } from "#/lib/autopilot-server";
 import { triggerAutopilotAfterRun } from "#/lib/autopilot-trigger";

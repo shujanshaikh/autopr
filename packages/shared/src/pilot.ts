@@ -3,6 +3,7 @@ export type PilotFace = (typeof PILOT_FACES)[number];
 
 export const DEFAULT_PILOT_FACE: PilotFace = "plane";
 export const MAX_PILOT_NAME_LENGTH = 60;
+export const MAX_PILOT_AUTOMATIC_TURNS = 30;
 
 export const PILOT_RULES_FILE = "AGENTS.md";
 export const PILOT_CREW_RULES_FILE = "CREW.md";

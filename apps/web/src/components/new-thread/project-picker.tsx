@@ -14,7 +14,7 @@ import { useState } from "react";
 import { GitHubLogo } from "#/components/icons/github-logo";
 import { useGithubAccount } from "#/components/settings/settings-github";
 import { ghostPickerClassName } from "#/components/new-thread/new-thread-canvas";
-import type { GithubOAuthRepository } from "#/lib/github-api";
+import type { GithubRepositoryChoice } from "#/lib/github-api";
 import { useGithubRepositories } from "#/lib/github-repositories";
 
 type PickerProject = { projectId: string; repoFullName: string };
@@ -66,7 +66,7 @@ export function ProjectPicker({
   activeProjectId?: string;
   draftRepoFullName?: string;
   defaultOpen?: boolean;
-  onAddRepository: (repository: GithubOAuthRepository) => void;
+  onAddRepository: (repository: GithubRepositoryChoice) => void;
   onProjectChosen?: () => void;
   onDeleteProject?: (projectId: string) => void;
 }) {

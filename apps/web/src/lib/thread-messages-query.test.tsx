@@ -1,19 +1,21 @@
 // @vitest-environment jsdom
 
-import { cleanup, renderHook, waitFor } from "@testing-library/react";
+import { act, cleanup, renderHook, waitFor } from "@testing-library/react";
+import { type FunctionReference, getFunctionName } from "convex/server";
 import { afterEach, describe, expect, it, vi } from "vite-plus/test";
 
 const mocks = vi.hoisted(() => ({
   rows: undefined as unknown,
+  earlier: [],
   hydrate: vi.fn(async () => [] as unknown[]),
 }));
 
 vi.mock("convex/react", () => ({
-  useQuery: () => mocks.rows,
+  useQuery: (query: FunctionReference<"query">) => getFunctionName(query) === "messages:listLatestTurn" ? mocks.rows : mocks.earlier,
   useAction: () => mocks.hydrate,
 }));
 
-const { useThreadMessages } = await import("./thread-messages-query");
+const { useStreamingReply, useThreadMessages } = await import("./thread-messages-query");
 
 const rows = [
   { messageId: "u1", role: "user", parts: [{ type: "text", text: "hi" }], updatedAt: 1 },
@@ -53,10 +55,10 @@ describe("useThreadMessages", () => {
     const failedRows = rows.map((row) => row.role === "assistant"
       ? { ...row, messageId: "a7", partsPieces: ["g"] }
       : { ...row, messageId: "u7" });
-    const blobG = { messageId: "a7", piece: "g" };
+    const pieceG = { messageId: "a7", piece: "g" };
     const unavailable = [{ type: "text", text: "Assistant response content is unavailable" }];
     mocks.rows = failedRows;
-    mocks.hydrate.mockResolvedValueOnce([{ ...blobG, parts: unavailable, unavailable: true }]);
+    mocks.hydrate.mockResolvedValueOnce([{ ...pieceG, parts: unavailable, unavailable: true }]);
     const first = renderHook(() => useThreadMessages("t7", true, true));
     await waitFor(() => expect(first.result.current.initialMessages?.[1]?.parts).toEqual(unavailable));
     first.unmount();
@@ -65,7 +67,7 @@ describe("useThreadMessages", () => {
     expect(renderHook(() => useThreadMessages("t7", true, true)).result.current.initialMessages).toBeUndefined();
 
     mocks.rows = failedRows;
-    mocks.hydrate.mockResolvedValueOnce([{ ...blobG, parts: assistantParts }]);
+    mocks.hydrate.mockResolvedValueOnce([{ ...pieceG, parts: assistantParts }]);
     const retry = renderHook(() => useThreadMessages("t7", true, true));
     await waitFor(() => expect(retry.result.current.initialMessages?.[1]?.parts).toEqual(assistantParts));
     expect(mocks.hydrate).toHaveBeenCalledTimes(2);
@@ -109,5 +111,41 @@ describe("useThreadMessages", () => {
 
     mocks.rows = undefined;
     expect(renderHook(() => useThreadMessages("t8", true, true)).result.current.initialMessages).toBeUndefined();
+  });
+
+  it("leaves the reply its live stream is delivering to the stream, and loads it once the stream ends", async () => {
+    const streamedRows = rows.map((row) => ({ ...row, messageId: `${row.messageId}-9`, ...(row.role === "assistant" ? { partsPieces: ["s"] } : {}) }));
+    const pieceS = { messageId: "a1-9", piece: "s" };
+    mocks.rows = streamedRows;
+    const stream = renderHook(({ messageId }: { messageId?: string }) => useStreamingReply("t9", messageId, undefined), {
+      initialProps: { messageId: "a1-9" } as { messageId?: string },
+    });
+    const view = renderHook(() => useThreadMessages("t9", true, false));
+
+    await waitFor(() => expect(view.result.current.initialMessages?.map((message) => message.id)).toEqual(["u1-9", "a1-9"]));
+    expect(view.result.current.initialMessages?.[1]?.parts).toEqual([]);
+    expect(mocks.hydrate).not.toHaveBeenCalled();
+
+    mocks.hydrate.mockResolvedValueOnce([{ ...pieceS, parts: assistantParts }]);
+    stream.rerender({ messageId: undefined });
+    await waitFor(() => expect(view.result.current.initialMessages?.[1]?.parts).toEqual(assistantParts));
+    expect(mocks.hydrate).toHaveBeenCalledOnce();
+  });
+
+  it("loads the running reply from storage once its live stream stops delivering", async () => {
+    const stalledRows = rows.map((row) => ({ ...row, messageId: `${row.messageId}-10`, ...(row.role === "assistant" ? { partsPieces: ["t"] } : {}) }));
+    const pieceT = { messageId: "a1-10", piece: "t" };
+    mocks.rows = stalledRows;
+    vi.useFakeTimers();
+    renderHook(() => useStreamingReply("t10", "a1-10", "last chunk"));
+    const view = renderHook(() => useThreadMessages("t10", true, false));
+    expect(mocks.hydrate).not.toHaveBeenCalled();
+
+    mocks.hydrate.mockResolvedValueOnce([{ ...pieceT, parts: assistantParts }]);
+    act(() => {
+      vi.advanceTimersByTime(6_000);
+    });
+    vi.useRealTimers();
+    await waitFor(() => expect(view.result.current.initialMessages?.[1]?.parts).toEqual(assistantParts));
   });
 });

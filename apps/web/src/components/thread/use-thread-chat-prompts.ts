@@ -218,14 +218,19 @@ export function usePromptQueue({
     removeQueuedPrompt(prompt.id);
   }, [removeQueuedPrompt]);
 
+  const holdPrompt = useCallback((prompt: QueuedPrompt) => {
+    setQueuedPrompts((current) => current.some((item) => item.id === prompt.id) ? current : [prompt, ...current]);
+    setPausedPromptId(prompt.id);
+  }, [setQueuedPrompts]);
+
   const dispatchQueuedPrompt = useCallback(async (prompt: QueuedPrompt) => {
     const result = await sendPrompt(prompt.text, prompt.files, prompt.contexts, () => {
       if (serverStreamingRef.current || queuedPromptsRef.current[0]?.id !== prompt.id) return false;
       removeQueuedPrompt(prompt.id);
       return true;
-    }).catch(() => "sent" as const);
-    if (result === "failed") setPausedPromptId(prompt.id);
-  }, [removeQueuedPrompt, sendPrompt]);
+    }).catch(() => "failed" as const);
+    if (result === "failed") holdPrompt(prompt);
+  }, [holdPrompt, removeQueuedPrompt, sendPrompt]);
 
   const sendQueuedPromptNow = useCallback((id: string) => {
     const prompt = queuedPrompts.find((item) => item.id === id);
@@ -246,7 +251,7 @@ export function usePromptQueue({
     void dispatchQueuedPrompt(nextQueuedPrompt);
   }, [disabled, dispatchQueuedPrompt, nextQueuedPrompt, pausedPromptId, runActive, status]);
 
-  return { pausedPromptId, handleComposerSubmit, removeQueuedPrompt, editQueuedPrompt, sendQueuedPromptNow };
+  return { pausedPromptId, handleComposerSubmit, holdPrompt, removeQueuedPrompt, editQueuedPrompt, sendQueuedPromptNow };
 }
 
 export function useInitialPromptAutoSubmit({
@@ -255,12 +260,14 @@ export function useInitialPromptAutoSubmit({
   ready,
   messageCount,
   submitMessage,
+  holdPrompt,
 }: {
   threadId: string;
   initialPrompt?: string;
   ready: boolean;
   messageCount: number;
   submitMessage: (message: string | PromptInputMessage) => Promise<void>;
+  holdPrompt: (prompt: QueuedPrompt) => void;
 }) {
   const hasAutoSubmittedInitialPromptRef = useRef(false);
 
@@ -286,6 +293,10 @@ export function useInitialPromptAutoSubmit({
       return;
     }
 
-    void submitMessage(initialPromptMessage(handoff, fallbackPrompt));
-  }, [initialPrompt, messageCount, ready, submitMessage, threadId]);
+    const message = initialPromptMessage(handoff, fallbackPrompt);
+    submitMessage(message).catch(() => {
+      const { text, files } = typeof message === "string" ? { text: message, files: [] } : message;
+      holdPrompt({ id: crypto.randomUUID(), text, files, contexts: [] });
+    });
+  }, [holdPrompt, initialPrompt, messageCount, ready, submitMessage, threadId]);
 }

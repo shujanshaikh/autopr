@@ -1,4 +1,44 @@
-import { getIcon } from "material-file-icons";
+import { useCallback, useSyncExternalStore } from "react";
+
+type Lookup = typeof import("virtual:file-icons");
+type Icon = { name: string; svg: string };
+
+let lookup: Lookup | undefined;
+let lookupLoading: Promise<void> | undefined;
+const icons = new Map<string, Icon>();
+const iconsLoading = new Set<string>();
+const subscribers = new Map<() => void, string>();
+
+export function iconNameFor(fileName: string, { DEFAULT_ICON, ICON_BY_EXTENSION, ICON_BY_FILE }: Omit<Lookup, "svgLoaders">) {
+  const lowerCaseName = fileName.toLowerCase();
+  const byFile = ICON_BY_FILE.get(lowerCaseName);
+  if (byFile) return byFile;
+  for (let dot = lowerCaseName.indexOf("."); dot !== -1; dot = lowerCaseName.indexOf(".", dot + 1)) {
+    const byExtension = ICON_BY_EXTENSION.get(lowerCaseName.slice(dot + 1));
+    if (byExtension) return byExtension;
+  }
+  return DEFAULT_ICON;
+}
+
+function loadIcon({ svgLoaders }: Lookup, name: string) {
+  if (iconsLoading.has(name)) return;
+  iconsLoading.add(name);
+  void svgLoaders[name]().then(({ default: svg }) => {
+    icons.set(name, { name, svg });
+    for (const listener of subscribers.keys()) listener();
+  });
+}
+
+function requestIcon(fileName: string) {
+  if (lookup) {
+    loadIcon(lookup, iconNameFor(fileName, lookup));
+    return;
+  }
+  lookupLoading ??= import("virtual:file-icons").then((module) => {
+    lookup = module;
+    for (const subscribedName of new Set(subscribers.values())) requestIcon(subscribedName);
+  });
+}
 
 export function pathParts(path: string): { name: string; dir: string } {
   const normalized = path.replace(/\\/g, "/").replace(/\/+$/, "") || path;
@@ -13,14 +53,29 @@ export function pathParts(path: string): { name: string; dir: string } {
 }
 
 export function FileTypeIcon({ file, className }: { file: string; className?: string }) {
-  const icon = getIcon(pathParts(file).name);
+  const fileName = pathParts(file).name;
+  const subscribe = useCallback(
+    (listener: () => void) => {
+      subscribers.set(listener, fileName);
+      requestIcon(fileName);
+      return () => {
+        subscribers.delete(listener);
+      };
+    },
+    [fileName],
+  );
+  const icon = useSyncExternalStore(
+    subscribe,
+    () => (lookup ? icons.get(iconNameFor(fileName, lookup)) : undefined),
+    () => undefined,
+  );
 
   return (
     <span
       aria-hidden="true"
       className={className}
-      data-file-icon={icon.name}
-      dangerouslySetInnerHTML={{ __html: icon.svg }}
+      data-file-icon={icon?.name}
+      dangerouslySetInnerHTML={icon ? { __html: icon.svg } : undefined}
     />
   );
 }

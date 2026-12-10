@@ -4,9 +4,8 @@ import { DEFAULT_THREAD_TITLE } from "@autopr/backend/convex/lib/threadWorktree"
 import { cn } from "@autopr/ui/lib/utils";
 import { useSidebar } from "@autopr/ui/components/sidebar";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@autopr/ui/components/tooltip";
-import { useConvexAuth, useMutation, useQuery } from "convex/react";
+import { useMutation } from "convex/react";
 import { activeRun } from "@autopr/shared/thread-run";
-import { isThreadSettled } from "@autopr/shared/thread-settled";
 import { PanelRight, Plus } from "lucide-react";
 import { type ReactNode, Suspense, useCallback, useEffect, useEffectEvent, useMemo, useState } from "react";
 
@@ -16,7 +15,6 @@ import {
   PilotOverview,
   type PilotView,
   PilotViewTabs,
-  usePilotDigest,
 } from "#/components/pilot/pilot-panel";
 import Loader from "#/components/loader";
 import { ThreadChat } from "#/components/thread/thread-chat";
@@ -26,15 +24,17 @@ import { CHANGES_PANEL_SHORTCUT, isChangesPanelShortcut, ThreadHeaderMenu } from
 import { ThreadHeaderBar, ThreadHeaderTitle, ThreadStartPreview, ThreadViewTabs } from "#/components/thread/thread-start-preview";
 import { isAgentProvider, isReasoningEffort, type AgentProvider } from "@autopr/backend/convex/lib/projectSettings";
 import { ThreadCost } from "#/components/thread/thread-cost";
-import { useModelProviders } from "#/lib/model-providers";
 import type { ComposerInsert } from "#/lib/composer-quote";
-import { parseThreadDiffSearch, type ThreadDiffSearch } from "#/lib/thread-diff";
-import { useThreadMessages } from "#/lib/thread-messages-query";
+import { parseThreadDiffSearch, type ThreadDiffSearch } from "#/lib/thread-diff-search";
+import { type ThreadMessagesState, useThreadMessages } from "#/lib/thread-messages-query";
+import {
+  type PilotState,
+  type ThreadPageData,
+  usePilotState,
+  useThreadPageQueries,
+} from "#/components/thread/use-thread-page-state";
 
-type ThreadPageData = ReturnType<typeof useThreadPageQueries>;
 type PageThread = NonNullable<ThreadPageData["thread"]>;
-type PilotState = ReturnType<typeof usePilotState>;
-type ThreadMessagesState = ReturnType<typeof useThreadMessages>;
 
 function initialAgentSelection(search: ThreadSearch) {
   const initialProvider = search.provider;
@@ -108,59 +108,6 @@ function useThreadDiffDeepLink(search: ThreadSearch) {
       : undefined,
     [search.diff, search.diffFile, search.endSide, search.line, search.lineEnd, search.side],
   );
-}
-
-function useThreadPageQueries(projectId: string, threadId: string) {
-  const { isAuthenticated } = useConvexAuth();
-  const loadedProject = useQuery(api.projects.get, isAuthenticated ? { projectId } : "skip");
-  const loadedThread = useQuery(api.threads.get, isAuthenticated ? { threadId } : "skip");
-  const projects = useQuery(api.projects.list, isAuthenticated ? {} : "skip");
-  const sidebarThreads = useQuery(api.threads.listForSidebar, isAuthenticated ? {} : "skip");
-  const project = loadedProject === undefined
-    ? projects?.find((entry) => entry.projectId === projectId)
-    : loadedProject;
-  const thread = loadedThread === undefined
-    ? sidebarThreads?.find((entry) => entry.threadId === threadId)
-    : loadedThread;
-  const modelProviders = useModelProviders(isAuthenticated);
-
-  return {
-    isAuthenticated,
-    project,
-    thread,
-    sidebarThreads,
-    modelProviders,
-  };
-}
-
-function usePilotState({ threadId, thread, sidebarThreads, isAuthenticated }: Pick<ThreadPageData, "thread" | "sidebarThreads" | "isAuthenticated"> & {
-  threadId: string;
-}) {
-  const isPilot = Boolean(thread?.pilot);
-  const [pilotView, setPilotView] = useState<PilotView>("chat");
-  const crew = useMemo(
-    () => isPilot
-      ? (sidebarThreads ?? [])
-        .filter((entry) => entry.pilotThreadId === threadId)
-        .sort((left, right) =>
-          Number(isThreadSettled(left)) - Number(isThreadSettled(right)) || right.updatedAt - left.updatedAt)
-      : [],
-    [isPilot, sidebarThreads, threadId],
-  );
-  const pilotOfThread = thread?.pilotThreadId
-    ? sidebarThreads?.find((entry) => entry.threadId === thread.pilotThreadId && entry.pilot)
-    : undefined;
-  const digest = usePilotDigest(threadId, isPilot && isAuthenticated && pilotView !== "chat");
-
-  return {
-    isPilot,
-    pilotView,
-    setPilotView,
-    crew,
-    pilotOfThread,
-    digest,
-    needsYouCount: thread?.pilot?.needsYou ?? 0,
-  };
 }
 
 function useThreadDiffPanel({

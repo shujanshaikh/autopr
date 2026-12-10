@@ -8,7 +8,7 @@ import {
 } from "@autopr/shared/assistant-pieces";
 import { r2KeyOf } from "@autopr/shared/prompt-file-part";
 import { type ConvexReactClient, useAction, useConvex, useQuery } from "convex/react";
-import { useEffect, useMemo, useReducer, useRef, useState } from "react";
+import { useEffect, useMemo, useReducer, useRef, useState, useSyncExternalStore } from "react";
 
 import { toUIMessage, type StoredMessageRow } from "#/lib/chat-messages";
 
@@ -35,6 +35,33 @@ const cachedParts: PartsCache = {};
 const cachedMessages = new Map<string, StoredMessageRow[]>();
 const prefetchedAt = new Map<string, number>();
 const prefetches = new Map<string, Promise<void>>();
+
+const STALLED_STREAM_MS = 6_000;
+const streamingReplies = new Map<string, string>();
+const streamingListeners = new Set<() => void>();
+
+function subscribeStreamingReplies(listener: () => void) {
+  streamingListeners.add(listener);
+  return () => {
+    streamingListeners.delete(listener);
+  };
+}
+
+function setStreamingReply(threadId: string, messageId: string | undefined) {
+  if (messageId === undefined) streamingReplies.delete(threadId);
+  else streamingReplies.set(threadId, messageId);
+  for (const listener of streamingListeners) listener();
+}
+
+export function useStreamingReply(threadId: string, messageId: string | undefined, delivered: unknown) {
+  useEffect(() => {
+    if (messageId === undefined) return;
+    setStreamingReply(threadId, messageId);
+    const stalled = setTimeout(() => setStreamingReply(threadId, undefined), STALLED_STREAM_MS);
+    return () => clearTimeout(stalled);
+  }, [threadId, messageId, delivered]);
+  useEffect(() => () => setStreamingReply(threadId, undefined), [threadId, messageId]);
+}
 
 const hasUploadedFiles = (parts: StoredMessageRow["parts"]) => parts.some((part) => r2KeyOf(part) !== null);
 
@@ -66,12 +93,15 @@ function rememberMessages(threadId: string, messages: StoredMessageRow[]) {
   }
 }
 
-function withStoredParts(rows: StoredMessageRow[], partsByKey: PartsCache) {
+const hydratedRows = (rows: StoredMessageRow[], streamingReplyId?: string) =>
+  streamingReplyId === undefined ? rows : rows.filter((row) => row.messageId !== streamingReplyId);
+
+function withStoredParts(rows: StoredMessageRow[], partsByKey: PartsCache, streamingReplyId?: string) {
   const assembled: StoredMessageRow[] = [];
   for (const row of rows) {
     const parts = assembleAssistantParts(row, partsByKey);
-    if (parts === undefined) return undefined;
-    assembled.push(parts === row.parts ? row : { ...row, parts });
+    if (parts === undefined && row.messageId !== streamingReplyId) return undefined;
+    assembled.push(parts === undefined || parts === row.parts ? row : { ...row, parts });
   }
   return assembled;
 }
@@ -81,9 +111,14 @@ export function prefetchThread(convex: ConvexReactClient, threadId: string) {
   if (prefetches.has(threadId) || now - (prefetchedAt.get(threadId) ?? 0) < PREFETCH_FRESH_MS) return;
   prefetchedAt.set(threadId, now);
   convex.prewarmQuery({ query: api.threads.get, args: { threadId } });
-  convex.prewarmQuery({ query: api.messages.listByThread, args: { threadId } });
-  const prefetch = convex.query(api.messages.listByThread, { threadId })
-    .then(async (rows) => {
+  convex.prewarmQuery({ query: api.messages.listEarlierTurns, args: { threadId } });
+  convex.prewarmQuery({ query: api.messages.listLatestTurn, args: { threadId } });
+  const prefetch = Promise.all([
+    convex.query(api.messages.listEarlierTurns, { threadId }),
+    convex.query(api.messages.listLatestTurn, { threadId }),
+  ])
+    .then(async ([earlier, latest]) => {
+      const rows = [...earlier, ...latest];
       const pieces = missingAssistantPieces(rows, cachedParts);
       if (pieces.length > 0) rememberParts(await convex.action(api.messages.hydrateAssistantParts, { threadId, pieces }));
       const complete = withStoredParts(rows, cachedParts);
@@ -95,6 +130,7 @@ export function prefetchThread(convex: ConvexReactClient, threadId: string) {
     .finally(() => prefetches.delete(threadId));
   prefetches.set(threadId, prefetch);
 }
+
 export function useWarmRecentThreads(threads: ReadonlyArray<{ threadId: string; updatedAt: number }> | undefined) {
   const convex = useConvex();
   const warmed = useRef(false);
@@ -146,9 +182,19 @@ function messageLoadReducer(state: MessageLoadState, action: MessageLoadAction):
   }
 }
 
+export type ThreadMessagesState = ReturnType<typeof useThreadMessages>;
+
+export function useStoredThreadMessages(threadId: string, enabled = true) {
+  const args = enabled ? { threadId } : "skip";
+  const earlier = useQuery(api.messages.listEarlierTurns, args);
+  const latest = useQuery(api.messages.listLatestTurn, args);
+  return useMemo(() => earlier && latest ? [...earlier, ...latest] : undefined, [earlier, latest]);
+}
+
 export function useThreadMessages(threadId: string, enabled: boolean, showCached: boolean) {
-  const dbMessages = useQuery(api.messages.listByThread, enabled ? { threadId } : "skip");
+  const dbMessages = useStoredThreadMessages(threadId, enabled);
   const hydrateAssistantParts = useAction(api.messages.hydrateAssistantParts);
+  const streamingReplyId = useSyncExternalStore(subscribeStreamingReplies, () => streamingReplies.get(threadId), () => undefined);
   const [{ partsByKey: loadedParts, error }, dispatch] = useReducer(messageLoadReducer, INITIAL_MESSAGE_LOAD_STATE);
   const partsByKey = useMemo(() => {
     const view: PartsCache = { ...loadedParts };
@@ -162,14 +208,14 @@ export function useThreadMessages(threadId: string, enabled: boolean, showCached
   }, [dbMessages, loadedParts]);
   const [lastComplete, setLastComplete] = useState<{ threadId: string; messages: StoredMessageRow[] }>();
   const missingPieces = useMemo(
-    () => missingAssistantPieces(dbMessages ?? EMPTY_STORED_MESSAGES, partsByKey),
-    [dbMessages, partsByKey],
+    () => missingAssistantPieces(hydratedRows(dbMessages ?? EMPTY_STORED_MESSAGES, streamingReplyId), partsByKey),
+    [dbMessages, partsByKey, streamingReplyId],
   );
   const completeMessages = useMemo(() => {
     if (dbMessages === undefined || missingPieces.length > 0) return undefined;
     if (dbMessages.length === 0) return EMPTY_STORED_MESSAGES;
-    return withStoredParts(dbMessages, partsByKey);
-  }, [dbMessages, missingPieces.length, partsByKey]);
+    return withStoredParts(dbMessages, partsByKey, streamingReplyId);
+  }, [dbMessages, missingPieces.length, partsByKey, streamingReplyId]);
   if (completeMessages !== undefined && lastComplete?.messages !== completeMessages) {
     setLastComplete({ threadId, messages: completeMessages });
   }

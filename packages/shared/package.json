@@ -17,6 +17,7 @@
     "./relative-time": "./src/relative-time.ts",
     "./retryable-status": "./src/retryable-status.ts",
     "./run-stream": "./src/run-stream.ts",
+    "./run-stream-headers": "./src/run-stream-headers.ts",
     "./skills": "./src/skills.ts",
     "./sub-agent": "./src/sub-agent.ts",
     "./thread-diff": "./src/thread-diff.ts",
@@ -24,6 +25,7 @@
     "./thread-settled": "./src/thread-settled.ts",
     "./thread-title": "./src/thread-title.ts",
     "./tool-parts": "./src/tool-parts.ts",
+    "./ui-message-parts": "./src/ui-message-parts.ts",
     "./web-api": "./src/web-api.ts",
     "./workspace-artifacts": "./src/workspace-artifacts.ts"
   },

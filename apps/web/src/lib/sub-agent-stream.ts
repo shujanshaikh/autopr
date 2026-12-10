@@ -1,29 +1,11 @@
-import { runChunks } from "@autopr/shared/run-stream";
 import { threadApi } from "@autopr/shared/web-api";
-import { readUIMessageStream, type UIMessage } from "ai";
-import { Context, Layer, Stream } from "effect";
-import { FetchHttpClient, HttpClient, HttpClientRequest } from "effect/http";
+import type { UIMessage } from "ai";
 import { useEffect, useState } from "react";
 
 const RENDER_EVERY_MS = 50;
 
-const httpClient = FetchHttpClient.layer.pipe(
-  Layer.provide(Layer.succeed(HttpClient.TracerPropagationEnabled, false)),
-);
-
 export function subAgentStreamApi(projectId: string, threadId: string, runId: string, toolCallId: string) {
   return threadApi(projectId, threadId, `/agent/${encodeURIComponent(runId)}/sub-agents/${encodeURIComponent(toolCallId)}`);
-}
-
-function subAgentChunks(api: string, signal: AbortSignal) {
-  const chunks = runChunks({
-    request: (startIndex) => {
-      const url = new URL(api, globalThis.location?.origin ?? "http://localhost");
-      url.searchParams.set("startIndex", String(startIndex));
-      return HttpClient.execute(HttpClientRequest.get(url));
-    },
-  });
-  return Stream.toReadableStreamWith(chunks.pipe(Stream.provide(httpClient)), Context.empty(), { signal });
 }
 
 export function useSubAgentLiveParts(api: string | undefined): UIMessage["parts"] | undefined {
@@ -41,7 +23,9 @@ export function useSubAgentLiveParts(api: string | undefined): UIMessage["parts"
 
     void (async () => {
       try {
-        for await (const message of readUIMessageStream({ stream: subAgentChunks(api, abort.signal) })) {
+        const { readSubAgentMessages } = await import("#/lib/sub-agent-stream-reader");
+        if (abort.signal.aborted) return;
+        for await (const message of readSubAgentMessages(api, abort.signal)) {
           latest = [...message.parts];
           timer ??= setTimeout(render, RENDER_EVERY_MS);
         }

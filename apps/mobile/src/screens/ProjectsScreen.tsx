@@ -2,6 +2,7 @@ import { activeRun } from "@autopr/shared/thread-run";
 import { api } from "@autopr/backend/convex/_generated/api";
 import type { Doc } from "@autopr/backend/convex/_generated/dataModel";
 import { storedAgentProvider } from "@autopr/backend/convex/lib/projectSettings";
+import type { ThreadListRow } from "@autopr/backend/convex/lib/threadListRow";
 import { formatRelativeTime } from "@autopr/shared/relative-time";
 import { isThreadSettled } from "@autopr/shared/thread-settled";
 import type { NativeStackScreenProps } from "@react-navigation/native-stack";
@@ -33,14 +34,14 @@ import type { RootStackParamList } from "../types";
 type Props = NativeStackScreenProps<RootStackParamList, "Projects">;
 type ThreadFilter = "all" | "archived";
 
-const threadKey = (thread: Doc<"threads">) => thread.threadId;
+const threadKey = (thread: ThreadListRow) => thread.threadId;
 
 const ThreadRow = memo(function ThreadRow({
   thread,
   project,
   onOpen,
 }: {
-  thread: Doc<"threads">;
+  thread: ThreadListRow;
   project: Doc<"projects"> | undefined;
   onOpen: (projectId: string, threadId: string, title: string) => void;
 }) {
@@ -125,7 +126,7 @@ export function ProjectsScreen({ navigation }: Props) {
     navigation.navigate("Thread", { projectId, threadId, title });
   }, [navigation]);
   const renderThread = useCallback(
-    ({ item }: { item: Doc<"threads"> }) => (
+    ({ item }: { item: ThreadListRow }) => (
       <ThreadRow
         onOpen={openThread}
         project={projectById.get(item.projectId)}

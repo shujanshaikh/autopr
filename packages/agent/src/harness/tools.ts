@@ -1,6 +1,6 @@
 import type { PatchOperation } from "@autopr/shared/patch";
-import { sandboxTools, type SandboxToolsOptions } from "@opencoredev/sandbox-sdk/ai";
-import type { ToolSet } from "ai";
+import { createSandboxTools, type SandboxToolsOptions, type ToolParameters, type ToolResult } from "@opencoredev/sandbox-sdk/tools";
+import { tool, type ToolSet } from "ai";
 
 import type { SandboxSession } from "../sandbox/handle";
 import type { HarnessModel } from "./loop";
@@ -23,11 +23,16 @@ export function machineTools(
   model?: Pick<HarnessModel, "patchTool">,
 ): ToolSet {
   const patches = access === "write" ? model?.patchTool : undefined;
-  const tools = sandboxTools(session.sdk, {
+  const tools: ToolSet = Object.fromEntries(createSandboxTools(session.sdk, {
     root: session.workDir,
     limits: LIMITS,
     ...(access === "read" || patches ? { allow: READ_ONLY_TOOLS } : {}),
-  });
+  }).map((definition) => [definition.name, tool<ToolParameters, ToolResult, Record<string, never>>({
+    description: definition.description,
+    inputSchema: definition.inputSchema,
+    execute: (input, { abortSignal }) => definition.execute(input, undefined, abortSignal),
+    toModelOutput: ({ output }) => ({ type: "text", value: output.text }),
+  })]));
   if (!patches) return tools;
   let earlier: Promise<unknown> = Promise.resolve();
   const inOrder = (operation: PatchOperation) => {

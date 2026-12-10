@@ -3,8 +3,8 @@ import { type QueryClient, queryOptions, useMutation, useQuery, useQueryClient }
 
 import type {
   GithubMergeMethod,
-  GithubOAuthPullRequest,
-  GithubPullRequestChecks,
+  GithubPullRequestListItem,
+  GithubPullRequestChecksView,
   GithubPullRequestDetail,
   GithubPullRequestFile,
   GithubPullRequestTimelineItem,
@@ -18,7 +18,7 @@ export type ProjectPullRequestsResponse = {
     repoFullName: string;
     githubUrl: string;
   };
-  pulls: GithubOAuthPullRequest[];
+  pulls: GithubPullRequestListItem[];
 };
 
 export function useProjectPullRequests(projectId: string) {
@@ -88,7 +88,7 @@ export function useProjectPullRequestChecks(
     enabled: enabled && number !== undefined && Boolean(headSha),
     staleTime: 30_000,
     refetchInterval: (query) => query.state.data?.checks.some((check) => check.status === "pending") ? 30_000 : false,
-    queryFn: () => fetchJson<GithubPullRequestChecks>(pullRequestUrl(projectId, number!, "checks", headSha!)),
+    queryFn: () => fetchJson<GithubPullRequestChecksView>(pullRequestUrl(projectId, number!, "checks", headSha!)),
   });
 }
 
