@@ -90,18 +90,9 @@ function useLoadedWhenNeeded<T>(
   const [plugin, setPlugin] = useState(module.current);
 
   useEffect(() => {
-    if (!needed || plugin) {
-      return;
+    if (needed && !plugin) {
+      void module.load().then((loaded) => setPlugin(() => loaded));
     }
-    let active = true;
-    void module.load().then((loaded) => {
-      if (active) {
-        setPlugin(() => loaded);
-      }
-    });
-    return () => {
-      active = false;
-    };
   }, [module, needed, plugin]);
 
   return plugin ?? module.current();

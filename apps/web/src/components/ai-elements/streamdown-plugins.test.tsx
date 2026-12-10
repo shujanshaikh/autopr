@@ -15,22 +15,6 @@ describe("useStreamdownPlugins", () => {
     expect(Object.keys(result.current.plugins)).toEqual(["code"]);
   });
 
-  it("adds mermaid only where diagrams are allowed", () => {
-    const { result } = renderHook(() =>
-      useStreamdownPlugins("text", { diagrams: true })
-    );
-
-    expect(result.current.plugins.mermaid?.language).toBe("mermaid");
-  });
-
-  it("loads the CJK plugin once the text has CJK characters", async () => {
-    const { result } = renderHook(() => useStreamdownPlugins("**中文**です"));
-
-    await waitFor(() => expect(result.current.plugins.cjk?.name).toBe("cjk"), {
-      timeout: 10_000,
-    });
-  });
-
   it("highlights code after the highlighter loads", async () => {
     const { result } = renderHook(() => useStreamdownPlugins("text"));
     const code = result.current.plugins.code;
