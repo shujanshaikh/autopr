@@ -1,4 +1,4 @@
-import { Schema } from "effect";
+import { Predicate } from "effect";
 
 export const MAX_THREAD_TITLE_MESSAGE_LENGTH = 8_000;
 
@@ -10,10 +10,10 @@ export function threadTitleRetryDelayMs(attempt: number) {
 
 type TitleSourceMessage = { role: string; parts: readonly unknown[] };
 
-const isTextPart = Schema.is(Schema.Struct({ type: Schema.Literal("text"), text: Schema.String }));
-const isFilePart = Schema.is(Schema.Struct({ type: Schema.Literal("file") }));
+const isFilePart = (part: unknown) => Predicate.isObject(part) && part.type === "file";
 
-const textOf = (part: unknown) => (isTextPart(part) ? part.text.trim() : "");
+const textOf = (part: unknown) =>
+  Predicate.isObject(part) && part.type === "text" && Predicate.isString(part.text) ? part.text.trim() : "";
 
 export function firstUserMessageForTitle(messages: readonly TitleSourceMessage[]) {
   for (const message of messages) {

@@ -1,5 +1,5 @@
-import { type ReasoningEffort } from "@autopr/backend/convex/lib/projectSettings";
-import { Option, Schema } from "effect";
+import type { ReasoningEffort } from "@autopr/backend/convex/lib/projectSettings";
+import { Predicate } from "effect";
 import type { FileUIPart } from "ai";
 import type { AgentProvider } from "@autopr/backend/convex/lib/projectSettings";
 
@@ -51,14 +51,12 @@ export function writeThreadPromptHandoff(threadId: string, handoff: ThreadPrompt
   window.sessionStorage.setItem(threadPromptHandoffKey(threadId), JSON.stringify(handoff));
 }
 
-const isHandoffFilePart: (value: unknown) => value is FileUIPart = Schema.is(Schema.Struct({
-  type: Schema.Literal("file"),
-  url: Schema.String,
-  mediaType: Schema.String,
-  filename: Schema.optional(Schema.String),
-}));
-
-const decodeHandoffJson = Schema.decodeUnknownOption(Schema.fromJsonString(Schema.Record(Schema.String, Schema.Unknown)));
+const isHandoffFilePart = (value: unknown): value is FileUIPart =>
+  Predicate.isObject(value)
+  && value.type === "file"
+  && Predicate.isString(value.url)
+  && Predicate.isString(value.mediaType)
+  && (value.filename === undefined || Predicate.isString(value.filename));
 
 export function readThreadPromptHandoff(threadId: string): ThreadPromptHandoff | null {
   if (typeof window === "undefined") {
@@ -70,8 +68,13 @@ export function readThreadPromptHandoff(threadId: string): ThreadPromptHandoff |
     return null;
   }
 
-  const parsed = Option.getOrUndefined(decodeHandoffJson(raw));
-  if (!parsed) {
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(raw);
+  } catch {
+    return null;
+  }
+  if (!Predicate.isObject(parsed)) {
     return null;
   }
 

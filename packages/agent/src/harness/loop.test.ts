@@ -41,6 +41,26 @@ describe("streamHarnessTurn", () => {
     expect(turn.usage).toMatchObject({ modelCalls: 3, inputTokens: 300, outputTokens: 60, cachedInputTokens: 120, contextTokens: 120 });
   });
 
+  it("sends a machine tool's result once, not every chunk of its output as it streams", async () => {
+    const session = await memorySession({
+      handlers: {
+        chatty: ({ stdout }) => {
+          for (let line = 0; line < 20; line += 1) stdout(`line ${line}\n`);
+          return 0;
+        },
+      },
+    });
+    const model = scriptedModel({ tool: "run", id: "call-1", input: { command: "chatty" } }, { text: "Done." });
+    const turn = streamHarnessTurn({ model: { model }, instructions: "", messages: ask("Go"), tools: machineTools(session) });
+    const results = [];
+    for await (const part of turn.stream) if (part.type === "tool-result") results.push(part);
+
+    expect(await turn.end()).toEqual({ status: "finished" });
+    expect(results).toHaveLength(1);
+    expect(results[0]).not.toHaveProperty("preliminary", true);
+    expect(promptText(model, 1)).toContain("line 19");
+  });
+
   it("meters a model call as soon as it replies, while its tool still runs", async () => {
     const metered: Array<number | undefined> = [];
     const meteredWhenToolRan: number[] = [];

@@ -6,6 +6,8 @@ import { useNavigate, useRouterState, useSearch } from "@tanstack/react-router";
 import { useAction, useConvexAuth, useQuery } from "convex/react";
 import {
   createContext,
+  lazy,
+  Suspense,
   useCallback,
   use,
   useMemo,
@@ -21,17 +23,16 @@ import {
   type RepositoryDraft,
   type RepositoryDraftControls,
 } from "#/components/new-thread/repository-draft";
-import {
-  DEFAULT_SETTINGS_TAB,
-  isSettingsTab,
-  SettingsDialog,
-  type SettingsTab,
-} from "#/components/settings/settings-workspace";
+import { DEFAULT_SETTINGS_TAB, isSettingsTab, type SettingsTab } from "#/components/settings/settings-tab";
 import { SidebarResizeHandle, sidebarWidthValue, useSidebarWidth } from "#/components/sidebar-resize-handle";
 import { ThreadTabs } from "#/components/thread-tabs";
 import { WorkspaceSidebar } from "#/components/workspace-sidebar";
-import type { GithubOAuthRepository } from "#/lib/github-api";
+import type { GithubRepositoryChoice } from "#/lib/github-api";
 import { useWarmRecentThreads } from "#/lib/thread-messages-query";
+
+const SettingsDialog = lazy(() =>
+  import("#/components/settings/settings-workspace").then((module) => ({ default: module.SettingsDialog })),
+);
 
 const DeleteProjectContext = createContext<(projectId: string) => void>(() => undefined);
 
@@ -51,6 +52,8 @@ export function WorkspaceShell({
   const navigate = useNavigate();
   const settingsParam = useSearch({ strict: false, select: (search): unknown => Reflect.get(search, "settings") });
   const settingsTab = isSettingsTab(settingsParam) ? settingsParam : undefined;
+  const [settingsUsed, setSettingsUsed] = useState(Boolean(settingsTab));
+  if (settingsTab && !settingsUsed) setSettingsUsed(true);
   const { isAuthenticated } = useConvexAuth();
   const projects = useQuery(api.projects.list, isAuthenticated ? {} : "skip");
   const threads = useQuery(api.threads.listForSidebar, isAuthenticated ? {} : "skip");
@@ -65,7 +68,7 @@ export function WorkspaceShell({
   const [projectIdToDelete, setProjectIdToDelete] = useState<string | undefined>();
   const [isDeletingProject, setIsDeletingProject] = useState(false);
   const [deleteError, setDeleteError] = useState<string | undefined>();
-  const addRepository = useCallback((repository?: GithubOAuthRepository) => {
+  const addRepository = useCallback((repository?: GithubRepositoryChoice) => {
     setDraft((current) => ({ ...current, repository, pathname }));
   }, [pathname]);
   const closeDraft = useCallback(() => {
@@ -151,11 +154,15 @@ export function WorkspaceShell({
           </div>
         </SidebarInset>
 
-        <SettingsDialog
-          activeTab={settingsTab}
-          onSelect={selectSettingsTab}
-          onClose={closeSettings}
-        />
+        {settingsUsed ? (
+          <Suspense fallback={null}>
+            <SettingsDialog
+              activeTab={settingsTab}
+              onSelect={selectSettingsTab}
+              onClose={closeSettings}
+            />
+          </Suspense>
+        ) : null}
 
         <DeleteDialog
           open={Boolean(projectToDelete)}

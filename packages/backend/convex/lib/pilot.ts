@@ -1,4 +1,4 @@
-import { isPilotFace, MAX_PILOT_NAME_LENGTH } from "@autopr/shared/pilot";
+import { isPilotFace, MAX_PILOT_AUTOMATIC_TURNS, MAX_PILOT_NAME_LENGTH } from "@autopr/shared/pilot";
 import { activeRun, isThreadBusy } from "@autopr/shared/thread-run";
 import { isThreadSettled } from "@autopr/shared/thread-settled";
 import { type Infer, v } from "convex/values";
@@ -11,7 +11,6 @@ import { ClientError } from "./errors";
 import { dbRead, dbWrite } from "./functions";
 
 export const MAX_CREW_THREADS = 12;
-export const MAX_PILOT_AUTOMATIC_TURNS = 30;
 
 export const pilotStateValidator = v.object({
   face: v.string(),

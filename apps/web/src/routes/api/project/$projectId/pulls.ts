@@ -17,7 +17,7 @@ import {
 } from "#/lib/api-route-server";
 import { ConvexServer } from "#/lib/convex-server";
 import { summarizePullRequestChecks } from "#/lib/pull-request-ci";
-import { GithubApi, GithubApiError } from "#/lib/github-api";
+import { GithubApi, GithubApiError, pullRequestChecksView } from "#/lib/github-api";
 import { currentUserGithubToken } from "#/lib/github-oauth-server";
 
 function pullRequestError(error: unknown, fallback: ApiFallback, conflictStatuses: readonly number[] = []) {
@@ -74,7 +74,7 @@ const readPullRequests = Effect.fn("readPullRequests")(function* (projectId: str
           Effect.catch((error) => Effect.logWarning("Could not record the pull request CI outcome", error)),
         );
       }
-      return Response.json(checks);
+      return Response.json(pullRequestChecksView(checks));
     }
     return Response.json({ files: yield* github.pullRequestFiles(token, owner, repo, number, headSha.toLowerCase()) });
   }

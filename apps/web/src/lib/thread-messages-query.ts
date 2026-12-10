@@ -80,9 +80,14 @@ export function prefetchThread(convex: ConvexReactClient, threadId: string) {
   if (prefetches.has(threadId) || now - (prefetchedAt.get(threadId) ?? 0) < PREFETCH_FRESH_MS) return;
   prefetchedAt.set(threadId, now);
   convex.prewarmQuery({ query: api.threads.get, args: { threadId } });
-  convex.prewarmQuery({ query: api.messages.listByThread, args: { threadId } });
-  const prefetch = convex.query(api.messages.listByThread, { threadId })
-    .then(async (rows) => {
+  convex.prewarmQuery({ query: api.messages.listEarlierTurns, args: { threadId } });
+  convex.prewarmQuery({ query: api.messages.listLatestTurn, args: { threadId } });
+  const prefetch = Promise.all([
+    convex.query(api.messages.listEarlierTurns, { threadId }),
+    convex.query(api.messages.listLatestTurn, { threadId }),
+  ])
+    .then(async ([earlier, latest]) => {
+      const rows = [...earlier, ...latest];
       const blobs = missingAssistantBlobs(rows, cachedParts);
       if (blobs.length > 0) rememberParts(await convex.action(api.messages.hydrateAssistantParts, { threadId, blobs }));
       const complete = withStoredParts(rows, cachedParts);
@@ -146,8 +151,15 @@ function messageLoadReducer(state: MessageLoadState, action: MessageLoadAction):
   }
 }
 
+export function useStoredThreadMessages(threadId: string, enabled = true) {
+  const args = enabled ? { threadId } : "skip";
+  const earlier = useQuery(api.messages.listEarlierTurns, args);
+  const latest = useQuery(api.messages.listLatestTurn, args);
+  return useMemo(() => earlier && latest ? [...earlier, ...latest] : undefined, [earlier, latest]);
+}
+
 export function useThreadMessages(threadId: string, enabled: boolean, showCached: boolean) {
-  const dbMessages = useQuery(api.messages.listByThread, enabled ? { threadId } : "skip");
+  const dbMessages = useStoredThreadMessages(threadId, enabled);
   const hydrateAssistantParts = useAction(api.messages.hydrateAssistantParts);
   const [{ partsByKey: loadedParts, error }, dispatch] = useReducer(messageLoadReducer, INITIAL_MESSAGE_LOAD_STATE);
   const partsByKey = useMemo(() => {
