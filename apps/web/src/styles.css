@@ -87,6 +87,16 @@
   width: 6px !important;
 }
 
+@keyframes text-shimmer {
+  from {
+    background-position: 100% center;
+  }
+
+  to {
+    background-position: 0% center;
+  }
+}
+
 @keyframes message-enter {
   0% {
     opacity: 0;
