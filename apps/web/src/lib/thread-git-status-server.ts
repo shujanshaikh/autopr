@@ -252,11 +252,11 @@ export const readThreadGitStatus = Effect.fn("readThreadGitStatus")(function* (r
 
   if (remote && options.refreshRemote) {
     const refreshed = yield* Effect.result(Effect.gen(function* () {
-      if (remote === "origin") {
+      if (remote === "origin" && !repo.usesOwnLogin) {
         yield* repo.git(`remote set-url origin ${shellQuote(options.repositoryUrl)}`);
       }
       yield* repo.withGitAuth(options.githubToken, (env) =>
-        repo.git(`fetch --prune ${shellQuote(remote)}`, { env }));
+        repo.git(`fetch ${repo.usesOwnLogin ? "" : "--prune "}${shellQuote(remote)}`, { env }));
     }));
     remoteCheckedAt = yield* Clock.currentTimeMillis;
     if (refreshed._tag === "Success") {

@@ -432,7 +432,7 @@ export const pullBranch = Effect.fn("pullBranch")(function* (repo: SandboxRepo, 
   yield* repo.withGitAuth(options.githubToken, (env) => repo.git(
     options.target
       ? `fetch ${shellQuote(options.target.remoteUrl)} ${shellQuote(`refs/heads/${options.target.remoteBranch}`)}`
-      : "fetch origin --prune",
+      : `fetch origin${repo.usesOwnLogin ? "" : " --prune"}`,
     { env },
   ));
   if (options.target) yield* recordRemoteHead(repo, options.target, "FETCH_HEAD");

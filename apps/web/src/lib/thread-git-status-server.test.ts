@@ -7,22 +7,22 @@ import { mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from "node
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { assert, describe, it } from "@effect/vitest";
-import { Effect } from "effect";
+import { Effect, Redacted } from "effect";
 
-import type { SandboxRepo } from "./sandbox-git-server";
+import { pullBranch, type SandboxRepo } from "./sandbox-git-server";
 import { turnSnapshotCommand } from "@autopr/agent";
 import type { ThreadDiffScope } from "@autopr/shared/thread-diff";
 
-import { readThreadDiff } from "./thread-git-status-server";
+import { readThreadDiff, readThreadGitStatus } from "./thread-git-status-server";
 
-function localRepo(path: string): SandboxRepo {
+function localRepo(path: string, usesOwnLogin = false): SandboxRepo {
   const run = (command: string) => Effect.sync(() => {
     const result = spawnSync("bash", ["-c", command], { cwd: path, encoding: "utf8", maxBuffer: 64 * 1024 * 1024 });
     return { exitCode: result.status ?? 1, stdout: result.stdout, output: `${result.stdout}${result.stderr}` };
   });
   return {
     path,
-    usesOwnLogin: false,
+    usesOwnLogin,
     run,
     git: (args) => run(`git ${args}`),
     withGitAuth: (_token, use) => use({}),
@@ -205,5 +205,38 @@ describe("readThreadDiff", () => {
     assert.deepStrictEqual(diff.files.map(({ file }) => file), ["a.txt", "odd\x1ename.txt"]);
     assert.include(diff.files[1]?.patch, "+odd");
     assert.isAtMost(diff.commits[0]?.subject.length ?? 0, 200);
+  }).pipe(Effect.scoped));
+});
+
+describe("a thread on a device", () => {
+  it.effect("refreshes and pulls without changing the remote or the branches of the user's clone", () => Effect.gen(function* () {
+    const origin = yield* tempRepo;
+    writeFileSync(join(origin, "a.txt"), "a\n");
+    git(origin, "add", ".");
+    git(origin, "commit", "-qm", "base");
+    git(origin, "branch", "deleted-later");
+    git(origin, "branch", "autopr/note");
+    const home = yield* tempRepo;
+    const clone = join(home, "clone");
+    const worktree = join(home, "worktree");
+    git(home, "clone", "-q", origin, clone);
+    git(clone, "worktree", "add", "-q", "--track", "-b", "autopr/note", worktree, "origin/autopr/note");
+    git(origin, "branch", "-D", "deleted-later");
+    git(origin, "checkout", "-q", "autopr/note");
+    git(origin, "commit", "-q", "--allow-empty", "-m", "pushed elsewhere");
+
+    const repo = localRepo(worktree, true);
+    const status = yield* readThreadGitStatus(repo, {
+      baseBranch: "main",
+      repositoryUrl: "https://github.com/acme/widget.git",
+      refreshRemote: true,
+    });
+    assert.strictEqual(status.remoteStatus, "available");
+    assert.strictEqual(status.behindCount, 1);
+    yield* pullBranch(repo, { branch: "autopr/note", githubToken: Redacted.make("unused") });
+
+    assert.strictEqual(git(worktree, "log", "-1", "--format=%s").trim(), "pushed elsewhere");
+    assert.strictEqual(git(clone, "remote", "get-url", "origin").trim(), origin);
+    assert.include(git(clone, "branch", "-r"), "origin/deleted-later");
   }).pipe(Effect.scoped));
 });
