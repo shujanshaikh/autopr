@@ -56,6 +56,7 @@ const DIFF_SCRIPT = (baseBranch: string) => [
   `git diff --stat "$base"`,
   "echo",
   `git diff "$base"`,
+  `git ls-files --others --exclude-standard -z | xargs -0 -r -n1 git diff --no-index -- /dev/null || true`,
 ].join("\n");
 
 const sendToSubagent = (parent: SubagentParent, subagent: Pick<SubagentSummary, "threadId" | "path">, text: string) =>

@@ -91,6 +91,11 @@ describe("subagents", () => {
     const nested = await draftChild(ctx, reader.threadId, "Grep usages");
     await placed(ctx, { threadId: nested.threadId, placement: "shared" });
     expect(machineOwnerId(thread(nested.threadId))).toBe("parent");
+
+    await ctx.db.patch(thread("parent")._id, { baseBranch: "release/4.2" });
+    const nestedWriter = await draftChild(ctx, reader.threadId, "Patch usages");
+    await placed(ctx, { threadId: nestedWriter.threadId, placement: "fresh" });
+    expect(thread(nestedWriter.threadId).baseBranch).toBe("release/4.2");
   });
 
   it("stacks a fresh subagent only on a sibling whose branch is on GitHub", async () => {

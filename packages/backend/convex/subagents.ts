@@ -10,6 +10,7 @@ import { Clock, Effect } from "effect";
 
 import type { Doc } from "./_generated/dataModel";
 import { internalQuery, mutation, query } from "./_generated/server";
+import { machineThread } from "./lib/agentRun";
 import { findOwnedThread, identityOrganizationId, requireOwnedProject, requireOwnedThread } from "./lib/auth";
 import { ClientError } from "./lib/errors";
 import { currentIdentity, currentUserId, dbRead, dbWrite, runMutationHandler, runQueryHandler } from "./lib/functions";
@@ -173,7 +174,7 @@ export const place = mutation({
     }
     const baseBranch = args.stackOnThreadId
       ? yield* stackBase(thread, args.stackOnThreadId)
-      : resolveThreadBaseBranch(parent, project);
+      : resolveThreadBaseBranch(yield* machineThread(parent), project);
     if (!baseBranch || baseBranch.length > MAX_BRANCH_LENGTH) return yield* new ClientError({ code: "THREAD_BASE_BRANCH_UNKNOWN" });
     yield* dbWrite((db) => db.patch(thread._id, {
       subagent: { ...thread.subagent, placement: "fresh", startedAt: now },
