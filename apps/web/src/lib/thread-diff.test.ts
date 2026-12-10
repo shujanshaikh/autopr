@@ -5,8 +5,8 @@ import {
   changedFilesForMessage,
   createDiffPromptContext,
   mergeChangedFilesWithWorkspace,
-  parseThreadDiffSearch,
 } from "./thread-diff";
+import { parseThreadDiffSearch } from "./thread-diff-search";
 
 const entry: ThreadDiffEntry = {
   id: "message:0",

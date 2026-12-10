@@ -151,6 +151,8 @@ function messageLoadReducer(state: MessageLoadState, action: MessageLoadAction):
   }
 }
 
+export type ThreadMessagesState = ReturnType<typeof useThreadMessages>;
+
 export function useStoredThreadMessages(threadId: string, enabled = true) {
   const args = enabled ? { threadId } : "skip";
   const earlier = useQuery(api.messages.listEarlierTurns, args);
