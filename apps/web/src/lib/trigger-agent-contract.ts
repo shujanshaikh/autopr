@@ -27,12 +27,6 @@ export interface PilotRunContext {
   roster?: string;
 }
 
-export interface SubagentRunContext {
-  path: string;
-  placement: SubagentPlacement;
-  parentThreadId: string;
-}
-
 export interface ThreadRunContext {
   projectId: string;
   threadId: string;
@@ -45,7 +39,7 @@ export interface ThreadRunContext {
   canStartSubagents: boolean;
   pullRequestCi?: ThreadPullRequestCiContext;
   pilot?: PilotRunContext;
-  subagent?: SubagentRunContext;
+  subagent?: { path: string; placement: SubagentPlacement };
 }
 
 export function buildThreadRunContext(options: {
@@ -75,9 +69,7 @@ export function buildThreadRunContext(options: {
       && subagentDepth(subagent?.path) < MAX_SUBAGENT_DEPTH,
     ...(options.pullRequestCi ? { pullRequestCi: options.pullRequestCi } : {}),
     ...(options.pilot ? { pilot: options.pilot } : {}),
-    ...(subagent?.placement
-      ? { subagent: { path: subagent.path, placement: subagent.placement, parentThreadId: subagent.parentThreadId } }
-      : {}),
+    ...(subagent?.placement ? { subagent: { path: subagent.path, placement: subagent.placement } } : {}),
   };
 }
 

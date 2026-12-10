@@ -89,12 +89,6 @@ export function subagentSummary(thread: Doc<"threads">, children: ReadonlyArray<
 
 export type SubagentSummary = ReturnType<typeof subagentSummary>;
 
-export const summarizeSubagents = Effect.fnUntraced(function* (parent: Pick<Doc<"threads">, "threadId" | "authorId">, now: number) {
-  const children = yield* subagentsOf(parent);
-  return yield* Effect.forEach(children, (child) =>
-    Effect.map(subagentsOf(child), (grandchildren) => subagentSummary(child, grandchildren, now)), { concurrency: "unbounded" });
-});
-
 export const pendingSubagentReports = Effect.fnUntraced(function* (parent: Pick<Doc<"threads">, "threadId" | "authorId">) {
   return (yield* subagentsOf(parent)).filter((child) => child.subagent?.reportAt !== undefined);
 });

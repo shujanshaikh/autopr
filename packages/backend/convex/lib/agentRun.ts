@@ -64,9 +64,10 @@ export const endRun = Effect.fnUntraced(function* (
   const running = activeRun(thread);
   const ended = !thread.parentThreadId && Boolean(running);
   const settled = Boolean(running) || Boolean(runId && runId !== lastRun?.runId);
-  const subagent = thread.subagent?.startedAt && settled
-    ? subagentAtRest(thread.subagent, running?.stopped === true, yield* descendantsOutstanding(thread, now), now)
-    : undefined;
+  const state = settled && thread.subagent?.startedAt ? thread.subagent : undefined;
+  const subagent: SubagentState | undefined = !state ? undefined
+    : running?.stopped ? { ...state, rest: "idle" }
+    : { ...state, rest: "done", ...((yield* descendantsOutstanding(thread, now)) ? {} : { reportAt: now }) };
   yield* dbWrite((db) => db.patch(thread._id, {
     run: queued?.assistantMessageId === finished.assistantMessageId ? undefined : queued,
     ...(runId ? { lastRun: { runId, issue: finished.issue ?? lastRun?.issue } } : {}),
@@ -88,8 +89,3 @@ const descendantsOutstanding = Effect.fnUntraced(function* (thread: Doc<"threads
   const descendants = yield* subagentDescendants(thread);
   return descendants.some((descendant) => isThreadBusy(descendant, now) || descendant.subagent?.reportAt !== undefined);
 });
-
-function subagentAtRest(state: SubagentState, stopped: boolean, holdReport: boolean, now: number): SubagentState {
-  if (stopped) return { ...state, rest: "idle" };
-  return holdReport ? { ...state, rest: "done" } : { ...state, rest: "done", reportAt: now };
-}

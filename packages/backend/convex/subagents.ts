@@ -24,7 +24,6 @@ import {
   subagentsOf,
   subagentSummary,
   subagentWakeTargets,
-  summarizeSubagents,
 } from "./lib/subagent";
 import { createThreadFeatureBranch, MAX_BRANCH_LENGTH, resolveThreadBaseBranch } from "./lib/threadWorktree";
 
@@ -65,7 +64,9 @@ export const list = query({
     const identity = yield* currentIdentity;
     const parent = identity ? yield* findOwnedThread(args.threadId, identity.subject) : null;
     if (!parent) return [];
-    return yield* summarizeSubagents(parent, yield* Clock.currentTimeMillis);
+    const now = yield* Clock.currentTimeMillis;
+    return yield* Effect.forEach(yield* subagentsOf(parent), (child) =>
+      Effect.map(subagentsOf(child), (children) => subagentSummary(child, children, now)), { concurrency: "unbounded" });
   })),
 });
 

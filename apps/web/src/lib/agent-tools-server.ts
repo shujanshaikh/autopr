@@ -45,9 +45,7 @@ export function threadHistory(heading: string, page: Parameters<typeof crewTrans
   ].filter(Boolean).join("\n\n");
 }
 
-type TurnToolServices = AgentConvex;
-
-export function turnAgentTools(context: TurnToolsContext): AgentTool<TurnToolServices>[] {
+export function turnAgentTools(context: TurnToolsContext): AgentTool<AgentConvex>[] {
   const threadRead = agentTool(
     "thread_read",
     "Read an Autopr thread's conversation as the user sees it: their messages and the replies, newest last. Page back through older history with skip. Use it for history that is not in this conversation, or to read the main thread from a side thread.",
@@ -85,7 +83,7 @@ export function turnAgentTools(context: TurnToolsContext): AgentTool<TurnToolSer
 }
 
 export const turnTools = Effect.fnUntraced(function* (context: TurnToolsContext) {
-  const services = yield* Effect.context<TurnToolServices>();
+  const services = yield* Effect.context<AgentConvex>();
   const tools: ToolSet = modelTools(turnAgentTools(context), (effect, signal) =>
     Effect.runPromiseWith(services)(effect, signal ? { signal } : undefined));
   return tools;

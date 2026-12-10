@@ -76,17 +76,6 @@ export interface SubagentPort {
   readonly openPullRequest: SubagentAction<SubagentOpenPullRequestInput>;
 }
 
-export const SUBAGENT_TOOLS = [
-  "subagent_draft",
-  "subagent_start",
-  "subagent_message",
-  "subagent_read",
-  "subagent_list",
-  "subagent_stop",
-  "subagent_diff",
-  "subagent_open_pr",
-] as const;
-
 export function subagentTools(port: SubagentPort): AgentTool[] {
   return [
     agentTool(

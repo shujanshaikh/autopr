@@ -131,7 +131,6 @@ export function makeSubagentPort(owner: SubagentOwner, parent: SubagentParent): 
     start: ({ subagent: ref, placement, stackOn }) => run("Could not start the subagent.", Effect.gen(function* () {
       const convex = yield* ConvexServer;
       const subagent = yield* find(ref);
-      if (subagent.status !== "draft") return yield* fails(subagent, "has already started. Send it a message with subagent_message instead.");
       const base = stackOn ? yield* find(stackOn) : undefined;
       yield* convex.mutation(api.subagents.place, {
         threadId: subagent.threadId,
