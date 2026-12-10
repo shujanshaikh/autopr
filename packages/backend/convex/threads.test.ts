@@ -3,7 +3,7 @@ import { describe, expect, it } from "vite-plus/test";
 
 import { hashAgentPersistenceToken } from "./lib/agentPersistence";
 import { fakeDb, handlerOf } from "./lib/fakeDb.test-helper";
-import { createTurn, listThreadForAgentInternal } from "./messages";
+import { createTurn, listThreadForAgentInternal, patchAssistantInternal } from "./messages";
 import {
   claimThreadMachineDeletionInternal,
   createFromGithubPullRequest,
@@ -361,5 +361,24 @@ describe("the history a running turn may read", () => {
     await expect((await seed()).read({}, "forged")).rejects.toThrow();
     expect(await (await seed({})).read()).toBeNull();
     expect(await (await seed({ run: { status: "running", runId: "run-2", assistantMessageId: "a-later-reply" } })).read()).toBeNull();
+  });
+});
+
+describe("progress saves during a turn", () => {
+  const save = (ctx: Awaited<ReturnType<typeof context>>["ctx"], tokenHash: string) =>
+    handlerOf(patchAssistantInternal)(ctx, {
+      authorId: "owner", threadId: "thread-1", assistantMessageId: "assistant-1", parts: [{ type: "text", text: "hi" }], agentPersistenceTokenHash: tokenHash,
+    });
+
+  it("leave the thread untouched while its run is live, so thread lists are not resent", async () => {
+    const { ctx, tokenHash, thread } = await context({ updatedAt: 100, run: { status: "running", runId: "run-1", assistantMessageId: "assistant-1" } });
+    await save(ctx, tokenHash);
+    expect(thread().updatedAt).toBe(100);
+  });
+
+  it("still mark the thread updated once no run is live", async () => {
+    const { ctx, tokenHash, thread } = await context({ updatedAt: 100 });
+    await save(ctx, tokenHash);
+    expect(thread().updatedAt).toBeGreaterThan(100);
   });
 });

@@ -5,5 +5,5 @@ export type SettingsTab = (typeof SETTINGS_TAB_IDS)[number];
 export const DEFAULT_SETTINGS_TAB: SettingsTab = "general";
 
 export function isSettingsTab(value: unknown): value is SettingsTab {
-  return SETTINGS_TAB_IDS.some((id) => id === value);
+  return SETTINGS_TAB_IDS.some((tab) => tab === value);
 }

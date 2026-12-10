@@ -28,6 +28,7 @@ import {
   runOutcomeValidator,
 } from "./lib/autopilot";
 import { releaseCrew } from "./lib/pilot";
+import { threadListRow } from "./lib/threadListRow";
 import { pilotDrive, deleteDriveData } from "./lib/drive";
 import { boundedError, ClientError } from "./lib/errors";
 import { currentIdentity, currentUserId, dbRead, dbWrite, runMutationHandler, runQueryHandler } from "./lib/functions";
@@ -637,7 +638,7 @@ export const listByProject = query({
 
     return yield* Effect.forEach(
       threads.filter((thread) => !thread.parentThreadId),
-      (thread) => Effect.map(hasMessages(thread.threadId), (threadHasMessages) => ({ ...thread, hasMessages: threadHasMessages })),
+      (thread) => Effect.map(hasMessages(thread.threadId), (threadHasMessages) => ({ ...threadListRow(thread), hasMessages: threadHasMessages })),
       { concurrency: "unbounded" },
     );
   })),
@@ -656,7 +657,7 @@ export const listForSidebar = query({
       .withIndex("by_author", (q) => q.eq("authorId", identity.subject))
       .order("desc")
       .collect());
-    return threads.filter((thread) => !thread.parentThreadId);
+    return threads.flatMap((thread) => thread.parentThreadId ? [] : [threadListRow(thread)]);
   })),
 });
 

@@ -1,6 +1,6 @@
 import { api } from "@autopr/backend/convex/_generated/api";
-import type { Doc } from "@autopr/backend/convex/_generated/dataModel";
 import { isThreadCompatibleWithGithubPullRequest } from "@autopr/backend/convex/lib/githubPullRequest";
+import type { ThreadListRow } from "@autopr/backend/convex/lib/threadListRow";
 import type { NativeStackScreenProps } from "@react-navigation/native-stack";
 import { useQuery } from "convex/react";
 import { Effect, type Schema } from "effect";
@@ -23,7 +23,7 @@ type Filter = "all" | "open" | "draft" | "closed";
 
 type OpenMode = "create" | "attach";
 
-type CompatibleThread = Doc<"threads">;
+type CompatibleThread = ThreadListRow;
 
 function pullMatches(pull: PullRequest, filter: Filter, query: string) {
   const variant = pull.draft ? "draft" : pull.state;

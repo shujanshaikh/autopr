@@ -29,6 +29,8 @@ import {
 } from "lucide-react";
 import { useMemo, useRef, useState, type ReactNode } from "react";
 
+import { DriveFullNotice } from "./drive-full-notice";
+
 const SKILL_NAME = /^[a-z0-9]+(?:-[a-z0-9]+)*$/;
 const buttonClassName =
   "inline-flex h-8 items-center gap-1.5 rounded-md border border-border/80 px-3 text-xs font-medium text-foreground/85 outline-none transition-colors hover:bg-foreground/[0.05] hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring/50 disabled:pointer-events-none disabled:opacity-50";
@@ -254,20 +256,6 @@ function DriveUsage({ usedBytes, quotaBytes }: { usedBytes?: number; quotaBytes?
       <p className="text-xs leading-5 text-muted-foreground">
         Drive keeps instructions, skills, and files outside Git for every thread in a scope. Only current files count; history keeps earlier versions for 24 hours.
       </p>
-    </div>
-  );
-}
-
-export function DriveFullNotice({ action }: { action?: ReactNode }) {
-  return (
-    <div role="status" className="flex items-start gap-3 rounded-lg border border-destructive/25 bg-destructive/5 px-4 py-3 text-xs leading-5">
-      <div className="min-w-0 flex-1">
-        <p className="text-[13px] font-medium text-destructive">Drive is full</p>
-        <p className="text-muted-foreground">
-          Autopr can't save new Drive changes until you free space. Deleting files frees space immediately.
-        </p>
-      </div>
-      {action}
     </div>
   );
 }

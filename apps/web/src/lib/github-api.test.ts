@@ -2,7 +2,7 @@ import { Effect, Layer, Redacted } from "effect";
 import { FetchHttpClient } from "effect/http";
 import { afterEach, describe, expect, it, vi } from "vite-plus/test";
 
-import { GithubApi } from "./github-api";
+import { GithubApi, pullRequestChecksView } from "./github-api";
 
 function github<A, E>(call: (api: GithubApi["Service"], token: Redacted.Redacted<string>) => Effect.Effect<A, E>) {
   return Effect.runPromise(GithubApi.use((api) => call(api, Redacted.make("token"))).pipe(
@@ -227,6 +227,36 @@ describe("pull request checks", () => {
     expect(fetchMock).toHaveBeenCalledTimes(2);
     expect(String(fetchMock.mock.calls[0]?.[0])).toContain(`/commits/${basePull.head.sha}/check-runs`);
     expect(String(fetchMock.mock.calls[1]?.[0])).toContain(`/commits/${basePull.head.sha}/statuses`);
+  });
+
+  it("sends the browser only the check fields it shows", () => {
+    const view = pullRequestChecksView({
+      headSha: basePull.head.sha,
+      truncated: false,
+      checks: [
+        {
+          id: "check:1",
+          checkRunId: 1,
+          isGithubActions: true,
+          name: "typecheck",
+          status: "failure",
+          description: "failure",
+          url: "https://github.com/acme/widget/actions/runs/1/job/1",
+          output: { title: "TS failed", summary: "1 error", text: "x".repeat(2_000), annotationsCount: 1 },
+        },
+        { id: "check:2", name: "lint", status: "failure", description: "failure", url: null, output: { summary: "2 problems" } },
+        { id: "status:3", name: "deploy", status: "success", description: "Ready", url: "https://example.com/deploy" },
+      ],
+    });
+    expect(view).toEqual({
+      headSha: basePull.head.sha,
+      truncated: false,
+      checks: [
+        { id: "check:1", name: "typecheck", status: "failure", description: "TS failed", url: "https://github.com/acme/widget/actions/runs/1/job/1" },
+        { id: "check:2", name: "lint", status: "failure", description: "2 problems", url: null },
+        { id: "status:3", name: "deploy", status: "success", description: "Ready", url: "https://example.com/deploy" },
+      ],
+    });
   });
 
   it("does not present a permissions failure as an empty checks list", async () => {

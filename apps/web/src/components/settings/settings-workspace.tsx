@@ -42,6 +42,7 @@ import {
 } from "@autopr/backend/convex/lib/userPreferences";
 
 import { SettingsDrive } from "./settings-drive";
+import { DEFAULT_SETTINGS_TAB, type SettingsTab } from "./settings-tab";
 import { SettingsHarnessKeys } from "./settings-harness-keys";
 import { SettingsProjects } from "./settings-projects";
 import { SandboxAccountSettings } from "./settings-sandboxes";

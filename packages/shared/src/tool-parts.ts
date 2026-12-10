@@ -1,4 +1,4 @@
-import { Predicate, Schema } from "effect";
+import { Predicate } from "effect";
 
 import type { AgentToolName, CrewToolName } from "./agent-contract";
 
@@ -129,28 +129,43 @@ export function formatToolSummaryLine(slug: string, input: unknown): string {
   }
 }
 
-export const ContentDetailsOutput = Schema.Struct({
-  content: Schema.String,
-  details: Schema.Record(Schema.String, Schema.Unknown),
-});
+export type ContentDetailsOutput = {
+  readonly content: string;
+  readonly details: { readonly [key: string]: unknown };
+};
 
-export const isContentDetailsOutput = Schema.is(ContentDetailsOutput);
+export function isContentDetailsOutput(value: unknown): value is ContentDetailsOutput {
+  return Predicate.isObject(value) && Predicate.isString(value.content) && Predicate.isObject(value.details);
+}
 
-export const ToolDiffPayload = Schema.Struct({
-  renderer: Schema.Literal("pierre"),
-  patch: Schema.optionalKey(Schema.String),
-  patchOmitted: Schema.optionalKey(Schema.Boolean),
-  fileName: Schema.optionalKey(Schema.String),
-  status: Schema.optionalKey(Schema.Literals(["added", "deleted", "modified"])),
-  oldContent: Schema.optionalKey(Schema.NullOr(Schema.String)),
-  newContent: Schema.optionalKey(Schema.String),
-  truncated: Schema.optionalKey(Schema.Boolean),
-}).check(
-  Schema.makeFilter((diff) => diff.patch !== undefined || diff.newContent !== undefined, {
-    expected: "a patch or the new content",
-  }),
-);
+export type ToolDiffPayload = {
+  readonly renderer: "pierre";
+  readonly patch?: string;
+  readonly patchOmitted?: boolean;
+  readonly fileName?: string;
+  readonly status?: "added" | "deleted" | "modified";
+  readonly oldContent?: string | null;
+  readonly newContent?: string;
+  readonly truncated?: boolean;
+};
 
-export type ToolDiffPayload = typeof ToolDiffPayload.Type;
+const DIFF_STATUSES: ReadonlySet<unknown> = new Set(["added", "deleted", "modified"]);
 
-export const isToolDiffPayload = Schema.is(ToolDiffPayload);
+const optionalKey = (
+  value: { readonly [key: string]: unknown },
+  key: string,
+  check: (field: unknown) => boolean,
+) => !(key in value) || check(value[key]);
+
+export function isToolDiffPayload(value: unknown): value is ToolDiffPayload {
+  return Predicate.isObject(value)
+    && value.renderer === "pierre"
+    && optionalKey(value, "patch", Predicate.isString)
+    && optionalKey(value, "patchOmitted", Predicate.isBoolean)
+    && optionalKey(value, "fileName", Predicate.isString)
+    && optionalKey(value, "status", (status) => DIFF_STATUSES.has(status))
+    && optionalKey(value, "oldContent", (content) => content === null || Predicate.isString(content))
+    && optionalKey(value, "newContent", Predicate.isString)
+    && optionalKey(value, "truncated", Predicate.isBoolean)
+    && (value.patch !== undefined || value.newContent !== undefined);
+}

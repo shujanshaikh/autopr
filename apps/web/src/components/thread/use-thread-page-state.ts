@@ -12,15 +12,12 @@ export type PilotState = ReturnType<typeof usePilotState>;
 export function useThreadPageQueries(projectId: string, threadId: string) {
   const { isAuthenticated } = useConvexAuth();
   const loadedProject = useQuery(api.projects.get, isAuthenticated ? { projectId } : "skip");
-  const loadedThread = useQuery(api.threads.get, isAuthenticated ? { threadId } : "skip");
+  const thread = useQuery(api.threads.get, isAuthenticated ? { threadId } : "skip");
   const projects = useQuery(api.projects.list, isAuthenticated ? {} : "skip");
   const sidebarThreads = useQuery(api.threads.listForSidebar, isAuthenticated ? {} : "skip");
   const project = loadedProject === undefined
     ? projects?.find((entry) => entry.projectId === projectId)
     : loadedProject;
-  const thread = loadedThread === undefined
-    ? sidebarThreads?.find((entry) => entry.threadId === threadId)
-    : loadedThread;
   const modelProviders = useModelProviders(isAuthenticated);
 
   return {

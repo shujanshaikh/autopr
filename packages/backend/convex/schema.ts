@@ -222,6 +222,7 @@ export default defineSchema({
     updatedAt: v.number(),
   })
     .index("by_thread", ["threadId"])
+    .index("by_thread_created", ["threadId", "createdAt"])
     .index("by_thread_message_id", ["threadId", "messageId"])
     .index("by_thread_role_created", ["threadId", "role", "createdAt"])
     .index("by_message_id", ["messageId"])
