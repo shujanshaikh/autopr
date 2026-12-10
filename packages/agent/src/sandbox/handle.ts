@@ -23,12 +23,6 @@ export interface SandboxStatus {
   readonly rawState?: string;
 }
 
-export interface SandboxUsage {
-  readonly seconds: number;
-  readonly dollars: number;
-  readonly running: boolean;
-}
-
 export interface SandboxHandle {
   readonly id: string;
   readonly name: string | undefined;

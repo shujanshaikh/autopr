@@ -47,7 +47,8 @@ import { promptFilePart, type PromptFilePart } from "@autopr/shared/prompt-file-
 import { formatRelativeTime } from "@autopr/shared/relative-time";
 import { isThreadSettled } from "@autopr/shared/thread-settled";
 import { DEFAULT_THREAD_TITLE, projectCheckedOutBranch } from "@autopr/backend/convex/lib/threadWorktree";
-import { type AutopilotState, autopilotStatus } from "@autopr/backend/convex/lib/autopilot";
+import { autopilotStatus } from "@autopr/backend/convex/lib/autopilot";
+import type { ThreadListRow } from "@autopr/backend/convex/lib/threadListRow";
 
 type Props = NativeStackScreenProps<RootStackParamList, "Project">;
 
@@ -65,7 +66,7 @@ const QUICK_ACTIONS = [
   "Create a task for…",
 ] as const;
 
-function PullRequestPill({ number, autopilot }: { number: number; autopilot?: AutopilotState }) {
+function PullRequestPill({ number, autopilot }: { number: number; autopilot?: ThreadListRow["autopilot"] }) {
   const status = autopilot?.enabled ? autopilotStatus(autopilot) : undefined;
   return status
     ? <StatusPill label={`PR #${number} · ${status.label}`} tone={status.tone} />

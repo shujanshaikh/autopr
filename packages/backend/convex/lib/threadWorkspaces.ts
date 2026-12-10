@@ -16,7 +16,6 @@ import { type ActionContext, runMutation, runQuery } from "./action";
 import { ClientError, type ConvexFailure, errorMessage, thrownMessage } from "./errors";
 import {
   connectProjectSandbox,
-  deleteSandbox,
   runGit,
   type ProjectSandbox,
   type SandboxCommandFailed,
@@ -89,15 +88,13 @@ export class ThreadWorkspaces extends Context.Service<ThreadWorkspaces, {
     const environment = yield* SandboxEnvironmentUpdates;
     const connect = (project: ProjectSandbox) =>
       connectProjectSandbox(project).pipe(Effect.provideService(Sandboxes, sandboxes));
-    const deleteMachine = (machine: Parameters<typeof deleteSandbox>[0]) =>
-      deleteSandbox(machine).pipe(Effect.provideService(Sandboxes, sandboxes));
 
     const worktreeContext = (thread: ThreadKey) => runQuery(internal.threads.getWorktreeContextInternal, thread);
 
     const repositoryPath = (project: Doc<"projects">) =>
       Effect.try({ try: () => projectRepositoryPath(project), catch: (cause) => new WorktreeSetupError({ message: errorMessage(cause) }) });
 
-    const createMachine = Effect.fnUntraced(function* (key: ThreadKey, project: Doc<"projects">) {
+    const createMachine = Effect.fnUntraced(function* (project: Doc<"projects">) {
       const create = (snapshot?: string) =>
         sandboxes.create({ snapshot, labels: autoprSandboxLabels(project.projectId) });
       const snapshot = project.setupSnapshot;
@@ -107,13 +104,6 @@ export class ThreadWorkspaces extends Context.Service<ThreadWorkspaces, {
             Effect.andThen(create()),
           )))
         : yield* create();
-      yield* runMutation(internal.sandboxCosts.upsertWhenSandboxReadyInternal, {
-        ...key,
-        sandboxId: handle.id,
-        sandboxName: handle.name,
-        repoFullName: project.repoFullName,
-        sandboxCreatedAt: yield* Clock.currentTimeMillis,
-      }).pipe(Effect.catch((error) => Effect.logWarning("Could not start cost tracking for the thread machine", error)));
       return { sandboxId: handle.id };
     });
 
@@ -157,12 +147,9 @@ export class ThreadWorkspaces extends Context.Service<ThreadWorkspaces, {
       if (!reservation.acquired) return { status: "provisioning" } satisfies ThreadMachineProvision;
 
       return yield* Effect.gen(function* () {
-        const machine = reservation.sandboxId ? { sandboxId: reservation.sandboxId } : yield* createMachine(key, project);
+        const machine = reservation.sandboxId ? { sandboxId: reservation.sandboxId } : yield* createMachine(project);
         if (!reservation.sandboxId) {
-          const discard = deleteMachine({ ...key, ...machine, repoFullName: project.repoFullName }).pipe(
-            Effect.catch(() => sandboxes.delete(machine.sandboxId)),
-            Effect.ignore,
-          );
+          const discard = sandboxes.delete(machine.sandboxId).pipe(Effect.ignore);
           yield* runMutation(internal.threads.recordThreadMachineInternal, {
             authorId: key.authorId, threadId: key.threadId, attemptId, ...machine,
           }).pipe(
@@ -239,7 +226,7 @@ export class ThreadWorkspaces extends Context.Service<ThreadWorkspaces, {
             });
           }
         }).pipe(Effect.tapError(() => release));
-        yield* deleteMachine({ ...key, ...target, repoFullName: project.repoFullName }).pipe(Effect.tapError(() => release));
+        yield* sandboxes.delete(target.sandboxId).pipe(Effect.tapError(() => release));
       }
       yield* runMutation(internal.threads.markWorktreeCleanedInternal, { authorId: key.authorId, threadId: key.threadId });
       return { removed: true, branchPreserved: false };

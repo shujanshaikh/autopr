@@ -379,12 +379,7 @@ export const getForRemovalInternal = internalQuery({
       .collect());
 
     return {
-      projectId: project.projectId,
       sandboxId: project.sandboxId,
-      sandboxName: project.sandboxName,
-      repoFullName: project.repoFullName,
-      createdAt: project.createdAt,
-      setupSnapshot: project.setupSnapshot,
       threadMachines: threads.flatMap((thread) => thread.sandboxId && thread.authorId === args.authorId
         ? [{ threadId: thread.threadId, sandboxId: thread.sandboxId }]
         : []),

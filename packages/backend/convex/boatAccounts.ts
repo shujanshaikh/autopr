@@ -2,7 +2,7 @@ import { v } from "convex/values";
 import { Clock, Effect, Option } from "effect";
 
 import { internal } from "./_generated/api";
-import { action, internalMutation, internalQuery, mutation, query } from "./_generated/server";
+import { action, internalMutation, internalQuery, query } from "./_generated/server";
 import { runMutation, runQuery } from "./lib/action";
 import { hashAgentPersistenceToken, requireAgentPersistenceGrant, sha256Hex } from "./lib/agentPersistence";
 import { BOAT_REFRESH_LEASE_MS, BOAT_REFRESH_MARGIN_MS, type BoatAccessToken, freshBoatToken } from "./lib/boatAccount";
@@ -18,7 +18,7 @@ const tokensValidator = v.object({
   scope: v.string(),
 });
 
-const accessTokenValidator = v.union(v.null(), v.object({ accessToken: v.string(), expiresAt: v.number(), preferServer: v.boolean() }));
+const accessTokenValidator = v.union(v.null(), v.object({ accessToken: v.string(), expiresAt: v.number() }));
 
 const findAccount = (authorId: string) =>
   dbRead((db) => db.query("boatAccounts").withIndex("by_author", (q) => q.eq("authorId", authorId)).unique());
@@ -28,45 +28,18 @@ const findWithRefreshToken = Effect.fnUntraced(function* (authorId: string, refr
   return account?.tokens?.refreshToken === refreshToken ? account : null;
 });
 
-const serverAvailable = Effect.sync(() => Boolean(process.env.BOAT_API_KEY));
-
 const reportBoat = reportAs("BOAT_CONNECTION_FAILED");
 
 export const status = query({
   args: {},
   returns: v.union(
-    v.object({ connected: v.literal(false), revoked: v.boolean(), serverAvailable: v.boolean() }),
-    v.object({
-      connected: v.literal(true),
-      serverAvailable: v.boolean(),
-      preferServer: v.boolean(),
-      login: v.optional(v.string()),
-      email: v.optional(v.string()),
-    }),
+    v.object({ connected: v.literal(false), revoked: v.boolean() }),
+    v.object({ connected: v.literal(true), login: v.optional(v.string()), email: v.optional(v.string()) }),
   ),
   handler: (ctx) => runQueryHandler(ctx, Effect.gen(function* () {
     const account = yield* findAccount(yield* currentUserId);
-    const server = yield* serverAvailable;
-    if (!account?.tokens) return { connected: false as const, revoked: Boolean(account), serverAvailable: server };
-    return {
-      connected: true as const,
-      serverAvailable: server,
-      preferServer: server && account.preferServer === true,
-      login: account.login,
-      email: account.email,
-    };
-  })),
-});
-
-export const setPreferServer = mutation({
-  args: { preferServer: v.boolean() },
-  returns: v.null(),
-  handler: (ctx, { preferServer }) => runMutationHandler(ctx, Effect.gen(function* () {
-    const account = yield* findAccount(yield* currentUserId);
-    if (!account?.tokens) return yield* new ClientError({ code: "BOAT_NOT_CONNECTED", message: "Connect your Boat account first." });
-    const updatedAt = yield* Clock.currentTimeMillis;
-    yield* dbWrite((db) => db.patch(account._id, { preferServer: preferServer || undefined, updatedAt }));
-    return null;
+    if (!account?.tokens) return { connected: false as const, revoked: Boolean(account) };
+    return { connected: true as const, login: account.login, email: account.email };
   })),
 });
 
@@ -191,7 +164,7 @@ export const saveConnectionInternal = internalMutation({
   handler: (ctx, { authorId, tokens, login, email }) => runMutationHandler(ctx, Effect.gen(function* () {
     const existing = yield* findAccount(authorId);
     const now = yield* Clock.currentTimeMillis;
-    const fields = { tokens, login, email, refreshLease: undefined, preferServer: undefined, updatedAt: now };
+    const fields = { tokens, login, email, refreshLease: undefined, updatedAt: now };
     if (!existing) {
       yield* dbWrite((db) => db.insert("boatAccounts", { authorId, ...fields }));
       return null;
@@ -237,8 +210,8 @@ export const claimRefreshInternal = internalMutation({
     v.object({ status: v.literal("never") }),
     v.object({ status: v.literal("disconnected") }),
     v.object({ status: v.literal("busy") }),
-    v.object({ status: v.literal("fresh"), accessToken: v.string(), expiresAt: v.number(), preferServer: v.boolean() }),
-    v.object({ status: v.literal("claimed"), refreshToken: v.string(), preferServer: v.boolean() }),
+    v.object({ status: v.literal("fresh"), accessToken: v.string(), expiresAt: v.number() }),
+    v.object({ status: v.literal("claimed"), refreshToken: v.string() }),
   ),
   handler: (ctx, { authorId, leaseId }) => runMutationHandler(ctx, Effect.gen(function* () {
     const account = yield* findAccount(authorId);
@@ -246,14 +219,13 @@ export const claimRefreshInternal = internalMutation({
     const tokens = account.tokens;
     if (!tokens) return { status: "disconnected" as const };
     const now = yield* Clock.currentTimeMillis;
-    const preferServer = account.preferServer === true;
     if (tokens.expiresAt - now > BOAT_REFRESH_MARGIN_MS) {
-      return { status: "fresh" as const, accessToken: tokens.accessToken, expiresAt: tokens.expiresAt, preferServer };
+      return { status: "fresh" as const, accessToken: tokens.accessToken, expiresAt: tokens.expiresAt };
     }
     const lease = account.refreshLease;
     if (lease && lease.id !== leaseId && lease.expiresAt > now) return { status: "busy" as const };
     yield* dbWrite((db) => db.patch(account._id, { refreshLease: { id: leaseId, expiresAt: now + BOAT_REFRESH_LEASE_MS } }));
-    return { status: "claimed" as const, refreshToken: tokens.refreshToken, preferServer };
+    return { status: "claimed" as const, refreshToken: tokens.refreshToken };
   })),
 });
 

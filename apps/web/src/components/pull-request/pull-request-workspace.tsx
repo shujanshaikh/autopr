@@ -8,7 +8,7 @@ import { useMemo, useRef, useState, type ReactNode } from "react";
 import { OpenGithubPullRequestDialog } from "#/components/github/open-pull-request-dialog";
 import { GitHubLogo } from "#/components/icons/github-logo";
 import { MobileSidebarTrigger } from "#/components/mobile-sidebar-trigger";
-import type { GithubOAuthPullRequest } from "#/lib/github-api";
+import type { GithubPullRequestListItem } from "#/lib/github-api";
 import { prefetchProjectPullRequest, useProjectPullRequests } from "#/lib/project-pull-requests";
 import { pullRequestState } from "#/lib/pull-request-review";
 import { PullRequestDetail } from "./pull-request-detail";
@@ -24,11 +24,11 @@ const FILTERS: Array<{ value: Filter; label: string }> = [
   { value: "all", label: "All" },
 ];
 
-const EMPTY_PULLS: GithubOAuthPullRequest[] = [];
+const EMPTY_PULLS: GithubPullRequestListItem[] = [];
 
 const ICON_BUTTON = "inline-flex size-9 shrink-0 items-center justify-center rounded-[10px] md:size-7 md:rounded-md text-muted-foreground transition-colors hover:bg-[color:var(--project-panel-soft)] hover:text-foreground focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-[color:var(--cohere-form-focus)] disabled:opacity-50";
 
-function PullAvatar({ pull }: { pull: GithubOAuthPullRequest }) {
+function PullAvatar({ pull }: { pull: GithubPullRequestListItem }) {
   return pull.userAvatarUrl ? (
     <img src={pull.userAvatarUrl} alt="" title={pull.user} className="size-[18px] shrink-0 rounded-full bg-muted object-cover" />
   ) : (
@@ -38,7 +38,7 @@ function PullAvatar({ pull }: { pull: GithubOAuthPullRequest }) {
   );
 }
 
-function PullRow({ pull, selected, onSelect, onIntent }: { pull: GithubOAuthPullRequest; selected: boolean; onSelect: () => void; onIntent: () => void }) {
+function PullRow({ pull, selected, onSelect, onIntent }: { pull: GithubPullRequestListItem; selected: boolean; onSelect: () => void; onIntent: () => void }) {
   const intentTimer = useRef<number>(undefined);
   return (
     <button
@@ -102,7 +102,7 @@ function PullList({
   onSelect,
   onIntent,
 }: {
-  pulls: GithubOAuthPullRequest[];
+  pulls: GithubPullRequestListItem[];
   repoFullName?: string;
   selectedNumber?: number;
   filter: Filter;
@@ -111,8 +111,8 @@ function PullList({
   onFilter: (filter: Filter) => void;
   onQuery: (query: string) => void;
   onCloseSearch: () => void;
-  onSelect: (pull: GithubOAuthPullRequest) => void;
-  onIntent: (pull: GithubOAuthPullRequest) => void;
+  onSelect: (pull: GithubPullRequestListItem) => void;
+  onIntent: (pull: GithubPullRequestListItem) => void;
 }) {
   const [groupOpen, setGroupOpen] = useState(true);
   const counts = useMemo(() => {

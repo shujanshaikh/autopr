@@ -14,14 +14,17 @@ export function SettingsSection({ title, children }: { title: string; children: 
 export function SettingsRow({
   label,
   description,
+  icon,
   children,
 }: {
   label: string;
+  icon?: ReactNode;
   description?: ReactNode;
   children?: ReactNode;
 }) {
   return (
     <div className="flex min-h-14 items-center gap-4 px-4 py-3">
+      {icon}
       <div className="min-w-0 flex-1">
         <p className="text-[13px] font-medium text-foreground">{label}</p>
         {description ? <p className="mt-0.5 text-xs leading-5 text-muted-foreground">{description}</p> : null}

@@ -73,7 +73,6 @@ const DIFF_WORKER_POOL_OPTIONS = {
 };
 
 const DIFF_HIGHLIGHTER_OPTIONS = {
-  langs: ["text", "ts", "tsx", "js", "jsx", "json", "md", "css", "html", "bash", "python", "go", "rust"],
   theme: DEFAULT_THEMES,
   preferredHighlighter: "shiki-js" as const,
   lineDiffType: "none" as const,

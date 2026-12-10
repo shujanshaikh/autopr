@@ -10,7 +10,6 @@ import { BoatOAuth } from "./boatOAuth";
 import { currentIdentity } from "./functions";
 import { R2Storage } from "./r2";
 import { RecordingUploads } from "./recordingUploads";
-import { SandboxCostSync } from "./sandboxCostSync";
 import { SandboxEnvironmentUpdates } from "./sandboxEnvironmentUpdates";
 import { SandboxPreviews } from "./sandboxPreviews";
 import { ThreadWorkspaces } from "./threadWorkspaces";
@@ -22,7 +21,6 @@ const NodeActionLayer = ThreadWorkspaces.layer.pipe(
     SandboxPreviews.layer,
     SandboxEnvironmentUpdates.layer,
     RecordingUploads.layer,
-    SandboxCostSync.layer,
   )),
   Layer.provideMerge(ProviderLayer),
 );
@@ -32,7 +30,6 @@ export type NodeActionServices =
   | SandboxPreviews
   | SandboxEnvironmentUpdates
   | RecordingUploads
-  | SandboxCostSync
   | Sandboxes
   | R2Storage
   | BoatOAuth;

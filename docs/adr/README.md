@@ -9,7 +9,7 @@ Each ADR keeps only what the code cannot say: why a subsystem works the way it d
 | [0003](0003-run-streaming-and-forks.md) | Run streaming and forks |
 | [0004](0004-secrets-vault-and-sessions.md) | Secrets, Vault, and sessions |
 | [0005](0005-git-github-access-and-pull-requests.md) | Git, GitHub access, and pull requests |
-| [0006](0006-sandbox-cost-tracking-and-convex-runtimes.md) | Sandbox cost tracking and Convex / Effect runtimes |
+| [0006](0006-convex-and-effect-runtimes.md) | Convex / Effect runtimes |
 | [0007](0007-mobile-and-web-ui-architecture.md) | Mobile and web UI |
 | [0008](0008-tooling-testing-and-build-configuration.md) | Tooling, testing, and build configuration |
 | [0009](0009-model-run-metrics-and-scorecards.md) | Model run metrics and scorecards |

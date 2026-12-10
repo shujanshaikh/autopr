@@ -13,12 +13,11 @@ const MAX_REFRESH_POLLS = 120;
 export interface BoatAccessToken {
   readonly accessToken: string;
   readonly expiresAt: number;
-  readonly preferServer: boolean;
 }
 
 const disconnected = new BoatOAuthError({ message: "Boat is disconnected. Connect Boat again in Settings.", revoked: true });
 
-const refreshClaimed = Effect.fn("BoatAccount.refresh")(function* (authorId: string, refreshToken: string, preferServer: boolean) {
+const refreshClaimed = Effect.fn("BoatAccount.refresh")(function* (authorId: string, refreshToken: string) {
   const tokens = yield* BoatOAuth.use((oauth) => oauth.refresh(refreshToken)).pipe(
     Effect.retry({ times: 1, while: (error) => !error.revoked }),
     Effect.tapError((error) => error.revoked
@@ -30,7 +29,7 @@ const refreshClaimed = Effect.fn("BoatAccount.refresh")(function* (authorId: str
     Effect.mapError((error) => error.revoked ? disconnected : error),
   );
   yield* runMutation(internal.boatAccounts.saveRefreshedInternal, { authorId, refreshToken, tokens });
-  return { accessToken: tokens.accessToken, expiresAt: tokens.expiresAt, preferServer } satisfies BoatAccessToken;
+  return { accessToken: tokens.accessToken, expiresAt: tokens.expiresAt } satisfies BoatAccessToken;
 });
 
 export const freshBoatToken = Effect.fn("BoatAccount.freshToken")(function* (
@@ -47,9 +46,9 @@ export const freshBoatToken = Effect.fn("BoatAccount.freshToken")(function* (
     case "disconnected":
       return yield* disconnected;
     case "fresh":
-      return Option.some({ accessToken: claim.accessToken, expiresAt: claim.expiresAt, preferServer: claim.preferServer });
+      return Option.some({ accessToken: claim.accessToken, expiresAt: claim.expiresAt });
     case "claimed":
-      return Option.some(yield* refreshClaimed(authorId, claim.refreshToken, claim.preferServer));
+      return Option.some(yield* refreshClaimed(authorId, claim.refreshToken));
     case "busy":
       return yield* new BoatOAuthError({ message: "Timed out waiting for the Boat token to refresh.", revoked: false });
   }
