@@ -664,7 +664,7 @@ function ThreadRow({
   const pinned = Boolean(thread.pinnedAt);
   const unread = Boolean(thread.unreadAt);
   const sandboxDescription = project
-    ? "This thread is using the Boat sandbox"
+    ? thread.deviceId ? "This thread runs on your own device" : "This thread is using the Boat sandbox"
     : undefined;
   const repoName = project ? projectName(project.repoFullName) : "Project";
 

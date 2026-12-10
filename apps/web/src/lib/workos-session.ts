@@ -54,6 +54,7 @@ const authKitSession = Effect.tryPromise({ try: () => getAuth(), catch: (cause) 
 
 export class WorkOSSession extends Context.Service<WorkOSSession, {
   readonly requireAuth: Effect.Effect<WorkOSAuth, Unauthorized | WorkOSError, HttpServerRequest.HttpServerRequest>;
+  readonly requireBrowserAuth: Effect.Effect<WorkOSAuth, Unauthorized | WorkOSError>;
   readonly accessToken: Effect.Effect<Redacted.Redacted<string>, Unauthorized | WorkOSError, HttpServerRequest.HttpServerRequest>;
   invalidateBearer(accessToken: Redacted.Redacted<string>): Effect.Effect<void>;
 }>()("@autopr/web/lib/workos-session/WorkOSSession") {
@@ -99,9 +100,7 @@ export class WorkOSSession extends Context.Service<WorkOSSession, {
       timeToLive: Exit.match({ onFailure: () => Duration.zero, onSuccess: ({ ttl }) => ttl }),
     });
 
-    const requireAuth = Effect.gen(function* () {
-      const bearer = yield* requestBearerToken;
-      if (Option.isSome(bearer)) return (yield* Cache.get(bearerAuth, bearer.value)).auth;
+    const requireBrowserAuth = Effect.gen(function* () {
       const session = yield* authKitSession;
       if (!session.user) return yield* new Unauthorized();
       return {
@@ -110,6 +109,11 @@ export class WorkOSSession extends Context.Service<WorkOSSession, {
         sessionId: session.sessionId ?? "",
         organizationId: session.organizationId ?? undefined,
       } satisfies WorkOSAuth;
+    });
+
+    const requireAuth = Effect.gen(function* () {
+      const bearer = yield* requestBearerToken;
+      return Option.isSome(bearer) ? (yield* Cache.get(bearerAuth, bearer.value)).auth : yield* requireBrowserAuth;
     }).pipe(Effect.withSpan("WorkOSSession.requireAuth"));
 
     const accessToken = Effect.gen(function* () {
@@ -122,6 +126,7 @@ export class WorkOSSession extends Context.Service<WorkOSSession, {
 
     return WorkOSSession.of({
       requireAuth,
+      requireBrowserAuth,
       accessToken,
       invalidateBearer: (token) => Cache.invalidate(bearerAuth, Redacted.value(token)),
     });
@@ -135,6 +140,7 @@ export class WorkOSSession extends Context.Service<WorkOSSession, {
       requireAuth: Effect.gen(function* () {
         return { user: yield* user, accessToken: yield* accessToken, sessionId: "", organizationId } satisfies WorkOSAuth;
       }),
+      requireBrowserAuth: Effect.fail(new Unauthorized()),
       accessToken,
       invalidateBearer: () => Effect.void,
     });
@@ -142,6 +148,7 @@ export class WorkOSSession extends Context.Service<WorkOSSession, {
 
   static readonly layerServer = Layer.succeed(WorkOSSession, WorkOSSession.of({
     requireAuth: Effect.fail(new Unauthorized()),
+    requireBrowserAuth: Effect.fail(new Unauthorized()),
     accessToken: signServerToken(AUTOPR_SERVER_SUBJECT),
     invalidateBearer: () => Effect.void,
   }));
@@ -149,6 +156,7 @@ export class WorkOSSession extends Context.Service<WorkOSSession, {
   static readonly layerTest = (auth: Option.Option<WorkOSAuth>) =>
     Layer.succeed(WorkOSSession, WorkOSSession.of({
       requireAuth: Option.match(auth, { onNone: () => Effect.fail(new Unauthorized()), onSome: Effect.succeed }),
+      requireBrowserAuth: Option.match(auth, { onNone: () => Effect.fail(new Unauthorized()), onSome: Effect.succeed }),
       accessToken: Option.match(auth, {
         onNone: () => Effect.fail(new Unauthorized()),
         onSome: (signedIn) => Effect.succeed(signedIn.accessToken),

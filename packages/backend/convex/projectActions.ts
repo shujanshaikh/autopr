@@ -1,6 +1,7 @@
 "use node";
 
 import { SANDBOX_HOME, Sandboxes } from "@autopr/agent/sandbox";
+import { isDockSandbox } from "@autopr/shared/dock";
 import { v } from "convex/values";
 import { Clock, Effect } from "effect";
 
@@ -43,7 +44,7 @@ const markSandboxStarted = (authorId: string, projectId: string, threadId: strin
 const forgetMissingMachine = Effect.fnUntraced(function* (authorId: string, args: { projectId: string; threadId: string }) {
   const { thread } = yield* runQuery(internal.threads.getWorktreeContextInternal, { authorId, ...args });
   const { sandboxId } = thread;
-  if (!sandboxId) return false;
+  if (!sandboxId || isDockSandbox(sandboxId)) return false;
   const active = yield* runMutation(internal.threads.touchThreadMachineInternal, { threadId: args.threadId, sandboxId });
   if (!active) return false;
   const status = yield* Sandboxes.use((sandboxes) => sandboxes.status(sandboxId)).pipe(

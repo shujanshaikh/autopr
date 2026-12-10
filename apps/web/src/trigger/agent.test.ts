@@ -1,11 +1,13 @@
 import { it } from "@effect/vitest";
 import { getFunctionName } from "convex/server";
-import { Deferred, Effect, Exit, Fiber, Layer } from "effect";
+import { Deferred, Effect, Exit, Fiber, Layer, Option } from "effect";
 import type { UIMessageChunk } from "ai";
 import { beforeEach, describe, expect, vi } from "vite-plus/test";
 
 import type { AgentTaskOptions, AgentTaskPayload } from "#/lib/trigger-agent-contract";
 
+const waits = vi.hoisted(() => [] as string[]);
+const waited = vi.hoisted(() => ({ ok: true }));
 const triggered = vi.hoisted(() => [] as Array<{ id: string; payload: unknown; options: unknown }>);
 vi.mock("@trigger.dev/sdk", () => ({
   task: <T>(definition: T) => definition,
@@ -14,6 +16,13 @@ vi.mock("@trigger.dev/sdk", () => ({
     return { id: "run-next" };
   } },
   runs: { cancel: async () => undefined },
+  wait: {
+    createToken: async () => ({ id: "waitpoint-1", url: "https://trigger.invalid/waitpoint-1" }),
+    forToken: async (token: string) => {
+      waits.push(token);
+      return { ok: waited.ok };
+    },
+  },
   idempotencyKeys: { create: async (parts: string[]) => parts.join(":") },
   streams: { define: () => ({}) },
   logger: { debug: vi.fn(), info: vi.fn(), warn: vi.fn(), error: vi.fn() },
@@ -56,9 +65,10 @@ vi.mock("#/lib/sandbox-github-signin-server", async () => {
   };
 });
 
-import { Sandboxes, type SandboxSession } from "@autopr/agent/sandbox";
+import { DeviceLost, Sandboxes, type SandboxSession } from "@autopr/agent/sandbox";
 import { memorySession, promptText, scriptedModel } from "@autopr/agent/testing";
 
+import { DockServer } from "#/lib/dock-relay-server";
 import { fakeWorkOSLayer } from "#/lib/workos-vault-store.fake";
 import { AgentConvex, AgentConvexError, PersistenceGrantInvalid, withAgentBoat } from "#/trigger/convex";
 import { AgentStreamError, AgentUIStream } from "#/trigger/streams";
@@ -232,7 +242,7 @@ function turnServices(session: SandboxSession, rows: unknown[], overrides: Recor
     if (name === "messages:patchAssistantFromAgent") return Effect.succeed({ status: "saved", pieces: [], flushed: 0 });
     return name in overrides ? Effect.succeed(overrides[name]) : settled()(name, {});
   });
-  const layer = Layer.mergeAll(services.layer, Layer.mock(Sandboxes)({ session: () => Effect.succeed(session) }), fakeWorkOSLayer);
+  const layer = Layer.mergeAll(services.layer, Layer.mock(Sandboxes)({ session: () => Effect.succeed(session) }), Layer.mock(DockServer)({}), fakeWorkOSLayer);
   const saves = () => services.convexCalls.filter((call) => call.name === "messages:patchAssistantFromAgent").map((call) => call.args);
   const savedParts = () => (saves().at(-1)?.parts ?? []) as Array<{ type: string; state?: string }>;
   return { ...services, chunks: () => services.sent.map((chunk) => chunk.type), layer, saves, savedParts };
@@ -335,6 +345,79 @@ describe("streamAgentTurn", () => {
     expect(signInBoatTokens).toEqual(["boat_user"]);
   }));
 
+  const onDevice = (resume?: AgentTaskPayload["resume"]): AgentTaskPayload => {
+    const sent = payload(resume);
+    return { ...sent, options: { ...sent.options, sandboxId: "dock:device-1:thread-1" } };
+  };
+
+  const deviceLayer = (session: SandboxSession, online: boolean, prime: (lost: Effect.Effect<void>) => Effect.Effect<void> = () => Effect.void) => Layer.merge(
+    Layer.mock(Sandboxes)({
+      status: () => Effect.succeed({ status: online ? "started" : "stopped" }),
+      session: () => Effect.map(Effect.service(DeviceLost), (lost) => {
+        const device = { name: "Build box", prime: () => prime(Option.getOrElse(lost, () => Effect.void)), prepareWorktree: () => Effect.die("not used") };
+        return { ...session, sandbox: { ...session.sandbox, device } };
+      }),
+    }),
+    Layer.mock(DockServer)({ call: () => Effect.succeed(true) as never }),
+  );
+
+  it.live("waits for an offline device, then works on it with the user's own GitHub sign-in", () => Effect.gen(function* () {
+    signInBoatTokens.length = 0;
+    waits.length = 0;
+    const session = yield* Effect.promise(machine);
+    const model = scriptedModel({ text: "Done." });
+    scripted.model = model;
+    const services = turnServices(session, earlier);
+
+    yield* settleAgentRun(onDevice().options, run, streamAgentTurn(onDevice(), "run-1")).pipe(
+      Effect.provide(deviceLayer(session, false)),
+      Effect.provide(services.layer),
+    );
+
+    expect(waits).toEqual(["waitpoint-1"]);
+    expect(signInBoatTokens).toEqual([]);
+    expect(promptText(model, 0)).toContain("You work on Build box, a computer the user owns");
+    expect(promptText(model, 0)).toContain("git and gh use the user's own sign-in");
+    expect(services.convexCalls.at(-1)).toMatchObject({ name: "threads:markRunFinishedFromAgent", args: { outcome: "succeeded" } });
+  }));
+
+  it.live("stops with a plain reason when the device stays offline too long", () => Effect.gen(function* () {
+    waited.ok = false;
+    yield* Effect.addFinalizer(() => Effect.sync(() => {
+      waited.ok = true;
+    }));
+    const session = yield* Effect.promise(machine);
+    const services = turnServices(session, earlier);
+
+    yield* settleAgentRun(onDevice().options, run, streamAgentTurn(onDevice(), "run-1")).pipe(
+      Effect.provide(deviceLayer(session, false)),
+      Effect.provide(services.layer),
+      Effect.exit,
+    );
+
+    const issue = services.convexCalls.find((call) => call.name === "threads:recordAgentRunIssueFromAgent");
+    expect(JSON.stringify(issue?.args.issue)).toContain("stayed offline for 24 hours");
+  }));
+
+  it.live("parks the turn when its device goes offline in the middle of a command", () => Effect.gen(function* () {
+    const session = yield* Effect.promise(machine);
+    const model = scriptedModel({ tool: "read_file", id: "call-1", input: { path: "notes.txt" } }, { text: "never asked" });
+    scripted.model = model;
+    const services = turnServices(session, earlier, { "threads:handOverRunFromAgent": true });
+
+    yield* settleAgentRun(onDevice().options, run, streamAgentTurn(onDevice(), "run-1")).pipe(
+      Effect.provide(deviceLayer(session, true, (lost) => Effect.andThen(lost, Effect.never))),
+      Effect.provide(services.layer),
+    );
+
+    expect(model.doStreamCalls).toHaveLength(1);
+    expect(triggered).toEqual([expect.objectContaining({
+      payload: expect.objectContaining({ resume: { from: "run-1", handovers: 0, recoveries: 0, parks: 1 } }),
+    })]);
+    expect(services.convexNames()).not.toContain("threads:markRunFinishedFromAgent");
+    expect(services.convexNames()).not.toContain("threads:recordAgentRunIssueFromAgent");
+  }));
+
   it.live("saves what the turn did and records the provider's error when the model call fails", () => Effect.gen(function* () {
     const session = yield* Effect.promise(machine);
     scripted.model = scriptedModel(
@@ -364,7 +447,7 @@ describe("streamAgentTurn", () => {
     expect(model.doStreamCalls).toHaveLength(1);
     expect(services.savedParts().at(-1)).toMatchObject({ type: "tool-run", state: "output-available" });
     expect(triggered).toEqual([expect.objectContaining({
-      payload: expect.objectContaining({ resume: { from: "run-1", handovers: 1, recoveries: 0 } }),
+      payload: expect.objectContaining({ resume: { from: "run-1", handovers: 1, recoveries: 0, parks: 0 } }),
       options: expect.objectContaining({ idempotencyKey: "agent-handover:run-1" }),
     })]);
     expect(services.convexCalls.find((call) => call.name === "threads:handOverRunFromAgent")?.args)
@@ -388,7 +471,7 @@ describe("streamAgentTurn", () => {
     })];
     const services = turnServices(session, rows, { "threads:handOverRunFromAgent": true });
 
-    yield* settleAgentRun(payload().options, { runId: "run-2", attempt: 1 }, streamAgentTurn(payload({ from: "run-1", handovers: 0, recoveries: 1 }), "run-2"))
+    yield* settleAgentRun(payload().options, { runId: "run-2", attempt: 1 }, streamAgentTurn(payload({ from: "run-1", handovers: 0, recoveries: 1, parks: 0 }), "run-2"))
       .pipe(Effect.provide(services.layer));
 
     expect(services.convexCalls[0]).toMatchObject({ name: "threads:handOverRunFromAgent", args: { fromRunId: "run-1", toRunId: "run-2" } });
@@ -420,7 +503,7 @@ describe("streamAgentTurn", () => {
     const rows = [...earlier.slice(0, 3), stored("message-1", "assistant", [], { usage: { inputTokens: 200, outputTokens: 40 } })];
     const services = turnServices(session, rows, { "threads:handOverRunFromAgent": true });
 
-    yield* settleAgentRun(payload().options, { runId: "run-2", attempt: 1 }, streamAgentTurn(payload({ from: "run-1", handovers: 1, recoveries: 0 }), "run-2"))
+    yield* settleAgentRun(payload().options, { runId: "run-2", attempt: 1 }, streamAgentTurn(payload({ from: "run-1", handovers: 1, recoveries: 0, parks: 0 }), "run-2"))
       .pipe(Effect.provide(services.layer));
 
     expect(services.saves().at(-1)?.metadata).toMatchObject({ usage: { inputTokens: 300 } });
@@ -452,7 +535,7 @@ describe("streamAgentTurn", () => {
     scripted.model = model;
     const services = turnServices(session, earlier, { "threads:handOverRunFromAgent": false });
 
-    yield* settleAgentRun(payload().options, { runId: "run-2", attempt: 1 }, streamAgentTurn(payload({ from: "run-1", handovers: 1, recoveries: 0 }), "run-2"))
+    yield* settleAgentRun(payload().options, { runId: "run-2", attempt: 1 }, streamAgentTurn(payload({ from: "run-1", handovers: 1, recoveries: 0, parks: 0 }), "run-2"))
       .pipe(Effect.provide(services.layer));
 
     expect(model.doStreamCalls).toHaveLength(0);
@@ -469,7 +552,7 @@ describe("streamAgentTurn", () => {
       pipe: () => Effect.fail(new AgentStreamError({ cause: new Error("stream service down") })),
     }));
 
-    const exit = yield* Effect.exit(streamAgentTurn(payload({ from: "run-3", handovers: 0, recoveries: 3 }), "run-4").pipe(
+    const exit = yield* Effect.exit(streamAgentTurn(payload({ from: "run-3", handovers: 0, recoveries: 3, parks: 0 }), "run-4").pipe(
       Effect.provide(Layer.merge(services.layer, broken)),
     ));
     expect(Exit.isFailure(exit)).toBe(true);

@@ -1,10 +1,11 @@
 import type { PatchOperation } from "@autopr/shared/patch";
 import { createSandboxTools, type SandboxToolsOptions, type ToolParameters, type ToolResult } from "@opencoredev/sandbox-sdk/tools";
 import { tool, type ToolSet } from "ai";
+import { Effect } from "effect";
 
 import type { SandboxSession } from "../sandbox/handle";
 import type { HarnessModel } from "./loop";
-import { applyPatchOperation, PATCH_TOOL } from "./patch";
+import { applyPatchOperation, PATCH_TOOL, sandboxPath } from "./patch";
 import { RUN_TIMEOUT_MINUTES } from "./system-prompt";
 
 const OUTPUT_BYTES = 50 * 1_024;
@@ -22,6 +23,7 @@ export function machineTools(
   access: "read" | "write" = "write",
   model?: Pick<HarnessModel, "patchTool">,
 ): ToolSet {
+  const { device } = session.sandbox;
   const patches = access === "write" ? model?.patchTool : undefined;
   const tools: ToolSet = Object.fromEntries(createSandboxTools(session.sdk, {
     root: session.workDir,
@@ -30,7 +32,12 @@ export function machineTools(
   }).map((definition) => [definition.name, tool<ToolParameters, ToolResult, Record<string, never>>({
     description: definition.description,
     inputSchema: definition.inputSchema,
-    execute: (input, { abortSignal }) => definition.execute(input, undefined, abortSignal),
+    execute: async (input, { abortSignal }) => {
+      if (device && "path" in input && typeof input.path === "string") {
+        await Effect.runPromise(device.prime(sandboxPath(session.workDir, input.path)), { signal: abortSignal });
+      }
+      return definition.execute(input, undefined, abortSignal);
+    },
     toModelOutput: ({ output }) => ({ type: "text", value: output.text }),
   })]));
   if (!patches) return tools;

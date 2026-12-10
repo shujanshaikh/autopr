@@ -1,6 +1,7 @@
 import { Clock, Effect } from "effect";
 
 import type { Doc } from "../_generated/dataModel";
+import { requireOwnedDevice } from "./device";
 import { ClientError } from "./errors";
 import { dbWrite } from "./functions";
 import type { PilotState } from "./pilot";
@@ -15,6 +16,7 @@ export interface NewThread {
   agentReasoningEffort?: ReasoningEffort;
   pilot?: PilotState;
   pilotThreadId?: string;
+  deviceId?: string;
 }
 
 export const insertNewThread = Effect.fnUntraced(function* (authorId: string, project: Doc<"projects">, args: NewThread) {
@@ -38,6 +40,8 @@ export const insertNewThread = Effect.fnUntraced(function* (authorId: string, pr
   const baseBranch = args.baseBranch?.trim() || resolveThreadBaseBranch({}, project);
   if (baseBranch && baseBranch.length > MAX_BRANCH_LENGTH) return yield* new ClientError({ code: "INVALID_BASE_BRANCH" });
 
+  const device = args.deviceId ? yield* requireOwnedDevice(args.deviceId, authorId) : undefined;
+
   yield* dbWrite((db) => db.insert("threads", {
     threadId,
     projectId: project.projectId,
@@ -55,6 +59,7 @@ export const insertNewThread = Effect.fnUntraced(function* (authorId: string, pr
     worktreeUpdatedAt: now,
     gitStatusInvalidatedAt: now,
     gitStatusInvalidationReason: "worktree_created",
+    ...(device ? { deviceId: device.deviceId } : {}),
     ...(args.pilot ? { pilot: args.pilot } : {}),
     ...(args.pilotThreadId ? { pilotThreadId: args.pilotThreadId } : {}),
   }));

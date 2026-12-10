@@ -2,6 +2,7 @@ import { AgentLayer } from "@autopr/agent";
 import { logger } from "@trigger.dev/sdk";
 import { Layer, Logger, ManagedRuntime } from "effect";
 
+import { DockSocketLayer } from "#/lib/dock-relay-server";
 import { appMemoMap, ServiceClientsLayer } from "#/lib/runtime-layers";
 import { AgentConvex } from "#/trigger/convex";
 import { AgentUIStream } from "#/trigger/streams";
@@ -31,7 +32,7 @@ const TriggerLogger = Logger.layer([
   }),
 ]);
 
-export const WorkerLayer = Layer.mergeAll(AgentLayer, AgentConvex.layer, AgentUIStream.layer, TriggerLogger).pipe(
+export const WorkerLayer = Layer.mergeAll(AgentLayer, AgentConvex.layer, AgentUIStream.layer, DockSocketLayer, TriggerLogger).pipe(
   Layer.provideMerge(ServiceClientsLayer),
 );
 

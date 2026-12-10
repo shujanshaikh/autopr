@@ -1,3 +1,5 @@
+import { buildDock } from "@autopr/dock/build";
+import { Effect } from "effect";
 import { defineConfig } from "vite-plus";
 import { devtools } from "@tanstack/devtools-vite";
 import type { PluginOption } from "vite-plus";
@@ -37,6 +39,14 @@ const fileIcons = (): PluginOption => ({
   },
 });
 
+const DOCK_RELEASE = "virtual:dock-release";
+
+const dockRelease = (): PluginOption => ({
+  name: "dock-release",
+  resolveId: (id) => (id === DOCK_RELEASE ? `\0${id}` : undefined),
+  load: async (id) => (id === `\0${DOCK_RELEASE}` ? `export default ${JSON.stringify(await Effect.runPromise(buildDock))};` : undefined),
+});
+
 const config = defineConfig({
   resolve: {
     tsconfigPaths: true,
@@ -51,7 +61,7 @@ const config = defineConfig({
   test: { server: { deps: { inline: ["@effect/vitest"] } } },
   plugins:
     process.env.VITEST === "true"
-      ? [react(), fileIcons()]
+      ? [react(), fileIcons(), dockRelease()]
       : [
           devtools(),
           nitro({
@@ -61,6 +71,7 @@ const config = defineConfig({
           tanstackStart(),
           react(),
           fileIcons(),
+          dockRelease(),
         ],
 });
 

@@ -65,5 +65,5 @@ function hostProvider(): Provider {
 
 export async function hostSession(workDir: string): Promise<SandboxSession> {
   const sdk = await connectSandbox(hostProvider(), "host-1", { recoverSecrets: false }) as unknown as SdkSandboxHandle;
-  return { sandbox: { id: "host-1", name: undefined, labels: {}, keepAlive: Effect.void, attach: Effect.succeed(sdk) }, sdk, workDir };
+  return { sandbox: { id: "host-1", name: undefined, labels: {}, home: workDir, keepAlive: Effect.void, attach: Effect.succeed(sdk) }, sdk, workDir };
 }

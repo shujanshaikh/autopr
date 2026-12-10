@@ -2,6 +2,7 @@ import { ConfigProvider, Effect, Layer } from "effect";
 import { TestClock } from "effect/testing";
 
 import { SandboxError, SandboxRefused } from "../sandbox/errors";
+import { SANDBOX_HOME } from "../sandbox/repo-path";
 import type { SandboxHandle, SandboxSession, SdkSandboxHandle } from "../sandbox/handle";
 import { Sandboxes } from "../sandbox/sandboxes";
 
@@ -21,6 +22,7 @@ export function fakeHandle(options: {
     id: options.id ?? "sandbox-1",
     name: options.name,
     labels: options.labels ?? {},
+    home: SANDBOX_HOME,
     keepAlive: options.keepAlive ?? Effect.void,
     attach: options.attach ?? unsupported("attach"),
   };

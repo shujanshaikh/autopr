@@ -1,0 +1,10 @@
+{
+  "extends": "@autopr/config/tsconfig.base.json",
+  "compilerOptions": {
+    "noEmit": true,
+    "noUncheckedIndexedAccess": false,
+    "types": ["node"]
+  },
+  "include": ["src/**/*.ts", "build.ts"],
+  "exclude": ["node_modules"]
+}

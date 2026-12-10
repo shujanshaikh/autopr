@@ -29,7 +29,7 @@ export const runHelper = Effect.fn("runHelper")(function* (
   const result = yield* Effect.tryPromise({
     try: (signal) => runHelperLoop({
       model,
-      instructions: harnessSystemPrompt({ toolNames: Object.keys(tools), rules: options.rules, family: model.family }),
+      instructions: harnessSystemPrompt({ toolNames: Object.keys(tools), rules: options.rules, family: model.family, device: session.sandbox.device?.name }),
       messages: [{ role: "user", content: `Work in ${session.workDir}.\n\n${options.prompt}` }],
       tools,
       signal,

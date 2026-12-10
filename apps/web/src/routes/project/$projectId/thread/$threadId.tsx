@@ -25,6 +25,7 @@ import { ThreadHeaderBar, ThreadHeaderTitle, ThreadStartPreview, ThreadViewTabs 
 import { isAgentProvider, isReasoningEffort, type AgentProvider } from "@autopr/backend/convex/lib/projectSettings";
 import { ThreadCost } from "#/components/thread/thread-cost";
 import type { ComposerInsert } from "#/lib/composer-quote";
+import { ThreadDeviceContext, useDevices } from "#/lib/devices";
 import { parseThreadDiffSearch, type ThreadDiffSearch } from "#/lib/thread-diff-search";
 import { type ThreadMessagesState, useThreadMessages } from "#/lib/thread-messages-query";
 import {
@@ -329,6 +330,7 @@ function ThreadPageHeader({
           projectId={projectId}
           threadId={threadId}
           thread={thread}
+          activeRunId={activeRun(thread)?.runId}
           title={thread.title ?? "Untitled conversation"}
           expectedBranch={thread.featureBranch}
           gitStatusEnabled={gitStatusEnabled}
@@ -427,6 +429,8 @@ function ProjectThreadPageContent() {
   });
   const status = threadPageStatus({ projectId, project, thread, initialPrompt: selection.initialPrompt, messages });
   const projectDisabled = !project;
+  const devices = useDevices();
+  const threadDevice = devices?.find((device) => device.deviceId === thread?.deviceId);
   const [sideThreadLink, setSideThreadLink] = useState<ThreadSideThreadLink>();
   const openSideThread = (sideThreadId: string, draft?: ComposerInsert) => {
     setSideThreadLink({ threadId: sideThreadId, draft });
@@ -474,25 +478,27 @@ function ProjectThreadPageContent() {
           messageLoadFailed={status.messageLoadFailed}
         >
           <ThreadPilotViews thread={thread} pilot={pilot}>
-            <ThreadChat
-              projectId={projectId}
-              threadId={threadId}
-              currentRunId={activeRun(thread)?.runId}
-              initialMessages={messages.initialMessages ?? []}
-              lastReplyPersisted={messages.lastReplyPersisted}
-              initialPrompt={status.shouldAutoSubmitInitialPrompt ? selection.initialPrompt : undefined}
-              {...threadChatAgentSelection(selection, thread)}
-              disabled={projectDisabled || !modelProviders.connected}
-              modelConnectionIssue={modelProviders.issue}
-              diffPanelOpen={diffPanel.diffPanelOpen}
-              diffDeepLink={diffDeepLink}
-              sideThreadLink={sideThreadLink}
-              onOpenSideThread={openSideThread}
-              onDiffPanelOpenChange={diffPanel.handleDiffPanelOpenChange}
-              onDiffCountChange={diffPanel.handleDiffCountChange}
-              thread={thread}
-              gitStatusEnabled={status.gitStatusEnabled}
-            />
+            <ThreadDeviceContext value={threadDevice}>
+              <ThreadChat
+                projectId={projectId}
+                threadId={threadId}
+                currentRunId={activeRun(thread)?.runId}
+                initialMessages={messages.initialMessages ?? []}
+                lastReplyPersisted={messages.lastReplyPersisted}
+                initialPrompt={status.shouldAutoSubmitInitialPrompt ? selection.initialPrompt : undefined}
+                {...threadChatAgentSelection(selection, thread)}
+                disabled={projectDisabled || !modelProviders.connected}
+                modelConnectionIssue={modelProviders.issue}
+                diffPanelOpen={diffPanel.diffPanelOpen}
+                diffDeepLink={diffDeepLink}
+                sideThreadLink={sideThreadLink}
+                onOpenSideThread={openSideThread}
+                onDiffPanelOpenChange={diffPanel.handleDiffPanelOpenChange}
+                onDiffCountChange={diffPanel.handleDiffCountChange}
+                thread={thread}
+                gitStatusEnabled={status.gitStatusEnabled}
+              />
+            </ThreadDeviceContext>
           </ThreadPilotViews>
         </ThreadPageBody>
       </main>

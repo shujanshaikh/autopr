@@ -39,12 +39,17 @@ export class SandboxProviderFailure extends Schema.TaggedError<SandboxProviderFa
   cause: Schema.optional(Schema.Defect()),
 }) {}
 
+export class SandboxOffline extends Schema.TaggedError<SandboxOffline>()("SandboxOffline", {
+  message: Schema.String,
+}) {}
+
 export const SandboxErrorReason = Schema.Union([
   SandboxNotFound,
   SandboxRateLimited,
   SandboxRuntimeNotStartedError,
   SandboxTimeout,
   SandboxRefused,
+  SandboxOffline,
   SandboxProviderFailure,
 ]);
 export type SandboxErrorReason = typeof SandboxErrorReason.Type;

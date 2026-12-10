@@ -52,6 +52,7 @@ function fakeSandbox(reply: (command: string) => Reply = () => ({})) {
     id: "sandbox-1",
     name: undefined,
     labels: {},
+    home: "/home/daytona",
     keepAlive: Effect.void,
     attach: Effect.succeed(sdk),
   });

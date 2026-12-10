@@ -17,7 +17,7 @@ import {
   createTerminalTab,
   DIFF_TAB,
   OVERVIEW_TAB,
-  PANEL_TAB_KINDS,
+  panelTabKinds,
   PanelTabStrip,
   PanelWindowActions,
   SIDE_THREAD_TAB,
@@ -52,6 +52,7 @@ export type ThreadDiffPanelProps = {
   onDiffScopeChange: (scope: ThreadDiffScope) => void;
   projectId: string;
   threadId: string;
+  onDevice: boolean;
   pullRequestNumber?: number;
   maximized?: boolean;
   onMaximizedChange?: (maximized: boolean) => void;
@@ -284,6 +285,7 @@ export function ThreadDiffPanel({
   onDiffScopeChange,
   projectId,
   threadId,
+  onDevice,
   pullRequestNumber,
   maximized = false,
   onMaximizedChange,
@@ -544,8 +546,9 @@ export function ThreadDiffPanel({
               open={surfaceMenuOpen}
               onOpenChange={(nextOpen) => {
                 setSurfaceMenuOpen(nextOpen);
-                if (nextOpen) void refreshSandboxStatus();
+                if (nextOpen && !onDevice) void refreshSandboxStatus();
               }}
+              onDevice={onDevice}
               openTabIds={openTabIds}
               hasEntries={entries.length > 0}
               totals={totals}
@@ -584,7 +587,7 @@ export function ThreadDiffPanel({
             entries={entries}
             loading={listState.showLoadingList}
             pullRequestNumber={pullRequestNumber}
-            tools={[...PANEL_TAB_KINDS.filter((tab) => tab.kind !== "overview" && tab.kind !== "diff"), SIDE_THREAD_TAB]}
+            tools={[...panelTabKinds(onDevice).filter((tab) => tab.kind !== "overview" && tab.kind !== "diff"), SIDE_THREAD_TAB]}
             subagents={subagents}
             onOpenFile={openFileDiff}
             onOpenTab={openPanelTab}

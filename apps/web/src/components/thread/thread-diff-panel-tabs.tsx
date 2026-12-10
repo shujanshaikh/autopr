@@ -42,7 +42,7 @@ export type ThreadPanelTabDefinition = {
   description: string;
 };
 
-export const PANEL_TAB_KINDS: ThreadPanelTabDefinition[] = [
+const PANEL_TAB_KINDS: ThreadPanelTabDefinition[] = [
   { kind: "overview", label: "Overview", menuLabel: "Overview", icon: List, description: "Summary of this thread" },
   { kind: "diff", label: "Diffs", menuLabel: "Diffs", icon: GitBranch, description: "Review changes in this thread" },
   { kind: "pull-request", label: "Pull requests", menuLabel: "Pull requests", icon: GitPullRequest, description: "Browse repository pull requests" },
@@ -51,6 +51,10 @@ export const PANEL_TAB_KINDS: ThreadPanelTabDefinition[] = [
   { kind: "terminal", label: "Terminal", menuLabel: "New terminal", icon: Terminal, description: "Run commands in the sandbox" },
   { kind: "environment", label: "Environment", menuLabel: "Environment", icon: KeyRound, description: "Manage variables and secrets" },
 ];
+
+const CLOUD_TABS = new Set<ThreadDiffPanelTabKind>(["desktop", "browser", "terminal", "environment"]);
+
+export const panelTabKinds = (onDevice: boolean) => onDevice ? PANEL_TAB_KINDS.filter((tab) => !CLOUD_TABS.has(tab.kind)) : PANEL_TAB_KINDS;
 
 export const SIDE_THREAD_TAB: ThreadPanelTabDefinition = {
   kind: "side-thread",
@@ -71,8 +75,6 @@ const SUBAGENT_TAB: ThreadPanelTabDefinition = {
 export function subagentTabId(threadId: string) {
   return `subagent:${threadId}`;
 }
-
-const SURFACE_TABS = PANEL_TAB_KINDS.filter((item) => item.kind !== "terminal");
 
 type SideThreads = FunctionReturnType<typeof api.threads.listSideThreads> | undefined;
 
@@ -206,6 +208,7 @@ function SandboxStatusLabel({ status, loading }: { status?: SandboxRuntimeStatus
 }
 
 type SurfaceMenuProps = {
+  onDevice: boolean;
   open: boolean;
   onOpenChange: (open: boolean) => void;
   openTabIds: Set<string>;
@@ -223,6 +226,7 @@ type SurfaceMenuProps = {
 };
 
 export function SurfaceMenu({
+  onDevice,
   open,
   onOpenChange,
   openTabIds,
@@ -249,7 +253,7 @@ export function SurfaceMenu({
           <CommandList className="max-h-[min(70vh,26rem)] p-1">
             <CommandEmpty className="px-3 py-6 text-center text-[13px] text-muted-foreground">No matches.</CommandEmpty>
             <CommandGroup>
-              {SURFACE_TABS.map((tab) => {
+              {panelTabKinds(onDevice).filter((tab) => tab.kind !== "terminal").map((tab) => {
                 const Icon = tab.icon;
                 return (
                   <SurfaceMenuItem
@@ -305,22 +309,26 @@ export function SurfaceMenu({
                 </CommandGroup>
               </>
             ) : null}
-            <CommandSeparator className="my-1 bg-foreground/10" />
-            <CommandGroup
-              heading={(
-                <span className="flex items-center justify-between gap-2">
-                  <span>Terminals</span>
-                  <SandboxStatusLabel status={sandboxRuntimeStatus} loading={sandboxStatusLoading} />
-                </span>
-              )}
-            >
-              <SurfaceMenuItem
-                value="new-terminal"
-                label="New terminal"
-                onSelect={() => onChoose(() => onOpenTab("terminal"))}
-                icon={<Plus className="size-4 text-muted-foreground" aria-hidden="true" />}
-              />
-            </CommandGroup>
+            {onDevice ? null : (
+              <>
+                <CommandSeparator className="my-1 bg-foreground/10" />
+                <CommandGroup
+                  heading={(
+                    <span className="flex items-center justify-between gap-2">
+                      <span>Terminals</span>
+                      <SandboxStatusLabel status={sandboxRuntimeStatus} loading={sandboxStatusLoading} />
+                    </span>
+                  )}
+                >
+                  <SurfaceMenuItem
+                    value="new-terminal"
+                    label="New terminal"
+                    onSelect={() => onChoose(() => onOpenTab("terminal"))}
+                    icon={<Plus className="size-4 text-muted-foreground" aria-hidden="true" />}
+                  />
+                </CommandGroup>
+              </>
+            )}
           </CommandList>
         </Command>
       </PopoverContent>

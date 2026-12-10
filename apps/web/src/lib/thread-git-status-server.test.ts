@@ -22,6 +22,7 @@ function localRepo(path: string): SandboxRepo {
   });
   return {
     path,
+    usesOwnLogin: false,
     run,
     git: (args) => run(`git ${args}`),
     withGitAuth: (_token, use) => use({}),

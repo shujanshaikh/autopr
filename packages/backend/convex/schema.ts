@@ -3,6 +3,7 @@ import { v } from "convex/values";
 
 import { lastRunValidator, messageRoleValidator, threadRunValidator } from "./lib/agentRun";
 import { autopilotStateValidator } from "./lib/autopilot";
+import { deviceCallStatusValidator, dockErrorValidator, dockMachineValidator, dockRepositoryValidator, dockStreamValidator } from "./lib/device";
 import { pilotStateValidator } from "./lib/pilot";
 import { driveVersionActionValidator, repoSkillValidator } from "./lib/driveValidators";
 import { gitStatusInvalidationReasonValidator, threadGitStatusValidator } from "./lib/gitStatus";
@@ -144,6 +145,7 @@ export default defineSchema({
     worktreeError: v.optional(v.string()),
     worktreeUpdatedAt: v.optional(v.number()),
     worktreeProvisionAttemptId: v.optional(v.string()),
+    deviceId: v.optional(v.string()),
     sandboxId: v.optional(v.string()),
     sandboxRuntimeStatus: v.optional(sandboxRuntimeStatusValidator),
     sandboxLastActiveAt: v.optional(v.number()),
@@ -290,4 +292,74 @@ export default defineSchema({
     .index("by_author_drive_created", ["authorId", "drive", "createdAt"])
     .index("by_created", ["createdAt"])
     .index("by_r2_key", ["r2Key"]),
+
+  devicePairings: defineTable({
+    code: v.string(),
+    tokenHash: v.string(),
+    machine: dockMachineValidator,
+    approval: v.optional(v.object({ authorId: v.string(), accountLabel: v.string(), name: v.string() })),
+    expiresAt: v.number(),
+  })
+    .index("by_code", ["code"])
+    .index("by_token_hash", ["tokenHash"])
+    .index("by_expires", ["expiresAt"]),
+
+  devices: defineTable({
+    deviceId: v.string(),
+    authorId: v.string(),
+    accountLabel: v.string(),
+    name: v.string(),
+    tokenHash: v.string(),
+    machine: dockMachineValidator,
+    online: v.boolean(),
+    sessionId: v.optional(v.string()),
+    version: v.optional(v.string()),
+    worktreesDir: v.optional(v.string()),
+    folders: v.array(v.string()),
+    repositories: v.array(dockRepositoryValidator),
+    lastConnectedAt: v.optional(v.number()),
+    revokedAt: v.optional(v.number()),
+    createdAt: v.number(),
+  })
+    .index("by_device_id", ["deviceId"])
+    .index("by_author", ["authorId"])
+    .index("by_token_hash", ["tokenHash"]),
+
+  devicePresence: defineTable({
+    deviceId: v.string(),
+    sessionId: v.string(),
+    lastSeenAt: v.number(),
+  }).index("by_device_id", ["deviceId"]),
+
+  deviceCalls: defineTable({
+    callId: v.string(),
+    deviceId: v.string(),
+    op: v.string(),
+    status: deviceCallStatusValidator,
+    cancelled: v.optional(v.boolean()),
+    result: v.optional(v.string()),
+    error: v.optional(dockErrorValidator),
+    expiresAt: v.number(),
+  })
+    .index("by_call_id", ["callId"])
+    .index("by_device_status", ["deviceId", "status"])
+    .index("by_expires", ["expiresAt"]),
+
+  deviceCallChunks: defineTable({
+    callId: v.string(),
+    direction: v.union(v.literal("in"), v.literal("out")),
+    seq: v.number(),
+    stream: v.optional(dockStreamValidator),
+    data: v.bytes(),
+  }).index("by_call", ["callId", "direction", "seq"]),
+
+  deviceWaits: defineTable({
+    deviceId: v.string(),
+    runId: v.string(),
+    url: v.string(),
+    expiresAt: v.number(),
+  })
+    .index("by_device_id", ["deviceId"])
+    .index("by_run_id", ["runId"])
+    .index("by_expires", ["expiresAt"]),
 });

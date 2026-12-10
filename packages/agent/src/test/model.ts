@@ -94,7 +94,7 @@ export async function memorySession(options: {
   };
   const sdk = await createSandbox(provider) as unknown as SdkSandboxHandle;
   return {
-    sandbox: { id: "machine-1", name: undefined, labels: {}, keepAlive: Effect.void, attach: Effect.succeed(sdk) },
+    sandbox: { id: "machine-1", name: undefined, labels: {}, home: "/workspace", keepAlive: Effect.void, attach: Effect.succeed(sdk) },
     sdk,
     workDir: options.workDir ?? "/workspace",
   };

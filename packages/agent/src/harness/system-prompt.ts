@@ -36,6 +36,14 @@ const SAFETY = [
   "Keep secrets out of your replies, files, logs and commit messages. Use saved environment variables by name and never print their values.",
 ];
 
+const DEVICE = [
+  "Keep your changes inside this thread's worktree. Never change the user's other folders, checkouts, settings or running programs unless the user asks.",
+  "The worktree shares its Git data with the user's own clone. Leave that clone's branches, remotes, configuration, stashes and other worktrees alone.",
+  "Install dependencies inside the worktree only. Ask before you install, update or remove software for the whole computer.",
+  "git and gh use the user's own logins there. Never sign in, sign out or change credentials.",
+  "Background processes keep using the user's computer, so stop the ones you started when you no longer need them.",
+];
+
 const FINISHING: Record<ModelFamily, readonly string[]> = {
   claude: [
     "Do not stop while you still owe work the user asked for. Status notes are welcome, but carry on with everything that does not depend on the user's answer. If you notice yourself offering to continue or inviting the user to redirect you, do the next part of the task instead.",
@@ -64,10 +72,13 @@ export function harnessSystemPrompt(options: {
   readonly toolNames: readonly string[];
   readonly rules?: string | undefined;
   readonly family?: ModelFamily | undefined;
+  readonly device?: string | undefined;
 }) {
   const guidelines = options.toolNames.flatMap((name) => TOOL_GUIDELINES[name] ?? []);
   const sections = [
-    "You are Autopr, a coding agent. You work in a cloud VM that holds a checkout of the user's repository. Every tool acts on that VM, never on the user's own computer.",
+    options.device
+      ? `You are Autopr, a coding agent. You work on ${options.device}, a computer the user owns, in a Git worktree made for this thread. Every tool acts on that computer with the user's own permissions.`
+      : "You are Autopr, a coding agent. You work in a cloud VM that holds a checkout of the user's repository. Every tool acts on that VM, never on the user's own computer.",
     "Goal: handle the user's request end to end with the smallest correct, maintainable change.",
     list("Working method", [
       "For questions, reviews, diagnoses and plans, inspect and report. Do not implement something the user did not ask for.",
@@ -93,6 +104,7 @@ export function harnessSystemPrompt(options: {
       "Do not create commits, branches or pull requests unless the user asks.",
       "Push only this thread's branch, and only when the user asks for a push or a pull request. Open a pull request with gh pr create against the base branch only when asked, and report its URL. Never push to the base branch, and never force-push unless the user asks.",
     ]),
+    options.device ? list("The user's computer", DEVICE) : undefined,
     list("Safety", SAFETY),
     guidelines.length > 0 ? list("Tools", guidelines) : undefined,
     list("Replies", [

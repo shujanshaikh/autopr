@@ -5,6 +5,7 @@ export {
   type BoatAccessToken,
   type BoatTokenSource,
 } from "./boat-credentials";
+export { DeviceLost, type DockCallState, type DockConnection, DockLink, type DockRelay, DockRelayError, hasNews, pollNext } from "./dock-link";
 export {
   isProjectEnvName,
   readSandboxEnvironment,
@@ -15,6 +16,7 @@ export {
 export {
   SandboxError,
   SandboxNotFound,
+  SandboxOffline,
   SandboxProviderFailure,
   SandboxRefused,
   SandboxRuntimeNotStartedError,
@@ -25,6 +27,7 @@ export type {
   SandboxHandle,
   SandboxSession,
   SdkSandboxHandle,
+  ThreadDevice,
 } from "./handle";
 export { keepSandboxAwake } from "./keep-awake";
 export { SandboxLayer } from "./layer";

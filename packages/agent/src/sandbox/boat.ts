@@ -12,7 +12,7 @@ import {
   SandboxTimeout,
 } from "./errors";
 import type { SandboxHandle, SandboxStatus, SdkSandboxHandle } from "./handle";
-import { SANDBOX_IDLE_MINUTES } from "./repo-path";
+import { SANDBOX_HOME, SANDBOX_IDLE_MINUTES } from "./repo-path";
 import { bashProvider, sdkCall } from "./sdk-attach";
 
 export const SANDBOX_IDLE_SECONDS = SANDBOX_IDLE_MINUTES * 60;
@@ -306,6 +306,7 @@ export function boatHandle(api: BoatApi["Service"], box: SdkSandboxHandle, sandb
     id: box.id,
     name: sandbox.name,
     labels: sandbox.labels ?? box.labels,
+    home: SANDBOX_HOME,
     keepAlive: api.request("PATCH", "/sandboxes/{sandboxId}", {
       sandboxId: box.id,
       body: { ttlSeconds: SANDBOX_IDLE_SECONDS },

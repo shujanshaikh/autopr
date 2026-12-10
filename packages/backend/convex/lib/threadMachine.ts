@@ -39,4 +39,7 @@ export function setupSnapshotStale(project: { setupSnapshot?: SetupSnapshot }, s
   return !snapshot || snapshot.setupHash !== setupHash || now - snapshot.createdAt > SETUP_SNAPSHOT_MAX_AGE_MS;
 }
 
+export const deviceMachineContext = (name: string) =>
+  `Machine: this thread works on ${name}, the user's own computer, in a Git worktree made for it. The worktree is on this thread's feature branch.`;
+
 export const THREAD_MACHINE_CONTEXT = "Machine: this thread has its own VM. The repository's main checkout is on this thread's feature branch.";

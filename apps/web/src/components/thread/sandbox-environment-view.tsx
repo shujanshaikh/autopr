@@ -15,7 +15,7 @@ type DraftEnvironmentVariable = {
   value: string;
 };
 
-const ENVIRONMENT_DESCRIPTION = "Encrypted at rest and loaded into every thread's machine before its next turn. The agent sees only the names. Paste a .env file into any field to add many at once.";
+const ENVIRONMENT_DESCRIPTION = "Encrypted at rest and loaded into every cloud machine before its next turn. The agent sees only the names. Paste a .env file into any field to add many at once.";
 const THREAD_DESCRIPTION = "Only this thread's machine gets these, and they override project variables with the same name. They are write-only: replace a value to change it.";
 
 type Scope = "project" | "thread";

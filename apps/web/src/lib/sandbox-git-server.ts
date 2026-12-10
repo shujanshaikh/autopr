@@ -43,6 +43,7 @@ const GIT_ENV = { GIT_TERMINAL_PROMPT: "0" };
 type CommandResult = Parameters<typeof sandboxCommandOutput>[0] & { exitCode: number };
 
 interface SandboxShell {
+  readonly usesOwnLogin: boolean;
   exec(command: string, options: { cwd: string; env?: Record<string, string>; timeoutSeconds: number }): Effect.Effect<CommandResult, SandboxError>;
   writeFile(path: string, contents: string): Effect.Effect<void, SandboxError>;
   removeDirectory(path: string): Effect.Effect<void, SandboxError>;
@@ -60,6 +61,7 @@ const providerCall = <A>(sandbox: SandboxHandle, operation: () => PromiseLike<A>
 function connectedShell({ sandbox, sdk }: SandboxConnection): SandboxShell {
   const session = { sandbox, sdk, workDir: "/" };
   return {
+    usesOwnLogin: sandbox.device !== undefined,
     exec: (command, { cwd, env, timeoutSeconds }) =>
       runSandboxCommand(session, command, { cwd, env, timeoutSeconds }).pipe(
         Effect.map((result) => ({ ...result, exitCode: result.exitCode ?? 124 })),
@@ -79,7 +81,7 @@ function withEphemeralGitAuth<A, E, R>(
   token: Redacted.Redacted<string> | undefined,
   use: (env: Record<string, string>) => Effect.Effect<A, E, R>,
 ) {
-  if (!token) return use(GIT_ENV);
+  if (!token || shell.usesOwnLogin) return use(GIT_ENV);
 
   const createDirectory = Effect.gen(function* () {
     const directory = `/tmp/autopr-git-auth-${yield* Effect.sync(() => crypto.randomUUID())}`;
@@ -133,7 +135,8 @@ export interface GitOptions {
 
 export interface SandboxRepo {
   readonly path: string;
-  run(command: string, options?: Pick<GitOptions, "cwd" | "env">): Effect.Effect<GitResult, SandboxError>;
+  readonly usesOwnLogin: boolean;
+  run(command: string, options?: Pick<GitOptions, "cwd" | "env"> & { timeoutSeconds?: number }): Effect.Effect<GitResult, SandboxError>;
   git(args: string, options?: GitOptions): Effect.Effect<GitResult, GitCommandFailure>;
   withGitAuth<A, E, R>(
     token: Redacted.Redacted<string> | undefined,
@@ -146,8 +149,8 @@ function sandboxRepo(path: string, shell: SandboxShell): SandboxRepo {
   const secrets: string[] = [];
   const redact = (output: string) => redactGitDiagnostic(output, secrets);
 
-  const run = (command: string, options: Pick<GitOptions, "cwd" | "env"> = {}) =>
-    shell.exec(command, { cwd: options.cwd ?? path, env: options.env, timeoutSeconds: COMMAND_TIMEOUT_SECONDS }).pipe(
+  const run: SandboxRepo["run"] = (command, options = {}) =>
+    shell.exec(command, { cwd: options.cwd ?? path, env: options.env, timeoutSeconds: options.timeoutSeconds ?? COMMAND_TIMEOUT_SECONDS }).pipe(
       Effect.map((result): GitResult => ({
         exitCode: result.exitCode,
         stdout: sandboxCommandStdout(result) ?? "",
@@ -173,6 +176,7 @@ function sandboxRepo(path: string, shell: SandboxShell): SandboxRepo {
 
   return {
     path,
+    usesOwnLogin: shell.usesOwnLogin,
     run,
     git,
     withGitAuth: (token, use) => {
@@ -285,8 +289,10 @@ export const commitStagedChanges = Effect.fn("commitStagedChanges")(function* (r
 
   const commit = yield* repo.git(
     [
-      "-c", `user.name=${shellQuote(options.authorName)}`,
-      "-c", `user.email=${shellQuote(options.authorEmail)}`,
+      ...(repo.usesOwnLogin ? [] : [
+        "-c", `user.name=${shellQuote(options.authorName)}`,
+        "-c", `user.email=${shellQuote(options.authorEmail)}`,
+      ]),
       "commit", "-m", shellQuote(options.commitMessage),
     ].join(" "),
     { allowFailure: true },

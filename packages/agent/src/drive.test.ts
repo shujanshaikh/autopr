@@ -143,7 +143,7 @@ describe("concurrent threads on a shared machine", () => {
 describe("parseDriveListing", () => {
   it("joins sizes and hashes and skips files outside the scopes", () => {
     const hash = "a".repeat(64);
-    expect([...parseDriveListing(`3\tproject/a b.md\n4\tother/x\n--autopr-drive-hashes--\n${hash}  project/a b.md\n${hash}  other/x\n`)])
+    expect([...parseDriveListing(`  3 project/a b.md\n  4 other/x\n  7 total\n--autopr-drive-hashes--\n${hash}  project/a b.md\n${hash}  other/x\n`)])
       .toEqual([["project/a b.md", { sha256: hash, size: 3 }]]);
   });
 });

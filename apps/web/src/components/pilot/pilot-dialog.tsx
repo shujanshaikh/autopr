@@ -1,4 +1,5 @@
 import { api } from "@autopr/backend/convex/_generated/api";
+import type { Device } from "@autopr/backend/convex/devices";
 import { PILOT_FACES, type PilotFace as Face, DEFAULT_PILOT_FACE, MAX_PILOT_NAME_LENGTH } from "@autopr/shared/pilot";
 import { Button } from "@autopr/ui/components/button";
 import {
@@ -16,7 +17,10 @@ import { cn } from "@autopr/ui/lib/utils";
 import { useMutation } from "convex/react";
 import { type FormEvent, useState } from "react";
 
+import { useDevices } from "#/lib/devices";
 import { PilotFace } from "#/components/pilot/pilot-face";
+
+const CLOUD = "cloud";
 
 export type PilotDialogTarget =
   | { kind: "create"; projectId: string | undefined }
@@ -43,6 +47,8 @@ export function PilotDialog({
   const [name, setName] = useState(() => initialPilotName(requestedTarget));
   const [face, setFace] = useState<Face>(DEFAULT_PILOT_FACE);
   const [projectId, setProjectId] = useState(requestedTarget?.projectId);
+  const devices = useDevices();
+  const [deviceId, setDeviceId] = useState<string>();
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
   if (requestedTarget && requestedTarget !== target) {
@@ -50,6 +56,7 @@ export function PilotDialog({
     setName(initialPilotName(requestedTarget));
     setFace(DEFAULT_PILOT_FACE);
     setProjectId(requestedTarget.projectId);
+    setDeviceId(undefined);
     setError(null);
   }
 
@@ -69,7 +76,7 @@ export function PilotDialog({
         await promoteThread({ threadId: target.threadId, name: trimmedName, face });
         onDone({ projectId: target.projectId, threadId: target.threadId });
       } else if (selectedProjectId) {
-        const threadId = await createPilot({ projectId: selectedProjectId, name: trimmedName, face });
+        const threadId = await createPilot({ projectId: selectedProjectId, name: trimmedName, face, deviceId });
         onDone({ projectId: selectedProjectId, threadId });
       }
     } catch (cause) {
@@ -145,6 +152,7 @@ export function PilotDialog({
                 <p className="text-[12px] leading-relaxed text-muted-foreground">
                   The Pilot takes crew threads only from this project.
                 </p>
+                {devices?.length ? <MachineSelect devices={devices} deviceId={deviceId} onDeviceChange={setDeviceId} /> : null}
               </div>
             ) : (
               <p className="text-[12px] leading-relaxed text-muted-foreground">
@@ -164,5 +172,34 @@ export function PilotDialog({
         </form>
       </DialogContent>
     </Dialog>
+  );
+}
+
+function MachineSelect({
+  devices,
+  deviceId,
+  onDeviceChange,
+}: {
+  devices: ReadonlyArray<Device>;
+  deviceId: string | undefined;
+  onDeviceChange: (deviceId: string | undefined) => void;
+}) {
+  return (
+    <div className="space-y-1.5 pt-2.5">
+      <Label className="text-[12px] text-muted-foreground">Machine</Label>
+      <Select value={deviceId ?? CLOUD} onValueChange={(value) => onDeviceChange(value && value !== CLOUD ? value : undefined)}>
+        <SelectTrigger className="w-full" aria-label="Machine">
+          <SelectValue>{devices.find((device) => device.deviceId === deviceId)?.name ?? "Cloud"}</SelectValue>
+        </SelectTrigger>
+        <SelectContent>
+          <SelectItem value={CLOUD}>Cloud</SelectItem>
+          {devices.map((device) => (
+            <SelectItem key={device.deviceId} value={device.deviceId}>
+              {device.name}{device.online ? "" : " (offline)"}
+            </SelectItem>
+          ))}
+        </SelectContent>
+      </Select>
+    </div>
   );
 }

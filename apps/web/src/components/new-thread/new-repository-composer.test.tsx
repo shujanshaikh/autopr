@@ -39,7 +39,7 @@ vi.mock("#/lib/github-branches", () => ({
   }),
 }));
 vi.mock("#/components/new-thread/project-picker", () => ({ ProjectPicker: () => null }));
-vi.mock("#/components/new-thread/environment-picker", () => ({ EnvironmentPicker: () => null }));
+vi.mock("#/components/devices/machine-picker", () => ({ MachinePicker: () => null }));
 vi.mock("#/components/branch-picker", () => ({ BranchPicker: () => null }));
 vi.mock("#/components/thread/thread-start-preview", () => ({
   ThreadStartPreview: ({ prompt }: { prompt: string }) => <p>Starting: {prompt}</p>,

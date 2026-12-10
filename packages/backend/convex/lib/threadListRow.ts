@@ -37,6 +37,7 @@ export function threadListRow(thread: Doc<"threads">) {
   return {
     threadId: thread.threadId,
     projectId: thread.projectId,
+    deviceId: thread.deviceId,
     title: thread.title,
     createdAt: thread.createdAt,
     updatedAt: thread.updatedAt,

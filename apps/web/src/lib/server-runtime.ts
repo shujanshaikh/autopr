@@ -4,6 +4,7 @@ import { SandboxLayer } from "@autopr/agent/sandbox";
 import { Layer, ManagedRuntime } from "effect";
 
 import { ConvexServer } from "#/lib/convex-server";
+import { DockRelayLayer } from "#/lib/dock-relay-server";
 import { GithubApi } from "#/lib/github-api";
 import { GithubAppUserOAuth } from "#/lib/github-app-user-server";
 import { GithubAccount, GithubApp } from "#/lib/github-oauth-server";
@@ -18,6 +19,7 @@ export const ServerLayer = Layer.mergeAll(
   GithubApp.layer,
   GithubApi.layer,
   TriggerRuns.layer,
+  DockRelayLayer,
 ).pipe(
   Layer.provideMerge(WorkOSSession.layer),
   Layer.provideMerge(ServiceClientsLayer),

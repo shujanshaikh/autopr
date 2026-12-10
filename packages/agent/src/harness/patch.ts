@@ -12,7 +12,7 @@ export interface PatchResult {
 
 const COMMAND_TIMEOUT_MS = 30_000;
 
-function resolvePath(workDir: string, path: string) {
+export function sandboxPath(workDir: string, path: string) {
   const segments: string[] = [];
   for (const segment of (path.startsWith("/") ? path : `${workDir}/${path}`).split("/")) {
     if (segment === "" || segment === ".") continue;
@@ -36,7 +36,7 @@ async function writeText(session: SandboxSession, path: string, content: string)
 }
 
 export async function applyPatchOperation(session: SandboxSession, operation: PatchOperation): Promise<PatchResult> {
-  const path = resolvePath(session.workDir, operation.path);
+  const path = sandboxPath(session.workDir, operation.path);
   try {
     if (operation.type === "create_file") {
       await writeText(session, path, createdFileContent(operation.diff));

@@ -8,6 +8,7 @@
     "./assistant-pieces": "./src/assistant-pieces.ts",
     "./assistant-message-metadata": "./src/assistant-message-metadata.ts",
     "./assistant-parts": "./src/assistant-parts.ts",
+    "./dock": "./src/dock.ts",
     "./drive": "./src/drive.ts",
     "./env-file": "./src/env-file.ts",
     "./machine-tool-parts": "./src/machine-tool-parts.ts",
