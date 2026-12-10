@@ -1,19 +1,10 @@
-import { Schema } from "effect";
+export type AssistantBlob = {
+  readonly partsR2Key: string;
+  readonly partsBlobSizeBytes?: number | undefined;
+  readonly partsBlobSha256?: string | undefined;
+};
 
-export const AssistantBlob = Schema.Struct({
-  partsR2Key: Schema.String,
-  partsBlobSizeBytes: Schema.optional(Schema.Number),
-  partsBlobSha256: Schema.optional(Schema.String),
-});
-
-export type AssistantBlob = typeof AssistantBlob.Type;
-
-export const AssistantBlobRequest = Schema.Struct({
-  messageId: Schema.String,
-  ...AssistantBlob.fields,
-});
-
-export type AssistantBlobRequest = typeof AssistantBlobRequest.Type;
+export type AssistantBlobRequest = AssistantBlob & { readonly messageId: string };
 
 type StoredMessage = {
   role: string;

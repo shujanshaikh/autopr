@@ -1,37 +1,47 @@
-import { Effect, Option, Predicate, Schema } from "effect";
+import { Predicate } from "effect";
 
-const StoredNumber = Schema.optionalKey(Schema.Finite).pipe(Schema.catchDecoding(() => Effect.succeedNone));
+type StoredRecord = { readonly [key: string]: unknown };
 
-const StoredTokenCost = Schema.Struct({
-  input: StoredNumber,
-  output: StoredNumber,
-  cacheRead: StoredNumber,
-  cacheWrite: StoredNumber,
-  total: StoredNumber,
-});
+type StoredNumbers<K extends string> = { [P in K]?: number };
 
-const StoredTokenUsage = Schema.Struct({
-  inputTokens: StoredNumber,
-  outputTokens: StoredNumber,
-  totalTokens: StoredNumber,
-  cachedInputTokens: StoredNumber,
-  cacheWriteTokens: StoredNumber,
-  cost: Schema.optionalKey(StoredTokenCost).pipe(Schema.catchDecoding(() => Effect.succeedNone)),
-});
+const TOKEN_USAGE_KEYS = ["inputTokens", "outputTokens", "totalTokens", "cachedInputTokens", "cacheWriteTokens"] as const;
+const TOKEN_COST_KEYS = ["input", "output", "cacheRead", "cacheWrite", "total"] as const;
+const RUN_KEYS = ["startedAt", "completedAt", "durationSeconds"] as const;
 
-export const AssistantMessageMetadata = Schema.Struct({
-  usage: Schema.optional(StoredTokenUsage),
-  contextUsage: Schema.optional(StoredTokenUsage),
-  run: Schema.optional(
-    Schema.Struct({
-      startedAt: StoredNumber,
-      completedAt: StoredNumber,
-      durationSeconds: StoredNumber,
-    }),
-  ),
-});
+type StoredTokenCost = StoredNumbers<(typeof TOKEN_COST_KEYS)[number]>;
+type StoredTokenUsage = StoredNumbers<(typeof TOKEN_USAGE_KEYS)[number]> & { cost?: StoredTokenCost };
+type StoredRun = StoredNumbers<(typeof RUN_KEYS)[number]>;
 
-export type AssistantMessageMetadata = typeof AssistantMessageMetadata.Type;
+type StoredMetadata = { usage?: StoredTokenUsage; contextUsage?: StoredTokenUsage; run?: StoredRun };
+
+function storedNumbers<K extends string>(value: StoredRecord, keys: readonly K[]): StoredNumbers<K> {
+  const numbers: StoredNumbers<K> = {};
+  for (const key of keys) {
+    const field = value[key];
+    if (Predicate.isNumber(field) && Number.isFinite(field)) numbers[key] = field;
+  }
+  return numbers;
+}
+
+function storedTokenUsage(value: StoredRecord): StoredTokenUsage {
+  const usage: StoredTokenUsage = storedNumbers(value, TOKEN_USAGE_KEYS);
+  if (Predicate.isObject(value.cost)) usage.cost = storedNumbers(value.cost, TOKEN_COST_KEYS);
+  return usage;
+}
+
+const isOptionalRecord = (value: unknown): value is StoredRecord | undefined =>
+  value === undefined || Predicate.isObject(value);
+
+function decodeMetadata(metadata: unknown): StoredMetadata | undefined {
+  if (!Predicate.isObject(metadata)) return undefined;
+  const { usage, contextUsage, run } = metadata;
+  if (!isOptionalRecord(usage) || !isOptionalRecord(contextUsage) || !isOptionalRecord(run)) return undefined;
+  return {
+    usage: usage && storedTokenUsage(usage),
+    contextUsage: contextUsage && storedTokenUsage(contextUsage),
+    run: run && storedNumbers(run, RUN_KEYS),
+  };
+}
 
 export type TokenUsage = {
   inputTokens: number;
@@ -55,11 +65,9 @@ export type AssistantRunMetadata = {
   durationSeconds?: number;
 };
 
-const decodeMetadata = Schema.decodeUnknownOption(AssistantMessageMetadata);
-
 const hasAny = (value: object) => Object.values(value).some((field) => typeof field === "number");
 
-function readTokenUsage(usage: typeof StoredTokenUsage.Type | undefined): TokenUsage | null {
+function readTokenUsage(usage: StoredTokenUsage | undefined): TokenUsage | null {
   const { cost: _cost, ...tokens } = usage ?? {};
   if (!hasAny(tokens)) return null;
   return {
@@ -71,7 +79,7 @@ function readTokenUsage(usage: typeof StoredTokenUsage.Type | undefined): TokenU
   };
 }
 
-function readTokenCost(cost: typeof StoredTokenCost.Type | undefined): TokenCost | null {
+function readTokenCost(cost: StoredTokenCost | undefined): TokenCost | null {
   if (!cost || !hasAny(cost)) return null;
   return {
     input: cost.input ?? 0,
@@ -83,17 +91,13 @@ function readTokenCost(cost: typeof StoredTokenCost.Type | undefined): TokenCost
 }
 
 export function getAssistantRunUsage(metadata: unknown): TokenUsage | null {
-  return decodeMetadata(metadata).pipe(
-    Option.flatMapNullishOr((value) => readTokenUsage(value.usage) ?? readTokenUsage(value.contextUsage)),
-    Option.getOrNull,
-  );
+  const value = decodeMetadata(metadata);
+  return value ? readTokenUsage(value.usage) ?? readTokenUsage(value.contextUsage) : null;
 }
 
 export function getAssistantRunCost(metadata: unknown): TokenCost | null {
-  return decodeMetadata(metadata).pipe(
-    Option.flatMapNullishOr((value) => readTokenCost(value.usage?.cost) ?? readTokenCost(value.contextUsage?.cost)),
-    Option.getOrNull,
-  );
+  const value = decodeMetadata(metadata);
+  return value ? readTokenCost(value.usage?.cost) ?? readTokenCost(value.contextUsage?.cost) : null;
 }
 
 export function threadModelCost(messages: ReadonlyArray<{ role: string; metadata?: unknown }>) {
@@ -114,20 +118,16 @@ export function threadModelCost(messages: ReadonlyArray<{ role: string; metadata
 }
 
 export function readAssistantRunMetadata(metadata: unknown): AssistantRunMetadata | null {
-  return decodeMetadata(metadata).pipe(
-    Option.flatMapNullishOr(({ run }) => {
-      if (!run) return null;
-      const { startedAt, completedAt } = run;
-      const durationSeconds =
-        run.durationSeconds ??
-        (startedAt !== undefined && completedAt !== undefined
-          ? Math.max(0, Math.round((completedAt - startedAt) / 1000))
-          : undefined);
-      if (startedAt === undefined && completedAt === undefined && durationSeconds === undefined) return null;
-      return { startedAt, completedAt, durationSeconds };
-    }),
-    Option.getOrNull,
-  );
+  const run = decodeMetadata(metadata)?.run;
+  if (!run) return null;
+  const { startedAt, completedAt } = run;
+  const durationSeconds =
+    run.durationSeconds ??
+    (startedAt !== undefined && completedAt !== undefined
+      ? Math.max(0, Math.round((completedAt - startedAt) / 1000))
+      : undefined);
+  if (startedAt === undefined && completedAt === undefined && durationSeconds === undefined) return null;
+  return { startedAt, completedAt, durationSeconds };
 }
 
 export function withAssistantRunMetadata(

@@ -82,6 +82,8 @@ body:has(.lp) {
 }
 
 .lp-sky .lp-sky-dusk {
+  position: absolute;
+  inset: 0;
   opacity: 0;
 }
 

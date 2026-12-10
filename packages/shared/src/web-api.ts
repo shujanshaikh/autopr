@@ -1,4 +1,4 @@
-import { Option, Schema } from "effect";
+import { Predicate } from "effect";
 
 export function projectApi(projectId: string, suffix = "") {
   return `/api/project/${encodeURIComponent(projectId)}${suffix}`;
@@ -8,19 +8,12 @@ export function threadApi(projectId: string, threadId: string, suffix = "") {
   return projectApi(projectId, `/thread/${encodeURIComponent(threadId)}${suffix}`);
 }
 
-export const WebApiErrorBody = Schema.Union([
-  Schema.Struct({ error: Schema.NonEmptyString }),
-  Schema.Struct({ error: Schema.Struct({ message: Schema.NonEmptyString }) }),
-  Schema.Struct({ message: Schema.NonEmptyString }),
-]);
-
-export type WebApiErrorBody = typeof WebApiErrorBody.Type;
-
-const decodeWebApiErrorBody = Schema.decodeUnknownOption(WebApiErrorBody);
+const isNonEmptyString = (value: unknown): value is string => Predicate.isString(value) && value.length > 0;
 
 export function responseErrorMessage(body: unknown): string | undefined {
-  return decodeWebApiErrorBody(body).pipe(
-    Option.map((error) => ("error" in error ? (typeof error.error === "string" ? error.error : error.error.message) : error.message)),
-    Option.getOrUndefined,
-  );
+  if (!Predicate.isObject(body)) return undefined;
+  if (isNonEmptyString(body.error)) return body.error;
+  if (Predicate.isObject(body.error) && isNonEmptyString(body.error.message)) return body.error.message;
+  if (isNonEmptyString(body.message)) return body.message;
+  return undefined;
 }

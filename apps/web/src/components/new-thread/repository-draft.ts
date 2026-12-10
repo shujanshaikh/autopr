@@ -1,13 +1,13 @@
 import { createContext, use } from "react";
 
-import type { GithubOAuthRepository } from "#/lib/github-api";
+import type { GithubRepositoryChoice } from "#/lib/github-api";
 
 export type RepositoryDraft = {
-  repository?: GithubOAuthRepository;
+  repository?: GithubRepositoryChoice;
 };
 
 export type RepositoryDraftControls = RepositoryDraft & {
-  addRepository: (repository?: GithubOAuthRepository) => void;
+  addRepository: (repository?: GithubRepositoryChoice) => void;
   closeDraft: () => void;
 };
 
