@@ -191,7 +191,18 @@ const latestUserMessage = (threadId: string) => dbRead((db) => db
 
 const withFreshFileUrls = (authorId: string, messages: MessageDoc[]) =>
   Effect.forEach(messages, (message) =>
-    Effect.map(refreshR2FilePartUrls(authorId, message.parts), (parts) => ({ ...message, parts })), {
+    Effect.map(refreshR2FilePartUrls(authorId, message.parts), (parts) => ({
+      messageId: message.messageId,
+      role: message.role,
+      parts,
+      partsR2Key: message.partsR2Key,
+      partsBlobContentType: message.partsBlobContentType,
+      partsBlobSizeBytes: message.partsBlobSizeBytes,
+      partsBlobSha256: message.partsBlobSha256,
+      metadata: message.metadata,
+      createdAt: message.createdAt,
+      updatedAt: message.updatedAt,
+    })), {
     concurrency: "unbounded",
   });
 
