@@ -47,7 +47,7 @@ describe("agent run metrics", () => {
       isRepo: true, detachedHead: false, baseBranch: "main", hasWorkingTreeChanges: true,
       changedFiles: [{ path: "src/app.ts", indexStatus: " ", workingTreeStatus: "M", additions: 2, deletions: 1 }],
       changedFilesTruncated: false, hasRemote: true, hasUpstream: true, remoteStatus: "available" as const,
-      aheadCount, behindCount: 0, aheadOfBaseCount: aheadCount, diverged: false, kind: "uncommitted" as const, checkedAt,
+      aheadCount, behindCount: 0, aheadOfBaseCount: aheadCount, diverged: false, kind: "uncommitted" as const, checkedAt, remoteCheckedAt: checkedAt,
     });
     const thread = () => rows("threads")[0] as { gitStatus?: { checkedAt: number }; gitStatusInvalidatedAt?: number };
 

@@ -1513,7 +1513,10 @@ export const updateGitStatus = mutation({
     const stored = thread.gitStatus;
     const unchanged = stored !== undefined
       && (thread.gitStatusInvalidatedAt ?? 0) <= stored.checkedAt
-      && Equal.equals({ ...stored, checkedAt: 0 }, { ...args.status, checkedAt: 0 });
+      && Equal.equals(
+        { ...stored, checkedAt: 0, remoteCheckedAt: 0 },
+        { ...args.status, checkedAt: 0, remoteCheckedAt: 0 },
+      );
     if (unchanged) return null;
     const now = yield* Clock.currentTimeMillis;
     yield* dbWrite((db) => db.patch(thread._id, { gitStatus: args.status, updatedAt: now }));
