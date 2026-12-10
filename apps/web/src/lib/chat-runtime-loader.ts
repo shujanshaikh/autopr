@@ -26,11 +26,7 @@ export class DeferredChatTransport<UI_MESSAGE extends UIMessage> implements Chat
   constructor(private readonly create: (runtime: ChatRuntime) => ChatTransport<UI_MESSAGE>) {}
 
   private load() {
-    this.transport ??= loadChatRuntime().then(this.create, (error: unknown) => {
-      this.transport = undefined;
-      throw error;
-    });
-    return this.transport;
+    return (this.transport ??= loadChatRuntime().then(this.create));
   }
 
   sendMessages: ChatTransport<UI_MESSAGE>["sendMessages"] = async (options) =>

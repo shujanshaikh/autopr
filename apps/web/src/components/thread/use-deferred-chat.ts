@@ -17,10 +17,7 @@ interface DeferredChatCallbacks<UI_MESSAGE extends UIMessage> {
 interface DeferredChatOptions<UI_MESSAGE extends UIMessage> extends DeferredChatCallbacks<UI_MESSAGE> {
   id: string;
   messages: UI_MESSAGE[];
-  throttle?: number;
 }
-
-const toError = (error: unknown) => (error instanceof Error ? error : new Error(String(error)));
 
 class DeferredChatSession<UI_MESSAGE extends UIMessage> {
   chat: Chat<UI_MESSAGE> | undefined;
@@ -82,7 +79,7 @@ class DeferredChatSession<UI_MESSAGE extends UIMessage> {
   }
 
   reportLoadError(error: unknown) {
-    this.loadError = toError(error);
+    this.loadError = error instanceof Error ? error : new Error(String(error));
     this.callbacks().onError?.(this.loadError);
   }
 }
@@ -117,7 +114,6 @@ export function useDeferredChat<UI_MESSAGE extends UIMessage>({
   messages: initialMessages,
   transport,
   onError,
-  throttle,
 }: DeferredChatOptions<UI_MESSAGE>): DeferredChatHelpers<UI_MESSAGE> {
   const callbacks = useRef<DeferredChatCallbacks<UI_MESSAGE>>({ transport, onError });
   useLayoutEffect(() => {
@@ -189,27 +185,21 @@ export function useDeferredChat<UI_MESSAGE extends UIMessage>({
   }, [session]);
 
   useEffect(() => {
-    let live = true;
     let unsubscribes: Array<() => void> = [];
-    const publish = () => {
-      if (live) actions.publish();
-    };
     const stopListening = session.onChat((chat) => {
-      if (!live) return;
       unsubscribes = [
-        chat["~registerMessagesCallback"](publish, throttle),
-        chat["~registerStatusCallback"](publish),
-        chat["~registerErrorCallback"](publish),
+        chat["~registerMessagesCallback"](actions.publish, 50),
+        chat["~registerStatusCallback"](actions.publish),
+        chat["~registerErrorCallback"](actions.publish),
       ];
-      publish();
+      actions.publish();
     });
     session.load().catch(() => {});
     return () => {
-      live = false;
       stopListening();
       unsubscribes.forEach((unsubscribe) => unsubscribe());
     };
-  }, [actions, session, throttle]);
+  }, [actions, session]);
 
   useEffect(() => {
     session.closed = false;

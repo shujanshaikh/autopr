@@ -951,7 +951,6 @@ function ThreadChatRuntime({
     id: threadId,
     messages: initialMessages,
     transport,
-    throttle: 50,
     onError: (chatError) => {
       if (!isExpectedStreamAbort(chatError)) {
         console.error("Agent chat stream failed", chatError);
