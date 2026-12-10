@@ -6,9 +6,6 @@ import * as HttpClientResponse from "effect/http/HttpClientResponse";
 
 import { isRetryableStatus } from "./retryable-status";
 
-export const TRIGGER_RUN_ID_HEADER = "x-trigger-run-id";
-export const ASSISTANT_MESSAGE_ID_HEADER = "x-assistant-message-id";
-
 export type RunStreamStatus = "connecting" | "reconnecting" | "streaming";
 
 export class RunStreamBadStatus extends Schema.TaggedError<RunStreamBadStatus>()("RunStreamBadStatus", {

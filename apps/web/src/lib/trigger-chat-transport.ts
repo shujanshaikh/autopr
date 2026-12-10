@@ -1,4 +1,5 @@
-import { runChunks, TRIGGER_RUN_ID_HEADER } from "@autopr/shared/run-stream";
+import { runChunks } from "@autopr/shared/run-stream";
+import { TRIGGER_RUN_ID_HEADER } from "@autopr/shared/run-stream-headers";
 import {
   type ChatRequestOptions,
   type ChatTransport,

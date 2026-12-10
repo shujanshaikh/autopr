@@ -1,7 +1,8 @@
-import { isToolUIPart, type UIMessage } from "ai";
+import type { UIMessage } from "ai";
 import { parsePatch } from "diff";
 
 import { readMachineToolPart } from "./machine-tool-parts";
+import { isToolUIPart } from "./ui-message-parts";
 import {
   isContentDetailsOutput,
   isToolDiffPayload,

@@ -1,6 +1,6 @@
 import { activeRun, isThreadBusy, queuedRun } from "@autopr/shared/thread-run";
 import { v, type Infer } from "convex/values";
-import { Clock, Effect } from "effect";
+import { Clock, Effect, Equal } from "effect";
 
 import { internal } from "./_generated/api";
 import type { Doc } from "./_generated/dataModel";
@@ -28,6 +28,7 @@ import {
   runOutcomeValidator,
 } from "./lib/autopilot";
 import { releaseCrew } from "./lib/pilot";
+import { threadListRow } from "./lib/threadListRow";
 import { pilotDrive, deleteDriveData } from "./lib/drive";
 import { boundedError, ClientError } from "./lib/errors";
 import { currentIdentity, currentUserId, dbRead, dbWrite, runMutationHandler, runQueryHandler } from "./lib/functions";
@@ -637,7 +638,7 @@ export const listByProject = query({
 
     return yield* Effect.forEach(
       threads.filter((thread) => !thread.parentThreadId),
-      (thread) => Effect.map(hasMessages(thread.threadId), (threadHasMessages) => ({ ...thread, hasMessages: threadHasMessages })),
+      (thread) => Effect.map(hasMessages(thread.threadId), (threadHasMessages) => ({ ...threadListRow(thread), hasMessages: threadHasMessages })),
       { concurrency: "unbounded" },
     );
   })),
@@ -656,7 +657,7 @@ export const listForSidebar = query({
       .withIndex("by_author", (q) => q.eq("authorId", identity.subject))
       .order("desc")
       .collect());
-    return threads.filter((thread) => !thread.parentThreadId);
+    return threads.flatMap((thread) => thread.parentThreadId ? [] : [threadListRow(thread)]);
   })),
 });
 
@@ -1510,6 +1511,14 @@ export const updateGitStatus = mutation({
   returns: v.null(),
   handler: (ctx, args) => runMutationHandler(ctx, Effect.gen(function* () {
     const thread = yield* requireOwnedThread(args.threadId);
+    const stored = thread.gitStatus;
+    const unchanged = stored !== undefined
+      && (thread.gitStatusInvalidatedAt ?? 0) <= stored.checkedAt
+      && Equal.equals(
+        { ...stored, checkedAt: 0, remoteCheckedAt: 0 },
+        { ...args.status, checkedAt: 0, remoteCheckedAt: 0 },
+      );
+    if (unchanged) return null;
     const now = yield* Clock.currentTimeMillis;
     yield* dbWrite((db) => db.patch(thread._id, { gitStatus: args.status, updatedAt: now }));
     return null;

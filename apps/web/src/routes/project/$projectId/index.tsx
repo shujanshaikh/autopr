@@ -332,14 +332,12 @@ function useProjectRecord(projectId: string, isAuthenticated: boolean) {
   return { projects, project };
 }
 
-type OverviewProject = ReturnType<typeof useProjectRecord>["project"];
-
 function useProjectModelSelection({
   project,
   modelOptions,
   selectedModelChoice,
 }: {
-  project: OverviewProject;
+  project: ReturnType<typeof useProjectRecord>["project"];
   modelOptions: ReturnType<typeof useModelProviders>["modelOptions"];
   selectedModelChoice: string | undefined;
 }) {
@@ -527,7 +525,7 @@ function usePromptImages() {
   };
 }
 
-function useProjectBranches(project: OverviewProject, isAuthenticated: boolean, selectedBranchChoice: string | undefined) {
+function useProjectBranches(project: ReturnType<typeof useProjectRecord>["project"], isAuthenticated: boolean, selectedBranchChoice: string | undefined) {
   const currentBranch = (project && projectCheckedOutBranch(project)) ?? "main";
   const selectedBranch = selectedBranchChoice ?? currentBranch;
 

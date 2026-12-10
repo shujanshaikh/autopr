@@ -1,4 +1,3 @@
-import { useChat } from "@ai-sdk/react";
 import { api } from "@autopr/backend/convex/_generated/api";
 import type { Doc } from "@autopr/backend/convex/_generated/dataModel";
 import type { GithubPullRequestSummary } from "@autopr/backend/convex/lib/gitStatus";
@@ -44,7 +43,7 @@ import {
   type PromptImageUploadManager,
 } from "#/components/thread/prompt-image-uploads";
 import { ModelConnectionNotice } from "#/components/model-connection-notice";
-import { DriveFullNotice } from "#/components/settings/settings-drive";
+import { DriveFullNotice } from "#/components/settings/drive-full-notice";
 import { useSkillPicker } from "#/components/skill-picker";
 import { AgentModelPicker } from "#/components/agent-model-picker";
 import { ThreadDiffPanel, type ThreadSideThreadLink } from "#/components/thread/thread-diff-panel";
@@ -64,6 +63,7 @@ import {
   useTaskRunResume,
   useThreadChatTransport,
 } from "#/components/thread/use-thread-chat-run";
+import { useDeferredChat } from "#/components/thread/use-deferred-chat";
 import {
   useMergePersistedMessages,
   useThreadTitleGeneration,
@@ -86,6 +86,7 @@ import type { ThreadDiffEntry } from "@autopr/shared/thread-diff";
 import { displayAgentError } from "#/lib/agent-run-issue";
 import { appendQuote, composerQuote, type ComposerInsert } from "#/lib/composer-quote";
 import { useLatestRef } from "#/lib/use-latest-ref";
+import { useStreamingReply } from "#/lib/thread-messages-query";
 import { composerEnterAction, midRunPlaceholder } from "#/lib/composer-keys";
 import { useUserPreferences } from "#/lib/user-preferences";
 import { useProjectPullRequestChecks } from "#/lib/project-pull-requests";
@@ -947,11 +948,10 @@ function ThreadChatRuntime({
     run,
   });
 
-  const chat = useChat<UIMessage>({
+  const chat = useDeferredChat<UIMessage>({
     id: threadId,
     messages: initialMessages,
     transport,
-    experimental_throttle: 50,
     onError: (chatError) => {
       if (!isExpectedStreamAbort(chatError)) {
         console.error("Agent chat stream failed", chatError);
@@ -969,6 +969,7 @@ function ThreadChatRuntime({
     messages,
   });
   useMergePersistedMessages(initialMessages, status === "ready" && !serverStreaming, setMessages);
+  useStreamingReply(threadId, status === "streaming" ? activeRun(thread)?.assistantMessageId : undefined, messages);
   const composerGitStatus = composerGitStatusQuery.data ?? thread?.gitStatus;
   const diff = useThreadChatDiff({
     projectId,
@@ -1026,7 +1027,7 @@ function ThreadChatRuntime({
     runActive,
     disabled,
   });
-  useInitialPromptAutoSubmit({ threadId, initialPrompt, ready, messageCount: messages.length, submitMessage });
+  useInitialPromptAutoSubmit({ threadId, initialPrompt, ready, messageCount: messages.length, submitMessage, holdPrompt: queue.holdPrompt });
 
   const handleFixPullRequestChecks = useCallback((pullRequestNumber: number, checkNames: string[]) => {
     void submitMessage(buildFixCiPrompt(pullRequestNumber, checkNames));

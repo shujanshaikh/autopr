@@ -1,5 +1,7 @@
 import { cn } from "@autopr/ui/lib/utils";
 import {
+  parseDiffFromFile,
+  parsePatchFiles,
   type CodeViewItem,
   type CodeViewLineSelection,
   type CodeViewOptions,
@@ -11,15 +13,66 @@ import { Check, ChevronDown, ChevronRight, Copy, Link2 } from "lucide-react";
 import { useTheme } from "next-themes";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 
+import { PierreDiffWorkerPool } from "#/components/ai-elements/pierre-diff-renderer";
 import { usePierreDiffPreferences } from "#/components/ai-elements/pierre-diff-view";
 import { pathParts } from "#/lib/file-type-icon";
 import {
   createDiffPromptContext,
-  createThreadDiffCodeViewItem,
+  stringHash,
   type DiffCodeEntry,
   type DiffPromptContext,
   type ThreadDiffDeepLink,
 } from "#/lib/thread-diff";
+
+function createThreadDiffCodeViewItem(
+  entry: DiffCodeEntry,
+  threadId: string,
+  collapsed: boolean,
+): CodeViewItem<undefined> {
+  const source = entry.patch || `${entry.oldContent ?? ""}\0${entry.newContent ?? ""}`;
+  const contentHash = stringHash(source);
+  const cacheKey = `autopr:${threadId}:${entry.id}:${contentHash.toString(36)}`;
+  const version = contentHash * 2 + (collapsed ? 1 : 0);
+
+  if (entry.patch) {
+    try {
+      const fileDiff = parsePatchFiles(entry.patch, { cacheKeyPrefix: cacheKey, throwOnError: true })[0]?.files[0];
+      if (fileDiff) {
+        return { id: entry.id, type: "diff", fileDiff, collapsed, version };
+      }
+    } catch {
+    }
+  }
+
+  if (typeof entry.newContent === "string") {
+    const fileDiff = parseDiffFromFile(
+      {
+        name: entry.file,
+        contents: entry.oldContent ?? "",
+        cacheKey: `${cacheKey}:before`,
+      },
+      {
+        name: entry.file,
+        contents: entry.newContent,
+        cacheKey: `${cacheKey}:after`,
+      },
+    );
+    fileDiff.cacheKey = cacheKey;
+    return { id: entry.id, type: "diff", fileDiff, collapsed, version };
+  }
+
+  return {
+    id: entry.id,
+    type: "file",
+    file: {
+      name: entry.file,
+      contents: "Diff content is unavailable for this stored change.",
+      cacheKey,
+    },
+    collapsed,
+    version,
+  };
+}
 
 const CODE_VIEW_CSS = `
 [data-diffs-header] {
@@ -460,17 +513,19 @@ export function ThreadDiffCodeView({
           </button>
         </div>
       ) : null}
-      <CodeView
-        ref={viewerRef}
-        containerRef={codeViewRootRef}
-        className="thread-diff-code-view diff-panel-view minimal-scrollbar min-h-0 flex-1 overflow-auto overscroll-contain bg-background [contain:strict] [overflow-anchor:none] [will-change:scroll-position]"
-        items={items}
-        options={options}
-        selectedLines={selectedLines}
-        onSelectedLinesChange={setSelectedLines}
-        renderHeaderPrefix={renderHeaderPrefix}
-        renderHeaderMetadata={renderHeaderMetadata}
-      />
+      <PierreDiffWorkerPool>
+        <CodeView
+          ref={viewerRef}
+          containerRef={codeViewRootRef}
+          className="thread-diff-code-view diff-panel-view minimal-scrollbar min-h-0 flex-1 overflow-auto overscroll-contain bg-background [contain:strict] [overflow-anchor:none] [will-change:scroll-position]"
+          items={items}
+          options={options}
+          selectedLines={selectedLines}
+          onSelectedLinesChange={setSelectedLines}
+          renderHeaderPrefix={renderHeaderPrefix}
+          renderHeaderMetadata={renderHeaderMetadata}
+        />
+      </PierreDiffWorkerPool>
     </div>
   );
 }

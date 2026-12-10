@@ -1,23 +1,15 @@
 import type { FileUIPart, UIMessage } from "ai";
-import { Option, Predicate, Schema } from "effect";
+import { Predicate } from "effect";
 
 type MessagePart = UIMessage["parts"][number];
 
-export const PromptFileMetadata = Schema.Struct({
-  autopr: Schema.Struct({ r2Key: Schema.String }),
-});
-
-export const PromptFilePart = Schema.Struct({
-  type: Schema.Literal("file"),
-  filename: Schema.String,
-  mediaType: Schema.String,
-  url: Schema.String,
-  providerMetadata: PromptFileMetadata,
-});
-
-export type PromptFilePart = typeof PromptFilePart.Type;
-
-const decodePromptFileMetadata = Schema.decodeUnknownOption(PromptFileMetadata);
+export type PromptFilePart = {
+  readonly type: "file";
+  readonly filename: string;
+  readonly mediaType: string;
+  readonly url: string;
+  readonly providerMetadata: { readonly autopr: { readonly r2Key: string } };
+};
 
 export function promptFilePart(file: { filename: string; mediaType: string; url: string; r2Key: string }): PromptFilePart {
   return {
@@ -30,11 +22,9 @@ export function promptFilePart(file: { filename: string; mediaType: string; url:
 }
 
 export function r2KeyOf(part: MessagePart): string | null {
-  if (part.type !== "file") return null;
-  return decodePromptFileMetadata(part.providerMetadata).pipe(
-    Option.map(({ autopr }) => autopr.r2Key),
-    Option.getOrNull,
-  );
+  if (part.type !== "file" || !Predicate.isObject(part.providerMetadata)) return null;
+  const autopr = part.providerMetadata.autopr;
+  return Predicate.isObject(autopr) && Predicate.isString(autopr.r2Key) ? autopr.r2Key : null;
 }
 
 export function withR2Key(part: FileUIPart, r2Key: string): FileUIPart {

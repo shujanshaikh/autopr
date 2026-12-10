@@ -47,6 +47,7 @@ const config = defineConfig({
       ignored: ["**/.trigger/**"],
     },
   },
+  worker: { format: "es" },
   test: { server: { deps: { inline: ["@effect/vitest"] } } },
   plugins:
     process.env.VITEST === "true"

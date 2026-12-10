@@ -28,6 +28,11 @@ export default defineConfig({
                   regex: "^(node:|react($|/|-)|convex($|/)|@autopr/backend)",
                   message: "packages/shared runs on web and mobile alike: no Node, React, or Convex imports.",
                 },
+                {
+                  regex: "^(ai|@ai-sdk/react)$",
+                  allowTypeImports: true,
+                  message: "Values from `ai` bring its zod schemas into the first page load. Use @autopr/shared/ui-message-parts, or a lazily loaded module.",
+                },
               ],
             },
           ],
@@ -43,6 +48,27 @@ export default defineConfig({
                 {
                   regex: "^node:",
                   message: "Node built-ins belong in a *-server.ts module or src/trigger, so client bundles never pull them in.",
+                },
+                {
+                  regex: "^(ai|@ai-sdk/react)$",
+                  allowTypeImports: true,
+                  message: "Values from `ai` bring its zod schemas into the first page load. Use @autopr/shared/ui-message-parts, or a lazily loaded module.",
+                },
+              ],
+            },
+          ],
+        },
+      },
+      {
+        files: ["packages/shared/src/run-stream.ts", "apps/web/src/lib/chat-runtime.ts", "apps/web/src/lib/sub-agent-stream-reader.ts"],
+        rules: {
+          "no-restricted-imports": [
+            "error",
+            {
+              patterns: [
+                {
+                  regex: "^(node:|react($|/|-)|convex($|/)|@autopr/backend)",
+                  message: "Lazily loaded client modules: no Node, React, or Convex imports.",
                 },
               ],
             },

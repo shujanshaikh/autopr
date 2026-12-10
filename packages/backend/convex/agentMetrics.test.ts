@@ -1,4 +1,4 @@
-import { describe, expect, it } from "vite-plus/test";
+import { describe, expect, it, vi } from "vite-plus/test";
 
 import { fakeDb, handlerOf } from "./lib/fakeDb.test-helper";
 import { recordPullRequestCiOutcome, updateGitStatus } from "./threads";
@@ -38,5 +38,30 @@ describe("agent run metrics", () => {
     expect(rows("threads")[0]?.pullRequestCiOutcome).toMatchObject({ number: 7, green: true });
     await updateStatus(ctx, { threadId: "thread-1", status: status(pullRequest("merged")) });
     expect(rows("threads")[0]?.pullRequestCiOutcome).toMatchObject({ number: 7, green: true });
+  });
+
+  it("leaves the thread untouched when a git status refresh finds nothing new", async () => {
+    const { ctx, rows } = context();
+    const patch = vi.spyOn(ctx.db, "patch");
+    const status = (checkedAt: number, aheadCount = 0) => ({
+      isRepo: true, detachedHead: false, baseBranch: "main", hasWorkingTreeChanges: true,
+      changedFiles: [{ path: "src/app.ts", indexStatus: " ", workingTreeStatus: "M", additions: 2, deletions: 1 }],
+      changedFilesTruncated: false, hasRemote: true, hasUpstream: true, remoteStatus: "available" as const,
+      aheadCount, behindCount: 0, aheadOfBaseCount: aheadCount, diverged: false, kind: "uncommitted" as const, checkedAt, remoteCheckedAt: checkedAt,
+    });
+    const thread = () => rows("threads")[0] as { gitStatus?: { checkedAt: number }; gitStatusInvalidatedAt?: number };
+
+    await updateStatus(ctx, { threadId: "thread-1", status: status(1) });
+    await updateStatus(ctx, { threadId: "thread-1", status: status(2) });
+    expect(patch).toHaveBeenCalledTimes(1);
+    expect(thread().gitStatus?.checkedAt).toBe(1);
+
+    await updateStatus(ctx, { threadId: "thread-1", status: status(3, 1) });
+    expect(patch).toHaveBeenCalledTimes(2);
+
+    thread().gitStatusInvalidatedAt = 4;
+    await updateStatus(ctx, { threadId: "thread-1", status: status(5, 1) });
+    expect(patch).toHaveBeenCalledTimes(3);
+    expect(thread().gitStatus?.checkedAt).toBe(5);
   });
 });

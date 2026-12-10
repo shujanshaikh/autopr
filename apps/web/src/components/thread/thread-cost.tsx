@@ -1,10 +1,10 @@
-import { api } from "@autopr/backend/convex/_generated/api";
 import { formatRunCost, threadModelCost } from "@autopr/shared/assistant-message-metadata";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@autopr/ui/components/tooltip";
-import { useQuery } from "convex/react";
+
+import { useStoredThreadMessages } from "#/lib/thread-messages-query";
 
 export function ThreadCost({ threadId }: { threadId: string }) {
-  const messages = useQuery(api.messages.listByThread, { threadId });
+  const messages = useStoredThreadMessages(threadId);
   const cost = messages ? threadModelCost(messages) : undefined;
   if (!cost) return null;
   return (

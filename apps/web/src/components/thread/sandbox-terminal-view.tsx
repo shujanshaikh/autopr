@@ -1,5 +1,5 @@
-import { FitAddon } from "@xterm/addon-fit";
-import { Terminal, type ITheme } from "@xterm/xterm";
+import type { FitAddon } from "@xterm/addon-fit";
+import type { ITheme, Terminal } from "@xterm/xterm";
 import "@xterm/xterm/css/xterm.css";
 import { api } from "@autopr/backend/convex/_generated/api";
 import { useAction } from "convex/react";
@@ -59,7 +59,7 @@ export function SandboxTerminalView({ projectId, threadId, active }: SandboxTerm
   const refreshDesktopActivity = useAction(api.projectActions.refreshDesktopActivity);
   const { resolvedTheme } = useTheme();
   const palette = usePalette();
-  const [connection, setConnection] = useState<{ websocketUrl: string; attempt: number }>();
+  const [connection, setConnection] = useState<{ websocketUrl: string; attempt: number; xterm: typeof import("@xterm/xterm"); fit: typeof import("@xterm/addon-fit") }>();
   const [loading, setLoading] = useState(false);
   const [connected, setConnected] = useState(false);
   const [error, setError] = useState<string>();
@@ -82,12 +82,12 @@ export function SandboxTerminalView({ projectId, threadId, active }: SandboxTerm
       setError("The terminal took too long to open. Reconnect to try again.");
     }, TERMINAL_OPEN_TIMEOUT_MS);
 
-    void getTerminalPreview({ projectId, threadId })
-      .then((preview) => {
+    void Promise.all([getTerminalPreview({ projectId, threadId }), import("@xterm/xterm"), import("@xterm/addon-fit")])
+      .then(([preview, xterm, fit]) => {
         if (!current) return;
         clearTimeout(requestTimer);
         loadedAttemptRef.current = connectionAttempt;
-        setConnection({ websocketUrl: preview.websocketUrl, attempt: connectionAttempt });
+        setConnection({ websocketUrl: preview.websocketUrl, attempt: connectionAttempt, xterm, fit });
       })
       .catch((cause) => {
         if (!current) return;
@@ -109,14 +109,14 @@ export function SandboxTerminalView({ projectId, threadId, active }: SandboxTerm
 
     let disposed = false;
     const encoder = new TextEncoder();
-    const terminal = new Terminal({
+    const terminal = new connection.xterm.Terminal({
       cursorBlink: true,
       fontFamily: getComputedStyle(container).getPropertyValue("--font-mono").trim() || "monospace",
       fontSize: 13,
       scrollback: 5_000,
       theme: terminalTheme(container),
     });
-    const fitAddon = new FitAddon();
+    const fitAddon = new connection.fit.FitAddon();
     terminal.loadAddon(fitAddon);
     terminal.open(container);
     fitAddon.fit();

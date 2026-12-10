@@ -1,6 +1,6 @@
 import type { GithubPullRequestChecksSummary } from "@autopr/backend/convex/lib/gitStatus";
 
-import type { GithubPullRequestChecks } from "#/lib/github-api";
+import type { GithubPullRequestChecksView } from "#/lib/github-api";
 
 export interface ThreadPullRequestCheckFailure {
   name: string;
@@ -40,7 +40,7 @@ const MAX_FORMATTED_CONTEXT_CHARS = 16_000;
 const ANSI_ESCAPE_RE = /\u001B\[[0-?]*[ -/]*[@-~]|\u001B\][^\u0007]*(?:\u0007|\u001B\\)/g;
 const GITHUB_LOG_TIMESTAMP_RE = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d+)?Z\s?/;
 
-export function summarizePullRequestChecks(result: GithubPullRequestChecks): GithubPullRequestChecksSummary {
+export function summarizePullRequestChecks(result: GithubPullRequestChecksView): GithubPullRequestChecksSummary {
   let passed = 0;
   let failed = 0;
   let pending = 0;
