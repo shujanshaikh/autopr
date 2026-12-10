@@ -18,14 +18,7 @@ import {
   sha256Hex,
 } from "./lib/agentPersistence";
 import { recordAgentRunMetrics } from "./lib/agentMetrics";
-import {
-  assistantPieceObjectKey,
-  assistantPieceObjectKeys,
-  assistantPieceSha256,
-  extendablePieces,
-  planAssistantSave,
-  samePieces,
-} from "./lib/assistantPieces";
+import { assistantPieceObjectKey, assistantPieceObjectKeys, planAssistantSave } from "./lib/assistantPieces";
 import { crewMemberActive, crewOf, MAX_CREW_THREADS, pilotPaused } from "./lib/pilot";
 import { machineThread, messageRoleValidator } from "./lib/agentRun";
 import { findOwnedProject, findOwnedThread, requireOwnedProject, requireOwnedThread } from "./lib/auth";
@@ -265,7 +258,7 @@ export const listAssistantPieceMessagesForHydrationInternal = internalQuery({
 
 const readAssistantPiece = Effect.fnUntraced(function* (message: MessageDoc, piece: string) {
   const key = assistantPieceObjectKey(message, piece);
-  const expectedSha256 = assistantPieceSha256(message, piece);
+  const expectedSha256 = message.partsR2Key ? message.partsBlobSha256 : piece;
   const url = yield* R2Storage.use((storage) => storage.url(key, ASSISTANT_PARTS_URL_EXPIRES_IN_SECONDS));
   const response = yield* HttpClient.get(url);
   if (response.status < 200 || response.status >= 300) {
@@ -605,7 +598,6 @@ export const getAssistantAgentPatchTargetInternal = internalQuery({
 
     return {
       authorId: assistant.authorId,
-      pieces: extendablePieces(assistant) ?? null,
     };
   })),
 });
@@ -644,7 +636,7 @@ export const patchAssistantInternal = internalMutation({
     ) {
       return yield* new ClientError({ code: "NOT_FOUND" });
     }
-    if (args.base.length > 0 && !samePieces(extendablePieces(assistant), args.base)) {
+    if (args.base.length > 0 && (assistant.partsR2Key || (assistant.partsPieces ?? []).join() !== args.base.join())) {
       return { status: "conflict" as const };
     }
 
@@ -760,14 +752,11 @@ export const patchAssistantFromAgent = action({
   },
   handler: (ctx, args): Promise<AssistantSaveResult> => runDefaultAction(ctx, Effect.gen(function* () {
     const tokenHash = yield* hashAgentPersistenceToken(args.persistenceToken);
-    const target: { authorId: string; pieces: string[] | null } = yield* runQuery(internal.messages.getAssistantAgentPatchTargetInternal, {
+    const target: { authorId: string } = yield* runQuery(internal.messages.getAssistantAgentPatchTargetInternal, {
       threadId: args.threadId,
       assistantMessageId: args.assistantMessageId,
       tokenHash,
     });
-    if (args.pieces.length > 0 && !samePieces(target.pieces ?? undefined, args.pieces)) {
-      return { status: "conflict" as const };
-    }
     return yield* persistAssistantParts(target.authorId, { ...args, agentPersistenceTokenHash: tokenHash });
   })),
 });

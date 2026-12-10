@@ -20,18 +20,8 @@ export function assistantPieceObjectKey(message: PieceOwner, piece: string) {
   ].join("/");
 }
 
-export function assistantPieceSha256(message: PieceOwner, piece: string) {
-  return message.partsR2Key ? message.partsBlobSha256 : piece;
-}
-
 export const assistantPieceObjectKeys = (message: PieceOwner) =>
   assistantPieces(message).map((piece) => assistantPieceObjectKey(message, piece));
-
-export const extendablePieces = (message: PieceOwner): string[] | undefined =>
-  message.partsR2Key ? undefined : message.partsPieces ?? [];
-
-export const samePieces = (left: readonly string[] | undefined, right: readonly string[]) =>
-  left !== undefined && left.length === right.length && left.every((piece, index) => piece === right[index]);
 
 const encode = (parts: Parts) => new TextEncoder().encode(JSON.stringify(parts));
 
