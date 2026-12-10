@@ -30,7 +30,6 @@ import { OpenAILogo } from "#/components/icons/openai-logo";
 import { SettingsGithub } from "#/components/settings/settings-github";
 import { SettingsRow, SettingsSection } from "#/components/settings/settings-section";
 import { PALETTES, setPalette, usePalette } from "#/lib/palette";
-import { DEFAULT_SETTINGS_TAB, type SettingsTab } from "#/lib/settings-tabs";
 import { SIDEBAR_PAGE_DISPLAY } from "#/lib/sidebar-pages";
 import { useUserPreferences } from "#/lib/user-preferences";
 import {
