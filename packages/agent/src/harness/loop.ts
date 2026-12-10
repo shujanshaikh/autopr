@@ -3,14 +3,12 @@ import {
   isStepCount,
   smoothStream,
   streamText,
-  toUIMessageStream,
   type LanguageModel,
   type LanguageModelUsage,
   type ModelMessage,
   type StopCondition,
   type Tool,
   type ToolSet,
-  type UIMessageChunk,
 } from "ai";
 
 import { replyText } from "./compaction";
@@ -28,7 +26,6 @@ export interface HarnessModel {
   readonly providerOptions?: ProviderOptions | undefined;
   readonly instructionOptions?: ProviderOptions | undefined;
   readonly patchTool?: ((apply: (operation: PatchOperation) => Promise<PatchResult>) => Tool) | undefined;
-  readonly withEffort?: ((effort: ReasoningLevel) => HarnessModel) | undefined;
   readonly onUsage?: ((usage: LanguageModelUsage) => void) | undefined;
 }
 
@@ -89,12 +86,7 @@ export function addUsage(total: LoopUsage, other: LoopUsage) {
 }
 
 export function meteredModel(model: HarnessModel, onUsage: (usage: LanguageModelUsage) => void): HarnessModel {
-  const { withEffort } = model;
-  return {
-    ...model,
-    onUsage,
-    ...(withEffort ? { withEffort: (effort: ReasoningLevel) => meteredModel(withEffort(effort), onUsage) } : {}),
-  };
+  return { ...model, onUsage };
 }
 
 export function pruneToolTraffic(messages: readonly ModelMessage[], keep = RECENT_MESSAGES): ModelMessage[] {
@@ -169,11 +161,7 @@ export function streamHarnessTurn(options: HarnessLoopOptions) {
   };
 }
 
-export interface HelperLoopOptions extends HarnessLoopOptions {
-  readonly onChunk?: ((chunk: UIMessageChunk) => void) | undefined;
-}
-
-export async function runHelperLoop(options: HelperLoopOptions) {
+export async function runHelperLoop(options: HarnessLoopOptions) {
   const usage = emptyUsage();
   let failure: { error: unknown } | undefined;
   const result = streamText({
@@ -182,10 +170,7 @@ export async function runHelperLoop(options: HelperLoopOptions) {
       failure ??= { error };
     },
   });
-  const chunks = toUIMessageStream({ stream: result.stream, tools: options.tools, sendStart: false, sendFinish: false });
-  for await (const chunk of chunks) {
-    if (chunk.type !== "error" && chunk.type !== "abort") options.onChunk?.(chunk);
-  }
+  await result.consumeStream();
   if (failure) throw failure.error;
   const [content, stoppedBy] = await Promise.all([result.content, result.stoppedBy]);
   return {

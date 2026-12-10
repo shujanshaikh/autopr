@@ -1,5 +1,7 @@
 import { WORKSPACE_ARTIFACTS_DIR } from "@autopr/shared/workspace-artifacts";
 
+import { SUBAGENT_TOOL_GUIDELINES } from "../subagents";
+
 export const RUN_TIMEOUT_MINUTES = 10;
 
 export type ModelFamily = "claude" | "gpt";
@@ -24,28 +26,8 @@ const TOOL_GUIDELINES: Record<string, readonly string[]> = {
   start_process: ["Use start_process for dev servers, preview servers and watchers. Pass port to wait until the server accepts connections."],
   process_logs: ["Read a background process's output with process_logs and pass the returned cursor to continue. Do other useful work between polls of an unchanged process."],
   stop_process: ["Stop the background processes you started once you no longer need them."],
-  "sub-agent": [
-    "Use sub-agent only for a concrete, bounded task that a helper can do on its own. The helper knows nothing of this conversation, so put everything it needs in the prompt.",
-    "Use access read to investigate and access write for changes. Give each writer its own file scope, and review the changes it applied before you rely on them.",
-    "Call sub-agent several times in one response to run independent tasks at the same time.",
-  ],
+  subagent_draft: SUBAGENT_TOOL_GUIDELINES,
   thread_read: ["Use thread_read when you need a part of the thread's history that is not in this conversation."],
-};
-
-export const HELPER_RULES = {
-  read: [
-    "You are a read-only helper sharing another agent's machine and workspace.",
-    "Complete only the task you were given. Do not create, edit, move or delete files, change Git state, or install anything; use run only for commands that inspect.",
-    "Terminate any process you start before you reply.",
-    "Reply with a short report of what you found, with file paths, and any blocker the other agent must handle.",
-  ].join("\n"),
-  write: [
-    "You are a helper working on your own copy of another agent's machine.",
-    "Make only the requested change and stay within the stated file scope. Do not edit files under .autopr/drive; report any Drive change the task needs instead.",
-    "Do not commit, push, switch branches or reset the working tree. Leave your changes uncommitted; they are applied to the other agent's workspace when you finish.",
-    "Terminate any process you start before you reply.",
-    "Reply with the files you changed, how you checked them, and any blocker the other agent must handle.",
-  ].join("\n"),
 };
 
 const SAFETY = [

@@ -1,4 +1,5 @@
 import { pilotMessageOf } from "@autopr/shared/pilot";
+import { MAX_SUBAGENT_REPORT_TURNS, subagentMessageOf } from "@autopr/shared/subagent";
 import { activeRun, isThreadBusy } from "@autopr/shared/thread-run";
 import { isThreadSettled } from "@autopr/shared/thread-settled";
 import { assistantPieces, type AssistantPieceRequest, type AssistantSaveResult } from "@autopr/shared/assistant-pieces";
@@ -550,7 +551,16 @@ export const createTurn = mutation({
     if (crewReport && (!thread.pilot || thread.pilot.archivedAt || pilotPaused(thread.pilot))) {
       return yield* new ClientError({ code: "PILOT_WAKE_STALE" });
     }
-    const fromUser = !automatic && !pilotMessage;
+    if (thread.subagent && !thread.subagent.startedAt) {
+      return yield* new ClientError({ code: "SUBAGENT_DRAFT", message: "Start this subagent before you message it." });
+    }
+    const subagentMessage = subagentMessageOf(args.userMessage.metadata);
+    const subagentReports = subagentMessage?.kind === "report" ? subagentMessage.reports : undefined;
+    const reportTurns = thread.subagentReportTurns ?? 0;
+    if (subagentReports && reportTurns >= MAX_SUBAGENT_REPORT_TURNS) {
+      return yield* new ClientError({ code: "SUBAGENT_WAKE_STALE" });
+    }
+    const fromUser = !automatic && !pilotMessage && !subagentMessage;
     if (pilotMessage === "from_pilot" && thread.pilotThreadId && isThreadSettled(thread, now)) {
       const crew = yield* crewOf({ threadId: thread.pilotThreadId, authorId });
       if (crew.filter((member) => crewMemberActive(member, now)).length >= MAX_CREW_THREADS) {
@@ -603,6 +613,7 @@ export const createTurn = mutation({
       ...(thread.pilot && crewReport
         ? { pilot: { ...thread.pilot, automaticTurns: thread.pilot.automaticTurns + 1 } }
         : {}),
+      ...(subagentReports ? { subagentReportTurns: reportTurns + 1 } : fromUser && reportTurns > 0 ? { subagentReportTurns: 0 } : {}),
       run: { status: "queued", assistantMessageId: args.assistantMessageId, expiresAt: now + RUN_RESERVATION_MS },
       updatedAt: now,
       settledOverride: undefined,
@@ -619,6 +630,14 @@ export const createTurn = mutation({
         if (member?.pilotThreadId === thread.threadId && member.crewReportAt === report.reportedAt) {
           yield* dbWrite((db) => db.patch(member._id, { crewReportAt: undefined }));
         }
+      }
+    }
+
+    for (const report of subagentReports ?? []) {
+      const child = yield* findOwnedThread(report.threadId, authorId);
+      const state = child?.subagent;
+      if (child && state?.parentThreadId === thread.threadId && state.reportAt === report.reportedAt) {
+        yield* dbWrite((db) => db.patch(child._id, { subagent: { ...state, reportAt: undefined } }));
       }
     }
 

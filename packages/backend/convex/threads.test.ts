@@ -20,6 +20,7 @@ import {
   recoverRun,
   stopActiveTurn,
   removeInternal,
+  type RunFinishedFromAgent,
   setUnread,
   updateGeneratedFeatureBranch,
 } from "./threads";
@@ -269,9 +270,10 @@ describe("a run that reports after a newer run ended", () => {
     ["a client cancelling it", (ctx) => markFinished(ctx, { threadId: "thread-1", runId: "run-old", cancelledAssistantMessageId: "assistant-1" })],
     ["a client failing it", (ctx) => handlerOf(recordAgentRunIssue)(ctx, { threadId: "thread-1", issue, assistantMessageId: "assistant-1" })],
     ["a client failing it without knowing its reply", (ctx) => handlerOf(recordAgentRunIssue)(ctx, { threadId: "thread-1", issue })],
-    ["its worker finishing it", (ctx, tokenHash) =>
-      handlerOf(markRunFinishedFromAgentInternal)(ctx, { ...agent, tokenHash, runId: "run-old", outcome: "succeeded" })],
-    ["its worker failing it", (ctx, tokenHash) => handlerOf(recordAgentRunIssueFromAgentInternal)(ctx, { ...agent, tokenHash, issue })],
+    ["its worker finishing it", async (ctx, tokenHash) =>
+      ((await handlerOf(markRunFinishedFromAgentInternal)(ctx, { ...agent, tokenHash, runId: "run-old", outcome: "succeeded" })) as RunFinishedFromAgent).autopilot],
+    ["its worker failing it", async (ctx, tokenHash) =>
+      ((await handlerOf(recordAgentRunIssueFromAgentInternal)(ctx, { ...agent, tokenHash, issue })) as RunFinishedFromAgent).autopilot],
   ];
 
   it.each(late.flatMap(([name, report]) => [

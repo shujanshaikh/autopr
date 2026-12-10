@@ -23,6 +23,7 @@ import {
 import { sandboxCommandText } from "./sandboxCommandOutput";
 import { SandboxEnvironmentUpdates } from "./sandboxEnvironmentUpdates";
 import { autoprSandboxLabels } from "./sandboxIdentity";
+import { hasOwnMachine, machineOwnerId } from "./subagent";
 import { requireThreadMachineAvailable } from "./threadMachine";
 import {
   assessWorktreeCleanup,
@@ -114,7 +115,9 @@ export class ThreadWorkspaces extends Context.Service<ThreadWorkspaces, {
     const provision = Effect.fn("ThreadWorkspaces.provision")(function* (key: ThreadKey) {
       const { project, thread } = yield* worktreeContext(key);
       yield* requireThreadMachineAvailable(thread);
-      if (thread.parentThreadId) return yield* new ClientError({ code: "THREAD_WORKTREE_NOT_ENABLED" });
+      if (!hasOwnMachine(thread)) {
+        return yield* new ClientError({ code: "THREAD_WORKTREE_NOT_ENABLED" });
+      }
       const ready = readyThreadWorktree(thread);
       if (ready) {
         if (thread.sandboxId) {
@@ -180,8 +183,8 @@ export class ThreadWorkspaces extends Context.Service<ThreadWorkspaces, {
 
     const machineContext = Effect.fnUntraced(function* (key: ThreadKey) {
       const context = yield* worktreeContext(key);
-      const { parentThreadId } = context.thread;
-      return parentThreadId ? yield* worktreeContext({ ...key, threadId: parentThreadId }) : context;
+      const ownerId = machineOwnerId(context.thread);
+      return ownerId ? yield* worktreeContext({ ...key, threadId: ownerId }) : context;
     });
 
     const resolve = Effect.fn("ThreadWorkspaces.resolve")(function* (key: ThreadKey) {
@@ -201,7 +204,7 @@ export class ThreadWorkspaces extends Context.Service<ThreadWorkspaces, {
 
     const cleanup = Effect.fn("ThreadWorkspaces.cleanup")(function* (key: ThreadKey) {
       const { project, thread } = yield* worktreeContext(key);
-      if (thread.parentThreadId) return { removed: false, branchPreserved: true };
+      if (!hasOwnMachine(thread)) return { removed: false, branchPreserved: true };
       const target = thread.sandboxId ? { sandboxId: thread.sandboxId } : undefined;
       const claim = { threadId: key.threadId, sandboxId: thread.sandboxId, attemptId: crypto.randomUUID() };
       if (!(yield* runMutation(internal.threads.claimThreadMachineDeletionInternal, { ...claim, worktreeStatus: thread.worktreeStatus }))) {

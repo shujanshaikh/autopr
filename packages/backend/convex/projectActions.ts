@@ -72,6 +72,10 @@ export const removeThreadWithWorktree = action({
   returns: v.object({ projectId: v.string(), threadId: v.string(), branchPreserved: v.boolean() }),
   handler: (ctx, args): Promise<{ projectId: string; threadId: string; branchPreserved: boolean }> => runNodeAction(ctx, Effect.gen(function* () {
     const authorId = yield* currentUserId;
+    const subagents = yield* runQuery(internal.subagents.machineDescendantsInternal, { authorId, threadId: args.threadId });
+    for (const threadId of subagents) {
+      yield* ThreadWorkspaces.use((workspaces) => workspaces.cleanup({ authorId, projectId: args.projectId, threadId }));
+    }
     const cleanup = yield* ThreadWorkspaces.use((workspaces) => workspaces.cleanup({ authorId, ...args }));
     yield* runMutation(internal.threads.removeInternal, { authorId, threadId: args.threadId });
     return { projectId: args.projectId, threadId: args.threadId, branchPreserved: cleanup.branchPreserved };

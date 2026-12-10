@@ -11,6 +11,7 @@ import {
   markRunFinishedFromAgentInternal,
   markRunStarted,
   recordAgentRunIssue,
+  type RunFinishedFromAgent,
 } from "./threads";
 
 const created = handlerOf(markPullRequestCreated);
@@ -80,7 +81,7 @@ describe("autopilot", () => {
     expect(await observed(owner, { threadId: "thread-1", feedbackCursor: cursorOf(thread), headSha: "a1", readiness: ciFailed, candidates: [ciWake] }))
       .toEqual({ action: "queue" });
     expect(thread().autopilot).toMatchObject({ readiness: ciFailed });
-    expect(await finished(owner, { ...grant, runId: "run-user", outcome: "succeeded" }))
+    expect(((await finished(owner, { ...grant, runId: "run-user", outcome: "succeeded" })) as RunFinishedFromAgent).autopilot)
       .toMatchObject({ threadId: "thread-1", authorId: "owner", pullRequestKey: "acme/app#7", runId: "run-user", automatic: false });
     expect(thread().gitLease).toBeUndefined();
     expect(await observed(owner, { threadId: "thread-1", feedbackCursor: cursorOf(thread), headSha: "a1", readiness: ciFailed, candidates: [ciWake] }))
@@ -122,7 +123,7 @@ describe("autopilot", () => {
     await turn(owner, { ...autoTurn, automatic: { wakeKey: ciWake.key, feedbackCursor: "2030-01-01T00:00:00Z" } });
     expect(thread().autopilot).toMatchObject({ automaticAssistantMessageId: "assistant-auto", feedbackCursor: "2030-01-01T00:00:00Z" });
     await started(owner, { threadId: "thread-1", runId: "run-auto", assistantMessageId: "assistant-auto" });
-    expect(await finished(owner, { ...autoGrant, runId: "run-auto", outcome: "succeeded" })).toMatchObject({ automatic: true });
+    expect(((await finished(owner, { ...autoGrant, runId: "run-auto", outcome: "succeeded" })) as RunFinishedFromAgent).autopilot).toMatchObject({ automatic: true });
     expect(thread()).toMatchObject({ gitLease: { operationId: "autopilot-run-auto" } });
     await expect(turn(owner, userTurn("user-1"))).rejects.toThrow();
     expect(await beginGit(owner, { threadId: "thread-1", projectId: "project-1", operationId: "autopilot-run-auto", action: "commit_push" }))
@@ -143,7 +144,7 @@ describe("autopilot", () => {
     await observed(owner, { threadId: "thread-1", feedbackCursor: cursorOf(thread), headSha: "a1", readiness: ciFailed, candidates: [ciWake] });
     await turn(owner, { ...autoTurn, automatic: { wakeKey: ciWake.key } });
     thread().gitLease = { operationId: "manual", action: "commit", startedAt: Date.now() };
-    expect(await finished(owner, { ...autoGrant, runId: "run-auto", outcome: "succeeded" })).toBeNull();
+    expect(((await finished(owner, { ...autoGrant, runId: "run-auto", outcome: "succeeded" })) as RunFinishedFromAgent).autopilot).toBeNull();
     expect(thread().gitLease).toMatchObject({ operationId: "manual" });
   });
 
@@ -152,7 +153,7 @@ describe("autopilot", () => {
     await created(owner, { threadId: "thread-1", branch: "feature", url: "u", number: 7 });
     await observed(owner, { threadId: "thread-1", feedbackCursor: cursorOf(thread), headSha: "a1", readiness: ciFailed, candidates: [ciWake] });
     await turn(owner, { ...autoTurn, automatic: { wakeKey: ciWake.key } });
-    expect(await finished(owner, { ...autoGrant, runId: "run-auto", outcome: "cancelled" })).toBeNull();
+    expect(((await finished(owner, { ...autoGrant, runId: "run-auto", outcome: "cancelled" })) as RunFinishedFromAgent).autopilot).toBeNull();
     expect(thread().gitLease).toBeUndefined();
   });
 
@@ -202,7 +203,7 @@ describe("autopilot", () => {
     await created(owner, { threadId: "thread-1", branch: "feature", url: "u", number: 7 });
     await observed(owner, { threadId: "thread-1", feedbackCursor: cursorOf(thread), headSha: "a1", readiness: ciFailed, candidates: [ciWake] });
     await turn(owner, { ...autoTurn, automatic: { wakeKey: ciWake.key } });
-    expect(await finished(owner, { ...autoGrant, runId: "run-auto", outcome: "succeeded" })).toMatchObject({ automatic: true });
+    expect(((await finished(owner, { ...autoGrant, runId: "run-auto", outcome: "succeeded" })) as RunFinishedFromAgent).autopilot).toMatchObject({ automatic: true });
     await started(owner, { threadId: "thread-1", runId: "run-auto", assistantMessageId: "assistant-auto" });
     expect(thread().run).toBeUndefined();
     await observed(owner, { threadId: "thread-1", feedbackCursor: cursorOf(thread), headSha: "a1", readiness: ciFailed, candidates: [{ kind: "ci", key: "ci:a2" }] });

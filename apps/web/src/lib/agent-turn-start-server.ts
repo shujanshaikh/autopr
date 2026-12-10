@@ -5,6 +5,7 @@ import { api } from "@autopr/backend/convex/_generated/api";
 import type { Doc } from "@autopr/backend/convex/_generated/dataModel";
 import { catalogModel, PROVIDER_LABELS, selectAgentReasoningEffort } from "@autopr/backend/convex/lib/agentModels";
 import type { AgentProvider } from "@autopr/backend/convex/lib/projectSettings";
+import { machineOwnerId } from "@autopr/backend/convex/lib/subagent";
 import { r2KeyOf, stripAutoprMetadata } from "@autopr/shared/prompt-file-part";
 import { idempotencyKeys, tasks } from "@trigger.dev/sdk";
 import type { UIMessage } from "ai";
@@ -42,7 +43,14 @@ export interface AgentTurnInput extends AgentChatClientInput {
 }
 
 const TurnConflictData = Schema.Struct({
-  code: Schema.Literals(["AGENT_RUN_ACTIVE", "GIT_OPERATION_ACTIVE", "AUTOPILOT_WAKE_STALE", "PILOT_WAKE_STALE", "THREAD_MACHINE_DELETING"]),
+  code: Schema.Literals([
+    "AGENT_RUN_ACTIVE",
+    "GIT_OPERATION_ACTIVE",
+    "AUTOPILOT_WAKE_STALE",
+    "PILOT_WAKE_STALE",
+    "SUBAGENT_WAKE_STALE",
+    "THREAD_MACHINE_DELETING",
+  ]),
 });
 
 const turnConflictMessages = {
@@ -50,6 +58,7 @@ const turnConflictMessages = {
   GIT_OPERATION_ACTIVE: "A Git operation is running for this thread. Try again when it finishes.",
   AUTOPILOT_WAKE_STALE: "Autopilot no longer wants this turn.",
   PILOT_WAKE_STALE: "The Pilot no longer takes crew reports.",
+  SUBAGENT_WAKE_STALE: "This thread has taken as many subagent reports as it can without a message from the user.",
   THREAD_MACHINE_DELETING: "This thread's machine is being deleted.",
 };
 
@@ -151,10 +160,11 @@ export const startThreadAgentTurn = Effect.fn("startThreadAgentTurn")(function* 
   const model = yield* turnModel(provider, requestedModel.provider === provider ? requestedModel : {});
 
   const parentThreadId = thread.parentThreadId;
+  const machineThreadId = machineOwnerId(thread);
   const requestedAssistantMessageId = nanoid();
   const [machine, pullRequestCi] = yield* Effect.gen(function* () {
-    const machineThread = parentThreadId
-      ? (yield* loadThread({ projectId, threadId: parentThreadId })).thread
+    const machineThread = machineThreadId
+      ? (yield* loadThread({ projectId, threadId: machineThreadId })).thread
       : thread;
     return yield* Effect.all([
       prepareThreadMachine(project, machineThread),
@@ -191,12 +201,14 @@ export const startThreadAgentTurn = Effect.fn("startThreadAgentTurn")(function* 
           pullRequestCi,
           pilot,
           ...machine,
-          thread: parentThreadId ? thread : machine.thread,
+          thread: machineThreadId ? reserved ?? thread : machine.thread,
+          sideThread: Boolean(parentThreadId),
         }),
         userMessageId: userMessage.id,
         assistantMessageId,
         persistenceToken: persistenceGrant.token,
         userId: auth.user.id,
+        ...(auth.organizationId ? { organizationId: auth.organizationId } : {}),
         startedAt,
         model,
         repository: project.repoFullName,

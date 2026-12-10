@@ -1,4 +1,3 @@
-import type { LoopUsage } from "@autopr/agent";
 import type { AgentRunMetric } from "@autopr/backend/convex/lib/modelScorecard";
 import type { UIMessage } from "ai";
 
@@ -12,7 +11,6 @@ export interface TurnTotals {
   readonly durationMs: number;
   readonly inputTokens: number;
   readonly outputTokens: number;
-  readonly helpers: { readonly usage: LoopUsage; readonly durationMs: number };
 }
 
 export function turnRunMetrics(options: AgentTaskOptions, parts: readonly Part[], totals: TurnTotals): AgentRunMetric[] {
@@ -22,7 +20,6 @@ export function turnRunMetrics(options: AgentTaskOptions, parts: readonly Part[]
     modelId: options.model.modelId,
     ...(options.model.reasoningEffort ? { reasoningEffort: options.model.reasoningEffort } : {}),
   };
-  const helpers = totals.helpers.usage;
   return [
     {
       role: "builder",
@@ -38,18 +35,5 @@ export function turnRunMetrics(options: AgentTaskOptions, parts: readonly Part[]
         ? { ciFix: { pullRequestNumber: ci.number, headSha: ci.headSha, startedAt: options.startedAt } }
         : {}),
     },
-    ...(helpers.modelCalls > 0
-      ? [{
-          role: "subAgent" as const,
-          ...model,
-          durationMs: totals.helpers.durationMs,
-          modelCalls: helpers.modelCalls,
-          inputTokens: helpers.inputTokens,
-          outputTokens: helpers.outputTokens,
-          fileReads: 0,
-          fileEdits: 0,
-          toolErrors: 0,
-        }]
-      : []),
   ];
 }

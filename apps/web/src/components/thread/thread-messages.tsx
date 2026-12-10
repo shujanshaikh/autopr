@@ -1,6 +1,7 @@
 import type { GitChangedFile } from "@autopr/backend/convex/lib/gitStatus";
 import { isAutopilotWakeMetadata } from "@autopr/backend/convex/lib/autopilot";
 import { pilotMessageOf } from "@autopr/shared/pilot";
+import { subagentLabel, subagentMessageOf } from "@autopr/shared/subagent";
 import { CrewReportCard } from "#/components/pilot/crew-report-card";
 import {
   Collapsible,
@@ -67,7 +68,7 @@ import type { ToolPart } from "#/lib/tool-parts";
 import { useUserPreferences } from "#/lib/user-preferences";
 import { toolKind } from "@autopr/shared/tool-parts";
 import { ThreadChangedFiles } from "./thread-changed-files";
-import { subAgentLinkFromPart, type ThreadSubAgentLink } from "./thread-sub-agent-activity";
+import { SubagentReportCard, subagentRefOf } from "./thread-subagents";
 import {
   changedFilesForMessage,
   mergeChangedFilesWithWorkspace,
@@ -229,14 +230,14 @@ function ExploreToolGroup({
   tools,
   summaryParts,
   anyStreaming,
-  onOpenSubAgent,
+  onOpenSubagent,
 }: {
   defaultOpen?: boolean;
   messageId: string;
   tools: { part: ToolPart; stableKey: string }[];
   summaryParts: string[];
   anyStreaming: boolean;
-  onOpenSubAgent?: (subAgent: ThreadSubAgentLink) => void;
+  onOpenSubagent?: ((ref: string) => void) | undefined;
 }) {
   const [isOpen, setIsOpen] = useState(defaultOpen);
 
@@ -259,15 +260,16 @@ function ExploreToolGroup({
         <div className="ml-4 border-l border-border/20 pl-2.5">
           {tools.map((t) => {
             const slug = getToolName(t.part);
+            const subagentRef = onOpenSubagent && t.part.state === "output-available"
+              ? subagentRefOf(slug, t.part.input, t.part.output)
+              : undefined;
             return (
               <ExploreToolRow
                 key={`${messageId}-explore-row-${t.stableKey}`}
                 slug={slug}
                 input={t.part.input}
                 state={getToolState(t.part)}
-                onOpen={slug === "sub-agent" && onOpenSubAgent && t.part.state !== "input-streaming"
-                  ? () => onOpenSubAgent(subAgentLinkFromPart(t.part, messageId))
-                  : undefined}
+                onOpen={subagentRef && onOpenSubagent ? () => onOpenSubagent(subagentRef) : undefined}
               />
             );
           })}
@@ -397,7 +399,7 @@ export function ThreadMessages({
   workspaceChangedFiles,
   workspaceDiffLoadingFile,
   onSelectChangedFile,
-  onOpenSubAgent,
+  onOpenSubagent,
   runDetailsOpen,
   emptyState,
 }: {
@@ -413,7 +415,7 @@ export function ThreadMessages({
   workspaceChangedFiles: GitChangedFile[];
   workspaceDiffLoadingFile?: string;
   onSelectChangedFile?: (file: ThreadChangedFileSummary) => void;
-  onOpenSubAgent?: (subAgent: ThreadSubAgentLink) => void;
+  onOpenSubagent?: ((ref: string) => void) | undefined;
   runDetailsOpen?: boolean;
   emptyState?: ReactNode;
 }) {
@@ -515,6 +517,8 @@ export function ThreadMessages({
       const isUser = message.role === "user";
       const pilotMessage = isUser ? pilotMessageOf(message.metadata) : undefined;
       const crewReport = pilotMessage?.kind === "crew_report" && pilotMessage.reports.length > 0 ? pilotMessage.reports : undefined;
+      const subagentMessage = isUser ? subagentMessageOf(message.metadata) : undefined;
+      const subagentReport = subagentMessage?.kind === "report" && subagentMessage.reports.length > 0 ? subagentMessage.reports : undefined;
       const messageChangedFiles = !isUser && message.id !== activeAssistantMessageId
         ? changedFilesForMessage(diffEntries, message.id)
         : [];
@@ -572,7 +576,7 @@ export function ThreadMessages({
               summaryParts={summaryParts}
               anyStreaming={anyStreaming}
               defaultOpen={location === "run-details"}
-              onOpenSubAgent={onOpenSubAgent}
+              onOpenSubagent={onOpenSubagent}
             />
           );
         }
@@ -730,6 +734,11 @@ export function ThreadMessages({
                     {pilotMessage.kind === "crew_report" ? "Sent automatically by the crew" : `From Pilot ${pilotMessage.name}`.trim()}
                   </p>
                 ) : null}
+                {subagentMessage?.kind === "from_parent" ? (
+                  <p className="text-[11px] text-muted-foreground">
+                    From the parent thread to {subagentLabel(subagentMessage.path)}
+                  </p>
+                ) : null}
                 {imageFileItems.length > 0 ? (
                   <div className="flex max-w-full flex-row-reverse flex-wrap gap-2">
                     {imageFileItems.map((item) => {
@@ -748,7 +757,14 @@ export function ThreadMessages({
                     })}
                   </div>
                 ) : null}
-                {crewReport ? (
+                {subagentReport ? (
+                  <SubagentReportCard
+                    reports={subagentReport}
+                    onOpen={onOpenSubagent ? (report) => onOpenSubagent(report.path) : undefined}
+                  >
+                    {mainDisplayGrouped.map((item) => renderGroupedItem(item, "main"))}
+                  </SubagentReportCard>
+                ) : crewReport ? (
                   <CrewReportCard reports={crewReport}>
                     {mainDisplayGrouped.map((item) => renderGroupedItem(item, "main"))}
                   </CrewReportCard>

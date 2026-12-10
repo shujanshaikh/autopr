@@ -38,7 +38,6 @@ import { Route as ApiGithubRepositoriesOwnerRepoBranchesRouteImport } from './ro
 import { Route as ApiProjectProjectIdThreadThreadIdAgentRouteImport } from './routes/api/project/$projectId/thread/$threadId/agent'
 import { Route as ApiProjectProjectIdThreadThreadIdAgentRunIdRouteImport } from './routes/api/project/$projectId/thread/$threadId/agent/$runId'
 import { Route as ApiProjectProjectIdThreadThreadIdAgentRunIdStreamRouteImport } from './routes/api/project/$projectId/thread/$threadId/agent/$runId/stream'
-import { Route as ApiProjectProjectIdThreadThreadIdAgentRunIdSubAgentsToolCallIdRouteImport } from './routes/api/project/$projectId/thread/$threadId/agent/$runId/sub-agents/$toolCallId'
 
 const IndexRoute = IndexRouteImport.update({
   id: '/',
@@ -193,14 +192,6 @@ const ApiProjectProjectIdThreadThreadIdAgentRunIdStreamRoute =
     path: '/stream',
     getParentRoute: () => ApiProjectProjectIdThreadThreadIdAgentRunIdRoute,
   } as any)
-const ApiProjectProjectIdThreadThreadIdAgentRunIdSubAgentsToolCallIdRoute =
-  ApiProjectProjectIdThreadThreadIdAgentRunIdSubAgentsToolCallIdRouteImport.update(
-    {
-      id: '/sub-agents/$toolCallId',
-      path: '/sub-agents/$toolCallId',
-      getParentRoute: () => ApiProjectProjectIdThreadThreadIdAgentRunIdRoute,
-    } as any,
-  )
 
 export interface FileRoutesByFullPath {
   '/': typeof IndexRoute
@@ -232,7 +223,6 @@ export interface FileRoutesByFullPath {
   '/api/project/$projectId/thread/$threadId/agent': typeof ApiProjectProjectIdThreadThreadIdAgentRouteWithChildren
   '/api/project/$projectId/thread/$threadId/agent/$runId': typeof ApiProjectProjectIdThreadThreadIdAgentRunIdRouteWithChildren
   '/api/project/$projectId/thread/$threadId/agent/$runId/stream': typeof ApiProjectProjectIdThreadThreadIdAgentRunIdStreamRoute
-  '/api/project/$projectId/thread/$threadId/agent/$runId/sub-agents/$toolCallId': typeof ApiProjectProjectIdThreadThreadIdAgentRunIdSubAgentsToolCallIdRoute
 }
 export interface FileRoutesByTo {
   '/': typeof IndexRoute
@@ -263,7 +253,6 @@ export interface FileRoutesByTo {
   '/api/project/$projectId/thread/$threadId/agent': typeof ApiProjectProjectIdThreadThreadIdAgentRouteWithChildren
   '/api/project/$projectId/thread/$threadId/agent/$runId': typeof ApiProjectProjectIdThreadThreadIdAgentRunIdRouteWithChildren
   '/api/project/$projectId/thread/$threadId/agent/$runId/stream': typeof ApiProjectProjectIdThreadThreadIdAgentRunIdStreamRoute
-  '/api/project/$projectId/thread/$threadId/agent/$runId/sub-agents/$toolCallId': typeof ApiProjectProjectIdThreadThreadIdAgentRunIdSubAgentsToolCallIdRoute
 }
 export interface FileRoutesById {
   __root__: typeof rootRouteImport
@@ -296,7 +285,6 @@ export interface FileRoutesById {
   '/api/project/$projectId/thread/$threadId/agent': typeof ApiProjectProjectIdThreadThreadIdAgentRouteWithChildren
   '/api/project/$projectId/thread/$threadId/agent/$runId': typeof ApiProjectProjectIdThreadThreadIdAgentRunIdRouteWithChildren
   '/api/project/$projectId/thread/$threadId/agent/$runId/stream': typeof ApiProjectProjectIdThreadThreadIdAgentRunIdStreamRoute
-  '/api/project/$projectId/thread/$threadId/agent/$runId/sub-agents/$toolCallId': typeof ApiProjectProjectIdThreadThreadIdAgentRunIdSubAgentsToolCallIdRoute
 }
 export interface FileRouteTypes {
   fileRoutesByFullPath: FileRoutesByFullPath
@@ -330,7 +318,6 @@ export interface FileRouteTypes {
     | '/api/project/$projectId/thread/$threadId/agent'
     | '/api/project/$projectId/thread/$threadId/agent/$runId'
     | '/api/project/$projectId/thread/$threadId/agent/$runId/stream'
-    | '/api/project/$projectId/thread/$threadId/agent/$runId/sub-agents/$toolCallId'
   fileRoutesByTo: FileRoutesByTo
   to:
     | '/'
@@ -361,7 +348,6 @@ export interface FileRouteTypes {
     | '/api/project/$projectId/thread/$threadId/agent'
     | '/api/project/$projectId/thread/$threadId/agent/$runId'
     | '/api/project/$projectId/thread/$threadId/agent/$runId/stream'
-    | '/api/project/$projectId/thread/$threadId/agent/$runId/sub-agents/$toolCallId'
   id:
     | '__root__'
     | '/'
@@ -393,7 +379,6 @@ export interface FileRouteTypes {
     | '/api/project/$projectId/thread/$threadId/agent'
     | '/api/project/$projectId/thread/$threadId/agent/$runId'
     | '/api/project/$projectId/thread/$threadId/agent/$runId/stream'
-    | '/api/project/$projectId/thread/$threadId/agent/$runId/sub-agents/$toolCallId'
   fileRoutesById: FileRoutesById
 }
 export interface RootRouteChildren {
@@ -624,13 +609,6 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof ApiProjectProjectIdThreadThreadIdAgentRunIdStreamRouteImport
       parentRoute: typeof ApiProjectProjectIdThreadThreadIdAgentRunIdRoute
     }
-    '/api/project/$projectId/thread/$threadId/agent/$runId/sub-agents/$toolCallId': {
-      id: '/api/project/$projectId/thread/$threadId/agent/$runId/sub-agents/$toolCallId'
-      path: '/sub-agents/$toolCallId'
-      fullPath: '/api/project/$projectId/thread/$threadId/agent/$runId/sub-agents/$toolCallId'
-      preLoaderRoute: typeof ApiProjectProjectIdThreadThreadIdAgentRunIdSubAgentsToolCallIdRouteImport
-      parentRoute: typeof ApiProjectProjectIdThreadThreadIdAgentRunIdRoute
-    }
   }
 }
 
@@ -690,15 +668,12 @@ const ApiGithubRepositoriesRouteWithChildren =
 
 interface ApiProjectProjectIdThreadThreadIdAgentRunIdRouteChildren {
   ApiProjectProjectIdThreadThreadIdAgentRunIdStreamRoute: typeof ApiProjectProjectIdThreadThreadIdAgentRunIdStreamRoute
-  ApiProjectProjectIdThreadThreadIdAgentRunIdSubAgentsToolCallIdRoute: typeof ApiProjectProjectIdThreadThreadIdAgentRunIdSubAgentsToolCallIdRoute
 }
 
 const ApiProjectProjectIdThreadThreadIdAgentRunIdRouteChildren: ApiProjectProjectIdThreadThreadIdAgentRunIdRouteChildren =
   {
     ApiProjectProjectIdThreadThreadIdAgentRunIdStreamRoute:
       ApiProjectProjectIdThreadThreadIdAgentRunIdStreamRoute,
-    ApiProjectProjectIdThreadThreadIdAgentRunIdSubAgentsToolCallIdRoute:
-      ApiProjectProjectIdThreadThreadIdAgentRunIdSubAgentsToolCallIdRoute,
   }
 
 const ApiProjectProjectIdThreadThreadIdAgentRunIdRouteWithChildren =

@@ -185,6 +185,7 @@ function services(session: SandboxSession, rows: unknown[]) {
         convexCalls.push({ name, args });
         if (name === "drive:agentMount") return Effect.fail(new AgentConvexError({ message: "no Drive in this test" })) as never;
         if (name === "messages:patchAssistantFromAgent") return Effect.succeed({ status: "saved", pieces: [], flushed: 0 }) as never;
+        if (name === "threads:markRunFinishedFromAgent" || name === "threads:recordAgentRunIssueFromAgent") return Effect.succeed({ autopilot: null, wake: [] }) as never;
         return Effect.succeed(name === "messages:listThreadFromAgent" ? { threadId: "thread-1", title: "Widget", older: false, messages: rows } : null) as never;
       },
     })),
@@ -193,7 +194,6 @@ function services(session: SandboxSession, rows: unknown[]) {
       pipe: (stream) => Effect.promise(async () => {
         for await (const chunk of stream) sent.push(chunk);
       }),
-      pipeSubAgent: () => Effect.void,
     })),
     Layer.mock(Sandboxes)({ session: () => Effect.succeed(session) }),
     fakeWorkOSLayer,
@@ -272,7 +272,7 @@ describe("a turn against each provider's API", () => {
     expect(JSON.stringify(seen[3]!.body.messages).startsWith(JSON.stringify(seen[2]!.body.messages).slice(0, -1))).toBe(true);
     expect(JSON.stringify(first.system)).toContain("You are Autopr, a coding agent");
     expect(JSON.stringify(first.messages)).toContain("Run `node --test` before you finish.");
-    expect((first.tools as Array<{ name: string }>).map((tool) => tool.name)).toEqual(expect.arrayContaining(["run", "read_file", "write_file", "edit_file", "thread_read", "sub-agent"]));
+    expect((first.tools as Array<{ name: string }>).map((tool) => tool.name)).toEqual(expect.arrayContaining(["run", "read_file", "write_file", "edit_file", "thread_read", "subagent_draft"]));
     expect(JSON.stringify(seen[3]!.body.messages)).toContain("pass 1");
     expect(JSON.stringify(seen[3]!.body.messages)).toContain("M src/sum.js");
 

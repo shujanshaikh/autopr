@@ -60,7 +60,7 @@ export default defineConfig({
         },
       },
       {
-        files: ["packages/shared/src/run-stream.ts", "apps/web/src/lib/chat-runtime.ts", "apps/web/src/lib/sub-agent-stream-reader.ts"],
+        files: ["packages/shared/src/run-stream.ts", "apps/web/src/lib/chat-runtime.ts"],
         rules: {
           "no-restricted-imports": [
             "error",
