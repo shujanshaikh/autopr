@@ -21,6 +21,7 @@ import type * as lib_agentMetrics from "../lib/agentMetrics.js";
 import type * as lib_agentModels from "../lib/agentModels.js";
 import type * as lib_agentPersistence from "../lib/agentPersistence.js";
 import type * as lib_agentRun from "../lib/agentRun.js";
+import type * as lib_assistantPieces from "../lib/assistantPieces.js";
 import type * as lib_auth from "../lib/auth.js";
 import type * as lib_autopilot from "../lib/autopilot.js";
 import type * as lib_boatAccount from "../lib/boatAccount.js";
@@ -87,6 +88,7 @@ declare const fullApi: ApiFromModules<{
   "lib/agentModels": typeof lib_agentModels;
   "lib/agentPersistence": typeof lib_agentPersistence;
   "lib/agentRun": typeof lib_agentRun;
+  "lib/assistantPieces": typeof lib_assistantPieces;
   "lib/auth": typeof lib_auth;
   "lib/autopilot": typeof lib_autopilot;
   "lib/boatAccount": typeof lib_boatAccount;

@@ -1,10 +1,11 @@
 import { api } from "@autopr/backend/convex/_generated/api";
 import {
-  assistantBlobKey,
-  assistantBlobRequest,
-  missingAssistantBlobs,
-  type AssistantBlobRequest,
-} from "@autopr/shared/assistant-blob";
+  assembleAssistantParts,
+  assistantPieces,
+  missingAssistantPieces,
+  pieceCacheKey,
+  type AssistantPieceRequest,
+} from "@autopr/shared/assistant-pieces";
 import { r2KeyOf } from "@autopr/shared/prompt-file-part";
 import { type ConvexReactClient, useAction, useConvex, useQuery } from "convex/react";
 import { useEffect, useMemo, useReducer, useRef, useState, useSyncExternalStore } from "react";
@@ -18,12 +19,12 @@ type MessageLoadState = {
   error: Error | null;
 };
 
+type HydratedParts = Array<AssistantPieceRequest & { parts: StoredMessageRow["parts"]; unavailable?: boolean }>;
+
 type MessageLoadAction =
   | { type: "clearError" }
-  | { type: "loaded"; parts: Array<AssistantBlobRequest & { parts: StoredMessageRow["parts"] }> }
+  | { type: "loaded"; parts: HydratedParts }
   | { type: "failed"; error: Error };
-
-type HydratedParts = Array<AssistantBlobRequest & { parts: StoredMessageRow["parts"]; unavailable?: boolean }>;
 
 const EMPTY_STORED_MESSAGES: StoredMessageRow[] = [];
 const INITIAL_MESSAGE_LOAD_STATE: MessageLoadState = { partsByKey: {}, error: null };
@@ -64,17 +65,18 @@ export function useStreamingReply(threadId: string, messageId: string | undefine
 
 const hasUploadedFiles = (parts: StoredMessageRow["parts"]) => parts.some((part) => r2KeyOf(part) !== null);
 
+const pieceKeysOf = (row: StoredMessageRow) =>
+  assistantPieces(row).map((piece) => pieceCacheKey({ messageId: row.messageId, piece }));
+
 function rememberParts(parts: HydratedParts) {
   for (const result of parts) {
-    if (!result.unavailable && !hasUploadedFiles(result.parts)) cachedParts[assistantBlobKey(result)] = result.parts;
+    if (!result.unavailable && !hasUploadedFiles(result.parts)) cachedParts[pieceCacheKey(result)] = result.parts;
   }
 }
 
 function rememberMessages(threadId: string, messages: StoredMessageRow[]) {
-  const cacheable = messages.length > 0 && messages.every((message) => {
-    const blob = assistantBlobRequest(message);
-    return !hasUploadedFiles(message.parts) && (!blob || cachedParts[assistantBlobKey(blob)] !== undefined);
-  });
+  const cacheable = messages.length > 0 && messages.every((message) =>
+    !hasUploadedFiles(message.parts) && pieceKeysOf(message).every((key) => cachedParts[key] !== undefined));
   if (!cacheable) {
     cachedMessages.delete(threadId);
     return;
@@ -85,10 +87,7 @@ function rememberMessages(threadId: string, messages: StoredMessageRow[]) {
     const oldest = cachedMessages.keys().next().value;
     if (oldest !== undefined) cachedMessages.delete(oldest);
   }
-  const kept = new Set([...cachedMessages.values()].flatMap((rows) => rows.flatMap((row) => {
-    const blob = assistantBlobRequest(row);
-    return blob ? [assistantBlobKey(blob)] : [];
-  })));
+  const kept = new Set([...cachedMessages.values()].flatMap((rows) => rows.flatMap(pieceKeysOf)));
   for (const key of Object.keys(cachedParts)) {
     if (!kept.has(key)) delete cachedParts[key];
   }
@@ -98,11 +97,13 @@ const hydratedRows = (rows: StoredMessageRow[], streamingReplyId?: string) =>
   streamingReplyId === undefined ? rows : rows.filter((row) => row.messageId !== streamingReplyId);
 
 function withStoredParts(rows: StoredMessageRow[], partsByKey: PartsCache, streamingReplyId?: string) {
-  if (missingAssistantBlobs(hydratedRows(rows, streamingReplyId), partsByKey).length > 0) return undefined;
-  return rows.map((row) => {
-    const blob = assistantBlobRequest(row);
-    return blob ? { ...row, parts: partsByKey[assistantBlobKey(blob)] ?? row.parts } : row;
-  });
+  const assembled: StoredMessageRow[] = [];
+  for (const row of rows) {
+    const parts = assembleAssistantParts(row, partsByKey);
+    if (parts === undefined && row.messageId !== streamingReplyId) return undefined;
+    assembled.push(parts === row.parts ? row : { ...row, parts: parts ?? [] });
+  }
+  return assembled;
 }
 
 export function prefetchThread(convex: ConvexReactClient, threadId: string) {
@@ -118,8 +119,8 @@ export function prefetchThread(convex: ConvexReactClient, threadId: string) {
   ])
     .then(async ([earlier, latest]) => {
       const rows = [...earlier, ...latest];
-      const blobs = missingAssistantBlobs(rows, cachedParts);
-      if (blobs.length > 0) rememberParts(await convex.action(api.messages.hydrateAssistantParts, { threadId, blobs }));
+      const pieces = missingAssistantPieces(rows, cachedParts);
+      if (pieces.length > 0) rememberParts(await convex.action(api.messages.hydrateAssistantParts, { threadId, pieces }));
       const complete = withStoredParts(rows, cachedParts);
       if (complete) rememberMessages(threadId, complete);
     })
@@ -151,17 +152,17 @@ export function useWarmRecentThreads(threads: ReadonlyArray<{ threadId: string; 
 
 async function loadAssistantParts(
   threadId: string,
-  blobs: AssistantBlobRequest[],
-  hydrate: (args: { threadId: string; blobs: AssistantBlobRequest[] }) => Promise<HydratedParts>,
+  pieces: AssistantPieceRequest[],
+  hydrate: (args: { threadId: string; pieces: AssistantPieceRequest[] }) => Promise<HydratedParts>,
 ) {
   await prefetches.get(threadId);
-  const missing = blobs.filter((blob) => cachedParts[assistantBlobKey(blob)] === undefined);
+  const missing = pieces.filter((piece) => cachedParts[pieceCacheKey(piece)] === undefined);
   const missingSet = new Set(missing);
-  const hydrated = missing.length > 0 ? await hydrate({ threadId, blobs: missing }) : [];
+  const hydrated = missing.length > 0 ? await hydrate({ threadId, pieces: missing }) : [];
   rememberParts(hydrated);
-  const cached = blobs.flatMap((blob) => {
-    const parts = cachedParts[assistantBlobKey(blob)];
-    return parts && !missingSet.has(blob) ? [{ ...blob, parts }] : [];
+  const cached = pieces.flatMap((piece) => {
+    const parts = cachedParts[pieceCacheKey(piece)];
+    return parts && !missingSet.has(piece) ? [{ ...piece, parts }] : [];
   });
   return [...cached, ...hydrated];
 }
@@ -173,7 +174,7 @@ function messageLoadReducer(state: MessageLoadState, action: MessageLoadAction):
       return { ...state, error: null };
     case "loaded": {
       const partsByKey = { ...state.partsByKey };
-      for (const result of action.parts) partsByKey[assistantBlobKey(result)] = result.parts;
+      for (const result of action.parts) partsByKey[pieceCacheKey(result)] = result.parts;
       return { partsByKey, error: null };
     }
     case "failed":
@@ -198,24 +199,23 @@ export function useThreadMessages(threadId: string, enabled: boolean, showCached
   const partsByKey = useMemo(() => {
     const view: PartsCache = { ...loadedParts };
     for (const message of dbMessages ?? EMPTY_STORED_MESSAGES) {
-      const blob = assistantBlobRequest(message);
-      if (!blob) continue;
-      const key = assistantBlobKey(blob);
-      const parts = view[key] ?? cachedParts[key];
-      if (parts) view[key] = parts;
+      for (const key of pieceKeysOf(message)) {
+        const parts = view[key] ?? cachedParts[key];
+        if (parts) view[key] = parts;
+      }
     }
     return view;
   }, [dbMessages, loadedParts]);
   const [lastComplete, setLastComplete] = useState<{ threadId: string; messages: StoredMessageRow[] }>();
-  const missingBlobs = useMemo(
-    () => missingAssistantBlobs(hydratedRows(dbMessages ?? EMPTY_STORED_MESSAGES, streamingReplyId), partsByKey),
+  const missingPieces = useMemo(
+    () => missingAssistantPieces(hydratedRows(dbMessages ?? EMPTY_STORED_MESSAGES, streamingReplyId), partsByKey),
     [dbMessages, partsByKey, streamingReplyId],
   );
   const completeMessages = useMemo(() => {
-    if (dbMessages === undefined || missingBlobs.length > 0) return undefined;
+    if (dbMessages === undefined || missingPieces.length > 0) return undefined;
     if (dbMessages.length === 0) return EMPTY_STORED_MESSAGES;
     return withStoredParts(dbMessages, partsByKey, streamingReplyId);
-  }, [dbMessages, missingBlobs.length, partsByKey, streamingReplyId]);
+  }, [dbMessages, missingPieces.length, partsByKey, streamingReplyId]);
   if (completeMessages !== undefined && lastComplete?.messages !== completeMessages) {
     setLastComplete({ threadId, messages: completeMessages });
   }
@@ -230,10 +230,10 @@ export function useThreadMessages(threadId: string, enabled: boolean, showCached
 
   useEffect(() => {
     dispatch({ type: "clearError" });
-    if (!enabled || dbMessages === undefined || missingBlobs.length === 0) return;
+    if (!enabled || dbMessages === undefined || missingPieces.length === 0) return;
 
     let cancelled = false;
-    void loadAssistantParts(threadId, missingBlobs, hydrateAssistantParts)
+    void loadAssistantParts(threadId, missingPieces, hydrateAssistantParts)
       .then((parts) => {
         if (!cancelled) dispatch({ type: "loaded", parts });
       })
@@ -249,12 +249,12 @@ export function useThreadMessages(threadId: string, enabled: boolean, showCached
     return () => {
       cancelled = true;
     };
-  }, [dbMessages, enabled, hydrateAssistantParts, missingBlobs, threadId]);
+  }, [dbMessages, enabled, hydrateAssistantParts, missingPieces, threadId]);
 
   const lastRow = dbMessages?.at(-1);
   const lastReplyPersisted = dbMessages === undefined
     ? undefined
-    : lastRow?.role === "assistant" && (lastRow.parts.length > 0 || Boolean(lastRow.partsR2Key));
+    : lastRow?.role === "assistant" && (lastRow.parts.length > 0 || assistantPieces(lastRow).length > 0);
 
   return { dbMessages, initialMessages, lastReplyPersisted, messageLoadError: error };
 }

@@ -1,0 +1,83 @@
+import type { UIMessage } from "ai";
+import { describe, expect, it } from "vite-plus/test";
+
+import { ASSISTANT_PARTS_INLINE_MAX_BYTES, ASSISTANT_PIECE_MIN_BYTES, planAssistantSave } from "./lib/assistantPieces";
+import { fakeDb, handlerOf } from "./lib/fakeDb.test-helper";
+import { patchAssistantInternal } from "./messages";
+
+type Parts = UIMessage["parts"];
+
+const done = (bytes: number) => ({ type: "text", text: "x".repeat(bytes), state: "done" }) as Parts[number];
+const streaming = (bytes: number) => ({ type: "text", text: "y".repeat(bytes), state: "streaming" }) as Parts[number];
+const decode = (bytes: Uint8Array | undefined) => bytes && JSON.parse(new TextDecoder().decode(bytes)) as Parts;
+
+describe("planning an assistant save", () => {
+  it("keeps a small reply inline", () => {
+    const parts = [{ type: "step-start" }, done(100), streaming(100)] as Parts;
+    expect(planAssistantSave(parts, false)).toEqual({ flushed: 0, inline: parts });
+  });
+
+  it("moves the finished parts of a large reply into a piece and keeps the unfinished tail inline", () => {
+    const parts = [done(ASSISTANT_PARTS_INLINE_MAX_BYTES), { type: "step-start" }, streaming(100)] as Parts;
+    const plan = planAssistantSave(parts, false);
+
+    expect(plan.flushed).toBe(1);
+    expect(decode(plan.piece)).toEqual([parts[0]]);
+    expect(plan.inline).toEqual(parts.slice(1));
+    expect(plan.open).toBeUndefined();
+  });
+
+  it("adds a piece to a stored reply once its finished parts are big enough", () => {
+    expect(planAssistantSave([done(100), streaming(100)] as Parts, true).flushed).toBe(0);
+    expect(planAssistantSave([done(ASSISTANT_PIECE_MIN_BYTES), streaming(100)] as Parts, true).flushed).toBe(1);
+  });
+
+  it("stores an unfinished tail too big for the document as an open piece", () => {
+    const parts = [done(100), streaming(ASSISTANT_PARTS_INLINE_MAX_BYTES)] as Parts;
+    const plan = planAssistantSave(parts, true);
+
+    expect(plan.flushed).toBe(0);
+    expect(decode(plan.open)).toEqual(parts);
+    expect(plan.inline).toEqual([]);
+  });
+});
+
+describe("saving an assistant reply", () => {
+  const owner = { authorId: "author-1", projectId: "project-1" };
+  const key = (piece: string) => `assistant-message-parts/author-1/thread-1/assistant-1/${piece}.json`;
+  const save = { authorId: "author-1", threadId: "thread-1", assistantMessageId: "assistant-1" };
+
+  function seeded(assistant: Record<string, unknown>) {
+    const { db, rows } = fakeDb({
+      projects: [{ ...owner }],
+      threads: [{ ...owner, threadId: "thread-1" }],
+      messages: [{ ...owner, threadId: "thread-1", messageId: "assistant-1", role: "assistant", parts: [], ...assistant }],
+    });
+    return { ctx: { db }, message: () => rows("messages")[0]! };
+  }
+
+  it("appends a piece to the stored ones and drops the old open piece", async () => {
+    const { ctx, message } = seeded({ partsPieces: ["a"], partsOpenPiece: "open" });
+
+    const result = await handlerOf(patchAssistantInternal)(ctx, { ...save, base: ["a"], piece: "b", parts: [done(1)] });
+
+    expect(result).toEqual({ status: "saved", pieces: ["a", "b"], removedKeys: [key("open")] });
+    expect(message()).toMatchObject({ partsPieces: ["a", "b"], partsOpenPiece: undefined, parts: [done(1)] });
+  });
+
+  it("refuses a save built on pieces the reply no longer has", async () => {
+    const { ctx, message } = seeded({ partsPieces: ["a", "b"] });
+
+    expect(await handlerOf(patchAssistantInternal)(ctx, { ...save, base: ["a"], parts: [] })).toEqual({ status: "conflict" });
+    expect(message()).toMatchObject({ partsPieces: ["a", "b"] });
+  });
+
+  it("replaces every stored piece when the worker sends the whole reply", async () => {
+    const { ctx, message } = seeded({ partsPieces: ["a", "b"], partsOpenPiece: "open" });
+
+    const result = await handlerOf(patchAssistantInternal)(ctx, { ...save, base: [], piece: "c", parts: [] });
+
+    expect(result).toEqual({ status: "saved", pieces: ["c"], removedKeys: [key("a"), key("b"), key("open")] });
+    expect(message()).toMatchObject({ partsPieces: ["c"], partsOpenPiece: undefined });
+  });
+});

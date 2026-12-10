@@ -213,6 +213,7 @@ function turnServices(session: SandboxSession, rows: unknown[], overrides: Recor
   const services = runServices((name) => {
     if (name === "drive:agentMount") return Effect.fail(new AgentConvexError({ message: "no Drive in this test" }));
     if (name === "messages:listThreadFromAgent") return Effect.succeed({ threadId: "thread-1", title: "Widget", older: false, messages: rows });
+    if (name === "messages:patchAssistantFromAgent") return Effect.succeed({ status: "saved", pieces: [], flushed: 0 });
     return Effect.succeed(name in overrides ? overrides[name] : null);
   });
   const layer = Layer.mergeAll(services.layer, Layer.mock(Sandboxes)({ session: () => Effect.succeed(session) }), fakeWorkOSLayer);

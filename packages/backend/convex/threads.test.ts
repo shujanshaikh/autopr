@@ -367,7 +367,7 @@ describe("the history a running turn may read", () => {
 describe("progress saves during a turn", () => {
   const save = (ctx: Awaited<ReturnType<typeof context>>["ctx"], tokenHash: string) =>
     handlerOf(patchAssistantInternal)(ctx, {
-      authorId: "owner", threadId: "thread-1", assistantMessageId: "assistant-1", parts: [{ type: "text", text: "hi" }], agentPersistenceTokenHash: tokenHash,
+      authorId: "owner", threadId: "thread-1", assistantMessageId: "assistant-1", base: [], parts: [{ type: "text", text: "hi" }], agentPersistenceTokenHash: tokenHash,
     });
 
   it("leave the thread untouched while its run is live, so thread lists are not resent", async () => {

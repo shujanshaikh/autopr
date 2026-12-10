@@ -1,6 +1,7 @@
 import { Effect } from "effect";
 
 import type { Doc } from "../_generated/dataModel";
+import { assistantPieceObjectKeys } from "./assistantPieces";
 import { pilotDrive, deleteDriveData, projectDrive } from "./drive";
 import { dbRead, dbWrite } from "./functions";
 import { deleteR2Objects } from "./r2";
@@ -54,7 +55,7 @@ export const deleteProjectData = Effect.fnUntraced(function* (project: Doc<"proj
 
 const deleteOwnedRows = Effect.fnUntraced(function* (rows: OwnedRows) {
   yield* deleteR2Objects([
-    ...rows.messages.flatMap((message) => message.role === "assistant" && message.partsR2Key ? [message.partsR2Key] : []),
+    ...rows.messages.flatMap((message) => assistantPieceObjectKeys(message)),
     ...rows.recordings.flatMap((recording) => recording.r2Key ? [recording.r2Key] : []),
   ]);
   yield* deleteRows([...rows.messages, ...rows.subAgents, ...rows.recordings, ...rows.gitOperations]);
