@@ -19,6 +19,12 @@ describe("agentTool", () => {
     expect(yield* Effect.flip(echo.call({}))).toBeDefined();
   }));
 
+  it("refuses an input schema that Anthropic or OpenAI would reject with the whole tool list", () => {
+    const noop = () => Effect.succeed("");
+    expect(() => agentTool("bare", "A string input.", Schema.String, noop)).toThrow("must be a Schema.Struct");
+    expect(() => agentTool("count", "A number input.", Schema.Struct({ n: Schema.Number }), noop)).toThrow("use Schema.Finite");
+  });
+
   it("becomes a model tool whose failures reach the model as the tool's error", async () => {
     const aborted = new AbortController();
     const signals: Array<AbortSignal | undefined> = [];

@@ -12,7 +12,6 @@
 - `TerminalScreen` checks the `RNCWebViewModule` TurboModule before requiring `react-native-webview` and falls back to the system browser, because an older dev-client binary can lack the native module.
 - The composer renders one tree for its collapsed and expanded states, so React never unmounts the `TextInput` and dismisses the keyboard.
 - `MenuSheet` is an in-place overlay, not a `Modal`, because a `Modal` steals focus and dismisses the keyboard.
-- `ComposerToolbarScroller` has no `experimental_backgroundImage` edge fades, because React Native 0.85 smears them in dark mode.
 - `Shimmer` animates per-glyph opacity on the native driver, because React Native has no `background-clip: text`.
 - `ThreadScreen` keeps a locally started stream attached through `activeStreamRunIdRef`, bridging the gap between the POST and Convex catching up.
 - `useThreadGit` runs git workflows on the app runtime, not a component-scoped mutation, because the commit sheet dismisses as soon as the user submits.
