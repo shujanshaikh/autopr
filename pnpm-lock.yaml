@@ -285,9 +285,6 @@ importers:
       lucide-react:
         specifier: ^0.545.0
         version: 0.545.0(react@19.2.5)
-      material-file-icons:
-        specifier: 2.4.0
-        version: 2.4.0
       nanoid:
         specifier: ^5.1.9
         version: 5.1.9
@@ -352,6 +349,9 @@ importers:
       jsdom:
         specifier: ^28.1.0
         version: 28.1.0(@noble/hashes@1.8.0)
+      material-file-icons:
+        specifier: 2.4.0
+        version: 2.4.0
       react-grab:
         specifier: ^0.2.0
         version: 0.2.0(react@19.2.5)
