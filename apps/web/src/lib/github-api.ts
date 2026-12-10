@@ -15,13 +15,15 @@ export interface GithubOAuthRepository {
   updatedAt?: string;
 }
 
+export type GithubRepositoryChoice = Pick<GithubOAuthRepository, "id" | "name" | "fullName" | "owner" | "private" | "defaultBranch">;
+
 export interface GithubOAuthBranch {
   name: string;
   sha: string;
   protected: boolean;
 }
 
-export interface GithubOAuthPullRequest {
+export interface GithubPullRequestListItem {
   id: number;
   number: number;
   title: string;
@@ -29,13 +31,16 @@ export interface GithubOAuthPullRequest {
   htmlUrl: string;
   user: string;
   userAvatarUrl?: string;
-  createdAt: string;
   updatedAt: string;
   draft: boolean;
   headRef: string;
-  headSha?: string;
   baseRef: string;
   mergedAt?: string;
+}
+
+export interface GithubOAuthPullRequest extends GithubPullRequestListItem {
+  createdAt: string;
+  headSha?: string;
 }
 
 export interface GithubPullRequestActor {
@@ -164,6 +169,24 @@ export interface GithubPullRequestChecks {
   checks: GithubPullRequestCheck[];
   truncated: boolean;
   headSha: string;
+}
+
+export type GithubPullRequestCheckView = Pick<GithubPullRequestCheck, "id" | "name" | "status" | "description" | "url">;
+
+export type GithubPullRequestChecksView = Omit<GithubPullRequestChecks, "checks"> & { checks: GithubPullRequestCheckView[] };
+
+export function pullRequestChecksView({ checks, truncated, headSha }: GithubPullRequestChecks): GithubPullRequestChecksView {
+  return {
+    checks: checks.map(({ id, name, status, description, url, output }) => ({
+      id,
+      name,
+      status,
+      description: output?.title ?? output?.summary ?? description,
+      url,
+    })),
+    truncated,
+    headSha,
+  };
 }
 
 export interface GithubPullRequestReviewInput {
@@ -423,11 +446,9 @@ const PullRequestListBody = Schema.Struct({
           state: Schema.Literals(["OPEN", "CLOSED", "MERGED"]),
           isDraft: Schema.Boolean,
           url: Schema.String,
-          createdAt: Schema.String,
           updatedAt: Schema.String,
           mergedAt: Schema.NullOr(Schema.String),
           headRefName: Schema.String,
-          headRefOid: Schema.String,
           baseRefName: Schema.String,
           author: Schema.NullOr(Schema.Struct({ login: Schema.String, avatarUrl: Schema.String })),
         })),
@@ -442,8 +463,8 @@ const PULL_REQUEST_LIST_QUERY = `query($owner: String!, $repo: String!, $cursor:
   repository(owner: $owner, name: $repo) {
     pullRequests(first: 100, after: $cursor, orderBy: { field: UPDATED_AT, direction: DESC }) {
       nodes {
-        databaseId number title state isDraft url createdAt updatedAt mergedAt
-        headRefName headRefOid baseRefName author { login avatarUrl }
+        databaseId number title state isDraft url updatedAt mergedAt
+        headRefName baseRefName author { login avatarUrl }
       }
       pageInfo { hasNextPage endCursor }
     }
@@ -564,11 +585,11 @@ function appendTailBytes(current: Uint8Array<ArrayBuffer>, chunk: Uint8Array, ma
 type Token = Redacted.Redacted<string>;
 
 export class GithubApi extends Context.Service<GithubApi, {
-  repositories(token: Token): Effect.Effect<GithubOAuthRepository[], GithubApiError | GithubRequestError>;
+  repositories(token: Token): Effect.Effect<GithubRepositoryChoice[], GithubApiError | GithubRequestError>;
   repository(token: Token, owner: string, repo: string): Effect.Effect<GithubOAuthRepository, GithubApiError | GithubRequestError>;
   branches(token: Token, owner: string, repo: string): Effect.Effect<GithubOAuthBranch[], GithubApiError | GithubRequestError>;
   resolvePullRequest(token: Token, owner: string, repo: string, number: number): Effect.Effect<ResolvedGithubPullRequest, GithubApiError | GithubRequestError>;
-  pullRequests(token: Token, owner: string, repo: string): Effect.Effect<GithubOAuthPullRequest[], GithubApiError | GithubRequestError>;
+  pullRequests(token: Token, owner: string, repo: string): Effect.Effect<GithubPullRequestListItem[], GithubApiError | GithubRequestError>;
   pullRequestDetail(token: Token, owner: string, repo: string, number: number): Effect.Effect<GithubPullRequestDetail, GithubApiError | GithubRequestError>;
   pullRequestChecks(token: Token, owner: string, repo: string, headSha: string): Effect.Effect<GithubPullRequestChecks, GithubApiError | GithubRequestError>;
   checkRunAnnotations(token: Token, owner: string, repo: string, checkRunId: number): Effect.Effect<GithubCheckAnnotation[], GithubApiError | GithubRequestError>;
@@ -668,7 +689,14 @@ export class GithubApi extends Context.Service<GithubApi, {
         `${GITHUB_API}/user/repos?per_page=100&sort=updated&affiliation=owner,collaborator,organization_member`,
         RepositoryBody,
       );
-      return repos.map(normalizeRepository);
+      return repos.map((repo): GithubRepositoryChoice => ({
+        id: repo.id,
+        name: repo.name,
+        fullName: repo.full_name.toLowerCase(),
+        owner: repo.owner.login,
+        private: repo.private,
+        defaultBranch: repo.default_branch,
+      }));
     });
 
     const repository = Effect.fn("GithubApi.repository")(function* (token: Token, owner: string, repo: string) {
@@ -729,7 +757,7 @@ export class GithubApi extends Context.Service<GithubApi, {
     });
 
     const pullRequests = Effect.fn("GithubApi.pullRequests")(function* (token: Token, owner: string, repo: string) {
-      const pulls: GithubOAuthPullRequest[] = [];
+      const pulls: GithubPullRequestListItem[] = [];
       let cursor: string | null = null;
       for (let page = 0; page < MAX_PULL_REQUEST_DATA_PAGES; page++) {
         const response: { data: typeof PullRequestListBody.Type } = yield* json(
@@ -756,11 +784,9 @@ export class GithubApi extends Context.Service<GithubApi, {
             htmlUrl: pull.url,
             user: pull.author?.login ?? "unknown",
             ...(pull.author?.avatarUrl ? { userAvatarUrl: pull.author.avatarUrl } : {}),
-            createdAt: pull.createdAt,
             updatedAt: pull.updatedAt,
             draft: pull.isDraft,
             headRef: pull.headRefName,
-            headSha: pull.headRefOid,
             baseRef: pull.baseRefName,
             ...(pull.mergedAt ? { mergedAt: pull.mergedAt } : {}),
           });

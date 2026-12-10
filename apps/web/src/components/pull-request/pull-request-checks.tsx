@@ -2,7 +2,7 @@ import { cn } from "@autopr/ui/lib/utils";
 import { Check, ChevronDown, CircleAlert, CircleCheck, Clock3, ExternalLink, Minus } from "lucide-react";
 import { useState } from "react";
 
-import type { GithubPullRequestCheck } from "#/lib/github-api";
+import type { GithubPullRequestCheckView } from "#/lib/github-api";
 import { useProjectPullRequestChecks } from "#/lib/project-pull-requests";
 import { PullRequestProperty } from "./pull-request-property";
 
@@ -69,7 +69,7 @@ export function PullRequestChecks({
   );
 }
 
-function summarizeChecks(checks: readonly GithubPullRequestCheck[]) {
+function summarizeChecks(checks: readonly GithubPullRequestCheckView[]) {
   const failedChecks = checks.filter((check) => check.status === "failure");
   const count = (status: keyof typeof PRESENTATION) => checks.filter((check) => check.status === status).length;
   const failed = failedChecks.length;
@@ -121,14 +121,13 @@ function CheckRow({
   onFixChecks,
   fixChecksDisabled,
 }: {
-  check: GithubPullRequestCheck;
+  check: GithubPullRequestCheckView;
   onFixChecks?: (checkNames: string[]) => void;
   fixChecksDisabled?: boolean;
 }) {
   const { Icon, tone, label } = PRESENTATION[check.status];
-  const tooltip = check.output?.title ?? check.output?.summary ?? check.description;
   return (
-    <li className="flex items-center gap-2 px-3 py-2 text-xs" title={tooltip}>
+    <li className="flex items-center gap-2 px-3 py-2 text-xs" title={check.description}>
       <Icon className={cn("size-3.5 shrink-0", tone)} aria-hidden="true" />
       {check.url ? <a href={check.url} target="_blank" rel="noreferrer" className="min-w-0 flex-1 truncate text-foreground hover:underline">{check.name}</a> : <span className="min-w-0 flex-1 truncate text-foreground">{check.name}</span>}
       {check.status === "failure" && onFixChecks ? (

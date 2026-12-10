@@ -50,8 +50,6 @@ const repository = {
   fullName: "acme/web",
   owner: "acme",
   name: "web",
-  htmlUrl: "https://github.com/acme/web",
-  cloneUrl: "https://github.com/acme/web.git",
   defaultBranch: "main",
 };
 
