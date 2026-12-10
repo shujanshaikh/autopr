@@ -211,7 +211,7 @@ export const listEarlierTurns = query({
       .withIndex("by_thread_created", (q) => q.eq("threadId", args.threadId).lt("createdAt", latestUser.createdAt))
       .collect());
 
-    return yield* withFreshFileUrls(identity.subject, messages.filter((message) => message.authorId === identity.subject));
+    return yield* withFreshFileUrls(identity.subject, messages);
   })),
 });
 
