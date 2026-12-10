@@ -135,16 +135,20 @@ export function useDeferredChat<UI_MESSAGE extends UIMessage>({
         previous.session !== session || equalSnapshots(previous, next) ? previous : next);
     };
 
+    const loadChat = () => session.load().catch((error: unknown) => {
+      if (!session.closed) {
+        session.reportLoadError(error);
+        publish();
+      }
+      throw error;
+    });
+
     const withChat = async (run: (chat: Chat<UI_MESSAGE>) => Promise<void>) => {
       let chat = session.chat;
       if (!chat) {
         try {
-          chat = await session.load();
-        } catch (error) {
-          if (!session.closed) {
-            session.reportLoadError(error);
-            publish();
-          }
+          chat = await loadChat();
+        } catch {
           return;
         }
       }
@@ -163,8 +167,8 @@ export function useDeferredChat<UI_MESSAGE extends UIMessage>({
       publish();
     };
 
-    const sendMessage: DeferredChatHelpers<UI_MESSAGE>["sendMessage"] = (...args) =>
-      withChat((chat) => chat.sendMessage(...args));
+    const sendMessage: DeferredChatHelpers<UI_MESSAGE>["sendMessage"] = async (...args) =>
+      (session.chat ?? await loadChat()).sendMessage(...args);
 
     const resumeStream: DeferredChatHelpers<UI_MESSAGE>["resumeStream"] = (...args) =>
       withChat(async (chat) => {

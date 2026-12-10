@@ -1025,7 +1025,7 @@ function ThreadChatRuntime({
     runActive,
     disabled,
   });
-  useInitialPromptAutoSubmit({ threadId, initialPrompt, ready, messageCount: messages.length, submitMessage });
+  useInitialPromptAutoSubmit({ threadId, initialPrompt, ready, messageCount: messages.length, submitMessage, holdPrompt: queue.holdPrompt });
 
   const handleFixPullRequestChecks = useCallback((pullRequestNumber: number, checkNames: string[]) => {
     void submitMessage(buildFixCiPrompt(pullRequestNumber, checkNames));

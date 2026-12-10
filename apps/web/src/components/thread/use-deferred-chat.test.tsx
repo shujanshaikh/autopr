@@ -80,6 +80,28 @@ describe("useDeferredChat", () => {
     expect(transport.sendMessages).toHaveBeenCalledOnce();
   });
 
+  it("rejects a message queued before the runtime loads when the runtime fails to download", async () => {
+    vi.resetModules();
+    vi.doMock("#/lib/chat-runtime", () => {
+      throw new Error("Failed to fetch dynamically imported module");
+    });
+    try {
+      const { useDeferredChat: useFreshDeferredChat } = await import("./use-deferred-chat");
+      const transport = replyTransport("unused");
+      const onError = vi.fn();
+      const { result } = renderHook(() =>
+        useFreshDeferredChat<UIMessage>({ id: "thread-6", messages: [], transport, onError }));
+
+      await act(() => expect(result.current.sendMessage({ text: "first prompt" })).rejects.toThrow());
+
+      expect(transport.sendMessages).not.toHaveBeenCalled();
+      expect(result.current.status).toBe("error");
+      expect(onError).toHaveBeenCalled();
+    } finally {
+      vi.doUnmock("#/lib/chat-runtime");
+    }
+  });
+
   it("starts a fresh chat when the thread changes", async () => {
     const transport = replyTransport("unused");
     const { result, rerender } = renderHook(

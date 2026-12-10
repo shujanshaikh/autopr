@@ -170,6 +170,35 @@ describe("ThreadChat follow-ups while the agent runs", () => {
     expect(screen.queryByRole("region", { name: "Queued messages" })).toBeNull();
   });
 
+  it("keeps a queued message whose send fails and retries it on Send now", async () => {
+    mocks.chat.status = "streaming";
+    mocks.chat.sendMessage = vi.fn()
+      .mockRejectedValueOnce(new Error("Failed to fetch dynamically imported module"))
+      .mockResolvedValue(undefined);
+    const { rerender } = render(<ThreadChat {...props} />);
+    await pressEnter();
+
+    mocks.chat.status = "ready";
+    await act(async () => rerender(<ThreadChat {...props} />));
+    expect(mocks.chat.sendMessage).toHaveBeenCalledOnce();
+    expect(queuedText()).toContain("Follow up");
+    expect(queuedText()).toContain("Couldn't send");
+
+    await act(async () => fireEvent.click(screen.getByRole("button", { name: "Send queued message now" })));
+    expect(mocks.chat.sendMessage).toHaveBeenCalledTimes(2);
+    expect(mocks.chat.sendMessage).toHaveBeenLastCalledWith({ text: "Follow up" });
+    expect(screen.queryByRole("region", { name: "Queued messages" })).toBeNull();
+  });
+
+  it("keeps a new thread's first prompt when its send fails", async () => {
+    mocks.chat.sendMessage = vi.fn().mockRejectedValueOnce(new Error("Failed to fetch dynamically imported module"));
+    await act(async () => render(<ThreadChat {...props} threadId="thread-first-prompt" initialPrompt="Build the thing" />));
+
+    expect(mocks.chat.sendMessage).toHaveBeenCalledExactlyOnceWith({ text: "Build the thing" });
+    expect(queuedText()).toContain("Build the thing");
+    expect(queuedText()).toContain("Couldn't send");
+  });
+
   it("keeps a queued message when another client starts a run while its images upload", async () => {
     const image = { type: "file", mediaType: "image/png", url: "data:image/png;base64,AA==" };
     let finishUpload = (_files: unknown[]) => {};
