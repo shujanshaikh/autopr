@@ -46,7 +46,6 @@ function subscribeStreamingReplies(listener: () => void) {
 }
 
 function setStreamingReply(threadId: string, messageId: string | undefined) {
-  if (streamingReplies.get(threadId) === messageId) return;
   if (messageId === undefined) streamingReplies.delete(threadId);
   else streamingReplies.set(threadId, messageId);
   for (const listener of streamingListeners) listener();
@@ -57,10 +56,6 @@ export function useStreamingReply(threadId: string, messageId: string | undefine
     setStreamingReply(threadId, messageId);
     return () => setStreamingReply(threadId, undefined);
   }, [threadId, messageId]);
-}
-
-function useStreamingReplyId(threadId: string) {
-  return useSyncExternalStore(subscribeStreamingReplies, () => streamingReplies.get(threadId), () => undefined);
 }
 
 const hasUploadedFiles = (parts: StoredMessageRow["parts"]) => parts.some((part) => r2KeyOf(part) !== null);
@@ -180,7 +175,7 @@ function messageLoadReducer(state: MessageLoadState, action: MessageLoadAction):
 export function useThreadMessages(threadId: string, enabled: boolean, showCached: boolean) {
   const dbMessages = useQuery(api.messages.listByThread, enabled ? { threadId } : "skip");
   const hydrateAssistantParts = useAction(api.messages.hydrateAssistantParts);
-  const streamingReplyId = useStreamingReplyId(threadId);
+  const streamingReplyId = useSyncExternalStore(subscribeStreamingReplies, () => streamingReplies.get(threadId), () => undefined);
   const [{ partsByKey: loadedParts, error }, dispatch] = useReducer(messageLoadReducer, INITIAL_MESSAGE_LOAD_STATE);
   const partsByKey = useMemo(() => {
     const view: PartsCache = { ...loadedParts };
