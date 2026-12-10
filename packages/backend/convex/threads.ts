@@ -1,6 +1,6 @@
 import { activeRun, isThreadBusy, queuedRun } from "@autopr/shared/thread-run";
 import { v, type Infer } from "convex/values";
-import { Clock, Effect } from "effect";
+import { Clock, Effect, Equal } from "effect";
 
 import { internal } from "./_generated/api";
 import type { Doc } from "./_generated/dataModel";
@@ -1511,6 +1511,14 @@ export const updateGitStatus = mutation({
   returns: v.null(),
   handler: (ctx, args) => runMutationHandler(ctx, Effect.gen(function* () {
     const thread = yield* requireOwnedThread(args.threadId);
+    const stored = thread.gitStatus;
+    const unchanged = stored !== undefined
+      && (thread.gitStatusInvalidatedAt ?? 0) <= stored.checkedAt
+      && Equal.equals(
+        { ...stored, checkedAt: 0, remoteCheckedAt: 0 },
+        { ...args.status, checkedAt: 0, remoteCheckedAt: 0 },
+      );
+    if (unchanged) return null;
     const now = yield* Clock.currentTimeMillis;
     yield* dbWrite((db) => db.patch(thread._id, { gitStatus: args.status, updatedAt: now }));
     return null;
