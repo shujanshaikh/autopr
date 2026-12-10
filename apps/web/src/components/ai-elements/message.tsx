@@ -6,15 +6,13 @@ import {
   TooltipTrigger,
 } from "@autopr/ui/components/tooltip";
 import { cn } from "@autopr/ui/lib/utils";
-import { cjk } from "@streamdown/cjk";
-import { code } from "@streamdown/code";
-import { math } from "@streamdown/math";
 import type { UIMessage } from "ai";
 import type { ComponentProps } from "react";
 import { memo } from "react";
 import { Streamdown } from "streamdown";
 
 import { markdownComponents } from "./markdown-components";
+import { useStreamdownPlugins } from "./streamdown-plugins";
 
 export type MessageGroupProps = ComponentProps<"div">;
 
@@ -170,7 +168,6 @@ export const MessageAction = ({
 
 export type MessageResponseProps = ComponentProps<typeof Streamdown>;
 
-const streamdownPlugins = { cjk, code, math };
 const minimalHarnessControls = {
   code: false,
   mermaid: false,
@@ -193,8 +190,12 @@ function normalizeHarnessMarkdown(content: MessageResponseProps["children"]) {
 }
 
 export const MessageResponse = memo(
-  ({ className, children, ...props }: MessageResponseProps) => (
+  ({ className, children, ...props }: MessageResponseProps) => {
+    const markdown = normalizeHarnessMarkdown(children);
+    const { key, plugins } = useStreamdownPlugins(markdown);
+    return (
     <Streamdown
+      key={key}
       className={cn(
         "sd-render w-full min-w-0 !text-foreground/85 !text-[14px] !leading-[1.7] [&>*+*]:!mt-5.5 [&>*:first-child]:!mt-0 [&>*:last-child]:!mb-0 [&_:is(h1,h2,h3,h4,h5,h6)]:!font-semibold [&_:is(h1,h2,h3,h4,h5,h6)]:!tracking-normal [&>*+:is(h1,h2,h3,h4,h5,h6)]:!mt-8 [&_[data-streamdown=strong]]:[color:oklch(from_currentColor_l_c_h_/_1)]",
         "[&_p]:!my-0 [&_p]:!text-[14px] [&_p]:!leading-[1.7] [&_p+p]:!mt-5.5 [&_:is(ul,ol)]:!list-outside [&_:is(ul,ol)]:!pl-5 [&_li]:!my-2 [&_li]:!py-0 [&_li]:!pl-1 [&_li_:is(ul,ol)]:!my-2",
@@ -214,12 +215,13 @@ export const MessageResponse = memo(
       controls={minimalHarnessControls}
       animated={streamingTextAnimation}
       lineNumbers={false}
-      plugins={streamdownPlugins}
+      plugins={plugins}
       {...props}
     >
-      {normalizeHarnessMarkdown(children)}
+      {markdown}
     </Streamdown>
-  ),
+    );
+  },
   (prevProps, nextProps) =>
     prevProps.children === nextProps.children &&
     nextProps.isAnimating === prevProps.isAnimating
