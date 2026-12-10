@@ -8,7 +8,7 @@ import { hashAgentPersistenceToken } from "./lib/agentPersistence";
 import { machineOwnerId } from "./lib/subagent";
 import { createTurn } from "./messages";
 import { draft, list, pendingReports, place, restoreReports, revise, tree, wakeTargets } from "./subagents";
-import { markRunFinished, markRunFinishedFromAgentInternal, markRunStarted, removeInternal, type RunFinishedFromAgent } from "./threads";
+import { createSideThread, markRunFinished, markRunFinishedFromAgentInternal, markRunStarted, removeInternal, type RunFinishedFromAgent } from "./threads";
 
 const drafted = handlerOf(draft);
 const placed = handlerOf(place);
@@ -98,6 +98,16 @@ describe("subagents", () => {
     const nestedWriter = await draftChild(ctx, reader.threadId, "Patch usages");
     await placed(ctx, { threadId: nestedWriter.threadId, placement: "fresh" });
     expect(thread(nestedWriter.threadId).baseBranch).toBe("release/4.2");
+  });
+
+  it("opens side threads only from a thread that owns its machine", async () => {
+    const { ctx } = context();
+    const shared = await draftChild(ctx, "parent");
+    await placed(ctx, { threadId: shared.threadId, placement: "shared" });
+    await expect(handlerOf(createSideThread)(ctx, { parentThreadId: shared.threadId })).rejects.toThrow(/shared subagent/);
+    const fresh = await draftChild(ctx, "parent", "Fix the limiter");
+    await placed(ctx, { threadId: fresh.threadId, placement: "fresh" });
+    expect(await handlerOf(createSideThread)(ctx, { parentThreadId: fresh.threadId })).toEqual(expect.any(String));
   });
 
   it("stacks a fresh subagent only on a sibling whose branch is on GitHub", async () => {

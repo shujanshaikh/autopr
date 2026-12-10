@@ -202,7 +202,7 @@ function ThreadPageHeaderSummary({
           ? <PilotFace face={thread.pilot.face} name={thread.title} className="hidden size-4 rounded-[5px] lg:inline-flex" />
           : undefined}
       />
-      {thread ? <NewSideThreadButton threadId={threadId} onOpen={onOpenSideThread} /> : null}
+      {thread && thread.subagent?.placement !== "shared" ? <NewSideThreadButton threadId={threadId} onOpen={onOpenSideThread} /> : null}
       <PilotCrewLink pilot={pilotOfThread} />
     </div>
   );

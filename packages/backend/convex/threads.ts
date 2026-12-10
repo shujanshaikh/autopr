@@ -28,7 +28,7 @@ import {
   runOutcomeValidator,
 } from "./lib/autopilot";
 import { releaseCrew } from "./lib/pilot";
-import { hasOwnMachine, subagentDescendants, subagentWakeTargets } from "./lib/subagent";
+import { hasOwnMachine, machineOwnerId, subagentDescendants, subagentWakeTargets } from "./lib/subagent";
 import { threadListRow } from "./lib/threadListRow";
 import { pilotDrive, deleteDriveData } from "./lib/drive";
 import { boundedError, ClientError } from "./lib/errors";
@@ -115,6 +115,12 @@ export const createSideThread = mutation({
     const parent = yield* requireOwnedThread(args.parentThreadId);
     if (parent.parentThreadId) {
       return yield* new ClientError({ code: "SIDE_THREAD_NESTING" });
+    }
+    if (machineOwnerId(parent)) {
+      return yield* new ClientError({
+        code: "SIDE_THREAD_SHARED_SUBAGENT",
+        message: "A shared subagent runs on its parent's machine. Start the side thread from the thread that owns that machine.",
+      });
     }
 
     for (const sideThread of yield* listOwnedSideThreads(parent)) {
