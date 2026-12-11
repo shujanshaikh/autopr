@@ -66,8 +66,7 @@ function dockProvider(target: DockTarget, home: string, stats: FileStats): Provi
   const info = { id: target.sandboxId, labels: {}, state: "running" as const, createdAt: 0 };
   const call = <Name extends DockOpName>(op: Extract<DockOp, { op: Name }>, options?: DockCallOptions, signal?: AbortSignal) =>
     runDockCall(target.sandboxId, callDock(target, op, options), signal);
-  const changed = <Name extends DockOpName>(op: Extract<DockOp, { op: Name }>, options?: DockCallOptions, signal?: AbortSignal) =>
-    runDockCall(target.sandboxId, Effect.ensuring(callDock(target, op, options), Effect.sync(stats.clear)), signal);
+  const changed: typeof call = (op, options, signal) => call(op, options, signal).finally(stats.clear);
   const readRange = (path: string, offset: number, length: number) => runDockCall(target.sandboxId, Effect.gen(function* () {
     const parts: Uint8Array[] = [];
     let read = 0;

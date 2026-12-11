@@ -18,10 +18,6 @@ export function useDeviceChoice(deviceId: string | undefined, onDeviceChange: (d
   return { devices, selected };
 }
 
-export function linkedPath(device: Device, repoFullName: string | undefined) {
-  return device.repositories.find(({ fullName }) => fullName.toLowerCase() === repoFullName?.toLowerCase())?.path;
-}
-
 export const machineDescription = ({ hostname, platform, arch }: Device["machine"]) => `${hostname} on ${platform}/${arch}`;
 
 export const ThreadDeviceContext = createContext<Pick<Device, "name" | "online"> | undefined>(undefined);

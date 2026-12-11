@@ -1,4 +1,3 @@
-import { parseDockSandboxId } from "@autopr/shared/dock";
 import { activeRun, isThreadBusy, queuedRun } from "@autopr/shared/thread-run";
 import { v, type Infer } from "convex/values";
 import { Clock, Effect, Equal } from "effect";
@@ -383,8 +382,7 @@ export const recordThreadMachineInternal = internalMutation({
   handler: (ctx, args) => runMutationHandler(ctx, Effect.gen(function* () {
     const thread = yield* requireOwnedThread(args.threadId, args.authorId);
     if (thread.worktreeStatus !== "provisioning" || thread.worktreeProvisionAttemptId !== args.attemptId
-      || thread.sandboxId || thread.sandboxDeletionClaim
-      || parseDockSandboxId(args.sandboxId)?.deviceId !== thread.deviceId) return false;
+      || thread.sandboxId || thread.sandboxDeletionClaim) return false;
     const now = yield* Clock.currentTimeMillis;
     yield* dbWrite((db) => db.patch(thread._id, {
       sandboxId: args.sandboxId,

@@ -1,5 +1,5 @@
 import type { DockError } from "@autopr/shared/dock";
-import { Context, Effect, Option, Schema } from "effect";
+import { Context, Effect, Option, Predicate, Schema } from "effect";
 
 const FIRST_POLL_MS = 40;
 const MAX_POLL_MS = 1_000;
@@ -29,7 +29,14 @@ export class DockRelayError extends Schema.TaggedError<DockRelayError>()("DockRe
   message: Schema.String,
   code: Schema.optional(Schema.String),
   cause: Schema.optional(Schema.Defect()),
-}) {}
+}) {
+  static fromCause(cause: unknown) {
+    const data: unknown = Predicate.hasProperty(cause, "data") ? cause.data : undefined;
+    const code = Predicate.hasProperty(data, "code") && Predicate.isString(data.code) ? data.code : undefined;
+    const told = Predicate.hasProperty(data, "message") && Predicate.isString(data.message) ? data.message : undefined;
+    return new DockRelayError({ message: told ?? (Predicate.isError(cause) ? cause.message : String(cause)), code, cause });
+  }
+}
 
 export interface DockRelay {
   readonly connection: (call: { sandboxId: string }) => Effect.Effect<DockConnection | null, DockRelayError>;

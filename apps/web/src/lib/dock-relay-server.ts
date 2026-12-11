@@ -5,8 +5,7 @@ import { api } from "@autopr/backend/convex/_generated/api";
 import { AUTOPR_SERVER_SUBJECT } from "@autopr/backend/convex/lib/serverIdentity";
 import { ConvexClient } from "convex/browser";
 import { fetchMutation, fetchQuery } from "convex/nextjs";
-import { ConvexError } from "convex/values";
-import { Context, Deferred, Effect, Layer, Option, Predicate, RcRef, Redacted, Schedule } from "effect";
+import { Context, Deferred, Effect, Layer, Option, RcRef, Redacted, Schedule } from "effect";
 
 import { ConvexCallError } from "#/lib/convex-server";
 import { signServerToken } from "#/lib/server-token";
@@ -17,18 +16,11 @@ const SOCKET_IDLE = "1 minute";
 
 type CallOptions = { readonly token: string; readonly url: string };
 
-const relayError = (cause: unknown) => {
-  const data: unknown = cause instanceof ConvexError ? cause.data : undefined;
-  const code = Predicate.hasProperty(data, "code") && Predicate.isString(data.code) ? data.code : undefined;
-  const told = Predicate.hasProperty(data, "message") && Predicate.isString(data.message) ? data.message : undefined;
-  return new DockRelayError({ message: told ?? (Predicate.isError(cause) ? cause.message : String(cause)), code, cause });
-};
-
 const serverOptions = Effect.gen(function* () {
   const url = Option.getOrUndefined(yield* optionalEnv("VITE_CONVEX_URL"));
   if (!url) return yield* new ConvexCallError({ message: "Missing VITE_CONVEX_URL in your web environment" });
   return { token: Redacted.value(yield* signServerToken(AUTOPR_SERVER_SUBJECT)), url } satisfies CallOptions;
-}).pipe(Effect.mapError(relayError));
+}).pipe(Effect.mapError((cause) => DockRelayError.fromCause(cause)));
 
 export class DockServer extends Context.Service<DockServer, {
   readonly call: <A>(run: (options: CallOptions) => Promise<A>) => Effect.Effect<A, DockRelayError>;
@@ -36,7 +28,7 @@ export class DockServer extends Context.Service<DockServer, {
   static readonly layer = Layer.effect(DockServer, Effect.gen(function* () {
     const options = yield* Effect.cachedWithTTL(serverOptions, TOKEN_REUSE);
     return DockServer.of({
-      call: (run) => Effect.flatMap(options, (ready) => Effect.tryPromise({ try: () => run(ready), catch: relayError })),
+      call: (run) => Effect.flatMap(options, (ready) => Effect.tryPromise({ try: () => run(ready), catch: (cause) => DockRelayError.fromCause(cause) })),
     });
   }));
 }
@@ -70,7 +62,7 @@ const watchNext = Effect.fnUntraced(function* (client: ConvexClient, args: Param
       (state) => {
         if (hasNews(state)) Deferred.doneUnsafe(news, Effect.succeed(state));
       },
-      (error) => Deferred.doneUnsafe(news, Effect.fail(relayError(error))),
+      (error) => Deferred.doneUnsafe(news, Effect.fail(DockRelayError.fromCause(error))),
     )),
     (unsubscribe) => Effect.sync(() => unsubscribe()),
   );

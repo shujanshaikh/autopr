@@ -16,9 +16,8 @@ export class UserError extends Schema.TaggedError<UserError>()("UserError", {
   }
 }
 
-const errnoOf = ({ reason }: PlatformError) => reason.cause instanceof Error ? Reflect.get(reason.cause, "code") : undefined;
-
-export const isMissing = (error: PlatformError) => error.reason._tag === "NotFound" || errnoOf(error) === "ENOTDIR";
+export const isMissing = ({ reason }: PlatformError) =>
+  reason._tag === "NotFound" || (reason.cause instanceof Error && Reflect.get(reason.cause, "code") === "ENOTDIR");
 
 export const platformFailure = (error: PlatformError) =>
   new DockFailure({ code: isMissing(error) ? "file_not_found" : "failed", message: error.message });

@@ -81,15 +81,13 @@ export const disconnectDevice = Effect.fnUntraced(function* (device: Doc<"device
   }));
 });
 
-const wakeRun = ({ runId, url }: Doc<"deviceWaits">) =>
-  withMutationCtx((ctx): Promise<unknown> => ctx.scheduler.runAfter(0, internal.dock.wakeRunInternal, { runId, url }));
-
 const waitOf = (runId: string) =>
   dbRead((db) => db.query("deviceWaits").withIndex("by_run_id", (q) => q.eq("runId", runId)).unique());
 
 export const wakeWaitingRuns = Effect.fnUntraced(function* (deviceId: string) {
   const waits = yield* dbRead((db) => db.query("deviceWaits").withIndex("by_device_id", (q) => q.eq("deviceId", deviceId)).collect());
-  yield* Effect.forEach(waits, wakeRun, { discard: true });
+  yield* Effect.forEach(waits, ({ runId, url }) =>
+    withMutationCtx((ctx): Promise<unknown> => ctx.scheduler.runAfter(0, internal.dock.wakeRunInternal, { runId, url })), { discard: true });
 });
 
 const connectDevice = Effect.fnUntraced(function* (device: Doc<"devices">, sessionId: string, patch: Partial<Doc<"devices">> = {}) {
@@ -175,7 +173,7 @@ export const inbox = query({
   args: sessionArgs,
   returns: v.union(
     v.object({ status: v.literal("ended"), revoked: v.boolean() }),
-    v.object({ status: v.literal("ready"), name: v.string(), open: v.array(v.string()), cancelled: v.array(v.string()) }),
+    v.object({ status: v.literal("ready"), open: v.array(v.string()), cancelled: v.array(v.string()) }),
   ),
   handler: (ctx, args) => runQueryHandler(ctx, Effect.gen(function* () {
     const device = yield* findDeviceByToken(args.token);
@@ -184,7 +182,6 @@ export const inbox = query({
     const running = yield* runningCalls(device.deviceId);
     return {
       status: "ready" as const,
-      name: device.name,
       open: open.map((call) => call.callId),
       cancelled: running.filter((call) => call.cancelled).map((call) => call.callId),
     };

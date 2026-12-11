@@ -15,7 +15,7 @@ import { runSession } from "./session";
 
 type Args = { readonly callId: string; readonly [name: string]: unknown };
 type Reply = (args: Args) => Effect.Effect<unknown, RelayError>;
-type Inbox = { readonly status: "ready"; readonly name: string; readonly open: string[]; readonly cancelled: string[] };
+type Inbox = { readonly status: "ready"; readonly open: string[]; readonly cancelled: string[] };
 
 const exec = (command: string) => Effect.sync(() => ({
   op: JSON.stringify({ op: "exec", command, cwd: fromNative(process.cwd()), env: {}, timeoutMs: 20_000 } satisfies DockOp),
@@ -44,7 +44,7 @@ const connectedSession = Effect.fnUntraced(function* (replies: Record<string, Re
     Effect.provide(dockLayer(join(root, "dock"))),
     Effect.forkScoped,
   );
-  const show = (open: string[], cancelled: string[] = []) => Queue.offer(inbox, { status: "ready", name: "Build box", open, cancelled });
+  const show = (open: string[], cancelled: string[] = []) => Queue.offer(inbox, { status: "ready", open, cancelled });
   return { session, sent, show };
 });
 

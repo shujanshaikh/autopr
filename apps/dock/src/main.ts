@@ -8,7 +8,7 @@ import { runDoctor } from "./doctor";
 import { UserError } from "./errors";
 import { PlatformLayer } from "./platform";
 import { loadSite, VERSION } from "./site";
-import { type DockState, readState, withFolders, withoutFolder, writeState } from "./state";
+import { type DockState, readState, withFolders, writeState } from "./state";
 import { verifyInstall } from "./verify";
 
 const status = Command.make("status", {}, Effect.fnUntraced(function* () {
@@ -54,7 +54,7 @@ const addFolder = Command.make("add", { folder: Argument.Directory("path", { mus
 const removeFolder = Command.make("remove", { folder: Argument.String("path") }, Effect.fnUntraced(function* (input) {
   const folder = (yield* Path.Path).resolve(input.folder);
   yield* changeFolders((state) => state.folders.includes(folder)
-    ? Effect.succeed(withoutFolder(state, folder))
+    ? Effect.succeed({ ...state, folders: state.folders.filter((linked) => linked !== folder) })
     : Effect.fail(new UserError({ message: `${folder} is not linked.` })));
   yield* Console.log(`Unlinked ${folder}`);
 })).pipe(Command.withDescription("Unlink a folder"));

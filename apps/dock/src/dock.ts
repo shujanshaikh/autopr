@@ -12,8 +12,6 @@ import { runSession, thisMachine } from "./session";
 import { loadSite, type Site, VERSION } from "./site";
 import { type DockState, readState, withFolders, writeState } from "./state";
 
-const DeviceLayer = Git.layer.pipe(Layer.provideMerge(Processes.layer));
-
 const closedTerminal = Effect.callback<never, UserError>((resume) => {
   const closed = () => resume(Effect.fail(new UserError({ message: "The terminal closed, so the dock stopped." })));
   process.once("SIGHUP", closed);
@@ -57,7 +55,7 @@ export const runDock = Effect.fn("runDock")(function* (dirs: readonly string[]) 
   yield* holdDock(() => ({ pid: process.pid, version: VERSION, online: Ref.getUnsafe(online)() }));
   yield* serve(site, dirs, online).pipe(
     Effect.raceFirst(closedTerminal),
-    Effect.provide(Layer.merge(DeviceLayer, Relay.layer(site.convexUrl))),
+    Effect.provide(Layer.merge(Git.layer.pipe(Layer.provideMerge(Processes.layer)), Relay.layer(site.convexUrl))),
     Effect.onInterrupt(() => Console.log("\nThe dock stopped. Threads on this machine wait until it runs again.")),
   );
 }, Effect.scoped, Effect.catchTags({

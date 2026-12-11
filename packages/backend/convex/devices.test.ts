@@ -23,7 +23,7 @@ import {
 } from "./dock";
 import { fakeDb, handlerOf } from "./lib/fakeDb.test-helper";
 import { AUTOPR_SERVER_ISSUER, AUTOPR_SERVER_SUBJECT } from "./lib/serverIdentity";
-import { moveToCloud, recordThreadMachineInternal, reserveWorktreeInternal } from "./threads";
+import { moveToCloud, reserveWorktreeInternal } from "./threads";
 
 const token = "a".repeat(64);
 const machine = { hostname: "build-1", platform: "linux" as const, arch: "x64" };
@@ -129,8 +129,9 @@ describe("the dock relay", () => {
     const at = await online();
     const { callId } = await sendTo(at, 1_000, [bytes("in")]);
     expect(await handlerOf(inbox)(at.dock, session)).toMatchObject({ open: [callId], cancelled: [] });
-    const claimed = await handlerOf(claim)(at.dock, { ...session, callId }) as { input: ArrayBuffer[] } | null;
-    expect(new TextDecoder().decode(claimed!.input[0])).toBe("in");
+    const claimed = await handlerOf(claim)(at.dock, { ...session, callId }) as { op: string; input: ArrayBuffer[] } | null;
+    expect([claimed!.op, new TextDecoder().decode(claimed!.input[0])]).toEqual(["{}", "in"]);
+    expect(at.rows("deviceCalls")[0]).toMatchObject({ status: "running", op: "" });
     expect(await handlerOf(claim)(at.dock, { ...session, callId })).toBeNull();
 
     const first = { seq: 0, stream: "stdout" as const, data: bytes("a") };
@@ -230,13 +231,6 @@ describe("the dock relay", () => {
     const state = await readFrom(at, callId);
     expect(state).toMatchObject({ status: "done", error: { code: "failed" } });
     expect(state!.result).toBeUndefined();
-  });
-
-  it("drops the command once the dock has it", async () => {
-    const at = await online();
-    const { callId } = await sendTo(at);
-    expect(await handlerOf(claim)(at.dock, { ...session, callId })).toMatchObject({ op: "{}" });
-    expect(at.rows("deviceCalls")[0]).toMatchObject({ status: "running", op: "" });
   });
 
   it("loses running calls when the dock restarts, and locks the old session out", async () => {
@@ -356,8 +350,5 @@ describe("moving a thread", () => {
     const reserve = { authorId: "owner", threadId: "thread-1", baseBranch: "main", featureBranch: "autopr/work", attemptId: "attempt-1" };
     expect(await handlerOf(reserveWorktreeInternal)(at.server, { ...reserve, deviceId: at.deviceId })).toEqual({ acquired: false });
     expect(await handlerOf(reserveWorktreeInternal)(at.server, reserve)).toMatchObject({ acquired: true });
-    const record = { authorId: "owner", threadId: "thread-1", attemptId: "attempt-1" };
-    expect(await handlerOf(recordThreadMachineInternal)(at.server, { ...record, sandboxId: at.sandboxId })).toBe(false);
-    expect(await handlerOf(recordThreadMachineInternal)(at.server, { ...record, sandboxId: "boat-1" })).toBe(true);
   });
 });

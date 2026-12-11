@@ -41,6 +41,3 @@ export const writeState = Effect.fn("writeState")(function* (value: DockState) {
 
 export const withFolders = (state: DockState, added: readonly string[]): DockState =>
   ({ ...state, folders: [...new Set([...state.folders, ...added])] });
-
-export const withoutFolder = (state: DockState, removed: string): DockState =>
-  ({ ...state, folders: state.folders.filter((folder) => folder !== removed) });

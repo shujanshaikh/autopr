@@ -114,7 +114,7 @@ const newPairingCode = Effect.gen(function* () {
 
 export const startPairing = mutation({
   args: { token: v.string(), machine: dockMachineValidator },
-  returns: v.object({ code: v.string(), expiresAt: v.number() }),
+  returns: v.object({ code: v.string() }),
   handler: (ctx, args) => runMutationHandler(ctx, Effect.gen(function* () {
     if (args.token.length < 64) return yield* new ClientError({ code: "INVALID_DEVICE_TOKEN" });
     const previous = yield* pairingByToken(args.token);
@@ -132,7 +132,7 @@ export const startPairing = mutation({
       },
       expiresAt,
     }));
-    return { code, expiresAt };
+    return { code };
   })),
 });
 
