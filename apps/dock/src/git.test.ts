@@ -245,8 +245,9 @@ describe("removing a thread's worktrees", () => {
     expect(yield* remove).toEqual({ removed: false });
     git(join(worktree, "lib"), "checkout", "-q", "README.md");
 
-    commit(join(worktree, "lib"), "fix.txt", "fix\n");
-    git(worktree, "commit", "-qam", "newer library");
+    const fixed = commit(join(worktree, "lib"), "fix.txt", "fix\n");
+    git(worktree, "update-index", "--cacheinfo", `160000,${fixed},lib`);
+    git(worktree, "commit", "-qm", "newer library");
     git(worktree, "push", "-q", "origin", "autopr/a");
     expect(yield* remove).toEqual({ removed: false });
     git(join(worktree, "lib"), "push", "-q", "origin", "HEAD:main");
