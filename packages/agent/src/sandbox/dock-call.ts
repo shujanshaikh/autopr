@@ -1,6 +1,8 @@
-import { DOCK_OFFLINE_AFTER_MS, type DockErrorCode, type DockOp, type DockOpName, type DockResult, splitChunks } from "@autopr/shared/dock";
+import { DOCK_OFFLINE_AFTER_MS, type DockErrorCode, splitChunks } from "@autopr/shared/dock";
+import { DockOpFromJson, type DockOpName, type DockRequest, type DockResult, dockResultFromJson } from "@autopr/shared/dock-protocol";
 import { SandboxError as SdkError } from "@opencoredev/sandbox-sdk";
-import { Cause, Effect, Exit, Option, Schedule, Schema } from "effect";
+import { Cause, Effect, Exit, Option, Ref, Schedule, Schema } from "effect";
+import { SecureRandom } from "effect/crypto";
 
 import { type DockRelay, DockRelayError } from "./dock-link";
 
@@ -21,7 +23,7 @@ export interface DockTarget {
 export interface DockCallOptions {
   readonly input?: Uint8Array;
   readonly timeoutMs?: number;
-  readonly onOutput?: (stream: "stdout" | "stderr" | undefined, data: Uint8Array) => void;
+  readonly onOutput?: (stream: "stdout" | "stderr" | undefined, data: Uint8Array) => Effect.Effect<void>;
 }
 
 type SdkCode = ConstructorParameters<typeof SdkError>[1]["code"];
@@ -39,37 +41,40 @@ export const dockSdkError = (sandboxId: string, code: SdkCode, message: string, 
 
 export const callDock = Effect.fn("callDock")(function* <Name extends DockOpName>(
   target: DockTarget,
-  op: Extract<DockOp, { op: Name }>,
+  op: { readonly op: Name } & DockRequest<Name>,
   { input = new Uint8Array(), timeoutMs = DEFAULT_TIMEOUT_MS, onOutput }: DockCallOptions = {},
 ): Effect.fn.Return<DockResult<Name>, SdkError> {
   const { relay, sandboxId, name } = target;
   const failed = (code: SdkCode, message: string, cause?: unknown) => dockSdkError(sandboxId, code, message, cause);
   const unreachable = (error: DockRelayError) => failed("unavailable", `Could not reach ${name}: ${error.message}`, error);
 
-  const callId = crypto.randomUUID();
-  let ended = false;
+  const callId = yield* Effect.sync(() => SecureRandom.uuidV4Unsafe());
+  const body = yield* Effect.orDie(Schema.encodeEffect(DockOpFromJson)(op));
+  const ended = yield* Ref.make(false);
 
-  const follow: Effect.Effect<DockResult<Name>, SdkError | CallLost> = Effect.gen(function* (): Effect.fn.Return<DockResult<Name>, SdkError | CallLost> {
+  const follow = Effect.gen(function* (): Effect.fn.Return<DockResult<Name>, SdkError | CallLost> {
     let after = -1;
     for (;;) {
       const state = yield* relay.next({ callId, after }).pipe(Effect.retry(RETRY), Effect.mapError(unreachable));
       if (!state) return yield* new CallLost({ message: `${name} lost this command.` });
       for (const chunk of state.chunks) {
         after = chunk.seq;
-        onOutput?.(chunk.stream, new Uint8Array(chunk.data));
+        if (onOutput) yield* onOutput(chunk.stream, new Uint8Array(chunk.data));
       }
       if (state.more) continue;
       if (state.status === "done") {
-        ended = true;
+        yield* Ref.set(ended, true);
         if (state.error?.code === "lost") return yield* new CallLost({ message: state.error.message });
         if (state.error) return yield* Effect.fail(failed(SDK_CODES[state.error.code], state.error.message));
-        return JSON.parse(state.result ?? "null") as DockResult<Name>;
+        return yield* Schema.decodeEffect(dockResultFromJson(op.op))(state.result ?? "null").pipe(
+          Effect.mapError((cause) => failed("provider", `${name} sent an answer that Autopr cannot read. Update the dock on it.`, cause)),
+        );
       }
       if (!state.online) return yield* new CallLost({ message: `${name} is offline.` });
     }
   });
 
-  const send = relay.send({ callId, sandboxId, op: JSON.stringify(op), input: splitChunks(input).map((chunk) => chunk.buffer), timeoutMs }).pipe(
+  const send = relay.send({ callId, sandboxId, op: body, input: splitChunks(input).map((chunk) => chunk.buffer), timeoutMs }).pipe(
     Effect.timeoutOrElse({ duration: SEND_TIMEOUT, orElse: () => Effect.fail(new DockRelayError({ message: "Sending the command took too long." })) }),
     Effect.retry({ ...RETRY, while: (error) => !error.code }),
     Effect.mapError((error) => error.code === "DEVICE_OFFLINE" || error.code === "DEVICE_NOT_FOUND"
@@ -78,9 +83,12 @@ export const callDock = Effect.fn("callDock")(function* <Name extends DockOpName
   );
 
   return yield* Effect.andThen(send, follow).pipe(
-    Effect.onError(() => ended
-      ? Effect.void
-      : relay.cancel({ callId }).pipe(Effect.retry(RETRY), Effect.timeout(CANCEL_TIMEOUT), Effect.ignore)),
+    Effect.onError(() => relay.cancel({ callId }).pipe(
+      Effect.retry(RETRY),
+      Effect.timeout(CANCEL_TIMEOUT),
+      Effect.ignore,
+      Effect.when(Effect.map(Ref.get(ended), (done) => !done)),
+    )),
     Effect.timeoutOrElse({
       duration: timeoutMs + DOCK_OFFLINE_AFTER_MS,
       orElse: () => Effect.fail(failed("timeout", `${name} did not finish the command in time.`)),

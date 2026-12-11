@@ -1,15 +1,12 @@
-import { mkdtempSync, rmSync } from "node:fs";
-import { tmpdir } from "node:os";
-import { join } from "node:path";
-
 import { DeviceLost, DockLink, type DockRelay, DockRelayError, pollNext, Sandboxes } from "@autopr/agent/sandbox";
 import { type DockError, dockSandboxId } from "@autopr/shared/dock";
-import { ConfigProvider, Effect, Fiber, Layer, Option } from "effect";
+import { ConfigProvider, Effect, Fiber, FileSystem, Layer, Option, Path, Schedule } from "effect";
 
 import { type CallRelay, handleCall, type OutputChunk } from "./calls";
+import { Commands } from "./commands";
 import { Git } from "./git";
-import { DockPaths, fromNative } from "./paths";
-import { PlatformLayer } from "./platform";
+import { DockPaths } from "./paths";
+import { NodeLayer, PlatformLayer } from "./platform";
 import { Processes } from "./processes";
 
 export const SANDBOX_ID = dockSandboxId("device-1", "thread-1");
@@ -24,20 +21,33 @@ interface StoredCall {
   fiber?: Fiber.Fiber<unknown, unknown>;
 }
 
-export const tempFolder = Effect.acquireRelease(
-  Effect.sync(() => mkdtempSync(join(tmpdir(), "autopr-dock-"))),
-  (folder) => Effect.sync(() => rmSync(folder, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 })),
-);
+export const WINDOWS = process.platform === "win32";
 
-export const dockLayer = (root: string) => Git.layer.pipe(
+export const tempFolder = Effect.gen(function* () {
+  const fs = yield* FileSystem.FileSystem;
+  return yield* Effect.acquireRelease(
+    Effect.flatMap(fs.makeTempDirectory({ prefix: "autopr-dock-" }), fs.realPath),
+    (folder) => fs.remove(folder, { recursive: true, force: true }).pipe(
+      Effect.retry({ times: 5, schedule: Schedule.spaced("100 millis") }),
+      Effect.orDie,
+    ),
+  );
+}).pipe(Effect.provide(NodeLayer));
+
+export const exists = (file: string) => FileSystem.FileSystem.use((fs) => fs.exists(file));
+
+export const git = (cwd: string, ...args: string[]) => Commands.use((commands) => commands.run("git", args, { cwd }));
+
+export const dockLayer = (...root: string[]) => Git.layer.pipe(
   Layer.provideMerge(Processes.layer),
   Layer.provideMerge(PlatformLayer),
-  Layer.provide(ConfigProvider.layer(ConfigProvider.fromUnknown({ AUTOPR_DOCK_DIR: root }))),
+  Layer.provide(Layer.unwrap(Effect.map(Path.Path, (path) => ConfigProvider.layer(ConfigProvider.fromUnknown({ AUTOPR_DOCK_DIR: path.join(...root) }))))),
+  Layer.provide(NodeLayer),
 );
 
 export const connectedDevice = Effect.fnUntraced(function* (folders: readonly string[] = []) {
-  const { worktrees } = yield* DockPaths;
-  const context = yield* Effect.context<DockPaths | Git | Processes | Layer.Success<typeof PlatformLayer>>();
+  const { fromNative, worktrees } = yield* DockPaths;
+  const context = yield* Effect.context<Git | Processes | Layer.Success<typeof PlatformLayer>>();
   const home = `${fromNative(worktrees)}/thread-1`;
   const calls = new Map<string, StoredCall>();
   const device = { online: true, loseReply: false };

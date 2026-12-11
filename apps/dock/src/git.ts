@@ -1,14 +1,13 @@
-import { statfs } from "node:fs/promises";
-
-import { type DockRepository, type DockWorktree, type DockWorktreeRequest, repositoryFullName } from "@autopr/shared/dock";
+import { type DockRepository, repositoryFullName } from "@autopr/shared/dock";
+import type { DockWorktree, DockWorktreeRequest } from "@autopr/shared/dock-protocol";
 import { turnSnapshotRefPrefix } from "@autopr/shared/thread-diff";
-import { Config, Context, Effect, FileSystem, Layer, Option, Path, Semaphore } from "effect";
+import { Array, Config, Context, Effect, FileSystem, Layer, Option, Path, RcMap, Ref, Semaphore } from "effect";
 import type { PlatformError } from "effect/PlatformError";
-import { ChildProcessSpawner } from "effect/process";
 
-import { type CommandFailed, runCommand } from "./commands";
+import { type CommandFailed, Commands } from "./commands";
 import { DockFailure, platformFailure } from "./errors";
-import { DockPaths, fromNative, toNative } from "./paths";
+import { Host } from "./host";
+import { DockPaths } from "./paths";
 import { Processes } from "./processes";
 
 const GIT_TIMEOUT = "8 minutes";
@@ -23,13 +22,8 @@ const asFailure = (error: CommandFailed | PlatformError | DockFailure) => {
   return error._tag === "PlatformError" ? platformFailure(error) : failure(error.message);
 };
 
-export const freeBytes = (path: string) => Effect.tryPromise({
-  try: () => statfs(path),
-  catch: () => failure("Could not read the free disk space on this device."),
-}).pipe(Effect.map((space) => space.bavail * space.bsize));
-
 export class Git extends Context.Service<Git, {
-  readonly linkedRepositories: (folders: readonly string[]) => Effect.Effect<DockRepository[]>;
+  readonly linkedRepositories: (folders: readonly string[]) => Effect.Effect<ReadonlyArray<DockRepository>>;
   readonly prepareWorktree: (request: DockWorktreeRequest, folders: readonly string[]) => Effect.Effect<DockWorktree, DockFailure>;
   readonly removeWorktree: (home: string) => Effect.Effect<{ readonly removed: boolean }, DockFailure>;
 }>()("@autopr/dock/git/Git") {
@@ -37,18 +31,20 @@ export class Git extends Context.Service<Git, {
     const fs = yield* FileSystem.FileSystem;
     const path = yield* Path.Path;
     const paths = yield* DockPaths;
+    const { fromNative, toNative } = paths;
+    const host = yield* Host;
+    const commands = yield* Commands;
     const processes = yield* Processes;
-    const spawner = yield* ChildProcessSpawner.ChildProcessSpawner;
     const chosenSshCommand = yield* Config.option(Config.String("GIT_SSH_COMMAND"));
     const chosenSsh = yield* Config.option(Config.String("GIT_SSH"));
-    const locks = new Map<string, Semaphore.Semaphore>();
-    let known: DockRepository[] = [];
+    const locks = yield* RcMap.make<string, Semaphore.Semaphore, never, never>({ lookup: () => Semaphore.make(1) });
+    const known = yield* Ref.make<ReadonlyArray<DockRepository>>([]);
 
-    const gitWith = (env: Record<string, string>, cwd: string, args: readonly string[]) => runCommand("git", args, {
+    const gitWith = (env: Record<string, string>, cwd: string, args: readonly string[]) => commands.run("git", args, {
       cwd,
       env: { GIT_TERMINAL_PROMPT: "0", GCM_INTERACTIVE: "false", SSH_ASKPASS: "", ...env },
       timeout: GIT_TIMEOUT,
-    }).pipe(Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, spawner));
+    });
     const git = (cwd: string, ...args: string[]) => gitWith({}, cwd, args);
     const attempt = (cwd: string, ...args: string[]) => Effect.option(git(cwd, ...args));
     const exists = (file: string) => Effect.orElseSucceed(fs.exists(file), () => false);
@@ -62,11 +58,8 @@ export class Git extends Context.Service<Git, {
     const gitOnline = (cwd: string, ...args: string[]) => Effect.flatMap(sshCommand(cwd), (command) =>
       gitWith(command ? { GIT_SSH_COMMAND: command } : {}, cwd, args));
 
-    const inOrder = <A, E, R>(key: string, work: Effect.Effect<A, E, R>) => Effect.suspend(() => {
-      const lock = locks.get(key) ?? Semaphore.makeUnsafe(1);
-      locks.set(key, lock);
-      return Semaphore.withPermit(lock, work);
-    });
+    const inOrder = <A, E, R>(key: string, work: Effect.Effect<A, E, R>) =>
+      Effect.scoped(Effect.flatMap(RcMap.get(locks, key), (lock) => Semaphore.withPermit(lock, work)));
 
     const repositoryAt = Effect.fnUntraced(function* (folder: string): Effect.fn.Return<Option.Option<DockRepository>> {
       if (!(yield* exists(path.join(folder, ".git")))) return Option.none();
@@ -89,14 +82,13 @@ export class Git extends Context.Service<Git, {
         );
         return inside.flatMap(Option.toArray);
       }));
-      known = found.flat();
-      return known;
+      return yield* Ref.setAndGet(known, found.flat());
     });
 
     const linkedClone = Effect.fnUntraced(function* (fullName: string, folders: readonly string[]) {
       const matches = (repository: DockRepository) => repository.fullName === fullName;
-      const before = known.find(matches);
-      if (before && Option.exists(yield* repositoryAt(before.path), matches)) return before.path;
+      const before = Array.findFirst(yield* Ref.get(known), matches);
+      if (Option.isSome(before) && Option.exists(yield* repositoryAt(before.value.path), matches)) return before.value.path;
       return (yield* linkedRepositories(folders)).find(matches)?.path;
     });
 
@@ -121,7 +113,7 @@ export class Git extends Context.Service<Git, {
 
     const requireFreeSpace = Effect.gen(function* () {
       yield* fs.makeDirectory(paths.worktrees, { recursive: true });
-      if ((yield* freeBytes(paths.worktrees)) < MIN_FREE_BYTES) {
+      if ((yield* host.freeBytes(paths.worktrees)) < MIN_FREE_BYTES) {
         return yield* failure("This device has less than 1 GB of free disk space, so it cannot add a worktree.");
       }
     });

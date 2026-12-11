@@ -1,90 +1,101 @@
-import { execFileSync, spawnSync } from "node:child_process";
-import { createHash } from "node:crypto";
-import { chmodSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, statSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
-import { dirname, join } from "node:path";
-import { fileURLToPath } from "node:url";
+import { it } from "@effect/vitest";
+import { Effect, FileSystem, Path, Stream } from "effect";
+import { Digest } from "effect/crypto";
+import { ChildProcess, ChildProcessSpawner } from "effect/process";
+import { describe, expect } from "vite-plus/test";
 
-import { afterEach, beforeEach, describe, expect, it } from "vite-plus/test";
+import { tempFolder, WINDOWS } from "./device.test-helper";
+import { NodeLayer } from "./platform";
 
-import { WINDOWS } from "./paths";
+const PLATFORMS = ["linux-x64", "linux-arm64", "darwin-x64", "darwin-arm64"];
 
-const template = readFileSync(join(dirname(fileURLToPath(import.meta.url)), "..", "install", "install.sh"), "utf8");
-const sha256 = (path: string) => createHash("sha256").update(readFileSync(path)).digest("hex");
-const platforms = ["linux-x64", "linux-arm64", "darwin-x64", "darwin-arm64"];
+const machine = Effect.gen(function* () {
+  const fs = yield* FileSystem.FileSystem;
+  const path = yield* Path.Path;
+  const digest = yield* Digest.Digest;
+  const spawner = yield* ChildProcessSpawner.ChildProcessSpawner;
+  const template = yield* fs.readFileString(yield* path.fromFileUrl(new URL("../install/install.sh", import.meta.url)));
+  const root = yield* tempFolder;
+  const home = path.join(root, "it's hôme");
+  const served = path.join(root, "served");
+  const sha256 = (file: string) => Effect.flatMap(fs.readFile(file), (data) => digest.digestHex(Digest.sha256, data));
 
-let root: string;
-let home: string;
-let served: string;
+  const executable = Effect.fnUntraced(function* (file: string, body: string) {
+    yield* fs.makeDirectory(path.dirname(file), { recursive: true });
+    yield* fs.writeFileString(file, `#!/bin/sh\n${body}\n`);
+    yield* fs.chmod(file, 0o755);
+  });
 
-const executable = (path: string, body: string) => {
-  mkdirSync(dirname(path), { recursive: true });
-  writeFileSync(path, `#!/bin/sh\n${body}\n`);
-  chmodSync(path, 0o755);
-};
+  yield* fs.makeDirectory(home);
+  yield* fs.makeDirectory(served);
+  const cases = yield* Effect.forEach(PLATFORMS, Effect.fnUntraced(function* (platform) {
+    const folder = `node-v1-${platform}`;
+    const node = path.join(served, folder, "bin", "node");
+    yield* executable(node, `exec '${process.execPath}' "$@"`);
+    yield* spawner.string(ChildProcess.make("tar", ["-czf", `${folder}.tar.gz`, `${folder}/bin/node`], { cwd: served }));
+    return `${platform}) archive_sha=${yield* sha256(path.join(served, `${folder}.tar.gz`))} node_sha=${yield* sha256(node)} ;;`;
+  }));
+  yield* executable(path.join(root, "bin", "curl"), `while [ $# -gt 2 ]; do shift; done\ncp "${served}/\${2##*/}" "$1"`);
+  yield* executable(path.join(root, "bin", "codesign"), "echo TeamIdentifier=HX7739G8FX >&2");
 
-beforeEach(() => {
-  root = realpathSync(mkdtempSync(join(tmpdir(), "dock-install-")));
-  home = join(root, "it's hôme");
-  served = join(root, "served");
-  mkdirSync(home);
-  mkdirSync(served);
-  for (const platform of platforms) executable(join(served, `node-v1-${platform}`, "bin", "node"), `exec '${process.execPath}' "$@"`);
-  for (const platform of platforms) execFileSync("tar", ["-czf", `node-v1-${platform}.tar.gz`, `node-v1-${platform}/bin/node`], { cwd: served });
-  executable(join(root, "bin", "curl"), `while [ $# -gt 2 ]; do shift; done\ncp "${served}/\${2##*/}" "$1"`);
-  executable(join(root, "bin", "codesign"), "echo TeamIdentifier=HX7739G8FX >&2");
+  const install = Effect.fnUntraced(function* (version: string, { script = `console.log("${version}")`, scriptSha = "" } = {}) {
+    const program = path.join(served, "autopr-dock");
+    yield* fs.writeFileString(program, script);
+    const marks = {
+      ORIGIN: "https://autopr.test",
+      CONVEX_URL: "https://example.convex.cloud",
+      VERSION: version,
+      SCRIPT_SHA: scriptSha || (yield* sha256(program)),
+      NODE_VERSION: "v1",
+      NODE_CASES: cases.join("\n"),
+    };
+    const input = Object.entries(marks).reduce((text, [mark, value]) => text.replaceAll(`@${mark}@`, value), template);
+    const handle = yield* spawner.spawn(ChildProcess.make("sh", [], {
+      stdin: Stream.encodeText(Stream.succeed(input)),
+      env: { HOME: home, SHELL: "/bin/zsh", PATH: `${path.join(root, "bin")}:${process.env.PATH}` },
+    }));
+    const out = yield* handle.all.pipe(Stream.decodeText, Stream.mkString);
+    return { status: yield* handle.exitCode, out };
+  }, Effect.scoped);
+
+  const version = Effect.map(
+    spawner.string(ChildProcess.make(path.join(home, ".autopr", "bin", "autopr"), ["dock", "version"])),
+    (printed) => printed.trim(),
+  );
+
+  return { fs, path, root, home, executable, install, version };
 });
 
-afterEach(() => rmSync(root, { recursive: true, force: true }));
+type Machine = Effect.Success<typeof machine>;
 
-const install = (version: string, { script = `console.log("${version}")`, scriptSha = "" } = {}) => {
-  const program = join(served, "autopr-dock");
-  writeFileSync(program, script);
-  const marks = {
-    ORIGIN: "https://autopr.test",
-    CONVEX_URL: "https://example.convex.cloud",
-    VERSION: version,
-    SCRIPT_SHA: scriptSha || sha256(program),
-    NODE_VERSION: "v1",
-    NODE_CASES: platforms.map((platform) =>
-      `${platform}) archive_sha=${sha256(join(served, `node-v1-${platform}.tar.gz`))} node_sha=${sha256(join(served, `node-v1-${platform}`, "bin", "node"))} ;;`).join("\n"),
-  };
-  const input = Object.entries(marks).reduce((text, [mark, value]) => text.replaceAll(`@${mark}@`, value), template);
-  const { status, stdout, stderr } = spawnSync("sh", [], {
-    input,
-    encoding: "utf8",
-    env: { HOME: home, SHELL: "/bin/zsh", PATH: `${join(root, "bin")}:${process.env.PATH}` },
-  });
-  return { status, out: `${stdout}${stderr}` };
-};
-
-const autopr = () => execFileSync(join(home, ".autopr", "bin", "autopr"), ["dock", "version"], { encoding: "utf8" }).trim();
+const test = (name: string, body: (installer: Machine) => Effect.Effect<void, unknown>) =>
+  it.live(name, () => Effect.flatMap(machine, body).pipe(Effect.provide(NodeLayer)), 20_000);
 
 describe.skipIf(WINDOWS || process.getuid?.() === 0)("install.sh", () => {
-  it("installs in a private folder, replaces an older version, and changes the profile once", () => {
-    expect(install("1.0.0-one")).toMatchObject({ status: 0 });
-    expect(autopr()).toBe("1.0.0-one");
-    expect(statSync(join(home, ".autopr")).mode & 0o777).toBe(0o700);
-    expect(install("1.0.0-two")).toMatchObject({ status: 0 });
-    expect(autopr()).toBe("1.0.0-two");
-    expect(readdirSync(join(home, ".autopr", "dock-install"))).toEqual(["1.0.0-two"]);
-    expect(readFileSync(join(home, ".zshrc"), "utf8").trim().split("\n")).toEqual(["# autopr dock", "export PATH=\"$HOME/.autopr/bin:$PATH\""]);
-  });
+  test("installs in a private folder, replaces an older version, and changes the profile once", ({ fs, path, home, install, version }) => Effect.gen(function* () {
+    expect(yield* install("1.0.0-one")).toMatchObject({ status: 0 });
+    expect(yield* version).toBe("1.0.0-one");
+    expect((yield* fs.stat(path.join(home, ".autopr"))).mode & 0o777).toBe(0o700);
+    expect(yield* install("1.0.0-two")).toMatchObject({ status: 0 });
+    expect(yield* version).toBe("1.0.0-two");
+    expect(yield* fs.readDirectory(path.join(home, ".autopr", "dock-install"))).toEqual(["1.0.0-two"]);
+    expect((yield* fs.readFileString(path.join(home, ".zshrc"))).trim().split("\n")).toEqual(["# autopr dock", "export PATH=\"$HOME/.autopr/bin:$PATH\""]);
+  }));
 
-  it("leaves the installed version working when a download is wrong or does not run", () => {
-    install("1.0.0-one");
-    expect(install("1.0.0-two", { scriptSha: "0".repeat(64) })).toMatchObject({ status: 1, out: expect.stringContaining("checksum of autopr dock does not match") });
-    expect(install("1.0.0-two", { script: "process.exit(3)" })).toMatchObject({ status: 1, out: expect.stringContaining("does not run on this machine") });
-    expect(autopr()).toBe("1.0.0-one");
-    expect(readdirSync(join(home, ".autopr", "dock-install"))).toEqual(["1.0.0-one"]);
-  });
+  test("leaves the installed version working when a download is wrong or does not run", ({ fs, path, home, install, version }) => Effect.gen(function* () {
+    yield* install("1.0.0-one");
+    expect(yield* install("1.0.0-two", { scriptSha: "0".repeat(64) })).toMatchObject({ status: 1, out: expect.stringContaining("checksum of autopr dock does not match") });
+    expect(yield* install("1.0.0-two", { script: "process.exit(3)" })).toMatchObject({ status: 1, out: expect.stringContaining("does not run on this machine") });
+    expect(yield* version).toBe("1.0.0-one");
+    expect(yield* fs.readDirectory(path.join(home, ".autopr", "dock-install"))).toEqual(["1.0.0-one"]);
+  }));
 
-  it("refuses root and musl before it writes anything", () => {
-    executable(join(root, "bin", "ldd"), "echo 'musl libc (x86_64)' >&2; exit 1");
-    executable(join(root, "bin", "uname"), "[ \"$1\" = -s ] && echo Linux || echo x86_64");
-    expect(install("1.0.0-one")).toMatchObject({ status: 1, out: expect.stringContaining("musl") });
-    executable(join(root, "bin", "id"), "echo 0");
-    expect(install("1.0.0-one")).toMatchObject({ status: 1, out: expect.stringContaining("do not install as root") });
-    expect(existsSync(join(home, ".autopr"))).toBe(false);
-  });
+  test("refuses root and musl before it writes anything", ({ fs, path, root, home, executable, install }) => Effect.gen(function* () {
+    yield* executable(path.join(root, "bin", "ldd"), "echo 'musl libc (x86_64)' >&2; exit 1");
+    yield* executable(path.join(root, "bin", "uname"), "[ \"$1\" = -s ] && echo Linux || echo x86_64");
+    expect(yield* install("1.0.0-one")).toMatchObject({ status: 1, out: expect.stringContaining("musl") });
+    yield* executable(path.join(root, "bin", "id"), "echo 0");
+    expect(yield* install("1.0.0-one")).toMatchObject({ status: 1, out: expect.stringContaining("do not install as root") });
+    expect(yield* fs.exists(path.join(home, ".autopr"))).toBe(false);
+  }));
 });

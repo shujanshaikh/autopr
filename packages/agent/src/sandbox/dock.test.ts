@@ -6,7 +6,8 @@ import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 
 import { assert, describe, it } from "@effect/vitest";
-import { DOCK_FILE_BYTES, type DockFileInfo, type DockOp, dockSandboxId } from "@autopr/shared/dock";
+import { DOCK_FILE_BYTES, dockSandboxId } from "@autopr/shared/dock";
+import type { DockFileInfo, DockOp } from "@autopr/shared/dock-protocol";
 import { Effect, Option } from "effect";
 
 import { machineTools } from "../harness/tools";

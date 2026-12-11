@@ -1,15 +1,14 @@
-import { createServer } from "node:net";
-import { join } from "node:path";
-
-import type { DockOp } from "@autopr/shared/dock";
+import type { DockOp } from "@autopr/shared/dock-protocol";
+import * as NodeSocketServer from "@effect/platform-node-shared/NodeSocketServer";
 import { it } from "@effect/vitest";
 import { type FunctionReference, getFunctionName } from "convex/server";
-import { Deferred, Effect, Fiber, Layer, Queue, Scope, Stream } from "effect";
+import { Deferred, Effect, Exit, Fiber, Layer, Queue, Redacted, Scope, Stream } from "effect";
+import { NetAddress } from "effect/net";
 import { describe, expect } from "vite-plus/test";
 
 import { dockLayer, tempFolder } from "./device.test-helper";
 import { UserError } from "./errors";
-import { fromNative } from "./paths";
+import { posixPath } from "./paths";
 import { Relay, RelayError } from "./relay";
 import { runSession } from "./session";
 
@@ -18,7 +17,7 @@ type Reply = (args: Args) => Effect.Effect<unknown, RelayError>;
 type Inbox = { readonly status: "ready"; readonly open: string[]; readonly cancelled: string[] };
 
 const exec = (command: string) => Effect.sync(() => ({
-  op: JSON.stringify({ op: "exec", command, cwd: fromNative(process.cwd()), env: {}, timeoutMs: 20_000 } satisfies DockOp),
+  op: JSON.stringify({ op: "exec", command, cwd: posixPath(process.cwd()), env: {}, timeoutMs: 20_000 } satisfies DockOp),
   input: [],
 }));
 
@@ -31,7 +30,7 @@ const connectedSession = Effect.fnUntraced(function* (replies: Record<string, Re
     ...replies,
   };
   const relay = Relay.of({
-    connected: () => true,
+    connected: Effect.succeed(true),
     mutation: (ref, args) => Effect.suspend(() => {
       const name = getFunctionName(ref as FunctionReference<"mutation">);
       sent.push(name);
@@ -39,9 +38,9 @@ const connectedSession = Effect.fnUntraced(function* (replies: Record<string, Re
     }),
     updates: () => Stream.fromQueue(inbox) as unknown as Stream.Stream<never, RelayError>,
   });
-  const session = yield* runSession({ token: "token", folders: [], onReady: () => onReady }).pipe(
+  const session = yield* runSession({ token: Redacted.make("token"), folders: [], onReady: () => onReady }).pipe(
     Effect.provideService(Relay, relay),
-    Effect.provide(dockLayer(join(root, "dock"))),
+    Effect.provide(dockLayer(root, "dock")),
     Effect.forkScoped,
   );
   const show = (open: string[], cancelled: string[] = []) => Queue.offer(inbox, { status: "ready", open, cancelled });
@@ -104,17 +103,11 @@ describe("a dock session", () => {
 
 describe("the connection to Convex", () => {
   it.live("closes when the other side never answers", () => Effect.gen(function* () {
-    const server = yield* Effect.acquireRelease(
-      Effect.callback<ReturnType<typeof createServer>>((resume) => {
-        const listening = createServer((socket) => void socket.on("error", () => undefined)).listen(0, "127.0.0.1", () => resume(Effect.succeed(listening)));
-      }),
-      (open) => Effect.sync(() => open.close()),
-    );
-    const address = server.address();
-    const port = typeof address === "object" ? address?.port : undefined;
+    const server = yield* NodeSocketServer.make({ host: "127.0.0.1", port: 0 });
+    const port = NetAddress.isInetAddressV4(server.address) ? server.address.port : 0;
     const scope = yield* Scope.make();
     yield* Layer.buildWithScope(Relay.layer(`http://127.0.0.1:${port}`), scope);
     yield* Effect.sleep("200 millis");
-    yield* Scope.close(scope, yield* Effect.exit(Effect.void)).pipe(Effect.timeout("5 seconds"));
+    yield* Scope.close(scope, Exit.void).pipe(Effect.timeout("5 seconds"));
   }), 20_000);
 });

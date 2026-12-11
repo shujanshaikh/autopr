@@ -1,9 +1,8 @@
-import { createHash } from "node:crypto";
-import { fileURLToPath } from "node:url";
-
+import * as NodeCrypto from "@effect/platform-node-shared/NodeCrypto";
 import * as NodeFileSystem from "@effect/platform-node-shared/NodeFileSystem";
 import * as NodePath from "@effect/platform-node-shared/NodePath";
 import { Effect, FileSystem, Layer, Path, Schema } from "effect";
+import { Digest } from "effect/crypto";
 import { build } from "vite-plus";
 
 const VERSION_MARK = "autopr-dock-version";
@@ -27,7 +26,10 @@ const NodeRuntime = Schema.Struct({
   platforms: Schema.Record(Schema.String, Schema.Struct({ download: Schema.String, node: Schema.String })),
 });
 
-const sha256 = (data: string) => createHash("sha256").update(data).digest("hex");
+const sha256 = Effect.fnUntraced(function* (data: string) {
+  const digest = yield* Digest.Digest;
+  return yield* digest.digestHex(Digest.sha256, new TextEncoder().encode(data));
+});
 const isWindows = (platform: string) => platform.startsWith("win32");
 
 const bundle = Effect.fn("bundleDock")(function* (root: string) {
@@ -59,18 +61,19 @@ const bundle = Effect.fn("bundleDock")(function* (root: string) {
 export const buildDock = Effect.gen(function* () {
   const fs = yield* FileSystem.FileSystem;
   const path = yield* Path.Path;
-  const root = fileURLToPath(new URL(".", import.meta.url));
+  const root = yield* path.fromFileUrl(new URL(".", import.meta.url));
   const read = (...file: string[]) => fs.readFileString(path.join(root, ...file));
   const { version } = yield* Effect.flatMap(read("package.json"), Schema.decodeEffect(Schema.fromJsonString(Package)));
   const node = yield* Effect.flatMap(read("node-runtime.json"), Schema.decodeEffect(Schema.fromJsonString(NodeRuntime)));
   const platforms = Object.entries(node.platforms);
 
   const code = yield* bundle(root);
-  const release = `${version}-${sha256(code + node.version).slice(0, 10)}`;
+  const release = `${version}-${(yield* sha256(code + node.version)).slice(0, 10)}`;
   const script = code.replaceAll(VERSION_MARK, release);
+  const scriptSha = yield* sha256(script);
   const marks: Record<string, string> = {
     VERSION: release,
-    SCRIPT_SHA: sha256(script),
+    SCRIPT_SHA: scriptSha,
     NODE_VERSION: node.version,
     NODE_CASES: platforms
       .filter(([platform]) => !isWindows(platform))
@@ -91,7 +94,7 @@ export const buildDock = Effect.gen(function* () {
     installPs1: yield* installer("install.ps1"),
     files: Object.fromEntries(platforms.map(([platform, { node }]) => [platform, {
       [isWindows(platform) ? "node.exe" : "node"]: node,
-      "autopr-dock.mjs": sha256(script),
+      "autopr-dock.mjs": scriptSha,
     }])),
   } satisfies DockRelease;
-}).pipe(Effect.provide(Layer.merge(NodeFileSystem.layer, NodePath.layer)));
+}).pipe(Effect.provide(Layer.mergeAll(NodeFileSystem.layer, NodePath.layer, NodeCrypto.layerDigest)));

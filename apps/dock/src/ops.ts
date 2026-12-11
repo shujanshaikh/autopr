@@ -1,8 +1,7 @@
-import type { DockOp } from "@autopr/shared/dock";
-import { Effect, type FileSystem, type Path } from "effect";
+import { DockOp, dockResultFromJson } from "@autopr/shared/dock-protocol";
+import { Effect, Schema } from "effect";
 
-import { DockFailure } from "./errors";
-import { listFolder, makeFolder, readSlice, removePath, statAll, writeSlice } from "./files";
+import { Files } from "./files";
 import { Git } from "./git";
 import { Processes } from "./processes";
 
@@ -12,36 +11,22 @@ export interface OpContext {
   readonly onOutput: (stream: "stdout" | "stderr" | undefined, data: Uint8Array) => Effect.Effect<void>;
 }
 
-export const perform = Effect.fn("perform")(function* (op: DockOp, { folders, input, onOutput }: OpContext): Effect.fn.Return<unknown, DockFailure, FileSystem.FileSystem | Path.Path | Git | Processes> {
-  const processes = yield* Processes;
+export const perform = Effect.fn("perform")(function* (op: DockOp, { folders, input, onOutput }: OpContext) {
+  const files = yield* Files;
   const git = yield* Git;
-  switch (op.op) {
-    case "exec":
-      return yield* processes.exec({ ...op, stdin: input.byteLength > 0 ? input : undefined }, onOutput);
-    case "spawn":
-      return yield* processes.start(op);
-    case "kill":
-      return yield* processes.kill(op.pid, op.graceMs);
-    case "stat":
-      return yield* statAll(op.paths);
-    case "read":
-      return yield* readSlice(op, (data) => onOutput(undefined, data));
-    case "write":
-      return yield* writeSlice(op, input);
-    case "list":
-      return yield* listFolder(op.path);
-    case "remove":
-      return yield* removePath(op);
-    case "mkdir":
-      return yield* makeFolder(op.path);
-    case "prepareWorktree":
-      return yield* git.prepareWorktree(op, folders);
-    case "removeWorktree":
-      return yield* git.removeWorktree(op.home);
-    default:
-      return yield* new DockFailure({
-        code: "failed",
-        message: "This version of the dock does not know that request. Run the installer again to update it.",
-      });
-  }
+  const processes = yield* Processes;
+  const result = yield* DockOp.match(op, {
+    exec: (request) => processes.exec({ ...request, stdin: input.byteLength > 0 ? input : undefined }, onOutput),
+    spawn: processes.start,
+    kill: ({ pid, graceMs }) => processes.kill(pid, graceMs),
+    stat: ({ paths }) => files.stat(paths),
+    read: (request) => files.read(request, (data) => onOutput(undefined, data)),
+    write: (request) => files.write(request, input),
+    list: ({ path }) => files.list(path),
+    remove: files.remove,
+    mkdir: ({ path }) => files.makeFolder(path),
+    prepareWorktree: (request) => git.prepareWorktree(request, folders),
+    removeWorktree: ({ home }) => git.removeWorktree(home),
+  });
+  return yield* Effect.orDie(Schema.encodeUnknownEffect(dockResultFromJson(op.op))(result ?? null));
 });

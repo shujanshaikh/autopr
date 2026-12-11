@@ -1,10 +1,11 @@
-
-import { Clock, Config, Context, Duration, Effect, Exit, Fiber, FileSystem, Layer, Option, Path, Scope, Stream } from "effect";
+import type { DockRequest, DockResult } from "@autopr/shared/dock-protocol";
+import { Clock, Config, Context, Duration, Effect, Exit, Fiber, FileSystem, HashMap, Layer, Option, Path, Ref, Schedule, Scope, Stream } from "effect";
 import { ChildProcess, ChildProcessSpawner } from "effect/process";
 
-import { runCommand } from "./commands";
+import { Commands } from "./commands";
 import { DockFailure, platformFailure, UserError } from "./errors";
-import { DockPaths, toNative, WINDOWS } from "./paths";
+import { Host } from "./host";
+import { DockPaths } from "./paths";
 
 const STOP_GRACE = Duration.seconds(1);
 const CLOSE_GRACE_MS = 250;
@@ -12,23 +13,9 @@ const MAX_CLOSE_MS = 2_000;
 const CLOSE_POLL = Duration.millis(50);
 const STOP_COMMAND = /^kill -(?:TERM|KILL) -(\d+) 2>\/dev\/null \|\| true$/;
 
-export interface ShellCommand {
-  readonly command: string;
-  readonly cwd: string;
-  readonly env: Record<string, string>;
-}
-
-export interface ExecCommand extends ShellCommand {
-  readonly timeoutMs: number;
-  readonly stdin?: Uint8Array | undefined;
-}
-
-export interface ExecResult {
-  readonly exitCode: number | null;
-  readonly timedOut: boolean;
-}
-
-export type OnOutput = (stream: "stdout" | "stderr", data: Uint8Array) => Effect.Effect<void>;
+type ShellCommand = Omit<DockRequest<"spawn">, "op">;
+type ExecCommand = Omit<DockRequest<"exec">, "op"> & { readonly stdin?: Uint8Array | undefined };
+type OnOutput = (stream: "stdout" | "stderr", data: Uint8Array) => Effect.Effect<void>;
 
 interface Group {
   readonly handle: ChildProcessSpawner.ChildProcessHandle;
@@ -37,10 +24,12 @@ interface Group {
 
 export const findBash = Effect.gen(function* () {
   const fs = yield* FileSystem.FileSystem;
-  if (!WINDOWS) return (yield* Effect.orElseSucceed(fs.exists("/bin/bash"), () => false)) ? "/bin/bash" : "bash";
+  const { isWindows } = yield* Host;
+  if (!isWindows) return (yield* Effect.orElseSucceed(fs.exists("/bin/bash"), () => false)) ? "/bin/bash" : "bash";
   const path = yield* Path.Path;
+  const commands = yield* Commands;
   const configured = yield* Config.option(Config.String("AUTOPR_GIT_BASH"));
-  const execPath = yield* Effect.option(runCommand("git", ["--exec-path"]));
+  const execPath = yield* Effect.option(commands.run("git", ["--exec-path"]));
   const candidates = [
     ...Option.toArray(configured),
     "C:\\Program Files\\Git\\bin\\bash.exe",
@@ -54,32 +43,26 @@ export const findBash = Effect.gen(function* () {
   });
 });
 
-const groupAlive = (pid: number) => Effect.sync(() => {
-  try {
-    process.kill(WINDOWS ? pid : -pid, 0);
-    return true;
-  } catch (error) {
-    return error instanceof Error && Reflect.get(error, "code") === "EPERM";
-  }
-});
-
 export class Processes extends Context.Service<Processes, {
-  readonly exec: (input: ExecCommand, onOutput: OnOutput) => Effect.Effect<ExecResult, DockFailure>;
-  readonly start: (input: ShellCommand) => Effect.Effect<{ readonly pid: number }, DockFailure>;
+  readonly exec: (input: ExecCommand, onOutput: OnOutput) => Effect.Effect<DockResult<"exec">, DockFailure>;
+  readonly start: (input: ShellCommand) => Effect.Effect<DockResult<"spawn">, DockFailure>;
   readonly kill: (pid: number, grace?: Duration.Input) => Effect.Effect<void>;
   readonly stop: (within?: string) => Effect.Effect<void>;
 }>()("@autopr/dock/processes/Processes") {
   static readonly layer = Layer.effect(Processes, Effect.gen(function* () {
     const fs = yield* FileSystem.FileSystem;
     const path = yield* Path.Path;
-    const paths = yield* DockPaths;
+    const { toNative, worktrees } = yield* DockPaths;
+    const host = yield* Host;
     const spawner = yield* ChildProcessSpawner.ChildProcessSpawner;
     const layerScope = yield* Effect.scope;
     const bash = yield* findBash;
-    const groups = new Map<number, Group>();
+    const groups = yield* Ref.make(HashMap.empty<number, Group>());
 
+    const forget = (pids: Iterable<number>) => Ref.update(groups, HashMap.removeMany(pids));
     const forgetEnded = Effect.gen(function* () {
-      for (const pid of groups.keys()) if (!(yield* groupAlive(pid))) groups.delete(pid);
+      const pids = HashMap.keys(yield* Ref.get(groups));
+      yield* forget(yield* Effect.filter(pids, (pid) => Effect.map(host.groupAlive(pid), (alive) => !alive)));
     });
 
     const spawn = Effect.fnUntraced(function* (input: ShellCommand, stdio: Pick<ChildProcess.CommandOptions, "stdin" | "stdout" | "stderr">) {
@@ -96,22 +79,22 @@ export class Processes extends Context.Service<Processes, {
         ...stdio,
       })).pipe(Effect.mapError(platformFailure));
       yield* Effect.ignore(handle.unref);
-      groups.set(handle.pid, { handle, cwd });
+      yield* Ref.update(groups, HashMap.set<number, Group>(handle.pid, { handle, cwd }));
       yield* Effect.addFinalizer((exit) => Exit.hasInterrupts(exit) ? stopGroup(handle.pid) : Effect.void);
       return handle;
     }, Effect.uninterruptible);
 
-    const stopGroup = (pid: number, grace: Duration.Input = STOP_GRACE) => Effect.suspend(() => {
-      const group = groups.get(pid);
-      if (!group) return Effect.void;
-      return group.handle.kill({ killSignal: "SIGTERM", forceKillAfter: grace }).pipe(
+    const stopGroup = Effect.fnUntraced(function* (pid: number, grace: Duration.Input = STOP_GRACE) {
+      const group = HashMap.get(yield* Ref.get(groups), pid);
+      if (Option.isNone(group)) return;
+      yield* group.value.handle.kill({ killSignal: "SIGTERM", forceKillAfter: grace }).pipe(
         Effect.ignore,
-        Effect.ensuring(Effect.sync(() => groups.delete(pid))),
+        Effect.ensuring(forget([pid])),
       );
     });
 
     const exec = Effect.fn("Processes.exec")(function* (input: ExecCommand, onOutput: OnOutput) {
-      const stop = WINDOWS ? STOP_COMMAND.exec(input.command) : null;
+      const stop = host.isWindows ? STOP_COMMAND.exec(input.command) : null;
       if (stop) {
         yield* stopGroup(Number(stop[1]));
         return { exitCode: 0, timedOut: false };
@@ -121,27 +104,22 @@ export class Processes extends Context.Service<Processes, {
         stdout: "pipe",
         stderr: "pipe",
       });
-      let sending = 0;
-      let lastOutputAt = yield* Clock.currentTimeMillis;
+      const output = yield* Ref.make({ sending: 0, lastAt: yield* Clock.currentTimeMillis });
       const forward = (stream: "stdout" | "stderr") => Stream.runForEach(handle[stream], (data) => Effect.acquireUseRelease(
-        Effect.sync(() => {
-          sending += 1;
-        }),
+        Ref.update(output, ({ sending, lastAt }) => ({ sending: sending + 1, lastAt })),
         () => onOutput(stream, data),
-        () => Effect.map(Clock.currentTimeMillis, (now) => {
-          sending -= 1;
-          lastOutputAt = now;
-        }),
+        () => Effect.flatMap(Clock.currentTimeMillis, (now) => Ref.update(output, ({ sending }) => ({ sending: sending - 1, lastAt: now }))),
       ));
       const forwarding = yield* Effect.forkIn(Effect.all([forward("stdout"), forward("stderr")], { concurrency: "unbounded", discard: true }), layerScope);
       const quiet = Effect.gen(function* () {
         const exitedAt = yield* Clock.currentTimeMillis;
-        lastOutputAt = exitedAt;
-        let now = exitedAt;
-        while (sending > 0 || now - lastOutputAt < CLOSE_GRACE_MS && now - exitedAt < MAX_CLOSE_MS) {
-          yield* Effect.sleep(CLOSE_POLL);
-          now = yield* Clock.currentTimeMillis;
-        }
+        yield* Ref.update(output, ({ sending }) => ({ sending, lastAt: exitedAt }));
+        const isQuiet = Effect.gen(function* () {
+          const now = yield* Clock.currentTimeMillis;
+          const { sending, lastAt } = yield* Ref.get(output);
+          return sending === 0 && (now - lastAt >= CLOSE_GRACE_MS || now - exitedAt >= MAX_CLOSE_MS);
+        });
+        yield* Effect.repeat(isQuiet, { until: (quiet) => quiet, schedule: Schedule.spaced(CLOSE_POLL) });
       });
       return yield* Effect.gen(function* () {
         const exitCode = yield* handle.exitCode.pipe(
@@ -169,13 +147,13 @@ export class Processes extends Context.Service<Processes, {
         Effect.onExit((exit) => Scope.close(scope, exit)),
         Effect.forkIn(layerScope),
       );
-      return { pid: handle.pid as number };
+      return { pid: handle.pid };
     });
 
     const recordStopped = Effect.fnUntraced(function* (stopped: ReadonlySet<string>) {
       const entries = (folder: string) => Effect.orElseSucceed(fs.readDirectory(folder), (): string[] => []);
-      for (const thread of yield* entries(paths.worktrees)) {
-        const records = path.join(paths.worktrees, thread, ".autopr", "processes");
+      for (const thread of yield* entries(worktrees)) {
+        const records = path.join(worktrees, thread, ".autopr", "processes");
         for (const name of yield* entries(records)) {
           const pid = yield* Effect.orElseSucceed(fs.readFileString(path.join(records, name, "pid")), () => "");
           if (stopped.has(pid.trim())) yield* Effect.ignore(fs.writeFileString(path.join(records, name, "exit"), "143", { flag: "wx" }));
@@ -185,7 +163,7 @@ export class Processes extends Context.Service<Processes, {
 
     const stop = Effect.fn("Processes.stop")(function* (within?: string) {
       const inside = (cwd: string) => !within || cwd === within || cwd.startsWith(`${within}${path.sep}`);
-      const pids = [...groups].flatMap(([pid, { cwd }]) => inside(cwd) ? [pid] : []);
+      const pids = [...HashMap.keys(HashMap.filter(yield* Ref.get(groups), ({ cwd }) => inside(cwd)))];
       if (pids.length === 0) return;
       yield* Effect.forEach(pids, (pid) => stopGroup(pid), { concurrency: "unbounded", discard: true });
       yield* recordStopped(new Set(pids.map(String)));

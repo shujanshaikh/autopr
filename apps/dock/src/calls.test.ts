@@ -1,25 +1,34 @@
-import { join } from "node:path";
-
 import { it } from "@effect/vitest";
 import { Effect } from "effect";
 import { describe, expect } from "vite-plus/test";
 
 import { type FinishedCall, handleCall, type OutputChunk } from "./calls";
-import { dockLayer, tempFolder } from "./device.test-helper";
-import { WINDOWS } from "./paths";
+import { dockLayer, tempFolder, WINDOWS } from "./device.test-helper";
 import { RelayError } from "./relay";
 
-const runCommand = Effect.fnUntraced(function* (command: string, emit: (chunks: OutputChunk[]) => Effect.Effect<unknown, RelayError>) {
+const answerTo = Effect.fnUntraced(function* (op: (root: string) => object, emit: (chunks: OutputChunk[]) => Effect.Effect<unknown, RelayError>) {
   const root = yield* tempFolder;
   let finished: FinishedCall | undefined;
   yield* handleCall({
-    claim: () => Effect.succeed({ op: JSON.stringify({ op: "exec", command, cwd: root, env: {}, timeoutMs: 20_000 }), input: [] }),
+    claim: () => Effect.succeed({ op: JSON.stringify(op(root)), input: [] }),
     emit: (_, chunks) => emit(chunks),
     finish: (_, result) => Effect.sync(() => {
       finished = result;
     }),
-  }, "call-1", []).pipe(Effect.provide(dockLayer(join(root, "dock"))));
+  }, "call-1", []).pipe(Effect.provide(dockLayer(root, "dock")));
   return finished!;
+});
+
+const runCommand = (command: string, emit: (chunks: OutputChunk[]) => Effect.Effect<unknown, RelayError>) =>
+  answerTo((cwd) => ({ op: "exec", command, cwd, env: {}, timeoutMs: 20_000 }), emit);
+
+describe("a request this dock does not know", () => {
+  it.live("says that the dock needs an update", () => Effect.gen(function* () {
+    expect(yield* answerTo(() => ({ op: "teleport" }), () => Effect.void)).toEqual({
+      chunks: [],
+      error: { code: "failed", message: expect.stringContaining("Run the installer again to update it.") },
+    });
+  }), 15_000);
 });
 
 describe("the output of a call", () => {

@@ -1,48 +1,48 @@
-import { execFileSync } from "node:child_process";
-import { existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
-import { join } from "node:path";
-
 import { SandboxOffline, Sandboxes } from "@autopr/agent/sandbox";
-import type { DockWorktreeRequest } from "@autopr/shared/dock";
+import type { DockWorktreeRequest } from "@autopr/shared/dock-protocol";
 import { it } from "@effect/vitest";
-import { Deferred, Effect, Fiber, Option, type Scope } from "effect";
+import { Deferred, Effect, Fiber, FileSystem, type Layer, Option, Path, type Scope } from "effect";
 import { describe, expect } from "vite-plus/test";
 
-import { connectedDevice, dockLayer, SANDBOX_ID, tempFolder } from "./device.test-helper";
-import { DockPaths, toNative, WINDOWS } from "./paths";
+import { connectedDevice, dockLayer, exists, git as plainGit, SANDBOX_ID, tempFolder, WINDOWS } from "./device.test-helper";
+import { DockPaths } from "./paths";
 import { Processes } from "./processes";
 
 const git = (cwd: string, ...args: string[]) =>
-  execFileSync("git", ["-c", "user.name=Test", "-c", "user.email=test@example.com", ...args], { cwd, encoding: "utf8" }).trim();
+  plainGit(cwd, "-c", "user.name=Test", "-c", "user.email=test@example.com", ...args);
 
-type Needs = Processes | DockPaths | Scope.Scope | Effect.Services<ReturnType<typeof connectedDevice>>;
+type Needs = Layer.Success<ReturnType<typeof dockLayer>> | Scope.Scope;
 
 const test = (name: string, body: () => Effect.Effect<void, unknown, Needs>, skip = false) =>
   it.live.skipIf(skip)(name, () => Effect.gen(function* () {
     const root = yield* tempFolder;
-    yield* Effect.provide(body(), dockLayer(join(root, "dock")));
+    yield* Effect.provide(body(), dockLayer(root, "dock"));
   }), 60_000);
 
 const connect = Sandboxes.use((sandboxes) => sandboxes.connect({ sandboxId: SANDBOX_ID }));
 
 const openThread = Effect.fnUntraced(function* (folders: readonly string[] = []) {
+  const fs = yield* FileSystem.FileSystem;
+  const path = yield* Path.Path;
+  const { toNative } = yield* DockPaths;
   const device = yield* connectedDevice(folders);
-  mkdirSync(toNative(device.home), { recursive: true });
-  return { ...device, ...(yield* device.onDevice(connect)) };
+  const folder = toNative(device.home);
+  yield* fs.makeDirectory(folder, { recursive: true });
+  return { ...device, ...(yield* device.onDevice(connect)), fs, path, folder };
 });
 
 const lines = (text: string) => text.trim().split(/\r?\n/);
 
 describe("a thread on a device", () => {
   test("runs commands in bash, with separate output, exit codes, input and environment", () => Effect.gen(function* () {
-    const { sdk, home } = yield* openThread();
+    const { sdk, home, folder, path } = yield* openThread();
     const result = yield* Effect.promise(() => sdk.run("echo out; echo err >&2; echo \"$NAME\"; exit 3", { cwd: home, env: { NAME: "a b" } }));
     expect(result).toMatchObject({ exitCode: 3, timedOut: false });
     expect(lines(result.stdout)).toEqual(["out", "a b"]);
     expect(lines(result.stderr)).toEqual(["err"]);
-    const folder = yield* Effect.promise(() => sdk.run("pwd -P && touch here", { cwd: home }));
-    expect(lines(folder.stdout)[0]).toMatch(/thread-1$/);
-    expect(existsSync(join(toNative(home), "here"))).toBe(true);
+    const entered = yield* Effect.promise(() => sdk.run("pwd -P && touch here", { cwd: home }));
+    expect(lines(entered.stdout)[0]).toMatch(/thread-1$/);
+    expect(yield* exists(path.join(folder, "here"))).toBe(true);
   }));
 
   test("carries large output and files whole, in order", () => Effect.gen(function* () {
@@ -65,7 +65,7 @@ describe("a thread on a device", () => {
   }));
 
   test("stops a command and its children on a timeout and on cancel", () => Effect.gen(function* () {
-    const { sdk, home } = yield* openThread();
+    const { sdk, home, folder, path } = yield* openThread();
     const alive = "sleep 2; touch survived";
     const timedOut = yield* Effect.promise(() => sdk.run(`echo started; (${alive}) & wait`, { cwd: home, timeoutMs: 500 }));
     expect(timedOut).toMatchObject({ timedOut: true });
@@ -77,33 +77,33 @@ describe("a thread on a device", () => {
     abort.abort();
     yield* Effect.promise(() => running);
     yield* Effect.sleep("2500 millis");
-    expect(existsSync(join(toNative(home), "survived"))).toBe(false);
+    expect(yield* exists(path.join(folder, "survived"))).toBe(false);
   }));
 
   test("returns when the shell exits, and leaves what it started in the background running", () => Effect.gen(function* () {
-    const { sdk, home } = yield* openThread();
+    const { sdk, home, folder, path } = yield* openThread();
     const startedAt = Date.now();
     const result = yield* Effect.promise(() => sdk.run("(sleep 2; touch background) & echo done", { cwd: home }));
     expect(lines(result.stdout)).toEqual(["done"]);
     expect(Date.now() - startedAt).toBeLessThan(1_900);
     yield* Effect.sleep("2500 millis");
-    expect(existsSync(join(toNative(home), "background"))).toBe(true);
+    expect(yield* exists(path.join(folder, "background"))).toBe(true);
   }));
 
   test("returns while a background child keeps printing, and that child can go on printing", () => Effect.gen(function* () {
-    const { sdk, home } = yield* openThread();
+    const { sdk, home, folder, path } = yield* openThread();
     const child = "for i in $(seq 1 30); do echo tick; sleep 0.1; done; head -c 1000000 /dev/zero; touch background";
     const result = yield* Effect.promise(() => sdk.run(`(${child}) & echo done`, { cwd: home }));
     expect(result.stdout).toContain("done");
-    expect(existsSync(join(toNative(home), "background"))).toBe(false);
+    expect(yield* exists(path.join(folder, "background"))).toBe(false);
     yield* Effect.sleep("100 millis").pipe(
-      Effect.repeat({ until: () => existsSync(join(toNative(home), "background")) }),
+      Effect.repeat({ until: () => exists(path.join(folder, "background")) }),
       Effect.timeout("20 seconds"),
     );
   }));
 
   test("leaves nothing running when a command is cancelled while it starts", () => Effect.gen(function* () {
-    const { home } = yield* openThread();
+    const { home, folder, fs } = yield* openThread();
     const processes = yield* Processes;
     yield* Effect.forEach(Array.from({ length: 24 }, (_, index) => index), Effect.fnUntraced(function* (index) {
       const running = yield* Effect.forkChild(processes.exec({ command: `sleep 1; touch survived-${index}`, cwd: home, env: {}, timeoutMs: 20_000 }, () => Effect.void), { startImmediately: true });
@@ -111,7 +111,7 @@ describe("a thread on a device", () => {
       yield* Fiber.interrupt(running);
     }), { discard: true });
     yield* Effect.sleep("2500 millis");
-    expect(readdirSync(toNative(home))).toEqual([]);
+    expect(yield* fs.readDirectory(folder)).toEqual([]);
   }), WINDOWS);
 
   test("starts background processes, reads their logs, and stops them when the dock stops", () => Effect.gen(function* () {
@@ -144,20 +144,22 @@ describe("a thread on a device", () => {
 });
 
 const repository = Effect.fnUntraced(function* () {
+  const fs = yield* FileSystem.FileSystem;
+  const path = yield* Path.Path;
   const folder = yield* tempFolder;
-  const origin = join(folder, "origin.git");
-  const clone = join(folder, "code", "widget");
-  mkdirSync(join(folder, "code"));
-  git(folder, "init", "-q", "--bare", "-b", "main", origin);
-  git(folder, "clone", "-q", origin, clone);
-  git(clone, "checkout", "-q", "-B", "main");
-  writeFileSync(join(clone, "README.md"), "one\n");
-  git(clone, "add", ".");
-  git(clone, "commit", "-qm", "first");
-  git(clone, "push", "-q", "origin", "main");
-  git(clone, "remote", "set-url", "origin", "https://github.com/Acme/Widget.git");
-  git(clone, "config", `url.${origin.replaceAll("\\", "/")}.insteadOf`, "https://github.com/Acme/Widget.git");
-  return { clone, code: join(folder, "code"), origin };
+  const origin = path.join(folder, "origin.git");
+  const clone = path.join(folder, "code", "widget");
+  yield* fs.makeDirectory(path.join(folder, "code"));
+  yield* git(folder, "init", "-q", "--bare", "-b", "main", origin);
+  yield* git(folder, "clone", "-q", origin, clone);
+  yield* git(clone, "checkout", "-q", "-B", "main");
+  yield* fs.writeFileString(path.join(clone, "README.md"), "one\n");
+  yield* git(clone, "add", ".");
+  yield* git(clone, "commit", "-qm", "first");
+  yield* git(clone, "push", "-q", "origin", "main");
+  yield* git(clone, "remote", "set-url", "origin", "https://github.com/Acme/Widget.git");
+  yield* git(clone, "config", `url.${origin.replaceAll("\\", "/")}.insteadOf`, "https://github.com/Acme/Widget.git");
+  return { clone, code: path.join(folder, "code"), origin };
 });
 
 const request = (home: string, change: Partial<DockWorktreeRequest> = {}): DockWorktreeRequest => ({
@@ -172,17 +174,17 @@ const request = (home: string, change: Partial<DockWorktreeRequest> = {}): DockW
 describe("worktrees on a device", () => {
   test("adds a worktree next to the linked clone, leaves the clone alone, and reopens it", () => Effect.gen(function* () {
     const { clone, code } = yield* repository();
-    writeFileSync(join(clone, "README.md"), "my unfinished edit\n");
-    const { home, sandbox } = yield* openThread([code]);
+    const { home, sandbox, folder, fs, path } = yield* openThread([code]);
+    yield* fs.writeFileString(path.join(clone, "README.md"), "my unfinished edit\n");
     const prepared = yield* sandbox.device!.prepareWorktree(request(home));
-    const worktree = join(toNative(home), "widget");
-    expect(prepared.headSha).toBe(git(clone, "rev-parse", "main"));
-    expect(git(worktree, "branch", "--show-current")).toBe("autopr/note");
-    expect(readFileSync(join(worktree, "README.md"), "utf8").trim()).toBe("one");
-    expect(readFileSync(join(clone, "README.md"), "utf8")).toBe("my unfinished edit\n");
-    writeFileSync(join(worktree, "note.txt"), "kept\n");
+    const worktree = path.join(folder, "widget");
+    expect(prepared.headSha).toBe(yield* git(clone, "rev-parse", "main"));
+    expect(yield* git(worktree, "branch", "--show-current")).toBe("autopr/note");
+    expect((yield* fs.readFileString(path.join(worktree, "README.md"))).trim()).toBe("one");
+    expect(yield* fs.readFileString(path.join(clone, "README.md"))).toBe("my unfinished edit\n");
+    yield* fs.writeFileString(path.join(worktree, "note.txt"), "kept\n");
     yield* sandbox.device!.prepareWorktree(request(home));
-    expect(existsSync(join(worktree, "note.txt"))).toBe(true);
+    expect(yield* exists(path.join(worktree, "note.txt"))).toBe(true);
   }));
 
   test("restores pushed work, and says so when the branch was never pushed", () => Effect.gen(function* () {
@@ -190,9 +192,9 @@ describe("worktrees on a device", () => {
     const { home, sandbox } = yield* openThread([code]);
     const missing = yield* sandbox.device!.prepareWorktree(request(home, { hadWork: true }));
     expect(missing.note).toContain("never pushed");
-    git(clone, "branch", "autopr/pushed", "main");
-    git(clone, "push", "-q", "origin", "autopr/pushed");
-    git(clone, "branch", "-D", "autopr/pushed");
+    yield* git(clone, "branch", "autopr/pushed", "main");
+    yield* git(clone, "push", "-q", "origin", "autopr/pushed");
+    yield* git(clone, "branch", "-D", "autopr/pushed");
     const restored = yield* sandbox.device!.prepareWorktree(request(home, { path: `${home}/again`, featureBranch: "autopr/pushed", hadWork: true }));
     expect(restored).toMatchObject({ upstreamBranch: "origin/autopr/pushed" });
     expect(restored.note).toContain("restored from origin");
@@ -200,22 +202,22 @@ describe("worktrees on a device", () => {
 
   test("removes a clean worktree with its branch, and keeps one with unsaved work", () => Effect.gen(function* () {
     const { clone, code } = yield* repository();
-    const { home, sandbox, onDevice } = yield* openThread([code]);
+    const { home, sandbox, onDevice, folder, fs, path } = yield* openThread([code]);
     yield* sandbox.device!.prepareWorktree(request(home));
-    const unsaved = join(toNative(home), "widget", "note.txt");
-    writeFileSync(unsaved, "unsaved\n");
+    const unsaved = path.join(folder, "widget", "note.txt");
+    yield* fs.writeFileString(unsaved, "unsaved\n");
     const remove = onDevice(Sandboxes.use((sandboxes) => sandboxes.delete(SANDBOX_ID)));
     yield* remove;
-    expect(existsSync(unsaved)).toBe(true);
-    execFileSync(process.execPath, ["-e", "require('fs').rmSync(process.argv[1])", unsaved]);
+    expect(yield* exists(unsaved)).toBe(true);
+    yield* fs.remove(unsaved);
     yield* remove;
-    expect(existsSync(toNative(home))).toBe(false);
-    expect(git(clone, "branch", "--list", "autopr/note")).toBe("");
+    expect(yield* exists(folder)).toBe(false);
+    expect(yield* git(clone, "branch", "--list", "autopr/note")).toBe("");
   }));
 
   test("refuses a branch that is checked out somewhere else on the device", () => Effect.gen(function* () {
     const { clone, code } = yield* repository();
-    git(clone, "checkout", "-q", "-b", "autopr/note");
+    yield* git(clone, "checkout", "-q", "-b", "autopr/note");
     const { home, sandbox } = yield* openThread([code]);
     const refused = yield* Effect.flip(sandbox.device!.prepareWorktree(request(home)));
     expect(refused.message).toContain("already checked out");

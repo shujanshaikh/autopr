@@ -1,9 +1,9 @@
-import { randomBytes } from "node:crypto";
-
 import { api } from "@autopr/backend/convex/_generated/api";
 import { formatPairingCode, PAIRING_TTL_MS } from "@autopr/shared/dock";
-import { Console, Effect, Option, Stdio, Stream } from "effect";
+import { Console, Effect, Option, Redacted, Stdio, Stream } from "effect";
 import { Prompt } from "effect/cli";
+import { SecureRandom } from "effect/crypto";
+import { Hex } from "effect/encoding";
 import { renderUnicodeCompact } from "uqr";
 
 import { UserError } from "./errors";
@@ -33,7 +33,8 @@ export const approval = Effect.fnUntraced(function* (token: string) {
 export const pair = Effect.fn("pair")(function* (site: Site) {
   yield* requireTerminal;
   const relay = yield* Relay;
-  const token = randomBytes(32).toString("hex");
+  const random = yield* SecureRandom.SecureRandom;
+  const token = Hex.encode(yield* random.randomBytes(32));
   const machine = yield* thisMachine;
   for (;;) {
     const { code } = yield* relay.mutation(api.devices.startPairing, { token, machine });
@@ -62,9 +63,9 @@ export const pair = Effect.fn("pair")(function* (site: Site) {
     const paired = yield* relay.mutation(api.devices.finishPairing, { token, accept });
     if (!accept) return yield* new UserError({ message: "Nothing was paired. Run \"autopr dock\" again for a new code." });
     if (!paired) return yield* new UserError({ message: "The pairing code expired before you confirmed it. Run \"autopr dock\" again." });
-    return { token, convexUrl: site.convexUrl, name, accountLabel } satisfies Pairing;
+    return { token: Redacted.make(token), convexUrl: site.convexUrl, name, accountLabel } satisfies Pairing;
   }
 }, Effect.catchTags({
-  RelayError: (error) => Effect.fail(new UserError({ message: `Could not pair this machine: ${error.message}` })),
-  QuitError: () => Effect.fail(new UserError({ message: "Pairing was cancelled." })),
+  RelayError: (error) => new UserError({ message: `Could not pair this machine: ${error.message}` }),
+  QuitError: () => new UserError({ message: "Pairing was cancelled." }),
 }));

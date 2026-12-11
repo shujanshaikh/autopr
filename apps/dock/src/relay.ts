@@ -17,7 +17,7 @@ export class RelayError extends Schema.TaggedError<RelayError>()("RelayError", {
 }
 
 export class Relay extends Context.Service<Relay, {
-  readonly connected: () => boolean;
+  readonly connected: Effect.Effect<boolean>;
   readonly mutation: <Ref extends FunctionReference<"mutation">>(ref: Ref, args: FunctionArgs<Ref>) => Effect.Effect<FunctionReturnType<Ref>, RelayError>;
   readonly updates: <Ref extends FunctionReference<"query">>(ref: Ref, args: FunctionArgs<Ref>) => Stream.Stream<FunctionReturnType<Ref>, RelayError>;
 }>()("@autopr/dock/relay/Relay") {
@@ -27,7 +27,7 @@ export class Relay extends Context.Service<Relay, {
       (open) => Effect.ignore(Effect.timeout(Effect.promise(() => open.close()), CLOSE_TIMEOUT)),
     );
     return Relay.of({
-      connected: () => client.connectionState().isWebSocketConnected,
+      connected: Effect.sync(() => client.connectionState().isWebSocketConnected),
       mutation: (ref, args) => Effect.tryPromise({ try: () => client.mutation(ref, args), catch: (cause) => RelayError.fromCause(cause) }),
       updates: <Ref extends FunctionReference<"query">>(ref: Ref, args: FunctionArgs<Ref>) =>
         Stream.callback<FunctionReturnType<Ref>, RelayError>((queue) => Effect.acquireRelease(

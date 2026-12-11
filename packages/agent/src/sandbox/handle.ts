@@ -1,5 +1,5 @@
 import type { Capability, Sandbox as SdkSandbox } from "@opencoredev/sandbox-sdk";
-import type { DockWorktree, DockWorktreeRequest } from "@autopr/shared/dock";
+import type { DockWorktree, DockWorktreeRequest } from "@autopr/shared/dock-protocol";
 import type { Effect } from "effect";
 
 import type { SandboxError } from "./errors";

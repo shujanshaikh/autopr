@@ -10,7 +10,7 @@ import { Relay } from "./relay";
 type Status = { status: "waiting" } | { status: "expired" } | { status: "approved"; accountLabel: string; name: string };
 
 const answers = (...statuses: Status[]) => Effect.provideService(approval("token"), Relay, Relay.of({
-  connected: () => true,
+  connected: Effect.succeed(true),
   mutation: () => Effect.die("not used"),
   updates: () => Stream.concat(Stream.fromIterable(statuses), Stream.never) as never,
 }));

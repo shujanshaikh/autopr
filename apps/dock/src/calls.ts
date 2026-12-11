@@ -1,8 +1,9 @@
-import { type DockOp, splitChunks } from "@autopr/shared/dock";
-import { Array, Cause, Effect, Exit, Fiber, Queue, Semaphore } from "effect";
+import { type DockError, splitChunks } from "@autopr/shared/dock";
+import { DockOpFromJson } from "@autopr/shared/dock-protocol";
+import { Array, Bytes, Cause, Deferred, Effect, Exit, Option, Queue, Ref, Schema, Semaphore } from "effect";
 
-import { dockError } from "./errors";
-import { type OpContext, perform } from "./ops";
+import { dockError, DockFailure } from "./errors";
+import { perform } from "./ops";
 import type { RelayError } from "./relay";
 
 const FLUSH_EVERY = "150 millis";
@@ -11,7 +12,10 @@ const MAX_BATCH_BYTES = 2 * 1024 * 1024;
 const MAX_WAITING_PARTS = 64;
 const MAX_OUTPUT_BYTES = 16 * 1024 * 1024;
 
-type Stream = "stdout" | "stderr" | undefined;
+interface OutputPart {
+  readonly stream: "stdout" | "stderr" | undefined;
+  readonly data: Uint8Array;
+}
 
 export interface OutputChunk {
   readonly seq: number;
@@ -22,7 +26,7 @@ export interface OutputChunk {
 export interface FinishedCall {
   readonly chunks: OutputChunk[];
   readonly result?: string;
-  readonly error?: ReturnType<typeof dockError>;
+  readonly error?: DockError;
 }
 
 export interface CallRelay {
@@ -30,8 +34,6 @@ export interface CallRelay {
   readonly emit: (callId: string, chunks: OutputChunk[]) => Effect.Effect<unknown, RelayError>;
   readonly finish: (callId: string, finished: FinishedCall) => Effect.Effect<unknown, RelayError>;
 }
-
-const joined = (parts: ReadonlyArray<Uint8Array>) => new Uint8Array(Buffer.concat(parts));
 
 const inBatches = (chunks: readonly OutputChunk[]) => {
   const batches: OutputChunk[][] = [];
@@ -47,70 +49,79 @@ const inBatches = (chunks: readonly OutputChunk[]) => {
   return batches;
 };
 
-const makeOutput = Effect.fnUntraced(function* (capped: boolean, send: (chunks: OutputChunk[]) => Effect.Effect<unknown, RelayError>) {
-  const waiting = yield* Queue.bounded<{ readonly stream: Stream; readonly data: Uint8Array }>(MAX_WAITING_PARTS);
-  yield* Effect.addFinalizer(() => Queue.shutdown(waiting));
+const inChunks = (parts: ReadonlyArray<OutputPart>) => Array.isReadonlyArrayNonEmpty(parts)
+  ? Array.flatMap(Array.groupWith(parts, (one, other) => one.stream === other.stream), (run) =>
+    splitChunks(Bytes.concat(run.map(({ data }) => data))).map((data): OutputPart => ({ stream: run[0].stream, data })))
+  : [];
+
+const makeOutput = Effect.fnUntraced(function* (send: (chunks: OutputChunk[]) => Effect.Effect<unknown, RelayError>) {
+  const waiting = yield* Effect.acquireRelease(Queue.bounded<OutputPart>(MAX_WAITING_PARTS), Queue.shutdown);
   const sending = yield* Semaphore.make(1);
-  let kept = 0;
-  let dropped = 0;
-  let seq = 0;
+  const failure = yield* Deferred.make<never, RelayError>();
+  const size = yield* Ref.make({ kept: 0, dropped: 0 });
+  const nextSeq = yield* Ref.make(0);
 
-  const push = (stream: Stream, data: Uint8Array) => Effect.suspend(() => {
-    const part = capped ? data.subarray(0, Math.max(0, MAX_OUTPUT_BYTES - kept)) : data;
-    kept += part.byteLength;
-    dropped += data.byteLength - part.byteLength;
-    return part.byteLength > 0 ? Effect.asVoid(Queue.offer(waiting, { stream, data: part })) : Effect.void;
+  const push = Effect.fnUntraced(function* (stream: OutputPart["stream"], data: Uint8Array) {
+    const part = yield* Ref.modify(size, ({ kept, dropped }) => {
+      const fitting = data.subarray(0, MAX_OUTPUT_BYTES - kept);
+      return [fitting, { kept: kept + fitting.byteLength, dropped: dropped + data.byteLength - fitting.byteLength }];
+    });
+    if (part.byteLength > 0) yield* Queue.offer(waiting, { stream, data: part });
   });
 
-  const take = Effect.map(Queue.clear(waiting), (parts) => {
-    if (parts.length === 0) return [];
-    return Array.groupWith(parts as Array.NonEmptyArray<typeof parts[number]>, (one, other) => one.stream === other.stream)
-      .flatMap((run) => splitChunks(joined(run.map((part) => part.data))).map((chunk): OutputChunk => {
-        const stream = run[0].stream;
-        return { seq: seq++, ...(stream ? { stream } : {}), data: chunk.buffer };
-      }));
-  });
+  const numbered = (parts: ReadonlyArray<OutputPart>) => Ref.modify(nextSeq, (first) => [
+    parts.map(({ stream, data }, index): OutputChunk => ({ seq: first + index, ...(stream ? { stream } : {}), data: new Uint8Array(data).buffer })),
+    first + parts.length,
+  ]);
 
-  let failure: RelayError | undefined;
   const sendAll = (batches: OutputChunk[][]) => Effect.forEach(batches, send, { discard: true }).pipe(
-    Effect.tapError((error) => Effect.sync(() => {
-      failure = error;
-    })),
+    Effect.tapError((error) => Deferred.fail(failure, error)),
   );
 
-  const flushing = yield* Effect.sleep(FLUSH_EVERY).pipe(
-    Effect.andThen(Semaphore.withPermit(sending, Effect.flatMap(take, (chunks) => sendAll(inBatches(chunks))))),
+  const flush = Effect.gen(function* () {
+    const parts = yield* Queue.clear(waiting);
+    yield* sendAll(inBatches(yield* numbered(inChunks(parts))));
+  });
+  yield* Effect.sleep(FLUSH_EVERY).pipe(
+    Effect.andThen(Semaphore.withPermit(sending, flush)),
     Effect.forever,
     Effect.forkScoped,
   );
 
   const last = Semaphore.withPermit(sending, Effect.gen(function* () {
-    if (failure) return yield* failure;
-    const chunks = yield* take;
-    if (dropped > 0) chunks.push({ seq: seq++, stream: "stderr", data: new TextEncoder().encode(`\n[${dropped} bytes of output left out]\n`).buffer });
-    const batches = inBatches(chunks);
+    if (yield* Deferred.isDone(failure)) return yield* Deferred.await(failure);
+    const parts = inChunks(yield* Queue.clear(waiting));
+    const { dropped } = yield* Ref.get(size);
+    const notice: OutputPart[] = dropped > 0
+      ? [{ stream: "stderr", data: new TextEncoder().encode(`\n[${dropped} bytes of output left out]\n`) }]
+      : [];
+    const batches = inBatches(yield* numbered([...parts, ...notice]));
     const held = batches.pop() ?? [];
     yield* sendAll(batches);
     return held;
   }));
 
-  return { push, last, failed: Fiber.join(flushing) };
+  return { push, last, failed: Deferred.await(failure) };
 });
 
 export const handleCall = Effect.fn("handleCall")(function* (relay: CallRelay, callId: string, folders: readonly string[]) {
   return yield* Effect.uninterruptibleMask(Effect.fnUntraced(function* (restore) {
     const claimed = yield* restore(relay.claim(callId));
-    if (!claimed) return undefined;
-    const op = JSON.parse(claimed.op) as DockOp;
-    const output = yield* makeOutput(op.op === "exec", (chunks) => relay.emit(callId, chunks));
-    const context: OpContext = {
+    if (!claimed) return Option.none();
+    const request = Option.getOrUndefined(yield* Effect.option(Schema.decodeEffect(DockOpFromJson)(claimed.op)));
+    const op = request?.op ?? "unknown";
+    const output = yield* makeOutput((chunks) => relay.emit(callId, chunks));
+    const work = request ? perform(request, {
       folders,
-      input: joined(claimed.input.map((chunk) => new Uint8Array(chunk))),
+      input: Bytes.concat(claimed.input.map((chunk) => new Uint8Array(chunk))),
       onOutput: output.push,
-    };
-    const exit = yield* Effect.exit(restore(Effect.raceFirst(perform(op, context), output.failed)));
+    }) : new DockFailure({
+      code: "failed",
+      message: "This version of the dock does not know that request. Run the installer again to update it.",
+    });
+    const exit = yield* Effect.exit(restore(Effect.raceFirst(work, output.failed)));
     const outcome = Exit.match(exit, {
-      onSuccess: (result) => ({ result: JSON.stringify(result ?? null) }),
+      onSuccess: (result) => ({ result }),
       onFailure: (cause) => ({ error: dockError(cause) }),
     });
     const finish = output.last.pipe(
@@ -122,9 +133,9 @@ export const handleCall = Effect.fn("handleCall")(function* (relay: CallRelay, c
     );
     if (Exit.isFailure(exit) && Cause.hasInterrupts(exit.cause)) {
       yield* Effect.timeoutOption(Effect.interruptible(finish), CANCEL_GRACE);
-      return { op: op.op, failure: "cancelled" };
+      return Option.some({ op, failure: "cancelled" });
     }
     const { error } = yield* restore(finish);
-    return { op: op.op, failure: error?.message };
+    return Option.some({ op, failure: error?.message });
   }));
 }, Effect.scoped);
