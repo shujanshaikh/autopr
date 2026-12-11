@@ -82,7 +82,7 @@ export const revoke = mutation({
   handler: (ctx, args) => runMutationHandler(ctx, Effect.gen(function* () {
     const device = yield* requireOwnedDevice(args.deviceId, yield* currentUserId);
     const now = yield* Clock.currentTimeMillis;
-    yield* disconnectDevice(device, "This device was revoked.");
+    yield* disconnectDevice(device);
     yield* dbWrite((db) => db.patch(device._id, { revokedAt: now }));
     yield* wakeWaitingRuns(device.deviceId);
     return null;

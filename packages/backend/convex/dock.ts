@@ -3,8 +3,8 @@ import { getConvexSize, getDocumentSize, type Infer, v } from "convex/values";
 import { Clock, Effect } from "effect";
 
 import { internal } from "./_generated/api";
-import type { Doc } from "./_generated/dataModel";
-import { type DatabaseReader, internalAction, internalMutation, internalQuery, mutation, query } from "./_generated/server";
+import type { Doc, Id } from "./_generated/dataModel";
+import { internalAction, internalMutation, internalQuery, mutation, query } from "./_generated/server";
 import {
   deviceCallStatusValidator,
   deviceForSandbox,
@@ -30,7 +30,7 @@ const PURGE_BYTES = 4 * 1024 * 1024;
 const PURGE_ROW_BYTES = 4 * 1024;
 const PURGE_CHUNKS = 8;
 const PURGE_ROWS = 100;
-const MAX_INBOX_CALLS = 64;
+const MAX_INBOX_CALLS = 8;
 const MAX_FOLDERS = 100;
 const MAX_REPOSITORIES = 500;
 
@@ -40,13 +40,6 @@ const outputChunkValidator = v.object({ seq: v.number(), stream: v.optional(dock
 
 const findCall = (callId: string) =>
   dbRead((db) => db.query("deviceCalls").withIndex("by_call_id", (q) => q.eq("callId", callId)).unique());
-
-const callsWithStatus = (db: DatabaseReader, deviceId: string, status: Doc<"deviceCalls">["status"]) =>
-  db.query("deviceCalls").withIndex("by_device_status", (q) => q.eq("deviceId", deviceId).eq("status", status));
-
-const openCalls = (deviceId: string) => dbRead((db) => callsWithStatus(db, deviceId, "open").take(MAX_INBOX_CALLS));
-
-const runningCalls = (deviceId: string) => dbRead((db) => callsWithStatus(db, deviceId, "running").collect());
 
 const presenceOf = (deviceId: string) =>
   dbRead((db) => db.query("devicePresence").withIndex("by_device_id", (q) => q.eq("deviceId", deviceId)).unique());
@@ -63,20 +56,13 @@ const neverStarted = Effect.map(Clock.currentTimeMillis, (now) => ({
   expiresAt: now + FINISHED_CALL_TTL_MS,
 }));
 
-const loseCalls = Effect.fnUntraced(function* (deviceId: string, message: string) {
-  const expiresAt = (yield* Clock.currentTimeMillis) + FINISHED_CALL_TTL_MS;
-  for (const call of [...(yield* openCalls(deviceId)), ...(yield* runningCalls(deviceId))]) {
-    yield* dbWrite((db) => db.patch(call._id, { status: "done", error: { code: "lost", message }, expiresAt }));
-  }
-});
-
-export const disconnectDevice = Effect.fnUntraced(function* (device: Doc<"devices">, message: string) {
-  yield* loseCalls(device.deviceId, message);
+export const disconnectDevice = Effect.fnUntraced(function* (device: Doc<"devices">) {
   const presence = yield* presenceOf(device.deviceId);
   if (presence) yield* dbWrite((db) => db.delete(presence._id));
   yield* dbWrite((db) => db.patch(device._id, {
     online: false,
     sessionId: undefined,
+    presenceId: undefined,
     ...(presence ? { lastConnectedAt: presence.lastSeenAt } : {}),
   }));
 });
@@ -92,11 +78,17 @@ export const wakeWaitingRuns = Effect.fnUntraced(function* (deviceId: string) {
 
 const connectDevice = Effect.fnUntraced(function* (device: Doc<"devices">, sessionId: string, patch: Partial<Doc<"devices">> = {}) {
   const now = yield* Clock.currentTimeMillis;
-  const presence = yield* presenceOf(device.deviceId);
-  if (presence) yield* dbWrite((db) => db.patch(presence._id, { sessionId, lastSeenAt: now }));
-  else yield* dbWrite((db) => db.insert("devicePresence", { deviceId: device.deviceId, sessionId, lastSeenAt: now }));
-  if (device.online && device.sessionId === sessionId) return;
-  yield* dbWrite((db) => db.patch(device._id, { ...patch, sessionId, online: true, lastConnectedAt: now }));
+  let presenceId: Id<"devicePresence">;
+  if (device.presenceId && device.sessionId === sessionId) {
+    presenceId = device.presenceId;
+    yield* dbWrite((db) => db.patch(presenceId, { lastSeenAt: now }));
+    if (device.online) return;
+  } else {
+    const previous = yield* presenceOf(device.deviceId);
+    if (previous) yield* dbWrite((db) => db.delete(previous._id));
+    presenceId = yield* dbWrite((db) => db.insert("devicePresence", { deviceId: device.deviceId, sessionId, lastSeenAt: now }));
+  }
+  yield* dbWrite((db) => db.patch(device._id, { ...patch, sessionId, presenceId, online: true, lastConnectedAt: now }));
   yield* withMutationCtx((ctx): Promise<unknown> =>
     ctx.scheduler.runAfter(DOCK_OFFLINE_AFTER_MS, internal.dock.checkPresenceInternal, { deviceId: device.deviceId, sessionId }));
   yield* wakeWaitingRuns(device.deviceId);
@@ -121,7 +113,6 @@ export const hello = mutation({
     const device = yield* findDeviceByToken(args.token);
     if (!device) return { status: "unpaired" as const };
     if (args.protocol !== DOCK_PROTOCOL) return { status: "outdated" as const };
-    if (device.sessionId !== args.sessionId) yield* loseCalls(device.deviceId, "The dock on this device restarted.");
     yield* connectDevice(device, args.sessionId, {
       version: args.version,
       machine: args.machine,
@@ -146,7 +137,7 @@ export const goodbye = mutation({
   args: sessionArgs,
   returns: v.null(),
   handler: (ctx, args) => runMutationHandler(ctx, Effect.gen(function* () {
-    yield* disconnectDevice(yield* requireSession(args), "The dock on this device stopped.");
+    yield* disconnectDevice(yield* requireSession(args));
     return null;
   })),
 });
@@ -155,12 +146,13 @@ export const checkPresenceInternal = internalMutation({
   args: { deviceId: v.string(), sessionId: v.string() },
   returns: v.null(),
   handler: (ctx, args) => runMutationHandler(ctx, Effect.gen(function* () {
-    const device = yield* findDevice(args.deviceId);
-    if (!device?.online || device.sessionId !== args.sessionId) return null;
-    const lastSeenAt = (yield* presenceOf(args.deviceId))?.lastSeenAt ?? 0;
+    const presence = yield* presenceOf(args.deviceId);
+    if (presence?.sessionId !== args.sessionId) return null;
+    const { lastSeenAt } = presence;
     const silentFor = (yield* Clock.currentTimeMillis) - lastSeenAt;
     if (silentFor >= DOCK_OFFLINE_AFTER_MS) {
-      yield* dbWrite((db) => db.patch(device._id, { online: false, ...(lastSeenAt ? { lastConnectedAt: lastSeenAt } : {}) }));
+      const device = yield* findDevice(presence.deviceId);
+      if (device?.sessionId === args.sessionId) yield* dbWrite((db) => db.patch(device._id, { online: false, lastConnectedAt: lastSeenAt }));
       return null;
     }
     yield* withMutationCtx((ctx): Promise<unknown> =>
@@ -178,12 +170,16 @@ export const inbox = query({
   handler: (ctx, args) => runQueryHandler(ctx, Effect.gen(function* () {
     const device = yield* findDeviceByToken(args.token);
     if (!device || device.sessionId !== args.sessionId) return { status: "ended" as const, revoked: !device };
-    const open = yield* openCalls(device.deviceId);
-    const running = yield* runningCalls(device.deviceId);
+    const { presenceId } = device;
+    if (!presenceId) return { status: "ready" as const, open: [], cancelled: [] };
+    const open = yield* dbRead((db) => db.query("deviceCalls")
+      .withIndex("by_presence_status", (q) => q.eq("presenceId", presenceId).eq("status", "open")).take(MAX_INBOX_CALLS));
+    const cancelled = yield* dbRead((db) => db.query("deviceCalls")
+      .withIndex("by_presence_status", (q) => q.eq("presenceId", presenceId).eq("status", "running").eq("cancelled", true)).collect());
     return {
       status: "ready" as const,
       open: open.map((call) => call.callId),
-      cancelled: running.filter((call) => call.cancelled).map((call) => call.callId),
+      cancelled: cancelled.map((call) => call.callId),
     };
   })),
 });
@@ -191,7 +187,7 @@ export const inbox = query({
 const requireSessionCall = Effect.fnUntraced(function* (args: { token: string; sessionId: string; callId: string }) {
   const device = yield* requireSession(args);
   const call = yield* findCall(args.callId);
-  return call?.deviceId === device.deviceId ? call : null;
+  return call?.presenceId && call.presenceId === device.presenceId ? call : null;
 });
 
 const chunksOf = (callId: string, direction: "in" | "out", after: number, limit: number) =>
@@ -285,9 +281,9 @@ const send = Effect.fnUntraced(function* (args: { callId: string; sandboxId: str
   const target = yield* deviceForSandbox(args.sandboxId);
   if (!target) return yield* new ClientError({ code: "DEVICE_NOT_FOUND", message: "This thread's device is no longer paired. Choose Continue on cloud in the thread menu." });
   const { device } = target;
-  if (!device.online) return yield* deviceOffline(device);
+  if (!device.online || !device.presenceId) return yield* deviceOffline(device);
   const expiresAt = (yield* Clock.currentTimeMillis) + args.timeoutMs + CALL_GRACE_MS;
-  yield* dbWrite((db) => db.insert("deviceCalls", { callId, deviceId: device.deviceId, op: args.op, status: "open", expiresAt }));
+  yield* dbWrite((db) => db.insert("deviceCalls", { callId, deviceId: device.deviceId, presenceId: device.presenceId, op: args.op, status: "open", expiresAt }));
   for (const [seq, data] of args.input.entries()) {
     yield* dbWrite((db) => db.insert("deviceCallChunks", { callId, direction: "in", seq, data }));
   }
@@ -309,13 +305,15 @@ const read = Effect.fnUntraced(function* (args: { callId: string; after: number 
   if (!call) return null;
   const device = yield* findDevice(call.deviceId);
   const chunks = yield* chunksOf(call.callId, "out", args.after, READ_CHUNKS);
+  const lost = call.status !== "done" && (!call.presenceId || call.presenceId !== device?.presenceId);
+  const message = device?.revokedAt ? "This device was revoked." : "The dock on this device stopped or restarted.";
   return {
-    status: call.status,
+    status: lost ? "done" as const : call.status,
     online: device?.online ?? false,
     chunks: chunks.map(({ seq, stream, data }) => ({ seq, stream, data })),
     more: chunks.length === READ_CHUNKS,
     result: call.result,
-    error: call.error,
+    error: lost ? { code: "lost" as const, message } : call.error,
   };
 });
 

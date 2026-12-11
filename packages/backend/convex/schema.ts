@@ -313,6 +313,7 @@ export default defineSchema({
     machine: dockMachineValidator,
     online: v.boolean(),
     sessionId: v.optional(v.string()),
+    presenceId: v.optional(v.id("devicePresence")),
     version: v.optional(v.string()),
     worktreesDir: v.optional(v.string()),
     folders: v.array(v.string()),
@@ -334,6 +335,7 @@ export default defineSchema({
   deviceCalls: defineTable({
     callId: v.string(),
     deviceId: v.string(),
+    presenceId: v.optional(v.id("devicePresence")),
     op: v.string(),
     status: deviceCallStatusValidator,
     cancelled: v.optional(v.boolean()),
@@ -342,7 +344,7 @@ export default defineSchema({
     expiresAt: v.number(),
   })
     .index("by_call_id", ["callId"])
-    .index("by_device_status", ["deviceId", "status"])
+    .index("by_presence_status", ["presenceId", "status", "cancelled"])
     .index("by_expires", ["expiresAt"]),
 
   deviceCallChunks: defineTable({

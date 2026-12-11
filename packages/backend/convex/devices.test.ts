@@ -161,10 +161,11 @@ describe("the dock relay", () => {
     await handlerOf(claim)(at.dock, { ...session, callId });
     await handlerOf(finish)(at.dock, { ...session, callId, chunks: [], result: "1" });
     vi.setSystemTime(Date.now() + 10 * 60_000);
-    await handlerOf(heartbeat)(at.dock, session);
+    await handlerOf(hello)(at.dock, greeting("session-2"));
+    expect(await readFrom(at, callId)).toMatchObject({ status: "done", result: "1" });
     await handlerOf(purgeInternal)(at.dock, {});
     await sendTo(at, 1_000, [], callId);
-    expect(await handlerOf(inbox)(at.dock, session)).toMatchObject({ open: [] });
+    expect(await handlerOf(inbox)(at.dock, { token, sessionId: "session-2" })).toMatchObject({ open: [] });
   });
 
   it("does not start a call that was cancelled before it arrived", async () => {
@@ -201,7 +202,7 @@ describe("the dock relay", () => {
     expect(await handlerOf(inbox)(at.dock, session)).toMatchObject({ open: [], cancelled: [running.callId] });
   });
 
-  it("stops and loses every running call, however many run at once", async () => {
+  it("finds cancellations even with many running calls", async () => {
     const at = await online();
     const calls: Array<{ callId: string }> = [];
     for (let index = 0; index < 70; index++) {
@@ -211,8 +212,21 @@ describe("the dock relay", () => {
     }
     await handlerOf(cancelCall)(at.server, calls[69]!);
     expect(await handlerOf(inbox)(at.dock, session)).toMatchObject({ cancelled: [calls[69]!.callId] });
-    await handlerOf(hello)(at.dock, greeting("session-2"));
-    expect(new Set(at.rows("deviceCalls").map((call) => call.status))).toEqual(new Set(["done"]));
+  });
+
+  it("never hands a backlog to a replacement session, even beyond the first inbox page", async () => {
+    const at = await online();
+    await Promise.all(Array.from({ length: 69 }, () => sendTo(at)));
+    const last = await sendTo(at);
+    const replacement = { token, sessionId: "session-2" };
+    await handlerOf(hello)(at.dock, greeting(replacement.sessionId));
+    expect(await handlerOf(inbox)(at.dock, replacement)).toMatchObject({ open: [], cancelled: [] });
+    expect(await handlerOf(claim)(at.dock, { ...replacement, ...last })).toBeNull();
+    expect(await readFrom(at, last.callId)).toMatchObject({ status: "done", error: { code: "lost" } });
+    await handlerOf(hello)(at.dock, greeting(session.sessionId));
+    expect(await handlerOf(claim)(at.dock, { ...session, ...last })).toBeNull();
+    const fresh = await sendTo(at);
+    expect(await handlerOf(inbox)(at.dock, session)).toMatchObject({ open: [fresh.callId] });
   });
 
   it("refuses input that claiming would cut off", async () => {
