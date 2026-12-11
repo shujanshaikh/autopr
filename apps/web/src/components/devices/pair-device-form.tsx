@@ -1,6 +1,6 @@
 import { api } from "@autopr/backend/convex/_generated/api";
 import type { Device } from "@autopr/backend/convex/devices";
-import { dockPlatformLabel, formatPairingCode, MAX_DEVICE_NAME_LENGTH, normalizePairingCode } from "@autopr/shared/dock";
+import { dockPlatformLabel, formatPairingCode, MAX_DEVICE_NAME_LENGTH, normalizePairingCode, PAIRING_CODE_LENGTH } from "@autopr/shared/dock";
 import { Button } from "@autopr/ui/components/button";
 import { Input } from "@autopr/ui/components/input";
 import { Label } from "@autopr/ui/components/label";
@@ -16,6 +16,7 @@ export function PairDeviceForm({ initialCode = "" }: { initialCode?: string }) {
     return code ? formatPairingCode(code) : initialCode;
   });
   const code = normalizePairingCode(input);
+  const unknownCode = !code && input.replace(/[^a-z0-9]/gi, "").length >= PAIRING_CODE_LENGTH;
   const [approvedCode, setApprovedCode] = useState<string>();
   const pairing = useQuery(api.devices.findPairing, code ? { code } : "skip");
 
@@ -41,7 +42,7 @@ export function PairDeviceForm({ initialCode = "" }: { initialCode?: string }) {
           className="font-mono tracking-wider uppercase"
           onChange={(event) => setInput(event.target.value)}
         />
-        {code && pairing === null ? (
+        {unknownCode || (code && pairing === null) ? (
           <p role="alert" className="text-[12px] leading-relaxed text-destructive">
             No machine is waiting with this code. Codes last 10 minutes; run autopr dock again for a new one.
           </p>

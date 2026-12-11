@@ -23,6 +23,8 @@ describe("dock", () => {
       "https://token@github.com/acme/widget",
       "git@github.com:acme/widget.git",
       "ssh://git@github.com:22/acme/widget.git",
+      "ssh://git@ssh.github.com:443/acme/widget.git",
+      "git@ssh.github.com:acme/widget.git",
     ]) expect(repositoryFullName(remote)).toBe("acme/widget");
     for (const remote of ["https://gitlab.com/acme/widget.git", "https://github.com.evil.example/acme/widget", "/srv/acme/widget.git"]) {
       expect(repositoryFullName(remote)).toBeUndefined();

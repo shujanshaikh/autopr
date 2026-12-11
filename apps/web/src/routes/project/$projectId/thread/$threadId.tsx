@@ -9,6 +9,7 @@ import { activeRun } from "@autopr/shared/thread-run";
 import { PanelRight, Plus } from "lucide-react";
 import { type ReactNode, Suspense, useCallback, useEffect, useEffectEvent, useMemo, useState } from "react";
 
+import { ThreadDeviceProvider } from "#/components/devices/thread-device";
 import { PilotFace } from "#/components/pilot/pilot-face";
 import {
   PilotDigest,
@@ -25,7 +26,6 @@ import { ThreadHeaderBar, ThreadHeaderTitle, ThreadStartPreview, ThreadViewTabs 
 import { isAgentProvider, isReasoningEffort, type AgentProvider } from "@autopr/backend/convex/lib/projectSettings";
 import { ThreadCost } from "#/components/thread/thread-cost";
 import type { ComposerInsert } from "#/lib/composer-quote";
-import { ThreadDeviceContext, useDevices } from "#/lib/devices";
 import { parseThreadDiffSearch, type ThreadDiffSearch } from "#/lib/thread-diff-search";
 import { type ThreadMessagesState, useThreadMessages } from "#/lib/thread-messages-query";
 import {
@@ -429,8 +429,6 @@ function ProjectThreadPageContent() {
   });
   const status = threadPageStatus({ projectId, project, thread, initialPrompt: selection.initialPrompt, messages });
   const projectDisabled = !project;
-  const devices = useDevices();
-  const threadDevice = devices?.find((device) => device.deviceId === thread?.deviceId);
   const [sideThreadLink, setSideThreadLink] = useState<ThreadSideThreadLink>();
   const openSideThread = (sideThreadId: string, draft?: ComposerInsert) => {
     setSideThreadLink({ threadId: sideThreadId, draft });
@@ -478,7 +476,7 @@ function ProjectThreadPageContent() {
           messageLoadFailed={status.messageLoadFailed}
         >
           <ThreadPilotViews thread={thread} pilot={pilot}>
-            <ThreadDeviceContext value={threadDevice}>
+            <ThreadDeviceProvider thread={thread}>
               <ThreadChat
                 projectId={projectId}
                 threadId={threadId}
@@ -498,7 +496,7 @@ function ProjectThreadPageContent() {
                 thread={thread}
                 gitStatusEnabled={status.gitStatusEnabled}
               />
-            </ThreadDeviceContext>
+            </ThreadDeviceProvider>
           </ThreadPilotViews>
         </ThreadPageBody>
       </main>

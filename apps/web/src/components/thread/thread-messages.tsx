@@ -286,7 +286,7 @@ function AwaitingAgentIndicator({ startedAt }: { startedAt?: number }) {
 
   if (device && !device.online) {
     return (
-      <output aria-live="polite" className="mx-auto block w-full max-w-4xl px-4 py-2.5 text-[13px] text-muted-foreground">
+      <output aria-live="polite" className="mx-auto block w-full max-w-4xl px-4 py-2.5 text-[13px] text-muted-foreground [overflow-wrap:anywhere]">
         Waiting for {device.name} to come online
       </output>
     );
@@ -365,7 +365,7 @@ function AssistantRunTimerRow({
 
   if (!hasSteps && !usage) {
     return (
-      <p className="mb-5 mt-1 w-full text-center text-[13px] font-normal tabular-nums text-muted-foreground/75">
+      <p className="mb-5 mt-1 w-full text-center text-[13px] font-normal tabular-nums text-muted-foreground/75 [overflow-wrap:anywhere]">
         {label}
       </p>
     );
@@ -375,7 +375,7 @@ function AssistantRunTimerRow({
     <Collapsible className="group mb-5 mt-1 w-full" defaultOpen={detailsOpen}>
       <CollapsibleTrigger
         title={usage}
-        className="group/run flex w-full cursor-pointer items-center justify-center text-[13px] font-normal tabular-nums text-muted-foreground/75 outline-none transition-colors hover:text-foreground/85 focus-visible:ring-1 focus-visible:ring-ring/40"
+        className="group/run flex w-full cursor-pointer items-center justify-center text-[13px] font-normal tabular-nums text-muted-foreground/75 [overflow-wrap:anywhere] outline-none transition-colors hover:text-foreground/85 focus-visible:ring-1 focus-visible:ring-ring/40"
       >
         <span className="relative">
           {label}

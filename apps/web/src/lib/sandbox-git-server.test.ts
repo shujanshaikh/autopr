@@ -16,7 +16,7 @@ import {
 import { assert, describe, it } from "@effect/vitest";
 import { Effect, Layer, Redacted } from "effect";
 
-import { commitStagedChanges, openSandboxRepo, pushBranchIfNeeded, renameBranch } from "./sandbox-git-server";
+import { commitStagedChanges, openSandboxRepo, pullBranch, pushBranchIfNeeded, renameBranch } from "./sandbox-git-server";
 
 const worktree = "/home/.autopr/worktrees/autopr/thread-1";
 
@@ -25,14 +25,16 @@ type Reply = { exitCode?: number; stdout?: string; stderr?: string };
 const refused = (operation: string) =>
   Effect.fail(new SandboxError({ reason: new SandboxRefused({ message: `${operation} is not faked.` }) }));
 
-function fakeSandbox(reply: (command: string) => Reply = () => ({})) {
+function fakeSandbox(reply: (command: string) => Reply = () => ({}), device?: SandboxHandle["device"]) {
   const commands: Array<{ command: string; cwd: string }> = [];
+  const exported: string[] = [];
   const uploaded = new Map<string, string>();
   const removed: Array<{ path: string; recursive?: boolean }> = [];
   let failRemove = false;
   const answer = (command: string, cwd: string) => {
     const bare = command.replace(/^(export [A-Za-z_][A-Za-z0-9_]*=(?:'[^']*'|\\')+; )+/, "");
     commands.push({ command: bare, cwd });
+    exported.push(command.slice(0, command.length - bare.length));
     const { exitCode = 0, stdout = "", stderr = "" } = reply(bare);
     return { exitCode, stdout, stderr };
   };
@@ -55,6 +57,7 @@ function fakeSandbox(reply: (command: string) => Reply = () => ({})) {
     home: "/home/daytona",
     keepAlive: Effect.void,
     attach: Effect.succeed(sdk),
+    ...(device ? { device } : {}),
   });
 
   const layer = () => Layer.succeed(Sandboxes, Sandboxes.of({
@@ -73,6 +76,7 @@ function fakeSandbox(reply: (command: string) => Reply = () => ({})) {
   }));
   return {
     commands,
+    exported,
     uploaded,
     removed,
     layer,
@@ -127,6 +131,53 @@ describe("branch naming", () => {
       assert.deepStrictEqual(yield* rename(["autopr/Align-UI-With-Theme"]), { branch: "autopr/align-ui-with-theme-2" });
     }).pipe(Effect.provide(sandbox.layer()));
   });
+});
+
+describe("an imported pull request on a device", () => {
+  const imported = { remoteUrl: "https://github.com/acme/widget.git", remoteBranch: "fix-login", canPush: true };
+  const device = { name: "Build box", prime: () => Effect.void, prepareWorktree: () => Effect.die("not used") };
+  const remotes = (isFork: boolean, owner?: SandboxHandle["device"]) => {
+    let pushed = false;
+    const sandbox = fakeSandbox((command) => {
+      if (command === "git branch --show-current") return { stdout: "fix-login\n" };
+      if (command === "git rev-parse HEAD") return { stdout: `${"c".repeat(40)}\n` };
+      if (command.startsWith("git push")) pushed = true;
+      if (command.startsWith("git ls-remote") && pushed) return { stdout: `${"c".repeat(40)}\trefs/heads/fix-login\n` };
+      return {};
+    }, owner);
+    return Effect.gen(function* () {
+      const repo = yield* openWorktree;
+      const options = { githubToken: Redacted.make("secret-token"), target: { ...imported, isFork } };
+      yield* pushBranchIfNeeded(repo, options);
+      yield* pullBranch(repo, { ...options, branch: "fix-login" });
+      return sandbox.commands.flatMap(({ command }) => /^git (?:ls-remote --heads|push|fetch) '([^']+)'/.exec(command)?.[1] ?? []);
+    }).pipe(Effect.provide(sandbox.layer()));
+  };
+
+  it.effect("talks to the device's own origin, which its sign-in works for", () => Effect.gen(function* () {
+    assert.deepStrictEqual(yield* remotes(false, device), ["origin", "origin", "origin", "origin"]);
+  }));
+
+  it.effect("reads Git output the same way whatever the owner's settings are", () => Effect.gen(function* () {
+    const settings = (owner?: SandboxHandle["device"]) => {
+      const sandbox = fakeSandbox(() => ({}), owner);
+      return Effect.flatMap(openWorktree, (repo) => repo.git("diff")).pipe(
+        Effect.map(() => sandbox.exported[0] ?? ""),
+        Effect.provide(sandbox.layer()),
+      );
+    };
+    const onDevice = yield* settings(device);
+    for (const setting of ["GIT_CONFIG_COUNT='8'", "GIT_CONFIG_KEY_2='diff.noprefix'", "GIT_CONFIG_VALUE_2='false'", "GIT_CONFIG_KEY_7='log.showSignature'"]) {
+      assert.include(onDevice, setting);
+    }
+    assert.strictEqual(yield* settings(), "");
+  }));
+
+  it.effect("uses the pull request's own address for a fork and on a cloud sandbox", () => Effect.gen(function* () {
+    const address = Array<string>(4).fill(imported.remoteUrl);
+    assert.deepStrictEqual(yield* remotes(true, device), address);
+    assert.deepStrictEqual(yield* remotes(false), address);
+  }));
 });
 
 describe("push", () => {

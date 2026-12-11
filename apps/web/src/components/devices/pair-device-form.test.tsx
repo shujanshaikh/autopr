@@ -56,4 +56,11 @@ describe("PairDeviceForm", () => {
     render(form("8SRA-G9ZK"));
     expect(screen.getByRole("alert").textContent).toMatch(/No machine is waiting/);
   });
+
+  it("says so for a misread code, and stays quiet while one is being typed", () => {
+    render(form("8SRA-G9"));
+    expect(screen.queryByRole("alert")).toBeNull();
+    fireEvent.change(screen.getByLabelText("Pairing code"), { target: { value: "8SRA-G9O0" } });
+    expect(screen.getByRole("alert").textContent).toMatch(/No machine is waiting/);
+  });
 });

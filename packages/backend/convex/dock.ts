@@ -1,10 +1,10 @@
 import { DOCK_OFFLINE_AFTER_MS, DOCK_OFFLINE_WAIT_MS, DOCK_PROTOCOL, dockSandboxId } from "@autopr/shared/dock";
-import { type Infer, v } from "convex/values";
+import { getConvexSize, getDocumentSize, type Infer, v } from "convex/values";
 import { Clock, Effect } from "effect";
 
 import { internal } from "./_generated/api";
 import type { Doc } from "./_generated/dataModel";
-import { internalAction, internalMutation, internalQuery, mutation, query } from "./_generated/server";
+import { type DatabaseReader, internalAction, internalMutation, internalQuery, mutation, query } from "./_generated/server";
 import {
   deviceCallStatusValidator,
   deviceForSandbox,
@@ -25,7 +25,10 @@ import { requireServer } from "./lib/serverIdentity";
 const CALL_GRACE_MS = 2 * 60_000;
 const FINISHED_CALL_TTL_MS = 15 * 60_000;
 const READ_CHUNKS = 16;
-const PURGE_CHUNKS = 16;
+const MAX_RESULT_BYTES = 1024 * 1024 - 16 * 1024;
+const PURGE_BYTES = 4 * 1024 * 1024;
+const PURGE_ROW_BYTES = 4 * 1024;
+const PURGE_CHUNKS = 8;
 const PURGE_ROWS = 100;
 const MAX_INBOX_CALLS = 64;
 const MAX_FOLDERS = 100;
@@ -38,10 +41,12 @@ const outputChunkValidator = v.object({ seq: v.number(), stream: v.optional(dock
 const findCall = (callId: string) =>
   dbRead((db) => db.query("deviceCalls").withIndex("by_call_id", (q) => q.eq("callId", callId)).unique());
 
-const callsWithStatus = (deviceId: string, status: Doc<"deviceCalls">["status"]) =>
-  dbRead((db) => db.query("deviceCalls")
-    .withIndex("by_device_status", (q) => q.eq("deviceId", deviceId).eq("status", status))
-    .take(MAX_INBOX_CALLS));
+const callsWithStatus = (db: DatabaseReader, deviceId: string, status: Doc<"deviceCalls">["status"]) =>
+  db.query("deviceCalls").withIndex("by_device_status", (q) => q.eq("deviceId", deviceId).eq("status", status));
+
+const openCalls = (deviceId: string) => dbRead((db) => callsWithStatus(db, deviceId, "open").take(MAX_INBOX_CALLS));
+
+const runningCalls = (deviceId: string) => dbRead((db) => callsWithStatus(db, deviceId, "running").collect());
 
 const presenceOf = (deviceId: string) =>
   dbRead((db) => db.query("devicePresence").withIndex("by_device_id", (q) => q.eq("deviceId", deviceId)).unique());
@@ -60,10 +65,8 @@ const neverStarted = Effect.map(Clock.currentTimeMillis, (now) => ({
 
 const loseCalls = Effect.fnUntraced(function* (deviceId: string, message: string) {
   const expiresAt = (yield* Clock.currentTimeMillis) + FINISHED_CALL_TTL_MS;
-  for (const status of ["open", "running"] as const) {
-    for (const call of yield* callsWithStatus(deviceId, status)) {
-      yield* dbWrite((db) => db.patch(call._id, { status: "done", error: { code: "lost", message }, expiresAt }));
-    }
+  for (const call of [...(yield* openCalls(deviceId)), ...(yield* runningCalls(deviceId))]) {
+    yield* dbWrite((db) => db.patch(call._id, { status: "done", error: { code: "lost", message }, expiresAt }));
   }
 });
 
@@ -177,8 +180,8 @@ export const inbox = query({
   handler: (ctx, args) => runQueryHandler(ctx, Effect.gen(function* () {
     const device = yield* findDeviceByToken(args.token);
     if (!device || device.sessionId !== args.sessionId) return { status: "ended" as const, revoked: !device };
-    const open = yield* callsWithStatus(device.deviceId, "open");
-    const running = yield* callsWithStatus(device.deviceId, "running");
+    const open = yield* openCalls(device.deviceId);
+    const running = yield* runningCalls(device.deviceId);
     return {
       status: "ready" as const,
       name: device.name,
@@ -210,9 +213,10 @@ export const claim = mutation({
       yield* dbWrite((db) => db.patch(call._id, ended));
       return null;
     }
-    yield* dbWrite((db) => db.patch(call._id, { status: "running" }));
+    const { op } = call;
+    yield* dbWrite((db) => db.patch(call._id, { status: "running", op: "" }));
     const input = yield* chunksOf(call.callId, "in", -1, READ_CHUNKS);
-    return { op: call.op, input: input.map((chunk) => chunk.data) };
+    return { op, input: input.map((chunk) => chunk.data) };
   })),
 });
 
@@ -247,7 +251,10 @@ export const finish = mutation({
     if (call?.status !== "running") return null;
     yield* storeOutput(call.callId, args.chunks);
     const expiresAt = (yield* Clock.currentTimeMillis) + FINISHED_CALL_TTL_MS;
-    yield* dbWrite((db) => db.patch(call._id, { status: "done", result: args.result, error: args.error, expiresAt }));
+    const answer = getConvexSize(args.result) > MAX_RESULT_BYTES
+      ? { error: { code: "failed" as const, message: "The answer is larger than the 1 MB a device can send back. Ask for less at once." } }
+      : { result: args.result, error: args.error };
+    yield* dbWrite((db) => db.patch(call._id, { status: "done", ...answer, expiresAt }));
     return null;
   })),
 });
@@ -276,6 +283,7 @@ const sendArgs = { callId: v.string(), sandboxId: v.string(), op: v.string(), in
 
 const send = Effect.fnUntraced(function* (args: { callId: string; sandboxId: string; op: string; input: ArrayBuffer[]; timeoutMs: number }) {
   const { callId } = args;
+  if (args.input.length > READ_CHUNKS) return yield* new ClientError({ code: "DEVICE_INPUT_TOO_LARGE", message: "The input is larger than the 8 MB a device accepts at once." });
   if (yield* findCall(callId)) return null;
   const target = yield* deviceForSandbox(args.sandboxId);
   if (!target) return yield* new ClientError({ code: "DEVICE_NOT_FOUND", message: "This thread's device is no longer paired. Choose Continue on cloud in the thread menu." });
@@ -423,13 +431,36 @@ export const retryWakesInternal = internalMutation({
   args: {},
   returns: v.null(),
   handler: (ctx) => runMutationHandler(ctx, Effect.gen(function* () {
-    const waits = yield* dbRead((db) => db.query("deviceWaits").collect());
-    for (const deviceId of new Set(waits.map((wait) => wait.deviceId))) {
-      const device = yield* findDevice(deviceId);
-      if (!device || device.online || device.revokedAt) yield* wakeWaitingRuns(deviceId);
+    for (let last = ""; ;) {
+      const wait = yield* dbRead((db) => db.query("deviceWaits").withIndex("by_device_id", (q) => q.gt("deviceId", last)).first());
+      if (!wait) return null;
+      last = wait.deviceId;
+      const device = yield* findDevice(last);
+      if (!device || device.online || device.revokedAt) yield* wakeWaitingRuns(last);
     }
-    return null;
   })),
+});
+
+const purgeCost = (row: Doc<"deviceCalls"> | Doc<"deviceCallChunks">) => Math.max(PURGE_ROW_BYTES, getDocumentSize(row));
+
+const purgeCalls = Effect.fnUntraced(function* (now: number) {
+  let budget = PURGE_BYTES;
+  while (budget > 0) {
+    const call = yield* dbRead((db) => db.query("deviceCalls").withIndex("by_expires", (q) => q.lt("expiresAt", now)).first());
+    if (!call) return false;
+    budget -= purgeCost(call);
+    for (let full = true; full;) {
+      if (budget <= 0) return true;
+      const chunks = yield* dbRead((db) => db.query("deviceCallChunks").withIndex("by_call", (q) => q.eq("callId", call.callId)).take(PURGE_CHUNKS));
+      for (const chunk of chunks) {
+        yield* dbWrite((db) => db.delete(chunk._id));
+        budget -= purgeCost(chunk);
+      }
+      full = chunks.length === PURGE_CHUNKS;
+    }
+    yield* dbWrite((db) => db.delete(call._id));
+  }
+  return true;
 });
 
 export const purgeInternal = internalMutation({
@@ -437,23 +468,13 @@ export const purgeInternal = internalMutation({
   returns: v.null(),
   handler: (ctx) => runMutationHandler(ctx, Effect.gen(function* () {
     const now = yield* Clock.currentTimeMillis;
-    const calls = yield* dbRead((db) => db.query("deviceCalls").withIndex("by_expires", (q) => q.lt("expiresAt", now)).take(PURGE_ROWS));
-    let chunkBudget = PURGE_CHUNKS;
-    for (const call of calls) {
-      const chunks = yield* dbRead((db) => db.query("deviceCallChunks").withIndex("by_call", (q) => q.eq("callId", call.callId)).take(chunkBudget));
-      for (const chunk of chunks) yield* dbWrite((db) => db.delete(chunk._id));
-      chunkBudget -= chunks.length;
-      if (chunkBudget === 0) break;
-      yield* dbWrite((db) => db.delete(call._id));
-    }
-    if (chunkBudget === 0 || calls.length === PURGE_ROWS) {
-      yield* withMutationCtx((ctx): Promise<unknown> => ctx.scheduler.runAfter(0, internal.dock.purgeInternal, {}));
-    }
+    let more = yield* purgeCalls(now);
     for (const table of ["devicePairings", "deviceWaits"] as const) {
       const expired = yield* dbRead((db) => db.query(table).withIndex("by_expires", (q) => q.lt("expiresAt", now)).take(PURGE_ROWS));
       for (const row of expired) yield* dbWrite((db) => db.delete(row._id));
+      more ||= expired.length === PURGE_ROWS;
     }
+    if (more) yield* withMutationCtx((ctx): Promise<unknown> => ctx.scheduler.runAfter(0, internal.dock.purgeInternal, {}));
     return null;
   })),
 });
-

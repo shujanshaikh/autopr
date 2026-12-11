@@ -161,7 +161,7 @@ export class ThreadWorkspaces extends Context.Service<ThreadWorkspaces, {
           ? { sandboxId: reservation.sandboxId }
           : device ? { sandboxId: device.sandboxId } : yield* createMachine(project);
         if (!reservation.sandboxId) {
-          const discard = sandboxes.delete(machine.sandboxId).pipe(Effect.ignore);
+          const discard = isDockSandbox(machine.sandboxId) ? Effect.void : sandboxes.delete(machine.sandboxId).pipe(Effect.ignore);
           yield* runMutation(internal.threads.recordThreadMachineInternal, {
             authorId: key.authorId, threadId: key.threadId, attemptId, ...machine,
           }).pipe(
@@ -226,7 +226,11 @@ export class ThreadWorkspaces extends Context.Service<ThreadWorkspaces, {
           const repository = shellQuote(thread.worktreePath ?? (yield* repositoryPath(project)));
           const workWouldBeLost = yield* Effect.gen(function* () {
             const session = yield* connect(target);
-            const status = sandboxCommandText(yield* runGit(session, `git -C ${repository} status --porcelain`));
+            if (isDockSandbox(target.sandboxId)) {
+              const found = yield* runGit({ ...session, workDir: "/" }, `test -e ${repository}/.git`, { allowFailure: true });
+              if (found.exitCode === 1) return false;
+            }
+            const status = sandboxCommandText(yield* runGit(session, `git -C ${repository} status --porcelain --untracked-files=normal --ignore-submodules=none`));
             if (!assessWorktreeCleanup(status).canRemoveWorktree) return true;
             const unpushed = yield* runGit(session, `git -C ${repository} rev-list --count HEAD --not --remotes`);
             return sandboxCommandText(unpushed) !== "0";

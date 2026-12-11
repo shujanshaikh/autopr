@@ -1125,7 +1125,6 @@ function ThreadChatRuntime({
         onDiffScopeChange={diff.setDiffScope}
         projectId={projectId}
         threadId={threadId}
-        onDevice={Boolean(thread?.deviceId)}
         pullRequestNumber={thread?.pullRequest?.number ?? composerGitStatus?.pullRequest?.number}
         maximized={showMaximizedDiffPanel}
         onMaximizedChange={setDiffPanelMaximized}

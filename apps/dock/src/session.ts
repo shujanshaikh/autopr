@@ -10,10 +10,11 @@ import { UserError } from "./errors";
 import { Git } from "./git";
 import { DockPaths, fromNative } from "./paths";
 import { Processes } from "./processes";
-import { Relay } from "./relay";
+import { Relay, type RelayError } from "./relay";
 import { VERSION } from "./site";
 
 const GOODBYE_TIMEOUT = "3 seconds";
+const SEND_AGAIN = { times: 3, schedule: Schedule.exponential("250 millis"), while: (error: RelayError) => !error.code };
 const RETRY = Schedule.exponential("1 second").pipe(
   Schedule.jittered,
   Schedule.modifyDelay(({ duration }) => Effect.succeed(Duration.min(duration, Duration.minutes(1)))),
@@ -55,9 +56,9 @@ export const runSession = Effect.fn("runSession")(function* <E, R>({ token, fold
   yield* Effect.addFinalizer(() => processes.stop());
   const calls = yield* FiberMap.make<string>();
   const callRelay: CallRelay = {
-    claim: (callId) => relay.mutation(api.dock.claim, { ...session, callId }),
-    emit: (callId, chunks) => relay.mutation(api.dock.emit, { ...session, callId, chunks }),
-    finish: (callId, finished) => relay.mutation(api.dock.finish, { ...session, callId, ...finished }),
+    claim: (callId) => relay.mutation(api.dock.claim, { ...session, callId }).pipe(Effect.retry(SEND_AGAIN)),
+    emit: (callId, chunks) => relay.mutation(api.dock.emit, { ...session, callId, chunks }).pipe(Effect.retry(SEND_AGAIN)),
+    finish: (callId, finished) => relay.mutation(api.dock.finish, { ...session, callId, ...finished }).pipe(Effect.retry(SEND_AGAIN)),
   };
   const serve = (callId: string) => handleCall(callRelay, callId, folders).pipe(
     Effect.timed,
@@ -71,7 +72,7 @@ export const runSession = Effect.fn("runSession")(function* <E, R>({ token, fold
     Stream.retry(RETRY),
     Stream.mapEffect(Effect.fnUntraced(function* (inbox) {
       if (inbox.status === "ended") return Option.some<SessionEnd>(inbox.revoked ? "unpaired" : "replaced");
-      yield* Effect.forEach(inbox.cancelled, (callId) => FiberMap.remove(calls, callId), { discard: true });
+      yield* Effect.forEach(inbox.cancelled, (callId) => Effect.forkScoped(FiberMap.remove(calls, callId)), { discard: true });
       yield* Effect.forEach(inbox.open, (callId) => FiberMap.run(calls, callId, serve(callId), { onlyIfMissing: true }), { discard: true });
       return Option.none<SessionEnd>();
     })),
@@ -88,11 +89,9 @@ export const runSession = Effect.fn("runSession")(function* <E, R>({ token, fold
     const ended = yield* follow;
     return Option.getOrElse(Option.flatten(ended), (): SessionEnd => "replaced");
   }).pipe(
-    Effect.onInterrupt(() => FiberMap.clear(calls).pipe(
-      Effect.andThen(processes.stop()),
-      Effect.andThen(relay.mutation(api.dock.goodbye, session)),
-      Effect.timeout(GOODBYE_TIMEOUT),
-      Effect.ignore,
-    )),
+    Effect.onError(() => Effect.all([
+      relay.mutation(api.dock.goodbye, session).pipe(Effect.timeout(GOODBYE_TIMEOUT), Effect.ignore),
+      Effect.andThen(FiberMap.clear(calls), processes.stop()),
+    ], { concurrency: "unbounded", discard: true })),
   );
 }, Effect.scoped);

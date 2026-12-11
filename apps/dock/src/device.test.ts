@@ -1,5 +1,5 @@
 import { execFileSync } from "node:child_process";
-import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 
 import { SandboxOffline, Sandboxes } from "@autopr/agent/sandbox";
@@ -9,7 +9,7 @@ import { Deferred, Effect, Fiber, Option, type Scope } from "effect";
 import { describe, expect } from "vite-plus/test";
 
 import { connectedDevice, dockLayer, SANDBOX_ID, tempFolder } from "./device.test-helper";
-import { DockPaths, toNative } from "./paths";
+import { DockPaths, toNative, WINDOWS } from "./paths";
 import { Processes } from "./processes";
 
 const git = (cwd: string, ...args: string[]) =>
@@ -17,8 +17,8 @@ const git = (cwd: string, ...args: string[]) =>
 
 type Needs = Processes | DockPaths | Scope.Scope | Effect.Services<ReturnType<typeof connectedDevice>>;
 
-const test = (name: string, body: () => Effect.Effect<void, unknown, Needs>) =>
-  it.live(name, () => Effect.gen(function* () {
+const test = (name: string, body: () => Effect.Effect<void, unknown, Needs>, skip = false) =>
+  it.live.skipIf(skip)(name, () => Effect.gen(function* () {
     const root = yield* tempFolder;
     yield* Effect.provide(body(), dockLayer(join(root, "dock")));
   }), 60_000);
@@ -89,6 +89,30 @@ describe("a thread on a device", () => {
     yield* Effect.sleep("2500 millis");
     expect(existsSync(join(toNative(home), "background"))).toBe(true);
   }));
+
+  test("returns while a background child keeps printing, and that child can go on printing", () => Effect.gen(function* () {
+    const { sdk, home } = yield* openThread();
+    const child = "for i in $(seq 1 30); do echo tick; sleep 0.1; done; head -c 1000000 /dev/zero; touch background";
+    const result = yield* Effect.promise(() => sdk.run(`(${child}) & echo done`, { cwd: home }));
+    expect(result.stdout).toContain("done");
+    expect(existsSync(join(toNative(home), "background"))).toBe(false);
+    yield* Effect.sleep("100 millis").pipe(
+      Effect.repeat({ until: () => existsSync(join(toNative(home), "background")) }),
+      Effect.timeout("20 seconds"),
+    );
+  }));
+
+  test("leaves nothing running when a command is cancelled while it starts", () => Effect.gen(function* () {
+    const { home } = yield* openThread();
+    const processes = yield* Processes;
+    yield* Effect.forEach(Array.from({ length: 24 }, (_, index) => index), Effect.fnUntraced(function* (index) {
+      const running = yield* Effect.forkChild(processes.exec({ command: `sleep 1; touch survived-${index}`, cwd: home, env: {}, timeoutMs: 20_000 }, () => Effect.void), { startImmediately: true });
+      yield* Effect.sleep(index / 4);
+      yield* Fiber.interrupt(running);
+    }), { discard: true });
+    yield* Effect.sleep("2500 millis");
+    expect(readdirSync(toNative(home))).toEqual([]);
+  }), WINDOWS);
 
   test("starts background processes, reads their logs, and stops them when the dock stops", () => Effect.gen(function* () {
     const { sdk, home } = yield* openThread();

@@ -200,6 +200,45 @@ describe("the dock relay", () => {
     expect(await handlerOf(inbox)(at.dock, session)).toMatchObject({ open: [], cancelled: [running.callId] });
   });
 
+  it("stops and loses every running call, however many run at once", async () => {
+    const at = await online();
+    const calls: Array<{ callId: string }> = [];
+    for (let index = 0; index < 70; index++) {
+      const call = await sendTo(at);
+      await handlerOf(claim)(at.dock, { ...session, ...call });
+      calls.push(call);
+    }
+    await handlerOf(cancelCall)(at.server, calls[69]!);
+    expect(await handlerOf(inbox)(at.dock, session)).toMatchObject({ cancelled: [calls[69]!.callId] });
+    await handlerOf(hello)(at.dock, greeting("session-2"));
+    expect(new Set(at.rows("deviceCalls").map((call) => call.status))).toEqual(new Set(["done"]));
+  });
+
+  it("refuses input that claiming would cut off", async () => {
+    const at = await online();
+    const input = (chunks: number) => Array.from({ length: chunks }, () => bytes("in"));
+    await expect(sendTo(at, 1_000, input(17))).rejects.toSatisfy((error) => code(error) === "DEVICE_INPUT_TOO_LARGE");
+    const { callId } = await sendTo(at, 1_000, input(16));
+    expect((await handlerOf(claim)(at.dock, { ...session, callId }) as { input: ArrayBuffer[] }).input).toHaveLength(16);
+  });
+
+  it("fails a call whose answer does not fit in its row, instead of leaving it running", async () => {
+    const at = await online();
+    const { callId } = await sendTo(at);
+    await handlerOf(claim)(at.dock, { ...session, callId });
+    await handlerOf(finish)(at.dock, { ...session, callId, chunks: [], result: "x".repeat(1024 * 1024) });
+    const state = await readFrom(at, callId);
+    expect(state).toMatchObject({ status: "done", error: { code: "failed" } });
+    expect(state!.result).toBeUndefined();
+  });
+
+  it("drops the command once the dock has it", async () => {
+    const at = await online();
+    const { callId } = await sendTo(at);
+    expect(await handlerOf(claim)(at.dock, { ...session, callId })).toMatchObject({ op: "{}" });
+    expect(at.rows("deviceCalls")[0]).toMatchObject({ status: "running", op: "" });
+  });
+
   it("loses running calls when the dock restarts, and locks the old session out", async () => {
     const at = await online();
     const { callId } = await sendTo(at);
@@ -268,6 +307,36 @@ describe("the dock relay", () => {
   });
 });
 
+describe("the purge", () => {
+  const expired = (index: number, result?: string) => ({ callId: `call-${index}`, deviceId: "device", op: "", status: "done", result, expiresAt: 1 });
+
+  it("keeps going until every expired pairing code is gone", async () => {
+    const at = world({ devicePairings: Array.from({ length: 250 }, (_, index) => ({ code: `${index}`, tokenHash: `${index}`, machine, expiresAt: 1 })) });
+    let runs = 0;
+    do {
+      at.scheduled.length = 0;
+      await handlerOf(purgeInternal)(at.dock, {});
+      runs++;
+    } while (at.scheduled.length > 0);
+    expect([runs, at.rows("devicePairings").length]).toEqual([3, 0]);
+  });
+
+  it("clears many small chunks in one run", async () => {
+    const at = world({
+      deviceCalls: [expired(0)],
+      deviceCallChunks: Array.from({ length: 500 }, (_, seq) => ({ callId: "call-0", direction: "out", seq, data: bytes("a") })),
+    });
+    await handlerOf(purgeInternal)(at.dock, {});
+    expect([at.rows("deviceCalls").length, at.rows("deviceCallChunks").length, at.scheduled.length]).toEqual([0, 0, 0]);
+  });
+
+  it("stops a run before large answers pass the read limit, and continues in the next", async () => {
+    const at = world({ deviceCalls: Array.from({ length: 20 }, (_, index) => expired(index, "x".repeat(900 * 1024))) });
+    await handlerOf(purgeInternal)(at.dock, {});
+    expect([at.rows("deviceCalls").length, at.scheduled.length]).toEqual([16, 1]);
+  });
+});
+
 describe("moving a thread", () => {
   it("continues an idle thread on the cloud and refuses while it works", async () => {
     const at = await online();
@@ -283,7 +352,6 @@ describe("moving a thread", () => {
 
   it("does not put a thread back on the device when a move overtakes its setup", async () => {
     const at = await online();
-    const thread = at.rows("threads")[0]!;
     await handlerOf(moveToCloud)(at.user, { threadId: "thread-1" });
     const reserve = { authorId: "owner", threadId: "thread-1", baseBranch: "main", featureBranch: "autopr/work", attemptId: "attempt-1" };
     expect(await handlerOf(reserveWorktreeInternal)(at.server, { ...reserve, deviceId: at.deviceId })).toEqual({ acquired: false });

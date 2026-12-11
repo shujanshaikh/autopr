@@ -43,3 +43,17 @@ describe("a command when the connection to Convex stalls", () => {
     yield* Fiber.await(call);
   }));
 });
+
+describe("a command the device answered with an error", () => {
+  it.effect("does not ask the device to stop it", () => Effect.gen(function* () {
+    const { cancelled, relay } = stalledRelay();
+    const error = yield* Effect.flip(removeFile({
+      ...relay,
+      send: () => Effect.void,
+      next: () => Effect.succeed({ status: "done", online: true, chunks: [], more: false, error: { code: "file_not_found", message: "No file." } }),
+      cancel: ({ callId }) => Effect.sync(() => cancelled.push(callId)),
+    }, 60_000));
+    assert.strictEqual(error.code, "file_not_found");
+    assert.deepStrictEqual(cancelled, []);
+  }));
+});

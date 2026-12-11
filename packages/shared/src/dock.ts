@@ -143,6 +143,6 @@ export function splitChunks(bytes: Uint8Array, size = DOCK_CHUNK_BYTES): Uint8Ar
 }
 
 export function repositoryFullName(remoteUrl: string): string | undefined {
-  const match = /^(?:https?:\/\/(?:[^@/]+@)?|ssh:\/\/(?:[^@/]+@)?|(?:[^@/]+@))?github\.com(?::\d+)?[:/]+([^/\s]+)\/([^/\s]+?)(?:\.git)?\/?$/i.exec(remoteUrl.trim());
+  const match = /^(?:https?:\/\/(?:[^@/]+@)?|ssh:\/\/(?:[^@/]+@)?|(?:[^@/]+@))?(?:ssh\.)?github\.com(?::\d+)?[:/]+([^/\s]+)\/([^/\s]+?)(?:\.git)?\/?$/i.exec(remoteUrl.trim());
   return match ? `${match[1]}/${match[2]}`.toLowerCase() : undefined;
 }

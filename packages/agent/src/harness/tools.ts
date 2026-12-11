@@ -33,8 +33,9 @@ export function machineTools(
     description: definition.description,
     inputSchema: definition.inputSchema,
     execute: async (input, { abortSignal }) => {
-      if (device && "path" in input && typeof input.path === "string") {
-        await Effect.runPromise(device.prime(sandboxPath(session.workDir, input.path)), { signal: abortSignal });
+      const target = "path" in input ? input.path : "cwd" in input ? input.cwd : undefined;
+      if (device && typeof target === "string") {
+        await Effect.runPromise(device.prime(sandboxPath(session.workDir, target)), { signal: abortSignal });
       }
       return definition.execute(input, undefined, abortSignal);
     },

@@ -34,7 +34,7 @@ export const dockDownload = Effect.fn("dockDownload")(function* (file: string) {
     case "release.json": {
       const { platform = "" } = yield* searchParams("platform");
       const files = release.files[platform];
-      if (files) return Response.json({ version: release.version, files }, { headers: { "Cache-Control": "no-cache" } });
+      if (files && Object.hasOwn(release.files, platform)) return Response.json({ version: release.version, files }, { headers: { "Cache-Control": "no-cache" } });
     }
   }
   return yield* new ApiError({ status: 404, code: "NOT_FOUND", message: "There is no such download." });

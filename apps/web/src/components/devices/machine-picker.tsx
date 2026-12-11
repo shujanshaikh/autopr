@@ -12,7 +12,7 @@ import { Check, ChevronDown, Cloud, Laptop, Plus } from "lucide-react";
 import type { ReactNode } from "react";
 
 import { ghostPickerClassName } from "#/components/new-thread/new-thread-canvas";
-import { linkedPath, useDevices } from "#/lib/devices";
+import { linkedPath, useDeviceChoice } from "#/lib/devices";
 
 export function MachinePicker({
   repoFullName,
@@ -24,8 +24,7 @@ export function MachinePicker({
   onDeviceChange: (deviceId: string | undefined) => void;
 }) {
   const navigate = useNavigate();
-  const devices = useDevices();
-  const selected = devices?.find((device) => device.deviceId === deviceId);
+  const { devices, selected } = useDeviceChoice(deviceId, onDeviceChange);
   const SelectedIcon = selected ? Laptop : Cloud;
   const label = selected?.name ?? "Cloud";
 

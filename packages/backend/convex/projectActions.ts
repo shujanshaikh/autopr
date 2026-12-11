@@ -220,6 +220,13 @@ export const revealSandboxEnvironmentVariable = action({
   })),
 });
 
+export const deleteProjectSandbox = (sandboxId: string) => Sandboxes.use((sandboxes) => isDockSandbox(sandboxId)
+  ? sandboxes.status(sandboxId).pipe(
+    Effect.flatMap(({ status }) => status === "started" ? sandboxes.delete(sandboxId) : Effect.void),
+    Effect.catchReason("SandboxError", "SandboxNotFound", () => Effect.void),
+  )
+  : sandboxes.delete(sandboxId));
+
 export const removeWithSandbox = action({
   args: {
     projectId: v.string(),
@@ -231,7 +238,7 @@ export const removeWithSandbox = action({
 
     const sandboxIds = [...project.threadMachines.map((machine) => machine.sandboxId), ...(project.sandboxId ? [project.sandboxId] : [])];
     for (const sandboxId of sandboxIds) {
-      yield* Sandboxes.use((sandboxes) => sandboxes.delete(sandboxId)).pipe(reportAs("SANDBOX_DELETE_FAILED", { all: true }));
+      yield* deleteProjectSandbox(sandboxId).pipe(reportAs("SANDBOX_DELETE_FAILED", { all: true }));
     }
 
     const snapshot = yield* runMutation(internal.projects.removeInternal, { authorId, projectId: args.projectId });

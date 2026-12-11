@@ -6,5 +6,5 @@ export function convexErrorMessage(error: unknown, fallback = "Something went wr
     if (data && typeof data === "object" && "message" in data && typeof data.message === "string") return data.message;
     return fallback;
   }
-  return error instanceof Error ? error.message : fallback;
+  return error instanceof Error && !error.message.startsWith("[CONVEX ") ? error.message : fallback;
 }

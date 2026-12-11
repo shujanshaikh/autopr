@@ -1,15 +1,35 @@
 import { api } from "@autopr/backend/convex/_generated/api";
+import type { Doc } from "@autopr/backend/convex/_generated/dataModel";
 import { threadApi } from "@autopr/shared/web-api";
 import { Button } from "@autopr/ui/components/button";
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@autopr/ui/components/dialog";
 import { DropdownMenuGroup, DropdownMenuItem, DropdownMenuLabel, DropdownMenuSeparator } from "@autopr/ui/components/dropdown-menu";
 import { useMutation as useReactMutation } from "@tanstack/react-query";
-import { useMutation } from "convex/react";
+import { useMutation, useQuery } from "convex/react";
 import { Cloud } from "lucide-react";
+import { type ReactNode, useMemo } from "react";
 
 import { convexErrorMessage } from "#/lib/convex-error";
-import { useDevices } from "#/lib/devices";
+import { ThreadDeviceContext, useDevices } from "#/lib/devices";
 import { fetchJson } from "#/lib/fetch-json";
+
+export function ThreadDeviceProvider({
+  thread,
+  children,
+}: {
+  thread: Pick<Doc<"threads">, "deviceId" | "parentThreadId" | "subagent"> | null | undefined;
+  children: ReactNode;
+}) {
+  const ownerId = thread?.parentThreadId ?? thread?.subagent?.machineThreadId;
+  const owner = useQuery(api.threads.get, ownerId ? { threadId: ownerId } : "skip");
+  const deviceId = (ownerId ? owner : thread)?.deviceId;
+  const devices = useDevices(Boolean(deviceId));
+  const device = devices?.find((candidate) => candidate.deviceId === deviceId);
+  const name = device?.name ?? (devices ? "Unpaired device" : "Your device");
+  const online = device?.online ?? true;
+  const value = useMemo(() => deviceId ? { name, online } : undefined, [deviceId, name, online]);
+  return <ThreadDeviceContext value={value}>{children}</ThreadDeviceContext>;
+}
 
 export function ThreadDeviceItems({ deviceId, onMoveToCloud }: { deviceId: string; onMoveToCloud: () => void }) {
   const devices = useDevices();

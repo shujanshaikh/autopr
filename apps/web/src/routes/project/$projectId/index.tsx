@@ -47,6 +47,7 @@ import {
   selectAgentReasoningEffort,
 } from "@autopr/backend/convex/lib/agentModels";
 import type { GithubOAuthBranch } from "#/lib/github-api";
+import { convexErrorMessage } from "#/lib/convex-error";
 import { useGithubBranches } from "#/lib/github-branches";
 import { useModelProviders } from "#/lib/model-providers";
 import { buildThreadStartNavigation, writeThreadPromptHandoff } from "#/lib/thread-start-navigation";
@@ -179,7 +180,7 @@ function ProjectOverviewPage() {
       navigate(navigation);
       if (initialPrompt === undefined) clearPromptImages();
     } catch (threadError) {
-      setError(threadError instanceof Error ? threadError.message : "Could not create a thread.");
+      setError(convexErrorMessage(threadError, "Could not create a thread."));
       setIsCreatingThread(false);
       setStartingPrompt(undefined);
     }

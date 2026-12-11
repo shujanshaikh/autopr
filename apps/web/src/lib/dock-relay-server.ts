@@ -6,7 +6,7 @@ import { AUTOPR_SERVER_SUBJECT } from "@autopr/backend/convex/lib/serverIdentity
 import { ConvexClient } from "convex/browser";
 import { fetchMutation, fetchQuery } from "convex/nextjs";
 import { ConvexError } from "convex/values";
-import { Context, Effect, Layer, Option, Predicate, RcRef, Redacted } from "effect";
+import { Context, Deferred, Effect, Layer, Option, Predicate, RcRef, Redacted, Schedule } from "effect";
 
 import { ConvexCallError } from "#/lib/convex-server";
 import { signServerToken } from "#/lib/server-token";
@@ -61,18 +61,21 @@ const openSocket = Effect.acquireRelease(
   (client) => Effect.promise(() => client.close()),
 );
 
-const watchNext = (client: ConvexClient, args: Parameters<DockRelay["next"]>[0]) =>
-  Effect.callback<DockCallState | null, DockRelayError>((resume) => {
-    const unsubscribe = client.onUpdate(
+const watchNext = Effect.fnUntraced(function* (client: ConvexClient, args: Parameters<DockRelay["next"]>[0]) {
+  const news = yield* Deferred.make<DockCallState | null, DockRelayError>();
+  yield* Effect.acquireRelease(
+    Effect.sync(() => client.onUpdate(
       api.dock.readCall,
       args,
       (state) => {
-        if (hasNews(state)) resume(Effect.succeed(state));
+        if (hasNews(state)) Deferred.doneUnsafe(news, Effect.succeed(state));
       },
-      (error) => resume(Effect.fail(relayError(error))),
-    );
-    return Effect.sync(() => unsubscribe());
-  });
+      (error) => Deferred.doneUnsafe(news, Effect.fail(relayError(error))),
+    )),
+    (unsubscribe) => Effect.sync(() => unsubscribe()),
+  );
+  return yield* Deferred.await(news);
+});
 
 export const DockSocketLayer = Layer.effect(DockLink, Effect.gen(function* () {
   const server = yield* DockServer;
@@ -82,4 +85,6 @@ export const DockSocketLayer = Layer.effect(DockLink, Effect.gen(function* () {
 })).pipe(Layer.provideMerge(DockServer.layer));
 
 export const waitForDevice = (args: { sandboxId: string; runId: string; url: string }) =>
-  DockServer.use(({ call }) => call((options) => fetchMutation(api.dock.waitForDevice, args, options)));
+  DockServer.use(({ call }) => call((options) => fetchMutation(api.dock.waitForDevice, args, options))).pipe(
+    Effect.retry({ times: 5, schedule: Schedule.exponential("250 millis"), while: (error) => !error.code }),
+  );

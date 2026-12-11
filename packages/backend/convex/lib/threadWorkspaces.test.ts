@@ -29,6 +29,7 @@ function setup(
     sandboxes?: Partial<Sandboxes["Service"]>;
     reservation?: object;
     recorded?: boolean;
+    device?: { sandboxId: string; home: string };
     threads?: Record<string, object>;
   } = {},
 ) {
@@ -39,6 +40,7 @@ function setup(
     }
     if (name === "threads:reserveWorktreeInternal") return options.reservation ?? { acquired: true };
     if (name === "threads:recordThreadMachineInternal") return options.recorded ?? true;
+    if (name === "dock:threadDeviceInternal") return options.device;
     return true;
   });
   const commands: string[] = [];
@@ -128,6 +130,18 @@ describe("thread machine provisioning", () => {
     expect(mutationNames(ctx).slice(-1)[0]).toBe("threads:markWorktreeFailedInternal");
   }));
 
+  it.effect("leaves a device's worktree alone when a newer attempt took the thread over", () => Effect.gen(function* () {
+    const remove = vi.fn(() => Effect.void);
+    const { layer } = setup(ok, { deviceId: "device-1" }, {
+      recorded: false,
+      device: { sandboxId: "dock:device-1:thread-1", home: "/home/ada/.autopr/worktrees/thread-1" },
+      sandboxes: { delete: remove },
+    });
+
+    expect(yield* provision(layer).pipe(Effect.flip)).toMatchObject({ code: "THREAD_WORKTREE_PROVISION_FAILED" });
+    expect(remove).not.toHaveBeenCalled();
+  }));
+
   it.effect("fails a machine whose environment could not be brought up to date", () => Effect.gen(function* () {
     const { layer, sync } = setup(ok, {}, {
       project: { sandboxEnvironmentVariables: [{ envName: "API_KEY", updatedAt: 1 }] },
@@ -199,6 +213,21 @@ describe("thread machine deletion", () => {
       expect(remove).not.toHaveBeenCalled();
       expect(mutationNames(ctx)).toEqual(["threads:claimThreadMachineDeletionInternal", "threads:releaseThreadMachineDeletionInternal"]);
     }
+  }));
+
+  it.effect("deletes a device thread whose worktree the user already removed", () => Effect.gen(function* () {
+    const remove = vi.fn(() => Effect.void);
+    const sandboxId = "dock:device-1:thread-1";
+    const { commands, layer } = setup(
+      (command) => command.startsWith("test -e") ? { exitCode: 1 } : { exitCode: 128, stderr: "fatal: not a git repository" },
+      { ...ready, sandboxId },
+      { sandboxes: { delete: remove } },
+    );
+
+    yield* ThreadWorkspaces.use((workspaces) => workspaces.cleanup(key)).pipe(Effect.provide(layer));
+
+    expect(commands).toEqual([`test -e '${repository}'/.git`]);
+    expect(remove).toHaveBeenCalledWith(sandboxId);
   }));
 
   it.effect("claims a thread that has no machine yet, so provisioning cannot bind one behind the delete", () => Effect.gen(function* () {

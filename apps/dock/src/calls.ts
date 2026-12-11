@@ -7,7 +7,7 @@ import type { RelayError } from "./relay";
 
 const FLUSH_EVERY = "150 millis";
 const CANCEL_GRACE = "3 seconds";
-const BATCH_CHUNKS = 4;
+const MAX_BATCH_BYTES = 2 * 1024 * 1024;
 const MAX_WAITING_PARTS = 64;
 const MAX_OUTPUT_BYTES = 16 * 1024 * 1024;
 
@@ -33,8 +33,23 @@ export interface CallRelay {
 
 const joined = (parts: ReadonlyArray<Uint8Array>) => new Uint8Array(Buffer.concat(parts));
 
+const inBatches = (chunks: readonly OutputChunk[]) => {
+  const batches: OutputChunk[][] = [];
+  let bytes = MAX_BATCH_BYTES;
+  for (const chunk of chunks) {
+    bytes += chunk.data.byteLength;
+    if (bytes > MAX_BATCH_BYTES) {
+      batches.push([]);
+      bytes = chunk.data.byteLength;
+    }
+    batches.at(-1)!.push(chunk);
+  }
+  return batches;
+};
+
 const makeOutput = Effect.fnUntraced(function* (capped: boolean, send: (chunks: OutputChunk[]) => Effect.Effect<unknown, RelayError>) {
   const waiting = yield* Queue.bounded<{ readonly stream: Stream; readonly data: Uint8Array }>(MAX_WAITING_PARTS);
+  yield* Effect.addFinalizer(() => Queue.shutdown(waiting));
   const sending = yield* Semaphore.make(1);
   let kept = 0;
   let dropped = 0;
@@ -57,14 +72,14 @@ const makeOutput = Effect.fnUntraced(function* (capped: boolean, send: (chunks: 
   });
 
   let failure: RelayError | undefined;
-  const sendAll = (chunks: OutputChunk[]) => Effect.forEach(Array.chunksOf(chunks, BATCH_CHUNKS), send, { discard: true }).pipe(
+  const sendAll = (batches: OutputChunk[][]) => Effect.forEach(batches, send, { discard: true }).pipe(
     Effect.tapError((error) => Effect.sync(() => {
       failure = error;
     })),
   );
 
   const flushing = yield* Effect.sleep(FLUSH_EVERY).pipe(
-    Effect.andThen(Semaphore.withPermit(sending, Effect.flatMap(take, sendAll))),
+    Effect.andThen(Semaphore.withPermit(sending, Effect.flatMap(take, (chunks) => sendAll(inBatches(chunks))))),
     Effect.forever,
     Effect.forkScoped,
   );
@@ -73,8 +88,9 @@ const makeOutput = Effect.fnUntraced(function* (capped: boolean, send: (chunks: 
     if (failure) return yield* failure;
     const chunks = yield* take;
     if (dropped > 0) chunks.push({ seq: seq++, stream: "stderr", data: new TextEncoder().encode(`\n[${dropped} bytes of output left out]\n`).buffer });
-    const held = chunks.splice(Math.max(0, chunks.length - BATCH_CHUNKS));
-    yield* sendAll(chunks);
+    const batches = inBatches(chunks);
+    const held = batches.pop() ?? [];
+    yield* sendAll(batches);
     return held;
   }));
 

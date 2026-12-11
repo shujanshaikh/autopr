@@ -6,6 +6,7 @@ import { describe, expect } from "vite-plus/test";
 
 import { type FinishedCall, handleCall, type OutputChunk } from "./calls";
 import { dockLayer, tempFolder } from "./device.test-helper";
+import { WINDOWS } from "./paths";
 import { RelayError } from "./relay";
 
 const runCommand = Effect.fnUntraced(function* (command: string, emit: (chunks: OutputChunk[]) => Effect.Effect<unknown, RelayError>) {
@@ -31,6 +32,12 @@ describe("the output of a call", () => {
   it.live("fails the call when the last output was still being sent", () => Effect.gen(function* () {
     const finished = yield* runCommand("echo one; sleep 0.3", () => Effect.andThen(Effect.sleep("2 seconds"), Effect.fail(new RelayError({ message: "Refused." }))));
     expect(finished).toMatchObject({ chunks: [], error: { code: "failed", message: "Refused." } });
+  }), 15_000);
+
+  it.live.skipIf(WINDOWS)("sends many short lines of both streams together", () => Effect.gen(function* () {
+    const sent: number[] = [];
+    yield* runCommand("for i in $(seq 1 30); do echo out; echo err >&2; sleep 0.01; done", (chunks) => Effect.sync(() => sent.push(chunks.length)));
+    expect(Math.max(...sent)).toBeGreaterThan(4);
   }), 15_000);
 
   it.live("says how much it left out of a very long output", () => Effect.gen(function* () {

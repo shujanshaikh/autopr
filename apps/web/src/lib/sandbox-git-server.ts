@@ -39,6 +39,20 @@ const COMMAND_TIMEOUT_SECONDS = 120;
 const HELPER_TIMEOUT_SECONDS = 30;
 const CONFLICT_OUTPUT = /local changes|would be overwritten|Please commit your changes|Your local changes|not possible to fast-forward|non-fast-forward/i;
 const GIT_ENV = { GIT_TERMINAL_PROMPT: "0" };
+const PLAIN_OUTPUT = Object.entries({
+  "color.ui": "false",
+  "color.diff": "false",
+  "diff.noprefix": "false",
+  "diff.mnemonicPrefix": "false",
+  "diff.srcPrefix": "a/",
+  "diff.dstPrefix": "b/",
+  "diff.submodule": "short",
+  "log.showSignature": "false",
+});
+const PLAIN_OUTPUT_ENV: Record<string, string> = Object.fromEntries([
+  ["GIT_CONFIG_COUNT", String(PLAIN_OUTPUT.length)],
+  ...PLAIN_OUTPUT.flatMap(([key, value], index) => [[`GIT_CONFIG_KEY_${index}`, key], [`GIT_CONFIG_VALUE_${index}`, value]]),
+]);
 
 type CommandResult = Parameters<typeof sandboxCommandOutput>[0] & { exitCode: number };
 
@@ -150,7 +164,11 @@ function sandboxRepo(path: string, shell: SandboxShell): SandboxRepo {
   const redact = (output: string) => redactGitDiagnostic(output, secrets);
 
   const run: SandboxRepo["run"] = (command, options = {}) =>
-    shell.exec(command, { cwd: options.cwd ?? path, env: options.env, timeoutSeconds: options.timeoutSeconds ?? COMMAND_TIMEOUT_SECONDS }).pipe(
+    shell.exec(command, {
+      cwd: options.cwd ?? path,
+      env: shell.usesOwnLogin ? { ...PLAIN_OUTPUT_ENV, ...options.env } : options.env,
+      timeoutSeconds: options.timeoutSeconds ?? COMMAND_TIMEOUT_SECONDS,
+    }).pipe(
       Effect.map((result): GitResult => ({
         exitCode: result.exitCode,
         stdout: sandboxCommandStdout(result) ?? "",
@@ -325,7 +343,11 @@ export const validateStagedChanges = Effect.fn("validateStagedChanges")(function
 export interface PushTarget {
   readonly remoteUrl: string;
   readonly remoteBranch: string;
+  readonly isFork: boolean;
 }
+
+const remoteOf = (repo: SandboxRepo, target?: PushTarget) =>
+  !target || (repo.usesOwnLogin && !target.isFork) ? "origin" : target.remoteUrl;
 
 const inspectRemoteBranch = Effect.fnUntraced(function* (
   repo: SandboxRepo,
@@ -336,7 +358,7 @@ const inspectRemoteBranch = Effect.fnUntraced(function* (
   const commitSha = yield* headSha(repo);
   if (!branch) return yield* new SandboxGitError({ message: "The sandbox repository is not on a named branch." });
   const remote = yield* repo.withGitAuth(githubToken, (env) => repo.git(
-    `ls-remote --heads ${shellQuote(target?.remoteUrl ?? "origin")} ${shellQuote(`refs/heads/${target?.remoteBranch ?? branch}`)}`,
+    `ls-remote --heads ${shellQuote(remoteOf(repo, target))} ${shellQuote(`refs/heads/${target?.remoteBranch ?? branch}`)}`,
     { env, failureMessage: "Could not inspect the remote branch." },
   ));
   return { branch, commitSha, remoteSha: remote.stdout.trim().split(/\s+/)[0] || undefined };
@@ -347,7 +369,7 @@ const recordRemoteHead = (repo: SandboxRepo, target: PushTarget, revision: strin
 
 export const pushBranchIfNeeded = Effect.fn("pushBranchIfNeeded")(function* (repo: SandboxRepo, options: {
   githubToken: Redacted.Redacted<string>;
-  target?: PushTarget & { canPush: boolean; isFork: boolean };
+  target?: PushTarget & { canPush: boolean };
 }) {
   if (options.target && !options.target.canPush) {
     return yield* new SandboxGitCommandError({
@@ -363,7 +385,7 @@ export const pushBranchIfNeeded = Effect.fn("pushBranchIfNeeded")(function* (rep
     return { commitSha, remoteSha, pushed: false, alreadyPushed: true };
   }
 
-  const remote = options.target?.remoteUrl ?? "origin";
+  const remote = remoteOf(repo, options.target);
   const remoteBranch = options.target?.remoteBranch ?? branch;
   const setUpstream = options.target ? "" : "--set-upstream ";
   yield* repo.withGitAuth(options.githubToken, (env) => repo.git(
@@ -431,7 +453,7 @@ export const pullBranch = Effect.fn("pullBranch")(function* (repo: SandboxRepo, 
 
   yield* repo.withGitAuth(options.githubToken, (env) => repo.git(
     options.target
-      ? `fetch ${shellQuote(options.target.remoteUrl)} ${shellQuote(`refs/heads/${options.target.remoteBranch}`)}`
+      ? `fetch ${shellQuote(remoteOf(repo, options.target))} ${shellQuote(`refs/heads/${options.target.remoteBranch}`)}`
       : `fetch origin${repo.usesOwnLogin ? "" : " --prune"}`,
     { env },
   ));

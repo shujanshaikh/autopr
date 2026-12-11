@@ -1,8 +1,8 @@
 import { randomBytes } from "node:crypto";
 
 import { api } from "@autopr/backend/convex/_generated/api";
-import { formatPairingCode } from "@autopr/shared/dock";
-import { Clock, Console, Effect, Option, Stdio, Stream } from "effect";
+import { formatPairingCode, PAIRING_TTL_MS } from "@autopr/shared/dock";
+import { Console, Effect, Option, Stdio, Stream } from "effect";
 import { Prompt } from "effect/cli";
 import { renderUnicodeCompact } from "uqr";
 
@@ -20,12 +20,12 @@ const requireTerminal = Effect.gen(function* () {
   });
 });
 
-const approval = Effect.fnUntraced(function* (token: string, expiresAt: number) {
+export const approval = Effect.fnUntraced(function* (token: string) {
   const relay = yield* Relay;
   return yield* relay.updates(api.devices.pairingStatus, { token }).pipe(
     Stream.filter((pairing) => pairing.status !== "waiting"),
     Stream.runHead,
-    Effect.timeoutOption(Math.max(0, expiresAt - (yield* Clock.currentTimeMillis))),
+    Effect.timeoutOption(PAIRING_TTL_MS),
     Effect.map((found) => Option.filter(Option.flatten(found), (pairing) => pairing.status === "approved")),
   );
 });
@@ -36,7 +36,7 @@ export const pair = Effect.fn("pair")(function* (site: Site) {
   const token = randomBytes(32).toString("hex");
   const machine = yield* thisMachine;
   for (;;) {
-    const { code, expiresAt } = yield* relay.mutation(api.devices.startPairing, { token, machine });
+    const { code } = yield* relay.mutation(api.devices.startPairing, { token, machine });
     const shown = formatPairingCode(code);
     const link = `${site.origin}/devices/pair?code=${shown}`;
     yield* Console.log([
@@ -51,7 +51,7 @@ export const pair = Effect.fn("pair")(function* (site: Site) {
       "",
       "Only approve a code from a machine you are setting up yourself. Waiting for approval…",
     ].join("\n"));
-    const approved = yield* approval(token, expiresAt);
+    const approved = yield* approval(token);
     if (Option.isNone(approved)) {
       yield* Console.log("That code expired. Here is a new one.");
       continue;

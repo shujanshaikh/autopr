@@ -65,7 +65,7 @@ vi.mock("#/lib/sandbox-github-signin-server", async () => {
   };
 });
 
-import { DeviceLost, Sandboxes, type SandboxSession } from "@autopr/agent/sandbox";
+import { DeviceLost, DockRelayError, Sandboxes, type SandboxSession } from "@autopr/agent/sandbox";
 import { memorySession, promptText, scriptedModel } from "@autopr/agent/testing";
 
 import { DockServer } from "#/lib/dock-relay-server";
@@ -350,7 +350,12 @@ describe("streamAgentTurn", () => {
     return { ...sent, options: { ...sent.options, sandboxId: "dock:device-1:thread-1" } };
   };
 
-  const deviceLayer = (session: SandboxSession, online: boolean, prime: (lost: Effect.Effect<void>) => Effect.Effect<void> = () => Effect.void) => Layer.merge(
+  const deviceLayer = (
+    session: SandboxSession,
+    online: boolean,
+    prime: (lost: Effect.Effect<void>) => Effect.Effect<void> = () => Effect.void,
+    call: () => Effect.Effect<boolean, DockRelayError> = () => Effect.succeed(true),
+  ) => Layer.merge(
     Layer.mock(Sandboxes)({
       status: () => Effect.succeed({ status: online ? "started" : "stopped" }),
       session: () => Effect.map(Effect.service(DeviceLost), (lost) => {
@@ -358,7 +363,7 @@ describe("streamAgentTurn", () => {
         return { ...session, sandbox: { ...session.sandbox, device } };
       }),
     }),
-    Layer.mock(DockServer)({ call: () => Effect.succeed(true) as never }),
+    Layer.mock(DockServer)({ call: () => call() as never }),
   );
 
   it.live("waits for an offline device, then works on it with the user's own GitHub sign-in", () => Effect.gen(function* () {
@@ -378,6 +383,27 @@ describe("streamAgentTurn", () => {
     expect(signInBoatTokens).toEqual([]);
     expect(promptText(model, 0)).toContain("You work on Build box, a computer the user owns");
     expect(promptText(model, 0)).toContain("git and gh use the user's own sign-in");
+    expect(services.convexCalls.at(-1)).toMatchObject({ name: "threads:markRunFinishedFromAgent", args: { outcome: "succeeded" } });
+  }));
+
+  it.live("still waits for its device when Convex does not answer once", () => Effect.gen(function* () {
+    waits.length = 0;
+    const session = yield* Effect.promise(machine);
+    scripted.model = scriptedModel({ text: "Done." });
+    const services = turnServices(session, earlier);
+    let asked = 0;
+    const call = () => Effect.suspend(() => {
+      asked += 1;
+      return asked === 1 ? Effect.fail(new DockRelayError({ message: "fetch failed" })) : Effect.succeed(true);
+    });
+
+    yield* settleAgentRun(onDevice().options, run, streamAgentTurn(onDevice(), "run-1")).pipe(
+      Effect.provide(deviceLayer(session, false, undefined, call)),
+      Effect.provide(services.layer),
+      Effect.exit,
+    );
+
+    expect(waits).toEqual(["waitpoint-1"]);
     expect(services.convexCalls.at(-1)).toMatchObject({ name: "threads:markRunFinishedFromAgent", args: { outcome: "succeeded" } });
   }));
 

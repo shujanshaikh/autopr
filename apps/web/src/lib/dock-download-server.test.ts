@@ -39,5 +39,6 @@ describe("dock downloads", () => {
   it("answers 404 for anything else", async () => {
     expect(await download("secrets.env")).toMatchObject({ status: 404 });
     expect(await download("release.json", "?platform=plan9-mips")).toMatchObject({ status: 404 });
+    expect(await download("release.json", "?platform=constructor")).toMatchObject({ status: 404 });
   });
 });

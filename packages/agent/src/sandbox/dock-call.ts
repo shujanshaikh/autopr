@@ -7,7 +7,7 @@ import { type DockRelay, DockRelayError } from "./dock-link";
 const DEFAULT_TIMEOUT_MS = 60_000;
 const SEND_TIMEOUT = "30 seconds";
 const CANCEL_TIMEOUT = "10 seconds";
-const RETRY = { times: 5, schedule: Schedule.exponential("250 millis") };
+export const RETRY = { times: 5, schedule: Schedule.exponential("250 millis") };
 
 class CallLost extends Schema.TaggedError<CallLost>()("CallLost", { message: Schema.String }) {}
 
@@ -47,6 +47,7 @@ export const callDock = Effect.fn("callDock")(function* <Name extends DockOpName
   const unreachable = (error: DockRelayError) => failed("unavailable", `Could not reach ${name}: ${error.message}`, error);
 
   const callId = crypto.randomUUID();
+  let ended = false;
 
   const follow: Effect.Effect<DockResult<Name>, SdkError | CallLost> = Effect.gen(function* (): Effect.fn.Return<DockResult<Name>, SdkError | CallLost> {
     let after = -1;
@@ -59,6 +60,7 @@ export const callDock = Effect.fn("callDock")(function* <Name extends DockOpName
       }
       if (state.more) continue;
       if (state.status === "done") {
+        ended = true;
         if (state.error?.code === "lost") return yield* new CallLost({ message: state.error.message });
         if (state.error) return yield* Effect.fail(failed(SDK_CODES[state.error.code], state.error.message));
         return JSON.parse(state.result ?? "null") as DockResult<Name>;
@@ -76,7 +78,9 @@ export const callDock = Effect.fn("callDock")(function* <Name extends DockOpName
   );
 
   return yield* Effect.andThen(send, follow).pipe(
-    Effect.onError(() => relay.cancel({ callId }).pipe(Effect.retry(RETRY), Effect.timeout(CANCEL_TIMEOUT), Effect.ignore)),
+    Effect.onError(() => ended
+      ? Effect.void
+      : relay.cancel({ callId }).pipe(Effect.retry(RETRY), Effect.timeout(CANCEL_TIMEOUT), Effect.ignore)),
     Effect.timeoutOrElse({
       duration: timeoutMs + DOCK_OFFLINE_AFTER_MS,
       orElse: () => Effect.fail(failed("timeout", `${name} did not finish the command in time.`)),

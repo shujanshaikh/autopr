@@ -3,6 +3,7 @@
 import { getAgentModelOptions, parseModelCatalog } from "@autopr/backend/convex/lib/agentModels";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { act, cleanup, fireEvent, render, screen } from "@testing-library/react";
+import { ConvexError } from "convex/values";
 import { afterEach, describe, expect, it, vi } from "vite-plus/test";
 
 import { NewRepositoryComposer } from "./new-repository-composer";
@@ -95,5 +96,18 @@ describe("NewRepositoryComposer", () => {
     expect(mocks.createThread).not.toHaveBeenCalled();
     expect(mocks.navigate).not.toHaveBeenCalled();
     expect((screen.getByRole("textbox", { name: "Thread prompt" }) as HTMLTextAreaElement).value).toBe("Fix the login bug");
+  });
+
+  it("shows what the backend said when the chosen device is gone", async () => {
+    vi.stubGlobal("fetch", vi.fn(async () => Response.json({ projectId: "project-1" })));
+    const error = new ConvexError<string | Record<string, string>>("[CONVEX M(threads:create)] [Request ID: 1] Server Error");
+    error.data = { code: "DEVICE_NOT_FOUND", message: "This device is not paired with your account." };
+    mocks.createThread.mockRejectedValue(error);
+    renderComposer();
+
+    typePrompt("Fix the login bug");
+    await act(async () => fireEvent.click(screen.getByRole("button", { name: "Start thread" })));
+
+    expect((await screen.findByRole("alert")).textContent).toBe("This device is not paired with your account.");
   });
 });

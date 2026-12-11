@@ -8,6 +8,7 @@ import type { Doc } from "@autopr/backend/convex/_generated/dataModel";
 import { catalogModel } from "@autopr/backend/convex/lib/agentModels";
 import { storedAgentProvider } from "@autopr/backend/convex/lib/projectSettings";
 import { threadMachineTarget } from "@autopr/backend/convex/lib/threadMachine";
+import { isDockSandbox } from "@autopr/shared/dock";
 import { Cause, Clock, Duration, Effect, Option, type Redacted, Schema } from "effect";
 
 import { authorizeAutopilotPullRequest } from "#/lib/autopilot-pull-request";
@@ -53,6 +54,9 @@ export const reviewOnFork = Effect.fn("pullRequestReview.onFork")(function* (
 ) {
   const target = threadMachineTarget(thread);
   if (!target || !thread.worktreePath) return yield* new ReviewUnavailable({ message: "The thread has no machine to review on." });
+  if (isDockSandbox(target.sandboxId)) {
+    return yield* new ReviewUnavailable({ message: "A thread on a device cannot be reviewed, because the review needs a copy of the machine." });
+  }
   const workDir = thread.worktreePath;
   const sandboxes = yield* Sandboxes;
   yield* sandboxes.start(target.sandboxId);

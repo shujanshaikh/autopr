@@ -1,5 +1,4 @@
 import { api } from "@autopr/backend/convex/_generated/api";
-import type { Device } from "@autopr/backend/convex/devices";
 import { PILOT_FACES, type PilotFace as Face, DEFAULT_PILOT_FACE, MAX_PILOT_NAME_LENGTH } from "@autopr/shared/pilot";
 import { Button } from "@autopr/ui/components/button";
 import {
@@ -17,7 +16,8 @@ import { cn } from "@autopr/ui/lib/utils";
 import { useMutation } from "convex/react";
 import { type FormEvent, useState } from "react";
 
-import { useDevices } from "#/lib/devices";
+import { convexErrorMessage } from "#/lib/convex-error";
+import { useDeviceChoice } from "#/lib/devices";
 import { PilotFace } from "#/components/pilot/pilot-face";
 
 const CLOUD = "cloud";
@@ -47,7 +47,6 @@ export function PilotDialog({
   const [name, setName] = useState(() => initialPilotName(requestedTarget));
   const [face, setFace] = useState<Face>(DEFAULT_PILOT_FACE);
   const [projectId, setProjectId] = useState(requestedTarget?.projectId);
-  const devices = useDevices();
   const [deviceId, setDeviceId] = useState<string>();
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -80,7 +79,7 @@ export function PilotDialog({
         onDone({ projectId: selectedProjectId, threadId });
       }
     } catch (cause) {
-      setError(cause instanceof Error ? cause.message : "Could not save the Pilot.");
+      setError(convexErrorMessage(cause, "Could not save the Pilot."));
     } finally {
       setSaving(false);
     }
@@ -152,7 +151,7 @@ export function PilotDialog({
                 <p className="text-[12px] leading-relaxed text-muted-foreground">
                   The Pilot takes crew threads only from this project.
                 </p>
-                {devices?.length ? <MachineSelect devices={devices} deviceId={deviceId} onDeviceChange={setDeviceId} /> : null}
+                <MachineSelect deviceId={deviceId} onDeviceChange={setDeviceId} />
               </div>
             ) : (
               <p className="text-[12px] leading-relaxed text-muted-foreground">
@@ -176,20 +175,20 @@ export function PilotDialog({
 }
 
 function MachineSelect({
-  devices,
   deviceId,
   onDeviceChange,
 }: {
-  devices: ReadonlyArray<Device>;
   deviceId: string | undefined;
   onDeviceChange: (deviceId: string | undefined) => void;
 }) {
+  const { devices, selected } = useDeviceChoice(deviceId, onDeviceChange);
+  if (!devices?.length) return null;
   return (
     <div className="space-y-1.5 pt-2.5">
       <Label className="text-[12px] text-muted-foreground">Machine</Label>
       <Select value={deviceId ?? CLOUD} onValueChange={(value) => onDeviceChange(value && value !== CLOUD ? value : undefined)}>
         <SelectTrigger className="w-full" aria-label="Machine">
-          <SelectValue>{devices.find((device) => device.deviceId === deviceId)?.name ?? "Cloud"}</SelectValue>
+          <SelectValue>{selected?.name ?? "Cloud"}</SelectValue>
         </SelectTrigger>
         <SelectContent>
           <SelectItem value={CLOUD}>Cloud</SelectItem>

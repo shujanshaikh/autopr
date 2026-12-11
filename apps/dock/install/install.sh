@@ -59,8 +59,9 @@ main() {
     fail "sha256sum or shasum is required to check the download"
   fi
 
-  umask 022
+  umask 077
   mkdir -p "$install_root" "$bin_dir"
+  umask 022
   install_root="$(cd "$install_root" && pwd)"
   bin_dir="$(cd "$bin_dir" && pwd)"
   stage="$(mktemp -d "$install_root/.new.XXXXXX")"

@@ -29,6 +29,11 @@ const check = <E extends { readonly message: string }, R>(name: string, work: Ef
 const firstLine = (command: string, ...args: string[]) =>
   Effect.map(runCommand(command, args, { timeout: "15 seconds" }), (output) => output.split("\n")[0] ?? "");
 
+export const supportedGit = (version: string) => {
+  const [major = 0, minor = 0] = (/(\d+)\.(\d+)/.exec(version) ?? []).slice(1).map(Number);
+  return major > 2 || (major === 2 && minor >= 31);
+};
+
 const unreachableReason = (error: Cause.TimeoutError | HttpClientError.HttpClientError) => {
   if (Cause.isTimeoutError(error)) return "it did not answer within 10 seconds";
   const { cause } = error.reason;
@@ -66,7 +71,8 @@ export const runDoctor = (site: Site, state: DockState) => Effect.all([
   check("Pairing", state.pairing
     ? Effect.succeed(`${state.pairing.name}, ${state.pairing.accountLabel}`)
     : Effect.fail(problem("Not paired yet. Run \"autopr dock\" in a terminal."))),
-  check("git", firstLine("git", "--version")),
+  check("git", Effect.filterOrFail(firstLine("git", "--version"), supportedGit, (version) =>
+    problem(`${version} is too old. Threads need Git 2.31 or newer.`))),
   check("gh", firstLine("gh", "--version").pipe(
     Effect.mapError(() => problem("Not installed. Threads can still work, but cannot use gh.")),
     Effect.tap(() => Effect.mapError(firstLine("gh", "auth", "status"), () => problem("Not signed in. Run \"gh auth login\"."))),

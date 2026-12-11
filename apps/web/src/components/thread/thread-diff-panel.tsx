@@ -2,10 +2,11 @@ import { api } from "@autopr/backend/convex/_generated/api";
 import { useMediaQuery } from "@autopr/ui/hooks/use-media-query";
 import { cn } from "@autopr/ui/lib/utils";
 import { useAction, useMutation, useQuery } from "convex/react";
-import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState, type CSSProperties, type PointerEvent as ReactPointerEvent } from "react";
+import { lazy, Suspense, use, useCallback, useEffect, useMemo, useRef, useState, type CSSProperties, type PointerEvent as ReactPointerEvent } from "react";
 
 import { usePierreDiffPreferences } from "#/components/ai-elements/pierre-diff-view";
 import { PullRequestWorkspace } from "#/components/pull-request/pull-request-workspace";
+import { ThreadDeviceContext } from "#/lib/devices";
 import { useViewedSet } from "#/lib/use-viewed-set";
 import { SandboxEnvironmentView } from "./sandbox-environment-view";
 import { SandboxStreamTab, type SandboxRuntimeStatus } from "./sandbox-stream-tab";
@@ -52,7 +53,6 @@ export type ThreadDiffPanelProps = {
   onDiffScopeChange: (scope: ThreadDiffScope) => void;
   projectId: string;
   threadId: string;
-  onDevice: boolean;
   pullRequestNumber?: number;
   maximized?: boolean;
   onMaximizedChange?: (maximized: boolean) => void;
@@ -285,7 +285,6 @@ export function ThreadDiffPanel({
   onDiffScopeChange,
   projectId,
   threadId,
-  onDevice,
   pullRequestNumber,
   maximized = false,
   onMaximizedChange,
@@ -297,6 +296,7 @@ export function ThreadDiffPanel({
   sideThreadLink,
   subagentLink,
 }: ThreadDiffPanelProps) {
+  const onDevice = Boolean(use(ThreadDeviceContext));
   const [panelWidth, setPanelWidth] = useState(() => getMaxPanelWidth());
   const [isResizingPanel, setIsResizingPanel] = useState(false);
   const [viewedEntryIds, setViewedEntryIds] = useViewedSet(`autopr.viewed-diffs.v1:${threadId}`);

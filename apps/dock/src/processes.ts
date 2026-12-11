@@ -1,5 +1,5 @@
 
-import { Clock, Config, Context, Duration, Effect, Fiber, FileSystem, Layer, Option, Path, Scope, Stream } from "effect";
+import { Clock, Config, Context, Duration, Effect, Exit, Fiber, FileSystem, Layer, Option, Path, Scope, Stream } from "effect";
 import { ChildProcess, ChildProcessSpawner } from "effect/process";
 
 import { runCommand } from "./commands";
@@ -8,6 +8,7 @@ import { DockPaths, toNative, WINDOWS } from "./paths";
 
 const STOP_GRACE = Duration.seconds(1);
 const CLOSE_GRACE_MS = 250;
+const MAX_CLOSE_MS = 2_000;
 const CLOSE_POLL = Duration.millis(50);
 const STOP_COMMAND = /^kill -(?:TERM|KILL) -(\d+) 2>\/dev\/null \|\| true$/;
 
@@ -96,6 +97,7 @@ export class Processes extends Context.Service<Processes, {
       })).pipe(Effect.mapError(platformFailure));
       yield* Effect.ignore(handle.unref);
       groups.set(handle.pid, { handle, cwd });
+      yield* Effect.addFinalizer((exit) => Exit.hasInterrupts(exit) ? stopGroup(handle.pid) : Effect.void);
       return handle;
     }, Effect.uninterruptible);
 
@@ -131,11 +133,15 @@ export class Processes extends Context.Service<Processes, {
           lastOutputAt = now;
         }),
       ));
-      const forwarding = yield* Effect.forkScoped(Effect.all([forward("stdout"), forward("stderr")], { concurrency: "unbounded", discard: true }));
+      const forwarding = yield* Effect.forkIn(Effect.all([forward("stdout"), forward("stderr")], { concurrency: "unbounded", discard: true }), layerScope);
       const quiet = Effect.gen(function* () {
-        lastOutputAt = Math.max(lastOutputAt, yield* Clock.currentTimeMillis);
-        do yield* Effect.sleep(CLOSE_POLL);
-        while (sending > 0 || (yield* Clock.currentTimeMillis) - lastOutputAt < CLOSE_GRACE_MS);
+        const exitedAt = yield* Clock.currentTimeMillis;
+        lastOutputAt = exitedAt;
+        let now = exitedAt;
+        while (sending > 0 || now - lastOutputAt < CLOSE_GRACE_MS && now - exitedAt < MAX_CLOSE_MS) {
+          yield* Effect.sleep(CLOSE_POLL);
+          now = yield* Clock.currentTimeMillis;
+        }
       });
       return yield* Effect.gen(function* () {
         const exitCode = yield* handle.exitCode.pipe(
@@ -148,15 +154,15 @@ export class Processes extends Context.Service<Processes, {
           onNone: () => ({ exitCode: null, timedOut: true }),
           onSome: (code) => ({ exitCode: code, timedOut: false }),
         });
-      }).pipe(
-        Effect.onInterrupt(() => stopGroup(handle.pid)),
-        Effect.ensuring(forgetEnded),
-      );
+      }).pipe(Effect.ensuring(forgetEnded));
     }, Effect.scoped);
 
     const start = Effect.fn("Processes.start")(function* (input: ShellCommand) {
       const scope = yield* Scope.fork(layerScope);
-      const handle = yield* spawn(input, { stdin: "ignore", stdout: "ignore", stderr: "ignore" }).pipe(Scope.provide(scope));
+      const handle = yield* spawn(input, { stdin: "ignore", stdout: "ignore", stderr: "ignore" }).pipe(
+        Scope.provide(scope),
+        Effect.onError((cause) => Scope.close(scope, Exit.failCause(cause))),
+      );
       yield* handle.exitCode.pipe(
         Effect.ignore,
         Effect.andThen(forgetEnded),

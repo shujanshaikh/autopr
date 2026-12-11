@@ -165,7 +165,7 @@ function RevokeDialog({ device, open, onOpenChange }: { device: Device; open: bo
     <Dialog open={open} onOpenChange={onOpenChange}>
       <DialogContent className="max-w-[400px]">
         <DialogHeader>
-          <DialogTitle className="text-[15px]">Revoke {device.name}?</DialogTitle>
+          <DialogTitle className="text-[15px] [overflow-wrap:anywhere]">Revoke {device.name}?</DialogTitle>
           <DialogDescription className="text-[13px] leading-relaxed">
             Work running on it stops now. Worktrees stay on the machine, and the next autopr dock run asks to pair again.
           </DialogDescription>

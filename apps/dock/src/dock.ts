@@ -20,7 +20,8 @@ const closedTerminal = Effect.callback<never, UserError>((resume) => {
   return Effect.sync(() => process.removeListener("SIGHUP", closed));
 });
 
-const serve = Effect.fnUntraced(function* (site: Site, dirs: readonly string[], online: Ref.Ref<boolean>) {
+const serve = Effect.fnUntraced(function* (site: Site, dirs: readonly string[], online: Ref.Ref<() => boolean>) {
+  const relay = yield* Relay;
   const state = yield* Ref.make(withFolders(yield* readState, dirs));
   const save = (update: (current: DockState) => DockState) => Effect.flatMap(Ref.updateAndGet(state, update), writeState);
   yield* save((current) => current);
@@ -32,13 +33,13 @@ const serve = Effect.fnUntraced(function* (site: Site, dirs: readonly string[], 
       token: pairing.token,
       folders,
       onReady: Effect.fnUntraced(function* ({ name, accountLabel }) {
-        yield* Ref.set(online, true);
+        yield* Ref.set(online, relay.connected);
         yield* save((current) => ({ ...current, pairing: { ...pairing, name, accountLabel } }));
         yield* Console.log(`${name} is online for ${accountLabel}. Pick it in Machine when you start a thread.`);
         if (folders.length === 0) yield* Console.log("No folders are linked, so repositories are cloned when a thread needs them. Link your clones with --dir <path>.");
         yield* Console.log("Press Ctrl-C to stop.");
       }),
-    }).pipe(Effect.ensuring(Ref.set(online, false)));
+    }).pipe(Effect.ensuring(Ref.set(online, () => false)));
     if (ended === "outdated") return yield* new UserError({ message: `This dock is too old for Autopr. Update it with the installer at ${site.origin}/settings/devices.` });
     if (ended === "replaced") return yield* new UserError({ message: "Another dock started with this machine's pairing, so this one stopped." });
     yield* Console.log("This machine is no longer paired.");
@@ -52,8 +53,8 @@ export const runDock = Effect.fn("runDock")(function* (dirs: readonly string[]) 
   const site = yield* loadSite;
   const { worktrees } = yield* DockPaths;
   yield* FileSystem.FileSystem.use((fs) => fs.makeDirectory(worktrees, { recursive: true, mode: 0o700 }));
-  const online = yield* Ref.make(false);
-  yield* holdDock(() => ({ pid: process.pid, version: VERSION, online: Ref.getUnsafe(online) }));
+  const online = yield* Ref.make((): boolean => false);
+  yield* holdDock(() => ({ pid: process.pid, version: VERSION, online: Ref.getUnsafe(online)() }));
   yield* serve(site, dirs, online).pipe(
     Effect.raceFirst(closedTerminal),
     Effect.provide(Layer.merge(DeviceLayer, Relay.layer(site.convexUrl))),

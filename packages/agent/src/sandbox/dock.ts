@@ -3,7 +3,7 @@ import { connectSandbox } from "@opencoredev/sandbox-sdk";
 import type { ExecInput, Provider } from "@opencoredev/sandbox-sdk/provider";
 import { Clock, Effect, Option } from "effect";
 
-import { callDock, dockSdkError, type DockCallOptions, type DockTarget, runDockCall } from "./dock-call";
+import { callDock, dockSdkError, type DockCallOptions, type DockTarget, RETRY, runDockCall } from "./dock-call";
 import { DeviceLost, type DockConnection, DockLink, type DockRelay } from "./dock-link";
 import { SandboxError, SandboxNotFound, SandboxOffline, SandboxProviderFailure, SandboxRefused } from "./errors";
 import type { SandboxHandle, SdkSandboxHandle } from "./handle";
@@ -12,7 +12,9 @@ import { sdkCall, sdkReason } from "./sdk-attach";
 const STAT_TTL_MS = 2_000;
 const FILE_TIMEOUT_MS = 2 * 60_000;
 const WORKTREE_TIMEOUT_MS = 10 * 60_000;
+const REMOVE_TIMEOUT_MS = 5 * 60_000;
 const SDK_ROOT = "/workspace";
+const PORT_CHECK_TIMEOUT_MS = 10_000;
 
 function inHome(home: string, path: string) {
   return path === SDK_ROOT || path.startsWith(`${SDK_ROOT}/`) ? `${home}${path.slice(SDK_ROOT.length)}` : path;
@@ -27,11 +29,18 @@ function pathsFrom(home: string, path: string): string[] {
 function fileStats(target: DockTarget, home: string) {
   const known = new Map<string, { readonly at: number; readonly info: DockFileInfo | null }>();
 
+  const isWorktree = (path: string, info: DockFileInfo | null) =>
+    info?.type === "directory" && path.startsWith(`${home}/`) && !path.includes("/", home.length + 1);
+
   const load = Effect.fnUntraced(function* (path: string) {
-    const paths = pathsFrom(home, path);
+    const paths = pathsFrom(home, path).filter((entry) => known.get(entry)?.at !== Number.POSITIVE_INFINITY);
+    if (paths.length === 0) return;
     const found = yield* callDock(target, { op: "stat", paths });
     const at = yield* Clock.currentTimeMillis;
-    paths.forEach((entry, index) => known.set(entry, { at, info: found[index] ?? null }));
+    paths.forEach((entry, index) => {
+      const info = found[index] ?? null;
+      known.set(entry, { at: isWorktree(entry, info) ? Number.POSITIVE_INFINITY : at, info });
+    });
   });
 
   const get = Effect.fnUntraced(function* (path: string) {
@@ -44,7 +53,11 @@ function fileStats(target: DockTarget, home: string) {
     return info ?? (yield* Effect.fail(dockSdkError(target.sandboxId, "file_not_found", `No file exists at ${path}.`)));
   });
 
-  return { load, get, clear: () => known.clear() };
+  const clear = () => known.forEach(({ at }, path) => {
+    if (at !== Number.POSITIVE_INFINITY) known.delete(path);
+  });
+
+  return { load, get, clear };
 }
 
 type FileStats = ReturnType<typeof fileStats>;
@@ -92,6 +105,7 @@ function dockProvider(target: DockTarget, home: string, stats: FileStats): Provi
     name: "dock",
     keyMode: "exact",
     commandShell: "bash",
+    previewMode: "placeholder",
     inlineActivity: true,
     processRecordRoot: `${home}/.autopr/processes`,
     capabilities: new Set(),
@@ -145,7 +159,17 @@ function dockProvider(target: DockTarget, home: string, stats: FileStats): Provi
         await changed({ op: "mkdir", path: inHome(home, path) });
       },
     },
-    previewUrl: unsupported,
+    previewUrl: async (_id, port) => {
+      const { exitCode } = await call({
+        op: "exec",
+        command: `for _ in {1..20}; do (exec 3<>/dev/tcp/localhost/${port}) 2>/dev/null && exit 0; sleep 0.1; done; exit 1`,
+        cwd: home,
+        env: {},
+        timeoutMs: PORT_CHECK_TIMEOUT_MS,
+      }, { timeoutMs: PORT_CHECK_TIMEOUT_MS });
+      if (exitCode !== 0) throw dockSdkError(target.sandboxId, "port_not_ready", `Nothing answers on port ${port}.`);
+      return { url: `http://localhost:${port}` };
+    },
     native: () => ({}),
   };
 }
@@ -157,8 +181,11 @@ const currentRelay = Effect.flatMap(Effect.service(DockLink), Option.match({
 
 export const dockConnection = Effect.fnUntraced(function* (sandboxId: string) {
   const relay = yield* currentRelay;
-  const connection = yield* Effect.mapError(relay.connection({ sandboxId }), (cause) =>
-    new SandboxError({ sandboxId, reason: new SandboxProviderFailure({ message: "Could not check this thread's device.", cause }) }));
+  const connection = yield* relay.connection({ sandboxId }).pipe(
+    Effect.retry({ ...RETRY, while: (error) => !error.code }),
+    Effect.mapError((cause) =>
+      new SandboxError({ sandboxId, reason: new SandboxProviderFailure({ message: "Could not check this thread's device.", cause }) })),
+  );
   if (!connection) {
     return yield* new SandboxError({ sandboxId, reason: new SandboxNotFound({ message: "This thread's device is no longer paired. Choose Continue on cloud in the thread menu." }) });
   }
@@ -204,7 +231,7 @@ export const removeFromDevice = Effect.fnUntraced(function* (sandboxId: string) 
   const { relay, connection } = yield* dockConnection(sandboxId);
   const { target } = deviceHandle(relay, sandboxId, connection, Option.none());
   yield* Effect.mapError(
-    callDock(target, { op: "removeWorktree", home: connection.home }, { timeoutMs: FILE_TIMEOUT_MS }),
+    callDock(target, { op: "removeWorktree", home: connection.home }, { timeoutMs: REMOVE_TIMEOUT_MS }),
     callFailed(sandboxId),
   );
 });

@@ -76,7 +76,7 @@
     }
   }
 
-  New-Item -ItemType Directory -Force -Path $installRoot | Out-Null
+  $installRoot = (New-Item -ItemType Directory -Force -Path $installRoot).FullName
   $stage = Join-Path $installRoot ('.' + [guid]::NewGuid().ToString('N'))
   New-Item -ItemType Directory -Path (Join-Path $stage 'bin') | Out-Null
   try {
@@ -116,7 +116,6 @@
     if (Test-Path -LiteralPath $dest) {
       $old = Join-Path $installRoot ('.' + [guid]::NewGuid().ToString('N'))
       try { Move-Directory $dest $old } catch { Fail "autopr dock $version is in use; stop it and run the installer again" }
-      Remove-Item -LiteralPath $old -Recurse -Force
     }
     Move-Directory $stage $dest
 
@@ -127,7 +126,7 @@
     if (Test-Path -LiteralPath $current) { [IO.Directory]::Delete($current) }
     [IO.Directory]::Move($next, $current)
     foreach ($folder in Get-ChildItem -LiteralPath $installRoot -Directory) {
-      if ($folder.Name -ne 'current' -and $folder.Name -ne $version -and (Test-Path -LiteralPath (Join-Path $folder.FullName 'autopr-dock.mjs'))) {
+      if ($folder.Name -ne 'current' -and $folder.Name -ne $version -and (Test-Path -LiteralPath (Join-Path $folder.FullName 'node.exe'))) {
         Remove-Item -LiteralPath $folder.FullName -Recurse -Force -ErrorAction SilentlyContinue
       }
     }

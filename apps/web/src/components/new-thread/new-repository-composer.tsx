@@ -16,6 +16,7 @@ import { NewThreadCanvas } from "#/components/new-thread/new-thread-canvas";
 import { ProjectPicker } from "#/components/new-thread/project-picker";
 import { useRepositoryDraft } from "#/components/new-thread/repository-draft";
 import { ThreadStartPreview } from "#/components/thread/thread-start-preview";
+import { convexErrorMessage } from "#/lib/convex-error";
 import { fetchJson } from "#/lib/fetch-json";
 import type { GithubOAuthBranch, GithubRepositoryChoice } from "#/lib/github-api";
 import { useGithubBranches, type GithubAppInstallation } from "#/lib/github-branches";
@@ -87,7 +88,7 @@ export function NewRepositoryComposer() {
   });
 
   const branchesError = errorMessage(branchesQuery.error);
-  const startError = errorMessage(startThread.error);
+  const startError = startThread.error ? convexErrorMessage(startThread.error, "Could not start the thread.") : undefined;
   const { needsGithubApp, canSend } = composerReadiness({
     repository,
     branch,
