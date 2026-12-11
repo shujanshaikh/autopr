@@ -1,4 +1,5 @@
 import {
+  SANDBOX_HOME,
   SandboxError,
   SandboxRefused,
   Sandboxes,
@@ -56,6 +57,7 @@ export function fakeHandle(options: { id?: string; name?: string; labels?: Recor
     id: options.id ?? "sandbox-1",
     name: options.name,
     labels: options.labels ?? {},
+    home: SANDBOX_HOME,
     keepAlive: Effect.void,
     attach: notFaked("attach"),
   } satisfies SandboxHandle;

@@ -7,12 +7,13 @@ import { cn } from "@autopr/ui/lib/utils";
 import { useNavigate } from "@tanstack/react-router";
 import { useMutation } from "convex/react";
 import type { ChatStatus, UIMessage } from "ai";
-import { CircleAlert, GitBranch, Loader2, Sailboat, Split, X } from "lucide-react";
+import { CircleAlert, GitBranch, Laptop, Loader2, Sailboat, Split, X } from "lucide-react";
 import {
   type Dispatch,
   type ReactNode,
   type RefObject,
   type SetStateAction,
+  use,
   useCallback,
   useEffect,
   useLayoutEffect,
@@ -20,6 +21,7 @@ import {
   useState,
 } from "react";
 
+import { ThreadDeviceContext } from "#/lib/devices";
 import { FileTypeIcon } from "#/lib/file-type-icon";
 
 import {
@@ -219,15 +221,18 @@ function ComposerEnvironmentStatus({
   readFailed: boolean;
   onRefresh: () => void;
 }) {
+  const device = use(ThreadDeviceContext);
+  const machine = device?.name ?? "Boat";
+  const MachineIcon = device ? Laptop : Sailboat;
   const mismatch = Boolean(branch && expectedBranch && branch !== expectedBranch);
   const warning = mismatch || readFailed;
   const showLoading = isFetching && !branch;
   const label = branch ?? (showLoading ? "Reading branch…" : "Unknown branch");
   const description = mismatch
-    ? `The sandbox has ${branch} checked out; this thread expects ${expectedBranch}.`
+    ? `${device ? machine : "The sandbox"} has ${branch} checked out; this thread expects ${expectedBranch}.`
     : readFailed
-      ? `Could not verify the sandbox checkout. Last known branch: ${label}.`
-      : `Boat sandbox checkout: ${label}.`;
+      ? `Could not verify the checkout. Last known branch: ${label}.`
+      : `${device ? machine : "Boat sandbox"} checkout: ${label}.`;
 
   return (
     <button
@@ -238,8 +243,8 @@ function ComposerEnvironmentStatus({
       title={description}
       className="inline-flex h-7 min-w-0 max-w-full shrink items-center gap-1.5 rounded-[var(--radius-md)] px-2 text-[12.5px] text-muted-foreground transition-colors hover:bg-foreground/[0.05] hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/45 disabled:cursor-wait"
     >
-      <Sailboat className="size-3.5 shrink-0 opacity-80" aria-hidden="true" />
-      <span className="shrink-0">Boat</span>
+      <MachineIcon className="size-3.5 shrink-0 opacity-80" aria-hidden="true" />
+      <span className="max-w-40 shrink-0 truncate">{machine}</span>
       <span className="shrink-0 text-muted-foreground/45" aria-hidden="true">·</span>
       <span className={cn("inline-flex min-w-0 items-center gap-1", warning && "text-amber-600 dark:text-amber-400")}>
         {warning ? (

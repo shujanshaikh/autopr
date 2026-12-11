@@ -189,12 +189,14 @@ export const place = mutation({
       }));
       return null;
     }
+    const parentMachine = yield* machineThread(parent);
     const baseBranch = args.stackOnThreadId
       ? yield* stackBase(thread, args.stackOnThreadId)
-      : resolveThreadBaseBranch(yield* machineThread(parent), project);
+      : resolveThreadBaseBranch(parentMachine, project);
     if (!baseBranch || baseBranch.length > MAX_BRANCH_LENGTH) return yield* new ClientError({ code: "THREAD_BASE_BRANCH_UNKNOWN" });
     yield* dbWrite((db) => db.patch(thread._id, {
       subagent: { ...thread.subagent, placement: "fresh", startedAt: now },
+      deviceId: parentMachine.deviceId,
       baseBranch,
       featureBranch: createThreadFeatureBranch(thread.title, thread.threadId),
       worktreeStatus: "pending",

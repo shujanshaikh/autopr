@@ -1,6 +1,7 @@
 "use node";
 
 import { SANDBOX_HOME, Sandboxes } from "@autopr/agent/sandbox";
+import { isDockSandbox } from "@autopr/shared/dock";
 import { v } from "convex/values";
 import { Clock, Effect } from "effect";
 
@@ -43,7 +44,7 @@ const markSandboxStarted = (authorId: string, projectId: string, threadId: strin
 const forgetMissingMachine = Effect.fnUntraced(function* (authorId: string, args: { projectId: string; threadId: string }) {
   const { thread } = yield* runQuery(internal.threads.getWorktreeContextInternal, { authorId, ...args });
   const { sandboxId } = thread;
-  if (!sandboxId) return false;
+  if (!sandboxId || isDockSandbox(sandboxId)) return false;
   const active = yield* runMutation(internal.threads.touchThreadMachineInternal, { threadId: args.threadId, sandboxId });
   if (!active) return false;
   const status = yield* Sandboxes.use((sandboxes) => sandboxes.status(sandboxId)).pipe(
@@ -219,6 +220,13 @@ export const revealSandboxEnvironmentVariable = action({
   })),
 });
 
+export const deleteProjectSandbox = (sandboxId: string) => Sandboxes.use((sandboxes) => isDockSandbox(sandboxId)
+  ? sandboxes.status(sandboxId).pipe(
+    Effect.flatMap(({ status }) => status === "started" ? sandboxes.delete(sandboxId) : Effect.void),
+    Effect.catchReason("SandboxError", "SandboxNotFound", () => Effect.void),
+  )
+  : sandboxes.delete(sandboxId));
+
 export const removeWithSandbox = action({
   args: {
     projectId: v.string(),
@@ -230,7 +238,7 @@ export const removeWithSandbox = action({
 
     const sandboxIds = [...project.threadMachines.map((machine) => machine.sandboxId), ...(project.sandboxId ? [project.sandboxId] : [])];
     for (const sandboxId of sandboxIds) {
-      yield* Sandboxes.use((sandboxes) => sandboxes.delete(sandboxId)).pipe(reportAs("SANDBOX_DELETE_FAILED", { all: true }));
+      yield* deleteProjectSandbox(sandboxId).pipe(reportAs("SANDBOX_DELETE_FAILED", { all: true }));
     }
 
     const snapshot = yield* runMutation(internal.projects.removeInternal, { authorId, projectId: args.projectId });

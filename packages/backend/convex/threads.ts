@@ -85,6 +85,7 @@ export const create = mutation({
     agentProvider: v.optional(requestedAgentProviderValidator),
     agentModel: v.optional(v.string()),
     agentReasoningEffort: v.optional(requestedReasoningEffortValidator),
+    deviceId: v.optional(v.string()),
   },
   handler: (ctx, args) => runMutationHandler(ctx, Effect.gen(function* () {
     const authorId = yield* currentUserId;
@@ -322,6 +323,7 @@ export const reserveWorktreeInternal = internalMutation({
     baseBranch: v.string(),
     featureBranch: v.string(),
     attemptId: v.string(),
+    deviceId: v.optional(v.string()),
   },
   returns: v.object({
     acquired: v.boolean(),
@@ -331,6 +333,7 @@ export const reserveWorktreeInternal = internalMutation({
   handler: (ctx, args) => runMutationHandler(ctx, Effect.gen(function* () {
     const thread = yield* requireOwnedThread(args.threadId, args.authorId);
     yield* requireThreadMachineAvailable(thread);
+    if (thread.deviceId !== args.deviceId) return { acquired: false };
     if (readyThreadWorktree(thread)) return { acquired: false, ready: true };
     if (!hasOwnMachine(thread)) {
       return yield* new ClientError({ code: "THREAD_WORKTREE_NOT_ENABLED" });
@@ -481,6 +484,25 @@ const forgetThreadMachine = Effect.fnUntraced(function* (thread: Doc<"threads">)
     gitStatusInvalidationReason: "worktree_created",
     updatedAt: now,
   }));
+});
+
+export const moveToCloud = mutation({
+  args: { threadId: v.string() },
+  returns: v.null(),
+  handler: (ctx, args) => runMutationHandler(ctx, Effect.gen(function* () {
+    const thread = yield* requireOwnedThread(args.threadId);
+    if (!thread.deviceId) return null;
+    yield* requireThreadMachineAvailable(thread);
+    if (!hasOwnMachine(thread)) return yield* new ClientError({ code: "THREAD_WORKTREE_NOT_ENABLED", message: "This thread runs on another thread's machine." });
+    const now = yield* Clock.currentTimeMillis;
+    const sharing = [...(yield* listOwnedSideThreads(thread)), ...(yield* subagentDescendants(thread)).filter((subagent) => machineOwnerId(subagent) === thread.threadId)];
+    if ([thread, ...sharing].some((candidate) => isThreadBusy(candidate, now)) || isGitLeaseActive(thread, now)) {
+      return yield* new ClientError({ code: "THREAD_IS_RUNNING", message: "Stop the work on this thread before you move it." });
+    }
+    yield* forgetThreadMachine(thread);
+    yield* dbWrite((db) => db.patch(thread._id, { deviceId: undefined, gitStatus: undefined, worktreeError: undefined, updatedAt: now }));
+    return null;
+  })),
 });
 
 const machineThreadRow = (threadId: string) =>

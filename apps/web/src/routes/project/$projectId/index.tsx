@@ -47,6 +47,7 @@ import {
   selectAgentReasoningEffort,
 } from "@autopr/backend/convex/lib/agentModels";
 import type { GithubOAuthBranch } from "#/lib/github-api";
+import { convexErrorMessage } from "#/lib/convex-error";
 import { useGithubBranches } from "#/lib/github-branches";
 import { useModelProviders } from "#/lib/model-providers";
 import { buildThreadStartNavigation, writeThreadPromptHandoff } from "#/lib/thread-start-navigation";
@@ -55,7 +56,7 @@ import { ProjectAgentSettings } from "#/components/project-agent-settings";
 import { revokeObjectUrl } from "#/components/ai-elements/prompt-input";
 import { AgentModelPicker } from "#/components/agent-model-picker";
 import { BranchPicker } from "#/components/branch-picker";
-import { EnvironmentPicker } from "#/components/new-thread/environment-picker";
+import { MachinePicker } from "#/components/devices/machine-picker";
 import { NewThreadCanvas } from "#/components/new-thread/new-thread-canvas";
 import { ProjectPicker } from "#/components/new-thread/project-picker";
 import { SetupAction } from "#/components/new-thread/setup-action";
@@ -92,6 +93,7 @@ function ProjectOverviewPage() {
   const [isOpeningPullRequest, setIsOpeningPullRequest] = useState(false);
   const [error, setError] = useState<string | undefined>();
   const [selectedBranchChoice, setSelectedBranch] = useState<string>();
+  const [deviceId, setDeviceId] = useState<string>();
   const [selectedModelChoice, setSelectedModelChoice] = useState<string | undefined>();
   const {
     selectedModel,
@@ -161,6 +163,7 @@ function ProjectOverviewPage() {
         agentProvider: selectedModel?.provider,
         agentModel: selectedModel?.modelId,
         agentReasoningEffort: selectedReasoningEffort,
+        deviceId,
       });
       if (uploadedImages.length > 0) {
         writeThreadPromptHandoff(threadId, { text: prompt, files: uploadedImages });
@@ -177,13 +180,14 @@ function ProjectOverviewPage() {
       navigate(navigation);
       if (initialPrompt === undefined) clearPromptImages();
     } catch (threadError) {
-      setError(threadError instanceof Error ? threadError.message : "Could not create a thread.");
+      setError(convexErrorMessage(threadError, "Could not create a thread."));
       setIsCreatingThread(false);
       setStartingPrompt(undefined);
     }
   }, [
     clearPromptImages,
     createThread,
+    deviceId,
     navigate,
     project,
     projectId,
@@ -230,7 +234,7 @@ function ProjectOverviewPage() {
         toolbar={(
           <>
             <ProjectPicker projects={projects} activeProjectId={projectId} onAddRepository={addRepository} onDeleteProject={deleteProject} />
-            <EnvironmentPicker />
+            <MachinePicker repoFullName={project.repoFullName} deviceId={deviceId} onDeviceChange={setDeviceId} />
             <SetupAction disabled={promptControlsDisabled} onStart={(prompt) => void startThread(prompt)} />
             <div className="ml-auto flex min-w-0 items-center">
               <BranchPicker

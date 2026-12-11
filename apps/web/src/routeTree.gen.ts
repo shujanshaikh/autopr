@@ -15,11 +15,14 @@ import { Route as DashboardRouteImport } from './routes/dashboard'
 import { Route as GithubConnectRouteImport } from './routes/github-connect'
 import { Route as SettingsRouteImport } from './routes/settings'
 import { Route as SignUpRouteImport } from './routes/sign-up'
+import { Route as DevicesPairRouteImport } from './routes/devices/pair'
+import { Route as DockFileRouteImport } from './routes/dock/$file'
 import { Route as ProjectProjectIdRouteRouteImport } from './routes/project/$projectId/route'
 import { Route as SettingsSectionRouteImport } from './routes/settings.$section'
 import { Route as ApiAuthSignInRouteImport } from './routes/api/auth/sign-in'
 import { Route as ApiBoatCallbackRouteImport } from './routes/api/boat/callback'
 import { Route as ApiBoatConnectRouteImport } from './routes/api/boat/connect'
+import { Route as ApiDevicesPairRouteImport } from './routes/api/devices/pair'
 import { Route as ApiGithubAccountRouteImport } from './routes/api/github/account'
 import { Route as ApiGithubAuthorizeRouteImport } from './routes/api/github/authorize'
 import { Route as ApiGithubRepositoriesRouteImport } from './routes/api/github/repositories'
@@ -69,6 +72,16 @@ const SignUpRoute = SignUpRouteImport.update({
   path: '/sign-up',
   getParentRoute: () => rootRouteImport,
 } as any)
+const DevicesPairRoute = DevicesPairRouteImport.update({
+  id: '/devices/pair',
+  path: '/devices/pair',
+  getParentRoute: () => rootRouteImport,
+} as any)
+const DockFileRoute = DockFileRouteImport.update({
+  id: '/dock/$file',
+  path: '/dock/$file',
+  getParentRoute: () => rootRouteImport,
+} as any)
 const ProjectProjectIdRouteRoute = ProjectProjectIdRouteRouteImport.update({
   id: '/project/$projectId',
   path: '/project/$projectId',
@@ -92,6 +105,11 @@ const ApiBoatCallbackRoute = ApiBoatCallbackRouteImport.update({
 const ApiBoatConnectRoute = ApiBoatConnectRouteImport.update({
   id: '/api/boat/connect',
   path: '/api/boat/connect',
+  getParentRoute: () => rootRouteImport,
+} as any)
+const ApiDevicesPairRoute = ApiDevicesPairRouteImport.update({
+  id: '/api/devices/pair',
+  path: '/api/devices/pair',
   getParentRoute: () => rootRouteImport,
 } as any)
 const ApiGithubAccountRoute = ApiGithubAccountRouteImport.update({
@@ -201,10 +219,13 @@ export interface FileRoutesByFullPath {
   '/settings': typeof SettingsRouteWithChildren
   '/sign-up': typeof SignUpRoute
   '/project/$projectId': typeof ProjectProjectIdRouteRouteWithChildren
+  '/devices/pair': typeof DevicesPairRoute
+  '/dock/$file': typeof DockFileRoute
   '/settings/$section': typeof SettingsSectionRoute
   '/api/auth/sign-in': typeof ApiAuthSignInRoute
   '/api/boat/callback': typeof ApiBoatCallbackRoute
   '/api/boat/connect': typeof ApiBoatConnectRoute
+  '/api/devices/pair': typeof ApiDevicesPairRoute
   '/api/github/account': typeof ApiGithubAccountRoute
   '/api/github/authorize': typeof ApiGithubAuthorizeRouteWithChildren
   '/api/github/repositories': typeof ApiGithubRepositoriesRouteWithChildren
@@ -231,10 +252,13 @@ export interface FileRoutesByTo {
   '/github-connect': typeof GithubConnectRoute
   '/settings': typeof SettingsRouteWithChildren
   '/sign-up': typeof SignUpRoute
+  '/devices/pair': typeof DevicesPairRoute
+  '/dock/$file': typeof DockFileRoute
   '/settings/$section': typeof SettingsSectionRoute
   '/api/auth/sign-in': typeof ApiAuthSignInRoute
   '/api/boat/callback': typeof ApiBoatCallbackRoute
   '/api/boat/connect': typeof ApiBoatConnectRoute
+  '/api/devices/pair': typeof ApiDevicesPairRoute
   '/api/github/account': typeof ApiGithubAccountRoute
   '/api/github/authorize': typeof ApiGithubAuthorizeRouteWithChildren
   '/api/github/repositories': typeof ApiGithubRepositoriesRouteWithChildren
@@ -263,10 +287,13 @@ export interface FileRoutesById {
   '/settings': typeof SettingsRouteWithChildren
   '/sign-up': typeof SignUpRoute
   '/project/$projectId': typeof ProjectProjectIdRouteRouteWithChildren
+  '/devices/pair': typeof DevicesPairRoute
+  '/dock/$file': typeof DockFileRoute
   '/settings/$section': typeof SettingsSectionRoute
   '/api/auth/sign-in': typeof ApiAuthSignInRoute
   '/api/boat/callback': typeof ApiBoatCallbackRoute
   '/api/boat/connect': typeof ApiBoatConnectRoute
+  '/api/devices/pair': typeof ApiDevicesPairRoute
   '/api/github/account': typeof ApiGithubAccountRoute
   '/api/github/authorize': typeof ApiGithubAuthorizeRouteWithChildren
   '/api/github/repositories': typeof ApiGithubRepositoriesRouteWithChildren
@@ -296,10 +323,13 @@ export interface FileRouteTypes {
     | '/settings'
     | '/sign-up'
     | '/project/$projectId'
+    | '/devices/pair'
+    | '/dock/$file'
     | '/settings/$section'
     | '/api/auth/sign-in'
     | '/api/boat/callback'
     | '/api/boat/connect'
+    | '/api/devices/pair'
     | '/api/github/account'
     | '/api/github/authorize'
     | '/api/github/repositories'
@@ -326,10 +356,13 @@ export interface FileRouteTypes {
     | '/github-connect'
     | '/settings'
     | '/sign-up'
+    | '/devices/pair'
+    | '/dock/$file'
     | '/settings/$section'
     | '/api/auth/sign-in'
     | '/api/boat/callback'
     | '/api/boat/connect'
+    | '/api/devices/pair'
     | '/api/github/account'
     | '/api/github/authorize'
     | '/api/github/repositories'
@@ -357,10 +390,13 @@ export interface FileRouteTypes {
     | '/settings'
     | '/sign-up'
     | '/project/$projectId'
+    | '/devices/pair'
+    | '/dock/$file'
     | '/settings/$section'
     | '/api/auth/sign-in'
     | '/api/boat/callback'
     | '/api/boat/connect'
+    | '/api/devices/pair'
     | '/api/github/account'
     | '/api/github/authorize'
     | '/api/github/repositories'
@@ -389,9 +425,12 @@ export interface RootRouteChildren {
   SettingsRoute: typeof SettingsRouteWithChildren
   SignUpRoute: typeof SignUpRoute
   ProjectProjectIdRouteRoute: typeof ProjectProjectIdRouteRouteWithChildren
+  DevicesPairRoute: typeof DevicesPairRoute
+  DockFileRoute: typeof DockFileRoute
   ApiAuthSignInRoute: typeof ApiAuthSignInRoute
   ApiBoatCallbackRoute: typeof ApiBoatCallbackRoute
   ApiBoatConnectRoute: typeof ApiBoatConnectRoute
+  ApiDevicesPairRoute: typeof ApiDevicesPairRoute
   ApiGithubAccountRoute: typeof ApiGithubAccountRoute
   ApiGithubAuthorizeRoute: typeof ApiGithubAuthorizeRouteWithChildren
   ApiGithubRepositoriesRoute: typeof ApiGithubRepositoriesRouteWithChildren
@@ -448,6 +487,20 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof SignUpRouteImport
       parentRoute: typeof rootRouteImport
     }
+    '/devices/pair': {
+      id: '/devices/pair'
+      path: '/devices/pair'
+      fullPath: '/devices/pair'
+      preLoaderRoute: typeof DevicesPairRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    '/dock/$file': {
+      id: '/dock/$file'
+      path: '/dock/$file'
+      fullPath: '/dock/$file'
+      preLoaderRoute: typeof DockFileRouteImport
+      parentRoute: typeof rootRouteImport
+    }
     '/project/$projectId': {
       id: '/project/$projectId'
       path: '/project/$projectId'
@@ -481,6 +534,13 @@ declare module '@tanstack/react-router' {
       path: '/api/boat/connect'
       fullPath: '/api/boat/connect'
       preLoaderRoute: typeof ApiBoatConnectRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    '/api/devices/pair': {
+      id: '/api/devices/pair'
+      path: '/api/devices/pair'
+      fullPath: '/api/devices/pair'
+      preLoaderRoute: typeof ApiDevicesPairRouteImport
       parentRoute: typeof rootRouteImport
     }
     '/api/github/account': {
@@ -719,9 +779,12 @@ const rootRouteChildren: RootRouteChildren = {
   SettingsRoute: SettingsRouteWithChildren,
   SignUpRoute: SignUpRoute,
   ProjectProjectIdRouteRoute: ProjectProjectIdRouteRouteWithChildren,
+  DevicesPairRoute: DevicesPairRoute,
+  DockFileRoute: DockFileRoute,
   ApiAuthSignInRoute: ApiAuthSignInRoute,
   ApiBoatCallbackRoute: ApiBoatCallbackRoute,
   ApiBoatConnectRoute: ApiBoatConnectRoute,
+  ApiDevicesPairRoute: ApiDevicesPairRoute,
   ApiGithubAccountRoute: ApiGithubAccountRoute,
   ApiGithubAuthorizeRoute: ApiGithubAuthorizeRouteWithChildren,
   ApiGithubRepositoriesRoute: ApiGithubRepositoriesRouteWithChildren,

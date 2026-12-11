@@ -1,4 +1,5 @@
 import { applyFileDiff, createdFileContent, PatchError, type PatchOperation } from "@autopr/shared/patch";
+import { SandboxError as SdkError } from "@opencoredev/sandbox-sdk";
 
 import { shellQuote } from "../sandbox/shell";
 import type { SandboxSession } from "../sandbox/handle";
@@ -12,7 +13,7 @@ export interface PatchResult {
 
 const COMMAND_TIMEOUT_MS = 30_000;
 
-function resolvePath(workDir: string, path: string) {
+export function sandboxPath(workDir: string, path: string) {
   const segments: string[] = [];
   for (const segment of (path.startsWith("/") ? path : `${workDir}/${path}`).split("/")) {
     if (segment === "" || segment === ".") continue;
@@ -25,18 +26,26 @@ function resolvePath(workDir: string, path: string) {
 const directoryOf = (path: string) => path.slice(0, path.lastIndexOf("/")) || "/";
 
 async function readText(session: SandboxSession, path: string) {
+  if (session.sandbox.device) {
+    return await session.sdk.files.read(path, { as: "bytes" }).then((data) => new TextDecoder().decode(data), (error: unknown) => {
+      if (error instanceof SdkError && error.code === "file_not_found") return undefined;
+      throw error;
+    });
+  }
   const exists = await session.sdk.run(`test -f ${shellQuote(path)}`, { cwd: "/", timeoutMs: COMMAND_TIMEOUT_MS });
   if (exists.exitCode !== 0) return undefined;
   return new TextDecoder().decode(await session.sdk.files.read(path, { as: "bytes" }));
 }
 
 async function writeText(session: SandboxSession, path: string, content: string) {
-  await session.sdk.run(`mkdir -p -- ${shellQuote(directoryOf(path))}`, { cwd: "/", timeoutMs: COMMAND_TIMEOUT_MS });
+  if (!session.sandbox.device) {
+    await session.sdk.run(`mkdir -p -- ${shellQuote(directoryOf(path))}`, { cwd: "/", timeoutMs: COMMAND_TIMEOUT_MS });
+  }
   await session.sdk.files.write(path, new TextEncoder().encode(content));
 }
 
 export async function applyPatchOperation(session: SandboxSession, operation: PatchOperation): Promise<PatchResult> {
-  const path = resolvePath(session.workDir, operation.path);
+  const path = sandboxPath(session.workDir, operation.path);
   try {
     if (operation.type === "create_file") {
       await writeText(session, path, createdFileContent(operation.diff));

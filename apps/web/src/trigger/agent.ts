@@ -14,17 +14,19 @@ import {
   TurnRecorder,
   type LoopUsage,
 } from "@autopr/agent";
-import { BoatCredentials, keepSandboxAwake, SANDBOX_HOME, type SandboxError, Sandboxes, writeSandboxFile, type SandboxSession } from "@autopr/agent/sandbox";
+import { BoatCredentials, DeviceLost, keepSandboxAwake, type SandboxError, Sandboxes, writeSandboxFile, type SandboxSession } from "@autopr/agent/sandbox";
 import { api } from "@autopr/backend/convex/_generated/api";
 import { MAX_RUN_RECOVERIES } from "@autopr/backend/convex/lib/agentRun";
 import type { RunOutcome } from "@autopr/backend/convex/lib/autopilot";
+import { deviceMachineContext } from "@autopr/backend/convex/lib/threadMachine";
 import { MAX_CREW_THREADS } from "@autopr/backend/convex/lib/pilot";
+import { isDockSandbox } from "@autopr/shared/dock";
 import { getAssistantRunCost, getAssistantRunUsage } from "@autopr/shared/assistant-message-metadata";
 import { threadArtifactsDir } from "@autopr/shared/workspace-artifacts";
 import { idempotencyKeys, runs, task, tasks } from "@trigger.dev/sdk";
 import type { FunctionReturnType } from "convex/server";
 import { toUIMessageStream, type ModelMessage, type ToolSet, type UIMessage, type UIMessageChunk } from "ai";
-import { Cause, Clock, Duration, Effect, Exit, Fiber, Predicate, Schedule, Schema, Semaphore } from "effect";
+import { Cause, Clock, Deferred, Duration, Effect, Exit, Fiber, Option, Predicate, Schedule, Schema, Semaphore } from "effect";
 
 import { makeAgentTurnDrive } from "#/lib/agent-drive";
 import { userModel } from "#/lib/agent-model-server";
@@ -52,6 +54,7 @@ import {
   type AgentTaskPayload,
 } from "#/lib/trigger-agent-contract";
 import { AgentConvex, type AgentConvexError, PersistenceGrantInvalid, withAgentBoat } from "#/trigger/convex";
+import { deviceOnline } from "#/trigger/device-wait";
 import { WorkerRuntime } from "#/trigger/runtime";
 import { replySaves } from "#/trigger/reply-saves";
 import { AgentStreamError, AgentUIStream } from "#/trigger/streams";
@@ -195,7 +198,7 @@ const writeAttachment = Effect.fnUntraced(function* (session: SandboxSession, pa
 });
 
 const writeAttachments = Effect.fn("writeAttachments")(function* (session: SandboxSession, options: AgentTaskOptions, files: readonly AgentPromptFile[], resumed: boolean) {
-  const prefix = `${SANDBOX_HOME}/attachments/${options.threadId}/${options.startedAt}`;
+  const prefix = `${session.sandbox.home}/attachments/${options.threadId}/${options.startedAt}`;
   return yield* Effect.forEach(files, (file, index): Effect.Effect<Attachment, AgentTurnFailed | SandboxError> => {
     const name = (file.filename ?? `attachment-${index + 1}`).replace(SAFE_FILE_NAME, "-").slice(-120) || `attachment-${index + 1}`;
     const path = `${prefix}-${index + 1}-${name}`;
@@ -214,6 +217,8 @@ const onServer = <A, E>(effect: Effect.Effect<A, E, ServerServices>) =>
   Effect.flatMap(Effect.service(BoatCredentials), (boat) =>
     Effect.tryPromise(() => ServerRuntime.runPromise(Effect.provideService(effect, BoatCredentials, boat))));
 
+const DEVICE_GITHUB = "GitHub: git and gh use the user's own sign-in on this computer. If one is not signed in, tell the user instead of signing in for them.";
+
 const signInForTurn = (login: SandboxGithubLogin) => holdGithubLogin({
   signIn: onServer(signInSandboxToGithub(login)),
   signOut: onServer(signOutSandboxFromGithub(login)),
@@ -223,22 +228,28 @@ const signInForTurn = (login: SandboxGithubLogin) => holdGithubLogin({
 const PERSIST_EVERY = Duration.seconds(5);
 const HAND_OVER_AFTER = Duration.minutes(45);
 const MAX_HANDOVERS = 8;
+const MAX_PARKS = 20;
 const HISTORY_MESSAGES = 50;
 const RUN_STOP_GRACE = Duration.seconds(15);
 
 type Resume = NonNullable<AgentTaskPayload["resume"]>;
+type HandOver = "long-turn" | "worker-lost" | "device-lost";
 
 const handOverTurn = Effect.fn("handOverTurn")(function* (
   payload: AgentTaskPayload,
   runId: string,
-  recovery: boolean,
+  reason: HandOver,
 ): Effect.fn.Return<"handed-over", AgentTurnFailed | AgentConvexError | PersistenceGrantInvalid, AgentConvex> {
   const { options } = payload;
   const resume: Resume = {
     from: runId,
-    handovers: (payload.resume?.handovers ?? 0) + (recovery ? 0 : 1),
-    recoveries: (payload.resume?.recoveries ?? 0) + (recovery ? 1 : 0),
+    handovers: (payload.resume?.handovers ?? 0) + (reason === "long-turn" ? 1 : 0),
+    recoveries: (payload.resume?.recoveries ?? 0) + (reason === "worker-lost" ? 1 : 0),
+    parks: (payload.resume?.parks ?? 0) + (reason === "device-lost" ? 1 : 0),
   };
+  if (resume.parks > MAX_PARKS) {
+    return yield* new AgentTurnFailed({ message: "This thread's device kept disconnecting, so the turn stopped. Send a message to continue." });
+  }
   if (resume.recoveries > MAX_RUN_RECOVERIES) {
     return yield* new AgentTurnFailed({ message: "The agent's worker kept failing, so the turn stopped. Send a message to continue." });
   }
@@ -262,7 +273,7 @@ const handOverTurn = Effect.fn("handOverTurn")(function* (
     yield* Effect.tryPromise(() => runs.cancel(next.id)).pipe(Effect.ignore);
     return yield* new AgentTurnFailed({ message: "The turn could not move to a new worker because the thread moved on." });
   }
-  yield* Effect.logInfo("Moved the running turn to a new worker").pipe(Effect.annotateLogs({ from: runId, to: next.id, recovery }));
+  yield* Effect.logInfo("Moved the running turn to a new worker").pipe(Effect.annotateLogs({ from: runId, to: next.id, reason }));
   return "handed-over" as const;
 });
 
@@ -288,7 +299,9 @@ const prepareTurn = Effect.fn("prepareAgentTurn")(function* (payload: AgentTaskP
   const { options, prompt } = payload;
   const convex = yield* AgentConvex;
   const resumed = payload.resume !== undefined;
-  const github = githubTurnContext(yield* signInForTurn({ sandboxId, holder: runId, userId: options.userId }));
+  const github = isDockSandbox(sandboxId)
+    ? DEVICE_GITHUB
+    : githubTurnContext(yield* signInForTurn({ sandboxId, holder: runId, userId: options.userId }));
   const pilotNote = options.pilot?.role === "pilot" && !resumed
     ? yield* pilotBaseNote(
         { authorId: options.userId, organizationId: options.pilot.organizationId },
@@ -300,6 +313,7 @@ const prepareTurn = Effect.fn("prepareAgentTurn")(function* (payload: AgentTaskP
     sandboxId,
     workDir: options.sandboxWorkDir,
   }));
+  const { device } = session.sandbox;
   yield* keepSandboxAwake(session.sandbox);
   yield* convex.action(api.threads.markSandboxAwakeFromAgent, grantArgs(options)).pipe(
     Effect.catch((error) => Effect.logWarning("Could not record that the sandbox is awake", error)),
@@ -351,6 +365,7 @@ const prepareTurn = Effect.fn("prepareAgentTurn")(function* (payload: AgentTaskP
     sideThread: options.sideThread,
     notes: [
       options.mainThreadNote,
+      device ? deviceMachineContext(device.name) : undefined,
       options.machineContext,
       github,
       options.pullRequestCi ? formatPullRequestCiContext(options.pullRequestCi) : undefined,
@@ -376,6 +391,7 @@ const prepareTurn = Effect.fn("prepareAgentTurn")(function* (payload: AgentTaskP
   const instructions = harnessSystemPrompt({
     toolNames: Object.keys(tools),
     family: model.family,
+    device: device?.name,
     rules: [
       options.pilot
         ? pilotInstructions({ role: options.pilot.role, name: options.pilot.name, threadId: options.threadId, maxCrewThreads: MAX_CREW_THREADS })
@@ -387,6 +403,8 @@ const prepareTurn = Effect.fn("prepareAgentTurn")(function* (payload: AgentTaskP
   });
   return { model, tools, messages, instructions, saveDrive, spent, partial: conversation.partial, storedUsage };
 });
+
+class DeviceDisconnected extends Schema.TaggedError<DeviceDisconnected>()("DeviceDisconnected", {}) {}
 
 type PreparedTurn = Effect.Success<ReturnType<typeof prepareTurn>>;
 
@@ -410,7 +428,12 @@ const finishedRun = (options: AgentTaskOptions, completedAt: number) => ({
   durationSeconds: Math.max(0, Math.round((completedAt - options.startedAt) / 1_000)),
 });
 
-const runTurn = Effect.fn("runAgentTurn")(function* (options: AgentTaskOptions, prepared: PreparedTurn, stopAt: number) {
+const runTurn = Effect.fn("runAgentTurn")(function* (
+  options: AgentTaskOptions,
+  prepared: PreparedTurn,
+  stopAt: number,
+  deviceLost: Effect.Effect<DeviceDisconnected>,
+) {
   const convex = yield* AgentConvex;
   const stream = yield* AgentUIStream;
   const recorder = new TurnRecorder(prepared.partial);
@@ -455,6 +478,7 @@ const runTurn = Effect.fn("runAgentTurn")(function* (options: AgentTaskOptions, 
   const lost = yield* stream.pipe(chunks).pipe(
     Effect.as(undefined),
     Effect.catchIf((error) => !isAbortError(error), (error) => Effect.succeed(error)),
+    Effect.raceFirst(deviceLost),
     Effect.onInterrupt(() => Effect.sync(() => abort.abort()).pipe(
       Effect.andThen(Fiber.interrupt(saving)),
       Effect.andThen(Clock.currentTimeMillis),
@@ -477,7 +501,6 @@ export const streamAgentTurn = Effect.fn("streamAgentTurn")(function* (payload: 
   const convex = yield* AgentConvex;
   const sandboxId = options.sandboxId;
   if (!sandboxId) return yield* new AgentTurnFailed({ message: "This thread has no machine to run on." });
-  const stopAt = (yield* Clock.currentTimeMillis) + Duration.toMillis(HAND_OVER_AFTER);
   if (payload.resume) {
     const claimed = yield* convex.action(api.threads.handOverRunFromAgent, { ...grantArgs(options), fromRunId: payload.resume.from, toRunId: runId });
     if (!claimed) {
@@ -487,22 +510,31 @@ export const streamAgentTurn = Effect.fn("streamAgentTurn")(function* (payload: 
   } else {
     yield* convex.action(api.threads.markTaskTurnStartedFromAgent, { ...grantArgs(options), runId, sandboxId });
   }
-  const prepared = yield* prepareTurn(payload, runId, sandboxId);
-  const { end, recorder, usage, save } = yield* runTurn(options, prepared, stopAt);
+  yield* deviceOnline(sandboxId, runId);
+  const stopAt = (yield* Clock.currentTimeMillis) + Duration.toMillis(HAND_OVER_AFTER);
+  const disconnected = yield* Deferred.make<void>();
+  const deviceLost = Effect.as(Deferred.await(disconnected), new DeviceDisconnected());
+  const prepared = yield* prepareTurn(payload, runId, sandboxId).pipe(
+    Effect.provideService(DeviceLost, Option.some(Effect.asVoid(Deferred.succeed(disconnected, undefined)))),
+    Effect.raceFirst(deviceLost),
+  );
+  if (prepared instanceof DeviceDisconnected) return yield* handOverTurn(payload, runId, "device-lost");
+  const { end, recorder, usage, save } = yield* runTurn(options, prepared, stopAt, deviceLost);
   const completedAt = yield* Clock.currentTimeMillis;
   const tokens = tokenTotals(prepared, usage);
   if (end.status === "out-of-time" || end.status === "lost") {
     const lost = end.status === "lost";
-    if (lost) yield* Effect.logWarning("The worker lost the turn's stream; moving the turn to a new worker", end.error);
+    const reason = !lost ? "long-turn" : end.error instanceof DeviceDisconnected ? "device-lost" : "worker-lost";
+    if (lost) yield* Effect.logWarning("The turn was cut off; moving it to a new worker", reason, end.error);
     yield* save(lost ? resumableParts(recorder.parts) : recorder.parts, { usage: tokens, run: { startedAt: options.startedAt } });
-    return yield* handOverTurn(payload, runId, lost);
+    return yield* handOverTurn(payload, runId, reason);
   }
   const metadata = { usage: tokens, contextUsage: { totalTokens: usage.contextTokens }, run: finishedRun(options, completedAt) };
   const parts = sanitizeStoppedAssistantParts(recorder.parts);
   yield* save(parts, metadata, {
     metrics: turnRunMetrics(options, parts, { durationMs: completedAt - options.startedAt, ...tokens }),
   });
-  yield* prepared.saveDrive;
+  yield* Effect.raceFirst(prepared.saveDrive, deviceLost);
   yield* AgentUIStream.use((stream) => stream.append({ type: "message-metadata", messageMetadata: metadata }));
   yield* AgentUIStream.use((stream) => stream.append({ type: "finish" }));
   return end.status === "failed" ? { status: "failed", error: end.error } satisfies TurnOutcome : { status: "finished" } satisfies TurnOutcome;

@@ -1,10 +1,11 @@
 import "@tanstack/react-start/server-only";
 
-import { keepSandboxAwake, SANDBOX_HOME, Sandboxes, shellQuote } from "@autopr/agent/sandbox";
+import { keepSandboxAwake, SANDBOX_HOME, Sandboxes, shellQuote, type ThreadDevice } from "@autopr/agent/sandbox";
 import { api } from "@autopr/backend/convex/_generated/api";
 import type { Doc } from "@autopr/backend/convex/_generated/dataModel";
 import { machineOwnerId } from "@autopr/backend/convex/lib/subagent";
 import { setupSnapshotStale, THREAD_MACHINE_CONTEXT, threadMachineTarget } from "@autopr/backend/convex/lib/threadMachine";
+import { isDockSandbox } from "@autopr/shared/dock";
 import { idempotencyKeys, tasks } from "@trigger.dev/sdk";
 import { Cause, Clock, Duration, Effect, Fiber, Option } from "effect";
 
@@ -64,24 +65,27 @@ const startingPoint = Effect.fnUntraced(function* (
   };
 });
 
-const pullRequestStartingPoint = Effect.fnUntraced(function* (project: Doc<"projects">, repo: SandboxRepo, thread: Doc<"threads">, baseBranch: string) {
+const pullRequestHead = Effect.fnUntraced(function* (project: Doc<"projects">, thread: Doc<"threads">, baseBranch: string) {
   if (!thread.pullRequest?.imported) return undefined;
-  const pullRequestNumber = thread.pullRequest.number;
+  const { number } = thread.pullRequest;
   const userToken = yield* currentUserGithubToken;
-  const pullRequest = yield* GithubApi.use((github) => github.resolvePullRequest(userToken, project.repoOwner, project.repoName, pullRequestNumber)).pipe(
+  const pullRequest = yield* GithubApi.use((github) => github.resolvePullRequest(userToken, project.repoOwner, project.repoName, number)).pipe(
     Effect.map(Option.some),
     Effect.catchIf((error) => error._tag === "GithubApiError" && error.status === 410, () => Effect.succeedNone),
   );
   if (Option.isNone(pullRequest) || !pullRequest.value.head.branchAvailable) {
-    return {
-      start: `refs/remotes/origin/${baseBranch}`,
-      upstream: undefined,
-      note: `The pull request's head branch no longer exists on GitHub, so this machine starts from ${baseBranch}. Tell the user.`,
-    };
+    return { gone: `The pull request's head branch no longer exists on GitHub, so this machine starts from ${baseBranch}. Tell the user.` };
   }
-  const { repositoryFullName, branch: headBranch } = pullRequest.value.head;
-  const remote = `autopr-pr-${pullRequestNumber}`;
-  const url = `https://github.com/${repositoryFullName}.git`;
+  const { repositoryFullName, branch } = pullRequest.value.head;
+  return { number, branch, url: `https://github.com/${repositoryFullName}.git`, userToken };
+});
+
+const pullRequestStartingPoint = Effect.fnUntraced(function* (project: Doc<"projects">, repo: SandboxRepo, thread: Doc<"threads">, baseBranch: string) {
+  const head = yield* pullRequestHead(project, thread, baseBranch);
+  if (!head) return undefined;
+  if (head.gone !== undefined) return { start: `refs/remotes/origin/${baseBranch}`, upstream: undefined, note: head.gone };
+  const { branch: headBranch, url, userToken } = head;
+  const remote = `autopr-pr-${head.number}`;
   const exists = yield* repo.git(`remote get-url ${shellQuote(remote)}`, { allowFailure: true });
   yield* repo.git(`remote ${exists.exitCode === 0 ? "set-url" : "add"} ${shellQuote(remote)} ${shellQuote(url)}`);
   yield* repo.withGitAuth(userToken, (env) => fetchBranch(repo, env, remote, headBranch));
@@ -92,8 +96,27 @@ const pullRequestStartingPoint = Effect.fnUntraced(function* (project: Doc<"proj
   return { start: branch, upstream: branch, note };
 });
 
+const prepareDeviceWorktree = Effect.fnUntraced(function* (project: Doc<"projects">, thread: Doc<"threads">, claim: Claim, device: ThreadDevice) {
+  const head = yield* pullRequestHead(project, thread, claim.baseBranch);
+  const worktree = yield* device.prepareWorktree({
+    repository: { fullName: project.repoFullName, cloneUrl: project.cloneUrl },
+    path: claim.worktreePath,
+    baseBranch: claim.baseBranch,
+    featureBranch: claim.featureBranch,
+    ...(head?.url ? { pullRequest: { url: head.url, branch: head.branch, number: head.number } } : {}),
+    hadWork: Boolean(thread.headSha || thread.upstreamBranch),
+  });
+  return {
+    repo: undefined,
+    headSha: worktree.headSha,
+    upstreamBranch: worktree.upstreamBranch,
+    note: [head?.gone, worktree.note].filter(Boolean).join(" ") || undefined,
+  };
+});
+
 const checkoutThreadBranch = Effect.fnUntraced(function* (project: Doc<"projects">, thread: Doc<"threads">, claim: Claim) {
   const { sandbox } = yield* Sandboxes.use((sandboxes) => sandboxes.connect({ sandboxId: claim.sandboxId }));
+  if (sandbox.device) return yield* prepareDeviceWorktree(project, thread, claim, sandbox.device);
   yield* keepSandboxAwake(sandbox);
   const repo = yield* openSandboxRepo({ sandboxId: claim.sandboxId, path: claim.worktreePath });
   const parent = claim.worktreePath.slice(0, claim.worktreePath.lastIndexOf("/")) || SANDBOX_HOME;
@@ -154,8 +177,8 @@ const fetchLatestBase = Effect.fnUntraced(function* (
   const { baseBranch } = workspace;
   const refspec = shellQuote(`+refs/heads/${baseBranch}:refs/remotes/origin/${baseBranch}`);
   const fetched = yield* repo.withGitAuth(token, (env) => repo.run(
-    `timeout -k 5 ${BASE_FETCH_COMMAND_SECONDS} git fetch --no-tags --no-write-fetch-head --no-recurse-submodules --refmap= --force origin ${refspec}`,
-    { env },
+    `git fetch --no-tags --no-write-fetch-head --no-recurse-submodules --refmap= --force origin ${refspec}`,
+    { env, timeoutSeconds: BASE_FETCH_COMMAND_SECONDS },
   ));
   const unfetched = (output: string) => new SandboxGitCommandError({ message: `Could not fetch ${baseBranch}.`, diagnostics: repo.redact(output) });
   if (fetched.exitCode !== 0) return yield* unfetched(fetched.output);
@@ -243,10 +266,12 @@ const prepareOwnedMachine = Effect.fnUntraced(function* (project: Doc<"projects"
     }).pipe(Effect.ignore)),
     orApiError({ status: 409, code: "THREAD_MACHINE_SETUP_FAILED", message: "Could not prepare this thread's machine. Try again." }),
   );
-  const replaced = thread.headSha ? "This thread's previous machine was deleted, so a new one was created." : undefined;
-  yield* requestSetupSnapshot(project, checkedOut.repo, claim).pipe(
-    Effect.catchCause((cause) => Effect.logWarning("Could not request a project setup snapshot", cause)),
-  );
+  const replaced = thread.headSha && checkedOut.repo ? "This thread's previous machine was deleted, so a new one was created." : undefined;
+  if (checkedOut.repo) {
+    yield* requestSetupSnapshot(project, checkedOut.repo, claim).pipe(
+      Effect.catchCause((cause) => Effect.logWarning("Could not request a project setup snapshot", cause)),
+    );
+  }
   return {
     workspace: {
       baseBranch: claim.baseBranch,
@@ -287,10 +312,11 @@ export const prepareThreadMachine = Effect.fn("prepareThreadMachine")(function* 
     code: "THREAD_MACHINE_UNAVAILABLE",
     message: "The thread machine is busy. Try again shortly.",
   }));
+  const context = isDockSandbox(sandbox.sandboxId) ? [] : [THREAD_MACHINE_CONTEXT, environmentContext(project, thread)];
   return {
     thread,
     workspace: prepared.workspace,
     sandbox,
-    machineContext: [THREAD_MACHINE_CONTEXT, environmentContext(project, thread), prepared.note].filter(Boolean).join("\n"),
+    machineContext: [...context, prepared.note].filter(Boolean).join("\n"),
   };
 });

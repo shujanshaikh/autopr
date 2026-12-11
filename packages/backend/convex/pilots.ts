@@ -36,7 +36,7 @@ const crewFull = () => new ClientError({
 });
 
 export const create = mutation({
-  args: { projectId: v.string(), name: v.string(), face: v.optional(v.string()), ...modelArgs },
+  args: { projectId: v.string(), name: v.string(), face: v.optional(v.string()), deviceId: v.optional(v.string()), ...modelArgs },
   handler: (ctx, args) => runMutationHandler(ctx, Effect.gen(function* () {
     const authorId = yield* currentUserId;
     const { projectId, name, face, ...model } = args;
@@ -174,6 +174,7 @@ export const startCrewThread = mutation({
       agentModel: ownModel ? pilotHarness && pilot.agentModel : args.agentModel,
       agentReasoningEffort: ownModel && pilotHarness ? storedReasoningEffort(pilot.agentReasoningEffort) : undefined,
       pilotThreadId: pilot.threadId,
+      deviceId: pilot.deviceId,
     });
   })),
 });

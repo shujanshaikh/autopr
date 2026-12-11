@@ -7,6 +7,7 @@ import {
   shellQuote,
   type SandboxError,
 } from "@autopr/agent/sandbox";
+import { isDockSandbox } from "@autopr/shared/dock";
 import { type Infer, v } from "convex/values";
 import { Clock, Context, Effect, Layer, Schema } from "effect";
 
@@ -108,8 +109,9 @@ export class ThreadWorkspaces extends Context.Service<ThreadWorkspaces, {
       return { sandboxId: handle.id };
     });
 
-    const syncEnvironment = (key: ThreadKey, machine: ProjectSandbox) =>
-      Effect.flatMap(connect(machine), (session) =>
+    const syncEnvironment = (key: ThreadKey, machine: ProjectSandbox) => isDockSandbox(machine.sandboxId)
+      ? Effect.void
+      : Effect.flatMap(connect(machine), (session) =>
         environment.sync(key.authorId, { projectId: key.projectId, threadId: key.threadId }, { ...session, workDir: SANDBOX_HOME }));
 
     const provision = Effect.fn("ThreadWorkspaces.provision")(function* (key: ThreadKey) {
@@ -126,7 +128,11 @@ export class ThreadWorkspaces extends Context.Service<ThreadWorkspaces, {
         return { status: "ready", workspace: ready } satisfies ThreadMachineProvision;
       }
 
-      const worktreePath = yield* repositoryPath(project);
+      const repository = yield* repositoryPath(project);
+      const device = thread.deviceId
+        ? yield* runQuery(internal.dock.threadDeviceInternal, { authorId: key.authorId, threadId: key.threadId, deviceId: thread.deviceId })
+        : undefined;
+      const worktreePath = device ? `${device.home}/${repository.slice(repository.lastIndexOf("/") + 1)}` : repository;
       const baseBranch = resolveThreadBaseBranch(thread, project);
       if (!baseBranch) return yield* new ClientError({ code: "THREAD_BASE_BRANCH_UNKNOWN" });
       const featureBranch = thread.featureBranch ?? thread.pullRequest?.branch ?? createThreadFeatureBranch(thread.title, thread.threadId);
@@ -138,6 +144,7 @@ export class ThreadWorkspaces extends Context.Service<ThreadWorkspaces, {
         baseBranch,
         featureBranch,
         attemptId,
+        deviceId: thread.deviceId,
       });
       if (reservation.ready) {
         const latest = yield* worktreeContext(key);
@@ -150,9 +157,11 @@ export class ThreadWorkspaces extends Context.Service<ThreadWorkspaces, {
       if (!reservation.acquired) return { status: "provisioning" } satisfies ThreadMachineProvision;
 
       return yield* Effect.gen(function* () {
-        const machine = reservation.sandboxId ? { sandboxId: reservation.sandboxId } : yield* createMachine(project);
+        const machine = reservation.sandboxId
+          ? { sandboxId: reservation.sandboxId }
+          : device ? { sandboxId: device.sandboxId } : yield* createMachine(project);
         if (!reservation.sandboxId) {
-          const discard = sandboxes.delete(machine.sandboxId).pipe(Effect.ignore);
+          const discard = isDockSandbox(machine.sandboxId) ? Effect.void : sandboxes.delete(machine.sandboxId).pipe(Effect.ignore);
           yield* runMutation(internal.threads.recordThreadMachineInternal, {
             authorId: key.authorId, threadId: key.threadId, attemptId, ...machine,
           }).pipe(
@@ -214,10 +223,14 @@ export class ThreadWorkspaces extends Context.Service<ThreadWorkspaces, {
       if (target) {
         yield* Effect.gen(function* () {
           if (thread.worktreeStatus !== "ready") return;
-          const repository = shellQuote(yield* repositoryPath(project));
+          const repository = shellQuote(thread.worktreePath ?? (yield* repositoryPath(project)));
           const workWouldBeLost = yield* Effect.gen(function* () {
             const session = yield* connect(target);
-            const status = sandboxCommandText(yield* runGit(session, `git -C ${repository} status --porcelain`));
+            if (isDockSandbox(target.sandboxId)) {
+              const found = yield* runGit({ ...session, workDir: "/" }, `test -e ${repository}/.git`, { allowFailure: true });
+              if (found.exitCode === 1) return false;
+            }
+            const status = sandboxCommandText(yield* runGit(session, `git -C ${repository} status --porcelain --untracked-files=normal --ignore-submodules=none`));
             if (!assessWorktreeCleanup(status).canRemoveWorktree) return true;
             const unpushed = yield* runGit(session, `git -C ${repository} rev-list --count HEAD --not --remotes`);
             return sandboxCommandText(unpushed) !== "0";
@@ -233,7 +246,7 @@ export class ThreadWorkspaces extends Context.Service<ThreadWorkspaces, {
       }
       yield* runMutation(internal.threads.markWorktreeCleanedInternal, { authorId: key.authorId, threadId: key.threadId });
       return { removed: true, branchPreserved: false };
-    });
+    }, Effect.catchReason("SandboxError", "SandboxOffline", ({ message }) => Effect.fail(new ClientError({ code: "DEVICE_OFFLINE", message }))));
 
     return ThreadWorkspaces.of({ provision, resolve, terminalDirectory, cleanup });
   }));

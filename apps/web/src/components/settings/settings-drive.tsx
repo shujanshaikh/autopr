@@ -14,7 +14,6 @@ import { cn } from "@autopr/ui/lib/utils";
 import { Link, useSearch } from "@tanstack/react-router";
 import { useAction, useMutation, useQuery } from "convex/react";
 import type { FunctionReturnType } from "convex/server";
-import { ConvexError } from "convex/values";
 import {
   ChevronRight,
   Download,
@@ -28,6 +27,8 @@ import {
   Upload,
 } from "lucide-react";
 import { useMemo, useRef, useState, type ReactNode } from "react";
+
+import { convexErrorMessage } from "#/lib/convex-error";
 
 import { DriveFullNotice } from "./drive-full-notice";
 
@@ -45,14 +46,6 @@ type Mode =
   | { kind: "edit"; path: string; isNew: boolean }
   | { kind: "skill" }
   | { kind: "history" };
-
-export function driveErrorMessage(error: unknown) {
-  if (error instanceof ConvexError) {
-    const data: unknown = error.data;
-    if (data && typeof data === "object" && "message" in data && typeof data.message === "string") return data.message;
-  }
-  return error instanceof Error ? error.message : "Something went wrong.";
-}
 
 function folderEntries(files: DriveFileRow[], folder: string) {
   const prefix = folder ? `${folder}/` : "";
@@ -310,7 +303,7 @@ function DriveBrowser({
         await commitUpload({ drive, path, key });
       }));
       const failure = results.find((result) => result.status === "rejected");
-      if (failure) onError(driveErrorMessage(failure.reason));
+      if (failure) onError(convexErrorMessage(failure.reason));
     } finally {
       setUploading(undefined);
       if (inputRef.current) inputRef.current.value = "";
@@ -321,7 +314,7 @@ function DriveBrowser({
     try {
       window.open(await downloadUrl({ drive, path }), "_blank", "noopener");
     } catch (error) {
-      onError(driveErrorMessage(error));
+      onError(convexErrorMessage(error));
     }
   };
 
@@ -331,7 +324,7 @@ function DriveBrowser({
       onError(undefined);
       await remove({ drive, path, folder: isFolder });
     } catch (error) {
-      onError(driveErrorMessage(error));
+      onError(convexErrorMessage(error));
     }
   };
 
@@ -468,7 +461,7 @@ function DriveEditor({ drive, path, isNew, onDone }: { drive: string; path: stri
     setRequested(true);
     readText({ drive, path })
       .then(({ text }) => setState({ status: "ready", text }))
-      .catch((error: unknown) => setState({ status: "error", message: driveErrorMessage(error) }));
+      .catch((error: unknown) => setState({ status: "error", message: convexErrorMessage(error) }));
   }
 
   const save = async () => {
@@ -479,7 +472,7 @@ function DriveEditor({ drive, path, isNew, onDone }: { drive: string; path: stri
       await saveText({ drive, path, content: state.text });
       onDone();
     } catch (error) {
-      setSaveError(driveErrorMessage(error));
+      setSaveError(convexErrorMessage(error));
     } finally {
       setSaving(false);
     }
@@ -536,7 +529,7 @@ function NewSkillForm({ drive, existing, onDone }: { drive: string; existing: Dr
       await saveText({ drive, path, content: formatSkillFile({ name, description, instructions }) });
       onDone();
     } catch (cause) {
-      setError(driveErrorMessage(cause));
+      setError(convexErrorMessage(cause));
     } finally {
       setSaving(false);
     }
@@ -610,7 +603,7 @@ function DriveHistory({ drive, onError }: { drive: string; onError: (error: stri
     try {
       await restore({ versionId });
     } catch (error) {
-      onError(driveErrorMessage(error));
+      onError(convexErrorMessage(error));
     } finally {
       setRestoring(undefined);
     }

@@ -13,8 +13,11 @@ export type WorkspaceSetup =
   | { readonly status: "ready" }
   | { readonly status: "failed"; readonly exitCode: number; readonly logPath?: string; readonly output: string };
 
+const ARTIFACTS_COMMAND =
+  `mkdir -p ${WORKSPACE_ARTIFACTS_DIR} && { [ -e ${WORKSPACE_ARTIFACTS_DIR}/.gitignore ] || printf '*\\n' > ${WORKSPACE_ARTIFACTS_DIR}/.gitignore; }`;
+
 const SETUP_COMMAND = [
-  `mkdir -p ${WORKSPACE_ARTIFACTS_DIR} && { [ -e ${WORKSPACE_ARTIFACTS_DIR}/.gitignore ] || printf '*\\n' > ${WORKSPACE_ARTIFACTS_DIR}/.gitignore; }`,
+  ARTIFACTS_COMMAND,
   `setup=${WORKSPACE_SETUP_PATH}`,
   `if [ ! -f "$setup" ]; then echo none; exit 0; fi`,
   `dir=$(git rev-parse --absolute-git-dir) || exit 1`,
@@ -55,7 +58,8 @@ export function parseWorkspaceSetup(result: { exitCode?: number | null; stdout: 
 }
 
 export const runWorkspaceSetup = Effect.fn("runWorkspaceSetup")(function* (session: SandboxSession) {
-  const result = yield* sdkCall(session.sandbox.id, () => session.sdk.run(SETUP_COMMAND, {
+  const command = session.sandbox.device ? `${ARTIFACTS_COMMAND}; echo none` : SETUP_COMMAND;
+  const result = yield* sdkCall(session.sandbox.id, () => session.sdk.run(command, {
     cwd: session.workDir,
     timeoutMs: (SETUP_TIMEOUT_SECONDS + 60) * 1_000,
     maxOutputBytes: 64 * 1024,

@@ -2,6 +2,7 @@ import { api } from "@autopr/backend/convex/_generated/api";
 import { activeRun } from "@autopr/shared/thread-run";
 import { useQuery } from "convex/react";
 
+import { ThreadDeviceProvider } from "#/components/devices/thread-device";
 import Loader from "#/components/loader";
 import type { ComposerInsert } from "#/lib/composer-quote";
 import { useModelProviders } from "#/lib/model-providers";
@@ -31,24 +32,26 @@ export function SideThreadView({ projectId, threadId, draft, missing = "This sid
   }
 
   return (
-    <ThreadChat
-      variant="side"
-      projectId={projectId}
-      threadId={threadId}
-      currentRunId={activeRun(thread)?.runId}
-      initialMessages={initialMessages}
-      lastReplyPersisted={lastReplyPersisted}
-      initialProvider={thread.agentProvider}
-      initialModel={thread.agentModel}
-      initialReasoningEffort={thread.agentReasoningEffort}
-      disabled={!modelProviders.connected}
-      modelConnectionIssue={modelProviders.issue}
-      diffPanelOpen={false}
-      onDiffPanelOpenChange={ignore}
-      onDiffCountChange={ignore}
-      thread={thread}
-      gitStatusEnabled={false}
-      composerDraft={draft}
-    />
+    <ThreadDeviceProvider thread={thread}>
+      <ThreadChat
+        variant="side"
+        projectId={projectId}
+        threadId={threadId}
+        currentRunId={activeRun(thread)?.runId}
+        initialMessages={initialMessages}
+        lastReplyPersisted={lastReplyPersisted}
+        initialProvider={thread.agentProvider}
+        initialModel={thread.agentModel}
+        initialReasoningEffort={thread.agentReasoningEffort}
+        disabled={!modelProviders.connected}
+        modelConnectionIssue={modelProviders.issue}
+        diffPanelOpen={false}
+        onDiffPanelOpenChange={ignore}
+        onDiffCountChange={ignore}
+        thread={thread}
+        gitStatusEnabled={false}
+        composerDraft={draft}
+      />
+    </ThreadDeviceProvider>
   );
 }

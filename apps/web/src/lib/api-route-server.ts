@@ -1,5 +1,6 @@
 import "@tanstack/react-start/server-only";
 
+import { SandboxError, SandboxOffline } from "@autopr/agent/sandbox";
 import { api } from "@autopr/backend/convex/_generated/api";
 import type { Doc } from "@autopr/backend/convex/_generated/dataModel";
 import { threadMachineTarget } from "@autopr/backend/convex/lib/threadMachine";
@@ -29,6 +30,9 @@ function classifiedApiError(error: unknown): ApiError | undefined {
   if (error instanceof Unauthorized) return new ApiError({ status: 401, code: "UNAUTHORIZED", message: error.message });
   if (error instanceof GithubConnectionError) {
     return new ApiError({ status: 401, code: "GITHUB_NOT_CONNECTED", message: error.message });
+  }
+  if (error instanceof SandboxError && error.reason instanceof SandboxOffline) {
+    return new ApiError({ status: 409, code: "DEVICE_OFFLINE", message: error.message });
   }
   return undefined;
 }

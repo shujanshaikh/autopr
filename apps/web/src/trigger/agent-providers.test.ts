@@ -63,6 +63,7 @@ import { ConvexServer } from "#/lib/convex-server";
 import { saveHarnessKey } from "#/lib/harness-keys-server";
 import { generateHarnessText } from "#/lib/harness-text-server";
 import type { AgentTaskPayload } from "#/lib/trigger-agent-contract";
+import { DockServer } from "#/lib/dock-relay-server";
 import { fakeWorkOSLayer, resetFakeVault } from "#/lib/workos-vault-store.fake";
 import { AgentConvex, AgentConvexError } from "#/trigger/convex";
 import { AgentUIStream } from "#/trigger/streams";
@@ -196,6 +197,7 @@ function services(session: SandboxSession, rows: unknown[]) {
       }),
     })),
     Layer.mock(Sandboxes)({ session: () => Effect.succeed(session) }),
+    Layer.mock(DockServer)({}),
     fakeWorkOSLayer,
   );
   return { layer, sent, convexCalls };

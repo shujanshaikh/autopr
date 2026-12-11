@@ -87,16 +87,17 @@ const runScript = Effect.fnUntraced(function* (session: SandboxSession, script: 
 
 const listScript = (root: string, scopes: ReadonlyArray<DriveScope>) => [
   `cd ${shellQuote(root)} || exit 1`,
-  `find ${scopes.join(" ")} -type f -printf '%s\\t%p\\n' 2>/dev/null`,
+  `files() { find ${scopes.join(" ")} -type f -print0 2>/dev/null; }`,
+  "files | xargs -0 wc -c",
   `echo ${LIST_SEPARATOR}`,
-  `find ${scopes.join(" ")} -type f -print0 2>/dev/null | xargs -0 -r sha256sum --`,
+  "if command -v sha256sum >/dev/null 2>&1; then files | xargs -0 sha256sum --; else files | xargs -0 shasum -a 256 --; fi",
 ].join("\n");
 
 export function parseDriveListing(stdout: string): Map<string, LocalFile> {
   const [sizes = "", hashes = ""] = stdout.split(`${LIST_SEPARATOR}\n`);
   const sizeById = new Map(sizes.split("\n").flatMap((line) => {
-    const tab = line.indexOf("\t");
-    return tab > 0 ? [[line.slice(tab + 1), Number(line.slice(0, tab))] as const] : [];
+    const [, size, path] = /^ *(\d+) (.+)$/.exec(line) ?? [];
+    return path ? [[path, Number(size)] as const] : [];
   }));
   const files = new Map<string, LocalFile>();
   for (const line of hashes.split("\n")) {

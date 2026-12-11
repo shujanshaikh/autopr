@@ -1,6 +1,7 @@
 "use node";
 
 import { Sandboxes } from "@autopr/agent/sandbox";
+import { isDockSandbox } from "@autopr/shared/dock";
 import { v } from "convex/values";
 import { Clock, Effect } from "effect";
 
@@ -28,6 +29,10 @@ export const cleanupIdleThreadMachines: Effect.Effect<null, ConvexFailure, Actio
       return;
     }
     const { sandboxId } = machine;
+    if (isDockSandbox(sandboxId)) {
+      yield* defer(yield* Clock.currentTimeMillis);
+      return;
+    }
     const status = yield* Sandboxes.use((sandboxes) => sandboxes.status(sandboxId)).pipe(
       Effect.catchReason("SandboxError", "SandboxNotFound", () => Effect.succeed({ status: "unknown" as const, rawState: "deleted" })),
       Effect.tapError(() => defer(idleSince - 1)),

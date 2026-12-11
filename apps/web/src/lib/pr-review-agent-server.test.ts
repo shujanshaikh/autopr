@@ -123,6 +123,16 @@ describe("postPullRequestReview", () => {
 });
 
 describe("reviewOnFork", () => {
+  it.effect("says a thread on a device cannot be reviewed, without touching the device", () => Effect.gen(function* () {
+    const thread = { threadId: "thread-1", authorId: "owner", sandboxId: "dock:device-1:thread-1", deviceId: "device-1", worktreePath: "/home/ada/.autopr/worktrees/thread-1/app" } as Doc<"threads">;
+    const error = yield* reviewOnFork(thread, undefined, { number: 7, headSha: "def456" }, "Diff").pipe(
+      Effect.provide(Layer.mock(Sandboxes)({})),
+      Effect.provide(fakeWorkOSLayer),
+      Effect.flip,
+    );
+    expect(error).toMatchObject({ _tag: "ReviewUnavailable", message: expect.stringContaining("on a device") });
+  }));
+
   it.live("reviews the pull request's head on a copy of the machine with read-only tools, then deletes the copy", () => Effect.gen(function* () {
     resetFakeVault();
     const commands: string[] = [];

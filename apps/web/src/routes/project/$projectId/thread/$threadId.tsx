@@ -9,6 +9,7 @@ import { activeRun } from "@autopr/shared/thread-run";
 import { PanelRight, Plus } from "lucide-react";
 import { type ReactNode, Suspense, useCallback, useEffect, useEffectEvent, useMemo, useState } from "react";
 
+import { ThreadDeviceProvider } from "#/components/devices/thread-device";
 import { PilotFace } from "#/components/pilot/pilot-face";
 import {
   PilotDigest,
@@ -329,6 +330,7 @@ function ThreadPageHeader({
           projectId={projectId}
           threadId={threadId}
           thread={thread}
+          activeRunId={activeRun(thread)?.runId}
           title={thread.title ?? "Untitled conversation"}
           expectedBranch={thread.featureBranch}
           gitStatusEnabled={gitStatusEnabled}
@@ -474,25 +476,27 @@ function ProjectThreadPageContent() {
           messageLoadFailed={status.messageLoadFailed}
         >
           <ThreadPilotViews thread={thread} pilot={pilot}>
-            <ThreadChat
-              projectId={projectId}
-              threadId={threadId}
-              currentRunId={activeRun(thread)?.runId}
-              initialMessages={messages.initialMessages ?? []}
-              lastReplyPersisted={messages.lastReplyPersisted}
-              initialPrompt={status.shouldAutoSubmitInitialPrompt ? selection.initialPrompt : undefined}
-              {...threadChatAgentSelection(selection, thread)}
-              disabled={projectDisabled || !modelProviders.connected}
-              modelConnectionIssue={modelProviders.issue}
-              diffPanelOpen={diffPanel.diffPanelOpen}
-              diffDeepLink={diffDeepLink}
-              sideThreadLink={sideThreadLink}
-              onOpenSideThread={openSideThread}
-              onDiffPanelOpenChange={diffPanel.handleDiffPanelOpenChange}
-              onDiffCountChange={diffPanel.handleDiffCountChange}
-              thread={thread}
-              gitStatusEnabled={status.gitStatusEnabled}
-            />
+            <ThreadDeviceProvider thread={thread}>
+              <ThreadChat
+                projectId={projectId}
+                threadId={threadId}
+                currentRunId={activeRun(thread)?.runId}
+                initialMessages={messages.initialMessages ?? []}
+                lastReplyPersisted={messages.lastReplyPersisted}
+                initialPrompt={status.shouldAutoSubmitInitialPrompt ? selection.initialPrompt : undefined}
+                {...threadChatAgentSelection(selection, thread)}
+                disabled={projectDisabled || !modelProviders.connected}
+                modelConnectionIssue={modelProviders.issue}
+                diffPanelOpen={diffPanel.diffPanelOpen}
+                diffDeepLink={diffDeepLink}
+                sideThreadLink={sideThreadLink}
+                onOpenSideThread={openSideThread}
+                onDiffPanelOpenChange={diffPanel.handleDiffPanelOpenChange}
+                onDiffCountChange={diffPanel.handleDiffCountChange}
+                thread={thread}
+                gitStatusEnabled={status.gitStatusEnabled}
+              />
+            </ThreadDeviceProvider>
           </ThreadPilotViews>
         </ThreadPageBody>
       </main>

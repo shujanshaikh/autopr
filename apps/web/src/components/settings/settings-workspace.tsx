@@ -14,6 +14,7 @@ import { useAction, useQuery } from "convex/react";
 import {
   ArrowLeft,
   HardDrive,
+  Laptop,
   FolderGit2,
   LogOut,
   Pencil,
@@ -40,6 +41,7 @@ import {
   type UserPreferences,
 } from "@autopr/backend/convex/lib/userPreferences";
 
+import { SettingsDevices } from "./settings-devices";
 import { SettingsDrive } from "./settings-drive";
 import { DEFAULT_SETTINGS_TAB, type SettingsTab } from "./settings-tab";
 import { SettingsHarnessKeys } from "./settings-harness-keys";
@@ -79,6 +81,14 @@ const SETTINGS_TABS = [
     description: "Connect the Boat account your sandboxes run on.",
     keywords: "boat sandbox account connect sign in bring your own",
     icon: BoatLogo,
+  },
+  {
+    id: "devices",
+    label: "Devices",
+    group: "Agents",
+    description: "Run threads on your own machines with autopr dock.",
+    keywords: "dock machine pair device laptop server local worktree revoke",
+    icon: Laptop,
   },
   {
     id: "drive",
@@ -499,6 +509,7 @@ function SettingsPanel({ activeTab }: { activeTab: SettingsTab }) {
   if (activeTab === "projects") return <ProjectSettings />;
   if (activeTab === "models") return <ModelSettings />;
   if (activeTab === "sandboxes") return <SandboxSettings />;
+  if (activeTab === "devices") return <SettingsDevices />;
   return <SettingsDrive />;
 }
 

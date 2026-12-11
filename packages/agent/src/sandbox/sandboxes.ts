@@ -1,3 +1,4 @@
+import { isDockSandbox } from "@autopr/shared/dock";
 import { Cache, Context, Duration, Effect, Exit, Layer } from "effect";
 
 import { Keyed } from "../internal/keyed";
@@ -17,7 +18,8 @@ import {
   saveBoatSnapshot,
   startBoatSandbox,
 } from "./boat";
-import { SandboxError, SandboxRuntimeNotStartedError } from "./errors";
+import { connectDevice, dockConnection, removeFromDevice } from "./dock";
+import { SandboxError, SandboxRefused, SandboxRuntimeNotStartedError } from "./errors";
 import type {
   CreateSandboxOptions,
   SandboxHandle,
@@ -102,24 +104,43 @@ export class Sandboxes extends Context.Service<Sandboxes, {
       return yield* handle(sandbox);
     });
 
+    const attachDevice = (sandboxId: string) =>
+      Effect.flatMap(connectDevice(sandboxId), (sandbox) => Effect.map(sandbox.attach, (sdk): SandboxConnection => ({ sandbox, sdk })));
+
+    const onCloud = <A>(sandboxId: string, action: string, effect: Effect.Effect<A, SandboxError>) =>
+      isDockSandbox(sandboxId)
+        ? Effect.fail(new SandboxError({ sandboxId, reason: new SandboxRefused({ message: `A thread on a device cannot ${action}.` }) }))
+        : effect;
+
     return Sandboxes.of({
       create: (options) => create(options).pipe(Effect.withSpan("Sandboxes.create")),
-      fork: (sandboxId) => withApi(forkBoatSandbox(sandboxId)).pipe(Effect.flatMap(handleOrDestroy), Effect.withSpan("Sandboxes.fork")),
-      snapshot: (sandboxId, name) => withApi(saveBoatSnapshot(sandboxId, name)).pipe(Effect.withSpan("Sandboxes.snapshot")),
+      fork: (sandboxId) => onCloud(sandboxId, "be forked", withApi(forkBoatSandbox(sandboxId)).pipe(Effect.flatMap(handleOrDestroy)))
+        .pipe(Effect.withSpan("Sandboxes.fork")),
+      snapshot: (sandboxId, name) => onCloud(sandboxId, "be snapshotted", withApi(saveBoatSnapshot(sandboxId, name)))
+        .pipe(Effect.withSpan("Sandboxes.snapshot")),
       deleteSnapshot: (name) =>
         api.request("DELETE", "/saved-snapshots/{name}", { params: { name } }).pipe(
           Effect.asVoid,
           Effect.catchReason("SandboxError", "SandboxNotFound", () => Effect.void),
           Effect.withSpan("Sandboxes.deleteSnapshot"),
         ),
-      start: (sandboxId) => start(sandboxId).pipe(Effect.withSpan("Sandboxes.start")),
-      status: (sandboxId) => withApi(boatState(sandboxId)).pipe(Effect.map(sandboxStatus), Effect.withSpan("Sandboxes.status")),
-      inspect: (sandboxId) => inspect(sandboxId).pipe(Effect.withSpan("Sandboxes.inspect")),
-      delete: (sandboxId) => api.destroy(sandboxId).pipe(Effect.ensuring(forget(sandboxId)), Effect.withSpan("Sandboxes.delete")),
-      connect: (options) => connect(options).pipe(Effect.withSpan("Sandboxes.connect")),
-      session: (options) => session(options).pipe(Effect.withSpan("Sandboxes.session")),
-      streamUrl: (sandboxId, surface) => withApi(boatStreamUrl(sandboxId, surface)).pipe(Effect.withSpan("Sandboxes.streamUrl")),
-      hostPort: (sandboxId, port) => withApi(boatHostPort(sandboxId, port)).pipe(Effect.withSpan("Sandboxes.hostPort")),
+      start: (sandboxId) => (isDockSandbox(sandboxId) ? connectDevice(sandboxId) : start(sandboxId)).pipe(Effect.withSpan("Sandboxes.start")),
+      status: (sandboxId) => (isDockSandbox(sandboxId)
+        ? Effect.map(dockConnection(sandboxId), ({ connection }): SandboxStatus => ({ status: connection.online ? "started" : "stopped" }))
+        : withApi(boatState(sandboxId)).pipe(Effect.map(sandboxStatus))).pipe(Effect.withSpan("Sandboxes.status")),
+      inspect: (sandboxId) => (isDockSandbox(sandboxId) ? connectDevice(sandboxId) : inspect(sandboxId)).pipe(Effect.withSpan("Sandboxes.inspect")),
+      delete: (sandboxId) => (isDockSandbox(sandboxId)
+        ? removeFromDevice(sandboxId).pipe(Effect.catchReason("SandboxError", "SandboxNotFound", () => Effect.void))
+        : api.destroy(sandboxId).pipe(Effect.ensuring(forget(sandboxId)))).pipe(Effect.withSpan("Sandboxes.delete")),
+      connect: (options) => (options.sandboxId && isDockSandbox(options.sandboxId) ? attachDevice(options.sandboxId) : connect(options))
+        .pipe(Effect.withSpan("Sandboxes.connect")),
+      session: (options) => (options.sandboxId && isDockSandbox(options.sandboxId)
+        ? Effect.map(attachDevice(options.sandboxId), ({ sandbox, sdk }): SandboxSession => ({ sandbox, sdk, workDir: options.workDir }))
+        : session(options)).pipe(Effect.withSpan("Sandboxes.session")),
+      streamUrl: (sandboxId, surface) => onCloud(sandboxId, "show a desktop", withApi(boatStreamUrl(sandboxId, surface)))
+        .pipe(Effect.withSpan("Sandboxes.streamUrl")),
+      hostPort: (sandboxId, port) => onCloud(sandboxId, "publish a port", withApi(boatHostPort(sandboxId, port)))
+        .pipe(Effect.withSpan("Sandboxes.hostPort")),
     });
   }));
 

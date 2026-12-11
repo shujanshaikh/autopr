@@ -110,6 +110,17 @@ Set `TRIGGER_PROJECT_REF` while running the Trigger.dev CLI. Configure the follo
 
 Every thread runs on its own [Boat](https://boat.dev) sandbox on the user's own Boat account, which Boat bills directly. Autopr has no Boat account of its own: each user connects theirs in Settings → Sandboxes before starting a thread. Register an OAuth app with `boat app create "Autopr" --redirect-uri https://<your-app>/api/boat/callback` and set `BOAT_OAUTH_CLIENT_ID` and `BOAT_OAUTH_CLIENT_SECRET` in Convex. Boat's stock image already has the desktop (Xorg on `:0`), Chrome, `xdotool`, `scrot`, and `ffmpeg`, so there is no image to build. The repository lives under `/home/user`, which Boat keeps across stop and resume. Sandboxes are created without the account's Boat environment, so your Boat GitHub and agent credentials never reach a thread VM. Project environment variables are encrypted in Convex with `AUTOPR_ENV_SECRET`, which must be set on the Convex deployment before anyone saves a variable. Saved setup snapshots need a paid Boat plan; on the trial, thread machines boot from the stock image. See [ADR 0001](docs/adr/0001-boat-sandboxes-and-lifecycle.md) and [ADR 0002](docs/adr/0002-desktop-preview-and-terminal.md).
 
+#### Your own machines
+
+`autopr dock` runs threads on a Linux, macOS or Windows machine instead of a Boat sandbox. Install it as the user whose permissions threads should have; it refuses to run as root.
+
+```bash
+curl -fsSL https://<your-app>/dock/install.sh | sh   # macOS and Linux (glibc)
+autopr dock --dir ~/src
+```
+
+On Windows, install [Git for Windows](https://git-scm.com/downloads/win), then run `irm https://<your-app>/dock/install.ps1 | iex` in PowerShell. The first run shows a code to approve in the browser. Threads get the environment the dock starts in, so under systemd or launchd start it with `bash -lc "$HOME/.autopr/bin/autopr dock"`. While the dock runs, pick the machine in **Machine** when you start a thread or a Pilot. Threads can read and change anything that user can, so use a separate account on a shared server. The machine needs Git 2.31 or newer. `autopr dock doctor` checks the setup, and **Settings → Devices** revokes a machine. The dock needs no extra configuration beyond `AUTOPR_SERVER_JWT_PRIVATE_KEY` and `AUTOPR_SERVER_JWKS` (see [PR autopilot](#pr-autopilot)). See [ADR 0013](docs/adr/0013-dock-devices.md).
+
 The root development command starts the web app, Convex, and the Trigger.dev task worker together:
 
 ```bash

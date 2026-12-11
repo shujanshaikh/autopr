@@ -2,10 +2,11 @@ import { api } from "@autopr/backend/convex/_generated/api";
 import { useMediaQuery } from "@autopr/ui/hooks/use-media-query";
 import { cn } from "@autopr/ui/lib/utils";
 import { useAction, useMutation, useQuery } from "convex/react";
-import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState, type CSSProperties, type PointerEvent as ReactPointerEvent } from "react";
+import { lazy, Suspense, use, useCallback, useEffect, useMemo, useRef, useState, type CSSProperties, type PointerEvent as ReactPointerEvent } from "react";
 
 import { usePierreDiffPreferences } from "#/components/ai-elements/pierre-diff-view";
 import { PullRequestWorkspace } from "#/components/pull-request/pull-request-workspace";
+import { ThreadDeviceContext } from "#/lib/devices";
 import { useViewedSet } from "#/lib/use-viewed-set";
 import { SandboxEnvironmentView } from "./sandbox-environment-view";
 import { SandboxStreamTab, type SandboxRuntimeStatus } from "./sandbox-stream-tab";
@@ -17,7 +18,7 @@ import {
   createTerminalTab,
   DIFF_TAB,
   OVERVIEW_TAB,
-  PANEL_TAB_KINDS,
+  panelTabKinds,
   PanelTabStrip,
   PanelWindowActions,
   SIDE_THREAD_TAB,
@@ -295,6 +296,7 @@ export function ThreadDiffPanel({
   sideThreadLink,
   subagentLink,
 }: ThreadDiffPanelProps) {
+  const onDevice = Boolean(use(ThreadDeviceContext));
   const [panelWidth, setPanelWidth] = useState(() => getMaxPanelWidth());
   const [isResizingPanel, setIsResizingPanel] = useState(false);
   const [viewedEntryIds, setViewedEntryIds] = useViewedSet(`autopr.viewed-diffs.v1:${threadId}`);
@@ -544,8 +546,9 @@ export function ThreadDiffPanel({
               open={surfaceMenuOpen}
               onOpenChange={(nextOpen) => {
                 setSurfaceMenuOpen(nextOpen);
-                if (nextOpen) void refreshSandboxStatus();
+                if (nextOpen && !onDevice) void refreshSandboxStatus();
               }}
+              onDevice={onDevice}
               openTabIds={openTabIds}
               hasEntries={entries.length > 0}
               totals={totals}
@@ -584,7 +587,7 @@ export function ThreadDiffPanel({
             entries={entries}
             loading={listState.showLoadingList}
             pullRequestNumber={pullRequestNumber}
-            tools={[...PANEL_TAB_KINDS.filter((tab) => tab.kind !== "overview" && tab.kind !== "diff"), SIDE_THREAD_TAB]}
+            tools={[...panelTabKinds(onDevice).filter((tab) => tab.kind !== "overview" && tab.kind !== "diff"), SIDE_THREAD_TAB]}
             subagents={subagents}
             onOpenFile={openFileDiff}
             onOpenTab={openPanelTab}

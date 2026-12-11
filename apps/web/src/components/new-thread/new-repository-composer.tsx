@@ -10,12 +10,13 @@ import { useState, type ComponentProps, type FormEvent } from "react";
 
 import { AgentModelPicker } from "#/components/agent-model-picker";
 import { BranchPicker } from "#/components/branch-picker";
+import { MachinePicker } from "#/components/devices/machine-picker";
 import { ModelConnectionNotice } from "#/components/model-connection-notice";
-import { EnvironmentPicker } from "#/components/new-thread/environment-picker";
 import { NewThreadCanvas } from "#/components/new-thread/new-thread-canvas";
 import { ProjectPicker } from "#/components/new-thread/project-picker";
 import { useRepositoryDraft } from "#/components/new-thread/repository-draft";
 import { ThreadStartPreview } from "#/components/thread/thread-start-preview";
+import { convexErrorMessage } from "#/lib/convex-error";
 import { fetchJson } from "#/lib/fetch-json";
 import type { GithubOAuthBranch, GithubRepositoryChoice } from "#/lib/github-api";
 import { useGithubBranches, type GithubAppInstallation } from "#/lib/github-branches";
@@ -32,6 +33,7 @@ export function NewRepositoryComposer() {
   const modelProviders = useModelProviders(isAuthenticated);
   const { repository, addRepository, closeDraft } = useRepositoryDraft();
   const [prompt, setPrompt] = useState("");
+  const [deviceId, setDeviceId] = useState<string>();
   const [modelChoice, setModelChoice] = useState<string>();
   const [reasoningChoice, setReasoningChoice] = useState<ReasoningEffort>();
   const { modelOptions } = modelProviders;
@@ -68,6 +70,7 @@ export function NewRepositoryComposer() {
         agentProvider: selectedModel?.provider,
         agentModel: selectedModel?.modelId,
         agentReasoningEffort: reasoningEffort,
+        deviceId,
       });
       return buildThreadStartNavigation({
         projectId,
@@ -85,7 +88,7 @@ export function NewRepositoryComposer() {
   });
 
   const branchesError = errorMessage(branchesQuery.error);
-  const startError = errorMessage(startThread.error);
+  const startError = startThread.error ? convexErrorMessage(startThread.error, "Could not start the thread.") : undefined;
   const { needsGithubApp, canSend } = composerReadiness({
     repository,
     branch,
@@ -118,6 +121,8 @@ export function NewRepositoryComposer() {
           onAddRepository={addRepository}
           onProjectChosen={closeDraft}
           onBranchChoice={setBranchChoice}
+          deviceId={deviceId}
+          onDeviceChange={setDeviceId}
         />
       )}
       footer={(
@@ -192,6 +197,8 @@ function ComposerToolbar({
   onAddRepository,
   onProjectChosen,
   onBranchChoice,
+  deviceId,
+  onDeviceChange,
 }: {
   projects: ComponentProps<typeof ProjectPicker>["projects"];
   repository: GithubRepositoryChoice | undefined;
@@ -201,6 +208,8 @@ function ComposerToolbar({
   onAddRepository: (repository: GithubRepositoryChoice) => void;
   onProjectChosen: () => void;
   onBranchChoice: (choice: { repository: string; branch: string }) => void;
+  deviceId: string | undefined;
+  onDeviceChange: (deviceId: string | undefined) => void;
 }) {
   return (
     <>
@@ -211,7 +220,7 @@ function ComposerToolbar({
         onAddRepository={onAddRepository}
         onProjectChosen={onProjectChosen}
       />
-      <EnvironmentPicker />
+      <MachinePicker repoFullName={repository?.fullName} deviceId={deviceId} onDeviceChange={onDeviceChange} />
       {repository ? (
         <div className="ml-auto flex min-w-0 items-center">
           <BranchPicker
