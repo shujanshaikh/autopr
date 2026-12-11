@@ -6,6 +6,7 @@ import { type DockRelay, DockRelayError } from "./dock-link";
 
 const DEFAULT_TIMEOUT_MS = 60_000;
 const SEND_TIMEOUT = "30 seconds";
+const CANCEL_TIMEOUT = "10 seconds";
 const RETRY = { times: 5, schedule: Schedule.exponential("250 millis") };
 
 class CallLost extends Schema.TaggedError<CallLost>()("CallLost", { message: Schema.String }) {}
@@ -75,7 +76,7 @@ export const callDock = Effect.fn("callDock")(function* <Name extends DockOpName
   );
 
   return yield* Effect.andThen(send, follow).pipe(
-    Effect.onError(() => Effect.ignore(Effect.retry(relay.cancel({ callId }), RETRY))),
+    Effect.onError(() => relay.cancel({ callId }).pipe(Effect.retry(RETRY), Effect.timeout(CANCEL_TIMEOUT), Effect.ignore)),
     Effect.timeoutOrElse({
       duration: timeoutMs + DOCK_OFFLINE_AFTER_MS,
       orElse: () => Effect.fail(failed("timeout", `${name} did not finish the command in time.`)),
