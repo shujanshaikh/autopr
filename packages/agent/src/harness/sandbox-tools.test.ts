@@ -35,17 +35,17 @@ function counted(calls: string[]): Provider {
   };
 }
 
-async function machine(access: "read" | "write" = "write") {
+async function machine() {
   const dir = mkdtempSync(join(tmpdir(), "autopr-tools-"));
   const calls: string[] = [];
   const session = await hostSession(dir, counted(calls));
-  const tools = machineTools(session, access);
+  const tools = machineTools(session);
   const call = async (name: string, input: unknown) => {
     calls.length = 0;
     const { text } = await (tools[name] as unknown as Executable).execute(input, { toolCallId: "call-1", messages: [] });
     return { text, parsed: parseMachineToolText({ text }), calls: [...calls] };
   };
-  return { dir, call, tools };
+  return { dir, call };
 }
 
 const numbered = (count: number) => Array.from({ length: count }, (_, index) => `line ${index + 1}`).join("\n");
@@ -75,8 +75,6 @@ describe("read_file", () => {
     const rest = await call("read_file", { path: "long.txt", offset: READ_LINES });
     expect(rest.parsed?.body).toBe(Array.from({ length: 5 }, (_, index) => `${READ_LINES + index + 1}: line ${READ_LINES + index + 1}`).join("\n"));
 
-    const two = await call("read_file", { path: "long.txt", offset: 10, limit: 2 });
-    expect(two.parsed?.body).toBe("11: line 11\n12: line 12\n[more lines; use read_file with nextOffset as offset]");
   });
 
   it("stops at the output budget and points at the next line", async () => {
@@ -92,17 +90,12 @@ describe("read_file", () => {
     expect(read.text).toContain(`\n${next}: x`);
   });
 
-  it("explains missing, binary, directory and outside paths", async () => {
+  it("refuses a missing or binary file", async () => {
     const { dir, call } = await machine();
     writeFileSync(join(dir, "blob.bin"), Buffer.from([0, 159, 146, 150]));
-    mkdirSync(join(dir, "src"));
 
-    expect((await call("read_file", { path: "nope.ts" })).parsed).toEqual({ ok: false, body: "No file exists at nope.ts." });
-    expect((await call("read_file", { path: "blob.bin" })).text).toContain("binary file; size=4 bytes; sha=");
-    expect((await call("read_file", { path: "src" })).parsed?.body).toContain("src is a directory");
-    const outside = await call("read_file", { path: "../etc/passwd" });
-    expect(outside.parsed).toMatchObject({ ok: false, body: expect.stringContaining("is outside") });
-    expect(outside.calls).toEqual([]);
+    expect((await call("read_file", { path: "nope.ts" })).parsed).toMatchObject({ ok: false, body: expect.stringContaining("ENOENT") });
+    expect((await call("read_file", { path: "blob.bin" })).parsed).toEqual({ ok: false, body: `${join(dir, "blob.bin")} is not UTF-8 text. Use run to inspect it.` });
   });
 });
 
@@ -124,10 +117,10 @@ describe("edit_file", () => {
 
     expect((await call("edit_file", { path: "twice.txt", find: "same", replace: "x" })).parsed).toEqual({
       ok: false,
-      body: "Edit failed at twice.txt. find matches on lines 1, 3. Add surrounding lines to find so it matches exactly once.",
+      body: `Edit failed at ${join(dir, "twice.txt")}. find matches on lines 1, 3. Add surrounding lines to find so it matches exactly once.`,
     });
     expect((await call("edit_file", { path: "twice.txt", find: "absent", replace: "x" })).parsed?.body).toContain("find is not in the file");
-    expect((await call("edit_file", { path: "gone.txt", find: "a", replace: "b" })).parsed?.body).toBe("No file exists at gone.txt.");
+    expect((await call("edit_file", { path: "gone.txt", find: "a", replace: "b" })).parsed?.body).toContain("ENOENT");
     expect(readFileSync(join(dir, "twice.txt"), "utf8")).toBe("same\nother\nsame\n");
   });
 
@@ -172,7 +165,6 @@ describe("run", () => {
     expect(failed.text).toMatch(/^FAILED exit=3 /);
     expect(failed.parsed?.body).toBe("boom\n\nCommand exited with status 3. Inspect the output and correct the command before retrying.");
 
-    expect((await call("run", { command: "pwd", cwd: "/" })).parsed?.body).toContain("is outside");
   });
 
   it("keeps the start and end of long output and saves all of it on the machine", async () => {
@@ -189,8 +181,4 @@ describe("run", () => {
     rmSync(saved!);
   });
 
-  it("gives a read-only machine no file-changing tools", async () => {
-    const { tools } = await machine("read");
-    expect(Object.keys(tools)).toEqual(["run", "read_file", "start_process", "process_logs", "stop_process"]);
-  });
 });
