@@ -1,6 +1,5 @@
 import { applyFileDiff, createdFileContent, PatchError, type PatchOperation } from "@autopr/shared/patch";
 
-import { shellQuote } from "../sandbox/shell";
 import type { SandboxSession } from "../sandbox/handle";
 
 export const PATCH_TOOL = "apply_patch";
@@ -9,8 +8,6 @@ export interface PatchResult {
   readonly status: "completed" | "failed";
   readonly output: string;
 }
-
-const COMMAND_TIMEOUT_MS = 30_000;
 
 function resolvePath(workDir: string, path: string) {
   const segments: string[] = [];
@@ -22,18 +19,8 @@ function resolvePath(workDir: string, path: string) {
   return `/${segments.join("/")}`;
 }
 
-const directoryOf = (path: string) => path.slice(0, path.lastIndexOf("/")) || "/";
-
-async function readText(session: SandboxSession, path: string) {
-  const exists = await session.sdk.run(`test -f ${shellQuote(path)}`, { cwd: "/", timeoutMs: COMMAND_TIMEOUT_MS });
-  if (exists.exitCode !== 0) return undefined;
-  return new TextDecoder().decode(await session.sdk.files.read(path, { as: "bytes" }));
-}
-
-async function writeText(session: SandboxSession, path: string, content: string) {
-  await session.sdk.run(`mkdir -p -- ${shellQuote(directoryOf(path))}`, { cwd: "/", timeoutMs: COMMAND_TIMEOUT_MS });
-  await session.sdk.files.write(path, new TextEncoder().encode(content));
-}
+const writeText = (session: SandboxSession, path: string, content: string) =>
+  session.sdk.files.write(path, new TextEncoder().encode(content));
 
 export async function applyPatchOperation(session: SandboxSession, operation: PatchOperation): Promise<PatchResult> {
   const path = resolvePath(session.workDir, operation.path);
@@ -42,14 +29,12 @@ export async function applyPatchOperation(session: SandboxSession, operation: Pa
       await writeText(session, path, createdFileContent(operation.diff));
       return { status: "completed", output: `Created ${operation.path}.` };
     }
-    const current = await readText(session, path);
-    if (current === undefined) return { status: "failed", output: `No file exists at ${operation.path}.` };
+    if (!(await session.sdk.files.exists(path))) return { status: "failed", output: `No file exists at ${operation.path}.` };
     if (operation.type === "delete_file") {
-      const removed = await session.sdk.run(`rm -f -- ${shellQuote(path)}`, { cwd: "/", timeoutMs: COMMAND_TIMEOUT_MS });
-      return removed.exitCode === 0
-        ? { status: "completed", output: `Deleted ${operation.path}.` }
-        : { status: "failed", output: `Could not delete ${operation.path}.` };
+      await session.sdk.files.remove(path);
+      return { status: "completed", output: `Deleted ${operation.path}.` };
     }
+    const current = new TextDecoder().decode(await session.sdk.files.read(path, { as: "bytes" }));
     await writeText(session, path, applyFileDiff(current, operation.diff));
     return { status: "completed", output: `Updated ${operation.path}.` };
   } catch (error) {

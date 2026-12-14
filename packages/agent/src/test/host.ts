@@ -2,16 +2,18 @@ import { spawn } from "node:child_process";
 import { mkdir, readdir, readFile, rm, stat, writeFile } from "node:fs/promises";
 import { dirname, join } from "node:path";
 
-import { connectSandbox } from "@opencoredev/sandbox-sdk";
+import { connectSandbox, SandboxError } from "@opencoredev/sandbox-sdk";
 import type { Provider } from "@opencoredev/sandbox-sdk/provider";
 import { Effect } from "effect";
 
 import type { SandboxSession, SdkSandboxHandle } from "../sandbox/handle";
 
-function hostProvider(): Provider {
+export function hostProvider(): Provider {
   const info = { id: "host-1", labels: {}, state: "running" as const, createdAt: 0 };
   const fileInfo = async (path: string) => {
-    const entry = await stat(path);
+    const entry = await stat(path).catch((error: NodeJS.ErrnoException) => {
+      throw error.code === "ENOENT" ? new SandboxError(`No file at ${path}`, { code: "file_not_found" }) : error;
+    });
     return { path, type: entry.isDirectory() ? "directory" as const : "file" as const, size: entry.size, modifiedAt: entry.mtimeMs };
   };
   return {
@@ -29,8 +31,9 @@ function hostProvider(): Provider {
         cwd: input.cwd,
         env: { ...process.env, ...input.env },
         detached: true,
-        stdio: ["ignore", "pipe", "pipe"],
+        stdio: ["pipe", "pipe", "pipe"],
       });
+      child.stdin.end(input.stdin ?? "");
       let timedOut = false;
       const kill = () => {
         if (child.pid) process.kill(-child.pid, "SIGKILL");
@@ -63,7 +66,7 @@ function hostProvider(): Provider {
   };
 }
 
-export async function hostSession(workDir: string): Promise<SandboxSession> {
-  const sdk = await connectSandbox(hostProvider(), "host-1", { recoverSecrets: false }) as unknown as SdkSandboxHandle;
+export async function hostSession(workDir: string, provider: Provider = hostProvider()): Promise<SandboxSession> {
+  const sdk = await connectSandbox(provider, "host-1", { recoverSecrets: false }) as unknown as SdkSandboxHandle;
   return { sandbox: { id: "host-1", name: undefined, labels: {}, keepAlive: Effect.void, attach: Effect.succeed(sdk) }, sdk, workDir };
 }
