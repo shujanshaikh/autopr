@@ -26,7 +26,7 @@ Tests run from each package to preserve package-relative paths and runner resolu
 the repository does not yet have a consistent formatting baseline.
 Generated code such as Convex declarations and the route tree stays generator-owned.
 
-`vp dev` starts Vite directly. For the web server on port 3001, use
+`vp dev` starts Vite directly. For a local-only web server on port 3001, use
 `pnpm --filter web exec vp run dev`. `pnpm exec vp run dev` runs the existing
 workspace development script, including Convex and the Trigger.dev worker.
 `vp run <task>` runs a project script or task; `vp test` runs Vitest directly.
@@ -44,7 +44,7 @@ pnpm run dev:setup
 
 Follow the prompts to create a new Convex project and connect it to your application.
 
-Copy environment variables from `packages/backend/.env.local` to `apps/*/.env`.
+Use the development deployment URL for `VITE_CONVEX_URL` in `apps/web/.env` and `EXPO_PUBLIC_CONVEX_URL` in `apps/mobile/.env`. See `apps/mobile/.env.example` for the other public settings. Keep backend credentials out of mobile builds and variables prefixed with `VITE_` or `EXPO_PUBLIC_`.
 
 ### WorkOS AuthKit Setup
 
@@ -100,7 +100,7 @@ Threads that open a pull request keep working on it until CI is green, review is
 
 The frontend and authenticated API routes stay on Vercel. Agent-start routes persist the turn in Convex, call Trigger.dev, and return `202` immediately with the Trigger.dev run ID. The browser then consumes the task's indexed realtime stream and can reconnect from its last chunk.
 
-Set `TRIGGER_PROJECT_REF` while running the Trigger.dev CLI. Configure the following in the matching Trigger.dev environment (or sync them from the Vercel project):
+Set `TRIGGER_PROJECT_REF` in `apps/web/.env` to your own project reference before running the Trigger.dev CLI. Configure the following in the matching Trigger.dev environment (or sync them from the Vercel project):
 
 - `VITE_CONVEX_URL`
 - `WORKOS_CLIENT_ID`, `WORKOS_API_KEY`, `WORKOS_COOKIE_PASSWORD`, and `WORKOS_REDIRECT_URI`
