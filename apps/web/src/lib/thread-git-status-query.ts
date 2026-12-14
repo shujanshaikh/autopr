@@ -104,9 +104,7 @@ export function useThreadDiff(options: {
       setAttemptedKey(changeKey);
       const previous = queryClient.getQueryData<ThreadDiff & { hash: string; changeKey: string }>(queryKey);
       const read = await fetchThreadDiff({ projectId, threadId, scope, since: previous?.hash });
-      if (!read.unchanged) return { ...read, changeKey };
-      if (!previous) throw new Error("Could not load the diff.");
-      return { ...previous, changeKey };
+      return read.unchanged ? { ...previous!, changeKey } : { ...read, changeKey };
     },
     select: withEntries,
     staleTime: Infinity,

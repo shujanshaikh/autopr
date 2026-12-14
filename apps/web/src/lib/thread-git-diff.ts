@@ -26,11 +26,10 @@ export async function fetchThreadDiff(options: {
   const errorMessage = "Could not load the diff.";
   const scope = encodeURIComponent(encodeThreadDiffScope(options.scope));
   const since = options.since ? `&since=${encodeURIComponent(options.since)}` : "";
-  const body = await fetchJson<Partial<ThreadDiff> & { hash?: string; unchanged?: boolean }>(
+  const body = await fetchJson<Partial<ThreadDiff> & { hash: string; unchanged?: boolean }>(
     threadApi(options.projectId, options.threadId, `?branchDiff=1&scope=${scope}${since}`),
     { errorMessage },
   );
-  if (!body.hash) throw new Error(errorMessage);
   if (body.unchanged) return { hash: body.hash, unchanged: true };
   if (!body.files) throw new Error(errorMessage);
   return { hash: body.hash, files: body.files, commits: body.commits ?? [], turns: body.turns ?? [] };

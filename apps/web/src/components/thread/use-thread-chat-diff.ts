@@ -1,6 +1,6 @@
 import { api } from "@autopr/backend/convex/_generated/api";
 import { hasFinalToolState } from "@autopr/shared/assistant-parts";
-import { toolCanChangeFiles, toolSlugFromPart } from "@autopr/shared/tool-parts";
+import { toolSlugFromPart } from "@autopr/shared/tool-parts";
 import { extractThreadDiffEntries, type ThreadDiffEntry, type ThreadDiffScope } from "@autopr/shared/thread-diff";
 import type { UIMessage } from "ai";
 import { useQuery as useConvexQuery } from "convex/react";
@@ -18,14 +18,25 @@ import {
 import { fetchThreadGitFileDiff } from "#/lib/thread-git-diff";
 import { useThreadDiff } from "#/lib/thread-git-status-query";
 
+const READ_ONLY_TOOLS: ReadonlySet<string> = new Set([
+  "read_file",
+  "list_files",
+  "process_logs",
+  "thread_read",
+  "crew_list",
+  "crew_read",
+  "subagent_read",
+  "subagent_list",
+  "subagent_diff",
+]);
+
 function countFinishedFileToolCalls(messages: readonly UIMessage[]) {
   let count = 0;
   for (const message of messages) {
     if (message.role !== "assistant") continue;
     for (const part of message.parts) {
       if (!hasFinalToolState(part)) continue;
-      const slug = toolSlugFromPart(part.type, "toolName" in part ? part.toolName : undefined);
-      if (toolCanChangeFiles(slug)) count += 1;
+      if (!READ_ONLY_TOOLS.has(toolSlugFromPart(part.type, "toolName" in part ? part.toolName : undefined))) count += 1;
     }
   }
   return count;

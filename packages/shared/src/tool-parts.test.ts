@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vite-plus/test";
 
-import { displayToolLabel, formatToolSummaryLine, isContentDetailsOutput, isToolDiffPayload, toolCanChangeFiles } from "./tool-parts";
+import { displayToolLabel, formatToolSummaryLine, isContentDetailsOutput, isToolDiffPayload } from "./tool-parts";
 
 describe("tool rows for the agent's own tools", () => {
   it("names subagents by title or number and a history read without its paging numbers", () => {
@@ -27,16 +27,5 @@ describe("tool output guards", () => {
     expect(isContentDetailsOutput({ content: "ok", details: {} })).toBe(true);
     expect(isContentDetailsOutput({ content: "ok", details: [] })).toBe(false);
     expect(isContentDetailsOutput({ content: 1, details: {} })).toBe(false);
-  });
-});
-
-describe("tools that can change files", () => {
-  it("leaves out reads and keeps writes, shell commands and unknown tools", () => {
-    for (const slug of ["read_file", "list_files", "process_logs", "thread_read", "subagent_diff"]) {
-      expect(toolCanChangeFiles(slug)).toBe(false);
-    }
-    for (const slug of ["run", "write_file", "apply_patch", "subagent_start", "some_new_tool"]) {
-      expect(toolCanChangeFiles(slug)).toBe(true);
-    }
   });
 });

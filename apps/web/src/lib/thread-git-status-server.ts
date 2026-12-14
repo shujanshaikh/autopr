@@ -129,8 +129,6 @@ export type ThreadDiffRead =
   | (ThreadDiff & { hash: string; unchanged?: undefined })
   | { hash: string; unchanged: true };
 
-export const isThreadDiffHash = (value: string) => /^(?:[0-9a-f]{40}|[0-9a-f]{64})$/.test(value);
-
 function diffRangeScript(scope: ThreadDiffScope) {
   switch (scope.kind) {
     case "branch":
@@ -204,9 +202,6 @@ export const readThreadDiff = Effect.fn("readThreadDiff")(function* (repo: Sandb
   }
   const newline = result.stdout.indexOf("\n");
   const hash = result.stdout.slice(0, newline);
-  if (newline === -1 || !isThreadDiffHash(hash)) {
-    return yield* new SandboxGitError({ message: "Could not read the diff." });
-  }
   if (hash === options.since) return { hash, unchanged: true } satisfies ThreadDiffRead;
   return { hash, ...parseThreadDiff(result.stdout.slice(newline + 1)) } satisfies ThreadDiffRead;
 });

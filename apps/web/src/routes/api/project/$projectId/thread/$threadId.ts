@@ -34,7 +34,7 @@ import { currentUserGithubToken, GithubApp, safeErrorMessage } from "#/lib/githu
 import { loadPullRequestChecksSummary } from "#/lib/pull-request-ci-server";
 import { openInspectedSandboxRepo, openSandboxRepo, renameBranch } from "#/lib/sandbox-git-server";
 import { ThreadGitMutationConflictError, threadGitLock } from "#/lib/thread-git-mutation-server";
-import { emptyThreadGitStatus, isThreadDiffHash, readThreadDiff, readThreadGitFileDiff, readThreadGitStatus } from "#/lib/thread-git-status-server";
+import { emptyThreadGitStatus, readThreadDiff, readThreadGitFileDiff, readThreadGitStatus } from "#/lib/thread-git-status-server";
 import { gitConflictResponse, pullThreadBranch, runThreadGitWorkflow } from "#/lib/thread-git-workflow-server";
 
 type ThreadParams = { projectId: string; threadId: string };
@@ -79,10 +79,6 @@ const readThreadGit = Effect.fn("readThreadGit")(function* (params: ThreadParams
   if (!diffScope) {
     return yield* new ApiError({ status: 400, code: "INVALID_DIFF_SCOPE", message: "Invalid diff scope." });
   }
-  const since = query.since || undefined;
-  if (since !== undefined && !isThreadDiffHash(since)) {
-    return yield* new ApiError({ status: 400, code: "INVALID_DIFF_HASH", message: "Invalid diff hash." });
-  }
   const notStartedMessage = diffFile || branchDiff
     ? "Start this thread's machine before opening this diff."
     : "Start this thread's machine before refreshing Git status.";
@@ -125,7 +121,7 @@ const readThreadGit = Effect.fn("readThreadGit")(function* (params: ThreadParams
         baseBranch: resolveThreadBaseBranch(thread, project) ?? "",
         threadId: params.threadId,
         scope: diffScope,
-        since,
+        since: query.since,
       });
       return Response.json(diff, { headers: NO_STORE_HEADERS });
     }

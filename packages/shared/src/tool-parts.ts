@@ -22,22 +22,6 @@ export function toolKind(slug: string): ToolKind {
   return Object.hasOwn(TOOL_KINDS, slug) ? TOOL_KINDS[slug]! : "other";
 }
 
-const READ_ONLY_TOOLS: ReadonlySet<string> = new Set([
-  "read_file",
-  "list_files",
-  "process_logs",
-  "thread_read",
-  "crew_list",
-  "crew_read",
-  "subagent_read",
-  "subagent_list",
-  "subagent_diff",
-]);
-
-export function toolCanChangeFiles(slug: string): boolean {
-  return !READ_ONLY_TOOLS.has(slug);
-}
-
 export function pathBasename(path: string): string {
   const trimmed = path.replace(/\/+$/, "") || path;
   const index = trimmed.lastIndexOf("/");
