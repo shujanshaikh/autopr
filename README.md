@@ -100,7 +100,7 @@ Threads that open a pull request keep working on it until CI is green, review is
 
 The frontend and authenticated API routes stay on Vercel. Agent-start routes persist the turn in Convex, call Trigger.dev, and return `202` immediately with the Trigger.dev run ID. The browser then consumes the task's indexed realtime stream and can reconnect from its last chunk.
 
-Set `TRIGGER_PROJECT_REF` in `apps/web/.env` to your own project reference before running the Trigger.dev CLI. Configure the following in the matching Trigger.dev environment (or sync them from the Vercel project):
+Set `TRIGGER_PROJECT_REF` in `apps/web/.env` to your own project reference before running the Trigger.dev CLI; without it the CLI targets the hosted Autopr project. Configure the following in the matching Trigger.dev environment (or sync them from the Vercel project):
 
 - `VITE_CONVEX_URL`
 - `WORKOS_CLIENT_ID`, `WORKOS_API_KEY`, `WORKOS_COOKIE_PASSWORD`, and `WORKOS_REDIRECT_URI`

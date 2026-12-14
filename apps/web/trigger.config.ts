@@ -1,11 +1,8 @@
 import "dotenv/config";
 import { defineConfig } from "@trigger.dev/sdk";
 
-const project = process.env.TRIGGER_PROJECT_REF?.trim();
-if (!project) throw new Error("Set TRIGGER_PROJECT_REF to your Trigger.dev project reference.");
-
 export default defineConfig({
-  project,
+  project: process.env.TRIGGER_PROJECT_REF?.trim() || "proj_utowwgzauraxgrxhwxie",
   runtime: "node-22",
   dirs: ["./src/trigger"],
   machine: "small-1x",
