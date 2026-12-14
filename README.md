@@ -49,7 +49,7 @@ Use the development deployment URL for `VITE_CONVEX_URL` in `apps/web/.env` and 
 ### WorkOS AuthKit Setup
 
 - Follow the Convex guide for [adding WorkOS AuthKit to an existing app](https://docs.convex.dev/auth/authkit/add-to-app) and use the **Standard WorkOS team** flow.
-- In the WorkOS Dashboard, configure AuthKit redirect URIs and session CORS for the app origin. Local development uses `http://localhost:3001` and `http://localhost:3001/callback`.
+- In the WorkOS Dashboard, configure AuthKit redirect URIs and session CORS for the app origin. Local development uses `http://localhost:3001` and `http://localhost:3001/callback`. For mobile, register the exact redirect URI `autopr://auth/callback`. Keep the `client_id`, `sub`, `sid` and `exp` claims in WorkOS access tokens.
 - Set `WORKOS_CLIENT_ID` and `WORKOS_API_KEY` on the Convex deployment with `pnpm --filter @autopr/backend exec convex env set`.
 - Set `WORKOS_CLIENT_ID`, `WORKOS_API_KEY`, `WORKOS_COOKIE_PASSWORD`, `WORKOS_REDIRECT_URI`, and `VITE_CONVEX_URL` in `apps/web/.env`.
 - Set `WORKOS_CLIENT_ID` in `packages/backend/.env.local` for local Convex auth config evaluation.

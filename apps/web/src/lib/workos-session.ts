@@ -31,15 +31,12 @@ export interface WorkOSAuth {
 
 const BEARER_AUTH_TTL = Duration.minutes(1);
 
-const lenient = <S extends Schema.Constraint>(schema: S) =>
-  Schema.optionalKey(schema).pipe(Schema.catchDecoding(() => Effect.succeedNone));
-
 const AccessTokenClaims = Schema.Struct({
-  sub: Schema.String,
-  client_id: Schema.optionalKey(Schema.String),
-  sid: lenient(Schema.String),
-  org_id: lenient(Schema.String),
-  exp: lenient(Schema.Number),
+  sub: Schema.NonEmptyString,
+  client_id: Schema.NonEmptyString,
+  sid: Schema.NonEmptyString,
+  org_id: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  exp: Schema.Finite,
 });
 
 const requestBearerToken = Effect.gen(function* () {
@@ -75,7 +72,7 @@ export class WorkOSSession extends Context.Service<WorkOSSession, {
         const { payload } = yield* Effect.tryPromise(() =>
           jwtVerify(token, keySet(clientId), getWorkOSAccessTokenVerificationOptions(clientId)));
         const claims = yield* Schema.decodeUnknownEffect(AccessTokenClaims)(payload);
-        if (claims.client_id !== undefined && claims.client_id !== clientId) return yield* new Unauthorized();
+        if (claims.client_id !== clientId) return yield* new Unauthorized();
         const user = yield* workos.use((client) => client.userManagement.getUser(claims.sub));
         return { claims, user };
       }).pipe(Effect.mapError(() => new Unauthorized()));
@@ -83,13 +80,13 @@ export class WorkOSSession extends Context.Service<WorkOSSession, {
       const now = yield* Clock.currentTimeMillis;
       const ttl = Duration.min(
         BEARER_AUTH_TTL,
-        Duration.millis(claims.exp === undefined ? Infinity : Math.max(0, claims.exp * 1000 - now)),
+        Duration.millis(Math.max(0, claims.exp * 1000 - now)),
       );
       const auth: WorkOSAuth = {
         user,
         accessToken: Redacted.make(token),
-        sessionId: claims.sid ?? "",
-        organizationId: claims.org_id,
+        sessionId: claims.sid,
+        organizationId: claims.org_id ?? undefined,
       };
       return { auth, ttl };
     });
@@ -112,13 +109,8 @@ export class WorkOSSession extends Context.Service<WorkOSSession, {
       } satisfies WorkOSAuth;
     }).pipe(Effect.withSpan("WorkOSSession.requireAuth"));
 
-    const accessToken = Effect.gen(function* () {
-      const bearer = yield* requestBearerToken;
-      if (Option.isSome(bearer)) return Redacted.make(bearer.value);
-      const session = yield* authKitSession;
-      if (!session.user || !session.accessToken) return yield* new Unauthorized();
-      return Redacted.make(session.accessToken);
-    });
+    const accessToken = Effect.flatMap(requireAuth, (auth) =>
+      Redacted.value(auth.accessToken) ? Effect.succeed(auth.accessToken) : Effect.fail(new Unauthorized()));
 
     return WorkOSSession.of({
       requireAuth,

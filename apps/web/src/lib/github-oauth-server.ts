@@ -3,6 +3,7 @@ import { Cache, Clock, Context, DateTime, Duration, Effect, Exit, Layer, Option,
 import { HttpClient, HttpClientRequest, HttpClientResponse } from "effect/http";
 import { SignJWT } from "jose";
 
+import { redactGitDiagnostic } from "#/lib/git-diagnostics";
 import {
   GithubConnectionError,
   githubRequest,
@@ -274,5 +275,5 @@ export const currentUserGithubToken = Effect.gen(function* () {
 });
 
 export function safeErrorMessage(error: unknown, fallback = "Something went wrong.") {
-  return error instanceof Error ? error.message : fallback;
+  return error instanceof Error ? redactGitDiagnostic(error.message) : fallback;
 }

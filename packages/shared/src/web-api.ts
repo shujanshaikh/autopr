@@ -1,5 +1,7 @@
 import { Predicate } from "effect";
 
+export const MOBILE_AUTH_REDIRECT_URI = "autopr://auth/callback";
+
 export function projectApi(projectId: string, suffix = "") {
   return `/api/project/${encodeURIComponent(projectId)}${suffix}`;
 }

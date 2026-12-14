@@ -25,7 +25,6 @@ import {
   generateCommitMessage,
   generatePullRequestContent,
 } from "#/lib/generated-git-metadata";
-import { redactGitDiagnostic } from "#/lib/git-diagnostics";
 import {
   executeResumableGitWorkflow,
   failedGitWorkflowPhase,
@@ -99,13 +98,13 @@ function toPhaseError(error: unknown, phase: GitWorkflowPhase) {
   if (error instanceof GithubConnectionError) {
     return new GitWorkflowPhaseError({
       code: "GITHUB_NOT_CONNECTED",
-      message: error.message,
+      message: safeErrorMessage(error),
       recoveryAction: "Reconnect GitHub, then retry this operation.",
     });
   }
   return new GitWorkflowPhaseError({
     code: `${phase.toUpperCase()}_FAILED`,
-    message: redactGitDiagnostic(safeErrorMessage(error, `The ${phase.replaceAll("_", " ")} phase failed.`)),
+    message: safeErrorMessage(error, `The ${phase.replaceAll("_", " ")} phase failed.`),
     recoveryAction: "Fix the reported issue, then retry this operation. Completed phases will not run again.",
   });
 }

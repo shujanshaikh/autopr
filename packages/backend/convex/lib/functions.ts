@@ -30,7 +30,14 @@ export const dbRead = <A>(evaluate: (db: DatabaseReader) => Promise<A>) => withQ
 
 export const dbWrite = <A>(evaluate: (db: DatabaseWriter) => Promise<A>) => withMutationCtx((ctx) => evaluate(ctx.db));
 
-export const currentIdentity = ConvexAuth.use(({ auth }) => convexPromise(() => auth.getUserIdentity()));
+export const currentIdentity = ConvexAuth.use(({ auth }) => convexPromise(async () => {
+  const identity = await auth.getUserIdentity();
+  if (identity?.issuer?.startsWith("https://api.workos.com/")) {
+    const clientId = process.env.WORKOS_CLIENT_ID;
+    if (!clientId || identity.client_id !== clientId) return null;
+  }
+  return identity;
+}));
 
 export const currentUserId: Effect.Effect<string, ClientError | ConvexFailure, ConvexAuth> = Effect.gen(function* () {
   const identity = yield* currentIdentity;

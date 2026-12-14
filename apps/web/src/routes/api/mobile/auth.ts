@@ -1,16 +1,17 @@
+import { MOBILE_AUTH_REDIRECT_URI } from "@autopr/shared/web-api";
 import { createFileRoute } from "@tanstack/react-router";
 import type { WorkOS } from "@workos-inc/node";
 import { Effect, Option, Schema } from "effect";
 import { HttpServerRequest } from "effect/http";
 
 import { NO_STORE_HEADERS, runRoute } from "#/lib/api-route-server";
-import { optionalEnv, WorkOSClient } from "#/lib/workos-client";
+import { WorkOSClient } from "#/lib/workos-client";
 import { WorkOSSession } from "#/lib/workos-session";
 
 const MobileAuthRequest = Schema.Union([
   Schema.Struct({
     action: Schema.Literal("start"),
-    redirectUri: Schema.String,
+    redirectUri: Schema.Literal(MOBILE_AUTH_REDIRECT_URI),
     screenHint: Schema.optional(Schema.Literals(["sign-in", "sign-up"])),
     provider: Schema.optional(Schema.Literals(["authkit", "google"])),
   }),
@@ -22,13 +23,6 @@ const MobileAuthRequest = Schema.Union([
   Schema.Struct({ action: Schema.Literal("refresh"), refreshToken: Schema.NonEmptyString }),
   Schema.Struct({ action: Schema.Literal("logout") }),
 ]);
-
-const isAllowedRedirectUri = Effect.fnUntraced(function* (value: string) {
-  if (!URL.canParse(value)) return false;
-  const url = new URL(value);
-  const development = Option.contains(yield* optionalEnv("NODE_ENV"), "development");
-  return url.protocol === "autopr:" || (development && (url.hostname === "localhost" || url.hostname === "127.0.0.1"));
-});
 
 function sessionResponse(session: Awaited<ReturnType<WorkOS["userManagement"]["authenticateWithCode"]>>) {
   return {
@@ -45,18 +39,16 @@ function sessionResponse(session: Awaited<ReturnType<WorkOS["userManagement"]["a
   };
 }
 
-const invalidRequest = () => Response.json({ error: "Invalid mobile authentication request." }, { status: 400 });
-const noStore = (body: unknown) => Response.json(body, { headers: NO_STORE_HEADERS });
+const noStore = (body: unknown, status = 200) => Response.json(body, { status, headers: NO_STORE_HEADERS });
 
 const mobileAuth = Effect.gen(function* () {
   const body = yield* Effect.option(HttpServerRequest.schemaBodyJson(MobileAuthRequest));
-  if (Option.isNone(body)) return invalidRequest();
+  if (Option.isNone(body)) return noStore({ error: "Invalid mobile authentication request." }, 400);
   const input = body.value;
-  if (input.action === "start" && !(yield* isAllowedRedirectUri(input.redirectUri))) return invalidRequest();
 
   const workos = yield* WorkOSClient;
   const configured = yield* Effect.result(Effect.all([workos.apiKey, workos.clientId]));
-  if (configured._tag === "Failure") return Response.json({ error: configured.failure.message }, { status: 500 });
+  if (configured._tag === "Failure") return noStore({ error: "Authentication is unavailable." }, 500);
   const [, clientId] = configured.success;
 
   const respond = Effect.gen(function* () {
@@ -89,7 +81,7 @@ const mobileAuth = Effect.gen(function* () {
     }
   });
   return yield* respond.pipe(
-    Effect.catch((error) => Effect.succeed(Response.json({ error: error.message || "Authentication failed." }, { status: 401 }))),
+    Effect.catch(() => Effect.succeed(noStore({ error: "Authentication failed." }, 401))),
   );
 });
 

@@ -1,4 +1,4 @@
-import { jwtVerify, SignJWT } from "jose";
+import { generateKeyPair, jwtVerify, SignJWT } from "jose";
 import { describe, expect, it } from "vite-plus/test";
 
 import {
@@ -8,15 +8,14 @@ import {
 } from "./workos-access-token";
 
 const clientId = "client_test";
-const signingKey = new TextEncoder().encode("test-signing-key-with-enough-entropy");
+const { privateKey, publicKey } = await generateKeyPair("RS256");
 
-async function accessToken(issuer: string) {
-  return await new SignJWT({ client_id: clientId })
-    .setProtectedHeader({ alg: "HS256" })
+async function accessToken(issuer: string, claims: Record<string, unknown> = {}) {
+  return await new SignJWT({ client_id: clientId, sid: "session_test", exp: Math.floor(Date.now() / 1000) + 300, ...claims })
+    .setProtectedHeader({ alg: "RS256" })
     .setIssuer(issuer)
     .setSubject("user_test")
-    .setExpirationTime("5m")
-    .sign(signingKey);
+    .sign(privateKey);
 }
 
 describe("WorkOS access token issuer verification", () => {
@@ -28,7 +27,7 @@ describe("WorkOS access token issuer verification", () => {
     await expect(
       jwtVerify(
         await accessToken(issuer),
-        signingKey,
+        publicKey,
         getWorkOSAccessTokenVerificationOptions(clientId),
       ),
     ).resolves.toMatchObject({
@@ -40,11 +39,17 @@ describe("WorkOS access token issuer verification", () => {
     });
   });
 
+  it.each(["exp", "sid", "client_id"])("requires the %s claim", async (claim) => {
+    const token = await accessToken("https://api.workos.com/", { [claim]: undefined });
+    await expect(jwtVerify(token, publicKey, getWorkOSAccessTokenVerificationOptions(clientId)))
+      .rejects.toMatchObject({ code: "ERR_JWT_CLAIM_VALIDATION_FAILED", claim });
+  });
+
   it("rejects an unrelated issuer", async () => {
     await expect(
       jwtVerify(
         await accessToken("https://example.com"),
-        signingKey,
+        publicKey,
         getWorkOSAccessTokenVerificationOptions(clientId),
       ),
     ).rejects.toThrow();
