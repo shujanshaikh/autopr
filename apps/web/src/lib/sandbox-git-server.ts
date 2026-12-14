@@ -239,7 +239,7 @@ export const prepareCommit = Effect.fn("prepareCommit")(function* (repo: Sandbox
   yield* stageChanges(repo);
   const branch = yield* namedBranch(repo);
   const stat = (yield* repo.git("diff --cached --stat")).output.trim();
-  const patch = (yield* repo.git("diff --cached --no-ext-diff --unified=80")).output.trim();
+  const patch = (yield* repo.git("diff --cached --no-ext-diff --unified=3")).output.trim();
   return { branch, status, diff: [stat, patch].filter(Boolean).join("\n") };
 });
 
@@ -391,7 +391,7 @@ export const readPullRequestContext = Effect.fn("readPullRequestContext")(functi
     repo.git(`rev-list --count ${range}`),
     repo.git(`log --format='%h %s' ${range}`),
     repo.git(`diff --stat ${mergeRange}`),
-    repo.git(`diff --no-ext-diff --unified=40 ${mergeRange}`),
+    repo.git(`diff --no-ext-diff --unified=3 ${mergeRange}`),
     repo.run([
       "for path in .github/pull_request_template.md .github/PULL_REQUEST_TEMPLATE.md pull_request_template.md PULL_REQUEST_TEMPLATE.md docs/pull_request_template.md; do",
       "  if [ -f \"$path\" ]; then head -c 40000 \"$path\"; break; fi",
