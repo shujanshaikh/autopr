@@ -741,7 +741,7 @@ function ToolOutputBody({
   }
   if (isContentDetailsOutput(output)) {
     const deferred = deferredToolContent(output);
-    if (deferred && !isToolDiffPayload(output.details.diff)) {
+    if (deferred) {
       return <DeferredContentDetailsBody slug={slug} details={output.details} deferred={deferred} />;
     }
     return (

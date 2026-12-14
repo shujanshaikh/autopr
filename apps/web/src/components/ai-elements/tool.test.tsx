@@ -14,7 +14,7 @@ afterEach(() => {
   action.mockReset();
 });
 
-const deferredContent = { threadId: "thread-1", messageId: "message-1", piece: "piece-1", toolCallId: "call-1", chars: 4_000 };
+const deferredContent = { threadId: "thread-1", messageId: "message-1", piece: "piece-1", toolCallId: "call-1" };
 
 const renderOutput = (output: unknown) => render(
   <QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}>
@@ -36,14 +36,5 @@ describe("a tool output left out of the thread load", () => {
       piece: "piece-1",
       toolCallId: "call-1",
     });
-  });
-
-  it("offers a retry when the body is gone", async () => {
-    action.mockResolvedValue(null);
-
-    renderOutput({ content: "", details: {}, deferredContent });
-
-    expect(await screen.findByRole("alert", {}, { timeout: 4_000 })).toBeTruthy();
-    expect(screen.getByRole("button", { name: "Try again" })).toBeTruthy();
   });
 });

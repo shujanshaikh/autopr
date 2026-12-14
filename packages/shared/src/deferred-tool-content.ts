@@ -19,14 +19,13 @@ export const MACHINE_TEXT_TOOLS: ReadonlySet<string> = new Set<AgentToolName>([
 const METADATA_LINE =
   /^(?:sha=\S+ lines=\d+ nextOffset=\S+|name=\S+ cursor=\d+ use=process_logs|cursor=\d+ more=(?:true|false))$/;
 
-export const MIN_DEFERRED_TOOL_CHARS = 2_000;
+const MIN_DEFERRED_TOOL_CHARS = 2_000;
 
 export type DeferredToolContent = {
   threadId: string;
   messageId: string;
   piece: string;
   toolCallId: string;
-  chars: number;
 };
 
 export function splitMachineToolText(output: unknown): { ok: boolean; header: string; body: string } | null {
@@ -48,11 +47,8 @@ export function splitMachineToolText(output: unknown): { ok: boolean; header: st
 }
 
 export function deferredToolContent(output: unknown): DeferredToolContent | undefined {
-  if (!Predicate.isObject(output) || !Predicate.isObject(output.deferredContent)) return undefined;
-  const { threadId, messageId, piece, toolCallId, chars } = output.deferredContent;
-  return Predicate.isString(threadId) && Predicate.isString(messageId) && Predicate.isString(piece)
-    && Predicate.isString(toolCallId) && Predicate.isNumber(chars)
-    ? { threadId, messageId, piece, toolCallId, chars }
+  return Predicate.isObject(output) && Predicate.isObject(output.deferredContent)
+    ? output.deferredContent as DeferredToolContent
     : undefined;
 }
 
@@ -60,12 +56,11 @@ export function deferMachineToolContent(
   part: Part,
   source: Pick<DeferredToolContent, "threadId" | "messageId" | "piece">,
 ): Part {
-  if (!isToolUIPart(part) || part.state !== "output-available" || part.preliminary) return part;
+  if (!isToolUIPart(part) || part.state !== "output-available") return part;
   if (!MACHINE_TEXT_TOOLS.has(getToolName(part))) return part;
   const split = splitMachineToolText(part.output);
   if (!split?.ok || split.body.length < MIN_DEFERRED_TOOL_CHARS) return part;
-  const deferredContent: DeferredToolContent = { ...source, toolCallId: part.toolCallId, chars: split.body.length };
-  return { ...part, output: { text: `${split.header}\n`, deferredContent } };
+  return { ...part, output: { text: `${split.header}\n`, deferredContent: { ...source, toolCallId: part.toolCallId } } };
 }
 
 export function machineToolContent(parts: readonly Part[], toolCallId: string): string | undefined {

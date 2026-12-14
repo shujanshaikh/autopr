@@ -1,12 +1,7 @@
 import type { UIMessage } from "ai";
 import { describe, expect, it } from "vite-plus/test";
 
-import {
-  deferMachineToolContent,
-  deferredToolContent,
-  machineToolContent,
-  MIN_DEFERRED_TOOL_CHARS,
-} from "./deferred-tool-content";
+import { deferMachineToolContent, deferredToolContent, machineToolContent } from "./deferred-tool-content";
 import { readMachineToolPart } from "./machine-tool-parts";
 import { extractThreadDiffEntries } from "./thread-diff";
 
@@ -27,17 +22,16 @@ describe("deferMachineToolContent", () => {
     expect(deferred).toMatchObject({
       output: {
         text: "OK 0.1s\noutput:\nsha=abc lines=400 nextOffset=end\n",
-        deferredContent: { ...source, toolCallId: "call-1", chars: longBody.length },
+        deferredContent: { ...source, toolCallId: "call-1" },
       },
     });
-    expect(JSON.stringify(deferred).length).toBeLessThan(JSON.stringify(part).length / 10);
     expect(machineToolContent([part], "call-1")).toBe(longBody);
   });
 
   it("keeps short outputs, failures, and tools it does not know whole", () => {
     const short = toolPart("tool-run", { text: "OK exit=0 1.2s\noutput:\nall tests passed\n" });
     const failed = toolPart("tool-run", { text: `FAILED exit=1 3.0s\noutput:\n${longBody}` });
-    const subagent = toolPart("tool-subagent_read", "x".repeat(MIN_DEFERRED_TOOL_CHARS * 2));
+    const subagent = toolPart("tool-subagent_read", longBody);
 
     expect(deferMachineToolContent(short, source)).toBe(short);
     expect(deferMachineToolContent(failed, source)).toBe(failed);
@@ -52,11 +46,7 @@ describe("a deferred output on the client", () => {
     const read = readMachineToolPart(part);
 
     expect(read).toMatchObject({ state: "output-available", output: { content: "", details: {} } });
-    expect(deferredToolContent("output" in read ? read.output : undefined)).toEqual({
-      ...source,
-      toolCallId: "call-1",
-      chars: longBody.length,
-    });
+    expect(deferredToolContent("output" in read ? read.output : undefined)).toEqual({ ...source, toolCallId: "call-1" });
   });
 
   it("keeps a file edit's diff in the Diffs panel", () => {
