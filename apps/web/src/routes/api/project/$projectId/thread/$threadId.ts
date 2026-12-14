@@ -56,7 +56,7 @@ const ThreadAction = Schema.Union([
   }),
 ]);
 
-const readThreadQuery = searchParams("gitStatus", "gitDiff", "branchDiff", "scope", "refresh");
+const readThreadQuery = searchParams("gitStatus", "gitDiff", "branchDiff", "scope", "since", "refresh");
 type ThreadQuery = Effect.Success<typeof readThreadQuery>;
 
 function storedPullRequest(thread: Doc<"threads">): GithubPullRequestSummary | undefined {
@@ -121,6 +121,7 @@ const readThreadGit = Effect.fn("readThreadGit")(function* (params: ThreadParams
         baseBranch: resolveThreadBaseBranch(thread, project) ?? "",
         threadId: params.threadId,
         scope: diffScope,
+        since: query.since,
       });
       return Response.json(diff, { headers: NO_STORE_HEADERS });
     }

@@ -1,7 +1,7 @@
 import { threadApi } from "@autopr/shared/web-api";
 import { fetchJson } from "#/lib/fetch-json";
 import { encodeThreadDiffScope, type ThreadDiffScope } from "@autopr/shared/thread-diff";
-import type { ThreadDiff, ThreadGitFileDiff } from "#/lib/thread-git-status-server";
+import type { ThreadDiff, ThreadDiffRead, ThreadGitFileDiff } from "#/lib/thread-git-status-server";
 
 export async function fetchThreadGitFileDiff(options: {
   projectId: string;
@@ -17,13 +17,20 @@ export async function fetchThreadGitFileDiff(options: {
   return body.diff;
 }
 
-export async function fetchThreadDiff(options: { projectId: string; threadId: string; scope: ThreadDiffScope }) {
+export async function fetchThreadDiff(options: {
+  projectId: string;
+  threadId: string;
+  scope: ThreadDiffScope;
+  since?: string;
+}): Promise<ThreadDiffRead> {
   const errorMessage = "Could not load the diff.";
   const scope = encodeURIComponent(encodeThreadDiffScope(options.scope));
-  const body = await fetchJson<Partial<ThreadDiff>>(
-    threadApi(options.projectId, options.threadId, `?branchDiff=1&scope=${scope}`),
+  const since = options.since ? `&since=${encodeURIComponent(options.since)}` : "";
+  const body = await fetchJson<Partial<ThreadDiff> & { hash: string; unchanged?: boolean }>(
+    threadApi(options.projectId, options.threadId, `?branchDiff=1&scope=${scope}${since}`),
     { errorMessage },
   );
+  if (body.unchanged) return { hash: body.hash, unchanged: true };
   if (!body.files) throw new Error(errorMessage);
-  return { files: body.files, commits: body.commits ?? [], turns: body.turns ?? [] } satisfies ThreadDiff;
+  return { hash: body.hash, files: body.files, commits: body.commits ?? [], turns: body.turns ?? [] };
 }

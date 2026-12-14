@@ -13,7 +13,7 @@ import type { SandboxRepo } from "./sandbox-git-server";
 import { turnSnapshotCommand } from "@autopr/agent";
 import type { ThreadDiffScope } from "@autopr/shared/thread-diff";
 
-import { readThreadDiff } from "./thread-git-status-server";
+import { readThreadDiff, type ThreadDiffRead } from "./thread-git-status-server";
 
 function localRepo(path: string): SandboxRepo {
   const run = (command: string) => Effect.sync(() => {
@@ -41,11 +41,17 @@ const tempRepo = Effect.acquireRelease(
   (path) => Effect.sync(() => rmSync(path, { recursive: true, force: true })),
 );
 
+const changed = (read: ThreadDiffRead) =>
+  read.unchanged ? Effect.die(new Error("Expected the full diff.")) : Effect.succeed(read);
+
 const readDiff = (path: string, scope: ThreadDiffScope = { kind: "branch" }) =>
-  readThreadDiff(localRepo(path), { baseBranch: "main", threadId: "thread-1", scope });
+  readThreadDiff(localRepo(path), { baseBranch: "main", threadId: "thread-1", scope }).pipe(Effect.flatMap(changed));
 
 const readThreadBranchDiff = (repo: SandboxRepo, baseBranch: string) =>
-  Effect.map(readThreadDiff(repo, { baseBranch, threadId: "thread-1", scope: { kind: "branch" } }), (diff) => diff.files);
+  readThreadDiff(repo, { baseBranch, threadId: "thread-1", scope: { kind: "branch" } }).pipe(
+    Effect.flatMap(changed),
+    Effect.map((diff) => diff.files),
+  );
 
 const snapshotTurn = (path: string, label: string, startedAt: number) => {
   const result = spawnSync("bash", ["-c", turnSnapshotCommand({ threadId: "thread-1", label }, startedAt)], { cwd: path, encoding: "utf8" });
@@ -204,5 +210,24 @@ describe("readThreadDiff", () => {
     assert.deepStrictEqual(diff.files.map(({ file }) => file), ["a.txt", "odd\x1ename.txt"]);
     assert.include(diff.files[1]?.patch, "+odd");
     assert.isAtMost(diff.commits[0]?.subject.length ?? 0, 200);
+  }).pipe(Effect.scoped));
+
+  it.effect("sends only the hash when the diff matches the one the caller already has", () => Effect.gen(function* () {
+    const path = yield* tempRepo;
+    writeFileSync(join(path, "a.txt"), "a\n");
+    git(path, "add", ".");
+    git(path, "commit", "-qm", "base");
+    git(path, "checkout", "-qb", "feature");
+    writeFileSync(join(path, "a.txt"), "b\n");
+    const options = { baseBranch: "main", threadId: "thread-1", scope: { kind: "branch" } } as const;
+
+    const first = yield* readDiff(path);
+    const same = yield* readThreadDiff(localRepo(path), { ...options, since: first.hash });
+    assert.deepStrictEqual(same, { hash: first.hash, unchanged: true });
+
+    writeFileSync(join(path, "a.txt"), "c\n");
+    const edited = yield* readThreadDiff(localRepo(path), { ...options, since: first.hash }).pipe(Effect.flatMap(changed));
+    assert.notStrictEqual(edited.hash, first.hash);
+    assert.include(edited.files[0]?.patch, "+c");
   }).pipe(Effect.scoped));
 });
