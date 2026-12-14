@@ -1,7 +1,12 @@
+import { mkdtempSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+
 import { isStepCount, readUIMessageStream, streamText, toUIMessageStream, type UIMessage, type UIMessageChunk } from "ai";
 import { describe, expect, it } from "vite-plus/test";
 
-import { memorySession, scriptedModel } from "../test/model";
+import { hostSession } from "../test/host";
+import { scriptedModel } from "../test/model";
 import { earlierTurns, INTERRUPTED_TOOL_CALL, replayChunks, RESUME_NOTE, resumableParts, resumeMessages } from "./history";
 import { TurnRecorder } from "./record";
 import { machineTools } from "./tools";
@@ -12,7 +17,7 @@ const said = (id: string, role: "user" | "assistant", parts: Part[]): UIMessage 
 const text = (value: string): Part => ({ type: "text", text: value });
 
 async function turnChunks() {
-  const tools = machineTools(await memorySession());
+  const tools = machineTools(await hostSession(mkdtempSync(join(tmpdir(), "autopr-history-"))));
   const model = scriptedModel(
     { tool: "write_file", id: "call-1", input: { path: "a.txt", content: "one\n" } },
     { tool: "read_file", id: "call-2", input: { path: "a.txt" } },

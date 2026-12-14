@@ -56,8 +56,5 @@ export const runSandboxCommand = Effect.fnUntraced(function* (
   } satisfies SandboxCommandResult;
 });
 
-export const writeSandboxFile = Effect.fnUntraced(function* (session: SandboxSession, path: string, bytes: Uint8Array) {
-  const directory = path.slice(0, path.lastIndexOf("/")) || "/";
-  yield* sdkCall(session.sandbox.id, () => session.sdk.run(`mkdir -p -- ${shellQuote(directory)}`, { cwd: "/", timeoutMs: 30_000 }));
-  yield* sdkCall(session.sandbox.id, () => session.sdk.files.write(path, bytes));
-});
+export const writeSandboxFile = (session: SandboxSession, path: string, bytes: Uint8Array) =>
+  sdkCall(session.sandbox.id, () => session.sdk.files.write(path, bytes));
