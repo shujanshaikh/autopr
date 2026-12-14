@@ -2,7 +2,7 @@ import { createTwoFilesPatch } from "diff";
 import type { DynamicToolUIPart, ToolUIPart, UIMessage } from "ai";
 import { Predicate } from "effect";
 
-import type { AgentToolName } from "./agent-contract";
+import { deferredToolContent, MACHINE_TEXT_TOOLS, splitMachineToolText } from "./deferred-tool-content";
 import { createdFileContent, patchHunks } from "./patch";
 import { toolKind, type ToolDiffPayload } from "./tool-parts";
 import { getToolName, isToolUIPart } from "./ui-message-parts";
@@ -10,20 +10,7 @@ import { getToolName, isToolUIPart } from "./ui-message-parts";
 type Part = UIMessage["parts"][number];
 type ToolPart = ToolUIPart | DynamicToolUIPart;
 
-const TEXT_TOOLS: ReadonlySet<string> = new Set<AgentToolName>([
-  "run",
-  "read_file",
-  "write_file",
-  "edit_file",
-  "start_process",
-  "process_logs",
-  "stop_process",
-]);
-
 const MAX_DIFF_SOURCE_CHARS = 2 * 1024 * 1024;
-
-const METADATA_LINE =
-  /^(?:sha=\S+ lines=\d+ nextOffset=\S+|name=\S+ cursor=\d+ use=process_logs|cursor=\d+ more=(?:true|false))$/;
 
 type ToolResult = { ok: boolean; body: string };
 
@@ -37,17 +24,8 @@ export type FileToolInput = {
 };
 
 export function parseMachineToolText(output: unknown): ToolResult | null {
-  const text = Predicate.isString(output) ? output : Predicate.isObject(output) ? output.text : undefined;
-  if (typeof text !== "string") return null;
-
-  const lines = text.split("\n");
-  const status = /^(OK|FAILED)\b/.exec(lines[0] ?? "")?.[1];
-  if (!status || lines[1] !== "output:") return null;
-
-  let bodyStart = 2;
-  while (bodyStart < lines.length && METADATA_LINE.test(lines[bodyStart] ?? "")) bodyStart += 1;
-
-  return { ok: status === "OK", body: lines.slice(bodyStart).join("\n").replace(/\n+$/, "") };
+  const split = splitMachineToolText(output);
+  return split && { ok: split.ok, body: split.body };
 }
 
 function toolDiffPayload(change: FileChange): ToolDiffPayload {
@@ -137,8 +115,13 @@ function readResult(part: Extract<ToolPart, { state: "output-available" }>, slug
   if (preliminary) return { ...call, state: "input-available" } as ToolPart;
   const result = toolResult(slug, output);
   if (!result) return part;
+  const deferredContent = deferredToolContent(output);
   return (result.ok
-    ? { ...call, state: "output-available", output: { content: result.body, details: shownDetails(slug, part.input) } }
+    ? {
+      ...call,
+      state: "output-available",
+      output: { content: result.body, details: shownDetails(slug, part.input), ...(deferredContent ? { deferredContent } : {}) },
+    }
     : { ...call, state: "output-error", errorText: result.body || "Tool failed." }) as ToolPart;
 }
 
@@ -147,7 +130,7 @@ const readParts = new WeakMap<object, Part>();
 export function readMachineToolPart(part: Part): Part {
   if (!isToolUIPart(part) || part.state !== "output-available") return part;
   const slug = getToolName(part);
-  if (!TEXT_TOOLS.has(slug) && slug !== "apply_patch") return part;
+  if (!MACHINE_TEXT_TOOLS.has(slug) && slug !== "apply_patch") return part;
   const known = readParts.get(part);
   if (known) return known;
   const read = readResult(part, slug);

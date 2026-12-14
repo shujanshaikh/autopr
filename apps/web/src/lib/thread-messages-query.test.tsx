@@ -93,8 +93,8 @@ describe("useThreadMessages", () => {
       { type: "text", text: "tail 2" },
     ]));
     expect(mocks.hydrate.mock.calls.map((call) => (call as unknown[])[0])).toEqual([
-      { threadId: "t9", pieces: [{ messageId: "a9", piece: "p1" }] },
-      { threadId: "t9", pieces: [{ messageId: "a9", piece: "p2" }] },
+      { threadId: "t9", pieces: [{ messageId: "a9", piece: "p1" }], deferToolContent: true },
+      { threadId: "t9", pieces: [{ messageId: "a9", piece: "p2" }], deferToolContent: true },
     ]);
   });
 

@@ -4,11 +4,15 @@ import {
   CollapsibleTrigger,
 } from "@autopr/ui/components/collapsible";
 import { cn } from "@autopr/ui/lib/utils";
+import { useQuery } from "@tanstack/react-query";
+import { useConvex } from "convex/react";
 import { ChevronRight } from "lucide-react";
 import type { ComponentProps, ReactNode } from "react";
 import { Fragment, isValidElement, useState } from "react";
 import type { BundledLanguage } from "shiki";
 
+import { api } from "@autopr/backend/convex/_generated/api";
+import { deferredToolContent, type DeferredToolContent } from "@autopr/shared/deferred-tool-content";
 import { fileToolInput, type FileToolInput } from "@autopr/shared/machine-tool-parts";
 import {
   commandFromInput,
@@ -174,6 +178,46 @@ function ContentDetailsBody({
         <CodeBlock code={content} language={PLAIN_TEXT_LANG} />
       </div>
     </div>
+  );
+}
+
+function DeferredContentDetailsBody({
+  slug,
+  details,
+  deferred,
+}: {
+  slug: string;
+  details: Record<string, unknown>;
+  deferred: DeferredToolContent;
+}) {
+  const convex = useConvex();
+  const { threadId, messageId, piece, toolCallId } = deferred;
+  const query = useQuery({
+    queryKey: ["tool-content", threadId, messageId, piece, toolCallId],
+    queryFn: async () => {
+      const content = await convex.action(api.messages.loadToolContent, { threadId, messageId, piece, toolCallId });
+      if (content === null) throw new Error("This output is no longer available.");
+      return content;
+    },
+    staleTime: Infinity,
+    retry: 1,
+  });
+
+  if (query.data !== undefined) return <ContentDetailsBody slug={slug} content={query.data} details={details} />;
+  if (query.error) {
+    return (
+      <div role="alert" className="font-sans text-[12px] leading-relaxed text-muted-foreground">
+        Could not load this output.{" "}
+        <button type="button" onClick={() => void query.refetch()} className="text-foreground underline underline-offset-4">
+          Try again
+        </button>
+      </div>
+    );
+  }
+  return (
+    <Shimmer as="div" className="font-sans text-[12px] leading-relaxed" duration={2} spread={2}>
+      Loading output
+    </Shimmer>
   );
 }
 
@@ -696,6 +740,10 @@ function ToolOutputBody({
     return <div className="font-sans text-[12px] leading-relaxed text-muted-foreground/60">No output</div>;
   }
   if (isContentDetailsOutput(output)) {
+    const deferred = deferredToolContent(output);
+    if (deferred) {
+      return <DeferredContentDetailsBody slug={slug} details={output.details} deferred={deferred} />;
+    }
     return (
       <ContentDetailsBody
         slug={slug}
