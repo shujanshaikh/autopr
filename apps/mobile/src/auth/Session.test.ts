@@ -259,7 +259,10 @@ describe("Session refresh", () => {
 });
 
 describe("Session sign-in and sign-out", () => {
-  it.effect("rejects a redirect whose state does not match and forgets the verifier", () => {
+  it.effect.each([
+    "autopr://auth/callback?code=code-1&state=forged",
+    "autopr://other/callback?code=code-1&state=state-1",
+  ])("rejects an unexpected callback and forgets the verifier for %s", (url) => {
     const keychain = new TestKeychain();
     return Effect.gen(function* () {
       const refresh = yield* Deferred.make<Response>();
@@ -275,7 +278,7 @@ describe("Session sign-in and sign-out", () => {
       }).pipe(Effect.provide(layerTestSession({
         keychain,
         handler: authRoutes(refresh),
-        browser: layerBrowser(Option.some("autopr://auth/callback?code=code-1&state=forged")),
+        browser: layerBrowser(Option.some(url)),
       })));
     });
   });

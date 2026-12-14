@@ -1,4 +1,4 @@
-import { describe, expect, it } from "vite-plus/test";
+import { afterAll, beforeAll, describe, expect, it, vi } from "vite-plus/test";
 
 import { claimReview, observe, recordReview, setEnabled, settleWake, threadsForPullRequest } from "./autopilot";
 import { fakeDb, handlerOf } from "./lib/fakeDb.test-helper";
@@ -27,17 +27,20 @@ const turn = handlerOf(createTurn);
 const beginGit = handlerOf(beginGitOperation);
 const finishedByUser = handlerOf(markRunFinished);
 
+beforeAll(() => vi.stubEnv("WORKOS_CLIENT_ID", "client_test"));
+afterAll(() => vi.unstubAllEnvs());
+
 function context() {
   const { db, rows } = fakeDb({
     projects: [{ projectId: "project-1", authorId: "owner", repoFullName: "Acme/App", repoOwner: "Acme", repoName: "App" }],
     threads: [{ threadId: "thread-1", projectId: "project-1", authorId: "owner" }],
     messages: [{ messageId: "assistant-1", threadId: "thread-1", projectId: "project-1", authorId: "owner", role: "assistant", agentPersistenceTokenHash: "hash" }],
   });
-  const as = (identity: { subject: string; issuer?: string } | null) => ({ db, auth: { getUserIdentity: async () => identity } });
+  const as = (identity: { subject: string; issuer?: string; client_id?: string } | null) => ({ db, auth: { getUserIdentity: async () => identity } });
   return {
-    owner: as({ subject: "owner", issuer: "https://api.workos.com/" }),
+    owner: as({ subject: "owner", issuer: "https://api.workos.com/", client_id: "client_test" }),
     server: as({ subject: AUTOPR_SERVER_SUBJECT, issuer: AUTOPR_SERVER_ISSUER }),
-    stranger: as({ subject: AUTOPR_SERVER_SUBJECT, issuer: "https://api.workos.com/" }),
+    stranger: as({ subject: AUTOPR_SERVER_SUBJECT, issuer: "https://api.workos.com/", client_id: "client_test" }),
     thread: () => rows("threads")[0]!,
   };
 }

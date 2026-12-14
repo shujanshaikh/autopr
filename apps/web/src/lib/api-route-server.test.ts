@@ -14,6 +14,7 @@ vi.mock("convex/nextjs", async (importOriginal) => ({
 
 import { Effect } from "effect";
 
+import { Route as MobileAuthRoute } from "#/routes/api/mobile/auth";
 import { Route as HarnessStatusRoute } from "#/routes/api/harness/status";
 import { Route as ThreadRoute } from "#/routes/api/project/$projectId/thread/$threadId";
 import { loadThread, runRoute } from "./api-route-server";
@@ -50,5 +51,42 @@ describe("signed-out requests", () => {
       request: request({ action: "generate_title", message: "Fix the login flow" }),
       params,
     } as never)).toMatchObject({ status: 401 });
+  });
+});
+
+describe("API request boundaries", () => {
+  const url = "https://autopr.test/api/harness/keys";
+
+  it("checks the origin before running a cookie-authenticated write", async () => {
+    const write = vi.fn(() => Response.json({}));
+    const send = (headers: Record<string, string>) => runRoute(
+      new Request(url, { method: "PUT", headers: { ...headers, cookie: "session=test" } }),
+      Effect.sync(write),
+    );
+    expect((await send({ origin: "https://other.autopr.test" })).status).toBe(403);
+    expect((await send({})).status).toBe(403);
+    expect(write).not.toHaveBeenCalled();
+    expect((await send({ origin: "https://autopr.test" })).status).toBe(200);
+    expect((await send({ "sec-fetch-site": "same-origin" })).status).toBe(200);
+    expect(write).toHaveBeenCalledTimes(2);
+  });
+
+  it("returns the public fallback for unexpected provider errors", async () => {
+    const response = await runRoute(new Request(url), Effect.fail(new Error("private provider detail")), {
+      status: 502, code: "PROVIDER_FAILED", message: "Provider unavailable.",
+    });
+    expect(response.status).toBe(502);
+    expect(response.headers.get("cache-control")).toContain("no-store");
+    expect(await response.json()).toEqual({ code: "PROVIDER_FAILED", error: "Provider unavailable." });
+  });
+
+  it("rejects an unregistered mobile callback before contacting WorkOS", async () => {
+    const handlers = MobileAuthRoute.options.server?.handlers;
+    if (!handlers || typeof handlers === "function") throw new Error("Expected POST handlers.");
+    const request = new Request("https://autopr.test/api/mobile/auth", {
+      method: "POST",
+      body: JSON.stringify({ action: "start", redirectUri: "autopr://other/callback" }),
+    });
+    expect(await handlers.POST?.({ request } as never)).toMatchObject({ status: 400 });
   });
 });

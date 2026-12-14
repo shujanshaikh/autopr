@@ -1,3 +1,4 @@
+import { MOBILE_AUTH_REDIRECT_URI } from "@autopr/shared/web-api";
 import { Clock, Context, Deferred, Duration, Effect, Layer, Option, Redacted, Ref, Schema, Semaphore, Stream, SubscriptionRef } from "effect";
 import { HttpClientRequest } from "effect/http";
 
@@ -7,7 +8,6 @@ import { SecureStorage } from "./SecureStorage";
 
 export const SESSION_KEY = "autopr.mobile.session.v1";
 const VERIFIER_KEY = "autopr.mobile.pkce-verifier.v1";
-const REDIRECT_URI = "autopr://auth/callback";
 const AUTH_PATH = "/api/mobile/auth";
 const REFRESH_BUFFER = Duration.seconds(90);
 const REVOKE_TIMEOUT = Duration.seconds(5);
@@ -42,8 +42,8 @@ const encodeStoredSession = Schema.encodeEffect(StoredSession);
 
 const AuthorizationFlow = Schema.Struct({
   url: Schema.String,
-  state: Schema.String,
-  codeVerifier: Schema.String,
+  state: Schema.NonEmptyString,
+  codeVerifier: Schema.NonEmptyString,
 });
 
 const AuthCallback = Schema.Struct({ code: Schema.NonEmptyString, state: Schema.String });
@@ -187,7 +187,7 @@ export class Session extends Context.Service<Session, {
         storage.set(VERIFIER_KEY, flow.codeVerifier),
         () => Effect.ignore(storage.remove(VERIFIER_KEY)),
       );
-      const redirect = yield* browser.openAuthSession(flow.url, REDIRECT_URI);
+      const redirect = yield* browser.openAuthSession(flow.url, MOBILE_AUTH_REDIRECT_URI);
       if (Option.isNone(redirect)) return Option.none();
       const verifier = yield* storage.get(VERIFIER_KEY);
       return Option.some({ url: redirect.value, verifier });
@@ -196,13 +196,14 @@ export class Session extends Context.Service<Session, {
     const signInAt = Effect.fnUntraced(function* (at: number) {
       const flow = yield* authRequest(AuthorizationFlow, {
         action: "start",
-        redirectUri: REDIRECT_URI,
+        redirectUri: MOBILE_AUTH_REDIRECT_URI,
         screenHint: "sign-in",
         provider: "authkit",
       });
       const redirect = yield* browserRedirect(flow);
       if (Option.isNone(redirect)) return;
 
+      if (!redirect.value.url.startsWith(`${MOBILE_AUTH_REDIRECT_URI}?`)) return yield* new SignInVerificationError();
       const params = yield* Effect.try({
         try: () => Object.fromEntries(new URL(redirect.value.url).searchParams),
         catch: () => new SignInVerificationError(),

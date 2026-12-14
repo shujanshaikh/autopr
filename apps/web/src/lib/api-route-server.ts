@@ -9,8 +9,8 @@ import { HttpServerRequest } from "effect/http";
 
 import { withSessionBoat } from "#/lib/boat-credentials";
 import { ConvexServer } from "#/lib/convex-server";
+import { redactGitDiagnostic } from "#/lib/git-diagnostics";
 import { GithubConnectionError } from "#/lib/github-api";
-import { safeErrorMessage } from "#/lib/github-oauth-server";
 import { type ServerServices, ServerRuntime } from "#/lib/server-runtime";
 import { Unauthorized } from "#/lib/workos-session";
 
@@ -28,14 +28,13 @@ function classifiedApiError(error: unknown): ApiError | undefined {
   if (error instanceof ApiError) return error;
   if (error instanceof Unauthorized) return new ApiError({ status: 401, code: "UNAUTHORIZED", message: error.message });
   if (error instanceof GithubConnectionError) {
-    return new ApiError({ status: 401, code: "GITHUB_NOT_CONNECTED", message: error.message });
+    return new ApiError({ status: 401, code: "GITHUB_NOT_CONNECTED", message: redactGitDiagnostic(error.message) });
   }
   return undefined;
 }
 
 export function toApiError(error: unknown, fallback: ApiFallback) {
-  return classifiedApiError(error)
-    ?? new ApiError({ ...fallback, message: safeErrorMessage(error, fallback.message) });
+  return classifiedApiError(error) ?? new ApiError(fallback);
 }
 
 export const orApiError = (fallback: ApiFallback) =>
@@ -43,7 +42,7 @@ export const orApiError = (fallback: ApiFallback) =>
     Effect.mapError(self, (error) => toApiError(error, fallback));
 
 export function flatErrorResponse(error: ApiError) {
-  return Response.json({ code: error.code, error: error.message }, { status: error.status });
+  return Response.json({ code: error.code, error: error.message }, { status: error.status, headers: NO_STORE_HEADERS });
 }
 
 export const decodeBody = <A, RD>(schema: Schema.ConstraintDecoder<A, RD>, invalid: ApiError) =>
@@ -61,18 +60,25 @@ export type RouteServices = ServerServices | HttpServerRequest.HttpServerRequest
 export function runRoute<E>(
   request: Request,
   program: Effect.Effect<Response, E, RouteServices>,
-  fallback?: ApiFallback,
+  fallback: ApiFallback = { status: 500, code: "INTERNAL_ERROR", message: "Could not complete the request." },
 ): Promise<Response> {
-  const respond = (failure: unknown) => {
-    const apiError = fallback ? toApiError(failure, fallback) : classifiedApiError(failure);
-    return apiError ? Effect.succeed(flatErrorResponse(apiError)) : Effect.die(failure);
-  };
+  const url = new URL(request.url);
+  if (request.method !== "GET" && request.method !== "HEAD" && request.headers.has("cookie")) {
+    const origin = request.headers.get("origin");
+    const sameOrigin = origin === null ? request.headers.get("sec-fetch-site") === "same-origin" : origin === url.origin;
+    if (!sameOrigin) {
+      return Promise.resolve(flatErrorResponse(new ApiError({
+        status: 403, code: "UNTRUSTED_ORIGIN", message: "This request must come from the app.",
+      })));
+    }
+  }
+  const respond = (failure: unknown) => Effect.succeed(flatErrorResponse(toApiError(failure, fallback)));
   return ServerRuntime.runPromise(program.pipe(
     withSessionBoat,
     Effect.catchCause((cause) => Cause.hasInterruptsOnly(cause) ? Effect.failCause(cause) : respond(Cause.squash(cause))),
     Effect.provideService(HttpServerRequest.HttpServerRequest, HttpServerRequest.fromWeb(request)),
-    Effect.provideService(HttpServerRequest.ParsedSearchParams, HttpServerRequest.searchParamsFromURL(new URL(request.url))),
-    Effect.withSpan(`${request.method} ${new URL(request.url).pathname}`),
+    Effect.provideService(HttpServerRequest.ParsedSearchParams, HttpServerRequest.searchParamsFromURL(url)),
+    Effect.withSpan(`${request.method} ${url.pathname}`),
   ));
 }
 
