@@ -193,7 +193,7 @@ export const readThreadDiff = Effect.fn("readThreadDiff")(function* (repo: Sandb
     "(",
     ...body.map((line) => `  ${line}`),
     ") > \"$out\"",
-    "hash=$(git hash-object \"$out\")",
+    "hash=$(git hash-object --no-filters \"$out\")",
     "printf '%s\\n' \"$hash\"",
     `[ "$hash" = ${shellQuote(options.since ?? "")} ] || cat "$out"`,
   ].join("\n"));
