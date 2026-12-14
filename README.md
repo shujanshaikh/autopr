@@ -5,7 +5,7 @@ An open-source, bring-your-own-key cloud coding agent: web and mobile clients on
 ## Getting Started
 
 Use Node 24.21.0 from `.node-version` and pnpm 10.33.2 from `packageManager`.
-The project installs Vite+ 1.1.0 locally; a global `vp` installation is optional.
+The project installs Vite+ locally. A global `vp` installation is optional.
 First, install the dependencies:
 
 ```bash

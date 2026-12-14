@@ -1,7 +1,7 @@
 diff --git a/dist/commonjs/v3/realtimeStreams/streamsWriterV2.js b/dist/commonjs/v3/realtimeStreams/streamsWriterV2.js
 --- a/dist/commonjs/v3/realtimeStreams/streamsWriterV2.js
 +++ b/dist/commonjs/v3/realtimeStreams/streamsWriterV2.js
-@@ -117,7 +117,13 @@ class StreamsWriterV2 {
+@@ -121,7 +121,13 @@ class StreamsWriterV2 {
              }
              this.log("[S2MetadataStream] Getting S2 basin and stream");
              const basin = this.s2Client.basin(this.options.basin);
@@ -19,7 +19,7 @@ diff --git a/dist/commonjs/v3/realtimeStreams/streamsWriterV2.js b/dist/commonjs
 diff --git a/dist/esm/v3/realtimeStreams/streamsWriterV2.js b/dist/esm/v3/realtimeStreams/streamsWriterV2.js
 --- a/dist/esm/v3/realtimeStreams/streamsWriterV2.js
 +++ b/dist/esm/v3/realtimeStreams/streamsWriterV2.js
-@@ -113,7 +113,13 @@ export class StreamsWriterV2 {
+@@ -117,7 +117,13 @@ export class StreamsWriterV2 {
              }
              this.log("[S2MetadataStream] Getting S2 basin and stream");
              const basin = this.s2Client.basin(this.options.basin);
