@@ -120,7 +120,7 @@ export function prefetchThread(convex: ConvexReactClient, threadId: string) {
     .then(async ([earlier, latest]) => {
       const rows = [...earlier, ...latest];
       const pieces = missingAssistantPieces(rows, cachedParts);
-      if (pieces.length > 0) rememberParts(await convex.action(api.messages.hydrateAssistantParts, { threadId, pieces }));
+      if (pieces.length > 0) rememberParts(await convex.action(api.messages.hydrateAssistantParts, { threadId, pieces, deferToolContent: true }));
       const complete = withStoredParts(rows, cachedParts);
       if (complete) rememberMessages(threadId, complete);
     })
@@ -153,12 +153,12 @@ export function useWarmRecentThreads(threads: ReadonlyArray<{ threadId: string; 
 async function loadAssistantParts(
   threadId: string,
   pieces: AssistantPieceRequest[],
-  hydrate: (args: { threadId: string; pieces: AssistantPieceRequest[] }) => Promise<HydratedParts>,
+  hydrate: (args: { threadId: string; pieces: AssistantPieceRequest[]; deferToolContent: boolean }) => Promise<HydratedParts>,
 ) {
   await prefetches.get(threadId);
   const missing = pieces.filter((piece) => cachedParts[pieceCacheKey(piece)] === undefined);
   const missingSet = new Set(missing);
-  const hydrated = missing.length > 0 ? await hydrate({ threadId, pieces: missing }) : [];
+  const hydrated = missing.length > 0 ? await hydrate({ threadId, pieces: missing, deferToolContent: true }) : [];
   rememberParts(hydrated);
   const cached = pieces.flatMap((piece) => {
     const parts = cachedParts[pieceCacheKey(piece)];

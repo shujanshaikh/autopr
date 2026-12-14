@@ -3,6 +3,7 @@ import { MAX_SUBAGENT_REPORT_TURNS, subagentMessageOf } from "@autopr/shared/sub
 import { activeRun, isThreadBusy } from "@autopr/shared/thread-run";
 import { isThreadSettled } from "@autopr/shared/thread-settled";
 import { assistantPieces, type AssistantPieceRequest, type AssistantSaveResult } from "@autopr/shared/assistant-pieces";
+import { deferMachineToolContent, machineToolContent } from "@autopr/shared/deferred-tool-content";
 import { firstUserMessageForTitle } from "@autopr/shared/thread-title";
 import { v } from "convex/values";
 import { isToolUIPart, type UIMessage } from "ai";
@@ -440,6 +441,7 @@ export const hydrateAssistantParts = action({
   args: {
     threadId: v.string(),
     pieces: v.array(assistantPieceRequestValidator),
+    deferToolContent: v.optional(v.boolean()),
   },
   handler: (ctx, args): Promise<Array<AssistantPieceRequest & { parts: UIMessage["parts"]; unavailable?: boolean }>> =>
     runDefaultAction(ctx, Effect.gen(function* () {
@@ -463,8 +465,12 @@ export const hydrateAssistantParts = action({
           return { ...request, parts: assistantPartsUnavailable(), unavailable: true };
         }
 
+        const source = { threadId: args.threadId, messageId: request.messageId, piece: request.piece };
         const loaded = yield* readAssistantPiece(message, request.piece).pipe(
-          Effect.map((parts) => ({ parts, unavailable: false })),
+          Effect.map((parts) => ({
+            parts: args.deferToolContent ? parts.map((part) => deferMachineToolContent(part, source)) : parts,
+            unavailable: false,
+          })),
           Effect.catch((error) => Effect.logWarning("Failed to hydrate an assistant message piece").pipe(
             Effect.annotateLogs({ messageId: request.messageId, error: error.message }),
             Effect.as({ parts: assistantPartsUnavailable(), unavailable: true }),
@@ -476,6 +482,30 @@ export const hydrateAssistantParts = action({
           unavailable: loaded.unavailable,
         };
       }), { concurrency: "unbounded" });
+    })),
+});
+
+export const loadToolContent = action({
+  args: {
+    threadId: v.string(),
+    messageId: v.string(),
+    piece: v.string(),
+    toolCallId: v.string(),
+  },
+  handler: (ctx, args): Promise<string | null> =>
+    runDefaultAction(ctx, Effect.gen(function* () {
+      const identity = yield* currentIdentity;
+      if (!identity) return null;
+
+      const messages: MessageDoc[] | null = yield* runQuery(
+        internal.messages.listAssistantPieceMessagesForHydrationInternal,
+        { authorId: identity.subject, threadId: args.threadId, messageIds: [args.messageId] },
+      );
+      const message = messages?.[0];
+      if (!message || !assistantPieces(message).includes(args.piece)) return null;
+
+      const parts = yield* readAssistantPiece(message, args.piece);
+      return machineToolContent(parts, args.toolCallId) ?? null;
     })),
 });
 
