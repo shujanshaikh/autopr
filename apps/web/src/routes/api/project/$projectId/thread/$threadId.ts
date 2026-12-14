@@ -34,7 +34,7 @@ import { currentUserGithubToken, GithubApp, safeErrorMessage } from "#/lib/githu
 import { loadPullRequestChecksSummary } from "#/lib/pull-request-ci-server";
 import { openInspectedSandboxRepo, openSandboxRepo, renameBranch } from "#/lib/sandbox-git-server";
 import { ThreadGitMutationConflictError, threadGitLock } from "#/lib/thread-git-mutation-server";
-import { emptyThreadGitStatus, readThreadDiff, readThreadGitFileDiff, readThreadGitStatus } from "#/lib/thread-git-status-server";
+import { emptyThreadGitStatus, isThreadDiffHash, readThreadDiff, readThreadGitFileDiff, readThreadGitStatus } from "#/lib/thread-git-status-server";
 import { gitConflictResponse, pullThreadBranch, runThreadGitWorkflow } from "#/lib/thread-git-workflow-server";
 
 type ThreadParams = { projectId: string; threadId: string };
@@ -56,7 +56,7 @@ const ThreadAction = Schema.Union([
   }),
 ]);
 
-const readThreadQuery = searchParams("gitStatus", "gitDiff", "branchDiff", "scope", "refresh");
+const readThreadQuery = searchParams("gitStatus", "gitDiff", "branchDiff", "scope", "since", "refresh");
 type ThreadQuery = Effect.Success<typeof readThreadQuery>;
 
 function storedPullRequest(thread: Doc<"threads">): GithubPullRequestSummary | undefined {
@@ -78,6 +78,10 @@ const readThreadGit = Effect.fn("readThreadGit")(function* (params: ThreadParams
   const diffScope = parseThreadDiffScope(query.scope);
   if (!diffScope) {
     return yield* new ApiError({ status: 400, code: "INVALID_DIFF_SCOPE", message: "Invalid diff scope." });
+  }
+  const since = query.since || undefined;
+  if (since !== undefined && !isThreadDiffHash(since)) {
+    return yield* new ApiError({ status: 400, code: "INVALID_DIFF_HASH", message: "Invalid diff hash." });
   }
   const notStartedMessage = diffFile || branchDiff
     ? "Start this thread's machine before opening this diff."
@@ -121,6 +125,7 @@ const readThreadGit = Effect.fn("readThreadGit")(function* (params: ThreadParams
         baseBranch: resolveThreadBaseBranch(thread, project) ?? "",
         threadId: params.threadId,
         scope: diffScope,
+        since,
       });
       return Response.json(diff, { headers: NO_STORE_HEADERS });
     }
