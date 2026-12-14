@@ -79,10 +79,10 @@ export const readThreadGitFileDiff = Effect.fn("readThreadGitFileDiff")(function
     : shellQuote(changedFile.path);
   const result = isUntracked
     ? yield* repo.git(
-        `diff --no-index --no-ext-diff --unified=40 -- /dev/null ${shellQuote(changedFile.path)}`,
+        `diff --no-index --no-ext-diff --unified=3 -- /dev/null ${shellQuote(changedFile.path)}`,
         { allowFailure: true },
       )
-    : yield* repo.git(`diff --no-ext-diff --unified=40 HEAD -- ${pathspec}`);
+    : yield* repo.git(`diff --no-ext-diff --unified=3 HEAD -- ${pathspec}`);
   const patchOmitted = result.output.length > MAX_FILE_DIFF_LENGTH;
   const deleted = changedFile.indexStatus === "D" || changedFile.workingTreeStatus === "D";
   const added = isUntracked || changedFile.indexStatus === "A" || changedFile.workingTreeStatus === "A";
@@ -180,7 +180,7 @@ export const readThreadDiff = Effect.fn("readThreadDiff")(function* (repo: Sandb
     "fi",
     `${diff("--name-status -z")} | { head -c ${MAX_NAME_LIST_LENGTH}; cat >/dev/null; }`,
     `printf '\\0\\0\\036'`,
-    `${diff("--unified=40")} | awk -v max=${MAX_FILE_DIFF_LENGTH} -v budget=${MAX_DIFF_OUTPUT_LENGTH} -v files=${MAX_PERSISTED_CHANGED_FILES} '${PATCH_LIMIT_AWK}'`,
+    `${diff("--unified=3")} | awk -v max=${MAX_FILE_DIFF_LENGTH} -v budget=${MAX_DIFF_OUTPUT_LENGTH} -v files=${MAX_PERSISTED_CHANGED_FILES} '${PATCH_LIMIT_AWK}'`,
   ].join("\n"));
   if (result.exitCode !== 0) {
     return yield* new SandboxGitError({ message: repo.redact(result.output) || "Could not read the diff." });
