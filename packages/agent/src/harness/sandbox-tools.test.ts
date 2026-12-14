@@ -90,6 +90,17 @@ describe("read_file", () => {
     expect(read.text).toContain(`\n${next}: x`);
   });
 
+  it("still reads when the project's environment sets NODE_OPTIONS", async () => {
+    const { dir, call } = await machine();
+    writeFileSync(join(dir, "a.txt"), "one\n");
+    process.env.NODE_OPTIONS = "--require ./missing-preload.js";
+    try {
+      expect((await call("read_file", { path: "a.txt" })).parsed).toEqual({ ok: true, body: "1: one\n2: " });
+    } finally {
+      delete process.env.NODE_OPTIONS;
+    }
+  });
+
   it("refuses a missing or binary file", async () => {
     const { dir, call } = await machine();
     writeFileSync(join(dir, "blob.bin"), Buffer.from([0, 159, 146, 150]));
@@ -171,7 +182,7 @@ describe("run", () => {
     const { call } = await machine();
 
     const run = await call("run", { command: "for i in $(seq 1 20000); do echo \"line $i\"; done" });
-    const saved = /full output is in (\S+),/.exec(run.text)?.[1];
+    const saved = /output is saved in (\S+),/.exec(run.text)?.[1];
 
     expect(Buffer.byteLength(run.text)).toBeLessThan(OUTPUT_BYTES);
     expect(run.parsed?.body).toMatch(/^line 1\nline 2\n/);

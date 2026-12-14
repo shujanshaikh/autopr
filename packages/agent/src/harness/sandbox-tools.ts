@@ -12,13 +12,14 @@ export const OUTPUT_BYTES = 50 * 1_024;
 export const READ_LINES = 2_000;
 const MAX_READ_BYTES = 1_048_576;
 const KEPT_RUN_OUTPUT_BYTES = 4 * 1_048_576;
-const INLINE_PAYLOAD_CHARS = 48_000;
+const INLINE_PAYLOAD_CHARS = 32_000;
 const FILE_SCRIPT_TIMEOUT_MS = 60_000;
 const SAVED_OUTPUT_DIR = "/tmp/autopr-output";
+const HEADER_MARK = "@@autopr-file-tool@@";
 
 const INPUT = `const fs = require("fs");
 const input = JSON.parse(Buffer.from(process.argv[1] === "-" ? fs.readFileSync(0, "utf8") : process.argv[1], "base64").toString());
-const say = (header, body) => process.stdout.write(JSON.stringify(header) + "\\n" + (body || ""));
+const say = (header, body) => process.stdout.write("${HEADER_MARK}" + JSON.stringify(header) + "\\n" + (body || ""));
 const fail = (failure) => { say({ failure }); process.exit(0); };
 process.on("uncaughtException", (error) => fail(String(error.message)));
 `;
@@ -81,18 +82,19 @@ function capText(text: string, limit: number, note = "") {
 async function guest(session: SandboxSession, script: string, payload: object, signal: AbortSignal | undefined) {
   const encoded = Buffer.from(JSON.stringify(payload)).toString("base64");
   const inline = encoded.length <= INLINE_PAYLOAD_CHARS;
-  const result = await session.sdk.run(`node -e ${shellQuote(script)} ${inline ? encoded : "-"}`, {
+  const result = await session.sdk.run(`env -u NODE_OPTIONS node -e ${shellQuote(script)} ${inline ? encoded : "-"}`, {
     cwd: "/",
     timeoutMs: FILE_SCRIPT_TIMEOUT_MS,
     maxOutputBytes: 4 * OUTPUT_BYTES,
     ...(inline ? {} : { stdin: encoded }),
     ...(signal ? { signal } : {}),
   });
-  const newline = result.stdout.indexOf("\n");
-  if (result.exitCode !== 0 || newline < 0) {
-    throw new Error(`The file operation failed: ${(result.stderr || result.stdout).trim().slice(-2_000) || (result.timedOut ? "it timed out" : `exit code ${result.exitCode}`)}`);
+  const start = result.stdout.indexOf(HEADER_MARK) + HEADER_MARK.length;
+  const newline = result.stdout.indexOf("\n", start);
+  if (result.exitCode !== 0 || start < HEADER_MARK.length || newline < 0) {
+    throw new Error(`The file operation failed: ${(result.stderr || result.stdout).trim().slice(-2_000) || (result.timedOut ? "it timed out or was cancelled" : `exit code ${result.exitCode}`)}`);
   }
-  return { header: JSON.parse(result.stdout.slice(0, newline)) as GuestHeader, body: result.stdout.slice(newline + 1) };
+  return { header: JSON.parse(result.stdout.slice(start, newline)) as GuestHeader, body: result.stdout.slice(newline + 1) };
 }
 
 export function sandboxTools(session: SandboxSession, access: "read" | "write"): ToolSet {
@@ -114,16 +116,16 @@ export function sandboxTools(session: SandboxSession, access: "read" | "write"):
           maxOutputBytes: KEPT_RUN_OUTPUT_BYTES,
           ...(abortSignal ? { signal: abortSignal } : {}),
         });
-        const output = result.truncated ? `[Earlier output was dropped.]\n${result.output}` : result.output;
+        const { output } = result;
         const budget = OUTPUT_BYTES - 512;
         const path = `${SAVED_OUTPUT_DIR}/run-${randomUUID()}.log`;
-        const saved = Buffer.byteLength(output) > budget ? await session.sdk.files.write(path, output).then(() => path, () => undefined) : undefined;
+        const saved = Buffer.byteLength(output) > budget && !abortSignal?.aborted ? await session.sdk.files.write(path, output).then(() => path, () => undefined) : undefined;
         const ending = result.timedOut
           ? abortSignal?.aborted
             ? "\nAborted. The command was cancelled and terminated. Retry only if it is still needed."
             : "\nTimed out. The command ran past its limit and was terminated. Use start_process for servers and watchers."
           : result.ok ? "" : `\nCommand exited with status ${result.exitCode}. Inspect the output and correct the command before retrying.`;
-        const body = capText(output, budget, saved ? `; the full output is in ${saved}, search it with run` : "");
+        const body = capText(output, budget, saved ? `; the output is saved in ${saved}, search it with run` : "");
         return reply(result.ok, started, `${body}${ending}`, { before: `exit=${result.exitCode}`, after: `cwd=${cwd}` });
       } catch (error) {
         return failed(started, error);
