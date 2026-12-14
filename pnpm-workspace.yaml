@@ -5,7 +5,7 @@ allowBuilds:
   esbuild: true
   msw: true
 patchedDependencies:
-  "@trigger.dev/core@4.5.11": patches/@trigger.dev__core@4.5.11.patch
+  "@trigger.dev/core@4.9.7": patches/@trigger.dev__core@4.9.7.patch
 catalog:
   dotenv: ^17.2.2
   typescript: ^7.0.2
@@ -13,16 +13,27 @@ catalog:
   next-themes: ^0.4.6
   react: ^19.2.3
   react-dom: ^19.2.3
-  convex: ^1.41.0
+  convex: ^1.51.2
   "@types/react": ^19.2.10
   "@types/react-dom": ^19.2.3
   tailwindcss: ^4.1.18
-  vite: npm:@voidzero-dev/vite-plus-core@1.1.0
-  vite-plus: 1.1.0
+  vite: npm:@voidzero-dev/vite-plus-core@1.5.1
+  vite-plus: 1.5.1
   effect: ^4.1.6
   "@effect/vitest": ^4.1.6
   shiki: ^4.0.2
 overrides:
+  "@prisma/config>deepmerge-ts": ^8.0.0
+  "@prisma/config>effect": ^3.22.1
+  "@expo/metro@56.0.0": 56.1.0
+  "@expo/cli>zod": ^4.6.7
+  "xcode>uuid": ^11.1.1
+  "glob@13": ^14.0.6
+  "minimatch@10": ^11.0.8
+  "css-select>css-what": ^8.1.0
+  "fast-xml-parser@5": ^5.12.1
+  "katex@0.16": ^0.19.1
+  "seroval@1": ^1.6.11
   vite@*: "catalog:"
   "@streamdown/code>shiki": "catalog:"
 peerDependencyRules:
