@@ -474,15 +474,20 @@ const PULL_REQUEST_LIST_QUERY = `query($owner: String!, $repo: String!, $cursor:
 const GITHUB_API = "https://api.github.com";
 const GITHUB_API_VERSION = "2022-11-28";
 const MAX_ITEMS = 500;
+const LISTING_PAGE_SIZE = 100;
 const MAX_PULL_REQUEST_DATA_PAGES = 5;
 
-export function parseNextLink(linkHeader: string | undefined): string | undefined {
+function parseLink(linkHeader: string | undefined, rel: "next" | "last"): string | undefined {
   for (const link of linkHeader?.split(",") ?? []) {
     const [urlPart, relPart] = link.split(";").map((part) => part.trim());
-    if (relPart === 'rel="next"') return urlPart?.replace(/^<|>$/g, "");
+    if (relPart === `rel="${rel}"`) return urlPart?.replace(/^<|>$/g, "");
   }
   return undefined;
 }
+
+const tooManyItems = () => new GithubRequestError({
+  message: `GitHub returned more than ${MAX_ITEMS} items. Narrow the selection and try again.`,
+});
 
 export function githubRequest(token: Redacted.Redacted<string> | string) {
   return (request: HttpClientRequest.HttpClientRequest) => request.pipe(
@@ -660,7 +665,11 @@ export class GithubApi extends Context.Service<GithubApi, {
         });
       }
       const data: S["Type"] = yield* decode(schema)(response);
-      return { data, next: parseNextLink(response.headers.link) };
+      return {
+        data,
+        next: parseLink(response.headers.link, "next"),
+        last: parseLink(response.headers.link, "last"),
+      };
     });
 
     const get = <S extends Schema.Decoder<unknown>>(token: Token, url: string, schema: S) =>
@@ -677,17 +686,28 @@ export class GithubApi extends Context.Service<GithubApi, {
         Stream.runFoldEffect((): Array<S["Type"]> => [], (items, entry) => {
           items.push(entry);
           return items.length > MAX_ITEMS
-            ? Effect.fail(new GithubRequestError({
-                message: `GitHub returned more than ${MAX_ITEMS} items. Narrow the selection and try again.`,
-              }))
+            ? Effect.fail(tooManyItems())
             : Effect.succeed(items);
         }),
       );
 
+    const listing = Effect.fnUntraced(function* <S extends Schema.Decoder<unknown>>(token: Token, url: string, item: S) {
+      const first = yield* json(token, HttpClientRequest.get(url), Schema.Array(item));
+      if (!first.last) return first.data;
+      const lastPage = Number(new URL(first.last).searchParams.get("page"));
+      if (lastPage * LISTING_PAGE_SIZE > MAX_ITEMS) return yield* tooManyItems();
+      const rest = yield* Effect.forEach(
+        Array.from({ length: lastPage - 1 }, (_, index) => index + 2),
+        (page) => get(token, `${url}&page=${page}`, Schema.Array(item)),
+        { concurrency: "unbounded" },
+      );
+      return [first.data, ...rest].flat();
+    });
+
     const repositories = Effect.fn("GithubApi.repositories")(function* (token: Token) {
-      const repos = yield* paginated(
+      const repos = yield* listing(
         token,
-        `${GITHUB_API}/user/repos?per_page=100&sort=updated&affiliation=owner,collaborator,organization_member`,
+        `${GITHUB_API}/user/repos?per_page=${LISTING_PAGE_SIZE}&sort=updated&affiliation=owner,collaborator,organization_member`,
         RepositoryBody,
       );
       return repos.map((repo): GithubRepositoryChoice => ({
@@ -705,7 +725,7 @@ export class GithubApi extends Context.Service<GithubApi, {
     });
 
     const branches = Effect.fn("GithubApi.branches")(function* (token: Token, owner: string, repo: string) {
-      const list = yield* paginated(token, `${repoPath(owner, repo)}/branches?per_page=100`, BranchBody);
+      const list = yield* listing(token, `${repoPath(owner, repo)}/branches?per_page=${LISTING_PAGE_SIZE}`, BranchBody);
       return list.map((branch) => ({ name: branch.name, sha: branch.commit.sha, protected: branch.protected }));
     });
 

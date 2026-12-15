@@ -8,7 +8,7 @@ import {
 } from "@autopr/ui/components/command";
 import { Popover, PopoverContent, PopoverTrigger } from "@autopr/ui/components/popover";
 import { cn } from "@autopr/ui/lib/utils";
-import { ChevronDown, ChevronsUpDown, GitBranch, GitPullRequest, Lock } from "lucide-react";
+import { ChevronDown, ChevronsUpDown, GitBranch, GitPullRequest, Loader2, Lock } from "lucide-react";
 import { useMemo, useState } from "react";
 
 import type { GithubOAuthBranch } from "#/lib/github-api";
@@ -43,7 +43,6 @@ export function BranchPicker({
   disabled,
   emptyLabel,
   variant = "field",
-  branchesDisabled = false,
   onBranchChange,
   onOpenPullRequest,
 }: {
@@ -54,7 +53,6 @@ export function BranchPicker({
   disabled: boolean;
   emptyLabel: string;
   variant?: "field" | "ghost";
-  branchesDisabled?: boolean;
   onBranchChange: (value: string) => void;
   onOpenPullRequest?: () => void;
 }) {
@@ -79,9 +77,9 @@ export function BranchPicker({
           "min-w-0 flex-1 truncate",
           selectedBranch ? layout.label : "text-muted-foreground",
         )}>
-          {isLoading ? "Loading branches…" : selectedBranch || emptyLabel}
+          {selectedBranch || emptyLabel}
         </span>
-        {layout.badge && !isLoading && selectedBranch && selectedBranch === defaultBranch ? <DefaultBadge /> : null}
+        {layout.badge && selectedBranch && selectedBranch === defaultBranch ? <DefaultBadge /> : null}
         <TriggerChevron className="size-3.5 shrink-0 opacity-60" aria-hidden="true" />
       </PopoverTrigger>
       <PopoverContent
@@ -95,13 +93,14 @@ export function BranchPicker({
             <CommandInput placeholder="Search branches" className="h-8 text-sm" />
           </div>
           <CommandList className="minimal-scrollbar max-h-64 p-1.5">
-            <CommandEmpty className="py-8 text-sm text-muted-foreground">No matching branches</CommandEmpty>
+            {isLoading ? null : (
+              <CommandEmpty className="py-8 text-sm text-muted-foreground">No matching branches</CommandEmpty>
+            )}
             <CommandGroup>
               {sortedBranches.map((branch) => (
                 <CommandItem
                   key={branch.name}
                   value={branch.name}
-                  disabled={branchesDisabled}
                   data-checked={branch.name === selectedBranch ? "true" : "false"}
                   onSelect={() => {
                     onBranchChange(branch.name);
@@ -118,6 +117,12 @@ export function BranchPicker({
                 </CommandItem>
               ))}
             </CommandGroup>
+            {isLoading ? (
+              <p className="flex items-center gap-2 px-2.5 py-2 text-[13px] text-muted-foreground">
+                <Loader2 className="size-3.5 animate-spin" aria-hidden="true" />
+                Loading branches
+              </p>
+            ) : null}
             {onOpenPullRequest ? (
               <>
                 <div className="-mx-1.5 my-1 h-px bg-border" aria-hidden="true" />

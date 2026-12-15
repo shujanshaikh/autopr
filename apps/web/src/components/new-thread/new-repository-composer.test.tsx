@@ -12,6 +12,7 @@ const mocks = vi.hoisted(() => ({
   navigate: vi.fn(),
   createThread: vi.fn(),
   connected: true,
+  branchesLoaded: true,
 }));
 
 vi.mock("@tanstack/react-router", () => ({ useNavigate: () => mocks.navigate }));
@@ -34,9 +35,10 @@ vi.mock("#/lib/favorite-models", () => ({
 }));
 vi.mock("#/lib/github-branches", () => ({
   useGithubBranches: () => ({
-    data: { branches: [{ name: "main", sha: "abc", protected: false }], githubApp: { installed: true } },
-    isPending: false,
+    data: mocks.branchesLoaded ? { branches: [{ name: "main", sha: "abc", protected: false }] } : undefined,
+    isPending: !mocks.branchesLoaded,
   }),
+  useGithubInstallation: () => ({ data: { installed: true }, isPending: false }),
 }));
 vi.mock("#/components/new-thread/project-picker", () => ({ ProjectPicker: () => null }));
 vi.mock("#/components/new-thread/environment-picker", () => ({ EnvironmentPicker: () => null }));
@@ -80,10 +82,19 @@ afterEach(() => {
   mocks.navigate.mockClear();
   mocks.createThread.mockReset();
   mocks.connected = true;
+  mocks.branchesLoaded = true;
   closeDraft.mockClear();
 });
 
 describe("NewRepositoryComposer", () => {
+  it("can start on the default branch before the branches load", () => {
+    mocks.branchesLoaded = false;
+    renderComposer();
+
+    typePrompt("Fix the login bug");
+    expect((screen.getByRole("button", { name: "Start thread" }) as HTMLButtonElement).disabled).toBe(false);
+  });
+
   it("keeps the prompt and shows the error when the repository cannot be added", async () => {
     vi.stubGlobal("fetch", vi.fn(async () => Response.json({ error: "Install the GitHub App first." }, { status: 403 })));
     renderComposer();

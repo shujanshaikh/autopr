@@ -357,3 +357,38 @@ describe("openPullRequestsIntoBranch", () => {
     await expect(github((api, token) => api.openPullRequestsIntoBranch(token, "acme", "widget", "main"))).resolves.toEqual([1, 101]);
   });
 });
+
+describe("repository and branch listings", () => {
+  afterEach(() => vi.unstubAllGlobals());
+
+  const branchPage = (page: number) => [{ name: `branch-${page}`, commit: { sha: "a".repeat(40) }, protected: false }];
+  const link = (page: number, rel: string) =>
+    `<https://api.github.com/repositories/1/branches?per_page=100&page=${page}>; rel="${rel}"`;
+  const requestedPage = (input: RequestInfo | URL) =>
+    Number(new URL(input instanceof Request ? input.url : String(input)).searchParams.get("page") ?? 1);
+
+  it("loads the remaining pages at once and keeps their order", async () => {
+    let inFlight = 0;
+    let mostInFlight = 0;
+    vi.stubGlobal("fetch", vi.fn(async (input: RequestInfo | URL) => {
+      const page = requestedPage(input);
+      mostInFlight = Math.max(mostInFlight, ++inFlight);
+      await new Promise((resolve) => setTimeout(resolve, (6 - page) * 5));
+      inFlight -= 1;
+      return response(branchPage(page), 200, page === 1 ? { link: `${link(2, "next")}, ${link(5, "last")}` } : {});
+    }));
+
+    const branches = await github((api, token) => api.branches(token, "acme", "widget"));
+
+    expect(branches.map(({ name }) => name)).toEqual([1, 2, 3, 4, 5].map((page) => `branch-${page}`));
+    expect(mostInFlight).toBe(4);
+  });
+
+  it("rejects a listing over the item limit without loading it", async () => {
+    const fetch = vi.fn(async () => response(branchPage(1), 200, { link: `${link(2, "next")}, ${link(6, "last")}` }));
+    vi.stubGlobal("fetch", fetch);
+
+    await expect(github((api, token) => api.branches(token, "acme", "widget"))).rejects.toThrow("more than 500 items");
+    expect(fetch).toHaveBeenCalledTimes(1);
+  });
+});

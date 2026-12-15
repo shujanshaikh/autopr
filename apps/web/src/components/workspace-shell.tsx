@@ -28,6 +28,8 @@ import { SidebarResizeHandle, sidebarWidthValue, useSidebarWidth } from "#/compo
 import { ThreadTabs } from "#/components/thread-tabs";
 import { WorkspaceSidebar } from "#/components/workspace-sidebar";
 import type { GithubRepositoryChoice } from "#/lib/github-api";
+import { useGithubBranches } from "#/lib/github-branches";
+import { useGithubRepositories } from "#/lib/github-repositories";
 import { useLiveSidebarThreads } from "#/lib/sidebar-threads";
 import { useKeepThreadsWarm } from "#/lib/thread-messages-query";
 
@@ -59,6 +61,9 @@ export function WorkspaceShell({
   const projects = useQuery(api.projects.list, isAuthenticated ? {} : "skip");
   const threads = useLiveSidebarThreads();
   useKeepThreadsWarm(useMemo(() => threads?.map((thread) => thread.threadId), [threads]));
+  const newThreadProject = projects?.find((project) => project.projectId === activeProjectId) ?? mostRecentProject(projects ?? []);
+  useGithubBranches(newThreadProject && { owner: newThreadProject.repoOwner, name: newThreadProject.repoName }, isAuthenticated);
+  useGithubRepositories();
   const removeProjectWithSandbox = useAction(api.projectActions.removeWithSandbox);
   const pathname = useRouterState({ select: (state) => state.location.pathname });
   const [draft, setDraft] = useState<RepositoryDraft & { pathname?: string }>({});
