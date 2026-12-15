@@ -3,7 +3,7 @@
 import { getAgentModelOptions, parseModelCatalog } from "@autopr/backend/convex/lib/agentModels";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { act, cleanup, fireEvent, render, screen } from "@testing-library/react";
-import { afterEach, beforeEach, describe, expect, it, vi } from "vite-plus/test";
+import { afterEach, describe, expect, it, vi } from "vite-plus/test";
 
 import { NewRepositoryComposer } from "./new-repository-composer";
 import { RepositoryDraftContext, type RepositoryDraftControls } from "./repository-draft";
@@ -12,7 +12,7 @@ const mocks = vi.hoisted(() => ({
   navigate: vi.fn(),
   createThread: vi.fn(),
   connected: true,
-  branches: undefined as { name: string; sha: string; protected: boolean }[] | undefined,
+  branchesLoaded: true,
 }));
 
 vi.mock("@tanstack/react-router", () => ({ useNavigate: () => mocks.navigate }));
@@ -34,14 +34,15 @@ vi.mock("#/lib/favorite-models", () => ({
   useFavoriteModels: () => ({ favoriteKeys: [], toggleFavorite: vi.fn() }),
 }));
 vi.mock("#/lib/github-branches", () => ({
-  useGithubBranches: () => ({ data: mocks.branches && { branches: mocks.branches }, isPending: !mocks.branches }),
+  useGithubBranches: () => ({
+    data: mocks.branchesLoaded ? { branches: [{ name: "main", sha: "abc", protected: false }] } : undefined,
+    isPending: !mocks.branchesLoaded,
+  }),
   useGithubInstallation: () => ({ data: { installed: true }, isPending: false }),
 }));
 vi.mock("#/components/new-thread/project-picker", () => ({ ProjectPicker: () => null }));
 vi.mock("#/components/new-thread/environment-picker", () => ({ EnvironmentPicker: () => null }));
-vi.mock("#/components/branch-picker", () => ({
-  BranchPicker: ({ selectedBranch }: { selectedBranch: string }) => <p data-testid="branch">{selectedBranch}</p>,
-}));
+vi.mock("#/components/branch-picker", () => ({ BranchPicker: () => null }));
 vi.mock("#/components/thread/thread-start-preview", () => ({
   ThreadStartPreview: ({ prompt }: { prompt: string }) => <p>Starting: {prompt}</p>,
 }));
@@ -75,36 +76,23 @@ function typePrompt(text: string) {
   fireEvent.change(screen.getByRole("textbox", { name: "Thread prompt" }), { target: { value: text } });
 }
 
-const branch = (name: string) => ({ name, sha: "abc", protected: false });
-
-beforeEach(() => {
-  mocks.branches = [branch("main")];
-});
-
 afterEach(() => {
   cleanup();
   vi.unstubAllGlobals();
   mocks.navigate.mockClear();
   mocks.createThread.mockReset();
   mocks.connected = true;
+  mocks.branchesLoaded = true;
   closeDraft.mockClear();
 });
 
 describe("NewRepositoryComposer", () => {
   it("can start on the default branch before the branches load", () => {
-    mocks.branches = undefined;
+    mocks.branchesLoaded = false;
     renderComposer();
 
-    expect(screen.getByTestId("branch").textContent).toBe("main");
     typePrompt("Fix the login bug");
     expect((screen.getByRole("button", { name: "Start thread" }) as HTMLButtonElement).disabled).toBe(false);
-  });
-
-  it("falls back to an existing branch when the loaded list lacks the default one", () => {
-    mocks.branches = [branch("a-fix")];
-    renderComposer();
-
-    expect(screen.getByTestId("branch").textContent).toBe("a-fix");
   });
 
   it("keeps the prompt and shows the error when the repository cannot be added", async () => {

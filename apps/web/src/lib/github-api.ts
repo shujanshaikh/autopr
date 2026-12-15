@@ -485,12 +485,6 @@ function parseLink(linkHeader: string | undefined, rel: "next" | "last"): string
   return undefined;
 }
 
-function pageUrl(url: string, page: number) {
-  const next = new URL(url);
-  next.searchParams.set("page", String(page));
-  return next.href;
-}
-
 const tooManyItems = () => new GithubRequestError({
   message: `GitHub returned more than ${MAX_ITEMS} items. Narrow the selection and try again.`,
 });
@@ -697,22 +691,14 @@ export class GithubApi extends Context.Service<GithubApi, {
         }),
       );
 
-    const listing = Effect.fnUntraced(function* <S extends Schema.Decoder<unknown>>(
-      token: Token,
-      url: string,
-      item: S,
-    ) {
+    const listing = Effect.fnUntraced(function* <S extends Schema.Decoder<unknown>>(token: Token, url: string, item: S) {
       const first = yield* json(token, HttpClientRequest.get(url), Schema.Array(item));
-      if (!first.next) return first.data;
-      const lastPage = Number(first.last && new URL(first.last).searchParams.get("page"));
-      if (!lastPage) {
-        const rest = yield* paginated(token, first.next, item);
-        return [...first.data, ...rest];
-      }
+      if (!first.last) return first.data;
+      const lastPage = Number(new URL(first.last).searchParams.get("page"));
       if (lastPage * LISTING_PAGE_SIZE > MAX_ITEMS) return yield* tooManyItems();
       const rest = yield* Effect.forEach(
         Array.from({ length: lastPage - 1 }, (_, index) => index + 2),
-        (page) => get(token, pageUrl(url, page), Schema.Array(item)),
+        (page) => get(token, `${url}&page=${page}`, Schema.Array(item)),
         { concurrency: "unbounded" },
       );
       return [first.data, ...rest].flat();

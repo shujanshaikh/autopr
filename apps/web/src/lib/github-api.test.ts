@@ -384,17 +384,6 @@ describe("repository and branch listings", () => {
     expect(mostInFlight).toBe(4);
   });
 
-  it("follows next links when GitHub leaves out the last page", async () => {
-    vi.stubGlobal("fetch", vi.fn(async (input: RequestInfo | URL) => {
-      const page = requestedPage(input);
-      return response(branchPage(page), 200, page < 3 ? { link: link(page + 1, "next") } : {});
-    }));
-
-    const branches = await github((api, token) => api.branches(token, "acme", "widget"));
-
-    expect(branches.map(({ name }) => name)).toEqual(["branch-1", "branch-2", "branch-3"]);
-  });
-
   it("rejects a listing over the item limit without loading it", async () => {
     const fetch = vi.fn(async () => response(branchPage(1), 200, { link: `${link(2, "next")}, ${link(6, "last")}` }));
     vi.stubGlobal("fetch", fetch);

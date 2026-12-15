@@ -77,7 +77,7 @@ export function BranchPicker({
           "min-w-0 flex-1 truncate",
           selectedBranch ? layout.label : "text-muted-foreground",
         )}>
-          {selectedBranch || (isLoading ? "Loading branches…" : emptyLabel)}
+          {selectedBranch || emptyLabel}
         </span>
         {layout.badge && selectedBranch && selectedBranch === defaultBranch ? <DefaultBadge /> : null}
         <TriggerChevron className="size-3.5 shrink-0 opacity-60" aria-hidden="true" />
