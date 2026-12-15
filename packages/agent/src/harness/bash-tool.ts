@@ -35,10 +35,12 @@ export function outputTail(output: string) {
   return { text: lines.slice(start).join("\n"), notice: `Showing lines ${start + 1}-${lines.length} of ${lines.length}` };
 }
 
-const saveOutput = (session: SandboxSession, output: string) => {
+const saveOutput = (session: SandboxSession, output: string, cut: boolean) => {
   const path = `${OUTPUT_DIR}/bash-${randomUUID()}.log`;
   return sdkCall(session.sandbox.id, () => session.sdk.files.write(path, output)).pipe(
-    Effect.as(`. Full output: ${path}`),
+    Effect.as(cut
+      ? `. The output passed ${KEPT_OUTPUT_BYTES / 1_048_576} MB, so part of it is missing from these counts and from the saved output: ${path}. To keep all of it, run the command again with its output redirected to a file`
+      : `. Full output: ${path}`),
     Effect.catch((error) => Effect.as(Effect.logWarning("Could not save a command's full output", error), "")),
   );
 };
@@ -56,7 +58,7 @@ export const bashTool = (session: SandboxSession): MachineTool<typeof BashInput.
       signal,
     }));
     const { text, notice } = outputTail(result.output);
-    const shown = [text, notice ? `[${notice}${yield* saveOutput(session, result.output)}]` : undefined];
+    const shown = [text, notice ? `[${notice}${yield* saveOutput(session, result.output, result.truncated)}]` : undefined];
     if (result.ok) return shown.filter(Boolean).join("\n\n");
     const ending = result.timedOut
       ? `The command timed out after ${seconds} seconds and was stopped. Use start_process for servers and watchers.`

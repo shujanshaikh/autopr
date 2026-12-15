@@ -1,7 +1,8 @@
 import { it } from "@effect/vitest";
 import { APICallError, jsonSchema, readUIMessageStream, tool, type UIMessage } from "ai";
-import { Duration, Effect, Stream } from "effect";
-import { describe, expect } from "vite-plus/test";
+import { Deferred, Duration, Effect, Stream } from "effect";
+import { TestClock } from "effect/testing";
+import { describe, expect, vi } from "vite-plus/test";
 
 import { memorySession, promptText, scriptedModel } from "../test/model";
 import { buildConversation, type Compaction } from "./conversation";
@@ -145,6 +146,33 @@ describe("startAgentLoop", () => {
 });
 
 describe("provider failures", () => {
+  it.effect("asks again when the model never answers", () => Effect.gen(function* () {
+    const model = scriptedModel({ text: "Done." });
+    const answer = model.doStream;
+    let calls = 0;
+    const asked = yield* Deferred.make<void>();
+    model.doStream = ({ abortSignal, ...call }) => {
+      calls += 1;
+      if (calls > 1) return answer.call(model, call);
+      Effect.runSync(Deferred.succeed(asked, undefined));
+      return new Promise((_, reject) => abortSignal?.addEventListener("abort", () => reject(abortSignal.reason as Error)));
+    };
+    const turn = yield* start({ model: { model } });
+    yield* Deferred.await(asked);
+    yield* TestClock.adjust("10 minutes");
+    yield* Effect.promise(() => vi.waitFor(() => expect(calls).toBe(2), { interval: 5 }).catch(() => undefined)).pipe(
+      Effect.raceFirst(Effect.forever(Effect.andThen(TestClock.adjust("1 second"), Effect.yieldNow))),
+    );
+    expect(yield* turn.end).toEqual({ status: "finished", reply: "Done." });
+  }));
+
+  it.live("hands the turn over instead of asking again once its time is up", () => Effect.gen(function* () {
+    const model = scriptedModel(echo("call-1", "one"), { error: apiError(529, "Overloaded", { "retry-after-ms": "30000" }) });
+    const turn = yield* start({ model: { model }, tools: yield* tools, stopAt: Date.now() + 5_000 });
+    expect(yield* turn.end).toMatchObject({ status: "out-of-time" });
+    expect(model.doStreamCalls).toHaveLength(2);
+  }));
+
   it.live("asks again after a temporary failure, without a trace in the reply", () => Effect.gen(function* () {
     const model = scriptedModel({ error: apiError(529, "Overloaded") }, { error: new Error("socket hang up") }, { text: "Done." });
     const turn = yield* start({ model: { model } });
@@ -265,6 +293,41 @@ describe("compaction", () => {
     const turn = yield* start({ model: { model }, tools: yield* tools });
     expect(yield* turn.end).toEqual({ status: "finished", reply: "Done." });
     expect(promptText(model, 4)).toContain("The summary.");
+  }));
+
+  it.live("asks for a summary of less when the conversation does not fit the summary request either", () => Effect.gen(function* () {
+    const tooLong = { error: apiError(400, "prompt is too long") };
+    const history = Array.from({ length: 300 }, (_, index): UIMessage => ({ id: `u${index}`, role: "user", parts: [{ type: "text", text: "x".repeat(2_000) }] }));
+    const conversation = buildConversation({ history, request: { text: "Go" }, partial: [] });
+    const model = scriptedModel(tooLong, tooLong, { text: "The summary." }, { text: "Done." });
+    const turn = yield* start({ model: { model }, conversation });
+    expect(yield* turn.end).toEqual({ status: "finished", reply: "Done." });
+    expect(promptText(model, 2)!.length).toBeLessThan(promptText(model, 1)!.length * 0.6);
+  }));
+
+  it.live("tells the user why a summary it needed failed", () => Effect.gen(function* () {
+    const model = scriptedModel(echo("call-1", "x".repeat(90_000)), echo("call-2", "two"), { error: apiError(413, "too large") }, { error: new Error("invalid x-api-key") });
+    const turn = yield* start({ model: { model }, tools: yield* tools });
+    expect(yield* Effect.flip(turn.end)).toMatchObject({ _tag: "ModelError", message: "invalid x-api-key" });
+  }));
+
+  it.live("keeps only the last image when it compacts", () => Effect.gen(function* () {
+    const shot = tool({
+      inputSchema: jsonSchema<object>({ type: "object" }),
+      execute: async () => ({ ok: true, text: "Image shot.png" }),
+      toModelOutput: ({ toolCallId }) => ({
+        type: "content",
+        value: [{ type: "text", text: `Image ${toolCallId}` }, { type: "file", mediaType: "image/png", data: { type: "data", data: new Uint8Array(8) } }],
+      }),
+    });
+    const take = (id: string) => ({ tool: "shot", id, input: {} });
+    const conversation = buildConversation({ history: [{ id: "u0", role: "user", parts: [{ type: "text", text: "x".repeat(90_000) }] }], request: { text: "Go" }, partial: [] });
+    const model = scriptedModel(take("one"), take("two"), { error: apiError(413, "Request too large") }, { text: "The summary." }, { text: "Done." });
+    const turn = yield* start({ model: { model }, tools: { shot }, conversation });
+    expect(yield* turn.end).toEqual({ status: "finished", reply: "Done." });
+    expect(promptText(model, 2)!.split("image/png")).toHaveLength(3);
+    expect(promptText(model, 4)!.split("image/png")).toHaveLength(2);
+    expect(promptText(model, 4)).toContain("Image one");
   }));
 
   it.live("carries on with the whole conversation when a summary fails", () => Effect.gen(function* () {

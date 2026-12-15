@@ -156,6 +156,16 @@ describe("edit", () => {
     expect(read("note.md")).toBe("keep “this”  \nsay bye\nkeep – that\n");
   }));
 
+  it.live("leaves the rest of a line alone when it matched text loosely", () => Effect.gen(function* () {
+    const { call, write, read } = yield* machine;
+    write("a.js", "const a = { title: “Don’t stop”, unit: “½ ﬁne… 10²” };  \nlet counter = 1;\n");
+    expect(yield* call("edit", { path: "a.js", edits: [{ oldText: "title: \"Don't stop\"", newText: "title: \"Go\"" }] })).toMatchObject({ ok: true });
+    expect(read("a.js")).toBe("const a = { title: \"Go\", unit: “½ ﬁne… 10²” };  \nlet counter = 1;\n");
+    for (const oldText of ["let count ", "unit: \"1"]) {
+      expect(yield* call("edit", { path: "a.js", edits: [{ oldText, newText: "x" }] })).toMatchObject({ ok: false, text: expect.stringContaining("was not found") });
+    }
+  }));
+
   it.live("keeps a file's line endings and byte order mark", () => Effect.gen(function* () {
     const { call, write, read } = yield* machine;
     write("win.txt", "﻿one\r\ntwo\r\nthree\r\n");
@@ -230,6 +240,16 @@ describe("bash", () => {
     expect(text.startsWith("18001\n")).toBe(true);
     expect(readFileSync(saved!, "utf8").split("\n")).toHaveLength(20_001);
     rmSync(saved!);
+  }));
+});
+
+describe("bash output above what the worker keeps", () => {
+  it.live("says that part of it is missing", () => Effect.gen(function* () {
+    const { call } = yield* machine;
+    const { text } = yield* call("bash", { command: "seq 1 1000000" });
+    expect(text).toContain("\n1000000\n");
+    expect(text).toContain("The output passed 4 MB, so part of it is missing");
+    rmSync(/saved output: (\S+)\. To keep/.exec(text)![1]!);
   }));
 });
 

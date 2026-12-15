@@ -95,8 +95,7 @@ export function stepMessages(parts: readonly Part[]): ModelMessage[] {
     const input = callInput(part);
     const output = toolResult(part, toolName);
     if (!output || (toolName === PATCH_TOOL && !Predicate.isObject(input.operation))) continue;
-    const metadata = toolName === PATCH_TOOL ? part.callProviderMetadata as ProviderOptions | undefined : undefined;
-    said.push({ type: "tool-call", toolCallId, toolName, input, ...(metadata ? { providerOptions: metadata } : {}) });
+    said.push({ type: "tool-call", toolCallId, toolName, input });
     results.push({ type: "tool-result", toolCallId, toolName, output });
   }
   if (said.length === 0) return [];

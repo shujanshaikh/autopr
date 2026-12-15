@@ -1,5 +1,5 @@
 import { streamText, type LanguageModelUsage, type ModelMessage } from "ai";
-import { Effect, Option, Predicate } from "effect";
+import { Duration, Effect, Option, Predicate } from "effect";
 
 import { conversationMessages, lastEntries, type Compaction, type Conversation, type Entry } from "./conversation";
 import type { HarnessModel } from "./model";
@@ -15,6 +15,8 @@ const MAX_TOOL_RESULT_CHARS = 2_000;
 const MAX_CALL_ARGUMENT_CHARS = 1_000;
 const MAX_REQUEST_CHARS = 12_000;
 const MAX_LISTED_FILES = 200;
+const SMALLER_SUMMARIES = 3;
+const SUMMARY_TIMEOUT = Duration.minutes(10);
 
 export const contextLimit = (model: HarnessModel) =>
   Math.min(MAX_CONTEXT_TOKENS, (model.inputLimit ?? DEFAULT_INPUT_LIMIT) - RESERVED_TOKENS);
@@ -54,8 +56,10 @@ const FIRST_SUMMARY = `Summarize the conversation above so another model can con
 
 const UPDATED_SUMMARY = `The conversation above continues the work described in the previous summary. Update that summary with it: keep everything that still matters, add new progress, decisions and context, move finished items from In Progress to Done, rewrite the next steps, and drop only what is no longer relevant.\n\n${FORMAT}`;
 
+export const wellFormed = (text: string) => text.replace(/[\uD800-\uDBFF](?![\uDC00-\uDFFF])|(?<![\uD800-\uDBFF])[\uDC00-\uDFFF]/g, "");
+
 export function clip(text: string, limit: number) {
-  return text.length <= limit ? text : `${text.slice(0, limit)}\n[${text.length - limit} more characters left out]`;
+  return text.length <= limit ? text : `${wellFormed(text.slice(0, limit))}\n[${text.length - limit} more characters left out]`;
 }
 
 type ContentPart = { readonly type: string } & Record<string, unknown>;
@@ -140,7 +144,7 @@ function touchedFiles(entries: readonly Entry[], before: Compaction | undefined)
 function middleOut(text: string, limit: number) {
   if (text.length <= limit) return text;
   const head = Math.floor(limit / 4);
-  return `${text.slice(0, head)}\n\n[${text.length - limit} characters of the conversation left out]\n\n${text.slice(head - limit)}`;
+  return `${wellFormed(text.slice(0, head))}\n\n[${text.length - limit} characters of the conversation left out]\n\n${wellFormed(text.slice(head - limit))}`;
 }
 
 type Meter = (usage: LanguageModelUsage) => Effect.Effect<void>;
@@ -166,14 +170,16 @@ const requestSummary = Effect.fnUntraced(function* (model: HarnessModel, prompt:
       return { text: (await result.text).trim(), finishReason: await result.finishReason, usage: await result.usage };
     },
     catch: (cause) => modelError(cause),
-  });
+  }).pipe(Effect.timeoutOrElse({
+    duration: SUMMARY_TIMEOUT,
+    orElse: () => Effect.fail(modelError(new Error("The summary of the conversation timed out."))),
+  }));
   yield* meter(usage);
   if (finishReason === "stop" && text) return text;
   return yield* new ModelError({ reason: new ModelRejected({ message: `The summary of the conversation did not finish (${finishReason}).` }) });
 });
 
-function summaryPrompt(older: readonly Entry[], previous: string | undefined, limit: number) {
-  const room = limit * CHARS_PER_TOKEN * 0.75;
+function summaryPrompt(older: readonly Entry[], previous: string | undefined, room: number) {
   return [
     `<conversation>\n${middleOut(transcript(older), Math.max(room - (previous?.length ?? 0), room / 2))}\n</conversation>`,
     previous ? `<previous-summary>\n${previous}\n</previous-summary>` : undefined,
@@ -181,15 +187,37 @@ function summaryPrompt(older: readonly Entry[], previous: string | undefined, li
   ].filter(Boolean).join("\n\n");
 }
 
-function withoutReasoning(entry: Entry): Entry {
-  if (entry.kind !== "step") return entry;
+const summarize = (
+  options: { readonly model: HarnessModel; readonly meter: Meter },
+  older: readonly Entry[],
+  previous: string | undefined,
+  room: number,
+  smaller = SMALLER_SUMMARIES,
+): Effect.Effect<string, ModelError> =>
+  retryModel(requestSummary(options.model, summaryPrompt(older, previous, room), options.meter)).pipe(
+    Effect.catchReason("ModelError", "ContextOverflow", (reason) => smaller > 0
+      ? summarize(options, older, previous, room / 2, smaller - 1)
+      : Effect.fail(new ModelError({ reason }))),
+  );
+
+function withoutImages(message: ModelMessage): ModelMessage {
+  if (message.role !== "tool") return message;
   return {
-    ...entry,
-    messages: entry.messages.map((message) => message.role === "assistant" && typeof message.content !== "string"
-      ? { ...message, content: message.content.filter((part) => part.type !== "reasoning") }
-      : message),
+    ...message,
+    content: message.content.map((part) => part.type === "tool-result" && part.output.type === "content"
+      ? { ...part, output: { type: "text", value: textOf(outputParts(part as unknown as ContentPart)) } }
+      : part),
   };
 }
+
+const withoutReasoning = (message: ModelMessage): ModelMessage =>
+  message.role === "assistant" && typeof message.content !== "string"
+    ? { ...message, content: message.content.filter((part) => part.type !== "reasoning") }
+    : message;
+
+const keptEntry = (entry: Entry, index: number, entries: readonly Entry[]): Entry => entry.kind === "step"
+  ? { ...entry, messages: entry.messages.map(withoutReasoning).map((message) => index < entries.length - 1 ? withoutImages(message) : message) }
+  : entry;
 
 export const compact = Effect.fn("compactConversation")(function* (
   conversation: Conversation,
@@ -203,7 +231,7 @@ export const compact = Effect.fn("compactConversation")(function* (
   if (older.length === 0) return Option.none<Conversation & { readonly compaction: Compaction }>();
   const requestKept = recent.some((entry) => entry.kind === "user");
   const request = requestKept ? undefined : older.findLast((entry) => entry.kind === "user")?.text ?? before?.request;
-  const summary = yield* retryModel(requestSummary(options.model, summaryPrompt(older, before?.summary, limit), options.meter));
+  const summary = yield* summarize(options, older, before?.summary, limit * CHARS_PER_TOKEN * 0.75);
   return Option.some({
     ...conversation,
     context: requestKept ? conversation.context : options.context,
@@ -214,6 +242,6 @@ export const compact = Effect.fn("compactConversation")(function* (
       kept,
       tokensBefore: estimateTokens(conversationMessages(conversation)),
     },
-    entries: recent.map(withoutReasoning),
+    entries: recent.map(keptEntry),
   });
 });

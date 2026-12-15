@@ -364,6 +364,34 @@ describe("a turn against each provider's API", () => {
     expect(messages[4]!.content).toEqual([expect.objectContaining({ text: expect.stringMatching(/<autopr_context>[^]*Today is [^]*sum\(\) subtracts/) })]);
   }), 60_000);
 
+  it.live("replays an earlier patch to OpenAI without ids of items it did not store", () => Effect.gen(function* () {
+    resetFakeVault();
+    seen.length = 0;
+    const repo = repository();
+    const session = yield* Effect.promise(() => hostSession(repo));
+    yield* saveHarnessKey("owner", "openai", "sk-test-openai-0006").pipe(Effect.provide(fakeWorkOSLayer));
+    const operation = { type: "update_file", path: "src/sum.js", diff: "@@\n-a\n+b" };
+    const history = [
+      { messageId: "user-0", role: "user", parts: [{ type: "text", text: "Rename a." }] },
+      { messageId: "assistant-0", role: "assistant", parts: [
+        { type: "step-start" },
+        { type: "tool-apply_patch", toolCallId: "call_0", state: "output-available", input: { callId: "call_0", operation }, callProviderMetadata: { openai: { itemId: "apc_0" } }, output: { status: "completed", output: "Updated src/sum.js." } },
+        { type: "step-start" },
+        { type: "text", text: "Renamed.", providerMetadata: { openai: { itemId: "msg_0" } } },
+      ] },
+    ];
+    scripts.openai = [openaiText("Done.")];
+
+    const turn = payload(repo, { provider: "openai", modelId: "gpt-5.6-terra" });
+    yield* streamAgentTurn(turn, "run-1").pipe(Effect.provide(services(session, [...history, ...rows]).layer));
+
+    expect(seen[0]!.body.input).toEqual(expect.arrayContaining([
+      { type: "apply_patch_call", call_id: "call_0", status: "completed", operation },
+      { type: "apply_patch_call_output", call_id: "call_0", status: "completed", output: "Updated src/sum.js." },
+      { role: "assistant", content: "Renamed." },
+    ]));
+  }), 60_000);
+
   it.live("ends the turn on a rejected key with the provider's message as the run issue", () => Effect.gen(function* () {
     resetFakeVault();
     seen.length = 0;

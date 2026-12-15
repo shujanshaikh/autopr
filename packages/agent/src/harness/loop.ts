@@ -5,7 +5,7 @@ import { type Cause, Clock, Duration, Effect, Fiber, Option, Predicate, Queue, R
 import { compact, contextLimit, estimateTokens } from "./compaction";
 import { conversationMessages, note, stepMessages, type Conversation, type Entry, type Part } from "./conversation";
 import { addModelUsage, emptyUsage, type HarnessModel, type LoopUsage } from "./model";
-import { modelError, retryModel, type ModelError } from "./model-error";
+import { MAX_RETRY_DELAY, modelError, retryModel, RetryUntil, type ModelError } from "./model-error";
 import { TurnRecorder } from "./record";
 import { StepStream } from "./step-stream";
 
@@ -52,7 +52,7 @@ export type LoopError = ModelError | StepLimitReached | ReplyStopped | Conversat
 const MAX_STEPS = 400;
 const MAX_CUT_OFF_REPLIES = 3;
 const COMPACTION_RETRY_TOKENS = 20_000;
-const LONGEST_SILENCE = Duration.minutes(15);
+const LONGEST_SILENCE = Duration.minutes(10);
 
 const cutOffCall = (toolName: string) =>
   `${toolName} was not run: the reply reached its output limit, so the arguments may be incomplete. Send the call again with complete arguments, and split very large content over several calls.`;
@@ -110,6 +110,11 @@ const requestReply = Effect.fnUntraced(function* (loop: Loop) {
   const from = loop.recorder.parts.length;
   const step = new StepStream();
   let failure: { error: unknown } | undefined;
+  const unanswered = new AbortController();
+  const waiting = yield* Effect.sleep(LONGEST_SILENCE).pipe(
+    Effect.andThen(Effect.sync(() => unanswered.abort())),
+    Effect.forkScoped,
+  );
 
   const result = streamText({
     model: model.model,
@@ -120,7 +125,7 @@ const requestReply = Effect.fnUntraced(function* (loop: Loop) {
     tools,
     maxRetries: 0,
     timeout: { firstChunkMs: Duration.toMillis(LONGEST_SILENCE), chunkMs: Duration.toMillis(LONGEST_SILENCE) },
-    abortSignal,
+    abortSignal: AbortSignal.any([abortSignal, unanswered.signal]),
     experimental_transform: smoothStream({ chunking: "word", delayInMs: null }),
     ...(model.reasoning ? { reasoning: model.reasoning } : {}),
     ...(model.providerOptions ? { providerOptions: model.providerOptions } : {}),
@@ -139,7 +144,7 @@ const requestReply = Effect.fnUntraced(function* (loop: Loop) {
   yield* Stream.fromReadableStream({ evaluate: chunks, onError: (error) => error }).pipe(
     Stream.runForEach((chunk) => {
       if (chunk.type === "abort") failure ??= { error: new Error("The model sent nothing for too long, so the request timed out.") };
-      return loop.emit(step.write(chunk));
+      return Effect.andThen(Fiber.interrupt(waiting), loop.emit(step.write(chunk)));
     }),
     Effect.catch((error) => Effect.sync(() => {
       failure ??= { error };
@@ -204,19 +209,30 @@ const compactWhenLarge = Effect.fnUntraced(function* (loop: Loop) {
 const askModel = (loop: Loop) =>
   retryModel(requestReply(loop)).pipe(
     Effect.catchReason("ModelError", "ContextOverflow", (cause) => Effect.gen(function* () {
-      if (!(yield* compactOrLog(loop))) return yield* new ConversationTooLong({ cause });
+      if (!(yield* compactNow(loop))) return yield* new ConversationTooLong({ cause });
       return yield* retryModel(requestReply(loop));
     })),
+    Effect.catchReason("ModelError", "ContextOverflow", (cause) => Effect.fail(new ConversationTooLong({ cause }))),
   );
 
 const runLoop = Effect.fn("runAgentLoop")(function* (loop: Loop): Effect.fn.Return<LoopEnd, LoopError> {
   const { stopAt, maxSteps = MAX_STEPS } = loop.options;
   let cutOffReplies = 0;
   let reply = "";
+  const timeIsUpWithin = (margin: Duration.Duration) =>
+    Effect.map(Clock.currentTimeMillis, (now) => stopAt !== undefined && now + Duration.toMillis(margin) >= stopAt);
   for (let step = 0; step < maxSteps; step += 1) {
-    if (step > 0 && stopAt !== undefined && (yield* Clock.currentTimeMillis) >= stopAt) return { status: "out-of-time", reply };
     yield* compactWhenLarge(loop);
-    const { finishReason, text, calledTools } = yield* askModel(loop);
+    if (step > 0 && (yield* timeIsUpWithin(Duration.zero))) return { status: "out-of-time", reply };
+    const answer = yield* askModel(loop).pipe(
+      Effect.map(Option.some),
+      Effect.catchReason("ModelError", "ModelUnavailable", (_, error) => Effect.gen(function* () {
+        if (step > 0 && (yield* timeIsUpWithin(MAX_RETRY_DELAY))) return Option.none();
+        return yield* error;
+      })),
+    );
+    if (Option.isNone(answer)) return { status: "out-of-time", reply };
+    const { finishReason, text, calledTools } = answer.value;
     reply = text;
     if (finishReason === "content-filter") return yield* new ReplyStopped({ message: "The provider's content filter stopped the model's reply." });
     cutOffReplies = finishReason === "length" ? cutOffReplies + 1 : 0;
@@ -242,6 +258,7 @@ export const startAgentLoop = Effect.fnUntraced(function* (options: AgentLoopOpt
     return Effect.asVoid(Queue.offerAll(queue, chunks));
   });
   const running = yield* runLoop({ options, state, usage, recorder, emit }).pipe(
+    Effect.provideService(RetryUntil, options.stopAt),
     Effect.ensuring(Queue.end(queue)),
     Effect.forkScoped,
   );

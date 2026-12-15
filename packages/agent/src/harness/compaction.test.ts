@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vite-plus/test";
 
-import { contextLimit, estimateTokens, keptCount, transcript } from "./compaction";
+import { clip, contextLimit, estimateTokens, keptCount, transcript } from "./compaction";
 import type { Entry } from "./conversation";
 
 const user = (text: string): Entry => ({ kind: "user", text, messages: [{ role: "user", content: `context\n${text}` }] });
@@ -37,6 +37,12 @@ describe("keptCount", () => {
   it("keeps a large last step unless it alone fills half the context", () => {
     expect(keptCount([user("Go"), step("a", 200_000)], 200_000)).toBe(1);
     expect(keptCount([user("Go"), step("a", 500_000)], 200_000)).toBe(0);
+  });
+});
+
+describe("clip", () => {
+  it("never leaves half an emoji behind", () => {
+    expect(clip(`abc😀def`, 4)).toBe("abc\n[4 more characters left out]");
   });
 });
 

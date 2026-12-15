@@ -60,15 +60,16 @@ describe("buildConversation", () => {
     expect(JSON.stringify(sent)).toContain("Looking.");
   });
 
-  it("keeps the protocol a patch call needs, and the phase OpenAI gives its text", () => {
+  it("gives a patch call the result its protocol needs, without the id of an item OpenAI did not store", () => {
     const sent = messages([said("a1", "assistant",
       { ...text("Patching."), providerMetadata: { openai: { itemId: "msg_1", phase: "commentary" } } } as Part,
       { type: "tool-apply_patch", toolCallId: "c1", state: "output-available", input: { callId: "c1", operation: { type: "delete_file", path: "a" } }, callProviderMetadata: { openai: { itemId: "apc_1" } }, output: { status: "completed", output: "Deleted a." } } as Part,
     )]);
     expect(sent[1]).toMatchObject({ content: [
       { type: "text", providerOptions: { openai: { phase: "commentary" } } },
-      { type: "tool-call", providerOptions: { openai: { itemId: "apc_1" } } },
+      { type: "tool-call", toolCallId: "c1" },
     ] });
+    expect(JSON.stringify(sent)).not.toContain("apc_1");
     expect(sent[2]).toMatchObject({ content: [{ output: { type: "json", value: { status: "completed" } } }] });
   });
 

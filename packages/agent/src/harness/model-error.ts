@@ -2,12 +2,13 @@ import { APICallError } from "ai";
 import { Context, Duration, Effect, Predicate, Schedule, Schema } from "effect";
 
 const MAX_RETRIES = 5;
-const MAX_RETRY_DELAY = Duration.minutes(1);
+export const MAX_RETRY_DELAY = Duration.minutes(1);
 const MAX_CAUSE_DEPTH = 5;
 
 const THROTTLED = /rate.?limit|too many (?:requests|tokens)|throttl/i;
 const OVERFLOW = /prompt is too long|request_too_large|context_length_exceeded|model_context_window_exceeded|maximum context length|exceeds? the (?:model's )?(?:maximum )?context (?:window|length|limit)|exceed context limit|input is too long/i;
-const EXHAUSTED = /insufficient_quota|exceeded your current quota|credit balance|billing|payment|spend(?:ing)? limit|usage limit/i;
+const EXHAUSTED = /insufficient_quota|exceeded your current quota|credit balance/i;
+const BILLING = /billing|payment|spend(?:ing)? limit|usage limit/i;
 const UNAVAILABLE = /overloaded|service.?unavailable|server.?error|internal.?error|bad gateway|temporar|timed? ?out|timeout|network|socket|connection|connect error|fetch failed|terminated|econn|epipe|enotfound|eai_again|und_err|upstream|stream (?:ended|closed)|ended without|no output generated|premature close|try again/i;
 const UNAVAILABLE_STATUS: ReadonlySet<number> = new Set([408, 409, 429, 500, 502, 503, 504, 520, 521, 522, 523, 524, 529]);
 
@@ -60,7 +61,7 @@ export function modelError(cause: unknown, now = 0): ModelError {
   const message = cause instanceof Error ? cause.message : text || String(cause);
   const status = APICallError.isInstance(cause) ? cause.statusCode : undefined;
   const throttled = THROTTLED.test(text);
-  if (EXHAUSTED.test(text)) return new ModelError({ reason: new ModelRejected({ message, cause }) });
+  if (EXHAUSTED.test(text) || (BILLING.test(text) && !throttled)) return new ModelError({ reason: new ModelRejected({ message, cause }) });
   if (status === 413 || (OVERFLOW.test(text) && !throttled)) return new ModelError({ reason: new ContextOverflow({ message, cause }) });
   const unavailable = status === undefined ? throttled || UNAVAILABLE.test(text) : UNAVAILABLE_STATUS.has(status);
   return new ModelError({
@@ -74,15 +75,20 @@ export const FirstRetryDelay = Context.Reference<Duration.Duration>("@autopr/age
   defaultValue: () => Duration.seconds(2),
 });
 
+export const RetryUntil = Context.Reference<number | undefined>("@autopr/agent/harness/RetryUntil", {
+  defaultValue: () => undefined,
+});
+
 const modelRetries = (first: Duration.Duration) =>
   Schedule.min([Schedule.exponential(first), Schedule.spaced(MAX_RETRY_DELAY)]).pipe(
     Schedule.upTo({ times: MAX_RETRIES }),
     Schedule.setInputType<ModelError>(),
-    Schedule.while(({ input }) => input.reason._tag === "ModelUnavailable"),
     Schedule.modifyDelay(({ input, duration }) => {
       const asked = input.reason._tag === "ModelUnavailable" ? input.reason.retryAfter : undefined;
       return Effect.succeed(asked ? Duration.min(MAX_RETRY_DELAY, Duration.max(duration, asked)) : duration);
     }),
+    Schedule.while(({ input, now, duration }) => Effect.map(RetryUntil, (until) =>
+      input.reason._tag === "ModelUnavailable" && (until === undefined || now + Duration.toMillis(duration) < until))),
   );
 
 export const retryModel = <A, R>(request: Effect.Effect<A, ModelError, R>): Effect.Effect<A, ModelError, R> =>

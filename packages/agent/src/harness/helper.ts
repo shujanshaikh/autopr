@@ -1,6 +1,7 @@
 import { Effect } from "effect";
 
 import type { SandboxSession } from "../sandbox/handle";
+import { wellFormed } from "./compaction";
 import { buildConversation } from "./conversation";
 import { startAgentLoop } from "./loop";
 import type { HarnessModel } from "./model";
@@ -34,5 +35,5 @@ export const runHelper = Effect.fn("runHelper")(function* (
     Effect.catchTag("StepLimitReached", ({ reply }) => Effect.succeed({ status: "out-of-steps" as const, reply })),
   );
   const said = reply || (status === "finished" ? "The helper finished without a reply." : "The helper ran out of time before it replied.");
-  return said.length > MAX_REPLY_CHARS ? `[Earlier output left out.]\n${said.slice(-MAX_REPLY_CHARS)}` : said;
+  return said.length > MAX_REPLY_CHARS ? `[Earlier output left out.]\n${wellFormed(said.slice(-MAX_REPLY_CHARS))}` : said;
 }, Effect.scoped);

@@ -14,6 +14,7 @@ describe("modelError", () => {
     const expected = {
       ModelUnavailable: [
         api(529, "Overloaded"), api(429, "Rate limit reached"), api(500, "Internal"), api(429, "Too many tokens, please wait"),
+        api(429, "Rate limit reached for requests. Try again in 20s. Add a payment method at https://platform.openai.com/account/billing to increase it."),
         new TypeError("fetch failed", { cause: new Error("ECONNRESET") }),
         { type: "error", error: { type: "overloaded_error", message: "Overloaded" } },
         { type: "response.failed", response: { error: { code: "server_error", message: "The server had an error" } } },
