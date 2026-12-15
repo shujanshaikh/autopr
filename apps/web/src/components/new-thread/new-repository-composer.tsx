@@ -18,7 +18,7 @@ import { useRepositoryDraft } from "#/components/new-thread/repository-draft";
 import { ThreadStartPreview } from "#/components/thread/thread-start-preview";
 import { fetchJson } from "#/lib/fetch-json";
 import type { GithubOAuthBranch, GithubRepositoryChoice } from "#/lib/github-api";
-import { useGithubBranches, type GithubAppInstallation } from "#/lib/github-branches";
+import { useGithubBranches, useGithubInstallation, type GithubAppInstallation } from "#/lib/github-branches";
 import { useModelProviders } from "#/lib/model-providers";
 import { buildThreadStartNavigation } from "#/lib/thread-start-navigation";
 
@@ -41,8 +41,9 @@ export function NewRepositoryComposer() {
   const [branchChoice, setBranchChoice] = useState<{ repository: string; branch: string }>();
   const branchesQuery = useGithubBranches(repository, isAuthenticated);
   const branches = branchesQuery.data?.branches ?? EMPTY_BRANCHES;
-  const githubApp = branchesQuery.data?.githubApp;
-  const branch = resolveBranch(repository, branches, branchChoice);
+  const installationQuery = useGithubInstallation(repository, isAuthenticated);
+  const githubApp = installationQuery.data;
+  const branch = resolveBranch(repository, branchesQuery.data?.branches, branchChoice);
 
   const startThread = useReactMutation({
     mutationFn: async (text: string) => {
@@ -84,7 +85,7 @@ export function NewRepositoryComposer() {
     },
   });
 
-  const branchesError = errorMessage(branchesQuery.error);
+  const loadError = errorMessage(branchesQuery.error) ?? errorMessage(installationQuery.error);
   const startError = errorMessage(startThread.error);
   const { needsGithubApp, canSend } = composerReadiness({
     repository,
@@ -124,7 +125,7 @@ export function NewRepositoryComposer() {
         <ComposerFooter
           githubApp={needsGithubApp ? githubApp : undefined}
           repoFullName={repository?.fullName}
-          error={startError ?? branchesError}
+          error={startError ?? loadError}
         />
       )}
     >
@@ -138,7 +139,7 @@ export function NewRepositoryComposer() {
         selectedModel={selectedModel}
         onModelChange={setModelChoice}
         reasoning={{ efforts: reasoningEfforts, value: reasoningEffort, onValueChange: setReasoningChoice }}
-        branchesLoading={branchesQuery.isPending}
+        checkingAccess={installationQuery.isPending}
         canSend={canSend}
       />
     </NewThreadCanvas>
@@ -147,13 +148,14 @@ export function NewRepositoryComposer() {
 
 function resolveBranch(
   repository: GithubRepositoryChoice | undefined,
-  branches: readonly GithubOAuthBranch[],
+  branches: readonly GithubOAuthBranch[] | undefined,
   branchChoice: { repository: string; branch: string } | undefined,
 ) {
+  const chosenBranch = branchChoice?.repository === repository?.fullName ? branchChoice?.branch : undefined;
+  if (!branches) return chosenBranch ?? repository?.defaultBranch ?? "";
   const defaultBranch = repository && branches.some((branch) => branch.name === repository.defaultBranch)
     ? repository.defaultBranch
     : branches[0]?.name ?? "";
-  const chosenBranch = branchChoice?.repository === repository?.fullName ? branchChoice?.branch : undefined;
   return chosenBranch && branches.some((option) => option.name === chosenBranch) ? chosenBranch : defaultBranch;
 }
 
@@ -273,7 +275,7 @@ function ComposerForm({
   selectedModel,
   onModelChange,
   reasoning,
-  branchesLoading,
+  checkingAccess,
   canSend,
 }: {
   repository: GithubRepositoryChoice | undefined;
@@ -285,7 +287,7 @@ function ComposerForm({
   selectedModel: ReturnType<typeof selectAgentModel>;
   onModelChange: (key: string) => void;
   reasoning: ComponentProps<typeof AgentModelPicker>["reasoning"];
-  branchesLoading: boolean;
+  checkingAccess: boolean;
   canSend: boolean;
 }) {
   return (
@@ -316,7 +318,7 @@ function ComposerForm({
           disabled={!repository || models.length === 0}
           reasoning={reasoning}
         />
-        {repository && branchesLoading ? (
+        {repository && checkingAccess ? (
           <span className="inline-flex items-center gap-1.5 text-xs text-muted-foreground">
             <Loader2 className="size-3 animate-spin" aria-hidden="true" />
             Checking access

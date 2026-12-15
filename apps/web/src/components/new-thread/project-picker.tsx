@@ -98,7 +98,9 @@ export function ProjectPicker({
             <CommandInput placeholder="Search repositories" className="h-8 text-sm" />
           </div>
           <CommandList className="minimal-scrollbar max-h-80 p-1.5">
-            <CommandEmpty className="py-6 text-sm text-muted-foreground">No matching repositories</CommandEmpty>
+            {repositoriesQuery.isPending ? null : (
+              <CommandEmpty className="py-6 text-sm text-muted-foreground">No matching repositories</CommandEmpty>
+            )}
             {projects?.length ? (
               <CommandGroup heading="Your projects" className={groupClassName}>
                 {projects.map((project) => (

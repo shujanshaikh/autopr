@@ -241,7 +241,6 @@ function ProjectOverviewPage() {
                 isLoading={isLoadingBranches}
                 emptyLabel={currentBranch}
                 disabled={isCreatingThread}
-                branchesDisabled={isLoadingBranches}
                 onBranchChange={setSelectedBranch}
                 onOpenPullRequest={() => setIsOpeningPullRequest(true)}
               />

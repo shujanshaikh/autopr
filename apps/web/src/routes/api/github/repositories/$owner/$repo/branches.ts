@@ -3,15 +3,12 @@ import { Effect } from "effect";
 
 import { runRoute } from "#/lib/api-route-server";
 import { GithubApi } from "#/lib/github-api";
-import { currentUserGithubToken, GithubApp } from "#/lib/github-oauth-server";
+import { currentUserGithubToken } from "#/lib/github-oauth-server";
 
 const listBranches = Effect.fn("listBranches")(function* (owner: string, repo: string) {
   const token = yield* currentUserGithubToken;
-  const [branches, githubApp] = yield* Effect.all([
-    GithubApi.use((github) => github.branches(token, owner, repo)),
-    GithubApp.use((app) => app.installationStatus(owner, repo)),
-  ], { concurrency: "unbounded" });
-  return Response.json({ branches, githubApp });
+  const branches = yield* GithubApi.use((github) => github.branches(token, owner, repo));
+  return Response.json({ branches });
 });
 
 export const Route = createFileRoute("/api/github/repositories/$owner/$repo/branches")({
