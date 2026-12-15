@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vite-plus/test";
 
-import { crewReportText, lastAssistantText, reportedTurn } from "./pilot-report";
+import { crewReportText, crewTranscript, formatRoster, lastAssistantText, reportedTurn, threadDiffText } from "./pilot-report";
 
 const thread = {
   threadId: "t-1",
@@ -39,5 +39,39 @@ describe("pilot reports", () => {
       { role: "assistant", parts: [{ type: "tool-bash", state: "output-error" }] },
     ])).toBeUndefined();
     expect(lastAssistantText([])).toBeUndefined();
+  });
+
+  it("reports the closing reply of a long turn, not the progress notes before it", () => {
+    const turn = {
+      role: "assistant",
+      parts: [
+        { type: "text", text: "Looking around. ".repeat(400) },
+        { type: "tool-bash", toolCallId: "1", state: "output-available" },
+        { type: "text", text: "Fixed the redirect." },
+        { type: "text", text: "Tests pass." },
+      ],
+    };
+    const lastMessage = lastAssistantText([turn])!;
+    expect(lastMessage).toBe("Fixed the redirect.\n\nTests pass.");
+    expect(crewReportText([{ ...thread, lastMessage }])).not.toContain("more characters");
+    expect(lastAssistantText([{ role: "assistant", parts: [{ type: "text", text: "Starting." }, { type: "tool-bash", state: "output-error" }] }])).toBe("Starting.");
+
+    const several = crewTranscript([{ role: "user", parts: [{ type: "text", text: "Fix it" }] }, turn], 6);
+    expect(several).toContain("Tests pass.");
+    expect(several).not.toContain("Looking around.");
+    expect(crewTranscript([turn], 1)).toContain("Looking around.");
+  });
+
+  it("keeps archived threads out of the roster but counts them", () => {
+    const crew = [thread, { ...thread, threadId: "t-2", title: "Old work", status: "archived" as const }];
+    expect(formatRoster(crew)).toMatch(/^Your crew \(1\):\n- t-1 [^\n]*\n1 archived, not listed here\.$/);
+    expect(formatRoster(crew, "archived")).toMatch(/^Your archived crew threads \(1\):\n- t-2 [^\n]*$/);
+    expect(formatRoster([])).toBe("Your crew: none.");
+  });
+
+  it("says how to read the rest of a diff that was cut", () => {
+    expect(threadDiffText("Thread", "x".repeat(40_010))).toContain("[10 more characters; pass path to read one file or folder]");
+    expect(threadDiffText("Thread", "  \n")).toMatch(/No changes against its base branch\.$/);
+    expect(threadDiffText("Thread", "", "src")).toMatch(/No changes in src against its base branch\.$/);
   });
 });

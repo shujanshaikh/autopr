@@ -25,7 +25,7 @@ import { MAX_PILOT_AUTOMATIC_TURNS } from "@autopr/shared/pilot";
 import { MAX_CREW_THREADS } from "./lib/pilot";
 import { fakeDb, handlerOf } from "./lib/fakeDb.test-helper";
 import { createTurn } from "./messages";
-import { beginGitOperation, createSideThread, markRunFinished, markRunStarted, recordAgentRunIssue, removeInternal } from "./threads";
+import { beginGitOperation, createSideThread, markRunFinished, markRunStarted, recordAgentRunIssue, removeInternal, stopActiveTurn } from "./threads";
 
 const createHandler = handlerOf(create);
 const createPilot = async (ctx: unknown, args: Parameters<typeof createHandler>[1]) => String(await createHandler(ctx, args));
@@ -90,6 +90,15 @@ describe("pilots", () => {
     await ctx.db.patch(thread(pilotId)._id, { pilot: { ...thread(pilotId).pilot as object, automaticTurns: MAX_PILOT_AUTOMATIC_TURNS } });
     await runTurn(ctx, crewId, "run-2");
     expect(await pending(ctx, { pilotThreadId: pilotId })).toEqual({ status: "paused" });
+  });
+
+  it("hears nothing from a crew thread whose turn was stopped", async () => {
+    const { ctx, thread, pilotId, crewId } = await pilotWithCrew();
+    await started(ctx, { threadId: crewId, runId: "run-1", assistantMessageId: "reply-1" });
+    await handlerOf(stopActiveTurn)(ctx, { threadId: crewId, runId: "run-1" });
+    await finished(ctx, { threadId: crewId, runId: "run-1" });
+    expect(thread(crewId).run).toBeUndefined();
+    expect(await pending(ctx, { pilotThreadId: pilotId })).toMatchObject({ reports: [] });
   });
 
   it("keeps a report that arrived after the Pilot read its reports", async () => {

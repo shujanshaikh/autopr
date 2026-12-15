@@ -41,6 +41,8 @@ const TOOL_LABELS: Record<string, string> = {
   crew_start: "Start crew thread",
   crew_message: "Message crew thread",
   crew_read: "Read crew thread",
+  crew_diff: "Crew thread changes",
+  crew_stop: "Stop crew thread",
   crew_add: "Add to crew",
   crew_release: "Release crew thread",
   crew_open_pr: "Open crew pull request",
@@ -136,8 +138,11 @@ export function formatToolSummaryLine(slug: string, input: unknown): string {
       return Predicate.isString(input.title) ? input.title : "";
     case "crew_message":
       return Predicate.isString(input.message) ? input.message.replace(/\s+/g, " ").trim().slice(0, 120) : "";
+    case "crew_diff":
+      return Predicate.isString(input.path) ? input.path : "";
     case "crew_list":
     case "crew_read":
+    case "crew_stop":
     case "crew_add":
     case "crew_release":
     case "crew_open_pr":

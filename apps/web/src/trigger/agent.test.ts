@@ -134,6 +134,17 @@ describe("settleAgentRun", () => {
     });
   });
 
+  it.effect("leaves a Pilot the user stopped alone, and wakes one that finished for the reports that came in", () => {
+    const pilot = { ...options, userId: "owner", pilot: { role: "pilot", threadId: "pilot-1", name: "Mobile" } } as AgentTaskOptions;
+    return Effect.gen(function* () {
+      yield* Effect.exit(settleAgentRun(pilot, run, Effect.interrupt)).pipe(Effect.provide(runServices().layer));
+      expect(wakes).toEqual([]);
+      yield* settleAgentRun(pilot, run, finishedTurn).pipe(Effect.provide(runServices().layer));
+      expect(wakes).toHaveLength(1);
+      wakes.length = 0;
+    });
+  });
+
   it.effect("wakes every thread the finished turn owes a subagent report", () => {
     const owner = { ...options, userId: "owner", organizationId: "org-1" } as AgentTaskOptions;
     return Effect.gen(function* () {

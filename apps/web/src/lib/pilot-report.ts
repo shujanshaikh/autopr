@@ -39,7 +39,12 @@ function messageText(message: CrewMessage) {
   return message.parts.flatMap((part) => partText(part) ?? []).join("\n\n");
 }
 
-function clip(text: string, limit: number, hint: string) {
+function closingText({ parts }: CrewMessage) {
+  const closing = parts.slice(parts.findLastIndex(isToolPart) + 1).flatMap((part) => partText(part) ?? []);
+  return closing.length > 0 ? closing.join("\n\n") : parts.flatMap((part) => partText(part) ?? []).at(-1) ?? "";
+}
+
+export function clip(text: string, limit: number, hint: string) {
   return text.length <= limit ? text : `${text.slice(0, limit)}\n[${text.length - limit} more characters; ${hint}]`;
 }
 
@@ -47,7 +52,7 @@ export function lastAssistantText(messages: ReadonlyArray<CrewMessage>) {
   for (let index = messages.length - 1; index >= 0; index -= 1) {
     const message = messages[index];
     if (message?.role === "user") return undefined;
-    const text = message?.role === "assistant" ? messageText(message) : "";
+    const text = message?.role === "assistant" ? closingText(message) : "";
     if (text) return text;
   }
   return undefined;
@@ -78,10 +83,27 @@ export function describeCrewThread(thread: CrewSummary) {
   return `${thread.threadId} "${thread.title}" | ${crewThreadFacts(thread)}`;
 }
 
-export function formatRoster(crew: ReadonlyArray<CrewSummary>) {
-  return crew.length === 0
-    ? "Your crew is empty."
-    : [`Your crew (${crew.length}):`, ...crew.map((thread) => `- ${describeCrewThread(thread)}`)].join("\n");
+export function formatRoster(crew: ReadonlyArray<CrewSummary>, show: "crew" | "archived" = "crew") {
+  const archived = crew.filter((thread) => thread.status === "archived");
+  const listed = show === "archived" ? archived : crew.filter((thread) => thread.status !== "archived");
+  const heading = show === "archived" ? "Your archived crew threads" : "Your crew";
+  return [
+    listed.length === 0 ? `${heading}: none.` : `${heading} (${listed.length}):`,
+    ...listed.map((thread) => `- ${describeCrewThread(thread)}`),
+    show === "crew" && archived.length > 0 ? `${archived.length} archived, not listed here.` : undefined,
+  ].filter(Boolean).join("\n");
+}
+
+const MAX_DIFF_CHARS = 40_000;
+
+export function threadDiffText(heading: string, output: string, path?: string) {
+  const diff = output.trim();
+  return [
+    heading,
+    diff
+      ? clip(diff, MAX_DIFF_CHARS, "pass path to read one file or folder")
+      : path ? `No changes in ${path} against its base branch.` : "No changes against its base branch.",
+  ].join("\n\n");
 }
 
 const MOVED_ON = "The thread has already started another turn. Its next report follows when that turn ends.";
@@ -93,7 +115,7 @@ export function crewReportText(reports: ReadonlyArray<CrewSummary & { lastMessag
     ...reports.map((report) => [
       `**${report.title}** (thread \`${report.threadId}\`): ${crewThreadFacts(report)}`,
       report.lastMessage
-        ? clip(report.lastMessage, MAX_REPORT_MESSAGE_CHARS, "use crew_read for the full message")
+        ? clip(report.lastMessage, MAX_REPORT_MESSAGE_CHARS, "use crew_read with messages 1 for all of it")
         : report.movedOn ? undefined : "The thread ended its turn without a message.",
       report.movedOn ? MOVED_ON : undefined,
     ].filter(Boolean).join("\n\n")),
@@ -110,7 +132,7 @@ export function crewTranscript(messages: ReadonlyArray<CrewMessage>, count: numb
       : pilotMessageOf(message.metadata)?.kind === "from_pilot" ? "You (Pilot)" : "User";
     const tools = message.parts.filter(isToolPart).length;
     const attachments = attachmentLines(message);
-    const text = messageText(message) || (tools > 0 || attachments.length > 0 ? "" : "(no text)");
+    const text = (latest.length > 1 && message.role === "assistant" ? closingText(message) : messageText(message)) || (tools > 0 || attachments.length > 0 ? "" : "(no text)");
     return [`### ${speaker}${tools > 0 ? ` (${tools} tool calls)` : ""}`, clip(text, limit, "read this message on its own (messages 1) for the rest"), ...attachments]
       .filter(Boolean).join("\n");
   }).join("\n\n");

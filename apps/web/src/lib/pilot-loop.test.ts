@@ -50,7 +50,7 @@ function world() {
   const call = (ref: FunctionReference<"query" | "mutation" | "action">, args: Row) => Effect.tryPromise({
     try: async () => {
       const name = getFunctionName(ref);
-      if (name === "messages:listByThreadHydrated") return rows("messages").filter((message) => message.threadId === args.threadId);
+      if (name === "messages:listRecent") return rows("messages").filter((message) => message.threadId === args.threadId).slice(-Number(args.limit));
       const registered = real[name];
       if (!registered) throw new Error(`Unexpected Convex call ${name}`);
       return await handlerOf(registered as never)(ctx, args as never);
@@ -110,7 +110,7 @@ describe("a Pilot and its crew, end to end over the real Convex functions", () =
     const [crewId] = crewIds(pilotId);
     expect(thread(crewId!)).toMatchObject({ title: "Fix login", worktreeStatus: "pending", run: { status: "running" } });
     expect(messagesOf(crewId!)[0]).toMatchObject({ role: "user", metadata: { pilot: { kind: "from_pilot", name: "Mobile" } } });
-    expect(yield* Effect.flip(port.message({ threadId: crewId!, message: "Also add a test." }))).toMatchObject({
+    expect(yield* Effect.flip(port.message({ threadId: crewId!, message: "Also add a test.", interrupt: false }))).toMatchObject({
       message: expect.stringContaining("still working"),
     });
 
@@ -126,7 +126,7 @@ describe("a Pilot and its crew, end to end over the real Convex functions", () =
     yield* wakePilot(pilotId);
     expect(messagesOf(pilotId).filter((message) => message.role === "user")).toHaveLength(1);
 
-    expect(yield* port.message({ threadId: crewId!, message: "Also add a test." })).toContain("Sent to");
+    expect(yield* port.message({ threadId: crewId!, message: "Also add a test.", interrupt: false })).toContain("Sent to");
     yield* Effect.promise(() => finishTurn(crewId!, "Added the regression test."));
     yield* wakePilot(pilotId);
     expect(messagesOf(pilotId).filter((message) => message.role === "user")).toHaveLength(1);
@@ -141,7 +141,7 @@ describe("a Pilot and its crew, end to end over the real Convex functions", () =
 
     yield* Effect.promise(() => finishTurn(pilotId, "Waiting on you."));
     yield* Effect.promise(async () => handlerOf(pilots.setArchived)(ctx, { threadId: pilotId, archived: true }));
-    expect(yield* port.message({ threadId: crewId!, message: "One more thing." })).toContain("Sent to");
+    expect(yield* port.message({ threadId: crewId!, message: "One more thing.", interrupt: false })).toContain("Sent to");
     yield* Effect.promise(() => finishTurn(crewId!, "Done."));
     yield* wakePilot(pilotId);
     expect(messagesOf(pilotId).filter((message) => message.role === "user")).toHaveLength(2);

@@ -3,6 +3,8 @@ import { vi } from "vite-plus/test";
 const fakes = vi.hoisted(() => ({
   convex: undefined as unknown,
   startTurn: undefined as unknown,
+  stopTurn: undefined as unknown,
+  readDiff: undefined as unknown,
 }));
 
 vi.mock("@tanstack/react-start/server-only", () => ({}));
@@ -19,6 +21,11 @@ vi.mock("#/lib/autopilot-server", async () => {
 });
 vi.mock("#/lib/agent-turn-start-server", () => ({
   startThreadAgentTurn: (...args: unknown[]) => (fakes.startTurn as (...args: unknown[]) => unknown)(...args),
+}));
+vi.mock("#/lib/thread-work-server", () => ({
+  stopThreadTurn: (...args: unknown[]) => (fakes.stopTurn as (...args: unknown[]) => unknown)(...args),
+  readThreadDiff: (...args: unknown[]) => (fakes.readDiff as (...args: unknown[]) => unknown)(...args),
+  shipThreadPullRequest: vi.fn(),
 }));
 const retries = vi.hoisted(() => [] as unknown[]);
 vi.mock("#/lib/pilot-trigger", () => ({ triggerPilotWake: async (wake: unknown) => void retries.push(wake) }));
@@ -85,7 +92,7 @@ describe("runPilotWake", () => {
   it.effect("sends the Pilot one message for all waiting reports, then marks them delivered", () => Effect.gen(function* () {
     const { turns, calls } = harness({
       "pilots:pendingReports": ready,
-      "messages:listByThreadHydrated": ({ threadId }) => threadId === "crew-1"
+      "messages:listRecent": ({ threadId }) => threadId === "crew-1"
         ? [
           { role: "assistant", createdAt: 5, parts: [{ type: "text", text: "Redirect fixed." }] },
           { role: "user", createdAt: 15, parts: [{ type: "text", text: "One more thing" }] },
@@ -113,15 +120,15 @@ describe("runPilotWake", () => {
     expect(turns[0]!.message.parts[0]!.text).not.toContain("Half an answer");
     expect(calls.map((call) => call.name)).toEqual([
       "pilots:pendingReports",
-      "messages:listByThreadHydrated",
-      "messages:listByThreadHydrated",
+      "messages:listRecent",
+      "messages:listRecent",
     ]);
   }));
 
   it.effect("puts the reports back and tries again when the Pilot's turn fails to launch, then shows the failure", () => Effect.gen(function* () {
     const answers = {
       "pilots:pendingReports": ready,
-      "messages:listByThreadHydrated": () => [],
+      "messages:listRecent": () => [],
       "pilots:restoreReports": () => null,
       "threads:recordAgentRunIssue": () => null,
     };
@@ -153,16 +160,66 @@ describe("crew port", () => {
   it.effect("refuses to message a working thread or a thread outside the crew", () => Effect.gen(function* () {
     harness({ "pilots:crewMember": () => ({ projectId: "project-1", ...summary("crew-1", "Fix login", "working") }) });
     fakes.startTurn = () => Effect.fail(new ApiError({ status: 409, code: "AGENT_RUN_ACTIVE", message: "busy" }));
-    const busy = yield* Effect.flip(port().message({ threadId: "crew-1", message: "Add a test." }));
-    expect(busy.message).toBe('"Fix login" is still working. Wait for its crew report, then send the message.');
+    const busy = yield* Effect.flip(port().message({ threadId: "crew-1", message: "Add a test.", interrupt: false }));
+    expect(busy.message).toBe('"Fix login" is still working. Wait for its crew report, or set interrupt to stop it and send this now.');
 
     const { turns } = harness({
       "pilots:crewMember": () => {
         throw new ConvexError({ code: "NOT_IN_CREW", message: "That thread is not in this Pilot's crew." });
       },
     });
-    const outsider = yield* Effect.flip(port().message({ threadId: "other", message: "Hello" }));
+    const outsider = yield* Effect.flip(port().message({ threadId: "other", message: "Hello", interrupt: false }));
     expect(outsider.message).toBe("That thread is not in this Pilot's crew.");
     expect(turns).toEqual([]);
+  }));
+
+  it.effect("stops a working thread and sends the correction once the thread is free", () => Effect.gen(function* () {
+    const { turns } = harness({ "pilots:crewMember": () => ({ projectId: "project-1", ...summary("crew-1", "Fix login", "working") }) });
+    const start = fakes.startTurn as (...args: unknown[]) => Effect.Effect<unknown>;
+    const running = [true, true, false];
+    fakes.stopTurn = (params: { threadId: string }) => Effect.sync(() => {
+      events.push(`stop ${params.threadId}`);
+      return running.shift() ?? false;
+    });
+    let refusals = 1;
+    fakes.startTurn = (...args: unknown[]) => Effect.suspend(() => refusals-- > 0
+      ? Effect.fail(new ApiError({ status: 409, code: "AGENT_RUN_ACTIVE", message: "busy" }))
+      : start(...args));
+    const sent = yield* port().message({ threadId: "crew-1", message: "Use the other API.", interrupt: true });
+    expect(sent).toContain('Stopped its turn and sent to "Fix login"');
+    expect(events).toEqual(["drive saved", "stop crew-1", "stop crew-1", "turn crew-1"]);
+    expect(turns).toHaveLength(1);
+  }));
+
+  it.effect("stops and shows the changes only of threads in the crew", () => Effect.gen(function* () {
+    const asked: unknown[] = [];
+    fakes.stopTurn = () => Effect.succeed(true);
+    fakes.readDiff = (...args: unknown[]) => Effect.sync(() => {
+      asked.push(args);
+      return "diff --git a/src/login.ts b/src/login.ts";
+    });
+    harness({ "pilots:crewMember": () => ({ projectId: "project-1", ...summary("crew-1", "Fix login", "working") }) });
+    expect(yield* port().stop({ threadId: "crew-1" })).toContain('Stopped "Fix login"');
+    expect(yield* port().diff({ threadId: "crew-1", path: "src" })).toContain("diff --git a/src/login.ts");
+    expect(asked).toEqual([[{ projectId: "project-1", threadId: "crew-1" }, "src"]]);
+
+    harness({
+      "pilots:crewMember": () => {
+        throw new ConvexError({ code: "NOT_IN_CREW", message: "That thread is not in this Pilot's crew." });
+      },
+    });
+    fakes.stopTurn = () => Effect.die(new Error("stopped a stranger"));
+    fakes.readDiff = () => Effect.die(new Error("read a stranger"));
+    expect((yield* Effect.flip(port().stop({ threadId: "other" }))).message).toBe("That thread is not in this Pilot's crew.");
+    expect((yield* Effect.flip(port().diff({ threadId: "other" }))).message).toBe("That thread is not in this Pilot's crew.");
+  }));
+
+  it.effect("loads only the messages it was asked to read", () => Effect.gen(function* () {
+    const { calls } = harness({
+      "pilots:crewMember": () => ({ projectId: "project-1", ...summary("crew-1", "Fix login") }),
+      "messages:listRecent": () => [{ role: "assistant", parts: [{ type: "text", text: "Done." }] }],
+    });
+    expect(yield* port().read({ threadId: "crew-1", messages: 1 })).toContain("Done.");
+    expect(calls).toContainEqual({ name: "messages:listRecent", args: { threadId: "crew-1", limit: 1 } });
   }));
 });

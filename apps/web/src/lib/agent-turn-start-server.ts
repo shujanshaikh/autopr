@@ -251,7 +251,7 @@ const turnModel = Effect.fn("turnModel")(function* (
 });
 
 const mainThreadExchange = Effect.fnUntraced(function* (parentThreadId: string) {
-  const rows = yield* ConvexServer.use((convex) => convex.action(api.messages.listByThreadHydrated, { threadId: parentThreadId })).pipe(
+  const rows = yield* ConvexServer.use((convex) => convex.action(api.messages.listRecent, { threadId: parentThreadId, limit: 2 })).pipe(
     Effect.catch((error) => Effect.as(Effect.logWarning("Could not read the main thread for a side thread", error), [])),
   );
   if (rows.length === 0) return undefined;

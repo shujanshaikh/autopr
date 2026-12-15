@@ -97,9 +97,9 @@ const wakeSubagentThreads = ({ userId, organizationId }: AgentTaskOptions, threa
 
 type RunFinishedFromAgent = FunctionReturnType<typeof api.threads.markRunFinishedFromAgent>;
 
-const afterRun = (options: AgentTaskOptions) => (finished: RunFinishedFromAgent) =>
+const afterRun = (options: AgentTaskOptions, outcome: RunOutcome) => (finished: RunFinishedFromAgent) =>
   continueAutopilot(finished.autopilot).pipe(
-    Effect.andThen(wakePilot(options)),
+    Effect.andThen(outcome === "cancelled" && options.pilot?.role === "pilot" ? Effect.void : wakePilot(options)),
     Effect.andThen(wakeSubagentThreads(options, finished.wake)),
   );
 
@@ -119,7 +119,7 @@ const continueAutopilot = (followUp: AutopilotRunFinished | null) =>
 
 const markRunFinished = (options: AgentTaskOptions, runId: string, outcome: RunOutcome) =>
   AgentConvex.use((convex) => convex.action(api.threads.markRunFinishedFromAgent, { ...grantArgs(options), runId, outcome })).pipe(
-    Effect.flatMap(afterRun(options)),
+    Effect.flatMap(afterRun(options, outcome)),
     Effect.catchTag("PersistenceGrantInvalid", () => Effect.void),
   );
 
@@ -131,7 +131,7 @@ function describedFailure(error: unknown): unknown {
 const recordRunIssue = Effect.fn("recordRunIssue")(function* (options: AgentTaskOptions, error: unknown, run: AgentRunAttempt) {
   const issue = yield* agentRunIssueFromError(describedFailure(error), run.runId, run.attempt);
   return yield* AgentConvex.use((convex) => convex.action(api.threads.recordAgentRunIssueFromAgent, { ...grantArgs(options), issue })).pipe(
-    Effect.flatMap(afterRun(options)),
+    Effect.flatMap(afterRun(options, "failed")),
     Effect.as(true),
     Effect.catchTag("PersistenceGrantInvalid", () => Effect.succeed(false)),
   );

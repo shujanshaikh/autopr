@@ -2,6 +2,7 @@ import { vi } from "vite-plus/test";
 
 vi.mock("@tanstack/react-start/server-only", () => ({}));
 
+import { CREW_TOOL_NAMES } from "@autopr/shared/agent-contract";
 import { Effect, Layer } from "effect";
 import { describe, expect, it } from "vite-plus/test";
 
@@ -33,7 +34,7 @@ describe("turnAgentTools", () => {
       "subagent_open_pr",
     ]);
     expect(names(turnAgentTools({ ...context, subagents: undefined }))).toEqual(["thread_read"]);
-    expect(names(turnAgentTools({ ...context, pilot: { name: "Pilot" } }))).toEqual(expect.arrayContaining(["crew_start", "crew_open_pr"]));
+    expect(names(turnAgentTools({ ...context, pilot: { name: "Pilot" } }))).toEqual(expect.arrayContaining([...CREW_TOOL_NAMES]));
   });
 
   it("gives every tool an object schema with finite numbers, which the model APIs require", () => {

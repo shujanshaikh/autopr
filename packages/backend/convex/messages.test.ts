@@ -8,6 +8,7 @@ import {
   listAssistantPieceMessagesForHydrationInternal,
   listEarlierTurns,
   listLatestTurn,
+  listRecentInternal,
   pageEarlierTurns,
   replayWithinBudget,
 } from "./messages";
@@ -66,6 +67,14 @@ describe("thread message turns", () => {
     const second = await page(first.continueCursor);
     expect(ids(second.page)).toEqual(["u1"]);
     expect(second.isDone).toBe(true);
+  });
+
+  it("reads only the latest messages, oldest first, and only for their owner", async () => {
+    const recent = (authorId: string, limit: number) =>
+      handlerOf(listRecentInternal)(context("owner"), { authorId, threadId: "thread-1", limit });
+    expect(ids(await recent("owner", 3))).toEqual(["a1", "u2", "a2"]);
+    expect(ids(await recent("owner", 0))).toEqual(["a2"]);
+    expect(await recent("stranger", 3)).toEqual([]);
   });
 
   it("loads stored replies by id and only for their owner", async () => {

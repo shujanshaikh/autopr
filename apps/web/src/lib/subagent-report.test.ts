@@ -1,7 +1,7 @@
 import type { SubagentSummary } from "@autopr/backend/convex/lib/subagent";
 import { describe, expect, it } from "vite-plus/test";
 
-import { formatSubagents, subagentDiffText, subagentReportText } from "./subagent-report";
+import { formatSubagents, subagentReportText } from "./subagent-report";
 
 const subagent = (overrides: Partial<SubagentSummary> = {}): SubagentSummary => ({
   threadId: "child-1",
@@ -42,12 +42,8 @@ describe("subagent report", () => {
     ]);
     expect(text).toMatch(/^Subagent report: 2 subagents finished a turn\./);
     expect(text).toContain("**Subagent 1: Fix login**");
-    expect(text).toContain("[5 more characters; use subagent_read for the full message]");
+    expect(text).toContain("[5 more characters; use subagent_read with messages 1 for all of it]");
     expect(text).toContain("It has already started another turn.");
     expect(subagentReportText([subagent()])).toContain("It ended its turn without a message.");
-  });
-
-  it("says so when a subagent changed nothing", () => {
-    expect(subagentDiffText(subagent(), "  \n")).toMatch(/No changes against its base branch\.$/);
   });
 });

@@ -1,7 +1,6 @@
 import "@tanstack/react-start/server-only";
 
 import { SubagentError, type SubagentPort } from "@autopr/agent";
-import { keepSandboxAwake, Sandboxes, shellQuote } from "@autopr/agent/sandbox";
 import { api } from "@autopr/backend/convex/_generated/api";
 import type { SubagentSummary } from "@autopr/backend/convex/lib/subagent";
 import {
@@ -11,22 +10,20 @@ import {
   subagentReportMetadata,
   type SubagentPlacement,
 } from "@autopr/shared/subagent";
-import { activeRun } from "@autopr/shared/thread-run";
 import { Cause, Clock, Effect, Schedule } from "effect";
 import type { HttpServerRequest } from "effect/http";
 import { nanoid } from "nanoid";
 
-import { stopAgentRun } from "#/lib/agent-run-stop-server";
 import { startThreadAgentTurn } from "#/lib/agent-turn-start-server";
-import { ApiError, loadThread, resolveThreadWorkspace, threadSandbox } from "#/lib/api-route-server";
+import { ApiError } from "#/lib/api-route-server";
 import { asOwner } from "#/lib/autopilot-server";
 import { ConvexServer } from "#/lib/convex-server";
-import { failureMessage, resolveModelChoice, shipThreadPullRequest } from "#/lib/pilot-server";
-import { crewTranscript, reportedTurn } from "#/lib/pilot-report";
-import { openSandboxRepo } from "#/lib/sandbox-git-server";
+import { failureMessage, REPORTED_MESSAGES, resolveModelChoice } from "#/lib/pilot-server";
+import { crewTranscript, reportedTurn, threadDiffText } from "#/lib/pilot-report";
 import { type ServerServices, ServerRuntime } from "#/lib/server-runtime";
-import { describeSubagent, formatSubagents, subagentDiffText, subagentReportText } from "#/lib/subagent-report";
+import { describeSubagent, formatSubagents, subagentReportText } from "#/lib/subagent-report";
 import { triggerSubagentWake } from "#/lib/subagent-trigger";
+import { readThreadDiff, shipThreadPullRequest, stopThreadTurn } from "#/lib/thread-work-server";
 
 export interface SubagentOwner {
   readonly authorId: string;
@@ -49,16 +46,6 @@ export interface SubagentWake {
 
 export const MAX_SUBAGENT_WAKE_RETRIES = 2;
 
-const DIFF_SCRIPT = (baseBranch: string) => [
-  `base=$(git merge-base HEAD ${shellQuote(`refs/remotes/origin/${baseBranch}`)} 2>/dev/null || git rev-parse HEAD)`,
-  `untracked=$(git ls-files --others --exclude-standard)`,
-  `if [ -n "$untracked" ]; then echo "Untracked files:"; echo "$untracked"; echo; fi`,
-  `git diff --stat "$base"`,
-  "echo",
-  `git diff "$base"`,
-  `git ls-files --others --exclude-standard -z | xargs -0 -r -n1 git diff --no-index -- /dev/null || true`,
-].join("\n");
-
 const sendToSubagent = (parent: SubagentParent, subagent: Pick<SubagentSummary, "threadId" | "path">, text: string) =>
   startThreadAgentTurn({ projectId: parent.projectId, threadId: subagent.threadId }, {
     message: {
@@ -77,19 +64,6 @@ const placementText = (placement: SubagentPlacement, subagent: SubagentSummary |
         subagent?.sandboxId ? `(machine ${subagent.sandboxId})` : undefined,
         subagent?.branch ? `on branch ${subagent.branch} from ${subagent.baseBranch ?? "the base branch"}` : undefined,
       ].filter(Boolean).join(" ");
-
-const readDiff = Effect.fn("subagent.readDiff")(function* (projectId: string, subagent: SubagentSummary) {
-  const convex = yield* ConvexServer;
-  const { thread } = yield* loadThread({ projectId, threadId: subagent.threadId });
-  const sandbox = yield* threadSandbox(thread);
-  yield* convex.mutation(api.threads.reserveThreadSandbox, { threadId: thread.threadId, sandboxId: sandbox.sandboxId });
-  const workspace = yield* resolveThreadWorkspace(thread);
-  const machine = yield* Sandboxes.use((sandboxes) => sandboxes.connect(sandbox));
-  yield* keepSandboxAwake(machine.sandbox);
-  const repo = yield* openSandboxRepo({ ...sandbox, path: workspace.worktreePath });
-  const result = yield* repo.run(DIFF_SCRIPT(workspace.baseBranch));
-  return subagentDiffText(subagent, result.output);
-}, Effect.scoped);
 
 export function makeSubagentPort(owner: SubagentOwner, parent: SubagentParent): SubagentPort {
   const run = <A, E>(
@@ -156,7 +130,7 @@ export function makeSubagentPort(owner: SubagentOwner, parent: SubagentParent): 
     read: ({ subagent: ref, messages }) => run("Could not read the subagent.", Effect.gen(function* () {
       const subagent = yield* find(ref);
       if (subagent.status === "draft") return `${describeSubagent(subagent)}\n\nDraft prompt:\n${subagent.prompt}`;
-      const rows = yield* ConvexServer.use((convex) => convex.action(api.messages.listByThreadHydrated, { threadId: subagent.threadId }));
+      const rows = yield* ConvexServer.use((convex) => convex.action(api.messages.listRecent, { threadId: subagent.threadId, limit: messages }));
       return [describeSubagent(subagent), crewTranscript(rows, messages)].join("\n\n");
     })),
 
@@ -164,17 +138,15 @@ export function makeSubagentPort(owner: SubagentOwner, parent: SubagentParent): 
 
     stop: ({ subagent: ref }) => run("Could not stop the subagent.", Effect.gen(function* () {
       const subagent = yield* find(ref);
-      const thread = yield* ConvexServer.use((convex) => convex.query(api.threads.get, { threadId: subagent.threadId }));
-      const running = activeRun(thread);
-      if (!running) return `${subagentLabel(subagent.path)} is not working.`;
-      yield* stopAgentRun({ projectId: parent.projectId, threadId: subagent.threadId, runId: running.runId });
+      if (!(yield* stopThreadTurn({ projectId: parent.projectId, threadId: subagent.threadId }))) return `${subagentLabel(subagent.path)} is not working.`;
       return `Stopped ${subagentLabel(subagent.path)}. It is idle until you message it.`;
     })),
 
-    diff: ({ subagent: ref }) => run("Could not read the subagent's changes.", Effect.gen(function* () {
+    diff: ({ subagent: ref, path }) => run("Could not read the subagent's changes.", Effect.gen(function* () {
       const subagent = yield* find(ref);
       if (subagent.placement !== "fresh") return yield* fails(subagent, "has no machine of its own, so it has no changes to show.");
-      return yield* readDiff(parent.projectId, subagent);
+      const output = yield* readThreadDiff({ projectId: parent.projectId, threadId: subagent.threadId }, path);
+      return threadDiffText(describeSubagent(subagent), output, path);
     })),
 
     openPullRequest: ({ subagent: ref, draft }) => run("Could not open the pull request.", Effect.gen(function* () {
@@ -191,7 +163,7 @@ export const runSubagentWake = Effect.fn("runSubagentWake")(function* (wake: Sub
   const pending = yield* convex.query(api.subagents.pendingReports, { threadId: wake.threadId });
   if (!pending || pending.reports.length === 0) return;
   const reports = yield* Effect.forEach(pending.reports, (report) =>
-    convex.action(api.messages.listByThreadHydrated, { threadId: report.threadId }).pipe(
+    convex.action(api.messages.listRecent, { threadId: report.threadId, limit: REPORTED_MESSAGES }).pipe(
       Effect.map((messages) => reportedTurn(messages, report.reportedAt)),
       Effect.catch((error) => Effect.as(Effect.logWarning("Could not read a subagent's last message", error), {})),
       Effect.map((turn) => ({ ...report, ...turn })),
