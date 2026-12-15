@@ -86,6 +86,7 @@ function harness(path: string, options: {
   project?: Doc<"projects">;
   lookup?: "stalled";
   completed?: boolean;
+  renamedDuringCheckout?: string;
   signedIn?: boolean;
   pullRequestHead?: { repositoryFullName: string; branch: string; branchAvailable: boolean } | "gone";
 } = {}) {
@@ -108,9 +109,13 @@ function harness(path: string, options: {
     "threads:get": () => current,
     "projects:get": () => options.project,
     "threads:completeThreadMachineSetup": (args) => {
-      if (options.completed === false) return false;
+      if (options.completed === false) return { status: "replaced" };
+      if (options.renamedDuringCheckout && args.featureBranch !== options.renamedDuringCheckout) {
+        current = { ...current, featureBranch: options.renamedDuringCheckout };
+        return { status: "renamed", featureBranch: options.renamedDuringCheckout };
+      }
       current = { ...current, sandboxId: "machine-1", worktreeStatus: "ready", headSha: args.headSha as string };
-      return true;
+      return { status: "ready" };
     },
     "threads:failThreadMachineSetup": () => null,
     "threads:reserveThreadSandbox": () => null,
@@ -272,6 +277,17 @@ describe("prepareThreadMachine", () => {
       expect(existsSync(directory!)).toBe(false);
       expect(readFileSync(join(repo.path, ".git/seen"), "utf8")).toContain("askpass=none");
       expect(vi.mocked(tasks.trigger).mock.calls[0]?.[2]?.idempotencyKey).toContain(git(repo.seed, "rev-parse HEAD:.autopr/setup.sh"));
+    }).pipe(Effect.provide(ready.layer));
+  });
+
+  it.effect("renames the branch when its generated name arrives during the checkout", () => {
+    const repo = remote();
+    const ready = harness(repo.path, { renamedDuringCheckout: "autopr/faster-startup" });
+    return Effect.gen(function* () {
+      const prepared = yield* prepareThreadMachine(project(repo.origin), pending);
+      expect(prepared.workspace.featureBranch).toBe("autopr/faster-startup");
+      expect(git(repo.path, "branch --show-current")).toBe("autopr/faster-startup");
+      expect(git(repo.path, "config autopr.threadBranch")).toBe("autopr/faster-startup");
     }).pipe(Effect.provide(ready.layer));
   });
 

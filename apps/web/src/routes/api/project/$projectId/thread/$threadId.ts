@@ -6,13 +6,11 @@ import type { Doc } from "@autopr/backend/convex/_generated/dataModel";
 import type { GithubPullRequestSummary } from "@autopr/backend/convex/lib/gitStatus";
 import { threadGitActions, type ThreadGitAction } from "@autopr/backend/convex/lib/threadGitActions";
 import {
-  DEFAULT_THREAD_TITLE,
-  isTemporaryThreadFeatureBranch,
   readyThreadWorktree,
   resolveThreadBaseBranch,
 } from "@autopr/backend/convex/lib/threadWorktree";
 import { Sandboxes, type SandboxRuntimeNotStartedError } from "@autopr/agent/sandbox";
-import { Clock, Effect, Option, Redacted, Schema } from "effect";
+import { Clock, Effect, type Redacted, Schema } from "effect";
 
 import {
   ApiError,
@@ -28,14 +26,14 @@ import {
 import { triggerAutopilotForPullRequest } from "#/lib/autopilot-trigger";
 import { triggerPilotWake } from "#/lib/pilot-trigger";
 import { ConvexServer } from "#/lib/convex-server";
-import { generateBranchName, generateThreadTitle } from "#/lib/generated-git-metadata";
 import { GithubApi } from "#/lib/github-api";
 import { currentUserGithubToken, GithubApp, safeErrorMessage } from "#/lib/github-oauth-server";
 import { loadPullRequestChecksSummary } from "#/lib/pull-request-ci-server";
-import { openInspectedSandboxRepo, openSandboxRepo, renameBranch } from "#/lib/sandbox-git-server";
-import { ThreadGitMutationConflictError, threadGitLock } from "#/lib/thread-git-mutation-server";
+import { openInspectedSandboxRepo } from "#/lib/sandbox-git-server";
+import { ThreadGitMutationConflictError } from "#/lib/thread-git-mutation-server";
 import { emptyThreadGitStatus, readThreadDiff, readThreadGitFileDiff, readThreadGitStatus } from "#/lib/thread-git-status-server";
 import { gitConflictResponse, pullThreadBranch, runThreadGitWorkflow } from "#/lib/thread-git-workflow-server";
+import { nameThread } from "#/lib/thread-naming-server";
 
 type ThreadParams = { projectId: string; threadId: string };
 
@@ -228,83 +226,6 @@ const remove = Effect.fn("deleteThread")(function* (params: ThreadParams) {
   return Response.json(params);
 });
 
-function provisionalThreadWorkspace(thread: Doc<"threads">) {
-  return isTemporaryThreadFeatureBranch(thread.featureBranch, thread.threadId) ? readyThreadWorktree(thread) : null;
-}
-
-const generateTitle = Effect.fn("generateThreadTitle")(function* (
-  context: { project: Doc<"projects">; thread: Doc<"threads"> },
-  input: { message?: string },
-) {
-  const { project, thread } = context;
-  const { threadId } = thread;
-  const convex = yield* ConvexServer;
-  const regenerating = input.message === undefined;
-  const message = input.message ?? (yield* convex.query(api.messages.getFirstUserMessageForTitle, { threadId })) ?? undefined;
-  if (!message) {
-    return yield* new ApiError({ status: 409, code: "THREAD_HAS_NO_MESSAGE", message: "Add a message before regenerating the thread title." });
-  }
-
-  const shouldGenerateTitle = regenerating || thread.title === DEFAULT_THREAD_TITLE;
-  const metadataContext = { projectId: project.projectId, threadId };
-  const title = shouldGenerateTitle
-    ? yield* generateThreadTitle({
-        ...metadataContext,
-        message: message.slice(0, MAX_THREAD_TITLE_MESSAGE_LENGTH),
-      })
-    : thread.title;
-  const updated = regenerating
-    ? yield* convex.mutation(api.threads.updateRegeneratedTitle, { threadId, title, expectedTitle: thread.title })
-    : shouldGenerateTitle
-      ? yield* convex.mutation(api.threads.updateGeneratedTitle, { threadId, title })
-      : false;
-
-  if (regenerating) return Response.json({ title, updated });
-
-  const latestThread = yield* convex.query(api.threads.get, { threadId });
-  if (!latestThread || !provisionalThreadWorkspace(latestThread)) return Response.json({ title, updated });
-  const sandbox = yield* Effect.option(threadSandbox(latestThread));
-  if (Option.isNone(sandbox)) return Response.json({ title, updated });
-
-  const preferredBranch = yield* generateBranchName({ ...metadataContext, message });
-  const branch = yield* Effect.scoped(Effect.gen(function* () {
-    yield* threadGitLock(threadId, "rename_branch");
-    const currentThread = yield* convex.query(api.threads.get, { threadId });
-    const workspace = currentThread ? provisionalThreadWorkspace(currentThread) : null;
-    if (!currentThread || !workspace || currentThread.committedAt !== undefined || currentThread.pullRequest) {
-      return currentThread?.featureBranch;
-    }
-
-    const githubToken = yield* GithubApp.use((app) => app.repositoryToken(project.repoOwner, project.repoName));
-    yield* convex.mutation(api.threads.reserveThreadSandbox, { threadId, sandboxId: sandbox.value.sandboxId });
-    const repo = yield* openSandboxRepo({ ...sandbox.value, path: workspace.worktreePath });
-    const takenBranches = yield* convex.query(api.threads.listFeatureBranchesByProject, {
-      projectId: project.projectId,
-      excludeThreadId: threadId,
-    });
-    const renamed = yield* renameBranch(repo, { expectedBranch: workspace.featureBranch, preferredBranch, githubToken, takenBranches });
-    const persisted = yield* convex.mutation(api.threads.updateGeneratedFeatureBranch, {
-      threadId,
-      expectedBranch: workspace.featureBranch,
-      featureBranch: renamed.branch,
-    });
-    if (persisted) return renamed.branch;
-
-    yield* renameBranch(repo, {
-      expectedBranch: renamed.branch,
-      preferredBranch: workspace.featureBranch,
-      githubToken,
-      resolveCollisions: false,
-    });
-    return yield* new ApiError({
-      status: 500,
-      code: "TITLE_GENERATION_FAILED",
-      message: "The thread changed while its generated branch name was being saved.",
-    });
-  }));
-  return Response.json({ title, updated, branch });
-});
-
 function titleFailure(error: unknown) {
   if (error instanceof ThreadGitMutationConflictError) {
     return new ApiError({ status: 425, code: "GIT_OPERATION_CONFLICT", message: error.message });
@@ -316,8 +237,9 @@ const act = Effect.fn("threadAction")(function* (request: Request, params: Threa
   const input = yield* decodeBody(ThreadAction, new ApiError({ status: 400, code: "INVALID_THREAD_ACTION", message: "Invalid thread action." }));
 
   if (input.action === "generate_title" || input.action === "regenerate_title") {
-    return yield* Effect.flatMap(loadThread(params), (context) =>
-      generateTitle(context, { message: input.action === "generate_title" ? input.message : undefined })).pipe(
+    return yield* Effect.flatMap(loadThread(params), ({ project, thread }) =>
+      nameThread(project, thread, input.action === "generate_title" ? input.message : undefined)).pipe(
+      Effect.map((named) => Response.json(named)),
       Effect.mapError(titleFailure),
     );
   }

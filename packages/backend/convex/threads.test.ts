@@ -3,9 +3,12 @@ import { describe, expect, it } from "vite-plus/test";
 
 import { hashAgentPersistenceToken } from "./lib/agentPersistence";
 import { fakeDb, handlerOf } from "./lib/fakeDb.test-helper";
+import { createThreadFeatureBranch, DEFAULT_THREAD_TITLE } from "./lib/threadWorktree";
 import { createTurn, listThreadForAgentInternal, patchAssistantInternal } from "./messages";
 import {
+  claimFeatureBranchBeforeCheckout,
   claimThreadMachineDeletionInternal,
+  completeThreadMachineSetup,
   createFromGithubPullRequest,
   createSideThread,
   handOverRunFromAgentInternal,
@@ -20,6 +23,7 @@ import {
   recoverRun,
   stopActiveTurn,
   removeInternal,
+  reserveWorktreeInternal,
   type RunFinishedFromAgent,
   setUnread,
   updateGeneratedFeatureBranch,
@@ -82,6 +86,40 @@ describe("generated feature branches", () => {
     expect(await rename("autopr/Align-UI-With-Theme")).toBe(false);
     expect(await rename("autopr/align-ui-with-theme-2")).toBe(true);
     expect(thread().featureBranch).toBe("autopr/align-ui-with-theme-2");
+  });
+
+  const temporary = createThreadFeatureBranch(DEFAULT_THREAD_TITLE, "thread-1");
+  const claim = (ctx: unknown, takenBranches: string[] = []) => handlerOf(claimFeatureBranchBeforeCheckout)(ctx, {
+    threadId: "thread-1", preferredBranch: "autopr/faster-startup", takenBranches,
+  });
+
+  it("names a branch that is not checked out yet, skipping names on GitHub and in other threads", async () => {
+    const { ctx, thread } = await context({ sandboxId: undefined, worktreeStatus: "pending", baseBranch: "main", featureBranch: temporary });
+    await ctx.db.insert("threads", { threadId: "thread-2", projectId: "project-1", authorId: "owner", featureBranch: "autopr/faster-startup" });
+
+    expect(await claim(ctx, ["autopr/faster-startup-2"])).toBe("autopr/faster-startup-3");
+    expect(await claim(ctx)).toBeNull();
+    expect(await handlerOf(reserveWorktreeInternal)(ctx, {
+      authorId: "owner", threadId: "thread-1", baseBranch: "main", featureBranch: temporary, attemptId: "a",
+    })).toMatchObject({ acquired: true });
+    expect(thread()).toMatchObject({ featureBranch: "autopr/faster-startup-3", worktreeStatus: "provisioning" });
+  });
+
+  it("makes a checkout that started under the old name rename itself before the thread is ready", async () => {
+    const { ctx, thread } = await context({ worktreeStatus: "provisioning", worktreeProvisionAttemptId: "a", featureBranch: temporary });
+    const complete = (featureBranch: string) => handlerOf(completeThreadMachineSetup)(ctx, {
+      threadId: "thread-1", attemptId: "a", sandboxId: "thread-machine-1", worktreePath: "/home/app", headSha: "abc", featureBranch,
+    });
+    await claim(ctx);
+
+    expect(await complete(temporary)).toEqual({ status: "renamed", featureBranch: "autopr/faster-startup" });
+    expect(thread()).toMatchObject({ worktreeStatus: "provisioning" });
+    expect(await complete("autopr/faster-startup")).toEqual({ status: "ready" });
+  });
+
+  it("never renames a branch in Convex alone once a machine has checked it out", async () => {
+    const { ctx } = await context({ worktreeStatus: "pending", headSha: "abc", featureBranch: temporary });
+    expect(await claim(ctx)).toBeNull();
   });
 });
 

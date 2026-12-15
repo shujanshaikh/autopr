@@ -5,7 +5,7 @@ export const MAX_THREAD_TITLE_MESSAGE_LENGTH = 8_000;
 export const MAX_THREAD_TITLE_ATTEMPTS = 3;
 
 export function threadTitleRetryDelayMs(attempt: number) {
-  return attempt === 0 ? 750 : Math.min(8_000, 1_500 * 2 ** (attempt - 1));
+  return attempt === 0 ? 0 : Math.min(8_000, 1_500 * 2 ** (attempt - 1));
 }
 
 type TitleSourceMessage = { role: string; parts: readonly unknown[] };

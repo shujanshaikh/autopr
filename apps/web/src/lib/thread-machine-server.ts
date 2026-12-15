@@ -12,7 +12,7 @@ import { ApiError, loadThread, orApiError, resolveThreadWorkspace, threadSandbox
 import { ConvexServer } from "#/lib/convex-server";
 import { currentUserGithubToken, GithubApp, safeErrorMessage } from "#/lib/github-oauth-server";
 import { openInspectedSandboxRepo, openSandboxRepo, SandboxGitCommandError } from "#/lib/sandbox-git-server";
-import { checkoutThreadBranch } from "#/lib/thread-checkout-server";
+import { checkoutThreadBranch, renameCheckedOutBranch } from "#/lib/thread-checkout-server";
 import { SETUP_SNAPSHOT_TASK_ID } from "#/lib/trigger-agent-contract";
 import { WorkOSSession } from "#/lib/workos-session";
 import type { setupSnapshotTask } from "#/trigger/setup-snapshot";
@@ -115,19 +115,28 @@ const prepareOwnedMachine = Effect.fnUntraced(function* (project: Doc<"projects"
     ], { concurrency: "unbounded" });
     yield* keepSandboxAwake(sandbox);
     const repo = yield* openInspectedSandboxRepo(sandbox, claim.worktreePath);
-    const checkedOut = yield* checkoutThreadBranch(repo, project, latest ?? thread, claim, token);
-    const completed = yield* convex.mutation(api.threads.completeThreadMachineSetup, {
+    const target = { ...claim, featureBranch: latest?.featureBranch ?? claim.featureBranch };
+    const checkedOut = yield* checkoutThreadBranch(repo, project, latest ?? thread, target, token);
+    const complete = (featureBranch: string) => convex.mutation(api.threads.completeThreadMachineSetup, {
       threadId: thread.threadId,
       attemptId: claim.attemptId,
       sandboxId: claim.sandboxId,
       worktreePath: claim.worktreePath,
+      featureBranch,
       headSha: checkedOut.headSha,
       upstreamBranch: checkedOut.upstreamBranch,
     });
-    if (!completed) {
+    let { featureBranch } = target;
+    let completed = yield* complete(featureBranch);
+    if (completed.status === "renamed") {
+      yield* renameCheckedOutBranch(repo, featureBranch, completed.featureBranch);
+      featureBranch = completed.featureBranch;
+      completed = yield* complete(featureBranch);
+    }
+    if (completed.status !== "ready") {
       return yield* new ApiError({ status: 409, code: "THREAD_MACHINE_CHANGED", message: "The thread machine changed. Try again." });
     }
-    return checkedOut;
+    return { ...checkedOut, featureBranch };
   }).pipe(
     Effect.scoped,
     Effect.onError((cause) => convex.mutation(api.threads.failThreadMachineSetup, {
@@ -145,7 +154,7 @@ const prepareOwnedMachine = Effect.fnUntraced(function* (project: Doc<"projects"
   return {
     workspace: {
       baseBranch: claim.baseBranch,
-      featureBranch: claim.featureBranch,
+      featureBranch: checkedOut.featureBranch,
       worktreePath: claim.worktreePath,
       headSha: checkedOut.headSha,
       upstreamBranch: checkedOut.upstreamBranch,

@@ -102,6 +102,9 @@ const pullRequestStart = Effect.fnUntraced(function* (
   };
 });
 
+export const renameCheckedOutBranch = (repo: SandboxRepo, from: string, to: string) =>
+  repo.git(`branch -M -- ${shellQuote(from)} ${shellQuote(to)} && git config ${PREPARED_BRANCH} ${shellQuote(to)}`);
+
 export const checkoutThreadBranch = Effect.fn("checkoutThreadBranch")(function* (
   repo: SandboxRepo,
   project: Doc<"projects">,
