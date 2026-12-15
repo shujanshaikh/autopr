@@ -1,8 +1,10 @@
+import { api } from "@autopr/backend/convex/_generated/api";
 import { activeRun } from "@autopr/shared/thread-run";
+import { mergeThreadLists } from "@autopr/shared/thread-settled";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@autopr/ui/components/tooltip";
 import { cn } from "@autopr/ui/lib/utils";
 import { useMatchRoute, useNavigate } from "@tanstack/react-router";
-import { useConvex } from "convex/react";
+import { useConvex, useConvexAuth, useQuery } from "convex/react";
 import { MessageSquare, Plus, SquarePen, X } from "lucide-react";
 import { useEffect, useMemo, useState } from "react";
 import { PilotFace } from "#/components/pilot/pilot-face";
@@ -53,21 +55,28 @@ export function ThreadTabs({
   const navigate = useNavigate();
   const convex = useConvex();
   const matchRoute = useMatchRoute();
+  const { isAuthenticated } = useConvexAuth();
   const [tabs, setTabs] = useState<readonly ThreadTab[]>(readStoredTabs);
-  const threadsById = useMemo(() => new Map((threads ?? []).map((thread) => [thread.threadId, thread] as const)), [threads]);
+  const tabThreadIds = useMemo(() => tabs.map((tab) => tab.threadId), [tabs]);
+  const loadedTabThreads = useQuery(api.threads.listForTabs, isAuthenticated ? { threadIds: tabThreadIds } : "skip");
 
-  const [syncedFrom, setSyncedFrom] = useState<{ activeThreadId?: string; threads?: WorkspaceThread[] }>({});
-  if (syncedFrom.activeThreadId !== activeThreadId || syncedFrom.threads !== threads) {
+  const [syncedFrom, setSyncedFrom] = useState<{ activeThreadId?: string; tabThreads?: WorkspaceThread[] }>({});
+  const tabThreadsChanged = loadedTabThreads !== undefined && syncedFrom.tabThreads !== loadedTabThreads;
+  if (syncedFrom.activeThreadId !== activeThreadId || tabThreadsChanged) {
     let next = tabs;
     if (activeProjectId && activeThreadId && syncedFrom.activeThreadId !== activeThreadId) {
       next = withThreadTab(next, { projectId: activeProjectId, threadId: activeThreadId });
     }
-    if (threads && syncedFrom.threads !== threads) {
-      next = knownThreadTabs(next, new Set(threads.map((thread) => thread.threadId)));
+    if (tabThreadsChanged) {
+      next = knownThreadTabs(next, new Set(tabThreadIds), new Set(loadedTabThreads.map((thread) => thread.threadId)));
     }
-    setSyncedFrom({ activeThreadId, threads });
+    setSyncedFrom({ activeThreadId, tabThreads: loadedTabThreads ?? syncedFrom.tabThreads });
     if (next !== tabs) setTabs(next);
   }
+  const threadsById = useMemo(
+    () => new Map(mergeThreadLists([threads, syncedFrom.tabThreads]).map((thread) => [thread.threadId, thread] as const)),
+    [syncedFrom.tabThreads, threads],
+  );
 
   useEffect(() => {
     storeTabs(tabs);

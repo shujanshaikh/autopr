@@ -173,12 +173,17 @@ export default defineSchema({
     .index("by_subagent_parent", ["subagent.parentThreadId"])
     .index("by_project", ["projectId"])
     .index("by_author", ["authorId"])
+    .index("by_author_top_level_updated", ["authorId", "parentThreadId", "subagent.parentThreadId", "updatedAt"])
+    .index("by_author_snoozed", ["authorId", "snoozedUntil"])
+    .index("by_author_settled_override", ["authorId", "settledOverride"])
+    .index("by_author_pilot", ["authorId", "pilot.face"])
     .index("by_author_project", ["authorId", "projectId"])
     .index("by_author_project_pull_request", ["authorId", "projectId", "pullRequest.number"])
     .index("by_author_project_git_status_pull_request", ["authorId", "projectId", "gitStatus.pullRequest.number"])
     .index("by_author_project_feature_branch", ["authorId", "projectId", "featureBranch"])
     .index("by_sandbox_last_active", ["sandboxLastActiveAt"])
-    .index("by_autopilot_pull_request", ["autopilot.pullRequestKey"]),
+    .index("by_autopilot_pull_request", ["autopilot.pullRequestKey"])
+    .searchIndex("search_title", { searchField: "title", filterFields: ["authorId", "parentThreadId", "subagent.parentThreadId"] }),
 
   gitOperations: defineTable({
     operationId: v.string(),

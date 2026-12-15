@@ -1,4 +1,6 @@
 import { activeRun, isThreadBusy, queuedRun } from "@autopr/shared/thread-run";
+import { settledThreadsBefore } from "@autopr/shared/thread-settled";
+import { paginationOptsValidator } from "convex/server";
 import { v, type Infer } from "convex/values";
 import { Clock, Effect, Equal } from "effect";
 
@@ -27,7 +29,7 @@ import {
   type RunOutcome,
   runOutcomeValidator,
 } from "./lib/autopilot";
-import { releaseCrew } from "./lib/pilot";
+import { crewOf, releaseCrew } from "./lib/pilot";
 import { hasOwnMachine, machineOwnerId, subagentDescendants, subagentWakeTargets } from "./lib/subagent";
 import { threadListRow } from "./lib/threadListRow";
 import { pilotDrive, deleteDriveData } from "./lib/drive";
@@ -665,8 +667,70 @@ export const listByProject = query({
 });
 
 export const listForSidebar = query({
-  args: {},
-  handler: (ctx) => runQueryHandler(ctx, Effect.gen(function* () {
+  args: { settledBefore: v.optional(v.number()) },
+  handler: (ctx, args) => runQueryHandler(ctx, Effect.gen(function* () {
+    const identity = yield* currentIdentity;
+    if (!identity) {
+      return [];
+    }
+
+    const authorId = identity.subject;
+    const settledBefore = args.settledBefore ?? settledThreadsBefore(yield* Clock.currentTimeMillis);
+    const [recent, snoozed, keptActive, pilots] = yield* Effect.all([
+      dbRead((db) => db
+        .query("threads")
+        .withIndex("by_author_top_level_updated", (q) => q
+          .eq("authorId", authorId)
+          .eq("parentThreadId", undefined)
+          .eq("subagent.parentThreadId", undefined)
+          .gte("updatedAt", settledBefore))
+        .collect()),
+      dbRead((db) => db
+        .query("threads")
+        .withIndex("by_author_snoozed", (q) => q.eq("authorId", authorId).gte("snoozedUntil", settledBefore))
+        .collect()),
+      dbRead((db) => db
+        .query("threads")
+        .withIndex("by_author_settled_override", (q) => q.eq("authorId", authorId).eq("settledOverride", "active"))
+        .collect()),
+      dbRead((db) => db
+        .query("threads")
+        .withIndex("by_author_pilot", (q) => q.eq("authorId", authorId).gte("pilot.face", ""))
+        .collect()),
+    ], { concurrency: "unbounded" });
+    const crews = yield* Effect.forEach(pilots, crewOf, { concurrency: "unbounded" });
+    const threads = new Map<string, Doc<"threads">>();
+    for (const thread of [...recent, ...snoozed, ...keptActive, ...pilots, ...crews.flat()]) {
+      if (!thread.parentThreadId && !thread.subagent) threads.set(thread.threadId, thread);
+    }
+    return [...threads.values()].sort((left, right) => right.updatedAt - left.updatedAt).map(threadListRow);
+  })),
+});
+
+export const listSettledForSidebar = query({
+  args: { settledBefore: v.number(), paginationOpts: paginationOptsValidator },
+  handler: (ctx, args) => runQueryHandler(ctx, Effect.gen(function* () {
+    const identity = yield* currentIdentity;
+    if (!identity) {
+      return { page: [], isDone: true, continueCursor: "" };
+    }
+
+    const result = yield* dbRead((db) => db
+      .query("threads")
+      .withIndex("by_author_top_level_updated", (q) => q
+        .eq("authorId", identity.subject)
+        .eq("parentThreadId", undefined)
+        .eq("subagent.parentThreadId", undefined)
+        .lt("updatedAt", args.settledBefore))
+      .order("desc")
+      .paginate(args.paginationOpts));
+    return { ...result, page: result.page.map(threadListRow) };
+  })),
+});
+
+export const searchForSidebar = query({
+  args: { search: v.string() },
+  handler: (ctx, args) => runQueryHandler(ctx, Effect.gen(function* () {
     const identity = yield* currentIdentity;
     if (!identity) {
       return [];
@@ -674,10 +738,30 @@ export const listForSidebar = query({
 
     const threads = yield* dbRead((db) => db
       .query("threads")
-      .withIndex("by_author", (q) => q.eq("authorId", identity.subject))
-      .order("desc")
-      .collect());
-    return threads.flatMap((thread) => thread.parentThreadId || thread.subagent ? [] : [threadListRow(thread)]);
+      .withSearchIndex("search_title", (q) => q
+        .search("title", args.search)
+        .eq("authorId", identity.subject)
+        .eq("parentThreadId", undefined)
+        .eq("subagent.parentThreadId", undefined))
+      .take(50));
+    return threads.map(threadListRow);
+  })),
+});
+
+export const listForTabs = query({
+  args: { threadIds: v.array(v.string()) },
+  handler: (ctx, args) => runQueryHandler(ctx, Effect.gen(function* () {
+    const identity = yield* currentIdentity;
+    if (!identity) {
+      return [];
+    }
+
+    const threads = yield* Effect.forEach(
+      args.threadIds,
+      (threadId) => findOwnedThread(threadId, identity.subject),
+      { concurrency: "unbounded" },
+    );
+    return threads.flatMap((thread) => thread && !thread.parentThreadId && !thread.subagent ? [threadListRow(thread)] : []);
   })),
 });
 

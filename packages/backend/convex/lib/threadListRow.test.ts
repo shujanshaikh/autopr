@@ -105,7 +105,7 @@ const defined = (rows: unknown) => JSON.parse(JSON.stringify(rows)) as unknown;
 
 describe("thread list queries", () => {
   it("sends the sidebar only the fields its rows show", async () => {
-    const rows = await handlerOf(listForSidebar)(context(), {});
+    const rows = await handlerOf(listForSidebar)(context(), { settledBefore: 0 });
     expect(defined(rows)).toEqual([sidebarRow]);
   });
 

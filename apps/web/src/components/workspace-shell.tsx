@@ -28,6 +28,7 @@ import { SidebarResizeHandle, sidebarWidthValue, useSidebarWidth } from "#/compo
 import { ThreadTabs } from "#/components/thread-tabs";
 import { WorkspaceSidebar } from "#/components/workspace-sidebar";
 import type { GithubRepositoryChoice } from "#/lib/github-api";
+import { useLiveSidebarThreads } from "#/lib/sidebar-threads";
 import { useWarmRecentThreads } from "#/lib/thread-messages-query";
 
 const SettingsDialog = lazy(() =>
@@ -56,7 +57,7 @@ export function WorkspaceShell({
   if (settingsTab && !settingsUsed) setSettingsUsed(true);
   const { isAuthenticated } = useConvexAuth();
   const projects = useQuery(api.projects.list, isAuthenticated ? {} : "skip");
-  const threads = useQuery(api.threads.listForSidebar, isAuthenticated ? {} : "skip");
+  const threads = useLiveSidebarThreads();
   useWarmRecentThreads(threads);
   const removeProjectWithSandbox = useAction(api.projectActions.removeWithSandbox);
   const pathname = useRouterState({ select: (state) => state.location.pathname });

@@ -34,7 +34,7 @@ import { PilotRow } from "#/components/pilot/pilot-row";
 import { CommandPalette } from "#/components/command-palette";
 import { AutoprIcon } from "#/components/icons/autopr-logo";
 import { Link, useNavigate, useRouter, useRouterState } from "@tanstack/react-router";
-import { useConvex, useMutation } from "convex/react";
+import { useConvex, useConvexAuth, useMutation, usePaginatedQuery, useQuery } from "convex/react";
 import type { FunctionReturnType } from "convex/server";
 import {
   ArrowRightLeft,
@@ -70,6 +70,7 @@ import {
   useMemo,
   useRef,
   useState,
+  useDeferredValue,
   useEffectEvent,
   type CSSProperties,
   type KeyboardEvent as ReactKeyboardEvent,
@@ -87,8 +88,9 @@ import { deleteThreadWithCleanup } from "#/lib/delete-thread";
 import { fetchJson } from "#/lib/fetch-json";
 import { formatRelativeTime } from "@autopr/shared/relative-time";
 import { threadApi } from "@autopr/shared/web-api";
-import { isThreadSettled } from "@autopr/shared/thread-settled";
+import { isThreadSettled, mergeThreadLists } from "@autopr/shared/thread-settled";
 import type { PullRequestSignal, ThreadActivity } from "@autopr/backend/convex/lib/threadListRow";
+import { sidebarSettledBefore } from "#/lib/sidebar-threads";
 import { prefetchThread } from "#/lib/thread-messages-query";
 import { requestGeneratedThreadTitle } from "#/lib/thread-title-generation";
 import {
@@ -832,11 +834,11 @@ type ThreadRowOptions = {
 function sidebarListState(
   threads: WorkspaceThread[] | undefined,
   projects: WorkspaceProject[] | undefined,
-  threadCount: number,
+  hasThreads: boolean,
 ) {
   if (threads === undefined || projects === undefined) return "loading";
   if (projects.length === 0) return "no-projects";
-  return threadCount === 0 ? "empty" : "ready";
+  return hasThreads ? "ready" : "empty";
 }
 
 function SidebarSearchField({
@@ -998,6 +1000,7 @@ function SidebarThreadList({
   visibleSnoozed,
   visibleSettled,
   hiddenSettledCount,
+  moreSettled,
   showJumpHints,
   nowTimestamp,
   snoozedShelfExpanded,
@@ -1014,6 +1017,7 @@ function SidebarThreadList({
   visibleSnoozed: WorkspaceThread[];
   visibleSettled: WorkspaceThread[];
   hiddenSettledCount: number;
+  moreSettled: boolean;
   showJumpHints: boolean;
   nowTimestamp: number;
   snoozedShelfExpanded: boolean;
@@ -1083,7 +1087,7 @@ function SidebarThreadList({
             : undefined,
         });
       })}
-      {settled.length > 0 ? (
+      {settled.length > 0 || moreSettled ? (
         <li className="list-none">
           <button
             type="button"
@@ -1092,7 +1096,7 @@ function SidebarThreadList({
             className="mt-3 flex h-7 w-full items-center gap-1.5 rounded-lg px-2.5 text-left text-[12px] text-sidebar-foreground/45 transition hover:bg-sidebar-accent/60 hover:text-sidebar-foreground focus-visible:ring-1 focus-visible:ring-sidebar-ring/50"
           >
             <span>Settled</span>
-            <span className="text-[11px] tabular-nums text-sidebar-foreground/30">{settled.length}</span>
+            <span className="text-[11px] tabular-nums text-sidebar-foreground/30">{settled.length}{moreSettled ? "+" : ""}</span>
             <ChevronRight className={cn("ml-auto size-3 transition-transform", settledExpanded && "rotate-90")} aria-hidden="true" />
           </button>
         </li>
@@ -1107,17 +1111,19 @@ function SidebarThreadList({
             : undefined,
         });
       })}
-      {hiddenSettledCount > 0 ? (
+      {settledExpanded && (hiddenSettledCount > 0 || moreSettled) ? (
         <li className="list-none">
           <button
             type="button"
             onClick={onShowMoreSettled}
             className="mt-1 flex h-[30px] w-full items-center justify-center gap-1.5 rounded-[6px] border border-dashed border-sidebar-border font-mono text-[10px] text-sidebar-foreground/40 transition hover:border-sidebar-foreground/25 hover:bg-sidebar-accent/40 hover:text-sidebar-foreground"
           >
-            Show {Math.min(hiddenSettledCount, SETTLED_PAGE_COUNT)} more
-            <span className="text-sidebar-foreground/25">
-              ({hiddenSettledCount} settled hidden)
-            </span>
+            Show {moreSettled ? SETTLED_PAGE_COUNT : Math.min(hiddenSettledCount, SETTLED_PAGE_COUNT)} more
+            {hiddenSettledCount > 0 ? (
+              <span className="text-sidebar-foreground/25">
+                ({hiddenSettledCount}{moreSettled ? "+" : ""} settled hidden)
+              </span>
+            ) : null}
           </button>
         </li>
       ) : null}
@@ -1218,7 +1224,7 @@ function SidebarActionError({ error, hidden }: { error: string | null; hidden: b
 
 export function WorkspaceSidebar({
   projects,
-  threads,
+  threads: liveThreads,
   activeProjectId,
   activeThreadId,
   onCreateProject,
@@ -1251,6 +1257,7 @@ export function WorkspaceSidebar({
   const [searchQuery, setSearchQuery] = useState("");
   const [searchOpen, setSearchOpen] = useState(false);
   const [paletteOpen, setPaletteOpen] = useState(false);
+  const [paletteQuery, setPaletteQuery] = useState("");
   const [settledVisibleCount, setSettledVisibleCount] = useState(SETTLED_INITIAL_COUNT);
   const [snoozedShelfExpanded, setSnoozedShelfExpanded] = useState(false);
   const [settledExpanded, setSettledExpanded] = useState(false);
@@ -1269,6 +1276,20 @@ export function WorkspaceSidebar({
     () => resolveSnoozePresets(new Date(nowTimestamp)),
     [nowTimestamp],
   );
+
+  const { isAuthenticated } = useConvexAuth();
+  const settledPages = usePaginatedQuery(
+    api.threads.listSettledForSidebar,
+    isAuthenticated ? { settledBefore: sidebarSettledBefore } : "skip",
+    { initialNumItems: SETTLED_INITIAL_COUNT },
+  );
+  const serverSearch = useDeferredValue((paletteOpen ? paletteQuery : searchQuery).trim());
+  const searchResults = useQuery(api.threads.searchForSidebar, isAuthenticated && serverSearch ? { search: serverSearch } : "skip");
+  const threads = useMemo(
+    () => liveThreads && mergeThreadLists([liveThreads, settledPages.results, searchResults]),
+    [liveThreads, searchResults, settledPages.results],
+  );
+  const moreSettled = !searchQuery.trim() && settledPages.status !== "Exhausted";
 
   const projectsById = useMemo(
     () => new Map((projects ?? []).map((project) => [project.projectId, project] as const)),
@@ -1316,7 +1337,7 @@ export function WorkspaceSidebar({
   );
   const hiddenSettledCount = settledExpanded ? Math.max(0, settled.length - visibleSettled.length) : 0;
   const threadCount = pinned.length + active.length + snoozed.length + settled.length;
-  const listState = sidebarListState(threads, projects, threadCount);
+  const listState = sidebarListState(threads, projects, threadCount > 0 || moreSettled);
   const visibleThreads = useMemo(
     () => [...pinned, ...active, ...visibleSnoozed, ...visibleSettled],
     [active, pinned, visibleSettled, visibleSnoozed],
@@ -1789,13 +1810,17 @@ export function WorkspaceSidebar({
                   visibleSnoozed={visibleSnoozed}
                   visibleSettled={visibleSettled}
                   hiddenSettledCount={hiddenSettledCount}
+                  moreSettled={moreSettled}
                   showJumpHints={showJumpHints}
                   nowTimestamp={nowTimestamp}
                   snoozedShelfExpanded={snoozedShelfExpanded}
                   settledExpanded={settledExpanded}
                   onToggleSnoozedShelf={() => setSnoozedShelfExpanded((expanded) => !expanded)}
                   onToggleSettled={() => setSettledExpanded((expanded) => !expanded)}
-                  onShowMoreSettled={() => setSettledVisibleCount((count) => count + SETTLED_PAGE_COUNT)}
+                  onShowMoreSettled={() => {
+                    setSettledVisibleCount((count) => count + SETTLED_PAGE_COUNT);
+                    if (moreSettled) settledPages.loadMore(SETTLED_PAGE_COUNT);
+                  }}
                   renderThreadRow={renderThreadRow}
                 />
               ) : (
@@ -1856,6 +1881,7 @@ export function WorkspaceSidebar({
       <CommandPalette
         open={paletteOpen}
         onOpenChange={setPaletteOpen}
+        onQueryChange={setPaletteQuery}
         canStartThread={Boolean(orderedProjects?.length)}
         threads={(threads ?? []).map((thread) => ({
           threadId: thread.threadId,
