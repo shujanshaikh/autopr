@@ -6,7 +6,6 @@ import { useMutation } from "convex/react";
 import { ExternalLink, GitBranch, GitPullRequest, Network } from "lucide-react";
 import { useState } from "react";
 
-import Loader from "#/components/loader";
 import { SideThreadView } from "./side-thread-view";
 import { SubagentStatusMark, subagentStatusLabel, type ThreadSubagent, type ThreadSubagentLink } from "./thread-subagents";
 
@@ -118,9 +117,7 @@ export function SubagentView({
       </div>
       {subagent === null ? (
         <p className="p-5 text-sm text-muted-foreground">This subagent no longer exists.</p>
-      ) : subagent === undefined ? (
-        <Loader />
-      ) : subagent.status === "draft" ? (
+      ) : subagent === undefined ? null : subagent.status === "draft" ? (
         <SubagentDraft key={subagent.prompt} subagent={subagent} />
       ) : (
         <SideThreadView projectId={projectId} threadId={link.threadId} missing="This subagent no longer exists." />

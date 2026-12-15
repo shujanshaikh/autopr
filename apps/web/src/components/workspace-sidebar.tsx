@@ -1375,7 +1375,7 @@ export function WorkspaceSidebar({
       ...(collapsedPilotIds.has(pilot.threadId) || pilot.pilot?.archivedAt ? [] : crewByPilot.get(pilot.threadId) ?? []),
     ]);
     for (const thread of [...pilotRows, ...visibleThreads].slice(0, MOBILE_PREFETCH_THREADS)) {
-      prefetchThread(convex, thread.threadId);
+      void prefetchThread(convex, thread.threadId);
     }
   });
   const threadsLoaded = threads !== undefined;
@@ -1626,7 +1626,7 @@ export function WorkspaceSidebar({
       onRenamingTitleChange={setRenamingTitle}
       onActivate={() => activateThread(thread)}
       onPrefetch={() => {
-        prefetchThread(convex, thread.threadId);
+        void prefetchThread(convex, thread.threadId);
         void router.preloadRoute({
           to: "/project/$projectId/thread/$threadId",
           params: { projectId: thread.projectId, threadId: thread.threadId },
@@ -1761,7 +1761,7 @@ export function WorkspaceSidebar({
                         onCancelRename={() => setRenamingThreadId(null)}
                         onToggle={() => togglePilot(pilot.threadId)}
                         onActivate={() => activateThread(pilot)}
-                        onPrefetch={() => prefetchThread(convex, pilot.threadId)}
+                        onPrefetch={() => void prefetchThread(convex, pilot.threadId)}
                         onRename={() => {
                           setRenamingThreadId(pilot.threadId);
                           setRenamingTitle(pilot.title ?? "");

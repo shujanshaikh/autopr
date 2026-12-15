@@ -388,9 +388,28 @@ function AssistantRunTimerRow({
   );
 }
 
+const OLDER_MESSAGES_AT_ONCE = 4;
+
+const latestTurnStart = (messages: UIMessage[]) =>
+  Math.max(0, messages.findLastIndex((message) => message.role === "user"));
+
+function useShownMessages(messages: UIMessage[], earlierMessages: EarlierMessages | undefined) {
+  const [firstShownId, setFirstShownId] = useState(() => messages[latestTurnStart(messages)]?.id);
+  const firstShown = messages.findIndex((message) => message.id === firstShownId);
+  const hidden = firstShownId === undefined ? 0 : firstShown === -1 ? latestTurnStart(messages) : firstShown;
+  const shown = useMemo(() => hidden === 0 ? messages : messages.slice(hidden), [hidden, messages]);
+  const nextShownId = messages[Math.max(0, hidden - OLDER_MESSAGES_AT_ONCE)]?.id;
+  const showOlder = useCallback(() => setFirstShownId(nextShownId), [nextShownId]);
+  const earlier = useMemo(
+    () => hidden > 0 ? { more: true, loading: false, failed: false, load: showOlder } : earlierMessages,
+    [earlierMessages, hidden, showOlder],
+  );
+  return { shown, earlier };
+}
+
 export function ThreadMessages({
-  messages,
-  earlierMessages,
+  messages: allMessages,
+  earlierMessages: unloadedMessages,
   ready,
   error,
   initialPrompt,
@@ -424,6 +443,7 @@ export function ThreadMessages({
   emptyState?: ReactNode;
 }) {
   const { scrollMessagesToTop } = useUserPreferences().preferences;
+  const { shown: messages, earlier: earlierMessages } = useShownMessages(allMessages, unloadedMessages);
   const displayedMessages = useMemo<UIMessage[]>(
     () => messages.length === 0 && initialPrompt
       ? [{ id: "thread-start-prompt", role: "user", parts: [{ type: "text", text: initialPrompt }] }]

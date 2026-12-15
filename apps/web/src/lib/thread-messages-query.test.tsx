@@ -8,15 +8,33 @@ const mocks = vi.hoisted(() => ({
   rows: undefined as unknown,
   earlier: { results: [] as unknown[], status: "Exhausted", loadMore: vi.fn() },
   hydrate: vi.fn(async (_args: unknown) => [] as unknown[]),
+  turns: new Map<string, unknown[]>(),
+  watchers: new Map<string, () => void>(),
+}));
+
+const convex = vi.hoisted(() => ({
+  watchQuery: (query: FunctionReference<"query">, { threadId }: { threadId: string }) => ({
+    localQueryResult: () => mocks.turns.get(threadId),
+    onUpdate: (listener: () => void) => {
+      const key = `${getFunctionName(query)} ${threadId}`;
+      mocks.watchers.set(key, listener);
+      return () => mocks.watchers.delete(key);
+    },
+  }),
+  prewarmQuery: () => undefined,
+  query: async (query: FunctionReference<"query">, { threadId }: { threadId: string }) =>
+    getFunctionName(query) === "messages:listLatestTurn" ? mocks.turns.get(threadId) ?? [] : { page: [] },
+  action: (_action: unknown, args: unknown) => mocks.hydrate(args),
 }));
 
 vi.mock("convex/react", () => ({
   useQuery: (query: FunctionReference<"query">) => getFunctionName(query) === "messages:listLatestTurn" ? mocks.rows : undefined,
   usePaginatedQuery: () => mocks.earlier,
   useAction: () => mocks.hydrate,
+  useConvex: () => convex,
 }));
 
-const { joinMessageWindows, useStreamingReply, useThreadMessages } = await import("./thread-messages-query");
+const { joinMessageWindows, useKeepThreadsWarm, useStreamingReply, useThreadMessages } = await import("./thread-messages-query");
 const cached = { showCached: true };
 const uncached = { showCached: false };
 
@@ -226,5 +244,40 @@ describe("useThreadMessages", () => {
     expect(join([textRow("u4")])).toEqual(["u1 a1 u2 a2 u4", false]);
     expect(join([textRow("a2", "assistant"), textRow("u3"), textRow("u4")])).toEqual(["u1 a1 u2 a2 u3 u4", true]);
     expect(join([textRow("u4")], true)).toEqual(["u4", true]);
+  });
+});
+
+describe("useKeepThreadsWarm", () => {
+  const turn = (id: string, piece: string) => [
+    { messageId: `u-${id}`, role: "user", parts: [{ type: "text", text: "hi" }], updatedAt: 1 },
+    { messageId: `a-${id}`, role: "assistant", parts: [], partsPieces: [piece], updatedAt: 2 },
+  ];
+  const storedPiece = async (args: unknown) =>
+    (args as { pieces: Array<{ messageId: string; piece: string }> }).pieces.map((piece) => ({ ...piece, parts: assistantParts }));
+
+  it("has a kept thread's latest turn ready on the first render, and lets go of the others", async () => {
+    mocks.turns.set("w1", turn("w1", "one"));
+    mocks.turns.set("w2", turn("w2", "two"));
+    mocks.hydrate.mockImplementation(storedPiece);
+    const kept = renderHook(({ ids }) => useKeepThreadsWarm(ids), { initialProps: { ids: ["w1", "w2"] } });
+    await waitFor(() => expect(mocks.hydrate).toHaveBeenCalledTimes(2), { timeout: 3_000 });
+
+    const firstRender = (threadId: string) => {
+      mocks.rows = mocks.turns.get(threadId);
+      const renders: unknown[] = [];
+      renderHook(() => {
+        const { initialMessages } = useThreadMessages(threadId, true, uncached);
+        renders.push(initialMessages?.map((message) => message.parts));
+      }).unmount();
+      return renders[0];
+    };
+    expect(firstRender("w1")).toEqual([[{ type: "text", text: "hi" }], assistantParts]);
+    expect(firstRender("w2")).toEqual([[{ type: "text", text: "hi" }], assistantParts]);
+
+    kept.rerender({ ids: ["w2"] });
+    await waitFor(() => expect([...mocks.watchers.keys()].sort()).toEqual(["messages:listLatestTurn w2", "threads:get w2"]), { timeout: 3_000 });
+    kept.unmount();
+    expect(mocks.watchers.size).toBe(0);
+    mocks.hydrate.mockImplementation(async () => []);
   });
 });

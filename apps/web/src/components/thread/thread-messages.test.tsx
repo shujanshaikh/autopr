@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 
-import { cleanup, fireEvent, render, screen } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen } from "@testing-library/react";
 import type { UIMessage } from "ai";
 import { afterEach, describe, expect, it, vi } from "vite-plus/test";
 
@@ -127,12 +127,35 @@ describe("ThreadMessages earlier history", () => {
     const { rerender, container } = render(chat(turn));
     const viewport = container.querySelector('[data-slot="conversation-viewport"]')!;
     layOutMessages(viewport);
-    vi.spyOn(viewport, "scrollHeight", "get").mockReturnValue(900);
+    vi.spyOn(viewport, "scrollHeight", "get").mockImplementation(() =>
+      viewport.querySelectorAll("[data-message-id]").length > turn.length ? 900 : 300);
     vi.spyOn(viewport, "clientHeight", "get").mockReturnValue(300);
     const scrollTo = vi.fn();
     viewport.scrollTo = scrollTo;
 
     rerender(chat([earlier, ...turn]));
     expect(scrollTo).toHaveBeenCalledWith({ top: 600, behavior: "auto" });
+  });
+
+  it("draws only the latest turn at first, and older ones once the reader gets near them", () => {
+    const approached: Array<() => void> = [];
+    vi.stubGlobal("IntersectionObserver", class {
+      constructor(private readonly callback: (entries: Array<{ isIntersecting: boolean; target: Element }>) => void) {}
+      observe(target: Element) {
+        approached.push(() => this.callback([{ isIntersecting: true, target }]));
+      }
+      unobserve() {}
+      disconnect() {}
+    });
+    vi.spyOn(Element.prototype, "scrollHeight", "get").mockReturnValue(900);
+    vi.spyOn(Element.prototype, "clientHeight", "get").mockReturnValue(300);
+    Element.prototype.scrollTo = () => {};
+    const shown = () => [...container.querySelectorAll("[data-message-id]")].map((item) => item.getAttribute("data-message-id"));
+    const { container } = render(chat([earlier, ...turn]));
+    expect(shown()).toEqual(["user-1", "assistant-1"]);
+
+    act(() => approached.forEach((approach) => approach()));
+    expect(shown()).toEqual(["user-0", "user-1", "assistant-1"]);
+    vi.unstubAllGlobals();
   });
 });

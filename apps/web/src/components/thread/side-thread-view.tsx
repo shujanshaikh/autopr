@@ -2,7 +2,7 @@ import { api } from "@autopr/backend/convex/_generated/api";
 import { activeRun } from "@autopr/shared/thread-run";
 import { useQuery } from "convex/react";
 
-import Loader from "#/components/loader";
+import { ThreadStartPreview } from "#/components/thread/thread-start-preview";
 import type { ComposerInsert } from "#/lib/composer-quote";
 import { useModelProviders } from "#/lib/model-providers";
 import { useThreadMessages } from "#/lib/thread-messages-query";
@@ -27,7 +27,7 @@ export function SideThreadView({ projectId, threadId, draft, missing = "This sid
     return <p className="p-5 text-sm text-muted-foreground">Could not load messages.</p>;
   }
   if (project === undefined || thread === undefined || initialMessages === undefined) {
-    return <Loader />;
+    return <ThreadStartPreview />;
   }
 
   return (

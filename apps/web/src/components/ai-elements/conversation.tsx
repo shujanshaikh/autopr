@@ -11,7 +11,7 @@ import {
 } from "@shadcn/react/message-scroller";
 import { ArrowDownIcon } from "lucide-react";
 import type { ComponentProps, RefObject } from "react";
-import { Component, useCallback, useEffect, useMemo, useRef } from "react";
+import { Component, startTransition, useCallback, useEffect, useLayoutEffect, useMemo, useRef } from "react";
 
 export type ConversationProps = ComponentProps<typeof MessageScroller.Root> & {
   autoScroll?: boolean;
@@ -116,7 +116,7 @@ export const ConversationMessage = ({
   <MessageScroller.Item className={cn("w-full min-w-0 max-w-full", className)} {...props} />
 );
 
-const LOAD_EARLIER_MARGIN = "1200px 0px 0px 0px";
+const LOAD_EARLIER_MARGIN = "4000px 0px 0px 0px";
 
 export type ConversationLoadEarlierProps = {
   loading: boolean;
@@ -127,13 +127,18 @@ export type ConversationLoadEarlierProps = {
 export const ConversationLoadEarlier = ({ loading, failed, onLoad }: ConversationLoadEarlierProps) => {
   const ref = useRef<HTMLDivElement>(null);
 
+  useLayoutEffect(() => {
+    const viewport = ref.current?.closest('[data-slot="conversation-viewport"]');
+    if (viewport && !loading && !failed && viewport.scrollHeight <= viewport.clientHeight) onLoad();
+  }, [failed, loading, onLoad]);
+
   useEffect(() => {
     const marker = ref.current;
     if (!marker || loading || failed || typeof IntersectionObserver === "undefined") return;
     const viewport = marker.closest('[data-slot="conversation-viewport"]');
     const observer = new IntersectionObserver(
       (entries) => {
-        if (entries.some((entry) => entry.isIntersecting)) onLoad();
+        if (entries.some((entry) => entry.isIntersecting)) startTransition(onLoad);
       },
       { root: viewport, rootMargin: LOAD_EARLIER_MARGIN },
     );
@@ -151,13 +156,6 @@ export const ConversationLoadEarlier = ({ loading, failed, onLoad }: Conversatio
         >
           Could not load earlier messages. Try again
         </button>
-      ) : loading ? (
-        <span
-          role="status"
-          className="rounded-full bg-[color:var(--project-panel-soft,var(--popover))] px-3 py-1 [animation:message-enter_280ms_400ms_both]"
-        >
-          Loading earlier messages
-        </span>
       ) : null}
     </div>
   );

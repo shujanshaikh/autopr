@@ -18,7 +18,7 @@ import {
   withoutThreadTab,
   withThreadTab,
 } from "#/lib/thread-tabs";
-import { prefetchThread } from "#/lib/thread-messages-query";
+import { prefetchThread, useKeepThreadsWarm } from "#/lib/thread-messages-query";
 import { resolveNewThreadProjectId } from "#/lib/workspace-sidebar";
 
 function readStoredTabs() {
@@ -59,6 +59,7 @@ export function ThreadTabs({
   const [tabs, setTabs] = useState<readonly ThreadTab[]>(readStoredTabs);
   const tabThreadIds = useMemo(() => tabs.map((tab) => tab.threadId), [tabs]);
   const loadedTabThreads = useQuery(api.threads.listForTabs, isAuthenticated ? { threadIds: tabThreadIds } : "skip");
+  useKeepThreadsWarm(isAuthenticated ? tabThreadIds : undefined);
 
   const [syncedFrom, setSyncedFrom] = useState<{ activeThreadId?: string; tabThreads?: WorkspaceThread[] }>({});
   const tabThreadsChanged = loadedTabThreads !== undefined && syncedFrom.tabThreads !== loadedTabThreads;
@@ -112,8 +113,8 @@ export function ThreadTabs({
             <button
               type="button"
               onClick={() => openTab(tab)}
-              onPointerEnter={() => prefetchThread(convex, tab.threadId)}
-              onFocus={() => prefetchThread(convex, tab.threadId)}
+              onPointerEnter={() => void prefetchThread(convex, tab.threadId)}
+              onFocus={() => void prefetchThread(convex, tab.threadId)}
               aria-current={active ? "page" : undefined}
               title={title}
               className="absolute inset-0 rounded-[8px] outline-none focus-visible:ring-1 focus-visible:ring-[color:var(--cohere-form-focus)]"

@@ -7,7 +7,7 @@ import { cn } from "@autopr/ui/lib/utils";
 import { useNavigate } from "@tanstack/react-router";
 import { useMutation } from "convex/react";
 import type { ChatStatus, UIMessage } from "ai";
-import { CircleAlert, GitBranch, Loader2, Sailboat, Split, X } from "lucide-react";
+import { CircleAlert, GitBranch, Sailboat, Split, X } from "lucide-react";
 import {
   type Dispatch,
   type ReactNode,
@@ -222,13 +222,12 @@ function ComposerEnvironmentStatus({
 }) {
   const mismatch = Boolean(branch && expectedBranch && branch !== expectedBranch);
   const warning = mismatch || readFailed;
-  const showLoading = isFetching && !branch;
-  const label = branch ?? (showLoading ? "Reading branch…" : "Unknown branch");
+  const label = branch ?? (isFetching ? expectedBranch : "Unknown branch");
   const description = mismatch
     ? `The sandbox has ${branch} checked out; this thread expects ${expectedBranch}.`
     : readFailed
       ? `Could not verify the sandbox checkout. Last known branch: ${label}.`
-      : `Boat sandbox checkout: ${label}.`;
+      : label ? `Boat sandbox checkout: ${label}.` : "Boat sandbox.";
 
   return (
     <button
@@ -241,16 +240,19 @@ function ComposerEnvironmentStatus({
     >
       <Sailboat className="size-3.5 shrink-0 opacity-80" aria-hidden="true" />
       <span className="shrink-0">Boat</span>
-      <span className="shrink-0 text-muted-foreground/45" aria-hidden="true">·</span>
-      <span className={cn("inline-flex min-w-0 items-center gap-1", warning && "text-amber-600 dark:text-amber-400")}>
-        {warning ? (
-          <CircleAlert className="size-3.5 shrink-0" aria-hidden="true" />
-        ) : (
-          <GitBranch className="size-3.5 shrink-0 opacity-70" aria-hidden="true" />
-        )}
-        <span className="min-w-0 truncate font-mono text-[11.5px]">{label}</span>
-      </span>
-      {showLoading ? <Loader2 className="size-3 shrink-0 animate-spin" aria-hidden="true" /> : null}
+      {label ? (
+        <>
+          <span className="shrink-0 text-muted-foreground/45" aria-hidden="true">·</span>
+          <span className={cn("inline-flex min-w-0 items-center gap-1", warning && "text-amber-600 dark:text-amber-400")}>
+            {warning ? (
+              <CircleAlert className="size-3.5 shrink-0" aria-hidden="true" />
+            ) : (
+              <GitBranch className="size-3.5 shrink-0 opacity-70" aria-hidden="true" />
+            )}
+            <span className="min-w-0 truncate font-mono text-[11.5px]">{label}</span>
+          </span>
+        </>
+      ) : null}
     </button>
   );
 }

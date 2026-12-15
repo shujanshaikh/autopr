@@ -16,7 +16,6 @@ import {
   type PilotView,
   PilotViewTabs,
 } from "#/components/pilot/pilot-panel";
-import Loader from "#/components/loader";
 import { ThreadChat } from "#/components/thread/thread-chat";
 import { ThreadCommitButton } from "#/components/thread/thread-commit-button";
 import type { ThreadSideThreadLink } from "#/components/thread/thread-diff-panel";
@@ -184,20 +183,23 @@ function PilotCrewLink({ pilot }: { pilot: PilotState["pilotOfThread"] }) {
 function ThreadPageHeaderSummary({
   threadId,
   thread,
+  listedTitle,
   startingPrompt,
   pilotOfThread,
   onOpenSideThread,
 }: {
   threadId: string;
   thread: ThreadPageData["thread"];
+  listedTitle?: string;
   startingPrompt?: string;
   pilotOfThread: PilotState["pilotOfThread"];
   onOpenSideThread: (sideThreadId: string) => void;
 }) {
+  const untitled = startingPrompt ? DEFAULT_THREAD_TITLE : thread ? "Untitled conversation" : "";
   return (
     <div className="min-w-0 flex-1 px-1.5 md:pl-3 lg:flex lg:items-center lg:gap-1 lg:pl-2.5">
       <ThreadHeaderTitle
-        title={thread?.title ?? (startingPrompt ? DEFAULT_THREAD_TITLE : "Untitled conversation")}
+        title={thread?.title ?? listedTitle ?? untitled}
         subtitle={thread?.featureBranch}
         icon={thread?.pilot
           ? <PilotFace face={thread.pilot.face} name={thread.title} className="hidden size-4 rounded-[5px] lg:inline-flex" />
@@ -280,6 +282,7 @@ function ThreadPageHeader({
   projectId,
   threadId,
   thread,
+  listedTitle,
   startingPrompt,
   pilotOfThread,
   coordinatorOnly,
@@ -293,6 +296,7 @@ function ThreadPageHeader({
   projectId: string;
   threadId: string;
   thread: ThreadPageData["thread"];
+  listedTitle?: string;
   startingPrompt?: string;
   pilotOfThread: PilotState["pilotOfThread"];
   coordinatorOnly: boolean;
@@ -308,6 +312,7 @@ function ThreadPageHeader({
       <ThreadPageHeaderSummary
         threadId={threadId}
         thread={thread}
+        listedTitle={listedTitle}
         startingPrompt={startingPrompt}
         pilotOfThread={pilotOfThread}
         onOpenSideThread={onOpenSideThread}
@@ -363,15 +368,8 @@ function ThreadPageBody({
   if (notFound) {
     return <div className="border border-border p-5 text-sm text-muted-foreground">Thread not found.</div>;
   }
-  if (loading && startingPrompt) {
-    return <ThreadStartPreview prompt={startingPrompt} />;
-  }
   if (loading) {
-    return (
-      <section className="min-h-0 w-full min-w-0 flex-1">
-        <Loader />
-      </section>
-    );
+    return <ThreadStartPreview prompt={startingPrompt} />;
   }
   if (messageLoadFailed) {
     return (
@@ -440,6 +438,7 @@ function ProjectThreadPageContent() {
         projectId={projectId}
         threadId={threadId}
         thread={thread}
+        listedTitle={sidebarThreads?.find((entry) => entry.threadId === threadId)?.title}
         startingPrompt={status.startingPrompt}
         pilotOfThread={pilot.pilotOfThread}
         coordinatorOnly={status.coordinatorOnly}
@@ -505,7 +504,7 @@ function ProjectThreadPageContent() {
 function ProjectThreadPage() {
   const { threadId } = Route.useParams();
   return (
-    <Suspense key={threadId} fallback={<Loader />}>
+    <Suspense key={threadId} fallback={null}>
       <ProjectThreadPageContent />
     </Suspense>
   );

@@ -8,7 +8,7 @@ import {
 } from "@autopr/shared/assistant-pieces";
 import { r2KeyOf } from "@autopr/shared/prompt-file-part";
 import { type ConvexReactClient, useAction, useConvex, usePaginatedQuery, useQuery } from "convex/react";
-import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
+import { useCallback, useEffect, useMemo, useState, useSyncExternalStore } from "react";
 
 import { toUIMessage, type StoredMessageRow } from "#/lib/chat-messages";
 
@@ -20,11 +20,14 @@ type HydrateParts = (args: { threadId: string; pieces: AssistantPieceRequest[]; 
 const EMPTY_STORED_MESSAGES: StoredMessageRow[] = [];
 const EARLIER_PAGE_MESSAGES = 20;
 const WHOLE_HISTORY_PAGE_MESSAGES = 100;
-const CACHED_THREADS = 30;
+const CACHED_THREADS = 40;
 const PREFETCH_FRESH_MS = 15_000;
-const WARM_THREADS = 5;
+const WARM_THREADS = 30;
+const WARM_AT_ONCE = 4;
+const WARM_PAUSE_MS = 5_000;
 const cachedParts: PartsCache = {};
 const cachedMessages = new Map<string, StoredMessageRow[]>();
+const warmPieceKeys = new Map<string, string[]>();
 const prefetchedAt = new Map<string, number>();
 const prefetches = new Set<string>();
 const loadingPieces = new Map<string, Promise<HydratedParts>>();
@@ -80,7 +83,10 @@ function rememberMessages(threadId: string, messages: StoredMessageRow[]) {
     const oldest = cachedMessages.keys().next().value;
     if (oldest !== undefined) cachedMessages.delete(oldest);
   }
-  const kept = new Set([...cachedMessages.values()].flatMap((rows) => rows.flatMap(pieceKeysOf)));
+  const kept = new Set([
+    ...[...cachedMessages.values()].flatMap((rows) => rows.flatMap(pieceKeysOf)),
+    ...[...warmPieceKeys.values()].flat(),
+  ]);
   for (const key of Object.keys(cachedParts)) {
     if (!kept.has(key)) delete cachedParts[key];
   }
@@ -144,7 +150,24 @@ async function loadAssistantParts(threadId: string, pieces: AssistantPieceReques
   return [...cached, ...loaded];
 }
 
-export function prefetchThread(convex: ConvexReactClient, threadId: string) {
+async function warmMessages(convex: ConvexReactClient, threadId: string, rows: StoredMessageRow[]) {
+  const pieces = missingAssistantPieces(rows, cachedParts);
+  if (pieces.length > 0) {
+    await loadAssistantParts(threadId, pieces, (args) => convex.action(api.messages.hydrateAssistantParts, args));
+  }
+  const complete = withStoredParts(rows, cachedParts);
+  if (!complete) return;
+  const joined = joinMessageWindows(cachedMessages.get(threadId) ?? EMPTY_STORED_MESSAGES, complete, false);
+  rememberMessages(threadId, joined.connected ? joined.rows : complete);
+}
+
+async function warmLatestTurn(convex: ConvexReactClient, threadId: string) {
+  const latest = await convex.query(api.messages.listLatestTurn, { threadId });
+  await warmMessages(convex, threadId, latest);
+  return latest;
+}
+
+export async function prefetchThread(convex: ConvexReactClient, threadId: string) {
   const now = Date.now();
   if (prefetches.has(threadId) || now - (prefetchedAt.get(threadId) ?? 0) < PREFETCH_FRESH_MS) return;
   prefetchedAt.set(threadId, now);
@@ -152,50 +175,115 @@ export function prefetchThread(convex: ConvexReactClient, threadId: string) {
   convex.prewarmQuery({ query: api.threads.get, args: { threadId } });
   convex.prewarmQuery({ query: api.messages.listLatestTurn, args: { threadId } });
 
-  const warm = async (rows: StoredMessageRow[]) => {
-    const pieces = missingAssistantPieces(rows, cachedParts);
-    if (pieces.length > 0) {
-      await loadAssistantParts(threadId, pieces, (args) => convex.action(api.messages.hydrateAssistantParts, args));
-    }
-    const complete = withStoredParts(rows, cachedParts);
-    if (!complete) return;
-    const joined = joinMessageWindows(cachedMessages.get(threadId) ?? EMPTY_STORED_MESSAGES, complete, false);
-    rememberMessages(threadId, joined.connected ? joined.rows : complete);
-  };
-  void (async () => {
-    const latest = await convex.query(api.messages.listLatestTurn, { threadId });
-    await warm(latest);
+  try {
+    const latest = await warmLatestTurn(convex, threadId);
     if (latest.length === 0) return;
     const { page } = await convex.query(api.messages.pageEarlierTurns, {
       threadId,
       paginationOpts: { numItems: EARLIER_PAGE_MESSAGES, cursor: null },
     });
     const latestIds = new Set(latest.map((row) => row.messageId));
-    await warm([...page.filter((row) => !latestIds.has(row.messageId)).reverse(), ...latest]);
-  })()
-    .catch(() => {
-      prefetchedAt.delete(threadId);
-    })
-    .finally(() => prefetches.delete(threadId));
+    await warmMessages(convex, threadId, [...page.filter((row) => !latestIds.has(row.messageId)).reverse(), ...latest]);
+  } catch {
+    prefetchedAt.delete(threadId);
+  } finally {
+    prefetches.delete(threadId);
+  }
 }
 
-export function useWarmRecentThreads(threads: ReadonlyArray<{ threadId: string; updatedAt: number }> | undefined) {
+function keepThreadWarm(convex: ConvexReactClient, threadId: string) {
+  const latestTurn = convex.watchQuery(api.messages.listLatestTurn, { threadId });
+  let pause: ReturnType<typeof setTimeout> | undefined;
+  let changedWhilePaused = false;
+  const latestRows = () => {
+    try {
+      return latestTurn.localQueryResult();
+    } catch {
+      return undefined;
+    }
+  };
+  const warm = () => {
+    if (pause !== undefined) {
+      changedWhilePaused = true;
+      return;
+    }
+    const rows = latestRows();
+    if (!rows) return;
+    warmPieceKeys.set(threadId, rows.flatMap(pieceKeysOf));
+    const pieces = missingAssistantPieces(rows, cachedParts);
+    if (pieces.length === 0) return;
+    pause = setTimeout(() => {
+      pause = undefined;
+      if (!changedWhilePaused) return;
+      changedWhilePaused = false;
+      warm();
+    }, WARM_PAUSE_MS);
+    loadAssistantParts(threadId, pieces, (args) => convex.action(api.messages.hydrateAssistantParts, args))
+      .catch((error) => console.error("Failed to keep a thread ready to open", error));
+  };
+  const stopWatching = [
+    latestTurn.onUpdate(warm),
+    convex.watchQuery(api.threads.get, { threadId }).onUpdate(() => undefined),
+  ];
+  warm();
+  return () => {
+    clearTimeout(pause);
+    for (const stop of stopWatching) stop();
+    warmPieceKeys.delete(threadId);
+  };
+}
+
+function threadWarmer(convex: ConvexReactClient) {
+  const warm = new Map<string, () => void>();
+  const paged = new Set<string>();
+  let wanted: readonly string[] = [];
+  let warming = false;
+  const nextCold = () => wanted.find((threadId) => !warm.has(threadId));
+  const nextUnpaged = () => wanted.find((threadId) => !paged.has(threadId));
+  const warmLatestTurns = async () => {
+    for (let threadId = nextCold(); threadId !== undefined; threadId = nextCold()) {
+      warm.set(threadId, keepThreadWarm(convex, threadId));
+      await warmLatestTurn(convex, threadId).catch(() => undefined);
+    }
+  };
+  const warmWanted = async () => {
+    if (warming) return;
+    warming = true;
+    while (nextUnpaged() !== undefined || nextCold() !== undefined) {
+      await Promise.all(Array.from({ length: WARM_AT_ONCE }, warmLatestTurns));
+      const threadId = nextUnpaged();
+      if (threadId === undefined) continue;
+      paged.add(threadId);
+      await prefetchThread(convex, threadId);
+    }
+    warming = false;
+  };
+  return (threadIds: readonly string[]) => {
+    wanted = threadIds;
+    for (const [threadId, stop] of warm) {
+      if (threadIds.includes(threadId)) continue;
+      stop();
+      warm.delete(threadId);
+      paged.delete(threadId);
+    }
+    void warmWanted();
+  };
+}
+
+export function useKeepThreadsWarm(threadIds: readonly string[] | undefined) {
   const convex = useConvex();
-  const warmed = useRef(false);
+  const keepWarm = useMemo(() => threadWarmer(convex), [convex]);
   useEffect(() => {
-    if (warmed.current || !threads) return;
-    const warm = () => {
-      warmed.current = true;
-      const recent = [...threads].sort((left, right) => right.updatedAt - left.updatedAt).slice(0, WARM_THREADS);
-      for (const thread of recent) prefetchThread(convex, thread.threadId);
-    };
+    if (!threadIds) return;
+    const start = () => keepWarm(threadIds.slice(0, WARM_THREADS));
     if (typeof requestIdleCallback === "function") {
-      const handle = requestIdleCallback(warm, { timeout: 2_000 });
+      const handle = requestIdleCallback(start, { timeout: 2_000 });
       return () => cancelIdleCallback(handle);
     }
-    const handle = setTimeout(warm, 500);
+    const handle = setTimeout(start, 500);
     return () => clearTimeout(handle);
-  }, [convex, threads]);
+  }, [keepWarm, threadIds]);
+  useEffect(() => () => keepWarm([]), [keepWarm]);
 }
 
 function useAssistantPieces(
