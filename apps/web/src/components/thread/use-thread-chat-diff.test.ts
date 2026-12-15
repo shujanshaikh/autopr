@@ -18,11 +18,11 @@ const reply = (id: string, tools: string[]): UIMessage => ({
 
 describe("latestFileToolCallKey", () => {
   it("changes when a tool may have changed files, but not when older messages load", () => {
-    const latest = reply("a2", ["read_file", "edit_file"]);
+    const latest = reply("a2", ["read", "edit"]);
     const key = latestFileToolCallKey([latest]);
 
-    expect(latestFileToolCallKey([reply("a1", ["run", "edit_file"]), latest])).toBe(key);
-    expect(latestFileToolCallKey([latest, reply("a3", ["read_file"])])).toBe(key);
-    expect(latestFileToolCallKey([reply("a2", ["read_file", "edit_file", "run"])])).not.toBe(key);
+    expect(latestFileToolCallKey([reply("a1", ["bash", "edit"]), latest])).toBe(key);
+    expect(latestFileToolCallKey([latest, reply("a3", ["read"])])).toBe(key);
+    expect(latestFileToolCallKey([reply("a2", ["read", "edit", "bash"])])).not.toBe(key);
   });
 });

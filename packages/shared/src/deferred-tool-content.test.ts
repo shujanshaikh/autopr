@@ -8,20 +8,21 @@ import { extractThreadDiffEntries } from "./thread-diff";
 type Part = UIMessage["parts"][number];
 
 const source = { threadId: "thread-1", messageId: "message-1", piece: "piece-1" };
-const longBody = Array.from({ length: 400 }, (_, index) => `${index + 1}: line ${index + 1}`).join("\n");
+const longBody = Array.from({ length: 400 }, (_, index) => `line ${index + 1}`).join("\n");
 
 const toolPart = (type: string, output: unknown, input: unknown = { command: "pnpm test" }) =>
   ({ type, toolCallId: "call-1", state: "output-available", input, output }) as Part;
 
 describe("deferMachineToolContent", () => {
-  it("keeps the status header of a long successful output and leaves out its body", () => {
-    const part = toolPart("tool-read_file", { text: `OK 0.1s\noutput:\nsha=abc lines=400 nextOffset=end\n${longBody}\n` }, { path: "src/a.ts" });
+  it("leaves out the body of a long successful output and points at where it lives", () => {
+    const part = toolPart("tool-read", { ok: true, text: longBody }, { path: "src/a.ts" });
 
     const deferred = deferMachineToolContent(part, source);
 
     expect(deferred).toMatchObject({
       output: {
-        text: "OK 0.1s\noutput:\nsha=abc lines=400 nextOffset=end\n",
+        ok: true,
+        text: "",
         deferredContent: { ...source, toolCallId: "call-1" },
       },
     });
@@ -29,8 +30,8 @@ describe("deferMachineToolContent", () => {
   });
 
   it("keeps short outputs, failures, and tools it does not know whole", () => {
-    const short = toolPart("tool-run", { text: "OK exit=0 1.2s\noutput:\nall tests passed\n" });
-    const failed = toolPart("tool-run", { text: `FAILED exit=1 3.0s\noutput:\n${longBody}` });
+    const short = toolPart("tool-bash", { ok: true, text: "all tests passed" });
+    const failed = toolPart("tool-bash", { ok: false, text: longBody });
     const subagent = toolPart("tool-subagent_read", longBody);
 
     expect(deferMachineToolContent(short, source)).toBe(short);
@@ -41,7 +42,7 @@ describe("deferMachineToolContent", () => {
 
 describe("a deferred output on the client", () => {
   it("still reads as a finished tool with its details and points at where its body lives", () => {
-    const part = deferMachineToolContent(toolPart("tool-run", { text: `OK exit=0 4.0s\noutput:\n${longBody}` }), source);
+    const part = deferMachineToolContent(toolPart("tool-bash", { ok: true, text: longBody }), source);
 
     const read = readMachineToolPart(part);
 
@@ -51,9 +52,9 @@ describe("a deferred output on the client", () => {
 
   it("keeps a file edit's diff in the Diffs panel", () => {
     const edit = toolPart(
-      "tool-edit_file",
-      { text: `OK 0.1s\noutput:\n${longBody}` },
-      { path: "src/a.ts", find: "old line\n", replace: "new line\n" },
+      "tool-edit",
+      { ok: true, text: longBody },
+      { path: "src/a.ts", edits: [{ oldText: "old line\n", newText: "new line\n" }] },
     );
     const message = { id: "message-1", role: "assistant", parts: [deferMachineToolContent(edit, source)] } as UIMessage;
 

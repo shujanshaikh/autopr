@@ -2,7 +2,7 @@ import { createTwoFilesPatch } from "diff";
 import type { DynamicToolUIPart, ToolUIPart, UIMessage } from "ai";
 import { Predicate } from "effect";
 
-import { deferredToolContent, MACHINE_TEXT_TOOLS, splitMachineToolText } from "./deferred-tool-content";
+import { deferredToolContent, isMachineToolOutput, MACHINE_TOOLS, type MachineToolOutput } from "./deferred-tool-content";
 import { createdFileContent, patchHunks } from "./patch";
 import { toolKind, type ToolDiffPayload } from "./tool-parts";
 import { getToolName, isToolUIPart } from "./ui-message-parts";
@@ -12,8 +12,6 @@ type ToolPart = ToolUIPart | DynamicToolUIPart;
 
 const MAX_DIFF_SOURCE_CHARS = 2 * 1024 * 1024;
 
-type ToolResult = { ok: boolean; body: string };
-
 type FileChange = { path: string; oldContent: string; newContent: string };
 
 export type FileToolInput = {
@@ -22,11 +20,6 @@ export type FileToolInput = {
   contents: readonly string[];
   change?: FileChange;
 };
-
-export function parseMachineToolText(output: unknown): ToolResult | null {
-  const split = splitMachineToolText(output);
-  return split && { ok: split.ok, body: split.body };
-}
 
 function toolDiffPayload(change: FileChange): ToolDiffPayload {
   const base = {
@@ -80,25 +73,32 @@ export function fileToolInput(slug: string, input: unknown): FileToolInput | und
 
   const fields = Predicate.isObject(input) ? input : {};
   const path = Predicate.isString(fields.path) ? fields.path : undefined;
-  const created = slug === "write_file";
-  const content = created ? fields.content : fields.replace;
-  if (!Predicate.isString(content)) return { path, created, contents: [] };
+  if (slug === "write") return { path, created: true, contents: Predicate.isString(fields.content) ? [fields.content] : [] };
+
+  const edits: readonly unknown[] = Array.isArray(fields.edits) ? fields.edits : [];
+  const whole = edits.filter((edit): edit is { oldText: string; newText: string } =>
+    Predicate.isObject(edit) && Predicate.isString(edit.oldText) && Predicate.isString(edit.newText));
   return {
     path,
-    created,
-    contents: [content],
-    ...(!created && path !== undefined && Predicate.isString(fields.find)
-      ? { change: { path, oldContent: fields.find, newContent: content } }
+    created: false,
+    contents: whole.map((edit) => edit.newText),
+    ...(path !== undefined && whole.length > 0 && whole.length === edits.length
+      ? { change: { path, oldContent: editSide(whole.map((edit) => edit.oldText)), newContent: editSide(whole.map((edit) => edit.newText)) } }
       : {}),
   };
 }
 
-function toolResult(slug: string, output: unknown): ToolResult | null {
-  if (slug !== "apply_patch") return parseMachineToolText(output);
+const editSide = (texts: readonly string[]) => {
+  const [only] = texts;
+  return texts.length === 1 && only !== undefined ? only : texts.filter(Boolean).map((text) => text.endsWith("\n") ? text : `${text}\n`).join("");
+};
+
+function toolResult(slug: string, output: unknown): MachineToolOutput | null {
+  if (slug !== "apply_patch") return isMachineToolOutput(output) ? output : null;
   if (!Predicate.isObject(output)) return null;
-  const { status, output: body = "" } = output;
-  if ((status !== "completed" && status !== "failed") || !Predicate.isString(body)) return null;
-  return status === "completed" ? { ok: true, body } : { ok: false, body: body || "The patch could not be applied." };
+  const { status, output: text = "" } = output;
+  if ((status !== "completed" && status !== "failed") || !Predicate.isString(text)) return null;
+  return status === "completed" ? { ok: true, text } : { ok: false, text: text || "The patch could not be applied." };
 }
 
 function shownDetails(slug: string, input: unknown) {
@@ -120,9 +120,9 @@ function readResult(part: Extract<ToolPart, { state: "output-available" }>, slug
     ? {
       ...call,
       state: "output-available",
-      output: { content: result.body, details: shownDetails(slug, part.input), ...(deferredContent ? { deferredContent } : {}) },
+      output: { content: result.text, details: shownDetails(slug, part.input), ...(deferredContent ? { deferredContent } : {}) },
     }
-    : { ...call, state: "output-error", errorText: result.body || "Tool failed." }) as ToolPart;
+    : { ...call, state: "output-error", errorText: result.text || "Tool failed." }) as ToolPart;
 }
 
 const readParts = new WeakMap<object, Part>();
@@ -130,7 +130,7 @@ const readParts = new WeakMap<object, Part>();
 export function readMachineToolPart(part: Part): Part {
   if (!isToolUIPart(part) || part.state !== "output-available") return part;
   const slug = getToolName(part);
-  if (!MACHINE_TEXT_TOOLS.has(slug) && slug !== "apply_patch") return part;
+  if (!MACHINE_TOOLS.has(slug) && slug !== "apply_patch") return part;
   const known = readParts.get(part);
   if (known) return known;
   const read = readResult(part, slug);

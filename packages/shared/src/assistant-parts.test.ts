@@ -7,7 +7,7 @@ const parts = (...values: object[]) => values as UIMessage["parts"];
 
 const runTool = (extra: object) => ({
   type: "dynamic-tool",
-  toolName: "run",
+  toolName: "bash",
   toolCallId: "tool-1",
   input: { command: "pnpm test" },
   ...extra,
@@ -44,8 +44,8 @@ describe("mergePersistedAssistantParts", () => {
   });
 
   it("replaces a preliminary streamed result with the persisted final one", () => {
-    const live = parts(runTool({ state: "output-available", preliminary: true, output: { text: "partial" } }));
-    const persisted = parts(runTool({ state: "output-available", output: "OK exit=0 1.0s\noutput:\nall passed" }));
+    const live = parts(runTool({ state: "output-available", preliminary: true, output: { ok: true, text: "partial" } }));
+    const persisted = parts(runTool({ state: "output-available", output: { ok: true, text: "all passed" } }));
     expect(mergePersistedAssistantParts(live, persisted)).toBe(persisted);
   });
 
@@ -53,7 +53,7 @@ describe("mergePersistedAssistantParts", () => {
     const persisted = parts({ type: "text", text: "Stopped", state: "done" });
     const live = parts(
       ...persisted,
-      runTool({ state: "output-available", preliminary: true, output: { text: "partial" } }),
+      runTool({ state: "output-available", preliminary: true, output: { ok: true, text: "partial" } }),
     );
     expect(mergePersistedAssistantParts(live, persisted, { allowPersistedRemoval: true })).toBe(persisted);
   });

@@ -70,21 +70,21 @@ describe("parseUnifiedDiff", () => {
 });
 
 describe("extractDiffEntries", () => {
-  const editFile = (find: string, replace: string) => ({
+  const editFile = (oldText: string, newText: string) => ({
     messageId: "assistant-1",
     parts: [{
       type: "dynamic-tool" as const,
-      toolName: "edit_file",
+      toolName: "edit",
       toolCallId: "call-1",
       state: "output-available" as const,
-      input: { path: "src/a.ts", find, replace },
-      output: "OK 0.1s\noutput:\nOne exact match replaced.",
+      input: { path: "src/a.ts", edits: [{ oldText, newText }] },
+      output: { ok: true, text: "Edited src/a.ts: 1 replacement." },
     }],
   });
 
-  it("renders the patch an edit_file call produces as changed lines only", () => {
-    const linesOf = (find: string, replace: string) => {
-      const [entry] = extractDiffEntries([editFile(find, replace)]);
+  it("renders the patch an edit call produces as changed lines only", () => {
+    const linesOf = (oldText: string, newText: string) => {
+      const [entry] = extractDiffEntries([editFile(oldText, newText)]);
       return parseUnifiedDiff(entry?.patch ?? "").flatMap((file) => file.lines)
         .filter((line) => line.type !== "meta" && line.type !== "hunk")
         .map((line) => [line.type, line.oldLine, line.newLine, line.content]);

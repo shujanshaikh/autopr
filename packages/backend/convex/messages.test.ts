@@ -1,3 +1,4 @@
+import type { UIMessage } from "ai";
 import type { PaginationResult } from "convex/server";
 import { describe, expect, it } from "vite-plus/test";
 
@@ -8,6 +9,7 @@ import {
   listEarlierTurns,
   listLatestTurn,
   pageEarlierTurns,
+  replayWithinBudget,
 } from "./messages";
 
 const message = (messageId: string, role: "user" | "assistant", createdAt: number, authorId = "owner") => ({
@@ -103,5 +105,23 @@ describe("message rows", () => {
       createdAt: 1,
       updatedAt: 2,
     }]);
+  });
+});
+
+describe("the history an agent's turn starts from", () => {
+  const call = { type: "tool-bash", toolCallId: "c1", state: "output-available", input: { command: "ls" }, output: { ok: true, text: "x".repeat(1_000) } } as const;
+  const parts = [{ type: "step-start" }, { type: "reasoning", text: "hm" }, call, { type: "text", text: "Done." }] as UIMessage["parts"];
+
+  it("keeps tool calls whole while they fit, and only what was said once they do not", () => {
+    const [left, whole] = replayWithinBudget(2_000, parts);
+    expect(whole).toEqual([{ type: "step-start" }, call, { type: "text", text: "Done." }]);
+    expect(left).toBeLessThan(1_000);
+    expect(replayWithinBudget(left, parts)).toEqual([0, [{ type: "step-start" }, { type: "text", text: "Done." }]]);
+  });
+
+  it("keeps a summary, and little from before it", () => {
+    const summary = { type: "data-compaction", data: { summary: "Fixed it." } } as const;
+    expect(replayWithinBudget(0, [call, summary])).toEqual([0, [summary]]);
+    expect(replayWithinBudget(4_000_000, [call, summary])).toEqual([400_000, [call, summary]]);
   });
 });

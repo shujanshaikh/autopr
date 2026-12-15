@@ -23,15 +23,6 @@ type ProviderOptions = NonNullable<HarnessModel["providerOptions"]>;
 
 const forProvider = (options: object) => options as ProviderOptions[string];
 
-const COMPACT_ABOVE_INPUT_TOKENS = 200_000;
-const CLEAR_ABOVE_INPUT_TOKENS = 120_000;
-
-const COMPACTION_INSTRUCTIONS = [
-  "Summarize this coding session so the work can continue without the earlier messages.",
-  "Keep the user's request and every constraint they gave, the decisions made and why, each file created or changed and what changed in it, the commands whose results still matter with their exact error text, what is verified and what is not, and the next steps in order.",
-  "Leave out file contents and command output that can be read again from the machine.",
-].join(" ");
-
 const BINDS_THINKING_TO_HISTORY = /^claude-(?:(?:fable|mythos)-5-[1-9]|(?:opus|sonnet|haiku)-5-5)/;
 const RETRIES_DECLINED_TURNS = /^claude-(?:fable-5(?:-[12])?|opus-5(?:-5)?|sonnet-5-5)$/;
 const EDITS_WITH_PATCHES = /^gpt-(?:5\.[4-9]|[6-9])(?!.*(?:chat|codex))/;
@@ -41,7 +32,6 @@ function anthropicOptions(model: string, requested: ReasoningEffort | undefined)
   const id = model.replace(/-\d{8}$/, "");
   const known = anthropicModelCapabilities(id)?.endpoints.messages.capabilities;
   const adaptive = known ? known.reasoning.adaptive : true;
-  const compacts = known ? known.compaction === true : true;
   return {
     cacheControl: { type: "ephemeral" },
     ...(adaptive
@@ -54,18 +44,6 @@ function anthropicOptions(model: string, requested: ReasoningEffort | undefined)
         }
       : {}),
     ...(adaptive && effort ? { effort } : {}),
-    contextManagement: {
-      edits: [
-        compacts
-          ? { type: "compact_20260112", trigger: { type: "input_tokens", value: COMPACT_ABOVE_INPUT_TOKENS }, instructions: COMPACTION_INSTRUCTIONS }
-          : {
-              type: "clear_tool_uses_20250919",
-              trigger: { type: "input_tokens", value: CLEAR_ABOVE_INPUT_TOKENS },
-              keep: { type: "tool_uses", value: 12 },
-              clearAtLeast: { type: "input_tokens", value: 20_000 },
-            },
-      ],
-    },
     ...(RETRIES_DECLINED_TURNS.test(id) ? { fallbacks: "default" } : {}),
   };
 }
@@ -83,6 +61,7 @@ function anthropicModel(selection: ModelSelection, apiKey: string, use: ModelUse
     ...(effort && !options.effort ? { reasoning: effort } : {}),
     providerOptions: { anthropic: forProvider(options) },
     instructionOptions: { anthropic: { cacheControl: { type: "ephemeral", ttl: "1h" } } },
+    historyOptions: { anthropic: { cacheControl: { type: "ephemeral" } } },
   };
 }
 
@@ -93,7 +72,6 @@ function openaiModel(selection: ModelSelection, apiKey: string, use: ModelUse): 
   if (use === "utility") return { model, ...reasoning, providerOptions: { openai: { store: false } } };
   const options: OpenAILanguageModelResponsesOptions = {
     store: false,
-    contextManagement: [{ type: "compaction", compactThreshold: COMPACT_ABOVE_INPUT_TOKENS }],
     ...(selection.cacheKey ? { promptCacheKey: selection.cacheKey } : {}),
   };
   return {

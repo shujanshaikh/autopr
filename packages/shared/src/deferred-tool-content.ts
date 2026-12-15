@@ -6,18 +6,20 @@ import { getToolName, isToolUIPart } from "./ui-message-parts";
 
 type Part = UIMessage["parts"][number];
 
-export const MACHINE_TEXT_TOOLS: ReadonlySet<string> = new Set<AgentToolName>([
-  "run",
-  "read_file",
-  "write_file",
-  "edit_file",
+export interface MachineToolOutput {
+  readonly ok: boolean;
+  readonly text: string;
+}
+
+export const MACHINE_TOOLS: ReadonlySet<string> = new Set<AgentToolName>([
+  "read",
+  "bash",
+  "edit",
+  "write",
   "start_process",
   "process_logs",
   "stop_process",
 ]);
-
-const METADATA_LINE =
-  /^(?:sha=\S+ lines=\d+ nextOffset=\S+|name=\S+ cursor=\d+ use=process_logs|cursor=\d+ more=(?:true|false))$/;
 
 const MIN_DEFERRED_TOOL_CHARS = 2_000;
 
@@ -28,22 +30,8 @@ export type DeferredToolContent = {
   toolCallId: string;
 };
 
-export function splitMachineToolText(output: unknown): { ok: boolean; header: string; body: string } | null {
-  const text = Predicate.isString(output) ? output : Predicate.isObject(output) ? output.text : undefined;
-  if (typeof text !== "string") return null;
-
-  const lines = text.split("\n");
-  const status = /^(OK|FAILED)\b/.exec(lines[0] ?? "")?.[1];
-  if (!status || lines[1] !== "output:") return null;
-
-  let bodyStart = 2;
-  while (bodyStart < lines.length && METADATA_LINE.test(lines[bodyStart] ?? "")) bodyStart += 1;
-
-  return {
-    ok: status === "OK",
-    header: lines.slice(0, bodyStart).join("\n"),
-    body: lines.slice(bodyStart).join("\n").replace(/\n+$/, ""),
-  };
+export function isMachineToolOutput(output: unknown): output is MachineToolOutput {
+  return Predicate.isObject(output) && Predicate.isBoolean(output.ok) && Predicate.isString(output.text);
 }
 
 export function deferredToolContent(output: unknown): DeferredToolContent | undefined {
@@ -57,16 +45,16 @@ export function deferMachineToolContent(
   source: Pick<DeferredToolContent, "threadId" | "messageId" | "piece">,
 ): Part {
   if (!isToolUIPart(part) || part.state !== "output-available") return part;
-  if (!MACHINE_TEXT_TOOLS.has(getToolName(part))) return part;
-  const split = splitMachineToolText(part.output);
-  if (!split?.ok || split.body.length < MIN_DEFERRED_TOOL_CHARS) return part;
-  return { ...part, output: { text: `${split.header}\n`, deferredContent: { ...source, toolCallId: part.toolCallId } } };
+  const { output } = part;
+  if (!MACHINE_TOOLS.has(getToolName(part)) || !isMachineToolOutput(output)) return part;
+  if (!output.ok || output.text.length < MIN_DEFERRED_TOOL_CHARS) return part;
+  return { ...part, output: { ok: true, text: "", deferredContent: { ...source, toolCallId: part.toolCallId } } };
 }
 
 export function machineToolContent(parts: readonly Part[], toolCallId: string): string | undefined {
   for (const part of parts) {
     if (!isToolUIPart(part) || part.toolCallId !== toolCallId || part.state !== "output-available") continue;
-    return splitMachineToolText(part.output)?.body;
+    return isMachineToolOutput(part.output) ? part.output.text : undefined;
   }
   return undefined;
 }

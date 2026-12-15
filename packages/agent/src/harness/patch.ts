@@ -1,6 +1,10 @@
 import { applyFileDiff, createdFileContent, PatchError, type PatchOperation } from "@autopr/shared/patch";
+import { Effect } from "effect";
 
 import type { SandboxSession } from "../sandbox/handle";
+import { sdkCall } from "../sandbox/sdk-attach";
+import { machinePath } from "./guest";
+import { ToolFailed } from "./machine-tool";
 
 export const PATCH_TOOL = "apply_patch";
 
@@ -9,38 +13,39 @@ export interface PatchResult {
   readonly output: string;
 }
 
-function resolvePath(workDir: string, path: string) {
-  const segments: string[] = [];
-  for (const segment of (path.startsWith("/") ? path : `${workDir}/${path}`).split("/")) {
-    if (segment === "" || segment === ".") continue;
-    if (segment === "..") segments.pop();
-    else segments.push(segment);
-  }
-  return `/${segments.join("/")}`;
-}
+const patched = (operation: PatchOperation, content: () => string) => Effect.try({
+  try: content,
+  catch: (error) => new ToolFailed({
+    message: error instanceof PatchError
+      ? `${error.message}\nNothing was changed. Read ${operation.path} again and send a diff whose context and removed lines match it exactly.`
+      : String(error),
+  }),
+});
 
-const writeText = (session: SandboxSession, path: string, content: string) =>
-  session.sdk.files.write(path, new TextEncoder().encode(content));
-
-export async function applyPatchOperation(session: SandboxSession, operation: PatchOperation): Promise<PatchResult> {
-  const path = resolvePath(session.workDir, operation.path);
-  try {
-    if (operation.type === "create_file") {
-      await writeText(session, path, createdFileContent(operation.diff));
-      return { status: "completed", output: `Created ${operation.path}.` };
-    }
-    if (!(await session.sdk.files.exists(path))) return { status: "failed", output: `No file exists at ${operation.path}.` };
-    if (operation.type === "delete_file") {
-      await session.sdk.files.remove(path);
-      return { status: "completed", output: `Deleted ${operation.path}.` };
-    }
-    const current = new TextDecoder().decode(await session.sdk.files.read(path, { as: "bytes" }));
-    await writeText(session, path, applyFileDiff(current, operation.diff));
-    return { status: "completed", output: `Updated ${operation.path}.` };
-  } catch (error) {
-    if (error instanceof PatchError) {
-      return { status: "failed", output: `${error.message}\nNothing was changed. Read ${operation.path} again and send a diff whose context and removed lines match it exactly.` };
-    }
-    return { status: "failed", output: error instanceof Error ? error.message : String(error) };
+const applyOperation = Effect.fnUntraced(function* (session: SandboxSession, operation: PatchOperation) {
+  const { files } = session.sdk;
+  const path = machinePath(session, operation.path);
+  const onMachine = <A>(call: () => PromiseLike<A>) => sdkCall(session.sandbox.id, call);
+  const writeText = (text: string) => onMachine(() => files.write(path, new TextEncoder().encode(text)));
+  if (operation.type === "create_file") {
+    yield* writeText(yield* patched(operation, () => createdFileContent(operation.diff)));
+    return `Created ${operation.path}.`;
   }
-}
+  if (!(yield* onMachine(() => files.exists(path)))) return yield* new ToolFailed({ message: `No file exists at ${operation.path}.` });
+  if (operation.type === "delete_file") {
+    yield* onMachine(() => files.remove(path));
+    return `Deleted ${operation.path}.`;
+  }
+  const current = new TextDecoder().decode(yield* onMachine(() => files.read(path, { as: "bytes" })));
+  yield* writeText(yield* patched(operation, () => applyFileDiff(current, operation.diff)));
+  return `Updated ${operation.path}.`;
+});
+
+export const applyPatchOperation = (session: SandboxSession, operation: PatchOperation): Effect.Effect<PatchResult> =>
+  applyOperation(session, operation).pipe(
+    Effect.match({
+      onSuccess: (output): PatchResult => ({ status: "completed", output }),
+      onFailure: ({ message }): PatchResult => ({ status: "failed", output: message }),
+    }),
+    Effect.withSpan("MachineTool.apply_patch"),
+  );

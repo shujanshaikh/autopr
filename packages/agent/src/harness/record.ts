@@ -98,9 +98,6 @@ export class TurnRecorder {
         delete draft.preliminary;
         break;
       }
-      case "custom":
-        this.add({ type: "custom", kind: chunk.kind, ...(chunk.providerMetadata ? { providerMetadata: chunk.providerMetadata } : {}) });
-        break;
       default:
         if (!chunk.type.startsWith("data-")) return;
         this.add({ type: chunk.type, data: (chunk as { data: unknown }).data });

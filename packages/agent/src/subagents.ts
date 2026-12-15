@@ -127,7 +127,7 @@ export function subagentInstructions(options: { path: string; placement: Subagen
   return [
     `You are Subagent ${options.path}, a child agent started by another agent, your parent, to do one piece of a larger task. Your first message is the prompt your parent wrote. Later messages come from your parent or from the user; both carry the user's authority for this work.`,
     options.placement === "shared"
-      ? "You run on your parent's machine and see its working tree as it is, uncommitted changes included. Do not create, edit, move or delete files, change Git state, or install anything; use run only for commands that inspect."
+      ? "You run on your parent's machine and see its working tree as it is, uncommitted changes included. Do not create, edit, move or delete files, change Git state, or install anything; use bash only for commands that inspect."
       : "You run on your own machine with a clean checkout on your own branch. Make the change in your working tree and leave it uncommitted unless your prompt says otherwise: your parent reviews your diff and opens the pull request.",
     "Your parent reads your final message of each turn, not your tool calls. End every turn with a short report: what you did, how you verified it, and anything that blocks you.",
     "If you need a decision, access, or credentials that you do not have, end your turn with the question. Your parent answers it or asks the user.",

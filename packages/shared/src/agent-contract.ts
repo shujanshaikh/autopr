@@ -28,10 +28,10 @@ export function isSubagentTool(slug: string): slug is SubagentToolName {
 }
 
 export const AGENT_TOOL_NAMES = [
-  "run",
-  "read_file",
-  "write_file",
-  "edit_file",
+  "read",
+  "bash",
+  "edit",
+  "write",
   "apply_patch",
   "start_process",
   "process_logs",

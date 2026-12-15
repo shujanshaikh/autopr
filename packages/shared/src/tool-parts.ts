@@ -12,9 +12,9 @@ export function toolSlugFromPart(type: string, toolName?: string): string {
 export type ToolKind = "command" | "file" | "other";
 
 const TOOL_KINDS: Record<string, ToolKind> = {
-  run: "command",
-  write_file: "file",
-  edit_file: "file",
+  bash: "command",
+  write: "file",
+  edit: "file",
   apply_patch: "file",
 } satisfies Partial<Record<AgentToolName, ToolKind>>;
 
@@ -34,7 +34,6 @@ export function shortDirectory(dir: string): string {
 }
 
 const TOOL_LABELS: Record<string, string> = {
-  read_file: "Read",
   start_process: "Start process",
   process_logs: "Process logs",
   stop_process: "Stop process",
@@ -112,9 +111,9 @@ export function isShallowDisplayable(data: Record<string, unknown>): boolean {
 export function formatToolSummaryLine(slug: string, input: unknown): string {
   if (!Predicate.isObject(input)) return "";
   switch (slug) {
-    case "read_file":
+    case "read":
       return Predicate.isString(input.path) ? pathBasename(input.path) : "";
-    case "run":
+    case "bash":
       return commandFromInput(input).replace(/\s+/g, " ").trim();
     case "thread_read":
       return "";

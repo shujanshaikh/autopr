@@ -68,6 +68,7 @@ import {
 } from "#/components/ai-elements/tool";
 import type { ToolPart } from "#/lib/tool-parts";
 import { useUserPreferences } from "#/lib/user-preferences";
+import { COMPACTION_PART } from "@autopr/shared/assistant-parts";
 import { toolKind } from "@autopr/shared/tool-parts";
 import { ThreadChangedFiles } from "./thread-changed-files";
 import { SubagentReportCard, subagentRefOf } from "./thread-subagents";
@@ -79,7 +80,7 @@ import {
 import type { ThreadDiffEntry } from "@autopr/shared/thread-diff";
 
 function isCompactionNotice(part: UIMessage["parts"][number]) {
-  return part.type === "data-compaction" || (part.type === "custom" && part.kind === "openai.compaction");
+  return part.type === COMPACTION_PART;
 }
 
 function getPartState(part: object) {
@@ -582,8 +583,7 @@ export function ThreadMessages({
           const { tools } = item;
           const counts: Record<string, number> = {};
           for (const t of tools) {
-            const slug = getToolName(t.part);
-            const label = slug === "read_file" ? "read" : slug.replace(/_/g, " ");
+            const label = getToolName(t.part).replace(/_/g, " ");
             counts[label] = (counts[label] ?? 0) + 1;
           }
           const summaryParts = Object.entries(counts).map(

@@ -35,7 +35,7 @@ vi.mock("#/lib/model-price-server", async (importOriginal) => {
   const { Effect } = await import("effect");
   return {
     ...await importOriginal<typeof import("#/lib/model-price-server")>(),
-    modelPrice: () => Effect.succeed({ input: 4, output: 20, cache_read: 0.2, cache_write: 5 }),
+    modelListing: () => Effect.succeed({ price: { input: 4, output: 20, cache_read: 0.2, cache_write: 5 }, inputLimit: 1_000_000 }),
   };
 });
 
@@ -228,7 +228,7 @@ afterAll(() => {
   server.close();
 });
 
-const fix = { path: "src/sum.js", find: "a - b", replace: "a + b" };
+const fix = { path: "src/sum.js", edits: [{ oldText: "a - b", newText: "a + b" }] };
 
 describe("a turn against each provider's API", () => {
   it.live("calls Anthropic with the vault key, and its tools change a real checkout", () => Effect.gen(function* () {
@@ -238,9 +238,9 @@ describe("a turn against each provider's API", () => {
     const session = yield* Effect.promise(() => hostSession(repo));
     yield* saveHarnessKey("owner", "anthropic", "sk-ant-test-key-0001").pipe(Effect.provide(fakeWorkOSLayer));
     scripts.anthropic = [
-      anthropicTool("toolu_1", "read_file", { path: "src/sum.js" }),
-      anthropicTool("toolu_2", "edit_file", fix),
-      anthropicTool("toolu_3", "run", { command: "node --test 2>&1 | tail -8; git status --short" }),
+      anthropicTool("toolu_1", "read", { path: "src/sum.js" }),
+      anthropicTool("toolu_2", "edit", fix),
+      anthropicTool("toolu_3", "bash", { command: "node --test 2>&1 | tail -8; git status --short" }),
       anthropicText("Fixed sum() in src/sum.js; node --test passes."),
     ];
     const run = services(session, rows);
@@ -259,11 +259,11 @@ describe("a turn against each provider's API", () => {
       cache_control: { type: "ephemeral" },
       thinking: { type: "adaptive", display: "summarized", block_binding: { prefix_mismatch_behavior: "drop_block" } },
       output_config: { effort: "high" },
-      context_management: { edits: [{ type: "compact_20260112", trigger: { type: "input_tokens", value: 200_000 } }] },
       fallbacks: "default",
     });
+    expect(first).not.toHaveProperty("context_management");
     expect((first.system as Array<{ cache_control?: unknown }>).at(-1)?.cache_control).toEqual({ type: "ephemeral", ttl: "1h" });
-    for (const beta of ["thinking-binding-controls-2026-08-01", "compact-2026-01-12", "server-side-fallback-2026-07-01"]) {
+    for (const beta of ["thinking-binding-controls-2026-08-01", "server-side-fallback-2026-07-01"]) {
       expect(seen[0]!.headers["anthropic-beta"]).toContain(beta);
     }
     expect(JSON.stringify(first.system)).toContain("Do not stop while you still owe work the user asked for");
@@ -272,13 +272,13 @@ describe("a turn against each provider's API", () => {
     expect(JSON.stringify(seen[3]!.body.messages).startsWith(JSON.stringify(seen[2]!.body.messages).slice(0, -1))).toBe(true);
     expect(JSON.stringify(first.system)).toContain("You are Autopr, a coding agent");
     expect(JSON.stringify(first.messages)).toContain("Run `node --test` before you finish.");
-    expect((first.tools as Array<{ name: string }>).map((tool) => tool.name)).toEqual(expect.arrayContaining(["run", "read_file", "write_file", "edit_file", "thread_read", "subagent_draft"]));
+    expect((first.tools as Array<{ name: string }>).map((tool) => tool.name)).toEqual(expect.arrayContaining(["bash", "read", "write", "edit", "thread_read", "subagent_draft"]));
     expect(JSON.stringify(seen[3]!.body.messages)).toContain("pass 1");
     expect(JSON.stringify(seen[3]!.body.messages)).toContain("M src/sum.js");
 
     const saved = run.convexCalls.filter((call) => call.name === "messages:patchAssistantFromAgent").at(-1)?.args;
     expect(((saved?.parts ?? []) as Array<{ type: string }>).map((part) => part.type)).toEqual([
-      "step-start", "tool-read_file", "step-start", "tool-edit_file", "step-start", "tool-run", "step-start", "text",
+      "step-start", "tool-read", "step-start", "tool-edit", "step-start", "tool-bash", "step-start", "text",
     ]);
     expect(saved?.metadata).toMatchObject({ usage: { inputTokens: 3_820, outputTokens: 102, cachedInputTokens: 940, cacheWriteTokens: 2_700, cost: { total: expect.closeTo(0.016448, 8) } } });
     expect(run.convexCalls.at(-1)).toMatchObject({ name: "threads:markRunFinishedFromAgent", args: { outcome: "succeeded" } });
@@ -297,7 +297,7 @@ describe("a turn against each provider's API", () => {
     yield* saveHarnessKey("owner", "openai", "sk-test-openai-0002").pipe(Effect.provide(fakeWorkOSLayer));
     scripts.openai = [
       openaiPatch("call_1", { type: "update_file", path: "src/sum.js", diff: "@@\n-export const sum = (a, b) => a - b;\n+export const sum = (a, b) => a + b;" }),
-      openaiTool("call_2", "run", { command: "node --test 2>&1 | tail -8" }),
+      openaiTool("call_2", "bash", { command: "node --test 2>&1 | tail -8" }),
       openaiText("Fixed sum(); the test passes."),
     ];
     const run = services(session, rows);
@@ -314,14 +314,13 @@ describe("a turn against each provider's API", () => {
       stream: true,
       reasoning: { effort: "low" },
       prompt_cache_key: "thread-1",
-      context_management: [{ type: "compaction", compact_threshold: 200_000 }],
       include: ["reasoning.encrypted_content"],
     });
     const offered = (seen[0]!.body.tools as Array<{ type: string; name?: string }>).map((tool) => tool.name ?? tool.type);
-    expect(offered).toEqual(expect.arrayContaining(["apply_patch", "run", "read_file"]));
-    expect(offered).not.toContain("edit_file");
-    expect(offered).not.toContain("write_file");
-    expect(JSON.stringify(seen[0]!.body.input)).toContain("persist until you have completed the task");
+    expect(offered).toEqual(expect.arrayContaining(["apply_patch", "bash", "read"]));
+    expect(offered).not.toContain("edit");
+    expect(offered).not.toContain("write");
+    expect(JSON.stringify(seen[0]!.body.input)).toContain("Persist until you have completed the task");
     expect(JSON.stringify(seen[0]!.body.input)).toContain("Use apply_patch to create, update and delete files");
     expect(seen[1]!.body.input).toEqual(expect.arrayContaining([
       expect.objectContaining({ type: "apply_patch_call", call_id: "call_1" }),
@@ -334,6 +333,63 @@ describe("a turn against each provider's API", () => {
     expect(saved?.metadata).toMatchObject({ usage: { inputTokens: 1_500, outputTokens: 60, cachedInputTokens: 300 } });
     expect(run.convexCalls.at(-1)).toMatchObject({ name: "threads:markRunFinishedFromAgent", args: { outcome: "succeeded" } });
 
+  }), 60_000);
+
+  it.live("starts the next turn from everything the last one did, up to a cache breakpoint", () => Effect.gen(function* () {
+    resetFakeVault();
+    seen.length = 0;
+    const repo = repository();
+    const session = yield* Effect.promise(() => hostSession(repo));
+    yield* saveHarnessKey("owner", "anthropic", "sk-ant-test-key-0005").pipe(Effect.provide(fakeWorkOSLayer));
+    const turn = payload(repo, { provider: "anthropic", modelId: "claude-opus-5-5" });
+    const history = [
+      { messageId: "user-0", role: "user", parts: [{ type: "text", text: "Where is sum() defined?" }] },
+      { messageId: "assistant-0", role: "assistant", parts: [
+        { type: "step-start" },
+        { type: "tool-bash", toolCallId: "toolu_0", state: "output-available", input: { command: "git grep -n sum" }, output: { ok: true, text: "src/sum.js:1:export const sum" } },
+        { type: "step-start" },
+        { type: "text", text: "In src/sum.js." },
+      ] },
+    ];
+    scripts.anthropic = [anthropicText("Done.")];
+
+    yield* streamAgentTurn(turn, "run-1").pipe(Effect.provide(services(session, [...history, ...rows]).layer));
+
+    const messages = seen[0]!.body.messages as Array<{ role: string; content: Array<Record<string, unknown>> }>;
+    expect(messages.map((message) => message.role)).toEqual(["user", "assistant", "user", "assistant", "user"]);
+    expect(messages[0]!.content.map((part) => part.text)).toEqual([expect.stringContaining("<autopr_workspace>"), "Where is sum() defined?"]);
+    expect(messages[1]!.content).toEqual([{ type: "tool_use", id: "toolu_0", name: "bash", input: { command: "git grep -n sum" } }]);
+    expect(messages[2]!.content).toEqual([expect.objectContaining({ type: "tool_result", tool_use_id: "toolu_0", content: expect.stringContaining("src/sum.js:1") })]);
+    expect(messages[3]!.content).toEqual([{ type: "text", text: "In src/sum.js.", cache_control: { type: "ephemeral" } }]);
+    expect(messages[4]!.content).toEqual([expect.objectContaining({ text: expect.stringMatching(/<autopr_context>[^]*Today is [^]*sum\(\) subtracts/) })]);
+  }), 60_000);
+
+  it.live("replays an earlier patch to OpenAI without ids of items it did not store", () => Effect.gen(function* () {
+    resetFakeVault();
+    seen.length = 0;
+    const repo = repository();
+    const session = yield* Effect.promise(() => hostSession(repo));
+    yield* saveHarnessKey("owner", "openai", "sk-test-openai-0006").pipe(Effect.provide(fakeWorkOSLayer));
+    const operation = { type: "update_file", path: "src/sum.js", diff: "@@\n-a\n+b" };
+    const history = [
+      { messageId: "user-0", role: "user", parts: [{ type: "text", text: "Rename a." }] },
+      { messageId: "assistant-0", role: "assistant", parts: [
+        { type: "step-start" },
+        { type: "tool-apply_patch", toolCallId: "call_0", state: "output-available", input: { callId: "call_0", operation }, callProviderMetadata: { openai: { itemId: "apc_0" } }, output: { status: "completed", output: "Updated src/sum.js." } },
+        { type: "step-start" },
+        { type: "text", text: "Renamed.", providerMetadata: { openai: { itemId: "msg_0" } } },
+      ] },
+    ];
+    scripts.openai = [openaiText("Done.")];
+
+    const turn = payload(repo, { provider: "openai", modelId: "gpt-5.6-terra" });
+    yield* streamAgentTurn(turn, "run-1").pipe(Effect.provide(services(session, [...history, ...rows]).layer));
+
+    expect(seen[0]!.body.input).toEqual(expect.arrayContaining([
+      { type: "apply_patch_call", call_id: "call_0", status: "completed", operation },
+      { type: "apply_patch_call_output", call_id: "call_0", status: "completed", output: "Updated src/sum.js." },
+      { role: "assistant", content: "Renamed." },
+    ]));
   }), 60_000);
 
   it.live("ends the turn on a rejected key with the provider's message as the run issue", () => Effect.gen(function* () {

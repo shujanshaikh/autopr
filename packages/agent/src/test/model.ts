@@ -13,10 +13,11 @@ const usageOf = (inputTokens = 100) => ({
   outputTokens: { total: 20, text: 20, reasoning: 0 },
 });
 const usage = usageOf();
+const cutOff = { unified: "length" as const, raw: "max_tokens" };
 
 export type ScriptedStep =
-  | { readonly tool: string; readonly id: string; readonly input: unknown; readonly inputTokens?: number }
-  | { readonly text: string; readonly cutOff?: boolean }
+  | { readonly tool: string; readonly id: string; readonly input: unknown; readonly inputTokens?: number; readonly cutOff?: boolean }
+  | { readonly text: string; readonly cutOff?: boolean; readonly inputTokens?: number; readonly then?: Error }
   | { readonly error: Error }
   | { readonly hang: true };
 
@@ -32,7 +33,9 @@ function streamed(step: ScriptedStep): StreamResult {
         { type: "text-start", id: "text" },
         { type: "text-delta", id: "text", delta: step.text },
         { type: "text-end", id: "text" },
-        { type: "finish", finishReason: step.cutOff ? { unified: "length", raw: "max_tokens" } : { unified: "stop", raw: "end_turn" }, usage },
+        ...(step.then
+          ? [{ type: "error" as const, error: step.then }]
+          : [{ type: "finish" as const, finishReason: step.cutOff ? cutOff : { unified: "stop" as const, raw: "end_turn" }, usage: usageOf(step.inputTokens) }]),
       ]),
     };
   }
@@ -44,7 +47,7 @@ function streamed(step: ScriptedStep): StreamResult {
       { type: "tool-input-delta", id: step.id, delta: input },
       { type: "tool-input-end", id: step.id },
       { type: "tool-call", toolCallId: step.id, toolName: step.tool, input },
-      { type: "finish", finishReason: { unified: "tool-calls", raw: "tool_use" }, usage: usageOf(step.inputTokens) },
+      { type: "finish", finishReason: step.cutOff ? cutOff : { unified: "tool-calls", raw: "tool_use" }, usage: usageOf(step.inputTokens) },
     ]),
   };
 }

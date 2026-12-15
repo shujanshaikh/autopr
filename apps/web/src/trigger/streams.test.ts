@@ -26,10 +26,10 @@ describe("batchDeltas", () => {
       { type: "text-delta", id: "t1", delta: "Hel" },
       { type: "text-delta", id: "t1", delta: "lo" },
       { type: "text-delta", id: "t2", delta: "!" },
-      { type: "tool-input-start", toolCallId: "call-1", toolName: "run" },
+      { type: "tool-input-start", toolCallId: "call-1", toolName: "bash" },
       { type: "tool-input-delta", toolCallId: "call-1", inputTextDelta: "{\"command\":" },
       { type: "tool-input-delta", toolCallId: "call-1", inputTextDelta: "\"ls\"}" },
-      { type: "tool-input-available", toolCallId: "call-1", toolName: "run", input: { command: "ls" } },
+      { type: "tool-input-available", toolCallId: "call-1", toolName: "bash", input: { command: "ls" } },
     ])).toEqual([
       { type: "reasoning-start", id: "r1" },
       { type: "reasoning-delta", id: "r1", delta: "Thinking" },
@@ -37,9 +37,9 @@ describe("batchDeltas", () => {
       { type: "text-start", id: "t1" },
       { type: "text-delta", id: "t1", delta: "Hello" },
       { type: "text-delta", id: "t2", delta: "!" },
-      { type: "tool-input-start", toolCallId: "call-1", toolName: "run" },
+      { type: "tool-input-start", toolCallId: "call-1", toolName: "bash" },
       { type: "tool-input-delta", toolCallId: "call-1", inputTextDelta: "{\"command\":\"ls\"}" },
-      { type: "tool-input-available", toolCallId: "call-1", toolName: "run", input: { command: "ls" } },
+      { type: "tool-input-available", toolCallId: "call-1", toolName: "bash", input: { command: "ls" } },
     ]);
   });
 
