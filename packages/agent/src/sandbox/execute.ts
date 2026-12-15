@@ -26,7 +26,7 @@ export function prependEnvExports(command: string, env?: Record<string, string>)
 export const runSandboxCommand = Effect.fnUntraced(function* (
   session: SandboxSession,
   command: string,
-  options: { cwd?: string; timeoutSeconds?: number; env?: Record<string, string> } = {},
+  options: { cwd?: string; timeoutSeconds?: number; env?: Record<string, string>; stdin?: string } = {},
 ) {
   const refuse = (message: string) =>
     new SandboxError({ sandboxId: session.sandbox.id, reason: new SandboxRefused({ message }) });
@@ -45,6 +45,7 @@ export const runSandboxCommand = Effect.fnUntraced(function* (
     cwd: options.cwd ?? session.workDir,
     timeoutMs: requestedTimeout === undefined ? undefined : requestedTimeout * 1_000,
     maxOutputBytes: 16 * 1024 * 1024,
+    stdin: options.stdin,
   }));
   return {
     exitCode: result.timedOut ? COMMAND_TIMEOUT_EXIT_CODE : result.exitCode ?? undefined,

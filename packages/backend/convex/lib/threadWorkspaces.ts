@@ -99,13 +99,13 @@ export class ThreadWorkspaces extends Context.Service<ThreadWorkspaces, {
       const create = (snapshot?: string) =>
         sandboxes.create({ snapshot, labels: autoprSandboxLabels(project.projectId) });
       const snapshot = project.setupSnapshot;
-      const handle = snapshot
+      const sandbox = snapshot
         ? yield* create(snapshot.snapshotId).pipe(Effect.catch((error) =>
           Effect.logWarning("Could not boot the thread machine from the setup snapshot; booting a fresh one", error).pipe(
             Effect.andThen(create()),
           )))
         : yield* create();
-      return { sandboxId: handle.id };
+      return { sandbox, sdk: yield* sandbox.attach };
     });
 
     const syncEnvironment = (key: ThreadKey, machine: ProjectSandbox) =>
@@ -150,7 +150,8 @@ export class ThreadWorkspaces extends Context.Service<ThreadWorkspaces, {
       if (!reservation.acquired) return { status: "provisioning" } satisfies ThreadMachineProvision;
 
       return yield* Effect.gen(function* () {
-        const machine = reservation.sandboxId ? { sandboxId: reservation.sandboxId } : yield* createMachine(project);
+        const session = reservation.sandboxId ? yield* connect({ sandboxId: reservation.sandboxId }) : yield* createMachine(project);
+        const machine = { sandboxId: reservation.sandboxId ?? session.sandbox.id };
         if (!reservation.sandboxId) {
           const discard = sandboxes.delete(machine.sandboxId).pipe(Effect.ignore);
           yield* runMutation(internal.threads.recordThreadMachineInternal, {
@@ -162,7 +163,7 @@ export class ThreadWorkspaces extends Context.Service<ThreadWorkspaces, {
             )),
           );
         }
-        yield* syncEnvironment(key, machine);
+        yield* environment.sync(key.authorId, { projectId: key.projectId, threadId: key.threadId }, { ...session, workDir: SANDBOX_HOME });
         return machine;
       }).pipe(
         Effect.map((machine): ThreadMachineProvision => ({ status: "claimed", attemptId, ...machine, worktreePath, baseBranch, featureBranch })),

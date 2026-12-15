@@ -25,6 +25,7 @@ function localRepo(path: string): SandboxRepo {
     run,
     git: (args) => run(`git ${args}`),
     withGitAuth: (_token, use) => use({}),
+    script: () => Effect.die(new Error("script is not faked.")),
     redact: (output) => output,
   };
 }

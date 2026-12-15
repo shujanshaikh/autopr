@@ -132,6 +132,17 @@ describe("Sandboxes on Boat", () => {
     }).pipe(Effect.provide(boat.layer));
   });
 
+  it.effect("notices a machine that boots quickly without waiting out a long poll", () => {
+    const boat = fakeBoat({ quick: { state: "provisioning" } });
+    boat.reads.set("quick", ["provisioning", "provisioning", "ready"]);
+    return Effect.gen(function* () {
+      const sandboxes = yield* Sandboxes;
+      const quick = yield* Effect.forkChild(sandboxes.start("quick"));
+      yield* advance(300);
+      assert.strictEqual((yield* Fiber.join(quick)).id, "quick");
+    }).pipe(Effect.provide(boat.layer));
+  });
+
   it.effect("deletes a new sandbox that never starts", () => {
     const boat = fakeBoat();
     boat.failBoot();

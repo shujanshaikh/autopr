@@ -29,6 +29,6 @@ export type {
 export { keepSandboxAwake } from "./keep-awake";
 export { SandboxLayer } from "./layer";
 export { Sandboxes, type SandboxConnection } from "./sandboxes";
-export { loadSandboxEnv, shellQuote, unloadSandboxEnv } from "./shell";
+export { COMMAND_TIMEOUT_EXIT_CODE, loadSandboxEnv, shellQuote, unloadSandboxEnv } from "./shell";
 export { runWorkspaceSetup } from "../workspace-setup";
 export { projectRepositoryPath, SANDBOX_HOME } from "./repo-path";
