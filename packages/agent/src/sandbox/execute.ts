@@ -45,7 +45,7 @@ export const runSandboxCommand = Effect.fnUntraced(function* (
     cwd: options.cwd ?? session.workDir,
     timeoutMs: requestedTimeout === undefined ? undefined : requestedTimeout * 1_000,
     maxOutputBytes: 16 * 1024 * 1024,
-    ...(options.stdin === undefined ? {} : { stdin: options.stdin }),
+    stdin: options.stdin,
   }));
   return {
     exitCode: result.timedOut ? COMMAND_TIMEOUT_EXIT_CODE : result.exitCode ?? undefined,

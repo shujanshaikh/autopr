@@ -1,35 +1,27 @@
 import "@tanstack/react-start/server-only";
 
-import { SANDBOX_HOME, shellQuote } from "@autopr/agent/sandbox";
+import { shellQuote } from "@autopr/agent/sandbox";
 import type { Doc } from "@autopr/backend/convex/_generated/dataModel";
 import { Effect, Option, type Redacted } from "effect";
 
 import { GithubApi } from "#/lib/github-api";
 import { currentUserGithubToken } from "#/lib/github-oauth-server";
-import { SandboxGitError, type GitScript, type SandboxRepo } from "#/lib/sandbox-git-server";
+import { SandboxGitError, type SandboxRepo } from "#/lib/sandbox-git-server";
 
 const SETUP_SCRIPT = ".autopr/setup.sh";
 const PREPARED_BRANCH = "autopr.threadBranch";
-
-const CLONE_FAILED = 81;
-const ORIGIN_CHECK_FAILED = 82;
-const FAILURES = {
-  [CLONE_FAILED]: "Could not clone the repository onto the thread machine.",
-  [ORIGIN_CHECK_FAILED]: "Could not check origin for the thread's branch.",
-};
 
 export const setupScriptHash = (repo: SandboxRepo, baseBranch: string) =>
   repo.git(`rev-parse --verify --quiet ${shellQuote(`refs/remotes/origin/${baseBranch}:${SETUP_SCRIPT}`)}`, { allowFailure: true })
     .pipe(Effect.map((result) => result.exitCode === 0 ? result.output.trim() : "none"));
 
 const SYNC_BASE = `
-start="refs/remotes/origin/$base" upstream= from=base
 if [ -d "$path/.git" ]; then
   cd "$path"
   git remote set-branches origin '*'
   git fetch -q --no-tags --force origin "+refs/heads/$base:refs/remotes/origin/$base"
 else
-  git clone -q --branch "$base" --single-branch -- "$url" "$path" || exit ${CLONE_FAILED}
+  git clone -q --branch "$base" --single-branch -- "$url" "$path"
   cd "$path"
   git remote set-branches origin '*'
 fi
@@ -44,7 +36,7 @@ if [ "$from" = base ]; then
       git fetch -q --no-tags --force origin "+refs/heads/$feature:refs/remotes/origin/$feature"
       start="refs/remotes/origin/$feature" upstream="refs/remotes/origin/$feature" from=restored ;;
     2) from=unpushed ;;
-    *) exit ${ORIGIN_CHECK_FAILED} ;;
+    *) exit "$found" ;;
   esac
 fi`;
 
@@ -53,10 +45,6 @@ cd "$path"
 if git remote get-url "$remote" >/dev/null 2>&1; then git remote set-url "$remote" "$head_url"; else git remote add "$remote" "$head_url"; fi
 git fetch -q --no-tags --force "$remote" "+refs/heads/$head_branch:refs/remotes/$remote/$head_branch"
 start="refs/remotes/$remote/$head_branch" upstream="refs/remotes/$remote/$head_branch" from=pull-request`;
-
-const START_FROM_BASE = `
-cd "$path"
-start="refs/remotes/origin/$base" upstream= from=base`;
 
 const RESUME = `
 if [ "$from" = resumed ]; then git checkout -q "$feature"; fi`;
@@ -82,16 +70,6 @@ const REPORT_LINE = /^autopr-checkout (\S+) ([0-9a-f]+) (\S+) (.*)$/m;
 const assignments = (values: Record<string, string>) =>
   Object.entries(values).map(([name, value]) => `${name}=${shellQuote(value)}`).join("\n");
 
-function startNote(from: string, { baseBranch, featureBranch }: CheckoutTarget) {
-  if (from === "unpushed") {
-    return `The branch ${featureBranch} was never pushed, so this machine starts it again from ${baseBranch} without that work. Tell the user.`;
-  }
-  if (from === "restored") {
-    return `The branch ${featureBranch} was restored from origin; changes that were never pushed are not on this machine. Tell the user if that matters for this task.`;
-  }
-  return undefined;
-}
-
 const pullRequestStart = Effect.fnUntraced(function* (
   project: Doc<"projects">,
   thread: Doc<"threads">,
@@ -105,7 +83,7 @@ const pullRequestStart = Effect.fnUntraced(function* (
   );
   if (Option.isNone(pullRequest) || !pullRequest.value.head.branchAvailable) {
     return {
-      remote: START_FROM_BASE,
+      remote: 'cd "$path"',
       token: undefined,
       note: `The pull request's head branch no longer exists on GitHub, so this machine starts from ${baseBranch}. Tell the user.`,
     };
@@ -124,41 +102,34 @@ const pullRequestStart = Effect.fnUntraced(function* (
   };
 });
 
-export interface CheckoutTarget {
-  readonly worktreePath: string;
-  readonly baseBranch: string;
-  readonly featureBranch: string;
-}
-
 export const checkoutThreadBranch = Effect.fn("checkoutThreadBranch")(function* (
   repo: SandboxRepo,
   project: Doc<"projects">,
   thread: Doc<"threads">,
-  target: CheckoutTarget,
+  { baseBranch, featureBranch }: { baseBranch: string; featureBranch: string },
   token: Redacted.Redacted<string> | undefined,
 ) {
-  const { worktreePath, baseBranch, featureBranch } = target;
-  const cwd = worktreePath.slice(0, worktreePath.lastIndexOf("/")) || SANDBOX_HOME;
-  const variables = assignments({ path: worktreePath, url: project.cloneUrl, base: baseBranch, feature: featureBranch });
-  const run = Effect.fnUntraced(function* (script: GitScript, scriptToken: Redacted.Redacted<string> | undefined) {
-    const result = yield* repo.script(
-      { remote: `${variables}\n${script.remote}`, local: `${script.local}\n${REPORT}` },
-      { cwd, token: scriptToken, failures: FAILURES },
-    );
-    const report = REPORT_LINE.exec(result.stdout);
+  const variables = `${assignments({ path: repo.path, url: project.cloneUrl, base: baseBranch, feature: featureBranch })}
+start="refs/remotes/origin/$base" upstream= from=base`;
+  const run = Effect.fnUntraced(function* (remote: string, local: string, scriptToken: Redacted.Redacted<string> | undefined) {
+    const report = REPORT_LINE.exec(yield* repo.script(`${variables}\n${remote}`, `${local}\n${REPORT}`, scriptToken));
     if (!report) return yield* new SandboxGitError({ message: "The thread machine did not report its checkout." });
     const [, from = "", headSha = "", setupHash = "", upstreamBranch] = report;
     return { from, headSha, setupHash, upstreamBranch: upstreamBranch || undefined };
   });
 
-  const imported = thread.pullRequest?.imported ? thread.pullRequest.number : undefined;
-  const mayBePushed = thread.featureBranch && (thread.headSha || thread.upstreamBranch || thread.pullRequest?.branch === thread.featureBranch);
-  const checkedOut = yield* run({
-    remote: imported === undefined && mayBePushed ? `${SYNC_BASE}${FIND_PUSHED_BRANCH}` : SYNC_BASE,
-    local: imported === undefined ? `${RESUME}${START_BRANCH}` : RESUME,
-  }, token);
-  if (imported === undefined || checkedOut.from === "resumed") return { ...checkedOut, note: startNote(checkedOut.from, target) };
+  if (thread.pullRequest?.imported) {
+    const checkedOut = yield* run(SYNC_BASE, RESUME, token);
+    if (checkedOut.from === "resumed") return { ...checkedOut, note: undefined };
+    const start = yield* pullRequestStart(project, thread, thread.pullRequest.number, baseBranch);
+    return { ...yield* run(start.remote, START_BRANCH, start.token), note: start.note };
+  }
 
-  const start = yield* pullRequestStart(project, thread, imported, baseBranch);
-  return { ...yield* run({ remote: start.remote, local: START_BRANCH }, start.token), note: start.note };
+  const mayBePushed = thread.headSha || thread.upstreamBranch || thread.pullRequest?.branch === featureBranch;
+  const checkedOut = yield* run(mayBePushed ? `${SYNC_BASE}${FIND_PUSHED_BRANCH}` : SYNC_BASE, `${RESUME}${START_BRANCH}`, token);
+  const notes: Record<string, string | undefined> = {
+    unpushed: `The branch ${featureBranch} was never pushed, so this machine starts it again from ${baseBranch} without that work. Tell the user.`,
+    restored: `The branch ${featureBranch} was restored from origin; changes that were never pushed are not on this machine. Tell the user if that matters for this task.`,
+  };
+  return { ...checkedOut, note: notes[checkedOut.from] };
 });

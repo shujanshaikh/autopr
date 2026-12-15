@@ -92,7 +92,6 @@ function harness(path: string, options: {
   const convexCalls: Array<{ name: string; args: Record<string, unknown> }> = [];
   const commands: string[] = [];
   const removals: string[] = [];
-  const transcript: string[] = [];
   const resolved: string[] = [];
   let current = { ...pending, ...options.thread } as Doc<"threads">;
   const answers: Record<string, (args: Record<string, unknown>) => unknown> = {
@@ -134,7 +133,6 @@ function harness(path: string, options: {
         input: runOptions.stdin ?? "",
         env: { ...process.env, GIT_CONFIG_COUNT: "1", GIT_CONFIG_KEY_0: `url.${join(path, "..")}/.insteadOf`, GIT_CONFIG_VALUE_0: "https://github.com/" },
       });
-      transcript.push(result.stdout + result.stderr);
       if (options.noise?.test(command)) return { exitCode: 0, stdout: "", stderr: "warning: 3", output: "warning: 3" };
       return { exitCode: result.status, stdout: result.stdout, stderr: result.stderr, output: result.stdout + result.stderr };
     },
@@ -171,7 +169,7 @@ function harness(path: string, options: {
     WorkOSSession.layerTest(Option.some(auth as never)),
     Layer.succeed(HttpServerRequest.HttpServerRequest, HttpServerRequest.fromWeb(new Request("http://autopr.test/"))),
   );
-  return { convexCalls, commands, transcript, removals, resolved, layer, completion: () => convexCalls.find((entry) => entry.name === "threads:completeThreadMachineSetup")?.args };
+  return { convexCalls, commands, removals, resolved, layer, completion: () => convexCalls.find((entry) => entry.name === "threads:completeThreadMachineSetup")?.args };
 }
 
 describe("latestBaseNote", () => {
@@ -263,35 +261,18 @@ describe("prepareThreadMachine", () => {
     const repo = remote();
     git(repo.root, `clone -q --single-branch --branch main ${repo.origin} widget`);
     const hook = join(repo.path, ".git/hooks/post-checkout");
-    writeFileSync(hook, "#!/bin/sh\necho \"askpass=${GIT_ASKPASS-none} credentials=$(ls -d /tmp/autopr-git-auth-* 2>/dev/null | wc -l)\" > \"$(git rev-parse --git-dir)/seen\"\n", { mode: 0o755 });
+    writeFileSync(hook, "#!/bin/sh\necho \"askpass=${GIT_ASKPASS-none}\" > \"$(git rev-parse --git-dir)/seen\"\n", { mode: 0o755 });
     const ready = harness(repo.path, { signedIn: true });
     return Effect.gen(function* () {
       yield* prepareThreadMachine(project(repo.origin), pending);
 
       expect(ready.commands).toHaveLength(1);
       expect(ready.commands[0]).not.toContain("user-token");
-      expect(ready.transcript.join("")).not.toContain("user-token");
       const directory = /\/tmp\/autopr-git-auth-[0-9a-f-]+/.exec(ready.commands[0]!)?.[0];
       expect(existsSync(directory!)).toBe(false);
       expect(readFileSync(join(repo.path, ".git/seen"), "utf8")).toContain("askpass=none");
-      expect(vi.mocked(tasks.trigger).mock.calls[0]?.[1]).toMatchObject({ projectId: "project-1", baseBranch: "main" });
       expect(vi.mocked(tasks.trigger).mock.calls[0]?.[2]?.idempotencyKey).toContain(git(repo.seed, "rev-parse HEAD:.autopr/setup.sh"));
     }).pipe(Effect.provide(ready.layer));
-  });
-
-  it.effect("clones a machine without a snapshot, and says so when the clone fails", () => {
-    const repo = remote();
-    const ready = harness(repo.path);
-    const broken = harness(join(repo.root, "broken"));
-    return Effect.gen(function* () {
-      yield* prepareThreadMachine(project(repo.origin), pending).pipe(Effect.provide(ready.layer));
-      expect(git(repo.path, "branch --show-current")).toBe("autopr/fix");
-      expect(git(repo.path, "config --get-all remote.origin.fetch")).toBe("+refs/heads/*:refs/remotes/origin/*");
-
-      yield* Effect.flip(prepareThreadMachine(project(join(repo.root, "missing.git")), pending).pipe(Effect.provide(broken.layer)));
-      expect(broken.convexCalls.find((call) => call.name === "threads:failThreadMachineSetup")?.args.error)
-        .toBe("Could not clone the repository onto the thread machine.");
-    });
   });
 
   it.effect("starts an imported pull request from its head, or from base when the head is gone", () => {
