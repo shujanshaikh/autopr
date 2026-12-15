@@ -72,7 +72,7 @@ export const endRun = Effect.fnUntraced(function* (
     run: queued?.assistantMessageId === finished.assistantMessageId ? undefined : queued,
     ...(runId ? { lastRun: { runId, issue: finished.issue ?? lastRun?.issue } } : {}),
     ...(ended ? { unreadAt: now } : {}),
-    ...(thread.pilotThreadId && !running?.stopped && (ended || (runId && runId !== lastRun?.runId)) ? { crewReportAt: now } : {}),
+    ...(thread.pilotThreadId && settled && !running?.stopped ? { crewReportAt: now } : {}),
     ...(subagent ? { subagent } : {}),
     gitStatusInvalidatedAt: now,
     gitStatusInvalidationReason: "agent_changes",

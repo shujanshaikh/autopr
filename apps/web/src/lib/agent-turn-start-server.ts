@@ -255,7 +255,7 @@ const mainThreadExchange = Effect.fnUntraced(function* (parentThreadId: string) 
     Effect.catch((error) => Effect.as(Effect.logWarning("Could not read the main thread for a side thread", error), [])),
   );
   if (rows.length === 0) return undefined;
-  const latest = crewTranscript(rows, 2).slice(0, MAX_MAIN_THREAD_NOTE_CHARS);
+  const latest = crewTranscript(rows).slice(0, MAX_MAIN_THREAD_NOTE_CHARS);
   return `The main thread's latest exchange:\n${latest}\nUse thread_read with the main thread's ID ${parentThreadId} to read more of it.`;
 });
 

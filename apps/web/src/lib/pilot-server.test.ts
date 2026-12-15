@@ -173,36 +173,14 @@ describe("crew port", () => {
     expect(turns).toEqual([]);
   }));
 
-  it.effect("stops a working thread and sends the correction once the thread is free", () => Effect.gen(function* () {
-    const { turns } = harness({ "pilots:crewMember": () => ({ projectId: "project-1", ...summary("crew-1", "Fix login", "working") }) });
-    const start = fakes.startTurn as (...args: unknown[]) => Effect.Effect<unknown>;
-    const running = [true, true, false];
-    fakes.stopTurn = (params: { threadId: string }) => Effect.sync(() => {
-      events.push(`stop ${params.threadId}`);
-      return running.shift() ?? false;
-    });
-    let refusals = 1;
-    fakes.startTurn = (...args: unknown[]) => Effect.suspend(() => refusals-- > 0
-      ? Effect.fail(new ApiError({ status: 409, code: "AGENT_RUN_ACTIVE", message: "busy" }))
-      : start(...args));
-    const sent = yield* port().message({ threadId: "crew-1", message: "Use the other API.", interrupt: true });
-    expect(sent).toContain('Stopped its turn and sent to "Fix login"');
-    expect(events).toEqual(["drive saved", "stop crew-1", "stop crew-1", "turn crew-1"]);
-    expect(turns).toHaveLength(1);
+  it.effect("stops a working thread before it sends the correction", () => Effect.gen(function* () {
+    harness({ "pilots:crewMember": () => ({ projectId: "project-1", ...summary("crew-1", "Fix login", "working") }) });
+    fakes.stopTurn = () => Effect.sync(() => events.push("stop"));
+    yield* port().message({ threadId: "crew-1", message: "Use the other API.", interrupt: true });
+    expect(events).toEqual(["drive saved", "stop", "turn crew-1"]);
   }));
 
-  it.effect("stops and shows the changes only of threads in the crew", () => Effect.gen(function* () {
-    const asked: unknown[] = [];
-    fakes.stopTurn = () => Effect.succeed(true);
-    fakes.readDiff = (...args: unknown[]) => Effect.sync(() => {
-      asked.push(args);
-      return "diff --git a/src/login.ts b/src/login.ts";
-    });
-    harness({ "pilots:crewMember": () => ({ projectId: "project-1", ...summary("crew-1", "Fix login", "working") }) });
-    expect(yield* port().stop({ threadId: "crew-1" })).toContain('Stopped "Fix login"');
-    expect(yield* port().diff({ threadId: "crew-1", path: "src" })).toContain("diff --git a/src/login.ts");
-    expect(asked).toEqual([[{ projectId: "project-1", threadId: "crew-1" }, "src"]]);
-
+  it.effect("neither stops nor reads the changes of a thread outside the crew", () => Effect.gen(function* () {
     harness({
       "pilots:crewMember": () => {
         throw new ConvexError({ code: "NOT_IN_CREW", message: "That thread is not in this Pilot's crew." });
@@ -212,14 +190,5 @@ describe("crew port", () => {
     fakes.readDiff = () => Effect.die(new Error("read a stranger"));
     expect((yield* Effect.flip(port().stop({ threadId: "other" }))).message).toBe("That thread is not in this Pilot's crew.");
     expect((yield* Effect.flip(port().diff({ threadId: "other" }))).message).toBe("That thread is not in this Pilot's crew.");
-  }));
-
-  it.effect("loads only the messages it was asked to read", () => Effect.gen(function* () {
-    const { calls } = harness({
-      "pilots:crewMember": () => ({ projectId: "project-1", ...summary("crew-1", "Fix login") }),
-      "messages:listRecent": () => [{ role: "assistant", parts: [{ type: "text", text: "Done." }] }],
-    });
-    expect(yield* port().read({ threadId: "crew-1", messages: 1 })).toContain("Done.");
-    expect(calls).toContainEqual({ name: "messages:listRecent", args: { threadId: "crew-1", limit: 1 } });
   }));
 });

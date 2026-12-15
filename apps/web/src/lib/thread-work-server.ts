@@ -29,17 +29,16 @@ const LOCK_FILES = ["package-lock.json", "pnpm-lock.yaml", "yarn.lock", "bun.loc
 const WITHOUT_LOCK_FILES = [".", ...LOCK_FILES.map((name) => `:(exclude,glob)**/${name}`)].map(shellQuote).join(" ");
 
 export function diffScript(baseBranch: string, path?: string) {
-  const git = path ? "git --literal-pathspecs" : "git";
   const listed = path ? shellQuote(path) : ".";
   const shown = path ? shellQuote(path) : WITHOUT_LOCK_FILES;
   return [
     `base=$(git merge-base HEAD ${shellQuote(`refs/remotes/origin/${baseBranch}`)} 2>/dev/null || git rev-parse HEAD)`,
-    `untracked=$(${git} ls-files --others --exclude-standard -- ${listed})`,
+    `untracked=$(git ls-files --others --exclude-standard -- ${listed})`,
     `if [ -n "$untracked" ]; then echo "Untracked files:"; echo "$untracked"; echo; fi`,
-    `${git} diff --stat "$base" -- ${listed}`,
+    `git diff --stat "$base" -- ${listed}`,
     "echo",
-    `${git} diff "$base" -- ${shown}`,
-    `${git} ls-files --others --exclude-standard -z -- ${shown} | xargs -0 -r -n1 git diff --no-index -- /dev/null || true`,
+    `git diff "$base" -- ${shown}`,
+    `git ls-files --others --exclude-standard -z -- ${shown} | xargs -0 -r -n1 git diff --no-index -- /dev/null || true`,
   ].join("\n");
 }
 
@@ -52,9 +51,7 @@ export const stopThreadTurn = Effect.fn("stopThreadTurn")(function* (params: Thr
   const { thread } = yield* loadThread(params);
   const running = activeRun(thread);
   if (!running) return false;
-  yield* stopAgentRun({ ...params, runId: running.runId }).pipe(
-    Effect.catchIf((error) => error instanceof ApiError && error.code === "AGENT_RUN_NOT_FOUND", () => Effect.void),
-  );
+  yield* stopAgentRun({ ...params, runId: running.runId });
   return true;
 });
 

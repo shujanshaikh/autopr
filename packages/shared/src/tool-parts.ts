@@ -114,6 +114,7 @@ export function formatToolSummaryLine(slug: string, input: unknown): string {
   if (!Predicate.isObject(input)) return "";
   switch (slug) {
     case "read":
+    case "crew_diff":
       return Predicate.isString(input.path) ? pathBasename(input.path) : "";
     case "bash":
       return commandFromInput(input).replace(/\s+/g, " ").trim();
@@ -138,8 +139,6 @@ export function formatToolSummaryLine(slug: string, input: unknown): string {
       return Predicate.isString(input.title) ? input.title : "";
     case "crew_message":
       return Predicate.isString(input.message) ? input.message.replace(/\s+/g, " ").trim().slice(0, 120) : "";
-    case "crew_diff":
-      return Predicate.isString(input.path) ? input.path : "";
     case "crew_list":
     case "crew_read":
     case "crew_stop":

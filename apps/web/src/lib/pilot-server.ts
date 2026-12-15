@@ -14,7 +14,7 @@ import { startThreadAgentTurn } from "#/lib/agent-turn-start-server";
 import { modelCatalog } from "#/lib/harness-catalog-server";
 import { ApiError } from "#/lib/api-route-server";
 import { asOwner } from "#/lib/autopilot-server";
-import { crewReportText, crewTranscript, describeCrewThread, formatRoster, reportedTurn, threadDiffText } from "#/lib/pilot-report";
+import { crewReportText, crewTranscript, describeCrewThread, formatRoster, formatThreads, reportedTurn, threadDiffText } from "#/lib/pilot-report";
 import { ConvexCallError, ConvexServer } from "#/lib/convex-server";
 import { triggerPilotWake } from "#/lib/pilot-trigger";
 import { type ServerServices, ServerRuntime } from "#/lib/server-runtime";
@@ -74,10 +74,6 @@ const openCrewPullRequest = Effect.fn("pilot.openCrewPullRequest")(function* (
 
 export const REPORTED_MESSAGES = 8;
 
-const STOP_WAIT_SECONDS = 30;
-
-const stillWorking = (error: unknown) => error instanceof ApiError && error.code === "AGENT_RUN_ACTIVE";
-
 const UNSAVED_DRIVE = " Drive changes you make in this turn save when the turn ends, so this thread reads your Drive as it was before them. Put any new rule it needs in a message to it.";
 
 export function makeCrewPort(owner: PilotOwner, pilot: PilotIdentity, saveDrive: Effect.Effect<boolean>): CrewPort {
@@ -95,10 +91,9 @@ export function makeCrewPort(owner: PilotOwner, pilot: PilotIdentity, saveDrive:
     list: ({ show }) => run("Could not list the crew.", Effect.gen(function* () {
       const { crew, others } = yield* ConvexServer.use((convex) =>
         convex.query(api.pilots.roster, { pilotThreadId: pilot.threadId, includeProject: show === "project" }));
-      if (show !== "project") return formatRoster(crew, show);
-      return others.length === 0
-        ? "No other active threads in this project."
-        : ["Other threads in this project, not in your crew:", ...others.map((thread) => `- ${describeCrewThread(thread)}`)].join("\n");
+      if (show === "project") return formatThreads("Other threads in this project, not in your crew", others);
+      if (show === "archived") return formatThreads("Your archived crew threads", crew.filter((thread) => thread.status === "archived"));
+      return formatRoster(crew);
     })),
 
     start: ({ title, prompt, model }) => run("Could not start the crew thread.", Effect.gen(function* () {
@@ -118,21 +113,15 @@ export function makeCrewPort(owner: PilotOwner, pilot: PilotIdentity, saveDrive:
     message: ({ threadId, message, interrupt }) => run("Could not message the crew thread.", Effect.gen(function* () {
       const target = yield* member(threadId);
       const saved = yield* saveDrive;
-      let stopped = false;
-      yield* Effect.gen(function* () {
-        if (interrupt && (yield* stopThreadTurn({ projectId: pilot.projectId, threadId }))) stopped = true;
-        yield* sendToThread(pilot, threadId, message);
-      }).pipe(
-        Effect.retry({ while: (error) => interrupt && stillWorking(error), schedule: Schedule.spaced("1 second"), times: STOP_WAIT_SECONDS }),
-        Effect.catchIf(stillWorking, () => Effect.fail(new ApiError({
+      if (interrupt) yield* stopThreadTurn({ projectId: pilot.projectId, threadId });
+      yield* sendToThread(pilot, threadId, message).pipe(
+        Effect.catchIf((error) => error instanceof ApiError && error.code === "AGENT_RUN_ACTIVE", () => Effect.fail(new ApiError({
           status: 409,
           code: "AGENT_RUN_ACTIVE",
-          message: interrupt
-            ? `"${target.title}" was told to stop but has not finished stopping. Send the message again in a moment.`
-            : `"${target.title}" is still working. Wait for its crew report, or set interrupt to stop it and send this now.`,
+          message: `"${target.title}" is still working. Wait for its crew report, or set interrupt to stop it and send this now.`,
         }))),
       );
-      return `${stopped ? "Stopped its turn and sent" : "Sent"} to "${target.title}". You will get a crew report when it finishes its turn.${saved ? "" : UNSAVED_DRIVE}`;
+      return `Sent to "${target.title}". You will get a crew report when it finishes its turn.${saved ? "" : UNSAVED_DRIVE}`;
     })),
 
     read: ({ threadId, messages }) => run("Could not read the crew thread.", Effect.gen(function* () {
@@ -140,13 +129,13 @@ export function makeCrewPort(owner: PilotOwner, pilot: PilotIdentity, saveDrive:
         member(threadId),
         ConvexServer.use((convex) => convex.action(api.messages.listRecent, { threadId, limit: messages })),
       ], { concurrency: "unbounded" });
-      return [describeCrewThread(target), crewTranscript(rows, messages)].join("\n\n");
+      return [describeCrewThread(target), crewTranscript(rows)].join("\n\n");
     })),
 
     diff: ({ threadId, path }) => run("Could not read the crew thread's changes.", Effect.gen(function* () {
       const target = yield* member(threadId);
       const output = yield* readThreadDiff({ projectId: pilot.projectId, threadId }, path);
-      return threadDiffText(describeCrewThread(target), output, path);
+      return threadDiffText(describeCrewThread(target), output);
     })),
 
     stop: ({ threadId }) => run("Could not stop the crew thread.", Effect.gen(function* () {

@@ -37,7 +37,7 @@ describe("diffScript", () => {
     expect(diff).not.toContain("+lock 2");
   });
 
-  it("narrows to one path, taken literally, and shows a lock file asked for by name", () => {
+  it("narrows to one path, brackets included, and shows a lock file asked for by name", () => {
     expect(read("pnpm-lock.yaml")).toContain("+lock 2");
     const page = read("app/[id]");
     expect(page).toContain("+new page");

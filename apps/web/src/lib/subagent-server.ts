@@ -131,7 +131,7 @@ export function makeSubagentPort(owner: SubagentOwner, parent: SubagentParent): 
       const subagent = yield* find(ref);
       if (subagent.status === "draft") return `${describeSubagent(subagent)}\n\nDraft prompt:\n${subagent.prompt}`;
       const rows = yield* ConvexServer.use((convex) => convex.action(api.messages.listRecent, { threadId: subagent.threadId, limit: messages }));
-      return [describeSubagent(subagent), crewTranscript(rows, messages)].join("\n\n");
+      return [describeSubagent(subagent), crewTranscript(rows)].join("\n\n");
     })),
 
     list: () => run("Could not list the subagents.", Effect.map(list, formatSubagents)),
@@ -146,7 +146,7 @@ export function makeSubagentPort(owner: SubagentOwner, parent: SubagentParent): 
       const subagent = yield* find(ref);
       if (subagent.placement !== "fresh") return yield* fails(subagent, "has no machine of its own, so it has no changes to show.");
       const output = yield* readThreadDiff({ projectId: parent.projectId, threadId: subagent.threadId }, path);
-      return threadDiffText(describeSubagent(subagent), output, path);
+      return threadDiffText(describeSubagent(subagent), output);
     })),
 
     openPullRequest: ({ subagent: ref, draft }) => run("Could not open the pull request.", Effect.gen(function* () {

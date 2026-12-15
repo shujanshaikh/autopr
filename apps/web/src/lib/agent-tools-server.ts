@@ -36,7 +36,7 @@ const MAX_THREAD_READ_SKIP = 200;
 export function threadHistory(heading: string, page: Parameters<typeof crewTranscript>[0], skip: number, older: boolean) {
   return [
     `${heading}: showing ${page.length} messages that end ${skip} before the latest.`,
-    crewTranscript(page, page.length),
+    crewTranscript(page),
     !older
       ? undefined
       : skip + page.length > MAX_THREAD_READ_SKIP
