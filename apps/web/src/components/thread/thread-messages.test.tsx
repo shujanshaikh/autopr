@@ -4,13 +4,19 @@ import { cleanup, fireEvent, render, screen } from "@testing-library/react";
 import type { UIMessage } from "ai";
 import { afterEach, describe, expect, it, vi } from "vite-plus/test";
 
+const preferences = vi.hoisted(() => ({ scrollMessagesToTop: false }));
+
 vi.mock("#/lib/user-preferences", () => ({
-  useUserPreferences: () => ({ preferences: { scrollMessagesToTop: false }, loaded: true, update: vi.fn() }),
+  useUserPreferences: () => ({ preferences, loaded: true, update: vi.fn() }),
 }));
 
 import { ThreadMessages } from "./thread-messages";
 
-afterEach(cleanup);
+afterEach(() => {
+  cleanup();
+  vi.restoreAllMocks();
+  preferences.scrollMessagesToTop = false;
+});
 
 const tool = (id: string) => ({
   type: "dynamic-tool",
@@ -69,5 +75,64 @@ describe("ThreadMessages progress notes", () => {
 
     expect(screen.getByText("The checks pass. I'll commit it.")).toBeTruthy();
     expect(screen.queryByText("I'll read the diff first.")).toBeNull();
+  });
+});
+
+describe("ThreadMessages earlier history", () => {
+  const chat = (messages: UIMessage[]) => (
+    <ThreadMessages
+      messages={messages}
+      ready
+      awaitingAgentResponse={false}
+      onSubmitMessage={() => {}}
+      diffEntries={[]}
+      workspaceChangedFiles={[]}
+    />
+  );
+  const earlier: UIMessage = { id: "user-0", role: "user", parts: [{ type: "text", text: "Earlier request" }] };
+  const later: UIMessage = { id: "user-2", role: "user", parts: [{ type: "text", text: "Next request" }] };
+  const animates = (text: string) =>
+    !screen.getByText(text).closest('[data-slot="message"]')!.classList.contains("animate-none!");
+
+  it("puts older messages in as the scroller's first items without replaying entry animations", () => {
+    const { rerender, container } = render(chat(turn));
+    const firstItem = () => container.querySelector('[data-slot="conversation-viewport"] > * > *');
+    expect(firstItem()?.getAttribute("data-message-id")).toBe("user-1");
+
+    rerender(chat([earlier, ...turn, later]));
+    expect(firstItem()?.getAttribute("data-message-id")).toBe("user-0");
+    expect(animates("Earlier request")).toBe(false);
+    expect(animates("Clean up the branch")).toBe(false);
+    expect(animates("Next request")).toBe(true);
+  });
+
+  const layOutMessages = (viewport: Element) => {
+    vi.spyOn(Element.prototype, "getBoundingClientRect").mockImplementation(function (this: Element) {
+      const index = [...viewport.querySelectorAll("[data-message-id]")].indexOf(this);
+      return new DOMRect(0, index * 100 - viewport.scrollTop, 100, index < 0 ? 0 : 100);
+    });
+  };
+
+  it("keeps the message being read in place when older ones appear above it, before any scrolling", () => {
+    preferences.scrollMessagesToTop = true;
+    const { rerender, container } = render(chat(turn));
+    const viewport = container.querySelector('[data-slot="conversation-viewport"]')!;
+    layOutMessages(viewport);
+
+    rerender(chat([earlier, ...turn]));
+    expect(viewport.scrollTop).toBe(100);
+  });
+
+  it("stays pinned to the end when following and older messages appear above", () => {
+    const { rerender, container } = render(chat(turn));
+    const viewport = container.querySelector('[data-slot="conversation-viewport"]')!;
+    layOutMessages(viewport);
+    vi.spyOn(viewport, "scrollHeight", "get").mockReturnValue(900);
+    vi.spyOn(viewport, "clientHeight", "get").mockReturnValue(300);
+    const scrollTo = vi.fn();
+    viewport.scrollTo = scrollTo;
+
+    rerender(chat([earlier, ...turn]));
+    expect(scrollTo).toHaveBeenCalledWith({ top: 600, behavior: "auto" });
   });
 });

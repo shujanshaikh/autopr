@@ -28,16 +28,19 @@ const READ_ONLY_TOOLS: ReadonlySet<string> = new Set([
   "subagent_diff",
 ]);
 
-function countFinishedFileToolCalls(messages: readonly UIMessage[]) {
-  let count = 0;
-  for (const message of messages) {
-    if (message.role !== "assistant") continue;
-    for (const part of message.parts) {
-      if (!hasFinalToolState(part)) continue;
-      if (!READ_ONLY_TOOLS.has(toolSlugFromPart(part.type, "toolName" in part ? part.toolName : undefined))) count += 1;
-    }
+function countFinishedFileToolCalls(message: UIMessage) {
+  if (message.role !== "assistant") return 0;
+  return message.parts.filter((part) =>
+    hasFinalToolState(part)
+    && !READ_ONLY_TOOLS.has(toolSlugFromPart(part.type, "toolName" in part ? part.toolName : undefined))).length;
+}
+
+export function latestFileToolCallKey(messages: readonly UIMessage[]) {
+  for (const message of [...messages].reverse()) {
+    const count = countFinishedFileToolCalls(message);
+    if (count > 0) return `${message.id}:${count}`;
   }
-  return count;
+  return "none";
 }
 
 function useWorkspaceDiffSelection({
@@ -155,7 +158,7 @@ export function useThreadChatDiff({
   const workspaceDiff = useWorkspaceDiffSelection({ projectId, threadId, messages, setDiffScope, onDiffPanelOpenChange });
   const { workspaceDiffEntries } = workspaceDiff;
   const { autoRefresh: diffAutoRefresh } = usePierreDiffPreferences();
-  const finishedToolCalls = useMemo(() => countFinishedFileToolCalls(messages), [messages]);
+  const latestFileToolCall = useMemo(() => latestFileToolCallKey(messages), [messages]);
   const threadDiff = useThreadDiff({
     projectId,
     threadId,
@@ -163,7 +166,7 @@ export function useThreadChatDiff({
     enabled: diffEnabled,
     watching: diffPanelOpen,
     autoRefresh: diffAutoRefresh,
-    changeKey: `${gitStatusInvalidatedAt ?? 0}:${finishedToolCalls}`,
+    changeKey: `${gitStatusInvalidatedAt ?? 0}:${latestFileToolCall}`,
   });
   const toolDiffEntries = useMemo(() => [
     ...persistedDiffEntries,

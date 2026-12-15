@@ -14,10 +14,10 @@ export function SideThreadView({ projectId, threadId, draft, missing = "This sid
   const project = useQuery(api.projects.get, { projectId });
   const thread = useQuery(api.threads.get, { threadId });
   const modelProviders = useModelProviders(true);
-  const { initialMessages, lastReplyPersisted, messageLoadError } = useThreadMessages(
+  const { initialMessages, earlier, lastReplyPersisted, messageLoadError } = useThreadMessages(
     threadId,
     true,
-    Boolean(thread && !activeRun(thread)),
+    { showCached: Boolean(thread && !activeRun(thread)) },
   );
 
   if (thread === null || project === null) {
@@ -37,6 +37,7 @@ export function SideThreadView({ projectId, threadId, draft, missing = "This sid
       threadId={threadId}
       currentRunId={activeRun(thread)?.runId}
       initialMessages={initialMessages}
+      earlierMessages={earlier}
       lastReplyPersisted={lastReplyPersisted}
       initialProvider={thread.agentProvider}
       initialModel={thread.agentModel}

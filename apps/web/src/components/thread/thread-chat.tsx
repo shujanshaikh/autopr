@@ -89,7 +89,7 @@ import type { ThreadDiffEntry } from "@autopr/shared/thread-diff";
 import { displayAgentError } from "#/lib/agent-run-issue";
 import { appendQuote, composerQuote, type ComposerInsert } from "#/lib/composer-quote";
 import { useLatestRef } from "#/lib/use-latest-ref";
-import { useStreamingReply } from "#/lib/thread-messages-query";
+import { type EarlierMessages, useStreamingReply } from "#/lib/thread-messages-query";
 import { composerEnterAction, midRunPlaceholder } from "#/lib/composer-keys";
 import { useUserPreferences } from "#/lib/user-preferences";
 import { useProjectPullRequestChecks } from "#/lib/project-pull-requests";
@@ -105,6 +105,7 @@ type ThreadChatProps = {
   threadId: string;
   currentRunId?: string;
   initialMessages: UIMessage[];
+  earlierMessages?: EarlierMessages;
   lastReplyPersisted?: boolean;
   initialPrompt?: string;
   initialProvider?: string;
@@ -549,6 +550,7 @@ function ThreadChatMessagesPane({
   sideThread,
   pilotStart,
   messages,
+  earlierMessages,
   ready,
   chatError,
   workspaceDiffError,
@@ -569,6 +571,7 @@ function ThreadChatMessagesPane({
   sideThread: boolean;
   pilotStart: boolean;
   messages: UIMessage[];
+  earlierMessages?: EarlierMessages;
   ready: boolean;
   chatError?: Error;
   workspaceDiffError?: Error;
@@ -593,6 +596,7 @@ function ThreadChatMessagesPane({
       <MarkdownLinkHandlerContext value={openMarkdownLink}>
       <ThreadMessages
         messages={messages}
+        earlierMessages={earlierMessages}
         ready={ready}
         error={chatError ?? workspaceDiffError}
         initialPrompt={initialPrompt}
@@ -898,6 +902,7 @@ function ThreadChatRuntime({
   threadId,
   currentRunId,
   initialMessages,
+  earlierMessages,
   lastReplyPersisted,
   initialPrompt,
   initialProvider,
@@ -962,6 +967,7 @@ function ThreadChatRuntime({
     featureBranch: thread?.featureBranch,
     worktreeStatus: thread?.worktreeStatus,
     messages,
+    startUnloaded: earlierMessages?.more ?? false,
   });
   useMergePersistedMessages(initialMessages, status === "ready" && !serverStreaming, setMessages);
   useStreamingReply(threadId, status === "streaming" ? activeRun(thread)?.assistantMessageId : undefined, messages);
@@ -1065,6 +1071,7 @@ function ThreadChatRuntime({
           sideThread={sideThread}
           pilotStart={pilotStart}
           messages={messages}
+          earlierMessages={earlierMessages}
           ready={ready}
           chatError={error}
           workspaceDiffError={diff.workspaceDiffError}

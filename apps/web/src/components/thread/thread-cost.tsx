@@ -1,11 +1,12 @@
-import { formatRunCost, threadModelCost } from "@autopr/shared/assistant-message-metadata";
+import { api } from "@autopr/backend/convex/_generated/api";
+import { formatRunCost, modelCostTotals, threadModelCost } from "@autopr/shared/assistant-message-metadata";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@autopr/ui/components/tooltip";
-
-import { useStoredThreadMessages } from "#/lib/thread-messages-query";
+import { useQuery } from "convex/react";
 
 export function ThreadCost({ threadId }: { threadId: string }) {
-  const messages = useStoredThreadMessages(threadId);
-  const cost = messages ? threadModelCost(messages) : undefined;
+  const latestTurn = useQuery(api.messages.listLatestTurn, { threadId });
+  const earlierTurns = useQuery(api.messages.earlierTurnsCost, latestTurn ? { threadId } : "skip");
+  const cost = latestTurn && earlierTurns ? threadModelCost(earlierTurns, modelCostTotals(latestTurn)) : undefined;
   if (!cost) return null;
   return (
     <Tooltip>

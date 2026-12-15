@@ -1,7 +1,14 @@
+import type { PaginationResult } from "convex/server";
 import { describe, expect, it } from "vite-plus/test";
 
 import { fakeDb, handlerOf } from "./lib/fakeDb.test-helper";
-import { listEarlierTurns, listLatestTurn } from "./messages";
+import {
+  earlierTurnsCost,
+  listAssistantPieceMessagesForHydrationInternal,
+  listEarlierTurns,
+  listLatestTurn,
+  pageEarlierTurns,
+} from "./messages";
 
 const message = (messageId: string, role: "user" | "assistant", createdAt: number, authorId = "owner") => ({
   threadId: "thread-1",
@@ -41,6 +48,31 @@ describe("thread message turns", () => {
     const ctx = context("stranger");
     expect(await handlerOf(listEarlierTurns)(ctx, { threadId: "thread-1" })).toEqual([]);
     expect(await handlerOf(listLatestTurn)(ctx, { threadId: "thread-1" })).toEqual([]);
+    expect(await handlerOf(pageEarlierTurns)(ctx, { threadId: "thread-1", paginationOpts: { numItems: 10, cursor: null } }))
+      .toEqual({ page: [], isDone: true, continueCursor: "" });
+    expect(await handlerOf(earlierTurnsCost)(ctx, { threadId: "thread-1" }))
+      .toEqual({ total: 0, pricedTurns: 0, unpricedTurns: 0 });
+  });
+
+  it("pages the turns before the latest one, newest first", async () => {
+    const ctx = context("owner");
+    const page = async (cursor: string | null) =>
+      await handlerOf(pageEarlierTurns)(ctx, { threadId: "thread-1", paginationOpts: { numItems: 1, cursor } }) as PaginationResult<unknown>;
+    const first = await page(null);
+    expect(ids(first.page)).toEqual(["a1"]);
+    expect(first.isDone).toBe(false);
+    const second = await page(first.continueCursor);
+    expect(ids(second.page)).toEqual(["u1"]);
+    expect(second.isDone).toBe(true);
+  });
+
+  it("loads stored replies by id and only for their owner", async () => {
+    const stored = (authorId: string) => handlerOf(listAssistantPieceMessagesForHydrationInternal)(
+      context("owner"),
+      { authorId, threadId: "thread-1", messageIds: ["a1", "u2", "missing"] },
+    );
+    expect(ids(await stored("owner"))).toEqual(["a1"]);
+    expect(await stored("stranger")).toBeNull();
   });
 });
 

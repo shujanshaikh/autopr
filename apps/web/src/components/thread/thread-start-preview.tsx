@@ -44,12 +44,12 @@ export function ThreadHeaderBar({ children }: { children: ReactNode }) {
 
 export function ThreadViewTabs({
   changesOpen,
-  changesCount = 0,
+  changesCount,
   disabled,
   onChangesOpenChange,
 }: {
   changesOpen: boolean;
-  changesCount?: number;
+  changesCount?: string;
   disabled?: boolean;
   onChangesOpenChange: (open: boolean) => void;
 }) {
@@ -87,9 +87,9 @@ export function ThreadViewTabs({
         >
           <GitCompareArrows className="size-3.5" aria-hidden="true" />
           Changes
-          {changesCount > 0 ? (
+          {changesCount ? (
             <span className="min-w-4.5 rounded-full bg-primary px-1.5 text-center font-mono text-[10px] leading-4 tabular-nums text-primary-foreground">
-              {changesCount > 99 ? "99+" : changesCount}
+              {changesCount}
             </span>
           ) : null}
         </button>

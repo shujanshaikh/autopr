@@ -25,6 +25,7 @@ import { ThreadHeaderBar, ThreadHeaderTitle, ThreadStartPreview, ThreadViewTabs 
 import { isAgentProvider, isReasoningEffort, type AgentProvider } from "@autopr/backend/convex/lib/projectSettings";
 import { ThreadCost } from "#/components/thread/thread-cost";
 import type { ComposerInsert } from "#/lib/composer-quote";
+import { changeCountLabel } from "#/lib/thread-diff";
 import { parseThreadDiffSearch, type ThreadDiffSearch } from "#/lib/thread-diff-search";
 import { type ThreadMessagesState, useThreadMessages } from "#/lib/thread-messages-query";
 import {
@@ -71,20 +72,20 @@ function threadPageStatus({
   initialPrompt?: string;
   messages: ThreadMessagesState;
 }) {
-  const { dbMessages, initialMessages, messageLoadError } = messages;
+  const { latestTurn, initialMessages, messageLoadError } = messages;
   const shouldAutoSubmitInitialPrompt = Boolean(
     initialPrompt &&
-    dbMessages &&
-    dbMessages.length === 0,
+    latestTurn &&
+    latestTurn.length === 0,
   );
   const loading =
     project === undefined ||
     thread === undefined ||
-    (initialMessages === undefined && (dbMessages === undefined || !messageLoadError));
+    (initialMessages === undefined && (latestTurn === undefined || !messageLoadError));
   return {
     shouldAutoSubmitInitialPrompt,
     loading,
-    startingPrompt: initialPrompt && (dbMessages === undefined || dbMessages.length === 0) ? initialPrompt : undefined,
+    startingPrompt: initialPrompt && (latestTurn === undefined || latestTurn.length === 0) ? initialPrompt : undefined,
     messageLoadFailed: Boolean(messageLoadError && initialMessages === undefined),
     notFound: !loading && (!project || !thread || thread.projectId !== projectId),
     coordinatorOnly: Boolean(thread?.pilot && !thread.pullRequest && !thread.gitStatus?.hasWorkingTreeChanges),
@@ -237,7 +238,7 @@ function ThreadChangesToggle({
   onDiffPanelOpenChange,
 }: {
   diffVisible: boolean;
-  diffCount: number;
+  diffCount?: string;
   onDiffPanelOpenChange: (open: boolean) => void;
 }) {
   return (
@@ -259,9 +260,9 @@ function ThreadChangesToggle({
             )}
           >
             <PanelRight className="size-4" aria-hidden="true" />
-            {diffCount > 0 ? (
+            {diffCount ? (
               <span className="absolute -right-0.5 -top-0.5 min-w-3.5 rounded-full bg-[color:var(--project-selected-strong)] px-1 text-center font-mono text-[8px] leading-3 text-white ring-2 ring-[color:var(--project-panel)]">
-                {diffCount > 99 ? "99+" : diffCount}
+                {diffCount}
               </span>
             ) : null}
           </button>
@@ -298,7 +299,7 @@ function ThreadPageHeader({
   gitStatusEnabled: boolean;
   commitDisabled: boolean;
   diffVisible: boolean;
-  diffCount: number;
+  diffCount?: string;
   onDiffPanelOpenChange: (open: boolean) => void;
   onOpenSideThread: (sideThreadId: string) => void;
 }) {
@@ -414,19 +415,19 @@ function ProjectThreadPageContent() {
   const { isAuthenticated, project, thread, sidebarThreads, modelProviders } =
     useThreadPageQueries(projectId, threadId);
   const pilot = usePilotState({ threadId, thread, sidebarThreads, isAuthenticated });
-  const messages = useThreadMessages(
-    threadId,
-    isAuthenticated,
-    Boolean(thread && !activeRun(thread)),
-  );
   const diffPanel = useThreadDiffPanel({
     diffDeepLink,
     isPilot: pilot.isPilot,
     pilotView: pilot.pilotView,
     setPilotView: pilot.setPilotView,
   });
+  const messages = useThreadMessages(threadId, isAuthenticated, {
+    showCached: Boolean(thread && !activeRun(thread)),
+    wholeHistory: diffPanel.diffPanelOpen,
+  });
   const status = threadPageStatus({ projectId, project, thread, initialPrompt: selection.initialPrompt, messages });
   const projectDisabled = !project;
+  const diffCount = changeCountLabel(diffPanel.diffCount, messages.earlier.more);
   const [sideThreadLink, setSideThreadLink] = useState<ThreadSideThreadLink>();
   const openSideThread = (sideThreadId: string, draft?: ComposerInsert) => {
     setSideThreadLink({ threadId: sideThreadId, draft });
@@ -445,7 +446,7 @@ function ProjectThreadPageContent() {
         gitStatusEnabled={status.gitStatusEnabled}
         commitDisabled={projectDisabled || status.loading || status.notFound}
         diffVisible={diffPanel.diffVisible}
-        diffCount={diffPanel.diffCount}
+        diffCount={diffCount}
         onDiffPanelOpenChange={diffPanel.handleDiffPanelOpenChange}
         onOpenSideThread={openSideThread}
       />
@@ -461,7 +462,7 @@ function ProjectThreadPageContent() {
       ) : (
         <ThreadViewTabs
           changesOpen={diffPanel.diffPanelOpen}
-          changesCount={diffPanel.diffCount}
+          changesCount={diffCount}
           onChangesOpenChange={diffPanel.handleDiffPanelOpenChange}
         />
       )}
@@ -479,6 +480,7 @@ function ProjectThreadPageContent() {
               threadId={threadId}
               currentRunId={activeRun(thread)?.runId}
               initialMessages={messages.initialMessages ?? []}
+              earlierMessages={messages.earlier}
               lastReplyPersisted={messages.lastReplyPersisted}
               initialPrompt={status.shouldAutoSubmitInitialPrompt ? selection.initialPrompt : undefined}
               {...threadChatAgentSelection(selection, thread)}
