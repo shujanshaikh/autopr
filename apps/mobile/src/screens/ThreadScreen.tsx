@@ -688,7 +688,6 @@ export function ThreadScreen({ navigation, route }: Props) {
     projectId,
     runtime,
     thread?.title,
-    thread?.worktreeStatus,
     threadId,
     titleGenerationAttempt,
   ]);

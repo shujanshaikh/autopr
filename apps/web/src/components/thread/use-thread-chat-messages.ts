@@ -112,14 +112,11 @@ export function useThreadTitleGeneration({
     ? titleGenerationRetry.attempt
     : 0;
 
+  const needsMetadata = shouldRequestThreadMetadata({ title, featureBranch, threadId, worktreeStatus });
+
   useEffect(() => {
     if (
-      !shouldRequestThreadMetadata({
-        title,
-        featureBranch,
-        threadId,
-        worktreeStatus,
-      })
+      !needsMetadata
       || !firstUserTitleMessage
       || titleGenerationAttempt >= MAX_THREAD_TITLE_ATTEMPTS
     ) {
@@ -156,11 +153,9 @@ export function useThreadTitleGeneration({
     };
   }, [
     firstUserTitleMessage,
+    needsMetadata,
     projectId,
-    title,
-    featureBranch,
     threadId,
-    worktreeStatus,
     titleGenerationAttempt,
   ]);
 }

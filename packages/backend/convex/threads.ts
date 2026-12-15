@@ -62,8 +62,10 @@ import {
 import { runDefaultAction } from "./lib/runtime";
 import {
   DEFAULT_THREAD_TITLE,
+  isTemporaryThreadFeatureBranch,
   MAX_BRANCH_LENGTH,
   readyThreadWorktree,
+  resolveAvailableThreadFeatureBranch,
   worktreeStatusValidator,
 } from "./lib/threadWorktree";
 import {
@@ -327,6 +329,7 @@ export const reserveWorktreeInternal = internalMutation({
     acquired: v.boolean(),
     ready: v.optional(v.boolean()),
     sandboxId: v.optional(v.string()),
+    featureBranch: v.optional(v.string()),
   }),
   handler: (ctx, args) => runMutationHandler(ctx, Effect.gen(function* () {
     const thread = yield* requireOwnedThread(args.threadId, args.authorId);
@@ -335,10 +338,7 @@ export const reserveWorktreeInternal = internalMutation({
     if (!hasOwnMachine(thread)) {
       return yield* new ClientError({ code: "THREAD_WORKTREE_NOT_ENABLED" });
     }
-    if (
-      (thread.baseBranch && thread.baseBranch !== args.baseBranch) ||
-      (thread.featureBranch && thread.featureBranch !== args.featureBranch)
-    ) {
+    if (thread.baseBranch && thread.baseBranch !== args.baseBranch) {
       return yield* new ClientError({ code: "THREAD_WORKTREE_METADATA_CONFLICT" });
     }
 
@@ -351,9 +351,10 @@ export const reserveWorktreeInternal = internalMutation({
       return { acquired: false };
     }
     const shouldInvalidate = thread.worktreeStatus !== "ready";
+    const featureBranch = thread.featureBranch ?? args.featureBranch;
     yield* dbWrite((db) => db.patch(thread._id, {
       baseBranch: thread.baseBranch ?? args.baseBranch,
-      featureBranch: thread.featureBranch ?? args.featureBranch,
+      featureBranch,
       worktreeStatus: "provisioning",
       worktreeProvisionAttemptId: args.attemptId,
       worktreeError: undefined,
@@ -364,7 +365,7 @@ export const reserveWorktreeInternal = internalMutation({
       } : {}),
       updatedAt: now,
     }));
-    return { acquired: true, sandboxId: thread.sandboxId };
+    return { acquired: true, sandboxId: thread.sandboxId, featureBranch };
   })),
 });
 
@@ -403,11 +404,24 @@ const requireMachineSetupAttempt = Effect.fnUntraced(function* (args: { threadId
 });
 
 export const completeThreadMachineSetup = mutation({
-  args: { ...machineSetupArgs, worktreePath: v.string(), headSha: v.string(), upstreamBranch: v.optional(v.string()) },
-  returns: v.boolean(),
+  args: {
+    ...machineSetupArgs,
+    worktreePath: v.string(),
+    featureBranch: v.string(),
+    headSha: v.string(),
+    upstreamBranch: v.optional(v.string()),
+  },
+  returns: v.union(
+    v.object({ status: v.literal("ready") }),
+    v.object({ status: v.literal("replaced") }),
+    v.object({ status: v.literal("renamed"), featureBranch: v.string() }),
+  ),
   handler: (ctx, args) => runMutationHandler(ctx, Effect.gen(function* () {
     const thread = yield* requireMachineSetupAttempt(args);
-    if (!thread) return false;
+    if (!thread) return { status: "replaced" as const };
+    if (thread.featureBranch && thread.featureBranch !== args.featureBranch) {
+      return { status: "renamed" as const, featureBranch: thread.featureBranch };
+    }
     const now = yield* Clock.currentTimeMillis;
     yield* dbWrite((db) => db.patch(thread._id, {
       worktreePath: args.worktreePath,
@@ -421,7 +435,7 @@ export const completeThreadMachineSetup = mutation({
       gitStatusInvalidationReason: "worktree_created",
       updatedAt: now,
     }));
-    return true;
+    return { status: "ready" as const };
   })),
 });
 
@@ -700,6 +714,40 @@ export const updateGeneratedTitle = mutation({
   handler: (ctx, args) => runMutationHandler(ctx, setThreadTitle({ ...args, expectedTitle: DEFAULT_THREAD_TITLE })),
 });
 
+const siblingFeatureBranches = Effect.fnUntraced(function* (thread: Doc<"threads">) {
+  const siblings = yield* dbRead((db) => db
+    .query("threads")
+    .withIndex("by_author_project_feature_branch", (q) =>
+      q.eq("authorId", thread.authorId).eq("projectId", thread.projectId).gt("featureBranch", ""),
+    )
+    .collect());
+  return siblings.flatMap((other) => other._id !== thread._id && other.featureBranch ? [other.featureBranch] : []);
+});
+
+export const claimFeatureBranchBeforeCheckout = mutation({
+  args: {
+    threadId: v.string(),
+    preferredBranch: v.string(),
+    takenBranches: v.array(v.string()),
+  },
+  returns: v.union(v.string(), v.null()),
+  handler: (ctx, args) => runMutationHandler(ctx, Effect.gen(function* () {
+    const thread = yield* requireOwnedThread(args.threadId);
+    const neverCheckedOut = !thread.headSha && thread.worktreeStatus !== "ready" && thread.worktreeStatus !== "cleaned";
+    if (!neverCheckedOut || !hasOwnMachine(thread) || thread.pullRequest || !isTemporaryThreadFeatureBranch(thread.featureBranch, thread.threadId)) {
+      return null;
+    }
+    const preferred = args.preferredBranch.trim();
+    if (!preferred || preferred.length > MAX_BRANCH_LENGTH) {
+      return yield* new ClientError({ code: "INVALID_FEATURE_BRANCH" });
+    }
+    const featureBranch = resolveAvailableThreadFeatureBranch(preferred, [...args.takenBranches, ...yield* siblingFeatureBranches(thread)]);
+    const now = yield* Clock.currentTimeMillis;
+    yield* dbWrite((db) => db.patch(thread._id, { featureBranch, updatedAt: now }));
+    return featureBranch;
+  })),
+});
+
 export const updateGeneratedFeatureBranch = mutation({
   args: {
     threadId: v.string(),
@@ -723,13 +771,7 @@ export const updateGeneratedFeatureBranch = mutation({
     if (!featureBranch || featureBranch.length > MAX_BRANCH_LENGTH) {
       return yield* new ClientError({ code: "INVALID_FEATURE_BRANCH" });
     }
-    const siblings = yield* dbRead((db) => db
-      .query("threads")
-      .withIndex("by_author_project_feature_branch", (q) =>
-        q.eq("authorId", thread.authorId).eq("projectId", thread.projectId).gt("featureBranch", ""),
-      )
-      .collect());
-    if (siblings.some((other) => other._id !== thread._id && other.featureBranch?.toLowerCase() === featureBranch.toLowerCase())) {
+    if ((yield* siblingFeatureBranches(thread)).some((other) => other.toLowerCase() === featureBranch.toLowerCase())) {
       return false;
     }
     const now = yield* Clock.currentTimeMillis;

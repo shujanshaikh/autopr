@@ -143,42 +143,26 @@ interface MetadataContext {
   threadId: string;
 }
 
-export const generateThreadTitle = Effect.fn("generateThreadTitle")(function* (options: MetadataContext & { message: string }) {
+export const generateThreadNames = Effect.fn("generateThreadNames")(function* (options: MetadataContext & { message: string }) {
   const text = yield* generateHarnessText({
     threadId: options.threadId,
     prompt: [
-      "You write concise thread titles for coding conversations.",
-      "Return a JSON object with key: title.",
+      "You name coding conversations and the Git branches they work on.",
+      "Return a JSON object with keys: title, branch.",
       "Rules:",
-      "- Summarize the user's request rather than repeating it verbatim.",
-      "- Keep it short and specific (3-8 words).",
-      "- Avoid quotes, filler, prefixes, and trailing punctuation.",
+      "- title summarizes the user's request in 3-8 short, specific words rather than repeating it verbatim.",
+      "- title has no quotes, filler, prefixes, or trailing punctuation.",
+      "- branch describes the requested work in 2-6 short, specific words.",
+      "- branch uses plain words without an issue prefix, namespace, random identifier, or punctuation-heavy text.",
       "",
       "User message:",
       limitPromptSection(options.message, 8_000),
     ].join("\n"),
   });
-  const generated = yield* parseGeneratedMetadata(text, Schema.Struct({ title: NonEmptyTrimmed }));
-  return normalizeGeneratedThreadTitle(generated.title, options.message);
+  const generated = yield* parseGeneratedMetadata(text, Schema.Struct({ title: NonEmptyTrimmed, branch: Schema.optional(Schema.String) }));
+  const title = normalizeGeneratedThreadTitle(generated.title, options.message);
+  return { title, branch: createSemanticFeatureBranch(generated.branch?.trim() || title) };
 });
-
-export const generateBranchName = Effect.fn("generateBranchName")(function* (options: MetadataContext & { message: string }) {
-  const text = yield* generateHarnessText({
-    threadId: options.threadId,
-    prompt: [
-      "You generate concise Git branch names.",
-      "Return a JSON object with key: branch.",
-      "Rules:",
-      "- Describe the requested work in 2-6 short, specific words.",
-      "- Use plain words without an issue prefix, namespace, random identifier, or punctuation-heavy text.",
-      "",
-      "Requested work:",
-      limitPromptSection(options.message, 8_000),
-    ].join("\n"),
-  });
-  const generated = yield* parseGeneratedMetadata(text, Schema.Struct({ branch: Schema.String }));
-  return createSemanticFeatureBranch(generated.branch);
-}, (effect, options) => Effect.catch(effect, () => Effect.succeed(createSemanticFeatureBranch(options.message))));
 
 type CommitPromptInput = MetadataContext & {
   branch: string;

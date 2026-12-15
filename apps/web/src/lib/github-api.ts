@@ -588,6 +588,7 @@ export class GithubApi extends Context.Service<GithubApi, {
   repositories(token: Token): Effect.Effect<GithubRepositoryChoice[], GithubApiError | GithubRequestError>;
   repository(token: Token, owner: string, repo: string): Effect.Effect<GithubOAuthRepository, GithubApiError | GithubRequestError>;
   branches(token: Token, owner: string, repo: string): Effect.Effect<GithubOAuthBranch[], GithubApiError | GithubRequestError>;
+  branchNamesStartingWith(token: Token, owner: string, repo: string, prefix: string): Effect.Effect<string[], GithubApiError | GithubRequestError>;
   resolvePullRequest(token: Token, owner: string, repo: string, number: number): Effect.Effect<ResolvedGithubPullRequest, GithubApiError | GithubRequestError>;
   pullRequests(token: Token, owner: string, repo: string): Effect.Effect<GithubPullRequestListItem[], GithubApiError | GithubRequestError>;
   pullRequestDetail(token: Token, owner: string, repo: string, number: number): Effect.Effect<GithubPullRequestDetail, GithubApiError | GithubRequestError>;
@@ -706,6 +707,11 @@ export class GithubApi extends Context.Service<GithubApi, {
     const branches = Effect.fn("GithubApi.branches")(function* (token: Token, owner: string, repo: string) {
       const list = yield* paginated(token, `${repoPath(owner, repo)}/branches?per_page=100`, BranchBody);
       return list.map((branch) => ({ name: branch.name, sha: branch.commit.sha, protected: branch.protected }));
+    });
+
+    const branchNamesStartingWith = Effect.fn("GithubApi.branchNamesStartingWith")(function* (token: Token, owner: string, repo: string, prefix: string) {
+      const refs = yield* paginated(token, `${repoPath(owner, repo)}/git/matching-refs/heads/${encodeURI(prefix)}?per_page=100`, Schema.Struct({ ref: Schema.String }));
+      return refs.map(({ ref }) => ref.replace(/^refs\/heads\//, ""));
     });
 
     const resolvePullRequest = Effect.fn("GithubApi.resolvePullRequest")(function* (
@@ -1224,6 +1230,7 @@ export class GithubApi extends Context.Service<GithubApi, {
       repositories,
       repository,
       branches,
+      branchNamesStartingWith,
       resolvePullRequest,
       pullRequests,
       pullRequestDetail,

@@ -83,11 +83,11 @@ describe("thread machine setup", () => {
 
   it("marks the checkout ready only for the attempt and machine that prepared it", async () => {
     const { ctx, thread } = await context([{ ...preparing, sandboxId: "machine-1" }]);
-    const args = { threadId: "thread-1", attemptId: "current", sandboxId: "machine-1", worktreePath: "/home/app", headSha: "def456" };
-    expect(await handlerOf(completeThreadMachineSetup)(ctx, { ...args, attemptId: "old" })).toBe(false);
-    expect(await handlerOf(completeThreadMachineSetup)(ctx, { ...args, sandboxId: "other" })).toBe(false);
+    const args = { threadId: "thread-1", attemptId: "current", sandboxId: "machine-1", worktreePath: "/home/app", featureBranch: "x", headSha: "def456" };
+    expect(await handlerOf(completeThreadMachineSetup)(ctx, { ...args, attemptId: "old" })).toEqual({ status: "replaced" });
+    expect(await handlerOf(completeThreadMachineSetup)(ctx, { ...args, sandboxId: "other" })).toEqual({ status: "replaced" });
     expect(thread()).toMatchObject({ worktreeStatus: "provisioning" });
-    expect(await handlerOf(completeThreadMachineSetup)(ctx, args)).toBe(true);
+    expect(await handlerOf(completeThreadMachineSetup)(ctx, args)).toEqual({ status: "ready" });
     expect(thread()).toMatchObject({ worktreeStatus: "ready", worktreePath: "/home/app", headSha: "def456", worktreeProvisionAttemptId: undefined });
   });
 });
