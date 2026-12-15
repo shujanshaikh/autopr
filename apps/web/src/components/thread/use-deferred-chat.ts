@@ -190,17 +190,22 @@ export function useDeferredChat<UI_MESSAGE extends UIMessage>({
   }, [session]);
 
   useEffect(() => {
+    let listening = true;
+    const publish = () => {
+      if (listening) actions.publish();
+    };
     let unsubscribes: Array<() => void> = [];
     const stopListening = session.onChat((chat) => {
       unsubscribes = [
-        chat["~registerMessagesCallback"](actions.publish, 50),
-        chat["~registerStatusCallback"](actions.publish),
-        chat["~registerErrorCallback"](actions.publish),
+        chat["~registerMessagesCallback"](publish, 50),
+        chat["~registerStatusCallback"](publish),
+        chat["~registerErrorCallback"](publish),
       ];
-      actions.publish();
+      publish();
     });
     session.load().catch(() => {});
     return () => {
+      listening = false;
       stopListening();
       unsubscribes.forEach((unsubscribe) => unsubscribe());
     };

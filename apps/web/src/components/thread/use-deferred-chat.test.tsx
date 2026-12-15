@@ -102,6 +102,27 @@ describe("useDeferredChat", () => {
     }
   });
 
+  it("drops a throttled message update that is still pending when the chat unmounts", async () => {
+    await loadChatRuntime();
+    vi.useFakeTimers();
+    try {
+      const { result, unmount } = renderHook(() =>
+        useDeferredChat<UIMessage>({ id: "thread-7", messages: [], transport: replyTransport("unused") }));
+      act(() => {
+        result.current.setMessages([user("u1", "one")]);
+        result.current.setMessages([user("u1", "one"), user("u2", "two")]);
+      });
+      expect(vi.getTimerCount()).toBeGreaterThan(0);
+      unmount();
+
+      vi.stubGlobal("window", undefined);
+      expect(() => vi.runAllTimers()).not.toThrow();
+    } finally {
+      vi.unstubAllGlobals();
+      vi.useRealTimers();
+    }
+  });
+
   it("starts a fresh chat when the thread changes", async () => {
     const transport = replyTransport("unused");
     const { result, rerender } = renderHook(
