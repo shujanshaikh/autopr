@@ -23,6 +23,13 @@ export type CatalogModel = {
   defaultReasoningEffort?: ReasoningEffort;
 };
 
+const GPT_6_1_TERRA: CatalogModel = {
+  id: "gpt-6.1-terra",
+  label: "GPT-6.1 Terra",
+  reasoningEfforts: ["none", "low", "medium", "high", "xhigh", "max"],
+  defaultReasoningEffort: "medium",
+};
+
 export type ProviderModels = {
   defaultModel?: string;
   utilityModel?: string;
@@ -65,6 +72,14 @@ function parseModel(value: unknown, source: (typeof CATALOG_SOURCES)[AgentProvid
   };
 }
 
+function withTerra(openai: ProviderModels): ProviderModels {
+  const { models } = openai;
+  if (models.length === 0 || models.some((model) => model.id === GPT_6_1_TERRA.id)) return openai;
+  const sol = models.findIndex((model) => model.id === "gpt-6.1-sol");
+  const at = sol < 0 ? models.length : sol;
+  return { ...openai, models: [...models.slice(0, at), GPT_6_1_TERRA, ...models.slice(at)] };
+}
+
 export function parseModelCatalog(value: unknown): ModelCatalog {
   const providers = record(value);
   const parse = (provider: AgentProvider): ProviderModels => {
@@ -75,7 +90,7 @@ export function parseModelCatalog(value: unknown): ModelCatalog {
     const idOf = (listedAs: unknown) => listed.find((candidate) => candidate.listedAs === listedAs)?.model.id;
     return { defaultModel: idOf(entry?.default) ?? models[0]?.id, utilityModel: idOf(entry?.utility), models };
   };
-  return { anthropic: parse("anthropic"), openai: parse("openai") };
+  return { anthropic: parse("anthropic"), openai: withTerra(parse("openai")) };
 }
 
 export function catalogModel(catalog: ModelCatalog | undefined, provider: AgentProvider, modelId: string | undefined) {
