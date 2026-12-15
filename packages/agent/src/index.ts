@@ -1,15 +1,7 @@
-export { earlierTurns, replayChunks, resumableParts, resumeMessages } from "./harness/history";
-export {
-  addUsage,
-  emptyUsage,
-  meteredModel,
-  streamHarnessTurn,
-  type HarnessModel,
-  type LoopUsage,
-  type ReasoningLevel,
-} from "./harness/loop";
-export { compactionNotices } from "./harness/compaction";
-export { TurnRecorder } from "./harness/record";
+export { buildConversation, replayChunks, resumableParts, type Conversation, type TurnRequest } from "./harness/conversation";
+export type { HarnessModel, LoopUsage, ProviderOptions, ReasoningLevel } from "./harness/model";
+export { startAgentLoop, type AgentTurn, type LoopEnd, type LoopError } from "./harness/loop";
+export { ModelError } from "./harness/model-error";
 export { runHelper } from "./harness/helper";
 export { harnessSystemPrompt } from "./harness/system-prompt";
 export { machineTools } from "./harness/tools";

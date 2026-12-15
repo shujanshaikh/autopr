@@ -3,13 +3,14 @@ import { MAX_SUBAGENT_REPORT_TURNS, subagentMessageOf } from "@autopr/shared/sub
 import { activeRun, isThreadBusy } from "@autopr/shared/thread-run";
 import { isThreadSettled } from "@autopr/shared/thread-settled";
 import { assistantPieces, type AssistantPieceRequest, type AssistantSaveResult } from "@autopr/shared/assistant-pieces";
+import { COMPACTION_PART } from "@autopr/shared/assistant-parts";
 import { deferMachineToolContent, machineToolContent } from "@autopr/shared/deferred-tool-content";
 import { modelCostTotals } from "@autopr/shared/assistant-message-metadata";
 import { firstUserMessageForTitle } from "@autopr/shared/thread-title";
 import { paginationOptsValidator } from "convex/server";
 import { v } from "convex/values";
 import { isToolUIPart, type UIMessage } from "ai";
-import { Clock, Effect, Schema } from "effect";
+import { Clock, Effect, Schema, Stream } from "effect";
 import { HttpClient } from "effect/http";
 
 import { internal } from "./_generated/api";
@@ -438,11 +439,26 @@ function spokenParts(parts: UIMessage["parts"]): UIMessage["parts"] {
   });
 }
 
+function replayParts(parts: UIMessage["parts"]): UIMessage["parts"] {
+  return parts.filter((part) => part.type === "text" || part.type === "file" || part.type === "step-start" || part.type === COMPACTION_PART);
+}
+
+const MAX_REPLAYED_CHARS = 4_000_000;
+const MAX_REPLAYED_CHARS_BEFORE_SUMMARY = 400_000;
+
+export function replayWithinBudget(left: number, parts: UIMessage["parts"]): readonly [left: number, parts: UIMessage["parts"]] {
+  const whole = parts.filter((part) => part.type !== "reasoning");
+  const size = JSON.stringify(whole).length;
+  const after = size > left ? 0 : left - size;
+  const summarized = parts.some((part) => part.type === COMPACTION_PART);
+  return [summarized ? Math.min(after, MAX_REPLAYED_CHARS_BEFORE_SUMMARY) : after, size > left ? replayParts(parts) : whole];
+}
+
 type AgentHistory = { threadId: string; title: string; older: boolean; messages: HydratedMessageDoc[] };
 
 export const listThreadFromAgent = action({
-  args: { ...agentHistoryArgs, persistenceToken: v.string() },
-  handler: (ctx, { persistenceToken, ...args }): Promise<AgentHistory | null> =>
+  args: { ...agentHistoryArgs, persistenceToken: v.string(), replay: v.optional(v.boolean()) },
+  handler: (ctx, { persistenceToken, replay, ...args }): Promise<AgentHistory | null> =>
     runDefaultAction(ctx, Effect.gen(function* () {
       const tokenHash = yield* hashAgentPersistenceToken(persistenceToken);
       const found: (Omit<AgentHistory, "messages"> & { authorId: string; messages: MessageDoc[] }) | null = yield* runQuery(
@@ -450,10 +466,19 @@ export const listThreadFromAgent = action({
         { ...args, tokenHash },
       );
       if (!found) return null;
-      const parts = yield* Effect.forEach(found.messages, (message) =>
-        Effect.map(readAssistantPartsForMessage(message), (hydrated) =>
-          message.messageId === args.assistantMessageId ? hydrated : spokenParts(hydrated)),
-      { concurrency: AGENT_HISTORY_HYDRATION });
+      const newestFirst = yield* Stream.fromIterable([...found.messages].reverse()).pipe(
+        Stream.mapEffect((message) => Effect.map(readAssistantPartsForMessage(message), (parts) => ({ message, parts })), {
+          concurrency: AGENT_HISTORY_HYDRATION,
+        }),
+        Stream.mapAccum(() => MAX_REPLAYED_CHARS, (left, { message, parts }) => {
+          const current = message.messageId === args.assistantMessageId;
+          if (!replay) return [left, [current ? parts : spokenParts(parts)]] as const;
+          const [after, kept] = replayWithinBudget(left, parts);
+          return [after, [current ? parts : kept]] as const;
+        }),
+        Stream.runCollect,
+      );
+      const parts = newestFirst.reverse();
       const urls = yield* loadOwnedR2Urls(found.authorId, parts);
       return {
         threadId: found.threadId,

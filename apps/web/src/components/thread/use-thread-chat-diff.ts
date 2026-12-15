@@ -19,7 +19,7 @@ import { fetchThreadGitFileDiff } from "#/lib/thread-git-diff";
 import { useThreadDiff } from "#/lib/thread-git-status-query";
 
 const READ_ONLY_TOOLS: ReadonlySet<string> = new Set([
-  "read_file",
+  "read",
   "list_files",
   "process_logs",
   "thread_read",

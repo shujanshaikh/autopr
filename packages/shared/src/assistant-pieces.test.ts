@@ -31,9 +31,9 @@ describe("assistant pieces", () => {
     const parts = [
       { type: "step-start" },
       { type: "text", text: "a", state: "done" },
-      { type: "tool-run", toolCallId: "1", state: "output-available", input: {}, output: {} },
+      { type: "tool-bash", toolCallId: "1", state: "output-available", input: {}, output: {} },
       { type: "step-start" },
-      { type: "tool-run", toolCallId: "2", state: "output-available", input: {}, output: {}, preliminary: true },
+      { type: "tool-bash", toolCallId: "2", state: "output-available", input: {}, output: {}, preliminary: true },
       { type: "text", text: "b", state: "done" },
     ] as Parts;
 

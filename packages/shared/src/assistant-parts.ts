@@ -2,6 +2,8 @@ import type { UIMessage } from "ai";
 
 type Part = UIMessage["parts"][number];
 
+export const COMPACTION_PART = "data-compaction";
+
 const TERMINAL_TOOL_STATES = new Set([
   "output-available",
   "output-denied",

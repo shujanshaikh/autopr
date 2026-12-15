@@ -23,9 +23,9 @@ export function sdkReason(cause: unknown): SandboxErrorReason {
   return new SandboxProviderFailure({ message, cause });
 }
 
-export function sdkCall<A>(sandboxId: string | undefined, operation: () => PromiseLike<A>) {
+export function sdkCall<A>(sandboxId: string | undefined, operation: (signal: AbortSignal) => PromiseLike<A>) {
   return Effect.tryPromise({
-    try: async () => await operation(),
+    try: async (signal) => await operation(signal),
     catch: (cause) => new SandboxError({ sandboxId, reason: sdkReason(cause) }),
   });
 }

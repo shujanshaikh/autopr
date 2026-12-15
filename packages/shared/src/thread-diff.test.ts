@@ -38,14 +38,14 @@ describe("extractThreadDiffEntries", () => {
     ]);
   });
 
-  it("derives edit_file diffs from their inputs and skips writes, failures, and running calls", () => {
-    const ok = { text: "OK 0.1s\noutput:\nOne exact match replaced." };
+  it("derives edit diffs from their inputs and skips writes, failures, and running calls", () => {
+    const ok = { ok: true, text: "Edited src/a.ts: 1 replacement." };
     const entries = extractThreadDiffEntries([message(
-      tool("tool-edit_file", { path: "src/a.ts", find: "old\n", replace: "new\nmore\n" }, ok),
-      tool("tool-write_file", { path: "src/b.ts", content: "b\n" }, { text: "OK 0.1s\noutput:\nFile written." }),
-      tool("tool-edit_file", { path: "src/c.ts", find: "x", replace: "y" }, { text: "FAILED 0.1s\noutput:\nno match" }),
-      tool("tool-write_file", { path: "src/d.ts", content: "d" }, { text: "chunk" }, { preliminary: true }),
-      tool("dynamic-tool", { path: "src/a.ts", find: "new", replace: "newer" }, ok.text, { toolName: "edit_file" }),
+      tool("tool-edit", { path: "src/a.ts", edits: [{ oldText: "old\n", newText: "new\nmore\n" }] }, ok),
+      tool("tool-write", { path: "src/b.ts", content: "b\n" }, { ok: true, text: "Wrote 2 bytes to src/b.ts." }),
+      tool("tool-edit", { path: "src/c.ts", edits: [{ oldText: "x", newText: "y" }] }, { ok: false, text: "no match" }),
+      tool("tool-write", { path: "src/d.ts", content: "d" }, { ok: true, text: "chunk" }, { preliminary: true }),
+      tool("dynamic-tool", { path: "src/a.ts", edits: [{ oldText: "new", newText: "newer" }] }, ok, { toolName: "edit" }),
     )]);
 
     expect(entries).toEqual([

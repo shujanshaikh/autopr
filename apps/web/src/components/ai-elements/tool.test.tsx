@@ -18,7 +18,7 @@ const deferredContent = { threadId: "thread-1", messageId: "message-1", piece: "
 
 const renderOutput = (output: unknown) => render(
   <QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}>
-    <ToolOutput slug="run" output={output} errorText={undefined} />
+    <ToolOutput slug="bash" output={output} errorText={undefined} />
   </QueryClientProvider>,
 );
 

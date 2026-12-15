@@ -36,7 +36,7 @@ describe("pilot reports", () => {
     expect(lastAssistantText([
       ...earlier,
       { role: "user", parts: [{ type: "text", text: "Now add a test" }] },
-      { role: "assistant", parts: [{ type: "tool-run", state: "output-error" }] },
+      { role: "assistant", parts: [{ type: "tool-bash", state: "output-error" }] },
     ])).toBeUndefined();
     expect(lastAssistantText([])).toBeUndefined();
   });

@@ -5,7 +5,7 @@ import { afterEach, describe, expect, vi } from "vite-plus/test";
 
 vi.mock("@tanstack/react-start/server-only", () => ({}));
 
-import { modelPrice, stepCost } from "./model-price-server";
+import { modelListing, stepCost } from "./model-price-server";
 
 const usage = (input: { fresh: number; read?: number; write?: number }, output: number, raw?: LanguageModelUsage["raw"]) => ({
   inputTokens: input.fresh + (input.read ?? 0) + (input.write ?? 0),
@@ -32,16 +32,17 @@ describe("stepCost", () => {
   });
 });
 
-describe("modelPrice", () => {
+describe("modelListing", () => {
   afterEach(() => vi.unstubAllGlobals());
 
-  it.effect("has no price when the list cannot be read, then reads a listed model's price", () => Effect.gen(function* () {
+  it.effect("has no price when the list cannot be read, then reads a listed model's price and input limit", () => Effect.gen(function* () {
     vi.stubGlobal("fetch", async () => new Response("down", { status: 503 }));
-    expect(yield* modelPrice("anthropic", "claude-opus-5-5")).toBeUndefined();
+    expect(yield* modelListing("anthropic", "claude-opus-5-5")).toEqual({});
 
-    vi.stubGlobal("fetch", async () => Response.json({ anthropic: { models: { "claude-opus-5-5": { cost: opus } } } }));
-    expect(yield* modelPrice("anthropic", "claude-opus-5-5")).toEqual(opus);
-    expect(yield* modelPrice("anthropic", "claude-unlisted")).toBeUndefined();
-    expect(yield* modelPrice("openai", "gpt-6.2-sol")).toBeUndefined();
+    vi.stubGlobal("fetch", async () => Response.json({ anthropic: { models: { "claude-opus-5-5": { cost: opus, limit: { context: 1_000_000, output: 128_000 } }, "claude-split": { limit: { context: 400_000, input: 272_000 } } } } }));
+    expect(yield* modelListing("anthropic", "claude-opus-5-5")).toEqual({ price: opus, inputLimit: 1_000_000 });
+    expect(yield* modelListing("anthropic", "claude-split")).toEqual({ inputLimit: 272_000 });
+    expect(yield* modelListing("anthropic", "claude-unlisted")).toEqual({});
+    expect(yield* modelListing("openai", "gpt-6.2-sol")).toEqual({});
   }));
 });

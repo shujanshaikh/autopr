@@ -24,9 +24,10 @@ const ModelPrice = Schema.Struct({
 
 export type ModelPrice = typeof ModelPrice.Type;
 
-type Prices = Partial<Record<AgentProvider, { readonly models?: Readonly<Record<string, { readonly cost?: unknown }>> }>>;
+type Prices = Partial<Record<AgentProvider, { readonly models?: Readonly<Record<string, { readonly cost?: unknown; readonly limit?: unknown }>> }>>;
 
 const decodePrice = Schema.decodeUnknownOption(ModelPrice);
+const decodeLimit = Schema.decodeUnknownOption(Schema.Struct({ context: Schema.Finite, input: Schema.optionalKey(Schema.Finite) }));
 
 const field = (value: unknown, key: string): unknown =>
   typeof value === "object" && value !== null ? Reflect.get(value, key) : undefined;
@@ -63,9 +64,13 @@ const loadPrices = Effect.gen(function* () {
   return prices;
 });
 
-export const modelPrice = Effect.fn("modelPrice")(function* (provider: AgentProvider, modelId: string) {
+export const modelListing = Effect.fn("modelListing")(function* (provider: AgentProvider, modelId: string) {
   const prices = yield* loadPrices.pipe(
     Effect.catch((error) => Effect.as(Effect.logWarning("Could not load model prices", error), cached?.prices)),
   );
-  return Option.getOrUndefined(decodePrice(prices?.[provider]?.models?.[modelId]?.cost));
+  const listed = prices?.[provider]?.models?.[modelId];
+  return {
+    price: Option.getOrUndefined(decodePrice(listed?.cost)),
+    inputLimit: Option.getOrUndefined(Option.map(decodeLimit(listed?.limit), ({ context, input }) => input ?? context)),
+  };
 });

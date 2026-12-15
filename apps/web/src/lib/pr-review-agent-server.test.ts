@@ -136,7 +136,7 @@ describe("reviewOnFork", () => {
     const fork: SandboxHandle = { ...copy.sandbox, id: "fork-1" };
     const deleted: string[] = [];
     const model = scriptedModel(
-      { tool: "run", id: "call-1", input: { command: "git show --stat HEAD" } },
+      { tool: "bash", id: "call-1", input: { command: "git show --stat HEAD" } },
       { text: '{"summary":"Looks right","findings":[]}' },
     );
     reviewer.model = model;
@@ -163,7 +163,7 @@ describe("reviewOnFork", () => {
     ]));
     expect(promptText(model, 0)).toContain("You are Autopr's pull request reviewer");
     expect(promptText(model, 0)).toContain("+new line");
-    expect(model.doStreamCalls[0]?.tools?.map((tool) => tool.name)).not.toContain("edit_file");
+    expect(model.doStreamCalls[0]?.tools?.map((tool) => tool.name)).not.toContain("edit");
     expect(deleted).toEqual(["fork-1"]);
   }));
 });

@@ -1,6 +1,6 @@
 import { it } from "@effect/vitest";
 import { getFunctionName } from "convex/server";
-import { Deferred, Effect, Exit, Fiber, Layer } from "effect";
+import { Clock, Deferred, Duration, Effect, Exit, Fiber, Layer } from "effect";
 import type { UIMessageChunk } from "ai";
 import { beforeEach, describe, expect, vi } from "vite-plus/test";
 
@@ -37,7 +37,7 @@ vi.mock("#/lib/model-price-server", async (importOriginal) => {
   const { Effect } = await import("effect");
   return {
     ...await importOriginal<typeof import("#/lib/model-price-server")>(),
-    modelPrice: () => Effect.succeed({ input: 10, output: 50, cache_read: 1 }),
+    modelListing: () => Effect.succeed({ price: { input: 10, output: 50, cache_read: 1 }, inputLimit: undefined }),
   };
 });
 const signInBoatTokens = vi.hoisted(() => [] as unknown[]);
@@ -207,10 +207,11 @@ describe("settleAgentRun", () => {
 
 const AGENTS_MD = "Run pnpm check before you finish.";
 
-const machine = () => memorySession({
+const machine = (onTest: () => void = () => undefined) => memorySession({
   handlers: {
     mkdir: () => 0,
     pnpm: ({ args, stdout }) => {
+      onTest();
       stdout(`ran pnpm ${args.join(" ")}: 3 passed\n`);
       return 0;
     },
@@ -260,7 +261,7 @@ const payload = (resume?: AgentTaskPayload["resume"]): AgentTaskPayload => ({
 const earlier = [
   stored("user-1", "user", [{ type: "text", text: "What does the widget do?" }]),
   stored("assistant-1", "assistant", [
-    { type: "tool-run", toolCallId: "old", state: "output-available", input: { command: "ls" }, output: { text: "old-tool-output" } },
+    { type: "tool-bash", toolCallId: "old", state: "output-available", input: { command: "ls" }, output: { ok: true, text: "old-tool-output" } },
     { type: "text", text: "It renders the dashboard." },
   ]),
   stored("user-2", "user", [{ type: "text", text: "Add the note and run the tests" }]),
@@ -273,10 +274,10 @@ beforeEach(() => {
 
 describe("streamAgentTurn", () => {
   it.live("runs the model loop from the worker: tools act on the machine, and the reply is streamed and saved", () => Effect.gen(function* () {
-    const session = yield* Effect.promise(machine);
+    const session = yield* Effect.promise(() => machine());
     const model = scriptedModel(
-      { tool: "write_file", id: "call-1", input: { path: "notes.txt", content: "remember\n" } },
-      { tool: "run", id: "call-2", input: { command: "pnpm test" } },
+      { tool: "write", id: "call-1", input: { path: "notes.txt", content: "remember\n" } },
+      { tool: "bash", id: "call-2", input: { command: "pnpm test" } },
       { text: "Added notes.txt; the tests pass." },
     );
     scripted.model = model;
@@ -291,12 +292,12 @@ describe("streamAgentTurn", () => {
     expect(first).toContain("You are Autopr, a coding agent");
     expect(first).toContain("What does the widget do?");
     expect(first).toContain("It renders the dashboard.");
-    expect(first).not.toContain("old-tool-output");
+    expect(first).toContain("old-tool-output");
     expect(first).toContain("Repository acme/widget is checked out at /workspace on branch autopr/fix");
     expect(first).toContain(AGENTS_MD);
     expect(first).toContain("signed in as @octocat");
     expect(first).toContain("Add the note and run the tests");
-    expect(model.doStreamCalls[0]?.tools?.map((tool) => tool.name)).toEqual(expect.arrayContaining(["run", "read_file", "edit_file", "thread_read", "subagent_draft"]));
+    expect(model.doStreamCalls[0]?.tools?.map((tool) => tool.name)).toEqual(expect.arrayContaining(["bash", "read", "edit", "write", "thread_read", "subagent_draft"]));
     expect(promptText(model, 2)).toContain("3 passed");
 
     expect(services.chunks()[0]).toBe("start");
@@ -307,9 +308,9 @@ describe("streamAgentTurn", () => {
     const saved = services.saves().at(-1);
     expect(services.savedParts().map((part) => [part.type, part.state])).toEqual([
       ["step-start", undefined],
-      ["tool-write_file", "output-available"],
+      ["tool-write", "output-available"],
       ["step-start", undefined],
-      ["tool-run", "output-available"],
+      ["tool-bash", "output-available"],
       ["step-start", undefined],
       ["text", "done"],
     ]);
@@ -324,7 +325,7 @@ describe("streamAgentTurn", () => {
 
   it.live("signs the machine in to GitHub on the Boat account the thread's owner connected", () => Effect.gen(function* () {
     signInBoatTokens.length = 0;
-    const session = yield* Effect.promise(machine);
+    const session = yield* Effect.promise(() => machine());
     scripted.model = scriptedModel({ text: "Done." });
     const services = turnServices(session, earlier, {
       "boatAccounts:accessTokenFromAgent": { accessToken: "boat_user", expiresAt: Date.now() + 3_600_000 },
@@ -336,16 +337,16 @@ describe("streamAgentTurn", () => {
   }));
 
   it.live("saves what the turn did and records the provider's error when the model call fails", () => Effect.gen(function* () {
-    const session = yield* Effect.promise(machine);
+    const session = yield* Effect.promise(() => machine());
     scripted.model = scriptedModel(
-      { tool: "run", id: "call-1", input: { command: "pnpm test" } },
+      { tool: "bash", id: "call-1", input: { command: "pnpm test" } },
       { error: new Error("Your credit balance is too low.") },
     );
     const services = turnServices(session, earlier);
 
     yield* settleAgentRun(payload().options, run, streamAgentTurn(payload(), "run-1")).pipe(Effect.provide(services.layer));
 
-    expect(services.savedParts().map((part) => part.type)).toEqual(["step-start", "tool-run"]);
+    expect(services.savedParts().map((part) => part.type)).toEqual(["step-start", "tool-bash"]);
     expect(services.chunks()).not.toContain("error");
     expect(services.chunks().at(-1)).toBe("finish");
     const issue = services.convexCalls.find((call) => call.name === "threads:recordAgentRunIssueFromAgent");
@@ -353,16 +354,22 @@ describe("streamAgentTurn", () => {
     expect(services.convexNames()).not.toContain("threads:markRunFinishedFromAgent");
   }));
 
-  it.effect("moves the turn to a new worker at a step boundary when its time is up", () => Effect.gen(function* () {
-    const session = yield* Effect.promise(machine);
-    const model = scriptedModel({ tool: "run", id: "call-1", input: { command: "pnpm test" } }, { text: "never asked" });
+  it.live("moves the turn to a new worker at a step boundary when its time is up", () => Effect.gen(function* () {
+    const clock = yield* Clock.Clock;
+    let ahead = 0;
+    const now = () => clock.currentTimeMillisUnsafe() + ahead;
+    const fastClock: Clock.Clock = Object.assign(Object.create(clock), { currentTimeMillisUnsafe: now, currentTimeMillis: Effect.sync(now) });
+    const session = yield* Effect.promise(() => machine(() => {
+      ahead = Duration.toMillis("46 minutes");
+    }));
+    const model = scriptedModel({ tool: "bash", id: "call-1", input: { command: "pnpm test" } }, { text: "never asked" });
     scripted.model = model;
     const services = turnServices(session, earlier, { "threads:handOverRunFromAgent": true });
 
-    yield* settleAgentRun(payload().options, run, streamAgentTurn(payload(), "run-1")).pipe(Effect.provide(services.layer));
+    yield* settleAgentRun(payload().options, run, streamAgentTurn(payload(), "run-1")).pipe(Effect.provide(services.layer), Effect.provideService(Clock.Clock, fastClock));
 
     expect(model.doStreamCalls).toHaveLength(1);
-    expect(services.savedParts().at(-1)).toMatchObject({ type: "tool-run", state: "output-available" });
+    expect(services.savedParts().at(-1)).toMatchObject({ type: "tool-bash", state: "output-available" });
     expect(triggered).toEqual([expect.objectContaining({
       payload: expect.objectContaining({ resume: { from: "run-1", handovers: 1, recoveries: 0 } }),
       options: expect.objectContaining({ idempotencyKey: "agent-handover:run-1" }),
@@ -374,14 +381,14 @@ describe("streamAgentTurn", () => {
   }));
 
   it.live("continues a turn on a new worker from the saved parts without repeating them", () => Effect.gen(function* () {
-    const session = yield* Effect.promise(machine);
+    const session = yield* Effect.promise(() => machine());
     const model = scriptedModel({ text: "Both steps are done." });
     scripted.model = model;
     const saved = [
       { type: "step-start" },
-      { type: "tool-write_file", toolCallId: "call-1", state: "output-available", input: { path: "notes.txt", content: "remember\n" }, output: { text: "OK 0.0s\noutput:\nFile written." } },
+      { type: "tool-write", toolCallId: "call-1", state: "output-available", input: { path: "notes.txt", content: "remember\n" }, output: { ok: true, text: "File written." } },
       { type: "step-start" },
-      { type: "tool-run", toolCallId: "call-2", state: "input-available", input: { command: "pnpm test" } },
+      { type: "tool-bash", toolCallId: "call-2", state: "input-available", input: { command: "pnpm test" } },
     ];
     const rows = [...earlier.slice(0, 3), stored("message-1", "assistant", saved, {
       usage: { inputTokens: 200, outputTokens: 40, cost: { total: 0.5 } },
@@ -403,9 +410,9 @@ describe("streamAgentTurn", () => {
     const final = services.saves().at(-1);
     expect(services.savedParts().map((part) => [part.type, part.state])).toEqual([
       ["step-start", undefined],
-      ["tool-write_file", "output-available"],
+      ["tool-write", "output-available"],
       ["step-start", undefined],
-      ["tool-run", "output-error"],
+      ["tool-bash", "output-error"],
       ["step-start", undefined],
       ["text", "done"],
     ]);
@@ -415,7 +422,7 @@ describe("streamAgentTurn", () => {
   }));
 
   it.live("leaves a turn unpriced when an earlier worker could not price its part", () => Effect.gen(function* () {
-    const session = yield* Effect.promise(machine);
+    const session = yield* Effect.promise(() => machine());
     scripted.model = scriptedModel({ text: "Done." });
     const rows = [...earlier.slice(0, 3), stored("message-1", "assistant", [], { usage: { inputTokens: 200, outputTokens: 40 } })];
     const services = turnServices(session, rows, { "threads:handOverRunFromAgent": true });
@@ -428,8 +435,8 @@ describe("streamAgentTurn", () => {
   }));
 
   it.live("saves what a stopped turn had done before it marks the run cancelled", () => Effect.gen(function* () {
-    const session = yield* Effect.promise(machine);
-    scripted.model = scriptedModel({ tool: "run", id: "call-1", input: { command: "pnpm test" } }, { hang: true });
+    const session = yield* Effect.promise(() => machine());
+    scripted.model = scriptedModel({ tool: "bash", id: "call-1", input: { command: "pnpm test" } }, { hang: true });
     const services = turnServices(session, earlier);
 
     const running = yield* Effect.forkChild(
@@ -438,7 +445,7 @@ describe("streamAgentTurn", () => {
     yield* Effect.sleep("20 millis").pipe(Effect.repeat({ until: () => services.chunks().includes("finish-step") }));
     yield* Fiber.interrupt(running);
 
-    expect(services.savedParts().map((part) => [part.type, part.state])).toEqual([["step-start", undefined], ["tool-run", "output-available"]]);
+    expect(services.savedParts().map((part) => [part.type, part.state])).toEqual([["step-start", undefined], ["tool-bash", "output-available"]]);
     const names = services.convexNames();
     expect(names.at(-1)).toBe("threads:markRunFinishedFromAgent");
     expect(names.lastIndexOf("messages:patchAssistantFromAgent")).toBe(names.length - 2);
@@ -447,7 +454,7 @@ describe("streamAgentTurn", () => {
   }));
 
   it.live("does nothing on a replacement worker when the turn was stopped before it could take over", () => Effect.gen(function* () {
-    const session = yield* Effect.promise(machine);
+    const session = yield* Effect.promise(() => machine());
     const model = scriptedModel({ text: "never asked" });
     scripted.model = model;
     const services = turnServices(session, earlier, { "threads:handOverRunFromAgent": false });
@@ -461,8 +468,8 @@ describe("streamAgentTurn", () => {
   }));
 
   it.effect("stops a turn whose worker keeps failing instead of starting another one", () => Effect.gen(function* () {
-    const session = yield* Effect.promise(machine);
-    scripted.model = scriptedModel({ tool: "run", id: "call-1", input: { command: "pnpm test" } });
+    const session = yield* Effect.promise(() => machine());
+    scripted.model = scriptedModel({ tool: "bash", id: "call-1", input: { command: "pnpm test" } });
     const services = turnServices(session, earlier, { "threads:handOverRunFromAgent": true });
     const broken = Layer.succeed(AgentUIStream, AgentUIStream.of({
       append: () => Effect.void,

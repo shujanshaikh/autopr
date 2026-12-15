@@ -48,7 +48,7 @@ describe("reconcileThreadMessages", () => {
   });
 
   it("shows a sandbox command's final result over its streamed preview", () => {
-    const tool = { type: "dynamic-tool" as const, toolName: "run", toolCallId: "tool-1", input: { command: "pnpm test" } };
+    const tool = { type: "dynamic-tool" as const, toolName: "bash", toolCallId: "tool-1", input: { command: "pnpm test" } };
     const persistedAssistant = assistant([{ ...tool, state: "output-available", output: "OK exit=0 1.0s\noutput:\ndone" }]);
     const result = reconcileThreadMessages({
       persistedMessages: [persistedAssistant],

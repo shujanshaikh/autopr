@@ -1,17 +1,13 @@
 import type { UIMessage } from "ai";
 import { describe, expect, it } from "vite-plus/test";
 
-import {
-  parseMachineToolText,
-  fileToolInput,
-  readMachineToolPart,
-} from "./machine-tool-parts";
+import { fileToolInput, readMachineToolPart } from "./machine-tool-parts";
 
 type Part = UIMessage["parts"][number];
 
-const runPart = (output: unknown, extra: Record<string, unknown> = {}) =>
+const bashPart = (output: unknown, extra: Record<string, unknown> = {}) =>
   ({
-    type: "tool-run",
+    type: "tool-bash",
     toolCallId: "call-1",
     state: "output-available",
     input: { command: "pnpm test" },
@@ -19,43 +15,21 @@ const runPart = (output: unknown, extra: Record<string, unknown> = {}) =>
     ...extra,
   }) as Part;
 
-describe("parseMachineToolText", () => {
-  it("reads the status and body of a run", () => {
-    expect(
-      parseMachineToolText({
-        text: "OK exit=0 1.2s cwd=/home/user/repo\noutput:\nall tests passed\n",
-      }),
-    ).toEqual({ ok: true, body: "all tests passed" });
-  });
-
-  it("drops read_file and truncated-run metadata lines", () => {
-    expect(
-      parseMachineToolText({
-        text: "OK 0.1s\noutput:\nsha=abc lines=2 nextOffset=end\n1: one\n2: two\n",
-      }),
-    ).toEqual({ ok: true, body: "1: one\n2: two" });
-    expect(
-      parseMachineToolText({
-        text: "FAILED exit=1 3.0s cwd=/repo\noutput:\nname=run_1 cursor=0 use=process_logs\nboom\nCommand exited with status 1.",
-      }),
-    ).toEqual({
-      ok: false,
-      body: "boom\nCommand exited with status 1.",
-    });
-  });
-});
-
 describe("fileToolInput", () => {
   it("reads a file call's path and contents, and a change only from a whole edit", () => {
-    expect(fileToolInput("run", { command: "ls" })).toBeUndefined();
-    expect(fileToolInput("write_file", { path: "a.ts", content: "x" })).toEqual({ path: "a.ts", created: true, contents: ["x"] });
-    expect(fileToolInput("edit_file", { path: "a.ts", find: "x", replace: "y" })).toEqual({
+    expect(fileToolInput("bash", { command: "ls" })).toBeUndefined();
+    expect(fileToolInput("write", { path: "a.ts", content: "x" })).toEqual({ path: "a.ts", created: true, contents: ["x"] });
+    expect(fileToolInput("edit", { path: "a.ts", edits: [{ oldText: "x", newText: "y" }] })).toEqual({
       path: "a.ts",
       created: false,
       contents: ["y"],
       change: { path: "a.ts", oldContent: "x", newContent: "y" },
     });
-    expect(fileToolInput("edit_file", { path: "a.ts", find: "x" })).toEqual({ path: "a.ts", created: false, contents: [] });
+    expect(fileToolInput("edit", { path: "a.ts", edits: [{ oldText: "x", newText: "y" }, { oldText: "z", newText: "" }] })?.change)
+      .toEqual({ path: "a.ts", oldContent: "x\nz\n", newContent: "y\n" });
+    expect(fileToolInput("edit", { path: "a.ts", edits: [{ oldText: "x", newText: "y" }, { oldText: "z" }] }))
+      .toEqual({ path: "a.ts", created: false, contents: ["y"] });
+    expect(fileToolInput("edit", { path: "a.ts" })).toEqual({ path: "a.ts", created: false, contents: [] });
   });
 
   it("reads a new file from a patch, and only the path while its diff is unfinished", () => {
@@ -67,13 +41,17 @@ describe("fileToolInput", () => {
 });
 
 describe("readMachineToolPart", () => {
-  it("treats a preliminary result as running and FAILED as an error", () => {
-    expect(readMachineToolPart(runPart({ text: "partial chunk" }, { preliminary: true }))).toMatchObject({
-      type: "tool-run",
+  it("treats a preliminary result as running and a failed call as an error", () => {
+    expect(readMachineToolPart(bashPart({ ok: true, text: "partial chunk" }, { preliminary: true }))).toMatchObject({
+      type: "tool-bash",
       state: "input-available",
     });
-    expect(readMachineToolPart(runPart({ text: "FAILED exit=2 0.4s\noutput:\nnope" }))).toMatchObject({
-      type: "tool-run",
+    expect(readMachineToolPart(bashPart({ ok: true, text: "3 passed" }))).toMatchObject({
+      state: "output-available",
+      output: { content: "3 passed", details: {} },
+    });
+    expect(readMachineToolPart(bashPart({ ok: false, text: "nope" }))).toMatchObject({
+      type: "tool-bash",
       state: "output-error",
       errorText: "nope",
     });
