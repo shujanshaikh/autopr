@@ -88,12 +88,12 @@ describe("reconciling a run whose worker died", () => {
 });
 
 describe("cancelling a turn's worker", () => {
-  it.effect("cancels the run and marks the thread's turn cancelled", () => {
+  it.effect("cancels the run, marks the turn cancelled, and does not wake a Pilot the user stopped", () => {
     const cancelled: string[] = [];
     const finished: Array<Record<string, unknown>> = [];
     const call = (ref: FunctionReference<"query" | "mutation" | "action">, args: Record<string, unknown>) => Effect.sync(() => {
       const name = getFunctionName(ref);
-      if (name === "threads:get") return { threadId: "thread-1" };
+      if (name === "threads:get") return { threadId: "thread-1", authorId: "owner", pilot: {} };
       if (name === "threads:markRunFinished") finished.push(args);
       return null;
     });
@@ -111,6 +111,10 @@ describe("cancelling a turn's worker", () => {
       expect(result).toMatchObject({ isCancelled: true });
       expect(cancelled).toEqual(["run-2"]);
       expect(finished).toEqual([{ threadId: "thread-1", runId: "run-2", cancelledAssistantMessageId: "assistant-1" }]);
+      expect(triggered).toEqual([]);
+      yield* reconcileThreadWithTriggerRun("thread-1", "run-2", { ...run, isCancelled: false } as never).pipe(Effect.provide(layer));
+      expect(triggered).toHaveLength(1);
+      triggered.length = 0;
     }).pipe(Effect.provide(layer));
   });
 });

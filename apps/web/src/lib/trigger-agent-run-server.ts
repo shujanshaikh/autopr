@@ -151,7 +151,7 @@ export const reconcileThreadWithTriggerRun = Effect.fn("reconcileThreadWithTrigg
   const pilot = thread?.pilot
     ? thread
     : thread?.pilotThreadId ? yield* convex.query(api.threads.get, { threadId: thread.pilotThreadId }) : null;
-  if (pilot?.pilot) {
+  if (pilot?.pilot && !(run?.isCancelled && pilot === thread)) {
     const wake = { pilotThreadId: pilot.threadId, authorId: pilot.authorId, organizationId: pilot.pilot.organizationId };
     yield* triggerCall(() => triggerPilotWake(wake)).pipe(
       Effect.catch((error) => Effect.logError("Failed to wake the Pilot after run reconciliation", error)),

@@ -25,7 +25,7 @@ import {
 import { recordAgentRunMetrics } from "./lib/agentMetrics";
 import { assistantPieceObjectKey, assistantPieceObjectKeys, planAssistantSave } from "./lib/assistantPieces";
 import { crewMemberActive, crewOf, MAX_CREW_THREADS, pilotPaused } from "./lib/pilot";
-import { machineThread, messageRoleValidator } from "./lib/agentRun";
+import { machineThread } from "./lib/agentRun";
 import { findOwnedProject, findOwnedThread, requireOwnedProject, requireOwnedThread } from "./lib/auth";
 import { ClientError, type ConvexFailure } from "./lib/errors";
 import {
@@ -278,31 +278,18 @@ export const getFirstUserMessageForTitle = query({
   })),
 });
 
-export const listByThreadForHydrationInternal = internalQuery({
-  args: {
-    authorId: v.string(),
-    threadId: v.string(),
-    role: v.optional(messageRoleValidator),
-  },
+const MAX_RECENT_MESSAGES = 20;
+
+export const listRecentInternal = internalQuery({
+  args: { authorId: v.string(), threadId: v.string(), limit: v.number() },
   handler: (ctx, args) => runQueryHandler(ctx, Effect.gen(function* () {
-    if (!(yield* findMessageAccess(args.threadId, args.authorId))) {
-      return [];
-    }
-
-    const { role } = args;
-    if (role !== undefined) {
-      return yield* dbRead((db) => db
-        .query("messages")
-        .withIndex("by_thread_role_created", (q) => q.eq("threadId", args.threadId).eq("role", role))
-        .order("asc")
-        .collect());
-    }
-
-    return yield* dbRead((db) => db
+    if (!(yield* findMessageAccess(args.threadId, args.authorId))) return [];
+    const latest = yield* dbRead((db) => db
       .query("messages")
       .withIndex("by_thread", (q) => q.eq("threadId", args.threadId))
-      .order("asc")
-      .collect());
+      .order("desc")
+      .take(Math.min(MAX_RECENT_MESSAGES, Math.max(1, Math.floor(args.limit)))));
+    return latest.reverse();
   })),
 });
 
@@ -359,37 +346,6 @@ const readAssistantPartsWithStatus = (message: MessageDoc) => {
 
 const readAssistantPartsForMessage = (message: MessageDoc) =>
   Effect.map(readAssistantPartsWithStatus(message), ({ parts }) => parts);
-
-const hydrateMessageDocs = Effect.fnUntraced(function* (authorId: string, messages: MessageDoc[]) {
-  const hydratedParts = yield* Effect.forEach(
-    messages,
-    (message) => readAssistantPartsForMessage(message),
-    { concurrency: "unbounded" },
-  );
-  const urls = yield* loadOwnedR2Urls(authorId, hydratedParts);
-  return messages.map((message, index): HydratedMessageDoc => ({
-    ...message,
-    parts: applyR2FilePartUrls(hydratedParts[index]!, urls),
-  }));
-});
-
-export const listByThreadHydrated = action({
-  args: {
-    threadId: v.string(),
-    role: v.optional(messageRoleValidator),
-  },
-  handler: (ctx, args): Promise<HydratedMessageDoc[]> => runDefaultAction(ctx, Effect.gen(function* () {
-    const identity = yield* currentIdentity;
-    if (!identity) return [];
-
-    const messages: MessageDoc[] = yield* runQuery(internal.messages.listByThreadForHydrationInternal, {
-      authorId: identity.subject,
-      threadId: args.threadId,
-      role: args.role,
-    });
-    return yield* hydrateMessageDocs(identity.subject, messages);
-  })),
-});
 
 const MAX_AGENT_HISTORY_MESSAGES = 50;
 const MAX_AGENT_HISTORY_SKIP = 200;
@@ -487,6 +443,20 @@ export const listThreadFromAgent = action({
         messages: found.messages.map((message, index): HydratedMessageDoc => ({ ...message, parts: applyR2FilePartUrls(parts[index]!, urls) })),
       };
     })),
+});
+
+export const listRecent = action({
+  args: { threadId: v.string(), limit: v.number() },
+  handler: (ctx, args): Promise<HydratedMessageDoc[]> => runDefaultAction(ctx, Effect.gen(function* () {
+    const identity = yield* currentIdentity;
+    if (!identity) return [];
+    const messages: MessageDoc[] = yield* runQuery(internal.messages.listRecentInternal, { authorId: identity.subject, ...args });
+    const parts = yield* Effect.forEach(messages, (message) => Effect.map(readAssistantPartsForMessage(message), spokenParts), {
+      concurrency: AGENT_HISTORY_HYDRATION,
+    });
+    const urls = yield* loadOwnedR2Urls(identity.subject, parts);
+    return messages.map((message, index): HydratedMessageDoc => ({ ...message, parts: applyR2FilePartUrls(parts[index]!, urls) }));
+  })),
 });
 
 export const hydrateAssistantParts = action({

@@ -25,6 +25,7 @@ const READ_ONLY_TOOLS: ReadonlySet<string> = new Set([
   "thread_read",
   "crew_list",
   "crew_read",
+  "crew_diff",
   "subagent_diff",
 ]);
 

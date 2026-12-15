@@ -47,6 +47,11 @@ const ReadInput = Schema.Struct({
 
 const RefInput = Schema.Struct({ subagent: Ref });
 
+const DiffInput = Schema.Struct({
+  subagent: Ref,
+  path: Schema.optional(TrimmedText(1, 1_000, "Show only this file or folder, relative to the repository.")),
+});
+
 const ListInput = Schema.Struct({});
 
 const OpenPullRequestInput = Schema.Struct({
@@ -60,6 +65,7 @@ export type SubagentStartInput = typeof StartInput.Type;
 export type SubagentMessageInput = typeof MessageInput.Type;
 export type SubagentReadInput = typeof ReadInput.Type;
 export type SubagentRefInput = typeof RefInput.Type;
+export type SubagentDiffInput = typeof DiffInput.Type;
 export type SubagentListInput = typeof ListInput.Type;
 export type SubagentOpenPullRequestInput = typeof OpenPullRequestInput.Type;
 
@@ -72,7 +78,7 @@ export interface SubagentPort {
   readonly read: SubagentAction<SubagentReadInput>;
   readonly list: SubagentAction<SubagentListInput>;
   readonly stop: SubagentAction<SubagentRefInput>;
-  readonly diff: SubagentAction<SubagentRefInput>;
+  readonly diff: SubagentAction<SubagentDiffInput>;
   readonly openPullRequest: SubagentAction<SubagentOpenPullRequestInput>;
 }
 
@@ -101,8 +107,8 @@ export function subagentTools(port: SubagentPort): AgentTool[] {
     agentTool("subagent_stop", "Stop a working subagent. It stays idle with its history until you message it again.", RefInput, port.stop),
     agentTool(
       "subagent_diff",
-      "Show the changes on a fresh-machine subagent's branch against its base, uncommitted work included, so you can review them before you ship.",
-      RefInput,
+      "Show the changes on a fresh-machine subagent's branch against its base, uncommitted work included, so you can review them before you ship. Lock files appear only in the file list unless you ask for their path.",
+      DiffInput,
       port.diff,
     ),
     agentTool(

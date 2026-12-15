@@ -1,12 +1,9 @@
 import type { SubagentSummary } from "@autopr/backend/convex/lib/subagent";
 import { subagentLabel } from "@autopr/shared/subagent";
 
-const MAX_REPORT_MESSAGE_CHARS = 3_000;
-const MAX_DIFF_CHARS = 40_000;
+import { clip } from "#/lib/pilot-report";
 
-function clip(text: string, limit: number, hint: string) {
-  return text.length <= limit ? text : `${text.slice(0, limit)}\n[${text.length - limit} more characters; ${hint}]`;
-}
+const MAX_REPORT_MESSAGE_CHARS = 3_000;
 
 const PLACEMENTS = { shared: "on your machine", fresh: "on its own machine" } as const;
 
@@ -42,17 +39,9 @@ export function subagentReportText(reports: ReadonlyArray<SubagentSummary & { la
     ...reports.map((report) => [
       `**${subagentLabel(report.path)}: ${report.title}** (${subagentFacts(report)})`,
       report.lastMessage
-        ? clip(report.lastMessage, MAX_REPORT_MESSAGE_CHARS, "use subagent_read for the full message")
+        ? clip(report.lastMessage, MAX_REPORT_MESSAGE_CHARS, "use subagent_read with messages 1 for all of it")
         : report.movedOn ? undefined : "It ended its turn without a message.",
       report.movedOn ? MOVED_ON : undefined,
     ].filter(Boolean).join("\n\n")),
   ].join("\n\n---\n\n");
-}
-
-export function subagentDiffText(subagent: SubagentSummary, output: string) {
-  const diff = output.trim();
-  return [
-    describeSubagent(subagent),
-    diff ? clip(diff, MAX_DIFF_CHARS, "the diff continues on its machine") : "No changes against its base branch.",
-  ].join("\n\n");
 }

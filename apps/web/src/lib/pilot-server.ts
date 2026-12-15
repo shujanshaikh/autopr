@@ -1,7 +1,6 @@
 import "@tanstack/react-start/server-only";
 
 import { CrewError, type CrewPort } from "@autopr/agent";
-import { keepSandboxAwake, Sandboxes } from "@autopr/agent/sandbox";
 import { api } from "@autopr/backend/convex/_generated/api";
 import { MAX_PILOT_WAKE_RETRIES, type PilotWake } from "@autopr/backend/convex/lib/pilot";
 import { AGENT_PROVIDERS } from "@autopr/backend/convex/lib/projectSettings";
@@ -13,15 +12,14 @@ import { nanoid } from "nanoid";
 
 import { startThreadAgentTurn } from "#/lib/agent-turn-start-server";
 import { modelCatalog } from "#/lib/harness-catalog-server";
-import { ApiError, loadThread, resolveThreadWorkspace, threadSandbox } from "#/lib/api-route-server";
+import { ApiError } from "#/lib/api-route-server";
 import { asOwner } from "#/lib/autopilot-server";
-import { crewReportText, crewTranscript, describeCrewThread, formatRoster, reportedTurn } from "#/lib/pilot-report";
+import { crewReportText, crewTranscript, describeCrewThread, formatRoster, formatThreads, reportedTurn, threadDiffText } from "#/lib/pilot-report";
 import { ConvexCallError, ConvexServer } from "#/lib/convex-server";
 import { triggerPilotWake } from "#/lib/pilot-trigger";
 import { type ServerServices, ServerRuntime } from "#/lib/server-runtime";
-import { openSandboxRepo } from "#/lib/sandbox-git-server";
-import { runThreadGitWorkflow } from "#/lib/thread-git-workflow-server";
 import { latestBaseNote } from "#/lib/thread-machine-server";
+import { readThreadDiff, shipThreadPullRequest, stopThreadTurn } from "#/lib/thread-work-server";
 import { WorkOSError } from "#/lib/workos-client";
 
 export interface PilotOwner {
@@ -34,8 +32,6 @@ export interface PilotIdentity {
   readonly threadId: string;
   readonly name: string;
 }
-
-const pilotRequest = () => new Request("https://autopr.invalid/pilot");
 
 export function failureMessage(error: unknown, fallback: string): string {
   if (error instanceof ApiError || error instanceof WorkOSError) return error.message;
@@ -76,49 +72,7 @@ const openCrewPullRequest = Effect.fn("pilot.openCrewPullRequest")(function* (
   return yield* shipThreadPullRequest({ projectId: pilot.projectId, threadId: input.threadId }, input.draft);
 });
 
-export const shipThreadPullRequest = Effect.fn("shipThreadPullRequest")(function* (
-  params: { projectId: string; threadId: string },
-  draft: boolean,
-) {
-  const convex = yield* ConvexServer;
-  const { project, thread } = yield* loadThread(params);
-  const sandbox = yield* threadSandbox(thread);
-  yield* convex.mutation(api.threads.reserveThreadSandbox, { threadId: thread.threadId, sandboxId: sandbox.sandboxId });
-  const workspace = yield* resolveThreadWorkspace(thread);
-  const machine = yield* Sandboxes.use((sandboxes) => sandboxes.connect(sandbox));
-  yield* keepSandboxAwake(machine.sandbox);
-  const repo = yield* openSandboxRepo({ ...sandbox, path: workspace.worktreePath });
-  const dirty = Boolean((yield* repo.git("status --porcelain")).output.trim());
-  const hasPullRequest = thread.pullRequest !== undefined;
-  const response = yield* runThreadGitWorkflow({
-    request: pilotRequest(),
-    project,
-    thread,
-    sandbox,
-    input: {
-      operationId: nanoid(),
-      action: hasPullRequest
-        ? dirty ? "commit_push" : "push"
-        : dirty ? "commit_push_create_pr" : "push_create_pr",
-      pullRequestDraft: draft,
-      requireIdle: true,
-    },
-  });
-  const body: unknown = yield* Effect.promise(() => response.json().catch(() => null));
-  const field = (name: string) => Predicate.hasProperty(body, name) ? body[name] : undefined;
-  if (!response.ok || field("status") === "failed") {
-    const error = field("error");
-    const message = Predicate.hasProperty(error, "message") && Predicate.isString(error.message)
-      ? error.message
-      : Predicate.isString(error) ? error : "The Git operation failed.";
-    return yield* new ApiError({ status: 409, code: "GIT_OPERATION_FAILED", message });
-  }
-  const latest = yield* convex.query(api.threads.get, { threadId: thread.threadId });
-  const status = field("status");
-  return latest?.pullRequest
-    ? `Pull request #${latest.pullRequest.number} for "${thread.title}" is ${hasPullRequest ? "updated" : "open"}: ${latest.pullRequest.url}`
-    : `Pushed "${thread.title}". The Git operation status is ${Predicate.isString(status) ? status : "unknown"}.`;
-}, Effect.scoped);
+export const REPORTED_MESSAGES = 8;
 
 const UNSAVED_DRIVE = " Drive changes you make in this turn save when the turn ends, so this thread reads your Drive as it was before them. Put any new rule it needs in a message to it.";
 
@@ -134,17 +88,12 @@ export function makeCrewPort(owner: PilotOwner, pilot: PilotIdentity, saveDrive:
     ConvexServer.use((convex) => convex.query(api.pilots.crewMember, { pilotThreadId: pilot.threadId, threadId }));
 
   return {
-    list: ({ includeProject }) => run("Could not list the crew.", Effect.gen(function* () {
+    list: ({ show }) => run("Could not list the crew.", Effect.gen(function* () {
       const { crew, others } = yield* ConvexServer.use((convex) =>
-        convex.query(api.pilots.roster, { pilotThreadId: pilot.threadId, includeProject }));
-      return [
-        formatRoster(crew),
-        ...(includeProject
-          ? [others.length === 0
-            ? "No other active threads in this project."
-            : ["Other threads in this project, not in your crew:", ...others.map((thread) => `- ${describeCrewThread(thread)}`)].join("\n")]
-          : []),
-      ].join("\n\n");
+        convex.query(api.pilots.roster, { pilotThreadId: pilot.threadId, includeProject: show === "project" }));
+      if (show === "project") return formatThreads("Other threads in this project, not in your crew", others);
+      if (show === "archived") return formatThreads("Your archived crew threads", crew.filter((thread) => thread.status === "archived"));
+      return formatRoster(crew);
     })),
 
     start: ({ title, prompt, model }) => run("Could not start the crew thread.", Effect.gen(function* () {
@@ -161,26 +110,38 @@ export function makeCrewPort(owner: PilotOwner, pilot: PilotIdentity, saveDrive:
         : `Created crew thread ${threadId} "${title}", but its first turn did not start: ${failureMessage(started.failure, "unknown error")} Send the brief again with crew_message.`;
     })),
 
-    message: ({ threadId, message }) => run("Could not message the crew thread.", Effect.gen(function* () {
+    message: ({ threadId, message, interrupt }) => run("Could not message the crew thread.", Effect.gen(function* () {
       const target = yield* member(threadId);
-      const unsaved = (yield* saveDrive) ? "" : UNSAVED_DRIVE;
+      const saved = yield* saveDrive;
+      if (interrupt) yield* stopThreadTurn({ projectId: pilot.projectId, threadId });
       yield* sendToThread(pilot, threadId, message).pipe(
-        Effect.catchIf(
-          (error) => error instanceof ApiError && error.code === "AGENT_RUN_ACTIVE",
-          () => Effect.fail(new ApiError({
-            status: 409,
-            code: "AGENT_RUN_ACTIVE",
-            message: `"${target.title}" is still working. Wait for its crew report, then send the message.`,
-          })),
-        ),
+        Effect.catchIf((error) => error instanceof ApiError && error.code === "AGENT_RUN_ACTIVE", () => Effect.fail(new ApiError({
+          status: 409,
+          code: "AGENT_RUN_ACTIVE",
+          message: `"${target.title}" is still working. Wait for its crew report, or set interrupt to stop it and send this now.`,
+        }))),
       );
-      return `Sent to "${target.title}". You will get a crew report when it finishes its turn.${unsaved}`;
+      return `Sent to "${target.title}". You will get a crew report when it finishes its turn.${saved ? "" : UNSAVED_DRIVE}`;
     })),
 
     read: ({ threadId, messages }) => run("Could not read the crew thread.", Effect.gen(function* () {
+      const [target, rows] = yield* Effect.all([
+        member(threadId),
+        ConvexServer.use((convex) => convex.action(api.messages.listRecent, { threadId, limit: messages })),
+      ], { concurrency: "unbounded" });
+      return [describeCrewThread(target), crewTranscript(rows)].join("\n\n");
+    })),
+
+    diff: ({ threadId, path }) => run("Could not read the crew thread's changes.", Effect.gen(function* () {
       const target = yield* member(threadId);
-      const rows = yield* ConvexServer.use((convex) => convex.action(api.messages.listByThreadHydrated, { threadId }));
-      return [describeCrewThread(target), crewTranscript(rows, messages)].join("\n\n");
+      const output = yield* readThreadDiff({ projectId: pilot.projectId, threadId }, path);
+      return threadDiffText(describeCrewThread(target), output);
+    })),
+
+    stop: ({ threadId }) => run("Could not stop the crew thread.", Effect.gen(function* () {
+      const target = yield* member(threadId);
+      const stopped = yield* stopThreadTurn({ projectId: pilot.projectId, threadId });
+      return stopped ? `Stopped "${target.title}". It is idle until you message it.` : `"${target.title}" is not working.`;
     })),
 
     add: ({ threadId }) => run("Could not add the thread to the crew.", Effect.gen(function* () {
@@ -212,7 +173,7 @@ export const runPilotWake = Effect.fn("runPilotWake")(function* (wake: PilotWake
   const pending = yield* convex.query(api.pilots.pendingReports, { pilotThreadId: wake.pilotThreadId });
   if (pending.status !== "ready" || pending.reports.length === 0) return;
   const reports = yield* Effect.forEach(pending.reports, (report) =>
-    convex.action(api.messages.listByThreadHydrated, { threadId: report.threadId }).pipe(
+    convex.action(api.messages.listRecent, { threadId: report.threadId, limit: REPORTED_MESSAGES }).pipe(
       Effect.map((messages) => reportedTurn(messages, report.reportedAt)),
       Effect.catch((error) => Effect.as(Effect.logWarning("Could not read a crew thread's last message", error), {})),
       Effect.map((turn) => ({ ...report, ...turn })),

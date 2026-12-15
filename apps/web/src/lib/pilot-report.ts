@@ -35,11 +35,15 @@ function attachmentLines(message: CrewMessage) {
   });
 }
 
-function messageText(message: CrewMessage) {
-  return message.parts.flatMap((part) => partText(part) ?? []).join("\n\n");
+function textOf(parts: CrewMessage["parts"]) {
+  return parts.flatMap((part) => partText(part) ?? []).join("\n\n");
 }
 
-function clip(text: string, limit: number, hint: string) {
+function closingText({ parts }: CrewMessage) {
+  return textOf(parts.slice(parts.findLastIndex(isToolPart) + 1)) || partText(parts.findLast(partText)) || "";
+}
+
+export function clip(text: string, limit: number, hint: string) {
   return text.length <= limit ? text : `${text.slice(0, limit)}\n[${text.length - limit} more characters; ${hint}]`;
 }
 
@@ -47,7 +51,7 @@ export function lastAssistantText(messages: ReadonlyArray<CrewMessage>) {
   for (let index = messages.length - 1; index >= 0; index -= 1) {
     const message = messages[index];
     if (message?.role === "user") return undefined;
-    const text = message?.role === "assistant" ? messageText(message) : "";
+    const text = message?.role === "assistant" ? closingText(message) : "";
     if (text) return text;
   }
   return undefined;
@@ -78,10 +82,23 @@ export function describeCrewThread(thread: CrewSummary) {
   return `${thread.threadId} "${thread.title}" | ${crewThreadFacts(thread)}`;
 }
 
+export function formatThreads(heading: string, threads: ReadonlyArray<CrewSummary>) {
+  return threads.length === 0
+    ? `${heading}: none.`
+    : [`${heading} (${threads.length}):`, ...threads.map((thread) => `- ${describeCrewThread(thread)}`)].join("\n");
+}
+
 export function formatRoster(crew: ReadonlyArray<CrewSummary>) {
-  return crew.length === 0
-    ? "Your crew is empty."
-    : [`Your crew (${crew.length}):`, ...crew.map((thread) => `- ${describeCrewThread(thread)}`)].join("\n");
+  const listed = crew.filter((thread) => thread.status !== "archived");
+  const archived = crew.length - listed.length;
+  return `${formatThreads("Your crew", listed)}${archived > 0 ? `\n${archived} archived, not listed here.` : ""}`;
+}
+
+const MAX_DIFF_CHARS = 40_000;
+
+export function threadDiffText(heading: string, output: string) {
+  const diff = output.trim() || "No changes against its base branch.";
+  return `${heading}\n\n${clip(diff, MAX_DIFF_CHARS, "pass path to read one file or folder")}`;
 }
 
 const MOVED_ON = "The thread has already started another turn. Its next report follows when that turn ends.";
@@ -93,24 +110,23 @@ export function crewReportText(reports: ReadonlyArray<CrewSummary & { lastMessag
     ...reports.map((report) => [
       `**${report.title}** (thread \`${report.threadId}\`): ${crewThreadFacts(report)}`,
       report.lastMessage
-        ? clip(report.lastMessage, MAX_REPORT_MESSAGE_CHARS, "use crew_read for the full message")
+        ? clip(report.lastMessage, MAX_REPORT_MESSAGE_CHARS, "use crew_read with messages 1 for all of it")
         : report.movedOn ? undefined : "The thread ended its turn without a message.",
       report.movedOn ? MOVED_ON : undefined,
     ].filter(Boolean).join("\n\n")),
   ].join("\n\n---\n\n");
 }
 
-export function crewTranscript(messages: ReadonlyArray<CrewMessage>, count: number) {
-  const latest = messages.slice(-Math.min(20, Math.max(1, Math.floor(count))));
-  if (latest.length === 0) return "This thread has no messages yet.";
-  const limit = latest.length === 1 ? MAX_SINGLE_MESSAGE_CHARS : MAX_TRANSCRIPT_MESSAGE_CHARS;
-  return latest.map((message) => {
+export function crewTranscript(messages: ReadonlyArray<CrewMessage>) {
+  if (messages.length === 0) return "This thread has no messages yet.";
+  const limit = messages.length === 1 ? MAX_SINGLE_MESSAGE_CHARS : MAX_TRANSCRIPT_MESSAGE_CHARS;
+  return messages.map((message) => {
     const speaker = message.role === "assistant"
       ? "Thread"
       : pilotMessageOf(message.metadata)?.kind === "from_pilot" ? "You (Pilot)" : "User";
     const tools = message.parts.filter(isToolPart).length;
     const attachments = attachmentLines(message);
-    const text = messageText(message) || (tools > 0 || attachments.length > 0 ? "" : "(no text)");
+    const text = (messages.length > 1 && message.role === "assistant" ? closingText(message) : textOf(message.parts)) || (tools > 0 || attachments.length > 0 ? "" : "(no text)");
     return [`### ${speaker}${tools > 0 ? ` (${tools} tool calls)` : ""}`, clip(text, limit, "read this message on its own (messages 1) for the rest"), ...attachments]
       .filter(Boolean).join("\n");
   }).join("\n\n");

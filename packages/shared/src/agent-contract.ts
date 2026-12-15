@@ -3,6 +3,8 @@ export const CREW_TOOL_NAMES = [
   "crew_start",
   "crew_message",
   "crew_read",
+  "crew_diff",
+  "crew_stop",
   "crew_add",
   "crew_release",
   "crew_open_pr",
